@@ -2,7 +2,6 @@ package dmm
 
 import (
 	"encoding/json"
-	"strconv"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -54,31 +53,23 @@ type jsonldAggregateRating struct {
 
 func extractJSONLD(doc *goquery.Document) *jsonldProduct {
 	var product *jsonldProduct
-
 	doc.Find(`script[type="application/ld+json"]`).EachWithBreak(func(i int, sel *goquery.Selection) bool {
-		jsonText := sel.Text()
-
 		var p jsonldProduct
-		if err := json.Unmarshal([]byte(jsonText), &p); err != nil {
+		if err := json.Unmarshal([]byte(sel.Text()), &p); err != nil {
 			logging.Debugf("DMM JSON-LD: Failed to parse JSON-LD #%d: %v", i+1, err)
 			return true
 		}
-
 		if p.Type == "Product" {
 			product = &p
-			logging.Debugf("DMM JSON-LD: Successfully parsed Product JSON-LD (length: %d)", len(jsonText))
 			return false
 		}
-
 		return true
 	})
-
 	return product
 }
 
 func getImagesFromJSONLD(imageField any) []string {
 	images := make([]string, 0)
-
 	switch v := imageField.(type) {
 	case string:
 		if v != "" {
@@ -93,7 +84,6 @@ func getImagesFromJSONLD(imageField any) []string {
 	default:
 		logging.Debugf("DMM JSON-LD: Unknown image field type: %T", imageField)
 	}
-
 	return images
 }
 
@@ -101,19 +91,16 @@ func parseReleaseDateFromJSONLD(uploadDate string) *time.Time {
 	if uploadDate == "" {
 		return nil
 	}
-
 	t, err := time.Parse("2006-01-02", uploadDate)
 	if err != nil {
 		logging.Debugf("DMM JSON-LD: Failed to parse uploadDate '%s': %v", uploadDate, err)
 		return nil
 	}
-
 	return &t
 }
 
 func extractMetadataFromJSONLD(doc *goquery.Document) map[string]any {
 	metadata := make(map[string]any)
-
 	product := extractJSONLD(doc)
 	if product == nil {
 		logging.Debug("DMM JSON-LD: No Product JSON-LD found")
@@ -123,125 +110,66 @@ func extractMetadataFromJSONLD(doc *goquery.Document) map[string]any {
 	if product.Name != "" {
 		metadata["title"] = scraperutil.CleanString(product.Name)
 	}
-
 	if product.Description != "" {
 		metadata["description"] = scraperutil.CleanString(product.Description)
 	}
-
 	if product.SKU != "" {
 		metadata["content_id"] = product.SKU
 	}
-
 	if product.Brand != nil && product.Brand.Name != "" {
 		metadata["maker"] = scraperutil.CleanString(product.Brand.Name)
 	}
-
 	if product.Image != nil {
-		images := getImagesFromJSONLD(product.Image)
-		if len(images) > 0 {
-			metadata["cover_url"] = imageutil.UpgradeDMMCoverCDN(imageutil.UpgradeCoverResolution(images[0]))
-
+		if images := getImagesFromJSONLD(product.Image); len(images) > 0 {
+			metadata["cover_url"] = scraperutil.NormalizeDMMCoverURL(images[0])
 			if len(images) > 1 {
-				screenshots := append([]string{}, images[1:]...)
-				metadata["screenshots"] = screenshots
-				logging.Debugf("DMM JSON-LD: Extracted %d screenshots from image array", len(screenshots))
+				metadata["screenshots"] = append([]string{}, images[1:]...)
 			}
 		}
 	}
-
 	if product.SubjectOf != nil {
 		if product.SubjectOf.ContentURL != "" {
 			metadata["trailer_url"] = normalizeTrailerURL(product.SubjectOf.ContentURL)
-			logging.Debugf("DMM JSON-LD: Found trailer URL: %s", metadata["trailer_url"])
 		}
-
-		if product.SubjectOf.UploadDate != "" {
-			if releaseDate := parseReleaseDateFromJSONLD(product.SubjectOf.UploadDate); releaseDate != nil {
-				metadata["release_date"] = releaseDate
-			}
+		if releaseDate := parseReleaseDateFromJSONLD(product.SubjectOf.UploadDate); releaseDate != nil {
+			metadata["release_date"] = releaseDate
 		}
-
 		if len(product.SubjectOf.Genre) > 0 {
 			metadata["genres"] = product.SubjectOf.Genre
 		}
 	}
-
 	if product.AggregateRating != nil {
-		ratingValue := product.AggregateRating.RatingValue * 2
-		ratingCount := product.AggregateRating.RatingCount
-
-		metadata["rating_value"] = ratingValue
-		metadata["rating_count"] = ratingCount
-		logging.Debugf("DMM JSON-LD: Found rating: %.1f/10 (%d votes)", ratingValue, ratingCount)
-	}
-
-	fieldCount := len(metadata)
-	if fieldCount > 0 {
-		fields := make([]string, 0, fieldCount)
-		for k := range metadata {
-			fields = append(fields, k)
-		}
-		logging.Debugf("DMM JSON-LD: Extracted %d metadata fields: %v", fieldCount, fields)
+		metadata["rating_value"] = product.AggregateRating.RatingValue * 2
+		metadata["rating_count"] = product.AggregateRating.RatingCount
 	}
 
 	return metadata
 }
 
-func getStringFromMetadata(metadata map[string]any, key string) string {
-	if val, ok := metadata[key]; ok {
-		if strVal, ok := val.(string); ok {
-			return strVal
-		}
+func getMetaValue[T any](metadata map[string]any, key string) T {
+	var zero T
+	if val, ok := metadata[key].(T); ok {
+		return val
 	}
-	return ""
+	return zero
+}
+
+func getStringFromMetadata(metadata map[string]any, key string) string {
+	return getMetaValue[string](metadata, key)
 }
 
 func getStringSliceFromMetadata(metadata map[string]any, key string) []string {
-	if val, ok := metadata[key]; ok {
-		if sliceVal, ok := val.([]string); ok {
-			return sliceVal
-		}
-	}
-	return nil
+	return getMetaValue[[]string](metadata, key)
 }
 
 func getTimeFromMetadata(metadata map[string]any, key string) *time.Time {
-	if val, ok := metadata[key]; ok {
-		if timeVal, ok := val.(*time.Time); ok {
-			return timeVal
-		}
-	}
-	return nil
+	return getMetaValue[*time.Time](metadata, key)
 }
 
 func getFloat64FromMetadata(metadata map[string]any, key string) float64 {
-	if val, ok := metadata[key]; ok {
-		switch v := val.(type) {
-		case float64:
-			return v
-		case int:
-			return float64(v)
-		case string:
-			if f, err := strconv.ParseFloat(v, 64); err == nil {
-				return f
-			}
-		}
-	}
-	return 0
+	return scraperutil.AnyToFloat64(metadata[key])
 }
 
 func getIntFromMetadata(metadata map[string]any, key string) int {
-	if val, ok := metadata[key]; ok {
-		switch v := val.(type) {
-		case int:
-			return v
-		case float64:
-			return int(v)
-		case string:
-			if i, err := strconv.Atoi(v); err == nil {
-				return i
-			}
-		}
-	}
-	return 0
+	return scraperutil.AnyToInt(metadata[key])
 }

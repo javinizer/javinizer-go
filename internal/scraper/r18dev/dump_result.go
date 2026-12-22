@@ -1,6 +1,7 @@
 package r18dev
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
 	"github.com/javinizer/javinizer-go/internal/remasterid"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 func atoiSafe(s string) int {
@@ -88,21 +90,12 @@ func (s *scraper) resolveDumpGenres(d *models.DumpMovie, result *models.ScraperR
 }
 
 func (s *scraper) resolveDumpMediaURLs(d *models.DumpMovie, result *models.ScraperResult) {
-	coverURL := r18devdump.NormalizeDumpURL(d.JacketFullURL)
-	if coverURL != "" {
-		coverURL = imageutil.NormalizeDMMScreenshotURL(coverURL)
-		coverURL = imageutil.UpgradeCoverResolution(coverURL)
-		coverURL = imageutil.UpgradeDMMCoverCDN(coverURL)
+	if coverURL := scraperutil.NormalizeDMMCoverURL(r18devdump.NormalizeDumpURL(d.JacketFullURL)); coverURL != "" {
 		result.CoverURL = coverURL
-	}
-
-	if coverURL != "" {
 		result.PosterURL = coverURL
 		result.ShouldCropPoster = true
 	} else if posterURL := r18devdump.NormalizeDumpURL(d.JacketThumbURL); posterURL != "" {
-		posterURL = imageutil.NormalizeDMMScreenshotURL(posterURL)
-		posterURL = imageutil.UpgradeDMMCoverCDN(posterURL)
-		result.PosterURL = posterURL
+		result.PosterURL = imageutil.UpgradeDMMCoverCDN(imageutil.NormalizeDMMScreenshotURL(posterURL))
 	}
 
 	for _, rel := range r18devdump.ExpandGallery(d.GalleryFirst, d.GalleryLast) {
@@ -111,10 +104,17 @@ func (s *scraper) resolveDumpMediaURLs(d *models.DumpMovie, result *models.Scrap
 		}
 	}
 
-	if d.TrailerURL != "" {
-		result.TrailerURL = d.TrailerURL
-	} else if d.SampleURL != "" {
-		result.TrailerURL = d.SampleURL
+	result.TrailerURL = cmp.Or(d.TrailerURL, d.SampleURL)
+}
+
+func logDumpLookupErr(id, kind string, err error) {
+	switch {
+	case err == nil || errors.Is(err, models.ErrDumpMiss):
+		logging.Debugf("R18: %s miss for %s, falling back to HTTP", kind, id)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		logging.Debugf("R18: %s cancelled for %s: %v", kind, id, err)
+	default:
+		logging.Warnf("R18: %s error for %s, falling back to HTTP: %v", kind, id, err)
 	}
 }
 
@@ -124,26 +124,14 @@ func (s *scraper) searchFromDump(ctx context.Context, id string) (*models.Scrape
 	}
 	movie, err := s.dumpLookup.LookupMovie(ctx, id)
 	if err != nil {
-		switch {
-		case errors.Is(err, models.ErrDumpMiss):
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-			logging.Debugf("R18: dump lookup cancelled for %s: %v", id, err)
-			return nil, nil
-		default:
-			logging.Warnf("R18: dump lookup error for %s, falling back to HTTP: %v", id, err)
+		if !errors.Is(err, models.ErrDumpMiss) {
+			logDumpLookupErr(id, "dump lookup", err)
 			return nil, nil
 		}
 
 		matches, mErr := s.dumpLookup.MatchByDisplayID(ctx, id)
 		if mErr != nil || len(matches) == 0 {
-			switch {
-			case mErr == nil || errors.Is(mErr, models.ErrDumpMiss):
-				logging.Debugf("R18: dump lookup miss for %s, falling back to HTTP", id)
-			case errors.Is(mErr, context.Canceled), errors.Is(mErr, context.DeadlineExceeded):
-				logging.Debugf("R18: dump candidate lookup cancelled for %s: %v", id, mErr)
-			default:
-				logging.Warnf("R18: dump candidate lookup error for %s, falling back to HTTP: %v", id, mErr)
-			}
+			logDumpLookupErr(id, "dump candidate lookup", mErr)
 			return nil, nil
 		}
 		candidates := make([]models.DumpMatch, 0, len(matches))

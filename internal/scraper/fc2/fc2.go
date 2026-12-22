@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
@@ -35,16 +34,8 @@ type scraper struct {
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
-	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
-		httpclient.WithHeaders(httpclient.CombineHeaders(
-			httpclient.StandardHTMLHeaders(),
-			httpclient.UserAgentHeader(settings.UserAgent),
-			map[string]string{"Accept-Language": "ja,en-US;q=0.8,en;q=0.6"},
-		)),
-	)
-
 	return &scraper{
-		BaseScraper: scraperutil.NewBaseScraper("FC2", defaultBaseURL, settings, result),
+		BaseScraper: scraperutil.NewHTMLBaseScraper("FC2", defaultBaseURL, "ja,en-US;q=0.8,en;q=0.6", settings, globalProxy, globalFlareSolverr),
 	}
 }
 
@@ -75,7 +66,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("FC2", "failed to extract article ID from URL")
 	}
 
-	doc, html, err := scraperutil.FetchDocument(ctx, s.RateLimiter, s.Client, rawURL, "FC2", false)
+	doc, html, err := s.FetchDocument(ctx, rawURL, "FC2", false)
 	if err != nil {
 		return nil, err
 	}
@@ -87,11 +78,10 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 }
 
 func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
-	articleID := extractArticleID(input)
-	if articleID == "" {
-		return "", false
+	if articleID := extractArticleID(input); articleID != "" {
+		return canonicalFC2ID(articleID), true
 	}
-	return canonicalFC2ID(articleID), true
+	return "", false
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
@@ -99,20 +89,10 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("movie ID cannot be empty")
 	}
-
-	if scraperutil.IsHTTPURL(id) {
-		articleID := extractArticleID(id)
-		if articleID == "" {
-			return "", models.NewScraperNotFoundError("FC2", fmt.Sprintf("movie %s does not match FC2 ID format", id))
-		}
-		return s.buildArticleURL(articleID), nil
-	}
-
 	articleID := extractArticleID(id)
 	if articleID == "" {
 		return "", models.NewScraperNotFoundError("FC2", fmt.Sprintf("movie %s does not match FC2 ID format", id))
 	}
-
 	return s.buildArticleURL(articleID), nil
 }
 
@@ -127,24 +107,12 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	}
 
 	detailURL := s.buildArticleURL(expectedArticleID)
-	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "FC2", false)
+	doc, html, err := s.FetchDetailDocument(ctx, detailURL, "FC2", id, false)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch FC2 detail page: %w", err)
-	}
-
-	if status == 404 {
-		return nil, models.NewScraperNotFoundError("FC2", fmt.Sprintf("movie %s not found on FC2", id))
-	}
-	if status != 200 {
-		return nil, models.NewScraperStatusError("FC2", status, fmt.Sprintf("FC2 returned status code %d", status))
+		return nil, err
 	}
 	if isFC2NotFoundPage(html) {
 		return nil, models.NewScraperNotFoundError("FC2", fmt.Sprintf("movie %s not found on FC2", id))
-	}
-
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse FC2 detail page: %w", err)
 	}
 
 	result := parseIdentifiedDetailPage(doc, detailURL, resolveDetailArticleID(html, detailURL, expectedArticleID))
@@ -176,26 +144,23 @@ func resolveDetailArticleID(html, sourceURL, fallbackArticleID string) string {
 	if id := extractProductIDFromHTML(html); id != "" {
 		articleID = id
 	}
-
 	return articleID
 }
 
 func parseIdentifiedDetailPage(doc *goquery.Document, sourceURL, articleID string) *models.ScraperResult {
 	id := canonicalFC2ID(articleID)
 	result := &models.ScraperResult{
-		Source:           "fc2",
-		SourceURL:        sourceURL,
-		Language:         "ja",
-		ID:               id,
-		ContentID:        id,
-		ShouldCropPoster: false,
+		Source:    "fc2",
+		SourceURL: sourceURL,
+		Language:  "ja",
+		ID:        id,
+		ContentID: id,
 	}
 
-	fullTitle := scraperutil.CleanString(doc.Find("meta[property='og:title']").AttrOr("content", ""))
-	if fullTitle == "" {
-		fullTitle = scraperutil.CleanString(doc.Find("title").First().Text())
-	}
-	fullTitle = stripSiteSuffix(fullTitle)
+	fullTitle := stripSiteSuffix(scraperutil.FirstValue(doc,
+		scraperutil.AttrSelector{Selector: "meta[property='og:title']", Attr: "content"},
+		scraperutil.AttrSelector{Selector: "title"},
+	))
 	result.Title = stripFC2IDPrefix(fullTitle)
 	if result.Title == "" {
 		result.Title = fullTitle
@@ -205,20 +170,12 @@ func parseIdentifiedDetailPage(doc *goquery.Document, sourceURL, articleID strin
 	}
 	result.OriginalTitle = result.Title
 
-	description := scraperutil.CleanString(doc.Find("meta[property='og:description']").AttrOr("content", ""))
-	if description == "" {
-		description = scraperutil.CleanString(doc.Find("meta[name='description']").AttrOr("content", ""))
-	}
-	description = stripFC2IDPrefix(description)
-	result.Description = description
-
-	if releaseDate := parseReleaseDate(extractInfoValue(doc, "販売日")); releaseDate != nil {
-		result.ReleaseDate = releaseDate
-	}
-
-	runtimeText := scraperutil.CleanString(doc.Find(".items_article_MainitemThumb .items_article_info").First().Text())
-	result.Runtime = parseRuntime(runtimeText)
-
+	result.Description = stripFC2IDPrefix(scraperutil.FirstValue(doc,
+		scraperutil.AttrSelector{Selector: "meta[property='og:description']", Attr: "content"},
+		scraperutil.AttrSelector{Selector: "meta[name='description']", Attr: "content"},
+	))
+	result.ReleaseDate = parseReleaseDate(extractInfoValue(doc, "販売日"))
+	result.Runtime = parseRuntime(scraperutil.CleanString(doc.Find(".items_article_MainitemThumb .items_article_info").First().Text()))
 	result.Maker = scraperutil.CleanString(doc.Find(".items_article_headerInfo a[href*='/users/']").First().Text())
 	result.Genres = extractTags(doc)
 
@@ -228,7 +185,6 @@ func parseIdentifiedDetailPage(doc *goquery.Document, sourceURL, articleID strin
 	}
 	result.CoverURL = coverURL
 	result.PosterURL = coverURL
-
 	result.ScreenshotURL = extractScreenshotURLs(doc, sourceURL)
 	result.TrailerURL = normalizeURL(doc.Find("meta[property='og:video']").AttrOr("content", ""), sourceURL)
 	result.Rating = extractRating(doc)
@@ -238,168 +194,85 @@ func parseIdentifiedDetailPage(doc *goquery.Document, sourceURL, articleID strin
 
 func extractRating(doc *goquery.Document) *models.Rating {
 	var rating *models.Rating
-
 	doc.Find("script[type='application/ld+json']").EachWithBreak(func(_ int, script *goquery.Selection) bool {
 		raw := strings.TrimSpace(script.Text())
 		if raw == "" {
 			return true
 		}
-
 		var payload map[string]any
 		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 			return true
 		}
-
-		aggRaw, ok := payload["aggregateRating"]
+		agg, ok := payload["aggregateRating"].(map[string]any)
 		if !ok {
 			return true
 		}
-		agg, ok := aggRaw.(map[string]any)
-		if !ok {
-			return true
-		}
-
 		score := toFloat64(agg["ratingValue"])
 		votes := toInt(agg["reviewCount"])
 		if score <= 0 && votes == 0 {
 			return true
 		}
-
 		rating = &models.Rating{Score: score, Votes: votes}
 		return false
 	})
-
 	return rating
 }
 
-func toFloat64(v any) float64 {
-	switch n := v.(type) {
-	case float64:
-		return n
-	case float32:
-		return float64(n)
-	case int:
-		return float64(n)
-	case int64:
-		return float64(n)
-	case json.Number:
-		f, err := n.Float64()
-		if err == nil {
-			return f
-		}
-	case string:
-		f, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
-		if err == nil {
-			return f
-		}
-	}
-	return 0
-}
+func toFloat64(v any) float64 { return scraperutil.AnyToFloat64(v) }
 
-func toInt(v any) int {
-	switch n := v.(type) {
-	case int:
-		return n
-	case int64:
-		return int(n)
-	case float64:
-		return int(n)
-	case float32:
-		return int(n)
-	case json.Number:
-		i, err := n.Int64()
-		if err == nil {
-			return int(i)
-		}
-		f, err := n.Float64()
-		if err == nil {
-			return int(f)
-		}
-	case string:
-		i, err := strconv.Atoi(strings.TrimSpace(n))
-		if err == nil {
-			return i
-		}
-	}
-	return 0
-}
+func toInt(v any) int { return scraperutil.AnyToInt(v) }
 
 func extractInfoValue(doc *goquery.Document, label string) string {
 	label = strings.TrimSpace(label)
 	if label == "" {
 		return ""
 	}
-
 	var value string
 	doc.Find(".items_article_softDevice p").EachWithBreak(func(_ int, p *goquery.Selection) bool {
 		text := scraperutil.CleanString(p.Text())
 		if !strings.Contains(text, label) {
 			return true
 		}
-
-		parts := strings.SplitN(text, ":", 2)
-		if len(parts) == 2 {
-			value = scraperutil.CleanString(parts[1])
-		} else {
-			parts = strings.SplitN(text, "：", 2)
-			if len(parts) == 2 {
-				value = scraperutil.CleanString(parts[1])
-			}
+		if _, after, ok := strings.Cut(text, ":"); ok {
+			value = scraperutil.CleanString(after)
+		} else if _, after, ok := strings.Cut(text, "："); ok {
+			value = scraperutil.CleanString(after)
 		}
 		if value == "" {
 			value = text
 		}
 		return false
 	})
-
 	return value
 }
 
 func extractTags(doc *goquery.Document) []string {
-	seen := map[string]bool{}
-	tags := make([]string, 0)
-
-	doc.Find(".items_article_TagArea a.tagTag").Each(func(_ int, a *goquery.Selection) {
-		tag := scraperutil.CleanString(a.Text())
-		if tag == "" || seen[tag] {
-			return
-		}
-		seen[tag] = true
-		tags = append(tags, tag)
-	})
-
-	return tags
+	return scraperutil.CollectTexts(doc.Selection, ".items_article_TagArea a.tagTag")
 }
 
 func extractScreenshotURLs(doc *goquery.Document, sourceURL string) []string {
 	seen := map[string]bool{}
 	urls := make([]string, 0)
-
 	doc.Find(".items_article_SampleImagesArea a[href], .items_article_SampleImages a[href]").Each(func(_ int, a *goquery.Selection) {
-		href := normalizeURL(a.AttrOr("href", ""), sourceURL)
-		if href == "" || seen[href] {
-			return
+		if href := normalizeURL(a.AttrOr("href", ""), sourceURL); href != "" && !seen[href] {
+			seen[href] = true
+			urls = append(urls, href)
 		}
-		seen[href] = true
-		urls = append(urls, href)
 	})
-
 	return urls
 }
 
 func parseReleaseDate(raw string) *time.Time {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	matches := releaseDateRegex.FindStringSubmatch(strings.TrimSpace(raw))
+	if len(matches) != 4 {
 		return nil
 	}
-	if matches := releaseDateRegex.FindStringSubmatch(raw); len(matches) == 4 {
-		year, _ := strconv.Atoi(matches[1])
-		month, _ := strconv.Atoi(matches[2])
-		day, _ := strconv.Atoi(matches[3])
-		if year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= 31 {
-			t := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
-			return &t
-		}
+	year, _ := strconv.Atoi(matches[1])
+	month, _ := strconv.Atoi(matches[2])
+	day, _ := strconv.Atoi(matches[3])
+	if year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= 31 {
+		t := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+		return &t
 	}
 	return nil
 }
@@ -409,39 +282,21 @@ func parseRuntime(raw string) int {
 	if raw == "" {
 		return 0
 	}
-
-	if m := runtimeClockRegex.FindStringSubmatch(raw); len(m) == 4 {
-		if m[3] == "" {
-			minutes, _ := strconv.Atoi(m[1])
-			seconds, _ := strconv.Atoi(m[2])
-			if seconds >= 30 {
-				minutes++
-			}
-			return minutes
+	if runtimeClockRegex.MatchString(raw) {
+		if total, ok := scraperutil.ParseClockMinutes(raw, true, true); ok {
+			return total
 		}
-
-		hours, _ := strconv.Atoi(m[1])
-		minutes, _ := strconv.Atoi(m[2])
-		seconds, _ := strconv.Atoi(m[3])
-		total := hours*60 + minutes
-		if seconds >= 30 {
-			total++
-		}
-		return total
 	}
-
 	if m := runtimeMinRegex.FindStringSubmatch(raw); len(m) > 1 {
 		minutes, _ := strconv.Atoi(m[1])
 		return minutes
 	}
-
 	return 0
 }
 
 func isFC2NotFoundPage(html string) bool {
 	content := strings.ToLower(html)
-	return strings.Contains(content, "お探しの商品が見つかりませんでした") ||
-		strings.Contains(content, "this page may have been deleted")
+	return scraperutil.ContainsAny(content, "お探しの商品が見つかりませんでした", "this page may have been deleted")
 }
 
 func extractArticleID(input string) string {
@@ -449,28 +304,17 @@ func extractArticleID(input string) string {
 	if input == "" {
 		return ""
 	}
-
-	if m := articleURLRegex.FindStringSubmatch(input); len(m) > 1 {
-		return m[1]
-	}
-	if m := fc2IDRegex.FindStringSubmatch(input); len(m) > 1 {
-		return m[1]
-	}
-	if m := ppvIDRegex.FindStringSubmatch(input); len(m) > 1 {
-		return m[1]
+	if id := scraperutil.FirstRegexGroup(input, articleURLRegex, fc2IDRegex, ppvIDRegex); id != "" {
+		return id
 	}
 	if digitsOnlyRegex.MatchString(input) {
 		return input
 	}
-
 	return ""
 }
 
 func extractProductIDFromHTML(html string) string {
-	if m := productIDRegex.FindStringSubmatch(html); len(m) > 1 {
-		return m[1]
-	}
-	return ""
+	return scraperutil.FirstRegexGroup(html, productIDRegex)
 }
 
 func canonicalFC2ID(articleID string) string {
@@ -483,21 +327,13 @@ func stripFC2IDPrefix(value string) string {
 
 func stripSiteSuffix(title string) string {
 	title = scraperutil.CleanString(title)
-	if title == "" {
-		return ""
-	}
-
 	for _, sep := range []string{"|", "｜"} {
-		idx := strings.LastIndex(title, sep)
-		if idx <= 0 {
-			continue
-		}
-		suffix := strings.TrimSpace(title[idx+len(sep):])
-		if strings.Contains(strings.ToLower(suffix), "fc2") {
-			return scraperutil.CleanString(title[:idx])
+		if idx := strings.LastIndex(title, sep); idx > 0 {
+			if strings.Contains(strings.ToLower(strings.TrimSpace(title[idx+len(sep):])), "fc2") {
+				return scraperutil.CleanString(title[:idx])
+			}
 		}
 	}
-
 	return title
 }
 
@@ -509,7 +345,6 @@ func normalizeURL(raw, sourceURL string) string {
 	if strings.HasPrefix(raw, "//") {
 		return "https:" + raw
 	}
-
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return ""
@@ -517,7 +352,6 @@ func normalizeURL(raw, sourceURL string) string {
 	if parsed.IsAbs() {
 		return parsed.String()
 	}
-
 	base, err := url.Parse(sourceURL)
 	if err != nil {
 		return ""

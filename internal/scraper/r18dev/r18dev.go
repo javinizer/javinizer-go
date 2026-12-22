@@ -1,6 +1,7 @@
 package r18dev
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -79,14 +80,9 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 
 	respectRetryAfter := settings.ShouldRespectRetryAfter(true)
 
-	var mediaClient *resty.Client
-	if hasDownloadProxy(settings, downloadProxy) {
-		mediaClient = httpclient.NewImageClient(settings, globalProxy, downloadProxy...)
-	}
-
 	s := &scraper{
 		BaseScraper:       scraperutil.NewBaseScraper("R18Dev", "", settings, result),
-		mediaClient:       mediaClient,
+		mediaClient:       scraperutil.NewOptionalImageClient(settings, globalProxy, downloadProxy...),
 		language:          language,
 		maxRetries:        maxRetries,
 		respectRetryAfter: respectRetryAfter,
@@ -104,13 +100,6 @@ func (s *scraper) Name() string { return "r18dev" }
 
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
 	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "r18.dev")
-}
-
-func hasDownloadProxy(settings *models.ScraperSettings, downloadProxy []*models.ProxyConfig) bool {
-	if len(downloadProxy) > 0 && downloadProxy[0] != nil {
-		return true
-	}
-	return settings != nil && settings.DownloadProxy != nil
 }
 
 func (s *scraper) mediaHTTPClient() *resty.Client {
@@ -255,8 +244,8 @@ func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string)
 		idVariations = append(idVariations, remasterDisplaySpellings(id)...)
 	}
 
-	seen := make(map[string]bool)
-	uniqueVariations := []string{}
+	seen := make(map[string]bool, len(idVariations))
+	uniqueVariations := make([]string, 0, len(idVariations))
 	for _, variation := range idVariations {
 		if !seen[variation] {
 			seen[variation] = true
@@ -564,29 +553,14 @@ func resolveGenres(language string, data *r18Response, result *models.ScraperRes
 }
 
 func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result *models.ScraperResult) {
-	var coverImageURL string
-
-	if data.JacketFullURL != "" {
-		coverImageURL = strings.TrimSpace(data.JacketFullURL)
-	} else if data.Images.JacketImage.Large2 != "" {
-		coverImageURL = strings.TrimSpace(data.Images.JacketImage.Large2)
-	} else if data.Images.JacketImage.Large != "" {
-		coverImageURL = strings.TrimSpace(data.Images.JacketImage.Large)
-	}
+	coverImageURL := strings.TrimSpace(cmp.Or(data.JacketFullURL, data.Images.JacketImage.Large2, data.Images.JacketImage.Large))
 
 	if coverImageURL != "" {
-		coverImageURL = imageutil.NormalizeDMMScreenshotURL(coverImageURL)
-		coverImageURL = imageutil.UpgradeCoverResolution(coverImageURL)
+		coverImageURL = imageutil.UpgradeCoverResolution(imageutil.NormalizeDMMScreenshotURL(coverImageURL))
 		result.CoverURL = coverImageURL
 
 		mediaClient := s.mediaHTTPClient()
-		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(coverImageURL, mediaClient.GetClient())
-		result.ShouldCropPoster = shouldCrop
-		if shouldCrop {
-			result.PosterURL = coverImageURL
-		} else {
-			result.PosterURL = posterURL
-		}
+		scraperutil.ResolveOptimalPoster(result, mediaClient.GetClient())
 
 		if result.PosterURL == coverImageURL && data.ContentID != "" {
 			if awsURL := s.resolveAwsimgsrcPoster(ctx, data.ContentID, mediaClient.GetClient()); awsURL != "" {
@@ -605,21 +579,12 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 		}
 	} else if len(data.Images.SampleImages) > 0 {
 		result.ScreenshotURL = make([]string, 0, len(data.Images.SampleImages))
-		for _, url := range data.Images.SampleImages {
-			result.ScreenshotURL = append(result.ScreenshotURL, imageutil.NormalizeDMMScreenshotURL(url))
+		for _, u := range data.Images.SampleImages {
+			result.ScreenshotURL = append(result.ScreenshotURL, imageutil.NormalizeDMMScreenshotURL(u))
 		}
 	}
 
-	if len(result.ScreenshotURL) > 0 {
-		cfg := placeholder.ConfigFromSettings(&s.Settings, placeholder.DefaultDMMPlaceholderHashes)
-		if cfg.Enabled {
-			filtered, count := placeholder.FilterURLs(ctx, s.mediaHTTPClient(), result.ScreenshotURL, cfg)
-			if count > 0 {
-				logging.Debugf("r18dev: Filtered %d placeholder screenshots", count)
-				result.ScreenshotURL = filtered
-			}
-		}
-	}
+	result.ScreenshotURL = placeholder.FilterDMMURLs(ctx, s.mediaHTTPClient(), &s.Settings, result.ScreenshotURL, "r18dev")
 
 	if len(result.ScreenshotURL) == 0 && result.CoverURL != "" && !placeholder.ShouldSkipFilter(ctx) {
 		if discovered := imageutil.DiscoverScreenshotsCtx(ctx, result.CoverURL, s.mediaHTTPClient().GetClient()); len(discovered) > 0 {
@@ -636,43 +601,21 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 		result.CoverURL = upgradedCover
 	}
 
-	if data.SampleURL != "" {
-		result.TrailerURL = data.SampleURL
-	} else if data.Sample.High != "" {
-		result.TrailerURL = data.Sample.High
-	} else if data.Sample.Low != "" {
-		result.TrailerURL = data.Sample.Low
-	}
+	result.TrailerURL = cmp.Or(data.SampleURL, data.Sample.High, data.Sample.Low)
 }
 
 func normalizeIDWithoutStripping(id string) string {
-	id = strings.ToLower(id)
-	id = strings.ReplaceAll(id, "-", "")
-
-	id = strings.Map(func(r rune) rune {
+	id = strings.ReplaceAll(strings.ToLower(id), "-", "")
+	return strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {
 			return -1
 		}
 		return r
 	}, id)
-
-	return id
 }
 
 func normalizeID(id string) string {
-	id = stripDMMPrefix(id)
-
-	id = strings.ToLower(id)
-	id = strings.ReplaceAll(id, "-", "")
-
-	id = strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return -1
-		}
-		return r
-	}, id)
-
-	return id
+	return normalizeIDWithoutStripping(stripDMMPrefix(id))
 }
 
 func contentIDCoreMatch(contentID, expectedDVDID string) bool {
@@ -870,48 +813,30 @@ func (s *scraper) resolveAwsimgsrcPoster(ctx context.Context, contentID string, 
 	return ""
 }
 
+func formatContentIDParts(prefix, number, suffix string) string {
+	if numberInt, err := strconv.Atoi(number); err == nil {
+		number = fmt.Sprintf("%03d", numberInt)
+	}
+	return strings.ToUpper(prefix) + "-" + number + strings.ToUpper(suffix)
+}
+
 func contentIDToID(contentID string) string {
 	lowered := strings.ToLower(contentID)
-
-	if underscoreMatches := underscorePrefixRegex.FindStringSubmatch(lowered); len(underscoreMatches) == 6 {
-		prefix := strings.ToUpper(underscoreMatches[3])
-		number := underscoreMatches[4]
-		suffix := strings.ToUpper(underscoreMatches[5])
-
-		numberInt, err := strconv.Atoi(number)
-		if err == nil {
-			number = fmt.Sprintf("%03d", numberInt)
-		}
-
-		return prefix + "-" + number + suffix
+	if um := underscorePrefixRegex.FindStringSubmatch(lowered); len(um) == 6 {
+		return formatContentIDParts(um[3], um[4], um[5])
 	}
-
-	matches := contentIDFullRegex.FindStringSubmatch(lowered)
-
-	if len(matches) > 3 {
-		prefix := strings.ToUpper(matches[2])
-		number := matches[3]
+	if matches := contentIDFullRegex.FindStringSubmatch(lowered); len(matches) > 3 {
 		suffix := ""
 		if len(matches) > 4 {
-			suffix = strings.ToUpper(matches[4])
+			suffix = matches[4]
 		}
-
-		numberInt, err := strconv.Atoi(number)
-		if err == nil {
-			number = fmt.Sprintf("%03d", numberInt)
-		}
-
-		return prefix + "-" + number + suffix
+		return formatContentIDParts(matches[2], matches[3], suffix)
 	}
-
 	return strings.ToUpper(contentID)
 }
 
 func getPreferredString(preferred, fallback string) string {
-	if preferred != "" {
-		return preferred
-	}
-	return fallback
+	return cmp.Or(preferred, fallback)
 }
 
 func selectLocalizedString(language, englishValue, japaneseValue string) string {

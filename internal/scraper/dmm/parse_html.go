@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/javinizer/javinizer-go/internal/imageutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/remasterid"
@@ -24,6 +23,7 @@ var (
 	ratingRegex    = regexp.MustCompile(`<strong>(.*)\s?(?:points|点)</strong>`)
 	votesRegex     = regexp.MustCompile(`<p class="d-review__evaluates">.*?<strong>(\d+)</strong>`)
 	genreNameRegex = regexp.MustCompile(`>([^<]+)</a>`)
+	ratingWordMap  = map[string]float64{"One": 1.0, "Two": 2.0, "Three": 3.0, "Four": 4.0, "Five": 5.0}
 )
 
 func (s *scraper) parseHTML(ctx context.Context, doc *goquery.Document, sourceURL string) (*models.ScraperResult, error) {
@@ -76,186 +76,126 @@ func (s *scraper) parseHTMLWithOptions(ctx context.Context, doc *goquery.Documen
 }
 
 func (s *scraper) extractIdentifiers(result *models.ScraperResult, doc *goquery.Document, sourceURL string, verbatim bool) {
-	if cid := extractContentIDFromURL(sourceURL); cid != "" {
-		if verbatim {
-			cid = remasterid.StripRentalSuffix(cid)
-			cid = strings.ToLower(strings.ReplaceAll(cid, "-", ""))
-			result.ContentID = cid
-			result.ID = normalizeID(cid)
-			if marker, series, catalogSuffix, _ := classifyRemasterQuery(cid); marker != "" {
-				if marker == "ai" {
-					result.ID = ""
-				} else if series == remasterid.T28Series {
-					result.ID = t28CidDisplayID(cid)
-				} else if strings.HasSuffix(result.ID, "HD") {
-					result.ID = result.ID[:len(result.ID)-2] + "H"
-				}
-				if pageID := pageRemasterDisplayID(doc, cid, series, marker, catalogSuffix); pageID != "" {
-					result.ID = pageID
-				}
-			}
-			return
-		}
-		cid = stripRentalSuffix(cid)
-		if cleaned := cleanPrefixRegex.ReplaceAllString(strings.ToLower(cid), "$1"); cleaned != "" {
-			cid = cleaned
-		}
+	cid := extractContentIDFromURL(sourceURL)
+	if cid == "" {
+		return
+	}
+	if verbatim {
+		cid = strings.ToLower(strings.ReplaceAll(remasterid.StripRentalSuffix(cid), "-", ""))
 		result.ContentID = cid
 		result.ID = normalizeID(cid)
+		if marker, series, catalogSuffix, _ := classifyRemasterQuery(cid); marker != "" {
+			switch {
+			case marker == "ai":
+				result.ID = ""
+			case series == remasterid.T28Series:
+				result.ID = t28CidDisplayID(cid)
+			case strings.HasSuffix(result.ID, "HD"):
+				result.ID = result.ID[:len(result.ID)-2] + "H"
+			}
+			if pageID := pageRemasterDisplayID(doc, cid, series, marker, catalogSuffix); pageID != "" {
+				result.ID = pageID
+			}
+		}
+		return
 	}
+	cid = stripRentalSuffix(cid)
+	if cleaned := cleanPrefixRegex.ReplaceAllString(strings.ToLower(cid), "$1"); cleaned != "" {
+		cid = cleaned
+	}
+	result.ContentID = cid
+	result.ID = normalizeID(cid)
 }
 
 func (s *scraper) extractTextualMetadata(result *models.ScraperResult, doc *goquery.Document, isNewSite bool, jsonldMetadata map[string]any) {
+	if !isNewSite {
+		jsonldMetadata = nil
+	}
+
 	var japaneseTitle string
 	if isNewSite {
-		if title := getStringFromMetadata(jsonldMetadata, "title"); title != "" {
-			japaneseTitle = title
-		} else {
-			japaneseTitle = scraperutil.CleanString(doc.Find("h1").First().Text())
-			if japaneseTitle == "" {
-				ogTitle, _ := doc.Find(`meta[property="og:title"]`).Attr("content")
-				japaneseTitle = scraperutil.CleanString(ogTitle)
-			}
-		}
+		japaneseTitle = cmp.Or(
+			getStringFromMetadata(jsonldMetadata, "title"),
+			scraperutil.FirstValue(doc,
+				scraperutil.AttrSelector{Selector: "h1"},
+				scraperutil.AttrSelector{Selector: `meta[property="og:title"]`, Attr: "content"},
+			),
+		)
 	} else {
 		japaneseTitle = scraperutil.CleanString(doc.Find("h1#title.item").Text())
 	}
 	result.Title = japaneseTitle
 	result.OriginalTitle = japaneseTitle
-
-	if isNewSite {
-		if desc := getStringFromMetadata(jsonldMetadata, "description"); desc != "" {
-			result.Description = desc
-		} else {
-			result.Description = s.extractDescription(doc, isNewSite)
-		}
-	} else {
-		result.Description = s.extractDescription(doc, isNewSite)
-	}
-
+	result.Description = cmp.Or(getStringFromMetadata(jsonldMetadata, "description"), s.extractDescription(doc, isNewSite))
 	result.Director = s.extractDirector(doc)
-
-	if isNewSite {
-		if maker := getStringFromMetadata(jsonldMetadata, "maker"); maker != "" {
-			result.Maker = maker
-		} else {
-			result.Maker = s.extractMaker(doc, isNewSite)
-		}
-	} else {
-		result.Maker = s.extractMaker(doc, isNewSite)
-	}
-
+	result.Maker = cmp.Or(getStringFromMetadata(jsonldMetadata, "maker"), s.extractMaker(doc, isNewSite))
 	result.Label = s.extractLabel(doc)
-
 	result.Series = s.extractSeries(doc, isNewSite)
 }
 
 func (s *scraper) extractStructuredData(ctx context.Context, result *models.ScraperResult, doc *goquery.Document, sourceURL string, isNewSite bool, jsonldMetadata map[string]any) {
-	if isNewSite {
-		if date := getTimeFromMetadata(jsonldMetadata, "release_date"); date != nil {
-			result.ReleaseDate = date
-		} else if date := s.extractReleaseDate(doc); date != nil {
-			result.ReleaseDate = date
-		}
-	} else {
-		if date := s.extractReleaseDate(doc); date != nil {
-			result.ReleaseDate = date
-		}
+	if !isNewSite {
+		jsonldMetadata = nil
 	}
 
+	result.ReleaseDate = cmp.Or(getTimeFromMetadata(jsonldMetadata, "release_date"), s.extractReleaseDate(doc))
 	result.Runtime = s.extractRuntime(doc)
 
-	if isNewSite {
-		ratingValue := getFloat64FromMetadata(jsonldMetadata, "rating_value")
-		ratingCount := getIntFromMetadata(jsonldMetadata, "rating_count")
-		if ratingValue > 0 || ratingCount > 0 {
-			result.Rating = &models.Rating{
-				Score: ratingValue,
-				Votes: ratingCount,
-			}
-		} else {
-			result.Rating = s.extractRating(doc, isNewSite)
-		}
+	ratingValue := getFloat64FromMetadata(jsonldMetadata, "rating_value")
+	ratingCount := getIntFromMetadata(jsonldMetadata, "rating_count")
+	if ratingValue > 0 || ratingCount > 0 {
+		result.Rating = &models.Rating{Score: ratingValue, Votes: ratingCount}
 	} else {
 		result.Rating = s.extractRating(doc, isNewSite)
 	}
 
-	if isNewSite {
-		if genres := getStringSliceFromMetadata(jsonldMetadata, "genres"); len(genres) > 0 {
-			result.Genres = genres
-		} else {
-			result.Genres = s.extractGenres(doc)
-		}
+	if genres := getStringSliceFromMetadata(jsonldMetadata, "genres"); len(genres) > 0 {
+		result.Genres = genres
 	} else {
 		result.Genres = s.extractGenres(doc)
 	}
 
 	isMonthlyPage := !isNewSite && strings.Contains(sourceURL, "/monthly/")
-
-	if s.scrapeActress && !isMonthlyPage {
-		if isNewSite {
-			result.Actresses = s.extractActressesFromStreamingPage(ctx, doc)
-			logging.Debugf("DMM: Extracted %d actresses from streaming page", len(result.Actresses))
-		} else {
-			result.Actresses = s.extractActresses(ctx, doc)
-			logging.Debugf("DMM: Extracted %d actresses", len(result.Actresses))
-		}
-	} else if isMonthlyPage {
+	switch {
+	case isMonthlyPage:
 		logging.Debug("DMM: Skipping actress extraction (monthly page - no actress data)")
-	} else {
+	case !s.scrapeActress:
 		logging.Debug("DMM: Skipping actress extraction (scrape_actress=false)")
+	case isNewSite:
+		result.Actresses = s.extractActressesFromStreamingPage(ctx, doc)
+		logging.Debugf("DMM: Extracted %d actresses from streaming page", len(result.Actresses))
+	default:
+		result.Actresses = s.extractActresses(ctx, doc)
+		logging.Debugf("DMM: Extracted %d actresses", len(result.Actresses))
 	}
 }
 
 func (s *scraper) extractMediaFields(ctx context.Context, result *models.ScraperResult, doc *goquery.Document, sourceURL string, isNewSite bool, jsonldMetadata map[string]any) {
-	if isNewSite {
-		if coverURL := getStringFromMetadata(jsonldMetadata, "cover_url"); coverURL != "" {
-			result.CoverURL = coverURL
-		} else {
-			result.CoverURL = s.extractCoverURL(doc, isNewSite, result.ContentID)
-		}
-	} else {
-		result.CoverURL = s.extractCoverURL(doc, isNewSite, result.ContentID)
+	if !isNewSite {
+		jsonldMetadata = nil
 	}
 
+	result.CoverURL = cmp.Or(getStringFromMetadata(jsonldMetadata, "cover_url"), s.extractCoverURL(doc, isNewSite, result.ContentID))
+
 	if !isNewSite && strings.Contains(result.CoverURL, "/mono/movie/") {
-		pageCID := result.ContentID
-		if m := dmmCIDRegex.FindStringSubmatch(sourceURL); len(m) > 1 {
-			pageCID = m[1]
-		}
+		pageCID := cmp.Or(scraperutil.FirstRegexGroup(sourceURL, dmmCIDRegex), result.ContentID)
 		if digitalCover := s.findDigitalCoverURL(ctx, result.ID, pageCID); digitalCover != "" {
 			result.CoverURL = digitalCover
 		}
 	}
 
 	if result.CoverURL != "" {
-		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(result.CoverURL, s.imageClient(s.mediaClient).GetClient())
-		result.ShouldCropPoster = shouldCrop
-		if shouldCrop {
-			result.PosterURL = result.CoverURL
-		} else {
-			result.PosterURL = posterURL
-		}
+		scraperutil.ResolveOptimalPoster(result, s.imageClient(s.mediaClient).GetClient())
 	}
 
-	var screenshots []string
-	if isNewSite {
-		if ss := getStringSliceFromMetadata(jsonldMetadata, "screenshots"); len(ss) > 0 {
-			screenshots = ss
-		} else {
-			screenshots = s.extractScreenshots(doc, isNewSite)
-		}
-	} else {
+	screenshots := getStringSliceFromMetadata(jsonldMetadata, "screenshots")
+	if len(screenshots) == 0 {
 		screenshots = s.extractScreenshots(doc, isNewSite)
 	}
 	result.ScreenshotURL = s.filterPlaceholderScreenshots(ctx, screenshots)
 
 	if isNewSite {
-		if trailerURL := getStringFromMetadata(jsonldMetadata, "trailer_url"); trailerURL != "" {
-			result.TrailerURL = trailerURL
-		} else {
-			result.TrailerURL = s.extractTrailerURLNewSite(doc)
-		}
+		result.TrailerURL = cmp.Or(getStringFromMetadata(jsonldMetadata, "trailer_url"), s.extractTrailerURLNewSite(doc))
 	} else {
 		result.TrailerURL = s.extractTrailerURL(doc, sourceURL)
 	}
@@ -265,92 +205,62 @@ func (s *scraper) extractDescription(doc *goquery.Document, isNewSite bool) stri
 	if isNewSite {
 		return s.extractDescriptionNewSite(doc)
 	}
-
-	desc := doc.Find("div.mg-b20.lh4 p.mg-b20").Text()
-	if desc == "" {
-		desc = doc.Find("div.mg-b20.lh4").Text()
-	}
-	return scraperutil.CleanString(desc)
+	return scraperutil.CleanString(cmp.Or(doc.Find("div.mg-b20.lh4 p.mg-b20").Text(), doc.Find("div.mg-b20.lh4").Text()))
 }
 
 func (s *scraper) extractReleaseDate(doc *goquery.Document) *time.Time {
-	dateStr := dateRegex.FindString(doc.Text())
-
-	if dateStr != "" {
-		t, err := time.Parse("2006/01/02", dateStr)
-		if err == nil {
-			return &t
-		}
+	if dateStr := dateRegex.FindString(doc.Text()); dateStr != "" {
+		return scraperutil.ParseDate(dateStr)
 	}
 	return nil
 }
 
 func (s *scraper) extractRuntime(doc *goquery.Document) int {
-	matches := runtimeRegex.FindStringSubmatch(doc.Text())
-
-	if len(matches) > 1 {
-		runtime, _ := strconv.Atoi(matches[1])
+	if raw := scraperutil.FirstRegexGroup(doc.Text(), runtimeRegex); raw != "" {
+		runtime, _ := strconv.Atoi(raw)
 		return runtime
 	}
 	return 0
 }
 
-func (s *scraper) extractDirector(doc *goquery.Document) string {
-	var director string
-	doc.Find("a[href*='?director='], a[href*='/article=director/id=']").Each(func(i int, sel *goquery.Selection) {
-		if director == "" {
-			director = scraperutil.CleanString(sel.Text())
-		}
+func extractArticleLink(doc *goquery.Document, key string) string {
+	sel := fmt.Sprintf("a[href*='?%s='], a[href*='/article=%s/id=']", key, key)
+	var value string
+	doc.Find(sel).EachWithBreak(func(_ int, s *goquery.Selection) bool {
+		value = scraperutil.CleanString(s.Text())
+		return value == ""
 	})
-	return director
+	return value
+}
+
+func (s *scraper) extractDirector(doc *goquery.Document) string {
+	return extractArticleLink(doc, "director")
 }
 
 func (s *scraper) extractMaker(doc *goquery.Document, isNewSite bool) string {
 	if isNewSite {
 		return s.extractMakerNewSite(doc)
 	}
-
-	var maker string
-	doc.Find("a[href*='?maker='], a[href*='/article=maker/id=']").Each(func(i int, sel *goquery.Selection) {
-		if maker == "" {
-			maker = scraperutil.CleanString(sel.Text())
-		}
-	})
-	return maker
+	return extractArticleLink(doc, "maker")
 }
 
 func (s *scraper) extractLabel(doc *goquery.Document) string {
-	var label string
-	doc.Find("a[href*='?label='], a[href*='/article=label/id=']").Each(func(i int, sel *goquery.Selection) {
-		if label == "" {
-			label = scraperutil.CleanString(sel.Text())
-		}
-	})
-	return label
+	return extractArticleLink(doc, "label")
 }
 
 func (s *scraper) extractSeries(doc *goquery.Document, isNewSite bool) string {
 	if isNewSite {
 		return s.extractSeriesNewSite(doc)
 	}
-
 	html, _ := doc.Html()
-	matches := seriesRegex.FindStringSubmatch(html)
-
-	if len(matches) > 1 {
-		return scraperutil.CleanString(matches[1])
-	}
-	return ""
+	return scraperutil.CleanString(scraperutil.FirstRegexGroup(html, seriesRegex))
 }
 
 func (s *scraper) extractRating(doc *goquery.Document, isNewSite bool) *models.Rating {
 	if isNewSite {
 		rating, votes := s.extractRatingNewSite(doc)
 		if rating > 0 || votes > 0 {
-			return &models.Rating{
-				Score: rating,
-				Votes: votes,
-			}
+			return &models.Rating{Score: rating, Votes: votes}
 		}
 		return nil
 	}
@@ -360,39 +270,28 @@ func (s *scraper) extractRating(doc *goquery.Document, isNewSite bool) *models.R
 		rating, _ = strconv.ParseFloat(strings.TrimSpace(scoreSel.Text()), 64)
 	} else {
 		html, _ := doc.Html()
-		if matches := ratingRegex.FindStringSubmatch(html); len(matches) > 1 {
-			ratingStr := matches[1]
-			ratingMap := map[string]float64{
-				"One":   1.0,
-				"Two":   2.0,
-				"Three": 3.0,
-				"Four":  4.0,
-				"Five":  5.0,
-			}
-			if val, exists := ratingMap[ratingStr]; exists {
+		if ratingStr := scraperutil.FirstRegexGroup(html, ratingRegex); ratingStr != "" {
+			if val, exists := ratingWordMap[ratingStr]; exists {
 				rating = val
 			} else {
 				rating, _ = strconv.ParseFloat(ratingStr, 64)
 			}
 		}
 	}
-	rating = rating * 2
+	rating *= 2
 
 	var votes int
 	if votesSel := doc.Find(".dcd-review__evaluates strong").First(); votesSel.Length() > 0 {
 		votes, _ = strconv.Atoi(strings.TrimSpace(votesSel.Text()))
 	} else {
 		html, _ := doc.Html()
-		if votesMatches := votesRegex.FindStringSubmatch(html); len(votesMatches) > 1 {
-			votes, _ = strconv.Atoi(votesMatches[1])
+		if votesStr := scraperutil.FirstRegexGroup(html, votesRegex); votesStr != "" {
+			votes, _ = strconv.Atoi(votesStr)
 		}
 	}
 
 	if rating > 0 || votes > 0 {
-		return &models.Rating{
-			Score: rating,
-			Votes: votes,
-		}
+		return &models.Rating{Score: rating, Votes: votes}
 	}
 	return nil
 }
@@ -400,32 +299,18 @@ func (s *scraper) extractRating(doc *goquery.Document, isNewSite bool) *models.R
 func (s *scraper) extractGenres(doc *goquery.Document) []string {
 	genres := make([]string, 0)
 	html, _ := doc.Html()
-
-	if strings.Contains(html, "Genre:") || strings.Contains(html, "ジャンル：") {
-		genreSection := ""
-		parts := strings.Split(html, "Genre:")
-		if len(parts) < 2 {
-			parts = strings.Split(html, "ジャンル：")
-		}
-
-		if len(parts) >= 2 {
-			endParts := strings.Split(parts[1], "</tr>")
-			if len(endParts) > 0 {
-				genreSection = endParts[0]
-			}
-		}
-
-		matches := genreNameRegex.FindAllStringSubmatch(genreSection, -1)
-
-		for _, match := range matches {
-			if len(match) > 1 {
-				genre := scraperutil.CleanString(match[1])
-				if genre != "" {
-					genres = append(genres, genre)
-				}
-			}
+	_, after, ok := strings.Cut(html, "Genre:")
+	if !ok {
+		_, after, ok = strings.Cut(html, "ジャンル：")
+	}
+	if !ok {
+		return genres
+	}
+	genreSection, _, _ := strings.Cut(after, "</tr>")
+	for _, match := range genreNameRegex.FindAllStringSubmatch(genreSection, -1) {
+		if genre := scraperutil.CleanString(match[1]); genre != "" {
+			genres = append(genres, genre)
 		}
 	}
-
 	return genres
 }

@@ -51,16 +51,14 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 
 	base := scraperutil.NewBaseScraper("JavDB", defaultBaseURL, settings, result)
 	base.Settings = settings.Clone()
-	s := &scraper{
-		BaseScraper:  base,
-		flaresolverr: result.FlareSolverr,
-	}
-
 	if settings.UseFlareSolverr && result.FlareSolverr == nil {
 		logging.Warn("JavDB: use_flaresolverr=true but no FlareSolverr client is configured")
 	}
 
-	return s
+	return &scraper{
+		BaseScraper:  base,
+		flaresolverr: result.FlareSolverr,
+	}
 }
 
 func (s *scraper) Name() string { return "javdb" }
@@ -77,14 +75,14 @@ func (s *scraper) Close() error {
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
-	baseURL := s.BaseURL
-	if baseURL == "" {
-		baseURL = defaultBaseURL
+	baseHost := s.BaseURL
+	if baseHost == "" {
+		baseHost = defaultBaseURL
 	}
-	if parsedBase, err := url.Parse(baseURL); err == nil {
-		baseURL = parsedBase.Hostname()
+	if parsedBase, err := url.Parse(baseHost); err == nil {
+		baseHost = parsedBase.Hostname()
 	}
-	return scraperutil.URLMatchesHost(rawURL, baseURL)
+	return scraperutil.URLMatchesHost(rawURL, baseHost)
 }
 
 func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
@@ -92,19 +90,32 @@ func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to parse JavDB URL: %w", err)
 	}
-	matches := javdbVideoPathRegex.FindStringSubmatch(u.Path)
-	if len(matches) > 1 {
-		return matches[1], nil
+	if id := scraperutil.FirstRegexGroup(u.Path, javdbVideoPathRegex); id != "" {
+		return id, nil
 	}
-
 	return "", fmt.Errorf("failed to extract ID from JavDB URL")
+}
+
+func (s *scraper) retrySparseDetail(ctx context.Context, detailURL, fallbackID string, nonDetailErr error) (*models.ScraperResult, error) {
+	retryHTML, err := s.fetchPageDirectCtx(ctx, detailURL)
+	if err != nil {
+		return nil, fmt.Errorf("parsed sparse detail page and direct retry failed: %w", err)
+	}
+	retryDoc, err := scraperutil.ParseHTMLDocument(retryHTML, "failed to parse retried detail page HTML")
+	if err != nil {
+		return nil, err
+	}
+	retryResult := s.parseDetailPage(retryDoc, detailURL, fallbackID)
+	if !hasDetailMetadata(retryResult, fallbackID) {
+		return nil, nonDetailErr
+	}
+	return retryResult, nil
 }
 
 func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.ScraperResult, error) {
 	if !s.CanHandleURL(urlStr) {
 		return nil, models.NewScraperNotFoundError("JavDB", "URL not handled by JavDB scraper")
 	}
-
 	if !s.Enabled {
 		return nil, fmt.Errorf("JavDB scraper is disabled")
 	}
@@ -115,7 +126,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 		videoID = ""
 	}
 
-	html, err := s.fetchPageCtx(ctx, urlStr)
+	pageHTML, err := s.fetchPageCtx(ctx, urlStr)
 	if err != nil {
 		if scraperErr, ok := models.AsScraperError(err); ok {
 			return nil, scraperErr
@@ -123,26 +134,17 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 		return nil, fmt.Errorf("failed to fetch JavDB page: %w", err)
 	}
 
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	doc, err := scraperutil.ParseHTMLDocument(pageHTML, "failed to parse JavDB HTML")
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse JavDB HTML: %w", err)
+		return nil, err
 	}
 
 	result := s.parseDetailPage(doc, urlStr, videoID)
-
 	if !hasDetailMetadata(result, videoID) {
 		logging.Warnf("JavDB ScrapeURL: Parsed sparse detail response, retrying via direct request")
-		retryHTML, err := s.fetchPageDirectCtx(ctx, urlStr)
+		result, err = s.retrySparseDetail(ctx, urlStr, videoID, models.NewScraperNotFoundError("JavDB", fmt.Sprintf("non-detail content for %s", urlStr)))
 		if err != nil {
-			return nil, fmt.Errorf("parsed sparse detail page and direct retry failed: %w", err)
-		}
-		retryDoc, err := goquery.NewDocumentFromReader(strings.NewReader(retryHTML))
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse retried detail page HTML: %w", err)
-		}
-		result = s.parseDetailPage(retryDoc, urlStr, videoID)
-		if !hasDetailMetadata(result, videoID) {
-			return nil, models.NewScraperNotFoundError("JavDB", fmt.Sprintf("non-detail content for %s", urlStr))
+			return nil, err
 		}
 	}
 
@@ -180,13 +182,12 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		directURL := fmt.Sprintf("%s/v/%s", s.BaseURL, cleanID)
 		logging.Debugf("JavDB: ID '%s' looks like video code, trying direct URL: %s", cleanID, directURL)
 
-		html, err := s.fetchPageCtx(ctx, directURL)
+		pageHTML, err := s.fetchPageCtx(ctx, directURL)
 		if errors.Is(err, errCountryRestricted) {
 			return nil, err
 		}
 		if err == nil {
-			doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
-			if err == nil {
+			if doc, parseErr := goquery.NewDocumentFromReader(strings.NewReader(pageHTML)); parseErr == nil {
 				result := s.parseDetailPage(doc, directURL, cleanID)
 				if hasDetailMetadata(result, cleanID) {
 					logging.Debugf("JavDB: Found movie via direct URL: %s", directURL)
@@ -202,18 +203,17 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, err
 	}
 
-	html, err := s.fetchPageCtx(ctx, detailURL)
+	pageHTML, err := s.fetchPageCtx(ctx, detailURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch detail page: %w", err)
 	}
 
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	doc, err := scraperutil.ParseHTMLDocument(pageHTML, "failed to parse detail page HTML")
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse detail page HTML: %w", err)
+		return nil, err
 	}
 
 	result := s.parseDetailPage(doc, detailURL, selectedID)
-
 	if !detailIdentityMatchesQuery(result, selectedID) {
 		return nil, models.NewScraperNotFoundError("JavDB", fmt.Sprintf("JavDB page for %s publishes a different release", id))
 	}
@@ -222,17 +222,9 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	}
 
 	logging.Warnf("JavDB: Parsed sparse detail response for %s, retrying via direct request", detailURL)
-	retryHTML, err := s.fetchPageDirectCtx(ctx, detailURL)
+	retryResult, err := s.retrySparseDetail(ctx, detailURL, selectedID, fmt.Errorf("JavDB returned non-detail content for %s", detailURL))
 	if err != nil {
-		return nil, fmt.Errorf("parsed sparse detail page and direct retry failed: %w", err)
-	}
-	retryDoc, err := goquery.NewDocumentFromReader(strings.NewReader(retryHTML))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse retried detail page HTML: %w", err)
-	}
-	retryResult := s.parseDetailPage(retryDoc, detailURL, selectedID)
-	if !hasDetailMetadata(retryResult, selectedID) {
-		return nil, fmt.Errorf("JavDB returned non-detail content for %s", detailURL)
+		return nil, err
 	}
 	if !detailIdentityMatchesQuery(retryResult, selectedID) {
 		return nil, models.NewScraperNotFoundError("JavDB", fmt.Sprintf("JavDB page for %s publishes a different release", id))
@@ -246,14 +238,14 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 		return "", "", err
 	}
 
-	html, err := s.fetchPageCtx(ctx, searchURL)
+	pageHTML, err := s.fetchPageCtx(ctx, searchURL)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to fetch search page: %w", err)
 	}
 
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	doc, err := scraperutil.ParseHTMLDocument(pageHTML, "failed to parse search page HTML")
 	if err != nil {
-		return "", "", fmt.Errorf("failed to parse search page HTML: %w", err)
+		return "", "", err
 	}
 
 	targetID := normalizeIDForCompare(id)
@@ -269,9 +261,8 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 	)
 
 	bridgedCandidates := make(map[string]bool)
-	doc.Find(".movie-list .item").EachWithBreak(func(i int, item *goquery.Selection) bool {
-		link := item.Find("a[href]").First()
-		href, exists := link.Attr("href")
+	doc.Find(".movie-list .item").EachWithBreak(func(_ int, item *goquery.Selection) bool {
+		href, exists := item.Find("a[href]").First().Attr("href")
 		if !exists {
 			return true
 		}
@@ -286,20 +277,20 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 			var match idMatchType
 			if markerQuery {
 				match = remasterFoldMatchRank(c, foldedTargetKey)
+				if match == idMatchVariant {
+					match = idMatchNone
+				}
+				if match != idMatchNone && ((foldedTargetKey.rawCID && foldedTargetKey.marker == "AI") || foldedTargetKey.compactDisplaySeries != "") {
+					candidateKey := foldRemasterMarkerKey(c)
+					literalCompact := candidateKey.compactDisplaySeries != "" && candidateKey.compact == foldedTargetKey.compact
+					if !candidateKey.rawCID || (foldedTargetKey.compactDisplaySeries != "" && !literalCompact) {
+						match = idMatchNormalized
+						key := candidateKey.series + ":" + remasterid.TrimNumberZeros(candidateKey.number) + ":" + candidateKey.catalogSuffix + ":" + scraperutil.ResolveURL(s.BaseURL, href)
+						bridgedCandidates[key] = true
+					}
+				}
 			} else {
 				match = idMatchRank(c, targetID)
-			}
-			if markerQuery && match == idMatchVariant {
-				match = idMatchNone
-			}
-			if markerQuery && match != idMatchNone && ((foldedTargetKey.rawCID && foldedTargetKey.marker == "AI") || foldedTargetKey.compactDisplaySeries != "") {
-				candidateKey := foldRemasterMarkerKey(c)
-				literalCompact := candidateKey.compactDisplaySeries != "" && candidateKey.compact == foldedTargetKey.compact
-				if !candidateKey.rawCID || (foldedTargetKey.compactDisplaySeries != "" && !literalCompact) {
-					match = idMatchNormalized
-					key := candidateKey.series + ":" + remasterid.TrimNumberZeros(candidateKey.number) + ":" + candidateKey.catalogSuffix + ":" + scraperutil.ResolveURL(s.BaseURL, href)
-					bridgedCandidates[key] = true
-				}
 			}
 			if match > bestMatch {
 				bestMatch = match
@@ -326,10 +317,9 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 	detailLinks := make([]fallbackDetailLink, 0, 1)
 	doc.Find(".movie-list .item a[href]").Each(func(_ int, sel *goquery.Selection) {
 		if href, ok := sel.Attr("href"); ok && strings.Contains(href, "/v/") {
-			uid := strings.TrimSpace(sel.Closest(".item").Find(".uid").First().Text())
 			detailLinks = append(detailLinks, fallbackDetailLink{
 				url: scraperutil.ResolveURL(s.BaseURL, href),
-				uid: uid,
+				uid: strings.TrimSpace(sel.Closest(".item").Find(".uid").First().Text()),
 			})
 		}
 	})
@@ -352,7 +342,7 @@ func (s *scraper) validateFetchURL(targetURL string) error {
 	if host == "" {
 		return models.NewScraperStatusError("JavDB", 0, "empty hostname")
 	}
-	if host == "javdb.com" || strings.HasSuffix(host, ".javdb.com") {
+	if scraperutil.MatchesHostSuffix(host, "javdb.com") {
 		return nil
 	}
 	if s.BaseURL != "" {
@@ -379,8 +369,8 @@ func (s *scraper) sessionFetchOptions(directOnly bool) scraperutil.SessionFetchO
 		Cookies:      &s.cookies,
 		ValidateURL:  s.validateFetchURL,
 		RedactURL:    scraperutil.RedactSourceURL,
-		CheckBlocked: func(html string) error {
-			if isCountryRestrictionPage(html) {
+		CheckBlocked: func(pageHTML string) error {
+			if isCountryRestrictionPage(pageHTML) {
 				return countryRestrictionError()
 			}
 			return nil
@@ -431,19 +421,10 @@ func hasDetailMetadata(result *models.ScraperResult, fallbackID string) bool {
 	if result == nil {
 		return false
 	}
-	if result.CoverURL != "" ||
-		result.Runtime > 0 ||
-		result.ReleaseDate != nil ||
-		result.Director != "" ||
-		result.Maker != "" ||
-		result.Label != "" ||
-		result.Series != "" ||
-		len(result.Actresses) > 0 ||
-		len(result.Genres) > 0 ||
-		len(result.ScreenshotURL) > 0 {
-		return true
-	}
-	return strings.TrimSpace(result.Title) != "" && !idsMatch(result.Title, fallbackID)
+	return result.CoverURL != "" || result.Runtime > 0 || result.ReleaseDate != nil ||
+		result.Director != "" || result.Maker != "" || result.Label != "" || result.Series != "" ||
+		len(result.Actresses) > 0 || len(result.Genres) > 0 || len(result.ScreenshotURL) > 0 ||
+		(strings.TrimSpace(result.Title) != "" && !idsMatch(result.Title, fallbackID))
 }
 
 func detailIdentityMatchesQuery(result *models.ScraperResult, query string) bool {
@@ -477,44 +458,43 @@ type castRouterContext struct {
 }
 
 func newLabelRouter(result *models.ScraperResult) *labelRouter {
-	castCtx := &castRouterContext{}
-	r := &labelRouter{result: result, castCtx: castCtx}
-
-	r.routes = []labelRoute{
-		{keys: []string{"番號", "番号", "識別碼", "识别码", "ID"}, handle: func(_ string, _ *goquery.Selection, valueText string) {
-			if result.ID == "" && valueText != "" {
-				result.ID = valueText
-			}
-		}},
-		{keys: []string{"日期", "發行日期", "发行日期", "release"}, handle: func(_ string, _ *goquery.Selection, valueText string) {
-			if t := scraperutil.ParseDate(valueText); t != nil {
-				result.ReleaseDate = t
-			}
-		}},
-		{keys: []string{"時長", "长度", "長度", "runtime", "length", "duration"}, handle: func(_ string, _ *goquery.Selection, valueText string) {
-			result.Runtime = parseRuntime(valueText)
-		}},
-		{keys: []string{"導演", "导演", "director"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
-			result.Director = extractFirstText(valueNode)
-		}},
-		{keys: []string{"片商", "maker", "studio"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
-			result.Maker = extractFirstText(valueNode)
-		}},
-		{keys: []string{"發行", "发行", "label", "publisher"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
-			result.Label = extractFirstText(valueNode)
-		}},
-		{keys: []string{"系列", "series"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
-			result.Series = extractFirstText(valueNode)
-		}},
-		{keys: []string{"評分", "评分", "rating", "score"}, handle: func(_ string, _ *goquery.Selection, valueText string) {
-			result.Rating = parseRating(valueText)
-		}},
-		{keys: []string{"類別", "类别", "genre", "tag", "tags"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
-			result.Genres = extractStringList(valueNode)
-		}},
+	return &labelRouter{
+		result:  result,
+		castCtx: &castRouterContext{},
+		routes: []labelRoute{
+			{keys: []string{"番號", "番号", "識別碼", "识别码", "ID"}, handle: func(_ string, _ *goquery.Selection, valueText string) {
+				if result.ID == "" && valueText != "" {
+					result.ID = valueText
+				}
+			}},
+			{keys: []string{"日期", "發行日期", "发行日期", "release"}, handle: func(_ string, _ *goquery.Selection, valueText string) {
+				if t := scraperutil.ParseDate(valueText); t != nil {
+					result.ReleaseDate = t
+				}
+			}},
+			{keys: []string{"時長", "长度", "長度", "runtime", "length", "duration"}, handle: func(_ string, _ *goquery.Selection, valueText string) {
+				result.Runtime = parseRuntime(valueText)
+			}},
+			{keys: []string{"導演", "导演", "director"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
+				result.Director = extractFirstText(valueNode)
+			}},
+			{keys: []string{"片商", "maker", "studio"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
+				result.Maker = extractFirstText(valueNode)
+			}},
+			{keys: []string{"發行", "发行", "label", "publisher"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
+				result.Label = extractFirstText(valueNode)
+			}},
+			{keys: []string{"系列", "series"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
+				result.Series = extractFirstText(valueNode)
+			}},
+			{keys: []string{"評分", "评分", "rating", "score"}, handle: func(_ string, _ *goquery.Selection, valueText string) {
+				result.Rating = parseRating(valueText)
+			}},
+			{keys: []string{"類別", "类别", "genre", "tag", "tags"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
+				result.Genres = extractStringList(valueNode)
+			}},
+		},
 	}
-
-	return r
 }
 
 func (lr *labelRouter) dispatch(label string, valueNode *goquery.Selection, valueText string) bool {
@@ -535,34 +515,30 @@ func (lr *labelRouter) dispatchCast(label string, valueNode *goquery.Selection) 
 			lr.castCtx.hasFemaleActressRow = true
 		}
 	case castLabelGeneric:
-		if lr.castCtx.hasFemaleActressRow || len(lr.result.Actresses) > 0 {
-			return
+		if !lr.castCtx.hasFemaleActressRow && len(lr.result.Actresses) == 0 {
+			if actresses := extractActresses(valueNode); len(actresses) > 0 {
+				lr.result.Actresses = actresses
+			}
 		}
-		if actresses := extractActresses(valueNode); len(actresses) > 0 {
-			lr.result.Actresses = actresses
-		}
-	case castLabelMale:
 	}
 }
 
 func (s *scraper) parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *models.ScraperResult {
 	result := &models.ScraperResult{
-		Source:    s.Name(),
-		SourceURL: sourceURL,
-		Language:  "ja",
+		Source:           s.Name(),
+		SourceURL:        sourceURL,
+		Language:         "ja",
+		ShouldCropPoster: true,
 	}
 
 	titleNode := doc.Find(".title.is-4").First()
 	fullTitle := scraperutil.CleanString(titleNode.Text())
-	idFromTitle := scraperutil.CleanString(titleNode.Find("strong").First().Text())
-	if idFromTitle != "" {
+	if idFromTitle := scraperutil.CleanString(titleNode.Find("strong").First().Text()); idFromTitle != "" {
 		result.ID = idFromTitle
 	}
-
 	if fullTitle != "" && result.ID != "" {
 		fullTitle = strings.TrimSpace(strings.TrimPrefix(fullTitle, result.ID))
 	}
-
 	if fullTitle == "" {
 		fullTitle = scraperutil.CleanString(doc.Find("meta[property='og:title']").AttrOr("content", ""))
 	}
@@ -575,27 +551,18 @@ func (s *scraper) parseDetailPage(doc *goquery.Document, sourceURL, fallbackID s
 		".video-meta-panel img.video-cover",
 	}, s.BaseURL)
 	result.PosterURL = result.CoverURL
-	result.ShouldCropPoster = true
 	result.TrailerURL = extractTrailerURL(doc, s.BaseURL)
 	result.ScreenshotURL = extractScreenshotURLs(doc, s.BaseURL)
-
-	description := scraperutil.CleanString(doc.Find("span[itemprop='description']").First().Text())
-	if description == "" {
-		description = scraperutil.CleanString(doc.Find(".movie-panel-info .movie-description").First().Text())
-	}
-	result.Description = description
+	result.Description = scraperutil.FirstText(doc, "span[itemprop='description']", ".movie-panel-info .movie-description")
 
 	router := newLabelRouter(result)
-
 	doc.Find(".movie-panel-info .panel-block").Each(func(_ int, block *goquery.Selection) {
 		label := normalizeLabel(block.Find("strong").First().Text())
 		valueNode := block.Find(".value").First()
 		if valueNode.Length() == 0 {
 			valueNode = block
 		}
-		valueText := scraperutil.CleanString(valueNode.Text())
-
-		if !router.dispatch(label, valueNode, valueText) {
+		if !router.dispatch(label, valueNode, scraperutil.CleanString(valueNode.Text())) {
 			router.dispatchCast(label, valueNode)
 		}
 	})
@@ -640,36 +607,29 @@ func idMatchRank(candidate, target string) idMatchType {
 	if c == t {
 		return idMatchExact
 	}
-
-	cNoPadding := trimNumericPadding(c)
-	tNoPadding := trimNumericPadding(t)
+	cNoPadding, tNoPadding := trimNumericPadding(c), trimNumericPadding(t)
 	if cNoPadding == tNoPadding {
 		return idMatchNormalized
 	}
-
 	if trimVariantSuffix(cNoPadding) == trimVariantSuffix(tNoPadding) {
 		return idMatchVariant
 	}
-
 	return idMatchNone
 }
 
 func trimNumericPadding(id string) string {
-	var prefix strings.Builder
-	var number strings.Builder
-	var suffix strings.Builder
+	var prefix, number, suffix strings.Builder
 	seenDigit := false
 	for _, r := range id {
-		if unicode.IsDigit(r) {
+		switch {
+		case unicode.IsDigit(r):
 			seenDigit = true
 			number.WriteRune(r)
-			continue
-		}
-		if !seenDigit {
+		case !seenDigit:
 			prefix.WriteRune(r)
-			continue
+		default:
+			suffix.WriteRune(r)
 		}
-		suffix.WriteRune(r)
 	}
 	if number.Len() == 0 {
 		return id
@@ -682,32 +642,25 @@ func trimNumericPadding(id string) string {
 }
 
 func trimVariantSuffix(id string) string {
-	if len(id) < 2 {
-		return id
-	}
-	last := id[len(id)-1]
-	prev := id[len(id)-2]
-	if last >= 'A' && last <= 'Z' && prev >= '0' && prev <= '9' {
+	if len(id) >= 2 && id[len(id)-1] >= 'A' && id[len(id)-1] <= 'Z' && id[len(id)-2] >= '0' && id[len(id)-2] <= '9' {
 		return id[:len(id)-1]
 	}
 	return id
 }
 
 func remasterMarkerSuffix(id string) string {
-	_, _, marker, ok := remasterid.SplitMarkerTailUpper(normalizeIDForCompare(id))
-	if !ok {
-		return ""
+	if _, _, marker, ok := remasterid.SplitMarkerTailUpper(normalizeIDForCompare(id)); ok {
+		return marker
 	}
-	return marker
+	return ""
 }
 
 func foldRemasterMarkerID(id string) string {
 	normalized := normalizeIDForCompare(id)
-	base, catalogSuffix, marker, ok := remasterid.SplitMarkerTailUpper(normalized)
-	if !ok {
-		return normalized
+	if base, catalogSuffix, marker, ok := remasterid.SplitMarkerTailUpper(normalized); ok {
+		return base + catalogSuffix + remasterid.FoldMarker(marker)
 	}
-	return base + catalogSuffix + remasterid.FoldMarker(marker)
+	return normalized
 }
 
 type remasterFoldKey struct {
@@ -734,8 +687,7 @@ func foldRemasterMarkerKey(id string) remasterFoldKey {
 			return key
 		}
 	}
-	normalized := normalizeIDForCompare(lower)
-	base, suffix, marker, ok := remasterid.SplitMarkerTailUpper(normalized)
+	base, suffix, marker, ok := remasterid.SplitMarkerTailUpper(normalizeIDForCompare(lower))
 	if !ok {
 		return key
 	}
@@ -798,10 +750,7 @@ func remasterFoldMatchRank(candidate string, target remasterFoldKey) idMatchType
 		if c.number == target.number {
 			return idMatchExact
 		}
-		if remasterid.TrimNumberZeros(c.number) == remasterid.TrimNumberZeros(target.number) {
-			return idMatchNormalized
-		}
-		if target.rawCID && target.marker == "AI" && !c.rawCID {
+		if remasterid.TrimNumberZeros(c.number) == remasterid.TrimNumberZeros(target.number) || (target.rawCID && target.marker == "AI" && !c.rawCID) {
 			return idMatchNormalized
 		}
 		return idMatchNone
@@ -810,19 +759,11 @@ func remasterFoldMatchRank(candidate string, target remasterFoldKey) idMatchType
 }
 
 func normalizeLabel(s string) string {
-	s = scraperutil.CleanString(s)
-	s = strings.TrimSuffix(s, ":")
-	s = strings.TrimSuffix(s, "：")
-	return strings.ToLower(s)
+	return strings.ToLower(strings.TrimRight(scraperutil.CleanString(s), ":："))
 }
 
 func labelContains(label string, keys ...string) bool {
-	for _, k := range keys {
-		if strings.Contains(label, strings.ToLower(k)) {
-			return true
-		}
-	}
-	return false
+	return scraperutil.LabelContainsAny(label, keys...)
 }
 
 type castLabelKind int
@@ -835,16 +776,16 @@ const (
 )
 
 func classifyCastLabel(label string) castLabelKind {
-	if labelContains(label, "male actor", "male actors", "男優", "男演员", "男演員") {
+	switch {
+	case labelContains(label, "male actor", "male actors", "男優", "男演员", "男演員"):
 		return castLabelMale
-	}
-	if labelContains(label, "女優", "女优", "actress", "actress(es)") {
+	case labelContains(label, "女優", "女优", "actress", "actress(es)"):
 		return castLabelFemale
-	}
-	if labelContains(label, "演員", "演员", "actor", "actor(s)", "出演者", "cast") {
+	case labelContains(label, "演員", "演员", "actor", "actor(s)", "出演者", "cast"):
 		return castLabelGeneric
+	default:
+		return castLabelUnknown
 	}
-	return castLabelUnknown
 }
 
 func extractFirstText(sel *goquery.Selection) string {
@@ -855,11 +796,7 @@ func extractFirstText(sel *goquery.Selection) string {
 }
 
 func parseRuntime(s string) int {
-	matches := runtimeRegex.FindStringSubmatch(scraperutil.CleanString(s))
-	if len(matches) < 2 {
-		return 0
-	}
-	v, _ := strconv.Atoi(matches[1])
+	v, _ := strconv.Atoi(scraperutil.FirstRegexGroup(scraperutil.CleanString(s), runtimeRegex))
 	return v
 }
 
@@ -868,10 +805,8 @@ func parseRating(s string) *models.Rating {
 	if s == "" {
 		return nil
 	}
-
-	score := 0.0
-	votes := 0
-
+	var score float64
+	var votes int
 	if loc := ratingRegex.FindStringSubmatchIndex(s); len(loc) >= 4 {
 		if v, err := strconv.ParseFloat(s[loc[2]:loc[3]], 64); err == nil {
 			score = v
@@ -885,14 +820,10 @@ func parseRating(s string) *models.Rating {
 			}
 		}
 	}
-
 	if score <= 0 && votes <= 0 {
 		return nil
 	}
-	return &models.Rating{
-		Score: score,
-		Votes: votes,
-	}
+	return &models.Rating{Score: score, Votes: votes}
 }
 
 func extractActresses(sel *goquery.Selection) []models.ActressInfo {
@@ -900,7 +831,6 @@ func extractActresses(sel *goquery.Selection) []models.ActressInfo {
 	seen := make(map[string]bool)
 	type actressCandidate struct {
 		name           string
-		actorID        string
 		genderHint     string
 		maleHeuristic  bool
 		explicitFemale bool
@@ -908,6 +838,7 @@ func extractActresses(sel *goquery.Selection) []models.ActressInfo {
 	}
 	candidates := make([]actressCandidate, 0)
 	usedMarkers := make(map[*html.Node]bool)
+	panelAdvertisesFemale := false
 
 	sel.Find("a").Each(func(_ int, a *goquery.Selection) {
 		name := scraperutil.CleanString(a.Text())
@@ -916,52 +847,30 @@ func extractActresses(sel *goquery.Selection) []models.ActressInfo {
 		}
 		actorID := javdbActorIDFromLink(a)
 		genderHint := genderHintForAnchor(a, usedMarkers)
+		explicitFemale := genderHint == "female" || hasExplicitFemaleMarker(a)
+		if explicitFemale {
+			panelAdvertisesFemale = true
+		}
 		candidates = append(candidates, actressCandidate{
 			name:           name,
-			actorID:        actorID,
 			genderHint:     genderHint,
 			maleHeuristic:  isLikelyMaleActorLink(a),
-			explicitFemale: genderHint == "female" || hasExplicitFemaleMarker(a),
+			explicitFemale: explicitFemale,
 			thumbURL:       javdbActorThumbURL(a, actorID),
 		})
 	})
 
-	panelAdvertisesFemale := false
 	for _, c := range candidates {
-		if c.explicitFemale {
-			panelAdvertisesFemale = true
-			break
-		}
-	}
-
-	for _, c := range candidates {
-		if c.genderHint == "male" {
-			continue
-		}
-		if c.genderHint == "" && c.maleHeuristic {
-			continue
-		}
-		if !c.explicitFemale && panelAdvertisesFemale {
-			continue
-		}
-
-		if seen[c.name] {
+		if c.genderHint == "male" || (c.genderHint == "" && c.maleHeuristic) || (!c.explicitFemale && panelAdvertisesFemale) || seen[c.name] {
 			continue
 		}
 		seen[c.name] = true
-		actresses = append(actresses, models.ActressInfo{
-			DMMID:        0,
-			JapaneseName: c.name,
-			ThumbURL:     c.thumbURL,
-		})
+		actresses = append(actresses, models.ActressInfo{JapaneseName: c.name, ThumbURL: c.thumbURL})
 	}
 
 	if len(actresses) == 0 && len(candidates) == 0 {
 		for _, n := range extractStringList(sel) {
-			actresses = append(actresses, models.ActressInfo{
-				DMMID:        0,
-				JapaneseName: n,
-			})
+			actresses = append(actresses, models.ActressInfo{JapaneseName: n})
 		}
 	}
 
@@ -972,33 +881,27 @@ func extractActresses(sel *goquery.Selection) []models.ActressInfo {
 }
 
 func javdbActorIDFromLink(a *goquery.Selection) string {
-	href, ok := a.Attr("href")
-	if !ok {
-		return ""
-	}
-	href = strings.TrimSpace(href)
+	href := strings.TrimSpace(a.AttrOr("href", ""))
 	if href == "" {
 		return ""
 	}
-	path := href
+	p := href
 	if parsed, err := url.Parse(href); err == nil {
-		path = parsed.Path
-	} else if i := strings.IndexAny(path, "?#"); i >= 0 {
-		path = path[:i]
+		p = parsed.Path
+	} else if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
 	}
-	const prefix = "/actors/"
-	if !strings.HasPrefix(path, prefix) {
-		return ""
+	if rest, ok := strings.CutPrefix(p, "/actors/"); ok {
+		return strings.Trim(rest, "/")
 	}
-	return strings.Trim(strings.TrimPrefix(path, prefix), "/")
+	return ""
 }
 
 func javdbActorAvatarURL(actorID string) string {
 	if len(actorID) < 2 {
 		return ""
 	}
-	prefix := strings.ToLower(actorID[:2])
-	return fmt.Sprintf("https://c0.jdbstatic.com/avatars/%s/%s.jpg", prefix, actorID)
+	return fmt.Sprintf("https://c0.jdbstatic.com/avatars/%s/%s.jpg", strings.ToLower(actorID[:2]), actorID)
 }
 
 func javdbActorThumbURL(a *goquery.Selection, actorID string) string {
@@ -1020,24 +923,29 @@ func javdbAbsoluteImageURL(raw string) string {
 		return ""
 	}
 	lower := strings.ToLower(raw)
-	if strings.HasPrefix(lower, "data:") {
+	if strings.HasPrefix(lower, "data:") || scraperutil.ContainsAny(lower, "blank.gif", "placeholder", "loading.gif", "noavatar") {
 		return ""
 	}
-	for _, placeholder := range []string{"blank.gif", "placeholder", "loading.gif", "noavatar"} {
-		if strings.Contains(lower, placeholder) {
-			return ""
+	switch {
+	case strings.HasPrefix(raw, "//"):
+		return "https:" + raw
+	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"):
+		return raw
+	case strings.HasPrefix(raw, "/"):
+		return defaultBaseURL + raw
+	default:
+		return ""
+	}
+}
+
+func hasGenderAttr(sel *goquery.Selection, wordToken string, substrings ...string) bool {
+	for _, attr := range []string{"data-gender", "gender", "title", "aria-label"} {
+		v := strings.ToLower(strings.TrimSpace(sel.AttrOr(attr, "")))
+		if hasWordToken(v, wordToken) || scraperutil.ContainsAny(v, substrings...) {
+			return true
 		}
 	}
-	if strings.HasPrefix(raw, "//") {
-		return "https:" + raw
-	}
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-		return raw
-	}
-	if strings.HasPrefix(raw, "/") {
-		return defaultBaseURL + raw
-	}
-	return ""
+	return false
 }
 
 func isLikelyMaleActorLink(sel *goquery.Selection) bool {
@@ -1045,40 +953,17 @@ func isLikelyMaleActorLink(sel *goquery.Selection) bool {
 	if hasWordToken(classAttr, "male") && !hasWordToken(classAttr, "female") {
 		return true
 	}
-
-	for _, attr := range []string{"data-gender", "gender", "title", "aria-label"} {
-		v := strings.ToLower(strings.TrimSpace(sel.AttrOr(attr, "")))
-		if hasWordToken(v, "male") || strings.Contains(v, "男優") || strings.Contains(v, "男演员") || strings.Contains(v, "男演員") {
-			return true
-		}
-	}
-
-	if hasMaleToken(scraperutil.CleanString(sel.Text())) {
+	if hasGenderAttr(sel, "male", "男優", "男演员", "男演員") || hasMaleToken(scraperutil.CleanString(sel.Text())) {
 		return true
 	}
-	for _, forward := range []bool{false, true} {
-		if adjacentTextHasMaleToken(sel, forward) {
-			return true
-		}
-	}
-
-	return false
+	return adjacentTextHasMaleToken(sel, false) || adjacentTextHasMaleToken(sel, true)
 }
 
 func hasExplicitFemaleMarker(sel *goquery.Selection) bool {
 	if sel == nil || sel.Length() == 0 {
 		return false
 	}
-	if hasWordToken(strings.ToLower(sel.AttrOr("class", "")), "female") {
-		return true
-	}
-	for _, attr := range []string{"data-gender", "gender", "title", "aria-label"} {
-		v := strings.ToLower(strings.TrimSpace(sel.AttrOr(attr, "")))
-		if hasWordToken(v, "female") || strings.Contains(v, "女優") {
-			return true
-		}
-	}
-	return false
+	return hasWordToken(strings.ToLower(sel.AttrOr("class", "")), "female") || hasGenderAttr(sel, "female", "女優")
 }
 
 func hasMaleToken(text string) bool {
@@ -1086,28 +971,22 @@ func hasMaleToken(text string) bool {
 		return false
 	}
 	lowered := strings.ToLower(text)
-	return strings.Contains(lowered, "♂") ||
-		hasWordToken(lowered, "male") ||
-		strings.Contains(lowered, "男優") ||
-		strings.Contains(lowered, "男演员") ||
-		strings.Contains(lowered, "男演員")
+	return hasWordToken(lowered, "male") || scraperutil.ContainsAny(lowered, "♂", "男優", "男演员", "男演員")
+}
+
+func stepSibling(n *html.Node, forward bool) *html.Node {
+	if forward {
+		return n.NextSibling
+	}
+	return n.PrevSibling
 }
 
 func adjacentTextHasMaleToken(sel *goquery.Selection, forward bool) bool {
 	if sel == nil || len(sel.Nodes) == 0 {
 		return false
 	}
-	step := func(n *html.Node) *html.Node {
-		if forward {
-			return n.NextSibling
-		}
-		return n.PrevSibling
-	}
 	var b strings.Builder
-	for n := step(sel.Nodes[0]); n != nil; n = step(n) {
-		if n.Type == html.ElementNode {
-			break
-		}
+	for n := stepSibling(sel.Nodes[0], forward); n != nil && n.Type != html.ElementNode; n = stepSibling(n, forward) {
 		if n.Type == html.TextNode {
 			b.WriteString(n.Data)
 		}
@@ -1119,15 +998,11 @@ func genderHintForAnchor(sel *goquery.Selection, used map[*html.Node]bool) strin
 	if sel == nil || len(sel.Nodes) == 0 {
 		return ""
 	}
-	node := sel.Nodes[0]
-
-	if hint, marker := scanSymbolSiblingUsed(node, false, used); hint != "" {
-		markMarkerUsed(used, marker)
-		return hint
-	}
-	if hint, marker := scanSymbolSiblingUsed(node, true, used); hint != "" {
-		markMarkerUsed(used, marker)
-		return hint
+	for _, forward := range []bool{false, true} {
+		if hint, marker := scanSymbolSiblingUsed(sel.Nodes[0], forward, used); hint != "" {
+			markMarkerUsed(used, marker)
+			return hint
+		}
 	}
 	return ""
 }
@@ -1139,36 +1014,23 @@ func markMarkerUsed(used map[*html.Node]bool, marker *html.Node) {
 }
 
 func scanSymbolSiblingUsed(anchor *html.Node, forward bool, used map[*html.Node]bool) (string, *html.Node) {
-	step := func(n *html.Node) *html.Node {
-		if forward {
-			return n.NextSibling
-		}
-		return n.PrevSibling
-	}
-
-	for n := step(anchor); n != nil; n = step(n) {
+	for n := stepSibling(anchor, forward); n != nil; n = stepSibling(n, forward) {
 		if n.Type == html.ElementNode && strings.EqualFold(n.Data, "a") {
 			break
 		}
 		if n.Type != html.ElementNode || !strings.EqualFold(n.Data, "strong") {
 			continue
 		}
-
 		classAttr := strings.ToLower(strings.TrimSpace(nodeAttr(n, "class")))
-		if !strings.Contains(classAttr, "symbol") {
+		if !strings.Contains(classAttr, "symbol") || (used != nil && used[n]) {
 			continue
 		}
-		if used != nil && used[n] {
-			continue
-		}
-
-		if strings.Contains(classAttr, "female") {
+		switch {
+		case strings.Contains(classAttr, "female"):
 			return "female", n
-		}
-		if strings.Contains(classAttr, "male") {
+		case strings.Contains(classAttr, "male"):
 			return "male", n
 		}
-
 		text := strings.TrimSpace(nodeText(n))
 		switch {
 		case strings.Contains(text, "♀"):
@@ -1219,36 +1081,22 @@ func hasWordToken(text, token string) bool {
 }
 
 func extractStringList(sel *goquery.Selection) []string {
-	values := make([]string, 0)
-	seen := make(map[string]bool)
-
-	sel.Find("a").Each(func(_ int, a *goquery.Selection) {
-		v := scraperutil.CleanString(a.Text())
-		if v != "" && !seen[v] {
-			seen[v] = true
-			values = append(values, v)
-		}
-	})
-	if len(values) > 0 {
+	if values := scraperutil.CollectTexts(sel, "a"); len(values) > 0 {
 		return values
 	}
-
 	raw := scraperutil.CleanString(sel.Text())
 	if raw == "" || isNotAvailableValue(raw) {
 		return nil
 	}
-	parts := strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ',' || r == '/' || r == '、'
-	})
-	for _, p := range parts {
-		v := scraperutil.CleanString(p)
-		if v == "" || isNotAvailableValue(v) {
+	parts := scraperutil.SplitDelimited(raw, func(r rune) bool { return r == ',' || r == '/' || r == '、' })
+	values := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	for _, v := range parts {
+		if isNotAvailableValue(v) || seen[v] {
 			continue
 		}
-		if !seen[v] {
-			seen[v] = true
-			values = append(values, v)
-		}
+		seen[v] = true
+		values = append(values, v)
 	}
 	if len(values) == 0 {
 		return nil
@@ -1257,14 +1105,7 @@ func extractStringList(sel *goquery.Selection) []string {
 }
 
 func isNotAvailableValue(value string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(value))
-	if normalized == "" {
-		return false
-	}
-
-	normalized = strings.ReplaceAll(normalized, " ", "")
-	normalized = strings.ReplaceAll(normalized, "／", "/")
-
+	normalized := strings.NewReplacer(" ", "", "／", "/").Replace(strings.ToLower(strings.TrimSpace(value)))
 	switch normalized {
 	case "n/a", "n.a.", "na", "none", "null", "nil", "notavailable", "notapplicable", "無し", "なし", "-", "--":
 		return true
@@ -1275,12 +1116,8 @@ func isNotAvailableValue(value string) bool {
 
 func extractFirstURL(doc *goquery.Document, selectors []string, baseURL string) string {
 	for _, selector := range selectors {
-		node := doc.Find(selector).First()
-		if node.Length() == 0 {
-			continue
-		}
-		for _, attr := range []string{"data-original", "data-src", "src"} {
-			if val := node.AttrOr(attr, ""); val != "" {
+		if node := doc.Find(selector).First(); node.Length() > 0 {
+			if val := scraperutil.FirstAttr(node, "data-original", "data-src", "src"); val != "" {
 				return scraperutil.ResolveURL(baseURL, val)
 			}
 		}
@@ -1291,51 +1128,38 @@ func extractFirstURL(doc *goquery.Document, selectors []string, baseURL string) 
 func extractScreenshotURLs(doc *goquery.Document, baseURL string) []string {
 	urls := make([]string, 0)
 	seen := make(map[string]bool)
-
 	addURL := func(raw string) {
 		if strings.Contains(raw, "/login") {
 			return
 		}
-		u := scraperutil.ResolveURL(baseURL, raw)
-		if u == "" || seen[u] {
-			return
+		if u := scraperutil.ResolveURL(baseURL, raw); u != "" && !seen[u] {
+			seen[u] = true
+			urls = append(urls, u)
 		}
-		seen[u] = true
-		urls = append(urls, u)
 	}
 
 	doc.Find(".tile-images.preview-images a[href], .preview-images a[href]").Each(func(_ int, sel *goquery.Selection) {
-		if strings.Contains(sel.AttrOr("class", ""), "preview-video-container") {
-			return
-		}
-		if href, ok := sel.Attr("href"); ok {
-			addURL(href)
+		if !strings.Contains(sel.AttrOr("class", ""), "preview-video-container") {
+			if href, ok := sel.Attr("href"); ok {
+				addURL(href)
+			}
 		}
 	})
 
 	if len(urls) == 0 {
 		doc.Find(".tile-images.preview-images img, .preview-images img").Each(func(_ int, sel *goquery.Selection) {
-			for _, attr := range []string{"data-original", "data-src", "src"} {
-				if src, ok := sel.Attr(attr); ok {
-					addURL(src)
-					return
-				}
+			if src := scraperutil.FirstAttr(sel, "data-original", "data-src", "src"); src != "" {
+				addURL(src)
 			}
 		})
 	}
-
 	return urls
 }
 
 func extractTrailerURL(doc *goquery.Document, baseURL string) string {
-	for _, selector := range []string{
-		"#preview-video source[src]",
-		"video#preview-video source[src]",
-		"video source[src]",
-	} {
-		if src := doc.Find(selector).First().AttrOr("src", ""); src != "" {
-			return scraperutil.ResolveURL(baseURL, src)
-		}
-	}
-	return ""
+	return scraperutil.FirstResolvedURL(doc, baseURL,
+		scraperutil.AttrSelector{Selector: "#preview-video source[src]", Attr: "src"},
+		scraperutil.AttrSelector{Selector: "video#preview-video source[src]", Attr: "src"},
+		scraperutil.AttrSelector{Selector: "video source[src]", Attr: "src"},
+	)
 }

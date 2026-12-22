@@ -47,16 +47,8 @@ type scraper struct {
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, downloadProxy ...*models.ProxyConfig) *scraper {
-	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
-		httpclient.WithHeaders(httpclient.CombineHeaders(
-			httpclient.StandardHTMLHeaders(),
-			httpclient.UserAgentHeader(settings.UserAgent),
-			map[string]string{"Accept-Language": "ja,en-US;q=0.8,en;q=0.6"},
-		)),
-	)
-
 	return &scraper{
-		BaseScraper: scraperutil.NewBaseScraper("", defaultBaseURL, settings, result),
+		BaseScraper: scraperutil.NewHTMLBaseScraper("", defaultBaseURL, "ja,en-US;q=0.8,en;q=0.6", settings, globalProxy, globalFlareSolverr),
 		imageClient: httpclient.NewImageClient(settings, globalProxy, downloadProxy...),
 		imageURL:    defaultImageURL,
 		packageURL:  defaultPackageURL,

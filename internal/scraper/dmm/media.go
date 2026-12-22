@@ -9,6 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/imageutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/scraper/image/placeholder"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 var coverPsRegex = regexp.MustCompile(`"(https://pics\.dmm\.co\.jp/[^"'\x60]+ps\.jpg)"`)
@@ -17,103 +18,59 @@ func (s *scraper) extractCoverURL(doc *goquery.Document, isNewSite bool, content
 	if isNewSite {
 		return s.extractCoverURLNewSite(doc, contentID)
 	}
-
-	coverURL, exists := doc.Find(`meta[property="og:image"]`).Attr("content")
-	if !exists || coverURL == "" {
+	coverURL := doc.Find(`meta[property="og:image"]`).AttrOr("content", "")
+	if coverURL == "" {
 		html, _ := doc.Html()
-		matches := coverPsRegex.FindStringSubmatch(html)
-		if len(matches) > 1 {
-			return imageutil.UpgradeDMMCoverCDN(imageutil.UpgradeCoverResolution(imageutil.NormalizeDMMScreenshotURL(matches[1])))
-		}
-		return ""
+		coverURL = scraperutil.FirstRegexGroup(html, coverPsRegex)
 	}
-	coverURL = imageutil.NormalizeDMMScreenshotURL(coverURL)
-	coverURL = imageutil.UpgradeCoverResolution(coverURL)
-	coverURL = imageutil.UpgradeDMMCoverCDN(coverURL)
-	return coverURL
+	return scraperutil.NormalizeDMMCoverURL(coverURL)
 }
 
 func (s *scraper) extractScreenshots(doc *goquery.Document, isNewSite bool) []string {
 	if isNewSite {
 		return s.extractScreenshotsNewSite(doc)
 	}
-
 	screenshots := make([]string, 0)
-
-	doc.Find("a[name='sample-image']").Each(func(i int, sel *goquery.Selection) {
-		imgSel := sel.Find("img")
-		imgSrc, exists := imgSel.Attr("data-lazy")
-		if !exists {
-			imgSrc, exists = imgSel.Attr("src")
-		}
-		if exists && imgSrc != "" {
-			imgSrc = imageutil.NormalizeDMMScreenshotURL(imgSrc)
-			screenshots = append(screenshots, imgSrc)
+	doc.Find("a[name='sample-image'] img").Each(func(_ int, imgSel *goquery.Selection) {
+		if imgSrc := scraperutil.FirstAttr(imgSel, "data-lazy", "src"); imgSrc != "" {
+			screenshots = append(screenshots, imageutil.NormalizeDMMScreenshotURL(imgSrc))
 		}
 	})
-
 	return screenshots
 }
 
 func (s *scraper) filterPlaceholderScreenshots(ctx context.Context, urls []string) []string {
-	if len(urls) == 0 {
-		return urls
-	}
-
-	cfg := placeholder.ConfigFromSettings(&s.settings, placeholder.DefaultDMMPlaceholderHashes)
-	filtered, count := placeholder.FilterURLs(ctx, s.imageClient(s.mediaClient), urls, cfg)
-	if count > 0 {
-		logging.Debugf("DMM: Filtered %d placeholder screenshots from results", count)
-	}
-	return filtered
+	return placeholder.FilterDMMURLs(ctx, s.imageClient(s.mediaClient), &s.settings, urls, "DMM")
 }
 
 func (s *scraper) extractTrailerURL(doc *goquery.Document, sourceURL string) string {
-	isNewSite := strings.Contains(sourceURL, "video.dmm.co.jp")
-
-	if isNewSite {
+	if strings.Contains(sourceURL, "video.dmm.co.jp") {
 		return s.extractTrailerURLNewSite(doc)
 	}
 
 	var trailerURL string
-
-	doc.Find("a.fn-sampleVideoBtn").Each(func(i int, sel *goquery.Selection) {
-		if trailerURL != "" {
-			return
+	doc.Find("a.fn-sampleVideoBtn").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+		_, remaining, ok := strings.Cut(sel.AttrOr("onclick", ""), "video_url")
+		if !ok {
+			return true
 		}
-
-		onclick, exists := sel.Attr("onclick")
-		if !exists {
-			return
+		urlStart := strings.Index(remaining, "https:")
+		if urlStart == -1 {
+			urlStart = strings.Index(remaining, "http:")
 		}
-
-		if idx := strings.Index(onclick, `video_url`); idx != -1 {
-			remaining := onclick[idx:]
-
-			urlStart := -1
-			if idx := strings.Index(remaining, `https:`); idx != -1 {
-				urlStart = idx
-			} else if idx := strings.Index(remaining, `http:`); idx != -1 {
-				urlStart = idx
-			}
-
-			if urlStart != -1 {
-				urlPart := remaining[urlStart:]
-				endMarkers := []string{`\&quot;`, `&quot;`, `"`, `'`}
-				urlEnd := len(urlPart)
-
-				for _, marker := range endMarkers {
-					if idx := strings.Index(urlPart, marker); idx != -1 && idx < urlEnd {
-						urlEnd = idx
-					}
-				}
-
-				rawURL := urlPart[:urlEnd]
-				trailerURL = strings.ReplaceAll(rawURL, `\/`, `/`)
-				logging.Debugf("DMM: Found trailer URL from onclick: %s", trailerURL)
+		if urlStart == -1 {
+			return true
+		}
+		urlPart := remaining[urlStart:]
+		urlEnd := len(urlPart)
+		for _, marker := range []string{`\&quot;`, `&quot;`, `"`, `'`} {
+			if idx := strings.Index(urlPart, marker); idx != -1 && idx < urlEnd {
+				urlEnd = idx
 			}
 		}
+		trailerURL = strings.ReplaceAll(urlPart[:urlEnd], `\/`, `/`)
+		logging.Debugf("DMM: Found trailer URL from onclick: %s", trailerURL)
+		return false
 	})
-
 	return trailerURL
 }

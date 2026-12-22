@@ -8,47 +8,32 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
-const (
-	defaultBaseURL = "https://jp.jav321.com"
-)
+const defaultBaseURL = "https://jp.jav321.com"
 
 var (
 	idHyphenRegex    = regexp.MustCompile(`(?i)\b([A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*-\d+[A-Za-z]*)\b`)
-	idCompactRegex   = regexp.MustCompile(`(?i)\b([A-Za-z]+\d+[A-Za-z]*)\b`)
 	leadingIDRegex   = regexp.MustCompile(`(?i)^[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*-\d+[A-Za-z]*(?:\s+|$)`)
 	trailingIDRegex  = regexp.MustCompile(`(?i)(?:^|\s+)[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*-\d+[A-Za-z]*$`)
 	runtimeRegex     = regexp.MustCompile(`(\d+)\s*(?:minutes|min|分)?`)
 	releaseDateRegex = regexp.MustCompile(`(\d{4}-\d{2}-\d{2})`)
-	stripTagsRegex   = regexp.MustCompile(`(?s)<[^>]*>`)
 	linkRegex        = regexp.MustCompile(`(?is)<a[^>]*>(.*?)</a>`)
+	idLabels         = []string{"品番", "識別碼", "识别码", "ID"}
 )
-
-var idLabels = []string{"品番", "識別碼", "识别码", "ID"}
 
 type scraper struct {
 	scraperutil.BaseScraper
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
-	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
-		httpclient.WithHeaders(httpclient.CombineHeaders(
-			httpclient.StandardHTMLHeaders(),
-			httpclient.UserAgentHeader(settings.UserAgent),
-			map[string]string{"Accept-Language": "ja,en-US;q=0.8,en;q=0.6"},
-		)),
-	)
-
 	return &scraper{
-		BaseScraper: scraperutil.NewBaseScraper("Jav321", defaultBaseURL, settings, result),
+		BaseScraper: scraperutil.NewHTMLBaseScraper("Jav321", defaultBaseURL, "ja,en-US;q=0.8,en;q=0.6", settings, globalProxy, globalFlareSolverr),
 	}
 }
 
@@ -67,25 +52,19 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		return id, nil
 	}
 
-	searchURL := s.BaseURL + "/search"
 	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return "", err
 	}
-	resp, err := s.Client.R().SetContext(ctx).SetFormData(map[string]string{"sn": id}).Post(searchURL)
+	resp, err := s.Client.R().SetContext(ctx).SetFormData(map[string]string{"sn": id}).Post(s.BaseURL + "/search")
 	if err != nil {
 		return "", fmt.Errorf("failed to search Jav321: %w", err)
 	}
 	if resp.StatusCode() < 200 || resp.StatusCode() >= 400 {
-		return "", models.NewScraperStatusError(
-			"Jav321",
-			resp.StatusCode(),
-			fmt.Sprintf("Jav321 search returned status code %d", resp.StatusCode()),
-		)
+		return "", models.NewScraperStatusError("Jav321", resp.StatusCode(), fmt.Sprintf("Jav321 search returned status code %d", resp.StatusCode()))
 	}
 
 	if raw := resp.RawResponse; raw != nil && raw.Request != nil && raw.Request.URL != nil {
-		finalURL := raw.Request.URL.String()
-		if strings.Contains(finalURL, "/video/") {
+		if finalURL := raw.Request.URL.String(); strings.Contains(finalURL, "/video/") {
 			if pathID := videoIDFromPath(raw.Request.URL.Path); scraperutil.MovieIDsConflict(pathID, id) {
 				return "", models.NewScraperNotFoundError("Jav321", fmt.Sprintf("Jav321 search for %s redirected to %s", id, pathID))
 			}
@@ -93,10 +72,9 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		}
 	}
 
-	html := resp.String()
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	doc, err := scraperutil.ParseHTMLDocument(resp.String(), "failed to parse Jav321 search page")
 	if err != nil {
-		return "", fmt.Errorf("failed to parse Jav321 search page: %w", err)
+		return "", err
 	}
 
 	picker := scraperutil.NewMovieIDPicker(id)
@@ -105,8 +83,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		if href == "" {
 			return
 		}
-		text := scraperutil.CleanString(a.Parent().Text())
-		cand := extractID(text)
+		cand := extractID(scraperutil.CleanString(a.Parent().Text()))
 		if cand == "" {
 			cand = extractID(a.Text())
 		}
@@ -142,16 +119,13 @@ func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 }
 
 func videoIDFromPath(path string) string {
-	id, ok := strings.CutPrefix(strings.Trim(path, "/"), "video/")
-	if !ok {
-		return ""
+	if id, ok := strings.CutPrefix(strings.Trim(path, "/"), "video/"); ok {
+		return strings.ToUpper(id)
 	}
-	return strings.ToUpper(id)
+	return ""
 }
 
-func isASCIIDigit(b byte) bool {
-	return b >= '0' && b <= '9'
-}
+func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
 
 func preferPrefixedVideoPathID(sourceURL, pageID string) string {
 	if pageID == "" || isASCIIDigit(pageID[0]) {
@@ -184,7 +158,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("Jav321", "URL is not a direct video page")
 	}
 
-	doc, _, err := scraperutil.FetchDocument(ctx, s.RateLimiter, s.Client, rawURL, "Jav321", true)
+	doc, _, err := s.FetchDocument(ctx, rawURL, "Jav321", true)
 	if err != nil {
 		return nil, err
 	}
@@ -202,17 +176,9 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, err
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "Jav321", true)
+	doc, _, err := s.FetchDetailDocument(ctx, detailURL, "Jav321", "", true)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch Jav321 detail page: %w", err)
-	}
-	if status != 200 {
-		return nil, models.NewScraperStatusError("Jav321", status, fmt.Sprintf("Jav321 returned status code %d", status))
-	}
-
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse Jav321 detail page: %w", err)
+		return nil, err
 	}
 
 	result := parseDetailPage(doc, detailURL, id)
@@ -237,9 +203,10 @@ func ParseHTML(doc *goquery.Document, sourceURL string) *models.ScraperResult {
 
 func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *models.ScraperResult {
 	result := &models.ScraperResult{
-		Source:    "jav321",
-		SourceURL: sourceURL,
-		Language:  "ja",
+		Source:           "jav321",
+		SourceURL:        sourceURL,
+		Language:         "ja",
+		ShouldCropPoster: true,
 	}
 
 	htmlText, _ := doc.Html()
@@ -266,11 +233,10 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 		result.OriginalTitle = result.Title
 	}
 	if result.Title == "" {
-		title := scraperutil.CleanString(doc.Find("meta[property='og:title']").AttrOr("content", ""))
-		if title == "" {
-			title = scraperutil.CleanString(doc.Find("title").First().Text())
-		}
-		result.Title = stripTrailingSiteName(title)
+		result.Title = stripTrailingSiteName(scraperutil.FirstValue(doc,
+			scraperutil.AttrSelector{Selector: "meta[property='og:title']", Attr: "content"},
+			scraperutil.AttrSelector{Selector: "title"},
+		))
 		result.OriginalTitle = result.Title
 	}
 	if result.ID == "" {
@@ -280,9 +246,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 
 	if dateRaw := extractLabeledValue(htmlText, []string{"発売日", "配信開始日", "日期", "date"}); dateRaw != "" {
 		if m := releaseDateRegex.FindStringSubmatch(dateRaw); len(m) > 1 {
-			if t, err := time.Parse("2006-01-02", m[1]); err == nil {
-				result.ReleaseDate = &t
-			}
+			result.ReleaseDate = scraperutil.ParseDate(m[1])
 		}
 	}
 
@@ -297,14 +261,11 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 	result.Maker = extractLabeledAnchorValue(htmlText, []string{"メーカー", "片商", "maker", "studio"})
 	result.Series = extractLabeledAnchorValue(htmlText, []string{"シリーズ", "系列", "series"})
 	result.Description = extractDescription(doc, htmlText)
-
 	result.Genres = extractGenres(doc)
 	result.Actresses = extractActresses(htmlText)
-
 	result.CoverURL = extractCoverURL(doc, sourceURL)
 	result.PosterURL = result.CoverURL
 	result.ScreenshotURL = extractScreenshotURLs(doc, sourceURL)
-	result.ShouldCropPoster = true
 
 	if result.Title == "" {
 		result.Title = result.ID
@@ -314,21 +275,27 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 	return result
 }
 
-func extractLabeledValue(html string, labels []string) string {
+func extractLabeledSection(htmlText, label, endPattern string) string {
+	re := regexp.MustCompile(`(?is)<b>\s*` + regexp.QuoteMeta(label) + `\s*</b>\s*:\s*(.*?)` + endPattern)
+	if m := re.FindStringSubmatch(htmlText); len(m) > 1 {
+		return m[1]
+	}
+	return ""
+}
+
+func extractLabeledValue(htmlText string, labels []string) string {
 	for _, label := range labels {
-		re := regexp.MustCompile(`(?is)<b>\s*` + regexp.QuoteMeta(label) + `\s*</b>\s*:\s*(.*?)<br`)
-		if m := re.FindStringSubmatch(html); len(m) > 1 {
-			return scraperutil.CleanString(stripTags(m[1]))
+		if section := extractLabeledSection(htmlText, label, `<br`); section != "" {
+			return scraperutil.CleanString(stripTags(section))
 		}
 	}
 	return ""
 }
 
-func extractLabeledAnchorValue(html string, labels []string) string {
+func extractLabeledAnchorValue(htmlText string, labels []string) string {
 	for _, label := range labels {
-		re := regexp.MustCompile(`(?is)<b>\s*` + regexp.QuoteMeta(label) + `\s*</b>\s*:\s*(.*?)(?:<br|</div>|</p>|$)`)
-		if m := re.FindStringSubmatch(html); len(m) > 1 {
-			if a := linkRegex.FindStringSubmatch(m[1]); len(a) > 1 {
+		if section := extractLabeledSection(htmlText, label, `(?:<br|</div>|</p>|$)`); section != "" {
+			if a := linkRegex.FindStringSubmatch(section); len(a) > 1 {
 				return scraperutil.CleanString(stripTags(a[1]))
 			}
 		}
@@ -336,74 +303,42 @@ func extractLabeledAnchorValue(html string, labels []string) string {
 	return ""
 }
 
-func extractDescription(doc *goquery.Document, html string) string {
-	candidates := []string{
+func extractDescription(doc *goquery.Document, htmlText string) string {
+	for _, candidate := range []string{
 		scraperutil.CleanString(doc.Find("meta[name='description']").AttrOr("content", "")),
 		scraperutil.CleanString(doc.Find("meta[property='og:description']").AttrOr("content", "")),
-		extractLabeledValue(html, []string{"説明", "介紹", "介绍", "内容", "description"}),
-	}
-
-	for _, candidate := range candidates {
+		extractLabeledValue(htmlText, []string{"説明", "介紹", "介绍", "内容", "description"}),
+	} {
 		if isUsableDescription(candidate) {
 			return candidate
 		}
 	}
-
 	return ""
 }
 
 func isUsableDescription(v string) bool {
 	v = scraperutil.CleanString(v)
-	if v == "" {
-		return false
-	}
 	if len(v) < 20 {
 		return false
 	}
-
-	lower := strings.ToLower(v)
-	badMarkers := []string{
-		"adsbyjuicy",
-		"adzone",
-		"juicyads",
-		"jads.js",
-		"adxadserv",
-		"window.ads",
-		"videojs(",
-		"$(document",
-		"function(",
-		"push({'adzone'",
-	}
-	for _, marker := range badMarkers {
-		if strings.Contains(lower, marker) {
-			return false
-		}
-	}
-
-	return true
+	return !scraperutil.ContainsAny(strings.ToLower(v),
+		"adsbyjuicy", "adzone", "juicyads", "jads.js", "adxadserv",
+		"window.ads", "videojs(", "$(document", "function(", "push({'adzone'",
+	)
 }
 
 func extractGenres(doc *goquery.Document) []string {
-	seen := map[string]bool{}
-	genres := make([]string, 0)
-	doc.Find("a[href*='/genre/']").Each(func(_ int, a *goquery.Selection) {
-		v := scraperutil.CleanString(a.Text())
-		if v == "" || seen[v] {
-			return
-		}
-		seen[v] = true
-		genres = append(genres, v)
-	})
-	return genres
+	return scraperutil.CollectTexts(doc.Selection, "a[href*='/genre/']")
 }
 
 func extractActresses(htmlText string) []models.ActressInfo {
 	seen := map[string]bool{}
 	out := make([]models.ActressInfo, 0)
 
-	names := extractLabeledAnchorValues(htmlText, []string{"出演者", "女優", "女优", "演員", "演员", "actress", "actor"})
+	labels := []string{"出演者", "女優", "女优", "演員", "演员", "actress", "actor"}
+	names := extractLabeledAnchorValues(htmlText, labels)
 	if len(names) == 0 {
-		if raw := extractLabeledValue(htmlText, []string{"出演者", "女優", "女优", "演員", "演员", "actress", "actor"}); raw != "" {
+		if raw := extractLabeledValue(htmlText, labels); raw != "" {
 			names = splitValues(html.UnescapeString(raw))
 		}
 	}
@@ -414,17 +349,10 @@ func extractActresses(htmlText string) []models.ActressInfo {
 			continue
 		}
 		seen[name] = true
-
-		info := models.ActressInfo{}
 		if scraperutil.HasJapanese(name) {
-			name = strings.ReplaceAll(name, "（", "(")
-			info.JapaneseName = strings.ReplaceAll(name, "）", ")")
-		} else {
-			parts := strings.Fields(name)
-			info.FirstName = parts[0]
-			info.LastName = strings.Join(parts[1:], " ")
+			name = strings.NewReplacer("（", "(", "）", ")").Replace(name)
 		}
-		out = append(out, info)
+		out = append(out, scraperutil.ActressFromName(name))
 	}
 
 	return out
@@ -433,33 +361,24 @@ func extractActresses(htmlText string) []models.ActressInfo {
 func extractLabeledAnchorValues(htmlText string, labels []string) []string {
 	seen := map[string]bool{}
 	values := make([]string, 0)
-
-	for _, label := range labels {
-		re := regexp.MustCompile(`(?is)<b>\s*` + regexp.QuoteMeta(label) + `\s*</b>\s*:\s*(.*?)<br`)
-		m := re.FindStringSubmatch(htmlText)
-		if len(m) <= 1 {
-			continue
-		}
-
-		section := m[1]
-		matches := linkRegex.FindAllStringSubmatch(section, -1)
-		for _, match := range matches {
-			v := scraperutil.CleanString(html.UnescapeString(stripTags(match[1])))
-			if v == "" || seen[v] {
-				continue
-			}
+	add := func(raw string) {
+		if v := scraperutil.CleanString(raw); v != "" && !seen[v] {
 			seen[v] = true
 			values = append(values, v)
 		}
+	}
 
+	for _, label := range labels {
+		section := extractLabeledSection(htmlText, label, `<br`)
+		if section == "" {
+			continue
+		}
+		for _, match := range linkRegex.FindAllStringSubmatch(section, -1) {
+			add(html.UnescapeString(stripTags(match[1])))
+		}
 		if len(values) == 0 {
 			for _, v := range splitValues(html.UnescapeString(stripTags(section))) {
-				v = scraperutil.CleanString(v)
-				if v == "" || seen[v] {
-					continue
-				}
-				seen[v] = true
-				values = append(values, v)
+				add(v)
 			}
 		}
 	}
@@ -468,102 +387,37 @@ func extractLabeledAnchorValues(htmlText string, labels []string) []string {
 }
 
 func splitValues(raw string) []string {
-	parts := strings.FieldsFunc(raw, func(r rune) bool {
-		switch r {
-		case ',', '、', '/', '|', '・', '&':
-			return true
-		default:
-			return unicode.IsSpace(r)
-		}
+	return scraperutil.SplitDelimited(raw, func(r rune) bool {
+		return r == ',' || r == '、' || r == '/' || r == '|' || r == '・' || r == '&' || unicode.IsSpace(r)
 	})
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = scraperutil.CleanString(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 func extractCoverURL(doc *goquery.Document, base string) string {
-	selectors := []string{
-		"a[href*='/snapshot/'] img[src]",
-		"meta[property='og:image']",
-	}
-	for _, sel := range selectors {
-		node := doc.Find(sel).First()
-		if node.Length() == 0 {
-			continue
-		}
-		attr := "src"
-		if strings.HasPrefix(sel, "meta") {
-			attr = "content"
-		}
-		raw := scraperutil.CleanString(node.AttrOr(attr, ""))
-		if raw != "" {
-			return scraperutil.ResolveURL(base, raw)
-		}
-	}
-	return ""
+	return scraperutil.FirstResolvedURL(doc, base,
+		scraperutil.AttrSelector{Selector: "a[href*='/snapshot/'] img[src]", Attr: "src"},
+		scraperutil.AttrSelector{Selector: "meta[property='og:image']", Attr: "content"},
+	)
 }
 
 func extractScreenshotURLs(doc *goquery.Document, base string) []string {
-	seen := map[string]bool{}
-	urls := make([]string, 0)
-	add := func(raw string) {
-		raw = scraperutil.CleanString(raw)
-		if raw == "" {
-			return
-		}
-		u := scraperutil.ResolveURL(base, raw)
-		if u == "" || seen[u] {
-			return
-		}
-		seen[u] = true
-		urls = append(urls, u)
+	if urls := scraperutil.CollectResolvedURLs(doc.Selection, base, "a[href*='/snapshot/'] img[src]", "src", nil); len(urls) > 0 {
+		return urls
 	}
-
-	doc.Find("a[href*='/snapshot/'] img[src]").Each(func(_ int, img *goquery.Selection) {
-		add(img.AttrOr("src", ""))
-	})
-
-	if len(urls) == 0 {
-		doc.Find("a[href*='/snapshot/']").Each(func(_ int, a *goquery.Selection) {
-			add(a.AttrOr("href", ""))
-		})
-	}
-
-	return urls
+	return scraperutil.CollectResolvedURLs(doc.Selection, base, "a[href*='/snapshot/']", "href", nil)
 }
 
 func extractHyphenID(v string) string {
-	v = strings.TrimSpace(v)
-	if m := idHyphenRegex.FindStringSubmatch(v); len(m) > 1 {
+	if m := idHyphenRegex.FindStringSubmatch(strings.TrimSpace(v)); len(m) > 1 {
 		return strings.ToUpper(m[1])
 	}
 	return ""
 }
 
-func extractID(v string) string {
-	v = strings.TrimSpace(v)
-	if u := scraperutil.ParseHTTPURL(v); u != nil {
-		v = u.Path
-	}
-	if m := idHyphenRegex.FindStringSubmatch(v); len(m) > 1 {
-		return strings.ToUpper(m[1])
-	}
-	if m := idCompactRegex.FindStringSubmatch(v); len(m) > 1 {
-		return strings.ToUpper(m[1])
-	}
-	return ""
-}
+func extractID(v string) string { return scraperutil.ExtractHyphenOrCompactID(v) }
 
 func stripTrailingID(title string) string {
-	title = scraperutil.CleanString(title)
-	title = leadingIDRegex.ReplaceAllString(title, "")
-	title = trailingIDRegex.ReplaceAllString(title, "")
-	return scraperutil.CleanString(title)
+	title = leadingIDRegex.ReplaceAllString(scraperutil.CleanString(title), "")
+	return scraperutil.CleanString(trailingIDRegex.ReplaceAllString(title, ""))
 }
 
 func stripTitleID(title, movieID string) string {
@@ -573,21 +427,13 @@ func stripTitleID(title, movieID string) string {
 		return title
 	}
 	idPat := regexp.QuoteMeta(movieID)
-	leadRe := regexp.MustCompile(`(?i)^` + idPat + `(?:\s+|$)`)
-	trailRe := regexp.MustCompile(`(?i)(?:^|\s+)` + idPat + `$`)
-	title = leadRe.ReplaceAllString(title, "")
-	title = trailRe.ReplaceAllString(title, "")
+	title = regexp.MustCompile(`(?i)^`+idPat+`(?:\s+|$)`).ReplaceAllString(title, "")
+	title = regexp.MustCompile(`(?i)(?:^|\s+)`+idPat+`$`).ReplaceAllString(title, "")
 	return scraperutil.CleanString(title)
 }
 
 func stripTrailingSiteName(v string) string {
-	v = scraperutil.CleanString(v)
-	for _, suffix := range []string{" - JAV321", " | JAV321", " - Jav321"} {
-		v = strings.TrimSuffix(v, suffix)
-	}
-	return scraperutil.CleanString(v)
+	return scraperutil.StripSiteSuffixes(v, " - JAV321", " | JAV321", " - Jav321")
 }
 
-func stripTags(v string) string {
-	return stripTagsRegex.ReplaceAllString(v, "")
-}
+func stripTags(v string) string { return scraperutil.StripTags(v) }

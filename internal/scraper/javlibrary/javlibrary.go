@@ -8,10 +8,10 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
@@ -26,6 +26,46 @@ var (
 	videoReviewOpenRe  = regexp.MustCompile(`(?i)<div\b[^>]*\s+id=(?:["']video_review["'][^>]*>|video_review(?:\s[^>]*>|>))`)
 	divTagRe           = regexp.MustCompile(`(?i)<(/?)div\b[^>]*>`)
 	scoreSpanRe        = regexp.MustCompile(`(?is)<span\b[^>]*\s+class=(?:["'](?:[^"']*\s)?score(?:\s[^"']*)?["'][^>]*>|score(?:\s[^>]*>|>))([^<]*)</span>`)
+	titleTagRe         = regexp.MustCompile(`<title>([^<]+)</title>`)
+	coverImgRe         = regexp.MustCompile(`id="video_jacket_img"[^>]*src="([^"]+)"`)
+	coverHrefRe        = regexp.MustCompile(`id="video_jacket"[^>]*href="([^"]+)"`)
+	releaseDateRe1     = regexp.MustCompile(`id="video_date"[^>]*>[\s\S]*?class="text">(\d{4}-\d{2}-\d{2})<`)
+	releaseDateRe2     = regexp.MustCompile(`Release Date:[\s\S]*?(\d{4}-\d{2}-\d{2})`)
+	runtimeRe1         = regexp.MustCompile(`id="video_length"[^>]*>[\s\S]*?class="text">(\d+)<`)
+	runtimeRe2         = regexp.MustCompile(`(?:Length|Duration):[^0-9]*(\d+)\s*min`)
+	videoIDBlockRe     = regexp.MustCompile(`id="video_id"[\s\S]*?</div>`)
+	videoIDTextRe      = regexp.MustCompile(`<td\s+class="text">([^<]+)</td>`)
+	genreAnchorRe      = regexp.MustCompile(`class="genre"[^>]*><a[^>]*>([^<]+)</a>`)
+	starAnchorRe       = regexp.MustCompile(`class="star"[^>]*><a([^>]*)>([^<]+)</a>`)
+	metaDescRe         = regexp.MustCompile(`(?i)<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']`)
+	reviewCellRe       = regexp.MustCompile(`id="video_review"[^>]*>[\s\S]*?class="text"[^>]*>([\s\S]*?)</td>`)
+	reviewDivRe        = regexp.MustCompile(`id="video_review"[^>]*>([\s\S]*?)</div>`)
+	reVideoThumbDiv    = regexp.MustCompile(`<div[^>]*class="video"[^>]*>[\s\S]*?<div class="id">([^<]+)</div>`)
+	reVideoThumbID     = regexp.MustCompile(`id="vid_([a-zA-Z0-9]+)"`)
+	reLegacyHrefLang   = regexp.MustCompile(`href="(/?(?:en|ja|cn|tw)/\?v=[a-zA-Z0-9]+)"`)
+	reLegacyHrefQuery  = regexp.MustCompile(`href="(\?v=[a-zA-Z0-9]+)"`)
+
+	trailerURLPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`src="([^"]*sample[^"]*\.mp4[^"]*)"`),
+		regexp.MustCompile(`<video[^>]*src="([^"]+)"[^>]*>[^<]*sample`),
+		regexp.MustCompile(`href="([^"]*sample_movie[^"]*\.mp4[^"]*)"`),
+		regexp.MustCompile(`href="([^"]*\.mp4[^"]*)"`),
+	}
+
+	screenshotURLPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`data-src="([^"]+\.jpg[^"]*)"`),
+		regexp.MustCompile(`src="([^"]*sample[^"]*\.jpg[^"]*)"`),
+		regexp.MustCompile(`src="([^"]*jp-\d+\.jpg[^"]*)"`),
+		regexp.MustCompile(`src="([^"]*pic\d+\.jpg[^"]*)"`),
+		regexp.MustCompile(`src="([^"]*c\.impact\.jp[^"]*\/(\d+)\.jpg[^"]*)"`),
+		regexp.MustCompile(`src="([^"]*impact\.jp[^"]*\d{2,}\.jpg[^"]*)"`),
+		regexp.MustCompile(`src="([^"]*\/(\d+)\.jpg[^"]*)"`),
+		regexp.MustCompile(`id="video_gallery"[^>]*>[\s\S]*?href="([^"]*\.jpg[^"]*)"`),
+		regexp.MustCompile(`href="([^"]*sample[^"]*\.jpg[^"]*)"`),
+		regexp.MustCompile(`href="([^"]*jp-\d+\.jpg[^"]*)"`),
+		regexp.MustCompile(`href="([^"]*impact\.jp[^"]*\.jpg[^"]*)"`),
+		regexp.MustCompile(`href="([^"]*\/(\d+)\.jpg[^"]*)"`),
+	}
 )
 
 type scraper struct {
@@ -89,8 +129,7 @@ func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 	if keyword := query.Get("keyword"); keyword != "" {
 		return strings.ToUpper(keyword), nil
 	}
-	path := strings.Trim(u.Path, "/")
-	parts := strings.Split(path, "/")
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	for i := len(parts) - 1; i >= 0; i-- {
 		seg := parts[i]
 		if seg == "" {
@@ -116,10 +155,7 @@ func hasHTMLExt(p string) bool {
 
 func isDirectPageURL(rawURL string) bool {
 	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	return u.Query().Get("v") != "" || hasHTMLExt(u.Path)
+	return err == nil && (u.Query().Get("v") != "" || hasHTMLExt(u.Path))
 }
 
 func redactPageURL(rawURL string) string {
@@ -135,21 +171,16 @@ func redactPageURL(rawURL string) string {
 			q.Del(k)
 		}
 	}
-	if len(q) > 0 {
-		u.RawQuery = q.Encode()
-	} else {
-		u.RawQuery = ""
-	}
+	u.RawQuery = q.Encode()
 	return u.String()
 }
 
-func languageFromURL(rawURL string, fallback string) string {
+func languageFromURL(rawURL, fallback string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return fallback
 	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) > 0 && isValidLanguage(parts[0]) {
+	if parts := strings.Split(strings.Trim(u.Path, "/"), "/"); len(parts) > 0 && isValidLanguage(parts[0]) {
 		return parts[0]
 	}
 	return fallback
@@ -165,13 +196,7 @@ func pageIDFromURL(rawURL string) string {
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	for i := len(parts) - 1; i >= 0; i-- {
-		seg := parts[i]
-		if seg == "" {
-			continue
-		}
-		if ext := filepath.Ext(seg); ext != "" {
-			seg = strings.TrimSuffix(seg, ext)
-		}
+		seg := strings.TrimSuffix(parts[i], filepath.Ext(parts[i]))
 		if seg != "" {
 			return seg
 		}
@@ -179,28 +204,25 @@ func pageIDFromURL(rawURL string) string {
 	return ""
 }
 
-func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.ScraperResult, error) {
-	if !s.CanHandleURL(rawURL) {
-		return nil, models.NewScraperNotFoundError("JavLibrary", "URL not handled by JavLibrary scraper")
-	}
-
-	if !isDirectPageURL(rawURL) {
-		return nil, models.NewScraperNotFoundError("JavLibrary", "URL is not a direct page; use search instead")
-	}
-
-	resultLanguage := languageFromURL(rawURL, s.language)
-
+func (s *scraper) scrapeDirectPage(ctx context.Context, rawURL string) (*models.ScraperResult, error) {
 	html, err := s.fetchPageCtx(ctx, rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch JavLibrary page: %w", err)
 	}
-
-	if strings.Contains(html, `id="video_info"`) {
-		movieID := pageIDFromURL(rawURL)
-		return s.parseDetailPage(html, movieID, redactPageURL(rawURL), resultLanguage)
+	if !strings.Contains(html, `id="video_info"`) {
+		return nil, models.NewScraperNotFoundError("JavLibrary", "page does not contain video info")
 	}
+	return s.parseDetailPage(html, pageIDFromURL(rawURL), redactPageURL(rawURL), languageFromURL(rawURL, s.language))
+}
 
-	return nil, models.NewScraperNotFoundError("JavLibrary", "page does not contain video info")
+func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.ScraperResult, error) {
+	if !s.CanHandleURL(rawURL) {
+		return nil, models.NewScraperNotFoundError("JavLibrary", "URL not handled by JavLibrary scraper")
+	}
+	if !isDirectPageURL(rawURL) {
+		return nil, models.NewScraperNotFoundError("JavLibrary", "URL is not a direct page; use search instead")
+	}
+	return s.scrapeDirectPage(ctx, rawURL)
 }
 
 func (s *scraper) GetURL(_ context.Context, id string) (string, error) {
@@ -217,15 +239,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	}
 
 	if s.CanHandleURL(id) && isDirectPageURL(id) {
-		pageID := pageIDFromURL(id)
-		html, err := s.fetchPageCtx(ctx, id)
-		if err != nil {
-			return nil, fmt.Errorf("failed to fetch JavLibrary page: %w", err)
-		}
-		if !strings.Contains(html, `id="video_info"`) {
-			return nil, models.NewScraperNotFoundError("JavLibrary", "page does not contain video info")
-		}
-		return s.parseDetailPage(html, pageID, redactPageURL(id), languageFromURL(id, s.language))
+		return s.scrapeDirectPage(ctx, id)
 	}
 
 	searchURL := s.keywordSearchURL(id)
@@ -271,12 +285,12 @@ func (s *scraper) parseSearchedPage(html, id, pageURL string) (*models.ScraperRe
 	return result, err
 }
 
-func (s *scraper) fetchPageCtx(ctx context.Context, url string) (string, error) {
+func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, error) {
 	var solver scraperutil.FlareSolverrResolver
 	if s.flaresolverr != nil {
 		solver = s.flaresolverr
 	}
-	return scraperutil.FetchSessionPage(ctx, url, scraperutil.SessionFetchOptions{
+	return scraperutil.FetchSessionPage(ctx, targetURL, scraperutil.SessionFetchOptions{
 		DisplayName:  "JavLibrary",
 		Client:       s.Client,
 		Limiter:      s.RateLimiter,
@@ -315,7 +329,7 @@ func extractIDFromURL(u *url.URL) string {
 	return ""
 }
 
-func (s *scraper) parseDetailPage(html string, id string, sourceURL string, language string) (*models.ScraperResult, error) {
+func (s *scraper) parseDetailPage(html, id, sourceURL, language string) (*models.ScraperResult, error) {
 	canonicalID := s.extractVideoID(html)
 	if canonicalID == "" {
 		canonicalID = id
@@ -335,7 +349,6 @@ func (s *scraper) parseDetailPage(html string, id string, sourceURL string, lang
 	}
 
 	result.Title = s.extractTitle(html, id)
-
 	result.ReleaseDate = s.extractReleaseDate(html)
 	result.Runtime = s.extractRuntime(html)
 	result.Director = s.extractField(doc, "video_director")
@@ -345,63 +358,38 @@ func (s *scraper) parseDetailPage(html string, id string, sourceURL string, lang
 	result.Genres = s.extractGenres(html)
 	result.Actresses, result.CastNameEvidence = s.extractActressesWithEvidence(html)
 	result.CastNameProvenance = castNameProvenance(result.Actresses, result.CastNameEvidence)
-
 	result.Description = s.extractDescription(html)
-
 	result.Rating = s.extractRating(html, doc)
-
-	result.CoverURL = imageutil.NormalizeDMMScreenshotURL(s.extractCoverURL(html))
-	result.CoverURL = imageutil.UpgradeCoverResolution(result.CoverURL)
-	result.CoverURL = imageutil.UpgradeDMMCoverCDN(result.CoverURL)
+	result.CoverURL = scraperutil.NormalizeDMMCoverURL(s.extractCoverURL(html))
 
 	rawScreenshots := s.extractScreenshotURLs(html)
-	normalizedScreenshots := make([]string, 0, len(rawScreenshots))
+	posterVariant := strings.Replace(result.CoverURL, "pl.jpg", "ps.jpg", 1)
+	filtered := make([]string, 0, len(rawScreenshots))
 	for _, ss := range rawScreenshots {
-		normalizedScreenshots = append(normalizedScreenshots, imageutil.NormalizeDMMScreenshotURL(ss))
+		ss = imageutil.NormalizeDMMScreenshotURL(ss)
+		if result.CoverURL != "" && (ss == result.CoverURL || ss == posterVariant) {
+			continue
+		}
+		filtered = append(filtered, ss)
 	}
-	result.ScreenshotURL = normalizedScreenshots
+	result.ScreenshotURL = filtered
 	result.TrailerURL = s.extractTrailerURL(html)
 
-	if result.CoverURL != "" && len(result.ScreenshotURL) > 0 {
-		filtered := make([]string, 0, len(result.ScreenshotURL))
-		for _, ss := range result.ScreenshotURL {
-			if ss == result.CoverURL {
-				continue
-			}
-			posterVariant := strings.Replace(result.CoverURL, "pl.jpg", "ps.jpg", 1)
-			if ss == posterVariant {
-				continue
-			}
-			filtered = append(filtered, ss)
-		}
-		result.ScreenshotURL = filtered
-	}
-
 	if result.CoverURL != "" {
-		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(result.CoverURL, s.Client.GetClient())
-		result.ShouldCropPoster = shouldCrop
-		if shouldCrop {
-			result.PosterURL = result.CoverURL
-		} else {
-			result.PosterURL = posterURL
-		}
+		scraperutil.ResolveOptimalPoster(result, s.Client.GetClient())
 	}
 
 	return result, nil
 }
 
-func (s *scraper) extractTitle(html string, id string) string {
-	re := regexp.MustCompile(`<title>([^<]+)</title>`)
-	matches := re.FindStringSubmatch(html)
-	if len(matches) < 2 {
+func (s *scraper) extractTitle(html, id string) string {
+	title := strings.TrimSpace(scraperutil.FirstRegexGroup(html, titleTagRe))
+	if title == "" {
 		return ""
 	}
-	title := strings.TrimSpace(matches[1])
-
 	if idx := strings.LastIndex(title, " - JAVLibrary"); idx > 0 {
 		title = title[:idx]
 	}
-
 	code := s.extractVideoID(html)
 	if code == "" {
 		code = id
@@ -409,66 +397,32 @@ func (s *scraper) extractTitle(html string, id string) string {
 	for _, prefix := range []string{code + " ", "[" + code + "] "} {
 		title = strings.TrimPrefix(title, prefix)
 	}
-
 	return strings.TrimSpace(title)
 }
 
 func (s *scraper) extractCoverURL(html string) string {
-	re := regexp.MustCompile(`id="video_jacket_img"[^>]*src="([^"]+)"`)
-	matches := re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		return matches[1]
+	if u := scraperutil.FirstRegexGroup(html, coverImgRe); u != "" {
+		return u
 	}
-
-	re = regexp.MustCompile(`id="video_jacket"[^>]*href="([^"]+)"`)
-	matches = re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		url := matches[1]
-		if strings.HasPrefix(url, "//") {
-			url = "https:" + url
+	if u := scraperutil.FirstRegexGroup(html, coverHrefRe); u != "" {
+		if strings.HasPrefix(u, "//") {
+			u = "https:" + u
 		}
-		return url
+		return u
 	}
-
 	return ""
 }
 
 func (s *scraper) extractReleaseDate(html string) *time.Time {
-	re := regexp.MustCompile(`id="video_date"[^>]*>[\s\S]*?class="text">(\d{4}-\d{2}-\d{2})<`)
-	matches := re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		t, err := time.Parse("2006-01-02", matches[1])
-		if err == nil {
-			return &t
-		}
-	}
-
-	re = regexp.MustCompile(`Release Date:[\s\S]*?(\d{4}-\d{2}-\d{2})`)
-	matches = re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		t, err := time.Parse("2006-01-02", matches[1])
-		if err == nil {
-			return &t
-		}
+	if raw := scraperutil.FirstRegexGroup(html, releaseDateRe1, releaseDateRe2); raw != "" {
+		return scraperutil.ParseDate(raw)
 	}
 	return nil
 }
 
 func (s *scraper) extractRuntime(html string) int {
-	re := regexp.MustCompile(`id="video_length"[^>]*>[\s\S]*?class="text">(\d+)<`)
-	matches := re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		val, err := strconv.Atoi(matches[1])
-		if err == nil {
-			return val
-		}
-	}
-
-	re = regexp.MustCompile(`(?:Length|Duration):[^0-9]*(\d+)\s*min`)
-	matches = re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		val, err := strconv.Atoi(matches[1])
-		if err == nil {
+	if raw := scraperutil.FirstRegexGroup(html, runtimeRe1, runtimeRe2); raw != "" {
+		if val, err := strconv.Atoi(raw); err == nil {
 			return val
 		}
 	}
@@ -476,18 +430,11 @@ func (s *scraper) extractRuntime(html string) int {
 }
 
 func (s *scraper) extractVideoID(html string) string {
-	pattern := `id="video_id"[\s\S]*?</div>`
-	re := regexp.MustCompile(pattern)
-	vidBlock := re.FindString(html)
+	vidBlock := videoIDBlockRe.FindString(html)
 	if vidBlock == "" {
 		return ""
 	}
-	codeRe := regexp.MustCompile(`<td\s+class="text">([^<]+)</td>`)
-	m := codeRe.FindStringSubmatch(vidBlock)
-	if len(m) > 1 {
-		return strings.TrimSpace(m[1])
-	}
-	return ""
+	return strings.TrimSpace(scraperutil.FirstRegexGroup(vidBlock, videoIDTextRe))
 }
 
 func (s *scraper) extractField(doc *goquery.Document, divID string) string {
@@ -498,90 +445,54 @@ func (s *scraper) extractField(doc *goquery.Document, divID string) string {
 }
 
 func (s *scraper) extractGenres(html string) []string {
-	re := regexp.MustCompile(`class="genre"[^>]*><a[^>]*>([^<]+)</a>`)
-	matches := re.FindAllStringSubmatch(html, -1)
-
 	var genres []string
 	seen := make(map[string]bool)
-	for _, m := range matches {
-		if len(m) > 1 {
-			genre := strings.TrimSpace(m[1])
-			if genre != "" && !seen[genre] {
-				genres = append(genres, genre)
-				seen[genre] = true
-			}
+	for _, m := range genreAnchorRe.FindAllStringSubmatch(html, -1) {
+		if genre := strings.TrimSpace(m[1]); genre != "" && !seen[genre] {
+			genres = append(genres, genre)
+			seen[genre] = true
 		}
 	}
 	return genres
 }
 
 func (s *scraper) extractActressesWithEvidence(html string) ([]models.ActressInfo, []models.CastNameEvidence) {
-	re := regexp.MustCompile(`class="star"[^>]*><a([^>]*)>([^<]+)</a>`)
-	matches := re.FindAllStringSubmatch(html, -1)
-
 	var actresses []models.ActressInfo
 	var evidence []models.CastNameEvidence
 	seen := make(map[string]bool)
-	for _, m := range matches {
-		if len(m) > 2 {
-			name := strings.TrimSpace(htmltext.UnescapeString(m[2]))
-			override, overridden := s.castNameOverride(m[1], name)
-			key := name
-			if overridden {
-				key += "\x00" + override.FirstName + "\x00" + override.LastName
-			}
-			if name != "" && !seen[key] {
-				seen[key] = true
-				evidence = append(evidence, models.CastNameEvidence{SourceID: castSourceID(m[1]), DisplayName: name, ManualOverride: overridden})
-				if strings.ContainsFunc(name, func(r rune) bool {
-					return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana)
-				}) {
-					actresses = append(actresses, models.ActressInfo{JapaneseName: name})
-					continue
-				}
-				if overridden {
-					actresses = append(actresses, override)
-					continue
-				}
-				parts := strings.Fields(name)
-				firstName := ""
-				lastName := ""
-				if len(parts) > 0 {
-					firstName = parts[0]
-				}
-				if len(parts) > 1 {
-					lastName = strings.Join(parts[1:], " ")
-				}
-				actresses = append(actresses, models.ActressInfo{
-					FirstName: firstName,
-					LastName:  lastName,
-				})
-			}
+
+	for _, m := range starAnchorRe.FindAllStringSubmatch(html, -1) {
+		name := strings.TrimSpace(htmltext.UnescapeString(m[2]))
+		override, overridden := s.castNameOverride(m[1], name)
+		key := name
+		if overridden {
+			key += "\x00" + override.FirstName + "\x00" + override.LastName
+		}
+		if name == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		evidence = append(evidence, models.CastNameEvidence{SourceID: castSourceID(m[1]), DisplayName: name, ManualOverride: overridden})
+		if scraperutil.HasJapanese(name) {
+			actresses = append(actresses, models.ActressInfo{JapaneseName: name})
+		} else if overridden {
+			actresses = append(actresses, override)
+		} else {
+			actresses = append(actresses, scraperutil.ActressFromName(name))
 		}
 	}
 	return actresses, evidence
 }
 
 func (s *scraper) extractDescription(html string) string {
-	re := regexp.MustCompile(`(?i)<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']`)
-	matches := re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		return strings.TrimSpace(matches[1])
+	if desc := strings.TrimSpace(scraperutil.FirstRegexGroup(html, metaDescRe)); desc != "" {
+		return desc
 	}
-	re = regexp.MustCompile(`id="video_review"[^>]*>[\s\S]*?class="text"[^>]*>([\s\S]*?)</td>`)
-	matches = re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		desc := strings.TrimSpace(matches[1])
-		if len(desc) >= 20 && !strings.Contains(desc, "star-rating-control") {
-			return desc
-		}
+	if desc := strings.TrimSpace(scraperutil.FirstRegexGroup(html, reviewCellRe)); len(desc) >= 20 && !strings.Contains(desc, "star-rating-control") {
+		return desc
 	}
-	re = regexp.MustCompile(`id="video_review"[^>]*>([\s\S]*?)</div>`)
-	matches = re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		text := strings.TrimSpace(matches[1])
-		text = regexp.MustCompile(`<[^>]+>`).ReplaceAllString(text, " ")
-		text = regexp.MustCompile(`\s+`).ReplaceAllString(text, " ")
+	if raw := scraperutil.FirstRegexGroup(html, reviewDivRe); raw != "" {
+		text := scraperutil.CleanString(scraperutil.StripTags(raw))
 		if len(text) > 50 && !strings.Contains(text, "star-rating-control") {
 			return text
 		}
@@ -603,10 +514,8 @@ func (s *scraper) extractRating(html string, doc *goquery.Document) *models.Rati
 		}
 		return nil
 	}
-
-	section := extractVideoReviewSection(html)
-	if m := scoreSpanRe.FindStringSubmatch(section); len(m) >= 2 {
-		return parseRatingScore(m[1])
+	if raw := scraperutil.FirstRegexGroup(extractVideoReviewSection(html), scoreSpanRe); raw != "" {
+		return parseRatingScore(raw)
 	}
 	return nil
 }
@@ -632,10 +541,7 @@ func extractVideoReviewSection(html string) string {
 }
 
 func parseRatingScore(raw string) *models.Rating {
-	s := strings.TrimSpace(raw)
-	s = strings.TrimPrefix(s, "(")
-	s = strings.TrimSuffix(s, ")")
-	s = strings.TrimSpace(s)
+	s := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(raw), "("), ")"))
 	if s == "" {
 		return nil
 	}
@@ -646,95 +552,32 @@ func parseRatingScore(raw string) *models.Rating {
 	return &models.Rating{Score: score}
 }
 
-var screenshotURLPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`data-src="([^"]+\.jpg[^"]*)"`),
-	regexp.MustCompile(`src="([^"]*sample[^"]*\.jpg[^"]*)"`),
-	regexp.MustCompile(`src="([^"]*jp-\d+\.jpg[^"]*)"`),
-	regexp.MustCompile(`src="([^"]*pic\d+\.jpg[^"]*)"`),
-	regexp.MustCompile(`src="([^"]*c\.impact\.jp[^"]*\/(\d+)\.jpg[^"]*)"`),
-	regexp.MustCompile(`src="([^"]*impact\.jp[^"]*\d{2,}\.jpg[^"]*)"`),
-	regexp.MustCompile(`src="([^"]*\/(\d+)\.jpg[^"]*)"`),
-	regexp.MustCompile(`id="video_gallery"[^>]*>[\s\S]*?href="([^"]*\.jpg[^"]*)"`),
-	regexp.MustCompile(`href="([^"]*sample[^"]*\.jpg[^"]*)"`),
-	regexp.MustCompile(`href="([^"]*jp-\d+\.jpg[^"]*)"`),
-	regexp.MustCompile(`href="([^"]*impact\.jp[^"]*\.jpg[^"]*)"`),
-	regexp.MustCompile(`href="([^"]*\/(\d+)\.jpg[^"]*)"`),
-}
-
 func (s *scraper) extractScreenshotURLs(html string) []string {
 	var screenshotURLs []string
 	seen := make(map[string]bool)
-
-	addURL := func(url string) {
-		if url == "" || seen[url] {
-			return
-		}
-		if strings.Contains(url, "redirect.php") || strings.Contains(url, "redirect%") {
-			return
-		}
-		if strings.Contains(url, "loading") || strings.Contains(url, "blank") ||
-			strings.Contains(url, "placeholder") || strings.Contains(url, "icon") ||
-			strings.Contains(url, "head2.jpg") {
-			return
-		}
-		if strings.Contains(url, "pl.jpg") || strings.Contains(url, "ps.jpg") {
-			return
-		}
-		seen[url] = true
-		screenshotURLs = append(screenshotURLs, url)
-	}
-
 	for _, re := range screenshotURLPatterns {
 		for _, m := range re.FindAllStringSubmatch(html, -1) {
-			if len(m) > 1 {
-				addURL(m[1])
+			u := m[1]
+			if u == "" || seen[u] || scraperutil.ContainsAny(u, "redirect.php", "redirect%", "loading", "blank", "placeholder", "icon", "head2.jpg", "pl.jpg", "ps.jpg") {
+				continue
 			}
+			seen[u] = true
+			screenshotURLs = append(screenshotURLs, u)
 		}
 	}
-
 	return screenshotURLs
 }
 
 func (s *scraper) extractTrailerURL(html string) string {
-	re := regexp.MustCompile(`src="([^"]*sample[^"]*\.mp4[^"]*)"`)
-	matches := re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		return matches[1]
-	}
-
-	re = regexp.MustCompile(`<video[^>]*src="([^"]+)"[^>]*>[^<]*sample`)
-	matches = re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		return matches[1]
-	}
-
-	re = regexp.MustCompile(`href="([^"]*sample_movie[^"]*\.mp4[^"]*)"`)
-	matches = re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		return matches[1]
-	}
-
-	re = regexp.MustCompile(`href="([^"]*\.mp4[^"]*)"`)
-	matches = re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		return matches[1]
-	}
-
-	return ""
+	return scraperutil.FirstRegexGroup(html, trailerURLPatterns...)
 }
 
-var reVideoThumbDiv = regexp.MustCompile(`<div[^>]*class="video"[^>]*>[\s\S]*?<div class="id">([^<]+)</div>`)
-var reVideoThumbID = regexp.MustCompile(`id="vid_([a-zA-Z0-9]+)"`)
-var reLegacyHrefLang = regexp.MustCompile(`href="(/?(?:en|ja|cn|tw)/\?v=[a-zA-Z0-9]+)"`)
-var reLegacyHrefQuery = regexp.MustCompile(`href="(\?v=[a-zA-Z0-9]+)"`)
-
-func (s *scraper) extractMovieURLFromHTML(html string, searchID string) string {
-	matches := reVideoThumbDiv.FindAllStringSubmatch(html, -1)
+func (s *scraper) extractMovieURLFromHTML(html, searchID string) string {
 	picker := scraperutil.NewMovieIDPicker(searchID)
 	offered := false
-	for _, m := range matches {
-		if vidMatch := reVideoThumbID.FindStringSubmatch(m[0]); len(vidMatch) > 1 {
-			picker.Offer("?v="+vidMatch[1], m[1])
+	for _, m := range reVideoThumbDiv.FindAllStringSubmatch(html, -1) {
+		if vid := scraperutil.FirstRegexGroup(m[0], reVideoThumbID); vid != "" {
+			picker.Offer("?v="+vid, m[1])
 			offered = true
 		}
 	}
@@ -742,24 +585,9 @@ func (s *scraper) extractMovieURLFromHTML(html string, searchID string) string {
 		detailPath, _ := picker.Pick()
 		return detailPath
 	}
-
-	matches2 := reLegacyHrefLang.FindStringSubmatch(html)
-	if len(matches2) > 1 {
-		return matches2[1]
-	}
-
-	matches2 = reLegacyHrefQuery.FindStringSubmatch(html)
-	if len(matches2) > 1 {
-		return matches2[1]
-	}
-	return ""
+	return scraperutil.FirstRegexGroup(html, reLegacyHrefLang, reLegacyHrefQuery)
 }
 
 func isValidLanguage(lang string) bool {
-	for _, l := range supportedLanguages {
-		if l == lang {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(supportedLanguages, lang)
 }

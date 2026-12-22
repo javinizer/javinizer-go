@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
@@ -21,19 +20,54 @@ import (
 const defaultBaseURL = "https://www.aventertainments.com"
 
 var (
-	tokenSplitRegex  = regexp.MustCompile(`[^\w-]+`)
-	standardIDRegex  = regexp.MustCompile(`(?i)^([a-z0-9]*[a-z][a-z0-9]*[-_]\d{2,8}(?:[-_]?[a-z]{1,3})?)$`)
-	multiPartIDRegex = regexp.MustCompile(`(?i)^([a-z0-9]*[a-z][a-z0-9]*[-_][a-z0-9]{1,8}[-_]\d{2,8}(?:[-_]?[a-z]{1,3})?)$`)
-	compactIDRegex   = regexp.MustCompile(`(?i)^(\d{0,4}[a-z]{2,12}\d{2,8}[a-z]{0,3}|[a-z]\d{3,8})$`)
-	onePondoRegex    = regexp.MustCompile(`(?i)^1pon[_-](\d{6})[_-](\d{3})$`)
-	onePondoDateIDRe = regexp.MustCompile(`(?i)(?:^|[^0-9])(\d{6})[_-](\d{3})(?:[^0-9]|$)`)
-	caribRegex       = regexp.MustCompile(`(?i)^carib(?:bean)?[_-](\d{6})[_-](\d{3})$`)
-	runtimeClockRe   = regexp.MustCompile(`(\d{1,2}):(\d{2})(?::\d{2})?`)
-	runtimeMinuteRe  = regexp.MustCompile(`(?i)(\d{1,3})\s*(?:min|minutes|分)`)
-	runtimeLabelRe   = regexp.MustCompile(`(?is)(?:収録時間|再生時間|runtime|running\s*time)\s*</span>\s*<span class="value">\s*([^<]+)`)
-	runtimeApxRe     = regexp.MustCompile(`(?is)Apx\.?\s*(\d{1,3})\s*Min`)
-	runtimeDigitsRe  = regexp.MustCompile(`(\d{1,3})`)
-	dateRegex        = regexp.MustCompile(`(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2}|\d{4}/\d{2}/\d{2})`)
+	tokenSplitRegex   = regexp.MustCompile(`[^\w-]+`)
+	standardIDRegex   = regexp.MustCompile(`(?i)^([a-z0-9]*[a-z][a-z0-9]*[-_]\d{2,8}(?:[-_]?[a-z]{1,3})?)$`)
+	multiPartIDRegex  = regexp.MustCompile(`(?i)^([a-z0-9]*[a-z][a-z0-9]*[-_][a-z0-9]{1,8}[-_]\d{2,8}(?:[-_]?[a-z]{1,3})?)$`)
+	compactIDRegex    = regexp.MustCompile(`(?i)^(\d{0,4}[a-z]{2,12}\d{2,8}[a-z]{0,3}|[a-z]\d{3,8})$`)
+	onePondoRegex     = regexp.MustCompile(`(?i)^1pon[_-](\d{6})[_-](\d{3})$`)
+	onePondoDateIDRe  = regexp.MustCompile(`(?i)(?:^|[^0-9])(\d{6})[_-](\d{3})(?:[^0-9]|$)`)
+	caribRegex        = regexp.MustCompile(`(?i)^carib(?:bean)?[_-](\d{6})[_-](\d{3})$`)
+	runtimeClockRe    = regexp.MustCompile(`(\d{1,2}):(\d{2})(?::\d{2})?`)
+	runtimeMinuteRe   = regexp.MustCompile(`(?i)(\d{1,3})\s*(?:min|minutes|分)`)
+	runtimeLabelRe    = regexp.MustCompile(`(?is)(?:収録時間|再生時間|runtime|running\s*time)\s*</span>\s*<span class="value">\s*([^<]+)`)
+	runtimeApxRe      = regexp.MustCompile(`(?is)Apx\.?\s*(\d{1,3})\s*Min`)
+	runtimeDigitsRe   = regexp.MustCompile(`(\d{1,3})`)
+	dateRegex         = regexp.MustCompile(`(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2}|\d{4}/\d{2}/\d{2})`)
+	screenshotLargeRe = regexp.MustCompile(`(?is)href='([^']+/vodimages/screenshot/large/[^']+\.(?:jpg|webp))'`)
+	bonusAttrRe       = regexp.MustCompile(`(?is)(?:href|src|data-src|data-original)=['"]([^'"]+/vodimages/gallery/large/[A-Za-z0-9_-]+/\d{2,4}\.(?:jpg|jpeg|png|webp))['"]`)
+	bonusPathRe       = regexp.MustCompile(`(?i)/vodimages/gallery/large/[a-z0-9_-]+/\d{2,4}\.(jpg|jpeg|png|webp)$`)
+	ppvLangJaRe       = regexp.MustCompile(`/ppv/(\d+)/1/1/new_detail`)
+	ppvLangEnRe       = regexp.MustCompile(`/ppv/(\d+)/2/1/new_detail`)
+	infoLabelReplacer = strings.NewReplacer(" ", "", "\u3000", "", ":", "", "：", "", "-", "", "_", "", "#", "")
+
+	candidateIDPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?is)<span class="tag-title">\s*([^<]+?)\s*</span>`),
+		regexp.MustCompile(`(?is)item_no=([A-Za-z0-9_-]+)`),
+		regexp.MustCompile(`(?is)vodimages/(?:x?large|screenshot/large|gallery/large)/([A-Za-z0-9_-]+)`),
+		regexp.MustCompile(`(?is)(?:Product\s*ID|品番|品號|识别码|識別碼)\s*[:：]?\s*([A-Za-z0-9_-]+)`),
+	}
+	dateHTMLPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?is)(?:発売日|配信日|release(?:\s*date)?)\s*</span>\s*<span class="value">\s*([^<]+)`),
+		regexp.MustCompile(`(?is)<span class="value">\s*(\d{1,2}/\d{1,2}/\d{4}|\d{4}/\d{2}/\d{2}|\d{4}-\d{2}-\d{2})`),
+		regexp.MustCompile(`(?is)(\d{1,2}/\d{1,2}/\d{4}|\d{4}/\d{2}/\d{2}|\d{4}-\d{2}-\d{2})`),
+	}
+	makerHTMLPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?is)<span class="title">\s*Studio\s*</span>\s*<span class="value">\s*<a[^>]*>([^<]+)</a>`),
+		regexp.MustCompile(`(?is)<span class="title">\s*スタジオ\s*</span>\s*<span class="value">\s*<a[^>]*>([^<]+)</a>`),
+		regexp.MustCompile(`(?is)/ppv/studio\?[^"']*["'][^>]*>\s*([^<]+)\s*</a>`),
+		regexp.MustCompile(`(?is)studio_products\.aspx\?StudioID=.*?>([^<]+)</a>`),
+		regexp.MustCompile(`(?is)ppv_studioproducts.*?>([^<]+)</a>`),
+	}
+	posterHTMLPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?is)vodimages/xlarge/[A-Za-z0-9._-]+\.(?:jpg|webp)`),
+		regexp.MustCompile(`(?is)<meta property="og:image" content="([^"]+)"`),
+	}
+	coverHTMLPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?is)class='lightbox'\s+href='([^']+/vodimages/gallery/large/[^']+\.(?:jpg|webp))'`),
+		regexp.MustCompile(`(?is)vodimages/gallery/large/[A-Za-z0-9._/-]+\.(?:jpg|webp)`),
+		regexp.MustCompile(`(?is)vodimages/xlarge/[A-Za-z0-9._/-]+\.(?:jpg|webp)`),
+		regexp.MustCompile(`(?is)<meta property="og:image" content="([^"]+)"`),
+	}
 )
 
 type scraper struct {
@@ -43,16 +77,8 @@ type scraper struct {
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
-	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
-		httpclient.WithHeaders(httpclient.CombineHeaders(
-			httpclient.StandardHTMLHeaders(),
-			httpclient.UserAgentHeader(settings.UserAgent),
-			map[string]string{"Accept-Language": "en-US,en;q=0.9,ja;q=0.8"},
-		)),
-	)
-
 	return &scraper{
-		BaseScraper: scraperutil.NewBaseScraper("AVEntertainment", defaultBaseURL, settings, result),
+		BaseScraper: scraperutil.NewHTMLBaseScraper("AVEntertainment", defaultBaseURL, "en-US,en;q=0.9,ja;q=0.8", settings, globalProxy, globalFlareSolverr),
 		language:    scraperutil.NormalizeLanguage(settings.Language),
 		scrapeBonus: settings.ScrapeBonusScreens,
 	}
@@ -76,10 +102,9 @@ func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 	if itemNo := u.Query().Get("item_no"); itemNo != "" {
 		return extractID(itemNo), nil
 	}
-	path := strings.Trim(u.Path, "/")
-	parts := strings.Split(path, "/")
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	for i := len(parts) - 1; i >= 0; i-- {
-		if parts[i] != "" && len(parts[i]) > 3 {
+		if len(parts[i]) > 3 {
 			if extracted := extractID(parts[i]); extracted != "" {
 				return extracted, nil
 			}
@@ -103,7 +128,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	}
 
 	detailURL := s.applyLanguage(rawURL)
-	doc, html, err := scraperutil.FetchDocument(ctx, s.RateLimiter, s.Client, detailURL, "AVEntertainment", true)
+	doc, html, err := s.FetchDocument(ctx, detailURL, "AVEntertainment", true)
 	if err != nil {
 		return nil, err
 	}
@@ -120,26 +145,32 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 	if m := onePondoRegex.FindStringSubmatch(norm); len(m) == 3 {
 		return "1pon_" + m[1] + "_" + m[2], true
 	}
-
 	if m := caribRegex.FindStringSubmatch(norm); len(m) == 3 {
 		return "carib_" + m[1] + "_" + m[2], true
 	}
-
 	if idx := onePondoDateIDRe.FindStringSubmatchIndex(norm); len(idx) == 6 {
-		datePart := norm[idx[2]:idx[3]]
-		seqPart := norm[idx[4]:idx[5]]
+		datePart, seqPart := norm[idx[2]:idx[3]], norm[idx[4]:idx[5]]
 		if strings.Contains(norm, "carib") {
 			return "carib_" + datePart + "_" + seqPart, true
 		}
-		if strings.Contains(norm, "1pon") || strings.Contains(norm, "1pondo") {
-			return "1pon_" + datePart + "_" + seqPart, true
-		}
-		if idx[2] == 0 {
+		if strings.Contains(norm, "1pon") || strings.Contains(norm, "1pondo") || idx[2] == 0 {
 			return "1pon_" + datePart + "_" + seqPart, true
 		}
 	}
 
 	return "", false
+}
+
+func (s *scraper) probeHTML(ctx context.Context, targetURL string) (string, bool, bool, error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", false, true, ctxErr
+	}
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, targetURL, "AVEntertainment", true)
+	if err != nil || status != http.StatusOK {
+		abort, probeErr := scraperutil.ClassifyProbeError(ctx, "AVEntertainment", status, err)
+		return "", false, abort, probeErr
+	}
+	return html, true, false, nil
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
@@ -161,29 +192,22 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	hadOK := false
 	var lastErr error
 	for _, endpoint := range searchEndpoints {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", ctxErr
+		html, ok, abort, probeErr := s.probeHTML(ctx, s.applyLanguage(s.BaseURL+endpoint))
+		if abort {
+			return "", probeErr
 		}
-		searchURL := s.applyLanguage(s.BaseURL + endpoint)
-		html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, searchURL, "AVEntertainment", true)
-		if err != nil || status != http.StatusOK {
-			abort, probeErr := scraperutil.ClassifyProbeError(ctx, "AVEntertainment", status, err)
-			if abort {
-				return "", probeErr
-			}
+		if !ok {
 			if probeErr != nil {
 				lastErr = probeErr
 			}
 			continue
 		}
 		hadOK = true
-		links := extractDetailLinks(html, s.BaseURL)
-		for _, link := range links {
-			if _, exists := candidateSet[link]; exists {
-				continue
+		for _, link := range extractDetailLinks(html, s.BaseURL) {
+			if _, exists := candidateSet[link]; !exists {
+				candidateSet[link] = struct{}{}
+				candidateOrder = append(candidateOrder, link)
 			}
-			candidateSet[link] = struct{}{}
-			candidateOrder = append(candidateOrder, link)
 		}
 	}
 
@@ -204,16 +228,12 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	inspectedOK := false
 	var inspectErr error
 	for i := 0; i < maxInspect; i++ {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", ctxErr
-		}
 		candidate := candidateOrder[i]
-		html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, candidate, "AVEntertainment", true)
-		if err != nil || status != http.StatusOK {
-			abort, probeErr := scraperutil.ClassifyProbeError(ctx, "AVEntertainment", status, err)
-			if abort {
-				return "", probeErr
-			}
+		html, ok, abort, probeErr := s.probeHTML(ctx, candidate)
+		if abort {
+			return "", probeErr
+		}
+		if !ok {
 			if probeErr != nil {
 				inspectErr = probeErr
 			}
@@ -249,17 +269,9 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, err
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "AVEntertainment", true)
+	doc, html, err := s.FetchDetailDocument(ctx, detailURL, "AVEntertainment", "", true)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch AVEntertainment detail page: %w", err)
-	}
-	if status != 200 {
-		return nil, models.NewScraperStatusError("AVEntertainment", status, fmt.Sprintf("AVEntertainment returned status code %d", status))
-	}
-
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse AVEntertainment detail page: %w", err)
+		return nil, err
 	}
 
 	return parseDetailPage(doc, html, detailURL, id, s.language, s.scrapeBonus), nil
@@ -280,9 +292,10 @@ func (s *scraper) ParseHTML(doc *goquery.Document, sourceURL string) (*models.Sc
 
 func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID, language string, scrapeBonus bool) *models.ScraperResult {
 	result := &models.ScraperResult{
-		Source:    "aventertainment",
-		SourceURL: sourceURL,
-		Language:  language,
+		Source:           "aventertainment",
+		SourceURL:        sourceURL,
+		Language:         language,
+		ShouldCropPoster: true,
 	}
 
 	detail := extractDetailInfo(doc)
@@ -305,13 +318,11 @@ func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID, languag
 
 	title := scraperutil.CleanString(detail.Title)
 	if title == "" {
-		title = scraperutil.CleanString(doc.Find(".section-title h1, .section-title h2, .section-title h3").First().Text())
-	}
-	if title == "" {
-		title = scraperutil.CleanString(doc.Find("title").First().Text())
-	}
-	if title == "" {
-		title = scraperutil.CleanString(doc.Find("meta[property='og:title']").AttrOr("content", ""))
+		title = scraperutil.FirstValue(doc,
+			scraperutil.AttrSelector{Selector: ".section-title h1, .section-title h2, .section-title h3"},
+			scraperutil.AttrSelector{Selector: "title"},
+			scraperutil.AttrSelector{Selector: "meta[property='og:title']", Attr: "content"},
+		)
 	}
 	result.Title = stripSiteSuffix(title)
 	result.OriginalTitle = result.Title
@@ -321,9 +332,7 @@ func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID, languag
 		dateRaw = findDate(html)
 	}
 	if dateRaw != "" {
-		if t := parseDate(dateRaw); t != nil {
-			result.ReleaseDate = t
-		}
+		result.ReleaseDate = parseDate(dateRaw)
 	}
 
 	runtimeRaw := scraperutil.CleanString(detail.RuntimeRaw)
@@ -352,11 +361,9 @@ func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID, languag
 	if posterURL == "" {
 		posterURL = extractCoverURL(doc, html, sourceURL)
 	}
-
 	result.PosterURL = posterURL
 	result.CoverURL = posterURL
 	result.ScreenshotURL = extractScreenshotURLs(doc, html, sourceURL, scrapeBonus)
-	result.ShouldCropPoster = true
 
 	if result.Title == "" {
 		result.Title = result.ID
@@ -371,36 +378,13 @@ func extractDetailLinks(html, base string) []string {
 	if err != nil {
 		return nil
 	}
-
-	set := map[string]struct{}{}
-	out := make([]string, 0, 8)
-	doc.Find("a[href]").Each(func(_ int, a *goquery.Selection) {
-		href := strings.TrimSpace(a.AttrOr("href", ""))
-		if href == "" {
-			return
-		}
-		if !strings.Contains(href, "/ppv/detail") && !strings.Contains(href, "new_detail") && !strings.Contains(href, "product_lists") {
-			return
-		}
-		full := scraperutil.ResolveURL(base, href)
-		if _, ok := set[full]; ok {
-			return
-		}
-		set[full] = struct{}{}
-		out = append(out, full)
+	return scraperutil.CollectResolvedURLs(doc.Selection, base, "a[href]", "href", func(raw, _ string) bool {
+		return scraperutil.ContainsAny(raw, "/ppv/detail", "new_detail", "product_lists")
 	})
-
-	return out
 }
 
 func extractCandidateID(html string) string {
-	patterns := []*regexp.Regexp{
-		regexp.MustCompile(`(?is)<span class="tag-title">\s*([^<]+?)\s*</span>`),
-		regexp.MustCompile(`(?is)item_no=([A-Za-z0-9_-]+)`),
-		regexp.MustCompile(`(?is)vodimages/(?:x?large|screenshot/large|gallery/large)/([A-Za-z0-9_-]+)`),
-		regexp.MustCompile(`(?is)(?:Product\s*ID|品番|品號|识别码|識別碼)\s*[:：]?\s*([A-Za-z0-9_-]+)`),
-	}
-	for _, re := range patterns {
+	for _, re := range candidateIDPatterns {
 		if m := re.FindStringSubmatch(html); len(m) > 1 {
 			if id := extractID(scraperutil.CleanString(m[1])); id != "" {
 				return id
@@ -411,33 +395,18 @@ func extractCandidateID(html string) string {
 }
 
 func findDate(html string) string {
-	for _, re := range []*regexp.Regexp{
-		regexp.MustCompile(`(?is)(?:発売日|配信日|release(?:\s*date)?)\s*</span>\s*<span class="value">\s*([^<]+)`),
-		regexp.MustCompile(`(?is)<span class="value">\s*(\d{1,2}/\d{1,2}/\d{4}|\d{4}/\d{2}/\d{2}|\d{4}-\d{2}-\d{2})`),
-		regexp.MustCompile(`(?is)(\d{1,2}/\d{1,2}/\d{4}|\d{4}/\d{2}/\d{2}|\d{4}-\d{2}-\d{2})`),
-	} {
-		if m := re.FindStringSubmatch(html); len(m) > 1 {
-			return m[1]
-		}
-	}
-	return ""
+	return scraperutil.FirstRegexGroup(html, dateHTMLPatterns...)
 }
 
 func parseDate(raw string) *time.Time {
 	if token := dateRegex.FindString(raw); token != "" {
 		raw = token
 	}
-	raw = strings.ReplaceAll(raw, "/", "-")
-	return scraperutil.ParseDate(raw)
+	return scraperutil.ParseDate(strings.ReplaceAll(raw, "/", "-"))
 }
 
 func findRuntime(html string) string {
-	for _, re := range []*regexp.Regexp{
-		runtimeLabelRe,
-		runtimeClockRe,
-		runtimeMinuteRe,
-		runtimeApxRe,
-	} {
+	for _, re := range []*regexp.Regexp{runtimeLabelRe, runtimeClockRe, runtimeMinuteRe, runtimeApxRe} {
 		if m := re.FindStringSubmatch(html); len(m) > 1 {
 			return m[0]
 		}
@@ -447,18 +416,11 @@ func findRuntime(html string) string {
 
 func parseRuntime(raw string) int {
 	raw = scraperutil.CleanString(raw)
-	if m := runtimeClockRe.FindStringSubmatch(raw); len(m) >= 3 {
-		h, _ := strconv.Atoi(m[1])
-		min, _ := strconv.Atoi(m[2])
-		return h*60 + min
+	if mins, ok := scraperutil.ParseClockMinutes(raw, false, false); ok {
+		return mins
 	}
-	if m := runtimeMinuteRe.FindStringSubmatch(raw); len(m) >= 2 {
-		if v, err := strconv.Atoi(m[1]); err == nil {
-			return v
-		}
-	}
-	if m := runtimeDigitsRe.FindStringSubmatch(raw); len(m) >= 2 {
-		if v, err := strconv.Atoi(m[1]); err == nil {
+	if match := scraperutil.FirstRegexGroup(raw, runtimeMinuteRe, runtimeDigitsRe); match != "" {
+		if v, err := strconv.Atoi(match); err == nil {
 			return v
 		}
 	}
@@ -466,68 +428,27 @@ func parseRuntime(raw string) int {
 }
 
 func findMaker(html string) string {
-	for _, re := range []*regexp.Regexp{
-		regexp.MustCompile(`(?is)<span class="title">\s*Studio\s*</span>\s*<span class="value">\s*<a[^>]*>([^<]+)</a>`),
-		regexp.MustCompile(`(?is)<span class="title">\s*スタジオ\s*</span>\s*<span class="value">\s*<a[^>]*>([^<]+)</a>`),
-		regexp.MustCompile(`(?is)/ppv/studio\?[^"']*["'][^>]*>\s*([^<]+)\s*</a>`),
-		regexp.MustCompile(`(?is)studio_products\.aspx\?StudioID=.*?>([^<]+)</a>`),
-		regexp.MustCompile(`(?is)ppv_studioproducts.*?>([^<]+)</a>`),
-	} {
-		if m := re.FindStringSubmatch(html); len(m) > 1 {
-			return m[1]
-		}
-	}
-	return ""
+	return scraperutil.FirstRegexGroup(html, makerHTMLPatterns...)
 }
 
 func extractDescription(doc *goquery.Document) string {
 	if block := doc.Find(".product-description").First(); block.Length() > 0 {
 		clone := block.Clone()
-		clone.Find("script,style").Remove()
-		clone.Find("a[data-toggle='collapse'], a[data-target], .text-black a").Each(func(_ int, a *goquery.Selection) {
-			a.Remove()
-		})
+		clone.Find("script,style,a[data-toggle='collapse'],a[data-target],.text-black a").Remove()
 		if v := scraperutil.CleanString(clone.Text()); v != "" {
 			return v
 		}
 	}
 
-	for _, sel := range []string{".product-detail .description", ".value-description", "meta[name='description']"} {
-		node := doc.Find(sel).First()
-		if node.Length() == 0 {
-			continue
-		}
-		if strings.HasPrefix(sel, "meta") {
-			if v := scraperutil.CleanString(node.AttrOr("content", "")); v != "" {
-				return v
-			}
-			continue
-		}
-		if v := scraperutil.CleanString(node.Text()); v != "" {
-			return v
-		}
-	}
-	return ""
+	return scraperutil.FirstValue(doc,
+		scraperutil.AttrSelector{Selector: ".product-detail .description"},
+		scraperutil.AttrSelector{Selector: ".value-description"},
+		scraperutil.AttrSelector{Selector: "meta[name='description']", Attr: "content"},
+	)
 }
 
 func extractGenres(scope *goquery.Selection) []string {
-	if scope == nil {
-		return nil
-	}
-
-	seen := map[string]bool{}
-	genres := make([]string, 0)
-
-	scope.Find(".value-category a, a[href*='cat_id'], a[href*='dept']").Each(func(_ int, a *goquery.Selection) {
-		v := scraperutil.CleanString(a.Text())
-		if v == "" || seen[v] {
-			return
-		}
-		seen[v] = true
-		genres = append(genres, v)
-	})
-
-	return genres
+	return scraperutil.CollectTexts(scope, ".value-category a, a[href*='cat_id'], a[href*='dept']")
 }
 
 type detailInfo struct {
@@ -585,114 +506,61 @@ func extractDetailInfo(doc *goquery.Document) detailInfo {
 }
 
 func normalizeInfoLabel(v string) string {
-	v = strings.ToLower(scraperutil.CleanString(v))
-	replacer := strings.NewReplacer(" ", "", "\u3000", "", ":", "", "：", "", "-", "", "_", "", "#", "")
-	return replacer.Replace(v)
+	return infoLabelReplacer.Replace(strings.ToLower(scraperutil.CleanString(v)))
 }
 
 func isProductIDLabel(label string) bool {
-	return strings.Contains(label, "商品番号") ||
-		strings.Contains(label, "品番") ||
-		strings.Contains(label, "productid") ||
-		strings.Contains(label, "itemno") ||
-		strings.Contains(label, "item#") ||
-		label == "item"
+	return label == "item" || scraperutil.ContainsAny(label, "商品番号", "品番", "productid", "itemno", "item#")
 }
 
 func isActressLabel(label string) bool {
-	return strings.Contains(label, "主演女優") ||
-		strings.Contains(label, "女優") ||
-		strings.Contains(label, "actress") ||
-		strings.Contains(label, "starring")
+	return scraperutil.ContainsAny(label, "主演女優", "女優", "actress", "starring")
 }
 
 func isStudioLabel(label string) bool {
-	return strings.Contains(label, "スタジオ") || strings.Contains(label, "studio")
+	return scraperutil.ContainsAny(label, "スタジオ", "studio")
 }
 
 func isCategoryLabel(label string) bool {
-	return strings.Contains(label, "カテゴリ") || strings.Contains(label, "category") || strings.Contains(label, "categories")
+	return scraperutil.ContainsAny(label, "カテゴリ", "category", "categories")
 }
 
 func isReleaseDateLabel(label string) bool {
-	return strings.Contains(label, "発売日") ||
-		strings.Contains(label, "配信日") ||
-		strings.Contains(label, "releasedate") ||
-		strings.Contains(label, "release") ||
-		label == "date"
+	return label == "date" || scraperutil.ContainsAny(label, "発売日", "配信日", "releasedate", "release")
 }
 
 func isRuntimeLabel(label string) bool {
-	return strings.Contains(label, "収録時間") ||
-		strings.Contains(label, "再生時間") ||
-		strings.Contains(label, "runtime") ||
-		strings.Contains(label, "runningtime") ||
-		strings.Contains(label, "playtime") ||
-		strings.Contains(label, "length")
+	return scraperutil.ContainsAny(label, "収録時間", "再生時間", "runtime", "runningtime", "playtime", "length")
 }
 
 func extractActresses(scope *goquery.Selection) []models.ActressInfo {
 	if scope == nil {
 		return nil
 	}
-
-	seen := map[string]bool{}
-	out := make([]models.ActressInfo, 0)
-	scope.Find("a[href*='ppv_actressdetail'], a[href*='ppv_ActressDetail'], a[href*='/ppv/idoldetail']").Each(func(_ int, a *goquery.Selection) {
-		name := scraperutil.CleanString(a.Text())
-		if name == "" || seen[name] {
-			return
-		}
-		seen[name] = true
-		info := models.ActressInfo{}
-		if scraperutil.HasJapanese(name) {
-			info.JapaneseName = name
-		} else {
-			parts := strings.Fields(name)
-			info.FirstName = parts[0]
-			info.LastName = strings.Join(parts[1:], " ")
-		}
-		out = append(out, info)
-	})
+	names := scraperutil.CollectTexts(scope, "a[href*='ppv_actressdetail'], a[href*='ppv_ActressDetail'], a[href*='/ppv/idoldetail']")
+	out := make([]models.ActressInfo, 0, len(names))
+	for _, name := range names {
+		out = append(out, scraperutil.ActressFromName(name))
+	}
 	return out
 }
 
-func extractPosterURL(doc *goquery.Document, html, base string) string {
-	if v := scraperutil.CleanString(doc.Find("#PlayerCover img").First().AttrOr("src", "")); v != "" {
+func extractImageOrRegex(doc *goquery.Document, html, base, selector, attr string, patterns []*regexp.Regexp) string {
+	if v := scraperutil.CleanString(doc.Find(selector).First().AttrOr(attr, "")); v != "" {
 		return scraperutil.ResolveURL(base, v)
 	}
-	for _, re := range []*regexp.Regexp{
-		regexp.MustCompile(`(?is)vodimages/xlarge/[A-Za-z0-9._-]+\.(?:jpg|webp)`),
-		regexp.MustCompile(`(?is)<meta property="og:image" content="([^"]+)"`),
-	} {
-		if m := re.FindStringSubmatch(html); len(m) > 1 {
-			return scraperutil.ResolveURL(base, scraperutil.CleanString(m[1]))
-		}
-		if m := re.FindString(html); m != "" {
-			return scraperutil.ResolveURL(base, scraperutil.CleanString(m))
-		}
+	if match := scraperutil.FirstRegexMatch(html, patterns...); match != "" {
+		return scraperutil.ResolveURL(base, scraperutil.CleanString(match))
 	}
 	return ""
 }
 
+func extractPosterURL(doc *goquery.Document, html, base string) string {
+	return extractImageOrRegex(doc, html, base, "#PlayerCover img", "src", posterHTMLPatterns)
+}
+
 func extractCoverURL(doc *goquery.Document, html, base string) string {
-	if v := scraperutil.CleanString(doc.Find("a.lightbox[href*='/vodimages/gallery/large/']").First().AttrOr("href", "")); v != "" {
-		return scraperutil.ResolveURL(base, v)
-	}
-	for _, re := range []*regexp.Regexp{
-		regexp.MustCompile(`(?is)class='lightbox'\s+href='([^']+/vodimages/gallery/large/[^']+\.(?:jpg|webp))'`),
-		regexp.MustCompile(`(?is)vodimages/gallery/large/[A-Za-z0-9._/-]+\.(?:jpg|webp)`),
-		regexp.MustCompile(`(?is)vodimages/xlarge/[A-Za-z0-9._/-]+\.(?:jpg|webp)`),
-		regexp.MustCompile(`(?is)<meta property="og:image" content="([^"]+)"`),
-	} {
-		if m := re.FindStringSubmatch(html); len(m) > 1 {
-			return scraperutil.ResolveURL(base, scraperutil.CleanString(m[1]))
-		}
-		if m := re.FindString(html); m != "" {
-			return scraperutil.ResolveURL(base, scraperutil.CleanString(m))
-		}
-	}
-	return ""
+	return extractImageOrRegex(doc, html, base, "a.lightbox[href*='/vodimages/gallery/large/']", "href", coverHTMLPatterns)
 }
 
 func extractScreenshotURLs(doc *goquery.Document, html, base string, scrapeBonus bool) []string {
@@ -708,35 +576,27 @@ func extractScreenshotURLs(doc *goquery.Document, html, base string, scrapeBonus
 	}
 
 	doc.Find("a.lightbox[href]").Each(func(_ int, a *goquery.Selection) {
-		href := a.AttrOr("href", "")
-		if strings.Contains(href, "/vodimages/screenshot/") {
+		if href := a.AttrOr("href", ""); strings.Contains(href, "/vodimages/screenshot/") {
 			add(href)
 		}
 	})
 
 	if len(out) == 0 {
-		re := regexp.MustCompile(`(?is)href='([^']+/vodimages/screenshot/large/[^']+\.(?:jpg|webp))'`)
-		for _, m := range re.FindAllStringSubmatch(html, -1) {
-			if len(m) > 1 {
-				add(m[1])
-			}
+		for _, m := range screenshotLargeRe.FindAllStringSubmatch(html, -1) {
+			add(m[1])
 		}
 	}
 
 	if scrapeBonus {
 		doc.Find("a[href], img[src], img[data-src], img[data-original]").Each(func(_ int, sel *goquery.Selection) {
 			for _, attr := range []string{"href", "src", "data-src", "data-original"} {
-				raw := scraperutil.CleanString(sel.AttrOr(attr, ""))
-				if !isAVEBonusScreenshotURL(raw) {
-					continue
+				if raw := scraperutil.CleanString(sel.AttrOr(attr, "")); isAVEBonusScreenshotURL(raw) {
+					add(raw)
 				}
-				add(raw)
 			}
 		})
-
-		re := regexp.MustCompile(`(?is)(?:href|src|data-src|data-original)=['"]([^'"]+/vodimages/gallery/large/[A-Za-z0-9_-]+/\d{2,4}\.(?:jpg|jpeg|png|webp))['"]`)
-		for _, m := range re.FindAllStringSubmatch(html, -1) {
-			if len(m) > 1 && isAVEBonusScreenshotURL(m[1]) {
+		for _, m := range bonusAttrRe.FindAllStringSubmatch(html, -1) {
+			if isAVEBonusScreenshotURL(m[1]) {
 				add(m[1])
 			}
 		}
@@ -750,15 +610,11 @@ func isAVEBonusScreenshotURL(raw string) bool {
 	if raw == "" {
 		return false
 	}
-
-	path := raw
+	p := raw
 	if parsed, err := url.Parse(raw); err == nil && parsed.Path != "" {
-		path = parsed.Path
+		p = parsed.Path
 	}
-
-	path = strings.ToLower(path)
-	re := regexp.MustCompile(`(?i)/vodimages/gallery/large/[a-z0-9_-]+/\d{2,4}\.(jpg|jpeg|png|webp)$`)
-	return re.MatchString(path)
+	return bonusPathRe.MatchString(strings.ToLower(p))
 }
 
 func (s *scraper) applyLanguage(rawURL string) string {
@@ -769,29 +625,24 @@ func (s *scraper) applyLanguage(rawURL string) string {
 
 	if strings.Contains(u.Path, "/ppv/") {
 		if s.language == "ja" {
-			u.Path = regexp.MustCompile(`/ppv/(\d+)/1/1/new_detail`).ReplaceAllString(u.Path, `/ppv/$1/2/1/new_detail`)
+			u.Path = ppvLangJaRe.ReplaceAllString(u.Path, `/ppv/$1/2/1/new_detail`)
 		} else {
-			u.Path = regexp.MustCompile(`/ppv/(\d+)/2/1/new_detail`).ReplaceAllString(u.Path, `/ppv/$1/1/1/new_detail`)
+			u.Path = ppvLangEnRe.ReplaceAllString(u.Path, `/ppv/$1/1/1/new_detail`)
 		}
 	}
 
-	q := u.Query()
+	langNum, culture := "1", "en-US"
 	if s.language == "ja" {
-		q.Set("lang", "2")
-		q.Set("culture", "ja-JP")
-	} else {
-		q.Set("lang", "1")
-		q.Set("culture", "en-US")
+		langNum, culture = "2", "ja-JP"
 	}
+	q := u.Query()
+	q.Set("lang", langNum)
+	q.Set("culture", culture)
 	if !q.Has("v") {
 		q.Set("v", "1")
 	}
 	if q.Has("languageID") {
-		if s.language == "ja" {
-			q.Set("languageID", "2")
-		} else {
-			q.Set("languageID", "1")
-		}
+		q.Set("languageID", langNum)
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
@@ -826,16 +677,14 @@ func matchIDToken(token string) string {
 
 func extractID(v string) string {
 	normalizeToken := func(token string) string {
-		token = strings.TrimSpace(strings.ToLower(token))
-		token = strings.Trim(token, "[](){}<>\"'`.,;:/\\?&=#")
+		token = strings.Trim(strings.TrimSpace(strings.ToLower(token)), "[](){}<>\"'`.,;:/\\?&=#")
 		token = strings.Trim(token, "_-")
 		if token == "" {
 			return ""
 		}
 		for _, prefix := range []string{"dl-", "dl_", "st-", "st_"} {
 			if strings.HasPrefix(token, prefix) {
-				tail := strings.Trim(token[len(prefix):], "_-")
-				if matchIDToken(tail) != "" {
+				if tail := strings.Trim(token[len(prefix):], "_-"); matchIDToken(tail) != "" {
 					token = tail
 				}
 				break
@@ -851,32 +700,24 @@ func extractID(v string) string {
 	}
 
 	for _, token := range tokenSplitRegex.Split(v, -1) {
-		token = normalizeToken(token)
-		if token == "" {
-			continue
-		}
-		if id := matchIDToken(token); id != "" {
-			return id
+		if token = normalizeToken(token); token != "" {
+			if id := matchIDToken(token); id != "" {
+				return id
+			}
 		}
 	}
 	return ""
 }
 
 func stripSiteSuffix(v string) string {
-	v = scraperutil.CleanString(v)
-	for _, suffix := range []string{
+	return scraperutil.StripSiteSuffixes(v,
 		" - AV Entertainment",
 		" | AV Entertainment",
 		" - AVEntertainment",
 		" | AV ENTERTAINMENT PAY-PER-VIEW",
 		" | AVエンターテインメント ペイパービュー",
 		" | AVエンターテインメント",
-	} {
-		if len(v) >= len(suffix) && strings.EqualFold(v[len(v)-len(suffix):], suffix) {
-			v = strings.TrimSpace(v[:len(v)-len(suffix)])
-		}
-	}
-	return scraperutil.CleanString(v)
+	)
 }
 
 func normalizeResolverInput(input string) string {
@@ -884,13 +725,9 @@ func normalizeResolverInput(input string) string {
 	if input == "" {
 		return ""
 	}
-
-	input = strings.ReplaceAll(input, "\\", "/")
-	base := path.Base(input)
-	ext := path.Ext(base)
-	if ext != "" {
+	base := path.Base(strings.ReplaceAll(input, "\\", "/"))
+	if ext := path.Ext(base); ext != "" {
 		base = strings.TrimSuffix(base, ext)
 	}
-
 	return strings.ToLower(strings.TrimSpace(base))
 }

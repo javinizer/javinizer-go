@@ -99,6 +99,17 @@ func FetchHTML(ctx context.Context, limiter *ratelimit.Limiter, client *resty.Cl
 	return decoded, resp.StatusCode(), nil
 }
 
+var newDocumentFromReader = goquery.NewDocumentFromReader
+
+// ParseHTMLDocument parses raw HTML into a goquery.Document, wrapping errors with errPrefix.
+func ParseHTMLDocument(html, errPrefix string) (*goquery.Document, error) {
+	doc, err := newDocumentFromReader(strings.NewReader(html))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", errPrefix, err)
+	}
+	return doc, nil
+}
+
 // FetchDocument fetches HTML, validates HTTP status, and parses the response into a goquery document.
 func FetchDocument(ctx context.Context, limiter *ratelimit.Limiter, client *resty.Client, targetURL, displayName string, checkChallenge bool) (*goquery.Document, string, error) {
 	html, status, err := FetchHTML(ctx, limiter, client, targetURL, displayName, checkChallenge)
@@ -108,9 +119,9 @@ func FetchDocument(ctx context.Context, limiter *ratelimit.Limiter, client *rest
 	if err := CheckHTTPStatus(displayName, status); err != nil {
 		return nil, "", err
 	}
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	doc, err := ParseHTMLDocument(html, fmt.Sprintf("failed to parse %s detail page", displayName))
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to parse %s detail page: %w", displayName, err)
+		return nil, "", err
 	}
 	return doc, html, nil
 }

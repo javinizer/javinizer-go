@@ -1,9 +1,13 @@
 package scraperutil
 
 import (
+	"context"
+	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
+	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
 
 	"github.com/javinizer/javinizer-go/internal/httpclient"
@@ -37,6 +41,60 @@ func NewBaseScraper(
 		RateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
 		Settings:    *settings,
 	}
+}
+
+// NewHTMLBaseScraper builds a standard HTML HTTP client and initializes a BaseScraper.
+func NewHTMLBaseScraper(
+	displayName, defaultBaseURL, acceptLanguage string,
+	settings *models.ScraperSettings,
+	globalProxy *models.ProxyConfig,
+	globalFlareSolverr models.FlareSolverrConfig,
+	extraOpts ...httpclient.ScraperOption,
+) BaseScraper {
+	headerMaps := []map[string]string{
+		httpclient.StandardHTMLHeaders(),
+		httpclient.UserAgentHeader(settings.UserAgent),
+	}
+	if acceptLanguage != "" {
+		headerMaps = append(headerMaps, map[string]string{"Accept-Language": acceptLanguage})
+	}
+	opts := make([]httpclient.ScraperOption, 0, len(extraOpts)+1)
+	opts = append(opts, httpclient.WithHeaders(httpclient.CombineHeaders(headerMaps...)))
+	opts = append(opts, extraOpts...)
+	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr, opts...)
+	return NewBaseScraper(displayName, defaultBaseURL, settings, result)
+}
+
+// NewOptionalImageClient returns an image HTTP client when a download proxy is configured, or nil otherwise.
+func NewOptionalImageClient(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, downloadProxy ...*models.ProxyConfig) *resty.Client {
+	if (len(downloadProxy) > 0 && downloadProxy[0] != nil) || (settings != nil && settings.DownloadProxy != nil) {
+		return httpclient.NewImageClient(settings, globalProxy, downloadProxy...)
+	}
+	return nil
+}
+
+// FetchDocument fetches HTML, checks HTTP status via CheckHTTPStatus, and parses the document.
+func (b *BaseScraper) FetchDocument(ctx context.Context, targetURL, displayName string, checkChallenge bool) (*goquery.Document, string, error) {
+	return FetchDocument(ctx, b.RateLimiter, b.Client, targetURL, displayName, checkChallenge)
+}
+
+// FetchDetailDocument fetches a detail page, verifies HTTP 200 (optionally mapping 404 to a not-found error when notFoundID is non-empty), and parses the document.
+func (b *BaseScraper) FetchDetailDocument(ctx context.Context, targetURL, displayName, notFoundID string, checkChallenge bool) (*goquery.Document, string, error) {
+	html, status, err := FetchHTML(ctx, b.RateLimiter, b.Client, targetURL, displayName, checkChallenge)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to fetch %s detail page: %w", displayName, err)
+	}
+	if status == http.StatusNotFound && notFoundID != "" {
+		return nil, "", models.NewScraperNotFoundError(displayName, fmt.Sprintf("movie %s not found on %s", notFoundID, displayName))
+	}
+	if status != http.StatusOK {
+		return nil, "", models.NewScraperStatusError(displayName, status, fmt.Sprintf("%s returned status code %d", displayName, status))
+	}
+	doc, err := ParseHTMLDocument(html, fmt.Sprintf("failed to parse %s detail page", displayName))
+	if err != nil {
+		return nil, "", err
+	}
+	return doc, html, nil
 }
 
 // IsEnabled reports whether the scraper is enabled.
