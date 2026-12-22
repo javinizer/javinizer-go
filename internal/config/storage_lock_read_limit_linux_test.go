@@ -23,15 +23,12 @@ func TestAcquireConfigFileLockRecoversWhenUnreadableLockDisappears(t *testing.T)
 		return
 	}
 
-	// Descriptor limits affect the whole process. Isolate the native failure
-	// from other tests, including parallel tests and their background work.
 	var before syscall.Rlimit
 	require.NoError(t, syscall.Getrlimit(syscall.RLIMIT_NOFILE, &before))
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	args := []string{"-test.run=^TestAcquireConfigFileLockRecoversWhenUnreadableLockDisappears$", "-test.v"}
 	if coverDir := flag.Lookup("test.gocoverdir"); coverDir != nil && coverDir.Value.String() != "" {
-		// Include the child's actual production execution in normal go test coverage.
 		args = append(args, "-test.gocoverdir="+coverDir.Value.String())
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -60,8 +57,6 @@ func verifyConfigLockReadLimit(t *testing.T, root string) {
 	if limited.Cur > 64 {
 		limited.Cur = 64
 	}
-	// Reserve only descriptors opened by this fixture. Keep the hard limit
-	// unchanged and release all reservations before restoring the soft limit.
 	reserved := make([]int, 0, 64)
 	restore := func() error {
 		var err error
@@ -88,9 +83,6 @@ func verifyConfigLockReadLimit(t *testing.T, root string) {
 		if !os.IsExist(collision) {
 			return file, collision
 		}
-		// Model the owner releasing its lock while this contender has no free
-		// descriptors. Linux open reports EMFILE before looking up the removed
-		// pathname, whereas stat needs no descriptor and reports ENOENT.
 		if err := os.Remove(name); err != nil {
 			return nil, err
 		}
@@ -111,7 +103,6 @@ func verifyConfigLockReadLimit(t *testing.T, root string) {
 	}
 
 	unlock, err := acquireConfigFileLock(path)
-	// Restore even if acquisition failed, before assertions or coverage output.
 	restoreErr := restore()
 	osOpenFileFunc = previousOpen
 	require.NoError(t, restoreErr)

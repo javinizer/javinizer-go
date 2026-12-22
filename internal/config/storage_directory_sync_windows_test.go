@@ -11,9 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Windows cannot flush the read-only directory handle used by syncDir. This
-// verifies the real OS failure before checking the compatibility contract, so a
-// successful wrapper call alone cannot silently stop exercising the fallback.
 func TestNativeWindowsDirectorySyncCompatibility(t *testing.T) {
 	dir := t.TempDir()
 	f, err := os.Open(dir)
@@ -37,9 +34,6 @@ func TestNativeWindowsDirectorySyncCompatibility(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist, "compatibility must not swallow directory-open errors")
 	require.Contains(t, err.Error(), "failed to open directory for sync")
 
-	// Exercise actual public configuration persistence and replacement despite
-	// unsupported directory flushing. Both saves must remain readable, and no
-	// lock, staging file, or backup may leak after publication.
 	path := filepath.Join(dir, "config.yaml")
 	cfg := DefaultConfig(nil, nil)
 	for _, host := range []string{"127.0.0.1", "localhost"} {

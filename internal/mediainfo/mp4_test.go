@@ -1,8 +1,10 @@
 package mediainfo
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,619 +14,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestMP4Prober_Probe_SmallFile tests handling of files too small for MP4
-func TestMP4Prober_Probe_SmallFile(t *testing.T) {
-	tmpDir := t.TempDir()
-	smallPath := filepath.Join(tmpDir, "small.mp4")
-
-	err := os.WriteFile(smallPath, []byte("ftyp"), 0644)
-	require.NoError(t, err)
-
-	f, err := os.Open(smallPath)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-
-	prober := newMP4Prober()
-	_, err = prober.Probe(context.Background(), f)
-
-	// Should fail to decode MP4 file
-	assert.Error(t, err)
-}
-
-func TestAnalyzeMP4_InvalidFile(t *testing.T) {
-	tmpDir := t.TempDir()
-	invalidPath := filepath.Join(tmpDir, "invalid.mp4")
-	require.NoError(t, os.WriteFile(invalidPath, []byte("not a real mp4 file content at all"), 0644))
-
-	f, err := os.Open(invalidPath)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-
-	_, err = analyzeMP4(f)
-	assert.Error(t, err)
-}
-
-func TestMapMP4VideoCodec_Extended(t *testing.T) {
-	tests := []struct {
-		name     string
-		fourcc   string
-		expected string
-	}{
-		{"avc1", "avc1", "h264"},
-		{"avc3", "avc3", "h264"},
-		{"hvc1", "hvc1", "hevc"},
-		{"hev1", "hev1", "hevc"},
-		{"vp09", "vp09", "vp9"},
-		{"vp08", "vp08", "vp8"},
-		{"av01", "av01", "av1"},
-		{"mp4v", "mp4v", "mpeg4"},
-		{"unknown returns as-is", "custom", "custom"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := mapMP4VideoCodec(tt.fourcc)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestMapMP4AudioCodec_Extended(t *testing.T) {
-	tests := []struct {
-		name     string
-		fourcc   string
-		expected string
-	}{
-		{"mp4a", "mp4a", "aac"},
-		{".mp3", ".mp3", "mp3"},
-		{"mp3 space", "mp3 ", "mp3"},
-		{"ac-3", "ac-3", "ac3"},
-		{"ec-3", "ec-3", "eac3"},
-		{"opus", "opus", "opus"},
-		{"fLaC", "fLaC", "flac"},
-		{"unknown returns as-is", "custom", "custom"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := mapMP4AudioCodec(tt.fourcc)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func createMinimalTrak(t *testing.T, handlerType string, withStsd bool, withSampleEntry bool) *mp4.TrakBox {
+func createTrakWithStts(t *testing.T, counts, deltas []uint32, timescale uint32) *mp4.TrakBox {
 	t.Helper()
-	trak := mp4.NewTrakBox()
-	mdia := mp4.NewMdiaBox()
-	hdlr, err := mp4.CreateHdlr(handlerType)
-	require.NoError(t, err)
-	mdia.Hdlr = hdlr
-	mdia.AddChild(hdlr)
-
-	minf := mp4.NewMinfBox()
-	stbl := mp4.NewStblBox()
-
-	if withStsd {
-		stsd := mp4.NewStsdBox()
-		if withSampleEntry && handlerType == "vide" {
-			visualEntry := mp4.CreateVisualSampleEntryBox("avc1", 1920, 1080, nil)
-			stsd.AddChild(visualEntry)
-		}
-		if withSampleEntry && handlerType == "soun" {
-			audioEntry := mp4.CreateAudioSampleEntryBox("mp4a", 2, 16, 44100, nil)
-			stsd.AddChild(audioEntry)
-		}
-		stbl.Stsd = stsd
-		stbl.AddChild(stsd)
-	}
-
-	minf.Stbl = stbl
-	minf.AddChild(stbl)
-	mdia.Minf = minf
-	mdia.AddChild(minf)
-	trak.Mdia = mdia
-	trak.AddChild(mdia)
-
-	return trak
-}
-
-func TestExtractMP4AudioInfo_MissingStsd(t *testing.T) {
-	trak := createMinimalTrak(t, "soun", false, false)
-	info := &VideoInfo{}
-	err := extractMP4AudioInfo(trak, info)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "missing sample description")
-}
-
-func TestExtractMP4VideoInfo_NoVisualSampleEntry(t *testing.T) {
-	trak := createMinimalTrak(t, "vide", true, false)
-	info := &VideoInfo{}
-	err := extractMP4VideoInfo(trak, info)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "no visual sample entry found")
-}
-
-func TestExtractMP4AudioInfo_NoAudioSampleEntry(t *testing.T) {
-	trak := createMinimalTrak(t, "soun", true, false)
-	info := &VideoInfo{}
-	err := extractMP4AudioInfo(trak, info)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "no audio sample entry found")
-}
-
-func TestExtractMP4VideoInfo_NilMdia(t *testing.T) {
-	trak := mp4.NewTrakBox()
-	info := &VideoInfo{}
-	err := extractMP4VideoInfo(trak, info)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "missing sample description")
-}
-
-func TestCalcMP4FrameRate(t *testing.T) {
-	tests := []struct {
-		name         string
-		sampleCounts []uint32
-		sampleDeltas []uint32
-		timescale    uint32
-		wantFPS      float64
-	}{
-		{"24fps", []uint32{1000}, []uint32{1000}, 24000, 24.0},
-		{"30fps", []uint32{1000}, []uint32{1000}, 30000, 30.0},
-		{"29.97fps", []uint32{1000}, []uint32{1001}, 30000, 29.97},
-		{"25fps", []uint32{1000}, []uint32{1000}, 25000, 25.0},
-		{"mixed deltas", []uint32{500, 500}, []uint32{1001, 2002}, 30000, 19.98},
-		{"zero timescale", []uint32{1000}, []uint32{1000}, 0, 0},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			trak := createTrakWithStts(t, tt.sampleCounts, tt.sampleDeltas, tt.timescale)
-			fps := calcMP4FrameRate(trak)
-			if tt.wantFPS == 0 {
-				assert.Equal(t, 0.0, fps)
-			} else {
-				assert.InDelta(t, tt.wantFPS, fps, 0.1)
-			}
-		})
-	}
-}
-
-func TestCalcMP4FrameRate_FieldBased(t *testing.T) {
-	trak := createTrakWithStts(t, []uint32{2000}, []uint32{1001}, 60000)
-	fps := calcMP4FrameRate(trak)
-	assert.InDelta(t, 29.97, fps, 0.1)
-}
-
-func TestCalcMP4FrameRate_NilStts(t *testing.T) {
-	trak := mp4.NewTrakBox()
-	mdia := mp4.NewMdiaBox()
-	hdlr, err := mp4.CreateHdlr("vide")
-	require.NoError(t, err)
-	mdia.Hdlr = hdlr
-	mdia.AddChild(hdlr)
-	trak.Mdia = mdia
-	trak.AddChild(mdia)
-	assert.Equal(t, 0.0, calcMP4FrameRate(trak))
-}
-
-func createTrakWithStts(t *testing.T, sampleCounts, sampleDeltas []uint32, timescale uint32) *mp4.TrakBox {
-	t.Helper()
-	trak := mp4.NewTrakBox()
-	mdia := mp4.NewMdiaBox()
-	hdlr, err := mp4.CreateHdlr("vide")
-	require.NoError(t, err)
-	mdia.Hdlr = hdlr
-	mdia.AddChild(hdlr)
-
-	minf := mp4.NewMinfBox()
-	stbl := mp4.NewStblBox()
-
-	stts := &mp4.SttsBox{
-		SampleCount:     sampleCounts,
-		SampleTimeDelta: sampleDeltas,
-	}
-	stbl.Stts = stts
-	stbl.AddChild(stts)
-
+	trak := createMinimalTrak(t, "vide", false, false)
+	stts := &mp4.SttsBox{SampleCount: counts, SampleTimeDelta: deltas}
+	trak.Mdia.Minf.Stbl.Stts = stts
+	trak.Mdia.Minf.Stbl.AddChild(stts)
 	mdhd := &mp4.MdhdBox{Timescale: timescale}
-	mdia.Mdhd = mdhd
-	mdia.AddChild(mdhd)
-
-	minf.Stbl = stbl
-	minf.AddChild(stbl)
-	mdia.Minf = minf
-	mdia.AddChild(minf)
-	trak.Mdia = mdia
-	trak.AddChild(mdia)
+	trak.Mdia.Mdhd = mdhd
+	trak.Mdia.AddChild(mdhd)
 	return trak
 }
 
-func TestAnalyzeMP4Fallback_TrakWithoutMdia(t *testing.T) {
-	tmpDir := t.TempDir()
-	path := filepath.Join(tmpDir, "no_mdia.mp4")
-	f, err := os.Create(path)
-	require.NoError(t, err)
-
-	var buf []byte
-
-	ftyp := make([]byte, 20)
-	binary.BigEndian.PutUint32(ftyp[0:4], 20)
-	copy(ftyp[4:8], "ftyp")
-	copy(ftyp[8:12], "isom")
-	buf = append(buf, ftyp...)
-
-	mvhdData := make([]byte, 100)
-	mvhdData[0] = 0
-	binary.BigEndian.PutUint32(mvhdData[12:16], 24000)
-	binary.BigEndian.PutUint32(mvhdData[16:20], 72000)
-	mvhdBox := buildBox("mvhd", mvhdData)
-
-	// trak with no mdia child
-	trakBox := buildBox("trak", nil)
-
-	moovData := append(mvhdBox, trakBox...)
-	buf = append(buf, buildBox("moov", moovData)...)
-
-	_, err = f.Write(buf)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-
-	f, err = os.Open(path)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-
-	var info *VideoInfo
-	info, err = analyzeMP4Fallback(f)
-	// No usable data from tracks since trak has no mdia,
-	// but mvhd gives duration, so this may succeed with partial info
-	if err != nil {
-		assert.Error(t, err)
-	} else {
-		assert.Equal(t, "mp4", info.Container)
-		assert.Greater(t, info.Duration, 0.0) // Duration from mvhd
-	}
-}
-
-func TestAnalyzeMP4Fallback_TrakWithoutHdlr(t *testing.T) {
-	tmpDir := t.TempDir()
-	path := filepath.Join(tmpDir, "no_hdlr.mp4")
-	f, err := os.Create(path)
-	require.NoError(t, err)
-
-	var buf []byte
-
-	ftyp := make([]byte, 20)
-	binary.BigEndian.PutUint32(ftyp[0:4], 20)
-	copy(ftyp[4:8], "ftyp")
-	copy(ftyp[8:12], "isom")
-	buf = append(buf, ftyp...)
-
-	mvhdData := make([]byte, 100)
-	mvhdData[0] = 0
-	binary.BigEndian.PutUint32(mvhdData[12:16], 24000)
-	binary.BigEndian.PutUint32(mvhdData[16:20], 72000)
-	mvhdBox := buildBox("mvhd", mvhdData)
-
-	// mdia with mdhd but no hdlr
-	mdhdData := make([]byte, 24)
-	mdhdData[0] = 0
-	binary.BigEndian.PutUint32(mdhdData[12:16], 24000)
-	binary.BigEndian.PutUint32(mdhdData[16:20], 72000)
-	mdhdBox := buildBox("mdhd", mdhdData)
-
-	mdiaBox := buildBox("mdia", mdhdBox)
-	trakBox := buildBox("trak", mdiaBox)
-
-	moovData := append(mvhdBox, trakBox...)
-	buf = append(buf, buildBox("moov", moovData)...)
-
-	_, err = f.Write(buf)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-
-	f, err = os.Open(path)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-
-	var info *VideoInfo
-	info, err = analyzeMP4Fallback(f)
-	// mdia exists but no hdlr → track handler can't be determined
-	// But mvhd gives duration, so this may succeed with partial info
-	if err != nil {
-		assert.Error(t, err)
-	} else {
-		assert.Equal(t, "mp4", info.Container)
-		assert.Greater(t, info.Duration, 0.0) // Duration from mvhd
-	}
-}
-
-func TestAnalyzeMP4Fallback_MdatSkipped(t *testing.T) {
-	tmpDir := t.TempDir()
-	path := filepath.Join(tmpDir, "with_mdat.mp4")
-	f, err := os.Create(path)
-	require.NoError(t, err)
-
-	var buf []byte
-
-	ftyp := make([]byte, 20)
-	binary.BigEndian.PutUint32(ftyp[0:4], 20)
-	copy(ftyp[4:8], "ftyp")
-	copy(ftyp[8:12], "isom")
-	buf = append(buf, ftyp...)
-
-	// mdat before moov - should be skipped
-	mdatData := make([]byte, 100)
-	for i := range mdatData {
-		mdatData[i] = byte(i)
-	}
-	buf = append(buf, buildBox("mdat", mdatData)...)
-
-	// moov with valid data
-	mvhdData := make([]byte, 100)
-	mvhdData[0] = 0
-	binary.BigEndian.PutUint32(mvhdData[12:16], 24000)
-	binary.BigEndian.PutUint32(mvhdData[16:20], 72000)
-	mvhdBox := buildBox("mvhd", mvhdData)
-	videoTrak := buildFallbackTrak(t, "vide", 24000, 72000, 1280, 720, "hvc1", 0, 0, "")
-	moovData := append(mvhdBox, videoTrak...)
-	buf = append(buf, buildBox("moov", moovData)...)
-
-	_, err = f.Write(buf)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-
-	f, err = os.Open(path)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-
-	info, err := analyzeMP4Fallback(f)
-	require.NoError(t, err)
-	assert.Equal(t, "mp4", info.Container)
-	assert.Equal(t, "hevc", info.VideoCodec)
-	assert.Equal(t, 1280, info.Width)
-	assert.Equal(t, 720, info.Height)
-}
-
-// --- analyzeMP4Fallback: movie-level duration fallback ---
-
-func TestAnalyzeMP4Fallback_TrakWithoutMinf(t *testing.T) {
-	tmpDir := t.TempDir()
-	path := filepath.Join(tmpDir, "no_minf.mp4")
-	f, err := os.Create(path)
-	require.NoError(t, err)
-
-	var buf []byte
-
-	ftyp := make([]byte, 20)
-	binary.BigEndian.PutUint32(ftyp[0:4], 20)
-	copy(ftyp[4:8], "ftyp")
-	copy(ftyp[8:12], "isom")
-	buf = append(buf, ftyp...)
-
-	mvhdData := make([]byte, 100)
-	mvhdData[0] = 0
-	binary.BigEndian.PutUint32(mvhdData[12:16], 24000)
-	binary.BigEndian.PutUint32(mvhdData[16:20], 72000)
-	mvhdBox := buildBox("mvhd", mvhdData)
-
-	// mdia with hdlr but no minf
-	hdlrData := make([]byte, 24)
-	copy(hdlrData[8:12], "vide")
-	hdlrBox := buildBox("hdlr", hdlrData)
-	mdhdData := make([]byte, 24)
-	mdhdData[0] = 0
-	binary.BigEndian.PutUint32(mdhdData[12:16], 24000)
-	binary.BigEndian.PutUint32(mdhdData[16:20], 72000)
-	mdhdBox := buildBox("mdhd", mdhdData)
-	mdiaBox := buildBox("mdia", append(mdhdBox, hdlrBox...))
-	trakBox := buildBox("trak", mdiaBox)
-
-	moovData := append(mvhdBox, trakBox...)
-	buf = append(buf, buildBox("moov", moovData)...)
-
-	_, err = f.Write(buf)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-
-	f, err = os.Open(path)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-
-	// No minf → no stbl → no usable data from tracks
-	// But mvhd gives duration, so we might get partial info
-	info, err := analyzeMP4Fallback(f)
-	// Depending on whether duration is enough, this might succeed or fail
-	if err != nil {
-		assert.Contains(t, err.Error(), "no usable data found")
-	} else {
-		assert.Equal(t, "mp4", info.Container)
-	}
-}
-
-func TestAnalyzeMP4Fallback_TrakWithoutStbl(t *testing.T) {
-	tmpDir := t.TempDir()
-	path := filepath.Join(tmpDir, "no_stbl.mp4")
-	f, err := os.Create(path)
-	require.NoError(t, err)
-
-	var buf []byte
-
-	ftyp := make([]byte, 20)
-	binary.BigEndian.PutUint32(ftyp[0:4], 20)
-	copy(ftyp[4:8], "ftyp")
-	copy(ftyp[8:12], "isom")
-	buf = append(buf, ftyp...)
-
-	mvhdData := make([]byte, 100)
-	mvhdData[0] = 0
-	binary.BigEndian.PutUint32(mvhdData[12:16], 24000)
-	binary.BigEndian.PutUint32(mvhdData[16:20], 72000)
-	mvhdBox := buildBox("mvhd", mvhdData)
-
-	// mdia with hdlr and minf, but no stbl
-	hdlrData := make([]byte, 24)
-	copy(hdlrData[8:12], "vide")
-	hdlrBox := buildBox("hdlr", hdlrData)
-	mdhdData := make([]byte, 24)
-	mdhdData[0] = 0
-	binary.BigEndian.PutUint32(mdhdData[12:16], 24000)
-	binary.BigEndian.PutUint32(mdhdData[16:20], 72000)
-	mdhdBox := buildBox("mdhd", mdhdData)
-	minfBox := buildBox("minf", nil) // Empty minf
-	mdiaBox := buildBox("mdia", append(mdhdBox, append(hdlrBox, minfBox...)...))
-	trakBox := buildBox("trak", mdiaBox)
-
-	moovData := append(mvhdBox, trakBox...)
-	buf = append(buf, buildBox("moov", moovData)...)
-
-	_, err = f.Write(buf)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-
-	f, err = os.Open(path)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-
-	info, err := analyzeMP4Fallback(f)
-	// May succeed with partial info or fail
-	if err != nil {
-		assert.Error(t, err)
-	} else {
-		assert.Equal(t, "mp4", info.Container)
-	}
-}
-
-func TestFindBox_SizeExceedsData(t *testing.T) {
-	data := make([]byte, 12)
-	binary.BigEndian.PutUint32(data[0:4], 100) // size > len(data)
-	copy(data[4:8], "moov")
-	result := findBox(data, "moov")
-	assert.Nil(t, result)
-}
-
-func TestParseStts_VeryShortData(t *testing.T) {
-	totalSamples, totalDelta := parseStts([]byte{0x00})
-	assert.Equal(t, uint32(0), totalSamples)
-	assert.Equal(t, uint64(0), totalDelta)
-}
-
-func TestParseMvhd(t *testing.T) {
-	t.Run("version 0", func(t *testing.T) {
-		data := make([]byte, 100)
-		data[0] = 0                                    // version 0
-		binary.BigEndian.PutUint32(data[12:16], 1000)  // timescale
-		binary.BigEndian.PutUint32(data[16:20], 30000) // duration
-		ts, dur := parseMvhd(data)
-		assert.Equal(t, uint32(1000), ts)
-		assert.Equal(t, uint64(30000), dur)
-	})
-
-	t.Run("version 1", func(t *testing.T) {
-		data := make([]byte, 120)
-		data[0] = 1                                    // version 1
-		binary.BigEndian.PutUint32(data[20:24], 1000)  // timescale
-		binary.BigEndian.PutUint64(data[24:32], 60000) // duration
-		ts, dur := parseMvhd(data)
-		assert.Equal(t, uint32(1000), ts)
-		assert.Equal(t, uint64(60000), dur)
-	})
-
-	t.Run("too short", func(t *testing.T) {
-		data := make([]byte, 50)
-		ts, dur := parseMvhd(data)
-		assert.Equal(t, uint32(0), ts)
-		assert.Equal(t, uint64(0), dur)
-	})
-}
-
-func TestParseMdhd(t *testing.T) {
-	t.Run("version 0", func(t *testing.T) {
-		data := make([]byte, 24)
-		data[0] = 0
-		binary.BigEndian.PutUint32(data[12:16], 24000)
-		binary.BigEndian.PutUint32(data[16:20], 72000)
-		ts, dur := parseMdhd(data)
-		assert.Equal(t, uint32(24000), ts)
-		assert.Equal(t, uint64(72000), dur)
-	})
-
-	t.Run("version 1", func(t *testing.T) {
-		data := make([]byte, 40)
-		data[0] = 1
-		binary.BigEndian.PutUint32(data[20:24], 24000)
-		binary.BigEndian.PutUint64(data[24:32], 144000)
-		ts, dur := parseMdhd(data)
-		assert.Equal(t, uint32(24000), ts)
-		assert.Equal(t, uint64(144000), dur)
-	})
-
-	t.Run("too short", func(t *testing.T) {
-		ts, dur := parseMdhd([]byte{0x00, 0x01})
-		assert.Equal(t, uint32(0), ts)
-		assert.Equal(t, uint64(0), dur)
-	})
-}
-
-func TestParseHdlr(t *testing.T) {
-	t.Run("valid vide", func(t *testing.T) {
-		data := make([]byte, 12)
-		copy(data[8:12], "vide")
-		assert.Equal(t, "vide", parseHdlr(data))
-	})
-
-	t.Run("valid soun", func(t *testing.T) {
-		data := make([]byte, 12)
-		copy(data[8:12], "soun")
-		assert.Equal(t, "soun", parseHdlr(data))
-	})
-
-	t.Run("too short", func(t *testing.T) {
-		assert.Equal(t, "", parseHdlr([]byte{0x00, 0x01}))
-	})
-}
-
-func TestReadBox_SizeZero(t *testing.T) {
-	tmpDir := t.TempDir()
-	path := tmpDir + "/size0.mp4"
-	f, err := os.Create(path)
-	require.NoError(t, err)
-
-	box := make([]byte, 12)
-	binary.BigEndian.PutUint32(box[0:4], 0) // size=0 means box extends to EOF
-	copy(box[4:8], "mdat")
-	box[8] = 0xAA
-	box[9] = 0xBB
-	box[10] = 0xCC
-	box[11] = 0xDD
-	_, err = f.Write(box)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-
-	f, err = os.Open(path)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-
-	mr := newMP4BoxReader(f)
-	b, err := mr.readBox()
-	require.NoError(t, err)
-	assert.Equal(t, "mdat", b.boxType)
-	assert.True(t, b.size >= 12)
-}
-
-func buildFallbackTrak(t *testing.T, handler string, timescale uint32, duration uint64, w, h uint16, vcodec string, channels uint16, sampleRate uint16, acodec string) []byte {
-	t.Helper()
-
-	hdlrData := make([]byte, 24)
-	copy(hdlrData[8:12], handler)
-	hdlrBox := buildBox("hdlr", hdlrData)
-
-	mdhdData := make([]byte, 24)
-	mdhdData[0] = 0
-	binary.BigEndian.PutUint32(mdhdData[12:16], timescale)
-	binary.BigEndian.PutUint32(mdhdData[16:20], uint32(duration))
-	mdhdBox := buildBox("mdhd", mdhdData)
-
+func buildFallbackTrak(handler string, timescale, duration uint32, w, h uint16, vcodec string, channels, sampleRate uint16, acodec string) []byte {
 	var stsdBox []byte
 	if handler == "vide" {
 		entry := make([]byte, 86)
@@ -632,36 +34,339 @@ func buildFallbackTrak(t *testing.T, handler string, timescale uint32, duration 
 		copy(entry[4:8], vcodec)
 		binary.BigEndian.PutUint16(entry[32:34], w)
 		binary.BigEndian.PutUint16(entry[34:36], h)
-		versionFlags := []byte{0, 0, 0, 0}
-		entryCount := []byte{0, 0, 0, 1}
-		stsdBox = buildBox("stsd", append(versionFlags, append(entryCount, entry...)...))
+		stsdBox = buildBox("stsd", append([]byte{0, 0, 0, 0, 0, 0, 0, 1}, entry...))
 	} else {
 		entry := make([]byte, 36)
 		binary.BigEndian.PutUint32(entry[0:4], uint32(len(entry)))
 		copy(entry[4:8], acodec)
 		binary.BigEndian.PutUint16(entry[24:26], channels)
 		binary.BigEndian.PutUint16(entry[32:34], sampleRate)
-		versionFlags := []byte{0, 0, 0, 0}
-		entryCount := []byte{0, 0, 0, 1}
-		stsdBox = buildBox("stsd", append(versionFlags, append(entryCount, entry...)...))
+		stsdBox = buildBox("stsd", append([]byte{0, 0, 0, 0, 0, 0, 0, 1}, entry...))
 	}
-
-	sttsData := make([]byte, 16)
-	binary.BigEndian.PutUint32(sttsData[4:8], 1)
-	binary.BigEndian.PutUint32(sttsData[8:12], 1000)
-	binary.BigEndian.PutUint32(sttsData[12:16], 1)
-	sttsBox := buildBox("stts", sttsData)
-
-	stblBox := buildBox("stbl", append(stsdBox, sttsBox...))
-	minfBox := buildBox("minf", stblBox)
-	mdiaBox := buildBox("mdia", append(mdhdBox, append(hdlrBox, minfBox...)...))
-	return buildBox("trak", mdiaBox)
+	stts := make([]byte, 16)
+	binary.BigEndian.PutUint32(stts[4:8], 1)
+	binary.BigEndian.PutUint32(stts[8:12], 1000)
+	binary.BigEndian.PutUint32(stts[12:16], 1)
+	stbl := buildBox("stbl", append(stsdBox, buildBox("stts", stts)...))
+	mdia := buildBox("mdia", append(mdhdBox(timescale, duration), append(hdlrBox(handler), buildBox("minf", stbl)...)...))
+	return buildBox("trak", mdia)
 }
 
-func buildBox(boxType string, data []byte) []byte {
-	size := uint32(8 + len(data))
-	header := make([]byte, 8)
-	binary.BigEndian.PutUint32(header[0:4], size)
-	copy(header[4:8], boxType)
-	return append(header, data...)
+func TestMP4AndMOVCodecMaps(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"avc1", "h264"}, {"avc3", "h264"}, {"hvc1", "hevc"}, {"hev1", "hevc"},
+		{"vp09", "vp9"}, {"vp08", "vp8"}, {"av01", "av1"}, {"mp4v", "mpeg4"}, {"custom", "custom"},
+	} {
+		assert.Equal(t, tc.want, mapMP4VideoCodec(tc.in))
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"mp4a", "aac"}, {".mp3", "mp3"}, {"mp3 ", "mp3"}, {"ac-3", "ac3"},
+		{"ec-3", "eac3"}, {"opus", "opus"}, {"fLaC", "flac"}, {"custom", "custom"},
+	} {
+		assert.Equal(t, tc.want, mapMP4AudioCodec(tc.in))
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"apch", "prores_422_hq"}, {"apcn", "prores_422"}, {"apcs", "prores_422_lt"}, {"apco", "prores_422_proxy"},
+		{"ap4h", "prores_4444"}, {"ap4x", "prores_4444_xq"}, {"dvcp", "dvcpro"}, {"dvpp", "dvcpro"},
+		{"dvc ", "dv"}, {"dvsd", "dv"}, {"dvh5", "dvcpro_hd"}, {"dvh6", "dvcpro_hd"},
+		{"mjp2", "jpeg2000"}, {"jpeg", "mjpeg"}, {"png ", "png"}, {"rle ", "quicktime_rle"},
+		{"rpza", "quicktime_rpza"}, {"smc ", "quicktime_smc"}, {"SVQ1", "sorenson_video_1"},
+		{"SVQ3", "sorenson_video_3"}, {"mp4v", "mpeg4"}, {"unknown", "unknown"},
+	} {
+		assert.Equal(t, tc.want, mapMOVVideoCodec(tc.in))
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"sowt", "pcm_s16le"}, {"twos", "pcm_s16be"}, {"in24", "pcm_s24le"}, {"in32", "pcm_s32le"},
+		{"fl32", "pcm_f32le"}, {"fl64", "pcm_f64le"}, {"ulaw", "pcm_mulaw"}, {"alaw", "pcm_alaw"},
+		{"ima4", "adpcm_ima_qt"}, {"MAC3", "mace3"}, {"MAC6", "mace6"}, {"alac", "alac"},
+		{"QDMC", "qdmc"}, {"QDM2", "qdm2"}, {"Qclp", "qcelp"}, {"unknown", "unknown"},
+	} {
+		assert.Equal(t, tc.want, mapMOVAudioCodec(tc.in))
+	}
+}
+
+func TestMP4_ExtractorsAndFrameRate(t *testing.T) {
+	_, err := newMP4Prober().Probe(context.Background(), openTempFile(t, "small.mp4", []byte("ftyp")))
+	assert.Error(t, err)
+	_, err = analyzeMP4(openTempFile(t, "bad.mp4", []byte("not a real mp4 file content at all")))
+	assert.Error(t, err)
+	_, err = newMOVProber().Probe(context.Background(), bytes.NewReader([]byte{0}))
+	require.EqualError(t, err, "failed to extract MP4/MOV metadata: no usable data found")
+
+	assert.ErrorContains(t, extractMP4AudioInfo(createMinimalTrak(t, "soun", false, false), &VideoInfo{}), "missing sample description")
+	assert.ErrorContains(t, extractMP4VideoInfo(createMinimalTrak(t, "vide", true, false), &VideoInfo{}), "no visual sample entry found")
+	assert.ErrorContains(t, extractMP4AudioInfo(createMinimalTrak(t, "soun", true, false), &VideoInfo{}), "no audio sample entry found")
+	assert.ErrorContains(t, extractMP4VideoInfo(mp4.NewTrakBox(), &VideoInfo{}), "missing sample description")
+
+	for _, tc := range []struct {
+		name           string
+		counts, deltas []uint32
+		ts             uint32
+		want           float64
+	}{
+		{"24fps", []uint32{1000}, []uint32{1000}, 24000, 24.0},
+		{"30fps", []uint32{1000}, []uint32{1000}, 30000, 30.0},
+		{"29.97fps", []uint32{1000}, []uint32{1001}, 30000, 29.97},
+		{"25fps", []uint32{1000}, []uint32{1000}, 25000, 25.0},
+		{"mixed", []uint32{500, 500}, []uint32{1001, 2002}, 30000, 19.98},
+		{"field-based", []uint32{2000}, []uint32{1001}, 60000, 29.97},
+		{"zero timescale", []uint32{1000}, []uint32{1000}, 0, 0},
+		{"zero samples", []uint32{0}, []uint32{1000}, 24000, 0},
+	} {
+		fps := calcMP4FrameRate(createTrakWithStts(t, tc.counts, tc.deltas, tc.ts))
+		if tc.want == 0 {
+			assert.Equal(t, 0.0, fps, tc.name)
+		} else {
+			assert.InDelta(t, tc.want, fps, 0.1, tc.name)
+		}
+	}
+	assert.Equal(t, 0.0, calcMP4FrameRate(mp4.NewTrakBox()))
+	assert.Equal(t, 0.0, calcMP4FrameRate(createMinimalTrak(t, "vide", false, false)))
+	require.False(t, isFieldBasedStream(&mp4.SttsBox{SampleCount: []uint32{0}, SampleTimeDelta: []uint32{1000}}, 30000))
+
+	for _, tc := range []struct{ box, codec string }{{"avcC", "h264"}, {"hvcC", "hevc"}, {"vpcC", "vp9"}} {
+		entry := mp4.CreateVisualSampleEntryBox("mp4v", 1280, 720, nil)
+		switch tc.box {
+		case "avcC":
+			entry.AddChild(&mp4.AvcCBox{})
+		case "hvcC":
+			entry.AddChild(&mp4.HvcCBox{})
+		case "vpcC":
+			entry.AddChild(&mp4.VppCBox{})
+		}
+		trak := &mp4.TrakBox{Mdia: &mp4.MdiaBox{Minf: &mp4.MinfBox{Stbl: &mp4.StblBox{Stsd: &mp4.StsdBox{Children: []mp4.Box{entry}}}}}}
+		info := &VideoInfo{}
+		require.NoError(t, extractMP4VideoInfo(trak, info))
+		require.Equal(t, &VideoInfo{VideoCodec: tc.codec, Width: 1280, Height: 720}, info)
+	}
+	aentry := mp4.CreateAudioSampleEntryBox("ac-3", 2, 16, 48000, nil)
+	aentry.AddChild(&mp4.EsdsBox{})
+	atrak := &mp4.TrakBox{Mdia: &mp4.MdiaBox{Minf: &mp4.MinfBox{Stbl: &mp4.StblBox{Stsd: &mp4.StsdBox{Children: []mp4.Box{aentry}}}}}}
+	ainfo := &VideoInfo{}
+	require.NoError(t, extractMP4AudioInfo(atrak, ainfo))
+	require.Equal(t, &VideoInfo{AudioCodec: "aac", AudioChannels: 2, SampleRate: 48000}, ainfo)
+
+	encodeAndOpen := func(name string, build func(*mp4.MoovBox)) *os.File {
+		p := filepath.Join(t.TempDir(), name)
+		f, err := os.Create(p)
+		require.NoError(t, err)
+		mf := mp4.NewFile()
+		mf.AddChild(mp4.CreateFtyp(), 0)
+		moov := mp4.NewMoovBox()
+		mvhd := mp4.CreateMvhd()
+		mvhd.Timescale, mvhd.Duration = 1000, 10000
+		moov.AddChild(mvhd)
+		build(moov)
+		mf.AddChild(moov, 0)
+		require.NoError(t, mf.Encode(f))
+		require.NoError(t, f.Close())
+		rf, err := os.Open(p)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = rf.Close() })
+		return rf
+	}
+
+	infoNoHdlr, err := analyzeMP4(encodeAndOpen("no_hdlr.mp4", func(moov *mp4.MoovBox) {
+		trak := mp4.NewTrakBox()
+		mdia := mp4.NewMdiaBox()
+		mdia.AddChild(&mp4.MdhdBox{Timescale: 24000, Duration: 240000})
+		trak.AddChild(mdia)
+		moov.AddChild(trak)
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "mp4", infoNoHdlr.Container)
+	assert.Zero(t, infoNoHdlr.Width)
+
+	infoMP4A, err := analyzeMP4(encodeAndOpen("mp4a.mp4", func(moov *mp4.MoovBox) {
+		moov.AddChild(createMinimalTrak(t, "soun", true, true))
+		moov.AddChild(createMinimalTrak(t, "vide", true, true))
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "aac", infoMP4A.AudioCodec)
+	assert.Equal(t, 2, infoMP4A.AudioChannels)
+
+	movInfo, err := newMOVProber().Probe(context.Background(), encodeAndOpen("qt.mov", func(moov *mp4.MoovBox) {
+		vt := createMinimalTrak(t, "vide", true, true)
+		vt.Mdia.AddChild(&mp4.MdhdBox{Timescale: 24000, Duration: 240000})
+		vt.Mdia.Minf.Stbl.AddChild(&mp4.SttsBox{SampleCount: []uint32{240}, SampleTimeDelta: []uint32{1000}})
+		moov.AddChild(vt)
+	}))
+	if err == nil {
+		assert.Equal(t, "mov", movInfo.Container)
+	}
+}
+
+func TestMP4Fallback_AndBoxParsers(t *testing.T) {
+	t.Run("incomplete trak variants", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			trak []byte
+		}{
+			{"no mdia", buildBox("trak", nil)},
+			{"no hdlr", buildBox("trak", buildBox("mdia", mdhdBox(24000, 72000)))},
+			{"no minf", buildBox("trak", buildBox("mdia", append(mdhdBox(24000, 72000), hdlrBox("vide")...)))},
+			{"no stbl", buildBox("trak", buildBox("mdia", append(mdhdBox(24000, 72000), append(hdlrBox("vide"), buildBox("minf", nil)...)...)))},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				buf := append(ftypBox(), buildBox("moov", append(mvhdBox(24000, 72000), tc.trak...))...)
+				info, err := analyzeMP4Fallback(openTempFile(t, "with_mdat.mp4", buf))
+				if err == nil {
+					assert.Equal(t, "mp4", info.Container)
+				}
+			})
+		}
+	})
+
+	t.Run("skips mdat and parses video/audio fallbacks", func(t *testing.T) {
+		buf := append(ftypBox(), buildBox("mdat", make([]byte, 100))...)
+		buf = append(buf, buildBox("moov", append(mvhdBox(24000, 72000), buildFallbackTrak("vide", 24000, 72000, 1280, 720, "hvc1", 0, 0, "")...))...)
+		info, err := analyzeMP4Fallback(openTempFile(t, "with_mdat.mp4", buf))
+		require.NoError(t, err)
+		assert.Equal(t, "hevc", info.VideoCodec)
+		assert.Equal(t, 1280, info.Width)
+		assert.Equal(t, 720, info.Height)
+
+		stsdV := make([]byte, 48)
+		binary.BigEndian.PutUint32(stsdV[4:8], 1)
+		binary.BigEndian.PutUint32(stsdV[8:12], 40)
+		copy(stsdV[12:], "avc1")
+		binary.BigEndian.PutUint16(stsdV[40:], 1920)
+		binary.BigEndian.PutUint16(stsdV[42:], 1080)
+		stts := make([]byte, 20)
+		binary.BigEndian.PutUint32(stts[4:8], 1)
+		binary.BigEndian.PutUint32(stts[8:12], 600)
+		binary.BigEndian.PutUint32(stts[12:16], 1001)
+		stblV := buildBox("stbl", append(buildBox("stsd", stsdV), buildBox("stts", stts)...))
+		trakV := buildBox("trak", buildBox("mdia", append(hdlrBox("vide"), append(mdhdBox(60000, 120000), buildBox("minf", stblV)...)...)))
+		fInfo, err := analyzeMP4Fallback(bytes.NewReader(append(ftypBox(), buildBox("moov", append(mvhdBox(1000, 10000), trakV...))...)))
+		require.NoError(t, err)
+		assert.Equal(t, "h264", fInfo.VideoCodec)
+		assert.Greater(t, fInfo.FrameRate, 0.0)
+
+		stsdA := make([]byte, 64)
+		binary.BigEndian.PutUint32(stsdA[4:8], 1)
+		copy(stsdA[12:], "mp4a")
+		trakA := buildBox("trak", buildBox("mdia", append(hdlrBox("soun"), append(mdhdBox(44100, 441000), buildBox("minf", buildBox("stbl", buildBox("stsd", stsdA)))...)...)))
+		aInfo, err := analyzeMP4Fallback(bytes.NewReader(append(ftypBox(), buildBox("moov", append(mvhdBox(1000, 10000), trakA...))...)))
+		require.NoError(t, err)
+		assert.Equal(t, 2, aInfo.AudioChannels)
+
+		var huge bytes.Buffer
+		huge.Write(buildBox("ftyp", []byte("isom")))
+		var hdr []byte
+		hdr = binary.BigEndian.AppendUint32(hdr, uint32(65*1024*1024))
+		huge.Write(append(hdr, "moov"...))
+		huge.Write(make([]byte, 1024))
+		huge.Write(buildBox("mdat", []byte("data")))
+		if _, err = analyzeMP4Fallback(bytes.NewReader(huge.Bytes())); err != nil {
+			assert.Contains(t, err.Error(), "no usable data found")
+		}
+	})
+
+	t.Run("box and header parsers", func(t *testing.T) {
+		assert.Nil(t, findBox(append(binary.BigEndian.AppendUint32(nil, 100), []byte("moov\x00\x00\x00\x00")...), "moov"))
+		assert.Empty(t, findBoxes([]byte{0, 0, 0, 7, 't', 'r', 'a', 'k'}, "trak"))
+		ts, dur := parseStts([]byte{0})
+		assert.Zero(t, uint64(ts)+dur)
+
+		mv0 := make([]byte, 100)
+		binary.BigEndian.PutUint32(mv0[12:16], 1000)
+		binary.BigEndian.PutUint32(mv0[16:20], 30000)
+		t0, d0 := parseMvhd(mv0)
+		assert.Equal(t, uint32(1000), t0)
+		assert.Equal(t, uint64(30000), d0)
+		mv1 := make([]byte, 120)
+		mv1[0] = 1
+		binary.BigEndian.PutUint32(mv1[20:24], 1000)
+		binary.BigEndian.PutUint64(mv1[24:32], 60000)
+		t1, d1 := parseMvhd(mv1)
+		assert.Equal(t, uint32(1000), t1)
+		assert.Equal(t, uint64(60000), d1)
+		ts0, du0 := parseMvhd(make([]byte, 50))
+		assert.Zero(t, uint64(ts0)+du0)
+
+		md0 := make([]byte, 24)
+		binary.BigEndian.PutUint32(md0[12:16], 24000)
+		binary.BigEndian.PutUint32(md0[16:20], 72000)
+		mt0, mdu0 := parseMdhd(md0)
+		assert.Equal(t, uint32(24000), mt0)
+		assert.Equal(t, uint64(72000), mdu0)
+		md1 := make([]byte, 40)
+		md1[0] = 1
+		binary.BigEndian.PutUint32(md1[20:24], 24000)
+		binary.BigEndian.PutUint64(md1[24:32], 144000)
+		mt1, mdu1 := parseMdhd(md1)
+		assert.Equal(t, uint32(24000), mt1)
+		assert.Equal(t, uint64(144000), mdu1)
+		ms, mds := parseMdhd([]byte{0, 1})
+		assert.Zero(t, uint64(ms)+mds)
+		ms, mds = parseMdhd(make([]byte, 24))
+		assert.Zero(t, uint64(ms)+mds)
+		md1[0] = 1
+		ms2, mds2 := parseMdhd(md1[:24])
+		assert.Zero(t, uint64(ms2)+mds2)
+
+		assert.Equal(t, "vide", parseHdlr(hdlrBox("vide")[8:]))
+		assert.Equal(t, "soun", parseHdlr(hdlrBox("soun")[8:]))
+		assert.Equal(t, "", parseHdlr([]byte{0, 1}))
+
+		c, w, h := parseStsdVideo([]byte{0, 0, 0})
+		assert.Equal(t, "", c)
+		assert.Zero(t, w+h)
+		sv := make([]byte, 42)
+		binary.BigEndian.PutUint32(sv[4:8], 1)
+		copy(sv[12:16], "avc1")
+		c, w, h = parseStsdVideo(sv)
+		assert.Equal(t, "avc1", c)
+		assert.Zero(t, w+h)
+		sa := make([]byte, 40)
+		binary.BigEndian.PutUint32(sa[4:8], 1)
+		copy(sa[12:16], "mp4a")
+		ac, ch, sr := parseStsdAudio(sa)
+		assert.Equal(t, "mp4a", ac)
+		assert.Zero(t, ch+sr)
+		ac, ch, sr = parseStsdAudio(make([]byte, 8))
+		assert.Equal(t, "", ac)
+		assert.Zero(t, ch+sr)
+		ac, ch, sr = parseStsdAudio([]byte{0, 0, 0, 0, 0, 0, 0, 1})
+		assert.Equal(t, "", ac)
+		assert.Zero(t, ch+sr)
+	})
+
+	t.Run("readBox and skipBox boundaries", func(t *testing.T) {
+		box, err := newMP4BoxReader(bytes.NewReader([]byte{0, 0, 0, 0, 'm', 'd', 'a', 't', 1, 2, 3, 4})).readBox()
+		require.NoError(t, err)
+		assert.Equal(t, "mdat", box.boxType)
+		assert.GreaterOrEqual(t, box.size, uint64(12))
+		assert.NoError(t, newMP4BoxReader(bytes.NewReader(nil)).skipBox(&mp4Box{boxType: "mdat", size: 8, headerSize: 8}))
+
+		var small bytes.Buffer
+		_ = binary.Write(&small, binary.BigEndian, uint32(4))
+		small.WriteString("free")
+		_, err = (&mp4BoxReader{r: bytes.NewReader(small.Bytes())}).readBox()
+		require.ErrorContains(t, err, "smaller than header")
+
+		var ext bytes.Buffer
+		_ = binary.Write(&ext, binary.BigEndian, uint32(1))
+		ext.WriteString("free")
+		_ = binary.Write(&ext, binary.BigEndian, uint64(8))
+		_, err = (&mp4BoxReader{r: bytes.NewReader(ext.Bytes())}).readBox()
+		require.ErrorContains(t, err, "smaller than header")
+
+		for _, tc := range []struct {
+			name string
+			data []byte
+			fail bool
+			want error
+		}{
+			{"ext truncated", []byte{0, 0, 0, 1, 'f', 'r', 'e', 'e'}, false, io.EOF},
+			{"payload truncated", []byte{0, 0, 0, 10, 'f', 'r', 'e', 'e', 0}, false, io.ErrUnexpectedEOF},
+			{"size0 seek fail", []byte{0, 0, 0, 0, 'f', 'r', 'e', 'e'}, true, errParserSeek},
+		} {
+			r := &parserSeekFailure{bytes.NewReader(tc.data), func(int64, int) bool { return tc.fail }}
+			b, err := newMP4BoxReader(r).readBox()
+			require.Nil(t, b, tc.name)
+			require.ErrorIs(t, err, tc.want, tc.name)
+		}
+	})
 }

@@ -23,8 +23,6 @@ func TestRegisteredMockAcceptsSettingsWithoutBypassingGenericValidation(t *testi
 	resolved := cfg.Scrapers.ResolvedSettings(e2emock.Name)
 	require.True(t, resolved.Enabled)
 	require.Equal(t, original.Language, resolved.Language)
-	// This invokes registered module validation through configuration, not by
-	// directly calling the callback. Validation normalizes a resolved copy.
 	require.NoError(t, config.ValidateScraperOverrides(cfg))
 	require.Equal(t, original, *settings)
 	require.NotNil(t, registry.GetValidateFn(e2emock.Name))

@@ -26,15 +26,14 @@ const (
 
 type size struct{ w, h int }
 
-// site configures the fake xcity.jp server. A zero size serves 404.
 type site struct {
-	search       string // fixture name for the search page
+	search       string
 	searchStatus int
-	detailStatus map[string]int // by detail page id
+	detailStatus map[string]int
 	detailCalls  *atomic.Int32
 	front        size
 	spread       size
-	onSpread     func() // called before the spread image is served
+	onSpread     func()
 }
 
 func jpegOf(t *testing.T, sz size) []byte {
@@ -58,7 +57,7 @@ func newTestScraper(t *testing.T, cfg site, rateLimit int) (*scraper, *httptest.
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/result_published/":
-			assert.Equal(t, srv.URL+"/", r.Header.Get("Referer"), "search must send the site referer")
+			assert.Equal(t, srv.URL+"/", r.Header.Get("Referer"))
 			assert.Equal(t, "star835", r.URL.Query().Get("q"))
 			if cfg.searchStatus != 0 {
 				w.WriteHeader(cfg.searchStatus)
@@ -95,7 +94,6 @@ func newTestScraper(t *testing.T, cfg site, rateLimit int) (*scraper, *httptest.
 		}
 	}))
 	t.Cleanup(srv.Close)
-
 	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: srv.URL + "/", RateLimit: rateLimit, Timeout: 10}, nil, models.FlareSolverrConfig{})
 	s.imageURL = srv.URL + "/imgsrc/"
 	return s, srv
@@ -103,22 +101,19 @@ func newTestScraper(t *testing.T, cfg site, rateLimit int) (*scraper, *httptest.
 
 func TestSearch(t *testing.T) {
 	big, cover, small := size{600, 850}, size{1200, 850}, size{180, 256}
-	tests := []struct {
-		name       string
-		site       site
-		wantPoster string // path suffix; "" means not found expected
-		wantCover  string
-		wantCrop   bool
+	for _, tc := range []struct {
+		name, wantPoster, wantCover string
+		site                        site
+		wantCrop                    bool
 	}{
-		{"poster and cover", site{search: "search.html", front: big, spread: cover}, frontPath, spreadPath, false},
-		{"small front crops cover", site{search: "search.html", front: small, spread: cover}, spreadPath, spreadPath, true},
-		{"missing front crops cover", site{search: "search.html", spread: cover}, spreadPath, spreadPath, true},
-		{"big front small spread", site{search: "search.html", front: big, spread: small}, frontPath, "", false},
-		{"all small", site{search: "search.html", front: small, spread: small}, "", "", false},
-		{"short front", site{search: "search.html", front: size{600, 700}, spread: size{999, 700}}, "", "", false},
-		{"no search hit", site{search: "search_empty.html"}, "", "", false},
-	}
-	for _, tc := range tests {
+		{"poster and cover", frontPath, spreadPath, site{search: "search.html", front: big, spread: cover}, false},
+		{"small front crops cover", spreadPath, spreadPath, site{search: "search.html", front: small, spread: cover}, true},
+		{"missing front crops cover", spreadPath, spreadPath, site{search: "search.html", spread: cover}, true},
+		{"big front small spread", frontPath, "", site{search: "search.html", front: big, spread: small}, false},
+		{"all small", "", "", site{search: "search.html", front: small, spread: small}, false},
+		{"short front", "", "", site{search: "search.html", front: size{600, 700}, spread: size{999, 700}}, false},
+		{"no search hit", "", "", site{search: "search_empty.html"}, false},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, srv := newTestScraper(t, tc.site, 0)
 			got, err := s.Search(context.Background(), "STAR-835")
@@ -145,10 +140,9 @@ func TestSearch(t *testing.T) {
 	}
 }
 
-func TestSearchErrors(t *testing.T) {
-	tests := []struct {
-		name     string
-		id       string
+func TestSearchErrorsAndCaps(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
 		site     site
 		wantKind models.ScraperErrorKind
 	}{
@@ -157,10 +151,9 @@ func TestSearchErrors(t *testing.T) {
 		{"search blocked", "STAR-835", site{searchStatus: http.StatusForbidden}, models.ScraperErrorKindBlocked},
 		{"search legal block", "star835", site{searchStatus: http.StatusUnavailableForLegalReasons}, models.ScraperErrorKindBlocked},
 		{"every detail unavailable", "STAR-835", site{search: "search.html", detailStatus: map[string]int{"200001": http.StatusServiceUnavailable, "118151": http.StatusServiceUnavailable}}, models.ScraperErrorKindUnavailable},
-		{"one detail unavailable, other mismatched", "STAR-835", site{search: "search.html", detailStatus: map[string]int{"118151": http.StatusServiceUnavailable}}, models.ScraperErrorKindNotFound},
-		{"links outside the result list", "STAR-835", site{search: "search_outside.html"}, models.ScraperErrorKindNotFound},
-	}
-	for _, tc := range tests {
+		{"one detail unavailable other mismatched", "STAR-835", site{search: "search.html", detailStatus: map[string]int{"118151": http.StatusServiceUnavailable}}, models.ScraperErrorKindNotFound},
+		{"links outside result list", "STAR-835", site{search: "search_outside.html"}, models.ScraperErrorKindNotFound},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := newTestScraper(t, tc.site, 0)
 			got, err := s.Search(context.Background(), tc.id)
@@ -170,23 +163,19 @@ func TestSearchErrors(t *testing.T) {
 			assert.Equal(t, tc.wantKind, se.Kind)
 		})
 	}
-}
 
-func TestSearchCapsDetailPages(t *testing.T) {
 	var calls atomic.Int32
 	s, _ := newTestScraper(t, site{search: "search_many.html", detailCalls: &calls}, 0)
 	_, err := s.GetURL(context.Background(), "STAR-835")
 	se, ok := models.AsScraperError(err)
-	require.True(t, ok, "error %v", err)
+	require.True(t, ok)
 	assert.Equal(t, models.ScraperErrorKindNotFound, se.Kind)
 	assert.EqualValues(t, maxDetailPages, calls.Load())
-}
 
-func TestSearchDisabled(t *testing.T) {
-	var calls atomic.Int32
-	s, _ := newTestScraper(t, site{search: "search.html", detailCalls: &calls}, 0)
-	s.Enabled = false
-	got, err := s.Search(context.Background(), "STAR-835")
+	calls.Store(0)
+	ds, _ := newTestScraper(t, site{search: "search.html", detailCalls: &calls}, 0)
+	ds.Enabled = false
+	got, err := ds.Search(context.Background(), "STAR-835")
 	require.Nil(t, got)
 	require.ErrorContains(t, err, "disabled")
 	assert.Zero(t, calls.Load())
@@ -208,91 +197,75 @@ func TestContextCancellation(t *testing.T) {
 		require.Nil(t, got)
 		require.ErrorIs(t, err, context.Canceled)
 	})
+	t.Run("after non-matching candidate", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/result_published/") {
+				_, _ = w.Write([]byte(`<div id="searchResult"><a href="/avod/detail/?id=1">first</a><a href="/avod/detail/?id=2">second</a></div>`))
+				return
+			}
+			if hits.Add(1) == 1 {
+				cancel()
+				_, _ = w.Write([]byte(`<span id="hinban">OTHER-999</span>`))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+		s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: srv.URL, RateLimit: 0}, nil, models.FlareSolverrConfig{})
+		_, _, _, err := s.findDetail(ctx, "STAR-835")
+		require.ErrorIs(t, err, context.Canceled)
+	})
 }
 
-func TestRegister(t *testing.T) {
+func TestRegisterAndImageSource(t *testing.T) {
 	reg := scraperutil.NewScraperRegistry()
 	Register(reg)
 	t.Cleanup(func() { require.NoError(t, reg.Close()) })
-
 	r, ok := reg.Get("xcity")
 	require.True(t, ok)
 	assert.Equal(t, "XCITY (high-res images)", r.Description)
 	assert.False(t, r.Defaults.Enabled)
 	assert.Equal(t, "https://xcity.jp", r.Defaults.BaseURL)
 	assert.Equal(t, 1000, r.Defaults.RateLimit)
-
 	validate := reg.GetValidateFn("xcity")
 	for _, u := range []string{"", "https://xcity.jp", "https://www.xcity.jp/"} {
 		assert.NoError(t, validate(&models.ScraperSettings{BaseURL: u}), u)
 	}
 	assert.Error(t, validate(&models.ScraperSettings{BaseURL: "https://example.com"}))
-
-	constructor, ok := reg.GetScraperConstructor("xcity")
+	ctor, ok := reg.GetScraperConstructor("xcity")
 	require.True(t, ok)
 	proxy := &models.ProxyConfig{Enabled: true}
-	sc, err := constructor(scraperutil.ScraperDeps{Settings: models.ScraperSettings{Proxy: proxy}})
+	sc, err := ctor(scraperutil.ScraperDeps{Settings: models.ScraperSettings{Proxy: proxy}})
 	require.NoError(t, err)
 	assert.Equal(t, "xcity", sc.Name())
 	assert.False(t, sc.IsEnabled())
 	assert.Equal(t, proxy, sc.Config().Proxy)
 	assert.NoError(t, sc.Close())
 	imageOnly, ok := sc.(models.ImageOnlyScraper)
-	require.True(t, ok, "registered scraper is image-only")
+	require.True(t, ok)
 	assert.True(t, imageOnly.ImageOnly())
-
 	s := sc.(*scraper)
 	assert.Equal(t, defaultBaseURL, s.BaseURL)
 	assert.Equal(t, defaultImageURL, s.imageURL)
-
 	resolver, ok := sc.(models.DownloadProxyResolver)
 	require.True(t, ok)
 	for host, want := range map[string]bool{"fs.xcity.jp": true, " XCITY.JP ": true, "notxcity.jp": false, "": false} {
-		_, scraperProxy, handled := resolver.ResolveDownloadProxyForHost(host)
+		_, sp, handled := resolver.ResolveDownloadProxyForHost(host)
 		assert.Equal(t, want, handled, host)
 		if want {
-			assert.Same(t, proxy, scraperProxy)
+			assert.Same(t, proxy, sp)
 		}
 	}
-}
-
-func TestImageSource(t *testing.T) {
-	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
-	tests := []struct{ kind, path, want string }{
+	for _, tc := range []struct{ kind, path, want string }{
 		{"package-b", "image/maker/sod/star835/b_1533105242_1.jpg", "https://fs.xcity.jp/imgsrc/image/maker/sod/star835/b_1533105242_1.jpg"},
 		{"package", "image/maker/sod/star835/f_1533105243_1.JPEG", "https://fs.xcity.jp/imgsrc/image/maker/sod/star835/f_1533105243_1.JPEG"},
 		{"package-b", "image/maker/prestige/abp251/b_1424419721_1.100", "https://faws.xcity.jp/package-b/large/image/maker/prestige/abp251/b_1424419721_1.100"},
 		{"package", "image/maker/prestige/abp251/f_1424419720_1.100s", "https://faws.xcity.jp/package/large/image/maker/prestige/abp251/f_1424419720_1.100s"},
 		{"package-b", "image/maker/prestige/abp275/b_1424844827_1.", "https://faws.xcity.jp/package-b/large/image/maker/prestige/abp275/b_1424844827_1."},
+	} {
+		assert.Equal(t, tc.want, s.imageSource(tc.kind, tc.path), tc.path)
 	}
-	for _, tt := range tests {
-		assert.Equal(t, tt.want, s.imageSource(tt.kind, tt.path), tt.path)
-	}
-}
-
-func TestBatch6_FindDetailPropagatesContextCancelAfterNonMatchingCandidate(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	var detailHits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/result_published/") {
-			_, _ = w.Write([]byte(`<div id="searchResult">
-				<a href="/avod/detail/?id=1">first</a>
-				<a href="/avod/detail/?id=2">second</a>
-			</div>`))
-			return
-		}
-		if detailHits.Add(1) == 1 {
-			cancel()
-			_, _ = w.Write([]byte(`<span id="hinban">OTHER-999</span>`))
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: srv.URL, RateLimit: 0}, nil, models.FlareSolverrConfig{})
-	_, _, _, err := s.findDetail(ctx, "STAR-835")
-	require.ErrorIs(t, err, context.Canceled)
 }
