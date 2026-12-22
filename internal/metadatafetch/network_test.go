@@ -294,6 +294,11 @@ func TestTransportFailClosedAndConnectionOwner(t *testing.T) {
 	cleanupDone := make(chan struct{})
 	go func() { owner.close(); close(cleanupDone) }()
 	<-ctx.Done()
+	select {
+	case <-cleanupDone:
+		t.Fatal("cleanup returned while in-flight dial was still running")
+	case <-time.After(50 * time.Millisecond):
+	}
 	close(release)
 	require.ErrorIs(t, <-connected, ErrConnect)
 	<-cleanupDone
