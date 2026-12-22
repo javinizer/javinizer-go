@@ -19,11 +19,11 @@ import (
 func TestRegisteredJav321IgnoresEmptyEffectiveHrefInSVGAnchors(t *testing.T) {
 	for _, first := range []string{"", " \t "} {
 		t.Run(fmt.Sprintf("first=%q", first), func(t *testing.T) {
-			var requests atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests.Add(1)
+			var reqs atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reqs.Add(1)
 				if r.Method != http.MethodPost || r.URL.Path != "/search" || r.ParseForm() != nil {
-					http.Error(w, "unexpected fixture request", http.StatusBadRequest)
+					http.Error(w, "unexpected", 400)
 					return
 				}
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -33,16 +33,16 @@ func TestRegisteredJav321IgnoresEmptyEffectiveHrefInSVGAnchors(t *testing.T) {
 				case "DEF-002":
 					_, _ = fmt.Fprintf(w, `<html><body><svg><a href="%s" xlink:href="/video/poison">DEF-002</a></svg></body></html>`, first)
 				default:
-					http.Error(w, "unexpected product identifier", http.StatusBadRequest)
+					http.Error(w, "unexpected id", 400)
 				}
 			}))
-			t.Cleanup(server.Close)
+			t.Cleanup(srv.Close)
 			reg := scraperutil.NewScraperRegistry()
 			t.Cleanup(func() { require.NoError(t, reg.Close()) })
 			jav321.Register(reg)
 			ctor, ok := reg.GetScraperConstructor("jav321")
 			require.True(t, ok)
-			settings := models.ScraperSettings{Enabled: true, BaseURL: server.URL, Timeout: 5}
+			settings := models.ScraperSettings{Enabled: true, BaseURL: srv.URL, Timeout: 5}
 			require.NoError(t, config.ValidateHTTPBaseURL("jav321.base_url", settings.BaseURL))
 			before := settings.Clone()
 			sc, err := ctor(scraperutil.ScraperDeps{Settings: settings})
@@ -50,32 +50,27 @@ func TestRegisteredJav321IgnoresEmptyEffectiveHrefInSVGAnchors(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, sc.Close()) })
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-
 			got, err := sc.GetURL(ctx, "ABC-001")
 			require.NoError(t, err)
-			require.Equal(t, server.URL+"/video/valid", got)
-
+			require.Equal(t, srv.URL+"/video/valid", got)
 			got, err = sc.GetURL(ctx, "DEF-002")
 			require.Empty(t, got)
 			var notFound *models.ScraperError
 			require.ErrorAs(t, err, &notFound)
 			require.Equal(t, models.ScraperErrorKindNotFound, notFound.Kind)
 			require.Equal(t, "Jav321", notFound.Scraper)
-			require.False(t, notFound.Retryable)
-			require.False(t, notFound.Temporary)
-			require.Equal(t, int32(2), requests.Load())
-
-			cancelled, stop := context.WithCancel(ctx)
+			require.False(t, notFound.Retryable || notFound.Temporary)
+			require.Equal(t, int32(2), reqs.Load())
+			canceled, stop := context.WithCancel(ctx)
 			stop()
-			got, err = sc.GetURL(cancelled, "ABC-001")
+			got, err = sc.GetURL(canceled, "ABC-001")
 			require.Empty(t, got)
 			require.ErrorIs(t, err, context.Canceled)
-			require.Equal(t, int32(2), requests.Load())
-
+			require.Equal(t, int32(2), reqs.Load())
 			got, err = sc.GetURL(ctx, "ABC-001")
 			require.NoError(t, err)
-			require.Equal(t, server.URL+"/video/valid", got)
-			require.Equal(t, int32(3), requests.Load())
+			require.Equal(t, srv.URL+"/video/valid", got)
+			require.Equal(t, int32(3), reqs.Load())
 			require.Equal(t, before, settings)
 			require.Equal(t, before, *sc.Config())
 		})

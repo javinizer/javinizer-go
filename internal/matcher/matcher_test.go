@@ -10,10 +10,7 @@ import (
 )
 
 func mr(path, id string, part int, suf, pat, trailing string, multi bool) MatchResult {
-	return MatchResult{
-		ID: id, PartNumber: part, PartSuffix: suf, MultipartPattern: pat,
-		TrailingPrefix: trailing, IsMultiPart: multi, File: models.FileMatchInfo{Path: path},
-	}
+	return MatchResult{ID: id, PartNumber: part, PartSuffix: suf, MultipartPattern: pat, TrailingPrefix: trailing, IsMultiPart: multi, File: models.FileMatchInfo{Path: path}}
 }
 
 func TestMatcher_InvalidRegex(t *testing.T) {
@@ -22,275 +19,49 @@ func TestMatcher_InvalidRegex(t *testing.T) {
 }
 
 func TestValidateMultipartInDirectory(t *testing.T) {
-	testCases := []struct {
-		name          string
-		results       []MatchResult
-		expectedMulti []bool
+	for _, tc := range []struct {
+		name string
+		in   []MatchResult
+		want []bool
 	}{
-		{
-			name:          "single letter suffix - NOT multipart",
-			results:       []MatchResult{mr("/v/ABW-121-C.mp4", "ABW-121", 3, "-C", PatternLetter, "", false)},
-			expectedMulti: []bool{false},
-		},
-		{
-			name: "multiple letter files same ID - IS multipart",
-			results: []MatchResult{
-				mr("/v/ABW-121-A.mp4", "ABW-121", 1, "-A", PatternLetter, "", false),
-				mr("/v/ABW-121-B.mp4", "ABW-121", 2, "-B", PatternLetter, "", false),
-			},
-			expectedMulti: []bool{true, true},
-		},
-		{
-			name: "two letter+quality files same ID - IS multipart",
-			results: []MatchResult{
-				mr("/v/SVFLA-001a-4k.mp4", "SVFLA-001", 1, "-A", PatternLetter, "", false),
-				mr("/v/SVFLA-001b-4k.mp4", "SVFLA-001", 2, "-B", PatternLetter, "", false),
-			},
-			expectedMulti: []bool{true, true},
-		},
-		{
-			name:          "single letter+quality file - NOT multipart",
-			results:       []MatchResult{mr("/v/SVFLA-001a-4k.mp4", "SVFLA-001", 1, "-A", PatternLetter, "", false)},
-			expectedMulti: []bool{false},
-		},
-		{
-			name: "same letter different quality tag - NOT multipart",
-			results: []MatchResult{
-				mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/IPX-535a-1080p.mp4", "IPX-535", 1, "-A", PatternLetter, "-1080p", false),
-			},
-			expectedMulti: []bool{false, false},
-		},
-		{
-			name: "same letter same tag different container - NOT multipart",
-			results: []MatchResult{
-				mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/IPX-535a-4k.mkv", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-			},
-			expectedMulti: []bool{false, false},
-		},
-		{
-			name: "letter + non-quality trailing word - NOT multipart",
-			results: []MatchResult{
-				mr("/v/IPX-535-A-extra.mp4", "IPX-535", 0, "", PatternNone, "", false),
-				mr("/v/IPX-535-B-extra.mp4", "IPX-535", 0, "", PatternNone, "", false),
-			},
-			expectedMulti: []bool{false, false},
-		},
-		{
-			name: "bare A/B and tagged A/B-4k overlap - only bare confirms",
-			results: []MatchResult{
-				mr("/v/IPX-535-A.mp4", "IPX-535", 1, "-A", PatternLetter, "", false),
-				mr("/v/IPX-535-B.mp4", "IPX-535", 2, "-B", PatternLetter, "", false),
-				mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false),
-			},
-			expectedMulti: []bool{true, true, false, false},
-		},
-		{
-			name: "bare letter and tagged letter do NOT cross-validate",
-			results: []MatchResult{
-				mr("/v/ABW-121-C.mp4", "ABW-121", 3, "-C", PatternLetter, "", false),
-				mr("/v/ABW-121-A-4k.mp4", "ABW-121", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/ABW-121-B-4k.mp4", "ABW-121", 2, "-B", PatternLetter, "-4k", false),
-			},
-			expectedMulti: []bool{false, true, true},
-		},
-		{
-			name: "different letters different trailing tags - both confirm",
-			results: []MatchResult{
-				mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/IPX-535b-1080p.mp4", "IPX-535", 2, "-B", PatternLetter, "-1080p", false),
-			},
-			expectedMulti: []bool{true, true},
-		},
-		{
-			name: "transitive overlap via shared part - none confirm",
-			results: []MatchResult{
-				mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false),
-				mr("/v/IPX-535a-1080p.mp4", "IPX-535", 1, "-A", PatternLetter, "-1080p", false),
-				mr("/v/IPX-535b-2160p.mp4", "IPX-535", 2, "-B", PatternLetter, "-2160p", false),
-				mr("/v/IPX-535c-2160p.mp4", "IPX-535", 3, "-C", PatternLetter, "-2160p", false),
-			},
-			expectedMulti: []bool{false, false, false, false, false},
-		},
-		{
-			name: "part number shared across letter groups - none confirm",
-			results: []MatchResult{
-				mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false),
-				mr("/v/IPX-535a-1080p.mp4", "IPX-535", 1, "-A", PatternLetter, "-1080p", false),
-			},
-			expectedMulti: []bool{false, false, false},
-		},
-		{
-			name: "letter group overlapping trailing group - trailing confirms",
-			results: []MatchResult{
-				mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false),
-				mr("/v/IPX-535-HD-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-HD", false),
-				mr("/v/IPX-535-HD-2.mp4", "IPX-535", 2, "-2", PatternTrailing, "-HD", false),
-			},
-			expectedMulti: []bool{false, false, true, true},
-		},
-		{
-			name: "letter group overlapping explicit part - explicit stays multipart",
-			results: []MatchResult{
-				mr("/v/IPX-535-pt1.mp4", "IPX-535", 1, "-pt1", PatternExplicit, "", true),
-				mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false),
-			},
-			expectedMulti: []bool{true, false, false},
-		},
-		{
-			name: "disjoint quality-tag groups - both confirm",
-			results: []MatchResult{
-				mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false),
-				mr("/v/IPX-535c-1080p.mp4", "IPX-535", 3, "-C", PatternLetter, "-1080p", false),
-				mr("/v/IPX-535d-1080p.mp4", "IPX-535", 4, "-D", PatternLetter, "-1080p", false),
-			},
-			expectedMulti: []bool{true, true, true, true},
-		},
-		{
-			name: "two quality-tag groups same ID - NOT multipart",
-			results: []MatchResult{
-				mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false),
-				mr("/v/IPX-535a-1080p.mp4", "IPX-535", 1, "-A", PatternLetter, "-1080p", false),
-				mr("/v/IPX-535b-1080p.mp4", "IPX-535", 2, "-B", PatternLetter, "-1080p", false),
-			},
-			expectedMulti: []bool{false, false, false, false},
-		},
-		{
-			name: "A/A/B same tag - NOT multipart",
-			results: []MatchResult{
-				mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/IPX-535a-4k.mkv", "IPX-535", 1, "-A", PatternLetter, "-4k", false),
-				mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false),
-			},
-			expectedMulti: []bool{false, false, false},
-		},
-		{
-			name:          "explicit pattern stays multipart",
-			results:       []MatchResult{mr("/v/IPX-535-pt1.mp4", "IPX-535", 1, "-pt1", PatternExplicit, "", true)},
-			expectedMulti: []bool{true},
-		},
-		{
-			name: "mixed explicit and lone letter",
-			results: []MatchResult{
-				mr("/v/IPX-535-pt1.mp4", "IPX-535", 1, "-pt1", PatternExplicit, "", true),
-				mr("/v/ABW-121-C.mp4", "ABW-121", 3, "-C", PatternLetter, "", false),
-			},
-			expectedMulti: []bool{true, false},
-		},
-		{
-			name: "different directories - separate validation",
-			results: []MatchResult{
-				mr("/v/dir1/ABW-121-A.mp4", "ABW-121", 1, "-A", PatternLetter, "", false),
-				mr("/v/dir2/ABW-121-B.mp4", "ABW-121", 2, "-B", PatternLetter, "", false),
-			},
-			expectedMulti: []bool{false, false},
-		},
-		{
-			name: "three parts with letter suffixes",
-			results: []MatchResult{
-				mr("/v/MDB-087-A.mp4", "MDB-087", 1, "-A", PatternLetter, "", false),
-				mr("/v/MDB-087-B.mp4", "MDB-087", 2, "-B", PatternLetter, "", false),
-				mr("/v/MDB-087-C.mp4", "MDB-087", 3, "-C", PatternLetter, "", false),
-			},
-			expectedMulti: []bool{true, true, true},
-		},
-		{
-			name:          "single trailing-number file - NOT multipart",
-			results:       []MatchResult{mr("/v/IPX-535-uncen-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-uncen", false)},
-			expectedMulti: []bool{false},
-		},
-		{
-			name: "multiple trailing files same prefix - IS multipart",
-			results: []MatchResult{
-				mr("/v/SGKI-071-un-javgg.net-1.mp4", "SGKI-071", 1, "-1", PatternTrailing, "-un-javgg.net", false),
-				mr("/v/SGKI-071-un-javgg.net-2.mp4", "SGKI-071", 2, "-2", PatternTrailing, "-un-javgg.net", false),
-				mr("/v/SGKI-071-un-javgg.net-3.mp4", "SGKI-071", 3, "-3", PatternTrailing, "-un-javgg.net", false),
-			},
-			expectedMulti: []bool{true, true, true},
-		},
-		{
-			name:          "empty results",
-			results:       []MatchResult{},
-			expectedMulti: []bool{},
-		},
-		{
-			name: "letter and explicit same ID",
-			results: []MatchResult{
-				mr("/v/IPX-535-A.mp4", "IPX-535", 1, "-A", PatternLetter, "", false),
-				mr("/v/IPX-535-pt2.mp4", "IPX-535", 2, "-pt2", PatternExplicit, "", true),
-			},
-			expectedMulti: []bool{false, true},
-		},
-		{
-			name:          "no pattern unchanged",
-			results:       []MatchResult{mr("/v/IPX-535.mp4", "IPX-535", 0, "", PatternNone, "", false)},
-			expectedMulti: []bool{false},
-		},
-		{
-			name: "trailing files in different directories",
-			results: []MatchResult{
-				mr("/v/dir1/IPX-535-HD-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-HD", false),
-				mr("/v/dir2/IPX-535-uncen-2.mp4", "IPX-535", 2, "-2", PatternTrailing, "-uncen", false),
-			},
-			expectedMulti: []bool{false, false},
-		},
-		{
-			name: "trailing + letter same ID do NOT cross-validate",
-			results: []MatchResult{
-				mr("/v/IPX-535-HD-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-HD", false),
-				mr("/v/IPX-535-B.mp4", "IPX-535", 2, "-B", PatternLetter, "", false),
-			},
-			expectedMulti: []bool{false, false},
-		},
-		{
-			name: "trailing + explicit same ID",
-			results: []MatchResult{
-				mr("/v/IPX-535-HD-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-HD", false),
-				mr("/v/IPX-535-pt2.mp4", "IPX-535", 2, "-pt2", PatternExplicit, "", true),
-			},
-			expectedMulti: []bool{false, true},
-		},
-		{
-			name: "trailing alongside no-pattern file",
-			results: []MatchResult{
-				mr("/v/IPX-535-HD-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-HD", false),
-				mr("/v/IPX-535.mp4", "IPX-535", 0, "", PatternNone, "", false),
-			},
-			expectedMulti: []bool{false, false},
-		},
-		{
-			name: "multiple IDs in same directory validated independently",
-			results: []MatchResult{
-				mr("/v/IPX-535-HD-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-HD", false),
-				mr("/v/IPX-535-HD-2.mp4", "IPX-535", 2, "-2", PatternTrailing, "-HD", false),
-				mr("/v/ABC-123-C.mp4", "ABC-123", 3, "-C", PatternLetter, "", false),
-			},
-			expectedMulti: []bool{true, true, false},
-		},
-		{
-			name: "trailing files with different prefixes - NOT multipart",
-			results: []MatchResult{
-				mr("/v/IPX-535-uncen-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-uncen", false),
-				mr("/v/IPX-535-leak-2.mp4", "IPX-535", 2, "-2", PatternTrailing, "-leak", false),
-			},
-			expectedMulti: []bool{false, false},
-		},
-	}
-
-	for _, tc := range testCases {
+		{"single letter", []MatchResult{mr("/v/ABW-121-C.mp4", "ABW-121", 3, "-C", PatternLetter, "", false)}, []bool{false}},
+		{"multiple letters", []MatchResult{mr("/v/ABW-121-A.mp4", "ABW-121", 1, "-A", PatternLetter, "", false), mr("/v/ABW-121-B.mp4", "ABW-121", 2, "-B", PatternLetter, "", false)}, []bool{true, true}},
+		{"two letter+quality", []MatchResult{mr("/v/SVFLA-001a-4k.mp4", "SVFLA-001", 1, "-A", PatternLetter, "", false), mr("/v/SVFLA-001b-4k.mp4", "SVFLA-001", 2, "-B", PatternLetter, "", false)}, []bool{true, true}},
+		{"single letter+quality", []MatchResult{mr("/v/SVFLA-001a-4k.mp4", "SVFLA-001", 1, "-A", PatternLetter, "", false)}, []bool{false}},
+		{"same letter diff tag", []MatchResult{mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false), mr("/v/IPX-535a-1080p.mp4", "IPX-535", 1, "-A", PatternLetter, "-1080p", false)}, []bool{false, false}},
+		{"same letter diff ext", []MatchResult{mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false), mr("/v/IPX-535a-4k.mkv", "IPX-535", 1, "-A", PatternLetter, "-4k", false)}, []bool{false, false}},
+		{"non-quality trailing", []MatchResult{mr("/v/IPX-535-A-extra.mp4", "IPX-535", 0, "", PatternNone, "", false), mr("/v/IPX-535-B-extra.mp4", "IPX-535", 0, "", PatternNone, "", false)}, []bool{false, false}},
+		{"bare/tagged overlap", []MatchResult{mr("/v/IPX-535-A.mp4", "IPX-535", 1, "-A", PatternLetter, "", false), mr("/v/IPX-535-B.mp4", "IPX-535", 2, "-B", PatternLetter, "", false), mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false), mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false)}, []bool{true, true, false, false}},
+		{"no cross-validate", []MatchResult{mr("/v/ABW-121-C.mp4", "ABW-121", 3, "-C", PatternLetter, "", false), mr("/v/ABW-121-A-4k.mp4", "ABW-121", 1, "-A", PatternLetter, "-4k", false), mr("/v/ABW-121-B-4k.mp4", "ABW-121", 2, "-B", PatternLetter, "-4k", false)}, []bool{false, true, true}},
+		{"diff letters diff tags", []MatchResult{mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false), mr("/v/IPX-535b-1080p.mp4", "IPX-535", 2, "-B", PatternLetter, "-1080p", false)}, []bool{true, true}},
+		{"transitive overlap", []MatchResult{mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false), mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false), mr("/v/IPX-535a-1080p.mp4", "IPX-535", 1, "-A", PatternLetter, "-1080p", false), mr("/v/IPX-535b-2160p.mp4", "IPX-535", 2, "-B", PatternLetter, "-2160p", false), mr("/v/IPX-535c-2160p.mp4", "IPX-535", 3, "-C", PatternLetter, "-2160p", false)}, []bool{false, false, false, false, false}},
+		{"shared part across groups", []MatchResult{mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false), mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false), mr("/v/IPX-535a-1080p.mp4", "IPX-535", 1, "-A", PatternLetter, "-1080p", false)}, []bool{false, false, false}},
+		{"letter overlaps trailing", []MatchResult{mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false), mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false), mr("/v/IPX-535-HD-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-HD", false), mr("/v/IPX-535-HD-2.mp4", "IPX-535", 2, "-2", PatternTrailing, "-HD", false)}, []bool{false, false, true, true}},
+		{"letter overlaps explicit", []MatchResult{mr("/v/IPX-535-pt1.mp4", "IPX-535", 1, "-pt1", PatternExplicit, "", true), mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false), mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false)}, []bool{true, false, false}},
+		{"disjoint quality groups", []MatchResult{mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false), mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false), mr("/v/IPX-535c-1080p.mp4", "IPX-535", 3, "-C", PatternLetter, "-1080p", false), mr("/v/IPX-535d-1080p.mp4", "IPX-535", 4, "-D", PatternLetter, "-1080p", false)}, []bool{true, true, true, true}},
+		{"two quality groups same id", []MatchResult{mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false), mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false), mr("/v/IPX-535a-1080p.mp4", "IPX-535", 1, "-A", PatternLetter, "-1080p", false), mr("/v/IPX-535b-1080p.mp4", "IPX-535", 2, "-B", PatternLetter, "-1080p", false)}, []bool{false, false, false, false}},
+		{"AAB same tag", []MatchResult{mr("/v/IPX-535a-4k.mp4", "IPX-535", 1, "-A", PatternLetter, "-4k", false), mr("/v/IPX-535a-4k.mkv", "IPX-535", 1, "-A", PatternLetter, "-4k", false), mr("/v/IPX-535b-4k.mp4", "IPX-535", 2, "-B", PatternLetter, "-4k", false)}, []bool{false, false, false}},
+		{"explicit stays multipart", []MatchResult{mr("/v/IPX-535-pt1.mp4", "IPX-535", 1, "-pt1", PatternExplicit, "", true)}, []bool{true}},
+		{"explicit and lone letter", []MatchResult{mr("/v/IPX-535-pt1.mp4", "IPX-535", 1, "-pt1", PatternExplicit, "", true), mr("/v/ABW-121-C.mp4", "ABW-121", 3, "-C", PatternLetter, "", false)}, []bool{true, false}},
+		{"different directories", []MatchResult{mr("/v/dir1/ABW-121-A.mp4", "ABW-121", 1, "-A", PatternLetter, "", false), mr("/v/dir2/ABW-121-B.mp4", "ABW-121", 2, "-B", PatternLetter, "", false)}, []bool{false, false}},
+		{"three letter parts", []MatchResult{mr("/v/MDB-087-A.mp4", "MDB-087", 1, "-A", PatternLetter, "", false), mr("/v/MDB-087-B.mp4", "MDB-087", 2, "-B", PatternLetter, "", false), mr("/v/MDB-087-C.mp4", "MDB-087", 3, "-C", PatternLetter, "", false)}, []bool{true, true, true}},
+		{"single trailing", []MatchResult{mr("/v/IPX-535-uncen-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-uncen", false)}, []bool{false}},
+		{"multiple trailing", []MatchResult{mr("/v/SGKI-071-un-javgg.net-1.mp4", "SGKI-071", 1, "-1", PatternTrailing, "-un-javgg.net", false), mr("/v/SGKI-071-un-javgg.net-2.mp4", "SGKI-071", 2, "-2", PatternTrailing, "-un-javgg.net", false), mr("/v/SGKI-071-un-javgg.net-3.mp4", "SGKI-071", 3, "-3", PatternTrailing, "-un-javgg.net", false)}, []bool{true, true, true}},
+		{"empty", []MatchResult{}, []bool{}},
+		{"letter and explicit", []MatchResult{mr("/v/IPX-535-A.mp4", "IPX-535", 1, "-A", PatternLetter, "", false), mr("/v/IPX-535-pt2.mp4", "IPX-535", 2, "-pt2", PatternExplicit, "", true)}, []bool{false, true}},
+		{"no pattern", []MatchResult{mr("/v/IPX-535.mp4", "IPX-535", 0, "", PatternNone, "", false)}, []bool{false}},
+		{"trailing diff dirs", []MatchResult{mr("/v/dir1/IPX-535-HD-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-HD", false), mr("/v/dir2/IPX-535-uncen-2.mp4", "IPX-535", 2, "-2", PatternTrailing, "-uncen", false)}, []bool{false, false}},
+		{"trailing + letter", []MatchResult{mr("/v/IPX-535-HD-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-HD", false), mr("/v/IPX-535-B.mp4", "IPX-535", 2, "-B", PatternLetter, "", false)}, []bool{false, false}},
+		{"trailing + explicit", []MatchResult{mr("/v/IPX-535-HD-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-HD", false), mr("/v/IPX-535-pt2.mp4", "IPX-535", 2, "-pt2", PatternExplicit, "", true)}, []bool{false, true}},
+		{"trailing + none", []MatchResult{mr("/v/IPX-535-HD-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-HD", false), mr("/v/IPX-535.mp4", "IPX-535", 0, "", PatternNone, "", false)}, []bool{false, false}},
+		{"multiple IDs", []MatchResult{mr("/v/IPX-535-HD-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-HD", false), mr("/v/IPX-535-HD-2.mp4", "IPX-535", 2, "-2", PatternTrailing, "-HD", false), mr("/v/ABC-123-C.mp4", "ABC-123", 3, "-C", PatternLetter, "", false)}, []bool{true, true, false}},
+		{"trailing diff prefixes", []MatchResult{mr("/v/IPX-535-uncen-1.mp4", "IPX-535", 1, "-1", PatternTrailing, "-uncen", false), mr("/v/IPX-535-leak-2.mp4", "IPX-535", 2, "-2", PatternTrailing, "-leak", false)}, []bool{false, false}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			validated := ValidateMultipartInDirectory(tc.results)
-			require.Len(t, validated, len(tc.expectedMulti))
-			for i, expected := range tc.expectedMulti {
-				assert.Equal(t, expected, validated[i].IsMultiPart, "index %d", i)
+			got := ValidateMultipartInDirectory(tc.in)
+			require.Len(t, got, len(tc.want))
+			for i, w := range tc.want {
+				assert.Equal(t, w, got[i].IsMultiPart, "index %d", i)
 			}
 		})
 	}
@@ -299,154 +70,122 @@ func TestValidateMultipartInDirectory(t *testing.T) {
 func TestValidateMultipartInDirectory_EndToEnd(t *testing.T) {
 	m, err := NewMatcher(&Config{})
 	require.NoError(t, err)
-
-	t.Run("two quality-tag groups do not confirm", func(t *testing.T) {
-		files := []models.FileMatchInfo{
-			{Name: "IPX-535a-4k.mp4", Extension: ".mp4", Path: "/media/JAV/IPX-535a-4k.mp4"},
-			{Name: "IPX-535b-4k.mp4", Extension: ".mp4", Path: "/media/JAV/IPX-535b-4k.mp4"},
-			{Name: "IPX-535a-1080p.mp4", Extension: ".mp4", Path: "/media/JAV/IPX-535a-1080p.mp4"},
-			{Name: "IPX-535b-1080p.mp4", Extension: ".mp4", Path: "/media/JAV/IPX-535b-1080p.mp4"},
-		}
-		validated := ValidateMultipartInDirectory(m.Match(files))
-		require.Len(t, validated, 4)
-		for _, r := range validated {
-			assert.False(t, r.IsMultiPart, r.File.Name)
-		}
-	})
-
-	t.Run("stripped E/Z do not confirm each other", func(t *testing.T) {
-		files := []models.FileMatchInfo{
-			{Name: "IPX-535E-4k.mp4", Extension: ".mp4", Path: "/media/JAV/IPX-535E-4k.mp4"},
-			{Name: "IPX-535Z-4k.mp4", Extension: ".mp4", Path: "/media/JAV/IPX-535Z-4k.mp4"},
-		}
-		validated := ValidateMultipartInDirectory(m.Match(files))
-		require.Len(t, validated, 2)
-		assert.False(t, validated[0].IsMultiPart)
-		assert.Equal(t, "IPX-535E", validated[0].ID)
-		assert.False(t, validated[1].IsMultiPart)
-		assert.Equal(t, "IPX-535Z", validated[1].ID)
-	})
+	v := ValidateMultipartInDirectory(m.Match([]models.FileMatchInfo{
+		{Name: "IPX-535a-4k.mp4", Extension: ".mp4", Path: "/media/JAV/IPX-535a-4k.mp4"},
+		{Name: "IPX-535b-4k.mp4", Extension: ".mp4", Path: "/media/JAV/IPX-535b-4k.mp4"},
+		{Name: "IPX-535a-1080p.mp4", Extension: ".mp4", Path: "/media/JAV/IPX-535a-1080p.mp4"},
+		{Name: "IPX-535b-1080p.mp4", Extension: ".mp4", Path: "/media/JAV/IPX-535b-1080p.mp4"},
+	}))
+	require.Len(t, v, 4)
+	for _, r := range v {
+		assert.False(t, r.IsMultiPart, r.File.Name)
+	}
+	ez := ValidateMultipartInDirectory(m.Match([]models.FileMatchInfo{
+		{Name: "IPX-535E-4k.mp4", Extension: ".mp4", Path: "/media/JAV/IPX-535E-4k.mp4"},
+		{Name: "IPX-535Z-4k.mp4", Extension: ".mp4", Path: "/media/JAV/IPX-535Z-4k.mp4"},
+	}))
+	require.Len(t, ez, 2)
+	assert.Equal(t, []any{false, "IPX-535E", false, "IPX-535Z"}, []any{ez[0].IsMultiPart, ez[0].ID, ez[1].IsMultiPart, ez[1].ID})
 }
 
 func TestASCIIActivationPreservesUnfoldedBaseline(t *testing.T) {
 	m, err := NewMatcher(&Config{})
 	require.NoError(t, err)
-	for _, tc := range []struct{ name, want string }{
+	for _, tc := range [][2]string{
 		{"ＲＣＴ-156-ＨＤ.mkv", ""}, {"ＲＣＴ－１５６－ＨＤ.mkv", ""}, {"ＩＰＸ－５３５．ｍｋｖ", ""},
 		{"IPX-535．ｍｋｖ", "IPX-535"}, {"RCT-156-ＨＤ.mkv", "RCT-156"}, {"ABC-123-HD｛1080p｝.mkv", "ABC-123"},
 	} {
-		require.Equal(t, tc.want, m.MatchString(tc.name))
-		got := m.MatchFile(models.FileMatchInfo{Name: tc.name, Extension: ".mkv"})
-		if tc.want == "" {
+		require.Equal(t, tc[1], m.MatchString(tc[0]))
+		got := m.MatchFile(models.FileMatchInfo{Name: tc[0], Extension: ".mkv"})
+		if tc[1] == "" {
 			require.Nil(t, got)
 		} else {
 			require.NotNil(t, got)
-			require.Equal(t, tc.want, got.ID)
+			require.Equal(t, tc[1], got.ID)
 		}
 	}
-	for _, tc := range []struct{ pattern, name, want, stemWant string }{
+	for _, tc := range [][4]string{
 		{`([Ａ-Ｚａ-ｚ]+-\d+)`, "ｒｃｔ-156.mkv", "ＲＣＴ-156", "ＲＣＴ-156"},
 		{`(IPX-\d+)`, "ＩＰＸ-535.mkv", "", ""},
 		{`^(ＲＣＴ-156)$`, "ＲＣＴ-156.mkv", "", "ＲＣＴ-156"},
 	} {
-		custom, err := NewMatcher(&Config{RegexEnabled: true, RegexPattern: tc.pattern})
+		custom, err := NewMatcher(&Config{RegexEnabled: true, RegexPattern: tc[0]})
 		require.NoError(t, err)
-		require.Equal(t, tc.want, custom.MatchString(tc.name))
-		withoutExt := custom.MatchFile(models.FileMatchInfo{Name: tc.name})
-		if tc.want == "" {
-			require.Nil(t, withoutExt)
-		} else {
-			require.NotNil(t, withoutExt)
-			require.Equal(t, tc.want, withoutExt.ID)
+		require.Equal(t, tc[2], custom.MatchString(tc[1]))
+		noExt := custom.MatchFile(models.FileMatchInfo{Name: tc[1]})
+		assert.Equal(t, tc[2] == "", noExt == nil)
+		if noExt != nil {
+			require.Equal(t, tc[2], noExt.ID)
 		}
-		got := custom.MatchFile(models.FileMatchInfo{Name: tc.name, Extension: ".mkv"})
-		if tc.stemWant == "" {
-			require.Nil(t, got)
-		} else {
-			require.NotNil(t, got)
-			require.Equal(t, tc.stemWant, got.ID)
-			require.Equal(t, "regex", got.MatchedBy)
+		got := custom.MatchFile(models.FileMatchInfo{Name: tc[1], Extension: ".mkv"})
+		assert.Equal(t, tc[3] == "", got == nil)
+		if got != nil {
+			require.Equal(t, []string{tc[3], "regex"}, []string{got.ID, got.MatchedBy})
 		}
 	}
 }
 
 func TestConfigFromAppConfig(t *testing.T) {
 	assert.Nil(t, ConfigFromAppConfig(nil))
-
 	res := ConfigFromAppConfig(&config.Config{Matching: config.MatchingConfig{RegexEnabled: true, RegexPattern: `([A-Z]+-\d+)`}})
 	require.NotNil(t, res)
-	assert.True(t, res.RegexEnabled)
-	assert.Equal(t, `([A-Z]+-\d+)`, res.RegexPattern)
-
+	assert.Equal(t, []any{true, `([A-Z]+-\d+)`}, []any{res.RegexEnabled, res.RegexPattern})
 	def := ConfigFromAppConfig(&config.Config{})
 	require.NotNil(t, def)
-	assert.False(t, def.RegexEnabled)
-	assert.Empty(t, def.RegexPattern)
+	assert.Equal(t, []any{false, ""}, []any{def.RegexEnabled, def.RegexPattern})
 }
 
 func TestLeadingQualityKeepsPrecedence(t *testing.T) {
 	m, err := NewMatcher(&Config{})
 	require.NoError(t, err)
-	for _, tc := range []struct{ name, id string }{
+	for _, tc := range [][2]string{
 		{"x265.mkv", ""}, {"WEB2160.mkv", ""}, {"x265 WEB2160.mkv", ""},
 		{"x265 N1234 ABC-123-HD.mkv", "N1234"}, {"N1234 x265 ABC-123-HD.mkv", "N1234"},
 		{"ABC-122 x265 ABC-123-HD.mkv", "ABC-122"}, {"x265 ABC-122 ABC-123-HD.mkv", "ABC-122"},
 		{"ABC-123-HD x265.mkv", "ABC-123H"}, {"x265 ABC-123-HD WEB2160.mkv", "ABC-123H"},
 		{"x265 DTS-24 ABC-123-HD.mkv", "DTS-24"}, {"x265 AVC-123 ABC-123-HD.mkv", "AVC-123"},
-		{"189web00087 x265 ABC-123-HD.mkv", "189WEB00087"},
-		{"x265 1rct00156hd ABC-123-HD.mkv", "1RCT00156HD"},
-		{"x265 h_003rct00156hd ABC-123-HD.mkv", "H_003RCT00156HD"},
-		{"h_003rct00156hd x265 ABC-123-HD.mkv", "H_003RCT00156HD"},
-		{"x265 189web00087 ABC-123-HD.mkv", "189WEB00087"},
-		{"x265 189dts00192 ABC-123-HD.mkv", "189DTS00192"},
-		{"x265 1x265hd ABC-123-HD.mkv", "1X265HD"},
-		{"WEB-DL2160.mkv", ""}, {"DTS-HD192.mkv", ""}, {"x265 ＲＣＴ-156-ＨＤ.mkv", ""},
+		{"189web00087 x265 ABC-123-HD.mkv", "189WEB00087"}, {"x265 1rct00156hd ABC-123-HD.mkv", "1RCT00156HD"},
+		{"x265 h_003rct00156hd ABC-123-HD.mkv", "H_003RCT00156HD"}, {"h_003rct00156hd x265 ABC-123-HD.mkv", "H_003RCT00156HD"},
+		{"x265 189web00087 ABC-123-HD.mkv", "189WEB00087"}, {"x265 189dts00192 ABC-123-HD.mkv", "189DTS00192"},
+		{"x265 1x265hd ABC-123-HD.mkv", "1X265HD"}, {"WEB-DL2160.mkv", ""}, {"DTS-HD192.mkv", ""}, {"x265 ＲＣＴ-156-ＨＤ.mkv", ""},
 	} {
-		require.Equal(t, tc.id, m.MatchString(tc.name), tc.name)
-		got := m.MatchFile(models.FileMatchInfo{Name: tc.name, Extension: ".mkv"})
-		if tc.id == "" {
-			require.Nil(t, got, tc.name)
-		} else {
-			require.NotNil(t, got, tc.name)
-			require.Equal(t, tc.id, got.ID)
+		require.Equal(t, tc[1], m.MatchString(tc[0]), tc[0])
+		got := m.MatchFile(models.FileMatchInfo{Name: tc[0], Extension: ".mkv"})
+		assert.Equal(t, tc[1] == "", got == nil, tc[0])
+		if got != nil {
+			require.Equal(t, tc[1], got.ID)
 		}
 	}
-	for _, tc := range []struct{ pattern, name, id string }{
+	for _, tc := range [][3]string{
 		{`^(x265) ABC-123-HD\.mkv$`, "x265 ABC-123-HD.mkv", "X265"},
 		{`^(WEB2160) ABC-123-HD$`, "WEB2160 ABC-123-HD.mkv", "WEB2160"},
 		{`(rct\d+)`, "x265 1rct00156hd ABC-123-HD.mkv", "RCT00156"},
 	} {
-		custom, err := NewMatcher(&Config{RegexEnabled: true, RegexPattern: tc.pattern})
+		custom, err := NewMatcher(&Config{RegexEnabled: true, RegexPattern: tc[0]})
 		require.NoError(t, err)
-		require.Equal(t, tc.id, custom.MatchString(tc.name))
-		got := custom.MatchFile(models.FileMatchInfo{Name: tc.name})
+		got := custom.MatchFile(models.FileMatchInfo{Name: tc[1]})
 		require.NotNil(t, got)
-		require.Equal(t, tc.id, got.ID)
-		require.Equal(t, "regex", got.MatchedBy)
+		require.Equal(t, []string{tc[2], tc[2], "regex"}, []string{custom.MatchString(tc[1]), got.ID, got.MatchedBy})
 	}
 }
 
 func TestNumericWidthDisplayAndExplicitCIDContract(t *testing.T) {
 	m, err := NewMatcher(&Config{})
 	require.NoError(t, err)
-	for _, tc := range []struct{ input, id string }{
-		{"rct1234hd", "RCT-1234H"}, {"rct12345hd", "RCT-12345H"},
-		{"rct100000hd", "RCT-100000H"}, {"rct000123hd", "RCT-000123H"},
-		{"rct100000h", "RCT-100000H"}, {"rct100000ai", "RCT-100000AI"},
-		{"1rct100000hd", "1RCT100000HD"}, {"118rct100000hd", "118RCT100000HD"},
-		{"h_003rct100000hd", "H_003RCT100000HD"},
-		{"t281234hd", "T-281234H"}, {"T-281234-HD", "T-281234H"},
-		{"T28-1234-HD", "T28-1234H"}, {"RCT-100000-HD", "RCT-100000H"},
-		{"RCT-1000000-HD", "RCT-1000000H"},
+	for _, tc := range [][2]string{
+		{"rct1234hd", "RCT-1234H"}, {"rct12345hd", "RCT-12345H"}, {"rct100000hd", "RCT-100000H"},
+		{"rct000123hd", "RCT-000123H"}, {"rct100000h", "RCT-100000H"}, {"rct100000ai", "RCT-100000AI"},
+		{"1rct100000hd", "1RCT100000HD"}, {"118rct100000hd", "118RCT100000HD"}, {"h_003rct100000hd", "H_003RCT100000HD"},
+		{"t281234hd", "T-281234H"}, {"T-281234-HD", "T-281234H"}, {"T28-1234-HD", "T28-1234H"},
+		{"RCT-100000-HD", "RCT-100000H"}, {"RCT-1000000-HD", "RCT-1000000H"},
 	} {
-		got := m.MatchFile(models.FileMatchInfo{Name: tc.input + ".mkv", Extension: ".mkv"})
-		require.NotNil(t, got, tc.input)
-		assert.Equal(t, tc.id, got.ID)
-		assert.Equal(t, tc.id, m.MatchString(tc.input))
+		got := m.MatchFile(models.FileMatchInfo{Name: tc[0] + ".mkv", Extension: ".mkv"})
+		require.NotNil(t, got, tc[0])
+		assert.Equal(t, []string{tc[1], tc[1]}, []string{got.ID, m.MatchString(tc[0])})
 	}
-	for _, input := range []string{"rct1000000hd", "rct0000123hd"} {
-		assert.Empty(t, m.MatchString(input))
-		assert.Nil(t, m.MatchFile(models.FileMatchInfo{Name: input + ".mkv", Extension: ".mkv"}))
+	for _, in := range []string{"rct1000000hd", "rct0000123hd"} {
+		assert.Empty(t, m.MatchString(in))
+		assert.Nil(t, m.MatchFile(models.FileMatchInfo{Name: in + ".mkv", Extension: ".mkv"}))
 	}
 }
 
@@ -454,9 +193,9 @@ func TestMatcher_ShapesEmbeddedAndPartSuffixes(t *testing.T) {
 	m, err := NewMatcher(&Config{})
 	require.NoError(t, err)
 	for _, tt := range []struct {
-		filename, wantID string
-		wantPart         int
-		wantMulti        bool
+		fn, id string
+		part   int
+		multi  bool
 	}{
 		{"hhd800.com@IPX-535.mp4", "IPX-535", 0, false}, {"jav101.com-IPX-535.mp4", "IPX-535", 0, false},
 		{"hhd800.com@SSIS-001-C.mp4", "SSIS-001", 0, false}, {"[hhd800.com][jav101.com]IPX-535.mp4", "IPX-535", 0, false},
@@ -482,16 +221,13 @@ func TestMatcher_ShapesEmbeddedAndPartSuffixes(t *testing.T) {
 		{"RCT-156-HD-vol2.mp4", "RCT-156H", 2, true}, {"RCT156HDvol2.mp4", "RCT-156H", 2, true},
 		{"IPX-535-pt1 Disc1.mp4", "IPX-535", 1, true}, {"IPX-535 [4K] (Uncensored) -C -cd2.mp4", "IPX-535", 2, true},
 	} {
-		got := m.MatchFile(models.FileMatchInfo{Path: "/v/" + tt.filename, Name: tt.filename, Extension: ".mp4"})
-		require.NotNil(t, got, tt.filename)
-		assert.Equal(t, tt.wantID, got.ID, tt.filename)
-		assert.Equal(t, tt.wantMulti, got.IsMultiPart, tt.filename)
-		if tt.wantMulti {
-			assert.Equal(t, tt.wantPart, got.PartNumber, tt.filename)
+		got := m.MatchFile(models.FileMatchInfo{Path: "/v/" + tt.fn, Name: tt.fn, Extension: ".mp4"})
+		require.NotNil(t, got, tt.fn)
+		assert.Equal(t, []any{tt.id, tt.multi, tt.id}, []any{got.ID, got.IsMultiPart, m.MatchString(tt.fn)}, tt.fn)
+		if tt.multi {
+			assert.Equal(t, tt.part, got.PartNumber, tt.fn)
 		}
-		assert.Equal(t, tt.wantID, m.MatchString(tt.filename), tt.filename)
 	}
-
 	for _, tc := range []struct {
 		name, id string
 		part     int
@@ -527,8 +263,8 @@ func TestMatcher_ShapesEmbeddedAndPartSuffixes(t *testing.T) {
 	}
 
 	for _, tt := range []struct {
-		name, id, wantSuf, wantPat string
-		wantNum                    int
+		name, id, suf, pat string
+		num                int
 	}{
 		{"IPX-535-pt1", "IPX-535", "-pt1", PatternExplicit, 1}, {"IPX-535PT2", "IPX-535", "-pt2", PatternExplicit, 2},
 		{"IPX-535-part1", "IPX-535", "-part1", PatternExplicit, 1}, {"IPX-535part2", "IPX-535", "-part2", PatternExplicit, 2},
@@ -561,15 +297,15 @@ func TestMatcher_ShapesEmbeddedAndPartSuffixes(t *testing.T) {
 		{"IPX-535-evol2", "IPX-535", "", PatternNone, 0},
 	} {
 		num, suf, pat, _ := DetectPartSuffix(tt.name, tt.id)
-		assert.Equal(t, []any{tt.wantNum, tt.wantSuf, tt.wantPat}, []any{num, suf, pat}, tt.name)
+		assert.Equal(t, []any{tt.num, tt.suf, tt.pat}, []any{num, suf, pat}, tt.name)
 	}
 	assert.Equal(t, []string{"explicit", "letter", ""}, []string{PatternExplicit, PatternLetter, PatternNone})
 	for _, tt := range []struct {
-		letter string
-		ok     bool
+		l  string
+		ok bool
 	}{{"0", false}, {"9", false}, {"@", false}, {"a", true}, {"z", true}} {
-		n, suf, ok := letterPart(tt.letter)
-		assert.Equal(t, tt.ok, ok, tt.letter)
+		n, suf, ok := letterPart(tt.l)
+		assert.Equal(t, tt.ok, ok, tt.l)
 		if !ok {
 			assert.True(t, n == 0 && suf == "")
 		}

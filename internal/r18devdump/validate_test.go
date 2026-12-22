@@ -53,9 +53,8 @@ func requireInvalidSidecar(t *testing.T, path string, wants ...string) error {
 func TestValidateSidecar_Rejections(t *testing.T) {
 	const looseVideosCols = "content_id TEXT PRIMARY KEY, dvd_id TEXT, dvd_id_norm TEXT, title_en TEXT, title_ja TEXT, comment_en TEXT, comment_ja TEXT, runtime_mins INTEGER, release_date TEXT, sample_url TEXT, maker_id TEXT, label_id TEXT, series_id TEXT, jacket_full_url TEXT, jacket_thumb_url TEXT, gallery_full_first TEXT, gallery_full_last TEXT, gallery_thumb_first TEXT, gallery_thumb_last TEXT, site_id TEXT, service_code TEXT"
 	for _, tc := range []struct {
-		name  string
-		stmts []string
-		wants []string
+		name         string
+		stmts, wants []string
 	}{
 		{"missing column", []string{"DROP INDEX idx_videos_dvd_id_norm", "ALTER TABLE videos DROP COLUMN dvd_id_norm"}, []string{"videos.dvd_id_norm"}},
 		{"missing index", []string{"DROP INDEX idx_videos_dvd_id_norm"}, []string{"idx_videos_dvd_id_norm"}},
@@ -77,7 +76,6 @@ func TestValidateSidecar_Rejections(t *testing.T) {
 			requireInvalidSidecar(t, path, tc.wants...)
 		})
 	}
-
 	t.Run("not a database", func(t *testing.T) {
 		dst := filepath.Join(t.TempDir(), "junk.db")
 		require.NoError(t, os.WriteFile(dst, []byte("SQLite format 3\x00 but then garbage"), 0o600))
@@ -90,22 +88,17 @@ func TestValidateHelpersAndDDL(t *testing.T) {
 	assert.Equal(t, []string{"id"}, collationScopeColumns("actresses"))
 	assert.Equal(t, []string{contentIDColumn, "actress_id"}, collationScopeColumns(videoActressesTable))
 	assert.Nil(t, collationScopeColumns("must_never_exist"))
-
 	assert.NoError(t, interpretQuickCheck("ok"))
 	assert.NoError(t, interpretQuickCheck(" ok \n"))
 	err := interpretQuickCheck("page 3 btree corruption")
 	require.ErrorIs(t, err, ErrDumpInvalid)
 	assert.ErrorContains(t, err, "corruption")
 
-	require.Equal(t, `a TEXT DEFAULT 'x,(y)', "b,c" TEXT, PRIMARY KEY (a, "b,c")`,
-		ddlBody(`CREATE TABLE "t(" /* ignored ( */ (a TEXT DEFAULT 'x,(y)', "b,c" TEXT, PRIMARY KEY (a, "b,c"))`))
-	require.Equal(t, []string{`a TEXT DEFAULT 'x,(y)'`, ` "b,c" TEXT`, ` PRIMARY KEY (a, "b,c")`},
-		splitColumnsDDL(`a TEXT DEFAULT 'x,(y)', "b,c" TEXT, PRIMARY KEY (a, "b,c")`))
+	require.Equal(t, `a TEXT DEFAULT 'x,(y)', "b,c" TEXT, PRIMARY KEY (a, "b,c")`, ddlBody(`CREATE TABLE "t(" /* ignored ( */ (a TEXT DEFAULT 'x,(y)', "b,c" TEXT, PRIMARY KEY (a, "b,c"))`))
+	require.Equal(t, []string{`a TEXT DEFAULT 'x,(y)'`, ` "b,c" TEXT`, ` PRIMARY KEY (a, "b,c")`}, splitColumnsDDL(`a TEXT DEFAULT 'x,(y)', "b,c" TEXT, PRIMARY KEY (a, "b,c")`))
 	for _, ddl := range []string{`"content_id" TEXT COLLATE /* comment */ "NOCASE"`, "`content_id` TEXT COLLATE -- comment\n[NOCASE]"} {
 		name, coll, ok := segmentColumnAndCollation(ddl)
-		assert.Equal(t, "content_id", name)
-		assert.Equal(t, "NOCASE", coll)
-		assert.True(t, ok)
+		assert.True(t, ok && name == "content_id" && coll == "NOCASE")
 	}
 	for _, ddl := range []string{`content_id TEXT /* COLLATE NOCASE`, "content_id TEXT -- COLLATE NOCASE", `content_id TEXT DEFAULT 'COLLATE NOCASE'`} {
 		_, _, ok := segmentColumnAndCollation(ddl)
@@ -113,8 +106,7 @@ func TestValidateHelpersAndDDL(t *testing.T) {
 	}
 	for _, ddl := range []string{`"unterminated`, `[]`, `''`, `"a""b"`, "`a``b`"} {
 		_, end, _, quoted := ddlToken(ddl, 0)
-		assert.Equal(t, len(ddl), end)
-		assert.True(t, quoted)
+		assert.True(t, end == len(ddl) && quoted)
 	}
 	assert.Equal(t, "x", unquoteIdent("x"))
 	assert.Empty(t, ddlBody(`CREATE TABLE t (missing`))
@@ -125,7 +117,6 @@ func TestValidateStages_ErrorsAndCancelledContext(t *testing.T) {
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "x.db"))
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
-
 	err = validateStructure(context.Background(), db)
 	require.ErrorIs(t, err, ErrDumpInvalid)
 	assert.ErrorContains(t, err, "missing required table")
@@ -133,23 +124,16 @@ func TestValidateStages_ErrorsAndCancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	assert.ErrorContains(t, validateColumns(ctx, db, "videos", []string{"content_id"}), "column probe")
-
 	for _, s := range []struct {
 		name string
 		fn   func(context.Context, *sql.DB) error
 	}{
-		{"provenance", validateProvenance},
-		{"noNullMetaKeys", validateNoNullMetaKeys},
-		{"logicalKeys", validateLogicalKeys},
-		{"normConsistency", validateNormConsistency},
+		{"provenance", validateProvenance}, {"noNullMetaKeys", validateNoNullMetaKeys}, {"logicalKeys", validateLogicalKeys},
+		{"normConsistency", validateNormConsistency}, {"columnTypes", validateColumnTypes}, {"structure", validateStructure},
+		{"indexes", validateIndexes}, {"nonEmpty", validateNonEmpty}, {"integrity", validateIntegrity},
 		{"tableDDL", func(c context.Context, d *sql.DB) error {
 			return checkTableDDL(c, d, "videos", tableSchema[derivedVideoTable].columns)
 		}},
-		{"columnTypes", validateColumnTypes},
-		{"structure", validateStructure},
-		{"indexes", validateIndexes},
-		{"nonEmpty", validateNonEmpty},
-		{"integrity", validateIntegrity},
 	} {
 		require.ErrorIs(t, s.fn(ctx, db), ErrDumpInvalid, s.name)
 	}
@@ -170,10 +154,7 @@ func TestValidateStages_ErrorsAndCancelledContext(t *testing.T) {
 
 func TestValidateSidecar_UnreadableLogicalKeyPreservesDumpAndRecovers(t *testing.T) {
 	path := importFixture(t)
-	alterFixture(t, path,
-		`INSERT INTO actresses (id, name_romaji) VALUES ('actress-1', 'Example Actress')`,
-		`INSERT INTO video_actresses (content_id, actress_id) VALUES ('118ipx00535', 'actress-1')`)
-
+	alterFixture(t, path, `INSERT INTO actresses (id, name_romaji) VALUES ('actress-1', 'Example Actress')`, `INSERT INTO video_actresses (content_id, actress_id) VALUES ('118ipx00535', 'actress-1')`)
 	healthy, err := ValidateSidecar(t.Context(), path)
 	require.NoError(t, err)
 	wantMovie, err := healthy.LookupMovie(t.Context(), "IPX-535")
@@ -182,22 +163,15 @@ func TestValidateSidecar_UnreadableLogicalKeyPreservesDumpAndRecovers(t *testing
 	require.NoError(t, err)
 	require.NoError(t, healthy.Close())
 
-	alterFixture(t, path,
-		`ALTER TABLE actresses RENAME TO logical_key_fixture_actresses`,
-		`CREATE VIEW actresses AS SELECT abs(-9223372036854775808) AS id, name_romaji, image_url, name_kanji, name_kana FROM logical_key_fixture_actresses`)
-	before, err := os.ReadFile(path)
-	require.NoError(t, err)
-
+	alterFixture(t, path, `ALTER TABLE actresses RENAME TO logical_key_fixture_actresses`, `CREATE VIEW actresses AS SELECT abs(-9223372036854775808) AS id, name_romaji, image_url, name_kanji, name_kana FROM logical_key_fixture_actresses`)
+	before := readFileBytes(t, path)
 	requireInvalidSidecar(t, path, "actresses logical-key probe", "integer overflow")
-	after, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
+	require.Equal(t, before, readFileBytes(t, path))
 
 	moved := path + ".rejected"
 	require.NoError(t, os.Rename(path, moved))
 	require.NoError(t, os.Rename(moved, path))
 	alterFixture(t, path, `DROP VIEW actresses`, `ALTER TABLE logical_key_fixture_actresses RENAME TO actresses`)
-
 	recovered, err := ValidateSidecar(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, recovered.Close()) })
@@ -245,11 +219,8 @@ func collatedProvenanceFixture(t *testing.T, collation string) string {
 	path := importFixture(t)
 	alterFixture(t, path,
 		"CREATE TABLE dump_meta_collated (key TEXT COLLATE "+collation+" PRIMARY KEY, value TEXT)",
-		"INSERT INTO dump_meta_collated SELECT key, value FROM dump_meta",
-		"DROP TABLE dump_meta",
-		"ALTER TABLE dump_meta_collated RENAME TO dump_meta",
-		"UPDATE dump_meta SET value = '2026-09-20' WHERE key = 'source_date'",
-		"UPDATE dump_meta SET value = '2026-09-27T00:00:00Z' WHERE key = 'imported_at'")
+		"INSERT INTO dump_meta_collated SELECT key, value FROM dump_meta", "DROP TABLE dump_meta", "ALTER TABLE dump_meta_collated RENAME TO dump_meta",
+		"UPDATE dump_meta SET value = '2026-09-20' WHERE key = 'source_date'", "UPDATE dump_meta SET value = '2026-09-27T00:00:00Z' WHERE key = 'imported_at'")
 	return path
 }
 
@@ -258,11 +229,11 @@ func TestValidateSidecar_ProvenanceSpellingAndBlankValues(t *testing.T) {
 		for _, key := range []string{"source_url", "source_date", "imported_at"} {
 			t.Run("spelling/"+collation+"/"+key, func(t *testing.T) {
 				path := collatedProvenanceFixture(t, collation)
-				replacement := strings.ToUpper(key)
+				rep := strings.ToUpper(key)
 				if collation == "RTRIM" {
-					replacement = key + " "
+					rep = key + " "
 				}
-				alterFixture(t, path, fmt.Sprintf("UPDATE dump_meta SET key = '%s' WHERE key = '%s'", replacement, key))
+				alterFixture(t, path, fmt.Sprintf("UPDATE dump_meta SET key = '%s' WHERE key = '%s'", rep, key))
 				requireInvalidSidecar(t, path, "missing required provenance keys")
 			})
 		}
@@ -327,12 +298,7 @@ func TestValidateSidecar_ServiceVariantMalformedKeys(t *testing.T) {
 			if tc.key != "" {
 				cols = append(cols, tc.key)
 			}
-			alterFixture(t, path,
-				"CREATE TABLE videos_variant ("+strings.Join(cols, ", ")+")",
-				"INSERT INTO videos_variant (content_id, service_code, dvd_id_norm, extra_key) VALUES "+tc.values,
-				"DROP TABLE videos", "ALTER TABLE videos_variant RENAME TO videos",
-				"CREATE INDEX idx_videos_dvd_id_norm ON videos(dvd_id_norm)",
-			)
+			alterFixture(t, path, "CREATE TABLE videos_variant ("+strings.Join(cols, ", ")+")", "INSERT INTO videos_variant (content_id, service_code, dvd_id_norm, extra_key) VALUES "+tc.values, "DROP TABLE videos", "ALTER TABLE videos_variant RENAME TO videos", "CREATE INDEX idx_videos_dvd_id_norm ON videos(dvd_id_norm)")
 			requireInvalidSidecar(t, path, tc.want)
 		})
 	}

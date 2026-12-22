@@ -21,9 +21,8 @@ import (
 
 func TestProvisionUnreadableRegularDumpDoesNotPublishAndCanRecover(t *testing.T) {
 	const dump = "COPY public.derived_actress (id,name_romaji) FROM stdin;\npermission-contract\tPermission Contract\n\\.\n"
-	dir := t.TempDir()
+	dir, input := t.TempDir(), filepath.Join(t.TempDir(), "evidence.sql")
 	require.NoError(t, os.Chmod(dir, 0o700))
-	input := filepath.Join(t.TempDir(), "evidence.sql")
 	require.NoError(t, os.WriteFile(input, []byte(dump), 0o600))
 	require.NoError(t, os.Chmod(input, 0o000))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(input, 0o600)) })
@@ -34,8 +33,7 @@ func TestProvisionUnreadableRegularDumpDoesNotPublishAndCanRecover(t *testing.T)
 	}
 	require.ErrorIs(t, err, os.ErrPermission)
 	before, err := os.Lstat(input)
-	require.NoError(t, err)
-	require.True(t, before.Mode().IsRegular())
+	require.True(t, err == nil && before.Mode().IsRegular())
 
 	execute := func() (string, error) {
 		var out bytes.Buffer
@@ -52,16 +50,11 @@ func TestProvisionUnreadableRegularDumpDoesNotPublishAndCanRecover(t *testing.T)
 	require.ErrorContains(t, err, "open uncompressed dump:")
 	var pathErr *os.PathError
 	require.ErrorAs(t, err, &pathErr)
-	require.Equal(t, input, pathErr.Path)
-	require.Equal(t, "open", pathErr.Op)
-	require.Empty(t, out)
+	require.True(t, pathErr.Path == input && pathErr.Op == "open" && out == "")
 	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	require.Empty(t, entries)
+	require.True(t, err == nil && len(entries) == 0)
 	after, err := os.Lstat(input)
-	require.NoError(t, err)
-	require.True(t, os.SameFile(before, after))
-	require.Zero(t, after.Mode().Perm())
+	require.True(t, err == nil && os.SameFile(before, after) && after.Mode().Perm() == 0)
 
 	require.NoError(t, os.Chmod(input, 0o600))
 	out, err = execute()
@@ -81,12 +74,8 @@ func TestProvisionUnreadableRegularDumpDoesNotPublishAndCanRecover(t *testing.T)
 	defer func() { require.NoError(t, store.Close()) }()
 	view, err := store.Load(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, r.ArtifactSHA256, view.Snapshot.Digest())
 	recs := view.Snapshot.Records()
-	require.Len(t, recs, 1)
-	require.Equal(t, "permission-contract", recs[0].SourceID)
-	require.Equal(t, "r18dev", recs[0].Source)
+	require.True(t, r.ArtifactSHA256 == view.Snapshot.Digest() && len(recs) == 1 && recs[0].SourceID == "permission-contract" && recs[0].Source == "r18dev")
 	src, err := os.ReadFile(input)
-	require.NoError(t, err)
-	require.Equal(t, dump, string(src))
+	require.True(t, err == nil && string(src) == dump)
 }

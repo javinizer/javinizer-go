@@ -14,6 +14,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/profile"
+	"github.com/javinizer/javinizer-go/internal/testutil"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,14 +36,9 @@ func setupTUIConfig(t *testing.T) (string, string, string, *config.Config) {
 	dir := t.TempDir()
 	source := filepath.Join(dir, "source")
 	require.NoError(t, os.Mkdir(source, 0o755))
-	configPath := filepath.Join(dir, "config.yaml")
-	cfg, err := config.LoadOrCreate(configPath)
-	require.NoError(t, err)
-	cfg.Database.DSN = filepath.Join(dir, "javinizer.db")
-	cfg.Database.LogLevel = "silent"
-	logPath := filepath.Join(dir, "tui.log")
-	cfg.Logging.Output = logPath
-	require.NoError(t, config.Save(cfg, configPath))
+	configPath, cfg := testutil.CreateTestConfig(t, func(c *config.Config) {
+		c.Database.DSN, c.Database.LogLevel, c.Logging.Output = filepath.Join(dir, "javinizer.db"), "silent", filepath.Join(dir, "tui.log")
+	})
 	return dir, source, configPath, cfg
 }
 
@@ -53,7 +49,6 @@ func runTUICmd(t *testing.T, configPath string, timeout time.Duration, quitOnRea
 	defer writer.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-
 	root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
 	root.PersistentFlags().String("config", configPath, "isolated config")
 	cmd := NewCommand()
@@ -64,7 +59,6 @@ func runTUICmd(t *testing.T, configPath string, timeout time.Duration, quitOnRea
 	output := &readinessWriter{destination: io.Discard, ready: make(chan struct{})}
 	cmd.SetOut(output)
 	root.SetArgs(append([]string{"tui"}, args...))
-
 	quitSent := make(chan struct{})
 	if quitOnReady {
 		go func() {
@@ -87,33 +81,25 @@ func TestConfigureTUILogging(t *testing.T) {
 	logDir := t.TempDir()
 	t.Setenv("JAVINIZER_LOG_DIR", logDir)
 	cfg := &config.Config{}
-	cfg.Logging.Output = "stdout"
-	cfg.Logging.Level = "info"
-
+	cfg.Logging.Output, cfg.Logging.Level = "stdout", "info"
 	assert.Equal(t, filepath.Join(logDir, "javinizer-tui.log"), configureTUILogging(cfg, false).Output)
 	assert.Equal(t, "info", configureTUILogging(cfg, false).Level)
 	assert.Equal(t, "debug", configureTUILogging(cfg, true).Level)
 }
 
-func TestPR260TUICommandStartsAndQuitsWithIsolatedIO(t *testing.T) {
+func TestPR260TUICommandStartQuitAndCancel(t *testing.T) {
 	_, source, configPath, cfg := setupTUIConfig(t)
 	startedAt := time.Now()
-	err := runTUICmd(t, configPath, 30*time.Second, true, source)
-	require.NoError(t, err, "TUI must render and terminate via q (elapsed %s)", time.Since(startedAt))
+	require.NoError(t, runTUICmd(t, configPath, 30*time.Second, true, source), "elapsed %s", time.Since(startedAt))
 	require.NoError(t, os.Remove(cfg.Logging.Output))
 	require.FileExists(t, cfg.Database.DSN)
 	require.FileExists(t, configPath)
 	db, err := database.New(&database.Config{Type: "sqlite", DSN: cfg.Database.DSN, LogLevel: "silent"})
 	require.NoError(t, err)
 	defer db.Close()
-	require.NotNil(t, database.NewActressRepository(db))
-	require.NotNil(t, database.NewMovieRepository(db))
-}
+	require.True(t, database.NewActressRepository(db) != nil && database.NewMovieRepository(db) != nil)
 
-func TestPR260TUICommandCancellationIsBounded(t *testing.T) {
-	_, source, configPath, cfg := setupTUIConfig(t)
-	err := runTUICmd(t, configPath, 500*time.Millisecond, false, source)
-	require.Error(t, err)
+	err = runTUICmd(t, configPath, 500*time.Millisecond, false, source)
 	require.True(t, errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled), "%v", err)
 	require.NoError(t, os.Remove(cfg.Logging.Output))
 }
@@ -122,7 +108,6 @@ func TestTUICommand_ProfileResolutionAndErrors(t *testing.T) {
 	dir, source, configPath, cfg := setupTUIConfig(t)
 	dest := filepath.Join(dir, "profile-dest")
 	require.NoError(t, os.MkdirAll(dest, 0o755))
-
 	db, err := commandutil.OpenProfileDB(context.Background(), cfg)
 	require.NoError(t, err)
 	moveTrue := true
@@ -138,22 +123,17 @@ func TestTUICommand_ProfileResolutionAndErrors(t *testing.T) {
 	t.Run("missing profile returns clear error", func(t *testing.T) {
 		require.ErrorIs(t, runTUICmd(t, configPath, 10*time.Second, false, "--profile", "missing-prof"), commandutil.ErrProfileNotFound)
 	})
-
 	t.Run("profile move_files conflicts with explicit link-mode", func(t *testing.T) {
-		err := runTUICmd(t, configPath, 10*time.Second, false, "--profile", "tui-prof", "--link-mode", "hard")
-		require.ErrorContains(t, err, "link-mode")
+		require.ErrorContains(t, runTUICmd(t, configPath, 10*time.Second, false, "--profile", "tui-prof", "--link-mode", "hard"), "link-mode")
 	})
-
 	t.Run("starts and quits cleanly with profile source_dir", func(t *testing.T) {
 		require.NoError(t, runTUICmd(t, configPath, 30*time.Second, true, "--profile", "tui-prof"))
 		_ = os.Remove(cfg.Logging.Output)
 	})
-
 	t.Run("CLI source, scrapers, and extrafanart flags override profile", func(t *testing.T) {
 		overrideSource := filepath.Join(dir, "cli-source")
 		require.NoError(t, os.MkdirAll(overrideSource, 0o755))
-		require.NoError(t, runTUICmd(t, configPath, 30*time.Second, true,
-			"--profile", "tui-prof", "--source", overrideSource, "--scrapers", "r18dev", "--extrafanart=true"))
+		require.NoError(t, runTUICmd(t, configPath, 30*time.Second, true, "--profile", "tui-prof", "--source", overrideSource, "--scrapers", "r18dev", "--extrafanart=true"))
 		_ = os.Remove(cfg.Logging.Output)
 	})
 }

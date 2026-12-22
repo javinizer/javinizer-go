@@ -18,11 +18,10 @@ import (
 const deepLContractKey = "synthetic-deepl-routing-key"
 
 type deepLContractTransport struct {
-	endpoint string
-	response string
-	requests []*http.Request
-	payloads []map[string]json.RawMessage
-	closed   int
+	endpoint, response string
+	requests           []*http.Request
+	payloads           []map[string]json.RawMessage
+	closed             int
 }
 
 func (f *deepLContractTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -39,10 +38,8 @@ func (f *deepLContractTransport) RoundTrip(req *http.Request) (*http.Response, e
 	}
 	f.payloads = append(f.payloads, payload)
 	return &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": {"application/json"}},
-		Body:       &deepLContractBody{Reader: strings.NewReader(f.response), closed: &f.closed},
-		Request:    req,
+		StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Request: req,
+		Body: &deepLContractBody{strings.NewReader(f.response), &f.closed},
 	}, nil
 }
 
@@ -53,95 +50,58 @@ type deepLContractBody struct {
 
 func (b *deepLContractBody) Close() error { (*b.closed)++; return nil }
 
-func preparedDeepLContractConfig(t *testing.T, mode models.DeepLMode, baseURL, source string, actresses bool) translation.Config {
+func preparedDeepLContractConfig(t *testing.T, source string) translation.Config {
 	t.Helper()
 	app := config.DefaultConfig(nil, nil)
 	app.Metadata.Translation = config.TranslationConfig{
 		Enabled: true, Provider: "deepl", SourceLanguage: source, TargetLanguage: "en",
-		Fields: config.TranslationFieldsConfig{Title: true, Actresses: actresses},
-		DeepL:  config.DeepLTranslationConfig{Mode: mode, BaseURL: baseURL, APIKey: deepLContractKey},
+		Fields: config.TranslationFieldsConfig{Title: true, Actresses: true},
+		DeepL:  config.DeepLTranslationConfig{Mode: models.DeepLModePro, APIKey: deepLContractKey},
 	}
 	_, err := config.Prepare(app)
 	require.NoError(t, err)
 	return translation.ConfigFromApp(app.Metadata.Translation)
 }
 
-func assertDeepLContractRequest(t *testing.T, fixture *deepLContractTransport, texts []string, source string) {
-	t.Helper()
-	require.Len(t, fixture.requests, 1)
-	require.Len(t, fixture.payloads, 1)
-	req := fixture.requests[0]
-	require.Equal(t, http.MethodPost, req.Method)
-	require.Equal(t, fixture.endpoint, req.URL.String())
-	require.Nil(t, req.URL.User)
-	require.Empty(t, req.URL.RawQuery)
-	require.Equal(t, "DeepL-Auth-Key "+deepLContractKey, req.Header.Get("Authorization"))
-	require.Equal(t, "application/json", req.Header.Get("Content-Type"))
-	payload := fixture.payloads[0]
-	var gotTexts []string
-	require.NoError(t, json.Unmarshal(payload["text"], &gotTexts))
-	require.Equal(t, texts, gotTexts)
-	require.JSONEq(t, `"EN"`, string(payload["target_lang"]))
-	if source == "" {
-		require.NotContains(t, payload, "source_lang")
-		require.Len(t, payload, 2)
-	} else {
-		require.JSONEq(t, `"`+source+`"`, string(payload["source_lang"]))
-		require.Len(t, payload, 3)
-	}
-	require.Equal(t, 1, fixture.closed)
-}
-
 func TestTranslateMovie_SparseActressIndices(t *testing.T) {
-	t.Run("interleaved_blank_names", func(t *testing.T) {
-		cfg := preparedDeepLContractConfig(t, models.DeepLModePro, "", "ja", true)
-		fixture := &deepLContractTransport{
-			endpoint: "https://api.deepl.com/v2/translate",
-			response: `{"translations":[{"text":"Translated film"},{"text":"Japanese Cast"},{"text":"Romanized Cast"}]}`,
-		}
-		service := translation.New(cfg, translation.NewDeepLProvider(cfg, &http.Client{Transport: fixture}))
-		movie := models.Movie{
-			ID: "SPARSE-001", Title: "  映画の題名  ",
-			Actresses: []models.Actress{
-				{},
-				{ID: 11, DMMID: 101, JapaneseName: "  架空女優  ", Aliases: "source alias", Verified: true},
-				{ID: 22, DMMID: 202, FirstName: " \t", LastName: "\n ", JapaneseName: " \t ", NameKey: "blank-source"},
-				{ID: 33, DMMID: 303, FirstName: " Hana ", LastName: " Example ", Origin: "fixture"},
-			},
-		}
-		original := movie
-		original.Actresses = append([]models.Actress(nil), movie.Actresses...)
-		output, warning, code, err := service.TranslateMovie(context.Background(), &movie, "sparse-settings")
-		require.NoError(t, err)
-		require.Empty(t, warning)
-		require.Empty(t, code)
-		require.Equal(t, &translation.TranslationOutput{
-			Movie: &models.MovieTranslation{Title: "Translated film", Language: "en", SourceName: "translation:deepl", SettingsHash: "sparse-settings"},
-			ActressTranslations: []models.ActressTranslationData{
-				{ActressIndex: 1, Language: "en", JapaneseName: "Japanese Cast", DisplayName: "Japanese Cast", SourceName: "translation:deepl"},
-				{ActressIndex: 3, Language: "en", FirstName: "Romanized", LastName: "Cast", DisplayName: "Romanized Cast", SourceName: "translation:deepl"},
-			},
-		}, output)
-		require.Equal(t, original, movie)
-		assertDeepLContractRequest(t, fixture, []string{"映画の題名", "架空女優", "Example Hana"}, "JA")
-	})
+	cfg := preparedDeepLContractConfig(t, "ja")
+	tr := &deepLContractTransport{endpoint: "https://api.deepl.com/v2/translate", response: `{"translations":[{"text":"Translated film"},{"text":"Japanese Cast"},{"text":"Romanized Cast"}]}`}
+	movie := models.Movie{
+		ID: "SPARSE-001", Title: "  映画の題名  ",
+		Actresses: []models.Actress{
+			{}, {ID: 11, DMMID: 101, JapaneseName: "  架空女優  ", Aliases: "source alias", Verified: true},
+			{ID: 22, DMMID: 202, FirstName: " \t", LastName: "\n ", JapaneseName: " \t ", NameKey: "blank-source"},
+			{ID: 33, DMMID: 303, FirstName: " Hana ", LastName: " Example ", Origin: "fixture"},
+		},
+	}
+	orig := movie
+	orig.Actresses = append([]models.Actress(nil), movie.Actresses...)
+	out, warning, code, err := translation.New(cfg, translation.NewDeepLProvider(cfg, &http.Client{Transport: tr})).TranslateMovie(context.Background(), &movie, "sparse-settings")
+	require.True(t, err == nil && warning == "" && code == "" && tr.closed == 1)
+	require.Equal(t, &translation.TranslationOutput{
+		Movie: &models.MovieTranslation{Title: "Translated film", Language: "en", SourceName: "translation:deepl", SettingsHash: "sparse-settings"},
+		ActressTranslations: []models.ActressTranslationData{
+			{ActressIndex: 1, Language: "en", JapaneseName: "Japanese Cast", DisplayName: "Japanese Cast", SourceName: "translation:deepl"},
+			{ActressIndex: 3, Language: "en", FirstName: "Romanized", LastName: "Cast", DisplayName: "Romanized Cast", SourceName: "translation:deepl"},
+		},
+	}, out)
+	require.Equal(t, orig, movie)
+	require.True(t, len(tr.requests) == 1 && len(tr.payloads) == 1)
+	req := tr.requests[0]
+	require.Equal(t, []any{http.MethodPost, tr.endpoint, true, "", "DeepL-Auth-Key " + deepLContractKey, "application/json"}, []any{req.Method, req.URL.String(), req.URL.User == nil, req.URL.RawQuery, req.Header.Get("Authorization"), req.Header.Get("Content-Type")})
+	var gotTexts []string
+	require.NoError(t, json.Unmarshal(tr.payloads[0]["text"], &gotTexts))
+	require.Equal(t, []string{"映画の題名", "架空女優", "Example Hana"}, gotTexts)
+	require.JSONEq(t, `"EN"`, string(tr.payloads[0]["target_lang"]))
+	require.JSONEq(t, `"JA"`, string(tr.payloads[0]["source_lang"]))
+	require.Len(t, tr.payloads[0], 3)
 
-	t.Run("all_blank_names_do_not_send_empty_batch", func(t *testing.T) {
-		cfg := preparedDeepLContractConfig(t, models.DeepLModePro, "", "auto", true)
-		fixture := &deepLContractTransport{}
-		service := translation.New(cfg, translation.NewDeepLProvider(cfg, &http.Client{Transport: fixture}))
-		movie := models.Movie{ID: "SPARSE-002", Title: " \t ", Actresses: []models.Actress{
-			{}, {ID: 44, DMMID: 404, FirstName: " ", LastName: "\t", JapaneseName: "\n"},
-		}}
-		original := movie
-		original.Actresses = append([]models.Actress(nil), movie.Actresses...)
-		output, warning, code, err := service.TranslateMovie(context.Background(), &movie, "blank-settings")
-		require.NoError(t, err)
-		require.Empty(t, warning)
-		require.Empty(t, code)
-		require.Equal(t, &translation.TranslationOutput{}, output)
-		require.Empty(t, fixture.requests)
-		require.Zero(t, fixture.closed)
-		require.Equal(t, original, movie)
-	})
+	cfgBlank, trBlank := preparedDeepLContractConfig(t, "auto"), &deepLContractTransport{}
+	mBlank := models.Movie{ID: "SPARSE-002", Title: " \t ", Actresses: []models.Actress{{}, {ID: 44, DMMID: 404, FirstName: " ", LastName: "\t", JapaneseName: "\n"}}}
+	origBlank := mBlank
+	origBlank.Actresses = append([]models.Actress(nil), mBlank.Actresses...)
+	out, warning, code, err = translation.New(cfgBlank, translation.NewDeepLProvider(cfgBlank, &http.Client{Transport: trBlank})).TranslateMovie(context.Background(), &mBlank, "blank-settings")
+	require.True(t, err == nil && warning == "" && code == "" && len(trBlank.requests) == 0 && trBlank.closed == 0)
+	require.Equal(t, &translation.TranslationOutput{}, out)
+	require.Equal(t, origBlank, mBlank)
 }

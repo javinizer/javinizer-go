@@ -55,7 +55,6 @@ func newBatch(t *testing.T, fs afero.Fs, op string, rec ReplacementRecorder) *Re
 	require.NoError(t, err)
 	return b
 }
-
 func batchOSFix(t *testing.T, op string, rec ReplacementRecorder) (afero.Fs, string, string, string, *ReplacementBatch) {
 	t.Helper()
 	fs, dir := afero.NewOsFs(), t.TempDir()
@@ -63,7 +62,6 @@ func batchOSFix(t *testing.T, op string, rec ReplacementRecorder) (afero.Fs, str
 	mustWrite(t, fs, src, "owned artifact")
 	return fs, dir, src, dst, newBatch(t, fs, op, rec)
 }
-
 func installObs(t *testing.T, fs afero.Fs, b *ReplacementBatch, src, dst string, overwrite bool) *fsutil.BoundInstallIdentity {
 	t.Helper()
 	_, err := b.BeforePublish(context.Background(), dst, overwrite)
@@ -73,9 +71,6 @@ func installObs(t *testing.T, fs afero.Fs, b *ReplacementBatch, src, dst string,
 	require.NoError(t, b.ObservePublishResultBound(dst, id))
 	return id
 }
-
-func pathEq(a, b string) bool { return filepath.Clean(a) == filepath.Clean(b) }
-
 func freeBatchLocks(t *testing.T, b *ReplacementBatch) {
 	t.Helper()
 	t.Cleanup(func() {
@@ -84,7 +79,6 @@ func freeBatchLocks(t *testing.T, b *ReplacementBatch) {
 		}
 	})
 }
-
 func requireUnlocked(t *testing.T, dest string) {
 	t.Helper()
 	done := make(chan struct{})
@@ -95,18 +89,6 @@ func requireUnlocked(t *testing.T, dest string) {
 		t.Fatalf("destination lock retained for %s", dest)
 	}
 }
-
-func busyFaultFS(base afero.Fs, marker string) (*hookLstaterFS, *int) {
-	var fails int
-	return &hookLstaterFS{hookFS: hookFS{Fs: base, open: func(p string) (afero.File, error) {
-		if filepath.Clean(p) == marker && fails > 0 {
-			fails--
-			return nil, os.ErrPermission
-		}
-		return base.Open(p)
-	}}}, &fails
-}
-
 func armedBatchDest(t *testing.T, op, seed, newBody string, rec ReplacementRecorder) (afero.Fs, *ReplacementBatch) {
 	t.Helper()
 	fs := afero.NewMemMapFs()
@@ -119,19 +101,42 @@ func armedBatchDest(t *testing.T, op, seed, newBody string, rec ReplacementRecor
 	}
 	return fs, b
 }
-
 func openBusyBatchFix(t *testing.T, op string, fails int) (afero.Fs, *ReplacementBatch, string, string, *int) {
 	t.Helper()
 	base, root := afero.NewOsFs(), t.TempDir()
 	src, dst := filepath.Join(root, "input"), filepath.Join(root, "fanart.jpg")
 	mustWrite(t, base, src, "owned artifact")
 	marker := fsutil.ReplacementBusyPath(dst)
-	fs, fptr := busyFaultFS(base, marker)
+	fs := &hookLstaterFS{hookFS: hookFS{Fs: base, open: func(p string) (afero.File, error) {
+		if filepath.Clean(p) == marker && fails > 0 {
+			fails--
+			return nil, os.ErrPermission
+		}
+		return base.Open(p)
+	}}}
 	b := newBatch(t, fs, op, nil)
 	installObs(t, base, b, src, dst, false)
-	*fptr = fails
 	require.NoError(t, b.ConfirmPublish(t.Context(), dst))
-	return base, b, dst, marker, fptr
+	return base, b, dst, marker, &fails
+}
+func markerFailFS(base afero.Fs, dest string, err error) *hookLstaterFS {
+	return &hookLstaterFS{hookFS: *failOpenFileWhen(base, func(n string, _ int) bool { return pathEq(n, fsutil.ReplacementBusyPath(dest)) }, err)}
+}
+func softLinkBatch(t *testing.T) (afero.Fs, string, string, string, *ReplacementBatch) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a symlink-capable test host without elevation")
+	}
+	dir, fs := t.TempDir(), afero.NewOsFs()
+	src, dst := filepath.Join(dir, "in.mp4"), filepath.Join(dir, "out.mp4")
+	mustWriteOS(t, src, "v")
+	b := newBatch(t, fs, "op", nil)
+	_, err := b.BeforePublish(context.Background(), dst, false)
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink(src, dst))
+	b.ObservePublishResult(dst)
+	require.NoError(t, b.ConfirmPublish(context.Background(), dst))
+	return fs, dir, src, dst, b
 }
 
 func TestReplacementBatchValidationAndCreatedRollback(t *testing.T) {
@@ -139,20 +144,12 @@ func TestReplacementBatchValidationAndCreatedRollback(t *testing.T) {
 	require.Error(t, err)
 	fs := afero.NewMemMapFs()
 	b := newBatch(t, fs, "op", &mockLedger{})
-	require.NoError(t, b.Preflight([]string{"/missing"}))
-	require.Error(t, b.Preflight([]string{"/same", "/same"}))
-	require.NoError(t, fs.MkdirAll("/dir", 0o755))
-	require.Error(t, b.Preflight([]string{"/dir"}))
 	mustWrite(t, fs, "/regular", "x")
-	require.NoError(t, b.Preflight([]string{"/regular"}))
+	require.True(t, b.Preflight([]string{"/missing"}) == nil && b.Preflight([]string{"/same", "/same"}) != nil && fs.MkdirAll("/dir", 0o755) == nil && b.Preflight([]string{"/dir"}) != nil && b.Preflight([]string{"/regular"}) == nil)
 	replaced, err := b.BeforePublish(context.Background(), "/created", false)
-	require.NoError(t, err)
-	require.False(t, replaced || b.IsReplacement("/created"))
-	require.Error(t, b.ConfirmPublish(context.Background(), "/unknown"))
-	require.Error(t, b.ConfirmPublish(context.Background(), "/created"))
+	require.True(t, err == nil && !replaced && !b.IsReplacement("/created") && b.ConfirmPublish(context.Background(), "/unknown") != nil && b.ConfirmPublish(context.Background(), "/created") != nil)
 	mustWrite(t, fs, "/created", "new")
-	require.NoError(t, b.ConfirmPublish(context.Background(), "/created"))
-	require.NoError(t, b.Rollback(context.Background()))
+	require.True(t, b.ConfirmPublish(context.Background(), "/created") == nil && b.Rollback(context.Background()) == nil)
 	requireMissing(t, fs, "/created")
 }
 
@@ -163,11 +160,7 @@ func TestReplacementBatchReplacementLifecycleAndFailures(t *testing.T) {
 		rec       ReplacementRecorder
 		op        string
 		overwrite bool
-	}{
-		{"overwrite-disabled", &mockLedger{}, "op", false},
-		{"missing-recorder", nil, "op", true},
-		{"missing-operation", &mockLedger{}, "", true},
-	} {
+	}{{"overwrite-disabled", &mockLedger{}, "op", false}, {"missing-recorder", nil, "op", true}, {"missing-operation", &mockLedger{}, "", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := afero.NewMemMapFs()
 			mustWrite(t, fs, "/dest", "old")
@@ -176,22 +169,16 @@ func TestReplacementBatchReplacementLifecycleAndFailures(t *testing.T) {
 			requireBody(t, fs, "/dest", "old")
 		})
 	}
-	fs, rec := afero.NewMemMapFs(), &mockLedger{}
-	mustWrite(t, fs, "/dest", "old")
-	b := newBatch(t, fs, "op", rec)
-	replaced, err := b.BeforePublish(ctx, "/dest", true)
-	require.NoError(t, err)
-	require.True(t, replaced && b.IsReplacement(filepath.Clean("/dest")))
-	mustWrite(t, fs, "/dest", "new")
-	require.NoError(t, b.ConfirmPublish(ctx, "/dest"))
-	require.NoError(t, b.Rollback(ctx))
+	rec := &mockLedger{}
+	fs, b := armedBatchDest(t, "op", "old", "new", rec)
+	require.True(t, b.IsReplacement(filepath.Clean("/dest")) && b.ConfirmPublish(ctx, "/dest") == nil && b.Rollback(ctx) == nil)
 	_, c, rel, _, _ := rec.counts()
-	require.Equal(t, []int{1, 1}, []int{c, rel})
+	require.True(t, c == 1 && rel == 1)
 	requireBody(t, fs, "/dest", "old")
 
 	fs2 := afero.NewMemMapFs()
 	mustWrite(t, fs2, "/dest", "old")
-	_, err = newBatch(t, fs2, "op", &mockLedger{recordErr: errors.New("db down")}).BeforePublish(ctx, "/dest", true)
+	_, err := newBatch(t, fs2, "op", &mockLedger{recordErr: errors.New("db down")}).BeforePublish(ctx, "/dest", true)
 	require.ErrorContains(t, err, "journal staged replacement")
 	requireBody(t, fs2, "/dest", "old")
 }
@@ -199,10 +186,8 @@ func TestReplacementBatchReplacementLifecycleAndFailures(t *testing.T) {
 func TestReplacementBatchConfirmAndReleaseErrorsRemainActionable(t *testing.T) {
 	rec := &mockLedger{confirmErr: errors.New("confirm failed")}
 	fs, b := armedBatchDest(t, "op", "old", "", rec)
-	require.NoError(t, fs.Mkdir("/dest", 0o755))
-	require.Error(t, b.ConfirmPublish(t.Context(), "/dest"))
-	require.NoError(t, fs.Remove("/dest"))
-	mustWrite(t, fs, "/dest", "new")
+	require.True(t, fs.Mkdir("/dest", 0o755) == nil && b.ConfirmPublish(t.Context(), "/dest") != nil)
+	swapFile(t, fs, "/dest", "new")
 	require.ErrorContains(t, b.ConfirmPublish(t.Context(), "/dest"), "confirm staged replacement")
 	rec.confirmErr, rec.releaseErr = nil, errors.New("release failed")
 	require.ErrorContains(t, b.Rollback(t.Context()), "release rolled-back replacement")
@@ -215,43 +200,27 @@ func TestReplacementBatchDirectRecoveryStates(t *testing.T) {
 	t.Run("rollback unjournaled and stale installed identity", func(t *testing.T) {
 		fs := afero.NewMemMapFs()
 		mustWrite(t, fs, "/created", "first")
-		oldInfo, _ := fs.Stat("/created")
-		require.NoError(t, fs.Remove("/created"))
-		mustWrite(t, fs, "/created", "foreign")
-		b := &ReplacementBatch{fs: fs, legs: []*replacementBatchLeg{{destination: "/created", installed: true, installedID: fsutil.NewWeakBoundInstallIdentity(oldInfo)}}}
-		require.ErrorContains(t, b.Rollback(ctx), "reverse staged publication")
+		oldInfo := mustStat(t, fs, "/created")
+		swapFile(t, fs, "/created", "foreign")
+		require.ErrorContains(t, (&ReplacementBatch{fs: fs, legs: []*replacementBatchLeg{{destination: "/created", installed: true, installedID: fsutil.NewWeakBoundInstallIdentity(oldInfo)}}}).Rollback(ctx), "reverse staged publication")
 	})
 	t.Run("missing replacement backup", func(t *testing.T) {
-		b := &ReplacementBatch{fs: afero.NewMemMapFs(), opID: "op", recorder: &mockLedger{}, legs: []*replacementBatchLeg{{destination: "/dest", backup: "/missing-backup", replaced: true}}}
-		require.ErrorContains(t, b.Rollback(ctx), "restore staged replacement")
+		require.ErrorContains(t, (&ReplacementBatch{fs: afero.NewMemMapFs(), opID: "op", recorder: &mockLedger{}, legs: []*replacementBatchLeg{{destination: "/dest", backup: "/missing-backup", replaced: true}}}).Rollback(ctx), "restore staged replacement")
 	})
 }
 
 func TestReplacementBatchRollbackOriginMovesInstalledOutputWithoutClobber(t *testing.T) {
 	ctx := context.Background()
 	t.Run("restores source and prior destination", func(t *testing.T) {
-		fs := afero.NewMemMapFs()
-		mustWrite(t, fs, "/dest", "old")
+		fs, b := armedBatchDest(t, "op", "old", "", &mockLedger{})
 		mustWrite(t, fs, "/source", "new")
-		b := newBatch(t, fs, "op", &mockLedger{})
-		_, err := b.BeforePublish(ctx, "/dest", true)
-		require.NoError(t, err)
-		require.NoError(t, fs.Rename("/source", "/dest"))
-		require.NoError(t, b.ConfirmPublish(ctx, "/dest"))
-		require.NoError(t, b.SetRollbackOrigin("/dest", "/source"))
-		require.NoError(t, b.Rollback(ctx))
+		require.True(t, fs.Rename("/source", "/dest") == nil && b.ConfirmPublish(ctx, "/dest") == nil && b.SetRollbackOrigin("/dest", "/source") == nil && b.Rollback(ctx) == nil)
 		requireBody(t, fs, "/source", "new")
 		requireBody(t, fs, "/dest", "old")
 	})
 	t.Run("foreign source claimant preserves every recovery object", func(t *testing.T) {
-		fs := afero.NewMemMapFs()
-		mustWrite(t, fs, "/dest", "old")
-		b := newBatch(t, fs, "op", &mockLedger{})
-		_, err := b.BeforePublish(ctx, "/dest", true)
-		require.NoError(t, err)
-		mustWrite(t, fs, "/dest", "new")
-		require.NoError(t, b.ConfirmPublish(ctx, "/dest"))
-		require.NoError(t, b.SetRollbackOrigin("/dest", "/source"))
+		fs, b := armedBatchDest(t, "op", "old", "new", &mockLedger{})
+		require.True(t, b.ConfirmPublish(ctx, "/dest") == nil && b.SetRollbackOrigin("/dest", "/source") == nil)
 		mustWrite(t, fs, "/source", "foreign")
 		require.Error(t, b.Rollback(ctx))
 		requireBody(t, fs, "/source", "foreign")
@@ -262,8 +231,7 @@ func TestReplacementBatchRollbackOriginMovesInstalledOutputWithoutClobber(t *tes
 		fs := afero.NewMemMapFs()
 		b := newBatch(t, fs, "op", nil)
 		mustWrite(t, fs, "/dest", "new")
-		require.NoError(t, b.SetRollbackOrigin("/dest", "/source"))
-		require.NoError(t, b.Rollback(ctx))
+		require.True(t, b.SetRollbackOrigin("/dest", "/source") == nil && b.Rollback(ctx) == nil)
 		requireBody(t, fs, "/source", "new")
 		requireMissing(t, fs, "/dest")
 	})
@@ -272,56 +240,44 @@ func TestReplacementBatchRollbackOriginMovesInstalledOutputWithoutClobber(t *tes
 func TestReplacementBatchReleaseUninstalled(t *testing.T) {
 	fs, dest := afero.NewMemMapFs(), filepath.Join("/lib", "movie", "sidecar.srt")
 	b := newBatch(t, fs, "op-release", nil)
-	require.NoError(t, fs.MkdirAll(filepath.Dir(dest), 0o755))
-	require.NoError(t, b.Preflight([]string{dest}))
+	require.True(t, fs.MkdirAll(filepath.Dir(dest), 0o755) == nil && b.Preflight([]string{dest}) == nil)
 	_, err := b.BeforePublish(context.Background(), dest, false)
-	require.NoError(t, err)
-	require.NoError(t, b.ReleaseUninstalled(dest))
+	require.True(t, err == nil && b.ReleaseUninstalled(dest) == nil)
 	_, err = b.BeforePublish(context.Background(), dest, false)
 	require.NoError(t, err)
 	mustWrite(t, fs, dest, "installed")
 	b.ObservePublishResult(dest)
-	require.Error(t, b.ReleaseUninstalled(dest))
-	require.NoError(t, b.Rollback(context.Background()))
+	require.True(t, b.ReleaseUninstalled(dest) != nil && b.Rollback(context.Background()) == nil)
 }
 
 func TestReplacementBatchReleaseUninstalledTargets(t *testing.T) {
-	fs := afero.NewMemMapFs()
+	fs, first, second := afero.NewMemMapFs(), filepath.Join("/lib", "movie", "first.srt"), filepath.Join("/lib", "movie", "second.srt")
 	b := newBatch(t, fs, "op-release-targets", nil)
-	require.NoError(t, fs.MkdirAll("/lib/movie", 0o755))
-	first, second := filepath.Join("/lib", "movie", "first.srt"), filepath.Join("/lib", "movie", "second.srt")
-	require.NoError(t, b.Preflight([]string{first, second}))
+	require.True(t, fs.MkdirAll("/lib/movie", 0o755) == nil && b.Preflight([]string{first, second}) == nil)
 	_, err := b.BeforePublish(context.Background(), first, false)
 	require.NoError(t, err)
 	_, err = b.BeforePublish(context.Background(), second, false)
-	require.NoError(t, err)
-	require.NoError(t, b.ReleaseUninstalled(first))
-	require.NoError(t, b.ReleaseUninstalled("/lib/movie/never-armed.srt"))
-	require.NoError(t, b.Rollback(context.Background()))
+	require.True(t, err == nil && b.ReleaseUninstalled(first) == nil && b.ReleaseUninstalled("/lib/movie/never-armed.srt") == nil && b.Rollback(context.Background()) == nil)
 }
 
 func TestReplacementBatchAbsentParentPublishRollback(t *testing.T) {
-	fs, parent := afero.NewMemMapFs(), filepath.Join(t.TempDir(), "not-created-yet")
-	dest, foreign, rec := filepath.Join(parent, "poster.jpg"), filepath.Join(parent, "foreign.tmp"), &mockLedger{}
+	fs, parent, rec := afero.NewMemMapFs(), filepath.Join(t.TempDir(), "not-created-yet"), &mockLedger{}
+	dest, foreign := filepath.Join(parent, "poster.jpg"), filepath.Join(parent, "foreign.tmp")
 	b := newBatch(t, fs, "absent-parent", rec)
 	require.NoError(t, b.Preflight([]string{dest}))
 	replaced, err := b.BeforePublish(t.Context(), dest, false)
-	require.NoError(t, err)
-	require.False(t, replaced || b.IsReplacement(dest))
+	require.True(t, err == nil && !replaced && !b.IsReplacement(dest))
 	requireMissing(t, fs, parent)
 	t.Cleanup(func() { _ = b.ReleaseUninstalled(dest) })
-	require.NoError(t, fs.MkdirAll(parent, 0o755))
-	mustWrite(t, fs, foreign, "unowned neighboring staging")
+	mustWriteAll(t, fs, foreign, "unowned neighboring staging")
 	mustWrite(t, fs, dest, "newly published bytes")
 	require.NoError(t, b.ConfirmPublish(t.Context(), dest))
 	requireUnlocked(t, dest)
 	require.NoError(t, b.Rollback(t.Context()))
 	requireMissing(t, fs, dest)
 	requireBody(t, fs, foreign, "unowned neighboring staging")
-	entries, _ := afero.ReadDir(fs, parent)
-	require.Len(t, entries, 1)
 	r, c, rel, _, _ := rec.counts()
-	require.Zero(t, r+c+rel)
+	require.True(t, len(dirNames(t, fs, parent)) == 1 && r+c+rel == 0)
 	requireUnlocked(t, dest)
 }
 
@@ -330,13 +286,11 @@ func TestReplacementBatchAbsentParentUnpublishedRelease(t *testing.T) {
 	dest := filepath.Join(parent, "poster.jpg")
 	b := newBatch(t, fs, "unpublished-absent-parent", rec)
 	replaced, err := b.BeforePublish(t.Context(), dest, false)
-	require.NoError(t, err)
-	require.False(t, replaced)
+	require.True(t, err == nil && !replaced)
 	t.Cleanup(func() { _ = b.ReleaseUninstalled(dest) })
 	require.NoError(t, b.ReleaseUninstalled(dest))
 	requireUnlocked(t, dest)
-	require.ErrorContains(t, b.ConfirmPublish(t.Context(), dest), "was not armed")
-	require.NoError(t, b.Rollback(t.Context()))
+	require.True(t, strings.Contains(b.ConfirmPublish(t.Context(), dest).Error(), "was not armed") && b.Rollback(t.Context()) == nil)
 	requireMissing(t, fs, parent)
 	r, c, rel, _, _ := rec.counts()
 	require.Zero(t, r+c+rel)
@@ -359,8 +313,7 @@ func TestReplacementBatchRollbackPreservesOutputWhileBusyMarkerUnreadable(t *tes
 	defer func() { *fails = 0; _ = b.Rollback(t.Context()) }()
 	require.ErrorIs(t, b.Rollback(t.Context()), os.ErrPermission)
 	requireBody(t, base, dst, "owned artifact")
-	_, err := base.Stat(marker)
-	require.NoError(t, err)
+	mustStat(t, base, marker)
 	*fails = 0
 	require.NoError(t, b.Rollback(t.Context()))
 }
@@ -368,54 +321,42 @@ func TestReplacementBatchRollbackPreservesOutputWhileBusyMarkerUnreadable(t *tes
 func TestReplacementBatchRollbackRetriesOwnedBusyRelease(t *testing.T) {
 	base, b, dst, marker, _ := openBusyBatchFix(t, "busy-retry", 1)
 	defer func() { _ = b.Rollback(t.Context()) }()
-	_, err := base.Stat(marker)
-	require.NoError(t, err)
+	mustStat(t, base, marker)
 	require.NoError(t, b.Rollback(t.Context()))
 	requireMissing(t, base, dst)
 	requireMissing(t, base, marker)
 }
 
 func TestReplacementBatchCheckedDestinationRejectionReleasesCoordination(t *testing.T) {
-	fs, root, rec := afero.NewOsFs(), t.TempDir(), &mockLedger{}
-	target := filepath.Join(root, "video.mp4")
+	fs, target, stale, calls, rec := afero.NewOsFs(), filepath.Join(t.TempDir(), "video.mp4"), errors.New("reviewed destination changed"), 0, &mockLedger{}
 	mustWriteOS(t, target, "reviewed original")
 	b := newBatch(t, fs, "contract-destination-rejection", rec)
-	stale, calls := errors.New("reviewed destination changed"), 0
 	replaced, err := b.BeforePublishChecked(t.Context(), target, true, func(p string) error {
 		calls++
 		tok, terr := fsutil.ReadReplacementBusyToken(fs, target)
-		require.NoError(t, terr)
-		require.NotEmpty(t, tok)
+		require.True(t, terr == nil && tok != "")
 		requireBodyOS(t, p, "reviewed original")
 		return stale
 	})
-	require.ErrorIs(t, err, stale)
-	require.False(t, replaced || b.IsReplacement(target))
-	require.Equal(t, 1, calls)
 	r, c, _, _, _ := rec.counts()
-	require.Zero(t, r+c)
-	require.ErrorContains(t, b.ConfirmPublish(t.Context(), target), "was not armed")
+	require.True(t, errors.Is(err, stale) && !replaced && !b.IsReplacement(target) && calls == 1 && r+c == 0 && strings.Contains(b.ConfirmPublish(t.Context(), target).Error(), "was not armed"))
 	requireBodyOS(t, target, "reviewed original")
 	requireUnlocked(t, target)
 
 	replaced, err = b.BeforePublishChecked(t.Context(), target, true, func(p string) error { requireBodyOS(t, p, "reviewed original"); return nil })
-	require.NoError(t, err)
-	require.True(t, replaced)
+	require.True(t, err == nil && replaced)
 	mustWriteOS(t, target, "retry publication")
-	require.NoError(t, b.ConfirmPublish(t.Context(), target))
-	require.NoError(t, b.Rollback(t.Context()))
+	require.True(t, b.ConfirmPublish(t.Context(), target) == nil && b.Rollback(t.Context()) == nil)
 	r, c, rel, _, _ := rec.counts()
-	require.Equal(t, []int{1, 1, 1}, []int{r, c, rel})
+	require.True(t, r == 1 && c == 1 && rel == 1)
 	requireBodyOS(t, target, "reviewed original")
 }
 
 func TestIssue277CheckedReplacementReprovesTakenObject(t *testing.T) {
-	fs, target := afero.NewOsFs(), filepath.Join(t.TempDir(), "video.mp4")
+	fs, target, stale, calls, rec := afero.NewOsFs(), filepath.Join(t.TempDir(), "video.mp4"), errors.New("stale reviewed target"), 0, &mockLedger{}
 	mustWriteOS(t, target, "reviewed")
-	info, _ := os.Stat(target)
-	dev, ino, strong := fsutil.BoundObjectIdentity(fs, target, info)
+	dev, ino, strong := fsutil.BoundObjectIdentity(fs, target, mustLstat(t, target))
 	require.True(t, strong)
-	stale, calls, rec := errors.New("stale reviewed target"), 0, &mockLedger{}
 	b := newBatch(t, fs, "issue277", rec)
 	_, err := b.BeforePublishChecked(t.Context(), target, true, func(p string) error {
 		calls++
@@ -432,11 +373,8 @@ func TestIssue277CheckedReplacementReprovesTakenObject(t *testing.T) {
 		}
 		return nil
 	})
-	require.ErrorIs(t, err, stale)
-	require.Equal(t, 2, calls)
 	r, _, _, _, _ := rec.counts()
-	require.Equal(t, 1, r)
-	require.NoError(t, b.Rollback(t.Context()))
+	require.True(t, errors.Is(err, stale) && calls == 2 && r == 1 && b.Rollback(t.Context()) == nil)
 	requireBodyOS(t, target, "late writer")
 	requireBodyOS(t, target+".reviewed", "reviewed")
 }
@@ -444,8 +382,7 @@ func TestIssue277CheckedReplacementReprovesTakenObject(t *testing.T) {
 func TestIssue277CheckedReplacementMissingParentStillVerifies(t *testing.T) {
 	stale, calls := errors.New("reviewed destination vanished"), 0
 	_, err := newBatch(t, afero.NewOsFs(), "issue277", &mockLedger{}).BeforePublishChecked(t.Context(), filepath.Join(t.TempDir(), "missing", "video.mp4"), true, func(string) error { calls++; return stale })
-	require.ErrorIs(t, err, stale)
-	require.Equal(t, 1, calls)
+	require.True(t, errors.Is(err, stale) && calls == 1)
 }
 
 func TestReplacementBatchConfirmFacts(t *testing.T) {
@@ -456,9 +393,7 @@ func TestReplacementBatchConfirmFacts(t *testing.T) {
 			mustWrite(t, base, src, string(own))
 			mustWrite(t, base, dst, "old backup")
 			if kind == "symlink" {
-				if err := os.Symlink(src, filepath.Join(dir, "probe")); err != nil {
-					t.Skipf("symlinks unavailable: %v", err)
-				}
+				mustSymlink(t, src, filepath.Join(dir, "probe"))
 				require.NoError(t, os.Remove(filepath.Join(dir, "probe")))
 			}
 			var beforeOpen func(string)
@@ -480,8 +415,7 @@ func TestReplacementBatchConfirmFacts(t *testing.T) {
 			var installed *fsutil.BoundInstallIdentity
 			if kind == "symlink" {
 				require.NoError(t, os.Symlink(src, dst))
-				info, _ := os.Lstat(dst)
-				installed, own = fsutil.NewBoundInstallLinkIdentity(info, src), []byte(src)
+				installed, own = fsutil.NewBoundInstallLinkIdentity(mustLstat(t, dst), src), []byte(src)
 			} else {
 				installed, err = fsutil.CopyFileNoReplaceVerifiedInstall(base, src, dst, func(string, os.FileInfo) error { return nil })
 				require.NoError(t, err)
@@ -501,13 +435,9 @@ func TestReplacementBatchConfirmFacts(t *testing.T) {
 			}
 			err = b.ConfirmPublish(context.Background(), dst)
 			if kind == "regular" || kind == "symlink" {
-				require.NoError(t, err)
-				require.Len(t, rec.installed, 1)
-				require.Equal(t, sha256Hex(own), rec.installed[0].SHA256)
-				require.Equal(t, int64(len(own)), rec.installed[0].Size)
+				require.True(t, err == nil && len(rec.installed) == 1 && rec.installed[0].SHA256 == sha256Hex(own) && rec.installed[0].Size == int64(len(own)))
 			} else {
-				require.Error(t, err)
-				require.Empty(t, rec.installed)
+				require.True(t, err != nil && len(rec.installed) == 0)
 			}
 			if kind == "open-successor" {
 				requireBody(t, base, dst, "foreign output")
@@ -524,9 +454,7 @@ func TestReplacementBatchConfirmFactsRejectForeignSuccessor(t *testing.T) {
 	installObs(t, fs, b, src, dst, true)
 	require.NoError(t, fs.Rename(dst, dst+".owned"))
 	mustWrite(t, fs, dst, "foreign data")
-	require.Error(t, b.ConfirmPublish(context.Background(), dst))
-	require.Empty(t, rec.installed)
-	require.Error(t, b.Rollback(context.Background()))
+	require.True(t, b.ConfirmPublish(context.Background(), dst) != nil && len(rec.installed) == 0 && b.Rollback(context.Background()) != nil)
 	requireBody(t, fs, dst, "foreign data")
 }
 
@@ -536,8 +464,7 @@ func TestReplacementBatchDirectBoundOriginTracking(t *testing.T) {
 	id, err := fsutil.CopyFileNoReplaceVerifiedInstall(fs, src, dst, func(string, os.FileInfo) error { return nil })
 	require.NoError(t, err)
 	defer func() { _ = b.Rollback(context.Background()) }()
-	require.NoError(t, b.SetRollbackOriginBound(dst, origin, id))
-	require.NoError(t, b.Rollback(context.Background()))
+	require.True(t, b.SetRollbackOriginBound(dst, origin, id) == nil && b.Rollback(context.Background()) == nil)
 	requireMissing(t, fs, dst)
 	requireBody(t, fs, origin, "owned artifact")
 }
@@ -552,68 +479,58 @@ func TestReplacementBatchRejectsInspectionAndReservationFaultsWithoutLosingDesti
 		name, dest, wantText string
 		wantErr              error
 		checkDir             bool
-		setup                func(*testing.T, afero.Fs, chan<- struct{}) *hookLstaterFS
 	}{
-		{"busy marker", dirty, "", sentinel, false, func(_ *testing.T, base afero.Fs, obs chan<- struct{}) *hookLstaterFS {
-			return &hookLstaterFS{hookFS: hookFS{Fs: base, openFile: func(n string, f int, p os.FileMode) (afero.File, error) {
-				if pathEq(n, fsutil.ReplacementBusyPath(dirty)) {
-					obs <- struct{}{}
-					return nil, sentinel
-				}
-				return base.OpenFile(n, f, p)
-			}}}
-		}},
-		{"reclassification inspection", dirty, "", sentinel, false, func(_ *testing.T, base afero.Fs, obs chan<- struct{}) *hookLstaterFS {
-			c := 0
-			return newLstatFS(base, func(n string) (os.FileInfo, bool, error) {
-				if pathEq(n, dirty) {
-					c++
-					if c == 2 {
-						obs <- struct{}{}
-						return nil, false, sentinel
-					}
-				}
-				return baseLstat(base, n)
-			})
-		}},
-		{"destination changes to directory", "/dest", "not a regular file", nil, true, func(t *testing.T, base afero.Fs, _ chan<- struct{}) *hookLstaterFS {
-			c := 0
-			return newLstatFS(base, func(n string) (os.FileInfo, bool, error) {
-				if pathEq(n, "/dest") {
-					c++
-					if c == 2 {
-						require.NoError(t, base.Remove(n))
-						require.NoError(t, base.Mkdir(n, 0o755))
-					}
-				}
-				return baseLstat(base, n)
-			})
-		}},
-		{"backup reservation create", "/dest", "", sentinel, false, func(_ *testing.T, base afero.Fs, _ chan<- struct{}) *hookLstaterFS {
-			return &hookLstaterFS{hookFS: hookFS{Fs: base, openFile: func(n string, f int, p os.FileMode) (afero.File, error) {
-				if strings.Contains(n, ".dlbak.") {
-					return nil, sentinel
-				}
-				return base.OpenFile(n, f, p)
-			}}}
-		}},
-		{"backup reservation identity", "/dest", "claim staged replacement backup", nil, false, func(_ *testing.T, base afero.Fs, _ chan<- struct{}) *hookLstaterFS {
-			return newLstatFS(base, func(n string) (os.FileInfo, bool, error) {
-				info, used, err := baseLstat(base, n)
-				if strings.Contains(n, ".dlbak.") && err == nil {
-					return nil, used, sentinel
-				}
-				return info, used, err
-			})
-		}},
-		{"reserved handoff", "/dest", "", sentinel, false, func(_ *testing.T, base afero.Fs, _ chan<- struct{}) *hookLstaterFS {
-			return &hookLstaterFS{hookFS: hookFS{Fs: base, rename: func(string, string) error { return sentinel }}}
-		}},
+		{"busy marker", dirty, "", sentinel, false},
+		{"reclassification inspection", dirty, "", sentinel, false},
+		{"destination changes to directory", "/dest", "not a regular file", nil, true},
+		{"backup reservation create", "/dest", "", sentinel, false},
+		{"backup reservation identity", "/dest", "claim staged replacement backup", nil, false},
+		{"reserved handoff", "/dest", "", sentinel, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			base, obs := afero.NewMemMapFs(), make(chan struct{}, 1)
+			base, obs, c := afero.NewMemMapFs(), make(chan struct{}, 1), 0
 			mustWrite(t, base, filepath.Clean(tc.dest), "old")
-			b := newBatch(t, tc.setup(t, base, obs), "op", &mockLedger{})
+			fs := &hookLstaterFS{
+				hookFS: hookFS{
+					Fs: base,
+					openFile: func(n string, f int, p os.FileMode) (afero.File, error) {
+						if tc.name == "busy marker" && pathEq(n, fsutil.ReplacementBusyPath(dirty)) {
+							obs <- struct{}{}
+							return nil, sentinel
+						}
+						if tc.name == "backup reservation create" && strings.Contains(n, ".dlbak.") {
+							return nil, sentinel
+						}
+						return base.OpenFile(n, f, p)
+					},
+					rename: func(o, n string) error {
+						if tc.name == "reserved handoff" {
+							return sentinel
+						}
+						return base.Rename(o, n)
+					},
+				},
+				lstat: func(n string) (os.FileInfo, bool, error) {
+					if tc.name == "reclassification inspection" && pathEq(n, dirty) {
+						if c++; c == 2 {
+							obs <- struct{}{}
+							return nil, false, sentinel
+						}
+					}
+					if tc.name == "destination changes to directory" && pathEq(n, "/dest") {
+						if c++; c == 2 {
+							require.NoError(t, base.Remove(n))
+							require.NoError(t, base.Mkdir(n, 0o755))
+						}
+					}
+					info, used, err := baseLstat(base, n)
+					if tc.name == "backup reservation identity" && strings.Contains(n, ".dlbak.") && err == nil {
+						return nil, used, sentinel
+					}
+					return info, used, err
+				},
+			}
+			b := newBatch(t, fs, "op", &mockLedger{})
 			freeBatchLocks(t, b)
 			_, err := b.BeforePublish(t.Context(), tc.dest, true)
 			if tc.dest == dirty {
@@ -629,8 +546,7 @@ func TestReplacementBatchRejectsInspectionAndReservationFaultsWithoutLosingDesti
 				require.ErrorContains(t, err, tc.wantText)
 			}
 			if tc.checkDir {
-				info, _ := base.Stat(tc.dest)
-				require.True(t, info.IsDir())
+				require.True(t, mustStat(t, base, tc.dest).IsDir())
 			} else {
 				requireBody(t, base, filepath.Clean(tc.dest), "old")
 			}
@@ -639,20 +555,14 @@ func TestReplacementBatchRejectsInspectionAndReservationFaultsWithoutLosingDesti
 }
 
 func TestReplacementBatchRetainsRecoveryObjectsWhenJournalOrRestoreFails(t *testing.T) {
-	base, failRestore := afero.NewMemMapFs(), false
+	base, failRestore, rec := afero.NewMemMapFs(), false, &mockLedger{recordErr: errors.New("journal unavailable")}
 	mustWrite(t, base, "/dest", "old")
-	fs := &hookLstaterFS{hookFS: hookFS{Fs: base, rename: func(o, n string) error {
-		if failRestore && strings.Contains(o, ".dlbak.") && pathEq(n, "/dest") {
-			return errors.New("restore refused")
-		}
-		return base.Rename(o, n)
-	}}}
-	rec := &mockLedger{recordErr: errors.New("journal unavailable")}
-	b := newBatch(t, fs, "op", rec)
+	b := newBatch(t, &hookLstaterFS{hookFS: *failRenameWhen(base, func(o, n string) bool {
+		return failRestore && strings.Contains(o, ".dlbak.") && pathEq(n, "/dest")
+	}, errors.New("restore refused"))}, "op", rec)
 	failRestore = true
 	_, err := b.BeforePublish(t.Context(), "/dest", true)
-	require.ErrorContains(t, err, "backup retained")
-	require.ErrorIs(t, err, rec.recordErr)
+	require.True(t, errors.Is(err, rec.recordErr) && strings.Contains(err.Error(), "backup retained"))
 	requireMissing(t, base, "/dest")
 }
 
@@ -673,26 +583,23 @@ func TestReplacementBatchObservesPartialPublishOnlyOnce(t *testing.T) {
 func TestReplacementBatchInstalledFactsFailureLeavesJournalActionable(t *testing.T) {
 	base, failInspect, calls, sentinel := afero.NewMemMapFs(), false, 0, errors.New("installed output unreadable")
 	mustWrite(t, base, "/dest", "old")
-	fs := newLstatFS(base, func(n string) (os.FileInfo, bool, error) {
+	rec := &installedFactsLedger{mockLedger: &mockLedger{}}
+	b := newBatch(t, newLstatFS(base, func(n string) (os.FileInfo, bool, error) {
 		if failInspect && pathEq(n, "/dest") {
-			calls++
-			if calls == 2 {
+			if calls++; calls == 2 {
 				return nil, false, sentinel
 			}
 		}
 		return baseLstat(base, n)
-	})
-	rec := &installedFactsLedger{mockLedger: &mockLedger{}}
-	b := newBatch(t, fs, "op", rec)
+	}), "op", rec)
 	_, err := b.BeforePublish(t.Context(), "/dest", true)
 	require.NoError(t, err)
 	mustWrite(t, base, "/dest", "new")
 	failInspect = true
 	require.ErrorIs(t, b.ConfirmPublish(t.Context(), "/dest"), sentinel)
 	_, c, _, _, _ := rec.counts()
-	require.Zero(t, c)
 	failInspect = false
-	require.NoError(t, b.Rollback(t.Context()))
+	require.True(t, c == 0 && b.Rollback(t.Context()) == nil)
 	requireBody(t, base, "/dest", "old")
 }
 
@@ -700,13 +607,7 @@ func TestReplacementBatchDirectOriginTrackingFailsClosed(t *testing.T) {
 	t.Run("marker unavailable", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		mustWrite(t, base, "/dest", "new")
-		fs := &hookLstaterFS{hookFS: hookFS{Fs: base, openFile: func(n string, f int, p os.FileMode) (afero.File, error) {
-			if pathEq(n, fsutil.ReplacementBusyPath("/dest")) {
-				return nil, errors.New("marker unavailable")
-			}
-			return base.OpenFile(n, f, p)
-		}}}
-		require.ErrorContains(t, newBatch(t, fs, "op", &mockLedger{}).SetRollbackOrigin("/dest", "/source"), "marker unavailable")
+		require.ErrorContains(t, newBatch(t, markerFailFS(base, "/dest", errors.New("marker unavailable")), "op", &mockLedger{}).SetRollbackOrigin("/dest", "/source"), "marker unavailable")
 		requireBody(t, base, "/dest", "new")
 	})
 	t.Run("nonregular installed output", func(t *testing.T) {
@@ -718,22 +619,13 @@ func TestReplacementBatchDirectOriginTrackingFailsClosed(t *testing.T) {
 		b := newBatch(t, afero.NewMemMapFs(), "op", &mockLedger{})
 		freeBatchLocks(t, b)
 		_, err := b.BeforePublish(t.Context(), "/dest", false)
-		require.NoError(t, err)
-		require.ErrorContains(t, b.SetRollbackOrigin("/dest", "/source"), "no installed output")
-		require.NoError(t, b.Rollback(t.Context()))
+		require.True(t, err == nil && strings.Contains(b.SetRollbackOrigin("/dest", "/source").Error(), "no installed output") && b.Rollback(t.Context()) == nil)
 	})
 }
 
 func TestReplacementBatchRollbackReportsMarkerAndRestoreFailures(t *testing.T) {
 	t.Run("marker reacquire", func(t *testing.T) {
-		base := afero.NewMemMapFs()
-		fs := &hookLstaterFS{hookFS: hookFS{Fs: base, openFile: func(n string, f int, p os.FileMode) (afero.File, error) {
-			if pathEq(n, fsutil.ReplacementBusyPath("/dest")) {
-				return nil, errors.New("marker reacquire")
-			}
-			return base.OpenFile(n, f, p)
-		}}}
-		require.ErrorContains(t, (&ReplacementBatch{fs: fs, legs: []*replacementBatchLeg{{destination: "/dest"}}}).Rollback(t.Context()), "marker reacquire")
+		require.ErrorContains(t, (&ReplacementBatch{fs: markerFailFS(afero.NewMemMapFs(), "/dest", errors.New("marker reacquire")), legs: []*replacementBatchLeg{{destination: "/dest"}}}).Rollback(t.Context()), "marker reacquire")
 	})
 	t.Run("backup restore", func(t *testing.T) {
 		base := afero.NewMemMapFs()
@@ -755,8 +647,7 @@ func TestReplacementBatchMarksRestorePendingWhenJournalReleaseCannotRearm(t *tes
 	}}
 	var b *ReplacementBatch
 	fs, b = armedBatchDest(t, "op", "old", "new", rec)
-	require.NoError(t, b.ConfirmPublish(t.Context(), "/dest"))
-	require.ErrorContains(t, b.Rollback(t.Context()), "journal release unavailable")
+	require.True(t, b.ConfirmPublish(t.Context(), "/dest") == nil && strings.Contains(b.Rollback(t.Context()).Error(), "journal release unavailable"))
 	requireBody(t, fs, "/dest", "old")
 	requireBody(t, fs, b.find("/dest").backup, "foreign")
 }
@@ -772,13 +663,11 @@ func TestInstalledSymlinkFactsRequireReadableLink(t *testing.T) {
 		t.Skip("symlinks unsupported")
 	}
 	dir := t.TempDir()
-	target, link := filepath.Join(dir, "target"), filepath.Join(dir, "link")
+	target, link, base, readErr := filepath.Join(dir, "target"), filepath.Join(dir, "link"), afero.NewOsFs(), errors.New("readlink failed")
 	mustWriteOS(t, target, "target")
 	require.NoError(t, os.Symlink(target, link))
-	base := afero.NewOsFs()
 	_, err := captureInstalledReplacementFacts(&hookLstaterFS{hookFS: hookFS{Fs: base}}, link)
 	require.ErrorContains(t, err, "cannot read installed symlink")
-	readErr := errors.New("readlink failed")
 	_, err = captureInstalledReplacementFacts(&readlinkFaultFS{hookLstaterFS: &hookLstaterFS{hookFS: hookFS{Fs: base}}, err: readErr}, link)
 	require.ErrorIs(t, err, readErr)
 }
@@ -789,16 +678,12 @@ func TestReplacementBatchNilRecoveryIdentityRemainsUnproven(t *testing.T) {
 	mustWrite(t, fs, src, "admitted subtitle")
 	require.NoError(t, fs.Rename(src, dst))
 	b := newBatch(t, fs, "missing-install-proof", nil)
-	require.ErrorContains(t, b.SetRollbackOriginBound(dst, src, nil), "requires a bound installed identity")
-	require.NoError(t, b.Rollback(t.Context()))
+	require.True(t, strings.Contains(b.SetRollbackOriginBound(dst, src, nil).Error(), "requires a bound installed identity") && b.Rollback(t.Context()) == nil)
 	var snap *models.PublicationRecovery
 	require.NotPanics(t, func() { snap = b.RecoverySnapshot() })
-	require.True(t, snap.Unresolved)
-	require.Contains(t, snap.Managed, dst)
-	require.Empty(t, snap.Deletes)
-	require.Len(t, snap.Moves, 1)
 	m := snap.Moves[0]
-	require.True(t, m.OriginalPath == src && m.NewPath == dst && m.Proof != nil && m.Proof.RecoveryUnproven && m.Proof.RecoveryPublication && !m.Proof.IdentityPinned && !m.Proof.IdentityStrong && m.Proof.IdentityMode == nil)
+	require.True(t, snap.Unresolved && len(snap.Deletes) == 0 && len(snap.Moves) == 1 && m.OriginalPath == src && m.NewPath == dst && m.Proof != nil && m.Proof.RecoveryUnproven && m.Proof.RecoveryPublication && !m.Proof.IdentityPinned && !m.Proof.IdentityStrong && m.Proof.IdentityMode == nil)
+	require.Contains(t, snap.Managed, dst)
 	requireMissing(t, fs, src)
 	requireBody(t, fs, dst, "admitted subtitle")
 }
@@ -806,8 +691,7 @@ func TestReplacementBatchNilRecoveryIdentityRemainsUnproven(t *testing.T) {
 func TestReplacementBatchBoundObserveAdoptsPublishIdentity(t *testing.T) {
 	fs, _, src, dst, b := batchOSFix(t, "op", nil)
 	installObs(t, fs, b, src, dst, false)
-	require.NoError(t, b.ConfirmPublish(context.Background(), dst))
-	require.NoError(t, b.Rollback(context.Background()))
+	require.True(t, b.ConfirmPublish(context.Background(), dst) == nil && b.Rollback(context.Background()) == nil)
 	requireMissing(t, fs, dst)
 }
 
@@ -817,22 +701,17 @@ func TestReplacementBatchBoundObserveSuccessorNeverInstalledNorDeleted(t *testin
 	require.NoError(t, err)
 	id, err := fsutil.CopyFileNoReplaceVerifiedInstall(fs, src, dst, func(string, os.FileInfo) error { return nil })
 	require.NoError(t, err)
-	require.NoError(t, fs.Remove(dst))
-	mustWrite(t, fs, dst, "foreign successor")
+	swapFile(t, fs, dst, "foreign successor")
 	oerr := b.ObservePublishResultBound(dst, id)
-	require.ErrorIs(t, oerr, fsutil.ErrPublishSuccessorUnproven)
-	require.ErrorIs(t, oerr, fsutil.ErrPublishCompleted)
-	require.NoError(t, b.Rollback(context.Background()))
+	require.True(t, errors.Is(oerr, fsutil.ErrPublishSuccessorUnproven) && errors.Is(oerr, fsutil.ErrPublishCompleted) && b.Rollback(context.Background()) == nil)
 	requireBody(t, fs, dst, "foreign successor")
 }
 
 func TestReplacementBatchConfirmKeepsBoundIdentityAcrossObservationGap(t *testing.T) {
 	fs, _, src, dst, b := batchOSFix(t, "op", nil)
 	installObs(t, fs, b, src, dst, false)
-	require.NoError(t, fs.Remove(dst))
-	mustWrite(t, fs, dst, "gap window successor")
-	require.NoError(t, b.ConfirmPublish(context.Background(), dst))
-	require.ErrorIs(t, b.Rollback(context.Background()), fsutil.ErrTakeAsideForeign)
+	swapFile(t, fs, dst, "gap window successor")
+	require.True(t, b.ConfirmPublish(context.Background(), dst) == nil && errors.Is(b.Rollback(context.Background()), fsutil.ErrTakeAsideForeign))
 	requireBody(t, fs, dst, "gap window successor")
 }
 
@@ -844,9 +723,7 @@ func TestReplacementBatchBoundObserveVacantRefusedStaysUninstalled(t *testing.T)
 	require.NoError(t, err)
 	require.NoError(t, fs.Remove(dst))
 	oerr := b.ObservePublishResultBound(dst, id)
-	require.ErrorIs(t, oerr, fsutil.ErrPublishCompleted)
-	require.NotErrorIs(t, oerr, fsutil.ErrPublishSuccessorUnproven)
-	require.Error(t, b.ConfirmPublish(context.Background(), dst))
+	require.True(t, errors.Is(oerr, fsutil.ErrPublishCompleted) && !errors.Is(oerr, fsutil.ErrPublishSuccessorUnproven) && b.ConfirmPublish(context.Background(), dst) != nil)
 }
 
 func TestReplacementBatchRollbackMoveBackRefusesForeignSuccessor(t *testing.T) {
@@ -854,21 +731,18 @@ func TestReplacementBatchRollbackMoveBackRefusesForeignSuccessor(t *testing.T) {
 	origin := filepath.Join(dir, "origin.mp4")
 	installObs(t, fs, b, src, dst, false)
 	require.NoError(t, b.SetRollbackOrigin(dst, origin))
-	require.NoError(t, fs.Remove(dst))
-	mustWrite(t, fs, dst, "foreign successor")
+	swapFile(t, fs, dst, "foreign successor")
 	rerr := b.Rollback(context.Background())
-	require.Error(t, rerr)
-	assert.True(t, errors.Is(rerr, fsutil.ErrTakeAsideForeign) || errors.Is(rerr, fsutil.ErrPublishSuccessorUnproven) || errors.Is(rerr, fsutil.ErrPublishCompleted))
+	assert.True(t, rerr != nil && (errors.Is(rerr, fsutil.ErrTakeAsideForeign) || errors.Is(rerr, fsutil.ErrPublishSuccessorUnproven) || errors.Is(rerr, fsutil.ErrPublishCompleted)))
 	requireBody(t, fs, dst, "foreign successor")
 	requireMissing(t, fs, origin)
 }
 
 func TestReplacementBatchRollbackMoveBackBindsProofToMove(t *testing.T) {
-	base, dir := afero.NewOsFs(), t.TempDir()
+	base, dir, done := afero.NewOsFs(), t.TempDir(), false
 	src, dst, origin := filepath.Join(dir, "in.mp4"), filepath.Join(dir, "out.mp4"), filepath.Join(dir, "origin.mp4")
 	mustWrite(t, base, src, "ours")
-	done := false
-	fs := newRenameFS(base, func(o, n string) error {
+	b := newBatch(t, newRenameFS(base, func(o, n string) error {
 		if !done && pathEq(o, dst) {
 			done = true
 			if err := base.Remove(o); err != nil {
@@ -879,11 +753,9 @@ func TestReplacementBatchRollbackMoveBackBindsProofToMove(t *testing.T) {
 			}
 		}
 		return base.Rename(o, n)
-	})
-	b := newBatch(t, fs, "op", nil)
+	}), "op", nil)
 	id := installObs(t, base, b, src, dst, false)
-	require.NoError(t, b.SetRollbackOriginBound(dst, origin, id))
-	require.ErrorIs(t, b.Rollback(context.Background()), fsutil.ErrTakeAsideForeign)
+	require.True(t, b.SetRollbackOriginBound(dst, origin, id) == nil && errors.Is(b.Rollback(context.Background()), fsutil.ErrTakeAsideForeign))
 	requireBody(t, base, dst, "foreign in move window")
 	requireMissing(t, base, origin)
 }
@@ -898,7 +770,7 @@ func TestReplacementBatchRecoveryOwnership(t *testing.T) {
 			fs, root := afero.NewOsFs(), t.TempDir()
 			path := filepath.Join(root, "output")
 			mustWrite(t, fs, path, "bytes")
-			info, _ := fs.Stat(path)
+			info := mustStat(t, fs, path)
 			leg := &replacementBatchLeg{destination: path, installed: true, installedID: fsutil.NewObservedBoundInstallIdentity(fs, path, info)}
 			var base afero.Fs = fs
 			switch kind {
@@ -917,22 +789,18 @@ func TestReplacementBatchRecoveryOwnership(t *testing.T) {
 			case "weak virtual":
 				base = afero.NewMemMapFs()
 				mustWrite(t, base, path, "bytes")
-				info, _ = base.Stat(path)
+				info = mustStat(t, base, path)
 				leg.installedID = fsutil.NewWeakBoundInstallIdentity(info)
 			case "symlink":
 				require.NoError(t, fs.Remove(path))
-				if err := os.Symlink("source", path); err != nil {
-					t.Skipf("symlink unavailable: %v", err)
-				}
-				info, _ = os.Lstat(path)
+				mustSymlink(t, "source", path)
+				info = mustLstat(t, path)
 				leg.installedID = fsutil.NewBoundInstallLinkIdentity(info, "source")
 			}
 			rec := (&ReplacementBatch{fs: base, legs: []*replacementBatchLeg{leg}, released: []string{filepath.Join(root, "released")}}).RecoverySnapshot()
 			require.Len(t, rec.Managed, 2)
 			if kind == "foreign same bytes" || kind == "uninstalled" {
-				require.False(t, rec.Unresolved)
-				require.Empty(t, rec.Deletes)
-				require.Empty(t, rec.Moves)
+				require.True(t, !rec.Unresolved && len(rec.Deletes) == 0 && len(rec.Moves) == 0)
 				return
 			}
 			require.True(t, rec.Unresolved)
@@ -942,10 +810,7 @@ func TestReplacementBatchRecoveryOwnership(t *testing.T) {
 			case "replaced":
 				require.Empty(t, rec.Deletes)
 			default:
-				require.Len(t, rec.Deletes, 1)
-				if kind == "symlink" || kind == "weak virtual" {
-					require.True(t, rec.Deletes[0].RecoveryUnproven)
-				}
+				require.True(t, len(rec.Deletes) == 1 && ((kind != "symlink" && kind != "weak virtual") || rec.Deletes[0].RecoveryUnproven))
 			}
 		})
 	}
@@ -956,12 +821,9 @@ func TestReplacementBatchRecoveryReleasedUninstalled(t *testing.T) {
 	require.NoError(t, fs.MkdirAll("/out", 0o755))
 	b := newBatch(t, fs, "", nil)
 	_, err := b.BeforePublish(context.Background(), "/out/pending", false)
-	require.NoError(t, err)
-	require.NoError(t, b.ReleaseUninstalled("/out/pending"))
+	require.True(t, err == nil && b.ReleaseUninstalled("/out/pending") == nil)
 	snap := b.RecoverySnapshot()
-	require.Equal(t, []string{filepath.Clean("/out/pending")}, snap.Managed)
-	require.False(t, snap.Unresolved)
-	require.Empty(t, snap.Deletes)
+	require.True(t, len(snap.Managed) == 1 && snap.Managed[0] == filepath.Clean("/out/pending") && !snap.Unresolved && len(snap.Deletes) == 0)
 }
 
 func TestReplacementBatchRecoveryFailedArm(t *testing.T) {
@@ -969,14 +831,8 @@ func TestReplacementBatchRecoveryFailedArm(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			native, path := afero.NewOsFs(), filepath.Join(t.TempDir(), "output")
 			mustWrite(t, native, path, "owned")
-			info, _ := native.Stat(path)
-			id := fsutil.NewObservedBoundInstallIdentity(native, path, info)
-			var fs afero.Fs = &hookLstaterFS{hookFS: hookFS{Fs: native, openFile: func(p string, f int, m os.FileMode) (afero.File, error) {
-				if f&os.O_CREATE != 0 {
-					return nil, os.ErrPermission
-				}
-				return native.OpenFile(p, f, m)
-			}}}
+			id := fsutil.NewObservedBoundInstallIdentity(native, path, mustStat(t, native, path))
+			var fs afero.Fs = &hookLstaterFS{hookFS: *failOpenFileWhen(native, func(_ string, f int) bool { return f&os.O_CREATE != 0 }, os.ErrPermission)}
 			origin := path + ".original"
 			if kind == "delete" {
 				origin = ""
@@ -1017,11 +873,10 @@ func TestSetRollbackOriginBoundRefusesWhenInstallUnobservable(t *testing.T) {
 
 func TestSetRollbackOriginBoundBoundLegRefusesSuccessor(t *testing.T) {
 	fs, dir := afero.NewOsFs(), t.TempDir()
-	dst, origin := filepath.Join(dir, "out.mkv"), filepath.Join(dir, "origin.mkv")
+	dst, origin, fSrc, fDst := filepath.Join(dir, "out.mkv"), filepath.Join(dir, "origin.mkv"), filepath.Join(dir, "foreign-src.mkv"), filepath.Join(dir, "foreign-dst.mkv")
 	mustWrite(t, fs, dst, "orig ")
 	b := newBatch(t, fs, "op", nil)
 	require.NoError(t, b.SetRollbackOrigin(dst, origin))
-	fSrc, fDst := filepath.Join(dir, "foreign-src.mkv"), filepath.Join(dir, "foreign-dst.mkv")
 	mustWrite(t, fs, fSrc, "foreign")
 	foreignID, err := fsutil.CopyFileNoReplaceVerifiedInstall(fs, fSrc, fDst, func(string, os.FileInfo) error { return nil })
 	require.NoError(t, err)
@@ -1033,29 +888,11 @@ func TestObservedInstallIdentityNilInfo(t *testing.T) {
 	assert.Nil(t, observedInstallIdentity(afero.NewMemMapFs(), "/anywhere.mkv", nil))
 }
 
-func softLinkBatch(t *testing.T) (afero.Fs, string, string, string, *ReplacementBatch) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("requires a symlink-capable test host without elevation")
-	}
-	dir, fs := t.TempDir(), afero.NewOsFs()
-	src, dst := filepath.Join(dir, "in.mp4"), filepath.Join(dir, "out.mp4")
-	mustWriteOS(t, src, "v")
-	b := newBatch(t, fs, "op", nil)
-	_, err := b.BeforePublish(context.Background(), dst, false)
-	require.NoError(t, err)
-	require.NoError(t, os.Symlink(src, dst))
-	b.ObservePublishResult(dst)
-	require.NoError(t, b.ConfirmPublish(context.Background(), dst))
-	return fs, dir, src, dst, b
-}
-
 func TestReplacementBatchRollbackSoftLinkLeg(t *testing.T) {
 	fs, _, src, dst, b := softLinkBatch(t)
 	require.NoError(t, b.Rollback(context.Background()))
 	requireMissing(t, fs, dst)
-	_, err := fs.Stat(src)
-	require.NoError(t, err)
+	mustStat(t, fs, src)
 }
 
 func TestReplacementBatchRollbackSoftLinkLegRetainsForeignLink(t *testing.T) {
@@ -1066,6 +903,5 @@ func TestReplacementBatchRollbackSoftLinkLegRetainsForeignLink(t *testing.T) {
 	require.NoError(t, os.Symlink(foreign, dst))
 	require.Error(t, b.Rollback(context.Background()))
 	link, lerr := os.Readlink(dst)
-	require.NoError(t, lerr)
-	assert.Equal(t, foreign, link)
+	require.True(t, lerr == nil && link == foreign)
 }

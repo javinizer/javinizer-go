@@ -22,12 +22,6 @@ type legacyQueryRecorder struct {
 	queries []string
 }
 
-func (r *legacyQueryRecorder) add(q string) {
-	r.mu.Lock()
-	r.queries = append(r.queries, q)
-	r.mu.Unlock()
-}
-
 func (r *legacyQueryRecorder) take() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -56,7 +50,9 @@ func (d *legacyRecordingDriver) Open(name string) (driver.Conn, error) {
 
 func (c *legacyRecordingConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
 	if c.recorder != nil {
-		c.recorder.add(q)
+		c.recorder.mu.Lock()
+		c.recorder.queries = append(c.recorder.queries, q)
+		c.recorder.mu.Unlock()
 	}
 	if c.onQuery != nil {
 		if err := c.onQuery(q); err != nil {
@@ -66,39 +62,44 @@ func (c *legacyRecordingConn) QueryContext(ctx context.Context, q string, args [
 	return c.SQLiteConn.QueryContext(ctx, q, args)
 }
 
+func openRecordedStore(t *testing.T, path string, d *legacyRecordingDriver) *Store {
+	t.Helper()
+	name := fmt.Sprintf("legacy-recording-%d", stubDriverSeq.Add(1))
+	sql.Register(name, d)
+	db, err := sql.Open(name, "file:"+path+"?mode=ro")
+	require.NoError(t, err)
+	s := &Store{db: db, path: path}
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	return s
+}
+
 func recordedLegacyStore(t *testing.T, rows string) (*Store, *legacyQueryRecorder, string) {
 	t.Helper()
 	path := seedDump(t, rows)
 	ddl := strings.Replace(tableSchema[derivedVideoTable].create, "CREATE TABLE videos (", "CREATE TABLE videos_old (", 1)
 	ddl = strings.Replace(ddl, "PRIMARY KEY (content_id, service_code)", "PRIMARY KEY (content_id)", 1)
 	alterFixture(t, path, ddl, "INSERT INTO videos_old SELECT * FROM videos", "DROP TABLE videos", "ALTER TABLE videos_old RENAME TO videos", "CREATE INDEX idx_videos_dvd_id_norm ON videos(dvd_id_norm)")
-	recorder := &legacyQueryRecorder{}
-	name := fmt.Sprintf("legacy-recording-%d", stubDriverSeq.Add(1))
-	sql.Register(name, &legacyRecordingDriver{recorder: recorder})
-	db, err := sql.Open(name, "file:"+path+"?mode=ro")
-	require.NoError(t, err)
-	store := &Store{db: db, path: path}
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	return store, recorder, path
+	rec := &legacyQueryRecorder{}
+	return openRecordedStore(t, path, &legacyRecordingDriver{recorder: rec}), rec, path
 }
 
 func TestLegacyContentIDLookup_SeekBudgetFallsBackWithoutPartialIdentity(t *testing.T) {
-	var fixture strings.Builder
+	var b strings.Builder
 	for i := range 256 {
-		b := []byte("abcdefgh00002")
+		row := []byte("abcdefgh00002")
 		for j := range 8 {
 			if i&(1<<j) != 0 {
-				b[j] -= 32
+				row[j] -= 32
 			}
 		}
-		fmt.Fprintf(&fixture, "%s\t\\N\n", b)
+		fmt.Fprintf(&b, "%s\t\\N\n", row)
 	}
-	store, recorder, _ := recordedLegacyStore(t, strings.TrimSuffix(fixture.String(), "\n"))
+	store, rec, _ := recordedLegacyStore(t, strings.TrimSuffix(b.String(), "\n"))
 	got, err := store.queryContentIDs(context.Background(), []string{"abcdefgh00001", "ABCDefgh00002"}, true)
 	require.NoError(t, err)
 	require.Len(t, got, 256)
 	seeks, scans := 0, 0
-	for _, q := range recorder.take() {
+	for _, q := range rec.take() {
 		if q == contentIDAliasSeekSQL {
 			seeks++
 		}
@@ -111,8 +112,7 @@ func TestLegacyContentIDLookup_SeekBudgetFallsBackWithoutPartialIdentity(t *test
 }
 
 func TestNextContentIDAlias_BruteForceOracle(t *testing.T) {
-	r := rand.New(rand.NewSource(715))
-	alphabet := []byte{'a', 'B', 'c', '0', '_', 0x80, 0xff}
+	r, alphabet := rand.New(rand.NewSource(715)), []byte{'a', 'B', 'c', '0', '_', 0x80, 0xff}
 	for range 300 {
 		raw := make([]byte, r.Intn(8))
 		for i := range raw {
@@ -157,7 +157,7 @@ func TestNextContentIDAlias_BruteForceOracle(t *testing.T) {
 }
 
 func TestLegacyContentIDLookup_EmbeddedNULAndDuplicateBudget(t *testing.T) {
-	store, recorder, path := recordedLegacyStore(t, "valid00001\tFIRST-001")
+	store, rec, path := recordedLegacyStore(t, "valid00001\tFIRST-001")
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO videos(content_id,dvd_id) VALUES(?,?)", "AbC\x00x", "SECOND-002")
@@ -167,17 +167,14 @@ func TestLegacyContentIDLookup_EmbeddedNULAndDuplicateBudget(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, "AbC\x00x", rows[0].contentID)
-	for _, q := range recorder.take() {
+	for _, q := range rec.take() {
 		require.NotEqual(t, contentIDAliasSeekSQL, q)
 	}
 
 	store2, rec2, _ := recordedLegacyStore(t, "AbC00001\tFIRST-001")
 	ids := make([]string, 200)
 	for i := range ids {
-		ids[i] = "ABC00001"
-		if i%2 == 0 {
-			ids[i] = "abc00001"
-		}
+		ids[i] = map[bool]string{true: "abc00001", false: "ABC00001"}[i%2 == 0]
 	}
 	matches, err := store2.queryContentIDs(context.Background(), ids, true)
 	require.NoError(t, err)
@@ -219,10 +216,7 @@ func TestLegacyContentIDLookup_CanceledCallerAndProbeFaults(t *testing.T) {
 		name   string
 		val    driver.Value
 		eofErr error
-	}{
-		{"scan", "not an integer", nil},
-		{"iterate", int64(1), errors.New("index iteration failed")},
-	} {
+	}{{"scan", "not an integer", nil}, {"iterate", int64(1), errors.New("index iteration failed")}} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &Store{db: openStubDB(t, func(context.Context, string) (driver.Rows, error) {
 				return &stubSQLRows{cols: []string{"found"}, rows: [][]driver.Value{{tc.val}}, eofErr: tc.eofErr}, nil

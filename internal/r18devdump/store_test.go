@@ -24,21 +24,16 @@ import (
 
 var stubDriverSeq atomic.Uint64
 
-type stubSQLDriver struct {
+type stubSQL struct {
 	query func(context.Context, string) (driver.Rows, error)
 }
 
-func (d stubSQLDriver) Open(string) (driver.Conn, error) { return stubSQLConn(d), nil }
-
-type stubSQLConn struct {
-	query func(context.Context, string) (driver.Rows, error)
-}
-
-func (stubSQLConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused prepare") }
-func (stubSQLConn) Close() error                        { return nil }
-func (stubSQLConn) Begin() (driver.Tx, error)           { return nil, errors.New("unused tx") }
-func (c stubSQLConn) QueryContext(ctx context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
-	return c.query(ctx, q)
+func (s stubSQL) Open(string) (driver.Conn, error)  { return s, nil }
+func (stubSQL) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused prepare") }
+func (stubSQL) Close() error                        { return nil }
+func (stubSQL) Begin() (driver.Tx, error)           { return nil, errors.New("unused tx") }
+func (s stubSQL) QueryContext(ctx context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
+	return s.query(ctx, q)
 }
 
 type stubSQLRows struct {
@@ -65,32 +60,28 @@ func (r *stubSQLRows) Next(dest []driver.Value) error {
 func openStubDB(t *testing.T, query func(context.Context, string) (driver.Rows, error)) *sql.DB {
 	t.Helper()
 	name := fmt.Sprintf("stub-sql-%d", stubDriverSeq.Add(1))
-	sql.Register(name, stubSQLDriver{query: query})
+	sql.Register(name, stubSQL{query: query})
 	db, err := sql.Open(name, "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
 
-func seedDump(t *testing.T, rows string) string {
+func seedDumpCols(t *testing.T, cols, rows, srcURL string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "r18dev_dump.db")
-	dump := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n" + rows + "\n\\.\n"
-	res, err := Import(context.Background(), strings.NewReader(dump), path, ImportOptions{
-		SourceURL: "https://example.com/dumps/r18dotdev_dump_2026-04-28.sql.gz", SourceDate: "2026-04-28",
-	})
+	res, err := Import(context.Background(), strings.NewReader(copyBlock("derived_video", cols, rows)), path, ImportOptions{SourceURL: srcURL, SourceDate: "2026-04-28"})
 	require.NoError(t, err)
 	assert.Equal(t, path, res.Path)
 	return path
 }
 
+func seedDump(t *testing.T, rows string) string {
+	return seedDumpCols(t, "content_id, dvd_id", rows, "https://example.com/dumps/r18dotdev_dump_2026-04-28.sql.gz")
+}
+
 func seedDumpFullCols(t *testing.T, rows string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "r18dev_dump.db")
-	dump := "COPY public.derived_video (content_id, dvd_id, release_date, service_code) FROM stdin;\n" + rows + "\n\\.\n"
-	_, err := Import(context.Background(), strings.NewReader(dump), path, ImportOptions{SourceDate: "2026-04-28"})
-	require.NoError(t, err)
-	return path
+	return seedDumpCols(t, "content_id, dvd_id, release_date, service_code", rows, "")
 }
 
 func openDump(t *testing.T, path string) *Store {
@@ -103,29 +94,26 @@ func openDump(t *testing.T, path string) *Store {
 
 func assertNoTmpFiles(t *testing.T, path string) {
 	t.Helper()
-	for _, suffix := range []string{".tmp", ".tmp-wal", ".tmp-shm"} {
-		assert.NoFileExists(t, path+suffix)
+	for _, s := range []string{".tmp", ".tmp-wal", ".tmp-shm"} {
+		assert.NoFileExists(t, path+s)
 	}
 }
 
 func TestNilStoreAndSqliteTableName(t *testing.T) {
 	var s *Store
 	ctx := context.Background()
-	_, err := s.LookupByDVDID(ctx, "IPX-535")
-	assert.ErrorIs(t, err, models.ErrDumpMiss)
-	_, err = s.LookupByContentID(ctx, "x")
-	assert.ErrorIs(t, err, models.ErrDumpMiss)
-	_, err = s.LookupMovie(ctx, "IPX-535")
-	assert.ErrorIs(t, err, models.ErrDumpMiss)
-	_, err = s.MatchByDisplayID(ctx, "IPX-535")
-	assert.ErrorIs(t, err, models.ErrDumpMiss)
-	_, err = s.Stats(ctx)
+	for _, fn := range []func() error{
+		func() error { _, e := s.LookupByDVDID(ctx, "IPX-535"); return e },
+		func() error { _, e := s.LookupByContentID(ctx, "x"); return e },
+		func() error { _, e := s.LookupMovie(ctx, "IPX-535"); return e },
+		func() error { _, e := s.MatchByDisplayID(ctx, "IPX-535"); return e },
+	} {
+		assert.ErrorIs(t, fn(), models.ErrDumpMiss)
+	}
+	_, err := s.Stats(ctx)
 	assert.Error(t, err)
 	assert.NoError(t, s.Close())
-
-	assert.Equal(t, "unknown_table", sqliteTableName("unknown_table"))
-	assert.Equal(t, "makers", sqliteTableName("makers"))
-	assert.Equal(t, "video_actresses", sqliteTableName("derived_video_actress"))
+	assert.Equal(t, [3]string{"unknown_table", "makers", "video_actresses"}, [3]string{sqliteTableName("unknown_table"), sqliteTableName("makers"), sqliteTableName("derived_video_actress")})
 }
 
 func TestImport_ConcurrentReadWhileImporting(t *testing.T) {
@@ -133,46 +121,34 @@ func TestImport_ConcurrentReadWhileImporting(t *testing.T) {
 		t.Skip("POSIX inode semantics only")
 	}
 	path := seedDump(t, "118ipx00535\tIPX-535")
-	reader := openDump(t, path)
-	ctx := context.Background()
+	reader, ctx := openDump(t, path), context.Background()
 	cid, err := reader.LookupByDVDID(ctx, "IPX-535")
 	require.NoError(t, err)
 	assert.Equal(t, "118ipx00535", cid)
-
-	_, err = Import(ctx, strings.NewReader("COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118abw00013\tABW-013\n\\.\n"), path, ImportOptions{})
+	_, err = Import(ctx, strings.NewReader(copyBlock("derived_video", "content_id, dvd_id", "118abw00013\tABW-013")), path, ImportOptions{})
 	require.NoError(t, err)
 	cid, err = reader.LookupByDVDID(ctx, "IPX-535")
 	require.NoError(t, err)
 	assert.Equal(t, "118ipx00535", cid)
 	_, err = reader.LookupByDVDID(ctx, "ABW-013")
 	assert.ErrorIs(t, err, models.ErrDumpMiss)
-
 	cid, err = openDump(t, path).LookupByDVDID(ctx, "ABW-013")
 	require.NoError(t, err)
 	assert.Equal(t, "118abw00013", cid)
 }
 
 func TestLookupMovieByContentID(t *testing.T) {
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "dump.db")
+	ctx, path := t.Context(), filepath.Join(t.TempDir(), "dump.db")
 	fixture := strings.NewReplacer("118abw00013", mixedCaseContentID, "118abw013", mixedCaseContentID, "ABW-013", `\N`).Replace(fullDump)
 	_, err := Import(ctx, strings.NewReader(fixture), path, ImportOptions{})
 	require.NoError(t, err)
 	alterFixture(t, path, `INSERT INTO videos (content_id, dvd_id, service_code) VALUES ('duplicate', 'ABC-001', 'digital'), ('duplicate', NULL, 'dvd'), ('unique', 'ABC-002', 'dvd')`)
 	store := openDump(t, path)
-
 	movie, err := store.LookupMovieByContentID(ctx, mixedCaseContentID)
 	require.NoError(t, err)
-	assert.Equal(t, mixedCaseContentID, movie.ContentID)
-	assert.Empty(t, movie.DVDID)
-	assert.Equal(t, "You Can't Make A Sound", movie.TitleEn)
-	assert.Equal(t, "Prestige", movie.Maker.NameEn)
-	assert.Len(t, movie.Actresses, 1)
-	assert.Len(t, movie.Categories, 2)
-	assert.Contains(t, movie.TrailerURL, mixedCaseContentID)
+	assert.True(t, movie.ContentID == mixedCaseContentID && movie.DVDID == "" && movie.TitleEn == "You Can't Make A Sound" && movie.Maker.NameEn == "Prestige" && len(movie.Actresses) == 1 && len(movie.Categories) == 2 && strings.Contains(movie.TrailerURL, mixedCaseContentID))
 	_, err = store.LookupMovie(ctx, mixedCaseContentID)
 	require.ErrorIs(t, err, models.ErrDumpMiss)
-
 	movie, err = store.LookupMovieByContentID(ctx, "unique")
 	require.NoError(t, err)
 	assert.Equal(t, "ABC-002", movie.DVDID)
@@ -183,7 +159,6 @@ func TestLookupMovieByContentID(t *testing.T) {
 	}
 	_, err = (*Store)(nil).LookupMovieByContentID(ctx, mixedCaseContentID)
 	require.ErrorIs(t, err, models.ErrDumpMiss)
-
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	_, err = store.LookupMovieByContentID(canceled, mixedCaseContentID)
@@ -191,23 +166,21 @@ func TestLookupMovieByContentID(t *testing.T) {
 }
 
 func TestLookup_ErrorsAndDegradation(t *testing.T) {
-	ctx := context.Background()
-
-	path := seedDump(t, "118ipx00535\tIPX-535")
+	ctx, path := context.Background(), seedDump(t, "118ipx00535\tIPX-535")
 	alterFixture(t, path, "DROP TABLE videos")
 	s := openDump(t, path)
-	for _, err := range []error{
-		func() error { _, e := s.LookupByDVDID(ctx, "IPX-535"); return e }(),
-		func() error { _, e := s.LookupByContentID(ctx, "118ipx00535"); return e }(),
-		func() error { _, e := s.LookupMovie(ctx, "IPX-535"); return e }(),
-		func() error { _, e := s.LookupMovieByContentID(ctx, "118ipx00535"); return e }(),
+	for _, fn := range []func() error{
+		func() error { _, e := s.LookupByDVDID(ctx, "IPX-535"); return e },
+		func() error { _, e := s.LookupByContentID(ctx, "118ipx00535"); return e },
+		func() error { _, e := s.LookupMovie(ctx, "IPX-535"); return e },
+		func() error { _, e := s.LookupMovieByContentID(ctx, "118ipx00535"); return e },
 	} {
+		err := fn()
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, models.ErrDumpMiss)
 	}
 	_, err := s.Stats(ctx)
 	assert.Error(t, err)
-
 	s2 := openDump(t, seedDump(t, "118ipx00535\tIPX-535"))
 	for _, id := range []string{"---", "-", "   ", "!@#"} {
 		_, err = s2.LookupByDVDID(ctx, id)
@@ -215,7 +188,6 @@ func TestLookup_ErrorsAndDegradation(t *testing.T) {
 		_, err = s2.LookupMovie(ctx, id)
 		assert.ErrorIs(t, err, models.ErrDumpMiss)
 	}
-
 	for _, tc := range []struct {
 		name  string
 		stmts []string
@@ -223,17 +195,11 @@ func TestLookup_ErrorsAndDegradation(t *testing.T) {
 	}{
 		{"drop actresses", []string{"DROP TABLE actresses"}, func(t *testing.T, m *models.DumpMovie) { assert.Empty(t, m.Actresses) }},
 		{"drop entities+trailers", []string{"DROP TABLE makers", "DROP TABLE labels", "DROP TABLE series", "DROP TABLE directors", "DROP TABLE video_directors", "DROP TABLE trailers"}, func(t *testing.T, m *models.DumpMovie) {
-			assert.Nil(t, m.Maker)
-			assert.Nil(t, m.Label)
-			assert.Nil(t, m.Series)
-			assert.Nil(t, m.Director)
-			assert.Empty(t, m.TrailerURL)
+			assert.True(t, m.Maker == nil && m.Label == nil && m.Series == nil && m.Director == nil && m.TrailerURL == "")
 		}},
 		{"drop directors", []string{"DROP TABLE directors"}, func(t *testing.T, m *models.DumpMovie) { assert.Nil(t, m.Director) }},
 		{"delete entities", []string{"DELETE FROM makers", "DELETE FROM labels", "DELETE FROM series"}, func(t *testing.T, m *models.DumpMovie) {
-			assert.Nil(t, m.Maker)
-			assert.Nil(t, m.Label)
-			assert.Nil(t, m.Series)
+			assert.True(t, m.Maker == nil && m.Label == nil && m.Series == nil)
 		}},
 		{"delete directors", []string{"DELETE FROM directors"}, func(t *testing.T, m *models.DumpMovie) { assert.Nil(t, m.Director) }},
 		{"drop categories", []string{"DROP TABLE categories"}, func(t *testing.T, m *models.DumpMovie) { assert.Empty(t, m.Categories) }},
@@ -247,7 +213,6 @@ func TestLookup_ErrorsAndDegradation(t *testing.T) {
 			tc.check(t, m)
 		})
 	}
-
 	pMeta := seedDump(t, "118ipx00535\tIPX-535")
 	alterFixture(t, pMeta, "DROP TABLE dump_meta")
 	_, err = openDump(t, pMeta).Stats(ctx)
@@ -255,21 +220,24 @@ func TestLookup_ErrorsAndDegradation(t *testing.T) {
 }
 
 type cancelingReader struct {
-	data     string
-	cancel   context.CancelFunc
-	canceled bool
+	data             string
+	cancel           context.CancelFunc
+	onEOF, triggered bool
 }
 
 func (r *cancelingReader) Read(p []byte) (int, error) {
 	if len(r.data) == 0 {
+		if r.onEOF && !r.triggered {
+			r.cancel()
+			r.triggered = true
+		}
 		return 0, io.EOF
 	}
-	if !r.canceled && strings.Contains(r.data, "FROM stdin;") {
+	if !r.onEOF && !r.triggered && strings.Contains(r.data, "FROM stdin;") {
 		if idx := strings.Index(r.data, "\n"); idx >= 0 {
 			n := copy(p, r.data[:idx+1])
-			r.data = r.data[idx+1:]
+			r.data, r.triggered = r.data[idx+1:], true
 			r.cancel()
-			r.canceled = true
 			return n, nil
 		}
 	}
@@ -278,76 +246,68 @@ func (r *cancelingReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-type cancelOnEOFReader struct {
-	data     string
-	cancel   context.CancelFunc
-	canceled bool
-}
-
-func (r *cancelOnEOFReader) Read(p []byte) (int, error) {
-	if len(r.data) == 0 {
-		if !r.canceled {
-			r.cancel()
-			r.canceled = true
-		}
-		return 0, io.EOF
-	}
-	n := copy(p, r.data)
-	r.data = r.data[n:]
-	return n, nil
-}
-
 func TestImport_PathAndSwapEdgeCases(t *testing.T) {
-	_, err := Import(context.Background(), strings.NewReader(""), "", ImportOptions{})
-	require.ErrorContains(t, err, "path is empty")
-
-	blocker := filepath.Join(t.TempDir(), "blocker")
+	tmp := t.TempDir()
+	blocker := filepath.Join(tmp, "blocker")
 	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
-	_, err = Import(context.Background(), strings.NewReader(""), filepath.Join(blocker, "sub", "db"), ImportOptions{})
-	require.ErrorContains(t, err, "create dump dir")
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err = Import(ctx, strings.NewReader(oneRowDump), filepath.Join(t.TempDir(), "c.db"), ImportOptions{})
-	require.Error(t, err)
-
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	_, err = Import(ctx2, &cancelOnEOFReader{data: oneRowDump, cancel: cancel2}, filepath.Join(t.TempDir(), "f.db"), ImportOptions{})
-	require.ErrorContains(t, err, "insert rows")
-
+	dirPath := filepath.Join(tmp, "sub", "r18dev_dump.db")
+	require.NoError(t, os.MkdirAll(dirPath, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dirPath, "blocker"), []byte("x"), 0o600))
 	var sb strings.Builder
-	sb.WriteString("COPY public.derived_video (content_id, dvd_id) FROM stdin;\n")
 	for i := range importBatchSize {
 		fmt.Fprintf(&sb, "118ipx%05d\tIPX-%d\n", i, i)
 	}
-	sb.WriteString("\\.\n")
-	ctx3, cancel3 := context.WithCancel(context.Background())
-	_, err = Import(ctx3, &cancelOnEOFReader{data: sb.String(), cancel: cancel3}, filepath.Join(t.TempDir(), "m.db"), ImportOptions{})
-	require.ErrorContains(t, err, "write dump_meta")
+	fullBatch := copyBlock("derived_video", "content_id, dvd_id", strings.TrimSuffix(sb.String(), "\n"))
+	canceledCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	swapErr := errors.New("swap blocked")
+	errPath := filepath.Join(tmp, "err.db")
 
-	dirPath := filepath.Join(t.TempDir(), "sub", "r18dev_dump.db")
-	require.NoError(t, os.MkdirAll(dirPath, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dirPath, "blocker"), []byte("x"), 0o600))
-	_, err = Import(context.Background(), strings.NewReader(oneRowDump), dirPath, ImportOptions{})
-	require.ErrorIs(t, err, ErrDumpSwap)
-	assert.ErrorContains(t, err, "rename tmp db")
-
-	okPath := filepath.Join(t.TempDir(), "ok.db")
-	beforeCalled, afterCalled := false, false
-	_, err = Import(context.Background(), strings.NewReader(oneRowDump), okPath, ImportOptions{
+	for _, tc := range []struct {
+		name, path, want string
+		in               func(context.CancelFunc) io.Reader
+		ctx              context.Context
+		opts             ImportOptions
+		wantIs           error
+	}{
+		{"empty path", "", "path is empty", nil, nil, ImportOptions{}, nil},
+		{"create dir", filepath.Join(blocker, "sub", "db"), "create dump dir", nil, nil, ImportOptions{}, nil},
+		{"canceled ctx", filepath.Join(tmp, "c.db"), "", func(context.CancelFunc) io.Reader { return strings.NewReader(oneRowDump) }, canceledCtx, ImportOptions{}, nil},
+		{"insert rows", filepath.Join(tmp, "f.db"), "insert rows", func(c context.CancelFunc) io.Reader {
+			return &cancelingReader{data: oneRowDump, cancel: c, onEOF: true}
+		}, nil, ImportOptions{}, nil},
+		{"write dump_meta", filepath.Join(tmp, "m.db"), "write dump_meta", func(c context.CancelFunc) io.Reader { return &cancelingReader{data: fullBatch, cancel: c, onEOF: true} }, nil, ImportOptions{}, nil},
+		{"rename tmp db", dirPath, "rename tmp db", func(context.CancelFunc) io.Reader { return strings.NewReader(oneRowDump) }, nil, ImportOptions{}, ErrDumpSwap},
+		{"prepare dump swap", errPath, "prepare dump swap", func(context.CancelFunc) io.Reader { return strings.NewReader(oneRowDump) }, nil, ImportOptions{BeforeSwap: func() error { return swapErr }}, swapErr},
+	} {
+		ctx := tc.ctx
+		var cancel context.CancelFunc = func() {}
+		if ctx == nil {
+			ctx, cancel = context.WithCancel(context.Background())
+		}
+		var r io.Reader = strings.NewReader("")
+		if tc.in != nil {
+			r = tc.in(cancel)
+		}
+		_, err := Import(ctx, r, tc.path, tc.opts)
+		require.Error(t, err, tc.name)
+		if tc.want != "" {
+			assert.ErrorContains(t, err, tc.want, tc.name)
+		}
+		if tc.wantIs != nil {
+			assert.ErrorIs(t, err, tc.wantIs, tc.name)
+		}
+		cancel()
+	}
+	assert.NoFileExists(t, errPath+".tmp")
+	okPath, beforeCalled, afterCalled := filepath.Join(tmp, "ok.db"), false, false
+	_, err := Import(context.Background(), strings.NewReader(oneRowDump), okPath, ImportOptions{
 		BeforeSwap: func() error { beforeCalled = true; _, e := os.Stat(okPath + ".tmp"); return e },
 		AfterSwap:  func() { afterCalled = true },
 	})
 	require.NoError(t, err)
 	assert.True(t, beforeCalled && afterCalled)
 	assert.FileExists(t, okPath)
-
-	want := errors.New("swap blocked")
-	errPath := filepath.Join(t.TempDir(), "err.db")
-	_, err = Import(context.Background(), strings.NewReader(oneRowDump), errPath, ImportOptions{BeforeSwap: func() error { return want }})
-	require.ErrorIs(t, err, want)
-	assert.ErrorContains(t, err, "prepare dump swap")
-	assert.NoFileExists(t, errPath+".tmp")
 }
 
 func TestRowsErr_CategoriesAndLoadMeta(t *testing.T) {
@@ -361,7 +321,6 @@ func TestRowsErr_CategoriesAndLoadMeta(t *testing.T) {
 	require.ErrorContains(t, err, "cat iter err")
 	_, err = s1.loadMeta(context.Background())
 	require.ErrorContains(t, err, "meta iter err")
-
 	s2 := &Store{db: openStubDB(t, func(context.Context, string) (driver.Rows, error) {
 		return &stubSQLRows{cols: []string{"key"}, rows: [][]driver.Value{{"source_url"}}}, nil
 	})}
@@ -369,48 +328,41 @@ func TestRowsErr_CategoriesAndLoadMeta(t *testing.T) {
 	require.ErrorContains(t, err, "scan dump_meta")
 }
 
-type openProbeConnector struct {
-	conn  *openProbeConn
-	probe func(context.Context) error
-	calls atomic.Int64
+type openProbe struct {
+	connectProbe, pingProbe func(context.Context) error
+	calls, pings, closes    atomic.Int64
 }
 
-func (c *openProbeConnector) Connect(ctx context.Context) (driver.Conn, error) {
-	c.calls.Add(1)
-	if c.probe != nil {
-		if err := c.probe(ctx); err != nil {
+type openProbeConnector struct{ p *openProbe }
+
+func (c openProbeConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	c.p.calls.Add(1)
+	if c.p.connectProbe != nil {
+		if err := c.p.connectProbe(ctx); err != nil {
 			return nil, err
 		}
 	}
-	return c.conn, nil
+	return c.p, nil
 }
-func (c *openProbeConnector) Driver() driver.Driver          { return c }
-func (*openProbeConnector) Open(string) (driver.Conn, error) { return nil, errors.New("unexpected") }
-
-type openProbeConn struct {
-	probe  func(context.Context) error
-	pings  atomic.Int64
-	closes atomic.Int64
-}
-
-func (c *openProbeConn) Ping(ctx context.Context) error {
-	c.pings.Add(1)
-	if c.probe != nil {
-		return c.probe(ctx)
+func (c openProbeConnector) Driver() driver.Driver  { return c.p }
+func (*openProbe) Open(string) (driver.Conn, error) { return nil, errors.New("unexpected") }
+func (p *openProbe) Ping(ctx context.Context) error {
+	p.pings.Add(1)
+	if p.pingProbe != nil {
+		return p.pingProbe(ctx)
 	}
 	return ctx.Err()
 }
-func (c *openProbeConn) Close() error                      { c.closes.Add(1); return nil }
-func (*openProbeConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unexpected") }
-func (*openProbeConn) Begin() (driver.Tx, error)           { return nil, errors.New("unexpected") }
+func (p *openProbe) Close() error                      { p.closes.Add(1); return nil }
+func (*openProbe) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unexpected") }
+func (*openProbe) Begin() (driver.Tx, error)           { return nil, errors.New("unexpected") }
 
 func TestOpenContext_ReadinessAndOpenFailure(t *testing.T) {
 	for _, phase := range []string{"connect", "ping"} {
 		ctx, cancel := context.WithCancel(context.Background())
 		entered, release := make(chan context.Context, 1), make(chan struct{})
 		unblock := sync.OnceFunc(func() { close(release) })
-		conn := &openProbeConn{}
-		connector := &openProbeConnector{conn: conn}
+		p := &openProbe{}
 		wait := func(got context.Context) error {
 			entered <- got
 			select {
@@ -423,12 +375,11 @@ func TestOpenContext_ReadinessAndOpenFailure(t *testing.T) {
 			}
 		}
 		if phase == "connect" {
-			connector.probe = wait
+			p.connectProbe = wait
 		} else {
-			conn.probe = wait
+			p.pingProbe = wait
 		}
-		db := sql.OpenDB(connector)
-		result := make(chan error, 1)
+		db, result := sql.OpenDB(openProbeConnector{p}), make(chan error, 1)
 		go func() {
 			store, err := openContextWithOpenDB(ctx, "synthetic.db", func(_, _ string) (*sql.DB, error) { return db, nil })
 			if store != nil {
@@ -452,36 +403,24 @@ func TestOpenContext_ReadinessAndOpenFailure(t *testing.T) {
 		}
 		unblock()
 		require.ErrorContains(t, db.PingContext(context.Background()), "database is closed")
-		require.EqualValues(t, 1, connector.calls.Load())
-		if phase == "ping" {
-			require.EqualValues(t, 1, conn.pings.Load())
-			require.EqualValues(t, 1, conn.closes.Load())
-		} else {
-			require.Zero(t, conn.pings.Load())
-			require.Zero(t, conn.closes.Load())
-		}
+		wantPing := map[bool]int64{true: 1, false: 0}[phase == "ping"]
+		require.Equal(t, [3]int64{1, wantPing, wantPing}, [3]int64{p.calls.Load(), p.pings.Load(), p.closes.Load()})
 	}
-
 	failure := errors.New("synthetic open failure")
 	store, err := openContextWithOpenDB(context.Background(), "synthetic.db", func(drv, dsn string) (*sql.DB, error) {
-		require.Equal(t, "sqlite3", drv)
-		require.Equal(t, "file:synthetic.db?mode=ro&_busy_timeout=5000", dsn)
+		require.Equal(t, [2]string{"sqlite3", "file:synthetic.db?mode=ro&_busy_timeout=5000"}, [2]string{drv, dsn})
 		return nil, failure
 	})
-	require.Nil(t, store)
+	require.True(t, store == nil)
 	require.ErrorIs(t, err, failure)
 	require.ErrorContains(t, err, "open dump db")
 }
 
 func TestStoreMarkerOwnershipAndPadding(t *testing.T) {
 	ctx := context.Background()
-	for _, tc := range []struct{ query, cid, dvd string }{
-		{"t28123h", "9t28123h", "T28-123-HD"},
-		{"t2800123h", "9t28123h", "T-28123-HD"},
-		{"55t28123h", "874t28123h", "T-28123-HD"},
-	} {
-		require.Contains(t, ContentIDCandidatesWithMarker(tc.query), tc.cid)
-		matches, err := openDump(t, seedDump(t, tc.cid+"\t"+tc.dvd)).MatchByDisplayID(ctx, tc.query)
+	for _, tc := range [][3]string{{"t28123h", "9t28123h", "T28-123-HD"}, {"t2800123h", "9t28123h", "T-28123-HD"}, {"55t28123h", "874t28123h", "T-28123-HD"}} {
+		require.Contains(t, ContentIDCandidatesWithMarker(tc[0]), tc[1])
+		matches, err := openDump(t, seedDump(t, tc[1]+"\t"+tc[2])).MatchByDisplayID(ctx, tc[0])
 		require.ErrorIs(t, err, models.ErrDumpMiss)
 		require.Empty(t, matches)
 	}
@@ -490,17 +429,12 @@ func TestStoreMarkerOwnershipAndPadding(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, cid, matches[0].ContentID)
 	}
-	for _, tc := range []struct{ query, cid, dvd string }{
-		{"1rct156h", "1rct00156h", "RCT-156-HD"},
-		{"9t28123h", "9t2800123h", "T28-123-HD"},
-		{"1t28123h", "1t2800123h", "T28-123-HD"},
-		{"h_003t28123h", "h_003t2800123h", "T28-123-HD"},
-	} {
-		require.True(t, dumpRawMarkerEqual(tc.cid, tc.query))
-		if !strings.HasPrefix(tc.query, "h_") {
-			matches, err := openDump(t, seedDump(t, tc.cid+"\t"+tc.dvd)).MatchByDisplayID(ctx, tc.query)
+	for _, tc := range [][3]string{{"1rct156h", "1rct00156h", "RCT-156-HD"}, {"9t28123h", "9t2800123h", "T28-123-HD"}, {"1t28123h", "1t2800123h", "T28-123-HD"}, {"h_003t28123h", "h_003t2800123h", "T28-123-HD"}} {
+		require.True(t, dumpRawMarkerEqual(tc[1], tc[0]))
+		if !strings.HasPrefix(tc[0], "h_") {
+			matches, err := openDump(t, seedDump(t, tc[1]+"\t"+tc[2])).MatchByDisplayID(ctx, tc[0])
 			require.NoError(t, err)
-			require.Equal(t, tc.cid, matches[0].ContentID)
+			require.Equal(t, tc[1], matches[0].ContentID)
 		}
 	}
 	for _, pair := range [][2]string{
@@ -510,8 +444,7 @@ func TestStoreMarkerOwnershipAndPadding(t *testing.T) {
 	} {
 		require.False(t, dumpRawMarkerEqual(pair[0], pair[1]) || dumpRawMarkerEqual(pair[1], pair[0]))
 	}
-	require.True(t, dumpRawMarkerEqual(" 55t28123h ", "55T28123H"))
-	require.True(t, dumpRawMarkerEqual("h_003rct156h", "h_003rct00156h"))
+	require.True(t, dumpRawMarkerEqual(" 55t28123h ", "55T28123H") && dumpRawMarkerEqual("h_003rct156h", "h_003rct00156h"))
 }
 
 const matchFixture = "118ipx00535\tIPX-535\t2019-01-01\tdigital\nlulu00441\t\\N\t2026-07-03\tdigital\nlulu441\t\\N\t2026-07-07\tmono"
@@ -521,18 +454,8 @@ func TestMatchByDisplayID_DatabaseFailuresAndLookups(t *testing.T) {
 		query, install, restore, stage, cause string
 		wantIDs                               []string
 	}{
-		{
-			"IPX-535",
-			`ALTER TABLE videos RENAME COLUMN dvd_id_norm TO fixture_dvd_id_norm`,
-			`ALTER TABLE videos RENAME COLUMN fixture_dvd_id_norm TO dvd_id_norm`,
-			"dump dvd_id lookup failed for", "no such column: dvd_id_norm", []string{"118ipx00535"},
-		},
-		{
-			"LULU-441",
-			`ALTER TABLE videos RENAME TO match_fixture_videos; CREATE VIEW videos AS SELECT content_id, dvd_id, dvd_id_norm, CASE WHEN content_id = 'lulu00441' THEN abs(-9223372036854775808) ELSE release_date END AS release_date, service_code FROM match_fixture_videos`,
-			`DROP VIEW videos; ALTER TABLE match_fixture_videos RENAME TO videos`,
-			`dump candidate lookup failed for "LULU-441": dump content_id lookup failed:`, "integer overflow", []string{"lulu00441", "lulu441"},
-		},
+		{"IPX-535", `ALTER TABLE videos RENAME COLUMN dvd_id_norm TO fixture_dvd_id_norm`, `ALTER TABLE videos RENAME COLUMN fixture_dvd_id_norm TO dvd_id_norm`, "dump dvd_id lookup failed for", "no such column: dvd_id_norm", []string{"118ipx00535"}},
+		{"LULU-441", `ALTER TABLE videos RENAME TO match_fixture_videos; CREATE VIEW videos AS SELECT content_id, dvd_id, dvd_id_norm, CASE WHEN content_id = 'lulu00441' THEN abs(-9223372036854775808) ELSE release_date END AS release_date, service_code FROM match_fixture_videos`, `DROP VIEW videos; ALTER TABLE match_fixture_videos RENAME TO videos`, `dump candidate lookup failed for "LULU-441": dump content_id lookup failed:`, "integer overflow", []string{"lulu00441", "lulu441"}},
 	} {
 		path := seedDumpFullCols(t, matchFixture)
 		hs := openDump(t, path)
@@ -544,32 +467,23 @@ func TestMatchByDisplayID_DatabaseFailuresAndLookups(t *testing.T) {
 		}
 		require.Equal(t, tc.wantIDs, ids)
 		require.NoError(t, hs.Close())
-
 		alterFixture(t, path, tc.install)
-		before, err := os.ReadFile(path)
-		require.NoError(t, err)
-		store := openDump(t, path)
+		before, store := readFileBytes(t, path), openDump(t, path)
 		matches, err := store.MatchByDisplayID(t.Context(), tc.query)
 		require.Nil(t, matches)
 		require.ErrorContains(t, err, tc.stage)
 		require.ErrorContains(t, err, tc.cause)
 		require.NotErrorIs(t, err, models.ErrDumpMiss)
 		require.NotErrorIs(t, err, models.ErrDumpNoDVDID)
-		after, err := os.ReadFile(path)
-		require.NoError(t, err)
-		require.Equal(t, before, after)
-
+		require.Equal(t, before, readFileBytes(t, path))
 		alterFixture(t, path, tc.restore)
 		recovered, err := store.MatchByDisplayID(t.Context(), tc.query)
 		require.NoError(t, err)
 		require.Equal(t, healthy, recovered)
 	}
-
 	matches, err := openDump(t, seedDump(t, "55t28123zh\t\\N")).MatchByDisplayID(context.Background(), "T-28123-Z-HD")
 	require.NoError(t, err)
-	require.Len(t, matches, 1)
-	assert.Equal(t, "55t28123zh", matches[0].ContentID)
-
+	require.True(t, len(matches) == 1 && matches[0].ContentID == "55t28123zh")
 	ms := openDump(t, seedDumpFullCols(t, matchFixture))
 	_, err = ms.MatchByDisplayID(context.Background(), "NOPE-999")
 	assert.ErrorIs(t, err, models.ErrDumpMiss)
@@ -584,8 +498,7 @@ func newFaultyStore(t *testing.T, mode string) *Store {
 		if badcols {
 			return &stubSQLRows{cols: []string{"content_id", "dvd_id"}, rows: [][]driver.Value{{"118ipx00535", "IPX-535"}}}
 		}
-		cols := []string{"content_id", "dvd_id", "release_date", "service_code"}
-		row := []driver.Value{"118ipx00535", "IPX-535", "2013-03-01", "digital"}
+		cols, row := []string{"content_id", "dvd_id", "release_date", "service_code"}, []driver.Value{"118ipx00535", "IPX-535", "2013-03-01", "digital"}
 		if withVariants {
 			cols, row = append(cols, "variants"), append(row, int64(1))
 		}
@@ -611,17 +524,16 @@ func TestSelectDVDRow_FaultsAndPaddedRemasterLookup(t *testing.T) {
 	require.ErrorContains(t, err, "scan")
 	_, err = newFaultyStore(t, "normFailingErr").LookupByDVDID(context.Background(), "IPX-535")
 	require.ErrorContains(t, err, "simulated iteration failure")
-
 	store := openDump(t, seedDump(t, "1rct00156h\tRCT-156-HD\ndv00818ai\tDV-818-AI\nabc00001h\tABC-001-HD\n9t28123h\tT28-123-HD\n5125abeauty00123h\tABEAUTY-123-HD"))
-	for _, tc := range []struct{ query, cid string }{
+	for _, tc := range [][2]string{
 		{"RCT-00156-HD", "1rct00156h"}, {"RCT.156.HD", "1rct00156h"}, {"RCT.00156.HD", "1rct00156h"},
 		{"RCT_00156_HD", "1rct00156h"}, {"DV.00818.AI", "dv00818ai"}, {"RCT-00156H", "1rct00156h"},
 		{"DV-00818AI", "dv00818ai"}, {"ABC-00001H", "abc00001h"}, {"T28-00123H", "9t28123h"},
 		{"ABEAUTY.00123.HD", "5125abeauty00123h"}, {"ABEAUTY-123H", "5125abeauty00123h"},
 	} {
-		m, err := store.LookupMovie(context.Background(), tc.query)
-		require.NoError(t, err, tc.query)
-		assert.Equal(t, tc.cid, m.ContentID, tc.query)
+		m, err := store.LookupMovie(context.Background(), tc[0])
+		require.NoError(t, err, tc[0])
+		assert.Equal(t, tc[1], m.ContentID, tc[0])
 	}
 	assert.Contains(t, dumpNormKeys("ABC-00000-HD"), "ABC000HD")
 	assert.Equal(t, []string{"RCT00156"}, dumpNormKeys("RCT-00156"))

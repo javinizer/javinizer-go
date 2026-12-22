@@ -22,12 +22,13 @@ func refusingSubtitleProof(string, os.FileInfo) error  { return errAdmissionProo
 func acceptingSubtitleProof(string, os.FileInfo) error { return nil }
 
 func verifiedSubtitleTestPlan() *OrganizePlan {
-	return &OrganizePlan{
-		Match:      models.FileMatchInfo{MovieID: "ABC-123", Path: "/source/ABC-123.mp4", Name: "ABC-123.mp4", Extension: ".mp4"},
-		TargetDir:  "/dest/ABC-123",
-		TargetFile: "ABC-123.mp4",
-		TargetPath: "/dest/ABC-123/ABC-123.mp4",
-	}
+	return &OrganizePlan{Match: models.FileMatchInfo{MovieID: "ABC-123", Path: "/source/ABC-123.mp4", Name: "ABC-123.mp4", Extension: ".mp4"}, TargetDir: "/dest/ABC-123", TargetFile: "ABC-123.mp4", TargetPath: "/dest/ABC-123/ABC-123.mp4"}
+}
+
+func runSubtitles(fs afero.Fs, plan *OrganizePlan, lane subtitleInstall) *OrganizeResult {
+	res := &OrganizeResult{}
+	NewOrganizer(fs, &Config{MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, nil, nil).handleSubtitles(plan, res, lane)
+	return res
 }
 
 func probeAdmittedFixture(t *testing.T) (*Organizer, string, string, string, string) {
@@ -35,11 +36,7 @@ func probeAdmittedFixture(t *testing.T) (*Organizer, string, string, string, str
 	dir := t.TempDir()
 	src, sub := filepath.Join(dir, "ABC-123.mkv"), filepath.Join(dir, "ABC-123.srt")
 	seedOS(t, map[string]string{src: "video", sub: "subtitle"})
-	org := NewOrganizer(afero.NewOsFs(), &Config{
-		FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true,
-		OperationMode: operationmode.OperationModeOrganize,
-		MoveSubtitles: true, SubtitleExtensions: []string{".srt"},
-	}, nil, nil)
+	org := NewOrganizer(afero.NewOsFs(), &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, nil, nil)
 	return org, src, sub, filepath.Join(dir, "out"), dir
 }
 
@@ -59,6 +56,12 @@ func subtitleResultFor(result *OrganizeResult, original string) *SubtitleResult 
 	return nil
 }
 
+func TestExtractLanguageCode_NonMatchingPrefix(t *testing.T) {
+	sh := &subtitleHandler{}
+	assert.Equal(t, "", sh.extractLanguageCode("other.srt", "IPX-123"))
+	assert.Equal(t, "", sh.extractLanguageCode("abc.srt", "IPX-123"))
+}
+
 func TestSubtitleHandler_FindSubtitles(t *testing.T) {
 	handler := newSubtitleHandler(afero.NewOsFs(), []string{".srt", ".ass", ".ssa", ".smi", ".vtt"})
 	dir := t.TempDir()
@@ -74,56 +77,38 @@ func TestSubtitleHandler_FindSubtitles(t *testing.T) {
 	for _, m := range matches {
 		got[filepath.Base(m.OriginalPath)] = m.Language
 	}
-	assert.Equal(t, map[string]string{
-		"IPX-535.srt": "", "IPX-535.eng.srt": "english",
-		"IPX-535.japanese.srt": "japanese", "IPX-535.chi.ass": "chinese",
-	}, got)
+	assert.Equal(t, map[string]string{"IPX-535.srt": "", "IPX-535.eng.srt": "english", "IPX-535.japanese.srt": "japanese", "IPX-535.chi.ass": "chinese"}, got)
 	assert.Empty(t, handler.FindSubtitles(models.FileMatchInfo{Path: "/nonexistent/path/video.mp4", Name: "video.mp4", Extension: ".mp4"}))
 }
 
 func TestOrganize_UsesHandleSubtitlesForCopyPath(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	seedMem(t, fs, map[string]string{"/source/ABC-123.mp4": "video", "/source/ABC-123.srt": "subtitle"})
-	org := NewOrganizer(fs, &Config{
-		MoveSubtitles: true, SubtitleExtensions: []string{".srt"},
-		FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}, nil, nil)
+	org := NewOrganizer(fs, &Config{MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize}, nil, nil)
 	res, err := org.Organize(context.Background(), newCmd("ABC-123", "/source/ABC-123.mp4", "/dest", false))
 	require.NoError(t, err)
 	assert.True(t, res.Moved)
 	require.Len(t, res.Subtitles, 1)
-	assert.True(t, res.Subtitles[0].Copied)
-	assert.False(t, res.Subtitles[0].Moved)
+	assert.True(t, res.Subtitles[0].Copied && !res.Subtitles[0].Moved)
 }
 
 func TestHandleSubtitles_DuplicateBlockedAfterWinnerRefusal(t *testing.T) {
 	for name, lane := range map[string]subtitleInstall{"move": subtitleMoveInstall, "copy": subtitleCopyInstall} {
 		t.Run(name, func(t *testing.T) {
 			fs := afero.NewMemMapFs()
-			srcFirst, srcSecond := filepath.Join("/", "source", "ABC-123.en.srt"), filepath.Join("/", "source", "ABC-123.eng.srt")
-			dest := filepath.Join("/", "dest", "ABC-123", "ABC-123.eng.srt")
+			srcFirst, srcSecond, dest := filepath.Join("/", "source", "ABC-123.en.srt"), filepath.Join("/", "source", "ABC-123.eng.srt"), filepath.Join("/", "dest", "ABC-123", "ABC-123.eng.srt")
 			seedMem(t, fs, map[string]string{srcFirst: "first english", srcSecond: "second english"})
 			require.NoError(t, fs.MkdirAll(filepath.Dir(dest), 0o777))
-
 			plan := verifiedSubtitleTestPlan()
-			plan.BindVerifiedSubtitleSources(map[string]fsutil.VerifiedSourceProof{
-				filepath.Clean(srcFirst):  refusingSubtitleProof,
-				filepath.Clean(srcSecond): acceptingSubtitleProof,
-			})
-			res := &OrganizeResult{}
-			NewOrganizer(fs, &Config{MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, nil, nil).handleSubtitles(plan, res, lane)
-
+			plan.BindVerifiedSubtitleSources(map[string]fsutil.VerifiedSourceProof{filepath.Clean(srcFirst): refusingSubtitleProof, filepath.Clean(srcSecond): acceptingSubtitleProof})
+			res := runSubtitles(fs, plan, lane)
 			require.Len(t, res.Subtitles, 2)
 			winner, dup := res.Subtitles[0], res.Subtitles[1]
 			require.Equal(t, srcFirst, winner.OriginalPath)
 			require.ErrorIs(t, winner.Error, errAdmissionProofRefused)
 			require.ErrorIs(t, winner.Error, fsutil.ErrTakeAsideForeign)
 			assert.False(t, winner.Moved || winner.Copied || winner.Skipped)
-			require.Equal(t, srcSecond, dup.OriginalPath)
-			assert.True(t, dup.Skipped)
-			assert.NoError(t, dup.Error)
-			assert.False(t, dup.Moved || dup.Copied)
+			assert.True(t, dup.OriginalPath == srcSecond && dup.Skipped && dup.Error == nil && !dup.Moved && !dup.Copied)
 			assertExists(t, fs, dest, false)
 			assertFileContent(t, fs, srcFirst, "first english")
 			assertFileContent(t, fs, srcSecond, "second english")
@@ -145,38 +130,28 @@ func TestSubtitleInstallRunVerifiedTwinArm(t *testing.T) {
 		},
 	}
 	gotID, err := inst.run(afero.NewMemMapFs(), "/source.srt", "/dest.srt", acceptingSubtitleProof)
-	assert.Equal(t, 1, calls)
-	assert.Nil(t, gotID)
+	assert.True(t, calls == 1 && gotID == nil)
 	assert.ErrorIs(t, err, sentinel)
 }
 
 func TestPlanSubtitleMovesAndFreeze(t *testing.T) {
-	t.Run("enumerates without mutating", func(t *testing.T) {
-		org, src, sub, dest, _ := probeAdmittedFixture(t)
-		plan := probeAdmittedPlan(t, org, src, dest, true)
-		moves := org.PlanSubtitleMoves(plan)
-		require.Len(t, moves, 1)
-		assert.Equal(t, sub, moves[0].OriginalPath)
-		assert.Equal(t, filepath.Join(dest, "ABC-123", "ABC-123.srt"), moves[0].NewPath)
-		assert.False(t, moves[0].Moved || moves[0].Copied)
-		require.FileExists(t, sub)
-		assert.Nil(t, org.PlanSubtitleMoves(nil))
-	})
+	org, src, sub, dest, dir := probeAdmittedFixture(t)
+	plan := probeAdmittedPlan(t, org, src, dest, true)
+	moves := org.PlanSubtitleMoves(plan)
+	require.Len(t, moves, 1)
+	assert.True(t, moves[0].OriginalPath == sub && moves[0].NewPath == filepath.Join(dest, "ABC-123", "ABC-123.srt") && !moves[0].Moved && !moves[0].Copied)
+	require.FileExists(t, sub)
+	assert.Nil(t, org.PlanSubtitleMoves(nil))
 
-	t.Run("second probe keeps frozen enumeration", func(t *testing.T) {
-		org, src, sub, dest, dir := probeAdmittedFixture(t)
-		plan := probeAdmittedPlan(t, org, src, dest, true)
-		require.Len(t, org.PlanSubtitleMoves(plan), 1)
-		late := filepath.Join(dir, "ABC-123.jpn.srt")
-		require.NoError(t, os.WriteFile(late, []byte("late subtitle"), 0o600))
-		moves := org.PlanSubtitleMoves(plan)
-		require.Len(t, moves, 1)
-		assert.Equal(t, sub, moves[0].OriginalPath)
-		res, err := org.ExecuteOrganizePlan(plan, true, LinkModeNone)
-		require.NoError(t, err)
-		assert.True(t, subtitleResultFor(res, late).Skipped)
-		require.FileExists(t, late)
-	})
+	late := filepath.Join(dir, "ABC-123.jpn.srt")
+	require.NoError(t, os.WriteFile(late, []byte("late subtitle"), 0o600))
+	moves = org.PlanSubtitleMoves(plan)
+	require.Len(t, moves, 1)
+	assert.Equal(t, sub, moves[0].OriginalPath)
+	res, err := org.ExecuteOrganizePlan(plan, true, LinkModeNone)
+	require.NoError(t, err)
+	assert.True(t, subtitleResultFor(res, late).Skipped)
+	require.FileExists(t, late)
 }
 
 func admitSnapshotProof(t *testing.T, fs afero.Fs, path string) fsutil.VerifiedSourceProof {
@@ -189,8 +164,7 @@ func admitSnapshotProof(t *testing.T, fs afero.Fs, path string) fsutil.VerifiedS
 			return fmt.Errorf("%s names a non-regular entry", path)
 		}
 		dev, ino, strong := fsutil.BoundObjectIdentity(fs, probed, info)
-		if (admStrong && (!strong || dev != admDev || ino != admIno)) ||
-			info.Size() != admitted.Size() || !info.ModTime().Equal(admitted.ModTime()) {
+		if (admStrong && (!strong || dev != admDev || ino != admIno)) || info.Size() != admitted.Size() || !info.ModTime().Equal(admitted.ModTime()) {
 			return fmt.Errorf("%s names a different object", path)
 		}
 		return nil
@@ -221,7 +195,6 @@ func TestVerifiedSourceProofDispatchRefusal(t *testing.T) {
 func TestProbeSubtitleAdmissionGuards(t *testing.T) {
 	for _, move := range []bool{true, false} {
 		mode := map[bool]string{false: "copy", true: "move"}[move]
-
 		t.Run("non-regular/"+mode, func(t *testing.T) {
 			org, src, sub, dest, dir := probeAdmittedFixture(t)
 			aside := filepath.Join(dir, "detached-subtitle.srt")
@@ -235,8 +208,7 @@ func TestProbeSubtitleAdmissionGuards(t *testing.T) {
 			require.NoError(t, err)
 			frozen := subtitleResultFor(res, sub)
 			require.NotNil(t, frozen)
-			assert.True(t, frozen.Skipped)
-			assert.False(t, frozen.Moved || frozen.Copied)
+			assert.True(t, frozen.Skipped && !frozen.Moved && !frozen.Copied)
 			assertSymlink(t, sub)
 			require.NoFileExists(t, filepath.Join(dest, "ABC-123", "ABC-123.srt"))
 			assertFileContent(t, afero.NewOsFs(), aside, "subtitle")
@@ -250,19 +222,14 @@ func TestProbeSubtitleAdmissionGuards(t *testing.T) {
 			plan.BindSubtitleAdmissionSet([]string{sub})
 			late := filepath.Join(dir, "ABC-123.jpn.srt")
 			require.NoError(t, os.WriteFile(late, []byte("late subtitle"), 0o600))
-			moves := org.PlanSubtitleMoves(plan)
-			require.Len(t, moves, 1)
-			assert.Equal(t, sub, moves[0].OriginalPath)
+			require.Len(t, org.PlanSubtitleMoves(plan), 1)
 			require.NoError(t, os.WriteFile(late, []byte("swap payload"), 0o600))
-
 			res, err := org.ExecuteOrganizePlan(plan, move, LinkModeNone)
 			require.NoError(t, err)
 			require.Len(t, res.Subtitles, 2)
 			admitted, frozen := subtitleResultFor(res, sub), subtitleResultFor(res, late)
-			assert.True(t, admitted.Moved || admitted.Copied)
-			assert.False(t, admitted.Skipped)
-			assert.True(t, frozen.Skipped)
-			assert.False(t, frozen.Moved || frozen.Copied)
+			assert.True(t, (admitted.Moved || admitted.Copied) && !admitted.Skipped)
+			assert.True(t, frozen.Skipped && !frozen.Moved && !frozen.Copied)
 			targetStem := filepath.Join(dest, "ABC-123", "ABC-123")
 			assertFileContent(t, afero.NewOsFs(), targetStem+".srt", "subtitle")
 			require.NoFileExists(t, targetStem+".jpn.srt")
@@ -281,8 +248,7 @@ func TestProbeSubtitleAdmissionGuards(t *testing.T) {
 			res, err := org.ExecuteOrganizePlan(plan, move, LinkModeNone)
 			require.NoError(t, err)
 			require.Len(t, res.Subtitles, 1)
-			assert.True(t, res.Subtitles[0].Skipped)
-			assert.False(t, res.Subtitles[0].Moved || res.Subtitles[0].Copied)
+			assert.True(t, res.Subtitles[0].Skipped && !res.Subtitles[0].Moved && !res.Subtitles[0].Copied)
 			require.NoFileExists(t, subTarget)
 			require.FileExists(t, sub)
 			require.FileExists(t, res.NewPath)
@@ -290,7 +256,7 @@ func TestProbeSubtitleAdmissionGuards(t *testing.T) {
 	}
 }
 
-func TestOrganizePlanBindSubtitleAdmissionSetSetterSemantics(t *testing.T) {
+func TestOrganizePlanBindSubtitleAdmissionSetAndRegularProbe(t *testing.T) {
 	plan := &OrganizePlan{}
 	plan.BindSubtitleAdmissionSet(nil)
 	assert.Nil(t, plan.subtitleAdmissionSet)
@@ -302,9 +268,7 @@ func TestOrganizePlanBindSubtitleAdmissionSetSetterSemantics(t *testing.T) {
 	plan.BindSubtitleAdmissionSet([]string{})
 	require.NotNil(t, plan.subtitleAdmissionSet)
 	assert.Empty(t, plan.subtitleAdmissionSet)
-}
 
-func TestProbeSubtitleSourceRegularLookupFailureKeepsEntry(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	assert.True(t, probeSubtitleSourceRegular(mem, "/does-not-exist.srt"))
 	assert.True(t, probeSubtitleSourceRegular(struct{ afero.Fs }{mem}, "/does-not-exist.srt"))
@@ -357,18 +321,15 @@ func TestSubtitleSourceSelectionPolicy(t *testing.T) {
 }
 
 func TestHandleSubtitles_BoundProof(t *testing.T) {
+	const src, dst = "/source/ABC-123.srt", "/dest/ABC-123/ABC-123.srt"
 	for name, lane := range map[string]subtitleInstall{"move": subtitleMoveInstall, "copy": subtitleCopyInstall} {
 		t.Run("refusal/"+name, func(t *testing.T) {
 			fs := afero.NewMemMapFs()
-			const src, dst = "/source/ABC-123.srt", "/dest/ABC-123/ABC-123.srt"
 			seedMem(t, fs, map[string]string{src: "admitted subtitle"})
 			require.NoError(t, fs.MkdirAll("/dest/ABC-123", 0o777))
-			org := NewOrganizer(fs, &Config{MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, nil, nil)
-
 			plan := verifiedSubtitleTestPlan()
 			plan.BindVerifiedSubtitleSources(map[string]fsutil.VerifiedSourceProof{filepath.Clean(src): refusingSubtitleProof})
-			res := &OrganizeResult{}
-			org.handleSubtitles(plan, res, lane)
+			res := runSubtitles(fs, plan, lane)
 			require.Len(t, res.Subtitles, 1)
 			require.ErrorIs(t, res.Subtitles[0].Error, errAdmissionProofRefused)
 			require.ErrorIs(t, res.Subtitles[0].Error, fsutil.ErrTakeAsideForeign)
@@ -376,13 +337,11 @@ func TestHandleSubtitles_BoundProof(t *testing.T) {
 			assertExists(t, fs, dst, false)
 			assertFileContent(t, fs, src, "admitted subtitle")
 
-			legacyRes := &OrganizeResult{}
-			org.handleSubtitles(verifiedSubtitleTestPlan(), legacyRes, lane)
+			legacyRes := runSubtitles(fs, verifiedSubtitleTestPlan(), lane)
 			require.Len(t, legacyRes.Subtitles, 1)
 			require.NoError(t, legacyRes.Subtitles[0].Error)
 			assertFileContent(t, fs, dst, "admitted subtitle")
-			assert.Equal(t, lane.copied, legacyRes.Subtitles[0].Copied)
-			assert.Equal(t, !lane.copied, legacyRes.Subtitles[0].Moved)
+			assert.True(t, legacyRes.Subtitles[0].Copied == lane.copied && legacyRes.Subtitles[0].Moved == !lane.copied)
 			if lane.copied {
 				assertExists(t, fs, src, true)
 			}
@@ -390,18 +349,15 @@ func TestHandleSubtitles_BoundProof(t *testing.T) {
 
 		t.Run("acceptance/"+name, func(t *testing.T) {
 			fs := afero.NewMemMapFs()
-			const src, dst = "/source/ABC-123.srt", "/dest/ABC-123/ABC-123.srt"
 			seedMem(t, fs, map[string]string{src: "admitted subtitle"})
 			require.NoError(t, fs.MkdirAll("/dest/ABC-123", 0o777))
 			plan := verifiedSubtitleTestPlan()
 			plan.BindVerifiedSubtitleSources(map[string]fsutil.VerifiedSourceProof{filepath.Clean(src): acceptingSubtitleProof})
-			res := &OrganizeResult{}
-			NewOrganizer(fs, &Config{MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, nil, nil).handleSubtitles(plan, res, lane)
+			res := runSubtitles(fs, plan, lane)
 			require.Len(t, res.Subtitles, 1)
 			require.NoError(t, res.Subtitles[0].Error)
 			assertFileContent(t, fs, dst, "admitted subtitle")
-			assert.Equal(t, lane.copied, res.Subtitles[0].Copied)
-			assert.Equal(t, !lane.copied, res.Subtitles[0].Moved)
+			assert.True(t, res.Subtitles[0].Copied == lane.copied && res.Subtitles[0].Moved == !lane.copied)
 			assertExists(t, fs, src, lane.copied)
 		})
 	}

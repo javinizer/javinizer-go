@@ -24,48 +24,44 @@ func newActressMergeSetup(t *testing.T, target, source *models.Actress) (*Model,
 	repo := database.NewActressRepository(db)
 	require.NoError(t, repo.Create(t.Context(), target))
 	require.NoError(t, repo.Create(t.Context(), source))
-	model := New(TUIModelConfig{})
-	model.SetActressRepo(repo)
-	model.actressMerge.open()
-	model.actressMerge.targetInput.SetValue(strconv.FormatUint(uint64(target.ID), 10))
-	model.actressMerge.sourceInput.SetValue(strconv.FormatUint(uint64(source.ID), 10))
-	return model, repo
+	m := New(TUIModelConfig{})
+	m.SetActressRepo(repo)
+	m.actressMerge.open()
+	m.actressMerge.targetInput.SetValue(strconv.FormatUint(uint64(target.ID), 10))
+	m.actressMerge.sourceInput.SetValue(strconv.FormatUint(uint64(source.ID), 10))
+	return m, repo
 }
 
 func TestTUI_ActressMergeConflictSelectionAndApply(t *testing.T) {
 	updated, _ := New(TUIModelConfig{}).Update(keyRune('M'))
 	assert.False(t, updated.(*Model).actressMerge.showing)
-
 	target := &models.Actress{DMMID: 74001, FirstName: "Target", LastName: "Actress", JapaneseName: "ターゲット"}
 	source := &models.Actress{DMMID: 74002, FirstName: "Source", LastName: "Actress", JapaneseName: "ソース"}
-	model, repo := newActressMergeSetup(t, target, source)
-
-	updated, _ = model.Update(model.actressMerge.loadPreviewCmd()())
-	model = updated.(*Model)
-	require.Empty(t, model.actressMerge.err)
-	require.Equal(t, actressMergeStepConflict, model.actressMerge.step)
-
+	m, repo := newActressMergeSetup(t, target, source)
+	updated, _ = m.Update(m.actressMerge.loadPreviewCmd()())
+	m = updated.(*Model)
+	require.Empty(t, m.actressMerge.err)
+	require.Equal(t, actressMergeStepConflict, m.actressMerge.step)
 	idx := -1
-	for i, c := range model.actressMerge.preview.Conflicts {
+	for i, c := range m.actressMerge.preview.Conflicts {
 		if c.Field == "first_name" {
 			idx = i
 			break
 		}
 	}
 	require.NotEqual(t, -1, idx)
-	model.actressMerge.conflictCursor = idx
-	updated, _ = model.Update(keyRune('s'))
-	model = updated.(*Model)
-	assert.Equal(t, "source", model.actressMerge.resolutions["first_name"])
-
-	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	model = updated.(*Model)
+	m.actressMerge.conflictCursor = idx
+	updated, _ = m.Update(keyRune('s'))
+	m = updated.(*Model)
+	assert.Equal(t, "source", m.actressMerge.resolutions["first_name"])
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = updated.(*Model)
 	if cmd != nil {
-		updated, _ = model.Update(cmd())
-		model = updated.(*Model)
+		updated, _ = m.Update(cmd())
+		m = updated.(*Model)
 	}
-	assert.Equal(t, actressMergeStepResult, model.actressMerge.step)
-	require.NotNil(t, model.actressMerge.result)
+	assert.Equal(t, actressMergeStepResult, m.actressMerge.step)
+	require.NotNil(t, m.actressMerge.result)
 	merged, err := repo.FindByID(t.Context(), target.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "Source", merged.FirstName)
@@ -78,34 +74,25 @@ func TestActressMergeHelpers(t *testing.T) {
 		in      string
 		want    uint
 		wantErr bool
-	}{
-		{"123", 123, false}, {"  456  ", 456, false}, {"999999", 999999, false},
-		{"0", 0, true}, {"-1", 0, true}, {"", 0, true}, {"   ", 0, true}, {"abc", 0, true},
-	} {
+	}{{"123", 123, false}, {"  456  ", 456, false}, {"999999", 999999, false}, {"0", 0, true}, {"-1", 0, true}, {"", 0, true}, {"   ", 0, true}, {"abc", 0, true}} {
 		id, err := parseActressMergeID(tc.in)
 		if tc.wantErr {
-			assert.Error(t, err)
-			assert.Zero(t, id)
+			assert.True(t, err != nil && id == 0)
 		} else {
-			assert.NoError(t, err)
-			assert.Equal(t, tc.want, id)
+			assert.True(t, err == nil && id == tc.want)
 		}
 	}
 	for _, tc := range []struct {
 		in   any
 		want string
-	}{
-		{nil, "(empty)"}, {"", "(empty)"}, {"   ", "(empty)"},
-		{"Test Value", "Test Value"}, {123, "123"}, {3.14, "3.14"}, {true, "true"}, {"日本語名", "日本語名"},
-	} {
+	}{{nil, "(empty)"}, {"", "(empty)"}, {"   ", "(empty)"}, {"Test Value", "Test Value"}, {123, "123"}, {3.14, "3.14"}, {true, "true"}, {"日本語名", "日本語名"}} {
 		assert.Equal(t, tc.want, formatConflictValue(tc.in))
 	}
 	for _, tc := range []struct {
 		err  error
 		want string
 	}{
-		{nil, ""},
-		{database.ErrActressMergeSameID, "target and source must be different actress IDs"},
+		{nil, ""}, {database.ErrActressMergeSameID, "target and source must be different actress IDs"},
 		{database.ErrActressMergeInvalidID, "target and source must be positive actress IDs"},
 		{errors.New("db fail"), "db fail"},
 		{errors.Join(database.ErrActressMergeSameID, errors.New("extra")), "target and source must be different actress IDs"},
@@ -115,16 +102,12 @@ func TestActressMergeHelpers(t *testing.T) {
 }
 
 func TestTUIMergePoliciesPreviewAndApply(t *testing.T) {
-	model, _ := newActressMergeSetup(t, &models.Actress{FirstName: "桜"}, &models.Actress{FirstName: "Source", LastName: "Example", DMMID: 881})
-	am := &model.actressMerge
+	m1, _ := newActressMergeSetup(t, &models.Actress{FirstName: "桜"}, &models.Actress{FirstName: "Source", LastName: "Example", DMMID: 881})
+	am := &m1.actressMerge
 	_, cmd := am.Update(keyRune('p'))
-	require.Nil(t, cmd)
-	require.Equal(t, database.MergePolicyPreserveTarget, am.policy)
+	require.True(t, cmd == nil && am.policy == database.MergePolicyPreserveTarget)
 	am.Update(am.loadPreviewCmd()())
-	require.Empty(t, am.err)
-	require.Len(t, am.previewFields(), 5)
-	require.Empty(t, am.preview.ProposedMerged.LastName)
-	require.Zero(t, am.preview.ProposedMerged.DMMID)
+	require.True(t, am.err == "" && len(am.previewFields()) == 5 && am.preview.ProposedMerged.LastName == "" && am.preview.ProposedMerged.DMMID == 0)
 	am.conflictCursor = 2
 	require.Equal(t, "last_name", am.currentConflict().Field)
 	require.Contains(t, am.View(), "(empty)")
@@ -133,30 +116,24 @@ func TestTUIMergePoliciesPreviewAndApply(t *testing.T) {
 	am.Update(keyRune('d'))
 	require.Empty(t, am.resolutions)
 	_, cmd = am.Update(keyRune('p'))
-	require.NotNil(t, cmd)
-	require.True(t, am.busy)
+	require.True(t, cmd != nil && am.busy)
 	_, ignored := am.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	require.Nil(t, ignored)
 	am.Update(cmd())
-	require.False(t, am.busy)
-	require.Equal(t, database.MergePolicyFillEmpty, am.policy)
-	require.Equal(t, "Example", am.preview.ProposedMerged.LastName)
+	require.True(t, !am.busy && am.policy == database.MergePolicyFillEmpty && am.preview.ProposedMerged.LastName == "Example")
 	_, cmd = am.Update(keyRune('p'))
 	stale := cmd()
 	am.close()
 	am.open()
 	am.Update(stale)
-	require.Nil(t, am.preview)
-	require.Equal(t, actressMergeStepInput, am.step)
+	require.True(t, am.preview == nil && am.step == actressMergeStepInput)
 
 	m2, _ := newActressMergeSetup(t, &models.Actress{FirstName: "桜"}, &models.Actress{FirstName: "Source", LastName: "Example", DMMID: 882})
 	am2 := &m2.actressMerge
 	am2.policy = database.MergePolicyPreserveTarget
 	am2.Update(am2.loadPreviewCmd()())
 	am2.Update(am2.applyCmd()())
-	require.NotNil(t, am2.result)
-	require.Empty(t, am2.result.MergedActress.LastName)
-	require.Zero(t, am2.result.MergedActress.DMMID)
+	require.True(t, am2.result != nil && am2.result.MergedActress.LastName == "" && am2.result.MergedActress.DMMID == 0)
 	am2.Update(keyRune('r'))
 	require.Nil(t, am2.preview)
 
@@ -169,19 +146,14 @@ func TestTUIMergePoliciesPreviewAndApply(t *testing.T) {
 	am3.resolutions["last_name"] = "source"
 	_, cmd = am3.Update(keyRune('p'))
 	am3.Update(cmd())
-	require.Equal(t, database.MergePolicyPreserveTarget, am3.policy)
-	require.Equal(t, "source", am3.resolutions["last_name"])
-	require.Equal(t, "Example", am3.preview.ProposedMerged.LastName)
-	require.Zero(t, am3.preview.ProposedMerged.DMMID)
+	require.True(t, am3.policy == database.MergePolicyPreserveTarget && am3.resolutions["last_name"] == "source" && am3.preview.ProposedMerged.LastName == "Example" && am3.preview.ProposedMerged.DMMID == 0)
 
 	am4 := &New(TUIModelConfig{}).actressMerge
 	require.Nil(t, am4.previewFields())
 	am4.preview = &database.ActressMergePreview{Conflicts: []database.ActressMergeConflict{{Field: "last_name", DefaultResolution: "target", TargetValue: "", SourceValue: " Source "}}}
 	am4.conflictCursor = 9
-	require.NotNil(t, am4.currentConflict())
-	require.Zero(t, am4.conflictCursor)
-	am4.step = actressMergeStepConflict
-	am4.resolutions = map[string]string{"last_name": "source"}
+	require.True(t, am4.currentConflict() != nil && am4.conflictCursor == 0)
+	am4.step, am4.resolutions = actressMergeStepConflict, map[string]string{"last_name": "source"}
 	require.Contains(t, am4.View(), "Source")
 	am4.Update(tea.KeyMsg{Type: tea.KeyDown})
 	am4.Update(keyRune('r'))

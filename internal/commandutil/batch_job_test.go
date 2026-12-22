@@ -27,11 +27,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func configureMinimalBatchConfig(c *config.Config, dsn string) {
+	c.Database.DSN, c.Database.LogLevel = dsn, "silent"
+	c.Matching.Extensions, c.Matching.MinSizeMB = []string{".mp4"}, 0
+	c.Output.Template.FolderFormat, c.Output.Template.SubfolderFormat, c.Output.Template.FileFormat = "<ID>", []string{}, "<ID>"
+	d := &c.Output.Download
+	d.DownloadCover, d.DownloadPoster, d.DownloadExtrafanart, d.DownloadTrailer, d.DownloadActress = false, false, false, false, false
+}
+
 func setupBatchEnv(t *testing.T, useLocalScraper bool, files map[string]string) (configPath, src, dest, dbPath string) {
 	t.Helper()
-	tmpDir := t.TempDir()
-	src = filepath.Join(tmpDir, "src")
-	dest = filepath.Join(tmpDir, "dest")
+	tmp := t.TempDir()
+	src, dest, dbPath = filepath.Join(tmp, "src"), filepath.Join(tmp, "dest"), filepath.Join(tmp, "javinizer.db")
 	require.NoError(t, os.MkdirAll(src, 0o700))
 	require.NoError(t, os.MkdirAll(dest, 0o700))
 	for rel, body := range files {
@@ -39,29 +46,25 @@ func setupBatchEnv(t *testing.T, useLocalScraper bool, files map[string]string) 
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
 		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
 	}
-
-	dbPath = filepath.Join(tmpDir, "javinizer.db")
 	cfg := config.DefaultConfig(nil, nil)
 	if useLocalScraper {
 		testutil.ConfigureLocalScraper(t, cfg, false)
 	}
-	cfg.Database.DSN = dbPath
-	cfg.Database.LogLevel = "silent"
-	cfg.Matching.Extensions = []string{".mp4"}
-	cfg.Matching.MinSizeMB = 0
-	cfg.Output.Template.FolderFormat = "<ID>"
-	cfg.Output.Template.SubfolderFormat = []string{}
-	cfg.Output.Template.FileFormat = "<ID>"
+	configureMinimalBatchConfig(cfg, dbPath)
 	cfg.Output.Operation.RenameFile = true
-	cfg.Output.Download.DownloadCover = false
-	cfg.Output.Download.DownloadPoster = false
-	cfg.Output.Download.DownloadExtrafanart = false
-	cfg.Output.Download.DownloadTrailer = false
-	cfg.Output.Download.DownloadActress = false
-
-	configPath = filepath.Join(tmpDir, "config.yaml")
+	configPath = filepath.Join(tmp, "config.yaml")
 	require.NoError(t, config.Save(cfg, configPath))
-	return configPath, src, dest, dbPath
+	return
+}
+
+func loadPreparedConfig(t *testing.T, path string) *config.Config {
+	t.Helper()
+	cfg, err := config.LoadOrCreate(path)
+	require.NoError(t, err)
+	config.ApplyEnvironmentOverrides(cfg)
+	_, err = config.Prepare(cfg)
+	require.NoError(t, err)
+	return cfg
 }
 
 func openAssertionDB(t *testing.T, dbPath string) *database.DB {
@@ -79,142 +82,80 @@ func assertNoJobsRow(t *testing.T, dbPath string) {
 	assert.Empty(t, jobs)
 }
 
+func assertSubstrings(t *testing.T, s string, want, notWant []string) {
+	t.Helper()
+	for _, w := range want {
+		assert.Contains(t, s, w)
+	}
+	for _, nw := range notWant {
+		assert.NotContains(t, s, nw)
+	}
+}
+
 func TestNewPersistentBatchJob_DryRunPersistsNoJobsRow(t *testing.T) {
 	configPath, _, _, dbPath := setupBatchEnv(t, true, map[string]string{"a/GOOD-700.mp4": "a", "b/GOOD-700.mp4": "b"})
-
-	cfg, err := config.LoadOrCreate(configPath)
-	require.NoError(t, err)
-	config.ApplyEnvironmentOverrides(cfg)
-	_, err = config.Prepare(cfg)
-	require.NoError(t, err)
-
+	cfg := loadPreparedConfig(t, configPath)
 	bs, err := Bootstrap(cfg)
 	require.NoError(t, err)
 	defer func() { _ = bs.Close() }()
-
 	job, err := bs.NewPersistentBatchJob(cfg, BatchJobConfigFromAppConfig(cfg), nil, BatchJobSpec{DryRun: true, SkipOrganize: true})
 	require.NoError(t, err)
 	require.NotEmpty(t, job.GetID())
 	assertNoJobsRow(t, dbPath)
 }
 
-func TestRunBatchCommand_LiveUnmatchedFiles_PrintsNoBatchJobToken(t *testing.T) {
+func TestRunBatchCommand_LiveUnmatchedAndApplyFailure(t *testing.T) {
 	configPath, src, dest, dbPath := setupBatchEnv(t, false, map[string]string{"family-recital.mp4": "fake video"})
-
-	var buf bytes.Buffer
-	err := RunBatchCommand(context.Background(), &buf, BatchCommandOptions{
-		ConfigFile: configPath, SourcePath: src, Destination: dest, Recursive: true,
-		CommandLabel: "Javinizer Sort", ActionVerb: "Processing files", CompletionMessage: "Sort complete!",
-		Resolved: &workflow.ResolvedSeamStrings{},
-	})
-	require.NoError(t, err)
-	out := buf.String()
-	assert.NotContains(t, out, "Batch Job:")
-	assert.Contains(t, out, "Preview (not persisted; no audit ID)")
-	assert.NotContains(t, out, "Processing files")
+	out := runSortBatch(t, BatchCommandOptions{ConfigFile: configPath, SourcePath: src, Destination: dest, Recursive: true})
+	assertSubstrings(t, out, []string{"Preview (not persisted; no audit ID)"}, []string{"Batch Job:", "Processing files"})
 	assertNoJobsRow(t, dbPath)
-}
 
-func TestRunBatchCommand_ApplyFailureIsTerminal(t *testing.T) {
-	configPath, src, dest, _ := setupBatchEnv(t, true, map[string]string{"GOOD-705.mp4": "fake video"})
+	configPath, src, dest, _ = setupBatchEnv(t, true, map[string]string{"GOOD-705.mp4": "fake video"})
 	occupied := filepath.Join(dest, "GOOD-705", "GOOD-705.mp4")
 	require.NoError(t, os.MkdirAll(filepath.Dir(occupied), 0o700))
 	require.NoError(t, os.WriteFile(occupied, []byte("occupied"), 0o600))
-
 	var buf bytes.Buffer
 	err := RunBatchCommand(context.Background(), &buf, BatchCommandOptions{
-		ConfigFile: configPath, SourcePath: src, Destination: dest, Recursive: true,
-		MoveFiles: true, CommandLabel: "Javinizer Sort", ActionVerb: "Processing files",
-		Resolved: &workflow.ResolvedSeamStrings{},
+		ConfigFile: configPath, SourcePath: src, Destination: dest, Recursive: true, MoveFiles: true,
+		CommandLabel: "Javinizer Sort", ActionVerb: "Processing files", Resolved: &workflow.ResolvedSeamStrings{},
 	})
 	require.ErrorContains(t, err, "apply failed for 1 file(s)")
-	assert.Contains(t, buf.String(), "Apply failed for 1 file(s)")
-	assert.NotContains(t, buf.String(), "Complete!")
+	assertSubstrings(t, buf.String(), []string{"Apply failed for 1 file(s)"}, []string{"Complete!"})
 	assert.FileExists(t, filepath.Join(src, "GOOD-705.mp4"))
 }
 
-func TestCLIApplyOptions_ToApplyPhaseConfig(t *testing.T) {
-	opts := CLIApplyOptions{
-		DryRun: true, MoveFiles: false, LinkMode: organizer.LinkModeHard, ForceUpdate: true,
-		GenerateNFO: true, Download: true, DownloadExtrafanart: true, Destination: "/test/dest",
-		MergeOptions: workflow.MergeOptions{ForceOverwrite: true},
-	}
-	cfg := opts.ToApplyPhaseConfig()
-	assert.True(t, cfg.DryRun)
-	assert.False(t, cfg.OrganizeOptions.MoveFiles)
-	assert.Equal(t, organizer.LinkModeHard, cfg.OrganizeOptions.LinkMode)
-	assert.True(t, cfg.OrganizeOptions.ForceUpdate)
-	assert.True(t, cfg.GenerateNFO)
-	assert.True(t, cfg.Download)
-	require.NotNil(t, cfg.DownloadExtrafanart)
-	assert.True(t, *cfg.DownloadExtrafanart)
-	assert.Equal(t, "/test/dest", cfg.Destination)
-	assert.True(t, cfg.MergeOptions.ForceOverwrite)
-}
+func TestCLIApplyOptions_AndNilWorkflowFactory(t *testing.T) {
+	cfg := (CLIApplyOptions{
+		DryRun: true, LinkMode: organizer.LinkModeHard, ForceUpdate: true, GenerateNFO: true,
+		Download: true, DownloadExtrafanart: true, Destination: "/test/dest", MergeOptions: workflow.MergeOptions{ForceOverwrite: true},
+	}).ToApplyPhaseConfig()
+	assert.True(t, cfg.DryRun && !cfg.OrganizeOptions.MoveFiles && cfg.OrganizeOptions.ForceUpdate && cfg.GenerateNFO && cfg.Download && cfg.MergeOptions.ForceOverwrite && cfg.DownloadExtrafanart != nil && *cfg.DownloadExtrafanart)
+	assert.Equal(t, [2]string{string(organizer.LinkModeHard), "/test/dest"}, [2]string{string(cfg.OrganizeOptions.LinkMode), cfg.Destination})
 
-func TestNewCLIBatchJob_NilWorkflowFactory(t *testing.T) {
-	cfg := config.DefaultConfig(nil, nil)
-	rt, err := newCLIBatchJob(&bootstrapResult{}, cfg, BatchCommandOptions{BatchJobID: "job-x"}, BatchJobConfigFromAppConfig(cfg), nil)
+	appCfg := config.DefaultConfig(nil, nil)
+	rt, err := newCLIBatchJob(&bootstrapResult{}, appCfg, BatchCommandOptions{BatchJobID: "job-x"}, BatchJobConfigFromAppConfig(appCfg), nil)
 	require.ErrorContains(t, err, "workflow factory unavailable")
 	assert.Nil(t, rt)
 }
 
 func TestDefaultSummaryPrinter(t *testing.T) {
-	tests := []struct {
-		name       string
-		opts       BatchCommandOptions
-		res        BatchCommandResult
-		contains   []string
-		notContain []string
+	for _, tt := range []struct {
+		name          string
+		opts          BatchCommandOptions
+		res           BatchCommandResult
+		want, notWant []string
 	}{
-		{
-			name:       "apply failure",
-			res:        BatchCommandResult{ScanResult: &workflow.ScanAndMatchResult{}, ApplyFailedCount: 2},
-			contains:   []string{"Apply failed for 2 file(s)"},
-			notContain: []string{"Complete!"},
-		},
-		{
-			name:     "live skip adjusted",
-			opts:     BatchCommandOptions{GenerateNFO: true},
-			res:      BatchCommandResult{ScanResult: &workflow.ScanAndMatchResult{}, SuccessCount: 2, SkippedDuplicates: 1},
-			contains: []string{"Organized 1 file(s)", "Metadata found: 2", "NFOs generated: 1", "Files organized: 1"},
-		},
-		{
-			name:     "dry-run skip adjusted",
-			opts:     BatchCommandOptions{DryRun: true, GenerateNFO: true},
-			res:      BatchCommandResult{ScanResult: &workflow.ScanAndMatchResult{}, SuccessCount: 2, SkippedDuplicates: 1},
-			contains: []string{"Would organize 1 file(s)", "NFOs generated: 1 (dry-run)", "Files organized: 1 (dry-run)"},
-		},
-		{
-			name:     "skips clamp at zero",
-			opts:     BatchCommandOptions{GenerateNFO: true},
-			res:      BatchCommandResult{ScanResult: &workflow.ScanAndMatchResult{}, SuccessCount: 1, SkippedDuplicates: 2},
-			contains: []string{"Organized 0 file(s)", "Files organized: 0"},
-		},
-		{
-			name:     "skip organize totals",
-			opts:     BatchCommandOptions{SkipOrganize: true},
-			res:      BatchCommandResult{ScanResult: &workflow.ScanAndMatchResult{}, SuccessCount: 2, SkippedDuplicates: 1, Movies: map[string]*models.Movie{"GOOD-700": {}}},
-			contains: []string{"Updated: 1, Failed: 0", "Skipped (authorized duplicates): 1"},
-		},
-		{
-			name:     "mode line",
-			opts:     BatchCommandOptions{SkipOrganize: true, ModeLine: "Update (metadata & artwork, files remain in place)"},
-			res:      BatchCommandResult{ScanResult: &workflow.ScanAndMatchResult{}, Movies: map[string]*models.Movie{}},
-			contains: []string{"Mode: Update (metadata & artwork, files remain in place)"},
-		},
-	}
-	for _, tt := range tests {
+		{"apply failure", BatchCommandOptions{}, BatchCommandResult{ScanResult: &workflow.ScanAndMatchResult{}, ApplyFailedCount: 2}, []string{"Apply failed for 2 file(s)"}, []string{"Complete!"}},
+		{"live skip adjusted", BatchCommandOptions{GenerateNFO: true}, BatchCommandResult{ScanResult: &workflow.ScanAndMatchResult{}, SuccessCount: 2, SkippedDuplicates: 1}, []string{"Organized 1 file(s)", "Metadata found: 2", "NFOs generated: 1", "Files organized: 1"}, nil},
+		{"dry-run skip adjusted", BatchCommandOptions{DryRun: true, GenerateNFO: true}, BatchCommandResult{ScanResult: &workflow.ScanAndMatchResult{}, SuccessCount: 2, SkippedDuplicates: 1}, []string{"Would organize 1 file(s)", "NFOs generated: 1 (dry-run)", "Files organized: 1 (dry-run)"}, nil},
+		{"skips clamp at zero", BatchCommandOptions{GenerateNFO: true}, BatchCommandResult{ScanResult: &workflow.ScanAndMatchResult{}, SuccessCount: 1, SkippedDuplicates: 2}, []string{"Organized 0 file(s)", "Files organized: 0"}, nil},
+		{"skip organize totals", BatchCommandOptions{SkipOrganize: true}, BatchCommandResult{ScanResult: &workflow.ScanAndMatchResult{}, SuccessCount: 2, SkippedDuplicates: 1, Movies: map[string]*models.Movie{"GOOD-700": {}}}, []string{"Updated: 1, Failed: 0", "Skipped (authorized duplicates): 1"}, nil},
+		{"mode line", BatchCommandOptions{SkipOrganize: true, ModeLine: "Update (metadata & artwork, files remain in place)"}, BatchCommandResult{ScanResult: &workflow.ScanAndMatchResult{}, Movies: map[string]*models.Movie{}}, []string{"Mode: Update (metadata & artwork, files remain in place)"}, nil},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			defaultSummaryPrinter(&buf, tt.opts, tt.res)
-			out := buf.String()
-			for _, want := range tt.contains {
-				assert.Contains(t, out, want)
-			}
-			for _, unwanted := range tt.notContain {
-				assert.NotContains(t, out, unwanted)
-			}
+			assertSubstrings(t, buf.String(), tt.want, tt.notWant)
 		})
 	}
 }
@@ -222,89 +163,40 @@ func TestDefaultSummaryPrinter(t *testing.T) {
 func TestCliBatchPostApply(t *testing.T) {
 	warn := "overwrite authorized: replaced existing destination /dest/GOOD-700/GOOD-700.mp4"
 	const recoveryWarn = "Output committed; backup cleanup pending. Do not reapply."
-
-	tests := []struct {
+	srcFile, dstFile := filepath.Join("src", "GOOD-700.mp4"), filepath.Join("dest", "GOOD-700", "GOOD-700.mp4")
+	warnRes := func(err error, newPath, w string) *worker.ApplyFileResult {
+		return &worker.ApplyFileResult{Err: err, Result: &workflow.ApplyResult{OrganizeResult: &organizer.OrganizeResult{NewPath: newPath, Warnings: []string{w}, DuplicateSkipped: true}}}
+	}
+	for _, tt := range []struct {
 		name      string
 		cancelCtx bool
 		filePath  string
 		res       *worker.ApplyFileResult
 		wantSkips int64
-		contains  []string
-		wantEmpty bool
+		want      []string
 	}{
-		{
-			name:     "success with duplicate skip warning",
-			filePath: filepath.Join("src", "GOOD-700.mp4"),
-			res: &worker.ApplyFileResult{Result: &workflow.ApplyResult{OrganizeResult: &organizer.OrganizeResult{
-				NewPath: filepath.Join("dest", "GOOD-700", "GOOD-700.mp4"), Warnings: []string{"duplicate destination within batch"}, DuplicateSkipped: true,
-			}}},
-			wantSkips: 1,
-			contains:  []string{"⚠️", "GOOD-700.mp4", "duplicate destination within batch"},
-		},
-		{
-			name:      "apply error without warnings",
-			filePath:  "x",
-			res:       &worker.ApplyFileResult{Err: fmt.Errorf("disk full"), Result: &workflow.ApplyResult{}},
-			wantEmpty: true,
-		},
-		{
-			name:     "failed lane prints warning without counting skip",
-			filePath: filepath.Join("src", "GOOD-700.mp4"),
-			res: &worker.ApplyFileResult{
-				Err: fmt.Errorf("organization failed: cross-device"),
-				Result: &workflow.ApplyResult{OrganizeResult: &organizer.OrganizeResult{
-					NewPath: filepath.Join("dest", "GOOD-700", "GOOD-700.mp4"), Warnings: []string{warn}, DuplicateSkipped: true,
-				}},
-			},
-			contains: []string{"⚠️", warn},
-		},
-		{
-			name:     "canceled lane prints warning without counting skip",
-			filePath: filepath.Join("src", "GOOD-700.mp4"),
-			res: &worker.ApplyFileResult{
-				Err: fmt.Errorf("organization aborted: %w", context.Canceled),
-				Result: &workflow.ApplyResult{OrganizeResult: &organizer.OrganizeResult{
-					NewPath: filepath.Join("dest", "GOOD-700", "GOOD-700.mp4"), Warnings: []string{warn}, DuplicateSkipped: true,
-				}},
-			},
-			contains: []string{"⚠️", warn},
-		},
-		{
-			name:     "dry-run counts skip and warns",
-			filePath: filepath.Join("src", "GOOD-700.mp4"),
-			res: &worker.ApplyFileResult{Result: &workflow.ApplyResult{OrganizeResult: &organizer.OrganizeResult{
-				Warnings: []string{"w"}, DuplicateSkipped: true,
-			}}},
-			wantSkips: 1,
-			contains:  []string{"⚠️", "w"},
-		},
-		{
-			name:      "committed recovery warning visible on canceled ctx",
-			cancelCtx: true,
-			filePath:  "/f.mp4",
-			res:       &worker.ApplyFileResult{Result: &workflow.ApplyResult{RecoveryWarning: recoveryWarn, PublicationFinalized: true}},
-			contains:  []string{recoveryWarn},
-		},
-	}
-
-	for _, tt := range tests {
+		{"success with duplicate skip warning", false, srcFile, warnRes(nil, dstFile, "duplicate destination within batch"), 1, []string{"⚠️", "GOOD-700.mp4", "duplicate destination within batch"}},
+		{"apply error without warnings", false, "x", &worker.ApplyFileResult{Err: fmt.Errorf("disk full"), Result: &workflow.ApplyResult{}}, 0, nil},
+		{"failed lane prints warning without counting skip", false, srcFile, warnRes(fmt.Errorf("organization failed: cross-device"), dstFile, warn), 0, []string{"⚠️", warn}},
+		{"canceled lane prints warning without counting skip", false, srcFile, warnRes(fmt.Errorf("organization aborted: %w", context.Canceled), dstFile, warn), 0, []string{"⚠️", warn}},
+		{"dry-run counts skip and warns", false, srcFile, warnRes(nil, "", "w"), 1, []string{"⚠️", "w"}},
+		{"committed recovery warning visible on canceled ctx", true, "/f.mp4", &worker.ApplyFileResult{Result: &workflow.ApplyResult{RecoveryWarning: recoveryWarn, PublicationFinalized: true}}, 0, []string{recoveryWarn}},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			skipCount := &atomic.Int64{}
-			hook := cliBatchPostApply(&buf, skipCount, &sync.Mutex{})
 			ctx := context.Background()
 			if tt.cancelCtx {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
 			}
-			hook(ctx, &worker.ApplyFileContext{FilePath: tt.filePath, Movie: &models.Movie{ID: "GOOD-700"}}, tt.res)
+			cliBatchPostApply(&buf, skipCount, &sync.Mutex{})(ctx, &worker.ApplyFileContext{FilePath: tt.filePath, Movie: &models.Movie{ID: "GOOD-700"}}, tt.res)
 			assert.Equal(t, tt.wantSkips, skipCount.Load())
-			if tt.wantEmpty {
+			if len(tt.want) == 0 {
 				assert.Empty(t, buf.String())
-			}
-			for _, want := range tt.contains {
-				assert.Contains(t, buf.String(), want)
+			} else {
+				assertSubstrings(t, buf.String(), tt.want, nil)
 			}
 		})
 	}
@@ -313,40 +205,31 @@ func TestCliBatchPostApply(t *testing.T) {
 func TestRunBatchCommandMissingResolutionRejectsBeforeProcessing(t *testing.T) {
 	original := []byte("owned unchanged video fixture")
 	configPath, src, dest, dbPath := setupBatchEnv(t, false, map[string]string{"ABC-001.mp4": string(original)})
-	input := filepath.Join(src, "ABC-001.mp4")
-
-	var output bytes.Buffer
-	err := RunBatchCommand(t.Context(), &output, BatchCommandOptions{
+	var buf bytes.Buffer
+	err := RunBatchCommand(t.Context(), &buf, BatchCommandOptions{
 		ConfigFile: configPath, SourcePath: src, Destination: dest, Recursive: true,
 		DryRun: true, MoveFiles: true, GenerateNFO: true, CommandLabel: "Javinizer Sort", ActionVerb: "Processing files",
 	})
 	require.EqualError(t, err, "batch command requires resolved seam strings: opts.Resolved is nil")
-	require.Contains(t, output.String(), "Preview (not persisted; no audit ID)")
-	require.NotContains(t, output.String(), "Batch Job:")
-	require.NotContains(t, output.String(), "Applied")
-
-	actual, err := os.ReadFile(input)
+	assertSubstrings(t, buf.String(), []string{"Preview (not persisted; no audit ID)"}, []string{"Batch Job:", "Applied"})
+	actual, err := os.ReadFile(filepath.Join(src, "ABC-001.mp4"))
 	require.NoError(t, err)
 	require.Equal(t, original, actual)
 	entries, err := os.ReadDir(dest)
 	require.NoError(t, err)
 	require.Empty(t, entries)
-
 	repos := openAssertionDB(t, dbPath).Repositories()
 	jobs, err := repos.JobRepo.List(t.Context())
 	require.NoError(t, err)
-	require.Empty(t, jobs)
 	history, err := repos.HistoryRepo.Count(t.Context())
 	require.NoError(t, err)
-	require.Zero(t, history)
 	events, err := repos.EventRepo.Count(t.Context())
 	require.NoError(t, err)
-	require.Zero(t, events)
+	require.True(t, len(jobs) == 0 && history == 0 && events == 0)
 }
 
-func TestRunBatchCommand_InitialPersistFailure_NotPersistedBranchAndSetupFailure(t *testing.T) {
+func TestRunBatchCommand_InitialPersistFailure(t *testing.T) {
 	configPath, src, dest, dbPath := setupBatchEnv(t, true, map[string]string{"a/GOOD-700.mp4": "a", "b/GOOD-700.mp4": "b"})
-
 	var seededID string
 	orig := newCLIBatchJobFn
 	t.Cleanup(func() { newCLIBatchJobFn = orig })
@@ -354,7 +237,6 @@ func TestRunBatchCommand_InitialPersistFailure_NotPersistedBranchAndSetupFailure
 		seededID = o.BatchJobID
 		return nil, fmt.Errorf("%w: upsert failed: simulated disk full", ErrJobPersistenceFailed)
 	}
-
 	var buf bytes.Buffer
 	err := RunBatchCommand(context.Background(), &buf, BatchCommandOptions{
 		ConfigFile: configPath, SourcePath: src, Destination: dest, Recursive: true,
@@ -363,62 +245,33 @@ func TestRunBatchCommand_InitialPersistFailure_NotPersistedBranchAndSetupFailure
 	require.ErrorIs(t, err, ErrJobPersistenceFailed)
 	assert.Contains(t, err.Error(), "simulated disk full")
 	require.NotEmpty(t, seededID)
+	assertSubstrings(t, buf.String(), []string{"Preview (not persisted; no audit ID)", "Batch setup failed", ErrJobPersistenceFailed.Error()}, []string{"Batch Job:"})
 
-	out := buf.String()
-	assert.NotContains(t, out, "Batch Job:")
-	assert.Contains(t, out, "Preview (not persisted; no audit ID)")
-	assert.Contains(t, out, "Batch setup failed")
-	assert.Contains(t, out, ErrJobPersistenceFailed.Error())
-
-	ctx := context.Background()
-	repos := openAssertionDB(t, dbPath).Repositories()
+	ctx, repos := context.Background(), openAssertionDB(t, dbPath).Repositories()
 	_, findErr := repos.JobRepo.FindByID(ctx, seededID)
-	assert.True(t, database.IsNotFound(findErr))
 	hist, err := repos.HistoryRepo.FindByBatchJobID(ctx, seededID)
 	require.NoError(t, err)
-	assert.Empty(t, hist)
 	opCount, err := repos.BatchFileOpRepo.CountByBatchJobID(ctx, seededID)
 	require.NoError(t, err)
-	assert.Zero(t, opCount)
-}
+	assert.True(t, database.IsNotFound(findErr) && len(hist) == 0 && opCount == 0)
 
-func TestNewCLIBatchRuntime_InitialPersistFailure_ReturnsSentinel(t *testing.T) {
-	configPath, _, _, _ := setupBatchEnv(t, true, map[string]string{"a/GOOD-700.mp4": "a"})
-
-	cfg, err := config.LoadOrCreate(configPath)
-	require.NoError(t, err)
-	config.ApplyEnvironmentOverrides(cfg)
-	_, err = config.Prepare(cfg)
-	require.NoError(t, err)
-
+	cfg := loadPreparedConfig(t, configPath)
 	bs, err := Bootstrap(cfg)
 	require.NoError(t, err)
 	require.NoError(t, bs.Close())
-
 	files := []string{filepath.Join("src", "GOOD-700.mp4")}
 	rt, err := newCLIBatchJob(bs, cfg, BatchCommandOptions{BatchJobID: models.NewJobID().String()}, BatchJobConfigFromAppConfig(cfg), files)
 	require.ErrorIs(t, err, ErrJobPersistenceFailed)
 	assert.Nil(t, rt)
-
 	rt, err = newCLIBatchJob(bs, cfg, BatchCommandOptions{BatchJobID: models.NewJobID().String(), DryRun: true}, BatchJobConfigFromAppConfig(cfg), files)
-	assert.NoError(t, err)
-	assert.NotNil(t, rt)
+	assert.True(t, err == nil && rt != nil)
 }
 
 func TestRunBatchCommandCountsFileResultsNotMovieIDs(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "src")
-	for _, rel := range []string{"a/GOOD-700.mp4", "b/GOOD-700.mp4", "c/MISS-701.mp4"} {
-		path := filepath.Join(src, filepath.FromSlash(rel))
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-		require.NoError(t, os.WriteFile(path, []byte("fixture video"), 0o600))
-	}
-
-	cfg := config.DefaultConfig(nil, nil)
-	testutil.ConfigureLocalScraper(t, cfg, false)
-
+	configPath, src, dest, _ := setupBatchEnv(t, true, map[string]string{"a/GOOD-700.mp4": "fixture", "b/GOOD-700.mp4": "fixture", "c/MISS-701.mp4": "fixture"})
+	cfg := loadPreparedConfig(t, configPath)
 	var misses atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/movies/MISS-701" {
 			misses.Add(1)
 			http.NotFound(w, r)
@@ -432,160 +285,87 @@ func TestRunBatchCommandCountsFileResultsNotMovieIDs(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprint(w, `{"movie":{"code":"GOOD-700","base_code":"GOOD-700","title":"Synthetic fixture"}}`)
 	}))
-	t.Cleanup(server.Close)
-	cfg.Scrapers.Override("libredmm").BaseURL = server.URL
-	cfg.Database.DSN = filepath.Join(root, "batch.db")
-	cfg.Matching.Extensions = []string{".mp4"}
-	cfgPath := filepath.Join(root, "config.yaml")
-	require.NoError(t, config.Save(cfg, cfgPath))
+	t.Cleanup(srv.Close)
+	cfg.Scrapers.Override("libredmm").BaseURL = srv.URL
+	require.NoError(t, config.Save(cfg, configPath))
 
 	var summaries []BatchCommandResult
-	require.NoError(t, RunBatchCommand(t.Context(), io.Discard, BatchCommandOptions{
-		ConfigFile: cfgPath, SourcePath: src, Destination: filepath.Join(root, "dest"),
-		Recursive: true, DryRun: true, ForceUpdate: true, Resolved: &workflow.ResolvedSeamStrings{},
-		Presenter: &SilentBatchCommandPresenter{},
-		SummaryPrinter: func(_ io.Writer, _ BatchCommandOptions, result BatchCommandResult) {
-			summaries = append(summaries, result)
-		},
-	}))
+	runSortBatch(t, BatchCommandOptions{
+		ConfigFile: configPath, SourcePath: src, Destination: dest, Recursive: true, DryRun: true, ForceUpdate: true,
+		Presenter: &SilentBatchCommandPresenter{}, SummaryPrinter: func(_ io.Writer, _ BatchCommandOptions, r BatchCommandResult) { summaries = append(summaries, r) },
+	})
 	require.Len(t, summaries, 1)
 	s := summaries[0]
-	require.Equal(t, 3, s.MatchedCount)
-	require.Len(t, s.UniqueIDs, 2)
-	require.Len(t, s.Movies, 1)
-	require.Contains(t, s.Movies, "GOOD-700")
-	require.Equal(t, 2, s.SuccessCount)
-	require.Equal(t, 1, s.FailedCount)
-	require.Zero(t, s.ApplyFailedCount)
-	require.Positive(t, misses.Load())
+	assert.Equal(t, [5]int{3, 2, 2, 1, 0}, [5]int{s.MatchedCount, len(s.UniqueIDs), s.SuccessCount, s.FailedCount, s.ApplyFailedCount})
+	assert.True(t, len(s.Movies) == 1 && s.Movies["GOOD-700"] != nil && misses.Load() > 0)
 }
 
 func TestRunBatchCommand_EdgeAndErrorPaths(t *testing.T) {
-	t.Run("config load error", func(t *testing.T) {
-		err := RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{
-			ConfigFile: testutil.InvalidConfigPath(t), SourcePath: "/nonexistent", Destination: "/dest",
-			Presenter: &SilentBatchCommandPresenter{},
-		})
-		assert.Error(t, err)
-	})
-
-	t.Run("download extrafanart flag", func(t *testing.T) {
-		configPath, src, dest, _ := setupBatchEnv(t, false, map[string]string{"readme.txt": "ignored"})
-		err := RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{
-			ConfigFile: configPath, SourcePath: src, Destination: dest, DownloadExtrafanart: true,
-			Presenter: &SilentBatchCommandPresenter{},
-		})
-		assert.NoError(t, err)
-	})
+	silent := &SilentBatchCommandPresenter{}
+	assert.Error(t, RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{ConfigFile: testutil.InvalidConfigPath(t), SourcePath: "/nonexistent", Destination: "/dest", Presenter: silent}))
+	configPath, src, dest, _ := setupBatchEnv(t, false, map[string]string{"readme.txt": "ignored"})
+	assert.NoError(t, RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{ConfigFile: configPath, SourcePath: src, Destination: dest, DownloadExtrafanart: true, Presenter: silent}))
+	_ = RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{ConfigFile: configPath, SourcePath: "/nonexistent/path/that/does/not/exist", Destination: dest, Presenter: silent})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	configPath, src, dest, _ = setupBatchEnv(t, false, map[string]string{"SSIS-001.mp4": "fake video"})
+	_ = RunBatchCommand(ctx, io.Discard, BatchCommandOptions{ConfigFile: configPath, SourcePath: src, Destination: dest, Presenter: silent, Resolved: &workflow.ResolvedSeamStrings{}})
 
 	t.Run("bootstrap error", func(t *testing.T) {
 		if os.Getuid() == 0 {
 			t.Skip("root can bypass path errors")
 		}
-		tmpDir := t.TempDir()
-		blockFile := filepath.Join(tmpDir, "blockfile")
-		require.NoError(t, os.WriteFile(blockFile, []byte("x"), 0o644))
+		tmp := t.TempDir()
+		block := filepath.Join(tmp, "blockfile")
+		require.NoError(t, os.WriteFile(block, []byte("x"), 0o644))
 		cfg := config.DefaultConfig(nil, nil)
-		cfg.Database.DSN = filepath.Join(blockFile, "sub", "test.db")
-		configPath := filepath.Join(tmpDir, "config.yaml")
-		require.NoError(t, config.Save(cfg, configPath))
-
-		err := RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{
-			ConfigFile: configPath, SourcePath: tmpDir, Destination: tmpDir, Presenter: &SilentBatchCommandPresenter{},
-		})
-		require.ErrorContains(t, err, "failed to bootstrap")
+		cfg.Database.DSN = filepath.Join(block, "sub", "test.db")
+		p := filepath.Join(tmp, "config.yaml")
+		require.NoError(t, config.Save(cfg, p))
+		require.ErrorContains(t, RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{ConfigFile: p, SourcePath: tmp, Destination: tmp, Presenter: silent}), "failed to bootstrap")
 	})
-
-	t.Run("scan error", func(t *testing.T) {
-		configPath, _, dest, _ := setupBatchEnv(t, false, nil)
-		_ = RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{
-			ConfigFile: configPath, SourcePath: "/nonexistent/path/that/does/not/exist", Destination: dest,
-			Presenter: &SilentBatchCommandPresenter{},
-		})
-	})
-
-	t.Run("cancelled context", func(t *testing.T) {
-		configPath, src, dest, _ := setupBatchEnv(t, false, map[string]string{"SSIS-001.mp4": "fake video"})
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		_ = RunBatchCommand(ctx, io.Discard, BatchCommandOptions{
-			ConfigFile: configPath, SourcePath: src, Destination: dest,
-			Presenter: &SilentBatchCommandPresenter{}, Resolved: &workflow.ResolvedSeamStrings{},
-		})
-	})
-
 	t.Run("organize profile workflow creation error", func(t *testing.T) {
-		root := t.TempDir()
-		srcDir, dstDir := filepath.Join(root, "src"), filepath.Join(root, "dst")
-		require.NoError(t, os.MkdirAll(srcDir, 0o755))
-		require.NoError(t, os.MkdirAll(dstDir, 0o755))
-		testutil.CreateTestVideoFile(t, srcDir, "IPX-535.mp4")
-
-		configPath, _, db, _ := setupProfileBatchEnv(t, false, nil)
+		srcDir, dstDir := mkSrcDst(t, "IPX-535.mp4")
+		cfgPath, _, db, _ := setupProfileBatchEnv(t, false, nil)
 		seedCLIProfile(t, db, &profile.Profile{ID: "prof-org-wf-err", Slug: "org-wf-err", Name: "Org Workflow Err", DestinationDir: dstDir})
-
 		orig := newCLIBatchJobFn
 		t.Cleanup(func() { newCLIBatchJobFn = orig })
-		newCLIBatchJobFn = func(bs *bootstrapResult, cfg *config.Config, opts BatchCommandOptions, batchCfg worker.BatchJobConfig, filePaths []string) (worker.StandaloneJob, error) {
-			rt, err := orig(bs, cfg, opts, batchCfg, filePaths)
+		newCLIBatchJobFn = func(bs *bootstrapResult, cfg *config.Config, opts BatchCommandOptions, batchCfg worker.BatchJobConfig, files []string) (worker.StandaloneJob, error) {
+			rt, err := orig(bs, cfg, opts, batchCfg, files)
 			bs.ScraperRegistry = nil
 			return rt, err
 		}
-
-		err := RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{
-			ConfigFile: configPath, OrganizeProfile: "org-wf-err", SourcePath: srcDir, DryRun: true,
-			Resolved: &workflow.ResolvedSeamStrings{}, CommandLabel: "Javinizer Sort",
-			ActionVerb: "Processing files", CompletionMessage: "Sort complete!",
-		})
-		require.ErrorContains(t, err, "failed to create organize profile workflow")
+		require.ErrorContains(t, RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{
+			ConfigFile: cfgPath, OrganizeProfile: "org-wf-err", SourcePath: srcDir, DryRun: true,
+			Resolved: &workflow.ResolvedSeamStrings{}, CommandLabel: "Javinizer Sort", ActionVerb: "Processing files", CompletionMessage: "Sort complete!",
+		}), "failed to create organize profile workflow")
 	})
-
-	t.Run("load CLI config prepare error", func(t *testing.T) {
-		_, err := LoadCLIConfig(filepath.Join(t.TempDir(), "config.yaml"), "bad startup config", func(cfg *config.Config) {
-			cfg.Scrapers.Browser.Enabled = true
-			cfg.Scrapers.Browser.Timeout = 99999
-		})
-		require.ErrorContains(t, err, "bad startup config")
+	_, err := LoadCLIConfig(filepath.Join(t.TempDir(), "config.yaml"), "bad startup config", func(cfg *config.Config) {
+		cfg.Scrapers.Browser.Enabled, cfg.Scrapers.Browser.Timeout = true, 99999
 	})
-
-	t.Run("silent presenter OnSummary", func(t *testing.T) {
-		var buf bytes.Buffer
-		(&SilentBatchCommandPresenter{}).OnSummary(&buf, BatchCommandOptions{}, BatchCommandResult{})
-		assert.Empty(t, buf.String())
-	})
+	require.ErrorContains(t, err, "bad startup config")
+	var buf bytes.Buffer
+	silent.OnSummary(&buf, BatchCommandOptions{}, BatchCommandResult{})
+	assert.Empty(t, buf.String())
 }
 
-func TestUpdateEventHandler(t *testing.T) {
+func TestUpdateEventHandlerAndBootstrapErrors(t *testing.T) {
 	var buf bytes.Buffer
 	UpdateEventHandler(&buf, worker.JobEvent{Step: worker.StepFailed})
 	assert.Contains(t, buf.String(), "❌")
-
 	buf.Reset()
 	UpdateEventHandler(&buf, worker.JobEvent{Step: worker.StepComplete, Phase: worker.JobEventPhaseScrape})
-	assert.Contains(t, buf.String(), "✅")
-	assert.Contains(t, buf.String(), "(scraped)")
-}
-
-func TestBootstrap_Errors(t *testing.T) {
-	t.Run("BootstrapScrapeOnly nil config", func(t *testing.T) {
-		res, err := BootstrapScrapeOnly(nil)
-		assert.Error(t, err)
-		assert.Nil(t, res)
-	})
-
+	assertSubstrings(t, buf.String(), []string{"✅", "(scraped)"}, nil)
+	res, err := BootstrapScrapeOnly(nil)
+	assert.True(t, err != nil && res == nil)
 	for _, tc := range []struct {
 		name string
 		fn   func(*config.Config) (*bootstrapResult, error)
-	}{
-		{"Bootstrap invalid regex", Bootstrap},
-		{"BootstrapScrapeOnly invalid regex", BootstrapScrapeOnly},
-	} {
+	}{{"Bootstrap", Bootstrap}, {"BootstrapScrapeOnly", BootstrapScrapeOnly}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
 			cfg := &config.Config{Database: config.DatabaseConfig{DSN: filepath.Join(t.TempDir(), "test.db")}}
-			cfg.Matching.RegexEnabled = true
-			cfg.Matching.RegexPattern = "[invalid"
-
+			cfg.Matching.RegexEnabled, cfg.Matching.RegexPattern = true, "[invalid"
 			result, err := tc.fn(cfg)
 			require.Nil(t, result)
 			var syntaxErr *syntax.Error

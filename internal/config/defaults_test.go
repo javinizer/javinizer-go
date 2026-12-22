@@ -1,7 +1,6 @@
 package config
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -13,100 +12,41 @@ import (
 func TestDefaultConfigMatchesExample(t *testing.T) {
 	_, testFile, _, _ := runtime.Caller(0)
 	examplePath := filepath.Join(filepath.Dir(testFile), "..", "..", "configs", "config.yaml.example")
-	_, err := os.Stat(examplePath)
-	require.NoError(t, err, "config.yaml.example should exist at %s", examplePath)
-	exampleCfg, err := Load(examplePath)
-	require.NoError(t, err, "failed to load config.yaml.example")
-	defaultCfg := DefaultConfig(nil, nil)
+	ex, err := Load(examplePath)
+	require.NoError(t, err, "failed to load %s", examplePath)
+	def := DefaultConfig(nil, nil)
 
-	t.Run("ServerConfig", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Server.Host, defaultCfg.Server.Host)
-		assert.Equal(t, exampleCfg.Server.Port, defaultCfg.Server.Port)
-	})
-	t.Run("ScrapersConfig", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Scrapers.UserAgent, defaultCfg.Scrapers.UserAgent)
-		assert.Equal(t, exampleCfg.Scrapers.Referer, defaultCfg.Scrapers.Referer)
-		assert.Equal(t, exampleCfg.Scrapers.TimeoutSeconds, defaultCfg.Scrapers.TimeoutSeconds)
-		assert.Equal(t, exampleCfg.Scrapers.RequestTimeoutSeconds, defaultCfg.Scrapers.RequestTimeoutSeconds)
-		defaultCfg.Scrapers.Priority = exampleCfg.Scrapers.Priority
-		assert.Equal(t, exampleCfg.Scrapers.Priority, defaultCfg.Scrapers.Priority)
-	})
-	t.Run("ProxyConfig", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Scrapers.Proxy.Enabled, defaultCfg.Scrapers.Proxy.Enabled)
-		assert.Equal(t, exampleCfg.Scrapers.Proxy.DefaultProfile, defaultCfg.Scrapers.Proxy.DefaultProfile)
-	})
-	t.Run("SystemConfig", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.System.Umask, defaultCfg.System.Umask)
-	})
-	t.Run("OutputConfig_Downloads", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Output.Download.DownloadCover, defaultCfg.Output.Download.DownloadCover)
-		assert.Equal(t, exampleCfg.Output.Download.DownloadPoster, defaultCfg.Output.Download.DownloadPoster)
-		assert.Equal(t, exampleCfg.Output.Download.DownloadExtrafanart, defaultCfg.Output.Download.DownloadExtrafanart)
-		assert.Equal(t, exampleCfg.Output.Download.DownloadTrailer, defaultCfg.Output.Download.DownloadTrailer)
-		assert.Equal(t, exampleCfg.Output.Download.DownloadActress, defaultCfg.Output.Download.DownloadActress)
-	})
-	t.Run("OutputConfig_Toggles", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Output.Operation.RenameFile, defaultCfg.Output.Operation.RenameFile)
-		assert.Equal(t, exampleCfg.Output.Operation.AllowRevert, defaultCfg.Output.Operation.AllowRevert)
-	})
-	t.Run("OutputConfig_Formats", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Output.Template.FolderFormat, defaultCfg.Output.Template.FolderFormat)
-		assert.Equal(t, exampleCfg.Output.Template.FileFormat, defaultCfg.Output.Template.FileFormat)
-	})
-	t.Run("MetadataConfig_NFO", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Metadata.NFO.Feature.Enabled, defaultCfg.Metadata.NFO.Feature.Enabled)
-		assert.Equal(t, exampleCfg.Metadata.NFO.Feature.PerFile, defaultCfg.Metadata.NFO.Feature.PerFile)
-		assert.Equal(t, exampleCfg.Metadata.NFO.Feature.AddGenericRole, defaultCfg.Metadata.NFO.Feature.AddGenericRole)
-		assert.Equal(t, exampleCfg.Metadata.NFO.Feature.AltNameRole, defaultCfg.Metadata.NFO.Feature.AltNameRole)
-		assert.Equal(t, exampleCfg.Metadata.NFO.Feature.UseCreditedName, defaultCfg.Metadata.NFO.Feature.UseCreditedName)
-		assert.Equal(t, exampleCfg.Metadata.NFO.Feature.IncludeOriginalPath, defaultCfg.Metadata.NFO.Feature.IncludeOriginalPath)
-	})
-	t.Run("MetadataConfig_ActressDatabase", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Metadata.ActressDatabase.Enabled, defaultCfg.Metadata.ActressDatabase.Enabled)
-		assert.Equal(t, exampleCfg.Metadata.ActressDatabase.AutoAdd, defaultCfg.Metadata.ActressDatabase.AutoAdd)
-		assert.Equal(t, exampleCfg.Metadata.ActressDatabase.ConvertAlias, defaultCfg.Metadata.ActressDatabase.ConvertAlias)
-		assert.Equal(t, exampleCfg.Metadata.ActressDatabase.OfflineNameSync, defaultCfg.Metadata.ActressDatabase.OfflineNameSync)
-	})
-	t.Run("DatabaseConfig", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Database.Type, defaultCfg.Database.Type)
-		assert.Equal(t, exampleCfg.Database.LogLevel, defaultCfg.Database.LogLevel)
-	})
-	t.Run("LoggingConfig", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Logging.Level, defaultCfg.Logging.Level)
-		assert.Equal(t, exampleCfg.Logging.Format, defaultCfg.Logging.Format)
-	})
-	t.Run("APIConfig_Security", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.API.Security.AllowedOrigins, defaultCfg.API.Security.AllowedOrigins)
-		assert.Equal(t, exampleCfg.API.Security.MaxFilesPerScan, defaultCfg.API.Security.MaxFilesPerScan)
-		assert.Equal(t, exampleCfg.API.Security.ScanTimeoutSeconds, defaultCfg.API.Security.ScanTimeoutSeconds)
-	})
-	t.Run("FlareSolverrConfig", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Scrapers.FlareSolverr.Enabled, defaultCfg.Scrapers.FlareSolverr.Enabled)
-		assert.Equal(t, exampleCfg.Scrapers.FlareSolverr.URL, defaultCfg.Scrapers.FlareSolverr.URL)
-		assert.Equal(t, exampleCfg.Scrapers.FlareSolverr.Timeout, defaultCfg.Scrapers.FlareSolverr.Timeout)
-		assert.Equal(t, exampleCfg.Scrapers.FlareSolverr.MaxRetries, defaultCfg.Scrapers.FlareSolverr.MaxRetries)
-		assert.Equal(t, exampleCfg.Scrapers.FlareSolverr.SessionTTL, defaultCfg.Scrapers.FlareSolverr.SessionTTL)
-	})
-	t.Run("MatchingConfig", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Matching.Extensions, defaultCfg.Matching.Extensions)
-		assert.Equal(t, exampleCfg.Matching.MinSizeMB, defaultCfg.Matching.MinSizeMB)
-		assert.Equal(t, exampleCfg.Matching.RegexEnabled, defaultCfg.Matching.RegexEnabled)
-		assert.Equal(t, exampleCfg.Matching.ExcludePatterns, defaultCfg.Matching.ExcludePatterns)
-		assert.Equal(t, exampleCfg.Matching.RegexPattern, defaultCfg.Matching.RegexPattern)
-	})
-	t.Run("MetadataConfig_NFO_Extended", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Metadata.NFO.Feature.IncludeFanart, defaultCfg.Metadata.NFO.Feature.IncludeFanart)
-		assert.Equal(t, exampleCfg.Metadata.NFO.Feature.IncludeTrailer, defaultCfg.Metadata.NFO.Feature.IncludeTrailer)
-		defaultCfg.Metadata.NFO.Format.RatingSource = exampleCfg.Metadata.NFO.Format.RatingSource
-		assert.Equal(t, exampleCfg.Metadata.NFO.Format.RatingSource, defaultCfg.Metadata.NFO.Format.RatingSource)
-		assert.Equal(t, exampleCfg.Metadata.NFO.Feature.IncludeStreamDetails, defaultCfg.Metadata.NFO.Feature.IncludeStreamDetails)
-	})
-	t.Run("TranslationConfig", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Metadata.Translation.SourceLanguage, defaultCfg.Metadata.Translation.SourceLanguage)
-		assert.Equal(t, exampleCfg.Metadata.Translation.TargetLanguage, defaultCfg.Metadata.Translation.TargetLanguage)
-	})
-	t.Run("PerformanceConfig", func(t *testing.T) {
-		assert.Equal(t, exampleCfg.Performance.MaxWorkers, defaultCfg.Performance.MaxWorkers)
-		assert.Equal(t, exampleCfg.Performance.WorkerTimeout, defaultCfg.Performance.WorkerTimeout)
-	})
+	assert.Equal(t, ex.Server.Host, def.Server.Host)
+	assert.Equal(t, ex.Server.Port, def.Server.Port)
+	assert.Equal(t, ex.Scrapers.UserAgent, def.Scrapers.UserAgent)
+	assert.Equal(t, ex.Scrapers.Referer, def.Scrapers.Referer)
+	assert.Equal(t, ex.Scrapers.TimeoutSeconds, def.Scrapers.TimeoutSeconds)
+	assert.Equal(t, ex.Scrapers.RequestTimeoutSeconds, def.Scrapers.RequestTimeoutSeconds)
+	assert.Equal(t, ex.Scrapers.Proxy.Enabled, def.Scrapers.Proxy.Enabled)
+	assert.Equal(t, ex.Scrapers.Proxy.DefaultProfile, def.Scrapers.Proxy.DefaultProfile)
+	assert.Equal(t, ex.Scrapers.FlareSolverr, def.Scrapers.FlareSolverr)
+	assert.Equal(t, ex.System.Umask, def.System.Umask)
+	assert.Equal(t, ex.Output.Download.DownloadCover, def.Output.Download.DownloadCover)
+	assert.Equal(t, ex.Output.Download.DownloadPoster, def.Output.Download.DownloadPoster)
+	assert.Equal(t, ex.Output.Download.DownloadExtrafanart, def.Output.Download.DownloadExtrafanart)
+	assert.Equal(t, ex.Output.Download.DownloadTrailer, def.Output.Download.DownloadTrailer)
+	assert.Equal(t, ex.Output.Download.DownloadActress, def.Output.Download.DownloadActress)
+	assert.Equal(t, ex.Output.Operation.RenameFile, def.Output.Operation.RenameFile)
+	assert.Equal(t, ex.Output.Operation.AllowRevert, def.Output.Operation.AllowRevert)
+	assert.Equal(t, ex.Output.Template.FolderFormat, def.Output.Template.FolderFormat)
+	assert.Equal(t, ex.Output.Template.FileFormat, def.Output.Template.FileFormat)
+	assert.Equal(t, ex.Metadata.NFO.Feature, def.Metadata.NFO.Feature)
+	assert.Equal(t, ex.Metadata.ActressDatabase, def.Metadata.ActressDatabase)
+	assert.Equal(t, ex.Database.Type, def.Database.Type)
+	assert.Equal(t, ex.Database.LogLevel, def.Database.LogLevel)
+	assert.Equal(t, ex.Logging.Level, def.Logging.Level)
+	assert.Equal(t, ex.Logging.Format, def.Logging.Format)
+	assert.Equal(t, ex.API.Security.AllowedOrigins, def.API.Security.AllowedOrigins)
+	assert.Equal(t, ex.API.Security.MaxFilesPerScan, def.API.Security.MaxFilesPerScan)
+	assert.Equal(t, ex.API.Security.ScanTimeoutSeconds, def.API.Security.ScanTimeoutSeconds)
+	assert.Equal(t, ex.Matching, def.Matching)
+	assert.Equal(t, ex.Metadata.Translation.SourceLanguage, def.Metadata.Translation.SourceLanguage)
+	assert.Equal(t, ex.Metadata.Translation.TargetLanguage, def.Metadata.Translation.TargetLanguage)
+	assert.Equal(t, ex.Performance.MaxWorkers, def.Performance.MaxWorkers)
+	assert.Equal(t, ex.Performance.WorkerTimeout, def.Performance.WorkerTimeout)
 }

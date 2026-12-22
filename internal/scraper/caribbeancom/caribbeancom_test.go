@@ -38,16 +38,7 @@ func newTransportScraper(rt http.RoundTripper, enabled bool) *scraper {
 	if rt != nil {
 		c.SetTransport(rt)
 	}
-	return &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client:      c,
-			Enabled:     enabled,
-			BaseURL:     "https://www.caribbeancom.com",
-			RateLimiter: ratelimit.NewLimiter(0),
-			Settings:    models.ScraperSettings{Enabled: enabled, Language: "ja", BaseURL: "https://www.caribbeancom.com"},
-		},
-		language: "ja",
-	}
+	return &scraper{BaseScraper: scraperutil.BaseScraper{Client: c, Enabled: enabled, BaseURL: "https://www.caribbeancom.com", RateLimiter: ratelimit.NewLimiter(0), Settings: models.ScraperSettings{Enabled: enabled, Language: "ja", BaseURL: "https://www.caribbeancom.com"}}, language: "ja"}
 }
 
 func newCaribServer(t *testing.T, fn http.HandlerFunc) *scraper {
@@ -59,9 +50,7 @@ func newCaribServer(t *testing.T, fn http.HandlerFunc) *scraper {
 	t.Cleanup(srv.Close)
 	return newTransportScraper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		p := req.Clone(req.Context())
-		p.URL.Scheme = "http"
-		p.URL.Host = srv.Listener.Addr().String()
-		p.Host = srv.Listener.Addr().String()
+		p.URL.Scheme, p.URL.Host, p.Host = "http", srv.Listener.Addr().String(), srv.Listener.Addr().String()
 		return http.DefaultTransport.RoundTrip(p)
 	}), true)
 }
@@ -76,69 +65,24 @@ func utf16LE(s string) []byte {
 	return out
 }
 
-func detailHTML(movieID, title, date, runtime, actresses, genres, coverURL string) string {
-	var movieJSON, actressHTML, genreHTML, ogImage string
-	if movieID != "" {
-		movieJSON = fmt.Sprintf(`var Movie = {"movie_id": "%s", "sample_flash_url": "https://example.com/trailer.swf"};`, movieID)
-	}
-	for _, a := range strings.Split(actresses, ",") {
-		if a = strings.TrimSpace(a); a != "" {
-			actressHTML += fmt.Sprintf(`<a itemprop="actor"><span itemprop="name">%s</span></a>`, a)
-		}
-	}
-	for _, g := range strings.Split(genres, ",") {
-		if g = strings.TrimSpace(g); g != "" {
-			genreHTML += fmt.Sprintf(`<a>%s</a>`, g)
-		}
-	}
-	if coverURL != "" {
-		ogImage = fmt.Sprintf(`<meta property="og:image" content="%s"/>`, coverURL)
-	}
-	return fmt.Sprintf(`<html><head>%s<meta property="og:title" content="%s"/></head><body>
-<div id="moviepages"><div class="movie-info section">
-<h1 itemprop="name">%s</h1><p itemprop="description">A great Caribbean movie</p>
-<ul>
-<li class="movie-spec"><span class="spec-title">配信日</span><span class="spec-content">%s</span></li>
-<li class="movie-spec"><span class="spec-title">再生時間</span><span class="spec-content">%s</span></li>
-<li class="movie-spec"><span class="spec-title">出演</span><span class="spec-content">%s</span></li>
-<li class="movie-spec"><span class="spec-title">タグ</span><span class="spec-content">%s</span></li>
-</ul>
-<a class="fancy-gallery" href="https://pics.carib.com/sample1.jpg" data-is_sample="1">s1</a>
-</div></div>%s</body></html>`, ogImage, title, title, date, runtime, actressHTML, genreHTML, movieJSON)
-}
-
-func TestResolveSearchQuery(t *testing.T) {
+func TestResolveSearchQueryAndLanguage(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	assert.Equal(t, "caribbeancom", s.Name())
 	for _, tc := range []struct {
-		name, input, want string
-		ok                bool
+		in, want string
+		ok       bool
 	}{
-		{"direct", "120614-753", "120614-753", true},
-		{"underscore", "120614_753", "120614-753", true},
-		{"two-digit suffix", "020326_01", "020326-001", true},
-		{"carib prefix", "carib-012345-001", "012345-001", true},
-		{"1Pondo prefix", "1PONDO-060317-439", "", false},
-		{"1Pondo suffix", "060317_439-1pon", "", false},
-		{"10Musume suffix", "020326_01-10MU", "", false},
-		{"Pacopacomama prefix", "pacopacomama-060317_439", "", false},
-		{"CARIBPR suffix", "060317_439-CARIBPR", "", false},
-		{"MURAMURA suffix", "060317_439-MURAMURA", "", false},
-		{"movie page url", "https://www.caribbeancom.com/moviepages/120614-753/index.html", "120614-753", true},
-		{"embedded token", "120614_753-carib-1080p", "120614-753", true},
-		{"invalid", "abc-123", "", false},
-		{"empty", "", "", false},
-		{"INVALID", "INVALID", "", false},
+		{"120614-753", "120614-753", true}, {"120614_753", "120614-753", true},
+		{"020326_01", "020326-001", true}, {"carib-012345-001", "012345-001", true},
+		{"1PONDO-060317-439", "", false}, {"060317_439-1pon", "", false}, {"020326_01-10MU", "", false},
+		{"pacopacomama-060317_439", "", false}, {"060317_439-CARIBPR", "", false}, {"060317_439-MURAMURA", "", false},
+		{"https://www.caribbeancom.com/moviepages/120614-753/index.html", "120614-753", true},
+		{"120614_753-carib-1080p", "120614-753", true}, {"abc-123", "", false}, {"", "", false}, {"INVALID", "", false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := s.ResolveSearchQuery(tc.input)
-			assert.Equal(t, tc.ok, ok)
-			assert.Equal(t, tc.want, got)
-		})
+		got, ok := s.ResolveSearchQuery(tc.in)
+		assert.Equal(t, tc.ok, ok, tc.in)
+		assert.Equal(t, tc.want, got, tc.in)
 	}
-}
-
-func TestApplyLanguage(t *testing.T) {
 	sEn := newScraper(&models.ScraperSettings{Enabled: true, Language: "en"}, nil, models.FlareSolverrConfig{})
 	sJa := newScraper(&models.ScraperSettings{Enabled: true, Language: "ja"}, nil, models.FlareSolverrConfig{})
 	assert.Equal(t, "https://en.caribbeancom.com/eng/moviepages/120614-753/index.html", sEn.applyLanguage("https://www.caribbeancom.com/moviepages/120614-753/index.html"))
@@ -148,42 +92,27 @@ func TestApplyLanguage(t *testing.T) {
 }
 
 func TestExtractAndParseHelpers(t *testing.T) {
-	for _, tc := range []struct{ name, html, url, fb, want string }{
-		{"json", `{"movie_id":"120614-753"}`, "", "120614-753", "120614-753"},
-		{"url", "", "https://www.caribbeancom.com/moviepages/120614-753/index.html", "120614-753", "120614-753"},
-		{"token", "", "", "120614_753", "120614-753"},
-		{"empty", "", "", "", ""},
+	for _, tc := range [][4]string{
+		{`{"movie_id":"120614-753"}`, "", "120614-753", "120614-753"},
+		{"", "https://www.caribbeancom.com/moviepages/120614-753/index.html", "120614-753", "120614-753"},
+		{"", "", "120614_753", "120614-753"}, {"", "", "", ""},
 	} {
-		t.Run("movieID/"+tc.name, func(t *testing.T) { assert.Equal(t, tc.want, extractMovieID(tc.html, tc.url, tc.fb)) })
+		assert.Equal(t, tc[3], extractMovieID(tc[0], tc[1], tc[2]))
 	}
-
-	for _, tc := range []struct {
-		in   string
-		want int
-	}{
-		{"T01H23M45S", 84}, {"T00H45M30S", 46}, {"T02H", 120},
-		{"01:23:45", 84}, {"01:23", 83}, {"123 min", 123}, {"123 分", 123},
-		{"", 0}, {"not a time", 0},
-	} {
-		t.Run("runtime/"+tc.in, func(t *testing.T) { assert.Equal(t, tc.want, parseRuntime(tc.in)) })
+	for in, want := range map[string]int{"T01H23M45S": 84, "T00H45M30S": 46, "T02H": 120, "01:23:45": 84, "01:23": 83, "123 min": 123, "123 分": 123, "": 0, "not a time": 0} {
+		assert.Equal(t, want, parseRuntime(in), in)
 	}
-
-	for _, tc := range []struct{ in, want string }{
-		{"2024/01/15", "2024-01-15"}, {"2024/13/15", ""}, {"2024/01/32", ""}, {"", ""}, {"not a date", ""},
-	} {
-		t.Run("date/"+tc.in, func(t *testing.T) {
-			got := parseReleaseDate(tc.in)
-			if tc.want == "" {
-				assert.Nil(t, got)
-			} else {
-				require.NotNil(t, got)
-				assert.Equal(t, tc.want, got.Format("2006-01-02"))
-			}
-		})
+	for in, want := range map[string]string{"2024/01/15": "2024-01-15", "2024-1-5": "2024-01-05", "2024/13/15": "", "2024/01/32": "", "": "", "not a date": ""} {
+		got := parseReleaseDate(in)
+		if want == "" {
+			assert.Nil(t, got, in)
+		} else {
+			require.NotNil(t, got, in)
+			assert.Equal(t, want, got.Format("2006-01-02"))
+		}
 	}
-
 	for _, id := range []string{"10124-001", "1101240-001", "023124-001", "130124-001", "023124-123"} {
-		t.Run("badDateID/"+id, func(t *testing.T) { require.Nil(t, parseReleaseDateFromID(id)) })
+		require.Nil(t, parseReleaseDateFromID(id), id)
 	}
 	leap := parseReleaseDateFromID("022924-001")
 	require.NotNil(t, leap)
@@ -198,148 +127,126 @@ func TestExtractAndParseHelpers(t *testing.T) {
 	assert.Equal(t, []string{"https://www.caribbeancom.com/one.jpg"}, extractScreenshots(doc, "https://www.caribbeancom.com"))
 
 	for _, tc := range []struct {
-		name, html, movieID string
-		want                bool
+		html, id string
+		want     bool
 	}{
-		{"empty", `<p>Nothing</p>`, "", false},
-		{"og:image", `<meta property="og:image" content="https://pics.carib.com/cover.jpg"/>`, "060924-001", true},
-		{"path regex", `<img src="/moviepages/060924-001/images/l_l.jpg"/>`, "060924-001", true},
-		{"id fallback", `<html></html>`, "060924-001", true},
+		{`<p>Nothing</p>`, "", false}, {`<meta property="og:image" content="https://pics.carib.com/cover.jpg"/>`, "060924-001", true},
+		{`<img src="/moviepages/060924-001/images/l_l.jpg"/>`, "060924-001", true}, {`<html></html>`, "060924-001", true},
 	} {
-		t.Run("cover/"+tc.name, func(t *testing.T) {
-			got := extractCoverURL(mustDoc(t, tc.html), tc.html, "https://www.caribbeancom.com", tc.movieID)
-			assert.Equal(t, tc.want, got != "")
-		})
+		assert.Equal(t, tc.want, extractCoverURL(mustDoc(t, tc.html), tc.html, "https://www.caribbeancom.com", tc.id) != "")
 	}
-
-	for _, tc := range []struct {
-		name, html string
-		want       bool
-	}{
-		{"movie_id", `<script>var Movie = {"movie_id": "012345-001"};</script>`, true},
-		{"null", `<script>var Movie = null;</script>`, false},
-		{"empty", ``, false},
-		{"movie-info", `<div class="movie-info">content</div>`, true},
-		{"404", `<div class="error404-wrap">not found</div>`, false},
-	} {
-		t.Run("detail/"+tc.name, func(t *testing.T) { assert.Equal(t, tc.want, isMovieDetailPage(mustDoc(t, tc.html), tc.html)) })
+	for html, want := range map[string]bool{`<script>var Movie = {"movie_id": "012345-001"};</script>`: true, `<script>var Movie = null;</script>`: false, "": false, `<div class="movie-info">content</div>`: true, `<div class="error404-wrap">not found</div>`: false} {
+		assert.Equal(t, want, isMovieDetailPage(mustDoc(t, html), html))
 	}
 }
 
 func TestCharsetFallbackContractPublicMetadata(t *testing.T) {
-	sjisTitle := "\x83\x65\x83\x58\x83\x67"
+	const sjisTitle = "\x83\x65\x83\x58\x83\x67"
 	page := func(meta, title string) string {
-		return "<html><head>" + meta + "<title>" + title + "</title></head><body><h1 itemprop=\"name\">" + title + "</h1></body></html>"
+		return `<html><head>` + meta + `<title>` + title + `</title></head><body><h1 itemprop="name">` + title + `</h1></body></html>`
 	}
 	for _, tc := range []struct {
-		name, contentType string
-		body              []byte
-		title             string
+		name, ct, title string
+		body            []byte
 	}{
-		{"header beats meta", "text/html; charset=Shift_JIS", []byte(page(`<meta charset="utf-8">`, sjisTitle)), "テスト"},
-		{"meta selects Shift-JIS", "text/html", []byte(page(`<meta charset="Shift_JIS">`, sjisTitle)), "テスト"},
-		{"BOM beats header", "text/html; charset=Shift_JIS", utf16LE(page("", "雪の映画")), "雪の映画"},
-		{"unknown label defaults to Windows-1252", "text/html; charset=not-a-charset", []byte(page("", "Price \x80")), "Price €"},
-		{"malformed Shift-JIS is replacement data", "text/html; charset=Shift_JIS", []byte(page("", sjisTitle+"\x82")), "テスト�"},
+		{"header beats meta", "text/html; charset=Shift_JIS", "テスト", []byte(page(`<meta charset="utf-8">`, sjisTitle))},
+		{"meta selects Shift-JIS", "text/html", "テスト", []byte(page(`<meta charset="Shift_JIS">`, sjisTitle))},
+		{"BOM beats header", "text/html; charset=Shift_JIS", "雪の映画", utf16LE(page("", "雪の映画"))},
+		{"unknown defaults Windows-1252", "text/html; charset=not-a-charset", "Price €", []byte(page("", "Price \x80"))},
+		{"malformed Shift-JIS", "text/html; charset=Shift_JIS", "テスト\ufffd", []byte(page("", sjisTitle+"\x82"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			s := newTransportScraper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
-				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {tc.contentType}}, Request: req, Body: io.NopCloser(bytes.NewReader(tc.body))}, nil
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {tc.ct}}, Request: req, Body: io.NopCloser(bytes.NewReader(tc.body))}, nil
 			}), true)
-			result, err := s.ScrapeURL(context.Background(), "https://www.caribbeancom.com/moviepages/120614-753/index.html")
+			res, err := s.ScrapeURL(context.Background(), "https://www.caribbeancom.com/moviepages/120614-753/index.html")
 			require.NoError(t, err)
-			require.Equal(t, "120614-753", result.ID)
-			require.Equal(t, tc.title, result.Title)
-			require.Equal(t, tc.title, result.OriginalTitle)
-			require.Equal(t, "caribbeancom", result.Source)
-			require.Equal(t, 1, calls)
+			assert.Equal(t, []string{"120614-753", tc.title, tc.title, "caribbeancom"}, []string{res.ID, res.Title, res.OriginalTitle, res.Source})
+			assert.Equal(t, 1, calls)
 		})
 	}
 }
 
-func TestSearchAndScrapeErrors(t *testing.T) {
-	t.Run("disabled", func(t *testing.T) {
-		s := newTransportScraper(nil, false)
-		_, err := s.Search(context.Background(), "012345-001")
-		require.ErrorContains(t, err, "disabled")
-	})
-	t.Run("cancelled", func(t *testing.T) {
-		s := newCaribServer(t, nil)
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		_, err := s.Search(ctx, "012425-001")
-		require.Error(t, err)
-	})
-	t.Run("unhandled URL", func(t *testing.T) {
-		_, err := newCaribServer(t, nil).ScrapeURL(context.Background(), "https://example.com/test")
-		require.ErrorContains(t, err, "not handled")
-	})
-	t.Run("cannot extract ID", func(t *testing.T) {
-		_, err := newCaribServer(t, nil).ScrapeURL(context.Background(), "https://www.caribbeancom.com/other/page")
-		require.Error(t, err)
-	})
-	t.Run("empty GetURL", func(t *testing.T) {
-		_, err := newCaribServer(t, nil).GetURL(context.Background(), "")
-		require.Error(t, err)
-	})
-	t.Run("invalid ID", func(t *testing.T) {
-		_, err := newCaribServer(t, nil).Search(context.Background(), "INVALID-ID")
-		require.Error(t, err)
-	})
-	t.Run("404", func(t *testing.T) {
-		s := newCaribServer(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) })
-		_, err := s.Search(context.Background(), "999999-999")
-		require.Error(t, err)
-	})
-	t.Run("search non-200 detail", func(t *testing.T) {
-		s := newCaribServer(t, func(w http.ResponseWriter, r *http.Request) {
-			if strings.Contains(r.URL.RawQuery, "q=") {
-				_, _ = fmt.Fprint(w, `<html><body><a href="https://www.caribbeancom.com/moviepages/012425-001/">012425-001</a></body></html>`)
-				return
-			}
-			w.WriteHeader(http.StatusInternalServerError)
-		})
-		_, err := s.Search(context.Background(), "012425-001")
-		require.Error(t, err)
-	})
-	t.Run("search soft 404", func(t *testing.T) {
-		s := newCaribServer(t, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/html; charset=UTF-8")
-			_, _ = fmt.Fprint(w, `<html><body><script>var Movie = null;</script></body></html>`)
-		})
-		_, err := s.Search(context.Background(), "012345-001")
-		require.Error(t, err)
-	})
-	t.Run("scrape soft 404", func(t *testing.T) {
-		s := newCaribServer(t, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/html; charset=UTF-8")
-			_, _ = fmt.Fprint(w, `<html><body><div class="error404-wrap">Not Found</div></body></html>`)
-		})
-		_, err := s.ScrapeURL(context.Background(), "https://www.caribbeancom.com/moviepages/012345-001/index.html")
-		require.Error(t, err)
-	})
-}
-
-func TestResolveDownloadProxyForHost(t *testing.T) {
-	dlProxy := &models.ProxyConfig{Enabled: true, Profile: "dl"}
-	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{DownloadProxy: dlProxy, Proxy: &models.ProxyConfig{Enabled: true, Profile: "sc"}}}}
+func TestSearchScrapeErrorsProxyAndE2E(t *testing.T) {
+	_, err := newTransportScraper(nil, false).Search(context.Background(), "012345-001")
+	require.ErrorContains(t, err, "disabled")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = newCaribServer(t, nil).Search(ctx, "012425-001")
+	require.Error(t, err)
 	for _, tc := range []struct {
-		host string
-		want bool
+		fn      func(*scraper) error
+		wantSub string
 	}{
-		{"caribbeancom.com", true}, {"www.caribbeancom.com", true}, {"en.caribbeancom.com", true},
-		{"example.com", false}, {"", false},
+		{func(s *scraper) error {
+			_, e := s.ScrapeURL(context.Background(), "https://example.com/test")
+			return e
+		}, "not handled"},
+		{func(s *scraper) error {
+			_, e := s.ScrapeURL(context.Background(), "https://www.caribbeancom.com/other/page")
+			return e
+		}, ""},
+		{func(s *scraper) error { _, e := s.GetURL(context.Background(), ""); return e }, ""},
+		{func(s *scraper) error { _, e := s.Search(context.Background(), "INVALID-ID"); return e }, ""},
 	} {
-		t.Run(tc.host, func(t *testing.T) {
-			dl, _, handled := s.ResolveDownloadProxyForHost(tc.host)
-			assert.Equal(t, tc.want, handled)
-			if tc.want {
-				assert.Equal(t, dlProxy, dl)
+		err := tc.fn(newCaribServer(t, nil))
+		require.Error(t, err)
+		if tc.wantSub != "" {
+			require.ErrorContains(t, err, tc.wantSub)
+		}
+	}
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		search     bool
+	}{
+		{"404", "", 404, true}, {"search non-200 detail", "", 500, true},
+		{"search soft 404", `<script>var Movie = null;</script>`, 200, true},
+		{"scrape soft 404", `<div class="error404-wrap">Not Found</div>`, 200, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newCaribServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if tc.status == 500 && strings.Contains(r.URL.RawQuery, "q=") {
+					_, _ = fmt.Fprint(w, `<a href="https://www.caribbeancom.com/moviepages/012425-001/">012425-001</a>`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+				w.WriteHeader(tc.status)
+				_, _ = fmt.Fprint(w, tc.body)
+			})
+			if tc.search {
+				_, err = s.Search(context.Background(), "012425-001")
+			} else {
+				_, err = s.ScrapeURL(context.Background(), "https://www.caribbeancom.com/moviepages/012345-001/index.html")
 			}
+			require.Error(t, err)
 		})
 	}
+
+	dlProxy := &models.ProxyConfig{Enabled: true, Profile: "dl"}
+	ps := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{DownloadProxy: dlProxy, Proxy: &models.ProxyConfig{Enabled: true, Profile: "sc"}}}}
+	for host, want := range map[string]bool{"caribbeancom.com": true, "www.caribbeancom.com": true, "en.caribbeancom.com": true, "example.com": false, "": false} {
+		dl, _, ok := ps.ResolveDownloadProxyForHost(host)
+		assert.Equal(t, want, ok, host)
+		if want {
+			assert.Equal(t, dlProxy, dl)
+		}
+	}
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+		_, _ = fmt.Fprint(w, `<html><head><meta property="og:image" content="https://pics.carib.com/cover.jpg"/><meta property="og:title" content="Test Movie | 無修正アダルト動画 カリビアンコム"/></head><body><div id="moviepages"><div class="movie-info section"><h1 itemprop="name">Test Movie | 無修正アダルト動画 カリビアンコム</h1><p itemprop="description">Desc</p><ul><li class="movie-spec"><span class="spec-title">配信日</span><span class="spec-content">2024-06-09</span></li><li class="movie-spec"><span class="spec-title">再生時間</span><span class="spec-content">60 min</span></li><li class="movie-spec"><span class="spec-title">出演</span><span class="spec-content"><a itemprop="actor"><span itemprop="name">Actress A</span></a></span></li><li class="movie-spec"><span class="spec-title">タグ</span><span class="spec-content"><a>Action</a><a>Drama</a></span></li></ul><a class="fancy-gallery" href="https://pics.carib.com/sample1.jpg" data-is_sample="1">s1</a></div></div>var Movie = {"movie_id": "060924-001", "sample_flash_url": "https://example.com/trailer.swf"};</body></html>`)
+	}))
+	defer ts.Close()
+	s := newTransportScraper(nil, true)
+	s.Client.SetBaseURL(ts.URL)
+	s.BaseURL = ts.URL
+	res, err := s.Search(context.Background(), "060924-001")
+	require.NoError(t, err)
+	assert.Equal(t, "060924-001", res.ID)
+	assert.NotEmpty(t, res.Title)
 }
 
 func TestOfflineHTMLNestingLimit(t *testing.T) {
@@ -348,39 +255,19 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 	_, err = goquery.NewDocumentFromReader(strings.NewReader(strings.Repeat("<dl>", 511)))
 	require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
 	for _, search := range []bool{false, true} {
-		t.Run(map[bool]string{false: "direct detail", true: "search detail"}[search], func(t *testing.T) {
-			calls := 0
-			s := newTransportScraper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				calls++
-				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
-			}), true)
-			var result *models.ScraperResult
-			if search {
-				result, err = s.Search(context.Background(), "https://www.caribbeancom.com/moviepages/120614-753/index.html")
-			} else {
-				result, err = s.ScrapeURL(context.Background(), "https://www.caribbeancom.com/moviepages/120614-753/index.html")
-			}
-			require.Nil(t, result)
-			require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
-			require.Equal(t, 1, calls)
-		})
+		calls := 0
+		s := newTransportScraper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
+		}), true)
+		var res *models.ScraperResult
+		if search {
+			res, err = s.Search(context.Background(), "https://www.caribbeancom.com/moviepages/120614-753/index.html")
+		} else {
+			res, err = s.ScrapeURL(context.Background(), "https://www.caribbeancom.com/moviepages/120614-753/index.html")
+		}
+		require.Nil(t, res)
+		require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
+		require.Equal(t, 1, calls)
 	}
-}
-
-func TestSearchFullE2E(t *testing.T) {
-	html := detailHTML("060924-001", "Test Movie | 無修正アダルト動画 カリビアンコム", "2024-06-09", "60 min", "Actress A", "Action, Drama", "https://pics.carib.com/cover.jpg")
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=UTF-8")
-		_, _ = fmt.Fprint(w, html)
-	}))
-	defer ts.Close()
-	s := newTransportScraper(nil, true)
-	s.Client.SetBaseURL(ts.URL)
-	s.BaseURL = ts.URL
-	result, err := s.Search(context.Background(), "060924-001")
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	assert.Equal(t, "060924-001", result.ID)
-	assert.NotEmpty(t, result.Title)
-	assert.NotNil(t, parseReleaseDate("2024-1-5"))
 }

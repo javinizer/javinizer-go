@@ -20,15 +20,14 @@ import (
 )
 
 type mockScraper struct {
-	name         string
-	enabled      bool
-	result       *models.ScraperResult
-	err          error
-	callCount    atomic.Int32
-	errFirstCall bool
-	settings     *models.ScraperSettings
-	searchFn     func(context.Context, string) (*models.ScraperResult, error)
-	panicVal     any
+	name                  string
+	enabled, errFirstCall bool
+	result                *models.ScraperResult
+	err                   error
+	callCount             atomic.Int32
+	settings              *models.ScraperSettings
+	searchFn              func(context.Context, string) (*models.ScraperResult, error)
+	panicVal              any
 }
 
 func (m *mockScraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
@@ -44,7 +43,6 @@ func (m *mockScraper) Search(ctx context.Context, id string) (*models.ScraperRes
 	}
 	return m.result, m.err
 }
-
 func (m *mockScraper) Name() string                                   { return m.name }
 func (m *mockScraper) GetURL(context.Context, string) (string, error) { return "", nil }
 func (m *mockScraper) IsEnabled() bool                                { return m.enabled }
@@ -67,8 +65,8 @@ type queryResolverScraper struct {
 	resolved      []string
 }
 
-func (m *queryResolverScraper) ResolveSearchQuery(input string) (string, bool) {
-	m.resolved = append(m.resolved, input)
+func (m *queryResolverScraper) ResolveSearchQuery(in string) (string, bool) {
+	m.resolved = append(m.resolved, in)
 	if m.resolvePanic != nil {
 		panic(m.resolvePanic)
 	}
@@ -110,12 +108,11 @@ func (m *imageOnlyMockScraper) ResolveContentIDCtx(_ context.Context, id string)
 
 type urlHandlerScraper struct {
 	*mockScraper
-	canHandle  bool
-	extractID  string
-	extractErr error
-	urlResult  *models.ScraperResult
-	urlErr     error
-	urlPanic   any
+	canHandle          bool
+	extractID          string
+	extractErr, urlErr error
+	urlResult          *models.ScraperResult
+	urlPanic           any
 }
 
 func (s *urlHandlerScraper) CanHandleURL(raw string) bool {
@@ -130,7 +127,7 @@ func (s *urlHandlerScraper) ExtractIDFromURL(string) (string, error) {
 	}
 	return "extracted", nil
 }
-func (s *urlHandlerScraper) ScrapeURL(_ context.Context, _ string) (*models.ScraperResult, error) {
+func (s *urlHandlerScraper) ScrapeURL(context.Context, string) (*models.ScraperResult, error) {
 	if s.urlPanic != nil {
 		panic(s.urlPanic)
 	}
@@ -158,16 +155,16 @@ func (m *mockMovieRepo) Delete(context.Context, string) error {
 	m.writes = append(m.writes, "delete")
 	return nil
 }
-func (m *mockMovieRepo) Upsert(ctx context.Context, movie *models.Movie) (*models.Movie, error) {
+func (m *mockMovieRepo) Upsert(ctx context.Context, mv *models.Movie) (*models.Movie, error) {
 	m.writes = append(m.writes, "upsert")
 	if m.MovieRepositoryInterface == nil {
-		return movie, nil
+		return mv, nil
 	}
-	return m.MovieRepositoryInterface.Upsert(ctx, movie)
+	return m.MovieRepositoryInterface.Upsert(ctx, mv)
 }
-func (m *mockMovieRepo) UpsertWithTranslations(_ context.Context, movie *models.Movie, _ []models.GenreTranslationData, _ []models.ActressTranslationData) (*models.Movie, error) {
+func (m *mockMovieRepo) UpsertWithTranslations(_ context.Context, mv *models.Movie, _ []models.GenreTranslationData, _ []models.ActressTranslationData) (*models.Movie, error) {
 	m.writes = append(m.writes, "upsert_translations")
-	return movie, nil
+	return mv, nil
 }
 func (m *mockMovieRepo) FindByID(ctx context.Context, id string) (*models.Movie, error) {
 	if m.findErr != nil {
@@ -178,12 +175,8 @@ func (m *mockMovieRepo) FindByID(ctx context.Context, id string) (*models.Movie,
 
 type mockActressRepo struct {
 	database.ActressRepositoryInterface
-	byDMMID        *models.Actress
-	byDMMIDErr     error
-	byJP           *models.Actress
-	byJPErr        error
-	byFirstLast    *models.Actress
-	byFirstLastErr error
+	byDMMID, byJP, byFirstLast          *models.Actress
+	byDMMIDErr, byJPErr, byFirstLastErr error
 }
 
 func (m *mockActressRepo) FindByDMMID(context.Context, int) (*models.Actress, error) {
@@ -209,9 +202,7 @@ func (s *stubTranslator) Translate(ctx context.Context, m *models.Movie) (string
 	return s.warning, s.code, s.translated, nil
 }
 
-type partialIdentityAggregator struct {
-	movie *models.Movie
-}
+type partialIdentityAggregator struct{ movie *models.Movie }
 
 func (a *partialIdentityAggregator) Aggregate([]*models.ScraperResult) (*models.Movie, *aggregator.AggregateResult, error) {
 	return a.movie.Clone(), &aggregator.AggregateResult{FieldSources: map[string]string{"title": "identity-adapter"}}, nil
@@ -251,36 +242,29 @@ func newFixture(t *testing.T) *testFixture {
 	_, err := config.Prepare(cfg)
 	require.NoError(t, err)
 	db := newMemDB(t)
-	return &testFixture{
-		t:         t,
-		db:        db,
-		cfg:       cfg,
-		registry:  scraperutil.NewScraperRegistry(),
-		movieRepo: &mockMovieRepo{MovieRepositoryInterface: database.NewMovieRepository(db)},
-	}
+	return &testFixture{t, db, cfg, scraperutil.NewScraperRegistry(), &mockMovieRepo{MovieRepositoryInterface: database.NewMovieRepository(db)}}
 }
 
-func (f *testFixture) withScraper(name string, result *models.ScraperResult, err error) *testFixture {
-	if result != nil && result.Source == "" {
-		result.Source = name
+func (f *testFixture) withScraper(name string, r *models.ScraperResult, err error) *testFixture {
+	if r != nil && r.Source == "" {
+		r.Source = name
 	}
-	f.registry.RegisterInstance(&mockScraper{name: name, enabled: true, result: result, err: err})
+	f.registry.RegisterInstance(&mockScraper{name: name, enabled: true, result: r, err: err})
 	f.cfg.Scrapers.Priority = append(f.cfg.Scrapers.Priority, name)
 	return f
 }
 
-func (f *testFixture) addImageOnlyScraper(name string, result *models.ScraperResult, err error) *imageOnlyMockScraper {
-	if result != nil && result.Source == "" {
-		result.Source = name
+func (f *testFixture) addImageOnlyScraper(name string, r *models.ScraperResult, err error) *imageOnlyMockScraper {
+	if r != nil && r.Source == "" {
+		r.Source = name
 	}
-	sc := &imageOnlyMockScraper{mockScraper: &mockScraper{name: name, enabled: true, result: result, err: err}, imageOnly: true}
+	sc := &imageOnlyMockScraper{mockScraper: &mockScraper{name: name, enabled: true, result: r, err: err}, imageOnly: true}
 	f.registry.RegisterInstance(sc)
 	f.cfg.Scrapers.Priority = append(f.cfg.Scrapers.Priority, name)
 	return sc
 }
 
 func (f *testFixture) withPriority(p []string) *testFixture { f.cfg.Scrapers.Priority = p; return f }
-
 func (f *testFixture) withCachedMovie(id, title string) *testFixture {
 	_, err := f.movieRepo.Upsert(f.t.Context(), &models.Movie{ID: id, Title: title})
 	require.NoError(f.t, err)
@@ -289,13 +273,8 @@ func (f *testFixture) withCachedMovie(id, title string) *testFixture {
 
 func (f *testFixture) build() *Scraper {
 	aggCfg := &aggregator.Config{Metadata: aggregator.MetadataConfigFromApp(&f.cfg.Metadata), ScrapersPriority: f.cfg.Scrapers.Priority}
-	agg := aggregator.New(aggCfg,
-		aggregator.NewGenreProcessor(aggCfg.Metadata, database.NewGenreReplacementRepository(f.db)),
-		aggregator.NewWordProcessor(aggCfg.Metadata, database.NewWordReplacementRepository(f.db)),
-		aggregator.NewAliasResolver(aggCfg.Metadata, database.NewActressAliasRepository(f.db)),
-	)
-	cfg := ConfigFromAppConfig(f.cfg)
-	return New(f.registry, agg, database.NewActressRepository(f.db), f.movieRepo, cfg, nil)
+	agg := aggregator.New(aggCfg, aggregator.NewGenreProcessor(aggCfg.Metadata, database.NewGenreReplacementRepository(f.db)), aggregator.NewWordProcessor(aggCfg.Metadata, database.NewWordReplacementRepository(f.db)), aggregator.NewAliasResolver(aggCfg.Metadata, database.NewActressAliasRepository(f.db)))
+	return New(f.registry, agg, database.NewActressRepository(f.db), f.movieRepo, ConfigFromAppConfig(f.cfg), nil)
 }
 
 func newRegistry(scrapers ...models.Scraper) *scraperutil.ScraperRegistry {
@@ -312,8 +291,7 @@ func newBudgetEngine(t *testing.T, tr Translator, scrapers ...models.Scraper) *S
 	for i, sc := range scrapers {
 		names[i] = sc.Name()
 	}
-	agg := aggregator.New(&aggregator.Config{Metadata: &aggregator.MetadataConfig{}, ScrapersPriority: names}, nil, nil, nil)
-	return New(newRegistry(scrapers...), agg, nil, nil, &Config{ScrapersPriority: names, QueryTimeout: 100 * time.Millisecond, TranslationEnabled: tr != nil}, tr)
+	return New(newRegistry(scrapers...), aggregator.New(&aggregator.Config{Metadata: &aggregator.MetadataConfig{}, ScrapersPriority: names}, nil, nil, nil), nil, nil, &Config{ScrapersPriority: names, QueryTimeout: 100 * time.Millisecond, TranslationEnabled: tr != nil}, tr)
 }
 
 func callerContext(t *testing.T) context.Context {
@@ -328,9 +306,9 @@ func warningLogEntries(t *testing.T, logPath, movieID string) []map[string]any {
 	require.NoError(t, err)
 	var entries []map[string]any
 	for _, line := range strings.Split(string(raw), "\n") {
-		var entry map[string]any
-		if json.Unmarshal([]byte(line), &entry) == nil && entry["level"] == "warning" && entry["movie_id"] == movieID {
-			entries = append(entries, entry)
+		var e map[string]any
+		if json.Unmarshal([]byte(line), &e) == nil && e["level"] == "warning" && e["movie_id"] == movieID {
+			entries = append(entries, e)
 		}
 	}
 	return entries

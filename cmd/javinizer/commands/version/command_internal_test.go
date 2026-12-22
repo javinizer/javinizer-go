@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/testutil"
@@ -17,10 +18,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-type failWriter struct{}
-
-func (failWriter) Write(_ []byte) (int, error) { return 0, errors.New("write failed") }
 
 type failAfterN struct{ n int }
 
@@ -49,39 +46,48 @@ func newOfflineVersionCheck(t *testing.T, checker update.Checker) (*cobra.Comman
 	configPath := filepath.Join(dir, "config.yaml")
 	require.NoError(t, os.WriteFile(configPath, []byte("config_version: 3\nsystem:\n  version_check_enabled: true\n  version_check_interval_hours: 24\n"), 0o600))
 	t.Setenv("JAVINIZER_CONFIG", configPath)
-
 	prevChecker, prevPath, prevVersion := updateChecker, updateStatePath, appversion.Version
-	t.Cleanup(func() {
-		updateChecker, updateStatePath, appversion.Version = prevChecker, prevPath, prevVersion
-	})
-	updateChecker = checker
-	updateStatePath = filepath.Join(dir, "update-state.json")
-	appversion.Version = "v1.0.0"
-
+	t.Cleanup(func() { updateChecker, updateStatePath, appversion.Version = prevChecker, prevPath, prevVersion })
+	updateChecker, updateStatePath, appversion.Version = checker, filepath.Join(dir, "update-state.json"), "v1.0.0"
 	cmd := NewCommand()
 	cmd.SetArgs([]string{"--check"})
 	return cmd, updateStatePath
 }
 
-func TestNewCommand_NoArgs(t *testing.T) {
+func TestVersionBasicFlagsAndDisabledCheck(t *testing.T) {
+	var stdout, stderr bytes.Buffer
 	cmd := NewCommand()
-	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetOut(&stdout)
 	cmd.SetArgs(nil)
 	require.NoError(t, cmd.Execute())
+
+	cmd, stdout = NewCommand(), bytes.Buffer{}
+	cmd.SetOut(&stdout)
+	cmd.SetArgs([]string{"-s"})
+	require.NoError(t, cmd.Execute())
+	assert.Equal(t, appversion.Short()+"\n", stdout.String())
+
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(cfgPath, []byte("config_version: 3\nsystem:\n  version_check_enabled: false\n  version_check_interval_hours: 24\n"), 0o644))
+	t.Setenv("JAVINIZER_CONFIG", cfgPath)
+	cmd, stdout, stderr = NewCommand(), bytes.Buffer{}, bytes.Buffer{}
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--check"})
+	require.NoError(t, cmd.Execute())
+	assert.True(t, strings.Contains(stdout.String(), "Update checks are disabled in configuration") && strings.TrimSpace(stderr.String()) == "")
 }
 
 func TestNewCommand_CheckWriteErrors(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		available bool
-		version   string
-		stdout    io.Writer
-		stderr    io.Writer
+		name, version  string
+		available      bool
+		stdout, stderr io.Writer
 	}{
-		{"available stdout", true, "v9.9.9", failWriter{}, io.Discard},
-		{"available stderr", true, "v9.9.9", io.Discard, failWriter{}},
-		{"available run hint", true, "v9.9.9", io.Discard, &failAfterN{n: 1}},
-		{"up to date stdout", false, "v1.0.0", failWriter{}, io.Discard},
+		{"available stdout", "v9.9.9", true, &failAfterN{}, io.Discard},
+		{"available stderr", "v9.9.9", true, io.Discard, &failAfterN{}},
+		{"available run hint", "v9.9.9", true, io.Discard, &failAfterN{n: 1}},
+		{"up to date stdout", "v1.0.0", false, &failAfterN{}, io.Discard},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			restore := SetRunVersionCheck(func(context.Context, string) (*checkOutcome, error) {
@@ -97,16 +103,11 @@ func TestNewCommand_CheckWriteErrors(t *testing.T) {
 	}
 }
 
-func TestRunVersionCheck_UnknownErrorFallthrough(t *testing.T) {
-	checker := &offlineVersionChecker{result: &update.VersionInfo{Version: ""}}
-	newOfflineVersionCheck(t, checker)
+func TestRunVersionCheck_UnknownErrorAndBadConfig(t *testing.T) {
+	newOfflineVersionCheck(t, &offlineVersionChecker{result: &update.VersionInfo{Version: ""}})
 	outcome, err := runVersionCheck(context.Background(), os.Getenv("JAVINIZER_CONFIG"))
-	require.NoError(t, err)
-	require.NotNil(t, outcome)
-	assert.Contains(t, outcome.errMsg, "Unknown error occurred while checking for updates")
-}
+	require.True(t, err == nil && outcome != nil && strings.Contains(outcome.errMsg, "Unknown error occurred while checking for updates"))
 
-func TestMiss_NewCommand_CheckBadConfig(t *testing.T) {
 	t.Setenv("JAVINIZER_CONFIG", testutil.UnreachableConfigPath(t))
 	cmd := NewCommand()
 	cmd.SetOut(new(bytes.Buffer))
@@ -123,12 +124,9 @@ func TestNewCommand_CheckThroughService(t *testing.T) {
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
 		require.NoError(t, cmd.Execute())
-		assert.Equal(t, 1, checker.calls)
-		assert.Empty(t, stdout.String())
-		assert.Equal(t, "Error checking for updates: synthetic update failure\n", stderr.String())
+		assert.True(t, checker.calls == 1 && stdout.String() == "" && stderr.String() == "Error checking for updates: synthetic update failure\n")
 		assert.NoFileExists(t, statePath)
 	})
-
 	t.Run("update available", func(t *testing.T) {
 		checker := &offlineVersionChecker{result: &update.VersionInfo{Version: "v2.0.0", TagName: "v2.0.0"}}
 		cmd, statePath := newOfflineVersionCheck(t, checker)
@@ -136,9 +134,7 @@ func TestNewCommand_CheckThroughService(t *testing.T) {
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
 		require.NoError(t, cmd.Execute())
-		assert.Equal(t, 1, checker.calls)
-		assert.Equal(t, "Update available: v2.0.0 (current: v1.0.0)\n", stdout.String())
-		assert.Equal(t, "Update available: v2.0.0 (current: v1.0.0)\nRun 'javinizer upgrade' to update.\n", stderr.String())
+		assert.True(t, checker.calls == 1 && stdout.String() == "Update available: v2.0.0 (current: v1.0.0)\n" && stderr.String() == "Update available: v2.0.0 (current: v1.0.0)\nRun 'javinizer upgrade' to update.\n")
 		data, err := os.ReadFile(statePath)
 		require.NoError(t, err)
 		var state struct {
@@ -147,17 +143,13 @@ func TestNewCommand_CheckThroughService(t *testing.T) {
 			Source    string `json:"source"`
 		}
 		require.NoError(t, json.Unmarshal(data, &state))
-		assert.Equal(t, "v2.0.0", state.Version)
-		assert.True(t, state.Available)
-		assert.Equal(t, string(update.UpdateSourceFresh), state.Source)
+		assert.True(t, state.Version == "v2.0.0" && state.Available && state.Source == string(update.UpdateSourceFresh))
 	})
-
 	t.Run("returns stderr write error", func(t *testing.T) {
 		checker := &offlineVersionChecker{err: errors.New("synthetic update failure")}
 		cmd, _ := newOfflineVersionCheck(t, checker)
 		cmd.SetOut(io.Discard)
-		cmd.SetErr(failWriter{})
-		require.EqualError(t, cmd.Execute(), "write failed")
-		assert.Equal(t, 1, checker.calls)
+		cmd.SetErr(&failAfterN{})
+		require.True(t, cmd.Execute().Error() == "write failed" && checker.calls == 1)
 	})
 }

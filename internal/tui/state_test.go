@@ -15,19 +15,18 @@ import (
 )
 
 func TestViewAndSettingsManagers(t *testing.T) {
-	for _, tc := range []struct{ init, target, want viewMode }{
+	for _, tc := range [][3]viewMode{
 		{viewBrowser, viewDashboard, viewDashboard}, {viewDashboard, viewLogs, viewLogs},
 		{viewLogs, viewSettings, viewSettings}, {viewSettings, viewHelp, viewHelp},
 		{viewHelp, viewBrowser, viewBrowser}, {viewBrowser, viewBrowser, viewBrowser},
-		{viewDashboard, viewDashboard, viewDashboard}, {viewBrowser, viewMode(-1), viewBrowser},
-		{viewDashboard, viewMode(10), viewDashboard},
+		{viewDashboard, viewDashboard, viewDashboard}, {viewBrowser, viewMode(-1), viewBrowser}, {viewDashboard, viewMode(10), viewDashboard},
 	} {
 		vm := newViewManager()
-		if tc.init != viewBrowser {
-			vm.switchTo(tc.init)
+		if tc[0] != viewBrowser {
+			vm.switchTo(tc[0])
 		}
-		vm.switchTo(tc.target)
-		assert.Equal(t, tc.want, vm.currentView())
+		vm.switchTo(tc[1])
+		assert.Equal(t, tc[2], vm.currentView())
 	}
 	for _, start := range []viewMode{viewBrowser, viewDashboard, viewLogs} {
 		vm := newViewManager()
@@ -41,10 +40,7 @@ func TestViewAndSettingsManagers(t *testing.T) {
 	}
 
 	var applyCount int
-	sm := newSettingsManager(settingsManagerDeps{
-		apply: func(settingsSnapshot) { applyCount++ },
-		log:   func(string, string) {},
-	}, false, false)
+	sm := newSettingsManager(settingsManagerDeps{apply: func(settingsSnapshot) { applyCount++ }, log: func(string, string) {}}, false, false)
 	sm.moveCursor(1)
 	sm.moveCursor(1)
 	assert.Equal(t, 2, sm.cursorPos())
@@ -60,8 +56,7 @@ func TestViewAndSettingsManagers(t *testing.T) {
 	assert.Contains(t, sm.toggle(), "Dry run mode enabled")
 	assert.True(t, sm.get().DryRun)
 	assert.Contains(t, sm.toggle(), "Dry run mode disabled")
-	assert.False(t, sm.get().DryRun)
-	assert.Equal(t, 2, applyCount)
+	assert.True(t, !sm.get().DryRun && applyCount == 2)
 
 	sm.moveCursor(9)
 	assert.Contains(t, sm.toggle(), "Update mode enabled")
@@ -84,14 +79,12 @@ func TestViewAndSettingsManagers(t *testing.T) {
 	assert.Contains(t, desc, "ja")
 	sm.setLanguage("zh-Hant")
 	wrapped, _, _ := sm.cycleLanguage(1)
-	assert.Equal(t, "auto", wrapped)
 	prev, _, _ := sm.cycleLanguage(-1)
-	assert.Equal(t, "zh-Hant", prev)
+	assert.Equal(t, [2]string{"auto", "zh-Hant"}, [2]string{wrapped, prev})
 }
 
 func TestHeaderBrowserAndBuildFileItems(t *testing.T) {
 	assert.Contains(t, newHeader().View(), "Javinizer")
-
 	b := newBrowser()
 	b.SetItems([]fileItem{{Path: "/a"}, {Path: "/b"}, {Path: "/c"}})
 	b.cursor = 2
@@ -105,11 +98,7 @@ func TestHeaderBrowserAndBuildFileItems(t *testing.T) {
 	b.CursorDown()
 	assert.Equal(t, 2, b.cursor)
 
-	b.SetItems([]fileItem{
-		{Path: "/dir", Name: "dir", IsDir: true},
-		{Path: "/dir/file1.mp4", Name: "file1.mp4"},
-		{Path: "/dir/file2.mp4", Name: "file2.mp4"},
-	})
+	b.SetItems([]fileItem{{Path: "/dir", Name: "dir", IsDir: true}, {Path: "/dir/file1.mp4", Name: "file1.mp4"}, {Path: "/dir/file2.mp4", Name: "file2.mp4"}})
 	b.ToggleSelection("/dir")
 	assert.True(t, b.selected["/dir"] && b.selected["/dir/file1.mp4"] && b.selected["/dir/file2.mp4"])
 	b.ToggleSelection("/dir")
@@ -120,8 +109,7 @@ func TestHeaderBrowserAndBuildFileItems(t *testing.T) {
 	assert.True(t, b.selected["/dir/file1.mp4"] && b.selected["/dir/file2.mp4"])
 
 	base := t.TempDir()
-	sub := filepath.Join(base, "sub")
-	nested := filepath.Join(sub, "nested")
+	sub, nested := filepath.Join(base, "sub"), filepath.Join(base, "sub", "nested")
 	rootB, rootA := filepath.Join(base, "b.mp4"), filepath.Join(base, "a.mp4")
 	subZ, subA := filepath.Join(sub, "z.mp4"), filepath.Join(sub, "a.mp4")
 	outside := filepath.Join(filepath.Dir(base), "outside.mp4")
@@ -140,12 +128,9 @@ func TestHeaderBrowserAndBuildFileItems(t *testing.T) {
 		{true, false, "", "", 1}, {true, false, "", "", 0},
 		{false, true, "a.mp4", "IPX-001", 0}, {false, false, "b.mp4", "", 0},
 	} {
-		assert.Equal(t, w.isDir, items[i].IsDir, i)
-		assert.Equal(t, w.depth, items[i].Depth, i)
+		assert.Equal(t, [2]any{w.isDir, w.depth}, [2]any{items[i].IsDir, items[i].Depth}, i)
 		if !w.isDir {
-			assert.Equal(t, w.name, items[i].Name, i)
-			assert.Equal(t, w.matched, items[i].Matched, i)
-			assert.Equal(t, w.id, items[i].ID, i)
+			assert.Equal(t, [3]any{w.name, w.matched, w.id}, [3]any{items[i].Name, items[i].Matched, items[i].ID}, i)
 		}
 	}
 }
@@ -157,31 +142,11 @@ func TestHandleSortEventAndStats(t *testing.T) {
 		event SortEvent
 		want  *taskState
 	}{
-		{
-			map[string]*taskState{"IPX-123": {ID: "IPX-123", Message: "Starting", Step: sortStepScrape, Phase: SortEventPhaseScrape}},
-			SortEvent{MovieID: "IPX-123", Progress: 0.5, Message: "Halfway", Step: sortStepScrape, Phase: SortEventPhaseScrape, Timestamp: now},
-			&taskState{ID: "IPX-123", Progress: 0.5, Message: "Halfway", Step: sortStepScrape},
-		},
-		{
-			map[string]*taskState{},
-			SortEvent{MovieID: "IPX-456", Message: "Queued", Step: sortStepQueued, Phase: SortEventPhaseScrape, Timestamp: now},
-			&taskState{ID: "IPX-456", Message: "Queued", Step: sortStepQueued},
-		},
-		{
-			map[string]*taskState{"IPX-123": {ID: "IPX-123", Progress: 0.9, Step: sortStepScrape}},
-			SortEvent{MovieID: "IPX-123", Progress: 1.0, Step: sortStepComplete, Message: "Complete"},
-			&taskState{ID: "IPX-123", Progress: 1.0, Step: sortStepComplete, Message: "Complete"},
-		},
-		{
-			map[string]*taskState{"IPX-123": {ID: "IPX-123", Progress: 0.3, Message: "T1"}, "IPX-456": {ID: "IPX-456", Progress: 0.7, Message: "T2"}},
-			SortEvent{MovieID: "IPX-123", Progress: 0.6, Message: "Updated"},
-			&taskState{ID: "IPX-123", Progress: 0.6, Message: "Updated"},
-		},
-		{
-			map[string]*taskState{"IPX-123": {ID: "IPX-123", Progress: 0.5, Step: sortStepScrape}},
-			SortEvent{MovieID: "IPX-123", Progress: 0.5, Step: sortStepFailed, Message: "Failed"},
-			&taskState{ID: "IPX-123", Progress: 0.5, Step: sortStepFailed, Message: "Failed"},
-		},
+		{map[string]*taskState{"IPX-123": {ID: "IPX-123", Message: "Starting", Step: sortStepScrape, Phase: SortEventPhaseScrape}}, SortEvent{MovieID: "IPX-123", Progress: 0.5, Message: "Halfway", Step: sortStepScrape, Phase: SortEventPhaseScrape, Timestamp: now}, &taskState{ID: "IPX-123", Progress: 0.5, Message: "Halfway", Step: sortStepScrape}},
+		{map[string]*taskState{}, SortEvent{MovieID: "IPX-456", Message: "Queued", Step: sortStepQueued, Phase: SortEventPhaseScrape, Timestamp: now}, &taskState{ID: "IPX-456", Message: "Queued", Step: sortStepQueued}},
+		{map[string]*taskState{"IPX-123": {ID: "IPX-123", Progress: 0.9, Step: sortStepScrape}}, SortEvent{MovieID: "IPX-123", Progress: 1.0, Step: sortStepComplete, Message: "Complete"}, &taskState{ID: "IPX-123", Progress: 1.0, Step: sortStepComplete, Message: "Complete"}},
+		{map[string]*taskState{"IPX-123": {ID: "IPX-123", Progress: 0.3, Message: "T1"}, "IPX-456": {ID: "IPX-456", Progress: 0.7, Message: "T2"}}, SortEvent{MovieID: "IPX-123", Progress: 0.6, Message: "Updated"}, &taskState{ID: "IPX-123", Progress: 0.6, Message: "Updated"}},
+		{map[string]*taskState{"IPX-123": {ID: "IPX-123", Progress: 0.5, Step: sortStepScrape}}, SortEvent{MovieID: "IPX-123", Progress: 0.5, Step: sortStepFailed, Message: "Failed"}, &taskState{ID: "IPX-123", Progress: 0.5, Step: sortStepFailed, Message: "Failed"}},
 		{map[string]*taskState{"IPX-123": {ID: "IPX-123"}}, SortEvent{Message: "orphan"}, nil},
 	} {
 		var origCopy *taskState
@@ -196,10 +161,8 @@ func TestHandleSortEventAndStats(t *testing.T) {
 		}
 		task := got[tc.event.MovieID]
 		require.NotNil(t, task)
-		assert.Equal(t, tc.want.ID, task.ID)
+		assert.Equal(t, [3]any{tc.want.ID, tc.want.Message, tc.want.Step}, [3]any{task.ID, task.Message, task.Step})
 		assert.InDelta(t, tc.want.Progress, task.Progress, 0.001)
-		assert.Equal(t, tc.want.Message, task.Message)
-		assert.Equal(t, tc.want.Step, task.Step)
 		if origCopy != nil {
 			assert.Equal(t, origCopy.Progress, tc.tasks[tc.event.MovieID].Progress)
 		}
@@ -209,7 +172,6 @@ func TestHandleSortEventAndStats(t *testing.T) {
 			}
 		}
 	}
-
 	for _, tc := range []struct {
 		tasks map[string]*taskState
 		want  jobStats
@@ -226,31 +188,20 @@ func TestHandleSortEventAndStats(t *testing.T) {
 }
 
 func TestMoveModeConfigAndNavigation(t *testing.T) {
-	for _, tc := range []struct{ cfg, set, val, want bool }{
-		{true, false, false, true}, {false, false, false, false}, {false, true, true, true}, {true, true, false, false},
-	} {
-		assert.Equal(t, tc.want, ResolveMoveMode(tc.cfg, tc.set, tc.val))
+	for _, tc := range [][4]bool{{true, false, false, true}, {false, false, false, false}, {false, true, true, true}, {true, true, false, false}} {
+		assert.Equal(t, tc[3], ResolveMoveMode(tc[0], tc[1], tc[2]))
 	}
 	for _, tc := range []struct {
-		eff     bool
-		mode    organizer.LinkMode
-		wantErr bool
-	}{
-		{true, organizer.LinkModeNone, false}, {false, organizer.LinkModeHard, false},
-		{false, organizer.LinkModeSoft, false}, {true, organizer.LinkModeHard, true}, {true, organizer.LinkModeSoft, true},
-	} {
-		if tc.wantErr {
-			assert.Error(t, ValidateMoveLinkMode(tc.eff, tc.mode))
-		} else {
-			assert.NoError(t, ValidateMoveLinkMode(tc.eff, tc.mode))
-		}
+		eff, wantErr bool
+		mode         organizer.LinkMode
+	}{{true, false, organizer.LinkModeNone}, {false, false, organizer.LinkModeHard}, {false, false, organizer.LinkModeSoft}, {true, true, organizer.LinkModeHard}, {true, true, organizer.LinkModeSoft}} {
+		assert.Equal(t, tc.wantErr, ValidateMoveLinkMode(tc.eff, tc.mode) != nil)
 	}
 
 	m := New(TUIModelConfig{})
 	m.settingsMgr.snapshot.MoveFiles = true
 	assert.NotPanics(t, func() { m.saveConfig() })
-	corruptPath := filepath.Join(t.TempDir(), "corrupt.yaml")
-	invalid := []byte("output: [invalid\n  not: valid")
+	corruptPath, invalid := filepath.Join(t.TempDir(), "corrupt.yaml"), []byte("output: [invalid\n  not: valid")
 	require.NoError(t, os.WriteFile(corruptPath, invalid, 0o644))
 	m.SetConfigPath(corruptPath)
 	assert.NotPanics(t, func() { m.saveConfig() })
@@ -258,37 +209,31 @@ func TestMoveModeConfigAndNavigation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, invalid, got)
 
-	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
-	cfg := config.DefaultConfig(nil, nil)
+	cfgPath, cfg := filepath.Join(t.TempDir(), "config.yaml"), config.DefaultConfig(nil, nil)
 	cfg.Output.Operation.MoveFiles = false
 	require.NoError(t, config.Save(cfg, cfgPath))
-	newToggleModel := func() *Model {
+	newToggle := func() *Model {
 		tm := New(TUIModelConfig{})
 		tm.SetConfigPath(cfgPath)
 		tm.viewMgr.switchTo(viewSettings)
 		tm.settingsMgr.cursor = 3
 		return tm
 	}
-
-	tm := newToggleModel()
-	u, _ := tm.Update(keyRune(' '))
-	tm = u.(*Model)
-	assert.True(t, tm.settingsMgr.snapshot.MoveFiles)
-	reloaded, err := config.Load(cfgPath)
-	require.NoError(t, err)
-	assert.True(t, reloaded.Output.Operation.MoveFiles)
-	u, _ = tm.Update(keyRune(' '))
-	assert.False(t, u.(*Model).settingsMgr.snapshot.MoveFiles)
-	reloaded, err = config.Load(cfgPath)
-	require.NoError(t, err)
-	assert.False(t, reloaded.Output.Operation.MoveFiles)
-
-	tm2 := newToggleModel()
+	tm := newToggle()
+	for _, want := range []bool{true, false} {
+		u, _ := tm.Update(keyRune(' '))
+		tm = u.(*Model)
+		assert.Equal(t, want, tm.settingsMgr.snapshot.MoveFiles)
+		reloaded, err := config.Load(cfgPath)
+		require.NoError(t, err)
+		assert.Equal(t, want, reloaded.Output.Operation.MoveFiles)
+	}
+	tm2 := newToggle()
 	tm2.SetLinkMode(organizer.LinkModeHard)
 	svc := &processingCoordinator{}
 	svc.opts.Store(ProcessorOptions{})
 	tm2.SetSortService(svc)
-	u, _ = tm2.Update(keyRune(' '))
+	u, _ := tm2.Update(keyRune(' '))
 	tm2 = u.(*Model)
 	assert.False(t, tm2.settingsMgr.snapshot.MoveFiles || svc.LoadOptions().MoveFiles)
 	require.NotEmpty(t, tm2.logState.logs)
@@ -307,10 +252,8 @@ func TestMoveModeConfigAndNavigation(t *testing.T) {
 		nav = u.(*Model)
 		assert.Equal(t, want, nav.viewMgr.currentView())
 	}
-	nav.taskTracker.tasks = map[string]*taskState{"IPX-456": {ID: "IPX-456", Progress: 0.5, Step: sortStepScrape}}
-	nav.taskTracker.taskOrder = []string{"IPX-456"}
+	nav.taskTracker.tasks, nav.taskTracker.taskOrder = map[string]*taskState{"IPX-456": {ID: "IPX-456", Progress: 0.5, Step: sortStepScrape}}, []string{"IPX-456"}
 	u, _ = nav.Update(sortEventMsg{Event: SortEvent{MovieID: "IPX-456", Step: sortStepComplete, Progress: 1.0, Message: "Complete"}})
 	task := u.(*Model).taskTracker.tasks["IPX-456"]
-	assert.Equal(t, SortEventStep(sortStepComplete), task.Step)
-	assert.Equal(t, 1.0, task.Progress)
+	assert.True(t, task.Step == SortEventStep(sortStepComplete) && task.Progress == 1.0)
 }

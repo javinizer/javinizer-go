@@ -13,94 +13,52 @@ type fieldSpec struct {
 	typ  reflect.Type
 }
 
-func typeFor[T any]() reflect.Type { return reflect.TypeFor[T]() }
-
-func assertStructShape(t *testing.T, value any, expected []fieldSpec) {
+func assertStructShape(t *testing.T, v any, want []fieldSpec) {
 	t.Helper()
-	typ := reflect.TypeOf(value)
+	typ := reflect.TypeOf(v)
 	if typ.Kind() == reflect.Pointer {
 		typ = typ.Elem()
 	}
-	if typ.Kind() != reflect.Struct {
-		t.Fatalf("expected struct, got %s", typ.Kind())
+	if typ.Kind() != reflect.Struct || typ.NumField() != len(want) {
+		t.Fatalf("unexpected struct shape for %s: kind=%s fields=%d want=%d", typ.Name(), typ.Kind(), typ.NumField(), len(want))
 	}
-	if got := typ.NumField(); got != len(expected) {
-		t.Fatalf("unexpected field count for %s: got %d want %d", typ.Name(), got, len(expected))
-	}
-	for i, want := range expected {
-		field := typ.Field(i)
-		if field.Name != want.name || field.Type != want.typ {
-			t.Fatalf("unexpected field %d for %s: got %s %s want %s %s", i, typ.Name(), field.Name, field.Type, want.name, want.typ)
+	for i, w := range want {
+		f := typ.Field(i)
+		if f.Name != w.name || f.Type != w.typ {
+			t.Fatalf("unexpected field %d for %s: got %s %s want %s %s", i, typ.Name(), f.Name, f.Type, w.name, w.typ)
 		}
 	}
 }
 
-func TestConfigShapes(t *testing.T) {
+func TestConfigShapesAndBridge(t *testing.T) {
 	t.Parallel()
-
-	fieldsSpec := []fieldSpec{
-		{"Title", typeFor[bool]()}, {"OriginalTitle", typeFor[bool]()}, {"Description", typeFor[bool]()},
-		{"Director", typeFor[bool]()}, {"Maker", typeFor[bool]()}, {"Label", typeFor[bool]()},
-		{"Series", typeFor[bool]()}, {"Genres", typeFor[bool]()}, {"Actresses", typeFor[bool]()},
+	b, s, i := reflect.TypeFor[bool](), reflect.TypeFor[string](), reflect.TypeFor[int]()
+	fieldsSpec := []fieldSpec{{"Title", b}, {"OriginalTitle", b}, {"Description", b}, {"Director", b}, {"Maker", b}, {"Label", b}, {"Series", b}, {"Genres", b}, {"Actresses", b}}
+	llmSpec := []fieldSpec{{"BaseURL", s}, {"APIKey", s}, {"Model", s}}
+	deepLSpec := []fieldSpec{{"Mode", reflect.TypeFor[models.DeepLMode]()}, {"BaseURL", s}, {"APIKey", s}}
+	googleSpec := []fieldSpec{{"Mode", reflect.TypeFor[models.GoogleMode]()}, {"BaseURL", s}, {"APIKey", s}}
+	compatSpec := []fieldSpec{{"BaseURL", s}, {"APIKey", s}, {"Model", s}, {"EnableThinking", reflect.TypeFor[*bool]()}, {"BackendType", s}}
+	top := func(f, o, d, g, c, a reflect.Type) []fieldSpec {
+		return []fieldSpec{
+			{"Enabled", b}, {"Provider", s}, {"SourceLanguage", s}, {"TargetLanguage", s}, {"TimeoutSeconds", i},
+			{"ApplyToPrimary", b}, {"OverwriteExistingTarget", b},
+			{"Fields", f}, {"OpenAI", o}, {"DeepL", d}, {"Google", g}, {"OpenAICompatible", c}, {"Anthropic", a},
+		}
 	}
-	llmSpec := []fieldSpec{{"BaseURL", typeFor[string]()}, {"APIKey", typeFor[string]()}, {"Model", typeFor[string]()}}
-	deepLSpec := []fieldSpec{{"Mode", typeFor[models.DeepLMode]()}, {"BaseURL", typeFor[string]()}, {"APIKey", typeFor[string]()}}
-	googleSpec := []fieldSpec{{"Mode", typeFor[models.GoogleMode]()}, {"BaseURL", typeFor[string]()}, {"APIKey", typeFor[string]()}}
-	compatSpec := []fieldSpec{
-		{"BaseURL", typeFor[string]()}, {"APIKey", typeFor[string]()}, {"Model", typeFor[string]()},
-		{"EnableThinking", reflect.TypeFor[*bool]()}, {"BackendType", typeFor[string]()},
-	}
-
-	tests := []struct {
-		name     string
-		value    any
-		expected []fieldSpec
+	for _, tc := range []struct {
+		v    any
+		want []fieldSpec
 	}{
-		{"Config", Config{}, []fieldSpec{
-			{"Enabled", typeFor[bool]()}, {"Provider", typeFor[string]()}, {"SourceLanguage", typeFor[string]()},
-			{"TargetLanguage", typeFor[string]()}, {"TimeoutSeconds", typeFor[int]()},
-			{"ApplyToPrimary", typeFor[bool]()}, {"OverwriteExistingTarget", typeFor[bool]()},
-			{"Fields", reflect.TypeFor[fieldsConfig]()}, {"OpenAI", reflect.TypeFor[openAIConfig]()},
-			{"DeepL", reflect.TypeFor[deepLConfig]()}, {"Google", reflect.TypeFor[googleConfig]()},
-			{"OpenAICompatible", reflect.TypeFor[openAICompatibleConfig]()}, {"Anthropic", reflect.TypeFor[anthropicConfig]()},
-		}},
-		{"fieldsConfig", fieldsConfig{}, fieldsSpec},
-		{"openAIConfig", openAIConfig{}, llmSpec},
-		{"deepLConfig", deepLConfig{}, deepLSpec},
-		{"googleConfig", googleConfig{}, googleSpec},
-		{"openAICompatibleConfig", openAICompatibleConfig{}, compatSpec},
-		{"anthropicConfig", anthropicConfig{}, llmSpec},
-		{"appconfig.TranslationConfig", appconfig.TranslationConfig{}, []fieldSpec{
-			{"Enabled", typeFor[bool]()}, {"Provider", typeFor[string]()}, {"SourceLanguage", typeFor[string]()},
-			{"TargetLanguage", typeFor[string]()}, {"TimeoutSeconds", typeFor[int]()},
-			{"ApplyToPrimary", typeFor[bool]()}, {"OverwriteExistingTarget", typeFor[bool]()},
-			{"Fields", reflect.TypeFor[appconfig.TranslationFieldsConfig]()},
-			{"OpenAI", reflect.TypeFor[appconfig.OpenAITranslationConfig]()},
-			{"DeepL", reflect.TypeFor[appconfig.DeepLTranslationConfig]()},
-			{"Google", reflect.TypeFor[appconfig.GoogleTranslationConfig]()},
-			{"OpenAICompatible", reflect.TypeFor[appconfig.OpenAICompatibleTranslationConfig]()},
-			{"Anthropic", reflect.TypeFor[appconfig.AnthropicTranslationConfig]()},
-		}},
-		{"appconfig.TranslationFieldsConfig", appconfig.TranslationFieldsConfig{}, fieldsSpec},
-		{"appconfig.OpenAITranslationConfig", appconfig.OpenAITranslationConfig{}, llmSpec},
-		{"appconfig.DeepLTranslationConfig", appconfig.DeepLTranslationConfig{}, deepLSpec},
-		{"appconfig.GoogleTranslationConfig", appconfig.GoogleTranslationConfig{}, googleSpec},
-		{"appconfig.OpenAICompatibleTranslationConfig", appconfig.OpenAICompatibleTranslationConfig{}, compatSpec},
-		{"appconfig.AnthropicTranslationConfig", appconfig.AnthropicTranslationConfig{}, llmSpec},
+		{Config{}, top(reflect.TypeFor[fieldsConfig](), reflect.TypeFor[openAIConfig](), reflect.TypeFor[deepLConfig](), reflect.TypeFor[googleConfig](), reflect.TypeFor[openAICompatibleConfig](), reflect.TypeFor[anthropicConfig]())},
+		{fieldsConfig{}, fieldsSpec}, {openAIConfig{}, llmSpec}, {deepLConfig{}, deepLSpec}, {googleConfig{}, googleSpec}, {openAICompatibleConfig{}, compatSpec}, {anthropicConfig{}, llmSpec},
+		{appconfig.TranslationConfig{}, top(reflect.TypeFor[appconfig.TranslationFieldsConfig](), reflect.TypeFor[appconfig.OpenAITranslationConfig](), reflect.TypeFor[appconfig.DeepLTranslationConfig](), reflect.TypeFor[appconfig.GoogleTranslationConfig](), reflect.TypeFor[appconfig.OpenAICompatibleTranslationConfig](), reflect.TypeFor[appconfig.AnthropicTranslationConfig]())},
+		{appconfig.TranslationFieldsConfig{}, fieldsSpec}, {appconfig.OpenAITranslationConfig{}, llmSpec}, {appconfig.DeepLTranslationConfig{}, deepLSpec}, {appconfig.GoogleTranslationConfig{}, googleSpec}, {appconfig.OpenAICompatibleTranslationConfig{}, compatSpec}, {appconfig.AnthropicTranslationConfig{}, llmSpec},
+	} {
+		assertStructShape(t, tc.v, tc.want)
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			assertStructShape(t, tc.value, tc.expected)
-		})
-	}
-}
 
-func TestConfigBridgeConstruction(t *testing.T) {
-	t.Parallel()
 	got := Config{
-		Enabled: true, Provider: "openai-compatible", SourceLanguage: "ja", TargetLanguage: "en",
-		TimeoutSeconds: 30, ApplyToPrimary: true, OverwriteExistingTarget: true,
+		Enabled: true, Provider: "openai-compatible", SourceLanguage: "ja", TargetLanguage: "en", TimeoutSeconds: 30, ApplyToPrimary: true, OverwriteExistingTarget: true,
 		Fields:           fieldsConfig{Title: true, OriginalTitle: true, Description: true, Director: true, Maker: true, Label: true, Series: true, Genres: true, Actresses: true},
 		OpenAI:           openAIConfig{BaseURL: "https://api.openai.com/v1", APIKey: "openai-key", Model: "gpt-4o-mini"},
 		DeepL:            deepLConfig{Mode: models.DeepLModeFree, BaseURL: "https://api-free.deepl.com", APIKey: "deepl-key"},
@@ -108,8 +66,7 @@ func TestConfigBridgeConstruction(t *testing.T) {
 		OpenAICompatible: openAICompatibleConfig{BaseURL: "http://localhost:11434/v1", APIKey: "local-key", Model: "llama3.1", EnableThinking: boolPtr(true), BackendType: "llama.cpp"},
 		Anthropic:        anthropicConfig{BaseURL: "https://api.anthropic.com", APIKey: "anthropic-key", Model: "claude-sonnet-4-20250514"},
 	}
-	if !got.Enabled || got.Provider != "openai-compatible" || !got.OpenAICompatible.EffectiveEnableThinking() ||
-		!got.Fields.Actresses || got.OpenAI.Model != "gpt-4o-mini" || got.Anthropic.Model != "claude-sonnet-4-20250514" {
+	if !got.Enabled || got.Provider != "openai-compatible" || !got.OpenAICompatible.EffectiveEnableThinking() || !got.Fields.Actresses || got.OpenAI.Model != "gpt-4o-mini" || got.Anthropic.Model != "claude-sonnet-4-20250514" {
 		t.Fatalf("unexpected bridge construction: %+v", got)
 	}
 }

@@ -102,68 +102,59 @@ func newTestScraper(t *testing.T, cfg site, rateLimit int) (*scraper, *httptest.
 func TestSearch(t *testing.T) {
 	big, cover, small := size{600, 850}, size{1200, 850}, size{180, 256}
 	for _, tc := range []struct {
-		name, wantPoster, wantCover string
-		site                        site
-		wantCrop                    bool
+		wantPoster, wantCover string
+		site                  site
+		wantCrop              bool
 	}{
-		{"poster and cover", frontPath, spreadPath, site{search: "search.html", front: big, spread: cover}, false},
-		{"small front crops cover", spreadPath, spreadPath, site{search: "search.html", front: small, spread: cover}, true},
-		{"missing front crops cover", spreadPath, spreadPath, site{search: "search.html", spread: cover}, true},
-		{"big front small spread", frontPath, "", site{search: "search.html", front: big, spread: small}, false},
-		{"all small", "", "", site{search: "search.html", front: small, spread: small}, false},
-		{"short front", "", "", site{search: "search.html", front: size{600, 700}, spread: size{999, 700}}, false},
-		{"no search hit", "", "", site{search: "search_empty.html"}, false},
+		{frontPath, spreadPath, site{search: "search.html", front: big, spread: cover}, false},
+		{spreadPath, spreadPath, site{search: "search.html", front: small, spread: cover}, true},
+		{spreadPath, spreadPath, site{search: "search.html", spread: cover}, true},
+		{frontPath, "", site{search: "search.html", front: big, spread: small}, false},
+		{"", "", site{search: "search.html", front: small, spread: small}, false},
+		{"", "", site{search: "search.html", front: size{600, 700}, spread: size{999, 700}}, false},
+		{"", "", site{search: "search_empty.html"}, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s, srv := newTestScraper(t, tc.site, 0)
-			got, err := s.Search(context.Background(), "STAR-835")
-			if tc.wantPoster == "" {
-				require.Nil(t, got)
-				se, ok := models.AsScraperError(err)
-				require.True(t, ok, "error %v", err)
-				assert.Equal(t, models.ScraperErrorKindNotFound, se.Kind)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, "xcity", got.Source)
-			assert.Equal(t, srv.URL+"/avod/detail/?id=118151", got.SourceURL)
-			assert.Equal(t, "STAR-835", got.ID)
-			assert.Equal(t, srv.URL+tc.wantPoster, got.PosterURL)
-			if tc.wantCover == "" {
-				assert.Empty(t, got.CoverURL)
-			} else {
-				assert.Equal(t, srv.URL+tc.wantCover, got.CoverURL)
-			}
-			assert.Equal(t, tc.wantCrop, got.ShouldCropPoster)
-			assert.Empty(t, got.Title)
-		})
-	}
-}
-
-func TestSearchErrorsAndCaps(t *testing.T) {
-	for _, tc := range []struct {
-		name, id string
-		site     site
-		wantKind models.ScraperErrorKind
-	}{
-		{"unsupported id", "FC2-PPV-123", site{}, models.ScraperErrorKindNotFound},
-		{"hinban mismatch", "STAR-835", site{search: "search_other.html"}, models.ScraperErrorKindNotFound},
-		{"search blocked", "STAR-835", site{searchStatus: http.StatusForbidden}, models.ScraperErrorKindBlocked},
-		{"search legal block", "star835", site{searchStatus: http.StatusUnavailableForLegalReasons}, models.ScraperErrorKindBlocked},
-		{"every detail unavailable", "STAR-835", site{search: "search.html", detailStatus: map[string]int{"200001": http.StatusServiceUnavailable, "118151": http.StatusServiceUnavailable}}, models.ScraperErrorKindUnavailable},
-		{"one detail unavailable other mismatched", "STAR-835", site{search: "search.html", detailStatus: map[string]int{"118151": http.StatusServiceUnavailable}}, models.ScraperErrorKindNotFound},
-		{"links outside result list", "STAR-835", site{search: "search_outside.html"}, models.ScraperErrorKindNotFound},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s, _ := newTestScraper(t, tc.site, 0)
-			got, err := s.Search(context.Background(), tc.id)
+		s, srv := newTestScraper(t, tc.site, 0)
+		got, err := s.Search(context.Background(), "STAR-835")
+		if tc.wantPoster == "" {
 			require.Nil(t, got)
 			se, ok := models.AsScraperError(err)
 			require.True(t, ok, "error %v", err)
-			assert.Equal(t, tc.wantKind, se.Kind)
-		})
+			assert.Equal(t, models.ScraperErrorKindNotFound, se.Kind)
+			continue
+		}
+		require.NoError(t, err)
+		wantCover := ""
+		if tc.wantCover != "" {
+			wantCover = srv.URL + tc.wantCover
+		}
+		assert.Equal(t, []string{"xcity", srv.URL + "/avod/detail/?id=118151", "STAR-835", srv.URL + tc.wantPoster, wantCover, ""},
+			[]string{got.Source, got.SourceURL, got.ID, got.PosterURL, got.CoverURL, got.Title})
+		assert.Equal(t, tc.wantCrop, got.ShouldCropPoster)
 	}
+}
 
+func TestSearchErrorsCapsAndCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		id       string
+		site     site
+		wantKind models.ScraperErrorKind
+	}{
+		{"FC2-PPV-123", site{}, models.ScraperErrorKindNotFound},
+		{"STAR-835", site{search: "search_other.html"}, models.ScraperErrorKindNotFound},
+		{"STAR-835", site{searchStatus: 403}, models.ScraperErrorKindBlocked},
+		{"star835", site{searchStatus: 451}, models.ScraperErrorKindBlocked},
+		{"STAR-835", site{search: "search.html", detailStatus: map[string]int{"200001": 503, "118151": 503}}, models.ScraperErrorKindUnavailable},
+		{"STAR-835", site{search: "search.html", detailStatus: map[string]int{"118151": 503}}, models.ScraperErrorKindNotFound},
+		{"STAR-835", site{search: "search_outside.html"}, models.ScraperErrorKindNotFound},
+	} {
+		s, _ := newTestScraper(t, tc.site, 0)
+		got, err := s.Search(context.Background(), tc.id)
+		require.Nil(t, got)
+		se, ok := models.AsScraperError(err)
+		require.True(t, ok, "error %v", err)
+		assert.Equal(t, tc.wantKind, se.Kind)
+	}
 	var calls atomic.Int32
 	s, _ := newTestScraper(t, site{search: "search_many.html", detailCalls: &calls}, 0)
 	_, err := s.GetURL(context.Background(), "STAR-835")
@@ -179,45 +170,36 @@ func TestSearchErrorsAndCaps(t *testing.T) {
 	require.Nil(t, got)
 	require.ErrorContains(t, err, "disabled")
 	assert.Zero(t, calls.Load())
-}
 
-func TestContextCancellation(t *testing.T) {
-	t.Run("before request", func(t *testing.T) {
-		s, _ := newTestScraper(t, site{search: "search.html"}, 1)
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		_, err := s.Search(ctx, "STAR-835")
-		require.ErrorIs(t, err, context.Canceled)
-	})
-	t.Run("during image checks", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		s, _ := newTestScraper(t, site{search: "search.html", front: size{600, 850}, spread: size{1200, 850}, onSpread: cancel}, 0)
-		got, err := s.Search(ctx, "STAR-835")
-		require.Nil(t, got)
-		require.ErrorIs(t, err, context.Canceled)
-	})
-	t.Run("after non-matching candidate", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		var hits atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.Contains(r.URL.Path, "/result_published/") {
-				_, _ = w.Write([]byte(`<div id="searchResult"><a href="/avod/detail/?id=1">first</a><a href="/avod/detail/?id=2">second</a></div>`))
-				return
-			}
-			if hits.Add(1) == 1 {
-				cancel()
-				_, _ = w.Write([]byte(`<span id="hinban">OTHER-999</span>`))
-				return
-			}
-			w.WriteHeader(http.StatusOK)
-		}))
-		defer srv.Close()
-		s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: srv.URL, RateLimit: 0}, nil, models.FlareSolverrConfig{})
-		_, _, _, err := s.findDetail(ctx, "STAR-835")
-		require.ErrorIs(t, err, context.Canceled)
-	})
+	cs, _ := newTestScraper(t, site{search: "search.html"}, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = cs.Search(ctx, "STAR-835")
+	require.ErrorIs(t, err, context.Canceled)
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	is, _ := newTestScraper(t, site{search: "search.html", front: size{600, 850}, spread: size{1200, 850}, onSpread: cancel2}, 0)
+	got, err = is.Search(ctx2, "STAR-835")
+	require.Nil(t, got)
+	require.ErrorIs(t, err, context.Canceled)
+
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	defer cancel3()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/result_published/") {
+			_, _ = w.Write([]byte(`<div id="searchResult"><a href="/avod/detail/?id=1">1</a><a href="/avod/detail/?id=2">2</a></div>`))
+			return
+		}
+		if hits.Add(1) == 1 {
+			cancel3()
+			_, _ = w.Write([]byte(`<span id="hinban">OTHER-999</span>`))
+		}
+	}))
+	defer srv.Close()
+	_, _, _, err = newScraper(&models.ScraperSettings{Enabled: true, BaseURL: srv.URL}, nil, models.FlareSolverrConfig{}).findDetail(ctx3, "STAR-835")
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestRegisterAndImageSource(t *testing.T) {
@@ -244,14 +226,11 @@ func TestRegisterAndImageSource(t *testing.T) {
 	assert.False(t, sc.IsEnabled())
 	assert.Equal(t, proxy, sc.Config().Proxy)
 	assert.NoError(t, sc.Close())
-	imageOnly, ok := sc.(models.ImageOnlyScraper)
-	require.True(t, ok)
-	assert.True(t, imageOnly.ImageOnly())
+	assert.True(t, sc.(models.ImageOnlyScraper).ImageOnly())
 	s := sc.(*scraper)
 	assert.Equal(t, defaultBaseURL, s.BaseURL)
 	assert.Equal(t, defaultImageURL, s.imageURL)
-	resolver, ok := sc.(models.DownloadProxyResolver)
-	require.True(t, ok)
+	resolver := sc.(models.DownloadProxyResolver)
 	for host, want := range map[string]bool{"fs.xcity.jp": true, " XCITY.JP ": true, "notxcity.jp": false, "": false} {
 		_, sp, handled := resolver.ResolveDownloadProxyForHost(host)
 		assert.Equal(t, want, handled, host)
@@ -259,13 +238,13 @@ func TestRegisterAndImageSource(t *testing.T) {
 			assert.Same(t, proxy, sp)
 		}
 	}
-	for _, tc := range []struct{ kind, path, want string }{
+	for _, tc := range [][3]string{
 		{"package-b", "image/maker/sod/star835/b_1533105242_1.jpg", "https://fs.xcity.jp/imgsrc/image/maker/sod/star835/b_1533105242_1.jpg"},
 		{"package", "image/maker/sod/star835/f_1533105243_1.JPEG", "https://fs.xcity.jp/imgsrc/image/maker/sod/star835/f_1533105243_1.JPEG"},
 		{"package-b", "image/maker/prestige/abp251/b_1424419721_1.100", "https://faws.xcity.jp/package-b/large/image/maker/prestige/abp251/b_1424419721_1.100"},
 		{"package", "image/maker/prestige/abp251/f_1424419720_1.100s", "https://faws.xcity.jp/package/large/image/maker/prestige/abp251/f_1424419720_1.100s"},
 		{"package-b", "image/maker/prestige/abp275/b_1424844827_1.", "https://faws.xcity.jp/package-b/large/image/maker/prestige/abp275/b_1424844827_1."},
 	} {
-		assert.Equal(t, tc.want, s.imageSource(tc.kind, tc.path), tc.path)
+		assert.Equal(t, tc[2], s.imageSource(tc[0], tc[1]), tc[1])
 	}
 }

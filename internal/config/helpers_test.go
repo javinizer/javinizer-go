@@ -2,9 +2,12 @@ package config
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,12 +19,12 @@ import (
 
 type hookFS struct {
 	afero.Fs
-	onOpen     func(name string) (afero.File, error)
-	onOpenFile func(name string, flag int, perm os.FileMode) (afero.File, error)
-	onStat     func(name string) (os.FileInfo, error)
-	onRemove   func(name string) error
-	onRename   func(oldname, newname string) error
-	onMkdirAll func(path string, perm os.FileMode) error
+	onOpen     func(string) (afero.File, error)
+	onOpenFile func(string, int, os.FileMode) (afero.File, error)
+	onStat     func(string) (os.FileInfo, error)
+	onRemove   func(string) error
+	onRename   func(string, string) error
+	onMkdirAll func(string, os.FileMode) error
 }
 
 func (f *hookFS) Open(n string) (afero.File, error) {
@@ -63,7 +66,7 @@ func (f *hookFS) MkdirAll(p string, perm os.FileMode) error {
 
 type hookFile struct {
 	afero.File
-	onWrite func(p []byte) (int, error)
+	onWrite func([]byte) (int, error)
 	onSync  func() error
 	onClose func() error
 }
@@ -87,7 +90,29 @@ func (f *hookFile) Close() error {
 	return f.File.Close()
 }
 
-func newCountingFS(base afero.Fs, openFailAfter, renameFailAfter int) (*hookFS, *int) {
+type testYAMLEncoder struct {
+	writer              io.Writer
+	payload             string
+	encodeErr, closeErr error
+	calls               []string
+	doc                 *yaml.Node
+}
+
+func (e *testYAMLEncoder) Encode(v any) error {
+	e.calls = append(e.calls, "encode")
+	if n, ok := v.(*yaml.Node); ok {
+		e.doc = n
+	}
+	if e.writer != nil && e.payload != "" {
+		if _, err := io.WriteString(e.writer, e.payload); err != nil {
+			return err
+		}
+	}
+	return e.encodeErr
+}
+func (e *testYAMLEncoder) Close() error { e.calls = append(e.calls, "close"); return e.closeErr }
+
+func newCountingOpenRenameFS(base afero.Fs, openFailAfter, renameFailAfter int) afero.Fs {
 	openCount, renameCount := 0, 0
 	return &hookFS{
 		Fs: base,
@@ -105,18 +130,18 @@ func newCountingFS(base afero.Fs, openFailAfter, renameFailAfter int) (*hookFS, 
 			}
 			return base.Rename(o, n)
 		},
-	}, &renameCount
+	}
 }
 
-func newCountingOpenRenameFS(base afero.Fs, openFailAfter, renameFailAfter int) afero.Fs {
-	fs, _ := newCountingFS(base, openFailAfter, renameFailAfter)
-	return fs
-}
-
-func newFailFileFS(base afero.Fs, writeErr, syncErr, closeErr error) afero.Fs {
+func newStageFaultFS(base afero.Fs, stage string, failure error) (*hookFS, *[][2]string, *[]string) {
+	var renamed [][2]string
+	var removed []string
 	return &hookFS{
 		Fs: base,
 		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if stage == "create" {
+				return nil, failure
+			}
 			file, err := base.OpenFile(name, flag, perm)
 			if err != nil {
 				return nil, err
@@ -124,30 +149,78 @@ func newFailFileFS(base afero.Fs, writeErr, syncErr, closeErr error) afero.Fs {
 			return &hookFile{
 				File: file,
 				onWrite: func(p []byte) (int, error) {
-					if writeErr != nil {
-						return 0, writeErr
+					if stage == "write" {
+						return 0, failure
 					}
 					return file.Write(p)
 				},
 				onSync: func() error {
-					if syncErr != nil {
-						return syncErr
+					if stage == "sync" {
+						return failure
 					}
 					return file.Sync()
 				},
 				onClose: func() error {
-					if closeErr != nil {
-						return closeErr
+					err := file.Close()
+					if stage == "close" {
+						return failure
 					}
-					return file.Close()
+					return err
 				},
 			}, nil
 		},
+		onRename: func(o, n string) error {
+			renamed = append(renamed, [2]string{o, n})
+			if stage == "rename" {
+				return &os.LinkError{Op: "rename", Old: o, New: n, Err: failure}
+			}
+			return base.Rename(o, n)
+		},
+		onRemove: func(name string) error {
+			removed = append(removed, name)
+			return base.Remove(name)
+		},
+	}, &renamed, &removed
+}
+
+func newFailFileFS(base afero.Fs, writeErr, syncErr, closeErr error) afero.Fs {
+	var stage string
+	var err error
+	switch {
+	case writeErr != nil:
+		stage, err = "write", writeErr
+	case syncErr != nil:
+		stage, err = "sync", syncErr
+	case closeErr != nil:
+		stage, err = "close", closeErr
 	}
+	fs, _, _ := newStageFaultFS(base, stage, err)
+	return fs
 }
 
 func newStatErrFS(base afero.Fs, err error) afero.Fs {
 	return &hookFS{Fs: base, onStat: func(string) (os.FileInfo, error) { return nil, err }}
+}
+
+func newContendedLockFactory() (func(string) (func(), error), <-chan struct{}, *atomic.Int32) {
+	var mu sync.Mutex
+	var locks atomic.Int32
+	contended := make(chan struct{})
+	return func(string) (func(), error) {
+		if locks.Add(1) == 2 {
+			close(contended)
+		}
+		mu.Lock()
+		return mu.Unlock, nil
+	}, contended, &locks
+}
+
+func swapVar[T any](t *testing.T, dst *T, val T) T {
+	t.Helper()
+	prev := *dst
+	*dst = val
+	t.Cleanup(func() { *dst = prev })
+	return prev
 }
 
 func noopLockFactory(string) (func(), error) { return func() {}, nil }
@@ -156,17 +229,31 @@ func newMemStorage() *ConfigStorage          { return NewConfigStorage(afero.New
 func strconvI(v int) string                  { return strconv.Itoa(v) }
 func strconvI64(v int64) string              { return strconv.FormatInt(v, 10) }
 
-func withRetryEnabled(t *testing.T) bool {
+func withRetryEnabled(t *testing.T) {
 	t.Helper()
-	prev := lockRetryEnabled
-	lockRetryEnabled = true
-	t.Cleanup(func() { lockRetryEnabled = prev })
-	return prev
+	swapVar(t, &lockRetryEnabled, true)
 }
 
 func writeConfigYAML(t *testing.T, cs *ConfigStorage, path, body string) {
 	t.Helper()
 	require.NoError(t, afero.WriteFile(cs.fs, path, []byte(body), 0o644))
+}
+
+func sparseSaveTest(t *testing.T, initial string, names []string, defs map[string]models.ScraperSettings, edit func(*Config)) (string, *Config) {
+	t.Helper()
+	cs := newMemStorage()
+	path := "/cfg/config.yaml"
+	writeConfigYAML(t, cs, path, initial)
+	cfg := DefaultConfig(nil, nil)
+	edit(cfg)
+	ctx, err := BuildSparseSaveContextWithScrapers(names, defs)
+	require.NoError(t, err)
+	require.NoError(t, cs.SaveSparse(cfg, path, ctx))
+	raw, err := afero.ReadFile(cs.fs, path)
+	require.NoError(t, err)
+	loaded, err := cs.Load(path)
+	require.NoError(t, err)
+	return string(raw), loaded
 }
 
 func mustParseYAML(t *testing.T, data string) *yaml.Node {
@@ -224,12 +311,18 @@ func waitPublicationResult(t *testing.T, ch <-chan error) error {
 }
 
 type staticTestConfigResolver struct {
-	registered map[string]bool
-	defaults   map[string]models.ScraperSettings
-	priorities map[string]int
+	registered  map[string]bool
+	defaults    map[string]models.ScraperSettings
+	validateFns map[string]func(*models.ScraperSettings) error
 }
 
-func (r *staticTestConfigResolver) IsRegistered(name string) bool { return r.registered[name] }
+func (r *staticTestConfigResolver) IsRegistered(name string) bool {
+	if r.registered != nil {
+		return r.registered[name]
+	}
+	_, ok := r.defaults[name]
+	return ok
+}
 func (r *staticTestConfigResolver) GetAllDefaults() map[string]models.ScraperSettings {
 	result := make(map[string]models.ScraperSettings, len(r.defaults))
 	for k, v := range r.defaults {
@@ -237,18 +330,12 @@ func (r *staticTestConfigResolver) GetAllDefaults() map[string]models.ScraperSet
 	}
 	return result
 }
-func (r *staticTestConfigResolver) GetValidateFn(string) func(*models.ScraperSettings) error {
-	return nil
+func (r *staticTestConfigResolver) GetValidateFn(name string) func(*models.ScraperSettings) error {
+	return r.validateFns[name]
 }
 
 func NewTestScraperConfigResolverInterface() models.ScraperConfigResolverInterface {
 	return &staticTestConfigResolver{
-		registered: map[string]bool{
-			"r18dev": true, "dmm": true, "libredmm": true, "mgstage": true,
-			"javlibrary": true, "javdb": true, "javbus": true, "jav321": true,
-			"tokyohot": true, "aventertainment": true, "dlgetchu": true,
-			"caribbeancom": true, "fc2": true, "javstash": true,
-		},
 		defaults: map[string]models.ScraperSettings{
 			"r18dev":          {Enabled: true, Language: "en", UserAgent: DefaultUserAgent, RespectRetryAfter: boolPtr(true)},
 			"dmm":             {Enabled: false},
@@ -265,23 +352,11 @@ func NewTestScraperConfigResolverInterface() models.ScraperConfigResolverInterfa
 			"fc2":             {Enabled: false, RateLimit: 1000, BaseURL: "https://adult.contents.fc2.com"},
 			"javstash":        {Enabled: false, Language: "en", RateLimit: 1000, BaseURL: "https://javstash.org/graphql"},
 		},
-		priorities: map[string]int{
-			"r18dev": 100, "libredmm": 95, "dmm": 90, "javlibrary": 80,
-			"javdb": 75, "javbus": 70, "jav321": 65, "mgstage": 55,
-			"tokyohot": 50, "aventertainment": 45, "caribbeancom": 40,
-			"dlgetchu": 40, "fc2": 35, "javstash": 10,
-		},
 	}
 }
 
 func newEnabledResolver() models.ScraperConfigResolverInterface {
-	return &staticTestConfigResolver{
-		registered: map[string]bool{"r18dev": true, "dmm": true},
-		defaults: map[string]models.ScraperSettings{
-			"r18dev": {Enabled: true, Language: "en"},
-			"dmm":    {Enabled: false},
-		},
-	}
+	return &staticTestConfigResolver{defaults: map[string]models.ScraperSettings{"r18dev": {Enabled: true, Language: "en"}, "dmm": {Enabled: false}}}
 }
 
 func scraperDefaultsForTest() map[string]models.ScraperSettings {
@@ -297,11 +372,9 @@ func scraperNamesForTest() []string { return []string{"r18dev", "dmm", "javdb", 
 
 func resetMigrations() {
 	migrationMu.Lock()
-	migrations = make(map[int]Migration)
-	migrationContext = MigrationContext{}
+	migrations, migrationContext = make(map[int]Migration), MigrationContext{}
 	migrationMu.Unlock()
 }
-
 func restoreRealMigrations() { RegisterMigration(NewLegacyMigration()) }
 
 type mockMigration struct {
@@ -330,8 +403,7 @@ func assertProfileKeys(t *testing.T, profiles map[string]models.ProxyProfile, wa
 		}
 	}
 	for _, k := range notKeys {
-		_, ok := profiles[k]
-		if ok {
+		if _, ok := profiles[k]; ok {
 			t.Errorf("profile %q must be absent", k)
 		}
 	}

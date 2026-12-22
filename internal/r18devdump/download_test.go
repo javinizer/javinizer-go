@@ -52,10 +52,7 @@ func shrinkResumeBackoff(t *testing.T) {
 	t.Cleanup(func() { resumeBackoffBase = orig })
 }
 
-func discardImport(r io.Reader, _ DownloadResult) error {
-	_, err := io.Copy(io.Discard, r)
-	return err
-}
+func discardImport(r io.Reader, _ DownloadResult) error { _, err := io.Copy(io.Discard, r); return err }
 
 func mkResp(status int, rangeHdr string) *http.Response {
 	h := make(http.Header)
@@ -63,6 +60,14 @@ func mkResp(status int, rangeHdr string) *http.Response {
 		h.Set("Content-Range", rangeHdr)
 	}
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("")), Header: h}
+}
+
+func rtResp(status int, rangeHdr string) rtFunc {
+	return func(*http.Request) (*http.Response, error) { return mkResp(status, rangeHdr), nil }
+}
+
+func rtErr(msg string) rtFunc {
+	return func(*http.Request) (*http.Response, error) { return nil, errors.New(msg) }
 }
 
 func serveRangeTail(w http.ResponseWriter, r *http.Request, data []byte) {
@@ -79,9 +84,19 @@ func flushHeaders(w http.ResponseWriter) {
 	}
 }
 
+func downloadAndRead(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	var buf bytes.Buffer
+	_, err := Download(context.Background(), srv.Client(), "", "", nil, func(r io.Reader, _ DownloadResult) error {
+		_, err := io.Copy(&buf, r)
+		return err
+	})
+	require.NoError(t, err)
+	return buf.String()
+}
+
 func TestDownload_BasicAndErrorCases(t *testing.T) {
 	gz := gzipped(t, oneRowDump)
-
 	srv := withDumpServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/gzip")
 		flushHeaders(w)
@@ -90,19 +105,16 @@ func TestDownload_BasicAndErrorCases(t *testing.T) {
 	var lastTotal int64 = -1
 	res, err := Download(context.Background(), srv.Client(), "", "", func(_, total int64) { lastTotal = total }, discardImport)
 	require.NoError(t, err)
-	assert.Positive(t, res.Bytes)
-	assert.Zero(t, lastTotal)
+	assert.True(t, res.Bytes > 0 && lastTotal == 0)
 
 	for _, tc := range []struct {
-		name    string
-		url     string
-		handler http.HandlerFunc
-		wantErr string
+		name, url, wantErr string
+		handler            http.HandlerFunc
 	}{
-		{"non-ok", "", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }, ""},
-		{"invalid gzip", "", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("not gzip")) }, ""},
-		{"fetch error", "http://127.0.0.1:1/unreachable", nil, ""},
-		{"build request error", "http://example.com/\x7f", nil, "build request"},
+		{"non-ok", "", "", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }},
+		{"invalid gzip", "", "", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("not gzip")) }},
+		{"fetch error", "http://127.0.0.1:1/unreachable", "", nil},
+		{"build request error", "http://example.com/\x7f", "build request", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &http.Client{}
@@ -118,113 +130,89 @@ func TestDownload_BasicAndErrorCases(t *testing.T) {
 			}
 		})
 	}
-
 	t.Setenv("JAVINIZER_R18DEV_DUMP_URL", "https://mirror.example.com/dump.sql.gz")
 	assert.Equal(t, "https://mirror.example.com/dump.sql.gz", DumpURLOverride())
 }
 
-func downloadAndRead(t *testing.T, srv *httptest.Server) string {
-	t.Helper()
-	var received bytes.Buffer
-	_, err := Download(context.Background(), srv.Client(), "", "", nil, func(r io.Reader, _ DownloadResult) error {
-		_, err := io.Copy(&received, r)
-		return err
-	})
-	require.NoError(t, err)
-	return received.String()
-}
-
 func TestDownload_ResumeScenarios(t *testing.T) {
 	gz := gzipped(t, oneRowDump)
-	half := len(gz) / 2
-	lastMod := time.Date(2026, 4, 28, 12, 0, 0, 0, time.UTC).Format(http.TimeFormat)
+	half, lastMod := len(gz)/2, time.Date(2026, 4, 28, 12, 0, 0, 0, time.UTC).Format(http.TimeFormat)
 	shrinkResumeBackoff(t)
-
-	t.Run("range ignored fails", func(t *testing.T) {
-		srv := withDumpServer(t, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("ETag", `"test-etag"`)
-			w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
-			if r.Header.Get("Range") == "" {
-				_, _ = w.Write(gz[:half])
-				return
+	for _, tc := range []struct {
+		name, mode, wantErr, wantVal string
+		wantRng                      *bool
+	}{
+		{"range ignored fails", "ignored", "dump stream interrupted", "", nil},
+		{"prefers last-modified over weak etag", "weak-etag", "", lastMod, nil},
+		{"unknown length genuine EOF confirmed by 416", "eof-416", "", "", new(true)},
+		{"unknown length truncation via 416 then resume", "trunc-416", "", "", nil},
+		{"refused without validator", "no-validator", "cannot resume safely", "", new(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var saw atomic.Bool
+			var calls atomic.Int64
+			var gotVal atomic.Value
+			srv := withDumpServer(t, func(w http.ResponseWriter, r *http.Request) {
+				isRange := r.Header.Get("Range") != ""
+				if isRange {
+					saw.Store(true)
+				}
+				switch tc.mode {
+				case "ignored", "no-validator":
+					if tc.mode == "ignored" {
+						w.Header().Set("ETag", `"test-etag"`)
+					}
+					w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
+					if !isRange {
+						_, _ = w.Write(gz[:half])
+						return
+					}
+					_, _ = w.Write(gz)
+				case "weak-etag":
+					if !isRange {
+						w.Header().Set("ETag", `W/"weak-v1"`)
+						w.Header().Set("Last-Modified", lastMod)
+						w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
+						_, _ = w.Write(gz[:half])
+						return
+					}
+					gotVal.Store(r.Header.Get("If-Range"))
+					serveRangeTail(w, r, gz)
+				case "eof-416", "trunc-416":
+					if !isRange {
+						w.Header().Set("ETag", `"test-etag"`)
+						flushHeaders(w)
+						if tc.mode == "eof-416" {
+							_, _ = w.Write(gz)
+						} else {
+							_, _ = w.Write(gz[:half])
+						}
+						return
+					}
+					if tc.mode == "eof-416" || calls.Add(1) == 1 {
+						w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", len(gz)))
+						w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+						return
+					}
+					serveRangeTail(w, r, gz)
+				}
+			})
+			switch {
+			case tc.wantErr != "":
+				_, err := Download(context.Background(), srv.Client(), "", "", nil, discardImport)
+				require.ErrorContains(t, err, tc.wantErr)
+			case tc.wantVal != "":
+				_, err := Download(context.Background(), srv.Client(), "", "", nil, discardImport)
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantVal, gotVal.Load())
+			default:
+				assert.Equal(t, oneRowDump, downloadAndRead(t, srv))
 			}
-			_, _ = w.Write(gz)
+			if tc.wantRng != nil {
+				assert.Equal(t, *tc.wantRng, saw.Load())
+			}
 		})
-		_, err := Download(context.Background(), srv.Client(), "", "", nil, discardImport)
-		require.ErrorContains(t, err, "dump stream interrupted")
-	})
-
-	t.Run("prefers last-modified over weak etag", func(t *testing.T) {
-		var gotIfRange atomic.Value
-		srv := withDumpServer(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Range") == "" {
-				w.Header().Set("ETag", `W/"weak-v1"`)
-				w.Header().Set("Last-Modified", lastMod)
-				w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
-				_, _ = w.Write(gz[:half])
-				return
-			}
-			gotIfRange.Store(r.Header.Get("If-Range"))
-			serveRangeTail(w, r, gz)
-		})
-		_, err := Download(context.Background(), srv.Client(), "", "", nil, discardImport)
-		require.NoError(t, err)
-		assert.Equal(t, lastMod, gotIfRange.Load())
-	})
-
-	t.Run("unknown length genuine EOF confirmed by 416", func(t *testing.T) {
-		var sawRange atomic.Bool
-		srv := withDumpServer(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Range") == "" {
-				w.Header().Set("ETag", `"test-etag"`)
-				flushHeaders(w)
-				_, _ = w.Write(gz)
-				return
-			}
-			sawRange.Store(true)
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", len(gz)))
-			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
-		})
-		assert.Equal(t, oneRowDump, downloadAndRead(t, srv))
-		assert.True(t, sawRange.Load())
-	})
-
-	t.Run("unknown length truncation via 416 then resume", func(t *testing.T) {
-		var rangeCalls atomic.Int64
-		srv := withDumpServer(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Range") == "" {
-				w.Header().Set("ETag", `"test-etag"`)
-				flushHeaders(w)
-				_, _ = w.Write(gz[:half])
-				return
-			}
-			if rangeCalls.Add(1) == 1 {
-				w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", len(gz)))
-				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
-				return
-			}
-			serveRangeTail(w, r, gz)
-		})
-		assert.Equal(t, oneRowDump, downloadAndRead(t, srv))
-	})
-
-	t.Run("refused without validator", func(t *testing.T) {
-		var sawRange atomic.Bool
-		srv := withDumpServer(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Range") != "" {
-				sawRange.Store(true)
-			}
-			w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
-			if r.Header.Get("Range") == "" {
-				_, _ = w.Write(gz[:half])
-				return
-			}
-			_, _ = w.Write(gz)
-		})
-		_, err := Download(context.Background(), srv.Client(), "", "", nil, discardImport)
-		require.ErrorContains(t, err, "cannot resume safely")
-		assert.False(t, sawRange.Load())
-	})
+	}
 }
 
 type errBody struct{ err error }
@@ -237,11 +225,7 @@ type rtFunc func(*http.Request) (*http.Response, error)
 func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func newResumeReaderForTest(ctx context.Context, body io.ReadCloser, rt http.RoundTripper) *resumeReader {
-	return &resumeReader{
-		ctx: ctx, client: &http.Client{Transport: rt},
-		url: "http://dump.invalid/dumps/x.sql.gz", etag: `"test-etag"`,
-		total: 1000, offset: 500, body: body,
-	}
+	return &resumeReader{ctx: ctx, client: &http.Client{Transport: rt}, url: "http://dump.invalid/dumps/x.sql.gz", etag: `"test-etag"`, total: 1000, offset: 500, body: body}
 }
 
 func TestResumeReader_OpenRangeAndClassifyErrors(t *testing.T) {
@@ -250,47 +234,38 @@ func TestResumeReader_OpenRangeAndClassifyErrors(t *testing.T) {
 		name, wantErr string
 		rt            rtFunc
 	}{
-		{"request err", "connection refused", func(*http.Request) (*http.Response, error) { return nil, errors.New("connection refused") }},
-		{"status 500", "resume request returned status 500", func(*http.Request) (*http.Response, error) { return mkResp(http.StatusInternalServerError, ""), nil }},
-		{"malformed range", "malformed Content-Range", func(*http.Request) (*http.Response, error) { return mkResp(http.StatusPartialContent, ""), nil }},
-		{"offset mismatch", "Content-Range starts at byte 0, want 500", func(*http.Request) (*http.Response, error) {
-			return mkResp(http.StatusPartialContent, "bytes 0-999/1000"), nil
-		}},
-		{"total changed", "dump object changed mid-download", func(*http.Request) (*http.Response, error) {
-			return mkResp(http.StatusPartialContent, "bytes 500-1000/1001"), nil
-		}},
+		{"request err", "connection refused", rtErr("connection refused")},
+		{"status 500", "resume request returned status 500", rtResp(http.StatusInternalServerError, "")},
+		{"malformed range", "malformed Content-Range", rtResp(http.StatusPartialContent, "")},
+		{"offset mismatch", "Content-Range starts at byte 0, want 500", rtResp(http.StatusPartialContent, "bytes 0-999/1000")},
+		{"total changed", "dump object changed mid-download", rtResp(http.StatusPartialContent, "bytes 500-1000/1001")},
 	} {
-		r := newResumeReaderForTest(context.Background(), errBody{io.ErrUnexpectedEOF}, tc.rt)
-		_, err := r.Read(make([]byte, 64))
+		_, err := newResumeReaderForTest(context.Background(), errBody{io.ErrUnexpectedEOF}, tc.rt).Read(make([]byte, 64))
 		require.ErrorContains(t, err, tc.wantErr, tc.name)
 		assert.ErrorContains(t, err, "dump stream interrupted at 500 of 1000 bytes", tc.name)
 	}
-
+	probeErr := func(want string) rtFunc {
+		return func(req *http.Request) (*http.Response, error) {
+			assert.Equal(t, want, req.Header.Get("If-Range"))
+			return nil, errors.New("probe error")
+		}
+	}
+	noRT := rtFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("unexpected RoundTrip")
+		return nil, errors.New("unexpected")
+	})
 	for _, tc := range []struct {
 		name, url, etag, lastMod string
 		rt                       rtFunc
 	}{
-		{"weak etag", "", `W/"weak"`, "Wed, 01 Apr 2026 00:00:00 GMT", func(req *http.Request) (*http.Response, error) {
-			assert.Equal(t, "Wed, 01 Apr 2026 00:00:00 GMT", req.Header.Get("If-Range"))
-			return nil, errors.New("probe error")
-		}},
-		{"strong etag", "", `"strong-v1"`, "", func(req *http.Request) (*http.Response, error) {
-			assert.Equal(t, `"strong-v1"`, req.Header.Get("If-Range"))
-			return nil, errors.New("probe error")
-		}},
-		{"bad url", "http://example.com/\x7f", "", "", func(*http.Request) (*http.Response, error) {
-			t.Error("unexpected RoundTrip")
-			return nil, errors.New("unexpected")
-		}},
-		{"transport err", "", "", "", func(*http.Request) (*http.Response, error) { return nil, errors.New("refused") }},
-		{"206 malformed", "", "", "", func(*http.Request) (*http.Response, error) { return mkResp(http.StatusPartialContent, ""), nil }},
-		{"206 bad start", "", "", "", func(*http.Request) (*http.Response, error) {
-			return mkResp(http.StatusPartialContent, "bytes 1000-1999/2000"), nil
-		}},
-		{"416 bad total", "", "", "", func(*http.Request) (*http.Response, error) {
-			return mkResp(http.StatusRequestedRangeNotSatisfiable, "bytes */notanumber"), nil
-		}},
-		{"503 status", "", "", "", func(*http.Request) (*http.Response, error) { return mkResp(http.StatusServiceUnavailable, ""), nil }},
+		{"weak etag", "", `W/"weak"`, "Wed, 01 Apr 2026 00:00:00 GMT", probeErr("Wed, 01 Apr 2026 00:00:00 GMT")},
+		{"strong etag", "", `"strong-v1"`, "", probeErr(`"strong-v1"`)},
+		{"bad url", "http://example.com/\x7f", "", "", noRT},
+		{"transport err", "", "", "", rtErr("refused")},
+		{"206 malformed", "", "", "", rtResp(http.StatusPartialContent, "")},
+		{"206 bad start", "", "", "", rtResp(http.StatusPartialContent, "bytes 1000-1999/2000")},
+		{"416 bad total", "", "", "", rtResp(http.StatusRequestedRangeNotSatisfiable, "bytes */notanumber")},
+		{"503 status", "", "", "", rtResp(http.StatusServiceUnavailable, "")},
 	} {
 		r := newResumeReaderForTest(context.Background(), errBody{io.EOF}, tc.rt)
 		r.total = -1
@@ -308,36 +283,24 @@ func TestResumeReader_OpenRangeAndClassifyErrors(t *testing.T) {
 	}
 }
 
-type zeroThenDataReader struct {
-	stage int
-	data  []byte
+type testReadCloser struct {
+	read   func([]byte) (int, error)
+	closed *bool
 }
 
-func (z *zeroThenDataReader) Read(p []byte) (int, error) {
-	switch z.stage {
-	case 0:
-		z.stage = 1
-		return 0, nil
-	case 1:
-		z.stage = 2
-		return copy(p, z.data), nil
-	default:
-		return 0, io.EOF
+func (r testReadCloser) Read(p []byte) (int, error) { return r.read(p) }
+func (r testReadCloser) Close() error {
+	if r.closed != nil {
+		*r.closed = true
 	}
+	return nil
 }
-func (*zeroThenDataReader) Close() error { return nil }
-
-type closeTracker struct{ closed *bool }
-
-func (closeTracker) Read([]byte) (int, error) { return 0, io.EOF }
-func (c closeTracker) Close() error           { *c.closed = true; return nil }
 
 func TestResumeReader_EdgeCasesAndRangeParsing(t *testing.T) {
 	noCall := rtFunc(func(*http.Request) (*http.Response, error) {
 		t.Error("unexpected RoundTrip")
 		return nil, errors.New("unexpected")
 	})
-
 	shrinkResumeBackoff(t)
 	r := newResumeReaderForTest(context.Background(), errBody{io.ErrUnexpectedEOF}, noCall)
 	r.url = "http://example.com/\x7f"
@@ -349,15 +312,26 @@ func TestResumeReader_EdgeCasesAndRangeParsing(t *testing.T) {
 	_, err = newResumeReaderForTest(ctx, errBody{io.ErrUnexpectedEOF}, noCall).Read(make([]byte, 64))
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 
-	orig := resumeBackoffBase
+	origBase, origMax := resumeBackoffBase, resumeBackoffMax
+	t.Cleanup(func() { resumeBackoffBase, resumeBackoffMax = origBase, origMax })
 	resumeBackoffBase = 200 * time.Millisecond
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	time.AfterFunc(10*time.Millisecond, cancel2)
 	_, err = newResumeReaderForTest(ctx2, errBody{io.ErrUnexpectedEOF}, noCall).Read(make([]byte, 64))
-	resumeBackoffBase = orig
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 
-	zr := newResumeReaderForTest(context.Background(), &zeroThenDataReader{data: []byte("hello")}, nil)
+	stage := 0
+	zr := newResumeReaderForTest(context.Background(), testReadCloser{read: func(p []byte) (int, error) {
+		if stage == 0 {
+			stage = 1
+			return 0, nil
+		}
+		if stage == 1 {
+			stage = 2
+			return copy(p, "hello"), nil
+		}
+		return 0, io.EOF
+	}}, nil)
 	zr.total, zr.offset = 5, 0
 	buf := make([]byte, 8)
 	n, err := zr.Read(buf)
@@ -366,20 +340,16 @@ func TestResumeReader_EdgeCasesAndRangeParsing(t *testing.T) {
 	_, err = zr.Read(buf)
 	assert.ErrorIs(t, err, io.EOF)
 
-	assert.NoError(t, (&resumeReader{}).Close())
 	closed := false
-	assert.NoError(t, (&resumeReader{body: closeTracker{&closed}}).Close())
+	assert.NoError(t, (&resumeReader{}).Close())
+	assert.NoError(t, (&resumeReader{body: testReadCloser{closed: &closed}}).Close())
 	assert.True(t, closed)
-	assert.Equal(t, "50 of 100 bytes", (&resumeReader{offset: 50, total: 100}).progressLabel())
-	assert.Equal(t, "123 bytes", (&resumeReader{offset: 123, total: -1}).progressLabel())
+	assert.Equal(t, [2]string{"50 of 100 bytes", "123 bytes"}, [2]string{(&resumeReader{offset: 50, total: 100}).progressLabel(), (&resumeReader{offset: 123, total: -1}).progressLabel()})
 
-	origBase, origMax := resumeBackoffBase, resumeBackoffMax
 	resumeBackoffBase, resumeBackoffMax = time.Second, 3*time.Second
-	t.Cleanup(func() { resumeBackoffBase, resumeBackoffMax = origBase, origMax })
 	for n, want := range map[int]time.Duration{1: time.Second, 2: 2 * time.Second, 3: 3 * time.Second, 10: 3 * time.Second} {
 		assert.Equal(t, want, resumeBackoffFor(n))
 	}
-
 	cr := newResumeReaderForTest(context.Background(), errBody{io.EOF}, noCall)
 	cr.total, cr.consecFailures = -1, maxResumeAttempts
 	_, err = cr.Read(make([]byte, 64))
@@ -390,23 +360,16 @@ func TestResumeReader_EdgeCasesAndRangeParsing(t *testing.T) {
 		wantStart, wantTotal int64
 		wantErr              bool
 	}{
-		{"bytes 100-199/1234", 100, 1234, false},
-		{"bytes 1000-1999/*", 1000, -1, false},
-		{"bytes 0-99/100", 0, 100, false},
-		{"", 0, 0, true},
-		{"items 0-1/2", 0, 0, true},
-		{"bytes 0-1", 0, 0, true},
-		{"bytes 0100/200", 0, 0, true},
-		{"bytes x-1/2", 0, 0, true},
-		{"bytes 0-1/zz", 0, 0, true},
+		{"bytes 100-199/1234", 100, 1234, false}, {"bytes 1000-1999/*", 1000, -1, false},
+		{"bytes 0-99/100", 0, 100, false}, {"", 0, 0, true}, {"items 0-1/2", 0, 0, true},
+		{"bytes 0-1", 0, 0, true}, {"bytes 0100/200", 0, 0, true}, {"bytes x-1/2", 0, 0, true}, {"bytes 0-1/zz", 0, 0, true},
 	} {
 		start, total, err := parseContentRange(tc.header)
 		if tc.wantErr {
 			assert.Error(t, err, tc.header)
 		} else {
 			require.NoError(t, err, tc.header)
-			assert.Equal(t, tc.wantStart, start)
-			assert.Equal(t, tc.wantTotal, total)
+			assert.Equal(t, [2]int64{tc.wantStart, tc.wantTotal}, [2]int64{start, total})
 		}
 	}
 }
@@ -423,10 +386,8 @@ func TestDownload_DateAwareSkipForTokenProvenance(t *testing.T) {
 	}))
 	defer srv.Close()
 	withDumpURL(t, srv.URL+"/latest")
-
 	var imported bool
 	imp := func(io.Reader, DownloadResult) error { imported = true; return nil }
-
 	for _, tc := range []struct {
 		source, date       string
 		wantUnchanged, imp bool
@@ -434,16 +395,12 @@ func TestDownload_DateAwareSkipForTokenProvenance(t *testing.T) {
 		{"r18dotdev_dump_2026-09-20.sql.gz", "2026-09-20", true, false},
 		{"r18dotdev_dump_2026-09-20.sql.gz", "2026-09-19", false, true},
 		{srv.URL + "/dumps/r18dotdev_dump_2026-09-20.sql.gz", "2026-09-20", true, false},
-		{"", "2026-09-20", false, true},
-		{" \t\r\n", "2026-09-20", false, true},
-		{"\u00a0\u2003", "2026-09-20", false, true},
+		{"", "2026-09-20", false, true}, {" \t\r\n", "2026-09-20", false, true}, {"\u00a0\u2003", "2026-09-20", false, true},
 	} {
 		imported = false
 		res, err := Download(context.Background(), srv.Client(), tc.source, tc.date, nil, imp)
 		require.NoError(t, err)
-		assert.Equal(t, tc.wantUnchanged, res.Unchanged)
-		assert.Equal(t, tc.imp, imported)
-		assert.Equal(t, "2026-09-20", res.SourceDate)
+		assert.True(t, res.Unchanged == tc.wantUnchanged && imported == tc.imp && res.SourceDate == "2026-09-20")
 	}
 }
 
@@ -465,11 +422,16 @@ func newProbeReader(ctx context.Context, offset int64, body io.ReadCloser, rt rt
 	if body == nil {
 		body = io.NopCloser(strings.NewReader(""))
 	}
-	return &resumeReader{
-		ctx: ctx, client: &http.Client{Transport: rt},
-		url: "http://synthetic.invalid/dump", etag: `"stable-v1"`,
-		total: -1, offset: offset, body: body,
+	return &resumeReader{ctx: ctx, client: &http.Client{Transport: rt}, url: "http://synthetic.invalid/dump", etag: `"stable-v1"`, total: -1, offset: offset, body: body}
+}
+
+func probeHTTP(req *http.Request, status int, rng, data string) (*http.Response, *probeContextBody) {
+	h := make(http.Header)
+	if rng != "" {
+		h.Set("Content-Range", rng)
 	}
+	b := &probeContextBody{ctx: req.Context(), Reader: strings.NewReader(data)}
+	return &http.Response{StatusCode: status, Request: req, Header: h, Body: b}, b
 }
 
 func TestEOFProbe_Lifecycle(t *testing.T) {
@@ -477,33 +439,28 @@ func TestEOFProbe_Lifecycle(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			parent, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			var child context.Context
 			var body *probeContextBody
 			var events []string
 			r := newProbeReader(parent, 3, nil, func(req *http.Request) (*http.Response, error) {
 				events = append(events, "headers")
-				child = req.Context()
-				body = &probeContextBody{ctx: child, Reader: strings.NewReader("def")}
-				return &http.Response{StatusCode: http.StatusPartialContent, Request: req, Header: http.Header{"Content-Range": {"bytes 3-5/6"}}, Body: body}, nil
+				var resp *http.Response
+				resp, body = probeHTTP(req, http.StatusPartialContent, "bytes 3-5/6", "def")
+				return resp, nil
 			})
-			r.options = DownloadOptions{
-				OnEOFProbeStart: func() { events = append(events, "start") },
-				OnEOFProbeDone:  func() { events = append(events, "done") },
-			}
+			r.options = DownloadOptions{OnEOFProbeStart: func() { events = append(events, "start") }, OnEOFProbeDone: func() { events = append(events, "done") }}
 			require.False(t, r.classifyUnknownEOF())
 			require.Equal(t, []string{"start", "headers", "done"}, events)
 			time.Sleep(2 * eofProbeHeaderTimeout)
-			require.NoError(t, child.Err())
+			require.NoError(t, body.ctx.Err())
 			got, err := io.ReadAll(r)
 			require.NoError(t, err)
 			require.Equal(t, "def", string(got))
 			require.NoError(t, r.Close())
 			require.True(t, body.closed)
-			require.ErrorIs(t, child.Err(), context.Canceled)
+			require.ErrorIs(t, body.ctx.Err(), context.Canceled)
 			require.NoError(t, parent.Err())
 		})
 	})
-
 	t.Run("parent cancellation stops probe", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			parent, cancel := context.WithCancel(context.Background())
@@ -519,36 +476,28 @@ func TestEOFProbe_Lifecycle(t *testing.T) {
 			require.Equal(t, time.Second, time.Since(started))
 		})
 	})
-
 	for _, status := range []int{http.StatusOK, http.StatusRequestedRangeNotSatisfiable, http.StatusPartialContent} {
-		var child context.Context
 		var body *probeContextBody
 		r := newProbeReader(context.Background(), 0, nil, func(req *http.Request) (*http.Response, error) {
-			child = req.Context()
-			body = &probeContextBody{ctx: child, Reader: strings.NewReader("")}
-			return &http.Response{StatusCode: status, Request: req, Header: make(http.Header), Body: body}, nil
+			var resp *http.Response
+			resp, body = probeHTTP(req, status, "", "")
+			return resp, nil
 		})
-		require.True(t, r.classifyUnknownEOF())
-		require.True(t, body.closed)
-		require.ErrorIs(t, child.Err(), context.Canceled)
+		require.True(t, r.classifyUnknownEOF() && body.closed)
+		require.ErrorIs(t, body.ctx.Err(), context.Canceled)
 	}
-
 	t.Run("late headers not adopted", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			var child context.Context
 			var body *probeContextBody
-			original := &probeContextBody{ctx: context.Background(), Reader: strings.NewReader("")}
-			r := newProbeReader(context.Background(), 3, original, func(req *http.Request) (*http.Response, error) {
-				child = req.Context()
+			orig := &probeContextBody{ctx: context.Background(), Reader: strings.NewReader("")}
+			r := newProbeReader(context.Background(), 3, orig, func(req *http.Request) (*http.Response, error) {
 				time.Sleep(2 * eofProbeHeaderTimeout)
-				body = &probeContextBody{ctx: child, Reader: strings.NewReader("def")}
-				return &http.Response{StatusCode: http.StatusPartialContent, Request: req, Header: http.Header{"Content-Range": {"bytes 3-5/6"}}, Body: body}, nil
+				var resp *http.Response
+				resp, body = probeHTTP(req, http.StatusPartialContent, "bytes 3-5/6", "def")
+				return resp, nil
 			})
-			require.True(t, r.classifyUnknownEOF())
-			require.Same(t, original, r.body)
-			require.EqualValues(t, -1, r.total)
-			require.True(t, body.closed)
-			require.ErrorIs(t, child.Err(), context.Canceled)
+			require.True(t, r.classifyUnknownEOF() && r.body == orig && r.total == -1 && body.closed)
+			require.ErrorIs(t, body.ctx.Err(), context.Canceled)
 		})
 	})
 }

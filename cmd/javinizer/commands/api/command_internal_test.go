@@ -20,24 +20,25 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/scraper"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
+	"github.com/javinizer/javinizer-go/internal/testutil"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
+func init() { scraper.RegisterAll(scraperutil.NewScraperRegistry()) }
+
 func lifecycleConfig(t *testing.T) (string, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN = filepath.Join(dir, "database.sqlite")
-	cfg.System.TempDir = filepath.Join(dir, "temp")
-	cfg.System.VersionCheckEnabled = false
-	cfg.Logging.Output = "stdout"
-	cfg.Server.Host, cfg.Server.Port = "127.0.0.1", 0
+	path, cfg := testutil.CreateTestConfig(t, func(c *config.Config) {
+		c.Database.DSN, c.System.TempDir, c.System.VersionCheckEnabled, c.Logging.Output = filepath.Join(dir, "database.sqlite"), filepath.Join(dir, "temp"), false, "stdout"
+		c.Server.Host, c.Server.Port = "127.0.0.1", 0
+	})
 	t.Setenv("JAVINIZER_DB", cfg.Database.DSN)
 	t.Setenv("JAVINIZER_TEMP_DIR", cfg.System.TempDir)
 	t.Setenv("JAVINIZER_E2E_AUTH", "false")
-	path := filepath.Join(dir, "config.yaml")
-	require.NoError(t, config.Save(cfg, path))
 	return path, cfg
 }
 
@@ -49,52 +50,55 @@ func occupyPort(t *testing.T) (net.Listener, int) {
 	return ln, ln.Addr().(*net.TCPAddr).Port
 }
 
+func TestRun_E2EAuthRateLimitDisabled(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+	tmpDir := t.TempDir()
+	cfgPath, _ := testutil.CreateTestConfig(t, func(c *config.Config) {
+		c.Database.DSN, c.Server.Host, c.Server.Port, c.System.TempDir = ":memory:", "localhost", 8080, tmpDir
+	})
+	t.Setenv("JAVINIZER_E2E_AUTH", "true")
+	deps, _, err := Run(NewCommand(), cfgPath, "", 0)
+	require.True(t, err == nil && deps != nil)
+	defer func() { _ = deps.CoreDeps.DB.Close() }()
+}
+
 func TestAPIRun_ErrorsAndCanceledLifetime(t *testing.T) {
 	t.Run("nil command context and bind error", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		_, port := occupyPort(t)
-		cfg := config.DefaultConfig(nil, nil)
-		cfg.Database.DSN, cfg.System.TempDir, cfg.System.VersionCheckEnabled = ":memory:", tmpDir, false
-		cfg.Server.Host, cfg.Server.Port = "127.0.0.1", port
-		cfgPath := filepath.Join(tmpDir, "config.yaml")
-		require.NoError(t, config.Save(cfg, cfgPath))
+		cfgPath, _ := testutil.CreateTestConfig(t, func(c *config.Config) {
+			c.Database.DSN, c.System.TempDir, c.System.VersionCheckEnabled, c.Server.Host, c.Server.Port = ":memory:", tmpDir, false, "127.0.0.1", port
+		})
 		require.Error(t, run(&cobra.Command{Use: "web"}, cfgPath, "127.0.0.1", port))
 	})
-
 	t.Run("initialization failure", func(t *testing.T) {
 		cmd := NewCommand()
-		path := filepath.Join(t.TempDir(), "invalid.yaml")
-		require.NoError(t, os.WriteFile(path, []byte("["), 0o600))
-		cmd.Flags().String("config", path, "")
+		cmd.Flags().String("config", testutil.InvalidConfigPath(t), "")
 		cmd.SetArgs(nil)
 		require.ErrorContains(t, cmd.ExecuteContext(context.Background()), "failed to initialize API dependencies: failed to load config:")
 	})
-
 	t.Run("malformed auth state", func(t *testing.T) {
 		path, _ := lifecycleConfig(t)
 		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "auth.credentials.json"), []byte("{}"), 0o600))
 		deps, rt, err := Run(NewCommand(), path, "", 0)
-		require.Nil(t, deps)
-		require.Nil(t, rt)
+		require.True(t, deps == nil && rt == nil)
 		require.EqualError(t, err, "failed to initialize authentication: invalid auth credential file: username is required")
 	})
-
 	t.Run("bootstrap failure", func(t *testing.T) {
 		path, cfg := lifecycleConfig(t)
 		blocker := filepath.Join(filepath.Dir(path), "not-a-directory")
 		require.NoError(t, os.WriteFile(blocker, []byte("fixture"), 0o600))
 		t.Setenv("JAVINIZER_DB", filepath.Join(blocker, "database.sqlite"))
 		deps, rt, err := Run(NewCommand(), path, "", 0)
-		require.Nil(t, deps)
-		require.Nil(t, rt)
+		require.True(t, deps == nil && rt == nil)
 		require.ErrorContains(t, err, "failed to create database directory:")
 		var pathErr *os.PathError
-		require.True(t, errors.As(err, &pathErr))
-		require.Equal(t, blocker, pathErr.Path)
+		require.True(t, errors.As(err, &pathErr) && pathErr.Path == blocker)
 		_, err = os.Stat(cfg.Database.DSN)
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
-
 	t.Run("canceled lifetime returns cleanly", func(t *testing.T) {
 		path, _ := lifecycleConfig(t)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -103,7 +107,6 @@ func TestAPIRun_ErrorsAndCanceledLifetime(t *testing.T) {
 		cmd.SetContext(ctx)
 		require.NoError(t, run(cmd, path, "", 0))
 	})
-
 	t.Run("reports listen failure", func(t *testing.T) {
 		path, _ := lifecycleConfig(t)
 		ln, port := occupyPort(t)
@@ -112,9 +115,7 @@ func TestAPIRun_ErrorsAndCanceledLifetime(t *testing.T) {
 		err := run(cmd, path, "127.0.0.1", port)
 		require.ErrorContains(t, err, "failed to start server: listen tcp")
 		var opErr *net.OpError
-		require.True(t, errors.As(err, &opErr))
-		require.Equal(t, "listen", opErr.Op)
-		require.Equal(t, ln.Addr().String(), opErr.Addr.String())
+		require.True(t, errors.As(err, &opErr) && opErr.Op == "listen" && opErr.Addr.String() == ln.Addr().String())
 	})
 }
 
@@ -167,8 +168,7 @@ func TestWebCommandReportsShutdownDeadline(t *testing.T) {
 	require.NoError(t, err)
 	reader := bufio.NewReader(conn)
 	interim, err := http.ReadResponse(reader, nil)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusContinue, interim.StatusCode)
+	require.True(t, err == nil && interim.StatusCode == http.StatusContinue)
 	require.NoError(t, interim.Body.Close())
 	cancel()
 	select {
@@ -183,17 +183,15 @@ func TestWebCommandReportsShutdownDeadline(t *testing.T) {
 	require.True(t, ok)
 	require.NoError(t, tcp.CloseWrite())
 	resp, err := http.ReadResponse(reader, nil)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	require.True(t, err == nil && resp.StatusCode == http.StatusBadRequest)
 	require.NoError(t, resp.Body.Close())
 }
 
 func TestCloseServerRuntimeRetainsDependenciesUntilDrain(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		drained bool
-		wait    time.Duration
-		warning string
+		name, warning string
+		drained       bool
+		wait          time.Duration
 	}{
 		{name: "HTTP not drained"},
 		{name: "background drain timed out", drained: true, wait: 10 * time.Second, warning: "API cleanup failed: background tasks did not drain; dependencies remain open"},
@@ -211,18 +209,15 @@ func TestCloseServerRuntimeRetainsDependenciesUntilDrain(t *testing.T) {
 				rt.EnsureRuntime()
 				complete := sync.OnceFunc(rt.TrackBackgroundTask())
 				defer complete()
-
 				started := time.Now()
 				closeServerRuntime(rt, tc.drained)
-				require.Equal(t, tc.wait, time.Since(started))
-				require.ErrorIs(t, rt.ServerCtx().Err(), context.Canceled)
+				require.True(t, time.Since(started) == tc.wait && errors.Is(rt.ServerCtx().Err(), context.Canceled))
 				if tc.warning == "" {
 					require.Empty(t, output.String())
 				} else {
 					require.Contains(t, output.String(), tc.warning)
 				}
 				require.NoError(t, sqlDB.Ping(), "tracked work can still use SQLite")
-
 				complete()
 				output.Reset()
 				closeServerRuntime(rt, true)

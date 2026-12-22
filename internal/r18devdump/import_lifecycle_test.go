@@ -21,6 +21,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func copyBlock(table, cols, rows string) string {
+	return "COPY public." + table + " (" + cols + ") FROM stdin;\n" + rows + "\n\\.\n"
+}
+
+func readFileBytes(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return b
+}
+
+func assertUnchanged(t *testing.T, path string, before []byte) {
+	t.Helper()
+	assertNoTmpFiles(t, path)
+	require.Equal(t, before, readFileBytes(t, path))
+}
+
+func waitLifecycle(t *testing.T, ch <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for import lifecycle event")
+	}
+}
+
 func TestImport_CancellationWaitsForRollback(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -30,16 +56,11 @@ func TestImport_CancellationWaitsForRollback(t *testing.T) {
 	entered, releaseRead := make(chan struct{}), make(chan struct{})
 	releaseReader := sync.OnceFunc(func() { close(releaseRead) })
 	defer releaseReader()
-	path := filepath.Join(t.TempDir(), "dump.db")
-	original := []byte("existing dump must remain untouched")
+	path, original := filepath.Join(t.TempDir(), "dump.db"), []byte("existing dump must remain untouched")
 	require.NoError(t, os.WriteFile(path, original, 0600))
 	result := make(chan error, 1)
 	go func() {
-		_, err := importWithOpenDB(ctx, lifecycleReader(func([]byte) (int, error) {
-			close(entered)
-			<-releaseRead
-			return 0, ctx.Err()
-		}), path, ImportOptions{}, d.open)
+		_, err := importWithOpenDB(ctx, lifecycleReader(func([]byte) (int, error) { close(entered); <-releaseRead; return 0, ctx.Err() }), path, ImportOptions{}, d.open)
 		result <- err
 	}()
 	waitLifecycle(t, entered)
@@ -51,7 +72,7 @@ func TestImport_CancellationWaitsForRollback(t *testing.T) {
 	waitLifecycle(t, d.rollbackStarted)
 	select {
 	case err := <-result:
-		t.Fatalf("Import returned before driver rollback finished: %v", err)
+		t.Fatalf("Import returned before rollback finished: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	require.FileExists(t, path+".tmp")
@@ -65,23 +86,19 @@ func TestImport_CancellationWaitsForRollback(t *testing.T) {
 	case err := <-result:
 		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(5 * time.Second):
-		t.Fatal("Import did not finish after rollback was released")
+		t.Fatal("Import did not finish after rollback")
 	}
 	waitLifecycle(t, d.closed)
-	require.NoFileExists(t, path+".tmp")
-	remaining, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, original, remaining)
+	assertUnchanged(t, path, original)
 	require.False(t, d.committed)
 }
 
 func TestImport_CanceledPhases(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		setup        func(d *importLifecycleDriver, cancel context.CancelFunc)
-		body         io.Reader
-		wantNoBegin  bool
-		wantRollback bool
+		name                      string
+		setup                     func(*importLifecycleDriver, context.CancelFunc)
+		body                      io.Reader
+		wantNoBegin, wantRollback bool
 	}{
 		{"before commit rolls back", func(d *importLifecycleDriver, cancel context.CancelFunc) {
 			close(d.releaseRollback)
@@ -93,10 +110,8 @@ func TestImport_CanceledPhases(t *testing.T) {
 					}
 				}
 			}
-		}, strings.NewReader("COPY public.derived_video (content_id, dvd_id) FROM stdin;\nsynthetic001\tTEST-001\n\\.\n"), false, true},
-		{"after schema does not begin", func(d *importLifecycleDriver, cancel context.CancelFunc) {
-			d.exec = func(string) { cancel() }
-		}, strings.NewReader(""), true, false},
+		}, strings.NewReader(copyBlock("derived_video", "content_id, dvd_id", "synthetic001\tTEST-001")), false, true},
+		{"after schema does not begin", func(d *importLifecycleDriver, cancel context.CancelFunc) { d.exec = func(string) { cancel() } }, strings.NewReader(""), true, false},
 		{"during begin does not read", func(d *importLifecycleDriver, cancel context.CancelFunc) {
 			close(d.releaseRollback)
 			d.begin = cancel
@@ -121,38 +136,25 @@ func TestImport_CanceledPhases(t *testing.T) {
 				waitLifecycle(t, d.rollbackStarted)
 			}
 			waitLifecycle(t, d.closed)
-			require.NoFileExists(t, path+".tmp")
-			require.NoFileExists(t, path)
+			assert.NoFileExists(t, path+".tmp")
+			assert.NoFileExists(t, path)
 		})
 	}
 }
 
 func TestImport_CanceledStreamCleansUpAndRetries(t *testing.T) {
 	path := seedDump(t, "118ipx00535\tIPX-535")
-	original, err := os.ReadFile(path)
-	require.NoError(t, err)
+	original := readFileBytes(t, path)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	data := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118ipx00536\tIPX-536\n\\.\n"
-	_, err = Import(ctx, &cancelingReader{data: data, cancel: cancel}, path, ImportOptions{})
+	data := copyBlock("derived_video", "content_id, dvd_id", "118ipx00536\tIPX-536")
+	_, err := Import(ctx, &cancelingReader{data: data, cancel: cancel}, path, ImportOptions{})
 	require.ErrorIs(t, err, context.Canceled)
-	assertNoTmpFiles(t, path)
-	remaining, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, original, remaining)
+	assertUnchanged(t, path, original)
 	res, err := Import(context.Background(), strings.NewReader(data), path, ImportOptions{})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, res.Rows)
 	assertNoTmpFiles(t, path)
-}
-
-func waitLifecycle(t *testing.T, ch <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for import lifecycle event")
-	}
 }
 
 type lifecycleReader func([]byte) (int, error)
@@ -160,20 +162,18 @@ type lifecycleReader func([]byte) (int, error)
 func (r lifecycleReader) Read(p []byte) (int, error) { return r(p) }
 
 type importLifecycleDriver struct {
-	beginCtx        context.Context
-	rollbackStarted chan struct{}
-	releaseRollback chan struct{}
-	closed          chan struct{}
-	committed       bool
-	exec            func(string)
-	begin           func()
-	insertResult    driver.Result
+	beginCtx                         context.Context
+	rollbackStarted, releaseRollback chan struct{}
+	closed                           chan struct{}
+	committed                        bool
+	exec                             func(string)
+	begin                            func()
+	insertResult                     driver.Result
 }
 
 func newImportLifecycleDriver() *importLifecycleDriver {
 	return &importLifecycleDriver{rollbackStarted: make(chan struct{}), releaseRollback: make(chan struct{}), closed: make(chan struct{})}
 }
-
 func (d *importLifecycleDriver) open(_, dsn string) (*sql.DB, error) {
 	path, _, _ := strings.Cut(dsn, "?")
 	if err := os.WriteFile(path, []byte("open database"), 0600); err != nil {
@@ -199,14 +199,14 @@ func (d *importLifecycleDriver) BeginTx(ctx context.Context, _ driver.TxOptions)
 	}
 	return d, nil
 }
-func (d *importLifecycleDriver) ExecContext(ctx context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+func (d *importLifecycleDriver) ExecContext(ctx context.Context, q string, _ []driver.NamedValue) (driver.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if d.exec != nil {
-		d.exec(query)
+		d.exec(q)
 	}
-	if strings.HasPrefix(query, "INSERT OR IGNORE INTO videos") {
+	if strings.HasPrefix(q, "INSERT OR IGNORE INTO videos") {
 		if d.insertResult != nil {
 			return d.insertResult, nil
 		}
@@ -240,41 +240,30 @@ type closeFailureSQLiteConn struct {
 	failure error
 }
 
-func (c *closeFailureSQLiteConn) Close() error {
-	return errors.Join(c.SQLiteConn.Close(), c.failure)
-}
+func (c *closeFailureSQLiteConn) Close() error { return errors.Join(c.SQLiteConn.Close(), c.failure) }
 
-func assertFailedImportPreservesAndRetries(t *testing.T, openFn func(path, driverName, dsn string) (*sql.DB, error), checkErr func(error)) {
+func assertFailedImportPreservesAndRetries(t *testing.T, openFn func(path, drv, dsn string) (*sql.DB, error), checkErr func(error)) {
 	t.Helper()
 	path := seedDump(t, "old00001\tOLD-001")
-	original, err := os.ReadFile(path)
+	original := readFileBytes(t, path)
+	origInfo, err := os.Stat(path)
 	require.NoError(t, err)
-	originalInfo, err := os.Stat(path)
-	require.NoError(t, err)
-
-	const incoming = "COPY public.derived_video (content_id, dvd_id) FROM stdin;\nnew00001\tNEW-001\n\\.\n"
+	incoming := copyBlock("derived_video", "content_id, dvd_id", "new00001\tNEW-001")
 	swapped := false
 	res, err := importWithOpenDB(t.Context(), strings.NewReader(incoming), path, ImportOptions{
-		BeforeSwap: func() error { swapped = true; return nil },
-		AfterSwap:  func() { swapped = true },
-	}, func(driverName, dsn string) (*sql.DB, error) { return openFn(path, driverName, dsn) })
+		BeforeSwap: func() error { swapped = true; return nil }, AfterSwap: func() { swapped = true },
+	}, func(drv, dsn string) (*sql.DB, error) { return openFn(path, drv, dsn) })
 	checkErr(err)
-	require.Equal(t, ImportResult{}, res)
-	require.False(t, swapped)
-	assertNoTmpFiles(t, path)
-
-	remaining, err := os.ReadFile(path)
+	require.True(t, res == (ImportResult{}) && !swapped)
+	assertUnchanged(t, path, original)
+	remInfo, err := os.Stat(path)
 	require.NoError(t, err)
-	require.Equal(t, original, remaining)
-	remainingInfo, err := os.Stat(path)
-	require.NoError(t, err)
-	require.True(t, os.SameFile(originalInfo, remainingInfo))
+	require.True(t, os.SameFile(origInfo, remInfo))
 
 	res, err = Import(t.Context(), strings.NewReader(incoming), path, ImportOptions{})
 	require.NoError(t, err)
 	require.Equal(t, ImportResult{Rows: 1, Path: path}, res)
 	assertNoTmpFiles(t, path)
-
 	fresh := openDump(t, path)
 	id, err := fresh.LookupByContentID(t.Context(), "new00001")
 	require.NoError(t, err)
@@ -284,21 +273,16 @@ func assertFailedImportPreservesAndRetries(t *testing.T, openFn func(path, drive
 }
 
 func TestImportOpenCloseAndAuthFailuresPreserveDump(t *testing.T) {
-	closeErr := errors.New("dump connection close failed")
+	closeErr, openErr := errors.New("dump connection close failed"), errors.New("dump connection unavailable")
 	assertFailedImportPreservesAndRetries(t, func(path, drv, dsn string) (*sql.DB, error) {
-		require.Equal(t, "sqlite3", drv)
-		require.Equal(t, path+".tmp?_journal_mode=WAL&_busy_timeout=5000", dsn)
+		require.Equal(t, [2]string{"sqlite3", path + ".tmp?_journal_mode=WAL&_busy_timeout=5000"}, [2]string{drv, dsn})
 		return sql.OpenDB(&closeFailureConnector{dsn: dsn, failure: closeErr}), nil
 	}, func(err error) {
 		require.ErrorIs(t, err, closeErr)
 		require.ErrorContains(t, err, "close temp dump db:")
 	})
-
-	openErr := errors.New("dump connection unavailable")
-	assertFailedImportPreservesAndRetries(t, func(_, _, _ string) (*sql.DB, error) { return nil, openErr }, func(err error) {
-		require.ErrorIs(t, err, openErr)
-		require.ErrorContains(t, err, "open temp dump db:")
-	})
+	assertFailedImportPreservesAndRetries(t, func(_, _, _ string) (*sql.DB, error) { return nil, openErr },
+		func(err error) { require.ErrorIs(t, err, openErr); require.ErrorContains(t, err, "open temp dump db:") })
 
 	for _, tc := range []struct {
 		action         int
@@ -337,8 +321,7 @@ func TestImportOpenCloseAndAuthFailuresPreserveDump(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 			var se sqlite3.Error
 			require.ErrorAs(t, err, &se)
-			require.Equal(t, sqlite3.ErrAuth, se.Code)
-			require.Equal(t, 1, denied)
+			require.True(t, se.Code == sqlite3.ErrAuth && denied == 1)
 		})
 	}
 }
@@ -346,31 +329,23 @@ func TestImportOpenCloseAndAuthFailuresPreserveDump(t *testing.T) {
 func assertConstraintImportPreservesDump(t *testing.T, invalid, table string) {
 	t.Helper()
 	path := seedDump(t, "old00001\tOLD-001")
-	before, err := os.ReadFile(path)
-	require.NoError(t, err)
-	old := openDump(t, path)
-	var dump strings.Builder
-	dump.WriteString("COPY public.derived_video (content_id, dvd_id) FROM stdin;\n")
+	before, old := readFileBytes(t, path), openDump(t, path)
+	var b strings.Builder
 	for i := range importBatchSize {
-		fmt.Fprintf(&dump, "new%05d\tNEW-%05d\n", i, i)
+		fmt.Fprintf(&b, "new%05d\tNEW-%05d\n", i, i)
 	}
-	dump.WriteString("\\.\n" + invalid)
+	dump := copyBlock("derived_video", "content_id, dvd_id", strings.TrimSuffix(b.String(), "\n")) + invalid
 	swapped := false
-	_, err = Import(context.Background(), strings.NewReader(dump.String()), path, ImportOptions{
-		RequireAllRows: true,
-		BeforeSwap:     func() error { swapped = true; return nil },
-		AfterSwap:      func() { swapped = true },
+	_, err := Import(context.Background(), strings.NewReader(dump), path, ImportOptions{
+		RequireAllRows: true, BeforeSwap: func() error { swapped = true; return nil }, AfterSwap: func() { swapped = true },
 	})
 	require.ErrorIs(t, err, ErrDumpInvalid)
 	assert.ErrorContains(t, err, table)
 	assert.False(t, swapped)
-	after, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, before, after)
+	assertUnchanged(t, path, before)
 	id, err := old.LookupByContentID(context.Background(), "old00001")
 	require.NoError(t, err)
 	assert.Equal(t, "OLD-001", id)
-	assertNoTmpFiles(t, path)
 }
 
 var errRowsAffected = errors.New("synthetic RowsAffected failure")
@@ -381,37 +356,27 @@ func (failedRowsAffected) LastInsertId() (int64, error) { return 0, nil }
 func (failedRowsAffected) RowsAffected() (int64, error) { return 1, errRowsAffected }
 
 func TestImport_RowsAffectedAndOptionalNulls(t *testing.T) {
-	_, err := Import(context.Background(), strings.NewReader("COPY public.derived_maker (id) FROM stdin;\nid1\n\\.\n"), seedDump(t, "old00001\tOLD-001"), ImportOptions{RequireAllRows: true})
+	_, err := Import(context.Background(), strings.NewReader(copyBlock("derived_maker", "id", "id1")), seedDump(t, "old00001\tOLD-001"), ImportOptions{RequireAllRows: true})
 	assert.ErrorIs(t, err, ErrDumpNoRows)
-
 	for _, strict := range []bool{false, true} {
 		d := newImportLifecycleDriver()
 		d.insertResult = failedRowsAffected{}
 		close(d.releaseRollback)
 		p := seedDump(t, "old00001\tOLD-001")
-		before, err := os.ReadFile(p)
-		require.NoError(t, err)
-		swapped := false
-		_, err = importWithOpenDB(context.Background(), strings.NewReader(oneRowDump), p, ImportOptions{
-			RequireAllRows: strict,
-			BeforeSwap:     func() error { swapped = true; return nil },
-		}, d.open)
+		before, swapped := readFileBytes(t, p), false
+		_, err = importWithOpenDB(context.Background(), strings.NewReader(oneRowDump), p, ImportOptions{RequireAllRows: strict, BeforeSwap: func() error { swapped = true; return nil }}, d.open)
 		assert.ErrorIs(t, err, errRowsAffected)
 		assert.NotErrorIs(t, err, ErrDumpInvalid)
 		assert.False(t, swapped || d.committed)
 		waitLifecycle(t, d.rollbackStarted)
 		waitLifecycle(t, d.closed)
-		after, err := os.ReadFile(p)
-		require.NoError(t, err)
-		assert.Equal(t, before, after)
-		assertNoTmpFiles(t, p)
+		assertUnchanged(t, p, before)
 	}
-
-	dump := "COPY public.derived_video (content_id, dvd_id, runtime_mins, title_en, title_ja) FROM stdin;\nnew00001\t\\N\t\\N\t\\N\t\\\\N\n\\.\n" +
-		"COPY public.source_dmm_trailer (content_id, url) FROM stdin;\nnew00001\t\\N\n\\.\n" +
-		"COPY public.derived_video_actress (content_id, actress_id, ordinality, release_date) FROM stdin;\nnew00001\tactress1\t\\N\t\\N\n\\.\n" +
-		"COPY public.derived_video_category (content_id, category_id, release_date) FROM stdin;\nnew00001\tcategory1\t\\N\n\\.\n" +
-		"COPY public.derived_video_director (content_id, director_id) FROM stdin;\nnew00001\tdirector1\n\\.\n"
+	dump := copyBlock("derived_video", "content_id, dvd_id, runtime_mins, title_en, title_ja", "new00001\t\\N\t\\N\t\\N\t\\\\N") +
+		copyBlock("source_dmm_trailer", "content_id, url", "new00001\t\\N") +
+		copyBlock("derived_video_actress", "content_id, actress_id, ordinality, release_date", "new00001\tactress1\t\\N\t\\N") +
+		copyBlock("derived_video_category", "content_id, category_id, release_date", "new00001\tcategory1\t\\N") +
+		copyBlock("derived_video_director", "content_id, director_id", "new00001\tdirector1")
 	out := filepath.Join(t.TempDir(), "out.db")
 	res, err := Import(context.Background(), strings.NewReader(dump), out, ImportOptions{})
 	require.NoError(t, err)
@@ -420,14 +385,8 @@ func TestImport_RowsAffectedAndOptionalNulls(t *testing.T) {
 	var nullDVD, nullRuntime, nullTitle bool
 	var literal string
 	require.NoError(t, store.db.QueryRow("SELECT dvd_id IS NULL, runtime_mins IS NULL, title_en IS NULL, title_ja FROM videos").Scan(&nullDVD, &nullRuntime, &nullTitle, &literal))
-	assert.True(t, nullDVD && nullRuntime && nullTitle)
-	assert.Equal(t, `\N`, literal)
-	for _, q := range []string{
-		"SELECT url IS NULL FROM trailers",
-		"SELECT ordinality IS NULL AND release_date IS NULL FROM video_actresses",
-		"SELECT release_date IS NULL FROM video_categories",
-		"SELECT count(*) = 1 FROM video_directors",
-	} {
+	assert.True(t, nullDVD && nullRuntime && nullTitle && literal == `\N`)
+	for _, q := range []string{"SELECT url IS NULL FROM trailers", "SELECT ordinality IS NULL AND release_date IS NULL FROM video_actresses", "SELECT release_date IS NULL FROM video_categories", "SELECT count(*) = 1 FROM video_directors"} {
 		var ok bool
 		require.NoError(t, store.db.QueryRow(q).Scan(&ok))
 		assert.True(t, ok, q)
@@ -439,74 +398,52 @@ func TestImport_RejectsCOPYFieldCountAndBatchDiagnostics(t *testing.T) {
 		for table, schema := range tableSchema {
 			for _, row := range []string{"new00001", "new00001\tNEW-001\textra"} {
 				path := seedDump(t, "old00001\tOLD-001")
-				before, err := os.ReadFile(path)
-				require.NoError(t, err)
-				dump := fmt.Sprintf("COPY public.%s (%s) FROM stdin;\n%s\n\\.\n", table, strings.Join(schema.columns[:2], ", "), row)
+				before := readFileBytes(t, path)
+				dump := copyBlock(table, strings.Join(schema.columns[:2], ", "), row)
 				if table != derivedVideoTable {
 					dump = oneRowDump + dump
 				}
 				swapped := false
-				_, err = Import(context.Background(), strings.NewReader(dump), path, ImportOptions{
-					RequireAllRows: strict,
-					BeforeSwap:     func() error { swapped = true; return nil },
-				})
+				_, err := Import(context.Background(), strings.NewReader(dump), path, ImportOptions{RequireAllRows: strict, BeforeSwap: func() error { swapped = true; return nil }})
 				require.ErrorIs(t, err, ErrDumpInvalid)
 				require.ErrorContains(t, err, table)
 				require.ErrorContains(t, err, fmt.Sprintf("%d values for 2 columns", len(strings.Split(row, "\t"))))
 				assert.False(t, swapped)
-				after, err := os.ReadFile(path)
-				require.NoError(t, err)
-				assert.Equal(t, before, after)
-				assertNoTmpFiles(t, path)
+				assertUnchanged(t, path, before)
 			}
 		}
 	}
-
-	var videos, earlier strings.Builder
-	videos.WriteString("COPY public.derived_video (content_id, dvd_id, service_code, title_en) FROM stdin;\n")
-	for i := range 33 {
-		fmt.Fprintf(&videos, "privatekey%03d\tPRIVATE-%03d\tdigital\tprivate title\n", i, i)
+	repeat := func(n int, fmts string) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, fmts+"\n", i, i)
+		}
+		return strings.TrimSuffix(b.String(), "\n")
 	}
-	for i := range 7 {
-		fmt.Fprintf(&videos, "privatekey%03d\tPRIVATE-%03d\tdigital\tprivate alternate title\n", i, i)
-	}
-	videos.WriteString("\\.\n")
-	earlier.WriteString("COPY public.derived_video (content_id, dvd_id) FROM stdin;\n")
-	for i := range importBatchSize {
-		fmt.Fprintf(&earlier, "privatekey%03d\tPRIVATE-%03d\n", i, i)
-	}
-	earlier.WriteString("\\.\nCOPY public.derived_video (content_id, dvd_id) FROM stdin;\nprivatekey000\tOTHER-001\nprivatekey000\tOTHER-002\n\\.\n")
-
+	videos := copyBlock("derived_video", "content_id, dvd_id, service_code, title_en", repeat(33, "privatekey%03d\tPRIVATE-%03d\tdigital\tprivate title")+"\n"+repeat(7, "privatekey%03d\tPRIVATE-%03d\tdigital\tprivate alternate title"))
+	earlier := copyBlock("derived_video", "content_id, dvd_id", repeat(importBatchSize, "privatekey%03d\tPRIVATE-%03d")) + copyBlock("derived_video", "content_id, dvd_id", "privatekey000\tOTHER-001\nprivatekey000\tOTHER-002")
 	for _, tc := range []struct {
 		dump, table, keys                   string
 		first, total, stored, nulls, dupcnt int64
 	}{
-		{videos.String(), derivedVideoTable, "content_id+service_code", 1, 40, 33, 0, 7},
-		{earlier.String(), derivedVideoTable, "content_id+service_code", 41, 2, 0, 0, 2},
-		{oneRowDump + "COPY public.derived_actress (name_romaji, id) FROM stdin;\nprivate\tprivatekey\nprivate\t\\N\nprivate2\tprivatekey\nprivate\t\\N\n\\.\n", "derived_actress", "id", 1, 4, 1, 2, 1},
-		{oneRowDump + "COPY public.derived_category (name_en) FROM stdin;\nprivate\n\\.\n", "derived_category", "id", 1, 1, 0, 1, 0},
-		{oneRowDump + "COPY public.derived_video_actress (content_id, actress_id, ordinality) FROM stdin;\nprivatekey\tprivateactress\t1\nprivatekey\tprivateactress\t2\nprivatekey\t\\N\t\\N\n\\.\n", derivedVideoActressTable, "content_id+actress_id", 1, 3, 1, 1, 1},
+		{videos, derivedVideoTable, "content_id+service_code", 1, 40, 33, 0, 7},
+		{earlier, derivedVideoTable, "content_id+service_code", 41, 2, 0, 0, 2},
+		{oneRowDump + copyBlock("derived_actress", "name_romaji, id", "private\tprivatekey\nprivate\t\\N\nprivate2\tprivatekey\nprivate\t\\N"), "derived_actress", "id", 1, 4, 1, 2, 1},
+		{oneRowDump + copyBlock("derived_category", "name_en", "private"), "derived_category", "id", 1, 1, 0, 1, 0},
+		{oneRowDump + copyBlock("derived_video_actress", "content_id, actress_id, ordinality", "privatekey\tprivateactress\t1\nprivatekey\tprivateactress\t2\nprivatekey\t\\N\t\\N"), derivedVideoActressTable, "content_id+actress_id", 1, 3, 1, 1, 1},
 	} {
 		path := seedDump(t, "old00001\tOLD-001")
-		before, err := os.ReadFile(path)
-		require.NoError(t, err)
-		_, err = Import(context.Background(), strings.NewReader(tc.dump), path, ImportOptions{RequireAllRows: true})
+		before := readFileBytes(t, path)
+		_, err := Import(context.Background(), strings.NewReader(tc.dump), path, ImportOptions{RequireAllRows: true})
 		require.ErrorIs(t, err, ErrDumpInvalid)
 		var diag *ImportBatchError
 		require.ErrorAs(t, err, &diag)
-		assert.Equal(t, tc.table, diag.table)
-		assert.Equal(t, tc.keys, strings.Join(diag.keyColumns, "+"))
-		assert.Equal(t, tc.first, diag.firstRow)
-		assert.Equal(t, tc.total, diag.totalRows)
-		assert.Equal(t, tc.stored, diag.storedRows)
-		assert.Equal(t, tc.nulls, diag.nullRows)
+		assert.Equal(t, [2]string{tc.table, tc.keys}, [2]string{diag.table, strings.Join(diag.keyColumns, "+")})
+		assert.Equal(t, [4]int64{tc.first, tc.total, tc.stored, tc.nulls}, [4]int64{diag.firstRow, diag.totalRows, diag.storedRows, diag.nullRows})
 		assert.Contains(t, diag.Error(), fmt.Sprintf("%d duplicate-key rows, %d NULL-key rows", tc.dupcnt, tc.nulls))
 		assert.Contains(t, diag.Error(), fmt.Sprintf("source table rows %d-%d", tc.first, tc.first+tc.total-1))
 		assert.NotContains(t, diag.Error(), "private")
-		after, err := os.ReadFile(path)
-		require.NoError(t, err)
-		assert.Equal(t, before, after)
-		assertNoTmpFiles(t, path)
+		assertUnchanged(t, path, before)
 	}
 }
 
@@ -515,16 +452,15 @@ func TestImport_InvariantsTrailerCompletenessAndSizeLimit(t *testing.T) {
 		in      string
 		wantErr error
 	}{
-		{"", ErrDumpNoRows},
-		{"<html>503</html>\n", ErrDumpNoRows},
+		{"", ErrDumpNoRows}, {"<html>503</html>\n", ErrDumpNoRows},
 		{"COPY public.derived_video (content_id, dvd_id) FROM stdin;\n\\.\n", ErrDumpNoRows},
-		{"COPY public.not_a_dump_table (a) FROM stdin;\n1\n\\.\n", ErrDumpNoRows},
-		{"COPY public.derived_actress (id, name_romaji) FROM stdin;\n1\tJane\n\\.\n", ErrDumpNoRows},
-		{"COPY public.derived_video (content_id, dvd_id) FROM stdin;\n\\N\tIPX-535\n\\.\n", ErrDumpNonCanonicalID},
+		{copyBlock("not_a_dump_table", "a", "1"), ErrDumpNoRows},
+		{copyBlock("derived_actress", "id, name_romaji", "1\tJane"), ErrDumpNoRows},
+		{copyBlock("derived_video", "content_id, dvd_id", "\\N\tIPX-535"), ErrDumpNonCanonicalID},
 		{"COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118ipx00535\tIPX-535\n", ErrTruncatedDump},
-		{"COPY public.derived_video (content_id, runtime_mins) FROM stdin;\n118ipx00535\tunknown\n\\.\n", ErrDumpTypedValue},
-		{"COPY public.derived_video (content_id, runtime_mins) FROM stdin;\n118ipx00535\t\n\\.\n", ErrDumpTypedValue},
-		{"COPY public.derived_video (content_id, runtime_mins) FROM stdin;\n118ipx00535\t120.5\n\\.\n", ErrDumpTypedValue},
+		{copyBlock("derived_video", "content_id, runtime_mins", "118ipx00535\tunknown"), ErrDumpTypedValue},
+		{copyBlock("derived_video", "content_id, runtime_mins", "118ipx00535\t"), ErrDumpTypedValue},
+		{copyBlock("derived_video", "content_id, runtime_mins", "118ipx00535\t120.5"), ErrDumpTypedValue},
 	} {
 		path := filepath.Join(t.TempDir(), "out.db")
 		_, err := Import(context.Background(), strings.NewReader(tc.in), path, ImportOptions{})
@@ -532,33 +468,33 @@ func TestImport_InvariantsTrailerCompletenessAndSizeLimit(t *testing.T) {
 		assert.NoFileExists(t, path)
 	}
 	for _, rt := range []string{"120", "\\N"} {
-		_, err := Import(context.Background(), strings.NewReader("COPY public.derived_video (content_id, runtime_mins) FROM stdin;\n118ipx00535\t"+rt+"\n\\.\n"), filepath.Join(t.TempDir(), "ok.db"), ImportOptions{})
+		_, err := Import(context.Background(), strings.NewReader(copyBlock("derived_video", "content_id, runtime_mins", "118ipx00535\t"+rt)), filepath.Join(t.TempDir(), "ok.db"), ImportOptions{})
 		require.NoError(t, err)
 	}
-
-	allExtra := "COPY public.derived_actress (id, name_romaji) FROM stdin;\njanedoe\tJane\n\\.\n" +
-		"COPY public.derived_maker (id, name_en) FROM stdin;\nm1\tM\n\\.\n" +
-		"COPY public.derived_label (id, name_en) FROM stdin;\nl1\tL\n\\.\n" +
-		"COPY public.derived_series (id, name_en) FROM stdin;\ns1\tS\n\\.\n" +
-		"COPY public.derived_director (id, name_romaji) FROM stdin;\nd1\tD\n\\.\n" +
-		"COPY public.derived_category (id, name_en) FROM stdin;\nc1\tC\n\\.\n" +
-		"COPY public.derived_video_actress (content_id, actress_id) FROM stdin;\ncontent0000000\tjanedoe\n\\.\n" +
-		"COPY public.derived_video_category (content_id, category_id) FROM stdin;\ncontent0000000\tc1\n\\.\n" +
-		"COPY public.derived_video_director (content_id, director_id) FROM stdin;\ncontent0000000\td1\n\\.\n"
+	var extra strings.Builder
+	for _, e := range [][3]string{
+		{"derived_actress", "id, name_romaji", "janedoe\tJane"}, {"derived_maker", "id, name_en", "m1\tM"},
+		{"derived_label", "id, name_en", "l1\tL"}, {"derived_series", "id, name_en", "s1\tS"},
+		{"derived_director", "id, name_romaji", "d1\tD"}, {"derived_category", "id, name_en", "c1\tC"},
+		{"derived_video_actress", "content_id, actress_id", "content0000000\tjanedoe"},
+		{"derived_video_category", "content_id, category_id", "content0000000\tc1"},
+		{"derived_video_director", "content_id, director_id", "content0000000\td1"},
+	} {
+		extra.WriteString(copyBlock(e[0], e[1], e[2]))
+	}
 	mkDump := func(videos int, withTrailer, withExtra bool) string {
 		var b strings.Builder
-		b.WriteString("COPY public.derived_video (content_id, dvd_id) FROM stdin;\n")
 		for i := range videos {
 			fmt.Fprintf(&b, "content%07d\tDVD-%07d\n", i, i)
 		}
-		b.WriteString("\\.\n")
+		out := copyBlock("derived_video", "content_id, dvd_id", strings.TrimSuffix(b.String(), "\n"))
 		if withExtra {
-			b.WriteString(allExtra)
+			out += extra.String()
 		}
 		if withTrailer {
-			b.WriteString("COPY public.source_dmm_trailer (content_id, url) FROM stdin;\ncontent0000000\thttps://example/t.mp4\n\\.\n")
+			out += copyBlock("source_dmm_trailer", "content_id, url", "content0000000\thttps://example/t.mp4")
 		}
-		return b.String()
+		return out
 	}
 	_, err := Import(context.Background(), strings.NewReader(mkDump(1500, false, true)), filepath.Join(t.TempDir(), "a.db"), ImportOptions{})
 	require.ErrorIs(t, err, ErrTruncatedDump)
@@ -571,17 +507,17 @@ func TestImport_InvariantsTrailerCompletenessAndSizeLimit(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Positive(t, MaxDecompressedDumpBytes)
-	got, err := io.ReadAll(EnforceDumpSizeLimit(strings.NewReader("copy dump bytes"), 16))
-	require.NoError(t, err)
-	assert.Equal(t, "copy dump bytes", string(got))
-	got, err = io.ReadAll(EnforceDumpSizeLimit(strings.NewReader("0123456789abcdef"), 16))
-	require.NoError(t, err)
-	assert.Equal(t, "0123456789abcdef", string(got))
+	for _, tc := range []struct {
+		in, want string
+		limit    int64
+		err      error
+	}{{"copy dump bytes", "copy dump bytes", 16, nil}, {"0123456789abcdef", "0123456789abcdef", 16, nil}, {"0123456789abcdef", "01234567", 8, ErrDumpTooLarge}} {
+		got, err := io.ReadAll(EnforceDumpSizeLimit(strings.NewReader(tc.in), tc.limit))
+		require.ErrorIs(t, err, tc.err)
+		assert.Equal(t, tc.want, string(got))
+	}
 	_, err = EnforceDumpSizeLimit(zeroNilReader{}, 0).Read(make([]byte, 4))
 	require.ErrorIs(t, err, io.EOF)
-	got, err = io.ReadAll(EnforceDumpSizeLimit(strings.NewReader("0123456789abcdef"), 8))
-	require.ErrorIs(t, err, ErrDumpTooLarge)
-	assert.Equal(t, "01234567", string(got))
 	_, err = Import(context.Background(), EnforceDumpSizeLimit(strings.NewReader(oneRowDump), 8), filepath.Join(t.TempDir(), "x.db"), ImportOptions{})
 	require.ErrorIs(t, err, ErrDumpTooLarge)
 }
@@ -595,16 +531,12 @@ func TestReplaceFile_WindowsSpecific(t *testing.T) {
 		t.Skip("Windows-only ReplaceFile paths")
 	}
 	dir := t.TempDir()
-	src, dst := filepath.Join(dir, "new.db"), filepath.Join(dir, "blocked.db")
+	src, dst, dst2 := filepath.Join(dir, "new.db"), filepath.Join(dir, "blocked.db"), filepath.Join(dir, "old.db")
 	require.NoError(t, os.WriteFile(src, []byte("new"), 0o600))
 	require.NoError(t, os.MkdirAll(dst, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dst, "blocker"), []byte("x"), 0o600))
 	require.Error(t, ReplaceFile(src, dst))
-
-	dst2 := filepath.Join(dir, "old.db")
 	require.NoError(t, os.WriteFile(dst2, []byte("old"), 0o600))
 	require.NoError(t, ReplaceFile(src, dst2))
-	data, err := os.ReadFile(dst2)
-	require.NoError(t, err)
-	assert.Equal(t, "new", string(data))
+	assert.Equal(t, "new", string(readFileBytes(t, dst2)))
 }

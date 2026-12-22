@@ -83,43 +83,31 @@ func (s *stubDumpLookup) LookupMovie(_ context.Context, dvdID string) (*models.D
 	return nil, models.ErrDumpMiss
 }
 
-type candidateAPITransport struct {
-	apiHits int32
-	body    string
+type detailRT struct {
+	hits atomic.Int32
+	fn   func(hit int, path string) (int, string)
 }
 
-func (ct *candidateAPITransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (d *detailRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	if strings.Contains(req.URL.Path, "/videos/vod/movies/detail/") {
-		atomic.AddInt32(&ct.apiHits, 1)
-		return jsonResp(req, 200, ct.body), nil
-	}
-	return &http.Response{StatusCode: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
-}
-
-func (ct *candidateAPITransport) count() int { return int(atomic.LoadInt32(&ct.apiHits)) }
-
-type byURLTransport struct {
-	hits      int32
-	responder func(hit int, path string) (int, string)
-}
-
-func (bt *byURLTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if strings.Contains(req.URL.Path, "/videos/vod/movies/detail/") {
-		hit := int(atomic.AddInt32(&bt.hits, 1))
-		code, body := bt.responder(hit, req.URL.Path)
+		code, body := d.fn(int(d.hits.Add(1)), req.URL.Path)
 		return jsonResp(req, code, body), nil
 	}
 	return &http.Response{StatusCode: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
 }
 
+func constDetailRT(body string) *detailRT {
+	return &detailRT{fn: func(int, string) (int, string) { return 200, body }}
+}
+
 const candidateCombinedJSON = `{"content_id":"lulu00441","dvd_id":null,"title_en":"I Ended Up Living With My Big-assed Female Friend","title_ja":"同居することになった上京デカ尻女友達","release_date":"2026-07-03","runtime_mins":160,"maker_name_en":"LUNATICS"}`
 
-func newCandidateScraper(dump *stubDumpLookup, transport http.RoundTripper) *scraper {
+func newCandidateScraper(dump *stubDumpLookup, rt http.RoundTripper) *scraper {
 	cfg := createTestSettings(true)
 	cfg.RetryCount = 0
 	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, dump)
 	s.Client.SetRetryCount(0)
-	s.Client.SetTransport(transport)
+	s.Client.SetTransport(rt)
 	return s
 }
 
@@ -127,9 +115,7 @@ func importTestDumpStore(t *testing.T, rows []string, validate bool) *r18devdump
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "dump.db")
 	fixture := "COPY public.derived_video (content_id, dvd_id, title_en) FROM stdin;\n" + strings.Join(rows, "\n") + "\n\\.\n"
-	_, err := r18devdump.Import(context.Background(), strings.NewReader(fixture), path, r18devdump.ImportOptions{
-		SourceURL: "https://example.invalid/synthetic.sql", RequireAllRows: validate,
-	})
+	_, err := r18devdump.Import(context.Background(), strings.NewReader(fixture), path, r18devdump.ImportOptions{SourceURL: "https://example.invalid/synthetic.sql", RequireAllRows: validate})
 	require.NoError(t, err)
 	var store *r18devdump.Store
 	if validate {
@@ -208,39 +194,19 @@ func TestSearchFromDumpAndResultMapping(t *testing.T) {
 		res, err := s.Search(context.Background(), "ABW-013")
 		require.NoError(t, err)
 		assert.Zero(t, rt.count())
-		assert.Equal(t, "r18dev", res.Source)
-		assert.Equal(t, "ABW-013", res.ID)
-		assert.Equal(t, "118abw00013", res.ContentID)
-		assert.Equal(t, 182, res.Runtime)
-		assert.Equal(t, "You Can't Make A Sound", res.Title)
+		assert.Equal(t, []any{"r18dev", "ABW-013", "118abw00013", 182, "You Can't Make A Sound", true, "Prestige", "ABSOLUTELY WONDERFUL", "When You Can't Scream Out...", "Kantoku Mei", []string{"Cheating Wife", "Squirting"}, "https://cc3001.dmm.co.jp/litevideo/freepv/1/118/118abw013/118abw013_trailer.mp4"},
+			[]any{res.Source, res.ID, res.ContentID, res.Runtime, res.Title, res.ShouldCropPoster, res.Maker, res.Label, res.Series, res.Director, res.Genres, res.TrailerURL})
 		assert.Contains(t, res.CoverURL, "118abw00013pl.jpg")
 		assert.Contains(t, res.PosterURL, "118abw00013pl.jpg")
-		assert.True(t, res.ShouldCropPoster)
-		assert.Len(t, res.ScreenshotURL, 12)
+		require.Len(t, res.ScreenshotURL, 12)
 		assert.Contains(t, res.ScreenshotURL[0], "118abw00013jp-1.jpg")
 		assert.Contains(t, res.ScreenshotURL[11], "118abw00013jp-12.jpg")
-		assert.Equal(t, "Prestige", res.Maker)
-		assert.Equal(t, "ABSOLUTELY WONDERFUL", res.Label)
-		assert.Equal(t, "When You Can't Scream Out...", res.Series)
-		assert.Equal(t, "Kantoku Mei", res.Director)
 		require.Len(t, res.Actresses, 1)
-		assert.Equal(t, "Airi", res.Actresses[0].FirstName)
-		assert.Equal(t, "Suzumura", res.Actresses[0].LastName)
-		assert.Equal(t, "鈴村あいり", res.Actresses[0].JapaneseName)
+		assert.Equal(t, []string{"Airi", "Suzumura", "鈴村あいり"}, []string{res.Actresses[0].FirstName, res.Actresses[0].LastName, res.Actresses[0].JapaneseName})
 		assert.Contains(t, res.Actresses[0].ThumbURL, "suzumura_airi.jpg")
-		assert.Equal(t, []string{"Cheating Wife", "Squirting"}, res.Genres)
-		assert.Equal(t, "https://cc3001.dmm.co.jp/litevideo/freepv/1/118/118abw013/118abw013_trailer.mp4", res.TrailerURL)
 		require.Len(t, res.Translations, 2)
-		assert.Equal(t, "en", res.Translations[0].Language)
-		assert.Equal(t, "You Can't Make A Sound", res.Translations[0].Title)
-		assert.Equal(t, "English description", res.Translations[0].Description)
-		assert.Equal(t, "Prestige", res.Translations[0].Maker)
-		assert.Equal(t, "Kantoku Mei", res.Translations[0].Director)
-		assert.Equal(t, "ja", res.Translations[1].Language)
-		assert.Equal(t, "Airi Suzumura", res.Translations[1].Title)
-		assert.Equal(t, "日本語説明", res.Translations[1].Description)
-		assert.Equal(t, "プレステージ", res.Translations[1].Maker)
-		assert.Equal(t, "監督名", res.Translations[1].Director)
+		assert.Equal(t, []string{"en", "You Can't Make A Sound", "English description", "Prestige", "Kantoku Mei"}, []string{res.Translations[0].Language, res.Translations[0].Title, res.Translations[0].Description, res.Translations[0].Maker, res.Translations[0].Director})
+		assert.Equal(t, []string{"ja", "Airi Suzumura", "日本語説明", "プレステージ", "監督名"}, []string{res.Translations[1].Language, res.Translations[1].Title, res.Translations[1].Description, res.Translations[1].Maker, res.Translations[1].Director})
 	})
 
 	t.Run("errors and empty candidates", func(t *testing.T) {
@@ -248,7 +214,6 @@ func TestSearchFromDumpAndResultMapping(t *testing.T) {
 		_, err := s.Search(context.Background(), "ABW-013")
 		assert.Error(t, err)
 		assert.Greater(t, rt.count(), 0)
-
 		s, rt = newScraperWithBlockedHTTP(t, &stubDumpLookup{matchErr: errors.New("simulated read failure")})
 		res, cands := s.searchFromDump(context.Background(), "IPX-535")
 		assert.Nil(t, res)
@@ -256,17 +221,12 @@ func TestSearchFromDumpAndResultMapping(t *testing.T) {
 		_, err = s.Search(context.Background(), "NOPE-999")
 		assert.Error(t, err)
 		assert.Greater(t, rt.count(), 0)
-
-		for _, dump := range []*stubDumpLookup{
-			{matchErr: context.Canceled},
-			{matches: []models.DumpMatch{{ContentID: ""}}},
-		} {
+		for _, dump := range []*stubDumpLookup{{matchErr: context.Canceled}, {matches: []models.DumpMatch{{ContentID: ""}}}} {
 			s, _ = newScraperWithBlockedHTTP(t, dump)
-			res, cands := s.searchFromDump(context.Background(), "IPX-535")
+			res, cands = s.searchFromDump(context.Background(), "IPX-535")
 			assert.Nil(t, res)
 			assert.Empty(t, cands)
 		}
-
 		ctx, cancel := context.WithTimeout(context.Background(), 0)
 		defer cancel()
 		s, _ = newScraperWithBlockedHTTP(t, &stubDumpLookup{lookupErr: context.DeadlineExceeded})
@@ -297,10 +257,9 @@ func TestSearchFromDumpAndResultMapping(t *testing.T) {
 		}))
 		_, err := s.Search(context.Background(), "LULU-441")
 		assert.Error(t, err)
-
 		for _, input := range []string{"-MFYD4K-224.1080p (1)", "MFYD4K-227", "MFYD8K-222"} {
 			s, _ := newScraperWithBlockedHTTP(t, nil)
-			s.Client.SetTransport(&byURLTransport{responder: func(_ int, path string) (int, string) {
+			s.Client.SetTransport(&detailRT{fn: func(_ int, path string) (int, string) {
 				switch {
 				case strings.Contains(path, "dvd_id="):
 					return 200, `{"content_id":"mfyd00004","dvd_id":null}`
@@ -316,11 +275,9 @@ func TestSearchFromDumpAndResultMapping(t *testing.T) {
 			require.Error(t, err)
 			require.Nil(t, res)
 		}
-
-		res, err := newCandidateScraper(&stubDumpLookup{matches: []models.DumpMatch{{ContentID: "1rct00156", DVDID: "RCT-156"}}}, &candidateAPITransport{body: `{"content_id":"1rct00156","dvd_id":"RCT-156-HD","title_en":"Mislabeled base release"}`}).Search(context.Background(), "RCT-156H")
+		res, err := newCandidateScraper(&stubDumpLookup{matches: []models.DumpMatch{{ContentID: "1rct00156", DVDID: "RCT-156"}}}, constDetailRT(`{"content_id":"1rct00156","dvd_id":"RCT-156-HD","title_en":"Mislabeled base release"}`)).Search(context.Background(), "RCT-156H")
 		require.Error(t, err)
 		assert.Nil(t, res)
-
 		s2, _ := newScraperWithBlockedHTTP(t, &stubDumpLookup{lookupMovieResult: &models.DumpMovie{ContentID: "1rct00999h", DVDID: "RCT-999-HD"}})
 		r2, c2 := s2.searchFromDump(context.Background(), "RCT-156H")
 		assert.Nil(t, r2)
@@ -329,19 +286,13 @@ func TestSearchFromDumpAndResultMapping(t *testing.T) {
 }
 
 func TestDumpCasing_ExactRawMarkerStillSanitizesPublishedIdentity(t *testing.T) {
-	for _, tc := range []struct{ dvd, wantID string }{
-		{"RCT-156-HD", "RCT-156H"},
-		{"RCT-157-HD", ""},
-	} {
+	for _, tc := range []struct{ dvd, wantID string }{{"RCT-156-HD", "RCT-156H"}, {"RCT-157-HD", ""}} {
 		t.Run(tc.dvd, func(t *testing.T) {
 			const raw = "1RcT00156h"
-			store := importTestDumpStore(t, []string{raw + "\t" + tc.dvd + "\tRaw source metadata"}, true)
-			s, tr := newScraperWithBlockedHTTP(t, store)
+			s, tr := newScraperWithBlockedHTTP(t, importTestDumpStore(t, []string{raw + "\t" + tc.dvd + "\tRaw source metadata"}, true))
 			res, err := s.Search(context.Background(), raw)
 			require.NoError(t, err)
-			assert.Equal(t, raw, res.ContentID)
-			assert.Equal(t, tc.wantID, res.ID)
-			assert.Equal(t, "Raw source metadata", res.Title)
+			assert.Equal(t, []string{raw, tc.wantID, "Raw source metadata"}, []string{res.ContentID, res.ID, res.Title})
 			assert.Contains(t, res.SourceURL, "combined="+raw+"/json")
 			assert.Zero(t, tr.count())
 		})
@@ -360,29 +311,28 @@ func TestBalancedPolicies(t *testing.T) {
 		statsErr                   error
 		want                       string
 	}{
-		{name: "Japanese candidate", language: "ja", titleJa: "日本語", want: "日本語"},
-		{name: "Japanese missing", language: "ja", titleEn: "Local"},
-		{name: "English missing on direct hit", direct: true, titleJa: "日本語"},
-		{name: "titleless direct hit", direct: true},
-		{name: "legacy direct", legacy: true, direct: true, titleJa: "日本語", want: "日本語"},
-		{name: "legacy candidate", legacy: true, titleEn: "Local"},
-		{name: "age limit disabled", titleEn: "Local", date: "2019-01-01", want: "Local"},
-		{name: "age inclusive", direct: true, titleEn: "Local", maxAge: 7, date: date(-7), want: "Local"},
-		{name: "expired", titleEn: "Local", maxAge: 7, date: date(-8)},
-		{name: "expired legacy", legacy: true, direct: true, titleEn: "Local", maxAge: 7, date: date(-8)},
-		{name: "undated", titleEn: "Local", maxAge: 7},
-		{name: "invalid date", titleEn: "Local", maxAge: 7, date: "invalid"},
-		{name: "future date", titleEn: "Local", maxAge: 7, date: date(1)},
-		{name: "unreadable date", titleEn: "Local", maxAge: 7, statsErr: errors.New("read error")},
-		{name: "required fields available", titleEn: "Local", titleJa: "日本語", fields: []string{"id", "content_id", "title", "original_title", "runtime"}, want: "Local"},
-		{name: "required field absent", titleEn: "Local", fields: []string{"studio"}},
+		{"Japanese candidate", false, false, "ja", "", "日本語", nil, 0, "", nil, "日本語"},
+		{"Japanese missing", false, false, "ja", "Local", "", nil, 0, "", nil, ""},
+		{"English missing on direct hit", false, true, "", "", "日本語", nil, 0, "", nil, ""},
+		{"titleless direct hit", false, true, "", "", "", nil, 0, "", nil, ""},
+		{"legacy direct", true, true, "", "", "日本語", nil, 0, "", nil, "日本語"},
+		{"legacy candidate", true, false, "", "Local", "", nil, 0, "", nil, ""},
+		{"age limit disabled", false, false, "", "Local", "", nil, 0, "2019-01-01", nil, "Local"},
+		{"age inclusive", false, true, "", "Local", "", nil, 7, date(-7), nil, "Local"},
+		{"expired", false, false, "", "Local", "", nil, 7, date(-8), nil, ""},
+		{"expired legacy", true, true, "", "Local", "", nil, 7, date(-8), nil, ""},
+		{"undated", false, false, "", "Local", "", nil, 7, "", nil, ""},
+		{"invalid date", false, false, "", "Local", "", nil, 7, "invalid", nil, ""},
+		{"future date", false, false, "", "Local", "", nil, 7, date(1), nil, ""},
+		{"unreadable date", false, false, "", "Local", "", nil, 7, "", errors.New("read error"), ""},
+		{"required fields available", false, false, "", "Local", "日本語", []string{"id", "content_id", "title", "original_title", "runtime"}, 0, "", nil, "Local"},
+		{"required field absent", false, false, "", "Local", "", []string{"studio"}, 0, "", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			row := &models.DumpMovie{ContentID: "lulu00441", TitleEn: tc.titleEn, TitleJa: tc.titleJa, Runtime: 144}
 			stub := &stubDumpLookup{matches: []models.DumpMatch{{ContentID: row.ContentID}}}
 			if tc.direct {
-				row.DVDID = "LULU-441"
-				stub.lookupMovieResult = row
+				row.DVDID, stub.lookupMovieResult = "LULU-441", row
 			}
 			dump := datedRows{candidateRows: candidateRows{stubDumpLookup: stub, rows: map[string]*models.DumpMovie{row.ContentID: row}}, sourceDate: tc.date, statsErr: tc.statsErr}
 			reg := scraperutil.NewScraperRegistry()
@@ -398,35 +348,33 @@ func TestBalancedPolicies(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, reg.Close()) })
 			inst, ok := reg.GetInstance("r18dev")
 			require.True(t, ok)
-			tr := &candidateAPITransport{body: `{"content_id":"lulu00441","dvd_id":"LULU-441","title_en":"Live","title_ja":"Live"}`}
+			tr := constDetailRT(`{"content_id":"lulu00441","dvd_id":"LULU-441","title_en":"Live","title_ja":"Live"}`)
 			inst.(*scraper).Client.SetTransport(tr)
 			for i := 1; i <= 2; i++ {
 				res, err := inst.Search(t.Context(), "LULU-441")
 				require.NoError(t, err)
 				if tc.want == "" {
 					require.Equal(t, "Live", res.Title)
-					require.Equal(t, i, tr.count())
+					require.Equal(t, int32(i), tr.hits.Load())
 				} else {
 					require.Equal(t, tc.want, res.Title)
-					require.Zero(t, tr.count())
+					require.Zero(t, tr.hits.Load())
 				}
 			}
 		})
 	}
-
 	for _, field := range []string{"originaltitle", "plot", "director", "maker", "label", "set", "premiered", "runtime", "cover", "poster", "trailer", "screenshots", "actress", "genres"} {
 		t.Run("missing/"+field, func(t *testing.T) {
 			row := &models.DumpMovie{ContentID: "lulu00441", DVDID: "LULU-441", TitleEn: "Local"}
-			tr := &candidateAPITransport{body: candidateCombinedJSON}
+			tr := constDetailRT(candidateCombinedJSON)
 			s := newCandidateScraper(&stubDumpLookup{lookupMovieResult: row}, tr)
 			s.requiredFields = []string{field}
 			got, err := s.Search(t.Context(), row.DVDID)
 			require.NoError(t, err)
 			require.NotEqual(t, "Local", got.Title)
-			require.Equal(t, 1, tr.count())
+			require.Equal(t, int32(1), tr.hits.Load())
 		})
 	}
-
 	for _, tc := range []struct {
 		name   string
 		first  *models.DumpMovie
@@ -444,7 +392,7 @@ func TestBalancedPolicies(t *testing.T) {
 		t.Run("order/"+tc.name, func(t *testing.T) {
 			dump := candidateRows{stubDumpLookup: &stubDumpLookup{matches: []models.DumpMatch{{ContentID: "lulu00441"}, {ContentID: "lulu441"}}}, rows: map[string]*models.DumpMovie{"lulu00441": tc.first, "lulu441": {ContentID: "lulu441", TitleEn: "Mono"}}}
 			s, _ := newScraperWithBlockedHTTP(t, dump)
-			tr := &byURLTransport{responder: func(_ int, path string) (int, string) {
+			tr := &detailRT{fn: func(_ int, path string) (int, string) {
 				if !strings.Contains(path, "combined=lulu00441") {
 					return 404, ""
 				}
@@ -454,20 +402,16 @@ func TestBalancedPolicies(t *testing.T) {
 			got, err := s.Search(t.Context(), "LULU-441")
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got.Title)
+			wantHits := int32(1)
 			if tc.want == "Digital" {
-				require.Zero(t, tr.hits)
-			} else {
-				require.Equal(t, int32(1), tr.hits)
+				wantHits = 0
 			}
+			require.Equal(t, wantHits, tr.hits.Load())
 		})
 	}
-
 	for _, duringStats := range []bool{false, true} {
 		ctx, cancel := context.WithCancel(t.Context())
-		dump := cancellingRows{candidateRows: candidateRows{
-			stubDumpLookup: &stubDumpLookup{matches: []models.DumpMatch{{ContentID: "lulu00441"}}},
-			rows:           map[string]*models.DumpMovie{"lulu00441": {ContentID: "lulu00441", TitleEn: "Local"}},
-		}, cancel: cancel, cancelDuringStats: duringStats}
+		dump := cancellingRows{candidateRows: candidateRows{stubDumpLookup: &stubDumpLookup{matches: []models.DumpMatch{{ContentID: "lulu00441"}}}, rows: map[string]*models.DumpMovie{"lulu00441": {ContentID: "lulu00441", TitleEn: "Local"}}}, cancel: cancel, cancelDuringStats: duringStats}
 		s, reqs := newScraperWithBlockedHTTP(t, dump)
 		s.dumpMaxAgeDays = 1
 		got, err := s.Search(ctx, "LULU-441")
@@ -476,21 +420,20 @@ func TestBalancedPolicies(t *testing.T) {
 		require.Nil(t, got)
 		require.Zero(t, reqs.count())
 	}
-
 	for _, err := range []error{errors.New("unreadable"), context.Canceled, context.DeadlineExceeded} {
 		t.Run("readErr/"+err.Error(), func(t *testing.T) {
 			s, _ := newScraperWithBlockedHTTP(t, candidateRows{stubDumpLookup: &stubDumpLookup{matches: []models.DumpMatch{{ContentID: "lulu00441"}}}, err: err})
-			tr := &candidateAPITransport{body: candidateCombinedJSON}
+			tr := constDetailRT(candidateCombinedJSON)
 			s.Client.SetTransport(tr)
 			got, gotErr := s.Search(t.Context(), "LULU-441")
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				require.ErrorIs(t, gotErr, err)
-				require.Zero(t, tr.count())
+				require.Zero(t, tr.hits.Load())
 				return
 			}
 			require.NoError(t, gotErr)
 			require.NotNil(t, got)
-			require.Equal(t, 1, tr.count())
+			require.Equal(t, int32(1), tr.hits.Load())
 		})
 	}
 }
@@ -545,14 +488,12 @@ func TestPrefixedT28Evidence(t *testing.T) {
 							return
 						}
 						require.NoError(t, err)
-						require.Equal(t, cid, res.ContentID)
-						require.Equal(t, wantID, res.ID)
+						require.Equal(t, []string{cid, wantID}, []string{res.ContentID, res.ID})
 					})
 				}
 			}
 		}
 	}
-
 	for _, prefix := range prefixes {
 		for _, suffix := range []string{"h", "hd", "ai", "eh", "zhd", "eai", "zai"} {
 			for _, boundary := range []string{"T", "T28"} {
@@ -575,8 +516,7 @@ func TestPrefixedT28Evidence(t *testing.T) {
 					srv := newRouteServer(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, body) })
 					res, err := newR18TestScraper(srv, true, "en").Search(context.Background(), query)
 					require.NoError(t, err)
-					require.Equal(t, cid, res.ContentID)
-					require.Equal(t, remasterid.CanonicalDisplayID(query), res.ID)
+					require.Equal(t, []string{cid, remasterid.CanonicalDisplayID(query)}, []string{res.ContentID, res.ID})
 				})
 			}
 		}

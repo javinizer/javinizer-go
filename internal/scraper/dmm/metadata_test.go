@@ -34,11 +34,7 @@ import (
 const (
 	cacheActressPageURL = "https://www.dmm.co.jp/mono/dvd/-/list/=/article=actress/id=777/"
 	cacheActressThumb   = "https://pics.dmm.co.jp/mono/actjpgs/ai_ue.jpg"
-	sone042SearchBody   = `{"data":{"legacySearchPPV":{"result":{"contents":[
-{"id":"sone00425","packageImage":{"largeUrl":"https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/sone00425/sone00425pl.jpg"}},
-{"id":"sone00420","packageImage":{"largeUrl":""}},
-{"id":"sone00042","packageImage":{"largeUrl":"https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/sone00042/sone00042pl.jpg"}}
-]}}}}`
+	sone042SearchBody   = `{"data":{"legacySearchPPV":{"result":{"contents":[{"id":"sone00425","packageImage":{"largeUrl":"https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/sone00425/sone00425pl.jpg"}},{"id":"sone00420","packageImage":{"largeUrl":""}},{"id":"sone00042","packageImage":{"largeUrl":"https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/sone00042/sone00042pl.jpg"}}]}}}}`
 	sone042DigitalCover = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/sone00042/sone00042pl.jpg"
 	star835DigitalCover = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1star00835/1star00835pl.jpg"
 )
@@ -92,11 +88,10 @@ func newActressCacheScraper(t *testing.T, pageStatus, imageStatus int) (*scraper
 
 func TestActressThumbCacheAndLookup(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		pageStatus  int
-		imageStatus int
-		want        string
-		wantCached  bool
+		name                    string
+		pageStatus, imageStatus int
+		want                    string
+		wantCached              bool
 	}{
 		{"hit cached", http.StatusOK, http.StatusOK, cacheActressThumb, true},
 		{"miss cached", http.StatusOK, http.StatusNotFound, "", true},
@@ -114,24 +109,20 @@ func TestActressThumbCacheAndLookup(t *testing.T) {
 			firstPage, firstImages := pageCalls.Load(), imageCalls.Load()
 			assert.Equal(t, tc.want, s.tryActressThumbURLs(context.Background(), "", "", 777))
 			if tc.wantCached {
-				assert.Equal(t, firstPage, pageCalls.Load())
-				assert.Equal(t, firstImages, imageCalls.Load())
+				assert.Equal(t, []int32{firstPage, firstImages}, []int32{pageCalls.Load(), imageCalls.Load()})
 			} else {
 				assert.Greater(t, pageCalls.Load(), firstPage)
 			}
 		})
 	}
-
 	t.Run("failed lookup does not cache miss", func(t *testing.T) {
 		s, _, _ := newActressCacheScraper(t, http.StatusOK, http.StatusNotFound)
 		lookup := &stubActressLookup{err: errors.New("database is locked")}
 		s.actressLookup = lookup
 		assert.Empty(t, s.tryActressThumbURLs(context.Background(), "", "", 777))
-		lookup.err = nil
-		lookup.actress = &models.Actress{DMMID: 777, ThumbURL: "https://pics.dmm.co.jp/mono/actjpgs/stored.jpg"}
+		lookup.err, lookup.actress = nil, &models.Actress{DMMID: 777, ThumbURL: "https://pics.dmm.co.jp/mono/actjpgs/stored.jpg"}
 		assert.Equal(t, lookup.actress.ThumbURL, s.tryActressThumbURLs(context.Background(), "", "", 777))
 	})
-
 	t.Run("cached miss does not hide stored thumbnail", func(t *testing.T) {
 		s, pageCalls, _ := newActressCacheScraper(t, http.StatusOK, http.StatusNotFound)
 		lookup := &stubActressLookup{}
@@ -143,13 +134,11 @@ func TestActressThumbCacheAndLookup(t *testing.T) {
 		assert.Equal(t, lookup.actress.ThumbURL, s.tryActressThumbURLs(context.Background(), "", "", 777))
 		assert.EqualValues(t, 1, pageCalls.Load())
 	})
-
 	t.Run("ActressThumbFromDB config flag", func(t *testing.T) {
 		lookup := &stubActressLookup{}
 		assert.Nil(t, newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{}, dmmOptions{ActressLookup: lookup}).actressLookup)
 		assert.Same(t, lookup, newScraper(&models.ScraperSettings{Enabled: true, ActressThumbFromDB: true}, nil, models.FlareSolverrConfig{}, dmmOptions{ActressLookup: lookup}).actressLookup)
 	})
-
 	t.Run("coalesces concurrent lookups", func(t *testing.T) {
 		s, _, imageCalls := newActressCacheScraper(t, http.StatusOK, http.StatusOK)
 		var pageCalls atomic.Int32
@@ -170,24 +159,20 @@ func TestActressThumbCacheAndLookup(t *testing.T) {
 		assert.EqualValues(t, 1, pageCalls.Load())
 		assert.LessOrEqual(t, imageCalls.Load(), int32(2))
 	})
-
 	t.Run("shared lookup ignores caller cancellation", func(t *testing.T) {
 		s, _, _ := newActressCacheScraper(t, http.StatusOK, http.StatusOK)
-		release := make(chan struct{})
-		started := make(chan struct{}, 1)
+		release, started := make(chan struct{}), make(chan struct{}, 1)
 		s.client = resty.New().SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			started <- struct{}{}
 			<-release
 			return dmmFixtureResponse(r, http.StatusOK, `<html><title>女優(あいうえ)</title></html>`), nil
 		}))
 		leaderCtx, cancelLeader := context.WithCancel(context.Background())
-		leader := make(chan string)
+		leader, follower, quitter := make(chan string), make(chan string), make(chan string)
 		go func() { leader <- s.tryActressThumbURLs(leaderCtx, "", "", 777) }()
 		<-started
-		follower := make(chan string)
 		go func() { follower <- s.tryActressThumbURLs(context.Background(), "", "", 777) }()
 		quitterCtx, cancelQuitter := context.WithCancel(context.Background())
-		quitter := make(chan string)
 		go func() { quitter <- s.tryActressThumbURLs(quitterCtx, "", "", 777) }()
 		cancelQuitter()
 		select {
@@ -235,10 +220,9 @@ func TestNewScraper_MediaClientsFollowDownloadRouting(t *testing.T) {
 
 func TestProbeActressThumbAndHelpers(t *testing.T) {
 	const base = "https://pics.dmm.co.jp/mono/actjpgs/"
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(0), settings: models.ScraperSettings{Enabled: true}}
-	s.client = resty.New().SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	s := &scraper{rateLimiter: ratelimit.NewLimiter(0), settings: models.ScraperSettings{Enabled: true}, client: resty.New().SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return dmmFixtureResponse(r, http.StatusOK, `<html><title>女優(はたのゆい)</title></html>`), nil
-	}))
+	}))}
 	var inFlight, peak, cancelled atomic.Int32
 	hit := make(chan struct{})
 	s.thumbnailClient = resty.New().SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -283,8 +267,7 @@ func TestProbeActressThumbAndHelpers(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
-	ts := newTestDMMScraper(t)
-	tsThumb := newTestDMMScraper(t)
+	ts, tsThumb := newTestDMMScraper(t), newTestDMMScraper(t)
 	tsThumb.thumbnailClient.SetTransport(&dmmTestTransport{server: srv})
 	assert.Equal(t, base+"hatano_yui.jpg", tsThumb.tryActressThumbURLs(context.Background(), "Yui", "Hatano", 0))
 	assert.EqualValues(t, 2, calls.Load())
@@ -295,7 +278,6 @@ func TestProbeActressThumbAndHelpers(t *testing.T) {
 	defer noHira.Close()
 	variants, _ := (&scraper{enabled: true, client: resty.New().SetTransport(&dmmTestTransport{server: noHira}), rateLimiter: ratelimit.NewLimiter(0), settings: models.ScraperSettings{Enabled: true}}).extractRomajiVariantsFromActressPageCtx(context.Background(), 12345)
 	assert.Nil(t, variants)
-
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	variants, ok := (&scraper{rateLimiter: ratelimit.NewLimiter(time.Hour)}).extractRomajiVariantsFromActressPageCtx(ctx, 12345)
@@ -305,17 +287,11 @@ func TestProbeActressThumbAndHelpers(t *testing.T) {
 	assert.Equal(t, 0, ts.extractActressFromLink(context.Background(), boundaryDocument(t, `<a>No href</a>`).Find("a").First()).DMMID)
 	assert.Equal(t, 5567, extractActressID("/mono/dvd/-/list/=/article=actress/id=5567/"))
 	assert.Nil(t, findNearestActressContainer(nil))
-	actresses := []models.ActressInfo{}
-	idx := map[int]int{}
+	actresses, idx := []models.ActressInfo{{DMMID: 1, JapaneseName: "テスト"}}, map[int]int{1: 0}
 	assert.False(t, upsertActressInfo(&actresses, idx, models.ActressInfo{DMMID: 0}))
-	actresses = []models.ActressInfo{{DMMID: 1, JapaneseName: "テスト"}}
-	idx = map[int]int{1: 0}
 	assert.False(t, upsertActressInfo(&actresses, idx, models.ActressInfo{DMMID: 1, FirstName: "Test", LastName: "User"}))
-	assert.Equal(t, "Test", actresses[0].FirstName)
-	assert.Equal(t, "User", actresses[0].LastName)
-	assert.Equal(t, "テスト", actresses[0].JapaneseName)
 	assert.False(t, upsertActressInfo(&actresses, idx, models.ActressInfo{DMMID: 1, ThumbURL: "https://example.com/thumb.jpg"}))
-	assert.Equal(t, "https://example.com/thumb.jpg", actresses[0].ThumbURL)
+	assert.Equal(t, models.ActressInfo{DMMID: 1, FirstName: "Test", LastName: "User", JapaneseName: "テスト", ThumbURL: "https://example.com/thumb.jpg"}, actresses[0])
 	assert.Empty(t, ts.extractActresses(context.Background(), boundaryDocument(t, `<table><tr><td>Actress</td><td><a href="?actress=9103">購入前チェック</a></td></tr></table>`)))
 	assert.Empty(t, ts.extractActresses(context.Background(), boundaryDocument(t, `<table><tr><td>Actress:</td></tr></table>`)))
 	assert.Empty(t, ts.extractActressesFromStreamingPage(context.Background(), boundaryDocument(t, `<h2>この商品に出演しているAV女優</h2><p>No links here</p>`)))
@@ -326,15 +302,10 @@ func TestProbeActressThumbAndHelpers(t *testing.T) {
 	assert.Equal(t, 444, a.DMMID)
 	assert.Contains(t, a.ThumbURL, "srcset_desc.jpg")
 	for _, tc := range []struct{ raw, want string }{
-		{"", ""},
-		{"https://pics.dmm.co.jp/img.jpg", "https://pics.dmm.co.jp/img.jpg"},
-		{"https://example.com/img.jpg", ""},
+		{"", ""}, {"https://pics.dmm.co.jp/img.jpg", "https://pics.dmm.co.jp/img.jpg"}, {"https://example.com/img.jpg", ""},
 		{"https://pics.dmm.co.jp/img.jpg, https://pics.dmm.co.jp/img2x.jpg 2x", "https://pics.dmm.co.jp/img.jpg"},
-		{"https://pics.dmm.co.jp/img.jpg\t", "https://pics.dmm.co.jp/img.jpg"},
-		{"/path/img.jpg", "https://video.dmm.co.jp/path/img.jpg"},
-		{"//example.com/img.jpg", ""},
-		{"//pics.dmm.co.jp/img.jpg", "https://pics.dmm.co.jp/img.jpg"},
-		{"file:///etc/passwd", ""},
+		{"https://pics.dmm.co.jp/img.jpg\t", "https://pics.dmm.co.jp/img.jpg"}, {"/path/img.jpg", "https://video.dmm.co.jp/path/img.jpg"},
+		{"//example.com/img.jpg", ""}, {"//pics.dmm.co.jp/img.jpg", "https://pics.dmm.co.jp/img.jpg"}, {"file:///etc/passwd", ""},
 	} {
 		assert.Equal(t, tc.want, normalizeActressThumbURL(tc.raw), tc.raw)
 	}
@@ -345,9 +316,8 @@ func TestProbeActressThumbAndHelpers(t *testing.T) {
 
 func TestJSONLDExtraction(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		html      string
-		expectNil bool
+		name, html string
+		expectNil  bool
 	}{
 		{"valid Product", `<script type="application/ld+json">{"@type":"Product","name":"Test Movie","description":"Test description","sku":"ipx00535"}</script>`, false},
 		{"non-Product", `<script type="application/ld+json">{"@type":"VideoObject","name":"Test Video"}</script>`, true},
@@ -363,7 +333,6 @@ func TestJSONLDExtraction(t *testing.T) {
 			assert.Equal(t, "Product", res.Type)
 		}
 	}
-
 	for _, tc := range []struct {
 		val  any
 		want int
@@ -379,7 +348,6 @@ func TestJSONLDExtraction(t *testing.T) {
 			assert.Contains(t, img, "http")
 		}
 	}
-
 	for _, tc := range []struct{ raw, want string }{
 		{"2024-01-15", "2024-01-15"}, {"01/15/2024", ""}, {"", ""}, {"2024-13-32", ""}, {"2024-02-29", "2024-02-29"}, {"2024-01", ""},
 	} {
@@ -391,12 +359,10 @@ func TestJSONLDExtraction(t *testing.T) {
 			assert.Equal(t, tc.want, got.Format("2006-01-02"))
 		}
 	}
-
 	for _, tc := range []struct {
-		name string
-		html string
-		keys []string
-		vals map[string]any
+		name, html string
+		keys       []string
+		vals       map[string]any
 	}{
 		{"complete", `<script type="application/ld+json">{"@type":"Product","name":"Test Movie Title","description":"Test movie description","sku":"ipx00535","brand":{"name":"Test Studio"},"image":["https://pics.dmm.co.jp/cover.jpg","https://pics.dmm.co.jp/screenshot1.jpg","https://pics.dmm.co.jp/screenshot2.jpg"],"subjectOf":{"contentUrl":"https://cc3001.dmm.co.jp/litevideo/sample.mp4","uploadDate":"2024-01-15","genre":["Drama","Romance","Action"]},"aggregateRating":{"ratingValue":4.5,"ratingCount":100}}</script>`,
 			[]string{"title", "description", "content_id", "maker", "cover_url", "screenshots", "trailer_url", "release_date", "genres", "rating_value", "rating_count"},
@@ -404,8 +370,7 @@ func TestJSONLDExtraction(t *testing.T) {
 		{"minimal", `<script type="application/ld+json">{"@type":"Product","name":"Minimal Movie"}</script>`, []string{"title"}, map[string]any{"title": "Minimal Movie"}},
 		{"none", `<body>No JSON-LD</body>`, nil, nil},
 		{"normalization", `<script type="application/ld+json">{"@type":"Product","name":"Normalized Movie","image":["https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535ps.jpg","https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535-1.jpg","https://awsimgsrc.dmm.co.jp/pics_dig/video/ipx00535/ipx00535-2.jpg"]}</script>`,
-			[]string{"title", "cover_url", "screenshots"},
-			map[string]any{"title": "Normalized Movie", "cover_url": "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg"}},
+			[]string{"title", "cover_url", "screenshots"}, map[string]any{"title": "Normalized Movie", "cover_url": "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			md := extractMetadataFromJSONLD(boundaryDocument(t, tc.html))
@@ -420,28 +385,17 @@ func TestJSONLDExtraction(t *testing.T) {
 					assert.NotContains(t, u, "?")
 					assert.NotContains(t, u, "#")
 					assert.NotContains(t, u, "awsimgsrc")
-					base := u[strings.LastIndex(u, "/")+1:]
-					if strings.Contains(base, "-") {
+					if base := u[strings.LastIndex(u, "/")+1:]; strings.Contains(base, "-") {
 						assert.Contains(t, strings.ToLower(base), "jp-")
 					}
 				}
 			}
 		})
 	}
-
 	fm := map[string]any{"rating": 9.5, "int_value": 10, "string_num": "8.5", "string_text": "not a number", "nil_value": nil}
-	assert.Equal(t, 9.5, getFloat64FromMetadata(fm, "rating"))
-	assert.Equal(t, 10.0, getFloat64FromMetadata(fm, "int_value"))
-	assert.Equal(t, 8.5, getFloat64FromMetadata(fm, "string_num"))
-	assert.Equal(t, 0.0, getFloat64FromMetadata(fm, "string_text"))
-	assert.Equal(t, 0.0, getFloat64FromMetadata(fm, "missing"))
-
+	assert.Equal(t, []float64{9.5, 10.0, 8.5, 0.0, 0.0}, []float64{getFloat64FromMetadata(fm, "rating"), getFloat64FromMetadata(fm, "int_value"), getFloat64FromMetadata(fm, "string_num"), getFloat64FromMetadata(fm, "string_text"), getFloat64FromMetadata(fm, "missing")})
 	im := map[string]any{"votes": 100, "float_value": 99.9, "string_num": "85", "string_text": "not a number", "nil_value": nil}
-	assert.Equal(t, 100, getIntFromMetadata(im, "votes"))
-	assert.Equal(t, 99, getIntFromMetadata(im, "float_value"))
-	assert.Equal(t, 85, getIntFromMetadata(im, "string_num"))
-	assert.Equal(t, 0, getIntFromMetadata(im, "string_text"))
-	assert.Equal(t, 0, getIntFromMetadata(im, "missing"))
+	assert.Equal(t, []int{100, 99, 85, 0, 0}, []int{getIntFromMetadata(im, "votes"), getIntFromMetadata(im, "float_value"), getIntFromMetadata(im, "string_num"), getIntFromMetadata(im, "string_text"), getIntFromMetadata(im, "missing")})
 }
 
 func TestVideoDMMExtractionAndNormalization(t *testing.T) {
@@ -449,13 +403,11 @@ func TestVideoDMMExtractionAndNormalization(t *testing.T) {
 	for _, tc := range []struct{ html, want string }{
 		{`<meta property="og:description" content="This is the OG description.">`, "This is the OG description."},
 		{`<meta name="description" content="This is the meta description.">`, "This is the meta description."},
-		{`<body>No description here</body>`, ""},
-		{`<script type="application/ld+json">{"description":"JSON-LD only"}</script>`, ""},
+		{`<body>No description here</body>`, ""}, {`<script type="application/ld+json">{"description":"JSON-LD only"}</script>`, ""},
 		{`<meta property="og:description" content="OG description"><meta name="description" content="Meta description">`, "OG description"},
 	} {
 		assert.Equal(t, tc.want, s.extractDescriptionNewSite(boundaryDocument(t, tc.html)))
 	}
-
 	for _, tc := range []struct{ html, cid, want string }{
 		{`<meta property="og:image" content="https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/ipx00535/ipx00535ps.jpg">`, "", "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg"},
 		{`<meta property="og:image" content="https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/ipx00535/ipx00535ps.jpg?size=large">`, "", "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg"},
@@ -467,15 +419,13 @@ func TestVideoDMMExtractionAndNormalization(t *testing.T) {
 		{`<div style="background-image: url(//pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp.jpg);"></div>`, "", "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg"},
 		{`<img src="https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/ipx00535/ipx00535pl.jpg?v=1" />`, "", "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg"},
 		{`<img src="https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg?v=1" />`, "", "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg"},
-		{`<body></body>`, "oreco183", "https://pics.dmm.co.jp/digital/amateur/oreco183/oreco183jp.jpg"},
-		{`<body></body>`, "", ""},
+		{`<body></body>`, "oreco183", "https://pics.dmm.co.jp/digital/amateur/oreco183/oreco183jp.jpg"}, {`<body></body>`, "", ""},
 		{`<div style="background-image: none"></div><div style="background-image: url('//pics.dmm.co.jp/digital/video/abc00123/abc00123pl.jpg')"></div><div style="background-image: url('//pics.dmm.co.jp/digital/video/xyz00456/xyz00456pl.jpg')"></div><img src="https://pics.dmm.co.jp/digital/video/other001/other001pl.jpg">`, "ignored001", "https://awsimgsrc.dmm.com/dig/digital/video/abc00123/abc00123pl.jpg"},
 		{`<img src="logo.png"><img src="avatar.png"><img src="icon.png"><img src="banner.png"><img src="button.png"><img src="other.png">`, "ORECO183", "https://pics.dmm.co.jp/digital/amateur/oreco183/oreco183jp.jpg"},
 		{`<img src="logo.png"><img src="other.png">`, "", ""},
 	} {
 		assert.Equal(t, tc.want, s.extractCoverURLNewSite(boundaryDocument(t, tc.html), tc.cid))
 	}
-
 	for _, tc := range []struct{ raw, want string }{
 		{"//cdn.dmm.co.jp/litevideo/freepv/123/ipx00535/ipx00535_dmb_w.mp4", "https://cdn.dmm.co.jp/litevideo/freepv/123/ipx00535/ipx00535_dmb_w.mp4"},
 		{"https://cdn.dmm.co.jp/video/trailer.mp4", "https://cdn.dmm.co.jp/video/trailer.mp4"},
@@ -484,12 +434,10 @@ func TestVideoDMMExtractionAndNormalization(t *testing.T) {
 		{"https://cdn.dmm.co.jp/video/trailer.mp4?v=123&t=456", "https://cdn.dmm.co.jp/video/trailer.mp4"},
 		{`\/\/cdn.dmm.co.jp\/video.mp4`, "//cdn.dmm.co.jp/video.mp4"},
 		{`\/\/cdn.dmm.co.jp\/video\/trailer.mp4?v=123`, "//cdn.dmm.co.jp/video/trailer.mp4"},
-		{"", ""},
-		{"https://cdn.dmm.co.jp/video.mp4#start", "https://cdn.dmm.co.jp/video.mp4#start"},
+		{"", ""}, {"https://cdn.dmm.co.jp/video.mp4#start", "https://cdn.dmm.co.jp/video.mp4#start"},
 	} {
 		assert.Equal(t, tc.want, normalizeTrailerURL(tc.raw))
 	}
-
 	doc := boundaryDocument(t, `<div></div><div style=""></div><div style="background-image: url(https://example.com/cover.jpg)"></div><img><img src=""><img src="https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/abc/abc-1.jpg?size=large"><a>Trailer</a><a onclick="">Trailer</a><a onclick="video('https://example.com/trailer.mp4')">Trailer</a>`)
 	require.Equal(t, "https://example.com/cover.jpg", s.extractCoverURLNewSite(doc, "abc"))
 	require.Equal(t, []string{"https://pics.dmm.co.jp/digital/video/abc/abc-1.jpg"}, s.extractScreenshotsNewSite(doc))
@@ -498,19 +446,19 @@ func TestVideoDMMExtractionAndNormalization(t *testing.T) {
 
 func TestVideoSearchFlows(t *testing.T) {
 	t.Run("av shell resolution", func(t *testing.T) {
-		const direct = "https://video.dmm.co.jp/av/content/?id=1fsvss00004&i3_ref=search&i3_ord=11&dmmref=video_search"
-		const cover = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1fsvss00004/1fsvss00004pl.jpg"
-		const other = `{"id":"11fsvss00004","title":"Other channel"}`
-		const neighbor = `{"id":"1fsvss00040","title":"Other number"}`
-		const exact = `{"id":"1fsvss00004","title":"VR product","packageImage":{"largeUrl":"` + cover + `"}}`
+		const (
+			direct   = "https://video.dmm.co.jp/av/content/?id=1fsvss00004&i3_ref=search&i3_ord=11&dmmref=video_search"
+			cover    = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1fsvss00004/1fsvss00004pl.jpg"
+			other    = `{"id":"11fsvss00004","title":"Other channel"}`
+			neighbor = `{"id":"1fsvss00040","title":"Other number"}`
+			exact    = `{"id":"1fsvss00004","title":"VR product","packageImage":{"largeUrl":"` + cover + `"}}`
+		)
 		for _, tc := range []struct {
 			name, body   string
 			search, miss bool
 		}{
-			{"direct URL", searchBody(other, neighbor, exact), false, false},
-			{"display ID", searchBody(other, neighbor, exact), true, false},
-			{"no exact CID", searchBody(other, neighbor), false, true},
-			{"display ID no exact CID", searchBody(other, neighbor), true, true},
+			{"direct URL", searchBody(other, neighbor, exact), false, false}, {"display ID", searchBody(other, neighbor, exact), true, false},
+			{"no exact CID", searchBody(other, neighbor), false, true}, {"display ID no exact CID", searchBody(other, neighbor), true, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -545,15 +493,10 @@ func TestVideoSearchFlows(t *testing.T) {
 					return
 				}
 				require.NoError(t, err)
-				require.Equal(t, "FSVSS-004", got.ID)
-				require.Equal(t, "1fsvss00004", got.ContentID)
-				require.Equal(t, direct, got.SourceURL)
-				require.Equal(t, "VR product", got.Title)
-				require.Equal(t, cover, got.CoverURL)
+				require.Equal(t, []string{"FSVSS-004", "1fsvss00004", direct, "VR product", cover}, []string{got.ID, got.ContentID, got.SourceURL, got.Title, got.CoverURL})
 			})
 		}
 	})
-
 	otherStudio := contentJSON("13star00835", "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/13star00835/13star00835pl.jpg")
 	star835 := contentJSON("1star00835", star835DigitalCover)
 	for _, tc := range []struct {
@@ -572,8 +515,7 @@ func TestVideoSearchFlows(t *testing.T) {
 		{"non-200", "SONE-042", "", sone042SearchBody, "", 403, 1, nil},
 		{"invalid JSON", "SONE-042", "", "<html>", "", 200, 1, nil},
 		{"transport error", "SONE-042", "", "", "", 0, 1, errors.New("boom")},
-		{"remaster skipped", "DV-818AI", "", "", "", 0, 0, nil},
-		{"empty skipped", "", "", "", "", 0, 0, nil},
+		{"remaster skipped", "DV-818AI", "", "", "", 0, 0, nil}, {"empty skipped", "", "", "", "", 0, 0, nil},
 	} {
 		t.Run("cover/"+tc.name, func(t *testing.T) {
 			calls := 0
@@ -588,17 +530,13 @@ func TestVideoSearchFlows(t *testing.T) {
 			assert.Equal(t, tc.wantCalls, calls)
 		})
 	}
-
 	var got struct {
 		OperationName string         `json:"operationName"`
 		Query         string         `json:"query"`
 		Variables     map[string]any `json:"variables"`
 	}
 	s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		assert.Equal(t, http.MethodPost, r.Method)
-		assert.Equal(t, "https://test.invalid/graphql", r.URL.String())
-		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
-		assert.Equal(t, newBaseURL, r.Header.Get("Origin"))
+		assert.Equal(t, []string{http.MethodPost, "https://test.invalid/graphql", "application/json", newBaseURL}, []string{r.Method, r.URL.String(), r.Header.Get("Content-Type"), r.Header.Get("Origin")})
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
 		require.NoError(t, json.Unmarshal(body, &got))
@@ -633,9 +571,11 @@ func TestVideoSearchFlows(t *testing.T) {
 
 func TestOfflineMetadataPrecedenceAndBoundaries(t *testing.T) {
 	t.Run("cast rejects invalid IDs and merges duplicates", func(t *testing.T) {
-		const invalid = `<a href="?actress=0">Zero ID</a><a href="?actress=invalid">Invalid ID</a>`
-		const first = `<a href="?actress=123"><img src="https://pics.dmm.co.jp/mono/actjpgs/fixture.jpg">Yui Hatano</a>`
-		const duplicate = `<a href="?actress=123"><img src="https://pics.dmm.co.jp/mono/actjpgs/fixture.jpg">波多野結衣</a>`
+		const (
+			invalid   = `<a href="?actress=0">Zero ID</a><a href="?actress=invalid">Invalid ID</a>`
+			first     = `<a href="?actress=123"><img src="https://pics.dmm.co.jp/mono/actjpgs/fixture.jpg">Yui Hatano</a>`
+			duplicate = `<a href="?actress=123"><img src="https://pics.dmm.co.jp/mono/actjpgs/fixture.jpg">波多野結衣</a>`
+		)
 		for _, tc := range []struct {
 			name, body string
 			legacy     bool
@@ -663,32 +603,30 @@ func TestOfflineMetadataPrecedenceAndBoundaries(t *testing.T) {
 			})
 		}
 	})
-
 	for _, tc := range []struct{ name, onclick, want string }{
 		{"https", `video_url: 'https://media.example/sample.mp4'`, "https://media.example/sample.mp4"},
 		{"http", `video_url: 'http://media.example/sample.mp4'`, "http://media.example/sample.mp4"},
 		{"escaped quote", `video_url: &quot;https://media.example/sample.mp4\&quot; trailing`, "https://media.example/sample.mp4"},
 		{"no terminator", `video_url: https://media.example/sample.mp4`, "https://media.example/sample.mp4"},
-		{"missing scheme", `video_url: sample.mp4`, ""},
-		{"unrelated", `play('https://media.example/sample.mp4')`, ""},
+		{"missing scheme", `video_url: sample.mp4`, ""}, {"unrelated", `play('https://media.example/sample.mp4')`, ""},
 	} {
 		doc := boundaryDocument(t, `<a class="fn-sampleVideoBtn"></a><a class="fn-sampleVideoBtn" onclick="`+html.EscapeString(tc.onclick)+`"></a><a class="fn-sampleVideoBtn"></a>`)
 		require.Equal(t, tc.want, (&scraper{}).extractTrailerURL(doc, "https://www.dmm.co.jp/mono/dvd/"), tc.name)
 	}
-
 	for _, body := range []string{
 		`<a onclick="video('not-a-url')"></a><a onclick="video('https://media.invalid/first.mp4?token=fixture')"></a><a onclick="video('https://media.invalid/second.mp4')"></a>`,
 		`<script>{"sampleUrl":"not-a-url"}</script><script>{"sampleUrl":"https://media.invalid/first.mp4?token=fixture"}</script><script>{"videoUrl":"https://media.invalid/second.mp4"}</script>`,
 	} {
 		require.Equal(t, "https://media.invalid/first.mp4", (&scraper{}).extractTrailerURLNewSite(boundaryDocument(t, body)))
 	}
-
 	t.Run("structured screenshots and portrait win", func(t *testing.T) {
-		const sourceURL = "https://video.dmm.co.jp/av/content/?id=abc00123"
-		const posterURL = "https://awsimgsrc.dmm.com/dig/digital/video/abc00123/abc00123ps.jpg"
-		const ss1 = "https://pics.dmm.co.jp/digital/video/abc00123/abc00123jp-1.jpg"
-		const ss2 = "https://pics.dmm.co.jp/digital/video/abc00123/abc00123jp-2.jpg"
-		const body = `<html><head><script type="application/ld+json">{"@type":"Product","name":"Fixture title","image":["https://pics.dmm.co.jp/digital/video/abc00123/abc00123pl.jpg","https://pics.dmm.co.jp/digital/video/abc00123/abc00123-1.jpg","https://pics.dmm.co.jp/digital/video/abc00123/abc00123-2.jpg"],"subjectOf":{"contentUrl":"https://media.invalid/structured.mp4"}}</script><meta property="og:image" content="https://media.invalid/html-cover.jpg"></head><body><img src="https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/other001/other001-1.jpg"><video><source src="https://media.invalid/html.mp4"></video></body></html>`
+		const (
+			sourceURL = "https://video.dmm.co.jp/av/content/?id=abc00123"
+			posterURL = "https://awsimgsrc.dmm.com/dig/digital/video/abc00123/abc00123ps.jpg"
+			ss1       = "https://pics.dmm.co.jp/digital/video/abc00123/abc00123jp-1.jpg"
+			ss2       = "https://pics.dmm.co.jp/digital/video/abc00123/abc00123jp-2.jpg"
+			body      = `<html><head><script type="application/ld+json">{"@type":"Product","name":"Fixture title","image":["https://pics.dmm.co.jp/digital/video/abc00123/abc00123pl.jpg","https://pics.dmm.co.jp/digital/video/abc00123/abc00123-1.jpg","https://pics.dmm.co.jp/digital/video/abc00123/abc00123-2.jpg"],"subjectOf":{"contentUrl":"https://media.invalid/structured.mp4"}}</script><meta property="og:image" content="https://media.invalid/html-cover.jpg"></head><body><img src="https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/other001/other001-1.jpg"><video><source src="https://media.invalid/html.mp4"></video></body></html>`
+		)
 		var portrait bytes.Buffer
 		require.NoError(t, png.Encode(&portrait, image.NewRGBA(image.Rect(0, 0, 600, 800))))
 		s := newTestDMMScraper(t)
@@ -716,34 +654,20 @@ func TestOfflineMetadataPrecedenceAndBoundaries(t *testing.T) {
 		s.mediaClient = s.client
 		res, err := s.ScrapeURL(context.Background(), sourceURL)
 		require.NoError(t, err)
-		require.Equal(t, "ABC-123", res.ID)
-		require.Equal(t, "https://awsimgsrc.dmm.com/dig/digital/video/abc00123/abc00123pl.jpg", res.CoverURL)
-		require.Equal(t, posterURL, res.PosterURL)
-		require.False(t, res.ShouldCropPoster)
-		require.Equal(t, []string{ss1, ss2}, res.ScreenshotURL)
-		require.Equal(t, "https://media.invalid/structured.mp4", res.TrailerURL)
+		require.Equal(t, []any{"ABC-123", "https://awsimgsrc.dmm.com/dig/digital/video/abc00123/abc00123pl.jpg", posterURL, false, []string{ss1, ss2}, "https://media.invalid/structured.mp4"},
+			[]any{res.ID, res.CoverURL, res.PosterURL, res.ShouldCropPoster, res.ScreenshotURL, res.TrailerURL})
 		require.ElementsMatch(t, []string{"GET " + sourceURL, "GET " + posterURL, "HEAD " + ss1, "HEAD " + ss2}, reqs)
 	})
-
 	res, err := newTestDMMScraper(t).parseHTML(context.Background(), boundaryDocument(t, `<table><tr><td>シリーズ</td><td><a href="/mono/dvd/-/list/=/article=series/id=123/">  Fixture Series  </a></td></tr></table>`), "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abc00123/")
 	require.NoError(t, err)
 	require.Equal(t, "Fixture Series", res.Series)
-
 	doc := boundaryDocument(t, `<meta property="og:title" content="Fallback title"><table><tr><th>メーカー</th><td><a>Fallback maker</a></td></tr><tr><td>2024/02/29 120分</td></tr></table><script type="application/ld+json">{"aggregateRating":{"ratingValue":4,"ratingCount":7}}</script>`)
-	s := &scraper{}
-	sr := &models.ScraperResult{}
+	s, sr, legacy := &scraper{}, &models.ScraperResult{}, &models.ScraperResult{}
 	s.extractTextualMetadata(sr, doc, true, nil)
-	require.Equal(t, "Fallback title", sr.Title)
-	require.Equal(t, sr.Title, sr.OriginalTitle)
-	require.Equal(t, "Fallback maker", sr.Maker)
 	s.extractStructuredData(context.Background(), sr, doc, "https://video.dmm.co.jp/av/content/?id=abc001", true, nil)
-	require.Equal(t, "2024-02-29", sr.ReleaseDate.Format("2006-01-02"))
-	require.Equal(t, 120, sr.Runtime)
-	require.Equal(t, &models.Rating{Score: 8, Votes: 7}, sr.Rating)
-	legacy := &models.ScraperResult{}
+	require.Equal(t, []any{"Fallback title", "Fallback title", "Fallback maker", "2024-02-29", 120, &models.Rating{Score: 8, Votes: 7}}, []any{sr.Title, sr.OriginalTitle, sr.Maker, sr.ReleaseDate.Format("2006-01-02"), sr.Runtime, sr.Rating})
 	s.extractStructuredData(context.Background(), legacy, doc, "https://www.dmm.co.jp/mono/dvd/", false, nil)
 	require.Equal(t, sr.ReleaseDate, legacy.ReleaseDate)
-
 	require.Equal(t, "https://media.example/first.mp4", s.extractTrailerURLNewSite(boundaryDocument(t, `<video><source src="https://media.example/first.mp4"><source src="https://media.example/second.mp4"></video>`)))
 	require.Equal(t, "https://media.example/first.mp4", s.extractTrailerURLNewSite(boundaryDocument(t, `<video data-src="https://media.example/first.mp4"></video><video src="https://media.example/second.mp4"></video>`)))
 	rating, votes := s.extractRatingNewSite(boundaryDocument(t, `<script type="application/ld+json">invalid</script><script type="application/ld+json">{"aggregateRating":"invalid"}</script><script type="application/ld+json">{"aggregateRating":{"ratingValue":3,"ratingCount":2}}</script>`))
@@ -761,30 +685,25 @@ func TestOfflineMetadataPrecedenceAndBoundaries(t *testing.T) {
 	require.Len(t, urls, 1)
 	require.Equal(t, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abc001/", urls[0].url)
 
-	placeholder := make([]byte, 100)
+	placeholder, nonPH := make([]byte, 100), make([]byte, 500)
 	for i := range placeholder {
 		placeholder[i] = byte(i)
 	}
-	sum := sha256.Sum256(placeholder)
-	phHash := hex.EncodeToString(sum[:])
-	nonPH := make([]byte, 500)
 	for i := range nonPH {
 		nonPH[i] = byte(255 - i)
 	}
+	sum := sha256.Sum256(placeholder)
+	phHash := hex.EncodeToString(sum[:])
 	for _, tc := range []struct {
-		name     string
+		name, cl string
 		body     []byte
-		cl       string
 		status   int
 		hashes   []string
 		emptyURL bool
 		wantLen  int
 	}{
-		{"empty", nil, "", 0, nil, true, 0},
-		{"placeholder filtered", placeholder, "100", 200, []string{phHash}, false, 0},
-		{"non-placeholder kept", nonPH, "500", 200, []string{phHash}, false, 1},
-		{"large kept", nil, "15360", 200, nil, false, 1},
-		{"404 kept", nil, "", 404, nil, false, 1},
+		{"empty", "", nil, 0, nil, true, 0}, {"placeholder filtered", "100", placeholder, 200, []string{phHash}, false, 0},
+		{"non-placeholder kept", "500", nonPH, 200, []string{phHash}, false, 1}, {"large kept", "15360", nil, 200, nil, false, 1}, {"404 kept", "", nil, 404, nil, false, 1},
 	} {
 		t.Run("filter/"+tc.name, func(t *testing.T) {
 			var u []string
@@ -792,13 +711,11 @@ func TestOfflineMetadataPrecedenceAndBoundaries(t *testing.T) {
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if tc.status != 200 {
 						w.WriteHeader(tc.status)
-						return
-					}
-					if r.Method == http.MethodHead {
+					} else if r.Method == http.MethodHead {
 						w.Header().Set("Content-Length", tc.cl)
-						return
+					} else {
+						_, _ = w.Write(tc.body)
 					}
-					_, _ = w.Write(tc.body)
 				}))
 				defer srv.Close()
 				u = []string{srv.URL}
@@ -835,7 +752,6 @@ func TestGoldenHTMLParsingAndNestingLimits(t *testing.T) {
 			}
 		})
 	}
-
 	for _, browser := range []bool{false, true} {
 		for _, search := range []bool{false, true} {
 			t.Run(fmt.Sprintf("nesting/%v/%v", browser, search), func(t *testing.T) {
@@ -872,7 +788,6 @@ func TestGoldenHTMLParsingAndNestingLimits(t *testing.T) {
 			})
 		}
 	}
-
 	repo := newDMMTestRepo(t)
 	s := &scraper{contentIDRepo: repo, rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return dmmFixtureResponse(req, 200, strings.Repeat("<dl>", 511)), nil
