@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import R18DevDumpSection from './R18DevDumpSection.svelte';
 import type { DumpSearchResult, DumpStatus } from '$lib/api/types';
 import { deferred, settle } from '$lib/test-fixtures';
+import { makeDumpStatus as status } from '../../../../../test/harness/fixtures';
+import { getWebsocketMock } from '../../../../../test/harness/mocks';
 
 type Frame = { job_id: string; message: string; status: string; progress: number; error?: string };
 const api = vi.hoisted(() => ({
@@ -17,33 +19,14 @@ const api = vi.hoisted(() => ({
 	updateConfig: vi.fn(),
 	request: vi.fn(),
 }));
-const ws = vi.hoisted(() => ({
-	messages: [] as Frame[],
-	subscribers: new Set<(s: { messages: Frame[] }) => void>(),
-}));
+const ws = getWebsocketMock<Frame>('r18dev-dump-section');
 
 vi.mock('$lib/api/client', () => ({ apiClient: api }));
-vi.mock('$lib/stores/websocket', () => ({
-	websocketStore: {
-		subscribe: (fn: (s: { messages: Frame[] }) => void) => {
-			ws.subscribers.add(fn);
-			fn({ messages: ws.messages });
-			return () => ws.subscribers.delete(fn);
-		},
-		clearMessages: () => {
-			ws.messages = [];
-			for (const fn of ws.subscribers) fn({ messages: [] });
-		},
-	},
-}));
-
-const status = (overrides: Partial<DumpStatus> = {}): DumpStatus => ({
-	present: false,
-	enabled: true,
-	running: false,
-	path: '/synthetic/dump.db',
-	...overrides,
+vi.mock('$lib/stores/websocket', async () => {
+	const { getWebsocketMock: getMock } = await import('../../../../../test/harness/mocks');
+	return { websocketStore: getMock<Frame>('r18dev-dump-section').store };
 });
+
 const oldFailure = 'synthetic previous upload failed';
 const currentError = 'independent current configuration rejected';
 const errorFrame = (error: string, terminal = 'error'): Frame => ({
@@ -53,10 +36,7 @@ const errorFrame = (error: string, terminal = 'error'): Frame => ({
 	progress: 0,
 	error,
 });
-const emitWs = (frames: Frame[]) => {
-	ws.messages = frames;
-	for (const fn of ws.subscribers) fn({ messages: ws.messages });
-};
+const emitWs = (frames: Frame[]) => ws.emit(frames);
 const dumpFile = (name = 'r18dotdev_dump_2026-09-20.sql.gz') => new File(['dump-bytes'], name);
 const expandSection = () =>
 	fireEvent.click(document.querySelector('button[aria-expanded]') as HTMLElement);
@@ -91,8 +71,7 @@ const queuedRefreshes = async (count = 2) => {
 
 function resetMocks(present = false) {
 	vi.resetAllMocks();
-	ws.messages = [];
-	ws.subscribers.clear();
+	ws.clear();
 	api.r18dev.getDumpStatus.mockResolvedValue(status({ present }));
 	api.r18dev.uploadDump.mockResolvedValue({ message: 'upload staged' });
 	api.r18dev.downloadDump.mockResolvedValue(undefined);

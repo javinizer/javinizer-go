@@ -1,18 +1,17 @@
-import { cleanup, render, waitFor } from '@testing-library/svelte';
+import { cleanup, waitFor } from '@testing-library/svelte';
 import { deferred } from '$lib/test-fixtures';
-import { createReviewTestClient, makeSingleReviewJob } from '../../../../../test/harness/review';
-import type { QueryClient } from '@tanstack/svelte-query';
+import { createQueryClientTracker } from '../../../../../test/harness/dom';
+import { makeSingleReviewJob } from '../../../../../test/harness/review';
+import { mountReviewState } from '../../../../../test/harness/review-mount';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import type { BatchJobResponse, FileResult } from '$lib/api/types';
-import { createReviewState, isCreditBlockedResult } from './review-state.svelte';
-import Harness from '../../../../../test/harness/ReviewStateHarness.svelte';
+import { isCreditBlockedResult } from './review-state.svelte';
 vi.mock('$lib/query/queries', () => ({ createConfigQuery: () => ({ data: null }) }));
 vi.mock('$lib/stores/websocket', () => ({
 	websocketStore: { subscribe: () => () => {}, clearMessages: vi.fn() },
 }));
-const clients: QueryClient[] = [];
+const tracker = createQueryClientTracker();
 const fixture = (id: string): BatchJobResponse => makeSingleReviewJob(id);
 beforeEach(() => {
 	vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async (id) => fixture(id));
@@ -21,27 +20,12 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
-	clients.splice(0).forEach((client) => client.clear());
+	tracker.clear();
 	vi.restoreAllMocks();
 	vi.useRealTimers();
 });
-async function mount() {
-	const client = createReviewTestClient(clients);
-	let state!: ReturnType<typeof createReviewState>;
-	const view = render(
-		Harness,
-		{
-			jobId: 'a',
-			capture: (s) => {
-				state = s;
-			},
-		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-	);
-	await waitFor(() => expect(state.job?.id).toBe('a'));
-	state.destinationPath = '/synthetic/output';
-	return { state, view };
-}
+const mount = () =>
+	mountReviewState({ jobId: 'a', destination: '/synthetic/output', clients: tracker.clients });
 it('keeps only metadata-bearing credit failures in movie recovery', () => {
 	for (const error_code of ['credit_conflict', 'credit_status_unavailable']) {
 		expect(isCreditBlockedResult({ status: 'failed', error_code, movie: {} } as FileResult)).toBe(

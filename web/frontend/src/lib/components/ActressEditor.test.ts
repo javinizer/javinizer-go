@@ -5,6 +5,7 @@ import type { Actress, Movie } from '$lib/api/types';
 import { alertDialog } from '$lib/stores/dialog.svelte';
 import * as m from '$lib/paraglide/messages';
 import { deferred } from '$lib/test-fixtures';
+import { btn, fieldVal, setField } from '../../../test/harness/dom';
 import ActressEditor from './ActressEditor.svelte';
 
 const config = vi.hoisted(() => ({ output: {} as Record<string, string | boolean>, metadata: {} }));
@@ -37,15 +38,6 @@ const creditMovie = (override_name = '', user_override = false) => ({
 });
 
 type View = ReturnType<typeof render<typeof ActressEditor>>;
-const btn = (view: View, name: string | RegExp, index?: number) => {
-	if (index === undefined) return view.getByRole('button', { name }) as HTMLButtonElement;
-	const list = view.getAllByRole('button', { name }) as HTMLButtonElement[];
-	return index < 0 ? list.at(index)! : list[index];
-};
-const fieldVal = (view: View, label: string | RegExp) =>
-	(view.getByLabelText(label) as HTMLInputElement).value;
-const setField = (view: View, label: string | RegExp, value: string) =>
-	fireEvent.input(view.getByLabelText(label), { target: { value } });
 const openOverride = (view: View, index?: number) =>
 	fireEvent.click(btn(view, 'This movie only', index));
 const setOverride = (view: View, value: string) => setField(view, 'Name for this movie', value);

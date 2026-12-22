@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTestQueryClient } from '$lib/test-setup';
 import { deferred } from '$lib/test-fixtures';
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, waitFor, within } from '@testing-library/svelte';
 import type { QueryClient } from '@tanstack/svelte-query';
 import { get } from 'svelte/store';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
+import { createTrackedQueryClient, renderWithQuery } from '../../../../test/harness/dom';
+import { makeOperation, makeRevertResult } from '../../../../test/harness/fixtures';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
 import type {
@@ -16,11 +16,10 @@ import type {
 import { mergeRevertFeedback, reconcileRevertFeedback } from './revert-feedback';
 import JobPage from './+page.svelte';
 
-vi.mock('svelte/transition', () => ({
-	fade: () => ({ duration: 0 }),
-	fly: () => ({ duration: 0 }),
-	scale: () => ({ duration: 0 }),
-}));
+vi.mock('svelte/transition', async () => {
+	const { noopTransitions } = await import('../../../../test/harness/mocks');
+	return noopTransitions;
+});
 vi.mock('$app/stores', async () => {
 	const { writable } = await import('svelte/store');
 	return { page: writable({ params: { jobId: 'undo-job' }, url: { pathname: '/jobs/undo-job' } }) };
@@ -36,24 +35,8 @@ vi.mock('$lib/api/client', () => ({
 	},
 }));
 
-const operation: OperationItem = {
-	id: 1,
-	movie_id: 'TEST-001',
-	original_path: '/incoming/TEST-001.mp4',
-	new_path: '/library/TEST-001.mp4',
-	operation_type: 'move',
-	revert_status: 'applied',
-	in_place_renamed: false,
-	created_at: '2026-01-01T00:00:00Z',
-};
-const success: RevertResultResponse = {
-	job_id: 'undo-job',
-	status: 'reverted',
-	total: 1,
-	succeeded: 1,
-	failed: 0,
-	skipped: 0,
-};
+const operation: OperationItem = makeOperation();
+const success: RevertResultResponse = makeRevertResult();
 const failure: RevertResultResponse = {
 	...success,
 	status: 'organized',
@@ -83,9 +66,7 @@ beforeEach(() => {
 	toastStore.clear();
 	pageStore.set({ params: { jobId: 'undo-job' }, url: { pathname: '/jobs/undo-job' } });
 	currentStatus = 'applied';
-	client = createTestQueryClient({
-		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-	});
+	client = createTrackedQueryClient();
 	vi.mocked(apiClient.getJob).mockResolvedValue({
 		id: 'undo-job',
 		status: 'organized',
@@ -105,8 +86,7 @@ afterEach(() => {
 	client.clear();
 });
 
-const showPage = () =>
-	render(JobPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+const showPage = () => renderWithQuery(JobPage, {}, client);
 
 async function confirmOperation(view: ReturnType<typeof showPage>) {
 	await fireEvent.click(await view.findByRole('button', { name: 'Revert File' }));

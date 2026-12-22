@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
 import type { BatchJobResponse, FileResult } from '$lib/api/types';
+import { makeEvidenceReport } from '../../../../../test/harness/fixtures';
 import { acceptsResultSnapshot, reconcileJobSnapshot } from './reconcile-job-snapshot';
-const report = { outcome: 'evidence_available', admitted_at: 'stored', snapshot_digest: 'A' };
+const report = makeEvidenceReport('A');
 const result = (revision?: number, evidence = false): FileResult =>
 	({
 		result_id: 'stable',

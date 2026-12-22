@@ -1,39 +1,19 @@
-import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { createTestQueryClient } from '$lib/test-setup';
-import type { QueryClient } from '@tanstack/svelte-query';
+import { cleanup, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
-import type { BatchJobResponse, FileResult } from '$lib/api/types';
-import { createReviewState } from './review-state.svelte';
-import Harness from '../../../../../test/harness/ReviewStateHarness.svelte';
+import type { BatchJobResponse } from '$lib/api/types';
+import { createQueryClientTracker } from '../../../../../test/harness/dom';
+import { makeSingleReviewJob } from '../../../../../test/harness/review';
+import { mountReviewState } from '../../../../../test/harness/review-mount';
 vi.mock('$lib/query/queries', () => ({ createConfigQuery: () => ({ data: null }) }));
 vi.mock('$lib/stores/websocket', () => ({
 	websocketStore: { subscribe: () => () => {}, clearMessages: vi.fn() },
 }));
-const clients: QueryClient[] = [];
+const tracker = createQueryClientTracker();
 const fixture = (id: string): BatchJobResponse =>
-	({
-		id,
-		status: 'completed',
-		apply_generation: 0,
-		destination: '/synthetic/output',
-		results: {
-			'/synthetic/movie.mp4': {
-				file_path: '/synthetic/movie.mp4',
-				result_id: id,
-				movie_id: id,
-				status: 'completed',
-				revision: 1,
-				movie: { id, code: id, title: 'Original title', actresses: [], credits: [] },
-			},
-		},
-		total_files: 1,
-		completed: 1,
-		failed: 0,
-		progress: 100,
-		excluded: {},
-	}) as unknown as BatchJobResponse;
+	makeSingleReviewJob(id, {
+		result: { movie: { id, code: id, title: 'Original title', actresses: [], credits: [] } },
+	});
 beforeEach(() => {
 	vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async (id) => fixture(id));
 	vi.spyOn(apiClient, 'previewOrganize').mockResolvedValue({} as never);
@@ -41,33 +21,12 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
-	clients.splice(0).forEach((client) => client.clear());
+	tracker.clear();
 	vi.restoreAllMocks();
 	vi.useRealTimers();
 });
-async function mount() {
-	const client = createTestQueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	clients.push(client);
-	let state!: ReturnType<typeof createReviewState>;
-	const view = render(
-		Harness,
-		{
-			jobId: 'a',
-			capture: (s) => {
-				state = s;
-			},
-		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-	);
-	await waitFor(() => expect(state.job?.id).toBe('a'));
-	state.destinationPath = '/synthetic/output';
-	return { state, view };
-}
+const mount = () =>
+	mountReviewState({ jobId: 'a', destination: '/synthetic/output', clients: tracker.clients });
 it('opens the exact multipart credit-failed movie without discarding drafts or retrying Apply', async () => {
 	const job = fixture('a');
 	const original = job.results['/synthetic/movie.mp4'];

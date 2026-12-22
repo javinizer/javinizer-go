@@ -4,26 +4,14 @@ import { ActressNameSyncClient } from '$lib/api/clients/actress-name-sync';
 import { ApiError } from '$lib/api/clients/common';
 import type { ActressNameSyncJob, ActressNameSyncSource } from '$lib/api/types/actress-name-sync';
 import { deferred } from '$lib/test-fixtures';
+import { makeSyncJob, makeSyncSource } from '../../../../test/harness/fixtures';
+import { createStorageMock } from '../../../../test/harness/mocks';
 
 const key = 'javinizer.offline-name-sync.submitted-review';
 const nonce = 'a'.repeat(64);
-const source: ActressNameSyncSource = {
-	source_key: 'v1:r18dev:MQ',
-	source_id: '1',
-	japanese_name: '名前',
-	aliases: ['alias'],
-	source_url: 'https://example.test/1',
-	observed_at: '2026-10-25T00:00:00Z',
-};
+const source: ActressNameSyncSource = makeSyncSource();
 const actor = { id: 17, first_name: 'Candidate', japanese_name: '旧名' };
-const job: ActressNameSyncJob = {
-	id: 'job-a',
-	snapshot_digest: 'b'.repeat(64),
-	created_at: '2026-10-25T00:00:00Z',
-	cancelled: false,
-	status: 'completed',
-	counts: { applied: 1 },
-};
+const job: ActressNameSyncJob = makeSyncJob();
 const makeReview = (extra: Record<string, unknown> = {}) => ({
 	review_id: nonce,
 	expires_at: '2030-01-01T00:00:00Z',
@@ -35,12 +23,7 @@ const makeReview = (extra: Record<string, unknown> = {}) => ({
 
 const active: ReturnType<typeof createActressNameSyncController>[] = [];
 function setup(initial?: string) {
-	const values = new Map<string, string>(initial ? [[key, initial]] : []);
-	const storage = {
-		getItem: vi.fn((k: string) => values.get(k) ?? null),
-		setItem: vi.fn((k: string, v: string) => void values.set(k, v)),
-		removeItem: vi.fn((k: string) => void values.delete(k)),
-	};
+	const storage = createStorageMock(initial ? { [key]: initial } : {});
 	const client = new ActressNameSyncClient('http://unused.test');
 	const api = {
 		status: vi.spyOn(client, 'status').mockResolvedValue({

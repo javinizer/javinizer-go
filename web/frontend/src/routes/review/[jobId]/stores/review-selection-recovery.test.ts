@@ -1,12 +1,12 @@
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
+import { createQueryClientTracker } from '../../../../../test/harness/dom';
 import { createReviewTestClient } from '../../../../../test/harness/review';
-import type { QueryClient } from '@tanstack/svelte-query';
+import { mountReviewState } from '../../../../../test/harness/review-mount';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import type { BatchJobResponse, FileResult } from '$lib/api/types';
 import type { createReviewState } from './review-state.svelte';
-import Harness from '../../../../../test/harness/ReviewStateHarness.svelte';
 import Page from '../+page.svelte';
 
 vi.setConfig({ testTimeout: 20000 });
@@ -111,26 +111,13 @@ function ordinaryFailure(job: BatchJobResponse, id: string) {
 		(result) => result.status === 'completed',
 	).length;
 }
-const clients: QueryClient[] = [];
-function options() {
-	const client = createReviewTestClient(clients);
-	return { wrapper: QueryClientWrapper, wrapperProps: { client } };
-}
-async function mount() {
-	let state!: ReturnType<typeof createReviewState>;
-	render(
-		Harness,
-		{
-			jobId: 'selection-job',
-			capture: (s) => {
-				state = s;
-			},
-		},
-		options(),
-	);
-	await waitFor(() => expect(state.job?.id).toBe('selection-job'));
-	return state;
-}
+const tracker = createQueryClientTracker();
+const options = () => ({
+	wrapper: QueryClientWrapper,
+	wrapperProps: { client: createReviewTestClient(tracker.clients) },
+});
+const mount = async () =>
+	(await mountReviewState({ jobId: 'selection-job', clients: tracker.clients })).state;
 beforeEach(() => {
 	sessionStorage.clear();
 	localStorage.clear();
@@ -157,7 +144,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
-	clients.splice(0).forEach((client) => client.clear());
+	tracker.clear();
 	vi.restoreAllMocks();
 });
 

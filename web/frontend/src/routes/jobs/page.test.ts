@@ -1,20 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeBatchJob } from '$lib/test-fixtures';
 import { createReviewTestClient } from '../../../test/harness/review';
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, waitFor, within } from '@testing-library/svelte';
 import type { QueryClient } from '@tanstack/svelte-query';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
+import { renderWithQuery } from '../../../test/harness/dom';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
 import * as m from '$lib/paraglide/messages';
 import type { BatchJobResponse, Config } from '$lib/api/types';
 import JobsPage from './+page.svelte';
 
-vi.mock('svelte/transition', () => ({
-	fade: () => ({ duration: 0 }),
-	fly: () => ({ duration: 0 }),
-	scale: () => ({ duration: 0 }),
-}));
+vi.mock('svelte/transition', async () => {
+	const { noopTransitions } = await import('../../../test/harness/mocks');
+	return noopTransitions;
+});
 
 vi.mock('$app/stores', async () => {
 	const { writable } = await import('svelte/store');
@@ -83,7 +82,7 @@ describe('jobs page profile badges', () => {
 			],
 		});
 
-		const view = render(JobsPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+		const view = renderWithQuery(JobsPage, {}, client);
 
 		await waitFor(() => {
 			expect(view.queryByText('Anime 4K')).not.toBeNull();
@@ -143,7 +142,7 @@ describe('jobs page revert, pagination clamping, and error handling', () => {
 		);
 		const warningSpy = vi.spyOn(toastStore, 'warning');
 
-		const view = render(JobsPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+		const view = renderWithQuery(JobsPage, {}, client);
 
 		await waitFor(() => {
 			expect(view.queryByText('job-rev-')).not.toBeNull();
@@ -180,7 +179,7 @@ describe('jobs page revert, pagination clamping, and error handling', () => {
 		vi.spyOn(apiClient, 'cancelBatchJob').mockRejectedValue(new Error('cancel boom'));
 		const errorSpy = vi.spyOn(toastStore, 'error');
 
-		const view = render(JobsPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+		const view = renderWithQuery(JobsPage, {}, client);
 		const cancelBtn = await view.findByRole('button', { name: m.common_cancel() });
 		await fireEvent.click(cancelBtn);
 

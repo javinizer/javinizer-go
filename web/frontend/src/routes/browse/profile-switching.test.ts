@@ -1,7 +1,7 @@
-import { describe, it, expect, vi, beforeEach, afterEach, afterAll, beforeAll } from 'vitest';
-import { cleanup, render, fireEvent, waitFor } from '@testing-library/svelte';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import { readFileSync } from 'node:fs';
-import { createMemoryStorage, createTestQueryClient } from '$lib/test-setup';
+import { createTestQueryClient } from '$lib/test-setup';
 import {
 	deferred,
 	expectBrowserPath,
@@ -9,7 +9,8 @@ import {
 	makeBrowseResponse,
 	makeProfile as baseProfile,
 } from '$lib/test-fixtures';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
+import { radio, renderWithQuery, useMemoryStorage } from '../../../test/harness/dom';
+import { makeBrowseConfig } from '../../../test/harness/fixtures';
 import BrowsePage from './+page.svelte';
 import pageSource from './+page.svelte?raw';
 import planSource from './OperationPlan.svelte?raw';
@@ -51,31 +52,15 @@ vi.mock('$lib/stores/pending-scrape.svelte', () => ({
 		update: false,
 	})),
 }));
-vi.mock('$lib/stores/toast', () => ({
-	toastStore: {
-		success: vi.fn(),
-		error: vi.fn(),
-		info: vi.fn(),
-		warning: vi.fn(),
-		dismiss: vi.fn(),
-		clear: vi.fn(),
-	},
-}));
+vi.mock('$lib/stores/toast', async () => {
+	const { createToastMock } = await import('../../../test/harness/mocks');
+	return { toastStore: createToastMock() };
+});
 
 const STORAGE_KEY_SCRAPE_STATE = 'javinizer_browse_scrape_state';
 const STORAGE_KEY_PROFILE = 'javinizer_selected_profile';
 const STORAGE_KEY_INPUT = 'javinizer_input_path';
-
-const savedSession = (globalThis as { sessionStorage?: Storage }).sessionStorage;
-const savedLocal = (globalThis as { localStorage?: Storage }).localStorage;
-beforeAll(() => {
-	(globalThis as { sessionStorage?: Storage }).sessionStorage = createMemoryStorage();
-	(globalThis as { localStorage?: Storage }).localStorage = createMemoryStorage();
-});
-afterAll(() => {
-	(globalThis as { sessionStorage?: Storage }).sessionStorage = savedSession;
-	(globalThis as { localStorage?: Storage }).localStorage = savedLocal;
-});
+useMemoryStorage();
 
 const client = createTestQueryClient();
 const apiClient = vi.mocked((await import('$lib/api/client')).apiClient);
@@ -92,10 +77,7 @@ const mockBrowse = (path: string) =>
 	]);
 
 const renderPage = (props: Record<string, unknown> = {}) =>
-	render(BrowsePage, props, { wrapper: QueryClientWrapper, wrapperProps: { client } });
-
-const radio = (view: ReturnType<typeof renderPage>, name: string) =>
-	view.getByRole('radio', { name }) as HTMLInputElement;
+	renderWithQuery(BrowsePage, props, client);
 
 const endSession = () => {
 	cleanup();
@@ -120,15 +102,7 @@ beforeEach(() => {
 	document.cookie = `${BrowseBootstrapCookie}=; Max-Age=0; Path=/`;
 	sessionStorage.clear();
 	localStorage.clear();
-	apiClient.getConfig.mockResolvedValue({
-		output: {
-			folder_format: '',
-			file_format: '',
-			subfolder_format: [],
-			operation_mode: 'organize',
-		},
-		api: { security: { allowed_directories: [] } },
-	} as never);
+	apiClient.getConfig.mockResolvedValue(makeBrowseConfig('organize') as never);
 	apiClient.getScrapers.mockResolvedValue([
 		{ name: 'javbus', display_title: 'JavBus', enabled: true, options: {} },
 		{ name: 'r18dev', display_title: 'R18.dev', enabled: false, options: {} },

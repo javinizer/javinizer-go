@@ -11,12 +11,10 @@ import type { Movie, SettingsConfig } from '$lib/api/types';
 
 vi.mock('$app/environment', () => ({ browser: true }));
 
-vi.mock('svelte/transition', () => ({
-	fade: () => ({ duration: 0 }),
-	fly: () => ({ duration: 0 }),
-	slide: () => ({ duration: 0 }),
-	scale: () => ({ duration: 0 }),
-}));
+vi.mock('svelte/transition', async () => {
+	const { noopTransitions } = await import('../../../test/harness/mocks');
+	return noopTransitions;
+});
 
 vi.mock('svelte/animate', () => ({
 	flip: () => ({ duration: 0 }),

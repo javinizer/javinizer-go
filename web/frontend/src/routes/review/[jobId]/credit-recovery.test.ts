@@ -1,9 +1,13 @@
-import { cleanup, configure, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { cleanup, configure, fireEvent, waitFor } from '@testing-library/svelte';
 import { createReviewTestClient } from '../../../../test/harness/review';
+import {
+	createQueryClientTracker,
+	renderWithQuery,
+	stubElementAnimations,
+} from '../../../../test/harness/dom';
+import { makeCollision } from '../../../../test/harness/fixtures';
 import { deferred, makeBatchJob, makeFileResult, makeMovie } from '$lib/test-fixtures';
-import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import type { BatchJobResponse } from '$lib/api/types';
 import Page from './+page.svelte';
@@ -78,11 +82,8 @@ const setRoute = (jobId = 'credit-job', view = 'detail') =>
 		url: new URL(`http://localhost/review/${jobId}?view=${view}`),
 	});
 
-const clients: QueryClient[] = [];
-function mount() {
-	const client = createReviewTestClient(clients);
-	return render(Page, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
-}
+const tracker = createQueryClientTracker();
+const mount = () => renderWithQuery(Page, {}, createReviewTestClient(tracker.clients));
 
 vi.setConfig({ testTimeout: 30000 });
 configure({ asyncUtilTimeout: 5000 });
@@ -91,14 +92,7 @@ beforeEach(() => {
 	setRoute();
 	localStorage.clear();
 	sessionStorage.clear();
-	Object.defineProperty(Element.prototype, 'animate', {
-		configurable: true,
-		value: () => ({ cancel: vi.fn(), finished: Promise.resolve(), onfinish: null }),
-	});
-	Object.defineProperty(Element.prototype, 'getAnimations', {
-		configurable: true,
-		value: () => [],
-	});
+	stubElementAnimations();
 	vi.spyOn(apiClient, 'reviewVideoCollisions').mockResolvedValue({
 		items: [],
 		new: 1,
@@ -117,24 +111,20 @@ beforeEach(() => {
 	] as never);
 	vi.spyOn(apiClient, 'listCollisions').mockResolvedValue({
 		collisions: [
-			{
-				id: 1,
+			makeCollision({
 				credit_id: 41,
 				movie_content_id: 'mov001',
 				field: 'credited_name',
 				reported_value: 'Scraped Name',
 				canonical_value: 'Catalog Name',
-				status: 'open',
-				occurrences: 1,
-				current_actress_id: 7,
 				allowed_resolutions: ['keep_identity', 'adopt_canonical'],
-			},
+			}),
 		],
 	});
 });
 afterEach(() => {
 	cleanup();
-	clients.splice(0).forEach((c) => c.clear());
+	tracker.clear();
 	vi.restoreAllMocks();
 });
 

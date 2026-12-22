@@ -1,14 +1,12 @@
-import { cleanup, render, waitFor } from '@testing-library/svelte';
+import { cleanup, waitFor } from '@testing-library/svelte';
 import { deferred } from '$lib/test-fixtures';
-import { createReviewTestClient, makeSingleReviewJob } from '../../../../../test/harness/review';
-import type { QueryClient } from '@tanstack/svelte-query';
+import { createQueryClientTracker } from '../../../../../test/harness/dom';
+import { makeSingleReviewJob } from '../../../../../test/harness/review';
+import { mountReviewState } from '../../../../../test/harness/review-mount';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiClient } from '$lib/api/client';
 import type { BatchJobResponse, VideoCollision, VideoCollisionReport } from '$lib/api/types';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import type { createOrganizeController } from '../logic/organize-controller';
-import type { createReviewState } from './review-state.svelte';
-import Harness from '../../../../../test/harness/ReviewStateHarness.svelte';
 
 type RefreshResult = { data?: BatchJobResponse; error?: Error };
 const boundary = vi.hoisted(() => ({
@@ -48,24 +46,14 @@ vi.mock('../logic/organize-controller', async (importOriginal) => {
 	};
 });
 
-const clients: QueryClient[] = [];
+const tracker = createQueryClientTracker();
 const filePath = '/synthetic/movie.mp4';
 const recoveryKey = 'javinizer.review.applyRecovery.a';
 
 const fixture = (id = 'a', title = 'Initial movie'): BatchJobResponse =>
 	makeSingleReviewJob(id, { title });
 
-async function mount() {
-	const client = createReviewTestClient(clients);
-	let state!: ReturnType<typeof createReviewState>;
-	const view = render(
-		Harness,
-		{ jobId: 'a', capture: (value) => (state = value) },
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-	);
-	await waitFor(() => expect(state.job?.id).toBe('a'));
-	return { state, view };
-}
+const mount = () => mountReviewState({ jobId: 'a', clients: tracker.clients });
 
 beforeEach(() => {
 	boundary.refetch = null;
@@ -79,7 +67,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
-	clients.splice(0).forEach((client) => client.clear());
+	tracker.clear();
 	vi.restoreAllMocks();
 	localStorage.clear();
 	sessionStorage.clear();

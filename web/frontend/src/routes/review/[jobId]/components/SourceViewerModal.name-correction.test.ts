@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '$lib/api/client';
+import { stubElementAnimations } from '../../../../../test/harness/dom';
 import type { ScraperResult } from '$lib/api/types';
 import SourceViewerModal from './SourceViewerModal.svelte';
 
@@ -39,12 +40,7 @@ const results: ScraperResult[] = [
 		],
 	},
 ];
-beforeEach(() => {
-	Object.defineProperty(Element.prototype, 'animate', {
-		configurable: true,
-		value: () => ({ cancel: vi.fn(), finished: Promise.resolve(), onfinish: null }),
-	});
-});
+beforeEach(stubElementAnimations);
 afterEach(() => {
 	cleanup();
 	vi.restoreAllMocks();

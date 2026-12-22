@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createTestQueryClient } from '$lib/test-setup';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { createTrackedQueryClient, renderWithQuery } from '../../../test/harness/dom';
+import { makeDumpStatus } from '../../../test/harness/fixtures';
+import { cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import type { QueryClient } from '@tanstack/svelte-query';
 import { apiClient } from '$lib/api/client';
 import type { Config } from '$lib/api/types';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import SettingsPage from './+page.svelte';
 import GenresPage from '../genres/+page.svelte';
 
@@ -21,19 +21,15 @@ vi.mock('$lib/api/client', () => ({
 		listFavoriteGenres: vi.fn(),
 	},
 }));
-vi.mock('svelte/transition', () => ({
-	fly: () => ({ duration: 0 }),
-	fade: () => ({ duration: 0 }),
-	slide: () => ({ duration: 0 }),
-	scale: () => ({ duration: 0 }),
-}));
+vi.mock('svelte/transition', async () => {
+	const { noopTransitions } = await import('../../../test/harness/mocks');
+	return noopTransitions;
+});
 
 let client: QueryClient;
 beforeEach(() => {
 	vi.resetAllMocks();
-	client = createTestQueryClient({
-		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-	});
+	client = createTrackedQueryClient();
 	vi.mocked(apiClient.getConfig).mockResolvedValue({
 		scrapers: {},
 		metadata: { genre_replacement: { enabled: true, auto_add: false } },
@@ -46,12 +42,9 @@ beforeEach(() => {
 		source: 'disabled',
 	} as Awaited<ReturnType<typeof apiClient.getVersionStatus>>);
 	vi.mocked(apiClient.listTokens).mockResolvedValue({ tokens: [], count: 0 });
-	vi.mocked(apiClient.r18dev.getDumpStatus).mockResolvedValue({
-		present: false,
-		running: false,
-		enabled: false,
-		path: '',
-	});
+	vi.mocked(apiClient.r18dev.getDumpStatus).mockResolvedValue(
+		makeDumpStatus({ enabled: false, path: '' }),
+	);
 });
 afterEach(() => {
 	cleanup();
@@ -59,7 +52,7 @@ afterEach(() => {
 });
 
 it('keeps inline genre switches and links to the dedicated manager without fetching rules', async () => {
-	const view = render(SettingsPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+	const view = renderWithQuery(SettingsPage, {}, client);
 	const section = await view.findByRole('button', { name: /^Genre Replacements/ });
 	await fireEvent.click(section);
 
@@ -99,7 +92,7 @@ it('renders and filters replacement rules on the dedicated genre manager', async
 		favorites: ['Sample favorite'],
 		count: 1,
 	});
-	const view = render(GenresPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+	const view = renderWithQuery(GenresPage, {}, client);
 	await view.findByText('Sample original', { exact: true });
 	expect(view.getByText('Sample replacement', { exact: true })).toBeTruthy();
 	expect(view.getByText('Sample ignored', { exact: true })).toBeTruthy();

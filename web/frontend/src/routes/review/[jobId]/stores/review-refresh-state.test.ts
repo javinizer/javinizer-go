@@ -1,51 +1,25 @@
-import { render, waitFor, cleanup } from '@testing-library/svelte';
+import { waitFor, cleanup } from '@testing-library/svelte';
 import { onlineManager } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
-import { createReviewTestClient } from '../../../../../test/harness/review';
-import { deferred, makeBatchJob, makeFileResult, makeMovie } from '$lib/test-fixtures';
+import { makeEvidenceReport } from '../../../../../test/harness/fixtures';
+import { mountReviewState } from '../../../../../test/harness/review-mount';
+import { makeSingleReviewJob } from '../../../../../test/harness/review';
+import { deferred } from '$lib/test-fixtures';
 import type { BatchJobResponse } from '$lib/api/types';
 import type { createReviewState } from './review-state.svelte';
-import Harness from '../../../../../test/harness/ReviewStateHarness.svelte';
 
 vi.mock('$lib/query/queries', () => ({ createConfigQuery: () => ({ data: null }) }));
 vi.mock('$lib/stores/websocket', () => ({
 	websocketStore: { subscribe: () => () => {}, clearMessages: vi.fn() },
 }));
 
-async function mount(jobId = 'job-a', setDestination = false) {
-	const client = createReviewTestClient();
-	let state!: ReturnType<typeof createReviewState>;
-	const view = render(
-		Harness,
-		{
-			jobId,
-			capture: (s: ReturnType<typeof createReviewState>) => {
-				state = s;
-			},
-		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-	);
-	await waitFor(() => expect(state.job?.id).toBe(jobId));
-	if (setDestination) state.destinationPath = '/synthetic/destination';
-	return { client, state, view };
-}
+const mount = (jobId = 'job-a', setDestination = false) =>
+	mountReviewState({ jobId, ...(setDestination ? { destination: '/synthetic/destination' } : {}) });
 
 const job = (id: string): BatchJobResponse =>
-	makeBatchJob({
-		id,
-		results: {
-			[`/${id}.mp4`]: makeFileResult({
-				file_path: `/${id}.mp4`,
-				result_id: id,
-				movie_id: id,
-				revision: 1,
-				movie: makeMovie({ id, title: `Title ${id}`, actresses: [], credits: [] }),
-			}),
-		},
-	});
+	makeSingleReviewJob(id, { filePath: `/${id}.mp4`, title: `Title ${id}` });
 
 const applyFor = (op: 'organize' | 'update', state: ReturnType<typeof createReviewState>) =>
 	op === 'organize' ? state.organizeAll() : state.updateAll();
@@ -321,7 +295,7 @@ it.each([false, true])(
 		const path = '/job-a.mp4';
 		vi.spyOn(apiClient, 'getBatchJob').mockResolvedValue(initial);
 		const { client, state } = await mount('job-a');
-		const report = { outcome: 'evidence_available', admitted_at: 'stored', snapshot_digest: 'A' };
+		const report = makeEvidenceReport('A');
 		const latest = structuredClone(initial);
 		latest.results[path].revision = 3;
 		latest.results[path].offline_evidence = present ? report : undefined;

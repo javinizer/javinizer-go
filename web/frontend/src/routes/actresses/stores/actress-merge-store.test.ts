@@ -1,9 +1,7 @@
-import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { createTestQueryClient } from '$lib/test-setup';
-import type { QueryClient } from '@tanstack/svelte-query';
+import { cleanup, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
+import { createQueryClientTracker, renderWithQuery } from '../../../../test/harness/dom';
 import { apiClient } from '$lib/api/client';
 import type {
 	Actress,
@@ -15,7 +13,7 @@ import type {
 import { createActressStore } from './actress-store.svelte';
 import Harness from '../../../../test/harness/ActressStoreHarness.svelte';
 
-const clients: QueryClient[] = [];
+const tracker = createQueryClientTracker();
 const records: Actress[] = [
 	{ id: 1, first_name: 'Target', dmm_id: 0, last_name: '', japanese_name: '', thumb_url: '' },
 	{
@@ -89,24 +87,21 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
-	clients.splice(0).forEach((client) => client.clear());
+	tracker.clear();
 	vi.restoreAllMocks();
 });
 
 async function mount(ids = [1, 2]) {
-	const client = createTestQueryClient({
-		defaultOptions: { queries: { retry: false, gcTime: 0 } },
-	});
-	clients.push(client);
+	const client = tracker.create();
 	let store!: ReturnType<typeof createActressStore>;
-	render(
+	renderWithQuery(
 		Harness,
 		{
-			capture: (value) => {
+			capture: (value: ReturnType<typeof createActressStore>) => {
 				store = value;
 			},
 		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
+		client,
 	);
 	await waitFor(() => expect(store.total).toBe(3));
 	flushSync(() => {

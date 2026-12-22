@@ -8,35 +8,14 @@ import type {
 	PosterFromURLResponse,
 } from '$lib/api/types';
 import { deferred, makeBatchJob, makeFileResult, makeMovie as baseMovie } from '$lib/test-fixtures';
+import { makeEvidenceReport } from '../../../../../test/harness/fixtures';
 import type { PosterCropState, PosterPreviewOverride } from '../review-utils';
 import { overlayFieldOverride } from './overlay-field-override';
 
-type TestMutationOptions = {
-	mutationFn: (variables: unknown) => Promise<unknown>;
-	onSuccess?: (data: unknown, variables: unknown, context: unknown) => Promise<void> | void;
-	onError?: (error: unknown, variables: unknown, context: unknown) => Promise<void> | void;
-};
-
-vi.mock('@tanstack/svelte-query', () => ({
-	createMutation: (getOptions: () => TestMutationOptions) => {
-		const options = getOptions();
-		return {
-			mutate: vi.fn(),
-			mutateAsync: async (variables: unknown) => {
-				try {
-					const data = await options.mutationFn(variables);
-					await options.onSuccess?.(data, variables, undefined);
-					return data;
-				} catch (error) {
-					await options.onError?.(error, variables, undefined);
-					throw error;
-				}
-			},
-			reset: vi.fn(),
-			isPending: false,
-		};
-	},
-}));
+vi.mock('@tanstack/svelte-query', async () => {
+	const { createMutationMock } = await import('../../../../../test/harness/mocks');
+	return { createMutation: createMutationMock() };
+});
 
 import { createReviewMutations } from './review-mutations.svelte';
 
@@ -242,12 +221,7 @@ describe('review mutations route-change, conflict, bulk, and exclude', () => {
 					}),
 				},
 			});
-			const report = {
-				outcome: 'evidence_available' as const,
-				admitted_at: 'stored',
-				snapshot_digest: 'A',
-				observations: [],
-			};
+			const report = makeEvidenceReport('A');
 			const req = deferred<unknown>();
 			const edited = new Map([
 				[file, baseMovie({ id: 'EVIDENCE-001', poster_crop_source_full: true })],

@@ -1,25 +1,20 @@
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
-import { createTestQueryClient } from '$lib/test-setup';
-import type { QueryClient } from '@tanstack/svelte-query';
+import { cleanup, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
+import {
+	createQueryClientTracker,
+	renderWithQuery,
+	stubElementAnimations,
+} from '../../../test/harness/dom';
 import { apiClient } from '$lib/api/client';
 import Page from './+page.svelte';
 import { ACTRESS_SORT_STORAGE_KEY } from './sort-preferences';
 vi.mock('$lib/query/queries', () => ({
 	createConfigQuery: () => ({ data: { output: {}, metadata: {} } }),
 }));
-const clients: QueryClient[] = [];
+const tracker = createQueryClientTracker();
 beforeEach(() => {
 	localStorage.clear();
-	Object.defineProperty(Element.prototype, 'animate', {
-		configurable: true,
-		value: () => ({ cancel: vi.fn(), finished: Promise.resolve(), onfinish: null }),
-	});
-	Object.defineProperty(Element.prototype, 'getAnimations', {
-		configurable: true,
-		value: () => [],
-	});
+	stubElementAnimations();
 	vi.spyOn(apiClient, 'listActresses').mockResolvedValue({
 		actresses: [],
 		total: 0,
@@ -31,7 +26,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
-	clients.splice(0).forEach((c) => c.clear());
+	tracker.clear();
 	vi.restoreAllMocks();
 	localStorage.clear();
 });
@@ -40,11 +35,7 @@ it('mounts persisted sorting and wires all catalog filters through the rendered 
 		ACTRESS_SORT_STORAGE_KEY,
 		JSON.stringify({ sortBy: 'dmm_id', sortOrder: 'desc' }),
 	);
-	const client = createTestQueryClient({
-		defaultOptions: { queries: { retry: false, gcTime: 0 } },
-	});
-	clients.push(client);
-	const view = render(Page, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+	const view = renderWithQuery(Page, {}, tracker.create());
 	await waitFor(() =>
 		expect(apiClient.listActresses).toHaveBeenLastCalledWith({
 			limit: 20,
@@ -104,9 +95,7 @@ it('distinguishes form reset from search clear on a filtered search page', async
 		}));
 		return { actresses, count: 20, total: 60, limit: 20, offset };
 	});
-	const client = createTestQueryClient();
-	clients.push(client);
-	const view = render(Page, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+	const view = renderWithQuery(Page, {}, tracker.create());
 	const last = () => vi.mocked(apiClient.listActresses).mock.lastCall?.[0];
 	await waitFor(() => expect(view.getByText('Catalog 1', { exact: true })).toBeTruthy());
 	const filter = view.getByRole('combobox', { name: 'Filter actresses' });

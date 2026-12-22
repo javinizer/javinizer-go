@@ -1,14 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTestQueryClient } from '$lib/test-setup';
-import { makeBaseConfig, makeProfile as makeBaseProfile } from '$lib/test-fixtures';
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
+import { createTrackedQueryClient, renderWithQuery } from '../../../test/harness/dom';
+import { makeAvailableScrapers, makeDumpStatus } from '../../../test/harness/fixtures';
+import { cleanup, fireEvent, waitFor, within } from '@testing-library/svelte';
 import type { QueryClient } from '@tanstack/svelte-query';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
 import { confirmDialog } from '$lib/stores/dialog.svelte';
 import { saveYamlFile } from '$lib/utils/download';
-import * as m from '$lib/paraglide/messages';
+import { makeBaseConfig, makeProfile as makeBaseProfile } from '$lib/test-fixtures';
 import type { Config, ProfileResponse } from '$lib/api/types';
 import SettingsPage from './+page.svelte';
 
@@ -29,9 +28,10 @@ vi.mock('$lib/api/client', () => ({
 		importProfile: vi.fn(),
 	},
 }));
-vi.mock('$lib/stores/toast', () => ({
-	toastStore: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
-}));
+vi.mock('$lib/stores/toast', async () => {
+	const { createToastMock } = await import('../../../test/harness/mocks');
+	return { toastStore: createToastMock() };
+});
 vi.mock('$lib/stores/dialog.svelte', () => ({ confirmDialog: vi.fn() }));
 vi.mock('$lib/utils/download', () => ({ saveYamlFile: vi.fn() }));
 vi.mock('$app/stores', async () => {
@@ -44,12 +44,10 @@ vi.mock('$app/navigation', () => ({
 	invalidateAll: vi.fn(),
 	replaceState: vi.fn(),
 }));
-vi.mock('svelte/transition', () => ({
-	fly: () => ({ duration: 0 }),
-	fade: () => ({ duration: 0 }),
-	slide: () => ({ duration: 0 }),
-	scale: () => ({ duration: 0 }),
-}));
+vi.mock('svelte/transition', async () => {
+	const { noopTransitions } = await import('../../../test/harness/mocks');
+	return noopTransitions;
+});
 
 const pageStore = (await import('$app/stores')).page as unknown as {
 	set: (value: {
@@ -106,71 +104,15 @@ const makeProfile = (overrides: Partial<ProfileResponse> = {}): ProfileResponse 
 		...overrides,
 	});
 
-const AVAILABLE_SCRAPERS = {
-	scrapers: [
-		{
-			name: 'r18dev',
-			display_title: 'R18.dev',
-			enabled: true,
-			options: [
-				{
-					key: 'language',
-					label: 'Language',
-					description: 'Metadata language',
-					type: 'select',
-					default: 'en',
-					choices: [
-						{ value: 'en', label: 'English' },
-						{ value: 'ja', label: 'Japanese' },
-					],
-				},
-				{ key: 'user_agent', label: 'User-Agent', description: 'UA override', type: 'string' },
-				{ key: 'proxy.enabled', label: 'Proxy Enabled', description: 'Use proxy', type: 'boolean' },
-				{ key: 'proxy.profile', label: 'Proxy Profile', description: 'Profile', type: 'select' },
-				{
-					key: 'download_proxy.enabled',
-					label: 'DL Proxy',
-					description: 'DL proxy',
-					type: 'boolean',
-				},
-			],
-		},
-		{
-			name: 'dmm',
-			display_title: 'DMM/Fanza',
-			enabled: true,
-			options: [
-				{ key: 'use_browser', label: 'Use Browser', description: 'Use browser', type: 'boolean' },
-				{
-					key: 'scrape_actress',
-					label: 'Scrape Actress',
-					description: 'Scrape actress',
-					type: 'boolean',
-				},
-				{
-					key: 'placeholder_threshold',
-					label: 'Placeholder Threshold',
-					description: 'KB threshold',
-					type: 'number',
-					default: 10,
-				},
-				{ key: 'api_key', label: 'API Key', description: 'Secret key', type: 'password' },
-				{ key: 'base_url', label: 'Base URL', description: 'Endpoint', type: 'string' },
-				{ key: 'cookies', label: 'Cookies', description: 'Session cookies', type: 'string' },
-				{ key: 'proxy.enabled', label: 'Proxy Enabled', description: 'Use proxy', type: 'boolean' },
-			],
-		},
-	],
-};
+import * as m from '$lib/paraglide/messages';
+const AVAILABLE_SCRAPERS = makeAvailableScrapers();
 
 let client: QueryClient;
 
 beforeEach(() => {
 	vi.resetAllMocks();
 	pageStore.set({ url: { pathname: '/settings' } });
-	client = createTestQueryClient({
-		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-	});
+	client = createTrackedQueryClient();
 	vi.mocked(apiClient.getConfig).mockResolvedValue(editorBaseConfig());
 	vi.mocked(apiClient.getAvailableScrapers).mockResolvedValue(AVAILABLE_SCRAPERS);
 	vi.mocked(apiClient.getVersionStatus).mockResolvedValue({
@@ -179,12 +121,9 @@ beforeEach(() => {
 		source: 'disabled',
 	} as never);
 	vi.mocked(apiClient.listTokens).mockResolvedValue({ tokens: [], count: 0 });
-	vi.mocked(apiClient.r18dev.getDumpStatus).mockResolvedValue({
-		present: false,
-		running: false,
-		enabled: false,
-		path: '',
-	});
+	vi.mocked(apiClient.r18dev.getDumpStatus).mockResolvedValue(
+		makeDumpStatus({ enabled: false, path: '' }),
+	);
 	vi.mocked(apiClient.autocompletePath).mockResolvedValue({
 		total: 0,
 		input_path: '',
@@ -201,8 +140,7 @@ afterEach(() => {
 	client.clear();
 });
 
-const renderPage = () =>
-	render(SettingsPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+const renderPage = () => renderWithQuery(SettingsPage, {}, client);
 
 async function selectProfile(view: ReturnType<typeof renderPage>, id = 'prof-1') {
 	const select = (await view.findByLabelText(m.common_profile())) as HTMLSelectElement;
@@ -309,9 +247,7 @@ describe('Settings Profile Editor', () => {
 
 		cleanup();
 		client.clear();
-		client = createTestQueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
+		client = createTrackedQueryClient();
 		vi.mocked(toastStore.error).mockClear();
 		pageStore.set({
 			url: {

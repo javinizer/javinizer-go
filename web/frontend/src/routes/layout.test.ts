@@ -4,6 +4,7 @@ import { tick } from 'svelte';
 import Layout from './+layout.svelte';
 import { toastStore } from '$lib/stores/toast';
 import { deferred } from '$lib/test-fixtures';
+import { stubResizeObserver } from '../../test/harness/dom';
 import type { AuthStatusResponse } from '$lib/api/types';
 import {
 	BrowseBootstrapCookie,
@@ -58,13 +59,7 @@ const apiClient = vi.mocked((await import('$lib/api/client')).apiClient);
 const websocket = await import('$lib/stores/websocket');
 const bgJob = await import('$lib/stores/background-job.svelte');
 
-if (typeof globalThis.ResizeObserver === 'undefined') {
-	globalThis.ResizeObserver = class {
-		observe() {}
-		unobserve() {}
-		disconnect() {}
-	} as unknown as typeof ResizeObserver;
-}
+stubResizeObserver();
 
 const uninitializedStatus = () =>
 	({ initialized: false, authenticated: false, username: null }) as never;

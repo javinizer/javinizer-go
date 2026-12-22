@@ -1,9 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { createTestQueryClient } from '$lib/test-setup';
-import { render } from '@testing-library/svelte';
 import { readable } from 'svelte/store';
+import { renderWithQuery } from '../../test/harness/dom';
 import HomePage from './+page.svelte';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { GITHUB_REPO_URL } from '$lib/constants/links';
 
 vi.mock('$lib/api/client', () => ({
@@ -56,15 +54,7 @@ describe('Home dashboard', () => {
 	});
 
 	it('renders an external GitHub repository link in the footer', () => {
-		const client = createTestQueryClient();
-		const { getByRole } = render(
-			HomePage,
-			{},
-			{
-				wrapper: QueryClientWrapper,
-				wrapperProps: { client },
-			},
-		);
+		const { getByRole } = renderWithQuery(HomePage);
 
 		const link = getByRole('link', { name: 'GitHub' });
 		expect(link.getAttribute('href')).toBe(GITHUB_REPO_URL);
