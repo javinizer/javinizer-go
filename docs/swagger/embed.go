@@ -3,18 +3,22 @@ package swagger
 import (
 	_ "embed"
 	"encoding/json"
+
+	"github.com/swaggo/swag"
 )
 
-// swaggerJSON embeds the OpenAPI spec so the binary serves it without
-// depending on a filesystem path (fixes Windows where CWD != exe dir).
-//
 //go:embed swagger.json
 var swaggerJSON []byte
+
+type embeddedSpec struct{}
+
+func (embeddedSpec) ReadDoc() string { return string(swaggerJSON) }
 
 func init() {
 	if !json.Valid(swaggerJSON) {
 		panic("swagger: embedded swagger.json is not valid JSON")
 	}
+	swag.Register("swagger", embeddedSpec{})
 }
 
 // SwaggerJSON returns a copy of the embedded OpenAPI specification.

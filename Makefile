@@ -299,16 +299,14 @@ vuln:
 # Generate Swagger API documentation
 swagger:
 	@echo "Generating Swagger documentation..."
-	@export PATH=$$PATH:$$(go env GOPATH)/bin && swag init -g cmd/javinizer/commands/api/command.go -o docs/swagger --parseDependency --parseInternal
+	@export PATH=$$PATH:$$(go env GOPATH)/bin && swag init -g cmd/javinizer/commands/api/command.go -o docs/swagger --outputTypes json --parseDependency --parseInternal
 	@echo "✅ Swagger documentation generated"
 	@echo "   - docs/swagger/swagger.json ($(shell wc -l < docs/swagger/swagger.json) lines)"
-	@echo "   - docs/swagger/swagger.yaml ($(shell wc -l < docs/swagger/swagger.yaml) lines)"
-	@echo "   - docs/swagger/docs.go ($(shell wc -l < docs/swagger/docs.go) lines)"
 
 # Check if swagger documentation is up to date
 check-swagger:
 	@echo "Checking Swagger documentation..."
-	@export PATH=$$PATH:$$(go env GOPATH)/bin && swag init -g cmd/javinizer/commands/api/command.go -o docs/swagger --parseDependency --parseInternal
+	@export PATH=$$PATH:$$(go env GOPATH)/bin && swag init -g cmd/javinizer/commands/api/command.go -o docs/swagger --outputTypes json --parseDependency --parseInternal
 	@if ! git diff --quiet -- docs/swagger/; then \
 		echo "❌ Swagger documentation is out of date"; \
 		echo "Run 'make swagger' and commit the changes"; \
