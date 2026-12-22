@@ -16,38 +16,35 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-func TestMockScrapersAndRepos(t *testing.T) {
+func TestMockScrapersReposAndAuth(t *testing.T) {
+	ctx := context.Background()
 	s := NewMockScraperWithResults("mock", true, &models.ScraperResult{Title: "Test Movie", Source: "mock"}, nil)
 	assert.Equal(t, "mock", s.Name())
 	assert.True(t, s.IsEnabled())
-	sr, err := s.Search(context.Background(), "TEST-001")
+	sr, err := s.Search(ctx, "TEST-001")
 	require.NoError(t, err)
 	assert.Equal(t, "TEST-001", sr.ID)
 	assert.Equal(t, "Test Movie", sr.Title)
-	u, err := s.GetURL(context.Background(), "TEST-001")
+	u, err := s.GetURL(ctx, "TEST-001")
 	assert.NoError(t, err)
 	assert.Empty(t, u)
 	assert.NotNil(t, s.Config())
 	assert.NoError(t, s.Close())
-
-	_, err = NewMockScraperWithResults("err", true, nil, assert.AnError).Search(context.Background(), "TEST-001")
+	_, err = NewMockScraperWithResults("err", true, nil, assert.AnError).Search(ctx, "TEST-001")
 	assert.Error(t, err)
 	assert.NotNil(t, NewMockMovieRepo(t))
 	assert.NotNil(t, NewMockActressRepo(t))
 	InitTestWebSocket(t, core.NewRuntimeState())
 	CleanupServerHub(t, (*core.APIRuntime)(nil))
-}
 
-func TestNoOpAuth_InterfaceMethods(t *testing.T) {
 	a := NoOpAuth{}
-	ctx := context.Background()
 	assert.Equal(t, time.Hour, a.SessionTTL())
 	assert.Equal(t, 30*24*time.Hour, a.PersistentSessionTTL())
 	assert.True(t, a.IsInitialized())
 	assert.True(t, a.IsDisabled())
-	u, err := a.AuthenticateSession("s")
+	user, err := a.AuthenticateSession("s")
 	assert.NoError(t, err)
-	assert.NotEmpty(t, u)
+	assert.NotEmpty(t, user)
 	assert.NoError(t, a.Setup("u", "p"))
 	sid, err := a.Login("u", "p", false)
 	assert.NoError(t, err)
@@ -72,9 +69,7 @@ func TestCleanupAndClosePaths(t *testing.T) {
 
 	manual := &core.APIDeps{}
 	rt := GetTestRuntime(manual)
-	ctx := rt.ServerCtx()
-	done := rt.TrackBackgroundTask()
-	joined := make(chan struct{})
+	ctx, done, joined := rt.ServerCtx(), rt.TrackBackgroundTask(), make(chan struct{})
 	go func() { defer done(); <-ctx.Done(); close(joined) }()
 	CleanupServerHub(t, rt)
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
@@ -88,8 +83,7 @@ func TestCleanupAndClosePaths(t *testing.T) {
 	CleanupServerHub(t, rt)
 
 	other := &core.APIDeps{}
-	old := core.NewAPIRuntime(other)
-	repl := GetTestRuntime(other)
+	old, repl := core.NewAPIRuntime(other), GetTestRuntime(other)
 	CleanupServerHub(t, old)
 	stored, exists := runtimeMap.Load(other)
 	require.True(t, exists)
@@ -105,8 +99,7 @@ func TestDrainBackgroundTasks(t *testing.T) {
 	drainBackgroundTasks(t, rt, 5*time.Second)
 	assert.Less(t, time.Since(start), 500*time.Millisecond)
 
-	release, drained := make(chan struct{}), make(chan struct{})
-	done := rt.TrackBackgroundTask()
+	release, drained, done := make(chan struct{}), make(chan struct{}), rt.TrackBackgroundTask()
 	go func() { <-release; done() }()
 	go func() { drainBackgroundTasks(t, rt, 10*time.Second); close(drained) }()
 	select {

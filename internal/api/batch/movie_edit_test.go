@@ -1,18 +1,15 @@
 package batch
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"image"
 	"image/color"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -38,65 +35,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-type fmtErrString string
-
-func (e fmtErrString) Error() string { return string(e) }
-
-type cropExpectedIdentityFailFs struct {
-	afero.Fs
-	target string
-}
-
-func (f *cropExpectedIdentityFailFs) Open(name string) (afero.File, error) {
-	if name == f.target {
-		return nil, errors.New("source identity read failed")
-	}
-	return f.Fs.Open(name)
-}
-
-type cropExpectedIdentityRotateFs struct {
-	afero.Fs
-	target      string
-	replacement []byte
-	opens       atomic.Int32
-}
-
-func (f *cropExpectedIdentityRotateFs) Open(name string) (afero.File, error) {
-	if name == f.target && f.opens.Add(1) == 2 {
-		_ = afero.WriteFile(f.Fs, name, f.replacement, 0o644)
-	}
-	return f.Fs.Open(name)
-}
-
-type stubMovieLookup struct {
-	result   *resultstore.MovieResult
-	filePath string
-}
-
-func (s *stubMovieLookup) FindFilePathsForMovieID(string) []string { return nil }
-func (s *stubMovieLookup) FindMovieResultForMovieID(string) (*resultstore.MovieResult, error) {
-	return s.result, nil
-}
-func (s *stubMovieLookup) GetMovieResultsForMovieID(string) []*resultstore.MovieResult { return nil }
-func (s *stubMovieLookup) GetFileMatchInfosForMovieID(string) []models.FileMatchInfo   { return nil }
-func (s *stubMovieLookup) GetFileResultByResultID(rid string) (*resultstore.MovieResult, string, bool) {
-	if s.result != nil && s.result.ResultID == rid {
-		return s.result, s.filePath, true
-	}
-	return nil, "", false
-}
-func (s *stubMovieLookup) GetProvenance(string) *resultstore.ProvenanceData { return nil }
-
-type uncAdmissionFS struct {
-	afero.Fs
-	statPaths []string
-}
-
-func (fs *uncAdmissionFS) Stat(name string) (os.FileInfo, error) {
-	fs.statPaths = append(fs.statPaths, name)
-	return nil, os.ErrPermission
-}
-
 func previewCastView(m *models.Movie, version string) *contracts.MovieView {
 	v := contracts.MovieViewFromModel(m)
 	v.CastVersion = version
@@ -104,14 +42,11 @@ func previewCastView(m *models.Movie, version string) *contracts.MovieView {
 }
 
 func TestBatchExcludeAndRescrapeValidationLimits(t *testing.T) {
-	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
-	rt := testkit.GetTestRuntime(deps)
+	rt := testkit.GetTestRuntime(createTestDeps(t, config.DefaultConfig(nil, nil), ""))
 	r := gin.New()
 	r.POST("/batch/:id/movies/batch-exclude", batchExcludeMovies(rt))
 	r.POST("/batch/:id/movies/batch-rescrape", batchRescrapeMovies(rt))
-
-	tooManyEx := make([]string, bulkExcludeMaxMovies+1)
-	tooManyRe := make([]string, 101)
+	tooManyEx, tooManyRe := make([]string, bulkExcludeMaxMovies+1), make([]string, 101)
 	for i := range tooManyEx {
 		tooManyEx[i] = "MOV-001"
 	}
@@ -119,14 +54,13 @@ func TestBatchExcludeAndRescrapeValidationLimits(t *testing.T) {
 		tooManyRe[i] = "MOV-001"
 	}
 	for _, tc := range []struct {
-		name, path string
-		body       any
-		substr     string
+		name, path, substr string
+		body               any
 	}{
-		{"exclude empty", "/batch/some-job/movies/batch-exclude", contracts.BatchExcludeRequest{ResultIDs: []string{}}, "must not be empty"},
-		{"exclude invalid json", "/batch/job1/movies/batch-exclude", "not json", ""},
-		{"exclude too many", "/batch/some-job/movies/batch-exclude", contracts.BatchExcludeRequest{ResultIDs: tooManyEx}, "must not exceed"},
-		{"rescrape too many", "/batch/some-job/movies/batch-rescrape", contracts.BulkRescrapeRequest{MovieIDs: tooManyRe}, "must not exceed"},
+		{"exclude empty", "/batch/some-job/movies/batch-exclude", "must not be empty", contracts.BatchExcludeRequest{ResultIDs: []string{}}},
+		{"exclude invalid json", "/batch/job1/movies/batch-exclude", "", "not json"},
+		{"exclude too many", "/batch/some-job/movies/batch-exclude", "must not exceed", contracts.BatchExcludeRequest{ResultIDs: tooManyEx}},
+		{"rescrape too many", "/batch/some-job/movies/batch-rescrape", "must not exceed", contracts.BulkRescrapeRequest{MovieIDs: tooManyRe}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := doJSON(t, r, http.MethodPost, tc.path, tc.body)
@@ -146,9 +80,9 @@ func TestPosterEndpointsValidationAndErrors(t *testing.T) {
 		setJobResult(job, "/path/to/file.mp4", &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/path/to/file.mp4", MovieID: "../../../etc"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "../../../etc", Title: "Bad"}})
 		r := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/poster-crop", updateBatchMoviePosterCrop(testkit.GetTestRuntime(deps)))
 		body := contracts.PosterCropRequest{Width: 100, Height: 100}
-		assert.Equal(t, 404, doJSON(t, r, http.MethodPost, "/batch/job1/movies/../secret/poster-crop", body).Code)
-		assert.Equal(t, 404, doJSON(t, r, http.MethodPost, "/batch/job1/results/..%2F..%2Fetc/poster-crop", body).Code)
-		assert.Equal(t, 404, doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/NONEXISTENT/poster-crop", body).Code)
+		for _, path := range []string{"/batch/job1/movies/../secret/poster-crop", "/batch/job1/results/..%2F..%2Fetc/poster-crop", "/batch/" + job.GetID() + "/results/NONEXISTENT/poster-crop"} {
+			assert.Equal(t, 404, doJSON(t, r, http.MethodPost, path, body).Code, path)
+		}
 		w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/..%2F..%2F..%2Fetc/poster-crop", body)
 		assert.True(t, w.Code == 400 || w.Code == 404, "got %d", w.Code)
 	})
@@ -164,18 +98,16 @@ func TestPosterEndpointsValidationAndErrors(t *testing.T) {
 		r := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/poster-from-url", updateBatchMoviePosterFromURL(testkit.GetTestRuntime(deps)))
 		req := contracts.PosterFromURLRequest{URL: "https://example.com/poster.jpg"}
 		assert.Equal(t, 400, doJSON(t, r, http.MethodPost, "/batch/some-job/results/ABC-123/poster-from-url", "not json").Code)
-		assert.Equal(t, 404, doJSON(t, r, http.MethodPost, "/batch/some-id/movies/../etc/passwd/poster-from-url", req).Code)
-		assert.Equal(t, 404, doJSON(t, r, http.MethodPost, "/batch/some-job/results/..%2Fetc%2Fpasswd/poster-from-url", req).Code)
-		assert.Equal(t, 404, doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/NONEXISTENT/poster-from-url", req).Code)
+		for _, path := range []string{"/batch/some-id/movies/../etc/passwd/poster-from-url", "/batch/some-job/results/..%2Fetc%2Fpasswd/poster-from-url", "/batch/" + job.GetID() + "/results/NONEXISTENT/poster-from-url"} {
+			assert.Equal(t, 404, doJSON(t, r, http.MethodPost, path, req).Code, path)
+		}
 		w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/TEST-001/poster-from-url", contracts.PosterFromURLRequest{URL: "http://169.254.169.254/latest/meta-data/"})
 		assert.True(t, w.Code == 400 || w.Code == 502, "got %d: %s", w.Code, w.Body.String())
 		w = doJSON(t, r, http.MethodPost, "/batch/"+job2.GetID()+"/results/safemovie/poster-from-url", req)
-		assert.Equal(t, 400, w.Code)
-		assert.Contains(t, w.Body.String(), "invalid movie ID")
+		assert.True(t, w.Code == 400 && strings.Contains(w.Body.String(), "invalid movie ID"))
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 		defer ts.Close()
 		assert.Equal(t, 400, doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/TEST-001/poster-from-url", contracts.PosterFromURLRequest{URL: ts.URL + "/poster.jpg"}).Code)
-
 		handler := updateBatchMoviePosterFromURL(testkit.GetTestRuntime(deps))
 		for _, rid := range []string{"", ".", "../etc/passwd", "sub/movie"} {
 			c, cw := newGinCtx(t)
@@ -193,8 +125,7 @@ func TestPosterEndpointsValidationAndErrors(t *testing.T) {
 		r := newTestRouter(http.MethodPatch, "/batch/:id/results/:resultId", updateBatchMovie(testkit.GetTestRuntime(deps)))
 		assert.Equal(t, 400, doJSON(t, r, http.MethodPatch, "/batch/"+job.GetID()+"/results/ABC-123", "{bad").Code)
 		w := doJSON(t, r, http.MethodPatch, "/batch/"+job.GetID()+"/results/NONEXISTENT", contracts.UpdateMovieRequest{Movie: &contracts.MovieView{ID: "NONEXISTENT", Title: "Test"}})
-		assert.Equal(t, 404, w.Code)
-		assert.Contains(t, w.Body.String(), "not found in job")
+		assert.True(t, w.Code == 404 && strings.Contains(w.Body.String(), "not found in job"))
 	})
 }
 
@@ -213,12 +144,11 @@ func TestEditEndpoints_AdmissionAndDeleteAndRollback(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(state+"/"+tc.name, func(t *testing.T) {
 					_, job, r := newEditHardeningRouter(t, &config.Config{})
-					switch state {
-					case "running-scrape":
+					if state != "pending" {
 						setJobStatus(job, models.JobStatusRunning)
-						job.Lifecycle().SetCurrentPhase(string(worker.JobPhaseScrape))
-					case "running-unknown":
-						setJobStatus(job, models.JobStatusRunning)
+						if state == "running-scrape" {
+							job.Lifecycle().SetCurrentPhase(string(worker.JobPhaseScrape))
+						}
 					}
 					assert.Equal(t, http.StatusConflict, doJSON(t, r, tc.method, fmt.Sprintf(tc.path, job.GetID()), tc.body).Code)
 				})
@@ -252,10 +182,8 @@ func TestEditEndpoints_AdmissionAndDeleteAndRollback(t *testing.T) {
 		setJobStatus(job, models.JobStatusCompleted)
 		jid := job.GetID()
 		require.NoError(t, deps.JobStore.DeleteJob(jid))
-		r := newTestRouter(http.MethodPatch, "/batch/:id/results/:resultId", updateBatchMovie(testkit.GetTestRuntime(deps)))
-		w := doJSON(t, r, http.MethodPatch, "/batch/"+jid+"/results/AAA-100", contracts.UpdateMovieRequest{Movie: &contracts.MovieView{ID: "AAA-100", Title: "x"}})
-		assert.Equal(t, http.StatusGone, w.Code)
-		assert.Contains(t, w.Body.String(), "deleted")
+		w := doJSON(t, newTestRouter(http.MethodPatch, "/batch/:id/results/:resultId", updateBatchMovie(testkit.GetTestRuntime(deps))), http.MethodPatch, "/batch/"+jid+"/results/AAA-100", contracts.UpdateMovieRequest{Movie: &contracts.MovieView{ID: "AAA-100", Title: "x"}})
+		assert.True(t, w.Code == http.StatusGone && strings.Contains(w.Body.String(), "deleted"))
 	})
 	t.Run("tx commit failure rolls everything back", func(t *testing.T) {
 		deps := createTestDeps(t, &config.Config{}, "")
@@ -267,7 +195,7 @@ func TestEditEndpoints_AdmissionAndDeleteAndRollback(t *testing.T) {
 		require.NoError(t, err)
 		r := newTestRouter(http.MethodPatch, "/batch/:id/results/:resultId", updateBatchMovie(testkit.GetTestRuntime(deps)))
 		orig := jobpersist.MarshalFn
-		jobpersist.MarshalFn = func(any) ([]byte, error) { return nil, fmtErrString("forced encode failure") }
+		jobpersist.MarshalFn = func(any) ([]byte, error) { return nil, errors.New("forced encode failure") }
 		w := doJSON(t, r, http.MethodPatch, "/batch/"+job.GetID()+"/results/AAA-200", contracts.UpdateMovieRequest{Movie: &contracts.MovieView{ID: "AAA-200", Title: "after"}})
 		jobpersist.MarshalFn = orig
 		require.Equal(t, http.StatusInternalServerError, w.Code)
@@ -295,10 +223,14 @@ func TestPosterCropIdentityAndGeometry(t *testing.T) {
 		p := filepath.Join("data/temp/posters", job.GetID(), "P4-COV-002-full.jpg")
 		id, err := assetidentity.Measure(deps.GetFs(), p)
 		require.NoError(t, err)
-		deps.Fs = &cropExpectedIdentityFailFs{Fs: deps.GetFs(), target: p}
+		deps.Fs = &brokenFS{Fs: deps.GetFs(), openFn: func(n string) (afero.File, error) {
+			if n == p {
+				return nil, errors.New("source identity read failed")
+			}
+			return nil, nil
+		}}
 		w := postCrop(t, r, job, "P4-COV-002", contracts.PosterCropRequest{Width: 100, Height: 100, ExpectedPosterRevision: &id.Revision, ExpectedPosterFingerprint: id.Fingerprint})
-		assert.Equal(t, 409, w.Code)
-		assert.Contains(t, w.Body.String(), "poster source identity unavailable")
+		assert.True(t, w.Code == 409 && strings.Contains(w.Body.String(), "poster source identity unavailable"))
 	})
 	t.Run("identity changes during crop returns 409", func(t *testing.T) {
 		deps, job, r := cropJobFixture(t, "P4-COV-003")
@@ -308,10 +240,16 @@ func TestPosterCropIdentityAndGeometry(t *testing.T) {
 		writeJPEGColor(t, p+".replacement", 1000, 600, color.RGBA{R: 220, G: 30, B: 180, A: 255})
 		rep, err := os.ReadFile(p + ".replacement")
 		require.NoError(t, err)
-		deps.Fs = &cropExpectedIdentityRotateFs{Fs: deps.GetFs(), target: p, replacement: rep}
+		var opens atomic.Int32
+		baseFS := deps.GetFs()
+		deps.Fs = &brokenFS{Fs: baseFS, openFn: func(n string) (afero.File, error) {
+			if n == p && opens.Add(1) == 2 {
+				_ = afero.WriteFile(baseFS, n, rep, 0o644)
+			}
+			return nil, nil
+		}}
 		w := postCrop(t, r, job, "P4-COV-003", contracts.PosterCropRequest{Width: 400, Height: 600, ExpectedPosterRevision: &id.Revision, ExpectedPosterFingerprint: strings.ToLower(id.Fingerprint)})
-		assert.Equal(t, 409, w.Code)
-		assert.Contains(t, w.Body.String(), "changed during the crop")
+		assert.True(t, w.Code == 409 && strings.Contains(w.Body.String(), "changed during the crop"))
 	})
 	t.Run("from-url clears geometry and avoids self eviction", func(t *testing.T) {
 		deps, job, r := cropJobFixture(t, "CROPGEO-009")
@@ -323,9 +261,7 @@ func TestPosterCropIdentityAndGeometry(t *testing.T) {
 		ts := seedImgServer(t)
 		require.Equal(t, 200, postFromURLRequest(t, r, job, "CROPGEO-009", ts.URL+"/poster.jpg").Code)
 		st := storedMovie(t, deps, job, "/path/to/CROPGEO-009.mp4")
-		assert.Equal(t, ts.URL+"/poster.jpg", st.Poster.PosterURL)
-		assert.Nil(t, st.Poster.PosterCropBounds)
-		assert.False(t, st.Poster.PosterCropSourceFull)
+		assert.True(t, st.Poster.PosterURL == ts.URL+"/poster.jpg" && st.Poster.PosterCropBounds == nil && !st.Poster.PosterCropSourceFull)
 
 		deps2, job2, r2, ts2 := fromURLFixtureRealJob(t, "P2URL-2")
 		require.Equal(t, 200, postFromURLRequest(t, r2, job2, "P2URL-2", ts2.URL+"/pic.jpg").Code)
@@ -336,8 +272,7 @@ func TestPosterCropIdentityAndGeometry(t *testing.T) {
 		require.Equal(t, 200, postFromURLRequest(t, r2, job2, "P2URL-2", ts2.URL+"/pic.jpg?v=2").Code)
 		second, err := afero.ReadFile(deps2.GetFs(), filepath.Join(dir, "P2URL-2-full.jpg"))
 		require.NoError(t, err)
-		require.NotEqual(t, "SENTINEL-OLD", string(second))
-		require.Equal(t, len(first), len(second))
+		require.True(t, string(second) != "SENTINEL-OLD" && len(first) == len(second))
 		entries, err := afero.ReadDir(deps2.GetFs(), dir)
 		require.NoError(t, err)
 		for _, e := range entries {
@@ -352,15 +287,15 @@ func TestPosterCropIdentityAndGeometry(t *testing.T) {
 		body := `{"movie":{"code":"CROPGEO-007","id":"CROPGEO-007","title":"Synced Save","poster_url":"https://cdn.example/poster.jpg","cover_url":"https://cdn.example/cover.jpg","should_crop_poster":false,"poster_crop_bounds":{"x":0.1,"y":0.1,"width":0.4,"height":0.9,"source_aspect":1.6666666666666667},"poster_crop_source_full":true}}`
 		require.Equal(t, 200, doJSON(t, r, http.MethodPatch, "/batch/"+job.GetID()+"/results/CROPGEO-007", body).Code)
 		st := storedMovie(t, deps, job, "/path/to/CROPGEO-007.mp4")
-		assert.Equal(t, "Synced Save", st.Title)
 		require.NotNil(t, st.Poster.PosterCropBounds)
+		assert.Equal(t, "Synced Save", st.Title)
 		assert.InDelta(t, 0.4, st.Poster.PosterCropBounds.Width, 1e-9)
 		assert.True(t, st.Poster.PosterCropSourceFull)
 	})
 }
 
 func TestBatchMovieSaveCollisionRelink(t *testing.T) {
-	setup := func(t *testing.T, id string) (*suppressionFixture, models.Actress, models.Actress, models.CreditCollision, string) {
+	setup := func(t *testing.T, id string) (*suppressionFixture, models.Actress, models.CreditCollision, string) {
 		t.Helper()
 		f := newSuppressionFixtureWithConfig(t, 1, config.DefaultConfig(nil, nil))
 		src := models.Actress{FirstName: "Source", LastName: "Legacy", Verified: true, Origin: "user"}
@@ -378,13 +313,13 @@ func TestBatchMovieSaveCollisionRelink(t *testing.T) {
 		setJobStatus(job, models.JobStatusCompleted)
 		setJobResult(job, fp, &resultstore.MovieResult{ResultID: id, FileMatchInfo: models.FileMatchInfo{Path: fp, MovieID: id}, Status: models.JobStatusCompleted, Movie: &models.Movie{ContentID: id, ID: id, Title: "Before", Actresses: []models.Actress{src}}})
 		f.job = job
-		return f, src, tgt, col, fp
+		return f, tgt, col, fp
 	}
 	t.Run("metadata-only save preserves relink", func(t *testing.T) {
-		f, _, tgt, col, fp := setup(t, "PR260-STALE-SAVE")
+		f, tgt, col, fp := setup(t, "PR260-STALE-SAVE")
 		before := mustUnmarshal[contracts.BatchJobResponse](t, doJSON(t, f.router, http.MethodGet, "/batch/"+f.job.GetID()+"?include_data=true", nil))
 		stale, rev := before.Results[fp].Movie, before.Results[fp].Revision
-		require.Equal(t, 200, doJSON(t, f.router, http.MethodPost, "/actresses/collisions/"+strconv.FormatUint(uint64(col.ID), 10)+"/resolve", map[string]any{"resolution": models.CollisionResolutionReassign, "target_actress_id": tgt.ID}).Code)
+		postJSON[map[string]any](t, f.router, "/actresses/collisions/"+strconv.FormatUint(uint64(col.ID), 10)+"/resolve", map[string]any{"resolution": models.CollisionResolutionReassign, "target_actress_id": tgt.ID})
 		live, err := f.job.Results().GetMovieResult(fp)
 		require.NoError(t, err)
 		require.True(t, shouldPreserveCachedActresses(contracts.MovieViewToModel(stale), live.Movie))
@@ -400,45 +335,47 @@ func TestBatchMovieSaveCollisionRelink(t *testing.T) {
 		assert.Equal(t, tgt.ID, mv.Actresses[0].ID)
 		credits, err := database.NewMovieCreditRepository(f.deps.Repos.DB).ListByMovie(t.Context(), "PR260-STALE-SAVE")
 		require.NoError(t, err)
-		require.Len(t, credits, 1)
-		assert.Equal(t, tgt.ID, credits[0].ActressID)
+		require.True(t, len(credits) == 1 && credits[0].ActressID == tgt.ID)
 	})
 	t.Run("explicit stale cast rejected then fresh succeeds", func(t *testing.T) {
-		f, _, tgt, col, fp := setup(t, "PR260-STALE-CAST")
+		f, tgt, col, fp := setup(t, "PR260-STALE-CAST")
 		before := mustUnmarshal[contracts.BatchJobResponse](t, doJSON(t, f.router, http.MethodGet, "/batch/"+f.job.GetID()+"?include_data=true", nil))
 		stale, rev := before.Results[fp].Movie, before.Results[fp].Revision
 		stale.Actresses[0].FirstName, stale.Title = "Edited stale source", "Stale title"
-		require.Equal(t, 200, doJSON(t, f.router, http.MethodPost, "/actresses/collisions/"+strconv.FormatUint(uint64(col.ID), 10)+"/resolve", map[string]any{"resolution": models.CollisionResolutionReassign, "target_actress_id": tgt.ID}).Code)
+		postJSON[map[string]any](t, f.router, "/actresses/collisions/"+strconv.FormatUint(uint64(col.ID), 10)+"/resolve", map[string]any{"resolution": models.CollisionResolutionReassign, "target_actress_id": tgt.ID})
 		amb := *stale
 		amb.CastVersion = ""
 		w := doJSON(t, f.router, http.MethodPatch, "/batch/"+f.job.GetID()+"/results/PR260-STALE-CAST", contracts.UpdateMovieRequest{Movie: &amb, ExpectedResultRevision: &rev})
-		require.Equal(t, http.StatusConflict, w.Code)
-		require.Contains(t, w.Body.String(), "refresh")
+		require.True(t, w.Code == http.StatusConflict && strings.Contains(w.Body.String(), "refresh"))
 		require.Equal(t, http.StatusConflict, doJSON(t, f.router, http.MethodPatch, "/batch/"+f.job.GetID()+"/results/PR260-STALE-CAST", contracts.UpdateMovieRequest{Movie: stale, ExpectedResultRevision: &rev}).Code)
 		fresh := mustUnmarshal[contracts.BatchJobResponse](t, doJSON(t, f.router, http.MethodGet, "/batch/"+f.job.GetID()+"?include_data=true", nil)).Results[fp].Movie
 		fresh.Actresses[0].FirstName, fresh.Title = "Fresh intentional", "Fresh title"
 		require.Equal(t, 200, doJSON(t, f.router, http.MethodPatch, "/batch/"+f.job.GetID()+"/results/PR260-STALE-CAST", contracts.UpdateMovieRequest{Movie: fresh, ExpectedResultRevision: &rev}).Code)
 		mv, err := f.deps.Repos.MovieRepo.FindByContentID(t.Context(), "PR260-STALE-CAST")
 		require.NoError(t, err)
-		assert.Equal(t, "Fresh title", mv.Title)
-		assert.Equal(t, "Fresh intentional", mv.Actresses[0].FirstName)
+		assert.Equal(t, [2]string{"Fresh title", "Fresh intentional"}, [2]string{mv.Title, mv.Actresses[0].FirstName})
 	})
 }
 
 func TestResolvePosterIDMatrix(t *testing.T) {
+	emptyLookup := &stubBatchJob{}
 	for _, tc := range []struct {
 		name, id, want string
 		lookup         movieResultFinder
 		wantErr        bool
 	}{
-		{"valid", "ABC-123", "ABC-123", &stubMovieLookup{}, false},
-		{"canonical wins", "abc-123", "ABC-123", &stubMovieLookup{result: &resultstore.MovieResult{Movie: &models.Movie{ID: "ABC-123"}}}, false},
-		{"traversal", "../../../etc/passwd", "", &stubMovieLookup{}, true},
-		{"empty", "", "", &stubMovieLookup{}, true},
-		{"dot", ".", "", &stubMovieLookup{}, true},
-		{"empty movie id fallback", "TEST-001", "TEST-001", &stubMovieLookup{result: &resultstore.MovieResult{Movie: &models.Movie{}}}, false},
-		{"nil result fallback", "TEST-002", "TEST-002", &stubMovieLookup{}, false},
-		{"nil movie fallback", "TEST-003", "TEST-003", &stubMovieLookup{result: &resultstore.MovieResult{}}, false},
+		{"valid", "ABC-123", "ABC-123", emptyLookup, false},
+		{"canonical wins", "abc-123", "ABC-123", &stubBatchJob{findMovieResultFn: func(string) (*resultstore.MovieResult, error) {
+			return &resultstore.MovieResult{Movie: &models.Movie{ID: "ABC-123"}}, nil
+		}}, false},
+		{"traversal", "../../../etc/passwd", "", emptyLookup, true},
+		{"empty", "", "", emptyLookup, true},
+		{"dot", ".", "", emptyLookup, true},
+		{"empty movie id fallback", "TEST-001", "TEST-001", &stubBatchJob{findMovieResultFn: func(string) (*resultstore.MovieResult, error) {
+			return &resultstore.MovieResult{Movie: &models.Movie{}}, nil
+		}}, false},
+		{"nil result fallback", "TEST-002", "TEST-002", emptyLookup, false},
+		{"nil movie fallback", "TEST-003", "TEST-003", &stubBatchJob{findMovieResultFn: func(string) (*resultstore.MovieResult, error) { return &resultstore.MovieResult{}, nil }}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := resolvePosterID(tc.lookup, tc.id)
@@ -464,7 +401,6 @@ func TestResolvePosterIDMatrix(t *testing.T) {
 	store2.UpdateFileResult("/f/b.mp4", &resultstore.MovieResult{ResultID: "res-2", Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "a/b"}, FileMatchInfo: models.FileMatchInfo{Path: "/f/b.mp4", MovieID: "K-2"}})
 	_, err = resolvePosterID(store2, "K-2")
 	require.Error(t, err)
-	assert.Equal(t, "CAN-7", path.Base("CAN-7"))
 }
 
 func TestAuthorityLookupAndProjectionAndRefresh(t *testing.T) {
@@ -571,17 +507,11 @@ func TestAuthorityLookupAndProjectionAndRefresh(t *testing.T) {
 		c.Request = httptest.NewRequest(http.MethodGet, "/batch/"+job.GetID()+"?include_data=true", nil).WithContext(ctx)
 		getBatchJobFull(nil, deps, c, job.GetID())
 		require.Equal(t, 500, w.Code)
-		assert.Contains(t, w.Body.String(), "failed to refresh batch movie projections")
-		assert.NotContains(t, w.Body.String(), "snapshot")
-		assert.Contains(t, w.Body.String(), "canceled")
-
-		assert.Nil(t, movieResultToResponse(nil, nil))
-		assert.Nil(t, movieResultToSlimResponse(nil, nil))
+		assert.True(t, strings.Contains(w.Body.String(), "failed to refresh batch movie projections") && !strings.Contains(w.Body.String(), "snapshot") && strings.Contains(w.Body.String(), "canceled"))
+		assert.True(t, movieResultToResponse(nil, nil) == nil && movieResultToSlimResponse(nil, nil) == nil)
 		warn := "Translation (Google Translate (free)): rate limited - retry later"
 		mr := &resultstore.MovieResult{ResultID: "r-1", FileMatchInfo: models.FileMatchInfo{Path: "/v/IPX-900.mp4", MovieID: "IPX-900"}, Status: models.JobStatusCompleted, OrchestrationState: models.OrchestrationState{TranslationWarning: &warn, TranslationWarningCode: "rate_limited"}}
-		assert.Equal(t, warn, movieResultToResponse(mr, nil).TranslationWarning)
-		assert.Equal(t, "rate_limited", movieResultToResponse(mr, nil).TranslationWarningCode)
-		assert.Equal(t, "rate_limited", movieResultToSlimResponse(mr, nil).TranslationWarningCode)
+		assert.Equal(t, [3]string{warn, "rate_limited", "rate_limited"}, [3]string{movieResultToResponse(mr, nil).TranslationWarning, movieResultToResponse(mr, nil).TranslationWarningCode, movieResultToSlimResponse(mr, nil).TranslationWarningCode})
 	})
 }
 
@@ -605,17 +535,12 @@ func TestReviewActressOrderAndNestedRenameAndCredits(t *testing.T) {
 		view.ActressOrder = "manual"
 		view.Actresses = contracts.ActressViewSliceFromModels([]models.Actress{cast[1], cast[0]})
 		view.Credits[0].OverrideName, view.Credits[0].UserOverride = "Not writable", true
-		pw := doJSON(t, r, http.MethodPost, p+"/display-title-preview", contracts.DisplayTitlePreviewRequest{Movie: view})
-		require.Equal(t, 200, pw.Code, pw.Body.String())
-		require.Equal(t, "Minami Kozue, Sakamoto Rio", mustUnmarshal[contracts.DisplayTitlePreviewResponse](t, pw).DisplayTitle)
+		require.Equal(t, "Minami Kozue, Sakamoto Rio", postJSON[contracts.DisplayTitlePreviewResponse](t, r, p+"/display-title-preview", contracts.DisplayTitlePreviewRequest{Movie: view}).DisplayTitle)
 		sw := doJSON(t, r, http.MethodPatch, p, contracts.UpdateMovieRequest{Movie: view, ExpectedResultRevision: &rev})
 		require.Equal(t, 200, sw.Code, sw.Body.String())
 		savedResp := mustUnmarshal[contracts.MovieResponse](t, sw)
-		rev = *savedResp.Revision
-		saved := savedResp.Movie
-		require.Equal(t, "Minami Kozue, Sakamoto Rio", saved.DisplayTitle)
-		require.Equal(t, 1, *saved.Credits[0].ManualOrder)
-		require.Equal(t, 0, *saved.Credits[1].ManualOrder)
+		rev, saved := *savedResp.Revision, savedResp.Movie
+		require.True(t, saved.DisplayTitle == "Minami Kozue, Sakamoto Rio" && *saved.Credits[0].ManualOrder == 1 && *saved.Credits[1].ManualOrder == 0)
 		assert.Equal(t, 409, doJSON(t, r, http.MethodPost, p+"/display-title-preview", contracts.DisplayTitlePreviewRequest{Movie: view}).Code)
 		assert.Equal(t, 409, doJSON(t, r, http.MethodPatch, p, contracts.UpdateMovieRequest{Movie: view, ExpectedResultRevision: &rev}).Code)
 		bad := *saved
@@ -623,14 +548,11 @@ func TestReviewActressOrderAndNestedRenameAndCredits(t *testing.T) {
 		assert.Equal(t, 400, doJSON(t, r, http.MethodPost, p+"/display-title-preview", contracts.DisplayTitlePreviewRequest{Movie: &bad}).Code)
 		assert.Equal(t, 400, doJSON(t, r, http.MethodPatch, p, contracts.UpdateMovieRequest{Movie: &bad, ExpectedResultRevision: &rev}).Code)
 		saved.ActressOrder = "reset"
-		rw := doJSON(t, r, http.MethodPost, p+"/display-title-preview", contracts.DisplayTitlePreviewRequest{Movie: saved})
-		require.Equal(t, 200, rw.Code)
-		require.Equal(t, "Sakamoto Rio, Minami Kozue", mustUnmarshal[contracts.DisplayTitlePreviewResponse](t, rw).DisplayTitle)
+		require.Equal(t, "Sakamoto Rio, Minami Kozue", postJSON[contracts.DisplayTitlePreviewResponse](t, r, p+"/display-title-preview", contracts.DisplayTitlePreviewRequest{Movie: saved}).DisplayTitle)
 		rsw := doJSON(t, r, http.MethodPatch, p, contracts.UpdateMovieRequest{Movie: saved, ExpectedResultRevision: &rev})
 		require.Equal(t, 200, rsw.Code)
 		reset := mustUnmarshal[contracts.MovieResponse](t, rsw).Movie
-		require.Nil(t, reset.Credits[0].ManualOrder)
-		require.Nil(t, reset.Credits[1].ManualOrder)
+		require.True(t, reset.Credits[0].ManualOrder == nil && reset.Credits[1].ManualOrder == nil)
 	})
 	t.Run("nested rename rejects empty names atomically", func(t *testing.T) {
 		for _, mode := range []string{"id-only", "empty", "whitespace", "thumbnail"} {
@@ -716,9 +638,7 @@ func TestReviewActressOrderAndNestedRenameAndCredits(t *testing.T) {
 					view.Title, view.Actresses[0].NameKey, view.Actresses[0].Verified, view.Actresses[0].Origin = "Edited title", "forged", true, "forged"
 					view.Credits[0].Suppressed, view.Credits[0].OverrideName = false, "forged override"
 					before := previewTableSnapshot(t, f.deps.Repos.DB)
-					pw := doJSON(t, f.router, http.MethodPost, "/batch/"+f.job.GetID()+"/results/suppression-result-0/display-title-preview", contracts.DisplayTitlePreviewRequest{Movie: view})
-					require.Equal(t, 200, pw.Code, pw.Body.String())
-					proj := mustUnmarshal[contracts.DisplayTitlePreviewResponse](t, pw)
+					proj := postJSON[contracts.DisplayTitlePreviewResponse](t, f.router, "/batch/"+f.job.GetID()+"/results/suppression-result-0/display-title-preview", contracts.DisplayTitlePreviewRequest{Movie: view})
 					org, _, rerr := ResolvePreviewData(t.Context(), f.deps, f.job.GetID(), "suppression-result-0", contracts.OrganizePreviewRequest{Movie: view})
 					require.Nil(t, rerr)
 					fac, err := rt.Snapshot().WorkflowFactory()
@@ -727,9 +647,7 @@ func TestReviewActressOrderAndNestedRenameAndCredits(t *testing.T) {
 					require.Equal(t, before, previewTableSnapshot(t, f.deps.Repos.DB))
 					resp := f.patch(t, req, http.StatusOK)
 					saved := f.stored(t)
-					require.Equal(t, proj.DisplayTitle, saved.DisplayTitle)
-					require.Equal(t, proj.DisplayTitle, resp.Movie.DisplayTitle)
-					require.Equal(t, mode != "explicit restore", saved.Credits[0].Suppressed)
+					require.True(t, saved.DisplayTitle == proj.DisplayTitle && resp.Movie.DisplayTitle == proj.DisplayTitle && saved.Credits[0].Suppressed == (mode != "explicit restore"))
 				})
 			}
 		}
@@ -755,14 +673,12 @@ func TestReviewActressOrderAndNestedRenameAndCredits(t *testing.T) {
 					want = 500
 				}
 				resp := f.patch(t, req, want)
-				saved := f.stored(t)
-				require.True(t, saved.Credits[0].Suppressed)
+				require.True(t, f.stored(t).Credits[0].Suppressed)
 				for _, p := range f.paths {
 					res, err := f.job.Results().GetMovieResult(p)
 					require.NoError(t, err)
 					if want == 200 {
-						require.Equal(t, uint64(2), res.Revision)
-						require.Equal(t, uint64(2), resp.Revisions[res.ResultID])
+						require.True(t, res.Revision == 2 && resp.Revisions[res.ResultID] == 2)
 					} else {
 						require.Equal(t, uint64(1), res.Revision)
 					}
@@ -797,13 +713,11 @@ func TestPreviewEndpointsAndErrors(t *testing.T) {
 		deps := createTestDeps(t, newDisplayTitlePreviewConfig("<TITLE>"), "")
 		job := deps.JobStore.CreateJobBatch([]string{"preview.mp4"})
 		snap := &models.Movie{ContentID: "missing-content", ID: "missing-id", Title: "Snapshot", Credits: []models.MovieCredit{{CreditedName: "Authority"}}}
-		setJobResult(job, "preview.mp4", &resultstore.MovieResult{ResultID: "result", Movie: snapshotClone(snap)})
+		setJobResult(job, "preview.mp4", &resultstore.MovieResult{ResultID: "result", Movie: snap.Clone()})
 		m, rerr := authoritativePreviewMovie(context.Background(), deps, job.GetID(), "result", nil)
-		require.Nil(t, rerr)
-		assert.Equal(t, "Authority", m.Credits[0].CreditedName)
+		require.True(t, rerr == nil && m.Credits[0].CreditedName == "Authority")
 		m, rerr = authoritativePreviewMovie(context.Background(), deps, job.GetID(), "result", &contracts.MovieView{Title: "Edited"})
-		require.Nil(t, rerr)
-		assert.Equal(t, snap.ID, m.ID)
+		require.True(t, rerr == nil && m.ID == snap.ID)
 		_, rerr = authoritativePreviewMovie(context.Background(), deps, "missing-job", "result", nil)
 		assert.Equal(t, 404, rerr.Status)
 		_, rerr = authoritativePreviewMovie(context.Background(), deps, job.GetID(), "missing-result", nil)
@@ -812,14 +726,11 @@ func TestPreviewEndpointsAndErrors(t *testing.T) {
 	})
 	t.Run("preview organize and display title basic errors", func(t *testing.T) {
 		prevCfg := newDisplayTitlePreviewConfig("[<ID>] <TITLE>")
-		prevCfg.Output.Template.FolderFormat, prevCfg.Output.Template.FileFormat = "<ID>", "<ID>"
-		prevCfg.API.Security.AllowedDirectories = []string{"/output"}
-		deps := createTestDeps(t, prevCfg, "")
-		rt := testkit.GetTestRuntime(deps)
+		prevCfg.Output.Template.FolderFormat, prevCfg.Output.Template.FileFormat, prevCfg.API.Security.AllowedDirectories = "<ID>", "<ID>", []string{"/output"}
+		rt := testkit.GetTestRuntime(createTestDeps(t, prevCfg, ""))
 		assert.Equal(t, 400, doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(rt)), http.MethodPost, "/batch/some-id/results/TEST-001/preview", "{bad json").Code)
 		w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(rt)), http.MethodPost, "/batch/nonexistent/results/TEST-001/preview", contracts.OrganizePreviewRequest{Destination: "/output"})
-		assert.Equal(t, 404, w.Code)
-		assert.Contains(t, w.Body.String(), "Job not found")
+		assert.True(t, w.Code == 404 && strings.Contains(w.Body.String(), "Job not found"))
 		dr := newTestRouter(http.MethodPost, "/api/v1/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(rt))
 		assert.Equal(t, 400, doJSON(t, dr, http.MethodPost, "/api/v1/batch/test-id/results/ABC-001/display-title-preview", `{}`).Code)
 		assert.Equal(t, 400, doJSON(t, dr, http.MethodPost, "/api/v1/batch/test-id/results/ABC-001/display-title-preview", `{not json`).Code)
@@ -831,8 +742,7 @@ func TestPreviewEndpointsAndErrors(t *testing.T) {
 	})
 	t.Run("preview organize cancellation after read does not mutate", func(t *testing.T) {
 		root := t.TempDir()
-		fp := filepath.Join(root, "IPX-535.mp4")
-		require.NoError(t, os.WriteFile(fp, []byte("unchanged video"), 0o644))
+		fp := seedFile(t, filepath.Join(root, "IPX-535.mp4"), "unchanged video")
 		cfg := config.DefaultConfig(nil, nil)
 		cfg.API.Security.AllowedDirectories, cfg.Output.Operation.OperationMode = []string{root}, "in-place"
 		deps := createTestDeps(t, cfg, "")
@@ -844,7 +754,6 @@ func TestPreviewEndpointsAndErrors(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		repo := deps.Repos.MovieRepo
-		projRepo := repo.(database.MovieProjectionRepositoryInterface)
 		reads := 0
 		deps.Repos.MovieRepo = authorityProjectionRepo{
 			authorityLookupRepo: authorityLookupRepo{
@@ -856,14 +765,10 @@ func TestPreviewEndpointsAndErrors(t *testing.T) {
 					return loaded, err
 				},
 			},
-			findProjection: projRepo.FindAuthoritativeProjections,
+			findProjection: repo.(database.MovieProjectionRepositoryInterface).FindAuthoritativeProjections,
 		}
-		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/preview-result/preview", bytes.NewBufferString(`{"operation_mode":"in-place"}`)).WithContext(ctx)
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps))).ServeHTTP(w, req)
-		require.Equal(t, 1, reads)
-		require.Equal(t, 500, w.Code)
+		w := doJSONCtx(t, newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps))), ctx, http.MethodPost, "/batch/"+job.GetID()+"/results/preview-result/preview", `{"operation_mode":"in-place"}`)
+		require.True(t, reads == 1 && w.Code == 500)
 		assert.Equal(t, "Preview failed: context canceled", mustUnmarshal[contracts.ErrorResponse](t, w).Error)
 		ops, err := deps.Repos.BatchFileOpRepo.FindByBatchJobID(context.Background(), job.GetID())
 		require.NoError(t, err)
@@ -923,8 +828,7 @@ func TestPreviewEndpointsAndErrors(t *testing.T) {
 				}
 				before := previewTableSnapshot(t, deps.Repos.DB)
 				proj, rerr := previewProposedCast(ctx, db, authority, baseline, cand, previewCastView(cand, version), true)
-				require.Nil(t, proj)
-				require.Equal(t, status, rerr.Status, rerr.Err)
+				require.True(t, proj == nil && rerr.Status == status, rerr.Err)
 				require.Equal(t, before, previewTableSnapshot(t, deps.Repos.DB))
 			})
 		}
@@ -934,10 +838,7 @@ func TestPreviewEndpointsAndErrors(t *testing.T) {
 		cand.Actresses = []models.Actress{{FirstName: "New"}}
 		before := previewTableSnapshot(t, deps.Repos.DB)
 		proj, rerr := previewProposedCast(t.Context(), deps.Repos.DB, authority, authority, cand, previewCastView(cand, models.ActressCastVersion(authority.Actresses)), false)
-		require.Nil(t, rerr)
-		require.Len(t, proj.Credits, 1)
-		require.NotZero(t, proj.Credits[0].ActressID)
-		require.Zero(t, cand.Actresses[0].ID)
+		require.True(t, rerr == nil && len(proj.Credits) == 1 && proj.Credits[0].ActressID != 0 && cand.Actresses[0].ID == 0)
 		require.Equal(t, before, previewTableSnapshot(t, deps.Repos.DB))
 	})
 	t.Run("credit preview candidate rename matches saved quarantine", func(t *testing.T) {
@@ -960,27 +861,25 @@ func TestPreviewEndpointsAndErrors(t *testing.T) {
 		view.Actresses[0].FirstName, view.Actresses[0].Verified, view.Actresses[0].Origin, view.Actresses[0].NameKey = "Edited", true, "user", "forged"
 		before := previewTableSnapshot(t, deps.Repos.DB)
 		p := "/batch/" + job.GetID() + "/results/candidate"
-		proj := mustUnmarshal[contracts.DisplayTitlePreviewResponse](t, doJSON(t, r, http.MethodPost, p+"/display-title-preview", contracts.DisplayTitlePreviewRequest{Movie: view}))
+		proj := postJSON[contracts.DisplayTitlePreviewResponse](t, r, p+"/display-title-preview", contracts.DisplayTitlePreviewRequest{Movie: view})
 		require.Equal(t, before, previewTableSnapshot(t, deps.Repos.DB))
 		rev := uint64(1)
 		require.Equal(t, 200, doJSON(t, r, http.MethodPatch, p, contracts.UpdateMovieRequest{Movie: view, ExpectedResultRevision: &rev}).Code)
 		stored, err := deps.Repos.MovieRepo.FindByContentID(t.Context(), "REVIEW-CANDIDATE")
 		require.NoError(t, err)
-		require.True(t, stored.Credits[0].Actress.AmbiguityQuarantined)
-		require.Equal(t, proj.DisplayTitle, stored.DisplayTitle)
+		require.True(t, stored.Credits[0].Actress.AmbiguityQuarantined && stored.DisplayTitle == proj.DisplayTitle)
 	})
 	t.Run("preview organize rejects UNC before path or workflow access", func(t *testing.T) {
 		for _, dest := range []string{`\\unc-policy.invalid\media`, `\\?\uNc\unc-policy.invalid\media`, `\??\UnC\unc-policy.invalid\media`, `\\.\unC\unc-policy.invalid\media`, `\\unc-policy.invalid`} {
 			t.Run(dest, func(t *testing.T) {
 				root := t.TempDir()
-				src := filepath.Join(root, "IPX-535.mp4")
-				require.NoError(t, os.WriteFile(src, []byte("unchanged source video"), 0o600))
+				src := seedFile(t, filepath.Join(root, "IPX-535.mp4"), "unchanged source video")
 				cfg := config.DefaultConfig(nil, nil)
 				cfg.System.TempDir, cfg.Output.Operation.OperationMode = filepath.Join(root, "temp"), "organize"
 				cfg.API.Security.AllowedDirectories, cfg.API.Security.AllowedUNCServers, cfg.API.Security.AllowUNC = []string{root, dest}, []string{"unc-policy.invalid"}, false
 				deps := createTestDeps(t, cfg, "")
-				fs := &uncAdmissionFS{Fs: afero.NewMemMapFs()}
-				deps.Fs = fs
+				var statPaths []string
+				deps.Fs = &brokenFS{Fs: afero.NewMemMapFs(), statFn: func(n string) (os.FileInfo, error) { statPaths = append(statPaths, n); return nil, os.ErrPermission }}
 				job := deps.JobStore.CreateJobBatch([]string{src})
 				setJobResult(job, src, &resultstore.MovieResult{ResultID: "preview-result", Revision: 7, FileMatchInfo: models.FileMatchInfo{Path: src, MovieID: "IPX-535"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "IPX-535", ContentID: "ipx00535", Title: "Unchanged title"}})
 				setJobStatus(job, models.JobStatusCompleted)
@@ -999,8 +898,7 @@ func TestPreviewEndpointsAndErrors(t *testing.T) {
 				w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/preview-result/preview", contracts.OrganizePreviewRequest{Destination: dest, OperationMode: "organize"})
 				require.Equal(t, http.StatusForbidden, w.Code)
 				assert.Equal(t, "Access denied to requested directory", mustUnmarshal[contracts.ErrorResponse](t, w).Error)
-				assert.Empty(t, fs.statPaths)
-				assert.Zero(t, reads)
+				assert.True(t, len(statPaths) == 0 && reads == 0)
 				ops, err := deps.Repos.BatchFileOpRepo.FindByBatchJobID(context.Background(), job.GetID())
 				require.NoError(t, err)
 				assert.Empty(t, ops)
@@ -1009,19 +907,17 @@ func TestPreviewEndpointsAndErrors(t *testing.T) {
 	})
 }
 
-func snapshotClone(m *models.Movie) *models.Movie { return m.Clone() }
-
 func TestProcessBulkRescrapeMovieAndDeleteBatchJob(t *testing.T) {
 	out := processBulkRescrapeMovie(context.Background(), "batch-test", "MV-BM", &stubBatchJob{}, &contracts.BatchRescrapeRequest{Preset: "bogus"})
-	assert.Equal(t, models.RescrapeStatusFailed, out.Status)
-	assert.Contains(t, out.Error, "invalid merge options")
+	assert.True(t, out.Status == models.RescrapeStatusFailed && strings.Contains(out.Error, "invalid merge options"))
 	for _, tc := range []struct {
 		status models.RescrapeStatus
 		substr string
 	}{{models.RescrapeStatusGone, "deleted during rescrape"}, {models.RescrapeStatusConflict, "Concurrent rescrape conflict"}} {
-		out := processBulkRescrapeMovie(context.Background(), "batch-test", "ABC-123", &stubControlledJob{rescrapeResult: &worker.RescrapeResult{Status: tc.status}}, &contracts.BatchRescrapeRequest{})
-		assert.Equal(t, models.RescrapeStatusFailed, out.Status)
-		assert.Contains(t, out.Error, tc.substr)
+		out := processBulkRescrapeMovie(context.Background(), "batch-test", "ABC-123", &stubBatchJob{rescrapeFn: func(context.Context, worker.RescrapeCmd) (*worker.RescrapeResult, error) {
+			return &worker.RescrapeResult{Status: tc.status}, nil
+		}}, &contracts.BatchRescrapeRequest{})
+		assert.True(t, out.Status == models.RescrapeStatusFailed && strings.Contains(out.Error, tc.substr))
 	}
 	for _, tc := range []struct {
 		status models.JobStatus
@@ -1035,7 +931,6 @@ func TestProcessBulkRescrapeMovieAndDeleteBatchJob(t *testing.T) {
 		}
 		assert.Equal(t, tc.want, performRequest(newTestRouter(http.MethodDelete, "/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps))), http.MethodDelete, "/batch/"+job.GetID(), nil).Code)
 	}
-	_ = image.NewRGBA
 }
 
 func TestUnnamedCreditProjectionThroughRealCollision(t *testing.T) {
@@ -1054,17 +949,15 @@ func TestUnnamedCreditProjectionThroughRealCollision(t *testing.T) {
 			require.NoError(t, f.deps.Repos.DB.Where("credit_id = ? AND status = ?", f.credit.ID, models.CollisionStatusOpen).Find(&cols).Error)
 			require.Len(t, cols, 1)
 			if force {
-				require.Equal(t, 200, doJSON(t, f.router, http.MethodPost, fmt.Sprintf("/actresses/collisions/%d/resolve", cols[0].ID), map[string]any{"resolution": "keep_identity"}).Code)
+				postJSON[map[string]any](t, f.router, fmt.Sprintf("/actresses/collisions/%d/resolve", cols[0].ID), map[string]any{"resolution": "keep_identity"})
 			}
 			stored := f.stored(t)
 			require.Equal(t, force, stored.Credits[0].DisplayForceCanonical)
 			f.router.POST("/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(testkit.GetTestRuntime(f.deps)))
 			view := f.read(t).Results[f.paths[0]].Movie
 			before := previewTableSnapshot(t, f.deps.Repos.DB)
-			pw := doJSON(t, f.router, http.MethodPost, "/batch/"+f.job.GetID()+"/results/suppression-result-0/display-title-preview", map[string]any{"movie": view})
-			require.Equal(t, 200, pw.Code, pw.Body.String())
+			preview := postJSON[contracts.DisplayTitlePreviewResponse](t, f.router, "/batch/"+f.job.GetID()+"/results/suppression-result-0/display-title-preview", map[string]any{"movie": view})
 			require.Equal(t, before, previewTableSnapshot(t, f.deps.Repos.DB))
-			preview := mustUnmarshal[contracts.DisplayTitlePreviewResponse](t, pw)
 			fs := afero.NewMemMapFs()
 			require.NoError(t, nfo.NewGenerator(fs, &nfo.Config{Tagline: "<ACTORS>", UseCreditedName: true, UnknownActressMode: models.UnknownActressModeSkip}).GenerateAtPath(t.Context(), stored, "/fixture.nfo", "", nil))
 			data, err := afero.ReadFile(fs, "/fixture.nfo")
@@ -1076,10 +969,7 @@ func TestUnnamedCreditProjectionThroughRealCollision(t *testing.T) {
 				Tagline string `xml:"tagline"`
 			}
 			require.NoError(t, xml.Unmarshal(data, &out))
-			require.Len(t, out.Actors, 1)
-			require.Equal(t, "Reported Alias", out.Actors[0].Name)
-			require.Equal(t, out.Actors[0].Name, preview.DisplayTitle)
-			require.Equal(t, out.Actors[0].Name, out.Tagline)
+			require.True(t, len(out.Actors) == 1 && out.Actors[0].Name == "Reported Alias" && out.Actors[0].Name == preview.DisplayTitle && out.Actors[0].Name == out.Tagline)
 		})
 	}
 }

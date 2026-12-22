@@ -2,10 +2,8 @@ package system
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -19,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -31,6 +30,23 @@ import (
 	"github.com/javinizer/javinizer-go/internal/testutil/ssrffixture"
 )
 
+func stubPublicDNS(t *testing.T) {
+	t.Helper()
+	t.Cleanup(ssrf.SetLookupIPForTest(func(string) ([]net.IP, error) { return []net.IP{net.ParseIP("8.8.8.8")}, nil }))
+}
+
+func proxyCfgWithURL(u string) *config.Config {
+	cfg := config.DefaultConfig(nil, nil)
+	cfg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: u}}}
+	return cfg
+}
+
+func newProxyRouter(t *testing.T, cfg *config.Config, ts core.TokenStoreInterface) (*gin.Engine, *core.APIDeps) {
+	t.Helper()
+	deps := newTestDeps(cfg, func(d *core.APIDeps) { d.TokenStore = ts })
+	return newTestRouter("POST", "/proxy/test", testProxy(testkit.GetTestRuntime(deps))), deps
+}
+
 func startTestForwardProxy(t *testing.T) *httptest.Server {
 	t.Helper()
 	client := &http.Client{}
@@ -39,21 +55,19 @@ func startTestForwardProxy(t *testing.T) *httptest.Server {
 		if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
 			targetURL = r.URL.String()
 		}
-		if parsed, err := url.Parse(targetURL); err == nil && parsed.Port() != "" {
-			if parsed.Hostname() == "8.8.8.8" || parsed.Hostname() == "93.184.216.34" {
-				parsed.Host = "127.0.0.1:" + parsed.Port()
-				targetURL = parsed.String()
-			}
+		if parsed, err := url.Parse(targetURL); err == nil && parsed.Port() != "" && (parsed.Hostname() == "8.8.8.8" || parsed.Hostname() == "93.184.216.34") {
+			parsed.Host = "127.0.0.1:" + parsed.Port()
+			targetURL = parsed.String()
 		}
 		req, err := http.NewRequest(r.Method, targetURL, r.Body)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			http.Error(w, err.Error(), 400)
 			return
 		}
 		req.Header = r.Header.Clone()
 		resp, err := client.Do(req)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			http.Error(w, err.Error(), 502)
 			return
 		}
 		defer func() { _ = resp.Body.Close() }()
@@ -67,21 +81,25 @@ func startTestForwardProxy(t *testing.T) *httptest.Server {
 	}))
 }
 
+func readExact(c net.Conn, n int) ([]byte, bool) {
+	b := make([]byte, n)
+	_, err := io.ReadFull(c, b)
+	return b, err == nil
+}
+
 func TestProxyEndpoints_AndBranches(t *testing.T) {
-	t.Cleanup(ssrf.SetLookupIPForTest(func(string) ([]net.IP, error) { return []net.IP{net.ParseIP("8.8.8.8")}, nil }))
+	stubPublicDNS(t)
 
 	t.Run("direct and flaresolverr success", func(t *testing.T) {
 		target := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }))
 		defer target.Close()
 		proxy := startTestForwardProxy(t)
 		defer proxy.Close()
-		cfg := config.DefaultConfig(nil, nil)
-		cfg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: proxy.URL}}}
-		r := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(newTestDeps(cfg))))
-		w := performJSONRequest(r, http.MethodPost, "/proxy/test", bytes.NewReader(mustJSON(t, contracts.ProxyTestRequest{Mode: "direct", TargetURL: target.URL, Proxy: models.ProxyConfig{Enabled: true}})))
+		r, _ := newProxyRouter(t, proxyCfgWithURL(proxy.URL), nil)
+		w := doJSON(t, r, "POST", "/proxy/test", contracts.ProxyTestRequest{Mode: "direct", TargetURL: target.URL, Proxy: models.ProxyConfig{Enabled: true}})
 		require.Equal(t, 200, w.Code)
 		var resp contracts.ProxyTestResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		decodeJSON(t, w, &resp)
 		assert.True(t, resp.Success)
 		assert.Equal(t, "direct", resp.Mode)
 		assert.Equal(t, 200, resp.StatusCode)
@@ -91,14 +109,12 @@ func TestProxyEndpoints_AndBranches(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":"ok","solution":{"response":"<html>ok</html>","cookies":[{"name":"cf","value":"abc"}],"userAgent":"ua"}}`))
 		}))
 		defer fs.Close()
-		fsDeps := newTestDeps(config.DefaultConfig(nil, nil), func(d *core.APIDeps) {
-			d.TokenStore = core.NewTokenStore()
-			t.Cleanup(func() { core.CloseTokenStore(d.TokenStore) })
-		})
-		rFS := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(fsDeps)))
-		wf := performJSONRequest(rFS, http.MethodPost, "/proxy/test", bytes.NewReader(mustJSON(t, contracts.ProxyTestRequest{Mode: "flaresolverr", TargetURL: "https://javdb.com", FlareSolverr: models.FlareSolverrConfig{Enabled: true, URL: fs.URL}})))
+		ts := core.NewTokenStore()
+		t.Cleanup(func() { core.CloseTokenStore(ts) })
+		rFS, _ := newProxyRouter(t, config.DefaultConfig(nil, nil), ts)
+		wf := doJSON(t, rFS, "POST", "/proxy/test", contracts.ProxyTestRequest{Mode: "flaresolverr", TargetURL: "https://javdb.com", FlareSolverr: models.FlareSolverrConfig{Enabled: true, URL: fs.URL}})
 		require.Equal(t, 200, wf.Code)
-		require.NoError(t, json.Unmarshal(wf.Body.Bytes(), &resp))
+		decodeJSON(t, wf, &resp)
 		assert.True(t, resp.Success)
 		assert.Equal(t, "flaresolverr", resp.Mode)
 		assert.Equal(t, fs.URL, resp.FlareSolverrURL)
@@ -106,53 +122,41 @@ func TestProxyEndpoints_AndBranches(t *testing.T) {
 	})
 
 	t.Run("validation and error responses", func(t *testing.T) {
-		r := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(newTestDeps(config.DefaultConfig(nil, nil)))))
-		for _, tc := range []struct {
-			name, body, want string
-			code             int
-		}{
-			{"invalid mode", `{"mode":"invalid","proxy":{"enabled":true,"url":"http://proxy.example.com:8080"}}`, "Invalid proxy test request", 400},
-			{"malformed body", `{"mode":`, "Invalid proxy test request", 400},
-			{"invalid target url", `{"mode":"direct","target_url":"ftp://example.com"}`, "target_url must be a valid http(s) URL", 400},
-			{"default target no proxy", `{"mode":"direct","target_url":"","proxy":{"enabled":true}}`, "proxy.enabled=true and proxy profile with url are required", 400},
-			{"direct disabled", `{"mode":"direct","target_url":"https://example.com","proxy":{"enabled":false}}`, "proxy.enabled=true and proxy profile with url are required", 400},
-			{"flaresolverr disabled", `{"mode":"flaresolverr","target_url":"https://example.com","flaresolverr":{"enabled":false}}`, "flaresolverr.enabled=true and flaresolverr.url are required", 400},
-			{"flaresolverr empty url", `{"mode":"flaresolverr","target_url":"https://example.com","flaresolverr":{"enabled":true,"url":"","timeout":30}}`, "flaresolverr.enabled=true and flaresolverr.url are required", 400},
+		r, _ := newProxyRouter(t, config.DefaultConfig(nil, nil), nil)
+		for _, tc := range []struct{ body, want string }{
+			{`{"mode":"invalid","proxy":{"enabled":true,"url":"http://proxy.example.com:8080"}}`, "Invalid proxy test request"},
+			{`{"mode":`, "Invalid proxy test request"},
+			{`{"mode":"direct","target_url":"ftp://example.com"}`, "target_url must be a valid http(s) URL"},
+			{`{"mode":"direct","target_url":"","proxy":{"enabled":true}}`, "proxy.enabled=true and proxy profile with url are required"},
+			{`{"mode":"direct","target_url":"https://example.com","proxy":{"enabled":false}}`, "proxy.enabled=true and proxy profile with url are required"},
+			{`{"mode":"flaresolverr","target_url":"https://example.com","flaresolverr":{"enabled":false}}`, "flaresolverr.enabled=true and flaresolverr.url are required"},
+			{`{"mode":"flaresolverr","target_url":"https://example.com","flaresolverr":{"enabled":true,"url":"","timeout":30}}`, "flaresolverr.enabled=true and flaresolverr.url are required"},
 		} {
-			w := performJSONRequest(r, http.MethodPost, "/proxy/test", strings.NewReader(tc.body))
-			require.Equal(t, tc.code, w.Code, tc.name)
-			assert.Contains(t, w.Body.String(), tc.want, tc.name)
+			w := performJSONRequest(r, "POST", "/proxy/test", strings.NewReader(tc.body))
+			require.Equal(t, 400, w.Code, tc.body)
+			assert.Contains(t, w.Body.String(), tc.want)
 		}
 
 		badTarget := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "blocked", 502) }))
 		defer badTarget.Close()
 		proxy := startTestForwardProxy(t)
 		defer proxy.Close()
-		cfg := config.DefaultConfig(nil, nil)
-		cfg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: proxy.URL}}}
-		rBad := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(newTestDeps(cfg))))
-		wb := performJSONRequest(rBad, http.MethodPost, "/proxy/test", bytes.NewReader(mustJSON(t, contracts.ProxyTestRequest{Mode: "direct", TargetURL: badTarget.URL, Proxy: models.ProxyConfig{Enabled: true}})))
 		var resp contracts.ProxyTestResponse
-		require.NoError(t, json.Unmarshal(wb.Body.Bytes(), &resp))
+		rBad, _ := newProxyRouter(t, proxyCfgWithURL(proxy.URL), nil)
+		decodeJSON(t, doJSON(t, rBad, "POST", "/proxy/test", contracts.ProxyTestRequest{Mode: "direct", TargetURL: badTarget.URL, Proxy: models.ProxyConfig{Enabled: true}}), &resp)
 		assert.False(t, resp.Success)
 		assert.Equal(t, 502, resp.StatusCode)
 		assert.Contains(t, resp.Message, "returned status 502")
 
-		cfgInvalid := config.DefaultConfig(nil, nil)
-		cfgInvalid.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: "http://[::1"}}}
-		rInv := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(newTestDeps(cfgInvalid))))
-		wi := performJSONRequest(rInv, http.MethodPost, "/proxy/test", bytes.NewReader(mustJSON(t, contracts.ProxyTestRequest{Mode: "direct", TargetURL: "https://example.com", Proxy: models.ProxyConfig{Enabled: true}})))
-		require.NoError(t, json.Unmarshal(wi.Body.Bytes(), &resp))
+		rInv, _ := newProxyRouter(t, proxyCfgWithURL("http://[::1"), nil)
+		decodeJSON(t, doJSON(t, rInv, "POST", "/proxy/test", contracts.ProxyTestRequest{Mode: "direct", TargetURL: "https://example.com", Proxy: models.ProxyConfig{Enabled: true}}), &resp)
 		assert.False(t, resp.Success)
 		assert.Contains(t, resp.Message, "failed to create proxy transport")
 
 		closed := ssrffixture.NewServer(t, http.NotFoundHandler())
 		closed.Close()
-		cfgClosed := config.DefaultConfig(nil, nil)
-		cfgClosed.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: closed.URL}}}
-		rCl := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(newTestDeps(cfgClosed))))
-		wc := performJSONRequest(rCl, http.MethodPost, "/proxy/test", bytes.NewReader(mustJSON(t, contracts.ProxyTestRequest{Mode: "direct", TargetURL: closed.URL, Proxy: models.ProxyConfig{Enabled: true}})))
-		require.NoError(t, json.Unmarshal(wc.Body.Bytes(), &resp))
+		rCl, _ := newProxyRouter(t, proxyCfgWithURL(closed.URL), nil)
+		decodeJSON(t, doJSON(t, rCl, "POST", "/proxy/test", contracts.ProxyTestRequest{Mode: "direct", TargetURL: closed.URL, Proxy: models.ProxyConfig{Enabled: true}}), &resp)
 		assert.False(t, resp.Success)
 		assert.Contains(t, resp.Message, "direct proxy request failed")
 		assert.Contains(t, strings.ToLower(resp.Message), "refused")
@@ -160,15 +164,12 @@ func TestProxyEndpoints_AndBranches(t *testing.T) {
 		var connects atomic.Int64
 		nonProxy := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			connects.Add(1)
-			assert.Equal(t, http.MethodConnect, r.Method)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			assert.Equal(t, "CONNECT", r.Method)
+			http.Error(w, "method not allowed", 405)
 		}))
 		defer nonProxy.Close()
-		cfgNP := config.DefaultConfig(nil, nil)
-		cfgNP.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: nonProxy.URL}}}
-		rNP := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(newTestDeps(cfgNP))))
-		wn := performJSONRequest(rNP, http.MethodPost, "/proxy/test", bytes.NewReader(mustJSON(t, contracts.ProxyTestRequest{Mode: "direct", TargetURL: "https" + strings.TrimPrefix(nonProxy.URL, "http"), Proxy: models.ProxyConfig{Enabled: true}})))
-		require.NoError(t, json.Unmarshal(wn.Body.Bytes(), &resp))
+		rNP, _ := newProxyRouter(t, proxyCfgWithURL(nonProxy.URL), nil)
+		decodeJSON(t, doJSON(t, rNP, "POST", "/proxy/test", contracts.ProxyTestRequest{Mode: "direct", TargetURL: "https" + strings.TrimPrefix(nonProxy.URL, "http"), Proxy: models.ProxyConfig{Enabled: true}}), &resp)
 		assert.False(t, resp.Success)
 		assert.Contains(t, resp.Message, "not a forward proxy")
 		assert.Equal(t, int64(1), connects.Load())
@@ -178,23 +179,19 @@ func TestProxyEndpoints_AndBranches(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":"error","message":"blocked"}`))
 		}))
 		defer fsErr.Close()
-		wf := performJSONRequest(r, http.MethodPost, "/proxy/test", strings.NewReader(`{"mode":"flaresolverr","target_url":"https://example.com","flaresolverr":{"enabled":true,"url":"`+fsErr.URL+`","timeout":5}}`))
-		require.NoError(t, json.Unmarshal(wf.Body.Bytes(), &resp))
+		decodeJSON(t, performJSONRequest(r, "POST", "/proxy/test", strings.NewReader(`{"mode":"flaresolverr","target_url":"https://example.com","flaresolverr":{"enabled":true,"url":"`+fsErr.URL+`","timeout":5}}`)), &resp)
 		assert.False(t, resp.Success)
 		assert.Contains(t, resp.Message, "flaresolverr request failed")
 	})
 
 	t.Run("ssrf block and helper functions", func(t *testing.T) {
 		t.Cleanup(ssrf.SetLookupIPForTest(nil))
-		r := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(newTestDeps(config.DefaultConfig(nil, nil)))))
-		assert.Equal(t, http.StatusForbidden, performJSONRequest(r, http.MethodPost, "/proxy/test", strings.NewReader(`{"mode":"direct","target_url":"http://127.0.0.1:8080","proxy":{"enabled":true}}`)).Code)
+		r, _ := newProxyRouter(t, config.DefaultConfig(nil, nil), nil)
+		assert.Equal(t, 403, performJSONRequest(r, "POST", "/proxy/test", strings.NewReader(`{"mode":"direct","target_url":"http://127.0.0.1:8080","proxy":{"enabled":true}}`)).Code)
 
-		assert.True(t, isValidHTTPURL("https://example.com"))
-		assert.True(t, isValidHTTPURL("http://localhost:8080/path"))
-		assert.False(t, isValidHTTPURL("ftp://example.com"))
-		assert.False(t, isValidHTTPURL("https:///missing-host"))
-		assert.False(t, isValidHTTPURL("://bad-url"))
-
+		for u, ok := range map[string]bool{"https://example.com": true, "http://localhost:8080/path": true, "ftp://example.com": false, "https:///missing-host": false, "://bad-url": false} {
+			assert.Equal(t, ok, isValidHTTPURL(u), u)
+		}
 		a := map[string]models.ProxyProfile{"test": {URL: "http://localhost:8080"}}
 		assert.True(t, proxyProfilesEqual(a, map[string]models.ProxyProfile{"test": {URL: "http://localhost:8080"}}))
 		assert.False(t, proxyProfilesEqual(a, map[string]models.ProxyProfile{}))
@@ -240,7 +237,7 @@ func TestUpdateConfig_ProxyVerification(t *testing.T) {
 			if tc.preconfigured {
 				initCfg.Scrapers.Proxy = newProxy
 			}
-			deps := createTestDeps(t, initCfg, filepath.Join(t.TempDir(), "config.yaml"))
+			deps := testkit.CreateTestDeps(t, initCfg, filepath.Join(t.TempDir(), "config.yaml"))
 			deps.CoreDeps.SetConfig(initCfg)
 			deps.TokenStore = core.NewTokenStore()
 			t.Cleanup(func() { core.CloseTokenStore(deps.TokenStore) })
@@ -262,57 +259,46 @@ func TestUpdateConfig_ProxyVerification(t *testing.T) {
 				vt, _, _ := deps.TokenStore.Create("global", "wrong_hash")
 				req.ProxyVerificationTokens = map[string]string{"global": vt}
 			}
-			r := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
-			w := performJSONRequest(r, http.MethodPut, "/config", bytes.NewReader(mustJSON(t, req)))
+			w := doJSON(t, newTestRouter("PUT", "/config", updateConfig(testkit.GetTestRuntime(deps))), "PUT", "/config", req)
 			require.Equal(t, tc.code, w.Code)
 			assert.Contains(t, w.Body.String(), tc.want)
 		})
 	}
 
-	t.Run("flaresolverr tokens and legacy normalization", func(t *testing.T) {
-		old := config.DefaultConfig(nil, nil)
-		deps := newTestDeps(old)
-		deps.TokenStore = core.NewTokenStore()
-		t.Cleanup(func() { core.CloseTokenStore(deps.TokenStore) })
-		next := config.DefaultConfig(nil, nil)
-		next.Scrapers.FlareSolverr.Enabled = true
-		next.Scrapers.FlareSolverr.URL = "http://127.0.0.1:8191/new"
-		h, err := core.HashProxyConfig(next.Scrapers.FlareSolverr)
-		require.NoError(t, err)
-		tok, _, err := deps.TokenStore.Create("flaresolverr", h)
-		require.NoError(t, err)
-		wrong, _, err := deps.TokenStore.Create("global", h)
-		require.NoError(t, err)
-		for _, tc := range []struct{ tok, want string }{
-			{"", "no test verification token"},
-			{"unknown", "invalid or expired"},
-			{wrong, "invalid or expired"},
-			{tok, ""},
-		} {
-			err := validateProxySaveConfig(deps, next, map[string]string{"flaresolverr": tc.tok})
-			if tc.want == "" {
-				require.NoError(t, err)
-			} else {
-				require.ErrorContains(t, err, tc.want)
-			}
+	old := config.DefaultConfig(nil, nil)
+	deps := newTestDeps(old, func(d *core.APIDeps) { d.TokenStore = core.NewTokenStore() })
+	t.Cleanup(func() { core.CloseTokenStore(deps.TokenStore) })
+	next := config.DefaultConfig(nil, nil)
+	next.Scrapers.FlareSolverr.Enabled, next.Scrapers.FlareSolverr.URL = true, "http://127.0.0.1:8191/new"
+	h, err := core.HashProxyConfig(next.Scrapers.FlareSolverr)
+	require.NoError(t, err)
+	tok, _, err := deps.TokenStore.Create("flaresolverr", h)
+	require.NoError(t, err)
+	wrong, _, err := deps.TokenStore.Create("global", h)
+	require.NoError(t, err)
+	for _, tc := range []struct{ tok, want string }{{"", "no test verification token"}, {"unknown", "invalid or expired"}, {wrong, "invalid or expired"}, {tok, ""}} {
+		err := validateProxySaveConfig(deps, next, map[string]string{"flaresolverr": tc.tok})
+		if tc.want == "" {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, tc.want)
 		}
-		next.Scrapers.FlareSolverr.Timeout++
-		require.ErrorContains(t, validateProxySaveConfig(deps, next, map[string]string{"flaresolverr": tok}), "invalid or expired")
+	}
+	next.Scrapers.FlareSolverr.Timeout++
+	require.ErrorContains(t, validateProxySaveConfig(deps, next, map[string]string{"flaresolverr": tok}), "invalid or expired")
 
-		oldLeg := config.DefaultConfig(nil, nil)
-		oldLeg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, Profile: "primary"}
-		depsLeg := newTestDeps(oldLeg)
-		depsLeg.TokenStore = core.NewTokenStore()
-		t.Cleanup(func() { core.CloseTokenStore(depsLeg.TokenStore) })
-		nextLeg := config.DefaultConfig(nil, nil)
-		nextLeg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "primary"}
-		require.NoError(t, validateProxySaveConfig(depsLeg, nextLeg, nil))
-		nextLeg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, Profile: "replacement"}
-		require.ErrorContains(t, validateProxySaveConfig(depsLeg, nextLeg, nil), "no test verification token")
-		require.Equal(t, "primary", oldLeg.Scrapers.Proxy.Profile)
-		require.Equal(t, "replacement", nextLeg.Scrapers.Proxy.Profile)
-		require.ErrorContains(t, verifyChangedProxySettings(nil, map[string]string{"global": "tok"}, "global", "proxy", make(chan int)), "failed to hash proxy settings")
-	})
+	oldLeg := config.DefaultConfig(nil, nil)
+	oldLeg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, Profile: "primary"}
+	depsLeg := newTestDeps(oldLeg, func(d *core.APIDeps) { d.TokenStore = core.NewTokenStore() })
+	t.Cleanup(func() { core.CloseTokenStore(depsLeg.TokenStore) })
+	nextLeg := config.DefaultConfig(nil, nil)
+	nextLeg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "primary"}
+	require.NoError(t, validateProxySaveConfig(depsLeg, nextLeg, nil))
+	nextLeg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, Profile: "replacement"}
+	require.ErrorContains(t, validateProxySaveConfig(depsLeg, nextLeg, nil), "no test verification token")
+	require.Equal(t, "primary", oldLeg.Scrapers.Proxy.Profile)
+	require.Equal(t, "replacement", nextLeg.Scrapers.Proxy.Profile)
+	require.ErrorContains(t, verifyChangedProxySettings(nil, map[string]string{"global": "tok"}, "global", "proxy", make(chan int)), "failed to hash proxy settings")
 }
 
 func TestProxyProfileResolution_AndRedactedCredentials(t *testing.T) {
@@ -333,14 +319,13 @@ func TestProxyProfileResolution_AndRedactedCredentials(t *testing.T) {
 		{"non-default draft", models.ProxyConfig{Enabled: true, Profile: "backup", Profiles: map[string]models.ProxyProfile{"backup": draft}}, draft},
 		{"disabled draft", models.ProxyConfig{Profile: "main", Profiles: map[string]models.ProxyProfile{"main": draft}}, models.ProxyProfile{}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.want, *resolveProxyTestProfile(persisted, tc.req)) })
+		require.Equal(t, tc.want, *resolveProxyTestProfile(persisted, tc.req), tc.name)
 	}
 
-	t.Cleanup(ssrf.SetLookupIPForTest(func(string) ([]net.IP, error) { return []net.IP{net.ParseIP("8.8.8.8")}, nil }))
+	stubPublicDNS(t)
 	for _, tc := range []struct {
-		name      string
-		requested models.ProxyProfile
-		expected  models.ProxyProfile
+		name                string
+		requested, expected models.ProxyProfile
 	}{
 		{"both redacted", models.ProxyProfile{Username: models.RedactedValue, Password: models.RedactedValue}, models.ProxyProfile{Username: "saved-user", Password: "saved-password"}},
 		{"new username", models.ProxyProfile{Username: "new-user", Password: models.RedactedValue}, models.ProxyProfile{Username: "new-user", Password: "saved-password"}},
@@ -353,7 +338,7 @@ func TestProxyProfileResolution_AndRedactedCredentials(t *testing.T) {
 			var reqs atomic.Int64
 			proxy := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				reqs.Add(1)
-				if r.Method != http.MethodGet || !r.URL.IsAbs() || r.URL.String() != wantPinned {
+				if r.Method != "GET" || !r.URL.IsAbs() || r.URL.String() != wantPinned {
 					http.Error(w, "unexpected", 400)
 					return
 				}
@@ -362,7 +347,7 @@ func TestProxyProfileResolution_AndRedactedCredentials(t *testing.T) {
 					wantAuth = "Basic " + base64.StdEncoding.EncodeToString([]byte(tc.expected.Username+":"+tc.expected.Password))
 				}
 				if r.Header.Get("Proxy-Authorization") != wantAuth {
-					w.WriteHeader(http.StatusProxyAuthRequired)
+					w.WriteHeader(407)
 					return
 				}
 				w.WriteHeader(200)
@@ -379,8 +364,7 @@ func TestProxyProfileResolution_AndRedactedCredentials(t *testing.T) {
 			before := string(mustJSON(t, cfg.Scrapers.Proxy))
 			tokens := core.NewTokenStore()
 			t.Cleanup(func() { core.CloseTokenStore(tokens) })
-			deps := newTestDeps(cfg, func(d *core.APIDeps) { d.TokenStore = tokens })
-			rt := testkit.GetTestRuntime(deps)
+			r, deps := newProxyRouter(t, cfg, tokens)
 			reqP := tc.requested
 			reqP.URL = proxy.URL
 			rp := models.ProxyConfig{Enabled: true, Profile: "main", Profiles: map[string]models.ProxyProfile{"main": reqP, "backup": {URL: "http://backup:8080", Username: models.RedactedValue, Password: models.RedactedValue}}}
@@ -388,18 +372,16 @@ func TestProxyProfileResolution_AndRedactedCredentials(t *testing.T) {
 				rp.Profile, rp.DefaultProfile = "backup", "main"
 				rp.Profiles["backup"] = models.ProxyProfile{URL: proxy.URL}
 			}
-			r := newTestRouter(http.MethodPost, "/proxy/test", testProxy(rt))
-			w := performJSONRequest(r, http.MethodPost, "/proxy/test", bytes.NewReader(mustJSON(t, contracts.ProxyTestRequest{Mode: "direct", TargetURL: proxy.URL + "/proxy-probe", Proxy: rp})))
+			w := doJSON(t, r, "POST", "/proxy/test", contracts.ProxyTestRequest{Mode: "direct", TargetURL: proxy.URL + "/proxy-probe", Proxy: rp})
 			require.Equal(t, 200, w.Code, w.Body.String())
 			var resp contracts.ProxyTestResponse
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			decodeJSON(t, w, &resp)
 			require.True(t, resp.Success, resp.Message)
 			require.Equal(t, int64(1), reqs.Load())
 			exp := tc.expected
 			exp.URL = proxy.URL
 			rp.Profile, rp.DefaultProfile = "", "main"
-			rp.Profiles["main"] = exp
-			rp.Profiles["backup"] = cfg.Scrapers.Proxy.Profiles["backup"]
+			rp.Profiles["main"], rp.Profiles["backup"] = exp, cfg.Scrapers.Proxy.Profiles["backup"]
 			if tc.name == "inherited" {
 				rp.Profiles["backup"] = models.ProxyProfile{URL: proxy.URL}
 			}
@@ -409,7 +391,7 @@ func TestProxyProfileResolution_AndRedactedCredentials(t *testing.T) {
 			saveCfg := cfg.Clone()
 			saveCfg.Scrapers.Proxy = rp
 			require.NoError(t, validateProxySaveConfig(deps, saveCfg, map[string]string{"global": resp.VerificationToken}))
-			require.JSONEq(t, before, string(mustJSON(t, rt.GetAPIConfig().ProxyConfig)))
+			require.JSONEq(t, before, string(mustJSON(t, testkit.GetTestRuntime(deps).GetAPIConfig().ProxyConfig)))
 		})
 	}
 }
@@ -427,6 +409,15 @@ func (s *unavailableVerificationTokenStore) Create(scope, hash string) (string, 
 }
 
 func TestProxySecurity_SOCKS5PinningTokenFailuresAndLANOptIn(t *testing.T) {
+	stubLocalDNS := func(t *testing.T) {
+		t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
+			if ip := net.ParseIP(host); ip != nil {
+				return []net.IP{ip}, nil
+			}
+			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		}))
+	}
+
 	t.Run("SOCKS5 SSRF blocked and embedded creds restored", func(t *testing.T) {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
@@ -443,39 +434,30 @@ func TestProxySecurity_SOCKS5PinningTokenFailuresAndLANOptIn(t *testing.T) {
 				accepted.Add(1)
 				go func(conn net.Conn) {
 					defer func() { _ = conn.Close() }()
-					hdr := make([]byte, 2)
-					if _, err := io.ReadFull(conn, hdr); err != nil {
+					hdr, ok := readExact(conn, 2)
+					if !ok {
 						return
 					}
-					_, _ = io.ReadFull(conn, make([]byte, hdr[1]))
+					_, _ = readExact(conn, int(hdr[1]))
 					_, _ = conn.Write([]byte{0x05, 0x02})
-					ah := make([]byte, 2)
-					if _, err := io.ReadFull(conn, ah); err != nil {
+					ah, ok := readExact(conn, 2)
+					if !ok {
 						return
 					}
-					u := make([]byte, ah[1])
-					_, _ = io.ReadFull(conn, u)
-					pl := make([]byte, 1)
-					_, _ = io.ReadFull(conn, pl)
-					p := make([]byte, pl[0])
-					_, _ = io.ReadFull(conn, p)
+					u, _ := readExact(conn, int(ah[1]))
+					pl, _ := readExact(conn, 1)
+					p, _ := readExact(conn, int(pl[0]))
 					mu.Lock()
 					gotUser, gotPass = string(u), string(p)
 					mu.Unlock()
 					_, _ = conn.Write([]byte{0x01, 0x00})
-					rh := make([]byte, 4)
-					_, _ = io.ReadFull(conn, rh)
-					switch rh[3] {
-					case 0x01:
-						_, _ = io.CopyN(io.Discard, conn, 4)
-					case 0x03:
-						l := make([]byte, 1)
-						_, _ = io.ReadFull(conn, l)
-						_, _ = io.CopyN(io.Discard, conn, int64(l[0]))
-					default:
-						return
+					rh, _ := readExact(conn, 4)
+					n := 4
+					if rh[3] == 0x03 {
+						l, _ := readExact(conn, 1)
+						n = int(l[0])
 					}
-					_, _ = io.CopyN(io.Discard, conn, 2)
+					_, _ = io.CopyN(io.Discard, conn, int64(n+2))
 					_, _ = conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0})
 					if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
 						return
@@ -484,12 +466,7 @@ func TestProxySecurity_SOCKS5PinningTokenFailuresAndLANOptIn(t *testing.T) {
 				}(c)
 			}
 		}()
-		t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
-			if ip := net.ParseIP(host); ip != nil {
-				return []net.IP{ip}, nil
-			}
-			return []net.IP{net.ParseIP("93.184.216.34")}, nil
-		}))
+		stubLocalDNS(t)
 		t.Setenv(proxyTrustedCIDRsEnv, "")
 		res := TestDirectProxy(context.Background(), "http://localhost/ip", &models.ProxyProfile{URL: "socks5://" + ln.Addr().String()}, "")
 		require.False(t, res.Success)
@@ -497,17 +474,14 @@ func TestProxySecurity_SOCKS5PinningTokenFailuresAndLANOptIn(t *testing.T) {
 		assert.Zero(t, accepted.Load())
 
 		t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
-		cfg := config.DefaultConfig(nil, nil)
-		cfg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: "socks5://alice:secret@" + ln.Addr().String()}}}
-		deps := newTestDeps(cfg, func(d *core.APIDeps) {
-			d.TokenStore = core.NewTokenStore()
-			t.Cleanup(func() { core.CloseTokenStore(d.TokenStore) })
-		})
-		r := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
-		w := performJSONRequest(r, http.MethodPost, "/proxy/test", bytes.NewReader(mustJSON(t, contracts.ProxyTestRequest{Mode: "direct", TargetURL: "http://localhost/ip", Proxy: cfg.Scrapers.Proxy.Redact()})))
+		cfg := proxyCfgWithURL("socks5://alice:secret@" + ln.Addr().String())
+		ts := core.NewTokenStore()
+		t.Cleanup(func() { core.CloseTokenStore(ts) })
+		r, _ := newProxyRouter(t, cfg, ts)
+		w := doJSON(t, r, "POST", "/proxy/test", contracts.ProxyTestRequest{Mode: "direct", TargetURL: "http://localhost/ip", Proxy: cfg.Scrapers.Proxy.Redact()})
 		require.Equal(t, 200, w.Code)
 		var resp contracts.ProxyTestResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		decodeJSON(t, w, &resp)
 		require.True(t, resp.Success, resp.Message)
 		mu.Lock()
 		assert.Equal(t, "alice", gotUser)
@@ -518,12 +492,7 @@ func TestProxySecurity_SOCKS5PinningTokenFailuresAndLANOptIn(t *testing.T) {
 
 	t.Run("pins target IP on HTTP proxy and blocks socks5h private target", func(t *testing.T) {
 		t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.0/8")
-		t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
-			if ip := net.ParseIP(host); ip != nil {
-				return []net.IP{ip}, nil
-			}
-			return []net.IP{net.ParseIP("93.184.216.34")}, nil
-		}))
+		stubLocalDNS(t)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		defer func() { _ = ln.Close() }()
@@ -559,19 +528,17 @@ func TestProxySecurity_SOCKS5PinningTokenFailuresAndLANOptIn(t *testing.T) {
 	})
 
 	t.Run("token store and hash failure do not invent token", func(t *testing.T) {
-		t.Cleanup(ssrf.SetLookupIPForTest(func(string) ([]net.IP, error) { return []net.IP{net.ParseIP("8.8.8.8")}, nil }))
+		stubPublicDNS(t)
 		target := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 		defer target.Close()
 		proxy := startTestForwardProxy(t)
 		defer proxy.Close()
-		cfg := config.DefaultConfig(nil, nil)
-		cfg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: proxy.URL}}}
+		cfg := proxyCfgWithURL(proxy.URL)
 		tokens := &unavailableVerificationTokenStore{}
-		r := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(newTestDeps(cfg, func(d *core.APIDeps) { d.TokenStore = tokens }))))
+		r, _ := newProxyRouter(t, cfg, tokens)
 		payload := contracts.ProxyTestRequest{Mode: "direct", TargetURL: target.URL, Proxy: models.ProxyConfig{Enabled: true}}
-		w := performJSONRequest(r, http.MethodPost, "/proxy/test", bytes.NewReader(mustJSON(t, payload)))
 		var res contracts.ProxyTestResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+		decodeJSON(t, doJSON(t, r, "POST", "/proxy/test", payload), &res)
 		require.True(t, res.Success)
 		require.Empty(t, res.VerificationToken)
 		require.Zero(t, res.TokenExpiresAt)
@@ -584,23 +551,16 @@ func TestProxySecurity_SOCKS5PinningTokenFailuresAndLANOptIn(t *testing.T) {
 		t.Cleanup(func() { hashProxyConfig = origHash })
 		hashProxyConfig = func(any) (string, error) { return "", errors.New("synthetic hash failure") }
 		tokens2 := &unavailableVerificationTokenStore{}
-		r2 := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(newTestDeps(cfg, func(d *core.APIDeps) { d.TokenStore = tokens2 }))))
-		w2 := performJSONRequest(r2, http.MethodPost, "/proxy/test", bytes.NewReader(mustJSON(t, payload)))
-		require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &res))
+		r2, _ := newProxyRouter(t, cfg, tokens2)
+		decodeJSON(t, doJSON(t, r2, "POST", "/proxy/test", payload), &res)
 		require.True(t, res.Success)
 		require.Empty(t, res.VerificationToken)
 		require.Zero(t, tokens2.calls)
 	})
 
 	t.Run("private LAN proxy opt-in", func(t *testing.T) {
-		localProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("proxied-ok")) }))
-		defer localProxy.Close()
-		t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
-			if ip := net.ParseIP(host); ip != nil {
-				return []net.IP{ip}, nil
-			}
-			return []net.IP{net.ParseIP("93.184.216.34")}, nil
-		}))
+		localProxy := newStubServer(t, 200, "proxied-ok")
+		stubLocalDNS(t)
 		p := &models.ProxyProfile{URL: localProxy.URL}
 		for _, cidr := range []string{"", "192.168.1.0/24"} {
 			t.Setenv(proxyTrustedCIDRsEnv, cidr)
@@ -613,19 +573,17 @@ func TestProxySecurity_SOCKS5PinningTokenFailuresAndLANOptIn(t *testing.T) {
 		require.True(t, TestDirectProxy(context.Background(), "http://localhost:8080/ip", p, "").Success)
 
 		t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.0/8")
-		deps := newTestDeps(config.DefaultConfig(nil, nil), func(d *core.APIDeps) {
-			d.TokenStore = core.NewTokenStore()
-			t.Cleanup(func() { core.CloseTokenStore(d.TokenStore) })
-		})
-		r := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
-		pc := models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: localProxy.URL}}}
-		w := performJSONRequest(r, http.MethodPost, "/proxy/test", bytes.NewReader(mustJSON(t, contracts.ProxyTestRequest{Mode: "direct", TargetURL: "http://localhost:8080/ip", Proxy: pc})))
+		ts := core.NewTokenStore()
+		t.Cleanup(func() { core.CloseTokenStore(ts) })
+		r, _ := newProxyRouter(t, config.DefaultConfig(nil, nil), ts)
+		pc := proxyCfgWithURL(localProxy.URL).Scrapers.Proxy
+		w := doJSON(t, r, "POST", "/proxy/test", contracts.ProxyTestRequest{Mode: "direct", TargetURL: "http://localhost:8080/ip", Proxy: pc})
 		require.Equal(t, 200, w.Code)
 		var resp contracts.ProxyTestResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		decodeJSON(t, w, &resp)
 		require.True(t, resp.Success, resp.Message)
 		assert.NotEmpty(t, resp.VerificationToken)
-		assert.Equal(t, http.StatusForbidden, performJSONRequest(r, http.MethodPost, "/proxy/test", bytes.NewReader(mustJSON(t, contracts.ProxyTestRequest{Mode: "direct", TargetURL: "http://127.0.0.1:8080/internal", Proxy: pc}))).Code)
+		assert.Equal(t, 403, doJSON(t, r, "POST", "/proxy/test", contracts.ProxyTestRequest{Mode: "direct", TargetURL: "http://127.0.0.1:8080/internal", Proxy: pc}).Code)
 		assert.Contains(t, TestDirectProxy(context.Background(), "http://127.0.0.1:8080/internal", &models.ProxyProfile{URL: "socks5://127.0.0.1:1080"}, "").Message, "SSRF blocked")
 	})
 }

@@ -48,6 +48,28 @@ func waitCh(t *testing.T, ch <-chan struct{}, msg string) {
 	}
 }
 
+func applyHeaders(r *http.Request, spec string) {
+	for _, p := range strings.Split(spec, ";") {
+		op, rest, _ := strings.Cut(p, ":")
+		k, v, _ := strings.Cut(rest, "=")
+		switch op {
+		case "del":
+			r.Header.Del(k)
+		case "set":
+			r.Header.Set(k, v)
+		case "add":
+			r.Header.Add(k, v)
+		}
+	}
+}
+
+func rejectReq(t *testing.T, r *http.Request, want int) {
+	t.Helper()
+	f := newFixture(t)
+	require.Equal(t, want, f.serve(r).Code)
+	require.Empty(t, f.service.recorded())
+}
+
 func TestRoutesDispatchBoundedInputs(t *testing.T) {
 	for _, tc := range []struct {
 		method, path, body, op string
@@ -72,19 +94,20 @@ func TestRoutesDispatchBoundedInputs(t *testing.T) {
 			require.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
 			calls := f.service.recorded()
 			require.Len(t, calls, 1)
-			require.Equal(t, tc.op, calls[0].method)
-			require.Equal(t, tc.offset, calls[0].offset)
-			require.Equal(t, tc.limit, calls[0].limit)
+			c := calls[0]
+			require.Equal(t, tc.op, c.method)
+			require.Equal(t, tc.offset, c.offset)
+			require.Equal(t, tc.limit, c.limit)
 			switch tc.op {
 			case "review":
-				require.Equal(t, "token:token-alice", calls[0].principal)
-				require.Equal(t, []database.ActressSyncChoice{{ActressID: 7, SourceKey: testSourceKey}}, calls[0].choices)
+				require.Equal(t, "token:token-alice", c.principal)
+				require.Equal(t, []database.ActressSyncChoice{{ActressID: 7, SourceKey: testSourceKey}}, c.choices)
 			case "confirm":
-				require.Equal(t, "token:token-alice", calls[0].principal)
-				require.True(t, calls[0].confirmed)
-				require.Equal(t, testReviewID, calls[0].id)
+				require.Equal(t, "token:token-alice", c.principal)
+				require.True(t, c.confirmed)
+				require.Equal(t, testReviewID, c.id)
 			case "job", "tasks", "cancel":
-				require.Equal(t, testJobID, calls[0].id)
+				require.Equal(t, testJobID, c.id)
 			}
 		})
 	}
@@ -115,47 +138,36 @@ func TestReviewRequiresExactBoundedSelection(t *testing.T) {
 		cases["client authority "+field] = strings.TrimSuffix(reviewBody, "}") + `,"` + field + `":"untrusted"}`
 	}
 	for name, body := range cases {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t)
-			w := f.serve(newRequest("POST", "/reviews", body))
-			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
-			require.Empty(t, f.service.recorded())
-		})
+		t.Run(name, func(t *testing.T) { rejectReq(t, newRequest("POST", "/reviews", body), 400) })
 	}
 	for _, count := range []int{500, 501} {
-		t.Run(fmt.Sprintf("count %d", count), func(t *testing.T) {
-			choices := make([]choiceRequest, count)
-			for i := range choices {
-				choices[i] = choiceRequest{ActressID: uint(i + 1), SourceKey: fmt.Sprintf("source-%d", i)}
-			}
-			data, err := json.Marshal(reviewRequest{Choices: choices})
-			require.NoError(t, err)
-			f := newFixture(t)
-			w := f.serve(newRequest("POST", "/reviews", string(data)))
-			if count == 500 {
-				require.Equal(t, 201, w.Code, w.Body.String())
-				require.Len(t, f.service.recorded()[0].choices, 500)
-			} else {
-				require.Equal(t, 400, w.Code)
-				require.Empty(t, f.service.recorded())
-			}
-		})
+		choices := make([]choiceRequest, count)
+		for i := range choices {
+			choices[i] = choiceRequest{ActressID: uint(i + 1), SourceKey: fmt.Sprintf("source-%d", i)}
+		}
+		data, err := json.Marshal(reviewRequest{Choices: choices})
+		require.NoError(t, err)
+		f := newFixture(t)
+		w := f.serve(newRequest("POST", "/reviews", string(data)))
+		if count == 500 {
+			require.Equal(t, 201, w.Code, w.Body.String())
+			require.Len(t, f.service.recorded()[0].choices, 500)
+		} else {
+			require.Equal(t, 400, w.Code)
+			require.Empty(t, f.service.recorded())
+		}
 	}
 }
 
 func TestWritesRequireExplicitConfirmation(t *testing.T) {
+	base := []string{`{}`, `null`, `{"confirmed":false}`, `{"confirmed":null}`, `{"confirmed":"true"}`, `{"confirmed":1}`, `{"CONFIRMED":true}`, `{"confirmed":false,"Confirmed":true}`, `{"confirmed":true,"confirmed":false}`, `{"confirmed":true,"now":"2027-01-01"}`}
 	for _, path := range []string{"/jobs", "/jobs/" + testJobID + "/cancel"} {
-		bodies := []string{`{}`, `null`, `{"confirmed":false}`, `{"confirmed":null}`, `{"confirmed":"true"}`, `{"confirmed":1}`, `{"CONFIRMED":true}`, `{"confirmed":false,"Confirmed":true}`, `{"confirmed":true,"confirmed":false}`, `{"confirmed":true,"now":"2027-01-01"}`}
+		bodies := base
 		if path == "/jobs" {
-			bodies = append(bodies, `{"confirmed":true}`, `{"confirmed":true,"review_id":"not-issued"}`, `{"confirmed":true,"review_id":"`+strings.Repeat("A", 64)+`"}`)
+			bodies = append(append([]string(nil), base...), `{"confirmed":true}`, `{"confirmed":true,"review_id":"not-issued"}`, `{"confirmed":true,"review_id":"`+strings.Repeat("A", 64)+`"}`)
 		}
 		for _, body := range bodies {
-			t.Run(path+body, func(t *testing.T) {
-				f := newFixture(t)
-				w := f.serve(newRequest("POST", path, body))
-				require.Equal(t, 400, w.Code, w.Body.String())
-				require.Empty(t, f.service.recorded())
-			})
+			t.Run(path+body, func(t *testing.T) { rejectReq(t, newRequest("POST", path, body), 400) })
 		}
 	}
 }
@@ -170,12 +182,7 @@ func TestMalformedPaginationCannotReachService(t *testing.T) {
 		"/jobs?limit=33", "/jobs?cursor=arbitrary", "/jobs?offset=1", "/jobs?cursor=" + strings.ToUpper(testJobID),
 		"/jobs/not-a-job", "/jobs/name-../tasks", "/jobs/" + testJobID + "/tasks?limit=101", "/jobs/" + testJobID + "/tasks?offset=-1",
 	} {
-		t.Run(path[:min(len(path), 100)], func(t *testing.T) {
-			f := newFixture(t)
-			w := f.serve(newRequest("GET", path, ""))
-			require.Equal(t, 400, w.Code, w.Body.String())
-			require.Empty(t, f.service.recorded())
-		})
+		t.Run(path[:min(len(path), 100)], func(t *testing.T) { rejectReq(t, newRequest("GET", path, ""), 400) })
 	}
 }
 
@@ -202,8 +209,8 @@ func TestErrorCategoriesNeverLeakUnderlyingDetails(t *testing.T) {
 			var payload contracts.ErrorResponse
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
 			require.Equal(t, tc.code, payload.Code)
-			for _, secret := range []string{"/private/", "actor-token-secret", "SELECT", "secret raw error"} {
-				require.NotContains(t, w.Body.String(), secret)
+			for _, s := range []string{"/private/", "actor-token-secret", "SELECT", "secret raw error"} {
+				require.NotContains(t, w.Body.String(), s)
 			}
 			if tc.status == 429 {
 				require.Equal(t, "5", w.Header().Get("Retry-After"))
@@ -223,39 +230,59 @@ func (s *shutdownAfterAdmission) TrackServerTask() func() {
 	if done == nil {
 		return nil
 	}
-	var once sync.Once
-	onceDone := func() { once.Do(done) }
+	onceDone := sync.OnceFunc(done)
 	s.cleanup(onceDone)
 	go func() { s.Shutdown(); close(s.stopped) }()
 	<-s.ServerCtx().Done()
 	return onceDone
 }
 
-func TestShutdownBetweenAdmissionAndContextLinkSkipsService(t *testing.T) {
-	f := newFixture(t)
-	lifetime := &shutdownAfterAdmission{APIRuntime: f.runtime, stopped: make(chan struct{}), cleanup: t.Cleanup}
-	f.handler.lifetime = lifetime
-	resolved := false
-	f.handler.service = func() syncService { resolved = true; return f.service }
-	result, err := f.handler.call(context.Background(), func(context.Context, syncService) (any, error) {
-		t.Fatal("operation must not run after admitted server shutdown")
-		return nil, nil
+func TestShutdownAndCancellationSemantics(t *testing.T) {
+	t.Run("between admission and context link", func(t *testing.T) {
+		f := newFixture(t)
+		lt := &shutdownAfterAdmission{APIRuntime: f.runtime, stopped: make(chan struct{}), cleanup: t.Cleanup}
+		f.handler.lifetime = lt
+		resolved := false
+		f.handler.service = func() syncService { resolved = true; return f.service }
+		res, err := f.handler.call(context.Background(), func(context.Context, syncService) (any, error) {
+			t.Fatal("operation must not run after admitted server shutdown")
+			return nil, nil
+		})
+		require.Nil(t, res)
+		require.ErrorIs(t, err, context.Canceled)
+		require.False(t, resolved)
+		waitCh(t, lt.stopped, "cancelled request did not release its shutdown join")
 	})
-	require.Nil(t, result)
-	require.ErrorIs(t, err, context.Canceled)
-	require.False(t, resolved)
-	waitCh(t, lifetime.stopped, "cancelled request did not release its shutdown join")
-}
-
-func TestShutdownCancelsAndJoinsAllServiceOperations(t *testing.T) {
+	t.Run("rejects late service acquisition", func(t *testing.T) {
+		f := newFixture(t)
+		f.runtime.Shutdown()
+		acquired := false
+		f.handler.service = func() syncService { acquired = true; return f.service }
+		require.Equal(t, 503, f.serve(newRequest("POST", "/jobs", confirmBody)).Code)
+		require.False(t, acquired)
+		require.Empty(t, f.service.recorded())
+	})
+	t.Run("client cancel leaves server running", func(t *testing.T) {
+		f := newFixture(t)
+		entered := make(chan struct{})
+		f.service.hook = func(ctx context.Context, _ serviceCall) error { close(entered); <-ctx.Done(); return ctx.Err() }
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		resp := make(chan *httptest.ResponseRecorder, 1)
+		go func() { resp <- f.serve(newRequest("GET", "/jobs", "").WithContext(ctx)) }()
+		waitCh(t, entered, "request did not start")
+		cancel()
+		require.Equal(t, 503, (<-resp).Code)
+		require.NoError(t, f.runtime.ServerCtx().Err())
+	})
 	for _, tc := range []struct{ method, path, body string }{
 		{"POST", "/sources/reload", "{}"}, {"GET", "/status", ""}, {"GET", "/sources", ""}, {"GET", "/jobs", ""},
 		{"GET", "/jobs/" + testJobID, ""}, {"GET", "/jobs/" + testJobID + "/tasks", ""},
 		{"POST", "/reviews", reviewBody}, {"POST", "/jobs", confirmBody}, {"POST", "/jobs/" + testJobID + "/cancel", cancelBody},
 	} {
-		t.Run(tc.method+tc.path, func(t *testing.T) {
+		t.Run("join/"+tc.method+tc.path, func(t *testing.T) {
 			f := newFixture(t)
-			entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			entered, cancelled, release, shutdown := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 			unblock := sync.OnceFunc(func() { close(release) })
 			t.Cleanup(unblock)
 			f.service.hook = func(ctx context.Context, _ serviceCall) error {
@@ -265,10 +292,9 @@ func TestShutdownCancelsAndJoinsAllServiceOperations(t *testing.T) {
 				<-release
 				return ctx.Err()
 			}
-			response := make(chan *httptest.ResponseRecorder, 1)
-			go func() { response <- f.serve(newRequest(tc.method, tc.path, tc.body)) }()
+			resp := make(chan *httptest.ResponseRecorder, 1)
+			go func() { resp <- f.serve(newRequest(tc.method, tc.path, tc.body)) }()
 			waitCh(t, entered, "service was not entered")
-			shutdown := make(chan struct{})
 			go func() { f.runtime.Shutdown(); close(shutdown) }()
 			waitCh(t, cancelled, "shutdown did not cancel the request")
 			select {
@@ -278,43 +304,9 @@ func TestShutdownCancelsAndJoinsAllServiceOperations(t *testing.T) {
 			}
 			unblock()
 			waitCh(t, shutdown, "shutdown did not join the request")
-			select {
-			case w := <-response:
-				require.Equal(t, 503, w.Code, w.Body.String())
-			case <-time.After(3 * time.Second):
-				t.Fatal("request did not exit")
-			}
+			require.Equal(t, 503, (<-resp).Code)
 		})
 	}
-}
-
-func TestClientCancellationPropagatesWithoutStoppingServer(t *testing.T) {
-	f := newFixture(t)
-	entered := make(chan struct{})
-	f.service.hook = func(ctx context.Context, _ serviceCall) error { close(entered); <-ctx.Done(); return ctx.Err() }
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	response := make(chan *httptest.ResponseRecorder, 1)
-	go func() { response <- f.serve(newRequest("GET", "/jobs", "").WithContext(ctx)) }()
-	waitCh(t, entered, "request did not start")
-	cancel()
-	select {
-	case w := <-response:
-		require.Equal(t, 503, w.Code)
-	case <-time.After(3 * time.Second):
-		t.Fatal("request did not observe cancellation")
-	}
-	require.NoError(t, f.runtime.ServerCtx().Err())
-}
-
-func TestShutdownRejectsLateServiceAcquisition(t *testing.T) {
-	f := newFixture(t)
-	f.runtime.Shutdown()
-	acquired := false
-	f.handler.service = func() syncService { acquired = true; return f.service }
-	require.Equal(t, 503, f.serve(newRequest("POST", "/jobs", confirmBody)).Code)
-	require.False(t, acquired)
-	require.Empty(t, f.service.recorded())
 }
 
 type blockedWriter struct {
@@ -337,24 +329,22 @@ func TestBlockedResponseWriteCannotPinDatabaseShutdown(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.service.err = tc.err
-			release := make(chan struct{})
+			release, resp, shutdown := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			unblock := sync.OnceFunc(func() { close(release) })
 			t.Cleanup(unblock)
-			writer := &blockedWriter{ResponseRecorder: httptest.NewRecorder(), entered: make(chan struct{}), release: release}
-			response := make(chan struct{})
-			go func() { f.router.ServeHTTP(writer, newRequest("GET", "/status", "")); close(response) }()
-			waitCh(t, writer.entered, "response write did not start")
-			shutdown := make(chan struct{})
+			w := &blockedWriter{ResponseRecorder: httptest.NewRecorder(), entered: make(chan struct{}), release: release}
+			go func() { f.router.ServeHTTP(w, newRequest("GET", "/status", "")); close(resp) }()
+			waitCh(t, w.entered, "response write did not start")
 			go func() { f.runtime.Shutdown(); close(shutdown) }()
 			waitCh(t, shutdown, "a blocked response write pinned the database join")
 			select {
-			case <-response:
+			case <-resp:
 				t.Fatal("writer fixture was not blocked")
 			default:
 			}
 			require.Len(t, f.service.recorded(), 1)
 			unblock()
-			waitCh(t, response, "response did not exit")
+			waitCh(t, resp, "response did not exit")
 		})
 	}
 }
@@ -372,39 +362,26 @@ func TestReloadHasNoCallerArtifactAuthority(t *testing.T) {
 		`{"artifact_digest":"` + testReviewID + `"}`, `{"snapshot":{}}`, `{"confirmed":true}`,
 		`{"choices":[]}`, `{"path":"a","path":"b"}`, string([]byte{0xff}),
 	} {
-		t.Run(body, func(t *testing.T) {
-			f := newFixture(t)
-			require.Equal(t, 400, f.serve(newRequest("POST", "/sources/reload", body)).Code)
-			require.Empty(t, f.service.recorded())
-		})
+		rejectReq(t, newRequest("POST", "/sources/reload", body), 400)
 	}
 	for _, q := range []string{"path=/tmp", "artifact_digest=" + testReviewID, "q=test", "now=1"} {
-		f := newFixture(t)
-		require.Equal(t, 400, f.serve(newRequest("POST", "/sources/reload?"+q, "{}")).Code)
-		require.Empty(t, f.service.recorded())
+		rejectReq(t, newRequest("POST", "/sources/reload?"+q, "{}"), 400)
 	}
-	f := newFixture(t)
-	require.Equal(t, 413, f.serve(newRequest("POST", "/sources/reload", strings.Repeat(" ", maxBodyBytes+1))).Code)
-	require.Empty(t, f.service.recorded())
+	rejectReq(t, newRequest("POST", "/sources/reload", strings.Repeat(" ", maxBodyBytes+1)), 413)
 }
 
 func TestReloadRequiresAuthenticationIntentOriginAndWriteRateLimit(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		modify func(*http.Request)
-		status int
+		name, spec string
+		status     int
 	}{
-		{"authentication", func(r *http.Request) { r.Header.Del("Authorization") }, 401},
-		{"intent", func(r *http.Request) { r.Header.Del(intentHeader) }, 403},
-		{"origin", func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, 403},
-		{"content type", func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }, 415},
+		{"authentication", "del:Authorization", 401}, {"intent", "del:" + intentHeader, 403},
+		{"origin", "set:Origin=https://evil.example", 403}, {"content type", "set:Content-Type=text/plain", 415},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
 			r := newRequest("POST", "/sources/reload", "{}")
-			tc.modify(r)
-			require.Equal(t, tc.status, f.serve(r).Code)
-			require.Empty(t, f.service.recorded())
+			applyHeaders(r, tc.spec)
+			rejectReq(t, r, tc.status)
 		})
 	}
 	f := newFixture(t, func(c *gin.Context) { c.AbortWithStatus(429) })
@@ -438,29 +415,18 @@ func (failedRequestBody) Close() error             { return nil }
 
 func TestMalformedRequestBoundariesNeverInvokeService(t *testing.T) {
 	for _, tc := range []struct{ name, method, path, body string }{
-		{"job_query", "GET", "/jobs/" + testJobID + "?unknown=1", ""},
-		{"tasks_query", "GET", "/jobs/" + testJobID + "/tasks?offset=%zz", ""},
-		{"review_query", "POST", "/reviews?unknown=1", reviewBody},
-		{"confirm_query", "POST", "/jobs?unknown=1", confirmBody},
-		{"cancel_query", "POST", "/jobs/" + testJobID + "/cancel?unknown=1", cancelBody},
-		{"missing_value", "POST", "/reviews", `{"choices":`},
-		{"broken_object_key", "POST", "/reviews", `{"choices":[],"`},
-		{"broken_array_value", "POST", "/reviews", `{"choices":[`},
+		{"job_query", "GET", "/jobs/" + testJobID + "?unknown=1", ""}, {"tasks_query", "GET", "/jobs/" + testJobID + "/tasks?offset=%zz", ""},
+		{"review_query", "POST", "/reviews?unknown=1", reviewBody}, {"confirm_query", "POST", "/jobs?unknown=1", confirmBody},
+		{"cancel_query", "POST", "/jobs/" + testJobID + "/cancel?unknown=1", cancelBody}, {"missing_value", "POST", "/reviews", `{"choices":`},
+		{"broken_object_key", "POST", "/reviews", `{"choices":[],"`}, {"broken_array_value", "POST", "/reviews", `{"choices":[`},
 		{"excessive_depth", "POST", "/reviews", `{"choices":` + strings.Repeat("[", 9) + strings.Repeat("]", 9) + `}`},
 		{"bad_object_separator", "POST", "/reviews", `{"choices":[] "confirmed":true}`},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			require.Equal(t, 400, f.serve(newRequest(tc.method, tc.path, tc.body)).Code)
-			require.Empty(t, f.service.recorded())
-		})
+		t.Run(tc.name, func(t *testing.T) { rejectReq(t, newRequest(tc.method, tc.path, tc.body), 400) })
 	}
-	f := newFixture(t)
 	r := newRequest("POST", "/reviews", reviewBody)
 	r.Body = io.NopCloser(failedRequestBody{})
-	require.Equal(t, 400, f.serve(r).Code)
-	require.Empty(t, f.service.recorded())
-
+	rejectReq(t, r, 400)
 	dec := json.NewDecoder(strings.NewReader(`{}`))
 	tok, err := dec.Token()
 	require.NoError(t, err)
@@ -468,168 +434,120 @@ func TestMalformedRequestBoundariesNeverInvokeService(t *testing.T) {
 	require.ErrorIs(t, uniqueJSONKeys(dec, 0), errJSONShape)
 }
 
+func authReq(method, path, authz, cookie, hdr string) *http.Request {
+	r := newRequest(method, path, reviewBody)
+	r.Header.Set("Authorization", authz)
+	if cookie != "" {
+		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookie})
+	}
+	if hdr != "" {
+		r.Header.Set("X-Session-ID", hdr)
+	}
+	return r
+}
+
 func TestSecurityAuthAndPrincipal(t *testing.T) {
-	t.Run("every route requires auth", func(t *testing.T) {
-		for _, tc := range []struct{ method, path, body string }{
-			{"GET", "/status", ""}, {"GET", "/sources", ""}, {"GET", "/jobs", ""}, {"GET", "/jobs/" + testJobID, ""},
-			{"GET", "/jobs/" + testJobID + "/tasks", ""}, {"POST", "/reviews", reviewBody}, {"POST", "/jobs", confirmBody},
-			{"POST", "/jobs/" + testJobID + "/cancel", cancelBody},
-		} {
-			f := newFixture(t)
-			r := newRequest(tc.method, tc.path, tc.body)
-			r.Header.Del("Authorization")
-			require.Equal(t, 401, f.serve(r).Code)
-			require.Empty(t, f.service.recorded())
-		}
-	})
-	t.Run("principal from verified auth only", func(t *testing.T) {
-		for _, tc := range []struct{ name, authz, cookie, hdr, want string }{
-			{"bearer", "Bearer " + token.TokenPrefix + "alice", "", "", "token:token-alice"},
-			{"second token", "bEaReR " + token.TokenPrefix + "bob", "", "", "token:token-bob"},
-			{"cookie", "", "session-alice", "", "session:alice"},
-			{"rotated session", "", "session-alice-rotated", "", "session:alice"},
-			{"session header", "", "", "session-bob", "session:bob"},
-			{"cookie precedence", "", "session-alice", "session-bob", "session:alice"},
-			{"token precedence", "Bearer " + token.TokenPrefix + "bob", "session-alice", "session-alice", "token:token-bob"},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				f := newFixture(t)
-				r := newRequest("POST", "/reviews", reviewBody)
-				r.Header.Set("Authorization", tc.authz)
-				if tc.cookie != "" {
-					r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: tc.cookie})
-				}
-				if tc.hdr != "" {
-					r.Header.Set("X-Session-ID", tc.hdr)
-				}
-				r.Header.Set("X-Principal", "session:attacker")
-				r.Header.Set("token_id", "attacker")
-				r.Header.Set("auth_username", "attacker")
-				require.Equal(t, 201, f.serve(r).Code)
-				require.Equal(t, tc.want, f.service.recorded()[0].principal)
-			})
-		}
-	})
-	t.Run("query session and invalid bearer rejected", func(t *testing.T) {
-		for _, tc := range []struct{ name, path, authz, cookie, hdr string }{
-			{"query session", "/reviews?session=session-alice", "", "", ""},
-			{"query session read", "/status?session=session-alice", "", "", ""},
-			{"invalid bearer with cookie", "/reviews", "Bearer invalid", "session-alice", ""},
-			{"revoked bearer with cookie", "/reviews", "Bearer " + token.TokenPrefix + "revoked", "session-alice", ""},
-			{"invalid cookie with valid header", "/reviews", "", "invalid", "session-alice"},
-			{"invalid header with valid query", "/reviews?session=session-alice", "", "", "invalid"},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				f := newFixture(t)
-				method := "POST"
-				if strings.HasPrefix(tc.path, "/status") {
-					method = "GET"
-				}
-				r := newRequest(method, tc.path, reviewBody)
-				r.Header.Set("Authorization", tc.authz)
-				if tc.cookie != "" {
-					r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: tc.cookie})
-				}
-				if tc.hdr != "" {
-					r.Header.Set("X-Session-ID", tc.hdr)
-				}
-				require.Equal(t, 401, f.serve(r).Code)
-				require.Empty(t, f.service.recorded())
-			})
-		}
-	})
-	t.Run("incomplete auth context fails closed", func(t *testing.T) {
-		for _, tc := range []struct{ method, username, tokenID string }{
-			{"", "alice", ""}, {"token", "api_token", ""}, {"session", "", ""}, {"unrecognized", "alice", "token-alice"},
-		} {
-			f := newFixture(t)
-			router := gin.New()
-			g := router.Group("/api/v1", func(c *gin.Context) {
-				c.Set("auth_method", tc.method)
-				c.Set("auth_username", tc.username)
-				c.Set("token_id", tc.tokenID)
-			})
-			f.handler.register(g, g)
-			r := newRequest("POST", "/reviews", reviewBody)
-			r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "session-alice"})
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, r)
-			require.Equal(t, 401, w.Code)
-			require.Empty(t, f.service.recorded())
-		}
-	})
-	t.Run("confirmation cannot borrow another principal", func(t *testing.T) {
-		f := newFixture(t)
-		var reviewedBy string
-		f.service.hook = func(_ context.Context, call serviceCall) error {
-			if call.method == "review" {
-				reviewedBy = call.principal
-			}
-			if call.method == "confirm" && call.principal != reviewedBy {
-				return actressnamesync.ErrPrincipal
-			}
-			return nil
-		}
-		require.Equal(t, 201, f.serve(newRequest("POST", "/reviews", reviewBody)).Code)
-		r := newRequest("POST", "/jobs", confirmBody)
-		r.Header.Set("Authorization", "Bearer "+token.TokenPrefix+"bob")
-		require.Equal(t, 403, f.serve(r).Code)
-		r = newRequest("POST", "/jobs", confirmBody)
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/status", ""}, {"GET", "/sources", ""}, {"GET", "/jobs", ""}, {"GET", "/jobs/" + testJobID, ""},
+		{"GET", "/jobs/" + testJobID + "/tasks", ""}, {"POST", "/reviews", reviewBody}, {"POST", "/jobs", confirmBody},
+		{"POST", "/jobs/" + testJobID + "/cancel", cancelBody},
+	} {
+		r := newRequest(tc.method, tc.path, tc.body)
 		r.Header.Del("Authorization")
-		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "session-alice"})
+		rejectReq(t, r, 401)
+	}
+	for _, tc := range []struct{ name, authz, cookie, hdr, want string }{
+		{"bearer", "Bearer " + token.TokenPrefix + "alice", "", "", "token:token-alice"},
+		{"second token", "bEaReR " + token.TokenPrefix + "bob", "", "", "token:token-bob"},
+		{"cookie", "", "session-alice", "", "session:alice"},
+		{"rotated session", "", "session-alice-rotated", "", "session:alice"},
+		{"session header", "", "", "session-bob", "session:bob"},
+		{"cookie precedence", "", "session-alice", "session-bob", "session:alice"},
+		{"token precedence", "Bearer " + token.TokenPrefix + "bob", "session-alice", "session-alice", "token:token-bob"},
+	} {
+		t.Run("principal/"+tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			r := authReq("POST", "/reviews", tc.authz, tc.cookie, tc.hdr)
+			applyHeaders(r, "set:X-Principal=session:attacker;set:token_id=attacker;set:auth_username=attacker")
+			require.Equal(t, 201, f.serve(r).Code)
+			require.Equal(t, tc.want, f.service.recorded()[0].principal)
+		})
+	}
+	for _, tc := range []struct{ name, method, path, authz, cookie, hdr string }{
+		{"query session", "POST", "/reviews?session=session-alice", "", "", ""},
+		{"query session read", "GET", "/status?session=session-alice", "", "", ""},
+		{"invalid bearer with cookie", "POST", "/reviews", "Bearer invalid", "session-alice", ""},
+		{"revoked bearer with cookie", "POST", "/reviews", "Bearer " + token.TokenPrefix + "revoked", "session-alice", ""},
+		{"invalid cookie with valid header", "POST", "/reviews", "", "invalid", "session-alice"},
+		{"invalid header with valid query", "POST", "/reviews?session=session-alice", "", "", "invalid"},
+	} {
+		t.Run("reject/"+tc.name, func(t *testing.T) { rejectReq(t, authReq(tc.method, tc.path, tc.authz, tc.cookie, tc.hdr), 401) })
+	}
+	for _, tc := range []struct{ method, username, tokenID string }{
+		{"", "alice", ""}, {"token", "api_token", ""}, {"session", "", ""}, {"unrecognized", "alice", "token-alice"},
+	} {
+		f := newFixture(t)
+		router := gin.New()
+		g := router.Group("/api/v1", func(c *gin.Context) {
+			c.Set("auth_method", tc.method)
+			c.Set("auth_username", tc.username)
+			c.Set("token_id", tc.tokenID)
+		})
+		f.handler.register(g, g)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, authReq("POST", "/reviews", "Bearer "+token.TokenPrefix+"alice", "session-alice", ""))
+		require.Equal(t, 401, w.Code)
+		require.Empty(t, f.service.recorded())
+	}
+	f := newFixture(t)
+	var reviewedBy string
+	f.service.hook = func(_ context.Context, call serviceCall) error {
+		if call.method == "review" {
+			reviewedBy = call.principal
+		}
+		if call.method == "confirm" && call.principal != reviewedBy {
+			return actressnamesync.ErrPrincipal
+		}
+		return nil
+	}
+	require.Equal(t, 201, f.serve(newRequest("POST", "/reviews", reviewBody)).Code)
+	for _, spec := range []string{"set:Authorization=Bearer " + token.TokenPrefix + "bob", "del:Authorization"} {
+		r := newRequest("POST", "/jobs", confirmBody)
+		applyHeaders(r, spec)
+		if spec == "del:Authorization" {
+			r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "session-alice"})
+		}
 		require.Equal(t, 403, f.serve(r).Code)
-		require.Equal(t, 202, f.serve(newRequest("POST", "/jobs", confirmBody)).Code)
-	})
+	}
+	require.Equal(t, 202, f.serve(newRequest("POST", "/jobs", confirmBody)).Code)
 }
 
 func TestWriteIntentAndOriginEnforcedOnEveryWrite(t *testing.T) {
 	attacks := []struct {
-		name   string
-		mutate func(*http.Request)
-		status int
+		name, spec string
+		status     int
 	}{
-		{"missing intent", func(r *http.Request) { r.Header.Del(intentHeader) }, 403},
-		{"xhr intent", func(r *http.Request) { r.Header.Set(intentHeader, "XMLHttpRequest") }, 403},
-		{"dup intent", func(r *http.Request) { r.Header.Add(intentHeader, intentValue) }, 403},
-		{"foreign origin", func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, 403},
-		{"null origin", func(r *http.Request) { r.Header.Set("Origin", "null") }, 403},
-		{"wildcard origin", func(r *http.Request) { r.Header.Set("Origin", "https://arbitrary.example") }, 403},
-		{"multi origin", func(r *http.Request) {
-			r.Header.Add("Origin", "http://api.example")
-			r.Header.Add("Origin", "https://evil.example")
-		}, 403},
-		{"origin user info", func(r *http.Request) { r.Header.Set("Origin", "http://evil@api.example") }, 403},
-		{"origin path", func(r *http.Request) { r.Header.Set("Origin", "http://api.example/") }, 403},
-		{"origin query", func(r *http.Request) { r.Header.Set("Origin", "http://api.example?secret=x") }, 403},
-		{"origin fragment", func(r *http.Request) { r.Header.Set("Origin", "http://api.example#") }, 403},
-		{"origin invalid port", func(r *http.Request) { r.Header.Set("Origin", "http://api.example:bad") }, 403},
-		{"origin prefix spoof", func(r *http.Request) { r.Header.Set("Origin", "http://api.example.evil") }, 403},
-		{"different scheme", func(r *http.Request) { r.Header.Set("Origin", "https://api.example") }, 403},
-		{"forwarded proto", func(r *http.Request) {
-			r.Header.Set("Origin", "https://api.example")
-			r.Header.Set("X-Forwarded-Proto", "https")
-		}, 403},
-		{"forwarded host", func(r *http.Request) {
-			r.Header.Set("Origin", "https://evil.example")
-			r.Header.Set("X-Forwarded-Host", "evil.example")
-			r.Header.Set("X-Forwarded-Proto", "https")
-		}, 403},
-		{"cross-site fetch", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }, 403},
-		{"missing type", func(r *http.Request) { r.Header.Del("Content-Type") }, 415},
-		{"simple text", func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }, 415},
-		{"form", func(r *http.Request) { r.Header.Set("Content-Type", "application/x-www-form-urlencoded") }, 415},
-		{"multipart", func(r *http.Request) { r.Header.Set("Content-Type", "multipart/form-data; boundary=abc") }, 415},
+		{"missing intent", "del:" + intentHeader, 403}, {"xhr intent", "set:" + intentHeader + "=XMLHttpRequest", 403},
+		{"dup intent", "add:" + intentHeader + "=" + intentValue, 403}, {"foreign origin", "set:Origin=https://evil.example", 403},
+		{"null origin", "set:Origin=null", 403}, {"wildcard origin", "set:Origin=https://arbitrary.example", 403},
+		{"multi origin", "add:Origin=http://api.example;add:Origin=https://evil.example", 403}, {"origin user info", "set:Origin=http://evil@api.example", 403},
+		{"origin path", "set:Origin=http://api.example/", 403}, {"origin query", "set:Origin=http://api.example?secret=x", 403},
+		{"origin fragment", "set:Origin=http://api.example#", 403}, {"origin invalid port", "set:Origin=http://api.example:bad", 403},
+		{"origin prefix spoof", "set:Origin=http://api.example.evil", 403}, {"different scheme", "set:Origin=https://api.example", 403},
+		{"forwarded proto", "set:Origin=https://api.example;set:X-Forwarded-Proto=https", 403},
+		{"forwarded host", "set:Origin=https://evil.example;set:X-Forwarded-Host=evil.example;set:X-Forwarded-Proto=https", 403},
+		{"cross-site fetch", "set:Sec-Fetch-Site=cross-site", 403}, {"missing type", "del:Content-Type", 415},
+		{"simple text", "set:Content-Type=text/plain", 415}, {"form", "set:Content-Type=application/x-www-form-urlencoded", 415},
+		{"multipart", "set:Content-Type=multipart/form-data; boundary=abc", 415},
 	}
 	for _, tc := range []struct{ path, body string }{{"/reviews", reviewBody}, {"/jobs", confirmBody}, {"/jobs/" + testJobID + "/cancel", cancelBody}} {
 		for _, a := range attacks {
 			t.Run(tc.path+a.name, func(t *testing.T) {
-				f := newFixture(t)
 				r := newRequest("POST", tc.path, tc.body)
 				r.Header.Del("Authorization")
 				r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "session-alice"})
-				a.mutate(r)
-				require.Equal(t, a.status, f.serve(r).Code)
-				require.Empty(t, f.service.recorded())
+				applyHeaders(r, a.spec)
+				rejectReq(t, r, a.status)
 			})
 		}
 	}
@@ -677,7 +595,8 @@ func TestRegisterRoutesNilRuntimeAndMissingServiceFailClosed(t *testing.T) {
 
 type authStub struct{ commandutil.AuthProvider }
 
-func (authStub) IsInitialized() bool { return true }
+func (authStub) IsInitialized() bool                               { return true }
+func (authStub) UpdateTokenLastUsed(context.Context, string) error { return nil }
 func (authStub) AuthenticateSession(id string) (string, error) {
 	switch id {
 	case "session-alice", "session-alice-rotated":
@@ -698,7 +617,6 @@ func (authStub) ValidateToken(_ context.Context, hash string) (string, error) {
 		return "", errors.New("bad credential")
 	}
 }
-func (authStub) UpdateTokenLastUsed(context.Context, string) error { return nil }
 
 type serviceCall struct {
 	method, principal, id, query, digest string
@@ -735,8 +653,7 @@ func (s *serviceStub) Reload(ctx context.Context) (actressnamesync.SourceInfo, e
 	return actressnamesync.SourceInfo{Enabled: true, Available: true}, s.called(ctx, serviceCall{method: "reload"})
 }
 func (s *serviceStub) SourcesAt(ctx context.Context, q string, off, lim int, d string) (*actressnamesync.SourcePage, error) {
-	return &actressnamesync.SourcePage{Items: []actressnamesync.SourceChoice{{SourceKey: testSourceKey, JapaneseName: "名前"}}},
-		s.called(ctx, serviceCall{method: "sources", query: q, offset: off, limit: lim, digest: d})
+	return &actressnamesync.SourcePage{Items: []actressnamesync.SourceChoice{{SourceKey: testSourceKey, JapaneseName: "名前"}}}, s.called(ctx, serviceCall{method: "sources", query: q, offset: off, limit: lim, digest: d})
 }
 func (s *serviceStub) ReviewAt(ctx context.Context, p string, ch []database.ActressSyncChoice, d string) (*actressnamesync.Review, error) {
 	return &actressnamesync.Review{ReviewID: testReviewID}, s.called(ctx, serviceCall{method: "review", principal: p, choices: ch, digest: d})
@@ -748,8 +665,7 @@ func (s *serviceStub) Job(ctx context.Context, id string) (*actressnamesync.JobV
 	return &actressnamesync.JobView{ID: id}, s.called(ctx, serviceCall{method: "job", id: id})
 }
 func (s *serviceStub) Tasks(ctx context.Context, id string, off, lim int) (*actressnamesync.TaskPage, error) {
-	return &actressnamesync.TaskPage{Items: []actressnamesync.TaskView{{ActressID: 7, Status: "applied"}}},
-		s.called(ctx, serviceCall{method: "tasks", id: id, offset: off, limit: lim})
+	return &actressnamesync.TaskPage{Items: []actressnamesync.TaskView{{ActressID: 7, Status: "applied"}}}, s.called(ctx, serviceCall{method: "tasks", id: id, offset: off, limit: lim})
 }
 func (s *serviceStub) ListJobs(ctx context.Context, cur string, lim int) (*actressnamesync.JobPage, error) {
 	return &actressnamesync.JobPage{Items: []actressnamesync.JobView{{ID: testJobID}}}, s.called(ctx, serviceCall{method: "jobs", id: cur, limit: lim})

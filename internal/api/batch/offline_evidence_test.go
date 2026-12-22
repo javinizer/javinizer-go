@@ -37,35 +37,17 @@ func TestOfflineEvidenceBatchClosedAdmissionBeforeDependencies(t *testing.T) {
 		{"/batch/job/rescrape", `{"movie_ids":["TEST-001"],"selected_scrapers":["r18dev"],"show_offline_evidence":true}`, batchRescrapeMovies(rt)},
 	} {
 		t.Run(route.path, func(t *testing.T) {
-			w := doJSON(t, newTestRouter(http.MethodPost, route.path, route.handler), http.MethodPost, route.path, route.body)
-			require.Equal(t, http.StatusServiceUnavailable, w.Code)
+			require.Equal(t, http.StatusServiceUnavailable, doJSON(t, newTestRouter(http.MethodPost, route.path, route.handler), http.MethodPost, route.path, route.body).Code)
 		})
 	}
 	_, err := StartScrapeUseCase(t.Context(), rt, StartScrapeInput{ShowOfflineEvidence: true})
 	require.ErrorIs(t, err, core.ErrOfflineEvidenceShuttingDown)
 }
 
-func registerCreateJobBarrier(t *testing.T, db *gorm.DB, name string) (entered, resume chan struct{}, release func()) {
-	t.Helper()
-	entered, resume = make(chan struct{}), make(chan struct{})
-	var blocked atomic.Bool
-	var once sync.Once
-	release = func() { once.Do(func() { close(resume) }) }
-	require.NoError(t, db.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
-		if tx.Statement.Table == "jobs" && blocked.CompareAndSwap(false, true) {
-			close(entered)
-			<-resume
-		}
-	}))
-	t.Cleanup(func() { _ = db.Callback().Create().Remove(name) })
-	return entered, resume, release
-}
-
 func TestOfflineEvidenceBatchAdmissionOwnsCreateJobUntilShutdownJoin(t *testing.T) {
 	_, file, _, deps, source := writeEvidenceFixture(t, "fixture")
 	rt := testkit.GetTestRuntime(deps)
-	entered, _, release := registerCreateJobBarrier(t, deps.Repos.DB.DB, "evidence_create_barrier")
-	defer release()
+	entered, release := registerCreateJobBarrier(t, deps.Repos.DB.DB, "evidence_create_barrier")
 	r := newTestRouter(http.MethodPost, "/batch/scrape", batchScrape(rt))
 	body, err := json.Marshal(map[string]any{"files": []string{file}, "selected_scrapers": []string{"stub-no-poster"}, "show_offline_evidence": true})
 	require.NoError(t, err)
@@ -86,12 +68,10 @@ func TestOfflineEvidenceBatchAdmissionOwnsCreateJobUntilShutdownJoin(t *testing.
 	release()
 	waitSignal(t, served, "handler join")
 	waitSignal(t, shutdown, "shutdown join")
-	require.Equal(t, http.StatusServiceUnavailable, w.Code)
-	require.Zero(t, source.calls.Load())
+	require.True(t, w.Code == http.StatusServiceUnavailable && source.calls.Load() == 0)
 	var jobs []models.Job
 	require.NoError(t, deps.Repos.DB.Find(&jobs).Error)
-	require.Len(t, jobs, 1)
-	require.Equal(t, models.JobStatusCancelled, jobs[0].Status)
+	require.True(t, len(jobs) == 1 && jobs[0].Status == models.JobStatusCancelled)
 }
 
 func TestOfflineEvidenceAPIConvertersOwnHistoricalReport(t *testing.T) {
@@ -100,11 +80,8 @@ func TestOfflineEvidenceAPIConvertersOwnHistoricalReport(t *testing.T) {
 	res := &resultstore.MovieResult{ResultID: "stable", Revision: 4, Movie: &models.Movie{ID: "TEST-001"}}
 	full, slim := movieResultToResponse(res, prov), movieResultToSlimResponse(res, prov)
 	full.OfflineEvidence.Observations[0].Aliases[0] = "changed"
-	require.Equal(t, "Whole alias", slim.OfflineEvidence.Observations[0].Aliases[0])
-	require.Equal(t, "Whole alias", report.Observations[0].Aliases[0])
-	require.Equal(t, uint64(4), full.Revision)
-	require.Nil(t, movieResultToResponse(res, nil).OfflineEvidence)
-	require.Nil(t, movieResultToSlimResponse(res, nil).OfflineEvidence)
+	require.True(t, slim.OfflineEvidence.Observations[0].Aliases[0] == "Whole alias" && report.Observations[0].Aliases[0] == "Whole alias" && full.Revision == 4)
+	require.True(t, movieResultToResponse(res, nil).OfflineEvidence == nil && movieResultToSlimResponse(res, nil).OfflineEvidence == nil)
 }
 
 func TestOfflineEvidenceCancelledBatchRequestsDoNotMutate(t *testing.T) {
@@ -120,14 +97,9 @@ func TestOfflineEvidenceCancelledBatchRequestsDoNotMutate(t *testing.T) {
 			var before *models.Job
 			var beforeResult *resultstore.MovieResult
 			if route != "scrape" {
-				job := createJobWithWF(deps, cfg, []string{file})
+				var job *worker.BatchJob
+				job, beforeResult, before = seedEvidenceJob(t, deps, cfg, file)
 				jobID = job.GetID()
-				setJobResult(job, file, &resultstore.MovieResult{ResultID: "stable", Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: file, MovieID: "EVIDENCE-001"}, Movie: &models.Movie{ID: "EVIDENCE-001", Title: "committed"}})
-				require.NoError(t, deps.JobStore.PersistJobByID(jobID))
-				beforeResult, _, _ = job.Results().GetFileResultByResultID("stable")
-				var err error
-				before, err = deps.Repos.JobRepo.FindByID(t.Context(), jobID)
-				require.NoError(t, err)
 				if route == "single rescrape" {
 					r.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(rt))
 					path = "/batch/" + jobID + "/results/stable/rescrape"
@@ -137,17 +109,10 @@ func TestOfflineEvidenceCancelledBatchRequestsDoNotMutate(t *testing.T) {
 					body["movie_ids"] = []string{"EVIDENCE-001"}
 				}
 			}
-			payload, err := json.Marshal(body)
-			require.NoError(t, err)
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload)).WithContext(ctx)
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, req)
-			require.Equal(t, http.StatusServiceUnavailable, w.Code)
-			require.Zero(t, source.calls.Load())
-			require.True(t, rt.WaitBackgroundTasks(time.Second))
+			w := doJSONCtx(t, r, ctx, http.MethodPost, path, body)
+			require.True(t, w.Code == http.StatusServiceUnavailable && source.calls.Load() == 0 && rt.WaitBackgroundTasks(time.Second))
 			if route == "scrape" {
 				var count int64
 				require.NoError(t, deps.Repos.DB.Model(&models.Job{}).Count(&count).Error)
@@ -170,48 +135,34 @@ func TestOfflineEvidenceCancelledBatchRequestsDoNotMutate(t *testing.T) {
 func TestOfflineEvidenceBulkRescrapeEnvelopeSaveFailureIsNotHTTPSuccess(t *testing.T) {
 	_, file, cfg, deps, source := writeEvidenceFixture(t, "fixture")
 	rt := testkit.GetTestRuntime(deps)
-	job := createJobWithWF(deps, cfg, []string{file})
-	setJobResult(job, file, &resultstore.MovieResult{ResultID: "stable", Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: file, MovieID: "EVIDENCE-001"}, Movie: &models.Movie{ID: "EVIDENCE-001", Title: "committed"}})
-	require.NoError(t, deps.JobStore.PersistJobByID(job.GetID()))
-	before, err := deps.Repos.JobRepo.FindByID(t.Context(), job.GetID())
-	require.NoError(t, err)
-	var failedSaves atomic.Int32
-	const cb = "evidence_bulk_envelope_save_failure"
-	require.NoError(t, deps.Repos.DB.Callback().Update().Before("gorm:update").Register(cb, func(tx *gorm.DB) {
-		if _, ok := tx.Statement.Dest.(*models.Job); tx.Statement.Table == "jobs" && ok {
-			failedSaves.Add(1)
-			_ = tx.AddError(errors.New("fixture envelope save unavailable"))
-		}
-	}))
-	defer func() { _ = deps.Repos.DB.Callback().Update().Remove(cb) }()
+	job, _, before := seedEvidenceJob(t, deps, cfg, file)
+	failedSaves, removeCB := registerJobSaveFail(t, deps.Repos.DB.DB, "evidence_bulk_envelope_save_failure", errors.New("fixture envelope save unavailable"))
 	w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/rescrape", batchRescrapeMovies(rt)), http.MethodPost, "/batch/"+job.GetID()+"/rescrape", `{"movie_ids":["EVIDENCE-001"],"selected_scrapers":["stub-no-poster"],"show_offline_evidence":true}`)
 	require.Equal(t, http.StatusInternalServerError, w.Code)
-	require.Contains(t, w.Body.String(), "bulk rescrape envelope persist failed")
-	require.Contains(t, w.Body.String(), "fixture envelope save unavailable")
-	require.NotContains(t, w.Body.String(), `"succeeded"`)
-	require.Equal(t, int32(1), source.calls.Load())
-	require.Positive(t, failedSaves.Load())
+	require.True(t, containsAll(w.Body.String(), "bulk rescrape envelope persist failed", "fixture envelope save unavailable") && !bytes.Contains(w.Body.Bytes(), []byte(`"succeeded"`)))
+	require.True(t, source.calls.Load() == 1 && failedSaves.Load() > 0)
 	after, err := deps.Repos.JobRepo.FindByID(t.Context(), job.GetID())
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 	require.True(t, rt.WaitBackgroundTasks(time.Second))
-	require.NoError(t, deps.Repos.DB.Callback().Update().Remove(cb))
+	removeCB()
 	require.NoError(t, deps.JobStore.DeleteJob(job.GetID()))
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if !bytes.Contains([]byte(s), []byte(sub)) {
+			return false
+		}
+	}
+	return true
 }
 
 func TestOfflineEvidenceShutdownJoinsFailedCancellationSave(t *testing.T) {
 	_, file, _, deps, source := writeEvidenceFixture(t, "fixture")
 	rt := testkit.GetTestRuntime(deps)
-	entered, _, release := registerCreateJobBarrier(t, deps.Repos.DB.DB, "evidence_shutdown_create_barrier")
-	var failedSaves atomic.Int32
-	const saveCB = "evidence_shutdown_cancel_save_failure"
-	require.NoError(t, deps.Repos.DB.Callback().Update().Before("gorm:update").Register(saveCB, func(tx *gorm.DB) {
-		if _, ok := tx.Statement.Dest.(*models.Job); tx.Statement.Table == "jobs" && ok {
-			failedSaves.Add(1)
-			_ = tx.AddError(errors.New("fixture cancellation save unavailable"))
-		}
-	}))
-	defer func() { _ = deps.Repos.DB.Callback().Update().Remove(saveCB) }()
+	entered, release := registerCreateJobBarrier(t, deps.Repos.DB.DB, "evidence_shutdown_create_barrier")
+	failedSaves, _ := registerJobSaveFail(t, deps.Repos.DB.DB, "evidence_shutdown_cancel_save_failure", errors.New("fixture cancellation save unavailable"))
 	r := newTestRouter(http.MethodPost, "/batch/scrape", batchScrape(rt))
 	payload, err := json.Marshal(map[string]any{"files": []string{file}, "selected_scrapers": []string{source.Name()}, "show_offline_evidence": true})
 	require.NoError(t, err)
@@ -242,19 +193,13 @@ func TestOfflineEvidenceShutdownJoinsFailedCancellationSave(t *testing.T) {
 	waitSignal(t, served, "handler join")
 	waitSignal(t, shutdown, "shutdown join")
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	require.Contains(t, w.Body.String(), "cancel admitted job")
-	require.Contains(t, w.Body.String(), "fixture cancellation save unavailable")
-	require.NotContains(t, w.Body.String(), `"job_id"`)
-	require.Zero(t, source.calls.Load())
-	require.Positive(t, failedSaves.Load())
+	require.True(t, containsAll(w.Body.String(), "cancel admitted job", "fixture cancellation save unavailable") && !bytes.Contains(w.Body.Bytes(), []byte(`"job_id"`)))
+	require.True(t, source.calls.Load() == 0 && failedSaves.Load() > 0)
 	var jobs []models.Job
 	require.NoError(t, deps.Repos.DB.Find(&jobs).Error)
-	require.Len(t, jobs, 1)
-	require.Equal(t, models.JobStatusPending, jobs[0].Status)
+	require.True(t, len(jobs) == 1 && jobs[0].Status == models.JobStatusPending)
 	job, ok := deps.JobStore.GetBatchJob(jobs[0].ID)
-	require.True(t, ok)
-	require.Equal(t, models.JobStatusCancelled, job.GetStatus().Status)
-	require.True(t, rt.WaitBackgroundTasks(time.Second))
+	require.True(t, ok && job.GetStatus().Status == models.JobStatusCancelled && rt.WaitBackgroundTasks(time.Second))
 }
 
 func TestOfflineEvidenceCancellationDuringDiscoveryDoesNotCreateJob(t *testing.T) {
@@ -275,33 +220,13 @@ func TestOfflineEvidenceCancellationDuringDiscoveryDoesNotCreateJob(t *testing.T
 	t.Cleanup(rt.Shutdown)
 	out, err := StartScrapeUseCase(ctx, rt, StartScrapeInput{Files: []string{file}, ShowOfflineEvidence: true})
 	require.ErrorIs(t, err, context.Canceled)
-	require.Nil(t, out)
-	require.Equal(t, int32(1), calls.Load())
-	require.Zero(t, source.calls.Load())
-	require.Empty(t, deps.JobStore.ListJobs())
+	require.True(t, out == nil && calls.Load() == 1 && source.calls.Load() == 0 && len(deps.JobStore.ListJobs()) == 0)
 	var count int64
 	require.NoError(t, deps.Repos.DB.Model(&models.Job{}).Count(&count).Error)
-	require.Zero(t, count)
-	require.True(t, rt.WaitBackgroundTasks(time.Second))
+	require.True(t, count == 0 && rt.WaitBackgroundTasks(time.Second))
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)
 	require.Equal(t, "owned source", string(data))
-}
-
-type shutdownBoundaryStore struct {
-	worker.JobStoreInterface
-	entered, resume chan struct{}
-	releases        atomic.Int32
-}
-
-func (s *shutdownBoundaryStore) AcquireRescrapeAccess(id string) (worker.ControlledJob, func(), error) {
-	job, rel, err := s.JobStoreInterface.AcquireRescrapeAccess(id)
-	if err != nil {
-		return job, rel, err
-	}
-	close(s.entered)
-	<-s.resume
-	return job, func() { s.releases.Add(1); rel() }, nil
 }
 
 func TestOfflineEvidenceShutdownBetweenRescrapeAdmissions(t *testing.T) {
@@ -312,22 +237,27 @@ func TestOfflineEvidenceShutdownBetweenRescrapeAdmissions(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			_, file, cfg, deps, source := writeEvidenceFixture(t, "owned source")
-			job := createJobWithWF(deps, cfg, []string{file})
-			setJobStatus(job, models.JobStatusCompleted)
-			setJobResult(job, file, &resultstore.MovieResult{ResultID: "stable", Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: file, MovieID: "EVIDENCE-001"}, Movie: &models.Movie{ID: "EVIDENCE-001", Title: "committed"}})
-			require.NoError(t, deps.JobStore.PersistJobByID(job.GetID()))
-			beforeResult, _, ok := job.Results().GetFileResultByResultID("stable")
-			require.True(t, ok)
-			before, err := deps.Repos.JobRepo.FindByID(t.Context(), job.GetID())
-			require.NoError(t, err)
-			store := &shutdownBoundaryStore{JobStoreInterface: deps.JobStore, entered: make(chan struct{}), resume: make(chan struct{})}
+			job, beforeResult, before := seedEvidenceJob(t, deps, cfg, file)
+			entered, resumeCh := make(chan struct{}), make(chan struct{})
+			var releases atomic.Int32
 			owned := *deps
-			owned.JobStore = store
+			owned.JobStore = &stubJobStore{
+				JobStoreInterface: deps.JobStore,
+				acquireRescrape: func(id string) (worker.ControlledJob, func(), error) {
+					j, rel, err := deps.JobStore.AcquireRescrapeAccess(id)
+					if err != nil {
+						return j, rel, err
+					}
+					close(entered)
+					<-resumeCh
+					return j, func() { releases.Add(1); rel() }, nil
+				},
+			}
 			rt := core.NewAPIRuntime(&owned)
 			rt.SetConfig(cfg)
 			served, shutdown := make(chan struct{}), make(chan struct{})
 			var resumeOnce, shutdownOnce sync.Once
-			resume := func() { resumeOnce.Do(func() { close(store.resume) }) }
+			resume := func() { resumeOnce.Do(func() { close(resumeCh) }) }
 			startShutdown := func() { shutdownOnce.Do(func() { go func() { rt.Shutdown(); close(shutdown) }() }) }
 			var writes atomic.Int32
 			observe := func(tx *gorm.DB) {
@@ -337,9 +267,11 @@ func TestOfflineEvidenceShutdownBetweenRescrapeAdmissions(t *testing.T) {
 			}
 			const cb = "shutdown_boundary_observe_job_write"
 			require.NoError(t, deps.Repos.DB.Callback().Create().Before("gorm:create").Register(cb, observe))
-			t.Cleanup(func() { _ = deps.Repos.DB.Callback().Create().Remove(cb) })
 			require.NoError(t, deps.Repos.DB.Callback().Update().Before("gorm:update").Register(cb, observe))
-			t.Cleanup(func() { _ = deps.Repos.DB.Callback().Update().Remove(cb) })
+			t.Cleanup(func() {
+				_ = deps.Repos.DB.Callback().Create().Remove(cb)
+				_ = deps.Repos.DB.Callback().Update().Remove(cb)
+			})
 			r := gin.New()
 			path := "/batch/" + job.GetID() + "/results/stable/rescrape"
 			body := map[string]any{"selected_scrapers": []string{source.Name()}, "show_offline_evidence": true}
@@ -362,7 +294,7 @@ func TestOfflineEvidenceShutdownBetweenRescrapeAdmissions(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload))
 			req.Header.Set("Content-Type", "application/json")
 			go func() { defer close(served); r.ServeHTTP(w, req) }()
-			waitSignal(t, store.entered, "real rescrape admission")
+			waitSignal(t, entered, "real rescrape admission")
 			startShutdown()
 			waitSignal(t, rt.ServerCtx().Done(), "shutdown cancellation")
 			select {
@@ -375,10 +307,7 @@ func TestOfflineEvidenceShutdownBetweenRescrapeAdmissions(t *testing.T) {
 			waitSignal(t, shutdown, "shutdown join")
 			require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
 			require.Equal(t, map[string]any{"error": core.ErrOfflineEvidenceShuttingDown.Error()}, mustUnmarshal[map[string]any](t, w))
-			require.Zero(t, source.calls.Load())
-			require.Zero(t, writes.Load())
-			require.Equal(t, int32(1), store.releases.Load())
-			require.True(t, rt.WaitBackgroundTasks(time.Second))
+			require.True(t, source.calls.Load() == 0 && writes.Load() == 0 && releases.Load() == 1 && rt.WaitBackgroundTasks(time.Second))
 			afterResult, _, ok := job.Results().GetFileResultByResultID("stable")
 			require.True(t, ok)
 			require.Equal(t, beforeResult, afterResult)
@@ -413,8 +342,7 @@ func TestOfflineEvidenceStartAdmissionBoundaries(t *testing.T) {
 			shutdownDone := make(chan struct{})
 			begin := func(parent context.Context, requested bool, count int) (context.Context, func(), error) {
 				calls.Add(1)
-				require.True(t, requested)
-				require.Equal(t, 1, count)
+				require.True(t, requested && count == 1)
 				if shutdownBefore {
 					go func() { rt.Shutdown(); close(shutdownDone) }()
 					waitSignal(t, rt.ServerCtx().Done(), "server cancel")
@@ -434,20 +362,13 @@ func TestOfflineEvidenceStartAdmissionBoundaries(t *testing.T) {
 			out, err := startScrapeUseCase(ctx, rt, input, begin)
 			if shutdownBefore {
 				require.ErrorIs(t, err, core.ErrOfflineEvidenceShuttingDown)
-			} else {
-				require.ErrorIs(t, err, context.Canceled)
-			}
-			require.Nil(t, out)
-			require.Equal(t, int32(1), calls.Load())
-			if shutdownBefore {
 				waitSignal(t, shutdownDone, "outer admission")
 				require.Zero(t, releases.Load())
 			} else {
+				require.ErrorIs(t, err, context.Canceled)
 				require.Equal(t, int32(1), releases.Load())
 			}
-			require.True(t, rt.WaitBackgroundTasks(time.Second))
-			require.Zero(t, source.calls.Load())
-			require.Empty(t, deps.JobStore.ListJobs())
+			require.True(t, out == nil && calls.Load() == 1 && rt.WaitBackgroundTasks(time.Second) && source.calls.Load() == 0 && len(deps.JobStore.ListJobs()) == 0)
 			var count int64
 			require.NoError(t, deps.Repos.DB.Model(&models.Job{}).Count(&count).Error)
 			require.Zero(t, count)
@@ -457,10 +378,7 @@ func TestOfflineEvidenceStartAdmissionBoundaries(t *testing.T) {
 			if !shutdownBefore {
 				out, err = StartScrapeUseCase(t.Context(), rt, input)
 				require.NoError(t, err)
-				require.NotEmpty(t, out.JobID)
-				require.True(t, rt.WaitBackgroundTasks(5*time.Second))
-				require.Positive(t, source.calls.Load())
-				require.Len(t, deps.JobStore.ListJobs(), 1)
+				require.True(t, out.JobID != "" && rt.WaitBackgroundTasks(5*time.Second) && source.calls.Load() > 0 && len(deps.JobStore.ListJobs()) == 1)
 			}
 		})
 	}

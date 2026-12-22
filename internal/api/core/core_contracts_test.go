@@ -70,8 +70,7 @@ func TestPosterManagerConcurrentMissesShareConstructionAfterInvalidation(t *test
 	state := core.NewRuntimeState()
 	first := concurrentPosterManager(t, state)
 	state.InvalidatePosterManager()
-	second := concurrentPosterManager(t, state)
-	require.NotSame(t, first, second)
+	require.NotSame(t, first, concurrentPosterManager(t, state))
 }
 
 func concurrentPosterManager(t *testing.T, state *core.RuntimeState) poster.PosterManagerInterface {

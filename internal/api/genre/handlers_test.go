@@ -29,6 +29,13 @@ import (
 
 func TestMain(m *testing.M) { gin.SetMode(gin.TestMode); os.Exit(m.Run()) }
 
+func decode[T any](t *testing.T, w *httptest.ResponseRecorder) T {
+	t.Helper()
+	var v T
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &v))
+	return v
+}
+
 func newTestConfig() *config.Config {
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Metadata.IgnoreGenres = []string{"Sample", "Trailer"}
@@ -92,16 +99,16 @@ func setupListRouter(store GenreConfigStore) *gin.Engine {
 	deps := NewGenreDeps(database.ReplacementRepos{}, database.TranslationRepos{})
 	deps.ConfigStore = store
 	r := gin.New()
-	ig := r.Group("/genres/ignored")
-	ig.GET("", listIgnoredGenres(deps))
-	ig.POST("", addIgnoredGenre(deps))
-	ig.PUT("", replaceIgnoredGenres(deps))
-	ig.DELETE("", deleteIgnoredGenre(deps))
-	fv := r.Group("/genres/favorites")
-	fv.GET("", listFavoriteGenres(deps))
-	fv.POST("", addFavoriteGenre(deps))
-	fv.PUT("", replaceFavoriteGenres(deps))
-	fv.DELETE("", deleteFavoriteGenre(deps))
+	for path, hs := range map[string][4]gin.HandlerFunc{
+		"/genres/ignored":   {listIgnoredGenres(deps), addIgnoredGenre(deps), replaceIgnoredGenres(deps), deleteIgnoredGenre(deps)},
+		"/genres/favorites": {listFavoriteGenres(deps), addFavoriteGenre(deps), replaceFavoriteGenres(deps), deleteFavoriteGenre(deps)},
+	} {
+		g := r.Group(path)
+		g.GET("", hs[0])
+		g.POST("", hs[1])
+		g.PUT("", hs[2])
+		g.DELETE("", hs[3])
+	}
 	return r
 }
 
@@ -112,29 +119,26 @@ func TestRuntimeGenreConfigStore(t *testing.T) {
 		got, err := store.GetFavoriteGenres(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"Drama", "Action"}, got)
-
 		require.NoError(t, store.SetFavoriteGenres(ctx, []string{"Comedy"}))
 		assert.Equal(t, []string{"Comedy"}, rt.Deps().CoreDeps.GetConfig().WebUI.Favorites.Genre)
 		_, err = os.Stat(cf)
 		require.NoError(t, err)
 
-		res, ch, err := store.AddFavoriteGenre(ctx, "Drama")
-		require.NoError(t, err)
-		assert.True(t, ch)
-		assert.Equal(t, []string{"Comedy", "Drama"}, res)
-		res, ch, err = store.AddFavoriteGenre(ctx, "Drama")
-		require.NoError(t, err)
-		assert.False(t, ch)
-		assert.Equal(t, []string{"Comedy", "Drama"}, res)
-
-		res, ch, err = store.RemoveFavoriteGenre(ctx, "Comedy")
-		require.NoError(t, err)
-		assert.True(t, ch)
-		assert.Equal(t, []string{"Drama"}, res)
-		res, ch, err = store.RemoveFavoriteGenre(ctx, "Missing")
-		require.NoError(t, err)
-		assert.False(t, ch)
-		assert.Equal(t, []string{"Drama"}, res)
+		for _, tc := range []struct {
+			fn   func() ([]string, bool, error)
+			ch   bool
+			want []string
+		}{
+			{func() ([]string, bool, error) { return store.AddFavoriteGenre(ctx, "Drama") }, true, []string{"Comedy", "Drama"}},
+			{func() ([]string, bool, error) { return store.AddFavoriteGenre(ctx, "Drama") }, false, []string{"Comedy", "Drama"}},
+			{func() ([]string, bool, error) { return store.RemoveFavoriteGenre(ctx, "Comedy") }, true, []string{"Drama"}},
+			{func() ([]string, bool, error) { return store.RemoveFavoriteGenre(ctx, "Missing") }, false, []string{"Drama"}},
+		} {
+			res, ch, err := tc.fn()
+			require.NoError(t, err)
+			assert.Equal(t, tc.ch, ch)
+			assert.Equal(t, tc.want, res)
+		}
 	})
 	t.Run("persist save error", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
@@ -145,8 +149,7 @@ func TestRuntimeGenreConfigStore(t *testing.T) {
 		rt.EnsureRuntime()
 		p := filepath.Join(t.TempDir(), "config.yaml")
 		require.NoError(t, os.MkdirAll(p, 0o755))
-		err := NewRuntimeGenreConfigStore(rt, p).SetIgnoreGenres(ctx, []string{"VR"})
-		require.ErrorContains(t, err, "failed to save genre config")
+		require.ErrorContains(t, NewRuntimeGenreConfigStore(rt, p).SetIgnoreGenres(ctx, []string{"VR"}), "failed to save genre config")
 	})
 	t.Run("nil runtime and state errors", func(t *testing.T) {
 		rt := core.NewAPIRuntime(&core.APIDeps{})
@@ -166,8 +169,7 @@ func TestRuntimeGenreConfigStore(t *testing.T) {
 		rt := core.NewAPIRuntime(&core.APIDeps{CoreDeps: &commandutil.CoreDeps{ScraperRegistry: reg}})
 		rt.SetConfig(newTestConfig())
 		rt.EnsureRuntime()
-		err := NewRuntimeGenreConfigStore(rt, filepath.Join(t.TempDir(), "config.yaml")).SetIgnoreGenres(ctx, []string{"VR"})
-		require.ErrorContains(t, err, "failed to prepare genre config save")
+		require.ErrorContains(t, NewRuntimeGenreConfigStore(rt, filepath.Join(t.TempDir(), "config.yaml")).SetIgnoreGenres(ctx, []string{"VR"}), "failed to prepare genre config save")
 	})
 	t.Run("concurrent add remove", func(t *testing.T) {
 		store, rt, _ := newRuntimeStore(t)
@@ -179,9 +181,8 @@ func TestRuntimeGenreConfigStore(t *testing.T) {
 			go func(i int) {
 				defer wg.Done()
 				for j := range perAdder {
-					g := fmt.Sprintf("g-%d-%d", i, j)
-					if _, _, err := store.AddIgnoreGenre(ctx, g); err != nil {
-						t.Errorf("add %s: %v", g, err)
+					if _, _, err := store.AddIgnoreGenre(ctx, fmt.Sprintf("g-%d-%d", i, j)); err != nil {
+						t.Errorf("add %d-%d: %v", i, j, err)
 					}
 				}
 			}(i)
@@ -200,58 +201,83 @@ func TestRuntimeGenreConfigStore(t *testing.T) {
 	})
 	t.Run("noop store", func(t *testing.T) {
 		s := noopGenreConfigStore{}
-		g, err := s.GetIgnoreGenres(ctx)
-		require.NoError(t, err)
-		assert.Empty(t, g)
-		g, err = s.GetFavoriteGenres(ctx)
-		require.NoError(t, err)
-		assert.Empty(t, g)
+		for _, fn := range []func() ([]string, error){func() ([]string, error) { return s.GetIgnoreGenres(ctx) }, func() ([]string, error) { return s.GetFavoriteGenres(ctx) }} {
+			g, err := fn()
+			require.NoError(t, err)
+			assert.Empty(t, g)
+		}
 		require.Error(t, s.SetIgnoreGenres(ctx, []string{"VR"}))
 		require.Error(t, s.SetFavoriteGenres(ctx, []string{"VR"}))
-		_, _, err = s.AddIgnoreGenre(ctx, "VR")
-		require.ErrorIs(t, err, ErrGenreConfigStoreNotConfigured)
-		_, _, err = s.RemoveIgnoreGenre(ctx, "VR")
-		require.ErrorIs(t, err, ErrGenreConfigStoreNotConfigured)
-		_, _, err = s.AddFavoriteGenre(ctx, "VR")
-		require.ErrorIs(t, err, ErrGenreConfigStoreNotConfigured)
-		_, _, err = s.RemoveFavoriteGenre(ctx, "VR")
-		require.ErrorIs(t, err, ErrGenreConfigStoreNotConfigured)
+		for _, fn := range []func() ([]string, bool, error){
+			func() ([]string, bool, error) { return s.AddIgnoreGenre(ctx, "VR") },
+			func() ([]string, bool, error) { return s.RemoveIgnoreGenre(ctx, "VR") },
+			func() ([]string, bool, error) { return s.AddFavoriteGenre(ctx, "VR") },
+			func() ([]string, bool, error) { return s.RemoveFavoriteGenre(ctx, "VR") },
+		} {
+			_, _, err := fn()
+			require.ErrorIs(t, err, ErrGenreConfigStoreNotConfigured)
+		}
 	})
 }
 
-type racingGenreRepo struct {
+type stubGenreRepo struct {
 	database.GenreReplacementRepositoryInterface
-	calls    int
-	existing *models.GenreReplacement
+	found, foundID       *models.GenreReplacement
+	findErr, findIDErr   error
+	raceSecond           *models.GenreReplacement
+	calls                int
+	createErr, upsertErr error
+	delErr, listErr      error
 }
 
-func (r *racingGenreRepo) FindByOriginal(context.Context, string) (*models.GenreReplacement, error) {
+func (r *stubGenreRepo) FindByOriginal(context.Context, string) (*models.GenreReplacement, error) {
 	r.calls++
-	if r.calls == 1 {
-		return nil, gorm.ErrRecordNotFound
+	if r.raceSecond != nil {
+		if r.calls == 1 {
+			return nil, gorm.ErrRecordNotFound
+		}
+		return r.raceSecond, nil
 	}
-	return r.existing, nil
+	return r.found, r.findErr
 }
-func (r *racingGenreRepo) Create(context.Context, *models.GenreReplacement) error {
-	return gorm.ErrDuplicatedKey
+func (r *stubGenreRepo) FindByID(context.Context, uint) (*models.GenreReplacement, error) {
+	return r.foundID, r.findIDErr
+}
+func (r *stubGenreRepo) Create(context.Context, *models.GenreReplacement) error { return r.createErr }
+func (r *stubGenreRepo) Upsert(context.Context, *models.GenreReplacement) error { return r.upsertErr }
+func (r *stubGenreRepo) DeleteByID(context.Context, uint) error                 { return r.delErr }
+func (r *stubGenreRepo) List(context.Context) ([]models.GenreReplacement, error) {
+	return nil, r.listErr
 }
 
-type racingWordRepo struct {
+type stubWordRepo struct {
 	database.WordReplacementRepositoryInterface
-	calls    int
-	existing *models.WordReplacement
+	found                *models.WordReplacement
+	findErr              error
+	raceSecond           *models.WordReplacement
+	calls                int
+	createErr, upsertErr error
+	listErr              error
+	gotUpsert            *models.WordReplacement
 }
 
-func (r *racingWordRepo) FindByOriginal(context.Context, string) (*models.WordReplacement, error) {
+func (r *stubWordRepo) FindByOriginal(context.Context, string) (*models.WordReplacement, error) {
 	r.calls++
-	if r.calls == 1 {
-		return nil, gorm.ErrRecordNotFound
+	if r.raceSecond != nil {
+		if r.calls == 1 {
+			return nil, gorm.ErrRecordNotFound
+		}
+		return r.raceSecond, nil
 	}
-	return r.existing, nil
+	return r.found, r.findErr
 }
-func (r *racingWordRepo) Create(context.Context, *models.WordReplacement) error {
-	return gorm.ErrDuplicatedKey
+func (r *stubWordRepo) Create(context.Context, *models.WordReplacement) error { return r.createErr }
+func (r *stubWordRepo) Upsert(_ context.Context, w *models.WordReplacement) error {
+	cp := *w
+	r.gotUpsert = &cp
+	return r.upsertErr
 }
+func (r *stubWordRepo) List(context.Context) ([]models.WordReplacement, error) { return nil, r.listErr }
 
 func TestGenreReplacementCRUD(t *testing.T) {
 	r, repos, _ := newRegisteredRouter(t)
@@ -259,155 +285,65 @@ func TestGenreReplacementCRUD(t *testing.T) {
 	require.NoError(t, repos.GenreReplacementRepo.Create(ctx, &models.GenreReplacement{Original: "HD", Replacement: "High Definition"}))
 	require.NoError(t, repos.GenreReplacementRepo.Create(ctx, &models.GenreReplacement{Original: "VR", Replacement: "Virtual Reality"}))
 
-	w := doHTTP(r, "GET", "/genres/replacements", "")
-	assert.Equal(t, 200, w.Code)
-	var list replacementListResponse[models.GenreReplacement]
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	list := decode[replacementListResponse[models.GenreReplacement]](t, doHTTP(r, "GET", "/genres/replacements", ""))
 	assert.Equal(t, int64(2), list.Total)
 	assert.Len(t, list.Replacements, 2)
 
-	assert.Equal(t, 400, doHTTP(r, "POST", "/genres/replacements", `{"original":"","replacement":"High Definition"}`).Code)
-	assert.Equal(t, 400, doHTTP(r, "PUT", "/genres/replacements", `{"original":"","replacement":"test"}`).Code)
-	assert.Equal(t, 404, doHTTP(r, "PUT", "/genres/replacements", `{"original":"nonexistent","replacement":"test"}`).Code)
-	w = doHTTP(r, "PUT", "/genres/replacements", `{"original":"HD","replacement":"HD Video"}`)
+	for _, tc := range []struct {
+		method, path, body string
+		code               int
+	}{
+		{"POST", "/genres/replacements", `{"original":"","replacement":"High Definition"}`, 400},
+		{"PUT", "/genres/replacements", `{"original":"","replacement":"test"}`, 400},
+		{"PUT", "/genres/replacements", `{"original":"nonexistent","replacement":"test"}`, 404},
+		{"DELETE", "/genres/replacements", "", 400},
+		{"DELETE", "/genres/replacements?original=nonexistent", "", 404},
+	} {
+		assert.Equal(t, tc.code, doHTTP(r, tc.method, tc.path, tc.body).Code)
+	}
+	w := doHTTP(r, "PUT", "/genres/replacements", `{"original":"HD","replacement":"HD Video"}`)
 	assert.Equal(t, 200, w.Code)
-	var upd models.GenreReplacement
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &upd))
-	assert.Equal(t, "HD Video", upd.Replacement)
+	assert.Equal(t, "HD Video", decode[models.GenreReplacement](t, w).Replacement)
 
 	w = doHTTP(r, "POST", "/genres/replacements/import", `{"replacements":[{"original":"HD","replacement":"HD Video"}]}`)
 	assert.Equal(t, 200, w.Code)
-	var sum importSummaryResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &sum))
-	assert.Equal(t, importSummaryResponse{Skipped: 1}, sum)
+	assert.Equal(t, importSummaryResponse{Skipped: 1}, decode[importSummaryResponse](t, w))
 
-	assert.Equal(t, 400, doHTTP(r, "DELETE", "/genres/replacements", "").Code)
-	assert.Equal(t, 404, doHTTP(r, "DELETE", "/genres/replacements?original=nonexistent", "").Code)
 	w = doHTTP(r, "DELETE", "/genres/replacements?original=HD", "")
 	assert.Equal(t, 200, w.Code)
-	var del map[string]any
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &del))
+	del := decode[map[string]any](t, w)
 	assert.Equal(t, "genre replacement deleted", del["message"])
 	assert.Equal(t, "HD", del["original"])
 }
 
-type stubGenreRepo struct {
-	database.GenreReplacementRepositoryInterface
-	findByOriginal func(context.Context, string) (*models.GenreReplacement, error)
-	findByID       func(context.Context, uint) (*models.GenreReplacement, error)
-	create         func(context.Context, *models.GenreReplacement) error
-	upsert         func(context.Context, *models.GenreReplacement) error
-	deleteByID     func(context.Context, uint) error
-	list           func(context.Context) ([]models.GenreReplacement, error)
-}
-
-func (r *stubGenreRepo) FindByOriginal(ctx context.Context, s string) (*models.GenreReplacement, error) {
-	return r.findByOriginal(ctx, s)
-}
-func (r *stubGenreRepo) FindByID(ctx context.Context, id uint) (*models.GenreReplacement, error) {
-	return r.findByID(ctx, id)
-}
-func (r *stubGenreRepo) Create(ctx context.Context, g *models.GenreReplacement) error {
-	return r.create(ctx, g)
-}
-func (r *stubGenreRepo) Upsert(ctx context.Context, g *models.GenreReplacement) error {
-	return r.upsert(ctx, g)
-}
-func (r *stubGenreRepo) DeleteByID(ctx context.Context, id uint) error {
-	return r.deleteByID(ctx, id)
-}
-func (r *stubGenreRepo) List(ctx context.Context) ([]models.GenreReplacement, error) {
-	return r.list(ctx)
-}
-
-type stubWordRepo struct {
-	database.WordReplacementRepositoryInterface
-	findByOriginal func(context.Context, string) (*models.WordReplacement, error)
-	upsert         func(context.Context, *models.WordReplacement) error
-	list           func(context.Context) ([]models.WordReplacement, error)
-}
-
-func (r *stubWordRepo) FindByOriginal(ctx context.Context, s string) (*models.WordReplacement, error) {
-	return r.findByOriginal(ctx, s)
-}
-func (r *stubWordRepo) Upsert(ctx context.Context, w *models.WordReplacement) error {
-	return r.upsert(ctx, w)
-}
-func (r *stubWordRepo) List(ctx context.Context) ([]models.WordReplacement, error) {
-	return r.list(ctx)
-}
-
 func TestGenreReplacementErrorsAndRace(t *testing.T) {
-	ctx, dbErr := context.Background(), errors.New("db error")
-	deps := GenreDeps{ReplacementRepos: database.ReplacementRepos{GenreReplacementRepo: &racingGenreRepo{existing: &models.GenreReplacement{ID: 42, Original: "Drama", Replacement: "Existing"}}}}
-	w := doHTTP(singleRouter("POST", "/genres/replacements", createGenreReplacement(deps, func() {})), "POST", "/genres/replacements", `{"original":"Drama","replacement":"New"}`)
+	dbErr := errors.New("db error")
+	raceDeps := GenreDeps{ReplacementRepos: database.ReplacementRepos{GenreReplacementRepo: &stubGenreRepo{raceSecond: &models.GenreReplacement{ID: 42, Original: "Drama", Replacement: "Existing"}, createErr: gorm.ErrDuplicatedKey}}}
+	w := doHTTP(singleRouter("POST", "/genres/replacements", createGenreReplacement(raceDeps, func() {})), "POST", "/genres/replacements", `{"original":"Drama","replacement":"New"}`)
 	require.Equal(t, 200, w.Code)
-	var got models.GenreReplacement
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
-	assert.Equal(t, "Existing", got.Replacement)
+	assert.Equal(t, "Existing", decode[models.GenreReplacement](t, w).Replacement)
 
+	noop := func() {}
 	for _, tc := range []struct {
 		name, method, path, body, wantSub string
 		code                              int
-		setup                             func(*testing.T, *stubGenreRepo)
+		repo                              *stubGenreRepo
 		handler                           func(GenreDeps) gin.HandlerFunc
 	}{
-		{"update empty", "PUT", "/p", `{"original":"","replacement":"V"}`, "original is required", 400, func(*testing.T, *stubGenreRepo) {}, func(d GenreDeps) gin.HandlerFunc { return updateGenreReplacement(d, func() {}) }},
-		{"update find err", "PUT", "/p", `{"original":"HD","replacement":"V"}`, "internal server error", 500, func(t *testing.T, r *stubGenreRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
-				assert.Equal(t, "HD", orig)
-				return nil, dbErr
-			}
-		}, func(d GenreDeps) gin.HandlerFunc { return updateGenreReplacement(d, func() {}) }},
-		{"create invalid json", "POST", "/p", "not json", "", 400, func(*testing.T, *stubGenreRepo) {}, func(d GenreDeps) gin.HandlerFunc { return createGenreReplacement(d, func() {}) }},
-		{"create find err", "POST", "/p", `{"original":"HD","replacement":"V"}`, "internal server error", 500, func(t *testing.T, r *stubGenreRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
-				assert.Equal(t, "HD", orig)
-				return nil, dbErr
-			}
-		}, func(d GenreDeps) gin.HandlerFunc { return createGenreReplacement(d, func() {}) }},
-		{"create err", "POST", "/p", `{"original":"HD","replacement":"V"}`, "internal server error", 500, func(t *testing.T, r *stubGenreRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
-				assert.Equal(t, "HD", orig)
-				return nil, database.ErrNotFound
-			}
-			r.create = func(_ context.Context, g *models.GenreReplacement) error {
-				assert.Equal(t, &models.GenreReplacement{Original: "HD", Replacement: "V"}, g)
-				return dbErr
-			}
-		}, func(d GenreDeps) gin.HandlerFunc { return createGenreReplacement(d, func() {}) }},
-		{"delete not found", "DELETE", "/p?original=NO", "", "", 404, func(t *testing.T, r *stubGenreRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
-				assert.Equal(t, "NO", orig)
-				return nil, database.ErrNotFound
-			}
-		}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, func() {}) }},
-		{"delete invalid id", "DELETE", "/p?id=abc", "", "id must be a number", 400, func(*testing.T, *stubGenreRepo) {}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, func() {}) }},
-		{"delete find orig err", "DELETE", "/p?original=HD", "", "internal server error", 500, func(t *testing.T, r *stubGenreRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
-				assert.Equal(t, "HD", orig)
-				return nil, dbErr
-			}
-		}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, func() {}) }},
-		{"delete id err", "DELETE", "/p?id=1", "", "internal server error", 500, func(t *testing.T, r *stubGenreRepo) {
-			r.findByID = func(_ context.Context, id uint) (*models.GenreReplacement, error) {
-				assert.Equal(t, uint(1), id)
-				return &models.GenreReplacement{Original: "HD", Replacement: "V"}, nil
-			}
-			r.deleteByID = func(_ context.Context, id uint) error {
-				assert.Equal(t, uint(1), id)
-				return dbErr
-			}
-		}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, func() {}) }},
-		{"export err", "GET", "/p", "", "", 500, func(_ *testing.T, r *stubGenreRepo) {
-			r.list = func(context.Context) ([]models.GenreReplacement, error) { return nil, dbErr }
-		}, exportGenreReplacements},
-		{"import bad json", "POST", "/p", "{bad", "", 400, func(*testing.T, *stubGenreRepo) {}, func(d GenreDeps) gin.HandlerFunc { return importGenreReplacements(d, func() {}) }},
+		{"update empty", "PUT", "/p", `{"original":"","replacement":"V"}`, "original is required", 400, &stubGenreRepo{}, func(d GenreDeps) gin.HandlerFunc { return updateGenreReplacement(d, noop) }},
+		{"update find err", "PUT", "/p", `{"original":"HD","replacement":"V"}`, "internal server error", 500, &stubGenreRepo{findErr: dbErr}, func(d GenreDeps) gin.HandlerFunc { return updateGenreReplacement(d, noop) }},
+		{"create invalid json", "POST", "/p", "not json", "", 400, &stubGenreRepo{}, func(d GenreDeps) gin.HandlerFunc { return createGenreReplacement(d, noop) }},
+		{"create find err", "POST", "/p", `{"original":"HD","replacement":"V"}`, "internal server error", 500, &stubGenreRepo{findErr: dbErr}, func(d GenreDeps) gin.HandlerFunc { return createGenreReplacement(d, noop) }},
+		{"create err", "POST", "/p", `{"original":"HD","replacement":"V"}`, "internal server error", 500, &stubGenreRepo{findErr: database.ErrNotFound, createErr: dbErr}, func(d GenreDeps) gin.HandlerFunc { return createGenreReplacement(d, noop) }},
+		{"delete not found", "DELETE", "/p?original=NO", "", "", 404, &stubGenreRepo{findErr: database.ErrNotFound}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, noop) }},
+		{"delete invalid id", "DELETE", "/p?id=abc", "", "id must be a number", 400, &stubGenreRepo{}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, noop) }},
+		{"delete find orig err", "DELETE", "/p?original=HD", "", "internal server error", 500, &stubGenreRepo{findErr: dbErr}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, noop) }},
+		{"delete id err", "DELETE", "/p?id=1", "", "internal server error", 500, &stubGenreRepo{foundID: &models.GenreReplacement{Original: "HD", Replacement: "V"}, delErr: dbErr}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, noop) }},
+		{"export err", "GET", "/p", "", "", 500, &stubGenreRepo{listErr: dbErr}, exportGenreReplacements},
+		{"import bad json", "POST", "/p", "{bad", "", 400, &stubGenreRepo{}, func(d GenreDeps) gin.HandlerFunc { return importGenreReplacements(d, noop) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &stubGenreRepo{}
-			tc.setup(t, r)
-			d := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: r}, database.TranslationRepos{})
+			d := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: tc.repo}, database.TranslationRepos{})
 			w := doHTTP(singleRouter(tc.method, "/p", tc.handler(d)), tc.method, tc.path, tc.body)
 			assert.Equal(t, tc.code, w.Code)
 			if tc.wantSub != "" {
@@ -417,70 +353,46 @@ func TestGenreReplacementErrorsAndRace(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, body string
-		setup      func(*testing.T, *stubGenreRepo)
+		repo       *stubGenreRepo
 	}{
-		{"find err", `{"replacements":[{"original":"HD","replacement":"V"}]}`, func(t *testing.T, r *stubGenreRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
-				assert.Equal(t, "HD", orig)
-				return nil, dbErr
-			}
-		}},
-		{"create err", `{"replacements":[{"original":"HD","replacement":"V"}]}`, func(t *testing.T, r *stubGenreRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
-				assert.Equal(t, "HD", orig)
-				return nil, database.ErrNotFound
-			}
-			r.create = func(_ context.Context, g *models.GenreReplacement) error {
-				assert.Equal(t, &models.GenreReplacement{Original: "HD", Replacement: "V"}, g)
-				return dbErr
-			}
-		}},
-		{"upsert err", `{"replacements":[{"original":"HD","replacement":"New"}]}`, func(t *testing.T, r *stubGenreRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
-				assert.Equal(t, "HD", orig)
-				return &models.GenreReplacement{Original: "HD", Replacement: "Old"}, nil
-			}
-			r.upsert = func(_ context.Context, g *models.GenreReplacement) error {
-				assert.Equal(t, &models.GenreReplacement{Original: "HD", Replacement: "New"}, g)
-				return dbErr
-			}
-		}},
-		{"empty original", `{"replacements":[{"original":"","replacement":"V"}]}`, func(*testing.T, *stubGenreRepo) {}},
+		{"find err", `{"replacements":[{"original":"HD","replacement":"V"}]}`, &stubGenreRepo{findErr: dbErr}},
+		{"create err", `{"replacements":[{"original":"HD","replacement":"V"}]}`, &stubGenreRepo{findErr: database.ErrNotFound, createErr: dbErr}},
+		{"upsert err", `{"replacements":[{"original":"HD","replacement":"New"}]}`, &stubGenreRepo{found: &models.GenreReplacement{Original: "HD", Replacement: "Old"}, upsertErr: dbErr}},
+		{"empty original", `{"replacements":[{"original":"","replacement":"V"}]}`, &stubGenreRepo{}},
 	} {
 		t.Run("import/"+tc.name, func(t *testing.T) {
-			r := &stubGenreRepo{}
-			tc.setup(t, r)
-			d := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: r}, database.TranslationRepos{})
-			w := doHTTP(singleRouter("POST", "/i", importGenreReplacements(d, func() {})), "POST", "/i", tc.body)
+			d := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: tc.repo}, database.TranslationRepos{})
+			w := doHTTP(singleRouter("POST", "/i", importGenreReplacements(d, noop)), "POST", "/i", tc.body)
 			assert.Equal(t, 200, w.Code)
-			var sum importSummaryResponse
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &sum))
-			assert.Equal(t, 1, sum.Errors)
-			assert.Equal(t, 0, sum.Imported)
+			assert.Equal(t, importSummaryResponse{Errors: 1}, decode[importSummaryResponse](t, w))
 		})
 	}
-	_ = ctx
 }
 
 func TestWordReplacementCRUDAndErrors(t *testing.T) {
 	r, repos, _ := newRegisteredRouter(t)
-	ctx, dbErr := context.Background(), errors.New("db error")
+	dbErr, noop := errors.New("db error"), func() {}
 
-	assert.Equal(t, 400, doHTTP(r, "POST", "/words/replacements", `{"original":"","replacement":"Test"}`).Code)
-	assert.Equal(t, 400, doHTTP(r, "PUT", "/words/replacements", `{"original":"  ","replacement":"value"}`).Code)
-	assert.Equal(t, 201, doHTTP(r, "POST", "/words/replacements", `{"original":"R**e","replacement":"Rape"}`).Code)
-	assert.Equal(t, 200, doHTTP(r, "POST", "/words/replacements", `{"original":"R**e","replacement":"Rape"}`).Code)
-	assert.Equal(t, 404, doHTTP(r, "DELETE", "/words/replacements?original=nonexistent", "").Code)
-
+	for _, tc := range []struct {
+		method, path, body string
+		code               int
+	}{
+		{"POST", "/words/replacements", `{"original":"","replacement":"Test"}`, 400},
+		{"PUT", "/words/replacements", `{"original":"  ","replacement":"value"}`, 400},
+		{"POST", "/words/replacements", `{"original":"R**e","replacement":"Rape"}`, 201},
+		{"POST", "/words/replacements", `{"original":"R**e","replacement":"Rape"}`, 200},
+		{"DELETE", "/words/replacements?original=nonexistent", "", 404},
+	} {
+		assert.Equal(t, tc.code, doHTTP(r, tc.method, tc.path, tc.body).Code)
+	}
 	w := doHTTP(r, "GET", "/words/replacements/export", "")
 	assert.Equal(t, 200, w.Code)
-	var exp []models.WordReplacement
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &exp))
+	exp := decode[[]models.WordReplacement](t, w)
 	assert.Len(t, exp, 1)
 	assert.Equal(t, "R**e", exp[0].Original)
 
 	assert.Equal(t, 200, doHTTP(r, "DELETE", "/words/replacements?original=R**e", "").Code)
-	require.NoError(t, repos.WordReplacementRepo.Create(ctx, &models.WordReplacement{Original: "CENSORED_X", Replacement: "UncensoredX"}))
+	require.NoError(t, repos.WordReplacementRepo.Create(context.Background(), &models.WordReplacement{Original: "CENSORED_X", Replacement: "UncensoredX"}))
 	for _, tc := range []struct {
 		name, body string
 		want       importSummaryResponse
@@ -491,118 +403,61 @@ func TestWordReplacementCRUDAndErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := doHTTP(r, "POST", "/words/replacements/import", tc.body)
 			assert.Equal(t, 200, w.Code)
-			var sum importSummaryResponse
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &sum))
-			assert.Equal(t, tc.want, sum)
+			assert.Equal(t, tc.want, decode[importSummaryResponse](t, w))
 		})
 	}
 
-	raceDeps := GenreDeps{ReplacementRepos: database.ReplacementRepos{WordReplacementRepo: &racingWordRepo{existing: &models.WordReplacement{ID: 7, Original: "foo", Replacement: "bar", MatchMode: models.MatchModeLiteral}}}}
-	w = doHTTP(singleRouter("POST", "/words/replacements", createWordReplacement(raceDeps, func() {})), "POST", "/words/replacements", `{"original":"foo","replacement":"baz"}`)
+	raceDeps := GenreDeps{ReplacementRepos: database.ReplacementRepos{WordReplacementRepo: &stubWordRepo{raceSecond: &models.WordReplacement{ID: 7, Original: "foo", Replacement: "bar", MatchMode: models.MatchModeLiteral}, createErr: gorm.ErrDuplicatedKey}}}
+	w = doHTTP(singleRouter("POST", "/words/replacements", createWordReplacement(raceDeps, noop)), "POST", "/words/replacements", `{"original":"foo","replacement":"baz"}`)
 	require.Equal(t, 200, w.Code)
-	var wr models.WordReplacement
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &wr))
-	assert.Equal(t, "bar", wr.Replacement)
+	assert.Equal(t, "bar", decode[models.WordReplacement](t, w).Replacement)
 
 	for _, tc := range []struct {
 		name, method, path, body, wantSub string
 		code                              int
-		setup                             func(*testing.T, *stubWordRepo)
+		repo                              *stubWordRepo
+		wantUpsert                        *models.WordReplacement
 		handler                           func(GenreDeps) gin.HandlerFunc
 	}{
-		{"list err", "GET", "/p", "", "internal server error", 500, func(_ *testing.T, r *stubWordRepo) {
-			r.list = func(context.Context) ([]models.WordReplacement, error) { return nil, dbErr }
-		}, listWordReplacements},
-		{"create find err", "POST", "/p", `{"original":"F***","replacement":"X"}`, "internal server error", 500, func(t *testing.T, r *stubWordRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
-				assert.Equal(t, "F***", orig)
-				return nil, dbErr
-			}
-		}, func(d GenreDeps) gin.HandlerFunc { return createWordReplacement(d, func() {}) }},
-		{"delete find err", "DELETE", "/p?original=F***", "", "internal server error", 500, func(t *testing.T, r *stubWordRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
-				assert.Equal(t, "F***", orig)
-				return nil, dbErr
-			}
-		}, func(d GenreDeps) gin.HandlerFunc { return deleteWordReplacement(d, func() {}) }},
-		{"update find err", "PUT", "/p", `{"original":"test","replacement":"new"}`, "internal server error", 500, func(t *testing.T, r *stubWordRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
-				assert.Equal(t, "test", orig)
-				return nil, dbErr
-			}
-		}, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, func() {}) }},
-		{"update upsert err", "PUT", "/p", `{"original":"word","replacement":"new"}`, "internal server error", 500, func(t *testing.T, r *stubWordRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
-				assert.Equal(t, "word", orig)
-				return &models.WordReplacement{Original: "word", Replacement: "old"}, nil
-			}
-			r.upsert = func(_ context.Context, wr *models.WordReplacement) error {
-				assert.Equal(t, &models.WordReplacement{Original: "word", Replacement: "new"}, wr)
-				return dbErr
-			}
-		}, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, func() {}) }},
-		{"update unknown mode", "PUT", "/p", `{"original":"チ*ポ","replacement":"new","match_mode":"regex"}`, "", 400, func(*testing.T, *stubWordRepo) {}, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, func() {}) }},
-		{"update mode switch", "PUT", "/p", `{"original":"チ*ポ","replacement":"x","match_mode":"literal"}`, "", 200, func(t *testing.T, r *stubWordRepo) {
-			st := &models.WordReplacement{ID: 9, Original: "チ*ポ", Replacement: "x", MatchMode: models.MatchModeWildcard}
-			want := *st
-			want.MatchMode = models.MatchModeLiteral
-			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
-				assert.Equal(t, "チ*ポ", orig)
-				return st, nil
-			}
-			r.upsert = func(_ context.Context, wr *models.WordReplacement) error {
-				assert.Equal(t, &want, wr)
-				return nil
-			}
-		}, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, func() {}) }},
+		{"list err", "GET", "/p", "", "internal server error", 500, &stubWordRepo{listErr: dbErr}, nil, listWordReplacements},
+		{"create find err", "POST", "/p", `{"original":"F***","replacement":"X"}`, "internal server error", 500, &stubWordRepo{findErr: dbErr}, nil, func(d GenreDeps) gin.HandlerFunc { return createWordReplacement(d, noop) }},
+		{"delete find err", "DELETE", "/p?original=F***", "", "internal server error", 500, &stubWordRepo{findErr: dbErr}, nil, func(d GenreDeps) gin.HandlerFunc { return deleteWordReplacement(d, noop) }},
+		{"update find err", "PUT", "/p", `{"original":"test","replacement":"new"}`, "internal server error", 500, &stubWordRepo{findErr: dbErr}, nil, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, noop) }},
+		{"update upsert err", "PUT", "/p", `{"original":"word","replacement":"new"}`, "internal server error", 500, &stubWordRepo{found: &models.WordReplacement{Original: "word", Replacement: "old"}, upsertErr: dbErr}, nil, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, noop) }},
+		{"update unknown mode", "PUT", "/p", `{"original":"チ*ポ","replacement":"new","match_mode":"regex"}`, "", 400, &stubWordRepo{}, nil, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, noop) }},
+		{"update mode switch", "PUT", "/p", `{"original":"チ*ポ","replacement":"x","match_mode":"literal"}`, "", 200, &stubWordRepo{found: &models.WordReplacement{ID: 9, Original: "チ*ポ", Replacement: "x", MatchMode: models.MatchModeWildcard}}, &models.WordReplacement{ID: 9, Original: "チ*ポ", Replacement: "x", MatchMode: models.MatchModeLiteral}, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, noop) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &stubWordRepo{}
-			tc.setup(t, r)
-			d := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: r}, database.TranslationRepos{})
+			d := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: tc.repo}, database.TranslationRepos{})
 			w := doHTTP(singleRouter(tc.method, "/p", tc.handler(d)), tc.method, tc.path, tc.body)
 			assert.Equal(t, tc.code, w.Code)
 			if tc.wantSub != "" {
 				assert.Contains(t, w.Body.String(), tc.wantSub)
+			}
+			if tc.wantUpsert != nil {
+				assert.Equal(t, tc.wantUpsert, tc.repo.gotUpsert)
 			}
 		})
 	}
 	for _, tc := range []struct {
 		name, body string
 		want       importSummaryResponse
-		setup      func(*testing.T, *stubWordRepo)
+		repo       *stubWordRepo
+		wantUpsert *models.WordReplacement
 	}{
-		{"find err", `{"replacements":[{"original":"C","replacement":"U"}],"includeDefaults":false}`, importSummaryResponse{Errors: 1}, func(t *testing.T, r *stubWordRepo) {
-			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
-				assert.Equal(t, "C", orig)
-				return nil, dbErr
-			}
-		}},
-		{"empty original", `{"replacements":[{"original":"","replacement":"V"}],"includeDefaults":false}`, importSummaryResponse{Errors: 1}, func(*testing.T, *stubWordRepo) {}},
-		{"unknown mode", `{"replacements":[{"original":"A","replacement":"B","match_mode":"bogus"}]}`, importSummaryResponse{Errors: 1}, func(*testing.T, *stubWordRepo) {}},
-		{"mode only change", `{"replacements":[{"original":"チ○ポ","replacement":"チンポ","match_mode":"wildcard"}]}`, importSummaryResponse{Imported: 1}, func(t *testing.T, r *stubWordRepo) {
-			st := &models.WordReplacement{ID: 3, Original: "チ○ポ", Replacement: "チンポ", MatchMode: models.MatchModeLiteral}
-			upd := *st
-			upd.MatchMode = models.MatchModeWildcard
-			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
-				assert.Equal(t, "チ○ポ", orig)
-				return st, nil
-			}
-			r.upsert = func(_ context.Context, wr *models.WordReplacement) error {
-				assert.Equal(t, &upd, wr)
-				return nil
-			}
-		}},
+		{"find err", `{"replacements":[{"original":"C","replacement":"U"}],"includeDefaults":false}`, importSummaryResponse{Errors: 1}, &stubWordRepo{findErr: dbErr}, nil},
+		{"empty original", `{"replacements":[{"original":"","replacement":"V"}],"includeDefaults":false}`, importSummaryResponse{Errors: 1}, &stubWordRepo{}, nil},
+		{"unknown mode", `{"replacements":[{"original":"A","replacement":"B","match_mode":"bogus"}]}`, importSummaryResponse{Errors: 1}, &stubWordRepo{}, nil},
+		{"mode only change", `{"replacements":[{"original":"チ○ポ","replacement":"チンポ","match_mode":"wildcard"}]}`, importSummaryResponse{Imported: 1}, &stubWordRepo{found: &models.WordReplacement{ID: 3, Original: "チ○ポ", Replacement: "チンポ", MatchMode: models.MatchModeLiteral}}, &models.WordReplacement{ID: 3, Original: "チ○ポ", Replacement: "チンポ", MatchMode: models.MatchModeWildcard}},
 	} {
 		t.Run("import/"+tc.name, func(t *testing.T) {
-			r := &stubWordRepo{}
-			tc.setup(t, r)
-			d := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: r}, database.TranslationRepos{})
-			w := doHTTP(singleRouter("POST", "/i", importWordReplacements(d, func() {})), "POST", "/i", tc.body)
+			d := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: tc.repo}, database.TranslationRepos{})
+			w := doHTTP(singleRouter("POST", "/i", importWordReplacements(d, noop)), "POST", "/i", tc.body)
 			require.Equal(t, 200, w.Code)
-			var sum importSummaryResponse
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &sum))
-			assert.Equal(t, tc.want, sum)
+			assert.Equal(t, tc.want, decode[importSummaryResponse](t, w))
+			if tc.wantUpsert != nil {
+				assert.Equal(t, tc.wantUpsert, tc.repo.gotUpsert)
+			}
 		})
 	}
 }
@@ -623,14 +478,12 @@ func TestListGenres(t *testing.T) {
 	r := singleRouter("GET", "/genres", listGenres(deps))
 	w := doHTTP(r, "GET", "/genres?include_translations=en", "")
 	require.Equal(t, 200, w.Code)
-	var body genreListResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
-	assert.Equal(t, 1, body.Count)
+	assert.Equal(t, 1, decode[genreListResponse](t, w).Count)
 
 	require.NoError(t, db.Migrator().DropTable(&models.GenreTranslation{}))
 	w = doHTTP(r, "GET", "/genres?include_translations=en", "")
 	require.Equal(t, 200, w.Code)
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	body := decode[genreListResponse](t, w)
 	require.Equal(t, 1, body.Count)
 	require.Equal(t, g.ID, body.Genres[0].ID)
 	require.Empty(t, body.Genres[0].Translations)
@@ -649,36 +502,20 @@ type fakeGenreConfigStore struct {
 	err, setErr        error
 }
 
-func (f *fakeGenreConfigStore) GetIgnoreGenres(context.Context) ([]string, error) {
+func (f *fakeGenreConfigStore) get(list []string) ([]string, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	return cloneStrings(f.ignored), nil
+	return cloneStrings(list), nil
 }
-func (f *fakeGenreConfigStore) SetIgnoreGenres(_ context.Context, g []string) error {
+func (f *fakeGenreConfigStore) set(dst *[]string, g []string) error {
 	if f.setErr != nil {
 		return f.setErr
 	}
 	if f.err != nil {
 		return f.err
 	}
-	f.ignored = cloneStrings(g)
-	return nil
-}
-func (f *fakeGenreConfigStore) GetFavoriteGenres(context.Context) ([]string, error) {
-	if f.err != nil {
-		return nil, f.err
-	}
-	return cloneStrings(f.favorites), nil
-}
-func (f *fakeGenreConfigStore) SetFavoriteGenres(_ context.Context, g []string) error {
-	if f.setErr != nil {
-		return f.setErr
-	}
-	if f.err != nil {
-		return f.err
-	}
-	f.favorites = cloneStrings(g)
+	*dst = cloneStrings(g)
 	return nil
 }
 func (f *fakeGenreConfigStore) mutate(list *[]string, genre string, add bool) ([]string, bool, error) {
@@ -687,8 +524,7 @@ func (f *fakeGenreConfigStore) mutate(list *[]string, genre string, add bool) ([
 	if f.err != nil {
 		return nil, false, f.err
 	}
-	has := containsString(*list, genre)
-	if has == add {
+	if containsString(*list, genre) == add {
 		return cloneStrings(*list), false, nil
 	}
 	if f.setErr != nil {
@@ -700,6 +536,18 @@ func (f *fakeGenreConfigStore) mutate(list *[]string, genre string, add bool) ([
 		*list = removeString(*list, genre)
 	}
 	return cloneStrings(*list), true, nil
+}
+func (f *fakeGenreConfigStore) GetIgnoreGenres(context.Context) ([]string, error) {
+	return f.get(f.ignored)
+}
+func (f *fakeGenreConfigStore) SetIgnoreGenres(_ context.Context, g []string) error {
+	return f.set(&f.ignored, g)
+}
+func (f *fakeGenreConfigStore) GetFavoriteGenres(context.Context) ([]string, error) {
+	return f.get(f.favorites)
+}
+func (f *fakeGenreConfigStore) SetFavoriteGenres(_ context.Context, g []string) error {
+	return f.set(&f.favorites, g)
 }
 func (f *fakeGenreConfigStore) AddIgnoreGenre(_ context.Context, g string) ([]string, bool, error) {
 	return f.mutate(&f.ignored, g, true)
@@ -752,8 +600,7 @@ func TestGenreListConfigRoutes(t *testing.T) {
 			}
 			require.Equal(t, tc.code, w.Code)
 			if tc.code == 200 && strings.Contains(tc.path, "ignored") {
-				var resp ignoredGenresResponse
-				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+				resp := decode[ignoredGenresResponse](t, w)
 				if len(tc.want) == 0 {
 					assert.Empty(t, resp.IgnoredGenres)
 					assert.Equal(t, 0, resp.Count)

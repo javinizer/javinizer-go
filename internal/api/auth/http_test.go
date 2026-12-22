@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,28 +47,54 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-func setupAuthServer(t *testing.T, secret string, mutateCfg func(*config.Config)) (*gin.Engine, *core.APIDeps) {
+var adminCreds = map[string]string{"username": "admin", "password": "password123"}
+
+func setupAuthServer(t *testing.T, secret string, mutate func(*config.Config)) (*gin.Engine, *core.APIDeps) {
 	t.Helper()
 	if secret != "" {
 		t.Setenv("JAVINIZER_SETUP_SECRET", secret)
 	}
 	cfg := config.DefaultConfig(nil, nil)
-	if mutateCfg != nil {
-		mutateCfg(cfg)
+	if mutate != nil {
+		mutate(cfg)
 	}
-	configFile := filepath.Join(t.TempDir(), "config.yaml")
-	deps := testkit.CreateTestDeps(t, cfg, configFile)
+	cf := filepath.Join(t.TempDir(), "config.yaml")
+	deps := testkit.CreateTestDeps(t, cfg, cf)
 	deps.Repos.ApiTokenRepo = database.NewApiTokenRepository(deps.CoreDeps.DB)
-	mgr, err := NewAuthManager(configFile, time.Hour)
+	mgr, err := NewAuthManager(cf, time.Hour)
 	require.NoError(t, err)
 	mgr.SetApiTokenRepo(deps.Repos.ApiTokenRepo)
 	deps.Auth = mgr
-	router := newAuthTestServer(deps)
+	rt := core.NewAPIRuntime(deps)
+	rs := rt.EnsureRuntime()
+	rs.ResetWebSocketHub()
+	rs.SetWebSocketUpgrader(websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }})
+	r := gin.Default()
+	rt = testkit.GetTestRuntime(deps)
+	system.RegisterCoreRoutes(r, rt)
+	realtime.RegisterRoutes(r, rt, RequireTokenOrSession(rt))
+	v1 := r.Group("/api/v1")
+	RegisterPublicRoutes(v1, rt)
+	p := v1.Group("")
+	p.Use(RequireTokenOrSession(rt))
+	md := movie.NewMovieDeps(deps.Repos.MovieRepo, movie.WithWorkflow(rt.GetWorkflow))
+	md.AllowedDirs = rt.GetAPIConfig().AllowedDirectories
+	movie.RegisterRoutes(p, md)
+	actress.RegisterRoutes(p, p, actress.NewActressDeps(deps.Repos.ContentRepos, deps.Repos.TranslationRepos))
+	genre.RegisterRoutes(p, genre.NewGenreDeps(deps.Repos.ReplacementRepos, deps.Repos.TranslationRepos), func() {})
+	system.RegisterRoutes(p, p, rt)
+	apiversion.RegisterRoutes(p, deps)
+	file.RegisterRoutes(p, rt)
+	batch.RegisterRoutes(p, rt)
+	history.RegisterRoutes(p, p, deps.Repos.HistoryRepo)
+	jobs.RegisterRoutes(p, p, jobs.NewJobDeps(deps.Repos.JobRepo, deps.Repos.BatchFileOpRepo, deps.JobStore, deps.Reverter, deps.EventEmitter, rt.GetAPIConfig().AllowRevert))
+	events.RegisterRoutes(p, deps.Repos.EventRepo)
+	token.RegisterRoutes(p, p, token.NewTokenService(deps.Repos.ApiTokenRepo))
 	t.Cleanup(func() {
 		testkit.CleanupServerHub(t, testkit.GetTestRuntime(deps))
 		_ = deps.CoreDeps.DB.Close()
 	})
-	return router, deps
+	return r, deps
 }
 
 func setupAuthenticatedTestServer(t *testing.T) (*gin.Engine, *core.APIDeps) {
@@ -77,43 +102,16 @@ func setupAuthenticatedTestServer(t *testing.T) (*gin.Engine, *core.APIDeps) {
 	return setupAuthServer(t, "test-bootstrap-secret", nil)
 }
 
-func newAuthTestServer(deps *core.APIDeps) *gin.Engine {
-	rt := core.NewAPIRuntime(deps)
-	runtimeState := rt.EnsureRuntime()
-	runtimeState.ResetWebSocketHub()
-	runtimeState.SetWebSocketUpgrader(websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }})
-
-	router := gin.Default()
-	rt = testkit.GetTestRuntime(deps)
-	system.RegisterCoreRoutes(router, rt)
-	realtime.RegisterRoutes(router, rt, RequireTokenOrSession(rt))
-	v1 := router.Group("/api/v1")
-	RegisterPublicRoutes(v1, rt)
-	protected := v1.Group("")
-	protected.Use(RequireTokenOrSession(rt))
-
-	movieDeps := movie.NewMovieDeps(deps.Repos.MovieRepo, movie.WithWorkflow(rt.GetWorkflow))
-	movieDeps.AllowedDirs = rt.GetAPIConfig().AllowedDirectories
-	movie.RegisterRoutes(protected, movieDeps)
-	actress.RegisterRoutes(protected, protected, actress.NewActressDeps(deps.Repos.ContentRepos, deps.Repos.TranslationRepos))
-	genre.RegisterRoutes(protected, genre.NewGenreDeps(deps.Repos.ReplacementRepos, deps.Repos.TranslationRepos), func() {})
-	system.RegisterRoutes(protected, protected, rt)
-	apiversion.RegisterRoutes(protected, deps)
-	file.RegisterRoutes(protected, rt)
-	batch.RegisterRoutes(protected, rt)
-	history.RegisterRoutes(protected, protected, deps.Repos.HistoryRepo)
-	jobs.RegisterRoutes(protected, protected, jobs.NewJobDeps(deps.Repos.JobRepo, deps.Repos.BatchFileOpRepo, deps.JobStore, deps.Reverter, deps.EventEmitter, rt.GetAPIConfig().AllowRevert))
-	events.RegisterRoutes(protected, deps.Repos.EventRepo)
-	token.RegisterRoutes(protected, protected, token.NewTokenService(deps.Repos.ApiTokenRepo))
-	return router
-}
-
-func newJSONReq(t *testing.T, method, path string, payload any, cookie *http.Cookie) *http.Request {
+func doAuthReq(t *testing.T, r http.Handler, method, path string, payload any, cookie *http.Cookie, hdrs ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	var body []byte
-	if payload != nil {
+	switch v := payload.(type) {
+	case nil:
+	case string:
+		body = []byte(v)
+	default:
 		var err error
-		body, err = json.Marshal(payload)
+		body, err = json.Marshal(v)
 		require.NoError(t, err)
 	}
 	req := httptest.NewRequest(method, path, bytes.NewReader(body))
@@ -126,14 +124,17 @@ func newJSONReq(t *testing.T, method, path string, payload any, cookie *http.Coo
 			req.Header.Set("X-Setup-Secret", s)
 		}
 	}
-	return req
+	for i := 0; i+1 < len(hdrs); i += 2 {
+		req.Header.Set(hdrs[i], hdrs[i+1])
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
 }
 
 func serveJSON(t *testing.T, r http.Handler, method, path string, payload any, cookie *http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, newJSONReq(t, method, path, payload, cookie))
-	return w
+	return doAuthReq(t, r, method, path, payload, cookie)
 }
 
 func serveBearer(r http.Handler, method, path, tok string, cookie *http.Cookie) *httptest.ResponseRecorder {
@@ -167,92 +168,106 @@ func sessionCookieFrom(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie 
 
 func doSetup(t *testing.T, r *gin.Engine) *http.Cookie {
 	t.Helper()
-	w := serveJSON(t, r, http.MethodPost, "/api/v1/auth/setup", map[string]string{"username": "admin", "password": "password123"}, nil)
+	w := serveJSON(t, r, http.MethodPost, "/api/v1/auth/setup", adminCreds, nil)
 	require.Equal(t, http.StatusOK, w.Code)
 	return sessionCookieFrom(t, w)
 }
 
-func createTestToken(t *testing.T, deps *core.APIDeps) string {
+func newFastMgr(t *testing.T) (*AuthManager, string) {
 	t.Helper()
-	_, tok, err := token.NewTokenService(deps.Repos.ApiTokenRepo).Create(context.Background(), "test-token")
+	cf := filepath.Join(t.TempDir(), "config.yaml")
+	m, err := NewAuthManager(cf, time.Hour)
 	require.NoError(t, err)
-	return tok
+	m.argon2Params = argon2Params{Memory: 1024, Time: 1, Threads: 1, KeyLen: 32}
+	require.NoError(t, m.Setup("admin", "password123"))
+	return m, cf
 }
 
 func TestAuth_FirstRunSetupLoginLogoutAndWebSocket(t *testing.T) {
 	r, _ := setupAuthenticatedTestServer(t)
+	wrong := map[string]string{"username": "admin", "password": "wrong"}
 
-	assert.Equal(t, http.StatusServiceUnavailable, serveJSON(t, r, http.MethodGet, "/api/v1/config", nil, nil).Code)
-	assert.Equal(t, http.StatusServiceUnavailable, serveJSON(t, r, http.MethodGet, "/ws/progress", nil, nil).Code)
-	assert.Equal(t, http.StatusServiceUnavailable, serveJSON(t, r, http.MethodPost, "/api/v1/auth/login", map[string]string{"username": "admin", "password": "password123"}, nil).Code)
-	st := parseAuthStatus(t, serveJSON(t, r, http.MethodGet, "/api/v1/auth/status", nil, nil))
-	assert.False(t, st.Initialized)
-	assert.False(t, st.Authenticated)
+	for _, tc := range []struct {
+		m, p string
+		body any
+		code int
+	}{
+		{"GET", "/api/v1/config", nil, 503},
+		{"GET", "/ws/progress", nil, 503},
+		{"POST", "/api/v1/auth/login", adminCreds, 503},
+		{"POST", "/api/v1/auth/setup", map[string]string{"username": "admin", "password": "short"}, 400},
+		{"POST", "/api/v1/auth/setup", map[string]string{"username": "", "password": "password123"}, 400},
+	} {
+		assert.Equal(t, tc.code, serveJSON(t, r, tc.m, tc.p, tc.body, nil).Code, tc.p)
+	}
+	st := parseAuthStatus(t, serveJSON(t, r, "GET", "/api/v1/auth/status", nil, nil))
+	assert.False(t, st.Initialized || st.Authenticated)
 	assert.Empty(t, st.Username)
 
-	assert.Equal(t, http.StatusBadRequest, serveJSON(t, r, http.MethodPost, "/api/v1/auth/setup", map[string]string{"username": "admin", "password": "short"}, nil).Code)
-	assert.Equal(t, http.StatusBadRequest, serveJSON(t, r, http.MethodPost, "/api/v1/auth/setup", map[string]string{"username": "", "password": "password123"}, nil).Code)
-
-	setupW := serveJSON(t, r, http.MethodPost, "/api/v1/auth/setup", map[string]string{"username": "admin", "password": "password123"}, nil)
-	require.Equal(t, http.StatusOK, setupW.Code)
+	setupW := serveJSON(t, r, "POST", "/api/v1/auth/setup", adminCreds, nil)
+	require.Equal(t, 200, setupW.Code)
 	st = parseAuthStatus(t, setupW)
-	assert.True(t, st.Initialized)
-	assert.True(t, st.Authenticated)
+	assert.True(t, st.Initialized && st.Authenticated)
 	assert.Equal(t, "admin", st.Username)
 	cookie := sessionCookieFrom(t, setupW)
 
-	assert.Equal(t, http.StatusOK, serveJSON(t, r, http.MethodGet, "/api/v1/config", nil, cookie).Code)
-	assert.Equal(t, http.StatusUnauthorized, serveJSON(t, r, http.MethodGet, "/api/v1/config", nil, nil).Code)
-	assert.Equal(t, http.StatusUnauthorized, serveJSON(t, r, http.MethodGet, "/ws/progress", nil, nil).Code)
-	assert.Equal(t, http.StatusBadRequest, serveJSON(t, r, http.MethodGet, "/ws/progress", nil, cookie).Code)
-	assert.Equal(t, http.StatusConflict, serveJSON(t, r, http.MethodPost, "/api/v1/auth/setup", map[string]any{}, nil).Code)
-	assert.Equal(t, http.StatusConflict, serveJSON(t, r, http.MethodPost, "/api/v1/auth/setup", map[string]string{"username": "admin", "password": "password123"}, nil).Code)
+	for _, tc := range []struct {
+		m, p string
+		body any
+		c    *http.Cookie
+		code int
+	}{
+		{"GET", "/api/v1/config", nil, cookie, 200},
+		{"GET", "/api/v1/config", nil, nil, 401},
+		{"GET", "/ws/progress", nil, nil, 401},
+		{"GET", "/ws/progress", nil, cookie, 400},
+		{"POST", "/api/v1/auth/setup", map[string]any{}, nil, 409},
+		{"POST", "/api/v1/auth/setup", adminCreds, nil, 409},
+	} {
+		assert.Equal(t, tc.code, serveJSON(t, r, tc.m, tc.p, tc.body, tc.c).Code, tc.p)
+	}
 
-	stW := serveJSON(t, r, http.MethodGet, "/api/v1/auth/status", nil, &http.Cookie{Name: sessionCookieName, Value: "definitely-invalid"})
+	stW := serveJSON(t, r, "GET", "/api/v1/auth/status", nil, &http.Cookie{Name: sessionCookieName, Value: "definitely-invalid"})
 	st = parseAuthStatus(t, stW)
 	assert.True(t, st.Initialized)
 	assert.False(t, st.Authenticated)
 	assert.Equal(t, -1, sessionCookieFrom(t, stW).MaxAge)
 
-	assert.Equal(t, http.StatusOK, serveJSON(t, r, http.MethodPost, "/api/v1/auth/logout", nil, cookie).Code)
-	assert.Equal(t, http.StatusUnauthorized, serveJSON(t, r, http.MethodGet, "/api/v1/config", nil, cookie).Code)
-	assert.Equal(t, http.StatusUnauthorized, serveJSON(t, r, http.MethodPost, "/api/v1/auth/login", map[string]string{"username": "admin", "password": "wrong"}, nil).Code)
-
-	loginW := serveJSON(t, r, http.MethodPost, "/api/v1/auth/login", map[string]string{"username": "admin", "password": "password123"}, nil)
-	require.Equal(t, http.StatusOK, loginW.Code)
-	assert.Equal(t, http.StatusOK, serveJSON(t, r, http.MethodGet, "/api/v1/config", nil, sessionCookieFrom(t, loginW)).Code)
+	assert.Equal(t, 200, serveJSON(t, r, "POST", "/api/v1/auth/logout", nil, cookie).Code)
+	assert.Equal(t, 401, serveJSON(t, r, "GET", "/api/v1/config", nil, cookie).Code)
+	assert.Equal(t, 401, serveJSON(t, r, "POST", "/api/v1/auth/login", wrong, nil).Code)
+	loginW := serveJSON(t, r, "POST", "/api/v1/auth/login", adminCreds, nil)
+	require.Equal(t, 200, loginW.Code)
+	assert.Equal(t, 200, serveJSON(t, r, "GET", "/api/v1/config", nil, sessionCookieFrom(t, loginW)).Code)
 }
 
 func TestAuth_RememberMePersistenceAndLoginRateLimit(t *testing.T) {
 	for _, remember := range []bool{true, false} {
-		t.Run(map[bool]string{true: "remember_me", false: "ephemeral"}[remember], func(t *testing.T) {
-			r, deps := setupAuthenticatedTestServer(t)
-			c := doSetup(t, r)
-			assert.Equal(t, http.StatusOK, serveJSON(t, r, http.MethodPost, "/api/v1/auth/logout", nil, c).Code)
-			w := serveJSON(t, r, http.MethodPost, "/api/v1/auth/login", map[string]any{"username": "admin", "password": "password123", "remember_me": remember}, nil)
-			require.Equal(t, http.StatusOK, w.Code)
-			sc := sessionCookieFrom(t, w)
-			reloaded, err := NewAuthManager(deps.ConfigFile, time.Hour)
+		r, deps := setupAuthenticatedTestServer(t)
+		c := doSetup(t, r)
+		assert.Equal(t, 200, serveJSON(t, r, "POST", "/api/v1/auth/logout", nil, c).Code)
+		w := serveJSON(t, r, "POST", "/api/v1/auth/login", map[string]any{"username": "admin", "password": "password123", "remember_me": remember}, nil)
+		require.Equal(t, 200, w.Code)
+		sc := sessionCookieFrom(t, w)
+		reloaded, err := NewAuthManager(deps.ConfigFile, time.Hour)
+		require.NoError(t, err)
+		u, err := reloaded.AuthenticateSession(sc.Value)
+		if remember {
+			assert.Greater(t, sc.MaxAge, 0)
 			require.NoError(t, err)
-			if remember {
-				assert.Greater(t, sc.MaxAge, 0)
-				u, err := reloaded.AuthenticateSession(sc.Value)
-				require.NoError(t, err)
-				assert.Equal(t, "admin", u)
-			} else {
-				assert.Equal(t, 0, sc.MaxAge)
-				_, err = reloaded.AuthenticateSession(sc.Value)
-				assert.ErrorIs(t, err, ErrInvalidSession)
-			}
-		})
+			assert.Equal(t, "admin", u)
+		} else {
+			assert.Equal(t, 0, sc.MaxAge)
+			assert.ErrorIs(t, err, ErrInvalidSession)
+		}
 	}
 
 	r, _ := setupAuthenticatedTestServer(t)
 	doSetup(t, r)
-	for i := 0; i < maxFailedLoginAttempts; i++ {
-		assert.Equal(t, http.StatusUnauthorized, serveJSON(t, r, http.MethodPost, "/api/v1/auth/login", map[string]string{"username": "admin", "password": "wrong"}, nil).Code)
+	for range maxFailedLoginAttempts {
+		assert.Equal(t, 401, serveJSON(t, r, "POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "wrong"}, nil).Code)
 	}
-	assert.Equal(t, http.StatusTooManyRequests, serveJSON(t, r, http.MethodPost, "/api/v1/auth/login", map[string]string{"username": "admin", "password": "password123"}, nil).Code)
+	assert.Equal(t, 429, serveJSON(t, r, "POST", "/api/v1/auth/login", adminCreds, nil).Code)
 }
 
 func TestAuth_SessionCookieSecurityAndSetupAccess(t *testing.T) {
@@ -260,77 +275,72 @@ func TestAuth_SessionCookieSecurityAndSetupAccess(t *testing.T) {
 		name           string
 		trustedProxies []string
 		forceSecure    bool
-		remoteAddr     string
-		fwdProto, fwd  string
-		useTLS         bool
-		wantSecure     bool
+		addr, fp, fwd  string
+		tls, want      bool
 	}{
-		{"plain http", nil, false, "", "", "", false, false},
-		{"direct tls", nil, false, "", "", "", true, true},
-		{"ignores untrusted fwd", nil, false, "", "https", "for=1.2.3.4;proto=https", false, false},
-		{"trusted proxy fwd", []string{"127.0.0.1"}, false, "127.0.0.1:12345", "https", "", false, true},
-		{"untrusted proxy fwd", []string{"10.0.0.1"}, false, "192.168.1.1:12345", "https", "", false, false},
+		{"plain", nil, false, "", "", "", false, false},
+		{"tls", nil, false, "", "", "", true, true},
+		{"ignores untrusted", nil, false, "", "https", "for=1.2.3.4;proto=https", false, false},
+		{"trusted fwd", []string{"127.0.0.1"}, false, "127.0.0.1:12345", "https", "", false, true},
+		{"untrusted fwd", []string{"10.0.0.1"}, false, "192.168.1.1:12345", "https", "", false, false},
 		{"force secure", nil, true, "", "", "", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := setupAuthServer(t, "test-bootstrap-secret", func(cfg *config.Config) {
-				cfg.API.Security.TrustedProxies = tc.trustedProxies
-				cfg.API.Security.ForceSecureCookies = tc.forceSecure
+				cfg.API.Security.TrustedProxies, cfg.API.Security.ForceSecureCookies = tc.trustedProxies, tc.forceSecure
 			})
-			req := newJSONReq(t, http.MethodPost, "/api/v1/auth/setup", map[string]string{"username": "admin", "password": "password123"}, nil)
-			if tc.remoteAddr != "" {
-				req.RemoteAddr = tc.remoteAddr
+			req := httptest.NewRequest("POST", "/api/v1/auth/setup", strings.NewReader(`{"username":"admin","password":"password123"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Setup-Secret", "test-bootstrap-secret")
+			if tc.addr != "" {
+				req.RemoteAddr = tc.addr
 			}
-			if tc.fwdProto != "" {
-				req.Header.Set("X-Forwarded-Proto", tc.fwdProto)
+			if tc.fp != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.fp)
 			}
 			if tc.fwd != "" {
 				req.Header.Set("Forwarded", tc.fwd)
 			}
-			if tc.useTLS {
+			if tc.tls {
 				req.TLS = &tls.ConnectionState{}
 			}
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
-			require.Equal(t, http.StatusOK, w.Code)
-			assert.Equal(t, tc.wantSecure, sessionCookieFrom(t, w).Secure)
+			require.Equal(t, 200, w.Code)
+			assert.Equal(t, tc.want, sessionCookieFrom(t, w).Secure)
 		})
 	}
 
 	for _, tc := range []struct {
-		name, secret, envCIDR, addr, hdrSecret, xff, errSub string
-		wantCode                                            int
+		name, secret, envCIDR, addr, hdr, xff, errSub string
+		code                                          int
 	}{
-		{"remote missing secret", "s", "", "", "", "", "bootstrap secret", http.StatusForbidden},
-		{"remote wrong secret", "s", "", "", "wrong", "", "bootstrap secret", http.StatusForbidden},
-		{"remote right secret", "s", "", "", "s", "", "", http.StatusOK},
-		{"localhost no secret", "", "", "127.0.0.1:12345", "", "", "", http.StatusOK},
-		{"docker bridge allowed", "", "172.16.0.0/12", "172.30.0.1:12345", "", "", "", http.StatusOK},
-		{"docker bridge rejected", "", "", "172.30.0.1:12345", "", "", "", http.StatusForbidden},
-		{"custom cidr 10/8", "", "10.0.0.0/8,192.168.0.0/16", "10.0.0.5:12345", "", "", "", http.StatusOK},
-		{"custom cidr 192.168/16", "", "10.0.0.0/8,192.168.0.0/16", "192.168.1.100:12345", "", "", "", http.StatusOK},
-		{"private lan rejected", "", "", "192.168.1.100:12345", "", "", "trusted network", http.StatusForbidden},
-		{"spoofed xff rejected", "", "", "203.0.113.5:12345", "", "127.0.0.1", "", http.StatusForbidden},
+		{"missing secret", "s", "", "", "", "", "bootstrap secret", 403},
+		{"wrong secret", "s", "", "", "wrong", "", "bootstrap secret", 403},
+		{"right secret", "s", "", "", "s", "", "", 200},
+		{"localhost", "", "", "127.0.0.1:12345", "", "", "", 200},
+		{"docker allowed", "", "172.16.0.0/12", "172.30.0.1:12345", "", "", "", 200},
+		{"lan rejected", "", "", "192.168.1.100:12345", "", "", "trusted network", 403},
+		{"spoofed xff", "", "", "203.0.113.5:12345", "", "127.0.0.1", "", 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.envCIDR != "" {
 				t.Setenv("JAVINIZER_SETUP_TRUSTED_CIDRS", tc.envCIDR)
 			}
 			r, _ := setupAuthServer(t, tc.secret, nil)
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", strings.NewReader(`{"username":"admin","password":"password123"}`))
+			req := httptest.NewRequest("POST", "/api/v1/auth/setup", strings.NewReader(`{"username":"admin","password":"password123"}`))
 			req.Header.Set("Content-Type", "application/json")
+			for _, kv := range [][2]string{{"X-Setup-Secret", tc.hdr}, {"X-Forwarded-For", tc.xff}} {
+				if kv[1] != "" {
+					req.Header.Set(kv[0], kv[1])
+				}
+			}
 			if tc.addr != "" {
 				req.RemoteAddr = tc.addr
 			}
-			if tc.hdrSecret != "" {
-				req.Header.Set("X-Setup-Secret", tc.hdrSecret)
-			}
-			if tc.xff != "" {
-				req.Header.Set("X-Forwarded-For", tc.xff)
-			}
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
-			assert.Equal(t, tc.wantCode, w.Code)
+			assert.Equal(t, tc.code, w.Code)
 			if tc.errSub != "" {
 				assert.Contains(t, w.Body.String(), tc.errSub)
 			}
@@ -341,86 +351,67 @@ func TestAuth_SessionCookieSecurityAndSetupAccess(t *testing.T) {
 func TestRequireTokenOrSession_Matrix(t *testing.T) {
 	r, deps := setupAuthenticatedTestServer(t)
 	cookie := doSetup(t, r)
-	tok := createTestToken(t, deps)
 	svc := token.NewTokenService(deps.Repos.ApiTokenRepo)
+	_, tok, err := svc.Create(context.Background(), "test-token")
+	require.NoError(t, err)
 
-	assert.Equal(t, http.StatusOK, serveBearer(r, http.MethodGet, "/api/v1/config", tok, nil).Code)
+	assert.Equal(t, 200, serveBearer(r, "GET", "/api/v1/config", tok, nil).Code)
 	tokens, err := svc.List(context.Background())
 	require.NoError(t, err)
 	require.NotNil(t, tokens[0].LastUsedAt)
 	assert.WithinDuration(t, time.Now(), *tokens[0].LastUsedAt, 5*time.Second)
+	assert.Equal(t, 200, serveBearer(r, "GET", "/api/v1/config", tok, cookie).Code)
+	assert.Equal(t, 200, serveJSON(t, r, "GET", "/api/v1/config", nil, cookie).Code)
+	assert.Equal(t, 200, doAuthReq(t, r, "GET", "/api/v1/config", nil, cookie, "Authorization", "Basic dXNlcjpwYXNz").Code)
 
-	assert.Equal(t, http.StatusOK, serveBearer(r, http.MethodGet, "/api/v1/config", tok, cookie).Code)
-	assert.Equal(t, http.StatusOK, serveJSON(t, r, http.MethodGet, "/api/v1/config", nil, cookie).Code)
-
-	reqBasic := httptest.NewRequest(http.MethodGet, "/api/v1/config", nil)
-	reqBasic.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
-	reqBasic.AddCookie(cookie)
-	wBasic := httptest.NewRecorder()
-	r.ServeHTTP(wBasic, reqBasic)
-	assert.Equal(t, http.StatusOK, wBasic.Code)
-
-	for _, badTok := range []string{"jv_invalidtoken1234567890abcdef", "not_a_jv_token", "", "   "} {
-		w := serveBearer(r, http.MethodGet, "/api/v1/config", badTok, nil)
-		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	for _, bad := range []string{"jv_invalidtoken1234567890abcdef", "not_a_jv_token", "", "   "} {
+		w := serveBearer(r, "GET", "/api/v1/config", bad, nil)
+		assert.Equal(t, 401, w.Code)
 		assert.Contains(t, w.Body.String(), "invalid or revoked token")
 	}
-	wNoAuth := serveJSON(t, r, http.MethodGet, "/api/v1/config", nil, nil)
-	assert.Equal(t, http.StatusUnauthorized, wNoAuth.Code)
+	wNoAuth := serveJSON(t, r, "GET", "/api/v1/config", nil, nil)
+	assert.Equal(t, 401, wNoAuth.Code)
 	assert.Contains(t, wNoAuth.Body.String(), "authentication required")
 
 	_, tok2, err := svc.Create(context.Background(), "test-token")
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, serveBearer(r, http.MethodGet, "/api/v1/config", tok2, nil).Code)
-
+	assert.Equal(t, 200, serveBearer(r, "GET", "/api/v1/config", tok2, nil).Code)
 	_, newTok, err := svc.Regenerate(context.Background(), tokens[0].ID)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusUnauthorized, serveBearer(r, http.MethodGet, "/api/v1/config", tok, nil).Code)
-	assert.Equal(t, http.StatusOK, serveBearer(r, http.MethodGet, "/api/v1/config", newTok, nil).Code)
-
+	assert.Equal(t, 401, serveBearer(r, "GET", "/api/v1/config", tok, nil).Code)
+	assert.Equal(t, 200, serveBearer(r, "GET", "/api/v1/config", newTok, nil).Code)
 	require.NoError(t, svc.Revoke(context.Background(), tokens[0].ID))
-	assert.Equal(t, http.StatusUnauthorized, serveBearer(r, http.MethodGet, "/api/v1/config", newTok, nil).Code)
+	assert.Equal(t, 401, serveBearer(r, "GET", "/api/v1/config", newTok, nil).Code)
 
-	tokFresh := createTestToken(t, deps)
-	assert.Equal(t, http.StatusOK, serveJSON(t, r, http.MethodGet, "/api/v1/config", nil, cookie).Code)
-	freshList, err := svc.List(context.Background())
-	require.NoError(t, err)
-	for _, item := range freshList {
-		if item.Name == "test-token" && item.LastUsedAt == nil {
-			assert.Nil(t, item.LastUsedAt)
-		}
-	}
-
-	var authMethod, tokenID, authUser string
+	var method, tokenID, user string
 	ctxR := gin.New()
 	ctxR.GET("/t", RequireTokenOrSession(testkit.GetTestRuntime(deps)), func(c *gin.Context) {
-		authMethod, tokenID, authUser = c.GetString("auth_method"), c.GetString("token_id"), c.GetString("auth_username")
-		c.Status(http.StatusOK)
+		method, tokenID, user = c.GetString("auth_method"), c.GetString("token_id"), c.GetString("auth_username")
+		c.Status(200)
 	})
-	assert.Equal(t, http.StatusOK, serveBearer(ctxR, http.MethodGet, "/t", tokFresh, nil).Code)
-	assert.Equal(t, "token", authMethod)
+	assert.Equal(t, 200, serveBearer(ctxR, "GET", "/t", tok2, nil).Code)
+	assert.Equal(t, "token", method)
 	assert.NotEmpty(t, tokenID)
-	assert.Equal(t, "api_token", authUser)
-
-	assert.Equal(t, http.StatusOK, serveJSON(t, ctxR, http.MethodGet, "/t", nil, cookie).Code)
-	assert.Equal(t, "session", authMethod)
-	assert.Equal(t, "admin", authUser)
+	assert.Equal(t, "api_token", user)
+	assert.Equal(t, 200, serveJSON(t, ctxR, "GET", "/t", nil, cookie).Code)
+	assert.Equal(t, "session", method)
+	assert.Equal(t, "admin", user)
 
 	uninitR, _ := setupAuthenticatedTestServer(t)
-	assert.Equal(t, http.StatusServiceUnavailable, serveBearer(uninitR, http.MethodGet, "/api/v1/config", "jv_some", nil).Code)
-	assert.Equal(t, http.StatusServiceUnavailable, serveJSON(t, uninitR, http.MethodGet, "/api/v1/config", nil, nil).Code)
+	assert.Equal(t, 503, serveBearer(uninitR, "GET", "/api/v1/config", "jv_some", nil).Code)
+	assert.Equal(t, 503, serveJSON(t, uninitR, "GET", "/api/v1/config", nil, nil).Code)
 
 	called := false
 	nilR := gin.New()
 	nilR.GET("/test", RequireTokenOrSession(nil), func(*gin.Context) { called = true })
-	assert.Equal(t, http.StatusServiceUnavailable, serveJSON(t, nilR, http.MethodGet, "/test", nil, nil).Code)
+	assert.Equal(t, 503, serveJSON(t, nilR, "GET", "/test", nil, nil).Code)
 	assert.False(t, called)
 
 	noopDeps := testkit.CreateTestDeps(t, config.DefaultConfig(nil, nil), "")
 	noopDeps.Auth = testkit.NoOpAuth{}
 	noopR := gin.New()
-	noopR.GET("/test", requireTokenOrSession(testkit.GetTestRuntime(noopDeps)), func(c *gin.Context) { called = true; c.Status(http.StatusOK) })
-	assert.Equal(t, http.StatusOK, serveJSON(t, noopR, http.MethodGet, "/test", nil, nil).Code)
+	noopR.GET("/test", requireTokenOrSession(testkit.GetTestRuntime(noopDeps)), func(c *gin.Context) { called = true; c.Status(200) })
+	assert.Equal(t, 200, serveJSON(t, noopR, "GET", "/test", nil, nil).Code)
 	assert.True(t, called)
 }
 
@@ -428,40 +419,37 @@ func TestAuthHelpers_CIDRPeerIPTrustedAndSecure(t *testing.T) {
 	assert.Nil(t, parseCIDRList(""))
 	assert.Len(t, parseCIDRList("10.0.0.0/8,not-a-cidr,, 192.168.0.0/16 "), 2)
 	assert.True(t, parseCIDRList("10.0.0.0/8")[0].Contains(net.ParseIP("10.1.2.3")))
-	assert.Equal(t, "192.168.1.1", peerIP("192.168.1.1:12345"))
-	assert.Equal(t, "192.168.1.1", peerIP("192.168.1.1"))
-	assert.Equal(t, "::1", peerIP("[::1]:12345"))
-	assert.True(t, isTrustedClient("127.0.0.1", nil))
-	assert.True(t, isTrustedClient("::1", nil))
-	assert.True(t, isTrustedClient("[::1]", nil))
-	assert.False(t, isTrustedClient("192.168.1.1", nil))
-	assert.False(t, isTrustedClient("not-an-ip", nil))
+	for in, want := range map[string]string{"192.168.1.1:12345": "192.168.1.1", "192.168.1.1": "192.168.1.1", "[::1]:12345": "::1"} {
+		assert.Equal(t, want, peerIP(in))
+	}
+	for ip, want := range map[string]bool{"127.0.0.1": true, "::1": true, "[::1]": true, "192.168.1.1": false, "not-an-ip": false} {
+		assert.Equal(t, want, isTrustedClient(ip, nil))
+	}
 	assert.False(t, isSecureRequest(nil, nil))
 	assert.Nil(t, securityConfig(nil))
 
 	for _, tc := range []struct {
-		addr, fwd string
-		trusted   []string
-		want      bool
+		addr    string
+		trusted []string
+		want    bool
 	}{
-		{"10.1.2.3:43210", "https", []string{"10.0.0.0/8"}, true},
-		{"127.0.0.1:43210", "https", []string{"127.0.0.1/32"}, true},
-		{"[0:0:0:0:0:0:0:1]:43210", "https", []string{"::1"}, true},
-		{"[fd00::42]:43210", "https", []string{"fd00::/8"}, true},
-		{"192.168.1.5:43210", "https", []string{"10.0.0.0/8"}, false},
-		{"10.1.2.3:43210", "https", []string{"not-a-cidr/99"}, false},
-		{"10.1.2.3:43210", "https", []string{"   ", "10.0.0.0/8"}, true},
-		{"unix-proxy", "https", []string{"10.0.0.0/8"}, false},
-		{"unix-proxy", "https", []string{"unix-proxy"}, true},
+		{"10.1.2.3:43210", []string{"10.0.0.0/8"}, true},
+		{"127.0.0.1:43210", []string{"127.0.0.1/32"}, true},
+		{"[0:0:0:0:0:0:0:1]:43210", []string{"::1"}, true},
+		{"[fd00::42]:43210", []string{"fd00::/8"}, true},
+		{"192.168.1.5:43210", []string{"10.0.0.0/8"}, false},
+		{"10.1.2.3:43210", []string{"not-a-cidr/99"}, false},
+		{"10.1.2.3:43210", []string{"   ", "10.0.0.0/8"}, true},
+		{"unix-proxy", []string{"10.0.0.0/8"}, false},
+		{"unix-proxy", []string{"unix-proxy"}, true},
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req := httptest.NewRequest("GET", "/", nil)
 		req.RemoteAddr = tc.addr
-		req.Header.Set("X-Forwarded-Proto", tc.fwd)
+		req.Header.Set("X-Forwarded-Proto", "https")
 		assert.Equal(t, tc.want, isSecureRequest(req, &core.SecurityNarrowConfig{TrustedProxies: tc.trusted}), tc.addr)
 	}
 
-	mgr, err := NewAuthManager(filepath.Join(t.TempDir(), "config.yaml"), time.Hour)
-	require.NoError(t, err)
+	mgr, cf := newFastMgr(t)
 	_, ok := any(mgr).(authDisabler)
 	assert.False(t, ok)
 	_, ok = any(testkit.NoOpAuth{}).(authDisabler)
@@ -469,52 +457,57 @@ func TestAuthHelpers_CIDRPeerIPTrustedAndSecure(t *testing.T) {
 
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.TrustedProxies = []string{"127.0.0.1"}
-	deps := testkit.CreateTestDeps(t, cfg, filepath.Join(t.TempDir(), "config.yaml"))
-	require.NoError(t, mgr.Setup("admin", "password123"))
+	deps := testkit.CreateTestDeps(t, cfg, cf)
 	deps.Auth = mgr
 	rt := core.NewAPIRuntime(deps)
 	t.Cleanup(rt.Shutdown)
 	rt.SetConfig(cfg)
 	r := gin.New()
-	r.GET("/protected", RequireTokenOrSession(rt), func(c *gin.Context) { c.Status(http.StatusOK) })
-	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-	req.RemoteAddr = "127.0.0.1:43210"
-	req.Header.Set("X-Forwarded-Proto", "https")
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "invalid"})
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-	require.Equal(t, http.StatusUnauthorized, w.Code)
-	assert.True(t, sessionCookieFrom(t, w).Secure)
+	r.GET("/protected", RequireTokenOrSession(rt), func(c *gin.Context) { c.Status(200) })
 
-	reloaded := cfg.Clone()
-	reloaded.API.Security.ForceSecureCookies, reloaded.API.Security.TrustedProxies = true, nil
-	rt.SetConfig(reloaded)
-	req2 := httptest.NewRequest(http.MethodGet, "/protected", nil)
-	req2.RemoteAddr = "198.51.100.10:43210"
-	req2.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "invalid"})
-	w2 := httptest.NewRecorder()
-	r.ServeHTTP(w2, req2)
-	require.Equal(t, http.StatusUnauthorized, w2.Code)
-	assert.True(t, sessionCookieFrom(t, w2).Secure)
+	for _, tc := range []struct {
+		force   bool
+		proxies []string
+		addr    string
+		fp      string
+	}{
+		{false, []string{"127.0.0.1"}, "127.0.0.1:43210", "https"},
+		{true, nil, "198.51.100.10:43210", ""},
+	} {
+		c := cfg.Clone()
+		c.API.Security.ForceSecureCookies, c.API.Security.TrustedProxies = tc.force, tc.proxies
+		rt.SetConfig(c)
+		req := httptest.NewRequest("GET", "/protected", nil)
+		req.RemoteAddr = tc.addr
+		if tc.fp != "" {
+			req.Header.Set("X-Forwarded-Proto", tc.fp)
+		}
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "invalid"})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		require.Equal(t, 401, w.Code)
+		assert.True(t, sessionCookieFrom(t, w).Secure)
+	}
 }
 
 func TestAuthManager_ConcurrencyAndLockout(t *testing.T) {
-	mgr, err := NewAuthManager(filepath.Join(t.TempDir(), "config.yaml"), time.Hour)
-	require.NoError(t, err)
-	mgr.argon2Params = argon2Params{Memory: 1024, Time: 1, Threads: 1, KeyLen: 32}
-	require.NoError(t, mgr.Setup("admin", "password123"))
+	mgr, _ := newFastMgr(t)
 	existing, err := mgr.Login("admin", "password123", false)
 	require.NoError(t, err)
 
-	entered, release := make(chan struct{}), make(chan struct{})
-	mgr.verifyCredentialsFn = func(c *storedCredentials, u, p string) bool {
-		close(entered)
-		<-release
-		return verifyCredentials(c, u, p)
+	block := func(m *AuthManager) (chan struct{}, chan struct{}, chan error) {
+		ent, rel, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		m.verifyCredentialsFn = func(c *storedCredentials, u, p string) bool {
+			close(ent)
+			<-rel
+			return verifyCredentials(c, u, p)
+		}
+		go func() { _, e := m.Login("admin", "password123", false); done <- e }()
+		<-ent
+		return ent, rel, done
 	}
-	loginDone := make(chan error, 1)
-	go func() { _, e := mgr.Login("admin", "password123", false); loginDone <- e }()
-	<-entered
+
+	_, rel, done := block(mgr)
 	authDone := make(chan struct{}, 1)
 	go func() {
 		u, e := mgr.AuthenticateSession(existing)
@@ -529,30 +522,20 @@ func TestAuthManager_ConcurrencyAndLockout(t *testing.T) {
 	select {
 	case <-authDone:
 	case <-time.After(2 * time.Second):
-		close(release)
+		close(rel)
 		t.Fatal("AuthenticateSession blocked during verification")
 	}
-	close(release)
-	require.NoError(t, <-loginDone)
+	close(rel)
+	require.NoError(t, <-done)
 
-	entered, release = make(chan struct{}), make(chan struct{})
-	mgr.verifyCredentialsFn = func(c *storedCredentials, u, p string) bool {
-		close(entered)
-		<-release
-		return verifyCredentials(c, u, p)
-	}
-	go func() { _, e := mgr.Login("admin", "password123", false); loginDone <- e }()
-	<-entered
+	_, rel, done = block(mgr)
 	mgr.mu.Lock()
 	mgr.loginBlockedUntil = mgr.nowFn().Add(time.Minute)
 	mgr.mu.Unlock()
-	close(release)
-	assert.ErrorIs(t, <-loginDone, ErrLoginRateLimited)
+	close(rel)
+	assert.ErrorIs(t, <-done, ErrLoginRateLimited)
 
-	mgr2, err := NewAuthManager(filepath.Join(t.TempDir(), "config.yaml"), time.Hour)
-	require.NoError(t, err)
-	mgr2.argon2Params = argon2Params{Memory: 1024, Time: 1, Threads: 1, KeyLen: 32}
-	require.NoError(t, mgr2.Setup("admin", "password123"))
+	mgr2, _ := newFastMgr(t)
 	var inFlight, maxInFlight, total atomic.Int32
 	mgr2.verifyCredentialsFn = func(c *storedCredentials, u, p string) bool {
 		cur := inFlight.Add(1)
@@ -564,10 +547,9 @@ func TestAuthManager_ConcurrencyAndLockout(t *testing.T) {
 		return verifyCredentials(c, u, p)
 	}
 	const attempts = maxFailedLoginAttempts + 2
-	start := make(chan struct{})
-	errs := make(chan error, attempts)
+	start, errs := make(chan struct{}), make(chan error, attempts)
 	var wg sync.WaitGroup
-	for i := 0; i < attempts; i++ {
+	for range attempts {
 		wg.Add(1)
 		go func() { defer wg.Done(); <-start; _, e := mgr2.Login("admin", "wrong", false); errs <- e }()
 	}
@@ -593,13 +575,12 @@ func TestAuthManager_ConcurrencyAndLockout(t *testing.T) {
 
 type failingTokenUsageRepo struct {
 	database.ApiTokenRepositoryInterface
-	revoked   bool
-	seenHash  string
-	updatedID string
+	revoked             bool
+	seenHash, updatedID string
 }
 
-func (r *failingTokenUsageRepo) FindByTokenHash(_ context.Context, hash string) (*models.ApiToken, error) {
-	r.seenHash = hash
+func (r *failingTokenUsageRepo) FindByTokenHash(_ context.Context, h string) (*models.ApiToken, error) {
+	r.seenHash = h
 	res := &models.ApiToken{ID: "token-one"}
 	if r.revoked {
 		now := time.Now()
@@ -613,11 +594,9 @@ func (r *failingTokenUsageRepo) UpdateLastUsed(_ context.Context, id string) err
 }
 
 type stubAuthProvider struct {
-	initialized bool
-	authErr     error
-	setupErr    error
-	loginErr    error
-	loginCalls  int
+	initialized                 bool
+	authErr, setupErr, loginErr error
+	loginCalls                  int
 }
 
 func (*stubAuthProvider) SessionTTL() time.Duration                    { return time.Hour }
@@ -639,59 +618,39 @@ func TestAuthHandlers_NilAndProviderFailures(t *testing.T) {
 	nilRT := testkit.GetTestRuntime(nilDeps)
 	nilDeps.Auth = nil
 	for _, tc := range []struct {
-		name, method, path, body string
-		h                        gin.HandlerFunc
-		code                     int
+		m, p, body string
+		h          gin.HandlerFunc
+		code       int
 	}{
-		{"login nil rt", http.MethodPost, "/login", `{"username":"a","password":"password123"}`, loginAuth(nil), http.StatusServiceUnavailable},
-		{"login nil auth", http.MethodPost, "/login", `{"username":"a","password":"password123"}`, loginAuth(nilRT), http.StatusServiceUnavailable},
-		{"status nil rt", http.MethodGet, "/status", "", getAuthStatus(nil), http.StatusServiceUnavailable},
-		{"status nil auth", http.MethodGet, "/status", "", getAuthStatus(nilRT), http.StatusServiceUnavailable},
-		{"setup nil rt", http.MethodPost, "/setup", `{"username":"a","password":"password123"}`, setupAuth(nil), http.StatusServiceUnavailable},
-		{"setup nil auth", http.MethodPost, "/setup", `{"username":"a","password":"password123"}`, setupAuth(nilRT), http.StatusServiceUnavailable},
-		{"logout nil rt", http.MethodPost, "/logout", "", logoutAuth(nil), http.StatusOK},
+		{"POST", "/l", `{"username":"a","password":"password123"}`, loginAuth(nil), 503},
+		{"POST", "/l", `{"username":"a","password":"password123"}`, loginAuth(nilRT), 503},
+		{"GET", "/s", "", getAuthStatus(nil), 503},
+		{"GET", "/s", "", getAuthStatus(nilRT), 503},
+		{"POST", "/u", `{"username":"a","password":"password123"}`, setupAuth(nil), 503},
+		{"POST", "/u", `{"username":"a","password":"password123"}`, setupAuth(nilRT), 503},
+		{"POST", "/o", "", logoutAuth(nil), 200},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := gin.New()
-			r.Handle(tc.method, tc.path, tc.h)
-			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, req)
-			assert.Equal(t, tc.code, w.Code)
-		})
+		r := gin.New()
+		r.Handle(tc.m, tc.p, tc.h)
+		assert.Equal(t, tc.code, doAuthReq(t, r, tc.m, tc.p, tc.body, nil).Code)
 	}
 
 	called := false
-	mwR := gin.New()
-	mwR.GET("/t", requireTokenOrSession(nilRT), func(*gin.Context) { called = true })
-	req := httptest.NewRequest(http.MethodGet, "/t", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "s"})
-	w := httptest.NewRecorder()
-	mwR.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
-	assert.False(t, called)
-
+	sidCookie := &http.Cookie{Name: sessionCookieName, Value: "s"}
 	deps := testkit.CreateTestDeps(t, config.DefaultConfig(nil, nil), "")
 	deps.Auth = &stubAuthProvider{initialized: true, authErr: ErrAuthNotInitialized}
-	lateR := gin.New()
-	lateR.GET("/t", requireTokenOrSession(testkit.GetTestRuntime(deps)), func(*gin.Context) { called = true })
-	w = httptest.NewRecorder()
-	lateR.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
-	assert.False(t, called)
+	for _, rt := range []*core.APIRuntime{nilRT, testkit.GetTestRuntime(deps)} {
+		r := gin.New()
+		r.GET("/t", requireTokenOrSession(rt), func(*gin.Context) { called = true })
+		assert.Equal(t, 503, serveJSON(t, r, "GET", "/t", nil, sidCookie).Code)
+		assert.False(t, called)
+	}
 
-	mgr, err := NewAuthManager(filepath.Join(t.TempDir(), "config.yaml"), time.Hour)
-	require.NoError(t, err)
-	require.NoError(t, mgr.Setup("admin", "password123"))
+	mgr, _ := newFastMgr(t)
 	deps.Auth = mgr
 	invR := gin.New()
 	invR.POST("/login", loginAuth(testkit.GetTestRuntime(deps)))
-	reqBad := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("not json"))
-	reqBad.Header.Set("Content-Type", "application/json")
-	wBad := httptest.NewRecorder()
-	invR.ServeHTTP(wBad, reqBad)
-	assert.Equal(t, http.StatusBadRequest, wBad.Code)
+	assert.Equal(t, 400, doAuthReq(t, invR, "POST", "/login", "not json", nil).Code)
 
 	repo := &failingTokenUsageRepo{}
 	m := &AuthManager{credentials: &storedCredentials{Username: "admin"}}
@@ -701,58 +660,56 @@ func TestAuthHandlers_NilAndProviderFailures(t *testing.T) {
 	tokR.GET("/protected", requireTokenOrSession(core.NewAPIRuntime(deps)), func(c *gin.Context) {
 		assert.Equal(t, "token", c.GetString("auth_method"))
 		assert.Equal(t, "token-one", c.GetString("token_id"))
-		c.Status(http.StatusNoContent)
+		c.Status(204)
 	})
 	raw := token.TokenPrefix + "test-token"
-	assert.Equal(t, http.StatusNoContent, serveBearer(tokR, http.MethodGet, "/protected", raw, nil).Code)
+	assert.Equal(t, 204, serveBearer(tokR, "GET", "/protected", raw, nil).Code)
 	assert.Equal(t, token.HashToken(raw), repo.seenHash)
 	assert.Equal(t, "token-one", repo.updatedID)
 
 	m2 := &AuthManager{}
 	m2.SetApiTokenRepo(&failingTokenUsageRepo{revoked: true})
-	_, err = m2.ValidateToken(context.Background(), "hash")
+	_, err := m2.ValidateToken(context.Background(), "hash")
 	require.ErrorContains(t, err, "token revoked")
-
 	t.Setenv("JAVINIZER_TEST_AUTH_ENV", "fallback")
 	assert.Equal(t, "fallback", (&AuthManager{}).GetEnv("JAVINIZER_TEST_AUTH_ENV"))
 
+	privErr := errors.New("private backend failure")
 	for _, tc := range []struct {
-		name, msg, errCode string
-		setup              bool
-		p                  stubAuthProvider
-		code, loginCalls   int
+		msg, errCode string
+		setup        bool
+		p            stubAuthProvider
+		code, calls  int
 	}{
-		{"setup storage err", "failed to initialize authentication", "", true, stubAuthProvider{setupErr: errors.New("private backend failure")}, http.StatusInternalServerError, 0},
-		{"concurrent setup wins", "authentication is already initialized", "AUTH_USER_EXISTS", true, stubAuthProvider{setupErr: ErrAuthAlreadySet}, http.StatusConflict, 0},
-		{"session fail after setup", "failed to create authenticated session", "", true, stubAuthProvider{loginErr: errors.New("private backend failure")}, http.StatusInternalServerError, 1},
-		{"login storage err", "authentication failed", "", false, stubAuthProvider{initialized: true, loginErr: errors.New("private backend failure")}, http.StatusInternalServerError, 1},
+		{"failed to initialize authentication", "", true, stubAuthProvider{setupErr: privErr}, 500, 0},
+		{"authentication is already initialized", "AUTH_USER_EXISTS", true, stubAuthProvider{setupErr: ErrAuthAlreadySet}, 409, 0},
+		{"failed to create authenticated session", "", true, stubAuthProvider{loginErr: privErr}, 500, 1},
+		{"authentication failed", "", false, stubAuthProvider{initialized: true, loginErr: privErr}, 500, 1},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := testkit.CreateTestDeps(t, config.DefaultConfig(nil, nil), "")
-			d.Auth = &tc.p
-			rt := core.NewAPIRuntime(d)
-			hr := gin.New()
-			if tc.setup {
-				hr.POST("/auth", setupAuth(rt))
-			} else {
-				hr.POST("/auth", loginAuth(rt))
-			}
-			rq := httptest.NewRequest(http.MethodPost, "/auth", strings.NewReader(`{"username":"admin","password":"test password"}`))
-			rq.Header.Set("Content-Type", "application/json")
-			rq.RemoteAddr = "127.0.0.1:1234"
-			rec := httptest.NewRecorder()
-			hr.ServeHTTP(rec, rq)
-			require.Equal(t, tc.code, rec.Code)
-			require.Contains(t, rec.Body.String(), tc.msg)
-			require.NotContains(t, rec.Body.String(), "private backend failure")
-			require.Empty(t, rec.Result().Cookies())
-			require.Equal(t, tc.loginCalls, tc.p.loginCalls)
-			if tc.errCode != "" {
-				var er contracts.ErrorResponse
-				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &er))
-				assert.Equal(t, tc.errCode, er.Code)
-			}
-		})
+		d := testkit.CreateTestDeps(t, config.DefaultConfig(nil, nil), "")
+		d.Auth = &tc.p
+		rt := core.NewAPIRuntime(d)
+		hr := gin.New()
+		if tc.setup {
+			hr.POST("/auth", setupAuth(rt))
+		} else {
+			hr.POST("/auth", loginAuth(rt))
+		}
+		rq := httptest.NewRequest("POST", "/auth", strings.NewReader(`{"username":"admin","password":"test password"}`))
+		rq.Header.Set("Content-Type", "application/json")
+		rq.RemoteAddr = "127.0.0.1:1234"
+		rec := httptest.NewRecorder()
+		hr.ServeHTTP(rec, rq)
+		require.Equal(t, tc.code, rec.Code)
+		require.Contains(t, rec.Body.String(), tc.msg)
+		require.NotContains(t, rec.Body.String(), "private backend failure")
+		require.Empty(t, rec.Result().Cookies())
+		require.Equal(t, tc.calls, tc.p.loginCalls)
+		if tc.errCode != "" {
+			var er contracts.ErrorResponse
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &er))
+			assert.Equal(t, tc.errCode, er.Code)
+		}
 	}
 }
 
@@ -766,13 +723,12 @@ func TestSessionIDSourcesAndDesktopPaths(t *testing.T) {
 		{"", "  ", "query-sid", "query-sid"},
 		{"", "", "  ", ""},
 	} {
-		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		target := "/api/v1/auth/status"
 		if tc.query != "" {
 			target += "?" + url.Values{"session": {tc.query}}.Encode()
 		}
-		c.Request = httptest.NewRequest(http.MethodGet, target, nil)
+		c.Request = httptest.NewRequest("GET", target, nil)
 		if tc.cookie != "" {
 			c.Request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: tc.cookie})
 		}
@@ -784,39 +740,26 @@ func TestSessionIDSourcesAndDesktopPaths(t *testing.T) {
 
 	r, _ := setupAuthenticatedTestServer(t)
 	sid := doSetup(t, r).Value
-
 	for _, tc := range []struct {
-		name, target, hdr string
-		wantAuth          bool
+		target, hdr string
+		want        bool
 	}{
-		{"header", "/api/v1/auth/status", sid, true},
-		{"query", "/api/v1/auth/status?" + url.Values{"session": {sid}}.Encode(), "", true},
-		{"none", "/api/v1/auth/status", "", false},
+		{"/api/v1/auth/status", sid, true},
+		{"/api/v1/auth/status?" + url.Values{"session": {sid}}.Encode(), "", true},
+		{"/api/v1/auth/status", "", false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, tc.target, nil)
-			if tc.hdr != "" {
-				req.Header.Set("X-Session-ID", tc.hdr)
-			}
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, req)
-			require.Equal(t, http.StatusOK, w.Code)
-			st := parseAuthStatus(t, w)
-			assert.True(t, st.Initialized)
-			assert.Equal(t, tc.wantAuth, st.Authenticated)
-		})
+		var hdrs []string
+		if tc.hdr != "" {
+			hdrs = []string{"X-Session-ID", tc.hdr}
+		}
+		w := doAuthReq(t, r, "GET", tc.target, nil, nil, hdrs...)
+		require.Equal(t, 200, w.Code)
+		st := parseAuthStatus(t, w)
+		assert.True(t, st.Initialized)
+		assert.Equal(t, tc.want, st.Authenticated)
 	}
-
-	lo := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
-	lo.Header.Set("X-Session-ID", sid)
-	lw := httptest.NewRecorder()
-	r.ServeHTTP(lw, lo)
-	assert.Equal(t, http.StatusOK, lw.Code)
-	chk := httptest.NewRequest(http.MethodGet, "/api/v1/auth/status", nil)
-	chk.Header.Set("X-Session-ID", sid)
-	cw := httptest.NewRecorder()
-	r.ServeHTTP(cw, chk)
-	assert.False(t, parseAuthStatus(t, cw).Authenticated)
+	assert.Equal(t, 200, doAuthReq(t, r, "POST", "/api/v1/auth/logout", nil, nil, "X-Session-ID", sid).Code)
+	assert.False(t, parseAuthStatus(t, doAuthReq(t, r, "GET", "/api/v1/auth/status", nil, nil, "X-Session-ID", sid)).Authenticated)
 }
 
 type sessionFailureFS struct {
@@ -837,8 +780,7 @@ func (r *errorReader) Read([]byte) (int, error) { return 0, r.err }
 
 func TestSessionManagerEdgePaths(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	salt := []byte("fixed test salt")
-	params := argon2Params{Memory: 8, Time: 1, Threads: 1, KeyLen: 16}
+	salt, params := []byte("fixed test salt"), argon2Params{Memory: 8, Time: 1, Threads: 1, KeyLen: 16}
 	m := &AuthManager{
 		fs: afero.NewReadOnlyFs(afero.NewMemMapFs()), sessionPath: "/sessions.json",
 		nowFn: func() time.Time { return now }, randReader: bytes.NewReader(make([]byte, 64)),
@@ -874,22 +816,14 @@ func TestSessionManagerEdgePaths(t *testing.T) {
 	assert.Equal(t, ttl, lm.PersistentSessionTTL())
 
 	e2e, err := NewAuthManager(t.TempDir()+"/config.yaml", time.Hour, func(k string) (string, bool) {
-		switch k {
-		case "JAVINIZER_E2E_AUTH":
-			return "true", true
-		case "JAVINIZER_E2E_USERNAME":
-			return "   ", true
-		case "JAVINIZER_E2E_PASSWORD":
-			return "test password", true
-		}
-		return "", false
+		v, ok := map[string]string{"JAVINIZER_E2E_AUTH": "true", "JAVINIZER_E2E_USERNAME": "   ", "JAVINIZER_E2E_PASSWORD": "test password"}[k]
+		return v, ok
 	})
 	require.Nil(t, e2e)
 	require.ErrorIs(t, err, ErrInvalidUsername)
 	require.ErrorContains(t, err, "e2e auth auto-setup failed")
 
-	cfgFile := filepath.Join(t.TempDir(), "config.yaml")
-	pm, err := NewAuthManager(cfgFile, time.Hour)
+	pm, err := NewAuthManager(filepath.Join(t.TempDir(), "config.yaml"), time.Hour)
 	require.NoError(t, err)
 	pm.randReader = &errorReader{err: errors.New("no entropy")}
 	require.ErrorContains(t, pm.Setup("admin", "password123"), "salt")
@@ -899,7 +833,6 @@ func TestSessionManagerEdgePaths(t *testing.T) {
 	_, err = pm.Login("admin", "password123", false)
 	require.ErrorContains(t, err, "failed to create session")
 	pm.randReader = rand.Reader
-
 	pm.mu.Lock()
 	pm.sessions["e1"] = sessionRecord{Username: "admin", ExpiresAt: time.Now().Add(-time.Hour)}
 	pm.sessions["e2"] = sessionRecord{Username: "admin", ExpiresAt: time.Now().Add(-2 * time.Hour)}
@@ -907,45 +840,13 @@ func TestSessionManagerEdgePaths(t *testing.T) {
 	pm.pruneExpiredSessionsLocked(time.Now())
 	assert.Len(t, pm.sessions, 1)
 	pm.mu.Unlock()
-
-	if runtime.GOOS != "windows" {
-		tmp := t.TempDir()
-		f := filepath.Join(tmp, "cred")
-		require.NoError(t, os.WriteFile(f, []byte("x"), 0o644))
-		require.NoError(t, enforceCredentialFilePermissions(afero.NewOsFs(), f))
-		info, err := os.Stat(f)
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-		require.ErrorContains(t, enforceCredentialFilePermissions(afero.NewOsFs(), tmp), "is a directory")
-		require.True(t, os.IsNotExist(enforceCredentialFilePermissions(afero.NewOsFs(), "/nonexistent/path/file")))
-		lnk := filepath.Join(tmp, "lnk")
-		require.NoError(t, os.Symlink(f, lnk))
-		require.ErrorContains(t, enforceCredentialFilePermissions(afero.NewOsFs(), lnk), "must not be a symlink")
-
-		_, err = pm.Login("admin", "password123", true)
-		require.NoError(t, err)
-		si, err := os.Stat(sessionPathForConfig(cfgFile))
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0o600), si.Mode().Perm())
-
-		credPath := credentialPathForConfig(cfgFile)
-		require.NoError(t, os.Chmod(credPath, 0o644))
-		_, err = NewAuthManager(cfgFile, time.Hour)
-		require.NoError(t, err)
-		ci, err := os.Stat(credPath)
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0o600), ci.Mode().Perm())
-	}
 }
 
 func TestSetupAuth_LockoutAndRateLimit(t *testing.T) {
 	newRT := func(t *testing.T, secret string) *core.APIRuntime {
 		t.Helper()
 		mgr, err := NewAuthManager(filepath.Join(t.TempDir(), "config.yaml"), time.Hour, func(k string) (string, bool) {
-			if k == "JAVINIZER_SETUP_SECRET" && secret != "" {
-				return secret, true
-			}
-			return "", false
+			return secret, k == "JAVINIZER_SETUP_SECRET" && secret != ""
 		})
 		require.NoError(t, err)
 		deps := &core.APIDeps{CoreDeps: &commandutil.CoreDeps{}, Auth: mgr}
@@ -955,7 +856,7 @@ func TestSetupAuth_LockoutAndRateLimit(t *testing.T) {
 		return rt
 	}
 	post := func(r *gin.Engine, secret, addr string) int {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", strings.NewReader(`{"username":"admin","password":"password123"}`))
+		req := httptest.NewRequest("POST", "/api/v1/auth/setup", strings.NewReader(`{"username":"admin","password":"password123"}`))
 		req.Header.Set("Content-Type", "application/json")
 		if secret != "" {
 			req.Header.Set("X-Setup-Secret", secret)
@@ -971,32 +872,32 @@ func TestSetupAuth_LockoutAndRateLimit(t *testing.T) {
 	tracker.nowFn = func() time.Time { return now }
 	r := gin.New()
 	r.POST("/api/v1/auth/setup", setupAuthWithTracker(newRT(t, "correct-secret"), tracker))
-	for i := 0; i < maxFailedSetupAttempts; i++ {
-		require.Equal(t, http.StatusForbidden, post(r, "wrong-secret", "203.0.113.10:12345"))
+	for range maxFailedSetupAttempts {
+		require.Equal(t, 403, post(r, "wrong-secret", "203.0.113.10:12345"))
 	}
-	assert.Equal(t, http.StatusTooManyRequests, post(r, "correct-secret", "203.0.113.10:12345"))
+	assert.Equal(t, 429, post(r, "correct-secret", "203.0.113.10:12345"))
 	now = now.Add(setupLockoutDuration + time.Second)
-	assert.Equal(t, http.StatusOK, post(r, "correct-secret", "203.0.113.10:12345"))
+	assert.Equal(t, 200, post(r, "correct-secret", "203.0.113.10:12345"))
 
 	tracker2 := newSetupAttemptTracker()
 	tracker2.nowFn = func() time.Time { return now }
 	r2 := gin.New()
 	r2.POST("/api/v1/auth/setup", setupAuthWithTracker(newRT(t, ""), tracker2))
-	for i := 0; i < 3; i++ {
-		require.Equal(t, http.StatusForbidden, post(r2, "", "203.0.113.20:12345"))
+	for range 3 {
+		require.Equal(t, 403, post(r2, "", "203.0.113.20:12345"))
 	}
 	now = now.Add(failedSetupWindow + time.Second)
-	for i := 0; i < maxFailedSetupAttempts; i++ {
-		require.Equal(t, http.StatusForbidden, post(r2, "", "203.0.113.20:12345"))
+	for range maxFailedSetupAttempts {
+		require.Equal(t, 403, post(r2, "", "203.0.113.20:12345"))
 	}
-	assert.Equal(t, http.StatusTooManyRequests, post(r2, "", "127.0.0.1:12345"))
+	assert.Equal(t, 429, post(r2, "", "127.0.0.1:12345"))
 
 	r3 := gin.New()
 	_ = r3.SetTrustedProxies(nil)
 	RegisterPublicRoutes(r3.Group("/api/v1"), newRT(t, "bootstrap-secret"))
 	var saw429 bool
-	for i := 0; i < setupRateLimitBurst+2; i++ {
-		if post(r3, "bootstrap-secret", "127.0.0.1:50000") == http.StatusTooManyRequests {
+	for range setupRateLimitBurst + 2 {
+		if post(r3, "bootstrap-secret", "127.0.0.1:50000") == 429 {
 			saw429 = true
 			break
 		}

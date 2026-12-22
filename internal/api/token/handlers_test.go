@@ -44,6 +44,13 @@ func doTokenReq(router http.Handler, method, target string, body io.Reader, json
 	return w
 }
 
+func decode[T any](t *testing.T, w *httptest.ResponseRecorder) T {
+	t.Helper()
+	var v T
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &v))
+	return v
+}
+
 func TestRegisterRoutes(t *testing.T) {
 	repo, _ := setupHandlerTestDB(t)
 	routes := map[string]bool{}
@@ -56,6 +63,7 @@ func TestRegisterRoutes(t *testing.T) {
 }
 
 func TestTokenCRUD(t *testing.T) {
+	ctx := context.Background()
 	t.Run("create", func(t *testing.T) {
 		repo, _ := setupHandlerTestDB(t)
 		router := setupHandlerRouter(repo)
@@ -63,16 +71,15 @@ func TestTokenCRUD(t *testing.T) {
 			name, body, wantName string
 			wantCode             int
 		}{
-			{"returns token", `{"name":"handler-test"}`, "handler-test", http.StatusCreated},
-			{"empty name", `{"name":""}`, "", http.StatusCreated},
-			{"invalid json", "not json", "", http.StatusBadRequest},
+			{"returns token", `{"name":"handler-test"}`, "handler-test", 201},
+			{"empty name", `{"name":""}`, "", 201},
+			{"invalid json", "not json", "", 400},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				w := doTokenReq(router, http.MethodPost, "/api/v1/tokens", bytes.NewBufferString(tc.body), true)
+				w := doTokenReq(router, "POST", "/api/v1/tokens", bytes.NewBufferString(tc.body), true)
 				assert.Equal(t, tc.wantCode, w.Code)
-				if tc.wantCode == http.StatusCreated {
-					var resp tokenResponse
-					require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+				if tc.wantCode == 201 {
+					resp := decode[tokenResponse](t, w)
 					assert.Equal(t, tc.wantName, resp.Name)
 					assert.NotEmpty(t, resp.ID)
 					assert.True(t, len(resp.Token) > 3 && resp.Token[:3] == "jv_")
@@ -83,53 +90,40 @@ func TestTokenCRUD(t *testing.T) {
 
 	t.Run("list", func(t *testing.T) {
 		repo, _ := setupHandlerTestDB(t)
-		router := setupHandlerRouter(repo)
-		w := doTokenReq(router, http.MethodGet, "/api/v1/tokens", nil, false)
-		require.Equal(t, http.StatusOK, w.Code)
-		var empty tokenListResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &empty))
+		router, svc := setupHandlerRouter(repo), NewTokenService(repo)
+		empty := decode[tokenListResponse](t, doTokenReq(router, "GET", "/api/v1/tokens", nil, false))
 		assert.Equal(t, 0, empty.Count)
 		assert.Empty(t, empty.Tokens)
-
-		svc := NewTokenService(repo)
-		_, _, err := svc.Create(context.Background(), "list-a")
-		require.NoError(t, err)
-		_, _, err = svc.Create(context.Background(), "list-b")
-		require.NoError(t, err)
-		w = doTokenReq(router, http.MethodGet, "/api/v1/tokens", nil, false)
-		require.Equal(t, http.StatusOK, w.Code)
-		var resp tokenListResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		for _, n := range []string{"list-a", "list-b"} {
+			_, _, err := svc.Create(ctx, n)
+			require.NoError(t, err)
+		}
+		resp := decode[tokenListResponse](t, doTokenReq(router, "GET", "/api/v1/tokens", nil, false))
 		assert.Equal(t, 2, resp.Count)
 		assert.Len(t, resp.Tokens, 2)
 	})
 
 	t.Run("revoke and regenerate", func(t *testing.T) {
 		repo, _ := setupHandlerTestDB(t)
-		svc := NewTokenService(repo)
-		tok, oldFull, err := svc.Create(context.Background(), "regen-revoke")
+		tok, oldFull, err := NewTokenService(repo).Create(ctx, "regen-revoke")
 		require.NoError(t, err)
 		router := setupHandlerRouter(repo)
+		assert.Equal(t, 404, doTokenReq(router, "DELETE", "/api/v1/tokens/nonexistent", nil, false).Code)
+		assert.Equal(t, 404, doTokenReq(router, "POST", "/api/v1/tokens/nonexistent/regenerate", nil, false).Code)
 
-		assert.Equal(t, http.StatusNotFound, doTokenReq(router, http.MethodDelete, "/api/v1/tokens/nonexistent", nil, false).Code)
-		assert.Equal(t, http.StatusNotFound, doTokenReq(router, http.MethodPost, "/api/v1/tokens/nonexistent/regenerate", nil, false).Code)
-
-		w := doTokenReq(router, http.MethodPost, "/api/v1/tokens/"+tok.ID+"/regenerate", nil, false)
-		require.Equal(t, http.StatusOK, w.Code)
-		var regen tokenResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &regen))
+		w := doTokenReq(router, "POST", "/api/v1/tokens/"+tok.ID+"/regenerate", nil, false)
+		require.Equal(t, 200, w.Code)
+		regen := decode[tokenResponse](t, w)
 		assert.Equal(t, tok.ID, regen.ID)
 		assert.NotEmpty(t, regen.Token)
 		assert.NotEqual(t, oldFull, regen.Token)
-		_, err = repo.FindByTokenHash(context.Background(), HashToken(oldFull))
+		_, err = repo.FindByTokenHash(ctx, HashToken(oldFull))
 		assert.Error(t, err)
 
-		w = doTokenReq(router, http.MethodDelete, "/api/v1/tokens/"+tok.ID, nil, false)
-		require.Equal(t, http.StatusOK, w.Code)
-		var msg map[string]any
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &msg))
-		assert.Equal(t, "token revoked", msg["message"])
-		found, err := repo.FindByID(context.Background(), tok.ID)
+		w = doTokenReq(router, "DELETE", "/api/v1/tokens/"+tok.ID, nil, false)
+		require.Equal(t, 200, w.Code)
+		assert.Equal(t, "token revoked", decode[map[string]any](t, w)["message"])
+		found, err := repo.FindByID(ctx, tok.ID)
 		require.NoError(t, err)
 		assert.NotNil(t, found.RevokedAt)
 	})
@@ -146,14 +140,14 @@ func TestTokenHandlers_ClosedDatabase(t *testing.T) {
 		name, method, path, body string
 		jsonCT                   bool
 	}{
-		{"create", http.MethodPost, "/api/v1/tokens", `{"name":"fail"}`, true},
-		{"revoke", http.MethodDelete, "/api/v1/tokens/some-id", "", false},
-		{"regenerate", http.MethodPost, "/api/v1/tokens/some-id/regenerate", "", false},
-		{"list", http.MethodGet, "/api/v1/tokens", "", false},
+		{"create", "POST", "/api/v1/tokens", `{"name":"fail"}`, true},
+		{"revoke", "DELETE", "/api/v1/tokens/some-id", "", false},
+		{"regenerate", "POST", "/api/v1/tokens/some-id/regenerate", "", false},
+		{"list", "GET", "/api/v1/tokens", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := doTokenReq(router, tc.method, tc.path, bytes.NewBufferString(tc.body), tc.jsonCT)
-			require.Equal(t, http.StatusInternalServerError, rec.Code)
+			require.Equal(t, 500, rec.Code)
 			if tc.name == "list" {
 				require.NotContains(t, rec.Body.String(), "database is closed")
 				require.NotContains(t, rec.Body.String(), `"tokens":`)

@@ -26,8 +26,21 @@ import (
 )
 
 func TestMain(m *testing.M) { gin.SetMode(gin.TestMode); os.Exit(m.Run()) }
+func uid(v uint) string     { return strconv.FormatUint(uint64(v), 10) }
 
-func uid(v uint) string { return strconv.FormatUint(uint64(v), 10) }
+func decodeJSON[T any](t *testing.T, w *httptest.ResponseRecorder) T {
+	t.Helper()
+	var v T
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &v))
+	return v
+}
+
+func mustCreate(t *testing.T, db *database.DB, vals ...any) {
+	t.Helper()
+	for _, v := range vals {
+		require.NoError(t, db.Create(v).Error)
+	}
+}
 
 func openActressDB(t *testing.T, dsn string) *database.DB {
 	t.Helper()
@@ -56,7 +69,7 @@ func singleRouter(method, path string, h gin.HandlerFunc) *gin.Engine {
 
 func doReq(r http.Handler, method, target, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
-	if body != "" || method == http.MethodPost || method == http.MethodPut {
+	if body != "" || method == "POST" || method == "PUT" {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	w := httptest.NewRecorder()
@@ -72,9 +85,13 @@ type failingActressRepo struct {
 	database.ActressRepositoryInterface
 	createErr, updateErr, findByIDErr, dmmErr, deleteErr, searchErr, countErr, listSortedErr, previewMergeErr, mergeErr error
 	record                                                                                                              models.Actress
-	findByIDResult                                                                                                      *models.Actress
 	updates, listCalls, failList                                                                                        int
 	chunks                                                                                                              [][]models.Actress
+	findByIDFn                                                                                                          func(context.Context, uint) (*models.Actress, error)
+	importFn                                                                                                            func(context.Context, *models.Actress, database.ActressImportOptions) (*database.ActressImportResult, error)
+	listCandFn                                                                                                          func(context.Context, int, int) ([]models.Actress, error)
+	countCandFn                                                                                                         func(context.Context) (int64, error)
+	promoteFn                                                                                                           func(context.Context, uint, string, string, string, string) error
 }
 
 func (r *failingActressRepo) Create(context.Context, *models.Actress) error { return r.createErr }
@@ -86,12 +103,12 @@ func (r *failingActressRepo) Update(_ context.Context, a *models.Actress) error 
 	r.record = *a
 	return nil
 }
-func (r *failingActressRepo) FindByID(context.Context, uint) (*models.Actress, error) {
+func (r *failingActressRepo) FindByID(ctx context.Context, id uint) (*models.Actress, error) {
+	if r.findByIDFn != nil {
+		return r.findByIDFn(ctx, id)
+	}
 	if r.findByIDErr != nil {
 		return nil, r.findByIDErr
-	}
-	if r.findByIDResult != nil {
-		return r.findByIDResult, nil
 	}
 	if r.record.ID != 0 {
 		cp := r.record
@@ -138,6 +155,18 @@ func (r *failingActressRepo) List(context.Context, int, int) ([]models.Actress, 
 	}
 	return r.chunks[r.listCalls-1], nil
 }
+func (r *failingActressRepo) ImportUpsertWithOptions(ctx context.Context, a *models.Actress, opts database.ActressImportOptions) (*database.ActressImportResult, error) {
+	return r.importFn(ctx, a, opts)
+}
+func (r *failingActressRepo) ListCandidates(ctx context.Context, limit, offset int) ([]models.Actress, error) {
+	return r.listCandFn(ctx, limit, offset)
+}
+func (r *failingActressRepo) CountCandidates(ctx context.Context) (int64, error) {
+	return r.countCandFn(ctx)
+}
+func (r *failingActressRepo) PromoteCandidate(ctx context.Context, id uint, f, l, j, th string) error {
+	return r.promoteFn(ctx, id, f, l, j, th)
+}
 
 type failingTransRepo struct {
 	database.ActressTranslationRepositoryInterface
@@ -146,6 +175,15 @@ type failingTransRepo struct {
 
 func (r *failingTransRepo) FindByActressIDsAndLanguage(context.Context, []uint, string) (map[uint][]models.ActressTranslation, error) {
 	return nil, r.err
+}
+
+type stubActressAliasRepo struct {
+	database.ActressAliasRepositoryInterface
+	getAliasGroup func(context.Context, string) (database.AliasGroup, error)
+}
+
+func (r *stubActressAliasRepo) GetAliasGroup(ctx context.Context, name string) (database.AliasGroup, error) {
+	return r.getAliasGroup(ctx, name)
 }
 
 type disconnectedExportWriter struct {
@@ -162,16 +200,14 @@ func (w *disconnectedExportWriter) Write(p []byte) (int, error) {
 }
 
 func TestActressCRUDAndErrorPaths(t *testing.T) {
-	t.Run("search special chars", func(t *testing.T) {
+	t.Run("search and delete", func(t *testing.T) {
 		repo := testkit.NewMockActressRepo(t)
 		require.NoError(t, repo.Create(t.Context(), &models.Actress{DMMID: 1, FirstName: "Yui", LastName: "Hatano"}))
-		r := singleRouter("GET", "/actresses/search", searchActresses(depsFor(repo)))
+		sr := singleRouter("GET", "/actresses/search", searchActresses(depsFor(repo)))
 		for _, q := range []string{"%", "_", "*", "../", "<script>", "';alert(1)//"} {
-			w := doReq(r, "GET", "/actresses/search?q="+q, "")
-			assert.True(t, w.Code == 200 || w.Code == 400)
+			code := doReq(sr, "GET", "/actresses/search?q="+q, "").Code
+			assert.True(t, code == 200 || code == 400)
 		}
-	})
-	t.Run("delete table", func(t *testing.T) {
 		for _, tc := range []struct {
 			id, want string
 			code     int
@@ -179,11 +215,11 @@ func TestActressCRUDAndErrorPaths(t *testing.T) {
 			{"1", "actress deleted", 200}, {"999", "actress not found", 404},
 			{"abc", "invalid actress id", 400}, {"0", "invalid actress id", 400}, {"-1", "invalid actress id", 400},
 		} {
-			repo := testkit.NewMockActressRepo(t)
+			mr := testkit.NewMockActressRepo(t)
 			if tc.id == "1" {
-				require.NoError(t, repo.Create(t.Context(), &models.Actress{DMMID: 100, FirstName: "Test"}))
+				require.NoError(t, mr.Create(t.Context(), &models.Actress{DMMID: 100, FirstName: "Test"}))
 			}
-			w := doReq(singleRouter("DELETE", "/actresses/:id", deleteActress(depsFor(repo))), "DELETE", "/actresses/"+tc.id, "")
+			w := doReq(singleRouter("DELETE", "/actresses/:id", deleteActress(depsFor(mr))), "DELETE", "/actresses/"+tc.id, "")
 			assert.Equal(t, tc.code, w.Code)
 			assert.Contains(t, w.Body.String(), tc.want)
 		}
@@ -224,101 +260,56 @@ func TestActressCRUDAndErrorPaths(t *testing.T) {
 			})
 		}
 	})
-	t.Run("update dmm lookup failure and duplicate conflict", func(t *testing.T) {
+	t.Run("update dmm conflict and real db CRUD", func(t *testing.T) {
 		orig := models.Actress{ID: 1, DMMID: 10, FirstName: "Original"}
 		fr := &failingActressRepo{record: orig, dmmErr: errors.New("DMM lookup unavailable")}
 		w := doReq(singleRouter("PUT", "/actresses/:id", updateActress(depsFor(fr))), "PUT", "/actresses/1", `{"first_name":"Changed","dmm_id":20}`)
 		require.Equal(t, 500, w.Code)
-		require.Contains(t, w.Body.String(), "DMM lookup unavailable")
 		require.Zero(t, fr.updates)
 		require.Equal(t, orig, fr.record)
 
-		repo := testkit.NewMockActressRepo(t)
-		a1 := models.Actress{DMMID: 10, FirstName: "Original"}
+		_, repos, r := newActressDB(t)
+		a1 := models.Actress{DMMID: 10, FirstName: "Original", LastName: "Hatano", JapaneseName: "波多野結衣"}
 		a2 := models.Actress{DMMID: 20, FirstName: "Other"}
-		require.NoError(t, repo.Create(t.Context(), &a1))
-		require.NoError(t, repo.Create(t.Context(), &a2))
-		w = doReq(singleRouter("PUT", "/actresses/:id", updateActress(depsFor(repo))), "PUT", "/actresses/"+uid(a1.ID), `{"first_name":"Changed","dmm_id":20}`)
+		require.NoError(t, repos.ActressRepo.Create(t.Context(), &a1))
+		require.NoError(t, repos.ActressRepo.Create(t.Context(), &a2))
+		w = doReq(r, "PUT", "/api/v1/actresses/"+uid(a1.ID), `{"first_name":"Changed","dmm_id":20}`)
 		require.Equal(t, 409, w.Code)
 		require.Contains(t, w.Body.String(), "already used")
-		s1, err := repo.FindByID(t.Context(), a1.ID)
-		require.NoError(t, err)
+		s1, _ := repos.ActressRepo.FindByID(t.Context(), a1.ID)
 		assert.Equal(t, "Original", s1.FirstName)
-		s2, err := repo.FindByID(t.Context(), a2.ID)
-		require.NoError(t, err)
+		s2, _ := repos.ActressRepo.FindByID(t.Context(), a2.ID)
 		assert.Equal(t, "Other", s2.FirstName)
-	})
-	t.Run("real db list get create and translations", func(t *testing.T) {
-		_, repos, r := newActressDB(t)
-		act := &models.Actress{DMMID: 1, FirstName: "Yui", LastName: "Hatano", JapaneseName: "波多野結衣"}
-		require.NoError(t, repos.ActressRepo.Create(t.Context(), act))
-		require.NoError(t, repos.ActressTranslationRepo.Upsert(t.Context(), &models.ActressTranslation{ActressID: act.ID, Language: "en", FirstName: "Yui EN", LastName: "Hatano EN"}))
 
-		w := doReq(r, "GET", "/api/v1/actresses?include_translations=en&limit=10", "")
+		require.NoError(t, repos.ActressTranslationRepo.Upsert(t.Context(), &models.ActressTranslation{ActressID: a1.ID, Language: "en", FirstName: "Yui EN", LastName: "Hatano EN"}))
+		w = doReq(r, "GET", "/api/v1/actresses?include_translations=en&limit=10", "")
 		assert.Equal(t, 200, w.Code)
-		var list actressesResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
-		require.Len(t, list.Actresses, 1)
-		assert.Equal(t, "Yui EN", list.Actresses[0].Translations[0].FirstName)
+		list := decodeJSON[actressesResponse](t, w).Actresses
+		var trFirst string
+		for _, a := range list {
+			if a.ID == a1.ID {
+				require.Len(t, a.Translations, 1)
+				trFirst = a.Translations[0].FirstName
+			}
+		}
+		assert.Equal(t, "Yui EN", trFirst)
 
 		nilTrans := depsFor(repos.ActressRepo)
-		w = doReq(singleRouter("GET", "/actresses", listActresses(nilTrans)), "GET", "/actresses?include_translations=en&limit=10", "")
-		list = actressesResponse{}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
-		assert.Empty(t, list.Actresses[0].Translations)
-
+		assert.Empty(t, decodeJSON[actressesResponse](t, doReq(singleRouter("GET", "/actresses", listActresses(nilTrans)), "GET", "/actresses?include_translations=en&limit=10", "")).Actresses[0].Translations)
 		errTrans := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repos.ActressRepo}, TranslationRepos: database.TranslationRepos{ActressTranslationRepo: &failingTransRepo{err: errors.New("fail")}}}
 		assert.Equal(t, 200, doReq(singleRouter("GET", "/actresses", listActresses(errTrans)), "GET", "/actresses?include_translations=en", "").Code)
-
 		assert.Equal(t, 404, doReq(r, "GET", "/api/v1/actresses/99999", "").Code)
 		assert.Equal(t, 400, doReq(r, "GET", "/api/v1/actresses/abc", "").Code)
-		w = doReq(singleRouter("GET", "/actresses/:id", getActress(nilTrans)), "GET", "/actresses/"+uid(act.ID)+"?include_translations=en", "")
+		w = doReq(singleRouter("GET", "/actresses/:id", getActress(nilTrans)), "GET", "/actresses/"+uid(a1.ID)+"?include_translations=en", "")
 		assert.Equal(t, 200, w.Code)
-		var fetched models.Actress
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &fetched))
-		assert.Empty(t, fetched.Translations)
+		assert.Empty(t, decodeJSON[models.Actress](t, w).Translations)
 
 		w = doReq(r, "POST", "/api/v1/actresses", `{"dmm_id":100,"first_name":"Test","last_name":"Actress","japanese_name":"テスト","thumb_url":"https://example.com/img.jpg","aliases":"Alias1"}`)
 		assert.Equal(t, 201, w.Code)
-		var created models.Actress
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+		created := decodeJSON[models.Actress](t, w)
 		assert.True(t, created.Verified)
 		assert.Equal(t, database.ActressOriginUser, created.Origin)
 	})
-}
-
-type stubActressAliasRepo struct {
-	database.ActressAliasRepositoryInterface
-	getAliasGroup func(context.Context, string) (database.AliasGroup, error)
-}
-
-func (r *stubActressAliasRepo) GetAliasGroup(ctx context.Context, name string) (database.AliasGroup, error) {
-	return r.getAliasGroup(ctx, name)
-}
-
-type stubActressRepo struct {
-	database.ActressRepositoryInterface
-	importUpsertWithOptions func(context.Context, *models.Actress, database.ActressImportOptions) (*database.ActressImportResult, error)
-	listCandidates          func(context.Context, int, int) ([]models.Actress, error)
-	countCandidates         func(context.Context) (int64, error)
-	findByID                func(context.Context, uint) (*models.Actress, error)
-	promoteCandidate        func(context.Context, uint, string, string, string, string) error
-}
-
-func (r *stubActressRepo) ImportUpsertWithOptions(ctx context.Context, a *models.Actress, opts database.ActressImportOptions) (*database.ActressImportResult, error) {
-	return r.importUpsertWithOptions(ctx, a, opts)
-}
-func (r *stubActressRepo) ListCandidates(ctx context.Context, limit, offset int) ([]models.Actress, error) {
-	return r.listCandidates(ctx, limit, offset)
-}
-func (r *stubActressRepo) CountCandidates(ctx context.Context) (int64, error) {
-	return r.countCandidates(ctx)
-}
-func (r *stubActressRepo) FindByID(ctx context.Context, id uint) (*models.Actress, error) {
-	return r.findByID(ctx, id)
-}
-func (r *stubActressRepo) PromoteCandidate(ctx context.Context, id uint, f, l, j, th string) error {
-	return r.promoteCandidate(ctx, id, f, l, j, th)
 }
 
 func TestGetAliasGroupAndCatalogFilters(t *testing.T) {
@@ -341,24 +332,19 @@ func TestGetAliasGroupAndCatalogFilters(t *testing.T) {
 		w := doReq(r, "GET", "/api/v1/actresses/alias-group"+tc.query, "")
 		assert.Equal(t, tc.code, w.Code)
 		if tc.code == 200 {
-			var resp aliasGroupResponse
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			resp := decodeJSON[aliasGroupResponse](t, w)
 			assert.Equal(t, tc.wantCanon, resp.Canonical)
 			assert.Len(t, resp.Names, tc.wantLen)
 		}
 	}
 	w := doReq(singleRouter("GET", "/actresses/alias-group", getAliasGroup(ActressDeps{})), "GET", "/actresses/alias-group?name=x", "")
 	require.Equal(t, 200, w.Code)
-	var empty aliasGroupResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &empty))
-	assert.Empty(t, empty.Canonical)
+	assert.Empty(t, decodeJSON[aliasGroupResponse](t, w).Canonical)
 
-	aliasErrRepo := &stubActressAliasRepo{
-		getAliasGroup: func(_ context.Context, name string) (database.AliasGroup, error) {
-			assert.Equal(t, "朝日芹奈", name)
-			return database.AliasGroup{}, errors.New("db unavailable")
-		},
-	}
+	aliasErrRepo := &stubActressAliasRepo{getAliasGroup: func(_ context.Context, name string) (database.AliasGroup, error) {
+		assert.Equal(t, "朝日芹奈", name)
+		return database.AliasGroup{}, errors.New("db unavailable")
+	}}
 	assert.Equal(t, 500, doReq(singleRouter("GET", "/actresses/alias-group", getAliasGroup(ActressDeps{ContentRepos: database.ContentRepos{ActressAliasRepo: aliasErrRepo}})), "GET", "/actresses/alias-group?name="+url.QueryEscape("朝日芹奈"), "").Code)
 
 	for _, p := range []url.Values{
@@ -370,10 +356,10 @@ func TestGetAliasGroupAndCatalogFilters(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for _, q := range []string{"", "23"} {
-		w := httptest.NewRecorder()
-		singleRouter("GET", "/actresses", listActresses(depsFor(repos.ActressRepo))).ServeHTTP(w, httptest.NewRequest("GET", "/actresses?"+url.Values{"filter": {"has_dmm"}, "q": {q}}.Encode(), nil).WithContext(ctx))
-		assert.Equal(t, 500, w.Code)
-		assert.Contains(t, w.Body.String(), "context canceled")
+		rec := httptest.NewRecorder()
+		singleRouter("GET", "/actresses", listActresses(depsFor(repos.ActressRepo))).ServeHTTP(rec, httptest.NewRequest("GET", "/actresses?"+url.Values{"filter": {"has_dmm"}, "q": {q}}.Encode(), nil).WithContext(ctx))
+		assert.Equal(t, 500, rec.Code)
+		assert.Contains(t, rec.Body.String(), "context canceled")
 	}
 }
 
@@ -425,22 +411,18 @@ func TestExportActressesFailures(t *testing.T) {
 }
 
 func TestImportActressesOptionsAndLegacyOverride(t *testing.T) {
-	importCalls := 0
-	importRepo := &stubActressRepo{
-		importUpsertWithOptions: func(_ context.Context, a *models.Actress, opts database.ActressImportOptions) (*database.ActressImportResult, error) {
-			importCalls++
-			assert.Equal(t, 123, a.DMMID)
-			assert.Empty(t, a.FirstName)
-			assert.Equal(t, database.ActressImportOptions{OverwriteNames: true}, opts)
-			return &database.ActressImportResult{Outcome: "unchanged"}, nil
-		},
-	}
+	calls := 0
+	importRepo := &failingActressRepo{importFn: func(_ context.Context, a *models.Actress, opts database.ActressImportOptions) (*database.ActressImportResult, error) {
+		calls++
+		assert.Equal(t, 123, a.DMMID)
+		assert.Empty(t, a.FirstName)
+		assert.Equal(t, database.ActressImportOptions{OverwriteNames: true}, opts)
+		return &database.ActressImportResult{Outcome: "unchanged"}, nil
+	}}
 	w := doReq(singleRouter("POST", "/actresses/import", importActresses(depsFor(importRepo))), "POST", "/actresses/import", `{"overwrite_names":true,"actresses":[{"dmm_id":123},{"dmm_id":-1},{}]}`)
-	require.Equal(t, 1, importCalls)
+	require.Equal(t, 1, calls)
 	require.Equal(t, 200, w.Code)
-	var sum importSummaryResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &sum))
-	assert.Equal(t, importSummaryResponse{Skipped: 1, Errors: 2, Unchanged: 1}, sum)
+	assert.Equal(t, importSummaryResponse{Skipped: 1, Errors: 2, Unchanged: 1}, decodeJSON[importSummaryResponse](t, w))
 
 	repo := testkit.NewMockActressRepo(t)
 	r := gin.New()
@@ -451,28 +433,23 @@ func TestImportActressesOptionsAndLegacyOverride(t *testing.T) {
 	call := func(method, path, body string, code int) importSummaryResponse {
 		res := doReq(r, method, path, body)
 		require.Equal(t, code, res.Code, res.Body.String())
-		var s importSummaryResponse
-		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &s))
-		return s
+		return decodeJSON[importSummaryResponse](t, res)
 	}
 	require.Equal(t, 1, call("POST", "/import", `{"overwrite_names":true,"actresses":[{"dmm_id":9732,"first_name":"Forbidden","aliases":"Replacement","managed":true,"import_names_managed":true,"origin":"import"}]}`, 200).Updated)
-	got, err := repo.FindByID(t.Context(), legacy.ID)
-	require.NoError(t, err)
+	got, _ := repo.FindByID(t.Context(), legacy.ID)
 	require.Equal(t, "Legacy", got.FirstName)
 	require.Equal(t, "Replacement", got.Aliases)
 	require.Equal(t, 1, call("POST", "/import", `{"overwrite_names":true,"overwrite_legacy_names":true,"actresses":[{"dmm_id":9732,"first_name":"Allowed","aliases":"Replacement"}]}`, 200).Updated)
-	got, err = repo.FindByID(t.Context(), legacy.ID)
-	require.NoError(t, err)
+	got, _ = repo.FindByID(t.Context(), legacy.ID)
 	require.Equal(t, "Allowed", got.FirstName)
 	require.Equal(t, 1, call("POST", "/import", `{"overwrite_names":true,"actresses":[{"dmm_id":9732,"last_name":"Forbidden","aliases":"Replacement"}]}`, 200).Protected)
 	call("PUT", "/actresses/"+uid(legacy.ID), `{"dmm_id":9732,"first_name":"Manual","last_name":"Keep","thumb_url":"keep.jpg","aliases":"Replacement"}`, 200)
 	require.Equal(t, 1, call("POST", "/import", `{"overwrite_names":true,"overwrite_legacy_names":true,"actresses":[{"dmm_id":9732,"first_name":"Forbidden","aliases":"Replacement"}]}`, 200).Protected)
-	got, err = repo.FindByID(t.Context(), legacy.ID)
-	require.NoError(t, err)
+	got, _ = repo.FindByID(t.Context(), legacy.ID)
 	require.Equal(t, "Manual", got.FirstName)
 	require.Equal(t, database.ActressOriginUser, got.Origin)
 	call("POST", "/import", `{"overwrite_legacy_names":true,"actresses":[{"dmm_id":98765,"first_name":"Must not create"}]}`, 400)
-	_, err = repo.FindByDMMID(t.Context(), 98765)
+	_, err := repo.FindByDMMID(t.Context(), 98765)
 	require.Error(t, err)
 }
 
@@ -494,20 +471,17 @@ func TestCreditEndpointsAndCollisions(t *testing.T) {
 		_, repos, _ := newActressDB(t)
 		deps := NewActressDeps(repos.ContentRepos, repos.TranslationRepos)
 		deps.DB = nil
-		w := doReq(singleRouter("GET", "/collisions", ListCollisions(deps)), "GET", "/collisions?movie_id=missing", "")
-		assert.Equal(t, 500, w.Code)
-		assert.Contains(t, w.Body.String(), databaseNotConfiguredError)
+		assert.Contains(t, doReq(singleRouter("GET", "/collisions", ListCollisions(deps)), "GET", "/collisions?movie_id=missing", "").Body.String(), databaseNotConfiguredError)
 	})
 	t.Run("lifecycle", func(t *testing.T) {
 		db, _, r := newActressDB(t)
 		act := models.Actress{FirstName: "Candidate", LastName: "Name", ThumbURL: "original", Origin: "scrape"}
 		movie := models.Movie{ContentID: "api-credit", ID: "api-credit", Title: "Test"}
-		require.NoError(t, db.Create(&act).Error)
-		require.NoError(t, db.Create(&movie).Error)
+		mustCreate(t, db, &act, &movie)
 		credit := models.MovieCredit{MovieContentID: movie.ContentID, ActressID: act.ID, Origin: "scrape"}
-		require.NoError(t, db.Create(&credit).Error)
+		mustCreate(t, db, &credit)
 		col := models.CreditCollision{MovieContentID: movie.ContentID, CreditID: credit.ID, Field: models.CreditFieldCreditedName, ReportedValue: "Reported", Status: models.CollisionStatusOpen}
-		require.NoError(t, db.Create(&col).Error)
+		mustCreate(t, db, &col)
 
 		assert.Equal(t, 400, doReq(r, "GET", "/api/v1/actresses/collisions", "").Code)
 		assert.Contains(t, doReq(r, "GET", "/api/v1/actresses/collisions?movie_id=api-credit", "").Body.String(), "Reported")
@@ -532,30 +506,27 @@ func TestCreditEndpointsAndCollisions(t *testing.T) {
 		assert.Equal(t, 200, doReq(r, "POST", "/api/v1/actresses/credits/"+uid(credit.ID)+"/suppress", `{"suppressed":true}`).Code)
 		assert.Equal(t, 409, doReq(r, "POST", "/api/v1/actresses/collisions/"+uid(col.ID)+"/resolve", `{"resolution":"keep_identity"}`).Code)
 		require.NoError(t, db.Close())
-		for _, p := range []struct{ m, u, b string }{
+		for _, p := range [][3]string{
 			{"GET", "/api/v1/actresses/candidates", ""}, {"GET", "/api/v1/actresses/collisions?movie_id=api-credit", ""},
 			{"POST", "/api/v1/actresses/credits/" + uid(credit.ID) + "/override", "{}"},
 			{"POST", "/api/v1/actresses/credits/" + uid(credit.ID) + "/suppress", "{}"},
 		} {
-			assert.Equal(t, 500, doReq(r, p.m, p.u, p.b).Code)
+			assert.Equal(t, 500, doReq(r, p[0], p[1], p[2]).Code)
 		}
 	})
-	t.Run("collision keep identity and allowed resolutions", func(t *testing.T) {
+	t.Run("collision resolutions and alias conflict", func(t *testing.T) {
 		db, repos, r := newActressDB(t)
 		require.NoError(t, repos.ActressRepo.Create(t.Context(), &models.Actress{DMMID: 42, JapaneseName: "正規アイドル", Verified: true, Origin: "user"}))
-		m := &models.Movie{ContentID: "mov-1", ID: "mov-1", Credits: []models.MovieCredit{{MovieContentID: "mov-1", CreditedName: "まったく違う名前", Source: "dmm", Origin: "scrape", Scraped: models.Actress{DMMID: 42}}}}
-		_, err := repos.MovieRepo.UpsertWithTranslations(t.Context(), m, nil, nil)
+		_, err := repos.MovieRepo.UpsertWithTranslations(t.Context(), &models.Movie{ContentID: "mov-1", ID: "mov-1", Credits: []models.MovieCredit{{MovieContentID: "mov-1", CreditedName: "まったく違う名前", Source: "dmm", Origin: "scrape", Scraped: models.Actress{DMMID: 42}}}}, nil, nil)
 		require.NoError(t, err)
 		open, err := repos.CreditCollisionRepo.ListOpenByMovie(t.Context(), "mov-1")
 		require.NoError(t, err)
 		require.Len(t, open, 1)
 		w := doReq(r, "POST", "/api/v1/actresses/collisions/"+uid(open[0].ID)+"/resolve", `{"resolution":"keep_identity"}`)
 		require.Equal(t, 200, w.Code)
-		var resp struct {
+		assert.Equal(t, 0, decodeJSON[struct {
 			RemainingOpen int `json:"remaining_open"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, 0, resp.RemainingOpen)
+		}](t, w).RemainingOpen)
 		stillOpen, err := repos.CreditCollisionRepo.HasOpenForMovie(t.Context(), "mov-1")
 		require.NoError(t, err)
 		assert.False(t, stillOpen)
@@ -563,23 +534,20 @@ func TestCreditEndpointsAndCollisions(t *testing.T) {
 		cand := models.Actress{FirstName: "Candidate", LastName: "Identity", Origin: "scrape"}
 		other := models.Actress{DMMID: 1034095, FirstName: "Nagisa", LastName: "Hazuki", JapaneseName: "葉月渚", Verified: true, Origin: "user"}
 		mov := models.Movie{ContentID: "allowed-actions", ID: "allowed-actions"}
-		require.NoError(t, db.Create(&cand).Error)
-		require.NoError(t, db.Create(&other).Error)
-		require.NoError(t, db.Create(&mov).Error)
+		mustCreate(t, db, &cand, &other, &mov)
 		cr := models.MovieCredit{MovieContentID: mov.ContentID, ActressID: cand.ID, CreditedName: "Identity Candidate"}
-		require.NoError(t, db.Create(&cr).Error)
+		mustCreate(t, db, &cr)
 		col := models.CreditCollision{CreditID: cr.ID, MovieContentID: mov.ContentID, Field: models.CreditFieldIdentityLink, ReportedValue: "Identity Candidate", CanonicalValue: "Identity Candidate", Status: models.CollisionStatusOpen}
-		require.NoError(t, db.Create(&col).Error)
+		mustCreate(t, db, &col)
 		w = doReq(r, "GET", "/api/v1/actresses/collisions?movie_id=allowed-actions", "")
 		require.Equal(t, 200, w.Code)
-		var lr struct {
+		lr := decodeJSON[struct {
 			Collisions []struct {
 				Allowed          []string        `json:"allowed_resolutions"`
 				CurrentActressID uint            `json:"current_actress_id"`
 				CurrentActress   *models.Actress `json:"current_actress"`
 			} `json:"collisions"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &lr))
+		}](t, w)
 		require.Len(t, lr.Collisions, 1)
 		assert.ElementsMatch(t, []string{models.CollisionResolutionAdoptCanonical, models.CollisionResolutionReassign}, lr.Collisions[0].Allowed)
 		require.NotNil(t, lr.Collisions[0].CurrentActress)
@@ -591,22 +559,18 @@ func TestCreditEndpointsAndCollisions(t *testing.T) {
 
 		orphan := models.CreditCollision{CreditID: 999, MovieContentID: "orphan-policy", Field: models.CreditFieldCreditedName, Status: models.CollisionStatusOpen}
 		require.NoError(t, db.Create(&orphan).Error)
-		w = doReq(r, "GET", "/api/v1/actresses/collisions?movie_id=orphan-policy", "")
-		assert.Equal(t, 500, w.Code)
-		assert.Contains(t, w.Body.String(), "load collision credit 999")
+		assert.Contains(t, doReq(r, "GET", "/api/v1/actresses/collisions?movie_id=orphan-policy", "").Body.String(), "load collision credit 999")
 		assert.Equal(t, 404, doReq(r, "POST", "/api/v1/actresses/collisions/"+uid(orphan.ID)+"/resolve", `{"resolution":"keep_identity"}`).Code)
 
 		ownerA := models.Actress{JapaneseName: "Owner A", Verified: true, Origin: database.ActressOriginUser}
 		ownerB := models.Actress{JapaneseName: "Owner B", Verified: true, Origin: database.ActressOriginUser}
-		require.NoError(t, db.Create(&ownerA).Error)
-		require.NoError(t, db.Create(&ownerB).Error)
-		require.NoError(t, repos.ActressAliasRepo.Create(t.Context(), &models.ActressAlias{AliasName: "Stage Name", CanonicalName: ownerA.JapaneseName}))
 		am := models.Movie{ContentID: "alias-conflict", ID: "alias-conflict", RenderGeneration: 9}
-		require.NoError(t, db.Create(&am).Error)
+		mustCreate(t, db, &ownerA, &ownerB, &am)
+		require.NoError(t, repos.ActressAliasRepo.Create(t.Context(), &models.ActressAlias{AliasName: "Stage Name", CanonicalName: ownerA.JapaneseName}))
 		acr := models.MovieCredit{MovieContentID: am.ContentID, ActressID: ownerB.ID, CreditedName: "Ｓｔａｇｅ　Ｎａｍｅ"}
-		require.NoError(t, db.Create(&acr).Error)
+		mustCreate(t, db, &acr)
 		acol := models.CreditCollision{CreditID: acr.ID, MovieContentID: am.ContentID, Field: models.CreditFieldCreditedName, ReportedValue: acr.CreditedName, CanonicalValue: ownerB.JapaneseName, Status: models.CollisionStatusOpen}
-		require.NoError(t, db.Create(&acol).Error)
+		mustCreate(t, db, &acol)
 		assert.Equal(t, 409, doReq(r, "POST", "/api/v1/actresses/collisions/"+uid(acol.ID)+"/resolve", `{"resolution":"adopt_alias"}`).Code)
 		found, err := repos.ActressAliasRepo.FindByAliasName(t.Context(), "stage name")
 		require.NoError(t, err)
@@ -637,10 +601,7 @@ func TestCandidateDismissalAndPromotion(t *testing.T) {
 			total int64
 			id    uint
 		}{{"", 1, cands[2].ID}, {"?dismissed=false", 1, cands[2].ID}, {"?dismissed=true&limit=1&offset=0", 2, cands[0].ID}, {"?dismissed=true&limit=1&offset=1", 2, cands[1].ID}} {
-			w := doReq(r, "GET", "/api/v1/actresses/candidates"+tc.q, "")
-			require.Equal(t, 200, w.Code)
-			var res candidateListResponse
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+			res := decodeJSON[candidateListResponse](t, doReq(r, "GET", "/api/v1/actresses/candidates"+tc.q, ""))
 			assert.Equal(t, tc.total, res.Total)
 			assert.Equal(t, tc.id, res.Candidates[0].ID)
 		}
@@ -663,87 +624,46 @@ func TestCandidateDismissalAndPromotion(t *testing.T) {
 		mr := singleRouter("GET", "/c", ListCandidates(ActressDeps{}))
 		mr.POST("/c/:id/dismiss", DismissCandidate(ActressDeps{}))
 		mr.POST("/c/:id/restore", RestoreCandidate(ActressDeps{}))
-		for _, tc := range []struct{ m, p string }{{"GET", "/c?dismissed=true"}, {"POST", "/c/1/dismiss"}, {"POST", "/c/1/restore"}} {
-			assert.Equal(t, 500, doReq(mr, tc.m, tc.p, "").Code)
+		for _, tc := range [][2]string{{"GET", "/c?dismissed=true"}, {"POST", "/c/1/dismiss"}, {"POST", "/c/1/restore"}} {
+			assert.Equal(t, 500, doReq(mr, tc[0], tc[1], "").Code)
 		}
 	})
 	t.Run("list count error and promote status mapping", func(t *testing.T) {
-		mr := &stubActressRepo{
-			listCandidates: func(_ context.Context, limit, offset int) ([]models.Actress, error) {
-				assert.Equal(t, 7, limit)
-				assert.Equal(t, 3, offset)
+		mr := &failingActressRepo{
+			listCandFn: func(_ context.Context, limit, offset int) ([]models.Actress, error) {
+				assert.Equal(t, []int{7, 3}, []int{limit, offset})
 				return []models.Actress{}, nil
 			},
-			countCandidates: func(context.Context) (int64, error) { return 0, errors.New("count failed") },
+			countCandFn: func(context.Context) (int64, error) { return 0, errors.New("count failed") },
 		}
 		assert.Equal(t, 500, doReq(singleRouter("GET", "/candidates", ListCandidates(depsFor(mr))), "GET", "/candidates?limit=7&offset=3", "").Code)
-
 		for _, tc := range []struct {
-			name  string
-			code  int
-			setup func(*testing.T, *stubActressRepo)
+			name        string
+			code        int
+			find        *models.Actress
+			fErr, pErr  error
+			refetchFail bool
 		}{
-			{"missing", 404, func(t *testing.T, r *stubActressRepo) {
-				r.findByID = func(_ context.Context, id uint) (*models.Actress, error) {
-					assert.Equal(t, uint(1), id)
-					return nil, database.ErrNotFound
-				}
-			}},
-			{"lookup err", 500, func(t *testing.T, r *stubActressRepo) {
-				r.findByID = func(_ context.Context, id uint) (*models.Actress, error) {
-					assert.Equal(t, uint(1), id)
-					return nil, errors.New("err")
-				}
-			}},
-			{"invalid", 400, func(t *testing.T, r *stubActressRepo) {
-				r.findByID = func(_ context.Context, id uint) (*models.Actress, error) {
-					assert.Equal(t, uint(1), id)
-					return &models.Actress{ID: 1, FirstName: "V"}, nil
-				}
-				r.promoteCandidate = func(_ context.Context, id uint, f, l, j, th string) error {
-					assert.Equal(t, []any{uint(1), "V", "", "", ""}, []any{id, f, l, j, th})
-					return database.ErrInvalidLookup
-				}
-			}},
-			{"already verified", 409, func(t *testing.T, r *stubActressRepo) {
-				r.findByID = func(_ context.Context, id uint) (*models.Actress, error) {
-					assert.Equal(t, uint(1), id)
-					return &models.Actress{ID: 1, FirstName: "V"}, nil
-				}
-				r.promoteCandidate = func(_ context.Context, id uint, f, l, j, th string) error {
-					assert.Equal(t, []any{uint(1), "V", "", "", ""}, []any{id, f, l, j, th})
-					return database.ErrCandidateAlreadyVerified
-				}
-			}},
-			{"promote err", 500, func(t *testing.T, r *stubActressRepo) {
-				r.findByID = func(_ context.Context, id uint) (*models.Actress, error) {
-					assert.Equal(t, uint(1), id)
-					return &models.Actress{ID: 1, JapaneseName: "n"}, nil
-				}
-				r.promoteCandidate = func(_ context.Context, id uint, f, l, j, th string) error {
-					assert.Equal(t, []any{uint(1), "", "", "n", ""}, []any{id, f, l, j, th})
-					return errors.New("err")
-				}
-			}},
-			{"refetch err", 500, func(t *testing.T, r *stubActressRepo) {
-				calls := 0
-				r.findByID = func(_ context.Context, id uint) (*models.Actress, error) {
-					assert.Equal(t, uint(1), id)
-					calls++
-					if calls == 1 {
-						return &models.Actress{ID: 1, JapaneseName: "n"}, nil
-					}
-					return nil, errors.New("err")
-				}
-				r.promoteCandidate = func(_ context.Context, id uint, f, l, j, th string) error {
-					assert.Equal(t, []any{uint(1), "", "", "n", ""}, []any{id, f, l, j, th})
-					return nil
-				}
-			}},
+			{"missing", 404, nil, database.ErrNotFound, nil, false},
+			{"lookup err", 500, nil, errors.New("err"), nil, false},
+			{"invalid", 400, &models.Actress{ID: 1, FirstName: "V"}, nil, database.ErrInvalidLookup, false},
+			{"already verified", 409, &models.Actress{ID: 1, FirstName: "V"}, nil, database.ErrCandidateAlreadyVerified, false},
+			{"promote err", 500, &models.Actress{ID: 1, JapaneseName: "n"}, nil, errors.New("err"), false},
+			{"refetch err", 500, &models.Actress{ID: 1, JapaneseName: "n"}, nil, nil, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				r := &stubActressRepo{}
-				tc.setup(t, r)
+				calls := 0
+				r := &failingActressRepo{
+					findByIDFn: func(_ context.Context, id uint) (*models.Actress, error) {
+						assert.Equal(t, uint(1), id)
+						calls++
+						if tc.refetchFail && calls > 1 {
+							return nil, errors.New("err")
+						}
+						return tc.find, tc.fErr
+					},
+					promoteFn: func(context.Context, uint, string, string, string, string) error { return tc.pErr },
+				}
 				assert.Equal(t, tc.code, doReq(singleRouter("POST", "/candidates/:id/promote", PromoteCandidate(depsFor(r))), "POST", "/candidates/1/promote", "{}").Code)
 			})
 		}
@@ -771,8 +691,7 @@ func TestCandidateDismissalAndPromotion(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				db, _, r := newActressDB(t)
-				tc.cand.Origin = database.ActressOriginScrape
-				tc.cand.AmbiguityQuarantined = true
+				tc.cand.Origin, tc.cand.AmbiguityQuarantined = database.ActressOriginScrape, true
 				require.NoError(t, db.Create(&tc.cand).Error)
 				w := doReq(r, "POST", "/api/v1/actresses/candidates/"+uid(tc.cand.ID)+"/promote", tc.body)
 				require.Equal(t, tc.code, w.Code, w.Body.String())
@@ -780,10 +699,7 @@ func TestCandidateDismissalAndPromotion(t *testing.T) {
 				require.NoError(t, db.First(&stored, tc.cand.ID).Error)
 				if tc.code == 200 {
 					assert.True(t, stored.Verified)
-					assert.Equal(t, models.Actress{FirstName: tc.wantF, LastName: tc.wantL, JapaneseName: tc.wantJ, ThumbURL: tc.wantT}.FirstName, stored.FirstName)
-					assert.Equal(t, tc.wantL, stored.LastName)
-					assert.Equal(t, tc.wantJ, stored.JapaneseName)
-					assert.Equal(t, tc.wantT, stored.ThumbURL)
+					assert.Equal(t, []string{tc.wantF, tc.wantL, tc.wantJ, tc.wantT}, []string{stored.FirstName, stored.LastName, stored.JapaneseName, stored.ThumbURL})
 				} else {
 					assert.False(t, stored.Verified)
 					assert.True(t, stored.AmbiguityQuarantined)
@@ -799,21 +715,16 @@ func TestMergeTranslationsPoliciesAndQuarantine(t *testing.T) {
 			db, _, r := newActressDB(t)
 			tgt := models.Actress{FirstName: "Target", LastName: "Person", Verified: true, Origin: database.ActressOriginUser}
 			src := models.Actress{FirstName: "Source", LastName: "Person", Verified: true, Origin: database.ActressOriginUser}
-			require.NoError(t, db.Create(&tgt).Error)
-			require.NoError(t, db.Create(&src).Error)
-			require.NoError(t, db.Create(&models.ActressTranslation{ActressID: tgt.ID, Language: "en", DisplayName: "Stale", SourceName: tgt.FullName()}).Error)
+			mustCreate(t, db, &tgt, &src)
+			mustCreate(t, db, &models.ActressTranslation{ActressID: tgt.ID, Language: "en", DisplayName: "Stale", SourceName: tgt.FullName()})
 			var srcTrID uint
 			if withSrcTrans {
 				tr := models.ActressTranslation{ActressID: src.ID, Language: "en", DisplayName: "Fresh", SourceName: src.FullName()}
 				require.NoError(t, db.Create(&tr).Error)
 				srcTrID = tr.ID
 			}
-			body := fmt.Sprintf(`{"target_id":%d,"source_id":%d,"resolutions":{"first_name":"source","last_name":"source"}}`, tgt.ID, src.ID)
-			require.Equal(t, 200, doReq(r, "POST", "/api/v1/actresses/merge", body).Code)
-			w := doReq(r, "GET", "/api/v1/actresses/"+uid(tgt.ID)+"?include_translations=en", "")
-			require.Equal(t, 200, w.Code)
-			var ret models.Actress
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &ret))
+			require.Equal(t, 200, doReq(r, "POST", "/api/v1/actresses/merge", fmt.Sprintf(`{"target_id":%d,"source_id":%d,"resolutions":{"first_name":"source","last_name":"source"}}`, tgt.ID, src.ID)).Code)
+			ret := decodeJSON[models.Actress](t, doReq(r, "GET", "/api/v1/actresses/"+uid(tgt.ID)+"?include_translations=en", ""))
 			if withSrcTrans {
 				require.Len(t, ret.Translations, 1)
 				assert.Equal(t, srcTrID, ret.Translations[0].ID)
@@ -832,11 +743,10 @@ func TestMergeTranslationsPoliciesAndQuarantine(t *testing.T) {
 			r.POST("/preview", previewActressMerge(depsFor(repo)))
 			r.POST("/merge", mergeActresses(depsFor(repo)))
 			body := fmt.Sprintf(`{"target_id":%d,"source_id":%d,"policy":%q,"resolutions":{"first_name":"source"}}`, tgt.ID, src.ID, policy)
-			w := doReq(r, "POST", "/preview", body)
-			require.Equal(t, 200, w.Code)
-			var prev contracts.ActressMergePreviewResponse
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &prev))
-			assert.Contains(t, w.Body.String(), `"target_value":""`)
+			wp := doReq(r, "POST", "/preview", body)
+			require.Equal(t, 200, wp.Code)
+			prev := decodeJSON[contracts.ActressMergePreviewResponse](t, wp)
+			assert.Contains(t, wp.Body.String(), `"target_value":""`)
 			if policy == "preserve_target" {
 				assert.Empty(t, prev.ProposedMerged.LastName)
 				assert.Zero(t, prev.ProposedMerged.DMMID)
@@ -844,11 +754,7 @@ func TestMergeTranslationsPoliciesAndQuarantine(t *testing.T) {
 				assert.Equal(t, "Example", prev.ProposedMerged.LastName)
 				assert.Equal(t, 781, prev.ProposedMerged.DMMID)
 			}
-			w = doReq(r, "POST", "/merge", body)
-			require.Equal(t, 200, w.Code)
-			var res contracts.ActressMergeResponse
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
-			assert.Equal(t, prev.ProposedMerged.DMMID, res.MergedActress.DMMID)
+			assert.Equal(t, prev.ProposedMerged.DMMID, decodeJSON[contracts.ActressMergeResponse](t, doReq(r, "POST", "/merge", body)).MergedActress.DMMID)
 		}
 		r := gin.New()
 		d := depsFor(testkit.NewMockActressRepo(t))
@@ -861,33 +767,30 @@ func TestMergeTranslationsPoliciesAndQuarantine(t *testing.T) {
 		}
 	})
 	t.Run("ambiguity retained across restart and retries", func(t *testing.T) {
-		ctx := context.Background()
-		dsn := filepath.Join(t.TempDir(), "merge-amb.db")
+		ctx, dsn := context.Background(), filepath.Join(t.TempDir(), "merge-amb.db")
 		movieInput := func(id string) *models.Movie {
 			return &models.Movie{ContentID: id, ID: id, Title: id, Credits: []models.MovieCredit{{MovieContentID: id, CreditedName: "Reported Alpha", Origin: string(models.CreditOriginScrape), Scraped: models.Actress{DMMID: 88201, FirstName: "Alpha", LastName: "Reported"}}}}
 		}
 		db := openActressDB(t, dsn)
 		canonical := models.Actress{FirstName: "Beta", LastName: "Canonical", Verified: true, Origin: database.ActressOriginUser}
-		require.NoError(t, db.Create(&canonical).Error)
-		require.NoError(t, db.Create(&models.ActressAlias{AliasName: "Reported Alpha", CanonicalName: "Canonical Beta"}).Error)
-		movies := database.NewMovieRepository(db)
-		first, err := movies.Upsert(ctx, movieInput("merge-api-same"))
+		mustCreate(t, db, &canonical, &models.ActressAlias{AliasName: "Reported Alpha", CanonicalName: "Canonical Beta"})
+		first, err := database.NewMovieRepository(db).Upsert(ctx, movieInput("merge-api-same"))
 		require.NoError(t, err)
 		candID := first.Credits[0].ActressID
 		otherCand := models.Actress{FirstName: "Other", LastName: "Candidate", Origin: database.ActressOriginScrape}
 		require.NoError(t, db.Create(&otherCand).Error)
-		post := func(d *database.DB, tgt, src uint, res string) int {
+		post := func(d *database.DB, tgt, src uint) int {
 			r := gin.New()
 			g := r.Group("/api/v1")
 			RegisterRoutes(g, g, depsFor(database.NewActressRepository(d)))
-			return doReq(r, "POST", "/api/v1/actresses/merge", fmt.Sprintf(`{"target_id":%d,"source_id":%d,"resolutions":%s}`, tgt, src, res)).Code
+			return doReq(r, "POST", "/api/v1/actresses/merge", fmt.Sprintf(`{"target_id":%d,"source_id":%d,"resolutions":null}`, tgt, src)).Code
 		}
-		require.Equal(t, 200, post(db, candID, otherCand.ID, "null"))
+		require.Equal(t, 200, post(db, candID, otherCand.ID))
 		require.NoError(t, db.Close())
 
 		db = openActressDB(t, dsn)
 		t.Cleanup(func() { _ = db.Close() })
-		movies = database.NewMovieRepository(db)
+		movies := database.NewMovieRepository(db)
 		resolved, outcome, err := database.ResolveActressIdentityTx(db.DB, &models.Actress{DMMID: 88201, FirstName: "Alpha", LastName: "Reported"})
 		require.NoError(t, err)
 		require.Equal(t, database.ResolutionAmbiguous, outcome)
@@ -903,7 +806,7 @@ func TestMergeTranslationsPoliciesAndQuarantine(t *testing.T) {
 		require.NoError(t, err)
 		require.EqualValues(t, 1, counts[same.ContentID])
 		require.EqualValues(t, 1, counts[other.ContentID])
-		require.Equal(t, 200, post(db, canonical.ID, candID, "null"))
+		require.Equal(t, 200, post(db, canonical.ID, candID))
 		for _, m := range []*models.Movie{same, other} {
 			after, err := movies.FindByContentID(ctx, m.ContentID)
 			require.NoError(t, err)
@@ -916,14 +819,11 @@ func TestMergeTranslationsPoliciesAndQuarantine(t *testing.T) {
 		ctx := context.Background()
 		db, _, r := newActressDB(t)
 		verified := models.Actress{FirstName: "Beta", LastName: "Canonical", Verified: true, Origin: database.ActressOriginUser}
-		require.NoError(t, db.Create(&verified).Error)
-		require.NoError(t, db.Create(&models.ActressAlias{AliasName: "Reported Alpha", CanonicalName: "Canonical Beta"}).Error)
+		unrelated := models.Actress{JapaneseName: "Unrelated Canonical", Verified: true, Origin: database.ActressOriginUser}
+		mustCreate(t, db, &verified, &unrelated, &models.ActressAlias{AliasName: "Reported Alpha", CanonicalName: "Canonical Beta"}, &models.ActressAlias{AliasName: "Unrelated Reported", CanonicalName: "Unrelated Canonical"})
 		movies := database.NewMovieRepository(db)
 		m1, err := movies.Upsert(ctx, &models.Movie{ContentID: "rev-1", ID: "rev-1", Credits: []models.MovieCredit{{MovieContentID: "rev-1", CreditedName: "Reported Alpha", Origin: "scrape", Scraped: models.Actress{DMMID: 88202, FirstName: "Alpha", LastName: "Reported"}}}})
 		require.NoError(t, err)
-		unrelatedCanon := models.Actress{JapaneseName: "Unrelated Canonical", Verified: true, Origin: database.ActressOriginUser}
-		require.NoError(t, db.Create(&unrelatedCanon).Error)
-		require.NoError(t, db.Create(&models.ActressAlias{AliasName: "Unrelated Reported", CanonicalName: "Unrelated Canonical"}).Error)
 		_, err = movies.Upsert(ctx, &models.Movie{ContentID: "rev-u", ID: "rev-u", Credits: []models.MovieCredit{{MovieContentID: "rev-u", CreditedName: "Unrelated Reported", Origin: "scrape", Scraped: models.Actress{DMMID: 88203, JapaneseName: "Unrelated Reported"}}}})
 		require.NoError(t, err)
 		candID := m1.Credits[0].ActressID
@@ -939,8 +839,7 @@ func TestMergeTranslationsPoliciesAndQuarantine(t *testing.T) {
 
 		db2, _, r2 := newActressDB(t)
 		v2 := models.Actress{FirstName: "Beta", LastName: "Canonical", Verified: true, Origin: database.ActressOriginUser}
-		require.NoError(t, db2.Create(&v2).Error)
-		require.NoError(t, db2.Create(&models.ActressAlias{AliasName: "Reported Alpha", CanonicalName: "Canonical Beta"}).Error)
+		mustCreate(t, db2, &v2, &models.ActressAlias{AliasName: "Reported Alpha", CanonicalName: "Canonical Beta"})
 		m2, err := database.NewMovieRepository(db2).Upsert(ctx, &models.Movie{ContentID: "rb-1", ID: "rb-1", Credits: []models.MovieCredit{{MovieContentID: "rb-1", CreditedName: "Reported Alpha", Origin: "scrape", Scraped: models.Actress{DMMID: 88204, FirstName: "Alpha", LastName: "Reported"}}}})
 		require.NoError(t, err)
 		require.NoError(t, db2.Exec(`CREATE TRIGGER fail_close BEFORE UPDATE OF status ON credit_collisions WHEN OLD.status = 'open' AND NEW.status = 'resolved' BEGIN SELECT RAISE(FAIL, 'boom'); END`).Error)

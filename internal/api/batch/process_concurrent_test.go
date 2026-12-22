@@ -3,7 +3,6 @@ package batch
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -39,29 +38,27 @@ func (s *stubScraper) Search(_ context.Context, id string) (*models.ScraperResul
 	}
 	d, _ := time.Parse("2006-01-02", "2024-01-15")
 	return &models.ScraperResult{
-		Source: s.name, SourceURL: fmt.Sprintf("https://example.com/results/%s", id), Language: "ja", ID: id, ContentID: id,
-		Title: fmt.Sprintf("Test Movie %s", id), OriginalTitle: fmt.Sprintf("テストムービー %s", id), Description: "Test movie",
+		Source: s.name, SourceURL: "https://example.com/results/" + id, Language: "ja", ID: id, ContentID: id,
+		Title: "Test Movie " + id, OriginalTitle: "テストムービー " + id, Description: "Test movie",
 		ReleaseDate: &d, Runtime: 120, Director: "Test Director", Maker: "Test Studio", Label: "Test Label", Series: "Test Series",
 		Actresses: []models.ActressInfo{{FirstName: "Test", LastName: "Actress 1", JapaneseName: "テスト女優1", DMMID: 1001}, {FirstName: "Test", LastName: "Actress 2", JapaneseName: "テスト女優2", DMMID: 1002}},
-		Genres:    []string{"Drama", "Action"}, PosterURL: fmt.Sprintf("https://example.com/posters/%s.jpg", id), CoverURL: fmt.Sprintf("https://example.com/covers/%s.jpg", id),
-		ScreenshotURL: []string{fmt.Sprintf("https://example.com/screens/%s-1.jpg", id), fmt.Sprintf("https://example.com/screens/%s-2.jpg", id)},
-		TrailerURL:    fmt.Sprintf("https://example.com/trailers/%s.mp4", id),
+		Genres:    []string{"Drama", "Action"}, PosterURL: "https://example.com/posters/" + id + ".jpg", CoverURL: "https://example.com/covers/" + id + ".jpg",
+		ScreenshotURL: []string{"https://example.com/screens/" + id + "-1.jpg", "https://example.com/screens/" + id + "-2.jpg"},
+		TrailerURL:    "https://example.com/trailers/" + id + ".mp4",
 	}, nil
 }
 func (s *stubScraper) GetURL(_ context.Context, id string) (string, error) {
-	return fmt.Sprintf("https://example.com/results/%s", id), nil
+	return "https://example.com/results/" + id, nil
 }
 func (s *stubScraper) IsEnabled() bool                 { return true }
 func (s *stubScraper) Close() error                    { return nil }
 func (s *stubScraper) Config() *models.ScraperSettings { return &models.ScraperSettings{Enabled: true} }
 
-func createBatchTestFiles(t *testing.T, dir string, count int, patterns []string) []string {
+func makeBatchFiles(t *testing.T, dir string, count int, patterns []string) []string {
 	t.Helper()
-	files := make([]string, 0, count)
-	for i := 0; i < count; i++ {
-		p := filepath.Join(dir, fmt.Sprintf(patterns[i%len(patterns)], i+1))
-		require.NoError(t, os.WriteFile(p, nil, 0o600))
-		files = append(files, p)
+	files := make([]string, count)
+	for i := range files {
+		files[i] = seedFile(t, filepath.Join(dir, fmt.Sprintf(patterns[i%len(patterns)], i+1)), "")
 	}
 	return files
 }
@@ -69,16 +66,19 @@ func createBatchTestFiles(t *testing.T, dir string, count int, patterns []string
 func validBatchFiles(t *testing.T, count int) ([]string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	return createBatchTestFiles(t, dir, count, []string{"IPX-%03d.mp4", "SSIS-%03d.mkv", "STARS-%03d.avi", "ABW-%03d.mp4", "MIDV-%03d.mkv"}), dir
+	return makeBatchFiles(t, dir, count, []string{"IPX-%03d.mp4", "SSIS-%03d.mkv", "STARS-%03d.avi", "ABW-%03d.mp4", "MIDV-%03d.mkv"}), dir
 }
 
 func TestProcessBatchJobConcurrentScenarios(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping concurrent integration test in short mode")
 	}
+	cfgFor := func(prio string, workers int) *config.Config {
+		return &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{prio}}, Performance: config.PerformanceConfig{MaxWorkers: workers, WorkerTimeout: 30}}
+	}
 	t.Run("basic", func(t *testing.T) {
 		files, _ := validBatchFiles(t, 10)
-		cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}, Performance: config.PerformanceConfig{MaxWorkers: 3, WorkerTimeout: 30}}
+		cfg := cfgFor("r18dev", 3)
 		deps := createTestDeps(t, cfg, "")
 		job := deps.JobStore.CreateJobBatch(files)
 		require.NoError(t, testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, false, false))
@@ -91,7 +91,7 @@ func TestProcessBatchJobConcurrentScenarios(t *testing.T) {
 	})
 	t.Run("cancellation", func(t *testing.T) {
 		files, _ := validBatchFiles(t, 25)
-		cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}, Performance: config.PerformanceConfig{MaxWorkers: 2, WorkerTimeout: 30}}
+		cfg := cfgFor("r18dev", 2)
 		deps := createTestDeps(t, cfg, "")
 		job := deps.JobStore.CreateJobBatch(files)
 		done := make(chan struct{})
@@ -108,7 +108,7 @@ func TestProcessBatchJobConcurrentScenarios(t *testing.T) {
 	})
 	t.Run("race reads", func(t *testing.T) {
 		files, _ := validBatchFiles(t, 20)
-		cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}, Performance: config.PerformanceConfig{MaxWorkers: 5, WorkerTimeout: 30}}
+		cfg := cfgFor("r18dev", 5)
 		deps := createTestDeps(t, cfg, "")
 		job := deps.JobStore.CreateJobBatch(files)
 		done, readsDone := make(chan struct{}), make(chan struct{})
@@ -118,11 +118,7 @@ func TestProcessBatchJobConcurrentScenarios(t *testing.T) {
 		}()
 		go func() {
 			defer close(readsDone)
-			for i := 0; i < 100; i++ {
-				st := job.GetStatus()
-				if st.Status == models.JobStatusCompleted {
-					break
-				}
+			for i := 0; i < 100 && job.GetStatus().Status != models.JobStatusCompleted; i++ {
 				time.Sleep(10 * time.Millisecond)
 			}
 		}()
@@ -132,49 +128,37 @@ func TestProcessBatchJobConcurrentScenarios(t *testing.T) {
 	})
 	t.Run("database safety", func(t *testing.T) {
 		files, dir := validBatchFiles(t, 1)
-		for _, sub := range []string{"sub1", "sub2"} {
-			p := filepath.Join(dir, sub, "IPX-001.mp4")
-			require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
-			require.NoError(t, os.WriteFile(p, nil, 0o600))
-			files = append(files, p)
-		}
-		cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"stub"}}, Performance: config.PerformanceConfig{MaxWorkers: 1, WorkerTimeout: 30}}
+		files = append(files, seedFile(t, filepath.Join(dir, "sub1", "IPX-001.mp4"), ""), seedFile(t, filepath.Join(dir, "sub2", "IPX-001.mp4"), ""))
+		cfg := cfgFor("stub", 1)
 		deps := createTestDeps(t, cfg, "")
 		deps.CoreDeps.GetRegistry().RegisterInstance(&stubScraper{name: "stub"})
 		job := deps.JobStore.CreateJobBatch(files)
 		require.NoError(t, testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, []string{"stub"}, false, false))
 		st := job.GetStatus()
-		assert.Equal(t, models.JobStatusCompleted, st.Status)
-		assert.Equal(t, len(files), st.Completed)
-		assert.Zero(t, st.Failed)
+		assert.True(t, st.Status == models.JobStatusCompleted && st.Completed == len(files) && st.Failed == 0)
 		movie, err := deps.Repos.MovieRepo.FindByID(context.Background(), "IPX-001")
 		require.NoError(t, err)
-		assert.Equal(t, "Test Movie IPX-001", movie.Title)
-		assert.Equal(t, "Test Studio", movie.Maker)
+		assert.Equal(t, [2]string{"Test Movie IPX-001", "Test Studio"}, [2]string{movie.Title, movie.Maker})
 	})
 	t.Run("worker pool error handling", func(t *testing.T) {
 		valid, dir := validBatchFiles(t, 5)
-		invalid := createBatchTestFiles(t, dir, 5, []string{"movie_backup_%d.mp4", "random123video.mkv", "nohyphenhere%d.avi", "123456.mp4", "xy.mp4"})
+		invalid := makeBatchFiles(t, dir, 5, []string{"movie_backup_%d.mp4", "random123video.mkv", "nohyphenhere%d.avi", "123456.mp4", "xy.mp4"})
 		files := make([]string, 0, len(valid)+len(invalid))
 		for i := range valid {
 			files = append(files, valid[i], invalid[i])
 		}
-		cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"stub"}}, Performance: config.PerformanceConfig{MaxWorkers: 3, WorkerTimeout: 30}}
+		cfg := cfgFor("stub", 3)
 		deps := createTestDeps(t, cfg, "")
 		deps.CoreDeps.GetRegistry().RegisterInstance(&stubScraper{name: "stub"})
 		job := deps.JobStore.CreateJobBatch(files)
 		require.NoError(t, testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, []string{"stub"}, false, false))
 		st := job.GetStatus()
-		assert.Equal(t, models.JobStatusCompleted, st.Status)
-		assert.Equal(t, len(valid), st.Completed)
-		assert.Equal(t, len(invalid), st.Failed)
+		assert.True(t, st.Status == models.JobStatusCompleted && st.Completed == len(valid) && st.Failed == len(invalid))
 		for _, f := range valid {
-			assert.Equal(t, models.JobStatusCompleted, st.Results[f].Status)
-			assert.NotNil(t, st.Results[f].Movie)
+			assert.True(t, st.Results[f].Status == models.JobStatusCompleted && st.Results[f].Movie != nil)
 		}
 		for _, f := range invalid {
-			assert.Equal(t, models.JobStatusFailed, st.Results[f].Status)
-			assert.NotEmpty(t, st.Results[f].Error)
+			assert.True(t, st.Results[f].Status == models.JobStatusFailed && st.Results[f].Error != "")
 		}
 	})
 }
@@ -247,10 +231,7 @@ func TestBatchJobResultConsistency(t *testing.T) {
 		defer close(readsDone)
 		for i := 0; i < 100; i++ {
 			st := job.GetStatus()
-			assert.Equal(t, n, st.TotalFiles)
-			assert.LessOrEqual(t, st.Completed, n)
-			assert.LessOrEqual(t, st.Failed, n)
-			assert.LessOrEqual(t, st.Progress, 100.0)
+			assert.True(t, st.TotalFiles == n && st.Completed <= n && st.Failed <= n && st.Progress <= 100.0)
 			reads.Add(1)
 			time.Sleep(5 * time.Millisecond)
 		}
@@ -258,9 +239,6 @@ func TestBatchJobResultConsistency(t *testing.T) {
 	wg.Wait()
 	<-readsDone
 	st := job.GetStatus()
-	assert.Equal(t, n, st.Completed)
-	assert.Zero(t, st.Failed)
-	assert.Equal(t, 100.0, st.Progress)
-	assert.Len(t, st.Results, n)
+	assert.True(t, st.Completed == n && st.Failed == 0 && st.Progress == 100.0 && len(st.Results) == n)
 	t.Logf("performed %d concurrent status reads", reads.Load())
 }

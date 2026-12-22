@@ -12,15 +12,16 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	movieapi "github.com/javinizer/javinizer-go/internal/api/movie"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/workflow"
-	"github.com/stretchr/testify/require"
 )
 
 type compareFailureContractWorkflow struct {
+	workflow.WorkflowInterface
 	t      *testing.T
 	calls  int
 	cmd    workflow.CompareCmd
@@ -37,22 +38,6 @@ func (w *compareFailureContractWorkflow) Compare(ctx context.Context, cmd workfl
 		w.cancel()
 	}
 	return w.result, w.err
-}
-func (w *compareFailureContractWorkflow) Scrape(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	w.t.Fatal("unexpected scrape")
-	return nil, nil, nil
-}
-func (w *compareFailureContractWorkflow) Apply(context.Context, workflow.ApplyCmd) (*workflow.ApplyResult, error) {
-	w.t.Fatal("unexpected apply")
-	return nil, nil
-}
-func (w *compareFailureContractWorkflow) Preview(context.Context, workflow.PreviewCmd) (*workflow.PreviewResult, error) {
-	w.t.Fatal("unexpected preview")
-	return nil, nil
-}
-func (w *compareFailureContractWorkflow) ScanAndMatch(context.Context, workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
-	w.t.Fatal("unexpected scan")
-	return nil, nil
 }
 
 func TestCompareWorkflowFailuresRespectTypedMappingAndCancellationPrecedence(t *testing.T) {

@@ -30,29 +30,33 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
+func doReq(r *gin.Engine, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+
 func runEmptyIDScrape(t *testing.T, content, wfName string, wrap func(workflow.WorkflowInterface, *worker.BatchJobInterface) workflow.WorkflowInterface) (string, os.FileInfo, *config.Config, *core.APIDeps, worker.BatchJobInterface, resultstore.MovieResult) {
 	t.Helper()
 	dir := t.TempDir()
 	file := filepath.Join(dir, ".mp4")
 	require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
-	f, err := os.Open(file)
+	info, err := os.Stat(file)
 	require.NoError(t, err)
-	info, statErr := f.Stat()
-	require.NoError(t, statErr)
-	require.NoError(t, f.Close())
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.TempDir = filepath.Join(dir, "work")
 	deps := testkit.CreateTestDeps(t, cfg, "")
 	snap := testkit.GetTestRuntime(deps).Snapshot()
 	wf, err := snap.BatchWorkflow(wfName)
 	require.NoError(t, err)
-	factory := snap.BatchJobFactory()
-	require.NotNil(t, factory)
+	require.NotNil(t, snap.BatchJobFactory())
 	var job worker.BatchJobInterface
 	if wrap != nil {
 		wf = wrap(wf, &job)
 	}
-	job = factory.CreateJob([]string{file}, worker.BatchJobOptions{WF: wf})
+	job = snap.BatchJobFactory().CreateJob([]string{file}, worker.BatchJobOptions{WF: wf})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	require.NoError(t, job.StartScrape(ctx, []string{file}, worker.ScrapePhaseConfig{}))
@@ -83,6 +87,12 @@ func assertUnchangedFile(t *testing.T, path, content string, orig os.FileInfo) {
 	require.Equal(t, content, string(data))
 }
 
+func newBatchRouter(rt *core.APIRuntime) *gin.Engine {
+	r := gin.New()
+	batch.RegisterRoutes(r.Group("/api/v1"), rt)
+	return r
+}
+
 func TestPartialScanRuntimeRefusesApplyWithoutMutatingCompletedJob(t *testing.T) {
 	source, sourceInfo, cfg, deps, job, failed := runEmptyIDScrape(t, "owned source", "partial-runtime-admission", nil)
 	owned := filepath.Dir(source)
@@ -111,17 +121,7 @@ func TestPartialScanRuntimeRefusesApplyWithoutMutatingCompletedJob(t *testing.T)
 	durableBefore, err := deps.Repos.JobRepo.FindByID(t.Context(), job.GetID())
 	require.NoError(t, err)
 
-	reqApply := func(rt *core.APIRuntime) *httptest.ResponseRecorder {
-		t.Helper()
-		r := gin.New()
-		batch.RegisterRoutes(r.Group("/api/v1"), rt)
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/batch/"+job.GetID()+"/update", strings.NewReader(`{"skip_nfo":true,"skip_download":true}`))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
-		return w
-	}
-	rejected := reqApply(partial)
+	rejected := doReq(newBatchRouter(partial), http.MethodPost, "/api/v1/batch/"+job.GetID()+"/update", `{"skip_nfo":true,"skip_download":true}`)
 	require.Equal(t, http.StatusInternalServerError, rejected.Code)
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(rejected.Body.Bytes(), &body))
@@ -150,7 +150,7 @@ func TestPartialScanRuntimeRefusesApplyWithoutMutatingCompletedJob(t *testing.T)
 		}
 		require.True(t, healthy.WaitBackgroundTasks(5*time.Second))
 	})
-	recovered := reqApply(healthy)
+	recovered := doReq(newBatchRouter(healthy), http.MethodPost, "/api/v1/batch/"+job.GetID()+"/update", `{"skip_nfo":true,"skip_download":true}`)
 	applySettled = make(chan struct{})
 	var applyErr error
 	go func() { applyErr = job.Wait(); close(applySettled) }()
@@ -193,8 +193,7 @@ func TestMovieEditUnavailableFactoryKeepsDurableTitleFallbackAndRecovers(t *test
 	job.Controller().SetJobStatus(models.JobStatusCompleted)
 	const rid = "owned-fallback-result"
 	job.Results().UpdateFileResult(file, &resultstore.MovieResult{ResultID: rid, Revision: 1, Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: file, MovieID: authority.ID}, Movie: authority, PersistedMovie: true})
-	router := gin.New()
-	batch.RegisterRoutes(router.Group("/api/v1"), rt)
+	router := newBatchRouter(rt)
 	endpoint := "/api/v1/batch/" + job.GetID() + "/results/" + rid
 
 	patch := func(title string, rev uint64) contracts.MovieResponse {
@@ -209,14 +208,9 @@ func TestMovieEditUnavailableFactoryKeepsDurableTitleFallbackAndRecovers(t *test
 		require.NoError(t, json.Unmarshal(payload, &wire))
 		require.NoError(t, json.Unmarshal(wire["movie"], &movieWire))
 		delete(movieWire, "poster_crop_bounds")
-		wire["movie"], err = json.Marshal(movieWire)
-		require.NoError(t, err)
-		payload, err = json.Marshal(wire)
-		require.NoError(t, err)
-		req := httptest.NewRequest(http.MethodPatch, endpoint, bytes.NewReader(payload))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		wire["movie"], _ = json.Marshal(movieWire)
+		payload, _ = json.Marshal(wire)
+		w := doReq(router, http.MethodPatch, endpoint, string(payload))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		var res contracts.MovieResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
@@ -229,29 +223,19 @@ func TestMovieEditUnavailableFactoryKeepsDurableTitleFallbackAndRecovers(t *test
 		require.NotNil(t, res.Revision)
 		stored, err := deps.Repos.MovieRepo.FindByContentID(t.Context(), original.ContentID)
 		require.NoError(t, err)
-		require.Equal(t, title, stored.Title)
-		require.Equal(t, display, stored.DisplayTitle)
-		require.Equal(t, original.ContentID, stored.ContentID)
-		require.Equal(t, original.ID, stored.ID)
+		require.Equal(t, [4]any{title, display, original.ContentID, original.ID}, [4]any{stored.Title, stored.DisplayTitle, stored.ContentID, stored.ID})
 		require.Equal(t, original.Actresses, stored.Actresses)
 		require.Equal(t, original.Credits, stored.Credits)
 		cur, path, ok := job.Results().GetFileResultByResultID(rid)
 		require.True(t, ok)
-		require.Equal(t, file, path)
-		require.Equal(t, rid, cur.ResultID)
-		require.Equal(t, *res.Revision, cur.Revision)
-		require.Equal(t, display, cur.Movie.DisplayTitle)
+		require.True(t, path == file && cur.ResultID == rid && cur.Revision == *res.Revision && cur.Movie.DisplayTitle == display && cur.Movie.Poster.PosterCropSourceFull)
 		require.Equal(t, crop, cur.Movie.Poster.PosterCropBounds)
-		require.True(t, cur.Movie.Poster.PosterCropSourceFull)
 		durable, err := deps.Repos.JobRepo.FindByID(t.Context(), job.GetID())
 		require.NoError(t, err)
 		var env jobpersist.JobResultsEnvelope
 		require.NoError(t, durable.ParseResults(&env))
-		require.Contains(t, env.Domain, file)
-		expJSON, err := json.Marshal(cur)
-		require.NoError(t, err)
-		durJSON, err := json.Marshal(env.Domain[file])
-		require.NoError(t, err)
+		expJSON, _ := json.Marshal(cur)
+		durJSON, _ := json.Marshal(env.Domain[file])
 		require.JSONEq(t, string(expJSON), string(durJSON))
 		data, err := os.ReadFile(file)
 		require.NoError(t, err)
@@ -289,35 +273,23 @@ func TestMovieEditUnavailableFactoryKeepsDurableTitleFallbackAndRecovers(t *test
 	require.NoError(t, err)
 	require.NotNil(t, factory)
 	require.Greater(t, verify("Recovered", "[FALL-001] Recovered", patch("Recovered", rev)), rev)
-	require.Equal(t, "(unclosed[", cfg.Matching.RegexPattern)
-	require.True(t, cfg.Matching.RegexEnabled)
+	require.True(t, cfg.Matching.RegexPattern == "(unclosed[" && cfg.Matching.RegexEnabled)
 	require.Equal(t, original, authority)
 }
 
 func TestFailedRealScrapePreviewReportsMissingMovieFamily(t *testing.T) {
 	file, orig, _, deps, job, failed := runEmptyIDScrape(t, "unchanged preview input", "failed-preview-family", nil)
-	require.NotEmpty(t, failed.ResultID)
-	require.Empty(t, failed.FileMatchInfo.MovieID)
-	require.Nil(t, failed.Movie)
+	require.True(t, failed.ResultID != "" && failed.FileMatchInfo.MovieID == "" && failed.Movie == nil)
 	resolved, src, ok := job.GetFileResultByResultID(failed.ResultID)
-	require.True(t, ok)
-	require.Equal(t, file, src)
+	require.True(t, ok && src == file)
 	require.Equal(t, failed, *resolved)
 	require.Empty(t, job.GetMovieResultsForMovieID(""))
 	before := job.GetStatus()
 	movie, files, resolveErr := batch.ResolvePreviewData(t.Context(), deps, job.GetID(), failed.ResultID, contracts.OrganizePreviewRequest{})
-	require.Nil(t, movie)
-	require.Nil(t, files)
-	require.NotNil(t, resolveErr)
-	require.Equal(t, http.StatusNotFound, resolveErr.Status)
-	require.Equal(t, "Movie  not found in job", resolveErr.Error())
-	r := gin.New()
-	batch.RegisterRoutes(r.Group("/api/v1"), testkit.GetTestRuntime(deps))
+	require.True(t, movie == nil && files == nil && resolveErr != nil && resolveErr.Status == http.StatusNotFound && resolveErr.Error() == "Movie  not found in job")
+	r := newBatchRouter(testkit.GetTestRuntime(deps))
 	for _, tc := range []struct{ id, want string }{{failed.ResultID, "Movie  not found in job"}, {"unknown-result", "Result unknown-result not found in job"}} {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/batch/"+job.GetID()+"/results/"+tc.id+"/preview", strings.NewReader(`{"operation_mode":"metadata-artwork"}`))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
+		w := doReq(r, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/results/"+tc.id+"/preview", `{"operation_mode":"metadata-artwork"}`)
 		require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
 		var body map[string]any
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
@@ -360,16 +332,10 @@ func TestFailedRealScrapeKeepsPublishedResultIDResolvable(t *testing.T) {
 	default:
 		t.Fatal("real workflow was never entered")
 	}
-	require.Len(t, running.results, 1)
-	require.Equal(t, models.JobStatusRunning, running.results[0].Status)
-	require.NotEmpty(t, running.results[0].ResultID)
-	require.True(t, running.indexed)
-	require.Empty(t, failed.FileMatchInfo.MovieID)
-	require.Equal(t, running.results[0].ResultID, failed.ResultID)
-	require.Greater(t, failed.Revision, running.results[0].Revision)
+	require.True(t, len(running.results) == 1 && running.results[0].Status == models.JobStatusRunning && running.results[0].ResultID != "" && running.indexed)
+	require.True(t, failed.FileMatchInfo.MovieID == "" && failed.ResultID == running.results[0].ResultID && failed.Revision > running.results[0].Revision)
 	assertUnchangedFile(t, file, "unchanged input", orig)
 	resolved, path, ok := job.GetFileResultByResultID(failed.ResultID)
-	require.True(t, ok)
-	require.Equal(t, file, path)
+	require.True(t, ok && path == file)
 	require.Equal(t, failed, *resolved)
 }
