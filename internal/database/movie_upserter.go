@@ -883,17 +883,19 @@ func (u *MovieUpserter) ensureActressesExistTx(tx *gorm.DB, actresses []models.A
 		}
 	}
 
+	lookupDMM := func(tx *gorm.DB, act *models.Actress) (models.Actress, bool, error) {
+		return findFirstOptional[models.Actress](tx.Where("dmm_id = ?", act.DMMID))
+	}
+	lookupJP := func(tx *gorm.DB, act *models.Actress) (models.Actress, bool, error) {
+		return findFirstOptional[models.Actress](tx.Where("japanese_name = ?", act.JapaneseName))
+	}
 	for _, g := range []struct {
 		entries []actressGroupEntry
 		lookup  actressLookupFunc
 	}{
 		{idGroup, lookupActressByID},
-		{dmmGroup, func(tx *gorm.DB, act *models.Actress) (models.Actress, bool, error) {
-			return findFirstOptional[models.Actress](tx.Where("dmm_id = ?", act.DMMID))
-		}},
-		{jpGroup, func(tx *gorm.DB, act *models.Actress) (models.Actress, bool, error) {
-			return findFirstOptional[models.Actress](tx.Where("japanese_name = ?", act.JapaneseName))
-		}},
+		{dmmGroup, lookupDMM},
+		{jpGroup, lookupJP},
 		{nameGroup, lookupActressByName},
 	} {
 		if len(g.entries) > 0 {
