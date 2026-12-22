@@ -612,13 +612,13 @@ jobs:
         shard: [core, rest-1, rest-2]
 
     steps:
-    - name: Exclude workspace and caches from Windows Defender
-      uses: ./.github/actions/exclude-defender
-
     - name: Checkout code
       uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       with:
         persist-credentials: false
+
+    - name: Exclude workspace and caches from Windows Defender
+      uses: ./.github/actions/exclude-defender
 
     - name: Set up Go
       uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -653,14 +653,14 @@ jobs:
     timeout-minutes: 35
 
     steps:
-    - name: Exclude workspace and caches from Windows Defender
-      uses: ./.github/actions/exclude-defender
-
     - name: Checkout code
       uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       with:
         persist-credentials: false
         fetch-depth: 0
+
+    - name: Exclude workspace and caches from Windows Defender
+      uses: ./.github/actions/exclude-defender
 
     - name: Set up Go
       uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -797,13 +797,13 @@ jobs:
     timeout-minutes: 40
 
     steps:
-    - name: Exclude workspace and caches from Windows Defender
-      uses: ./.github/actions/exclude-defender
-
     - name: Checkout code
       uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       with:
         persist-credentials: false
+
+    - name: Exclude workspace and caches from Windows Defender
+      uses: ./.github/actions/exclude-defender
 
     - name: Set up Go
       uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -1131,13 +1131,13 @@ jobs:
     timeout-minutes: 30
 
     steps:
-    - name: Exclude workspace and caches from Windows Defender
-      uses: ./.github/actions/exclude-defender
-
     - name: Checkout code
       uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       with:
         persist-credentials: false
+
+    - name: Exclude workspace and caches from Windows Defender
+      uses: ./.github/actions/exclude-defender
 
     - name: Set up Go
       uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6

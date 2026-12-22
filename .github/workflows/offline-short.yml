@@ -113,13 +113,13 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.detect.outputs.matrix) }}
     steps:
-      - name: Exclude workspace and caches from Windows Defender
-        if: runner.os == 'Windows'
-        uses: ./.github/actions/exclude-defender
       - name: Checkout code
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
           persist-credentials: false
+      - name: Exclude workspace and caches from Windows Defender
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/exclude-defender
       - name: Set up reviewed Go toolchain
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
