@@ -11,11 +11,6 @@ import {
 } from './priority';
 import type { SettingsConfig, ScraperSettings } from '$lib/api/types';
 
-/**
- * Minimal config builder. The priority helpers only read `scrapers.priority`
- * and `metadata.priority`, so we cast a partial object to satisfy the
- * (fully-required) SettingsConfig type without constructing every section.
- */
 function makeConfig(
 	opts: { global?: string[]; fields?: Record<string, string[]> } = {},
 ): SettingsConfig {
@@ -25,15 +20,6 @@ function makeConfig(
 	} as unknown as SettingsConfig;
 }
 
-/**
- * Config builder that can mark specific scrapers as disabled.
- *
- * `config.scrapers.priority` lists every scraper (enabled + disabled); a scraper
- * is disabled by `config.scrapers[name].enabled = false`. Only `enabled` is read
- * by the code under test, so the rest of the ScraperSettings shape is omitted
- * (the whole object is cast to satisfy the fully-required SettingsConfig type,
- * mirroring makeConfig above).
- */
 function makeConfigWithScrapers(
 	opts: { global?: string[]; fields?: Record<string, string[]>; disabled?: string[] } = {},
 ): SettingsConfig {
@@ -66,8 +52,6 @@ describe('priority: getFieldPriority', () => {
 	});
 
 	it('returns ["__skip__"] for the skip sentinel (suppression, NOT folded to global)', () => {
-		// ["__skip__"] is the only suppression encoding. It must NOT fold to the
-		// global list on read.
 		const config = makeConfig({
 			global: ['r18dev', 'dmm'],
 			fields: { series: [SKIP_SENTINEL] },
@@ -76,7 +60,6 @@ describe('priority: getFieldPriority', () => {
 	});
 
 	it('returns global for a present-empty legacy override (World A: [] folds to inherit)', () => {
-		// A legacy present [] is folded to inherit on read, matching the backend.
 		const config = makeConfig({ global: ['r18dev', 'dmm'], fields: { series: [] } });
 		expect(getFieldPriority(config, 'series')).toEqual(['r18dev', 'dmm']);
 	});
@@ -119,7 +102,6 @@ describe('priority: isFieldOverridden', () => {
 	});
 
 	it('returns false for a present-empty legacy override (World A: [] folds to inherit)', () => {
-		// A legacy present [] folds to inherit on read, so it is NOT an override.
 		expect(
 			isFieldOverridden(makeConfig({ global: ['r18dev'], fields: { series: [] } }), 'series'),
 		).toBe(false);
@@ -208,8 +190,6 @@ describe('priority: buildFieldPriorityOverride (config shape)', () => {
 	});
 
 	it('deletes the key for a global-equal override (inherit = key absent, NOT [])', () => {
-		// Global-equal ⇒ inherit. The config must encode inherit as an ABSENT key,
-		// not []. So the key is deleted.
 		const config = makeConfig({ global: ['r18dev', 'dmm'] });
 		const next = buildFieldPriorityOverride(config, 'series', ['r18dev', 'dmm']);
 		expect('series' in next).toBe(false);
@@ -217,8 +197,6 @@ describe('priority: buildFieldPriorityOverride (config shape)', () => {
 	});
 
 	it('stores ["__skip__"] for a deliberate-empty override (Remove all + Save)', () => {
-		// World A: "Remove all" + Save stores the skip sentinel, NOT [] (because
-		// [] now means inherit). The sentinel is the only suppression encoding.
 		const config = makeConfig({ global: ['r18dev', 'dmm'] });
 		const next = buildFieldPriorityOverride(config, 'series', []);
 		expect(next.series).toEqual([SKIP_SENTINEL]);
@@ -226,11 +204,6 @@ describe('priority: buildFieldPriorityOverride (config shape)', () => {
 	});
 
 	it('stores ["__skip__"] even when global is empty (Remove all still suppresses)', () => {
-		// When the global list is itself empty, an empty editingPriority would
-		// deep-equal global — but "Remove all" is a deliberate suppress action.
-		// Persist the skip sentinel so the field stays suppressed even if global
-		// scrapers are added later. The empty-list check runs before the
-		// deep-equal shortcut for exactly this reason.
 		const config = makeConfig({ global: [] });
 		const next = buildFieldPriorityOverride(config, 'series', []);
 		expect(next.series).toEqual([SKIP_SENTINEL]);
@@ -247,16 +220,13 @@ describe('priority: buildFieldPriorityOverride (config shape)', () => {
 
 describe('priority: applyEnabledReorderToFull (disabled-scraper preservation)', () => {
 	it('appends disabled scrapers after the reordered enabled ones (none dropped)', () => {
-		// full stored list has 'javbus' disabled (hidden by the DraggableList)
 		const full = ['r18dev', 'dmm', 'javbus'];
-		// DraggableList shows only enabled; user reorders [r18dev, dmm] -> [dmm, r18dev]
 		const newEnabledOrder = ['dmm', 'r18dev'];
 		expect(applyEnabledReorderToFull(full, newEnabledOrder)).toEqual(['dmm', 'r18dev', 'javbus']);
 	});
 
 	it('preserves the relative order of multiple disabled scrapers', () => {
 		const full = ['r18dev', 'dmm', 'javbus', 'javdb'];
-		// enabled = [r18dev, dmm]; disabled = [javbus, javdb] (kept in original order)
 		const newEnabledOrder = ['dmm', 'r18dev'];
 		expect(applyEnabledReorderToFull(full, newEnabledOrder)).toEqual([
 			'dmm',
@@ -276,7 +246,6 @@ describe('priority: applyEnabledReorderToFull (disabled-scraper preservation)', 
 		const full = ['r18dev', 'dmm', 'javbus', 'javdb', 'jav321'];
 		const newEnabledOrder = ['dmm', 'r18dev'];
 		const result = applyEnabledReorderToFull(full, newEnabledOrder);
-		// every scraper from the full list survives the reorder
 		for (const name of full) {
 			expect(result).toContain(name);
 		}
@@ -284,9 +253,6 @@ describe('priority: applyEnabledReorderToFull (disabled-scraper preservation)', 
 	});
 
 	it('filters stale/unknown scraper ids from newEnabledOrder (source of truth = fullPriority)', () => {
-		// CodeRabbit (PR #51): newEnabledOrder is trusted verbatim, so a stale or
-		// unknown id coming back from the UI would leak into the persisted override.
-		// fullPriority is the source of truth; only ids present in it are kept.
 		const full = ['r18dev', 'dmm', 'javbus'];
 		const newEnabledOrder = ['dmm', 'GHOST_STALE_ID', 'r18dev'];
 		expect(applyEnabledReorderToFull(full, newEnabledOrder)).toEqual(['dmm', 'r18dev', 'javbus']);
@@ -294,8 +260,6 @@ describe('priority: applyEnabledReorderToFull (disabled-scraper preservation)', 
 });
 
 describe('priority: editor data flow preserves disabled scrapers through reorder + save', () => {
-	// Mirrors MetadataPriority.svelte's component-local filterEnabledScrapers:
-	// the DraggableList shows only scrapers whose config entry isn't disabled.
 	function enabledView(config: SettingsConfig, priority: string[]): string[] {
 		return priority.filter(
 			(name) => (config.scrapers?.[name] as ScraperSettings | undefined)?.enabled !== false,
@@ -303,30 +267,22 @@ describe('priority: editor data flow preserves disabled scrapers through reorder
 	}
 
 	it('edit a custom field + reorder + save keeps disabled scrapers in the override', () => {
-		// Global priority lists 3 scrapers; 'javbus' is disabled.
 		const config = makeConfigWithScrapers({
 			global: ['r18dev', 'dmm', 'javbus'],
 			disabled: ['javbus'],
 			fields: { series: ['tokyohot'] },
 		});
 
-		// 1) User opens the editor: editingPriority loads the field's stored list.
 		let editingPriority = [...getFieldPriority(config, 'series')];
-		// Simulate the user adding the global scrapers back (Add all) so the
-		// disabled 'javbus' re-enters the editable list.
 		editingPriority = [...editingPriority, ...getGlobalPriority(config)];
 		expect(editingPriority).toContain('javbus');
 
-		// 2) DraggableList shows only enabled scrapers; user reorders them.
 		const view = enabledView(config, editingPriority);
 		const newEnabledOrder = [...view].reverse();
 		editingPriority = applyEnabledReorderToFull(editingPriority, newEnabledOrder);
 
-		// 3) Save: buildFieldPriorityOverride persists editingPriority (differs
-		//    from global, so it is NOT collapsed to []). The disabled 'javbus'
-		//    MUST survive — this is the CodeRabbit Finding 2 regression.
 		const saved = buildFieldPriorityOverride(config, 'series', editingPriority);
-		expect(saved.series).toContain('javbus'); // disabled scraper preserved
+		expect(saved.series).toContain('javbus');
 	});
 
 	it('edit an inherited field + save (unchanged) restores "inherited" (key deleted)', () => {
@@ -335,34 +291,26 @@ describe('priority: editor data flow preserves disabled scrapers through reorder
 			disabled: ['javbus'],
 		});
 
-		// openFieldEditor loads the full stored list (== global for inherited).
 		const editingPriority = [...getFieldPriority(config, 'series')];
 
-		// Save unchanged: editingPriority === global => buildFieldPriorityOverride
-		// DELETES the key (inherit = key absent), even though 'javbus' is
-		// disabled. A present [] would mean "empty field", so inherit is encoded
-		// as an absent key instead.
 		const saved = buildFieldPriorityOverride(config, 'series', editingPriority);
 		expect('series' in saved).toBe(false);
 		expect(saved.series).toBeUndefined();
 	});
 
 	it('reorder an inherited field + save keeps disabled scrapers in the override', () => {
-		// An inherited field (no override) edited + reordered + saved.
 		const config = makeConfigWithScrapers({
 			global: ['r18dev', 'dmm', 'javbus'],
 			disabled: ['javbus'],
-			// no fields override => 'series' inherits global
 		});
 
-		// openFieldEditor loads the full stored list (== global for inherited).
 		let editingPriority = [...getFieldPriority(config, 'series')];
-		const view = enabledView(config, editingPriority); // ['r18dev', 'dmm']
-		const newEnabledOrder = [...view].reverse(); // ['dmm', 'r18dev']
+		const view = enabledView(config, editingPriority);
+		const newEnabledOrder = [...view].reverse();
 		editingPriority = applyEnabledReorderToFull(editingPriority, newEnabledOrder);
 
 		const saved = buildFieldPriorityOverride(config, 'series', editingPriority);
 		expect(saved.series).toEqual(['dmm', 'r18dev', 'javbus']);
-		expect(saved.series).toContain('javbus'); // disabled scraper preserved
+		expect(saved.series).toContain('javbus');
 	});
 });

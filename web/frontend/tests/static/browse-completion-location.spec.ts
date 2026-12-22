@@ -1,7 +1,3 @@
-/** Investigation coverage for the reported Docker automatic completion redirect.
- * Real production static assets + real API/e2emock; no successful API mocks.
- * Not locally executed: Chromium startup is blocked by this executor's socket policy.
- */
 import { test, expect } from '@playwright/test';
 import { mkdir, mkdtemp, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -29,7 +25,6 @@ for (const navigation of ['child', 'sibling-up', 'sibling-typed'] as const) {
 			const destination = await mkdtemp(join(outputRoot, 'browse-return-'));
 			await mkdir(source);
 			await writeFile(join(source, 'GOOD-001.mp4'), 'synthetic-browser-fixture');
-			// A non-video marker preserves the source directory even when organizing.
 			await writeFile(join(source, 'fixture-marker.txt'), 'private disposable test fixture');
 			await writeFile(
 				join(source, 'GOOD-001.nfo'),
@@ -50,8 +45,6 @@ for (const navigation of ['child', 'sibling-up', 'sibling-typed'] as const) {
 						)?.value,
 				)
 				.toContain(encodeURIComponent(bootstrapPath));
-			// Create a genuinely stale retained root-layout bootstrap. A fresh
-			// context alone has no bootstrap and would miss the original bug.
 			await page.reload();
 			await expectBrowserAt(page, bootstrapPath);
 			expect(
@@ -110,7 +103,6 @@ for (const navigation of ['child', 'sibling-up', 'sibling-typed'] as const) {
 					{ exact: true },
 				)
 				.click();
-			// Avoid apply-download retries: e2emock artwork URLs are intentionally invalid.
 			await page.getByText('Skip media', { exact: true }).click();
 			await expect(page.getByRole('radio', { name: 'Skip media', exact: true })).toBeChecked();
 			if (operation === 'organize') {
@@ -133,8 +125,6 @@ for (const navigation of ['child', 'sibling-up', 'sibling-typed'] as const) {
 				})
 				.first()
 				.click();
-			// Do NOT click Continue/Back or call page.goto: exercise the real
-			// completion handler and its delayed goto('/browse') navigation.
 			await page.waitForURL(/\/browse$/, { timeout: 45_000 });
 			await expectBrowserAt(page, source);
 			await expect(page.getByText('fixture-marker.txt', { exact: true })).toBeVisible();
@@ -162,7 +152,6 @@ for (const navigation of ['child', 'sibling-up', 'sibling-typed'] as const) {
 			await expectBrowserAt(page, source);
 			await expect(page.getByText('fixture-marker.txt', { exact: true })).toBeVisible();
 			await expect(page.getByText('OLD-001.mp4', { exact: true })).toHaveCount(0);
-			// Retain only this test's fresh directories as diagnostic evidence.
 		});
 	}
 }

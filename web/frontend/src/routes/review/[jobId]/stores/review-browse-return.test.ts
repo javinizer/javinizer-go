@@ -26,7 +26,6 @@ vi.mock('$lib/stores/websocket', () => ({
 		clearMessages: vi.fn(),
 	},
 }));
-// Capture only the real controller's validated snapshot ingress; do not replace its behavior.
 const controllerIngress = vi.hoisted(() => ({
 	setJob: null as null | ((job: BatchJobResponse) => void),
 }));
@@ -320,7 +319,7 @@ it.each([
 			socket.listener!({
 				messages: [{ job_id: 'retry-job', status: 'pending', apply_generation: 1, progress: 42 }],
 			});
-			expect(state.organizeProgress).toBe(42); // Prove current WS lane is active, not terminal-ignored.
+			expect(state.organizeProgress).toBe(42);
 			socket.listener!({
 				messages: [
 					{
@@ -409,7 +408,7 @@ it.each([
 					const stale = structuredClone(current);
 					delete stale.results[filePath].recovery_warning;
 					stale.results[filePath].status = 'failed';
-					controllerIngress.setJob!(stale); // No tick/render between accepted snapshots.
+					controllerIngress.setJob!(stale);
 				} else client.setQueryData(['batch-job', 'retry-job'], current);
 				await vi.advanceTimersByTimeAsync(0);
 				await tick();
@@ -423,7 +422,7 @@ it.each([
 					expect(state.displayedFileStatuses.get(filePath)?.recovery_warning).toBe(
 						'synthetic cleanup warning',
 					);
-					expect(state.fileStatuses.get(filePath)).toBe(liveBeforeWarning); // View-only, including prior Failed.
+					expect(state.fileStatuses.get(filePath)).toBe(liveBeforeWarning);
 					expect(state.displayedFileStatuses.get(filePath)?.status).toBe('success');
 					const card = render(OrganizeStatusCard, {
 						organizeStatus: state.organizeStatus,
@@ -447,9 +446,7 @@ it.each([
 						status: outcome,
 						error: outcome === 'failed' ? 'new failure' : undefined,
 					});
-					// Same-generation failure/skip has no ordering authority over committed output.
 					await tick();
-					// Cloning the same-generation snapshot is not ordering or cleanup proof.
 					current = structuredClone(current);
 					client.setQueryData(['batch-job', 'retry-job'], current);
 					await vi.advanceTimersByTimeAsync(0);
@@ -504,7 +501,6 @@ it.each([
 					expect(vi.mocked(apiClient.updateBatchJob).mock.calls.length).toBe(applyCalls);
 				}
 				if (abandon === 'warning-display-new-apply') {
-					// Backend exposes generation/running before each old result is processed.
 					await state.updateAll();
 					await vi.advanceTimersByTimeAsync(1500);
 					await tick();
@@ -573,7 +569,6 @@ it.each([
 				state: { browseReturnPath: source },
 			});
 		else expect(goto).toHaveBeenCalledExactlyOnceWith('/browse');
-		// Only successful Browse listing owns persistence, never Review entry/apply.
 		expect(localStorage.getItem('javinizer_input_path')).toBe('/other-browse');
 	},
 );

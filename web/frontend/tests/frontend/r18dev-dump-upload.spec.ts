@@ -1,18 +1,3 @@
-/**
- * r18.dev dump manual upload (settings) — mocked API, no backend.
- *
- * Pins the manual-upload UX contract end-to-end through the real SvelteKit
- * frontend:
- * - The settings section exposes an "Upload Dump" picker in the absent state.
- * - Selecting a file posts multipart/form-data (browser-generated boundary)
- *   to /api/v1/r18dev/dump/upload.
- * - After the staged 202, the section follows the async job via status
- *   polling and lands on the same "dump present" state as a download, with
- *   the uploaded filename's provenance and date shown (raw .sql.gz path).
- * - A synchronous 400 renders the server-provided message verbatim.
- *
- * Run via the frontend-only suite: make test-e2e-frontend
- */
 import { test, expect, type Page } from '@playwright/test';
 
 async function mockAuth(page: Page) {
@@ -103,7 +88,6 @@ test.describe('r18dev dump manual upload', () => {
 		await page.goto('/settings');
 		await page.waitForLoadState('domcontentloaded');
 
-		// Expand the r18.dev Dump section (collapsed by default).
 		const sectionToggle = page.getByRole('button', { name: /r18\.dev Dump/i }).first();
 		await expect(sectionToggle).toBeVisible({ timeout: 15_000 });
 		await sectionToggle.click();
@@ -118,8 +102,6 @@ test.describe('r18dev dump manual upload', () => {
 		};
 		await fileInput.setInputFiles(file);
 
-		// The job completes via status polling: present state shows rows,
-		// source date, and the update/clear controls.
 		await expect(page.getByText('Dump is present and ready')).toBeVisible({ timeout: 15_000 });
 		await expect(page.getByText('2026-09-20')).toBeVisible();
 		expect(uploaded).toBe(true);

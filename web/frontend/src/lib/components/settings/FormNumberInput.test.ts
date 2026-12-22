@@ -62,7 +62,6 @@ describe('FormNumberInput integer callback parsing', () => {
 		async (text) => {
 			const { input, onchange } = mount();
 			await fireEvent.input(input, { target: { value: text } });
-			// jsdom sanitizes invalid number-input strings; this does not simulate real typing.
 			expect(input.value).toBe('');
 			expect(onchange).not.toHaveBeenCalled();
 		},

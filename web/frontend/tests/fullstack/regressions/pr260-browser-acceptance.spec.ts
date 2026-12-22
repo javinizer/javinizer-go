@@ -190,7 +190,6 @@ test('PR260 browser resolve then save and reload preserves canonical cast', asyn
 	await searchInput.fill(`PR260${runTag}`);
 	await chooser.getByRole('button', { name: 'Search', exact: true }).click();
 	const targetOption = chooser.getByRole('button', {
-		// Identity details follow the ID; keep the name and exact ID boundary.
 		name: new RegExp(`^Relinked PR260${runTag} #${relinkTarget.id}(?:\\s|$)`),
 	});
 	await expect(targetOption).toContainText(`Relinked PR260${runTag}`);

@@ -1,10 +1,3 @@
-/**
- * Real-server admission regression, included by the normal fullstack CI job.
- * Scrape/apply/receipts/409 are real Go HTTP + worker + SQLite behavior with the
- * existing synthetic scraper. Only the cloned tab's GET job detail replays a
- * previously captured real response to model a deterministically stale view.
- * No mutation response is mocked. No live scraper or external media is needed.
- */
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -25,8 +18,6 @@ async function waitForFailedApply(
 	generation: number,
 	source: string,
 ) {
-	// Include generation AND row status: a scrape's old terminal envelope is not
-	// evidence that the requested apply has finished.
 	await expect
 		.poll(
 			async () => {
@@ -76,8 +67,6 @@ test('copied recovery receipt sends its original generation and the real server 
 		await page.getByPlaceholder('Enter destination path (e.g., /path/to/output)').fill(destination);
 		await page.getByRole('checkbox', { name: /Skip NFO Generation/ }).check();
 		await page.getByRole('checkbox', { name: /Skip Media Download/ }).check();
-		// Delete only this test's disposable input after scraping. This creates a
-		// real per-file apply failure while retaining review metadata for retry.
 		await rm(source);
 		const acceptedResponse = page.waitForResponse(
 			(response) =>
@@ -125,8 +114,6 @@ test('copied recovery receipt sends its original generation and the real server 
 		});
 		await clone.goto(`/review/${jobId}?view=detail`);
 		expect(await clone.evaluate((key) => sessionStorage.getItem(key), key)).toBeNull();
-		// Explicitly model a duplicated tab that copied a once-valid receipt. Do
-		// not use addInitScript: it would silently reseed authority after rejection.
 		await clone.evaluate(({ key, record }) => sessionStorage.setItem(key, record!), {
 			key,
 			record: originalRecord,
@@ -136,8 +123,6 @@ test('copied recovery receipt sends its original generation and the real server 
 		await expect(retry).toBeEnabled();
 		expect(staleReads).toBeGreaterThanOrEqual(2);
 
-		// A second authenticated session explicitly applies the failed path. Both
-		// this acceptance and the following stale rejection go to the real server.
 		const competing = await otherContext.request.post(endpoint, {
 			data: { ...originalRequest, retry_file_paths: [source] },
 		});
@@ -151,7 +136,7 @@ test('copied recovery receipt sends its original generation and the real server 
 			newerReceipt.apply_generation,
 			source,
 		);
-		await expect(retry).toBeEnabled(); // This client still has its captured N view.
+		await expect(retry).toBeEnabled();
 		const rejectedResponse = clone.waitForResponse(
 			(result) =>
 				new URL(result.url()).pathname === endpoint && result.request().method() === 'POST',

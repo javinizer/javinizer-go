@@ -1,24 +1,3 @@
-/**
- * /words page full-stack UI spec.
- *
- * Pins the word-replacement CRUD UI end-to-end against the real e2emock
- * backend: list render, add, edit, search, sort, delete. Every action
- * goes through the real rendered page (real SvelteKit /words) → real
- * /api/v1/words/replacements (proxied to cmd/javinizer-e2e) → real
- * :memory: SQLite. No page.route mocking.
- *
- * Why this matters: the /words page is structurally identical to /genres
- * (same CRUD table, same search/sort, same import/export), but it hits a
- * distinct API surface (word replacements, not genre replacements) with
- * its own backend handler + repo. A regression specific to the word-
- * replacement wiring (e.g., a renamed query key, a swapped endpoint) is
- * invisible to the genres spec. This spec mirrors the genres coverage
- * against the word-replacement contract.
- *
- * Uniqueness: each test uses a timestamp-suffixed `original` to avoid
- * collisions with prior runs (the suite is serial against one backend).
- * afterEach cleans up any leftover test replacements via the API.
- */
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { BACKEND_BASE, loginAgainstRealBackend } from '../helpers';
 
@@ -103,7 +82,6 @@ test.describe('/words: real CRUD UI against the e2emock backend', () => {
 		await loginAgainstRealBackend(request);
 		await navigateToWords(page);
 
-		// ── 1. Add a replacement via the UI ──────────────────────────────
 		const original = `${TEST_PREFIX}CRUD-${Date.now()}`;
 		const replacement = 'First Replacement';
 		await page.getByPlaceholder('e.g., R**e').fill(original);
@@ -113,10 +91,6 @@ test.describe('/words: real CRUD UI against the e2emock backend', () => {
 		await expect(page.getByText(original, { exact: true })).toBeVisible({ timeout: 10_000 });
 		await expect(page.getByText(replacement, { exact: true })).toBeVisible();
 
-		// ── 2. Edit the replacement inline ───────────────────────────────
-		// The original-text cell's following-sibling div holds the Actions
-		// cell (Edit + Delete buttons). Scoping via xpath avoids matching
-		// ancestor container divs that would resolve to multiple buttons.
 		const originalCell = page.getByText(original, { exact: true });
 		await originalCell.locator('xpath=following-sibling::div//button[@title="Edit"]').click();
 
@@ -128,9 +102,10 @@ test.describe('/words: real CRUD UI against the e2emock backend', () => {
 			timeout: 10_000,
 		});
 
-		// ── 3. Delete the row ────────────────────────────────────────────
 		const originalCellAfter = page.getByText(original, { exact: true });
-		await originalCellAfter.locator('xpath=following-sibling::div//button[@title="Delete"]').click();
+		await originalCellAfter
+			.locator('xpath=following-sibling::div//button[@title="Delete"]')
+			.click();
 
 		await expect(page.getByText(original, { exact: true })).toHaveCount(0, { timeout: 10_000 });
 	});
@@ -151,7 +126,6 @@ test.describe('/words: real CRUD UI against the e2emock backend', () => {
 		await expect(page.getByText(a.original, { exact: true })).toBeVisible({ timeout: 10_000 });
 		await expect(page.getByText(b.original, { exact: true })).toBeVisible();
 
-		// ── 1. Search filters to the matching row ────────────────────────
 		await page.getByPlaceholder('Search by original or replacement...').fill('ALPHA');
 		await expect(page.getByText(a.original, { exact: true })).toBeVisible();
 		await expect(page.getByText(b.original, { exact: true })).toHaveCount(0);
@@ -159,7 +133,6 @@ test.describe('/words: real CRUD UI against the e2emock backend', () => {
 		await page.getByTitle('Clear search').click();
 		await expect(page.getByText(b.original, { exact: true })).toBeVisible({ timeout: 10_000 });
 
-		// ── 2. Sort toggle flips A-Z ↔ Z-A ───────────────────────────────
 		const sortBtn = page.getByTitle('Toggle sort order');
 		await expect(sortBtn).toContainText('A-Z');
 		await sortBtn.click();

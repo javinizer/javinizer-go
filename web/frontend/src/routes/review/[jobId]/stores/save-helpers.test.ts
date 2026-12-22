@@ -35,7 +35,7 @@ describe('buildMovieToSave / buildMovieOverride', () => {
 describe('rebaseOverlayOntoMovie (codex P1)', () => {
 	it('untouched fields follow the fresh server value', () => {
 		const baseline = makeMovie();
-		const overlay = makeMovie({ maker: 'User Maker' }); // user edited maker only
+		const overlay = makeMovie({ maker: 'User Maker' });
 		const fresh = makeMovie({ title: 'Server Title', display_title: 'Server Title' });
 		const out = rebaseOverlayOntoMovie(baseline, overlay, fresh);
 		expect(out.title).toBe('Server Title');
@@ -78,9 +78,9 @@ describe('rebaseOverlayOntoMovie (codex P1)', () => {
 	});
 
 	it('codex P2: an explicit clear of a previously-seen field SURVIVES the rebase', () => {
-		const baseline = makeMovie(); // maker present at the baseline
+		const baseline = makeMovie();
 		const overlay = makeMovie();
-		(overlay as unknown as Record<string, unknown>).maker = undefined; // user cleared it
+		(overlay as unknown as Record<string, unknown>).maker = undefined;
 		const fresh = makeMovie({ maker: 'Server Maker' });
 		const out = rebaseOverlayOntoMovie(baseline, overlay, fresh);
 		expect(out.maker).toBeUndefined();
@@ -88,7 +88,7 @@ describe('rebaseOverlayOntoMovie (codex P1)', () => {
 
 	it('a clear-key whose baseline was absent stays skipped', () => {
 		const baseline = makeMovie();
-		delete (baseline as unknown as Record<string, unknown>).content_id; // never seen
+		delete (baseline as unknown as Record<string, unknown>).content_id;
 		const overlay = makeMovie();
 		(overlay as unknown as Record<string, unknown>).content_id = undefined;
 		const fresh = makeMovie();

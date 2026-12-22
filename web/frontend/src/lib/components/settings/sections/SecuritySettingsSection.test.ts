@@ -235,10 +235,6 @@ describe('SecuritySettingsSection', () => {
 	});
 
 	it('propagates draft edits into the shared config so the top-level Save Changes persists them', async () => {
-		// Regression: the section kept a local draft that was never written back
-		// to the parent config, so the whole-config PUT ("Save Changes" button)
-		// would clobber a just-added directory with the stale value. The sync
-		// effect must mirror draft edits into config.api.security.
 		const config = makeConfig({ allowed_directories: [] });
 		const { container } = renderSection(config);
 		await expandSection(container);

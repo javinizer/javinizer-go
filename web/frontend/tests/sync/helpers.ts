@@ -37,7 +37,6 @@ export type Snapshot = Record<
 	'actors' | 'jobs' | 'tasks' | 'bindings' | 'guards' | 'credits' | 'translations' | 'aliases',
 	Row[]
 >;
-/** Host-only controls: no control routes or mocked successful application responses. */
 export class SyncHarness {
 	fixture!: Fixture;
 	private child?: ChildProcess;
@@ -170,7 +169,6 @@ export class SyncHarness {
 		});
 		return JSON.parse(stdout);
 	}
-	/** Replace only disposable host fixture files; no application control API. */
 	async replaceEvidence(variant: 'ready' | 'stale' | 'corrupt') {
 		const target = join(this.root, 'artifacts/ready');
 		if (variant === 'corrupt') {
@@ -219,8 +217,6 @@ export const test = base.extend<{ sync: SyncHarness; syncOptions: SyncOptions }>
 		}
 	},
 });
-// Browser integration is fixture-only, including third-party image/provenance URLs.
-// Keep network consumers disabled even when Chromium runs outside a socket sandbox.
 test.beforeEach(async ({ context }) => {
 	await context.route('**/*', async (route) => {
 		const host = new URL(route.request().url()).hostname;

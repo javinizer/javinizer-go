@@ -1,16 +1,3 @@
-/**
- * Import/Export full-stack UI spec.
- *
- * Ported from the legacy tests/e2e/ suite (mocked/real-mixed, now split into
- * suite: this spec drives the REAL /api/v1/{genres,actresses,words} import +
- * export endpoints through the real e2emock backend + real SQLite. Auth is
- * inherited from the fullstack global-setup's storageState (no per-spec
- * login). Fixture JSON files live at tests/fixtures/ (shared).
- *
- * What this pins: the /genres, /actresses, /words pages' Import (file upload
- * → POST /import) and Export (GET /export → download) wiring end-to-end,
- * including the invalid-JSON error toast path.
- */
 import type { Download, Page } from '@playwright/test';
 import { test, expect } from '@playwright/test';
 import { join, dirname } from 'node:path';
@@ -19,7 +6,6 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-// tests/fullstack/regressions/ → ../../fixtures = tests/fixtures/ (shared).
 const fixturesDir = join(__dirname, '..', '..', 'fixtures');
 
 function fixturePath(name: string): string {

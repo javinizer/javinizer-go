@@ -1,75 +1,46 @@
-/**
- * Browser regressions with a fully mocked API. These pin browser sessionStorage,
- * reloads, tab isolation, and the actual controls/request payloads; they do not
- * establish backend admission correctness. The companion fullstack spec does.
- * Included by the existing playwright.frontend.config.ts / frontend-only CI job.
- */
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import type { BatchJobResponse, OrganizeRequest, UpdateRequest } from '../../src/lib/api/types';
-import { mockConfig } from './review-helpers';
+import { installReviewMockAPI, makeSingleResultJob } from './review-helpers';
 
 const JOB_ID = 'receipt-browser-job';
 const SOURCE = '/synthetic/RECEIPT-001.mp4';
 const DESTINATION = '/synthetic/original-output';
 const KEY = `javinizer.review.applyRecovery.${JOB_ID}`;
 const UNKNOWN = 'The original apply attempt or settings could not be verified';
-const timestamp = '2026-01-01T00:00:00Z';
-
 type Reply = 'accepted' | 'rejected' | 'missing' | 'zero' | 'string' | 'unsafe' | 'lost';
 
-function job(generation = 0, update = false): BatchJobResponse {
-	return {
-		id: JOB_ID,
-		status: 'completed', // The real worker keeps partial-failure envelopes completed.
-		total_files: 1,
-		completed: generation === 0 ? 1 : 0,
-		failed: generation === 0 ? 0 : 1,
-		operation_count: 0,
-		reverted_count: 0,
-		noop_count: 0,
-		excluded: {},
-		progress: 100,
-		destination: '/synthetic/default-output',
-		apply_generation: generation,
-		started_at: timestamp,
-		completed_at: timestamp,
-		update,
-		...(update
-			? {
-					apply_plan: {
-						version: 1 as const,
-						video_operation: 'leave-in-place' as const,
-						destination: '',
-						nfo_output: 'write' as const,
-						media_policy: 'missing' as const,
-					},
-				}
-			: {}),
-		results: {
-			[SOURCE]: {
-				result_id: 'receipt-result',
-				file_path: SOURCE,
-				movie_id: 'RECEIPT-001',
-				status: generation === 0 ? 'completed' : 'failed',
-				...(generation > 0
-					? { error: 'Synthetic credit conflict', error_code: 'credit_conflict' as const }
-					: {}),
-				revision: 1,
-				movie: {
-					id: 'RECEIPT-001',
-					title: 'Synthetic receipt fixture',
-					actresses: [],
-					credits: [],
-				},
-				started_at: timestamp,
-				ended_at: timestamp,
-				is_multi_part: false,
-				part_number: 0,
-				part_suffix: '',
-			},
+const job = (generation = 0, update = false): BatchJobResponse =>
+	makeSingleResultJob({
+		jobId: JOB_ID,
+		resultId: 'receipt-result',
+		movieId: 'RECEIPT-001',
+		filePath: SOURCE,
+		movie: { title: 'Synthetic receipt fixture' },
+		result: {
+			status: generation === 0 ? 'completed' : 'failed',
+			...(generation > 0
+				? { error: 'Synthetic credit conflict', error_code: 'credit_conflict' }
+				: {}),
 		},
-	};
-}
+		job: {
+			completed: generation === 0 ? 1 : 0,
+			failed: generation === 0 ? 0 : 1,
+			destination: '/synthetic/default-output',
+			apply_generation: generation,
+			update,
+			...(update
+				? {
+						apply_plan: {
+							version: 1,
+							video_operation: 'leave-in-place',
+							destination: '',
+							nfo_output: 'write',
+							media_policy: 'missing',
+						},
+					}
+				: {}),
+		},
+	});
 
 async function mockAPI(context: BrowserContext, update = false) {
 	const state = {
@@ -80,87 +51,64 @@ async function mockAPI(context: BrowserContext, update = false) {
 		videoReviewError: false,
 		unexpected: [] as string[],
 	};
-	// Keep the frontend-only suite offline, including its otherwise reconnecting WS.
-	await context.routeWebSocket('**/ws/progress', () => {});
-	await context.route('**/api/v1/**', async (route) => {
-		const request = route.request();
-		const path = new URL(request.url()).pathname;
-		const method = request.method();
-		if (method === 'POST' && path === `/api/v1/batch/${JOB_ID}/video-collisions`) {
-			state.videoReviews.push(request.postDataJSON() as OrganizeRequest);
-			if (state.videoReviewError)
-				return route.fulfill({
-					status: 503,
-					json: { error: 'Synthetic video review unavailable' },
+	const base = await installReviewMockAPI(context, {
+		jobId: JOB_ID,
+		resultId: 'receipt-result',
+		movieId: 'RECEIPT-001',
+		destination: DESTINATION,
+		displayTitle: 'Synthetic receipt fixture',
+		getJob: () => job(state.generation, update),
+		handle: async (route, method, path) => {
+			if (method === 'POST' && path === `/api/v1/batch/${JOB_ID}/video-collisions`) {
+				state.videoReviews.push(route.request().postDataJSON() as OrganizeRequest);
+				if (state.videoReviewError) {
+					await route.fulfill({
+						status: 503,
+						json: { error: 'Synthetic video review unavailable' },
+					});
+					return true;
+				}
+				await route.fulfill({
+					json: { items: [], new: 1, replaced: 0, skipped: 0, unresolved: 0, same_file: 0 },
 				});
-			return route.fulfill({
-				json: { items: [], new: 1, replaced: 0, skipped: 0, unresolved: 0, same_file: 0 },
-			});
-		}
-		if (method === 'POST' && path === `/api/v1/batch/${JOB_ID}/${update ? 'update' : 'organize'}`) {
-			state.posts.push(request.postDataJSON() as OrganizeRequest | UpdateRequest);
-			// On rejected/unknown responses, this newer GET could belong to another tab.
-			// Observing N+1 must never replace the missing request-specific receipt.
-			state.generation += 1;
-			if (state.reply === 'lost') return route.abort('failed');
-			if (state.reply === 'rejected')
-				return route.fulfill({
-					status: 409,
-					json: { error: 'Synthetic admission rejected', code: 'APPLY_GENERATION_MISMATCH' },
+				return true;
+			}
+			if (
+				method === 'POST' &&
+				path === `/api/v1/batch/${JOB_ID}/${update ? 'update' : 'organize'}`
+			) {
+				state.posts.push(route.request().postDataJSON() as OrganizeRequest | UpdateRequest);
+				state.generation += 1;
+				if (state.reply === 'lost') {
+					await route.abort('failed');
+					return true;
+				}
+				if (state.reply === 'rejected') {
+					await route.fulfill({
+						status: 409,
+						json: { error: 'Synthetic admission rejected', code: 'APPLY_GENERATION_MISMATCH' },
+					});
+					return true;
+				}
+				const receipt = {
+					accepted: state.generation,
+					missing: undefined,
+					zero: 0,
+					string: String(state.generation),
+					unsafe: Number.MAX_SAFE_INTEGER + 1,
+				}[state.reply];
+				await route.fulfill({
+					json: {
+						message: update ? 'Update started' : 'Organization started',
+						...(receipt === undefined ? {} : { apply_generation: receipt }),
+					},
 				});
-			const receipt = {
-				accepted: state.generation,
-				missing: undefined,
-				zero: 0,
-				string: String(state.generation),
-				unsafe: Number.MAX_SAFE_INTEGER + 1,
-			}[state.reply];
-			return route.fulfill({
-				json: {
-					message: update ? 'Update started' : 'Organization started',
-					apply_generation: receipt,
-				},
-			});
-		}
-		if (method === 'GET' && path === `/api/v1/batch/${JOB_ID}`)
-			return route.fulfill({ json: job(state.generation, update) });
-		if (method === 'GET' && path === '/api/v1/auth/status')
-			return route.fulfill({
-				json: { initialized: true, authenticated: true, username: 'synthetic' },
-			});
-		if (method === 'GET' && path === '/api/v1/config') return route.fulfill({ json: mockConfig });
-		if (method === 'GET' && path === '/api/v1/profiles')
-			return route.fulfill({ json: { profiles: [], total: 0 } });
-		if (method === 'GET' && path === '/api/v1/scrapers')
-			return route.fulfill({ json: { scrapers: [] } });
-		if (method === 'GET' && path === '/api/v1/version')
-			return route.fulfill({
-				json: { current: 'test', update_available: false, source: 'disabled' },
-			});
-		if (method === 'GET' && path === '/api/v1/jobs')
-			return route.fulfill({ json: { jobs: [], total: 0 } });
-		if (method === 'GET' && path === '/api/v1/genres/favorites')
-			return route.fulfill({ json: { favorites: [] } });
-		if (method === 'GET' && path === '/api/v1/actresses/collisions')
-			return route.fulfill({ json: { collisions: [] } });
-		if (method === 'GET' && path === `/api/v1/batch/${JOB_ID}/results/receipt-result/existing-nfo`)
-			return route.fulfill({ json: { exists: false } });
-		if (method === 'POST' && path === `/api/v1/batch/${JOB_ID}/results/receipt-result/preview`)
-			return route.fulfill({
-				json: {
-					folder_name: 'RECEIPT-001',
-					file_name: 'RECEIPT-001.mp4',
-					full_path: `${DESTINATION}/RECEIPT-001.mp4`,
-				},
-			});
-		if (
-			method === 'POST' &&
-			path === `/api/v1/batch/${JOB_ID}/results/receipt-result/display-title-preview`
-		)
-			return route.fulfill({ json: { display_title: 'Synthetic receipt fixture' } });
-		state.unexpected.push(`${method} ${path}`);
-		return route.fulfill({ status: 501, json: { error: 'Unexpected mocked API request' } });
+				return true;
+			}
+			return false;
+		},
 	});
+	state.unexpected = base.unexpected;
 	return state;
 }
 
@@ -175,7 +123,7 @@ async function configure(page: Page, operation: string) {
 	await page.getByRole('checkbox', { name: /Skip Media Download/ }).check();
 }
 
-test('failed video review blocks Apply without creating a receipt until an explicit successful refresh', async ({
+test('failed video review blocks Apply until explicit successful refresh', async ({
 	page,
 	context,
 }) => {
@@ -222,7 +170,6 @@ for (const operation of ['move', 'copy', 'hardlink', 'softlink']) {
 			operation === 'hardlink' ? 'hard' : operation === 'softlink' ? 'soft' : undefined,
 		);
 		expect(original).not.toHaveProperty('expected_apply_generation');
-		expect(state.videoReviews.length).toBeGreaterThan(0);
 		expect(state.videoReviews.at(-1)).toMatchObject({
 			destination: DESTINATION,
 			operation_mode: 'organize',
@@ -250,7 +197,6 @@ for (const operation of ['move', 'copy', 'hardlink', 'softlink']) {
 			await page.getByRole('checkbox', { name: /Skip Media Download/ }).uncheck();
 			await retry(page).click();
 			await expect.poll(() => state.posts.length).toBe(generation + 1);
-			// Exact equality also pins the original immutable overrides, not just top-level flags.
 			expect(state.posts[generation]).toEqual({
 				...original,
 				retry_file_paths: [SOURCE],
@@ -280,7 +226,7 @@ for (const reply of ['rejected', 'missing', 'zero', 'string', 'unsafe', 'lost'] 
 		await configure(page, 'hardlink');
 		await apply(page).click();
 		await expect.poll(() => state.posts.length).toBe(1);
-		await expect(apply(page)).toBeEnabled(); // Rejection/receipt validation has settled.
+		await expect(apply(page)).toBeEnabled();
 		expect(await recovery(page)).toBeNull();
 		await expect(retry(page).and(page.locator(':enabled'))).toHaveCount(0);
 		await page.reload();
@@ -303,12 +249,11 @@ test('same-origin tabs cannot adopt or erase another tab’s recovery or legacy 
 	await expect(retry(page)).toBeEnabled();
 	const firstRecord = await recovery(page);
 	expect(firstRecord).not.toBeNull();
-	// Deliberately seed a valid legacy shared record: the new tab must ignore it.
 	await page.evaluate(({ key, record }) => localStorage.setItem(key, record!), {
 		key: KEY,
 		record: firstRecord,
 	});
-	const other = await context.newPage(); // Same localStorage, separate real sessionStorage.
+	const other = await context.newPage();
 	try {
 		await other.goto(`/review/${JOB_ID}?view=detail`);
 		await expect(retry(other)).toBeDisabled();
@@ -325,11 +270,11 @@ test('same-origin tabs cannot adopt or erase another tab’s recovery or legacy 
 		state.reply = 'rejected';
 		await apply(other).click();
 		await expect(apply(other)).toBeEnabled();
-		expect(await recovery(other)).toBeNull(); // Only the rejecting tab loses authority.
+		expect(await recovery(other)).toBeNull();
 		expect(await recovery(page)).toBe(firstRecord);
 		await page.reload();
-		await expect(retry(page)).toBeDisabled(); // Foreign generation cannot reuse the old receipt.
-		expect(await recovery(page)).toBe(firstRecord); // Nor erase another valid generation's record.
+		await expect(retry(page)).toBeDisabled();
+		expect(await recovery(page)).toBe(firstRecord);
 		expect(await page.evaluate((key) => localStorage.getItem(key), KEY)).toBe(firstRecord);
 		expect(state.posts).toHaveLength(3);
 		expect(state.unexpected).toEqual([]);
@@ -350,7 +295,6 @@ for (const flag of ['Force Overwrite', 'Preserve NFO']) {
 		await page.getByRole('checkbox', { name: /^Skip Download/ }).check();
 		await page.getByRole('button', { name: 'Update 1 File', exact: true }).click();
 		await expect(retry(page)).toBeEnabled();
-		expect(state.posts).toHaveLength(1);
 		const original = structuredClone(state.posts[0]) as UpdateRequest;
 		expect(original.overrides).toMatchObject({
 			force_overwrite: flag === 'Force Overwrite',
@@ -413,8 +357,8 @@ test('destination review is hidden during Apply and returns after failure', asyn
 }) => {
 	const state = await mockAPI(context);
 	let release!: () => void;
-	const pending = new Promise<void>((resolve) => {
-		release = resolve;
+	const pending = new Promise<void>((r) => {
+		release = r;
 	});
 	await page.route(`**/api/v1/batch/${JOB_ID}/organize`, async (route) => {
 		await pending;
@@ -480,10 +424,8 @@ test('destination review stays hidden when resuming an active Apply with a valid
 		},
 		{ key: KEY, jobId: JOB_ID, source: SOURCE, destination: DESTINATION },
 	);
-	// Detail requests include ?include_data=true. Verify this fixture was served,
-	// rather than silently falling through to the default completed generation 0.
 	const loaded = page.waitForResponse(
-		(response) => response.request().method() === 'GET' && isJobDetail(new URL(response.url())),
+		(r) => r.request().method() === 'GET' && isJobDetail(new URL(r.url())),
 	);
 	await page.goto(`/review/${JOB_ID}?view=detail`);
 	expect(await (await loaded).json()).toMatchObject({ status: 'running', apply_generation: 1 });

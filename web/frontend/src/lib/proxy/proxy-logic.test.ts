@@ -53,8 +53,6 @@ describe('isProxyConfigDirty', () => {
 	});
 
 	it('treats undefined config as dirty when compared to any baseline', () => {
-		// undefined stringifies to the primitive undefined
-		// Any string baseline will be !== undefined, so it's dirty
 		expect(isProxyConfigDirty(undefined, '{}')).toBe(true);
 		expect(isProxyConfigDirty(undefined, 'null')).toBe(true);
 		expect(isProxyConfigDirty(undefined, '')).toBe(true);

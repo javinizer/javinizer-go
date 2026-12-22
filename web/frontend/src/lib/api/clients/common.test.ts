@@ -1,9 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 
-// Override the $app/environment stub (which hardcodes browser=false in the
-// vitest setup) so isDesktopApp() takes the browser-visible branch. The
-// desktop-only tests below additionally stub window.location to the wails:
-// scheme via Object.defineProperty (the pattern used by websocket.test.ts).
 vi.mock('$app/environment', () => ({ browser: true }));
 
 import { getAPIBaseURL, BaseClient, SystemClient } from './common';
@@ -210,7 +206,6 @@ describe('SystemClient.withSessionParam', () => {
 	});
 
 	afterEach(() => {
-		// Restore the real jsdom location so isDesktopApp() is false again.
 		Object.defineProperty(window, 'location', {
 			value: originalLocation,
 			writable: true,
@@ -233,7 +228,6 @@ describe('SystemClient.withSessionParam', () => {
 	}
 
 	it('is a no-op in the browser (non-desktop): returns the URL unchanged', () => {
-		// jsdom location is not a wails: scheme, so isDesktopApp() is false.
 		BaseClient.setSessionID('abc');
 		expect(client.withSessionParam('http://localhost:8765/api/v1/temp/image?url=x')).toBe(
 			'http://localhost:8765/api/v1/temp/image?url=x',
@@ -241,8 +235,6 @@ describe('SystemClient.withSessionParam', () => {
 	});
 
 	it('is a no-op for non-/api/v1/ URLs even when desktop + session present', () => {
-		// Force the desktop branch; non-/api/v1/ URLs (e.g. external image URLs)
-		// must pass through untouched.
 		stubDesktopLocation();
 		BaseClient.setSessionID('abc');
 		expect(client.withSessionParam('https://example.com/image.jpg')).toBe(

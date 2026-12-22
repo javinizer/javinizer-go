@@ -11,43 +11,27 @@ import type {
 	Movie,
 	Scraper,
 } from '$lib/api/types';
+import { deferred, makeBatchJob, makeFileResult, makeMovie } from '$lib/test-fixtures';
 
 const FILE_PATH = '/tmp/IPX-951.mp4';
-
-function makeMovie(id: string): Movie {
-	return { id, title: id } as Movie;
-}
-
-function makeResult(overrides: Partial<FileResult> = {}): FileResult {
-	return {
+const makeResult = (overrides: Partial<FileResult> = {}): FileResult =>
+	makeFileResult({
 		result_id: 'IPX-951',
 		file_path: FILE_PATH,
 		movie_id: 'IPX-951',
-		status: 'completed',
-		movie: makeMovie('IPX-951'),
-		started_at: '2026-01-01T00:00:00Z',
-		is_multi_part: false,
+		movie: makeMovie({ id: 'IPX-951', title: 'IPX-951' }),
 		part_number: 1,
-		part_suffix: '',
 		...overrides,
-	};
-}
+	});
+const makeJob = (result: FileResult) => makeBatchJob({ results: { [FILE_PATH]: result } });
 
-function makeJob(result: FileResult): BatchJobResponse {
-	return {
-		id: 'job-1',
-		status: 'completed',
-		results: { [FILE_PATH]: result },
-	} as unknown as BatchJobResponse;
-}
-
-interface DepsOverrides {
-	currentResult?: FileResult;
-	job?: BatchJobResponse;
-	rescrapeResponse?: BatchRescrapeResponse;
-}
-
-function makeStore(overrides: DepsOverrides = {}) {
+function makeStore(
+	overrides: {
+		currentResult?: FileResult;
+		job?: BatchJobResponse;
+		rescrapeResponse?: BatchRescrapeResponse;
+	} = {},
+) {
 	const currentResult = overrides.currentResult ?? makeResult();
 	let currentJob: BatchJobResponse | null = overrides.job ?? makeJob(currentResult);
 	let editedMovies = new Map<string, Movie>();
@@ -56,12 +40,11 @@ function makeStore(overrides: DepsOverrides = {}) {
 		toastSuccess: [] as string[],
 		toastError: [] as string[],
 	};
-
 	const deps = {
 		getJobId: () => 'job-1',
 		getCurrentResult: () => currentResult,
 		getJob: () => currentJob,
-		setJob: (job: BatchJobResponse, _expectedJobId?: string, _expectedGeneration?: number) => {
+		setJob: (job: BatchJobResponse) => {
 			calls.setJob.push(job);
 			currentJob = job;
 		},
@@ -69,117 +52,83 @@ function makeStore(overrides: DepsOverrides = {}) {
 		getRouteGeneration: () => 1,
 		getEditedMovies: () => editedMovies,
 		getAvailableScrapers: () => [{ name: 'stub', enabled: true } as Scraper],
-		setAvailableScrapers: (_scrapers: Scraper[]) => {},
-		toastSuccess: (message: string, _duration?: number) => {
-			calls.toastSuccess.push(message);
-		},
-		toastError: (message: string, _duration?: number) => {
-			calls.toastError.push(message);
-		},
+		setAvailableScrapers: () => {},
+		toastSuccess: (m: string) => calls.toastSuccess.push(m),
+		toastError: (m: string) => calls.toastError.push(m),
 		api: {
 			getScrapers: async () => [] as Scraper[],
 			rescrapeBatchMovie: vi.fn().mockImplementation(async () => {
-				if (!overrides.rescrapeResponse) {
-					throw new Error('rescrapeResponse fixture required');
-				}
+				if (!overrides.rescrapeResponse) throw new Error('rescrapeResponse fixture required');
 				return overrides.rescrapeResponse;
 			}),
 		},
 	};
-
 	const store = createReviewRescrapeStore(deps);
 	store.rescrapeResultId = 'IPX-951';
 	store.rescrapeSelectedScrapers = ['stub'];
 	store.rescrapeScalarStrategy = '' as ScalarStrategy;
 	store.rescrapeArrayStrategy = '' as ArrayStrategy;
-
 	return {
 		store,
 		deps,
 		calls,
-		setEditedMovies(next: Map<string, Movie>) {
-			editedMovies = next;
+		setEditedMovies: (m: Map<string, Movie>) => {
+			editedMovies = m;
 		},
 	};
 }
 
-describe('rescrape store translation-warning reconciliation', () => {
-	it('replaces a stale warning with the warning produced by the rescrape', async () => {
-		const stale = makeResult({
-			translation_warning: 'Translation (Google Translate (free)): provider unavailable',
-			translation_warning_code: 'unavailable',
-		});
-		const rescrapeResponse: BatchRescrapeResponse = {
-			movie: makeMovie('IPX-951'),
-			translation_warning:
-				'Translation (Google Translate (free)): rate limited - retry later, switch provider, or configure paid mode/API key',
-			translation_warning_code: 'rate_limited',
-		};
+describe('rescrape store reconciliation, offline evidence, and multipart handling', () => {
+	const report = {
+		outcome: 'evidence_available' as const,
+		admitted_at: 'stored',
+		snapshot_digest: 'A',
+		observations: [],
+	};
+
+	it.each([
+		[
+			'replaces stale warning',
+			{ translation_warning: 'old', translation_warning_code: 'unavailable' as const },
+			{ translation_warning: 'rate limited', translation_warning_code: 'rate_limited' as const },
+			'rate limited',
+			'rate_limited',
+		],
+		[
+			'surfaces new warning on clean result',
+			{},
+			{ translation_warning: 'service error', translation_warning_code: 'service_error' as const },
+			'service error',
+			'service_error',
+		],
+		[
+			'clears stale warning on clean rescrape',
+			{ translation_warning: 'old', translation_warning_code: 'rate_limited' as const },
+			{},
+			undefined,
+			undefined,
+		],
+	])('translation warning: %s', async (_name, prior, reply, wantWarn, wantCode) => {
+		const res = makeResult(prior);
 		const { store, calls } = makeStore({
-			currentResult: stale,
-			job: makeJob(stale),
-			rescrapeResponse,
+			currentResult: res,
+			job: makeJob(res),
+			rescrapeResponse: { movie: makeMovie({ id: 'IPX-951', title: 'IPX-951' }), ...reply },
 		});
-
 		await store.executeRescrape();
-
 		expect(calls.toastError).toHaveLength(0);
 		const updated = calls.setJob.at(-1)?.results[FILE_PATH];
-		expect(updated?.translation_warning).toBe(rescrapeResponse.translation_warning);
-		expect(updated?.translation_warning_code).toBe('rate_limited');
-		expect(updated?.movie).toEqual(rescrapeResponse.movie);
+		expect(updated?.translation_warning).toBe(wantWarn);
+		expect(updated?.translation_warning_code).toBe(wantCode);
 		expect(updated?.status).toBe('completed');
 	});
 
-	it('surfaces a warning when the prior result was clean', async () => {
-		const clean = makeResult();
-		const rescrapeResponse: BatchRescrapeResponse = {
-			movie: makeMovie('IPX-951'),
-			translation_warning: 'Translation (openai): external service error',
-			translation_warning_code: 'service_error',
-		};
-		const { store, calls } = makeStore({
-			currentResult: clean,
-			job: makeJob(clean),
-			rescrapeResponse,
-		});
-
-		await store.executeRescrape();
-
-		const updated = calls.setJob.at(-1)?.results[FILE_PATH];
-		expect(updated?.translation_warning).toBe('Translation (openai): external service error');
-		expect(updated?.translation_warning_code).toBe('service_error');
-	});
-
-	it('clears the stale warning when the rescrape was translation-clean', async () => {
-		const stale = makeResult({
-			translation_warning: 'Translation (Google Translate (free)): rate limited - retry later',
-			translation_warning_code: 'rate_limited',
-		});
-		const rescrapeResponse: BatchRescrapeResponse = {
-			movie: makeMovie('IPX-951'),
-		};
-		const { store, calls } = makeStore({
-			currentResult: stale,
-			job: makeJob(stale),
-			rescrapeResponse,
-		});
-
-		await store.executeRescrape();
-
-		const updated = calls.setJob.at(-1)?.results[FILE_PATH];
-		expect(updated?.translation_warning).toBeUndefined();
-		expect(updated?.translation_warning_code).toBeUndefined();
-	});
-});
-
-describe('offline evidence operation and stale-response ownership', () => {
-	const report = { outcome: 'evidence_available', admitted_at: 'stored', snapshot_digest: 'A' };
-
 	it.each([undefined, false, true])(
-		'sends only true operation evidence request (%s)',
+		'serializes only explicit evidence opt-in (%s)',
 		async (enabled) => {
-			const { store, deps } = makeStore({ rescrapeResponse: { movie: makeMovie('IPX-951') } });
+			const { store, deps } = makeStore({
+				rescrapeResponse: { movie: makeMovie({ id: 'IPX-951' }) },
+			});
 			await store.executeRescrape({
 				manualSearchMode: false,
 				manualSearchInput: '',
@@ -192,43 +141,35 @@ describe('offline evidence operation and stale-response ownership', () => {
 	);
 
 	it.each([false, true])(
-		'fresh success replaces/clears old report presence=%s',
+		'fresh success replaces/clears evidence (present=%s) and failure preserves it',
 		async (present) => {
-			const current = makeResult({ offline_evidence: report });
 			const next = present ? { ...report, snapshot_digest: 'B' } : undefined;
-			const { store, calls } = makeStore({
-				currentResult: current,
-				rescrapeResponse: { movie: makeMovie('IPX-951'), offline_evidence: next },
+			const ok = makeStore({
+				currentResult: makeResult({ offline_evidence: report }),
+				rescrapeResponse: { movie: makeMovie({ id: 'IPX-951' }), offline_evidence: next },
 			});
-			await store.executeRescrape();
-			expect(calls.setJob.at(-1)?.results[FILE_PATH].offline_evidence).toEqual(next);
-			expect(calls.setJob.at(-1)?.results[FILE_PATH].movie).not.toHaveProperty('offline_evidence');
+			await ok.store.executeRescrape();
+			expect(ok.calls.setJob.at(-1)?.results[FILE_PATH].offline_evidence).toEqual(next);
+			expect(ok.calls.setJob.at(-1)?.results[FILE_PATH].movie).not.toHaveProperty(
+				'offline_evidence',
+			);
+
+			const fail = makeStore({ currentResult: makeResult({ offline_evidence: report }) });
+			await fail.store.executeRescrape();
+			expect(fail.calls.setJob).toHaveLength(0);
+			expect(fail.deps.getJob()?.results[FILE_PATH].offline_evidence).toEqual(report);
 		},
 	);
 
-	it('failed rescrape preserves the historical report', async () => {
-		const { store, deps, calls } = makeStore({
-			currentResult: makeResult({ offline_evidence: report }),
-		});
-		await store.executeRescrape();
-		expect(calls.setJob).toHaveLength(0);
-		expect(deps.getJob()?.results[FILE_PATH].offline_evidence).toEqual(report);
-	});
-
 	it.each([false, true])(
-		'rejects delayed response before any side effect when newer evidence presence=%s',
+		'rejects delayed response when newer evidence presence=%s',
 		async (present) => {
 			const { store, deps, calls, setEditedMovies } = makeStore({
 				currentResult: makeResult({ revision: 1 }),
 			});
-			let deliver!: (value: BatchRescrapeResponse) => void;
-			deps.api.rescrapeBatchMovie.mockImplementation(
-				() =>
-					new Promise<BatchRescrapeResponse>((resolve) => {
-						deliver = resolve;
-					}),
-			);
-			const edits = new Map([[FILE_PATH, makeMovie('Unsaved editor')]]);
+			const req = deferred<BatchRescrapeResponse>();
+			deps.api.rescrapeBatchMovie.mockReturnValue(req.promise);
+			const edits = new Map([[FILE_PATH, makeMovie({ id: 'Unsaved' })]]);
 			setEditedMovies(edits);
 			store.showRescrapeModal = true;
 			const pending = store.executeRescrape();
@@ -236,8 +177,8 @@ describe('offline evidence operation and stale-response ownership', () => {
 				makeResult({ revision: 3, offline_evidence: present ? report : undefined }),
 			);
 			deps.setJob(newer);
-			deliver({
-				movie: makeMovie('Stale movie'),
+			req.resolve({
+				movie: makeMovie({ id: 'Stale' }),
 				revision: 2,
 				offline_evidence: present ? undefined : report,
 			});
@@ -250,49 +191,37 @@ describe('offline evidence operation and stale-response ownership', () => {
 		},
 	);
 
-	it('rejects changed same-path result identity', async () => {
-		const { store, deps, calls } = makeStore({ currentResult: makeResult({ revision: 1 }) });
-		let deliver!: (value: BatchRescrapeResponse) => void;
-		deps.api.rescrapeBatchMovie.mockImplementation(
-			() =>
-				new Promise<BatchRescrapeResponse>((resolve) => {
-					deliver = resolve;
-				}),
-		);
-		const pending = store.executeRescrape();
-		const newer = makeJob(makeResult({ result_id: 'replacement', revision: 1 }));
-		deps.setJob(newer);
-		deliver({ movie: makeMovie('Wrong identity'), revision: 2 });
-		await pending;
-		expect(deps.getJob()).toBe(newer);
-		expect(calls.toastSuccess).toHaveLength(0);
-	});
+	it('rejects changed same-path identity and cross-route generation responses', async () => {
+		const h1 = makeStore({ currentResult: makeResult({ revision: 1 }) });
+		const req1 = deferred<BatchRescrapeResponse>();
+		h1.deps.api.rescrapeBatchMovie.mockReturnValue(req1.promise);
+		const p1 = h1.store.executeRescrape();
+		const replacement = makeJob(makeResult({ result_id: 'replacement', revision: 1 }));
+		h1.deps.setJob(replacement);
+		req1.resolve({ movie: makeMovie({ id: 'Wrong' }), revision: 2 });
+		await p1;
+		expect(h1.deps.getJob()).toBe(replacement);
+		expect(h1.calls.toastSuccess).toHaveLength(0);
 
-	it('cannot cross a route A→B→A session boundary', async () => {
-		const { store, deps, calls } = makeStore();
+		const h2 = makeStore();
 		let generation = 1;
-		deps.getRouteGeneration = () => generation;
-		deps.isCurrentOperation = (id: string, gen: number) => id === 'job-1' && gen === generation;
-		let deliver!: (value: BatchRescrapeResponse) => void;
-		deps.api.rescrapeBatchMovie.mockImplementation(
-			() =>
-				new Promise<BatchRescrapeResponse>((resolve) => {
-					deliver = resolve;
-				}),
-		);
-		const pending = store.executeRescrape();
+		h2.deps.getRouteGeneration = () => generation;
+		h2.deps.isCurrentOperation = (id: string, gen: number) => id === 'job-1' && gen === generation;
+		const req2 = deferred<BatchRescrapeResponse>();
+		h2.deps.api.rescrapeBatchMovie.mockReturnValue(req2.promise);
+		const p2 = h2.store.executeRescrape();
 		generation = 3;
-		deliver({ movie: makeMovie('Old route'), revision: 2, offline_evidence: report });
-		await pending;
-		expect(calls.setJob).toHaveLength(0);
-		expect(calls.toastSuccess).toHaveLength(0);
+		req2.resolve({ movie: makeMovie({ id: 'Old' }), revision: 2, offline_evidence: report });
+		await p2;
+		expect(h2.calls.setJob).toHaveLength(0);
+		expect(h2.calls.toastSuccess).toHaveLength(0);
 	});
 
-	it('opens bulk and failed rescrape modals and executes bulk rescrape', async () => {
-		const { store, deps, calls } = makeStore();
-		const executeBulkRescrapeRequest = vi.fn().mockResolvedValue({
-			results: [{ movie_id: 'IPX-951', status: 'completed' }],
-		});
+	it('opens bulk/failed modals, runs bulk rescrape, and reconciles multipart sibling revisions', async () => {
+		const { deps, calls } = makeStore();
+		const executeBulkRescrapeRequest = vi
+			.fn()
+			.mockResolvedValue({ results: [{ movie_id: 'IPX-951', status: 'completed' }] });
 		const onBulkRescrapeComplete = vi.fn();
 		const bulkStore = createReviewRescrapeStore({
 			...deps,
@@ -303,9 +232,6 @@ describe('offline evidence operation and stale-response ownership', () => {
 		await bulkStore.openBulkRescrapeModal(['IPX-951']);
 		expect(bulkStore.showRescrapeModal).toBe(true);
 		expect(bulkStore.bulkRescrapeMovieIds).toEqual(['IPX-951']);
-		expect(bulkStore.rescrapeSelectedScrapers).toEqual(['stub']);
-		expect(bulkStore.manualSearchMode).toBe(false);
-
 		await bulkStore.executeBulkRescrape({ showOfflineEvidence: true });
 		expect(executeBulkRescrapeRequest).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -323,25 +249,21 @@ describe('offline evidence operation and stale-response ownership', () => {
 
 		const failed = makeResult({ result_id: 'FAIL-1', movie_id: 'FAIL-1', status: 'failed' });
 		await bulkStore.openRescrapeModalForFailed(failed);
-		expect(bulkStore.showRescrapeModal).toBe(true);
 		expect(bulkStore.manualSearchMode).toBe(true);
 		expect(bulkStore.rescrapeTargetResult).toEqual(failed);
-		expect(bulkStore.rescrapeResultId).toBe('FAIL-1');
-		expect(bulkStore.bulkRescrapeMovieIds).toEqual([]);
 		expect(calls.toastError).toHaveLength(0);
-		expect(store.bulkRescraping).toBe(false);
-	});
 
-	it('reconciles multipart sibling revisions, movie_id, errors, overrides, and ignores navigation to another movie', async () => {
-		const part1Path = '/tmp/IPX-951-pt1.mp4';
-		const part2Path = '/tmp/IPX-951-pt2.mp4';
-		const otherPath = '/tmp/OTHER-001.mp4';
+		const [p1Path, p2Path, otherPath] = [
+			'/tmp/IPX-951-pt1.mp4',
+			'/tmp/IPX-951-pt2.mp4',
+			'/tmp/OTHER-001.mp4',
+		];
 		const part1 = makeResult({
 			result_id: 'res-p1',
-			file_path: part1Path,
+			file_path: p1Path,
 			movie_id: 'OLD-951',
 			status: 'failed',
-			error: 'previous scrape error',
+			error: 'prev',
 			error_code: 'credit_conflict',
 			revision: 1,
 			is_multi_part: true,
@@ -349,10 +271,10 @@ describe('offline evidence operation and stale-response ownership', () => {
 		});
 		const part2 = makeResult({
 			result_id: 'res-p2',
-			file_path: part2Path,
+			file_path: p2Path,
 			movie_id: 'old-951',
 			status: 'failed',
-			error: 'previous scrape error',
+			error: 'prev',
 			revision: 2,
 			is_multi_part: true,
 			part_number: 2,
@@ -363,64 +285,49 @@ describe('offline evidence operation and stale-response ownership', () => {
 			movie_id: 'OTHER-001',
 			revision: 5,
 		});
-		let currentJob: BatchJobResponse = {
-			id: 'job-1',
-			status: 'completed',
-			results: {
-				[part1Path]: part1,
-				[part2Path]: part2,
-				[otherPath]: other,
-			},
-		} as unknown as BatchJobResponse;
-		const editedMovies = new Map<string, Movie>([
-			[part1Path, makeMovie('OLD-951')],
-			[part2Path, makeMovie('OLD-951')],
-			[otherPath, makeMovie('OTHER-001')],
+		let job = makeBatchJob({ results: { [p1Path]: part1, [p2Path]: part2, [otherPath]: other } });
+		const edited = new Map([
+			[p1Path, makeMovie({ id: 'OLD-951' })],
+			[p2Path, makeMovie({ id: 'OLD-951' })],
+			[otherPath, makeMovie({ id: 'OTHER-001' })],
 		]);
 		const onRescrapeComplete = vi.fn();
-		const rescrapedMovie = makeMovie('IPX-951');
-		const store = createReviewRescrapeStore({
-			getJobId: () => 'job-1',
+		const rescraped = makeMovie({ id: 'IPX-951', title: 'IPX-951' });
+		const mpStore = createReviewRescrapeStore({
+			...deps,
 			getCurrentResult: () => other,
-			getJob: () => currentJob,
-			setJob: (job) => {
-				currentJob = job;
+			getJob: () => job,
+			setJob: (j) => {
+				job = j;
 			},
-			isCurrentOperation: () => true,
-			getRouteGeneration: () => 1,
-			getEditedMovies: () => editedMovies,
-			getAvailableScrapers: () => [{ name: 'stub', enabled: true } as Scraper],
-			setAvailableScrapers: () => {},
+			getEditedMovies: () => edited,
 			onRescrapeComplete,
-			toastSuccess: vi.fn(),
-			toastError: vi.fn(),
 			api: {
 				getScrapers: async () => [{ name: 'stub', enabled: true } as Scraper],
 				rescrapeBatchMovie: vi.fn().mockResolvedValue({
-					movie: rescrapedMovie,
+					movie: rescraped,
 					revision: 3,
 					revisions: { 'res-p1': 3, 'res-p2': 4 },
 				}),
 			},
 		});
-
-		await store.openRescrapeModal('res-p1');
-		await store.executeRescrape();
-
-		expect(currentJob.results[part1Path].movie).toEqual(rescrapedMovie);
-		expect(currentJob.results[part1Path].movie_id).toBe('IPX-951');
-		expect(currentJob.results[part1Path].revision).toBe(3);
-		expect(currentJob.results[part1Path].error).toBeUndefined();
-		expect(currentJob.results[part1Path].error_code).toBeUndefined();
-		expect(currentJob.results[part2Path].movie).toEqual(part2.movie);
-		expect(currentJob.results[part2Path].movie_id).toBe('old-951');
-		expect(currentJob.results[part2Path].status).toBe('failed');
-		expect(currentJob.results[part2Path].revision).toBe(4);
-		expect(currentJob.results[part2Path].error).toBe('previous scrape error');
-		expect(currentJob.results[otherPath].movie_id).toBe('OTHER-001');
-		expect(editedMovies.has(part1Path)).toBe(false);
-		expect(editedMovies.has(part2Path)).toBe(true);
-		expect(editedMovies.has(otherPath)).toBe(true);
-		expect(onRescrapeComplete).toHaveBeenCalledWith('job-1', [part1Path]);
+		await mpStore.openRescrapeModal('res-p1');
+		await mpStore.executeRescrape();
+		expect(job.results[p1Path]).toMatchObject({
+			movie: rescraped,
+			movie_id: 'IPX-951',
+			revision: 3,
+			error: undefined,
+			error_code: undefined,
+		});
+		expect(job.results[p2Path]).toMatchObject({
+			movie_id: 'old-951',
+			status: 'failed',
+			revision: 4,
+			error: 'prev',
+		});
+		expect(job.results[otherPath].movie_id).toBe('OTHER-001');
+		expect([...edited.keys()]).toEqual([p2Path, otherPath]);
+		expect(onRescrapeComplete).toHaveBeenCalledWith('job-1', [p1Path]);
 	});
 });

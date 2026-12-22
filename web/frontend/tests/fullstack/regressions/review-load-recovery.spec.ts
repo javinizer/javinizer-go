@@ -1,11 +1,3 @@
-/**
- * Review load recovery regressions.
- *
- * These tests use the real full-stack backend for setup and successful paths.
- * The only page.route exception is deterministic failure/hold injection for
- * GET /api/v1/batch/:jobId?include_data=true; successful API responses are
- * never fulfilled by the test.
- */
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { submitScrape, loginAgainstRealBackend } from '../helpers/api';
 import { waitForJobCompletion } from '../helpers/jobs';
@@ -27,12 +19,6 @@ async function createCompletedJob(request: APIRequestContext, movieId: string): 
 }
 
 async function navigateClientSideToReview(page: Page, jobId: string): Promise<void> {
-	// Register the URL waiter before clicking: under CI the click can commit the
-	// route before page.evaluate resolves, which would otherwise miss the event.
-	// Client-side navigation is committed before the new route's data is
-	// necessarily settled. Waiting for the document `load` event can deadlock
-	// this regression because it intentionally holds the previous route's
-	// request until navigation has committed and teardown can abort it.
 	await Promise.all([
 		page.waitForURL(`**/review/${jobId}`, { waitUntil: 'commit' }),
 		page.evaluate((url) => {
@@ -123,9 +109,7 @@ test.describe('review load recovery', () => {
 			}
 			try {
 				await route.continue();
-			} catch {
-				// The initial A request is expected to be aborted by route teardown.
-			}
+			} catch {}
 		});
 
 		try {

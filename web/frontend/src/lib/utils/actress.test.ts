@@ -17,61 +17,63 @@ describe('formatActressName', () => {
 			name: 'both names present, first-name order',
 			actress: { first_name: 'Sara', last_name: 'Aoyama' },
 			firstNameOrder: true,
-			want: 'Sara Aoyama'
+			want: 'Sara Aoyama',
 		},
 		{
 			name: 'both names present, last-name order',
 			actress: { first_name: 'Sara', last_name: 'Aoyama' },
 			firstNameOrder: false,
-			want: 'Aoyama Sara'
+			want: 'Aoyama Sara',
 		},
 		{
 			name: 'only first name, first-name order',
 			actress: { first_name: 'Sara', last_name: '' },
 			firstNameOrder: true,
-			want: 'Sara'
+			want: 'Sara',
 		},
 		{
 			name: 'only first name, last-name order',
 			actress: { first_name: 'Sara', last_name: '' },
 			firstNameOrder: false,
-			want: 'Sara'
+			want: 'Sara',
 		},
 		{
 			name: 'only last name, first-name order',
 			actress: { first_name: '', last_name: 'Aoyama' },
 			firstNameOrder: true,
-			want: 'Aoyama'
+			want: 'Aoyama',
 		},
 		{
 			name: 'only last name, last-name order',
 			actress: { first_name: '', last_name: 'Aoyama' },
 			firstNameOrder: false,
-			want: 'Aoyama'
+			want: 'Aoyama',
 		},
 		{
 			name: 'no names, japanese_name present',
 			actress: { first_name: '', last_name: '', japanese_name: '青山 sarah' },
 			firstNameOrder: false,
-			want: '青山 sarah'
+			want: '青山 sarah',
 		},
 		{
 			name: 'no names, no japanese_name',
 			actress: { first_name: '', last_name: '', japanese_name: '' },
 			firstNameOrder: false,
-			want: 'Unknown'
+			want: 'Unknown',
 		},
 		{
 			name: 'no names, no japanese_name, first-name order',
 			actress: { first_name: '', last_name: '', japanese_name: '' },
 			firstNameOrder: true,
-			want: 'Unknown'
-		}
+			want: 'Unknown',
+		},
 	];
 
 	for (const tc of cases) {
 		it(tc.name, () => {
-			expect(formatActressName(makeActress(tc.actress), { firstNameOrder: tc.firstNameOrder })).toBe(tc.want);
+			expect(
+				formatActressName(makeActress(tc.actress), { firstNameOrder: tc.firstNameOrder }),
+			).toBe(tc.want);
 		});
 	}
 
@@ -81,47 +83,63 @@ describe('formatActressName', () => {
 			first_name: 'Sara',
 			last_name: 'Aoyama',
 			japanese_name: '',
-			thumb_url: 'http://example.com/x.jpg'
+			thumb_url: 'http://example.com/x.jpg',
 		};
 		expect(formatActressName(actress, { firstNameOrder: true })).toBe('Sara Aoyama');
 	});
 
-	// japaneseNames flag — mirrors backend models.FormatActressName JapaneseNames
-	// branch (internal/models/actress_format.go:27-29): when true and a
-	// japanese_name is present it takes precedence over first/last ordering.
 	it('japaneseNames=true prefers japanese_name over romanized', () => {
-		const actress = makeActress({ first_name: 'Sara', last_name: 'Aoyama', japanese_name: '青山 sarah' });
-		expect(formatActressName(actress, { firstNameOrder: true, japaneseNames: true })).toBe('青山 sarah');
-		expect(formatActressName(actress, { firstNameOrder: false, japaneseNames: true })).toBe('青山 sarah');
+		const actress = makeActress({
+			first_name: 'Sara',
+			last_name: 'Aoyama',
+			japanese_name: '青山 sarah',
+		});
+		expect(formatActressName(actress, { firstNameOrder: true, japaneseNames: true })).toBe(
+			'青山 sarah',
+		);
+		expect(formatActressName(actress, { firstNameOrder: false, japaneseNames: true })).toBe(
+			'青山 sarah',
+		);
 	});
 
 	it('japaneseNames=true with only romanized falls back to romanized (order still applies)', () => {
 		expect(
 			formatActressName(makeActress({ first_name: 'Sara', last_name: 'Aoyama' }), {
 				firstNameOrder: true,
-				japaneseNames: true
-			})
+				japaneseNames: true,
+			}),
 		).toBe('Sara Aoyama');
 		expect(
 			formatActressName(makeActress({ first_name: 'Sara', last_name: 'Aoyama' }), {
 				firstNameOrder: false,
-				japaneseNames: true
-			})
+				japaneseNames: true,
+			}),
 		).toBe('Aoyama Sara');
 	});
 
 	it('japaneseNames=false with both names returns romanized (unaffected)', () => {
-		const actress = makeActress({ first_name: 'Sara', last_name: 'Aoyama', japanese_name: '青山 sarah' });
-		expect(formatActressName(actress, { firstNameOrder: true, japaneseNames: false })).toBe('Sara Aoyama');
-		expect(formatActressName(actress, { firstNameOrder: false, japaneseNames: false })).toBe('Aoyama Sara');
+		const actress = makeActress({
+			first_name: 'Sara',
+			last_name: 'Aoyama',
+			japanese_name: '青山 sarah',
+		});
+		expect(formatActressName(actress, { firstNameOrder: true, japaneseNames: false })).toBe(
+			'Sara Aoyama',
+		);
+		expect(formatActressName(actress, { firstNameOrder: false, japaneseNames: false })).toBe(
+			'Aoyama Sara',
+		);
 	});
 
 	it('japaneseNames=true with only japanese_name returns japanese_name', () => {
 		expect(
-			formatActressName(makeActress({ first_name: '', last_name: '', japanese_name: '青山 sarah' }), {
-				firstNameOrder: false,
-				japaneseNames: true
-			})
+			formatActressName(
+				makeActress({ first_name: '', last_name: '', japanese_name: '青山 sarah' }),
+				{
+					firstNameOrder: false,
+					japaneseNames: true,
+				},
+			),
 		).toBe('青山 sarah');
 	});
 });

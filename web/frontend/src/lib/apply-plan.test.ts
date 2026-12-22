@@ -90,14 +90,11 @@ describe('apply plan', () => {
 		});
 		expect(setMergeStrategies(preset, 'prefer-nfo', 'merge').merge?.source_preset).toBeUndefined();
 
-		// Round-6 review pin: summaries render LOCALIZED strategy labels, never
-		// raw enum identifiers (regression: "prefer-scraper" leaked into the UI).
 		const summary = applyPlanSummary(preset);
 		const mergeLine = summary.find((l: string) => l.startsWith('Existing metadata:'));
 		expect(mergeLine).toContain('Prefer Scraped');
 		expect(mergeLine).toContain('Replace');
 		expect(mergeLine).not.toContain('prefer-scraper');
-		// Unknown forward-compat values pass through identifiably.
 		expect(scalarStrategyLabel('future-strategy' as never)).toBe('future-strategy');
 	});
 

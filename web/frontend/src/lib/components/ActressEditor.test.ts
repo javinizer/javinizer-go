@@ -1,61 +1,90 @@
-import { fireEvent, render, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '$lib/api/client';
+import type { Actress, Movie } from '$lib/api/types';
+import { alertDialog } from '$lib/stores/dialog.svelte';
+import * as m from '$lib/paraglide/messages';
+import { deferred } from '$lib/test-fixtures';
 import ActressEditor from './ActressEditor.svelte';
 
-const config = vi.hoisted(() => ({ output: {} as Record<string, string | boolean> }));
-vi.mock('$lib/query/queries', () => ({
-	createConfigQuery: () => ({ data: config }),
-}));
+const config = vi.hoisted(() => ({ output: {} as Record<string, string | boolean>, metadata: {} }));
+vi.mock('$lib/query/queries', () => ({ createConfigQuery: () => ({ data: config }) }));
+vi.mock('$lib/stores/dialog.svelte', () => ({ alertDialog: vi.fn(), confirmDialog: vi.fn() }));
 
-describe('ActressEditor production persistence', () => {
-	beforeEach(() => {
-		Object.defineProperty(Element.prototype, 'animate', {
-			configurable: true,
-			value: () => ({ cancel: vi.fn(), finished: Promise.resolve(), onfinish: null }),
-		});
-		// jsdom has no Web Animations API: the cast grid's flip animation probes
-		// element.getAnimations() when a keyed item is replaced.
-		Object.defineProperty(Element.prototype, 'getAnimations', {
-			configurable: true,
-			value: () => [],
-		});
-	});
+const alice = { id: 71, first_name: 'Alice', last_name: 'Example' };
+const betty = { id: 72, first_name: 'Betty', last_name: 'Sample' };
+const clara = { id: 73, first_name: 'Clara', last_name: 'Other' };
+const a = { id: 1, first_name: 'Zoe', last_name: 'Abe' };
+const b = { id: 2, first_name: 'Amy', last_name: 'Bell' };
+const c = { id: 3, japanese_name: '花' };
+const cast: Movie = {
+	id: 'movie',
+	title: 'Movie',
+	cast_version: 'v1',
+	actresses: [a, b, c],
+	credits: [
+		{ id: 11, actress_id: 1, order_index: 2 },
+		{ id: 12, actress_id: 2, order_index: 0 },
+		{ id: 13, actress_id: 3, order_index: 1 },
+	],
+};
 
-	afterEach(() => {
-		vi.restoreAllMocks();
-		config.output = {};
-	});
+const creditMovie = (override_name = '', user_override = false) => ({
+	id: 'movie-draft',
+	title: 'Movie',
+	actresses: [{ id: 7, first_name: 'Shared', last_name: 'Identity' }],
+	credits: [{ id: 41, actress_id: 7, override_name, user_override }],
+});
 
-	const a = { id: 1, first_name: 'Zoe', last_name: 'Abe' };
-	const b = { id: 2, first_name: 'Amy', last_name: 'Bell' };
-	const c = { id: 3, japanese_name: '花' };
-	const cast = {
-		id: 'movie',
-		title: 'Movie',
-		cast_version: 'v1',
-		actresses: [a, b, c],
-		credits: [
-			{ id: 11, actress_id: 1, order_index: 2 },
-			{ id: 12, actress_id: 2, order_index: 0 },
-			{ id: 13, actress_id: 3, order_index: 1 },
-		],
-	};
+type View = ReturnType<typeof render<typeof ActressEditor>>;
+const btn = (view: View, name: string | RegExp, index?: number) => {
+	if (index === undefined) return view.getByRole('button', { name }) as HTMLButtonElement;
+	const list = view.getAllByRole('button', { name }) as HTMLButtonElement[];
+	return index < 0 ? list.at(index)! : list[index];
+};
+const fieldVal = (view: View, label: string | RegExp) =>
+	(view.getByLabelText(label) as HTMLInputElement).value;
+const setField = (view: View, label: string | RegExp, value: string) =>
+	fireEvent.input(view.getByLabelText(label), { target: { value } });
+const openOverride = (view: View, index?: number) =>
+	fireEvent.click(btn(view, 'This movie only', index));
+const setOverride = (view: View, value: string) => setField(view, 'Name for this movie', value);
+const overrideVal = (view: View) => fieldVal(view, 'Name for this movie');
+const openModal = (view: View, edit: boolean) =>
+	fireEvent.click(edit ? btn(view, 'Edit Actress', 0) : btn(view, 'Add Actress', 0));
+const saveModal = (view: View, edit: boolean) =>
+	fireEvent.click(edit ? btn(view, 'Save Changes', -1) : btn(view, 'Add Actress', -1));
+async function selectCatalog(view: View, actress: Actress) {
+	await fireEvent.focus(view.getByPlaceholderText(/Type to search actresses/));
+	await fireEvent.click(
+		await view.findByText(`${actress.last_name} ${actress.first_name}`, { selector: 'button p' }),
+	);
+}
 
+beforeEach(() => {
+	vi.spyOn(apiClient.actresses, 'getAliasGroup').mockResolvedValue({ canonical: '', names: [] });
+	vi.spyOn(apiClient, 'searchActresses').mockResolvedValue([]);
+});
+
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+	vi.clearAllMocks();
+	config.output = {};
+});
+
+describe('ActressEditor ordering and modal edits', () => {
 	it('moves in source order via keyboard and buttons without losing the open draft', async () => {
 		const onUpdate = vi.fn();
 		const onPersistEdits = vi.fn();
 		const original = structuredClone(cast);
 		const view = render(ActressEditor, { movie: cast, onUpdate, onPersistEdits });
-		const button = (name: string) => view.getByRole('button', { name }) as HTMLButtonElement;
-		expect(button('Move up Bell Amy').disabled).toBe(true);
-		expect(button('Move down Abe Zoe').disabled).toBe(true);
-		await fireEvent.click(view.getAllByRole('button', { name: 'This movie only' })[0]);
-		await fireEvent.input(view.getByLabelText('Name for this movie'), {
-			target: { value: 'Draft' },
-		});
+		expect(btn(view, 'Move up Bell Amy').disabled).toBe(true);
+		expect(btn(view, 'Move down Abe Zoe').disabled).toBe(true);
+		await openOverride(view, 0);
+		await setOverride(view, 'Draft');
 		expect(onUpdate).not.toHaveBeenCalled();
-		await fireEvent.keyDown(button('Move down Bell Amy'), { key: 'ArrowDown' });
+		await fireEvent.keyDown(btn(view, 'Move down Bell Amy'), { key: 'ArrowDown' });
 		expect(onUpdate).toHaveBeenCalledWith({
 			...cast,
 			actresses: [c, b, a],
@@ -64,7 +93,7 @@ describe('ActressEditor production persistence', () => {
 		expect(onPersistEdits).toHaveBeenCalledOnce();
 		await view.rerender({ movie: onUpdate.mock.lastCall![0] });
 		expect(view.getByDisplayValue('Draft').closest('li')).toBe(view.getAllByRole('listitem')[1]);
-		await fireEvent.click(button('Move up Bell Amy'));
+		await fireEvent.click(btn(view, 'Move up Bell Amy'));
 		expect(onUpdate).toHaveBeenLastCalledWith({
 			...cast,
 			actresses: [b, c, a],
@@ -73,11 +102,11 @@ describe('ActressEditor production persistence', () => {
 		expect(cast).toEqual(original);
 	});
 
-	it('uses saved manual ranks before automatic order and resets to the original credits', async () => {
+	it('uses saved manual ranks before automatic order and resets to original credits', async () => {
 		config.output = { actress_sort_order: 'alphabetical_desc' };
 		const movie = {
 			...cast,
-			credits: [{ ...cast.credits[0], manual_order: 0 }, ...cast.credits.slice(1)],
+			credits: [{ ...cast.credits![0], manual_order: 0 }, ...cast.credits!.slice(1)],
 		};
 		const onUpdate = vi.fn();
 		const view = render(ActressEditor, { movie, onUpdate });
@@ -88,7 +117,7 @@ describe('ActressEditor production persistence', () => {
 			'Drag to reorder 花',
 		]);
 		expect(onUpdate).not.toHaveBeenCalled();
-		await fireEvent.click(view.getByRole('button', { name: 'Reset order' }));
+		await fireEvent.click(btn(view, 'Reset order'));
 		expect(onUpdate).toHaveBeenCalledWith({
 			...movie,
 			actresses: [b, c, a],
@@ -111,13 +140,13 @@ describe('ActressEditor production persistence', () => {
 		const view = render(ActressEditor, { movie, onUpdate });
 		expect(view.getAllByRole('listitem')[0].textContent).toContain('Ann abe');
 		expect(onUpdate).not.toHaveBeenCalled();
-		await fireEvent.click(view.getByRole('button', { name: 'Z–A' }));
+		await fireEvent.click(btn(view, 'Z–A'));
 		expect(onUpdate).toHaveBeenCalledWith({
 			...movie,
 			actresses: [b, a, tie, earlier, c],
 			actress_order: 'manual',
 		});
-		await fireEvent.click(view.getByRole('button', { name: 'A–Z' }));
+		await fireEvent.click(btn(view, 'A–Z'));
 		expect(onUpdate).toHaveBeenLastCalledWith({
 			...movie,
 			actresses: [earlier, a, tie, b, c],
@@ -125,47 +154,45 @@ describe('ActressEditor production persistence', () => {
 		});
 	});
 
-	it('edits the displayed actress without submitting automatic order as a cast change', async () => {
-		vi.spyOn(apiClient, 'searchActresses').mockResolvedValue([]);
+	it('edits displayed actress without submitting automatic order and handles drag/lock guards', async () => {
 		config.output = { actress_sort_order: 'alphabetical_desc' };
 		const onUpdate = vi.fn();
 		const view = render(ActressEditor, { movie: cast, onUpdate });
-		await fireEvent.click(view.getAllByRole('button', { name: 'Edit Actress' })[0]);
+		await openModal(view, true);
 		expect(view.getByRole('dialog').getAttribute('aria-modal')).toBe('true');
-		await fireEvent.input(view.getByLabelText(/First Name/), { target: { value: 'Changed' } });
-		await fireEvent.click(view.getByRole('button', { name: 'Save Changes' }));
+		await setField(view, /First Name/, 'Changed');
+		await saveModal(view, true);
 		expect(onUpdate).toHaveBeenCalledWith({
 			...cast,
 			actresses: [a, { ...b, first_name: 'Changed' }, c],
 		});
-	});
+		view.unmount();
 
-	it('accepts only a local drag and blocks moves during save or organization', async () => {
-		const onUpdate = vi.fn();
-		const view = render(ActressEditor, { movie: cast, onUpdate });
-		const grip = view.getByLabelText('Drag to reorder Bell Amy');
-		const target = view.getByText('Abe Zoe');
+		config.output = {};
+		const onDragUpdate = vi.fn();
+		const dragView = render(ActressEditor, { movie: cast, onUpdate: onDragUpdate });
+		const grip = dragView.getByLabelText('Drag to reorder Bell Amy');
+		const target = dragView.getByText('Abe Zoe');
 		await fireEvent.drop(target);
 		await fireEvent.dragStart(grip);
 		await fireEvent.dragOver(target);
-		expect(onUpdate).not.toHaveBeenCalled();
+		expect(onDragUpdate).not.toHaveBeenCalled();
 		await fireEvent.drop(target);
-		expect(onUpdate).toHaveBeenCalledWith({
+		expect(onDragUpdate).toHaveBeenCalledWith({
 			...cast,
 			actresses: [c, a, b],
 			actress_order: 'manual',
 		});
-		await view.rerender({ savingEdits: true });
+		await dragView.rerender({ savingEdits: true });
 		expect(grip.draggable).toBe(false);
-		await fireEvent.click(view.getByRole('button', { name: 'A–Z' }));
-		await view.rerender({ savingEdits: false, organizing: true });
+		await fireEvent.click(btn(dragView, 'A–Z'));
+		await dragView.rerender({ savingEdits: false, organizing: true });
 		await fireEvent.dragStart(grip);
 		await fireEvent.drop(target);
-		expect(onUpdate).toHaveBeenCalledOnce();
+		expect(onDragUpdate).toHaveBeenCalledOnce();
 	});
 
-	it('emits the authoritative cast generation with metadata when adding an actress', async () => {
-		vi.spyOn(apiClient, 'searchActresses').mockResolvedValue([]);
+	it('emits authoritative cast generation when adding and tracks explicit thumbnail edits', async () => {
 		const onUpdate = vi.fn();
 		const onPersistEdits = vi.fn();
 		const movie = {
@@ -175,166 +202,155 @@ describe('ActressEditor production persistence', () => {
 			cropped_poster_url: 'https://example.test/crop.jpg',
 			actresses: [],
 		};
-
 		const view = render(ActressEditor, { movie, onUpdate, onPersistEdits });
-		await fireEvent.click(view.getAllByRole('button', { name: /Add Actress/i })[0]);
-		const firstName = await view.findByLabelText(/First Name/i);
-		await fireEvent.input(firstName, { target: { value: 'New' } });
-		const addButtons = view.getAllByRole('button', { name: /Add Actress/i });
-		await fireEvent.click(addButtons[addButtons.length - 1]);
-
+		await openModal(view, false);
+		await setField(view, /First Name/i, 'New');
+		await saveModal(view, false);
 		await waitFor(() => expect(onUpdate).toHaveBeenCalled());
-		const updatedMovie = onUpdate.mock.lastCall?.[0];
-		expect(updatedMovie).toMatchObject({
+		expect(onUpdate.mock.lastCall![0]).toMatchObject({
 			cast_version: 'cast-v4',
 			title: 'Canonical title',
 			cropped_poster_url: 'https://example.test/crop.jpg',
+			actresses: [expect.objectContaining({ first_name: 'New' })],
 		});
-		expect(updatedMovie.actresses).toEqual([expect.objectContaining({ first_name: 'New' })]);
 		expect(onPersistEdits).toHaveBeenCalledOnce();
-	});
+		view.unmount();
 
-	it('sets a movie-specific name with the matched credit id and shows the indicator', async () => {
-		const updateOverride = vi.spyOn(apiClient, 'updateCreditOverride').mockResolvedValue();
-		const movie = {
-			id: 'movie-1',
-			title: 'Movie',
-			actresses: [{ id: 7, first_name: 'Shared', last_name: 'Identity' }],
-			credits: [{ id: 41, actress_id: 7, override_name: '', user_override: false }],
-		};
-
-		const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-		expect(view.queryByText('Movie-specific name')).toBeNull();
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		await fireEvent.input(view.getByLabelText('Name for this movie'), {
-			target: { value: 'Stage Name' },
+		const onThumb = vi.fn();
+		const thumbView = render(ActressEditor, {
+			movie: {
+				id: 'movie-thumb',
+				title: 'Movie',
+				cast_version: 'cast-v9',
+				actresses: [
+					{
+						id: 3,
+						first_name: 'Shared',
+						last_name: 'Identity',
+						thumb_url: 'https://old.test/thumb.jpg',
+					},
+				],
+			},
+			onUpdate: onThumb,
 		});
-		await fireEvent.click(view.getByRole('button', { name: 'Set name' }));
+		await openModal(thumbView, true);
+		await setField(thumbView, /Thumbnail URL/i, 'https://new.test/thumb.jpg');
+		await saveModal(thumbView, true);
+		await waitFor(() => expect(onThumb).toHaveBeenCalled());
+		expect(onThumb.mock.lastCall![0].actresses[0]).toMatchObject({
+			thumb_url: 'https://new.test/thumb.jpg',
+			thumb_edited: true,
+		});
+		thumbView.unmount();
 
-		await waitFor(() => expect(updateOverride).toHaveBeenCalledWith(41, 'Stage Name', true));
-		expect(await view.findByText('Movie-specific name')).toBeTruthy();
+		vi.mocked(apiClient.searchActresses).mockResolvedValue([
+			{ id: 9, first_name: 'Other', last_name: 'Identity', thumb_url: 'https://b.test/thumb.jpg' },
+		]);
+		const onRebase = vi.fn();
+		const rebaseView = render(ActressEditor, {
+			movie: {
+				id: 'movie-thumb-baseline',
+				title: 'Movie',
+				actresses: [
+					{
+						id: 3,
+						first_name: 'First',
+						last_name: 'Actress',
+						thumb_url: 'https://a.test/thumb.jpg',
+					},
+				],
+			},
+			onUpdate: onRebase,
+		});
+		await openModal(rebaseView, true);
+		await fireEvent.focus(rebaseView.getByPlaceholderText(/Type to search actresses/i));
+		await fireEvent.click(await rebaseView.findByText('Identity Other'));
+		await setField(rebaseView, /Thumbnail URL/i, 'https://new.test/thumb.jpg');
+		await setField(rebaseView, /Thumbnail URL/i, 'https://b.test/thumb.jpg');
+		await saveModal(rebaseView, true);
+		await waitFor(() => expect(onRebase).toHaveBeenCalled());
+		expect(onRebase.mock.lastCall![0].actresses[0]).toMatchObject({
+			id: 9,
+			thumb_url: 'https://b.test/thumb.jpg',
+			thumb_edited: false,
+		});
 	});
+});
 
-	it('shows an existing movie override and clears it explicitly', async () => {
-		const updateOverride = vi.spyOn(apiClient, 'updateCreditOverride').mockResolvedValue();
-		const movie = {
-			id: 'movie-1',
-			title: 'Movie',
-			actresses: [{ id: 7, first_name: 'Shared', last_name: 'Identity' }],
-			credits: [{ id: 41, actress_id: 7, override_name: 'Movie Name', user_override: true }],
-		};
-
-		const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-		expect(view.getByText('Movie-specific name')).toBeTruthy();
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-			'Movie Name',
-		);
-		await fireEvent.click(view.getByRole('button', { name: 'Clear override' }));
-
-		await waitFor(() => expect(updateOverride).toHaveBeenCalledWith(41, '', false));
-		await waitFor(() => expect(view.queryByText('Movie-specific name')).toBeNull());
-	});
-
-	it('hides the movie-only control when the actress has no credit id', () => {
-		const movie = {
-			id: 'movie-1',
-			title: 'Movie',
-			actresses: [{ id: 7, first_name: 'Shared', last_name: 'Identity' }],
-			credits: [{ actress_id: 7 }],
-		};
-
-		const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-		expect(view.queryByRole('button', { name: 'This movie only' })).toBeNull();
-	});
-	it('refreshes authoritative movie state after persisting an override without creating an edit', async () => {
+describe('ActressEditor movie-specific credit overrides', () => {
+	it('sets, shows, clears, refreshes, and hides override control when credit id is missing', async () => {
 		const updateOverride = vi.spyOn(apiClient, 'updateCreditOverride').mockResolvedValue();
 		const onUpdate = vi.fn();
 		const onCreditOverridePersisted = vi.fn().mockResolvedValue(undefined);
-		const movie = {
-			id: 'movie-sync',
-			code: 'MOVIE-SYNC',
-			title: 'Movie',
-			actresses: [{ id: 9, first_name: 'Shared', last_name: 'Identity' }],
-			credits: [{ id: 51, actress_id: 9, override_name: '', user_override: false }],
-		};
-
+		const movie = { ...creditMovie(), id: 'movie-sync', code: 'MOVIE-SYNC' };
 		const view = render(ActressEditor, { movie, onUpdate, onCreditOverridePersisted });
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		await fireEvent.input(view.getByLabelText('Name for this movie'), {
-			target: { value: 'Movie Only' },
-		});
-		const save = view.getAllByRole('button', { name: 'Set name' });
-		await fireEvent.click(save[save.length - 1]);
-
-		await waitFor(() => expect(updateOverride).toHaveBeenCalledWith(51, 'Movie Only', true));
+		expect(view.queryByText('Movie-specific name')).toBeNull();
+		await openOverride(view);
+		await setOverride(view, 'Stage Name');
+		await fireEvent.click(btn(view, 'Set name', -1));
+		await waitFor(() => expect(updateOverride).toHaveBeenCalledWith(41, 'Stage Name', true));
 		await waitFor(() => expect(onCreditOverridePersisted).toHaveBeenCalledWith('MOVIE-SYNC'));
 		expect(onUpdate).not.toHaveBeenCalled();
-		expect(view.getByText('Movie-specific name')).toBeTruthy();
+		expect(await view.findByText('Movie-specific name')).toBeTruthy();
 
 		await view.rerender({
 			movie: {
 				...movie,
-				credits: [{ id: 51, actress_id: 9, override_name: 'Movie Only', user_override: true }],
+				credits: [{ id: 41, actress_id: 7, override_name: 'Stage Name', user_override: true }],
 			},
 			onUpdate,
 			onCreditOverridePersisted,
 		});
-		expect(view.getByText('Movie-specific name')).toBeTruthy();
-	});
+		expect(overrideVal(view)).toBe('Stage Name');
+		await fireEvent.click(btn(view, 'Clear override'));
+		await waitFor(() => expect(updateOverride).toHaveBeenCalledWith(41, '', false));
+		await waitFor(() => expect(view.queryByText('Movie-specific name')).toBeNull());
+		view.unmount();
 
-	const creditMovie = () => ({
-		id: 'movie-draft',
-		title: 'Movie',
-		actresses: [{ id: 7, first_name: 'Shared', last_name: 'Identity' }],
-		credits: [{ id: 41, actress_id: 7, override_name: '', user_override: false }],
+		const noCredit = render(ActressEditor, {
+			movie: {
+				id: 'movie-1',
+				title: 'Movie',
+				actresses: [{ id: 7, first_name: 'Shared' }],
+				credits: [{ actress_id: 7 }],
+			},
+			onUpdate: vi.fn(),
+		});
+		expect(noCredit.queryByRole('button', { name: 'This movie only' })).toBeNull();
 	});
 
 	it.each(['refresh clone', 'scalar edit'])(
-		'preserves an open dirty draft across a %s',
+		'preserves open dirty draft across a %s',
 		async (change) => {
 			const movie = creditMovie();
 			const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-			await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-			await fireEvent.input(view.getByLabelText('Name for this movie'), {
-				target: { value: 'Unsaved stage name' },
-			});
+			await openOverride(view);
+			await setOverride(view, 'Unsaved stage name');
 			const next =
 				change === 'refresh clone'
-					? { ...JSON.parse(JSON.stringify(movie)), poster_url: 'new-poster.jpg' }
+					? { ...structuredClone(movie), poster_url: 'new-poster.jpg' }
 					: { ...movie, title: 'Updated scalar title' };
 			await view.rerender({ movie: next });
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-				'Unsaved stage name',
-			);
+			expect(overrideVal(view)).toBe('Unsaved stage name');
 		},
 	);
 
 	it.each([false, true])(
-		'rebases a server override change while preserving dirty=%s',
+		'rebases server override change while preserving dirty=%s',
 		async (dirty) => {
 			const movie = creditMovie();
 			const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-			await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-			if (dirty) {
-				await fireEvent.input(view.getByLabelText('Name for this movie'), {
-					target: { value: 'Unsaved stage name' },
-				});
-			}
+			await openOverride(view);
+			if (dirty) await setOverride(view, 'Unsaved stage name');
 			const refreshed = {
 				...movie,
 				credits: [{ ...movie.credits[0], override_name: 'Server name', user_override: true }],
 			};
 			await view.rerender({ movie: refreshed });
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-				dirty ? 'Unsaved stage name' : 'Server name',
-			);
+			expect(overrideVal(view)).toBe(dirty ? 'Unsaved stage name' : 'Server name');
 			expect(view.getByText('Movie-specific name')).toBeTruthy();
-			// Further polling must compare against the newly received baseline.
 			await view.rerender({ movie: { ...refreshed, title: 'Updated title' } });
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-				dirty ? 'Unsaved stage name' : 'Server name',
-			);
+			expect(overrideVal(view)).toBe(dirty ? 'Unsaved stage name' : 'Server name');
 		},
 	);
 
@@ -344,57 +360,31 @@ describe('ActressEditor production persistence', () => {
 		{ clear: false, restoreSubmitted: true },
 		{ clear: true, restoreSubmitted: true },
 	])(
-		'preserves edits typed during a successful override request (clear=$clear, restored=$restoreSubmitted)',
+		'preserves edits typed during successful override request (clear=$clear, restored=$restoreSubmitted)',
 		async ({ clear, restoreSubmitted }) => {
-			let finishRequest!: () => void;
-			const update = vi.spyOn(apiClient, 'updateCreditOverride').mockImplementation(
-				() =>
-					new Promise<void>((resolve) => {
-						finishRequest = resolve;
-					}),
-			);
+			const req = deferred<void>();
+			const update = vi.spyOn(apiClient, 'updateCreditOverride').mockReturnValue(req.promise);
 			const refreshed = vi.fn().mockResolvedValue(undefined);
-			const movie = creditMovie();
-			if (clear)
-				movie.credits[0] = {
-					...movie.credits[0],
-					override_name: 'Existing name',
-					user_override: true,
-				};
+			const movie = creditMovie(clear ? 'Existing name' : '', clear);
 			const view = render(ActressEditor, {
 				movie,
 				onUpdate: vi.fn(),
 				onCreditOverridePersisted: refreshed,
 			});
-			await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
+			await openOverride(view);
 			const submittedDraft = clear ? 'Existing name' : '  Saved name  ';
-			if (!clear) {
-				await fireEvent.input(view.getByLabelText('Name for this movie'), {
-					target: { value: submittedDraft },
-				});
-			}
-			await fireEvent.click(
-				view.getByRole('button', { name: clear ? 'Clear override' : 'Set name' }),
-			);
+			if (!clear) await setOverride(view, submittedDraft);
+			await fireEvent.click(btn(view, clear ? 'Clear override' : 'Set name'));
 			expect(update).toHaveBeenCalledWith(41, clear ? '' : 'Saved name', !clear);
 			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).disabled).toBe(false);
-			await fireEvent.input(view.getByLabelText('Name for this movie'), {
-				target: { value: 'Next unsaved draft' },
-			});
-			if (restoreSubmitted) {
-				await fireEvent.input(view.getByLabelText('Name for this movie'), {
-					target: { value: submittedDraft },
-				});
-			}
-			finishRequest();
+			await setOverride(view, 'Next unsaved draft');
+			if (restoreSubmitted) await setOverride(view, submittedDraft);
+			req.resolve();
 			await waitFor(() => expect(refreshed).toHaveBeenCalled());
 			const expectedDraft = restoreSubmitted ? submittedDraft : 'Next unsaved draft';
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-				expectedDraft,
-			);
+			expect(overrideVal(view)).toBe(expectedDraft);
 			if (clear) expect(view.queryByText('Movie-specific name')).toBeNull();
 			else expect(view.getByText('Movie-specific name')).toBeTruthy();
-			// The following authoritative refresh must keep the newer local draft too.
 			await view.rerender({
 				movie: {
 					...movie,
@@ -407,9 +397,7 @@ describe('ActressEditor production persistence', () => {
 					],
 				},
 			});
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-				expectedDraft,
-			);
+			expect(overrideVal(view)).toBe(expectedDraft);
 			expect(view.queryByRole('alert')).toBeNull();
 		},
 	);
@@ -420,44 +408,23 @@ describe('ActressEditor production persistence', () => {
 		{ clear: false, lostResponse: true },
 		{ clear: true, lostResponse: true },
 	])(
-		'keeps newer baseline-valued input through confirmation ordering (clear=$clear, lost response=$lostResponse)',
+		'keeps newer baseline-valued input through confirmation ordering (clear=$clear, lost=$lostResponse)',
 		async ({ clear, lostResponse }) => {
 			vi.spyOn(console, 'error').mockImplementation(() => {});
-			let resolveRequest!: () => void;
-			let rejectRequest!: (error: Error) => void;
-			vi.spyOn(apiClient, 'updateCreditOverride').mockImplementation(
-				() =>
-					new Promise<void>((resolve, reject) => {
-						resolveRequest = resolve;
-						rejectRequest = reject;
-					}),
-			);
-			const movie = creditMovie();
-			movie.credits[0] = { ...movie.credits[0], override_name: 'Original', user_override: true };
+			const req = deferred<void>();
+			vi.spyOn(apiClient, 'updateCreditOverride').mockReturnValue(req.promise);
+			const movie = creditMovie('Original', true);
 			const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-			await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-			if (!clear)
-				await fireEvent.input(view.getByLabelText('Name for this movie'), {
-					target: { value: 'Submitted' },
-				});
-			await fireEvent.click(
-				view.getByRole('button', { name: clear ? 'Clear override' : 'Set name' }),
-			);
-			await fireEvent.input(view.getByLabelText('Name for this movie'), {
-				target: { value: 'New draft' },
-			});
-			await fireEvent.input(view.getByLabelText('Name for this movie'), {
-				target: { value: 'Original' },
-			});
+			await openOverride(view);
+			if (!clear) await setOverride(view, 'Submitted');
+			await fireEvent.click(btn(view, clear ? 'Clear override' : 'Set name'));
+			await setOverride(view, 'New draft');
+			await setOverride(view, 'Original');
 			if (lostResponse) {
-				rejectRequest(new Error('response lost'));
+				req.reject(new Error('response lost'));
 				await view.findByRole('alert');
 			}
-			// An unchanged server value cannot make newer input clean while the
-			// attempted write remains unconfirmed (including a lost response).
-			await view.rerender({
-				movie: { ...movie, credits: movie.credits.map((credit) => ({ ...credit })) },
-			});
+			await view.rerender({ movie: { ...movie, credits: movie.credits.map((x) => ({ ...x })) } });
 			const confirmed = {
 				...movie,
 				credits: [
@@ -465,55 +432,34 @@ describe('ActressEditor production persistence', () => {
 				],
 			};
 			await view.rerender({ movie: confirmed });
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-				'Original',
-			);
+			expect(overrideVal(view)).toBe('Original');
 			if (!lostResponse) {
-				resolveRequest();
-				await waitFor(() =>
-					expect(
-						(view.getByRole('button', { name: 'Set name' }) as HTMLButtonElement).disabled,
-					).toBe(false),
-				);
+				req.resolve();
+				await waitFor(() => expect(btn(view, 'Set name').disabled).toBe(false));
 			}
 			await view.rerender({
-				movie: { ...confirmed, credits: confirmed.credits.map((credit) => ({ ...credit })) },
+				movie: { ...confirmed, credits: confirmed.credits.map((x) => ({ ...x })) },
 			});
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-				'Original',
-			);
+			expect(overrideVal(view)).toBe('Original');
 			expect(view.queryByRole('alert')).toBeNull();
 		},
 	);
 
 	it.each([false, true])(
-		'rebases a newer draft once its exact value is confirmed (lost response=%s)',
+		'rebases a newer draft once its exact value is confirmed (lost=%s)',
 		async (lostResponse) => {
 			vi.spyOn(console, 'error').mockImplementation(() => {});
-			let resolveRequest!: () => void;
-			let rejectRequest!: (error: Error) => void;
-			vi.spyOn(apiClient, 'updateCreditOverride').mockImplementation(
-				() =>
-					new Promise<void>((resolve, reject) => {
-						resolveRequest = resolve;
-						rejectRequest = reject;
-					}),
-			);
+			const req = deferred<void>();
+			vi.spyOn(apiClient, 'updateCreditOverride').mockReturnValue(req.promise);
 			const movie = creditMovie();
 			const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-			await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-			await fireEvent.input(view.getByLabelText('Name for this movie'), {
-				target: { value: 'Submitted' },
-			});
-			await fireEvent.click(view.getByRole('button', { name: 'Set name' }));
-			await fireEvent.input(view.getByLabelText('Name for this movie'), {
-				target: { value: 'Other draft' },
-			});
-			await fireEvent.input(view.getByLabelText('Name for this movie'), {
-				target: { value: 'Submitted' },
-			});
+			await openOverride(view);
+			await setOverride(view, 'Submitted');
+			await fireEvent.click(btn(view, 'Set name'));
+			await setOverride(view, 'Other draft');
+			await setOverride(view, 'Submitted');
 			if (lostResponse) {
-				rejectRequest(new Error('response lost'));
+				req.reject(new Error('response lost'));
 				await view.findByRole('alert');
 			}
 			await view.rerender({
@@ -523,77 +469,47 @@ describe('ActressEditor production persistence', () => {
 				},
 			});
 			if (!lostResponse) {
-				resolveRequest();
-				await waitFor(() =>
-					expect(
-						(view.getByRole('button', { name: 'Set name' }) as HTMLButtonElement).disabled,
-					).toBe(false),
-				);
+				req.resolve();
+				await waitFor(() => expect(btn(view, 'Set name').disabled).toBe(false));
 			}
-			// An exact confirmed draft is pristine again, so an external clear must
-			// not leave the acknowledged name stuck indefinitely.
-			await view.rerender({
-				movie: { ...movie, credits: movie.credits.map((credit) => ({ ...credit })) },
-			});
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe('');
+			await view.rerender({ movie: { ...movie, credits: movie.credits.map((x) => ({ ...x })) } });
+			expect(overrideVal(view)).toBe('');
 			expect(view.queryByText('Movie-specific name')).toBeNull();
 			expect(view.queryByRole('alert')).toBeNull();
 		},
 	);
 
 	it.each([false, true])(
-		'preserves acknowledged sibling saves when responses arrive out of order (clear first=%s)',
+		'preserves acknowledged sibling saves when responses arrive out of order (clearFirst=%s)',
 		async (clearFirst) => {
 			const pending = new Map<number, () => void>();
 			vi.spyOn(apiClient, 'updateCreditOverride').mockImplementation(
-				(id) =>
-					new Promise<void>((resolve) => {
-						pending.set(id, resolve);
-					}),
+				(id) => new Promise<void>((r) => void pending.set(id, r)),
 			);
-			// Production can resolve this callback without a fresh movie prop when
-			// the GET fails, so acknowledgements must not rely on parent refreshes.
 			const refresh = vi.fn().mockResolvedValue(undefined);
-			const movie = creditMovie();
+			const movie = creditMovie(clearFirst ? 'First old name' : '', clearFirst);
 			movie.actresses.push({ id: 8, first_name: 'Second', last_name: 'Identity' });
 			movie.credits.push({ id: 42, actress_id: 8, override_name: '', user_override: false });
-			if (clearFirst)
-				movie.credits[0] = {
-					...movie.credits[0],
-					override_name: 'First old name',
-					user_override: true,
-				};
 			const view = render(ActressEditor, {
 				movie,
 				onUpdate: vi.fn(),
 				onCreditOverridePersisted: refresh,
 			});
-			await fireEvent.click(view.getAllByRole('button', { name: 'This movie only' })[0]);
-			if (!clearFirst)
-				await fireEvent.input(view.getByLabelText('Name for this movie'), {
-					target: { value: 'First saved name' },
-				});
-			await fireEvent.click(
-				view.getByRole('button', { name: clearFirst ? 'Clear override' : 'Set name' }),
-			);
-			await fireEvent.click(view.getAllByRole('button', { name: 'This movie only' })[1]);
-			await fireEvent.input(view.getByLabelText('Name for this movie'), {
-				target: { value: 'Second saved name' },
-			});
-			await fireEvent.click(view.getByRole('button', { name: 'Set name' }));
+			await openOverride(view, 0);
+			if (!clearFirst) await setOverride(view, 'First saved name');
+			await fireEvent.click(btn(view, clearFirst ? 'Clear override' : 'Set name'));
+			await openOverride(view, 1);
+			await setOverride(view, 'Second saved name');
+			await fireEvent.click(btn(view, 'Set name'));
 			pending.get(42)!();
 			await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
 			pending.get(41)!();
 			await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
 			expect(view.getAllByText('Movie-specific name')).toHaveLength(clearFirst ? 1 : 2);
-			await fireEvent.click(view.getAllByRole('button', { name: 'This movie only' })[0]);
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-				clearFirst ? '' : 'First saved name',
-			);
-			await fireEvent.click(view.getAllByRole('button', { name: 'This movie only' })[1]);
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-				'Second saved name',
-			);
+			await openOverride(view, 0);
+			expect(overrideVal(view)).toBe(clearFirst ? '' : 'First saved name');
+			await openOverride(view, 1);
+			expect(overrideVal(view)).toBe('Second saved name');
 		},
 	);
 
@@ -601,12 +517,9 @@ describe('ActressEditor production persistence', () => {
 		'keeps each pending credit locked when credit%s finishes first',
 		async (firstFinished) => {
 			const pending = new Map<number, () => void>();
-			const update = vi.spyOn(apiClient, 'updateCreditOverride').mockImplementation(
-				(id) =>
-					new Promise<void>((resolve) => {
-						pending.set(id, resolve);
-					}),
-			);
+			const update = vi
+				.spyOn(apiClient, 'updateCreditOverride')
+				.mockImplementation((id) => new Promise<void>((r) => void pending.set(id, r)));
 			const refresh = vi.fn().mockResolvedValue(undefined);
 			const movie = creditMovie();
 			movie.actresses.push({ id: 8, first_name: 'Second', last_name: 'Identity' });
@@ -616,120 +529,71 @@ describe('ActressEditor production persistence', () => {
 				onUpdate: vi.fn(),
 				onCreditOverridePersisted: refresh,
 			});
-			await fireEvent.click(view.getAllByRole('button', { name: 'This movie only' })[0]);
-			await fireEvent.input(view.getByLabelText('Name for this movie'), {
-				target: { value: 'First name' },
-			});
-			await fireEvent.click(view.getByRole('button', { name: 'Set name' }));
-			await fireEvent.click(view.getAllByRole('button', { name: 'This movie only' })[1]);
-			await fireEvent.input(view.getByLabelText('Name for this movie'), {
-				target: { value: 'Second name' },
-			});
-			await fireEvent.click(view.getByRole('button', { name: 'Set name' }));
-			let toggles = view.getAllByRole('button', { name: 'This movie only' }) as HTMLButtonElement[];
-			expect(toggles.map((button) => button.disabled)).toEqual([true, true]);
-			await fireEvent.click(toggles[0]);
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-				'Second name',
-			);
+			await openOverride(view, 0);
+			await setOverride(view, 'First name');
+			await fireEvent.click(btn(view, 'Set name'));
+			await openOverride(view, 1);
+			await setOverride(view, 'Second name');
+			await fireEvent.click(btn(view, 'Set name'));
+			const toggles = () =>
+				view.getAllByRole('button', { name: 'This movie only' }) as HTMLButtonElement[];
+			expect(toggles().map((x) => x.disabled)).toEqual([true, true]);
+			await fireEvent.click(toggles()[0]);
+			expect(overrideVal(view)).toBe('Second name');
 			expect(update).toHaveBeenCalledTimes(2);
 			pending.get(firstFinished)!();
 			await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-			toggles = view.getAllByRole('button', { name: 'This movie only' }) as HTMLButtonElement[];
-			expect(toggles.map((button) => button.disabled)).toEqual(
+			expect(toggles().map((x) => x.disabled)).toEqual(
 				firstFinished === 41 ? [false, true] : [true, false],
 			);
 			pending.get(firstFinished === 41 ? 42 : 41)!();
 			await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
-			expect(
-				(view.getAllByRole('button', { name: 'This movie only' }) as HTMLButtonElement[]).map(
-					(button) => button.disabled,
-				),
-			).toEqual([false, false]);
+			expect(toggles().map((x) => x.disabled)).toEqual([false, false]);
 		},
 	);
 
-	it('rebases an unchanged draft after local edits are reverted without an unconfirmed write', async () => {
-		const movie = creditMovie();
-		movie.credits[0] = { ...movie.credits[0], override_name: 'Original', user_override: true };
-		const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		await fireEvent.input(view.getByLabelText('Name for this movie'), {
-			target: { value: 'Temporary' },
+	it('handles reverted local edits, acknowledged metadata overlays, authoritative reverts, and failed retries', async () => {
+		const m1 = creditMovie('Original', true);
+		const v1 = render(ActressEditor, { movie: m1, onUpdate: vi.fn() });
+		await openOverride(v1);
+		await setOverride(v1, 'Temporary');
+		await setOverride(v1, 'Original');
+		await v1.rerender({
+			movie: { ...m1, credits: [{ ...m1.credits[0], override_name: 'Updated' }] },
 		});
-		await fireEvent.input(view.getByLabelText('Name for this movie'), {
-			target: { value: 'Original' },
-		});
-		await view.rerender({
-			movie: { ...movie, credits: [{ ...movie.credits[0], override_name: 'Updated' }] },
-		});
-		expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe('Updated');
-	});
+		expect(overrideVal(v1)).toBe('Updated');
+		v1.unmount();
 
-	it('keeps an acknowledged save across a metadata overlay with pre-save credits', async () => {
 		vi.spyOn(apiClient, 'updateCreditOverride').mockResolvedValue();
-		const movie = creditMovie();
-		const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		await fireEvent.input(view.getByLabelText('Name for this movie'), {
-			target: { value: 'Saved name' },
-		});
-		await fireEvent.click(view.getByRole('button', { name: 'Set name' }));
-		await waitFor(() => expect(view.getByText('Movie-specific name')).toBeTruthy());
-		await view.rerender({ movie: { ...movie, title: 'Updated title' } });
-		expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-			'Saved name',
-		);
-		expect(view.getByText('Movie-specific name')).toBeTruthy();
-	});
+		const m2 = creditMovie();
+		const v2 = render(ActressEditor, { movie: m2, onUpdate: vi.fn() });
+		await openOverride(v2);
+		await setOverride(v2, 'Saved name');
+		await fireEvent.click(btn(v2, 'Set name'));
+		await waitFor(() => expect(v2.getByText('Movie-specific name')).toBeTruthy());
+		await v2.rerender({ movie: { ...m2, title: 'Updated title' } });
+		expect(overrideVal(v2)).toBe('Saved name');
+		await v2.rerender({ movie: { ...m2, credits: m2.credits.map((x) => ({ ...x })) } });
+		expect(overrideVal(v2)).toBe('');
+		expect(v2.queryByText('Movie-specific name')).toBeNull();
+		v2.unmount();
 
-	it('accepts an authoritative revert to the exact pre-save value', async () => {
-		vi.spyOn(apiClient, 'updateCreditOverride').mockResolvedValue();
-		const movie = creditMovie();
-		const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		await fireEvent.input(view.getByLabelText('Name for this movie'), {
-			target: { value: 'Saved name' },
-		});
-		await fireEvent.click(view.getByRole('button', { name: 'Set name' }));
-		await waitFor(() => expect(view.getByText('Movie-specific name')).toBeTruthy());
-		// Another client clears the override before this component ever receives
-		// a snapshot containing the acknowledged save. Equal values do not mean
-		// a newly supplied server snapshot is stale.
-		await view.rerender({
-			movie: { ...movie, credits: movie.credits.map((credit) => ({ ...credit })) },
-		});
-		expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe('');
-		expect(view.queryByText('Movie-specific name')).toBeNull();
-		await view.rerender({
-			movie: { ...movie, credits: movie.credits.map((credit) => ({ ...credit })) },
-		});
-		expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe('');
-		expect(view.queryByText('Movie-specific name')).toBeNull();
-	});
-
-	it('keeps a failed-save draft and error across unrelated updates, then allows retry', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
-		const save = vi
-			.spyOn(apiClient, 'updateCreditOverride')
-			.mockRejectedValueOnce(new Error('offline'))
-			.mockResolvedValue();
-		const movie = creditMovie();
-		const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		await fireEvent.input(view.getByLabelText('Name for this movie'), {
-			target: { value: 'Retry name' },
-		});
-		await fireEvent.click(view.getByRole('button', { name: 'Set name' }));
-		await view.findByRole('alert');
-		await view.rerender({ movie: { ...movie, title: 'Updated title' } });
-		expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-			'Retry name',
-		);
-		expect(view.getByRole('alert')).toBeTruthy();
-		await fireEvent.click(view.getByRole('button', { name: 'Set name' }));
+		const save = vi.spyOn(apiClient, 'updateCreditOverride');
+		save.mockClear();
+		save.mockRejectedValueOnce(new Error('offline')).mockResolvedValue();
+		const m3 = creditMovie();
+		const v3 = render(ActressEditor, { movie: m3, onUpdate: vi.fn() });
+		await openOverride(v3);
+		await setOverride(v3, 'Retry name');
+		await fireEvent.click(btn(v3, 'Set name'));
+		await v3.findByRole('alert');
+		await v3.rerender({ movie: { ...m3, title: 'Updated title' } });
+		expect(overrideVal(v3)).toBe('Retry name');
+		expect(v3.getByRole('alert')).toBeTruthy();
+		await fireEvent.click(btn(v3, 'Set name'));
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
-		await waitFor(() => expect(view.queryByRole('alert')).toBeNull());
+		await waitFor(() => expect(v3.queryByRole('alert')).toBeNull());
 	});
 
 	it.each([
@@ -738,37 +602,18 @@ describe('ActressEditor production persistence', () => {
 		{ clear: true, newerDraft: false },
 		{ clear: true, newerDraft: true },
 	])(
-		'clears a confirmed failed override (clear=$clear, newer draft=$newerDraft)',
+		'clears a confirmed failed override (clear=$clear, newerDraft=$newerDraft)',
 		async ({ clear, newerDraft }) => {
 			vi.spyOn(console, 'error').mockImplementation(() => {});
 			vi.spyOn(apiClient, 'updateCreditOverride').mockRejectedValue(new Error('response lost'));
-			const movie = creditMovie();
-			if (clear)
-				movie.credits[0] = {
-					...movie.credits[0],
-					override_name: 'Existing name',
-					user_override: true,
-				};
+			const movie = creditMovie(clear ? 'Existing name' : '', clear);
 			const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-			await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-			if (!clear) {
-				await fireEvent.input(view.getByLabelText('Name for this movie'), {
-					target: { value: 'Attempted name' },
-				});
-			}
-			await fireEvent.click(
-				view.getByRole('button', { name: clear ? 'Clear override' : 'Set name' }),
-			);
+			await openOverride(view);
+			if (!clear) await setOverride(view, 'Attempted name');
+			await fireEvent.click(btn(view, clear ? 'Clear override' : 'Set name'));
 			await view.findByRole('alert');
-			if (newerDraft) {
-				await fireEvent.input(view.getByLabelText('Name for this movie'), {
-					target: { value: 'Next unsaved draft' },
-				});
-			}
-			// Unrelated refreshes and partial matches cannot confirm the write.
-			await view.rerender({
-				movie: { ...movie, credits: movie.credits.map((credit) => ({ ...credit })) },
-			});
+			if (newerDraft) await setOverride(view, 'Next unsaved draft');
+			await view.rerender({ movie: { ...movie, credits: movie.credits.map((x) => ({ ...x })) } });
 			expect(view.getByRole('alert')).toBeTruthy();
 			await view.rerender({
 				movie: {
@@ -795,89 +640,49 @@ describe('ActressEditor production persistence', () => {
 			};
 			await view.rerender({ movie: confirmed });
 			expect(view.queryByRole('alert')).toBeNull();
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
+			expect(overrideVal(view)).toBe(
 				newerDraft ? 'Next unsaved draft' : clear ? '' : 'Attempted name',
 			);
 			if (clear) expect(view.queryByText('Movie-specific name')).toBeNull();
 			else expect(view.getByText('Movie-specific name')).toBeTruthy();
 			await view.rerender({
-				movie: { ...confirmed, credits: confirmed.credits.map((credit) => ({ ...credit })) },
+				movie: { ...confirmed, credits: confirmed.credits.map((x) => ({ ...x })) },
 			});
 			expect(view.queryByRole('alert')).toBeNull();
 		},
 	);
 
-	it('does not show a late request error after an authoritative snapshot confirmed the write', async () => {
+	it('ignores late request error after authoritative confirmation, resets on identity/credit removal/reassignment, and honours mutation gating', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
-		let rejectRequest!: (reason: Error) => void;
-		vi.spyOn(apiClient, 'updateCreditOverride').mockImplementation(
-			() =>
-				new Promise<void>((_, reject) => {
-					rejectRequest = reject;
-				}),
-		);
+		const req = deferred<void>();
+		vi.spyOn(apiClient, 'updateCreditOverride').mockReturnValue(req.promise);
 		const movie = creditMovie();
 		const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		await fireEvent.input(view.getByLabelText('Name for this movie'), {
-			target: { value: 'Confirmed name' },
-		});
-		await fireEvent.click(view.getByRole('button', { name: 'Set name' }));
+		await openOverride(view);
+		await setOverride(view, 'Confirmed name');
+		await fireEvent.click(btn(view, 'Set name'));
 		await view.rerender({
 			movie: {
 				...movie,
 				credits: [{ ...movie.credits[0], override_name: 'Confirmed name', user_override: true }],
 			},
 		});
-		rejectRequest(new Error('response lost'));
-		await waitFor(() =>
-			expect((view.getByRole('button', { name: 'Set name' }) as HTMLButtonElement).disabled).toBe(
-				false,
-			),
-		);
+		req.reject(new Error('response lost'));
+		await waitFor(() => expect(btn(view, 'Set name').disabled).toBe(false));
 		expect(view.queryByRole('alert')).toBeNull();
 		expect(view.getByText('Movie-specific name')).toBeTruthy();
-	});
+		view.unmount();
 
-	it.each(['id', 'code', 'content_id'] as const)(
-		'resets the editor when movie %s changes, even with reused credit IDs',
-		async (identity) => {
-			const movie = { ...creditMovie(), [identity]: 'movie-A' };
-			const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-			await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-			await fireEvent.input(view.getByLabelText('Name for this movie'), {
-				target: { value: 'Old movie draft' },
-			});
-			await view.rerender({ movie: { ...movie, [identity]: 'movie-B' } });
-			expect(view.queryByLabelText('Name for this movie')).toBeNull();
-			await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-			expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe('');
-		},
-	);
-
-	it('drops removed credit drafts and starts from the server value when re-added', async () => {
-		const movie = creditMovie();
-		const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		await fireEvent.input(view.getByLabelText('Name for this movie'), {
-			target: { value: 'Removed draft' },
-		});
-		await view.rerender({ movie: { ...movie, credits: [] } });
-		expect(view.queryByLabelText('Name for this movie')).toBeNull();
-		await view.rerender({ movie });
-		expect(view.queryByLabelText('Name for this movie')).toBeNull();
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe('');
-	});
-
-	it('drops the draft when an existing credit is reassigned to another identity', async () => {
-		const movie = creditMovie();
-		const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		await fireEvent.input(view.getByLabelText('Name for this movie'), {
-			target: { value: 'Other actress draft' },
-		});
-		await view.rerender({
+		const v2 = render(ActressEditor, { movie, onUpdate: vi.fn() });
+		await openOverride(v2);
+		await setOverride(v2, 'Removed draft');
+		await v2.rerender({ movie: { ...movie, credits: [] } });
+		expect(v2.queryByLabelText('Name for this movie')).toBeNull();
+		await v2.rerender({ movie });
+		await openOverride(v2);
+		expect(overrideVal(v2)).toBe('');
+		await setOverride(v2, 'Other actress draft');
+		await v2.rerender({
 			movie: {
 				...movie,
 				actresses: [{ id: 9, first_name: 'New', last_name: 'Identity' }],
@@ -891,142 +696,256 @@ describe('ActressEditor production persistence', () => {
 				],
 			},
 		});
-		expect(view.queryByLabelText('Name for this movie')).toBeNull();
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		expect((view.getByLabelText('Name for this movie') as HTMLInputElement).value).toBe(
-			'New identity name',
-		);
-	});
+		expect(v2.queryByLabelText('Name for this movie')).toBeNull();
+		await openOverride(v2);
+		expect(overrideVal(v2)).toBe('New identity name');
+		v2.unmount();
 
-	it('marks an edited thumbnail as explicit intent in the saved payload', async () => {
-		vi.spyOn(apiClient, 'searchActresses').mockResolvedValue([]);
-		const onUpdate = vi.fn();
-		const movie = {
-			id: 'movie-thumb',
-			title: 'Movie',
-			cast_version: 'cast-v9',
-			actresses: [
-				{
-					id: 3,
-					first_name: 'Shared',
-					last_name: 'Identity',
-					thumb_url: 'https://old.test/thumb.jpg',
-				},
-			],
-		};
-
-		const view = render(ActressEditor, { movie, onUpdate });
-		await fireEvent.click(view.getAllByRole('button', { name: /Edit Actress/i })[0]);
-		const thumb = await view.findByLabelText(/Thumbnail URL/i);
-		await fireEvent.input(thumb, { target: { value: 'https://new.test/thumb.jpg' } });
-		const save = view.getAllByRole('button', { name: /Save Changes/i });
-		await fireEvent.click(save[save.length - 1]);
-
-		await waitFor(() => expect(onUpdate).toHaveBeenCalled());
-		const updated = onUpdate.mock.lastCall?.[0];
-		expect(updated.actresses[0]).toMatchObject({
-			thumb_url: 'https://new.test/thumb.jpg',
-			thumb_edited: true,
-		});
-	});
-
-	it('re-baselines the thumbnail comparison when the search selection changes', async () => {
-		vi.spyOn(apiClient, 'searchActresses').mockResolvedValue([
-			{
-				id: 9,
-				first_name: 'Other',
-				last_name: 'Identity',
-				thumb_url: 'https://b.test/thumb.jpg',
-			},
-		]);
-		const onUpdate = vi.fn();
-		const movie = {
-			id: 'movie-thumb-baseline',
-			title: 'Movie',
-			actresses: [
-				{
-					id: 3,
-					first_name: 'First',
-					last_name: 'Actress',
-					thumb_url: 'https://a.test/thumb.jpg',
-				},
-			],
-		};
-
-		const view = render(ActressEditor, { movie, onUpdate });
-		// Open the editor on actress A, then pick actress B from the search
-		// results: the comparison baseline must follow B, not stay on A's URL.
-		await fireEvent.click(view.getAllByRole('button', { name: /Edit Actress/i })[0]);
-		await fireEvent.focus(view.getByPlaceholderText(/Type to search actresses/i));
-		const row = await view.findByText('Identity Other');
-		await fireEvent.click(row);
-
-		// Change B's thumbnail, then restore it to B's original URL.
-		const thumb = await view.findByLabelText(/Thumbnail URL/i);
-		await fireEvent.input(thumb, { target: { value: 'https://new.test/thumb.jpg' } });
-		await fireEvent.input(thumb, { target: { value: 'https://b.test/thumb.jpg' } });
-		const save = view.getAllByRole('button', { name: /Save Changes/i });
-		await fireEvent.click(save[save.length - 1]);
-
-		await waitFor(() => expect(onUpdate).toHaveBeenCalled());
-		const updated = onUpdate.mock.lastCall?.[0];
-		expect(updated.actresses[0]).toMatchObject({
-			id: 9,
-			thumb_url: 'https://b.test/thumb.jpg',
-		});
-		expect(updated.actresses[0].thumb_edited).toBe(false);
-	});
-	it('does not dispatch a name write when the parent denies its start', async () => {
-		const update = vi.spyOn(apiClient, 'updateCreditOverride').mockResolvedValue();
+		const updateSpy = vi.spyOn(apiClient, 'updateCreditOverride');
+		updateSpy.mockClear();
+		updateSpy.mockResolvedValue();
 		const onCreditMutationStart = vi.fn(() => null);
-		const movie = {
-			id: 'movie-1',
-			title: 'Movie',
-			actresses: [{ id: 7, first_name: 'Name' }],
-			credits: [{ id: 41, actress_id: 7, override_name: 'Old', user_override: true }],
-		};
-		const view = render(ActressEditor, { movie, onUpdate: vi.fn(), onCreditMutationStart });
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		await fireEvent.click(view.getByRole('button', { name: 'Clear override' }));
-		expect(onCreditMutationStart).toHaveBeenCalledWith('credit:41', 'movie-1');
-		expect(update).not.toHaveBeenCalled();
-		await view.rerender({ organizing: true });
-		expect(
-			(view.getByRole('button', { name: 'Clear override' }) as HTMLButtonElement).disabled,
-		).toBe(true);
-		expect((view.getByRole('button', { name: 'Set name' }) as HTMLButtonElement).disabled).toBe(
-			true,
-		);
-	});
-	it('settles a rejected name write after unmount without invoking a new parent callback', async () => {
-		let reject!: (error: unknown) => void;
-		vi.spyOn(apiClient, 'updateCreditOverride').mockImplementation(
-			() =>
-				new Promise((_, no) => {
-					reject = no;
-				}),
-		);
-		const finish = vi.fn().mockResolvedValue(undefined);
-		const onCreditMutationStart = () => ({ isCurrent: () => false, finish });
-		const onCreditOverridePersisted = vi.fn();
-		const movie = {
-			id: 'movie-1',
-			title: 'Movie',
-			actresses: [{ id: 7, first_name: 'Name' }],
-			credits: [{ id: 41, actress_id: 7, override_name: 'Old', user_override: true }],
-		};
-		const view = render(ActressEditor, {
-			movie,
+		const gated = render(ActressEditor, {
+			movie: creditMovie('Old', true),
 			onUpdate: vi.fn(),
 			onCreditMutationStart,
+		});
+		await openOverride(gated);
+		await fireEvent.click(btn(gated, 'Clear override'));
+		expect(onCreditMutationStart).toHaveBeenCalledWith('credit:41', 'movie-draft');
+		expect(updateSpy).not.toHaveBeenCalled();
+		await gated.rerender({ organizing: true });
+		expect(btn(gated, 'Clear override').disabled).toBe(true);
+		expect(btn(gated, 'Set name').disabled).toBe(true);
+		gated.unmount();
+
+		const late = deferred<void>();
+		vi.spyOn(apiClient, 'updateCreditOverride').mockReturnValue(late.promise);
+		const finish = vi.fn().mockResolvedValue(undefined);
+		const onCreditOverridePersisted = vi.fn();
+		const unmounted = render(ActressEditor, {
+			movie: creditMovie('Old', true),
+			onUpdate: vi.fn(),
+			onCreditMutationStart: () => ({ isCurrent: () => false, finish }),
 			onCreditOverridePersisted,
 		});
-		await fireEvent.click(view.getByRole('button', { name: 'This movie only' }));
-		await fireEvent.click(view.getByRole('button', { name: 'Clear override' }));
-		view.unmount();
+		await openOverride(unmounted);
+		await fireEvent.click(btn(unmounted, 'Clear override'));
+		unmounted.unmount();
 		const failure = new Error('Old failure');
-		reject(failure);
+		late.reject(failure);
 		await waitFor(() => expect(finish).toHaveBeenCalledWith(failure));
 		expect(onCreditOverridePersisted).not.toHaveBeenCalled();
+	});
+
+	it.each(['id', 'code', 'content_id'] as const)(
+		'resets editor when movie %s changes, even with reused credit IDs',
+		async (identity) => {
+			const movie = { ...creditMovie(), [identity]: 'movie-A' };
+			const view = render(ActressEditor, { movie, onUpdate: vi.fn() });
+			await openOverride(view);
+			await setOverride(view, 'Old movie draft');
+			await view.rerender({ movie: { ...movie, [identity]: 'movie-B' } });
+			expect(view.queryByLabelText('Name for this movie')).toBeNull();
+			await openOverride(view);
+			expect(overrideVal(view)).toBe('');
+		},
+	);
+});
+
+describe('ActressEditor catalog identity & existing-name validation', () => {
+	const setup = (list: Actress[]) => {
+		const movie = {
+			id: 'movie-test',
+			title: 'Test',
+			cast_version: 'cast-v7',
+			actresses: list,
+			credits: [{ id: 41, actress_id: 71, override_name: 'Movie name', user_override: true }],
+		};
+		const onUpdate = vi.fn();
+		const onPersistEdits = vi.fn();
+		return {
+			...render(ActressEditor, { movie, onUpdate, onPersistEdits }),
+			movie,
+			onUpdate,
+			onPersistEdits,
+		};
+	};
+
+	it.each([false, true])(
+		'rejects duplicate selection and lets draft recover (edit=%s)',
+		async (edit) => {
+			vi.mocked(apiClient.searchActresses).mockResolvedValue([alice, betty, clara]);
+			const view = setup([alice, betty]);
+			const original = structuredClone(view.movie);
+			await openModal(view, edit);
+			await selectCatalog(view, betty);
+			await setField(view, /Japanese Name/, 'Draft name');
+			await saveModal(view, edit);
+			expect(alertDialog).toHaveBeenCalledWith(
+				m.editor_validation_title(),
+				m.editor_duplicate_actress_body(),
+			);
+			expect(view.onUpdate).not.toHaveBeenCalled();
+			expect(view.onPersistEdits).not.toHaveBeenCalled();
+			expect(view.movie).toEqual(original);
+			expect(fieldVal(view, /Japanese Name/)).toBe('Draft name');
+			expect(fieldVal(view, /First Name/)).toBe('Betty');
+			expect(view.getByText('Movie-specific name')).toBeTruthy();
+			await saveModal(view, edit);
+			expect(view.onPersistEdits).not.toHaveBeenCalled();
+			await selectCatalog(view, clara);
+			await saveModal(view, edit);
+			expect(view.onUpdate).toHaveBeenCalledOnce();
+			expect(view.onPersistEdits).toHaveBeenCalledOnce();
+			expect(view.onUpdate.mock.calls[0][0]).toEqual({
+				...original,
+				actresses: edit ? [clara, betty] : [alice, betty, clara],
+			});
+		},
+	);
+
+	it('allows selecting edited row itself and distinct catalog identities with same name', async () => {
+		vi.mocked(apiClient.searchActresses).mockResolvedValue([alice, betty, clara]);
+		const view = setup([alice, betty]);
+		await openModal(view, true);
+		await selectCatalog(view, alice);
+		await setField(view, /First Name/, 'Updated');
+		await saveModal(view, true);
+		expect(alertDialog).not.toHaveBeenCalled();
+		expect(view.onUpdate).toHaveBeenCalledWith({
+			...view.movie,
+			actresses: [{ ...alice, first_name: 'Updated' }, betty],
+		});
+		expect(view.onPersistEdits).toHaveBeenCalledOnce();
+		view.unmount();
+
+		const sameName = { ...alice, id: 74 };
+		vi.mocked(apiClient.searchActresses).mockResolvedValue([sameName]);
+		const v2 = setup([alice]);
+		await openModal(v2, false);
+		await selectCatalog(v2, sameName);
+		await saveModal(v2, false);
+		expect(alertDialog).not.toHaveBeenCalled();
+		expect(v2.onUpdate.mock.calls[0][0].actresses).toEqual([alice, sameName]);
+		expect(v2.onPersistEdits).toHaveBeenCalledOnce();
+	});
+
+	it.each([undefined, 0, -1])(
+		'allows unsaved identity %s without name deduplication',
+		async (id) => {
+			const unsaved = { ...alice, id };
+			vi.mocked(apiClient.searchActresses).mockResolvedValue([unsaved]);
+			const view = setup([alice]);
+			await openModal(view, false);
+			await selectCatalog(view, unsaved);
+			await saveModal(view, false);
+			expect(alertDialog).not.toHaveBeenCalled();
+			expect(view.onUpdate.mock.calls[0][0].actresses).toEqual([alice, unsaved]);
+			expect(view.onPersistEdits).toHaveBeenCalledOnce();
+		},
+	);
+
+	it.each([
+		['absent names', { id: 71, dmm_id: 123 }],
+		['unnamed', { id: 71, first_name: '', last_name: '', japanese_name: '' }],
+		['DMM-only', { id: 71, dmm_id: 123, first_name: '', last_name: '', japanese_name: '' }],
+		['surname-only', { id: 71, first_name: '', last_name: 'Surname', japanese_name: '' }],
+		['first-name control', { id: 71, first_name: 'First', last_name: '', japanese_name: '' }],
+		['Japanese-name control', { id: 71, first_name: '', last_name: '', japanese_name: '名前' }],
+	])('permits thumbnail-only save without changing valid %s identity', async (_, actor) => {
+		const view = setup([actor]);
+		await openModal(view, true);
+		await setField(view, 'Thumbnail URL', 'https://example.test/new-thumb.jpg');
+		await saveModal(view, true);
+		expect(alertDialog).not.toHaveBeenCalled();
+		expect(view.onUpdate).toHaveBeenCalledOnce();
+		expect(view.onPersistEdits).toHaveBeenCalledOnce();
+		expect(view.onUpdate.mock.lastCall![0].actresses).toEqual([
+			{ ...actor, thumb_url: 'https://example.test/new-thumb.jpg', thumb_edited: true },
+		]);
+		expect(view.onUpdate.mock.lastCall![0].credits).toEqual(view.movie.credits);
+	});
+
+	it('enforces name rules on new last-only identity, clearing all names, replacement catalog id, and baseline reset', async () => {
+		const v1 = setup([]);
+		await openModal(v1, false);
+		await setField(v1, 'Last Name', 'Surname');
+		await saveModal(v1, false);
+		expect(alertDialog).toHaveBeenCalledWith(
+			m.editor_validation_title(),
+			m.editor_validation_body(),
+		);
+		expect(v1.onUpdate).not.toHaveBeenCalled();
+		v1.unmount();
+
+		const v2 = setup([{ ...alice, japanese_name: '日本名' }]);
+		await openModal(v2, true);
+		for (const label of ['First Name', 'Last Name', 'Japanese Name']) await setField(v2, label, '');
+		await saveModal(v2, true);
+		expect(v2.onUpdate).not.toHaveBeenCalled();
+		v2.unmount();
+
+		const surnameOnly = { id: 71, first_name: '', last_name: 'Surname', japanese_name: '' };
+		vi.mocked(apiClient.searchActresses).mockResolvedValue([{ ...surnameOnly, id: 72 }]);
+		const v3 = setup([surnameOnly]);
+		await openModal(v3, true);
+		await fireEvent.focus(v3.getByPlaceholderText(/Type to search actresses/));
+		await fireEvent.click(await v3.findByRole('button', { name: /Surname/ }));
+		await setField(v3, 'Thumbnail URL', 'https://example.test/new.jpg');
+		await saveModal(v3, true);
+		expect(v3.onUpdate).not.toHaveBeenCalled();
+		v3.unmount();
+
+		vi.mocked(apiClient.searchActresses).mockResolvedValue([surnameOnly]);
+		const v4 = setup([surnameOnly]);
+		await openModal(v4, true);
+		await fireEvent.click(btn(v4, 'Cancel'));
+		await openModal(v4, false);
+		await fireEvent.focus(v4.getByPlaceholderText(/Type to search actresses/));
+		await fireEvent.click(await v4.findByRole('button', { name: /Surname/ }));
+		await saveModal(v4, false);
+		expect(v4.onUpdate).not.toHaveBeenCalled();
+	});
+
+	it.each([undefined, 0, -1])(
+		'rejects thumbnail-only edits of unpersisted row (%s)',
+		async (id) => {
+			const view = setup([{ id, first_name: '', last_name: 'Surname', japanese_name: '' }]);
+			await openModal(view, true);
+			await setField(view, 'Thumbnail URL', 'https://example.test/new.jpg');
+			await saveModal(view, true);
+			expect(alertDialog).toHaveBeenCalledWith(
+				m.editor_validation_title(),
+				m.editor_validation_body(),
+			);
+			expect(view.onUpdate).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(['First Name', 'Last Name', 'Japanese Name'])(
+		'does not exempt changed %s from name rule',
+		async (label) => {
+			const actor = { id: 71, first_name: ' ', last_name: 'Surname', japanese_name: ' ' };
+			const view = setup([actor]);
+			await openModal(view, true);
+			await setField(view, label, '');
+			await saveModal(view, true);
+			expect(alertDialog).toHaveBeenCalledWith(
+				m.editor_validation_title(),
+				m.editor_validation_body(),
+			);
+			expect(view.onUpdate).not.toHaveBeenCalled();
+			expect(actor).toEqual({ id: 71, first_name: ' ', last_name: 'Surname', japanese_name: ' ' });
+		},
+	);
+
+	it.each(['First Name', 'Japanese Name'])('allows normal %s edits', async (label) => {
+		const view = setup([{ ...alice, japanese_name: '日本名' }]);
+		await openModal(view, true);
+		await setField(view, label, 'Updated');
+		await saveModal(view, true);
+		expect(alertDialog).not.toHaveBeenCalled();
+		expect(view.onUpdate).toHaveBeenCalledOnce();
 	});
 });

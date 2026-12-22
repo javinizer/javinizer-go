@@ -1,4 +1,3 @@
-/** Offline browser contract: filters compose with search/sort and reset pagination. */
 import { test, expect } from '@playwright/test';
 
 test('catalog filter/search/sort controls reset pages and retain sort on reload', async ({
@@ -85,7 +84,6 @@ test('catalog filter/search/sort controls reset pages and retain sort on reload'
 	await expect.poll(() => last().get('sort_order')).toBe('desc');
 	await expect.poll(() => last().get('offset') ?? '0').toBe('0');
 	await expect(page.getByText('SearchResult 1', { exact: true })).toBeVisible();
-	// Scope Clear to the search action row; the earlier form has its own Clear button.
 	const searchClear = page
 		.getByRole('button', { name: 'Search', exact: true })
 		.locator('..')

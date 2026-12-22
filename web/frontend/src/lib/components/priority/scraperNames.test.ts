@@ -16,9 +16,6 @@ describe('formatScraperName', () => {
 		expect(formatScraperName('caribbeancom')).toBe('Caribbeancom');
 	});
 
-	// Regression guard for issue #105: mgstage, fc2, and javstage fell through
-	// to the raw key (or a naive capitalize) because the mapping table omitted
-	// them. They must render as proper labels everywhere the function is used.
 	it('maps previously-missing scraper keys instead of returning the raw key', () => {
 		expect(formatScraperName('mgstage')).toBe('MGStage');
 		expect(formatScraperName('fc2')).toBe('FC2');

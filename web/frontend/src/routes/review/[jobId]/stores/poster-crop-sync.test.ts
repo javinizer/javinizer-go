@@ -53,9 +53,6 @@ describe('applyCropEcho', () => {
 	});
 
 	it('saveAllEdits payload carries the post-crop state (amplifier regression)', () => {
-		// The pre-organize saveAllEdits() PATCHes buildMovieToSave(overlayMovie);
-		// the synced overlay must serialize the crop state so the save cannot
-		// re-upload stale pre-crop intent.
 		const overlayMovie = applyCropEcho(makeMovie(), {
 			cropped_poster_url: '/api/v1/temp/posters/job/ABC-001.jpg?v=2',
 			should_crop_poster: false,
@@ -64,7 +61,6 @@ describe('applyCropEcho', () => {
 		});
 		const wire = JSON.parse(JSON.stringify(buildMovieToSave(overlayMovie)));
 		expect(wire.poster_crop_bounds).toEqual(BOUNDS);
-		// the apply gate refuses geometry whose full-source flag is lost in transit
 		expect(wire.poster_crop_source_full).toBe(true);
 		expect(wire.should_crop_poster).toBe(false);
 	});
@@ -85,8 +81,6 @@ describe('applyCropEcho', () => {
 	});
 
 	it('empty original_poster_url is still a baseline (cover-fallback movies)', () => {
-		// Cover-fallback movie that originally required auto-crop: the server
-		// echoes an empty poster URL with the pre-crop crop/intent baseline.
 		const synced = applyCropEcho(makeMovie({ poster_url: '' }), {
 			cropped_poster_url: '/api/v1/temp/posters/job/ABC-001.jpg?v=2',
 			should_crop_poster: false,

@@ -19,21 +19,53 @@ async function mockApplication(page: Page, locale = 'en', initiallyAuthenticated
 			return route.fulfill({ json: { initialized: true, authenticated, username: 'admin' } });
 		}
 		if (path === '/api/v1/config') {
-			return route.fulfill({ json: {
-				ui: { language: locale },
-				output: { operation_mode: 'organize', folder_format: '', file_format: '<ID>', subfolder_format: [] },
-				api: { security: { allowed_directories: ['/videos', '/output'] } },
-				metadata: { completeness: { enabled: false } }
-			} });
+			return route.fulfill({
+				json: {
+					ui: { language: locale },
+					output: {
+						operation_mode: 'organize',
+						folder_format: '',
+						file_format: '<ID>',
+						subfolder_format: [],
+					},
+					api: { security: { allowed_directories: ['/videos', '/output'] } },
+					metadata: { completeness: { enabled: false } },
+				},
+			});
 		}
 		if (path === '/api/v1/cwd') return route.fulfill({ json: { path: '/videos' } });
-		if (path === '/api/v1/scrapers') return route.fulfill({ json: { scrapers: [{ name: 'mock', display_title: 'Mock', enabled: true }] } });
-		if (path === '/api/v1/browse') return route.fulfill({ json: { current_path: '/videos', parent_path: '/', items: [{ name: 'IPX-123.mp4', path: '/videos/IPX-123.mp4', is_dir: false, size: 10, mod_time: '2026-01-01T00:00:00Z' }] } });
-		if (path.startsWith('/api/v1/version')) return route.fulfill({ json: { current: 'test', update_available: false, source: 'disabled' } });
+		if (path === '/api/v1/scrapers')
+			return route.fulfill({
+				json: { scrapers: [{ name: 'mock', display_title: 'Mock', enabled: true }] },
+			});
+		if (path === '/api/v1/browse')
+			return route.fulfill({
+				json: {
+					current_path: '/videos',
+					parent_path: '/',
+					items: [
+						{
+							name: 'IPX-123.mp4',
+							path: '/videos/IPX-123.mp4',
+							is_dir: false,
+							size: 10,
+							mod_time: '2026-01-01T00:00:00Z',
+						},
+					],
+				},
+			});
+		if (path.startsWith('/api/v1/version'))
+			return route.fulfill({
+				json: { current: 'test', update_available: false, source: 'disabled' },
+			});
 		if (path === '/api/v1/jobs') return route.fulfill({ json: { jobs: [] } });
 		return route.fulfill({ json: {} });
 	});
-	return { setLocale: (language: string) => { locale = language; } };
+	return {
+		setLocale: (language: string) => {
+			locale = language;
+		},
+	};
 }
 
 test('restores the fallback through client navigation, history, and logout', async ({ page }) => {
@@ -69,16 +101,18 @@ test('restores the fallback through client navigation, history, and logout', asy
 
 test('preserves the localized manual title on direct load and reload', async ({ page }) => {
 	const application = await mockApplication(page, 'ja');
-	// Manual redirects to Browse without the pending batch it normally inherits.
 	await page.addInitScript(() => {
-		sessionStorage.setItem('javinizer_pending_scrape', JSON.stringify({
-			version: 2,
-			files: ['/videos/IPX-123.mp4'],
-			applyPlan: null,
-			showScraperSelector: false,
-			selectedScrapers: [],
-			force: false
-		}));
+		sessionStorage.setItem(
+			'javinizer_pending_scrape',
+			JSON.stringify({
+				version: 2,
+				files: ['/videos/IPX-123.mp4'],
+				applyPlan: null,
+				showScraperSelector: false,
+				selectedScrapers: [],
+				force: false,
+			}),
+		);
 	});
 	await page.goto('/manual');
 	await expect(page).toHaveURL(/\/manual$/);
@@ -88,7 +122,6 @@ test('preserves the localized manual title on direct load and reload', async ({ 
 	await expect(page).toHaveURL(/\/manual$/);
 	await expect(page.getByRole('heading', { name: '手動スクレープ', exact: true })).toBeVisible();
 	await expect(page).toHaveTitle('手動スクレープ');
-	// Locale selection persists the preference and reloads the application.
 	application.setLocale('en');
 	await page.evaluate(() => {
 		localStorage.setItem('javinizer-locale', 'en');

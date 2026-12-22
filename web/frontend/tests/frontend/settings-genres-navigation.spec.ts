@@ -1,7 +1,3 @@
-/**
- * Settings keeps genre switches inline and opens the dedicated genre manager.
- * All API responses are mocked, so this navigation smoke test needs no backend.
- */
 import { test, expect } from '@playwright/test';
 
 test('settings opens the genre manager and supports browser history and reload', async ({

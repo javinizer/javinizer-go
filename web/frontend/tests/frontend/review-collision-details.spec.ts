@@ -1,4 +1,3 @@
-/** Synthetic UI contract: identity resolution and persistence are tested in Go. */
 import { expect, test, type Locator } from '@playwright/test';
 import type { BatchJobResponse, CreditCollision } from '../../src/lib/api/types';
 import { mockConfig } from './review-helpers';
@@ -7,8 +6,6 @@ const { installOfflineEvidenceBrowserGuard } = createRequire(import.meta.url)(
 	'../fullstack/helpers/offline-evidence-browser.cjs',
 );
 
-// Full-page screenshots can composite sticky chrome over off-screen content.
-// Verify real viewport usability without hiding chrome or changing page styles.
 async function expectUnobscuredInViewport(locator: Locator) {
 	await expect(locator).toBeVisible();
 	await expect
@@ -177,8 +174,6 @@ for (const width of [1280, 390]) {
 			return route.fulfill({ status: 501, json: { error: 'Unexpected mocked API request' } });
 		});
 		await page.goto('/review/collision-details?view=detail');
-		// The public MovieView uses code, not the persistence-layer content_id.
-		// Prove this fixture reaches the real panel before checking its content.
 		await expect.poll(() => collisionMovieIDs).toContain('identities');
 		const explanation = page.getByText(/Matching names do not confirm/);
 		await expect(explanation).toBeVisible();
@@ -230,7 +225,6 @@ for (const width of [1280, 390]) {
 			path: test.info().outputPath(`collision-details-${width}-selected.png`),
 			fullPage: true,
 		});
-		// The first occurrence is the selected summary, before the search results.
 		const selectedDMM = dialog.getByText('1109243', { exact: true }).first();
 		await centerInViewport(selectedDMM);
 		for (const detail of [

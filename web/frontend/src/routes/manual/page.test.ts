@@ -154,24 +154,18 @@ describe('/manual tracer', () => {
 		expect(getByText('b.mp4')).toBeTruthy();
 		expect(getByText('Files (2)')).toBeTruthy();
 
-		// Give the surviving row a manual override so we can assert it is preserved
-		// in the request while the removed row is dropped entirely.
 		const inputB = getByLabelText('Manual input for /library/b.mp4') as HTMLInputElement;
 		await fireEvent.input(inputB, { target: { value: 'IPX-999' } });
 
 		const removeBtn = getByRole('button', { name: 'Remove /library/a.mp4 from batch' });
 		await fireEvent.click(removeBtn);
 
-		// Row count drops (batch-removal, not a no-op); removed file + its input are
-		// gone, the other row stays.
 		expect(queryByText('a.mp4')).toBeNull();
 		expect(queryByLabelText('Manual input for /library/a.mp4')).toBeNull();
 		expect(getByText('b.mp4')).toBeTruthy();
 		expect(getByLabelText('Manual input for /library/b.mp4')).toBeTruthy();
 		expect(getByText('Files (1)')).toBeTruthy();
 
-		// Submit builds the request from the remaining rows only — the removed file
-		// is absent from both files[] and manual_inputs.
 		await fireEvent.click(getByRole('button', { name: 'Start manual scrape' }));
 		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
 		expect(mockBatchScrape).toHaveBeenCalledWith(
@@ -197,22 +191,17 @@ describe('/manual tracer', () => {
 		expect(inputA.value).toBe('IPX-123');
 		expect(inputB.value).toBe('https://example.com/v/1');
 
-		// The clear button only renders once at least one row has a non-empty override.
 		const clearBtn = getByRole('button', { name: 'Clear all overrides' });
 		await fireEvent.click(clearBtn);
 
-		// Inputs cleared to empty (Auto), rows themselves remain (files[] unchanged).
 		expect((getByLabelText('Manual input for /library/a.mp4') as HTMLInputElement).value).toBe('');
 		expect((getByLabelText('Manual input for /library/b.mp4') as HTMLInputElement).value).toBe('');
 		expect(getByText('a.mp4')).toBeTruthy();
 		expect(getByText('b.mp4')).toBeTruthy();
 		expect(getByText('Files (2)')).toBeTruthy();
-		// Badge reverts to Auto for both rows.
 		expect(getAllByText('Auto')).toHaveLength(2);
-		// The clear button hides again now that no overrides remain.
 		expect(queryByRole('button', { name: 'Clear all overrides' })).toBeNull();
 
-		// Submit still carries every file, with manual_inputs dropped (no overrides).
 		await fireEvent.click(getByRole('button', { name: 'Start manual scrape' }));
 		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
 		expect(mockBatchScrape).toHaveBeenCalledWith(

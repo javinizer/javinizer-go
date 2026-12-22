@@ -65,7 +65,6 @@ describe('FormTemplateInput', () => {
 		const { container } = render(FormTemplateInput, {
 			props: makeProps({ value: '<ID> - <TITLE>', onchange }),
 		});
-		// Do NOT focus the input first — selectionStart is 0, not null.
 		await fireEvent.click(buttonByText(container, 'Show available tags'));
 		await fireEvent.click(buttonByText(container, '<RELEASEDATE>'));
 		expect(onchange).toHaveBeenCalledWith('<ID> - <TITLE><RELEASEDATE>');
