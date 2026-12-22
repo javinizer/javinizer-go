@@ -621,11 +621,11 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 			case 'file_matching':
 				return m.profile_section_file_matching();
 			case 'metadata':
-				return m.profile_section_metadata();
+				return m.common_metadata();
 			case 'output':
 				return m.profile_section_output();
 			case 'scrapers':
-				return m.profile_section_scrapers();
+				return m.common_scrapers();
 			default:
 				return section;
 		}

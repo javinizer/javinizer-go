@@ -208,7 +208,7 @@
 					<div class="flex items-center justify-between text-xs text-muted-foreground">
 						<span>{liveProgress.toFixed(1)}%</span>
 						<span>
-							{#if failedFiles.length > 0}<span class="text-red-600 dark:text-red-400">{m.progress_failed_count({ count: failedFiles.length })}</span> • {/if}{#if queuedFiles.length > 0}{m.progress_queued_count({ count: queuedFiles.length })}{/if}
+							{#if failedFiles.length > 0}<span class="text-red-600 dark:text-red-400">{m.common_failed_count({ count: failedFiles.length })}</span> • {/if}{#if queuedFiles.length > 0}{m.progress_queued_count({ count: queuedFiles.length })}{/if}
 						</span>
 					</div>
 				</div>
@@ -254,7 +254,7 @@
 						>
 							<CircleCheckBig class="h-4 w-4 text-green-600 dark:text-green-400 shrink-0" />
 							<span class="text-sm font-medium text-green-700 dark:text-green-300">
-								{m.progress_completed_count({ count: completedFiles.length })}
+								{m.common_completed_count({ count: completedFiles.length })}
 							</span>
 							{#if showCompleted}
 								<ChevronDown class="h-4 w-4 text-green-600 dark:text-green-400 ml-auto" />
@@ -267,7 +267,7 @@
 								{#each completedFiles as result (result.file_path)}
 									<div animate:flip={{ duration: 180, easing: cubicOut }} class="flex items-center gap-3 px-3 py-1.5 text-sm">
 										<CircleCheckBig class="h-3.5 w-3.5 text-green-600 dark:text-green-400 shrink-0" />
-										<span class="truncate text-green-900 dark:text-green-200">{result.movie_id || m.progress_unknown()}</span>
+										<span class="truncate text-green-900 dark:text-green-200">{result.movie_id || m.common_unknown()}</span>
 										<span class="text-xs text-green-700/50 dark:text-green-300/50 truncate">{getFileDisplayName(result.file_path)}</span>
 									</div>
 								{/each}
@@ -282,7 +282,7 @@
 						>
 							<CircleX class="h-4 w-4 text-red-600 dark:text-red-400 shrink-0" />
 							<span class="text-sm font-medium text-red-700 dark:text-red-300">
-								{m.progress_failed_count({ count: failedFiles.length })}
+								{m.common_failed_count({ count: failedFiles.length })}
 							</span>
 							{#if showFailed}
 								<ChevronDown class="h-4 w-4 text-red-600 dark:text-red-400 ml-auto" />
@@ -297,7 +297,7 @@
 										<CircleX class="h-3.5 w-3.5 text-red-600 dark:text-red-400 mt-0.5 shrink-0" />
 										<div class="flex-1 min-w-0">
 											<div class="flex items-center gap-2">
-												<span class="truncate text-red-900 dark:text-red-200">{result.movie_id || m.progress_unknown()}</span>
+												<span class="truncate text-red-900 dark:text-red-200">{result.movie_id || m.common_unknown()}</span>
 												<span class="text-xs text-red-700/50 dark:text-red-300/50 truncate">{getFileDisplayName(result.file_path)}</span>
 											</div>
 											{#if result.error}

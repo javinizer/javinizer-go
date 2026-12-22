@@ -77,7 +77,7 @@
 			{#if reverting}
 				<Button variant="outline" size="sm" disabled>
 					<LoaderCircle class="h-4 w-4 animate-spin" />
-					{m.history_reverting()}
+					{m.common_reverting()}
 				</Button>
 			{:else}
 				<Button
@@ -87,7 +87,7 @@
 					onclick={() => onRevert(operation.movie_id)}
 				>
 					<Undo2 class="h-4 w-4 mr-1" />
-					{m.history_revert_file()}
+					{m.common_revert_file()}
 				</Button>
 			{/if}
 		{:else if opState === 'noop'}

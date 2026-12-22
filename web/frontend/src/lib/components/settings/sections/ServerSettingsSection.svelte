@@ -103,7 +103,7 @@
 						class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-input bg-background text-sm hover:bg-accent hover:text-accent-foreground disabled:opacity-50 transition-colors"
 					>
 						<RefreshCw class="h-3.5 w-3.5 {isCheckingVersion ? 'animate-spin' : ''}" />
-						{isCheckingVersion ? m.settings_server_checking() : m.settings_server_check_button()}
+						{isCheckingVersion ? m.settings_server_checking() : m.common_check_updates()}
 					</button>
 				</div>
 			</div>

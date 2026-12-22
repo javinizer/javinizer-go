@@ -37,7 +37,7 @@
 		<input id="database-dsn" type="text" bind:value={config.database.dsn} class={inputClass} placeholder="data/javinizer.db" />
 	</div>
 
-	<SettingsSubsection title={m.settings_database_actress_subsection()}>
+	<SettingsSubsection title={m.actresses_title()}>
 		<FormToggle
 			label={m.settings_database_actress_auto_add_label()}
 			description={m.settings_database_actress_auto_add_desc()}

@@ -70,7 +70,7 @@
 				<div class="flex flex-wrap items-center gap-3 min-w-0">
 					<div class="flex items-center gap-2">
 						<label for="browse-profile-select" class="text-xs font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">
-							{m.browse_profile_label()}
+							{m.common_profile()}
 						</label>
 						<select
 							id="browse-profile-select"
@@ -198,7 +198,7 @@
 		<div id="browse-options-panel" class="plan-motion absolute bottom-full left-3 right-3 mb-2 max-h-[min(65vh,32rem)] overflow-y-auto rounded-lg border border-border bg-background shadow-xl sm:left-auto sm:right-4 sm:w-[32rem]" role="region" aria-labelledby="browse-options-title" transition:slide|local={{ duration: prefersReducedMotion.current ? 0 : 180, easing: quintOut }}>
 			<div class="p-3">
 				<div class="mb-2 flex items-center justify-between">
-					<h3 id="browse-options-title" class="text-sm font-semibold">{m.browse_options()}</h3>
+					<h3 id="browse-options-title" class="text-sm font-semibold">{m.common_options()}</h3>
 					<button
 						type="button"
 						onclick={store.closeOptionsPanel}
@@ -293,7 +293,7 @@
 				>
 					{#snippet children()}
 						<Settings class="h-4 w-4 mr-2" />
-						{m.browse_options()}
+						{m.common_options()}
 						{#if store.showOptionsPanel}
 							<ChevronDown class="h-4 w-4 ml-1" />
 						{:else}
@@ -330,9 +330,9 @@
 						{#if store.manualScrapeMode && !store.scraping}
 							{m.browse_continue_to_manual()}
 						{:else if store.scraping}
-							{m.browse_starting()}
+							{m.common_starting()}
 						{:else if store.applyPlan?.video_operation === 'leave-in-place'}
-							{m.browse_action_update({ count: store.selectedFiles.length })}
+							{m.common_update_files({ count: store.selectedFiles.length })}
 						{:else}
 							{m.browse_action_scrape({ count: store.selectedFiles.length })}
 						{/if}
@@ -345,7 +345,7 @@
 
 <FolderBrowserModal
 	show={store.showDestinationBrowser}
-	title={m.browse_select_destination()}
+	title={m.common_select_destination_folder()}
 	description={m.common_select_folder_desc()}
 	initialPath={store.tempDestinationPath || store.destinationPath || store.initialPath}
 	selectedPath={store.tempDestinationPath || store.initialPath}

@@ -68,7 +68,7 @@
 <dialog onkeydown={containTab} bind:this={dialog} class="sync-dialog" aria-labelledby="sync-title" aria-describedby="sync-scope" oncancel={(e) => { e.preventDefault(); c.close(); }}>
  {#if c.isOpen}
  <div class="shell">
-  <header><h2 id="sync-title" data-sync-title tabindex="-1">{m.actress_sync_title()}</h2><Button variant="outline" onclick={c.close}>{m.actress_sync_close()}</Button></header>
+  <header><h2 id="sync-title" data-sync-title tabindex="-1">{m.actress_sync_title()}</h2><Button variant="outline" onclick={c.close}>{m.common_close()}</Button></header>
   <div class="body stack">
    <p id="sync-scope">{m.actress_sync_scope()}</p>
    <nav class="actions" aria-label={m.actress_sync_title()}>

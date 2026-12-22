@@ -215,8 +215,8 @@
 
 	function operationLabel(operation: string): string {
 		const labels: Record<string, string> = {
-			scrape: m.home_op_scrape(),
-			organize: m.home_op_organize(),
+			scrape: m.nav_scrape(),
+			organize: m.common_op_organize(),
 			download: m.home_op_download(),
 			nfo: m.home_op_nfo()
 		};
@@ -269,7 +269,7 @@
 				action: () => goto('/settings')
 			},
 			{
-				label: m.home_check_output(),
+				label: m.home_output_path(),
 				ok: outputPath.trim().length > 0,
 				hint: outputPath.trim().length > 0 ? m.home_check_output_ok() : m.home_check_output_bad(),
 				actionLabel: m.home_check_set_browse(),
@@ -340,7 +340,7 @@
 						<div class="space-y-2">
 							<div class="flex items-center gap-2 text-sm">
 								<Activity class="h-4 w-4 text-primary" />
-								<span class="font-medium">{m.home_job_label({ id: latestActivity.job_id.slice(0, 8) })}</span>
+								<span class="font-medium">{m.common_job_label({ id: latestActivity.job_id.slice(0, 8) })}</span>
 							</div>
 							<p class="text-sm text-muted-foreground line-clamp-2">{latestActivity.message_code ? translateProgressMessage(latestActivity.message_code, latestActivity.message_args ?? null, latestActivity.message) : latestActivity.message}</p>
 							<div class="h-2 rounded-full bg-muted overflow-hidden">
@@ -511,7 +511,7 @@
 				<Clock3 class="h-3.5 w-3.5" />
 				<span>{m.home_ws_messages({ count: wsState.messages.length })}</span>
 				<span>•</span>
-				<span>{m.home_version({ version: releaseVersion })}</span>
+				<span>{m.common_version({ version: releaseVersion })}</span>
 				<span>•</span>
 				<a
 					href={GITHUB_REPO_URL}

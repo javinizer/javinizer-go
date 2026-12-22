@@ -25,7 +25,7 @@
 
 <FolderBrowserModal
 	{show}
-	title={m.review_select_destination_folder()}
+	title={m.common_select_destination_folder()}
 	description={m.common_select_folder_desc()}
 	initialPath={destinationPath || '/'}
 	selectedPath={tempDestinationPath || destinationPath || '/'}

@@ -24,11 +24,11 @@
 			<thead class="bg-muted/50">
 				<tr class="text-left border-b">
 					<th class="px-3 py-2 font-medium w-10">{m.actresses_col_sel()}</th>
-					<th class="px-3 py-2 font-medium">{m.actresses_col_id()}</th>
+					<th class="px-3 py-2 font-medium">{m.common_id()}</th>
 					<th class="px-3 py-2 font-medium">{m.actresses_col_name()}</th>
-					<th class="px-3 py-2 font-medium">{m.actresses_col_japanese_name()}</th>
-					<th class="px-3 py-2 font-medium">{m.actresses_col_dmm_id()}</th>
-					<th class="px-3 py-2 font-medium">{m.actresses_col_aliases()}</th>
+					<th class="px-3 py-2 font-medium">{m.field_japanese_name()}</th>
+					<th class="px-3 py-2 font-medium">{m.actresses_dmm_id()}</th>
+					<th class="px-3 py-2 font-medium">{m.field_aliases()}</th>
 					<th class="px-3 py-2 font-medium text-right">{m.common_actions()}</th>
 				</tr>
 			</thead>

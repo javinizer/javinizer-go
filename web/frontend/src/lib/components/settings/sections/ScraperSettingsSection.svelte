@@ -125,13 +125,13 @@
 		{/if}
 		<div>
 			<div class="flex items-center justify-between mb-2">
-				<span class="text-sm font-medium">{m.settings_scraper_available()}</span>
+				<span class="text-sm font-medium">{m.common_available_scrapers()}</span>
 				<div class="flex gap-2">
 					<Button variant="outline" size="sm" onclick={selectAllScrapers}>
-						{#snippet children()}{m.settings_scraper_select_all()}{/snippet}
+						{#snippet children()}{m.common_select_all()}{/snippet}
 					</Button>
 					<Button variant="outline" size="sm" onclick={clearAllScrapers}>
-						{#snippet children()}{m.settings_scraper_clear_all()}{/snippet}
+						{#snippet children()}{m.common_clear_all()}{/snippet}
 					</Button>
 				</div>
 			</div>

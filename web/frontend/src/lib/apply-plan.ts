@@ -224,7 +224,7 @@ function operationText(op: VideoOperation): string {
 		case 'rename-file':
 			return m.apply_plan_op_rename_file();
 		case 'leave-in-place':
-			return m.apply_plan_op_leave_in_place();
+			return m.common_op_leave_in_place();
 		default:
 			return m.apply_plan_op_metadata_artwork();
 	}

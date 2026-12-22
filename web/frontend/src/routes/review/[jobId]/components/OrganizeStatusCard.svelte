@@ -67,7 +67,7 @@
 
 		<div class="mb-4">
 			<div class="flex justify-between text-sm mb-1">
-				<span>{m.review_progress()}</span>
+				<span>{m.common_progress()}</span>
 				<span>{Math.round(organizeProgress)}%</span>
 			</div>
 			<div class="w-full bg-muted rounded-full h-2">

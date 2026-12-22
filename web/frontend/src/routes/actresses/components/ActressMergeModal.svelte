@@ -56,13 +56,13 @@
 			case 'dmm_id':
 				return m.actresses_dmm_id();
 			case 'first_name':
-				return m.actresses_first_name();
+				return m.field_first_name();
 			case 'last_name':
-				return m.actresses_last_name();
+				return m.field_last_name();
 			case 'japanese_name':
-				return m.actresses_japanese_name();
+				return m.field_japanese_name();
 			case 'thumb_url':
-				return m.actresses_thumb_url();
+				return m.field_thumbnail_url();
 		}
 	}
 

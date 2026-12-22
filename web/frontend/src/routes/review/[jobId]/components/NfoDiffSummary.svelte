@@ -14,21 +14,21 @@
 	let showUnchanged = $state(false);
 
 	const comparableFields: { field: string; label: () => string }[] = [
-		{ field: 'title', label: () => m.movie_field_title() },
-		{ field: 'description', label: () => m.movie_field_description() },
-		{ field: 'director', label: () => m.movie_field_director() },
+		{ field: 'title', label: () => m.field_title() },
+		{ field: 'description', label: () => m.field_description() },
+		{ field: 'director', label: () => m.field_director() },
 		{ field: 'maker', label: () => m.movie_field_maker() },
-		{ field: 'label', label: () => m.movie_field_label() },
-		{ field: 'series', label: () => m.movie_field_series() },
-		{ field: 'content_id', label: () => m.movie_field_content_id() },
+		{ field: 'label', label: () => m.field_label() },
+		{ field: 'series', label: () => m.field_series() },
+		{ field: 'content_id', label: () => m.field_content_id() },
 		{ field: 'runtime', label: () => m.movie_field_runtime() },
-		{ field: 'rating', label: () => m.movie_field_rating() },
-		{ field: 'release_date', label: () => m.movie_field_release_date() },
-		{ field: 'cover_url', label: () => m.movie_field_cover() },
-		{ field: 'poster_url', label: () => m.movie_field_poster() },
+		{ field: 'rating', label: () => m.field_rating() },
+		{ field: 'release_date', label: () => m.field_release_date() },
+		{ field: 'cover_url', label: () => m.field_cover_url() },
+		{ field: 'poster_url', label: () => m.field_poster_url() },
 		{ field: 'trailer_url', label: () => m.movie_field_trailer() },
 		{ field: 'actresses', label: () => m.movie_field_actresses() },
-		{ field: 'genres', label: () => m.movie_field_genres() },
+		{ field: 'genres', label: () => m.field_genres() },
 	];
 
 	const diffByField = $derived.by(() => {

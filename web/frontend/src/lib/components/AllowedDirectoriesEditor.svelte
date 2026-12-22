@@ -133,12 +133,12 @@
 			size="sm"
 			type="button"
 			onclick={openBrowser}
-			title={m.editor_dir_browse_tooltip()}
-			aria-label={m.editor_dir_browse_tooltip()}
+			title={m.editor_dir_browse_aria()}
+			aria-label={m.editor_dir_browse_aria()}
 		>
 			{#snippet children()}
 				<FolderOpen class="h-4 w-4" />
-				<span class="hidden sm:inline">{m.editor_dir_browse_button()}</span>
+				<span class="hidden sm:inline">{m.common_browse()}</span>
 			{/snippet}
 		</Button>
 		<Button
@@ -151,7 +151,7 @@
 		>
 			{#snippet children()}
 				<FolderPlus class="h-4 w-4" />
-				<span class="hidden sm:inline">{m.editor_dir_add_button()}</span>
+				<span class="hidden sm:inline">{m.common_add()}</span>
 			{/snippet}
 		</Button>
 	</form>

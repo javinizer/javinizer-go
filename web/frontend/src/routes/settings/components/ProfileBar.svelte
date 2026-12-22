@@ -40,7 +40,7 @@
 	<div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
 		<div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 flex-1 min-w-0">
 			<label for="settings-profile-select" class="text-sm font-medium whitespace-nowrap">
-				{m.settings_profile_label()}
+				{m.common_profile()}
 			</label>
 			<select
 				id="settings-profile-select"
@@ -91,7 +91,7 @@
 				<Button variant="destructive" size="sm" onclick={onDelete} disabled={loading || saving}>
 					{#snippet children()}
 						<Trash2 class="h-4 w-4 mr-1" />
-						{m.settings_profile_delete()}
+						{m.common_delete()}
 					{/snippet}
 				</Button>
 			{/if}

@@ -78,7 +78,7 @@
 	{/if}
 
 	<label class="flex flex-col gap-[0.4rem]">
-		<span class="text-[0.82rem] font-semibold">{m.setup_credentials_username()}</span>
+		<span class="text-[0.82rem] font-semibold">{m.common_username()}</span>
 		<div class="relative flex items-center">
 			<User class="pointer-events-none absolute left-[0.7rem] h-4 w-4 text-muted-foreground" />
 			<input
@@ -94,7 +94,7 @@
 	</label>
 
 	<label class="flex flex-col gap-[0.4rem]">
-		<span class="text-[0.82rem] font-semibold">{m.setup_credentials_password()}</span>
+		<span class="text-[0.82rem] font-semibold">{m.common_password()}</span>
 		<div class="relative flex items-center">
 			<KeyRound class="pointer-events-none absolute left-[0.7rem] h-4 w-4 text-muted-foreground" />
 			<input

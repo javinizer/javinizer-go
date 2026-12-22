@@ -85,13 +85,13 @@
 		<div class="flex flex-col gap-[0.65rem] pt-[0.95rem] pb-[1.1rem]">
 			<div class="flex items-center justify-between gap-4">
 				<dt class="text-[0.72rem] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
-					{m.setup_success_receipt_username()}
+					{m.common_username()}
 				</dt>
 				<dd class="font-mono text-[0.88rem] font-bold tracking-[-0.01em] text-foreground">{username}</dd>
 			</div>
 			<div class="flex items-center justify-between gap-4">
 				<dt class="text-[0.72rem] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
-					{m.setup_success_receipt_password()}
+					{m.common_password()}
 				</dt>
 				<dd class="font-mono text-[0.88rem] font-bold tracking-[-0.01em] text-foreground" aria-label={m.setup_success_password_hidden()}>
 					<span class="inline-flex items-center gap-[0.4rem]">

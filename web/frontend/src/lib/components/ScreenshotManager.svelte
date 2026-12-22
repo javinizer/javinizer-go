@@ -100,7 +100,7 @@
 		if (!(await confirmDialog(
 			m.screenshot_remove_confirm_title(),
 			m.screenshot_remove_confirm_body({ count: screenshots.length }),
-			{ variant: 'danger', confirmLabel: m.screenshot_remove_confirm_action() },
+			{ variant: 'danger', confirmLabel: m.screenshot_remove_all() },
 		))) return;
 		screenshots = [];
 		showViewer = false;
@@ -110,7 +110,7 @@
 
 	async function useScreenshotAsPoster(url: string) {
 		if (onUseScreenshotAsPoster) return onUseScreenshotAsPoster(url);
-		if (!(await confirmDialog(m.screenshot_use_poster_title(), m.screenshot_use_poster_body(), { confirmLabel: m.screenshot_use_poster_action() }))) return;
+		if (!(await confirmDialog(m.screenshot_use_as_poster(), m.screenshot_use_poster_body(), { confirmLabel: m.screenshot_use_as_poster() }))) return;
 		clearCropState = true;
 		posterUrl = url;
 		notifyParent();
@@ -118,7 +118,7 @@
 
 	async function useScreenshotAsCover(url: string) {
 		if (onUseScreenshotAsCover) return onUseScreenshotAsCover(url);
-		if (!(await confirmDialog(m.screenshot_use_cover_title(), m.screenshot_use_cover_body(), { confirmLabel: m.screenshot_use_cover_action() }))) return;
+		if (!(await confirmDialog(m.screenshot_use_as_cover(), m.screenshot_use_cover_body(), { confirmLabel: m.screenshot_use_as_cover() }))) return;
 		coverUrl = url;
 		notifyParent();
 	}
@@ -131,10 +131,10 @@
 		const source = fieldSources[fieldKey]?.trim();
 		if (!source) return null;
 		const normalized = source.toLowerCase();
-		if (normalized === 'nfo') return m.screenshot_via_nfo();
-		if (normalized === 'merged') return m.screenshot_via_merged();
-		if (normalized === 'empty') return m.screenshot_empty_source();
-		return m.screenshot_via_source({ source });
+		if (normalized === 'nfo') return m.common_source_via_nfo();
+		if (normalized === 'merged') return m.common_source_via_merged();
+		if (normalized === 'empty') return m.common_source_empty();
+		return m.common_source_via({ source });
 	}
 </script>
 
@@ -167,19 +167,19 @@
 
 <div class="space-y-6">
 	<div>
-		{@render mediaHeader(m.screenshot_poster_image(), 'poster_url')}
+		{@render mediaHeader(m.field_poster_image(), 'poster_url')}
 		<div class="space-y-3">
-			{@render urlField('poster-url', m.screenshot_poster_url(), 'poster_url', posterUrl, (v) => (posterUrl = v), () => notifyParent(true))}
+			{@render urlField('poster-url', m.field_poster_url(), 'poster_url', posterUrl, (v) => (posterUrl = v), () => notifyParent(true))}
 			<div>
 				<div class="text-sm font-medium mb-1 block">
-					{fallbackSourcePreview ? m.review_poster_fallback_source() : m.screenshot_preview()}{!fallbackSourcePreview && movie.should_crop_poster ? ' (' + m.screenshot_preview_cropped().replace('Preview (Cropped)', 'Cropped') + ')' : ''}
+					{fallbackSourcePreview ? m.review_poster_fallback_source() : m.common_preview()}{!fallbackSourcePreview && movie.should_crop_poster ? ' (' + m.screenshot_preview_cropped().replace('Preview (Cropped)', 'Cropped') + ')' : ''}
 				</div>
 				{#if posterPreviewUrl}
 					<div class="w-full max-w-xs aspect-2/3 overflow-hidden rounded border relative">
 						{#if movie.should_crop_poster && !displayPosterUrl && !fallbackSourcePreview}
 							<img
 								src={previewImageURL(posterUrl)}
-								alt={m.screenshot_poster_alt()}
+								alt={m.field_poster()}
 								class="absolute h-full"
 								style="right: 0; width: auto; min-width: 211.8%; object-fit: cover; object-position: right center;"
 								hidden={posterPreviewError}
@@ -188,7 +188,7 @@
 						{:else}
 							<img
 								src={previewImageURL(posterPreviewUrl)}
-								alt={m.screenshot_poster_alt()}
+								alt={m.field_poster()}
 								class="w-full h-full object-contain"
 								hidden={posterPreviewError}
 								onerror={(e) => { posterPreviewError = !retryDmmPreview(e.currentTarget, previewImageURL(posterPreviewUrl || '')); }}
@@ -199,7 +199,7 @@
 					<div class="w-full max-w-xs aspect-2/3 bg-accent rounded border flex items-center justify-center text-muted-foreground">
 						<div class="text-center">
 							<ImageIcon class="h-12 w-12 mx-auto mb-2 opacity-50" />
-							<p class="text-sm">{m.screenshot_no_poster()}</p>
+							<p class="text-sm">{m.common_no_poster()}</p>
 						</div>
 					</div>
 				{/if}
@@ -210,14 +210,14 @@
 	<div>
 		{@render mediaHeader(m.screenshot_cover_image(), 'cover_url')}
 		<div class="space-y-3">
-			{@render urlField('cover-url', m.screenshot_cover_url(), 'cover_url', coverUrl, (v) => (coverUrl = v), () => notifyParent())}
+			{@render urlField('cover-url', m.field_cover_url(), 'cover_url', coverUrl, (v) => (coverUrl = v), () => notifyParent())}
 			<div>
-				<div class="text-sm font-medium mb-1 block">{m.screenshot_preview()}</div>
+				<div class="text-sm font-medium mb-1 block">{m.common_preview()}</div>
 				{#if coverUrl}
 					<button onclick={() => (showCoverViewer = true)} class="w-full rounded border overflow-hidden hover:opacity-80 transition-opacity cursor-pointer">
 						<img
 							src={previewImageURL(coverUrl)}
-							alt={m.screenshot_cover_alt()}
+							alt={m.field_cover()}
 							class="w-full"
 							hidden={coverPreviewError}
 							onerror={(e) => { coverPreviewError = !retryDmmPreview(e.currentTarget, previewImageURL(coverUrl)); }}
@@ -227,7 +227,7 @@
 					<div class="w-full h-48 bg-accent rounded border flex items-center justify-center text-muted-foreground">
 						<div class="text-center">
 							<ImageIcon class="h-12 w-12 mx-auto mb-2 opacity-50" />
-							<p class="text-sm">{m.screenshot_no_cover()}</p>
+							<p class="text-sm">{m.common_no_cover_image()}</p>
 						</div>
 					</div>
 				{/if}
@@ -236,16 +236,16 @@
 	</div>
 
 	<div>
-		{@render mediaHeader(m.screenshot_trailer(), 'trailer_url')}
+		{@render mediaHeader(m.field_trailer(), 'trailer_url')}
 		<div class="space-y-3">
-			{@render urlField('trailer-url', m.screenshot_trailer_url(), 'trailer_url', trailerUrl, (v) => (trailerUrl = v), () => notifyParent())}
+			{@render urlField('trailer-url', m.field_trailer_url(), 'trailer_url', trailerUrl, (v) => (trailerUrl = v), () => notifyParent())}
 			<div>
-				<div class="text-sm font-medium mb-1 block">{m.screenshot_preview()}</div>
+				<div class="text-sm font-medium mb-1 block">{m.common_preview()}</div>
 				{#if trailerUrl}
 					<button onclick={() => (showTrailerModal = true)} class="w-full h-48 bg-accent rounded border flex items-center justify-center text-primary hover:bg-accent/80 transition-colors cursor-pointer">
 						<div class="text-center">
 							<Play class="h-12 w-12 mx-auto mb-2" />
-							<p class="text-sm font-medium">{m.screenshot_play_trailer()}</p>
+							<p class="text-sm font-medium">{m.common_play_trailer()}</p>
 						</div>
 					</button>
 				{:else}
@@ -263,7 +263,7 @@
 	<div>
 		<div class="flex items-center justify-between mb-3">
 			<h3 class="text-lg font-semibold flex items-center gap-2">
-				<span>{m.screenshot_section_title({ count: screenshots.length })}</span>
+				<span>{m.common_screenshots_count({ count: screenshots.length })}</span>
 				{#if sourceText('screenshot_urls')}
 					<span class="text-xs font-normal text-muted-foreground">{sourceText('screenshot_urls')}</span>
 				{/if}
@@ -346,5 +346,5 @@
 </div>
 
 <ImageViewer bind:show={showViewer} images={screenshots.map((url) => previewImageURL(url))} initialIndex={viewerIndex} onClose={() => (showViewer = false)} />
-<ImageViewer bind:show={showCoverViewer} images={[previewImageURL(coverUrl)]} initialIndex={0} title={m.screenshot_cover_viewer_title()} onClose={() => (showCoverViewer = false)} />
-<VideoModal bind:show={showTrailerModal} videoUrl={trailerUrl} title={m.screenshot_trailer_viewer_title()} onClose={() => (showTrailerModal = false)} />
+<ImageViewer bind:show={showCoverViewer} images={[previewImageURL(coverUrl)]} initialIndex={0} title={m.field_cover_fanart()} onClose={() => (showCoverViewer = false)} />
+<VideoModal bind:show={showTrailerModal} videoUrl={trailerUrl} title={m.field_trailer()} onClose={() => (showTrailerModal = false)} />

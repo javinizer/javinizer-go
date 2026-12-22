@@ -147,14 +147,14 @@
 	let showOptions = $state(false);
 
 	const viewModes = [
-		{ id: 'detail' as const, icon: List, label: m.review_view_detail },
-		{ id: 'grid-poster' as const, icon: LayoutGrid, label: m.review_poster },
-		{ id: 'grid-cover' as const, icon: Image, label: m.review_view_cover },
+		{ id: 'detail' as const, icon: List, label: m.common_view_detail },
+		{ id: 'grid-poster' as const, icon: LayoutGrid, label: m.field_poster },
+		{ id: 'grid-cover' as const, icon: Image, label: m.field_cover },
 	];
 
 	const tierConfig: { tier: CompletenessTier; label: string; dotClass: string }[] = [
 		{ tier: 'incomplete', label: m.review_tier_incomplete(), dotClass: 'bg-red-500' },
-		{ tier: 'partial', label: m.review_tier_partial(), dotClass: 'bg-yellow-500' },
+		{ tier: 'partial', label: m.status_partial(), dotClass: 'bg-yellow-500' },
 		{ tier: 'complete', label: m.review_tier_complete(), dotClass: 'bg-green-500' },
 	];
 </script>
@@ -183,7 +183,7 @@
 		</p>
 		{#if onSwapProfile || profileMissing || profiles.length > 0}
 			<div class="mt-2 flex flex-wrap items-center gap-2">
-				<label for="review-profile-select" class="text-xs font-medium text-muted-foreground">{m.review_profile_label()}</label>
+				<label for="review-profile-select" class="text-xs font-medium text-muted-foreground">{m.common_profile()}</label>
 				<select
 					id="review-profile-select"
 					value={currentProfileId}
@@ -207,7 +207,7 @@
 				{#if profileMissing}
 					<span class="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">
 						<AlertTriangle class="h-3 w-3" />
-						{m.review_profile_missing_badge()}
+						{m.common_profile_missing()}
 					</span>
 				{/if}
 			</div>
@@ -238,7 +238,7 @@
 			<Button onclick={onUpdateAll} disabled={organizing || applyInvalid}>
 				{#snippet children()}
 					{#if organizing}<LoaderCircle class="h-4 w-4 mr-2 animate-spin" />{:else}<RefreshCw class="h-4 w-4 mr-2" />{/if}
-					{organizing ? m.review_updating() : m.review_update_files_button({ count: movieResultsLength })}
+					{organizing ? m.review_updating() : m.common_update_files({ count: movieResultsLength })}
 				{/snippet}
 			</Button>
 		{:else}
@@ -274,7 +274,7 @@
 		{#if selectionMode}
 			<Button size="sm" variant="outline" onclick={allSelected ? onDeselectAll : onSelectAll}>
 				{#snippet children()}
-					{#if allSelected}<CheckSquare class="h-4 w-4 mr-1" />{m.review_deselect_all()}{:else}<Square class="h-4 w-4 mr-1" />{m.review_select_all()}{/if}
+					{#if allSelected}<CheckSquare class="h-4 w-4 mr-1" />{m.review_deselect_all()}{:else}<Square class="h-4 w-4 mr-1" />{m.common_select_all()}{/if}
 				{/snippet}
 			</Button>
 		{/if}
@@ -295,11 +295,11 @@
 		</div>
 		{#if selectedCount > 0}
 			<div class="ml-auto flex items-center gap-3">
-				<span class="text-sm font-medium text-muted-foreground whitespace-nowrap">{m.review_selected_count({ count: selectedCount })}</span>
+				<span class="text-sm font-medium text-muted-foreground whitespace-nowrap">{m.common_selected_count({ count: selectedCount })}</span>
 				<Button size="sm" variant="outline" onclick={onBulkExclude} disabled={bulkExcluding || bulkRescraping} class="text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300">
 					{#snippet children()}
 						{#if bulkExcluding}<LoaderCircle class="h-4 w-4 mr-1 animate-spin" />{:else}<Trash2 class="h-4 w-4 mr-1" />{/if}
-						{m.review_remove()}
+						{m.common_remove()}
 					{/snippet}
 				</Button>
 				<Button size="sm" variant="outline" onclick={onBulkRescrape} disabled={bulkExcluding || bulkRescraping}>
@@ -317,7 +317,7 @@
 	<div class="mb-4">
 		<button onclick={() => (showOptions = !showOptions)} class="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors">
 			<Settings2 class="h-4 w-4" />
-			{m.review_options()}
+			{m.common_options()}
 			{#if showOptions}<ChevronUp class="h-3 w-3" />{:else}<ChevronDown class="h-3 w-3" />{/if}
 		</button>
 
@@ -328,7 +328,7 @@
 					{@render optionCheck(forceOverwrite, m.review_force_overwrite(), m.review_force_overwrite_desc(), (v) => (forceOverwrite = v))}
 					{@render optionCheck(preserveNfo, m.review_preserve_nfo(), m.review_preserve_nfo_desc(), (v) => (preserveNfo = v))}
 				{/if}
-				{@render optionCheck(skipNfo, m.review_skip_nfo(), m.review_skip_nfo_desc(), (v) => (skipNfo = v))}
+				{@render optionCheck(skipNfo, m.common_skip_nfo(), m.review_skip_nfo_desc(), (v) => (skipNfo = v))}
 				{@render optionCheck(skipDownload, m.review_skip_download(), m.review_skip_download_desc(), (v) => { skipDownload = v; if (v) overwriteExistingMedia = false; })}
 				{#if isUpdateMode}
 					{@render optionCheck(overwriteExistingMedia, m.review_replace_existing_media(), m.review_replace_existing_media_desc(), (v) => (overwriteExistingMedia = v), skipDownload)}

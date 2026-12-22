@@ -100,7 +100,7 @@
 	});
 
 	const flaresolverrNumbers = [
-		{ key: 'timeout' as const, label: m.settings_proxy_flaresolverr_timeout_label, desc: m.settings_proxy_flaresolverr_timeout_desc, def: 30, min: 5, max: 300, unit: m.common_unit_seconds },
+		{ key: 'timeout' as const, label: m.common_timeout, desc: m.settings_proxy_flaresolverr_timeout_desc, def: 30, min: 5, max: 300, unit: m.common_unit_seconds },
 		{ key: 'max_retries' as const, label: m.settings_proxy_flaresolverr_max_retries_label, desc: m.settings_proxy_flaresolverr_max_retries_desc, def: 3, min: 0, max: 10, unit: undefined },
 		{ key: 'session_ttl' as const, label: m.settings_proxy_flaresolverr_session_ttl_label, desc: m.settings_proxy_flaresolverr_session_ttl_desc, def: 300, min: 60, max: 3600, unit: m.common_unit_seconds },
 	];

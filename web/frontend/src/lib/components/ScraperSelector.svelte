@@ -107,10 +107,10 @@
 		<h3 class="text-sm font-medium">{m.scraper_select_heading()}</h3>
 		<div class="flex gap-2">
 			<Button variant="outline" size="sm" onclick={selectAll} {disabled}>
-				{#snippet children()}{m.scraper_all()}{/snippet}
+				{#snippet children()}{m.common_all()}{/snippet}
 			</Button>
 			<Button variant="outline" size="sm" onclick={selectNone} {disabled}>
-				{#snippet children()}{m.scraper_none()}{/snippet}
+				{#snippet children()}{m.common_none()}{/snippet}
 			</Button>
 		</div>
 	</div>
@@ -158,7 +158,7 @@
 								class="p-1 hover:bg-accent rounded transition-colors {disabled || index === 0
 									? 'opacity-30 cursor-not-allowed'
 									: 'cursor-pointer'}"
-								title={m.scraper_move_up()}
+								title={m.common_move_up()}
 							>
 								<ChevronUp class="h-4 w-4" />
 							</button>
@@ -169,7 +169,7 @@
 								index === selected.length - 1
 									? 'opacity-30 cursor-not-allowed'
 									: 'cursor-pointer'}"
-								title={m.scraper_move_down()}
+								title={m.common_move_down()}
 							>
 								<ChevronDown class="h-4 w-4" />
 							</button>
@@ -179,7 +179,7 @@
 								class="p-1 hover:bg-red-100 dark:hover:bg-red-900/30 text-red-600 rounded transition-colors {disabled
 									? 'opacity-30 cursor-not-allowed'
 									: 'cursor-pointer'}"
-								title={m.scraper_remove()}
+								title={m.common_remove()}
 							>
 								<X class="h-4 w-4" />
 							</button>
@@ -193,7 +193,7 @@
 	{#if unselectedScrapers.length > 0}
 		<div>
 			<div class="text-xs text-muted-foreground mb-2">
-				{selected.length > 0 ? m.scraper_add_more() : m.scraper_available()}
+				{selected.length > 0 ? m.scraper_add_more() : m.common_available_scrapers()}
 			</div>
 			<div class="space-y-1">
 				{#each unselectedScrapers as scraper}

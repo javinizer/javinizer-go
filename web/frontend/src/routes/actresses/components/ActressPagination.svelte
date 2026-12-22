@@ -32,7 +32,7 @@
 				{m.actresses_prev()}
 			</Button>
 			<Button variant="outline" size="sm" onclick={onNextPage} disabled={!canGoNext}>
-				{m.actresses_next()}
+				{m.common_next()}
 				<ChevronRight class="h-4 w-4" />
 			</Button>
 		</div>

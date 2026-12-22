@@ -177,13 +177,13 @@
 	<div class="space-y-6">
 		<div class="space-y-4">
 			<div class="flex items-center gap-3">
-				<a href="/browse" aria-label={m.settings_back_to_browse_aria()}>
+				<a href="/browse" aria-label={m.common_back_to_browse()}>
 					<Button variant="ghost" size="icon">
 						{#snippet children()}<ArrowLeft class="h-5 w-5" />{/snippet}
 					</Button>
 				</a>
 				<div class="flex-1">
-					<h1 class="text-3xl font-bold">{m.settings_page_title()}</h1>
+					<h1 class="text-3xl font-bold">{m.nav_settings()}</h1>
 					<p class="text-muted-foreground mt-1">{m.settings_page_desc()}</p>
 				</div>
 			</div>
@@ -204,7 +204,7 @@
 				>
 					{#snippet children()}
 						<Save class="h-4 w-4 mr-2" />
-						{(isCustom ? profileEditor.saving : settings.saveConfigMutation.isPending) ? m.settings_page_saving() : m.common_save_changes()}
+						{(isCustom ? profileEditor.saving : settings.saveConfigMutation.isPending) ? m.common_saving() : m.common_save_changes()}
 					{/snippet}
 				</Button>
 			</div>
@@ -293,7 +293,7 @@
 				{@render genreReplacementContent(pCfg)}
 			</SettingsSection>
 
-			<SettingsSection title={m.settings_word_replacements_title()} description={m.settings_word_replacements_desc()} defaultExpanded={false} badgeText={sectionBadge('word_replacement')} headerActions={profileEditor.isSectionOverridden('word_replacement') ? wordReplacementReset : undefined}>
+			<SettingsSection title={m.words_title()} description={m.settings_word_replacements_desc()} defaultExpanded={false} badgeText={sectionBadge('word_replacement')} headerActions={profileEditor.isSectionOverridden('word_replacement') ? wordReplacementReset : undefined}>
 				{@render wordReplacementContent(pCfg)}
 			</SettingsSection>
 
@@ -358,7 +358,7 @@
 				{@render genreReplacementContent(cfg)}
 			</SettingsSection>
 
-			<SettingsSection title={m.settings_word_replacements_title()} description={m.settings_word_replacements_desc()} defaultExpanded={false}>
+			<SettingsSection title={m.words_title()} description={m.settings_word_replacements_desc()} defaultExpanded={false}>
 				{@render wordReplacementContent(cfg)}
 			</SettingsSection>
 

@@ -17,7 +17,7 @@
   const date = new Date(value); return Number.isNaN(date.getTime()) ? '—' : date.toISOString();
  }
  function status(s: string) { switch(s) {
- case 'pending':return m.actress_sync_pending(); case 'running':return m.actress_sync_running(); case 'blocked':return m.actress_sync_blocked(); case 'completed':return m.actress_sync_completed(); case 'cancelled':return m.actress_sync_cancelled(); case 'applied':return m.actress_sync_applied(); case 'unchanged':return m.actress_sync_unchanged(); case 'skipped':return m.actress_sync_skipped(); case 'invalidated':return m.actress_sync_invalidated(); case 'leased':case 'applying':return m.actress_sync_running(); default:return m.actress_sync_unknown();
+ case 'pending':return m.actress_sync_pending(); case 'running':return m.status_running(); case 'blocked':return m.actress_sync_blocked(); case 'completed':return m.actress_sync_completed(); case 'cancelled':return m.status_cancelled(); case 'applied':return m.actress_sync_applied(); case 'unchanged':return m.actress_sync_unchanged(); case 'skipped':return m.actress_sync_skipped(); case 'invalidated':return m.actress_sync_invalidated(); case 'leased':case 'applying':return m.status_running(); default:return m.actress_sync_unknown();
  }}
 </script>
 {#if c.step === 'history'}

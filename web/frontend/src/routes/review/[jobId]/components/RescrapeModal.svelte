@@ -214,7 +214,7 @@
 								{bulkMovieCount ? m.review_rescraping_count_movies({ count: bulkMovieCount }) : (manualSearchMode ? m.review_scraping() : m.review_rescraping())}
 							{:else}
 								<RotateCcw class="h-4 w-4 mr-2" />
-								{bulkMovieCount ? m.review_rescrape_count_movies({ count: bulkMovieCount }) : (manualSearchMode ? m.review_search_button() : m.review_rescrape_button())}
+								{bulkMovieCount ? m.review_rescrape_count_movies({ count: bulkMovieCount }) : (manualSearchMode ? m.common_search() : m.review_rescrape())}
 							{/if}
 						{/snippet}
 					</Button>

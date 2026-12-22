@@ -288,7 +288,7 @@ default arm uses `*`:
 
 ```json
 {
-  "jobs_file_count": [
+  "common_file_count": [
     {
       "declarations": [
         "input count",
@@ -326,7 +326,7 @@ default arm uses `*`:
 </script>
 
 <a href="/browse">{m.nav_scrape()}</a>
-<p>{m.jobs_file_count({ count: selected.length })}</p>
+<p>{m.common_file_count({ count: selected.length })}</p>
 ```
 
 Generated functions are type-checked at compile time, so a wrong argument name

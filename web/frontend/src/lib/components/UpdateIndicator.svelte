@@ -92,7 +92,7 @@
 			onclick={togglePopover}
 			aria-expanded={popoverOpen}
 			aria-haspopup="true"
-			aria-label={m.update_aria_available()}
+			aria-label={m.update_available()}
 			title={status?.prerelease ? m.update_title_prerelease_available({ version: status?.latest ?? '' }) : m.update_title_update_available({ version: status?.latest ?? '' })}
 			class="relative flex items-center justify-center h-9 w-9 rounded-md transition-all duration-200 hover:bg-accent hover:-translate-y-px text-primary"
 		>

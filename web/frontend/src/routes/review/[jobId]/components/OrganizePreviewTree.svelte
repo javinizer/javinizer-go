@@ -21,11 +21,11 @@
 
 	function getOperationLabel(mode?: string): string {
 		switch (mode) {
-			case 'in-place': return m.browse_op_reorganize();
-			case 'in-place-norenamefolder': return m.browse_op_rename_only();
-			case 'metadata-artwork': return m.browse_op_metadata_artwork();
-			case 'organize': return m.browse_op_organize();
-			default: return m.browse_op_organize();
+			case 'in-place': return m.common_op_reorganize();
+			case 'in-place-norenamefolder': return m.common_op_rename_only();
+			case 'metadata-artwork': return m.common_op_metadata_artwork();
+			case 'organize': return m.common_op_organize();
+			default: return m.common_op_organize();
 		}
 	}
 

@@ -50,10 +50,10 @@
 			{selectClass}
 			wrapperClass=""
 			options={[
-				{ value: 'debug', label: m.settings_logging_level_debug() },
-				{ value: 'info', label: m.settings_logging_level_info() },
+				{ value: 'debug', label: m.common_severity_debug() },
+				{ value: 'info', label: m.common_severity_info() },
 				{ value: 'warn', label: m.settings_logging_level_warn() },
-				{ value: 'error', label: m.settings_logging_level_error() },
+				{ value: 'error', label: m.common_error() },
 			]}
 			onchange={(v) => { logging.level = v; }}
 		/>

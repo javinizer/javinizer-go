@@ -94,11 +94,11 @@
 					>
 						{#if reverting}
 							<LoaderCircle class="h-4 w-4 animate-spin" />
-							{m.revert_reverting()}
+							{m.common_reverting()}
 						{:else if mode === 'batch'}
 							{m.revert_button_batch({ count: fileCount })}
 						{:else}
-							{m.revert_button_operation()}
+							{m.common_revert_file()}
 						{/if}
 					</Button>
 				</div>

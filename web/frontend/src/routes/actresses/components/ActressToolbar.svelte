@@ -136,7 +136,7 @@
 		</div>
 		<div class="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-input bg-muted/20 px-3 py-2">
 			<span class="text-sm">
-				{m.actresses_selected_count({ count: selectedIds.length })}
+				{m.common_selected_count({ count: selectedIds.length })}
 			</span>
 			<Button variant="outline" size="sm" onclick={onSelectCurrentPage}>{m.actresses_select_page()}</Button>
 			<Button variant="outline" size="sm" onclick={onClearSelection} disabled={selectedIds.length === 0}>

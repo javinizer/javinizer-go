@@ -18,17 +18,17 @@
 
 	const DEFAULT_SUBTITLE_EXTENSIONS = ['.srt', '.ass', '.ssa', '.sub', '.vtt'];
 	const modes: { id: OperationMode; icon: typeof FolderOutput; label: () => string; desc: () => string }[] = [
-		{ id: 'organize', icon: FolderOutput, label: m.settings_file_ops_mode_organize, desc: m.settings_file_ops_mode_organize_desc },
-		{ id: 'in-place', icon: FolderOpen, label: m.settings_file_ops_mode_in_place, desc: m.settings_file_ops_mode_in_place_desc },
-		{ id: 'in-place-norenamefolder', icon: FileEdit, label: m.settings_file_ops_mode_rename, desc: m.settings_file_ops_mode_rename_desc },
-		{ id: 'metadata-artwork', icon: FileText, label: m.settings_file_ops_mode_metadata, desc: m.settings_file_ops_mode_metadata_desc },
+		{ id: 'organize', icon: FolderOutput, label: m.common_op_organize, desc: m.settings_file_ops_mode_organize_desc },
+		{ id: 'in-place', icon: FolderOpen, label: m.common_op_reorganize, desc: m.settings_file_ops_mode_in_place_desc },
+		{ id: 'in-place-norenamefolder', icon: FileEdit, label: m.common_op_rename_only, desc: m.settings_file_ops_mode_rename_desc },
+		{ id: 'metadata-artwork', icon: FileText, label: m.common_op_metadata_artwork, desc: m.settings_file_ops_mode_metadata_desc },
 	];
 
 	let effectiveMode = $derived((config?.output?.operation_mode || 'organize') as OperationMode);
 	let noFolderFormat = $derived(!config?.output?.folder_format);
 </script>
 
-<SettingsSection title={m.settings_file_ops_title()} description={m.settings_file_ops_desc()} defaultExpanded={false} {badgeText} {headerActions}>
+<SettingsSection title={m.common_file_operations()} description={m.settings_file_ops_desc()} defaultExpanded={false} {badgeText} {headerActions}>
 	<div class="space-y-3">
 		<h4 class="text-sm font-medium">{m.settings_file_ops_mode_heading()}</h4>
 		<p class="text-xs text-muted-foreground">{m.settings_file_ops_mode_desc()}</p>
@@ -56,7 +56,7 @@
 		onchange={(val) => { config.output.rename_file = val; }}
 	/>
 
-	<SettingsSubsection title={m.settings_file_ops_revert_subsection()}>
+	<SettingsSubsection title={m.common_revert()}>
 		<FormToggle
 			label={m.settings_file_ops_allow_revert_label()}
 			description={m.settings_file_ops_allow_revert_desc()}

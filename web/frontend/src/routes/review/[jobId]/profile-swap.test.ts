@@ -372,7 +372,7 @@ describe('review profile switching and hydration', () => {
 
 		const { client } = setupProfileAPIs(makeJob());
 		const view = render(Page, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
-		const select = (await view.findByLabelText(m.review_profile_label())) as HTMLSelectElement;
+		const select = (await view.findByLabelText(m.common_profile())) as HTMLSelectElement;
 		await waitFor(() => expect(select.options.length).toBe(3));
 		await fireEvent.change(select, { target: { value: 'prof-anime' } });
 		await waitFor(() =>

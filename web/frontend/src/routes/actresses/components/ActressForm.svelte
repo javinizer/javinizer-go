@@ -85,7 +85,7 @@
 
 			<div class="grid grid-cols-2 gap-3">
 				<div>
-					<label class="text-sm font-medium" for="first-name">{m.actresses_first_name()}</label>
+					<label class="text-sm font-medium" for="first-name">{m.field_first_name()}</label>
 					<input
 						id="first-name"
 						type="text"
@@ -95,7 +95,7 @@
 					/>
 				</div>
 				<div>
-					<label class="text-sm font-medium" for="last-name">{m.actresses_last_name()}</label>
+					<label class="text-sm font-medium" for="last-name">{m.field_last_name()}</label>
 					<input
 						id="last-name"
 						type="text"
@@ -107,7 +107,7 @@
 			</div>
 
 			<div>
-				<label class="text-sm font-medium" for="ja-name">{m.actresses_japanese_name()}</label>
+				<label class="text-sm font-medium" for="ja-name">{m.field_japanese_name()}</label>
 				<input
 					id="ja-name"
 					type="text"
@@ -118,7 +118,7 @@
 			</div>
 
 			<div>
-				<label class="text-sm font-medium" for="thumb-url">{m.actresses_thumb_url()}</label>
+				<label class="text-sm font-medium" for="thumb-url">{m.field_thumbnail_url()}</label>
 				<input
 					id="thumb-url"
 					type="url"
@@ -129,7 +129,7 @@
 			</div>
 
 			<div>
-				<label class="text-sm font-medium" for="aliases">{m.actresses_aliases_label()}</label>
+				<label class="text-sm font-medium" for="aliases">{m.field_aliases()}</label>
 				<input
 					id="aliases"
 					type="text"

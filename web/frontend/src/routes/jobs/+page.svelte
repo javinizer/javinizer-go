@@ -147,7 +147,7 @@
 		const clearableJobs = jobs.filter(job => job.status.toLowerCase() !== 'running');
 		if (clearableJobs.length === 0) return;
 
-		if (!(await confirmDialog(m.jobs_clear_confirm_title(), m.jobs_clear_confirm_desc({ count: clearableJobs.length }), { variant: 'danger', confirmLabel: m.jobs_clear_all() }))) return;
+		if (!(await confirmDialog(m.jobs_clear_confirm_title(), m.jobs_clear_confirm_desc({ count: clearableJobs.length }), { variant: 'danger', confirmLabel: m.common_clear_all() }))) return;
 
 		isClearing = true;
 		let failedCount = 0;
@@ -228,9 +228,9 @@
 		const diffDays = Math.floor(diffMs / 86400000);
 
 		if (diffMins < 1) return m.jobs_just_now();
-		if (diffMins < 60) return m.jobs_minutes_ago({ count: diffMins });
-		if (diffHours < 24) return m.jobs_hours_ago({ count: diffHours });
-		if (diffDays < 7) return m.jobs_days_ago({ count: diffDays });
+		if (diffMins < 60) return m.common_minutes_ago({ count: diffMins });
+		if (diffHours < 24) return m.common_hours_ago({ count: diffHours });
+		if (diffDays < 7) return m.common_days_ago({ count: diffDays });
 		return formatDateL(date, { dateStyle: 'medium' });
 	}
 
@@ -238,17 +238,17 @@
 		const s = status.toLowerCase();
 		switch (s) {
 			case 'running':
-				return { icon: Clock, color: 'text-blue-500', bg: 'bg-blue-500/10', label: m.jobs_status_running() };
+				return { icon: Clock, color: 'text-blue-500', bg: 'bg-blue-500/10', label: m.status_running() };
 			case 'completed':
 				return { icon: CheckCircle2, color: 'text-green-500', bg: 'bg-green-500/10', label: m.jobs_status_ready() };
 			case 'failed':
-				return { icon: AlertTriangle, color: 'text-red-500', bg: 'bg-red-500/10', label: m.jobs_status_failed() };
+				return { icon: AlertTriangle, color: 'text-red-500', bg: 'bg-red-500/10', label: m.status_failed() };
 			case 'organized':
-				return { icon: CheckCircle2, color: 'text-purple-500', bg: 'bg-purple-500/10', label: m.jobs_status_organized() };
+				return { icon: CheckCircle2, color: 'text-purple-500', bg: 'bg-purple-500/10', label: m.status_organized() };
 			case 'cancelled':
-				return { icon: CircleX, color: 'text-gray-400', bg: 'bg-gray-500/10', label: m.jobs_status_cancelled() };
+				return { icon: CircleX, color: 'text-gray-400', bg: 'bg-gray-500/10', label: m.status_cancelled() };
 			case 'reverted':
-				return { icon: Undo2, color: 'text-yellow-500', bg: 'bg-yellow-500/10', label: m.jobs_status_reverted() };
+				return { icon: Undo2, color: 'text-yellow-500', bg: 'bg-yellow-500/10', label: m.status_reverted() };
 			default:
 				return { icon: Clock, color: 'text-gray-400', bg: 'bg-gray-500/10', label: status };
 		}
@@ -283,13 +283,13 @@
 	<div class="w-full px-4 py-8 lg:px-6">
 		<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
 			<div>
-				<h1 class="text-2xl font-bold tracking-tight">{m.jobs_title()}</h1>
+				<h1 class="text-2xl font-bold tracking-tight">{m.nav_jobs()}</h1>
 				<p class="text-muted-foreground text-sm mt-1">{m.jobs_desc()}</p>
 			</div>
 			<div class="flex items-center gap-2">
 				<Button variant="outline" size="sm" onclick={() => queryClient.invalidateQueries({ queryKey: ['batch-jobs'] })} disabled={isRefreshing || isClearing}>
 					<RefreshCw class="h-4 w-4 mr-1.5 {isRefreshing ? 'animate-spin' : ''}" />
-					{m.jobs_refresh()}
+					{m.common_refresh()}
 				</Button>
 				<Button
 					variant="destructive"
@@ -299,7 +299,7 @@
 					title={m.jobs_clear_all_tooltip()}
 				>
 					<Trash2 class="h-4 w-4 mr-1.5 {isClearing ? 'animate-pulse' : ''}" />
-					{isClearing ? m.jobs_clearing() : m.jobs_clear_all()}
+					{isClearing ? m.common_clearing() : m.common_clear_all()}
 				</Button>
 				<Button size="sm" onclick={() => goto('/browse')}>
 					<FolderOpen class="h-4 w-4 mr-1.5" />
@@ -359,7 +359,7 @@
 						size="sm"
 						onclick={() => setFilter(filter)}
 					>
-						{filter === 'all' ? m.jobs_filter_all() : getStatusConfig(filter).label}
+						{filter === 'all' ? m.common_all() : getStatusConfig(filter).label}
 						<span class="ml-1.5 text-xs opacity-70">({count})</span>
 					</Button>
 				{/each}
@@ -425,7 +425,7 @@
 												{#if job.profile_missing}
 													<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400">
 														<AlertTriangle class="h-3 w-3" />
-														{m.jobs_profile_missing()}
+														{m.common_profile_missing()}
 													</span>
 												{:else}
 													<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-secondary text-secondary-foreground">
@@ -438,12 +438,12 @@
 											{getFileNames(job)}
 										</p>
 										<div class="flex items-center gap-4 text-xs text-muted-foreground">
-											<span>{m.jobs_file_count({ count: job.total_files })}</span>
+											<span>{m.common_file_count({ count: job.total_files })}</span>
 											{#if job.completed > 0}
 												<span class="text-green-600">{m.jobs_done({ count: job.completed })}</span>
 											{/if}
 											{#if job.failed > 0}
-												<span class="text-red-500">{m.jobs_failed_count({ count: job.failed })}</span>
+												<span class="text-red-500">{m.common_failed_count({ count: job.failed })}</span>
 											{/if}
 											<span>{formatDate(job.started_at)}</span>
 										</div>
@@ -463,7 +463,7 @@
 									<div class="flex items-center gap-1.5 flex-shrink-0">
 										{#if job.status.toLowerCase() === 'running'}
 											<Button variant="destructive" size="sm" onclick={() => cancelJobMutation.mutate(job.id)} disabled={cancelJobMutation.isPending}>
-													{m.jobs_cancel()}
+													{m.common_cancel()}
 											</Button>
 											<Button variant="default" size="sm" onclick={() => goto(`/review/${job.id}?return=source`)}>
 												<Eye class="h-4 w-4 mr-1" />
@@ -481,7 +481,7 @@
 													{job.completed > 0 ? m.jobs_review_failed() : m.jobs_view_failed()}
 												</Button>
 											{/if}
-											<Button variant="ghost" size="sm" onclick={() => dismissJobMutation.mutate(job.id)} disabled={dismissJobMutation.isPending} title={m.jobs_dismiss()}>
+											<Button variant="ghost" size="sm" onclick={() => dismissJobMutation.mutate(job.id)} disabled={dismissJobMutation.isPending} title={m.common_dismiss()}>
 												<Trash2 class="h-4 w-4 text-muted-foreground" />
 											</Button>
 										{:else if job.status.toLowerCase() === 'organized'}
@@ -497,10 +497,10 @@
 												disabled={revertBatchMutation.isPending}
 											>
 												<Undo2 class="h-4 w-4 mr-1" />
-													{m.jobs_revert()}
+													{m.common_revert()}
 											</Button>
 											{/if}
-											<Button variant="ghost" size="sm" onclick={() => dismissJobMutation.mutate(job.id)} disabled={dismissJobMutation.isPending} title={m.jobs_dismiss()}>
+											<Button variant="ghost" size="sm" onclick={() => dismissJobMutation.mutate(job.id)} disabled={dismissJobMutation.isPending} title={m.common_dismiss()}>
 												<Trash2 class="h-4 w-4 text-muted-foreground" />
 											</Button>
 										{:else if job.status.toLowerCase() === 'failed'}
@@ -508,11 +508,11 @@
 												<Eye class="h-4 w-4 mr-1" />
 												{job.completed > 0 ? m.jobs_review() : m.jobs_view_failed()}
 											</Button>
-											<Button variant="ghost" size="sm" onclick={() => dismissJobMutation.mutate(job.id)} disabled={dismissJobMutation.isPending} title={m.jobs_dismiss()}>
+											<Button variant="ghost" size="sm" onclick={() => dismissJobMutation.mutate(job.id)} disabled={dismissJobMutation.isPending} title={m.common_dismiss()}>
 												<Trash2 class="h-4 w-4 text-muted-foreground" />
 											</Button>
 										{:else}
-											<Button variant="ghost" size="sm" onclick={() => dismissJobMutation.mutate(job.id)} disabled={dismissJobMutation.isPending} title={m.jobs_dismiss()}>
+											<Button variant="ghost" size="sm" onclick={() => dismissJobMutation.mutate(job.id)} disabled={dismissJobMutation.isPending} title={m.common_dismiss()}>
 												<Trash2 class="h-4 w-4 text-muted-foreground" />
 											</Button>
 										{/if}

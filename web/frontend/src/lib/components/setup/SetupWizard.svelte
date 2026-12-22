@@ -30,7 +30,7 @@
 	const steps: { id: StepId; label: string; hint: string }[] = [
 		{ id: 'credentials', label: m.setup_step_credentials_label(), hint: m.setup_step_credentials_hint() },
 		{ id: 'directories', label: m.setup_step_directories_label(), hint: m.setup_step_directories_hint() },
-		{ id: 'scrapers', label: m.setup_step_scrapers_label(), hint: m.setup_step_scrapers_hint() },
+		{ id: 'scrapers', label: m.common_scrapers(), hint: m.setup_step_scrapers_hint() },
 	];
 
 	let stepIndex = $state(0);

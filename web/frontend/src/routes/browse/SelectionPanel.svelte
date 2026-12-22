@@ -63,7 +63,7 @@
 				onclick={onClear}
 				class="ml-auto rounded px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-destructive-soft hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				{m.browse_clear_all()}
+				{m.common_clear_all()}
 			</button>
 		{/if}
 	</header>
@@ -128,8 +128,8 @@
 									<button
 										type="button"
 										onclick={() => onRemove([file])}
-										aria-label={m.browse_selection_remove_file({ name: baseName(file) })}
-										title={m.browse_remove_file()}
+										aria-label={m.common_remove_item({ name: baseName(file) })}
+										title={m.common_remove()}
 										class="sel-remove grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground transition-colors hover:bg-destructive-soft hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 									>
 										<X class="h-3.5 w-3.5" aria-hidden="true" />

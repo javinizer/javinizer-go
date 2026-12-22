@@ -146,7 +146,7 @@ export function createReviewMediaActions(deps: ReviewMediaActionsDeps) {
 
 		const confirmed = await confirmDialog(
 			m.review_set_as_poster_title(),
-			m.review_set_as_poster_confirm(),
+			m.screenshot_use_poster_body(),
 		);
 		if (!confirmed) return;
 
@@ -175,7 +175,7 @@ export function createReviewMediaActions(deps: ReviewMediaActionsDeps) {
 
 		const confirmed = await confirmDialog(
 			m.review_set_as_cover_title(),
-			m.review_set_as_cover_confirm(),
+			m.screenshot_use_cover_body(),
 		);
 		if (!confirmed) return;
 

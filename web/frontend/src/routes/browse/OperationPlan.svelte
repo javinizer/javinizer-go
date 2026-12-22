@@ -44,7 +44,7 @@
 
 	const nfoChoices = [
 		{ value: 'write' as NFOOutputPolicy, label: m.browse_plan_nfo_write(), icon: FileText, destructive: false },
-		{ value: 'skip' as NFOOutputPolicy, label: m.browse_plan_nfo_skip(), icon: FileX, destructive: false },
+		{ value: 'skip' as NFOOutputPolicy, label: m.common_skip_nfo(), icon: FileX, destructive: false },
 	];
 	const mediaChoices = $derived([
 		{ value: 'missing' as MediaPolicy, label: m.browse_plan_media_missing(), icon: Download, destructive: false },
@@ -165,7 +165,7 @@
 										id="apply-destination"
 										bind:value={store.destinationPath}
 										onchange={(v) => store.setDestinationPath(v)}
-										placeholder={m.browse_destination_placeholder()}
+										placeholder={m.common_destination_placeholder()}
 										whitelistPaths={store.config?.api?.security?.allowed_directories ?? []}
 										ariaDescribedby={errorId}
 										ariaInvalid={store.planErrors.some((error) => error.toLowerCase().includes('destination'))}
@@ -178,7 +178,7 @@
 										class="flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 									>
 										<FolderOpen class="h-4 w-4" aria-hidden="true" />
-										{m.browse_browse_button()}
+										{m.common_browse()}
 									</button>
 								</div>
 							</div>

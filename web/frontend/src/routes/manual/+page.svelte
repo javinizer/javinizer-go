@@ -92,7 +92,7 @@
 	function badgeShort(input: string): string {
 		switch (classifyInput(input)) {
 			case 'manual-id':
-				return m.manual_badge_id();
+				return m.common_id();
 			case 'manual-url':
 				return m.manual_badge_url();
 			default:
@@ -231,7 +231,7 @@
 				<Button variant="ghost" size="sm" onclick={() => void goto('/browse')}>
 					{#snippet children()}
 						<ArrowLeft class="h-4 w-4" aria-hidden="true" />
-						{m.manual_back_to_browse()}
+						{m.common_back_to_browse()}
 					{/snippet}
 				</Button>
 			</div>
@@ -246,7 +246,7 @@
 					</div>
 					{#if snapshot.profileId}
 						<span class="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">
-							{m.browse_profile_label()}: {selectedProfileName}
+							{m.common_profile()}: {selectedProfileName}
 						</span>
 					{/if}
 				</div>
@@ -268,7 +268,7 @@
 					</div>
 					<div class="flex flex-wrap items-end gap-4">
 						<button type="button" class="rounded-md border px-3 py-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onclick={openScraperModal}>
-							{m.manual_scrapers()}
+							{m.common_scrapers()}
 						</button>
 						<label class="flex items-center gap-2 text-sm">
 							<input type="checkbox" bind:checked={snapshot.force} onchange={persistSnapshot} class="h-4 w-4" />
@@ -381,7 +381,7 @@
 			<div class="sticky bottom-0 z-20">
 				<Card class="flex items-center justify-between gap-4 p-3 shadow-lg">
 					<p class="text-sm text-muted-foreground">
-						{m.manual_count_files({ count: rows.length })}
+						{m.common_file_count({ count: rows.length })}
 						{#if overridesCount > 0}
 							· {m.manual_count_overrides({ count: overridesCount })}
 						{/if}
@@ -412,7 +412,7 @@
 	>
 		<Card class="w-full flex flex-col max-h-[90vh]">
 			<div class="p-6 border-b flex items-center justify-between">
-				<h2 id="manual-scrapers-modal-title" class="text-xl font-bold">{m.manual_scrapers_modal_title()}</h2>
+				<h2 id="manual-scrapers-modal-title" class="text-xl font-bold">{m.common_scrapers()}</h2>
 						<Button variant="ghost" size="icon" onclick={() => (showScraperModal = false)}>
 							{#snippet children()}
 								<X class="h-4 w-4" />

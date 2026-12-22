@@ -29,7 +29,7 @@
 
 	const nfoLabels: Record<string, () => string> = {
 		write: m.browse_plan_nfo_write,
-		skip: m.browse_plan_nfo_skip
+		skip: m.common_skip_nfo
 	};
 	const mediaLabels: Record<string, () => string> = {
 		missing: m.browse_plan_media_missing,
@@ -44,7 +44,7 @@
 	};
 	const arrayLabels: Record<string, () => string> = { merge: m.browse_merge, replace: m.browse_replace };
 	const overrideLabels: Record<string, () => string> = {
-		none: m.review_merge_override_none,
+		none: m.common_none,
 		'force-overwrite': m.review_force_overwrite,
 		'preserve-nfo': m.review_preserve_nfo
 	};

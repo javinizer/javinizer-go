@@ -53,7 +53,7 @@
 				type="button"
 				onclick={() => copyCommand(cmd)}
 				title={m.update_copy_command()}
-				aria-label="{m.update_copy()}: {cmd.command}"
+				aria-label="{m.common_copy()}: {cmd.command}"
 				class="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 			>
 				{#if copiedKey === cmd.key}

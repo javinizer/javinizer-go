@@ -107,10 +107,10 @@
 			const source = fieldSources[fieldKey]?.trim();
 			if (!source) continue;
 			const normalized = source.toLowerCase();
-			if (normalized === 'nfo') return m.movie_via_nfo();
-			if (normalized === 'merged') return m.movie_via_merged();
-			if (normalized === 'empty') return m.movie_empty_source();
-			return m.movie_via_source({ source });
+			if (normalized === 'nfo') return m.common_source_via_nfo();
+			if (normalized === 'merged') return m.common_source_via_merged();
+			if (normalized === 'empty') return m.common_source_empty();
+			return m.common_source_via({ source });
 		}
 		return null;
 	}
@@ -188,10 +188,10 @@
 	});
 
 	const metaTextFields: { field: 'director' | 'maker' | 'label' | 'series'; label: () => string }[] = [
-		{ field: 'director', label: m.movie_field_director },
+		{ field: 'director', label: m.field_director },
 		{ field: 'maker', label: m.movie_field_maker },
-		{ field: 'label', label: m.movie_field_label },
-		{ field: 'series', label: m.movie_field_series },
+		{ field: 'label', label: m.field_label },
+		{ field: 'series', label: m.field_series },
 	];
 </script>
 
@@ -209,17 +209,17 @@
 <div class={compact ? 'space-y-3' : 'space-y-4'}>
 	<div class="grid grid-flow-dense grid-cols-1 md:grid-cols-2 {compact ? 'xl:grid-cols-3 2xl:grid-cols-4 gap-x-4 gap-y-3' : 'gap-4'}">
 		<div>
-			{@render fieldLabel(m.movie_field_movie_id(), 'id')}
+			{@render fieldLabel(m.field_movie_id(), 'id')}
 			<input type="text" bind:value={editedMovie.id} onchange={() => onUpdate(editedMovie)} class={inputCls} />
 		</div>
 
 		<div>
-			{@render fieldLabel(m.movie_field_content_id(), 'code', ['content_id', 'code'], 'content_id')}
+			{@render fieldLabel(m.field_content_id(), 'code', ['content_id', 'code'], 'content_id')}
 			<input type="text" bind:value={editedMovie.code} onchange={() => onUpdate(editedMovie)} class={inputCls} />
 		</div>
 
 		<div class="md:col-span-2">
-			{@render fieldLabel(m.movie_field_title(), 'title', ['title'], 'title')}
+			{@render fieldLabel(m.field_title(), 'title', ['title'], 'title')}
 			<input type="text" bind:value={editedMovie.title} onchange={() => onUpdate(editedMovie)} class={inputCls} />
 			{#if jobId && resultId}
 				<div class="mt-1.5 min-h-4">
@@ -251,12 +251,12 @@
 		</div>
 
 		<div class="md:col-span-2 {compact ? 'xl:col-span-3 2xl:col-span-4' : ''}">
-			{@render fieldLabel(m.movie_field_description(), 'description', ['description'], 'description')}
+			{@render fieldLabel(m.field_description(), 'description', ['description'], 'description')}
 			<textarea bind:value={editedMovie.description} onchange={() => onUpdate(editedMovie)} rows="4" class={inputCls}></textarea>
 		</div>
 
 		<div>
-			{@render fieldLabel(m.movie_field_release_date(), 'release_date', ['release_date'], 'release_date')}
+			{@render fieldLabel(m.field_release_date(), 'release_date', ['release_date'], 'release_date')}
 			<input type="date" value={formattedDate} onchange={handleDateChange} class={inputCls} />
 		</div>
 
@@ -293,7 +293,7 @@
 		</div>
 
 		<div class="md:col-span-2 {compact ? 'xl:col-span-3 2xl:col-span-4' : ''}">
-			{@render fieldLabel(m.movie_field_genres(), 'genres', ['genres'], 'genres')}
+			{@render fieldLabel(m.field_genres(), 'genres', ['genres'], 'genres')}
 			<div class="w-full px-3 py-2.5 border rounded-lg min-h-11.5 flex flex-wrap gap-2 items-center bg-background focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary transition-all">
 				{#if editedMovie.genres && editedMovie.genres.length > 0}
 					{#each editedMovie.genres as genre}
@@ -320,7 +320,7 @@
 								type="button"
 								onclick={() => removeGenre(genre.name)}
 								class="ml-0.5 -mr-1 p-0.5 rounded-full hover:bg-primary/20 transition-all opacity-70 hover:opacity-100"
-								title={m.movie_genre_remove_title({ name: genre.name })}
+								title={m.common_remove_item({ name: genre.name })}
 							>
 								<X class="h-3.5 w-3.5" />
 							</button>

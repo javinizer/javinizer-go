@@ -288,7 +288,7 @@
 				</span>
 			{/if}
 		</span>
-		<span class="text-xs text-muted-foreground">{open ? m.candidates_hide() : m.candidates_review()}</span>
+		<span class="text-xs text-muted-foreground">{open ? m.common_hide() : m.candidates_review()}</span>
 	</button>
 
 	{#if open}
@@ -334,7 +334,7 @@
 								>
 									<legend class="sr-only">{m.candidates_fields({ id: key })}</legend>
 									<label class="grid gap-1 text-xs font-medium">
-										{m.actresses_first_name()}
+										{m.field_first_name()}
 										<input
 											class="rounded-md border border-input bg-background px-3 py-2 text-sm"
 											bind:value={draft.first_name}
@@ -344,7 +344,7 @@
 										/>
 									</label>
 									<label class="grid gap-1 text-xs font-medium">
-										{m.actresses_last_name()}
+										{m.field_last_name()}
 										<input
 											class="rounded-md border border-input bg-background px-3 py-2 text-sm"
 											bind:value={draft.last_name}
@@ -352,7 +352,7 @@
 										/>
 									</label>
 									<label class="grid gap-1 text-xs font-medium">
-										{m.actresses_japanese_name()}
+										{m.field_japanese_name()}
 										<input
 											class="rounded-md border border-input bg-background px-3 py-2 text-sm"
 											bind:value={draft.japanese_name}
@@ -362,7 +362,7 @@
 										/>
 									</label>
 									<label class="grid gap-1 text-xs font-medium">
-										{m.actresses_thumb_url()}
+										{m.field_thumbnail_url()}
 										<input
 											class="rounded-md border border-input bg-background px-3 py-2 text-sm"
 											type="url"
@@ -451,7 +451,7 @@
 								onclick={() => changePage(candidateOffset + CANDIDATE_PAGE_SIZE)}
 								disabled={!canGoNext || pending}
 							>
-								{m.actresses_next()}
+								{m.common_next()}
 							</Button>
 						</div>
 					</div>

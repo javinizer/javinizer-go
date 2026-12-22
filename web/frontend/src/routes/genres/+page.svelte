@@ -112,19 +112,19 @@
 	}
 
 	const labels: ReplacementLabels = {
-		title: m.genres_title(),
+		title: m.field_genres(),
 		subtitle: m.genres_subtitle(),
-		exportButton: m.genres_export(),
-		importButton: m.genres_import(),
+		exportButton: m.common_export(),
+		importButton: m.common_import(),
 		loadFailed: (error) => m.genres_load_failed_replacements({ error }),
 		addHeading: m.genres_add_rule_heading(),
-		originalLabel: m.genres_original_label(),
+		originalLabel: m.replacements_original(),
 		originalPlaceholder: m.genres_original_ph(),
-		replacementLabel: m.genres_replacement_label(),
+		replacementLabel: m.replacements_replacement(),
 		replacementPlaceholder: m.genres_replacement_ph(),
 		addButton: m.common_add(),
-		bothFieldsRequired: m.genres_both_fields_required(),
-		bothFieldsRequiredEdit: m.genres_both_fields_required_edit(),
+		bothFieldsRequired: m.replacements_both_fields_required(),
+		bothFieldsRequiredEdit: m.replacements_both_fields_required_edit(),
 		added: (original, replacement) => m.genres_added({ original, replacement }),
 		addFailed: m.genres_add_failed(),
 		updated: (original, replacement) => m.genres_updated({ original, replacement }),
@@ -134,29 +134,29 @@
 		exported: (count) => m.genres_exported({ count }),
 		exportFailed: m.genres_export_failed(),
 		importComplete: (imported, skipped, errors) =>
-			m.genres_import_complete({ imported, skipped, errors }),
+			m.common_import_complete({ imported, skipped, errors }),
 		importFailed: m.genres_import_failed(),
-		expectedJsonArray: m.genres_expected_json_array(),
-		noValidInFile: m.genres_no_valid_in_file(),
+		expectedJsonArray: m.common_expected_json_array(),
+		noValidInFile: m.replacements_no_valid_in_file(),
 		importConfirm: (count) => m.genres_import_confirm({ count }),
-		invalidJson: (error) => m.genres_invalid_json({ error }),
+		invalidJson: (error) => m.common_invalid_json({ error }),
 		loadingReplacements: m.genres_loading_replacements(),
 		noneConfigured: m.genres_none_configured(),
-		searchPlaceholder: m.genres_search_ph(),
-		clearSearch: m.genres_clear_search(),
-		toggleSort: m.genres_toggle_sort(),
-		colOriginal: m.genres_col_original(),
-		colReplacement: m.genres_col_replacement(),
-		colActions: m.genres_col_actions(),
-		noMatchSearch: (query) => m.genres_no_match_search({ query }),
-		save: m.genres_save(),
+		searchPlaceholder: m.replacements_search_ph(),
+		clearSearch: m.common_clear_search(),
+		toggleSort: m.replacements_toggle_sort(),
+		colOriginal: m.replacements_original(),
+		colReplacement: m.replacements_replacement(),
+		colActions: m.common_actions(),
+		noMatchSearch: (query) => m.replacements_no_match_search({ query }),
+		save: m.common_save(),
 		cancel: m.common_cancel(),
-		edit: m.genres_edit(),
-		delete: m.genres_delete(),
-		showingOf: (shown, total) => m.genres_showing_of({ shown, total }),
-		configuredCount: (count) => m.genres_replacements_configured({ count }),
+		edit: m.common_edit(),
+		delete: m.common_delete(),
+		showingOf: (shown, total) => m.replacements_showing_of({ shown, total }),
+		configuredCount: (count) => m.replacements_configured_count({ count }),
 		pageOf: (current, total) => m.actresses_page_of({ current, total }),
-		nextScrapeNote: m.genres_next_scrape_note(),
+		nextScrapeNote: m.replacements_next_scrape_note(),
 	};
 
 	function onCreate(input: ReplacementRuleInput) {
@@ -231,7 +231,7 @@
 			{:else if opts.loading}
 				<div class="flex items-center gap-2 text-sm text-muted-foreground">
 					<Loader2 class="h-4 w-4 animate-spin" />
-					{m.genres_loading()}
+					{m.common_loading()}
 				</div>
 			{:else}
 				<div class="flex flex-wrap gap-2 mb-3">
