@@ -18,10 +18,7 @@ import (
 
 func admitAll(string, os.FileInfo) error { return nil }
 
-func sha256HexW(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
+func sha256HexW(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }
 
 func writeTempIdentity(t *testing.T, fs afero.Fs, path string) *BoundInstallIdentity {
 	t.Helper()
@@ -105,21 +102,16 @@ func TestVerifiedInstall_ObserveAndUnlinkContracts(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, "/in.srt", []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, "/out.srt", []byte("old"), 0o644))
 	id, err := CopyFileNoReplaceVerifiedInstall(fs, "/in.srt", "/out.srt", admitAll)
-	require.ErrorIs(t, err, ErrPublishCollision)
-	assert.Nil(t, id)
-	assert.Equal(t, []byte("old"), mustReadBytes(t, fs, "/out.srt"))
+	require.True(t, errors.Is(err, ErrPublishCollision) && id == nil && string(mustReadBytes(t, fs, "/out.srt")) == "old")
 
 	seed := writeTempIdentity(t, fs, "/seed.srt")
 	obs, err := ObserveVerifiedInstall(fs, "/absent.srt", seed)
-	require.ErrorIs(t, err, ErrPublishCompleted)
-	assert.NotErrorIs(t, err, ErrPublishSuccessorUnproven)
-	assert.Nil(t, obs)
+	require.True(t, errors.Is(err, ErrPublishCompleted) && !errors.Is(err, ErrPublishSuccessorUnproven) && obs == nil)
 	_, err = ObserveVerifiedInstall(fs, "/x", nil)
 	require.Error(t, err)
 	require.Error(t, UnlinkVerifiedInstall(fs, "/dst.srt", nil))
 	same, err := sameBoundInstallObject(fs, "/dst.srt", nil, seed)
-	require.NoError(t, err)
-	assert.False(t, same)
+	require.True(t, err == nil && !same)
 
 	strongID := &BoundInstallIdentity{info: writeTempIdentity(t, fs, "/dst.srt").FileInfo(), device: 1, inode: 2, ok: true}
 	_, err = ObserveVerifiedInstall(fs, "/dst.srt", strongID)
@@ -139,9 +131,7 @@ func TestVerifiedInstall_ObserveAndUnlinkContracts(t *testing.T) {
 	writeFileOS(t, dst, "foreign", 0o644)
 	info := stubOSStat(t, owned)
 	dev, ino, ok := BoundObjectIdentity(osfs, owned, info)
-	require.True(t, ok)
-	require.ErrorIs(t, UnlinkVerifiedInstall(osfs, dst, &BoundInstallIdentity{info: info, device: dev, inode: ino, ok: true}), ErrTakeAsideForeign)
-	assert.Equal(t, "foreign", mustReadOS(t, dst))
+	require.True(t, ok && errors.Is(UnlinkVerifiedInstall(osfs, dst, &BoundInstallIdentity{info: info, device: dev, inode: ino, ok: true}), ErrTakeAsideForeign) && mustReadOS(t, dst) == "foreign")
 
 	if runtime.GOOS != "windows" {
 		s, d := filepath.Join(dir, "in.srt"), filepath.Join(dir, "out.srt")
@@ -156,56 +146,42 @@ func TestVerifiedInstall_ObserveAndUnlinkContracts(t *testing.T) {
 }
 
 func TestCopyFileNoReplaceDigest_AndVerifiedFaults(t *testing.T) {
-	sentinel := errors.New("wedged")
-	base, root := afero.NewOsFs(), t.TempDir()
+	sentinel, base, root := errors.New("wedged"), afero.NewOsFs(), t.TempDir()
 	src, dst := filepath.Join(root, "src.mkv"), filepath.Join(root, "out", "dst.mkv")
 	content := make([]byte, 300000)
 	for i := range content {
 		content[i] = byte(i * 31)
 	}
 	require.NoError(t, os.WriteFile(src, content, 0o644))
-	digest, err := copyFileNoReplaceDigest(base, src, dst)
-	require.NoError(t, err)
-	assert.Equal(t, sha256HexW(content), digest)
-
-	again, err := copyFileNoReplaceDigest(base, filepath.Join(root, "absent.mkv"), filepath.Join(root, "x"))
-	require.Error(t, err)
-	assert.Empty(t, again)
-
-	d2, _, err := CopyFileNoReplaceVerifiedDigestMode(base, src, filepath.Join(root, "out2", "dst.mkv"), admitAll, stagingFileMode())
-	require.NoError(t, err)
-	assert.Equal(t, sha256HexW(content), d2)
-
-	d3, _, err := CopyFileNoReplaceVerifiedDigestMode(base, src, filepath.Join(root, "out3", "dst.mkv"), func(string, os.FileInfo) error { return errors.New("denied") }, stagingFileMode())
-	require.ErrorIs(t, err, ErrTakeAsideForeign)
-	assert.Empty(t, d3)
-
+	want := sha256HexW(content)
+	dg, err := copyFileNoReplaceDigest(base, src, dst)
+	require.True(t, err == nil && dg == want)
+	dg, err = copyFileNoReplaceDigest(base, filepath.Join(root, "absent.mkv"), filepath.Join(root, "x"))
+	require.True(t, err != nil && dg == "")
+	dg, _, err = CopyFileNoReplaceVerifiedDigestMode(base, src, filepath.Join(root, "out2", "dst.mkv"), admitAll, stagingFileMode())
+	require.True(t, err == nil && dg == want)
+	dg, _, err = CopyFileNoReplaceVerifiedDigestMode(base, src, filepath.Join(root, "out3", "dst.mkv"), func(string, os.FileInfo) error { return errors.New("denied") }, stagingFileMode())
+	require.True(t, errors.Is(err, ErrTakeAsideForeign) && dg == "")
 	_, err = copyFileNoReplaceDigest(newMkdirAllFailFS(base, sentinel), src, filepath.Join(root, "out4", "dst.mkv"))
 	require.ErrorIs(t, err, sentinel)
-
 	openFail := &hookFS{Fs: base, open: func(n string) (afero.File, error) {
 		if filepath.Clean(n) == filepath.Clean(src) {
 			return nil, sentinel
 		}
 		return base.Open(n)
 	}}
-	d4, err := copyFileNoReplaceDigest(openFail, src, filepath.Join(root, "out5", "dst.mkv"))
-	require.ErrorIs(t, err, sentinel)
-	assert.Empty(t, d4)
-	d5, _, err := CopyFileNoReplaceVerifiedDigestMode(openFail, src, filepath.Join(root, "out6", "dst.mkv"), admitAll, stagingFileMode())
-	require.ErrorIs(t, err, sentinel)
-	assert.Empty(t, d5)
-
+	dg, err = copyFileNoReplaceDigest(openFail, src, filepath.Join(root, "out5", "dst.mkv"))
+	require.True(t, errors.Is(err, sentinel) && dg == "")
+	dg, _, err = CopyFileNoReplaceVerifiedDigestMode(openFail, src, filepath.Join(root, "out6", "dst.mkv"), admitAll, stagingFileMode())
+	require.True(t, errors.Is(err, sentinel) && dg == "")
 	if runtime.GOOS != "windows" {
 		prev := publishNoClobberProbe
 		publishNoClobberProbe = func(afero.Fs, string, string) error { return sentinel }
 		t.Cleanup(func() { publishNoClobberProbe = prev })
-		d6, err := copyFileNoReplaceDigest(base, src, filepath.Join(root, "out7", "dst.mkv"))
-		require.ErrorIs(t, err, sentinel)
-		assert.Empty(t, d6)
+		dg, err = copyFileNoReplaceDigest(base, src, filepath.Join(root, "out7", "dst.mkv"))
+		require.True(t, errors.Is(err, sentinel) && dg == "")
 		publishNoClobberProbe = prev
 	}
-
 	for _, tc := range []struct {
 		name      string
 		wrap      func(afero.Fs) afero.Fs
@@ -231,49 +207,41 @@ func TestCopyFileNoReplaceDigest_AndVerifiedFaults(t *testing.T) {
 				s = tc.srcAdjust(s)
 			}
 			dg, _, err := CopyFileNoReplaceVerifiedDigestMode(tc.wrap(fs), s, d, admitAll, stagingFileMode())
+			require.True(t, err != nil && dg == "")
 			if tc.wantIs != nil {
 				require.ErrorIs(t, err, tc.wantIs)
-			} else {
-				require.Error(t, err)
 			}
-			assert.Empty(t, dg)
 		})
 	}
 }
 
 func TestCopyFileNoReplaceVerified_MidStreamMutationAndReproof(t *testing.T) {
-	admitted := []byte("admitted pre-copy source state")
-	mutant := bytes.Repeat([]byte("MID-STREAM REWRITE "), 256)
+	admitted, mutant := []byte("admitted pre-copy source state"), bytes.Repeat([]byte("MID-STREAM REWRITE "), 256)
 	for _, lane := range verifiedCopyLanes {
 		for _, kind := range []string{"memfs", "osfs"} {
 			t.Run(lane.name+"/"+kind, func(t *testing.T) {
 				var base afero.Fs
-				var src, dst, root string
+				var src, dst string
 				if kind == "osfs" {
-					base, root = afero.NewOsFs(), t.TempDir()
+					base = afero.NewOsFs()
+					root := t.TempDir()
 					src, dst = filepath.Join(root, "src.mkv"), filepath.Join(root, "out", "dst.mkv")
 					require.NoError(t, os.WriteFile(src, admitted, 0o644))
 				} else {
-					base, root = afero.NewMemMapFs(), "/"
-					src, dst = filepath.FromSlash("/in/src.mkv"), filepath.FromSlash("/out/dst.mkv")
+					base, src, dst = afero.NewMemMapFs(), filepath.FromSlash("/in/src.mkv"), filepath.FromSlash("/out/dst.mkv")
 					require.NoError(t, base.MkdirAll(filepath.Dir(src), 0o755))
 					require.NoError(t, afero.WriteFile(base, src, admitted, 0o644))
 				}
 				proof, _ := verifyProofOf(t, base, src)
 				mut := &midStreamMutator{fs: base, body: mutant, quota: 4}
 				dg, err := lane.run(&hookLstaterFS{hookFS: hookFS{Fs: base, open: mut.open}}, src, dst, proof)
-				require.ErrorIs(t, err, ErrTakeAsideForeign)
-				assert.Empty(t, dg)
-				assert.True(t, mut.mutated)
-				assert.Equal(t, mutant, mustReadBytes(t, base, src))
+				require.True(t, errors.Is(err, ErrTakeAsideForeign) && dg == "" && mut.mutated && bytes.Equal(mutant, mustReadBytes(t, base, src)))
 			})
 		}
 		t.Run(lane.name+"/reproof_stat_fault", func(t *testing.T) {
-			sentinel := errors.New("re-inspect wedged")
-			base, root := afero.NewOsFs(), t.TempDir()
+			sentinel, base, root, calls := errors.New("re-inspect wedged"), afero.NewOsFs(), t.TempDir(), 0
 			src, dst := filepath.Join(root, "src.mkv"), filepath.Join(root, "out", "dst.mkv")
 			writeFileOS(t, src, "payload", 0o644)
-			calls := 0
 			fault := &hookFS{Fs: base, open: func(n string) (afero.File, error) {
 				fh, err := base.Open(n)
 				if err != nil {
@@ -287,8 +255,7 @@ func TestCopyFileNoReplaceVerified_MidStreamMutationAndReproof(t *testing.T) {
 				}}, nil
 			}}
 			_, err := lane.run(fault, src, dst, admitAll)
-			require.ErrorIs(t, err, sentinel)
-			assert.NotErrorIs(t, err, ErrTakeAsideForeign)
+			require.True(t, errors.Is(err, sentinel) && !errors.Is(err, ErrTakeAsideForeign))
 		})
 	}
 }
@@ -310,18 +277,15 @@ func TestCopyStreamNoReplaceInstallReproof_AndPartialDigest(t *testing.T) {
 		}}
 		_, err := copyStreamNoReplaceInstallReproof(fs, broken, "/out/x.mp4", nil)
 		require.Error(t, err)
-
 		f2, _ := fs.Open("/in/a.mp4")
 		defer f2.Close()
 		_, err = copyStreamNoReplaceInstallReproof(fs, f2, "/out/x.mp4", func() error { return errors.New("reproof missed") })
 		require.ErrorContains(t, err, "reproof missed")
-
 		require.NoError(t, afero.WriteFile(fs, "/out/occ.mp4", []byte("occ"), 0o644))
 		f3, _ := fs.Open("/in/a.mp4")
 		defer f3.Close()
 		_, err = copyStreamNoReplaceInstallReproof(fs, f3, "/out/occ.mp4", nil)
 		require.Error(t, err)
-
 		victim := ""
 		wrapped := &hookLstaterFS{hookFS: hookFS{Fs: fs}, lstat: func(n string) (os.FileInfo, bool, error) {
 			if n == victim {
@@ -334,7 +298,6 @@ func TestCopyStreamNoReplaceInstallReproof_AndPartialDigest(t *testing.T) {
 		victim = "/out/y.mp4"
 		_, _ = CopyFileNoReplaceVerifiedInstall(wrapped, "/in/a.mp4", "/out/y.mp4", nil)
 	})
-
 	t.Run("partial copy digest faults", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, base.MkdirAll("/lib/dir", 0o755))
@@ -375,15 +338,15 @@ func TestCopyStreamNoReplaceInstallReproof_AndPartialDigest(t *testing.T) {
 				return tc.wrap(fh), nil
 			}}
 			_, _, err := PartialCopyDigest(h, "/lib/p.bin")
+			require.True(t, errors.Is(err, sentinel), tc.name)
 			require.ErrorContains(t, err, tc.wantSub, tc.name)
-			require.ErrorIs(t, err, sentinel, tc.name)
 		}
 	})
 }
 
 func TestReproofModeDrift_AndWrapperCopyIdentity(t *testing.T) {
 	fs, p := afero.NewOsFs(), filepath.Join(t.TempDir(), "source")
-	require.NoError(t, afero.WriteFile(fs, p, []byte("unchanged bytes"), 0o600))
+	writeFileOS(t, p, "unchanged bytes", 0o600)
 	require.NoError(t, fs.Chmod(p, 0o644))
 	t.Cleanup(func() { _ = fs.Chmod(p, 0o600) })
 	f, err := fs.Open(p)
@@ -423,27 +386,21 @@ func TestReproofModeDrift_AndWrapperCopyIdentity(t *testing.T) {
 					id, err = copyStreamNoReplaceInstallReproof(h, sf, dst, nil)
 				}
 				if swap {
-					require.True(t, PublishSuccessorUnproven(err))
-					require.True(t, PublishCompleted(err))
-					require.Nil(t, id)
+					require.True(t, PublishSuccessorUnproven(err) && PublishCompleted(err) && id == nil)
 				} else {
 					require.NoError(t, err)
 					dev, ino, strong := id.ObjectIdentity()
-					require.True(t, strong)
 					cd, ci, cs := BoundObjectIdentity(h, dst, stubOSStat(t, dst))
-					require.True(t, cs)
-					require.Equal(t, [2]uint64{dev, ino}, [2]uint64{cd, ci})
+					require.True(t, strong && cs && [2]uint64{dev, ino} == [2]uint64{cd, ci})
 				}
 			})
 		}
 	}
-
 	mem := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(mem, "source", []byte("virtual"), 0o600))
 	mf, _ := mem.Open("source")
 	defer mf.Close()
 	id, err := copyStreamNoReplaceInstallReproof(mem, mf, "output", nil)
-	require.NoError(t, err)
 	_, _, strong := id.ObjectIdentity()
-	require.False(t, strong)
+	assert.True(t, err == nil && !strong)
 }

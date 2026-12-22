@@ -22,53 +22,53 @@ type hookFS struct {
 	chtimes  func(name string, atime, mtime time.Time) error
 }
 
-func (h *hookFS) Open(name string) (afero.File, error) {
+func (h *hookFS) Open(n string) (afero.File, error) {
 	if h.open != nil {
-		return h.open(name)
+		return h.open(n)
 	}
-	return h.Fs.Open(name)
+	return h.Fs.Open(n)
 }
-func (h *hookFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+func (h *hookFS) OpenFile(n string, f int, p os.FileMode) (afero.File, error) {
 	if h.openFile != nil {
-		return h.openFile(name, flag, perm)
+		return h.openFile(n, f, p)
 	}
-	return h.Fs.OpenFile(name, flag, perm)
+	return h.Fs.OpenFile(n, f, p)
 }
-func (h *hookFS) Stat(name string) (os.FileInfo, error) {
+func (h *hookFS) Stat(n string) (os.FileInfo, error) {
 	if h.stat != nil {
-		return h.stat(name)
+		return h.stat(n)
 	}
-	return h.Fs.Stat(name)
+	return h.Fs.Stat(n)
 }
-func (h *hookFS) Rename(oldname, newname string) error {
+func (h *hookFS) Rename(o, n string) error {
 	if h.rename != nil {
-		return h.rename(oldname, newname)
+		return h.rename(o, n)
 	}
-	return h.Fs.Rename(oldname, newname)
+	return h.Fs.Rename(o, n)
 }
-func (h *hookFS) Remove(name string) error {
+func (h *hookFS) Remove(n string) error {
 	if h.remove != nil {
-		return h.remove(name)
+		return h.remove(n)
 	}
-	return h.Fs.Remove(name)
+	return h.Fs.Remove(n)
 }
-func (h *hookFS) MkdirAll(path string, perm os.FileMode) error {
+func (h *hookFS) MkdirAll(p string, m os.FileMode) error {
 	if h.mkdirAll != nil {
-		return h.mkdirAll(path, perm)
+		return h.mkdirAll(p, m)
 	}
-	return h.Fs.MkdirAll(path, perm)
+	return h.Fs.MkdirAll(p, m)
 }
-func (h *hookFS) Chmod(name string, mode os.FileMode) error {
+func (h *hookFS) Chmod(n string, m os.FileMode) error {
 	if h.chmod != nil {
-		return h.chmod(name, mode)
+		return h.chmod(n, m)
 	}
-	return h.Fs.Chmod(name, mode)
+	return h.Fs.Chmod(n, m)
 }
-func (h *hookFS) Chtimes(name string, atime, mtime time.Time) error {
+func (h *hookFS) Chtimes(n string, a, m time.Time) error {
 	if h.chtimes != nil {
-		return h.chtimes(name, atime, mtime)
+		return h.chtimes(n, a, m)
 	}
-	return h.Fs.Chtimes(name, atime, mtime)
+	return h.Fs.Chtimes(n, a, m)
 }
 
 type hookLstaterFS struct {
@@ -76,14 +76,14 @@ type hookLstaterFS struct {
 	lstat func(name string) (os.FileInfo, bool, error)
 }
 
-func (h *hookLstaterFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
+func (h *hookLstaterFS) LstatIfPossible(n string) (os.FileInfo, bool, error) {
 	if h.lstat != nil {
-		return h.lstat(name)
+		return h.lstat(n)
 	}
 	if ls, ok := h.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
+		return ls.LstatIfPossible(n)
 	}
-	info, err := h.Fs.Stat(name)
+	info, err := h.Fs.Stat(n)
 	return info, false, err
 }
 
@@ -92,11 +92,11 @@ type hookLinkFS struct {
 	readlink func(name string) (string, error)
 }
 
-func (h *hookLinkFS) ReadlinkIfPossible(name string) (string, error) {
+func (h *hookLinkFS) ReadlinkIfPossible(n string) (string, error) {
 	if h.readlink != nil {
-		return h.readlink(name)
+		return h.readlink(n)
 	}
-	return h.Fs.(afero.LinkReader).ReadlinkIfPossible(name)
+	return h.Fs.(afero.LinkReader).ReadlinkIfPossible(n)
 }
 
 type hookFile struct {
@@ -124,11 +124,11 @@ func (f *hookFile) Read(p []byte) (int, error) {
 	}
 	return f.File.Read(p)
 }
-func (f *hookFile) ReadAt(p []byte, off int64) (int, error) {
+func (f *hookFile) ReadAt(p []byte, o int64) (int, error) {
 	if f.readAt != nil {
-		return f.readAt(p, off)
+		return f.readAt(p, o)
 	}
-	return f.File.ReadAt(p, off)
+	return f.File.ReadAt(p, o)
 }
 func (f *hookFile) Write(p []byte) (int, error) {
 	if f.write != nil {
@@ -142,11 +142,11 @@ func (f *hookFile) WriteString(s string) (int, error) {
 	}
 	return f.File.WriteString(s)
 }
-func (f *hookFile) Seek(offset int64, whence int) (int64, error) {
+func (f *hookFile) Seek(o int64, w int) (int64, error) {
 	if f.seek != nil {
-		return f.seek(offset, whence)
+		return f.seek(o, w)
 	}
-	return f.File.Seek(offset, whence)
+	return f.File.Seek(o, w)
 }
 func (f *hookFile) Sync() error {
 	if f.sync != nil {
@@ -213,41 +213,33 @@ func (i stubFileInfo) Sys() any {
 	return i.FileInfo.Sys()
 }
 
-func newSyslessInfo(info os.FileInfo) os.FileInfo {
-	return stubFileInfo{FileInfo: info, useSys: true}
-}
-
+func newSyslessInfo(info os.FileInfo) os.FileInfo { return stubFileInfo{FileInfo: info, useSys: true} }
 func newStatFailFile(base afero.File, err error) *hookFile {
 	return &hookFile{File: base, stat: func() (os.FileInfo, error) { return nil, err }}
 }
-
-func mustReadBytes(t *testing.T, fs afero.Fs, path string) []byte {
+func mustReadBytes(t *testing.T, fs afero.Fs, p string) []byte {
 	t.Helper()
-	b, err := afero.ReadFile(fs, path)
+	b, err := afero.ReadFile(fs, p)
 	require.NoError(t, err)
 	return b
 }
-
-func mustReadOS(t *testing.T, path string) string {
+func mustReadOS(t *testing.T, p string) string {
 	t.Helper()
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(p)
 	require.NoError(t, err)
 	return string(b)
 }
-
-func stubOSStat(t *testing.T, path string) os.FileInfo {
+func stubOSStat(t *testing.T, p string) os.FileInfo {
 	t.Helper()
-	info, err := os.Stat(path)
+	info, err := os.Stat(p)
 	require.NoError(t, err)
 	return info
 }
-
-func writeFileOS(t *testing.T, path, content string, mode os.FileMode) {
+func writeFileOS(t *testing.T, p, content string, mode os.FileMode) {
 	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte(content), mode))
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+	require.NoError(t, os.WriteFile(p, []byte(content), mode))
 }
-
 func w30Stage(t *testing.T, fs afero.Fs, dest, suffix string, mode os.FileMode) (string, afero.File) {
 	t.Helper()
 	staged, fh, err := CreateExclusiveStagingFile(fs, dest, suffix, 3, mode)
@@ -256,7 +248,4 @@ func w30Stage(t *testing.T, fs afero.Fs, dest, suffix string, mode os.FileMode) 
 	require.NoError(t, err)
 	return staged, fh
 }
-
-func w30Ordinal(at uint64) func() uint64 {
-	return func() uint64 { at++; return at }
-}
+func w30Ordinal(at uint64) func() uint64 { return func() uint64 { at++; return at } }

@@ -18,6 +18,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func mustResidentProof(t *testing.T, fs afero.Fs, path string, withMode bool) (os.FileInfo, uint64, uint64, models.DeleteEntry) {
+	t.Helper()
+	info, err := statResidentTestIdentity(t, fs, path)
+	require.NoError(t, err)
+	dev, ino, strong := fsutil.BoundObjectIdentity(fs, path, info)
+	require.True(t, strong)
+	p := models.DeleteEntry{Path: path, RecoveryPublication: true, IdentityStrong: true, IdentityPinned: true, IdentityDev: dev, IdentityIno: ino, IdentitySize: info.Size(), IdentityModUnix: info.ModTime().Unix()}
+	if withMode {
+		m := uint32(info.Mode().Perm())
+		p.IdentityMode = &m
+	}
+	return info, dev, ino, p
+}
+
+func reopenResidentRepo(t *testing.T, db *database.DB, dsn string) (*database.DB, *database.BatchFileOperationRepository) {
+	t.Helper()
+	require.NoError(t, db.Close())
+	fresh := openTestSQLite(t, dsn)
+	return fresh, database.NewBatchFileOperationRepository(fresh)
+}
+
 func TestIndependentDirectoryPublicationProofRecovery(t *testing.T) {
 	for _, kind := range []string{"delete", "move"} {
 		for _, mutation := range []string{"owned-blocked", "foreign", "symlink"} {
@@ -26,16 +47,8 @@ func TestIndependentDirectoryPublicationProofRecovery(t *testing.T) {
 				old, cur := filepath.Join(root, "incoming"), filepath.Join(root, "ABC-123")
 				published := filepath.Join(cur, "published.srt")
 				mustWriteFile(t, base, published, "owned publication", 0644)
-				pi, err := statResidentTestIdentity(t, base, published)
-				require.NoError(t, err)
-				dev, ino, ok := fsutil.BoundObjectIdentity(base, published, pi)
-				require.True(t, ok)
-				di, err := statResidentTestIdentity(t, base, cur)
-				require.NoError(t, err)
-				ddev, dino, ok := fsutil.BoundObjectIdentity(base, cur, di)
-				require.True(t, ok)
-				mode := uint32(pi.Mode().Perm())
-				proof := models.DeleteEntry{IdentityMode: &mode, Path: published, RecoveryPublication: true, IdentityStrong: true, IdentityPinned: true, IdentityDev: dev, IdentityIno: ino, IdentitySize: pi.Size(), IdentityModUnix: pi.ModTime().Unix()}
+				pi, _, _, proof := mustResidentProof(t, base, published, true)
+				di, ddev, dino, _ := mustResidentProof(t, base, cur, false)
 				ledger := models.GeneratedFilesJSON{PrimaryResident: true, DirectoryMove: &models.DirectoryMove{Original: old, Locations: []string{cur}, Device: ddev, Inode: dino}}
 				if kind == "delete" {
 					ledger.PlannedDeletes = []models.DeleteEntry{proof}
@@ -48,6 +61,7 @@ func TestIndependentDirectoryPublicationProofRecovery(t *testing.T) {
 					require.NoError(t, base.Rename(published, published+".saved"))
 					if mutation == "foreign" {
 						mustWriteFile(t, base, published, "foreign publication", 0644)
+						var err error
 						foreign, err = statResidentTestIdentity(t, base, published)
 						require.NoError(t, err)
 					} else {
@@ -96,28 +110,27 @@ func TestIndependentDirectoryPublicationProofRecovery(t *testing.T) {
 				nowPath := filepath.Join(old, "published.srt")
 				if mutation == "owned-blocked" {
 					require.True(t, blocked && result.Succeeded == 0 && result.Failed == 1)
-					require.NoError(t, db.Close())
-					db = openTestSQLite(t, dsn)
+					db, repo = reopenResidentRepo(t, db, dsn)
 					defer db.Close()
-					retry, err := NewReverter(base, database.NewBatchFileOperationRepository(db)).RevertBatch(context.Background(), op.BatchJobID)
+					retry, err := NewReverter(base, repo).RevertBatch(context.Background(), op.BatchJobID)
 					require.True(t, err == nil && retry.Succeeded == 1 && retry.Failed == 0)
 					statOrMissing(t, base, nowPath, false)
 					if kind == "move" {
 						now, err := statResidentTestIdentity(t, base, filepath.Join(old, "original.srt"))
 						require.True(t, err == nil && sameResidentTestIdentity(pi, now))
 					}
-				} else {
-					defer db.Close()
-					require.True(t, result.Succeeded == 1 && result.Failed == 0)
-					if mutation == "foreign" {
-						now, err := statResidentTestIdentity(t, base, nowPath)
-						require.True(t, err == nil && sameResidentTestIdentity(foreign, now))
-					} else {
-						link, err := os.Readlink(nowPath)
-						require.True(t, err == nil && link == external)
-					}
-					statOrMissing(t, base, filepath.Join(old, "original.srt"), false)
+					return
 				}
+				defer db.Close()
+				require.True(t, result.Succeeded == 1 && result.Failed == 0)
+				if mutation == "foreign" {
+					now, err := statResidentTestIdentity(t, base, nowPath)
+					require.True(t, err == nil && sameResidentTestIdentity(foreign, now))
+				} else {
+					link, err := os.Readlink(nowPath)
+					require.True(t, err == nil && link == external)
+				}
+				statOrMissing(t, base, filepath.Join(old, "original.srt"), false)
 			})
 		}
 	}
@@ -133,20 +146,16 @@ func TestIndependentResidentCleanupKeepsEmptyRootAndOutsideParents(t *testing.T)
 					current = filepath.Join(temp, "renamed")
 				}
 				require.NoError(t, fs.Mkdir(original, 0755))
-				before, err := statResidentTestIdentity(t, fs, original)
-				require.NoError(t, err)
-				dev, ino, strong := fsutil.BoundObjectIdentity(fs, original, before)
-				require.True(t, strong)
+				before, dev, ino, _ := mustResidentProof(t, fs, original, false)
 				if moved {
 					require.NoError(t, fs.Rename(original, current))
 				}
-				owned := filepath.Join(current, "generated", "deep", "image.jpg")
+				owned, outsideFile := filepath.Join(current, "generated", "deep", "image.jpg"), filepath.Join(original+"-other", "deep", "owned.jpg")
 				mustWriteFile(t, fs, owned, "owned", 0644)
+				mustWriteFile(t, fs, outsideFile, "separately owned", 0644)
 				if untracked {
 					require.NoError(t, fs.Mkdir(filepath.Join(current, "untracked-empty"), 0755))
 				}
-				outsideFile := filepath.Join(original+"-other", "deep", "owned.jpg")
-				mustWriteFile(t, fs, outsideFile, "separately owned", 0644)
 				ledger := models.GeneratedFilesJSON{PrimaryResident: true, Delete: []string{owned, outsideFile}}
 				if moved {
 					ledger.DirectoryMove = &models.DirectoryMove{Original: original, Locations: []string{current}, Device: dev, Inode: ino}
@@ -158,10 +167,10 @@ func TestIndependentResidentCleanupKeepsEmptyRootAndOutsideParents(t *testing.T)
 					OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied,
 					InPlaceRenamed: moved, OriginalDirPath: original, GeneratedFiles: models.MarshalLedgerJSON(ledger),
 				})
-				require.NoError(t, db.Close())
-				db = openTestSQLite(t, dsn)
+				var repo *database.BatchFileOperationRepository
+				db, repo = reopenResidentRepo(t, db, dsn)
 				defer db.Close()
-				undo, err := NewReverter(fs, database.NewBatchFileOperationRepository(db)).RevertBatch(context.Background(), op.BatchJobID)
+				undo, err := NewReverter(fs, repo).RevertBatch(context.Background(), op.BatchJobID)
 				require.True(t, err == nil && undo.Succeeded == 1 && undo.Failed == 0)
 				after, err := statResidentTestIdentity(t, fs, original)
 				require.True(t, err == nil && sameResidentTestIdentity(before, after))
@@ -224,7 +233,7 @@ func TestPublicationRecoveryMoveModeAfterReopen(t *testing.T) {
 				defer cleanup()
 				var dbs []struct{ Name, File string }
 				require.NoError(t, db.Raw("PRAGMA database_list").Scan(&dbs).Error)
-				var dsn string
+				dsn := ""
 				for _, r := range dbs {
 					if r.Name == "main" {
 						dsn = r.File
@@ -235,11 +244,7 @@ func TestPublicationRecoveryMoveModeAfterReopen(t *testing.T) {
 				mustWriteFile(t, native, published, "private subtitle", 0600)
 				require.NoError(t, native.Chmod(published, mode))
 				t.Cleanup(func() { _ = native.Chmod(published, 0600); _ = native.Chmod(original, 0600) })
-				info, err := native.Stat(published)
-				require.NoError(t, err)
-				dev, ino, strong := fsutil.BoundObjectIdentity(native, published, info)
-				require.True(t, strong)
-				proof := models.DeleteEntry{Path: published, RecoveryPublication: true, IdentityStrong: true, IdentityPinned: true, IdentityDev: dev, IdentityIno: ino, IdentitySize: info.Size(), IdentityModUnix: info.ModTime().Unix()}
+				info, _, _, proof := mustResidentProof(t, native, published, false)
 				raw := models.MarshalLedgerJSON(models.GeneratedFilesJSON{PrimaryResident: true, MoveBack: []models.FileMove{{OriginalPath: original, NewPath: published, Proof: &proof}}})
 				if scenario != "missing" {
 					savedMode := uint32(info.Mode().Perm())
@@ -252,10 +257,9 @@ func TestPublicationRecoveryMoveModeAfterReopen(t *testing.T) {
 					BatchJobID: "recovery-mode", MovieID: "ABC-123", OriginalPath: filepath.Join(root, "resident.mp4"),
 					OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusFailed, GeneratedFiles: raw,
 				})
-				require.NoError(t, db.Close())
-				fresh := openTestSQLite(t, dsn)
-				defer fresh.Close()
-				reopened, crossed := database.NewBatchFileOperationRepository(fresh), 0
+				var reopened *database.BatchFileOperationRepository
+				db, reopened = reopenResidentRepo(t, db, dsn)
+				crossed := 0
 				fs := &hookLstaterFS{hookFS: hookFS{Fs: native, onRename: func(a, b string) error {
 					if b == original && strings.Contains(a, ".vac.") {
 						crossed++
@@ -266,9 +270,8 @@ func TestPublicationRecoveryMoveModeAfterReopen(t *testing.T) {
 				result, err := NewReverter(fs, reopened).RevertBatch(t.Context(), "recovery-mode")
 				require.NoError(t, err)
 				if scenario != "stored" {
-					require.True(t, result.Succeeded == 0 && result.Failed == 1)
 					saved, err := reopened.FindByID(t.Context(), op.ID)
-					require.True(t, err == nil && saved.RevertStatus == models.RevertStatusFailed)
+					require.True(t, err == nil && result.Succeeded == 0 && result.Failed == 1 && saved.RevertStatus == models.RevertStatusFailed)
 					return
 				}
 				restored, err := native.Stat(original)
@@ -284,12 +287,7 @@ func TestPublicationRecoveryRejectsMidstreamModeDrift(t *testing.T) {
 	mustWriteFile(t, native, source, "private subtitle", 0600)
 	require.NoError(t, native.Chmod(source, 0644))
 	t.Cleanup(func() { _ = native.Chmod(source, 0600); _ = native.Chmod(target, 0600) })
-	info, err := native.Stat(source)
-	require.NoError(t, err)
-	dev, ino, strong := fsutil.BoundObjectIdentity(native, source, info)
-	require.True(t, strong)
-	mode := uint32(info.Mode().Perm())
-	proof := &models.DeleteEntry{IdentityStrong: true, IdentityDev: dev, IdentityIno: ino, IdentitySize: info.Size(), IdentityModUnix: info.ModTime().Unix(), IdentityMode: &mode}
+	_, _, _, proof := mustResidentProof(t, native, source, true)
 	fs := &hookLstaterFS{hookFS: hookFS{
 		Fs: native,
 		onRename: func(a, b string) error {
@@ -316,7 +314,7 @@ func TestPublicationRecoveryRejectsMidstreamModeDrift(t *testing.T) {
 			return file, err
 		},
 	}}
-	require.ErrorIs(t, recoverPublicationMove(fs, models.FileMove{NewPath: source, OriginalPath: target, Proof: proof}), fsutil.ErrTakeAsideForeign)
+	require.ErrorIs(t, recoverPublicationMove(fs, models.FileMove{NewPath: source, OriginalPath: target, Proof: &proof}), fsutil.ErrTakeAsideForeign)
 	require.FileExists(t, source)
 	statOrMissing(t, native, target, false)
 }
@@ -327,12 +325,7 @@ func TestRecoverPublicationMoveBoundIdentity(t *testing.T) {
 			fs, root := afero.NewOsFs(), t.TempDir()
 			source, target := filepath.Join(root, "published"), filepath.Join(root, "original")
 			mustWriteFile(t, fs, source, "bytes", 0600)
-			info, err := fs.Stat(source)
-			require.NoError(t, err)
-			dev, ino, strong := fsutil.BoundObjectIdentity(fs, source, info)
-			require.True(t, strong)
-			mode := uint32(info.Mode().Perm())
-			proof := &models.DeleteEntry{IdentityMode: &mode, Path: source, IdentityPinned: true, IdentityStrong: true, IdentityDev: dev, IdentityIno: ino, IdentitySize: info.Size(), IdentityModUnix: info.ModTime().Unix()}
+			info, _, _, proof := mustResidentProof(t, fs, source, true)
 			switch kind {
 			case "foreign":
 				require.NoError(t, fs.Rename(source, source+".saved"))
@@ -349,7 +342,7 @@ func TestRecoverPublicationMoveBoundIdentity(t *testing.T) {
 				require.NoError(t, fs.Chmod(source, 0444))
 				t.Cleanup(func() { _ = fs.Chmod(source, 0600) })
 			}
-			err = recoverPublicationMove(fs, models.FileMove{OriginalPath: target, NewPath: source, Proof: proof})
+			err := recoverPublicationMove(fs, models.FileMove{OriginalPath: target, NewPath: source, Proof: &proof})
 			if kind == "same" {
 				require.NoError(t, err)
 				require.FileExists(t, target)
@@ -369,11 +362,7 @@ func TestPublicationRecoveryStatusProof(t *testing.T) {
 			var fs afero.Fs = native
 			path := filepath.Join(t.TempDir(), "output")
 			mustWriteFile(t, native, path, "bytes", 0600)
-			info, err := native.Stat(path)
-			require.NoError(t, err)
-			dev, ino, strong := fsutil.BoundObjectIdentity(native, path, info)
-			require.True(t, strong)
-			proof := models.DeleteEntry{Path: path, RecoveryPublication: true, IdentityStrong: true, IdentityPinned: true, IdentityDev: dev, IdentityIno: ino, IdentitySize: info.Size(), IdentityModUnix: info.ModTime().Unix()}
+			_, _, _, proof := mustResidentProof(t, native, path, false)
 			after, wantErr := false, false
 			switch kind {
 			case "legacy":
@@ -412,7 +401,7 @@ func TestPublicationRecoveryStatusProof(t *testing.T) {
 					fs, wantErr = &hookLinkReaderFS{hookLstaterFS: hookLstaterFS{hookFS: hookFS{Fs: native}}, onReadlink: func(string) (string, error) { return "", os.ErrPermission }}, true
 				}
 			}
-			err = checkPublicationRecovery(fs, models.GeneratedFilesJSON{PlannedDeletes: []models.DeleteEntry{proof}, MoveBack: []models.FileMove{{Proof: &proof}, {}}}, after)
+			err := checkPublicationRecovery(fs, models.GeneratedFilesJSON{PlannedDeletes: []models.DeleteEntry{proof}, MoveBack: []models.FileMove{{Proof: &proof}, {}}}, after)
 			require.Equal(t, wantErr, err != nil)
 		})
 	}
@@ -425,11 +414,8 @@ func TestPublicationRecoveryRetainedOutputStaysRetryable(t *testing.T) {
 			defer cleanup()
 			repo, native, path := database.NewBatchFileOperationRepository(db), afero.NewOsFs(), filepath.Join(t.TempDir(), "output")
 			mustWriteFile(t, native, path, "owned", 0600)
-			info, err := native.Stat(path)
-			require.NoError(t, err)
-			dev, ino, strong := fsutil.BoundObjectIdentity(native, path, info)
-			require.True(t, strong)
-			proof := models.DeleteEntry{Path: path, RecoveryPublication: true, RecoveryUnproven: weak, IdentityStrong: true, IdentityPinned: true, IdentityDev: dev, IdentityIno: ino, IdentitySize: info.Size(), IdentityModUnix: info.ModTime().Unix()}
+			_, _, _, proof := mustResidentProof(t, native, path, false)
+			proof.RecoveryUnproven = weak
 			op := mustCreateOp(t, repo, &models.BatchFileOperation{BatchJobID: "rs", MovieID: "ABC-123", OriginalPath: path + ".primary", OperationType: models.OperationTypeCopy, RevertStatus: models.RevertStatusFailed, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{PrimaryResident: true, PlannedDeletes: []models.DeleteEntry{proof}})})
 			result, err := NewReverter(&hookLstaterFS{hookFS: hookFS{Fs: native, onRemove: func(string) error { return os.ErrPermission }}}, repo).revertFile(t.Context(), op)
 			require.True(t, err == nil && result.Outcome == models.RevertOutcomeFailed)
@@ -452,8 +438,7 @@ func TestResidentCleanupAliasBoundaryRequiresNativeDirectoryProof(t *testing.T) 
 			if scenario == "weak" {
 				fs = afero.NewMemMapFs()
 			}
-			stop := filepath.Join(root, "resident")
-			dir := filepath.Join(stop, "deep")
+			stop, dir := filepath.Join(root, "resident"), filepath.Join(root, "resident", "deep")
 			require.NoError(t, fs.MkdirAll(dir, 0755))
 			switch scenario {
 			case "empty-stop":
@@ -518,10 +503,7 @@ func TestResidentDirectoryPublicUndoRefusesOccupiedOriginal(t *testing.T) {
 	owned, foreign := filepath.Join(current, "video.mp4"), filepath.Join(original, "foreign.txt")
 	mustWriteFile(t, fs, owned, "owned video", 0600)
 	mustWriteFile(t, fs, foreign, "foreign content", 0600)
-	admitted, err := fs.Stat(current)
-	require.NoError(t, err)
-	dev, ino, strong := fsutil.BoundObjectIdentity(fs, current, admitted)
-	require.True(t, strong)
+	_, dev, ino, _ := mustResidentProof(t, fs, current, false)
 	dbPath := filepath.Join(root, "history.sqlite")
 	db := openTestSQLite(t, dbPath)
 	t.Cleanup(func() { _ = db.Close() })
@@ -534,9 +516,8 @@ func TestResidentDirectoryPublicUndoRefusesOccupiedOriginal(t *testing.T) {
 	result, err := NewReverter(fs, repo).RevertBatch(t.Context(), op.BatchJobID)
 	require.True(t, err == nil && result.Failed == 1 && result.Outcomes[0].Reason == models.RevertReasonDestinationConflict)
 	require.Contains(t, result.Outcomes[0].Error, "directory recovery destination conflict")
-	require.NoError(t, db.Close())
-	db = openTestSQLite(t, dbPath)
-	stored, err := database.NewBatchFileOperationRepository(db).FindByID(t.Context(), op.ID)
+	db, repo = reopenResidentRepo(t, db, dbPath)
+	stored, err := repo.FindByID(t.Context(), op.ID)
 	require.True(t, err == nil && stored.RevertStatus == models.RevertStatusFailed)
 	requireOnlyUndoAdmissionChanged(t, ledger, stored.GeneratedFiles)
 	require.True(t, p3ReadFile(t, fs, owned) == "owned video" && p3ReadFile(t, fs, foreign) == "foreign content")
@@ -628,10 +609,7 @@ func TestResidentDirectoryRecoveryFaults(t *testing.T) {
 			base, root := afero.NewOsFs(), t.TempDir()
 			old, current := filepath.Join(root, "old"), filepath.Join(root, "new")
 			require.NoError(t, base.Mkdir(current, 0755))
-			info, err := statResidentTestIdentity(t, base, current)
-			require.NoError(t, err)
-			dev, ino, strong := fsutil.BoundObjectIdentity(base, current, info)
-			require.True(t, strong)
+			info, dev, ino, _ := mustResidentProof(t, base, current, false)
 			move := &models.DirectoryMove{Original: old, Locations: []string{current}, Device: dev, Inode: ino}
 			repo := newP3OpRepo()
 			op := mustCreateOp(t, repo, &models.BatchFileOperation{OriginalPath: filepath.Join(old, "video.mp4"), OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{PrimaryResident: true, DirectoryMove: move})})
@@ -649,7 +627,7 @@ func TestResidentDirectoryRecoveryFaults(t *testing.T) {
 				require.NoError(t, base.Rename(current, current+".saved"))
 				mustSymlink(t, current+".saved", current)
 			}
-			err = NewReverter(fs, residentDirFaultRepo{repo, fault}).restoreResidentDirectory(t.Context(), op, move)
+			err := NewReverter(fs, residentDirFaultRepo{repo, fault}).restoreResidentDirectory(t.Context(), op, move)
 			if fault == "none" || fault == "already-restored" {
 				require.NoError(t, err)
 				after, err := statResidentTestIdentity(t, base, old)

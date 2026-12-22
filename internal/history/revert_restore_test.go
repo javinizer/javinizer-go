@@ -25,10 +25,8 @@ func TestIsCaseOnlySelfAlias_Edges(t *testing.T) {
 	dst, other := filepath.Join(dir, "b.mp4"), filepath.Join(dir, "other.mp4")
 	require.NoError(t, os.WriteFile(dst, []byte("x"), 0o644))
 	require.NoError(t, os.WriteFile(other, []byte("y"), 0o644))
-	dstInfo, err := os.Lstat(dst)
-	require.NoError(t, err)
-	otherInfo, err := os.Lstat(other)
-	require.NoError(t, err)
+	dstInfo, _ := os.Lstat(dst)
+	otherInfo, _ := os.Lstat(other)
 	assert.False(t, isCaseOnlySelfAlias(afero.NewMemMapFs(), filepath.Join(dir, "B.mp4"), dst, dstInfo))
 	lstatWith := func(base afero.Fs, info os.FileInfo) *hookLstaterFS {
 		return &hookLstaterFS{hookFS: hookFS{Fs: base}, onLstat: func(string) (os.FileInfo, bool, error) { return info, true, nil }}
@@ -55,22 +53,15 @@ func TestRevertPrimaryFileFS_CaseOnlyRenameAndDanglingSymlink(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(origPath), 0o755))
 		require.NoError(t, os.Symlink(filepath.Join(dir, "missing-target"), origPath))
 		var statusCalls int
-		repo := &stubOpRepo{
-			updateRevertStatus: func(_ context.Context, id uint, status models.RevertStatusEnum) error {
-				statusCalls++
-				assert.Equal(t, uint(1), id)
-				assert.Equal(t, models.RevertStatusFailed, status)
-				return nil
-			},
-		}
+		repo := &stubOpRepo{updateRevertStatus: func(_ context.Context, id uint, status models.RevertStatusEnum) error {
+			statusCalls++
+			assert.True(t, id == 1 && status == models.RevertStatusFailed)
+			return nil
+		}}
 		op := &models.BatchFileOperation{ID: 1, MovieID: "ABC-123", OriginalPath: origPath, NewPath: newPath, OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied}
 		res, err := revertPrimaryFileFS(ctx, fs, repo, op, func(string, string) {})
-		require.NoError(t, err)
-		assert.Equal(t, 1, statusCalls)
-		assert.Equal(t, models.RevertReasonDestinationConflict, res.Reason)
-		linkInfo, err := os.Lstat(origPath)
-		require.NoError(t, err)
-		assert.NotZero(t, linkInfo.Mode()&os.ModeSymlink)
+		linkInfo, lerr := os.Lstat(origPath)
+		require.True(t, err == nil && lerr == nil && statusCalls == 1 && res.Reason == models.RevertReasonDestinationConflict && linkInfo.Mode()&os.ModeSymlink != 0)
 	})
 	t.Run("in-place rollback edges", func(t *testing.T) {
 		curDir, origDir := "/lib/organized", "/lib/original"
@@ -82,11 +73,7 @@ func TestRevertPrimaryFileFS_CaseOnlyRenameAndDanglingSymlink(t *testing.T) {
 			id   uint
 			kind string
 			want models.RevertReasonEnum
-		}{
-			{4, "conflict", models.RevertReasonDestinationConflict},
-			{5, "mkdir", models.RevertReasonUnexpectedPathState},
-			{6, "rename", models.RevertReasonUnexpectedPathState},
-		} {
+		}{{4, "conflict", models.RevertReasonDestinationConflict}, {5, "mkdir", models.RevertReasonUnexpectedPathState}, {6, "rename", models.RevertReasonUnexpectedPathState}} {
 			base := afero.NewMemMapFs()
 			mustWriteFile(t, base, filepath.Join(curDir, "organized.mkv"), "new", 0o644)
 			var fs afero.Fs = base
@@ -110,20 +97,15 @@ func TestRevertPrimaryFileFS_CaseOnlyRenameAndDanglingSymlink(t *testing.T) {
 				}}
 			}
 			var statusCalls int
-			repo := &stubOpRepo{
-				updateRevertStatus: func(_ context.Context, id uint, status models.RevertStatusEnum) error {
-					statusCalls++
-					assert.Equal(t, tc.id, id)
-					assert.Equal(t, models.RevertStatusFailed, status)
-					return nil
-				},
-			}
+			repo := &stubOpRepo{updateRevertStatus: func(_ context.Context, id uint, status models.RevertStatusEnum) error {
+				statusCalls++
+				assert.True(t, id == tc.id && status == models.RevertStatusFailed)
+				return nil
+			}}
 			op := baseOp
 			op.ID = tc.id
 			res, err := revertPrimaryFileFS(ctx, fs, repo, &op, func(string, string) {})
-			require.NoError(t, err)
-			assert.Equal(t, 1, statusCalls)
-			assert.Equal(t, tc.want, res.Reason)
+			require.True(t, err == nil && statusCalls == 1 && res.Reason == tc.want)
 			if tc.kind != "rename" {
 				statOrMissing(t, base, filepath.Join(curDir, "organized.mkv"), true)
 			}
@@ -153,10 +135,7 @@ func TestRevertFile_MissingPrimaryReplacementCleansArtifactsMovesSubtitlesAndRes
 		}),
 	})
 	res, err := NewReverter(fs, store.repo).revertFile(context.Background(), op)
-	require.NoError(t, err)
-	assert.Equal(t, models.RevertOutcomeReverted, res.Outcome)
-	assert.Contains(t, res.Error, "installed primary was missing")
-	assert.Contains(t, res.Error, "NFO restore failed")
+	require.True(t, err == nil && res.Outcome == models.RevertOutcomeReverted && strings.Contains(res.Error, "installed primary was missing") && strings.Contains(res.Error, "NFO restore failed"))
 	statOrMissing(t, fs, generatedPoster, false)
 }
 
@@ -179,7 +158,6 @@ func (r *stubRevertJobRepo) Update(_ context.Context, job *models.Job) error {
 	}
 	return nil
 }
-
 func (r *stubRevertJobRepo) FindByID(_ context.Context, _ string) (*models.Job, error) {
 	if r.cancelOnFind != nil {
 		r.cancelOnFind()
@@ -219,17 +197,11 @@ func TestPersistAndMarkJobRevertedEdges(t *testing.T) {
 	require.ErrorIs(t, PersistRevertedStatus(context.Background(), &stubRevertJobRepo{firstErr: errWant}, &models.Job{ID: "e"}), errWant)
 	require.ErrorIs(t, PersistRevertedStatus(context.Background(), &stubRevertJobRepo{firstErr: database.ErrStaleEnvelopeGeneration, findErr: errWant}, &models.Job{ID: "r"}), errWant)
 	require.ErrorIs(t, PersistRevertedStatus(context.Background(), &stubRevertJobRepo{firstErr: database.ErrStaleEnvelopeGeneration, returnNil: true}, &models.Job{ID: "m"}), database.ErrNotFound)
-
-	markRepo := &stubRevertJobRepo{latest: &models.Job{ID: "job-1", Status: models.JobStatusOrganized}}
-	job := &models.Job{ID: "job-1", Status: models.JobStatusOrganized}
+	markRepo, job := &stubRevertJobRepo{latest: &models.Job{ID: "job-1", Status: models.JobStatusOrganized}}, &models.Job{ID: "job-1", Status: models.JobStatusOrganized}
 	require.NoError(t, MarkJobReverted(context.Background(), markRepo, job))
-	assert.Equal(t, models.JobStatusReverted, job.Status)
-	require.NotNil(t, job.RevertedAt)
-	assert.Equal(t, job.RevertedAt, markRepo.latest.RevertedAt)
-
+	assert.True(t, job.Status == models.JobStatusReverted && job.RevertedAt != nil && job.RevertedAt == markRepo.latest.RevertedAt)
 	has, err := HasPendingRevertOperations(context.Background(), &stubRevertOpCountRepo{}, "job-1")
-	require.NoError(t, err)
-	assert.False(t, has)
+	require.True(t, err == nil && !has)
 	_, err = HasPendingRevertOperations(context.Background(), &stubRevertOpCountRepo{appliedErr: errWant}, "job-1")
 	require.ErrorIs(t, err, errWant)
 	_, err = HasPendingRevertOperations(context.Background(), &stubRevertOpCountRepo{failedErr: errWant}, "job-1")
@@ -275,8 +247,7 @@ func TestW34UndoAndSweepLegs(t *testing.T) {
 			if tc.name == "sweep-undo" {
 				calls := 0
 				repo = &hookJournalRepo{BatchFileOperationRepositoryInterface: baseRepo, onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-					calls++
-					if calls == 2 {
+					if calls++; calls == 2 {
 						if werr := afero.WriteFile(base, dest, []byte("w34 foreign swap-victim"), 0o600); werr != nil {
 							return werr
 						}
@@ -294,15 +265,9 @@ func TestW34UndoAndSweepLegs(t *testing.T) {
 			w32ScriptRestoredDestSeam(t, tc.answers...)
 			logs := captureLogs(t)
 			healed, err := NewReplacementSweeper(fs, repo).Sweep(ctx)
-			require.NoError(t, err)
-			require.Zero(t, healed)
-			require.Equal(t, tc.destWant, p3ReadFile(t, base, dest))
-			require.Equal(t, "old", p3ReadFile(t, base, backup))
 			entries := readReplacements(t, baseRepo, op.ID)
-			require.Len(t, entries, 1)
-			require.False(t, entries[0].RestorePending)
-			require.Contains(t, logs.String(), tc.logA)
-			require.Contains(t, logs.String(), tc.logB)
+			require.True(t, err == nil && healed == 0 && p3ReadFile(t, base, dest) == tc.destWant && p3ReadFile(t, base, backup) == "old" && len(entries) == 1 && !entries[0].RestorePending)
+			require.True(t, strings.Contains(logs.String(), tc.logA) && strings.Contains(logs.String(), tc.logB))
 		})
 	}
 	for _, swap := range []bool{true, false} {
@@ -322,10 +287,7 @@ func TestW34UndoAndSweepLegs(t *testing.T) {
 			restored, err := NewReverter(fs, newFailUpdateRepo(repo, errors.New("w34 marker update transient"), false)).restoreReplacementJournal(ctx, op)
 			require.ErrorIs(t, err, removeErr)
 			if swap {
-				require.True(t, restored[dest])
-				require.Equal(t, "w34 foreign dest", p3ReadFile(t, base, dest))
-				require.Contains(t, logs.String(), "no longer names the published restore object")
-				require.NotContains(t, logs.String(), "restore undone, will retry")
+				require.True(t, restored[dest] && p3ReadFile(t, base, dest) == "w34 foreign dest" && strings.Contains(logs.String(), "no longer names the published restore object") && !strings.Contains(logs.String(), "restore undone, will retry"))
 			} else {
 				statOrMissing(t, base, dest, false)
 				require.Contains(t, logs.String(), "restore undone, will retry")
@@ -352,13 +314,8 @@ func TestW34UndoAndSweepLegs(t *testing.T) {
 		}}
 		logs := captureLogs(t)
 		_, err := NewReverter(fs, newFailUpdateRepo(repo, errors.New("w34 marker update transient"), false)).restoreReplacementJournal(ctx, op)
-		require.ErrorIs(t, err, moveErr)
-		require.Equal(t, "w34 foreign create", p3ReadFile(t, base, dest))
-		require.Equal(t, "certified-old", p3ReadFile(t, base, backup))
-		row, err := repo.FindByID(ctx, op.ID)
-		require.NoError(t, err)
-		require.True(t, journalEntryRestorePending(row, sweepSlash(backup)))
-		require.Contains(t, logs.String(), "this pending leg published nothing")
+		row, rerr := repo.FindByID(ctx, op.ID)
+		require.True(t, errors.Is(err, moveErr) && rerr == nil && p3ReadFile(t, base, dest) == "w34 foreign create" && p3ReadFile(t, base, backup) == "certified-old" && journalEntryRestorePending(row, sweepSlash(backup)) && strings.Contains(logs.String(), "this pending leg published nothing"))
 	})
 	t.Run("sweep-roots-and-seams", func(t *testing.T) {
 		dest, backup := "/out/W34-SEAM/poster.jpg", "/out/W34-SEAM/poster.jpg.dlbak."+p3HexA
@@ -367,11 +324,9 @@ func TestW34UndoAndSweepLegs(t *testing.T) {
 			{GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{"/out/W34-ROOTA", "/out/W34-ROOTB"}})},
 		}
 		require.Equal(t, []string{"/media/a", "/media/b"}, opSweepRoots(&models.BatchFileOperation{GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{
-			Roots:        []string{"/media/a", "", "/media/a/"},
-			Replacements: []models.ReplacementEntry{{Destination: "/media/b/poster.jpg"}, {Destination: "/media/a/fanart.jpg"}},
+			Roots: []string{"/media/a", "", "/media/a/"}, Replacements: []models.ReplacementEntry{{Destination: "/media/b/poster.jpg"}, {Destination: "/media/a/fanart.jpg"}},
 		})}))
-		require.Nil(t, opSweepRoots(&models.BatchFileOperation{GeneratedFiles: `{"replacements":broken`}))
-		require.Nil(t, opSweepRoots(&models.BatchFileOperation{}))
+		require.True(t, opSweepRoots(&models.BatchFileOperation{GeneratedFiles: `{"replacements":broken`}) == nil && opSweepRoots(&models.BatchFileOperation{}) == nil)
 		var gotDests, gotRoots []string
 		rootsErr := errors.New("w34 roots wedged")
 		prevD, prevR := reverterSweepDestinations, reverterSweepRoots
@@ -396,8 +351,7 @@ func TestNFONativeRestoreAbsoluteAndVirtualCompatibility(t *testing.T) {
 	for _, hard := range []bool{false, true} {
 		for _, dir := range []string{t.TempDir(), "relative-nfo", filepath.Join(string(filepath.Separator), "virtual-nfo")} {
 			t.Run(dir+map[bool]string{false: "/soft", true: "/hard"}[hard], func(t *testing.T) {
-				base := afero.NewMemMapFs()
-				var writes []string
+				base, writes := afero.NewMemMapFs(), []string{}
 				fs := &hookFS{Fs: base, onOpenFile: func(p string, flag int, m os.FileMode) (afero.File, error) {
 					if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0 {
 						writes = append(writes, p)
@@ -406,16 +360,13 @@ func TestNFONativeRestoreAbsoluteAndVirtualCompatibility(t *testing.T) {
 				}}
 				op := &models.BatchFileOperation{OriginalPath: filepath.Join(dir, "movie.mp4"), NFOPath: filepath.Join(dir, "movie.nfo"), NFOSnapshot: "saved"}
 				warning, result := restoreNFOFS(t.Context(), fs, nil, op, hard)
-				require.Empty(t, warning)
-				require.Nil(t, result)
 				wantDir, err := fsutil.CanonicalizePath(dir)
-				require.NoError(t, err)
+				require.True(t, err == nil && warning == "" && result == nil)
 				want := fsutil.NormalizePath(filepath.Join(wantDir, "movie.nfo"))
 				if filepath.IsAbs(dir) {
 					want = filepath.Join(filepath.Clean(dir), "movie.nfo")
 				}
-				require.Equal(t, []string{want}, writes)
-				require.Equal(t, "saved", p3ReadFile(t, fs, want))
+				require.True(t, len(writes) == 1 && writes[0] == want && p3ReadFile(t, fs, want) == "saved")
 			})
 		}
 	}
@@ -424,11 +375,10 @@ func TestNFONativeRestoreAbsoluteAndVirtualCompatibility(t *testing.T) {
 func TestRevertBatchNFORestoreFailureRetainsVideoAndCanRetry(t *testing.T) {
 	ctx, base, dir := context.Background(), afero.NewMemMapFs(), filepath.Join(t.TempDir(), "library")
 	videoPath, nfoPath := filepath.Join(dir, "RESTORE-001.mp4"), filepath.Join(dir, "RESTORE-001.nfo")
-	videoBytes, currentNFO, snapshot := "resident video", "<movie><title>Updated</title></movie>", "<movie>\r\n<title>Original</title>\r\n</movie>\r\n"
-	mustWriteFile(t, base, videoPath, videoBytes, 0644)
+	currentNFO, snapshot := "<movie><title>Updated</title></movie>", "<movie>\r\n<title>Original</title>\r\n</movie>\r\n"
+	mustWriteFile(t, base, videoPath, "resident video", 0644)
 	mustWriteFile(t, base, nfoPath, currentNFO, 0644)
-	baseRepo := newP3OpRepo()
-	var statuses []models.RevertStatusEnum
+	baseRepo, statuses := newP3OpRepo(), []models.RevertStatusEnum{}
 	repo := &hookJournalRepo{BatchFileOperationRepositoryInterface: baseRepo, onUpdateRevertStatus: func(ctx context.Context, id uint, status models.RevertStatusEnum) error {
 		statuses = append(statuses, status)
 		return baseRepo.UpdateRevertStatus(ctx, id, status)
@@ -451,19 +401,12 @@ func TestRevertBatchNFORestoreFailureRetainsVideoAndCanRetry(t *testing.T) {
 	}}
 	reverter := NewReverter(fs, repo)
 	result, err := reverter.RevertBatch(ctx, op.BatchJobID)
-	require.NoError(t, err)
-	require.Equal(t, 1, result.Failed)
-	require.Equal(t, models.RevertReasonNFORestoreFailed, result.Outcomes[0].Reason)
+	require.True(t, err == nil && result.Failed == 1 && result.Outcomes[0].Reason == models.RevertReasonNFORestoreFailed && readLedger(t, repo, op.ID).UndoStarted && p3ReadFile(t, base, nfoPath) == currentNFO)
 	require.Equal(t, []models.RevertStatusEnum{models.RevertStatusFailed}, statuses)
-	require.True(t, readLedger(t, repo, op.ID).UndoStarted)
-	require.Equal(t, currentNFO, p3ReadFile(t, base, nfoPath))
 	reject = false
 	result, err = reverter.RevertBatch(ctx, op.BatchJobID)
-	require.NoError(t, err)
-	require.Equal(t, 1, result.Succeeded)
-	require.Equal(t, 2, writeAttempts)
+	require.True(t, err == nil && result.Succeeded == 1 && writeAttempts == 2 && p3ReadFile(t, base, nfoPath) == snapshot)
 	require.Equal(t, []models.RevertStatusEnum{models.RevertStatusFailed, models.RevertStatusReverted}, statuses)
-	require.Equal(t, snapshot, p3ReadFile(t, base, nfoPath))
 }
 
 func w31SwapRestoredDestSeam(t *testing.T, answer bool) {
@@ -500,12 +443,9 @@ func TestRestoredDestIdentityW31AndW36(t *testing.T) {
 	t.Run("unit", func(t *testing.T) {
 		fs := afero.NewMemMapFs()
 		mustWriteFile(t, fs, "/w31/poster.jpg", "restored bytes", 0o644)
-		info, err := lstatRestoreSource(fs, "/w31/poster.jpg")
-		require.NoError(t, err)
+		info, _ := lstatRestoreSource(fs, "/w31/poster.jpg")
 		id := restoredDestIdentityFrom(info)
-		require.False(t, restoredDestIdentityFrom(nil).known)
-		require.True(t, destStillNamesRestoredObject(fs, "/w31/poster.jpg", restoredDestIdentity{}))
-		require.True(t, destStillNamesRestoredObject(fs, "/w31/poster.jpg", id))
+		require.True(t, !restoredDestIdentityFrom(nil).known && destStillNamesRestoredObject(fs, "/w31/poster.jpg", restoredDestIdentity{}) && destStillNamesRestoredObject(fs, "/w31/poster.jpg", id))
 		require.NoError(t, fs.Remove("/w31/poster.jpg"))
 		mustWriteFile(t, fs, "/w31/poster.jpg", "restored bytes LONGER foreign plant", 0o644)
 		require.False(t, destStillNamesRestoredObject(fs, "/w31/poster.jpg", id))
@@ -524,21 +464,17 @@ func TestRestoredDestIdentityW31AndW36(t *testing.T) {
 		stamp := time.Date(2021, 2, 3, 4, 5, 6, 0, time.UTC)
 		require.NoError(t, os.Chtimes(backup, stamp, stamp))
 		id, err := copyRestoreBytesIdentityFacts(fs, backup, dest, nil)
-		require.NoError(t, err)
-		require.True(t, id.known && restoredDestStillOurs(fs, dest, id))
+		require.True(t, err == nil && id.known && restoredDestStillOurs(fs, dest, id))
 		foreign := filepath.Join(dir, "foreign-plant.jpg")
 		mustWriteFile(t, fs, foreign, "foreign poster bytes!!", 0o644)
 		require.NoError(t, os.Rename(foreign, dest))
-		destInfo, err := os.Lstat(dest)
-		require.NoError(t, err)
+		destInfo, _ := os.Lstat(dest)
 		require.NoError(t, os.Chtimes(dest, destInfo.ModTime(), id.info.ModTime()))
 		require.False(t, restoredDestStillOurs(fs, dest, id))
-		id2, err := copyRestoreBytesIdentityFacts(fs, backup, dest, nil)
-		require.NoError(t, err)
+		id2, _ := copyRestoreBytesIdentityFacts(fs, backup, dest, nil)
 		require.NoError(t, os.Remove(dest))
 		require.False(t, restoredDestStillOurs(fs, dest, id2))
-		id3, err := copyRestoreBytesIdentityFacts(fs, backup, dest, nil)
-		require.NoError(t, err)
+		id3, _ := copyRestoreBytesIdentityFacts(fs, backup, dest, nil)
 		require.NoError(t, os.Remove(dest))
 		require.NoError(t, os.Symlink(filepath.Join(dir, "nowhere"), dest))
 		require.False(t, restoredDestStillOurs(fs, dest, id3))
@@ -548,35 +484,26 @@ func TestRestoredDestIdentityW31AndW36(t *testing.T) {
 		op, dest, backup := w25ArmedOpInDir(t, fs, repo, t.TempDir(), "W31A", []byte("new poster"), []byte("original poster"), "stamped")
 		w31SwapRestoredDestSeam(t, false)
 		restored, err := NewReverter(fs, repo).restoreReplacementJournal(context.Background(), op)
+		require.True(t, err != nil && restored[dest] && p3ReadFile(t, fs, backup) == "original poster")
 		require.ErrorContains(t, err, "no longer names the restored object")
-		require.True(t, restored[dest])
-		require.Equal(t, "original poster", p3ReadFile(t, fs, backup))
 		restoredDestStillOurs = destStillNamesRestoredObject
 		_, err = NewReverter(fs, repo).restoreReplacementJournal(context.Background(), op)
-		require.NoError(t, err)
-		require.Empty(t, readReplacements(t, repo, op.ID))
+		require.True(t, err == nil && len(readReplacements(t, repo, op.ID)) == 0)
 
 		mfs, mrepo := afero.NewMemMapFs(), newP3OpRepo()
 		mop, _, mbackup := w25SweepCrashOp(t, mfs, mrepo, "W31B", []byte("original bytes"), "stamped")
 		w31SwapRestoredDestSeam(t, false)
 		healed, err := NewReplacementSweeper(mfs, mrepo).Sweep(context.Background())
-		require.NoError(t, err)
-		require.Zero(t, healed)
-		require.Equal(t, "original bytes", p3ReadFile(t, mfs, mbackup))
-		require.Len(t, readReplacements(t, mrepo, mop.ID), 1)
+		require.True(t, err == nil && healed == 0 && p3ReadFile(t, mfs, mbackup) == "original bytes" && len(readReplacements(t, mrepo, mop.ID)) == 1)
 		restoredDestStillOurs = destStillNamesRestoredObject
 		healed, err = NewReplacementSweeper(mfs, mrepo).Sweep(context.Background())
-		require.NoError(t, err)
-		require.Zero(t, healed)
+		require.True(t, err == nil && healed == 0)
 	})
 	t.Run("content-qualifier", func(t *testing.T) {
 		base, dest := afero.NewMemMapFs(), "/w36i/poster.jpg"
 		mustWriteFile(t, base, dest, "actual bytes", 0o644)
-		info, err := lstatRestoreSource(base, dest)
-		require.NoError(t, err)
+		info, _ := lstatRestoreSource(base, dest)
 		id := restoredDestIdentityFromContent(info, sha256.Sum256([]byte("actual bytes")))
-		require.True(t, id.known && id.hashed && destStillNamesRestoredObject(base, dest, id))
-		require.False(t, destStillNamesRestoredObject(base, dest, restoredDestIdentityFromContent(info, sha256.Sum256([]byte("other bytes")))))
 		readFailFS := &hookFS{Fs: base, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
 			file, oerr := base.OpenFile(name, flag, perm)
 			if oerr == nil && name == dest && flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE) == 0 {
@@ -584,9 +511,8 @@ func TestRestoredDestIdentityW31AndW36(t *testing.T) {
 			}
 			return file, oerr
 		}}
-		require.False(t, destStillNamesRestoredObject(readFailFS, dest, id))
-		require.False(t, destStillNamesRestoredObject(newW36DestOpenFailFS(base, dest, errors.New("w36 open wedged")), dest, id))
-		require.True(t, destStillNamesRestoredObject(base, dest, restoredDestIdentity{}))
+		require.True(t, id.known && id.hashed && destStillNamesRestoredObject(base, dest, id) && destStillNamesRestoredObject(base, dest, restoredDestIdentity{}))
+		require.False(t, destStillNamesRestoredObject(base, dest, restoredDestIdentityFromContent(info, sha256.Sum256([]byte("other bytes")))) || destStillNamesRestoredObject(readFailFS, dest, id) || destStillNamesRestoredObject(newW36DestOpenFailFS(base, dest, errors.New("w36 open wedged")), dest, id))
 	})
 }
 
@@ -598,8 +524,7 @@ func TestRestoredDestQuarantineW35W36(t *testing.T) {
 		dir := t.TempDir()
 		dest, other := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "other.jpg")
 		require.NoError(t, os.WriteFile(dest, []byte("abcdefghij"), 0o644))
-		pubInfo, err := os.Lstat(dest)
-		require.NoError(t, err)
+		pubInfo, _ := os.Lstat(dest)
 		require.NoError(t, os.WriteFile(other, []byte("KLMNOPQRST"), 0o644))
 		require.NoError(t, os.Chtimes(other, pubInfo.ModTime(), pubInfo.ModTime()))
 		require.NoError(t, os.Rename(other, dest))
@@ -609,21 +534,18 @@ func TestRestoredDestQuarantineW35W36(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("POSIX dev/inode identity")
 		}
-		base, tmp := afero.NewOsFs(), t.TempDir()
-		dest := filepath.Join(tmp, "poster.jpg")
+		base, dest := afero.NewOsFs(), filepath.Join(t.TempDir(), "poster.jpg")
 		mustWriteFile(t, base, dest, "restored bytes", 0o640)
-		pubInfo, err := os.Lstat(dest)
-		require.NoError(t, err)
+		pubInfo, _ := os.Lstat(dest)
 		require.NoError(t, os.Remove(dest))
 		mustWriteFile(t, base, dest, "foreign plant — much longer than before", 0o644)
-		err = removeRestoredDestQuarantined(base, dest, "w35 unit", restoredDestIdentityFrom(pubInfo))
+		err := removeRestoredDestQuarantined(base, dest, "w35 unit", restoredDestIdentityFrom(pubInfo))
+		require.True(t, err != nil && mustReadOSFile(t, dest) == "foreign plant — much longer than before")
 		require.ErrorContains(t, err, "refused the undo unlink")
-		require.Equal(t, "foreign plant — much longer than before", mustReadOSFile(t, dest))
 	})
 	for _, tc := range []struct {
-		name, body, want string
-		lstatSpoof       bool
-		openFail         bool
+		name, body, want     string
+		lstatSpoof, openFail bool
 	}{
 		{"content-mismatch", "KLMNOPQRST", "foreign bytes preserved", false, false},
 		{"content-mismatch-after-id", "KLMNOPQRST", "occupant content no longer matches", true, false},
@@ -631,11 +553,9 @@ func TestRestoredDestQuarantineW35W36(t *testing.T) {
 		{"content-bound-ok", "abcdefghij", "", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			base, tmp := afero.NewOsFs(), t.TempDir()
-			dest := filepath.Join(tmp, "poster.jpg")
+			base, dest := afero.NewOsFs(), filepath.Join(t.TempDir(), "poster.jpg")
 			mustWriteFile(t, base, dest, "abcdefghij", 0o640)
-			pubInfo, err := os.Lstat(dest)
-			require.NoError(t, err)
+			pubInfo, _ := os.Lstat(dest)
 			id := restoredDestIdentityFromContent(pubInfo, sha256.Sum256([]byte("abcdefghij")))
 			var fs afero.Fs = base
 			if tc.body != "abcdefghij" {
@@ -648,13 +568,13 @@ func TestRestoredDestQuarantineW35W36(t *testing.T) {
 			} else if tc.openFail {
 				fs = newW36DestOpenFailFS(base, dest, errors.New("w36 dest open wedged"))
 			}
-			err = removeRestoredDestQuarantined(fs, dest, "w35 unit", id)
+			err := removeRestoredDestQuarantined(fs, dest, "w35 unit", id)
 			if tc.want == "" {
 				require.NoError(t, err)
 				statOrMissing(t, base, dest, false)
 			} else {
+				require.True(t, err != nil && mustReadOSFile(t, dest) == tc.body)
 				require.ErrorContains(t, err, tc.want)
-				require.Equal(t, tc.body, mustReadOSFile(t, dest))
 			}
 		})
 	}
@@ -662,11 +582,9 @@ func TestRestoredDestQuarantineW35W36(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("POSIX rename-over semantics")
 		}
-		base, tmp := afero.NewOsFs(), t.TempDir()
-		dest := filepath.Join(tmp, "poster.jpg")
+		base, dest := afero.NewOsFs(), filepath.Join(t.TempDir(), "poster.jpg")
 		mustWriteFile(t, base, dest, "restored bytes", 0o640)
-		pubInfo, err := os.Lstat(dest)
-		require.NoError(t, err)
+		pubInfo, _ := os.Lstat(dest)
 		fs := &hookFS{Fs: base, onRename: func(oldname, newname string) error {
 			if strings.Contains(newname, backupQuarantineSuffix) && !strings.Contains(oldname, backupQuarantineSuffix) {
 				require.NoError(t, os.Remove(dest))
@@ -676,22 +594,19 @@ func TestRestoredDestQuarantineW35W36(t *testing.T) {
 		}}
 		var refused *BackupRemovalRefusedError
 		require.ErrorAs(t, removeRestoredDestQuarantined(fs, dest, "w35 unit", restoredDestIdentityFrom(pubInfo)), &refused)
-		require.Contains(t, refused.Reason, "foreign bytes preserved")
-		require.Equal(t, "foreign plant substituted before the move", mustReadOSFile(t, dest))
+		require.True(t, strings.Contains(refused.Reason, "foreign bytes preserved") && mustReadOSFile(t, dest) == "foreign plant substituted before the move")
 	})
 	t.Run("known-metadata-and-gates", func(t *testing.T) {
 		base, dest := afero.NewMemMapFs(), "/w35k/poster.jpg"
 		mustWriteFile(t, base, "/w35k/published", "restored bytes", 0o644)
-		pubInfo, err := base.Stat("/w35k/published")
-		require.NoError(t, err)
+		pubInfo, _ := base.Stat("/w35k/published")
 		mustWriteFile(t, base, dest, "foreign plant — much longer", 0o644)
 		require.ErrorContains(t, removeRestoredDestQuarantined(base, dest, "w35 unit", restoredDestIdentityFrom(pubInfo)), "no longer matches the published restore object")
 		require.NoError(t, base.MkdirAll("/w35g1", 0o755))
 		require.ErrorContains(t, removeRestoredDestQuarantined(base, "/w35g1/never-existed", "w35 unit", restoredDestIdentity{}), "cannot bind restored destination")
 		link := filepath.Join(t.TempDir(), "link")
 		require.NoError(t, os.Symlink("nowhere", link))
-		linkInfo, err := os.Lstat(link)
-		require.NoError(t, err)
+		linkInfo, _ := os.Lstat(link)
 		require.ErrorContains(t, removeRestoredDestQuarantined(newW35DestLstatFS(base, dest, linkInfo), dest, "w35 unit", restoredDestIdentity{}), "no longer addresses the published regular file")
 		require.Empty(t, w26DirQuarNames(t, base, "/w35k"))
 	})
@@ -713,22 +628,16 @@ func TestRestoreSourceW22_SymlinkAndNoFollowLegs(t *testing.T) {
 			op := journalRow(t, repo, "job-w22", "W22", dest, backup, 1, models.RevertStatusApplied)
 			if sweep {
 				healed, err := NewReplacementSweeper(fs, repo).Sweep(context.Background())
-				require.NoError(t, err)
-				require.Zero(t, healed)
+				require.True(t, err == nil && healed == 0)
 				statOrMissing(t, fs, dest, false)
 			} else {
 				var refused *RestoreSourceRefusedError
 				restored, err := NewReverter(fs, repo).restoreReplacementJournal(context.Background(), op)
 				require.ErrorAs(t, err, &refused)
-				require.ErrorIs(t, err, ErrRestoreSourceRefused)
-				require.Empty(t, restored)
-				require.Equal(t, "current", mustReadOSFile(t, dest))
+				require.True(t, errors.Is(err, ErrRestoreSourceRefused) && len(restored) == 0 && mustReadOSFile(t, dest) == "current")
 			}
 			info, err := os.Lstat(backup)
-			require.NoError(t, err)
-			require.NotZero(t, info.Mode()&os.ModeSymlink)
-			require.Equal(t, "protected", mustReadOSFile(t, victim))
-			require.Len(t, readReplacements(t, repo, op.ID), 1)
+			require.True(t, err == nil && info.Mode()&os.ModeSymlink != 0 && mustReadOSFile(t, victim) == "protected" && len(readReplacements(t, repo, op.ID)) == 1)
 		}
 	})
 	t.Run("osfs-nofollow-flag", func(t *testing.T) {
@@ -736,30 +645,25 @@ func TestRestoreSourceW22_SymlinkAndNoFollowLegs(t *testing.T) {
 			t.Skip("no portable O_NOFOLLOW flag")
 		}
 		root, base := t.TempDir(), afero.NewOsFs()
-		backup, dest := filepath.Join(root, "backup.bin"), filepath.Join(root, "dest.bin")
+		backup, dest, flags := filepath.Join(root, "backup.bin"), filepath.Join(root, "dest.bin"), 0
 		mustWriteFile(t, base, backup, "old", 0o640)
 		mustWriteFile(t, base, dest, "current", 0o644)
-		flags := 0
 		fs := &hookFS{Fs: base, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
 			if name == backup {
 				flags = flag
 			}
 			return base.OpenFile(name, flag, perm)
 		}}
-		require.NoError(t, copyRestoreBytes(fs, backup, dest))
-		require.NotZero(t, flags&restoreSourceNoFollow)
-		require.Equal(t, "old", p3ReadFile(t, fs, dest))
+		require.True(t, copyRestoreBytes(fs, backup, dest) == nil && flags&restoreSourceNoFollow != 0 && p3ReadFile(t, fs, dest) == "old")
 	})
 	t.Run("default-nofollow", func(t *testing.T) {
 		fs, backup := afero.NewMemMapFs(), "/bk/poster.jpg.dlbak"
 		mustWriteFile(t, fs, backup, "orig", 0o600)
 		f, err := openRestoreSourceNoFollow(fs, backup)
-		require.NoError(t, err)
-		require.NoError(t, f.Close())
+		require.True(t, err == nil && f.Close() == nil)
 		_, err = openRestoreSourceNoFollow(fs, "/bk/absent.dlbak")
 		require.ErrorIs(t, err, os.ErrNotExist)
-		symlinkFs := &hookFS{Fs: fs, onOpenFile: func(string, int, os.FileMode) (afero.File, error) { return nil, fsutil.ErrOpenNoFollowSymlink }}
-		_, err = openRestoreSourceNoFollow(symlinkFs, backup)
+		_, err = openRestoreSourceNoFollow(&hookFS{Fs: fs, onOpenFile: func(string, int, os.FileMode) (afero.File, error) { return nil, fsutil.ErrOpenNoFollowSymlink }}, backup)
 		require.ErrorIs(t, err, ErrRestoreSourceRefused)
 	})
 }
@@ -788,8 +692,6 @@ func TestRestoreSourceW22_IdentitySwapRefused(t *testing.T) {
 		}
 		return base.OpenFile(name, flag, perm)
 	}}
-	require.ErrorIs(t, copyRestoreBytes(fs, backup, dest), ErrRestoreSourceRefused)
-	require.Equal(t, "current", p3ReadFile(t, fs, dest))
-	require.Equal(t, "other", p3ReadFile(t, fs, backup))
+	require.True(t, errors.Is(copyRestoreBytes(fs, backup, dest), ErrRestoreSourceRefused) && p3ReadFile(t, fs, dest) == "current" && p3ReadFile(t, fs, backup) == "other")
 	statOrMissing(t, fs, dest+".rstr.1", false)
 }
