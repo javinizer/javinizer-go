@@ -1,168 +1,96 @@
-import { test, expect } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+const TOKEN_NAME = 'E2E-Test-Token';
+
+async function openTokens(page: Page) {
+	await page.goto('/settings');
+	await page.waitForLoadState('domcontentloaded');
+	const section = page.getByText('API Tokens').first();
+	if (!(await section.isVisible().catch(() => false))) return false;
+	await section.click();
+	await page.waitForTimeout(500);
+	return true;
+}
+
+async function createToken(page: Page, name?: string) {
+	if (name) {
+		const input = page.locator('#token-name');
+		if (!(await input.isVisible().catch(() => false))) return false;
+		await input.fill(name);
+	}
+	const btn = page.getByRole('button', { name: /create token/i }).first();
+	if (!(await btn.isVisible().catch(() => false))) return false;
+	await btn.click();
+	await page.waitForTimeout(1500);
+	return true;
+}
 
 test.describe('API Token Management (UI)', () => {
-	const testTokenName = 'E2E-Test-Token';
-
 	test.afterEach(async ({ page }) => {
 		try {
 			await page.goto('/settings');
 			await page.waitForTimeout(1000);
-
-			const tokenRows = page.locator('table tr').filter({ hasText: testTokenName });
-			const count = await tokenRows.count();
-			for (let i = 0; i < count; i++) {
-				const revokeBtn = tokenRows.nth(i).locator('button[title="Revoke token"]');
-				if (await revokeBtn.isVisible().catch(() => false)) {
-					await revokeBtn.click();
-					const confirmBtn = page
+			const rows = page.locator('table tr').filter({ hasText: TOKEN_NAME });
+			for (let i = 0; i < (await rows.count()); i++) {
+				const revoke = rows.nth(i).locator('button[title="Revoke token"]');
+				if (await revoke.isVisible().catch(() => false)) {
+					await revoke.click();
+					const confirm = page
 						.locator(
 							'button:has-text("Revoke"), button:has-text("Confirm"), button:has-text("Delete")',
 						)
 						.first();
-					if (await confirmBtn.isVisible().catch(() => false)) {
-						await confirmBtn.click();
-					}
+					if (await confirm.isVisible().catch(() => false)) await confirm.click();
 					await page.waitForTimeout(500);
 				}
 			}
 		} catch {}
 	});
 
-	test('create token with name appears in list', async ({ page }) => {
-		await page.goto('/settings');
-		await page.waitForLoadState('domcontentloaded');
-
-		const section = page.getByText('API Tokens').first();
-		if (await section.isVisible().catch(() => false)) {
-			await section.click();
-			await page.waitForTimeout(500);
-
-			const nameInput = page.locator('#token-name');
-			if (await nameInput.isVisible().catch(() => false)) {
-				await nameInput.fill(testTokenName);
-
-				const createBtn = page.getByRole('button', { name: /create token/i }).first();
-				await createBtn.click();
-				await page.waitForTimeout(1000);
-
-				expect(async () => {
-					const body = await page.textContent('body');
-					expect(body).toContain(testTokenName);
-				}).toPass({ timeout: 10000 });
-			}
-		}
-	});
-
-	test('create token without name shows as Unnamed', async ({ page }) => {
-		await page.goto('/settings');
-		await page.waitForLoadState('domcontentloaded');
-
-		const section = page.getByText('API Tokens').first();
-		if (await section.isVisible().catch(() => false)) {
-			await section.click();
-			await page.waitForTimeout(500);
-
-			const createBtn = page.getByRole('button', { name: /create token/i }).first();
-			if (await createBtn.isVisible().catch(() => false)) {
-				await createBtn.click();
-				await page.waitForTimeout(1000);
-
-				expect(async () => {
-					const body = await page.textContent('body');
-					expect(body).toMatch(/Unnamed|token created/i);
-				}).toPass({ timeout: 10000 });
-			}
-		}
-	});
+	for (const [title, name, expected] of [
+		['create token with name appears in list', TOKEN_NAME, new RegExp(TOKEN_NAME)],
+		['create token without name shows as Unnamed', undefined, /Unnamed|token created/i],
+		[
+			'token display modal shows security warning',
+			TOKEN_NAME,
+			/not be shown again|will not be shown again/i,
+		],
+	] as const) {
+		test(title, async ({ page }) => {
+			if ((await openTokens(page)) && (await createToken(page, name)))
+				await expect(async () => expect(await page.textContent('body')).toMatch(expected)).toPass({
+					timeout: 10000,
+				});
+		});
+	}
 
 	test('revoke token removes from list', async ({ page }) => {
-		await page.goto('/settings');
-		await page.waitForLoadState('domcontentloaded');
-
-		const section = page.getByText('API Tokens').first();
-		if (await section.isVisible().catch(() => false)) {
-			await section.click();
-			await page.waitForTimeout(500);
-
-			const nameInput = page.locator('#token-name');
-			if (await nameInput.isVisible().catch(() => false)) {
-				await nameInput.fill(testTokenName);
-
-				const createBtn = page.getByRole('button', { name: /create token/i }).first();
-				await createBtn.click();
-				await page.waitForTimeout(1500);
-			}
-
-			const revokeBtn = page.locator('button[title="Revoke token"]').first();
-			if (await revokeBtn.isVisible().catch(() => false)) {
-				await revokeBtn.click();
-
-				const confirmBtn = page.locator('button:has-text("Revoke")').first();
-				if (await confirmBtn.isVisible().catch(() => false)) {
-					await confirmBtn.click();
-					await page.waitForTimeout(1000);
-				}
+		if (!(await openTokens(page))) return;
+		await createToken(page, TOKEN_NAME);
+		const revoke = page.locator('button[title="Revoke token"]').first();
+		if (await revoke.isVisible().catch(() => false)) {
+			await revoke.click();
+			const confirm = page.locator('button:has-text("Revoke")').first();
+			if (await confirm.isVisible().catch(() => false)) {
+				await confirm.click();
+				await page.waitForTimeout(1000);
 			}
 		}
 	});
 
 	test('regenerate token shows new value in modal', async ({ page }) => {
-		await page.goto('/settings');
-		await page.waitForLoadState('domcontentloaded');
-
-		const section = page.getByText('API Tokens').first();
-		if (await section.isVisible().catch(() => false)) {
-			await section.click();
-			await page.waitForTimeout(500);
-
-			const nameInput = page.locator('#token-name');
-			if (await nameInput.isVisible().catch(() => false)) {
-				await nameInput.fill(testTokenName);
-
-				const createBtn = page.getByRole('button', { name: /create token/i }).first();
-				await createBtn.click();
-				await page.waitForTimeout(1500);
-			}
-
-			const regenBtn = page.locator('button[title="Regenerate token"]').first();
-			if (await regenBtn.isVisible().catch(() => false)) {
-				await regenBtn.click();
-
-				const confirmBtn = page.locator('button:has-text("Regenerate")').first();
-				if (await confirmBtn.isVisible().catch(() => false)) {
-					await confirmBtn.click();
-					await page.waitForTimeout(1000);
-
-					expect(async () => {
-						const body = await page.textContent('body');
-						expect(body).toContain('jv_');
-					}).toPass({ timeout: 10000 });
-				}
-			}
-		}
-	});
-
-	test('token display modal shows security warning', async ({ page }) => {
-		await page.goto('/settings');
-		await page.waitForLoadState('domcontentloaded');
-
-		const section = page.getByText('API Tokens').first();
-		if (await section.isVisible().catch(() => false)) {
-			await section.click();
-			await page.waitForTimeout(500);
-
-			const nameInput = page.locator('#token-name');
-			if (await nameInput.isVisible().catch(() => false)) {
-				await nameInput.fill(testTokenName);
-
-				const createBtn = page.getByRole('button', { name: /create token/i }).first();
-				await createBtn.click();
-				await page.waitForTimeout(1500);
-
-				expect(async () => {
-					const body = await page.textContent('body');
-					expect(body).toMatch(/not be shown again|will not be shown again/i);
-				}).toPass({ timeout: 10000 });
+		if (!(await openTokens(page))) return;
+		await createToken(page, TOKEN_NAME);
+		const regen = page.locator('button[title="Regenerate token"]').first();
+		if (await regen.isVisible().catch(() => false)) {
+			await regen.click();
+			const confirm = page.locator('button:has-text("Regenerate")').first();
+			if (await confirm.isVisible().catch(() => false)) {
+				await confirm.click();
+				await page.waitForTimeout(1000);
+				await expect(async () => expect(await page.textContent('body')).toContain('jv_')).toPass({
+					timeout: 10000,
+				});
 			}
 		}
 	});

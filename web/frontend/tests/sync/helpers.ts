@@ -1,15 +1,17 @@
 import { test as base, expect, type Page } from '@playwright/test';
-import { spawn, execFile, type ChildProcess } from 'node:child_process';
-import { promisify } from 'node:util';
-import { mkdtemp, chmod, writeFile, readFile, rm, copyFile, rename } from 'node:fs/promises';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { chmod, copyFile, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { resolve, dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
 const run = promisify(execFile);
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const binary = process.env.E2E_SYNC_BINARY ?? join(repoRoot, 'bin/javinizer-sync-e2e');
 const port = Number(process.env.E2E_SYNC_BACKEND_PORT ?? 18081);
 const frontendPort = Number(process.env.E2E_SYNC_VITE_PORT ?? 5181);
+
 export type SyncOptions = {
 	mode?: 'ready' | 'disabled' | 'missing' | 'stale' | 'future';
 	pauseAfter?: number;
@@ -37,6 +39,7 @@ export type Snapshot = Record<
 	'actors' | 'jobs' | 'tasks' | 'bindings' | 'guards' | 'credits' | 'translations' | 'aliases',
 	Row[]
 >;
+
 export class SyncHarness {
 	fixture!: Fixture;
 	private child?: ChildProcess;
@@ -79,19 +82,11 @@ export class SyncHarness {
 			env: this.env(),
 			stdio: ['ignore', 'pipe', 'pipe'],
 		});
-		const capture = (b: Buffer) => {
-			this.output += b.toString();
-		};
+		const capture = (b: Buffer) => (this.output += b.toString());
 		this.child.stdout?.on('data', capture);
 		this.child.stderr?.on('data', capture);
-		this.child.once('error', (e) => {
-			this.error = e;
-			this.exited = true;
-		});
-		this.child.once('exit', (code) => {
-			this.exitCode = code;
-			this.exited = true;
-		});
+		this.child.once('error', (e) => ((this.error = e), (this.exited = true)));
+		this.child.once('exit', (code) => ((this.exitCode = code), (this.exited = true)));
 		try {
 			await expect
 				.poll(
@@ -124,9 +119,7 @@ export class SyncHarness {
 		if (!this.child || this.exited) return;
 		this.child.kill('SIGTERM');
 		try {
-			await expect
-				.poll(() => this.exited, { timeout: 10_000, message: 'runtime shutdown must join worker' })
-				.toBe(true);
+			await expect.poll(() => this.exited, { timeout: 10_000 }).toBe(true);
 		} catch (e) {
 			this.child.kill('SIGKILL');
 			await expect.poll(() => this.exited, { timeout: 5000 }).toBe(true);
@@ -157,24 +150,23 @@ export class SyncHarness {
 			.toBe(true);
 		return marker!;
 	}
-	async releaseWorker() {
-		await writeFile(join(this.root, 'worker.release'), 'release\n', { mode: 0o600 });
-	}
+	releaseWorker = () => writeFile(join(this.root, 'worker.release'), 'release\n', { mode: 0o600 });
 	async inspect(): Promise<Snapshot> {
-		const { stdout } = await run(binary, ['inspect'], {
-			cwd: repoRoot,
-			env: this.env(),
-			timeout: 15_000,
-			maxBuffer: 1024 * 1024,
-		});
-		return JSON.parse(stdout);
+		return JSON.parse(
+			(
+				await run(binary, ['inspect'], {
+					cwd: repoRoot,
+					env: this.env(),
+					timeout: 15_000,
+					maxBuffer: 1024 * 1024,
+				})
+			).stdout,
+		);
 	}
 	async replaceEvidence(variant: 'ready' | 'stale' | 'corrupt') {
 		const target = join(this.root, 'artifacts/ready');
-		if (variant === 'corrupt') {
-			await writeFile(join(target, 'current.json'), 'broken fixture manifest', { mode: 0o600 });
-			return;
-		}
+		if (variant === 'corrupt')
+			return writeFile(join(target, 'current.json'), 'broken fixture manifest', { mode: 0o600 });
 		const manifest =
 			variant === 'ready'
 				? this.readyManifest!
@@ -188,12 +180,13 @@ export class SyncHarness {
 		await rename(join(target, 'next-fixture.json'), join(target, 'current.json'));
 	}
 	async login(page: Page) {
-		const response = await page.request.post('/api/v1/auth/login', {
+		const r = await page.request.post('/api/v1/auth/login', {
 			data: { username: 'admin', password: 'adminpassword123', remember_me: true },
 		});
-		expect(response.ok(), await response.text()).toBe(true);
+		expect(r.ok(), await r.text()).toBe(true);
 	}
 }
+
 export const test = base.extend<{ sync: SyncHarness; syncOptions: SyncOptions }>({
 	syncOptions: [{}, { option: true }],
 	sync: async ({ syncOptions }, use, testInfo) => {
@@ -218,10 +211,10 @@ export const test = base.extend<{ sync: SyncHarness; syncOptions: SyncOptions }>
 	},
 });
 test.beforeEach(async ({ context }) => {
-	await context.route('**/*', async (route) => {
-		const host = new URL(route.request().url()).hostname;
-		if (['localhost', '127.0.0.1', '[::1]'].includes(host)) await route.continue();
-		else await route.abort('blockedbyclient');
-	});
+	await context.route('**/*', (route) =>
+		['localhost', '127.0.0.1', '[::1]'].includes(new URL(route.request().url()).hostname)
+			? route.continue()
+			: route.abort('blockedbyclient'),
+	);
 });
 export { expect };

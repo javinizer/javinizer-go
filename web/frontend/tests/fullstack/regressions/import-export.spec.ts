@@ -1,239 +1,127 @@
-import type { Download, Page } from '@playwright/test';
-import { test, expect } from '@playwright/test';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { expect, test, type Page } from '@playwright/test';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const fixturesDir = join(__dirname, '..', '..', 'fixtures');
+const fixturePath = (name: string) =>
+	join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'fixtures', name);
 
-function fixturePath(name: string): string {
-	return join(fixturesDir, name);
+async function uploadIfVisible(page: Page, route: string, fixture: string, acceptDialogs = true) {
+	await page.goto(route);
+	await page.waitForLoadState('networkidle');
+	if (acceptDialogs) page.on('dialog', (d) => d.accept());
+	const btn = page.getByRole('button', { name: 'Import' }).first();
+	if (!(await btn.isVisible().catch(() => false))) return false;
+	await btn.click();
+	await page.locator('input[type="file"]').setInputFiles(fixturePath(fixture));
+	return true;
 }
 
-async function downloadContent(download: Download) {
-	const tmpDir = await mkdtemp(join(tmpdir(), 'pw-dl-'));
-	const outPath = join(tmpDir, 'download');
+async function checkExport(page: Page, route: string, nameRe: RegExp) {
+	await page.goto(route);
+	await page.waitForLoadState('networkidle');
+	const btn = page.getByRole('button', { name: 'Export' }).first();
+	if (!(await btn.isVisible().catch(() => false))) return;
+	const [download] = await Promise.all([page.waitForEvent('download'), btn.click()]);
+	expect(download.suggestedFilename()).toMatch(nameRe);
+	const outPath = join(await mkdtemp(join(tmpdir(), 'pw-dl-')), 'download');
 	await download.saveAs(outPath);
-	return readFile(outPath);
+	expect(Array.isArray(JSON.parse((await readFile(outPath)).toString()))).toBeTruthy();
 }
 
-test.describe('Genre Replacement Import/Export (UI)', () => {
-	const original1 = 'E2E-Action-Genre';
-	const original2 = 'E2E-Drama-Genre';
-
-	test.afterEach(async ({ page }) => {
-		try {
+for (const cfg of [
+	{
+		suite: 'Genre Replacement Import/Export (UI)',
+		route: '/genres',
+		importTitle: 'import via UI file upload creates genre replacements',
+		fixture: 'genres-import.json',
+		importChecks: ['E2E-Action-Genre'],
+		exportRe: /genre/,
+		cleanup: async (page: Page) => {
 			await page.goto('/genres');
 			await page.waitForTimeout(500);
-			for (const original of [original1, original2]) {
-				const row = page.locator('table tr').filter({ hasText: original }).first();
+			for (const orig of ['E2E-Action-Genre', 'E2E-Drama-Genre']) {
+				const row = page.locator('table tr').filter({ hasText: orig }).first();
 				if (await row.isVisible().catch(() => false)) {
-					row.locator('button').first().click();
-					if (
-						await page.waitForSelector('text=Are you sure', { timeout: 2000 }).catch(() => false)
-					) {
-						page
+					await row.locator('button').first().click();
+					if (await page.waitForSelector('text=Are you sure', { timeout: 2000 }).catch(() => false))
+						await page
 							.locator(
 								'button:has-text("Delete"), button:has-text("Confirm"), button:has-text("Remove")',
 							)
 							.first()
 							.click();
-					}
 					await page.waitForTimeout(500);
 				}
 			}
-		} catch {
-			0;
-		}
-	});
-
-	test('import via UI file upload creates genre replacements', async ({ page }) => {
-		await page.goto('/genres');
-		await page.waitForLoadState('networkidle');
-
-		page.on('dialog', async (dialog) => {
-			await dialog.accept();
-		});
-
-		const importBtn = page.getByRole('button', { name: 'Import' }).first();
-		if (await importBtn.isVisible().catch(() => false)) {
-			await importBtn.click();
-			await page.locator('input[type="file"]').setInputFiles(fixturePath('genres-import.json'));
-
-			expect(async () => {
-				const text = await page.textContent('body');
-				expect(text).toContain(original1);
-			}).toPass({ timeout: 15000 });
-		}
-	});
-
-	test('export triggers download', async ({ page }) => {
-		await page.goto('/genres');
-		await page.waitForLoadState('networkidle');
-
-		const exportBtn = page.getByRole('button', { name: 'Export' }).first();
-		if (await exportBtn.isVisible().catch(() => false)) {
-			const [download] = await Promise.all([page.waitForEvent('download'), exportBtn.click()]);
-
-			const fileName = download.suggestedFilename();
-			expect(fileName).toMatch(/genre/);
-
-			const content = await downloadContent(download);
-			const data = JSON.parse(content.toString());
-			expect(Array.isArray(data)).toBeTruthy();
-		}
-	});
-});
-
-test.describe('Actress Import/Export via UI', () => {
-	const testName = 'E2E TestActress';
-
-	test.afterEach(async ({ page }) => {
-		try {
+		},
+	},
+	{
+		suite: 'Actress Import/Export via UI',
+		route: '/actresses',
+		importTitle: 'import via UI file upload creates actress',
+		fixture: 'actresses-import.json',
+		importChecks: ['Import complete', 'E2E TestActress'],
+		exportRe: /actresses/,
+		cleanup: async (page: Page) => {
 			await page.goto('/actresses');
 			await page.waitForTimeout(500);
-			const searchInput = page.locator(
+			const search = page.locator(
 				'input[type="search"], input[placeholder*="Search"], input[placeholder*="search"], input[name="q"]',
 			);
-			if (await searchInput.isVisible().catch(() => false)) {
-				await searchInput.fill('E2E');
+			if (await search.isVisible().catch(() => false)) {
+				await search.fill('E2E');
 				await page.waitForTimeout(1000);
 			}
-			const deleteBtns = page
+			const del = page
 				.locator('table tr')
 				.filter({ hasText: 'E2E' })
 				.first()
 				.locator('button')
 				.first();
-			if (await deleteBtns.isVisible().catch(() => false)) {
-				await deleteBtns.click();
-			}
-		} catch {
-			0;
-		}
-	});
-
-	test('import via UI file upload creates actress', async ({ page }) => {
-		await page.goto('/actresses');
-		await page.waitForLoadState('networkidle');
-
-		page.on('dialog', async (dialog) => {
-			await dialog.accept();
-		});
-
-		const importBtn = page.getByRole('button', { name: 'Import' }).first();
-		if (await importBtn.isVisible().catch(() => false)) {
-			await importBtn.click();
-			await page.locator('input[type="file"]').setInputFiles(fixturePath('actresses-import.json'));
-
-			expect(async () => {
-				const text = await page.textContent('body');
-				expect(text).toContain('Import complete');
-			}).toPass({ timeout: 15000 });
-
-			expect(async () => {
-				const text = await page.textContent('body');
-				expect(text).toContain(testName);
-			}).toPass({ timeout: 10000 });
-		}
-	});
-
-	test('export triggers download', async ({ page }) => {
-		await page.goto('/actresses');
-		await page.waitForLoadState('networkidle');
-
-		const exportBtn = page.getByRole('button', { name: 'Export' }).first();
-		if (await exportBtn.isVisible().catch(() => false)) {
-			const [download] = await Promise.all([page.waitForEvent('download'), exportBtn.click()]);
-
-			const fileName = download.suggestedFilename();
-			expect(fileName).toMatch(/actresses/);
-
-			const content = await downloadContent(download);
-			const data = JSON.parse(content.toString());
-			expect(Array.isArray(data)).toBeTruthy();
-		}
-	});
-});
-
-test.describe('Word Replacement Import/Export via UI', () => {
-	const wordOriginal1 = 'E2E-blur-word';
-	const wordOriginal2 = 'E2E-XXX-word';
-
-	test.afterEach(async ({ page }) => {
-		try {
+			if (await del.isVisible().catch(() => false)) await del.click();
+		},
+	},
+	{
+		suite: 'Word Replacement Import/Export via UI',
+		route: '/words',
+		importTitle: 'import via UI file upload creates word replacements',
+		fixture: 'words-import.json',
+		importChecks: ['Import complete', 'E2E-blur-word'],
+		exportRe: /word/,
+		cleanup: async (page: Page) => {
 			await page.goto('/words');
 			await page.waitForTimeout(500);
-			for (const original of [wordOriginal1, wordOriginal2]) {
-				const row = page.locator('table tr').filter({ hasText: original }).first();
-				if (await row.isVisible().catch(() => false)) {
-					row.locator('button').first().click();
-				}
+			for (const orig of ['E2E-blur-word', 'E2E-XXX-word']) {
+				const row = page.locator('table tr').filter({ hasText: orig }).first();
+				if (await row.isVisible().catch(() => false)) await row.locator('button').first().click();
 			}
-		} catch {
-			0;
-		}
-	});
-
-	test('import via UI file upload creates word replacements', async ({ page }) => {
-		await page.goto('/words');
-		await page.waitForLoadState('networkidle');
-
-		page.on('dialog', async (dialog) => {
-			await dialog.accept();
+		},
+	},
+]) {
+	test.describe(cfg.suite, () => {
+		test.afterEach(async ({ page }) => {
+			await cfg.cleanup(page).catch(() => {});
 		});
-
-		const importBtn = page.getByRole('button', { name: 'Import' }).first();
-		if (await importBtn.isVisible().catch(() => false)) {
-			await importBtn.click();
-			await page.locator('input[type="file"]').setInputFiles(fixturePath('words-import.json'));
-
-			expect(async () => {
-				const text = await page.textContent('body');
-				expect(text).toContain('Import complete');
-			}).toPass({ timeout: 15000 });
-
-			expect(async () => {
-				const text = await page.textContent('body');
-				expect(text).toContain(wordOriginal1);
-			}).toPass({ timeout: 10000 });
-		}
+		test(cfg.importTitle, async ({ page }) => {
+			if (!(await uploadIfVisible(page, cfg.route, cfg.fixture))) return;
+			for (const text of cfg.importChecks)
+				await expect(async () => expect(await page.textContent('body')).toContain(text)).toPass({
+					timeout: 15000,
+				});
+		});
+		test('export triggers download', async ({ page }) => {
+			await checkExport(page, cfg.route, cfg.exportRe);
+		});
 	});
-
-	test('export triggers download', async ({ page }) => {
-		await page.goto('/words');
-		await page.waitForLoadState('networkidle');
-
-		const exportBtn = page.getByRole('button', { name: 'Export' }).first();
-		if (await exportBtn.isVisible().catch(() => false)) {
-			const [download] = await Promise.all([page.waitForEvent('download'), exportBtn.click()]);
-
-			const fileName = download.suggestedFilename();
-			expect(fileName).toMatch(/word/);
-
-			const content = await downloadContent(download);
-			const data = JSON.parse(content.toString());
-			expect(Array.isArray(data)).toBeTruthy();
-		}
-	});
-});
+}
 
 test.describe('Invalid JSON Import', () => {
 	test('uploading invalid JSON shows error toast', async ({ page }) => {
-		await page.goto('/words');
-		await page.waitForLoadState('networkidle');
-
-		const importBtn = page.getByRole('button', { name: 'Import' }).first();
-		if (await importBtn.isVisible().catch(() => false)) {
-			await importBtn.click();
-			await page.locator('input[type="file"]').setInputFiles(fixturePath('invalid-import.json'));
-
-			expect(async () => {
-				const text = await page.textContent('body');
-				expect(text).toMatch(/Invalid JSON/i);
-			}).toPass({ timeout: 15000 });
-		}
+		if (!(await uploadIfVisible(page, '/words', 'invalid-import.json', false))) return;
+		await expect(async () =>
+			expect(await page.textContent('body')).toMatch(/Invalid JSON/i),
+		).toPass({ timeout: 15000 });
 	});
 });

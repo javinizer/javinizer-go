@@ -1,84 +1,55 @@
-import { test, expect, type APIRequestContext } from '@playwright/test';
-
+import { expect, test } from '@playwright/test';
 import {
 	BACKEND_BASE,
+	DEFAULT_INPUT_DIR,
 	loginAgainstRealBackend,
 	submitScrape,
 	waitForJobCompletion,
-	DEFAULT_INPUT_DIR,
-	type SubmitScrapeOptions,
-	type BatchJobResponse,
 } from '../helpers';
 
 test.describe('Update-mode scrape: real pipeline accepts + propagates the Update flag', () => {
-	async function submitScrapeWithUpdate(
-		request: APIRequestContext,
-		files: string[],
-	): Promise<string> {
-		const opts: SubmitScrapeOptions = { files, update: true };
-		return submitScrape(request, opts);
-	}
-
-	test('POST /batch/scrape with update=true returns 200 + job_id', async ({
-		request,
-	}: {
-		request: APIRequestContext;
-	}) => {
+	test('POST /batch/scrape with update=true returns 200 + job_id', async ({ request }) => {
 		await loginAgainstRealBackend(request);
-
-		const job_id = await submitScrapeWithUpdate(request, [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`]);
-		expect(job_id, 'update-mode scrape must return a job_id').toBeTruthy();
-
-		const job = await waitForJobCompletion(request, job_id);
-		expect(['completed', 'failed'], 'update-mode job must reach terminal status').toContain(
-			job.status,
-		);
+		const jobId = await submitScrape(request, {
+			files: [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`],
+			update: true,
+		});
+		expect(jobId).toBeTruthy();
+		expect(['completed', 'failed']).toContain((await waitForJobCompletion(request, jobId)).status);
 	});
 
 	test('GET /batch/:id after update-mode scrape shows update=true on the job', async ({
 		request,
-	}: {
-		request: APIRequestContext;
 	}) => {
 		await loginAgainstRealBackend(request);
-
-		const job_id = await submitScrapeWithUpdate(request, [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`]);
-		const job = await waitForJobCompletion(request, job_id);
-		expect(job.update, 'update-mode scrape job must carry update=true on its response').toBe(true);
+		const jobId = await submitScrape(request, {
+			files: [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`],
+			update: true,
+		});
+		expect((await waitForJobCompletion(request, jobId)).update).toBe(true);
 	});
 
 	test('re-scraping the same MovieID with update=true does not duplicate Movies in the DB', async ({
 		request,
-	}: {
-		request: APIRequestContext;
 	}) => {
 		await loginAgainstRealBackend(request);
-
-		const job1 = await submitScrapeWithUpdate(request, [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`]);
-		await waitForJobCompletion(request, job1);
-
-		const job2 = await submitScrapeWithUpdate(request, [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`]);
-		await waitForJobCompletion(request, job2);
-
+		for (let i = 0; i < 2; i++)
+			await waitForJobCompletion(
+				request,
+				await submitScrape(request, { files: [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`], update: true }),
+			);
 		const resp = await request.get(`${BACKEND_BASE}/api/v1/movies?limit=100`);
 		expect(resp.ok()).toBeTruthy();
-		const body = await resp.json();
-		const goodRows = body.movies.filter((m: { id: string }) => m.id === 'GOOD-001');
 		expect(
-			goodRows,
-			'update-mode re-scrape must UPSERT, not duplicate — exactly 1 GOOD-001 row expected',
+			(await resp.json()).movies.filter((m: { id: string }) => m.id === 'GOOD-001'),
 		).toHaveLength(1);
 	});
 
 	test('POST /batch/scrape with update=false (default) also works + carries update=false on the job', async ({
 		request,
-	}: {
-		request: APIRequestContext;
 	}) => {
 		await loginAgainstRealBackend(request);
-
-		const job_id = await submitScrape(request, { files: [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`] });
-		const job: BatchJobResponse = await waitForJobCompletion(request, job_id);
-		expect(job.update, 'default scrape must carry update=false, not undefined').toBe(false);
+		const jobId = await submitScrape(request, { files: [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`] });
+		expect((await waitForJobCompletion(request, jobId)).update).toBe(false);
 	});
 });

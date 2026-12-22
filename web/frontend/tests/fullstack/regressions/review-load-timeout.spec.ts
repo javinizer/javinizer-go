@@ -1,11 +1,12 @@
-import { test, expect } from '@playwright/test';
-import { submitScrape, loginAgainstRealBackend } from '../helpers/api';
-import { waitForJobCompletion } from '../helpers/jobs';
-import { DEFAULT_INPUT_DIR, seedInputFiles } from '../helpers/fixtures';
-
-function batchDetailPattern(jobId: string): RegExp {
-	return new RegExp(`/api/v1/batch/${jobId.replaceAll('-', '\\-')}\\?include_data=true`);
-}
+import { expect, test } from '@playwright/test';
+import {
+	DEFAULT_INPUT_DIR,
+	batchDetailPattern,
+	loginAgainstRealBackend,
+	seedInputFiles,
+	submitScrape,
+	waitForJobCompletion,
+} from '../helpers';
 
 test('times out a held review request and retries successfully without restart', async ({
 	page,
@@ -13,37 +14,31 @@ test('times out a held review request and retries successfully without restart',
 }) => {
 	await loginAgainstRealBackend(request);
 	const movieId = 'GOOD-913';
-	const fileName = `${movieId}.mp4`;
-	await seedInputFiles([fileName]);
+	await seedInputFiles([`${movieId}.mp4`]);
 	const jobId = await submitScrape(request, {
-		files: [`${DEFAULT_INPUT_DIR}/${fileName}`],
+		files: [`${DEFAULT_INPUT_DIR}/${movieId}.mp4`],
 		selectedScrapers: ['e2emock'],
 	});
 	await waitForJobCompletion(request, jobId, { expectStatus: 'completed' });
-
 	const pattern = batchDetailPattern(jobId);
 	let releaseFirst!: () => void;
-	const firstRequestGate = new Promise<void>((resolve) => {
-		releaseFirst = resolve;
-	});
-	let requests = 0;
-	let holdFirst = true;
+	const gate = new Promise<void>((r) => (releaseFirst = r));
+	let requests = 0,
+		holdFirst = true;
 	await page.route(pattern, async (route) => {
 		requests += 1;
 		if (holdFirst) {
 			holdFirst = false;
-			await firstRequestGate;
+			await gate;
 		}
 		try {
 			await route.continue();
 		} catch {}
 	});
-
 	try {
 		await page.goto(`/review/${jobId}`, { waitUntil: 'domcontentloaded' });
 		await expect(page.getByRole('alert')).toBeVisible({ timeout: 10_000 });
 		await expect(page.getByText('Loading batch job...')).not.toBeVisible();
-
 		releaseFirst();
 		await page.getByRole('button', { name: 'Retry load' }).click();
 		await expect(page.getByText(movieId).first()).toBeVisible({ timeout: 10_000 });

@@ -1,24 +1,21 @@
-import type { APIRequestContext } from '@playwright/test';
-import { expect } from '@playwright/test';
-import {
-	type AuthLoginResponse,
-	type OperationListResponse,
-	type OrganizePreviewResponse,
-	type SubmitScrapeOptions,
+import { expect, type APIRequestContext } from '@playwright/test';
+import type {
+	AuthLoginResponse,
+	OperationListResponse,
+	OrganizePreviewResponse,
+	SubmitScrapeOptions,
 } from './types';
 
 export const BACKEND_BASE = process.env.E2E_BACKEND_BASE ?? 'http://127.0.0.1:18080';
+export const DEST_PLACEHOLDER = 'Enter destination path (e.g., /path/to/output)';
 
 export async function loginAgainstRealBackend(api: APIRequestContext): Promise<AuthLoginResponse> {
 	const resp = await api.post(`${BACKEND_BASE}/api/v1/auth/login`, {
 		data: { username: 'admin', password: 'adminpassword123' },
 	});
-	expect(
-		resp.ok(),
-		`login against real backend failed: ${resp.status()} ${await resp.text()}`,
-	).toBeTruthy();
+	expect(resp.ok(), `login failed: ${resp.status()} ${await resp.text()}`).toBeTruthy();
 	const body = (await resp.json()) as AuthLoginResponse;
-	expect(body.authenticated, 'login response must confirm authenticated=true').toBeTruthy();
+	expect(body.authenticated).toBeTruthy();
 	return body;
 }
 
@@ -40,7 +37,7 @@ export async function submitScrape(
 		`POST /batch/scrape failed: ${resp.status()} ${await resp.text()}`,
 	).toBeTruthy();
 	const body = await resp.json();
-	expect(body.job_id, 'scrape response must include job_id').toBeTruthy();
+	expect(body.job_id).toBeTruthy();
 	return body.job_id as string;
 }
 
@@ -48,7 +45,7 @@ export async function submitPreview(
 	api: APIRequestContext,
 	jobId: string,
 	resultId: string,
-	destination: string = '/tmp/javinizer-e2e-output',
+	destination = '/tmp/javinizer-e2e-output',
 ): Promise<OrganizePreviewResponse> {
 	const resp = await api.post(`${BACKEND_BASE}/api/v1/batch/${jobId}/results/${resultId}/preview`, {
 		data: { destination, operation_mode: 'organize' },
@@ -57,11 +54,7 @@ export async function submitPreview(
 	return (await resp.json()) as OrganizePreviewResponse;
 }
 
-export async function submitOrganize(
-	api: APIRequestContext,
-	jobId: string,
-	destination: string,
-): Promise<void> {
+export async function submitOrganize(api: APIRequestContext, jobId: string, destination: string) {
 	const resp = await api.post(`${BACKEND_BASE}/api/v1/batch/${jobId}/organize`, {
 		data: { destination, operation_mode: 'organize', copy_only: false },
 	});
@@ -73,9 +66,9 @@ export async function fetchJobOperations(
 	jobId: string,
 ): Promise<OperationListResponse> {
 	const resp = await api.get(`${BACKEND_BASE}/api/v1/jobs/${jobId}/operations`);
-	expect(
-		resp.ok(),
-		`GET /jobs/${jobId}/operations failed: ${resp.status()} ${await resp.text()}`,
-	).toBeTruthy();
+	expect(resp.ok(), `GET /jobs/${jobId}/operations failed: ${resp.status()}`).toBeTruthy();
 	return (await resp.json()) as OperationListResponse;
 }
+
+export const batchDetailPattern = (jobId: string) =>
+	new RegExp(`/api/v1/batch/${jobId.replaceAll('-', '\\-')}\\?include_data=true`);

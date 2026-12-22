@@ -7,33 +7,34 @@ const RESULT_ID = 'name-correction-result';
 const MOVIE_ID = 'NAME-001';
 const RESULT_PATH = `/api/v1/batch/${JOB_ID}/results/${RESULT_ID}`;
 const OVERRIDE_PATH = '/api/v1/scrapers/javlibrary/name-overrides/';
-const ORIGINAL_LABEL = 'Lee Mary Jane';
-const ENTITY_LABEL = 'O&#39;Neil &amp; Jane';
-const SCOPE_LABEL = 'Use this correction for future scrapes only';
+const ORIG = 'Lee Mary Jane';
+const ENTITY = 'O&#39;Neil &amp; Jane';
+const SCOPE = 'Use this correction for future scrapes only';
 
 interface NameRule {
 	source_name: string;
 	first_name: string;
 	last_name: string;
 }
-interface PutCorrection extends NameRule {
+interface PutBody extends NameRule {
 	expected_rule: NameRule | null;
 }
-interface Provenance {
-	source: string;
-	source_id: string;
-	display_name: string;
-	state: 'unknown_order' | 'user_corrected' | 'native_unsplit' | 'single_name';
-}
-type SourceFixture = ScraperResult & { cast_name_provenance?: (Provenance | null)[] };
+type ProvState = 'unknown_order' | 'user_corrected' | 'native_unsplit' | 'single_name';
+type SourceFixture = ScraperResult & {
+	cast_name_provenance?: ({
+		source: string;
+		source_id: string;
+		display_name: string;
+		state: ProvState;
+	} | null)[];
+};
 
-const prov = (source_id: string, display_name: string, state: Provenance['state']): Provenance => ({
+const prov = (source_id: string, display_name: string, state: ProvState) => ({
 	source: 'javlibrary',
 	source_id,
 	display_name,
 	state,
 });
-
 const sourceResults = (): SourceFixture[] => [
 	{
 		source: 'javlibrary',
@@ -49,17 +50,16 @@ const sourceResults = (): SourceFixture[] => [
 			{ first_name: 'Legacy', last_name: 'Unknown' },
 		],
 		cast_name_provenance: [
-			prov('a1', ORIGINAL_LABEL, 'unknown_order'),
+			prov('a1', ORIG, 'unknown_order'),
 			prov('a2', '鈴木はるか', 'native_unsplit'),
 			prov('a3', 'Rin', 'single_name'),
 			prov('a4', 'de la Cruz Ana María', 'unknown_order'),
-			prov('a5', ENTITY_LABEL, 'unknown_order'),
+			prov('a5', ENTITY, 'unknown_order'),
 			prov('a6', 'Suzuki Haruka', 'user_corrected'),
 			null,
 		],
 	},
 ];
-
 const reviewJob = () =>
 	makeSingleResultJob({
 		jobId: JOB_ID,
@@ -73,12 +73,12 @@ const reviewJob = () =>
 	});
 
 async function mockAPI(context: BrowserContext) {
-	const state = {
+	const s = {
 		rules: new Map<string, NameRule>(),
 		gets: [] as string[],
 		completedGets: [] as string[],
 		getGates: new Map<string, Promise<void>>(),
-		puts: [] as { id: string; body: PutCorrection }[],
+		puts: [] as { id: string; body: PutBody }[],
 		unexpected: [] as string[],
 		forbiddenWrites: [] as string[],
 		nextPut: 'success' as 'success' | 'conflict' | 'lost' | 'unavailable',
@@ -95,290 +95,242 @@ async function mockAPI(context: BrowserContext) {
 		scrapers: [{ name: 'javlibrary', display_title: 'JAVLibrary', enabled: true }],
 		getJob: reviewJob,
 		handle: async (route, method, path) => {
-			if (method === 'GET' && path === `${RESULT_PATH}/sources`) {
-				await route.fulfill({ json: { results: sourceResults() } });
-				return true;
-			}
+			if (method === 'GET' && path === `${RESULT_PATH}/sources`)
+				return route.fulfill({ json: { results: sourceResults() } }).then(() => true);
 			if (!path.startsWith(OVERRIDE_PATH)) return false;
 			const id = decodeURIComponent(path.slice(OVERRIDE_PATH.length));
 			if (method === 'GET') {
-				state.gets.push(id);
-				const rule = state.rules.get(id) ?? null;
-				const gate = state.getGates.get(id);
+				s.gets.push(id);
+				const rule = s.rules.get(id) ?? null;
+				const gate = s.getGates.get(id);
 				if (gate) await gate;
 				await route.fulfill({ json: { rule } });
-				state.completedGets.push(id);
+				s.completedGets.push(id);
 				return true;
 			}
-			if (method === 'PUT') {
-				const body = route.request().postDataJSON() as PutCorrection;
-				state.puts.push({ id, body });
-				if (state.putGate) await state.putGate;
-				if (state.nextPut === 'conflict') {
-					if (state.concurrentRule) state.rules.set(id, state.concurrentRule);
-					await route.fulfill({
+			if (method !== 'PUT') return false;
+			const body = route.request().postDataJSON() as PutBody;
+			s.puts.push({ id, body });
+			if (s.putGate) await s.putGate;
+			if (s.nextPut === 'conflict') {
+				if (s.concurrentRule) s.rules.set(id, s.concurrentRule);
+				return route
+					.fulfill({
 						status: 409,
 						json: { error: 'The saved correction changed. Reload before saving.' },
-					});
-					return true;
-				}
-				if (state.nextPut === 'unavailable') {
-					await route.fulfill({ status: 503, json: { error: 'Synthetic save unavailable' } });
-					return true;
-				}
-				const rule = {
-					source_name: body.source_name,
-					first_name: body.first_name,
-					last_name: body.last_name,
-				};
-				state.rules.set(id, rule);
-				if (state.nextPut === 'lost') await route.abort('failed');
-				else await route.fulfill({ json: { rule } });
-				return true;
+					})
+					.then(() => true);
 			}
-			return false;
+			if (s.nextPut === 'unavailable')
+				return route
+					.fulfill({ status: 503, json: { error: 'Synthetic save unavailable' } })
+					.then(() => true);
+			const rule = {
+				source_name: body.source_name,
+				first_name: body.first_name,
+				last_name: body.last_name,
+			};
+			s.rules.set(id, rule);
+			await (s.nextPut === 'lost' ? route.abort('failed') : route.fulfill({ json: { rule } }));
+			return true;
 		},
 	});
-	state.unexpected = base.unexpected;
-	state.forbiddenWrites = base.forbiddenWrites;
-	return state;
+	s.unexpected = base.unexpected;
+	s.forbiddenWrites = base.forbiddenWrites;
+	return s;
 }
 
-type MockState = Awaited<ReturnType<typeof mockAPI>>;
-const sourceViewer = (page: Page) =>
-	page.getByRole('dialog', { name: 'Source Merge Resolver', exact: true });
-const correctionDialog = (page: Page) =>
-	page.getByRole('dialog', { name: 'Correct source name', exact: true });
-const givenBox = (dialog: Locator) =>
-	dialog.getByRole('textbox', { name: 'Given name', exact: true });
-const familyBox = (dialog: Locator) =>
-	dialog.getByRole('textbox', { name: 'Family name', exact: true });
-const saveButton = (dialog: Locator) =>
-	dialog.getByRole('button', { name: 'Save for future scrapes', exact: true });
-const scopeCheckbox = (dialog: Locator) =>
-	dialog.getByRole('checkbox', { name: SCOPE_LABEL, exact: true });
+const viewer = (p: Page) => p.getByRole('dialog', { name: 'Source Merge Resolver', exact: true });
+const corr = (p: Page) => p.getByRole('dialog', { name: 'Correct source name', exact: true });
+const given = (d: Locator) => d.getByRole('textbox', { name: 'Given name', exact: true });
+const family = (d: Locator) => d.getByRole('textbox', { name: 'Family name', exact: true });
+const btn = (d: Locator | Page, name: string) => d.getByRole('button', { name, exact: true });
+const scope = (d: Locator) => d.getByRole('checkbox', { name: SCOPE, exact: true });
+const savedMsg = (d: Locator) => d.getByText('Saved for future scrapes.', { exact: true });
+const fill = async (d: Locator, f = 'Mary Jane', l = 'Lee') => {
+	await given(d).fill(f);
+	await family(d).fill(l);
+};
+const submit = async (d: Locator, f?: string, l?: string) => {
+	await fill(d, f, l);
+	await scope(d).check();
+	await btn(d, 'Save for future scrapes').click();
+};
+const corrBtn = (p: Page, label = ORIG) => btn(viewer(p), `Correct name for ${label}`);
 
-async function openSources(page: Page) {
-	await page.goto(`/review/${JOB_ID}?view=detail`);
-	await expect(page.getByText('Original Credit', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Sources', exact: true }).click();
-	const viewer = sourceViewer(page);
-	await expect(viewer).toBeVisible();
-	await viewer.getByRole('button', { name: /^Actresses(?:\s|$)/ }).click();
-	await expect(
-		viewer.getByRole('button', { name: `Correct name for ${ORIGINAL_LABEL}`, exact: true }),
-	).toBeVisible();
-	return viewer;
+async function openSources(p: Page) {
+	await p.goto(`/review/${JOB_ID}?view=detail`);
+	await expect(p.getByText('Original Credit', { exact: true })).toBeVisible();
+	await btn(p, 'Sources').click();
+	const v = viewer(p);
+	await expect(v).toBeVisible();
+	await v.getByRole('button', { name: /^Actresses(?:\s|$)/ }).click();
+	await expect(corrBtn(p)).toBeVisible();
+	return v;
 }
-
-async function openCorrection(page: Page, label = ORIGINAL_LABEL) {
-	await sourceViewer(page)
-		.getByRole('button', { name: `Correct name for ${label}`, exact: true })
-		.click();
-	const dialog = correctionDialog(page);
-	await expect(dialog).toBeVisible();
-	await expect(givenBox(dialog)).toBeEnabled();
-	return dialog;
+async function openCorr(p: Page, label = ORIG) {
+	await corrBtn(p, label).click();
+	const d = corr(p);
+	await expect(d).toBeVisible();
+	await expect(given(d)).toBeEnabled();
+	return d;
 }
-
-async function fillCorrection(dialog: Locator, first = 'Mary Jane', last = 'Lee') {
-	await givenBox(dialog).fill(first);
-	await familyBox(dialog).fill(last);
+async function expectUnchanged(p: Page, s: Awaited<ReturnType<typeof mockAPI>>) {
+	await btn(viewer(p), 'Close').last().click();
+	await expect(viewer(p)).not.toBeVisible();
+	await expect(p.getByText('Original Credit', { exact: true })).toBeVisible();
+	await expect(p.getByRole('heading', { name: 'Actresses (1)', exact: true })).toBeVisible();
+	expect(s.forbiddenWrites).toEqual([]);
+	expect(s.unexpected).toEqual([]);
 }
-
-async function expectCurrentMovieUnchanged(page: Page, state: MockState) {
-	await sourceViewer(page).getByRole('button', { name: 'Close', exact: true }).last().click();
-	await expect(sourceViewer(page)).not.toBeVisible();
-	await expect(page.getByText('Original Credit', { exact: true })).toBeVisible();
-	await expect(page.getByRole('heading', { name: 'Actresses (1)', exact: true })).toBeVisible();
-	expect(state.forbiddenWrites).toEqual([]);
-	expect(state.unexpected).toEqual([]);
-}
+const putItem = (
+	id: string,
+	source_name: string,
+	first_name: string,
+	last_name: string,
+	expected_rule: NameRule | null = null,
+) => ({ id, body: { source_name, first_name, last_name, expected_rule } });
 
 test('saving a reviewed split is explicitly future-only and leaves current movie unchanged', async ({
 	page,
 	context,
 }) => {
-	const state = await mockAPI(context);
+	const s = await mockAPI(context);
 	await openSources(page);
-	const dialog = await openCorrection(page);
-	await expect(dialog.getByText(ORIGINAL_LABEL, { exact: true })).toBeVisible();
-	await expect(givenBox(dialog)).toHaveValue('');
-	await expect(familyBox(dialog)).toHaveValue('');
-	await expect(scopeCheckbox(dialog)).not.toBeChecked();
-	await expect(saveButton(dialog)).toBeDisabled();
-
-	await fillCorrection(dialog, 'Lee', 'Mary Jane');
-	await dialog.getByRole('button', { name: 'Swap names', exact: true }).click();
-	await expect(givenBox(dialog)).toHaveValue('Mary Jane');
-	await expect(familyBox(dialog)).toHaveValue('Lee');
-	await expect(saveButton(dialog)).toBeDisabled();
-	await scopeCheckbox(dialog).check();
+	const d = await openCorr(page);
+	await expect(d.getByText(ORIG, { exact: true })).toBeVisible();
+	await expect(given(d)).toHaveValue('');
+	await expect(family(d)).toHaveValue('');
+	await expect(scope(d)).not.toBeChecked();
+	await expect(btn(d, 'Save for future scrapes')).toBeDisabled();
+	await fill(d, 'Lee', 'Mary Jane');
+	await btn(d, 'Swap names').click();
+	await expect(given(d)).toHaveValue('Mary Jane');
+	await expect(family(d)).toHaveValue('Lee');
+	await expect(btn(d, 'Save for future scrapes')).toBeDisabled();
+	await scope(d).check();
 	await page.screenshot({
 		path: test.info().outputPath('name-correction-review.png'),
 		fullPage: true,
 	});
-	await saveButton(dialog).click();
-	await expect(dialog.getByText('Saved for future scrapes.', { exact: true })).toBeVisible();
-	await expect(dialog).toContainText(/current movie/i);
-	await expect(dialog).toContainText(/historical/i);
-	expect(state.gets).toEqual(['a1']);
-	expect(state.puts).toEqual([
-		{
-			id: 'a1',
-			body: {
-				source_name: ORIGINAL_LABEL,
-				first_name: 'Mary Jane',
-				last_name: 'Lee',
-				expected_rule: null,
-			},
-		},
-	]);
-	await dialog.getByRole('button', { name: 'Done', exact: true }).click();
-	await expect(dialog).not.toBeVisible();
-	await expect(sourceViewer(page).getByText(ORIGINAL_LABEL, { exact: true }).first()).toBeVisible();
-	await expectCurrentMovieUnchanged(page, state);
+	await btn(d, 'Save for future scrapes').click();
+	await expect(savedMsg(d)).toBeVisible();
+	await expect(d).toContainText(/current movie/i);
+	await expect(d).toContainText(/historical/i);
+	expect(s.gets).toEqual(['a1']);
+	expect(s.puts).toEqual([putItem('a1', ORIG, 'Mary Jane', 'Lee')]);
+	await btn(d, 'Done').click();
+	await expect(d).not.toBeVisible();
+	await expect(viewer(page).getByText(ORIG, { exact: true }).first()).toBeVisible();
+	await expectUnchanged(page, s);
 });
 
 test('Cancel and Escape discard draft without saving or closing source viewer', async ({
 	page,
 	context,
 }) => {
-	const state = await mockAPI(context);
+	const s = await mockAPI(context);
 	await openSources(page);
-	for (const dismissal of ['Cancel', 'Escape']) {
-		const dialog = await openCorrection(page);
-		await expect(givenBox(dialog)).toHaveValue('');
-		await expect(scopeCheckbox(dialog)).not.toBeChecked();
-		await fillCorrection(dialog);
-		await scopeCheckbox(dialog).check();
-		if (dismissal === 'Cancel')
-			await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-		else await givenBox(dialog).press('Escape');
-		await expect(dialog).not.toBeVisible();
-		await expect(sourceViewer(page)).toBeVisible();
-		expect(state.puts).toEqual([]);
+	for (const how of ['Cancel', 'Escape']) {
+		const d = await openCorr(page);
+		await expect(given(d)).toHaveValue('');
+		await expect(scope(d)).not.toBeChecked();
+		await fill(d);
+		await scope(d).check();
+		await (how === 'Cancel' ? btn(d, 'Cancel').click() : given(d).press('Escape'));
+		await expect(d).not.toBeVisible();
+		await expect(viewer(page)).toBeVisible();
+		expect(s.puts).toEqual([]);
 	}
-	await expectCurrentMovieUnchanged(page, state);
+	await expectUnchanged(page, s);
 });
 
 test('keyboard activation never bubbles into applying the source', async ({ page, context }) => {
-	const state = await mockAPI(context);
-	const viewer = await openSources(page);
+	const s = await mockAPI(context);
+	const v = await openSources(page);
 	for (const key of ['Enter', 'Space']) {
-		let releaseRead!: () => void;
-		const readCount = state.gets.length;
-		state.getGates.set(
-			'a1',
-			new Promise<void>((r) => {
-				releaseRead = r;
-			}),
-		);
+		let release!: () => void;
+		const n = s.gets.length;
+		s.getGates.set('a1', new Promise<void>((r) => (release = r)));
 		try {
-			const correction = viewer.getByRole('button', {
-				name: `Correct name for ${ORIGINAL_LABEL}`,
-				exact: true,
-			});
-			await correction.focus();
-			await correction.press(key);
-			const dialog = correctionDialog(page);
-			await expect(dialog).toBeVisible();
-			await expect.poll(() => state.gets.length).toBe(readCount + 1);
-			await expect(givenBox(dialog)).toBeDisabled();
-			await expect(familyBox(dialog)).toBeDisabled();
-			releaseRead();
-			await expect(givenBox(dialog)).toBeEnabled();
-			await expect(familyBox(dialog)).toBeEnabled();
-			await givenBox(dialog).focus();
-			await givenBox(dialog).pressSequentially('Jack');
-			await familyBox(dialog).focus();
-			await familyBox(dialog).pressSequentially('King');
-			await expect(givenBox(dialog)).toHaveValue('Jack');
-			await expect(familyBox(dialog)).toHaveValue('King');
-			await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-			await expect(viewer.getByRole('heading', { name: 'Actresses', exact: true })).toBeVisible();
+			const c = corrBtn(page);
+			await c.focus();
+			await c.press(key);
+			const d = corr(page);
+			await expect(d).toBeVisible();
+			await expect.poll(() => s.gets.length).toBe(n + 1);
+			for (const b of [given(d), family(d)]) await expect(b).toBeDisabled();
+			release();
+			for (const b of [given(d), family(d)]) await expect(b).toBeEnabled();
+			await given(d).focus();
+			await given(d).pressSequentially('Jack');
+			await family(d).focus();
+			await family(d).pressSequentially('King');
+			await expect(given(d)).toHaveValue('Jack');
+			await expect(family(d)).toHaveValue('King');
+			await btn(d, 'Cancel').click();
+			await expect(v.getByRole('heading', { name: 'Actresses', exact: true })).toBeVisible();
 		} finally {
-			releaseRead();
-			state.getGates.delete('a1');
+			release();
+			s.getGates.delete('a1');
 		}
 	}
-	expect(state.puts).toEqual([]);
-	await expectCurrentMovieUnchanged(page, state);
+	expect(s.puts).toEqual([]);
+	await expectUnchanged(page, s);
 });
 
 test('rapid repeated submission sends one PUT while save is pending', async ({ page, context }) => {
-	const state = await mockAPI(context);
-	let releasePut!: () => void;
-	state.putGate = new Promise<void>((r) => {
-		releasePut = r;
-	});
+	const s = await mockAPI(context);
+	let release!: () => void;
+	s.putGate = new Promise<void>((r) => (release = r));
 	await openSources(page);
-	const dialog = await openCorrection(page);
-	await fillCorrection(dialog);
-	await scopeCheckbox(dialog).check();
+	const d = await openCorr(page);
+	await fill(d);
+	await scope(d).check();
 	try {
-		await saveButton(dialog).evaluate((el) => {
+		await btn(d, 'Save for future scrapes').evaluate((el) => {
 			(el as HTMLButtonElement).click();
 			(el as HTMLButtonElement).click();
 		});
-		await expect.poll(() => state.puts.length).toBe(1);
-		await expect(givenBox(dialog)).toBeDisabled();
+		await expect.poll(() => s.puts.length).toBe(1);
+		await expect(given(d)).toBeDisabled();
 	} finally {
-		releasePut();
+		release();
 	}
-	await expect(dialog.getByText('Saved for future scrapes.', { exact: true })).toBeVisible();
-	expect(state.puts).toHaveLength(1);
-	await dialog.getByRole('button', { name: 'Done', exact: true }).click();
-	await expectCurrentMovieUnchanged(page, state);
+	await expect(savedMsg(d)).toBeVisible();
+	expect(s.puts).toHaveLength(1);
+	await btn(d, 'Done').click();
+	await expectUnchanged(page, s);
 });
 
 test('409 preserves draft and requires explicit reload and re-review before replacing newer rule', async ({
 	page,
 	context,
 }) => {
-	const state = await mockAPI(context);
-	const originalRule: NameRule = {
-		source_name: ORIGINAL_LABEL,
-		first_name: 'Lee',
-		last_name: 'Mary Jane',
-	};
-	const newerRule: NameRule = {
-		source_name: ORIGINAL_LABEL,
-		first_name: 'Lee Mary',
-		last_name: 'Jane',
-	};
-	state.rules.set('a1', originalRule);
-	state.concurrentRule = newerRule;
-	state.nextPut = 'conflict';
+	const s = await mockAPI(context);
+	const origRule: NameRule = { source_name: ORIG, first_name: 'Lee', last_name: 'Mary Jane' };
+	const newer: NameRule = { source_name: ORIG, first_name: 'Lee Mary', last_name: 'Jane' };
+	s.rules.set('a1', origRule);
+	s.concurrentRule = newer;
+	s.nextPut = 'conflict';
 	await openSources(page);
-	const dialog = await openCorrection(page);
-	await expect(givenBox(dialog)).toHaveValue('Lee');
-	await fillCorrection(dialog);
-	await scopeCheckbox(dialog).check();
-	await saveButton(dialog).click();
-	const reload = dialog.getByRole('button', { name: 'Reload saved correction', exact: true });
-	await expect(reload).toBeVisible();
-	await expect(givenBox(dialog)).toHaveValue('Mary Jane');
-	await expect(saveButton(dialog)).toBeDisabled();
-	expect(state.puts[0].body.expected_rule).toEqual(originalRule);
-
-	state.nextPut = 'success';
-	await reload.click();
-	await expect(givenBox(dialog)).toHaveValue('Lee Mary');
-	await expect(scopeCheckbox(dialog)).not.toBeChecked();
-	await expect(saveButton(dialog)).toBeDisabled();
-	await fillCorrection(dialog);
-	await scopeCheckbox(dialog).check();
-	await saveButton(dialog).click();
-	await expect(dialog.getByText('Saved for future scrapes.', { exact: true })).toBeVisible();
-	expect(state.puts[1].body).toEqual({
-		source_name: ORIGINAL_LABEL,
-		first_name: 'Mary Jane',
-		last_name: 'Lee',
-		expected_rule: newerRule,
-	});
-	await dialog.getByRole('button', { name: 'Done', exact: true }).click();
-	await expectCurrentMovieUnchanged(page, state);
+	const d = await openCorr(page);
+	await expect(given(d)).toHaveValue('Lee');
+	await submit(d);
+	await expect(btn(d, 'Reload saved correction')).toBeVisible();
+	await expect(given(d)).toHaveValue('Mary Jane');
+	await expect(btn(d, 'Save for future scrapes')).toBeDisabled();
+	expect(s.puts[0].body.expected_rule).toEqual(origRule);
+	s.nextPut = 'success';
+	await btn(d, 'Reload saved correction').click();
+	await expect(given(d)).toHaveValue('Lee Mary');
+	await expect(scope(d)).not.toBeChecked();
+	await expect(btn(d, 'Save for future scrapes')).toBeDisabled();
+	await submit(d);
+	await expect(savedMsg(d)).toBeVisible();
+	expect(s.puts[1]).toEqual(putItem('a1', ORIG, 'Mary Jane', 'Lee', newer));
+	await btn(d, 'Done').click();
+	await expectUnchanged(page, s);
 });
 
 for (const failure of ['lost', 'unavailable'] as const) {
@@ -386,31 +338,28 @@ for (const failure of ['lost', 'unavailable'] as const) {
 		page,
 		context,
 	}) => {
-		const state = await mockAPI(context);
-		state.nextPut = failure;
+		const s = await mockAPI(context);
+		s.nextPut = failure;
 		await openSources(page);
-		const dialog = await openCorrection(page);
-		await fillCorrection(dialog);
-		await scopeCheckbox(dialog).check();
-		await saveButton(dialog).click();
-		const reload = dialog.getByRole('button', { name: 'Reload saved correction', exact: true });
-		await expect(reload).toBeVisible();
-		await expect(givenBox(dialog)).toHaveValue('Mary Jane');
-		await expect(familyBox(dialog)).toHaveValue('Lee');
-		await expect(dialog.getByText('Saved for future scrapes.', { exact: true })).not.toBeVisible();
-		await expect(saveButton(dialog)).toBeDisabled();
-		state.nextPut = 'success';
-		await reload.click();
-		await expect.poll(() => state.gets.length).toBe(2);
-		await expect(scopeCheckbox(dialog)).not.toBeChecked();
-		await expect(saveButton(dialog)).toBeDisabled();
+		const d = await openCorr(page);
+		await submit(d);
+		await expect(btn(d, 'Reload saved correction')).toBeVisible();
+		await expect(given(d)).toHaveValue('Mary Jane');
+		await expect(family(d)).toHaveValue('Lee');
+		await expect(savedMsg(d)).not.toBeVisible();
+		await expect(btn(d, 'Save for future scrapes')).toBeDisabled();
+		s.nextPut = 'success';
+		await btn(d, 'Reload saved correction').click();
+		await expect.poll(() => s.gets.length).toBe(2);
+		await expect(scope(d)).not.toBeChecked();
+		await expect(btn(d, 'Save for future scrapes')).toBeDisabled();
 		if (failure === 'lost') {
-			await expect(givenBox(dialog)).toHaveValue('Mary Jane');
-			await expect(familyBox(dialog)).toHaveValue('Lee');
+			await expect(given(d)).toHaveValue('Mary Jane');
+			await expect(family(d)).toHaveValue('Lee');
 		}
-		expect(state.puts).toHaveLength(1);
-		await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-		await expectCurrentMovieUnchanged(page, state);
+		expect(s.puts).toHaveLength(1);
+		await btn(d, 'Cancel').click();
+		await expectUnchanged(page, s);
 	});
 }
 
@@ -418,145 +367,102 @@ test('provenance labels remain exact, entities are not re-decoded, and only elig
 	page,
 	context,
 }) => {
-	const state = await mockAPI(context);
-	const viewer = await openSources(page);
-	for (const label of [
-		ORIGINAL_LABEL,
+	const s = await mockAPI(context);
+	const v = await openSources(page);
+	for (const l of [
+		ORIG,
 		'鈴木はるか',
 		'Rin',
 		'de la Cruz Ana María',
-		ENTITY_LABEL,
+		ENTITY,
 		'Suzuki Haruka',
 		'Legacy Unknown',
-	]) {
-		await expect(viewer.getByText(label, { exact: true }).first()).toBeVisible();
-	}
-	for (const label of [ORIGINAL_LABEL, 'de la Cruz Ana María', ENTITY_LABEL, 'Suzuki Haruka']) {
-		await expect(
-			viewer.getByRole('button', { name: `Correct name for ${label}`, exact: true }),
-		).toBeVisible();
-	}
-	for (const label of ['鈴木はるか', 'Rin', 'Legacy Unknown']) {
-		await expect(
-			viewer.getByRole('button', { name: `Correct name for ${label}`, exact: true }),
-		).toHaveCount(0);
-	}
-	await expect(viewer.getByText("O'Neil & Jane", { exact: true })).toHaveCount(0);
-	await expect(viewer.getByText(/\bverified\b/i)).toHaveCount(0);
+	])
+		await expect(v.getByText(l, { exact: true }).first()).toBeVisible();
+	for (const l of [ORIG, 'de la Cruz Ana María', ENTITY, 'Suzuki Haruka'])
+		await expect(corrBtn(page, l)).toBeVisible();
+	for (const l of ['鈴木はるか', 'Rin', 'Legacy Unknown'])
+		await expect(corrBtn(page, l)).toHaveCount(0);
+	await expect(v.getByText("O'Neil & Jane", { exact: true })).toHaveCount(0);
+	await expect(v.getByText(/\bverified\b/i)).toHaveCount(0);
 	await expect(
-		viewer.getByText('Name order unverified · original source label', { exact: true }),
+		v.getByText('Name order unverified · original source label', { exact: true }),
 	).toHaveCount(3);
-	await expect(viewer.getByText('Native name · kept unsplit', { exact: true })).toBeVisible();
-	await expect(viewer.getByText('Single name · kept unsplit', { exact: true })).toBeVisible();
-	await expect(viewer.getByText(/^Name-order provenance unavailable\./)).toBeVisible();
-
-	for (const [label, id, first, last] of [
+	for (const t of ['Native name · kept unsplit', 'Single name · kept unsplit'])
+		await expect(v.getByText(t, { exact: true })).toBeVisible();
+	await expect(v.getByText(/^Name-order provenance unavailable\./)).toBeVisible();
+	for (const [label, id, f, l] of [
 		['de la Cruz Ana María', 'a4', 'Ana María', 'de la Cruz'],
-		[ENTITY_LABEL, 'a5', '&amp; Jane', 'O&#39;Neil'],
+		[ENTITY, 'a5', '&amp; Jane', 'O&#39;Neil'],
 	] as const) {
-		const dialog = await openCorrection(page, label);
-		await expect(dialog.getByText(label, { exact: true })).toBeVisible();
-		if (label === ENTITY_LABEL)
-			await expect(dialog.getByText("O'Neil & Jane", { exact: true })).toHaveCount(0);
-		await fillCorrection(dialog, first, last);
-		await scopeCheckbox(dialog).check();
-		await saveButton(dialog).click();
-		await expect(dialog.getByText('Saved for future scrapes.', { exact: true })).toBeVisible();
-		expect(state.puts.at(-1)).toEqual({
-			id,
-			body: { source_name: label, first_name: first, last_name: last, expected_rule: null },
-		});
-		await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+		const d = await openCorr(page, label);
+		await expect(d.getByText(label, { exact: true })).toBeVisible();
+		if (label === ENTITY)
+			await expect(d.getByText("O'Neil & Jane", { exact: true })).toHaveCount(0);
+		await submit(d, f, l);
+		await expect(savedMsg(d)).toBeVisible();
+		expect(s.puts.at(-1)).toEqual(putItem(id, label, f, l));
+		await btn(d, 'Done').click();
 	}
-	await expectCurrentMovieUnchanged(page, state);
+	await expectUnchanged(page, s);
 });
 
 test('existing user correction, older-label CAS notice, and stale-load cancellation', async ({
 	page,
 	context,
 }) => {
-	const state = await mockAPI(context);
+	const s = await mockAPI(context);
 	const saved: NameRule = {
 		source_name: 'Suzuki Haruka',
 		first_name: 'Haruka',
 		last_name: 'Suzuki',
 	};
-	const olderRule: NameRule = { source_name: 'Lee Jane', first_name: 'Jane', last_name: 'Lee' };
-	state.rules.set('a6', saved);
-	state.rules.set('a1', olderRule);
-	state.rules.set('a4', {
+	const older: NameRule = { source_name: 'Lee Jane', first_name: 'Jane', last_name: 'Lee' };
+	s.rules.set('a6', saved);
+	s.rules.set('a1', older);
+	s.rules.set('a4', {
 		source_name: 'de la Cruz Ana María',
 		first_name: 'Ana María',
 		last_name: 'de la Cruz',
 	});
 	await openSources(page);
-
-	const d6 = await openCorrection(page, saved.source_name);
-	await expect(givenBox(d6)).toHaveValue('Haruka');
-	await expect(familyBox(d6)).toHaveValue('Suzuki');
-	await fillCorrection(d6, 'Suzuki', 'Haruka');
-	await scopeCheckbox(d6).check();
-	await saveButton(d6).click();
-	await expect(d6.getByText('Saved for future scrapes.', { exact: true })).toBeVisible();
-	expect(state.puts[0]).toEqual({
-		id: 'a6',
-		body: {
-			source_name: saved.source_name,
-			first_name: 'Suzuki',
-			last_name: 'Haruka',
-			expected_rule: saved,
-		},
-	});
-	await d6.getByRole('button', { name: 'Done', exact: true }).click();
-
-	const d1 = await openCorrection(page);
+	const d6 = await openCorr(page, saved.source_name);
+	await expect(given(d6)).toHaveValue('Haruka');
+	await expect(family(d6)).toHaveValue('Suzuki');
+	await submit(d6, 'Suzuki', 'Haruka');
+	await expect(savedMsg(d6)).toBeVisible();
+	expect(s.puts[0]).toEqual(putItem('a6', saved.source_name, 'Suzuki', 'Haruka', saved));
+	await btn(d6, 'Done').click();
+	const d1 = await openCorr(page);
 	const notice = d1.getByText(/The saved correction is for a different source label:/);
 	await expect(notice).toBeVisible();
-	await expect(notice).toContainText(olderRule.source_name);
-	await expect(givenBox(d1)).toHaveValue('');
-	await fillCorrection(d1);
-	await scopeCheckbox(d1).check();
-	await saveButton(d1).click();
-	await expect(d1.getByText('Saved for future scrapes.', { exact: true })).toBeVisible();
-	expect(state.puts[1]).toEqual({
-		id: 'a1',
-		body: {
-			source_name: ORIGINAL_LABEL,
-			first_name: 'Mary Jane',
-			last_name: 'Lee',
-			expected_rule: olderRule,
-		},
-	});
-	await d1.getByRole('button', { name: 'Done', exact: true }).click();
-
-	let releaseOldRead!: () => void;
-	state.getGates.set(
-		'a1',
-		new Promise<void>((r) => {
-			releaseOldRead = r;
-		}),
-	);
+	await expect(notice).toContainText(older.source_name);
+	await expect(given(d1)).toHaveValue('');
+	await submit(d1);
+	await expect(savedMsg(d1)).toBeVisible();
+	expect(s.puts[1]).toEqual(putItem('a1', ORIG, 'Mary Jane', 'Lee', older));
+	await btn(d1, 'Done').click();
+	let release!: () => void;
+	s.getGates.set('a1', new Promise<void>((r) => (release = r)));
 	try {
-		await sourceViewer(page)
-			.getByRole('button', { name: `Correct name for ${ORIGINAL_LABEL}`, exact: true })
-			.click();
-		const firstDialog = correctionDialog(page);
-		await expect(firstDialog).toBeVisible();
-		await expect(givenBox(firstDialog)).toBeDisabled();
-		await firstDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-		const newerDialog = await openCorrection(page, 'de la Cruz Ana María');
-		await expect(givenBox(newerDialog)).toHaveValue('Ana María');
-		await fillCorrection(newerDialog, 'de la Cruz', 'Ana María');
-		await scopeCheckbox(newerDialog).check();
-		releaseOldRead();
-		await expect.poll(() => state.completedGets.slice(-2)).toEqual(['a4', 'a1']);
-		await expect(correctionDialog(page)).toHaveCount(1);
-		await expect(givenBox(newerDialog)).toHaveValue('de la Cruz');
-		await expect(familyBox(newerDialog)).toHaveValue('Ana María');
-		await expect(saveButton(newerDialog)).toBeEnabled();
-		await newerDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+		await corrBtn(page).click();
+		const first = corr(page);
+		await expect(first).toBeVisible();
+		await expect(given(first)).toBeDisabled();
+		await btn(first, 'Cancel').click();
+		const newer = await openCorr(page, 'de la Cruz Ana María');
+		await expect(given(newer)).toHaveValue('Ana María');
+		await fill(newer, 'de la Cruz', 'Ana María');
+		await scope(newer).check();
+		release();
+		await expect.poll(() => s.completedGets.slice(-2)).toEqual(['a4', 'a1']);
+		await expect(corr(page)).toHaveCount(1);
+		await expect(given(newer)).toHaveValue('de la Cruz');
+		await expect(family(newer)).toHaveValue('Ana María');
+		await expect(btn(newer, 'Save for future scrapes')).toBeEnabled();
+		await btn(newer, 'Cancel').click();
 	} finally {
-		releaseOldRead();
+		release();
 	}
-	await expectCurrentMovieUnchanged(page, state);
+	await expectUnchanged(page, s);
 });
