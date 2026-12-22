@@ -31,9 +31,11 @@
 	let { movie, actressSortOrder, onUpdate, onPersistEdits, onCreditMutationStart, onCreditOverridePersisted, actressSources, showFieldSources = false, savingEdits = false, organizing = false }: Props = $props();
 	let disposed = false;
 	onDestroy(() => { disposed = true; });
-	const { configQuery, firstNameOrder, japaneseNames } = createActressNamePrefs();
+	const actressPrefs = createActressNamePrefs();
+	let firstNameOrder = $derived(actressPrefs.firstNameOrder);
+	let japaneseNames = $derived(actressPrefs.japaneseNames);
 
-	let sortOrder = $derived(actressSortOrder ?? configQuery.data?.output?.actress_sort_order);
+	let sortOrder = $derived(actressSortOrder ?? actressPrefs.configQuery.data?.output?.actress_sort_order);
 	const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 	let dragging = $state.raw<Actress | null>(null);
 	let dropTarget = $state.raw<Actress | null>(null);

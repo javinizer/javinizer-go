@@ -31,7 +31,9 @@
 	const queryClient = useQueryClient();
 	const nameSync = createActressNameSyncController({ changed: () => { void queryClient.invalidateQueries({ queryKey: ['actresses'] }); } });
 	onDestroy(() => nameSync.close());
-	const { firstNameOrder, japaneseNames } = createActressNamePrefs();
+	const actressPrefs = createActressNamePrefs();
+	let firstNameOrder = $derived(actressPrefs.firstNameOrder);
+	let japaneseNames = $derived(actressPrefs.japaneseNames);
 	let importFile = $state<HTMLInputElement | null>(null);
 
 	const exportMutation = createMutation(() => ({

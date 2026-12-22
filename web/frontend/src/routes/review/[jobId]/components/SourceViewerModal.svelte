@@ -50,7 +50,9 @@
 		}
 	];
 
-	const { firstNameOrder, japaneseNames } = createActressNamePrefs();
+	const actressPrefs = createActressNamePrefs();
+	let firstNameOrder = $derived(actressPrefs.firstNameOrder);
+	let japaneseNames = $derived(actressPrefs.japaneseNames);
 
 	interface Props {
 		show: boolean;
