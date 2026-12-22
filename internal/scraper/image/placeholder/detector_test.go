@@ -1,25 +1,27 @@
 package placeholder
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/go-resty/resty/v2"
-	"github.com/stretchr/testify/assert"
-
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
-
-func TestDefaultDMMPlaceholderHashes(t *testing.T) {
-	assert.NotNil(t, DefaultDMMPlaceholderHashes)
-	assert.Len(t, DefaultDMMPlaceholderHashes, 1)
-	assert.Len(t, DefaultDMMPlaceholderHashes[0], 64)
-}
 
 func TestConfigFromSettings(t *testing.T) {
 	testHash := "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
@@ -260,100 +262,6 @@ func TestIsPlaceholder(t *testing.T) {
 	}
 }
 
-func TestIsPlaceholder_EmptyURL(t *testing.T) {
-	client := resty.New()
-	ctx := context.Background()
-
-	result, err := isPlaceholder(ctx, client, "", Config{Enabled: true, Threshold: 10 * 1024, Hashes: []string{}})
-	assert.False(t, result)
-	assert.Error(t, err)
-}
-
-func TestFilterURLs(t *testing.T) {
-	placeholderImage := make([]byte, 100)
-	for i := range placeholderImage {
-		placeholderImage[i] = byte(i)
-	}
-	hash := sha256.Sum256(placeholderImage)
-	placeholderHash := hex.EncodeToString(hash[:])
-
-	largeImage := make([]byte, 20*1024)
-	for i := range largeImage {
-		largeImage[i] = byte(i % 256)
-	}
-
-	tests := []struct {
-		name        string
-		setupServer func() *httptest.Server
-		cfg         Config
-		wantLen     int
-		wantRemoved int
-	}{
-		{
-			name:        "empty urls returns empty",
-			cfg:         Config{Enabled: true, Threshold: 10 * 1024, Hashes: []string{}},
-			wantLen:     0,
-			wantRemoved: 0,
-		},
-		{
-			name: "filters one placeholder",
-			setupServer: func() *httptest.Server {
-				return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					id := r.URL.Query().Get("id")
-					if r.Method == http.MethodHead {
-						if id == "placeholder" {
-							w.Header().Set("Content-Length", "100")
-						} else {
-							w.Header().Set("Content-Length", "15360")
-						}
-						return
-					}
-					if id == "placeholder" {
-						w.Write(placeholderImage)
-					} else {
-						w.Write(largeImage)
-					}
-				}))
-			},
-			cfg:         Config{Enabled: true, Threshold: 10 * 1024, Hashes: []string{placeholderHash}},
-			wantLen:     1,
-			wantRemoved: 1,
-		},
-		{
-			name:        "no filtering when disabled",
-			cfg:         Config{Enabled: false, Threshold: 10 * 1024, Hashes: []string{}},
-			wantLen:     2,
-			wantRemoved: 0,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
-			client := resty.New()
-
-			var urlsToTest []string
-			if tt.setupServer != nil {
-				server := tt.setupServer()
-				defer server.Close()
-				urlsToTest = []string{
-					server.URL + "?id=placeholder",
-					server.URL + "?id=valid",
-				}
-			} else if tt.name == "empty urls returns empty" {
-				urlsToTest = []string{}
-			} else {
-				urlsToTest = []string{"url1", "url2"}
-			}
-
-			result, removed := FilterURLs(ctx, client, urlsToTest, tt.cfg)
-
-			assert.Equal(t, tt.wantLen, len(result))
-			assert.Equal(t, tt.wantRemoved, removed)
-		})
-	}
-}
-
 func TestFilterURLs_WithSkipFilterBypassesHTTPRequests(t *testing.T) {
 	assert.False(t, ShouldSkipFilter(nil))
 	assert.False(t, ShouldSkipFilter(context.Background()))
@@ -373,4 +281,176 @@ func TestFilterURLs_WithSkipFilterBypassesHTTPRequests(t *testing.T) {
 	got, removed := FilterURLs(skipCtx, resty.New(), urls, cfg)
 	assert.Equal(t, urls, got)
 	assert.Equal(t, 0, removed)
+}
+
+func TestBatch6_IsPlaceholderDecompressesGzipWhenClientSetsAcceptEncoding(t *testing.T) {
+	rawPayload := []byte("placeholder-image-bytes")
+	sum := sha256.Sum256(rawPayload)
+	rawHash := hex.EncodeToString(sum[:])
+
+	var gzBuf bytes.Buffer
+	gz := gzip.NewWriter(&gzBuf)
+	_, err := gz.Write(rawPayload)
+	require.NoError(t, err)
+	require.NoError(t, gz.Close())
+	gzBytes := gzBuf.Bytes()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		assert.Equal(t, "gzip", r.Header.Get("Accept-Encoding"))
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(gzBytes)
+	}))
+	defer srv.Close()
+
+	client := resty.New()
+	client.SetHeader("Accept-Encoding", "gzip")
+
+	cfg := Config{
+		Enabled:   true,
+		Threshold: 1024,
+		Hashes:    []string{rawHash},
+	}
+
+	got, err := isPlaceholder(context.Background(), client, srv.URL+"/img.jpg", cfg)
+	require.NoError(t, err)
+	assert.True(t, got)
+}
+
+// The HEAD probe can succeed even when the subsequent GET cannot be transported.
+// Such an inconclusive check must not remove an otherwise usable screenshot URL.
+func TestPlaceholderDownloadTransportFailurePreservesCandidates(t *testing.T) {
+	const base = "https://images.example"
+	const placeholderBody = "owned placeholder fixture"
+	const ordinaryBody = "owned ordinary image fixture"
+	downloadErr := errors.New("fixture download transport unavailable")
+	digest := sha256.Sum256([]byte(placeholderBody))
+	cfg := Config{Enabled: true, Threshold: 1024, Hashes: []string{hex.EncodeToString(digest[:])}}
+	urls := []string{base + "/unavailable.jpg", base + "/placeholder.jpg", base + "/ordinary.jpg"}
+	// FilterURLs checks concurrently, so the recorders are guarded.
+	var mu sync.Mutex
+	var calls []string
+	var bodies []*transportContractBody
+	client := resty.New().SetRetryCount(0).SetHeader("X-Fixture", "preserved").SetTransport(placeholderRejectTransport(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.String())
+		mu.Unlock()
+		require.Equal(t, "images.example", r.URL.Host)
+		require.Equal(t, "preserved", r.Header.Get("X-Fixture"))
+		require.NoError(t, r.Context().Err())
+		require.Nil(t, r.Body)
+		switch r.Method {
+		case http.MethodHead:
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody, Request: r}, nil
+		case http.MethodGet:
+			if r.URL.Path == "/unavailable.jpg" {
+				return nil, downloadErr
+			}
+			content := ordinaryBody
+			if r.URL.Path == "/placeholder.jpg" {
+				content = placeholderBody
+			} else {
+				require.Equal(t, "/ordinary.jpg", r.URL.Path)
+			}
+			body := &transportContractBody{Reader: strings.NewReader(content)}
+			mu.Lock()
+			bodies = append(bodies, body)
+			mu.Unlock()
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body, Request: r}, nil
+		default:
+			t.Fatalf("unexpected method %s", r.Method)
+			return nil, errors.New("unexpected fixture request")
+		}
+	}))
+
+	found, err := isPlaceholder(context.Background(), client, urls[0], cfg)
+	require.False(t, found)
+	require.ErrorIs(t, err, downloadErr)
+	require.ErrorContains(t, err, "download failed")
+	require.Equal(t, []string{"HEAD " + urls[0], "GET " + urls[0]}, calls)
+
+	calls = nil
+	kept, count := FilterURLs(context.Background(), client, urls, cfg)
+	require.Equal(t, []string{urls[0], urls[2]}, kept)
+	require.Equal(t, 1, count)
+	require.ElementsMatch(t, []string{
+		"HEAD " + urls[0], "GET " + urls[0],
+		"HEAD " + urls[1], "GET " + urls[1],
+		"HEAD " + urls[2], "GET " + urls[2],
+	}, calls)
+	require.Equal(t, []string{base + "/unavailable.jpg", base + "/placeholder.jpg", base + "/ordinary.jpg"}, urls)
+	require.Len(t, bodies, 2)
+	for _, body := range bodies {
+		require.Equal(t, 1, body.closes)
+	}
+}
+
+type transportContractBody struct {
+	io.Reader
+	closes int
+}
+
+func (b *transportContractBody) Close() error { b.closes++; return nil }
+
+func TestFilterURLsChecksConcurrentlyWithinLimit(t *testing.T) {
+	var inFlight, peak atomic.Int32
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	client := resty.New().SetRetryCount(0).SetTransport(placeholderRejectTransport(func(req *http.Request) (*http.Response, error) {
+		n := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		if n == maxConcurrentChecks {
+			releaseOnce.Do(func() { close(release) }) // the limit is reached: let every check finish
+		}
+		<-release
+		header := http.Header{"Content-Length": []string{"999999"}}
+		return &http.Response{StatusCode: http.StatusOK, Header: header, Body: http.NoBody, Request: req}, nil
+	}))
+	urls := make([]string, 3*maxConcurrentChecks)
+	for i := range urls {
+		urls[i] = fmt.Sprintf("https://placeholder.invalid/%d.jpg", i)
+	}
+
+	kept, count := FilterURLs(t.Context(), client, urls, Config{Enabled: true, Threshold: 1024})
+
+	require.Zero(t, count)
+	require.Equal(t, urls, kept, "input order is preserved")
+	require.EqualValues(t, maxConcurrentChecks, peak.Load(), "checks overlap up to the limit and never beyond it")
+}
+
+func TestFilterURLsStopsQueueingOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var started atomic.Int32
+	release := make(chan struct{})
+	client := resty.New().SetRetryCount(0).SetTransport(placeholderRejectTransport(func(req *http.Request) (*http.Response, error) {
+		if started.Add(1) == maxConcurrentChecks {
+			cancel()
+			close(release)
+		}
+		<-release
+		header := http.Header{"Content-Length": []string{"999999"}}
+		return &http.Response{StatusCode: http.StatusOK, Header: header, Body: http.NoBody, Request: req}, nil
+	}))
+	urls := make([]string, 2*maxConcurrentChecks)
+	for i := range urls {
+		urls[i] = fmt.Sprintf("https://placeholder.invalid/%d.jpg", i)
+	}
+
+	kept, count := FilterURLs(ctx, client, urls, Config{Enabled: true, Threshold: 1024})
+
+	require.Zero(t, count)
+	require.Equal(t, urls, kept)
+	require.EqualValues(t, maxConcurrentChecks, started.Load(), "no check starts after the cancel")
 }

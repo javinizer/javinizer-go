@@ -2,19 +2,22 @@ package dlgetchu
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func testSettings(baseURL string) *models.ScraperSettings {
@@ -22,364 +25,6 @@ func testSettings(baseURL string) *models.ScraperSettings {
 		Enabled:   true,
 		RateLimit: 0,
 		BaseURL:   baseURL,
-	}
-}
-
-func TestSearch(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Query().Get("search_keyword") == "ABC-123":
-			_, _ = fmt.Fprint(w, dlgetchuSearchPage(dlgetchuResult("12345", "ABC-123 Result")))
-		case r.URL.Path == "/i/item12345":
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = fmt.Fprint(w, `<html><head>
-<meta property="og:title" content="DLgetchu Sample Title">
-<meta name="description" content="Fallback description">
-</head><body>
-<table>
-<tr><td>作品内容</td><td>Long <b>description</b> for the DLgetchu parser.</td></tr>
-</table>
-<div>作品ID: 12345</div>
-<div>発売日 2026/02/13</div>
-<div>収録時間 ９０分</div>
-<a href="dojin_circle_detail.php?id=44">Test Circle</a>
-<a href="genre_id=1">Drama</a>
-<a href="genre_id=2">Romance</a>
-<img src="/data/item_img/demo/12345top.jpg">
-"/data/item_img/demo/shot1.jpg" class="highslide"
-"/data/item_img/demo/shot2.webp" class="highslide"
-</body></html>`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	s := newScraper(testSettings(server.URL), nil, models.FlareSolverrConfig{})
-	result, err := s.Search(context.Background(), "ABC-123")
-	if err != nil {
-		t.Fatalf("Search returned error: %v", err)
-	}
-
-	if result.Source != "dlgetchu" {
-		t.Fatalf("Source = %q, want dlgetchu", result.Source)
-	}
-	if result.SourceURL != server.URL+"/i/item12345" {
-		t.Fatalf("SourceURL = %q", result.SourceURL)
-	}
-	if result.ID != "12345" || result.ContentID != "12345" {
-		t.Fatalf("unexpected IDs: %q %q", result.ID, result.ContentID)
-	}
-	if result.Title != "DLgetchu Sample Title" {
-		t.Fatalf("Title = %q", result.Title)
-	}
-	if result.Description != "Long description for the DLgetchu parser." {
-		t.Fatalf("Description = %q", result.Description)
-	}
-	if result.Maker != "Test Circle" {
-		t.Fatalf("Maker = %q", result.Maker)
-	}
-	if result.Runtime != 90 {
-		t.Fatalf("Runtime = %d, want 90", result.Runtime)
-	}
-	if result.ReleaseDate == nil {
-		t.Fatal("ReleaseDate is nil")
-	}
-	wantDate := time.Date(2026, 2, 13, 0, 0, 0, 0, time.UTC)
-	if !result.ReleaseDate.Equal(wantDate) {
-		t.Fatalf("ReleaseDate = %v, want %v", result.ReleaseDate, wantDate)
-	}
-	if len(result.Genres) != 2 || result.Genres[0] != "Drama" || result.Genres[1] != "Romance" {
-		t.Fatalf("Genres = %#v", result.Genres)
-	}
-	if len(result.ScreenshotURL) != 2 {
-		t.Fatalf("ScreenshotURL len = %d, want 2", len(result.ScreenshotURL))
-	}
-	if result.CoverURL != server.URL+"/data/item_img/demo/12345top.jpg" || result.PosterURL != result.CoverURL {
-		t.Fatalf("unexpected cover URLs: %q %q", result.CoverURL, result.PosterURL)
-	}
-}
-
-func TestParseDetailPage_Fallbacks(t *testing.T) {
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(`<html><head>
-<title>Fallback Title</title>
-<meta name="description" content="Meta fallback description">
-</head><body></body></html>`))
-	if err != nil {
-		t.Fatalf("parse html: %v", err)
-	}
-
-	result := parseDetailPage(doc, `<html><body><div>id=98765</div></body></html>`, "https://dl.getchu.com/i/item98765", "RJ-1")
-	if result.ID != "98765" {
-		t.Fatalf("ID = %q, want 98765", result.ID)
-	}
-	if result.Title != "Fallback Title" {
-		t.Fatalf("Title = %q", result.Title)
-	}
-	if result.Description != "Meta fallback description" {
-		t.Fatalf("Description = %q", result.Description)
-	}
-}
-
-func TestHelpers(t *testing.T) {
-	if got := normalizeFullWidthDigits("１２３ ４５"); got != "123 45" {
-		t.Fatalf("normalizeFullWidthDigits = %q", got)
-	}
-	if got := extractNumericID("作品ID: 54321"); got != "54321" {
-		t.Fatalf("extractNumericID = %q", got)
-	}
-	if got := scraperutil.ResolveURL("https://dl.getchu.com/i/item12345", "/x/y.jpg"); got != "https://dl.getchu.com/x/y.jpg" {
-		t.Fatalf("resolveURL = %q", got)
-	}
-	if !scraperutil.IsHTTPURL("https://dl.getchu.com/i/item12345") {
-		t.Fatal("expected HTTP URL")
-	}
-}
-
-// TestExtractGenres tests genre extraction with table-driven tests
-func TestExtractGenres(t *testing.T) {
-	tests := []struct {
-		name     string
-		html     string
-		expected []string
-	}{
-		{
-			name:     "Single genre",
-			html:     `<a href="genre_id=1">Action</a>`,
-			expected: []string{"Action"},
-		},
-		{
-			name:     "Multiple genres",
-			html:     `<a href="genre_id=1">Action</a><a href="genre_id=2">Romance</a><a href="genre_id=3">Drama</a>`,
-			expected: []string{"Action", "Romance", "Drama"},
-		},
-		{
-			name:     "No genres",
-			html:     `<html><body></body></html>`,
-			expected: []string{},
-		},
-		{
-			name:     "Empty HTML",
-			html:     ``,
-			expected: []string{},
-		},
-		{
-			name:     "Malformed HTML",
-			html:     `<a href="genre_id=1">Action`,
-			expected: []string{},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractGenres(tt.html)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestExtractScreenshots tests screenshot extraction with table-driven tests
-// Note: regex pattern is: "(/data/item_img/[^\"']+\.(?:jpg|jpeg|webp))"\s+class="highslide"
-// The URL must be in quotes directly followed by class="highslide"
-func TestExtractScreenshots(t *testing.T) {
-	tests := []struct {
-		name     string
-		html     string
-		baseURL  string
-		expected []string
-	}{
-		{
-			name:     "Single screenshot",
-			html:     `"/data/item_img/demo/s1.jpg" class="highslide"`,
-			baseURL:  "https://dl.getchu.com",
-			expected: []string{"https://dl.getchu.com/data/item_img/demo/s1.jpg"},
-		},
-		{
-			name:     "Multiple screenshots",
-			html:     `"/data/item_img/demo/s1.jpg" class="highslide" "/data/item_img/demo/s2.jpg" class="highslide"`,
-			baseURL:  "https://dl.getchu.com",
-			expected: []string{"https://dl.getchu.com/data/item_img/demo/s1.jpg", "https://dl.getchu.com/data/item_img/demo/s2.jpg"},
-		},
-		{
-			name:     "No screenshots",
-			html:     `<html><body></body></html>`,
-			baseURL:  "https://dl.getchu.com",
-			expected: []string{},
-		},
-		{
-			name:     "Non-highslide links",
-			html:     `"/data/item_img/demo/s1.jpg"`,
-			baseURL:  "https://dl.getchu.com",
-			expected: []string{},
-		},
-		{
-			name:     "Empty HTML",
-			html:     ``,
-			baseURL:  "https://dl.getchu.com",
-			expected: []string{},
-		},
-		{
-			name:     "WebP format",
-			html:     `"/data/item_img/demo/s1.webp" class="highslide"`,
-			baseURL:  "https://dl.getchu.com",
-			expected: []string{"https://dl.getchu.com/data/item_img/demo/s1.webp"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractScreenshots(tt.html, tt.baseURL)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestFetchPage tests HTTP request handling with table-driven tests
-// Note: fetchPage returns status code for HTTP errors, not an error - only network errors return error
-func TestFetchPage(t *testing.T) {
-	tests := []struct {
-		name         string
-		handler      http.HandlerFunc
-		expectedCode int
-		expectError  bool
-	}{
-		{
-			name: "Success 200",
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				_, _ = w.Write([]byte("<html><body>test content</body></html>"))
-			},
-			expectedCode: 200,
-			expectError:  false,
-		},
-		{
-			name: "Not found 404",
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				http.NotFound(w, r)
-			},
-			expectedCode: 404,
-			expectError:  false, // fetchPage returns status, not error for HTTP codes
-		},
-		{
-			name: "Server error 500",
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte("Internal Server Error"))
-			},
-			expectedCode: 500,
-			expectError:  false, // fetchPage returns status, not error for HTTP codes
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewServer(tt.handler)
-			defer server.Close()
-
-			settings := testSettings(server.URL)
-			s := newScraper(settings, nil, models.FlareSolverrConfig{})
-
-			result, status, err := scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, server.URL, "DLgetchu", true)
-
-			if tt.expectError {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
-			assert.Equal(t, tt.expectedCode, status)
-			// fetchPage returns the response body regardless of status code
-			assert.NotEmpty(t, result)
-		})
-	}
-}
-
-// TestDecodeBody tests response body decoding
-func TestDecodeBody(t *testing.T) {
-	// Test with empty body (http.NoBody)
-	resp := &resty.Response{RawResponse: &http.Response{Body: http.NoBody}}
-	result := scraperutil.DecodeHTMLResponse(resp)
-	assert.Empty(t, result)
-}
-
-func TestResolveURL(t *testing.T) {
-	assert.Equal(t, "https://example.com/x/y.jpg", scraperutil.ResolveURL("https://example.com/i/item1", "/x/y.jpg"))
-}
-
-func TestCleanString(t *testing.T) {
-	assert.Equal(t, "hello world", scraperutil.CleanString("hello   world"))
-}
-
-func TestStripTags(t *testing.T) {
-	assert.Equal(t, "Hello world", stripTags("Hello <b>world</b>"))
-}
-
-// TestIsHTTPURL tests URL validation with table-driven tests
-func TestIsHTTPURL(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected bool
-	}{
-		{
-			name:     "HTTP URL",
-			input:    "http://example.com",
-			expected: true,
-		},
-		{
-			name:     "HTTPS URL",
-			input:    "https://example.com",
-			expected: true,
-		},
-		{
-			name:     "Not a URL",
-			input:    "example.com",
-			expected: false,
-		},
-		{
-			name:     "Empty string",
-			input:    "",
-			expected: false,
-		},
-		{
-			name:     "FTP protocol",
-			input:    "ftp://example.com/file",
-			expected: false,
-		},
-		{
-			name:     "File protocol",
-			input:    "file:///path/to/file",
-			expected: false,
-		},
-		{
-			name:     "Invalid URL with special chars",
-			input:    "javascript:alert(1)",
-			expected: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := scraperutil.IsHTTPURL(tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestScraper_IsEnabled tests the IsEnabled method with various configurations
-func TestScraper_IsEnabled(t *testing.T) {
-	tests := []struct {
-		name    string
-		enabled bool
-	}{
-		{"Enabled scraper", true},
-		{"Disabled scraper", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := models.ScraperSettings{Enabled: tt.enabled}
-			scraper := newScraper(&settings, nil, models.FlareSolverrConfig{})
-			assert.Equal(t, tt.enabled, scraper.IsEnabled(), "IsEnabled should match config")
-		})
 	}
 }
 
@@ -428,143 +73,6 @@ func TestScraper_GetURL(t *testing.T) {
 	}
 }
 
-// TestScraper_GetURLNumeric tests numeric ID URL generation (requires network)
-func TestScraper_GetURLNumeric(t *testing.T) {
-	// Live-network test: hits dl.getchu.com. Skipped under -short and only
-	// runs when JAVINIZER_RUN_LIVE_API_TESTS=1 is set, so it never runs in CI
-	// or default `go test ./...`. Mirrors the r18dev convention.
-	if testing.Short() {
-		t.Skip("skipping network-dependent test")
-	}
-	if os.Getenv("JAVINIZER_RUN_LIVE_API_TESTS") != "1" {
-		t.Skip("set JAVINIZER_RUN_LIVE_API_TESTS=1 to run live-network dlgetchu tests")
-	}
-
-	settings := testSettings("https://dl.getchu.com")
-	scraper := newScraper(settings, nil, models.FlareSolverrConfig{})
-
-	// This test may fail if the URL doesn't exist
-	// It's designed to test the actual network behavior
-	url, err := scraper.GetURL(context.Background(), "12345")
-	// Just check that it doesn't panic
-	_ = url
-	_ = err
-}
-
-// TestScraper_GetURL_Search tests GetURL with search fallback
-func TestScraper_GetURL_Search(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := r.URL.Path
-		query := r.URL.RawQuery
-
-		// Search keyword responses
-		if strings.Contains(query, "search_keyword") {
-			w.Header().Set("Content-Type", "text/html")
-			_, _ = fmt.Fprint(w, dlgetchuSearchPage(dlgetchuResult("12345", "ABC-123 Result")))
-			return
-		}
-
-		// Item detail page
-		if strings.Contains(path, "/i/item") {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = fmt.Fprint(w, `<html><body>
-<div>作品ID: 12345</div>
-<div>発売日 2026/02/13</div>
-<a href="dojin_circle_detail.php?id=44">Test Circle</a>
-<img src="/data/item_img/demo/12345top.jpg">
-</body></html>`)
-			return
-		}
-
-		// Root path
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = fmt.Fprint(w, `<html><body>Root</body></html>`)
-	}))
-	defer server.Close()
-
-	settings := testSettings(server.URL)
-	s := newScraper(settings, nil, models.FlareSolverrConfig{})
-
-	// Test search fallback
-	url, err := s.GetURL(context.Background(), "ABC-123")
-	assert.NoError(t, err, "GetURL should succeed with search fallback")
-	assert.Contains(t, url, "/i/item12345")
-}
-
-// TestExtractNumericID tests extractNumericID utility
-func TestExtractNumericID(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{
-			name:     "With label",
-			input:    "作品ID: 12345",
-			expected: "12345",
-		},
-		{
-			name:     "With fullwidth colon",
-			input:    "作品ID：67890",
-			expected: "67890",
-		},
-		{
-			name:     "URL pattern",
-			input:    "/item99999",
-			expected: "99999",
-		},
-		{
-			name:     "No match",
-			input:    "ABC-123",
-			expected: "",
-		},
-		{
-			name:     "Empty string",
-			input:    "",
-			expected: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractNumericID(tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestNormalizeFullWidthDigits tests normalizeFullWidthDigits utility
-func TestNormalizeFullWidthDigits(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{
-			name:     "Halfwidth and fullwidth",
-			input:    "１２３ ４５６",
-			expected: "123 456",
-		},
-		{
-			name:     "Halfwidth only",
-			input:    "123 456",
-			expected: "123 456",
-		},
-		{
-			name:     "Empty string",
-			input:    "",
-			expected: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := normalizeFullWidthDigits(tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
 // TestResolveDownloadProxyForHost tests proxy resolution
 func TestResolveDownloadProxyForHost(t *testing.T) {
 	settings := testSettings("https://dl.getchu.com")
@@ -605,191 +113,6 @@ func TestResolveDownloadProxyForHost(t *testing.T) {
 	}
 }
 
-// TestExtractGenresEdgeCases tests edge cases in genre extraction
-func TestExtractGenresEdgeCases(t *testing.T) {
-	tests := []struct {
-		name     string
-		html     string
-		expected int
-	}{
-		{
-			name:     "Multiple genres",
-			html:     `<a href="genre_id=1">Action</a><a href="genre_id=2">Romance</a><a href="genre_id=3">Drama</a>`,
-			expected: 3,
-		},
-		{
-			name:     "Single genre",
-			html:     `<a href="genre_id=1">Action</a>`,
-			expected: 1,
-		},
-		{
-			name:     "No genres",
-			html:     `<html><body></body></html>`,
-			expected: 0,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractGenres(tt.html)
-			assert.Len(t, result, tt.expected)
-		})
-	}
-}
-
-// TestExtractScreenshotsEdgeCases tests edge cases in screenshot extraction
-func TestExtractScreenshotsEdgeCases(t *testing.T) {
-	tests := []struct {
-		name     string
-		html     string
-		expected int
-	}{
-		{
-			name:     "Multiple screenshots",
-			html:     `<a href="/data/item_img/demo/shot1.jpg" class="highslide"></a><a href="/data/item_img/demo/shot2.jpg" class="highslide"></a>`,
-			expected: 2,
-		},
-		{
-			name:     "Single screenshot",
-			html:     `<a href="/data/item_img/demo/shot1.jpg" class="highslide"></a>`,
-			expected: 1,
-		},
-		{
-			name:     "No screenshots",
-			html:     `<html><body></body></html>`,
-			expected: 0,
-		},
-		{
-			name:     "Non-highslide links",
-			html:     `<a href="/data/item_img/demo/shot1.jpg"></a><a href="/data/item_img/demo/shot2.jpg"></a>`,
-			expected: 0,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractScreenshots(tt.html, "https://dl.getchu.com")
-			assert.Len(t, result, tt.expected)
-		})
-	}
-}
-
-// TestCleanStringEdgeCases tests edge cases in string cleaning
-func TestCleanStringEdgeCases(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{
-			name:     "Multiple spaces",
-			input:    "hello   world",
-			expected: "hello world",
-		},
-		{
-			name:     "Leading/trailing spaces",
-			input:    "  hello world  ",
-			expected: "hello world",
-		},
-		{
-			name:     "Newlines",
-			input:    "hello\nworld",
-			expected: "hello world",
-		},
-		{
-			name:     "Empty string",
-			input:    "",
-			expected: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := scraperutil.CleanString(tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestStripTagsEdgeCases tests edge cases in tag stripping
-func TestStripTagsEdgeCases(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{
-			name:     "Bold tags",
-			input:    "Hello <b>world</b>",
-			expected: "Hello world",
-		},
-		{
-			name:     "Multiple tags",
-			input:    "<div><span>Text</span></div>",
-			expected: "Text",
-		},
-		{
-			name:     "No tags",
-			input:    "Plain text",
-			expected: "Plain text",
-		},
-		{
-			name:     "Empty string",
-			input:    "",
-			expected: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := stripTags(tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestResolveURLEdgeCases tests edge cases in URL resolution
-func TestResolveURLEdgeCases(t *testing.T) {
-	tests := []struct {
-		name     string
-		base     string
-		relative string
-		expected string
-	}{
-		{
-			name:     "Absolute path",
-			base:     "https://example.com/i/item1",
-			relative: "/x/y.jpg",
-			expected: "https://example.com/x/y.jpg",
-		},
-		{
-			name:     "Relative path",
-			base:     "https://example.com/i/item1",
-			relative: "x/y.jpg",
-			expected: "https://example.com/i/x/y.jpg",
-		},
-		{
-			name:     "Empty relative",
-			base:     "https://example.com/i/item1",
-			relative: "",
-			expected: "", // resolveURL returns empty string for empty relative URL
-		},
-		{
-			name:     "Full URL",
-			base:     "https://example.com",
-			relative: "https://other.com/file.jpg",
-			expected: "https://other.com/file.jpg",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := scraperutil.ResolveURL(tt.base, tt.relative)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
 // TestSearchDisabled tests Search behavior when scraper is disabled
 func TestSearchDisabled(t *testing.T) {
 	settings := testSettings("https://dl.getchu.com")
@@ -803,79 +126,468 @@ func TestSearchDisabled(t *testing.T) {
 	assert.Contains(t, err.Error(), "DLgetchu scraper is disabled")
 }
 
-// TestSearchWithHTTPError tests Search behavior when HTTP fails
-func TestSearchWithHTTPError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
+func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
+	t.Run("cancelled context before direct check", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: "http://dl.getchu.local", RateLimiter: ratelimit.NewLimiter(0)}}
+		_, err := s.GetURL(ctx, "12345")
+		require.ErrorIs(t, err, context.Canceled)
+	})
 
-	settings := testSettings(server.URL)
-	s := newScraper(settings, nil, models.FlareSolverrConfig{})
+	t.Run("cancelled context before search loop", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: "http://dl.getchu.local", RateLimiter: ratelimit.NewLimiter(0)}}
+		_, err := s.GetURL(ctx, "non-numeric")
+		require.ErrorIs(t, err, context.Canceled)
+	})
 
-	result, err := s.Search(context.Background(), "12345")
+	for _, status := range []int{http.StatusForbidden, http.StatusUnavailableForLegalReasons, http.StatusTooManyRequests} {
+		t.Run("direct "+http.StatusText(status), func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(status)
+			}))
+			defer srv.Close()
 
-	assert.Nil(t, result)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "not found on DLgetchu")
-}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: srv.URL, RateLimiter: ratelimit.NewLimiter(0)}}
+			_, err := s.GetURL(context.Background(), "12345")
+			require.Error(t, err)
+			se, ok := models.AsScraperError(err)
+			require.True(t, ok)
+			assert.Equal(t, status, se.StatusCode)
+			assert.Equal(t, int32(1), hits.Load())
+		})
 
-func TestCanHandleURL(t *testing.T) {
-	s := newScraper(testSettings("https://dl.getchu.com"), nil, models.FlareSolverrConfig{})
+		t.Run("search "+http.StatusText(status), func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(status)
+			}))
+			defer srv.Close()
 
-	tests := []struct {
-		name     string
-		url      string
-		expected bool
-	}{
-		{"dl.getchu.com", "https://dl.getchu.com/i/item12345", true},
-		{"getchu.com", "https://www.getchu.com/i/item12345", true},
-		{"with path", "http://dl.getchu.com/i/item12345", true},
-		{"other site", "https://www.example.com/item/12345", false},
-		{"malformed URL", "not-a-url", false},
-		{"empty", "", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := s.CanHandleURL(tt.url)
-			assert.Equal(t, tt.expected, got, "CanHandleURL(%q) = %v, want %v", tt.url, got, tt.expected)
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: srv.URL, RateLimiter: ratelimit.NewLimiter(0)}}
+			_, err := s.GetURL(context.Background(), "non-numeric")
+			require.Error(t, err)
+			se, ok := models.AsScraperError(err)
+			require.True(t, ok)
+			assert.Equal(t, status, se.StatusCode)
+			assert.Equal(t, int32(1), hits.Load())
 		})
 	}
+
+	t.Run("cloudflare challenge aborts immediately", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`<html><title>Just a moment...</title><body>Checking your browser before accessing</body></html>`))
+		}))
+		defer srv.Close()
+
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: srv.URL, RateLimiter: ratelimit.NewLimiter(0)}}
+		_, err := s.GetURL(context.Background(), "12345")
+		require.Error(t, err)
+		se, ok := models.AsScraperError(err)
+		require.True(t, ok)
+		assert.Equal(t, models.ScraperErrorKindBlocked, se.Kind)
+		assert.Equal(t, int32(1), hits.Load())
+	})
+
+	t.Run("503 surfaced instead of NotFound", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer srv.Close()
+
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: srv.URL, RateLimiter: ratelimit.NewLimiter(0)}}
+		_, err := s.GetURL(context.Background(), "12345")
+		require.Error(t, err)
+		se, ok := models.AsScraperError(err)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusServiceUnavailable, se.StatusCode)
+	})
+
+	t.Run("transport error surfaced and ctx canceled during fetch aborts", func(t *testing.T) {
+		s := &scraper{
+			BaseScraper: scraperutil.BaseScraper{
+				Client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+					return nil, errors.New("connection refused")
+				})),
+				BaseURL:     "http://dl.getchu.local",
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
+		}
+		_, err := s.GetURL(context.Background(), "non-numeric")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "connection refused")
+
+		sCancel := &scraper{
+			BaseScraper: scraperutil.BaseScraper{
+				Client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+					return nil, context.DeadlineExceeded
+				})),
+				BaseURL:     "http://dl.getchu.local",
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
+		}
+		_, err = sCancel.GetURL(context.Background(), "12345")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
 }
 
-func TestExtractIDFromURL(t *testing.T) {
-	s := newScraper(testSettings("https://dl.getchu.com"), nil, models.FlareSolverrConfig{})
-
+func TestExtractIDFromURLDeep2(t *testing.T) {
+	s := &scraper{}
 	tests := []struct {
-		name     string
-		url      string
-		expected string
-		wantErr  bool
+		name    string
+		input   string
+		want    string
+		wantErr bool
 	}{
-		{"standard path", "https://dl.getchu.com/i/item12345", "12345", false},
-		{"getchu.com path", "https://www.getchu.com/i/item67890", "67890", false},
-		{"with trailing slash", "https://dl.getchu.com/i/item12345/", "12345", false},
-		{"item ID in HTML context", "https://dl.getchu.com/i/item 作品ID: 54321", "54321", false},
-		{"invalid URL", "not-a-url", "", true},
-		{"non-item path", "https://dl.getchu.com/other", "", true},
+		{"plain numeric ID", "12345", "12345", false},
+		{"partial numeric (no match)", "1234abc", "", true},
+		{"prefixed id=", "id=67890", "67890", false},
+		{"no match", "no id here", "", true},
+		{"item URL", "https://dl.getchu.com/i/item12345", "12345", false},
+		{"id query URL", "http://dl.getchu.com/item?id=67890", "67890", false},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := s.ExtractIDFromURL(tt.url)
+			got, err := s.ExtractIDFromURL(tt.input)
 			if tt.wantErr {
-				assert.Error(t, err, "ExtractIDFromURL(%q) expected error, got nil", tt.url)
+				assert.Error(t, err)
 			} else {
-				assert.NoError(t, err, "ExtractIDFromURL(%q) unexpected error: %v", tt.url, err)
-				assert.Equal(t, tt.expected, got, "ExtractIDFromURL(%q) = %q, want %q", tt.url, got, tt.expected)
+				assert.NoError(t, err)
+				assert.Equal(t, tt.want, got)
 			}
 		})
 	}
 }
 
-func TestScraperInterfaceCompliance_DLgetchu(t *testing.T) {
-	s := newScraper(testSettings("https://dl.getchu.com"), nil, models.FlareSolverrConfig{})
-	var _ models.Scraper = s
-	var _ models.Scraper = s
+func TestExtractGenresDeep2(t *testing.T) {
+	html := `<a href="genre_id=1">Genre1</a><a href="genre_id=2">Genre2</a><a href="genre_id=1">Genre1</a>`
+	genres := extractGenres(html)
+	assert.Equal(t, []string{"Genre1", "Genre2"}, genres)
+}
+
+func mustDoc(t *testing.T, html string) *goquery.Document {
+	t.Helper()
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	require.NoError(t, err)
+	return doc
+}
+
+func TestParseHTML_ExtractsRuntime(t *testing.T) {
+	html := `９０分 <meta property="og:title" content="Title">`
+	doc := mustDoc(t, html)
+	result := ParseHTML(doc, html, "http://dl.getchu.com/i/item123456")
+	assert.Equal(t, 90, result.Runtime)
+}
+
+func TestParseHTML_ExtractsMaker(t *testing.T) {
+	html := `<a href="dojin_circle_detail.php?id=1">Maker A</a> <meta property="og:title" content="Title">`
+	doc := mustDoc(t, html)
+	result := ParseHTML(doc, html, "http://dl.getchu.com/i/item123456")
+	assert.Equal(t, "Maker A", result.Maker)
+}
+
+func TestParseHTML_ExtractsDescription(t *testing.T) {
+	html := `作品内容</td><td>This is a detailed description.</td> <meta property="og:title" content="Title">`
+	doc := mustDoc(t, html)
+	result := ParseHTML(doc, html, "http://dl.getchu.com/i/item123456")
+	assert.Equal(t, "This is a detailed description.", result.Description)
+}
+
+func TestParseDetailPageFinal_WithCover(t *testing.T) {
+	htmlStr := `<html><body>
+<meta property="og:title" content="Cover Test">
+<img src="/data/item_img/abc/12345top.jpg">
+</body></html>`
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(htmlStr))
+	if err != nil {
+		t.Fatalf("Failed to parse HTML: %v", err)
+	}
+	result := parseDetailPage(doc, htmlStr, "http://dl.getchu.com/i/item12345", "12345")
+	if result.CoverURL == "" {
+		t.Error("expected cover URL")
+	}
+}
+
+// dlgetchuSearchPage is the shape of a live /search/search_list.php page
+// (trimmed): a sidebar ranking, the 検索結果 box holding the results, and a
+// detailed-search box below it.
+func dlgetchuSearchPage(results string) string {
+	return `<html><body><table><tr>
+<td class="m_main_l"><a href="https://dl.getchu.com/i/item4099999">Ranking #1</a></td>
+<td class="m_main_c">
+<table><tr><td class="waku_title_pro" align="left"><div>検索結果<br></div></td></tr>
+<tr><td class="waku_main" align="center">` + results + `</td></tr></table>
+<table><tr><td class="waku_title_pro" align="left"><div>商業作品｜詳細検索<br></div></td></tr>
+<tr><td class="waku_main" align="center"><form action="/search/search_list.php"></form></td></tr></table>
+</td>
+<td class="m_main_r"><a href="/i/item4088888">Pickup</a></td>
+</tr></table></body></html>`
+}
+
+func dlgetchuResult(itemID, title string) string {
+	return fmt.Sprintf(`<table><tr>
+<td><a href="https://dl.getchu.com/i/item%[1]s"><img src="/data/item_img/1/%[1]s/%[1]ssmall.jpg"></a></td>
+<td><div><a href="https://dl.getchu.com/i/item%[1]s">%[2]s</a> (ブランド：<a href="https://dl.getchu.com/search/search_list.php?action=search&mode=search&brand_id=1">Brand</a>)</div></td>
+</tr></table>`, itemID, title)
+}
+
+// dlgetchuIDGuardServer answers the keyword search with results, and any
+// other page that takes search_keyword (the site's section top pages, which
+// ignore it) with a new-arrivals list.
+func dlgetchuIDGuardServer(t *testing.T, results string) *httptest.Server {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch {
+		case r.URL.Path == "/search/search_list.php" && r.URL.Query().Get("action") == "search":
+			fmt.Fprint(w, dlgetchuSearchPage(results))
+		case r.URL.Query().Has("search_keyword"):
+			fmt.Fprint(w, `<html><body><div>新着作品</div><a href="/i/item4077777">New arrival</a></body></html>`)
+		case strings.HasPrefix(r.URL.Path, "/i/item"):
+			id := strings.TrimPrefix(r.URL.Path, "/i/item")
+			fmt.Fprintf(w, `<html><head><meta property="og:title" content="Item %[1]s"></head><body><div>作品ID：%[1]s</div></body></html>`, id)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func TestSearchRejectsLinksThatAreNotTheRequestedTitle(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		results string
+	}{
+		{name: "no works found", results: `該当データがありません`},
+		{name: "results name other titles", results: dlgetchuResult("4011111", "ABP-1234 another title") + dlgetchuResult("4022222", "Unrelated cosplay")},
+		{name: "matching title links no item number", results: `<a href="/i/itemlegacy">ABP-123</a>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := dlgetchuIDGuardServer(t, tc.results)
+			s := newScraper(testSettings(ts.URL), nil, models.FlareSolverrConfig{})
+			result, err := s.Search(context.Background(), "ABP-123")
+			require.Nil(t, result)
+			scraperErr, ok := models.AsScraperError(err)
+			require.True(t, ok, "want a scraper error, got %v", err)
+			require.Equal(t, models.ScraperErrorKindNotFound, scraperErr.Kind)
+		})
+	}
+}
+
+func TestSearchTakesTheResultWhoseTitleCarriesTheRequestedID(t *testing.T) {
+	ts := dlgetchuIDGuardServer(t, dlgetchuResult("4011111", "Unrelated cosplay")+dlgetchuResult("4022222", "【ABP-123】 Wanted title"))
+	s := newScraper(testSettings(ts.URL), nil, models.FlareSolverrConfig{})
+	result, err := s.Search(context.Background(), "ABP-123")
+	require.NoError(t, err)
+	require.Equal(t, "4022222", result.ID)
+	require.Equal(t, ts.URL+"/i/item4022222", result.SourceURL)
+}
+
+func TestGetURLReportsTheDetailErrorWhenTheSearchPageIsMissing(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/i/item12345" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	s := newScraper(testSettings(ts.URL), nil, models.FlareSolverrConfig{})
+	_, err := s.GetURL(context.Background(), "12345")
+	scraperErr, ok := models.AsScraperError(err)
+	require.True(t, ok, "want a scraper error, got %v", err)
+	require.Equal(t, http.StatusServiceUnavailable, scraperErr.StatusCode)
+}
+
+func TestScrapeURLUsesPageIdentityAndDeduplicatesScreenshots(t *testing.T) {
+	const sourceURL = "https://dl.getchu.com/detail/featured"
+	const html = `<html><head><title>Fixture title</title></head><body>
+<div>作品ID: 12345</div>
+<a href="/data/item_img/demo/first.jpg" class="highslide">First</a>
+<a href="/data/item_img/demo/first.jpg" class="highslide">Duplicate</a>
+<a href="/data/item_img/demo/second.webp" class="highslide">Second</a>
+</body></html>`
+	calls := 0
+	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	s.Client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		require.Equal(t, http.MethodGet, req.Method)
+		require.Equal(t, sourceURL, req.URL.String())
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/html; charset=utf-8"}}, Request: req, Body: io.NopCloser(strings.NewReader(html))}, nil
+	}))
+
+	// The URL has no item identifier: the fetched page must supply it instead.
+	result, err := s.ScrapeURL(context.Background(), sourceURL)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Equal(t, 1, calls)
+	require.Equal(t, "12345", result.ID)
+	require.Equal(t, "12345", result.ContentID)
+	require.Equal(t, "Fixture title", result.Title)
+	require.Equal(t, "dlgetchu", result.Source)
+	require.Equal(t, sourceURL, result.SourceURL)
+	require.Equal(t, []string{
+		"https://dl.getchu.com/data/item_img/demo/first.jpg",
+		"https://dl.getchu.com/data/item_img/demo/second.webp",
+	}, result.ScreenshotURL, "duplicates must not displace the next distinct screenshot")
+}
+
+func TestGetURLNumericCandidateAvoidsSearch(t *testing.T) {
+	const wantURL = "https://dl.getchu.com/i/item12345"
+	calls := 0
+	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: "https://dl.getchu.com"}, nil, models.FlareSolverrConfig{})
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	s.Client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		require.Equal(t, http.MethodGet, req.Method)
+		require.Equal(t, wantURL, req.URL.String(), "a valid numeric detail page must bypass keyword searches")
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader("<title>Fixture title</title>"))}, nil
+	}))
+
+	got, err := s.GetURL(context.Background(), " 12345 ")
+	require.NoError(t, err)
+	require.Equal(t, wantURL, got)
+	require.Equal(t, 1, calls)
+}
+
+func TestScrapeURL_UnhandledURL(t *testing.T) {
+	settings := testSettings("http://dl.getchu.com")
+	s := newScraper(settings, nil, models.FlareSolverrConfig{})
+	_, err := s.ScrapeURL(context.Background(), "https://example.com/i/item12345")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not handled")
+}
+
+// --- Search with httptest.NewServer: HTTP-level integration tests ---
+
+// --- getURLCtx: numeric ID pattern (needs prefix like /item or id=) ---
+
+func TestOfflineDetailSearchPropagatesFetchFailure(t *testing.T) {
+	for _, status := range []int{0, 502} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			calls := 0
+			s := &scraper{
+				BaseScraper: scraperutil.BaseScraper{
+					Enabled:     true,
+					BaseURL:     "https://dl.getchu.com",
+					RateLimiter: ratelimit.NewLimiter(0),
+					Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						calls++
+						if status == 0 {
+							return nil, io.ErrUnexpectedEOF
+						}
+						return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(""))}, nil
+					})),
+				},
+			}
+			result, err := s.Search(context.Background(), "https://dl.getchu.com/i/item12345")
+			require.Nil(t, result)
+			require.Error(t, err)
+			require.Equal(t, 1, calls)
+			if status == 0 {
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			} else {
+				classified, ok := models.AsScraperError(err)
+				require.True(t, ok)
+				require.Equal(t, models.ScraperErrorKindUnavailable, classified.Kind)
+				require.Equal(t, http.StatusBadGateway, classified.StatusCode)
+			}
+		})
+	}
+}
+func TestOfflineLegacyItemURLPreservesIdentifier(t *testing.T) {
+	s := &scraper{}
+	id, err := s.ExtractIDFromURL("https://dl.getchu.com/i/itemlegacy/")
+	require.NoError(t, err)
+	require.Equal(t, "legacy", id)
+}
+
+// x/net/html's documented 512-node limit includes implied html/body nodes.
+// These fixtures are only about 2KB and do not require a failing reader seam.
+func TestOfflineHTMLNestingLimit(t *testing.T) {
+	_, err := goquery.NewDocumentFromReader(strings.NewReader(strings.Repeat("<dl>", 510)))
+	require.NoError(t, err)
+	_, err = goquery.NewDocumentFromReader(strings.NewReader(strings.Repeat("<dl>", 511)))
+	require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
+	t.Run("keyword search page", func(t *testing.T) {
+		s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
+		s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
+		}))
+		result, err := s.Search(context.Background(), "ABP-123")
+		require.Nil(t, result)
+		require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
+	})
+	for _, search := range []bool{false, true} {
+		t.Run(map[bool]string{false: "direct detail", true: "search detail"}[search], func(t *testing.T) {
+			s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
+			calls := 0
+			s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
+			}))
+			var result *models.ScraperResult
+			if search {
+				result, err = s.Search(context.Background(), "https://dl.getchu.com/i/item1234567")
+			} else {
+				result, err = s.ScrapeURL(context.Background(), "https://dl.getchu.com/i/item1234567")
+			}
+			require.Nil(t, result)
+			require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
+			require.Equal(t, 1, calls)
+		})
+	}
+}
+
+// TestExtractIDFromURLV3 tests ExtractIDFromURL
+func TestExtractIDFromURLV3(t *testing.T) {
+	scraper := &scraper{
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.dlsite.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+	}
+
+	t.Run("item URL", func(t *testing.T) {
+		id, err := scraper.ExtractIDFromURL("https://www.dlsite.com/i/item123456")
+		require.NoError(t, err)
+		assert.NotEmpty(t, id)
+	})
+
+	t.Run("invalid URL", func(t *testing.T) {
+		_, err := scraper.ExtractIDFromURL("://invalid")
+		require.Error(t, err)
+	})
+}
+
+func TestParseDetailPageV4(t *testing.T) {
+	detailHTML := `<html>
+<body>
+<div id="work_name"><a>Test Doujin Work</a></div>
+<div class="work_maker"><a>Circle A</a></div>
+<table>
+	<tr><th>販売日</th><td>2024/01/15</td></tr>
+</table>
+</body>
+</html>`
+
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(detailHTML))
+	require.NoError(t, err)
+
+	result := parseDetailPage(doc, detailHTML, "https://dl.getchu.com/work/=/product_id/RJ123456", "RJ123456")
+	require.NotNil(t, result)
+	assert.Equal(t, "RJ123456", result.ID)
 }

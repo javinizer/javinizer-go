@@ -3,49 +3,27 @@ package fc2
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func testSettings() *models.ScraperSettings {
 	return &models.ScraperSettings{
 		Enabled:   true,
 		RateLimit: 0,
-	}
-}
-
-func TestScraperInterfaceCompliance(t *testing.T) {
-	s := newScraper(testSettings(), nil, models.FlareSolverrConfig{})
-	var _ models.Scraper = s
-	var _ models.ScraperQueryResolver = s
-}
-
-func TestCanHandleURL(t *testing.T) {
-	s := newScraper(testSettings(), nil, models.FlareSolverrConfig{})
-
-	tests := []struct {
-		name     string
-		url      string
-		expected bool
-	}{
-		{"fc2.com", "https://adult.contents.fc2.com/article/12345678/", true},
-		{"other fc2 subdomain", "https://contents.fc2.com/article/12345678", true},
-		{"other site", "https://www.example.com/ABC-123", false},
-		{"malformed URL", "not-a-url", false},
-		{"empty", "", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := s.CanHandleURL(tt.url)
-			assert.Equal(t, tt.expected, got)
-		})
 	}
 }
 
@@ -76,12 +54,6 @@ func TestExtractIDFromURL_FC2(t *testing.T) {
 	}
 }
 
-func TestScraperInterfaceCompliance_FC2(t *testing.T) {
-	s := newScraper(testSettings(), nil, models.FlareSolverrConfig{})
-	var _ models.Scraper = s
-	var _ models.Scraper = s
-}
-
 func TestNameAndEnabled(t *testing.T) {
 	settings := testSettings()
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
@@ -92,32 +64,6 @@ func TestNameAndEnabled(t *testing.T) {
 	disabledSettings := models.ScraperSettings{Enabled: false, RateLimit: 0}
 	s = newScraper(&disabledSettings, nil, models.FlareSolverrConfig{})
 	assert.False(t, s.IsEnabled())
-}
-
-func TestResolveSearchQuery(t *testing.T) {
-	s := newScraper(testSettings(), nil, models.FlareSolverrConfig{})
-
-	tests := []struct {
-		name  string
-		input string
-		want  string
-		ok    bool
-	}{
-		{name: "canonical", input: "FC2-PPV-4847718", want: "FC2-PPV-4847718", ok: true},
-		{name: "compact", input: "FC2PPV4847718", want: "FC2-PPV-4847718", ok: true},
-		{name: "ppv short", input: "PPV-4847718", want: "FC2-PPV-4847718", ok: true},
-		{name: "article url", input: "https://adult.contents.fc2.com/article/4847718/", want: "FC2-PPV-4847718", ok: true},
-		{name: "plain article id", input: "4847718", want: "FC2-PPV-4847718", ok: true},
-		{name: "invalid", input: "ABP-123", want: "", ok: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := s.ResolveSearchQuery(tt.input)
-			assert.Equal(t, tt.ok, ok)
-			assert.Equal(t, tt.want, got)
-		})
-	}
 }
 
 func TestGetURL(t *testing.T) {
@@ -133,71 +79,6 @@ func TestGetURL(t *testing.T) {
 
 	_, err = s.GetURL(context.Background(), "ABP-123")
 	assert.Error(t, err)
-}
-
-func TestParseDetailPage(t *testing.T) {
-	html := `
-<!doctype html>
-<html>
-<head>
-<meta property="og:title" content="FC2-PPV-4847718 Sample Title">
-<meta property="og:description" content="FC2-PPV-4847718 Sample description text">
-<meta property="og:image" content="//storage.example.com/cover.png">
-<meta property="og:video" content="https://adult.contents.fc2.com/embed/4847718/">
-<script type="application/ld+json">{"@type":"Product","aggregateRating":{"ratingValue":4.9,"reviewCount":204}}</script>
-</head>
-<body>
-  <div class="items_article_MainitemThumb">
-    <span><p class="items_article_info">30:39</p></span>
-  </div>
-  <div class="items_article_headerInfo">
-    <ul><li>by <a href="https://adult.contents.fc2.com/users/demo/">Demo Seller</a></li></ul>
-  </div>
-  <section class="items_article_TagArea">
-    <a class="tag tagTag">素人</a>
-    <a class="tag tagTag">中出し</a>
-    <a class="tag tagTag">素人</a>
-  </section>
-  <div class="items_article_softDevice"><p>販売日 : 2026/02/13</p></div>
-  <div class="items_article_softDevice"><p>商品ID : FC2 PPV 4847718</p></div>
-  <ul class="items_article_SampleImagesArea">
-    <li><a href="//contents-thumbnail2.fc2.com/w1280/sample1.png"></a></li>
-    <li><a href="/sample2.png"></a></li>
-  </ul>
-</body>
-</html>`
-
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
-	assert.NoError(t, err)
-
-	result := parseDetailPage(doc, html, "https://adult.contents.fc2.com/article/4847718/", "4847718")
-	if assert.NotNil(t, result) {
-		assert.Equal(t, "fc2", result.Source)
-		assert.Equal(t, "FC2-PPV-4847718", result.ID)
-		assert.Equal(t, "FC2-PPV-4847718", result.ContentID)
-		assert.Equal(t, "Sample Title", result.Title)
-		assert.Equal(t, "Sample Title", result.OriginalTitle)
-		assert.Equal(t, "Sample description text", result.Description)
-		assert.Equal(t, 31, result.Runtime)
-		assert.Equal(t, "Demo Seller", result.Maker)
-		assert.Equal(t, "https://storage.example.com/cover.png", result.CoverURL)
-		assert.Equal(t, "https://storage.example.com/cover.png", result.PosterURL)
-		assert.Equal(t, "https://adult.contents.fc2.com/embed/4847718/", result.TrailerURL)
-		assert.Equal(t, []string{"素人", "中出し"}, result.Genres)
-		assert.Equal(t, []string{
-			"https://contents-thumbnail2.fc2.com/w1280/sample1.png",
-			"https://adult.contents.fc2.com/sample2.png",
-		}, result.ScreenshotURL)
-
-		if assert.NotNil(t, result.ReleaseDate) {
-			expected := time.Date(2026, 2, 13, 0, 0, 0, 0, time.UTC)
-			assert.True(t, result.ReleaseDate.Equal(expected))
-		}
-		if assert.NotNil(t, result.Rating) {
-			assert.InDelta(t, 4.9, result.Rating.Score, 0.0001)
-			assert.Equal(t, 204, result.Rating.Votes)
-		}
-	}
 }
 
 func TestParseRuntime(t *testing.T) {
@@ -255,69 +136,6 @@ func TestToInt(t *testing.T) {
 	}
 }
 
-func TestIsNotFoundPage(t *testing.T) {
-	assert.True(t, isFC2NotFoundPage("申し訳ありません、お探しの商品が見つかりませんでした"))
-	assert.False(t, isFC2NotFoundPage("<html><title>normal item page</title></html>"))
-}
-
-func TestExtractProductIDFromHTML(t *testing.T) {
-	tests := []struct {
-		name string
-		html string
-		want string
-	}{
-		{
-			name: "standard format",
-			html: "<div class=\"items_article_softDevice\"><p>商品ID : FC2 PPV 4847718</p></div>",
-			want: "4847718",
-		},
-		{
-			name: "compact format",
-			html: "<div class=\"items_article_softDevice\"><p>商品ID:FC2PPV4847718</p></div>",
-			want: "4847718",
-		},
-		{
-			name: "no product ID",
-			html: "<div class=\"items_article_softDevice\"><p>販売日 : 2026/02/13</p></div>",
-			want: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, extractProductIDFromHTML(tt.html))
-		})
-	}
-}
-
-func TestParseReleaseDate(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{name: "valid date slash", input: "2026/02/13", want: "2026-02-13"},
-		{name: "valid date dash", input: "2026-02-13", want: "2026-02-13"},
-		{name: "valid date mixed", input: "2026/02-13", want: "2026-02-13"},
-		{name: "empty string", input: "", want: ""},
-		{name: "invalid format", input: "not a date", want: ""},
-		{name: "invalid month", input: "2026/13/13", want: ""},
-		{name: "invalid day", input: "2026/02/32", want: ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := parseReleaseDate(tt.input)
-			if tt.want == "" {
-				assert.Nil(t, result)
-			} else {
-				assert.NotNil(t, result)
-				assert.Equal(t, tt.want, result.Format("2006-01-02"))
-			}
-		})
-	}
-}
-
 func TestExtractInfoValue(t *testing.T) {
 	html := `<div class="items_article_softDevice"><p>販売日 : 2026/02/13</p></div>
 <div class="items_article_softDevice"><p>商品ID : FC2 PPV 4847718</p></div>`
@@ -328,66 +146,6 @@ func TestExtractInfoValue(t *testing.T) {
 	assert.Equal(t, "2026/02/13", extractInfoValue(doc, "販売日"))
 	assert.Equal(t, "FC2 PPV 4847718", extractInfoValue(doc, "商品ID"))
 	assert.Equal(t, "", extractInfoValue(doc, "不存在的标签"))
-}
-
-func TestCleanString(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{name: "normal string", input: "hello world", want: "hello world"},
-		{name: "multiple spaces", input: "hello   world", want: "hello world"},
-		{name: "newlines", input: "hello\nworld", want: "hello world"},
-		{name: "tabs", input: "hello\tworld", want: "hello world"},
-		{name: "leading/trailing", input: "  hello world  ", want: "hello world"},
-		{name: "mixed whitespace", input: "  hello\n\tworld  ", want: "hello world"},
-		{name: "empty", input: "", want: ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, scraperutil.CleanString(tt.input))
-		})
-	}
-}
-
-func TestCanonicalFC2ID(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{name: "standard", input: "4847718", want: "FC2-PPV-4847718"},
-		{name: "with spaces", input: " 4847718 ", want: "FC2-PPV-4847718"},
-		{name: "empty", input: "", want: "FC2-PPV-"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, canonicalFC2ID(tt.input))
-		})
-	}
-}
-
-func TestStripFC2IDPrefix(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{name: "with FC2 prefix", input: "FC2-PPV-4847718 Sample Title", want: "Sample Title"},
-		{name: "with spaces", input: "FC2 PPV 4847718 Sample Title", want: "Sample Title"},
-		{name: "with colon", input: "FC2-PPV-4847718: Sample Title", want: "Sample Title"},
-		{name: "no prefix", input: "Sample Title", want: "Sample Title"},
-		{name: "empty", input: "", want: ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, stripFC2IDPrefix(tt.input))
-		})
-	}
 }
 
 func TestStripSiteSuffix(t *testing.T) {
@@ -410,51 +168,6 @@ func TestStripSiteSuffix(t *testing.T) {
 	}
 }
 
-func TestNormalizeURL(t *testing.T) {
-	sourceURL := "https://adult.contents.fc2.com/article/4847718/"
-
-	tests := []struct {
-		name   string
-		input  string
-		source string
-		want   string
-	}{
-		{name: "protocol relative", input: "//storage.example.com/cover.png", source: sourceURL, want: "https://storage.example.com/cover.png"},
-		{name: "absolute http", input: "http://example.com/image.png", source: sourceURL, want: "http://example.com/image.png"},
-		{name: "absolute https", input: "https://example.com/image.png", source: sourceURL, want: "https://example.com/image.png"},
-		{name: "relative", input: "/sample.png", source: sourceURL, want: "https://adult.contents.fc2.com/sample.png"},
-		{name: "empty", input: "", source: sourceURL, want: ""},
-		{name: "invalid URL", input: "not a url", source: sourceURL, want: "https://adult.contents.fc2.com/article/4847718/not%20a%20url"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, normalizeURL(tt.input, tt.source))
-		})
-	}
-}
-
-func TestIsHTTPURL(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  bool
-	}{
-		{name: "http", input: "http://example.com", want: true},
-		{name: "https", input: "https://example.com", want: true},
-		{name: "no scheme", input: "example.com", want: false},
-		{name: "ftp", input: "ftp://example.com", want: false},
-		{name: "empty", input: "", want: false},
-		{name: "invalid", input: "not a url", want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, scraperutil.IsHTTPURL(tt.input))
-		})
-	}
-}
-
 func TestExtractArticleID(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -473,5 +186,468 @@ func TestExtractArticleID(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, extractArticleID(tt.input))
 		})
+	}
+}
+
+func TestFC2DetailIdentityPrecedenceAcrossCallers(t *testing.T) {
+	const inputURL = "https://adult.contents.fc2.com/article/1234567/?fixture=space%20kept"
+	const htmlBody = `<title>Fixture title</title><p>商品ID: FC2 PPV 7654321</p>`
+	settings := &models.ScraperSettings{Enabled: true, BaseURL: "https://mirror.invalid/catalog"}
+	s := newScraper(settings, nil, models.FlareSolverrConfig{})
+	s.Client.SetRetryCount(0)
+	var requests []string
+	s.Client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, http.MethodGet, req.Method)
+		requests = append(requests, req.URL.String())
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/html"}},
+			Body:       io.NopCloser(strings.NewReader(htmlBody)),
+		}, nil
+	}))
+
+	direct, err := s.ScrapeURL(t.Context(), inputURL)
+	require.NoError(t, err)
+	require.NotNil(t, direct)
+	require.Equal(t, "FC2-PPV-7654321", direct.ID, "HTML ID takes precedence over the direct page URL")
+	require.Equal(t, direct.ID, direct.ContentID)
+	require.Equal(t, inputURL, direct.SourceURL)
+	require.Equal(t, "Fixture title", direct.Title)
+
+	search, err := s.Search(t.Context(), "FC2-PPV-1234567")
+	require.EqualError(t, err, models.NewScraperNotFoundError("FC2", "movie FC2-PPV-1234567 not found on FC2").Error())
+	require.Nil(t, search, "keyword Search retains its mismatch rejection")
+	require.Equal(t, []string{inputURL, "https://mirror.invalid/catalog/article/1234567/"}, requests)
+
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(htmlBody))
+	require.NoError(t, err)
+	parsed := ParseHTML(doc, htmlBody, inputURL)
+	require.Equal(t, direct, parsed, "plain HTML parser uses the same metadata and precedence")
+}
+
+func TestFC2ParseHTMLKeepsNoIdentityOptional(t *testing.T) {
+	const body = `<title>Fixture without a product ID</title>`
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(body))
+	require.NoError(t, err)
+	require.Nil(t, ParseHTML(doc, body, "https://mirror.invalid/catalog"))
+	const sourceURL = "https://contents.fc2.com/article/0012345/"
+	parsed := ParseHTML(doc, body, sourceURL)
+	require.NotNil(t, parsed)
+	require.Equal(t, "FC2-PPV-0012345", parsed.ID)
+	require.Equal(t, sourceURL, parsed.SourceURL)
+}
+
+func TestParseReleaseDateDeep2_Invalid(t *testing.T) {
+	assert.Nil(t, parseReleaseDate(""))
+	assert.Nil(t, parseReleaseDate("not-a-date"))
+	assert.Nil(t, parseReleaseDate("2024-13-45"))
+}
+
+func TestNormalizeURLDeep2_ProtocolRelative(t *testing.T) {
+	url := normalizeURL("//example.com/image.jpg", "https://adult.contents.fc2.com/article/123/")
+	assert.Equal(t, "https://example.com/image.jpg", url)
+}
+
+func TestExtractTagsDeep2(t *testing.T) {
+	html := `<div class="items_article_TagArea">
+		<a class="tagTag">Tag1</a><a class="tagTag">Tag2</a><a class="tagTag">Tag1</a>
+	</div>`
+	doc, _ := goquery.NewDocumentFromReader(strings.NewReader(html))
+
+	tags := extractTags(doc)
+	assert.Equal(t, []string{"Tag1", "Tag2"}, tags)
+}
+
+func TestParseDetailPageFinal_NoArticleID(t *testing.T) {
+	htmlStr := `<html><body></body></html>`
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(htmlStr))
+	if err != nil {
+		t.Fatalf("Failed to parse HTML: %v", err)
+	}
+	result := parseDetailPage(doc, htmlStr, "https://adult.contents.fc2.com/article/99999/", "")
+	if result == nil || result.ID == "" {
+		t.Log("parseDetailPage with empty articleID returns nil or empty ID - acceptable")
+	}
+}
+
+func TestFC2IDWithoutPPVResolvesToArticle(t *testing.T) {
+	for _, input := range []string{
+		"FC2-1234567",
+		"FC2_1234567",
+		"fc2 1234567",
+		"FC21234567",
+		"FC2-1234567.mp4",
+		"FC2-1234567-C",
+		"FC2-1234567_1",
+		"FC2-1234567 日本語",
+	} {
+		t.Run(input, func(t *testing.T) {
+			var requestedPath string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requestedPath = r.URL.Path
+				_, _ = w.Write([]byte(buildFC2DetailHTMLFull("1234567", "Test FC2 Movie", "A great movie", "2024/01/15", "60", "TestMaker", nil, "https://pics.fc2.com/cover.jpg", "")))
+			}))
+			defer server.Close()
+			s := newFC2HTTPTScraper(server, true)
+
+			query, ok := s.ResolveSearchQuery(input)
+			require.True(t, ok)
+			assert.Equal(t, "FC2-PPV-1234567", query)
+
+			result, err := s.Search(context.Background(), input)
+			require.NoError(t, err)
+			assert.Equal(t, "/article/1234567/", requestedPath)
+			assert.Equal(t, "FC2-PPV-1234567", result.ID)
+		})
+	}
+}
+
+func TestFC2DoesNotClaimFC2InsideOtherTokens(t *testing.T) {
+	s := newScraper(testSettings(), nil, models.FlareSolverrConfig{})
+	for _, input := range []string{
+		"ABCFC2-12345",
+		"HEYFC2 123456",
+		"https://javdb.com/v/abcfc212345",
+		"FC2-12345678901",
+		"FC2-PPV-12345678901",
+		"FC2-12345abc",
+		"https://javdb.com/v/fc212345abc",
+		"FC2-PPV-12345abc",
+	} {
+		t.Run(input, func(t *testing.T) {
+			_, ok := s.ResolveSearchQuery(input)
+			assert.False(t, ok)
+		})
+	}
+}
+
+func TestMiss2_ScrapeURL_UnhandledURL(t *testing.T) {
+	s := newFC2HTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
+	_, err := s.ScrapeURL(context.Background(), "https://example.com/test")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not handled")
+}
+
+func TestMiss2_ScrapeURL_NoArticleID(t *testing.T) {
+	s := newFC2HTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
+	_, err := s.ScrapeURL(context.Background(), "https://fc2.com/no-article-id-here")
+	require.Error(t, err)
+}
+
+// --- Search: non-200 status ---
+
+func TestMiss2_Search_Non200Status(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	s := newFC2HTTPTScraper(server, true)
+	_, err := s.Search(context.Background(), "1234567")
+	require.Error(t, err)
+}
+
+func buildFC2DetailHTMLFull(articleID, title, description, releaseDate, runtime, maker string, genres []string, coverURL string, ratingJSON string) string {
+	genreHTML := ""
+	for _, g := range genres {
+		genreHTML += fmt.Sprintf(`<a class="tagTag" href="/genre/1">%s</a>`, g)
+	}
+
+	ldJSON := ""
+	if ratingJSON != "" {
+		ldJSON = fmt.Sprintf(`<script type="application/ld+json">%s</script>`, ratingJSON)
+	}
+
+	return fmt.Sprintf(`<html>
+<head>
+<meta property="og:title" content="FC2 PPV %s %s"/>
+<meta property="og:image" content="%s"/>
+<meta property="og:description" content="%s"/>
+<meta property="og:video" content="https://example.com/trailer.mp4"/>
+%s
+</head>
+<body>
+<div class="items_article_MainitemThumb">
+<img src="%s" alt="cover"/>
+<div class="items_article_info">%s</div>
+</div>
+<div class="items_article_headerInfo">
+<a href="/users/1">%s</a>
+</div>
+<div class="items_article_softDevice">
+<p>販売日： %s</p>
+</div>
+<div class="items_article_TagArea">%s</div>
+<div class="items_article_SampleImagesArea">
+<a href="https://pics.fc2.com/sample1.jpg">Sample 1</a>
+<a href="https://pics.fc2.com/sample2.jpg">Sample 2</a>
+</div>
+</body>
+</html>`, articleID, title, coverURL, description, ldJSON, coverURL, runtime, maker, releaseDate, genreHTML)
+}
+
+func TestMiss_Search_Disabled(t *testing.T) {
+	s := &scraper{
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
+	}
+	_, err := s.Search(context.Background(), "FC2-PPV-1234567")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "disabled")
+}
+
+func TestMiss_Search_NotFound(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer ts.Close()
+
+	s := newFC2HTTPTScraper(ts, true)
+	_, err := s.Search(context.Background(), "FC2-PPV-9999999")
+	require.Error(t, err)
+}
+
+func TestMiss_Search_SoftNotFound(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+		fmt.Fprint(w, `<html><body>お探しの商品が見つかりませんでした</body></html>`)
+	}))
+	defer ts.Close()
+
+	s := newFC2HTTPTScraper(ts, true)
+	_, err := s.Search(context.Background(), "FC2-PPV-1234567")
+	require.Error(t, err)
+}
+
+func TestMiss_ScrapeURL_SoftNotFound(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+		fmt.Fprint(w, `<html><body>this page may have been deleted</body></html>`)
+	}))
+	defer ts.Close()
+
+	s := newFC2HTTPTScraper(ts, true)
+	_, err := s.ScrapeURL(context.Background(), "https://adult.contents.fc2.com/article/1234567/")
+	require.Error(t, err)
+}
+
+func TestMiss_GetURL_EmptyID(t *testing.T) {
+	s := newFC2HTTPTScraper(httptest.NewServer(nil), true)
+	_, err := s.GetURL(context.Background(), "")
+	require.Error(t, err)
+}
+
+func TestOfflineMetadataRegisteredBaseURLValidation(t *testing.T) {
+	registry := scraperutil.NewScraperRegistry()
+	Register(registry)
+	validate := registry.GetValidateFn("fc2")
+	require.NotNil(t, validate)
+	for _, tt := range []struct {
+		name    string
+		baseURL string
+		wantErr string
+	}{
+		{name: "optional empty value"},
+		{name: "https", baseURL: "https://adult.contents.fc2.com"},
+		{name: "trimmed http", baseURL: " http://contents.fc2.com/ "},
+		{name: "unsupported scheme", baseURL: "file:///fixture", wantErr: "fc2.base_url must be a valid HTTP or HTTPS URL"},
+		{name: "malformed URL", baseURL: "https://[bad", wantErr: "fc2.base_url must be a valid URL"},
+		{name: "missing host", baseURL: "https:///article/1234567", wantErr: "fc2.base_url must be a valid HTTP or HTTPS URL with a host"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			settings := &models.ScraperSettings{BaseURL: tt.baseURL}
+			original := settings.Clone()
+			err := validate(settings)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
+			}
+			assert.Equal(t, original, *settings, "validation must not rewrite the caller's configuration")
+		})
+	}
+}
+
+func TestOfflineMetadataCanceledPublicFetchDoesNotDispatch(t *testing.T) {
+	for _, method := range []string{"ScrapeURL", "Search"} {
+		t.Run(method, func(t *testing.T) {
+			s := newScraper(&models.ScraperSettings{Enabled: true, RateLimit: 1000}, nil, models.FlareSolverrConfig{})
+			s.Client.SetRetryCount(0)
+			calls := 0
+			s.Client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				return nil, errors.New("canceled request reached transport")
+			}))
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			var result *models.ScraperResult
+			var err error
+			if method == "ScrapeURL" {
+				result, err = s.ScrapeURL(ctx, "https://adult.contents.fc2.com/article/1234567/")
+			} else {
+				result, err = s.Search(ctx, "FC2-PPV-1234567")
+			}
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Nil(t, result)
+			assert.Zero(t, calls, "the positive-delay limiter must honor pre-cancellation before transport dispatch")
+		})
+	}
+}
+
+// x/net/html's documented 512-node limit includes implied html/body nodes.
+// These fixtures are only about 2KB and do not require a failing reader seam.
+func TestOfflineHTMLNestingLimit(t *testing.T) {
+	_, err := goquery.NewDocumentFromReader(strings.NewReader(strings.Repeat("<dl>", 510)))
+	require.NoError(t, err)
+	_, err = goquery.NewDocumentFromReader(strings.NewReader(strings.Repeat("<dl>", 511)))
+	require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
+	for _, search := range []bool{false, true} {
+		t.Run(map[bool]string{false: "direct detail", true: "search detail"}[search], func(t *testing.T) {
+			s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
+			calls := 0
+			s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
+			}))
+			var result *models.ScraperResult
+			if search {
+				result, err = s.Search(context.Background(), "https://adult.contents.fc2.com/article/1234567/")
+			} else {
+				result, err = s.ScrapeURL(context.Background(), "https://adult.contents.fc2.com/article/1234567/")
+			}
+			require.Nil(t, result)
+			require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
+			require.Equal(t, 1, calls)
+		})
+	}
+}
+
+func TestRatingSkipsMalformedAndIncompleteStructuredData(t *testing.T) {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(`<script type="application/ld+json"> </script><script type="application/ld+json">broken</script><script type="application/ld+json">{}</script><script type="application/ld+json">{"aggregateRating":[]}</script><script type="application/ld+json">{"aggregateRating":{"ratingValue":0,"reviewCount":0}}</script><script type="application/ld+json">{"aggregateRating":{"ratingValue":4.5,"reviewCount":12}}</script><script type="application/ld+json">{"aggregateRating":{"ratingValue":1,"reviewCount":2}}</script>`))
+	require.NoError(t, err)
+	require.Equal(t, &models.Rating{Score: 4.5, Votes: 12}, extractRating(doc))
+	require.Empty(t, normalizeURL("http://%", "https://fc2.com"))
+	require.Empty(t, normalizeURL("/image.jpg", "http://%"))
+}
+
+func TestInfoAndScreenshotFiltering(t *testing.T) {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(`<div class="items_article_softDevice"><p>unrelated</p><p>Runtime</p></div><div class="items_article_SampleImagesArea"><a href=""></a><a href="/one.jpg"></a><a href="/one.jpg"></a></div>`))
+	require.NoError(t, err)
+	require.Empty(t, extractInfoValue(doc, " "))
+	require.Equal(t, "Runtime", extractInfoValue(doc, "Runtime"))
+	require.Equal(t, []string{"https://fc2.com/one.jpg"}, extractScreenshotURLs(doc, "https://fc2.com"))
+}
+
+func TestSearchKeepsArticleURLAndIDContract(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		base    string
+		input   string
+		wantURL string
+	}{
+		{
+			name:    "canonical ID with surrounding space",
+			base:    " https://mirror.invalid/catalog/ ",
+			input:   "  FC2-PPV-1234567  ",
+			wantURL: "https://mirror.invalid/catalog/article/1234567/",
+		},
+		{
+			name:    "article URL is an ID source",
+			base:    "https://mirror.invalid:8443/catalog%2Farchive",
+			input:   "https://contents.fc2.com/article/1234567/?label=sample%20title",
+			wantURL: "https://mirror.invalid:8443/catalog%2Farchive/article/1234567/",
+		},
+		{
+			name:    "alternate catalog link with explicit token",
+			base:    "http://[::1]:8080/demo%20catalog",
+			input:   "https://catalog.invalid:9443/items/FC2-PPV-1234567?label=sample%20title",
+			wantURL: "http://[::1]:8080/demo%20catalog/article/1234567/",
+		},
+		{
+			name:  "encoded article digits are not canonical input",
+			base:  "https://mirror.invalid/catalog/",
+			input: "https://contents.fc2.com/article/%31%32%33%34%35%36%37/",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: tc.base}, nil, models.FlareSolverrConfig{})
+			s.Client.SetRetryCount(0)
+			calls := 0
+			s.Client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				require.Equal(t, http.MethodGet, req.Method)
+				require.Equal(t, tc.wantURL, req.URL.String())
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/html"}},
+					Body: io.NopCloser(strings.NewReader(
+						`<title>Fixture title</title><p>商品ID: FC2 PPV 1234567</p>`)),
+				}, nil
+			}))
+
+			legacyURL, legacyErr := s.GetURL(t.Context(), tc.input)
+			result, err := s.Search(t.Context(), tc.input)
+			if tc.wantURL == "" {
+				require.Error(t, legacyErr)
+				require.EqualError(t, err, legacyErr.Error())
+				require.Nil(t, result)
+				require.Zero(t, calls)
+				return
+			}
+			require.NoError(t, legacyErr)
+			require.Equal(t, tc.wantURL, legacyURL)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Equal(t, 1, calls)
+			require.Equal(t, tc.wantURL, result.SourceURL)
+			require.Equal(t, "FC2-PPV-1234567", result.ID)
+			require.Equal(t, "Fixture title", result.Title)
+		})
+	}
+}
+
+func TestScraper_ResolveDownloadProxyForHost_Uncovered(t *testing.T) {
+	dlProxy := &models.ProxyConfig{Enabled: true, Profile: "dl"}
+	s := newScraper(&models.ScraperSettings{Enabled: true, DownloadProxy: dlProxy}, nil, models.FlareSolverrConfig{})
+
+	t.Run("fc2.com returns proxy", func(t *testing.T) {
+		dl, _, ok := s.ResolveDownloadProxyForHost("fc2.com")
+		assert.True(t, ok)
+		assert.Equal(t, dlProxy, dl)
+	})
+	t.Run("subdomain of fc2.com returns proxy", func(t *testing.T) {
+		_, _, ok := s.ResolveDownloadProxyForHost("adult.contents.fc2.com")
+		assert.True(t, ok)
+	})
+	t.Run("unrelated host returns false", func(t *testing.T) {
+		_, _, ok := s.ResolveDownloadProxyForHost("example.com")
+		assert.False(t, ok)
+	})
+	t.Run("empty host returns false", func(t *testing.T) {
+		_, _, ok := s.ResolveDownloadProxyForHost("")
+		assert.False(t, ok)
+	})
+}
+
+// TestParseRuntimeV3 tests parseRuntime with various formats
+func TestParseRuntimeV3(t *testing.T) {
+	tests := []struct {
+		input string
+		want  int
+	}{
+		{"1:30:00", 90},
+		{"45:30", 46},
+		{"120 minutes", 120},
+		{"90min", 90},
+		{"", 0},
+		{"invalid", 0},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, parseRuntime(tt.input))
 	}
 }

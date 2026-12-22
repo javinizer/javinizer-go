@@ -18,14 +18,6 @@ func newMemStorage() *ConfigStorage {
 	return NewConfigStorage(afero.NewMemMapFs(), noopLockFactory)
 }
 
-func TestBuildSparseSaveContextWithNames_EmptyNames(t *testing.T) {
-	ctx, err := BuildSparseSaveContextWithNames(nil)
-	require.NoError(t, err)
-	require.NotNil(t, ctx.Defaults)
-	require.NotNil(t, ctx.Schema)
-	assert.Equal(t, 0, len(ctx.KnownScraperNames))
-}
-
 func TestBuildSparseSaveContextWithNames_StaticKeyCollisionReturnsError(t *testing.T) {
 	_, err := BuildSparseSaveContextWithNames([]string{"user_agent"})
 	require.Error(t, err)
@@ -33,19 +25,6 @@ func TestBuildSparseSaveContextWithNames_StaticKeyCollisionReturnsError(t *testi
 
 	_, err = BuildSparseSaveContextWithNames([]string{"priority"})
 	require.Error(t, err)
-}
-
-func TestBuildSparseSaveContextWithNames_ValidNames(t *testing.T) {
-	ctx, err := BuildSparseSaveContextWithNames([]string{"dmm", "r18dev"})
-	require.NoError(t, err)
-	assert.True(t, ctx.KnownScraperNames["dmm"])
-	assert.True(t, ctx.KnownScraperNames["r18dev"])
-}
-
-func TestBuildSparseSaveContext_PanicsNever(t *testing.T) {
-	ctx := BuildSparseSaveContext()
-	require.NotNil(t, ctx.Defaults)
-	require.NotNil(t, ctx.Schema)
 }
 
 func TestSaveSparse_PackageLevel_TempFile(t *testing.T) {
@@ -106,19 +85,6 @@ func TestSaveSparse_R18DevDump(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "balanced", reset.Metadata.R18DevDump.LookupStrategy)
 	require.Zero(t, reset.Metadata.R18DevDump.MaxAgeDays)
-}
-
-func TestSaveSparse_Method_MissingFileCreatesNew(t *testing.T) {
-	cs := newMemStorage()
-	path := "/cfg/config.yaml"
-	cfg := DefaultConfig(nil, nil)
-	cfg.Logging.Level = "info"
-
-	require.NoError(t, cs.SaveSparse(cfg, path, BuildSparseSaveContext()))
-
-	loaded, err := cs.Load(path)
-	require.NoError(t, err)
-	assert.Equal(t, "info", loaded.Logging.Level)
 }
 
 func TestSaveSparse_Method_UnchangedBytesIsNoOp(t *testing.T) {

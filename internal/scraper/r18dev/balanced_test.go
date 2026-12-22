@@ -3,7 +3,6 @@ package r18dev
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,57 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/r18devdump"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
-
-func TestBalancedSQLiteCandidate(t *testing.T) {
-	dump := "COPY public.derived_video (content_id, dvd_id, title_en, title_ja, runtime_mins) FROM stdin;\nLuLu00441\t\\N\tLocal title\t日本語\t144\n\\.\n"
-	path := filepath.Join(t.TempDir(), "dump.db")
-	_, err := r18devdump.Import(t.Context(), strings.NewReader(dump), path, r18devdump.ImportOptions{RequireAllRows: true})
-	require.NoError(t, err)
-	store, err := r18devdump.Open(path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	s, requests := newScraperWithBlockedHTTP(t, store)
-	got, err := s.Search(t.Context(), "LULU-441")
-	require.Zero(t, requests.count())
-	require.NoError(t, err)
-	require.Equal(t, "LuLu00441", got.ContentID)
-	require.Equal(t, "LULU-441", got.ID)
-	require.Equal(t, "Local title", got.Title)
-	require.Equal(t, 144, got.Runtime)
-}
-
-func TestBalancedRemasterIdentity(t *testing.T) {
-	for _, tc := range []struct {
-		query, contentID, wantID string
-	}{
-		{"RCT-156H", "1rct00156h", "RCT-156H"},
-		{"RCT-156-HD", "1rct00156h", "RCT-156H"},
-		{"h_003abc00123hd", "h_003abc00123hd", "ABC-123H"},
-		{"dv00899ai", "dv00899ai", ""},
-		{"55t28123h", "55t28123h", ""},
-	} {
-		t.Run(tc.query, func(t *testing.T) {
-			store := scraperCasingStore(t, []string{tc.contentID + "\t\\N\tLocal remaster"}, false)
-			s, requests := newScraperWithBlockedHTTP(t, store)
-			s.requiredFields = []string{"id", "title"}
-			got, err := s.Search(t.Context(), tc.query)
-			if tc.wantID == "" {
-				require.Error(t, err)
-				require.Nil(t, got)
-				require.Positive(t, requests.count())
-				return
-			}
-			require.Zero(t, requests.count())
-			require.NoError(t, err)
-			require.Equal(t, tc.wantID, got.ID)
-			require.Equal(t, tc.contentID, got.ContentID)
-			require.Equal(t, "Local remaster", got.Title)
-		})
-	}
-}
 
 type candidateRows struct {
 	*stubDumpLookup

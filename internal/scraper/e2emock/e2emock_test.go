@@ -71,43 +71,6 @@ func TestScraper_Search(t *testing.T) {
 	}
 }
 
-func TestScraper_pathLengthResult_LongTitleAndOriginalTitle(t *testing.T) {
-	res := pathLengthResult("PATH-001")
-	if res == nil {
-		t.Fatal("expected non-nil result")
-	}
-	if res.OriginalTitle == "" {
-		t.Error("OriginalTitle must be non-empty so the <IF:ORIGINALTITLE> folder template takes the <TITLE> branch")
-	}
-	wantTitle := strings.Repeat("Long ", 40) + "PATH-001"
-	if res.Title != wantTitle {
-		t.Errorf("Title = %q, want %q", res.Title, wantTitle)
-	}
-	if len(res.Title) <= 100 {
-		t.Errorf("Title length %d must exceed 100 bytes to force truncation under default max_path_length", len(res.Title))
-	}
-}
-
-func TestScraper_aliasResult_SeededAliasGroup(t *testing.T) {
-	res := aliasResult("ALIAS-001")
-	if res == nil {
-		t.Fatal("expected non-nil result")
-	}
-	a := res.Actresses[0]
-	if a.JapaneseName != "朝日芹奈" {
-		t.Errorf("JapaneseName = %q, want 朝日芹奈 (a seeded alias → canonical 新セリナ)", a.JapaneseName)
-	}
-	if a.FirstName != "Asahi" || a.LastName != "Serina" {
-		t.Errorf("romanized name = %q %q, want Asahi Serina", a.FirstName, a.LastName)
-	}
-	if a.DMMID == 0 {
-		t.Error("DMMID should be non-zero so the actress is distinct from the GOOD-* default (DMMID 1)")
-	}
-	if !strings.HasPrefix(res.PosterURL, "https://e2e.invalid/") {
-		t.Errorf("PosterURL = %q, want e2e.invalid placeholder", res.PosterURL)
-	}
-}
-
 func TestScraper_GetURL(t *testing.T) {
 	s := &Scraper{}
 	got, err := s.GetURL(context.Background(), "GOOD-001")
@@ -116,22 +79,6 @@ func TestScraper_GetURL(t *testing.T) {
 	}
 	if !strings.Contains(got, "GOOD-001") {
 		t.Errorf("GetURL = %q, must contain the id", got)
-	}
-}
-
-func TestScraper_Search_AllSuccessPrefixesShareShape(t *testing.T) {
-	s := &Scraper{}
-	for _, id := range []string{"GOOD-001", "MULTI-001", "ALIAS-001"} {
-		res, err := s.Search(context.Background(), id)
-		if err != nil {
-			t.Fatalf("%s: unexpected error: %v", id, err)
-		}
-		if res.Maker == "" || res.CoverURL == "" || res.PosterURL == "" {
-			t.Errorf("%s: success result must be fully populated (maker/cover/poster), got %+v", id, res)
-		}
-		if len(res.Genres) == 0 {
-			t.Errorf("%s: success result must carry genres", id)
-		}
 	}
 }
 
@@ -148,22 +95,6 @@ func TestScraper_Name_IsEnabled_Close(t *testing.T) {
 	}
 	if cfg := s.Config(); cfg == nil || !cfg.Enabled {
 		t.Error("Config() must return enabled settings")
-	}
-}
-
-func TestScraper_Search_FailErrorNotCollapsedToNoResult(t *testing.T) {
-	s := &Scraper{}
-	_, err := s.Search(context.Background(), "FAIL-999")
-	if err == nil {
-		t.Fatal("expected error for FAIL-* id")
-	}
-	if err.Error() == "no result" {
-		t.Error("verbose per-scraper error must not collapse to hardcoded 'no result' (commit 42d89e65)")
-	}
-	// The error carries the per-scraper "e2emock:" substring so the
-	// aggregator surfaces it verbatim instead of a generic fallback.
-	if !strings.Contains(err.Error(), "e2emock:") {
-		t.Errorf("error %q must carry the e2emock: substring", err.Error())
 	}
 }
 

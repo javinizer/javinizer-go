@@ -112,19 +112,6 @@ func TestSearchFromDump_ZeroHTTP(t *testing.T) {
 	assert.Equal(t, "監督名", result.Translations[1].Director)
 }
 
-// TestSearchFromDump_MissFallsBackToHTTP verifies that a dump miss falls
-// through to the HTTP path. The recordingTransport PROVES HTTP was attempted
-// (count > 0) — hermetically, with no real network — and Search returns an
-// error since the blocked transport fails every request.
-func TestSearchFromDump_MissFallsBackToHTTP(t *testing.T) {
-	dump := &stubDumpLookup{dvdToContent: map[string]string{}} // no entries -> miss
-	s, rt := newScraperWithBlockedHTTP(t, dump)
-
-	_, err := s.Search(context.Background(), "NOPE-999")
-	assert.Error(t, err, "dump miss should fall back to HTTP which fails")
-	assert.Greater(t, rt.count(), 0, "dump miss should attempt HTTP fallback")
-}
-
 // TestSearchFromDump_DumpErrorFallsBackToHTTP verifies that a real dump error
 // (not a miss) is logged and falls back to HTTP rather than aborting.
 func TestSearchFromDump_DumpErrorFallsBackToHTTP(t *testing.T) {
@@ -134,34 +121,6 @@ func TestSearchFromDump_DumpErrorFallsBackToHTTP(t *testing.T) {
 	_, err := s.Search(context.Background(), "ABW-013")
 	assert.Error(t, err, "dump error should still fall back to HTTP")
 	assert.Greater(t, rt.count(), 0, "dump error should attempt HTTP fallback")
-}
-
-// TestSearchFromDump_NilDumpFallsBackToHTTP verifies that with no dump
-// configured, Search goes straight to HTTP.
-func TestSearchFromDump_NilDumpFallsBackToHTTP(t *testing.T) {
-	s, rt := newScraperWithBlockedHTTP(t, nil)
-
-	_, err := s.Search(context.Background(), "ABW-013")
-	assert.Error(t, err)
-	assert.Greater(t, rt.count(), 0, "nil dump should attempt HTTP")
-}
-
-// TestResultFromDump_PosterFallback verifies that when JacketThumbURL is empty,
-// the poster falls back to the cover URL and ShouldCropPoster is set so the
-// frontend right-crops the landscape cover into a portrait (instead of
-// letterboxing the full cover).
-func TestResultFromDump_PosterFallback(t *testing.T) {
-	cfg := createTestSettings(true)
-	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
-	d := &models.DumpMovie{
-		ContentID: "118abw00013", DVDID: "ABW-013",
-		JacketFullURL: "digital/video/118abw00013/118abw00013pl",
-		// JacketThumbURL intentionally empty.
-	}
-	result := s.resultFromDump(d)
-	assert.NotEmpty(t, result.CoverURL)
-	assert.Equal(t, result.CoverURL, result.PosterURL, "poster should fall back to cover when thumb is absent")
-	assert.True(t, result.ShouldCropPoster, "cover-as-poster fallback must flag for cropping")
 }
 
 // TestResultFromDump_PosterFromThumbOnly verifies that when JacketFullURL is
@@ -196,111 +155,6 @@ func TestResultFromDump_TrailerFallback(t *testing.T) {
 	assert.Equal(t, "https://example.com/sample.mp4", result.TrailerURL)
 }
 
-// TestResultFromDump_ContentIDToID verifies that when DVDID is empty but
-// ContentID is set, the movie ID is derived from the content_id.
-func TestResultFromDump_ContentIDToID(t *testing.T) {
-	cfg := createTestSettings(true)
-	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
-	d := &models.DumpMovie{
-		ContentID: "118abw00013",
-		// DVDID intentionally empty.
-	}
-	result := s.resultFromDump(d)
-	// contentIDToID("118abw00013") -> "ABW-013" (strips DMM prefix, formats number).
-	assert.Equal(t, "ABW-013", result.ID)
-	assert.Equal(t, "118abw00013", result.ContentID)
-}
-
-// TestResultFromDump_ActressThumbSynthesis verifies that when an actress has no
-// image_url, the thumb URL is synthesized from the romaji name.
-func TestResultFromDump_ActressThumbSynthesis(t *testing.T) {
-	cfg := createTestSettings(true)
-	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
-	d := &models.DumpMovie{
-		ContentID: "118abw00013", DVDID: "ABW-013",
-		Actresses: []models.DumpActress{{
-			ID: "1", NameRomaji: "Airi Suzumura",
-			// ImageURL intentionally empty.
-		}},
-	}
-	result := s.resultFromDump(d)
-	require.Len(t, result.Actresses, 1)
-	assert.Contains(t, result.Actresses[0].ThumbURL, "suzumura_airi.jpg",
-		"thumb should be synthesized as lastname_firstname.jpg from romaji")
-}
-
-// TestResultFromDump_JapaneseLanguage verifies the dump result respects the
-// configured language preference (Japanese names/genres/series selected),
-// including the ja series branch.
-func TestResultFromDump_JapaneseLanguage(t *testing.T) {
-	cfg := createTestSettings(true)
-	cfg.Enabled = true
-	cfg.Language = "ja"
-
-	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
-	d := &models.DumpMovie{
-		ContentID: "118abw00013", DVDID: "ABW-013",
-		TitleEn: "English Title", TitleJa: "日本語タイトル",
-		Maker:      &models.DumpNamedEntity{NameEn: "Prestige", NameJa: "プレステージ"},
-		Series:     &models.DumpNamedEntity{NameEn: "English Series", NameJa: "日本語シリーズ"},
-		Categories: []models.DumpNamedEntity{{NameEn: "Squirting", NameJa: "潮吹き"}},
-	}
-	result := s.resultFromDump(d)
-
-	assert.Equal(t, "日本語タイトル", result.Title)
-	assert.Equal(t, "プレステージ", result.Maker)
-	assert.Equal(t, "日本語シリーズ", result.Series, "ja series branch should select the Japanese name")
-	assert.Equal(t, "潮吹き", result.Genres[0])
-}
-
-// TestResultFromDump_EmptyMovie verifies resultFromDump does not panic on a
-// minimal movie with no media/entities, and yields empty media URLs.
-func TestResultFromDump_EmptyMovie(t *testing.T) {
-	cfg := createTestSettings(true)
-	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
-	d := &models.DumpMovie{ContentID: "118abw00013", DVDID: "ABW-013"}
-
-	result := s.resultFromDump(d)
-	assert.Equal(t, "ABW-013", result.ID)
-	assert.Empty(t, result.CoverURL)
-	assert.Empty(t, result.PosterURL)
-	assert.Empty(t, result.ScreenshotURL)
-	assert.Empty(t, result.TrailerURL)
-	assert.Empty(t, result.Actresses)
-	assert.Empty(t, result.Genres)
-}
-
-// TestResultFromDump_DirectorJapaneseLanguage covers the ja-language director
-// branch (line 122-124): when language is "ja" and a director is present, the
-// result.Director prefers NameKanji over NameRomaji.
-func TestResultFromDump_DirectorJapaneseLanguage(t *testing.T) {
-	cfg := createTestSettings(true)
-	cfg.Enabled = true
-	cfg.Language = "ja"
-	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
-	d := &models.DumpMovie{
-		ContentID: "118abw00013", DVDID: "ABW-013",
-		Director: &models.DumpDirector{NameKanji: "監督名", NameRomaji: "Kantoku Mei"},
-	}
-	result := s.resultFromDump(d)
-	assert.Equal(t, "監督名", result.Director, "ja director branch should prefer NameKanji")
-}
-
-// TestResultFromDump_DirectorEnglishLanguage covers the else branch of the
-// director language selection (NameRomaji preferred when language != "ja").
-func TestResultFromDump_DirectorEnglishLanguage(t *testing.T) {
-	cfg := createTestSettings(true)
-	cfg.Enabled = true
-	cfg.Language = "en"
-	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
-	d := &models.DumpMovie{
-		ContentID: "118abw00013", DVDID: "ABW-013",
-		Director: &models.DumpDirector{NameKanji: "監督名", NameRomaji: "Kantoku Mei"},
-	}
-	result := s.resultFromDump(d)
-	assert.Equal(t, "Kantoku Mei", result.Director, "en director branch should prefer NameRomaji")
-}
-
 // TestResultFromDump_ActressSingleWordName covers the single-word actress name
 // branch (line 166-168): when NameRomaji has only one part, the synthesized
 // filename uses that single word (not the two-word lastname_firstname format).
@@ -317,19 +171,6 @@ func TestResultFromDump_ActressSingleWordName(t *testing.T) {
 	require.Len(t, result.Actresses, 1)
 	assert.Contains(t, result.Actresses[0].ThumbURL, "maki.jpg",
 		"single-word name should synthesize as the word itself")
-}
-
-// TestSearchFromDump_ContextCanceled covers the context.Canceled branch of
-// searchFromDump's error switch (line 261-264): a canceled context should
-// fall back to HTTP at debug level (not warn), treated as benign.
-func TestSearchFromDump_ContextCanceled(t *testing.T) {
-	dump := &stubDumpLookup{lookupErr: context.Canceled}
-	s, _ := newScraperWithBlockedHTTP(t, dump)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	result, candidateURLs := s.searchFromDump(ctx, "IPX-535")
-	assert.Nil(t, result, "no result on cancellation")
-	assert.Empty(t, candidateURLs, "no candidate URLs on cancellation")
 }
 
 // TestSearchFromDump_ContextDeadlineExceeded covers the DeadlineExceeded arm

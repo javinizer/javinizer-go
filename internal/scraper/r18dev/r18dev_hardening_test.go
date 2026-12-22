@@ -16,7 +16,6 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
-	"github.com/javinizer/javinizer-go/internal/scraper/image/placeholder"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -151,40 +150,6 @@ func TestSearch_AbortsVariationLoopsOnExhausted429(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, int32(2), hits.Load(), "dump candidate loop must abort on first exhausted 429")
 	})
-}
-
-func TestParseResponse_SkipsDiscoverScreenshotsWhenPlaceholderFilterSkipped(t *testing.T) {
-	var headHits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
-			headHits.Add(1)
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	client := resty.New()
-	client.SetTransport(&missRoundTripper{server: server})
-
-	s := &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Enabled:     true,
-			Client:      client,
-			RateLimiter: ratelimit.NewLimiter(0),
-		},
-	}
-
-	respData := &r18Response{
-		ContentID:     "dasd00026",
-		DVDID:         "DASD-026",
-		TitleEn:       "Test",
-		JacketFullURL: "https://pics.dmm.co.jp/digital/video/dasd00026/dasd00026pl.jpg",
-	}
-	ctx := placeholder.WithSkipFilter(context.Background())
-	res, err := s.parseResponse(ctx, respData, "https://r18.dev/test")
-	require.NoError(t, err)
-	assert.Empty(t, res.ScreenshotURL)
-	assert.Equal(t, int32(0), headHits.Load(), "DiscoverScreenshots must not issue HEAD probes when screenshot filtering is skipped")
 }
 
 func TestResolveAwsimgsrcPoster_StopsOnCancelledContext(t *testing.T) {

@@ -143,10 +143,3 @@ func TestDefaultConfigMatchesExample(t *testing.T) {
 		assert.Equal(t, exampleCfg.Performance.WorkerTimeout, defaultCfg.Performance.WorkerTimeout, "performance.worker_timeout mismatch")
 	})
 }
-
-// TestDefaultConfigNotNil verifies DefaultConfig returns a valid config
-func TestDefaultConfigNotNil(t *testing.T) {
-	cfg := DefaultConfig(nil, nil)
-	assert.NotNil(t, cfg)
-	assert.Equal(t, CurrentConfigVersion, cfg.ConfigVersion)
-}

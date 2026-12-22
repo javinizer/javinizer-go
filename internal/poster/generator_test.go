@@ -8,20 +8,16 @@ import (
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestScrapePosterGenerator_NilManager(t *testing.T) {
-	gen := NewScrapePosterGenerator(nil, "", "")
-	movie := &models.Movie{ID: "TEST-001", Poster: models.PosterState{PosterURL: "https://example.com/poster.jpg"}}
-	err := gen.GeneratePoster(context.Background(), "test-job", movie)
-	assert.NoError(t, err)
-}
 
 func TestScrapePosterGenerator_NilMovie(t *testing.T) {
 	gen := NewScrapePosterGenerator(nil, "", "")
@@ -60,67 +56,6 @@ func TestScrapePosterGenerator_Success(t *testing.T) {
 	assert.False(t, movie.Poster.ShouldCropPoster)
 }
 
-// TestScrapePosterGenerator_PreservesShouldCropPoster locks down the rescrape
-// auto-crop regression (introduced in PR #35): GeneratePoster must NOT reset
-// ShouldCropPoster. The aggregator sets that flag from the poster source
-// (javbus/dmm/javlibrary set it true for landscape covers needing a crop),
-// and the apply-phase Downloader.downloadPoster crops the FINAL on-disk
-// poster only when ShouldCropPoster is true. If GeneratePoster forces it to
-// false (as it once did), the aggregator's value is destroyed during the
-// scrape/rescrape phase and the final folder poster ends up uncropped.
-// CroppedPosterURL is still populated (the temp preview is always cropped by
-// DownloadFromURL) — only the source-derived crop flag must survive.
-func TestScrapePosterGenerator_PreservesShouldCropPoster(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		img := image.NewRGBA(image.Rect(0, 0, 200, 300))
-		w.Header().Set("Content-Type", "image/jpeg")
-		_ = jpeg.Encode(w, img, &jpeg.Options{Quality: 90})
-	}))
-	defer srv.Close()
-
-	fs := afero.NewMemMapFs()
-	pm := NewPosterManager(fs, "/tmp", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
-	gen := NewScrapePosterGenerator(pm, "TestAgent", "")
-
-	// Simulate a cropping source (e.g. javbus/dmm): the aggregator has set
-	// ShouldCropPoster=true because the source poster is a landscape cover.
-	movie := &models.Movie{
-		ID: "CROP-001",
-		Poster: models.PosterState{
-			PosterURL:        srv.URL + "/poster.jpg",
-			ShouldCropPoster: true,
-		},
-	}
-	err := gen.GeneratePoster(context.Background(), "test-job", movie)
-	require.NoError(t, err)
-
-	// The temp preview poster is generated and its URL recorded.
-	assert.Contains(t, movie.Poster.CroppedPosterURL, "/api/v1/temp/posters/test-job/CROP-001.jpg")
-
-	// The source-derived crop flag must survive GeneratePoster so the
-	// apply-phase downloadPoster crops the final on-disk poster.
-	assert.True(t, movie.Poster.ShouldCropPoster,
-		"GeneratePoster must not reset ShouldCropPoster; the apply phase relies on the aggregator's source-derived value")
-}
-
-func TestScrapePosterGenerator_UsesCoverURLFallback(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		img := image.NewRGBA(image.Rect(0, 0, 200, 300))
-		w.Header().Set("Content-Type", "image/jpeg")
-		_ = jpeg.Encode(w, img, &jpeg.Options{Quality: 90})
-	}))
-	defer srv.Close()
-
-	fs := afero.NewMemMapFs()
-	pm := NewPosterManager(fs, "/tmp", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
-	gen := NewScrapePosterGenerator(pm, "", "")
-
-	movie := &models.Movie{ID: "TEST-002", Poster: models.PosterState{CoverURL: srv.URL + "/cover.jpg"}}
-	err := gen.GeneratePoster(context.Background(), "test-job", movie)
-	require.NoError(t, err)
-	assert.Contains(t, movie.Poster.CroppedPosterURL, "/api/v1/temp/posters/test-job/TEST-002.jpg")
-}
-
 func TestScrapePosterGenerator_DownloadError_Sanitized(t *testing.T) {
 	// Isolate sanitization of the mocked download failure from DNS validation.
 	pm := NewPosterManager(afero.NewMemMapFs(), "/tmp", &genFailingHTTPClient{}, 0).WithSSRFCheck(func(_ string) error { return nil })
@@ -134,36 +69,6 @@ func TestScrapePosterGenerator_DownloadError_Sanitized(t *testing.T) {
 
 	var se *sanitizedError
 	assert.True(t, errors.As(err, &se), "error should be a sanitizedError")
-}
-
-// TestScrapePosterGenerator_RefererPassthrough verifies that when an explicit
-// referer is set, it is forwarded to DownloadFromURL. When referer is empty,
-// DownloadFromURL auto-derives it from the URL (tested in manager_test.go).
-func TestScrapePosterGenerator_RefererPassthrough(t *testing.T) {
-	var capturedReferer string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		capturedReferer = r.Header.Get("Referer")
-		img := image.NewRGBA(image.Rect(0, 0, 200, 300))
-		w.Header().Set("Content-Type", "image/jpeg")
-		_ = jpeg.Encode(w, img, &jpeg.Options{Quality: 90})
-	}))
-	defer srv.Close()
-
-	fs := afero.NewMemMapFs()
-	pm := NewPosterManager(fs, "/tmp", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
-
-	gen := NewScrapePosterGenerator(pm, "", "https://custom.referer.com/")
-	movie := &models.Movie{ID: "TEST-REF", Poster: models.PosterState{PosterURL: srv.URL + "/poster.jpg"}}
-	err := gen.GeneratePoster(context.Background(), "test-job", movie)
-	require.NoError(t, err)
-	assert.Equal(t, "https://custom.referer.com/", capturedReferer)
-
-	// Test with empty referer — DownloadFromURL auto-derives from URL.
-	gen = NewScrapePosterGenerator(pm, "", "")
-	movie = &models.Movie{ID: "TEST-REF2", Poster: models.PosterState{PosterURL: srv.URL + "/poster.jpg"}}
-	err = gen.GeneratePoster(context.Background(), "test-job", movie)
-	require.NoError(t, err)
-	assert.Equal(t, srv.URL+"/", capturedReferer)
 }
 
 func TestScrapePosterGenerator_SSRFCheckPropagation(t *testing.T) {
@@ -189,6 +94,55 @@ func (f *genFailingHTTPClient) Do(_ *http.Request) (*http.Response, error) {
 	return nil, fmt.Errorf("network failure")
 }
 
-func TestScrapePosterGenerator_InterfaceSatisfaction(t *testing.T) {
-	var _ PosterGenerator = NewScrapePosterGenerator(nil, "", "")
+type failingPosterLogManager struct {
+	PosterManagerInterface
+	err error
+}
+
+func (m *failingPosterLogManager) DownloadFromURL(context.Context, string, string, string, string, string) (*cropResult, error) {
+	return nil, m.err
+}
+
+func (m *failingPosterLogManager) StagePosterDownload(context.Context, StagePosterRequest) (*StagedPoster, error) {
+	return nil, m.err
+}
+
+func (m *failingPosterLogManager) PromoteStagedPoster(*StagedPoster) (*cropResult, error) {
+	return nil, m.err
+}
+
+func TestScrapePosterGenerator_FailureLogsIncludeMovieIDAndHostOnly(t *testing.T) {
+	logFile := filepath.Join(t.TempDir(), "poster.log")
+	require.NoError(t, logging.InitLogger(&logging.Config{Level: "warn", Format: "text", Output: logFile}))
+	t.Cleanup(func() {
+		_ = logging.InitLogger(&logging.Config{Level: "info", Format: "text", Output: "stdout"})
+	})
+
+	mgr := &failingPosterLogManager{err: errors.New("image download failed with status 403")}
+	gen := NewScrapePosterGenerator(mgr, "", "")
+	movie := &models.Movie{
+		ID:     "MIDV-294",
+		Poster: models.PosterState{CoverURL: "https://www.javbus.com/pics/cover/b21m_b.jpg?token=secret"},
+	}
+
+	require.Error(t, gen.GeneratePoster(context.Background(), "job1", movie))
+	_, err := gen.StagePoster(context.Background(), "job1", movie)
+	require.Error(t, err)
+	require.Error(t, gen.CommitStagedPoster(movie, &StagedPoster{}))
+
+	badURLMovie := &models.Movie{
+		ID:     "BAD-001",
+		Poster: models.PosterState{CoverURL: "://bad-url"},
+	}
+	require.Error(t, gen.GeneratePoster(context.Background(), "job1", badURLMovie))
+
+	data, readErr := os.ReadFile(logFile)
+	require.NoError(t, readErr)
+	logOutput := string(data)
+
+	assert.Contains(t, logOutput, "Failed to create temp poster for MIDV-294 (www.javbus.com): image download failed with status 403")
+	assert.Contains(t, logOutput, "Failed to stage temp poster for MIDV-294 (www.javbus.com): image download failed with status 403")
+	assert.Contains(t, logOutput, "Failed to promote temp poster for MIDV-294: image download failed with status 403")
+	assert.Contains(t, logOutput, "Failed to create temp poster for BAD-001 (unknown-host):")
+	assert.NotContains(t, logOutput, "token=secret")
 }

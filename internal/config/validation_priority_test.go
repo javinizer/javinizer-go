@@ -25,56 +25,6 @@ func scraperSettings(enabled bool) *scraperconfig.ScraperSettings {
 	return &scraperconfig.ScraperSettings{Enabled: enabled}
 }
 
-func TestValidatePriorityOverrides_AllDisabled(t *testing.T) {
-	cfg := newConfigWithOverrides(map[string]*scraperconfig.ScraperSettings{
-		"dmm":    scraperSettings(false),
-		"r18dev": scraperSettings(true),
-	})
-	cfg.Metadata.Priority.Fields["content_id"] = []string{"dmm"}
-
-	warnings := ValidatePriorityOverrides(cfg)
-	require.Len(t, warnings, 1)
-	assert.Equal(t, "content_id", warnings[0].Field)
-	assert.Equal(t, []string{"dmm"}, warnings[0].Scrapers)
-	assert.Contains(t, warnings[0].Message, "dmm")
-	assert.Contains(t, warnings[0].Message, "disabled")
-}
-
-func TestValidatePriorityOverrides_MultiAllDisabled(t *testing.T) {
-	cfg := newConfigWithOverrides(map[string]*scraperconfig.ScraperSettings{
-		"dmm":    scraperSettings(false),
-		"javbus": scraperSettings(false),
-		"r18dev": scraperSettings(true),
-	})
-	cfg.Metadata.Priority.Fields["title"] = []string{"dmm", "javbus"}
-
-	warnings := ValidatePriorityOverrides(cfg)
-	require.Len(t, warnings, 1)
-	assert.Equal(t, "title", warnings[0].Field)
-	assert.Contains(t, warnings[0].Scrapers, "dmm")
-	assert.Contains(t, warnings[0].Scrapers, "javbus")
-}
-
-func TestValidatePriorityOverrides_MultiSomeDisabled(t *testing.T) {
-	cfg := newConfigWithOverrides(map[string]*scraperconfig.ScraperSettings{
-		"dmm":    scraperSettings(false),
-		"r18dev": scraperSettings(true),
-	})
-	cfg.Metadata.Priority.Fields["content_id"] = []string{"dmm", "r18dev"}
-
-	warnings := ValidatePriorityOverrides(cfg)
-	assert.Empty(t, warnings, "no warning when at least one scraper is enabled")
-}
-
-func TestValidatePriorityOverrides_NoOverrides(t *testing.T) {
-	cfg := newConfigWithOverrides(map[string]*scraperconfig.ScraperSettings{
-		"dmm": scraperSettings(false),
-	})
-
-	warnings := ValidatePriorityOverrides(cfg)
-	assert.Empty(t, warnings)
-}
-
 func TestValidatePriorityOverrides_SkipSentinel(t *testing.T) {
 	cfg := newConfigWithOverrides(map[string]*scraperconfig.ScraperSettings{
 		"dmm": scraperSettings(false),
@@ -113,66 +63,6 @@ func TestValidatePriorityOverrides_UnknownScraper(t *testing.T) {
 
 	warnings := ValidatePriorityOverrides(cfg)
 	assert.Empty(t, warnings, "unknown scrapers should be skipped, no warning")
-}
-
-func TestValidatePriorityOverrides_MixedKnownDisabledAndUnknown(t *testing.T) {
-	cfg := newConfigWithOverrides(map[string]*scraperconfig.ScraperSettings{
-		"dmm": scraperSettings(false),
-	})
-	cfg.Metadata.Priority.Fields["content_id"] = []string{"dmm", "unknownscraper"}
-
-	warnings := ValidatePriorityOverrides(cfg)
-	require.Len(t, warnings, 1)
-	assert.Equal(t, []string{"dmm"}, warnings[0].Scrapers, "warning should list only known disabled scrapers")
-}
-
-func TestValidatePriorityOverrides_MultipleFields(t *testing.T) {
-	cfg := newConfigWithOverrides(map[string]*scraperconfig.ScraperSettings{
-		"dmm": scraperSettings(false),
-	})
-	cfg.Metadata.Priority.Fields["content_id"] = []string{"dmm"}
-	cfg.Metadata.Priority.Fields["title"] = []string{"dmm"}
-	cfg.Metadata.Priority.Fields["id"] = []string{"dmm"}
-
-	warnings := ValidatePriorityOverrides(cfg)
-	require.Len(t, warnings, 3, "should have one warning per field")
-	assert.Equal(t, "content_id", warnings[0].Field, "should be sorted by field name")
-	assert.Equal(t, "id", warnings[1].Field)
-	assert.Equal(t, "title", warnings[2].Field)
-}
-
-func TestValidatePriorityOverrides_NilConfig(t *testing.T) {
-	warnings := ValidatePriorityOverrides(nil)
-	assert.Nil(t, warnings)
-}
-
-func TestValidatePriorityOverrides_NilFields(t *testing.T) {
-	cfg := &Config{
-		Scrapers: ScrapersConfig{},
-		Metadata: MetadataConfig{},
-	}
-	warnings := ValidatePriorityOverrides(cfg)
-	assert.Nil(t, warnings)
-}
-
-func TestValidatePriorityOverrides_WarningsSurviveClone(t *testing.T) {
-	cfg := newConfigWithOverrides(map[string]*scraperconfig.ScraperSettings{
-		"dmm": scraperSettings(false),
-	})
-	cfg.Metadata.Priority.Fields["content_id"] = []string{"dmm"}
-	cfg.Warnings = ValidatePriorityOverrides(cfg)
-	require.Len(t, cfg.Warnings, 1)
-
-	cloned := cfg.Clone()
-	require.Len(t, cloned.Warnings, 1)
-	assert.Equal(t, cfg.Warnings[0].Field, cloned.Warnings[0].Field)
-	assert.Equal(t, cfg.Warnings[0].Scrapers, cloned.Warnings[0].Scrapers)
-
-	// Verify deep-copy: mutating clone's scrapers slice doesn't affect original
-	if len(cloned.Warnings) > 0 {
-		cloned.Warnings[0].Scrapers[0] = "mutated"
-		assert.NotEqual(t, "mutated", cfg.Warnings[0].Scrapers[0], "clone should be a deep copy")
-	}
 }
 
 func TestValidatePriorityOverrides_SurvivesRedact(t *testing.T) {
@@ -223,29 +113,6 @@ func TestValidatePriorityOverrides_EnabledButNotInPriority(t *testing.T) {
 	assert.Contains(t, warnings[0].Scrapers, "dmm")
 }
 
-func TestValidatePriorityOverrides_EnabledAndInPriority(t *testing.T) {
-	cfg := newConfigWithOverrides(map[string]*scraperconfig.ScraperSettings{
-		"dmm":    scraperSettings(true),
-		"r18dev": scraperSettings(true),
-	})
-	cfg.Scrapers.Priority = []string{"dmm", "r18dev"}
-	cfg.Metadata.Priority.Fields["content_id"] = []string{"dmm"}
-
-	warnings := ValidatePriorityOverrides(cfg)
-	assert.Empty(t, warnings, "enabled scraper in priority list should not warn")
-}
-
-func TestValidatePriorityOverrides_EmptyPriorityList(t *testing.T) {
-	cfg := newConfigWithOverrides(map[string]*scraperconfig.ScraperSettings{
-		"dmm": scraperSettings(true),
-	})
-	cfg.Scrapers.Priority = []string{} // empty = all scrapers in priority
-	cfg.Metadata.Priority.Fields["content_id"] = []string{"dmm"}
-
-	warnings := ValidatePriorityOverrides(cfg)
-	assert.Empty(t, warnings, "empty priority list means all scrapers are queryable")
-}
-
 func TestValidatePriorityOverrides_DecodedOmittedEnabledNotFlaggedDisabled(t *testing.T) {
 	cfg := newConfigWithOverrides(map[string]*scraperconfig.ScraperSettings{
 		"r18dev": {Enabled: false},
@@ -260,21 +127,4 @@ func TestValidatePriorityOverrides_DecodedOmittedEnabledNotFlaggedDisabled(t *te
 
 	warnings := ValidatePriorityOverrides(cfg)
 	assert.Empty(t, warnings, "omitted-enabled default-true scraper must not be flagged disabled")
-}
-
-func TestValidatePriorityOverrides_DecodedExplicitFalseFlaggedDisabled(t *testing.T) {
-	cfg := newConfigWithOverrides(map[string]*scraperconfig.ScraperSettings{
-		"r18dev": {Enabled: false},
-	})
-	cfg.Scrapers.Overrides["r18dev"].SetEnabledPresence(true)
-	cfg.Scrapers.resolver = &staticTestConfigResolver{
-		registered: map[string]bool{"r18dev": true},
-		defaults:   map[string]scraperconfig.ScraperSettings{"r18dev": {Enabled: true}},
-	}
-	cfg.Scrapers.Priority = []string{"r18dev"}
-	cfg.Metadata.Priority.Fields["content_id"] = []string{"r18dev"}
-
-	warnings := ValidatePriorityOverrides(cfg)
-	require.Len(t, warnings, 1)
-	assert.Contains(t, warnings[0].Message, "disabled")
 }

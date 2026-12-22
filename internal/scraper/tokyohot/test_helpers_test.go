@@ -36,37 +36,6 @@ func newRewriteTransport(server *httptest.Server) http.RoundTripper {
 	})
 }
 
-func newStaticHTMLTransport(responses map[string]string) http.RoundTripper {
-	return roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		for path, body := range responses {
-			if strings.Contains(req.URL.String(), path) || strings.Contains(path, req.URL.Path) {
-				return htmlResponse(req, http.StatusOK, body), nil
-			}
-		}
-		return &http.Response{
-			StatusCode: http.StatusNotFound,
-			Header:     make(http.Header),
-			Body:       io.NopCloser(strings.NewReader("not found")),
-			Request:    req,
-		}, nil
-	})
-}
-
-type mockTransport struct {
-	err        error
-	requests   []*http.Request
-	response   string
-	statusCode int
-}
-
-func (mt *mockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	mt.requests = append(mt.requests, req)
-	if mt.err != nil {
-		return nil, mt.err
-	}
-	return htmlResponse(req, mt.statusCode, mt.response), nil
-}
-
 func newTHHTTPTScraper(server *httptest.Server, enabled bool) *scraper {
 	client := resty.New()
 	client.SetTransport(newRewriteTransport(server))

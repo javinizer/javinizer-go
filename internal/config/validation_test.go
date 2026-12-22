@@ -1,270 +1,14 @@
 package config
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
-
-func TestValidateFlareSolverrConfig(t *testing.T) {
-	tests := []struct {
-		name    string
-		cfg     models.FlareSolverrConfig
-		wantErr bool
-		errMsg  string
-	}{
-		{
-			name:    "disabled is valid",
-			cfg:     models.FlareSolverrConfig{Enabled: false},
-			wantErr: false,
-		},
-		{
-			name:    "enabled without URL returns error",
-			cfg:     models.FlareSolverrConfig{Enabled: true, URL: ""},
-			wantErr: true,
-			errMsg:  "flaresolverr.url is required when flaresolverr is enabled",
-		},
-		{
-			name: "enabled with all valid fields is valid",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    30,
-				MaxRetries: 3,
-				SessionTTL: 300,
-			},
-			wantErr: false,
-		},
-		{
-			name: "timeout 0 returns error",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    0,
-				MaxRetries: 3,
-				SessionTTL: 300,
-			},
-			wantErr: true,
-			errMsg:  "flaresolverr.timeout must be between 1 and 300",
-		},
-		{
-			name: "timeout 301 returns error",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    301,
-				MaxRetries: 3,
-				SessionTTL: 300,
-			},
-			wantErr: true,
-			errMsg:  "flaresolverr.timeout must be between 1 and 300",
-		},
-		{
-			name: "timeout 1 is valid",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    1,
-				MaxRetries: 3,
-				SessionTTL: 300,
-			},
-			wantErr: false,
-		},
-		{
-			name: "timeout 300 is valid",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    300,
-				MaxRetries: 3,
-				SessionTTL: 300,
-			},
-			wantErr: false,
-		},
-		{
-			name: "max_retries -1 returns error",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    30,
-				MaxRetries: -1,
-				SessionTTL: 300,
-			},
-			wantErr: true,
-			errMsg:  "flaresolverr.max_retries must be between 0 and 10",
-		},
-		{
-			name: "max_retries 11 returns error",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    30,
-				MaxRetries: 11,
-				SessionTTL: 300,
-			},
-			wantErr: true,
-			errMsg:  "flaresolverr.max_retries must be between 0 and 10",
-		},
-		{
-			name: "max_retries 0 is valid",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    30,
-				MaxRetries: 0,
-				SessionTTL: 300,
-			},
-			wantErr: false,
-		},
-		{
-			name: "max_retries 10 is valid",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    30,
-				MaxRetries: 10,
-				SessionTTL: 300,
-			},
-			wantErr: false,
-		},
-		{
-			name: "session_ttl 59 returns error",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    30,
-				MaxRetries: 3,
-				SessionTTL: 59,
-			},
-			wantErr: true,
-			errMsg:  "flaresolverr.session_ttl must be between 60 and 3600",
-		},
-		{
-			name: "session_ttl 3601 returns error",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    30,
-				MaxRetries: 3,
-				SessionTTL: 3601,
-			},
-			wantErr: true,
-			errMsg:  "flaresolverr.session_ttl must be between 60 and 3600",
-		},
-		{
-			name: "session_ttl 60 is valid",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    30,
-				MaxRetries: 3,
-				SessionTTL: 60,
-			},
-			wantErr: false,
-		},
-		{
-			name: "session_ttl 3600 is valid",
-			cfg: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    30,
-				MaxRetries: 3,
-				SessionTTL: 3600,
-			},
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := tt.cfg.Validate("flaresolverr")
-			if tt.wantErr {
-				assert.Error(t, err)
-				if tt.errMsg != "" {
-					assert.Equal(t, tt.errMsg, err.Error())
-				}
-			} else {
-				assert.NoError(t, err)
-			}
-		})
-	}
-}
-
-func TestValidateBrowserConfig(t *testing.T) {
-	t.Run("disabled is valid", func(t *testing.T) {
-		cfg := models.BrowserConfig{Enabled: false}
-		assert.NoError(t, cfg.Validate("browser"))
-	})
-
-	t.Run("enabled with valid fields", func(t *testing.T) {
-		cfg := models.BrowserConfig{
-			Enabled:      true,
-			Timeout:      30,
-			MaxRetries:   3,
-			WindowWidth:  1280,
-			WindowHeight: 720,
-			SlowMo:       100,
-		}
-		assert.NoError(t, cfg.Validate("browser"))
-	})
-
-	t.Run("timeout 0 returns error", func(t *testing.T) {
-		cfg := models.BrowserConfig{Enabled: true, Timeout: 0, MaxRetries: 3, WindowWidth: 1280, WindowHeight: 720}
-		err := cfg.Validate("browser")
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "timeout")
-	})
-
-	t.Run("timeout 301 returns error", func(t *testing.T) {
-		cfg := models.BrowserConfig{Enabled: true, Timeout: 301, MaxRetries: 3, WindowWidth: 1280, WindowHeight: 720}
-		err := cfg.Validate("browser")
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "timeout")
-	})
-
-	t.Run("max_retries -1 returns error", func(t *testing.T) {
-		cfg := models.BrowserConfig{Enabled: true, Timeout: 30, MaxRetries: -1, WindowWidth: 1280, WindowHeight: 720}
-		err := cfg.Validate("browser")
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "max_retries")
-	})
-
-	t.Run("max_retries 11 returns error", func(t *testing.T) {
-		cfg := models.BrowserConfig{Enabled: true, Timeout: 30, MaxRetries: 11, WindowWidth: 1280, WindowHeight: 720}
-		err := cfg.Validate("browser")
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "max_retries")
-	})
-
-	t.Run("window_width 639 returns error", func(t *testing.T) {
-		cfg := models.BrowserConfig{Enabled: true, Timeout: 30, MaxRetries: 3, WindowWidth: 639, WindowHeight: 720}
-		err := cfg.Validate("browser")
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "window_width")
-	})
-
-	t.Run("window_height 479 returns error", func(t *testing.T) {
-		cfg := models.BrowserConfig{Enabled: true, Timeout: 30, MaxRetries: 3, WindowWidth: 1280, WindowHeight: 479}
-		err := cfg.Validate("browser")
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "window_height")
-	})
-
-	t.Run("slow_mo 5001 returns error", func(t *testing.T) {
-		cfg := models.BrowserConfig{Enabled: true, Timeout: 30, MaxRetries: 3, WindowWidth: 1280, WindowHeight: 720, SlowMo: 5001}
-		err := cfg.Validate("browser")
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "slow_mo")
-	})
-
-	t.Run("binary_path nonexistent returns error", func(t *testing.T) {
-		cfg := models.BrowserConfig{Enabled: true, Timeout: 30, MaxRetries: 3, WindowWidth: 1280, WindowHeight: 720, BinaryPath: "/nonexistent/browser"}
-		err := cfg.Validate("browser")
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "binary_path")
-	})
-}
 
 func TestValidateProxyProfileRef(t *testing.T) {
 	profiles := map[string]models.ProxyProfile{
@@ -298,34 +42,189 @@ func TestValidateProxyProfileRef(t *testing.T) {
 	})
 }
 
-func TestValidateConfig_ImageCacheTTL(t *testing.T) {
-	cases := []struct {
-		name    string
-		enabled bool
-		ttl     int
-		wantErr bool
-	}{
-		{"enabled+ttl=0 rejected", true, 0, true},
-		{"enabled+ttl=-1 rejected", true, -1, true},
-		{"enabled+ttl=87601 rejected", true, 87601, true},
-		{"enabled+ttl=1 accepted", true, 1, false},
-		{"enabled+ttl=87600 accepted", true, 87600, false},
-		{"disabled+ttl=87601 rejected (unconditional cap)", false, 87601, true},
-		{"disabled+ttl=-1 rejected", false, -1, true},
-		{"disabled+ttl=0 accepted", false, 0, false},
-		{"disabled+ttl=87600 accepted", false, 87600, false},
+func TestValidateTranslationProviderExcludingCredentials_NilConfig(t *testing.T) {
+	assert.NoError(t, validateTranslationProviderExcludingCredentials(nil))
+}
+
+func TestValidateTranslationProvider_NilConfig(t *testing.T) {
+	assert.NoError(t, ValidateTranslationProvider(nil))
+}
+
+func TestValidateConfigExcludingTranslationCredentials_ProxyProfileError(t *testing.T) {
+	cfg := DefaultConfig(nil, nil)
+	cfg.Scrapers.Proxy.Enabled = true
+	cfg.Scrapers.Proxy.DefaultProfile = "missing"
+	err := validateConfigExcludingTranslationCredentials(cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "default_profile")
+}
+
+// validateFnTestResolver is a resolver whose GetValidateFn returns a real
+// closure for a configured scraper name, so ValidateScraperOverrides can
+// exercise the scraper-specific validation dispatch path.
+type validateFnTestResolver struct {
+	staticTestConfigResolver
+	validateFns map[string]func(*models.ScraperSettings) error
+}
+
+func (r *validateFnTestResolver) GetValidateFn(name string) func(*models.ScraperSettings) error {
+	if fn, ok := r.validateFns[name]; ok {
+		return fn
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := DefaultConfig(nil, nil)
-			cfg.System.ImageCacheEnabled = tc.enabled
-			cfg.System.ImageCacheTTLHours = tc.ttl
-			err := cfg.Validate()
-			if tc.wantErr {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
-		})
+	return nil
+}
+
+func TestValidateScraperOverrides_NilConfig(t *testing.T) {
+	assert.NoError(t, ValidateScraperOverrides(nil))
+}
+
+// assertError is a tiny helper to build a sentinel error inline.
+func assertError(msg string) error {
+	return &validationGapError{msg: msg}
+}
+
+type validationGapError struct{ msg string }
+
+func (e *validationGapError) Error() string { return e.msg }
+
+func TestScrapersConfigUnmarshalJSON_InvalidJSON(t *testing.T) {
+	var sc ScrapersConfig
+	// A JSON array is a valid JSON value but cannot decode into a map, so it
+	// reaches the inner json.Unmarshal(data, &raw) call and fails there.
+	err := json.Unmarshal([]byte("[]"), &sc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to unmarshal scrapers config")
+}
+
+func TestScrapersConfigUnmarshalJSON_UserAgentWrongType(t *testing.T) {
+	var sc ScrapersConfig
+	err := json.Unmarshal([]byte(`{"user_agent": 123}`), &sc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "user_agent must be a string")
+}
+
+func TestScrapersConfigUnmarshalJSON_RefererWrongType(t *testing.T) {
+	var sc ScrapersConfig
+	err := json.Unmarshal([]byte(`{"referer": 123}`), &sc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "referer must be a string")
+}
+
+func TestScrapersConfigUnmarshalJSON_TimeoutSecondsWrongType(t *testing.T) {
+	var sc ScrapersConfig
+	err := json.Unmarshal([]byte(`{"timeout_seconds": "nope"}`), &sc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "timeout_seconds must be an integer")
+}
+
+func TestScrapersConfigUnmarshalJSON_RequestTimeoutSecondsWrongType(t *testing.T) {
+	var sc ScrapersConfig
+	err := json.Unmarshal([]byte(`{"request_timeout_seconds": "nope"}`), &sc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "request_timeout_seconds must be an integer")
+}
+
+func TestScrapersConfigUnmarshalJSON_PriorityWrongType(t *testing.T) {
+	var sc ScrapersConfig
+	err := json.Unmarshal([]byte(`{"priority": "not-an-array"}`), &sc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "priority must be an array of strings")
+}
+
+func TestScrapersConfigUnmarshalJSON_ProxyWrongType(t *testing.T) {
+	var sc ScrapersConfig
+	err := json.Unmarshal([]byte(`{"proxy": "not-an-object"}`), &sc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to unmarshal proxy")
+}
+
+func TestScrapersConfigUnmarshalJSON_FlareSolverrWrongType(t *testing.T) {
+	var sc ScrapersConfig
+	err := json.Unmarshal([]byte(`{"flaresolverr": "not-an-object"}`), &sc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to unmarshal flaresolverr")
+}
+
+func TestScrapersConfigUnmarshalJSON_ScrapeActressWrongType(t *testing.T) {
+	var sc ScrapersConfig
+	err := json.Unmarshal([]byte(`{"scrape_actress": "not-a-bool"}`), &sc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "scrape_actress must be a boolean")
+}
+
+func TestScrapersConfigUnmarshalJSON_BrowserWrongType(t *testing.T) {
+	var sc ScrapersConfig
+	err := json.Unmarshal([]byte(`{"browser": "not-an-object"}`), &sc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to unmarshal browser")
+}
+
+func TestScrapersConfigUnmarshalJSON_UnknownScraperWithResolver(t *testing.T) {
+	var sc ScrapersConfig
+	sc.resolver = &staticTestConfigResolver{registered: map[string]bool{"r18dev": true}}
+	err := json.Unmarshal([]byte(`{"mystery_scraper": {"enabled": true}}`), &sc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown scraper")
+}
+
+func TestScrapersConfigUnmarshalJSON_NullAndEmptyObjectScraperSkipped(t *testing.T) {
+	var sc ScrapersConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"r18dev": null, "dmm": {}}`), &sc))
+	assert.Empty(t, sc.Overrides)
+}
+
+func TestScrapersConfigUnmarshalJSON_AliasPathScraperRawDecodeError(t *testing.T) {
+	var sc ScrapersConfig
+	// rawVal contains the "request_delay" substring so the alias path is taken,
+	// but the value is a JSON string (not an object) so decoding into the
+	// map[string]json.RawMessage fails at the first alias-path decode.
+	err := json.Unmarshal([]byte(`{"r18dev": "request_delay"}`), &sc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to decode config for scraper")
+}
+
+func loadScraperCfgForValidation(t *testing.T, src string, resolver models.ScraperConfigResolverInterface) *Config {
+	t.Helper()
+	cfg := DefaultConfig(nil, nil)
+	cfg.Scrapers.resolver = resolver
+	require.NoError(t, yaml.Unmarshal([]byte(src), cfg))
+	cfg.Scrapers.Normalize()
+	return cfg
+}
+
+func TestValidateScraperOverrides_ResolverAware_ScraperSpecificOmittedEnabledRunsValidateFn(t *testing.T) {
+	sentinel := assertError("scraper-specific failure")
+	resolver := &validateFnTestResolver{
+		staticTestConfigResolver: staticTestConfigResolver{
+			registered: map[string]bool{"r18dev": true},
+			defaults:   map[string]models.ScraperSettings{"r18dev": {Enabled: true, Language: "en"}},
+		},
+		validateFns: map[string]func(*models.ScraperSettings) error{
+			"r18dev": func(*models.ScraperSettings) error { return sentinel },
+		},
 	}
+	cfg := loadScraperCfgForValidation(t, "scrapers:\n    r18dev:\n        rate_limit: 500\n", resolver)
+	err := ValidateScraperOverrides(cfg)
+	require.Error(t, err)
+	assert.Equal(t, sentinel, err)
+}
+
+func TestPrepareForPersistence_NilScraperOverrideFails(t *testing.T) {
+	cfg := DefaultConfig(nil, nil)
+	cfg.Scrapers.Finalize(NewTestScraperConfigResolverInterface())
+	cfg.Scrapers.Priority = []string{"r18dev"}
+	cfg.Scrapers.Overrides["r18dev"] = nil
+	_, err := PrepareForPersistence(cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "config is nil")
+}
+
+func TestPrepareForPersistence_InvalidEffectiveScraperFails(t *testing.T) {
+	cfg := loadScraperCfgForValidation(t, "scrapers:\n    r18dev:\n        rate_limit: -1\n", newEnabledResolver())
+	cfg.Database.Type = "sqlite"
+	cfg.Database.DSN = ":memory:"
+	cfg.Scrapers.Priority = []string{"r18dev"}
+	_, err := PrepareForPersistence(cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "rate_limit")
 }

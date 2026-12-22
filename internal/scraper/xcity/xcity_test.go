@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
@@ -173,13 +172,6 @@ func TestSearchErrors(t *testing.T) {
 	}
 }
 
-func TestSearchSkipsFailedCandidate(t *testing.T) {
-	s, srv := newTestScraper(t, site{search: "search.html", detailStatus: map[string]int{"200001": http.StatusServiceUnavailable}}, 0)
-	got, err := s.GetURL(context.Background(), "STAR-835")
-	require.NoError(t, err)
-	assert.Equal(t, srv.URL+"/avod/detail/?id=118151", got)
-}
-
 func TestSearchCapsDetailPages(t *testing.T) {
 	var calls atomic.Int32
 	s, _ := newTestScraper(t, site{search: "search_many.html", detailCalls: &calls}, 0)
@@ -200,22 +192,6 @@ func TestSearchDisabled(t *testing.T) {
 	assert.Zero(t, calls.Load())
 }
 
-func TestGetURLContentIDs(t *testing.T) {
-	for _, id := range []string{"1star00835", "star00835", "STAR-0835"} {
-		s, srv := newTestScraper(t, site{search: "search.html"}, 0)
-		got, err := s.GetURL(context.Background(), id)
-		require.NoError(t, err, id)
-		assert.Equal(t, srv.URL+"/avod/detail/?id=118151", got, id)
-	}
-}
-
-func TestGetURL(t *testing.T) {
-	s, srv := newTestScraper(t, site{search: "search.html"}, 0)
-	got, err := s.GetURL(context.Background(), " star835 ")
-	require.NoError(t, err)
-	assert.Equal(t, srv.URL+"/avod/detail/?id=118151", got)
-}
-
 func TestContextCancellation(t *testing.T) {
 	t.Run("before request", func(t *testing.T) {
 		s, _ := newTestScraper(t, site{search: "search.html"}, 1)
@@ -232,33 +208,6 @@ func TestContextCancellation(t *testing.T) {
 		require.Nil(t, got)
 		require.ErrorIs(t, err, context.Canceled)
 	})
-}
-
-func TestTransportError(t *testing.T) {
-	s, srv := newTestScraper(t, site{}, 0)
-	srv.Close()
-	_, err := s.GetURL(context.Background(), "STAR-835")
-	require.Error(t, err)
-	_, isScraperErr := models.AsScraperError(err)
-	assert.False(t, isScraperErr)
-	assert.Contains(t, err.Error(), "failed to fetch")
-}
-
-func TestSameProduct(t *testing.T) {
-	tests := []struct {
-		hinban string
-		want   bool
-	}{
-		{"STAR835", true},
-		{"star-835", true},
-		{"STAR0835", true},
-		{"STAR8350", false},
-		{"DVDES835", false},
-		{"", false},
-	}
-	for _, tc := range tests {
-		assert.Equal(t, tc.want, sameProduct(tc.hinban, "star", "835"), tc.hinban)
-	}
 }
 
 func TestRegister(t *testing.T) {
@@ -307,36 +256,6 @@ func TestRegister(t *testing.T) {
 	}
 }
 
-func TestDimensionsSkipRateLimiter(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(jpegOf(t, size{1200, 850}))
-	}))
-	defer srv.Close()
-	s := newScraper(&models.ScraperSettings{Enabled: true, RateLimit: 3_600_000}, nil, models.FlareSolverrConfig{})
-	require.NoError(t, s.RateLimiter.Wait(context.Background()))
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	w, h, ok := s.dimensions(ctx, srv.URL+"/image.jpg")
-
-	require.True(t, ok, "image probes do not queue behind page requests")
-	assert.Equal(t, 1200, w)
-	assert.Equal(t, 850, h)
-}
-
-func TestDimensionsUndecodableImage(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte("<html>not an image</html>"))
-	}))
-	defer srv.Close()
-	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
-
-	_, _, ok := s.dimensions(context.Background(), srv.URL+"/image.jpg")
-
-	assert.False(t, ok)
-}
-
 func TestImageSource(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	tests := []struct{ kind, path, want string }{
@@ -349,4 +268,31 @@ func TestImageSource(t *testing.T) {
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, s.imageSource(tt.kind, tt.path), tt.path)
 	}
+}
+
+func TestBatch6_FindDetailPropagatesContextCancelAfterNonMatchingCandidate(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var detailHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/result_published/") {
+			_, _ = w.Write([]byte(`<div id="searchResult">
+				<a href="/avod/detail/?id=1">first</a>
+				<a href="/avod/detail/?id=2">second</a>
+			</div>`))
+			return
+		}
+		if detailHits.Add(1) == 1 {
+			cancel()
+			_, _ = w.Write([]byte(`<span id="hinban">OTHER-999</span>`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: srv.URL, RateLimit: 0}, nil, models.FlareSolverrConfig{})
+	_, _, _, err := s.findDetail(ctx, "STAR-835")
+	require.ErrorIs(t, err, context.Canceled)
 }

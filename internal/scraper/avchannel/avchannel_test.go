@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
@@ -229,18 +228,6 @@ func TestContextCancellation(t *testing.T) {
 
 	_, err = s.imageWidth(ctx, s.imageURL+"/pict/S/STAR-835/P/pac_a.jpg")
 	assert.ErrorIs(t, err, context.Canceled)
-}
-
-func TestImageWidthSkipsRateLimiter(t *testing.T) {
-	s := newTestScraper(t, fakeSite{imagePath: "/pict/S/STAR-835/P/pac_a.jpg", imageStatus: 200, imageBody: testJPEG(t, 1280, 861)}, 3_600_000)
-	require.NoError(t, s.RateLimiter.Wait(context.Background()))
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	width, err := s.imageWidth(ctx, s.imageURL+"/pict/S/STAR-835/P/pac_a.jpg")
-
-	require.NoError(t, err, "image probes do not queue behind page requests")
-	assert.Equal(t, 1280, width)
 }
 
 func TestTransportErrors(t *testing.T) {

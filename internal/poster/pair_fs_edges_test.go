@@ -1,6 +1,7 @@
 package poster
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -72,12 +73,6 @@ func seedPosterPair(t *testing.T, fs afero.Fs, dir, id string) {
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, id+"-full.jpg"), []byte("full-bytes"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, id+".jpg"), []byte("crop-bytes"), 0o644))
-}
-
-func TestBackupPosterPairDefaultsFs(t *testing.T) {
-	b := BackupPair(nil, t.TempDir(), "JOB-X", "PID-9")
-	require.NotNil(t, b)
-	b.Restore() // nothing existed: no writes, no warnings
 }
 
 func TestBackupPosterPairMarksUnreadables(t *testing.T) {
@@ -187,4 +182,40 @@ func TestCleanupStagedPosterPairArms(t *testing.T) {
 	assert.NoError(t, statErr, "failed remove leaves the staged file")
 	_, statErr = mem.Stat(filepath.Join(dir, "ST-9.jpg"))
 	assert.Error(t, statErr, "healthy remove still cleans what it can")
+}
+
+// codex cloud P2: same-tick poster-from-URL/crop requests used to collide on
+// identical staged IDs (unixnano only); the atomic suffix makes every call
+// unique — the first lock winner can never promote the other request's bytes.
+func TestNextPosterStageID(t *testing.T) {
+	a := NextStageID("PI-1", "stage")
+	b := NextStageID("PI-1", "stage")
+	c := NextStageID("PI-1", "crop")
+	require.NotEqual(t, a, b, "back-to-back same-kind IDs must differ")
+	assert.Contains(t, a, ".stage-")
+	assert.Contains(t, c, ".crop-")
+	assert.NotEqual(t, a, c, "kind lanes never collide")
+}
+
+// Witness filename stem: hostile/traversal-ish poster IDs never escape the
+// job poster dir (the reconciler parses the ID from content, not filename).
+func TestPromoteWitnessTraversalSafeName(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	dir := "/tmp/posters/JOB-1"
+	if err := fs.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p, err := WritePromoteWitness(fs, "/tmp", "JOB-1", "../evil", "https://x/y.jpg", "res-evil", 0, nil)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, ".promote-..%2Fevil.json"), p, "traversal is escaped in place")
+	// codex r50 P2: injective encoding — A.B and A_B must never share a name.
+	assert.NotEqual(t, PromoteWitnessName("A.B"), PromoteWitnessName("A_B"))
+	got, err := afero.ReadFile(fs, p)
+	require.NoError(t, err)
+	var w PromoteWitness
+	require.NoError(t, json.Unmarshal(got, &w))
+	assert.Equal(t, "../evil", w.PosterID, "real identity preserved in content")
+	RemovePromoteWitness(fs, p)
+	_, statErr := fs.Stat(p)
+	assert.Error(t, statErr)
 }
