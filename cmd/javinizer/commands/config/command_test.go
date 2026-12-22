@@ -15,78 +15,40 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMigrateCommand_CurrentVersionNoOp(t *testing.T) {
-	configPath, _ := testutil.CreateTestConfig(t, nil)
-
-	t.Setenv("JAVINIZER_CONFIG", configPath)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	configCmd := configcmd.NewCommand()
-	rootCmd.AddCommand(configCmd)
-	rootCmd.SetArgs([]string{"config", "migrate"})
-
-	// The "already at current version" message is printed via logging.Infof,
-	// which may write to a closed pipe when CaptureOutput is used across
-	// multiple test runs. Instead, verify the command succeeds without error
-	// (the no-op path is the only success path for current-version configs).
-	err := rootCmd.Execute()
-	require.NoError(t, err, "Migrate should succeed as a no-op for current-version config")
+func runConfigMigrate(args ...string) error {
+	root := &cobra.Command{Use: "root"}
+	root.AddCommand(configcmd.NewCommand())
+	root.SetArgs(append([]string{"config", "migrate"}, args...))
+	return root.Execute()
 }
 
-func TestMigrateCommand_DryRun(t *testing.T) {
-	configPath, _ := testutil.CreateTestConfig(t, func(cfg *config.Config) {
-		cfg.ConfigVersion = 1
+func TestMigrateCommand_Cases(t *testing.T) {
+	t.Run("current version no-op", func(t *testing.T) {
+		p, _ := testutil.CreateTestConfig(t, nil)
+		t.Setenv("JAVINIZER_CONFIG", p)
+		require.NoError(t, runConfigMigrate())
 	})
-
-	t.Setenv("JAVINIZER_CONFIG", configPath)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	configCmd := configcmd.NewCommand()
-	rootCmd.AddCommand(configCmd)
-	rootCmd.SetArgs([]string{"config", "migrate", "--dry-run"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
+	t.Run("dry run", func(t *testing.T) {
+		p, _ := testutil.CreateTestConfig(t, func(cfg *config.Config) { cfg.ConfigVersion = 1 })
+		t.Setenv("JAVINIZER_CONFIG", p)
+		stdout, _ := testutil.CaptureOutput(t, func() { require.NoError(t, runConfigMigrate("--dry-run")) })
+		for _, want := range []string{"DRY RUN", "Current config version: 1", "Target version:", "Would migrate config", "WARNING"} {
+			assert.Contains(t, stdout, want)
+		}
 	})
-
-	assert.Contains(t, stdout, "DRY RUN")
-	assert.Contains(t, stdout, "Current config version: 1")
-	assert.Contains(t, stdout, "Target version:")
-	assert.Contains(t, stdout, "Would migrate config")
-	assert.Contains(t, stdout, "WARNING")
-}
-
-func TestMigrateCommand_InvalidConfig(t *testing.T) {
-	tmpDir := t.TempDir()
-	invalidConfigPath := filepath.Join(tmpDir, "config.yaml")
-	err := os.WriteFile(invalidConfigPath, []byte("invalid: yaml: content: ["), 0644)
-	require.NoError(t, err)
-
-	t.Setenv("JAVINIZER_CONFIG", invalidConfigPath)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	configCmd := configcmd.NewCommand()
-	rootCmd.AddCommand(configCmd)
-	rootCmd.SetArgs([]string{"config", "migrate"})
-
-	err = rootCmd.Execute()
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to load config")
-}
-
-func TestMigrateCommand_DefaultConfigPath(t *testing.T) {
-	t.Setenv("JAVINIZER_CONFIG", "")
-
-	rootCmd := &cobra.Command{Use: "root"}
-	configCmd := configcmd.NewCommand()
-	rootCmd.AddCommand(configCmd)
-	rootCmd.SetArgs([]string{"config", "migrate"})
-
-	err := rootCmd.Execute()
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "config file not found")
-	assert.Contains(t, err.Error(), filepath.Join("configs", "config.yaml"))
+	t.Run("invalid config", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(p, []byte("invalid: yaml: content: ["), 0o644))
+		t.Setenv("JAVINIZER_CONFIG", p)
+		err := runConfigMigrate()
+		assert.ErrorContains(t, err, "failed to load config")
+	})
+	t.Run("default config path missing", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", "")
+		err := runConfigMigrate()
+		assert.ErrorContains(t, err, "config file not found")
+		assert.ErrorContains(t, err, filepath.Join("configs", "config.yaml"))
+	})
 }
 
 func TestMigrationSaveRefusesOwnedLockObstruction(t *testing.T) {
@@ -102,40 +64,40 @@ func TestMigrationSaveRefusesOwnedLockObstruction(t *testing.T) {
 	require.Equal(t, 2, loaded.ConfigVersion)
 
 	lockPath := path + ".lock"
-	require.NoError(t, os.Mkdir(lockPath, 0700))
+	require.NoError(t, os.Mkdir(lockPath, 0o700))
 	markerPath := filepath.Join(lockPath, "owned-marker")
-	require.NoError(t, os.WriteFile(markerPath, []byte("preserve me"), 0600))
+	require.NoError(t, os.WriteFile(markerPath, []byte("preserve me"), 0o600))
 	lockBefore, err := os.Stat(lockPath)
 	require.NoError(t, err)
 
 	t.Setenv("JAVINIZER_CONFIG", path)
-	oldContext := config.GetMigrationContext()
-	t.Cleanup(func() { config.SetMigrationContext(oldContext) })
+	oldCtx := config.GetMigrationContext()
+	t.Cleanup(func() { config.SetMigrationContext(oldCtx) })
 	answerPath := filepath.Join(root, "answer")
-	require.NoError(t, os.WriteFile(answerPath, []byte("y\n"), 0600))
+	require.NoError(t, os.WriteFile(answerPath, []byte("y\n"), 0o600))
 	answer, err := os.Open(answerPath)
 	require.NoError(t, err)
 	oldStdin := os.Stdin
 	os.Stdin = answer
 	t.Cleanup(func() { os.Stdin = oldStdin; require.NoError(t, answer.Close()) })
 
-	var commandErr error
+	var cmdErr error
 	output, _ := testutil.CaptureOutput(t, func() {
 		cmd := configcmd.NewCommand()
 		cmd.SetArgs([]string{"migrate"})
-		commandErr = cmd.Execute()
+		cmdErr = cmd.Execute()
 	})
-	require.ErrorContains(t, commandErr, "failed to save migrated config:")
-	require.ErrorContains(t, commandErr, "config lock")
-	require.ErrorContains(t, commandErr, lockPath)
+	require.ErrorContains(t, cmdErr, "failed to save migrated config:")
+	require.ErrorContains(t, cmdErr, "config lock")
+	require.ErrorContains(t, cmdErr, lockPath)
 	if runtime.GOOS == "linux" {
-		require.EqualError(t, commandErr, "failed to save migrated config: timed out waiting for config lock: "+lockPath)
+		require.EqualError(t, cmdErr, "failed to save migrated config: timed out waiting for config lock: "+lockPath)
 	}
 	require.NotContains(t, output, "Config migrated to version")
 	require.NotContains(t, output, "Migration complete.")
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.Equal(t, before, after, "failed publication must preserve original config bytes")
+	require.Equal(t, before, after)
 	loaded, err = config.Load(path)
 	require.NoError(t, err)
 	require.Equal(t, 2, loaded.ConfigVersion)
@@ -149,7 +111,7 @@ func TestMigrationSaveRefusesOwnedLockObstruction(t *testing.T) {
 	lockAfter, err := os.Stat(lockPath)
 	require.NoError(t, err)
 	require.True(t, lockAfter.IsDir())
-	require.True(t, os.SameFile(lockBefore, lockAfter), "an obstructing directory must not be reaped/replaced")
+	require.True(t, os.SameFile(lockBefore, lockAfter))
 	marker, err := os.ReadFile(markerPath)
 	require.NoError(t, err)
 	require.Equal(t, "preserve me", string(marker))
@@ -158,5 +120,5 @@ func TestMigrationSaveRefusesOwnedLockObstruction(t *testing.T) {
 	require.Len(t, entries, 1)
 	staged, err := filepath.Glob(filepath.Join(root, ".config.yaml.tmp-*"))
 	require.NoError(t, err)
-	require.Empty(t, staged, "lock refusal must happen before staging a replacement")
+	require.Empty(t, staged)
 }

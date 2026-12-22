@@ -41,8 +41,7 @@ func newOfflineEvidenceFixture(t *testing.T) (*config.Config, models.R18DevDumpL
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("native artifact publication deliberately unsupported on this platform")
 	}
-	cfg := config.DefaultConfig(nil, nil)
-	reg := scraperutil.NewScraperRegistry()
+	cfg, reg := config.DefaultConfig(nil, nil), scraperutil.NewScraperRegistry()
 	lookup, cleanup, err := prepareOfflineEvidenceFixture(t.Context(), t.TempDir(), cfg, reg)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
@@ -61,36 +60,30 @@ func TestOfflineEvidenceFixtureUsesGenuineDumpAndPublishedArtifact(t *testing.T)
 	require.True(t, cfg.Metadata.OfflineScrapeEvidence.Enabled)
 	require.False(t, cfg.Metadata.ActressDatabase.OfflineNameSync.Enabled)
 	require.False(t, cfg.System.VersionCheckEnabled)
-	for _, enabled := range []bool{cfg.Output.Download.DownloadActress, cfg.Output.Download.DownloadCover, cfg.Output.Download.DownloadPoster, cfg.Output.Download.DownloadExtrafanart, cfg.Output.Download.DownloadTrailer} {
-		require.False(t, enabled)
-	}
+	dl := cfg.Output.Download
+	require.False(t, dl.DownloadActress || dl.DownloadCover || dl.DownloadPoster || dl.DownloadExtrafanart || dl.DownloadTrailer)
 	dump, err := lookup.LookupMovie(t.Context(), offlineEvidenceMovieID)
 	require.NoError(t, err)
-	require.Equal(t, "7", dump.Actresses[0].ID)
-	require.Equal(t, "007", dump.Actresses[1].ID)
+	require.Equal(t, [2]string{"7", "007"}, [2]string{dump.Actresses[0].ID, dump.Actresses[1].ID})
 	require.Equal(t, "Original dump actor", dump.Actresses[0].NameKanji)
 	for _, id := range []string{offlineEvidenceMovieID, offlineEvidenceContentID} {
 		raw, err := s.Search(t.Context(), id)
 		require.NoError(t, err)
 		require.Equal(t, []string{"7", "007"}, raw.R18DumpActorReferences())
-		require.Equal(t, offlineEvidenceMovieID, raw.ID)
-		require.Equal(t, offlineEvidenceContentID, raw.ContentID)
-		require.Equal(t, "Original dump actor", raw.Actresses[0].JapaneseName)
-		require.Equal(t, "Original leading-zero actor", raw.Actresses[1].JapaneseName)
-		for _, actor := range raw.Actresses {
-			require.Equal(t, 7, actor.DMMID, "legacy integer projection is not source authority")
-			require.Empty(t, actor.ThumbURL)
+		require.Equal(t, [2]string{offlineEvidenceMovieID, offlineEvidenceContentID}, [2]string{raw.ID, raw.ContentID})
+		require.Equal(t, [2]string{"Original dump actor", "Original leading-zero actor"}, [2]string{raw.Actresses[0].JapaneseName, raw.Actresses[1].JapaneseName})
+		for _, a := range raw.Actresses {
+			require.Equal(t, 7, a.DMMID)
+			require.Empty(t, a.ThumbURL)
 		}
-		require.Empty(t, raw.PosterURL)
-		require.Empty(t, raw.CoverURL)
+		require.Empty(t, raw.PosterURL+raw.CoverURL+raw.TrailerURL)
 		require.Empty(t, raw.ScreenshotURL)
-		require.Empty(t, raw.TrailerURL)
-		service, err := scrapeevidence.New(scrapeevidence.Options{Enabled: true, ArtifactDirectory: cfg.Metadata.OfflineScrapeEvidence.ArtifactDirectory, MaxAge: 168 * time.Hour})
+		svc, err := scrapeevidence.New(scrapeevidence.Options{Enabled: true, ArtifactDirectory: cfg.Metadata.OfflineScrapeEvidence.ArtifactDirectory, MaxAge: 168 * time.Hour})
 		require.NoError(t, err)
-		off, releaseOff := service.Begin(t.Context(), false)
+		off, releaseOff := svc.Begin(t.Context(), false)
 		require.Nil(t, scrapeevidence.Resolve(off, []*models.ScraperResult{raw}, false))
 		releaseOff()
-		ctx, release := service.Begin(t.Context(), true)
+		ctx, release := svc.Begin(t.Context(), true)
 		before := raw.Clone()
 		report := scrapeevidence.Resolve(ctx, []*models.ScraperResult{raw}, false)
 		release()
@@ -110,10 +103,10 @@ func TestOfflineEvidenceFixtureUsesGenuineDumpAndPublishedArtifact(t *testing.T)
 		require.NoError(t, json.Unmarshal(encoded, &decoded))
 		require.Nil(t, decoded.R18DumpActorReferences())
 	}
-	artifactDirectory := cfg.Metadata.OfflineScrapeEvidence.ArtifactDirectory
+	artDir := cfg.Metadata.OfflineScrapeEvidence.ArtifactDirectory
 	cleanup()
 	cleanup()
-	_, err = os.Stat(filepath.Dir(artifactDirectory))
+	_, err = os.Stat(filepath.Dir(artDir))
 	require.True(t, os.IsNotExist(err))
 	_, err = lookup.LookupMovie(t.Context(), offlineEvidenceMovieID)
 	require.Error(t, err)
@@ -124,9 +117,9 @@ func TestOfflineEvidenceFixtureUsesGenuineDumpAndPublishedArtifact(t *testing.T)
 func TestOfflineEvidenceFixtureRejectsLiveFallback(t *testing.T) {
 	_, lookup, _, s, _ := newOfflineEvidenceFixture(t)
 	for _, id := range []string{"FAIL-001", "EVIDENCE-999", "evidence-001", "7", "007", "https://r18.dev/videos/vod/movies/detail/-/combined=evidence00001/json"} {
-		result, err := s.Search(t.Context(), id)
+		res, err := s.Search(t.Context(), id)
 		require.ErrorContains(t, err, "rejects unsupported query")
-		require.Nil(t, result)
+		require.Nil(t, res)
 	}
 	_, err := s.GetURL(t.Context(), offlineEvidenceMovieID)
 	require.ErrorContains(t, err, "disables URL resolution")
@@ -137,9 +130,9 @@ func TestOfflineEvidenceFixtureRejectsLiveFallback(t *testing.T) {
 	_, err = s.Search(ctx, offlineEvidenceMovieID)
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoError(t, lookup.(*r18devdump.Store).Close())
-	result, err := s.Search(t.Context(), offlineEvidenceMovieID)
-	require.Nil(t, result)
-	require.ErrorIs(t, err, context.Canceled, "SQLite error cannot become live HTTP fallback")
+	res, err := s.Search(t.Context(), offlineEvidenceMovieID)
+	require.Nil(t, res)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestOfflineEvidenceFixtureConcurrentSearchAndCleanup(t *testing.T) {
@@ -147,12 +140,12 @@ func TestOfflineEvidenceFixtureConcurrentSearchAndCleanup(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
-			result, err := s.Search(t.Context(), offlineEvidenceMovieID)
+			res, err := s.Search(t.Context(), offlineEvidenceMovieID)
 			if err != nil {
 				require.ErrorContains(t, err, "fixture is closed")
 				return
 			}
-			require.Equal(t, []string{"7", "007"}, result.R18DumpActorReferences())
+			require.Equal(t, []string{"7", "007"}, res.R18DumpActorReferences())
 		})
 	}
 	wg.Go(cleanup)
@@ -165,10 +158,7 @@ func TestOfflineEvidenceFixtureSetupFailureDoesNotEnableCapability(t *testing.T)
 			if scenario == "platform-publication" && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
 				t.Skip("publisher supported on this platform")
 			}
-			directory := t.TempDir()
-			cfg := config.DefaultConfig(nil, nil)
-			reg := scraperutil.NewScraperRegistry()
-			ctx := t.Context()
+			dir, cfg, reg, ctx := t.TempDir(), config.DefaultConfig(nil, nil), scraperutil.NewScraperRegistry(), t.Context()
 			switch scenario {
 			case "nil-context":
 				ctx = nil
@@ -177,15 +167,15 @@ func TestOfflineEvidenceFixtureSetupFailureDoesNotEnableCapability(t *testing.T)
 			case "nil-registry":
 				reg = nil
 			case "relative-path":
-				directory = "relative"
+				dir = "relative"
 			case "absent-parent":
-				directory = filepath.Join(directory, "missing")
+				dir = filepath.Join(dir, "missing")
 			case "cancelled":
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
 			}
-			lookup, cleanup, err := prepareOfflineEvidenceFixture(ctx, directory, cfg, reg)
+			lookup, cleanup, err := prepareOfflineEvidenceFixture(ctx, dir, cfg, reg)
 			require.Error(t, err)
 			require.Nil(t, lookup)
 			require.Nil(t, cleanup)
@@ -196,7 +186,7 @@ func TestOfflineEvidenceFixtureSetupFailureDoesNotEnableCapability(t *testing.T)
 				require.Empty(t, reg.Names())
 			}
 			if scenario != "relative-path" && scenario != "absent-parent" {
-				entries, err := os.ReadDir(directory)
+				entries, err := os.ReadDir(dir)
 				require.NoError(t, err)
 				require.Empty(t, entries)
 			}
@@ -212,13 +202,9 @@ func TestOfflineEvidenceFixtureGenuineSourceThroughBatchAPI(t *testing.T) {
 	require.NoError(t, os.Mkdir(outputDir, 0o700))
 	file := filepath.Join(inputDir, offlineEvidenceMovieID+".mp4")
 	require.NoError(t, os.WriteFile(file, []byte("synthetic test video"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(inputDir, offlineEvidenceMovieID+".nfo"), []byte("existing NFO must not change during scrape review"), 0o600))
-	cfg.API.Security.AllowedDirectories = []string{root}
-	cfg.System.TempDir = t.TempDir()
-	cfg.Metadata.Priority.Priority = []string{"r18dev"}
-	cfg.Matching.RegexEnabled = true
-	cfg.Matching.RegexPattern = `(?i)([a-z]{2,10}-?\d{2,5}[a-z]?)`
-	cfg.Performance.MaxWorkers = 2
+	require.NoError(t, os.WriteFile(filepath.Join(inputDir, offlineEvidenceMovieID+".nfo"), []byte("existing NFO"), 0o600))
+	cfg.API.Security.AllowedDirectories, cfg.System.TempDir, cfg.Metadata.Priority.Priority = []string{root}, t.TempDir(), []string{"r18dev"}
+	cfg.Matching.RegexEnabled, cfg.Matching.RegexPattern, cfg.Performance.MaxWorkers = true, `(?i)([a-z]{2,10}-?\d{2,5}[a-z]?)`, 2
 	db, err := database.New(&database.Config{Type: "sqlite", DSN: filepath.Join(root, "application.db"), LogLevel: "silent"})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
@@ -231,20 +217,20 @@ func TestOfflineEvidenceFixtureGenuineSourceThroughBatchAPI(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	batch.RegisterRoutes(router.Group("/api/v1"), rt)
-	request := func(method, path string, body any) *httptest.ResponseRecorder {
+	req := func(method, path string, body any) *httptest.ResponseRecorder {
 		t.Helper()
-		encoded, err := json.Marshal(body)
+		b, err := json.Marshal(body)
 		require.NoError(t, err)
-		req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(string(encoded)))
-		req.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, req)
-		return response
+		r := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(string(b)))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
 	}
-	response := request(http.MethodPost, "/batch/scrape", contracts.BatchScrapeRequest{Files: []string{file}, Force: true, SelectedScrapers: []string{"r18dev"}})
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	resp := req(http.MethodPost, "/batch/scrape", contracts.BatchScrapeRequest{Files: []string{file}, Force: true, SelectedScrapers: []string{"r18dev"}})
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 	var started contracts.BatchScrapeResponse
-	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &started))
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &started))
 	require.True(t, rt.WaitBackgroundTasks(10*time.Second))
 	job, ok := deps.GetJobStore().GetBatchJob(started.JobID)
 	require.True(t, ok)
@@ -257,63 +243,53 @@ func TestOfflineEvidenceFixtureGenuineSourceThroughBatchAPI(t *testing.T) {
 	path := "/batch/" + started.JobID + "/results/" + initial.ResultID
 	getSources := func() contracts.SourceResultsResponse {
 		t.Helper()
-		response := request(http.MethodGet, path+"/sources", nil)
-		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-		var sources contracts.SourceResultsResponse
-		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &sources))
-		return sources
+		r := req(http.MethodGet, path+"/sources", nil)
+		require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+		var s contracts.SourceResultsResponse
+		require.NoError(t, json.Unmarshal(r.Body.Bytes(), &s))
+		return s
 	}
-	before := getSources()
-	require.Nil(t, before.OfflineEvidence)
-	require.Len(t, before.Results, 1)
-	require.Equal(t, "Original dump actor", before.Results[0].Actresses[0].JapaneseName)
 	actorNames := func() []map[string]any {
 		t.Helper()
 		var rows []map[string]any
 		require.NoError(t, db.WithContext(t.Context()).Model(&models.Actress{}).Select("id, japanese_name, first_name, last_name").Order("id").Find(&rows).Error)
 		return rows
 	}
-	beforeNames := actorNames()
-	require.NotEmpty(t, beforeNames)
-	// The first rescrape settles existing render/filename bookkeeping. Compare
-	// subsequent identical refreshes so one-time legacy maintenance is not
-	// attributed to either evidence opt-in state.
-	response = request(http.MethodPost, path+"/rescrape", contracts.BatchRescrapeRequest{Force: true, SelectedScrapers: []string{"r18dev"}})
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	// Compare identical ordinary force-rescrapes, off then on. Existing movie
-	// upserts remain normal behavior; the evidence path adds no canonical SQL.
-	beforeOrdinaryRevision := fixtureQuarantineRevision(t, db)
-	writes.reset()
-	response = request(http.MethodPost, path+"/rescrape", contracts.BatchRescrapeRequest{Force: true, SelectedScrapers: []string{"r18dev"}})
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	ordinaryRevision := fixtureQuarantineRevision(t, db)
-	ordinaryWrites := writes.snapshot()
-	require.NotEmpty(t, ordinaryWrites)
-	baselineDB := fixtureCanonicalRows(t, db)
-	baselineFiles := fixtureFiles(t, inputDir, outputDir, cfg.System.TempDir)
-	baselineNFO := fixtureNFO(t, job.GetStatus().Results[file].Movie)
 	preview := func() string {
 		t.Helper()
-		response := request(http.MethodPost, path+"/preview", contracts.OrganizePreviewRequest{Destination: outputDir})
-		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-		return response.Body.String()
+		r := req(http.MethodPost, path+"/preview", contracts.OrganizePreviewRequest{Destination: outputDir})
+		require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+		return r.Body.String()
 	}
-	baselinePreview := preview()
+	before, beforeNames := getSources(), actorNames()
+	require.Nil(t, before.OfflineEvidence)
+	require.Len(t, before.Results, 1)
+	require.Equal(t, "Original dump actor", before.Results[0].Actresses[0].JapaneseName)
+	require.NotEmpty(t, beforeNames)
+
+	require.Equal(t, http.StatusOK, req(http.MethodPost, path+"/rescrape", contracts.BatchRescrapeRequest{Force: true, SelectedScrapers: []string{"r18dev"}}).Code)
+	beforeOrdRev := fixtureQuarantineRevision(t, db)
 	writes.reset()
-	response = request(http.MethodPost, path+"/rescrape", contracts.BatchRescrapeRequest{Force: true, SelectedScrapers: []string{"r18dev"}, ShowOfflineEvidence: true})
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.Equal(t, ordinaryWrites, writes.snapshot(), "opt-in adds no actor/alias/credit/translation/sync/movie SQL writes")
-	evidenceRevision := fixtureQuarantineRevision(t, db)
-	require.Equal(t, ordinaryRevision-beforeOrdinaryRevision, evidenceRevision-ordinaryRevision, "ordinary quarantine revision maintenance is unchanged")
-	require.Equal(t, baselineDB, fixtureCanonicalRows(t, db))
-	require.Equal(t, baselineNFO, fixtureNFO(t, job.GetStatus().Results[file].Movie))
-	require.JSONEq(t, baselinePreview, preview(), "folder, file and media/NFO path precedence is unchanged")
-	require.Equal(t, baselineFiles, fixtureFiles(t, inputDir, outputDir, cfg.System.TempDir), "read-only review creates no media/NFO/folders")
+	require.Equal(t, http.StatusOK, req(http.MethodPost, path+"/rescrape", contracts.BatchRescrapeRequest{Force: true, SelectedScrapers: []string{"r18dev"}}).Code)
+	ordRev, ordWrites := fixtureQuarantineRevision(t, db), writes.snapshot()
+	require.NotEmpty(t, ordWrites)
+	baseDB, baseFiles, baseNFO, basePrev := fixtureCanonicalRows(t, db), fixtureFiles(t, inputDir, outputDir, cfg.System.TempDir), fixtureNFO(t, job.GetStatus().Results[file].Movie), preview()
+
+	writes.reset()
+	resp = req(http.MethodPost, path+"/rescrape", contracts.BatchRescrapeRequest{Force: true, SelectedScrapers: []string{"r18dev"}, ShowOfflineEvidence: true})
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	require.Equal(t, ordWrites, writes.snapshot())
+	evRev := fixtureQuarantineRevision(t, db)
+	require.Equal(t, ordRev-beforeOrdRev, evRev-ordRev)
+	require.Equal(t, baseDB, fixtureCanonicalRows(t, db))
+	require.Equal(t, baseNFO, fixtureNFO(t, job.GetStatus().Results[file].Movie))
+	require.JSONEq(t, basePrev, preview())
+	require.Equal(t, baseFiles, fixtureFiles(t, inputDir, outputDir, cfg.System.TempDir))
 	var rescraped contracts.BatchRescrapeResponse
-	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &rescraped))
-	initialView := contracts.MovieViewFromModel(initial.Movie)
-	require.Equal(t, initialView.Actresses, rescraped.Movie.Actresses)
-	require.Equal(t, initialView.Credits, rescraped.Movie.Credits)
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &rescraped))
+	initView := contracts.MovieViewFromModel(initial.Movie)
+	require.Equal(t, initView.Actresses, rescraped.Movie.Actresses)
+	require.Equal(t, initView.Credits, rescraped.Movie.Credits)
 	require.Equal(t, scrapeevidence.Available, rescraped.OfflineEvidence.Outcome)
 	sources := getSources()
 	require.Equal(t, rescraped.OfflineEvidence, sources.OfflineEvidence)
@@ -323,30 +299,32 @@ func TestOfflineEvidenceFixtureGenuineSourceThroughBatchAPI(t *testing.T) {
 	require.Equal(t, before.Results, sources.Results)
 	require.Nil(t, sources.Results[0].R18DumpActorReferences())
 	require.Equal(t, beforeNames, actorNames())
-	require.Equal(t, baselineDB, fixtureCanonicalRows(t, db), "failed rescrape cannot modify canonical state")
 	movieJSON, err := json.Marshal(rescraped.Movie)
 	require.NoError(t, err)
 	require.Contains(t, string(movieJSON), "Original dump actor")
 	require.NotContains(t, string(movieJSON), "Supplemental")
 	require.NotContains(t, string(movieJSON), "offline_evidence")
-	response = request(http.MethodPost, path+"/rescrape", contracts.BatchRescrapeRequest{Force: true, SelectedScrapers: []string{"r18dev"}, ManualSearchInput: "EVIDENCE-999", ShowOfflineEvidence: true})
-	require.Equal(t, http.StatusUnprocessableEntity, response.Code, response.Body.String())
-	require.Contains(t, response.Body.String(), "rejects unsupported query")
-	require.Equal(t, sources, getSources(), "failed rescrape preserves committed source and report")
-	require.Equal(t, evidenceRevision, fixtureQuarantineRevision(t, db))
+
+	resp = req(http.MethodPost, path+"/rescrape", contracts.BatchRescrapeRequest{Force: true, SelectedScrapers: []string{"r18dev"}, ManualSearchInput: "EVIDENCE-999", ShowOfflineEvidence: true})
+	require.Equal(t, http.StatusUnprocessableEntity, resp.Code, resp.Body.String())
+	require.Contains(t, resp.Body.String(), "rejects unsupported query")
+	require.Equal(t, sources, getSources())
+	require.Equal(t, evRev, fixtureQuarantineRevision(t, db))
 	require.Equal(t, beforeNames, actorNames())
-	require.Equal(t, baselineDB, fixtureCanonicalRows(t, db))
-	require.Equal(t, baselineFiles, fixtureFiles(t, inputDir, outputDir, cfg.System.TempDir))
-	response = request(http.MethodPost, path+"/rescrape", contracts.BatchRescrapeRequest{Force: true, SelectedScrapers: []string{"r18dev"}})
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.NotContains(t, response.Body.String(), "offline_evidence")
+	require.Equal(t, baseDB, fixtureCanonicalRows(t, db))
+	require.Equal(t, baseFiles, fixtureFiles(t, inputDir, outputDir, cfg.System.TempDir))
+
+	resp = req(http.MethodPost, path+"/rescrape", contracts.BatchRescrapeRequest{Force: true, SelectedScrapers: []string{"r18dev"}})
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	require.NotContains(t, resp.Body.String(), "offline_evidence")
 	after := getSources()
 	require.Nil(t, after.OfflineEvidence)
 	require.Equal(t, before.Results, after.Results)
 	require.Equal(t, beforeNames, actorNames())
-	response = request(http.MethodPost, "/batch/scrape", contracts.BatchScrapeRequest{Files: []string{file}, Force: true, SelectedScrapers: []string{"r18dev"}, ShowOfflineEvidence: true})
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &started))
+
+	resp = req(http.MethodPost, "/batch/scrape", contracts.BatchScrapeRequest{Files: []string{file}, Force: true, SelectedScrapers: []string{"r18dev"}, ShowOfflineEvidence: true})
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &started))
 	require.True(t, rt.WaitBackgroundTasks(10*time.Second))
 	job, ok = deps.GetJobStore().GetBatchJob(started.JobID)
 	require.True(t, ok)
@@ -374,12 +352,8 @@ func fixtureCanonicalRows(t *testing.T, db *database.DB) map[string][]string {
 		require.NoError(t, db.WithContext(t.Context()).Table(table).Find(&rows).Error)
 		result[table] = []string{}
 		for _, row := range rows {
-			// Ordinary forced upserts refresh this timestamp with or without
-			// evidence. Everything else, including ownership/row IDs, is exact.
 			delete(row, "updated_at")
 			if table == "actress_quarantine_state" {
-				// Monotonic maintenance counters are checked by equal off/on
-				// deltas above, not mistaken for actor metadata changes.
 				delete(row, "revision")
 				delete(row, "consumed_revision")
 			}
@@ -405,75 +379,65 @@ type fixtureSQLWrites struct {
 
 func (w *fixtureSQLWrites) Trace(_ context.Context, _ time.Time, query func() (string, int64), _ error) {
 	sql, _ := query()
-	match := fixtureMutation.FindStringSubmatch(sql)
-	if len(match) != 3 || !fixtureCanonicalTable(match[2]) {
+	m := fixtureMutation.FindStringSubmatch(sql)
+	if len(m) != 3 || !fixtureCanonicalTable(m[2]) {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.counts != nil {
-		w.counts[strings.ToUpper(match[1])+" "+match[2]]++
+		w.counts[strings.ToUpper(m[1])+" "+m[2]]++
 	}
 }
-
-func (w *fixtureSQLWrites) reset() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.counts = make(map[string]int)
-}
-
+func (w *fixtureSQLWrites) reset() { w.mu.Lock(); defer w.mu.Unlock(); w.counts = make(map[string]int) }
 func (w *fixtureSQLWrites) snapshot() map[string]int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	out := make(map[string]int, len(w.counts))
-	for key, count := range w.counts {
-		out[key] = count
+	for k, v := range w.counts {
+		out[k] = v
 	}
 	return out
 }
 
-func fixtureFiles(t *testing.T, directories ...string) map[string]string {
+func fixtureFiles(t *testing.T, dirs ...string) map[string]string {
 	t.Helper()
-	result := make(map[string]string)
-	for _, directory := range directories {
-		require.NoError(t, filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+	res := make(map[string]string)
+	for _, dir := range dirs {
+		require.NoError(t, filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			if entry.IsDir() {
-				result[path] = "directory"
+			if e.IsDir() {
+				res[p] = "directory"
 				return nil
 			}
-			data, err := os.ReadFile(path)
+			b, err := os.ReadFile(p)
 			if err != nil {
 				return err
 			}
-			result[path] = fmt.Sprintf("%x", sha256.Sum256(data))
+			res[p] = fmt.Sprintf("%x", sha256.Sum256(b))
 			return nil
 		}))
 	}
-	return result
+	return res
 }
 
 func fixtureNFO(t *testing.T, movie *models.Movie) string {
 	t.Helper()
-	fs := afero.NewMemMapFs()
-	generator := nfo.NewGenerator(fs, &nfo.Config{ActressLanguageJA: true, UseCreditedName: true, IncludeActressImages: true})
-	path := filepath.Join(string(filepath.Separator), "synthetic.nfo")
-	require.NoError(t, generator.GenerateAtPath(t.Context(), movie, path, "", nil))
-	data, err := afero.ReadFile(fs, path)
+	memfs := afero.NewMemMapFs()
+	p := filepath.Join(string(filepath.Separator), "synthetic.nfo")
+	require.NoError(t, nfo.NewGenerator(memfs, &nfo.Config{ActressLanguageJA: true, UseCreditedName: true, IncludeActressImages: true}).GenerateAtPath(t.Context(), movie, p, "", nil))
+	b, err := afero.ReadFile(memfs, p)
 	require.NoError(t, err)
-	require.NotContains(t, string(data), "Supplemental")
-	return string(data)
+	require.NotContains(t, string(b), "Supplemental")
+	return string(b)
 }
 
 func fixtureQuarantineRevision(t *testing.T, db *database.DB) int64 {
 	t.Helper()
-	var state struct {
-		Revision         int64
-		ConsumedRevision int64
-	}
-	require.NoError(t, db.WithContext(t.Context()).Table("actress_quarantine_state").Take(&state).Error)
-	require.Equal(t, state.Revision, state.ConsumedRevision)
-	return state.Revision
+	var s struct{ Revision, ConsumedRevision int64 }
+	require.NoError(t, db.WithContext(t.Context()).Table("actress_quarantine_state").Take(&s).Error)
+	require.Equal(t, s.Revision, s.ConsumedRevision)
+	return s.Revision
 }

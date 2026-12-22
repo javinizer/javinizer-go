@@ -12,57 +12,42 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// stubUpgrade replaces upgradecmd.runUpgrade for deterministic command tests.
-type stubUpgrade struct {
-	result *update.UpgradeResult
-	err    error
-	called bool
-}
+func TestUpgradeCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		result  *update.UpgradeResult
+		runErr  error
+		wantErr bool
+		wantLog string
+	}{
+		{"success", &update.UpgradeResult{Upgraded: true, LatestVersion: "v1.0.0"}, nil, false, ""},
+		{"error prints to stderr", &update.UpgradeResult{}, errors.New("network down"), true, "Upgrade failed: network down"},
+		{"handoff is not an error", &update.UpgradeResult{Handoff: true}, errors.New("would clobber brew"), false, "Upgrade failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			restore := upgradecmd.SetRunUpgrade(func(context.Context, update.UpgradeOptions) (*update.UpgradeResult, error) {
+				called = true
+				return tc.result, tc.runErr
+			})
+			defer upgradecmd.SetRunUpgrade(restore)
 
-func (s *stubUpgrade) run(ctx context.Context, opts update.UpgradeOptions) (*update.UpgradeResult, error) {
-	s.called = true
-	return s.result, s.err
-}
+			var stdout, stderr bytes.Buffer
+			cmd := upgradecmd.NewCommand()
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(nil)
 
-func TestUpgradeCommand_Success(t *testing.T) {
-	stub := &stubUpgrade{result: &update.UpgradeResult{Upgraded: true, LatestVersion: "v1.0.0"}}
-	restore := upgradecmd.SetRunUpgrade(stub.run)
-	defer upgradecmd.SetRunUpgrade(restore)
-
-	var out bytes.Buffer
-	cmd := upgradecmd.NewCommand()
-	cmd.SetOut(&out)
-	cmd.SetArgs([]string{})
-	require.NoError(t, cmd.Execute())
-	assert.True(t, stub.called)
-}
-
-func TestUpgradeCommand_ErrorPrintsToStderrAndReturnsErr(t *testing.T) {
-	stub := &stubUpgrade{result: &update.UpgradeResult{}, err: errors.New("network down")}
-	restore := upgradecmd.SetRunUpgrade(stub.run)
-	defer upgradecmd.SetRunUpgrade(restore)
-
-	var stderr bytes.Buffer
-	cmd := upgradecmd.NewCommand()
-	cmd.SetErr(&stderr)
-	cmd.SetArgs([]string{})
-	err := cmd.Execute()
-	require.Error(t, err)
-	assert.Contains(t, stderr.String(), "Upgrade failed: network down")
-}
-
-func TestUpgradeCommand_HandoffIsNotAnError(t *testing.T) {
-	// A package-manager handoff returns no error from RunE even though the
-	// upgrade did not happen — the user was told to run brew/scoop instead.
-	stub := &stubUpgrade{result: &update.UpgradeResult{Handoff: true}, err: errors.New("would clobber brew")}
-	restore := upgradecmd.SetRunUpgrade(stub.run)
-	defer upgradecmd.SetRunUpgrade(restore)
-
-	var stderr bytes.Buffer
-	cmd := upgradecmd.NewCommand()
-	cmd.SetErr(&stderr)
-	cmd.SetArgs([]string{})
-	err := cmd.Execute()
-	assert.NoError(t, err, "handoff should not surface as a CLI error")
-	assert.Contains(t, stderr.String(), "Upgrade failed")
+			err := cmd.Execute()
+			assert.True(t, called)
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			if tc.wantLog != "" {
+				assert.Contains(t, stderr.String(), tc.wantLog)
+			}
+		})
+	}
 }

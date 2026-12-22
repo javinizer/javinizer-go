@@ -27,139 +27,76 @@ func setupTokenTestDB(t *testing.T) string {
 	t.Helper()
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "data", "test.db")
-
-	err := os.MkdirAll(filepath.Dir(dbPath), 0755)
-	require.NoError(t, err)
-
-	testCfg := config.DefaultConfig(nil, nil)
-	testCfg.Database.DSN = dbPath
+	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+	cfg := config.DefaultConfig(nil, nil)
+	cfg.Database.DSN = dbPath
 	configPath := filepath.Join(tmpDir, "config.yaml")
-	err = config.Save(testCfg, configPath)
+	require.NoError(t, config.Save(cfg, configPath))
+	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
 	require.NoError(t, err)
-
-	db, err := database.New(&database.Config{Type: testCfg.Database.Type, DSN: testCfg.Database.DSN, LogLevel: testCfg.Database.LogLevel})
-	require.NoError(t, err)
-	err = db.RunMigrationsOnStartup(context.Background())
-	require.NoError(t, err)
+	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 	require.NoError(t, db.Close())
-
 	return configPath
 }
 
-func buildRootCmd(configPath string) *cobra.Command {
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	rootCmd.AddCommand(token.NewCommand())
-	return rootCmd
+func runTokenCmd(t *testing.T, configPath string, args ...string) (string, error) {
+	t.Helper()
+	root := &cobra.Command{Use: "root"}
+	root.PersistentFlags().String("config", configPath, "config file")
+	root.AddCommand(token.NewCommand())
+	root.SetArgs(append([]string{"token"}, args...))
+	var err error
+	out, _ := testutil.CaptureOutput(t, func() { err = root.Execute() })
+	return out, err
 }
 
-func TestRunRevoke_ByPrefix(t *testing.T) {
-	configPath := setupTokenTestDB(t)
-
-	rootCmd := buildRootCmd(configPath)
-	rootCmd.SetArgs([]string{"token", "create", "--name", "prefix-test", "--json"})
-	createOutput, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
+func TestTokenCommands_BasicFlows(t *testing.T) {
+	t.Run("revoke by prefix", func(t *testing.T) {
+		cfgPath := setupTokenTestDB(t)
+		createOut, err := runTokenCmd(t, cfgPath, "create", "--name", "prefix-test", "--json")
 		require.NoError(t, err)
+		var cr map[string]any
+		require.NoError(t, json.Unmarshal([]byte(createOut), &cr))
+		out, err := runTokenCmd(t, cfgPath, "revoke", "jv_"+cr["token_prefix"].(string))
+		require.NoError(t, err)
+		assert.Contains(t, out, "Token revoked successfully!")
 	})
 
-	var createResult map[string]interface{}
-	require.NoError(t, json.Unmarshal([]byte(createOutput), &createResult))
-	prefix := createResult["token_prefix"].(string)
-
-	rootCmd2 := buildRootCmd(configPath)
-	rootCmd2.SetArgs([]string{"token", "revoke", "jv_" + prefix})
-	revokeOutput, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
+	t.Run("revoke errors", func(t *testing.T) {
+		cfgPath := setupTokenTestDB(t)
+		_, err := runTokenCmd(t, cfgPath, "revoke", "jv_abc")
+		assert.ErrorContains(t, err, "prefix too short")
+		_, err = runTokenCmd(t, cfgPath, "revoke", "nonexistent-id")
+		assert.Error(t, err)
 	})
 
-	assert.Contains(t, revokeOutput, "Token revoked successfully!")
+	t.Run("revoke json output", func(t *testing.T) {
+		cfgPath := setupTokenTestDB(t)
+		createOut, err := runTokenCmd(t, cfgPath, "create", "--name", "revoke-json", "--json")
+		require.NoError(t, err)
+		var cr map[string]any
+		require.NoError(t, json.Unmarshal([]byte(createOut), &cr))
+		revokeOut, err := runTokenCmd(t, cfgPath, "revoke", cr["id"].(string), "--json")
+		require.NoError(t, err)
+		var rr map[string]any
+		require.NoError(t, json.Unmarshal([]byte(revokeOut), &rr))
+		assert.Equal(t, true, rr["revoked"])
+		assert.NotEmpty(t, rr["id"])
+	})
+
+	t.Run("list empty and long name truncated", func(t *testing.T) {
+		cfgPath := setupTokenTestDB(t)
+		out, err := runTokenCmd(t, cfgPath, "list")
+		require.NoError(t, err)
+		assert.Contains(t, out, "No active tokens found.")
+		_, err = runTokenCmd(t, cfgPath, "create", "--name", "this-is-a-very-long-token-name-that-exceeds-thirty-characters")
+		require.NoError(t, err)
+		out, err = runTokenCmd(t, cfgPath, "list")
+		require.NoError(t, err)
+		assert.Contains(t, out, "this-is-a-very-long-token-n...")
+	})
 }
 
-func TestRunRevoke_PrefixTooShort(t *testing.T) {
-	configPath := setupTokenTestDB(t)
-	rootCmd := buildRootCmd(configPath)
-	rootCmd.SetArgs([]string{"token", "revoke", "jv_abc"})
-
-	err := rootCmd.Execute()
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "prefix too short")
-}
-
-func TestRunRevoke_NotFound(t *testing.T) {
-	configPath := setupTokenTestDB(t)
-	rootCmd := buildRootCmd(configPath)
-	rootCmd.SetArgs([]string{"token", "revoke", "nonexistent-id"})
-
-	err := rootCmd.Execute()
-	assert.Error(t, err)
-}
-
-func TestRunRevoke_JSONOutput(t *testing.T) {
-	configPath := setupTokenTestDB(t)
-
-	rootCmd := buildRootCmd(configPath)
-	rootCmd.SetArgs([]string{"token", "create", "--name", "revoke-json", "--json"})
-	createOutput, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	var createResult map[string]interface{}
-	require.NoError(t, json.Unmarshal([]byte(createOutput), &createResult))
-	tokenID := createResult["id"].(string)
-
-	rootCmd2 := buildRootCmd(configPath)
-	rootCmd2.SetArgs([]string{"token", "revoke", tokenID, "--json"})
-	revokeOutput, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	var revokeResult map[string]interface{}
-	require.NoError(t, json.Unmarshal([]byte(revokeOutput), &revokeResult))
-	assert.Equal(t, true, revokeResult["revoked"])
-	assert.NotEmpty(t, revokeResult["id"])
-}
-
-func TestRunList_Empty(t *testing.T) {
-	configPath := setupTokenTestDB(t)
-	rootCmd := buildRootCmd(configPath)
-	rootCmd.SetArgs([]string{"token", "list"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "No active tokens found.")
-}
-
-func TestRunList_LongNameTruncated(t *testing.T) {
-	configPath := setupTokenTestDB(t)
-
-	longName := "this-is-a-very-long-token-name-that-exceeds-thirty-characters"
-	rootCmd := buildRootCmd(configPath)
-	rootCmd.SetArgs([]string{"token", "create", "--name", longName})
-	_, _ = testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	rootCmd2 := buildRootCmd(configPath)
-	rootCmd2.SetArgs([]string{"token", "list"})
-	listOutput, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, listOutput, "this-is-a-very-long-token-n...")
-}
-
-// The commands use fmt.Printf as well as Cobra's writer. These nonparallel tests
-// capture both and the cached application logger, using a regular file so
-// large lists cannot fill a pipe buffer.
 func executePersistedCatalogCLI(t *testing.T, configPath string, args ...string) (string, string, error) {
 	t.Helper()
 	root := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true}
@@ -172,20 +109,19 @@ func executePersistedCatalogCLI(t *testing.T, configPath string, args ...string)
 	capturePath := filepath.Join(t.TempDir(), "console.txt")
 	capture, err := os.Create(capturePath)
 	require.NoError(t, err)
-	var commandErr, closeErr error
+	var cmdErr, closeErr error
 	func() {
 		oldOut, oldErr := os.Stdout, os.Stderr
 		os.Stdout, os.Stderr = capture, capture
 		defer func() { os.Stdout, os.Stderr = oldOut, oldErr; closeErr = capture.Close() }()
-		// The logger retains its writer independently of the process handles.
 		restoreLog := logging.SetOutput(capture)
 		defer restoreLog()
-		commandErr = root.Execute()
+		cmdErr = root.Execute()
 	}()
 	require.NoError(t, closeErr)
 	console, err := os.ReadFile(capturePath)
 	require.NoError(t, err)
-	return string(console) + diagnostics.String(), output.String(), commandErr
+	return string(console) + diagnostics.String(), output.String(), cmdErr
 }
 
 type persistedTokenRow struct {
@@ -224,8 +160,6 @@ func TestTokenCLIContainsDamagedPersistedCatalog(t *testing.T) {
 	configBefore, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 
-	// Normal dependency startup supplies the real migrations and default seeds.
-	// Complete startup before snapshots; built-in word timestamps may change normally.
 	deps, err := commandutil.NewDependencies(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, deps.Close()) })
@@ -238,8 +172,6 @@ func TestTokenCLIContainsDamagedPersistedCatalog(t *testing.T) {
 		record, plaintext, err := svc.Create(t.Context(), name)
 		require.NoError(t, err)
 		fixtures = append(fixtures, record)
-		// Only newly generated synthetic credentials exist here. Keep plaintext in
-		// memory solely for negative leakage assertions; never print or save it.
 		plaintexts = append(plaintexts, plaintext)
 	}
 	healthy, damaged, revoked := fixtures[0], fixtures[1], fixtures[2]
@@ -258,8 +190,7 @@ func TestTokenCLIContainsDamagedPersistedCatalog(t *testing.T) {
 	require.NotEqual(t, damaged.ID, revoked.ID)
 	pristine := snapshotPersistedTokens(t, deps.DB)
 	require.Len(t, pristine, 3)
-	// Externally damaged DATETIME storage in a normally migrated SQLite database,
-	// not an ordinary token-service write or a substituted repository/driver.
+
 	result := deps.DB.Exec("UPDATE api_tokens SET created_at = ? WHERE id = ?", []byte{0xff}, damaged.ID)
 	require.NoError(t, result.Error)
 	require.EqualValues(t, 1, result.RowsAffected)
@@ -279,19 +210,19 @@ func TestTokenCLIContainsDamagedPersistedCatalog(t *testing.T) {
 		require.ErrorContains(t, err, "Scan error")
 		require.ErrorContains(t, err, "created_at")
 		require.NotContains(t, err.Error(), "failed to initialize dependencies")
-		require.Empty(t, output, "failure must not emit a partial table, JSON or an empty-success result")
+		require.Empty(t, output)
 		for _, marker := range []string{"No active tokens found", "PREFIX", `"token_prefix":`, `"token_hash":`, `"token":`} {
 			require.NotContains(t, console, marker)
 		}
 		for i, record := range fixtures {
 			for _, secret := range []string{record.TokenHash, plaintexts[i]} {
-				require.False(t, strings.Contains(console+output+err.Error(), secret), "failed listing leaked synthetic credential material")
+				require.False(t, strings.Contains(console+output+err.Error(), secret))
 			}
-			require.NotContains(t, console, record.Name)
-			require.NotContains(t, console, record.ID)
-			require.NotContains(t, console, record.TokenPrefix)
+			for _, field := range []string{record.Name, record.ID, record.TokenPrefix} {
+				require.NotContains(t, console, field)
+			}
 		}
-		require.Equal(t, before, snapshotPersistedTokens(t, deps.DB), "listing must not rotate/revoke tokens or alter names, usage or damaged storage")
+		require.Equal(t, before, snapshotPersistedTokens(t, deps.DB))
 		got, err := os.ReadFile(configPath)
 		require.NoError(t, err)
 		require.Equal(t, configBefore, got)
@@ -303,12 +234,12 @@ func TestTokenCLIContainsDamagedPersistedCatalog(t *testing.T) {
 	for _, args := range [][]string{{"list"}, {"list", "--json"}} {
 		console, output, err := executePersistedCatalogCLI(t, configPath, args...)
 		require.NoError(t, err)
-		require.NotContains(t, output, revoked.ID)
-		require.NotContains(t, output, revoked.TokenPrefix)
-		require.NotContains(t, output, revoked.Name)
+		for _, field := range []string{revoked.ID, revoked.TokenPrefix, revoked.Name} {
+			require.NotContains(t, output, field)
+		}
 		for i, record := range fixtures {
 			for _, secret := range []string{record.TokenHash, plaintexts[i]} {
-				require.False(t, strings.Contains(console+output, secret), "successful listing leaked synthetic credential material")
+				require.False(t, strings.Contains(console+output, secret))
 			}
 		}
 		if len(args) == 2 {
@@ -343,7 +274,7 @@ func TestTokenCLIContainsDamagedPersistedCatalog(t *testing.T) {
 			require.Contains(t, output, healthy.Name)
 			require.Contains(t, output, damaged.Name)
 		}
-		require.Equal(t, pristine, snapshotPersistedTokens(t, deps.DB), "repair and retry must preserve all token state, including the revoked control")
+		require.Equal(t, pristine, snapshotPersistedTokens(t, deps.DB))
 		got, err := os.ReadFile(configPath)
 		require.NoError(t, err)
 		require.Equal(t, configBefore, got)

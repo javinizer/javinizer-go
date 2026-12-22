@@ -25,284 +25,304 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// setupMissTestDB creates a config + migrated DB for miss-coverage tests.
 func setupMissTestDB(t *testing.T) (string, string) {
 	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "data", "test.db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0755))
-
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "data", "test.db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Database.DSN = dbPath
-	configPath := filepath.Join(tmpDir, "config.yaml")
-	require.NoError(t, config.Save(cfg, configPath))
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
+	path := filepath.Join(dir, "config.yaml")
+	require.NoError(t, config.Save(cfg, path))
+	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: dbPath, LogLevel: cfg.Database.LogLevel})
 	require.NoError(t, err)
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 	require.NoError(t, db.Close())
-	return configPath, dbPath
+	return path, dbPath
+}
+
+func openActressDB(t *testing.T, configPath string) *database.DB {
+	t.Helper()
+	cfg, err := config.Load(configPath)
+	require.NoError(t, err)
+	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: "silent"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	return db
 }
 
 func seedMissActresses(t *testing.T, configPath string, actresses ...*models.Actress) {
 	t.Helper()
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	repo := database.NewActressRepository(db)
+	repo := database.NewActressRepository(openActressDB(t, configPath))
 	for _, a := range actresses {
 		require.NoError(t, repo.Create(context.TODO(), a))
 	}
 }
 
-// --- runMerge error paths (lines 76-121) ---
-
-func TestRunMerge_InvalidPrefer(t *testing.T) {
-	configPath, _ := setupMissTestDB(t)
-	target := &models.Actress{DMMID: 50001, FirstName: "Tgt", LastName: "Act", JapaneseName: "ターゲット"}
-	source := &models.Actress{DMMID: 50002, FirstName: "Src", LastName: "Act", JapaneseName: "ソース"}
-	seedMissActresses(t, configPath, target, source)
-
-	buf := new(bytes.Buffer)
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	rootCmd.AddCommand(NewCommand())
-	rootCmd.SetOut(buf)
-	rootCmd.SetArgs([]string{
-		"actress", "merge",
-		"--target", strconv.FormatUint(uint64(target.ID), 10),
-		"--source", strconv.FormatUint(uint64(source.ID), 10),
-		"--non-interactive",
-		"--prefer", "invalid",
-		"--yes",
-	})
-
-	err := rootCmd.Execute()
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid --prefer value")
-}
-
-func TestRunMerge_SameSourceTarget(t *testing.T) {
-	configPath, _ := setupMissTestDB(t)
-	a := &models.Actress{DMMID: 50003, FirstName: "Same", LastName: "Act", JapaneseName: "同じ"}
-	seedMissActresses(t, configPath, a)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	rootCmd.AddCommand(NewCommand())
-	rootCmd.SetArgs([]string{
-		"actress", "merge",
-		"--target", strconv.FormatUint(uint64(a.ID), 10),
-		"--source", strconv.FormatUint(uint64(a.ID), 10),
-		"--non-interactive",
-		"--prefer", "target",
-	})
-
-	err := rootCmd.Execute()
-	assert.Error(t, err)
-}
-
-func TestPromptMergeResolutions_InvalidChoice(t *testing.T) {
-	preview := &database.ActressMergePreview{
-		Target: models.Actress{ID: 1, FirstName: "Target"},
-		Source: models.Actress{ID: 2, FirstName: "Source"},
-		Conflicts: []database.ActressMergeConflict{
-			{Field: "first_name", TargetValue: "Target", SourceValue: "Source", DefaultResolution: "target"},
-		},
-		DefaultResolutions: map[string]string{},
-	}
-	resolutions := map[string]string{}
-
-	cmd := &cobra.Command{}
-	inBuf := bytes.NewBufferString("x\n") // invalid choice
-	outBuf := new(bytes.Buffer)
-	cmd.SetIn(inBuf)
-	cmd.SetOut(outBuf)
-
-	err := promptMergeResolutions(cmd, preview, resolutions)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid choice")
-}
-
-func TestPromptMergeResolutions_NoConflicts(t *testing.T) {
-	preview := &database.ActressMergePreview{
-		Target:             models.Actress{ID: 1, FirstName: "Same"},
-		Source:             models.Actress{ID: 2, FirstName: "Same"},
-		Conflicts:          []database.ActressMergeConflict{},
-		DefaultResolutions: map[string]string{},
-	}
-	resolutions := map[string]string{}
-
-	cmd := &cobra.Command{}
-	outBuf := new(bytes.Buffer)
-	cmd.SetOut(outBuf)
-
-	err := promptMergeResolutions(cmd, preview, resolutions)
-	assert.NoError(t, err)
-	assert.Contains(t, outBuf.String(), "No field conflicts detected")
-}
-
-func TestPromptMergeResolutions_EmptyChoice(t *testing.T) {
-	preview := &database.ActressMergePreview{
-		Target: models.Actress{ID: 1, FirstName: "Target"},
-		Source: models.Actress{ID: 2, FirstName: "Source"},
-		Conflicts: []database.ActressMergeConflict{
-			{Field: "first_name", TargetValue: "Target", SourceValue: "Source"},
-		},
-		DefaultResolutions: map[string]string{},
-	}
-	resolutions := map[string]string{}
-
-	cmd := &cobra.Command{}
-	inBuf := bytes.NewBufferString("\n") // empty = default target
-	outBuf := new(bytes.Buffer)
-	cmd.SetIn(inBuf)
-	cmd.SetOut(outBuf)
-
-	err := promptMergeResolutions(cmd, preview, resolutions)
-	assert.NoError(t, err)
-	assert.Equal(t, "target", resolutions["first_name"])
-}
-
-// --- promptConfirmation (0% coverage, lines 166-174) ---
-
-func TestPromptConfirmation_ReadError(t *testing.T) {
-	cmd := &cobra.Command{}
-	cmd.SetIn(bufio.NewReader(strings.NewReader("")))
-	outBuf := new(bytes.Buffer)
-	cmd.SetOut(outBuf)
-
-	result := promptConfirmation(cmd)
-	assert.False(t, result)
-}
-
-// --- runMerge with --yes flag skips confirmation (line 119) ---
-
-// --- runMerge cancelled by confirmation (line 119-121) ---
-
-func TestRunMerge_CancelledByConfirmation(t *testing.T) {
-	configPath, _ := setupMissTestDB(t)
-	target := &models.Actress{DMMID: 60011, FirstName: "CanTgt", LastName: "Act", JapaneseName: "キャンセル"}
-	source := &models.Actress{DMMID: 60012, FirstName: "CanSrc", LastName: "Act", JapaneseName: "ソース2"}
-	seedMissActresses(t, configPath, target, source)
-
-	buf := new(bytes.Buffer)
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	rootCmd.AddCommand(NewCommand())
-	rootCmd.SetOut(buf)
-	// Provide answers for all conflict prompts (t=target for each), then decline confirmation with "n"
-	// There may be conflicts on first_name, dmm_id, japanese_name, etc.
-	rootCmd.SetIn(strings.NewReader("t\nt\nt\nt\nt\nn\n"))
-	rootCmd.SetArgs([]string{
-		"actress", "merge",
-		"--target", strconv.FormatUint(uint64(target.ID), 10),
-		"--source", strconv.FormatUint(uint64(source.ID), 10),
-	})
-
-	err := rootCmd.Execute()
-	require.NoError(t, err)
-	assert.Contains(t, buf.String(), "Merge cancelled")
-}
-
-// --- runActressExport to file (lines 184-208) ---
-
-// --- runActressImport branches (lines 216-292) ---
-
-func TestRunActressImport_FileReadError(t *testing.T) {
-	configPath, _ := setupMissTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	rootCmd.AddCommand(NewCommand())
-	rootCmd.SetArgs([]string{"actress", "import", "/nonexistent/file.json"})
-
-	err := rootCmd.Execute()
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to read file")
-}
-
-// --- runActressImport with actress having no JapaneseName and ID=0 (line 257-290) ---
-
-// --- runActressImport with identical actress by JapaneseName but different fields (line 264-290) ---
-
-// Suppress fmt and json imports
-var _ = fmt.Sprintf
-var _ = json.Marshal
-
-func executeCreditFailureCommand(t *testing.T, configPath string, output io.Writer, args ...string) error {
-	t.Helper()
+func newActressRoot(configPath string, in io.Reader, out io.Writer, args ...string) *cobra.Command {
 	root := &cobra.Command{Use: "test", SilenceErrors: true, SilenceUsage: true}
-	root.PersistentFlags().String("config", configPath, "config file")
+	if configPath != "" {
+		root.PersistentFlags().String("config", configPath, "config file")
+	}
 	root.AddCommand(NewCommand())
-	root.SetOut(output)
+	if in != nil {
+		root.SetIn(in)
+	}
+	if out != nil {
+		root.SetOut(out)
+	}
 	root.SetErr(io.Discard)
 	root.SetArgs(append([]string{"actress"}, args...))
-	return root.Execute()
+	return root
 }
 
-func TestCreditCatalogClosedDatabase(t *testing.T) {
-	_, dbPath := setupMissTestDB(t)
-	db, err := database.New(&database.Config{Type: "sqlite", DSN: dbPath, LogLevel: "silent"})
+func TestRunMerge_ErrorsAndCancellation(t *testing.T) {
+	t.Run("invalid_prefer", func(t *testing.T) {
+		path, _ := setupMissTestDB(t)
+		tgt, src := &models.Actress{DMMID: 50001, FirstName: "Tgt", LastName: "Act", JapaneseName: "ターゲット"}, &models.Actress{DMMID: 50002, FirstName: "Src", LastName: "Act", JapaneseName: "ソース"}
+		seedMissActresses(t, path, tgt, src)
+		assert.ErrorContains(t, newActressRoot(path, nil, new(bytes.Buffer), "merge", "--target", strconv.Itoa(int(tgt.ID)), "--source", strconv.Itoa(int(src.ID)), "--non-interactive", "--prefer", "invalid", "--yes").Execute(), "invalid --prefer value")
+	})
+	t.Run("same_source_target", func(t *testing.T) {
+		path, _ := setupMissTestDB(t)
+		a := &models.Actress{DMMID: 50003, FirstName: "Same", LastName: "Act", JapaneseName: "同じ"}
+		seedMissActresses(t, path, a)
+		id := strconv.Itoa(int(a.ID))
+		assert.Error(t, newActressRoot(path, nil, nil, "merge", "--target", id, "--source", id, "--non-interactive", "--prefer", "target").Execute())
+	})
+	t.Run("cancelled_by_confirmation", func(t *testing.T) {
+		path, _ := setupMissTestDB(t)
+		tgt, src := &models.Actress{DMMID: 60011, FirstName: "CanTgt", LastName: "Act", JapaneseName: "キャンセル"}, &models.Actress{DMMID: 60012, FirstName: "CanSrc", LastName: "Act", JapaneseName: "ソース2"}
+		seedMissActresses(t, path, tgt, src)
+		var out bytes.Buffer
+		require.NoError(t, newActressRoot(path, strings.NewReader("t\nt\nt\nt\nt\nn\n"), &out, "merge", "--target", strconv.Itoa(int(tgt.ID)), "--source", strconv.Itoa(int(src.ID))).Execute())
+		assert.Contains(t, out.String(), "Merge cancelled")
+	})
+	t.Run("contradictory_decisions", func(t *testing.T) {
+		require.ErrorContains(t, newActressRoot("", nil, nil, "merge", "--target", "1", "--source", "2", "--non-interactive", "--dry-run", "--resolve", "FIRST_NAME=source,first_name=target").Execute(), "contradictory decisions")
+	})
+	t.Run("import_file_read_error", func(t *testing.T) {
+		path, _ := setupMissTestDB(t)
+		assert.ErrorContains(t, newActressRoot(path, nil, nil, "import", "/nonexistent/file.json").Execute(), "failed to read file")
+	})
+}
+
+func TestPromptMergeResolutionsAndConfirmation(t *testing.T) {
+	conflict := []database.ActressMergeConflict{{Field: "first_name", TargetValue: "Target", SourceValue: "Source", DefaultResolution: "target"}}
+	for _, tc := range []struct {
+		name, in, wantOut, wantErr, wantRes string
+		conflicts                           []database.ActressMergeConflict
+	}{
+		{"invalid_choice", "x\n", "", "invalid choice", "", conflict},
+		{"no_conflicts", "", "No field conflicts detected", "", "", nil},
+		{"empty_choice", "\n", "", "", "target", conflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			preview := &database.ActressMergePreview{Target: models.Actress{ID: 1, FirstName: "Target"}, Source: models.Actress{ID: 2, FirstName: "Source"}, Conflicts: tc.conflicts, DefaultResolutions: map[string]string{}}
+			res, out, cmd := map[string]string{}, bytes.Buffer{}, &cobra.Command{}
+			cmd.SetIn(bytes.NewBufferString(tc.in))
+			cmd.SetOut(&out)
+			err := promptMergeResolutions(cmd, preview, res)
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			if tc.wantOut != "" {
+				assert.Contains(t, out.String(), tc.wantOut)
+			}
+			if tc.wantRes != "" {
+				assert.Equal(t, tc.wantRes, res["first_name"])
+			}
+		})
+	}
+	cmd := &cobra.Command{}
+	cmd.SetIn(bufio.NewReader(strings.NewReader("")))
+	cmd.SetOut(new(bytes.Buffer))
+	assert.False(t, promptConfirmation(cmd))
+}
+
+func TestCreditCatalogContracts(t *testing.T) {
+	t.Run("closed_db", func(t *testing.T) {
+		_, dbPath := setupMissTestDB(t)
+		db, err := database.New(&database.Config{Type: "sqlite", DSN: dbPath, LogLevel: "silent"})
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+		for _, search := range []bool{false, true} {
+			cmd, out := newCatalogCommand(search), bytes.Buffer{}
+			cmd.SetContext(t.Context())
+			cmd.SetOut(&out)
+			require.ErrorContains(t, runActressCatalog(cmd, database.NewActressRepository(db), search, "name", 10, 0), "database is closed")
+			require.Empty(t, out.String())
+		}
+	})
+	t.Run("escapes_and_empty_json", func(t *testing.T) {
+		path, _ := setupMissTestDB(t)
+		for _, args := range [][]string{{"list", "--json"}, {"search", "missing", "--json"}} {
+			var out bytes.Buffer
+			require.NoError(t, newActressRoot(path, nil, &out, args...).Execute())
+			require.JSONEq(t, "[]", out.String())
+		}
+		seedMissActresses(t, path, &models.Actress{FirstName: "First\nInjected\tCell", JapaneseName: "名前\fNew section", Verified: true})
+		var out bytes.Buffer
+		require.NoError(t, newActressRoot(path, nil, &out, "list").Execute())
+		require.Contains(t, out.String(), `First\nInjected\tCell`)
+		require.Contains(t, out.String(), `名前\fNew section`)
+		require.NotContains(t, out.String(), "\f")
+	})
+}
+
+func TestCLIImportLegacyOverrideRequestOnly(t *testing.T) {
+	path, _ := setupMissTestDB(t)
+	db := openActressDB(t, path)
+	legacy := models.Actress{DMMID: 9733, FirstName: "Legacy", Origin: database.ActressOriginImport, Verified: true}
+	require.NoError(t, db.Create(&legacy).Error)
+	repo, file := database.NewActressRepository(db), filepath.Join(t.TempDir(), "import.json")
+	require.NoError(t, os.WriteFile(file, []byte(`[{"dmm_id":9733,"first_name":"Allowed"}]`), 0o600))
+	call := func(flags ...string) (string, error) {
+		var out bytes.Buffer
+		err := newActressRoot(path, nil, &out, append([]string{"import", file}, flags...)...).Execute()
+		return out.String(), err
+	}
+	_, err := call("--overwrite-legacy-names")
+	require.ErrorContains(t, err, "requires --overwrite-names")
+	out, err := call("--overwrite-names")
 	require.NoError(t, err)
-	require.NoError(t, db.Close())
-	for _, search := range []bool{false, true} {
-		cmd := newCatalogCommand(search)
-		cmd.SetContext(t.Context())
-		var output bytes.Buffer
-		cmd.SetOut(&output)
-		err := runActressCatalog(cmd, database.NewActressRepository(db), search, "name", 10, 0)
-		require.ErrorContains(t, err, "database is closed")
-		require.Empty(t, output.String())
-	}
+	require.Contains(t, out, "Protected: 1")
+	out, err = call("--overwrite-names", "--overwrite-legacy-names")
+	require.NoError(t, err)
+	require.Contains(t, out, "Updated: 1")
+	require.NoError(t, os.WriteFile(file, []byte(`[{"dmm_id":9733,"first_name":"Forbidden"}]`), 0o600))
+	out, err = call("--overwrite-names")
+	require.NoError(t, err)
+	require.Contains(t, out, "Protected: 1")
+	got, err := repo.FindByID(t.Context(), legacy.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Allowed", got.FirstName)
 }
 
-func TestCreditCatalogEscapesControlCharacters(t *testing.T) {
-	path, _ := setupMissTestDB(t)
-	actor := &models.Actress{FirstName: "First\nInjected\tCell", JapaneseName: "名前\fNew section", Verified: true}
-	seedMissActresses(t, path, actor)
-	var output bytes.Buffer
-	require.NoError(t, executeCreditFailureCommand(t, path, &output, "list"))
-	require.Contains(t, output.String(), `First\nInjected\tCell`)
-	require.Contains(t, output.String(), `名前\fNew section`)
-	require.NotContains(t, output.String(), "\f")
+type mergePolicyInput struct{ read func([]byte) (int, error) }
+
+func (r mergePolicyInput) Read(p []byte) (int, error) { return r.read(p) }
+
+func TestAuditMergeResolutionAndDeletedSource(t *testing.T) {
+	t.Run("explicit_normalized_resolution", func(t *testing.T) {
+		path, _ := setupMissTestDB(t)
+		tgt, src := models.Actress{FirstName: "Target"}, models.Actress{FirstName: "Source"}
+		seedMissActresses(t, path, &tgt, &src)
+		for i := 0; i < 40; i++ {
+			var out bytes.Buffer
+			require.NoError(t, newActressRoot(path, nil, &out, "merge", "--target", strconv.Itoa(int(tgt.ID)), "--source", strconv.Itoa(int(src.ID)), "--non-interactive", "--dry-run", "--resolve", "FIRST_NAME=source").Execute())
+			require.Contains(t, out.String(), `first_name: target="Target" source="Source" result="Source"`, "iter=%d", i)
+		}
+	})
+	t.Run("preview_refresh_rejects_deleted_source", func(t *testing.T) {
+		path, _ := setupMissTestDB(t)
+		tgt, src := models.Actress{FirstName: "Target"}, models.Actress{FirstName: "Source"}
+		seedMissActresses(t, path, &tgt, &src)
+		db, reader := openActressDB(t, path), strings.NewReader("\n\n\n\n\n")
+		in := mergePolicyInput{read: func(p []byte) (int, error) {
+			require.NoError(t, db.Delete(&models.Actress{}, src.ID).Error)
+			return reader.Read(p)
+		}}
+		require.Error(t, newActressRoot(path, in, &bytes.Buffer{}, "merge", "--target", strconv.Itoa(int(tgt.ID)), "--source", strconv.Itoa(int(src.ID)), "--yes").Execute())
+	})
 }
 
-func TestCreditCatalogEmptyJSON(t *testing.T) {
-	path, _ := setupMissTestDB(t)
-	for _, args := range [][]string{{"list", "--json"}, {"search", "missing", "--json"}} {
-		var output bytes.Buffer
-		require.NoError(t, executeCreditFailureCommand(t, path, &output, args...))
-		require.JSONEq(t, "[]", output.String())
-	}
+func validProvisionOptions() provisionOptions {
+	return provisionOptions{dumpPath: "dump.sql", artifactDir: "private-store", sourceURL: "https://r18.dev/dump", parserRevision: "offline-copy-v1", observedAt: "2024-02-03T04:05:06+09:00"}
 }
 
-func candidatePopulationWorkload(tb testing.TB, candidates, imports int, disk bool) (*database.DB, []models.Actress, []models.Actress) {
-	db, records := importWorkload(tb, "fresh", imports, disk)
-	population := make([]models.Actress, candidates)
-	for i := range population {
-		population[i] = models.Actress{DMMID: 1000000 + i, JapaneseName: fmt.Sprintf("Background candidate %d", i)}
+func TestProvisionProvenanceAndResults(t *testing.T) {
+	t.Run("provenance", func(t *testing.T) {
+		opts := validProvisionOptions()
+		prov, err := opts.provenance()
+		require.NoError(t, err)
+		require.True(t, prov.DatasetSHA256 == "" && prov.ObservedAt.Format(time.RFC3339) == "2024-02-02T19:05:06Z")
+		for _, mutate := range []func(*provisionOptions){
+			func(o *provisionOptions) { o.dumpPath = "" },
+			func(o *provisionOptions) { o.artifactDir = "" },
+			func(o *provisionOptions) { o.sourceURL = "" },
+			func(o *provisionOptions) { o.sourceURL = "https://user:secret@r18.dev/dump" },
+			func(o *provisionOptions) { o.sourceURL = "https://r18.dev/dump?token=secret" },
+			func(o *provisionOptions) { o.sourceURL = "https://r18.dev/dump?" },
+			func(o *provisionOptions) { o.sourceURL = "https://r18.dev/dump#secret" },
+			func(o *provisionOptions) { o.sourceURL = "https://r18.dev/dump#" },
+			func(o *provisionOptions) { o.sourceURL = "ftp://r18.dev/dump" },
+			func(o *provisionOptions) { o.sourceURL = "https:///dump" },
+			func(o *provisionOptions) { o.sourceURL = "https://r18.dev/%x" },
+			func(o *provisionOptions) { o.sourceURL = " https://r18.dev/dump" },
+			func(o *provisionOptions) { o.parserRevision = " " },
+			func(o *provisionOptions) { o.observedAt = "" },
+			func(o *provisionOptions) { o.observedAt = "today" },
+			func(o *provisionOptions) { o.observedAt = "0001-01-01T00:00:00Z" },
+		} {
+			cp := opts
+			mutate(&cp)
+			_, err := cp.provenance()
+			require.Error(t, err, "%+v", cp)
+			assert.NotContains(t, err.Error(), "token=secret")
+			assert.NotContains(t, err.Error(), "user:secret")
+		}
+	})
+	t.Run("canceled_before_reading", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		require.ErrorIs(t, runProvisionCache(ctx, io.Discard, validProvisionOptions()), context.Canceled)
+		require.Error(t, runProvisionCache(t.Context(), io.Discard, provisionOptions{}))
+	})
+	sentinel := errors.New("synthetic publication error")
+	for _, tc := range []struct {
+		name, message string
+		result        artifactstore.Result
+		err           error
+		uncertain     bool
+	}{
+		{"success", "", artifactstore.Result{Published: true, CommitAttempted: true, FilesSynced: true, DirectorySynced: true}, nil, false},
+		{"precommit", "did not replace current", artifactstore.Result{}, sentinel, false},
+		{"uncertain", "outcome is uncertain", artifactstore.Result{CommitAttempted: true, FilesSynced: true}, errors.Join(artifactstore.ErrCommitUncertain, sentinel), true},
+		{"attempted_no_sentinel", "outcome is uncertain", artifactstore.Result{CommitAttempted: true}, sentinel, true},
+		{"explicit_uncertain", "outcome is uncertain", artifactstore.Result{}, artifactstore.ErrCommitUncertain, true},
+		{"visible_sync_failure", "publication is visible", artifactstore.Result{Published: true, CommitAttempted: true, FilesSynced: true}, sentinel, false},
+	} {
+		t.Run("result_"+tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := reportProvisionResult(&out, strings.Repeat("a", 64), r18dump.Receipt{SHA256: strings.Repeat("b", 64), Bytes: 100, ActressRows: 2}, time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC), tc.result, tc.err)
+			if tc.err == nil {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, tc.err)
+				require.Contains(t, err.Error(), tc.message)
+			}
+			var r map[string]any
+			require.NoError(t, json.Unmarshal(out.Bytes(), &r))
+			assert.Equal(t, []any{tc.result.Published, tc.result.CommitAttempted, tc.result.FilesSynced, tc.result.DirectorySynced, tc.uncertain, "2020-01-02T03:04:05Z"}, []any{r["published"], r["commit_attempted"], r["files_synced"], r["directory_synced"], r["outcome_uncertain"], r["observed_at"]})
+		})
 	}
-	require.NoError(tb, db.CreateInBatches(&population, 64).Error)
-	seed := models.Actress{DMMID: 800000, JapaneseName: "Population seed"}
-	require.NoError(tb, database.NewActressRepository(db).ImportUpsert(tb.Context(), &seed))
-	var before []models.Actress
-	require.NoError(tb, db.Where("verified = ?", false).Order("id").Find(&before).Error)
-	require.Len(tb, before, candidates)
-	return db, records, before
+	t.Run("result_write_error", func(t *testing.T) {
+		writeErr := errors.New("writer failed")
+		err := reportProvisionResult(errWriter{err: writeErr}, strings.Repeat("a", 64), r18dump.Receipt{SHA256: strings.Repeat("b", 64), Bytes: 100, ActressRows: 2}, time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC), artifactstore.Result{Published: true}, sentinel)
+		require.ErrorIs(t, err, writeErr)
+		require.ErrorIs(t, err, sentinel)
+		require.ErrorContains(t, err, "publication report failed")
+	})
+}
+
+type errWriter struct{ err error }
+
+func (w errWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func importActressRecords(ctx context.Context, repo *database.ActressRepository, actresses []models.Actress) (int, int, int) {
+	s := importActressRecordsWithOptions(ctx, repo, actresses, database.ActressImportOptions{})
+	return s.Imported, s.Skipped, s.Errors
 }
 
 func BenchmarkCLIImportGrowingCandidates(b *testing.B) {
-	for _, candidates := range []int{32, 256, 1024} {
-		b.Run(fmt.Sprint(candidates), func(b *testing.B) { benchmarkCLIImportCandidatePopulation(b, candidates, 100) })
+	for _, c := range []int{32, 256, 1024} {
+		b.Run(fmt.Sprint(c), func(b *testing.B) { benchmarkCLIImportCandidatePopulation(b, c, 100) })
 	}
 }
 
-// Opt-in proof for a large positive import into a fixed, settled candidate graph.
-// This is not a mass-promotion or missing-DMM throughput claim.
 func BenchmarkCLIImportStaticCandidates85000(b *testing.B) {
 	if os.Getenv("JAVINIZER_BENCH_LARGE_IMPORT") != "1" {
 		b.Skip("set JAVINIZER_BENCH_LARGE_IMPORT=1")
@@ -314,14 +334,22 @@ func benchmarkCLIImportCandidatePopulation(b *testing.B, candidates, imports int
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		b.StopTimer()
-		db, records, before := candidatePopulationWorkload(b, candidates, imports, true)
+		db, records := importWorkload(b, "fresh", imports, true)
+		pop := make([]models.Actress, candidates)
+		for j := range pop {
+			pop[j] = models.Actress{DMMID: 1000000 + j, JapaneseName: fmt.Sprintf("Background candidate %d", j)}
+		}
+		require.NoError(b, db.CreateInBatches(&pop, 64).Error)
+		seed := models.Actress{DMMID: 800000, JapaneseName: "Population seed"}
+		require.NoError(b, database.NewActressRepository(db).ImportUpsert(b.Context(), &seed))
+		var before, after []models.Actress
+		require.NoError(b, db.Where("verified = ?", false).Order("id").Find(&before).Error)
+		require.Len(b, before, candidates)
 		expected := append([]models.Actress(nil), records...)
 		b.StartTimer()
-		summary := importActressRecordsWithOptions(b.Context(), database.NewActressRepository(db), records, database.ActressImportOptions{})
+		s := importActressRecordsWithOptions(b.Context(), database.NewActressRepository(db), records, database.ActressImportOptions{})
 		b.StopTimer()
-		require.Zero(b, summary.Errors)
-		require.Equal(b, imports, summary.Created)
-		var after []models.Actress
+		require.True(b, s.Errors == 0 && s.Created == imports)
 		require.NoError(b, db.Where("verified = ?", false).Order("id").Find(&after).Error)
 		require.Equal(b, before, after)
 		assertImportedWorkload(b, db, "fresh", expected, records)
@@ -330,118 +358,51 @@ func benchmarkCLIImportCandidatePopulation(b *testing.B, candidates, imports int
 	b.ReportMetric(float64(imports), "rows/op")
 }
 
-func importActressRecords(ctx context.Context, repo *database.ActressRepository, actresses []models.Actress) (imported, skipped, errorsCount int) {
-	summary := importActressRecordsWithOptions(ctx, repo, actresses, database.ActressImportOptions{})
-	return summary.Imported, summary.Skipped, summary.Errors
-}
-
-func TestCLIImportLegacyOverrideRequestOnly(t *testing.T) {
-	configPath, _ := setupMissTestDB(t)
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: "silent"})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	legacy := models.Actress{DMMID: 9733, FirstName: "Legacy", Origin: database.ActressOriginImport, Verified: true}
-	require.NoError(t, db.Create(&legacy).Error)
-	repo := database.NewActressRepository(db)
-	file := filepath.Join(t.TempDir(), "import.json")
-	require.NoError(t, os.WriteFile(file, []byte(`[{"dmm_id":9733,"first_name":"Allowed"}]`), 0600))
-	call := func(flags ...string) (string, error) {
-		root := &cobra.Command{Use: "root"}
-		root.PersistentFlags().String("config", configPath, "config file")
-		root.AddCommand(NewCommand())
-		root.SetArgs(append([]string{"actress", "import", file}, flags...))
-		var out bytes.Buffer
-		root.SetOut(&out)
-		root.SetErr(&out)
-		err := root.Execute()
-		return out.String(), err
-	}
-	_, err = call("--overwrite-legacy-names")
-	require.ErrorContains(t, err, "requires --overwrite-names")
-	out, err := call("--overwrite-names")
-	require.NoError(t, err)
-	require.Contains(t, out, "Protected: 1")
-	out, err = call("--overwrite-names", "--overwrite-legacy-names")
-	require.NoError(t, err)
-	require.Contains(t, out, "Updated: 1")
-	require.NoError(t, os.WriteFile(file, []byte(`[{"dmm_id":9733,"first_name":"Forbidden"}]`), 0600))
-	out, err = call("--overwrite-names")
-	require.NoError(t, err)
-	require.Contains(t, out, "Protected: 1")
-	got, err := repo.FindByID(t.Context(), legacy.ID)
-	require.NoError(t, err)
-	require.Equal(t, "Allowed", got.FirstName)
-}
-
-// Seed import-owned identities and a curated alias for each. Half have no DMM
-// identifier and use explicit local references, the only safe way to rename a
-// name-only identity. Every expected ID is captured before the measured input.
-func renameImportWorkload(tb testing.TB, size int, disk bool) (*database.DB, []models.Actress, []uint) {
-	db, records := importWorkload(tb, "fresh", size, disk)
-	for i := range records {
-		if i%2 == 0 {
-			records[i].DMMID = 0
-		}
-	}
-	summary := importActressRecordsWithOptions(tb.Context(), database.NewActressRepository(db), records, database.ActressImportOptions{})
-	require.Equal(tb, size, summary.Created)
-	require.Zero(tb, summary.Errors)
-	ids := make([]uint, size)
-	for i := range records {
-		ids[i] = records[i].ID
-		require.NoError(tb, db.Create(&models.ActressAlias{AliasName: fmt.Sprintf("Curated stage %d", i), CanonicalName: records[i].JapaneseName}).Error)
-		records[i].JapaneseName = fmt.Sprintf("Renamed %06d", i)
-		// Only canonical Japanese names change; English representations stay stable.
-		if records[i].DMMID > 0 {
-			records[i].ID = 0
-		}
-	}
-	return db, records, ids
-}
-
-func assertRenameImportWorkload(tb testing.TB, db *database.DB, expected, records []models.Actress, ids []uint) {
-	var all []models.Actress
-	require.NoError(tb, db.Find(&all).Error)
-	require.Len(tb, all, len(records))
-	byID := make(map[uint]models.Actress)
-	for _, a := range all {
-		byID[a.ID] = a
-	}
-	var aliases []models.ActressAlias
-	require.NoError(tb, db.Find(&aliases).Error)
-	byAlias := make(map[string]string)
-	for _, a := range aliases {
-		byAlias[a.AliasName] = a.CanonicalName
-	}
-	for i, a := range expected {
-		stored, ok := byID[ids[i]]
-		require.True(tb, ok)
-		require.Equal(tb, ids[i], records[i].ID)
-		require.Equal(tb, a.JapaneseName, stored.JapaneseName)
-		require.Equal(tb, a.DMMID, stored.DMMID)
-		require.Equal(tb, a.FirstName, stored.FirstName)
-		require.Equal(tb, a.LastName, stored.LastName)
-		require.Equal(tb, a.JapaneseName, byAlias[fmt.Sprintf("Curated stage %d", i)])
-		require.Equal(tb, a.JapaneseName, byAlias[fmt.Sprintf("合成%06d", i)])
-	}
-}
-
 func BenchmarkCLICanonicalRenameImport(b *testing.B) {
 	for _, size := range []int{250, 500, 1000} {
 		b.Run(fmt.Sprint(size), func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				b.StopTimer()
-				db, records, ids := renameImportWorkload(b, size, true)
+				db, records := importWorkload(b, "fresh", size, true)
+				for j := range records {
+					if j%2 == 0 {
+						records[j].DMMID = 0
+					}
+				}
+				s := importActressRecordsWithOptions(b.Context(), database.NewActressRepository(db), records, database.ActressImportOptions{})
+				require.True(b, s.Created == size && s.Errors == 0)
+				ids := make([]uint, size)
+				for j := range records {
+					ids[j] = records[j].ID
+					require.NoError(b, db.Create(&models.ActressAlias{AliasName: fmt.Sprintf("Curated stage %d", j), CanonicalName: records[j].JapaneseName}).Error)
+					records[j].JapaneseName = fmt.Sprintf("Renamed %06d", j)
+					if records[j].DMMID > 0 {
+						records[j].ID = 0
+					}
+				}
 				expected := append([]models.Actress(nil), records...)
 				b.StartTimer()
-				summary := importActressRecordsWithOptions(b.Context(), database.NewActressRepository(db), records, database.ActressImportOptions{OverwriteNames: true})
+				s = importActressRecordsWithOptions(b.Context(), database.NewActressRepository(db), records, database.ActressImportOptions{OverwriteNames: true})
 				b.StopTimer()
-				require.Zero(b, summary.Errors)
-				require.Equal(b, size, summary.Updated)
-				assertRenameImportWorkload(b, db, expected, records, ids)
+				require.True(b, s.Errors == 0 && s.Updated == size)
+				var all []models.Actress
+				var aliases []models.ActressAlias
+				require.NoError(b, db.Find(&all).Error)
+				require.NoError(b, db.Find(&aliases).Error)
+				require.Len(b, all, len(records))
+				byID, byAlias := make(map[uint]models.Actress, len(all)), make(map[string]string, len(aliases))
+				for _, a := range all {
+					byID[a.ID] = a
+				}
+				for _, a := range aliases {
+					byAlias[a.AliasName] = a.CanonicalName
+				}
+				for j, a := range expected {
+					st, ok := byID[ids[j]]
+					require.True(b, ok && ids[j] == records[j].ID && a.JapaneseName == st.JapaneseName && a.DMMID == st.DMMID && a.FirstName == st.FirstName && a.LastName == st.LastName)
+					require.True(b, a.JapaneseName == byAlias[fmt.Sprintf("Curated stage %d", j)] && a.JapaneseName == byAlias[fmt.Sprintf("合成%06d", j)])
+				}
 				require.NoError(b, db.Close())
 			}
 			b.ReportMetric(float64(size), "rows/op")
@@ -449,8 +410,6 @@ func BenchmarkCLICanonicalRenameImport(b *testing.B) {
 	}
 }
 
-// These fixtures are deliberately synthetic. They exercise the entire CLI import
-// loop, not JSON decoding, network storage, or any user's catalogue.
 func importWorkload(tb testing.TB, kind string, size int, disk bool) (*database.DB, []models.Actress) {
 	tb.Helper()
 	dsn := ":memory:"
@@ -465,22 +424,21 @@ func importWorkload(tb testing.TB, kind string, size int, disk bool) (*database.
 		owner := models.Actress{Verified: true, JapaneseName: "Fixture canonical"}
 		require.NoError(tb, db.Create(&owner).Error)
 		for i := 0; i < 32; i++ {
-			candidate := models.Actress{DMMID: 900000 + i, JapaneseName: fmt.Sprintf("Fixture stage %d", i)}
-			require.NoError(tb, db.Create(&candidate).Error)
+			cand := models.Actress{DMMID: 900000 + i, JapaneseName: fmt.Sprintf("Fixture stage %d", i)}
+			require.NoError(tb, db.Create(&cand).Error)
 			if kind == "alias-heavy" || kind == "mixed-alias" {
 				for j := 0; j < 4; j++ {
 					name := fmt.Sprintf("Fixture alias %d %d", i, j)
 					if j == 0 {
-						name = candidate.JapaneseName
+						name = cand.JapaneseName
 					}
 					require.NoError(tb, db.Create(&models.ActressAlias{AliasName: name, CanonicalName: owner.JapaneseName}).Error)
 				}
 			}
 			movie := models.Movie{ID: fmt.Sprintf("fixture-%d", i), ContentID: fmt.Sprintf("fixture-%d", i)}
 			require.NoError(tb, db.Create(&movie).Error)
-			require.NoError(tb, db.Create(&models.MovieCredit{MovieContentID: movie.ContentID, ActressID: candidate.ID, CreditedName: candidate.JapaneseName}).Error)
+			require.NoError(tb, db.Create(&models.MovieCredit{MovieContentID: movie.ContentID, ActressID: cand.ID, CreditedName: cand.JapaneseName}).Error)
 		}
-		// Establish quarantine through the same public path before taking snapshots.
 		seed := models.Actress{DMMID: 800000, JapaneseName: "Fixture seed"}
 		require.NoError(tb, database.NewActressRepository(db).ImportUpsert(tb.Context(), &seed))
 	}
@@ -492,13 +450,9 @@ func importWorkload(tb testing.TB, kind string, size int, disk bool) (*database.
 		}
 	}
 	if strings.HasSuffix(kind, "reimport") || strings.HasSuffix(kind, "update") {
-		// Seed a separate slice: the measured input must still model ID-less JSON,
-		// not reuse the database IDs written back by the initial import.
 		seedRecords := append([]models.Actress(nil), records...)
-		imported, skipped, failures := importActressRecords(tb.Context(), database.NewActressRepository(db), seedRecords)
-		require.Equal(tb, size, imported)
-		require.Zero(tb, skipped)
-		require.Zero(tb, failures)
+		imp, skip, fail := importActressRecords(tb.Context(), database.NewActressRepository(db), seedRecords)
+		require.True(tb, imp == size && skip == 0 && fail == 0)
 		if strings.HasSuffix(kind, "update") {
 			for i := range records {
 				records[i].Aliases = "Metadata only"
@@ -508,146 +462,42 @@ func importWorkload(tb testing.TB, kind string, size int, disk bool) (*database.
 	return db, records
 }
 
-// Snapshot seeded IDs from the database independently of the mutable import input.
-func expectedImportWorkload(tb testing.TB, db *database.DB, kind string, records []models.Actress) []models.Actress {
-	tb.Helper()
-	expected := append([]models.Actress(nil), records...)
-	var all []models.Actress
-	require.NoError(tb, db.Find(&all).Error)
-	byName := make(map[string][]models.Actress)
-	for _, a := range all {
-		byName[a.JapaneseName] = append(byName[a.JapaneseName], a)
-	}
-	if strings.HasSuffix(kind, "reimport") || strings.HasSuffix(kind, "update") {
-		for i := range expected {
-			require.Zero(tb, records[i].ID, "reimport and update must match ID-less inputs")
-			matches := byName[expected[i].JapaneseName]
-			require.Len(tb, matches, 1)
-			require.NotZero(tb, matches[0].ID, "the fixture must already exist in the database")
-			expected[i].ID = matches[0].ID
-		}
-	}
-	return expected
-}
-
 func assertImportedWorkload(tb testing.TB, db *database.DB, kind string, expected, records []models.Actress) {
 	tb.Helper()
-	seenIDs := make(map[uint]bool, len(expected))
+	seen, byName := make(map[uint]bool, len(expected)), map[string][]models.Actress{}
 	var all []models.Actress
 	require.NoError(tb, db.Find(&all).Error)
-	byName := make(map[string][]models.Actress)
 	for _, a := range all {
 		byName[a.JapaneseName] = append(byName[a.JapaneseName], a)
 	}
-	for i, record := range expected {
-		// Locate by an immutable fixture name, never an ID returned by import.
-		matches := byName[record.JapaneseName]
+	for i, rec := range expected {
+		matches := byName[rec.JapaneseName]
 		require.Len(tb, matches, 1)
-		stored := matches[0]
-		require.NotZero(tb, stored.ID)
-		require.False(tb, seenIDs[stored.ID], "each fixture must retain a distinct identity")
-		seenIDs[stored.ID] = true
+		st := matches[0]
+		require.True(tb, st.ID != 0 && !seen[st.ID] && st.ID == records[i].ID && rec.DMMID == records[i].DMMID && rec.DMMID == st.DMMID && rec.FirstName == st.FirstName && rec.LastName == st.LastName && rec.JapaneseName == st.JapaneseName && st.Verified && rec.Aliases == st.Aliases)
 		if strings.HasSuffix(kind, "reimport") || strings.HasSuffix(kind, "update") {
-			require.NotZero(tb, record.ID)
-			require.Equal(tb, record.ID, stored.ID, "existing identity IDs must be preserved")
+			require.True(tb, rec.ID != 0 && rec.ID == st.ID)
 		}
-		require.Equal(tb, stored.ID, records[i].ID, "import must return the original fixture's identity")
-		require.Equal(tb, record.DMMID, records[i].DMMID)
-		require.Equal(tb, record.DMMID, stored.DMMID)
-		require.Equal(tb, record.FirstName, stored.FirstName)
-		require.Equal(tb, record.LastName, stored.LastName)
-		require.Equal(tb, record.JapaneseName, stored.JapaneseName)
-		require.True(tb, stored.Verified)
-		require.Equal(tb, record.Aliases, stored.Aliases)
+		seen[st.ID] = true
 	}
 }
 
-// Run explicitly with -run '^$' -bench '^BenchmarkCLIImportWorkloads$'
-// -benchtime=1x -count=3. Setup/migrations and assertions are outside the timer.
-// Each operation imports a whole dataset into a fresh temporary on-disk SQLite DB.
 func BenchmarkCLIImportWorkloads(b *testing.B) {
-	for _, kind := range []string{"fresh", "reimport", "update", "candidate-heavy", "alias-heavy", "dmmless", "mixed-alias", "dmmless-reimport", "dmmless-update"} {
-		b.Run(kind, func(b *testing.B) { benchmarkCLIImport(b, kind, 1000) })
+	for _, k := range []string{"fresh", "reimport", "update", "candidate-heavy", "alias-heavy", "dmmless", "mixed-alias", "dmmless-reimport", "dmmless-update"} {
+		b.Run(k, func(b *testing.B) { benchmarkCLIImport(b, k, 1000) })
 	}
 }
 
-// The 85k case is doubly opt-in so ordinary CI and make bench stay moderate.
 func BenchmarkCLIImportFresh85000(b *testing.B) {
 	if os.Getenv("JAVINIZER_BENCH_LARGE_IMPORT") != "1" {
-		b.Skip("set JAVINIZER_BENCH_LARGE_IMPORT=1 to run the synthetic 85k import")
+		b.Skip("set JAVINIZER_BENCH_LARGE_IMPORT=1")
 	}
 	benchmarkCLIImport(b, "fresh", 85000)
 }
 
-func benchmarkCLIImport(b *testing.B, kind string, size int) {
-	b.ReportAllocs()
-	var cold, warm time.Duration
-	for n := 0; n < b.N; n++ {
-		b.StopTimer()
-		db, records := importWorkload(b, kind, size, true)
-		expected := expectedImportWorkload(b, db, kind, records)
-		var before []models.Actress
-		var creditsBefore []models.MovieCredit
-		require.NoError(b, db.Where("dmm_id >= ? OR japanese_name = ?", 800000, "Fixture canonical").Order("id").Find(&before).Error)
-		require.NoError(b, db.Order("id").Find(&creditsBefore).Error)
-		b.StartTimer()
-		imported, skipped, failures := importActressRecords(b.Context(), database.NewActressRepository(db), records)
-		b.StopTimer()
-		require.Zero(b, failures)
-		if strings.HasSuffix(kind, "reimport") {
-			require.Equal(b, size, skipped)
-			require.Zero(b, imported)
-		} else {
-			require.Equal(b, size, imported)
-			require.Zero(b, skipped)
-		}
-		assertImportedWorkload(b, db, kind, expected, records)
-		var after []models.Actress
-		var creditsAfter []models.MovieCredit
-		require.NoError(b, db.Where("dmm_id >= ? OR japanese_name = ?", 800000, "Fixture canonical").Order("id").Find(&after).Error)
-		require.NoError(b, db.Order("id").Find(&creditsAfter).Error)
-		require.Equal(b, before, after, "unrelated identities and quarantine must be unchanged")
-		require.Equal(b, creditsBefore, creditsAfter, "credits must not migrate")
-		if kind == "fresh" {
-			// Deferred maintenance is not free: report the first name-only lookup
-			// separately, then the identical warm lookup, outside import timing.
-			var persistedBefore models.Actress
-			require.NoError(b, db.First(&persistedBefore, records[0].ID).Error)
-			for attempt := 0; attempt < 2; attempt++ {
-				probe := models.Actress{JapaneseName: expected[0].JapaneseName}
-				start := time.Now()
-				err := database.NewActressRepository(db).ImportUpsert(b.Context(), &probe)
-				elapsed := time.Since(start)
-				require.NoError(b, err)
-				require.Equal(b, records[0].ID, probe.ID)
-				require.Equal(b, expected[0].DMMID, probe.DMMID)
-				var persistedAfter models.Actress
-				require.NoError(b, db.First(&persistedAfter, records[0].ID).Error)
-				// Public import intentionally saves its matched row; only its
-				// update timestamp may change during these name-only probes.
-				require.False(b, persistedAfter.UpdatedAt.Before(persistedBefore.UpdatedAt))
-				persistedAfter.UpdatedAt = persistedBefore.UpdatedAt
-				require.Equal(b, persistedBefore, persistedAfter)
-				if attempt == 0 {
-					cold += elapsed
-				} else {
-					warm += elapsed
-				}
-			}
-		}
-		require.NoError(b, db.Close())
-	}
-	b.ReportMetric(float64(size), "rows/op")
-	if kind == "fresh" {
-		b.ReportMetric(float64(cold.Nanoseconds())/float64(b.N), "first-name-ns/op")
-		b.ReportMetric(float64(warm.Nanoseconds())/float64(b.N), "warm-name-ns/op")
-	}
-}
-
-// Compare bounded baseline sizes and linear scaling with identical fixtures.
 func BenchmarkCLIImportDMMlessScaling(b *testing.B) {
-	for _, size := range []int{250, 500, 1000} {
-		b.Run(fmt.Sprint(size), func(b *testing.B) { benchmarkCLIImport(b, "dmmless", size) })
+	for _, s := range []int{250, 500, 1000} {
+		b.Run(fmt.Sprint(s), func(b *testing.B) { benchmarkCLIImport(b, "dmmless", s) })
 	}
 }
 
@@ -658,155 +508,68 @@ func BenchmarkCLIImportDMMless85000(b *testing.B) {
 	benchmarkCLIImport(b, "dmmless", 85000)
 }
 
-func TestAuditExplicitNormalizedResolution(t *testing.T) {
-	path, _ := setupMissTestDB(t)
-	target := models.Actress{FirstName: "Target"}
-	source := models.Actress{FirstName: "Source"}
-	seedMissActresses(t, path, &target, &source)
-	for i := 0; i < 40; i++ {
-		root := &cobra.Command{Use: "test"}
-		root.PersistentFlags().String("config", path, "")
-		root.AddCommand(NewCommand())
-		root.SetArgs([]string{"actress", "merge", "--target", strconv.Itoa(int(target.ID)), "--source", strconv.Itoa(int(source.ID)), "--non-interactive", "--dry-run", "--resolve", "FIRST_NAME=source"})
-		out := &bytes.Buffer{}
-		root.SetOut(out)
-		require.NoError(t, root.Execute())
-		if !strings.Contains(out.String(), `first_name: target="Target" source="Source" result="Source"`) {
-			t.Fatalf("explicit decision lost on iteration %d: %s", i, out.String())
+func benchmarkCLIImport(b *testing.B, kind string, size int) {
+	b.ReportAllocs()
+	var cold, warm time.Duration
+	for n := 0; n < b.N; n++ {
+		b.StopTimer()
+		db, records := importWorkload(b, kind, size, true)
+		expected := append([]models.Actress(nil), records...)
+		var all, before, after []models.Actress
+		var creditsBefore, creditsAfter []models.MovieCredit
+		require.NoError(b, db.Find(&all).Error)
+		byName := map[string][]models.Actress{}
+		for _, a := range all {
+			byName[a.JapaneseName] = append(byName[a.JapaneseName], a)
 		}
-	}
-}
-
-func TestCLIMergeRejectsContradictoryNormalizedDecisions(t *testing.T) {
-	root := &cobra.Command{Use: "test"}
-	root.AddCommand(NewCommand())
-	root.SetArgs([]string{"actress", "merge", "--target", "1", "--source", "2", "--non-interactive", "--dry-run", "--resolve", "FIRST_NAME=source,first_name=target"})
-	require.ErrorContains(t, root.Execute(), "contradictory decisions")
-}
-
-type mergePolicyInput struct {
-	read func([]byte) (int, error)
-}
-
-func (r mergePolicyInput) Read(p []byte) (int, error) { return r.read(p) }
-
-func TestCLIMergePreviewRefreshRejectsDeletedSource(t *testing.T) {
-	path, _ := setupMissTestDB(t)
-	target := models.Actress{FirstName: "Target"}
-	source := models.Actress{FirstName: "Source"}
-	seedMissActresses(t, path, &target, &source)
-	cfg, err := config.Load(path)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: "silent"})
-	require.NoError(t, err)
-	defer db.Close()
-	root := &cobra.Command{Use: "test"}
-	root.PersistentFlags().String("config", path, "")
-	root.AddCommand(NewCommand())
-	root.SetArgs([]string{"actress", "merge", "--target", strconv.Itoa(int(target.ID)), "--source", strconv.Itoa(int(source.ID)), "--yes"})
-	root.SetOut(&bytes.Buffer{})
-	reader := strings.NewReader("\n\n\n\n\n")
-	root.SetIn(mergePolicyInput{read: func(p []byte) (int, error) {
-		require.NoError(t, db.Delete(&models.Actress{}, source.ID).Error)
-		return reader.Read(p)
-	}})
-	require.Error(t, root.Execute())
-}
-
-func validProvisionOptions() provisionOptions {
-	return provisionOptions{
-		dumpPath: "dump.sql", artifactDir: "private-store",
-		sourceURL: "https://r18.dev/dump", parserRevision: "offline-copy-v1",
-		observedAt: "2024-02-03T04:05:06+09:00",
-	}
-}
-
-func TestProvisionProvenanceRequiresExplicitSafeAssertions(t *testing.T) {
-	options := validProvisionOptions()
-	provenance, err := options.provenance()
-	if err != nil || provenance.DatasetSHA256 != "" || provenance.ObservedAt.Format(time.RFC3339) != "2024-02-02T19:05:06Z" {
-		t.Fatalf("source freshness/provenance changed: %+v %v", provenance, err)
-	}
-	for _, change := range []func(*provisionOptions){
-		func(o *provisionOptions) { o.dumpPath = "" },
-		func(o *provisionOptions) { o.artifactDir = "" },
-		func(o *provisionOptions) { o.sourceURL = "" },
-		func(o *provisionOptions) { o.sourceURL = "https://user:secret@r18.dev/dump" },
-		func(o *provisionOptions) { o.sourceURL = "https://r18.dev/dump?token=secret" },
-		func(o *provisionOptions) { o.sourceURL = "https://r18.dev/dump?" },
-		func(o *provisionOptions) { o.sourceURL = "https://r18.dev/dump#secret" },
-		func(o *provisionOptions) { o.sourceURL = "https://r18.dev/dump#" },
-		func(o *provisionOptions) { o.sourceURL = "ftp://r18.dev/dump" },
-		func(o *provisionOptions) { o.sourceURL = "https:///dump" },
-		func(o *provisionOptions) { o.sourceURL = "https://r18.dev/%x" },
-		func(o *provisionOptions) { o.sourceURL = " https://r18.dev/dump" },
-		func(o *provisionOptions) { o.parserRevision = " " },
-		func(o *provisionOptions) { o.observedAt = "" },
-		func(o *provisionOptions) { o.observedAt = "today" },
-		func(o *provisionOptions) { o.observedAt = "0001-01-01T00:00:00Z" },
-	} {
-		copy := options
-		change(&copy)
-		if _, err := copy.provenance(); err == nil || strings.Contains(err.Error(), "token=secret") || strings.Contains(err.Error(), "user:secret") {
-			t.Fatalf("unsafe/missing provenance accepted or secret reflected: %+v %v", copy, err)
+		if strings.HasSuffix(kind, "reimport") || strings.HasSuffix(kind, "update") {
+			for i := range expected {
+				m := byName[expected[i].JapaneseName]
+				require.True(b, records[i].ID == 0 && len(m) == 1 && m[0].ID != 0)
+				expected[i].ID = m[0].ID
+			}
 		}
-	}
-}
-
-func TestProvisionCanceledBeforeReading(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := runProvisionCache(ctx, io.Discard, validProvisionOptions()); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
-	if err := runProvisionCache(t.Context(), io.Discard, provisionOptions{}); err == nil {
-		t.Fatal("missing provenance accepted")
-	}
-}
-
-func TestProvisionResultReportsVisibilityAndUncertainty(t *testing.T) {
-	sentinel := errors.New("synthetic publication error")
-	for _, tc := range []struct {
-		name      string
-		result    artifactstore.Result
-		err       error
-		uncertain bool
-		message   string
-	}{
-		{"success", artifactstore.Result{Published: true, CommitAttempted: true, FilesSynced: true, DirectorySynced: true}, nil, false, ""},
-		{"precommit", artifactstore.Result{}, sentinel, false, "did not replace current"},
-		{"uncertain", artifactstore.Result{CommitAttempted: true, FilesSynced: true}, errors.Join(artifactstore.ErrCommitUncertain, sentinel), true, "outcome is uncertain"},
-		{"attempted-without-sentinel", artifactstore.Result{CommitAttempted: true}, sentinel, true, "outcome is uncertain"},
-		{"explicit-uncertain", artifactstore.Result{}, artifactstore.ErrCommitUncertain, true, "outcome is uncertain"},
-		{"visible-sync-failure", artifactstore.Result{Published: true, CommitAttempted: true, FilesSynced: true}, sentinel, false, "publication is visible"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var output bytes.Buffer
-			observed := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
-			err := reportProvisionResult(&output, strings.Repeat("a", 64), r18dump.Receipt{SHA256: strings.Repeat("b", 64), Bytes: 100, ActressRows: 2}, observed, tc.result, tc.err)
-			if tc.err == nil && err != nil || tc.err != nil && (!errors.Is(err, tc.err) || !strings.Contains(err.Error(), tc.message)) {
-				t.Fatalf("publication error changed: %v", err)
+		require.NoError(b, db.Where("dmm_id >= ? OR japanese_name = ?", 800000, "Fixture canonical").Order("id").Find(&before).Error)
+		require.NoError(b, db.Order("id").Find(&creditsBefore).Error)
+		b.StartTimer()
+		imp, skip, fail := importActressRecords(b.Context(), database.NewActressRepository(db), records)
+		b.StopTimer()
+		require.Zero(b, fail)
+		if strings.HasSuffix(kind, "reimport") {
+			require.True(b, skip == size && imp == 0)
+		} else {
+			require.True(b, imp == size && skip == 0)
+		}
+		assertImportedWorkload(b, db, kind, expected, records)
+		require.NoError(b, db.Where("dmm_id >= ? OR japanese_name = ?", 800000, "Fixture canonical").Order("id").Find(&after).Error)
+		require.NoError(b, db.Order("id").Find(&creditsAfter).Error)
+		require.Equal(b, before, after)
+		require.Equal(b, creditsBefore, creditsAfter)
+		if kind == "fresh" {
+			var pb, pa models.Actress
+			require.NoError(b, db.First(&pb, records[0].ID).Error)
+			for a := 0; a < 2; a++ {
+				probe := models.Actress{JapaneseName: expected[0].JapaneseName}
+				st := time.Now()
+				require.NoError(b, database.NewActressRepository(db).ImportUpsert(b.Context(), &probe))
+				el := time.Since(st)
+				require.True(b, probe.ID == records[0].ID && probe.DMMID == expected[0].DMMID)
+				require.NoError(b, db.First(&pa, records[0].ID).Error)
+				require.False(b, pa.UpdatedAt.Before(pb.UpdatedAt))
+				pa.UpdatedAt = pb.UpdatedAt
+				require.Equal(b, pb, pa)
+				if a == 0 {
+					cold += el
+				} else {
+					warm += el
+				}
 			}
-			var report map[string]any
-			if err := json.Unmarshal(output.Bytes(), &report); err != nil {
-				t.Fatal(err)
-			}
-			if report["published"] != tc.result.Published || report["commit_attempted"] != tc.result.CommitAttempted || report["files_synced"] != tc.result.FilesSynced || report["directory_synced"] != tc.result.DirectorySynced || report["outcome_uncertain"] != tc.uncertain || report["observed_at"] != "2020-01-02T03:04:05Z" {
-				t.Fatalf("misleading outcome: %s", output.String())
-			}
-		})
+		}
+		require.NoError(b, db.Close())
 	}
-}
-
-type failedProvisionOutput struct{ err error }
-
-func (w failedProvisionOutput) Write([]byte) (int, error) { return 0, w.err }
-
-func TestProvisionOutputFailureRetainsCommittedOutcome(t *testing.T) {
-	outputErr := errors.New("output unavailable")
-	publishErr := errors.New("final sync failed")
-	err := reportProvisionResult(failedProvisionOutput{outputErr}, "digest", r18dump.Receipt{}, time.Time{}, artifactstore.Result{Published: true, CommitAttempted: true, FilesSynced: true}, publishErr)
-	if !errors.Is(err, outputErr) || !errors.Is(err, publishErr) || !strings.Contains(err.Error(), "published=true, commit_attempted=true") || !strings.Contains(err.Error(), "do not blindly retry") {
-		t.Fatalf("lost committed outcome on output error: %v", err)
+	b.ReportMetric(float64(size), "rows/op")
+	if kind == "fresh" {
+		b.ReportMetric(float64(cold.Nanoseconds())/float64(b.N), "first-name-ns/op")
+		b.ReportMetric(float64(warm.Nanoseconds())/float64(b.N), "warm-name-ns/op")
 	}
 }

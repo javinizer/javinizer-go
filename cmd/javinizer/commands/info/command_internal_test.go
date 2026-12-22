@@ -13,13 +13,10 @@ import (
 func TestPrintUpdateStatus_Disabled(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.VersionCheckEnabled = false
-
 	var out bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-
-	err := printUpdateStatus(cmd, cfg)
-	require.NoError(t, err)
+	require.NoError(t, printUpdateStatus(cmd, cfg))
 	assert.Contains(t, out.String(), "Updates are disabled")
 }
