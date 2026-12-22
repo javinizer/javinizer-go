@@ -7,191 +7,65 @@ import (
 	"testing"
 	"time"
 
-	"github.com/javinizer/javinizer-go/internal/testutil"
-
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/history"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/testutil"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func setupHistoryTestDB(t *testing.T) (configPath string, dbPath string) {
+func setupHistoryTestDB(t *testing.T) (string, *database.DB) {
 	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath = filepath.Join(tmpDir, "data", "test.db")
-
-	err := os.MkdirAll(filepath.Dir(dbPath), 0755)
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "data", "test.db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+	cfg := config.DefaultConfig(nil, nil)
+	cfg.Database.DSN = dbPath
+	path := filepath.Join(dir, "config.yaml")
+	require.NoError(t, config.Save(cfg, path))
+	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
 	require.NoError(t, err)
-
-	testCfg := config.DefaultConfig(nil, nil)
-	testCfg.Database.DSN = dbPath
-	configPath = filepath.Join(tmpDir, "config.yaml")
-	err = config.Save(testCfg, configPath)
-	require.NoError(t, err)
-
-	db, err := database.New(&database.Config{Type: testCfg.Database.Type, DSN: testCfg.Database.DSN, LogLevel: testCfg.Database.LogLevel})
-	require.NoError(t, err)
-	err = db.RunMigrationsOnStartup(context.Background())
-	require.NoError(t, err)
-	_ = db.Close()
-
-	return configPath, dbPath
+	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	t.Cleanup(func() { _ = db.Close() })
+	return path, db
 }
 
-func createHistory(movieID string, op models.HistoryOperation, origPath, newPath string, status models.HistoryStatus, errMsg string, dryRun bool) *models.History {
-	return &models.History{
-		MovieID:      movieID,
-		Operation:    op,
-		OriginalPath: origPath,
-		NewPath:      newPath,
-		Status:       status,
-		ErrorMessage: errMsg,
-		DryRun:       dryRun,
-		CreatedAt:    time.Now().UTC(),
+func execHistory(t *testing.T, configPath string, args ...string) string {
+	t.Helper()
+	root := &cobra.Command{Use: "root"}
+	root.PersistentFlags().String("config", configPath, "config file")
+	root.AddCommand(history.NewCommand())
+	root.SetArgs(append([]string{"history"}, args...))
+	out, _ := testutil.CaptureOutput(t, func() { require.NoError(t, root.Execute()) })
+	return out
+}
+
+func TestHistoryCommand_Cases(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name string
+		rec  *models.History
+		args []string
+		want []string
+	}{
+		{"list_dry_run", &models.History{MovieID: "IPX-001", Operation: models.HistoryOpOrganize, OriginalPath: "/src", NewPath: "/dest", Status: models.HistoryStatusSuccess, DryRun: true, CreatedAt: now}, []string{"list"}, []string{"IPX-001", "✓"}},
+		{"clean_no_records", nil, []string{"clean"}, []string{"No records older than 30 days found"}},
+		{"movie_all_fields", &models.History{MovieID: "IPX-123", Operation: models.HistoryOpOrganize, OriginalPath: "/old/path/file.mp4", NewPath: "/new/path/file.mp4", Status: models.HistoryStatusSuccess, DryRun: true, CreatedAt: now}, []string{"movie", "IPX-123"}, []string{"=== History for IPX-123 ===", "organize", "From: /old/path/file.mp4", "To:   /new/path/file.mp4", "(Dry Run)"}},
+		{"movie_failed", &models.History{MovieID: "IPX-123", Operation: models.HistoryOpOrganize, OriginalPath: "/old/path", NewPath: "/new/path", Status: models.HistoryStatusFailed, ErrorMessage: "Test error", CreatedAt: now}, []string{"movie", "IPX-123"}, []string{"❌", "Error: Test error"}},
+		{"stats_empty", nil, []string{"stats"}, []string{"Total Operations: 0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, db := setupHistoryTestDB(t)
+			if tc.rec != nil {
+				require.NoError(t, database.NewHistoryRepository(db).Create(context.Background(), tc.rec))
+			}
+			out := execHistory(t, path, tc.args...)
+			for _, w := range tc.want {
+				assert.Contains(t, out, w)
+			}
+		})
 	}
-}
-
-func TestRunHistoryList_DryRunFlag(t *testing.T) {
-	configPath, _ := setupHistoryTestDB(t)
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() {
-		_ = db.Close()
-	}()
-
-	repo := database.NewHistoryRepository(db)
-	ctx := context.Background()
-	require.NoError(t, repo.Create(ctx, createHistory("IPX-001", models.HistoryOpOrganize, "/src", "/dest", models.HistoryStatusSuccess, "", true)))
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-	cmd := history.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"history", "list"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "IPX-001")
-	assert.Contains(t, stdout, "✓")
-}
-
-func TestRunHistoryClean_NoRecords(t *testing.T) {
-	configPath, _ := setupHistoryTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-	cmd := history.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"history", "clean"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "No records older than 30 days found")
-}
-
-func TestRunHistoryMovie_AllFields(t *testing.T) {
-	configPath, _ := setupHistoryTestDB(t)
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() {
-		_ = db.Close()
-	}()
-
-	repo := database.NewHistoryRepository(db)
-	ctx := context.Background()
-	err = repo.Create(ctx, createHistory("IPX-123", models.HistoryOpOrganize, "/old/path/file.mp4", "/new/path/file.mp4", models.HistoryStatusSuccess, "", true))
-	require.NoError(t, err)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-	cmd := history.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"history", "movie", "IPX-123"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err = rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "=== History for IPX-123 ===")
-	assert.Contains(t, stdout, "organize")
-	assert.Contains(t, stdout, "From: /old/path/file.mp4")
-	assert.Contains(t, stdout, "To:   /new/path/file.mp4")
-	assert.Contains(t, stdout, "(Dry Run)")
-}
-
-func TestRunHistoryMovie_FailedStatus(t *testing.T) {
-	configPath, _ := setupHistoryTestDB(t)
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() {
-		_ = db.Close()
-	}()
-
-	repo := database.NewHistoryRepository(db)
-	ctx := context.Background()
-	err = repo.Create(ctx, createHistory("IPX-123", models.HistoryOpOrganize, "/old/path", "/new/path", models.HistoryStatusFailed, "Test error", false))
-	require.NoError(t, err)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-	cmd := history.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"history", "movie", "IPX-123"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err = rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "❌")
-	assert.Contains(t, stdout, "Error: Test error")
-}
-
-func TestRunHistoryStats_EmptyDatabase(t *testing.T) {
-	configPath, _ := setupHistoryTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-	cmd := history.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"history", "stats"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "Total Operations: 0")
 }

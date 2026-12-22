@@ -5,48 +5,28 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/javinizer/javinizer-go/internal/testutil"
-
 	initcmd "github.com/javinizer/javinizer-go/cmd/javinizer/commands/init"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/testutil"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// Test helpers
-
-// Tests
-
-// TestRunInit_DirectoryCreation verifies that necessary directories are created
 func TestRunInit_DirectoryCreation(t *testing.T) {
-	tmpDir := t.TempDir()
-	configPath := filepath.Join(tmpDir, "config.yaml")
-	dataDir := filepath.Join(tmpDir, "data")
-	dbPath := filepath.Join(dataDir, "javinizer.db")
-
-	testCfg := config.DefaultConfig(nil, nil)
-	testCfg.Database.DSN = dbPath
-	err := config.Save(testCfg, configPath)
-	require.NoError(t, err)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-	cmd := initcmd.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"init"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
+	dir := t.TempDir()
+	cfgPath, dataDir := filepath.Join(dir, "config.yaml"), filepath.Join(dir, "data")
+	cfg := config.DefaultConfig(nil, nil)
+	cfg.Database.DSN = filepath.Join(dataDir, "javinizer.db")
+	require.NoError(t, config.Save(cfg, cfgPath))
+	root := &cobra.Command{Use: "root"}
+	root.PersistentFlags().String("config", cfgPath, "config file")
+	root.AddCommand(initcmd.NewCommand())
+	root.SetArgs([]string{"init"})
+	stdout, _ := testutil.CaptureOutput(t, func() { require.NoError(t, root.Execute()) })
 	info, err := os.Stat(dataDir)
-	require.NoError(t, err, "data directory should exist")
-	assert.True(t, info.IsDir(), "data should be a directory")
-
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
 	assert.Contains(t, stdout, "Created data directory")
 	assert.Contains(t, stdout, dataDir)
 }

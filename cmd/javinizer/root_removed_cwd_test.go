@@ -14,25 +14,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A shell can retain its working directory after another process removes it.
-// Linux still resolves ../ paths through that directory's surviving parent,
-// even though Getwd (and therefore filepath.Abs) can no longer name it.
 func TestInitConfigLogsFromRemovedWorkingDirectory(t *testing.T) {
 	dir := t.TempDir()
 	for _, entry := range os.Environ() {
-		key, _, _ := strings.Cut(entry, "=")
-		upper := strings.ToUpper(key)
-		if upper == "LOG_LEVEL" || upper == "UMASK" || strings.HasPrefix(upper, "JAVINIZER_") || strings.HasPrefix(upper, "TRANSLATION_") || strings.HasPrefix(upper, "METADATA_TRANSLATION_") || strings.HasPrefix(upper, "OPENAI_") || strings.HasPrefix(upper, "DEEPL_") || strings.HasPrefix(upper, "GOOGLE_") || strings.HasPrefix(upper, "ANTHROPIC_") {
-			t.Setenv(key, "")
+		if k, _, _ := strings.Cut(entry, "="); isIsolatedRootEnvKey(k) {
+			t.Setenv(k, "")
 		}
 	}
 	cfg := config.DefaultConfig(nil, nil)
-	cfg.System.Umask = ""
-	cfg.System.VersionCheckEnabled = false
-	cfg.System.TempDir = filepath.Join(dir, "temp")
-	cfg.Database.DSN = filepath.Join(dir, "must-not-open.db")
-	cfg.Logging.Output = "../app.log"
-	cfg.Logging.Level, cfg.Logging.Format, cfg.Logging.MaxSizeMB = "info", "json", 0
+	cfg.System.Umask, cfg.System.VersionCheckEnabled = "", false
+	cfg.System.TempDir, cfg.Database.DSN = filepath.Join(dir, "temp"), filepath.Join(dir, "must-not-open.db")
+	cfg.Logging.Output, cfg.Logging.Level, cfg.Logging.Format, cfg.Logging.MaxSizeMB = "../app.log", "info", "json", 0
 	path := filepath.Join(dir, "config.yaml")
 	_, err := config.Prepare(cfg)
 	require.NoError(t, err)
@@ -43,21 +35,14 @@ func TestInitConfigLogsFromRemovedWorkingDirectory(t *testing.T) {
 	require.Equal(t, "../app.log", loaded.Logging.Output)
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
-	oldFile, oldVerbose, oldOutput, oldCmd := cfgFile, verboseFlag, originalLogOutput, currentCmd
-	t.Cleanup(func() {
-		cfgFile, verboseFlag, originalLogOutput, currentCmd = oldFile, oldVerbose, oldOutput, oldCmd
-		logging.CloseLogger()
-		require.NoError(t, logging.InitLogger(nil))
-	})
+	saveRootState(t)
 	working := filepath.Join(dir, "removed")
-	require.NoError(t, os.Mkdir(working, 0700))
+	require.NoError(t, os.Mkdir(working, 0o700))
 	t.Chdir(working)
 	require.NoError(t, os.Remove(working))
 	_, err = os.Getwd()
 	require.ErrorIs(t, err, os.ErrNotExist)
-	// Preflight the real logger boundary before calling initConfig, which exits
-	// on initialization failure. No logger or filesystem implementation is replaced.
-	probe, err := os.OpenFile("../app.log", os.O_CREATE|os.O_WRONLY, 0600)
+	probe, err := os.OpenFile("../app.log", os.O_CREATE|os.O_WRONLY, 0o600)
 	require.NoError(t, err)
 	require.NoError(t, probe.Close())
 	cfgFile, verboseFlag, currentCmd = path, false, nil
@@ -74,16 +59,16 @@ func TestInitConfigLogsFromRemovedWorkingDirectory(t *testing.T) {
 	require.NoError(t, err)
 	found := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		var event struct {
+		var ev struct {
 			Level   string `json:"level"`
 			Message string `json:"msg"`
 		}
-		require.NoError(t, json.Unmarshal([]byte(line), &event))
-		if strings.HasPrefix(event.Message, "Log file:") {
-			require.Equal(t, "info", event.Level)
-			require.Equal(t, "Log file: ../app.log", event.Message)
+		require.NoError(t, json.Unmarshal([]byte(line), &ev))
+		if strings.HasPrefix(ev.Message, "Log file:") {
+			require.Equal(t, "info", ev.Level)
+			require.Equal(t, "Log file: ../app.log", ev.Message)
 			found++
 		}
 	}
-	require.Equal(t, 1, found, "diagnostic must retain the usable relative log path when cwd has no absolute name")
+	require.Equal(t, 1, found)
 }

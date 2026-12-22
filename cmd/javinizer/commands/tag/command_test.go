@@ -22,224 +22,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func setupTagTestDB(t *testing.T) (configPath string, dbPath string) {
+func setupTagTestDB(t *testing.T) (string, string) {
 	t.Helper()
 	tmpDir := t.TempDir()
-	dbPath = filepath.Join(tmpDir, "data", "test.db")
+	dbPath := filepath.Join(tmpDir, "data", "test.db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-	// Ensure database directory exists
-	err := os.MkdirAll(filepath.Dir(dbPath), 0755)
-	require.NoError(t, err)
+	cfg := config.DefaultConfig(nil, nil)
+	cfg.Database.DSN = dbPath
+	configPath := filepath.Join(tmpDir, "config.yaml")
+	require.NoError(t, config.Save(cfg, configPath))
 
-	testCfg := config.DefaultConfig(nil, nil)
-	testCfg.Database.DSN = dbPath
-	configPath = filepath.Join(tmpDir, "config.yaml")
-	err = config.Save(testCfg, configPath)
+	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
 	require.NoError(t, err)
-
-	// Initialize database with migrations to ensure it exists
-	db, err := database.New(&database.Config{Type: testCfg.Database.Type, DSN: testCfg.Database.DSN, LogLevel: testCfg.Database.LogLevel})
-	require.NoError(t, err)
-	err = db.RunMigrationsOnStartup(context.Background())
-	require.NoError(t, err)
+	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 	_ = db.Close()
-
 	return configPath, dbPath
-}
-
-// Tests
-
-// TestRunTagList_AllMappings verifies listing all tag mappings
-func TestRunTagList_AllMappings(t *testing.T) {
-	configPath, _ := setupTagTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := tag.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"tag", "add", "IPX-535", "Favorite"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := tag.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"tag", "add", "ABC-123", "Collection"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	// List all mappings
-	rootCmd3 := &cobra.Command{Use: "root"}
-	rootCmd3.PersistentFlags().String("config", configPath, "config file")
-	cmd3 := tag.NewCommand()
-	rootCmd3.AddCommand(cmd3)
-
-	rootCmd3.SetArgs([]string{"tag", "list"})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd3.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "=== Movie Tag Mappings ===")
-	assert.Contains(t, stdout, "IPX-535")
-	assert.Contains(t, stdout, "ABC-123")
-	assert.Contains(t, stdout, "Total: 2 movies tagged")
-}
-
-// TestRunTagSearch_Success verifies searching for movies by tag
-func TestRunTagSearch_Success(t *testing.T) {
-	configPath, _ := setupTagTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := tag.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"tag", "add", "IPX-535", "Favorite"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := tag.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"tag", "add", "ABC-123", "Favorite"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	// Search for tag
-	rootCmd3 := &cobra.Command{Use: "root"}
-	rootCmd3.PersistentFlags().String("config", configPath, "config file")
-	cmd3 := tag.NewCommand()
-	rootCmd3.AddCommand(cmd3)
-
-	rootCmd3.SetArgs([]string{"tag", "search", "Favorite"})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd3.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "=== Movies with tag 'Favorite' ===")
-	assert.Contains(t, stdout, "IPX-535")
-	assert.Contains(t, stdout, "ABC-123")
-	assert.Contains(t, stdout, "Total: 2 movies")
-}
-
-// Error path tests
-
-// TestRunTagAdd_DuplicateTags tests scenario where all tags already exist
-func TestRunTagAdd_DuplicateTags(t *testing.T) {
-	configPath, _ := setupTagTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := tag.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"tag", "add", "IPX-535", "Favorite", "Collection"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	// Try to add same tags again
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := tag.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"tag", "add", "IPX-535", "Favorite", "Collection"})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "No new tags added")
-	assert.Contains(t, stdout, "all already exist")
-}
-
-// TestRunTagList_NoTagsForMovie tests movie with no tags
-func TestRunTagList_NoTagsForMovie(t *testing.T) {
-	configPath, _ := setupTagTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := tag.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"tag", "list", "NONEXISTENT-999"})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "No tags for NONEXISTENT-999")
-}
-
-// TestRunTagList_EmptyDatabase tests listing all mappings when database is empty
-func TestRunTagList_EmptyDatabase(t *testing.T) {
-	configPath, _ := setupTagTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := tag.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"tag", "list"})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "No tag mappings configured")
-}
-
-// TestRunTagSearch_NoResults tests searching for a tag with no movies
-func TestRunTagSearch_NoResults(t *testing.T) {
-	configPath, _ := setupTagTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := tag.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"tag", "search", "NonexistentTag"})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "No movies found with tag 'NonexistentTag'")
-}
-
-// TestRunTagAllTags_EmptyDatabase tests listing tags when database is empty
-func TestRunTagAllTags_EmptyDatabase(t *testing.T) {
-	configPath, _ := setupTagTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := tag.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"tag", "tags"})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "No tags in database")
 }
 
 func executeTagCommand(t *testing.T, configPath string, args ...string) string {
@@ -252,6 +50,34 @@ func executeTagCommand(t *testing.T, configPath string, args ...string) string {
 	return stdout
 }
 
+func TestTagCommand_BasicOperations(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup [][]string
+		args  []string
+		want  []string
+	}{
+		{"list all mappings", [][]string{{"add", "IPX-535", "Favorite"}, {"add", "ABC-123", "Collection"}}, []string{"list"}, []string{"=== Movie Tag Mappings ===", "IPX-535", "ABC-123", "Total: 2 movies tagged"}},
+		{"search success", [][]string{{"add", "IPX-535", "Favorite"}, {"add", "ABC-123", "Favorite"}}, []string{"search", "Favorite"}, []string{"=== Movies with tag 'Favorite' ===", "IPX-535", "ABC-123", "Total: 2 movies"}},
+		{"add duplicate tags", [][]string{{"add", "IPX-535", "Favorite", "Collection"}}, []string{"add", "IPX-535", "Favorite", "Collection"}, []string{"No new tags added", "all already exist"}},
+		{"list movie without tags", nil, []string{"list", "NONEXISTENT-999"}, []string{"No tags for NONEXISTENT-999"}},
+		{"list empty db", nil, []string{"list"}, []string{"No tag mappings configured"}},
+		{"search no results", nil, []string{"search", "NonexistentTag"}, []string{"No movies found with tag 'NonexistentTag'"}},
+		{"all tags empty db", nil, []string{"tags"}, []string{"No tags in database"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configPath, _ := setupTagTestDB(t)
+			for _, args := range tc.setup {
+				executeTagCommand(t, configPath, args...)
+			}
+			out := executeTagCommand(t, configPath, tc.args...)
+			for _, w := range tc.want {
+				assert.Contains(t, out, w)
+			}
+		})
+	}
+}
+
 func TestTagCommandDisplayIDCanonicalLifecycle(t *testing.T) {
 	configPath, dbPath := setupTagTestDB(t)
 	db, err := database.New(&database.Config{Type: "sqlite", DSN: dbPath, LogLevel: "error"})
@@ -261,9 +87,9 @@ func TestTagCommandDisplayIDCanonicalLifecycle(t *testing.T) {
 	require.NoError(t, db.Close())
 
 	executeTagCommand(t, configPath, "add", movie.ID, "Favorite", "Collection")
-	output := executeTagCommand(t, configPath, "list", movie.ID)
-	require.Contains(t, output, "Favorite")
-	require.Contains(t, output, "Collection")
+	out := executeTagCommand(t, configPath, "list", movie.ID)
+	require.Contains(t, out, "Favorite")
+	require.Contains(t, out, "Collection")
 
 	db, err = database.New(&database.Config{Type: "sqlite", DSN: dbPath, LogLevel: "error"})
 	require.NoError(t, err)
@@ -281,17 +107,13 @@ func TestTagCommandDisplayIDCanonicalLifecycle(t *testing.T) {
 	db, err = database.New(&database.Config{Type: "sqlite", DSN: dbPath, LogLevel: "error"})
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
-	repo := database.NewMovieTagRepository(db)
-	tags, err := repo.GetTagsForMovie(context.Background(), movie.ContentID)
+	tags, err := database.NewMovieTagRepository(db).GetTagsForMovie(context.Background(), movie.ContentID)
 	require.NoError(t, err)
 	require.Empty(t, tags)
 	require.NoError(t, db.First(&persisted, "content_id = ?", movie.ContentID).Error)
 	require.EqualValues(t, 4, persisted.RenderGeneration)
 }
 
-// This deliberately incompatible owned catalog models an interrupted/manual
-// schema change. It is not a supported schema: readable names must not make
-// failed per-tag counts look like zero, and listing must not repair source data.
 func TestTagNamesRemainVisibleWhenLegacySchemaCannotCountMovies(t *testing.T) {
 	dir, err := filepath.Abs(t.TempDir())
 	require.NoError(t, err)
@@ -310,8 +132,7 @@ func TestTagNamesRemainVisibleWhenLegacySchemaCannotCountMovies(t *testing.T) {
 	deps, err := commandutil.NewDependencies(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, deps.Close()) })
-	movies := database.NewMovieRepository(deps.DB)
-	tags := database.NewMovieTagRepository(deps.DB)
+	movies, tags := database.NewMovieRepository(deps.DB), database.NewMovieTagRepository(deps.DB)
 	for _, id := range []string{"owned-tag-count-a", "owned-tag-count-b"} {
 		require.NoError(t, movies.Create(t.Context(), &models.Movie{ContentID: id, ID: id, Title: id}))
 	}
@@ -325,18 +146,18 @@ func TestTagNamesRemainVisibleWhenLegacySchemaCannotCountMovies(t *testing.T) {
 		rows, err := pool.QueryContext(t.Context(), query)
 		require.NoError(t, err)
 		defer rows.Close()
-		columns, err := rows.Columns()
+		cols, err := rows.Columns()
 		require.NoError(t, err)
 		var out [][]string
 		for rows.Next() {
-			values := make([]sql.NullString, len(columns))
-			dest := make([]any, len(columns))
-			for i := range values {
-				dest[i] = &values[i]
+			vals := make([]sql.NullString, len(cols))
+			dest := make([]any, len(cols))
+			for i := range vals {
+				dest[i] = &vals[i]
 			}
 			require.NoError(t, rows.Scan(dest...))
-			line := make([]string, len(values))
-			for i, v := range values {
+			line := make([]string, len(vals))
+			for i, v := range vals {
 				line[i] = fmt.Sprintf("%t:%s", v.Valid, v.String)
 			}
 			out = append(out, line)
@@ -346,12 +167,9 @@ func TestTagNamesRemainVisibleWhenLegacySchemaCannotCountMovies(t *testing.T) {
 	}
 	const schemaQuery = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"
 	const movieQuery = "SELECT * FROM movies ORDER BY content_id"
-	tagQuery := func(column string) string {
-		return "SELECT id," + column + ",tag,created_at,updated_at FROM movie_tags ORDER BY id"
+	tagQuery := func(col string) string {
+		return "SELECT id," + col + ",tag,created_at,updated_at FROM movie_tags ORDER BY id"
 	}
-	originalSchema := snapshot(schemaQuery)
-	// SQLite may quote a restored identifier during ALTER TABLE; compare its
-	// semantic spelling while retaining every other schema byte and index.
 	canonicalSchema := func(rows [][]string) [][]string {
 		out := make([][]string, len(rows))
 		for i, row := range rows {
@@ -362,8 +180,7 @@ func TestTagNamesRemainVisibleWhenLegacySchemaCannotCountMovies(t *testing.T) {
 		}
 		return out
 	}
-	originalTags := snapshot(tagQuery("movie_id"))
-	originalMovies := snapshot(movieQuery)
+	originalSchema, originalTags, originalMovies := snapshot(schemaQuery), snapshot(tagQuery("movie_id")), snapshot(movieQuery)
 	require.Len(t, originalTags, 3)
 	require.NoError(t, deps.DB.Exec("ALTER TABLE movie_tags RENAME COLUMN movie_id TO fixture_legacy_movie_id").Error)
 	restored := false
@@ -374,7 +191,7 @@ func TestTagNamesRemainVisibleWhenLegacySchemaCannotCountMovies(t *testing.T) {
 	})
 	brokenSchema := snapshot(schemaQuery)
 	require.NotEqual(t, originalSchema, brokenSchema)
-	require.Equal(t, originalTags, snapshot(tagQuery("fixture_legacy_movie_id")), "renaming preserves every source row")
+	require.Equal(t, originalTags, snapshot(tagQuery("fixture_legacy_movie_id")))
 	names, err := tags.GetUniqueTagsList(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, []string{"Alpha", "Beta"}, names)
@@ -383,8 +200,6 @@ func TestTagNamesRemainVisibleWhenLegacySchemaCannotCountMovies(t *testing.T) {
 
 	logPath := filepath.Join(dir, "count-warning.jsonl")
 	require.NoError(t, logging.InitLogger(&logging.Config{Level: "warn", Format: "json", Output: logPath}))
-	// This serial package uses the documented default logger after each capture;
-	// no API promises arbitrary previous singleton restoration.
 	t.Cleanup(func() { logging.CloseLogger(); require.NoError(t, logging.InitLogger(nil)) })
 	output := executeTagCommand(t, path, "tags")
 	logging.CloseLogger()
@@ -423,7 +238,7 @@ func TestTagNamesRemainVisibleWhenLegacySchemaCannotCountMovies(t *testing.T) {
 
 	require.NoError(t, deps.DB.Exec("ALTER TABLE movie_tags RENAME COLUMN fixture_legacy_movie_id TO movie_id").Error)
 	restored = true
-	require.Equal(t, canonicalSchema(originalSchema), canonicalSchema(snapshot(schemaQuery)), "restore column and index definitions, allowing SQLite identifier quoting")
+	require.Equal(t, canonicalSchema(originalSchema), canonicalSchema(snapshot(schemaQuery)))
 	require.NoError(t, logging.InitLogger(nil))
 	retry := executeTagCommand(t, path, "tags")
 	require.NotContains(t, retry, "(error)")

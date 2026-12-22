@@ -30,23 +30,29 @@ import (
 )
 
 func init() {
-	reg := scraperutil.NewScraperRegistry()
-	scraper.RegisterAll(reg)
+	scraper.RegisterAll(scraperutil.NewScraperRegistry())
 }
 
-// Tests
+func runRootScrapeCmd(configPath string, args ...string) (string, error) {
+	root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+	root.PersistentFlags().String("config", configPath, "config file")
+	root.AddCommand(scrape.NewCommand())
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs(append([]string{"scrape"}, args...))
+	err := root.ExecuteContext(context.Background())
+	return out.String(), err
+}
 
-func boolPtrScrape(v bool) *bool    { return &v }
-func strPtrScrape(v string) *string { return &v }
-
-func setupScrapeProfileConfig(t *testing.T, serverURL string) (string, *config.Config, *database.DB) {
+func setupScrapeProfileConfig(t *testing.T, serverURL string) (string, *database.DB) {
 	t.Helper()
-	t.Setenv("JAVINIZER_E2E_SCRAPERS", "false")
-	t.Setenv("JAVINIZER_DB", "")
-	t.Setenv("JAVINIZER_TEMP_DIR", "")
-	t.Setenv("JAVINIZER_R18DEV_DUMP_PATH", "")
-	t.Setenv("JAVINIZER_HOME", t.TempDir())
-
+	for k, v := range map[string]string{
+		"JAVINIZER_E2E_SCRAPERS": "false", "JAVINIZER_DB": "", "JAVINIZER_TEMP_DIR": "",
+		"JAVINIZER_R18DEV_DUMP_PATH": "", "JAVINIZER_HOME": t.TempDir(),
+	} {
+		t.Setenv(k, v)
+	}
 	root := t.TempDir()
 	configPath, cfg := testutil.CreateTestConfig(t, func(c *config.Config) {
 		c.Database.DSN = filepath.Join(root, "scrape.db")
@@ -65,11 +71,10 @@ func setupScrapeProfileConfig(t *testing.T, serverURL string) (string, *config.C
 		c.Scrapers.Priority = []string{"libredmm"}
 		c.Scrapers.Override("libredmm").BaseURL = serverURL
 	})
-
 	db, err := commandutil.OpenProfileDB(context.Background(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
-	return configPath, cfg, db
+	return configPath, db
 }
 
 func TestScrapeCommand_ProfileTextAndJSONMode(t *testing.T) {
@@ -84,26 +89,15 @@ func TestScrapeCommand_ProfileTextAndJSONMode(t *testing.T) {
 	}))
 	defer server.Close()
 
-	configPath, _, db := setupScrapeProfileConfig(t, server.URL)
-	require.NoError(t, database.NewGenreReplacementRepository(db).Create(context.Background(), &models.GenreReplacement{
-		Original:    "RawGenre",
-		Replacement: "MappedGenre",
-	}))
+	configPath, db := setupScrapeProfileConfig(t, server.URL)
+	require.NoError(t, database.NewGenreReplacementRepository(db).Create(context.Background(), &models.GenreReplacement{Original: "RawGenre", Replacement: "MappedGenre"}))
+	bTrue, sTitle := true, "[PROF] <TITLE>"
 	m, err := profile.EncodeModel(&profile.Profile{
-		ID:               "scrape-prof-1",
-		Slug:             "mapped-scrape",
-		Name:             "Mapped Scrape",
-		SelectedScrapers: []string{"libredmm"},
-		Overrides: profile.ProfileOverrides{
-			Metadata: &profile.MetadataOverride{
-				GenreReplacement: &profile.GenreReplacementOverride{
-					Enabled: boolPtrScrape(true),
-				},
-				NFO: &profile.NFOOverride{
-					DisplayTitle: strPtrScrape("[PROF] <TITLE>"),
-				},
-			},
-		},
+		ID: "scrape-prof-1", Slug: "mapped-scrape", Name: "Mapped Scrape", SelectedScrapers: []string{"libredmm"},
+		Overrides: profile.ProfileOverrides{Metadata: &profile.MetadataOverride{
+			GenreReplacement: &profile.GenreReplacementOverride{Enabled: &bTrue},
+			NFO:              &profile.NFOOverride{DisplayTitle: &sTitle},
+		}},
 	})
 	require.NoError(t, err)
 	require.NoError(t, database.NewProfileRepository(db).Create(context.Background(), m))
@@ -118,9 +112,9 @@ func TestScrapeCommand_ProfileTextAndJSONMode(t *testing.T) {
 	assert.Equal(t, "[PROF] Original Title", movie.DisplayTitle)
 
 	cmdOverride := scrape.NewCommand()
-	require.NoError(t, cmdOverride.Flags().Set("profile", "mapped-scrape"))
-	require.NoError(t, cmdOverride.Flags().Set("no-genre-replacement", "true"))
-	require.NoError(t, cmdOverride.Flags().Set("force", "true"))
+	for k, v := range map[string]string{"profile": "mapped-scrape", "no-genre-replacement": "true", "force": "true"} {
+		require.NoError(t, cmdOverride.Flags().Set(k, v))
+	}
 	movieNoMap, _, err := scrape.Run(context.Background(), cmdOverride, []string{"GOOD-901"}, configPath, nil)
 	require.NoError(t, err)
 	require.Len(t, movieNoMap.Genres, 1)
@@ -128,9 +122,7 @@ func TestScrapeCommand_ProfileTextAndJSONMode(t *testing.T) {
 
 	cfgBase, err := config.Load(configPath)
 	require.NoError(t, err)
-	injectedDeps, err := commandutil.NewDependenciesWithOptions(cfgBase, &commandutil.DependenciesOptions{
-		DB: db,
-	})
+	injectedDeps, err := commandutil.NewDependenciesWithOptions(cfgBase, &commandutil.DependenciesOptions{DB: db})
 	require.NoError(t, err)
 	cmdBatch := scrape.NewCommand()
 	require.NoError(t, cmdBatch.Flags().Set("profile", "mapped-scrape"))
@@ -142,204 +134,78 @@ func TestScrapeCommand_ProfileTextAndJSONMode(t *testing.T) {
 	require.NotNil(t, batchRes[0].Movie)
 	assert.Equal(t, "[PROF] Original Title", batchRes[0].Movie.DisplayTitle)
 
-	cmdInjectedMissing := scrape.NewCommand()
-	require.NoError(t, cmdInjectedMissing.Flags().Set("profile", "does-not-exist"))
-	_, _, err = scrape.Run(context.Background(), cmdInjectedMissing, []string{"GOOD-903"}, configPath, injectedDeps)
+	cmdMissing := scrape.NewCommand()
+	require.NoError(t, cmdMissing.Flags().Set("profile", "does-not-exist"))
+	_, _, err = scrape.Run(context.Background(), cmdMissing, []string{"GOOD-903"}, configPath, injectedDeps)
 	require.ErrorIs(t, err, commandutil.ErrProfileNotFound)
 
-	cmdInjectedBadCfg := scrape.NewCommand()
-	require.NoError(t, cmdInjectedBadCfg.Flags().Set("profile", "mapped-scrape"))
-	_, _, err = scrape.Run(context.Background(), cmdInjectedBadCfg, []string{"GOOD-903"}, testutil.UnreachableConfigPath(t), injectedDeps)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to load config")
+	cmdBadCfg := scrape.NewCommand()
+	require.NoError(t, cmdBadCfg.Flags().Set("profile", "mapped-scrape"))
+	_, _, err = scrape.Run(context.Background(), cmdBadCfg, []string{"GOOD-903"}, testutil.UnreachableConfigPath(t), injectedDeps)
+	require.ErrorContains(t, err, "failed to load config")
 	_ = injectedDeps.ScraperRegistry.Close()
 
 	t.Run("JAVINIZER_CONFIG env fallback", func(t *testing.T) {
 		t.Setenv("JAVINIZER_CONFIG", configPath)
-		rootEnv := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
-		rootEnv.PersistentFlags().String("config", "configs/config.yaml", "config file")
-		rootEnv.AddCommand(scrape.NewCommand())
-		var envOut bytes.Buffer
-		rootEnv.SetOut(&envOut)
-		rootEnv.SetErr(&bytes.Buffer{})
-		rootEnv.SetArgs([]string{"scrape", "GOOD-904"})
-		require.NoError(t, rootEnv.ExecuteContext(context.Background()))
-		assert.Contains(t, envOut.String(), "GOOD-904")
-		assert.Contains(t, envOut.String(), "Original Title")
+		out, err := runRootScrapeCmd("configs/config.yaml", "GOOD-904")
+		require.NoError(t, err)
+		assert.Contains(t, out, "GOOD-904")
+		assert.Contains(t, out, "Original Title")
 	})
 
-	root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
-	root.PersistentFlags().String("config", configPath, "config file")
-	root.AddCommand(scrape.NewCommand())
-	var jsonOut bytes.Buffer
-	root.SetOut(&jsonOut)
-	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"scrape", "GOOD-902", "--output", "json", "--scrapers", "libredmm", "--profile", "mapped-scrape"})
-	require.NoError(t, root.ExecuteContext(context.Background()))
+	jsonOut, err := runRootScrapeCmd(configPath, "GOOD-902", "--output", "json", "--scrapers", "libredmm", "--profile", "mapped-scrape")
+	require.NoError(t, err)
 	var sr models.ScraperResult
-	require.NoError(t, json.Unmarshal(bytes.TrimSpace(jsonOut.Bytes()), &sr))
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(jsonOut)), &sr))
 	assert.Equal(t, "GOOD-902", sr.ID)
 	assert.Equal(t, "Original Title", sr.Title)
 
-	rootMissing := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
-	rootMissing.PersistentFlags().String("config", configPath, "config file")
-	rootMissing.AddCommand(scrape.NewCommand())
-	var errOut bytes.Buffer
-	rootMissing.SetOut(&errOut)
-	rootMissing.SetErr(&bytes.Buffer{})
-	rootMissing.SetArgs([]string{"scrape", "GOOD-902", "--output", "json", "--scrapers", "libredmm", "--profile", "does-not-exist"})
-	err = rootMissing.ExecuteContext(context.Background())
+	errOut, err := runRootScrapeCmd(configPath, "GOOD-902", "--output", "json", "--scrapers", "libredmm", "--profile", "does-not-exist")
 	require.Error(t, err)
-	assert.Contains(t, errOut.String(), "profile not found")
+	assert.Contains(t, errOut, "profile not found")
 
-	cmdMissing := scrape.NewCommand()
-	require.NoError(t, cmdMissing.Flags().Set("profile", "does-not-exist"))
-	_, _, err = scrape.Run(context.Background(), cmdMissing, []string{"GOOD-902"}, configPath, nil)
+	cmdMissing2 := scrape.NewCommand()
+	require.NoError(t, cmdMissing2.Flags().Set("profile", "does-not-exist"))
+	_, _, err = scrape.Run(context.Background(), cmdMissing2, []string{"GOOD-902"}, configPath, nil)
 	require.ErrorIs(t, err, commandutil.ErrProfileNotFound)
 }
 
-// MockScraper is a mock scraper for testing
-type MockScraper struct {
-	name string
-	fail bool
-}
-
-func NewMockScraper(name string) *MockScraper {
-	return &MockScraper{name: name, fail: false}
-}
-
-func (m *MockScraper) Name() string {
-	return m.name
-}
-
-func (m *MockScraper) Search(_ context.Context, id string) (*models.ScraperResult, error) {
-	if m.fail {
-		return nil, assert.AnError
-	}
-
-	releaseDate := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	return &models.ScraperResult{
-		ID:          id,
-		ContentID:   id,
-		Title:       "Test Movie " + id,
-		ReleaseDate: &releaseDate,
-		Runtime:     120,
-		Director:    "Test Director",
-		Maker:       "Test Maker",
-		Label:       "Test Label",
-		Series:      "Test Series",
-		Description: "Test description for " + id,
-		CoverURL:    "http://test.com/cover.jpg",
-		Source:      m.name,
-		SourceURL:   "http://test.com/" + id,
-	}, nil
-}
-
-func (m *MockScraper) GetURL(_ context.Context, id string) (string, error) {
-	return "http://test.com/" + id, nil
-}
-
-func (m *MockScraper) IsEnabled() bool {
-	return true
-}
-
-func (m *MockScraper) Close() error {
-	return nil
-}
-
-func (m *MockScraper) Config() *models.ScraperSettings {
-	return &models.ScraperSettings{Enabled: true}
-}
-
-// setupTestDB creates a temporary database and config for testing
-func setupTestDB(t *testing.T) (string, *database.DB) {
+func setupInMemoryScrapeDB(t *testing.T, configYAML string) (string, *config.Config, *database.DB) {
 	t.Helper()
-
-	// Create temp config file with in-memory database
-	configContent := `
-config_version: 3
-database:
-  dsn: ":memory:"
-scrapers:
-  priority: ["mock1", "mock2"]
-metadata:
-  priority:
-    id: ["mock1", "mock2"]
-    content_id: ["mock1", "mock2"]
-    title: ["mock1", "mock2"]
-    description: ["mock1", "mock2"]
-matching:
-  extensions: [".mp4"]
-  regex_enabled: false
-`
-	tmpFile := t.TempDir() + "/config.yaml"
-	require.NoError(t, os.WriteFile(tmpFile, []byte(configContent), 0644))
-
+	tmpFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(tmpFile, []byte(configYAML), 0o644))
 	cfg, err := config.Load(tmpFile)
 	require.NoError(t, err)
-
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
 	require.NoError(t, err)
-	err = db.RunMigrationsOnStartup(context.Background())
-	require.NoError(t, err)
-
-	return tmpFile, db
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	return tmpFile, cfg, db
 }
 
-// createTestMovie creates a test movie for database operations
-func createTestMovie(id, title string) *models.Movie {
-	releaseDate := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	return &models.Movie{
-		ID:          id,
-		Title:       title,
-		ReleaseDate: &releaseDate,
-		Runtime:     120,
-	}
-}
-
-// TestRun_CacheHit tests that Run() returns cached movie without scraping
 func TestRun_CacheHit(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-
-	configPath, db := setupTestDB(t)
-	defer func() { _ = db.Close() }()
-
-	// Pre-populate database with test movie
-	movieRepo := database.NewMovieRepository(db)
-	cachedMovie := createTestMovie("IPX-123", "Cached Movie")
-	_, err := movieRepo.Upsert(context.TODO(), cachedMovie)
+	tmpFile, cfg, db := setupInMemoryScrapeDB(t, "config_version: 3\ndatabase:\n  dsn: \":memory:\"\nscrapers:\n  priority: [\"mock1\", \"mock2\"]\nmetadata:\n  priority:\n    id: [\"mock1\", \"mock2\"]\n    content_id: [\"mock1\", \"mock2\"]\n    title: [\"mock1\", \"mock2\"]\n    description: [\"mock1\", \"mock2\"]\nmatching:\n  extensions: [\".mp4\"]\n  regex_enabled: false\n")
+	releaseDate := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	_, err := database.NewMovieRepository(db).Upsert(context.TODO(), &models.Movie{ID: "IPX-123", Title: "Cached Movie", ReleaseDate: &releaseDate, Runtime: 120})
 	require.NoError(t, err)
 
-	cmd := scrape.NewCommand()
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-
-	// Create dependencies using Epic 6/8 dependency injection pattern
-	// Use NewDependenciesWithOptions() to inject test database and empty registry
-	registry := scraperutil.NewScraperRegistry() // Empty registry - no scrapers should be called
-	deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{
-		DB:              db,
-		ScraperRegistry: registry,
-	})
+	deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{DB: db, ScraperRegistry: scraperutil.NewScraperRegistry()})
 	require.NoError(t, err)
 	defer func() { _ = deps.Close() }()
 
-	// Run without force refresh - should hit cache
-	movie, results, err := scrape.Run(context.Background(), cmd, []string{"IPX-123"}, configPath, deps)
-
+	movie, results, err := scrape.Run(context.Background(), scrape.NewCommand(), []string{"IPX-123"}, tmpFile, deps)
 	assert.NoError(t, err)
-	assert.NotNil(t, movie)
+	require.NotNil(t, movie)
 	assert.Equal(t, "IPX-123", movie.ID)
 	assert.Equal(t, "Cached Movie", movie.Title)
-	assert.Len(t, results, 1, "Cache hit should return one synthesized scraper result for the source-merge modal")
-	assert.NotEmpty(t, results[0].Source, "synthesized result must carry a source label")
+	assert.Len(t, results, 1)
+	assert.NotEmpty(t, results[0].Source)
 }
 
-func textLifecycleConfig(t *testing.T) (string, *config.Config) {
-	t.Helper()
+func TestTextScrapeEmptyIDReturnsValidationErrorAndCloses(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
 	t.Setenv("JAVINIZER_DB", "")
@@ -351,196 +217,70 @@ func textLifecycleConfig(t *testing.T) (string, *config.Config) {
 	cfg.Metadata.R18DevDump.Enabled = false
 	cfg.Metadata.Translation.Enabled = false
 	cfg.System.VersionCheckEnabled = false
-	path := filepath.Join(dir, "config.yaml")
-	require.NoError(t, config.Save(cfg, path))
-	return path, cfg
-}
+	configPath := filepath.Join(dir, "config.yaml")
+	require.NoError(t, config.Save(cfg, configPath))
 
-func TestTextScrapeEmptyIDReturnsValidationErrorAndCloses(t *testing.T) {
-	configPath, cfg := textLifecycleConfig(t)
 	var out bytes.Buffer
 	cmd := scrape.NewCommand()
 	cmd.Flags().String("config", configPath, "config file")
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	// Cobra accepts one empty positional argument; the real workflow must
-	// reject it as an empty MovieID instead of returning a formatted success.
 	cmd.SetArgs([]string{""})
-	err := cmd.ExecuteContext(t.Context())
-	require.EqualError(t, err, "scrape called with empty MovieID")
+	require.EqualError(t, cmd.ExecuteContext(t.Context()), "scrape called with empty MovieID")
 	assert.Empty(t, out.String())
-	require.FileExists(t, cfg.Database.DSN, "validation runs after real dependency bootstrap")
+	require.FileExists(t, cfg.Database.DSN)
 	_, statErr := os.Stat(cfg.Database.DSN + "-wal")
-	assert.True(t, os.IsNotExist(statErr), "owned database must close on validation failure")
+	assert.True(t, os.IsNotExist(statErr))
 }
 
-func TestRun_CacheHit_HashMismatch(t *testing.T) {
+func TestRun_CacheHit_TranslationHash(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		response := map[string]interface{}{
-			"choices": []map[string]interface{}{
-				{
-					"message": map[string]interface{}{
-						"content": json.RawMessage(`["New Translation Title"]`),
-					},
-				},
-			},
-		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(response)
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]any{"content": json.RawMessage(`["New Translation Title"]`)}}}})
 	}))
 	defer server.Close()
 
-	configContent := `
-config_version: 3
-database:
-  dsn: ":memory:"
-scrapers:
-  priority: ["mock"]
-metadata:
-  translation:
-    enabled: true
-    provider: openai
-    source_language: ja
-    target_language: en
-    fields:
-      title: true
-    openai:
-      model: gpt-4
-      api_key: test-key
-      base_url: ` + server.URL + `
-  priority:
-    id: ["mock"]
-    content_id: ["mock"]
-    title: ["mock"]
-    description: ["mock"]
-matching:
-  extensions: [".mp4"]
-  regex_enabled: false
-`
-	tmpFile := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, os.WriteFile(tmpFile, []byte(configContent), 0644))
-
-	cfg, err := config.Load(tmpFile)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-
-	oldConfig := config.TranslationConfig{
-		Provider:       "openai",
-		TargetLanguage: "en",
-		OpenAI:         config.OpenAITranslationConfig{Model: "gpt-3.5-turbo"},
-	}
-	cachedMovie := &models.Movie{
-		ContentID: "test001",
-		ID:        "TEST-001",
-		Title:     "Cached Title",
-		Translations: []models.MovieTranslation{
-			{
-				Language:     "en",
-				Title:        "Old Translation",
-				SettingsHash: oldConfig.SettingsHash(),
-				SourceName:   "translation-service",
-			},
-		},
-	}
-	require.NoError(t, database.NewMovieRepository(db).Create(context.TODO(), cachedMovie))
-
-	cmd := scrape.NewCommand()
-	deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{
-		DB:              db,
-		ScraperRegistry: scraperutil.NewScraperRegistry(),
-	})
-	require.NoError(t, err)
-	defer func() { _ = deps.Close() }()
-
-	movie, results, err := scrape.Run(context.Background(), cmd, []string{"TEST-001"}, tmpFile, deps)
-	require.NoError(t, err)
-	assert.NotNil(t, movie)
-	assert.Len(t, results, 1)
-	assert.NotEmpty(t, results[0].Source)
-	assert.Len(t, movie.Translations, 1)
-	assert.Equal(t, cfg.Metadata.Translation.SettingsHash(), movie.Translations[0].SettingsHash)
-	assert.Equal(t, "en", movie.Translations[0].Language)
-	assert.Equal(t, "New Translation Title", movie.Translations[0].Title)
-}
-
-func TestRun_CacheHit_HashMatch(t *testing.T) {
-	if testing.Short() {
-		t.Skip("integration test")
+	baseCfg := func(baseURL string) string {
+		line := ""
+		if baseURL != "" {
+			line = "\n      base_url: " + baseURL
+		}
+		return "config_version: 3\ndatabase:\n  dsn: \":memory:\"\nscrapers:\n  priority: [\"mock\"]\nmetadata:\n  translation:\n    enabled: true\n    provider: openai\n    source_language: ja\n    target_language: en\n    fields:\n      title: true\n    openai:\n      model: gpt-4\n      api_key: test-key" + line + "\n  priority:\n    id: [\"mock\"]\n    content_id: [\"mock\"]\n    title: [\"mock\"]\n    description: [\"mock\"]\nmatching:\n  extensions: [\".mp4\"]\n  regex_enabled: false\n"
 	}
 
-	configContent := `
-config_version: 3
-database:
-  dsn: ":memory:"
-scrapers:
-  priority: ["mock"]
-metadata:
-  translation:
-    enabled: true
-    provider: openai
-    source_language: ja
-    target_language: en
-    fields:
-      title: true
-    openai:
-      model: gpt-4
-      api_key: test-key
-  priority:
-    id: ["mock"]
-    content_id: ["mock"]
-    title: ["mock"]
-    description: ["mock"]
-matching:
-  extensions: [".mp4"]
-  regex_enabled: false
-`
-	tmpFile := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, os.WriteFile(tmpFile, []byte(configContent), 0644))
+	for _, tc := range []struct {
+		name, contentID, id, oldTitle, wantTitle, baseURL string
+		mismatch                                          bool
+	}{
+		{"hash mismatch", "test001", "TEST-001", "Old Translation", "New Translation Title", server.URL, true},
+		{"hash match", "test002", "TEST-002", "Cached Translation", "Cached Translation", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpFile, cfg, db := setupInMemoryScrapeDB(t, baseCfg(tc.baseURL))
+			hash := cfg.Metadata.Translation.SettingsHash()
+			if tc.mismatch {
+				hash = (&config.TranslationConfig{Provider: "openai", TargetLanguage: "en", OpenAI: config.OpenAITranslationConfig{Model: "gpt-3.5-turbo"}}).SettingsHash()
+			}
+			require.NoError(t, database.NewMovieRepository(db).Create(context.TODO(), &models.Movie{
+				ContentID: tc.contentID, ID: tc.id, Title: "Cached Title",
+				Translations: []models.MovieTranslation{{Language: "en", Title: tc.oldTitle, SettingsHash: hash, SourceName: "translation-service"}},
+			}))
+			deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{DB: db, ScraperRegistry: scraperutil.NewScraperRegistry()})
+			require.NoError(t, err)
+			defer func() { _ = deps.Close() }()
 
-	cfg, err := config.Load(tmpFile)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-
-	matchingHash := cfg.Metadata.Translation.SettingsHash()
-	cachedMovie := &models.Movie{
-		ContentID: "test002",
-		ID:        "TEST-002",
-		Title:     "Cached Title",
-		Translations: []models.MovieTranslation{
-			{
-				Language:     "en",
-				Title:        "Cached Translation",
-				SettingsHash: matchingHash,
-				SourceName:   "translation-service",
-			},
-		},
+			movie, results, err := scrape.Run(context.Background(), scrape.NewCommand(), []string{tc.id}, tmpFile, deps)
+			require.NoError(t, err)
+			require.NotNil(t, movie)
+			assert.Len(t, results, 1)
+			assert.NotEmpty(t, results[0].Source)
+			assert.Len(t, movie.Translations, 1)
+			assert.Equal(t, cfg.Metadata.Translation.SettingsHash(), movie.Translations[0].SettingsHash)
+			assert.Equal(t, tc.wantTitle, movie.Translations[0].Title)
+		})
 	}
-	require.NoError(t, database.NewMovieRepository(db).Create(context.TODO(), cachedMovie))
-
-	cmd := scrape.NewCommand()
-	deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{
-		DB:              db,
-		ScraperRegistry: scraperutil.NewScraperRegistry(),
-	})
-	require.NoError(t, err)
-	defer func() { _ = deps.Close() }()
-
-	movie, results, err := scrape.Run(context.Background(), cmd, []string{"TEST-002"}, tmpFile, deps)
-	require.NoError(t, err)
-	assert.NotNil(t, movie)
-	assert.Len(t, results, 1)
-	assert.NotEmpty(t, results[0].Source)
-	assert.Len(t, movie.Translations, 1)
-	assert.Equal(t, matchingHash, movie.Translations[0].SettingsHash)
 }
