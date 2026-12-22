@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,11 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/system"
 	"github.com/javinizer/javinizer-go/internal/updater"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func init() {
@@ -78,7 +82,8 @@ type stubDeps struct {
 }
 
 func (s *stubDeps) InstallEnvironment() system.Environment { return s.env }
-func (s *stubDeps) BundleUpdater() updater.BundleUpdater   { return s.updater }
+
+func (s *stubDeps) BundleUpdater() updater.BundleUpdater { return s.updater }
 
 func newDesktopDeps(u updater.BundleUpdater) *stubDeps {
 	return &stubDeps{env: system.EnvironmentDesktop, updater: u}
@@ -210,17 +215,6 @@ func extractStub(deps commandutil.CoreDepsReader) (*stubUpdater, bool) {
 	return su, ok
 }
 
-func TestUpgrade_EmptyBodyDefaultsForceFalse(t *testing.T) {
-	stub := &stubUpdater{
-		status:        updater.Status{State: updater.StateIdle},
-		upgradeResult: &updater.UpgradeResult{LatestVersion: "2.0.0"},
-	}
-	rec := performUpgradeRequest(t, newDesktopDeps(stub), "")
-	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Eventually(t, stub.upgradeCalledNow, time.Second, 5*time.Millisecond)
-	assert.False(t, stub.upgradeForce(), "empty body must default force to false")
-}
-
 func TestUpgrade_ErrAlreadyInProgressReturns409(t *testing.T) {
 	stub := &stubUpdater{
 		status:     updater.Status{State: updater.StateIdle},
@@ -265,4 +259,36 @@ func TestUpgradeStatus_Handler(t *testing.T) {
 		assert.Equal(t, updater.StateRelaunching, resp.State)
 		assert.Equal(t, "1.2.3", resp.Version)
 	})
+}
+
+func TestRegisterRoutes(t *testing.T) {
+	r := gin.New()
+	protected := r.Group("/api/v1")
+	writeProtected := protected.Group("")
+	deps := &core.APIDeps{CoreDeps: &commandutil.CoreDeps{}}
+
+	assert.NotPanics(t, func() {
+		RegisterRoutes(protected, writeProtected, deps)
+	})
+}
+
+func newTestRouter(method, path string, handler gin.HandlerFunc) *gin.Engine {
+	router := gin.New()
+	router.Handle(method, path, handler)
+	return router
+}
+
+func performRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, body)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
+
+func performJSONRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, body)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
 }

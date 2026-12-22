@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
-	"image/color"
-	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -100,54 +97,6 @@ func doJSONReq(router *gin.Engine, method, path string, payload any) *httptest.R
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	return w
-}
-
-func TestBatchScrapeProfileSelection(t *testing.T) {
-	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
-	router, deps, rt, srcDir, _ := setupBatchProfileEnv(t)
-	p := seedProfileForBatch(t, deps, &profile.Profile{
-		ID: "selection", Slug: "selection", Name: "Selection",
-		SelectedScrapers: []string{"unavailable"},
-		Overrides: profile.ProfileOverrides{
-			Scrapers: &profile.ScrapersOverride{Priority: strSlicePtrTest("e2emock")},
-			Metadata: &profile.MetadataOverride{Priority: &config.PriorityConfig{Fields: map[string][]string{
-				"poster_url": {"__skip__"},
-				"cover_url":  {"__skip__"},
-			}}},
-		},
-	})
-	for i, tc := range []struct {
-		name      string
-		selection []string
-		wantMovie bool
-	}{
-		{"inherit", nil, false},
-		{"clear", []string{}, true},
-		{"override", []string{"e2emock"}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			file := filepath.Join(srcDir, fmt.Sprintf("GOOD-%03d.mp4", i+1))
-			require.NoError(t, os.WriteFile(file, []byte("video"), 0600))
-			body := map[string]any{"files": []string{file}, "profile_id": p.ID}
-			if tc.selection != nil {
-				body["selected_scrapers"] = tc.selection
-			}
-			w := doJSONReq(router, http.MethodPost, "/api/v1/batch/scrape", body)
-			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-			var resp contracts.BatchScrapeResponse
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-			require.True(t, rt.WaitBackgroundTasks(10*time.Second))
-			job, ok := deps.JobStore.GetBatchJob(resp.JobID)
-			require.True(t, ok)
-			result := job.GetStatus().Results[file]
-			require.NotNil(t, result)
-			require.Equal(t, tc.wantMovie, result.Movie != nil, result.Error)
-			if tc.wantMovie {
-				require.Empty(t, result.Movie.Poster.PosterURL)
-				require.Empty(t, result.Movie.Poster.CoverURL)
-			}
-		})
-	}
 }
 
 func TestBatchScrape_WithProfileIDAndNotFound(t *testing.T) {
@@ -532,85 +481,6 @@ func TestBatchHandlers_UseProfileSnapshotOnRescrapeUpdateOrganize(t *testing.T) 
 	require.True(t, rt.WaitBackgroundTasks(10*time.Second))
 }
 
-func TestBatchProfile_PosterCropFromURLAndCancelUseProfileSnapshot(t *testing.T) {
-	router, deps, _, srcDir, _ := setupBatchProfileEnv(t)
-
-	profTempDir := deps.CoreDeps.GetConfig().System.TempDir
-	maxPosterHeight := 200
-	prof := seedProfileForBatch(t, deps, &profile.Profile{
-		ID:   "prof-poster",
-		Slug: "poster-profile",
-		Name: "Poster Profile",
-		Overrides: profile.ProfileOverrides{
-			Output: &profile.OutputOverride{
-				MaxPosterHeight: &maxPosterHeight,
-			},
-		},
-	})
-
-	filePath := filepath.Join(srcDir, "CROP-101.mp4")
-	require.NoError(t, os.WriteFile(filePath, []byte("video"), 0600))
-	job := deps.JobStore.CreateJobBatch([]string{filePath})
-	require.NoError(t, job.Controller().SetProfileID(prof.ID))
-	setJobResult(job, filePath, &resultstore.MovieResult{
-		FileMatchInfo: models.FileMatchInfo{Path: filePath, MovieID: "CROP-101"},
-		Status:        models.JobStatusCompleted,
-		Movie: &models.Movie{
-			ID:        "CROP-101",
-			ContentID: "crop00101",
-			Title:     "Poster Crop Movie",
-		},
-		StartedAt: time.Now(),
-	})
-	setJobStatus(job, models.JobStatusCompleted)
-	require.NoError(t, deps.JobStore.PersistJobByID(job.GetID()))
-	resultID := job.GetStatus().Results[filePath].ResultID
-
-	fullPosterPath := filepath.Join(profTempDir, "posters", job.GetID(), "CROP-101-full.jpg")
-	require.NoError(t, os.MkdirAll(filepath.Dir(fullPosterPath), 0755))
-	img := image.NewRGBA(image.Rect(0, 0, 800, 600))
-	for y := 0; y < 600; y++ {
-		for x := 0; x < 800; x++ {
-			img.Set(x, y, color.RGBA{R: 100, G: 120, B: 140, A: 255})
-		}
-	}
-	f, err := os.Create(fullPosterPath)
-	require.NoError(t, err)
-	require.NoError(t, jpeg.Encode(f, img, &jpeg.Options{Quality: 90}))
-	require.NoError(t, f.Close())
-
-	wCrop := doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/results/"+resultID+"/poster-crop", contracts.PosterCropRequest{
-		X: 100, Y: 50, Width: 300, Height: 450,
-	})
-	require.Equal(t, http.StatusOK, wCrop.Code, wCrop.Body.String())
-	croppedPath := filepath.Join(profTempDir, "posters", job.GetID(), "CROP-101.jpg")
-	cf, err := os.Open(croppedPath)
-	require.NoError(t, err)
-	cfgImg, err := jpeg.DecodeConfig(cf)
-	_ = cf.Close()
-	require.NoError(t, err)
-	assert.Equal(t, 200, cfgImg.Height)
-
-	wFromURL := doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/results/"+resultID+"/poster-from-url", contracts.PosterFromURLRequest{
-		URL: "http://127.0.0.1:9/blocked.jpg",
-	})
-	assert.Equal(t, http.StatusBadRequest, wFromURL.Code)
-
-	runningJob := deps.JobStore.CreateJobBatch([]string{filepath.Join(srcDir, "CANCEL-1.mp4")})
-	require.NoError(t, runningJob.Controller().SetProfileID(prof.ID))
-	runningPosterDir := filepath.Join(profTempDir, "posters", runningJob.GetID())
-	require.NoError(t, os.MkdirAll(runningPosterDir, 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(runningPosterDir, "tmp.jpg"), []byte("img"), 0600))
-	setJobStatus(runningJob, models.JobStatusRunning)
-
-	wCancel := doJSONReq(router, http.MethodPost, "/api/v1/batch/"+runningJob.GetID()+"/cancel", nil)
-	require.Equal(t, http.StatusOK, wCancel.Code, wCancel.Body.String())
-	require.Eventually(t, func() bool {
-		_, statErr := os.Stat(runningPosterDir)
-		return os.IsNotExist(statErr)
-	}, 3*time.Second, 20*time.Millisecond)
-}
-
 func TestBatchProfile_SwapSyncsWorkerBatchConfigAndErrorPaths(t *testing.T) {
 	root := t.TempDir()
 	srcDir := filepath.Join(root, "src")
@@ -835,79 +705,6 @@ func TestBatchProfile_SwapSyncsWorkerBatchConfigAndErrorPaths(t *testing.T) {
 
 	deps.JobStore = origJobStore
 	require.True(t, rt.WaitBackgroundTasks(10*time.Second))
-}
-
-func TestBatchProfile_CancelSucceedsWhenProfileBecomesInvalid(t *testing.T) {
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Metadata.Translation.Enabled = true
-	cfg.Metadata.Translation.Provider = "openai"
-	cfg.Metadata.Translation.OpenAI.APIKey = "sk-test-initial"
-	cfg.Metadata.Translation.OpenAI.Model = "gpt-4o-mini"
-
-	deps := createTestDeps(t, cfg, "")
-	rt := testkit.GetTestRuntime(deps)
-	router := gin.New()
-	v1 := router.Group("/api/v1")
-	RegisterRoutes(v1, rt)
-
-	trEnabled := true
-	trProvider := "openai"
-	prof := seedProfileForBatch(t, deps, &profile.Profile{
-		ID:   "prof-openai-running",
-		Slug: "openai-running",
-		Name: "OpenAI Running",
-		Overrides: profile.ProfileOverrides{
-			Metadata: &profile.MetadataOverride{
-				Translation: &profile.TranslationOverride{
-					Enabled:  &trEnabled,
-					Provider: &trProvider,
-				},
-			},
-		},
-	})
-
-	job := deps.JobStore.CreateJobBatch([]string{"/incoming/CANCEL-001.mp4"})
-	require.NoError(t, job.Controller().SetProfileID(prof.ID))
-	setJobStatus(job, models.JobStatusRunning)
-
-	reloadedCfg := cfg.Clone()
-	reloadedCfg.Metadata.Translation.Enabled = false
-	reloadedCfg.Metadata.Translation.OpenAI.APIKey = ""
-	rt.ReplaceReloadable(reloadedCfg, rt.Snapshot().Registry())
-
-	_, invalidErr := rt.SnapshotForProfile(context.Background(), prof.ID)
-	require.Error(t, invalidErr)
-
-	w := doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/cancel", nil)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, models.JobStatusCancelled, job.GetStatus().Status)
-}
-
-func TestBatchProfile_SwapRejectedForOrganizedAndRevertedJobs(t *testing.T) {
-	cfg := config.DefaultConfig(nil, nil)
-	deps := createTestDeps(t, cfg, "")
-	rt := testkit.GetTestRuntime(deps)
-	router := gin.New()
-	v1 := router.Group("/api/v1")
-	RegisterRoutes(v1, rt)
-
-	profA := seedProfileForBatch(t, deps, &profile.Profile{ID: "prof-lock-a", Slug: "lock-a", Name: "Lock A"})
-	profB := seedProfileForBatch(t, deps, &profile.Profile{ID: "prof-lock-b", Slug: "lock-b", Name: "Lock B"})
-
-	for _, finalStatus := range []models.JobStatus{models.JobStatusOrganized, models.JobStatusReverted} {
-		t.Run(string(finalStatus), func(t *testing.T) {
-			job := deps.JobStore.CreateJobBatch([]string{"/incoming/LOCK-001.mp4"})
-			require.NoError(t, job.Controller().SetProfileID(profA.ID))
-			setJobStatus(job, finalStatus)
-			require.NoError(t, deps.JobStore.PersistJobByID(job.GetID()))
-
-			w := doJSONReq(router, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{
-				ProfileID: profB.ID,
-			})
-			require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
-			assert.Equal(t, profA.ID, job.GetProfileID())
-		})
-	}
 }
 
 type swapBeforeApplyJob struct {

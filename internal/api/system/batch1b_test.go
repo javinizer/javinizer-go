@@ -5,20 +5,20 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 type blockingBodyReader struct {
@@ -159,44 +159,4 @@ func TestUpdateConfig_ReadsBodyBeforeAcquiringConfigLock(t *testing.T) {
 
 	close(body.release)
 	assert.Equal(t, http.StatusBadRequest, <-reqDone)
-}
-
-func TestSystemHandlers_NilRuntimeInitializedSafely(t *testing.T) {
-	cfg := config.DefaultConfig(nil, nil)
-	configFile := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, config.Save(cfg, configFile))
-	deps := createTestDeps(t, cfg, configFile)
-
-	t.Run("updateSecurityConfig with nil runtime", func(t *testing.T) {
-		rt := core.NewAPIRuntime(deps)
-		t.Cleanup(rt.Shutdown)
-		rt.SetConfig(cfg)
-		require.Nil(t, rt.GetRuntime())
-
-		router := newTestRouter(http.MethodPut, "/api/v1/config/security", updateSecurityConfig(rt))
-
-		payload := `{"allowed_directories":[],"denied_directories":[],"allow_unc":false,"allowed_unc_servers":[]}`
-		req := httptest.NewRequest(http.MethodPut, "/api/v1/config/security", strings.NewReader(payload))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-		assert.NotNil(t, rt.GetRuntime())
-	})
-
-	t.Run("javlibrary name overrides get with nil runtime", func(t *testing.T) {
-		rt := core.NewAPIRuntime(deps)
-		t.Cleanup(rt.Shutdown)
-		rt.SetConfig(cfg)
-		require.Nil(t, rt.GetRuntime())
-
-		h := newJavLibraryNameOverrides(rt)
-		router := newTestRouter(http.MethodGet, "/api/v1/scrapers/javlibrary/name-overrides/:sourceID", h.get)
-
-		w := performRequest(router, http.MethodGet, "/api/v1/scrapers/javlibrary/name-overrides/abc123", nil)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-		assert.NotNil(t, rt.GetRuntime())
-	})
 }

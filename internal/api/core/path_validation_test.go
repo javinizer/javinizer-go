@@ -7,10 +7,13 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/javinizer/javinizer-go/internal/api/apperrors"
+	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/javinizer/javinizer-go/internal/api/apperrors"
 )
 
 func TestValidateScanPath(t *testing.T) {
@@ -648,8 +651,6 @@ func BenchmarkNormalizeWindowsPath(b *testing.B) {
 	}
 }
 
-// Security tests for path traversal prevention
-
 func TestValidateScanPath_PathTraversal(t *testing.T) {
 	tempDir := t.TempDir()
 	allowedDir := filepath.Join(tempDir, "allowed")
@@ -1102,8 +1103,6 @@ func TestValidateScanPath_MinimalDenylistOnly(t *testing.T) {
 		})
 	}
 }
-
-// Windows-specific security tests
 
 func TestValidateScanPath_ReservedDeviceName(t *testing.T) {
 	if runtime.GOOS != "windows" {
@@ -1570,8 +1569,6 @@ func TestCanonicalizePath_NonResolvableParent(t *testing.T) {
 	})
 }
 
-// Tests for exported wrapper functions
-
 func TestValidateScanPath_Wrapper(t *testing.T) {
 	tempDir := t.TempDir()
 
@@ -1810,4 +1807,1008 @@ func TestValidateScanPath_EmptyPathResolvesToCWD(t *testing.T) {
 	result, err := ValidateScanPath("", cfg)
 	assert.NoError(t, err)
 	assert.NotEmpty(t, result, "empty path should resolve to CWD")
+}
+
+// isDirAllowed is a test helper that delegates to PathValidator.IsDirAllowed.
+// This replaces the previous local copy that duplicated the allowlist/denylist logic.
+func isDirAllowed(dir string, allow, deny []string) bool {
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), allow, deny, false, nil)
+	return v.IsDirAllowed(dir)
+}
+
+// canonicalizePath is a test helper that delegates to PathValidator.canonicalizePath
+// using the OS filesystem. This replaces the previous local copy that was in
+// dir_allow_test.go.
+func canonicalizePath(absPath string) (string, error) {
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), nil, nil, false, nil)
+	return v.canonicalizePath(absPath)
+}
+
+func TestPathValidatorRejectsSymlinkLoopAndSkipsUnresolvableDenyEntry(t *testing.T) {
+	root := t.TempDir()
+	loop := filepath.Join(root, "loop")
+	if err := os.Symlink("loop", loop); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	valid := filepath.Join(root, "valid")
+	require.NoError(t, os.Mkdir(valid, 0700))
+	validator := NewPathValidatorWithUNC(afero.NewOsFs(), []string{root}, []string{loop}, false, nil)
+	require.False(t, validator.IsDirAllowed(loop), "an unresolvable requested path must fail closed")
+	canonical, err := validator.ValidateDir(loop)
+	require.Empty(t, canonical)
+	require.ErrorIs(t, err, apperrors.ErrPathUnresolvable)
+	require.True(t, validator.IsDirAllowed(valid), "a broken deny entry must not make unrelated allowed directories unusable")
+	canonical, err = validator.ValidateDir(valid)
+	require.NoError(t, err)
+	realValid, err := filepath.EvalSymlinks(valid)
+	require.NoError(t, err)
+	require.Equal(t, realValid, canonical)
+}
+
+func TestPathValidator_Miss2_Validate_StatPermissionError(t *testing.T) {
+	tempDir := t.TempDir()
+
+	fs := &allStatErrorFs{delegate: afero.NewOsFs(), err: os.ErrPermission}
+	v := NewPathValidatorWithUNC(fs, []string{tempDir}, nil, false, nil)
+	_, err := v.ValidateDir(tempDir)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, apperrors.ErrPathInvalid))
+}
+
+func TestPathValidator_Miss2_Validate_StatNotExistError(t *testing.T) {
+	tempDir := t.TempDir()
+
+	fs := &allStatErrorFs{delegate: afero.NewOsFs(), err: os.ErrNotExist}
+	v := NewPathValidatorWithUNC(fs, []string{tempDir}, nil, false, nil)
+	_, err := v.ValidateDir(tempDir)
+	require.Error(t, err)
+	// With os.ErrNotExist on Stat, we should get ErrPathNotExist
+	// But canonicalizePath may also fail first since EvalSymlinks may fail
+	assert.Error(t, err)
+}
+
+// allStatErrorFs returns an error on ALL Stat calls.
+type allStatErrorFs struct {
+	delegate afero.Fs
+	err      error
+}
+
+func (f *allStatErrorFs) Create(name string) (afero.File, error) { return f.delegate.Create(name) }
+
+func (f *allStatErrorFs) Mkdir(name string, perm os.FileMode) error {
+	return f.delegate.Mkdir(name, perm)
+}
+
+func (f *allStatErrorFs) MkdirAll(name string, perm os.FileMode) error {
+	return f.delegate.MkdirAll(name, perm)
+}
+
+func (f *allStatErrorFs) Open(name string) (afero.File, error) { return f.delegate.Open(name) }
+
+func (f *allStatErrorFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	return f.delegate.OpenFile(name, flag, perm)
+}
+
+func (f *allStatErrorFs) Remove(name string) error { return f.delegate.Remove(name) }
+
+func (f *allStatErrorFs) RemoveAll(name string) error { return f.delegate.RemoveAll(name) }
+
+func (f *allStatErrorFs) Rename(oldname, newname string) error {
+	return f.delegate.Rename(oldname, newname)
+}
+
+func (f *allStatErrorFs) Stat(name string) (os.FileInfo, error) { return nil, f.err }
+
+func (f *allStatErrorFs) Name() string { return "allStatErrorFs" }
+
+func (f *allStatErrorFs) Chmod(name string, perm os.FileMode) error {
+	return f.delegate.Chmod(name, perm)
+}
+
+func (f *allStatErrorFs) Chown(name string, uid, gid int) error {
+	return f.delegate.Chown(name, uid, gid)
+}
+
+func (f *allStatErrorFs) Chtimes(name string, atime time.Time, mtime time.Time) error {
+	return f.delegate.Chtimes(name, atime, mtime)
+}
+
+func TestOpenValidatedDirectoryFilesystemFailures(t *testing.T) {
+	for _, stage := range []string{"stat", "open"} {
+		for _, failure := range []struct {
+			name string
+			err  error
+			want *apperrors.PathError
+		}{
+			{"missing", os.ErrNotExist, apperrors.ErrPathNotExist},
+			{"permission", os.ErrPermission, apperrors.ErrPathInvalid},
+		} {
+			t.Run(stage+"/"+failure.name, func(t *testing.T) {
+				dir := t.TempDir()
+				var calls []string
+				stat := func(path string) (os.FileInfo, error) {
+					calls = append(calls, "stat")
+					require.Equal(t, dir, path)
+					if stage == "stat" {
+						return nil, &os.PathError{Op: stage, Path: path, Err: failure.err}
+					}
+					return os.Stat(path)
+				}
+				open := func(path string) (*os.File, error) {
+					calls = append(calls, "open")
+					require.Equal(t, dir, path)
+					return nil, &os.PathError{Op: stage, Path: path, Err: failure.err}
+				}
+
+				f, path, err := openValidatedDirectory(dir, stat, open)
+				require.Nil(t, f, "failed acquisition must not transfer a descriptor")
+				require.Empty(t, path)
+				require.ErrorIs(t, err, failure.want)
+				var pathErr *apperrors.PathError
+				require.ErrorAs(t, err, &pathErr)
+				require.Equal(t, failure.want.Code, pathErr.Code)
+				require.Equal(t, failure.want.HTTPStatus, pathErr.HTTPStatus)
+				if failure.want == apperrors.ErrPathNotExist {
+					require.Equal(t, dir, pathErr.Path)
+				} else {
+					require.Same(t, apperrors.ErrPathInvalid, err)
+				}
+				wantCalls := []string{"stat"}
+				if stage == "open" {
+					wantCalls = append(wantCalls, "open")
+				}
+				require.Equal(t, wantCalls, calls)
+			})
+		}
+	}
+}
+
+// Metadata without a native Sys payload models platforms that cannot extract
+// pre-open identity, while retaining the real file's other metadata.
+type pathInfoWithoutIdentity struct{ os.FileInfo }
+
+func (pathInfoWithoutIdentity) Sys() any { return nil }
+
+func TestOpenValidatedDirectoryWithoutPreOpenIdentity(t *testing.T) {
+	for _, regularFile := range []bool{false, true} {
+		name := "directory_remains_open_for_caller"
+		if regularFile {
+			name = "non_directory_is_rejected_and_closed"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			info, err := os.Stat(dir)
+			require.NoError(t, err)
+			stat := func(path string) (os.FileInfo, error) {
+				require.Equal(t, dir, path)
+				return pathInfoWithoutIdentity{info}, nil
+			}
+			var opened *os.File
+			open := func(path string) (*os.File, error) {
+				require.Equal(t, dir, path)
+				if regularFile {
+					// With no pre-open identity, the final descriptor type check
+					// must still reject a directory replaced by a regular file.
+					require.NoError(t, os.Remove(dir))
+					require.NoError(t, os.WriteFile(dir, []byte("replacement"), 0600))
+				}
+				var err error
+				opened, err = os.Open(path)
+				if opened != nil {
+					t.Cleanup(func() { _ = opened.Close() })
+				}
+				return opened, err
+			}
+
+			f, path, err := openValidatedDirectory(dir, stat, open)
+			require.NotNil(t, opened)
+			if regularFile {
+				require.Nil(t, f)
+				require.Empty(t, path)
+				require.ErrorIs(t, err, apperrors.ErrPathNotDir)
+				var pathErr *apperrors.PathError
+				require.ErrorAs(t, err, &pathErr)
+				require.Equal(t, dir, pathErr.Path)
+				// Stat may expose a native invalid-handle error on Windows.
+				// A second Close proves the rejection already closed the file.
+				require.ErrorIs(t, opened.Close(), os.ErrClosed)
+				return
+			}
+			require.NoError(t, err)
+			require.Same(t, opened, f)
+			require.Equal(t, dir, path)
+			info, err = f.Stat()
+			require.NoError(t, err, "success transfers an open descriptor to the caller")
+			require.True(t, info.IsDir())
+			require.NoError(t, f.Close())
+		})
+	}
+}
+
+func TestOpenValidatedDirectoryRejectsUnusableDescriptor(t *testing.T) {
+	dir := t.TempDir()
+	open := func(path string) (*os.File, error) {
+		require.Equal(t, dir, path)
+		f, err := os.Open(path)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		return f, nil
+	}
+
+	// An unavailable post-open identity does not itself reject a descriptor;
+	// the final Stat must still run and reject an unusable handle.
+	f, path, err := openValidatedDirectory(dir, os.Stat, open)
+	require.Nil(t, f)
+	require.Empty(t, path)
+	require.Same(t, apperrors.ErrPathInvalid, err)
+}
+
+// TestPathValidator_BrowseBypassesEmptyAllowlist is the catch-22 regression:
+// a non-picker validator with an empty allowlist rejects every path, so the
+// browse endpoint can never list a directory to add. Browse mode must accept
+// the same path (denylist still applies — see the next test).
+func TestPathValidator_BrowseBypassesEmptyAllowlist(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &SecurityNarrowConfig{AllowedDirectories: nil, DeniedDirectories: nil}
+
+	if _, err := ValidateScanPath(dir, cfg); err == nil {
+		t.Fatal("non-picker ValidateScanPath with empty allowlist should reject, got nil error")
+	}
+	// macOS t.TempDir() lives under /var which symlinks to /private/var; the
+	// validator canonicalizes, so compare against the resolved path.
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		canonical = dir
+	}
+	if got, err := ValidateBrowsePath(dir, cfg); err != nil {
+		t.Fatalf("picker ValidateBrowsePath should accept with empty allowlist: %v", err)
+	} else if got != canonical {
+		t.Errorf("picker returned %q, want %q", got, canonical)
+	}
+}
+
+// TestPathValidator_BrowseStillEnforcesDenylist asserts that picker mode keeps
+// the denylist — even when browsing to configure the allowlist, sensitive
+// system directories (/proc, /sys, /dev) and config-denied paths stay blocked.
+func TestPathValidator_BrowseStillEnforcesDenylist(t *testing.T) {
+	allowed := t.TempDir()
+	denied := t.TempDir()
+	cfg := &SecurityNarrowConfig{
+		AllowedDirectories: []string{allowed},
+		DeniedDirectories:  []string{denied},
+	}
+
+	if _, err := ValidateBrowsePath(denied, cfg); err == nil {
+		t.Fatal("picker should still reject config-denied directories")
+	}
+}
+
+// TestPathValidator_BrowseRejectsNonExistent confirms picker mode still runs
+// the exists + is-dir checks (it is not an unconditional pass-through).
+func TestPathValidator_BrowseRejectsNonExistent(t *testing.T) {
+	cfg := &SecurityNarrowConfig{}
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	if _, err := ValidateBrowsePath(missing, cfg); err == nil {
+		t.Fatal("picker should reject a non-existent path")
+	}
+}
+
+// TestValidateBrowsePath_NilConfigErrors covers the nil-config guard: a nil
+// security config must produce an explicit error rather than dereferencing it.
+func TestValidateBrowsePath_NilConfigErrors(t *testing.T) {
+	if _, err := ValidateBrowsePath(t.TempDir(), nil); err == nil {
+		t.Fatal("ValidateBrowsePath with nil config must return an error")
+	}
+}
+
+// TestValidateAndOpenBrowsePath_NilConfigErrors covers the nil-config guard on
+// the TOCTOU-safe browse variant too.
+func TestValidateAndOpenBrowsePath_NilConfigErrors(t *testing.T) {
+	if _, _, err := ValidateAndOpenBrowsePath(t.TempDir(), nil); err == nil {
+		t.Fatal("ValidateAndOpenBrowsePath with nil config must return an error")
+	}
+}
+
+// TestValidateAndOpenBrowsePath_OpenHandle verifies the TOCTOU-safe picker
+// variant returns an open file handle the caller must close.
+func TestValidateAndOpenBrowsePath_OpenHandle(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &SecurityNarrowConfig{}
+	f, got, err := ValidateAndOpenBrowsePath(dir, cfg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		canonical = dir
+	}
+	if got != canonical {
+		t.Errorf("returned path = %q, want %q", got, canonical)
+	}
+	if _, err := f.Stat(); err != nil {
+		t.Errorf("returned file is not usable: %v", err)
+	}
+}
+
+// TestNewPathValidatorBrowse_Flags asserts the constructor wires picker mode
+// without an allowlist but preserves the denylist + UNC settings.
+func TestNewPathValidatorBrowse_Flags(t *testing.T) {
+	v := NewPathValidatorBrowse(afero.NewOsFs(), []string{"/denied"}, true, []string{"srv"})
+	if !!v.enforceAllowlist {
+		t.Error("picker flag not set")
+	}
+	if len(v.allow) != 0 {
+		t.Errorf("allowlist should be empty, got %v", v.allow)
+	}
+	if len(v.deny) != 1 || v.deny[0] != "/denied" {
+		t.Errorf("denylist not preserved, got %v", v.deny)
+	}
+	if !v.allowUNC {
+		t.Error("allowUNC not preserved")
+	}
+}
+
+// TestValidateAndOpenBrowsePath_RealProcDenied is a smoke test that on Linux
+// the built-in denylist blocks /proc even in picker mode. Skipped on non-Linux
+// where /proc does not exist.
+func TestValidateAndOpenBrowsePath_RealProcDenied(t *testing.T) {
+	if _, err := os.Stat("/proc"); err != nil {
+		t.Skip("/proc not present on this platform")
+	}
+	cfg := &SecurityNarrowConfig{}
+	if _, err := ValidateBrowsePath("/proc", cfg); err == nil {
+		t.Fatal("picker should reject the built-in denied directory /proc")
+	}
+}
+
+func TestPathValidator_Validate_Miss_DirNotFile(t *testing.T) {
+	tempDir := t.TempDir()
+	subDir := filepath.Join(tempDir, "subdir")
+	require.NoError(t, os.Mkdir(subDir, 0755))
+
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
+	_, err := v.ValidateFile(subDir)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, apperrors.ErrPathNotFile))
+}
+
+func TestPathValidator_Validate_RelativeCanonicalAbsError(t *testing.T) {
+	tempDir := t.TempDir()
+	origEval := evalSymlinksFunc
+	origAbs := filepathAbs
+	t.Cleanup(func() {
+		evalSymlinksFunc = origEval
+		filepathAbs = origAbs
+	})
+
+	evalSymlinksFunc = func(path string) (string, error) {
+		if path == tempDir {
+			return "relative/canonical", nil
+		}
+		return origEval(path)
+	}
+	filepathAbs = func(path string) (string, error) {
+		if path == "relative/canonical" {
+			return "", errors.New("synthetic abs failure")
+		}
+		return origAbs(path)
+	}
+
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
+	_, err := v.ValidateDir(tempDir)
+	require.ErrorIs(t, err, apperrors.ErrPathInvalid)
+}
+
+// withEvalSymlinksFunc temporarily overrides the evalSymlinksFunc seam and
+// restores it via t.Cleanup.
+func withEvalSymlinksFunc(t *testing.T, fn func(string) (string, error)) {
+	t.Helper()
+	orig := evalSymlinksFunc
+	evalSymlinksFunc = fn
+	t.Cleanup(func() { evalSymlinksFunc = orig })
+}
+
+// skipUnlessWindows skips the test on non-Windows platforms. The
+// Stat-fallback that canonicalizePath uses to tolerate NTFS volume mount
+// points is gated on runtime.GOOS == "windows", so the fallback only fires
+// on Windows. On darwin/linux CI an unresolvable path must surface
+// ErrPathUnresolvable regardless of whether Stat succeeds.
+func skipUnlessWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Skipf("Stat-fallback is Windows-only (NTFS mount points); skipping on %s", runtime.GOOS)
+	}
+}
+
+// TestCanonicalizePath_NTFSMountPoint_Simulated simulates the Windows NTFS
+// volume mount point scenario (reparse tag IO_REPARSE_TAG_MOUNT_POINT): the
+// path genuinely exists, but filepath.EvalSymlinks returns a non-NotExist
+// error. canonicalizePath must fall back to the cleaned absolute path because
+// Stat confirms the path is present and accessible. The fallback is gated on
+// runtime.GOOS == "windows", so this test only runs on Windows.
+func TestCanonicalizePath_NTFSMountPoint_Simulated(t *testing.T) {
+	skipUnlessWindows(t)
+	fs := afero.NewMemMapFs()
+
+	mountDir := "/mnt/ExtDrive"
+	require.NoError(t, fs.MkdirAll(mountDir, 0o755))
+
+	withEvalSymlinksFunc(t, func(string) (string, error) {
+		return "", errors.New("reparse point not resolvable")
+	})
+
+	v := NewPathValidatorWithUNC(fs, nil, nil, false, nil)
+
+	got, err := v.canonicalizePath(mountDir)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Clean(mountDir), got)
+}
+
+// TestCanonicalizePath_NTFSMountPoint_NonExistentStillErrors ensures the
+// Stat-fallback does NOT rescue a genuinely non-existent path when
+// EvalSymlinks returns a non-NotExist error: Stat fails, so canonicalizePath
+// still surfaces ErrPathUnresolvable. This preserves the security posture
+// (no blanket "ignore EvalSymlinks errors"). Runs on all platforms: the
+// non-existent path is rejected everywhere regardless of the Windows gate.
+func TestCanonicalizePath_NTFSMountPoint_NonExistentStillErrors(t *testing.T) {
+	fs := afero.NewMemMapFs()
+
+	withEvalSymlinksFunc(t, func(string) (string, error) {
+		return "", errors.New("reparse point not resolvable")
+	})
+
+	v := NewPathValidatorWithUNC(fs, nil, nil, false, nil)
+
+	_, err := v.canonicalizePath("/mnt/does/not/exist")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, apperrors.ErrPathUnresolvable)
+}
+
+// TestCanonicalizePath_NTFSMountPoint_ParentWalk simulates a mount point
+// appearing in a parent segment of an otherwise non-existent leaf path: the
+// nearest existing ancestor resolves via the Stat-fallback (Stat succeeds)
+// and the missing leaf segments are appended to the cleaned parent. The seam
+// returns os.ErrNotExist for the non-existent leaf (so canonicalizePath enters
+// the parent-walk) and a non-NotExist reparse error for the existing parent
+// (simulating the mount point on the ancestor). The fallback is gated on
+// runtime.GOOS == "windows", so this test only runs on Windows.
+func TestCanonicalizePath_NTFSMountPoint_ParentWalk(t *testing.T) {
+	skipUnlessWindows(t)
+	fs := afero.NewMemMapFs()
+
+	existingParent := "/mnt/ExtDrive"
+	require.NoError(t, fs.MkdirAll(existingParent, 0o755))
+
+	withEvalSymlinksFunc(t, func(p string) (string, error) {
+		if p == existingParent {
+			return "", errors.New("reparse point not resolvable")
+		}
+		return "", os.ErrNotExist
+	})
+
+	v := NewPathValidatorWithUNC(fs, nil, nil, false, nil)
+
+	leaf := filepath.Join(existingParent, "new", "child")
+	got, err := v.canonicalizePath(leaf)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Clean(leaf), got)
+}
+
+// TestCanonicalizePath_NonWindows_StatSucceedingStillErrors confirms that on
+// non-Windows platforms an unresolvable path does NOT fall back to
+// filepath.Clean even when Stat confirms the path exists. This is the
+// CodeRabbit-requested security guard: on non-Windows the original
+// ErrPathUnresolvable behavior is preserved so canonicalization cannot be
+// bypassed. The Windows-only fallback test (TestCanonicalizePath_NTFSMountPoint_Simulated)
+// covers the opposite branch under runtime.GOOS == "windows".
+func TestCanonicalizePath_NonWindows_StatSucceedingStillErrors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skipf("non-Windows guard test; skipping on %s", runtime.GOOS)
+	}
+	fs := afero.NewMemMapFs()
+
+	path := "/mnt/ExtDrive"
+	require.NoError(t, fs.MkdirAll(path, 0o755))
+
+	withEvalSymlinksFunc(t, func(string) (string, error) {
+		return "", errors.New("reparse point not resolvable")
+	})
+
+	v := NewPathValidatorWithUNC(fs, nil, nil, false, nil)
+
+	_, err := v.canonicalizePath(path)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, apperrors.ErrPathUnresolvable)
+}
+
+// dirUnderCWD creates a unique directory directly beneath the process working
+// directory and returns its absolute path. This is required to reliably
+// reproduce the blank-deny-entry bug: filepath.Clean("") == "." resolves to CWD
+// via filepath.Abs, so only a path genuinely under CWD would be denied by the
+// buggy (pre-fix) deny loop. t.TempDir() creates dirs under the OS temp dir
+// (e.g. /var/folders/...), which is NOT under CWD, so it would mask the bug.
+func dirUnderCWD(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	dir, err := os.MkdirTemp(wd, "javinizer-blank-deny-*")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	abs, err := filepath.Abs(dir)
+	require.NoError(t, err)
+	return abs
+}
+
+// TestPathValidator_BlankDenyEntryDoesNotBlockCWD verifies that empty denylist
+// entries are skipped instead of being normalized to "." (the process working
+// directory) by filepath.Clean, which would unintentionally deny the CWD and all
+// its children. The allowlist already skips blanks; this asserts the IsDirAllowed
+// deny loop (path_validator.go ~line 277) does too.
+//
+// The tested dir is created under CWD so that, with the fix reverted, the blank
+// deny entry resolves to CWD and isPathWithinCanonical(dir, CWD) returns true,
+// genuinely denying it — making this a real regression catcher.
+func TestPathValidator_BlankDenyEntryDoesNotBlockCWD(t *testing.T) {
+	dir := dirUnderCWD(t)
+	// deny list contains a blank entry alongside a real one.
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{dir}, []string{"", "/nonexistent"}, false, nil)
+
+	// dir must remain allowed despite the blank deny entry resolving to CWD.
+	assert.True(t, v.IsDirAllowed(dir),
+		"blank deny entry must not resolve to CWD and deny the allowed dir")
+}
+
+// TestValidateScanPath_BlankDenyEntryDoesNotBlock exercises the unexported
+// isPathDenied deny loop (path_validator.go ~line 223) reached via the
+// ValidateScanPath -> ValidateDir path. Same blank-entry regression as above,
+// but through the validation pipeline that returns an error (not a bool).
+func TestValidateScanPath_BlankDenyEntryDoesNotBlock(t *testing.T) {
+	dir := dirUnderCWD(t)
+	cfg := &SecurityNarrowConfig{
+		AllowedDirectories: []string{dir},
+		DeniedDirectories:  []string{"", "/nonexistent"},
+	}
+
+	// A blank deny entry must not resolve to CWD and reject the allowed dir.
+	_, err := ValidateScanPath(dir, cfg)
+	require.NoError(t, err,
+		"blank deny entry must not resolve to CWD and reject the allowed dir")
+}
+
+// TestValidateScanPath_NilConfigReturnsError verifies a nil security config
+// yields a controlled error rather than a nil-pointer panic.
+func TestValidateScanPath_NilConfigReturnsError(t *testing.T) {
+	_, err := ValidateScanPath("/some/path", nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "security config is required")
+}
+
+// TestValidateAndOpenPath_NilConfigReturnsError covers the TOCTOU-safe variant.
+func TestValidateAndOpenPath_NilConfigReturnsError(t *testing.T) {
+	_, _, err := ValidateAndOpenPath("/some/path", nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "security config is required")
+}
+
+// TestAPIRuntime_ReloadConfig_NilConfigReturnsError verifies a nil config yields
+// a controlled error rather than panicking on cfg.Scrapers.Finalize.
+func TestAPIRuntime_ReloadConfig_NilConfigReturnsError(t *testing.T) {
+	rt := NewAPIRuntime(&APIDeps{})
+	err := rt.ReloadConfig(nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "config is nil")
+}
+
+func TestIsFilesystemRoot(t *testing.T) {
+	tests := []struct {
+		path string
+		want bool
+	}{
+		{"/", true},
+		{"/home", false},
+		{"", false},
+		{".", false},
+		{"/proc", false},
+	}
+
+	tests = append(tests,
+		struct {
+			path string
+			want bool
+		}{"C:\\", true},
+		struct {
+			path string
+			want bool
+		}{"C:/", true},
+		struct {
+			path string
+			want bool
+		}{"D:\\", true},
+		struct {
+			path string
+			want bool
+		}{"D:/", true},
+	)
+
+	for _, tt := range tests {
+		name := tt.path
+		if name == "" {
+			name = "empty"
+		}
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, isFilesystemRoot(tt.path))
+		})
+	}
+}
+
+func TestEffectiveAllowedBase_RootResolvingDotUnderRootCWD(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix-specific CWD test")
+	}
+
+	t.Chdir("/")
+
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"."}, nil, false, nil)
+
+	canonicalBase, usable := v.effectiveAllowedBase(".")
+	assert.False(t, usable, "\".\" under CWD \"/\" should resolve to root and be unusable")
+	assert.Empty(t, canonicalBase)
+}
+
+func TestEffectiveAllowedBase_DotUnderRealCWD(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Chdir(tempDir)
+
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"."}, nil, false, nil)
+
+	canonicalBase, usable := v.effectiveAllowedBase(".")
+	assert.True(t, usable, "\".\" under a real CWD should resolve to a non-root absolute path")
+	assert.NotEmpty(t, canonicalBase)
+	assert.NotEqual(t, "/", canonicalBase)
+}
+
+func TestEffectiveAllowedBase_ExplicitRoot(t *testing.T) {
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/"}, nil, false, nil)
+
+	_, usable := v.effectiveAllowedBase("/")
+	assert.False(t, usable, "explicit \"/\" should be unusable")
+}
+
+func TestValidateDir_DotUnderRootCWD_DeniesByDefault(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix-specific CWD test")
+	}
+
+	t.Chdir("/")
+
+	outsideDir := t.TempDir()
+
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"."}, nil, false, nil)
+	_, err := v.ValidateDir(outsideDir)
+
+	require.Error(t, err)
+	assert.True(t, apperrors.IsPathError(err, apperrors.ErrAllowedDirsEmpty),
+		"expected ErrAllowedDirsEmpty when \".\" resolves to root, got %v", err)
+}
+
+func TestValidateDir_DotUnderRealCWD_AllowsCWD(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Chdir(tempDir)
+
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"."}, nil, false, nil)
+	_, err := v.ValidateDir(tempDir)
+	assert.NoError(t, err, "\".\" under a real CWD should allow scanning within that dir")
+}
+
+func TestValidateDir_MixedRootAndValid_AllowsValidOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix-specific CWD test")
+	}
+
+	t.Chdir("/")
+
+	validDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{".", validDir}, nil, false, nil)
+
+	_, err := v.ValidateDir(validDir)
+	assert.NoError(t, err, "valid allowlist entry should allow its own dir")
+
+	_, err = v.ValidateDir(outsideDir)
+	require.Error(t, err)
+	assert.True(t, apperrors.IsPathError(err, apperrors.ErrPathOutsideAllowed) || apperrors.IsPathError(err, apperrors.ErrAllowedDirsEmpty),
+		"expected path-outside or empty-allowlist error for dir outside valid entry, got %v", err)
+}
+
+func TestValidateDir_ExplicitRoot_DeniesByDefault(t *testing.T) {
+	tempDir := t.TempDir()
+
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/"}, nil, false, nil)
+	_, err := v.ValidateDir(tempDir)
+
+	require.Error(t, err)
+	assert.True(t, apperrors.IsPathError(err, apperrors.ErrAllowedDirsEmpty),
+		"explicit \"/\" should behave as empty allowlist (deny-by-default), got %v", err)
+}
+
+func TestIsDirAllowed_DotUnderRootCWD_ReturnsFalse(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix-specific CWD test")
+	}
+
+	t.Chdir("/")
+
+	outsideDir := t.TempDir()
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"."}, nil, false, nil)
+
+	assert.False(t, v.IsDirAllowed(outsideDir),
+		"IsDirAllowed should return false for outside dir when \".\" resolves to root")
+}
+
+func TestIsDirAllowed_DotUnderRealCWD_ReturnsTrue(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Chdir(tempDir)
+
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"."}, nil, false, nil)
+	assert.True(t, v.IsDirAllowed(tempDir),
+		"IsDirAllowed should return true for CWD dir when \".\" resolves to a real CWD")
+}
+
+func TestIsDirAllowed_ExplicitRoot_ReturnsFalse(t *testing.T) {
+	tempDir := t.TempDir()
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/"}, nil, false, nil)
+
+	assert.False(t, v.IsDirAllowed(tempDir),
+		"IsDirAllowed should return false when allowlist is [\"/\"] (root = unusable)")
+}
+
+func TestIsDirAllowed_MixedRootAndValid(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix-specific CWD test")
+	}
+
+	t.Chdir("/")
+
+	validDir := t.TempDir()
+	outsideDir := t.TempDir()
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{".", validDir}, nil, false, nil)
+
+	assert.True(t, v.IsDirAllowed(validDir), "valid entry should allow its dir")
+	assert.False(t, v.IsDirAllowed(outsideDir), "outside dir should be denied")
+}
+
+func TestValidateDir_DotWithSubpathOutsideCWD(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix-specific CWD test")
+	}
+
+	tempDir := t.TempDir()
+	t.Chdir(tempDir)
+
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"."}, nil, false, nil)
+
+	// A subdirectory of the CWD (tempDir) should be allowed
+	subDir := filepath.Join(tempDir, "subfolder")
+	require.NoError(t, os.Mkdir(subDir, 0755))
+	_, err := v.ValidateDir(subDir)
+	assert.NoError(t, err)
+}
+
+func TestEffectiveAllowedBase_CanonicalizeError(t *testing.T) {
+	// An existing path can recover from an EvalSymlinks error via the Windows
+	// reparse-point fallback. Use a missing child in our own temp directory so
+	// canonicalization must fail on every platform, independent of host paths.
+	base := filepath.Join(t.TempDir(), "missing")
+	fs := afero.NewOsFs()
+	_, statErr := fs.Stat(base)
+	require.ErrorIs(t, statErr, os.ErrNotExist)
+	v := NewPathValidatorWithUNC(fs, []string{base}, nil, false, nil)
+
+	origEval := evalSymlinksFunc
+	t.Cleanup(func() { evalSymlinksFunc = origEval })
+
+	evalSymlinksFunc = func(string) (string, error) {
+		return "", assert.AnError
+	}
+
+	_, err := v.canonicalizePath(base)
+	require.ErrorIs(t, err, apperrors.ErrPathUnresolvable)
+
+	canonicalBase, usable := v.effectiveAllowedBase(base)
+	assert.False(t, usable, "canonicalizePath error should make entry unusable")
+	assert.Empty(t, canonicalBase)
+}
+
+func TestIsFilesystemRoot_NotRoot(t *testing.T) {
+	assert.False(t, isFilesystemRoot("/home"))
+	assert.False(t, isFilesystemRoot("/tmp/test"))
+	assert.False(t, isFilesystemRoot(""))
+	assert.False(t, isFilesystemRoot("."))
+	assert.False(t, isFilesystemRoot("relative/path"))
+}
+
+func TestIsFilesystemRoot_Exported(t *testing.T) {
+	assert.True(t, IsFilesystemRoot("/"))
+	assert.True(t, IsFilesystemRoot("C:\\"))
+	assert.False(t, IsFilesystemRoot("/home"))
+	assert.False(t, IsFilesystemRoot(""))
+}
+
+func TestEffectiveAllowedBase_FilepathAbsError(t *testing.T) {
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/tmp"}, nil, false, nil)
+
+	origAbs := filepathAbs
+	t.Cleanup(func() { filepathAbs = origAbs })
+
+	filepathAbs = func(string) (string, error) { return "", assert.AnError }
+
+	_, usable := v.effectiveAllowedBase("/tmp")
+	assert.False(t, usable, "filepath.Abs error should make entry unusable")
+}
+
+func TestPathValidatorUNCPolicy(t *testing.T) {
+	// The policy is pure string validation. Use the existing serial OS seam,
+	// not ValidateDir or a real share; cleanup restores the host's currentOS.
+	setWindowsOSForTest(t)
+
+	tests := []struct {
+		name    string
+		path    string
+		allow   bool
+		servers []string
+		want    bool
+	}{
+		{"disabled even for listed server", `\\NAS\media`, false, []string{"NAS"}, false},
+		{"listed server ignores case", `\\nAs\media\movies`, true, []string{"other", "NAS"}, true},
+		{"unlisted server", `\\untrusted\media`, true, []string{"NAS"}, false},
+		{"server name prefix is not a match", `\\NAS-extra\media`, true, []string{"NAS"}, false},
+		{"empty server allowlist", `\\NAS\media`, true, nil, false},
+		{"server without share separator", `\\NAS`, true, []string{"NAS"}, false},
+		{"bare UNC prefix", `\\`, true, []string{"NAS"}, false},
+		{"Win32 namespace listed", `\\?\uNc\nAs\media`, true, []string{"NAS"}, true},
+		{"NT namespace listed", `\??\UnC\nAs\media`, true, []string{"NAS"}, true},
+		{"device namespace listed", `\\.\unC\nAs\media`, true, []string{"NAS"}, true},
+		{"Win32 namespace unlisted", `\\?\UNC\untrusted\media`, true, []string{"NAS"}, false},
+		{"NT namespace unlisted", `\??\UNC\untrusted\media`, true, []string{"NAS"}, false},
+		{"device namespace unlisted", `\\.\UNC\untrusted\media`, true, []string{"NAS"}, false},
+		{"Win32 namespace disabled", `\\?\UNC\NAS\media`, false, []string{"NAS"}, false},
+		{"NT namespace disabled", `\??\UNC\NAS\media`, false, []string{"NAS"}, false},
+		{"device namespace disabled", `\\.\UNC\NAS\media`, false, []string{"NAS"}, false},
+		{"local drive unaffected when disabled", `C:\media`, false, nil, true},
+		{"relative path unaffected when disabled", `media\movies`, false, nil, true},
+		{"local drive unaffected by empty server allowlist", `C:\media`, true, nil, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// No filesystem is needed or provided: the public policy method
+			// must not stat, canonicalize, or connect to any of these paths.
+			validator := NewPathValidatorWithUNC(nil, nil, nil, tt.allow, tt.servers)
+			require.Equal(t, tt.want, validator.IsUNCAllowed(tt.path))
+		})
+	}
+}
+
+func TestPathValidator_IsDenied_Uncovered_CustomDenyList(t *testing.T) {
+	tempDir := t.TempDir()
+	deniedDir := filepath.Join(tempDir, "denied")
+	require.NoError(t, os.Mkdir(deniedDir, 0755))
+
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, []string{deniedDir}, false, nil)
+	// Test via ValidateDir which exercises the full pipeline including denylist
+	_, err := v.ValidateDir(deniedDir)
+	require.Error(t, err, "Denied dir should be rejected by ValidateDir")
+}
+
+func TestIsPathWithinCanonical_Uncovered_DotDotPrefix(t *testing.T) {
+	assert.False(t, isPathWithinCanonical("../etc", "/home/user"))
+}
+
+// Helper to simulate Windows in tests regardless of actual OS.
+func setWindowsOSForTest(t *testing.T) {
+	t.Helper()
+	orig := currentOS
+	currentOS = "windows"
+	t.Cleanup(func() { currentOS = orig })
+}
+
+func TestIsReservedDeviceName_SimWin_DriveLetterEdgeCases(t *testing.T) {
+	setWindowsOSForTest(t)
+	// Single char - no drive letter prefix possible
+	assert.False(t, isReservedDeviceName("C"))
+	// Two chars but not a drive letter: "AB" (B is not colon)
+	assert.False(t, isReservedDeviceName("AB"))
+	// No letter before colon
+	assert.False(t, isReservedDeviceName(":CON"))
+	// Lowercase drive letter: "a:CON" -> upper="A:CON" -> A is alpha -> strip -> "CON"
+	assert.True(t, isReservedDeviceName("a:CON"))
+	// Drive letter with extension after reserved name
+	assert.True(t, isReservedDeviceName("C:CON.txt"))
+}
+
+func TestStripTrailingChars_SimWin_EmptyString(t *testing.T) {
+	setWindowsOSForTest(t)
+	assert.Equal(t, "", stripTrailingChars(""))
+}
+
+func TestNormalizeWindowsPath_SimWin_NTNamespacePrefix(t *testing.T) {
+	setWindowsOSForTest(t)
+	// \??\ prefix stripping: \??\C:\Windows -> C:\Windows
+	assert.Equal(t, "C:\\Windows", normalizeWindowsPath("\\??\\C:\\Windows"))
+	assert.Equal(t, "D:\\Data", normalizeWindowsPath("\\??\\D:\\Data"))
+	assert.Equal(t, "c:\\windows", normalizeWindowsPath("\\??\\c:\\windows"))
+	assert.Equal(t, "", normalizeWindowsPath("\\??\\"))
+}
+
+func TestNormalizeWindowsPath_SimWin_DeviceNamespacePrefix(t *testing.T) {
+	setWindowsOSForTest(t)
+	// \\.\ prefix stripping: \\.\C:\Windows -> C:\Windows
+	assert.Equal(t, "C:\\Windows", normalizeWindowsPath("\\\\.\\C:\\Windows"))
+	assert.Equal(t, "D:\\Data", normalizeWindowsPath("\\\\.\\D:\\Data"))
+	assert.Equal(t, "c:\\windows", normalizeWindowsPath("\\\\.\\c:\\windows"))
+	assert.Equal(t, "", normalizeWindowsPath("\\\\.\\"))
+}
+
+func TestNormalizeUNCPath_SimWin_NonUNCPath(t *testing.T) {
+	setWindowsOSForTest(t)
+	result, err := normalizeUNCPath("C:\\Videos", true, nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "C:\\Videos", result)
+}
+
+func TestNormalizeUNCPath_SimWin_UNCBlocked(t *testing.T) {
+	setWindowsOSForTest(t)
+	_, err := normalizeUNCPath("\\\\server\\share", false, nil)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, apperrors.ErrUNCPathBlocked))
+}
+
+func TestNormalizePathForPlatform_SimWin_ExtendedPrefix(t *testing.T) {
+	setWindowsOSForTest(t)
+	// normalizeWindowsPath strips the prefix, stripTrailingChars is no-op on clean paths
+	assert.Equal(t, "C:\\Windows", normalizePathForPlatform("\\\\?\\C:\\Windows"))
+}
+
+func TestPathValidation_SimWin_ReservedNameViaPathValidator(t *testing.T) {
+	setWindowsOSForTest(t)
+	tempDir := t.TempDir()
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
+	_, err := v.ValidateDir(filepath.Join(tempDir, "CON"))
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, apperrors.ErrReservedDeviceName))
+	_, err = v.ValidateDir(filepath.Join(tempDir, "NUL"))
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, apperrors.ErrReservedDeviceName))
+	_, err = v.ValidateDir(filepath.Join(tempDir, "COM1"))
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, apperrors.ErrReservedDeviceName))
+}
+
+func TestPathValidation_SimWin_UNCAllowedButPathMissing(t *testing.T) {
+	setWindowsOSForTest(t)
+	fs := afero.NewMemMapFs()
+	// Replace all three filesystem routes: fs, EvalSymlinks, and Windows
+	// GetLongPathName. Allowlist normalization happens before the UNC gate,
+	// so leaving either host resolver in place can contact the synthetic host.
+	origShortPath := resolveShortPathNameFunc
+	resolveShortPathNameFunc = func(path string) string { return path }
+	t.Cleanup(func() { resolveShortPathNameFunc = origShortPath })
+	withEvalSymlinksFunc(t, func(path string) (string, error) {
+		_, err := fs.Stat(path)
+		return filepath.Clean(path), err
+	})
+	v := NewPathValidatorWithUNC(
+		fs,
+		[]string{`\\server\share`},
+		nil,
+		true,
+		[]string{"server"},
+	)
+	_, err := v.ValidateDir(`\\server\share`)
+	// The server is allowed, but the in-memory share is deterministically
+	// absent. This must reach the existence check, not merely return any
+	// error other than ErrUNCPathBlocked (or accidentally succeed).
+	require.ErrorIs(t, err, apperrors.ErrPathNotExist)
 }

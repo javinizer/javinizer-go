@@ -3,6 +3,7 @@ package realtime
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,13 +13,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
-	"github.com/javinizer/javinizer-go/internal/api/core"
-	ws "github.com/javinizer/javinizer-go/internal/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
+	ws "github.com/javinizer/javinizer-go/internal/websocket"
 )
 
 // runHubWithCleanup starts a hub and returns a cleanup function that waits for shutdown
@@ -210,23 +211,6 @@ func TestWebSocketHub(t *testing.T) {
 	require.NoError(t, hub.BroadcastProgress(msg))
 }
 
-// TestWebSocketUpgrader tests the WebSocket upgrader configuration
-func TestWebSocketUpgrader(t *testing.T) {
-	// Test that upgrader is configured (indirectly through handler behavior)
-	router := gin.New()
-	router.Use(gin.Recovery())
-
-	initTestWebSocket(t)
-	router.GET("/ws", handleWebSocket(testkit.GetTestRuntime(testRuntimeDeps)))
-
-	// Request without WebSocket headers should fail
-	w := performRequest(router, "GET", "/ws", nil)
-
-	// Should return 400 Bad Request (from gorilla/websocket)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "Bad Request") // Gorilla websocket error message
-}
-
 // TestWebSocketBroadcastMessage tests message broadcasting
 func TestWebSocketBroadcastMessage(t *testing.T) {
 	hub := ws.NewHub()
@@ -311,64 +295,6 @@ func TestWebSocketConnectionHandling(t *testing.T) {
 
 	require.NoError(t, hub.BroadcastProgress(msg))
 	time.Sleep(5 * time.Millisecond)
-}
-
-// TestWebSocketErrorCases tests error handling in WebSocket setup
-func TestWebSocketErrorCases(t *testing.T) {
-	tests := []struct {
-		name           string
-		method         string
-		headers        map[string]string
-		expectedStatus int
-	}{
-		{
-			name:           "POST method not allowed",
-			method:         "POST",
-			headers:        map[string]string{},
-			expectedStatus: http.StatusNotFound, // Gin returns 404 for method not found
-		},
-		{
-			name:   "invalid WebSocket version",
-			method: "GET",
-			headers: map[string]string{
-				"Upgrade":               "websocket",
-				"Connection":            "Upgrade",
-				"Sec-WebSocket-Key":     "dGhlIHNhbXBsZSBub25jZQ==",
-				"Sec-WebSocket-Version": "999",
-			},
-			expectedStatus: http.StatusBadRequest,
-		},
-		{
-			name:   "missing WebSocket key",
-			method: "GET",
-			headers: map[string]string{
-				"Upgrade":               "websocket",
-				"Connection":            "Upgrade",
-				"Sec-WebSocket-Version": "13",
-			},
-			expectedStatus: http.StatusBadRequest,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			router := gin.New()
-			router.Use(gin.Recovery())
-
-			initTestWebSocket(t)
-			router.GET("/ws", handleWebSocket(testkit.GetTestRuntime(testRuntimeDeps)))
-
-			req := httptest.NewRequest(tt.method, "/ws", nil)
-			for key, value := range tt.headers {
-				req.Header.Set(key, value)
-			}
-
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
-
-			assert.Equal(t, tt.expectedStatus, w.Code)
-		})
-	}
 }
 
 // TestWebSocketHubInitialization tests hub initialization
@@ -1093,4 +1019,76 @@ func TestWebSocketGracefulShutdown(t *testing.T) {
 	cleanup()
 
 	server.Close()
+}
+
+func TestHandleWebSocket_NilRuntimeStateReturns503(t *testing.T) {
+	rt := core.NewAPIRuntime(&core.APIDeps{})
+	t.Cleanup(rt.Shutdown)
+
+	router := newTestRouter(http.MethodGet, "/ws/progress", handleWebSocket(rt))
+
+	w := performRequest(router, http.MethodGet, "/ws/progress", nil)
+
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+}
+
+var testRuntimeDeps *core.APIDeps
+
+func initTestWebSocket(t *testing.T) {
+	rs := core.NewRuntimeState()
+	testkit.InitTestWebSocket(t, rs)
+	deps := &core.APIDeps{}
+	rt := core.NewAPIRuntime(deps)
+	rt.Runtime = rs
+	testkit.SetTestRuntime(deps, rt)
+	testRuntimeDeps = deps
+}
+
+func newTestRouter(method, path string, handler gin.HandlerFunc) *gin.Engine {
+	router := gin.New()
+	router.Handle(method, path, handler)
+	return router
+}
+
+func performRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, body)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
+
+func TestHandleWebSocket_RejectedByStoppedHubClosesConnWithoutGoroutineLeak(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+
+	hub := ws.NewHub()
+	ctx, cancel := context.WithCancel(context.Background())
+	hubDone := make(chan struct{})
+	go func() {
+		hub.Run(ctx)
+		close(hubDone)
+	}()
+	cancel()
+	<-hubDone
+
+	rs := core.NewRuntimeState()
+	rs.SetWebSocketHubForTesting(hub)
+	rs.SetWebSocketUpgraderForTesting(websocket.Upgrader{
+		CheckOrigin: func(_ *http.Request) bool { return true },
+	})
+	rt := core.NewAPIRuntime(&core.APIDeps{})
+	rt.Runtime = rs
+
+	router := newTestRouter(http.MethodGet, "/ws/progress", handleWebSocket(rt))
+
+	server := httptest.NewServer(router)
+	defer server.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws/progress"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+	_, _, readErr := conn.ReadMessage()
+	require.Error(t, readErr)
 }

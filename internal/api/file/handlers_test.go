@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,169 +13,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
-
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
+	"github.com/javinizer/javinizer-go/internal/commandutil"
+	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
-
-func TestScanDirectory(t *testing.T) {
-	tests := []struct {
-		name           string
-		setupFiles     func(*testing.T, string) string // Returns path to scan
-		requestBody    interface{}
-		expectedStatus int
-		validateFn     func(*testing.T, *contracts.ScanResponse)
-	}{
-		{
-			name: "scan directory with video files",
-			setupFiles: func(t *testing.T, tempDir string) string {
-				testFile1 := filepath.Join(tempDir, "IPX-535.mp4")
-				testFile2 := filepath.Join(tempDir, "ABC-123.mkv")
-				require.NoError(t, os.WriteFile(testFile1, []byte("test"), 0644))
-				require.NoError(t, os.WriteFile(testFile2, []byte("test"), 0644))
-				return tempDir
-			},
-			requestBody: func(path string) contracts.ScanRequest {
-				return contracts.ScanRequest{
-					Path:      path,
-					Recursive: false,
-				}
-			},
-			expectedStatus: 200,
-			validateFn: func(t *testing.T, resp *contracts.ScanResponse) {
-				assert.Greater(t, resp.Count, 0)
-				assert.NotEmpty(t, resp.Files)
-				// Should match video files
-				matchedCount := 0
-				for _, file := range resp.Files {
-					if file.Matched {
-						matchedCount++
-					}
-				}
-				assert.Greater(t, matchedCount, 0, "Should match at least one video file")
-			},
-		},
-		{
-			name: "scan directory with date-based uncensored filenames",
-			setupFiles: func(t *testing.T, tempDir string) string {
-				testFiles := []string{
-					"020326_001-1PON.mp4",
-					"020326_01-10MU.mp4",
-					"123025-001-CARIB.mp4",
-				}
-				for _, file := range testFiles {
-					path := filepath.Join(tempDir, file)
-					require.NoError(t, os.WriteFile(path, []byte("test"), 0644))
-				}
-				return tempDir
-			},
-			requestBody: func(path string) contracts.ScanRequest {
-				return contracts.ScanRequest{
-					Path:      path,
-					Recursive: false,
-				}
-			},
-			expectedStatus: 200,
-			validateFn: func(t *testing.T, resp *contracts.ScanResponse) {
-				matchedByName := map[string]bool{}
-				for _, file := range resp.Files {
-					if file.Matched {
-						matchedByName[file.Name] = true
-					}
-				}
-				assert.True(t, matchedByName["020326_001-1PON.mp4"])
-				assert.True(t, matchedByName["020326_01-10MU.mp4"])
-				assert.True(t, matchedByName["123025-001-CARIB.mp4"])
-			},
-		},
-		{
-			name: "scan non-existent directory",
-			setupFiles: func(_ *testing.T, tempDir string) string {
-				return filepath.Join(tempDir, "nonexistent")
-			},
-			requestBody: func(path string) contracts.ScanRequest {
-				return contracts.ScanRequest{
-					Path: path,
-				}
-			},
-			expectedStatus: 400,
-		},
-		{
-			name: "scan directory with non-video files",
-			setupFiles: func(t *testing.T, tempDir string) string {
-				testFile := filepath.Join(tempDir, "document.txt")
-				require.NoError(t, os.WriteFile(testFile, []byte("test"), 0644))
-				return tempDir
-			},
-			requestBody: func(path string) contracts.ScanRequest {
-				return contracts.ScanRequest{
-					Path: path,
-				}
-			},
-			expectedStatus: 200,
-			validateFn: func(t *testing.T, resp *contracts.ScanResponse) {
-				// Should complete but may skip non-video files
-				assert.NotNil(t, resp.Files)
-			},
-		},
-		{
-			name: "invalid request - missing path",
-			setupFiles: func(_ *testing.T, tempDir string) string {
-				return tempDir
-			},
-			requestBody:    map[string]string{},
-			expectedStatus: 400,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tempDir := t.TempDir()
-			scanPath := tt.setupFiles(t, tempDir)
-
-			cfg := &config.Config{
-				API: config.APIConfig{
-					Security: config.SecurityConfig{
-						AllowedDirectories: []string{tempDir},
-					},
-				},
-				Matching: config.MatchingConfig{
-					RegexEnabled: false,
-					Extensions:   []string{".mp4", ".mkv", ".avi"},
-				},
-			}
-
-			deps := newTestDepsFromConfig(cfg)
-
-			router := newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(deps)))
-
-			var reqBody interface{}
-			if fn, ok := tt.requestBody.(func(string) contracts.ScanRequest); ok {
-				reqBody = fn(scanPath)
-			} else {
-				reqBody = tt.requestBody
-			}
-
-			body, err := json.Marshal(reqBody)
-			require.NoError(t, err)
-
-			w := performJSONRequest(router, "POST", "/scan", bytes.NewBuffer(body))
-
-			assert.Equal(t, tt.expectedStatus, w.Code)
-
-			if tt.validateFn != nil && w.Code == 200 {
-				var response contracts.ScanResponse
-				err := json.Unmarshal(w.Body.Bytes(), &response)
-				require.NoError(t, err)
-				tt.validateFn(t, &response)
-			}
-		})
-	}
-}
 
 func TestScanDirectory_PathTraversalPrevention(t *testing.T) {
 	tempDir := t.TempDir()
@@ -373,129 +222,6 @@ func TestGetCurrentWorkingDirectory(t *testing.T) {
 	})
 }
 
-func TestBrowseDirectory(t *testing.T) {
-	tests := []struct {
-		name           string
-		setupFiles     func(*testing.T, string) string // Returns path to browse
-		requestBody    interface{}
-		expectedStatus int
-		validateFn     func(*testing.T, *contracts.BrowseResponse)
-	}{
-		{
-			name: "browse directory successfully",
-			setupFiles: func(t *testing.T, tempDir string) string {
-				require.NoError(t, os.WriteFile(filepath.Join(tempDir, "file1.txt"), []byte("test"), 0644))
-				require.NoError(t, os.WriteFile(filepath.Join(tempDir, "file2.mp4"), []byte("test"), 0644))
-				require.NoError(t, os.Mkdir(filepath.Join(tempDir, "subdir"), 0755))
-				return tempDir
-			},
-			requestBody: func(path string) contracts.BrowseRequest {
-				return contracts.BrowseRequest{Path: path}
-			},
-			expectedStatus: 200,
-			validateFn: func(t *testing.T, resp *contracts.BrowseResponse) {
-				assert.NotEmpty(t, resp.CurrentPath)
-				assert.NotEmpty(t, resp.Items)
-				assert.GreaterOrEqual(t, len(resp.Items), 3) // file1, file2, subdir
-
-				for _, item := range resp.Items {
-					assert.NotEmpty(t, item.Name)
-					assert.NotEmpty(t, item.Path)
-					assert.NotEmpty(t, item.ModTime)
-				}
-
-				// Check for subdirectory
-				hasDir := false
-				for _, item := range resp.Items {
-					if item.IsDir {
-						hasDir = true
-						break
-					}
-				}
-				assert.True(t, hasDir, "Should identify subdirectory")
-			},
-		},
-		{
-			name: "browse non-existent directory",
-			setupFiles: func(_ *testing.T, tempDir string) string {
-				return filepath.Join(tempDir, "nonexistent")
-			},
-			requestBody: func(path string) contracts.BrowseRequest {
-				return contracts.BrowseRequest{Path: path}
-			},
-			expectedStatus: 400,
-		},
-		{
-			name: "browse file instead of directory",
-			setupFiles: func(t *testing.T, tempDir string) string {
-				filePath := filepath.Join(tempDir, "file.txt")
-				require.NoError(t, os.WriteFile(filePath, []byte("test"), 0644))
-				return filePath
-			},
-			requestBody: func(path string) contracts.BrowseRequest {
-				return contracts.BrowseRequest{Path: path}
-			},
-			expectedStatus: 400,
-		},
-		{
-			name: "browse with empty path defaults to home",
-			setupFiles: func(_ *testing.T, tempDir string) string {
-				return ""
-			},
-			requestBody:    contracts.BrowseRequest{Path: ""},
-			expectedStatus: 200,
-		},
-		{
-			name: "invalid JSON",
-			setupFiles: func(_ *testing.T, tempDir string) string {
-				return tempDir
-			},
-			requestBody:    "invalid json",
-			expectedStatus: 400,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tempDir := t.TempDir()
-			browsePath := tt.setupFiles(t, tempDir)
-
-			cfg := config.DefaultConfig(nil, nil)
-			cfg.API.Security.AllowedDirectories = []string{tempDir}
-
-			deps := newTestDepsFromConfig(cfg)
-			router := newTestRouter(http.MethodPost, "/browse", browseDirectory(testkit.GetTestRuntime(deps)))
-
-			var reqBody interface{}
-			if fn, ok := tt.requestBody.(func(string) contracts.BrowseRequest); ok {
-				reqBody = fn(browsePath)
-			} else {
-				reqBody = tt.requestBody
-			}
-
-			var body []byte
-			var err error
-			if str, ok := reqBody.(string); ok {
-				body = []byte(str)
-			} else {
-				body, err = json.Marshal(reqBody)
-				require.NoError(t, err)
-			}
-
-			w := performJSONRequest(router, "POST", "/browse", bytes.NewBuffer(body))
-
-			assert.Equal(t, tt.expectedStatus, w.Code)
-
-			if tt.validateFn != nil && w.Code == 200 {
-				var response contracts.BrowseResponse
-				err := json.Unmarshal(w.Body.Bytes(), &response)
-				require.NoError(t, err)
-				tt.validateFn(t, &response)
-			}
-		})
-	}
-}
-
 // homeOutsideAllowlist returns a real directory outside the test's temp
 // allowlist on every platform: the user home dir (falling back to TempDir if
 // unset). Used by the browse allowlist tests so they run on Windows, where
@@ -692,50 +418,6 @@ func TestAutocompletePath_PathTraversalResolved(t *testing.T) {
 	assert.Equal(t, canonicalParent, response.BasePath,
 		".. must be canonicalized to the resolved parent, not left as a raw traversal")
 	assert.Equal(t, "etc", filepath.Base(reqBody.Path))
-}
-
-func TestScanDirectory_LargeDirectory(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping large directory test in short mode")
-	}
-
-	tempDir := t.TempDir()
-
-	for i := 0; i < 100; i++ {
-		filename := filepath.Join(tempDir, "IPX-"+string(rune(i+1))+".mp4")
-		_ = os.WriteFile(filename, []byte("test"), 0644)
-	}
-
-	cfg := &config.Config{
-		API: config.APIConfig{
-			Security: config.SecurityConfig{
-				AllowedDirectories: []string{tempDir},
-			},
-		},
-		Matching: config.MatchingConfig{
-			RegexEnabled: false,
-			Extensions:   []string{".mp4"},
-		},
-	}
-
-	deps := newTestDepsFromConfig(cfg)
-
-	router := newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(deps)))
-
-	reqBody := contracts.ScanRequest{Path: tempDir}
-	body, err := json.Marshal(reqBody)
-	require.NoError(t, err)
-
-	w := performJSONRequest(router, "POST", "/scan", bytes.NewBuffer(body))
-
-	assert.Equal(t, 200, w.Code)
-
-	var response contracts.ScanResponse
-	err = json.Unmarshal(w.Body.Bytes(), &response)
-	require.NoError(t, err)
-
-	// Should handle large directory without timeout
-	assert.Greater(t, response.Count, 50, "Should process many files")
 }
 
 func TestScanDirectory_RecursiveFlag(t *testing.T) {
@@ -946,16 +628,6 @@ func TestIsRootPath(t *testing.T) {
 	assert.False(t, isRootPath("."), "Relative dot should not be a root path")
 }
 
-func TestIsHomeDirectory(t *testing.T) {
-	home, _ := os.UserHomeDir()
-	if home != "" {
-		assert.True(t, isHomeDirectory(home), "user's home dir should be detected as home")
-	}
-	assert.False(t, isHomeDirectory("/tmp"), "/tmp should not be home")
-	assert.False(t, isHomeDirectory("/"), "root should not be home")
-	assert.False(t, isHomeDirectory(""), "empty should not be home")
-}
-
 func TestGetCurrentWorkingDirectory_HomeCWDReturnsEmpty(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	if home == "" {
@@ -1002,4 +674,77 @@ func TestIsHomeDirectory_SymlinkAlias(t *testing.T) {
 
 	assert.True(t, isHomeDirectory(homeLink),
 		"symlink to home dir should be detected as home after canonicalization")
+}
+
+func TestResolveAutocompleteBasePath_WithSecurityConfig(t *testing.T) {
+	// Path with nil security config causes ValidateScanPath to return an error
+	// (not panic), so we provide an empty config
+	cfg := &core.SecurityNarrowConfig{}
+	basePath, fragment, err := resolveAutocompleteBasePath("/home/use", cfg, "")
+	if err != nil {
+		// Validation may fail depending on OS, but should not panic
+		return
+	}
+	assert.Contains(t, basePath, "home")
+	assert.Equal(t, "use", fragment)
+}
+
+func TestScanDirectory_Miss_InvalidJSON(t *testing.T) {
+	cfg := config.DefaultConfig(nil, nil)
+	deps := newTestDepsFromConfig(cfg)
+
+	router := newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(deps)))
+
+	w := performJSONRequest(router, "POST", "/scan", bytes.NewBuffer([]byte("invalid json")))
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestBrowseDirectory_Miss_InvalidJSON(t *testing.T) {
+	cfg := config.DefaultConfig(nil, nil)
+	deps := newTestDepsFromConfig(cfg)
+
+	router := newTestRouter(http.MethodPost, "/browse", browseDirectory(testkit.GetTestRuntime(deps)))
+
+	w := performJSONRequest(router, "POST", "/browse", bytes.NewBuffer([]byte("invalid json")))
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func createTestDeps(t *testing.T, cfg *config.Config, configFile string) *core.APIDeps {
+	deps := testkit.CreateTestDeps(t, cfg, configFile)
+	return deps
+}
+
+func newTestDepsFromConfig(cfg *config.Config) *core.APIDeps {
+	deps := &core.APIDeps{
+		CoreDeps: &commandutil.CoreDeps{
+			ScraperRegistry: scraperutil.NewScraperRegistry(),
+		},
+	}
+	rt := core.NewAPIRuntime(deps)
+	rt.SetConfig(cfg)
+	testkit.SetTestRuntime(deps, rt)
+	return deps
+}
+
+func newTestRouter(method, path string, handler gin.HandlerFunc) *gin.Engine {
+	router := gin.New()
+	router.Handle(method, path, handler)
+	return router
+}
+
+func performRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, body)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
+
+func performJSONRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, body)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
 }

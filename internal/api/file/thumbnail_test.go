@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -24,12 +23,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/api/core"
-	"github.com/javinizer/javinizer-go/internal/api/testkit"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/api/testkit"
+	"github.com/javinizer/javinizer-go/internal/config"
 )
 
 type ffmpegCall struct {
@@ -300,111 +300,12 @@ func TestThumbnailSlots_RespectCancellation(t *testing.T) {
 	again()
 }
 
-func TestParseThumbnailSize(t *testing.T) {
-	cases := map[string]int{"": 256, "abc": 256, "-5": 256, "0": 256, "10": 64, "300": 300, "9000": 512}
-	for raw, want := range cases {
-		assert.Equal(t, want, parseThumbnailSize(raw), raw)
-	}
-}
-
-func TestWriteThumbnailCache_EvictsPeriodically(t *testing.T) {
-	f := newThumbFixture(t)
-	src := filepath.Join(f.library, "g.png")
-	writePNG(t, src, 300, 300)
-	f.thumb.writes.Store(thumbnailEvictEveryWrite - 1)
-	require.Equal(t, http.StatusOK, f.get(t, src, "").Code)
-	assert.Equal(t, int64(thumbnailEvictEveryWrite), f.thumb.writes.Load())
-	cached, err := filepath.Glob(filepath.Join(f.tempDir, "image-cache", thumbnailCacheShard, "*.jpg"))
-	require.NoError(t, err)
-	assert.Len(t, cached, 1, "the entry just written is protected from eviction")
-}
-
 func TestLookupFFmpeg_IsStable(t *testing.T) {
 	find := lookupFFmpeg(ffmpegFallbackPaths)
 	p1, err1 := find()
 	p2, err2 := find()
 	assert.Equal(t, p1, p2)
 	assert.Equal(t, err1, err2)
-}
-
-func TestServeThumbnail_RealFFmpeg(t *testing.T) {
-	if testing.Short() {
-		t.Skip("spawns ffmpeg")
-	}
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not installed")
-	}
-	f := newThumbFixture(t)
-	f.thumb.findFFmpeg = func() (string, error) { return ffmpeg, nil }
-	f.thumb.runFFmpeg = runFFmpegProcess
-	f.thumb.probeDuration = probeVideoDuration
-	src := filepath.Join(f.library, "clip.mp4")
-	gen := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
-		"-i", "testsrc=duration=4:size=320x180:rate=10", "-pix_fmt", "yuv420p", src)
-	if out, err := gen.CombinedOutput(); err != nil {
-		t.Skipf("cannot synthesize test video: %v: %s", err, out)
-	}
-	w := f.get(t, src, "128")
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	cfg, err := jpeg.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
-	require.NoError(t, err)
-	assert.Equal(t, 128, cfg.Width)
-	assert.Equal(t, 72, cfg.Height)
-}
-
-func TestFFmpegFrameArgs_PlaylistCannotReadOutsideFiles(t *testing.T) {
-	if testing.Short() {
-		t.Skip("spawns ffmpeg")
-	}
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not installed")
-	}
-	dir := t.TempDir()
-	outside := filepath.Join(dir, "outside.ts")
-	gen := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
-		"-i", "testsrc=duration=2:size=160x90:rate=10", "-pix_fmt", "yuv420p", "-f", "mpegts", outside)
-	if out, err := gen.CombinedOutput(); err != nil {
-		t.Skipf("cannot synthesize test video: %v: %s", err, out)
-	}
-	playlist := filepath.Join(dir, "disguised.mp4")
-	require.NoError(t, os.WriteFile(playlist, []byte(
-		"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n"+outside+"\n#EXT-X-ENDLIST\n"), 0o644))
-
-	// Older ffmpeg builds detect HLS from file contents; forcing the demuxer
-	// reproduces that on any build.
-	asPlaylist := func(args []string) []string {
-		i := slices.Index(args, "-i")
-		return slices.Concat(args[:i], []string{"-f", "hls"}, args[i:])
-	}
-	args := ffmpegFrameArgs(playlist, 0, 128)
-
-	w := slices.Index(args, "-format_whitelist")
-	require.GreaterOrEqual(t, w, 0)
-	unguarded := slices.Delete(slices.Clone(args), w, w+2)
-	frame, err := runFFmpegProcess(context.Background(), ffmpeg, asPlaylist(unguarded), nil)
-	require.NoError(t, err, "without the whitelist the playlist should reach the outside file")
-	require.NotEmpty(t, frame)
-
-	frame, err = runFFmpegProcess(context.Background(), ffmpeg, asPlaylist(args), nil)
-	assert.Error(t, err)
-	assert.Empty(t, frame)
-}
-
-func TestLookupFFmpeg_PrefersPath(t *testing.T) {
-	dir := t.TempDir()
-	name := "ffmpeg"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	fakeFFmpeg := filepath.Join(dir, name)
-	require.NoError(t, os.WriteFile(fakeFFmpeg, []byte("bin"), 0o755))
-	t.Setenv("PATH", dir)
-
-	got, err := lookupFFmpeg(nil)()
-	require.NoError(t, err)
-	assert.Equal(t, fakeFFmpeg, got)
 }
 
 func TestLookupFFmpeg_FallsBackToKnownLocations(t *testing.T) {

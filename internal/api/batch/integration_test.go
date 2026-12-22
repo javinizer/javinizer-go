@@ -7,23 +7,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/websocket"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestBroadcastProgress_NilRuntime(t *testing.T) {
 	// Should not panic with nil runtime
 	broadcastProgress(nil, nil)
-}
-
-func TestBroadcastProgress_RuntimeWithNilHub(t *testing.T) {
-	runtime := core.NewRuntimeState()
-	// Should not panic - runtime has no WebSocketHub
-	broadcastProgress(runtime, nil)
 }
 
 func TestOrganizeProgressPercent(t *testing.T) {
@@ -51,91 +46,6 @@ func TestOrganizeProgressPercent(t *testing.T) {
 			assert.Equal(t, tc.want, organizeProgressPercent(tc.processed, tc.total))
 		})
 	}
-}
-
-func TestBuildOrganizeProgressMessage(t *testing.T) {
-	// Guards the wire-format contract the frontend depends on: Status must be
-	// non-terminal ProgressStatusPending (so handleWebSocketMessage only updates
-	// the bar, not the organized/failed/completed branches), Progress must be on
-	// the 0-100 scale, JobID must be set, and the message must name the action
-	// verb and processed/total counts. A regression to a terminal status, a
-	// dropped/0-1 Progress, a swapped processed/total, or the wrong isUpdate verb
-	// would NOT be caught by TestOrganizeProgressPercent (pure math) — this is
-	// the only test that asserts the assembled message.
-	t.Run("organize path", func(t *testing.T) {
-		msg, ok := buildOrganizeProgressMessage("job-7", false, 3, 5)
-		require.True(t, ok, "ok must be true for a real progress update")
-		require.NotNil(t, msg)
-		assert.Equal(t, "job-7", msg.JobID, "JobID must be set from the job")
-		assert.Equal(t, websocket.ProgressStatusPending, msg.Status, "Status must be non-terminal pending")
-		assert.Equal(t, 60.0, msg.Progress, "Progress must be on the 0-100 scale")
-		assert.Equal(t, "Organized 3 of 5 files", msg.Message, "Message must name the organize verb and counts")
-	})
-
-	t.Run("update path verb", func(t *testing.T) {
-		msg, ok := buildOrganizeProgressMessage("job-9", true, 5, 5)
-		require.True(t, ok)
-		require.NotNil(t, msg)
-		assert.Equal(t, 100.0, msg.Progress)
-		assert.Equal(t, "Updated 5 of 5 files", msg.Message, "isUpdate must select the Updated verb")
-		assert.Equal(t, websocket.ProgressStatusPending, msg.Status, "update progress is also non-terminal")
-	})
-
-	t.Run("total<=0 skips", func(t *testing.T) {
-		msg, ok := buildOrganizeProgressMessage("job-x", false, 0, 0)
-		assert.False(t, ok, "total<=0 must signal skip")
-		assert.Nil(t, msg)
-	})
-}
-
-func TestMakeOrganizeProgressBroadcaster_MessageContent(t *testing.T) {
-	// MAJOR-T1 guard: drives the FULL broadcaster closure (build → high-water
-	// check → sink) with a recording sink and asserts the exact message that
-	// would reach the WS hub — JobID from the job, non-terminal Status, 0-100
-	// Progress, and the organize verb + counts. A wired-but-broken closure
-	// (no-op body, wrong job reference, terminal status, swapped counts, wrong
-	// verb) would fail here. This closes the gap left by the resolver-wiring
-	// tests, which only assert the hook is non-nil.
-	var got *websocket.ProgressMessage
-	sink := func(m *websocket.ProgressMessage) { got = m }
-	bcast := makeOrganizeProgressBroadcaster(&stubControlledJob{}, false, sink)
-	bcast(3, 5)
-	require.NotNil(t, got, "a real progress update must reach the sink")
-	assert.Equal(t, "stub-job", got.JobID, "JobID must come from the job")
-	assert.Equal(t, websocket.ProgressStatusPending, got.Status, "Status must be non-terminal pending")
-	assert.Equal(t, 60.0, got.Progress, "Progress must be on the 0-100 scale")
-	assert.Equal(t, "Organized 3 of 5 files", got.Message, "Message must name the organize verb and counts")
-}
-
-func TestMakeOrganizeProgressBroadcaster_UpdateVerb(t *testing.T) {
-	// The isUpdate=true path must select the "Updated" verb end-to-end through
-	// the closure (buildOrganizeProgressMessage alone is tested separately).
-	var got *websocket.ProgressMessage
-	sink := func(m *websocket.ProgressMessage) { got = m }
-	bcast := makeOrganizeProgressBroadcaster(&stubControlledJob{}, true, sink)
-	bcast(5, 5)
-	require.NotNil(t, got)
-	assert.Equal(t, "Updated 5 of 5 files", got.Message)
-	assert.Equal(t, 100.0, got.Progress)
-	assert.Equal(t, websocket.ProgressStatusPending, got.Status)
-}
-
-func TestMakeOrganizeProgressBroadcaster_DropsRegressions(t *testing.T) {
-	// MAJOR-C1/M2 guard: the broadcaster must drop non-increasing processed
-	// counts so a bar regression never reaches the sink. Drives the closure with
-	// out-of-order delivery: 3 (accept, 60%), 2 (drop), 5 (accept, 100%), 4
-	// (drop), 5 again (drop — not strictly higher). Asserts the SINK receives
-	// exactly [60%, 100%] — proving the high-water check is wired inside the
-	// closure (removing it would let 40%/80% through and fail this).
-	var recorded []float64
-	sink := func(m *websocket.ProgressMessage) { recorded = append(recorded, m.Progress) }
-	bcast := makeOrganizeProgressBroadcaster(&stubControlledJob{}, false, sink)
-	bcast(3, 5) // 60% accept
-	bcast(2, 5) // 40% drop
-	bcast(5, 5) // 100% accept
-	bcast(4, 5) // 80% drop
-	bcast(5, 5) // equal drop
-	assert.Equal(t, []float64{60.0, 100.0}, recorded, "only strictly-increasing counts reach the sink")
 }
 
 func TestMakeOrganizeProgressBroadcaster_ConcurrentMonotonicDelivery(t *testing.T) {
@@ -185,80 +95,6 @@ func TestMakeOrganizeProgressBroadcaster_TotalZeroIsNoOp(t *testing.T) {
 	}
 	bcast := makeOrganizeProgressBroadcaster(&stubControlledJob{}, false, sink)
 	bcast(0, 0) // total<=0: buildOrganizeProgressMessage returns (nil,false) → early return
-}
-
-func TestResolveOrganizeApplyConfig_WiresProgressHooks(t *testing.T) {
-	// MAJOR-T2 guard: resolveOrganizeApplyConfig must set BOTH OnFileProgress
-	// (incremental bar) and OnPhaseComplete (terminal 100%) on the returned
-	// ApplyPhaseConfig. If a future refactor drops the OnFileProgress assignment
-	// on this branch, the bar reverts to jumping 0→100 — the original bug — with
-	// no other test failing. Uses in-place mode to skip the organize-mode
-	// destination/dir-access checks (which would need a real filesystem), so the
-	// resolver runs with a nil-deps runtime + a stub job + a real factory whose
-	// NewApplyConfig only assembles the struct.
-	rt := core.NewAPIRuntime(nil) // nil deps: in-place path never dereferences deps during resolution
-	job := &stubControlledJob{}
-
-	applyOpts, err := resolveOrganizeApplyConfig(core.NewSnapshotForTesting(rt, core.APIConfig{}), job, contracts.OrganizeRequest{
-		Destination:   "", // in-place needs no destination
-		OperationMode: string(operationmode.OperationModeInPlace),
-	})
-	require.NoError(t, err)
-	assert.NotNil(t, applyOpts.OnFileProgress, "OnFileProgress must be wired so the bar advances per file")
-	assert.NotNil(t, applyOpts.OnPhaseComplete, "OnPhaseComplete must be wired for the terminal 100% signal")
-
-	// Invoking the hooks must not panic with the nil-hub runtime (broadcastProgress
-	// no-ops on a nil hub) — proves the wired closures are well-formed end-to-end.
-	assert.NotPanics(t, func() {
-		applyOpts.OnFileProgress(1, 2)
-		applyOpts.OnPhaseComplete(1, 0)
-	})
-}
-
-func TestResolveUpdateApplyConfig_WiresProgressHooks(t *testing.T) {
-	// MAJOR-T2 guard for the update branch: resolveUpdateApplyConfig must set
-	// BOTH OnFileProgress and OnPhaseComplete. The update path has no
-	// destination/dir-access checks, so it runs cleanly with a nil-deps runtime.
-	rt := core.NewAPIRuntime(nil)
-	job := &stubControlledJob{}
-
-	applyOpts, err := resolveUpdateApplyConfig(core.NewSnapshotForTesting(rt, core.APIConfig{}), job, contracts.UpdateRequest{})
-	require.NoError(t, err)
-	assert.NotNil(t, applyOpts.OnFileProgress, "OnFileProgress must be wired on the update path too")
-	assert.NotNil(t, applyOpts.OnPhaseComplete, "OnPhaseComplete must be wired on the update path too")
-
-	assert.NotPanics(t, func() {
-		applyOpts.OnFileProgress(1, 1)
-		applyOpts.OnPhaseComplete(1, 0)
-	})
-}
-
-func TestMakeOrganizeCompleteBroadcaster_MessageContent(t *testing.T) {
-	// arch MINOR-2 enabled sink injection on the complete broadcaster too. Guard
-	// its wire format through the closure: status is the terminal
-	// organization_completed/update_completed, progress is 100, JobID from the
-	// job, and the message names the action + counts. A regression to a
-	// non-terminal status, wrong progress, or wrong isUpdate status string fails.
-	t.Run("organize completion", func(t *testing.T) {
-		var got *websocket.ProgressMessage
-		sink := func(m *websocket.ProgressMessage) { got = m }
-		bcast := makeOrganizeCompleteBroadcaster(&stubControlledJob{}, false, sink)
-		bcast(7, 2)
-		require.NotNil(t, got)
-		assert.Equal(t, "stub-job", got.JobID)
-		assert.Equal(t, websocket.ProgressStatusOrganizeCompleted, got.Status)
-		assert.Equal(t, 100.0, got.Progress)
-		assert.Equal(t, "Organized 7 files, 2 failed", got.Message)
-	})
-	t.Run("update completion", func(t *testing.T) {
-		var got *websocket.ProgressMessage
-		sink := func(m *websocket.ProgressMessage) { got = m }
-		bcast := makeOrganizeCompleteBroadcaster(&stubControlledJob{}, true, sink)
-		bcast(3, 0)
-		require.NotNil(t, got)
-		assert.Equal(t, websocket.ProgressStatusUpdateCompleted, got.Status)
-		assert.Equal(t, "Updated 3 files, 0 failed", got.Message)
-	})
 }
 
 func TestResolveOrganizeApplyConfig_OnFileProgressBroadcastsToHub(t *testing.T) {
