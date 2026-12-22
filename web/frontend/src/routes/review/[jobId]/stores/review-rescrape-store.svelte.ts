@@ -10,6 +10,7 @@ import type {
 	Scraper,
 } from '$lib/api/types';
 import { acceptsResultSnapshot } from './reconcile-job-snapshot';
+import { patchResultRevisions } from './result-revisions';
 import { defineAccessors, defineGetters } from '$lib/stores/reactive';
 
 export type ScalarStrategy =
@@ -342,10 +343,6 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 
 			const updatedMovie = response.movie;
 			const targetPath = currentResult.file_path;
-			const resultToPath = new Map<string, string>(
-				Object.entries(liveJob.results).map(([fp, r]) => [r.result_id, fp]),
-			);
-
 			const newResults = { ...liveJob.results };
 			if (targetPath && newResults[targetPath]) {
 				const prev = newResults[targetPath];
@@ -364,20 +361,7 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 					translation_warning_code: response.translation_warning_code,
 				};
 			}
-
-			if (response.revisions && Object.keys(response.revisions).length > 0) {
-				for (const [rid, revision] of Object.entries(response.revisions)) {
-					const fp = resultToPath.get(rid);
-					if (fp && newResults[fp]) {
-						newResults[fp] = { ...newResults[fp], revision };
-					}
-				}
-			} else if (response.revision !== undefined && targetPath && newResults[targetPath]) {
-				newResults[targetPath] = {
-					...newResults[targetPath],
-					revision: response.revision,
-				};
-			}
+			patchResultRevisions(newResults, response.revisions, targetPath, response.revision);
 
 			deps.setJob({ ...liveJob, results: newResults }, operationJobId, operationGeneration);
 

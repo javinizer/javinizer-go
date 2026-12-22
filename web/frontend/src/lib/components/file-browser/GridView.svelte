@@ -4,8 +4,8 @@
 	import { formatBytes } from '$lib/utils';
 	import * as m from '$lib/paraglide/messages';
 	import FileThumbnail from './FileThumbnail.svelte';
-	import SelectBox from './SelectBox.svelte';
-	import { ariaChecked, DIMMED, formatFullDate, thumbnailBucket, type ItemActions } from './file-browser-utils';
+	import ItemCheckButton from './ItemCheckButton.svelte';
+	import { DIMMED, formatFullDate, thumbnailBucket, type ItemActions } from './file-browser-utils';
 
 	interface Props {
 		items: FileInfo[];
@@ -70,18 +70,12 @@
 							{@render tile()}
 						</button>
 						{#if actions.canSelect(item)}
-							<button
-								type="button"
-								role="checkbox"
-								aria-checked={ariaChecked(state)}
-								aria-busy={state === 'loading'}
-								aria-label={item.is_dir ? m.filebrowser_select_folder({ name: item.name }) : m.filebrowser_select_item({ name: item.name })}
-								title={item.is_dir ? m.filebrowser_select_folder_hint() : undefined}
+							<ItemCheckButton
+								{item}
+								{state}
 								onclick={(e) => actions.onToggle(item, e)}
-								class="group/check absolute left-2.5 top-2.5 grid h-6 w-6 place-items-center rounded-md bg-background/90 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-							>
-								<SelectBox {state} />
-							</button>
+								class="absolute left-2.5 top-2.5 h-6 w-6 rounded-md bg-background/90 shadow-sm"
+							/>
 						{/if}
 					{:else}
 						<div class="flex w-full select-none flex-col items-center p-1 {actions.selectable ? DIMMED : ''}" title={item.name}>

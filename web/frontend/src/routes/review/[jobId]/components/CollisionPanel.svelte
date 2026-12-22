@@ -219,10 +219,14 @@
 
 {#snippet identityDetails(actress: Actress)}
 	<span class="grid grid-cols-1 gap-x-3 gap-y-1 text-xs sm:grid-cols-2">
-		<span><span class="block text-muted-foreground">First name</span><span class="block whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{actress.first_name || '—'}</span></span>
-		<span><span class="block text-muted-foreground">Last name</span><span class="block whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{actress.last_name || '—'}</span></span>
-		<span><span class="block text-muted-foreground">Japanese name</span><span class="block whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{actress.japanese_name || '—'}</span></span>
-		<span><span class="block text-muted-foreground">DMM ID</span><span class="block">{actress.dmm_id && actress.dmm_id > 0 ? actress.dmm_id : 'Unknown'}</span></span>
+		{#each [
+			{ label: 'First name', value: actress.first_name || '—', wrap: true },
+			{ label: 'Last name', value: actress.last_name || '—', wrap: true },
+			{ label: 'Japanese name', value: actress.japanese_name || '—', wrap: true },
+			{ label: 'DMM ID', value: actress.dmm_id && actress.dmm_id > 0 ? actress.dmm_id : 'Unknown', wrap: false },
+		] as item}
+			<span><span class="block text-muted-foreground">{item.label}</span><span class="block {item.wrap ? 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]' : ''}">{item.value}</span></span>
+		{/each}
 	</span>
 {/snippet}
 
@@ -297,48 +301,26 @@
 							<p class="text-xs text-muted-foreground">Verify this identity marks the linked identity as verified and applies this credit’s reported name and thumbnail when present. Relink instead if it belongs to an existing verified actress.</p>
 						{/if}
 						<div class="flex flex-wrap gap-2 pt-1" aria-label="Available collision resolutions">
-							{#if collision.allowed_resolutions.includes('keep_identity')}
-								<Button
-									variant="outline"
-									size="sm"
-									disabled={disabled || resolveMutation.isPending}
-									onclick={() => resolve(collision, 'keep_identity')}
-								>
-									{#if pendingCollisionId === collision.id}<Loader2 class="size-3.5 animate-spin" />{/if}
-									<Unlink class="size-3.5" /> Keep catalog
-								</Button>
-							{/if}
-							{#if collision.allowed_resolutions.includes('adopt_canonical')}
-								<Button
-									variant="outline"
-									size="sm"
-									disabled={disabled || resolveMutation.isPending}
-									onclick={() => resolve(collision, 'adopt_canonical')}
-								>
-									{#if pendingCollisionId === collision.id}<Loader2 class="size-3.5 animate-spin" />{/if}
-									<Tag class="size-3.5" /> {collision.field === 'identity_link' ? 'Verify this identity' : 'Adopt as truth'}
-								</Button>
-							{/if}
-							{#if collision.allowed_resolutions.includes('adopt_alias')}
-								<Button
-									variant="outline"
-									size="sm"
-									disabled={disabled || resolveMutation.isPending}
-									onclick={() => resolve(collision, 'adopt_alias')}
-								>
-									Alias
-								</Button>
-							{/if}
-							{#if collision.allowed_resolutions.includes('reassign')}
-								<Button
-									variant="outline"
-									size="sm"
-									disabled={disabled || resolveMutation.isPending}
-									onclick={() => resolve(collision, 'reassign')}
-								>
-									Relink
-								</Button>
-							{/if}
+							{#each ([
+								{ key: 'keep_identity', label: 'Keep catalog', icon: Unlink, spin: true },
+								{ key: 'adopt_canonical', label: collision.field === 'identity_link' ? 'Verify this identity' : 'Adopt as truth', icon: Tag, spin: true },
+								{ key: 'adopt_alias', label: 'Alias', icon: null, spin: false },
+								{ key: 'reassign', label: 'Relink', icon: null, spin: false },
+							] as const) as res (res.key)}
+								{#if collision.allowed_resolutions.includes(res.key)}
+									{@const Icon = res.icon}
+									<Button
+										variant="outline"
+										size="sm"
+										disabled={disabled || resolveMutation.isPending}
+										onclick={() => resolve(collision, res.key)}
+									>
+										{#if res.spin && pendingCollisionId === collision.id}<Loader2 class="size-3.5 animate-spin" />{/if}
+										{#if Icon}<Icon class="size-3.5" />{/if}
+										{res.label}
+									</Button>
+								{/if}
+							{/each}
 						</div>
 						{#if relinkCollision?.id === collision.id && relinkMovieContentId === movieContentId}
 							<div

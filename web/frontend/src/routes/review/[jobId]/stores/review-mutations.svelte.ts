@@ -36,6 +36,7 @@ import {
 } from './poster-crop-sync';
 import { buildMovieToSave, rebaseOverlayOntoMovie } from './save-helpers';
 import { acceptsResultSnapshot, reconcileJobSnapshot } from './reconcile-job-snapshot';
+import { patchResultRevisions } from './result-revisions';
 import * as m from '$lib/paraglide/messages';
 
 interface ReviewMutationsDeps {
@@ -536,21 +537,7 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 						break;
 					}
 				}
-				if (data.revisions && Object.keys(data.revisions).length > 0) {
-					const resultToPath = new Map(
-						Object.entries(updatedJob.results).map(
-							([fp, r]) => [(r as FileResult).result_id, fp] as const,
-						),
-					);
-					for (const [rid, revision] of Object.entries(data.revisions)) {
-						const filePath = resultToPath.get(rid);
-						if (filePath)
-							updatedJob.results[filePath] = {
-								...(updatedJob.results[filePath] as FileResult),
-								revision,
-							};
-					}
-				}
+				patchResultRevisions(updatedJob.results, data.revisions);
 				deps.skipJobSync();
 				deps.setJob(updatedJob, mutationJobId, generation);
 

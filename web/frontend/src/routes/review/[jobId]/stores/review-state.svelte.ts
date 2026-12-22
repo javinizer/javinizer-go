@@ -1075,6 +1075,29 @@ export function createReviewState(
 		return false;
 	}
 
+	function buildEligiblePaths(retryPaths: string[]): string[] {
+		return Array.from(new Set([...getApplyEligibleFilePaths(job), ...retryPaths]));
+	}
+
+	async function startApplyOperation(
+		recovery: Omit<ApplyRecoveryState, 'failed' | 'succeeded' | 'eligibleFilePaths'>,
+		retryPaths: string[],
+		run: () => Promise<unknown>,
+	) {
+		if (organizing || pendingMovieSave !== null || creditSync.reviewRefreshBlocked()) return;
+		if (
+			!prepareApplyRecovery({
+				...recovery,
+				failed: {},
+				succeeded: [],
+				eligibleFilePaths: buildEligiblePaths(retryPaths),
+			})
+		) {
+			return;
+		}
+		await runForJob(recovery.jobId, run);
+	}
+
 	async function organizeAll(
 		skipNfoArg = skipNfo,
 		skipDownloadArg = skipDownload,
@@ -1085,10 +1108,9 @@ export function createReviewState(
 		modeArg = getEffectiveOperationMode(),
 		expectedApplyGeneration?: number,
 	) {
-		if (organizing || pendingMovieSave !== null || creditSync.reviewRefreshBlocked()) return;
 		const targetJobId = jobId;
-		if (
-			!prepareApplyRecovery({
+		await startApplyOperation(
+			{
 				jobId: targetJobId,
 				operation: 'organize',
 				preApplyGeneration: job?.apply_generation,
@@ -1098,23 +1120,19 @@ export function createReviewState(
 				skipDownload: skipDownloadArg,
 				organizeOperation: operationArg,
 				overrides: overridesArg ?? undefined,
-				failed: {},
-				succeeded: [],
-				eligibleFilePaths: Array.from(new Set([...getApplyEligibleFilePaths(job), ...retryPaths])),
-			})
-		)
-			return;
-		await runForJob(targetJobId, () =>
-			organizeController.organizeAll(
-				skipNfoArg,
-				skipDownloadArg,
-				overridesArg ?? undefined,
-				retryPaths,
-				operationArg,
-				destinationArg,
-				modeArg,
-				expectedApplyGeneration,
-			),
+			},
+			retryPaths,
+			() =>
+				organizeController.organizeAll(
+					skipNfoArg,
+					skipDownloadArg,
+					overridesArg ?? undefined,
+					retryPaths,
+					operationArg,
+					destinationArg,
+					modeArg,
+					expectedApplyGeneration,
+				),
 		);
 	}
 
@@ -1123,11 +1141,10 @@ export function createReviewState(
 		retryPaths: string[] = defaultApplyPaths(),
 		expectedApplyGeneration?: number,
 	) {
-		if (organizing || pendingMovieSave !== null || creditSync.reviewRefreshBlocked()) return;
 		const targetJobId = jobId;
 		const request: UpdateRequest = options ?? { overrides: buildReviewOverrides() };
-		if (
-			!prepareApplyRecovery({
+		await startApplyOperation(
+			{
 				jobId: targetJobId,
 				operation: 'update',
 				preApplyGeneration: job?.apply_generation,
@@ -1136,14 +1153,9 @@ export function createReviewState(
 				skipDownload: false,
 				organizeOperation: 'move',
 				updateOptions: request,
-				failed: {},
-				succeeded: [],
-				eligibleFilePaths: Array.from(new Set([...getApplyEligibleFilePaths(job), ...retryPaths])),
-			})
-		)
-			return;
-		await runForJob(targetJobId, () =>
-			organizeController.updateAll(request, retryPaths, expectedApplyGeneration),
+			},
+			retryPaths,
+			() => organizeController.updateAll(request, retryPaths, expectedApplyGeneration),
 		);
 	}
 
@@ -1204,13 +1216,17 @@ export function createReviewState(
 		recoveryStorageError = null;
 		currentApplyRecovery = null;
 		operationScope = null;
-		mutations.posterFromUrlMutation.reset();
-		mutations.posterCropMutation.reset();
-		mutations.excludeMovieMutation.reset();
-		mutations.bulkExcludeMutation.reset();
-		mutations.bulkRescrapeMutation.reset();
-		mutations.saveEditsMutation.reset();
-		mutations.fieldOverrideMutation.reset();
+		for (const m of [
+			mutations.posterFromUrlMutation,
+			mutations.posterCropMutation,
+			mutations.excludeMovieMutation,
+			mutations.bulkExcludeMutation,
+			mutations.bulkRescrapeMutation,
+			mutations.saveEditsMutation,
+			mutations.fieldOverrideMutation,
+		]) {
+			m.reset();
+		}
 		organizeController.cleanup();
 		posterCropController.cleanup();
 

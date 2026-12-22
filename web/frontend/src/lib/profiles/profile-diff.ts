@@ -36,6 +36,8 @@ export type ProfileSubsectionName =
 
 export type ResettableProfileSection = ProfileSubsectionName;
 
+type Dict = Record<string, unknown>;
+
 const PROFILE_SECTION_ORDER: readonly ProfileSectionName[] = [
 	'file_matching',
 	'metadata',
@@ -51,6 +53,15 @@ const MATCHING_KEYS: readonly (keyof MatchingOverride)[] = [
 	'regex_pattern',
 ];
 
+const FILE_OPERATION_OUTPUT_KEYS: readonly (keyof OutputOverride)[] = [
+	'operation_mode',
+	'rename_file',
+	'allow_revert',
+	'move_subtitles',
+	'move_files',
+	'subtitle_extensions',
+];
+
 const OUTPUT_KEYS: readonly (keyof OutputOverride)[] = [
 	'folder_format',
 	'file_format',
@@ -61,16 +72,11 @@ const OUTPUT_KEYS: readonly (keyof OutputOverride)[] = [
 	'max_path_length',
 	'first_name_order',
 	'actress_language_ja',
-	'operation_mode',
-	'rename_file',
-	'allow_revert',
+	...FILE_OPERATION_OUTPUT_KEYS,
 	'group_actress',
 	'group_actress_min',
 	'group_actress_name',
 	'group_unknown_actress_name',
-	'move_subtitles',
-	'move_files',
-	'subtitle_extensions',
 	'poster_fallback_mode',
 	'poster_format',
 	'max_poster_height',
@@ -89,19 +95,8 @@ const OUTPUT_KEYS: readonly (keyof OutputOverride)[] = [
 	'download_timeout',
 ];
 
-const FILE_OPERATION_OUTPUT_KEYS: readonly (keyof OutputOverride)[] = [
-	'operation_mode',
-	'rename_file',
-	'allow_revert',
-	'move_subtitles',
-	'move_files',
-	'subtitle_extensions',
-];
-
-const FILE_OPERATION_OUTPUT_KEY_SET = new Set<keyof OutputOverride>(FILE_OPERATION_OUTPUT_KEYS);
-const OUTPUT_FORMATTING_KEYS: readonly (keyof OutputOverride)[] = OUTPUT_KEYS.filter(
-	(key) => !FILE_OPERATION_OUTPUT_KEY_SET.has(key),
-);
+const FILE_OP_KEY_SET = new Set<keyof OutputOverride>(FILE_OPERATION_OUTPUT_KEYS);
+const OUTPUT_FORMATTING_KEYS = OUTPUT_KEYS.filter((key) => !FILE_OP_KEY_SET.has(key));
 
 const NFO_KEYS: readonly (keyof NFOOverride)[] = [
 	'enabled',
@@ -148,6 +143,8 @@ const TRANSLATION_FIELD_KEYS: readonly (keyof TranslationFieldsOverride)[] = [
 	'actresses',
 ];
 
+const METADATA_SIMPLE_KEYS = ['ignore_genres', 'required_fields'] as const;
+
 const METADATA_ALLOWLISTED = {
 	actress_database: ['enabled', 'auto_add', 'convert_alias', 'collision_policy'],
 	genre_replacement: ['enabled', 'auto_add'],
@@ -158,7 +155,7 @@ const METADATA_ALLOWLISTED = {
 type AllowlistedMetadataKey = keyof typeof METADATA_ALLOWLISTED;
 const ALLOWLISTED_METADATA_KEYS = Object.keys(METADATA_ALLOWLISTED) as AllowlistedMetadataKey[];
 
-const SCRAPERS_GLOBAL_KEYS = new Set<string>([
+const SCRAPERS_GLOBAL_KEYS = new Set([
 	'user_agent',
 	'referer',
 	'timeout_seconds',
@@ -187,29 +184,22 @@ const SCRAPER_EXTRA_KEYS = [
 ] as const;
 
 const ALLOWED_SCRAPER_EXTRA_KEY_SET = new Set<string>(SCRAPER_EXTRA_KEYS);
-const NULLABLE_EXTRA_KEYS = new Set<string>(['scrape_actress', 'respect_retry_after']);
-const BOOLEAN_EXTRA_KEYS = new Set<string>([
+const NULLABLE_EXTRA_KEYS = new Set(['scrape_actress', 'respect_retry_after']);
+const BOOLEAN_EXTRA_KEYS = new Set([
 	'scrape_bonus_screens',
 	'fallback_only',
 	'actress_thumb_from_db',
 ]);
 
-type Dict = Record<string, unknown>;
-
-function isPlainRecord(value: unknown): value is Dict {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+const isPlainRecord = (v: unknown): v is Dict =>
+	typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function cloneValue<T>(value: T): T {
-	if (Array.isArray(value)) return value.map((item) => cloneValue(item)) as unknown as T;
-	if (isPlainRecord(value)) {
-		const out: Dict = {};
-		for (const [k, v] of Object.entries(value)) {
-			if (v !== undefined) out[k] = cloneValue(v);
-		}
-		return out as T;
-	}
-	return value;
+	if (Array.isArray(value)) return value.map(cloneValue) as unknown as T;
+	if (!isPlainRecord(value)) return value;
+	const out: Dict = {};
+	for (const [k, v] of Object.entries(value)) if (v !== undefined) out[k] = cloneValue(v);
+	return out as T;
 }
 
 function deepEqual(a: unknown, b: unknown): boolean {
@@ -222,19 +212,16 @@ function deepEqual(a: unknown, b: unknown): boolean {
 			a.every((v, i) => deepEqual(v, b[i]))
 		);
 	}
-	if (isPlainRecord(a) && isPlainRecord(b)) {
-		const keysA = Object.keys(a).filter((k) => a[k] !== undefined);
-		const keysB = Object.keys(b).filter((k) => b[k] !== undefined);
-		return (
-			keysA.length === keysB.length &&
-			keysA.every(
-				(k) =>
-					Object.prototype.hasOwnProperty.call(b, k) && b[k] !== undefined && deepEqual(a[k], b[k]),
-			)
-		);
-	}
-	return false;
+	if (!isPlainRecord(a) || !isPlainRecord(b)) return false;
+	const keysA = Object.keys(a).filter((k) => a[k] !== undefined);
+	const keysB = Object.keys(b).filter((k) => b[k] !== undefined);
+	return (
+		keysA.length === keysB.length &&
+		keysA.every((k) => Object.hasOwn(b, k) && b[k] !== undefined && deepEqual(a[k], b[k]))
+	);
 }
+
+const hasEntries = (obj: object): boolean => Object.keys(obj).length > 0;
 
 function pickDiffKeys<T extends object, B extends object>(
 	baseObj: B | undefined,
@@ -243,15 +230,13 @@ function pickDiffKeys<T extends object, B extends object>(
 ): T | undefined {
 	if (!editedObj) return undefined;
 	const out: Partial<T> = {};
-	let hasDiff = false;
 	for (const key of keys) {
-		const editedVal = editedObj[key];
-		if (editedVal !== undefined && !deepEqual(baseObj?.[key], editedVal)) {
-			(out as Record<PropertyKey, unknown>)[key] = cloneValue(editedVal);
-			hasDiff = true;
+		const val = editedObj[key];
+		if (val !== undefined && !deepEqual(baseObj?.[key], val)) {
+			(out as Record<PropertyKey, unknown>)[key] = cloneValue(val);
 		}
 	}
-	return hasDiff ? (out as T) : undefined;
+	return hasEntries(out) ? (out as T) : undefined;
 }
 
 function diffPriority(
@@ -261,7 +246,6 @@ function diffPriority(
 	if (editedPriority === undefined) return undefined;
 	const baseMap = basePriority ?? {};
 	const result: PriorityConfig = {};
-
 	for (const [key, editedVal] of Object.entries(editedPriority)) {
 		if (!Array.isArray(editedVal)) continue;
 		const baseVal = baseMap[key];
@@ -273,13 +257,12 @@ function diffPriority(
 		if (
 			Array.isArray(baseVal) &&
 			baseVal.length > 0 &&
-			(!Object.prototype.hasOwnProperty.call(editedPriority, key) ||
-				editedPriority[key] === undefined)
+			(!Object.hasOwn(editedPriority, key) || editedPriority[key] === undefined)
 		) {
 			result[key] = [];
 		}
 	}
-	return Object.keys(result).length > 0 ? result : undefined;
+	return hasEntries(result) ? result : undefined;
 }
 
 function diffTranslation(
@@ -299,7 +282,7 @@ function diffTranslation(
 		TRANSLATION_FIELD_KEYS,
 	);
 	if (fieldsDiff) out.fields = fieldsDiff;
-	return Object.keys(out).length > 0 ? out : undefined;
+	return hasEntries(out) ? out : undefined;
 }
 
 function diffMetadata(
@@ -308,22 +291,13 @@ function diffMetadata(
 ): MetadataOverride | undefined {
 	if (!editedMeta) return undefined;
 	const out: MetadataOverride = {};
-
 	const priority = diffPriority(baseMeta?.priority, editedMeta.priority);
 	if (priority) out.priority = priority;
-
 	const nfo = pickDiffKeys<NFOOverride, NFOConfig>(baseMeta?.nfo, editedMeta.nfo, NFO_KEYS);
 	if (nfo) out.nfo = nfo;
-
-	for (const key of ['ignore_genres', 'required_fields'] as const) {
-		if (editedMeta[key] !== undefined && !deepEqual(baseMeta?.[key], editedMeta[key])) {
-			out[key] = cloneValue(editedMeta[key]);
-		}
-	}
-
+	Object.assign(out, pickDiffKeys(baseMeta, editedMeta, METADATA_SIMPLE_KEYS));
 	const translation = diffTranslation(baseMeta?.translation, editedMeta.translation);
 	if (translation) out.translation = translation;
-
 	for (const key of ALLOWLISTED_METADATA_KEYS) {
 		const diff = pickDiffKeys(
 			baseMeta?.[key] as Dict | undefined,
@@ -332,54 +306,46 @@ function diffMetadata(
 		);
 		if (diff) (out as Dict)[key] = diff;
 	}
-
-	return Object.keys(out).length > 0 ? out : undefined;
+	return hasEntries(out) ? out : undefined;
 }
 
-function isScraperEntry(key: string, value: unknown): value is ScraperSettings {
-	return !SCRAPERS_GLOBAL_KEYS.has(key) && isPlainRecord(value);
-}
+const isScraperEntry = (key: string, value: unknown): value is ScraperSettings =>
+	!SCRAPERS_GLOBAL_KEYS.has(key) && isPlainRecord(value);
 
 function diffScraperExtra(
 	baseScraper: ScraperSettings | undefined,
 	editedScraper: ScraperSettings,
 ): Dict | undefined {
 	const extra: Dict = {};
-
 	for (const key of SCRAPER_EXTRA_KEYS) {
 		const baseVal = baseScraper?.[key];
 		const editedVal = editedScraper[key];
-
 		if (NULLABLE_EXTRA_KEYS.has(key)) {
-			const normBase = baseVal ?? null;
 			const normEdited = editedVal ?? null;
-			if (!deepEqual(normBase, normEdited)) extra[key] = normEdited;
+			if (!deepEqual(baseVal ?? null, normEdited)) extra[key] = normEdited;
 		} else if (key === 'extra_placeholder_hashes') {
-			const baseArr = Array.isArray(baseVal) ? baseVal : [];
 			const editedArr = Array.isArray(editedVal) ? editedVal : [];
-			if (!deepEqual(baseArr, editedArr)) extra[key] = cloneValue(editedArr);
+			if (!deepEqual(Array.isArray(baseVal) ? baseVal : [], editedArr))
+				extra[key] = cloneValue(editedArr);
 		} else if (key === 'actress_name_overrides') {
-			const baseObj = isPlainRecord(baseVal) ? baseVal : {};
 			const editedObj = isPlainRecord(editedVal) ? editedVal : {};
-			if (!deepEqual(baseObj, editedObj)) extra[key] = cloneValue(editedObj);
+			if (!deepEqual(isPlainRecord(baseVal) ? baseVal : {}, editedObj))
+				extra[key] = cloneValue(editedObj);
 		} else if (BOOLEAN_EXTRA_KEYS.has(key)) {
-			if (editedVal !== undefined && Boolean(editedVal) !== Boolean(baseVal)) {
+			if (editedVal !== undefined && Boolean(editedVal) !== Boolean(baseVal))
 				extra[key] = Boolean(editedVal);
-			}
 		} else if (key === 'placeholder_threshold') {
 			if (
 				editedVal !== undefined &&
 				!((baseVal ?? 0) === 0 && editedVal === 0) &&
 				!deepEqual(baseVal, editedVal)
-			) {
+			)
 				extra[key] = cloneValue(editedVal);
-			}
 		} else if (editedVal !== undefined && !deepEqual(baseVal, editedVal)) {
 			extra[key] = cloneValue(editedVal);
 		}
 	}
-
-	return Object.keys(extra).length > 0 ? extra : undefined;
+	return hasEntries(extra) ? extra : undefined;
 }
 
 function diffScrapers(
@@ -387,38 +353,24 @@ function diffScrapers(
 	editedScrapers: ScrapersConfig | undefined,
 ): ScrapersOverride | undefined {
 	if (!editedScrapers) return undefined;
-	const out: ScrapersOverride = {};
-
-	if (
-		editedScrapers.priority !== undefined &&
-		!deepEqual(baseScrapers?.priority, editedScrapers.priority)
-	) {
-		out.priority = cloneValue(editedScrapers.priority);
-	}
-	if (
-		editedScrapers.scrape_actress !== undefined &&
-		editedScrapers.scrape_actress !== baseScrapers?.scrape_actress
-	) {
-		out.scrape_actress = editedScrapers.scrape_actress;
-	}
-
+	const out: ScrapersOverride =
+		pickDiffKeys<ScrapersOverride, ScrapersConfig>(baseScrapers, editedScrapers, [
+			'priority',
+			'scrape_actress',
+		]) ?? {};
 	const perScraper: Record<string, ScraperSettingsOverride> = {};
 	for (const [key, value] of Object.entries(editedScrapers)) {
 		if (!isScraperEntry(key, value)) continue;
 		const baseEntry = baseScrapers?.[key];
 		const baseSettings = isScraperEntry(key, baseEntry) ? baseEntry : undefined;
-		const diff: ScraperSettingsOverride = {};
-		if (value.enabled !== undefined && value.enabled !== baseSettings?.enabled)
-			diff.enabled = value.enabled;
-		if (value.language !== undefined && value.language !== baseSettings?.language)
-			diff.language = value.language;
+		const diff: ScraperSettingsOverride =
+			pickDiffKeys(baseSettings, value, ['enabled', 'language']) ?? {};
 		const extra = diffScraperExtra(baseSettings, value);
 		if (extra) diff.extra = extra;
-		if (Object.keys(diff).length > 0) perScraper[key] = diff;
+		if (hasEntries(diff)) perScraper[key] = diff;
 	}
-
-	if (Object.keys(perScraper).length > 0) out.overrides = perScraper;
-	return Object.keys(out).length > 0 ? out : undefined;
+	if (hasEntries(perScraper)) out.overrides = perScraper;
+	return hasEntries(out) ? out : undefined;
 }
 
 export function computeProfileOverrides(
@@ -426,45 +378,31 @@ export function computeProfileOverrides(
 	editedConfig: Config,
 ): ProfileOverrides {
 	const result: ProfileOverrides = {};
-	const matching = pickDiffKeys<MatchingOverride, MatchingConfig>(
+	const file_matching = pickDiffKeys<MatchingOverride, MatchingConfig>(
 		baseConfig.file_matching,
 		editedConfig.file_matching,
 		MATCHING_KEYS,
 	);
-	if (matching) result.file_matching = matching;
 	const metadata = diffMetadata(baseConfig.metadata, editedConfig.metadata);
-	if (metadata) result.metadata = metadata;
 	const output = pickDiffKeys<OutputOverride, OutputConfig>(
 		baseConfig.output,
 		editedConfig.output,
 		OUTPUT_KEYS,
 	);
-	if (output) result.output = output;
 	const scrapers = diffScrapers(baseConfig.scrapers, editedConfig.scrapers);
+	if (file_matching) result.file_matching = file_matching;
+	if (metadata) result.metadata = metadata;
+	if (output) result.output = output;
 	if (scrapers) result.scrapers = scrapers;
 	return result;
 }
 
-function resetAllowlistedKeys(
-	baseObj: Dict | undefined,
-	targetObj: Dict,
-	keys: readonly string[],
-): void {
+function resetKeys(baseObj: Dict | undefined, targetObj: Dict, keys: readonly string[]): void {
 	for (const key of keys) {
 		const baseVal = baseObj?.[key];
 		if (baseVal !== undefined) targetObj[key] = cloneValue(baseVal);
 		else delete targetObj[key];
 	}
-}
-
-function resetOptionalKey<T extends object, K extends keyof T>(
-	baseObj: T | undefined,
-	targetObj: T,
-	key: K,
-): void {
-	const baseVal = baseObj?.[key];
-	if (baseVal !== undefined) targetObj[key] = cloneValue(baseVal);
-	else delete targetObj[key];
 }
 
 function resetSubobject(
@@ -476,87 +414,60 @@ function resetSubobject(
 	const baseSub = baseParent?.[key] as Dict | undefined;
 	const targetSub = targetParent[key] as Dict | undefined;
 	if (!baseSub && !targetSub) return;
-	const container = targetSub ?? {};
-	targetParent[key] = container;
-	resetAllowlistedKeys(baseSub, container, keys);
-	if (!baseSub && Object.keys(container).length === 0) delete targetParent[key];
+	const container = (targetParent[key] = targetSub ?? {});
+	resetKeys(baseSub, container, keys);
+	if (!baseSub && !hasEntries(container)) delete targetParent[key];
+}
+
+function resetSectionContainer<T extends object>(
+	baseParent: Dict,
+	nextParent: Dict,
+	key: string,
+	fn: (baseSub: T | undefined, targetSub: T) => void,
+): void {
+	const baseSub = baseParent[key] as T | undefined;
+	if (!nextParent[key] && !baseSub) return;
+	const targetSub = (nextParent[key] ??= {}) as T;
+	fn(baseSub, targetSub);
+	if (!baseSub && !hasEntries(targetSub)) delete nextParent[key];
 }
 
 function resetTranslationSubobject(
 	baseMeta: MetadataConfig | undefined,
 	targetMeta: MetadataConfig,
 ): void {
-	if (!baseMeta?.translation && !targetMeta.translation) return;
-	if (!targetMeta.translation) targetMeta.translation = {};
-	resetAllowlistedKeys(
-		baseMeta?.translation as Dict | undefined,
-		targetMeta.translation as Dict,
-		TRANSLATION_SCALAR_KEYS,
+	resetSectionContainer<Dict>(
+		(baseMeta ?? {}) as Dict,
+		targetMeta as Dict,
+		'translation',
+		(baseSub, targetSub) => {
+			resetKeys(baseSub, targetSub, TRANSLATION_SCALAR_KEYS);
+			resetSubobject(baseSub, targetSub, 'fields', TRANSLATION_FIELD_KEYS);
+		},
 	);
-	resetSubobject(
-		baseMeta?.translation as Dict | undefined,
-		targetMeta.translation as Dict,
-		'fields',
-		TRANSLATION_FIELD_KEYS,
-	);
-	if (!baseMeta?.translation && Object.keys(targetMeta.translation).length === 0)
-		delete targetMeta.translation;
 }
 
-function withMetadata(
-	baseConfig: Config,
-	next: Config,
-	fn: (baseMeta: MetadataConfig | undefined, targetMeta: MetadataConfig) => void,
+function resetScrapersSection(
+	baseScrapers: ScrapersConfig | undefined,
+	targetScrapers: ScrapersConfig,
 ): void {
-	const baseMeta = baseConfig.metadata;
-	if (!next.metadata && !baseMeta) return;
-	if (!next.metadata) next.metadata = {};
-	fn(baseMeta, next.metadata);
-	if (!baseMeta && Object.keys(next.metadata).length === 0) delete next.metadata;
-}
-
-function resetOutputSection(
-	baseConfig: Config,
-	next: Config,
-	keys: readonly (keyof OutputOverride)[] = OUTPUT_KEYS,
-): void {
-	resetSubobject(baseConfig as unknown as Dict, next as unknown as Dict, 'output', keys);
-}
-
-function resetScrapersSection(baseConfig: Config, next: Config): void {
-	const baseScrapers = baseConfig.scrapers;
-	if (!next.scrapers && !baseScrapers) return;
-	if (!next.scrapers) next.scrapers = {};
-	const targetScrapers = next.scrapers;
-
-	resetOptionalKey(baseScrapers, targetScrapers, 'priority');
-	resetOptionalKey(baseScrapers, targetScrapers, 'scrape_actress');
-
+	resetKeys(baseScrapers as Dict | undefined, targetScrapers as Dict, [
+		'priority',
+		'scrape_actress',
+	]);
 	const scraperNames = new Set<string>();
 	for (const obj of [targetScrapers, baseScrapers]) {
 		if (!obj) continue;
-		for (const [k, v] of Object.entries(obj)) {
-			if (isScraperEntry(k, v)) scraperNames.add(k);
-		}
+		for (const [k, v] of Object.entries(obj)) if (isScraperEntry(k, v)) scraperNames.add(k);
 	}
-
 	const perScraperKeys: readonly string[] = ['enabled', 'language', ...SCRAPER_EXTRA_KEYS];
 	for (const name of scraperNames) {
 		const baseEntry = baseScrapers?.[name];
-		if (!isScraperEntry(name, baseEntry)) {
-			delete targetScrapers[name];
-		} else if (!isScraperEntry(name, targetScrapers[name])) {
+		if (!isScraperEntry(name, baseEntry)) delete targetScrapers[name];
+		else if (!isScraperEntry(name, targetScrapers[name]))
 			targetScrapers[name] = cloneValue(baseEntry);
-		} else {
-			resetAllowlistedKeys(
-				baseEntry as unknown as Dict,
-				targetScrapers[name] as unknown as Dict,
-				perScraperKeys,
-			);
-		}
+		else resetKeys(baseEntry as Dict, targetScrapers[name] as Dict, perScraperKeys);
 	}
-
-	if (!baseScrapers && Object.keys(targetScrapers).length === 0) delete next.scrapers;
 }
 
 export function resetSectionToBase(
@@ -565,28 +476,35 @@ export function resetSectionToBase(
 	section: ResettableProfileSection,
 ): Config {
 	const next = cloneValue(editedConfig);
+	const baseDict = baseConfig as Dict;
+	const nextDict = next as Dict;
+	const withMeta = (
+		fn: (baseMeta: MetadataConfig | undefined, targetMeta: MetadataConfig) => void,
+	) => resetSectionContainer<MetadataConfig>(baseDict, nextDict, 'metadata', fn);
 
 	switch (section) {
 		case 'file_matching':
-			resetOptionalKey(baseConfig, next, 'file_matching');
+			resetKeys(baseDict, nextDict, ['file_matching']);
 			break;
 		case 'output':
-			resetOutputSection(baseConfig, next, OUTPUT_KEYS);
+			resetSubobject(baseDict, nextDict, 'output', OUTPUT_KEYS);
 			break;
 		case 'file_operations':
-			resetOutputSection(baseConfig, next, FILE_OPERATION_OUTPUT_KEYS);
+			resetSubobject(baseDict, nextDict, 'output', FILE_OPERATION_OUTPUT_KEYS);
 			break;
 		case 'output_settings':
-			resetOutputSection(baseConfig, next, OUTPUT_FORMATTING_KEYS);
+			resetSubobject(baseDict, nextDict, 'output', OUTPUT_FORMATTING_KEYS);
 			break;
 		case 'scrapers':
-			resetScrapersSection(baseConfig, next);
+			resetSectionContainer<ScrapersConfig>(baseDict, nextDict, 'scrapers', resetScrapersSection);
 			break;
 		case 'metadata':
-			withMetadata(baseConfig, next, (baseMeta, targetMeta) => {
-				for (const key of ['priority', 'nfo', 'ignore_genres', 'required_fields'] as const) {
-					resetOptionalKey(baseMeta, targetMeta, key);
-				}
+			withMeta((baseMeta, targetMeta) => {
+				resetKeys(baseMeta as Dict | undefined, targetMeta as Dict, [
+					'priority',
+					'nfo',
+					...METADATA_SIMPLE_KEYS,
+				]);
 				resetTranslationSubobject(baseMeta, targetMeta);
 				for (const key of ALLOWLISTED_METADATA_KEYS) {
 					resetSubobject(
@@ -599,28 +517,26 @@ export function resetSectionToBase(
 			});
 			break;
 		case 'nfo':
-			withMetadata(baseConfig, next, (baseMeta, targetMeta) =>
-				resetOptionalKey(baseMeta, targetMeta, 'nfo'),
+			withMeta((baseMeta, targetMeta) =>
+				resetKeys(baseMeta as Dict | undefined, targetMeta as Dict, ['nfo']),
 			);
 			break;
 		case 'translation':
-			withMetadata(baseConfig, next, resetTranslationSubobject);
+			withMeta(resetTranslationSubobject);
 			break;
 		case 'priority':
-			withMetadata(baseConfig, next, (baseMeta, targetMeta) =>
-				resetOptionalKey(baseMeta, targetMeta, 'priority'),
+			withMeta((baseMeta, targetMeta) =>
+				resetKeys(baseMeta as Dict | undefined, targetMeta as Dict, ['priority']),
 			);
-			if (next.scrapers || baseConfig.scrapers) {
-				if (!next.scrapers) next.scrapers = {};
-				resetOptionalKey(baseConfig.scrapers, next.scrapers, 'priority');
-				if (!baseConfig.scrapers && Object.keys(next.scrapers).length === 0) delete next.scrapers;
-			}
+			resetSectionContainer<ScrapersConfig>(baseDict, nextDict, 'scrapers', (baseSc, targetSc) =>
+				resetKeys(baseSc as Dict | undefined, targetSc as Dict, ['priority']),
+			);
 			break;
 		case 'genre_replacement':
 		case 'word_replacement':
 		case 'actress_database':
 		case 'tag_database':
-			withMetadata(baseConfig, next, (baseMeta, targetMeta) =>
+			withMeta((baseMeta, targetMeta) =>
 				resetSubobject(
 					baseMeta as Dict | undefined,
 					targetMeta as Dict,
@@ -630,55 +546,42 @@ export function resetSectionToBase(
 			);
 			break;
 		case 'metadata_rules':
-			withMetadata(baseConfig, next, (baseMeta, targetMeta) => {
-				resetSubobject(
-					baseMeta as Dict | undefined,
-					targetMeta as Dict,
-					'actress_database',
-					METADATA_ALLOWLISTED.actress_database,
-				);
-				resetSubobject(
-					baseMeta as Dict | undefined,
-					targetMeta as Dict,
-					'tag_database',
-					METADATA_ALLOWLISTED.tag_database,
-				);
-				resetOptionalKey(baseMeta, targetMeta, 'ignore_genres');
-				resetOptionalKey(baseMeta, targetMeta, 'required_fields');
+			withMeta((baseMeta, targetMeta) => {
+				for (const key of ['actress_database', 'tag_database'] as const) {
+					resetSubobject(
+						baseMeta as Dict | undefined,
+						targetMeta as Dict,
+						key,
+						METADATA_ALLOWLISTED[key],
+					);
+				}
+				resetKeys(baseMeta as Dict | undefined, targetMeta as Dict, METADATA_SIMPLE_KEYS);
 			});
 			break;
 	}
-
 	return next;
 }
 
-function hasAnyDefinedKey(obj: object | undefined | null, keys: readonly string[]): boolean {
-	if (!obj) return false;
-	const rec = obj as Dict;
-	return keys.some((key) => rec[key] !== undefined);
-}
+const hasAnyDefinedKey = (obj: object | undefined | null, keys: readonly string[]): boolean =>
+	Boolean(obj && keys.some((key) => (obj as Dict)[key] !== undefined));
 
-function hasPriorityValues(priority: PriorityConfig | undefined): boolean {
-	return Boolean(priority && Object.values(priority).some((v) => v !== undefined));
-}
+const hasPriorityValues = (priority: PriorityConfig | undefined): boolean =>
+	Boolean(priority && Object.values(priority).some((v) => v !== undefined));
 
-function hasTranslationOverrides(translation: TranslationOverride | undefined): boolean {
-	return Boolean(
+const hasTranslationOverrides = (translation: TranslationOverride | undefined): boolean =>
+	Boolean(
 		translation &&
 		(hasAnyDefinedKey(translation, TRANSLATION_SCALAR_KEYS) ||
 			hasAnyDefinedKey(translation.fields, TRANSLATION_FIELD_KEYS)),
 	);
-}
 
-function hasMetadataRulesOverrides(metadata: MetadataOverride | undefined): boolean {
-	return Boolean(
-		metadata &&
-		(metadata.ignore_genres !== undefined ||
-			metadata.required_fields !== undefined ||
-			hasAnyDefinedKey(metadata.actress_database, METADATA_ALLOWLISTED.actress_database) ||
-			hasAnyDefinedKey(metadata.tag_database, METADATA_ALLOWLISTED.tag_database)),
+const hasMetadataRulesOverrides = (m: MetadataOverride | undefined): boolean =>
+	Boolean(
+		m &&
+		(hasAnyDefinedKey(m, METADATA_SIMPLE_KEYS) ||
+			hasAnyDefinedKey(m.actress_database, METADATA_ALLOWLISTED.actress_database) ||
+			hasAnyDefinedKey(m.tag_database, METADATA_ALLOWLISTED.tag_database)),
 	);
-}
 
 function hasScraperOverrides(scrapers: ScrapersOverride | undefined): boolean {
 	if (!scrapers) return false;
@@ -688,8 +591,7 @@ function hasScraperOverrides(scrapers: ScrapersOverride | undefined): boolean {
 		Object.values(scrapers.overrides).some(
 			(ov) =>
 				ov &&
-				(ov.enabled !== undefined ||
-					ov.language !== undefined ||
+				(hasAnyDefinedKey(ov, ['enabled', 'language']) ||
 					(ov.extra &&
 						Object.entries(ov.extra).some(
 							([k, v]) => ALLOWED_SCRAPER_EXTRA_KEY_SET.has(k) && v !== undefined,
@@ -762,6 +664,7 @@ export function isSubsectionOverridden(
 export function getOverriddenSectionNames(
 	overrides: ProfileOverrides | null | undefined,
 ): ProfileSectionName[] {
-	if (!overrides) return [];
-	return PROFILE_SECTION_ORDER.filter((section) => isProfileSectionOverridden(overrides, section));
+	return overrides
+		? PROFILE_SECTION_ORDER.filter((s) => isProfileSectionOverridden(overrides, s))
+		: [];
 }

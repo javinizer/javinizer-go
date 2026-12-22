@@ -25,23 +25,32 @@
 	let searchError = $state('');
 	let error = $state('');
 	let dumpEnabled = $state(true);
+	let polling = $state(false);
+	let clearing = $state(false);
+	let showClearConfirm = $state(false);
+	let fileInput = $state<HTMLInputElement | null>(null);
 	let statusRequestVersion = 0;
 	let dumpOperationVersion = 0;
 	let disposed = false;
 
-	let wsState = $state<{ messages: { job_id: string; progress: number; message: string; status: string; error?: string }[] }>({
-		messages: [],
-	});
-	$effect(() => {
-		const unsub = websocketStore.subscribe((s) => {
-			wsState.messages = s.messages.filter((m) => m.job_id === 'r18dev-dump-download');
-		});
-		return unsub;
-	});
+	let wsState = $state<{ messages: { job_id: string; progress: number; message: string; status: string; error?: string }[] }>({ messages: [] });
+	$effect(() => websocketStore.subscribe((s) => {
+		wsState.messages = s.messages.filter((msg) => msg.job_id === 'r18dev-dump-download');
+	}));
 
-	let downloadProgress = $derived(
-		wsState.messages.length > 0 ? wsState.messages[wsState.messages.length - 1] : null,
-	);
+	const downloadProgress = $derived(wsState.messages.at(-1) ?? null);
+	const isIndeterminate = $derived(!downloadProgress || downloadProgress.progress <= 0 || downloadProgress.message !== 'downloading');
+	const barWidth = $derived(isIndeterminate ? 0 : (downloadProgress?.progress ?? 0));
+	const btnBase = 'inline-flex items-center gap-2 text-sm font-medium rounded-md disabled:opacity-50 disabled:cursor-not-allowed';
+	const btnPrimary = `${btnBase} bg-primary text-primary-foreground hover:bg-primary/90`;
+	const btnOutline = `${btnBase} border border-input bg-background hover:bg-accent`;
+
+	const formatDumpError = (s: DumpStatus, fallback?: string) => {
+		const text = fallback || s.last_error || '';
+		return text && s.last_error_kind ? `[${s.last_error_kind}] ${text}` : text;
+	};
+
+	const stopPolling = () => { downloading = false; polling = false; };
 
 	async function fetchStatus(restoreCompletedError = false) {
 		const requestVersion = ++statusRequestVersion;
@@ -52,18 +61,14 @@
 			const nextStatus = await api.r18dev.getDumpStatus();
 			if (requestVersion !== statusRequestVersion || operationVersion !== dumpOperationVersion) return;
 			status = nextStatus;
-			dumpEnabled = status.enabled;
+			dumpEnabled = nextStatus.enabled;
 			if (restoreCompletedError && !downloading && !polling) {
-				downloadError = !status.running && status.last_error
-					? status.last_error_kind
-						? `[${status.last_error_kind}] ${status.last_error}`
-						: status.last_error
-					: '';
+				downloadError = !nextStatus.running && nextStatus.last_error ? formatDumpError(nextStatus) : '';
 			}
-			if (status.running && !downloading && !polling) {
+			if (nextStatus.running && !downloading && !polling) {
 				downloadError = '';
 				downloading = true;
-				pollDownloadProgress();
+				void pollDownloadProgress();
 			}
 			return nextStatus;
 		} catch (e) {
@@ -75,55 +80,36 @@
 		}
 	}
 
-	async function download(updateOnly = false) {
+	async function startDumpOp(action: () => Promise<unknown>, fallbackErr: () => string) {
 		dumpOperationVersion++;
 		downloading = true;
 		downloadError = '';
 		websocketStore.clearMessages('r18dev-dump-download');
 		try {
-			await api.r18dev.downloadDump(updateOnly);
+			await action();
 			await pollDownloadProgress();
 		} catch (e) {
-			downloadError = getErrorMessage(e, m.settings_r18dev_download_failed_generic());
+			downloadError = getErrorMessage(e, fallbackErr());
 			downloading = false;
 		}
 	}
 
-	let polling = $state(false);
-	let fileInput = $state<HTMLInputElement | null>(null);
-
-	async function upload(file: File) {
-		dumpOperationVersion++;
-		downloadError = '';
-		downloading = true;
-		websocketStore.clearMessages('r18dev-dump-download');
-		try {
-			await api.r18dev.uploadDump(file);
-			await pollDownloadProgress();
-		} catch (e) {
-			downloadError = getErrorMessage(e, m.settings_r18dev_upload_failed());
-			downloading = false;
-		}
-	}
+	const download = (updateOnly = false) =>
+		startDumpOp(() => api.r18dev.downloadDump(updateOnly), m.settings_r18dev_download_failed_generic);
 
 	function chooseFile(event: Event) {
 		const input = event.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
-		input.value = ''; // allow re-picking the same file
-		if (file) upload(file);
+		input.value = '';
+		if (file) void startDumpOp(() => api.r18dev.uploadDump(file), m.settings_r18dev_upload_failed);
 	}
 
 	async function pollDownloadProgress() {
 		if (disposed) return;
 		polling = true;
-		const wasPresent = status?.present ?? false;
-		const prevImportedAt = status?.imported_at ?? '';
-		const prevSourceDate = status?.source_date ?? '';
-		const pollIntervalMs = 3000;
 		let ignoredTerminalFrame = status?.running ? downloadProgress : null;
-		for (;;) {
-			if (!polling) return; // stopped by component unmount
-			await new Promise((r) => setTimeout(r, pollIntervalMs));
+		while (polling) {
+			await new Promise((r) => setTimeout(r, 3000));
 			if (!polling) return;
 			const terminalFrame = downloadProgress;
 			if (terminalFrame && terminalFrame !== ignoredTerminalFrame) {
@@ -135,15 +121,12 @@
 						ignoredTerminalFrame = terminalFrame;
 						continue;
 					}
-					downloading = false;
-					polling = false;
+					stopPolling();
 					if (refreshedStatus.last_error || wsStatus === 'error') {
-						const kind = refreshedStatus.last_error_kind;
-						const text =
-							terminalFrame.error ||
-							refreshedStatus.last_error ||
-							m.settings_r18dev_download_failed_msg();
-						downloadError = kind ? `[${kind}] ${text}` : text;
+						downloadError = formatDumpError(
+							refreshedStatus,
+							terminalFrame.error || refreshedStatus.last_error || m.settings_r18dev_download_failed_msg(),
+						);
 					}
 					return;
 				}
@@ -155,68 +138,27 @@
 				if (requestVersion !== statusRequestVersion || operationVersion !== dumpOperationVersion) continue;
 				status = s;
 				loading = false;
-				if (s.running) continue;
-				if (!s.running && s.last_error) {
-					downloadError = s.last_error_kind
-						? `[${s.last_error_kind}] ${s.last_error}`
-						: s.last_error;
-					downloading = false;
-					polling = false;
+				if (!s.running) {
+					if (s.last_error) downloadError = formatDumpError(s);
+					stopPolling();
 					return;
 				}
-				if (!wasPresent && s.present) {
-					downloading = false;
-					polling = false;
-					return;
-				}
-			if (!s.running) {
-					if (s.last_error) {
-						downloadError = s.last_error_kind
-							? `[${s.last_error_kind}] ${s.last_error}`
-							: s.last_error;
-					}
-					downloading = false;
-					polling = false;
-					return;
-				}
-				if (wasPresent && s.imported_at && s.imported_at !== prevImportedAt) {
-					downloading = false;
-					polling = false;
-					return;
-				}
-				if (wasPresent && s.source_date && s.source_date !== prevSourceDate) {
-					downloading = false;
-					polling = false;
-					return;
-				}
-				if (wasPresent && downloadProgress) {
-					const wsStatus = downloadProgress.message || downloadProgress.status;
-					if (wsStatus === 'done') {
-						downloading = false;
-						polling = false;
-						return;
-					}
-				}
-			} catch {
-			}
+			} catch {}
 		}
-		downloading = false;
-		polling = false;
+		stopPolling();
 	}
 
 	async function search() {
-		if (!searchQuery.trim()) return;
+		const q = searchQuery.trim();
+		if (!q) return;
 		searchError = '';
 		searchResult = null;
 		try {
-			searchResult = await api.r18dev.searchDump(searchQuery.trim());
+			searchResult = await api.r18dev.searchDump(q);
 		} catch (e) {
 			searchError = getErrorMessage(e, m.settings_r18dev_search_failed());
 		}
 	}
-
-	let clearing = $state(false);
-	let showClearConfirm = $state(false);
 
 	async function clearDump() {
 		dumpOperationVersion++;
@@ -254,37 +196,40 @@
 	function progressPhase(): string {
 		if (!downloadProgress) return downloading ? m.common_starting() : '';
 		const msg = downloadProgress.message || downloadProgress.status;
-		if (msg === 'downloading') return m.settings_r18dev_phase_downloading();
-		if (msg === 'importing') return m.settings_r18dev_phase_importing();
-		if (msg === 'done') return m.settings_r18dev_phase_complete();
-		if (msg === 'error') return m.settings_r18dev_phase_failed();
-		return msg;
+		const phases: Record<string, () => string> = {
+			downloading: m.settings_r18dev_phase_downloading,
+			importing: m.settings_r18dev_phase_importing,
+			done: m.settings_r18dev_phase_complete,
+			error: m.settings_r18dev_phase_failed,
+		};
+		return phases[msg]?.() ?? msg;
 	}
 
-	let isIndeterminate = $derived(
-		!downloadProgress ||
-		downloadProgress.progress <= 0 ||
-		(downloadProgress.message !== 'downloading'),
-	);
-	let barWidth = $derived(
-		isIndeterminate ? 0 : (downloadProgress?.progress ?? 0),
-	);
-
 	$effect(() => {
-		fetchStatus(true);
+		void fetchStatus(true);
 		return () => { disposed = true; statusRequestVersion++; polling = false; };
 	});
 </script>
 
-<input
-	type="file"
-	accept=".db,.gz"
-	class="hidden"
-	bind:this={fileInput}
-	onchange={chooseFile}
-	aria-hidden="true"
-	tabindex="-1"
-/>
+{#snippet downloadProgressBar()}
+	<div class="space-y-2">
+		<div class="flex items-center gap-2 text-sm text-muted-foreground">
+			<RefreshCw class="h-4 w-4 animate-spin"></RefreshCw>
+			{progressPhase()}
+		</div>
+		<div class="w-full bg-muted rounded-full h-2 overflow-hidden">
+			<div
+				class="bg-primary h-full rounded-full transition-[width] duration-300 ease-out {isIndeterminate ? 'r18dev-progress-indeterminate' : ''}"
+				style={isIndeterminate ? '' : `width: ${barWidth}%`}
+			></div>
+		</div>
+		{#if !isIndeterminate && downloadProgress}
+			<div class="text-xs text-muted-foreground text-right">{Math.round(downloadProgress.progress)}%</div>
+		{/if}
+	</div>
+{/snippet}
+
+<input type="file" accept=".db,.gz" class="hidden" bind:this={fileInput} onchange={chooseFile} aria-hidden="true" tabindex="-1" />
 
 <SettingsSection title={m.settings_r18dev_title()} description={m.settings_r18dev_desc()} defaultExpanded={false}>
 	<div class="flex items-center justify-between mb-4">
@@ -337,248 +282,127 @@
 
 	{#if loading}
 		<div class="flex items-center gap-2 text-sm text-muted-foreground py-4">
-			<RefreshCw class="h-4 w-4 animate-spin"></RefreshCw>
-			{m.settings_r18dev_loading()}
+			<RefreshCw class="h-4 w-4 animate-spin"></RefreshCw>{m.settings_r18dev_loading()}
 		</div>
 	{:else if error || (!status && downloadError)}
 		<div class="flex items-center gap-2 text-sm text-destructive py-4">
-			<AlertCircle class="h-4 w-4"></AlertCircle>
-			{error || downloadError}
+			<AlertCircle class="h-4 w-4"></AlertCircle>{error || downloadError}
 		</div>
 	{:else if status}
-		{#if status.present}
-			<div class="space-y-4">
+		<div class="space-y-4">
+			{#if status.present}
 				<div class="flex items-center gap-2 text-sm text-green-600 dark:text-green-400">
-					<CheckCircle class="h-4 w-4"></CheckCircle>
-					{m.settings_r18dev_present()}
+					<CheckCircle class="h-4 w-4"></CheckCircle>{m.settings_r18dev_present()}
 				</div>
-
 				{#if !status.enabled}
 					<div class="flex items-center gap-2 text-sm text-amber-600 dark:text-amber-400">
-						<AlertCircle class="h-4 w-4"></AlertCircle>
-						{m.settings_r18dev_disabled_warn()}
+						<AlertCircle class="h-4 w-4"></AlertCircle>{m.settings_r18dev_disabled_warn()}
 					</div>
 				{/if}
-
 				<dl class="grid grid-cols-2 gap-2 text-sm">
-					<div>
-						<dt class="text-muted-foreground">{m.settings_r18dev_rows()}</dt>
-						<dd class="font-medium">{#if status.row_count}{formatNumber(status.row_count)}{:else}—{/if}</dd>
-					</div>
-					<div>
-						<dt class="text-muted-foreground">{m.common_size()}</dt>
-						<dd class="font-medium">{#if status.size_bytes}{formatBytes(status.size_bytes)}{:else}—{/if}</dd>
-					</div>
-					<div>
-						<dt class="text-muted-foreground">{m.settings_r18dev_source_date()}</dt>
-						<dd class="font-medium">{status.source_date || '—'}</dd>
-					</div>
-					<div>
-						<dt class="text-muted-foreground">{m.settings_r18dev_imported_at()}</dt>
-						<dd class="font-medium">{status.imported_at ? formatDateTime(status.imported_at) : '—'}</dd>
-					</div>
+					{#each [
+						{ label: m.settings_r18dev_rows(), value: status.row_count ? formatNumber(status.row_count) : '—' },
+						{ label: m.common_size(), value: status.size_bytes ? formatBytes(status.size_bytes) : '—' },
+						{ label: m.settings_r18dev_source_date(), value: status.source_date || '—' },
+						{ label: m.settings_r18dev_imported_at(), value: status.imported_at ? formatDateTime(status.imported_at) : '—' },
+					] as row}
+						<div><dt class="text-muted-foreground">{row.label}</dt><dd class="font-medium">{row.value}</dd></div>
+					{/each}
 				</dl>
-
-				{#if downloadError}
-					<div class="flex items-center gap-2 text-sm text-destructive">
-						<AlertCircle class="h-4 w-4"></AlertCircle>
-						{downloadError}
-					</div>
-				{/if}
-
-				{#if downloading}
-					<div class="space-y-2">
-						<div class="flex items-center gap-2 text-sm text-muted-foreground">
-							<RefreshCw class="h-4 w-4 animate-spin"></RefreshCw>
-							{progressPhase()}
-						</div>
-						<div class="w-full bg-muted rounded-full h-2 overflow-hidden">
-							<div
-								class="bg-primary h-full rounded-full transition-[width] duration-300 ease-out {isIndeterminate ? 'r18dev-progress-indeterminate' : ''}"
-								style={isIndeterminate ? '' : `width: ${barWidth}%`}
-							></div>
-						</div>
-						{#if !isIndeterminate && downloadProgress}
-							<div class="text-xs text-muted-foreground text-right">{Math.round(downloadProgress.progress)}%</div>
-						{/if}
-					</div>
-				{:else}
-					<div class="flex gap-2 pt-2">
-						<button
-							type="button"
-							class="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
-							onclick={() => download(true)}
-							disabled={downloading}
-						>
-							<RefreshCw class="h-4 w-4"></RefreshCw>
-							{m.common_check_updates()}
-						</button>
-						<button
-							type="button"
-							class="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md border border-input bg-background hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed"
-							onclick={() => fileInput?.click()}
-							disabled={downloading || clearing}
-						>
-							<Upload class="h-4 w-4"></Upload>
-							{m.settings_r18dev_upload_dump()}
-						</button>
-						<button
-							type="button"
-							class="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md border border-input bg-background hover:bg-accent"
-							onclick={() => fetchStatus(true)}
-						>
-							<RefreshCw class="h-4 w-4"></RefreshCw>
-							{m.common_refresh()}
-						</button>
-						<button
-							type="button"
-							class="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md border border-destructive/50 text-destructive hover:bg-destructive/10 disabled:opacity-50 disabled:cursor-not-allowed"
-							onclick={() => showClearConfirm = true}
-							disabled={downloading || clearing}
-						>
-							<Trash2 class="h-4 w-4 {clearing ? 'animate-spin' : ''}"></Trash2>
-							{clearing ? m.common_clearing() : m.settings_r18dev_clear_dump()}
-						</button>
-					</div>
-				{/if}
-			</div>
-		{:else}
-			<div class="space-y-4">
-				<div class="flex items-center gap-2 text-sm text-muted-foreground">
-					<Database class="h-4 w-4"></Database>
-					{m.settings_r18dev_absent()}
-				</div>
-
-				{#if downloadError}
-					<div class="flex items-center gap-2 text-sm text-destructive">
-						<AlertCircle class="h-4 w-4"></AlertCircle>
-						{downloadError}
-					</div>
-				{/if}
-
-				{#if downloading}
-					<div class="space-y-2">
-						<div class="flex items-center gap-2 text-sm text-muted-foreground">
-							<RefreshCw class="h-4 w-4 animate-spin"></RefreshCw>
-							{progressPhase()}
-						</div>
-						<div class="w-full bg-muted rounded-full h-2 overflow-hidden">
-							<div
-								class="bg-primary h-full rounded-full transition-[width] duration-300 ease-out {isIndeterminate ? 'r18dev-progress-indeterminate' : ''}"
-								style={isIndeterminate ? '' : `width: ${barWidth}%`}
-							></div>
-						</div>
-						{#if !isIndeterminate && downloadProgress}
-							<div class="text-xs text-muted-foreground text-right">{Math.round(downloadProgress.progress)}%</div>
-						{/if}
-					</div>
 			{:else}
-					<div class="flex gap-2">
-						<button
-							type="button"
-							class="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
-							onclick={() => download(false)}
-							disabled={downloading}
-						>
-							<Download class="h-4 w-4"></Download>
-							{m.settings_r18dev_download_dump()}
-						</button>
-						<button
-							type="button"
-							class="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md border border-input bg-background hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed"
-							onclick={() => fileInput?.click()}
-							disabled={downloading}
-						>
-							<Upload class="h-4 w-4"></Upload>
-							{m.settings_r18dev_upload_dump()}
-						</button>
-					</div>
-				{/if}
-			</div>
-		{/if}
-
-		{#if status?.present}
-		<div class="border-t border-border mt-4 pt-4">
-			<h4 class="text-sm font-medium mb-2">{m.settings_r18dev_search_heading()}</h4>
-			<div class="flex gap-2">
-				<input
-					type="text"
-					bind:value={searchQuery}
-					placeholder={m.settings_r18dev_search_placeholder()}
-					class="flex-1 px-3 py-2 text-sm rounded-md border border-input bg-background"
-					onkeydown={(e) => e.key === 'Enter' && search()}
-				/>
-				<button
-					type="button"
-					class="inline-flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-md border border-input bg-background hover:bg-accent"
-					onclick={search}
-				>
-					<Search class="h-4 w-4"></Search>
-					{m.common_search()}
-				</button>
-			</div>
-			{#if searchResult}
-				<div class="mt-2 p-2 rounded-md bg-muted text-sm">
-					{#if searchResult.state === 'no_dvd_id'}
-						<span class="text-muted-foreground">{m.settings_r18dev_search_no_dvd_id()}</span>
-						{#if searchResult.matches?.length}
-							<ul class="mt-1 space-y-0.5">
-								{#each searchResult.matches as match (match.content_id)}
-									<li>
-										<span class="font-mono">{match.content_id}</span>
-										<span class="text-muted-foreground">
-											{match.release_date}{match.release_date && match.service_code ? ' · ' : ''}{match.service_code}
-										</span>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-					{:else if searchResult.content_id}
-						<span class="text-muted-foreground">{m.settings_r18dev_search_content_id()}</span>
-						<span class="font-mono">{searchResult.content_id}</span>
-					{:else if searchResult.dvd_id}
-						<span class="text-muted-foreground">{m.settings_r18dev_search_dvd_id()}</span>
-						<span class="font-mono">{searchResult.dvd_id}</span>
-					{:else}
-						<span class="text-muted-foreground">{m.settings_r18dev_search_no_match()}</span>
-					{/if}
+				<div class="flex items-center gap-2 text-sm text-muted-foreground">
+					<Database class="h-4 w-4"></Database>{m.settings_r18dev_absent()}
 				</div>
 			{/if}
-			{#if searchError}
-				<div class="mt-2 text-sm text-destructive">{searchError}</div>
+
+			{#if downloadError}
+				<div class="flex items-center gap-2 text-sm text-destructive">
+					<AlertCircle class="h-4 w-4"></AlertCircle>{downloadError}
+				</div>
+			{/if}
+
+			{#if downloading}
+				{@render downloadProgressBar()}
+			{:else if status.present}
+				<div class="flex gap-2 pt-2">
+					<button type="button" class="{btnPrimary} px-3 py-2" onclick={() => download(true)} disabled={downloading}>
+						<RefreshCw class="h-4 w-4"></RefreshCw>{m.common_check_updates()}
+					</button>
+					<button type="button" class="{btnOutline} px-3 py-2" onclick={() => fileInput?.click()} disabled={downloading || clearing}>
+						<Upload class="h-4 w-4"></Upload>{m.settings_r18dev_upload_dump()}
+					</button>
+					<button type="button" class="{btnOutline} px-3 py-2" onclick={() => fetchStatus(true)}>
+						<RefreshCw class="h-4 w-4"></RefreshCw>{m.common_refresh()}
+					</button>
+					<button type="button" class="{btnBase} px-3 py-2 border border-destructive/50 text-destructive hover:bg-destructive/10" onclick={() => (showClearConfirm = true)} disabled={downloading || clearing}>
+						<Trash2 class="h-4 w-4 {clearing ? 'animate-spin' : ''}"></Trash2>
+						{clearing ? m.common_clearing() : m.settings_r18dev_clear_dump()}
+					</button>
+				</div>
+			{:else}
+				<div class="flex gap-2">
+					<button type="button" class="{btnPrimary} px-4 py-2" onclick={() => download(false)} disabled={downloading}>
+						<Download class="h-4 w-4"></Download>{m.settings_r18dev_download_dump()}
+					</button>
+					<button type="button" class="{btnOutline} px-4 py-2" onclick={() => fileInput?.click()} disabled={downloading}>
+						<Upload class="h-4 w-4"></Upload>{m.settings_r18dev_upload_dump()}
+					</button>
+				</div>
 			{/if}
 		</div>
+
+		{#if status.present}
+			<div class="border-t border-border mt-4 pt-4">
+				<h4 class="text-sm font-medium mb-2">{m.settings_r18dev_search_heading()}</h4>
+				<div class="flex gap-2">
+					<input
+						type="text"
+						bind:value={searchQuery}
+						placeholder={m.settings_r18dev_search_placeholder()}
+						class="flex-1 px-3 py-2 text-sm rounded-md border border-input bg-background"
+						onkeydown={(e) => e.key === 'Enter' && search()}
+					/>
+					<button type="button" class="inline-flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-md border border-input bg-background hover:bg-accent" onclick={search}>
+						<Search class="h-4 w-4"></Search>{m.common_search()}
+					</button>
+				</div>
+				{#if searchResult}
+					<div class="mt-2 p-2 rounded-md bg-muted text-sm">
+						{#if searchResult.state === 'no_dvd_id'}
+							<span class="text-muted-foreground">{m.settings_r18dev_search_no_dvd_id()}</span>
+							{#if searchResult.matches?.length}
+								<ul class="mt-1 space-y-0.5">
+									{#each searchResult.matches as match (match.content_id)}
+										<li>
+											<span class="font-mono">{match.content_id}</span>
+											<span class="text-muted-foreground">{match.release_date}{match.release_date && match.service_code ? ' · ' : ''}{match.service_code}</span>
+										</li>
+									{/each}
+								</ul>
+							{/if}
+						{:else if searchResult.content_id}
+							<span class="text-muted-foreground">{m.settings_r18dev_search_content_id()}</span><span class="font-mono">{searchResult.content_id}</span>
+						{:else if searchResult.dvd_id}
+							<span class="text-muted-foreground">{m.settings_r18dev_search_dvd_id()}</span><span class="font-mono">{searchResult.dvd_id}</span>
+						{:else}
+							<span class="text-muted-foreground">{m.settings_r18dev_search_no_match()}</span>
+						{/if}
+					</div>
+				{/if}
+				{#if searchError}<div class="mt-2 text-sm text-destructive">{searchError}</div>{/if}
+			</div>
 		{/if}
 	{:else}
 		<p class="text-sm text-muted-foreground">{m.settings_r18dev_unable_load()}</p>
 	{/if}
 
-	<Modal
-		show={showClearConfirm}
-		onClose={() => { if (!clearing) showClearConfirm = false; }}
-		maxWidthClass="max-w-sm"
-		ariaLabelledBy="r18dev-clear-confirm-title"
-		closeOnEscape={true}
-		canCloseEscape={() => !clearing}
-	>
+	<Modal show={showClearConfirm} onClose={() => { if (!clearing) showClearConfirm = false; }} maxWidthClass="max-w-sm" ariaLabelledBy="r18dev-clear-confirm-title" closeOnEscape={true} canCloseEscape={() => !clearing}>
 		<div class="bg-card border border-border rounded-lg p-6">
 			<h3 id="r18dev-clear-confirm-title" class="text-lg font-semibold mb-2">{m.settings_r18dev_clear_confirm_title()}</h3>
-			<p class="text-sm text-muted-foreground mb-4">
-				{m.settings_r18dev_clear_confirm_desc()}
-			</p>
+			<p class="text-sm text-muted-foreground mb-4">{m.settings_r18dev_clear_confirm_desc()}</p>
 			<div class="flex justify-end gap-2">
-				<button
-					type="button"
-					class="inline-flex items-center px-3 py-2 text-sm font-medium rounded-md border border-input bg-background hover:bg-accent"
-					onclick={() => showClearConfirm = false}
-					disabled={clearing}
-				>{m.common_cancel()}</button>
-				<button
-					type="button"
-					class="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50 disabled:cursor-not-allowed"
-					onclick={clearDump}
-					disabled={clearing}
-				>
+				<button type="button" class="{btnOutline} px-3 py-2" onclick={() => (showClearConfirm = false)} disabled={clearing}>{m.common_cancel()}</button>
+				<button type="button" class="{btnBase} px-3 py-2 bg-destructive text-destructive-foreground hover:bg-destructive/90" onclick={clearDump} disabled={clearing}>
 					{#if clearing}<RefreshCw class="h-4 w-4 animate-spin"></RefreshCw>{:else}<Trash2 class="h-4 w-4"></Trash2>{/if}
 					{clearing ? m.common_clearing() : m.settings_r18dev_clear_dump()}
 				</button>
@@ -593,7 +417,6 @@
 		width: 40%;
 		animation: r18dev-indeterminate-slide 1.4s ease-in-out infinite;
 	}
-
 	@keyframes r18dev-indeterminate-slide {
 		0% { transform: translateX(-100%); }
 		100% { transform: translateX(250%); }

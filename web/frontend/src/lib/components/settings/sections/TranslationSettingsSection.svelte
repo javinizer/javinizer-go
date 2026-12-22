@@ -43,42 +43,21 @@
 		translationModelOptions
 	}: Props = $props();
 	const translationEnabled = $derived(config?.metadata?.translation?.enabled ?? false);
-
-	let deeplUsage: DeepLUsageResponse | null = $state<DeepLUsageResponse | null>(null);
+	let deeplUsage = $state<DeepLUsageResponse | null>(null);
 	let fetchingDeepLUsage = $state(false);
 	let deeplUsageError = $state<string | null>(null);
 	let advancedExpanded = $state(false);
-
 	const usagePercentage = $derived(
 		deeplUsage && deeplUsage.character_limit > 0
 			? (deeplUsage.character_count / deeplUsage.character_limit) * 100
 			: 0
 	);
-
-	function ensureTranslation(): TranslationConfigType {
-		if (!config.metadata.translation) {
-			config.metadata.translation = {} as TranslationConfigType;
-		}
-		return config.metadata.translation;
-	}
-
+	const fieldsetClass = $derived(`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`);
+	const ensureTranslation = () => ((config.metadata.translation ??= {} as TranslationConfigType));
 	type LLMProviderKey = 'openai' | 'openai_compatible' | 'anthropic';
-
-	function ensureProvider<K extends LLMProviderKey | 'deepl' | 'google'>(
-		key: K
-	): NonNullable<TranslationConfigType[K]> {
-		const t = ensureTranslation();
-		if (!t[key]) {
-			t[key] = {} as NonNullable<TranslationConfigType[K]>;
-		}
-		return t[key] as NonNullable<TranslationConfigType[K]>;
-	}
-
-	function ensureFields() {
-		const t = ensureTranslation();
-		if (!t.fields) t.fields = {};
-		return t.fields;
-	}
+	const ensureProvider = <K extends LLMProviderKey | 'deepl' | 'google'>(key: K) =>
+		((ensureTranslation()[key] ??= {} as NonNullable<TranslationConfigType[K]>) as NonNullable<TranslationConfigType[K]>);
+	const ensureFields = () => (ensureTranslation().fields ??= {});
 
 	const llmProviders: {
 		provider: 'openai' | 'openai-compatible' | 'anthropic';
@@ -186,7 +165,7 @@
 			}}
 		/>
 
-		<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
+		<fieldset disabled={!translationEnabled} class={fieldsetClass}>
 			<FormSelect
 				id="translation-provider"
 				label={m.settings_translation_provider_label()}
@@ -209,7 +188,7 @@
 			{@const p = activeLLMProvider}
 			{@const cfg = config.metadata.translation?.[p.key]}
 			<SettingsSubsection title={p.subsectionTitle()}>
-				<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
+				<fieldset disabled={!translationEnabled} class={fieldsetClass}>
 					<FormTextInput
 						label={m.settings_translation_base_url_label()}
 						description={p.baseUrlDesc()}
@@ -269,7 +248,7 @@
 			</SettingsSubsection>
 		{:else if config.metadata.translation?.provider === 'deepl'}
 			<SettingsSubsection title={m.settings_translation_deepl_subsection()}>
-				<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
+				<fieldset disabled={!translationEnabled} class={fieldsetClass}>
 					<FormSelect
 						id="deepl-mode"
 						label={m.common_mode()}
@@ -361,7 +340,7 @@
 			</SettingsSubsection>
 		{:else if config.metadata.translation?.provider === 'google'}
 			<SettingsSubsection title={m.settings_translation_google_subsection()}>
-				<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
+				<fieldset disabled={!translationEnabled} class={fieldsetClass}>
 					<FormSelect
 						id="google-mode"
 						label={m.common_mode()}
@@ -401,7 +380,7 @@
 
 	<SettingsSubsection title={m.settings_translation_options_subsection()} isCollapsible={!profileMode} isExpanded={profileMode || advancedExpanded} onToggle={() => advancedExpanded = !advancedExpanded}>
 		{#if profileMode || advancedExpanded}
-			<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
+			<fieldset disabled={!translationEnabled} class={fieldsetClass}>
 				<FormTextInput
 					label={m.settings_translation_source_language_label()}
 					description={m.settings_translation_source_language_desc()}

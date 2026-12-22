@@ -6,6 +6,7 @@
 	import { CircleAlert, LoaderCircle, X, Plus, Check, Star } from 'lucide-svelte';
 	import NfoDiffBadge from './NfoDiffBadge.svelte';
 	import { buildDisplayTitlePreviewSignature } from '$lib/utils/display-title-preview';
+	import { formatSourceLabel } from '$lib/utils/source-label';
 
 	interface Props {
 		movie: Movie;
@@ -104,13 +105,8 @@
 	function sourceText(...fieldKeys: string[]): string | null {
 		if (!showFieldSources || !fieldSources) return null;
 		for (const fieldKey of fieldKeys) {
-			const source = fieldSources[fieldKey]?.trim();
-			if (!source) continue;
-			const normalized = source.toLowerCase();
-			if (normalized === 'nfo') return m.common_source_via_nfo();
-			if (normalized === 'merged') return m.common_source_via_merged();
-			if (normalized === 'empty') return m.common_source_empty();
-			return m.common_source_via({ source });
+			const label = formatSourceLabel(fieldSources[fieldKey]);
+			if (label) return label;
 		}
 		return null;
 	}

@@ -5,6 +5,7 @@
 	import { ImageOff } from 'lucide-svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import ActressRowActions from './ActressRowActions.svelte';
+	import ActressSelectCheckbox from './ActressSelectCheckbox.svelte';
 	import type { ActressViewProps } from './actress-view-props';
 	import * as m from '$lib/paraglide/messages';
 
@@ -30,14 +31,7 @@
 			<Card class="p-3 h-full {isSelected(actress) ? 'ring-2 ring-primary' : ''}">
 				<div class="flex items-start gap-3 h-full">
 					<div class="pt-1">
-						<input
-							type="checkbox"
-							checked={isSelected(actress)}
-							disabled={!actress.id}
-							onchange={() => onToggleSelection(actress)}
-							aria-label={m.actresses_select_for_merge_aria()}
-							class="rounded border-input"
-						/>
+						<ActressSelectCheckbox {actress} checked={isSelected(actress)} onToggle={onToggleSelection} />
 					</div>
 					{#if actress.thumb_url}
 						<img

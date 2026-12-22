@@ -7,7 +7,7 @@
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import { canCorrectSourceName, sourceCastNames } from '$lib/utils/source-cast';
 	import SourceNameCorrectionModal from './SourceNameCorrectionModal.svelte';
-	import { createConfigQuery } from '$lib/query/queries';
+	import { createActressNamePrefs } from '$lib/utils/actress-prefs.svelte';
 	import * as m from '$lib/paraglide/messages';
 
 	interface FieldDef {
@@ -50,12 +50,9 @@
 		}
 	];
 
-	const configQuery = createConfigQuery();
-	let firstNameOrder = $derived(configQuery.data?.output?.first_name_order ?? false);
-	let japaneseNames = $derived(
-		(configQuery.data?.output?.actress_language_ja ?? false) ||
-		(configQuery.data?.metadata?.nfo?.actress_language_ja ?? false)
-	);
+	const actressPrefs = createActressNamePrefs();
+	let firstNameOrder = $derived(actressPrefs.firstNameOrder);
+	let japaneseNames = $derived(actressPrefs.japaneseNames);
 
 	interface Props {
 		show: boolean;

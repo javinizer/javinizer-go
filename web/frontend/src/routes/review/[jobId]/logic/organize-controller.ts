@@ -89,12 +89,12 @@ interface OrganizeControllerDeps {
 	redirectDelayMs?: number;
 }
 
+const KNOWN_VIDEO_OUTCOMES = new Set(['skipped', 'replaced', 'installed', 'same-file']);
+
 function acceptedGeneration(response: unknown): number | undefined {
 	if (!response || typeof response !== 'object' || !('apply_generation' in response)) return;
-	const generation = response.apply_generation;
-	return typeof generation === 'number' && Number.isSafeInteger(generation) && generation > 0
-		? generation
-		: undefined;
+	const g = response.apply_generation;
+	return typeof g === 'number' && Number.isSafeInteger(g) && g > 0 ? g : undefined;
 }
 
 function getOrganizeRequestOptions(operation: OrganizeOperation): {
@@ -111,12 +111,12 @@ function getOrganizeEligibleFilePaths(batchJob: BatchJobResponse | null): string
 	if (!batchJob) return [];
 	const excluded = batchJob.excluded || {};
 	return Object.entries(batchJob.results || {})
-		.filter(
-			([filePath, result]) =>
-				!excluded[filePath] && result.status === 'completed' && !!result.movie,
-		)
-		.map(([filePath]) => filePath);
+		.filter(([fp, r]) => !excluded[fp] && r.status === 'completed' && !!r.movie)
+		.map(([fp]) => fp);
 }
+
+const videoOutcomeStatus = (outcome?: string) =>
+	outcome === 'skipped' ? 'skipped' : outcome === 'replaced' ? 'replaced' : 'success';
 
 export function createOrganizeController(deps: OrganizeControllerDeps) {
 	const pollIntervalMs = deps.pollIntervalMs ?? 1500;
@@ -131,254 +131,6 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 	let organizeCompletionTimer: ReturnType<typeof setTimeout> | null = null;
 	let organizeRedirectTimer: ReturnType<typeof setTimeout> | null = null;
 
-	function clearOrganizePollTimer() {
-		if (organizePollTimer !== null) {
-			clearTimeout(organizePollTimer);
-			organizePollTimer = null;
-		}
-	}
-
-	function clearOrganizeCompletionTimer() {
-		if (organizeCompletionTimer !== null) {
-			clearTimeout(organizeCompletionTimer);
-			organizeCompletionTimer = null;
-		}
-		if (organizeRedirectTimer !== null) {
-			clearTimeout(organizeRedirectTimer);
-			organizeRedirectTimer = null;
-		}
-	}
-
-	function updateFileStatus(filePath: string, status: FileStatus) {
-		deps.getFileStatuses().set(filePath, status);
-	}
-
-	function reconcileTerminalResults(job: BatchJobResponse, includeCompleted = true) {
-		const expectedPaths = new Set(deps.getExpectedOrganizeFilePaths());
-		for (const [filePath, result] of Object.entries(job.results ?? {})) {
-			if (job.excluded?.[filePath] || !result.movie || !expectedPaths.has(filePath)) continue;
-			const recoveryWarning =
-				result.recovery_warning ||
-				(activeApplyGeneration !== undefined && job.apply_generation === activeApplyGeneration
-					? deps.getFileStatuses().get(filePath)?.recovery_warning
-					: undefined);
-			if (recoveryWarning) {
-				updateFileStatus(filePath, { status: 'success', recovery_warning: recoveryWarning });
-				deps.recordApplySuccess?.(filePath);
-				forgetRecoveryRetryPath(filePath);
-				continue;
-			}
-			if (result.status === 'failed') {
-				updateFileStatus(filePath, {
-					status: 'failed',
-					error: result.error,
-					error_code: result.error_code,
-				});
-				deps.recordApplyFailure?.(filePath, result.error);
-			} else if (
-				includeCompleted &&
-				result.status === 'completed' &&
-				(deps.getFileStatuses().get(filePath)?.status !== 'failed' ||
-					result.video_outcome === 'skipped' ||
-					result.video_outcome === 'replaced' ||
-					result.video_outcome === 'installed' ||
-					result.video_outcome === 'same-file')
-			) {
-				updateFileStatus(filePath, {
-					status:
-						result.video_outcome === 'skipped'
-							? 'skipped'
-							: result.video_outcome === 'replaced'
-								? 'replaced'
-								: 'success',
-				});
-				deps.recordApplySuccess?.(filePath);
-				forgetRecoveryRetryPath(filePath);
-			}
-		}
-	}
-
-	function finalizeOrganizeSuccess(message?: string) {
-		if (deps.getOrganizeStatus() !== 'organizing' || organizeCompletionTimer !== null) {
-			return;
-		}
-
-		const completedApplyGeneration = activeApplyGeneration;
-		clearOrganizePollTimer();
-		ignoreWebSocketMessages = true;
-		deps.setOrganizeProgress(100);
-
-		organizeCompletionTimer = setTimeout(() => {
-			organizeCompletionTimer = null;
-			if (deps.getOrganizeStatus() !== 'organizing') return;
-
-			deps.setOrganizeStatus('completed');
-			deps.setOrganizing(false);
-
-			if (deps.getFileStatuses().size === 0 && deps.getExpectedOrganizeFilePaths().length > 0) {
-				const statuses = deps.getFileStatuses();
-				for (const filePath of deps.getExpectedOrganizeFilePaths()) {
-					statuses.set(filePath, { status: 'success' });
-				}
-			}
-
-			const failures = Array.from(deps.getFileStatuses().values()).filter(
-				(s) => s.status === 'failed',
-			).length;
-			const skipped = Array.from(deps.getFileStatuses().values()).filter(
-				(s) => s.status === 'skipped',
-			).length;
-			const warnings = Array.from(deps.getFileStatuses().values()).flatMap((s) =>
-				s.recovery_warning ? [s.recovery_warning] : [],
-			);
-			if (warnings.length > 0) {
-				if (failures === 0) deps.clearApplyRecovery?.();
-				deps.toastInfo([...new Set(warnings)].join('\n'), 12000);
-				return; // Keep the warning visible; never auto-redirect or offer re-apply.
-			}
-			if (failures === 0 && skipped > 0) {
-				deps.clearApplyRecovery?.();
-				deps.toastInfo(
-					`${skipped} file(s) skipped; their videos and metadata were left unchanged.`,
-				);
-				return;
-			}
-			if (failures === 0) {
-				deps.clearApplyRecovery?.();
-				const action = deps.getIsUpdateMode() ? 'updated' : 'organized';
-				deps.toastSuccess(
-					message || `All files ${action} successfully! Redirecting in 5 seconds...`,
-					8000,
-				);
-				organizeRedirectTimer = setTimeout(
-					() => deps.navigateBrowse(completedApplyGeneration),
-					redirectDelayMs,
-				);
-			}
-		}, completionDelayMs);
-	}
-
-	function finalizeOrganizeFailure(message: string) {
-		if (deps.getOrganizeStatus() !== 'organizing') return;
-
-		ignoreWebSocketMessages = true;
-		clearOrganizePollTimer();
-		clearOrganizeCompletionTimer();
-		deps.setOrganizeStatus('failed');
-		deps.setOrganizing(false);
-		deps.toastError(message, 7000);
-	}
-
-	function startOrganizeCompletionPolling(
-		operationJobId: string,
-		operationGeneration: number,
-		requestPending: () => boolean = () => false,
-	) {
-		const runToken = ++organizeRunToken;
-		const isActiveRun = () => runToken === organizeRunToken;
-		clearOrganizePollTimer();
-		const startedAt = Date.now();
-		let lastPollError: string | null = null;
-
-		const pollOnce = async () => {
-			if (!isActiveRun()) return;
-			if (
-				deps.isCurrentOperation &&
-				!deps.isCurrentOperation(operationJobId, operationGeneration)
-			) {
-				if (isActiveRun()) clearOrganizePollTimer();
-				return;
-			}
-			if (deps.getOrganizeStatus() !== 'organizing') {
-				clearOrganizePollTimer();
-				return;
-			}
-
-			try {
-				const latestJob = await deps.api.getBatchJob(operationJobId, true);
-				if (!isActiveRun()) return;
-				if (
-					deps.isCurrentOperation &&
-					!deps.isCurrentOperation(operationJobId, operationGeneration)
-				) {
-					if (isActiveRun()) clearOrganizePollTimer();
-					return;
-				}
-				deps.setJob(latestJob, operationJobId, operationGeneration);
-				lastPollError = null;
-				const generationIsCurrent =
-					acceptedApplyGeneration !== undefined &&
-					latestJob.apply_generation === acceptedApplyGeneration;
-				activeApplyGeneration = generationIsCurrent ? acceptedApplyGeneration : undefined;
-
-				const terminalSuccess =
-					latestJob.status === 'completed' ||
-					latestJob.status === 'organized' ||
-					latestJob.status === 'reverted';
-				if (terminalSuccess && !generationIsCurrent) {
-				} else if (terminalSuccess) {
-					reconcileTerminalResults(latestJob);
-					const action = deps.getIsUpdateMode() ? 'Update' : 'Organization';
-					finalizeOrganizeSuccess(`${action} completed successfully! Redirecting in 5 seconds...`);
-					return;
-				}
-
-				if (latestJob.status === 'failed' && generationIsCurrent) {
-					reconcileTerminalResults(latestJob, true);
-					const action = deps.getIsUpdateMode() ? 'update' : 'organization';
-					finalizeOrganizeFailure(`The ${action} job failed.`);
-					return;
-				}
-
-				if (latestJob.status === 'cancelled' && generationIsCurrent) {
-					reconcileTerminalResults(latestJob, true);
-					const action = deps.getIsUpdateMode() ? 'Update' : 'Organization';
-					finalizeOrganizeFailure(`${action} was cancelled.`);
-					return;
-				}
-			} catch (e) {
-				lastPollError = getErrorMessage(e, String(e));
-			}
-
-			if (Date.now() - startedAt >= pollTimeoutMs) {
-				const action = deps.getIsUpdateMode() ? 'Update' : 'Organization';
-				const detail = lastPollError ? ` Last error: ${lastPollError}` : '';
-				finalizeOrganizeFailure(`${action} timed out while waiting for completion.${detail}`);
-				return;
-			}
-
-			if (!isActiveRun()) return;
-			organizePollTimer = setTimeout(() => {
-				void pollOnce();
-			}, pollIntervalMs);
-		};
-
-		if (requestPending()) {
-			organizePollTimer = setTimeout(() => {
-				void pollOnce();
-			}, pollIntervalMs);
-		} else {
-			void pollOnce();
-		}
-		return runToken;
-	}
-
-	function prepareOrganizeRun(extraPaths: string[] = []) {
-		organizeRunToken += 1;
-		ignoreWebSocketMessages = false;
-		activeApplyGeneration = undefined;
-		deps.clearWebSocketMessages();
-		deps.setOrganizeStatus('organizing');
-		deps.setOrganizing(true);
-		deps.setOrganizeProgress(0);
-		deps.getFileStatuses().clear();
-		const eligiblePaths = new Set(getOrganizeEligibleFilePaths(deps.getJob()));
-		for (const filePath of extraPaths) eligiblePaths.add(filePath);
-		deps.setExpectedOrganizeFilePaths(Array.from(eligiblePaths));
-		clearOrganizePollTimer();
-		clearOrganizeCompletionTimer();
-	}
-
 	let lastUpdateOptions: UpdateRequest | undefined;
 	let lastSkipNfo = false;
 	let lastSkipDownload = false;
@@ -390,6 +142,25 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 	let acceptedApplyGeneration: number | undefined;
 	let hasLocalAttempt = false;
 	let lastRecoveryFailedPaths: string[] = [];
+
+	const clearTimer = (t: ReturnType<typeof setTimeout> | null) => {
+		if (t !== null) clearTimeout(t);
+		return null;
+	};
+	const clearOrganizePollTimer = () => {
+		organizePollTimer = clearTimer(organizePollTimer);
+	};
+	const clearOrganizeCompletionTimer = () => {
+		organizeCompletionTimer = clearTimer(organizeCompletionTimer);
+		organizeRedirectTimer = clearTimer(organizeRedirectTimer);
+	};
+	const updateFileStatus = (filePath: string, status: FileStatus) =>
+		deps.getFileStatuses().set(filePath, status);
+	const isStaleOp = (jobId: string, gen: number) =>
+		Boolean(deps.isCurrentOperation && !deps.isCurrentOperation(jobId, gen));
+	const forgetRecoveryRetryPath = (filePath: string) => {
+		lastRecoveryFailedPaths = lastRecoveryFailedPaths.filter((p) => p !== filePath);
+	};
 
 	function hasRetryContext(): boolean {
 		return (
@@ -416,8 +187,243 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 		deps.recordApplyAccepted?.(generation);
 	}
 
-	function forgetRecoveryRetryPath(filePath: string) {
-		lastRecoveryFailedPaths = lastRecoveryFailedPaths.filter((path) => path !== filePath);
+	function reconcileTerminalResults(job: BatchJobResponse) {
+		const expectedPaths = new Set(deps.getExpectedOrganizeFilePaths());
+		const statuses = deps.getFileStatuses();
+		for (const [filePath, result] of Object.entries(job.results ?? {})) {
+			if (job.excluded?.[filePath] || !result.movie || !expectedPaths.has(filePath)) continue;
+			const recoveryWarning =
+				result.recovery_warning ||
+				(activeApplyGeneration !== undefined && job.apply_generation === activeApplyGeneration
+					? statuses.get(filePath)?.recovery_warning
+					: undefined);
+			if (recoveryWarning) {
+				updateFileStatus(filePath, { status: 'success', recovery_warning: recoveryWarning });
+				deps.recordApplySuccess?.(filePath);
+				forgetRecoveryRetryPath(filePath);
+			} else if (result.status === 'failed') {
+				updateFileStatus(filePath, {
+					status: 'failed',
+					error: result.error,
+					error_code: result.error_code,
+				});
+				deps.recordApplyFailure?.(filePath, result.error);
+			} else if (
+				result.status === 'completed' &&
+				(statuses.get(filePath)?.status !== 'failed' ||
+					(result.video_outcome && KNOWN_VIDEO_OUTCOMES.has(result.video_outcome)))
+			) {
+				updateFileStatus(filePath, { status: videoOutcomeStatus(result.video_outcome) });
+				deps.recordApplySuccess?.(filePath);
+				forgetRecoveryRetryPath(filePath);
+			}
+		}
+	}
+
+	function finalizeOrganizeSuccess(message?: string) {
+		if (deps.getOrganizeStatus() !== 'organizing' || organizeCompletionTimer !== null) return;
+		const completedApplyGeneration = activeApplyGeneration;
+		clearOrganizePollTimer();
+		ignoreWebSocketMessages = true;
+		deps.setOrganizeProgress(100);
+
+		organizeCompletionTimer = setTimeout(() => {
+			organizeCompletionTimer = null;
+			if (deps.getOrganizeStatus() !== 'organizing') return;
+
+			deps.setOrganizeStatus('completed');
+			deps.setOrganizing(false);
+
+			const statuses = deps.getFileStatuses();
+			if (statuses.size === 0) {
+				for (const fp of deps.getExpectedOrganizeFilePaths())
+					statuses.set(fp, { status: 'success' });
+			}
+
+			const values = Array.from(statuses.values());
+			const failures = values.filter((s) => s.status === 'failed').length;
+			const skipped = values.filter((s) => s.status === 'skipped').length;
+			const warnings = values.flatMap((s) => (s.recovery_warning ? [s.recovery_warning] : []));
+			if (warnings.length > 0) {
+				if (failures === 0) deps.clearApplyRecovery?.();
+				deps.toastInfo([...new Set(warnings)].join('\n'), 12000);
+				return;
+			}
+			if (failures === 0 && skipped > 0) {
+				deps.clearApplyRecovery?.();
+				deps.toastInfo(
+					`${skipped} file(s) skipped; their videos and metadata were left unchanged.`,
+				);
+				return;
+			}
+			if (failures === 0) {
+				deps.clearApplyRecovery?.();
+				const action = deps.getIsUpdateMode() ? 'updated' : 'organized';
+				deps.toastSuccess(
+					message || `All files ${action} successfully! Redirecting in 5 seconds...`,
+					8000,
+				);
+				organizeRedirectTimer = setTimeout(
+					() => deps.navigateBrowse(completedApplyGeneration),
+					redirectDelayMs,
+				);
+			}
+		}, completionDelayMs);
+	}
+
+	function finalizeOrganizeFailure(message: string) {
+		if (deps.getOrganizeStatus() !== 'organizing') return;
+		ignoreWebSocketMessages = true;
+		clearOrganizePollTimer();
+		clearOrganizeCompletionTimer();
+		deps.setOrganizeStatus('failed');
+		deps.setOrganizing(false);
+		deps.toastError(message, 7000);
+	}
+
+	function startOrganizeCompletionPolling(
+		operationJobId: string,
+		operationGeneration: number,
+		requestPending: () => boolean = () => false,
+	) {
+		const runToken = ++organizeRunToken;
+		const isActiveRun = () => runToken === organizeRunToken;
+		clearOrganizePollTimer();
+		const startedAt = Date.now();
+		let lastPollError: string | null = null;
+
+		const pollOnce = async () => {
+			if (!isActiveRun()) return;
+			if (
+				isStaleOp(operationJobId, operationGeneration) ||
+				deps.getOrganizeStatus() !== 'organizing'
+			) {
+				clearOrganizePollTimer();
+				return;
+			}
+
+			try {
+				const latestJob = await deps.api.getBatchJob(operationJobId, true);
+				if (!isActiveRun()) return;
+				if (isStaleOp(operationJobId, operationGeneration)) {
+					clearOrganizePollTimer();
+					return;
+				}
+				deps.setJob(latestJob, operationJobId, operationGeneration);
+				lastPollError = null;
+				const generationIsCurrent =
+					acceptedApplyGeneration !== undefined &&
+					latestJob.apply_generation === acceptedApplyGeneration;
+				activeApplyGeneration = generationIsCurrent ? acceptedApplyGeneration : undefined;
+
+				if (generationIsCurrent) {
+					const action = deps.getIsUpdateMode() ? 'Update' : 'Organization';
+					if (
+						latestJob.status === 'completed' ||
+						latestJob.status === 'organized' ||
+						latestJob.status === 'reverted'
+					) {
+						reconcileTerminalResults(latestJob);
+						finalizeOrganizeSuccess(
+							`${action} completed successfully! Redirecting in 5 seconds...`,
+						);
+						return;
+					}
+					if (latestJob.status === 'failed' || latestJob.status === 'cancelled') {
+						reconcileTerminalResults(latestJob);
+						finalizeOrganizeFailure(
+							latestJob.status === 'failed'
+								? `The ${action.toLowerCase()} job failed.`
+								: `${action} was cancelled.`,
+						);
+						return;
+					}
+				}
+			} catch (e) {
+				lastPollError = getErrorMessage(e, String(e));
+			}
+
+			if (Date.now() - startedAt >= pollTimeoutMs) {
+				const action = deps.getIsUpdateMode() ? 'Update' : 'Organization';
+				const detail = lastPollError ? ` Last error: ${lastPollError}` : '';
+				finalizeOrganizeFailure(`${action} timed out while waiting for completion.${detail}`);
+				return;
+			}
+
+			if (isActiveRun()) organizePollTimer = setTimeout(() => void pollOnce(), pollIntervalMs);
+		};
+
+		if (requestPending()) organizePollTimer = setTimeout(() => void pollOnce(), pollIntervalMs);
+		else void pollOnce();
+		return runToken;
+	}
+
+	function prepareOrganizeRun(extraPaths: string[] = []) {
+		organizeRunToken += 1;
+		ignoreWebSocketMessages = false;
+		activeApplyGeneration = undefined;
+		deps.clearWebSocketMessages();
+		deps.setOrganizeStatus('organizing');
+		deps.setOrganizing(true);
+		deps.setOrganizeProgress(0);
+		deps.getFileStatuses().clear();
+		const eligiblePaths = new Set(getOrganizeEligibleFilePaths(deps.getJob()));
+		for (const fp of extraPaths) eligiblePaths.add(fp);
+		deps.setExpectedOrganizeFilePaths(Array.from(eligiblePaths));
+		clearOrganizePollTimer();
+		clearOrganizeCompletionTimer();
+	}
+
+	async function runApplyAttempt(
+		operationJobId: string,
+		operationGeneration: number,
+		retryPaths: string[],
+		sendRequest: () => Promise<unknown>,
+		failureLabel: string,
+		onRejected?: () => void,
+	) {
+		prepareOrganizeRun(retryPaths);
+		const operationToken = organizeRunToken;
+		let requestPending = false;
+		let pollingRunToken = operationToken;
+		try {
+			if (deps.getEditedMovies().size > 0) await deps.saveAllEdits();
+			if (operationToken !== organizeRunToken || isStaleOp(operationJobId, operationGeneration))
+				return;
+			requestPending = true;
+			const request = sendRequest();
+			pollingRunToken = startOrganizeCompletionPolling(
+				operationJobId,
+				operationGeneration,
+				() => requestPending,
+			);
+			const response = await request;
+			requestPending = false;
+			if (
+				pollingRunToken !== organizeRunToken ||
+				isStaleOp(operationJobId, operationGeneration) ||
+				deps.getOrganizeStatus() !== 'organizing'
+			) {
+				return;
+			}
+			confirmApplyReceipt(response);
+		} catch (e) {
+			requestPending = false;
+			if (
+				pollingRunToken !== organizeRunToken ||
+				isStaleOp(operationJobId, operationGeneration) ||
+				ignoreWebSocketMessages ||
+				deps.getOrganizeStatus() !== 'organizing'
+			) {
+				return;
+			}
+			revokeRetryContext();
+			deps.setOrganizeStatus('failed');
+			deps.setOrganizing(false);
+			clearOrganizePollTimer();
+			onRejected?.();
+			deps.toastError(getErrorMessage(e, failureLabel), 7000);
+		}
 	}
 
 	async function organizeAll(
@@ -438,13 +444,11 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 		const operation = operationOverride ?? deps.getOrganizeOperation();
 		const effectiveMode = modeOverride ?? deps.getOperationMode();
 		const operationDestination = destinationOverride ?? deps.getDestinationPath();
-		const needsDestination = effectiveMode === 'organize';
-		if (needsDestination && !operationDestination.trim()) {
+		if (effectiveMode === 'organize' && !operationDestination.trim()) {
 			deps.clearApplyRecovery?.();
 			deps.toastError('Please enter a destination path');
 			return;
 		}
-
 		lastSkipNfo = skipNfo ?? false;
 		lastSkipDownload = skipDownload ?? false;
 		lastOrganizeOverrides = structuredClone(overrides);
@@ -455,61 +459,27 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 		lastRecoveryFailedPaths = Array.from(new Set(retryPaths));
 
 		const { copyOnly, linkMode } = getOrganizeRequestOptions(operation);
-		prepareOrganizeRun(retryPaths);
-		const operationToken = organizeRunToken;
-		let requestPending = false;
-		let pollingRunToken = operationToken;
-
-		try {
-			if (deps.getEditedMovies().size > 0) {
-				await deps.saveAllEdits();
-			}
-
-			if (operationToken !== organizeRunToken) return;
-			if (deps.isCurrentOperation && !deps.isCurrentOperation(operationJobId, operationGeneration))
-				return;
-
-			requestPending = true;
-			const request = deps.api.organizeBatchJob(operationJobId, {
-				...(expectedApplyGeneration !== undefined
-					? { expected_apply_generation: expectedApplyGeneration }
-					: {}),
-				destination: operationDestination,
-				copy_only: copyOnly,
-				link_mode: linkMode,
-				operation_mode: effectiveMode as OperationMode,
-				skip_nfo: skipNfo || false,
-				skip_download: skipDownload || false,
-				overrides: lastOrganizeOverrides,
-				retry_file_paths: retryPaths.length > 0 ? retryPaths : undefined,
-			});
-			pollingRunToken = startOrganizeCompletionPolling(
-				operationJobId,
-				operationGeneration,
-				() => requestPending,
-			);
-			const response = await request;
-			requestPending = false;
-
-			if (pollingRunToken !== organizeRunToken) return;
-			if (deps.isCurrentOperation && !deps.isCurrentOperation(operationJobId, operationGeneration))
-				return;
-			if (deps.getOrganizeStatus() !== 'organizing') return;
-			confirmApplyReceipt(response);
-		} catch (e) {
-			requestPending = false;
-			if (pollingRunToken !== organizeRunToken) return;
-			if (deps.isCurrentOperation && !deps.isCurrentOperation(operationJobId, operationGeneration))
-				return;
-			if (ignoreWebSocketMessages || deps.getOrganizeStatus() !== 'organizing') return;
-			revokeRetryContext();
-			deps.setOrganizeStatus('failed');
-			deps.setOrganizing(false);
-			clearOrganizePollTimer();
-			deps.onApplyRejected?.();
-			const errorMessage = getErrorMessage(e, 'Failed to start organize');
-			deps.toastError(errorMessage, 7000);
-		}
+		await runApplyAttempt(
+			operationJobId,
+			operationGeneration,
+			retryPaths,
+			() =>
+				deps.api.organizeBatchJob(operationJobId, {
+					...(expectedApplyGeneration !== undefined
+						? { expected_apply_generation: expectedApplyGeneration }
+						: {}),
+					destination: operationDestination,
+					copy_only: copyOnly,
+					link_mode: linkMode,
+					operation_mode: effectiveMode as OperationMode,
+					skip_nfo: skipNfo || false,
+					skip_download: skipDownload || false,
+					overrides: lastOrganizeOverrides,
+					retry_file_paths: retryPaths.length > 0 ? retryPaths : undefined,
+				}),
+			'Failed to start organize',
+			() => deps.onApplyRejected?.(),
+		);
 	}
 
 	async function updateAll(
@@ -523,71 +493,37 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 		const operationJobId = deps.getJobId();
 		const operationGeneration = deps.getRouteGeneration?.() ?? 0;
 		lastRecoveryFailedPaths = Array.from(new Set(retryPaths));
-		prepareOrganizeRun(retryPaths);
-		const operationToken = organizeRunToken;
-		let requestPending = false;
-		let pollingRunToken = operationToken;
-
 		lastUpdateOptions = structuredClone(options ?? {});
 
-		try {
-			if (deps.getEditedMovies().size > 0) {
-				await deps.saveAllEdits();
-			}
-
-			if (operationToken !== organizeRunToken) return;
-			if (deps.isCurrentOperation && !deps.isCurrentOperation(operationJobId, operationGeneration))
-				return;
-
-			requestPending = true;
-			const request = {
-				...lastUpdateOptions,
-				...(retryPaths.length > 0 ? { retry_file_paths: retryPaths } : {}),
-				...(expectedApplyGeneration !== undefined
-					? { expected_apply_generation: expectedApplyGeneration }
-					: {}),
-			};
-			pollingRunToken = startOrganizeCompletionPolling(
-				operationJobId,
-				operationGeneration,
-				() => requestPending,
-			);
-			const response = await deps.api.updateBatchJob(operationJobId, request);
-			requestPending = false;
-			if (pollingRunToken !== organizeRunToken) return;
-			if (deps.isCurrentOperation && !deps.isCurrentOperation(operationJobId, operationGeneration))
-				return;
-			if (deps.getOrganizeStatus() !== 'organizing') return;
-			confirmApplyReceipt(response);
-		} catch (e) {
-			requestPending = false;
-			if (pollingRunToken !== organizeRunToken) return;
-			if (deps.isCurrentOperation && !deps.isCurrentOperation(operationJobId, operationGeneration))
-				return;
-			if (ignoreWebSocketMessages || deps.getOrganizeStatus() !== 'organizing') return;
-			revokeRetryContext();
-			deps.setOrganizeStatus('failed');
-			deps.setOrganizing(false);
-			clearOrganizePollTimer();
-			const errorMessage = getErrorMessage(e, 'Failed to start update');
-			deps.toastError(errorMessage, 7000);
-		}
+		await runApplyAttempt(
+			operationJobId,
+			operationGeneration,
+			retryPaths,
+			() =>
+				deps.api.updateBatchJob(operationJobId, {
+					...lastUpdateOptions,
+					...(retryPaths.length > 0 ? { retry_file_paths: retryPaths } : {}),
+					...(expectedApplyGeneration !== undefined
+						? { expected_apply_generation: expectedApplyGeneration }
+						: {}),
+				}),
+			'Failed to start update',
+		);
 	}
 
 	async function retryFailed() {
 		if (!hasRetryContext()) return;
 		const retryPaths = Array.from(deps.getFileStatuses().entries())
-			.filter(([, status]) => status.status === 'failed')
-			.map(([filePath]) => filePath);
-		const failedCount = retryPaths.length;
-		if (failedCount === 0) return;
+			.filter(([, s]) => s.status === 'failed')
+			.map(([fp]) => fp);
+		if (retryPaths.length === 0) return;
 
-		deps.toastInfo(`Retrying ${failedCount} failed file${failedCount > 1 ? 's' : ''}...`);
-
+		deps.toastInfo(
+			`Retrying ${retryPaths.length} failed file${retryPaths.length > 1 ? 's' : ''}...`,
+		);
 		const allRetryPaths = Array.from(new Set([...lastRecoveryFailedPaths, ...retryPaths]));
-		const expectedGeneration = acceptedApplyGeneration;
 		if (lastApplyOperation === 'update') {
-			await updateAll(lastUpdateOptions, allRetryPaths, expectedGeneration);
+			await updateAll(lastUpdateOptions, allRetryPaths, acceptedApplyGeneration);
 		} else {
 			await organizeAll(
 				lastSkipNfo,
@@ -597,7 +533,7 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 				lastOrganizeOperation,
 				lastDestination,
 				lastOperationMode,
-				expectedGeneration,
+				acceptedApplyGeneration,
 			);
 		}
 	}
@@ -614,7 +550,6 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 		) {
 			return;
 		}
-
 		if (
 			msg.progress !== undefined &&
 			msg.progress !== null &&
@@ -623,21 +558,19 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 		) {
 			deps.setOrganizeProgress(msg.progress);
 		}
-
-		if (msg.status === 'failed' && msg.file_path) {
+		if (!msg.file_path) return;
+		if (msg.status === 'failed') {
 			updateFileStatus(msg.file_path, { status: 'failed', error: msg.error });
 			deps.recordApplyFailure?.(msg.file_path, msg.error);
 			const fileName = msg.file_path.split(/[\\/]/).pop();
 			const action = deps.getIsUpdateMode() ? 'update' : 'organize';
 			deps.toastError(`Failed to ${action} ${fileName}: ${msg.error}`, 7000);
-		}
-
-		if (msg.status === 'skipped' && msg.file_path) {
+		} else if (msg.status === 'skipped') {
 			updateFileStatus(msg.file_path, { status: 'skipped' });
-		}
-		if (
-			(msg.status === 'organized' || msg.status === 'updated' || msg.status === 'replaced') &&
-			msg.file_path
+		} else if (
+			msg.status === 'organized' ||
+			msg.status === 'updated' ||
+			msg.status === 'replaced'
 		) {
 			const recoveryWarning =
 				msg.recovery_warning || deps.getFileStatuses().get(msg.file_path)?.recovery_warning;
@@ -680,39 +613,30 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 			lastOperationMode = recovery.operationMode ?? '';
 			lastOrganizeOperation = recovery.organizeOperation;
 			lastRecoveryFailedPaths = Object.keys(recovery.failed);
-			for (const [filePath, result] of Object.entries(job?.results ?? {})) {
-				if (result.status === 'failed' && !result.recovery_warning && result.movie)
-					lastRecoveryFailedPaths.push(filePath);
+			for (const [fp, r] of Object.entries(job?.results ?? {})) {
+				if (r.status === 'failed' && !r.recovery_warning && r.movie)
+					lastRecoveryFailedPaths.push(fp);
 			}
 			lastRecoveryFailedPaths = Array.from(new Set(lastRecoveryFailedPaths));
 			lastUpdateOptions = structuredClone(recovery.updateOptions);
 		}
-		deps.clearWebSocketMessages();
-		deps.setOrganizeStatus('organizing');
-		deps.setOrganizing(true);
-		deps.setOrganizeProgress(0);
-		deps.getFileStatuses().clear();
-		const eligiblePaths = new Set(getOrganizeEligibleFilePaths(job));
-		for (const filePath of recovery?.eligibleFilePaths ?? []) eligiblePaths.add(filePath);
-		deps.setExpectedOrganizeFilePaths(Array.from(eligiblePaths));
-		for (const filePath of recovery?.succeeded ?? []) {
-			deps.getFileStatuses().set(filePath, { status: 'success' });
+		prepareOrganizeRun(recovery?.eligibleFilePaths ?? []);
+		ignoreWebSocketMessages = false;
+		activeApplyGeneration = job?.apply_generation;
+		const statuses = deps.getFileStatuses();
+		const eligiblePaths = new Set(deps.getExpectedOrganizeFilePaths());
+		for (const fp of recovery?.succeeded ?? []) statuses.set(fp, { status: 'success' });
+		for (const [fp, error] of Object.entries(recovery?.failed ?? {})) {
+			statuses.set(fp, { status: 'failed', error });
 		}
-		for (const [filePath, error] of Object.entries(recovery?.failed ?? {})) {
-			deps.getFileStatuses().set(filePath, { status: 'failed', error });
-		}
-		for (const [filePath, result] of Object.entries(job?.results ?? {})) {
+		for (const [fp, r] of Object.entries(job?.results ?? {})) {
 			if (
-				result.status === 'failed' &&
-				!result.recovery_warning &&
-				eligiblePaths.has(filePath) &&
-				!recovery?.failed[filePath]
+				r.status === 'failed' &&
+				!r.recovery_warning &&
+				eligiblePaths.has(fp) &&
+				!recovery?.failed[fp]
 			) {
-				deps.getFileStatuses().set(filePath, {
-					status: 'failed',
-					error: result.error,
-					error_code: result.error_code,
-				});
+				statuses.set(fp, { status: 'failed', error: r.error, error_code: r.error_code });
 			}
 		}
 		startOrganizeCompletionPolling(operationJobId, operationGeneration, undefined);

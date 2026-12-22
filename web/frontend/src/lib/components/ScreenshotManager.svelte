@@ -4,6 +4,7 @@
 	import { flip } from 'svelte/animate';
 	import { quintOut } from 'svelte/easing';
 	import { isFallbackSourcePreview, resolveFallbackPreviewUrl } from '$lib/utils/poster-fallback';
+	import { formatSourceLabel } from '$lib/utils/source-label';
 	import type { Movie } from '$lib/api/types';
 	import { apiClient } from '$lib/api/client';
 	import { confirmDialog } from '$lib/stores/dialog.svelte';
@@ -126,16 +127,8 @@
 	const previewImageURL = (url: string) =>
 		!url ? '' : url.startsWith('/') ? url : apiClient.getPreviewImageURL(url);
 
-	function sourceText(fieldKey: string): string | null {
-		if (!showFieldSources || !fieldSources) return null;
-		const source = fieldSources[fieldKey]?.trim();
-		if (!source) return null;
-		const normalized = source.toLowerCase();
-		if (normalized === 'nfo') return m.common_source_via_nfo();
-		if (normalized === 'merged') return m.common_source_via_merged();
-		if (normalized === 'empty') return m.common_source_empty();
-		return m.common_source_via({ source });
-	}
+	const sourceText = (fieldKey: string): string | null =>
+		showFieldSources && fieldSources ? formatSourceLabel(fieldSources[fieldKey]) : null;
 </script>
 
 {#snippet mediaHeader(title: string, fieldKey: string)}

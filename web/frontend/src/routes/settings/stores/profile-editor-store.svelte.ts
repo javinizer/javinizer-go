@@ -24,7 +24,6 @@ import { ensureTranslationConfig } from './translation-config';
 import type {
 	Config,
 	CreateProfileRequest,
-	OutputConfig,
 	ProfileOverrides,
 	ProfileResponse,
 	ProfileSectionName,
@@ -75,9 +74,20 @@ function clonePlain<T>(value: T): T {
 	return JSON.parse(JSON.stringify(value)) as T;
 }
 
+const ensureObj = <T extends object>(parent: Record<string, unknown>, key: string): T => {
+	const v = parent[key];
+	if (!v || typeof v !== 'object') parent[key] = {};
+	return parent[key] as T;
+};
+
+const ensureArr = (parent: Record<string, unknown>, key: string): void => {
+	if (!Array.isArray(parent[key])) parent[key] = [];
+};
+
 function ensureEditorConfig(cfg: Config): Config {
-	if (!cfg.scrapers || typeof cfg.scrapers !== 'object') cfg.scrapers = {};
-	if (!Array.isArray(cfg.scrapers.priority)) cfg.scrapers.priority = [];
+	const root = cfg as Record<string, unknown>;
+	const scrapers = ensureObj<Record<string, unknown>>(root, 'scrapers');
+	ensureArr(scrapers, 'priority');
 
 	if (!cfg.file_matching || typeof cfg.file_matching !== 'object') {
 		cfg.file_matching = {
@@ -88,37 +98,30 @@ function ensureEditorConfig(cfg: Config): Config {
 			regex_pattern: '',
 		};
 	} else {
-		if (!Array.isArray(cfg.file_matching.extensions)) cfg.file_matching.extensions = [];
-		if (!Array.isArray(cfg.file_matching.exclude_patterns)) cfg.file_matching.exclude_patterns = [];
+		const fm = cfg.file_matching as unknown as Record<string, unknown>;
+		ensureArr(fm, 'extensions');
+		ensureArr(fm, 'exclude_patterns');
 	}
 
-	if (!cfg.output || typeof cfg.output !== 'object') {
-		cfg.output = {} as OutputConfig;
-	}
-	if (!Array.isArray(cfg.output.subfolder_format)) cfg.output.subfolder_format = [];
-	if (!Array.isArray(cfg.output.subtitle_extensions)) cfg.output.subtitle_extensions = [];
+	const output = ensureObj<Record<string, unknown>>(root, 'output');
+	ensureArr(output, 'subfolder_format');
+	ensureArr(output, 'subtitle_extensions');
 
-	if (!cfg.metadata || typeof cfg.metadata !== 'object') cfg.metadata = {};
-	if (!cfg.metadata.priority || typeof cfg.metadata.priority !== 'object')
-		cfg.metadata.priority = {};
-	if (!cfg.metadata.nfo || typeof cfg.metadata.nfo !== 'object') cfg.metadata.nfo = {};
-	if (!Array.isArray(cfg.metadata.ignore_genres)) cfg.metadata.ignore_genres = [];
-	if (!Array.isArray(cfg.metadata.required_fields)) cfg.metadata.required_fields = [];
-	if (!cfg.metadata.actress_database || typeof cfg.metadata.actress_database !== 'object') {
-		cfg.metadata.actress_database = {};
+	const metadata = ensureObj<Record<string, unknown>>(root, 'metadata');
+	for (const key of [
+		'priority',
+		'nfo',
+		'actress_database',
+		'genre_replacement',
+		'word_replacement',
+		'tag_database',
+	]) {
+		ensureObj(metadata, key);
 	}
-	if (!cfg.metadata.genre_replacement || typeof cfg.metadata.genre_replacement !== 'object') {
-		cfg.metadata.genre_replacement = {};
-	}
-	if (!cfg.metadata.word_replacement || typeof cfg.metadata.word_replacement !== 'object') {
-		cfg.metadata.word_replacement = {};
-	}
-	if (!cfg.metadata.tag_database || typeof cfg.metadata.tag_database !== 'object') {
-		cfg.metadata.tag_database = {};
-	}
+	ensureArr(metadata, 'ignore_genres');
+	ensureArr(metadata, 'required_fields');
 
 	ensureTranslationConfig(cfg);
-
 	return cfg;
 }
 

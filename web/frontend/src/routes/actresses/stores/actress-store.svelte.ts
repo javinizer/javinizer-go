@@ -86,6 +86,12 @@ export function createActressStore() {
 	let error = $derived(actressesQuery.error?.message ?? null);
 	let isRefreshing = $derived(actressesQuery.isFetching && !!actressesQuery.data);
 
+	const invalidateActressQueries = () => {
+		for (const key of ['actresses', 'batch-job', 'batch-job-slim']) {
+			void queryClient.invalidateQueries({ queryKey: [key] });
+		}
+	};
+
 	const saveActressMutation = createMutation(() => ({
 		mutationFn: async (payload: ActressUpsertRequest) => {
 			if (editingId !== null) {
@@ -94,14 +100,10 @@ export function createActressStore() {
 			return apiClient.createActress(payload);
 		},
 		onSuccess: () => {
-			if (editingId !== null) {
-				toastStore.success(m.actresses_actress_updated());
-			} else {
-				toastStore.success(m.actresses_actress_created());
-			}
-			queryClient.invalidateQueries({ queryKey: ['actresses'] });
-			queryClient.invalidateQueries({ queryKey: ['batch-job'] });
-			queryClient.invalidateQueries({ queryKey: ['batch-job-slim'] });
+			toastStore.success(
+				editingId !== null ? m.actresses_actress_updated() : m.actresses_actress_created(),
+			);
+			invalidateActressQueries();
 			resetForm();
 		},
 		onError: (err: Error) => {
@@ -121,9 +123,7 @@ export function createActressStore() {
 			if (editingId === id) {
 				resetForm();
 			}
-			queryClient.invalidateQueries({ queryKey: ['actresses'] });
-			queryClient.invalidateQueries({ queryKey: ['batch-job'] });
-			queryClient.invalidateQueries({ queryKey: ['batch-job-slim'] });
+			invalidateActressQueries();
 		},
 		onError: (err: Error) => {
 			toastStore.error(err.message);
@@ -203,9 +203,7 @@ export function createActressStore() {
 			};
 			selectedIds = selectedIds.filter((id) => id !== variables.source_id);
 			mergeSourceQueue = mergeSourceQueue.slice(1);
-			queryClient.invalidateQueries({ queryKey: ['actresses'] });
-			queryClient.invalidateQueries({ queryKey: ['batch-job'] });
-			queryClient.invalidateQueries({ queryKey: ['batch-job-slim'] });
+			invalidateActressQueries();
 			queryClient.invalidateQueries({ queryKey: ['actress-merge-preview'] });
 			advanceMergeQueue();
 		},
