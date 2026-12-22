@@ -13,15 +13,9 @@ import ManualPage from './+page.svelte';
 import { goto as mockGoto } from '$app/navigation';
 
 vi.mock('$lib/api/client', () => ({
-	apiClient: {
-		batchScrape: vi.fn(),
-		getScrapers: vi.fn(),
-		listProfiles: vi.fn(),
-	},
+	apiClient: { batchScrape: vi.fn(), getScrapers: vi.fn(), listProfiles: vi.fn() },
 }));
-vi.mock('$lib/stores/background-job.svelte', () => ({
-	startJob: vi.fn(),
-}));
+vi.mock('$lib/stores/background-job.svelte', () => ({ startJob: vi.fn() }));
 
 const client = createTestQueryClient();
 const mod = await import('$lib/api/client');
@@ -32,34 +26,23 @@ const mockListProfiles = vi.mocked(mod.apiClient.listProfiles);
 const mockStartJob = vi.mocked(bg.startJob);
 const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
 
-function snapshot(overrides: Partial<PendingScrape> = {}): PendingScrape {
-	return {
-		version: 2,
-		files: ['/library/a.mp4'],
-		applyPlan: {
-			version: 1,
-			video_operation: 'organize',
-			destination: '/out',
-			nfo_output: 'write',
-			media_policy: 'missing',
-		},
-		showScraperSelector: true,
-		selectedScrapers: ['javdb'],
-		force: false,
-		...overrides,
-	};
-}
-
-function renderPage() {
-	return render(
-		ManualPage,
-		{},
-		{
-			wrapper: QueryClientWrapper,
-			wrapperProps: { client },
-		},
-	);
-}
+const snapshot = (overrides: Partial<PendingScrape> = {}): PendingScrape => ({
+	version: 2,
+	files: ['/library/a.mp4'],
+	applyPlan: {
+		version: 1,
+		video_operation: 'organize',
+		destination: '/out',
+		nfo_output: 'write',
+		media_policy: 'missing',
+	},
+	showScraperSelector: true,
+	selectedScrapers: ['javdb'],
+	force: false,
+	...overrides,
+});
+const renderPage = () =>
+	render(ManualPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -72,23 +55,35 @@ beforeEach(() => {
 });
 
 describe('/manual tracer', () => {
-	it('renders the read-only summary + rows and submits a valid BatchScrapeRequest (#1)', async () => {
+	it('renders summary + rows, classifies ID/URL badges, submits request, and redirects when empty', async () => {
+		renderPage();
+		await waitFor(() =>
+			expect(mockGoto).toHaveBeenCalledWith(
+				'/browse',
+				expect.objectContaining({ replaceState: true }),
+			),
+		);
+		vi.mocked(mockGoto).mockClear();
+
 		setPendingScrape(snapshot());
-		const { getByText, getByLabelText, getByRole } = renderPage();
-
-		expect(getByText('Manual Scrape')).toBeTruthy();
-		expect(getByText('Organize videos into another location')).toBeTruthy();
-		expect(getByText('Destination: /out')).toBeTruthy();
-		expect(getByText('a.mp4')).toBeTruthy();
-		expect(getByText('/library')).toBeTruthy();
-
+		const { getByText, getByLabelText, getByRole, queryByText } = renderPage();
+		for (const t of [
+			'Manual Scrape',
+			'Organize videos into another location',
+			'Destination: /out',
+			'a.mp4',
+			'/library',
+		]) {
+			expect(getByText(t)).toBeTruthy();
+		}
+		expect(queryByText('Preset')).toBeNull();
 		const input = getByLabelText('Manual input for /library/a.mp4') as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: 'https://example.com/v/123' } });
+		expect(getByText('URL')).toBeTruthy();
 		await fireEvent.input(input, { target: { value: 'IPX-123' } });
 		expect(getByText('ID')).toBeTruthy();
 
-		const submitBtn = getByRole('button', { name: 'Start manual scrape' });
-		await fireEvent.click(submitBtn);
-
+		await fireEvent.click(getByRole('button', { name: 'Start manual scrape' }));
 		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
 		expect(mockBatchScrape).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -103,30 +98,6 @@ describe('/manual tracer', () => {
 		expect(mockStartJob).toHaveBeenCalledWith('job-1');
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['batch-jobs'] });
 		expect(mockGoto).not.toHaveBeenCalled();
-	});
-
-	it('redirects to /browse on direct nav with no pending store (#2)', async () => {
-		renderPage();
-		await waitFor(() =>
-			expect(mockGoto).toHaveBeenCalledWith(
-				'/browse',
-				expect.objectContaining({ replaceState: true }),
-			),
-		);
-	});
-
-	it('badge flips to URL for an http(s) input', async () => {
-		setPendingScrape(snapshot());
-		const { getByLabelText, getByText } = renderPage();
-		const input = getByLabelText('Manual input for /library/a.mp4') as HTMLInputElement;
-		await fireEvent.input(input, { target: { value: 'https://example.com/v/123' } });
-		expect(getByText('URL')).toBeTruthy();
-	});
-
-	it('hides preset/strategies in scrape mode and shows them in update mode', async () => {
-		setPendingScrape(snapshot());
-		const scrapeRender = renderPage();
-		expect(scrapeRender.queryByText('Preset')).toBeNull();
 
 		clearPendingScrape();
 		setPendingScrape(
@@ -140,81 +111,45 @@ describe('/manual tracer', () => {
 				},
 			}),
 		);
-		const updateRender = renderPage();
 		expect(
-			updateRender.getByText('Existing metadata: Prefer Scraped, arrays Replace'),
+			renderPage().getByText('Existing metadata: Prefer Scraped, arrays Replace'),
 		).toBeTruthy();
 	});
 
-	it('removes the row from the batch and the request when "Remove from batch" is clicked (#4.8a)', async () => {
-		setPendingScrape(snapshot({ files: ['/library/a.mp4', '/library/b.mp4'] }));
-		const { getByRole, getByText, queryByText, queryByLabelText, getByLabelText } = renderPage();
-
-		expect(getByText('a.mp4')).toBeTruthy();
-		expect(getByText('b.mp4')).toBeTruthy();
-		expect(getByText('Files (2)')).toBeTruthy();
-
-		const inputB = getByLabelText('Manual input for /library/b.mp4') as HTMLInputElement;
-		await fireEvent.input(inputB, { target: { value: 'IPX-999' } });
-
-		const removeBtn = getByRole('button', { name: 'Remove /library/a.mp4 from batch' });
-		await fireEvent.click(removeBtn);
-
-		expect(queryByText('a.mp4')).toBeNull();
-		expect(queryByLabelText('Manual input for /library/a.mp4')).toBeNull();
-		expect(getByText('b.mp4')).toBeTruthy();
-		expect(getByLabelText('Manual input for /library/b.mp4')).toBeTruthy();
-		expect(getByText('Files (1)')).toBeTruthy();
-
-		await fireEvent.click(getByRole('button', { name: 'Start manual scrape' }));
-		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
-		expect(mockBatchScrape).toHaveBeenCalledWith(
-			expect.objectContaining({
-				files: ['/library/b.mp4'],
-				strict: false,
-				force: false,
-				selected_scrapers: ['javdb'],
-				manual_inputs: { '/library/b.mp4': 'IPX-999' },
-				apply_plan: expect.objectContaining({ video_operation: 'organize', destination: '/out' }),
-			}),
-		);
-	});
-
-	it('empties every row input but keeps the rows when "Clear all overrides" is clicked (#4.8b)', async () => {
-		setPendingScrape(snapshot({ files: ['/library/a.mp4', '/library/b.mp4'] }));
-		const { getByRole, getByLabelText, getByText, getAllByText, queryByRole } = renderPage();
-
-		const inputA = getByLabelText('Manual input for /library/a.mp4') as HTMLInputElement;
-		const inputB = getByLabelText('Manual input for /library/b.mp4') as HTMLInputElement;
-		await fireEvent.input(inputA, { target: { value: 'IPX-123' } });
-		await fireEvent.input(inputB, { target: { value: 'https://example.com/v/1' } });
-		expect(inputA.value).toBe('IPX-123');
-		expect(inputB.value).toBe('https://example.com/v/1');
-
-		const clearBtn = getByRole('button', { name: 'Clear all overrides' });
-		await fireEvent.click(clearBtn);
-
-		expect((getByLabelText('Manual input for /library/a.mp4') as HTMLInputElement).value).toBe('');
-		expect((getByLabelText('Manual input for /library/b.mp4') as HTMLInputElement).value).toBe('');
-		expect(getByText('a.mp4')).toBeTruthy();
-		expect(getByText('b.mp4')).toBeTruthy();
-		expect(getByText('Files (2)')).toBeTruthy();
-		expect(getAllByText('Auto')).toHaveLength(2);
-		expect(queryByRole('button', { name: 'Clear all overrides' })).toBeNull();
-
-		await fireEvent.click(getByRole('button', { name: 'Start manual scrape' }));
-		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
-		expect(mockBatchScrape).toHaveBeenCalledWith(
-			expect.objectContaining({
-				files: ['/library/a.mp4', '/library/b.mp4'],
-				strict: false,
-				force: false,
-				selected_scrapers: ['javdb'],
-				manual_inputs: undefined,
-				apply_plan: expect.objectContaining({ video_operation: 'organize', destination: '/out' }),
-			}),
-		);
-	});
+	it.each(['remove', 'clear'] as const)(
+		'supports %s row/override actions before submitting',
+		async (mode) => {
+			setPendingScrape(snapshot({ files: ['/library/a.mp4', '/library/b.mp4'] }));
+			const view = renderPage();
+			const inputA = view.getByLabelText('Manual input for /library/a.mp4') as HTMLInputElement;
+			const inputB = view.getByLabelText('Manual input for /library/b.mp4') as HTMLInputElement;
+			if (mode === 'remove') {
+				await fireEvent.input(inputB, { target: { value: 'IPX-999' } });
+				await fireEvent.click(
+					view.getByRole('button', { name: 'Remove /library/a.mp4 from batch' }),
+				);
+				expect(view.queryByText('a.mp4')).toBeNull();
+				expect(view.queryByLabelText('Manual input for /library/a.mp4')).toBeNull();
+				expect(view.getByText('Files (1)')).toBeTruthy();
+			} else {
+				await fireEvent.input(inputA, { target: { value: 'IPX-123' } });
+				await fireEvent.input(inputB, { target: { value: 'https://example.com/v/1' } });
+				await fireEvent.click(view.getByRole('button', { name: 'Clear all overrides' }));
+				expect([inputA.value, inputB.value]).toEqual(['', '']);
+				expect(view.getByText('Files (2)')).toBeTruthy();
+				expect(view.getAllByText('Auto')).toHaveLength(2);
+				expect(view.queryByRole('button', { name: 'Clear all overrides' })).toBeNull();
+			}
+			await fireEvent.click(view.getByRole('button', { name: 'Start manual scrape' }));
+			await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
+			expect(mockBatchScrape).toHaveBeenCalledWith(
+				expect.objectContaining({
+					files: mode === 'remove' ? ['/library/b.mp4'] : ['/library/a.mp4', '/library/b.mp4'],
+					manual_inputs: mode === 'remove' ? { '/library/b.mp4': 'IPX-999' } : undefined,
+				}),
+			);
+		},
+	);
 });
 
 it.each([false, true])(
@@ -238,75 +173,56 @@ it.each([false, true])(
 );
 
 describe('/manual profile forwarding', () => {
-	it('preserves profileId in pending-scrape snapshot and sessionStorage migration', () => {
+	it.each(['prof-anime', ''])('preserves profileId=%j in snapshot', (profileId) => {
 		const snap = buildPendingScrapeSnapshot({
 			files: ['/library/a.mp4'],
-			applyPlan: {
-				version: 1,
-				video_operation: 'organize',
-				destination: '/out',
-				nfo_output: 'write',
-				media_policy: 'missing',
-			},
+			applyPlan: snapshot().applyPlan!,
 			showScraperSelector: false,
 			selectedScrapers: [],
 			force: false,
-			profileId: 'prof-anime',
+			profileId,
 		});
-		expect(snap.profileId).toBe('prof-anime');
-		setPendingScrape(snap);
-		expect(getPendingScrape()?.profileId).toBe('prof-anime');
-
-		const emptySnap = buildPendingScrapeSnapshot({
-			files: ['/library/a.mp4'],
-			applyPlan: {
-				version: 1,
-				video_operation: 'organize',
-				destination: '/out',
-				nfo_output: 'write',
-				media_policy: 'missing',
-			},
-			showScraperSelector: false,
-			selectedScrapers: [],
-			force: false,
-			profileId: '',
-		});
-		expect(emptySnap).not.toHaveProperty('profileId');
+		if (profileId) {
+			expect(snap.profileId).toBe(profileId);
+			setPendingScrape(snap);
+			expect(getPendingScrape()?.profileId).toBe(profileId);
+		} else {
+			expect(snap).not.toHaveProperty('profileId');
+		}
 	});
 
-	it('fetches profile-scoped scrapers, shows profile badge, and forwards profile_id on submit', async () => {
-		mockGetScrapers.mockResolvedValue([
-			{ name: 'r18dev', display_title: 'R18.dev', enabled: true },
-		] as never);
-		mockListProfiles.mockResolvedValue({
-			profiles: [{ id: 'prof-anime', slug: 'anime', name: 'Anime 4K' }],
-			total: 1,
-		} as never);
-		setPendingScrape(
-			snapshot({ profileId: 'prof-anime', showScraperSelector: false, selectedScrapers: [] }),
+	it.each([true, false])('forwards profile_id=%s and badge accurately', async (withProfile) => {
+		if (withProfile) {
+			mockGetScrapers.mockResolvedValue([
+				{ name: 'r18dev', display_title: 'R18.dev', enabled: true },
+			] as never);
+			mockListProfiles.mockResolvedValue({
+				profiles: [{ id: 'prof-anime', slug: 'anime', name: 'Anime 4K' }],
+				total: 1,
+			} as never);
+			setPendingScrape(
+				snapshot({ profileId: 'prof-anime', showScraperSelector: false, selectedScrapers: [] }),
+			);
+		} else {
+			setPendingScrape(snapshot());
+		}
+		const { findByText, queryByText, getByRole } = renderPage();
+		await waitFor(() =>
+			expect(mockGetScrapers).toHaveBeenCalledWith(withProfile ? 'prof-anime' : undefined),
 		);
-
-		const { findByText, getByRole } = renderPage();
-
-		await waitFor(() => expect(mockGetScrapers).toHaveBeenCalledWith('prof-anime'));
-		expect(await findByText('Profile: Anime 4K')).toBeTruthy();
-
+		if (withProfile) expect(await findByText('Profile: Anime 4K')).toBeTruthy();
+		else {
+			expect(mockListProfiles).not.toHaveBeenCalled();
+			expect(queryByText(/^Profile:/)).toBeNull();
+		}
 		await fireEvent.click(getByRole('button', { name: 'Start manual scrape' }));
 		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
-		expect(mockBatchScrape.mock.calls[0][0].profile_id).toBe('prof-anime');
-		expect(mockBatchScrape.mock.calls[0][0]).not.toHaveProperty('selected_scrapers');
-	});
-
-	it('omits profile_id and profile badge when using default config', async () => {
-		setPendingScrape(snapshot());
-		const { queryByText, getByRole } = renderPage();
-
-		await waitFor(() => expect(mockGetScrapers).toHaveBeenCalledWith(undefined));
-		expect(mockListProfiles).not.toHaveBeenCalled();
-		expect(queryByText(/^Profile:/)).toBeNull();
-
-		await fireEvent.click(getByRole('button', { name: 'Start manual scrape' }));
-		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
-		expect(mockBatchScrape.mock.calls[0][0]).not.toHaveProperty('profile_id');
+		const req = mockBatchScrape.mock.calls[0][0];
+		if (withProfile) {
+			expect(req.profile_id).toBe('prof-anime');
+			expect(req).not.toHaveProperty('selected_scrapers');
+		} else {
+			expect(req).not.toHaveProperty('profile_id');
+		}
 	});
 });

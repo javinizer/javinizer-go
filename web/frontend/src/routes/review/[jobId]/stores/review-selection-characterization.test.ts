@@ -1,5 +1,5 @@
 import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { createTestQueryClient } from '$lib/test-setup';
+import { createReviewTestClient } from '../../../../../test/harness/review';
 import type { QueryClient } from '@tanstack/svelte-query';
 import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -84,13 +84,7 @@ function fixture(id = 'selection-job'): BatchJobResponse {
 }
 const clients: QueryClient[] = [];
 async function mount() {
-	const client = createTestQueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	clients.push(client);
+	const client = createReviewTestClient(clients);
 	let state!: ReturnType<typeof createReviewState>;
 	const view = render(
 		Harness,

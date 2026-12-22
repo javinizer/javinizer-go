@@ -1,57 +1,50 @@
 import { describe, it, expect } from 'vitest';
 import creditSelectionFixture from '../../../../../internal/api/contracts/testdata/display_title_credit_selection.json';
-import { buildDisplayTitlePreviewSignature } from './display-title-preview';
+import { buildDisplayTitlePreviewSignature as sig } from './display-title-preview';
 import { rebaseOverlayOntoMovie } from '../../routes/review/[jobId]/stores/save-helpers';
 import type { Actress, Movie, MovieCredit } from '$lib/api/types';
 
-function makeActress(over: Partial<Actress>): Actress {
-	return {
-		id: 7,
-		dmm_id: 12,
-		first_name: 'Yui',
-		last_name: 'Hatano',
-		japanese_name: '波多野結衣',
-		...over,
-	};
-}
-
-function makeCredit(over: Partial<MovieCredit>): MovieCredit {
-	return {
-		actress_id: 7,
-		credited_name: 'Yui Hatano',
-		suppressed: false,
-		order_index: 0,
-		render_visible: true,
-		...over,
-	};
-}
-
-function makeMovie(actresses: Actress[], credits?: MovieCredit[]): Movie {
-	return {
+const actress = (over: Partial<Actress> = {}): Actress => ({
+	id: 7,
+	dmm_id: 12,
+	first_name: 'Yui',
+	last_name: 'Hatano',
+	japanese_name: '波多野結衣',
+	...over,
+});
+const credit = (over: Partial<MovieCredit> = {}): MovieCredit => ({
+	actress_id: 7,
+	credited_name: 'Yui Hatano',
+	suppressed: false,
+	order_index: 0,
+	render_visible: true,
+	...over,
+});
+const movie = (actresses: Actress[], credits?: MovieCredit[], extra: Partial<Movie> = {}): Movie =>
+	({
 		id: 'ABC-123',
 		title: 'Some Title',
 		actresses,
 		credits,
 		genres: [],
 		poster_url: 'https://cdn.example/p.jpg',
-	} as Movie;
-}
+		...extra,
+	}) as Movie;
 
 describe('manual actress order', () => {
-	const first = makeActress({ id: 1 });
-	const second = makeActress({ id: 2 });
-	const base = makeMovie(
+	const first = actress({ id: 1 });
+	const second = actress({ id: 2 });
+	const base = movie(
 		[first, second],
-		[makeCredit({ actress_id: 1 }), makeCredit({ actress_id: 2, order_index: 1 })],
+		[credit({ actress_id: 1 }), credit({ actress_id: 2, order_index: 1 })],
 	);
 
 	it('refreshes the title for a proposed order, reset and saved ranks', () => {
-		const signature = buildDisplayTitlePreviewSignature;
 		const manual = { ...base, actress_order: 'manual' as const };
-		expect(signature(manual)).not.toBe(signature({ ...manual, actresses: [second, first] }));
-		expect(signature(manual)).not.toBe(signature({ ...base, actress_order: 'reset' }));
-		expect(signature(base)).not.toBe(
-			signature({ ...base, credits: base.credits?.map((c, i) => ({ ...c, manual_order: 1 - i })) }),
+		expect(sig(manual)).not.toBe(sig({ ...manual, actresses: [second, first] }));
+		expect(sig(manual)).not.toBe(sig({ ...base, actress_order: 'reset' }));
+		expect(sig(base)).not.toBe(
+			sig({ ...base, credits: base.credits?.map((c, i) => ({ ...c, manual_order: 1 - i })) }),
 		);
 	});
 
@@ -70,238 +63,185 @@ describe('manual actress order', () => {
 });
 
 describe('buildDisplayTitlePreviewSignature', () => {
+	const aoi = actress({ id: 9, first_name: 'Aoi', last_name: 'Sora', japanese_name: '蒼井そら' });
+	const hidden = credit({ render_visible: false });
+	const visible = credit({ actress_id: 9, credited_name: 'Aoi Sora' });
+	const ovr = credit({ user_override: true, override_name: 'Alias A' });
+	const plain = credit({ actress_id: 9, credited_name: 'Aoi Sora', order_index: 1 });
+
 	it('invalidates after Keep catalog using real API-projected credits', () => {
 		const [alias, canonical] = creditSelectionFixture;
-		const actress = makeActress({ first_name: 'Canonical', last_name: 'Name', japanese_name: '' });
-		const before = makeMovie([actress], alias.credits);
-		const after = makeMovie([actress], canonical.credits);
+		const actor = actress({ first_name: 'Canonical', last_name: 'Name', japanese_name: '' });
 		expect(alias.rendered_title).not.toBe(canonical.rendered_title);
-		expect(buildDisplayTitlePreviewSignature(after)).not.toBe(
-			buildDisplayTitlePreviewSignature(before),
-		);
-	});
-
-	it('ignores canonical selection changes on hidden credits', () => {
-		const before = makeMovie(
-			[],
-			[makeCredit({ render_visible: false, display_force_canonical: false })],
-		);
-		const after = makeMovie(
-			[],
-			[makeCredit({ render_visible: false, display_force_canonical: true })],
-		);
-		expect(buildDisplayTitlePreviewSignature(after)).toBe(
-			buildDisplayTitlePreviewSignature(before),
-		);
-	});
-
-	it('is stable when only volatile actress fields churn between polls', () => {
-		const before = makeMovie([
-			makeActress({ thumb_url: '', origin: 'scrape', name_key: '', aliases: '' }),
-		]);
-		const after = makeMovie([
-			makeActress({
-				thumb_url: 'https://cdn.example/t.jpg',
-				origin: 'identity',
-				name_key: 'hatano yui',
-				aliases: 'Y.H.',
-			}),
-		]);
-		expect(buildDisplayTitlePreviewSignature(after)).toBe(
-			buildDisplayTitlePreviewSignature(before),
-		);
+		expect(sig(movie([actor], canonical.credits))).not.toBe(sig(movie([actor], alias.credits)));
 	});
 
 	it('rebase after cast_version churn does not alter the preview signature', () => {
-		const baseline = { ...makeMovie([makeActress({ thumb_url: '' })]), cast_version: 'vA' };
-		const overlay = { ...baseline };
-		const fresh = {
-			...makeMovie([makeActress({ thumb_url: 'https://cdn.example/t.jpg' })]),
+		const baseline = movie([actress({ thumb_url: '' })], undefined, { cast_version: 'vA' });
+		const fresh = movie([actress({ thumb_url: 'https://cdn.example/t.jpg' })], undefined, {
 			cast_version: 'vB',
-		};
-		const rebased = rebaseOverlayOntoMovie(baseline, overlay, fresh);
+		});
+		const rebased = rebaseOverlayOntoMovie(baseline, { ...baseline }, fresh);
 		expect(rebased.actresses?.[0]?.thumb_url).toBe('https://cdn.example/t.jpg');
-		expect(buildDisplayTitlePreviewSignature(rebased)).toBe(
-			buildDisplayTitlePreviewSignature(overlay),
-		);
+		expect(sig(rebased)).toBe(sig(baseline));
 	});
 
-	it('is stable when a raw verified flag flips (render gate is quarantine-based)', () => {
-		const a = makeMovie([makeActress({ verified: false })]);
-		const b = makeMovie([makeActress({ verified: true })]);
-		expect(buildDisplayTitlePreviewSignature(b)).toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('is stable when dmm_id is assigned mid-job', () => {
-		const a = makeMovie([makeActress({ dmm_id: 0 })]);
-		const b = makeMovie([makeActress({ dmm_id: 999 })]);
-		expect(buildDisplayTitlePreviewSignature(b)).toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('is stable when poster_url churns (not a display-title template input)', () => {
-		const a = makeMovie([makeActress({})]);
-		const b = { ...makeMovie([makeActress({})]), poster_url: 'https://cdn.example/new.jpg' };
-		expect(buildDisplayTitlePreviewSignature(b)).toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('ignores movie.actresses churn while credits drive the render', () => {
-		const credits = [makeCredit({})];
-		const a = makeMovie([makeActress({})], credits);
-		const b = makeMovie(
-			[makeActress({}), { ...makeActress({}), id: 9, first_name: 'Appended' }],
-			credits,
-		);
-		expect(buildDisplayTitlePreviewSignature(b)).toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('changes when a credit-referenced actress canonical name changes', () => {
-		const credits = [makeCredit({})];
-		const a = makeMovie([makeActress({})], credits);
-		const b = makeMovie([makeActress({ first_name: 'Aoi' })], credits);
-		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('is stable when an unreferenced actress name changes (credits render)', () => {
-		const credits = [makeCredit({})];
-		const stranger = makeActress({
-			id: 99,
-			first_name: 'Aoi',
-			last_name: 'Sora',
-			japanese_name: '',
-		});
-		const a = makeMovie([makeActress({}), stranger], credits);
-		const b = makeMovie([makeActress({}), { ...stranger, first_name: 'Renamed' }], credits);
-		expect(buildDisplayTitlePreviewSignature(b)).toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('is stable when a hidden credit churns actress_id (identity reconciliation)', () => {
-		const a = makeMovie([], [makeCredit({ render_visible: false, actress_id: 7 })]);
-		const b = makeMovie([], [makeCredit({ render_visible: false, actress_id: 42 })]);
-		expect(buildDisplayTitlePreviewSignature(b)).toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('changes when a visible credit churns actress_id', () => {
-		const a = makeMovie([], [makeCredit({ actress_id: 7 })]);
-		const b = makeMovie([], [makeCredit({ actress_id: 42 })]);
-		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('hidden markers pad slots: moving a visible credit past a hidden one changes the signature', () => {
-		const visible = makeCredit({ actress_id: 9, credited_name: 'Aoi Sora' });
-		const hidden = makeCredit({ render_visible: false, actress_id: 7 });
-		const a = makeMovie([], [visible, hidden]);
-		const b = makeMovie([], [hidden, visible]);
-		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('is stable when the actress of a hidden credit churns', () => {
-		const credits = [makeCredit({ render_visible: false })];
-		const a = makeMovie([makeActress({})], credits);
-		const b = makeMovie([makeActress({ first_name: 'Aoi' })], credits);
-		expect(buildDisplayTitlePreviewSignature(b)).toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('changes when credit render visibility transitions', () => {
-		const a = makeMovie([], [makeCredit({ render_visible: false })]);
-		const b = makeMovie([], [makeCredit({ render_visible: true })]);
-		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('is stable when an invisible credit churns names or order', () => {
-		const a = makeMovie([], [makeCredit({ render_visible: false })]);
-		const b = makeMovie(
-			[],
-			[makeCredit({ render_visible: false, credited_name: 'Renamed', order_index: 5 })],
-		);
-		expect(buildDisplayTitlePreviewSignature(b)).toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('treats a locally suppressed credit as invisible', () => {
-		const a = makeMovie([], [makeCredit({})]);
-		const b = makeMovie([], [makeCredit({ suppressed: true })]);
-		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('changes when user_override toggles with the same override text', () => {
-		const a = makeMovie([], [makeCredit({ override_name: 'Alias', user_override: false })]);
-		const b = makeMovie([], [makeCredit({ override_name: 'Alias', user_override: true })]);
-		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it("is stable when an override-bearing credit's referenced actress canonical name changes", () => {
-		const credits = [makeCredit({ user_override: true, override_name: 'Alias A' })];
-		const a = makeMovie([makeActress({})], credits);
-		const b = makeMovie(
-			[makeActress({ first_name: 'Aoi', last_name: 'Sora', japanese_name: '蒼井そら' })],
-			credits,
-		);
-		expect(buildDisplayTitlePreviewSignature(b)).toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('changes when the override is blank or unset so canonical churn reaches the render', () => {
-		const blank = [makeCredit({ user_override: true, override_name: '   ' })];
-		const a = makeMovie([makeActress({})], blank);
-		const b = makeMovie([makeActress({ first_name: 'Aoi' })], blank);
-		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('keeps the override credit slot positional: sibling canonical churn still refires', () => {
-		const overrideCredit = makeCredit({
-			actress_id: 7,
-			user_override: true,
-			override_name: 'Alias A',
-		});
-		const plain = makeCredit({ actress_id: 9, credited_name: 'Aoi Sora', order_index: 1 });
-		const a = makeMovie(
-			[makeActress({}), makeActress({ id: 9, first_name: 'Aoi', last_name: 'Sora' })],
-			[overrideCredit, plain],
-		);
-		const overrideActressChurn = makeMovie(
-			[
-				makeActress({ first_name: 'Renamed' }),
-				makeActress({ id: 9, first_name: 'Aoi', last_name: 'Sora' }),
-			],
-			[overrideCredit, plain],
-		);
-		const siblingActressChurn = makeMovie(
-			[makeActress({}), makeActress({ id: 9, first_name: 'Yui' })],
-			[overrideCredit, plain],
-		);
-		expect(buildDisplayTitlePreviewSignature(overrideActressChurn)).toBe(
-			buildDisplayTitlePreviewSignature(a),
-		);
-		expect(buildDisplayTitlePreviewSignature(siblingActressChurn)).not.toBe(
-			buildDisplayTitlePreviewSignature(a),
-		);
-	});
-
-	it('changes when a visible credit render token changes', () => {
-		const a = makeMovie([], [makeCredit({})]);
-		const b = makeMovie([], [makeCredit({ override_name: 'Alias' })]);
-		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('changes when an actress display name changes (creditless render)', () => {
-		const a = makeMovie([makeActress({})]);
-		const b = makeMovie([makeActress({ first_name: 'Aoi' })]);
-		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('changes when actress order changes (creditless render)', () => {
-		const other = makeActress({
-			id: 9,
-			first_name: 'Aoi',
-			last_name: 'Sora',
-			japanese_name: '蒼井そら',
-		});
-		const a = makeMovie([makeActress({}), other]);
-		const b = makeMovie([other, makeActress({})]);
-		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
-	});
-
-	it('changes when scalar template inputs change', () => {
-		const a = makeMovie([makeActress({})]);
-		const b = { ...makeMovie([makeActress({})]), title: 'Different Title' };
-		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
+	it.each([
+		[
+			'ignores canonical selection on hidden credits',
+			movie([], [credit({ render_visible: false, display_force_canonical: false })]),
+			movie([], [credit({ render_visible: false, display_force_canonical: true })]),
+			true,
+		],
+		[
+			'stable on volatile actress fields',
+			movie([actress({ thumb_url: '', origin: 'scrape', name_key: '', aliases: '' })]),
+			movie([
+				actress({
+					thumb_url: 'https://cdn.example/t.jpg',
+					origin: 'identity',
+					name_key: 'hatano yui',
+					aliases: 'Y.H.',
+				}),
+			]),
+			true,
+		],
+		[
+			'stable on verified flip',
+			movie([actress({ verified: false })]),
+			movie([actress({ verified: true })]),
+			true,
+		],
+		[
+			'stable on dmm_id assignment',
+			movie([actress({ dmm_id: 0 })]),
+			movie([actress({ dmm_id: 999 })]),
+			true,
+		],
+		[
+			'stable on poster_url churn',
+			movie([actress()]),
+			movie([actress()], undefined, { poster_url: 'https://cdn.example/new.jpg' }),
+			true,
+		],
+		[
+			'ignores movie.actresses churn with credits',
+			movie([actress()], [credit()]),
+			movie([actress(), actress({ id: 9, first_name: 'Appended' })], [credit()]),
+			true,
+		],
+		[
+			'changes when credit-referenced canonical name changes',
+			movie([actress()], [credit()]),
+			movie([actress({ first_name: 'Aoi' })], [credit()]),
+			false,
+		],
+		[
+			'stable when unreferenced actress name changes',
+			movie(
+				[actress(), actress({ id: 99, first_name: 'Aoi', last_name: 'Sora', japanese_name: '' })],
+				[credit()],
+			),
+			movie(
+				[
+					actress(),
+					actress({ id: 99, first_name: 'Renamed', last_name: 'Sora', japanese_name: '' }),
+				],
+				[credit()],
+			),
+			true,
+		],
+		[
+			'stable when hidden credit churns actress_id',
+			movie([], [credit({ render_visible: false, actress_id: 7 })]),
+			movie([], [credit({ render_visible: false, actress_id: 42 })]),
+			true,
+		],
+		[
+			'changes when visible credit churns actress_id',
+			movie([], [credit({ actress_id: 7 })]),
+			movie([], [credit({ actress_id: 42 })]),
+			false,
+		],
+		['hidden markers pad slots', movie([], [visible, hidden]), movie([], [hidden, visible]), false],
+		[
+			'stable when hidden credit actress churns',
+			movie([actress()], [hidden]),
+			movie([actress({ first_name: 'Aoi' })], [hidden]),
+			true,
+		],
+		['changes on render_visible toggle', movie([], [hidden]), movie([], [credit()]), false],
+		[
+			'stable when invisible credit churns name/order',
+			movie([], [hidden]),
+			movie([], [credit({ render_visible: false, credited_name: 'Renamed', order_index: 5 })]),
+			true,
+		],
+		[
+			'locally suppressed credit is invisible',
+			movie([], [credit()]),
+			movie([], [credit({ suppressed: true })]),
+			false,
+		],
+		[
+			'changes when user_override toggles',
+			movie([], [credit({ override_name: 'Alias', user_override: false })]),
+			movie([], [credit({ override_name: 'Alias', user_override: true })]),
+			false,
+		],
+		[
+			'stable when override credit actress name changes',
+			movie([actress()], [ovr]),
+			movie([actress({ first_name: 'Aoi', last_name: 'Sora', japanese_name: '蒼井そら' })], [ovr]),
+			true,
+		],
+		[
+			'blank override lets canonical churn through',
+			movie([actress()], [credit({ user_override: true, override_name: '   ' })]),
+			movie(
+				[actress({ first_name: 'Aoi' })],
+				[credit({ user_override: true, override_name: '   ' })],
+			),
+			false,
+		],
+		[
+			'override credit slot stays positional (override actress churn)',
+			movie([actress(), aoi], [ovr, plain]),
+			movie([actress({ first_name: 'Renamed' }), aoi], [ovr, plain]),
+			true,
+		],
+		[
+			'override credit slot stays positional (sibling actress churn)',
+			movie([actress(), aoi], [ovr, plain]),
+			movie([actress(), { ...aoi, first_name: 'Yui' }], [ovr, plain]),
+			false,
+		],
+		[
+			'changes when visible credit token changes',
+			movie([], [credit()]),
+			movie([], [credit({ override_name: 'Alias' })]),
+			false,
+		],
+		[
+			'changes when actress display name changes (creditless)',
+			movie([actress()]),
+			movie([actress({ first_name: 'Aoi' })]),
+			false,
+		],
+		[
+			'changes when actress order changes (creditless)',
+			movie([actress(), aoi]),
+			movie([aoi, actress()]),
+			false,
+		],
+		[
+			'changes when scalar template input changes',
+			movie([actress()]),
+			movie([actress()], undefined, { title: 'Different Title' }),
+			false,
+		],
+	])('%s', (_name, a, b, equal) => {
+		if (equal) expect(sig(b)).toBe(sig(a));
+		else expect(sig(b)).not.toBe(sig(a));
 	});
 });

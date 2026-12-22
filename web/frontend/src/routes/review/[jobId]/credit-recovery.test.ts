@@ -1,5 +1,5 @@
 import { cleanup, configure, fireEvent, render, waitFor } from '@testing-library/svelte';
-import { createTestQueryClient } from '$lib/test-setup';
+import { createReviewTestClient } from '../../../../test/harness/review';
 import { deferred, makeBatchJob, makeFileResult, makeMovie } from '$lib/test-fixtures';
 import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -80,13 +80,7 @@ const setRoute = (jobId = 'credit-job', view = 'detail') =>
 
 const clients: QueryClient[] = [];
 function mount() {
-	const client = createTestQueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	clients.push(client);
+	const client = createReviewTestClient(clients);
 	return render(Page, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
 }
 

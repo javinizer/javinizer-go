@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createTestQueryClient } from '$lib/test-setup';
+import { makeBaseConfig } from '$lib/test-fixtures';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import SecuritySettingsSection from './SecuritySettingsSection.svelte';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
@@ -7,295 +8,133 @@ import type { SettingsConfig } from '$lib/api/types';
 import { toastStore } from '$lib/stores/toast';
 
 vi.mock('$lib/api/client', () => ({
-	apiClient: {
-		updateSecurityConfig: vi.fn(),
-		getConfig: vi.fn(),
-	},
+	apiClient: { updateSecurityConfig: vi.fn(), getConfig: vi.fn() },
 }));
 
-const mod = await import('$lib/api/client');
-const mockUpdateSecurityConfig = vi.mocked(mod.apiClient.updateSecurityConfig);
-const mockGetConfig = vi.mocked(mod.apiClient.getConfig);
+const { apiClient } = await import('$lib/api/client');
+const mockUpdateSecurityConfig = vi.mocked(apiClient.updateSecurityConfig);
+const mockGetConfig = vi.mocked(apiClient.getConfig);
 
-function makeConfig(overrides: Partial<SettingsConfig['api']['security']> = {}): SettingsConfig {
-	return {
-		ui: { language: 'auto' },
-		server: { host: '0.0.0.0', port: 8765 },
-		api: {
-			security: {
-				allowed_directories: [],
-				denied_directories: [],
-				max_files_per_scan: 0,
-				scan_timeout_seconds: 0,
-				allowed_origins: [],
-				allow_unc: false,
-				allowed_unc_servers: [],
-				rate_limit: { requests_per_minute: 0 },
-				trusted_proxies: [],
-				force_secure_cookies: false,
-				...overrides,
-			},
-		},
-		system: {
-			umask: '',
-			version_check_enabled: false,
-			version_check_interval_hours: 0,
-			temp_dir: '',
-		},
-		scrapers: {} as never,
-		metadata: {} as never,
-		file_matching: { regex_enabled: false, regex_pattern: '' },
-		output: {} as never,
-		database: {} as never,
-		logging: {} as never,
-		performance: {} as never,
-	} as unknown as SettingsConfig;
-}
+const emptySecurity = (overrides: Partial<SettingsConfig['api']['security']> = {}) => ({
+	allowed_directories: [],
+	denied_directories: [],
+	max_files_per_scan: 0,
+	scan_timeout_seconds: 0,
+	allowed_origins: [],
+	allow_unc: false,
+	allowed_unc_servers: [],
+	rate_limit: { requests_per_minute: 0 },
+	trusted_proxies: [],
+	force_secure_cookies: false,
+	...overrides,
+});
 
-function renderSection(config: SettingsConfig) {
-	return render(
+const makeConfig = (overrides: Partial<SettingsConfig['api']['security']> = {}): SettingsConfig =>
+	makeBaseConfig({ api: { security: emptySecurity(overrides) } }) as unknown as SettingsConfig;
+
+const saveBtn = (container: HTMLElement) =>
+	Array.from(container.querySelectorAll('button')).find((b) =>
+		b.textContent?.includes('Save Security'),
+	) as HTMLButtonElement;
+
+async function renderExpanded(config: SettingsConfig) {
+	const view = render(
 		SecuritySettingsSection,
 		{ config, inputClass: 'w-full', selectClass: 'w-full' },
-		{
-			wrapper: QueryClientWrapper,
-			wrapperProps: { client: createTestQueryClient() },
-		},
+		{ wrapper: QueryClientWrapper, wrapperProps: { client: createTestQueryClient() } },
 	);
-}
-
-beforeEach(() => {
-	vi.clearAllMocks();
-	mockGetConfig.mockResolvedValue(makeConfig() as unknown as SettingsConfig);
-});
-
-afterEach(() => {
-	vi.restoreAllMocks();
-});
-
-async function expandSection(container: HTMLElement): Promise<void> {
-	const header = container.querySelector('button[aria-expanded="false"]') as HTMLButtonElement;
+	const header = view.container.querySelector('button[aria-expanded="false"]') as HTMLButtonElement;
 	if (header) {
 		await fireEvent.click(header);
 		await waitFor(() => expect(header.getAttribute('aria-expanded')).toBe('true'));
 	}
+	return view;
 }
 
+async function removeFirstAndSave(container: HTMLElement) {
+	const save = saveBtn(container);
+	expect(save.hasAttribute('disabled')).toBe(true);
+	await fireEvent.click(container.querySelector('button[aria-label^="Remove allowed directory"]')!);
+	await waitFor(() => expect(saveBtn(container).hasAttribute('disabled')).toBe(false));
+	await fireEvent.click(saveBtn(container));
+	return saveBtn(container);
+}
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	mockGetConfig.mockResolvedValue(makeConfig());
+});
+afterEach(() => vi.restoreAllMocks());
+
 describe('SecuritySettingsSection', () => {
-	it('renders the empty-state hint when no allowed directories are configured', async () => {
-		const { container } = renderSection(makeConfig());
-		await expandSection(container);
-		expect(container.textContent).toContain('No allowed directories configured');
+	it.each([
+		['empty hint', [], ['No allowed directories configured']],
+		[
+			'lists dirs and marks Default',
+			['/mnt/videos', '/mnt/media'],
+			['/mnt/videos', '/mnt/media', 'Default'],
+		],
+	])('renders %s', async (_name, dirs, texts) => {
+		const { container } = await renderExpanded(makeConfig({ allowed_directories: dirs }));
+		for (const t of texts) expect(container.textContent).toContain(t);
 	});
 
-	it('lists configured allowed directories', async () => {
-		const { container } = renderSection(
-			makeConfig({ allowed_directories: ['/mnt/videos', '/mnt/media'] }),
-		);
-		await expandSection(container);
-		expect(container.textContent).toContain('/mnt/videos');
-		expect(container.textContent).toContain('/mnt/media');
-	});
-
-	it('marks the first allowed directory as the default scan path', async () => {
-		const { container } = renderSection(
-			makeConfig({ allowed_directories: ['/mnt/videos', '/mnt/media'] }),
-		);
-		await expandSection(container);
-		expect(container.textContent).toContain('Default');
-	});
-
-	it('adds an allowed directory from the path input', async () => {
-		const { container } = renderSection(makeConfig());
-		await expandSection(container);
+	it('adds an allowed directory and propagates draft edits to shared config', async () => {
+		const config = makeConfig();
+		const { container } = await renderExpanded(config);
 		const input = container.querySelector(
 			'input[placeholder*="Add a directory"]',
 		) as HTMLInputElement;
-		expect(input).toBeTruthy();
-		await fireEvent.input(input, { target: { value: '/new/dir' } });
-		const addBtn = container.querySelector(
-			'button[title="Add allowed directory"]',
-		) as HTMLButtonElement;
-		await fireEvent.click(addBtn);
-		expect(container.textContent).toContain('/new/dir');
+		await fireEvent.input(input, { target: { value: '/mnt/videos' } });
+		await fireEvent.click(container.querySelector('button[title="Add allowed directory"]')!);
+		expect(container.textContent).toContain('/mnt/videos');
+		await waitFor(() => expect(config.api.security.allowed_directories).toEqual(['/mnt/videos']));
 	});
 
-	it('disables the Save button until the draft is dirty', async () => {
-		const { container } = renderSection(makeConfig({ allowed_directories: ['/existing'] }));
-		await expandSection(container);
-		const buttons = Array.from(container.querySelectorAll('button'));
-		const save = buttons.find((b) => b.textContent?.includes('Save Security')) as HTMLButtonElement;
-		expect(save).toBeTruthy();
-		expect(save.hasAttribute('disabled')).toBe(true);
-	});
-
-	it('enables Save and persists the security block via the dedicated endpoint', async () => {
-		const { container } = renderSection(makeConfig({ allowed_directories: ['/existing'] }));
-		await expandSection(container);
-		const buttons = Array.from(container.querySelectorAll('button'));
-		let save = buttons.find((b) => b.textContent?.includes('Save Security')) as HTMLButtonElement;
-		expect(save).toBeTruthy();
-		expect(save.hasAttribute('disabled')).toBe(true);
-
-		const removeBtn = container.querySelector(
-			'button[aria-label^="Remove allowed directory"]',
-		) as HTMLButtonElement;
-		expect(removeBtn).toBeTruthy();
-		await fireEvent.click(removeBtn);
-
-		save = Array.from(container.querySelectorAll('button')).find((b) =>
-			b.textContent?.includes('Save Security'),
-		) as HTMLButtonElement;
-		await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false));
-
-		mockUpdateSecurityConfig.mockResolvedValue({
-			security: {
-				allowed_directories: [],
-				denied_directories: [],
-				max_files_per_scan: 0,
-				scan_timeout_seconds: 0,
-				allowed_origins: [],
-				allow_unc: false,
-				allowed_unc_servers: [],
-				rate_limit: { requests_per_minute: 0 },
-				trusted_proxies: [],
-				force_secure_cookies: false,
-			},
-		});
-		const successSpy = vi.spyOn(toastStore, 'success');
-		await fireEvent.click(save);
-
+	it.each([
+		['save success', true, []],
+		['save error', false, []],
+	])('handles %s via dedicated endpoint', async (_name, ok, wantDirs) => {
+		if (ok) mockUpdateSecurityConfig.mockResolvedValue({ security: emptySecurity() });
+		else mockUpdateSecurityConfig.mockRejectedValue(new Error('server refused'));
+		const toastSpy = vi.spyOn(toastStore, ok ? 'success' : 'error');
+		const { container } = await renderExpanded(makeConfig({ allowed_directories: ['/existing'] }));
+		await removeFirstAndSave(container);
 		await waitFor(() => expect(mockUpdateSecurityConfig).toHaveBeenCalledTimes(1));
-		expect(mockUpdateSecurityConfig).toHaveBeenCalledWith(
-			expect.objectContaining({ allowed_directories: [] }),
-		);
-		await waitFor(() => expect(successSpy).toHaveBeenCalled());
+		if (ok)
+			expect(mockUpdateSecurityConfig).toHaveBeenCalledWith(
+				expect.objectContaining({ allowed_directories: wantDirs }),
+			);
+		await waitFor(() => expect(toastSpy).toHaveBeenCalled());
 	});
 
-	it('toasts an error when the save fails', async () => {
-		mockUpdateSecurityConfig.mockRejectedValue(new Error('server refused'));
-		const errorSpy = vi.spyOn(toastStore, 'error');
-		const { container } = renderSection(makeConfig({ allowed_directories: ['/existing'] }));
-		await expandSection(container);
-
-		const removeBtn = container.querySelector(
-			'button[aria-label^="Remove allowed directory"]',
-		) as HTMLButtonElement;
-		await fireEvent.click(removeBtn);
-
-		const save = Array.from(container.querySelectorAll('button')).find((b) =>
-			b.textContent?.includes('Save Security'),
-		) as HTMLButtonElement;
-		await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false));
-		await fireEvent.click(save);
-
-		await waitFor(() => expect(errorSpy).toHaveBeenCalled());
-		expect(mockUpdateSecurityConfig).toHaveBeenCalledTimes(1);
-	});
-
-	it('rehydrates the draft from the fresh config query after a successful save', async () => {
+	it('rehydrates after save and adopts reloaded config prop without clobbering it', async () => {
 		mockUpdateSecurityConfig.mockResolvedValue({
-			security: {
+			security: emptySecurity({
 				allowed_directories: ['/persisted'],
-				denied_directories: [],
-				max_files_per_scan: 0,
-				scan_timeout_seconds: 0,
-				allowed_origins: [],
 				allow_unc: true,
 				allowed_unc_servers: ['\\\\srv\\share'],
-				rate_limit: { requests_per_minute: 0 },
-				trusted_proxies: [],
-				force_secure_cookies: false,
-			},
+			}),
 		});
 		mockGetConfig.mockResolvedValue(
 			makeConfig({
 				allowed_directories: ['/persisted'],
 				allow_unc: true,
 				allowed_unc_servers: ['\\\\srv\\share'],
-			}) as unknown as SettingsConfig,
+			}),
 		);
-
-		const { container } = renderSection(makeConfig({ allowed_directories: ['/existing'] }));
-		await expandSection(container);
-
-		const removeBtn = container.querySelector(
-			'button[aria-label^="Remove allowed directory"]',
-		) as HTMLButtonElement;
-		await fireEvent.click(removeBtn);
-
-		const save = Array.from(container.querySelectorAll('button')).find((b) =>
-			b.textContent?.includes('Save Security'),
-		) as HTMLButtonElement;
-		await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false));
-		await fireEvent.click(save);
-
+		const { container, rerender } = await renderExpanded(
+			makeConfig({ allowed_directories: ['/existing'] }),
+		);
+		const save = await removeFirstAndSave(container);
 		await waitFor(() => expect(mockGetConfig).toHaveBeenCalledTimes(1));
 		await waitFor(() => expect(container.textContent).toContain('/persisted'));
 		await waitFor(() => expect(save.hasAttribute('disabled')).toBe(true));
-	});
 
-	it('propagates draft edits into the shared config so the top-level Save Changes persists them', async () => {
-		const config = makeConfig({ allowed_directories: [] });
-		const { container } = renderSection(config);
-		await expandSection(container);
-
-		const input = container.querySelector(
-			'input[placeholder*="Add a directory"]',
-		) as HTMLInputElement;
-		expect(input).toBeTruthy();
-		await fireEvent.input(input, { target: { value: '/mnt/videos' } });
-		const addBtn = container.querySelector(
-			'button[title="Add allowed directory"]',
-		) as HTMLButtonElement;
-		await fireEvent.click(addBtn);
-
-		await waitFor(() => expect(config.api.security.allowed_directories).toEqual(['/mnt/videos']));
-	});
-
-	it('adopts a reloaded config prop after Save Security without clobbering it', async () => {
-		mockUpdateSecurityConfig.mockResolvedValue({
-			security: {
-				allowed_directories: ['/saved-first'],
-				denied_directories: [],
-				max_files_per_scan: 0,
-				scan_timeout_seconds: 0,
-				allowed_origins: [],
-				allow_unc: false,
-				allowed_unc_servers: [],
-				rate_limit: { requests_per_minute: 0 },
-				trusted_proxies: [],
-				force_secure_cookies: false,
-			},
-		});
-		mockGetConfig.mockResolvedValue(
-			makeConfig({ allowed_directories: ['/saved-first'] }) as unknown as SettingsConfig,
-		);
-
-		const initialConfig = makeConfig({ allowed_directories: ['/initial'] });
-		const { container, rerender } = renderSection(initialConfig);
-		await expandSection(container);
-
-		const removeBtn = container.querySelector(
-			'button[aria-label^="Remove allowed directory"]',
-		) as HTMLButtonElement;
-		await fireEvent.click(removeBtn);
-
-		const save = Array.from(container.querySelectorAll('button')).find((b) =>
-			b.textContent?.includes('Save Security'),
-		) as HTMLButtonElement;
-		await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false));
-		await fireEvent.click(save);
-		await waitFor(() => expect(container.textContent).toContain('/saved-first'));
-
-		const reloadedConfig = makeConfig({ allowed_directories: ['/reloaded-from-disk'] });
-		await rerender({
-			config: reloadedConfig,
-			inputClass: 'w-full',
-			selectClass: 'w-full',
-		});
-
+		const reloaded = makeConfig({ allowed_directories: ['/reloaded-from-disk'] });
+		await rerender({ config: reloaded, inputClass: 'w-full', selectClass: 'w-full' });
 		await waitFor(() => expect(container.textContent).toContain('/reloaded-from-disk'));
-		expect(container.textContent).not.toContain('/saved-first');
-		expect(reloadedConfig.api.security.allowed_directories).toEqual(['/reloaded-from-disk']);
+		expect(container.textContent).not.toContain('/persisted');
+		expect(reloaded.api.security.allowed_directories).toEqual(['/reloaded-from-disk']);
 	});
 });

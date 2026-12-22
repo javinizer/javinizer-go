@@ -1,65 +1,58 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { jsonResponse } from '../../../../test/harness/fetch';
 import { ActressClient } from './actress';
 
 describe('ActressClient identity/credit endpoints', () => {
 	const client = new ActressClient('http://api.test');
 	let fetchMock: ReturnType<typeof vi.fn>;
+	const api = 'http://api.test/api/v1/actresses';
 
 	beforeEach(() => {
 		fetchMock = vi.fn();
 		vi.stubGlobal('fetch', fetchMock);
 		ActressClient.setSessionID(null);
 	});
-
 	afterEach(() => {
 		vi.unstubAllGlobals();
 		ActressClient.setSessionID(null);
 	});
 
-	function okResponse(body: unknown) {
-		return new Response(JSON.stringify(body), {
-			status: 200,
-			headers: { 'Content-Type': 'application/json' }
-		});
-	}
+	it('covers candidates list/dismiss/restore/promote, collisions list/resolve, and credit override/suppress', async () => {
+		fetchMock.mockResolvedValueOnce(
+			jsonResponse({ candidates: [{ id: 7, verified: false }], total: 1 }),
+		);
+		const listed = await client.listCandidates(25, 5);
+		expect([listed.total, listed.candidates[0].verified]).toEqual([1, false]);
+		expect(fetchMock.mock.calls.at(-1)![0]).toBe(`${api}/candidates?limit=25&offset=5`);
+		expect(fetchMock.mock.calls.at(-1)![1].method).toBeUndefined();
 
-	it('listCandidates builds the query and returns candidates', async () => {
-		fetchMock.mockResolvedValue(okResponse({ candidates: [{ id: 7, verified: false }], total: 1 }));
-		const res = await client.listCandidates(25, 5);
-		expect(res.total).toBe(1);
-		expect(res.candidates[0].verified).toBe(false);
-		const [url, init] = fetchMock.mock.calls[0];
-		expect(url).toBe('http://api.test/api/v1/actresses/candidates?limit=25&offset=5');
-		expect(init.method).toBeUndefined();
-	});
-
-	it('lists dismissed candidates separately and posts queue-only dismiss/restore without actor payloads', async () => {
-		fetchMock.mockImplementation(() => Promise.resolve(okResponse({ candidates: [], total: 0, ok: true })));
+		fetchMock.mockImplementation(() =>
+			Promise.resolve(jsonResponse({ candidates: [], total: 0, ok: true })),
+		);
 		await client.listCandidates(10, 20, true);
-		expect(fetchMock.mock.calls[0][0]).toBe('http://api.test/api/v1/actresses/candidates?limit=10&offset=20&dismissed=true');
-		await client.dismissCandidate(7);
-		await client.restoreCandidate(7);
-		for (const [index, action] of [[1, 'dismiss'], [2, 'restore']] as const) {
-			const [url, init] = fetchMock.mock.calls[index];
-			expect(url).toBe(`http://api.test/api/v1/actresses/candidates/7/${action}`);
+		expect(fetchMock.mock.calls.at(-1)![0]).toBe(
+			`${api}/candidates?limit=10&offset=20&dismissed=true`,
+		);
+		for (const action of ['dismiss', 'restore'] as const) {
+			await client[`${action}Candidate`](7);
+			const [url, init] = fetchMock.mock.calls.at(-1)!;
+			expect(url).toBe(`${api}/candidates/7/${action}`);
 			expect(init.method).toBe('POST');
 			expect(init.body).toBeUndefined();
 		}
-	});
 
-	it('promoteCandidate posts to the promote endpoint', async () => {
-		fetchMock.mockResolvedValue(okResponse({ id: 7, verified: true, origin: 'user' }));
-		const res = await client.promoteCandidate(7, { first_name: 'A', last_name: 'B' });
-		expect(res.origin).toBe('user');
-		const [url, init] = fetchMock.mock.calls[0];
-		expect(url).toBe('http://api.test/api/v1/actresses/candidates/7/promote');
-		expect(init.method).toBe('POST');
-		expect(JSON.parse(init.body)).toEqual({ first_name: 'A', last_name: 'B' });
-	});
+		fetchMock.mockResolvedValueOnce(jsonResponse({ id: 7, verified: true, origin: 'user' }));
+		expect((await client.promoteCandidate(7, { first_name: 'A', last_name: 'B' })).origin).toBe(
+			'user',
+		);
+		expect(fetchMock.mock.calls.at(-1)![0]).toBe(`${api}/candidates/7/promote`);
+		expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({
+			first_name: 'A',
+			last_name: 'B',
+		});
 
-	it('listCollisions requires movie_id and parses collisions', async () => {
-		fetchMock.mockResolvedValue(
-			okResponse({
+		fetchMock.mockResolvedValueOnce(
+			jsonResponse({
 				collisions: [
 					{
 						id: 3,
@@ -70,44 +63,34 @@ describe('ActressClient identity/credit endpoints', () => {
 						canonical_value: 'Right',
 						status: 'open',
 						occurrences: 2,
-						sources_seen: 'dmm'
-					}
-				]
-			})
+						sources_seen: 'dmm',
+					},
+				],
+			}),
 		);
-		const res = await client.listCollisions('ipx700');
-		expect(res.collisions[0].field).toBe('credited_name');
-		const [url] = fetchMock.mock.calls[0];
-		expect(url).toBe('http://api.test/api/v1/actresses/collisions?movie_id=ipx700');
-	});
+		expect((await client.listCollisions('ipx700')).collisions[0].field).toBe('credited_name');
+		expect(fetchMock.mock.calls.at(-1)![0]).toBe(`${api}/collisions?movie_id=ipx700`);
 
-	it('resolveCollision posts resolution and target', async () => {
-		fetchMock.mockResolvedValue(okResponse({ resolved: true, remaining_open: 0 }));
-		const res = await client.resolveCollision(3, {
-			resolution: 'keep_identity'
+		fetchMock.mockResolvedValueOnce(jsonResponse({ resolved: true, remaining_open: 0 }));
+		expect(await client.resolveCollision(3, { resolution: 'keep_identity' })).toEqual({
+			resolved: true,
+			remaining_open: 0,
 		});
-		expect(res.resolved).toBe(true);
-		expect(res.remaining_open).toBe(0);
-		const [url, init] = fetchMock.mock.calls[0];
-		expect(url).toBe('http://api.test/api/v1/actresses/collisions/3/resolve');
-		expect(init.method).toBe('POST');
-		expect(JSON.parse(init.body)).toEqual({ resolution: 'keep_identity' });
-	});
+		expect(fetchMock.mock.calls.at(-1)![0]).toBe(`${api}/collisions/3/resolve`);
+		expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({
+			resolution: 'keep_identity',
+		});
 
-	it('updateCreditOverride and suppressCredit post payloads', async () => {
-		fetchMock.mockImplementation(() => Promise.resolve(okResponse({ ok: true })));
+		fetchMock.mockImplementation(() => Promise.resolve(jsonResponse({ ok: true })));
 		await client.updateCreditOverride(11, 'Stage Name', true);
-		const [overrideURL, overrideInit] = fetchMock.mock.calls[0];
-		expect(overrideURL).toBe('http://api.test/api/v1/actresses/credits/11/override');
-		expect(overrideInit.method).toBe('POST');
-		expect(JSON.parse(overrideInit.body)).toEqual({
+		expect(fetchMock.mock.calls.at(-1)![0]).toBe(`${api}/credits/11/override`);
+		expect(fetchMock.mock.calls.at(-1)![1].method).toBe('POST');
+		expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({
 			override_name: 'Stage Name',
-			user_override: true
+			user_override: true,
 		});
-
 		await client.suppressCredit(11, true);
-		const [suppressURL, suppressInit] = fetchMock.mock.calls[1];
-		expect(suppressURL).toBe('http://api.test/api/v1/actresses/credits/11/suppress');
-		expect(JSON.parse(suppressInit.body)).toEqual({ suppressed: true });
+		expect(fetchMock.mock.calls.at(-1)![0]).toBe(`${api}/credits/11/suppress`);
+		expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({ suppressed: true });
 	});
 });

@@ -2,70 +2,40 @@ import { describe, it, expect } from 'vitest';
 import { computeCropPreview, resolveDetailArrowNavDelta, resolvePosterUrl } from './review-utils';
 import type { PosterCropBox, PosterPreviewOverride } from './review-utils';
 
-function box(width: number, height: number): PosterCropBox {
-	return { x: 0, y: 0, width, height };
-}
+const box = (width: number, height: number): PosterCropBox => ({ x: 0, y: 0, width, height });
 
 describe('computeCropPreview', () => {
-	it('returns empty output when crop box is null', () => {
-		expect(computeCropPreview(null, 0)).toEqual({
-			outputWidth: 0,
-			outputHeight: 0,
-			ratioLabel: '',
-			willResize: false,
-		});
-	});
-
-	it('preserves source resolution when max height is 0 (no cap)', () => {
-		const result = computeCropPreview(box(1032, 1468), 0);
-		expect(result.outputWidth).toBe(1032);
-		expect(result.outputHeight).toBe(1468);
-		expect(result.willResize).toBe(false);
-		expect(result.ratioLabel).toBe('0.703:1');
-	});
-
-	it('simplifies 2:3 aspect ratio label', () => {
-		const result = computeCropPreview(box(800, 1200), 0);
-		expect(result.outputWidth).toBe(800);
-		expect(result.outputHeight).toBe(1200);
-		expect(result.willResize).toBe(false);
-		expect(result.ratioLabel).toBe('2:3');
-	});
-
-	it('downscales preserving aspect ratio when source exceeds cap', () => {
-		const result = computeCropPreview(box(1032, 1468), 500);
-		expect(result.outputWidth).toBe(351);
-		expect(result.outputHeight).toBe(500);
-		expect(result.willResize).toBe(true);
-	});
-
-	it('does not downscale when source equals the cap', () => {
-		const result = computeCropPreview(box(800, 500), 500);
-		expect(result.outputWidth).toBe(800);
-		expect(result.outputHeight).toBe(500);
-		expect(result.willResize).toBe(false);
-	});
-
-	it('does not downscale when source is below the cap', () => {
-		const result = computeCropPreview(box(400, 600), 1000);
-		expect(result.outputWidth).toBe(400);
-		expect(result.outputHeight).toBe(600);
-		expect(result.willResize).toBe(false);
-	});
-
-	it('uses decimal ratio when integers do not simplify small', () => {
-		const result = computeCropPreview(box(472, 600), 0);
-		expect(result.outputWidth).toBe(472);
-		expect(result.outputHeight).toBe(600);
-		expect(result.willResize).toBe(false);
-		expect(result.ratioLabel).toBe('0.787:1');
-	});
-
-	it('caps at 1 produce minimal output', () => {
-		const result = computeCropPreview(box(200, 300), 1);
-		expect(result.outputHeight).toBe(1);
-		expect(result.outputWidth).toBe(1);
-		expect(result.willResize).toBe(true);
+	it.each([
+		['null box', null, 0, { outputWidth: 0, outputHeight: 0, ratioLabel: '', willResize: false }],
+		[
+			'max height 0 preserves resolution',
+			box(1032, 1468),
+			0,
+			{ outputWidth: 1032, outputHeight: 1468, ratioLabel: '0.703:1', willResize: false },
+		],
+		[
+			'simplifies 2:3 ratio',
+			box(800, 1200),
+			0,
+			{ outputWidth: 800, outputHeight: 1200, ratioLabel: '2:3', willResize: false },
+		],
+		[
+			'downscales preserving aspect ratio',
+			box(1032, 1468),
+			500,
+			{ outputWidth: 351, outputHeight: 500, willResize: true },
+		],
+		['equals cap', box(800, 500), 500, { outputWidth: 800, outputHeight: 500, willResize: false }],
+		['below cap', box(400, 600), 1000, { outputWidth: 400, outputHeight: 600, willResize: false }],
+		[
+			'decimal ratio',
+			box(472, 600),
+			0,
+			{ outputWidth: 472, outputHeight: 600, ratioLabel: '0.787:1', willResize: false },
+		],
+		['cap at 1', box(200, 300), 1, { outputWidth: 1, outputHeight: 1, willResize: true }],
+	])('%s', (_name, crop, maxHeight, expected) => {
+		expect(computeCropPreview(crop, maxHeight)).toMatchObject(expected);
 	});
 });
 
@@ -73,124 +43,100 @@ describe('resolvePosterUrl', () => {
 	const filePath = '/path/to/GOOD-001.mp4';
 	const noSession = () => null;
 	const withSession = () => 'sid-abc';
+	const ov = (entries: [string, PosterPreviewOverride][] = []) => new Map(entries);
+	const apiPoster = '/api/v1/temp/posters/job-1/GOOD-001.jpg?v=1';
 
-	function overrides(
-		entries: [string, PosterPreviewOverride][] = [],
-	): Map<string, PosterPreviewOverride> {
-		return new Map(entries);
-	}
-
-	it('returns undefined when no override, cropped_poster_url, or poster_url is set', () => {
-		expect(resolvePosterUrl({}, filePath, overrides(), noSession)).toBeUndefined();
-	});
-
-	it('prefers cropped_poster_url over poster_url', () => {
-		const movie = {
-			poster_url: 'https://dmm/poster.jpg',
-			cropped_poster_url: '/api/v1/temp/posters/job-1/GOOD-001.jpg?v=1',
-		};
-		expect(resolvePosterUrl(movie, filePath, overrides(), noSession)).toBe(
-			'/api/v1/temp/posters/job-1/GOOD-001.jpg?v=1',
-		);
-	});
-
-	it('falls back to poster_url when cropped_poster_url is empty', () => {
-		const movie = { poster_url: 'https://dmm/poster.jpg' };
-		expect(resolvePosterUrl(movie, filePath, overrides(), noSession)).toBe(
+	it.each([
+		['empty movie', {}, ov(), noSession, undefined],
+		[
+			'prefers cropped_poster_url',
+			{ poster_url: 'https://dmm/poster.jpg', cropped_poster_url: apiPoster },
+			ov(),
+			noSession,
+			apiPoster,
+		],
+		[
+			'falls back to poster_url',
+			{ poster_url: 'https://dmm/poster.jpg' },
+			ov(),
+			noSession,
 			'https://dmm/poster.jpg',
-		);
-	});
-
-	it('appends session query param to /api/v1/ URLs when a session ID is present (desktop WKWebView auth)', () => {
-		const movie = { cropped_poster_url: '/api/v1/temp/posters/job-1/GOOD-001.jpg?v=1' };
-		const resolved = resolvePosterUrl(movie, filePath, overrides(), withSession);
-		expect(resolved).toContain('session=sid-abc');
-		expect((resolved?.match(/\?/g) ?? []).length).toBe(1);
-	});
-
-	it('uses & (not ?) when appending session to a URL that already has a query string', () => {
-		const movie = { cropped_poster_url: '/api/v1/temp/posters/job-1/GOOD-001.jpg?v=1' };
-		const resolved = resolvePosterUrl(movie, filePath, overrides(), withSession);
-		expect(resolved).toBe('/api/v1/temp/posters/job-1/GOOD-001.jpg?v=1&session=sid-abc');
-	});
-
-	it('does not append session to external (non-/api/v1/) URLs', () => {
-		const movie = { poster_url: 'https://dmm/poster.jpg' };
-		const resolved = resolvePosterUrl(movie, filePath, overrides(), withSession);
-		expect(resolved).toBe('https://dmm/poster.jpg');
-		expect(resolved).not.toContain('session=');
-	});
-
-	it('does not append session when no session ID is available (non-desktop / browser context)', () => {
-		const movie = { cropped_poster_url: '/api/v1/temp/posters/job-1/GOOD-001.jpg?v=1' };
-		const resolved = resolvePosterUrl(movie, filePath, overrides(), noSession);
-		expect(resolved).toBe('/api/v1/temp/posters/job-1/GOOD-001.jpg?v=1');
-		expect(resolved).not.toContain('session=');
-	});
-
-	it('uses the override URL when present, with a cache-busting v= param', () => {
-		const movie = { poster_url: 'https://dmm/original.jpg' };
-		const ov = overrides([[filePath, { url: 'https://dmm/edited.jpg', version: 3 }]]);
-		expect(resolvePosterUrl(movie, filePath, ov, noSession)).toBe('https://dmm/edited.jpg?v=3');
-	});
-
-	it('does not double-append v= when the override URL already has a v= param', () => {
-		const movie = { poster_url: 'https://dmm/original.jpg' };
-		const ov = overrides([[filePath, { url: 'https://dmm/edited.jpg?v=2', version: 3 }]]);
-		expect(resolvePosterUrl(movie, filePath, ov, noSession)).toBe('https://dmm/edited.jpg?v=2');
-	});
-
-	it('appends session to an override /api/v1/ URL using the correct separator', () => {
-		const movie = { poster_url: 'https://dmm/original.jpg' };
-		const ov = overrides([
-			[filePath, { url: '/api/v1/temp/posters/job-1/GOOD-001.jpg', version: 3 }],
-		]);
-		const resolved = resolvePosterUrl(movie, filePath, ov, withSession);
-		expect(resolved).toBe('/api/v1/temp/posters/job-1/GOOD-001.jpg?v=3&session=sid-abc');
-		expect((resolved?.match(/\?/g) ?? []).length).toBe(1);
+		],
+		[
+			'appends &session= when query exists',
+			{ cropped_poster_url: apiPoster },
+			ov(),
+			withSession,
+			`${apiPoster}&session=sid-abc`,
+		],
+		[
+			'skips session for external URL',
+			{ poster_url: 'https://dmm/poster.jpg' },
+			ov(),
+			withSession,
+			'https://dmm/poster.jpg',
+		],
+		[
+			'override appends v= param',
+			{ poster_url: 'https://dmm/original.jpg' },
+			ov([[filePath, { url: 'https://dmm/edited.jpg', version: 3 }]]),
+			noSession,
+			'https://dmm/edited.jpg?v=3',
+		],
+		[
+			'override keeps existing v= param',
+			{ poster_url: 'https://dmm/original.jpg' },
+			ov([[filePath, { url: 'https://dmm/edited.jpg?v=2', version: 3 }]]),
+			noSession,
+			'https://dmm/edited.jpg?v=2',
+		],
+		[
+			'override /api/v1/ appends v= and session',
+			{ poster_url: 'https://dmm/original.jpg' },
+			ov([[filePath, { url: '/api/v1/temp/posters/job-1/GOOD-001.jpg', version: 3 }]]),
+			withSession,
+			'/api/v1/temp/posters/job-1/GOOD-001.jpg?v=3&session=sid-abc',
+		],
+	])('%s', (_name, movie, overrides, getSession, want) => {
+		const resolved = resolvePosterUrl(movie, filePath, overrides, getSession);
+		expect(resolved).toBe(want);
+		if (want) expect((resolved?.match(/\?/g) ?? []).length).toBeLessThanOrEqual(1);
 	});
 });
 
 describe('resolveDetailArrowNavDelta', () => {
-	function keyEvent(
-		key: string,
-		init: KeyboardEventInit = {},
-		target?: EventTarget,
-	): KeyboardEvent {
+	function keyEvent(key: string, init: KeyboardEventInit = {}, target?: EventTarget) {
 		const event = new KeyboardEvent('keydown', { key, cancelable: true, ...init });
-		if (target) {
-			Object.defineProperty(event, 'target', { value: target });
-		}
+		if (target) Object.defineProperty(event, 'target', { value: target });
 		return event;
 	}
 
-	it('maps ArrowLeft to -1 and ArrowRight to +1', () => {
-		expect(resolveDetailArrowNavDelta(keyEvent('ArrowLeft', {}, document.body))).toBe(-1);
-		expect(resolveDetailArrowNavDelta(keyEvent('ArrowRight', {}, document.body))).toBe(1);
-		expect(resolveDetailArrowNavDelta(keyEvent('ArrowUp', {}, document.body))).toBe(0);
+	it.each([
+		['ArrowLeft', {}, -1],
+		['ArrowRight', {}, 1],
+		['ArrowUp', {}, 0],
+		['ArrowLeft', { metaKey: true }, 0],
+		['ArrowLeft', { ctrlKey: true }, 0],
+		['ArrowLeft', { altKey: true }, 0],
+		['ArrowLeft', { shiftKey: true }, 0],
+	])('%s %j -> %d', (key, init, want) => {
+		expect(resolveDetailArrowNavDelta(keyEvent(key, init, document.body))).toBe(want);
 	});
 
-	it('ignores defaultPrevented and modifier-key chords', () => {
+	it('ignores defaultPrevented and events inside editable controls', () => {
 		const prevented = keyEvent('ArrowRight', {}, document.body);
 		prevented.preventDefault();
 		expect(resolveDetailArrowNavDelta(prevented)).toBe(0);
-		expect(resolveDetailArrowNavDelta(keyEvent('ArrowLeft', { metaKey: true }))).toBe(0);
-		expect(resolveDetailArrowNavDelta(keyEvent('ArrowLeft', { ctrlKey: true }))).toBe(0);
-		expect(resolveDetailArrowNavDelta(keyEvent('ArrowLeft', { altKey: true }))).toBe(0);
-		expect(resolveDetailArrowNavDelta(keyEvent('ArrowLeft', { shiftKey: true }))).toBe(0);
-	});
-
-	it('ignores events originating inside editable controls', () => {
 		for (const tag of ['input', 'textarea', 'select']) {
-			const el = document.createElement(tag);
-			expect(resolveDetailArrowNavDelta(keyEvent('ArrowRight', {}, el))).toBe(0);
+			expect(
+				resolveDetailArrowNavDelta(keyEvent('ArrowRight', {}, document.createElement(tag))),
+			).toBe(0);
 		}
 		const editable = document.createElement('div');
 		editable.setAttribute('contenteditable', 'true');
 		const inner = document.createElement('span');
 		editable.appendChild(inner);
 		expect(resolveDetailArrowNavDelta(keyEvent('ArrowLeft', {}, inner))).toBe(0);
-
 		const combobox = document.createElement('div');
 		combobox.setAttribute('role', 'combobox');
 		expect(resolveDetailArrowNavDelta(keyEvent('ArrowRight', {}, combobox))).toBe(0);
