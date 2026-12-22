@@ -11,12 +11,9 @@ import (
 
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/mocks"
-	wfmocks "github.com/javinizer/javinizer-go/internal/mocks/workflow"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
@@ -151,7 +148,7 @@ func TestAdmissionRescrapeApplyAndTempDirCleanup(t *testing.T) {
 	assert.True(t, out.Status == models.RescrapeStatusSuccess && st.GetProvenance("/f/c.mp4").FieldSources["studio"] == "dmm")
 
 	job := newBatchJob([]string{"/f/a.mp4"})
-	job.Controller().SetWorkflow(wfmocks.NewMockWorkflowInterface(t))
+	job.Controller().SetWorkflow(noopWorkflow{})
 	job.lifecycle.Status = models.JobStatusCompleted
 	persists := 0
 	job.deps.PersistFn = func() error { persists++; return nil }
@@ -201,9 +198,15 @@ func TestAdmissionRescrapeApplyAndTempDirCleanup(t *testing.T) {
 	dir := "/tmp/posters/JOB-L1"
 	mk := func() { mustWriteFile(t, fs, dir+"/poster.jpg", "staged") }
 	old := time.Now().Add(-48 * time.Hour)
-	repo := mocks.NewMockJobRepositoryInterface(t)
-	repo.EXPECT().FindByID(mock.Anything, "JOB-L1").Return(&models.Job{ID: "JOB-L1", Status: models.JobStatusCompleted, CompletedAt: &old}, nil).Maybe()
-	repo.EXPECT().List(mock.Anything).Return([]models.Job{}, nil).Maybe()
+	repo := &hookJobRepo{
+		findByIDFn: func(_ context.Context, id string) (*models.Job, error) {
+			if id == "JOB-L1" {
+				return &models.Job{ID: "JOB-L1", Status: models.JobStatusCompleted, CompletedAt: &old}, nil
+			}
+			return nil, database.ErrNotFound
+		},
+		listFn: func(context.Context) ([]models.Job, error) { return []models.Job{}, nil },
+	}
 	store, barrier := NewJobStore(repo, nil, nil, "/tmp", nil, fs), newAdmissionBarrier()
 	store.jobs["JOB-L1"] = &BatchJob{admission: barrier}
 	sweep := func(want int) { n, err := store.CleanupStaleTempDirs(ctx); require.True(t, err == nil && n == want) }
@@ -232,8 +235,7 @@ func TestAdmissionRescrapeApplyAndTempDirCleanup(t *testing.T) {
 		return b.Remove(name)
 	}}
 	mustWriteFile(t, fsFail, "/out/posters/STALEDIR/x", "x")
-	r := mocks.NewMockJobRepositoryInterface(t)
-	r.EXPECT().FindByID(mock.Anything, "STALEDIR").Return(nil, database.ErrNotFound)
+	r := g2RepoRow(nil, database.ErrNotFound)
 	e, _ := fsFail.Stat("/out/posters/STALEDIR")
 	require.False(t, (&TempDirCleaner{fs: fsFail, tempDir: "/out", jobRepo: r}).processStaleJobDir(ctx, "/out/posters", "STALEDIR", e))
 

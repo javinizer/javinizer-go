@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/scrape"
@@ -120,7 +119,7 @@ func TestReconcileRekeyWitnesses_Matrix(t *testing.T) {
 			}
 			var repo database.JobRepositoryInterface = g2RepoRow(tc.row, tc.rowErr)
 			if tc.name == "corrupt witness skipped" || tc.name == "unsafe rekey ID kept" {
-				repo = mocks.NewMockJobRepositoryInterface(t)
+				repo = &hookJobRepo{}
 			}
 			n, rerr := (&TempDirCleaner{fs: useFS, tempDir: "/tmp", jobRepo: repo}).ReconcileRekeyWitnesses(ctx)
 			require.NoError(t, rerr)
@@ -503,7 +502,7 @@ func TestReconcileEvictWitness_Matrix(t *testing.T) {
 				var repo database.JobRepositoryInterface
 				if !tc.nilRepo {
 					if tc.name == "unsafe ID kept" {
-						repo = mocks.NewMockJobRepositoryInterface(t)
+						repo = &hookJobRepo{}
 					} else {
 						repo = g2RepoRow(tc.row, tc.rowErr)
 					}
@@ -569,7 +568,7 @@ func TestReconcilePromoteCropAndParkedBelts(t *testing.T) {
 			}
 			var repo database.JobRepositoryInterface = g2RepoRow(tc.row, nil)
 			if tc.zeroMock {
-				repo = mocks.NewMockJobRepositoryInterface(t)
+				repo = &hookJobRepo{}
 			}
 			n, err := (&TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}).ReconcileRekeyWitnesses(ctx)
 			require.NoError(t, err)

@@ -17,7 +17,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
@@ -25,7 +24,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/applyplan"
 	"github.com/javinizer/javinizer-go/internal/config"
-	workermocks "github.com/javinizer/javinizer-go/internal/mocks/worker"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/organizer"
@@ -592,22 +590,30 @@ func TestPosterCropWitnessAndStagingErrors(t *testing.T) {
 
 func TestApplyStartResponse_WaitsForAdmissionNotCompletion(t *testing.T) {
 	rt := testkit.GetTestRuntime(createTestDeps(t, &config.Config{}, ""))
-	job := workermocks.NewMockBatchJobInterface(t)
-	job.EXPECT().GetID().Return("receipt-timing-job")
 	entered, allow, waiting, finish := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var relAllow, relFinish sync.Once
 	t.Cleanup(func() { relAllow.Do(func() { close(allow) }); relFinish.Do(func() { close(finish) }) })
 	var gen uint64
+	var startCalls, waitCalls int
 	c, resp := newGinCtx(t)
-	job.EXPECT().StartApply(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, cfg worker.ApplyPhaseConfig) error {
-		assert.Same(t, &gen, cfg.ApplyGenerationRef)
-		close(entered)
-		<-allow
-		assert.False(t, c.Writer.Written())
-		atomic.StoreUint64(cfg.ApplyGenerationRef, 73)
-		return nil
-	}).Once()
-	job.EXPECT().Wait().RunAndReturn(func() error { close(waiting); <-finish; return nil }).Once()
+	job := &stubBatchJob{
+		id: "receipt-timing-job",
+		startApplyFn: func(_ context.Context, cfg worker.ApplyPhaseConfig) error {
+			startCalls++
+			assert.Same(t, &gen, cfg.ApplyGenerationRef)
+			close(entered)
+			<-allow
+			assert.False(t, c.Writer.Written())
+			atomic.StoreUint64(cfg.ApplyGenerationRef, 73)
+			return nil
+		},
+		waitFn: func() error {
+			waitCalls++
+			close(waiting)
+			<-finish
+			return nil
+		},
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -638,6 +644,8 @@ func TestApplyStartResponse_WaitsForAdmissionNotCompletion(t *testing.T) {
 	}
 	relFinish.Do(func() { close(finish) })
 	require.True(t, rt.WaitBackgroundTasks(time.Second))
+	assert.Equal(t, 1, startCalls)
+	assert.Equal(t, 1, waitCalls)
 }
 
 func TestOrganizeAndUpdateEndpointPlanConflicts(t *testing.T) {

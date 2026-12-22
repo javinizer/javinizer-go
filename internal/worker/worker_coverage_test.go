@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/mocks"
-	wfmocks "github.com/javinizer/javinizer-go/internal/mocks/workflow"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
@@ -183,7 +181,7 @@ func TestRekeyAndPhaseWaitErrorPaths(t *testing.T) {
 		p.Fail()
 
 		j0 := newBatchJob([]string{"/f/a.mp4"})
-		j0.Controller().SetWorkflow(wfmocks.NewMockWorkflowInterface(t))
+		j0.Controller().SetWorkflow(noopWorkflow{})
 		j0.lifecycle.cancelled = true
 		require.NoError(t, j0.Controller().StartScrape(ctx, nil, ScrapePhaseConfig{}))
 		assert.Equal(t, models.JobStatusPending, j0.lifecycle.GetJobStatus())
@@ -191,7 +189,7 @@ func TestRekeyAndPhaseWaitErrorPaths(t *testing.T) {
 		for _, isApply := range []bool{false, true} {
 			for _, mode := range []string{"gone", "cancel", "abortPersist"} {
 				job := newBatchJob([]string{"/f/a.mp4"})
-				job.Controller().SetWorkflow(wfmocks.NewMockWorkflowInterface(t))
+				job.Controller().SetWorkflow(noopWorkflow{})
 				if isApply {
 					job.lifecycle.Status = models.JobStatusCompleted
 				}
@@ -271,7 +269,7 @@ func TestJobStore_CleanupLoadDeleteAndDepsCoverage(t *testing.T) {
 		job.controller = newJobController(job)
 		job.controller.setDepsFromConfig(nil)
 		assert.Nil(t, job.deps.WF)
-		wf, m, em := &stubWorkflow{}, &stubMatcher{result: "ABC-001"}, mocks.NewMockEventEmitter(t)
+		wf, m, em := &stubWorkflow{}, &stubMatcher{result: "ABC-001"}, &stubEventEmitter{}
 		job.controller.setDepsFromConfig(&JobConfig{BatchJobDeps: BatchJobDeps{WF: wf, Matcher: m, BatchCfg: BatchJobConfig{MaxWorkers: 3}, Emitter: em, PersistFn: func() error { return nil }}})
 		assert.Equal(t, 3, job.deps.BatchCfg.MaxWorkers)
 		job.controller.setDepsFromConfig(&JobConfig{BatchJobDeps: BatchJobDeps{BatchCfg: BatchJobConfig{WorkerTimeout: 10 * time.Second}}})
@@ -509,8 +507,12 @@ func TestBatchJobLifecycleEventsAndInterfacesCoverage(t *testing.T) {
 		assert.Equal(t, "organize", string(jUI.GetOperationModeOverride()))
 		assert.Equal(t, "test error", jUI.GetPersistError())
 
-		mj := mocks.NewMockJobRepositoryInterface(t)
-		mj.EXPECT().Delete(context.Background(), "del-1").Return(nil)
+		mj := &hookJobRepo{
+			deleteFn: func(_ context.Context, id string) error {
+				assert.Equal(t, "del-1", id)
+				return nil
+			},
+		}
 		require.NoError(t, mj.Delete(context.Background(), "del-1"))
 	})
 }

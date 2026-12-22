@@ -9,18 +9,7 @@ packages:
       filename: "{{.InterfaceName}}.go"
       pkgname: "mocks"
     interfaces:
-      MovieRepositoryInterface:
-      ActressRepositoryInterface:
-      ActressAliasRepositoryInterface:
-      CreditCollisionRepositoryInterface:
-      GenreReplacementRepositoryInterface:
-      GenreRepositoryInterface:
-      GenreTranslationRepositoryInterface:
-      WordReplacementRepositoryInterface:
-      HistoryRepositoryInterface:
       BatchFileOperationRepositoryInterface:
-      EventRepositoryInterface:
-      JobRepositoryInterface:
 
   github.com/javinizer/javinizer-go/internal/httpclient:
     config:
@@ -29,35 +18,3 @@ packages:
       pkgname: "mocks"
     interfaces:
       HTTPClient:
-
-  github.com/javinizer/javinizer-go/internal/models:
-    config:
-      dir: "internal/mocks"
-      filename: "{{.InterfaceName}}.go"
-      pkgname: "mocks"
-    interfaces:
-      Scraper:
-
-  github.com/javinizer/javinizer-go/internal/eventlog:
-    config:
-      dir: "internal/mocks"
-      filename: "{{.InterfaceName}}.go"
-      pkgname: "mocks"
-    interfaces:
-      EventEmitter:
-
-  github.com/javinizer/javinizer-go/internal/workflow:
-    config:
-      dir: "internal/mocks/workflow"
-      filename: "{{.InterfaceName}}.go"
-      pkgname: "workflowmocks"
-    interfaces:
-      WorkflowInterface:
-
-  github.com/javinizer/javinizer-go/internal/worker:
-    config:
-      dir: "internal/mocks/worker"
-      filename: "{{.InterfaceName}}.go"
-      pkgname: "workermocks"
-    interfaces:
-      BatchJobInterface:

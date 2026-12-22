@@ -7,11 +7,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
@@ -94,19 +92,28 @@ func TestUpdateMovie_ActressRenamesAndErrors(t *testing.T) {
 	assert.Equal(t, "Rookie", found.FirstName)
 
 	for _, tc := range []struct {
-		setup   func(*mocks.MockActressRepositoryInterface)
+		setup   func(*testing.T, *stubActressRepo)
 		wantErr string
 	}{
-		{func(r *mocks.MockActressRepositoryInterface) {
-			r.EXPECT().FindByID(mock.Anything, uint(1)).Return(&models.Actress{ID: 1, FirstName: "Yui", JapaneseName: "波多野結衣"}, nil)
-			r.EXPECT().RenameNameFields(mock.Anything, uint(1), "Yui-Edited", "", "波多野結衣").Return(errors.New("boom"))
+		{func(t *testing.T, r *stubActressRepo) {
+			r.findByIDFn = func(_ context.Context, id uint) (*models.Actress, error) {
+				assert.Equal(t, uint(1), id)
+				return &models.Actress{ID: 1, FirstName: "Yui", JapaneseName: "波多野結衣"}, nil
+			}
+			r.renameNameFieldsFn = func(_ context.Context, id uint, f, l, j string) error {
+				assert.Equal(t, []any{uint(1), "Yui-Edited", "", "波多野結衣"}, []any{id, f, l, j})
+				return errors.New("boom")
+			}
 		}, "persist actress name edit"},
-		{func(r *mocks.MockActressRepositoryInterface) {
-			r.EXPECT().FindByID(mock.Anything, uint(1)).Return(nil, errors.New("db unavailable"))
+		{func(t *testing.T, r *stubActressRepo) {
+			r.findByIDFn = func(_ context.Context, id uint) (*models.Actress, error) {
+				assert.Equal(t, uint(1), id)
+				return nil, errors.New("db unavailable")
+			}
 		}, "load actress for rename"},
 	} {
-		bad := mocks.NewMockActressRepositoryInterface(t)
-		tc.setup(bad)
+		bad := &stubActressRepo{}
+		tc.setup(t, bad)
 		_, ej := g1SeedActressJob(t, NewJobStore(nil, nil, repos.MovieRepo, "", nil, nil, WithActressRepo(bad)), &models.Movie{ID: "ABC-001", Actresses: []models.Actress{{ID: 1, FirstName: "Yui", JapaneseName: "波多野結衣"}}})
 		require.ErrorContains(t, ej.UpdateMovie(ctx, "file1.mp4", &models.Movie{ID: "ABC-001", Actresses: []models.Actress{{ID: 1, FirstName: "Yui-Edited", JapaneseName: "波多野結衣"}}}), tc.wantErr)
 	}
@@ -146,10 +153,14 @@ func TestApplyActressRenamesAndCastGuards(t *testing.T) {
 	for _, existing := range []models.Actress{{FirstName: " First "}, {LastName: " Last "}, {JapaneseName: " 名前 "}} {
 		for _, blank := range []string{"", " \t\n\u3000"} {
 			for _, te := range []bool{false, true} {
-				repo := mocks.NewMockActressRepositoryInterface(t)
 				ex := existing
 				ex.ID = 31
-				repo.EXPECT().FindByID(context.Background(), uint(31)).Return(&ex, nil)
+				repo := &stubActressRepo{
+					findByIDFn: func(_ context.Context, id uint) (*models.Actress, error) {
+						assert.Equal(t, uint(31), id)
+						return &ex, nil
+					},
+				}
 				err := ApplyActressRenames(context.Background(), repo, []ActressRenamePlan{{ID: 31, FirstName: blank, LastName: blank, JapaneseName: blank, ThumbEdited: te, ThumbURL: "new"}})
 				var inv *InvalidActressRenameError
 				require.ErrorAs(t, fmt.Errorf("w: %w", err), &inv)

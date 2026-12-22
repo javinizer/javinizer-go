@@ -8,17 +8,16 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
@@ -342,7 +341,7 @@ func TestJobStore_AdmissionMatricesAndGoneLookups(t *testing.T) {
 	_, _, err = s.AcquireEditAccess(jComp.ID.String())
 	require.ErrorIs(t, err, ErrJobGone)
 
-	s2 := NewJobStore(mocks.NewMockJobRepositoryInterface(t), nil, nil, "", nil, nil, WithSkipStartupRecovery())
+	s2 := NewJobStore(&hookJobRepo{}, nil, nil, "", nil, nil, WithSkipStartupRecovery())
 	jP := seedJobLifecycle(t, s2, models.JobStatusCompleted, "")
 	s2.tombstones.Mark(jP.ID.String())
 	require.ErrorIs(t, s2.PersistJob(jP), ErrJobGone)
@@ -387,14 +386,24 @@ func TestJobStore_DepsCleanupAndHistory(t *testing.T) {
 		memFS, tmpDir := afero.NewMemMapFs(), t.TempDir()
 		orphanDir := filepath.Join(tmpDir, "posters", "orphan-job-id")
 		require.NoError(t, memFS.MkdirAll(orphanDir, 0o755))
-		mockRepo := mocks.NewMockJobRepositoryInterface(t)
-		mockRepo.On("List", mock.Anything).Return([]models.Job{}, nil).Once()
-		mockRepo.On("FindByID", mock.Anything, "orphan-job-id").Return(nil, nil).Once()
+		var listCalls, findCalls atomic.Int32
+		mockRepo := &hookJobRepo{
+			listFn: func(context.Context) ([]models.Job, error) {
+				listCalls.Add(1)
+				return []models.Job{}, nil
+			},
+			findByIDFn: func(_ context.Context, id string) (*models.Job, error) {
+				findCalls.Add(1)
+				assert.Equal(t, "orphan-job-id", id)
+				return nil, nil
+			},
+		}
 		jq := NewJobStore(mockRepo, nil, nil, tmpDir, nil, memFS)
 		stop := jq.StartStaleTempCleanup()
 		require.Eventually(t, func() bool { ex, _ := afero.Exists(memFS, orphanDir); return !ex }, 2*time.Second, 10*time.Millisecond)
 		close(stop)
-		mockRepo.AssertExpectations(t)
+		assert.Equal(t, int32(1), listCalls.Load())
+		assert.Equal(t, int32(1), findCalls.Load())
 
 		activeDir := filepath.Join(tmpDir, "posters", "active-job")
 		require.NoError(t, memFS.MkdirAll(activeDir, 0o755))
@@ -484,7 +493,7 @@ func TestJobStore_ReconstructBatchJobAndDeps(t *testing.T) {
 		}
 	}
 
-	mockMovieRepo := mocks.NewMockMovieRepositoryInterface(t)
+	mockMovieRepo := &stubMovieRepo{}
 	jqFull := NewJobStore(&mockJobRepoForPersist{}, nil, mockMovieRepo, t.TempDir(), nil, nil)
 	r1 := jqFull.reconstructBatchJob(&models.Job{ID: "recon-1", Status: models.JobStatusCompleted})
 	assert.NotNil(t, r1.deps.MovieRepo)
