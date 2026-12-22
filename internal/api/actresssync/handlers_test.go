@@ -95,9 +95,7 @@ func TestRoutesDispatchBoundedInputs(t *testing.T) {
 			calls := f.service.recorded()
 			require.Len(t, calls, 1)
 			c := calls[0]
-			require.Equal(t, tc.op, c.method)
-			require.Equal(t, tc.offset, c.offset)
-			require.Equal(t, tc.limit, c.limit)
+			require.Equal(t, []any{tc.op, tc.offset, tc.limit}, []any{c.method, c.offset, c.limit})
 			switch tc.op {
 			case "review":
 				require.Equal(t, "token:token-alice", c.principal)
@@ -167,7 +165,7 @@ func TestWritesRequireExplicitConfirmation(t *testing.T) {
 			bodies = append(append([]string(nil), base...), `{"confirmed":true}`, `{"confirmed":true,"review_id":"not-issued"}`, `{"confirmed":true,"review_id":"`+strings.Repeat("A", 64)+`"}`)
 		}
 		for _, body := range bodies {
-			t.Run(path+body, func(t *testing.T) { rejectReq(t, newRequest("POST", path, body), 400) })
+			rejectReq(t, newRequest("POST", path, body), 400)
 		}
 	}
 }
@@ -182,7 +180,7 @@ func TestMalformedPaginationCannotReachService(t *testing.T) {
 		"/jobs?limit=33", "/jobs?cursor=arbitrary", "/jobs?offset=1", "/jobs?cursor=" + strings.ToUpper(testJobID),
 		"/jobs/not-a-job", "/jobs/name-../tasks", "/jobs/" + testJobID + "/tasks?limit=101", "/jobs/" + testJobID + "/tasks?offset=-1",
 	} {
-		t.Run(path[:min(len(path), 100)], func(t *testing.T) { rejectReq(t, newRequest("GET", path, ""), 400) })
+		rejectReq(t, newRequest("GET", path, ""), 400)
 	}
 }
 
@@ -201,21 +199,19 @@ func TestErrorCategoriesNeverLeakUnderlyingDetails(t *testing.T) {
 		{database.ErrActressSyncConflict, 409, "SYNC_CONFLICT"}, {database.ErrActressSyncLease, 409, "SYNC_CONFLICT"},
 		{gorm.ErrRecordNotFound, 404, "SYNC_NOT_FOUND"}, {errors.New("secret raw error"), 500, "SYNC_INTERNAL"},
 	} {
-		t.Run(tc.code+tc.err.Error(), func(t *testing.T) {
-			f := newFixture(t)
-			f.service.err = fmt.Errorf("/private/artifact.sql actor-token-secret SELECT name FROM actors: %w", tc.err)
-			w := f.serve(newRequest("POST", "/jobs", confirmBody))
-			require.Equal(t, tc.status, w.Code)
-			var payload contracts.ErrorResponse
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
-			require.Equal(t, tc.code, payload.Code)
-			for _, s := range []string{"/private/", "actor-token-secret", "SELECT", "secret raw error"} {
-				require.NotContains(t, w.Body.String(), s)
-			}
-			if tc.status == 429 {
-				require.Equal(t, "5", w.Header().Get("Retry-After"))
-			}
-		})
+		f := newFixture(t)
+		f.service.err = fmt.Errorf("/private/artifact.sql actor-token-secret SELECT name FROM actors: %w", tc.err)
+		w := f.serve(newRequest("POST", "/jobs", confirmBody))
+		require.Equal(t, tc.status, w.Code)
+		var payload contracts.ErrorResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
+		require.Equal(t, tc.code, payload.Code)
+		for _, s := range []string{"/private/", "actor-token-secret", "SELECT", "secret raw error"} {
+			require.NotContains(t, w.Body.String(), s)
+		}
+		if tc.status == 429 {
+			require.Equal(t, "5", w.Header().Get("Retry-After"))
+		}
 	}
 }
 
@@ -322,30 +318,25 @@ func (w *blockedWriter) Write(data []byte) (int, error) {
 }
 
 func TestBlockedResponseWriteCannotPinDatabaseShutdown(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		err  error
-	}{{"success", nil}, {"error", context.DeadlineExceeded}} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			f.service.err = tc.err
-			release, resp, shutdown := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			unblock := sync.OnceFunc(func() { close(release) })
-			t.Cleanup(unblock)
-			w := &blockedWriter{ResponseRecorder: httptest.NewRecorder(), entered: make(chan struct{}), release: release}
-			go func() { f.router.ServeHTTP(w, newRequest("GET", "/status", "")); close(resp) }()
-			waitCh(t, w.entered, "response write did not start")
-			go func() { f.runtime.Shutdown(); close(shutdown) }()
-			waitCh(t, shutdown, "a blocked response write pinned the database join")
-			select {
-			case <-resp:
-				t.Fatal("writer fixture was not blocked")
-			default:
-			}
-			require.Len(t, f.service.recorded(), 1)
-			unblock()
-			waitCh(t, resp, "response did not exit")
-		})
+	for _, err := range []error{nil, context.DeadlineExceeded} {
+		f := newFixture(t)
+		f.service.err = err
+		release, resp, shutdown := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(unblock)
+		w := &blockedWriter{ResponseRecorder: httptest.NewRecorder(), entered: make(chan struct{}), release: release}
+		go func() { f.router.ServeHTTP(w, newRequest("GET", "/status", "")); close(resp) }()
+		waitCh(t, w.entered, "response write did not start")
+		go func() { f.runtime.Shutdown(); close(shutdown) }()
+		waitCh(t, shutdown, "a blocked response write pinned the database join")
+		select {
+		case <-resp:
+			t.Fatal("writer fixture was not blocked")
+		default:
+		}
+		require.Len(t, f.service.recorded(), 1)
+		unblock()
+		waitCh(t, resp, "response did not exit")
 	}
 }
 
@@ -372,17 +363,15 @@ func TestReloadHasNoCallerArtifactAuthority(t *testing.T) {
 
 func TestReloadRequiresAuthenticationIntentOriginAndWriteRateLimit(t *testing.T) {
 	for _, tc := range []struct {
-		name, spec string
-		status     int
+		spec   string
+		status int
 	}{
-		{"authentication", "del:Authorization", 401}, {"intent", "del:" + intentHeader, 403},
-		{"origin", "set:Origin=https://evil.example", 403}, {"content type", "set:Content-Type=text/plain", 415},
+		{"del:Authorization", 401}, {"del:" + intentHeader, 403},
+		{"set:Origin=https://evil.example", 403}, {"set:Content-Type=text/plain", 415},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newRequest("POST", "/sources/reload", "{}")
-			applyHeaders(r, tc.spec)
-			rejectReq(t, r, tc.status)
-		})
+		r := newRequest("POST", "/sources/reload", "{}")
+		applyHeaders(r, tc.spec)
+		rejectReq(t, r, tc.status)
 	}
 	f := newFixture(t, func(c *gin.Context) { c.AbortWithStatus(429) })
 	require.Equal(t, 429, f.serve(newRequest("POST", "/sources/reload", "{}")).Code)
@@ -414,15 +403,15 @@ func (failedRequestBody) Read([]byte) (int, error) { return 0, errors.New("inter
 func (failedRequestBody) Close() error             { return nil }
 
 func TestMalformedRequestBoundariesNeverInvokeService(t *testing.T) {
-	for _, tc := range []struct{ name, method, path, body string }{
-		{"job_query", "GET", "/jobs/" + testJobID + "?unknown=1", ""}, {"tasks_query", "GET", "/jobs/" + testJobID + "/tasks?offset=%zz", ""},
-		{"review_query", "POST", "/reviews?unknown=1", reviewBody}, {"confirm_query", "POST", "/jobs?unknown=1", confirmBody},
-		{"cancel_query", "POST", "/jobs/" + testJobID + "/cancel?unknown=1", cancelBody}, {"missing_value", "POST", "/reviews", `{"choices":`},
-		{"broken_object_key", "POST", "/reviews", `{"choices":[],"`}, {"broken_array_value", "POST", "/reviews", `{"choices":[`},
-		{"excessive_depth", "POST", "/reviews", `{"choices":` + strings.Repeat("[", 9) + strings.Repeat("]", 9) + `}`},
-		{"bad_object_separator", "POST", "/reviews", `{"choices":[] "confirmed":true}`},
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/jobs/" + testJobID + "?unknown=1", ""}, {"GET", "/jobs/" + testJobID + "/tasks?offset=%zz", ""},
+		{"POST", "/reviews?unknown=1", reviewBody}, {"POST", "/jobs?unknown=1", confirmBody},
+		{"POST", "/jobs/" + testJobID + "/cancel?unknown=1", cancelBody}, {"POST", "/reviews", `{"choices":`},
+		{"POST", "/reviews", `{"choices":[],"`}, {"POST", "/reviews", `{"choices":[`},
+		{"POST", "/reviews", `{"choices":` + strings.Repeat("[", 9) + strings.Repeat("]", 9) + `}`},
+		{"POST", "/reviews", `{"choices":[] "confirmed":true}`},
 	} {
-		t.Run(tc.name, func(t *testing.T) { rejectReq(t, newRequest(tc.method, tc.path, tc.body), 400) })
+		rejectReq(t, newRequest(tc.method, tc.path, tc.body), 400)
 	}
 	r := newRequest("POST", "/reviews", reviewBody)
 	r.Body = io.NopCloser(failedRequestBody{})
@@ -456,32 +445,30 @@ func TestSecurityAuthAndPrincipal(t *testing.T) {
 		r.Header.Del("Authorization")
 		rejectReq(t, r, 401)
 	}
-	for _, tc := range []struct{ name, authz, cookie, hdr, want string }{
-		{"bearer", "Bearer " + token.TokenPrefix + "alice", "", "", "token:token-alice"},
-		{"second token", "bEaReR " + token.TokenPrefix + "bob", "", "", "token:token-bob"},
-		{"cookie", "", "session-alice", "", "session:alice"},
-		{"rotated session", "", "session-alice-rotated", "", "session:alice"},
-		{"session header", "", "", "session-bob", "session:bob"},
-		{"cookie precedence", "", "session-alice", "session-bob", "session:alice"},
-		{"token precedence", "Bearer " + token.TokenPrefix + "bob", "session-alice", "session-alice", "token:token-bob"},
+	for _, tc := range []struct{ authz, cookie, hdr, want string }{
+		{"Bearer " + token.TokenPrefix + "alice", "", "", "token:token-alice"},
+		{"bEaReR " + token.TokenPrefix + "bob", "", "", "token:token-bob"},
+		{"", "session-alice", "", "session:alice"},
+		{"", "session-alice-rotated", "", "session:alice"},
+		{"", "", "session-bob", "session:bob"},
+		{"", "session-alice", "session-bob", "session:alice"},
+		{"Bearer " + token.TokenPrefix + "bob", "session-alice", "session-alice", "token:token-bob"},
 	} {
-		t.Run("principal/"+tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			r := authReq("POST", "/reviews", tc.authz, tc.cookie, tc.hdr)
-			applyHeaders(r, "set:X-Principal=session:attacker;set:token_id=attacker;set:auth_username=attacker")
-			require.Equal(t, 201, f.serve(r).Code)
-			require.Equal(t, tc.want, f.service.recorded()[0].principal)
-		})
+		f := newFixture(t)
+		r := authReq("POST", "/reviews", tc.authz, tc.cookie, tc.hdr)
+		applyHeaders(r, "set:X-Principal=session:attacker;set:token_id=attacker;set:auth_username=attacker")
+		require.Equal(t, 201, f.serve(r).Code)
+		require.Equal(t, tc.want, f.service.recorded()[0].principal)
 	}
-	for _, tc := range []struct{ name, method, path, authz, cookie, hdr string }{
-		{"query session", "POST", "/reviews?session=session-alice", "", "", ""},
-		{"query session read", "GET", "/status?session=session-alice", "", "", ""},
-		{"invalid bearer with cookie", "POST", "/reviews", "Bearer invalid", "session-alice", ""},
-		{"revoked bearer with cookie", "POST", "/reviews", "Bearer " + token.TokenPrefix + "revoked", "session-alice", ""},
-		{"invalid cookie with valid header", "POST", "/reviews", "", "invalid", "session-alice"},
-		{"invalid header with valid query", "POST", "/reviews?session=session-alice", "", "", "invalid"},
+	for _, tc := range []struct{ method, path, authz, cookie, hdr string }{
+		{"POST", "/reviews?session=session-alice", "", "", ""},
+		{"GET", "/status?session=session-alice", "", "", ""},
+		{"POST", "/reviews", "Bearer invalid", "session-alice", ""},
+		{"POST", "/reviews", "Bearer " + token.TokenPrefix + "revoked", "session-alice", ""},
+		{"POST", "/reviews", "", "invalid", "session-alice"},
+		{"POST", "/reviews?session=session-alice", "", "", "invalid"},
 	} {
-		t.Run("reject/"+tc.name, func(t *testing.T) { rejectReq(t, authReq(tc.method, tc.path, tc.authz, tc.cookie, tc.hdr), 401) })
+		rejectReq(t, authReq(tc.method, tc.path, tc.authz, tc.cookie, tc.hdr), 401)
 	}
 	for _, tc := range []struct{ method, username, tokenID string }{
 		{"", "alice", ""}, {"token", "api_token", ""}, {"session", "", ""}, {"unrecognized", "alice", "token-alice"},
@@ -504,8 +491,7 @@ func TestSecurityAuthAndPrincipal(t *testing.T) {
 	f.service.hook = func(_ context.Context, call serviceCall) error {
 		if call.method == "review" {
 			reviewedBy = call.principal
-		}
-		if call.method == "confirm" && call.principal != reviewedBy {
+		} else if call.method == "confirm" && call.principal != reviewedBy {
 			return actressnamesync.ErrPrincipal
 		}
 		return nil
@@ -524,53 +510,49 @@ func TestSecurityAuthAndPrincipal(t *testing.T) {
 
 func TestWriteIntentAndOriginEnforcedOnEveryWrite(t *testing.T) {
 	attacks := []struct {
-		name, spec string
-		status     int
+		spec   string
+		status int
 	}{
-		{"missing intent", "del:" + intentHeader, 403}, {"xhr intent", "set:" + intentHeader + "=XMLHttpRequest", 403},
-		{"dup intent", "add:" + intentHeader + "=" + intentValue, 403}, {"foreign origin", "set:Origin=https://evil.example", 403},
-		{"null origin", "set:Origin=null", 403}, {"wildcard origin", "set:Origin=https://arbitrary.example", 403},
-		{"multi origin", "add:Origin=http://api.example;add:Origin=https://evil.example", 403}, {"origin user info", "set:Origin=http://evil@api.example", 403},
-		{"origin path", "set:Origin=http://api.example/", 403}, {"origin query", "set:Origin=http://api.example?secret=x", 403},
-		{"origin fragment", "set:Origin=http://api.example#", 403}, {"origin invalid port", "set:Origin=http://api.example:bad", 403},
-		{"origin prefix spoof", "set:Origin=http://api.example.evil", 403}, {"different scheme", "set:Origin=https://api.example", 403},
-		{"forwarded proto", "set:Origin=https://api.example;set:X-Forwarded-Proto=https", 403},
-		{"forwarded host", "set:Origin=https://evil.example;set:X-Forwarded-Host=evil.example;set:X-Forwarded-Proto=https", 403},
-		{"cross-site fetch", "set:Sec-Fetch-Site=cross-site", 403}, {"missing type", "del:Content-Type", 415},
-		{"simple text", "set:Content-Type=text/plain", 415}, {"form", "set:Content-Type=application/x-www-form-urlencoded", 415},
-		{"multipart", "set:Content-Type=multipart/form-data; boundary=abc", 415},
+		{"del:" + intentHeader, 403}, {"set:" + intentHeader + "=XMLHttpRequest", 403},
+		{"add:" + intentHeader + "=" + intentValue, 403}, {"set:Origin=https://evil.example", 403},
+		{"set:Origin=null", 403}, {"set:Origin=https://arbitrary.example", 403},
+		{"add:Origin=http://api.example;add:Origin=https://evil.example", 403}, {"set:Origin=http://evil@api.example", 403},
+		{"set:Origin=http://api.example/", 403}, {"set:Origin=http://api.example?secret=x", 403},
+		{"set:Origin=http://api.example#", 403}, {"set:Origin=http://api.example:bad", 403},
+		{"set:Origin=http://api.example.evil", 403}, {"set:Origin=https://api.example", 403},
+		{"set:Origin=https://api.example;set:X-Forwarded-Proto=https", 403},
+		{"set:Origin=https://evil.example;set:X-Forwarded-Host=evil.example;set:X-Forwarded-Proto=https", 403},
+		{"set:Sec-Fetch-Site=cross-site", 403}, {"del:Content-Type", 415},
+		{"set:Content-Type=text/plain", 415}, {"set:Content-Type=application/x-www-form-urlencoded", 415},
+		{"set:Content-Type=multipart/form-data; boundary=abc", 415},
 	}
 	for _, tc := range []struct{ path, body string }{{"/reviews", reviewBody}, {"/jobs", confirmBody}, {"/jobs/" + testJobID + "/cancel", cancelBody}} {
 		for _, a := range attacks {
-			t.Run(tc.path+a.name, func(t *testing.T) {
-				r := newRequest("POST", tc.path, tc.body)
-				r.Header.Del("Authorization")
-				r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "session-alice"})
-				applyHeaders(r, a.spec)
-				rejectReq(t, r, a.status)
-			})
+			r := newRequest("POST", tc.path, tc.body)
+			r.Header.Del("Authorization")
+			r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "session-alice"})
+			applyHeaders(r, a.spec)
+			rejectReq(t, r, a.status)
 		}
 	}
 	for _, tc := range []struct {
-		name, origin string
-		tls          bool
+		origin string
+		tls    bool
 	}{
-		{"cli", "", false}, {"same", "http://api.example", false}, {"same default port", "http://api.example:80", false},
-		{"tls same", "https://api.example", true}, {"tls default port", "https://api.example:443", true},
-		{"configured cross origin", "https://trusted.example", false}, {"configured desktop", "wails://wails.localhost", false},
+		{"", false}, {"http://api.example", false}, {"http://api.example:80", false},
+		{"https://api.example", true}, {"https://api.example:443", true},
+		{"https://trusted.example", false}, {"wails://wails.localhost", false},
 	} {
-		t.Run("allowed/"+tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			r := newRequest("POST", "/reviews", reviewBody)
-			if tc.origin != "" {
-				r.Header.Set("Origin", tc.origin)
-			}
-			if tc.tls {
-				r.TLS = &tls.ConnectionState{}
-			}
-			r.Header.Set("Content-Type", "application/json; charset=utf-8")
-			require.Equal(t, 201, f.serve(r).Code)
-		})
+		f := newFixture(t)
+		r := newRequest("POST", "/reviews", reviewBody)
+		if tc.origin != "" {
+			r.Header.Set("Origin", tc.origin)
+		}
+		if tc.tls {
+			r.TLS = &tls.ConnectionState{}
+		}
+		r.Header.Set("Content-Type", "application/json; charset=utf-8")
+		require.Equal(t, 201, f.serve(r).Code)
 	}
 }
 
@@ -598,24 +580,22 @@ type authStub struct{ commandutil.AuthProvider }
 func (authStub) IsInitialized() bool                               { return true }
 func (authStub) UpdateTokenLastUsed(context.Context, string) error { return nil }
 func (authStub) AuthenticateSession(id string) (string, error) {
-	switch id {
-	case "session-alice", "session-alice-rotated":
+	if id == "session-alice" || id == "session-alice-rotated" {
 		return "alice", nil
-	case "session-bob":
-		return "bob", nil
-	default:
-		return "", auth.ErrInvalidSession
 	}
+	if id == "session-bob" {
+		return "bob", nil
+	}
+	return "", auth.ErrInvalidSession
 }
 func (authStub) ValidateToken(_ context.Context, hash string) (string, error) {
-	switch hash {
-	case token.HashToken(token.TokenPrefix + "alice"):
+	if hash == token.HashToken(token.TokenPrefix+"alice") {
 		return "token-alice", nil
-	case token.HashToken(token.TokenPrefix + "bob"):
-		return "token-bob", nil
-	default:
-		return "", errors.New("bad credential")
 	}
+	if hash == token.HashToken(token.TokenPrefix+"bob") {
+		return "token-bob", nil
+	}
+	return "", errors.New("bad credential")
 }
 
 type serviceCall struct {

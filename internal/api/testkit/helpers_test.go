@@ -23,8 +23,7 @@ func TestMockScrapersReposAndAuth(t *testing.T) {
 	assert.True(t, s.IsEnabled())
 	sr, err := s.Search(ctx, "TEST-001")
 	require.NoError(t, err)
-	assert.Equal(t, "TEST-001", sr.ID)
-	assert.Equal(t, "Test Movie", sr.Title)
+	assert.Equal(t, []string{"TEST-001", "Test Movie"}, []string{sr.ID, sr.Title})
 	u, err := s.GetURL(ctx, "TEST-001")
 	assert.NoError(t, err)
 	assert.Empty(t, u)
@@ -38,10 +37,8 @@ func TestMockScrapersReposAndAuth(t *testing.T) {
 	CleanupServerHub(t, (*core.APIRuntime)(nil))
 
 	a := NoOpAuth{}
-	assert.Equal(t, time.Hour, a.SessionTTL())
-	assert.Equal(t, 30*24*time.Hour, a.PersistentSessionTTL())
-	assert.True(t, a.IsInitialized())
-	assert.True(t, a.IsDisabled())
+	assert.Equal(t, []time.Duration{time.Hour, 30 * 24 * time.Hour}, []time.Duration{a.SessionTTL(), a.PersistentSessionTTL()})
+	assert.True(t, a.IsInitialized() && a.IsDisabled())
 	user, err := a.AuthenticateSession("s")
 	assert.NoError(t, err)
 	assert.NotEmpty(t, user)
@@ -66,7 +63,6 @@ func TestCleanupAndClosePaths(t *testing.T) {
 	if deps.CoreDeps.DB.DB.Statement != nil {
 		deps.CoreDeps.DB.DB.Statement.ConnPool = nil
 	}
-
 	manual := &core.APIDeps{}
 	rt := GetTestRuntime(manual)
 	ctx, done, joined := rt.ServerCtx(), rt.TrackBackgroundTask(), make(chan struct{})
@@ -94,7 +90,6 @@ func TestCleanupAndClosePaths(t *testing.T) {
 func TestDrainBackgroundTasks(t *testing.T) {
 	drainBackgroundTasks(t, nil, time.Second)
 	rt := GetTestRuntime(CreateTestDeps(t, config.DefaultConfig(nil, nil), ""))
-
 	start := time.Now()
 	drainBackgroundTasks(t, rt, 5*time.Second)
 	assert.Less(t, time.Since(start), 500*time.Millisecond)
@@ -127,7 +122,6 @@ func TestDrainBackgroundTasks(t *testing.T) {
 func TestDbFileReleased(t *testing.T) {
 	tmp := t.TempDir()
 	assert.True(t, dbFileReleased(filepath.Join(tmp, "absent.db")))
-
 	dbPath := filepath.Join(tmp, "test.db")
 	require.NoError(t, os.WriteFile(dbPath, []byte("x"), 0o644))
 	origRename := renameFunc
@@ -144,16 +138,14 @@ func TestDbFileReleased(t *testing.T) {
 	assert.NoFileExists(t, dbPath+".release-probe")
 
 	tmp2 := t.TempDir()
-	db2 := filepath.Join(tmp2, "test.db")
-	probe := db2 + ".release-probe"
+	db2, probe := filepath.Join(tmp2, "test.db"), filepath.Join(tmp2, "test.db.release-probe")
 	require.NoError(t, os.Mkdir(probe, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(probe, "contents"), []byte("x"), 0o644))
 	t.Cleanup(func() { _ = os.RemoveAll(probe) })
 	assert.False(t, dbFileReleased(db2))
 
 	tmp3 := t.TempDir()
-	db3 := filepath.Join(tmp3, "test.db")
-	probe3 := db3 + ".release-probe"
+	db3, probe3 := filepath.Join(tmp3, "test.db"), filepath.Join(tmp3, "test.db.release-probe")
 	require.NoError(t, os.WriteFile(probe3, []byte("x"), 0o644))
 	require.NoError(t, os.Chmod(tmp3, 0o600))
 	t.Cleanup(func() { _ = os.Chmod(tmp3, 0o755) })
@@ -174,7 +166,6 @@ func TestAllSidecarsRemovedAndWaitTimeout(t *testing.T) {
 		_, err := os.Stat(p)
 		assert.True(t, os.IsNotExist(err))
 	}
-
 	dir := filepath.Join(tmp, "dir.db-wal")
 	require.NoError(t, os.Mkdir(dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "contents"), []byte("x"), 0o644))
@@ -198,8 +189,7 @@ func TestAllSidecarsRemovedAndWaitTimeout(t *testing.T) {
 func TestGetTestRuntimeInitializesManuallyConfiguredDeps(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedDirectories = []string{t.TempDir()}
-	cfg.API.Security.MaxFilesPerScan = 42
-	cfg.API.Security.ScanTimeoutSeconds = 17
+	cfg.API.Security.MaxFilesPerScan, cfg.API.Security.ScanTimeoutSeconds = 42, 17
 	deps := &core.APIDeps{CoreDeps: &commandutil.CoreDeps{}}
 	deps.CoreDeps.SetConfig(cfg)
 	rt := GetTestRuntime(deps)
@@ -207,7 +197,6 @@ func TestGetTestRuntimeInitializesManuallyConfiguredDeps(t *testing.T) {
 	require.NotNil(t, rt.GetRuntime())
 	require.Same(t, deps, rt.Deps())
 	require.Equal(t, cfg.API.Security.AllowedDirectories, rt.GetAPIConfig().SecurityConfig().AllowedDirectories)
-	require.Equal(t, 42, rt.GetAPIConfig().ScannerConfig().MaxFilesPerScan)
-	require.Equal(t, 17, rt.GetAPIConfig().ScannerConfig().ScanTimeoutSeconds)
+	require.Equal(t, []int{42, 17}, []int{rt.GetAPIConfig().ScannerConfig().MaxFilesPerScan, rt.GetAPIConfig().ScannerConfig().ScanTimeoutSeconds})
 	require.Same(t, rt, GetTestRuntime(deps))
 }

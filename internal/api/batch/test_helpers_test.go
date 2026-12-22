@@ -68,7 +68,7 @@ type stubJobRepo struct {
 	list func(context.Context) ([]models.Job, error)
 }
 
-func (r *stubJobRepo) List(ctx context.Context) ([]models.Job, error) { return r.list(ctx) }
+func (s *stubJobRepo) List(ctx context.Context) ([]models.Job, error) { return s.list(ctx) }
 
 type stubBatchOpRepo struct {
 	database.BatchFileOperationRepositoryInterface
@@ -96,15 +96,13 @@ type stubProfileRepo struct {
 }
 
 func (r *stubProfileRepo) List(ctx context.Context) ([]models.Profile, error) {
-	r.listCalls.Add(1)
-	if r.listFn != nil {
+	if r.listCalls.Add(1); r.listFn != nil {
 		return r.listFn(ctx)
 	}
 	return r.ProfileRepositoryInterface.List(ctx)
 }
 func (r *stubProfileRepo) FindByID(ctx context.Context, id string) (*models.Profile, error) {
-	r.findIDCalls.Add(1)
-	if r.findByIDFn != nil {
+	if r.findIDCalls.Add(1); r.findByIDFn != nil {
 		return r.findByIDFn(ctx, id)
 	}
 	return r.ProfileRepositoryInterface.FindByID(ctx, id)

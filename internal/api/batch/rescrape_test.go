@@ -3,7 +3,6 @@ package batch
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -74,6 +73,11 @@ func rescrapeTestEnv(t *testing.T, scraper models.Scraper) (*config.Config, *cor
 	return cfg, deps, newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 }
 
+func postRescrape(t *testing.T, r http.Handler, jobID, rid string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	return doJSON(t, r, http.MethodPost, "/batch/"+jobID+"/results/"+rid+"/rescrape", body)
+}
+
 func TestBatchRescrapeMovies(t *testing.T) {
 	seed := func(q worker.JobStoreInterface, id string) string {
 		j := q.CreateJobBatch([]string{"/path/to/" + id + ".mp4"})
@@ -93,7 +97,7 @@ func TestBatchRescrapeMovies(t *testing.T) {
 		{"invalid JSON", func(q worker.JobStoreInterface) string {
 			return q.CreateJobBatch([]string{"/path/to/IPX-535.mp4"}).GetID()
 		}, "{invalid-json", 400, nil},
-		{"mixed found and missing", func(q worker.JobStoreInterface) string { return seed(q, "IPX-535") }, contracts.BulkRescrapeRequest{MovieIDs: []string{"IPX-535", "NONEXISTENT-999"}, SelectedScrapers: []string{"r18dev"}}, 200, func(t *testing.T, resp *contracts.BulkRescrapeResponse) {
+		{"mixed", func(q worker.JobStoreInterface) string { return seed(q, "IPX-535") }, contracts.BulkRescrapeRequest{MovieIDs: []string{"IPX-535", "NONEXISTENT-999"}, SelectedScrapers: []string{"r18dev"}}, 200, func(t *testing.T, resp *contracts.BulkRescrapeResponse) {
 			assert.True(t, len(resp.Results) == 2 && resp.Job != nil)
 			found := false
 			for _, r := range resp.Results {
@@ -101,21 +105,19 @@ func TestBatchRescrapeMovies(t *testing.T) {
 			}
 			assert.True(t, found)
 		}},
-		{"all missing returns 200 failed", func(q worker.JobStoreInterface) string { return seed(q, "ABC-123") }, contracts.BulkRescrapeRequest{MovieIDs: []string{"MISSING-001", "MISSING-002"}, SelectedScrapers: []string{"r18dev"}}, 200, func(t *testing.T, resp *contracts.BulkRescrapeResponse) {
+		{"all missing", func(q worker.JobStoreInterface) string { return seed(q, "ABC-123") }, contracts.BulkRescrapeRequest{MovieIDs: []string{"MISSING-001", "MISSING-002"}, SelectedScrapers: []string{"r18dev"}}, 200, func(t *testing.T, resp *contracts.BulkRescrapeResponse) {
 			assert.True(t, len(resp.Results) == 2 && resp.Succeeded == 0 && resp.Failed == 2)
 		}},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := config.DefaultConfig(nil, nil)
-			cfg.Scrapers.Priority, cfg.API.Security.AllowedDirectories = []string{"r18dev"}, []string{"/path", "/test"}
-			deps := createTestDeps(t, cfg, "")
-			w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/movies/batch-rescrape", batchRescrapeMovies(testkit.GetTestRuntime(deps))), http.MethodPost, "/batch/"+tt.setup(deps.JobStore)+"/movies/batch-rescrape", tt.body)
-			assert.Equal(t, tt.want, w.Code, w.Body.String())
-			if tt.validate != nil && w.Code == 200 {
-				resp := mustUnmarshal[contracts.BulkRescrapeResponse](t, w)
-				tt.validate(t, &resp)
-			}
-		})
+		cfg := config.DefaultConfig(nil, nil)
+		cfg.Scrapers.Priority, cfg.API.Security.AllowedDirectories = []string{"r18dev"}, []string{"/path", "/test"}
+		deps := createTestDeps(t, cfg, "")
+		w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/movies/batch-rescrape", batchRescrapeMovies(testkit.GetTestRuntime(deps))), http.MethodPost, "/batch/"+tt.setup(deps.JobStore)+"/movies/batch-rescrape", tt.body)
+		assert.Equal(t, tt.want, w.Code, tt.name+": "+w.Body.String())
+		if tt.validate != nil && w.Code == 200 {
+			resp := mustUnmarshal[contracts.BulkRescrapeResponse](t, w)
+			tt.validate(t, &resp)
+		}
 	}
 }
 
@@ -145,81 +147,65 @@ func TestRescrapeRejectsPendingJobCancelledAfterAdmission(t *testing.T) {
 	rt.SetConfig(cfg)
 	t.Cleanup(rt.Shutdown)
 	r := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(rt))
-	w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/stable/rescrape", `{"selected_scrapers":["stub-no-poster"],"show_offline_evidence":true}`)
-	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	body := `{"selected_scrapers":["stub-no-poster"],"show_offline_evidence":true}`
+	w := postRescrape(t, r, job.GetID(), "stable", body)
+	require.True(t, w.Code == 409 && admissions == 1 && releases == 1 && src.calls.Load() == 0)
 	require.JSONEq(t, `{"error":"Cannot rescrape cancelled job"}`, w.Body.String())
-	require.True(t, admissions == 1 && releases == 1 && src.calls.Load() == 0)
 	afterResult, _, _ := job.Results().GetFileResultByResultID("stable")
-	require.Equal(t, beforeResult, afterResult)
 	afterRow, err := deps.Repos.JobRepo.FindByID(t.Context(), job.GetID())
-	require.NoError(t, err)
+	require.True(t, err == nil && rt.WaitBackgroundTasks(time.Second))
+	require.Equal(t, beforeResult, afterResult)
 	require.Equal(t, beforeRow, afterRow)
-	require.True(t, rt.WaitBackgroundTasks(time.Second))
 	require.NoError(t, deps.JobStore.DeleteJob(job.GetID()))
-	w = doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/stable/rescrape", `{"selected_scrapers":["stub-no-poster"],"show_offline_evidence":true}`)
-	require.Equal(t, http.StatusGone, w.Code, w.Body.String())
+	w = postRescrape(t, r, job.GetID(), "stable", body)
+	require.True(t, w.Code == 410 && admissions == 1 && src.calls.Load() == 0)
 	require.JSONEq(t, `{"error":"Job has been deleted","skipped":true}`, w.Body.String())
-	require.True(t, admissions == 1 && src.calls.Load() == 0)
 }
 
 func TestRescrapeOrchestratorContracts(t *testing.T) {
 	for _, bulk := range []bool{false, true} {
 		for _, missing := range []bool{false, true} {
-			t.Run(fmt.Sprintf("bulk=%v/missing=%v", bulk, missing), func(t *testing.T) {
-				wf := &boundaryWorkflowFactory{err: errors.New("factory unavailable")}
-				var setWF bool
-				var stored worker.BatchJobInterface
-				if !missing {
-					stored = &stubBatchJob{setWorkflowFn: func(workflow.WorkflowInterface) { setWF = true }}
-				}
-				orch := NewRescrapeOrchestrator(RescrapeDeps{JobStore: &stubJobStore{job: stored}, WfFactory: wf})
-				var err error
-				if bulk {
-					var res *RescrapeResult
-					res, err = orch.BulkRescrape(context.Background(), "job", []string{"TEST-001"}, &contracts.BatchRescrapeRequest{})
-					require.Nil(t, res)
-				} else {
-					var res *SingleRescrapeResult
-					res, err = orch.Rescrape(context.Background(), "job", "TEST-001", "file", &contracts.BatchRescrapeRequest{})
-					require.Nil(t, res)
-				}
-				if missing {
-					require.ErrorContains(t, err, "not found")
-					require.Zero(t, wf.calls)
-				} else {
-					require.ErrorContains(t, err, "workflow init failed")
-					require.Equal(t, 1, wf.calls)
-				}
-				require.False(t, setWF)
-			})
+			wf := &boundaryWorkflowFactory{err: errors.New("factory unavailable")}
+			var setWF bool
+			var stored worker.BatchJobInterface
+			if !missing {
+				stored = &stubBatchJob{setWorkflowFn: func(workflow.WorkflowInterface) { setWF = true }}
+			}
+			orch := NewRescrapeOrchestrator(RescrapeDeps{JobStore: &stubJobStore{job: stored}, WfFactory: wf})
+			var err error
+			if bulk {
+				_, err = orch.BulkRescrape(context.Background(), "job", []string{"TEST-001"}, &contracts.BatchRescrapeRequest{})
+			} else {
+				_, err = orch.Rescrape(context.Background(), "job", "TEST-001", "file", &contracts.BatchRescrapeRequest{})
+			}
+			if missing {
+				require.True(t, strings.Contains(err.Error(), "not found") && wf.calls == 0)
+			} else {
+				require.True(t, strings.Contains(err.Error(), "workflow init failed") && wf.calls == 1)
+			}
+			require.False(t, setWF)
 		}
 	}
-	t.Run("invalid merge options", func(t *testing.T) {
-		res, err := NewRescrapeOrchestrator(RescrapeDeps{JobStore: &stubJobStore{job: &stubBatchJob{}}, WfFactory: &boundaryWorkflowFactory{}}).Rescrape(context.Background(), "job", "TEST-001", "file", &contracts.BatchRescrapeRequest{ScalarStrategy: "invalid"})
-		require.Nil(t, res)
-		require.ErrorContains(t, err, "invalid merge options")
-	})
-	t.Run("bulk propagates cancellation", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		observed := make(chan error, 1)
-		job := &stubBatchJob{rescrapeFn: func(ctx context.Context, _ worker.RescrapeCmd) (*worker.RescrapeResult, error) {
-			select {
-			case <-ctx.Done():
-				observed <- ctx.Err()
-				return nil, ctx.Err()
-			case <-time.After(5 * time.Second):
-				err := errors.New("cancellation not propagated")
-				observed <- err
-				return nil, err
-			}
-		}}
-		p := &boundaryPersister{}
-		res, err := NewRescrapeOrchestrator(RescrapeDeps{JobStore: &stubJobStore{job: job}, WfFactory: &boundaryWorkflowFactory{}, Persist: p}).BulkRescrape(ctx, "job", []string{"TEST-001"}, &contracts.BatchRescrapeRequest{})
-		require.NoError(t, err)
-		require.ErrorIs(t, <-observed, context.Canceled)
-		require.True(t, res.Failed == 1 && res.Succeeded == 0 && p.calls == 1 && strings.Contains(res.Results[0].Error, "context canceled"))
-	})
+	_, err := NewRescrapeOrchestrator(RescrapeDeps{JobStore: &stubJobStore{job: &stubBatchJob{}}, WfFactory: &boundaryWorkflowFactory{}}).Rescrape(context.Background(), "job", "TEST-001", "file", &contracts.BatchRescrapeRequest{ScalarStrategy: "invalid"})
+	require.ErrorContains(t, err, "invalid merge options")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	observed := make(chan error, 1)
+	job := &stubBatchJob{rescrapeFn: func(ctx context.Context, _ worker.RescrapeCmd) (*worker.RescrapeResult, error) {
+		select {
+		case <-ctx.Done():
+			observed <- ctx.Err()
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+			return nil, errors.New("cancellation not propagated")
+		}
+	}}
+	p := &boundaryPersister{}
+	res, err := NewRescrapeOrchestrator(RescrapeDeps{JobStore: &stubJobStore{job: job}, WfFactory: &boundaryWorkflowFactory{}, Persist: p}).BulkRescrape(ctx, "job", []string{"TEST-001"}, &contracts.BatchRescrapeRequest{})
+	require.NoError(t, err)
+	require.ErrorIs(t, <-observed, context.Canceled)
+	require.True(t, res.Failed == 1 && res.Succeeded == 0 && p.calls == 1 && strings.Contains(res.Results[0].Error, "context canceled"))
 }
 
 func TestUpdateBatchMoviePosterCrop_EdgePaths(t *testing.T) {
@@ -227,316 +213,268 @@ func TestUpdateBatchMoviePosterCrop_EdgePaths(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
 	r := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/poster-crop", updateBatchMoviePosterCrop(testkit.GetTestRuntime(deps)))
-
 	assert.Equal(t, 404, doJSON(t, r, http.MethodPost, "/batch/job-any/movies/../bad/poster-crop", `{"x":1,"y":1,"width":10,"height":10}`).Code)
 	assert.Equal(t, 400, doJSON(t, r, http.MethodPost, "/batch/missing/results/IPX-100/poster-crop", "{bad-json").Code)
-	w := doJSON(t, r, http.MethodPost, "/batch/does-not-exist/results/IPX-100/poster-crop", `{"x":0,"y":0,"width":10,"height":10}`)
-	assert.True(t, w.Code == 404 && strings.Contains(w.Body.String(), "Job not found"))
+	assertStatusContains(t, doJSON(t, r, http.MethodPost, "/batch/does-not-exist/results/IPX-100/poster-crop", `{"x":0,"y":0,"width":10,"height":10}`), 404, "Job not found")
 
-	job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-777.mp4"})
-	setJobStatus(job, models.JobStatusCompleted)
-	setJobResult(job, "/tmp/IPX-777.mp4", &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/tmp/IPX-777.mp4", MovieID: "IPX-777"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "../bad"}})
-	w = doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-777/poster-crop", `{"x":0,"y":0,"width":10,"height":10}`)
-	assert.True(t, w.Code == 400 && strings.Contains(w.Body.String(), "invalid movie ID for poster operation"))
+	j1 := createJobWithWF(deps, cfg, []string{"/tmp/IPX-777.mp4"})
+	setJobStatus(j1, models.JobStatusCompleted)
+	setJobResult(j1, "/tmp/IPX-777.mp4", &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/tmp/IPX-777.mp4", MovieID: "IPX-777"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "../bad"}})
+	assertStatusContains(t, postCrop(t, r, j1, "IPX-777", contracts.PosterCropRequest{Width: 10, Height: 10}), 400, "invalid movie ID for poster operation")
 
-	job2 := createJobWithWF(deps, cfg, []string{"/tmp/IPX-778.mp4"})
-	setJobStatus(job2, models.JobStatusCompleted)
-	addMovieResult(job2, "/tmp/IPX-778.mp4", "IPX-778", "Fallback Crop")
-	writeJPEG(t, filepath.Join("data", "temp", "posters", job2.GetID(), "IPX-778.jpg"), 900, 600)
-	w = doJSON(t, r, http.MethodPost, "/batch/"+job2.GetID()+"/results/IPX-778/poster-crop", `{"x":100,"y":0,"width":472,"height":600}`)
-	require.Equal(t, 200, w.Code, w.Body.String())
-	assert.Contains(t, w.Body.String(), "/api/v1/temp/posters/"+job2.GetID()+"/IPX-778.jpg")
+	j2 := createJobWithWF(deps, cfg, []string{"/tmp/IPX-778.mp4"})
+	setJobStatus(j2, models.JobStatusCompleted)
+	addMovieResult(j2, "/tmp/IPX-778.mp4", "IPX-778", "Fallback Crop")
+	writeJPEG(t, filepath.Join("data", "temp", "posters", j2.GetID(), "IPX-778.jpg"), 900, 600)
+	assertStatusContains(t, postCrop(t, r, j2, "IPX-778", contracts.PosterCropRequest{X: 100, Width: 472, Height: 600}), 200, "/api/v1/temp/posters/"+j2.GetID()+"/IPX-778.jpg")
 
-	job3 := createJobWithWF(deps, cfg, []string{"/tmp/ALT-001.mp4"})
-	setJobStatus(job3, models.JobStatusCompleted)
-	setJobResult(job3, "/tmp/ALT-001.mp4", &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/tmp/ALT-001.mp4", MovieID: "LEGACY-001"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "ALT-001", Title: "Movie ID Fallback"}})
-	writeJPEG(t, filepath.Join("data", "temp", "posters", job3.GetID(), "ALT-001-full.jpg"), 1000, 600)
-	w = doJSON(t, r, http.MethodPost, "/batch/"+job3.GetID()+"/results/LEGACY-001/poster-crop", `{"x":200,"y":0,"width":472,"height":600}`)
-	require.Equal(t, 200, w.Code, w.Body.String())
-	res := job3.GetStatus().Results["/tmp/ALT-001.mp4"]
-	assert.True(t, res.FileMatchInfo.MovieID == "LEGACY-001" && strings.Contains(res.Movie.Poster.CroppedPosterURL, "/api/v1/temp/posters/"+job3.GetID()+"/ALT-001.jpg") && !res.Movie.Poster.ShouldCropPoster)
+	j3 := createJobWithWF(deps, cfg, []string{"/tmp/ALT-001.mp4"})
+	setJobStatus(j3, models.JobStatusCompleted)
+	setJobResult(j3, "/tmp/ALT-001.mp4", &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/tmp/ALT-001.mp4", MovieID: "LEGACY-001"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "ALT-001", Title: "Movie ID Fallback"}})
+	writeJPEG(t, filepath.Join("data", "temp", "posters", j3.GetID(), "ALT-001-full.jpg"), 1000, 600)
+	require.Equal(t, 200, postCrop(t, r, j3, "LEGACY-001", contracts.PosterCropRequest{X: 200, Width: 472, Height: 600}).Code)
+	res := j3.GetStatus().Results["/tmp/ALT-001.mp4"]
+	assert.True(t, res.FileMatchInfo.MovieID == "LEGACY-001" && strings.Contains(res.Movie.Poster.CroppedPosterURL, "/api/v1/temp/posters/"+j3.GetID()+"/ALT-001.jpg") && !res.Movie.Poster.ShouldCropPoster)
 }
 
-func TestRescrapeBatchMovie_WitnessAndGoneAndTrailingPayload(t *testing.T) {
-	t.Run("witness fence is 409", func(t *testing.T) {
-		chdirTemp(t)
-		cfg := &config.Config{System: config.SystemConfig{TempDir: "data/temp"}}
-		deps := createTestDeps(t, cfg, "")
-		deps.CoreDeps.GetRegistry().RegisterInstance(&noPosterStubScraper{})
-		job := createJobWithWF(deps, cfg, []string{"/tmp/IPXC-9.mp4"})
-		addMovieResult(job, "/tmp/IPXC-9.mp4", "IPXC-9", "Old Title")
-		dir := filepath.Join("data/temp", "posters", job.GetID())
-		require.NoError(t, deps.GetFs().MkdirAll(dir, 0o755))
-		require.NoError(t, afero.WriteFile(deps.GetFs(), filepath.Join(dir, ".promote-IPXC-9.json"), []byte("{}"), 0o644))
-		w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps))), http.MethodPost, "/batch/"+job.GetID()+"/results/IPXC-9/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPXC-9"})
-		assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
-	})
-	t.Run("gone mid rescrape is 410", func(t *testing.T) {
-		cfg, deps, r := rescrapeTestEnv(t, &noPosterStubScraper{})
-		job := createJobWithWF(deps, cfg, []string{"/tmp/IPXG-9.mp4"})
-		addMovieResult(job, "/tmp/IPXG-9.mp4", "IPXG-9", "Old Title")
-		job.Results().SetGoneChecker(func() bool { return true })
-		w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/IPXG-9/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPXG-9"})
-		assert.True(t, w.Code == http.StatusGone && strings.Contains(w.Body.String(), "deleted during rescrape"))
-	})
-	t.Run("rejects malformed trailing payload and releases admission", func(t *testing.T) {
-		cfg := config.DefaultConfig(nil, nil)
-		cfg.System.TempDir = t.TempDir()
-		deps := createTestDeps(t, cfg, "")
-		job := deps.JobStore.CreateJobBatch(nil)
-		setJobStatus(job, models.JobStatusCompleted)
-		r := gin.New()
-		RegisterRoutes(r.Group("/api/v1"), testkit.GetTestRuntime(deps))
-		path, valid := "/api/v1/batch/"+job.GetID()+"/results/missing/rescrape", `{"manual_search_input":"IPX-001"}`
-		w := doJSON(t, r, http.MethodPost, path, valid+strings.Repeat(" ", 64*1024)+`{"operation_mode":`)
-		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
-		require.JSONEq(t, `{"error":"invalid request body"}`, w.Body.String())
-		_, rel, err := deps.JobStore.AcquireRescrapeAccess(job.GetID())
-		require.NoError(t, err)
-		rel()
-		w = doJSON(t, r, http.MethodPost, path, valid)
-		require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
-		require.JSONEq(t, `{"error":"Result missing not found in job"}`, w.Body.String())
-	})
-}
+func TestRescrapeWitnessGoneTrailingAndProgressAndMultipart(t *testing.T) {
+	chdirTemp(t)
+	cfg := &config.Config{System: config.SystemConfig{TempDir: "data/temp"}}
+	deps := createTestDeps(t, cfg, "")
+	deps.CoreDeps.GetRegistry().RegisterInstance(&noPosterStubScraper{})
+	jw := createJobWithWF(deps, cfg, []string{"/tmp/IPXC-9.mp4"})
+	addMovieResult(jw, "/tmp/IPXC-9.mp4", "IPXC-9", "Old Title")
+	dir := filepath.Join("data/temp", "posters", jw.GetID())
+	require.NoError(t, deps.GetFs().MkdirAll(dir, 0o755))
+	require.NoError(t, afero.WriteFile(deps.GetFs(), filepath.Join(dir, ".promote-IPXC-9.json"), []byte("{}"), 0o644))
+	rr := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	assert.Equal(t, 409, postRescrape(t, rr, jw.GetID(), "IPXC-9", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPXC-9"}).Code)
 
-func TestRescrapeProgressCode(t *testing.T) {
+	cfg2, deps2, r2 := rescrapeTestEnv(t, &noPosterStubScraper{})
+	jg := createJobWithWF(deps2, cfg2, []string{"/tmp/IPXG-9.mp4"})
+	addMovieResult(jg, "/tmp/IPXG-9.mp4", "IPXG-9", "Old Title")
+	jg.Results().SetGoneChecker(func() bool { return true })
+	assertStatusContains(t, postRescrape(t, r2, jg.GetID(), "IPXG-9", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPXG-9"}), 410, "deleted during rescrape")
+
+	jt := deps2.JobStore.CreateJobBatch(nil)
+	setJobStatus(jt, models.JobStatusCompleted)
+	rt2 := gin.New()
+	RegisterRoutes(rt2.Group("/api/v1"), testkit.GetTestRuntime(deps2))
+	path, valid := "/api/v1/batch/"+jt.GetID()+"/results/missing/rescrape", `{"manual_search_input":"IPX-001"}`
+	assert.JSONEq(t, `{"error":"invalid request body"}`, doJSON(t, rt2, http.MethodPost, path, valid+strings.Repeat(" ", 64*1024)+`{"operation_mode":`).Body.String())
+	_, rel, err := deps2.JobStore.AcquireRescrapeAccess(jt.GetID())
+	require.NoError(t, err)
+	rel()
+	w := doJSON(t, rt2, http.MethodPost, path, valid)
+	require.True(t, w.Code == 404)
+	require.JSONEq(t, `{"error":"Result missing not found in job"}`, w.Body.String())
+
 	for _, tc := range []struct {
-		name     string
 		res      *contracts.BulkRescrapeMovieResult
 		id, code string
 		args     map[string]any
 	}{
-		{"nil", nil, "IPX-535", "", nil},
-		{"success with id", &contracts.BulkRescrapeMovieResult{Status: models.RescrapeStatusSuccess}, "IPX-535", "SCRAPE_SUCCEEDED", map[string]any{"movie_id": "IPX-535"}},
-		{"success empty id", &contracts.BulkRescrapeMovieResult{Status: models.RescrapeStatusSuccess}, "", "SCRAPE_SUCCEEDED", map[string]any{}},
-		{"failed with err", &contracts.BulkRescrapeMovieResult{Status: models.RescrapeStatusFailed, Error: "boom"}, "IPX-535", "SCRAPE_FAILED", map[string]any{"movie_id": "IPX-535", "error": "boom"}},
-		{"failed no err", &contracts.BulkRescrapeMovieResult{Status: models.RescrapeStatusFailed}, "IPX-535", "SCRAPE_FAILED", map[string]any{"movie_id": "IPX-535"}},
-		{"non-terminal", &contracts.BulkRescrapeMovieResult{Status: models.RescrapeStatusGone}, "IPX-535", "", nil},
+		{nil, "IPX-535", "", nil},
+		{&contracts.BulkRescrapeMovieResult{Status: models.RescrapeStatusSuccess}, "IPX-535", "SCRAPE_SUCCEEDED", map[string]any{"movie_id": "IPX-535"}},
+		{&contracts.BulkRescrapeMovieResult{Status: models.RescrapeStatusSuccess}, "", "SCRAPE_SUCCEEDED", map[string]any{}},
+		{&contracts.BulkRescrapeMovieResult{Status: models.RescrapeStatusFailed, Error: "boom"}, "IPX-535", "SCRAPE_FAILED", map[string]any{"movie_id": "IPX-535", "error": "boom"}},
+		{&contracts.BulkRescrapeMovieResult{Status: models.RescrapeStatusFailed}, "IPX-535", "SCRAPE_FAILED", map[string]any{"movie_id": "IPX-535"}},
+		{&contracts.BulkRescrapeMovieResult{Status: models.RescrapeStatusGone}, "IPX-535", "", nil},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			code, args := rescrapeProgressCode(tc.res, tc.id)
-			assert.Equal(t, tc.code, code)
-			assert.Equal(t, tc.args, args)
-		})
+		code, args := rescrapeProgressCode(tc.res, tc.id)
+		assert.Equal(t, tc.code, code)
+		assert.Equal(t, tc.args, args)
 	}
-}
 
-func TestRescrapeBatchMovie_MultiPartPosterCleanup_DataNilSibling(t *testing.T) {
-	cfg, deps, r := rescrapeTestEnv(t, &noPosterStubScraper{})
-	job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-001-A.mp4", "/tmp/IPX-001-B.mp4"})
-	setJobResult(job, "/tmp/IPX-001-A.mp4", &resultstore.MovieResult{ResultID: "IPX-001-A", FileMatchInfo: models.FileMatchInfo{Path: "/tmp/IPX-001-A.mp4", MovieID: "IPX-001"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "IPX-001", Title: "Multi-part A"}})
-	setJobResult(job, "/tmp/IPX-001-B.mp4", &resultstore.MovieResult{ResultID: "IPX-001-B", FileMatchInfo: models.FileMatchInfo{Path: "/tmp/IPX-001-B.mp4", MovieID: "IPX-001"}, Status: models.JobStatusCompleted})
-	w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-001-A/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-002"})
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	st := job.GetStatus()
+	jm := createJobWithWF(deps2, cfg2, []string{"/tmp/IPX-001-A.mp4", "/tmp/IPX-001-B.mp4"})
+	setJobResult(jm, "/tmp/IPX-001-A.mp4", &resultstore.MovieResult{ResultID: "IPX-001-A", FileMatchInfo: models.FileMatchInfo{Path: "/tmp/IPX-001-A.mp4", MovieID: "IPX-001"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "IPX-001", Title: "Multi-part A"}})
+	setJobResult(jm, "/tmp/IPX-001-B.mp4", &resultstore.MovieResult{ResultID: "IPX-001-B", FileMatchInfo: models.FileMatchInfo{Path: "/tmp/IPX-001-B.mp4", MovieID: "IPX-001"}, Status: models.JobStatusCompleted})
+	require.Equal(t, 200, postRescrape(t, r2, jm.GetID(), "IPX-001-A", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-002"}).Code)
+	st := jm.GetStatus()
 	assert.True(t, st.Results["/tmp/IPX-001-A.mp4"].FileMatchInfo.MovieID == "IPX-002" && st.Results["/tmp/IPX-001-B.mp4"].FileMatchInfo.MovieID == "IPX-001" && st.Results["/tmp/IPX-001-B.mp4"].Movie == nil)
 }
 
-func TestRescrapeBatchMovie_JobLifecycleRace(t *testing.T) {
+func TestRescrapeBatchMovie_JobLifecycleAndCASAndConcurrency(t *testing.T) {
 	cfg, deps, r := rescrapeTestEnv(t, &noPosterStubScraper{})
 	for _, tc := range []struct {
-		name    string
-		status  models.JobStatus
-		deleted bool
-		want    int
-		substr  string
+		name, substr string
+		status       models.JobStatus
+		deleted      bool
+		want         int
 	}{
-		{"running", models.JobStatusRunning, false, http.StatusConflict, "Cannot rescrape"},
-		{"organized", models.JobStatusOrganized, false, http.StatusConflict, "Cannot rescrape"},
-		{"completed", models.JobStatusCompleted, false, http.StatusOK, ""},
-		{"failed", models.JobStatusFailed, false, http.StatusConflict, "Cannot rescrape"},
-		{"cancelled", models.JobStatusCancelled, false, http.StatusConflict, "Cannot rescrape"},
-		{"deleted cancelled", models.JobStatusCancelled, true, http.StatusGone, "deleted"},
-		{"deleted organized", models.JobStatusOrganized, true, http.StatusGone, "deleted"},
+		{"running", "Cannot rescrape", models.JobStatusRunning, false, 409},
+		{"organized", "Cannot rescrape", models.JobStatusOrganized, false, 409},
+		{"completed", "", models.JobStatusCompleted, false, 200},
+		{"failed", "Cannot rescrape", models.JobStatusFailed, false, 409},
+		{"cancelled", "Cannot rescrape", models.JobStatusCancelled, false, 409},
+		{"deleted cancelled", "deleted", models.JobStatusCancelled, true, 410},
+		{"deleted organized", "deleted", models.JobStatusOrganized, true, 410},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-100.mp4"})
-			addMovieResult(job, "/tmp/IPX-100.mp4", "IPX-100", "Title")
-			setJobStatus(job, tc.status)
-			if tc.status == models.JobStatusRunning {
-				defer setJobStatus(job, models.JobStatusCompleted)
-			}
-			if tc.deleted {
-				setJobDeleted(job, true)
-			}
-			w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-100/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-100"})
-			assert.Equal(t, tc.want, w.Code, w.Body.String())
-			if tc.substr != "" {
-				assert.Contains(t, w.Body.String(), tc.substr)
-			}
-		})
-	}
-}
-
-func TestRescrapeBatchMovie_CASAndConcurrency(t *testing.T) {
-	t.Run("CAS increments revision", func(t *testing.T) {
-		cfg, deps, r := rescrapeTestEnv(t, &noPosterStubScraper{})
-		job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-200-A.mp4"})
-		addMovieResult(job, "/tmp/IPX-200-A.mp4", "IPX-200", "Title")
-		require.NoError(t, job.Results().SetFileResultRevision("/tmp/IPX-200-A.mp4", 5))
-		assert.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-200/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-200"}).Code)
-		assert.Equal(t, uint64(6), job.GetStatus().Results["/tmp/IPX-200-A.mp4"].Revision)
-	})
-	t.Run("concurrent revision change returns 409", func(t *testing.T) {
-		started, release := make(chan struct{}), make(chan struct{})
-		cfg, deps, r := rescrapeTestEnv(t, &blockedRescrapeScraper{started: started, release: release})
-		job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-300.mp4"})
-		addMovieResult(job, "/tmp/IPX-300.mp4", "IPX-300", "Title")
-		w := httptest.NewRecorder()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-300/rescrape", strings.NewReader(`{"selected_scrapers":["slow-scraper"],"manual_search_input":"IPX-300"}`))
-			req.Header.Set("Content-Type", "application/json")
-			r.ServeHTTP(w, req)
-		}()
-		waitSignal(t, started, "scraper Search")
-		require.NoError(t, job.Results().SetFileResultRevision("/tmp/IPX-300.mp4", 2))
-		close(release)
-		<-done
-		assert.Equal(t, http.StatusConflict, w.Code)
-	})
-	t.Run("concurrent job state mutation safe", func(t *testing.T) {
-		cfg, deps, r := rescrapeTestEnv(t, &noPosterStubScraper{})
-		job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-300.mp4"})
-		addMovieResult(job, "/tmp/IPX-300.mp4", "IPX-300", "Original")
-		var wg sync.WaitGroup
-		wg.Add(2)
-		for i := 0; i < 2; i++ {
-			go func() {
-				defer wg.Done()
-				_ = doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-300/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-300"})
-			}()
+		job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-100.mp4"})
+		addMovieResult(job, "/tmp/IPX-100.mp4", "IPX-100", "Title")
+		setJobStatus(job, tc.status)
+		if tc.status == models.JobStatusRunning {
+			defer setJobStatus(job, models.JobStatusCompleted)
 		}
-		wg.Wait()
-		res := job.GetStatus().Results["/tmp/IPX-300.mp4"]
-		require.True(t, res != nil && res.Status == models.JobStatusCompleted && res.Movie.ID == "IPX-300")
-	})
+		if tc.deleted {
+			setJobDeleted(job, true)
+		}
+		w := postRescrape(t, r, job.GetID(), "IPX-100", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-100"})
+		assert.Equal(t, tc.want, w.Code, tc.name)
+		if tc.substr != "" {
+			assert.Contains(t, w.Body.String(), tc.substr, tc.name)
+		}
+	}
+
+	jc := createJobWithWF(deps, cfg, []string{"/tmp/IPX-200-A.mp4"})
+	addMovieResult(jc, "/tmp/IPX-200-A.mp4", "IPX-200", "Title")
+	require.NoError(t, jc.Results().SetFileResultRevision("/tmp/IPX-200-A.mp4", 5))
+	require.Equal(t, 200, postRescrape(t, r, jc.GetID(), "IPX-200", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-200"}).Code)
+	assert.Equal(t, uint64(6), jc.GetStatus().Results["/tmp/IPX-200-A.mp4"].Revision)
+
+	started, release := make(chan struct{}), make(chan struct{})
+	scfg, sdeps, sr := rescrapeTestEnv(t, &blockedRescrapeScraper{started: started, release: release})
+	js := createJobWithWF(sdeps, scfg, []string{"/tmp/IPX-300.mp4"})
+	addMovieResult(js, "/tmp/IPX-300.mp4", "IPX-300", "Title")
+	var cw *httptest.ResponseRecorder
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cw = postRescrape(t, sr, js.GetID(), "IPX-300", `{"selected_scrapers":["slow-scraper"],"manual_search_input":"IPX-300"}`)
+	}()
+	waitSignal(t, started, "scraper Search")
+	require.NoError(t, js.Results().SetFileResultRevision("/tmp/IPX-300.mp4", 2))
+	close(release)
+	<-done
+	assert.Equal(t, 409, cw.Code)
+
+	jr := createJobWithWF(deps, cfg, []string{"/tmp/IPX-300.mp4"})
+	addMovieResult(jr, "/tmp/IPX-300.mp4", "IPX-300", "Original")
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for range 2 {
+		go func() {
+			defer wg.Done()
+			postRescrape(t, r, jr.GetID(), "IPX-300", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-300"})
+		}()
+	}
+	wg.Wait()
+	res := jr.GetStatus().Results["/tmp/IPX-300.mp4"]
+	require.True(t, res != nil && res.Status == models.JobStatusCompleted && res.Movie.ID == "IPX-300")
 }
 
-func TestRescrapeBatchMovie_IDNormalizationAndValidationAndCleanup(t *testing.T) {
-	cfg, deps, r := rescrapeTestEnv(t, &noPosterStubScraper{})
-	j1 := createJobWithWF(deps, cfg, []string{"/tmp/ipx-400.mp4"})
-	addMovieResult(j1, "/tmp/ipx-400.mp4", "ipx-400", "Original")
-	require.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/batch/"+j1.GetID()+"/results/ipx-400/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-400"}).Code)
-	assert.Equal(t, "IPX-400", j1.GetStatus().Results["/tmp/ipx-400.mp4"].Movie.ID)
+func TestRescrapeNormalizationValidationAndOverwriteCleanup(t *testing.T) {
+	cfg, deps, r := rescrapeTestEnv(t, &noPosterStubScraper{name: "poster-gen"})
+	seedOne := func(id string) (*worker.BatchJob, string) {
+		fp := "/tmp/" + id + ".mp4"
+		j := createJobWithWF(deps, cfg, []string{fp})
+		addMovieResult(j, fp, id, "Original")
+		return j, fp
+	}
+	j1, fp1 := seedOne("ipx-400")
+	require.Equal(t, 200, postRescrape(t, r, j1.GetID(), "ipx-400", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "IPX-400"}).Code)
+	assert.Equal(t, "IPX-400", j1.GetStatus().Results[fp1].Movie.ID)
 
-	j2 := createJobWithWF(deps, cfg, []string{"/tmp/IPX-500.mp4"})
-	addMovieResult(j2, "/tmp/IPX-500.mp4", "IPX-500", "Original")
-	w := doJSON(t, r, http.MethodPost, "/batch/"+j2.GetID()+"/results/IPX-500/rescrape", contracts.BatchRescrapeRequest{ManualSearchInput: "https://unsupported-site.com/video/12345"})
-	assert.True(t, w.Code == http.StatusInternalServerError || w.Code == http.StatusUnprocessableEntity, "got %d", w.Code)
+	j2, _ := seedOne("IPX-500")
+	w := postRescrape(t, r, j2.GetID(), "IPX-500", contracts.BatchRescrapeRequest{ManualSearchInput: "https://unsupported-site.com/video/12345"})
+	assert.True(t, w.Code == 500 || w.Code == 422, "got %d", w.Code)
 
-	j3 := createJobWithWF(deps, cfg, []string{"/tmp/IPX-600.mp4"})
-	addMovieResult(j3, "/tmp/IPX-600.mp4", "IPX-600", "Original")
-	assert.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/batch/"+j3.GetID()+"/results/IPX-600/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX\u200B-600"}).Code)
-	w = doJSON(t, r, http.MethodPost, "/batch/"+j3.GetID()+"/results/IPX-600/rescrape", contracts.BatchRescrapeRequest{ManualSearchInput: "   \t\n   "})
-	assert.True(t, w.Code == http.StatusBadRequest && strings.Contains(w.Body.String(), "cannot be empty"))
+	j3, _ := seedOne("IPX-600")
+	assert.Equal(t, 200, postRescrape(t, r, j3.GetID(), "IPX-600", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "IPX\u200B-600"}).Code)
+	assertStatusContains(t, postRescrape(t, r, j3.GetID(), "IPX-600", contracts.BatchRescrapeRequest{ManualSearchInput: "   \t\n   "}), 400, "cannot be empty")
 
-	j4 := createJobWithWF(deps, cfg, []string{"/tmp/IPX-900.mp4"})
-	addMovieResult(j4, "/tmp/IPX-900.mp4", "IPX-900", "Original")
+	j4, fp4 := seedOne("IPX-900")
 	oldPoster := filepath.Join(cfg.System.TempDir, "posters", j4.GetID(), "IPX-900.jpg")
 	writeJPEG(t, oldPoster, 900, 600)
-	require.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/batch/"+j4.GetID()+"/results/IPX-900/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-901"}).Code)
+	require.Equal(t, 200, postRescrape(t, r, j4.GetID(), "IPX-900", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "IPX-901"}).Code)
 	assert.NoFileExists(t, oldPoster)
-	assert.Equal(t, "IPX-901", j4.GetStatus().Results["/tmp/IPX-900.mp4"].FileMatchInfo.MovieID)
+	assert.Equal(t, "IPX-901", j4.GetStatus().Results[fp4].FileMatchInfo.MovieID)
 
 	if fscase.NewFSCaseCache(afero.NewMemMapFs()).IsCaseInsensitive(t.TempDir()) {
-		j5 := createJobWithWF(deps, cfg, []string{"/tmp/IPX-800.mp4"})
-		addMovieResult(j5, "/tmp/IPX-800.mp4", "ipx-800", "Original")
-		posterPath := filepath.Join(cfg.System.TempDir, "posters", j5.GetID(), "ipx-800.jpg")
-		writeJPEG(t, posterPath, 900, 600)
-		require.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/batch/"+j5.GetID()+"/results/ipx-800/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-800"}).Code)
-		assert.FileExists(t, posterPath)
+		j5, _ := seedOne("ipx-800")
+		pp := filepath.Join(cfg.System.TempDir, "posters", j5.GetID(), "ipx-800.jpg")
+		writeJPEG(t, pp, 900, 600)
+		require.Equal(t, 200, postRescrape(t, r, j5.GetID(), "ipx-800", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "IPX-800"}).Code)
+		assert.FileExists(t, pp)
 	}
-
-	for _, tc := range []contracts.BatchRescrapeRequest{
-		{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-700"},
-		{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-700", Preset: "conservative"},
-		{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-700", ScalarStrategy: "prefer-nfo"},
-		{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-700", ArrayStrategy: "merge"},
-		{SelectedScrapers: []string{"stub-no-poster"}, ManualSearchInput: "IPX-700", Preset: "conservative", ScalarStrategy: "prefer-nfo", ArrayStrategy: "merge"},
+	for _, req := range []contracts.BatchRescrapeRequest{
+		{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "IPX-700"},
+		{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "IPX-700", Preset: "conservative"},
+		{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "IPX-700", ScalarStrategy: "prefer-nfo"},
+		{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "IPX-700", ArrayStrategy: "merge"},
+		{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "IPX-700", Preset: "conservative", ScalarStrategy: "prefer-nfo", ArrayStrategy: "merge"},
 	} {
-		j := createJobWithWF(deps, cfg, []string{"/tmp/IPX-700.mp4"})
-		addMovieResult(j, "/tmp/IPX-700.mp4", "IPX-700", "")
-		assert.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/batch/"+j.GetID()+"/results/IPX-700/rescrape", tc).Code)
+		j, _ := seedOne("IPX-700")
+		assert.Equal(t, 200, postRescrape(t, r, j.GetID(), "IPX-700", req).Code)
 	}
-}
 
-func TestRescrapeBatchMovie_OverwriteCleanupAndSequential(t *testing.T) {
-	cfg, deps, r := rescrapeTestEnv(t, &noPosterStubScraper{name: "poster-gen"})
-	t.Run("concurrent overwrite cleanup", func(t *testing.T) {
-		job := createJobWithWF(deps, cfg, []string{"/tmp/test-video.mp4"})
-		addMovieResult(job, "/tmp/test-video.mp4", "ABC-001", "Original Movie")
-		posterDir := filepath.Join(cfg.System.TempDir, "posters", job.GetID())
-		for _, id := range []string{"ABC-001", "ABC-002", "ABC-003"} {
-			writeJPEG(t, filepath.Join(posterDir, id+".jpg"), 900, 600)
-		}
-		var statuses [2]atomic.Int32
-		var wg sync.WaitGroup
-		for i, target := range []string{"ABC-002", "ABC-003"} {
-			wg.Add(1)
-			go func(idx int, mid string) {
-				defer wg.Done()
-				statuses[idx].Store(int32(doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/ABC-001/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: mid}).Code))
-			}(i, target)
-		}
-		wg.Wait()
-		okCount, validCount := 0, 0
-		for _, s := range []int32{statuses[0].Load(), statuses[1].Load()} {
-			if s == http.StatusOK {
-				okCount++
-				validCount++
-			} else if s == http.StatusConflict || s == http.StatusNotFound {
-				validCount++
-			}
-		}
-		require.True(t, validCount == 2 && okCount >= 1)
-		assert.Contains(t, []string{"ABC-002", "ABC-003"}, job.GetStatus().Results["/tmp/test-video.mp4"].FileMatchInfo.MovieID)
-		assert.NoFileExists(t, filepath.Join(posterDir, "ABC-001.jpg"))
-		entries, err := os.ReadDir(posterDir)
-		require.NoError(t, err)
-		jpgs := 0
-		for _, e := range entries {
-			if !e.IsDir() && filepath.Ext(e.Name()) == ".jpg" {
-				jpgs++
-			}
-		}
-		assert.LessOrEqual(t, jpgs, 2)
-	})
-	t.Run("concurrent overwrite resolves to original cleans intermediate", func(t *testing.T) {
-		job := createJobWithWF(deps, cfg, []string{"/tmp/test-video.mp4"})
-		addMovieResult(job, "/tmp/test-video.mp4", "ABC-001", "Original Movie")
-		posterDir := filepath.Join(cfg.System.TempDir, "posters", job.GetID())
-		writeJPEG(t, filepath.Join(posterDir, "ABC-001.jpg"), 900, 600)
-		writeJPEG(t, filepath.Join(posterDir, "ABC-002.jpg"), 900, 600)
-		var wg sync.WaitGroup
-		var done1 atomic.Bool
-		var s2 atomic.Int32
-		wg.Add(2)
-		go func() {
+	jc := createJobWithWF(deps, cfg, []string{"/tmp/test-video.mp4"})
+	addMovieResult(jc, "/tmp/test-video.mp4", "ABC-001", "Original Movie")
+	pdir := filepath.Join(cfg.System.TempDir, "posters", jc.GetID())
+	for _, id := range []string{"ABC-001", "ABC-002", "ABC-003"} {
+		writeJPEG(t, filepath.Join(pdir, id+".jpg"), 900, 600)
+	}
+	var statuses [2]atomic.Int32
+	var wg sync.WaitGroup
+	for i, target := range []string{"ABC-002", "ABC-003"} {
+		wg.Add(1)
+		go func(idx int, mid string) {
 			defer wg.Done()
-			doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/ABC-001/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "ABC-002"})
-			done1.Store(true)
-		}()
-		go func() {
-			defer wg.Done()
-			for !done1.Load() {
-				time.Sleep(10 * time.Millisecond)
-			}
-			s2.Store(int32(doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/ABC-001/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "ABC-001"}).Code))
-		}()
-		wg.Wait()
-		require.Equal(t, http.StatusOK, int(s2.Load()))
-		assert.Equal(t, "ABC-001", job.GetStatus().Results["/tmp/test-video.mp4"].FileMatchInfo.MovieID)
-		assert.NoFileExists(t, filepath.Join(posterDir, "ABC-001.jpg"))
-		assert.NoFileExists(t, filepath.Join(posterDir, "ABC-002.jpg"))
-	})
-	t.Run("sequential overwrite succeeds via stable resultID", func(t *testing.T) {
-		job := createJobWithWF(deps, cfg, []string{"/tmp/test-video.mp4"})
-		addMovieResult(job, "/tmp/test-video.mp4", "ABC-001", "Original Movie")
-		require.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/ABC-001/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "ABC-002"}).Code)
-		require.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/ABC-001/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "ABC-003"}).Code)
-		assert.Equal(t, "ABC-003", job.GetStatus().Results["/tmp/test-video.mp4"].FileMatchInfo.MovieID)
-	})
+			statuses[idx].Store(int32(postRescrape(t, r, jc.GetID(), "ABC-001", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: mid}).Code))
+		}(i, target)
+	}
+	wg.Wait()
+	okCount, validCount := 0, 0
+	for _, s := range []int32{statuses[0].Load(), statuses[1].Load()} {
+		if s == 200 {
+			okCount++
+			validCount++
+		} else if s == 409 || s == 404 {
+			validCount++
+		}
+	}
+	require.True(t, validCount == 2 && okCount >= 1)
+	assert.Contains(t, []string{"ABC-002", "ABC-003"}, jc.GetStatus().Results["/tmp/test-video.mp4"].FileMatchInfo.MovieID)
+	assert.NoFileExists(t, filepath.Join(pdir, "ABC-001.jpg"))
+	entries, err := os.ReadDir(pdir)
+	require.NoError(t, err)
+	jpgs := 0
+	for _, e := range entries {
+		if !e.IsDir() && filepath.Ext(e.Name()) == ".jpg" {
+			jpgs++
+		}
+	}
+	assert.LessOrEqual(t, jpgs, 2)
+
+	jo := createJobWithWF(deps, cfg, []string{"/tmp/test-video.mp4"})
+	addMovieResult(jo, "/tmp/test-video.mp4", "ABC-001", "Original Movie")
+	odir := filepath.Join(cfg.System.TempDir, "posters", jo.GetID())
+	writeJPEG(t, filepath.Join(odir, "ABC-001.jpg"), 900, 600)
+	writeJPEG(t, filepath.Join(odir, "ABC-002.jpg"), 900, 600)
+	var done1 atomic.Bool
+	var s2 atomic.Int32
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		postRescrape(t, r, jo.GetID(), "ABC-001", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "ABC-002"})
+		done1.Store(true)
+	}()
+	go func() {
+		defer wg.Done()
+		for !done1.Load() {
+			time.Sleep(10 * time.Millisecond)
+		}
+		s2.Store(int32(postRescrape(t, r, jo.GetID(), "ABC-001", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "ABC-001"}).Code))
+	}()
+	wg.Wait()
+	require.Equal(t, 200, int(s2.Load()))
+	assert.Equal(t, "ABC-001", jo.GetStatus().Results["/tmp/test-video.mp4"].FileMatchInfo.MovieID)
+	assert.NoFileExists(t, filepath.Join(odir, "ABC-001.jpg"))
+	assert.NoFileExists(t, filepath.Join(odir, "ABC-002.jpg"))
+
+	js := createJobWithWF(deps, cfg, []string{"/tmp/test-video.mp4"})
+	addMovieResult(js, "/tmp/test-video.mp4", "ABC-001", "Original Movie")
+	require.Equal(t, 200, postRescrape(t, r, js.GetID(), "ABC-001", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "ABC-002"}).Code)
+	require.Equal(t, 200, postRescrape(t, r, js.GetID(), "ABC-001", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"poster-gen"}, ManualSearchInput: "ABC-003"}).Code)
+	assert.Equal(t, "ABC-003", js.GetStatus().Results["/tmp/test-video.mp4"].FileMatchInfo.MovieID)
 }

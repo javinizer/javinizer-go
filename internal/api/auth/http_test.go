@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,7 +48,72 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
+func TestMain(m *testing.M) {
+	gin.SetMode(gin.TestMode)
+	defaultSetupArgon2Params = argon2Params{Memory: 8, Time: 1, Threads: 1, KeyLen: 32}
+	os.Exit(m.Run())
+}
+
 var adminCreds = map[string]string{"username": "admin", "password": "password123"}
+
+type (
+	failingTokenUsageRepo struct {
+		database.ApiTokenRepositoryInterface
+		revoked             bool
+		seenHash, updatedID string
+	}
+	stubAuthProvider struct {
+		initialized                 bool
+		authErr, setupErr, loginErr error
+		loginCalls                  int
+	}
+	sessionFailureFS struct {
+		afero.Fs
+		denyRemove bool
+	}
+	errorReader struct{ err error }
+)
+
+func (r *failingTokenUsageRepo) FindByTokenHash(_ context.Context, h string) (*models.ApiToken, error) {
+	r.seenHash = h
+	res := &models.ApiToken{ID: "token-one"}
+	if r.revoked {
+		now := time.Now()
+		res.RevokedAt = &now
+	}
+	return res, nil
+}
+func (r *failingTokenUsageRepo) UpdateLastUsed(_ context.Context, id string) error {
+	r.updatedID = id
+	return errors.New("usage storage unavailable")
+}
+func (*stubAuthProvider) SessionTTL() time.Duration                    { return time.Hour }
+func (*stubAuthProvider) PersistentSessionTTL() time.Duration          { return 30 * 24 * time.Hour }
+func (p *stubAuthProvider) IsInitialized() bool                        { return p.initialized }
+func (p *stubAuthProvider) AuthenticateSession(string) (string, error) { return "", p.authErr }
+func (p *stubAuthProvider) Setup(string, string) error                 { return p.setupErr }
+func (p *stubAuthProvider) Login(string, string, bool) (string, error) {
+	p.loginCalls++
+	return "", p.loginErr
+}
+func (*stubAuthProvider) Logout(string)                                         {}
+func (*stubAuthProvider) ValidateToken(context.Context, string) (string, error) { return "", nil }
+func (*stubAuthProvider) UpdateTokenLastUsed(context.Context, string) error     { return nil }
+func (*stubAuthProvider) GetEnv(key string) string                              { return os.Getenv(key) }
+func (f sessionFailureFS) Remove(name string) error {
+	if f.denyRemove && name == "/sessions.json" {
+		return os.ErrPermission
+	}
+	return f.Fs.Remove(name)
+}
+func (r *errorReader) Read([]byte) (int, error) { return 0, r.err }
+
+func newMgr(t *testing.T, cfg string, ttl time.Duration) *AuthManager {
+	t.Helper()
+	m, err := NewAuthManager(cfg, ttl)
+	require.NoError(t, err)
+	return m
+}
 
 func setupAuthServer(t *testing.T, secret string, mutate func(*config.Config)) (*gin.Engine, *core.APIDeps) {
 	t.Helper()
@@ -61,16 +127,14 @@ func setupAuthServer(t *testing.T, secret string, mutate func(*config.Config)) (
 	cf := filepath.Join(t.TempDir(), "config.yaml")
 	deps := testkit.CreateTestDeps(t, cfg, cf)
 	deps.Repos.ApiTokenRepo = database.NewApiTokenRepository(deps.CoreDeps.DB)
-	mgr, err := NewAuthManager(cf, time.Hour)
-	require.NoError(t, err)
+	mgr := newMgr(t, cf, time.Hour)
 	mgr.SetApiTokenRepo(deps.Repos.ApiTokenRepo)
 	deps.Auth = mgr
 	rt := core.NewAPIRuntime(deps)
 	rs := rt.EnsureRuntime()
 	rs.ResetWebSocketHub()
 	rs.SetWebSocketUpgrader(websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }})
-	r := gin.Default()
-	rt = testkit.GetTestRuntime(deps)
+	r, rt := gin.Default(), testkit.GetTestRuntime(deps)
 	system.RegisterCoreRoutes(r, rt)
 	realtime.RegisterRoutes(r, rt, RequireTokenOrSession(rt))
 	v1 := r.Group("/api/v1")
@@ -90,10 +154,7 @@ func setupAuthServer(t *testing.T, secret string, mutate func(*config.Config)) (
 	jobs.RegisterRoutes(p, p, jobs.NewJobDeps(deps.Repos.JobRepo, deps.Repos.BatchFileOpRepo, deps.JobStore, deps.Reverter, deps.EventEmitter, rt.GetAPIConfig().AllowRevert))
 	events.RegisterRoutes(p, deps.Repos.EventRepo)
 	token.RegisterRoutes(p, p, token.NewTokenService(deps.Repos.ApiTokenRepo))
-	t.Cleanup(func() {
-		testkit.CleanupServerHub(t, testkit.GetTestRuntime(deps))
-		_ = deps.CoreDeps.DB.Close()
-	})
+	t.Cleanup(func() { testkit.CleanupServerHub(t, testkit.GetTestRuntime(deps)); _ = deps.CoreDeps.DB.Close() })
 	return r, deps
 }
 
@@ -176,25 +237,133 @@ func doSetup(t *testing.T, r *gin.Engine) *http.Cookie {
 func newFastMgr(t *testing.T) (*AuthManager, string) {
 	t.Helper()
 	cf := filepath.Join(t.TempDir(), "config.yaml")
-	m, err := NewAuthManager(cf, time.Hour)
-	require.NoError(t, err)
+	m := newMgr(t, cf, time.Hour)
 	m.argon2Params = argon2Params{Memory: 1024, Time: 1, Threads: 1, KeyLen: 32}
 	require.NoError(t, m.Setup("admin", "password123"))
 	return m, cf
 }
 
+func TestAuthManager_CoreAndArgon2(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, [4]uint32{64 * 1024, 1, 4, 32}, [4]uint32{defaultArgon2Memory, defaultArgon2Time, uint32(defaultArgon2Threads), defaultArgon2KeyLen})
+	cfg := filepath.Join(t.TempDir(), "config.yaml")
+	m := newMgr(t, cfg, time.Hour)
+	assert.False(t, m.IsInitialized())
+	assert.ErrorIs(t, m.Setup("", "password123"), ErrInvalidUsername)
+	assert.ErrorIs(t, m.Setup("admin", "short"), ErrWeakPassword)
+	require.NoError(t, m.Setup("admin", "password123"))
+	assert.True(t, m.IsInitialized())
+	assert.ErrorIs(t, m.Setup("another", "password123"), ErrAuthAlreadySet)
+	u, ok := m.Username()
+	require.True(t, ok)
+	assert.Equal(t, "admin", u)
+	_, err := m.Login("admin", "wrong-password", false)
+	assert.ErrorIs(t, err, ErrInvalidCredentials)
+	sid, err := m.Login("admin", "password123", false)
+	require.NoError(t, err)
+	su, err := m.AuthenticateSession(sid)
+	require.NoError(t, err)
+	assert.Equal(t, "admin", su)
+	m.Logout(sid)
+	_, err = m.AuthenticateSession(sid)
+	assert.ErrorIs(t, err, ErrInvalidSession)
+
+	reloaded := newMgr(t, cfg, time.Hour)
+	assert.True(t, reloaded.IsInitialized())
+	sid, err = reloaded.Login("admin", "password123", false)
+	require.NoError(t, err)
+	assert.NotEmpty(t, sid)
+
+	pm := newMgr(t, filepath.Join(t.TempDir(), "config.yaml"), time.Hour)
+	pm.argon2Params = argon2Params{Memory: defaultArgon2Memory, Time: defaultArgon2Time, Threads: defaultArgon2Threads, KeyLen: defaultArgon2KeyLen}
+	require.NoError(t, pm.Setup("admin", "password123"))
+	psid, err := pm.Login("admin", "password123", false)
+	require.NoError(t, err)
+	pu, err := pm.AuthenticateSession(psid)
+	require.NoError(t, err)
+	assert.Equal(t, "admin", pu)
+
+	if runtime.GOOS != "windows" {
+		symDir := t.TempDir()
+		symCfg := filepath.Join(symDir, "config.yaml")
+		sm := newMgr(t, symCfg, time.Hour)
+		tmpTarget := filepath.Join(symDir, "symlink-target.txt")
+		require.NoError(t, os.WriteFile(tmpTarget, []byte("original"), 0o600))
+		require.NoError(t, os.Symlink(tmpTarget, credentialPathForConfig(symCfg)+".tmp"))
+		require.NoError(t, sm.Setup("admin", "password123"))
+		tb, err := os.ReadFile(tmpTarget)
+		require.NoError(t, err)
+		assert.Equal(t, "original", string(tb))
+	}
+}
+
+func TestAuthManager_SessionLifetimeBoundsAndRateLimit(t *testing.T) {
+	t.Parallel()
+	em := newMgr(t, filepath.Join(t.TempDir(), "config.yaml"), 20*time.Millisecond)
+	require.NoError(t, em.Setup("admin", "password123"))
+	esid, err := em.Login("admin", "password123", false)
+	require.NoError(t, err)
+	time.Sleep(40 * time.Millisecond)
+	_, err = em.AuthenticateSession(esid)
+	assert.ErrorIs(t, err, ErrInvalidSession)
+
+	cfg, base := filepath.Join(t.TempDir(), "config.yaml"), time.Now()
+	m := newMgr(t, cfg, time.Hour)
+	require.NoError(t, m.Setup("admin", "password123"))
+	m.nowFn = func() time.Time { return base }
+	eph, err := m.Login("admin", "password123", false)
+	require.NoError(t, err)
+	rem, err := m.Login("admin", "password123", true)
+	require.NoError(t, err)
+	base = base.Add(2 * time.Hour)
+	reloaded := newMgr(t, cfg, time.Hour)
+	reloaded.nowFn = func() time.Time { return base }
+	for _, am := range []*AuthManager{m, reloaded} {
+		_, err = am.AuthenticateSession(eph)
+		assert.ErrorIs(t, err, ErrInvalidSession)
+		u, err := am.AuthenticateSession(rem)
+		assert.NoError(t, err)
+		assert.Equal(t, "admin", u)
+	}
+
+	now := time.Now()
+	m.nowFn = func() time.Time { now = now.Add(time.Millisecond); return now }
+	first, err := m.Login("admin", "password123", false)
+	require.NoError(t, err)
+	for range maxActiveSessions + 32 {
+		_, err = m.Login("admin", "password123", false)
+		require.NoError(t, err)
+	}
+	m.mu.RLock()
+	assert.LessOrEqual(t, len(m.sessions), maxActiveSessions)
+	m.mu.RUnlock()
+	_, err = m.AuthenticateSession(first)
+	assert.ErrorIs(t, err, ErrInvalidSession)
+
+	rl, rnow := newMgr(t, filepath.Join(t.TempDir(), "config.yaml"), time.Hour), time.Now()
+	require.NoError(t, rl.Setup("admin", "password123"))
+	rl.nowFn = func() time.Time { return rnow }
+	for range maxFailedLoginAttempts {
+		_, err = rl.Login("admin", "wrong", false)
+		assert.ErrorIs(t, err, ErrInvalidCredentials)
+	}
+	_, err = rl.Login("admin", "password123", false)
+	assert.ErrorIs(t, err, ErrLoginRateLimited)
+	rnow = rnow.Add(loginLockoutDuration + time.Second)
+	sid, err := rl.Login("admin", "password123", false)
+	require.NoError(t, err)
+	assert.NotEmpty(t, sid)
+}
+
 func TestAuth_FirstRunSetupLoginLogoutAndWebSocket(t *testing.T) {
 	r, _ := setupAuthenticatedTestServer(t)
 	wrong := map[string]string{"username": "admin", "password": "wrong"}
-
 	for _, tc := range []struct {
 		m, p string
 		body any
 		code int
 	}{
-		{"GET", "/api/v1/config", nil, 503},
-		{"GET", "/ws/progress", nil, 503},
-		{"POST", "/api/v1/auth/login", adminCreds, 503},
+		{"GET", "/api/v1/config", nil, 503}, {"GET", "/ws/progress", nil, 503}, {"POST", "/api/v1/auth/login", adminCreds, 503},
 		{"POST", "/api/v1/auth/setup", map[string]string{"username": "admin", "password": "short"}, 400},
 		{"POST", "/api/v1/auth/setup", map[string]string{"username": "", "password": "password123"}, 400},
 	} {
@@ -210,29 +379,22 @@ func TestAuth_FirstRunSetupLoginLogoutAndWebSocket(t *testing.T) {
 	assert.True(t, st.Initialized && st.Authenticated)
 	assert.Equal(t, "admin", st.Username)
 	cookie := sessionCookieFrom(t, setupW)
-
 	for _, tc := range []struct {
 		m, p string
 		body any
 		c    *http.Cookie
 		code int
 	}{
-		{"GET", "/api/v1/config", nil, cookie, 200},
-		{"GET", "/api/v1/config", nil, nil, 401},
-		{"GET", "/ws/progress", nil, nil, 401},
-		{"GET", "/ws/progress", nil, cookie, 400},
-		{"POST", "/api/v1/auth/setup", map[string]any{}, nil, 409},
-		{"POST", "/api/v1/auth/setup", adminCreds, nil, 409},
+		{"GET", "/api/v1/config", nil, cookie, 200}, {"GET", "/api/v1/config", nil, nil, 401},
+		{"GET", "/ws/progress", nil, nil, 401}, {"GET", "/ws/progress", nil, cookie, 400},
+		{"POST", "/api/v1/auth/setup", map[string]any{}, nil, 409}, {"POST", "/api/v1/auth/setup", adminCreds, nil, 409},
 	} {
 		assert.Equal(t, tc.code, serveJSON(t, r, tc.m, tc.p, tc.body, tc.c).Code, tc.p)
 	}
-
 	stW := serveJSON(t, r, "GET", "/api/v1/auth/status", nil, &http.Cookie{Name: sessionCookieName, Value: "definitely-invalid"})
 	st = parseAuthStatus(t, stW)
-	assert.True(t, st.Initialized)
-	assert.False(t, st.Authenticated)
+	assert.True(t, st.Initialized && !st.Authenticated)
 	assert.Equal(t, -1, sessionCookieFrom(t, stW).MaxAge)
-
 	assert.Equal(t, 200, serveJSON(t, r, "POST", "/api/v1/auth/logout", nil, cookie).Code)
 	assert.Equal(t, 401, serveJSON(t, r, "GET", "/api/v1/config", nil, cookie).Code)
 	assert.Equal(t, 401, serveJSON(t, r, "POST", "/api/v1/auth/login", wrong, nil).Code)
@@ -244,14 +406,11 @@ func TestAuth_FirstRunSetupLoginLogoutAndWebSocket(t *testing.T) {
 func TestAuth_RememberMePersistenceAndLoginRateLimit(t *testing.T) {
 	for _, remember := range []bool{true, false} {
 		r, deps := setupAuthenticatedTestServer(t)
-		c := doSetup(t, r)
-		assert.Equal(t, 200, serveJSON(t, r, "POST", "/api/v1/auth/logout", nil, c).Code)
+		assert.Equal(t, 200, serveJSON(t, r, "POST", "/api/v1/auth/logout", nil, doSetup(t, r)).Code)
 		w := serveJSON(t, r, "POST", "/api/v1/auth/login", map[string]any{"username": "admin", "password": "password123", "remember_me": remember}, nil)
 		require.Equal(t, 200, w.Code)
 		sc := sessionCookieFrom(t, w)
-		reloaded, err := NewAuthManager(deps.ConfigFile, time.Hour)
-		require.NoError(t, err)
-		u, err := reloaded.AuthenticateSession(sc.Value)
+		u, err := newMgr(t, deps.ConfigFile, time.Hour).AuthenticateSession(sc.Value)
 		if remember {
 			assert.Greater(t, sc.MaxAge, 0)
 			require.NoError(t, err)
@@ -261,7 +420,6 @@ func TestAuth_RememberMePersistenceAndLoginRateLimit(t *testing.T) {
 			assert.ErrorIs(t, err, ErrInvalidSession)
 		}
 	}
-
 	r, _ := setupAuthenticatedTestServer(t)
 	doSetup(t, r)
 	for range maxFailedLoginAttempts {
@@ -278,8 +436,7 @@ func TestAuth_SessionCookieSecurityAndSetupAccess(t *testing.T) {
 		addr, fp, fwd  string
 		tls, want      bool
 	}{
-		{"plain", nil, false, "", "", "", false, false},
-		{"tls", nil, false, "", "", "", true, true},
+		{"plain", nil, false, "", "", "", false, false}, {"tls", nil, false, "", "", "", true, true},
 		{"ignores untrusted", nil, false, "", "https", "for=1.2.3.4;proto=https", false, false},
 		{"trusted fwd", []string{"127.0.0.1"}, false, "127.0.0.1:12345", "https", "", false, true},
 		{"untrusted fwd", []string{"10.0.0.1"}, false, "192.168.1.1:12345", "https", "", false, false},
@@ -292,14 +449,13 @@ func TestAuth_SessionCookieSecurityAndSetupAccess(t *testing.T) {
 			req := httptest.NewRequest("POST", "/api/v1/auth/setup", strings.NewReader(`{"username":"admin","password":"password123"}`))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("X-Setup-Secret", "test-bootstrap-secret")
+			for _, kv := range [][2]string{{"X-Forwarded-Proto", tc.fp}, {"Forwarded", tc.fwd}} {
+				if kv[1] != "" {
+					req.Header.Set(kv[0], kv[1])
+				}
+			}
 			if tc.addr != "" {
 				req.RemoteAddr = tc.addr
-			}
-			if tc.fp != "" {
-				req.Header.Set("X-Forwarded-Proto", tc.fp)
-			}
-			if tc.fwd != "" {
-				req.Header.Set("Forwarded", tc.fwd)
 			}
 			if tc.tls {
 				req.TLS = &tls.ConnectionState{}
@@ -310,15 +466,12 @@ func TestAuth_SessionCookieSecurityAndSetupAccess(t *testing.T) {
 			assert.Equal(t, tc.want, sessionCookieFrom(t, w).Secure)
 		})
 	}
-
 	for _, tc := range []struct {
 		name, secret, envCIDR, addr, hdr, xff, errSub string
 		code                                          int
 	}{
-		{"missing secret", "s", "", "", "", "", "bootstrap secret", 403},
-		{"wrong secret", "s", "", "", "wrong", "", "bootstrap secret", 403},
-		{"right secret", "s", "", "", "s", "", "", 200},
-		{"localhost", "", "", "127.0.0.1:12345", "", "", "", 200},
+		{"missing secret", "s", "", "", "", "", "bootstrap secret", 403}, {"wrong secret", "s", "", "", "wrong", "", "bootstrap secret", 403},
+		{"right secret", "s", "", "", "s", "", "", 200}, {"localhost", "", "", "127.0.0.1:12345", "", "", "", 200},
 		{"docker allowed", "", "172.16.0.0/12", "172.30.0.1:12345", "", "", "", 200},
 		{"lan rejected", "", "", "192.168.1.100:12345", "", "", "trusted network", 403},
 		{"spoofed xff", "", "", "203.0.113.5:12345", "", "127.0.0.1", "", 403},
@@ -350,11 +503,9 @@ func TestAuth_SessionCookieSecurityAndSetupAccess(t *testing.T) {
 
 func TestRequireTokenOrSession_Matrix(t *testing.T) {
 	r, deps := setupAuthenticatedTestServer(t)
-	cookie := doSetup(t, r)
-	svc := token.NewTokenService(deps.Repos.ApiTokenRepo)
+	cookie, svc := doSetup(t, r), token.NewTokenService(deps.Repos.ApiTokenRepo)
 	_, tok, err := svc.Create(context.Background(), "test-token")
 	require.NoError(t, err)
-
 	assert.Equal(t, 200, serveBearer(r, "GET", "/api/v1/config", tok, nil).Code)
 	tokens, err := svc.List(context.Background())
 	require.NoError(t, err)
@@ -363,7 +514,6 @@ func TestRequireTokenOrSession_Matrix(t *testing.T) {
 	assert.Equal(t, 200, serveBearer(r, "GET", "/api/v1/config", tok, cookie).Code)
 	assert.Equal(t, 200, serveJSON(t, r, "GET", "/api/v1/config", nil, cookie).Code)
 	assert.Equal(t, 200, doAuthReq(t, r, "GET", "/api/v1/config", nil, cookie, "Authorization", "Basic dXNlcjpwYXNz").Code)
-
 	for _, bad := range []string{"jv_invalidtoken1234567890abcdef", "not_a_jv_token", "", "   "} {
 		w := serveBearer(r, "GET", "/api/v1/config", bad, nil)
 		assert.Equal(t, 401, w.Code)
@@ -427,34 +577,26 @@ func TestAuthHelpers_CIDRPeerIPTrustedAndSecure(t *testing.T) {
 	}
 	assert.False(t, isSecureRequest(nil, nil))
 	assert.Nil(t, securityConfig(nil))
-
 	for _, tc := range []struct {
 		addr    string
 		trusted []string
 		want    bool
 	}{
-		{"10.1.2.3:43210", []string{"10.0.0.0/8"}, true},
-		{"127.0.0.1:43210", []string{"127.0.0.1/32"}, true},
-		{"[0:0:0:0:0:0:0:1]:43210", []string{"::1"}, true},
-		{"[fd00::42]:43210", []string{"fd00::/8"}, true},
-		{"192.168.1.5:43210", []string{"10.0.0.0/8"}, false},
-		{"10.1.2.3:43210", []string{"not-a-cidr/99"}, false},
-		{"10.1.2.3:43210", []string{"   ", "10.0.0.0/8"}, true},
-		{"unix-proxy", []string{"10.0.0.0/8"}, false},
-		{"unix-proxy", []string{"unix-proxy"}, true},
+		{"10.1.2.3:43210", []string{"10.0.0.0/8"}, true}, {"127.0.0.1:43210", []string{"127.0.0.1/32"}, true},
+		{"[0:0:0:0:0:0:0:1]:43210", []string{"::1"}, true}, {"[fd00::42]:43210", []string{"fd00::/8"}, true},
+		{"192.168.1.5:43210", []string{"10.0.0.0/8"}, false}, {"10.1.2.3:43210", []string{"not-a-cidr/99"}, false},
+		{"10.1.2.3:43210", []string{"   ", "10.0.0.0/8"}, true}, {"unix-proxy", []string{"10.0.0.0/8"}, false}, {"unix-proxy", []string{"unix-proxy"}, true},
 	} {
 		req := httptest.NewRequest("GET", "/", nil)
 		req.RemoteAddr = tc.addr
 		req.Header.Set("X-Forwarded-Proto", "https")
 		assert.Equal(t, tc.want, isSecureRequest(req, &core.SecurityNarrowConfig{TrustedProxies: tc.trusted}), tc.addr)
 	}
-
 	mgr, cf := newFastMgr(t)
 	_, ok := any(mgr).(authDisabler)
 	assert.False(t, ok)
 	_, ok = any(testkit.NoOpAuth{}).(authDisabler)
 	assert.True(t, ok)
-
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.TrustedProxies = []string{"127.0.0.1"}
 	deps := testkit.CreateTestDeps(t, cfg, cf)
@@ -464,12 +606,10 @@ func TestAuthHelpers_CIDRPeerIPTrustedAndSecure(t *testing.T) {
 	rt.SetConfig(cfg)
 	r := gin.New()
 	r.GET("/protected", RequireTokenOrSession(rt), func(c *gin.Context) { c.Status(200) })
-
 	for _, tc := range []struct {
-		force   bool
-		proxies []string
-		addr    string
-		fp      string
+		force    bool
+		proxies  []string
+		addr, fp string
 	}{
 		{false, []string{"127.0.0.1"}, "127.0.0.1:43210", "https"},
 		{true, nil, "198.51.100.10:43210", ""},
@@ -494,20 +634,14 @@ func TestAuthManager_ConcurrencyAndLockout(t *testing.T) {
 	mgr, _ := newFastMgr(t)
 	existing, err := mgr.Login("admin", "password123", false)
 	require.NoError(t, err)
-
-	block := func(m *AuthManager) (chan struct{}, chan struct{}, chan error) {
+	block := func(m *AuthManager) (chan struct{}, chan error) {
 		ent, rel, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-		m.verifyCredentialsFn = func(c *storedCredentials, u, p string) bool {
-			close(ent)
-			<-rel
-			return verifyCredentials(c, u, p)
-		}
+		m.verifyCredentialsFn = func(c *storedCredentials, u, p string) bool { close(ent); <-rel; return verifyCredentials(c, u, p) }
 		go func() { _, e := m.Login("admin", "password123", false); done <- e }()
 		<-ent
-		return ent, rel, done
+		return rel, done
 	}
-
-	_, rel, done := block(mgr)
+	rel, done := block(mgr)
 	authDone := make(chan struct{}, 1)
 	go func() {
 		u, e := mgr.AuthenticateSession(existing)
@@ -527,8 +661,7 @@ func TestAuthManager_ConcurrencyAndLockout(t *testing.T) {
 	}
 	close(rel)
 	require.NoError(t, <-done)
-
-	_, rel, done = block(mgr)
+	rel, done = block(mgr)
 	mgr.mu.Lock()
 	mgr.loginBlockedUntil = mgr.nowFn().Add(time.Minute)
 	mgr.mu.Unlock()
@@ -573,46 +706,6 @@ func TestAuthManager_ConcurrencyAndLockout(t *testing.T) {
 	assert.Equal(t, attempts-maxFailedLoginAttempts, rl)
 }
 
-type failingTokenUsageRepo struct {
-	database.ApiTokenRepositoryInterface
-	revoked             bool
-	seenHash, updatedID string
-}
-
-func (r *failingTokenUsageRepo) FindByTokenHash(_ context.Context, h string) (*models.ApiToken, error) {
-	r.seenHash = h
-	res := &models.ApiToken{ID: "token-one"}
-	if r.revoked {
-		now := time.Now()
-		res.RevokedAt = &now
-	}
-	return res, nil
-}
-func (r *failingTokenUsageRepo) UpdateLastUsed(_ context.Context, id string) error {
-	r.updatedID = id
-	return errors.New("usage storage unavailable")
-}
-
-type stubAuthProvider struct {
-	initialized                 bool
-	authErr, setupErr, loginErr error
-	loginCalls                  int
-}
-
-func (*stubAuthProvider) SessionTTL() time.Duration                    { return time.Hour }
-func (*stubAuthProvider) PersistentSessionTTL() time.Duration          { return 30 * 24 * time.Hour }
-func (p *stubAuthProvider) IsInitialized() bool                        { return p.initialized }
-func (p *stubAuthProvider) AuthenticateSession(string) (string, error) { return "", p.authErr }
-func (p *stubAuthProvider) Setup(string, string) error                 { return p.setupErr }
-func (p *stubAuthProvider) Login(string, string, bool) (string, error) {
-	p.loginCalls++
-	return "", p.loginErr
-}
-func (*stubAuthProvider) Logout(string)                                         {}
-func (*stubAuthProvider) ValidateToken(context.Context, string) (string, error) { return "", nil }
-func (*stubAuthProvider) UpdateTokenLastUsed(context.Context, string) error     { return nil }
-func (*stubAuthProvider) GetEnv(key string) string                              { return os.Getenv(key) }
-
 func TestAuthHandlers_NilAndProviderFailures(t *testing.T) {
 	nilDeps := &core.APIDeps{}
 	nilRT := testkit.GetTestRuntime(nilDeps)
@@ -622,21 +715,16 @@ func TestAuthHandlers_NilAndProviderFailures(t *testing.T) {
 		h          gin.HandlerFunc
 		code       int
 	}{
-		{"POST", "/l", `{"username":"a","password":"password123"}`, loginAuth(nil), 503},
-		{"POST", "/l", `{"username":"a","password":"password123"}`, loginAuth(nilRT), 503},
-		{"GET", "/s", "", getAuthStatus(nil), 503},
-		{"GET", "/s", "", getAuthStatus(nilRT), 503},
-		{"POST", "/u", `{"username":"a","password":"password123"}`, setupAuth(nil), 503},
-		{"POST", "/u", `{"username":"a","password":"password123"}`, setupAuth(nilRT), 503},
+		{"POST", "/l", `{"username":"a","password":"password123"}`, loginAuth(nil), 503}, {"POST", "/l", `{"username":"a","password":"password123"}`, loginAuth(nilRT), 503},
+		{"GET", "/s", "", getAuthStatus(nil), 503}, {"GET", "/s", "", getAuthStatus(nilRT), 503},
+		{"POST", "/u", `{"username":"a","password":"password123"}`, setupAuth(nil), 503}, {"POST", "/u", `{"username":"a","password":"password123"}`, setupAuth(nilRT), 503},
 		{"POST", "/o", "", logoutAuth(nil), 200},
 	} {
 		r := gin.New()
 		r.Handle(tc.m, tc.p, tc.h)
 		assert.Equal(t, tc.code, doAuthReq(t, r, tc.m, tc.p, tc.body, nil).Code)
 	}
-
-	called := false
-	sidCookie := &http.Cookie{Name: sessionCookieName, Value: "s"}
+	called, sidCookie := false, &http.Cookie{Name: sessionCookieName, Value: "s"}
 	deps := testkit.CreateTestDeps(t, config.DefaultConfig(nil, nil), "")
 	deps.Auth = &stubAuthProvider{initialized: true, authErr: ErrAuthNotInitialized}
 	for _, rt := range []*core.APIRuntime{nilRT, testkit.GetTestRuntime(deps)} {
@@ -645,7 +733,6 @@ func TestAuthHandlers_NilAndProviderFailures(t *testing.T) {
 		assert.Equal(t, 503, serveJSON(t, r, "GET", "/t", nil, sidCookie).Code)
 		assert.False(t, called)
 	}
-
 	mgr, _ := newFastMgr(t)
 	deps.Auth = mgr
 	invR := gin.New()
@@ -666,7 +753,6 @@ func TestAuthHandlers_NilAndProviderFailures(t *testing.T) {
 	assert.Equal(t, 204, serveBearer(tokR, "GET", "/protected", raw, nil).Code)
 	assert.Equal(t, token.HashToken(raw), repo.seenHash)
 	assert.Equal(t, "token-one", repo.updatedID)
-
 	m2 := &AuthManager{}
 	m2.SetApiTokenRepo(&failingTokenUsageRepo{revoked: true})
 	_, err := m2.ValidateToken(context.Background(), "hash")
@@ -688,8 +774,7 @@ func TestAuthHandlers_NilAndProviderFailures(t *testing.T) {
 	} {
 		d := testkit.CreateTestDeps(t, config.DefaultConfig(nil, nil), "")
 		d.Auth = &tc.p
-		rt := core.NewAPIRuntime(d)
-		hr := gin.New()
+		rt, hr := core.NewAPIRuntime(d), gin.New()
 		if tc.setup {
 			hr.POST("/auth", setupAuth(rt))
 		} else {
@@ -715,16 +800,14 @@ func TestAuthHandlers_NilAndProviderFailures(t *testing.T) {
 
 func TestSessionIDSourcesAndDesktopPaths(t *testing.T) {
 	for _, tc := range []struct{ cookie, header, query, want string }{
-		{"cookie-sid", "header-sid", "query-sid", "cookie-sid"},
-		{"", "header-sid", "query-sid", "header-sid"},
-		{"", "", "query-sid", "query-sid"},
-		{"", "", "", ""},
-		{"   ", "header-sid", "", "header-sid"},
-		{"", "  ", "query-sid", "query-sid"},
-		{"", "", "  ", ""},
+		{"cookie-sid", "header-sid", "query-sid", "cookie-sid"}, {"", "header-sid", "query-sid", "header-sid"},
+		{"", "", "query-sid", "query-sid"}, {"", "", "", ""},
+		{"   ", "header-sid", "", "header-sid"}, {"", "  ", "query-sid", "query-sid"}, {"", "", "  ", ""},
 	} {
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		target := "/api/v1/auth/status"
+		c, target := func() (*gin.Context, string) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			return ctx, "/api/v1/auth/status"
+		}()
 		if tc.query != "" {
 			target += "?" + url.Values{"session": {tc.query}}.Encode()
 		}
@@ -737,16 +820,13 @@ func TestSessionIDSourcesAndDesktopPaths(t *testing.T) {
 		}
 		assert.Equal(t, tc.want, sessionIDFromRequest(c))
 	}
-
 	r, _ := setupAuthenticatedTestServer(t)
 	sid := doSetup(t, r).Value
 	for _, tc := range []struct {
 		target, hdr string
 		want        bool
 	}{
-		{"/api/v1/auth/status", sid, true},
-		{"/api/v1/auth/status?" + url.Values{"session": {sid}}.Encode(), "", true},
-		{"/api/v1/auth/status", "", false},
+		{"/api/v1/auth/status", sid, true}, {"/api/v1/auth/status?" + url.Values{"session": {sid}}.Encode(), "", true}, {"/api/v1/auth/status", "", false},
 	} {
 		var hdrs []string
 		if tc.hdr != "" {
@@ -762,25 +842,8 @@ func TestSessionIDSourcesAndDesktopPaths(t *testing.T) {
 	assert.False(t, parseAuthStatus(t, doAuthReq(t, r, "GET", "/api/v1/auth/status", nil, nil, "X-Session-ID", sid)).Authenticated)
 }
 
-type sessionFailureFS struct {
-	afero.Fs
-	denyRemove bool
-}
-
-func (f sessionFailureFS) Remove(name string) error {
-	if f.denyRemove && name == "/sessions.json" {
-		return os.ErrPermission
-	}
-	return f.Fs.Remove(name)
-}
-
-type errorReader struct{ err error }
-
-func (r *errorReader) Read([]byte) (int, error) { return 0, r.err }
-
 func TestSessionManagerEdgePaths(t *testing.T) {
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	salt, params := []byte("fixed test salt"), argon2Params{Memory: 8, Time: 1, Threads: 1, KeyLen: 16}
+	now, salt, params := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), []byte("fixed test salt"), argon2Params{Memory: 8, Time: 1, Threads: 1, KeyLen: 16}
 	m := &AuthManager{
 		fs: afero.NewReadOnlyFs(afero.NewMemMapFs()), sessionPath: "/sessions.json",
 		nowFn: func() time.Time { return now }, randReader: bytes.NewReader(make([]byte, 64)),
@@ -804,7 +867,6 @@ func TestSessionManagerEdgePaths(t *testing.T) {
 	m3 := &AuthManager{fs: afero.NewReadOnlyFs(afero.NewMemMapFs()), credentialPath: "/auth.json", nowFn: time.Now, randReader: bytes.NewReader(make([]byte, 64))}
 	require.Error(t, m3.Setup("admin", "test password"))
 	require.Nil(t, m3.credentials)
-
 	m4 := &AuthManager{fs: sessionFailureFS{Fs: afero.NewMemMapFs(), denyRemove: true}, credentialPath: "/auth.json", sessionPath: "/sessions.json", nowFn: time.Now, randReader: bytes.NewReader(make([]byte, 64))}
 	require.ErrorContains(t, m4.Setup("admin", "test password"), "failed to remove auth session file")
 	require.False(t, verifyCredentials(nil, "admin", "test password"))
@@ -814,7 +876,6 @@ func TestSessionManagerEdgePaths(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ttl, lm.SessionTTL())
 	assert.Equal(t, ttl, lm.PersistentSessionTTL())
-
 	e2e, err := NewAuthManager(t.TempDir()+"/config.yaml", time.Hour, func(k string) (string, bool) {
 		v, ok := map[string]string{"JAVINIZER_E2E_AUTH": "true", "JAVINIZER_E2E_USERNAME": "   ", "JAVINIZER_E2E_PASSWORD": "test password"}[k]
 		return v, ok
@@ -823,8 +884,7 @@ func TestSessionManagerEdgePaths(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidUsername)
 	require.ErrorContains(t, err, "e2e auth auto-setup failed")
 
-	pm, err := NewAuthManager(filepath.Join(t.TempDir(), "config.yaml"), time.Hour)
-	require.NoError(t, err)
+	pm := newMgr(t, filepath.Join(t.TempDir(), "config.yaml"), time.Hour)
 	pm.randReader = &errorReader{err: errors.New("no entropy")}
 	require.ErrorContains(t, pm.Setup("admin", "password123"), "salt")
 	pm.randReader = rand.Reader
@@ -843,8 +903,7 @@ func TestSessionManagerEdgePaths(t *testing.T) {
 }
 
 func TestSetupAuth_LockoutAndRateLimit(t *testing.T) {
-	newRT := func(t *testing.T, secret string) *core.APIRuntime {
-		t.Helper()
+	newRT := func(secret string) *core.APIRuntime {
 		mgr, err := NewAuthManager(filepath.Join(t.TempDir(), "config.yaml"), time.Hour, func(k string) (string, bool) {
 			return secret, k == "JAVINIZER_SETUP_SECRET" && secret != ""
 		})
@@ -866,12 +925,11 @@ func TestSetupAuth_LockoutAndRateLimit(t *testing.T) {
 		r.ServeHTTP(w, req)
 		return w.Code
 	}
-
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	tracker := newSetupAttemptTracker()
 	tracker.nowFn = func() time.Time { return now }
 	r := gin.New()
-	r.POST("/api/v1/auth/setup", setupAuthWithTracker(newRT(t, "correct-secret"), tracker))
+	r.POST("/api/v1/auth/setup", setupAuthWithTracker(newRT("correct-secret"), tracker))
 	for range maxFailedSetupAttempts {
 		require.Equal(t, 403, post(r, "wrong-secret", "203.0.113.10:12345"))
 	}
@@ -882,7 +940,7 @@ func TestSetupAuth_LockoutAndRateLimit(t *testing.T) {
 	tracker2 := newSetupAttemptTracker()
 	tracker2.nowFn = func() time.Time { return now }
 	r2 := gin.New()
-	r2.POST("/api/v1/auth/setup", setupAuthWithTracker(newRT(t, ""), tracker2))
+	r2.POST("/api/v1/auth/setup", setupAuthWithTracker(newRT(""), tracker2))
 	for range 3 {
 		require.Equal(t, 403, post(r2, "", "203.0.113.20:12345"))
 	}
@@ -894,7 +952,7 @@ func TestSetupAuth_LockoutAndRateLimit(t *testing.T) {
 
 	r3 := gin.New()
 	_ = r3.SetTrustedProxies(nil)
-	RegisterPublicRoutes(r3.Group("/api/v1"), newRT(t, "bootstrap-secret"))
+	RegisterPublicRoutes(r3.Group("/api/v1"), newRT("bootstrap-secret"))
 	var saw429 bool
 	for range setupRateLimitBurst + 2 {
 		if post(r3, "bootstrap-secret", "127.0.0.1:50000") == 429 {

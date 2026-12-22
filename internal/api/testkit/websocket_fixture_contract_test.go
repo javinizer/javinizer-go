@@ -10,12 +10,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/realtime"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
 	ws "github.com/javinizer/javinizer-go/internal/websocket"
-	"github.com/stretchr/testify/require"
 )
 
 func TestCreatedDepsWebSocketAllowsTestOriginAndClosesOwnedResources(t *testing.T) {
@@ -46,8 +47,7 @@ func TestCreatedDepsWebSocketAllowsTestOriginAndClosesOwnedResources(t *testing.
 		go func() {
 			defer close(joined)
 			var m ws.ProgressMessage
-			err := conn.ReadJSON(&m)
-			result <- received{m, err}
+			result <- received{m, conn.ReadJSON(&m)}
 		}()
 		t.Cleanup(func() {
 			_ = conn.Close()
@@ -65,8 +65,7 @@ func TestCreatedDepsWebSocketAllowsTestOriginAndClosesOwnedResources(t *testing.
 			t.Fatal("fixture did not answer readiness ping")
 		}
 		want := ws.ProgressMessage{JobID: "fixture-job", FilePath: "owned.mp4", Progress: 50, Message: "fixture progress"}
-		ticker := time.NewTicker(10 * time.Millisecond)
-		timer := time.NewTimer(5 * time.Second)
+		ticker, timer := time.NewTicker(10*time.Millisecond), time.NewTimer(5*time.Second)
 		t.Cleanup(ticker.Stop)
 		t.Cleanup(func() { timer.Stop() })
 		for delivered := false; !delivered; {

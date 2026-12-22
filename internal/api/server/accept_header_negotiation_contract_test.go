@@ -20,29 +20,20 @@ func TestPublicServerAcceptNegotiationPreservesFallbackContract(t *testing.T) {
 	t.Cleanup(func() { gin.SetMode(prev) })
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.TempDir = filepath.Join(t.TempDir(), "work")
-	router := server.NewServer(testkit.GetTestRuntime(testkit.CreateTestDeps(t, cfg, "")))
-	const path = "/accept-contract/unmatched-page"
+	router, path := server.NewServer(testkit.GetTestRuntime(testkit.CreateTestDeps(t, cfg, ""))), "/accept-contract/unmatched-page"
 	for _, tc := range []struct {
 		name, method, accept string
 		html                 bool
 	}{
-		{"html", "GET", "text/html", true},
-		{"empty", "GET", "", false},
-		{"whitespace", "GET", " \t ", false},
-		{"commas", "GET", ", ,", false},
-		{"semicolons", "GET", ";;;, ;", false},
-		{"JSON", "GET", "application/json", false},
-		{"wildcard", "GET", "*/*", false},
-		{"mixed case", "GET", " TEXT/HTML ; Q=0.5 ", true},
+		{"html", "GET", "text/html", true}, {"empty", "GET", "", false}, {"whitespace", "GET", " \t ", false},
+		{"commas", "GET", ", ,", false}, {"semicolons", "GET", ";;;, ;", false}, {"JSON", "GET", "application/json", false},
+		{"wildcard", "GET", "*/*", false}, {"mixed case", "GET", " TEXT/HTML ; Q=0.5 ", true},
 		{"leading empty", "GET", ", ;,application/json, text/html;q=0.1,", true},
-		{"q=0", "GET", "text/html;q=0", false},
-		{"q=0.0", "GET", "text/html;q=0.0", false},
-		{"q=0.00", "GET", "text/html;q=0.00", false},
-		{"q=0.000", "GET", "text/html;q=0.000", false},
+		{"q=0", "GET", "text/html;q=0", false}, {"q=0.0", "GET", "text/html;q=0.0", false},
+		{"q=0.00", "GET", "text/html;q=0.00", false}, {"q=0.000", "GET", "text/html;q=0.000", false},
 		{"later positive", "GET", "text/html;q=0, text/html;q=0.5", true},
 		{"charset param", "GET", "text/html;charset=utf-8;q=0.5", true},
-		{"HEAD html", "HEAD", "text/html", true},
-		{"POST html", "POST", "text/html", false},
+		{"HEAD html", "HEAD", "text/html", true}, {"POST html", "POST", "text/html", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, path, nil)

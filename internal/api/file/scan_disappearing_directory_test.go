@@ -38,8 +38,8 @@ func TestScanDirectoryReportsDirectoryMovedAfterValidation(t *testing.T) {
 	cfg.API.Security.AllowedDirectories, cfg.Metadata.GenreReplacement.Enabled = []string{parent}, true
 	deps := newTestDepsFromConfig(cfg)
 	t.Cleanup(func() { testkit.CleanupTestRuntime(t, deps) })
-	deps.Repos.MovieRepo = stubMovieRepo{}
 	calls := 0
+	deps.Repos.MovieRepo = stubMovieRepo{}
 	deps.Repos.GenreReplacementRepo = &stubGenreReplacementRepo{getMap: func(context.Context) (map[string]string, error) {
 		calls++
 		require.NoError(t, os.Rename(root, moved))

@@ -20,9 +20,8 @@ import (
 
 func TestConfigureBrowseRootHasNoParentWithoutBroadeningScanAccess(t *testing.T) {
 	owned := t.TempDir()
-	denied := filepath.Join(owned, "denied")
+	denied, sentinel := filepath.Join(owned, "denied"), filepath.Join(owned, "sentinel")
 	require.NoError(t, os.Mkdir(denied, 0o700))
-	sentinel := filepath.Join(owned, "sentinel")
 	require.NoError(t, os.WriteFile(sentinel, []byte("preserved"), 0o600))
 	beforeFile, err := os.Stat(sentinel)
 	require.NoError(t, err)
@@ -49,16 +48,16 @@ func TestConfigureBrowseRootHasNoParentWithoutBroadeningScanAccess(t *testing.T)
 	w := browse(root, "configure")
 	require.Equal(t, 200, w.Code)
 	var result contracts.BrowseResponse
+	var env map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
 	require.Empty(t, result.ParentPath)
+	require.NotContains(t, env, "parent_path")
 	require.True(t, filepath.IsAbs(result.CurrentPath))
 	require.Equal(t, result.CurrentPath, filepath.Dir(result.CurrentPath))
 	actualRoot, err := os.Stat(result.CurrentPath)
 	require.NoError(t, err)
 	require.True(t, os.SameFile(rootInfo, actualRoot))
-	var env map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
-	require.NotContains(t, env, "parent_path")
 	require.Equal(t, 403, browse(denied, "configure").Code)
 	if os.PathSeparator == '/' {
 		require.Equal(t, 403, browse("/dev", "configure").Code)

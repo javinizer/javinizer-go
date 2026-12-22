@@ -28,21 +28,18 @@ func TestNameOverrideInitialSnapshotAllocatesAbsentMap(t *testing.T) {
 	}
 	t.Setenv("OPENAI_API_KEY", "runtime-only-secret")
 	t.Setenv("LOG_LEVEL", "debug")
-	for _, absent := range []bool{true, false} {
-		name := "empty map control"
-		if absent {
-			name = "nil map"
-		}
-		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
+	for _, tc := range []struct {
+		name   string
+		absent bool
+	}{{"nil map", true}, {"empty map control", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, disk := t.TempDir(), config.DefaultConfig(nil, nil)
 			path := filepath.Join(root, "config.yaml")
-			disk := config.DefaultConfig(nil, nil)
 			disk.Logging.Output, disk.Logging.Level, disk.Server.Port = "stdout", "warn", 9031
-			disk.System.TempDir = filepath.Join(root, "scratch")
-			disk.Database.DSN = filepath.Join(root, "unused.db")
+			disk.System.TempDir, disk.Database.DSN = filepath.Join(root, "scratch"), filepath.Join(root, "unused.db")
 			disk.Metadata.R18DevDump.Enabled, disk.Metadata.R18DevDump.Path = false, filepath.Join(root, "unused-dump.db")
 			disk.Metadata.Translation.OpenAI.APIKey = "disk-only-secret"
-			if absent {
+			if tc.absent {
 				disk.Scrapers.Overrides = nil
 			} else {
 				disk.Scrapers.Overrides = map[string]*models.ScraperSettings{}
@@ -56,11 +53,10 @@ func TestNameOverrideInitialSnapshotAllocatesAbsentMap(t *testing.T) {
 			t.Cleanup(func() { rt.Shutdown(); rt.GetRuntime().Shutdown(); require.NoError(t, deps.CoreDeps.Close()) })
 			require.NoError(t, rt.ReloadConfig(live))
 			rt.SetInitialConfigs(live, disk)
-			if absent {
+			if tc.absent {
 				require.Nil(t, rt.DiskConfigSnapshot().Scrapers.Overrides)
 			}
-			initReg := deps.CoreDeps.GetRegistry()
-			router := gin.New()
+			initReg, router := deps.CoreDeps.GetRegistry(), gin.New()
 			v1 := router.Group("/api/v1")
 			system.RegisterRoutes(v1, v1, rt)
 			rule := scraperconfig.ActressNameOverride{SourceName: "Yorimoto Shiori", FirstName: "Shiori", LastName: "Yorimoto"}
@@ -73,9 +69,9 @@ func TestNameOverrideInitialSnapshotAllocatesAbsentMap(t *testing.T) {
 				router.ServeHTTP(w, req)
 				return w
 			}
+			var resp system.JavLibraryNameOverrideResponse
 			out := doReq(http.MethodPut, nil, rule)
 			require.Equal(t, 200, out.Code, out.Body.String())
-			var resp system.JavLibraryNameOverrideResponse
 			require.NoError(t, json.Unmarshal(out.Body.Bytes(), &resp))
 			require.Equal(t, &rule, resp.Rule)
 			require.NotSame(t, initReg, deps.CoreDeps.GetRegistry())
@@ -83,10 +79,8 @@ func TestNameOverrideInitialSnapshotAllocatesAbsentMap(t *testing.T) {
 			loaded, err := config.Load(path)
 			require.NoError(t, err)
 			require.Equal(t, rule, loaded.Scrapers.Overrides["javlibrary"].ActressNameOverrides["aa6sc"])
-			require.Equal(t, "disk-only-secret", loaded.Metadata.Translation.OpenAI.APIKey)
-			require.Equal(t, "warn", loaded.Logging.Level)
-			require.Equal(t, "runtime-only-secret", deps.CoreDeps.GetConfig().Metadata.Translation.OpenAI.APIKey)
-			require.Equal(t, "debug", deps.CoreDeps.GetConfig().Logging.Level)
+			require.Equal(t, [2]string{"disk-only-secret", "warn"}, [2]string{loaded.Metadata.Translation.OpenAI.APIKey, loaded.Logging.Level})
+			require.Equal(t, [2]string{"runtime-only-secret", "debug"}, [2]string{deps.CoreDeps.GetConfig().Metadata.Translation.OpenAI.APIKey, deps.CoreDeps.GetConfig().Logging.Level})
 			persisted, _ := os.ReadFile(path)
 			rev := rule
 			rev.FirstName, rev.LastName = rule.LastName, rule.FirstName

@@ -483,26 +483,27 @@ func TestCreditEndpointsAndCollisions(t *testing.T) {
 		col := models.CreditCollision{MovieContentID: movie.ContentID, CreditID: credit.ID, Field: models.CreditFieldCreditedName, ReportedValue: "Reported", Status: models.CollisionStatusOpen}
 		mustCreate(t, db, &col)
 
+		renderGen := func(id string) int64 {
+			var m models.Movie
+			require.NoError(t, db.First(&m, "content_id = ?", id).Error)
+			return m.RenderGeneration
+		}
 		assert.Equal(t, 400, doReq(r, "GET", "/api/v1/actresses/collisions", "").Code)
 		assert.Contains(t, doReq(r, "GET", "/api/v1/actresses/collisions?movie_id=api-credit", "").Body.String(), "Reported")
 		assert.Equal(t, 404, doReq(r, "POST", "/api/v1/actresses/candidates/999/promote", "{}").Code)
 		assert.Equal(t, 200, doReq(r, "POST", "/api/v1/actresses/candidates/"+uid(act.ID)+"/promote", "{}").Code)
-		require.NoError(t, db.First(&movie, "content_id = ?", movie.ContentID).Error)
-		afterPromo := movie.RenderGeneration
+		afterPromo := renderGen(movie.ContentID)
 		assert.Equal(t, 200, doReq(r, "PUT", "/api/v1/actresses/"+uid(act.ID), `{"first_name":"Candidate","last_name":"Name","thumb_url":"original","aliases":"Matching Evidence"}`).Code)
-		require.NoError(t, db.First(&movie, "content_id = ?", movie.ContentID).Error)
-		assert.Equal(t, afterPromo, movie.RenderGeneration)
+		assert.Equal(t, afterPromo, renderGen(movie.ContentID))
 		assert.Equal(t, 409, doReq(r, "POST", "/api/v1/actresses/candidates/"+uid(act.ID)+"/promote", "{}").Code)
 		assert.Equal(t, 400, doReq(r, "POST", "/api/v1/actresses/collisions/"+uid(col.ID)+"/resolve", `{"resolution":"invalid"}`).Code)
 		for _, a := range []string{"override", "suppress"} {
 			assert.Equal(t, 404, doReq(r, "POST", "/api/v1/actresses/credits/999/"+a, "{}").Code)
 		}
 		assert.Equal(t, 200, doReq(r, "POST", "/api/v1/actresses/credits/"+uid(credit.ID)+"/override", `{"override_name":"Per movie","user_override":true}`).Code)
-		require.NoError(t, db.First(&movie, "content_id = ?", movie.ContentID).Error)
-		afterOvr := movie.RenderGeneration
+		afterOvr := renderGen(movie.ContentID)
 		assert.Equal(t, 200, doReq(r, "POST", "/api/v1/actresses/credits/"+uid(credit.ID)+"/override", `{"override_name":"Per movie","user_override":true}`).Code)
-		require.NoError(t, db.First(&movie, "content_id = ?", movie.ContentID).Error)
-		assert.Equal(t, afterOvr, movie.RenderGeneration)
+		assert.Equal(t, afterOvr, renderGen(movie.ContentID))
 		assert.Equal(t, 200, doReq(r, "POST", "/api/v1/actresses/credits/"+uid(credit.ID)+"/suppress", `{"suppressed":true}`).Code)
 		assert.Equal(t, 409, doReq(r, "POST", "/api/v1/actresses/collisions/"+uid(col.ID)+"/resolve", `{"resolution":"keep_identity"}`).Code)
 		require.NoError(t, db.Close())

@@ -166,6 +166,16 @@ func (r evidenceAuditDeadlineRepo) Create(ctx context.Context, h *models.History
 	return r.create(ctx, h)
 }
 
+func serveEvidence(md MovieDeps, rescrape bool, ctx context.Context) *httptest.ResponseRecorder {
+	r, req := evidenceMovieRouter(md, rescrape)
+	w := httptest.NewRecorder()
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+	r.ServeHTTP(w, req)
+	return w
+}
+
 func evidenceMovieRouter(deps MovieDeps, rescrape bool) (*gin.Engine, *http.Request) {
 	r := gin.New()
 	r.Use(gin.Recovery())
@@ -333,22 +343,18 @@ func TestAuditRedactionPosterTimeoutAndTranslationWarnings(t *testing.T) {
 			cancel()
 			return &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: &models.Movie{ID: "TEST-001"}}, &workflow.OrchestrationMeta{}, nil
 		}}
-		r, req := evidenceMovieRouter(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return wf }, PosterGen: pg}, true)
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req.WithContext(ctx))
+		w := serveEvidence(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return wf }, PosterGen: pg}, true, ctx)
 		require.Equal(t, 504, w.Code)
 		require.JSONEq(t, `{"error":"scrape timed out"}`, w.Body.String())
 		require.Zero(t, pg.calls)
 
 		timedOut := &scrape.ScrapeResult{Status: scrape.StatusFailed, Message: "No results from any scraper: r18dev: scrape timed out", FailureKind: models.ScraperErrorKindUnavailable}
 		for _, rescrape := range []bool{false, true} {
-			r, req = evidenceMovieRouter(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface {
+			w = serveEvidence(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface {
 				return stubWorkflow{scrapeFn: func(context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
 					return timedOut, &workflow.OrchestrationMeta{}, nil
 				}}
-			}}, rescrape)
-			w = httptest.NewRecorder()
-			r.ServeHTTP(w, req)
+			}}, rescrape, nil)
 			assert.Equal(t, 504, w.Code)
 		}
 		tmp := t.TempDir()
@@ -433,9 +439,7 @@ func TestForcedRefreshAndOfflineEvidence(t *testing.T) {
 				cancel()
 				return c, func() { released = true }, nil
 			}}
-			r, req := evidenceMovieRouter(md, rescrape)
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, req)
+			w := serveEvidence(md, rescrape, nil)
 			require.Equal(t, 504, w.Code)
 			require.True(t, released)
 			require.False(t, called)
@@ -448,10 +452,9 @@ func TestForcedRefreshAndOfflineEvidence(t *testing.T) {
 					return &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: &models.Movie{ID: "TEST-001"}, OfflineEvidence: scrapeevidence.Resolve(ctx, nil, false)}, &workflow.OrchestrationMeta{}, nil
 				}}
 				md2 := MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return wf }, PosterGen: pg, BeginOfflineEvidence: rt.BeginOfflineScrapeEvidence}
-				r2, req2 := evidenceMovieRouter(md2, rescrape)
-				w2 := httptest.NewRecorder()
+				var w2 *httptest.ResponseRecorder
 				served := make(chan struct{})
-				go func() { r2.ServeHTTP(w2, req2); close(served) }()
+				go func() { w2 = serveEvidence(md2, rescrape, nil); close(served) }()
 				synctest.Wait()
 				ctx := <-pg.entered
 				rt.Shutdown()
@@ -461,10 +464,7 @@ func TestForcedRefreshAndOfflineEvidence(t *testing.T) {
 				require.Equal(t, 504, w2.Code)
 				require.NotContains(t, w2.Body.String(), "offline_evidence")
 				md2.WorkflowFn = func() workflow.WorkflowInterface { t.Fatal("workflow after shutdown"); return nil }
-				r2, req2 = evidenceMovieRouter(md2, rescrape)
-				w2 = httptest.NewRecorder()
-				r2.ServeHTTP(w2, req2)
-				require.Equal(t, 503, w2.Code)
+				require.Equal(t, 503, serveEvidence(md2, rescrape, nil).Code)
 			})
 		}
 		synctest.Test(t, func(t *testing.T) {
@@ -485,10 +485,7 @@ func TestForcedRefreshAndOfflineEvidence(t *testing.T) {
 				<-ctx.Done()
 				return nil, nil, ctx.Err()
 			}}
-			r, req := evidenceMovieRouter(MovieDeps{HistoryRepo: hist, WorkflowFn: func() workflow.WorkflowInterface { return wf }}, false)
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, req.WithContext(ctx))
-			require.Equal(t, 504, w.Code)
+			require.Equal(t, 504, serveEvidence(MovieDeps{HistoryRepo: hist, WorkflowFn: func() workflow.WorkflowInterface { return wf }}, false, ctx).Code)
 			require.Equal(t, 1, calls)
 		})
 	})
