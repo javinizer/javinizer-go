@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
-import { createTestQueryClient } from '$lib/test-setup';
+import { createReviewTestClient } from '../../../../../test/harness/review';
 import { deferred, makeBatchJob, makeFileResult, makeMovie } from '$lib/test-fixtures';
 import type { BatchJobResponse } from '$lib/api/types';
 import type { createReviewState } from './review-state.svelte';
@@ -16,12 +16,7 @@ vi.mock('$lib/stores/websocket', () => ({
 }));
 
 async function mount(jobId = 'job-a', setDestination = false) {
-	const client = createTestQueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
+	const client = createReviewTestClient();
 	let state!: ReturnType<typeof createReviewState>;
 	const view = render(
 		Harness,

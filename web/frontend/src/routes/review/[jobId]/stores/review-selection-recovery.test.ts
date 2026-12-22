@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
-import { createTestQueryClient } from '$lib/test-setup';
+import { createReviewTestClient } from '../../../../../test/harness/review';
 import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
@@ -113,13 +113,7 @@ function ordinaryFailure(job: BatchJobResponse, id: string) {
 }
 const clients: QueryClient[] = [];
 function options() {
-	const client = createTestQueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	clients.push(client);
+	const client = createReviewTestClient(clients);
 	return { wrapper: QueryClientWrapper, wrapperProps: { client } };
 }
 async function mount() {

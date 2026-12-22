@@ -14,6 +14,19 @@ vi.mock('$lib/i18n/locale', () => ({ applySavedLocale: vi.fn() }));
 
 let client: QueryClient;
 const config = { ui: { language: 'en' }, scrapers: {}, metadata: {} } as Config;
+const renderStore = () =>
+	render(Harness, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+type View = ReturnType<typeof renderStore>;
+const text = (v: View, id: string) => v.getByTestId(id).textContent;
+const click = (v: View, name: string) => fireEvent.click(v.getByRole('button', { name }));
+
+async function loaded() {
+	const view = renderStore();
+	await waitFor(() => expect(text(view, 'loaded')).toBe('true'));
+	expect(text(view, 'error')).toBe('');
+	return view;
+}
+
 beforeEach(() => {
 	vi.resetAllMocks();
 	client = createTestQueryClient({
@@ -26,175 +39,111 @@ afterEach(() => {
 	client.clear();
 });
 
-const renderStore = () =>
-	render(Harness, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
-async function loaded() {
-	const view = renderStore();
-	await waitFor(() => expect(view.getByTestId('loaded').textContent).toBe('true'));
-	expect(view.getByTestId('error').textContent).toBe('');
-	return view;
-}
-
-it('surfaces an initial config API failure and clears it after successful reload', async () => {
-	vi.mocked(apiClient.getConfig).mockRejectedValue(new Error('Configuration unavailable'));
-	const view = renderStore();
-	await waitFor(() => expect(view.getByTestId('loading').textContent).toBe('false'));
-	expect(view.getByTestId('loaded').textContent).toBe('false');
-	expect(view.getByTestId('query-error').textContent).toBe('Configuration unavailable');
-	expect(view.getByTestId('error').textContent).toBe('Configuration unavailable');
-	vi.mocked(apiClient.getConfig).mockResolvedValue(config);
-	await fireEvent.click(view.getByRole('button', { name: 'Reload' }));
-	await waitFor(() => expect(view.getByTestId('loaded').textContent).toBe('true'));
-	expect(view.getByTestId('error').textContent).toBe('');
-});
-
-it('keeps the current query failure visible when reload also fails', async () => {
+it('handles initial load failure, retry failure, and recovery on reload', async () => {
 	vi.mocked(apiClient.getConfig)
-		.mockRejectedValueOnce(new Error('Initial failure'))
-		.mockRejectedValueOnce(new Error('Reload failure'));
+		.mockRejectedValueOnce(new Error('Configuration unavailable'))
+		.mockRejectedValueOnce(new Error('Reload failure'))
+		.mockResolvedValueOnce(config);
 	const view = renderStore();
-	await waitFor(() => expect(view.getByTestId('error').textContent).toBe('Initial failure'));
-	await fireEvent.click(view.getByRole('button', { name: 'Reload' }));
+	await waitFor(() => expect(text(view, 'loading')).toBe('false'));
+	expect([text(view, 'loaded'), text(view, 'query-error'), text(view, 'error')]).toEqual([
+		'false',
+		'Configuration unavailable',
+		'Configuration unavailable',
+	]);
+	await click(view, 'Reload');
 	await waitFor(() => expect(toastStore.error).toHaveBeenCalledWith('Reload failure', 5000));
-	expect(view.getByTestId('error').textContent).toBe('Reload failure');
-	expect(view.getByTestId('loaded').textContent).toBe('false');
+	expect([text(view, 'error'), text(view, 'loaded')]).toEqual(['Reload failure', 'false']);
+	await click(view, 'Reload');
+	await waitFor(() => expect(text(view, 'loaded')).toBe('true'));
+	expect(text(view, 'error')).toBe('');
 });
 
-it('clears an old save error after corrected successful resubmission', async () => {
-	vi.mocked(apiClient.updateConfig)
-		.mockRejectedValueOnce(new Error('Invalid timeout'))
-		.mockResolvedValueOnce({});
+it.each([true, false])('save retry handles success=%s cleanly', async (succeeds) => {
+	vi.mocked(apiClient.updateConfig).mockRejectedValueOnce(new Error('Invalid timeout'));
+	if (succeeds) vi.mocked(apiClient.updateConfig).mockResolvedValueOnce({});
+	else vi.mocked(apiClient.updateConfig).mockRejectedValueOnce(new Error('Still invalid'));
 	const view = await loaded();
-	await fireEvent.click(view.getByRole('button', { name: 'Save' }));
-	await waitFor(() => expect(view.getByTestId('error').textContent).toBe('Invalid timeout'));
+	await click(view, 'Save');
+	await waitFor(() => expect(text(view, 'error')).toBe('Invalid timeout'));
 	await waitFor(() =>
 		expect((view.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false),
 	);
-	await fireEvent.click(view.getByRole('button', { name: 'Save' }));
+	await click(view, 'Save');
+	if (succeeds) {
+		await waitFor(() => expect(toastStore.success).toHaveBeenCalledTimes(1));
+		expect(apiClient.updateConfig).toHaveBeenCalledTimes(2);
+		expect(text(view, 'error')).toBe('');
+	} else {
+		await waitFor(() => expect(text(view, 'error')).toBe('Still invalid'));
+		expect(toastStore.success).not.toHaveBeenCalled();
+	}
+});
+
+it('reconciles save errors vs reload errors and automatic query recovery', async () => {
+	vi.mocked(apiClient.updateConfig).mockRejectedValue(new Error('Save unavailable'));
+	const v1 = await loaded();
+	await click(v1, 'Save');
+	await waitFor(() => expect(text(v1, 'error')).toBe('Save unavailable'));
+	vi.mocked(apiClient.getConfig).mockRejectedValue(new Error('Reload unavailable'));
+	await click(v1, 'Reload');
+	await waitFor(() => expect(toastStore.error).toHaveBeenCalledWith('Reload unavailable', 5000));
+	expect([text(v1, 'error'), text(v1, 'loaded')]).toEqual(['Reload unavailable', 'true']);
+	vi.mocked(apiClient.getConfig).mockResolvedValue(config);
+	await click(v1, 'Reload');
 	await waitFor(() => expect(toastStore.success).toHaveBeenCalledTimes(1));
-	expect(apiClient.updateConfig).toHaveBeenCalledTimes(2);
-	expect(view.getByTestId('error').textContent).toBe('');
-});
+	expect(text(v1, 'error')).toBe('');
+	v1.unmount();
 
-it('updates the visible error when the save retry fails again', async () => {
-	vi.mocked(apiClient.updateConfig)
-		.mockRejectedValueOnce(new Error('Invalid timeout'))
-		.mockRejectedValueOnce(new Error('Still invalid'));
-	const view = await loaded();
-	await fireEvent.click(view.getByRole('button', { name: 'Save' }));
-	await waitFor(() => expect(view.getByTestId('error').textContent).toBe('Invalid timeout'));
-	await waitFor(() =>
-		expect((view.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false),
-	);
-	await fireEvent.click(view.getByRole('button', { name: 'Save' }));
-	await waitFor(() => expect(view.getByTestId('error').textContent).toBe('Still invalid'));
+	const v2 = await loaded();
+	vi.mocked(apiClient.getConfig).mockRejectedValue(new Error('Reload unavailable'));
+	await click(v2, 'Reload');
+	await waitFor(() => expect(toastStore.error).toHaveBeenCalledWith('Reload unavailable', 5000));
+	vi.mocked(apiClient.updateConfig).mockRejectedValue(new Error('New save failure'));
+	await click(v2, 'Save');
+	await waitFor(() => expect(text(v2, 'error')).toBe('New save failure'));
+	expect(text(v2, 'query-error')).toBe('Reload unavailable');
+	vi.mocked(apiClient.getConfig).mockResolvedValue(config);
+	await client.refetchQueries({ queryKey: ['config'] });
+	await waitFor(() => expect(text(v2, 'query-error')).toBe(''));
+	expect(text(v2, 'error')).toBe('New save failure');
+	v2.unmount();
+
+	vi.mocked(toastStore.success).mockClear();
+	vi.mocked(apiClient.updateConfig).mockRejectedValue(new Error('Save unavailable'));
+	const v3 = await loaded();
+	await click(v3, 'Save');
+	await waitFor(() => expect(text(v3, 'error')).toBe('Save unavailable'));
+	vi.mocked(apiClient.getConfig).mockRejectedValue(new Error('Reload unavailable'));
+	await click(v3, 'Reload');
+	await waitFor(() => expect(text(v3, 'error')).toBe('Reload unavailable'));
+	vi.mocked(apiClient.getConfig).mockResolvedValue(config);
+	await client.refetchQueries({ queryKey: ['config'] });
+	await waitFor(() => expect(text(v3, 'query-error')).toBe(''));
+	expect(text(v3, 'error')).toBe('');
 	expect(toastStore.success).not.toHaveBeenCalled();
 });
 
-it('clears an old save error after a successful reload', async () => {
-	vi.mocked(apiClient.updateConfig).mockRejectedValue(new Error('Save unavailable'));
-	const view = await loaded();
-	await fireEvent.click(view.getByRole('button', { name: 'Save' }));
-	await waitFor(() => expect(view.getByTestId('error').textContent).toBe('Save unavailable'));
-	await fireEvent.click(view.getByRole('button', { name: 'Reload' }));
-	await waitFor(() => expect(toastStore.success).toHaveBeenCalledTimes(1));
-	expect(view.getByTestId('error').textContent).toBe('');
-});
-
-it('surfaces refetch errors without dropping already loaded configuration', async () => {
-	const view = await loaded();
-	vi.mocked(apiClient.getConfig).mockRejectedValue(new Error('Refresh unavailable'));
-	await fireEvent.click(view.getByRole('button', { name: 'Reload' }));
-	await waitFor(() => expect(toastStore.error).toHaveBeenCalledWith('Refresh unavailable', 5000));
-	expect(view.getByTestId('error').textContent).toBe('Refresh unavailable');
-	expect(view.getByTestId('loaded').textContent).toBe('true');
-});
-
-it('replaces a save failure with the newer reload failure, then clears on reload recovery', async () => {
-	vi.mocked(apiClient.updateConfig).mockRejectedValue(new Error('Save unavailable'));
-	const view = await loaded();
-	await fireEvent.click(view.getByRole('button', { name: 'Save' }));
-	await waitFor(() => expect(view.getByTestId('error').textContent).toBe('Save unavailable'));
-
-	vi.mocked(apiClient.getConfig).mockRejectedValue(new Error('Reload unavailable'));
-	await fireEvent.click(view.getByRole('button', { name: 'Reload' }));
-	await waitFor(() => expect(toastStore.error).toHaveBeenCalledWith('Reload unavailable', 5000));
-	expect(view.getByTestId('error').textContent).toBe('Reload unavailable');
-	expect(view.getByTestId('loaded').textContent).toBe('true');
-
-	vi.mocked(apiClient.getConfig).mockResolvedValue(config);
-	await fireEvent.click(view.getByRole('button', { name: 'Reload' }));
-	await waitFor(() => expect(toastStore.success).toHaveBeenCalledTimes(1));
-	expect(view.getByTestId('error').textContent).toBe('');
-});
-
-it('shows a newer save failure instead of the previous reload error', async () => {
-	const view = await loaded();
-	vi.mocked(apiClient.getConfig).mockRejectedValue(new Error('Reload unavailable'));
-	await fireEvent.click(view.getByRole('button', { name: 'Reload' }));
-	await waitFor(() => expect(toastStore.error).toHaveBeenCalledWith('Reload unavailable', 5000));
-
-	vi.mocked(apiClient.updateConfig).mockRejectedValue(new Error('New save failure'));
-	await fireEvent.click(view.getByRole('button', { name: 'Save' }));
-	await waitFor(() => expect(view.getByTestId('error').textContent).toBe('New save failure'));
-	expect(view.getByTestId('query-error').textContent).toBe('Reload unavailable');
-});
-
 it.each([true, false])(
-	'clears the local reload error after save success, with refetch success=%s',
+	'clears local reload error after save success, refetch=%s',
 	async (refetchSucceeds) => {
 		const view = await loaded();
 		vi.mocked(apiClient.updateConfig).mockRejectedValueOnce(new Error('Save unavailable'));
-		await fireEvent.click(view.getByRole('button', { name: 'Save' }));
-		await waitFor(() => expect(view.getByTestId('error').textContent).toBe('Save unavailable'));
+		await click(view, 'Save');
+		await waitFor(() => expect(text(view, 'error')).toBe('Save unavailable'));
 		vi.mocked(apiClient.getConfig).mockRejectedValue(new Error('Reload unavailable'));
-		await fireEvent.click(view.getByRole('button', { name: 'Reload' }));
+		await click(view, 'Reload');
 		await waitFor(() => expect(toastStore.error).toHaveBeenCalledWith('Reload unavailable', 5000));
-		expect(view.getByTestId('error').textContent).toBe('Reload unavailable');
-
 		vi.mocked(apiClient.updateConfig).mockResolvedValue({});
 		if (refetchSucceeds) vi.mocked(apiClient.getConfig).mockResolvedValue(config);
 		else
 			vi.mocked(apiClient.getConfig).mockRejectedValue(new Error('Post-save refresh unavailable'));
-		await fireEvent.click(view.getByRole('button', { name: 'Save' }));
+		await click(view, 'Save');
 		await waitFor(() => expect(toastStore.success).toHaveBeenCalledTimes(1));
 		await waitFor(() => expect(apiClient.getConfig).toHaveBeenCalledTimes(3));
 		await waitFor(() =>
-			expect(view.getByTestId('error').textContent).toBe(
-				refetchSucceeds ? '' : 'Post-save refresh unavailable',
-			),
+			expect(text(view, 'error')).toBe(refetchSucceeds ? '' : 'Post-save refresh unavailable'),
 		);
-		expect(view.getByTestId('loaded').textContent).toBe('true');
+		expect(text(view, 'loaded')).toBe('true');
 	},
 );
-
-it('clears the reload error when an automatic query retry succeeds after a save failure', async () => {
-	vi.mocked(apiClient.updateConfig).mockRejectedValue(new Error('Save unavailable'));
-	const view = await loaded();
-	await fireEvent.click(view.getByRole('button', { name: 'Save' }));
-	await waitFor(() => expect(view.getByTestId('error').textContent).toBe('Save unavailable'));
-	vi.mocked(apiClient.getConfig).mockRejectedValue(new Error('Reload unavailable'));
-	await fireEvent.click(view.getByRole('button', { name: 'Reload' }));
-	await waitFor(() => expect(view.getByTestId('error').textContent).toBe('Reload unavailable'));
-
-	vi.mocked(apiClient.getConfig).mockResolvedValue(config);
-	await client.refetchQueries({ queryKey: ['config'] });
-	await waitFor(() => expect(view.getByTestId('query-error').textContent).toBe(''));
-	expect(view.getByTestId('error').textContent).toBe('');
-	expect(toastStore.success).not.toHaveBeenCalled();
-});
-
-it('keeps a newer save error visible when the query recovers independently', async () => {
-	const view = await loaded();
-	vi.mocked(apiClient.getConfig).mockRejectedValue(new Error('Reload unavailable'));
-	await fireEvent.click(view.getByRole('button', { name: 'Reload' }));
-	await waitFor(() => expect(view.getByTestId('error').textContent).toBe('Reload unavailable'));
-	vi.mocked(apiClient.updateConfig).mockRejectedValue(new Error('New save failure'));
-	await fireEvent.click(view.getByRole('button', { name: 'Save' }));
-	await waitFor(() => expect(view.getByTestId('error').textContent).toBe('New save failure'));
-
-	vi.mocked(apiClient.getConfig).mockResolvedValue(config);
-	await client.refetchQueries({ queryKey: ['config'] });
-	await waitFor(() => expect(view.getByTestId('query-error').textContent).toBe(''));
-	expect(view.getByTestId('error').textContent).toBe('New save failure');
-});

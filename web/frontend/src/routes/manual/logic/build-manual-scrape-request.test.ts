@@ -3,53 +3,48 @@ import {
 	buildManualScrapeRequest,
 	classifyInput,
 	mergeManualInputs,
-	type ManualRow,
 	type ManualScrapeOptions,
 } from './build-manual-scrape-request';
-import type { BatchScrapeRequest } from '$lib/api/types';
 import { defaultApplyPlan } from '$lib/apply-plan';
 
 describe('classifyInput', () => {
-	it('classifies empty/whitespace as auto (matcher on basename)', () => {
-		expect(classifyInput('')).toBe('auto');
-		expect(classifyInput('   ')).toBe('auto');
-		expect(classifyInput('\t\n')).toBe('auto');
-	});
-
-	it('classifies http(s) URLs as manual-url (URL-compatible scrapers)', () => {
-		expect(classifyInput('https://example.com/v/123')).toBe('manual-url');
-		expect(classifyInput('http://example.com/v/123')).toBe('manual-url');
-		expect(classifyInput('HTTPS://example.com/v/123')).toBe('manual-url');
-	});
-
-	it('classifies ID-shaped input as manual-id (bypasses matcher)', () => {
-		expect(classifyInput('IPX-123')).toBe('manual-id');
-		expect(classifyInput('abc-001')).toBe('manual-id');
-	});
-
-	it('treats a bare scheme-less string with a query as manual-id (not a URL fetch)', () => {
-		expect(classifyInput('ABC-?123')).toBe('manual-id');
+	it.each([
+		['', 'auto'],
+		['   ', 'auto'],
+		['\t\n', 'auto'],
+		['https://example.com/v/123', 'manual-url'],
+		['http://example.com/v/123', 'manual-url'],
+		['HTTPS://example.com/v/123', 'manual-url'],
+		['IPX-123', 'manual-id'],
+		['abc-001', 'manual-id'],
+		['ABC-?123', 'manual-id'],
+	])('%j -> %s', (input, want) => {
+		expect(classifyInput(input)).toBe(want);
 	});
 });
 
 describe('mergeManualInputs', () => {
-	it('keeps inputs for files still in the batch and drops removed files (D4b)', () => {
-		const stored = { '/a.mp4': 'IPX-1', '/b.mp4': 'IPX-2', '/c.mp4': 'IPX-3' };
-		const merged = mergeManualInputs(stored, ['/a.mp4', '/b.mp4', '/d.mp4']);
-		expect(merged).toEqual({ '/a.mp4': 'IPX-1', '/b.mp4': 'IPX-2' });
-	});
-
-	it('never blind-overwrites: new files get no entry (Auto), existing inputs preserved', () => {
-		const stored = { '/a.mp4': 'IPX-1' };
-		const merged = mergeManualInputs(stored, ['/a.mp4', '/new.mp4']);
-		expect(merged).toEqual({ '/a.mp4': 'IPX-1' });
-		expect('/new.mp4' in merged).toBe(false);
-	});
-
-	it('drops empty/whitespace values so the map only carries real overrides', () => {
-		const stored = { '/a.mp4': 'IPX-1', '/b.mp4': '  ', '/c.mp4': '' };
-		const merged = mergeManualInputs(stored, ['/a.mp4', '/b.mp4', '/c.mp4']);
-		expect(merged).toEqual({ '/a.mp4': 'IPX-1' });
+	it.each([
+		[
+			'keeps present files and drops removed',
+			{ '/a.mp4': 'IPX-1', '/b.mp4': 'IPX-2', '/c.mp4': 'IPX-3' },
+			['/a.mp4', '/b.mp4', '/d.mp4'],
+			{ '/a.mp4': 'IPX-1', '/b.mp4': 'IPX-2' },
+		],
+		[
+			'leaves new files unset',
+			{ '/a.mp4': 'IPX-1' },
+			['/a.mp4', '/new.mp4'],
+			{ '/a.mp4': 'IPX-1' },
+		],
+		[
+			'drops empty/whitespace values',
+			{ '/a.mp4': 'IPX-1', '/b.mp4': '  ', '/c.mp4': '' },
+			['/a.mp4', '/b.mp4', '/c.mp4'],
+			{ '/a.mp4': 'IPX-1' },
+		],
+	])('%s', (_name, stored, files, want) => {
+		expect(mergeManualInputs(stored, files)).toEqual(want);
 	});
 });
 
@@ -65,70 +60,44 @@ describe('buildManualScrapeRequest', () => {
 		update: false,
 	};
 
-	it('drops empty/whitespace inputs from manual_inputs (#1)', () => {
-		const rows: ManualRow[] = [
-			{ filePath: '/a.mp4', input: 'IPX-123' },
-			{ filePath: '/b.mp4', input: '' },
-			{ filePath: '/c.mp4', input: '   ' },
-			{ filePath: '/d.mp4', input: 'https://e.com/v/1' },
-		];
-		const req = buildManualScrapeRequest(rows, opts);
-		expect(req.manual_inputs).toEqual({
-			'/a.mp4': 'IPX-123',
-			'/d.mp4': 'https://e.com/v/1',
+	it('filters blanks, trims values, builds files/manual_inputs together, and passes opts through', () => {
+		const req = buildManualScrapeRequest(
+			[
+				{ filePath: '/a.mp4', input: '  IPX-123  ' },
+				{ filePath: '/b.mp4', input: '' },
+				{ filePath: '/c.mp4', input: '   ' },
+				{ filePath: '/d.mp4', input: 'https://e.com/v/1' },
+			],
+			opts,
+		);
+		expect(req).toMatchObject({
+			files: ['/a.mp4', '/b.mp4', '/c.mp4', '/d.mp4'],
+			manual_inputs: { '/a.mp4': 'IPX-123', '/d.mp4': 'https://e.com/v/1' },
+			destination: '/out',
+			operation_mode: 'organize',
+			selected_scrapers: ['javdb', 'r18dev'],
+			force: true,
+			preset: 'gap-fill',
+			scalar_strategy: 'prefer-scraper',
+			array_strategy: 'replace',
+			update: false,
+			strict: false,
 		});
+		for (const key of Object.keys(req.manual_inputs ?? {})) expect(req.files).toContain(key);
+
+		const empty = buildManualScrapeRequest(
+			[
+				{ filePath: '/a.mp4', input: '' },
+				{ filePath: '/b.mp4', input: '  ' },
+			],
+			opts,
+		);
+		expect(empty.manual_inputs).toBeUndefined();
+		expect(JSON.stringify(empty)).not.toContain('manual_inputs');
+		expect(buildManualScrapeRequest([], opts).files).toEqual([]);
 	});
 
-	it('omits manual_inputs entirely when every input is empty (existing callers unaffected)', () => {
-		const rows: ManualRow[] = [
-			{ filePath: '/a.mp4', input: '' },
-			{ filePath: '/b.mp4', input: '  ' },
-		];
-		const req = buildManualScrapeRequest(rows, opts);
-		expect(req.manual_inputs).toBeUndefined();
-		expect(JSON.stringify(req)).not.toContain('manual_inputs');
-	});
-
-	it('builds files[] and manual_inputs from the same rows in one pass so keys ⊆ files (#2)', () => {
-		const rows: ManualRow[] = [
-			{ filePath: '/a.mp4', input: 'IPX-123' },
-			{ filePath: '/b.mp4', input: '' },
-			{ filePath: '/c.mp4', input: 'SSIS-001' },
-		];
-		const req = buildManualScrapeRequest(rows, opts);
-		expect(req.files).toEqual(['/a.mp4', '/b.mp4', '/c.mp4']);
-		for (const key of Object.keys(req.manual_inputs ?? {})) {
-			expect(req.files).toContain(key);
-		}
-	});
-
-	it('trims manual input values', () => {
-		const rows: ManualRow[] = [{ filePath: '/a.mp4', input: '  IPX-123  ' }];
-		const req = buildManualScrapeRequest(rows, opts);
-		expect(req.manual_inputs?.['/a.mp4']).toBe('IPX-123');
-	});
-
-	it('passes inherited opts through unchanged (#4)', () => {
-		const rows: ManualRow[] = [{ filePath: '/a.mp4', input: 'IPX-123' }];
-		const req: BatchScrapeRequest = buildManualScrapeRequest(rows, opts);
-		expect(req.destination).toBe('/out');
-		expect(req.operation_mode).toBe('organize');
-		expect(req.selected_scrapers).toEqual(['javdb', 'r18dev']);
-		expect(req.force).toBe(true);
-		expect(req.preset).toBe('gap-fill');
-		expect(req.scalar_strategy).toBe('prefer-scraper');
-		expect(req.array_strategy).toBe('replace');
-		expect(req.update).toBe(false);
-		expect(req.strict).toBe(false);
-	});
-
-	it('handles an empty rows list (no files, no manual_inputs)', () => {
-		const req = buildManualScrapeRequest([], opts);
-		expect(req.files).toEqual([]);
-		expect(req.manual_inputs).toBeUndefined();
-	});
-
-	it('preserves metadata-artwork output policies in the apply plan', () => {
+	it('preserves metadata-artwork output policies in apply_plan without legacy fields', () => {
 		const plan = defaultApplyPlan('metadata-artwork');
 		plan.nfo_output = 'skip';
 		const req = buildManualScrapeRequest([{ filePath: '/a.mp4', input: '' }], {
@@ -173,10 +142,7 @@ it.each([undefined, '', '  ', 'prof-anime'])(
 		const request = buildManualScrapeRequest([{ filePath: '/movie.mp4', input: 'ABC-001' }], {
 			profile_id: profileId,
 		});
-		if (profileId && profileId.trim()) {
-			expect(request.profile_id).toBe(profileId.trim());
-		} else {
-			expect(request).not.toHaveProperty('profile_id');
-		}
+		if (profileId && profileId.trim()) expect(request.profile_id).toBe(profileId.trim());
+		else expect(request).not.toHaveProperty('profile_id');
 	},
 );

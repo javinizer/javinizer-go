@@ -1,121 +1,57 @@
 import { describe, it, expect } from 'vitest';
 import { splitPath, buildPathUp, isRootPath, pathSeparator } from './path';
 
-describe('splitPath', () => {
-	it('splits Unix paths', () => {
-		expect(splitPath('/media/videos')).toEqual(['media', 'videos']);
+describe('path helpers', () => {
+	it.each([
+		['/media/videos', ['media', 'videos']],
+		['X:\\Videos\\Anime', ['X:', 'Videos', 'Anime']],
+		['C:\\', ['C:']],
+		['/', []],
+		['', []],
+		['C:\\Users/josep\\Videos', ['C:', 'Users', 'josep', 'Videos']],
+	])('splitPath(%j) -> %j', (input, want) => {
+		expect(splitPath(input)).toEqual(want);
 	});
 
-	it('splits Windows paths', () => {
-		expect(splitPath('X:\\Videos\\Anime')).toEqual(['X:', 'Videos', 'Anime']);
+	it.each([
+		['X:\\Videos', 'X:\\', 'X:\\'],
+		['/media/videos', '/media', '/media'],
+		['/media/videos', undefined, '/media'],
+		['/media', undefined, '/'],
+		['X:\\Videos\\Anime', undefined, 'X:\\Videos'],
+		['X:\\Videos', undefined, 'X:\\'],
+		['C:\\', undefined, 'C:\\'],
+		['C:\\Users\\josep\\Videos', undefined, 'C:\\Users\\josep'],
+		['C:\\Users', undefined, 'C:\\'],
+	])('buildPathUp(%j, %j) -> %j', (input, serverParent, want) => {
+		expect(buildPathUp(input, serverParent)).toBe(want);
 	});
 
-	it('splits Windows root drive', () => {
-		expect(splitPath('C:\\')).toEqual(['C:']);
+	it.each([
+		['C:\\Users\\foo', '\\'],
+		['C:/Users/foo', '\\'],
+		['D:\\Movies', '\\'],
+		['\\\\server\\share\\path', '\\'],
+		['//server/share/path', '\\'],
+		['/Users/foo', '/'],
+		['/media/x', '/'],
+		['relative/path', '/'],
+		[undefined, '/'],
+		['', '/'],
+	])('pathSeparator(%j) -> %j', (input, want) => {
+		expect(pathSeparator(input)).toBe(want);
 	});
 
-	it('handles Unix root', () => {
-		expect(splitPath('/')).toEqual([]);
-	});
-
-	it('handles empty path', () => {
-		expect(splitPath('')).toEqual([]);
-	});
-
-	it('handles mixed separators', () => {
-		expect(splitPath('C:\\Users/josep\\Videos')).toEqual(['C:', 'Users', 'josep', 'Videos']);
-	});
-});
-
-describe('buildPathUp', () => {
-	it('uses server parent path when available', () => {
-		expect(buildPathUp('X:\\Videos', 'X:\\')).toBe('X:\\');
-	});
-
-	it('prefers server parent path even when different from computed', () => {
-		expect(buildPathUp('/media/videos', '/media')).toBe('/media');
-	});
-
-	it('navigates up Unix paths', () => {
-		expect(buildPathUp('/media/videos')).toBe('/media');
-	});
-
-	it('navigates up to Unix root', () => {
-		expect(buildPathUp('/media')).toBe('/');
-	});
-
-	it('navigates up Windows paths', () => {
-		expect(buildPathUp('X:\\Videos\\Anime')).toBe('X:\\Videos');
-	});
-
-	it('navigates up to Windows drive root', () => {
-		expect(buildPathUp('X:\\Videos')).toBe('X:\\');
-	});
-
-	it('navigates up from Windows drive root stays at root', () => {
-		expect(buildPathUp('C:\\')).toBe('C:\\');
-	});
-
-	it('navigates up from deep Windows path', () => {
-		expect(buildPathUp('C:\\Users\\josep\\Videos')).toBe('C:\\Users\\josep');
-	});
-
-	it('navigates up from single-level Windows path', () => {
-		expect(buildPathUp('C:\\Users')).toBe('C:\\');
-	});
-});
-
-describe('pathSeparator', () => {
-	const cases: Array<{ name: string; input: string | undefined; expected: string }> = [
-		{ name: 'Windows drive letter with backslash', input: 'C:\\Users\\foo', expected: '\\' },
-		{ name: 'Windows drive letter with forward slash', input: 'C:/Users/foo', expected: '\\' },
-		{ name: 'different Windows drive', input: 'D:\\Movies', expected: '\\' },
-		{ name: 'UNC backslash', input: '\\\\server\\share\\path', expected: '\\' },
-		{ name: 'UNC forward-slash', input: '//server/share/path', expected: '\\' },
-		{ name: 'POSIX absolute', input: '/Users/foo', expected: '/' },
-		{ name: 'POSIX absolute media', input: '/media/x', expected: '/' },
-		{ name: 'relative path defaults to POSIX', input: 'relative/path', expected: '/' },
-		{ name: 'undefined defaults to POSIX', input: undefined, expected: '/' },
-		{ name: 'empty string defaults to POSIX', input: '', expected: '/' },
-	];
-
-	for (const { name, input, expected } of cases) {
-		it(name, () => {
-			expect(pathSeparator(input)).toBe(expected);
-		});
-	}
-});
-
-describe('isRootPath', () => {
-	it('identifies Unix root', () => {
-		expect(isRootPath('/')).toBe(true);
-	});
-
-	it('identifies Windows drive root with backslash', () => {
-		expect(isRootPath('C:\\')).toBe(true);
-	});
-
-	it('identifies Windows drive root without backslash', () => {
-		expect(isRootPath('X:')).toBe(true);
-	});
-
-	it('identifies lowercase drive root', () => {
-		expect(isRootPath('d:\\')).toBe(true);
-	});
-
-	it('rejects non-root Unix path', () => {
-		expect(isRootPath('/media')).toBe(false);
-	});
-
-	it('rejects non-root Windows path', () => {
-		expect(isRootPath('C:\\Users')).toBe(false);
-	});
-
-	it('identifies empty path as root', () => {
-		expect(isRootPath('')).toBe(true);
-	});
-
-	it('rejects subdirectory under drive root', () => {
-		expect(isRootPath('X:\\Videos')).toBe(false);
+	it.each([
+		['/', true],
+		['C:\\', true],
+		['X:', true],
+		['d:\\', true],
+		['/media', false],
+		['C:\\Users', false],
+		['', true],
+		['X:\\Videos', false],
+	])('isRootPath(%j) -> %s', (input, want) => {
+		expect(isRootPath(input)).toBe(want);
 	});
 });

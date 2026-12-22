@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { makeBaseConfig } from '$lib/test-fixtures';
 import DatabaseSettingsSection from './DatabaseSettingsSection.svelte';
 import FileOperationsSettingsSection from './FileOperationsSettingsSection.svelte';
 import NfoSettingsSection from './NfoSettingsSection.svelte';
@@ -13,61 +14,33 @@ import type { SettingsConfig } from '$lib/api/types';
 
 vi.mock('$lib/api/client', () => ({
 	apiClient: {
-		getVersionStatus: vi.fn().mockResolvedValue({
-			current: 'v1.0.0',
-			update_available: false,
-			source: 'disabled',
-		}),
+		getVersionStatus: vi
+			.fn()
+			.mockResolvedValue({ current: 'v1.0.0', update_available: false, source: 'disabled' }),
 		checkVersion: vi.fn(),
 	},
 }));
-
 vi.mock('svelte/transition', () => ({
 	fade: () => ({ duration: 0 }),
 	fly: () => ({ duration: 0 }),
 	scale: () => ({ duration: 0 }),
 	slide: () => ({ duration: 0 }),
 }));
-
 afterEach(cleanup);
 
-function makeConfig(): SettingsConfig {
-	return {
+const makeConfig = (): SettingsConfig =>
+	makeBaseConfig({
 		server: { host: 'localhost', port: 8765 },
-		system: {
-			temp_dir: 'data/temp',
-			version_check_enabled: false,
-			version_check_interval_hours: 24,
-			image_cache_enabled: true,
-			image_cache_ttl_hours: 168,
-			image_cache_max_size_mb: 512,
-		},
-		database: { type: 'sqlite', dsn: 'data/javinizer.db' },
+		system: { temp_dir: 'data/temp', version_check_enabled: false },
 		metadata: {
 			ignore_genres: ['Sample'],
 			required_fields: ['id'],
-			actress_database: {
-				enabled: true,
-				auto_add: false,
-				convert_alias: false,
-				collision_policy: 'block',
-			},
-			tag_database: { enabled: false },
-			nfo: { enabled: true, tag: ['<SET>'], credits: ['Director A'] },
+			actress_database: { auto_add: false, convert_alias: false },
+			nfo: { tag: ['<SET>'], credits: ['Director A'] },
 		},
-		output: {
-			operation_mode: 'organize',
-			subtitle_extensions: ['.srt'],
-		},
-		file_matching: {
-			extensions: ['.mp4', '.mkv'],
-			min_size_mb: 0,
-			exclude_patterns: [],
-			regex_enabled: false,
-			regex_pattern: '',
-		},
-	} as unknown as SettingsConfig;
-}
+		output: { subtitle_extensions: ['.srt'] },
+		file_matching: { min_size_mb: 0, exclude_patterns: [] },
+	}) as unknown as SettingsConfig;
 
 async function expand(container: HTMLElement) {
 	const btn = container.querySelector('button[aria-expanded="false"]') as HTMLButtonElement | null;
@@ -77,144 +50,134 @@ async function expand(container: HTMLElement) {
 	}
 }
 
-describe('P1-52 comma-separated settings inputs preserve commas and spaces while typing', () => {
-	it('preserves trailing commas and spaces in DatabaseSettingsSection', async () => {
+describe('comma-separated settings inputs preserve trailing commas/spaces while typing', () => {
+	it.each([
+		{
+			name: 'DatabaseSettingsSection ignore_genres',
+			component: DatabaseSettingsSection,
+			props: { inputClass: 'w-full', selectClass: 'w-full' },
+			checks: [
+				{
+					label: () => m.settings_database_ignore_genres_label(),
+					steps: [
+						['Sample, Big ', ['Sample', 'Big']],
+						['Sample, Big Title,', ['Sample', 'Big Title']],
+					] as const,
+					read: (c: SettingsConfig) => c.metadata.ignore_genres,
+					blurVal: 'Sample, Big Title',
+				},
+			],
+		},
+		{
+			name: 'FileOperationsSettingsSection subtitle_extensions',
+			component: FileOperationsSettingsSection,
+			props: {},
+			checks: [
+				{
+					label: () => m.settings_file_ops_subtitle_ext_label(),
+					steps: [['.srt, ', ['.srt']]] as const,
+					read: (c: SettingsConfig) => c.output.subtitle_extensions,
+				},
+			],
+		},
+		{
+			name: 'NfoSettingsSection tag and credits',
+			component: NfoSettingsSection,
+			props: {},
+			checks: [
+				{
+					label: () => m.settings_nfo_tag_template_label(),
+					steps: [['<SET>, ', ['<SET>']]] as const,
+					read: (c: SettingsConfig) => c.metadata.nfo?.tag,
+				},
+				{
+					label: () => m.settings_nfo_credits_label(),
+					steps: [['Director A, Writer ', ['Director A', 'Writer']]] as const,
+					read: (c: SettingsConfig) => c.metadata.nfo?.credits,
+				},
+			],
+		},
+		{
+			name: 'ProfileMetadataRulesSection required_fields',
+			component: ProfileMetadataRulesSection,
+			props: { selectClass: 'w-full' },
+			checks: [
+				{
+					label: () => m.settings_database_required_fields_label(),
+					steps: [['id, title, ', ['id', 'title']]] as const,
+					read: (c: SettingsConfig) => c.metadata.required_fields,
+				},
+			],
+		},
+	])('$name', async ({ component, props, checks }) => {
 		const config = makeConfig();
-		const view = render(DatabaseSettingsSection, {
-			config,
-			inputClass: 'w-full',
-			selectClass: 'w-full',
-		});
+		const view = render(component as never, { config, ...props } as never);
 		await expand(view.container);
-
-		const ignoreInput = view.getByLabelText(
-			m.settings_database_ignore_genres_label(),
-		) as HTMLInputElement;
-		await fireEvent.input(ignoreInput, { target: { value: 'Sample, Big ' } });
-		expect(ignoreInput.value).toBe('Sample, Big ');
-		expect(config.metadata.ignore_genres).toEqual(['Sample', 'Big']);
-
-		await fireEvent.input(ignoreInput, { target: { value: 'Sample, Big Title,' } });
-		expect(ignoreInput.value).toBe('Sample, Big Title,');
-		expect(config.metadata.ignore_genres).toEqual(['Sample', 'Big Title']);
-
-		await fireEvent.blur(ignoreInput);
-		expect(ignoreInput.value).toBe('Sample, Big Title');
-	});
-
-	it('preserves trailing commas and spaces in FileOperationsSettingsSection', async () => {
-		const config = makeConfig();
-		const view = render(FileOperationsSettingsSection, { config });
-		await expand(view.container);
-
-		const input = view.getByLabelText(m.settings_file_ops_subtitle_ext_label()) as HTMLInputElement;
-		await fireEvent.input(input, { target: { value: '.srt, ' } });
-		expect(input.value).toBe('.srt, ');
-		expect(config.output.subtitle_extensions).toEqual(['.srt']);
-	});
-
-	it('preserves trailing commas and spaces in NfoSettingsSection', async () => {
-		const config = makeConfig();
-		const view = render(NfoSettingsSection, { config });
-		await expand(view.container);
-
-		const tagInput = view.getByLabelText(m.settings_nfo_tag_template_label()) as HTMLInputElement;
-		await fireEvent.input(tagInput, { target: { value: '<SET>, ' } });
-		expect(tagInput.value).toBe('<SET>, ');
-		expect(config.metadata.nfo?.tag).toEqual(['<SET>']);
-
-		const creditsInput = view.getByLabelText(m.settings_nfo_credits_label()) as HTMLInputElement;
-		await fireEvent.input(creditsInput, { target: { value: 'Director A, Writer ' } });
-		expect(creditsInput.value).toBe('Director A, Writer ');
-		expect(config.metadata.nfo?.credits).toEqual(['Director A', 'Writer']);
-	});
-
-	it('preserves trailing commas and spaces in ProfileMetadataRulesSection', async () => {
-		const config = makeConfig();
-		const view = render(ProfileMetadataRulesSection, {
-			config,
-			selectClass: 'w-full',
-		});
-		await expand(view.container);
-
-		const reqInput = view.getByLabelText(
-			m.settings_database_required_fields_label(),
-		) as HTMLInputElement;
-		await fireEvent.input(reqInput, { target: { value: 'id, title, ' } });
-		expect(reqInput.value).toBe('id, title, ');
-		expect(config.metadata.required_fields).toEqual(['id', 'title']);
+		for (const check of checks) {
+			const input = view.getByLabelText(check.label()) as HTMLInputElement;
+			for (const [raw, want] of check.steps) {
+				await fireEvent.input(input, { target: { value: raw } });
+				expect(input.value).toBe(raw);
+				expect(check.read(config)).toEqual(want);
+			}
+			if ('blurVal' in check && check.blurVal) {
+				await fireEvent.blur(input);
+				expect(input.value).toBe(check.blurVal);
+			}
+		}
 	});
 });
 
-describe('P2-86 ServerSettingsSection temp_dir preserves absolute paths', () => {
-	it('keeps leading slash for absolute temp_dir paths like /javinizer/temp', async () => {
-		const config = makeConfig();
-		const view = render(ServerSettingsSection, {
-			config,
-			inputClass: 'w-full',
-			selectClass: 'w-full',
-		});
-		await expand(view.container);
+it('preserves absolute temp_dir paths and drops empty file extensions', async () => {
+	const config = makeConfig();
+	const s1 = render(ServerSettingsSection, { config, inputClass: 'w-full', selectClass: 'w-full' });
+	await expand(s1.container);
+	const temp = s1.container.querySelector('#system-temp-dir') as HTMLInputElement;
+	await fireEvent.input(temp, { target: { value: '/javinizer/temp' } });
+	expect(config.system.temp_dir).toBe('/javinizer/temp');
+	await fireEvent.input(temp, { target: { value: '/javinizer/../temp/' } });
+	expect(config.system.temp_dir).toBe('/javinizer/temp/');
+	await fireEvent.blur(temp);
+	expect(config.system.temp_dir).toBe('/javinizer/temp');
+	s1.unmount();
 
-		const input = view.container.querySelector('#system-temp-dir') as HTMLInputElement;
-		await fireEvent.input(input, { target: { value: '/javinizer/temp' } });
-		expect(config.system.temp_dir).toBe('/javinizer/temp');
-
-		await fireEvent.input(input, { target: { value: '/javinizer/../temp/' } });
-		expect(config.system.temp_dir).toBe('/javinizer/temp/');
-		await fireEvent.blur(input);
-		expect(config.system.temp_dir).toBe('/javinizer/temp');
+	const s2 = render(FileMatchingSettingsSection, {
+		config,
+		inputClass: 'w-full',
+		selectClass: 'w-full',
 	});
+	await expand(s2.container);
+	const ext = s2.container.querySelector('#file-extensions') as HTMLInputElement;
+	await fireEvent.change(ext, { target: { value: '.mp4, , .mkv, ' } });
+	expect(config.file_matching.extensions).toEqual(['.mp4', '.mkv']);
+	await fireEvent.change(ext, { target: { value: '   ' } });
+	expect(config.file_matching.extensions).toEqual([]);
 });
 
-describe('P3-17 FileMatchingSettingsSection filters empty extensions', () => {
-	it('drops empty segments from comma-separated extensions', async () => {
-		const config = makeConfig();
-		const view = render(FileMatchingSettingsSection, {
-			config,
-			inputClass: 'w-full',
-			selectClass: 'w-full',
-		});
-		await expand(view.container);
-
-		const input = view.container.querySelector('#file-extensions') as HTMLInputElement;
-		await fireEvent.change(input, { target: { value: '.mp4, , .mkv, ' } });
-		expect(config.file_matching.extensions).toEqual(['.mp4', '.mkv']);
-
-		await fireEvent.change(input, { target: { value: '   ' } });
-		expect(config.file_matching.extensions).toEqual([]);
-	});
-});
-
-describe('P3-19 modals close on Escape even when focus is inside the dialog', () => {
-	it('closes RevertConfirmationModal on Escape pressed inside dialog', async () => {
-		const onCancel = vi.fn();
-		const view = render(RevertConfirmationModal, {
-			open: true,
-			mode: 'batch',
-			targetId: 'job-1',
-			fileCount: 2,
-			onConfirm: async () => {},
-			onCancel,
-		});
-		const dialog = view.getByRole('dialog');
-		await fireEvent.keyDown(dialog, { key: 'Escape' });
-		expect(onCancel).toHaveBeenCalledTimes(1);
-	});
-
-	it('closes TokenDisplayModal on Escape pressed inside dialog', async () => {
-		const onClose = vi.fn();
-		const view = render(TokenDisplayModal, {
-			tokenResponse: {
-				id: 'tok-1',
-				name: 'CI',
-				token: 'jav_secret_token',
-				created_at: '2026-01-01T00:00:00Z',
-			},
-			onClose,
-		});
-		const dialog = view.getByRole('dialog');
-		await fireEvent.keyDown(dialog, { key: 'Escape' });
-		expect(onClose).toHaveBeenCalledTimes(1);
-	});
-});
+it.each([['RevertConfirmationModal'], ['TokenDisplayModal']] as const)(
+	'closes %s on Escape inside dialog',
+	async (kind) => {
+		const cb = vi.fn();
+		const view =
+			kind === 'RevertConfirmationModal'
+				? render(RevertConfirmationModal, {
+						open: true,
+						mode: 'batch',
+						targetId: 'job-1',
+						fileCount: 2,
+						onConfirm: async () => {},
+						onCancel: cb,
+					})
+				: render(TokenDisplayModal, {
+						tokenResponse: {
+							id: 'tok-1',
+							name: 'CI',
+							token: 'jav_secret_token',
+							created_at: '2026-01-01T00:00:00Z',
+						},
+						onClose: cb,
+					});
+		await fireEvent.keyDown(view.getByRole('dialog'), { key: 'Escape' });
+		expect(cb).toHaveBeenCalledTimes(1);
+	},
+);

@@ -10,114 +10,74 @@ import {
 } from './proxy-logic';
 
 describe('getScraperProxyMode', () => {
-	it('returns direct when global is disabled (circuit breaker)', () => {
-		expect(getScraperProxyMode(false, undefined)).toBe('direct');
-		expect(getScraperProxyMode(false, { enabled: true, profile: 'backup' })).toBe('direct');
-	});
-
-	it('returns inherit when no override present (nil override)', () => {
-		expect(getScraperProxyMode(true, undefined)).toBe('inherit');
-	});
-
-	it('returns direct when override.enabled is false', () => {
-		expect(getScraperProxyMode(true, { enabled: false })).toBe('direct');
-		expect(getScraperProxyMode(true, { enabled: false, profile: 'backup' })).toBe('direct');
-	});
-
-	it('returns direct when override.enabled is undefined (not explicitly true)', () => {
-		expect(getScraperProxyMode(true, {})).toBe('direct');
-		expect(getScraperProxyMode(true, { profile: 'backup' })).toBe('direct');
-	});
-
-	it('returns inherit when enabled=true but no profile', () => {
-		expect(getScraperProxyMode(true, { enabled: true })).toBe('inherit');
-		expect(getScraperProxyMode(true, { enabled: true, profile: '' })).toBe('inherit');
-	});
-
-	it('returns specific when enabled=true and profile is set', () => {
-		expect(getScraperProxyMode(true, { enabled: true, profile: 'backup' })).toBe('specific');
+	it.each([
+		[false, undefined, 'direct'],
+		[false, { enabled: true, profile: 'backup' }, 'direct'],
+		[true, undefined, 'inherit'],
+		[true, { enabled: false }, 'direct'],
+		[true, { enabled: false, profile: 'backup' }, 'direct'],
+		[true, {}, 'direct'],
+		[true, { profile: 'backup' }, 'direct'],
+		[true, { enabled: true }, 'inherit'],
+		[true, { enabled: true, profile: '' }, 'inherit'],
+		[true, { enabled: true, profile: 'backup' }, 'specific'],
+	] as const)('global=%s override=%j -> %s', (global, override, want) => {
+		expect(getScraperProxyMode(global, override)).toBe(want);
 	});
 });
 
 describe('isProxyConfigDirty', () => {
-	it('returns false when config matches baseline', () => {
-		const config = { enabled: true, default_profile: 'main' };
-		const baseline = JSON.stringify(config);
-		expect(isProxyConfigDirty(config, baseline)).toBe(false);
-	});
-
-	it('returns true when config differs from baseline', () => {
-		const config = { enabled: true, default_profile: 'main' };
-		const baseline = JSON.stringify({ enabled: true, default_profile: 'backup' });
-		expect(isProxyConfigDirty(config, baseline)).toBe(true);
-	});
-
-	it('treats undefined config as dirty when compared to any baseline', () => {
-		expect(isProxyConfigDirty(undefined, '{}')).toBe(true);
-		expect(isProxyConfigDirty(undefined, 'null')).toBe(true);
-		expect(isProxyConfigDirty(undefined, '')).toBe(true);
+	const cfg = { enabled: true, default_profile: 'main' };
+	it.each([
+		[cfg, JSON.stringify(cfg), false],
+		[cfg, JSON.stringify({ enabled: true, default_profile: 'backup' }), true],
+		[undefined, '{}', true],
+		[undefined, 'null', true],
+		[undefined, '', true],
+	])('dirty(%j, %j) -> %s', (config, baseline, want) => {
+		expect(isProxyConfigDirty(config, baseline)).toBe(want);
 	});
 });
 
 describe('isTestValid', () => {
-	const TEST_VALIDITY_MS = 5 * 60 * 1000;
-
-	it('returns false for null/undefined result', () => {
-		expect(isTestValid(null, {}, TEST_VALIDITY_MS)).toBe(false);
-		expect(isTestValid(undefined, {}, TEST_VALIDITY_MS)).toBe(false);
-	});
-
-	it('returns false for failed test', () => {
-		expect(isTestValid({ success: false, timestamp: Date.now() }, {}, TEST_VALIDITY_MS)).toBe(
+	const TTL = 5 * 60 * 1000;
+	const cfg = { url: 'http://test.com' };
+	it.each([
+		['null', null, {}, false],
+		['undefined', undefined, {}, false],
+		['failed', { success: false, timestamp: Date.now() }, {}, false],
+		['expired', { success: true, timestamp: Date.now() - TTL - 1000 }, {}, false],
+		[
+			'config changed',
+			{
+				success: true,
+				timestamp: Date.now(),
+				configSnapshot: JSON.stringify({ url: 'http://old.com' }),
+			},
+			{ url: 'http://new.com' },
 			false,
-		);
-	});
-
-	it('returns false for expired test', () => {
-		const oldTimestamp = Date.now() - TEST_VALIDITY_MS - 1000;
-		expect(isTestValid({ success: true, timestamp: oldTimestamp }, {}, TEST_VALIDITY_MS)).toBe(
-			false,
-		);
-	});
-
-	it('returns false when config changed since test', () => {
-		const result = {
-			success: true,
-			timestamp: Date.now(),
-			configSnapshot: JSON.stringify({ url: 'http://old.com' }),
-		};
-		expect(isTestValid(result, { url: 'http://new.com' }, TEST_VALIDITY_MS)).toBe(false);
-	});
-
-	it('returns true for valid, fresh, matching test', () => {
-		const config = { url: 'http://test.com' };
-		const result = {
-			success: true,
-			timestamp: Date.now(),
-			configSnapshot: JSON.stringify(config),
-		};
-		expect(isTestValid(result, config, TEST_VALIDITY_MS)).toBe(true);
+		],
+		[
+			'valid fresh matching',
+			{ success: true, timestamp: Date.now(), configSnapshot: JSON.stringify(cfg) },
+			cfg,
+			true,
+		],
+	])('%s', (_name, result, config, want) => {
+		expect(isTestValid(result, config, TTL)).toBe(want);
 	});
 });
 
 describe('proxy config helpers', () => {
-	it('returns sorted proxy profile names and handles empty configs', () => {
+	it('sorts proxy profile names, filters reserved scraper keys, and initializes missing default profile', () => {
 		expect(getProxyProfileNames(null)).toEqual([]);
 		expect(
 			getProxyProfileNames({
 				scrapers: {
-					proxy: {
-						profiles: {
-							zeta: { url: 'http://z' },
-							alpha: { url: 'http://a' },
-						},
-					},
+					proxy: { profiles: { zeta: { url: 'http://z' }, alpha: { url: 'http://a' } } },
 				},
 			}),
 		).toEqual(['alpha', 'zeta']);
-	});
-
-	it('filters reserved keys from scraper config names', () => {
 		expect(getScraperConfigNames(undefined)).toEqual([]);
 		expect(
 			getScraperConfigNames({
@@ -136,9 +96,6 @@ describe('proxy config helpers', () => {
 				},
 			}),
 		).toEqual(['dmm', 'r18dev']);
-	});
-
-	it('initializes missing proxy profiles with empty url even when default_profile is preset', () => {
 		const cfg: { scrapers?: { proxy?: ProxyConfig } } = {
 			scrapers: { proxy: { enabled: true, default_profile: 'main', profiles: {} } },
 		};

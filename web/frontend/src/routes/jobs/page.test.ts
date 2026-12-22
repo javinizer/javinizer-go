@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTestQueryClient } from '$lib/test-setup';
+import { makeBatchJob } from '$lib/test-fixtures';
+import { createReviewTestClient } from '../../../test/harness/review';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import type { QueryClient } from '@tanstack/svelte-query';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
@@ -24,37 +25,21 @@ vi.mock('$app/stores', async () => {
 	};
 });
 
-function jobFixture(overrides: Partial<BatchJobResponse>): BatchJobResponse {
-	return {
+const jobFixture = (overrides: Partial<BatchJobResponse>) =>
+	makeBatchJob({
 		id: 'job-default-1234',
-		status: 'completed',
 		total_files: 1,
 		completed: 1,
-		failed: 0,
-		operation_count: 0,
-		reverted_count: 0,
-		noop_count: 0,
-		excluded: {},
-		progress: 100,
 		destination: '/dest',
-		results: {},
 		files: ['/incoming/ABC-001.mp4'],
-		started_at: '2026-01-01T00:00:00Z',
-		update: false,
 		...overrides,
-	};
-}
+	});
 
 let client: QueryClient;
 
 beforeEach(() => {
 	toastStore.clear();
-	client = createTestQueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
+	client = createReviewTestClient();
 	vi.spyOn(apiClient, 'getConfig').mockResolvedValue({
 		output: { allow_revert: false },
 	} as unknown as Config);

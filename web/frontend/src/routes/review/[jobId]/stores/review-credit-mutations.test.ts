@@ -1,5 +1,6 @@
 import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { createTestQueryClient } from '$lib/test-setup';
+import { deferred } from '$lib/test-fixtures';
+import { createReviewTestClient, makeSingleReviewJob } from '../../../../../test/harness/review';
 import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
@@ -12,28 +13,7 @@ vi.mock('$lib/stores/websocket', () => ({
 	websocketStore: { subscribe: () => () => {}, clearMessages: vi.fn() },
 }));
 const clients: QueryClient[] = [];
-const fixture = (id: string): BatchJobResponse =>
-	({
-		id,
-		status: 'completed',
-		apply_generation: 0,
-		destination: '/synthetic/output',
-		results: {
-			'/synthetic/movie.mp4': {
-				file_path: '/synthetic/movie.mp4',
-				result_id: id,
-				movie_id: id,
-				status: 'completed',
-				revision: 1,
-				movie: { id, title: 'Original title', actresses: [], credits: [] },
-			},
-		},
-		total_files: 1,
-		completed: 1,
-		failed: 0,
-		progress: 100,
-		excluded: {},
-	}) as unknown as BatchJobResponse;
+const fixture = (id: string): BatchJobResponse => makeSingleReviewJob(id);
 beforeEach(() => {
 	vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async (id) => fixture(id));
 	vi.spyOn(apiClient, 'previewOrganize').mockResolvedValue({} as never);
@@ -46,13 +26,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 async function mount() {
-	const client = createTestQueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	clients.push(client);
+	const client = createReviewTestClient(clients);
 	let state!: ReturnType<typeof createReviewState>;
 	const view = render(
 		Harness,
@@ -67,13 +41,6 @@ async function mount() {
 	await waitFor(() => expect(state.job?.id).toBe('a'));
 	state.destinationPath = '/synthetic/output';
 	return { state, view };
-}
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((done) => {
-		resolve = done;
-	});
-	return { promise, resolve };
 }
 it('keeps only metadata-bearing credit failures in movie recovery', () => {
 	for (const error_code of ['credit_conflict', 'credit_status_unavailable']) {

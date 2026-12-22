@@ -1,5 +1,6 @@
 import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { createTestQueryClient } from '$lib/test-setup';
+import { deferred } from '$lib/test-fixtures';
+import { createReviewTestClient, makeSingleReviewJob } from '../../../../../test/harness/review';
 import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiClient } from '$lib/api/client';
@@ -51,48 +52,11 @@ const clients: QueryClient[] = [];
 const filePath = '/synthetic/movie.mp4';
 const recoveryKey = 'javinizer.review.applyRecovery.a';
 
-function fixture(id = 'a', title = 'Initial movie'): BatchJobResponse {
-	return {
-		id,
-		status: 'completed',
-		apply_generation: 0,
-		destination: '/synthetic/output',
-		results: {
-			[filePath]: {
-				file_path: filePath,
-				result_id: id,
-				movie_id: id,
-				status: 'completed',
-				revision: 1,
-				movie: { id, title, actresses: [], credits: [] },
-			},
-		},
-		total_files: 1,
-		completed: 1,
-		failed: 0,
-		progress: 100,
-		excluded: {},
-	} as unknown as BatchJobResponse;
-}
-
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason: unknown) => void;
-	const promise = new Promise<T>((done, fail) => {
-		resolve = done;
-		reject = fail;
-	});
-	return { promise, resolve, reject };
-}
+const fixture = (id = 'a', title = 'Initial movie'): BatchJobResponse =>
+	makeSingleReviewJob(id, { title });
 
 async function mount() {
-	const client = createTestQueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	clients.push(client);
+	const client = createReviewTestClient(clients);
 	let state!: ReturnType<typeof createReviewState>;
 	const view = render(
 		Harness,
