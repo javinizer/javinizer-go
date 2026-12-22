@@ -177,3 +177,23 @@ func strconvI(v int) string {
 func strconvI64(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
+
+func TestShouldReapConfigLock_WindowsOwnPID_Partial(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows-specific path")
+	}
+	now := time.Now()
+	staleTime := now.Add(-3 * time.Minute).UnixNano()
+	content := []byte("pid=" + strconvI(os.Getpid()) + ",time=" + strconvI64(staleTime))
+	assert.False(t, shouldReapConfigLock(content, now.Add(-3*time.Minute), now))
+}
+
+func TestShouldReapConfigLock_WindowsOtherPID_Partial(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows-specific path")
+	}
+	now := time.Now()
+	staleTime := now.Add(-3 * time.Minute).UnixNano()
+	content := []byte("pid=999999999,time=" + strconvI64(staleTime))
+	assert.True(t, shouldReapConfigLock(content, now.Add(-3*time.Minute), now))
+}
