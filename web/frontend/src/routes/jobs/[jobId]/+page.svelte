@@ -107,8 +107,6 @@
 			revertModalOpen = false;
 			incompleteRevert = mergeRevertFeedback(incompleteRevert, result, attempt.operationIds);
 			const scope = new Set([...attempt.operationIds, ...(result.errors ?? []).map((entry) => entry.operation_id)]);
-			// A newer response supersedes older deferred reconciliation for its
-			// own IDs only. A failed refresh can then recover on focus/reconnect.
 			reconciliations = reconciliations.map((entry) => ({
 				...entry, operationIds: entry.operationIds.filter((id) => !scope.has(id))
 			})).filter((entry) => entry.operationIds.length);
@@ -120,8 +118,6 @@
 				toastStore.success(attempt.movieId ? m.jobs_operation_reverted({ movieId: attempt.movieId }) : m.jobs_revert_success({ count: result.succeeded }));
 			}
 		}
-		// Invalidate the request's original job even if navigation happened.
-		// The reactive reconciliation also handles a later successful refresh.
 		void queryClient.invalidateQueries({ queryKey: ['batch-jobs'] });
 		await queryClient.invalidateQueries({ queryKey: ['job', attempt.jobId] });
 	}
@@ -191,7 +187,6 @@
 
 <div class="w-full px-4 py-8 lg:px-6">
 	<div class="space-y-6">
-		<!-- Back link -->
 		<button
 			onclick={() => goto('/jobs')}
 			class="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
@@ -214,7 +209,6 @@
 				</div>
 			</Card>
 		{:else if job}
-			<!-- Header -->
 			<div in:fly|local={{ y: 12, duration: 220, easing: quintOut }}>
 				<h1 class="text-2xl font-bold tracking-tight">{m.jobs_detail_title({ id: job.id.slice(0, 8) })}</h1>
 				<div class="flex items-center gap-3 mt-2 text-sm text-muted-foreground">
@@ -228,7 +222,6 @@
 				</div>
 			</div>
 
-			<!-- Batch Summary Card -->
 			<div in:fly|local={{ y: 10, duration: 240, delay: 50, easing: quintOut }}>
 				<Card class="p-6">
 					<h2 class="text-lg font-semibold mb-4">{m.jobs_batch_summary()}</h2>
@@ -271,7 +264,6 @@
 						{/if}
 					</div>
 
-					<!-- Batch revert button -->
 					{#if revertEligibleCount > 0 && jobStatus.toLowerCase() === 'organized' && config?.output?.allow_revert}
 						<div class="mt-4 pt-4 border-t flex justify-end">
 							<Button
@@ -312,7 +304,6 @@
 					{/each}
 				</Card>
 			{/if}
-			<!-- File List -->
 			<div class="space-y-3">
 				<h2 class="text-lg font-semibold">{m.jobs_files()}</h2>
 
@@ -339,7 +330,6 @@
 	</div>
 </div>
 
-<!-- Revert Confirmation Modal -->
 {#key jobId}
 <RevertConfirmationModal
 	bind:open={revertModalOpen}

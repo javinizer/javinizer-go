@@ -102,88 +102,82 @@ interface ReviewMutationsDeps {
 	toastError: (message: string, duration?: number) => void;
 }
 
+type ScopedVars = { jobId: string; generation: number };
+
 export function createReviewMutations(deps: ReviewMutationsDeps) {
 	const queryClient = deps.getQueryClient();
+	const isCurrentJob = (jobId: string, generation: number) =>
+		deps.isCurrentOperation?.(jobId, generation) ?? true;
 
-	function isCurrentJob(jobId: string, generation: number): boolean {
-		return deps.isCurrentOperation?.(jobId, generation) ?? true;
-	}
-
-	function invalidateJobQueries(jobId = deps.getJobId()) {
-		return Promise.all([
+	const invalidateJobQueries = (jobId = deps.getJobId()) =>
+		Promise.all([
 			queryClient.invalidateQueries({ queryKey: ['batch-job', jobId] }),
 			queryClient.invalidateQueries({ queryKey: ['batch-job-slim', jobId] }),
 			queryClient.invalidateQueries({ queryKey: ['actresses'] }),
 		]);
+
+	const onScopedError = (format: (err: Error) => string) => (err: Error, variables: ScopedVars) => {
+		if (isCurrentJob(variables.jobId, variables.generation)) deps.toastError(format(err));
+	};
+
+	function clearOverlaysForPaths(jobId: string, paths: string[]) {
+		const editedMovies = deps.getEditedMovies();
+		const previewOverrides = deps.getPosterPreviewOverrides();
+		for (const filePath of paths) {
+			editedMovies.delete(filePath);
+			previewOverrides.delete(filePath);
+		}
+		removeStoredOverlayPaths(editedMoviesKey(jobId), paths);
+		removeStoredOverlayPaths(posterPreviewOverridesKey(jobId), paths);
+	}
+
+	function applyReconciledPoster(
+		job: BatchJobResponse | null,
+		resultId: string,
+		mutationJobId: string,
+		generation: number,
+		response: PosterFromURLResponse | PosterCropResponse,
+		transform: (movie: Movie) => Movie,
+	) {
+		if (!job) return;
+		const editedMovies = deps.getEditedMovies();
+		const reconciled = reconcilePosterSuccess(job, editedMovies, resultId, response, transform);
+		deps.skipJobSync();
+		deps.setJob(reconciled.job, mutationJobId, generation);
+		for (const [filePath, movie] of reconciled.editedMovieUpdates) {
+			editedMovies.set(filePath, movie);
+		}
 	}
 
 	const posterFromUrlMutation = createMutation<
 		{ data: PosterFromURLResponse; mutationJobId: string; generation: number },
 		Error,
-		{ resultId: string; url: string; jobId: string; generation: number }
+		ScopedVars & { resultId: string; url: string }
 	>(() => ({
-		mutationFn: async ({
-			resultId,
-			url,
-			jobId: mutationJobId,
-			generation: mutationGeneration,
-		}: {
-			resultId: string;
-			url: string;
-			jobId: string;
-			generation: number;
-		}) => {
-			return {
-				data: await deps.updateBatchMoviePosterFromURL(mutationJobId, resultId, { url }),
-				mutationJobId,
-				generation: mutationGeneration,
-			};
-		},
-		onSuccess: (
-			payload: { data: PosterFromURLResponse; mutationJobId: string; generation: number },
-			{ resultId },
-		) => {
-			const { data, mutationJobId, generation } = payload;
+		mutationFn: async ({ resultId, url, jobId: mutationJobId, generation }) => ({
+			data: await deps.updateBatchMoviePosterFromURL(mutationJobId, resultId, { url }),
+			mutationJobId,
+			generation,
+		}),
+		onSuccess: ({ data, mutationJobId, generation }, { resultId }) => {
 			if (!isCurrentJob(mutationJobId, generation)) return;
 			const currentJob = deps.getJob();
-			if (currentJob) {
-				const editedMovies = deps.getEditedMovies();
-				const reconciled = reconcilePosterSuccess(
-					currentJob,
-					editedMovies,
-					resultId,
-					data,
-					(movie) =>
-						clearCropGeometry({
-							...movie,
-							poster_url: data.poster_url,
-							cropped_poster_url: data.cropped_poster_url,
-							should_crop_poster: false,
-						}),
-				);
-				deps.skipJobSync();
-				deps.setJob(reconciled.job, mutationJobId, generation);
-				for (const [filePath, movie] of reconciled.editedMovieUpdates) {
-					editedMovies.set(filePath, movie);
-				}
-			}
-
-			const targetPaths = siblingResultFilePaths(currentJob?.results, resultId);
+			applyReconciledPoster(currentJob, resultId, mutationJobId, generation, data, (movie) =>
+				clearCropGeometry({
+					...movie,
+					poster_url: data.poster_url,
+					cropped_poster_url: data.cropped_poster_url,
+					should_crop_poster: false,
+				}),
+			);
 			const version = Date.now();
 			const previewOverrides = deps.getPosterPreviewOverrides();
-			for (const filePath of targetPaths) {
-				previewOverrides.set(filePath, {
-					url: data.cropped_poster_url,
-					version,
-				});
+			for (const filePath of siblingResultFilePaths(currentJob?.results, resultId)) {
+				previewOverrides.set(filePath, { url: data.cropped_poster_url, version });
 			}
-
 			void invalidateJobQueries(mutationJobId);
 		},
-		onError: (err: Error, variables: { jobId: string; generation: number }) => {
-			if (!isCurrentJob(variables.jobId, variables.generation)) return;
-			deps.toastError(m.review_poster_from_screenshot_failed({ error: err.message }));
-		},
+		onError: onScopedError((err) => m.review_poster_from_screenshot_failed({ error: err.message })),
 	}));
 
 	function applyPosterFromUrl(resultId: string, url: string) {
@@ -206,153 +200,93 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 		});
 	}
 
-	const excludeMovieMutation = createMutation<
-		unknown,
-		Error,
-		{ jobId: string; resultId: string; generation: number }
-	>(() => ({
-		mutationFn: async ({
-			jobId: mutationJobId,
-			resultId,
-			generation: mutationGeneration,
-		}: {
-			jobId: string;
-			resultId: string;
-			generation: number;
-		}) => {
-			return deps.excludeBatchMovie(mutationJobId, resultId);
-		},
-		onSuccess: async (_data, { resultId, jobId: mutationJobId, generation }) => {
-			if (!isCurrentJob(mutationJobId, generation)) return;
-			const job = deps.getJob();
-			const excludedPaths = new Set<string>(siblingResultFilePaths(job?.results, resultId));
-			for (const [filePath, r] of Object.entries(job?.results ?? {})) {
-				const fr = r as FileResult;
-				if (fr.result_id === resultId) {
-					deps.deleteSelectedMovieId(fr.movie_id);
-					excludedPaths.add(filePath);
-					break;
+	const excludeMovieMutation = createMutation<unknown, Error, ScopedVars & { resultId: string }>(
+		() => ({
+			mutationFn: ({ jobId, resultId }) => deps.excludeBatchMovie(jobId, resultId),
+			onSuccess: async (_data, { resultId, jobId: mutationJobId, generation }) => {
+				if (!isCurrentJob(mutationJobId, generation)) return;
+				const job = deps.getJob();
+				const excludedPaths = new Set<string>(siblingResultFilePaths(job?.results, resultId));
+				for (const [filePath, r] of Object.entries(job?.results ?? {})) {
+					const fr = r as FileResult;
+					if (fr.result_id === resultId) {
+						deps.deleteSelectedMovieId(fr.movie_id);
+						excludedPaths.add(filePath);
+						break;
+					}
 				}
-			}
-			const editedMovies = deps.getEditedMovies();
-			const previewOverrides = deps.getPosterPreviewOverrides();
-			const excludedPathList = Array.from(excludedPaths);
-			for (const filePath of excludedPathList) {
-				editedMovies.delete(filePath);
-				previewOverrides.delete(filePath);
-			}
-			removeStoredOverlayPaths(editedMoviesKey(mutationJobId), excludedPathList);
-			removeStoredOverlayPaths(posterPreviewOverridesKey(mutationJobId), excludedPathList);
-			deps.toastSuccess(m.review_movie_excluded());
-			void invalidateJobQueries(mutationJobId);
+				clearOverlaysForPaths(mutationJobId, Array.from(excludedPaths));
+				deps.toastSuccess(m.review_movie_excluded());
+				void invalidateJobQueries(mutationJobId);
 
-			const movieResultsLength = deps.getMovieResultsLength();
-			const postExcludeLength = movieResultsLength - 1;
-			if (postExcludeLength <= 0) {
-				await deps.gotoJobs();
-				return;
-			}
-
-			const currentIndex = deps.getCurrentMovieIndex();
-			if (currentIndex >= postExcludeLength) {
-				deps.setCurrentMovieIndex(postExcludeLength - 1);
-			}
-		},
-		onError: (err: Error, variables: { jobId: string; generation: number }) => {
-			if (!isCurrentJob(variables.jobId, variables.generation)) return;
-			deps.toastError(m.review_exclude_movie_failed({ error: err.message }));
-		},
-	}));
+				const postExcludeLength = deps.getMovieResultsLength() - 1;
+				if (postExcludeLength <= 0) {
+					await deps.gotoJobs();
+					return;
+				}
+				if (deps.getCurrentMovieIndex() >= postExcludeLength) {
+					deps.setCurrentMovieIndex(postExcludeLength - 1);
+				}
+			},
+			onError: onScopedError((err) => m.review_exclude_movie_failed({ error: err.message })),
+		}),
+	);
 
 	const saveEditsMutation = createMutation<
-		{
-			jobId: string;
-			generation: number;
+		ScopedVars & {
 			rows: Array<{ key: string; status: string; paths: string[] }>;
 			preSaveServer: Map<string, Movie | undefined>;
 		},
 		Error,
-		{ jobId: string; generation: number }
+		ScopedVars
 	>(() => ({
-		mutationFn: async ({ jobId: mutationJobId, generation: mutationGeneration }) => {
+		mutationFn: async ({ jobId: mutationJobId, generation }) => {
 			const job = deps.getJob();
-			// POSTER-WRITE-HARDENING D1/D14: the backend commits a whole-movie
-			// save transactionally for EVERY part of the family — fan out ONE
-			// request per movie, not one per part (parts sharing a movie_id are
-			// deduped to the first part's result).
-			// POSTER-WRITE-HARDENING D1/D14: the backend commits a whole-movie
-			// save transactionally for EVERY part of the family — fan out ONE
-			// request per movie, not one per part. Keep the LATEST edit entry
-			// per family (codex r9 P2): Map iteration is insertion-ordered, so
-			// if the user edited sibling parts differently, only the newest
-			// overlay is the intent worth persisting.
 			const latestByFamily = new Map<string, [string, Movie]>();
 			const familyPathsByKey = new Map<string, string[]>();
 			for (const [filePath, movie] of deps.getEditedMovies()) {
 				const resultEntry = job?.results?.[filePath];
-				const resultId = resultEntry?.result_id;
-				if (!resultId) continue;
-				const movieId = resultEntry?.movie_id ?? '';
-				// codex r43 FE P2: family dedup must fold case like sameFamily
-				// (and the backend resultstore index) — raw keys race two saves on
-				// case-variant multipart siblings (one 409s or overlays persist).
+				if (!resultEntry?.result_id) continue;
+				const movieId = resultEntry.movie_id ?? '';
 				const key = movieId !== '' ? movieId.toLowerCase() : '__unpathed__' + filePath;
-				// Map.set on an existing key keeps the ORIGINAL insertion
-				// position; delete+set moves the entry to the tail so sibling
-				// edit order A,B,A resolves to A's newest overlay (codex r9-II).
 				latestByFamily.delete(key);
 				latestByFamily.set(key, [filePath, movie]);
-				// codex P2-E: family membership must be captured pre-save — the
-				// post-save refetch rekeys results, so movie_id lookups miss the
-				// clear below. FS paths stay stable through renames.
 				familyPathsByKey.set(key, [...(familyPathsByKey.get(key) ?? []), filePath]);
 			}
-			// codex P1 (rebase): capture each edited path's PRE-SAVE server baseline.
-			// When a save is rejected and the refetch installs newer revisions, keeping
-			// the stale whole-movie overlay against the fresh baseline would let the
-			// next save pass CAS and clobber the concurrent edit — onSuccess rebases
-			// the user's field deltas onto the refreshed movie instead.
 			const preSaveServer = new Map<string, Movie | undefined>();
 			for (const fp of deps.getEditedMovies().keys()) {
 				preSaveServer.set(fp, (job?.results?.[fp] as FileResult | undefined)?.movie);
 			}
-			const savePromises = Array.from(latestByFamily.entries()).map(([key, [filePath, movie]]) => {
+			const ops = Array.from(latestByFamily.entries());
+			const savePromises = ops.map(([, [filePath, movie]]) => {
 				const resultEntry = job?.results?.[filePath];
 				if (!resultEntry?.result_id) return null;
-				const movieToSave = buildMovieToSave(movie);
-				// Codex r20+r39: multipart families need the whole family revision
-				// map (one sibling's stale baseline would otherwise silently pass
-				// target-only CAS and overwrite a newer sibling edit).
 				const partsRevisions: Record<string, number> = {};
-				for (const [fp, r0] of Object.entries(job?.results ?? {})) {
+				const targetMovieId = (resultEntry.movie_id ?? '').toLowerCase();
+				for (const r0 of Object.values(job?.results ?? {})) {
 					const r = r0 as FileResult;
-					// codex P2-G: the backend folds movie IDs to lower case — a
-					// case-variant sibling MUST bundle into the family CAS here.
-					const sameFamily =
-						(r.movie_id ?? '').toLowerCase() === (resultEntry?.movie_id ?? '').toLowerCase();
-					if (sameFamily && r.result_id && typeof r.revision === 'number') {
+					if (
+						(r.movie_id ?? '').toLowerCase() === targetMovieId &&
+						r.result_id &&
+						typeof r.revision === 'number'
+					) {
 						partsRevisions[r.result_id] = r.revision;
 					}
 				}
-				const isMultipart = Object.keys(partsRevisions).length > 1;
 				return deps.updateBatchMovie(
 					mutationJobId,
 					resultEntry.result_id,
-					movieToSave,
-					isMultipart ? partsRevisions : resultEntry.revision,
+					buildMovieToSave(movie),
+					Object.keys(partsRevisions).length > 1 ? partsRevisions : resultEntry.revision,
 				);
 			});
 
-			const ops = Array.from(latestByFamily.entries());
 			const settled = await Promise.allSettled(
 				savePromises.filter((p): p is Promise<unknown> => p !== null),
 			);
-			// codex P2-F: paths come by family-key lookup — latestByFamily reorders
-			// (delete+set) on interleaved sibling edits, so positional indexing of
-			// familyPathsByKey would misalign them.
 			return {
 				jobId: mutationJobId,
-				generation: mutationGeneration,
+				generation,
 				rows: settled.map((s, i) => ({
 					key: ops[i]?.[0] ?? '',
 					status: s.status,
@@ -361,26 +295,9 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 				preSaveServer,
 			};
 		},
-		onSuccess: async (payload: {
-			jobId: string;
-			generation: number;
-			rows: Array<{ key: string; status: string; paths: string[] }>;
-			preSaveServer: Map<string, Movie | undefined>;
-		}) => {
-			const mutationJobId = payload.jobId;
-			const mutationGeneration = payload.generation;
-			const ops0 = payload.rows ?? [];
-			const preSaveServer = payload.preSaveServer;
+		onSuccess: async ({ jobId: mutationJobId, generation, rows: ops0 = [], preSaveServer }) => {
 			const failed = ops0.filter((r) => r.status === 'rejected');
 			const succeeded = ops0.filter((r) => r.status === 'fulfilled');
-			// Always refetch after this batch: even the all-rejected case must
-			// advance the CAS baseline or a same-session retry loops on the
-			// same stale revision (codex r38).
-			// codex P3-B: if the refetch itself failed, the pane still carries
-			// PRE-save baselines; deleting overlays now would produce a 409 storm
-			// the next save. Keep them when the refresh failed (retry-prone but correct).
-			// Paused refetches can retain a prior success status. Require a new
-			// completed data update; timestamps can collide within a millisecond.
 			const qk = ['batch-job', mutationJobId];
 			const before = queryClient.getQueryState(qk)?.dataUpdateCount ?? 0;
 			let refreshSucceeded = true;
@@ -391,138 +308,80 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 				refreshSucceeded = false;
 				refreshFailure = error;
 			}
-			if (!isCurrentJob(mutationJobId, mutationGeneration)) {
-				// The mutation may finish after navigation. Reconcile only job-scoped
-				// storage for the old route; never mutate the new route's UI state.
+			if (!isCurrentJob(mutationJobId, generation)) {
 				const succeededPaths = succeeded.flatMap((row) => row.paths);
 				removeStoredOverlayPaths(editedMoviesKey(mutationJobId), succeededPaths);
 				removeStoredOverlayPaths(posterPreviewOverridesKey(mutationJobId), succeededPaths);
 				return;
 			}
 			const post = queryClient.getQueryState(qk);
-			const refreshed = (() => {
-				if (!refreshSucceeded || post?.status !== 'success' || post.fetchStatus !== 'idle')
-					return false;
-				return post.dataUpdateCount > before;
-			})();
+			const refreshed =
+				refreshSucceeded &&
+				post?.status === 'success' &&
+				post.fetchStatus === 'idle' &&
+				post.dataUpdateCount > before;
 			if (refreshed) deps.onRefreshSuccess?.();
 			else
 				deps.onRefreshFailure?.(
 					refreshFailure ?? post?.error ?? new Error(m.review_refresh_error()),
 				);
-			// codex cloud P2 (@338): fulfilled families clear on PATCH SUCCESS alone — a
-			// failed refresh never strands them (a stale whole-movie overlay can
-			// resend the old snapshot and overwrite intervening changes).
+
 			if (succeeded.length > 0) {
 				const editedMovies = deps.getEditedMovies();
 				for (const ok of succeeded) {
-					// codex P2-E: delete by PRE-SAVE family membership (immunity to the
-					// post-commit rekey the refetch has already installed).
 					for (const fp of ok.paths) editedMovies.delete(fp);
 				}
 				if (failed.length === 0 && refreshed) deps.toastSuccess(m.review_changes_saved());
 			}
 			if (failed.length > 0) {
-				// Partial failure: clean families were cleared above; rejected
-				// overlays stay + baseline advance via refetch, so retry works.
 				deps.toastError(
 					m.review_save_edits_failed({ error: `${failed.length} movie(s) rejected` }),
 				);
-			}
-			if (failed.length > 0 && refreshed) {
-				// codex P1: rebase rejected overlays onto the refreshed server movie —
-				// otherwise the next save pairs the stale overlay with a FRESH CAS
-				// revision and silently overwrites whatever the concurrent op changed.
-				const freshJob = queryClient.getQueryData<BatchJobResponse>(qk);
-				const editedMovies = deps.getEditedMovies();
-				for (const bad of failed) {
-					for (const fp of bad.paths) {
-						const overlay = editedMovies.get(fp);
-						const baseline = preSaveServer.get(fp);
-						const freshMovie = (freshJob?.results?.[fp] as FileResult | undefined)?.movie;
-						if (overlay && baseline && freshMovie) {
-							editedMovies.set(fp, rebaseOverlayOntoMovie(baseline, overlay, freshMovie));
+				if (refreshed) {
+					const freshJob = queryClient.getQueryData<BatchJobResponse>(qk);
+					const editedMovies = deps.getEditedMovies();
+					for (const bad of failed) {
+						for (const fp of bad.paths) {
+							const overlay = editedMovies.get(fp);
+							const baseline = preSaveServer.get(fp);
+							const freshMovie = (freshJob?.results?.[fp] as FileResult | undefined)?.movie;
+							if (overlay && baseline && freshMovie) {
+								editedMovies.set(fp, rebaseOverlayOntoMovie(baseline, overlay, freshMovie));
+							}
 						}
 					}
 				}
 			}
 			deps.clearPosterPreviewOverrides();
-			// codex r39: keep REJECTED edits reload-safe — write only the
-			// surviving rejected set back to sessionStorage instead of
-			// clearEditStorage()'s blanket wipe.
 			if (failed.length > 0) {
 				if (!persistStoredEditedMovies(mutationJobId, deps.getEditedMovies())) {
 					deps.clearEditStorage();
 				}
 			} else if (refreshed) {
-				// codex P3-C: untouched overlays need their session copy intact —
-				// otherwise a pre-refetch page reload loses the pane's retained
-				// edits while the on-screen state still shows them.
 				deps.clearEditStorage();
 			}
 		},
-		onError: (err: Error, variables: { jobId: string; generation: number }) => {
-			if (!isCurrentJob(variables.jobId, variables.generation)) return;
-			deps.toastError(m.review_save_edits_failed({ error: err.message }));
-		},
+		onError: onScopedError((err) => m.review_save_edits_failed({ error: err.message })),
 	}));
 
 	const posterCropMutation = createMutation<
 		PosterCropResponse,
 		Error,
-		{
-			jobId: string;
-			generation: number;
+		ScopedVars & {
 			resultId: string;
 			crop: PosterCropBox;
 			maxPosterHeight?: number;
 			identity?: { revision: number; fingerprint: string };
 		}
 	>(() => ({
-		mutationFn: async ({
-			jobId: mutationJobId,
-			generation: mutationGeneration,
-			resultId,
-			crop,
-			maxPosterHeight,
-			identity,
-		}: {
-			jobId: string;
-			generation: number;
-			resultId: string;
-			crop: PosterCropBox;
-			maxPosterHeight?: number;
-			identity?: { revision: number; fingerprint: string };
-		}) => {
-			return deps.updateBatchMoviePosterCrop(
-				mutationJobId,
-				resultId,
-				crop,
-				maxPosterHeight,
-				identity,
-			);
-		},
-		onSuccess: (response: PosterCropResponse, { resultId, jobId: mutationJobId, generation }) => {
+		mutationFn: ({ jobId, resultId, crop, maxPosterHeight, identity }) =>
+			deps.updateBatchMoviePosterCrop(jobId, resultId, crop, maxPosterHeight, identity),
+		onSuccess: (response, { resultId, jobId: mutationJobId, generation }) => {
 			if (!isCurrentJob(mutationJobId, generation)) return;
-			// Sync the server-echoed crop state into the visible job-result state
-			// and the pending editedMovies overlay, so a pre-organize saveAllEdits()
-			// cannot re-upload stale pre-crop intent (should_crop_poster=true) and
-			// clobber the crop. A null echo (legacy already-cropped source) drops
-			// the key — the server holds no applyable geometry either.
 			const job = deps.getJob();
-			if (job) {
-				const editedMovies = deps.getEditedMovies();
-				const reconciled = reconcilePosterSuccess(job, editedMovies, resultId, response, (movie) =>
-					applyCropEcho(movie, response),
-				);
-				deps.skipJobSync();
-				deps.setJob(reconciled.job, mutationJobId, generation);
-				for (const [filePath, movie] of reconciled.editedMovieUpdates) {
-					editedMovies.set(filePath, movie);
-				}
-			}
-
-			const targetPaths = siblingResultFilePaths(job?.results, resultId);
+			applyReconciledPoster(job, resultId, mutationJobId, generation, response, (movie) =>
+				applyCropEcho(movie, response),
+			);
 			const version = Date.now();
 			const previewOverrides = deps.getPosterPreviewOverrides();
 			const cropMetricsVal = deps.getCropMetrics();
@@ -530,25 +389,15 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 			const normalizedCrop =
 				cropMetricsVal && cropBoxVal ? normalizeCropBox(cropBoxVal, cropMetricsVal) : null;
 			const cropStates = deps.getPosterCropStates();
-			for (const filePath of targetPaths) {
-				previewOverrides.set(filePath, {
-					url: response.cropped_poster_url,
-					version,
-				});
-				if (normalizedCrop) {
-					cropStates.set(filePath, normalizedCrop);
-				}
+			for (const filePath of siblingResultFilePaths(job?.results, resultId)) {
+				previewOverrides.set(filePath, { url: response.cropped_poster_url, version });
+				if (normalizedCrop) cropStates.set(filePath, normalizedCrop);
 			}
-
 			deps.toastSuccess(m.review_poster_crop_updated());
 			deps.setShowPosterCropModal(false);
-
 			void invalidateJobQueries(mutationJobId);
 		},
-		onError: (err: Error, variables: { jobId: string; generation: number }) => {
-			if (!isCurrentJob(variables.jobId, variables.generation)) return;
-			deps.toastError(err.message || m.review_poster_crop_failed());
-		},
+		onError: onScopedError((err) => err.message || m.review_poster_crop_failed()),
 	}));
 
 	async function applyPosterCropAsync(
@@ -571,19 +420,9 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 	const bulkExcludeMutation = createMutation<
 		BatchExcludeResponse,
 		Error,
-		{ resultIds: string[]; jobId: string; generation: number }
+		ScopedVars & { resultIds: string[] }
 	>(() => ({
-		mutationFn: async ({
-			resultIds,
-			jobId: mutationJobId,
-			generation: mutationGeneration,
-		}: {
-			resultIds: string[];
-			jobId: string;
-			generation: number;
-		}) => {
-			return deps.batchExcludeMovies(mutationJobId, { result_ids: resultIds });
-		},
+		mutationFn: ({ resultIds, jobId }) => deps.batchExcludeMovies(jobId, { result_ids: resultIds }),
 		onSuccess: (data, { jobId: mutationJobId, generation }) => {
 			if (!isCurrentJob(mutationJobId, generation)) return;
 			const previousJob = deps.getJob();
@@ -591,7 +430,6 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 				deps.skipJobSync();
 				deps.setJob(data.job, mutationJobId, generation);
 			}
-
 			const excludedMovieIds = new Set((data.excluded ?? []).map((id) => id.toLowerCase()));
 			const excludedPaths = new Set<string>();
 			for (const [filePath, isExcluded] of Object.entries(data.job?.excluded ?? {})) {
@@ -603,38 +441,21 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 					excludedPaths.add(filePath);
 				}
 			}
-			const editedMovies = deps.getEditedMovies();
-			const previewOverrides = deps.getPosterPreviewOverrides();
-			const excludedPathList = Array.from(excludedPaths);
-			for (const filePath of excludedPathList) {
-				editedMovies.delete(filePath);
-				previewOverrides.delete(filePath);
-			}
-			removeStoredOverlayPaths(editedMoviesKey(mutationJobId), excludedPathList);
-			removeStoredOverlayPaths(posterPreviewOverridesKey(mutationJobId), excludedPathList);
-
+			clearOverlaysForPaths(mutationJobId, Array.from(excludedPaths));
 			deps.clearSelectedMovieIds();
 
-			if (data.failed.length > 0) {
+			if (data.failed.length > 0)
 				deps.toastError(m.review_exclude_failed_count({ count: data.failed.length }));
-			} else {
-				deps.toastSuccess(m.review_excluded_count({ count: data.excluded.length }));
-			}
-
+			else deps.toastSuccess(m.review_excluded_count({ count: data.excluded.length }));
 			void invalidateJobQueries(mutationJobId);
 		},
-		onError: (err: Error, variables: { jobId: string; generation: number }) => {
-			if (!isCurrentJob(variables.jobId, variables.generation)) return;
-			deps.toastError(m.review_exclude_movies_failed({ error: err.message }));
-		},
+		onError: onScopedError((err) => m.review_exclude_movies_failed({ error: err.message })),
 	}));
 
 	const bulkRescrapeMutation = createMutation<
 		BulkRescrapeResponse,
 		Error,
-		{
-			jobId: string;
-			generation: number;
+		ScopedVars & {
 			movieIds: string[];
 			selectedScrapers: string[];
 			showOfflineEvidence?: boolean;
@@ -643,52 +464,30 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 			arrayStrategy?: string;
 		}
 	>(() => ({
-		mutationFn: async ({
-			jobId: mutationJobId,
-			generation: mutationGeneration,
+		mutationFn: ({
+			jobId,
 			movieIds,
 			selectedScrapers,
 			showOfflineEvidence,
 			preset,
 			scalarStrategy,
 			arrayStrategy,
-		}: {
-			jobId: string;
-			generation: number;
-			movieIds: string[];
-			selectedScrapers: string[];
-			showOfflineEvidence?: boolean;
-			preset?: string;
-			scalarStrategy?: string;
-			arrayStrategy?: string;
-		}) => {
-			return deps.bulkRescrapeMovies(mutationJobId, {
+		}) =>
+			deps.bulkRescrapeMovies(jobId, {
 				movie_ids: movieIds,
 				...(showOfflineEvidence ? { show_offline_evidence: true } : {}),
 				selected_scrapers: selectedScrapers,
-				preset: preset as 'conservative' | 'gap-fill' | 'aggressive' | undefined,
-				scalar_strategy: scalarStrategy as
-					| 'prefer-nfo'
-					| 'prefer-scraper'
-					| 'preserve-existing'
-					| 'fill-missing-only'
-					| 'merge-arrays'
-					| undefined,
-				array_strategy: arrayStrategy as 'merge' | 'replace' | undefined,
-			});
-		},
-		onSuccess: (data, { movieIds, jobId: mutationJobId, generation }) => {
+				preset: preset as BulkRescrapeRequest['preset'],
+				scalar_strategy: scalarStrategy as BulkRescrapeRequest['scalar_strategy'],
+				array_strategy: arrayStrategy as BulkRescrapeRequest['array_strategy'],
+			}),
+		onSuccess: (data, { jobId: mutationJobId, generation }) => {
 			if (!isCurrentJob(mutationJobId, generation)) return;
 			const previousJob = deps.getJob();
 			if (data.job) {
 				deps.skipJobSync();
 				deps.setJob(reconcileJobSnapshot(previousJob, data.job)!, mutationJobId, generation);
 			}
-
-			// Rescrape clears stored crop geometry server-side; mirror that into
-			// pending overlays so a later save cannot re-upload pre-rescrape
-			// bounds. Only movies that actually succeeded — a failed rescrape kept
-			// its server-side geometry, and an explicit null here would clear it.
 			const succeededIds = rescrapeClearedMovieKeys(data.results ?? []);
 			const jobSnapshot = data.job ?? deps.getJob();
 			if (jobSnapshot && succeededIds.size > 0) {
@@ -696,8 +495,6 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 				for (const [filePath, result] of Object.entries(jobSnapshot.results ?? {})) {
 					const fr = result as FileResult;
 					if (!acceptsResultSnapshot(previousJob?.results[filePath], fr)) continue;
-					// codex cloud P1: fold to match poster-crop-sync keys — an
-					// overlay keyed by the OLD ID spelling must clear too.
 					if (!succeededIds.has((fr.movie_id ?? '').toLowerCase())) continue;
 					const pending = editedMovies.get(filePath);
 					if (pending && (pending.poster_crop_bounds != null || pending.poster_crop_source_full)) {
@@ -705,55 +502,25 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 					}
 				}
 			}
-
-			if (data.failed > 0) {
-				deps.toastError(m.review_rescrape_failed_count({ count: data.failed }));
-			} else {
-				deps.toastSuccess(m.review_rescraped_count({ count: data.succeeded }));
-			}
-
+			if (data.failed > 0) deps.toastError(m.review_rescrape_failed_count({ count: data.failed }));
+			else deps.toastSuccess(m.review_rescraped_count({ count: data.succeeded }));
 			void invalidateJobQueries(mutationJobId);
 		},
-		onError: (err: Error, variables: { jobId: string; generation: number }) => {
-			if (!isCurrentJob(variables.jobId, variables.generation)) return;
-			deps.toastError(m.review_rescrape_movies_failed({ error: err.message }));
-		},
+		onError: onScopedError((err) => m.review_rescrape_movies_failed({ error: err.message })),
 	}));
-
-	// overlayFieldOverride is imported from ./overlay-field-override so it can be
-	// unit-tested independently (the .svelte.ts module can't export locals).
 
 	const fieldOverrideMutation = createMutation<
 		FieldOverrideResponse,
 		Error,
-		{ jobId: string; generation: number; resultId: string; field: string; source: string }
+		ScopedVars & { resultId: string; field: string; source: string }
 	>(() => ({
-		mutationFn: async ({
-			jobId: mutationJobId,
-			generation: mutationGeneration,
-			resultId,
-			field,
-			source,
-		}: {
-			jobId: string;
-			generation: number;
-			resultId: string;
-			field: string;
-			source: string;
-		}) => {
-			return deps.overrideBatchMovieField(mutationJobId, resultId, { field, source });
-		},
-		onSuccess: (
-			data: FieldOverrideResponse,
-			{ resultId, field, source, jobId: mutationJobId, generation },
-		) => {
+		mutationFn: ({ jobId, resultId, field, source }) =>
+			deps.overrideBatchMovieField(jobId, resultId, { field, source }),
+		onSuccess: (data, { resultId, field, source, jobId: mutationJobId, generation }) => {
 			if (!isCurrentJob(mutationJobId, generation)) return;
 			const currentJob = deps.getJob();
 			if (currentJob && data.movie) {
-				const updatedJob: BatchJobResponse = {
-					...currentJob,
-					results: { ...currentJob.results },
-				};
+				const updatedJob: BatchJobResponse = { ...currentJob, results: { ...currentJob.results } };
 				let targetFilePath: string | null = null;
 				for (const [filePath, result] of Object.entries(updatedJob.results)) {
 					const r = result as FileResult;
@@ -777,10 +544,11 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 					);
 					for (const [rid, revision] of Object.entries(data.revisions)) {
 						const filePath = resultToPath.get(rid);
-						if (filePath) {
-							const r = updatedJob.results[filePath] as FileResult;
-							updatedJob.results[filePath] = { ...r, revision };
-						}
+						if (filePath)
+							updatedJob.results[filePath] = {
+								...(updatedJob.results[filePath] as FileResult),
+								revision,
+							};
 					}
 				}
 				deps.skipJobSync();
@@ -788,30 +556,26 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 
 				if (targetFilePath) {
 					const editedMovies = deps.getEditedMovies();
-					const previewOverrides = deps.getPosterPreviewOverrides();
-					const isPosterOverride =
-						field === 'poster_url' || field === 'should_crop_poster' || field === 'cover_url';
 					const movie = editedMovies.get(targetFilePath);
 					if (movie && data.movie) {
 						const merged: Movie = { ...movie };
 						overlayFieldOverride(merged, field, data.movie);
 						editedMovies.set(targetFilePath, merged);
 					}
+					const isPosterOverride =
+						field === 'poster_url' || field === 'should_crop_poster' || field === 'cover_url';
 					if (
 						isPosterOverride &&
 						(field !== 'cover_url' || !(movie?.poster_url ?? data.movie.poster_url))
 					) {
-						previewOverrides.delete(targetFilePath);
+						deps.getPosterPreviewOverrides().delete(targetFilePath);
 					}
 				}
 			}
 			deps.toastSuccess(m.review_field_replaced({ field, source }));
 			void invalidateJobQueries(mutationJobId);
 		},
-		onError: (err: Error, variables: { jobId: string; generation: number }) => {
-			if (!isCurrentJob(variables.jobId, variables.generation)) return;
-			deps.toastError(m.review_field_override_failed({ error: err.message }));
-		},
+		onError: onScopedError((err) => m.review_field_override_failed({ error: err.message })),
 	}));
 
 	async function applyFieldOverrideAsync(resultId: string, field: string, source: string) {

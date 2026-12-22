@@ -17,10 +17,6 @@
 		get: (r: ScraperResult) => string;
 	}
 
-	// NOTE: content_id / movie id identity keys are intentionally NOT listed —
-	// POSTER-WRITE-HARDENING D17 rejects those overrides with 409; identity
-	// changes belong to rescrape flows. (Defensive accept on the server
-	// remains: see worker.LockedMovieOps.ApplyFieldOverride.)
 	const FIELDS: FieldDef[] = [
 		{ key: 'title', label: m.review_field_title(), kind: 'text', get: (r) => r.title ?? '' },
 		{ key: 'original_title', label: m.review_field_original_title(), kind: 'text', get: (r) => r.original_title ?? '' },
@@ -191,7 +187,6 @@
 	canCloseEscape={() => !correctingName}
 >
 	<Card class="w-full flex flex-col max-h-[90vh] overflow-hidden">
-				<!-- Header -->
 				<div class="px-6 py-4 border-b flex items-center justify-between gap-4">
 					<div class="flex items-center gap-3 min-w-0">
 						<div
@@ -238,7 +233,6 @@
 					</div>
 				{:else}
 					<div class="flex-1 flex min-h-0" role="group" aria-label={m.review_field_comparison_aria()}>
-						<!-- Left rail: field list -->
 						<nav class="w-56 shrink-0 border-r overflow-y-auto py-2" aria-label={m.review_fields_aria()}>
 							{#each FIELDS as field (field.key)}
 								{@const st = statusFor(field)}
@@ -280,7 +274,6 @@
 							{/each}
 						</nav>
 
-						<!-- Main panel: focused field comparison -->
 						<div class="flex-1 min-w-0 overflow-y-auto p-6">
 							{#key focusedKey}
 								<div in:slide|local={{ duration: 150 }} class="space-y-4">
@@ -460,7 +453,6 @@
 					</div>
 				{/if}
 
-				<!-- Footer -->
 				<div class="px-6 py-3 border-t flex items-center justify-between gap-3">
 					<p class="text-xs text-muted-foreground hidden sm:block">
 						<kbd class="px-1.5 py-0.5 rounded border bg-muted font-mono text-[10px]">↑</kbd>

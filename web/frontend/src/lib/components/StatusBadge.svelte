@@ -55,8 +55,6 @@
 					textClass: 'text-gray-400 dark:text-gray-400',
 					label: m.status_cancelled()
 				};
-			// Terminal completed-noop (authorized duplicate skip — codex P2,
-			// PR #241 F2): nothing mutated, nothing to revert.
 			case 'noop':
 				return {
 					icon: CircleSlash,

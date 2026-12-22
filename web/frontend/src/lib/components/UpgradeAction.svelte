@@ -6,30 +6,16 @@
 	import { toastStore } from '$lib/stores/toast';
 	import type { VersionStatusResponse } from '$lib/api/types';
 
-	// GitHub release URL for the Go rewrite. The latest tag is appended when
-	// available so the "view release" link deep-links to the actual release.
 	const REPO_RELEASES_URL = 'https://github.com/javinizer/javinizer-go/releases';
 	const REPO_RELEASE_TAG_URL = 'https://github.com/javinizer/javinizer-go/releases/tag';
 
 	interface Props {
-		// The version status driving the CTA. When install_environment is
-		// 'desktop' an in-app self-upgrade button renders; otherwise a "View
-		// release" link to GitHub is shown instead.
 		status: VersionStatusResponse | null;
-		// Optional callback fired when the (desktop) self-upgrade transitions
-		// in/out of its "Restarting…" state, so a parent can disable its own
-		// interactions (e.g. keep an open popover from closing mid-upgrade).
 		onUpgradingChange?: (upgrading: boolean) => void;
-		// Optional callback fired when the CTA is clicked (e.g. to close a
-		// popover after the user opens the releases link).
 		onActivate?: () => void;
-		// Visual scale: 'sm' (default) matches the nav popover's compact
-		// "Check again" button; 'md' matches the settings card's text-sm scale.
 		size?: 'sm' | 'md';
 	}
 
-	// Visual scale: 'sm' matches the nav popover's compact "Check again"
-	// button; 'md' matches the settings card's `text-sm` control scale.
 	let { status, onUpgradingChange, onActivate, size = 'sm' }: Props = $props();
 
 	let upgrading = $state(false);
@@ -51,8 +37,6 @@
 				toastStore.info(m.upgrade_already_up_to_date());
 				return;
 			}
-			// On 200 'relaunching' the relaunch is already underway: hold the
-			// "Restarting…" state while the old window closes and the new one opens.
 		} catch (error) {
 			upgrading = false;
 			notify(false);

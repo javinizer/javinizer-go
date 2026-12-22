@@ -3,6 +3,7 @@ import { confirmDialog } from '$lib/stores/dialog.svelte';
 import { createQuery, createMutation, useQueryClient } from '@tanstack/svelte-query';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
+import { defineAccessors, defineGetters } from '$lib/stores/reactive';
 import type {
 	Actress,
 	ActressUpsertRequest,
@@ -165,8 +166,6 @@ export function createActressStore() {
 	});
 	const mergePreviewKey = $derived(JSON.stringify([mergeSession, mergePreviewRequest]));
 	const mergePreviewQuery = createQuery(() => {
-		// Snapshot both the request and its identity. A late response must never be
-		// shown or applied after changing a pair, policy, override, or modal session.
 		const request = mergePreviewRequest;
 		const key = mergePreviewKey;
 		return {
@@ -488,7 +487,6 @@ export function createActressStore() {
 			mergeActressMutation.isPending
 		)
 			return;
-		// Lock synchronously: the mutation observer updates on the next tick.
 		mergeInFlight = true;
 		mergeActressMutation.mutate({
 			target_id: mergePrimaryId,
@@ -512,168 +510,102 @@ export function createActressStore() {
 		queryClient.invalidateQueries({ queryKey: ['actresses'] });
 	}
 
-	return {
-		get queryInput() {
-			return queryInput;
+	const base = defineGetters(
+		{
+			hydrateSortPreferences,
+			itemDelay,
+			emptyForm,
+			getDisplayName,
+			getActressLabelByID,
+			isSelected,
+			toggleSelection,
+			selectCurrentPage,
+			clearSelection,
+			resetForm,
+			startEdit,
+			saveActress,
+			removeActress,
+			applySearch,
+			clearSearch,
+			toggleSortOrder,
+			prevPage,
+			nextPage,
+			closeMergeModal,
+			startMergeSelected,
+			resetMergeQueueAndPreview,
+			formatMergeValue,
+			setResolution,
+			setMergePolicy,
+			applyCurrentMerge,
+			skipCurrentMerge,
+			refresh,
 		},
-		set queryInput(v: string) {
-			queryInput = v;
+		{
+			activeQuery: () => activeQuery,
+			limit: () => limit,
+			offset: () => offset,
+			sortOrder: () => sortOrder,
+			editingId: () => editingId,
+			formError: () => formError,
+			selectedIds: () => selectedIds,
+			actresses: () => actresses,
+			total: () => total,
+			loading: () => loading,
+			error: () => error,
+			isRefreshing: () => isRefreshing,
+			saveActressMutation: () => saveActressMutation,
+			deleteActressMutation: () => deleteActressMutation,
+			mergeSourceQueue: () => mergeSourceQueue,
+			mergeCurrentSourceId: () => mergeCurrentSourceId,
+			mergePolicy: () => mergePolicy,
+			mergeSummary: () => mergeSummary,
+			mergePreview: () => mergePreview,
+			mergePreviewQuery: () => mergePreviewQuery,
+			mergePending: () => mergeInFlight || mergeActressMutation.isPending,
+			mergeActressMutation: () => mergeActressMutation,
+			currentPage: () => currentPage,
+			totalPages: () => totalPages,
+			canGoPrev: () => canGoPrev,
+			canGoNext: () => canGoNext,
 		},
-		get activeQuery() {
-			return activeQuery;
-		},
-		get limit() {
-			return limit;
-		},
-		get offset() {
-			return offset;
-		},
-		get viewMode() {
-			return viewMode;
-		},
-		set viewMode(v: 'cards' | 'compact' | 'table') {
-			viewMode = v;
-		},
-		get sortBy() {
-			return sortBy;
-		},
-		set sortBy(v: string) {
-			sortBy = v as typeof sortBy;
-			applySort();
-		},
-		get sortOrder() {
-			return sortOrder;
-		},
-		get filter() {
-			return filter;
-		},
-		set filter(v: ActressFilter | '') {
-			filter = v;
-			offset = 0;
-		},
-		hydrateSortPreferences,
-		get editingId() {
-			return editingId;
-		},
-		get form() {
-			return form;
-		},
-		set form(v: ActressForm) {
-			form = v;
-		},
-		get formError() {
-			return formError;
-		},
-		get selectedIds() {
-			return selectedIds;
-		},
-		get actresses() {
-			return actresses;
-		},
-		get total() {
-			return total;
-		},
-		get loading() {
-			return loading;
-		},
-		get error() {
-			return error;
-		},
-		get isRefreshing() {
-			return isRefreshing;
-		},
-		get saveActressMutation() {
-			return saveActressMutation;
-		},
-		get deleteActressMutation() {
-			return deleteActressMutation;
-		},
-		get showMergeModal() {
-			return showMergeModal;
-		},
-		set showMergeModal(v: boolean) {
-			if (mergeInFlight || mergeActressMutation.isPending) return;
-			if (!v) {
-				closeMergeModal();
-				return;
-			}
-			showMergeModal = v;
-		},
-		get mergePrimaryId() {
-			return mergePrimaryId;
-		},
-		set mergePrimaryId(v: number | null) {
-			if (mergeInFlight || mergeActressMutation.isPending) return;
-			mergePrimaryId = v;
-		},
-		get mergeSourceQueue() {
-			return mergeSourceQueue;
-		},
-		get mergeCurrentSourceId() {
-			return mergeCurrentSourceId;
-		},
-		get mergePolicy() {
-			return mergePolicy;
-		},
-		get mergeResolutions() {
-			return mergeResolutions;
-		},
-		set mergeResolutions(v: Record<string, ActressMergeResolution>) {
-			if (mergeInFlight || mergeActressMutation.isPending) return;
-			mergeResolutions = v;
-		},
-		get mergeSummary() {
-			return mergeSummary;
-		},
-		get mergePreview() {
-			return mergePreview;
-		},
-		get mergePreviewQuery() {
-			return mergePreviewQuery;
-		},
-		get mergePending() {
-			return mergeInFlight || mergeActressMutation.isPending;
-		},
-		get mergeActressMutation() {
-			return mergeActressMutation;
-		},
-		get currentPage() {
-			return currentPage;
-		},
-		get totalPages() {
-			return totalPages;
-		},
-		get canGoPrev() {
-			return canGoPrev;
-		},
-		get canGoNext() {
-			return canGoNext;
-		},
-		itemDelay,
-		emptyForm,
-		getDisplayName,
-		getActressLabelByID,
-		isSelected,
-		toggleSelection,
-		selectCurrentPage,
-		clearSelection,
-		resetForm,
-		startEdit,
-		saveActress,
-		removeActress,
-		applySearch,
-		clearSearch,
-		toggleSortOrder,
-		prevPage,
-		nextPage,
-		closeMergeModal,
-		startMergeSelected,
-		resetMergeQueueAndPreview,
-		formatMergeValue,
-		setResolution,
-		setMergePolicy,
-		applyCurrentMerge,
-		skipCurrentMerge,
-		refresh,
-	};
+	);
+	return defineAccessors(base, {
+		queryInput: [() => queryInput, (v: string) => (queryInput = v)],
+		viewMode: [() => viewMode, (v: 'cards' | 'compact' | 'table') => (viewMode = v)],
+		sortBy: [
+			() => sortBy,
+			(v: string) => {
+				sortBy = v as typeof sortBy;
+				applySort();
+			},
+		],
+		filter: [
+			() => filter,
+			(v: ActressFilter | '') => {
+				filter = v;
+				offset = 0;
+			},
+		],
+		form: [() => form, (v: ActressForm) => (form = v)],
+		showMergeModal: [
+			() => showMergeModal,
+			(v: boolean) => {
+				if (mergeInFlight || mergeActressMutation.isPending) return;
+				if (!v) closeMergeModal();
+				else showMergeModal = v;
+			},
+		],
+		mergePrimaryId: [
+			() => mergePrimaryId,
+			(v: number | null) => {
+				if (!mergeInFlight && !mergeActressMutation.isPending) mergePrimaryId = v;
+			},
+		],
+		mergeResolutions: [
+			() => mergeResolutions,
+			(v: Record<string, ActressMergeResolution>) => {
+				if (!mergeInFlight && !mergeActressMutation.isPending) mergeResolutions = v;
+			},
+		],
+	});
 }

@@ -79,19 +79,11 @@
 		japanese_name: '',
 		thumb_url: ''
 	});
-	// Original thumbnail of the row being edited, used to decide whether the user
-	// actually changed the field (explicit intent travels with the save).
 	let originalThumbURL = $state('');
-	// Only the existing row opened for editing can retain legacy name shapes.
-	// Keep this separate from the mutable draft and catalog search selection.
 	let originalActress: Actress | null = null;
 
-	// Whether the thumbnail preview failed to load for the current URL. Reset
-	// whenever the URL changes so a corrected URL re-fetches instead of staying
-	// hidden by a stale onerror (display:none) from a prior failed URL.
 	let thumbPreviewError = $state(false);
 
-	// Autocomplete state
 	let searchQuery = $state('');
 	let searchResults = $state<Actress[]>([]);
 	let showSearchResults = $state(false);
@@ -99,10 +91,6 @@
 	let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 	let searchRequestId = 0;
 
-	// Alias group for the actress currently being edited. When the resolver
-	// knows more than one name for this performer (canonical + aliases), a
-	// "{m.editor_write_nfo_as()}" dropdown is shown so the user can pick which name the
-	// NFO <name> tag gets. The chosen value is written to japanese_name.
 	let aliasGroup = $state<ActressAliasGroup | null>(null);
 	let aliasGroupFetching = $state(false);
 	let aliasRequestId = 0;
@@ -191,9 +179,6 @@
 		const data = movie.credits ?? [];
 		untrack(() => {
 			const sameMovie = creditMovieKey === movieKey;
-			// The same input array is an ordinary metadata overlay, not a new
-			// credit snapshot. New arrays are authoritative even when their values
-			// equal an earlier snapshot (for example an override reverted elsewhere).
 			if (sameMovie && data === previousCredits) return;
 			const local = new Map(creditStates.map((credit) => [credit.id, credit]));
 			const drafts: Record<number, string> = {};
@@ -208,16 +193,11 @@
 				const version = overrideDraftVersions[credit.id] ?? 0;
 				if (sameCredit) {
 					const cleanVersion = cleanDraftVersions[credit.id] ?? 0;
-					// Input can return to the old baseline while a write is pending.
-					// Revisions retain that newer intent even before its response arrives.
 					drafts[credit.id] = version !== cleanVersion
 						? (overrideDrafts[credit.id] ?? '')
 						: (next.override_name ?? '');
 					cleanVersions[credit.id] = cleanVersion;
 					const failed = creditUpdateErrors[credit.id];
-					// A lost response can report failure after the write reached the
-					// server. Confirm the attempted state, not the current draft, which
-					// the user may already have edited again.
 					errors[credit.id] = failed && !matchesCreditOverride(next, failed)
 						? failed
 						: undefined;
@@ -236,8 +216,6 @@
 				}
 				return next;
 			});
-			// Movie/credit identity changes discard drafts; ordinary updates rebase
-			// clean values and leave an open, dirty movie-specific editor intact.
 			if (!keepExpanded) expandedCreditID = null;
 			overrideDrafts = drafts;
 			cleanDraftVersions = cleanVersions;
@@ -247,20 +225,11 @@
 		});
 	});
 
-	// Reset the thumbnail preview error whenever the URL being edited changes
-	// (including when the editor opens on a different actress). Without this,
-	// a previously-failed URL leaves the preview <img> hidden via a stale
-	// onerror display:none, so correcting the URL does not re-fetch.
 	$effect(() => {
 		editingActress.thumb_url;
 		thumbPreviewError = false;
 	});
 
-	// Fetch the alias group for the actress being edited, keyed on a
-	// name-form-agnostic lookup (Japanese name preferred, else romanized
-	// "First Last"). The dropdown only renders when the group has >1 name, so a
-	// silent no-op for actresses with no known aliases is fine. Stale requests
-	// are discarded via aliasRequestId.
 	async function fetchAliasGroup(name: string) {
 		const requestId = ++aliasRequestId;
 		const trimmed = name.trim();
@@ -287,15 +256,8 @@
 		}
 	}
 
-	// Debounce the alias fetch so manual typing does not hit the API per
-	// keystroke.
 	let aliasDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 	$effect(() => {
-		// Name-form-agnostic lookup: prefer the Japanese name, fall back to the
-		// romanized "First Last" form so an actress with only romanized names can
-		// still resolve a known alias group. The chosen alias is always written
-		// back to japanese_name (the NFO <name> source), regardless of which form
-		// matched — see the select onchange below.
 		const jp = (editingActress.japanese_name ?? '').trim();
 		const first = (editingActress.first_name ?? '').trim();
 		const last = (editingActress.last_name ?? '').trim();
@@ -304,13 +266,6 @@
 			aliasGroup = null;
 			return;
 		}
-		// Skip the refetch when the name is already part of the loaded group:
-		// the select onchange writes to japanese_name, so without this guard
-		// picking an alias would re-fire the effect, briefly hide the select
-		// behind "{m.editor_checking_aliases()}", and make a redundant network call.
-		// This holds for both forms: the matched lookup name is always present in
-		// the returned group (canonical + its aliases), so once it's loaded the
-		// guard short-circuits further fetches for that name.
 		if (aliasGroup && aliasGroup.names.includes(name)) return;
 		if (aliasDebounceTimer) { clearTimeout(aliasDebounceTimer); aliasDebounceTimer = null; }
 		aliasDebounceTimer = setTimeout(() => fetchAliasGroup(name), 300);
@@ -319,11 +274,6 @@
 		};
 	});
 
-	// Debounced copy of the thumbnail URL used ONLY for the preview <img src>
-	// and its {#if}/fallback, so rapid typing does not re-fetch per keystroke.
-	// The input stays bound to the live editingActress.thumb_url, and the
-	// error-reset $effect above still tracks the LIVE URL (clears immediately),
-	// so a corrected URL re-fetches once typing pauses.
 	let thumbPreviewSrc = $state('');
 	let thumbDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 	$effect(() => {
@@ -338,7 +288,6 @@
 		};
 	});
 
-	// Helper to get full name
 	function getFullName(actress: Actress): string {
 		return formatActressName(actress, { firstNameOrder, japaneseNames });
 	}
@@ -386,8 +335,6 @@
 			return;
 		}
 
-		// Existing identities can occupy only one cast row. Keep the draft open
-		// rather than replacing another row or persisting a duplicate identity.
 		if (editingActress.id && editingActress.id > 0 && cast.some(
 			(actress, index) => index !== editingIndex && actress.id === editingActress.id
 		)) {
@@ -424,38 +371,28 @@
 		searchResults = [];
 	}
 
-	// Load all actresses on modal open
 	async function loadAllActresses() {
 		await searchActresses('');
 	}
 
-	// Select an actress from search results
 	function selectActressFromSearch(actress: Actress) {
 		editingActress = { ...actress };
-		// Re-baseline the thumbnail comparison against the SELECTED actress: the
-		// editor may have opened on a different row whose thumb_url would
-		// otherwise stay the baseline, and restoring the selected actress's own
-		// thumbnail would still be flagged as an edit — submitting an
-		// unnecessary shared-identity thumbnail write on save.
 		originalThumbURL = actress.thumb_url ?? '';
 		searchQuery = getFullName(actress); // Show selected name in input
 		showSearchResults = false;
 	}
 
-	// Handle input focus
 	function handleSearchFocus() {
 		showSearchResults = true;
 		if (searchDebounceTimer) { clearTimeout(searchDebounceTimer); searchDebounceTimer = null; }
 		searchActresses(searchQuery);
 	}
 
-	// Handle input blur (with delay to allow click on dropdown)
 	function handleSearchBlur() {
 		setTimeout(() => {
 			showSearchResults = false;
 		}, 200);
 	}
-
 
 	function creditForActress(actress: Actress): MovieCredit | undefined {
 		if (typeof actress.id !== 'number') return undefined;
@@ -475,8 +412,6 @@
 		if (version === attempt.draftVersion) {
 			overrideDrafts = { ...overrideDrafts, [creditID]: attempt.name };
 		}
-		// Newer input that exactly matches the confirmed value is now clean.
-		// Other newer text, including a name typed during Clear, stays dirty.
 		if ((overrideDrafts[creditID] ?? '') === attempt.name) {
 			cleanDraftVersions[creditID] = version;
 		}
@@ -521,14 +456,10 @@
 			await apiClient.updateCreditOverride(credit.id, name, !clear);
 			if (!isCurrent()) return;
 			delete pendingCreditOverrides[credit.id];
-			// Change only this row: other requests may already have acknowledged
-			// sibling overrides while the parent refresh is still pending/failed.
 			creditStates = creditStates.map((item) =>
 				item.id === credit.id ? { ...item, override_name: name, user_override: !clear } : item
 			);
 			acceptPersistedDraft(credit.id, attempt);
-			// This endpoint is already persisted. Refresh the authoritative batch result
-			// instead of adding it to the parent's pending movie-edit overlay.
 			if (!operation) await onPersisted?.(movieContentId);
 		} catch (error) {
 			failure = error ?? new Error(m.editor_movie_name_update_failed());
@@ -585,8 +516,6 @@
 		const rawSource = primaryKey ? actressSources[primaryKey] : undefined;
 		if (rawSource) return sourceText(rawSource);
 
-		// Fallback checks for alternate name-key combinations when backend/frontend
-		// normalization differs slightly after user edits.
 		const altKeys = [
 			`name:${normalizeName(actress.japanese_name)}`,
 			`name:${normalizeName(`${actress.first_name || ''} ${actress.last_name || ''}`)}`,
@@ -724,7 +653,6 @@
 							{/if}
 						</div>
 
-
 						{#if credit?.id}
 							<div class="space-y-2 border-t pt-2">
 								{#if credit.user_override}
@@ -820,14 +748,12 @@
 	{/if}
 </div>
 
-<!-- Edit/Add Actress Modal -->
 <Modal
 	show={showEditModal}
 	maxWidthClass="max-w-2xl"
 	ariaLabelledBy="actress-editor-modal-title"
 >
 	<Card class="w-full flex flex-col max-h-[90vh]">
-			<!-- Header -->
 			<div class="p-6 border-b flex items-center justify-between">
 				<h2 id="actress-editor-modal-title" class="text-xl font-bold">
 					{editingIndex !== null ? m.editor_edit_actress() : m.editor_add_actress()}
@@ -839,9 +765,7 @@
 				</Button>
 			</div>
 
-			<!-- Body -->
 			<div class="flex-1 overflow-auto p-6 space-y-4">
-				<!-- Search Section -->
 				<div class="space-y-2">
 					<label class="text-sm font-medium flex items-center gap-2">
 						<Search class="h-4 w-4" />
@@ -913,7 +837,6 @@
 				</div>
 
 				<div class="grid md:grid-cols-2 gap-6">
-					<!-- Left: Form -->
 					<div class="space-y-4">
 						<div>
 							<label class="text-sm font-medium mb-1 block" for="actress-first-name">{m.editor_first_name()}</label>
@@ -989,13 +912,9 @@
 						</div>
 					</div>
 
-					<!-- Right: Preview -->
 					<div>
 						<span class="text-sm font-medium mb-1 block">{m.editor_preview()}</span>
 						<Card class="p-3">
-							<!-- Preview hides via {#if}+thumbPreviewError (unmounts the element),
-							     not the HTML [hidden] attr. If changed to hidden=, avoid Tailwind
-							     'block'/'flex' on this <img> — display utilities override [hidden]. -->
 							{#if thumbPreviewSrc && !thumbPreviewError}
 								<img
 									src={thumbPreviewSrc}
@@ -1023,7 +942,6 @@
 				</div>
 			</div>
 
-			<!-- Footer -->
 			<div class="p-6 border-t flex items-center justify-end gap-3">
 				<Button variant="outline" onclick={cancelEdit}>
 					{#snippet children()}Cancel{/snippet}

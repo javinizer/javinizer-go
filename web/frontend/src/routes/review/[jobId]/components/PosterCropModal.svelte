@@ -44,8 +44,6 @@
 		onMaxPosterHeightChange
 	}: Props = $props();
 
-	// Input field shows the config value when maxPosterHeight is null
-	// (meaning "use config default"). User-typed values override it.
 	let maxPosterHeightInput = $derived(maxPosterHeight ?? configMaxPosterHeight);
 
 	let preview = $derived(computeCropPreview(cropBox, maxPosterHeightInput));
@@ -120,7 +118,6 @@
 
 				<div class="p-4 border-t flex flex-col gap-3">
 					<div class="flex items-center justify-between gap-4 text-xs">
-						<!-- Live output preview -->
 						<div class="flex items-center gap-3 text-muted-foreground">
 							<span>{m.review_output_label()}</span>
 							<code class="px-1.5 py-0.5 rounded bg-muted text-foreground">
@@ -140,7 +137,6 @@
 							{/if}
 						</div>
 
-						<!-- Max poster height input -->
 						<div class="flex items-center gap-2">
 							<label for="max-poster-height" class="text-muted-foreground whitespace-nowrap">
 								{m.review_max_poster_height()}

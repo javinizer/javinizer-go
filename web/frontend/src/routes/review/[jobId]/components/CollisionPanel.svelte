@@ -38,7 +38,6 @@
 		enabled: !!movieContentId
 	}));
 
-	// A failed refetch retains cached data. Never present those rows as current, actionable conflicts.
 	let openCollisions = $derived(
 		collisionsQuery.isFetching || collisionsQuery.isError ? [] : (collisionsQuery.data?.collisions ?? [])
 	);
@@ -95,7 +94,6 @@
 			await onResolved(refreshed?.collisions.length ?? 0, variables.movieContentId);
 		},
 		onSettled: async (_data, error, variables) => {
-			// A stale collision (409) still needs an authoritative review refresh.
 			await variables.operation?.finish(error instanceof ApiError && error.status === 409 ? undefined : error);
 		}
 	}));

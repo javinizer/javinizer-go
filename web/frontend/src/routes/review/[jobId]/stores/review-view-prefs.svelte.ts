@@ -11,70 +11,55 @@ function urlParamToViewMode(param: string | null): ReviewViewMode | null {
 	return null;
 }
 
-export function createReviewViewPrefs() {
-	let showFieldScraperSources = $state(false);
-	let viewMode = $state<ReviewViewMode>('detail');
-	let viewModeInitialized = $state(false);
+class ReviewViewPrefs {
+	showFieldScraperSources = $state(false);
+	viewMode = $state<ReviewViewMode>('detail');
+	viewModeInitialized = $state(false);
 
-	$effect(() => {
-		if (!browser) return;
-		localStorage.setItem(
-			SHOW_FIELD_SCRAPER_SOURCES_KEY,
-			showFieldScraperSources ? 'true' : 'false',
-		);
-	});
+	constructor() {
+		$effect(() => {
+			if (!browser) return;
+			localStorage.setItem(
+				SHOW_FIELD_SCRAPER_SOURCES_KEY,
+				this.showFieldScraperSources ? 'true' : 'false',
+			);
+		});
+		$effect(() => {
+			if (!browser || !this.viewModeInitialized) return;
+			localStorage.setItem(VIEW_MODE_KEY, this.viewMode);
+		});
+	}
 
-	$effect(() => {
+	initFromStorage = (defaultReviewView: string | undefined) => {
 		if (!browser) return;
-		if (!viewModeInitialized) return;
-		localStorage.setItem(VIEW_MODE_KEY, viewMode);
-	});
-
-	function initFromStorage(defaultReviewView: string | undefined) {
-		if (!browser) return;
-		showFieldScraperSources = localStorage.getItem(SHOW_FIELD_SCRAPER_SOURCES_KEY) === 'true';
+		this.showFieldScraperSources = localStorage.getItem(SHOW_FIELD_SCRAPER_SOURCES_KEY) === 'true';
 		const savedViewMode = localStorage.getItem(VIEW_MODE_KEY);
 		const urlViewMode = urlParamToViewMode(
 			new URL(window.location.href).searchParams.get(VIEW_URL_PARAM),
 		);
 		if (urlViewMode) {
-			viewMode = urlViewMode;
+			this.viewMode = urlViewMode;
 		} else if (
 			savedViewMode === 'grid-cover' ||
 			savedViewMode === 'grid-poster' ||
 			savedViewMode === 'grid'
 		) {
-			viewMode = savedViewMode === 'grid' ? 'grid-poster' : savedViewMode;
+			this.viewMode = savedViewMode === 'grid' ? 'grid-poster' : savedViewMode;
 		} else {
 			const cfgDefault = defaultReviewView ?? 'grid-poster';
 			if (cfgDefault === 'grid-cover' || cfgDefault === 'grid-poster' || cfgDefault === 'detail') {
-				viewMode = cfgDefault;
+				this.viewMode = cfgDefault;
 			} else {
 				console.warn(
 					`Invalid webui.default_review_view value "${cfgDefault}", falling back to "grid-poster"`,
 				);
-				viewMode = 'grid-poster';
+				this.viewMode = 'grid-poster';
 			}
 		}
-		viewModeInitialized = true;
-	}
-
-	return {
-		get showFieldScraperSources() {
-			return showFieldScraperSources;
-		},
-		set showFieldScraperSources(v: boolean) {
-			showFieldScraperSources = v;
-		},
-		get viewMode() {
-			return viewMode;
-		},
-		set viewMode(v: ReviewViewMode) {
-			viewMode = v;
-		},
-		get viewModeInitialized() {
-			return viewModeInitialized;
-		},
-		initFromStorage,
+		this.viewModeInitialized = true;
 	};
+}
+
+export function createReviewViewPrefs() {
+	return new ReviewViewPrefs();
 }

@@ -56,9 +56,6 @@
 	}
 
 	function openBrowser() {
-		// Start at the typed path, else the first allowed dir, else the user's
-		// home (~) — a useful default when the allowlist is empty (first-time
-		// setup) rather than '/' which buries videos folders several levels deep.
 		browserInitialPath = newDir.trim() || whitelistPaths[0] || '~';
 		browserPath = browserInitialPath;
 		showBrowser = true;

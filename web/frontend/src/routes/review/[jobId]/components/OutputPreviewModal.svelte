@@ -27,9 +27,6 @@
 		show = false;
 	}
 
-	// Map raw API enums to localized labels — the preview must never print
-	// tokens like `prefer-nfo` or label every override "Force overwrite".
-	// Unknown/future values render raw (identifiable) rather than hidden.
 	const nfoLabels: Record<string, () => string> = {
 		write: m.browse_plan_nfo_write,
 		skip: m.browse_plan_nfo_skip

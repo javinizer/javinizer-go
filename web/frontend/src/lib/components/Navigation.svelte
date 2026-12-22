@@ -92,13 +92,11 @@
 >
 	<div class="container mx-auto px-4">
 		<div class="flex items-center justify-between h-16">
-			<!-- Logo -->
 			<a href="/" class="flex shrink-0 items-center gap-2 font-bold text-xl transition-opacity duration-200 hover:opacity-80">
 				<Film class="h-6 w-6 text-primary" />
 				<span class="hidden sm:inline">{m.nav_app_name()}</span>
 			</a>
 
-			<!-- Nav Links -->
 			<div class="min-w-0 flex items-center gap-1">
 				<div class="min-w-0 flex items-center gap-1 overflow-x-auto">
 				{#each navItems as item}
@@ -117,17 +115,6 @@
 
 				</div>
 
-				<!-- Update available indicator (hidden when up-to-date / disabled).
-				Browser-only: UpdateIndicator uses TanStack Query (useQueryClient),
-				which requires a QueryClientProvider. The SSR branch of +layout.svelte
-				renders Navigation without a provider, so mounting this during SSR
-				would throw. The indicator is an interactive, API-polling widget with
-				no SSR value, so gating on `browser` is the correct fix.
-				The fixed-size grid cell reserves the slot pre-hydration (no layout
-				shift) and MUST stay OUTSIDE the overflow-x-auto scroll container
-				above: a non-visible overflow-x makes overflow-y compute to auto, so
-				the indicator's absolute popover would be clipped into the nav's
-				scroll area and render "inline" instead of overlaying the page. -->
 				<div class="grid h-10 w-10 shrink-0 place-items-center">
 					{#if browser}<UpdateIndicator />{/if}
 				</div>
@@ -143,7 +130,6 @@
 					<Github class="h-4 w-4" />
 				</a>
 
-				<!-- Settings & Logs dropdown -->
 				<div class="relative shrink-0" data-submenu>
 					<button
 						type="button"

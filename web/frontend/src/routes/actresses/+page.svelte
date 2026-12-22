@@ -219,41 +219,23 @@
 					</div>
 				{:else}
 					{#key store.viewMode}
+						{@const viewProps = {
+							actresses: store.actresses,
+							itemDelay: store.itemDelay,
+							getDisplayName: (actress: (typeof store.actresses)[number]) => store.getDisplayName(actress, firstNameOrder, japaneseNames),
+							isSelected: store.isSelected,
+							onToggleSelection: store.toggleSelection,
+							onStartEdit: store.startEdit,
+							onRemoveActress: (actress: (typeof store.actresses)[number]) => store.removeActress(actress, firstNameOrder, japaneseNames),
+							deletePending: store.deleteActressMutation.isPending,
+						}}
 						<div in:scale|local={{ start: 0.98, duration: 180, easing: quintOut }} out:fade|local={{ duration: 120 }}>
 							{#if store.viewMode === 'cards'}
-								<ActressCardsView
-									actresses={store.actresses}
-									selectedIds={store.selectedIds}
-									itemDelay={store.itemDelay}
-									getDisplayName={(actress) => store.getDisplayName(actress, firstNameOrder, japaneseNames)}
-									isSelected={store.isSelected}
-									onToggleSelection={store.toggleSelection}
-									onStartEdit={store.startEdit}
-									onRemoveActress={(actress) => store.removeActress(actress, firstNameOrder, japaneseNames)}
-									deletePending={store.deleteActressMutation.isPending}
-								/>
+								<ActressCardsView {...viewProps} selectedIds={store.selectedIds} />
 							{:else if store.viewMode === 'compact'}
-								<ActressCompactView
-									actresses={store.actresses}
-									itemDelay={store.itemDelay}
-									getDisplayName={(actress) => store.getDisplayName(actress, firstNameOrder, japaneseNames)}
-									isSelected={store.isSelected}
-									onToggleSelection={store.toggleSelection}
-									onStartEdit={store.startEdit}
-									onRemoveActress={(actress) => store.removeActress(actress, firstNameOrder, japaneseNames)}
-									deletePending={store.deleteActressMutation.isPending}
-								/>
+								<ActressCompactView {...viewProps} />
 							{:else}
-								<ActressTableView
-									actresses={store.actresses}
-									itemDelay={store.itemDelay}
-									getDisplayName={(actress) => store.getDisplayName(actress, firstNameOrder, japaneseNames)}
-									isSelected={store.isSelected}
-									onToggleSelection={store.toggleSelection}
-									onStartEdit={store.startEdit}
-									onRemoveActress={(actress) => store.removeActress(actress, firstNameOrder, japaneseNames)}
-									deletePending={store.deleteActressMutation.isPending}
-								/>
+								<ActressTableView {...viewProps} />
 							{/if}
 						</div>
 					{/key}

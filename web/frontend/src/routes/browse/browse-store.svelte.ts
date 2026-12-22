@@ -5,6 +5,7 @@ import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 import { apiClient } from '$lib/api/client';
 import { getErrorMessage } from '$lib/utils';
 import { toastStore } from '$lib/stores/toast';
+import { defineAccessors, defineGetters } from '$lib/stores/reactive';
 import { startJob } from '$lib/stores/background-job.svelte';
 import { goto } from '$app/navigation';
 import {
@@ -891,158 +892,72 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 		}
 	}
 
-	return {
-		get selectedFiles() {
-			return selectedFiles;
+	const base = defineGetters(
+		{
+			folderSelection,
+			movieIds,
+			closeOptionsPanel,
+			handleOptionsKeydown,
+			clearSelection,
+			setNFOOutput,
+			setMediaPolicy,
+			choosePreset,
+			chooseScalar,
+			chooseArray,
+			handleFileSelect,
+			handleBrowserPathChange,
+			profileSectionLabel,
+			handleProfileChange,
+			autoSelect,
+			rememberMovieIds,
+			removeFiles,
+			continueToManual,
+			startBatchScrape,
+			openDestinationBrowser,
+			handleDestinationSelect,
+			handleDestinationPathChange,
+			setDestinationPath,
+			confirmDestination,
+			cancelDestination,
+			resetDirectories,
 		},
-		set selectedFiles(v: string[]) {
-			selectedFiles = v;
+		{
+			scraping: () => scraping,
+			scanning: () => scanning,
+			initialPath: () => initialPath,
+			showDestinationBrowser: () => showDestinationBrowser,
+			tempDestinationPath: () => tempDestinationPath,
+			browserReset: () => browserReset,
+			activeInitialBrowse: () => activeInitialBrowse,
+			selectedProfileId: () => selectedProfileId,
+			profiles: () => profiles,
+			selectedProfile: () => selectedProfile,
+			config: () => config,
+			availableScrapers: () => availableScrapers,
+			pathInitialized: () => pathInitialized,
+			applyPlan: () => (planReady ? applyPlan : null),
+			planMigrationWarning: () => planMigrationWarning,
+			planReady: () => planReady,
+			planErrors: () => planErrors,
+			planSummary: () => planSummary,
+			planDigest: () => planDigest,
+			destinationMatchesSource: () => destinationMatchesSource,
 		},
-		get scraping() {
-			return scraping;
-		},
-		get forceRefresh() {
-			return forceRefresh;
-		},
-		set forceRefresh(v: boolean) {
-			forceRefresh = v;
-		},
-		get scanning() {
-			return scanning;
-		},
-		get recursiveScan() {
-			return recursiveScan;
-		},
-		set recursiveScan(v: boolean) {
-			recursiveScan = v;
-		},
-		folderSelection,
-		movieIds,
-		get initialPath() {
-			return initialPath;
-		},
-		get destinationPath() {
-			return destinationPath;
-		},
-		set destinationPath(v: string) {
-			destinationPath = v;
-		},
-		get showDestinationBrowser() {
-			return showDestinationBrowser;
-		},
-		get tempDestinationPath() {
-			return tempDestinationPath;
-		},
-		get browserReset() {
-			return browserReset;
-		},
-		get activeInitialBrowse() {
-			return activeInitialBrowse;
-		},
-		get selectedProfileId() {
-			return selectedProfileId;
-		},
-		get profiles() {
-			return profiles;
-		},
-		get selectedProfile() {
-			return selectedProfile;
-		},
-		get config() {
-			return config;
-		},
-		get availableScrapers() {
-			return availableScrapers;
-		},
-		get showOfflineEvidence() {
-			return showOfflineEvidence;
-		},
-		set showOfflineEvidence(v: boolean) {
-			showOfflineEvidence = v;
-		},
-		get selectedScrapers() {
-			return selectedScrapers;
-		},
-		set selectedScrapers(v: string[]) {
-			selectedScrapers = v;
-		},
-		get showScraperSelector() {
-			return showScraperSelector;
-		},
-		set showScraperSelector(v: boolean) {
-			showScraperSelector = v;
-		},
-		get pathInitialized() {
-			return pathInitialized;
-		},
-		get showOptionsPanel() {
-			return showOptionsPanel;
-		},
-		set showOptionsPanel(v: boolean) {
-			showOptionsPanel = v;
-		},
-		get manualScrapeMode() {
-			return manualScrapeMode;
-		},
-		set manualScrapeMode(v: boolean) {
-			manualScrapeMode = v;
-		},
-		get applyPlan() {
-			return planReady ? applyPlan : null;
-		},
-		get selectedVideoOperation() {
-			return selectedVideoOperation;
-		},
-		set selectedVideoOperation(v: VideoOperation | null) {
-			selectedVideoOperation = v;
-		},
-		get planMigrationWarning() {
-			return planMigrationWarning;
-		},
-		get planExpanded() {
-			return planExpanded;
-		},
-		set planExpanded(v: boolean) {
-			planExpanded = v;
-		},
-		get planReady() {
-			return planReady;
-		},
-		get planErrors() {
-			return planErrors;
-		},
-		get planSummary() {
-			return planSummary;
-		},
-		get planDigest() {
-			return planDigest;
-		},
-		get destinationMatchesSource() {
-			return destinationMatchesSource;
-		},
-		closeOptionsPanel,
-		handleOptionsKeydown,
-		clearSelection,
-		setNFOOutput,
-		setMediaPolicy,
-		choosePreset,
-		chooseScalar,
-		chooseArray,
-		handleFileSelect,
-		handleBrowserPathChange,
-		profileSectionLabel,
-		handleProfileChange,
-		autoSelect,
-		rememberMovieIds,
-		removeFiles,
-		continueToManual,
-		startBatchScrape,
-		openDestinationBrowser,
-		handleDestinationSelect,
-		handleDestinationPathChange,
-		setDestinationPath,
-		confirmDestination,
-		cancelDestination,
-		resetDirectories,
-	};
+	);
+	return defineAccessors(base, {
+		selectedFiles: [() => selectedFiles, (v: string[]) => (selectedFiles = v)],
+		forceRefresh: [() => forceRefresh, (v: boolean) => (forceRefresh = v)],
+		recursiveScan: [() => recursiveScan, (v: boolean) => (recursiveScan = v)],
+		destinationPath: [() => destinationPath, (v: string) => (destinationPath = v)],
+		showOfflineEvidence: [() => showOfflineEvidence, (v: boolean) => (showOfflineEvidence = v)],
+		selectedScrapers: [() => selectedScrapers, (v: string[]) => (selectedScrapers = v)],
+		showScraperSelector: [() => showScraperSelector, (v: boolean) => (showScraperSelector = v)],
+		showOptionsPanel: [() => showOptionsPanel, (v: boolean) => (showOptionsPanel = v)],
+		manualScrapeMode: [() => manualScrapeMode, (v: boolean) => (manualScrapeMode = v)],
+		selectedVideoOperation: [
+			() => selectedVideoOperation,
+			(v: VideoOperation | null) => (selectedVideoOperation = v),
+		],
+		planExpanded: [() => planExpanded, (v: boolean) => (planExpanded = v)],
+	});
 }

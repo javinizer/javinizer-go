@@ -1,11 +1,5 @@
 import type { FileInfo } from '$lib/api/types';
 
-/**
- * Drop missing direct-child file selections after listing a directory, leaving
- * selections from other directories and nested scans untouched. Keep the existing
- * textual path comparison: trim trailing separators, but do not canonicalize
- * roots, separator styles, or case.
- */
 export function pruneStaleFileSelections(
 	selectedFiles: readonly string[],
 	currentDirectory: string,

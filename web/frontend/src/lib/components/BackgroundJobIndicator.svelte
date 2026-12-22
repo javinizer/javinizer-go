@@ -29,16 +29,6 @@
 	let job = $derived(jobQuery.data ?? null);
 	let expanded = $state(false);
 
-	// WS-driven live progress. The bar is driven from the enriched WS messages
-	// (real-time, same source as Home/ProgressModal) via computeJobProgress; the
-	// REST polling query (createBatchJobPollingQuery) is kept as hydration for
-	// the initial render (before any WS message) and to recover on WS reconnect
-	// (WS is ephemeral, last 1000 msgs). The displayed bar = WS-derived when WS
-	// has data for the job, else REST job.progress. This makes the live display
-	// WS-driven (consistent) without losing initial/reconnect state. Authoritative
-	// totals come from the latest WS message carrying total_files (stamped by
-	// batch.stampJobCounts) — NEVER inferred from message counts (iter-6 MAJOR,
-	// revert 30e6e53f).
 	const wsState = $derived($websocketStore);
 	const messagesByFile = $derived(wsState.messagesByFile[jobId] || {});
 
@@ -46,14 +36,12 @@
 
 	const hasWSData = $derived(Object.keys(messagesByFile).length > 0 || wsCounts !== null);
 
-	// Prefer WS counts when available; fall back to REST for hydration/reconnect.
 	const displayTotal = $derived(wsCounts?.totalFiles ?? job?.total_files ?? 0);
 	const displayCompleted = $derived(wsCounts?.completed ?? job?.completed ?? 0);
 	const displayFailed = $derived(wsCounts?.failed ?? job?.failed ?? 0);
 
 	const liveProgress = $derived.by(() => {
 		if (!hasWSData) {
-			// No WS data for this job yet (initial render / WS reconnect): REST hydrates.
 			return job?.progress ?? 0;
 		}
 		let isRunning = Object.values(messagesByFile).some((m) => !isTerminalStatus(m.status));

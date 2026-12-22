@@ -9,6 +9,7 @@ import type {
 	Scraper,
 } from '$lib/api/types';
 import { toastStore } from '$lib/stores/toast';
+import { defineAccessors, defineGetters } from '$lib/stores/reactive';
 import * as m from '$lib/paraglide/messages';
 
 export interface ReviewProfileStoreDeps {
@@ -176,36 +177,25 @@ export function createReviewProfileStore(deps: ReviewProfileStoreDeps) {
 		suggestedProfileDestination = null;
 	}
 
-	return {
-		get profiles() {
-			return profiles;
+	const base = defineGetters(
+		{
+			invalidateScrapersIfProfileChanged,
+			ensureScrapersForActiveProfile,
+			swapProfile,
+			useSuggestedProfileDestination,
+			dismissSuggestedProfileDestination,
+			resetForJob,
 		},
-		get config() {
-			return config;
+		{
+			profiles: () => profiles,
+			config: () => config,
+			completenessConfig: () => completenessConfig,
+			swappingProfile: () => swappingProfile,
+			suggestedProfileDestination: () => suggestedProfileDestination,
+			profileSwapDisabled: () => profileSwapDisabled,
 		},
-		get completenessConfig() {
-			return completenessConfig;
-		},
-		get availableScrapers() {
-			return availableScrapers;
-		},
-		set availableScrapers(v: Scraper[]) {
-			availableScrapers = v;
-		},
-		get swappingProfile() {
-			return swappingProfile;
-		},
-		get suggestedProfileDestination() {
-			return suggestedProfileDestination;
-		},
-		get profileSwapDisabled() {
-			return profileSwapDisabled;
-		},
-		invalidateScrapersIfProfileChanged,
-		ensureScrapersForActiveProfile,
-		swapProfile,
-		useSuggestedProfileDestination,
-		dismissSuggestedProfileDestination,
-		resetForJob,
-	};
+	);
+	return defineAccessors(base, {
+		availableScrapers: [() => availableScrapers, (v: Scraper[]) => (availableScrapers = v)],
+	});
 }

@@ -40,9 +40,7 @@ export function removeStoredOverlayPaths(storageKey: string, paths: string[]) {
 		} else {
 			sessionStorage.setItem(storageKey, JSON.stringify(parsed));
 		}
-	} catch {
-		// Storage may be unavailable or malformed. Leave it intact for recovery.
-	}
+	} catch {}
 }
 
 export function persistStoredEditedMovies(

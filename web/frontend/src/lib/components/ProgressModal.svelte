@@ -95,26 +95,15 @@
 	const wsState = $derived($websocketStore);
 	const messagesByFile = $derived(wsState.messagesByFile[jobId] || {});
 
-	// Authoritative job-level counts: prefer the latest WS message carrying them
-	// (WS-driven); fall back to the REST-polled job. Used for the header counts so
-	// they don't contradict the WS-driven bar (liveProgress) before the REST poll
-	// resolves. See batch.stampJobCounts.
 	const wsCounts = $derived(selectLatestJobCounts(wsState.messages, jobId));
 	const displayTotal = $derived(wsCounts?.totalFiles ?? job?.total_files ?? 0);
 	const displayFinished = $derived((wsCounts?.completed ?? job?.completed ?? 0) + (wsCounts?.failed ?? job?.failed ?? 0));
 	const latestMessage = $derived.by(() => {
-		// Select the latest per-file message by arrival order (the WS store
-		// appends messages in order), filtered to this job. Mirrors main, which
-		// used progressMessages[progressMessages.length - 1]. Selecting by
-		// file_index would require the backend to set it; arrival order is the
-		// natural "latest" and is robust to per-file messages that omit file_index.
 		const jobMsgs = wsState.messages.filter((m) => m.job_id === jobId && m.file_path);
 		if (jobMsgs.length === 0) return null;
 		return jobMsgs[jobMsgs.length - 1];
 	});
 
-	// Reuse the header's authoritative counts for the bar, keeping the modal's
-	// REST-based running-state policy. Never infer totals from message counts.
 	const liveProgress = $derived(
 		computeJobProgress(
 			wsState.messagesByFile[jobId],
@@ -178,7 +167,6 @@
 
 <Modal show={true} maxWidthClass="max-w-3xl" ariaLabel={m.progress_title()}>
 	<Card class="w-full max-h-[85vh] overflow-hidden flex flex-col">
-		<!-- Header -->
 		<div class="flex items-center justify-between p-6 border-b">
 			<div class="flex items-center gap-3">
 				<h2 class="text-2xl font-semibold">{m.progress_title()}</h2>
@@ -196,7 +184,6 @@
 			</Button>
 		</div>
 
-		<!-- Content -->
 		<div class="flex-1 overflow-y-auto p-6 space-y-5">
 			{#if loading}
 				<p class="text-sm text-muted-foreground text-center py-6">{m.progress_loading_status()}</p>
@@ -205,7 +192,6 @@
 					<p>{error}</p>
 				</div>
 			{:else if job}
-				<!-- Progress Bar -->
 				<div class="space-y-2">
 					<div class="flex items-center justify-between text-sm">
 						<span class="font-medium">{m.progress_overall()}</span>
@@ -227,9 +213,7 @@
 					</div>
 				</div>
 
-				<!-- Unified File Feed -->
 				<div class="space-y-1.5">
-					<!-- Active Files -->
 					{#each activeFiles as result (result.file_path)}
 						<div animate:flip={{ duration: 220, easing: cubicOut }} class="active-file flex items-center gap-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-900/20 px-3 py-2.5">
 							<div class="h-2 w-2 rounded-full bg-blue-600 dark:bg-blue-400 shrink-0 animate-pulse"></div>
@@ -251,7 +235,6 @@
 						</div>
 					{/each}
 
-					<!-- Queued Files (show first 3) -->
 					{#each queuedFiles.slice(0, 3) as filePath (filePath)}
 						<div animate:flip={{ duration: 180, easing: cubicOut }} class="flex items-center gap-3 rounded-lg px-3 py-2 opacity-40">
 							<div class="h-2 w-2 rounded-full bg-muted-foreground/40 shrink-0"></div>
@@ -264,7 +247,6 @@
 						<p class="text-xs text-muted-foreground pl-5">{m.progress_more_queued({ count: queuedFiles.length - 3 })}</p>
 					{/if}
 
-					<!-- Completed Summary (collapsible) -->
 					{#if completedFiles.length > 0}
 						<button
 							onclick={() => showCompleted = !showCompleted}
@@ -293,7 +275,6 @@
 						{/if}
 					{/if}
 
-					<!-- Failed Summary (collapsible) -->
 					{#if failedFiles.length > 0}
 						<button
 							onclick={() => showFailed = !showFailed}
@@ -330,7 +311,6 @@
 					{/if}
 				</div>
 
-				<!-- Latest Progress Message (fallback) -->
 				{#if latestMessage && activeFiles.length === 0 && completedFiles.length === 0}
 					<div class="bg-accent/50 rounded-lg p-4">
 						<p class="text-sm font-medium mb-1">{m.progress_latest_update()}</p>
@@ -345,7 +325,6 @@
 			{/if}
 		</div>
 
-		<!-- Footer -->
 		<div class="flex items-center justify-between gap-3 p-6 border-t">
 			{#if job && job.status === 'running'}
 				<div></div>

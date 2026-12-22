@@ -16,24 +16,14 @@
 	const versionQuery = $derived(createVersionStatusQuery());
 	const status = $derived(versionQuery.data ?? null);
 
-	// Only surface the indicator when an update is genuinely available. Hidden
-	// when: query is pending/errored, checks are disabled (source === 'disabled'),
-	// no state yet (source === 'none'), or update_available is false. This keeps
-	// the nav clean for up-to-date / disabled / offline users.
 	const showIndicator = $derived(
 		!!status && status.update_available && status.source !== 'disabled' && status.source !== 'none'
 	);
 
 	let popoverOpen = $state(false);
 
-	// Desktop self-upgrade state. Driven by UpgradeAction's onUpgradingChange
-	// callback so this popover stays locked (no toggling/closing) while the
-	// relaunch is underway: the old window closes and a new one opens.
 	let upgrading = $state(false);
 
-	// Force a fresh check (POST /api/v1/version/check hits GitHub with the
-	// server-side rate limit/cache). Invalidates the status query on success so
-	// the indicator updates immediately.
 	const checkMutation = createMutation(() => ({
 		mutationFn: () => apiClient.checkVersion(),
 		onSuccess: (data: VersionStatusResponse) => {
@@ -81,10 +71,6 @@
 
 	const checking = $derived(checkMutation.isPending);
 
-	// Environment label + icon for the "running in" badge. The backend classifies
-	// docker/desktop/cli so the notification can tell a Docker user to `docker pull`
-	// (an in-app self-upgrade is impossible for a read-only image) instead of
-	// pointing them at a binary release asset they can't use.
 	const envBadge = $derived.by(() => {
 		switch (status?.install_environment) {
 			case 'docker':
@@ -111,8 +97,6 @@
 			class="relative flex items-center justify-center h-9 w-9 rounded-md transition-all duration-200 hover:bg-accent hover:-translate-y-px text-primary"
 		>
 			<ArrowUpCircle class="h-5 w-5" />
-			<!-- Pulsing dot: draws the eye without a full banner. Prerelease uses
-			amber, stable uses primary, matching the popover tag below. -->
 			<span
 				class="absolute top-1 right-1 h-2 w-2 rounded-full {status?.prerelease
 					? 'bg-amber-500'
@@ -167,15 +151,6 @@
 				</div>
 
 				{#if status?.upgrade_commands?.length && status?.install_environment !== 'desktop'}
-					<!-- Backend-provided, environment-aware command rows: each row is
-					a complete, paste-ready command with its OWN copy button — the
-					structured replacement for the old `sh`-labeled prose blob that
-					couldn't actually be pasted into a terminal. Desktop is excluded:
-					the "Update & restart" button below IS the self-upgrade (the API
-					also returns no commands for it). Docker now gets pull/compose
-					rows: the earlier "docker users already know" hiding made sense
-					for noisy prose, but discrete copyable commands are terse enough
-					to earn their space. -->
 					<p class="mt-2 text-[11px] text-muted-foreground">
 						{status.install_environment === 'docker' ? m.update_cmd_lead_docker() : m.update_cmd_lead_cli()}
 					</p>

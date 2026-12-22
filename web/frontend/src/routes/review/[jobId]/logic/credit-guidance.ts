@@ -11,7 +11,6 @@ export function getCreditFailureKind(result: FileResult): CreditFailureKind | nu
 	if (result.status !== 'failed' || !result.movie) return null;
 	if (result.error_code === 'credit_conflict') return 'conflict';
 	if (result.error_code === 'credit_status_unavailable') return 'unavailable';
-	// Only recognize the exact, metadata-bearing terminal diagnostics persisted by v1.6.2.
 	if (
 		result.error_code !== 'blocked' ||
 		!result.movie.code ||
@@ -33,8 +32,6 @@ export function getCreditGuidance(
 ): CreditGuidance | null {
 	if (status.status !== 'failed') return null;
 	const result = job?.results[filePath];
-	// The card describes a previous attempt, not the current collision state.
-	// Do not borrow a newer result's diagnostic for a different recorded failure.
 	const kind =
 		status.error_code === 'credit_conflict'
 			? 'conflict'
@@ -54,7 +51,6 @@ export function getCreditGuidance(
 	};
 }
 
-/** Wait for Detail to mount, but never steal focus after a newer navigation. */
 export async function focusCreditGuidance(
 	afterRender: () => Promise<void>,
 	isCurrent: () => boolean,

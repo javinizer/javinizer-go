@@ -15,6 +15,7 @@ import type {
 	ReviewApplyOverrides,
 } from '$lib/api/types';
 import { toastStore } from '$lib/stores/toast';
+import { defineAccessors, defineGetters, forwardRead, forwardState } from '$lib/stores/reactive';
 import { confirmDialog } from '$lib/stores/dialog.svelte';
 import { websocketStore } from '$lib/stores/websocket';
 import {
@@ -1296,36 +1297,9 @@ export function createReviewState(
 		posterCropController.cleanup();
 	});
 
-	return {
-		get videoCollisionReport() {
-			return collisions.report;
-		},
-		get videoCollisionPending() {
-			return collisions.pending;
-		},
-		get videoCollisionError() {
-			return collisions.error;
-		},
-		get videoCollisionBlocked() {
-			return collisions.blocked;
-		},
-		get videoCollisionDecisions() {
-			return collisions.decisions;
-		},
+	const base = {
 		reviewVideoCollisions: collisions.review,
 		decideVideoCollision: collisions.decide,
-		get job() {
-			return job;
-		},
-		get loading() {
-			return loading;
-		},
-		get error() {
-			return error;
-		},
-		get refreshError() {
-			return refreshError;
-		},
 		async retryLoad() {
 			if (creditSync.pendingCreditMutationCount > 0) return;
 			const targetJobId = jobId;
@@ -1342,443 +1316,12 @@ export function createReviewState(
 		},
 		refreshAfterCollision: creditSync.refreshAfterCollision,
 		beginCreditMutation: creditSync.beginCreditMutation,
-		get creditMutationError() {
-			return creditSync.creditMutationError;
-		},
-		get creditWritesBlocked() {
-			return creditSync.creditWritesBlocked;
-		},
-		get config() {
-			return profileStore.config;
-		},
-		get completenessConfig() {
-			return profileStore.completenessConfig;
-		},
-		get currentMovieIndex() {
-			return currentMovieIndex;
-		},
-		set currentMovieIndex(v) {
-			currentMovieIndex = v;
-		},
-		get editedMovies() {
-			return editedMovies;
-		},
-		get organizing() {
-			return organizing;
-		},
-		set organizing(v) {
-			setOrganizing(v);
-		},
-		get destinationPath() {
-			return destinationPath;
-		},
-		set destinationPath(v) {
-			destinationPath = v;
-		},
-		get organizeOperation() {
-			return organizeOperation;
-		},
-		set organizeOperation(v) {
-			organizeOperation = v;
-		},
-		get showDestinationBrowser() {
-			return showDestinationBrowser;
-		},
-		set showDestinationBrowser(v) {
-			showDestinationBrowser = v;
-		},
-		get tempDestinationPath() {
-			return tempDestinationPath;
-		},
-		set tempDestinationPath(v) {
-			tempDestinationPath = v;
-		},
-		get showTrailerModal() {
-			return showTrailerModal;
-		},
-		set showTrailerModal(v) {
-			showTrailerModal = v;
-		},
-		get isUpdateMode() {
-			return isUpdateMode;
-		},
-		get showFieldScraperSources() {
-			return viewPrefs.showFieldScraperSources;
-		},
-		set showFieldScraperSources(v) {
-			viewPrefs.showFieldScraperSources = v;
-		},
-		get viewMode() {
-			return viewPrefs.viewMode;
-		},
-		set viewMode(v) {
-			viewPrefs.viewMode = v;
-		},
-		get viewModeInitialized() {
-			return viewPrefs.viewModeInitialized;
-		},
-		get organizeProgress() {
-			return organizeProgress;
-		},
-		get organizeStatus() {
-			if (organizeStatus !== 'idle') return organizeStatus;
-			if (Array.from(recoveredApplyStatuses.values()).some((status) => status.status === 'failed'))
-				return 'failed';
-			return recoveredApplyStatuses.size > 0 ? 'completed' : organizeStatus;
-		},
-		get canRetryFailed() {
-			return (
-				!recoveryStorageError && organizeStatus !== 'idle' && organizeController.hasRetryContext
-			);
-		},
-		set organizeStatus(v) {
-			organizeStatus = v;
-		},
 		openCreditGuidance: creditSync.openCreditGuidance,
-		get creditGuidance() {
-			return creditSync.creditGuidance;
-		},
-		get creditGuidanceFilePath() {
-			return creditSync.creditGuidanceFilePath;
-		},
-		get creditGuidanceRequest() {
-			return creditSync.creditGuidanceRequest;
-		},
-		get displayedFileStatuses() {
-			if (fileStatuses.size === 0) return organizing ? fileStatuses : recoveredApplyStatuses;
-			let displayed: Map<string, FileStatus> | undefined;
-			for (const path of expectedOrganizeFilePaths) {
-				const warning = creditSync.currentCommittedWarning(path);
-				if (!warning) continue;
-				const live = fileStatuses.get(path);
-				displayed ??= new Map(fileStatuses);
-				displayed.set(path, {
-					status: live?.status === 'replaced' ? 'replaced' : 'success',
-					recovery_warning: warning,
-				});
-			}
-			return displayed ?? fileStatuses;
-		},
-		get fileStatuses() {
-			return fileStatuses;
-		},
-		get expectedOrganizeFilePaths() {
-			return expectedOrganizeFilePaths;
-		},
-		set expectedOrganizeFilePaths(v) {
-			expectedOrganizeFilePaths = v;
-		},
-		get showCoverPanel() {
-			return showCoverPanel;
-		},
-		get showPosterPanel() {
-			return showPosterPanel;
-		},
-		get showTrailerPanel() {
-			return showTrailerPanel;
-		},
-		get showScreenshotsPanel() {
-			return showScreenshotsPanel;
-		},
-		get showImageViewer() {
-			return mediaActions.showImageViewer;
-		},
-		set showImageViewer(v) {
-			mediaActions.showImageViewer = v;
-		},
-		get imageViewerImages() {
-			return mediaActions.imageViewerImages;
-		},
-		set imageViewerImages(v) {
-			mediaActions.imageViewerImages = v;
-		},
-		get imageViewerIndex() {
-			return mediaActions.imageViewerIndex;
-		},
-		set imageViewerIndex(v) {
-			mediaActions.imageViewerIndex = v;
-		},
-		get imageViewerTitle() {
-			return mediaActions.imageViewerTitle;
-		},
-		set imageViewerTitle(v) {
-			mediaActions.imageViewerTitle = v;
-		},
-		get showAllSidebarScreenshots() {
-			return showAllSidebarScreenshots;
-		},
-		set showAllSidebarScreenshots(v) {
-			showAllSidebarScreenshots = v;
-		},
-		get showFullSourcePath() {
-			return showFullSourcePath;
-		},
-		set showFullSourcePath(v) {
-			showFullSourcePath = v;
-		},
-		get forceOverwrite() {
-			return forceOverwrite;
-		},
-		set forceOverwrite(v) {
-			forceOverwrite = v;
-			if (v) preserveNfo = false;
-		},
-		get preserveNfo() {
-			return preserveNfo;
-		},
-		set preserveNfo(v) {
-			preserveNfo = v;
-			if (v) forceOverwrite = false;
-		},
-		get skipNfo() {
-			return skipNfo;
-		},
-		set skipNfo(v) {
-			skipNfo = v;
-		},
-		get skipDownload() {
-			return skipDownload;
-		},
-		set skipDownload(v) {
-			skipDownload = v;
-			if (v) overwriteExistingMedia = false;
-		},
-		get overwriteExistingMedia() {
-			return overwriteExistingMedia;
-		},
-		set overwriteExistingMedia(v) {
-			overwriteExistingMedia = v;
-			if (v) skipDownload = false;
-		},
-		get applyPreset() {
-			return applyPreset;
-		},
-		set applyPreset(v) {
-			applyPreset = v;
-		},
-		get applyScalarStrategy() {
-			return applyScalarStrategy;
-		},
-		set applyScalarStrategy(v) {
-			applyScalarStrategy = v;
-			applyPreset = undefined;
-		},
-		get applyArrayStrategy() {
-			return applyArrayStrategy;
-		},
-		set applyArrayStrategy(v) {
-			applyArrayStrategy = v;
-			applyPreset = undefined;
-		},
-		get usesLegacyApplyDefaults() {
-			return !job?.apply_plan;
-		},
-		get showImagePanelContent() {
-			return showImagePanelContent;
-		},
-		set showImagePanelContent(v) {
-			showImagePanelContent = v;
-		},
-		get showAllPreviewScreenshots() {
-			return showAllPreviewScreenshots;
-		},
-		set showAllPreviewScreenshots(v) {
-			showAllPreviewScreenshots = v;
-		},
-		get showPosterCropModal() {
-			return posterCropController.showPosterCropModal;
-		},
-		set showPosterCropModal(v) {
-			posterCropController.showPosterCropModal = v;
-		},
-		get showSourceViewerModal() {
-			return showSourceViewerModal;
-		},
-		set showSourceViewerModal(v) {
-			showSourceViewerModal = v;
-		},
-		get showOutputPreviewModal() {
-			return showOutputPreviewModal;
-		},
-		set showOutputPreviewModal(v) {
-			showOutputPreviewModal = v;
-		},
-		get showImageManagerModal() {
-			return showImageManagerModal;
-		},
-		set showImageManagerModal(v) {
-			showImageManagerModal = v;
-		},
 		openSourceViewerModal,
 		loadSources,
 		applyFieldOverride,
-		get fieldOverridePending() {
-			return mutations.fieldOverrideMutation.isPending;
-		},
-		get posterCropLoadError() {
-			return posterCropController.posterCropLoadError;
-		},
-		set posterCropLoadError(v) {
-			posterCropController.posterCropLoadError = v;
-		},
-		get cropSourceURL() {
-			return posterCropController.cropSourceURL;
-		},
-		set cropSourceURL(v) {
-			posterCropController.cropSourceURL = v;
-		},
-		get cropImageElement() {
-			return posterCropController.cropImageElement;
-		},
-		set cropImageElement(v) {
-			posterCropController.cropImageElement = v;
-		},
-		get cropMetrics() {
-			return posterCropController.cropMetrics;
-		},
-		set cropMetrics(v) {
-			posterCropController.cropMetrics = v;
-		},
-		get cropBox() {
-			return posterCropController.cropBox;
-		},
-		set cropBox(v) {
-			posterCropController.cropBox = v;
-		},
-		get maxPosterHeight() {
-			return posterCropController.maxPosterHeight;
-		},
-		set maxPosterHeight(v) {
-			posterCropController.maxPosterHeight = v;
-		},
-		get cropDragState() {
-			return posterCropController.cropDragState;
-		},
-		set cropDragState(v) {
-			posterCropController.cropDragState = v;
-		},
-		get posterPreviewOverrides() {
-			return posterPreviewOverrides;
-		},
-		get posterCropStates() {
-			return posterCropController.posterCropStates;
-		},
-		get availableScrapers() {
-			return profileStore.availableScrapers;
-		},
-		set availableScrapers(v) {
-			profileStore.availableScrapers = v;
-		},
-		get showRescrapeModal() {
-			return rescrapeController.showRescrapeModal;
-		},
-		set showRescrapeModal(v) {
-			rescrapeController.showRescrapeModal = v;
-		},
-		get rescrapeMovieId() {
-			return rescrapeController.rescrapeMovieId;
-		},
-		set rescrapeMovieId(v) {
-			rescrapeController.rescrapeMovieId = v;
-		},
-		get rescrapeResultId() {
-			return rescrapeController.rescrapeResultId;
-		},
-		set rescrapeResultId(v) {
-			rescrapeController.rescrapeResultId = v;
-		},
-		get rescrapeSelectedScrapers() {
-			return rescrapeController.rescrapeSelectedScrapers;
-		},
-		set rescrapeSelectedScrapers(v) {
-			rescrapeController.rescrapeSelectedScrapers = v;
-		},
-		get rescrapingStates() {
-			return rescrapeController.rescrapingStates;
-		},
-		get manualSearchMode() {
-			return rescrapeController.manualSearchMode;
-		},
-		set manualSearchMode(v) {
-			rescrapeController.manualSearchMode = v;
-		},
-		get manualSearchInput() {
-			return rescrapeController.manualSearchInput;
-		},
-		set manualSearchInput(v) {
-			rescrapeController.manualSearchInput = v;
-		},
-		get rescrapePreset() {
-			return rescrapeController.rescrapePreset;
-		},
-		set rescrapePreset(v) {
-			rescrapeController.rescrapePreset = v;
-		},
-		get rescrapeScalarStrategy() {
-			return rescrapeController.rescrapeScalarStrategy;
-		},
-		set rescrapeScalarStrategy(v) {
-			rescrapeController.rescrapeScalarStrategy = v;
-		},
-		get rescrapeArrayStrategy() {
-			return rescrapeController.rescrapeArrayStrategy;
-		},
-		set rescrapeArrayStrategy(v) {
-			rescrapeController.rescrapeArrayStrategy = v;
-		},
-		get movieGroups() {
-			return movieGroups;
-		},
-		get failedResults() {
-			return failedResults;
-		},
-		get movieResults() {
-			return movieResults;
-		},
-		get currentMovieGroup() {
-			return currentMovieGroup;
-		},
-		get currentResult() {
-			return currentResult;
-		},
-		get existingNfo() {
-			return mediaActions.existingNfo;
-		},
-		get nfoDifferences() {
-			return mediaActions.nfoDifferences;
-		},
-		get canResetPoster() {
-			return mediaActions.canResetPoster;
-		},
-		get canResetCover() {
-			return mediaActions.canResetCover;
-		},
-		get currentMovie() {
-			return currentMovie;
-		},
-		get displayPosterUrl() {
-			return displayPosterUrl;
-		},
-		get preview() {
-			return preview;
-		},
-		get previewNeedsDestination() {
-			return previewNeedsDestination;
-		},
-		get canOrganize() {
-			return canOrganize;
-		},
-		get canPreviewOutput() {
-			return canPreviewOutput;
-		},
-		get applyInvalid() {
-			return applyInvalid;
-		},
 		posterFromUrlMutation: mutations.posterFromUrlMutation,
 		posterCropMutation: mutations.posterCropMutation,
-		get posterCropSaving() {
-			return mutations.posterCropMutation.isPending || posterCropController.cropApplying;
-		},
 		bulkExcludeMutation: mutations.bulkExcludeMutation,
 		bulkRescrapeMutation: mutations.bulkRescrapeMutation,
 		resolvePosterUrl: overlayStorage.resolvePosterUrl,
@@ -1791,53 +1334,13 @@ export function createReviewState(
 		useScreenshotAsPoster: mediaActions.useScreenshotAsPoster,
 		useScreenshotAsCover: mediaActions.useScreenshotAsCover,
 		saveAllEdits,
-		get isSavingEdits() {
-			return (
-				pendingMovieSave !== null ||
-				creditSync.pendingCreditMutationCount > 0 ||
-				creditSync.collisionRefreshPending
-			);
-		},
-		get editedMovieCount() {
-			return editedMovies.size;
-		},
-		get selectedMovieIds() {
-			return selectedMovieIds;
-		},
-		get selectedCount() {
-			return selection.selectedCount;
-		},
-		get allSelected() {
-			return selection.allSelected;
-		},
 		toggleMovieSelection: selection.toggleMovieSelection,
 		selectMovieRange: selection.selectMovieRange,
 		selectAllMovies: selection.selectAllMovies,
 		deselectAllMovies: selection.deselectAllMovies,
-		get completenessFilter() {
-			return selection.completenessFilter;
-		},
-		get selectionMode() {
-			return selection.selectionMode;
-		},
-		get filteredMovieGroups() {
-			return filteredMovieGroups;
-		},
-		get tierCounts() {
-			return selection.tierCounts;
-		},
 		toggleCompletenessTier: selection.toggleCompletenessTier,
 		toggleSelectionMode: selection.toggleSelectionMode,
 		bulkExcludeMovies,
-		get bulkRescraping() {
-			return rescrapeController.bulkRescraping;
-		},
-		get bulkRescrapeProgress() {
-			return rescrapeController.bulkRescrapeProgress;
-		},
-		get bulkRescrapeMovieIds() {
-			return rescrapeController.bulkRescrapeMovieIds;
-		},
 		dismissBulkRescrapeProgress: rescrapeController.dismissBulkRescrapeProgress,
 		openBulkRescrapeModal,
 		executeBulkRescrape,
@@ -1860,20 +1363,234 @@ export function createReviewState(
 		organizeAll,
 		updateAll,
 		retryFailed,
-		get profiles() {
-			return profileStore.profiles;
-		},
-		get swappingProfile() {
-			return profileStore.swappingProfile;
-		},
-		get profileSwapDisabled() {
-			return profileStore.profileSwapDisabled;
-		},
-		get suggestedProfileDestination() {
-			return profileStore.suggestedProfileDestination;
-		},
 		swapProfile: profileStore.swapProfile,
 		useSuggestedProfileDestination: profileStore.useSuggestedProfileDestination,
 		dismissSuggestedProfileDestination: profileStore.dismissSuggestedProfileDestination,
 	};
+
+	const withGetters = defineGetters(base, {
+		videoCollisionReport: () => collisions.report,
+		videoCollisionPending: () => collisions.pending,
+		videoCollisionError: () => collisions.error,
+		videoCollisionBlocked: () => collisions.blocked,
+		videoCollisionDecisions: () => collisions.decisions,
+		job: () => job,
+		loading: () => loading,
+		error: () => error,
+		refreshError: () => refreshError,
+		editedMovies: () => editedMovies,
+		isUpdateMode: () => isUpdateMode,
+		organizeProgress: () => organizeProgress,
+		canRetryFailed: () =>
+			!recoveryStorageError && organizeStatus !== 'idle' && organizeController.hasRetryContext,
+		displayedFileStatuses: () => {
+			if (fileStatuses.size === 0) return organizing ? fileStatuses : recoveredApplyStatuses;
+			let displayed: Map<string, FileStatus> | undefined;
+			for (const path of expectedOrganizeFilePaths) {
+				const warning = creditSync.currentCommittedWarning(path);
+				if (!warning) continue;
+				const live = fileStatuses.get(path);
+				displayed ??= new Map(fileStatuses);
+				displayed.set(path, {
+					status: live?.status === 'replaced' ? 'replaced' : 'success',
+					recovery_warning: warning,
+				});
+			}
+			return displayed ?? fileStatuses;
+		},
+		fileStatuses: () => fileStatuses,
+		showCoverPanel: () => showCoverPanel,
+		showPosterPanel: () => showPosterPanel,
+		showTrailerPanel: () => showTrailerPanel,
+		showScreenshotsPanel: () => showScreenshotsPanel,
+		usesLegacyApplyDefaults: () => !job?.apply_plan,
+		fieldOverridePending: () => mutations.fieldOverrideMutation.isPending,
+		posterPreviewOverrides: () => posterPreviewOverrides,
+		movieGroups: () => movieGroups,
+		failedResults: () => failedResults,
+		movieResults: () => movieResults,
+		currentMovieGroup: () => currentMovieGroup,
+		currentResult: () => currentResult,
+		currentMovie: () => currentMovie,
+		displayPosterUrl: () => displayPosterUrl,
+		preview: () => preview,
+		previewNeedsDestination: () => previewNeedsDestination,
+		canOrganize: () => canOrganize,
+		canPreviewOutput: () => canPreviewOutput,
+		applyInvalid: () => applyInvalid,
+		posterCropSaving: () =>
+			mutations.posterCropMutation.isPending || posterCropController.cropApplying,
+		isSavingEdits: () =>
+			pendingMovieSave !== null ||
+			creditSync.pendingCreditMutationCount > 0 ||
+			creditSync.collisionRefreshPending,
+		editedMovieCount: () => editedMovies.size,
+		selectedMovieIds: () => selectedMovieIds,
+		filteredMovieGroups: () => filteredMovieGroups,
+	});
+
+	const withAccessors = defineAccessors(withGetters, {
+		currentMovieIndex: [() => currentMovieIndex, (v: number) => (currentMovieIndex = v)],
+		organizing: [() => organizing, (v: boolean) => setOrganizing(v)],
+		destinationPath: [() => destinationPath, (v: string) => (destinationPath = v)],
+		organizeOperation: [() => organizeOperation, (v: OrganizeOperation) => (organizeOperation = v)],
+		showDestinationBrowser: [
+			() => showDestinationBrowser,
+			(v: boolean) => (showDestinationBrowser = v),
+		],
+		tempDestinationPath: [() => tempDestinationPath, (v: string) => (tempDestinationPath = v)],
+		showTrailerModal: [() => showTrailerModal, (v: boolean) => (showTrailerModal = v)],
+		organizeStatus: [
+			() => {
+				if (organizeStatus !== 'idle') return organizeStatus;
+				if (Array.from(recoveredApplyStatuses.values()).some((s) => s.status === 'failed')) {
+					return 'failed' as const;
+				}
+				return recoveredApplyStatuses.size > 0 ? ('completed' as const) : organizeStatus;
+			},
+			(v: 'idle' | 'organizing' | 'completed' | 'failed') => (organizeStatus = v),
+		],
+		expectedOrganizeFilePaths: [
+			() => expectedOrganizeFilePaths,
+			(v: string[]) => (expectedOrganizeFilePaths = v),
+		],
+		showAllSidebarScreenshots: [
+			() => showAllSidebarScreenshots,
+			(v: boolean) => (showAllSidebarScreenshots = v),
+		],
+		showFullSourcePath: [() => showFullSourcePath, (v: boolean) => (showFullSourcePath = v)],
+		forceOverwrite: [
+			() => forceOverwrite,
+			(v: boolean) => {
+				forceOverwrite = v;
+				if (v) preserveNfo = false;
+			},
+		],
+		preserveNfo: [
+			() => preserveNfo,
+			(v: boolean) => {
+				preserveNfo = v;
+				if (v) forceOverwrite = false;
+			},
+		],
+		skipNfo: [() => skipNfo, (v: boolean) => (skipNfo = v)],
+		skipDownload: [
+			() => skipDownload,
+			(v: boolean) => {
+				skipDownload = v;
+				if (v) overwriteExistingMedia = false;
+			},
+		],
+		overwriteExistingMedia: [
+			() => overwriteExistingMedia,
+			(v: boolean) => {
+				overwriteExistingMedia = v;
+				if (v) skipDownload = false;
+			},
+		],
+		applyPreset: [
+			() => applyPreset,
+			(v: 'conservative' | 'gap-fill' | 'aggressive' | undefined) => (applyPreset = v),
+		],
+		applyScalarStrategy: [
+			() => applyScalarStrategy,
+			(v: ScalarMergeStrategy) => {
+				applyScalarStrategy = v;
+				applyPreset = undefined;
+			},
+		],
+		applyArrayStrategy: [
+			() => applyArrayStrategy,
+			(v: ArrayMergeStrategy) => {
+				applyArrayStrategy = v;
+				applyPreset = undefined;
+			},
+		],
+		showImagePanelContent: [
+			() => showImagePanelContent,
+			(v: boolean) => (showImagePanelContent = v),
+		],
+		showAllPreviewScreenshots: [
+			() => showAllPreviewScreenshots,
+			(v: boolean) => (showAllPreviewScreenshots = v),
+		],
+		showSourceViewerModal: [
+			() => showSourceViewerModal,
+			(v: boolean) => (showSourceViewerModal = v),
+		],
+		showOutputPreviewModal: [
+			() => showOutputPreviewModal,
+			(v: boolean) => (showOutputPreviewModal = v),
+		],
+		showImageManagerModal: [
+			() => showImageManagerModal,
+			(v: boolean) => (showImageManagerModal = v),
+		],
+	});
+
+	const r1 = forwardRead(withAccessors, creditSync, [
+		'creditMutationError',
+		'creditWritesBlocked',
+		'creditGuidance',
+		'creditGuidanceFilePath',
+		'creditGuidanceRequest',
+	]);
+	const r2 = forwardRead(r1, profileStore, [
+		'config',
+		'completenessConfig',
+		'profiles',
+		'swappingProfile',
+		'profileSwapDisabled',
+		'suggestedProfileDestination',
+	]);
+	const r3 = forwardState(r2, profileStore, ['availableScrapers']);
+	const r4 = forwardState(r3, viewPrefs, ['showFieldScraperSources', 'viewMode']);
+	const r5 = forwardRead(r4, viewPrefs, ['viewModeInitialized']);
+	const r6 = forwardState(r5, mediaActions, [
+		'showImageViewer',
+		'imageViewerImages',
+		'imageViewerIndex',
+		'imageViewerTitle',
+	]);
+	const r7 = forwardRead(r6, mediaActions, [
+		'existingNfo',
+		'nfoDifferences',
+		'canResetPoster',
+		'canResetCover',
+	]);
+	const r8 = forwardState(r7, posterCropController, [
+		'showPosterCropModal',
+		'posterCropLoadError',
+		'cropSourceURL',
+		'cropImageElement',
+		'cropMetrics',
+		'cropBox',
+		'maxPosterHeight',
+		'cropDragState',
+	]);
+	const r9 = forwardRead(r8, posterCropController, ['posterCropStates']);
+	const r10 = forwardState(r9, rescrapeController, [
+		'showRescrapeModal',
+		'rescrapeMovieId',
+		'rescrapeResultId',
+		'rescrapeSelectedScrapers',
+		'manualSearchMode',
+		'manualSearchInput',
+		'rescrapePreset',
+		'rescrapeScalarStrategy',
+		'rescrapeArrayStrategy',
+	]);
+	const r11 = forwardRead(r10, rescrapeController, [
+		'rescrapingStates',
+		'bulkRescraping',
+		'bulkRescrapeProgress',
+		'bulkRescrapeMovieIds',
+	]);
+	return forwardRead(r11, selection, [
+		'selectedCount',
+		'allSelected',
+		'completenessFilter',
+		'selectionMode',
+		'tierCounts',
+	]);
 }

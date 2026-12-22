@@ -69,7 +69,6 @@
 				last_name: normalizeNamePart(lastName),
 				expected_rule: expectedRule,
 			});
-			// This is config-only. Do not invalidate or mutate review/movie data.
 			void getQueryClient().invalidateQueries({ queryKey: ['config'] }).catch(() => undefined);
 			if (alive) phase = 'saved';
 		} catch (cause) {
@@ -86,8 +85,6 @@
 	}
 
 	function close() {
-		// A lost connection is not proof that a write failed. Keep the dialog open
-		// while saving and require an authoritative read before any retry.
 		if (phase !== 'saving') onClose();
 	}
 

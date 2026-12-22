@@ -1,5 +1,6 @@
 import * as m from '$lib/paraglide/messages';
 import { apiClient } from '$lib/api/client';
+import { defineGetters } from '$lib/stores/reactive';
 import { getErrorMessage } from '$lib/utils';
 import type {
 	BatchJobResponse,
@@ -175,27 +176,14 @@ export function createReviewCollisionsStore(deps: ReviewCollisionsStoreDeps) {
 		return () => clearTimeout(timer);
 	});
 
-	return {
-		get report() {
-			return decisionsJobId === deps.getJobId() ? report : null;
+	return defineGetters(
+		{ request, currentSignature, isBlocked: blocked, invalidate, review, decide },
+		{
+			report: () => (decisionsJobId === deps.getJobId() ? report : null),
+			pending: () => pending && pendingJob === deps.getJobId(),
+			error: () => (deps.getEditedMoviesSize() > 0 ? m.review_video_save_first() : error),
+			blocked: () => blocked(),
+			decisions: () => decisions,
 		},
-		get pending() {
-			return pending && pendingJob === deps.getJobId();
-		},
-		get error() {
-			return deps.getEditedMoviesSize() > 0 ? m.review_video_save_first() : error;
-		},
-		get blocked() {
-			return blocked();
-		},
-		get decisions() {
-			return decisions;
-		},
-		request,
-		currentSignature,
-		isBlocked: blocked,
-		invalidate,
-		review,
-		decide,
-	};
+	);
 }

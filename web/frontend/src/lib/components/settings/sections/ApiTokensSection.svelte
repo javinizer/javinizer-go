@@ -26,67 +26,70 @@
 
 	let newTokenName = $state('');
 
-	const createTokenMutation = createMutation(() => ({
-		mutationFn: (name?: string) => apiClient.createToken(name),
-		onSuccess: (data: CreateTokenResponse) => {
-			newTokenName = '';
-			toastStore.success(m.settings_api_token_created_toast(), 3000);
-			onTokenDisplay?.(data);
-			void queryClient.invalidateQueries({ queryKey: ['api-tokens'] });
-		},
-		onError: (err: Error) => {
-			toastStore.error(err.message || m.settings_api_token_create_failed(), 4000);
-		}
-	}));
-
-	const revokeTokenMutation = createMutation(() => ({
-		mutationFn: (id: string) => apiClient.revokeToken(id),
-		onSuccess: () => {
-			toastStore.success(m.settings_api_token_revoked_toast(), 3000);
-			void queryClient.invalidateQueries({ queryKey: ['api-tokens'] });
-		},
-		onError: (err: Error) => {
-			toastStore.error(err.message || m.settings_api_token_revoke_failed(), 4000);
-		}
-	}));
-
-	const regenerateTokenMutation = createMutation(() => ({
-		mutationFn: (id: string) => apiClient.regenerateToken(id),
-		onSuccess: (data: CreateTokenResponse) => {
-			toastStore.success(m.settings_api_token_regenerated_toast(), 3000);
-			onTokenDisplay?.(data);
-			void queryClient.invalidateQueries({ queryKey: ['api-tokens'] });
-		},
-		onError: (err: Error) => {
-			toastStore.error(err.message || m.settings_api_token_regenerate_failed(), 4000);
-		}
-	}));
-
-	async function handleCreate() {
-		createTokenMutation.mutate(newTokenName.trim() || undefined);
+	function tokenMutation<TArg, TRes>(
+		mutationFn: (arg: TArg) => Promise<TRes>,
+		successMsg: () => string,
+		failMsg: () => string,
+		onDone?: (data: TRes) => void,
+	) {
+		return createMutation(() => ({
+			mutationFn,
+			onSuccess: (data) => {
+				onDone?.(data);
+				toastStore.success(successMsg(), 3000);
+				void queryClient.invalidateQueries({ queryKey: ['api-tokens'] });
+			},
+			onError: (err: Error) => toastStore.error(err.message || failMsg(), 4000),
+		}));
 	}
 
-	async function handleRevoke(id: string, name: string) {
-		const confirmed = await confirmDialog(
+	const createTokenMutation = tokenMutation(
+		(name?: string) => apiClient.createToken(name),
+		m.settings_api_token_created_toast,
+		m.settings_api_token_create_failed,
+		(data) => { newTokenName = ''; onTokenDisplay?.(data); },
+	);
+	const revokeTokenMutation = tokenMutation(
+		(id: string) => apiClient.revokeToken(id),
+		m.settings_api_token_revoked_toast,
+		m.settings_api_token_revoke_failed,
+	);
+	const regenerateTokenMutation = tokenMutation(
+		(id: string) => apiClient.regenerateToken(id),
+		m.settings_api_token_regenerated_toast,
+		m.settings_api_token_regenerate_failed,
+		(data) => onTokenDisplay?.(data),
+	);
+
+	const handleCreate = () => createTokenMutation.mutate(newTokenName.trim() || undefined);
+
+	async function confirmTokenAction(
+		id: string,
+		title: string,
+		desc: string,
+		confirmLabel: string,
+		mutate: (id: string) => void,
+	) {
+		if (await confirmDialog(title, desc, { confirmLabel, variant: 'danger' })) mutate(id);
+	}
+
+	const handleRevoke = (id: string, name: string) =>
+		confirmTokenAction(
+			id,
 			m.settings_api_token_revoke_confirm_title(),
 			m.settings_api_token_revoke_confirm_desc({ name: name || id }),
-			{ confirmLabel: m.settings_api_token_revoke_action(), variant: 'danger' }
+			m.settings_api_token_revoke_action(),
+			revokeTokenMutation.mutate,
 		);
-		if (confirmed) {
-			revokeTokenMutation.mutate(id);
-		}
-	}
 
-	async function handleRegenerate(id: string, name: string) {
-		const confirmed = await confirmDialog(
+	const handleRegenerate = (id: string, name: string) =>
+		confirmTokenAction(
+			id,
 			m.settings_api_token_regenerate_confirm_title(),
 			m.settings_api_token_regenerate_confirm_desc({ name: name || id }),
-			{ confirmLabel: m.settings_api_token_regenerate_action(), variant: 'danger' }
+			m.settings_api_token_regenerate_action(),
+			regenerateTokenMutation.mutate,
 		);
-		if (confirmed) {
-			regenerateTokenMutation.mutate(id);
-		}
-	}
 
 	function formatTokenDate(dateStr: string | null): string {
 		if (!dateStr) return m.settings_api_token_never_used();

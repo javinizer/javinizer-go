@@ -4,15 +4,8 @@
 	import { translationWarningMessage } from '$lib/utils/translation-warning';
 
 	interface Props {
-		/** Machine-readable warning code from the backend (present on Slim payloads too). */
 		code?: TranslationWarningCode | string;
-		/** Raw warning string (full results only); preferred for rate_limited, fallback for unknown/missing codes. */
 		warning?: string;
-		/**
-		 * Compact renders an icon-only chip (grid cards / mid-run badges keyed off
-		 * the code alone). The default block renders the full message inline
-		 * (single-scrape/rescrape results and the review detail panel).
-		 */
 		compact?: boolean;
 	}
 

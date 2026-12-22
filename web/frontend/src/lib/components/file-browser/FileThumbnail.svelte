@@ -24,8 +24,6 @@
 	});
 </script>
 
-<!-- The image is absolutely centred so max-w/max-h resolve against this box and
-     portrait or landscape images are letterboxed rather than cropped. -->
 <div class="relative grid h-full w-full place-items-center overflow-hidden {className}">
 	{#if src && !failed}
 		{#if !loaded}

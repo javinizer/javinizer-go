@@ -1,6 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { FileResult, Movie } from '$lib/api/types';
 import { BaseClient } from '$lib/api/clients/common';
+import { defineAccessors, defineGetters } from '$lib/stores/reactive';
 import {
 	clamp,
 	getDefaultPosterCropBox,
@@ -446,78 +447,41 @@ export function createReviewPosterCropStore(deps: ReviewPosterCropStoreDeps) {
 		localStorage.setItem(storageKey, JSON.stringify(entries));
 	}
 
-	return {
-		get showPosterCropModal() {
-			return showPosterCropModal;
+	const base = defineGetters(
+		{
+			refreshPosterCropMetrics,
+			handlePosterCropImageLoad,
+			handlePosterCropImageError,
+			openPosterCropModal,
+			closePosterCropModal,
+			startPosterCropDrag,
+			stopPosterCropDrag,
+			resetPosterCropBox,
+			getPosterCropOverlayStyle,
+			applyPosterCrop,
+			handleWindowResize,
+			cleanup,
+			resetForJob,
+			loadFromStorage,
+			persistToStorage,
 		},
-		set showPosterCropModal(v: boolean) {
-			showPosterCropModal = v;
-		},
-		get posterCropLoadError() {
-			return posterCropLoadError;
-		},
-		set posterCropLoadError(v: string | null) {
-			posterCropLoadError = v;
-		},
-		get cropSourceURL() {
-			return cropSourceURL;
-		},
-		set cropSourceURL(v: string) {
-			cropSourceURL = v;
-		},
-		get cropImageElement() {
-			return cropImageElement;
-		},
-		set cropImageElement(v: HTMLImageElement | null) {
-			cropImageElement = v;
-		},
-		get cropMetrics() {
-			return cropMetrics;
-		},
-		set cropMetrics(v: PosterCropMetrics | null) {
-			cropMetrics = v;
-		},
-		get cropBox() {
-			return cropBox;
-		},
-		set cropBox(v: PosterCropBox | null) {
-			cropBox = v;
-		},
-		get maxPosterHeight() {
-			return maxPosterHeight;
-		},
-		set maxPosterHeight(v: number | null) {
-			maxPosterHeight = v;
-		},
-		get cropDragState() {
-			return cropDragState;
-		},
-		set cropDragState(v: PosterCropDragState | null) {
-			cropDragState = v;
-		},
-		get cropApplying() {
-			return cropApplying;
-		},
-		set cropApplying(v: boolean) {
-			cropApplying = v;
-		},
-		get posterCropStates() {
-			return posterCropStates;
-		},
-		refreshPosterCropMetrics,
-		handlePosterCropImageLoad,
-		handlePosterCropImageError,
-		openPosterCropModal,
-		closePosterCropModal,
-		startPosterCropDrag,
-		stopPosterCropDrag,
-		resetPosterCropBox,
-		getPosterCropOverlayStyle,
-		applyPosterCrop,
-		handleWindowResize,
-		cleanup,
-		resetForJob,
-		loadFromStorage,
-		persistToStorage,
-	};
+		{ posterCropStates: () => posterCropStates },
+	);
+	return defineAccessors(base, {
+		showPosterCropModal: [() => showPosterCropModal, (v: boolean) => (showPosterCropModal = v)],
+		posterCropLoadError: [
+			() => posterCropLoadError,
+			(v: string | null) => (posterCropLoadError = v),
+		],
+		cropSourceURL: [() => cropSourceURL, (v: string) => (cropSourceURL = v)],
+		cropImageElement: [
+			() => cropImageElement,
+			(v: HTMLImageElement | null) => (cropImageElement = v),
+		],
+		cropMetrics: [() => cropMetrics, (v: PosterCropMetrics | null) => (cropMetrics = v)],
+		cropBox: [() => cropBox, (v: PosterCropBox | null) => (cropBox = v)],
+		maxPosterHeight: [() => maxPosterHeight, (v: number | null) => (maxPosterHeight = v)],
+		cropDragState: [() => cropDragState, (v: PosterCropDragState | null) => (cropDragState = v)],
+		cropApplying: [() => cropApplying, (v: boolean) => (cropApplying = v)],
+	});
 }

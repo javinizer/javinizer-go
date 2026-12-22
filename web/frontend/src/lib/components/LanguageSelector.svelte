@@ -7,8 +7,6 @@
 	import { SUPPORTED_LOCALES, currentLocaleChoice, selectLocale } from '$lib/i18n/locale';
 	import * as m from '$lib/paraglide/messages';
 
-	// SSR/hydration renders 'auto' everywhere; the recorded choice is applied
-	// post-mount to avoid a hydration value mismatch on the <select>.
 	let selected = $state('auto');
 	onMount(() => {
 		selected = currentLocaleChoice();

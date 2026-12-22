@@ -145,7 +145,6 @@
 </section>
 
 <style>
-	/* Truncate long folder paths from the left so the meaningful tail stays visible. */
 	.sel-path {
 		direction: rtl;
 		text-align: left;

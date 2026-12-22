@@ -38,7 +38,6 @@
 	</div>
 
 	{#if models.length > 0}
-		<!-- An unset model must stay undefined at runtime so native binding selects the first option. -->
 		<select id={selectId} bind:value={() => model as string, onselect} class={selectClass}>
 			{#each models as modelName}
 				<option value={modelName}>{modelName}</option>

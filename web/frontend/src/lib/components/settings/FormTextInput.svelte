@@ -38,8 +38,8 @@
 	}
 </script>
 
-<div class="form-row py-4 border-b border-border last:border-0">
-	<div class="form-label flex-1">
+<div class="flex items-start gap-4 max-md:flex-col py-4 border-b border-border last:border-0">
+	<div class="flex-1">
 		<label for={id} class="text-sm font-medium text-foreground">
 			{label}
 		</label>
@@ -47,7 +47,7 @@
 			<p class="text-sm text-muted-foreground mt-1" id="{id}-desc">{description}</p>
 		{/if}
 	</div>
-	<div class="form-control flex-1">
+	<div class="flex-1">
 		<input
 			{type}
 			{id}
@@ -62,17 +62,3 @@
 		/>
 	</div>
 </div>
-
-<style>
-	.form-row {
-		display: flex;
-		align-items: start;
-		gap: 1rem;
-	}
-
-	@media (max-width: 768px) {
-		.form-row {
-			flex-direction: column;
-		}
-	}
-</style>

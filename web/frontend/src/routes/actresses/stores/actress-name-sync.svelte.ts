@@ -1,4 +1,5 @@
 import { apiClient } from '$lib/api/client';
+import { defineGetters } from '$lib/stores/reactive';
 import { ApiError } from '$lib/api/clients/common';
 import type { Actress } from '$lib/api/types';
 import type {
@@ -21,8 +22,6 @@ interface Dependencies {
 	changed?: () => void;
 	now?: () => number;
 }
-/** Read epochs belong to one dialog session. Only explicitly submitted confirmation
- * references are persisted; restoring a reference never submits it automatically. */
 export function createActressNameSyncController(deps: Dependencies = {}) {
 	const client = deps.client ?? apiClient.actressNameSync,
 		now = deps.now ?? Date.now;
@@ -98,7 +97,6 @@ export function createActressNameSyncController(deps: Dependencies = {}) {
 		errorCode = e instanceof ApiError ? (e.code ?? 'SYNC_NETWORK') : 'SYNC_NETWORK';
 		if (errorCode === 'SYNC_STALE_GENERATION') {
 			clearEvidence();
-			// Read-only reconciliation never resubmits a review, reload or confirmation.
 			void loadInfo();
 		}
 	}
@@ -118,7 +116,6 @@ export function createActressNameSyncController(deps: Dependencies = {}) {
 			busy = null;
 		}
 		if (step === 'review') step = 'choose';
-		// A submitted nonce and historical jobs are independent of current evidence.
 	}
 	function adoptInfo(value: ActressNameSyncStatus) {
 		const changed =
@@ -143,9 +140,7 @@ export function createActressNameSyncController(deps: Dependencies = {}) {
 		recoveryReviewId = id;
 		try {
 			storage()?.setItem(RECOVERY_KEY, id);
-		} catch {
-			/* In-memory retry remains available. */
-		}
+		} catch {}
 	}
 	function clearRecovery(id: string) {
 		if (recoveryReviewId === id) {
@@ -154,9 +149,7 @@ export function createActressNameSyncController(deps: Dependencies = {}) {
 		}
 		try {
 			if (storage()?.getItem(RECOVERY_KEY) === id) storage()?.removeItem(RECOVERY_KEY);
-		} catch {
-			/* Storage may be unavailable. */
-		}
+		} catch {}
 	}
 	function resetReview() {
 		stop('write');
@@ -180,8 +173,6 @@ export function createActressNameSyncController(deps: Dependencies = {}) {
 	}
 	async function reloadEvidence() {
 		if (!isOpen || busy || !info?.enabled) return;
-		// A reload races neither this dialog's source reads nor its writes. Other
-		// clients remain protected by the server's generation preconditions.
 		stop('info');
 		stop('sources');
 		infoLoading = sourceLoading = false;
@@ -407,8 +398,6 @@ export function createActressNameSyncController(deps: Dependencies = {}) {
 				clearRecovery(id);
 				if (r.current()) {
 					confirmationUncertain = false;
-					// Expiry can also mean another client reloaded the evidence.
-					// Do not leave a checked, unusable confirmation on screen.
 					clearEvidence();
 					void loadInfo();
 				}
@@ -482,7 +471,6 @@ export function createActressNameSyncController(deps: Dependencies = {}) {
 		jobLoading = true;
 		errorCode = '';
 		try {
-			// Header first: terminal headers must never freeze receipts read before final commit.
 			const value = await client.job(id, r.signal);
 			if (!r.current()) return;
 			const page = await client.tasks(id, { offset, limit: 50 }, r.signal);
@@ -557,130 +545,70 @@ export function createActressNameSyncController(deps: Dependencies = {}) {
 			if (r.current()) busy = null;
 		}
 	}
-	return {
-		get isOpen() {
-			return isOpen;
+	return defineGetters(
+		{
+			open,
+			close,
+			loadInfo,
+			reloadEvidence,
+			selectActor,
+			setQuery,
+			searchSources,
+			moreSources,
+			previousSources,
+			chooseSource,
+			removeActor,
+			requestReview,
+			backToChoices,
+			setConsent,
+			confirm,
+			retryConfirmation,
+			dismissRecovery,
+			showHistory,
+			moreJobs,
+			previousJobs,
+			openJob,
+			refreshJob,
+			moreTasks,
+			previousTasks,
+			requestCancel,
+			dismissCancel,
+			confirmCancel,
 		},
-		get step() {
-			return step;
+		{
+			isOpen: () => isOpen,
+			step: () => step,
+			actors: () => actors,
+			activeActorId: () => activeActorId,
+			choices: () => choices,
+			info: () => info,
+			query: () => query,
+			sourceItems: () => sourceItems,
+			sourceNextOffset: () => sourceNextOffset,
+			sourceOffset: () => sourceOffset,
+			sourceHasPrevious: () => sourceBack.length > 0,
+			searched: () => searched,
+			review: () => review,
+			consent: () => consent,
+			jobs: () => jobs,
+			jobsNextCursor: () => jobsNextCursor,
+			historyHasPrevious: () => jobBack.length > 0,
+			job: () => job,
+			tasks: () => tasks,
+			tasksNextOffset: () => tasksNextOffset,
+			taskOffset: () => taskOffset,
+			busy: () => busy,
+			reloadResult: () => reloadResult,
+			errorCode: () => errorCode,
+			infoLoading: () => infoLoading,
+			sourceLoading: () => sourceLoading,
+			historyLoading: () => historyLoading,
+			jobLoading: () => jobLoading,
+			loading: () => infoLoading || sourceLoading || historyLoading || jobLoading || !!busy,
+			cancelConfirmOpen: () => cancelConfirmOpen,
+			recoveryReviewId: () => recoveryReviewId,
+			confirmationUncertain: () => confirmationUncertain,
 		},
-		get actors() {
-			return actors;
-		},
-		get activeActorId() {
-			return activeActorId;
-		},
-		get choices() {
-			return choices;
-		},
-		get info() {
-			return info;
-		},
-		get query() {
-			return query;
-		},
-		get sourceItems() {
-			return sourceItems;
-		},
-		get sourceNextOffset() {
-			return sourceNextOffset;
-		},
-		get sourceOffset() {
-			return sourceOffset;
-		},
-		get sourceHasPrevious() {
-			return sourceBack.length > 0;
-		},
-		get searched() {
-			return searched;
-		},
-		get review() {
-			return review;
-		},
-		get consent() {
-			return consent;
-		},
-		get jobs() {
-			return jobs;
-		},
-		get jobsNextCursor() {
-			return jobsNextCursor;
-		},
-		get historyHasPrevious() {
-			return jobBack.length > 0;
-		},
-		get job() {
-			return job;
-		},
-		get tasks() {
-			return tasks;
-		},
-		get tasksNextOffset() {
-			return tasksNextOffset;
-		},
-		get taskOffset() {
-			return taskOffset;
-		},
-		get busy() {
-			return busy;
-		},
-		get reloadResult() {
-			return reloadResult;
-		},
-		get errorCode() {
-			return errorCode;
-		},
-		get infoLoading() {
-			return infoLoading;
-		},
-		get sourceLoading() {
-			return sourceLoading;
-		},
-		get historyLoading() {
-			return historyLoading;
-		},
-		get jobLoading() {
-			return jobLoading;
-		},
-		get loading() {
-			return infoLoading || sourceLoading || historyLoading || jobLoading || !!busy;
-		},
-		get cancelConfirmOpen() {
-			return cancelConfirmOpen;
-		},
-		get recoveryReviewId() {
-			return recoveryReviewId;
-		},
-		get confirmationUncertain() {
-			return confirmationUncertain;
-		},
-		open,
-		close,
-		loadInfo,
-		reloadEvidence,
-		selectActor,
-		setQuery,
-		searchSources,
-		moreSources,
-		previousSources,
-		chooseSource,
-		removeActor,
-		requestReview,
-		backToChoices,
-		setConsent,
-		confirm,
-		retryConfirmation,
-		dismissRecovery,
-		showHistory,
-		moreJobs,
-		previousJobs,
-		openJob,
-		refreshJob,
-		moreTasks,
-		previousTasks,
-		requestCancel,
-		dismissCancel,
-		confirmCancel,
-	};
+	);
 }
 export type ActressNameSyncController = ReturnType<typeof createActressNameSyncController>;

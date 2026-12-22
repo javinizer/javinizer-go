@@ -60,8 +60,6 @@
 		movie ? calculateCompleteness(movie, completenessConfig) : null
 	);
 
-	// Mid-run-capable badge: the Slim payload carries the code only, so this keys
-	// off translation_warning_code and works without the raw warning string.
 	const translationWarning = $derived(
 		movieGroup.results.find((r) => r.translation_warning_code || r.translation_warning)
 	);

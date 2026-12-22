@@ -31,34 +31,58 @@
 		if (p.length >= 12) score++;
 		if (/[A-Z]/.test(p) && /[a-z]/.test(p)) score++;
 		if (/\d/.test(p) && /[^A-Za-z0-9]/.test(p)) score++;
-		const labels = ['', m.setup_credentials_strength_weak(), m.setup_credentials_strength_fair(), m.setup_credentials_strength_good(), m.setup_credentials_strength_strong()];
+		const labels = [
+			'',
+			m.setup_credentials_strength_weak(),
+			m.setup_credentials_strength_fair(),
+			m.setup_credentials_strength_good(),
+			m.setup_credentials_strength_strong(),
+		];
 		return { score, label: labels[score], pct: (score / 4) * 100 };
 	});
 
 	let match = $derived(
 		credentials.confirm.length === 0 || credentials.password === credentials.confirm,
 	);
+
+	const inputCls =
+		'w-full rounded-lg border border-border bg-background py-[0.6rem] pr-3 pl-10 text-[0.92rem] outline-none transition-[border-color,box-shadow] duration-150 focus:border-primary focus:shadow-[0_0_0_3px_hsl(var(--primary)/0.18)] disabled:opacity-60';
+	const eyeBtnCls =
+		'absolute right-2 inline-flex cursor-pointer rounded-md border-none bg-transparent p-[0.3rem] text-muted-foreground hover:text-foreground';
+	const strengthBarColor = (s: number) =>
+		s === 2 ? 'bg-[hsl(38_92%_50%)]' : s === 3 ? 'bg-[hsl(142_71%_45%)]' : s === 4 ? 'bg-[hsl(152_76%_40%)]' : 'bg-destructive';
+	const strengthTextColor = (s: number) =>
+		s === 1 ? 'text-destructive' : s === 2 ? 'text-[hsl(38_92%_45%)]' : s >= 3 ? 'text-[hsl(142_71%_40%)]' : 'text-muted-foreground';
 </script>
 
-<div class="step-head">
-	<div class="step-badge"><ShieldCheck class="h-5 w-5" /></div>
-	<h1 class="step-title">{m.setup_credentials_title()}</h1>
-	<p class="step-sub">
-		{m.setup_credentials_sub()}
-	</p>
+<div class="mb-6">
+	<div class="mb-[0.85rem] inline-flex h-11 w-11 items-center justify-center rounded-xl bg-primary/12 text-primary">
+		<ShieldCheck class="h-5 w-5" />
+	</div>
+	<h1 class="text-[1.6rem] leading-[1.15] font-bold tracking-[-0.02em]">{m.setup_credentials_title()}</h1>
+	<p class="mt-[0.4rem] text-[0.92rem] leading-normal text-muted-foreground">{m.setup_credentials_sub()}</p>
 </div>
 
-<form id="credentials-form" class="step-body" onsubmit={(e) => { e.preventDefault(); onSubmit?.(); }}>
+<form
+	id="credentials-form"
+	class="flex flex-col gap-[1.1rem]"
+	onsubmit={(e) => {
+		e.preventDefault();
+		onSubmit?.();
+	}}
+>
 	{#if error}
-		<div class="alert" role="alert">{error}</div>
+		<div class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-[0.55rem] text-[0.85rem] text-destructive" role="alert">
+			{error}
+		</div>
 	{/if}
 
-	<label class="field">
-		<span class="field-label">{m.setup_credentials_username()}</span>
-		<div class="field-control">
-			<User class="field-icon" />
+	<label class="flex flex-col gap-[0.4rem]">
+		<span class="text-[0.82rem] font-semibold">{m.setup_credentials_username()}</span>
+		<div class="relative flex items-center">
+			<User class="pointer-events-none absolute left-[0.7rem] h-4 w-4 text-muted-foreground" />
 			<input
-				class="field-input pl-9"
+				class={inputCls}
 				type="text"
 				required
 				autocomplete="username"
@@ -69,12 +93,12 @@
 		</div>
 	</label>
 
-	<label class="field">
-		<span class="field-label">{m.setup_credentials_password()}</span>
-		<div class="field-control">
-			<KeyRound class="field-icon" />
+	<label class="flex flex-col gap-[0.4rem]">
+		<span class="text-[0.82rem] font-semibold">{m.setup_credentials_password()}</span>
+		<div class="relative flex items-center">
+			<KeyRound class="pointer-events-none absolute left-[0.7rem] h-4 w-4 text-muted-foreground" />
 			<input
-				class="field-input pl-9 pr-9"
+				class="{inputCls} pr-10"
 				type={showPassword ? 'text' : 'password'}
 				required
 				minlength="8"
@@ -85,7 +109,7 @@
 			/>
 			<button
 				type="button"
-				class="field-eye"
+				class={eyeBtnCls}
 				onclick={() => (showPassword = !showPassword)}
 				tabindex="0"
 				disabled={submitting}
@@ -95,19 +119,30 @@
 			</button>
 		</div>
 		{#if credentials.password.length > 0}
-			<div class="strength">
-				<div class="strength-bar"><span class="strength-fill" data-score={passwordStrength.score} style="width: {passwordStrength.pct}%"></span></div>
-				<span class="strength-label" data-score={passwordStrength.score}>{passwordStrength.label}</span>
+			<div class="flex items-center gap-[0.6rem]">
+				<div class="h-[5px] flex-1 overflow-hidden rounded-full bg-muted">
+					<span
+						class="block h-full rounded-full transition-[width,background] duration-[240ms] ease-[cubic-bezier(0.33,1,0.68,1)] {strengthBarColor(passwordStrength.score)}"
+						data-score={passwordStrength.score}
+						style="width: {passwordStrength.pct}%"
+					></span>
+				</div>
+				<span
+					class="min-w-12 text-right text-[0.72rem] font-semibold {strengthTextColor(passwordStrength.score)}"
+					data-score={passwordStrength.score}
+				>
+					{passwordStrength.label}
+				</span>
 			</div>
 		{/if}
 	</label>
 
-	<label class="field">
-		<span class="field-label">{m.setup_credentials_confirm()}</span>
-		<div class="field-control">
-			<KeyRound class="field-icon" />
+	<label class="flex flex-col gap-[0.4rem]">
+		<span class="text-[0.82rem] font-semibold">{m.setup_credentials_confirm()}</span>
+		<div class="relative flex items-center">
+			<KeyRound class="pointer-events-none absolute left-[0.7rem] h-4 w-4 text-muted-foreground" />
 			<input
-				class="field-input pl-9 pr-9"
+				class="{inputCls} pr-10"
 				type={showConfirm ? 'text' : 'password'}
 				required
 				minlength="8"
@@ -118,7 +153,7 @@
 			/>
 			<button
 				type="button"
-				class="field-eye"
+				class={eyeBtnCls}
 				onclick={() => (showConfirm = !showConfirm)}
 				tabindex="0"
 				disabled={submitting}
@@ -128,150 +163,9 @@
 			</button>
 		</div>
 		{#if credentials.confirm.length > 0 && !match}
-			<span class="field-hint field-hint-error">{m.setup_err_passwords_mismatch()}</span>
+			<span class="text-[0.78rem] text-destructive">{m.setup_err_passwords_mismatch()}</span>
 		{/if}
 	</label>
 </form>
 
 <button type="submit" form="credentials-form" class="sr-only" aria-hidden="true" tabindex="-1"></button>
-
-<style>
-	.step-body {
-		display: flex;
-		flex-direction: column;
-		gap: 1.1rem;
-	}
-
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: 0.4rem;
-	}
-
-	.field-label {
-		font-size: 0.82rem;
-		font-weight: 600;
-	}
-
-	.field-control {
-		position: relative;
-		display: flex;
-		align-items: center;
-	}
-
-	:global(.field-icon) {
-		position: absolute;
-		left: 0.7rem;
-		width: 16px;
-		height: 16px;
-		color: hsl(var(--muted-foreground));
-		pointer-events: none;
-	}
-
-	.field-input {
-		width: 100%;
-		border: 1px solid hsl(var(--border));
-		background: hsl(var(--background));
-		border-radius: 0.5rem;
-		padding: 0.6rem 0.75rem;
-		font-size: 0.92rem;
-		outline: none;
-		transition: border-color 160ms, box-shadow 160ms;
-	}
-
-	.field-input:focus {
-		border-color: hsl(var(--primary));
-		box-shadow: 0 0 0 3px hsl(var(--primary) / 0.18);
-	}
-
-	.field-input:disabled {
-		opacity: 0.6;
-	}
-
-	.field-input.pl-9 {
-		padding-left: 2.5rem;
-	}
-
-	.field-input.pr-9 {
-		padding-right: 2.5rem;
-	}
-
-	.field-eye {
-		position: absolute;
-		right: 0.5rem;
-		display: inline-flex;
-		padding: 0.3rem;
-		border-radius: 0.375rem;
-		color: hsl(var(--muted-foreground));
-		background: transparent;
-		border: none;
-		cursor: pointer;
-	}
-
-	.field-eye:hover {
-		color: hsl(var(--foreground));
-	}
-
-	.field-hint {
-		font-size: 0.78rem;
-	}
-
-	.field-hint-error {
-		color: hsl(var(--destructive));
-	}
-
-	.strength {
-		display: flex;
-		align-items: center;
-		gap: 0.6rem;
-	}
-
-	.strength-bar {
-		flex: 1;
-		height: 5px;
-		border-radius: 9999px;
-		background: hsl(var(--muted));
-		overflow: hidden;
-	}
-
-	.strength-fill {
-		display: block;
-		height: 100%;
-		border-radius: 9999px;
-		transition: width 240ms cubic-bezier(0.33, 1, 0.68, 1), background 240ms;
-		background: hsl(var(--destructive));
-	}
-
-	.strength-fill[data-score='2'] {
-		background: hsl(38 92% 50%);
-	}
-
-	.strength-fill[data-score='3'] {
-		background: hsl(142 71% 45%);
-	}
-
-	.strength-fill[data-score='4'] {
-		background: hsl(152 76% 40%);
-	}
-
-	.strength-label {
-		font-size: 0.72rem;
-		font-weight: 600;
-		min-width: 3rem;
-		text-align: right;
-		color: hsl(var(--muted-foreground));
-	}
-
-	.strength-label[data-score='1'] {
-		color: hsl(var(--destructive));
-	}
-
-	.strength-label[data-score='2'] {
-		color: hsl(38 92% 45%);
-	}
-
-	.strength-label[data-score='3'],
-	.strength-label[data-score='4'] {
-		color: hsl(142 71% 40%);
-	}
-</style>

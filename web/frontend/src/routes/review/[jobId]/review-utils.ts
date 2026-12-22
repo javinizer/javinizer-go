@@ -31,24 +31,6 @@ export interface PosterCropState {
 const LANDSCAPE_CROP_WIDTH_RATIO = 0.472;
 const POSTER_TARGET_ASPECT_RATIO = 2 / 3;
 
-/**
- * Resolves the poster URL for preview display, preferring (in order):
- *   1. a client-side posterPreviewOverride URL (unsaved edit)
- *   2. the movie's cropped_poster_url (server-side temp poster)
- *   3. the movie's poster_url (original scraped URL)
- *
- * When a posterPreviewOverride is present, a cache-busting `v=<version>` query
- * param is appended so the browser re-fetches the edited image.
- *
- * Desktop WKWebView quirk: cookies for the Wails asset scheme aren't reliably
- * persisted, so protected `/api/v1/` URLs (the temp-poster endpoint) need the
- * session ID appended as a `?session=` query param to authenticate. Without
- * this the request 401s and the poster <img> falls back to "No Poster".
- * External image URLs are proxied through getPreviewImageURL() elsewhere,
- * which appends session itself, so only `/api/v1/` paths are session-tagged
- * here. `getSessionID` is injected (rather than imported) so the pure helper
- * stays testable without a DOM/localStorage environment.
- */
 export function resolvePosterUrl(
 	movie: { cropped_poster_url?: string; poster_url?: string },
 	filePath: string,
@@ -146,8 +128,6 @@ export function getDefaultPosterCropBox(sourceWidth: number, sourceHeight: numbe
 	};
 }
 
-// PreviewOutput describes the final pixel dimensions and aspect-ratio label
-// that the Adjust Crop modal shows for a given crop box + max height cap.
 export interface PreviewOutput {
 	outputWidth: number;
 	outputHeight: number;
@@ -159,10 +139,6 @@ function gcd(a: number, b: number): number {
 	return b === 0 ? a : gcd(b, a % b);
 }
 
-// computeCropPreview calculates the resulting poster dimensions after applying
-// the optional max height cap (0 = no cap, preserves source resolution).
-// Returns the output pixel dimensions, a simplified ratio label, and whether
-// the source will be downscaled.
 export function computeCropPreview(
 	cropBox: PosterCropBox | null,
 	maxPosterHeight: number,

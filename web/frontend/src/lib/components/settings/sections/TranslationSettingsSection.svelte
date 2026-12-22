@@ -8,6 +8,7 @@
 	import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
 	import SettingsSubsection from '$lib/components/settings/SettingsSubsection.svelte';
 	import FormNumberInput from '$lib/components/settings/FormNumberInput.svelte';
+	import FormSelect from '$lib/components/settings/FormSelect.svelte';
 	import FormTextInput from '$lib/components/settings/FormTextInput.svelte';
 	import FormToggle from '$lib/components/settings/FormToggle.svelte';
 	import { apiClient } from '$lib/api/client';
@@ -186,16 +187,20 @@
 		/>
 
 		<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
-			<div class="py-4 border-b border-border">
-				<label class="block text-sm font-medium mb-2" for="translation-provider">{m.settings_translation_provider_label()}</label>
-				<select id="translation-provider" bind:value={config.metadata.translation!.provider} class={selectClass}>
-					<option value="openai">{m.settings_translation_provider_openai()}</option>
-					<option value="openai-compatible">{m.settings_translation_provider_openai_compatible()}</option>
-					<option value="anthropic">{m.settings_translation_provider_anthropic()}</option>
-					<option value="deepl">{m.settings_translation_provider_deepl()}</option>
-					<option value="google">{m.settings_translation_provider_google()}</option>
-				</select>
-			</div>
+			<FormSelect
+				id="translation-provider"
+				label={m.settings_translation_provider_label()}
+				value={config.metadata.translation?.provider ?? 'openai'}
+				{selectClass}
+				options={[
+					{ value: 'openai', label: m.settings_translation_provider_openai() },
+					{ value: 'openai-compatible', label: m.settings_translation_provider_openai_compatible() },
+					{ value: 'anthropic', label: m.settings_translation_provider_anthropic() },
+					{ value: 'deepl', label: m.settings_translation_provider_deepl() },
+					{ value: 'google', label: m.settings_translation_provider_google() },
+				]}
+				onchange={(v) => { ensureTranslation().provider = v; }}
+			/>
 		</fieldset>
 	</SettingsSubsection>
 
@@ -265,16 +270,18 @@
 		{:else if config.metadata.translation?.provider === 'deepl'}
 			<SettingsSubsection title={m.settings_translation_deepl_subsection()}>
 				<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
-					<div class="py-4 border-b border-border">
-						<label class="block text-sm font-medium mb-2" for="deepl-mode">{m.settings_translation_deepl_mode_label()}</label>
-						<select id="deepl-mode" bind:value={config.metadata.translation!.deepl!.mode} class={selectClass}>
-							<option value="free">{m.settings_translation_deepl_mode_free()}</option>
-							<option value="pro">{m.settings_translation_deepl_mode_pro()}</option>
-						</select>
-						<p class="text-xs text-muted-foreground mt-1">
-							{m.settings_translation_deepl_mode_desc()}
-						</p>
-					</div>
+					<FormSelect
+						id="deepl-mode"
+						label={m.settings_translation_deepl_mode_label()}
+						description={m.settings_translation_deepl_mode_desc()}
+						value={config.metadata.translation?.deepl?.mode ?? 'free'}
+						{selectClass}
+						options={[
+							{ value: 'free', label: m.settings_translation_deepl_mode_free() },
+							{ value: 'pro', label: m.settings_translation_deepl_mode_pro() },
+						]}
+						onchange={(v) => { ensureProvider('deepl').mode = v; }}
+					/>
 
 					<FormTextInput
 						label={m.settings_translation_deepl_base_url_label()}
@@ -355,13 +362,17 @@
 		{:else if config.metadata.translation?.provider === 'google'}
 			<SettingsSubsection title={m.settings_translation_google_subsection()}>
 				<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
-					<div class="py-4 border-b border-border">
-						<label class="block text-sm font-medium mb-2" for="google-mode">{m.settings_translation_google_mode_label()}</label>
-						<select id="google-mode" bind:value={config.metadata.translation!.google!.mode} class={selectClass}>
-							<option value="free">{m.settings_translation_google_mode_free()}</option>
-							<option value="paid">{m.settings_translation_google_mode_paid()}</option>
-						</select>
-					</div>
+					<FormSelect
+						id="google-mode"
+						label={m.settings_translation_google_mode_label()}
+						value={config.metadata.translation?.google?.mode ?? 'free'}
+						{selectClass}
+						options={[
+							{ value: 'free', label: m.settings_translation_google_mode_free() },
+							{ value: 'paid', label: m.settings_translation_google_mode_paid() },
+						]}
+						onchange={(v) => { ensureProvider('google').mode = v; }}
+					/>
 
 					<FormTextInput
 						label={m.settings_translation_deepl_base_url_label()}

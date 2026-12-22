@@ -25,12 +25,10 @@
 	let searchError = $state('');
 	let error = $state('');
 	let dumpEnabled = $state(true);
-	// Request ownership only; keep these counters outside Svelte reactivity.
 	let statusRequestVersion = 0;
 	let dumpOperationVersion = 0;
 	let disposed = false;
 
-	// Subscribe to WebSocket messages for dump download progress.
 	let wsState = $state<{ messages: { job_id: string; progress: number; message: string; status: string; error?: string }[] }>({
 		messages: [],
 	});
@@ -55,8 +53,6 @@
 			if (requestVersion !== statusRequestVersion || operationVersion !== dumpOperationVersion) return;
 			status = nextStatus;
 			dumpEnabled = status.enabled;
-			// Recover a job that finished while Settings was closed. Internal
-			// refreshes after Clear or a WS terminal frame keep their own result.
 			if (restoreCompletedError && !downloading && !polling) {
 				downloadError = !status.running && status.last_error
 					? status.last_error_kind
@@ -64,10 +60,6 @@
 						: status.last_error
 					: '';
 			}
-			// Resume tracking an in-flight job: if the settings page was opened
-			// or refreshed while a dump download/update is already running on the
-			// backend, enter the progress/polling state so the UI follows the job
-			// instead of showing stale Download/Clear controls.
 			if (status.running && !downloading && !polling) {
 				downloadError = '';
 				downloading = true;
@@ -90,8 +82,6 @@
 		websocketStore.clearMessages('r18dev-dump-download');
 		try {
 			await api.r18dev.downloadDump(updateOnly);
-			// The download runs in a background goroutine after 202 is returned.
-			// Poll status to show progress until the dump appears or an error occurs.
 			await pollDownloadProgress();
 		} catch (e) {
 			downloadError = getErrorMessage(e, m.settings_r18dev_download_failed_generic());
@@ -102,9 +92,6 @@
 	let polling = $state(false);
 	let fileInput = $state<HTMLInputElement | null>(null);
 
-	// upload shares the download progress plumbing: after the 202 staging
-	// response the same WS phases (downloading → importing → done/error) and
-	// status polling apply.
 	async function upload(file: File) {
 		dumpOperationVersion++;
 		downloadError = '';
@@ -127,36 +114,23 @@
 	}
 
 	async function pollDownloadProgress() {
-		// An upload/download acknowledgement may arrive after teardown.
 		if (disposed) return;
 		polling = true;
-		// Record the pre-download state to detect completion as a fallback
-		// for when the WebSocket terminal frame is missed.
 		const wasPresent = status?.present ?? false;
 		const prevImportedAt = status?.imported_at ?? '';
 		const prevSourceDate = status?.source_date ?? '';
-		// Codex #273: uploads/downloads have no server-side wall-clock cap, so
-		// a fixed UI deadline would sit silent mid-import on slow storage.
-		// Poll until the server stops reporting the job running (every exit
-		// path below is completion-based; component unmount stops via polling
-		// being cleared).
 		const pollIntervalMs = 3000;
-		// A frame already retained when status resumes a running job is stale,
-		// even if that job finishes before the first poll.
 		let ignoredTerminalFrame = status?.running ? downloadProgress : null;
 		for (;;) {
 			if (!polling) return; // stopped by component unmount
 			await new Promise((r) => setTimeout(r, pollIntervalMs));
 			if (!polling) return;
-			// Check WebSocket terminal state first.
 			const terminalFrame = downloadProgress;
 			if (terminalFrame && terminalFrame !== ignoredTerminalFrame) {
 				const wsStatus = terminalFrame.message || terminalFrame.status;
 				if (wsStatus === 'done' || wsStatus === 'error') {
 					const refreshedStatus = await fetchStatus();
 					if (!polling || !refreshedStatus) continue;
-					// Every job shares one WS ID. A retained terminal frame cannot
-					// finish a newer job, including after its next status refresh.
 					if (refreshedStatus.running) {
 						ignoredTerminalFrame = terminalFrame;
 						continue;
@@ -164,8 +138,6 @@
 					downloading = false;
 					polling = false;
 					if (refreshedStatus.last_error || wsStatus === 'error') {
-						// Render the server's real error (upload failures, download
-						// stalls); fall back to the generic string only when absent.
 						const kind = refreshedStatus.last_error_kind;
 						const text =
 							terminalFrame.error ||
@@ -176,7 +148,6 @@
 					return;
 				}
 			}
-			// Also refresh status for UI updates (progress bar, etc).
 			try {
 				const requestVersion = ++statusRequestVersion;
 				const operationVersion = dumpOperationVersion;
@@ -185,10 +156,6 @@
 				status = s;
 				loading = false;
 				if (s.running) continue;
-				// Fallback: if the dump was absent before and is now present,
-				// the download completed (WS frame may have been missed).
-				// Failure wins over presence: a renamed-but-not-reloaded
-				// upload reports present:true with a nonempty last_error.
 				if (!s.running && s.last_error) {
 					downloadError = s.last_error_kind
 						? `[${s.last_error_kind}] ${s.last_error}`
@@ -202,14 +169,6 @@
 					polling = false;
 					return;
 				}
-				// Fallback for unchanged updates and missed WS 'done' frames:
-				// the backend exposes a `running` flag and a `last_error` field.
-				// Once the job is no longer running, distinguish success from
-				// failure: a non-empty last_error means the download failed;
-				// an empty/absent last_error means it succeeded (the goroutine
-				// always sets last_error on completion). This covers the
-				// unchanged case where neither imported_at nor source_date
-				// changes and the WebSocket terminal frame was missed.
 			if (!s.running) {
 					if (s.last_error) {
 						downloadError = s.last_error_kind
@@ -220,14 +179,6 @@
 					polling = false;
 					return;
 				}
-			// Fallback for updates: if the dump was already present, detect
-				// completion by a changed imported_at timestamp OR a changed
-				// source_date (the backend updates it on successful import).
-				// If neither changed (unchanged update), check if the WS
-				// terminal frame was received — now the backend sends 'done'
-				// AFTER clearing running, so /status returns present:true,
-				// running:false. We can detect this by checking if status
-				// shows present AND the WS says done.
 				if (wasPresent && s.imported_at && s.imported_at !== prevImportedAt) {
 					downloading = false;
 					polling = false;
@@ -238,8 +189,6 @@
 					polling = false;
 					return;
 				}
-				// Last-resort fallback for unchanged updates: if the WS
-				// terminal frame says 'done', the update completed.
 				if (wasPresent && downloadProgress) {
 					const wsStatus = downloadProgress.message || downloadProgress.status;
 					if (wsStatus === 'done') {
@@ -249,7 +198,6 @@
 					}
 				}
 			} catch {
-				// Auth error or network error — keep polling.
 			}
 		}
 		downloading = false;
@@ -297,7 +245,6 @@
 			await api.updateConfig(cfg);
 			await fetchStatus();
 		} catch (e) {
-			// Revert on error
 			dumpEnabled = !dumpEnabled;
 			if (dump) dump.enabled = dumpEnabled;
 			downloadError = getErrorMessage(e, m.settings_r18dev_update_config_failed());
@@ -340,7 +287,6 @@
 />
 
 <SettingsSection title={m.settings_r18dev_title()} description={m.settings_r18dev_desc()} defaultExpanded={false}>
-	<!-- Enable/Disable toggle -->
 	<div class="flex items-center justify-between mb-4">
 		<div>
 			<label class="text-sm font-medium" for="dump-enabled">{m.settings_r18dev_use_label()}</label>
@@ -552,7 +498,6 @@
 		{/if}
 
 		{#if status?.present}
-		<!-- Search box for ad-hoc lookups -->
 		<div class="border-t border-border mt-4 pt-4">
 			<h4 class="text-sm font-medium mb-2">{m.settings_r18dev_search_heading()}</h4>
 			<div class="flex gap-2">

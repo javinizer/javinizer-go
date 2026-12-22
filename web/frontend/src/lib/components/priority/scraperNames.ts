@@ -1,11 +1,3 @@
-/**
- * Display labels for scraper config keys.
- *
- * Used by the Metadata Priority UI (MetadataPriority.svelte + FieldRow.svelte)
- * so a scraper chip renders "MGStage" rather than the raw `mgstage` config key.
- * Kept in one place so the table can't drift between the two call sites
- * (issue #105: `mgstage`/`fc2`/`javstash` were missing and rendered verbatim).
- */
 export function formatScraperName(name: string): string {
 	switch (name) {
 		case 'dmm':

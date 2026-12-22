@@ -337,7 +337,6 @@
 						onDismissSuggestedDestination={s.dismissSuggestedProfileDestination}
 					/>
 
-
 					{#if s.viewMode === 'grid-poster' || s.viewMode === 'grid-cover'}
 						<div class="grid {s.viewMode === 'grid-cover' ? 'grid-cols-[repeat(auto-fill,minmax(min(22rem,100%),1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(min(11rem,100%),1fr))]'} {s.viewMode === 'grid-cover' ? 'gap-2' : 'gap-4'}">
 							{#each s.filteredMovieGroups as group}
@@ -530,8 +529,6 @@
 	</div>
 </div>
 
-
-
 {#if s.currentMovie && s.currentResult}
 	<ImageManagerModal
 		posterFallbackMode={s.config?.output?.poster_fallback_mode}
@@ -558,7 +555,6 @@
 	previewNeedsDestination={s.previewNeedsDestination}
 	onClose={() => (s.showOutputPreviewModal = false)}
 />
-
 
 <VideoModal
 	bind:show={s.showTrailerModal}

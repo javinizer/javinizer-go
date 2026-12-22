@@ -1,6 +1,5 @@
 import * as m from '$lib/paraglide/messages';
 
-/** Presentation only: never infer identity, fetch or recompute historical freshness. */
 export function offlineEvidenceOutcome(outcome: string): string {
 	switch (outcome) {
 		case 'evidence_available':

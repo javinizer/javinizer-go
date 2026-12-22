@@ -39,280 +39,171 @@ import type {
 	ActressNameOverrideResponse,
 	SaveActressNameOverrideRequest,
 	UpdateJobProfileResponse,
+	VideoCollisionReport,
 } from '../types';
 import { BaseClient, type RequestOptions } from './common';
 import { isDesktopApp } from '$lib/utils/desktop';
 
-// JobClient handles batch job lifecycle: scrape, organize, update, rescrape, revert.
 export class JobClient extends BaseClient {
-	async batchScrape(request: BatchScrapeRequest): Promise<BatchScrapeResponse> {
-		return this.request<BatchScrapeResponse>('/api/v1/batch/scrape', {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
+	batchScrape(request: BatchScrapeRequest): Promise<BatchScrapeResponse> {
+		return this.post('/api/v1/batch/scrape', request);
 	}
-
-	async getBatchJob(
+	getBatchJob(
 		jobId: string,
 		includeData = false,
 		options?: RequestOptions,
 	): Promise<BatchJobResponse> {
-		const params = includeData ? '?include_data=true' : '';
-		return this.request<BatchJobResponse>(`/api/v1/batch/${jobId}${params}`, options);
+		return this.request(
+			`/api/v1/batch/${jobId}${includeData ? '?include_data=true' : ''}`,
+			options,
+		);
 	}
-
 	async cancelBatchJob(jobId: string): Promise<void> {
-		await this.request(`/api/v1/batch/${jobId}/cancel`, { method: 'POST' });
+		await this.post(`/api/v1/batch/${jobId}/cancel`);
 	}
-
 	async deleteBatchJob(jobId: string): Promise<void> {
-		await this.request(`/api/v1/batch/${jobId}`, { method: 'DELETE' });
+		await this.del(`/api/v1/batch/${jobId}`);
 	}
-
-	async listBatchJobs(): Promise<{ jobs: BatchJobResponse[] }> {
-		return this.request<{ jobs: BatchJobResponse[] }>('/api/v1/batch');
+	listBatchJobs(): Promise<{ jobs: BatchJobResponse[] }> {
+		return this.request('/api/v1/batch');
 	}
-
-	async updateBatchJobProfile(
+	updateBatchJobProfile(
 		jobId: string,
 		profileId: string | null,
 	): Promise<UpdateJobProfileResponse> {
-		return this.request<UpdateJobProfileResponse>(
-			`/api/v1/batch/${encodeURIComponent(jobId)}/profile`,
-			{
-				method: 'PATCH',
-				body: JSON.stringify({ profile_id: profileId ?? '' }),
-			},
-		);
+		return this.patch(`/api/v1/batch/${encodeURIComponent(jobId)}/profile`, {
+			profile_id: profileId ?? '',
+		});
 	}
-
-	async updateBatchMovie(
+	updateBatchMovie(
 		jobId: string,
 		resultId: string,
 		movie: Movie,
 		expectedResultRevision?: number | Record<string, number>,
 	): Promise<{ movie: Movie }> {
 		const body: Record<string, unknown> = { movie };
-		if (typeof expectedResultRevision === 'number') {
+		if (typeof expectedResultRevision === 'number')
 			body.expected_result_revision = expectedResultRevision;
-		} else if (expectedResultRevision && typeof expectedResultRevision === 'object') {
+		else if (expectedResultRevision && typeof expectedResultRevision === 'object') {
 			body.expected_result_revisions = expectedResultRevision;
 		}
-		return this.request<{ movie: Movie }>(`/api/v1/batch/${jobId}/results/${resultId}`, {
-			method: 'PATCH',
-			body: JSON.stringify(body),
-		});
+		return this.patch(`/api/v1/batch/${jobId}/results/${resultId}`, body);
 	}
-
-	async updateBatchMoviePosterCrop(
+	updateBatchMoviePosterCrop(
 		jobId: string,
 		resultId: string,
 		crop: PosterCropRequest,
 	): Promise<PosterCropResponse> {
-		return this.request<PosterCropResponse>(
-			`/api/v1/batch/${jobId}/results/${resultId}/poster-crop`,
-			{
-				method: 'POST',
-				body: JSON.stringify(crop),
-			},
-		);
+		return this.post(`/api/v1/batch/${jobId}/results/${resultId}/poster-crop`, crop);
 	}
-
-	async updateBatchMoviePosterFromURL(
+	updateBatchMoviePosterFromURL(
 		jobId: string,
 		resultId: string,
 		request: PosterFromURLRequest,
 	): Promise<PosterFromURLResponse> {
-		return this.request<PosterFromURLResponse>(
-			`/api/v1/batch/${jobId}/results/${resultId}/poster-from-url`,
-			{
-				method: 'POST',
-				body: JSON.stringify(request),
-			},
-		);
+		return this.post(`/api/v1/batch/${jobId}/results/${resultId}/poster-from-url`, request);
 	}
-
-	async getBatchMovieSources(jobId: string, resultId: string): Promise<SourceResultsResponse> {
-		return this.request<SourceResultsResponse>(
-			`/api/v1/batch/${jobId}/results/${resultId}/sources`,
-		);
+	getBatchMovieSources(jobId: string, resultId: string): Promise<SourceResultsResponse> {
+		return this.request(`/api/v1/batch/${jobId}/results/${resultId}/sources`);
 	}
-
-	async getExistingNFO(jobId: string, resultId: string): Promise<ExistingNFOResponse> {
-		return this.request<ExistingNFOResponse>(
-			`/api/v1/batch/${jobId}/results/${resultId}/existing-nfo`,
-		);
+	getExistingNFO(jobId: string, resultId: string): Promise<ExistingNFOResponse> {
+		return this.request(`/api/v1/batch/${jobId}/results/${resultId}/existing-nfo`);
 	}
-
-	async overrideBatchMovieField(
+	overrideBatchMovieField(
 		jobId: string,
 		resultId: string,
 		request: FieldOverrideRequest,
 	): Promise<FieldOverrideResponse> {
-		return this.request<FieldOverrideResponse>(
-			`/api/v1/batch/${jobId}/results/${resultId}/field-override`,
-			{
-				method: 'POST',
-				body: JSON.stringify(request),
-			},
-		);
+		return this.post(`/api/v1/batch/${jobId}/results/${resultId}/field-override`, request);
 	}
-
-	async excludeBatchMovie(jobId: string, resultId: string): Promise<{ message: string }> {
-		return this.request<{ message: string }>(`/api/v1/batch/${jobId}/results/${resultId}/exclude`, {
-			method: 'POST',
-		});
+	excludeBatchMovie(jobId: string, resultId: string): Promise<{ message: string }> {
+		return this.post(`/api/v1/batch/${jobId}/results/${resultId}/exclude`);
 	}
-
-	async batchExcludeMovies(
-		jobId: string,
-		request: BatchExcludeRequest,
-	): Promise<BatchExcludeResponse> {
-		return this.request<BatchExcludeResponse>(`/api/v1/batch/${jobId}/movies/batch-exclude`, {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
+	batchExcludeMovies(jobId: string, request: BatchExcludeRequest): Promise<BatchExcludeResponse> {
+		return this.post(`/api/v1/batch/${jobId}/movies/batch-exclude`, request);
 	}
-
-	async bulkRescrapeMovies(
-		jobId: string,
-		request: BulkRescrapeRequest,
-	): Promise<BulkRescrapeResponse> {
-		return this.request<BulkRescrapeResponse>(`/api/v1/batch/${jobId}/movies/batch-rescrape`, {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
+	bulkRescrapeMovies(jobId: string, request: BulkRescrapeRequest): Promise<BulkRescrapeResponse> {
+		return this.post(`/api/v1/batch/${jobId}/movies/batch-rescrape`, request);
 	}
-
-	async reviewVideoCollisions(jobId: string, request: OrganizeRequest) {
-		return this.request<import('../types').VideoCollisionReport>(
-			`/api/v1/batch/${jobId}/video-collisions`,
-			{ method: 'POST', body: JSON.stringify(request) },
-		);
+	reviewVideoCollisions(jobId: string, request: OrganizeRequest): Promise<VideoCollisionReport> {
+		return this.post(`/api/v1/batch/${jobId}/video-collisions`, request);
 	}
-
-	async organizeBatchJob(jobId: string, request: OrganizeRequest): Promise<OrganizeResponse> {
-		return this.request<OrganizeResponse>(`/api/v1/batch/${jobId}/organize`, {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
+	organizeBatchJob(jobId: string, request: OrganizeRequest): Promise<OrganizeResponse> {
+		return this.post(`/api/v1/batch/${jobId}/organize`, request);
 	}
-
-	async updateBatchJob(jobId: string, request?: UpdateRequest): Promise<OrganizeResponse> {
-		const options: RequestInit = { method: 'POST' };
-		if (request) {
-			options.body = JSON.stringify(request);
-		}
-		return this.request<OrganizeResponse>(`/api/v1/batch/${jobId}/update`, options);
+	updateBatchJob(jobId: string, request?: UpdateRequest): Promise<OrganizeResponse> {
+		return this.post(`/api/v1/batch/${jobId}/update`, request);
 	}
-
-	async previewOrganize(
+	previewOrganize(
 		jobId: string,
 		resultId: string,
 		request: OrganizePreviewRequest,
 	): Promise<OrganizePreviewResponse> {
-		return this.request<OrganizePreviewResponse>(
-			`/api/v1/batch/${jobId}/results/${resultId}/preview`,
-			{
-				method: 'POST',
-				body: JSON.stringify(request),
-			},
-		);
+		return this.post(`/api/v1/batch/${jobId}/results/${resultId}/preview`, request);
 	}
-
-	async previewDisplayTitle(
+	previewDisplayTitle(
 		jobId: string,
 		resultId: string,
 		request: DisplayTitlePreviewRequest,
 	): Promise<DisplayTitlePreviewResponse> {
-		return this.request<DisplayTitlePreviewResponse>(
-			`/api/v1/batch/${jobId}/results/${resultId}/display-title-preview`,
-			{
-				method: 'POST',
-				body: JSON.stringify(request),
-			},
-		);
+		return this.post(`/api/v1/batch/${jobId}/results/${resultId}/display-title-preview`, request);
 	}
-
-	async rescrapeBatchMovie(
+	rescrapeBatchMovie(
 		jobId: string,
 		resultId: string,
 		req: BatchRescrapeRequest,
 	): Promise<BatchRescrapeResponse> {
-		return this.request<BatchRescrapeResponse>(
-			`/api/v1/batch/${jobId}/results/${resultId}/rescrape`,
-			{
-				method: 'POST',
-				body: JSON.stringify(req),
-			},
-		);
+		return this.post(`/api/v1/batch/${jobId}/results/${resultId}/rescrape`, req);
 	}
 }
 
-// FileClient handles filesystem scanning, browsing, and path autocompletion.
 export class FileClient extends BaseClient {
-	async scan(request: ScanRequest): Promise<ScanResponse> {
-		return this.request<ScanResponse>('/api/v1/scan', {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
+	scan(request: ScanRequest): Promise<ScanResponse> {
+		return this.post('/api/v1/scan', request);
 	}
-
-	async browse(request: BrowseRequest, options?: RequestOptions): Promise<BrowseResponse> {
-		return this.request<BrowseResponse>('/api/v1/browse', {
-			...options,
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
+	browse(request: BrowseRequest, options?: RequestOptions): Promise<BrowseResponse> {
+		return this.post('/api/v1/browse', request, options);
 	}
-
 	getThumbnailURL(path: string, size: number, modTime?: string): string {
 		let url = `${this.baseURL}/api/v1/browse/thumbnail?path=${encodeURIComponent(path)}&size=${size}`;
 		if (modTime) url += `&v=${encodeURIComponent(modTime)}`;
 		return isDesktopApp() ? BaseClient.appendSessionParam(url) : url;
 	}
-
-	async autocompletePath(request: PathAutocompleteRequest): Promise<PathAutocompleteResponse> {
-		return this.request<PathAutocompleteResponse>('/api/v1/browse/autocomplete', {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
+	autocompletePath(request: PathAutocompleteRequest): Promise<PathAutocompleteResponse> {
+		return this.post('/api/v1/browse/autocomplete', request);
 	}
 }
 
-// ScraperClient handles standalone scrape and scraper metadata endpoints.
-export class ScraperClient extends BaseClient {
-	private nameOverridePath(sourceID: string): string {
-		if (!/^[A-Za-z0-9]{1,64}$/.test(sourceID)) {
-			throw new Error('Invalid JAVLibrary source ID');
-		}
-		return `/api/v1/scrapers/javlibrary/name-overrides/${encodeURIComponent(sourceID)}`;
-	}
+function nameOverridePath(sourceID: string): string {
+	if (!/^[A-Za-z0-9]{1,64}$/.test(sourceID)) throw new Error('Invalid JAVLibrary source ID');
+	return `/api/v1/scrapers/javlibrary/name-overrides/${encodeURIComponent(sourceID)}`;
+}
 
+function pickScrapeResult(response: ScrapeMovieResult | ScrapeResponse): ScrapeMovieResult {
+	return {
+		movie: response.movie,
+		...(response.offline_evidence ? { offline_evidence: response.offline_evidence } : {}),
+		translation_warning: response.translation_warning,
+		translation_warning_code: response.translation_warning_code,
+	};
+}
+
+export class ScraperClient extends BaseClient {
 	async getNameOverride(
 		sourceID: string,
 		options?: RequestOptions,
 	): Promise<ActressNameOverrideResponse> {
-		return this.request<ActressNameOverrideResponse>(this.nameOverridePath(sourceID), options);
+		return this.request(nameOverridePath(sourceID), options);
 	}
-
 	async saveNameOverride(
 		sourceID: string,
 		rule: SaveActressNameOverrideRequest,
 	): Promise<ActressNameOverrideResponse> {
-		return this.request<ActressNameOverrideResponse>(this.nameOverridePath(sourceID), {
-			method: 'PUT',
-			body: JSON.stringify(rule),
-			timeoutMs: 15000,
-		});
+		return this.put(nameOverridePath(sourceID), rule, { timeoutMs: 15000 });
 	}
-
-	async getAvailableScrapers(profileId?: string | null): Promise<AvailableScrapersResponse> {
-		const trimmed = profileId?.trim();
-		const query = trimmed ? `?${new URLSearchParams({ profile_id: trimmed })}` : '';
-		return this.request<AvailableScrapersResponse>(`/api/v1/scrapers${query}`);
+	getAvailableScrapers(profileId?: string | null): Promise<AvailableScrapersResponse> {
+		return this.request(this.withQuery('/api/v1/scrapers', { profile_id: profileId?.trim() }));
 	}
-
 	async getScrapers(profileId?: string | null): Promise<Scraper[]> {
 		const response = await this.getAvailableScrapers(profileId);
 		return response.scrapers.map((s) => ({
@@ -322,20 +213,11 @@ export class ScraperClient extends BaseClient {
 			options: s.options || {},
 		}));
 	}
-
 	async rescrapeMovie(id: string, req: RescrapeRequest): Promise<ScrapeMovieResult> {
-		const response = await this.request<ScrapeMovieResult>(`/api/v1/movies/${id}/rescrape`, {
-			method: 'POST',
-			body: JSON.stringify(req),
-		});
-		return {
-			movie: response.movie,
-			...(response.offline_evidence ? { offline_evidence: response.offline_evidence } : {}),
-			translation_warning: response.translation_warning,
-			translation_warning_code: response.translation_warning_code,
-		};
+		return pickScrapeResult(
+			await this.post<ScrapeMovieResult>(`/api/v1/movies/${id}/rescrape`, req),
+		);
 	}
-
 	async scrapeMovie(
 		input: string,
 		options?: { force?: boolean; selected_scrapers?: string[]; show_offline_evidence?: boolean },
@@ -346,28 +228,12 @@ export class ScraperClient extends BaseClient {
 			selected_scrapers: options?.selected_scrapers,
 			...(options?.show_offline_evidence ? { show_offline_evidence: true } : {}),
 		};
-		const response = await this.request<ScrapeResponse>('/api/v1/scrape', {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
-		return {
-			movie: response.movie,
-			...(response.offline_evidence ? { offline_evidence: response.offline_evidence } : {}),
-			translation_warning: response.translation_warning,
-			translation_warning_code: response.translation_warning_code,
-		};
+		return pickScrapeResult(await this.post<ScrapeResponse>('/api/v1/scrape', request));
 	}
-
 	async getMovie(id: string): Promise<Movie> {
-		const response = await this.request<{ movie: Movie }>(`/api/v1/movies/${id}`);
-		return response.movie;
+		return (await this.request<{ movie: Movie }>(`/api/v1/movies/${id}`)).movie;
 	}
-
-	async listMovies(limit?: number, offset?: number): Promise<{ movies: Movie[]; count: number }> {
-		const params = new URLSearchParams();
-		if (limit) params.set('limit', limit.toString());
-		if (offset) params.set('offset', offset.toString());
-		const query = params.toString() ? `?${params}` : '';
-		return this.request(`/api/v1/movies${query}`);
+	listMovies(limit?: number, offset?: number): Promise<{ movies: Movie[]; count: number }> {
+		return this.request(this.withQuery('/api/v1/movies', { limit, offset }));
 	}
 }

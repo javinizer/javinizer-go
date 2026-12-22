@@ -35,7 +35,6 @@ function pageQuery(params?: ActressNameSyncPageParams) {
 function suffix(q: URLSearchParams) {
 	return q.size ? `?${q}` : '';
 }
-/** Mutations are explicit and never retried automatically. */
 export class ActressNameSyncClient extends BaseClient {
 	async status(signal?: AbortSignal): Promise<ActressNameSyncStatus> {
 		return this.request(`${prefix}/status`, { signal });

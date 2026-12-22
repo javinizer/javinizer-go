@@ -7,6 +7,7 @@ import type {
 	Movie,
 } from '$lib/api/types';
 import { confirmDialog } from '$lib/stores/dialog.svelte';
+import { defineAccessors, defineGetters } from '$lib/stores/reactive';
 import { clearCropGeometry, siblingResultFilePaths } from './poster-crop-sync';
 import * as m from '$lib/paraglide/messages';
 
@@ -260,51 +261,29 @@ export function createReviewMediaActions(deps: ReviewMediaActionsDeps) {
 		nfoDifferences = undefined;
 	}
 
-	return {
-		get showImageViewer() {
-			return showImageViewer;
+	const base = defineGetters(
+		{
+			resetPoster,
+			resetCover,
+			useScreenshotAsPoster,
+			useScreenshotAsCover,
+			previewImageURL,
+			openScreenshotViewer,
+			openCoverViewer,
+			closeImageViewer,
+			resetForJob,
 		},
-		set showImageViewer(v: boolean) {
-			showImageViewer = v;
+		{
+			existingNfo: () => existingNfo,
+			nfoDifferences: () => nfoDifferences,
+			canResetPoster: () => canResetPoster,
+			canResetCover: () => canResetCover,
 		},
-		get imageViewerImages() {
-			return imageViewerImages;
-		},
-		set imageViewerImages(v: string[]) {
-			imageViewerImages = v;
-		},
-		get imageViewerIndex() {
-			return imageViewerIndex;
-		},
-		set imageViewerIndex(v: number) {
-			imageViewerIndex = v;
-		},
-		get imageViewerTitle() {
-			return imageViewerTitle;
-		},
-		set imageViewerTitle(v: string | undefined) {
-			imageViewerTitle = v;
-		},
-		get existingNfo() {
-			return existingNfo;
-		},
-		get nfoDifferences() {
-			return nfoDifferences;
-		},
-		get canResetPoster() {
-			return canResetPoster;
-		},
-		get canResetCover() {
-			return canResetCover;
-		},
-		resetPoster,
-		resetCover,
-		useScreenshotAsPoster,
-		useScreenshotAsCover,
-		previewImageURL,
-		openScreenshotViewer,
-		openCoverViewer,
-		closeImageViewer,
-		resetForJob,
-	};
+	);
+	return defineAccessors(base, {
+		showImageViewer: [() => showImageViewer, (v: boolean) => (showImageViewer = v)],
+		imageViewerImages: [() => imageViewerImages, (v: string[]) => (imageViewerImages = v)],
+		imageViewerIndex: [() => imageViewerIndex, (v: number) => (imageViewerIndex = v)],
+		imageViewerTitle: [() => imageViewerTitle, (v: string | undefined) => (imageViewerTitle = v)],
+	});
 }

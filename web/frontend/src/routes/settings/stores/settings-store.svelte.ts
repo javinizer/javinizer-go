@@ -43,188 +43,140 @@ export interface SettingsStore {
 	ensureTranslationConfig: () => void;
 }
 
-export function createSettingsStore(): SettingsStore {
-	let config = $state<Config | null>(null);
-	let settingsConfig = $derived(config as SettingsConfig | null);
-	let configInitialized = $state(false);
-	let configVersion = $state(0);
-	const queryClient = useQueryClient();
-	const configQuery = createConfigQuery();
-	let loading = $derived(configQuery.isPending && !configQuery.data);
-	let reloading = $state(false);
-	let error = $state<string | null>(null);
-	let fetchingTranslationModels = $state(false);
-	let translationModelOptions = $state<string[]>([]);
+const INPUT_CLASS =
+	'w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-primary focus:border-primary transition-all bg-background text-sm';
 
-	const inputClass =
-		'w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-primary focus:border-primary transition-all bg-background text-sm';
+const SELECT_CLASS =
+	INPUT_CLASS +
+	' appearance-none bg-no-repeat bg-[right_0.5rem_center] bg-[length:1.25rem] pr-9 cursor-pointer' +
+	" bg-[url(\"data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='currentColor' stroke-width='2'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E\")\"]";
 
-	const selectClass =
-		inputClass +
-		' appearance-none bg-no-repeat bg-[right_0.5rem_center] bg-[length:1.25rem] pr-9 cursor-pointer' +
-		" bg-[url(\"data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='currentColor' stroke-width='2'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E\")\"]";
+class SettingsStoreImpl implements SettingsStore {
+	config = $state<Config | null>(null);
+	settingsConfig = $derived(this.config as SettingsConfig | null);
+	configInitialized = $state(false);
+	configVersion = $state(0);
+	reloading = $state(false);
+	#error = $state<string | null>(null);
+	fetchingTranslationModels = $state(false);
+	translationModelOptions = $state<string[]>([]);
+	inputClass = INPUT_CLASS;
+	selectClass = SELECT_CLASS;
+	private queryClient = useQueryClient();
+	configQuery = createConfigQuery();
+	loading = $derived(this.configQuery.isPending && !this.configQuery.data);
 
-	function ensureProxyProfilesInitialized(): void {
-		ensureProxyProfilesInitializedConfig(config);
+	get error(): string | null {
+		return this.#error ?? this.configQuery.error?.message ?? null;
+	}
+	set error(v: string | null) {
+		this.#error = v;
 	}
 
-	function ensureTranslationConfig(): void {
-		ensureTranslationConfigDefaults(config);
-	}
-
-	function applyConfigData(data: Config): void {
-		config = JSON.parse(JSON.stringify(data));
-		ensureProxyProfilesInitialized();
-		ensureTranslationConfig();
-		configVersion += 1;
-	}
-
-	$effect(() => {
-		const data = configQuery.data;
-		if (data && !configInitialized) {
-			untrack(() => {
-				configInitialized = true;
-				applyConfigData(data);
-			});
-		}
-	});
-
-	async function reloadConfig() {
-		reloading = true;
-		try {
-			await queryClient.refetchQueries({ queryKey: ['config'] }, { throwOnError: true });
-			const data = configQuery.data;
-			if (data) {
-				applyConfigData(data);
-			}
-			error = null;
-			toastStore.success(m.settings_config_reloaded_toast(), 4000);
-		} catch (e) {
-			const msg = getErrorMessage(e, m.settings_config_reload_failed());
-			error = null;
-			toastStore.error(msg, 5000);
-		} finally {
-			reloading = false;
-		}
-	}
-
-	const saveConfigMutation = createMutation(() => ({
+	saveConfigMutation = createMutation(() => ({
 		mutationFn: async (options?: SaveConfigOptions) => {
 			if (options?.canSafelySave && !options.canSafelySave()) {
 				throw new Error(m.settings_test_proxy_before_saving());
 			}
-			const payload = {
-				...config,
+			await apiClient.updateConfig({
+				...this.config,
 				proxy_verification_tokens: options?.buildVerificationTokenPayload?.() ?? {},
-			};
-			await apiClient.updateConfig(payload);
+			});
 			return options;
 		},
 		onSuccess: (options?: SaveConfigOptions) => {
-			error = null;
+			this.#error = null;
 			options?.onSaved?.();
 			toastStore.success(m.settings_config_saved_toast(), 4000);
-			void applySavedLocale(config?.ui?.language);
-			void queryClient.invalidateQueries({ queryKey: ['config'] }).then(() => {
-				const updated = queryClient.getQueryData<Config>(['config']);
-				if (updated && config) {
-					config.warnings = updated.warnings;
-				} else if (updated) {
-					applyConfigData(updated);
-				}
+			void applySavedLocale(this.config?.ui?.language);
+			void this.queryClient.invalidateQueries({ queryKey: ['config'] }).then(() => {
+				const updated = this.queryClient.getQueryData<Config>(['config']);
+				if (updated && this.config) this.config.warnings = updated.warnings;
+				else if (updated) this.applyConfigData(updated);
 			});
 		},
 		onError: (err: Error) => {
-			error = err.message;
+			this.#error = err.message;
 			toastStore.error(err.message, 5000);
 		},
 	}));
 
-	function invalidateConfig(): void {
-		void queryClient.invalidateQueries({ queryKey: ['config'] });
+	constructor() {
+		$effect(() => {
+			const data = this.configQuery.data;
+			if (data && !this.configInitialized) {
+				untrack(() => {
+					this.configInitialized = true;
+					this.applyConfigData(data);
+				});
+			}
+		});
 	}
 
-	function handleSave(options?: SaveConfigOptions) {
-		if (!config) return;
-		saveConfigMutation.mutate(options);
+	ensureProxyProfilesInitialized = (): void => {
+		ensureProxyProfilesInitializedConfig(this.config);
+	};
+
+	ensureTranslationConfig = (): void => {
+		ensureTranslationConfigDefaults(this.config);
+	};
+
+	private applyConfigData(data: Config): void {
+		this.config = JSON.parse(JSON.stringify(data));
+		this.ensureProxyProfilesInitialized();
+		this.ensureTranslationConfig();
+		this.configVersion += 1;
 	}
 
-	async function fetchTranslationModels() {
-		const provider = config?.metadata?.translation?.provider;
+	reloadConfig = async () => {
+		this.reloading = true;
+		try {
+			await this.queryClient.refetchQueries({ queryKey: ['config'] }, { throwOnError: true });
+			if (this.configQuery.data) this.applyConfigData(this.configQuery.data);
+			this.#error = null;
+			toastStore.success(m.settings_config_reloaded_toast(), 4000);
+		} catch (e) {
+			this.#error = null;
+			toastStore.error(getErrorMessage(e, m.settings_config_reload_failed()), 5000);
+		} finally {
+			this.reloading = false;
+		}
+	};
+
+	invalidateConfig = (): void => {
+		void this.queryClient.invalidateQueries({ queryKey: ['config'] });
+	};
+
+	handleSave = (options?: SaveConfigOptions) => {
+		if (!this.config) return;
+		this.saveConfigMutation.mutate(options);
+	};
+
+	fetchTranslationModels = async () => {
+		const provider = this.config?.metadata?.translation?.provider;
 		const configKey = provider === 'openai-compatible' ? 'openai_compatible' : provider;
 		const translationSection = configKey
-			? config?.metadata?.translation?.[configKey as keyof TranslationConfig]
+			? this.config?.metadata?.translation?.[configKey as keyof TranslationConfig]
 			: undefined;
-		const baseUrl = (translationSection as Record<string, string> | undefined)?.base_url;
-		const apiKey = (translationSection as Record<string, string> | undefined)?.api_key;
+		const rec = translationSection as Record<string, string> | undefined;
 
-		fetchingTranslationModels = true;
+		this.fetchingTranslationModels = true;
 		try {
 			const data = await apiClient.getTranslationModels({
 				provider: provider as TranslationModelsRequest['provider'],
-				base_url: baseUrl ?? '',
-				api_key: apiKey ?? '',
+				base_url: rec?.base_url ?? '',
+				api_key: rec?.api_key ?? '',
 			});
-			translationModelOptions = data.models || [];
+			this.translationModelOptions = data.models || [];
 		} catch (e) {
-			const msg = getErrorMessage(e, m.settings_models_fetch_failed());
-			toastStore.error(msg, 5000);
-			translationModelOptions = [];
+			toastStore.error(getErrorMessage(e, m.settings_models_fetch_failed()), 5000);
+			this.translationModelOptions = [];
 		} finally {
-			fetchingTranslationModels = false;
+			this.fetchingTranslationModels = false;
 		}
-	}
-
-	return {
-		get config() {
-			return config;
-		},
-		set config(v) {
-			config = v;
-		},
-		get settingsConfig() {
-			return settingsConfig;
-		},
-		get configInitialized() {
-			return configInitialized;
-		},
-		set configInitialized(v) {
-			configInitialized = v;
-		},
-		get configVersion() {
-			return configVersion;
-		},
-		get loading() {
-			return loading;
-		},
-		get reloading() {
-			return reloading;
-		},
-		get error() {
-			return error ?? configQuery.error?.message ?? null;
-		},
-		set error(v) {
-			error = v;
-		},
-		inputClass,
-		selectClass,
-		get configQuery() {
-			return configQuery;
-		},
-		reloadConfig,
-		invalidateConfig,
-		handleSave,
-		get saveConfigMutation() {
-			return saveConfigMutation;
-		},
-		fetchTranslationModels,
-		get fetchingTranslationModels() {
-			return fetchingTranslationModels;
-		},
-		get translationModelOptions() {
-			return translationModelOptions;
-		},
-		ensureProxyProfilesInitialized,
-		ensureTranslationConfig,
 	};
+}
+
+export function createSettingsStore(): SettingsStore {
+	return new SettingsStoreImpl();
 }
