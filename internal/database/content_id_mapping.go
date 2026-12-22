@@ -22,16 +22,8 @@ func NewContentIDMappingRepository(db *DB) *ContentIDMappingRepository {
 
 // FindBySearchID returns the content ID mapping for the given search ID (case-insensitive).
 func (r *ContentIDMappingRepository) FindBySearchID(ctx context.Context, searchID string) (*models.ContentIDMapping, error) {
-	var mapping models.ContentIDMapping
-
 	normalizedID := strings.ToUpper(searchID)
-
-	err := r.db.WithContext(ctx).Where("search_id = ?", normalizedID).First(&mapping).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("content ID mapping %s", normalizedID), err)
-	}
-
-	return &mapping, nil
+	return findFirst[models.ContentIDMapping](r.db.WithContext(ctx).Where("search_id = ?", normalizedID), "find", fmt.Sprintf("content ID mapping %s", normalizedID))
 }
 
 // Create upserts a content ID mapping, matching on the uppercased search ID.
@@ -60,10 +52,5 @@ func (r *ContentIDMappingRepository) Delete(ctx context.Context, searchID string
 
 // GetAll loads all content ID mappings from the database ordered by search_id ASC.
 func (r *ContentIDMappingRepository) GetAll(ctx context.Context) ([]models.ContentIDMapping, error) {
-	var mappings []models.ContentIDMapping
-	err := r.db.WithContext(ctx).Order("search_id ASC").Find(&mappings).Error
-	if err != nil {
-		return nil, wrapDBErr("find", "content ID mappings", err)
-	}
-	return mappings, nil
+	return findAll[models.ContentIDMapping](r.db.WithContext(ctx).Order("search_id ASC"), "find", "content ID mappings")
 }

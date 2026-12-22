@@ -1,6 +1,7 @@
 package resultstore
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/google/uuid"
@@ -178,8 +179,6 @@ func (rt *ResultTracker) cloneResultsLocked() map[string]*MovieResult {
 
 func (rt *ResultTracker) cloneFileMatchInfoLocked() map[string]models.FileMatchInfo {
 	clone := make(map[string]models.FileMatchInfo, len(rt.FileMatchInfo))
-	for k, v := range rt.FileMatchInfo {
-		clone[k] = v
-	}
+	maps.Copy(clone, rt.FileMatchInfo)
 	return clone
 }

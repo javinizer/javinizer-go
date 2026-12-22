@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,13 +60,17 @@ type movieCreditRenderInput struct {
 	Actress                                                         *actressRenderInput
 }
 
+func toActressRenderInput(a models.Actress) actressRenderInput {
+	return actressRenderInput{ID: a.ID, FirstName: a.FirstName, LastName: a.LastName, JapaneseName: a.JapaneseName, ThumbURL: a.ThumbURL, Verified: a.Verified}
+}
+
 func artifactRenderProjection(movie *models.Movie) movieRenderInputs {
 	out := movieRenderInputs{
 		ID: movie.ID, DisplayTitle: movie.DisplayTitle, Title: movie.Title, OriginalTitle: movie.OriginalTitle,
 		Description: movie.Description, ReleaseYear: movie.ReleaseYear, Runtime: movie.Runtime, Director: movie.Director,
 		Maker: movie.Maker, Label: movie.Label, Series: movie.Series, RatingScore: movie.RatingScore, RatingVotes: movie.RatingVotes,
 		Poster: movie.Poster.Clone(), TrailerURL: movie.TrailerURL, OriginalFileName: movie.OriginalFileName,
-		Screenshots: append([]string(nil), movie.Screenshots...),
+		Screenshots: slices.Clone(movie.Screenshots),
 	}
 	if movie.ReleaseDate != nil {
 		value := *movie.ReleaseDate
@@ -92,14 +97,14 @@ func artifactRenderProjection(movie *models.Movie) movieRenderInputs {
 			input.HasManualOrder = true
 		}
 		if credit.Actress != nil {
-			actress := actressRenderInput{ID: credit.Actress.ID, FirstName: credit.Actress.FirstName, LastName: credit.Actress.LastName, JapaneseName: credit.Actress.JapaneseName, ThumbURL: credit.Actress.ThumbURL, Verified: credit.Actress.Verified}
+			actress := toActressRenderInput(*credit.Actress)
 			input.Actress = &actress
 		}
 		out.Credits = append(out.Credits, input)
 	}
 	if len(movie.Credits) == 0 {
 		for _, actress := range movie.Actresses {
-			out.LegacyActresses = append(out.LegacyActresses, actressRenderInput{ID: actress.ID, FirstName: actress.FirstName, LastName: actress.LastName, JapaneseName: actress.JapaneseName, ThumbURL: actress.ThumbURL, Verified: actress.Verified})
+			out.LegacyActresses = append(out.LegacyActresses, toActressRenderInput(actress))
 		}
 	}
 	return out
@@ -107,12 +112,12 @@ func artifactRenderProjection(movie *models.Movie) movieRenderInputs {
 
 func loadPersistedMovieForRenderComparison(tx *gorm.DB, contentID string) (*models.Movie, error) {
 	var movie models.Movie
-	if err := tx.Preload("Actresses").Preload("Genres").Preload("Translations", func(db *gorm.DB) *gorm.DB { return db.Order("language ASC") }).First(&movie, "content_id = ?", contentID).Error; err != nil {
+	if err := preloadMovie(tx).First(&movie, "content_id = ?", contentID).Error; err != nil {
 		return nil, err
 	}
-	var credits []models.MovieCredit
-	if err := tx.Preload("Actress").Where("movie_content_id = ?", movie.ContentID).Order("order_index ASC, id ASC").Find(&credits).Error; err != nil {
-		return nil, wrapDBErr("snapshot render credits", fmt.Sprintf("movie %s", contentID), err)
+	credits, err := findAll[models.MovieCredit](tx.Preload("Actress").Where("movie_content_id = ?", movie.ContentID).Order("order_index ASC, id ASC"), "snapshot render credits", fmt.Sprintf("movie %s", contentID))
+	if err != nil {
+		return nil, err
 	}
 	movie.Credits = credits
 	return movie.Clone(), nil
@@ -162,148 +167,131 @@ func (u *MovieUpserter) upsertWithDisplayTitle(ctx context.Context, movie *model
 		movie = movie.Clone()
 	}
 	var result *models.Movie
-	callerActresses := make([]models.Actress, len(movie.Actresses))
-	copy(callerActresses, movie.Actresses)
+	callerActresses := slices.Clone(movie.Actresses)
 	savedActresses := filterIdentifiableActresses(callerActresses)
 	if order != "" && len(savedActresses) != len(callerActresses) {
 		return nil, ErrInvalidActressOrder
 	}
-	movie.Actresses = make([]models.Actress, len(savedActresses))
-	copy(movie.Actresses, savedActresses)
-	savedTranslations := make([]models.MovieTranslation, len(movie.Translations))
-	copy(savedTranslations, movie.Translations)
-	savedGenres := make([]models.Genre, len(movie.Genres))
-	copy(savedGenres, movie.Genres)
+	movie.Actresses = slices.Clone(savedActresses)
+	savedTranslations := slices.Clone(movie.Translations)
+	savedGenres := slices.Clone(movie.Genres)
 	savedContentID := movie.ContentID
 	savedCreatedAt := movie.CreatedAt
-	var savedCredits []models.MovieCredit
-	if movie.Credits != nil {
-		savedCredits = make([]models.MovieCredit, len(movie.Credits))
-		copy(savedCredits, movie.Credits)
-	}
-	err := retryOnLocked(func() error {
-		movie.Translations = make([]models.MovieTranslation, len(savedTranslations))
-		copy(movie.Translations, savedTranslations)
-		movie.Actresses = make([]models.Actress, len(savedActresses))
-		copy(movie.Actresses, savedActresses)
-		movie.Genres = make([]models.Genre, len(savedGenres))
-		copy(movie.Genres, savedGenres)
+	savedCredits := slices.Clone(movie.Credits)
+	err := retryTx(u.repo.GetDB(), ctx, func(tx *gorm.DB) error {
+		movie.Translations = slices.Clone(savedTranslations)
+		movie.Actresses = slices.Clone(savedActresses)
+		movie.Genres = slices.Clone(savedGenres)
 		movie.ContentID = savedContentID
 		movie.CreatedAt = savedCreatedAt
-		if savedCredits != nil {
-			movie.Credits = make([]models.MovieCredit, len(savedCredits))
-			copy(movie.Credits, savedCredits)
-			for i := range movie.Credits {
-				movie.Credits[i].ID = 0
+		movie.Credits = slices.Clone(savedCredits)
+		for i := range movie.Credits {
+			movie.Credits[i].ID = 0
+		}
+		if err := u.resolveContentID(tx, movie); err != nil {
+			return err
+		}
+
+		existingFound, err := u.findExistingMovieTx(tx, movie, requireExactContentID, refreshMovieID, expectedContentID)
+		if err != nil {
+			return err
+		}
+		var beforeRender movieRenderSnapshot
+		if existingFound {
+			beforeRender, err = captureMovieRenderSnapshotsTx(tx, []string{movie.ContentID})
+			if err != nil {
+				return err
 			}
 		} else {
-			movie.Credits = nil
+			movie.RenderDirty = false
+			movie.RenderGeneration = 0
+			if err := u.insertOrHandleDuplicateTx(tx, movie, &result); err != nil {
+				return err
+			}
 		}
-		return u.repo.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := u.resolveContentID(tx, movie); err != nil {
+
+		if err := u.ensureGenresExistTx(tx, movie.Genres); err != nil {
+			return wrapDBErr("ensure genres", fmt.Sprintf("for movie %s", movie.ContentID), err)
+		}
+
+		if movie.Credits != nil {
+			if err := u.persistCreditsTx(tx, movie); err != nil {
 				return err
 			}
+		} else if err := u.ensureActressesExistTx(tx, movie.Actresses); err != nil {
+			return wrapDBErr("ensure actresses", fmt.Sprintf("for movie %s", movie.ContentID), err)
+		}
 
-			existingFound, err := u.findExistingMovieTx(tx, movie, requireExactContentID, refreshMovieID, expectedContentID)
+		var actressTranslationIDs map[int]uint
+		if movie.Credits != nil && !movie.SkipCreditReconcile {
+			actressTranslationIDs, err = actressTranslationIDsByIdentityTx(tx, callerActresses, movie.Credits)
 			if err != nil {
 				return err
 			}
-			var beforeRender movieRenderSnapshot
-			if existingFound {
-				beforeRender, err = captureMovieRenderSnapshotsTx(tx, []string{movie.ContentID})
-				if err != nil {
-					return err
-				}
-			} else {
-				movie.RenderDirty = false
-				movie.RenderGeneration = 0
-				if err := u.insertOrHandleDuplicateTx(tx, movie, &result); err != nil {
-					return err
-				}
+			if actressTranslationIDs == nil {
+				actressTranslationIDs = make(map[int]uint)
 			}
+		} else {
+			actressTranslationIDs = actressTranslationIDsByPersistenceOrder(callerActresses, movie.Actresses)
+		}
+		movie.Translations = nil
+		if err := upsertMovieCoreWithActressTranslationIDs(tx, u.repo.GetDB(), movie, savedTranslations, genreTranslations, actressTranslations, actressTranslationIDs); err != nil {
+			return wrapDBErr("save", fmt.Sprintf("movie %s", movie.ContentID), err)
+		}
+		if movie.Credits == nil {
+			if err := u.reconcileLegacyActressEditsTx(tx, movie); err != nil {
+				return err
+			}
+		}
 
-			if err := u.upsertGenresTx(tx, movie); err != nil {
-				return err
-			}
+		if err := recomputeActressCandidateQuarantineTx(tx); err != nil {
+			return err
+		}
+		if err := u.reconcileFinalCandidateCollisionsTx(tx, movie.ContentID); err != nil {
+			return err
+		}
 
-			if movie.Credits != nil {
-				if err := u.persistCreditsTx(tx, movie); err != nil {
-					return err
-				}
-			} else if err := u.upsertActressesTx(tx, movie); err != nil {
+		loaded, err := findFirst[models.Movie](preloadMovie(tx), "reload", fmt.Sprintf("movie %s", movie.ContentID), "content_id = ?", movie.ContentID)
+		if err != nil {
+			return err
+		}
+		credits, err := NewMovieCreditRepository(u.repo.GetDB()).ListByMovieTx(tx, loaded.ContentID)
+		if err != nil {
+			return err
+		}
+		loaded.Credits = credits
+		if order != "" {
+			if err := applyActressOrderTx(tx, order, callerActresses, movie.Actresses, credits); err != nil {
 				return err
 			}
-
-			var actressTranslationIDs map[int]uint
-			if movie.Credits != nil && !movie.SkipCreditReconcile {
-				actressTranslationIDs, err = actressTranslationIDsByIdentityTx(tx, callerActresses, movie.Credits)
-				if err != nil {
-					return err
-				}
-				if actressTranslationIDs == nil {
-					actressTranslationIDs = make(map[int]uint)
-				}
-			} else {
-				actressTranslationIDs = actressTranslationIDsByPersistenceOrder(callerActresses, movie.Actresses)
+		}
+		if render != nil {
+			loaded.DisplayTitle = render(ctx, loaded)
+			if err := tx.Model(&models.Movie{}).Where("content_id = ?", loaded.ContentID).UpdateColumn("display_title", loaded.DisplayTitle).Error; err != nil {
+				return wrapDBErr("update display title", fmt.Sprintf("movie %s", loaded.ContentID), err)
 			}
-			if err := u.upsertTranslationsTx(tx, movie, savedTranslations, genreTranslations, actressTranslations, actressTranslationIDs); err != nil {
-				return err
-			}
-			if movie.Credits == nil {
-				if err := u.reconcileLegacyActressEditsTx(tx, movie); err != nil {
-					return err
-				}
-			}
-
-			if err := recomputeActressCandidateQuarantineTx(tx); err != nil {
-				return err
-			}
-			if err := u.reconcileFinalCandidateCollisionsTx(tx, movie.ContentID); err != nil {
-				return err
-			}
-
-			var loaded models.Movie
-			if err := tx.Preload("Actresses").Preload("Genres").Preload("Translations", func(db *gorm.DB) *gorm.DB { return db.Order("language ASC") }).First(&loaded, "content_id = ?", movie.ContentID).Error; err != nil {
-				return wrapDBErr("reload", fmt.Sprintf("movie %s", movie.ContentID), err)
-			}
-			credits, err := NewMovieCreditRepository(u.repo.GetDB()).ListByMovieTx(tx, loaded.ContentID)
-			if err != nil {
-				return err
-			}
-			loaded.Credits = credits
-			if order != "" {
-				if err := applyActressOrderTx(tx, order, callerActresses, movie.Actresses, credits); err != nil {
-					return err
-				}
-			}
-			if render != nil {
-				loaded.DisplayTitle = render(ctx, &loaded)
-				if err := tx.Model(&models.Movie{}).Where("content_id = ?", loaded.ContentID).UpdateColumn("display_title", loaded.DisplayTitle).Error; err != nil {
-					return wrapDBErr("update display title", fmt.Sprintf("movie %s", loaded.ContentID), err)
-				}
-			}
-			if err := invalidateChangedMovieRenderInputsTx(tx, beforeRender, []string{loaded.ContentID}); err != nil {
-				return err
-			}
-			if err := tx.Model(&models.Movie{}).Select("render_dirty", "render_generation").Where("content_id = ?", loaded.ContentID).First(&loaded).Error; err != nil {
-				return wrapDBErr("reload render state", fmt.Sprintf("movie %s", loaded.ContentID), err)
-			}
-			result = &loaded
-			return nil
-		})
+		}
+		if err := invalidateChangedMovieRenderInputsTx(tx, beforeRender, []string{loaded.ContentID}); err != nil {
+			return err
+		}
+		if err := tx.Model(&models.Movie{}).Select("render_dirty", "render_generation").Where("content_id = ?", loaded.ContentID).First(loaded).Error; err != nil {
+			return wrapDBErr("reload render state", fmt.Sprintf("movie %s", loaded.ContentID), err)
+		}
+		result = loaded
+		return nil
 	})
-	if order != "" && err != nil {
-		return nil, err
-	}
 	if err == nil {
 		movie.Actresses = result.Clone().Actresses
-	}
-	if err == nil && render != nil {
-		movie.DisplayTitle = result.DisplayTitle
-		movie.RenderDirty = result.RenderDirty
-		movie.RenderGeneration = result.RenderGeneration
+		if render != nil {
+			movie.DisplayTitle = result.DisplayTitle
+			movie.RenderDirty = result.RenderDirty
+			movie.RenderGeneration = result.RenderGeneration
+		}
 	}
 	if order != "" {
+		if err != nil {
+			return nil, err
+		}
 		*caller = *movie
 	}
 	return result, err
@@ -416,10 +404,9 @@ func (u *MovieUpserter) findExistingMovieTx(tx *gorm.DB, movie *models.Movie, re
 				lookup = lookup.Or("(content_id = ? AND id = ?)", legacyKey, movie.ID)
 			}
 		}
-		err := lookup.First(&existing).Error
-		if err == nil {
-			existingFound = true
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		var err error
+		existing, existingFound, err = findFirstOptional[models.Movie](lookup)
+		if err != nil {
 			return false, wrapDBErr("find", fmt.Sprintf("movie %s", movie.ContentID), err)
 		}
 	}
@@ -438,7 +425,6 @@ func (u *MovieUpserter) findExistingMovieTx(tx *gorm.DB, movie *models.Movie, re
 	}
 
 	if (requireExactContentID && movie.ID != "") || refreshMovieID != "" {
-		var conflicting models.Movie
 		query := tx.Select("content_id", "id")
 		if requireExactContentID || expectedContentID != "" {
 			contentIDs := []string{refreshMovieID}
@@ -449,22 +435,23 @@ func (u *MovieUpserter) findExistingMovieTx(tx *gorm.DB, movie *models.Movie, re
 		} else {
 			query = query.Where("(id = ? OR content_id = ?) AND id <> ?", refreshMovieID, refreshMovieID, movie.ID)
 		}
-		err := query.First(&conflicting).Error
-		if err == nil {
-			return false, fmt.Errorf("%w: %s is %s, received %s", ErrMovieContentIDConflict, conflicting.ID, conflicting.ContentID, movie.ContentID)
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		conflicting, found, err := findFirstOptional[models.Movie](query)
+		if err != nil {
 			return false, wrapDBErr("check refresh identity", fmt.Sprintf("movie %s", movie.ID), err)
+		}
+		if found {
+			return false, fmt.Errorf("%w: %s is %s, received %s", ErrMovieContentIDConflict, conflicting.ID, conflicting.ContentID, movie.ContentID)
 		}
 	}
 
 	if !existingFound && movie.ID != "" {
-		err := tx.Select("content_id", "id", "created_at").First(&existing, "id = ?", movie.ID).Error
-		if err == nil {
-			existingFound = true
-			movie.ContentID = existing.ContentID
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		var err error
+		existing, existingFound, err = findFirstOptional[models.Movie](tx.Select("content_id", "id", "created_at"), "id = ?", movie.ID)
+		if err != nil {
 			return false, wrapDBErr("find", fmt.Sprintf("movie %s", movie.ID), err)
+		}
+		if existingFound {
+			movie.ContentID = existing.ContentID
 		}
 	}
 
@@ -481,37 +468,21 @@ func (u *MovieUpserter) insertOrHandleDuplicateTx(tx *gorm.DB, movie *models.Mov
 			return wrapDBErr("create", fmt.Sprintf("movie %s", movie.ContentID), err)
 		}
 
-		var existingMovie models.Movie
-		loadErr := tx.Select("created_at").First(&existingMovie, "content_id = ?", movie.ContentID).Error
+		existingMovie, found, loadErr := findFirstOptional[models.Movie](tx.Select("created_at"), "content_id = ?", movie.ContentID)
 		if loadErr != nil {
-			if !errors.Is(loadErr, gorm.ErrRecordNotFound) {
-				return wrapDBErr("find duplicate", fmt.Sprintf("movie %s", movie.ContentID), loadErr)
-			}
-		} else {
+			return wrapDBErr("find duplicate", fmt.Sprintf("movie %s", movie.ContentID), loadErr)
+		}
+		if found {
 			movie.CreatedAt = existingMovie.CreatedAt
 		}
 		if err := u.saveMovieWithAssociations(tx, movie); err != nil {
 			return wrapDBErr("save duplicate", fmt.Sprintf("movie %s", movie.ContentID), err)
 		}
-		var loaded models.Movie
-		if err := tx.Preload("Actresses").Preload("Genres").Preload("Translations", func(db *gorm.DB) *gorm.DB { return db.Order("language ASC") }).First(&loaded, "content_id = ?", movie.ContentID).Error; err != nil {
-			return wrapDBErr("reload", fmt.Sprintf("movie %s", movie.ContentID), err)
+		loaded, err := findFirst[models.Movie](preloadMovie(tx), "reload", fmt.Sprintf("movie %s", movie.ContentID), "content_id = ?", movie.ContentID)
+		if err != nil {
+			return err
 		}
-		*result = &loaded
-	}
-	return nil
-}
-
-func (u *MovieUpserter) upsertGenresTx(tx *gorm.DB, movie *models.Movie) error {
-	if err := u.ensureGenresExistTx(tx, movie.Genres); err != nil {
-		return wrapDBErr("ensure genres", fmt.Sprintf("for movie %s", movie.ContentID), err)
-	}
-	return nil
-}
-
-func (u *MovieUpserter) upsertActressesTx(tx *gorm.DB, movie *models.Movie) error {
-	if err := u.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-		return wrapDBErr("ensure actresses", fmt.Sprintf("for movie %s", movie.ContentID), err)
+		*result = loaded
 	}
 	return nil
 }
@@ -562,14 +533,6 @@ func (u *MovieUpserter) reconcileLegacyActressEditsTx(tx *gorm.DB, movie *models
 	return nil
 }
 
-func (u *MovieUpserter) upsertTranslationsTx(tx *gorm.DB, movie *models.Movie, translations []models.MovieTranslation, genreTranslations []models.GenreTranslationData, actressTranslations []models.ActressTranslationData, actressTranslationIDs map[int]uint) error {
-	movie.Translations = nil
-	if err := upsertMovieCoreWithActressTranslationIDs(tx, u.repo.GetDB(), movie, translations, genreTranslations, actressTranslations, actressTranslationIDs); err != nil {
-		return wrapDBErr("save", fmt.Sprintf("movie %s", movie.ContentID), err)
-	}
-	return nil
-}
-
 func actressTranslationIDsByPersistenceOrder(caller, persisted []models.Actress) map[int]uint {
 	mapped := make(map[int]uint)
 	persistedIndex := 0
@@ -592,25 +555,33 @@ type actressTranslationEvidence struct {
 	names     map[string]struct{}
 }
 
+func uniqueCreditActressIDs(credits []models.MovieCredit) []uint {
+	ids := make([]uint, 0, len(credits))
+	seen := make(map[uint]struct{}, len(credits))
+	for i := range credits {
+		id := credits[i].ActressID
+		if id == 0 {
+			continue
+		}
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 func actressTranslationIDsByIdentityTx(tx *gorm.DB, actresses []models.Actress, credits []models.MovieCredit) (map[int]uint, error) {
 	if len(actresses) == 0 || len(credits) == 0 {
 		return nil, nil
 	}
-	ids := make([]uint, 0, len(credits))
-	seenIDs := make(map[uint]struct{}, len(credits))
-	for _, credit := range credits {
-		if credit.ActressID == 0 {
-			continue
-		}
-		if _, ok := seenIDs[credit.ActressID]; !ok {
-			seenIDs[credit.ActressID] = struct{}{}
-			ids = append(ids, credit.ActressID)
-		}
-	}
+	ids := uniqueCreditActressIDs(credits)
 	var resolved []models.Actress
 	if len(ids) > 0 {
-		if err := tx.Where("id IN ?", ids).Find(&resolved).Error; err != nil {
-			return nil, wrapDBErr("reload", "resolved credit actresses for translations", err)
+		var err error
+		resolved, err = findAll[models.Actress](tx.Where("id IN ?", ids), "reload", "resolved credit actresses for translations")
+		if err != nil {
+			return nil, err
 		}
 	}
 	resolvedByID := make(map[uint]models.Actress, len(resolved))
@@ -808,28 +779,20 @@ func (u *MovieUpserter) ensureGenresExistTx(tx *gorm.DB, genres []models.Genre) 
 	return nil
 }
 
+func fillIfEmpty(dst *string, val string) bool {
+	if val != "" && *dst == "" {
+		*dst = val
+		return true
+	}
+	return false
+}
+
 func (u *MovieUpserter) mergeActressData(existing *models.Actress, new models.Actress) bool {
-	needsUpdate := false
-
-	if new.ThumbURL != "" && existing.ThumbURL == "" {
-		existing.ThumbURL = new.ThumbURL
-		needsUpdate = true
-	}
-
-	if new.FirstName != "" && existing.FirstName == "" {
-		existing.FirstName = new.FirstName
-		needsUpdate = true
-	}
-	if new.LastName != "" && existing.LastName == "" {
-		existing.LastName = new.LastName
-		needsUpdate = true
-	}
-	if new.JapaneseName != "" && existing.JapaneseName == "" {
-		existing.JapaneseName = new.JapaneseName
-		needsUpdate = true
-	}
-
-	return needsUpdate
+	u1 := fillIfEmpty(&existing.ThumbURL, new.ThumbURL)
+	u2 := fillIfEmpty(&existing.FirstName, new.FirstName)
+	u3 := fillIfEmpty(&existing.LastName, new.LastName)
+	u4 := fillIfEmpty(&existing.JapaneseName, new.JapaneseName)
+	return u1 || u2 || u3 || u4
 }
 
 type actressGroupEntry struct {
@@ -849,6 +812,16 @@ func saveMergedActressTx(tx *gorm.DB, previous, merged *models.Actress) error {
 	return nil
 }
 
+func (u *MovieUpserter) mergeAndSaveActressTx(tx *gorm.DB, existing models.Actress, incoming models.Actress) (models.Actress, error) {
+	previous := existing
+	if u.mergeActressData(&existing, incoming) {
+		if err := saveMergedActressTx(tx, &previous, &existing); err != nil {
+			return existing, err
+		}
+	}
+	return existing, nil
+}
+
 func (u *MovieUpserter) resolveActressGroup(tx *gorm.DB, actresses []models.Actress, group []actressGroupEntry, lookupFn actressLookupFunc) error {
 	for _, g := range group {
 		existing, found, err := lookupFn(tx, g.act)
@@ -856,112 +829,73 @@ func (u *MovieUpserter) resolveActressGroup(tx *gorm.DB, actresses []models.Actr
 			return err
 		}
 		if found {
-			previous := existing
-			if u.mergeActressData(&existing, *g.act) {
-				if err := saveMergedActressTx(tx, &previous, &existing); err != nil {
-					return err
-				}
-			}
-			actresses[g.index] = existing
-		} else {
-			if g.act.Origin == "" {
-				g.act.Verified = true
-				g.act.Origin = ActressOriginUser
-			}
-			hadID := g.act.ID != 0
-			g.act.ID = 0
-			if err := raceRetryCreate(tx, g.act, func(tx *gorm.DB) error {
-				var (
-					found   models.Actress
-					ok      bool
-					findErr error
-				)
-				if hadID {
-					found, ok, findErr = lookupActressByName(tx, g.act)
-				} else {
-					found, ok, findErr = lookupFn(tx, g.act)
-				}
-				if findErr != nil {
-					return findErr
-				}
-				if !ok {
-					return gorm.ErrRecordNotFound
-				}
-				previous := found
-				if u.mergeActressData(&found, *g.act) {
-					if err := saveMergedActressTx(tx, &previous, &found); err != nil {
-						return err
-					}
-				}
-				actresses[g.index] = found
-				return nil
-			}); err != nil {
+			merged, err := u.mergeAndSaveActressTx(tx, existing, *g.act)
+			if err != nil {
 				return err
 			}
+			actresses[g.index] = merged
+			continue
+		}
+		if g.act.Origin == "" {
+			g.act.Verified = true
+			g.act.Origin = ActressOriginUser
+		}
+		hadID := g.act.ID != 0
+		g.act.ID = 0
+		if err := raceRetryCreate(tx, g.act, func(tx *gorm.DB) error {
+			retryLookup := lookupFn
+			if hadID {
+				retryLookup = lookupActressByName
+			}
+			found, ok, findErr := retryLookup(tx, g.act)
+			if findErr != nil {
+				return findErr
+			}
+			if !ok {
+				return gorm.ErrRecordNotFound
+			}
+			merged, err := u.mergeAndSaveActressTx(tx, found, *g.act)
+			if err != nil {
+				return err
+			}
+			actresses[g.index] = merged
+			return nil
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 func lookupActressByID(tx *gorm.DB, act *models.Actress) (models.Actress, bool, error) {
-	var found models.Actress
-	if err := tx.First(&found, act.ID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return found, false, nil
-		}
-		return found, false, err
-	}
-	return found, true, nil
+	return findFirstOptional[models.Actress](tx, act.ID)
 }
 
 func lookupActressByDMMID(tx *gorm.DB, act *models.Actress) (models.Actress, bool, error) {
-	var found models.Actress
-	if err := tx.Where("dmm_id = ?", act.DMMID).First(&found).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return found, false, nil
-		}
-		return found, false, err
-	}
-	return found, true, nil
+	return findFirstOptional[models.Actress](tx.Where("dmm_id = ?", act.DMMID))
 }
 
 func lookupActressByJapaneseName(tx *gorm.DB, act *models.Actress) (models.Actress, bool, error) {
-	var found models.Actress
-	if err := tx.Where("japanese_name = ?", act.JapaneseName).First(&found).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return found, false, nil
-		}
-		return found, false, err
-	}
-	return found, true, nil
+	return findFirstOptional[models.Actress](tx.Where("japanese_name = ?", act.JapaneseName))
 }
 
 func lookupActressByName(tx *gorm.DB, act *models.Actress) (models.Actress, bool, error) {
-	var found models.Actress
-	var err error
-
-	if act.DMMID != 0 {
-		err = tx.Where("dmm_id = ?", act.DMMID).First(&found).Error
-	} else if act.JapaneseName != "" {
-		err = tx.Where("japanese_name = ?", act.JapaneseName).First(&found).Error
-	} else if act.FirstName != "" && act.LastName != "" {
-		err = tx.Where("first_name = ? AND last_name = ?", act.FirstName, act.LastName).First(&found).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			err = tx.Where("first_name = ? AND last_name = ?", act.LastName, act.FirstName).First(&found).Error
+	switch {
+	case act.DMMID != 0:
+		return findFirstOptional[models.Actress](tx.Where("dmm_id = ?", act.DMMID))
+	case act.JapaneseName != "":
+		return findFirstOptional[models.Actress](tx.Where("japanese_name = ?", act.JapaneseName))
+	case act.FirstName != "" && act.LastName != "":
+		found, ok, err := findFirstOptional[models.Actress](tx.Where("first_name = ? AND last_name = ?", act.FirstName, act.LastName))
+		if ok || err != nil {
+			return found, ok, err
 		}
-	} else if act.FirstName != "" {
-		err = tx.Where("first_name = ?", act.FirstName).First(&found).Error
-	} else {
-		err = tx.Where("last_name = ?", act.LastName).First(&found).Error
+		return findFirstOptional[models.Actress](tx.Where("first_name = ? AND last_name = ?", act.LastName, act.FirstName))
+	case act.FirstName != "":
+		return findFirstOptional[models.Actress](tx.Where("first_name = ?", act.FirstName))
+	default:
+		return findFirstOptional[models.Actress](tx.Where("last_name = ?", act.LastName))
 	}
-
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return found, false, nil
-		}
-		return found, false, err
-	}
-	return found, true, nil
 }
 
 func (u *MovieUpserter) ensureActressesExistTx(tx *gorm.DB, actresses []models.Actress) error {
@@ -969,45 +903,35 @@ func (u *MovieUpserter) ensureActressesExistTx(tx *gorm.DB, actresses []models.A
 		return nil
 	}
 
-	var idGroup []actressGroupEntry
-	var dmmGroup []actressGroupEntry
-	var jpGroup []actressGroupEntry
-	var nameGroup []actressGroupEntry
-
+	var idGroup, dmmGroup, jpGroup, nameGroup []actressGroupEntry
 	for i := range actresses {
 		a := &actresses[i]
-		if a.ID != 0 {
-			idGroup = append(idGroup, actressGroupEntry{index: i, act: a})
-		} else if a.DMMID != 0 {
-			dmmGroup = append(dmmGroup, actressGroupEntry{index: i, act: a})
-		} else if a.JapaneseName != "" {
-			jpGroup = append(jpGroup, actressGroupEntry{index: i, act: a})
-		} else if a.FirstName != "" || a.LastName != "" {
-			nameGroup = append(nameGroup, actressGroupEntry{index: i, act: a})
+		entry := actressGroupEntry{index: i, act: a}
+		switch {
+		case a.ID != 0:
+			idGroup = append(idGroup, entry)
+		case a.DMMID != 0:
+			dmmGroup = append(dmmGroup, entry)
+		case a.JapaneseName != "":
+			jpGroup = append(jpGroup, entry)
+		case a.FirstName != "" || a.LastName != "":
+			nameGroup = append(nameGroup, entry)
 		}
 	}
 
-	if len(idGroup) > 0 {
-		if err := u.resolveActressGroup(tx, actresses, idGroup, lookupActressByID); err != nil {
-			return err
-		}
-	}
-
-	if len(dmmGroup) > 0 {
-		if err := u.resolveActressGroup(tx, actresses, dmmGroup, lookupActressByDMMID); err != nil {
-			return err
-		}
-	}
-
-	if len(jpGroup) > 0 {
-		if err := u.resolveActressGroup(tx, actresses, jpGroup, lookupActressByJapaneseName); err != nil {
-			return err
-		}
-	}
-
-	if len(nameGroup) > 0 {
-		if err := u.resolveActressGroup(tx, actresses, nameGroup, lookupActressByName); err != nil {
-			return err
+	for _, g := range []struct {
+		entries []actressGroupEntry
+		lookup  actressLookupFunc
+	}{
+		{idGroup, lookupActressByID},
+		{dmmGroup, lookupActressByDMMID},
+		{jpGroup, lookupActressByJapaneseName},
+		{nameGroup, lookupActressByName},
+	} {
+		if len(g.entries) > 0 {
+			if err := u.resolveActressGroup(tx, actresses, g.entries, g.lookup); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -1072,10 +996,11 @@ func (u *MovieUpserter) persistCreditsTx(tx *gorm.DB, movie *models.Movie) error
 			if credit.Actress != nil {
 				scraped = *credit.Actress
 			} else {
+				first, last := splitReportedName(credit.CreditedName)
 				scraped = models.Actress{
-					DMMID:        resolvedDMMIDFromCredit(credit),
-					FirstName:    scrapedFirstName(credit),
-					LastName:     scrapedLastName(credit),
+					DMMID:        credit.Scraped.DMMID,
+					FirstName:    first,
+					LastName:     last,
 					JapaneseName: credit.CreditedJapaneseName,
 				}
 			}
@@ -1134,14 +1059,7 @@ func (u *MovieUpserter) persistCreditsTx(tx *gorm.DB, movie *models.Movie) error
 			return err
 		}
 		if outcome == ResolutionAmbiguous {
-			collision := &models.CreditCollision{
-				CreditID:       credit.ID,
-				MovieContentID: movie.ContentID,
-				Field:          models.CreditFieldIdentityLink,
-				ReportedValue:  scraped.FullName(),
-				CanonicalValue: resolved.FullName(),
-			}
-			if err := collisionRepo.recordDeferredTx(tx, collision, credit.Source); err != nil {
+			if err := recordIdentityLinkCollisionTx(tx, collisionRepo, credit.ID, movie.ContentID, scraped.FullName(), resolved.FullName(), credit.Source); err != nil {
 				return err
 			}
 			continue
@@ -1154,21 +1072,13 @@ func (u *MovieUpserter) persistCreditsTx(tx *gorm.DB, movie *models.Movie) error
 		}
 	}
 
+	openCollisionCredits := make(map[uint]bool, len(openCollisions))
+	for _, oc := range openCollisions {
+		openCollisionCredits[oc.CreditID] = true
+	}
 	for _, ex := range existing {
-		if seen[ex.ActressID] {
-			continue
-		}
-		if ex.EffectiveOrigin() == string(models.CreditOriginUser) || ex.UserOverride || ex.Suppressed || ex.LegacyInferred {
-			continue
-		}
-		pinned := false
-		for _, oc := range openCollisions {
-			if oc.CreditID == ex.ID {
-				pinned = true
-				break
-			}
-		}
-		if pinned {
+		if seen[ex.ActressID] || openCollisionCredits[ex.ID] ||
+			ex.EffectiveOrigin() == string(models.CreditOriginUser) || ex.UserOverride || ex.Suppressed || ex.LegacyInferred {
 			continue
 		}
 		if err := collisionRepo.closeByCreditDeferredTx(tx, ex.ID, models.CollisionResolutionByRemoval); err != nil {
@@ -1233,31 +1143,7 @@ func actressHasResolutionInputs(actress models.Actress) bool {
 }
 
 func resolveLinkedCreditActressTx(tx *gorm.DB, actressID uint) (*models.Actress, error) {
-	var linked models.Actress
-	if err := tx.First(&linked, actressID).Error; err != nil {
-		return nil, wrapDBErr("resolve", fmt.Sprintf("linked actress %d", actressID), err)
-	}
-	return &linked, nil
-}
-
-func scrapedFirstName(credit *models.MovieCredit) string {
-	parts := strings.SplitN(strings.TrimSpace(credit.CreditedName), " ", 2)
-	if len(parts) == 2 {
-		return strings.TrimSpace(parts[1])
-	}
-	return strings.TrimSpace(credit.CreditedName)
-}
-
-func scrapedLastName(credit *models.MovieCredit) string {
-	parts := strings.SplitN(strings.TrimSpace(credit.CreditedName), " ", 2)
-	if len(parts) == 2 {
-		return strings.TrimSpace(parts[0])
-	}
-	return ""
-}
-
-func resolvedDMMIDFromCredit(credit *models.MovieCredit) int {
-	return credit.Scraped.DMMID
+	return findFirst[models.Actress](tx, "resolve", fmt.Sprintf("linked actress %d", actressID), actressID)
 }
 
 func aliasMatchesCanonicalTx(tx *gorm.DB, aliasName string, resolved *models.Actress) (bool, error) {
@@ -1295,31 +1181,35 @@ func aliasMatchesCanonicalTx(tx *gorm.DB, aliasName string, resolved *models.Act
 	return matched, nil
 }
 
+func recordIdentityLinkCollisionTx(tx *gorm.DB, collisionRepo *CreditCollisionRepository, creditID uint, movieContentID, reported, canonical, source string) error {
+	return collisionRepo.recordDeferredTx(tx, &models.CreditCollision{
+		CreditID:       creditID,
+		MovieContentID: movieContentID,
+		Field:          models.CreditFieldIdentityLink,
+		ReportedValue:  reported,
+		CanonicalValue: canonical,
+	}, source)
+}
+
 func (u *MovieUpserter) reconcileFinalCandidateCollisionsTx(tx *gorm.DB, movieContentID string) error {
-	var credits []models.MovieCredit
-	if err := tx.Model(&models.MovieCredit{}).
-		Select("movie_credits.*").
-		Joins("JOIN actresses ON actresses.id = movie_credits.actress_id").
-		Where("movie_credits.movie_content_id = ? AND movie_credits.suppressed = ? AND actresses.verified = ? AND actresses.ambiguity_quarantined = ?", movieContentID, false, false, true).
-		Order("movie_credits.id ASC").
-		Find(&credits).Error; err != nil {
-		return wrapDBErr("list", fmt.Sprintf("quarantined candidate credits for movie %s", movieContentID), err)
-	}
-	if len(credits) == 0 {
-		return nil
+	credits, err := findAll[models.MovieCredit](
+		tx.Model(&models.MovieCredit{}).
+			Select("movie_credits.*").
+			Joins("JOIN actresses ON actresses.id = movie_credits.actress_id").
+			Where("movie_credits.movie_content_id = ? AND movie_credits.suppressed = ? AND actresses.verified = ? AND actresses.ambiguity_quarantined = ?", movieContentID, false, false, true).
+			Order("movie_credits.id ASC"),
+		"list", fmt.Sprintf("quarantined candidate credits for movie %s", movieContentID),
+	)
+	if err != nil || len(credits) == 0 {
+		return err
 	}
 
-	candidateIDs := make([]uint, 0, len(credits))
-	seen := make(map[uint]struct{}, len(credits))
-	for i := range credits {
-		if _, ok := seen[credits[i].ActressID]; !ok {
-			seen[credits[i].ActressID] = struct{}{}
-			candidateIDs = append(candidateIDs, credits[i].ActressID)
-		}
-	}
-	var candidates []models.Actress
-	if err := tx.Where("id IN ? AND verified = ? AND ambiguity_quarantined = ?", candidateIDs, false, true).Find(&candidates).Error; err != nil {
-		return wrapDBErr("list", fmt.Sprintf("quarantined candidates for movie %s", movieContentID), err)
+	candidates, err := findAll[models.Actress](
+		tx.Where("id IN ? AND verified = ? AND ambiguity_quarantined = ?", uniqueCreditActressIDs(credits), false, true),
+		"list", fmt.Sprintf("quarantined candidates for movie %s", movieContentID),
+	)
+	if err != nil {
+		return err
 	}
 	candidateByID := make(map[uint]models.Actress, len(candidates))
 	for i := range candidates {
@@ -1331,19 +1221,9 @@ func (u *MovieUpserter) reconcileFinalCandidateCollisionsTx(tx *gorm.DB, movieCo
 		candidate := candidateByID[credits[i].ActressID]
 		reported := candidate.FullName()
 		if strings.TrimSpace(reported) == "" {
-			reported = strings.TrimSpace(credits[i].CreditedName)
-			if reported == "" {
-				reported = strings.TrimSpace(credits[i].CreditedJapaneseName)
-			}
+			reported = creditReportedName(&credits[i])
 		}
-		collision := &models.CreditCollision{
-			CreditID:       credits[i].ID,
-			MovieContentID: movieContentID,
-			Field:          models.CreditFieldIdentityLink,
-			ReportedValue:  reported,
-			CanonicalValue: candidate.FullName(),
-		}
-		if err := collisionRepo.recordDeferredTx(tx, collision, credits[i].Source); err != nil {
+		if err := recordIdentityLinkCollisionTx(tx, collisionRepo, credits[i].ID, movieContentID, reported, candidate.FullName(), credits[i].Source); err != nil {
 			return err
 		}
 	}
@@ -1366,17 +1246,14 @@ func (u *MovieUpserter) recordFieldCollisionsTx(tx *gorm.DB, collisionRepo *Cred
 	}
 	reportedNameKey := models.NormalizeActressNameKey(reportedName)
 	canonicalName := resolved.FullName()
-	canonicalNameMatches := actressNameMatchesCanonicalRepresentations(reportedName, resolved)
-	aliasNameMatches := false
-	if reportedNameKey != "" && !canonicalNameMatches {
-		var err error
-		aliasNameMatches, err = aliasMatchesCanonicalTx(tx, reportedName, resolved)
+	if reportedNameKey != "" {
+		matches, err := creditNameMatchesActressTx(tx, reportedName, resolved)
 		if err != nil {
 			return err
 		}
-	}
-	if reportedNameKey != "" && !canonicalNameMatches && !aliasNameMatches {
-		conflicts = append(conflicts, fieldConflict{field: models.CreditFieldCreditedName, reported: reportedName, canonical: canonicalName})
+		if !matches {
+			conflicts = append(conflicts, fieldConflict{field: models.CreditFieldCreditedName, reported: reportedName, canonical: canonicalName})
+		}
 	}
 	reportedThumb := credit.ReportedThumbURL
 	if reportedThumb == "" {

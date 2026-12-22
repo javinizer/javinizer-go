@@ -62,23 +62,12 @@ func (r *EventRepository) FindFiltered(ctx context.Context, filter EventFilter, 
 	if limit > 0 {
 		query = query.Limit(limit).Offset(offset)
 	}
-	var events []models.Event
-	err := query.Find(&events).Error
-	if err != nil {
-		return nil, wrapDBErr("find", "filtered events", err)
-	}
-	return events, nil
+	return findAll[models.Event](query, "find", "filtered events")
 }
 
 // CountFiltered returns the number of events matching the filter.
 func (r *EventRepository) CountFiltered(ctx context.Context, filter EventFilter) (int64, error) {
-	query := r.filteredQuery(ctx, filter)
-	var count int64
-	err := query.Count(&count).Error
-	if err != nil {
-		return 0, wrapDBErr("count", "filtered events", err)
-	}
-	return count, nil
+	return countRows(r.filteredQuery(ctx, filter), "filtered events")
 }
 
 // List returns events ordered newest-first with limit/offset paging.

@@ -19,14 +19,18 @@ func wrapDBErr(op, entity string, err error) error {
 	return fmt.Errorf("%s %s: %w", op, entity, err)
 }
 
+func isSQLiteLockCode(code sqlite3.ErrNo) bool {
+	return code == sqlite3.ErrBusy || code == sqlite3.ErrLocked
+}
+
 func isLocked(err error) bool {
 	var sqliteErr sqlite3.Error
 	if errors.As(err, &sqliteErr) {
-		return sqliteErr.Code == sqlite3.ErrBusy || sqliteErr.Code == sqlite3.ErrLocked
+		return isSQLiteLockCode(sqliteErr.Code)
 	}
 	var sqliteErrPtr *sqlite3.Error
 	if errors.As(err, &sqliteErrPtr) && sqliteErrPtr != nil {
-		return sqliteErrPtr.Code == sqlite3.ErrBusy || sqliteErrPtr.Code == sqlite3.ErrLocked
+		return isSQLiteLockCode(sqliteErrPtr.Code)
 	}
 	return err != nil && (strings.Contains(err.Error(), "database is locked") || strings.Contains(err.Error(), "database table is locked"))
 }
@@ -67,6 +71,10 @@ type preparedMovie struct {
 	actressTranslationIDs map[int]uint
 }
 
+func actressCompositeKey(a models.Actress) string {
+	return a.FirstName + "|" + a.LastName + "|" + a.JapaneseName
+}
+
 func prepareMovieForUpsert(tx *gorm.DB, movie *models.Movie, genreTranslations []models.GenreTranslationData, actressTranslations []models.ActressTranslationData) (*preparedMovie, error) {
 	if len(genreTranslations) > 0 || len(actressTranslations) > 0 {
 		if len(movie.Genres) > 0 {
@@ -80,9 +88,7 @@ func prepareMovieForUpsert(tx *gorm.DB, movie *models.Movie, genreTranslations [
 			}
 			for i := range movie.Genres {
 				if movie.Genres[i].ID == 0 {
-					if id, ok := genreByName[movie.Genres[i].Name]; ok {
-						movie.Genres[i].ID = id
-					}
+					movie.Genres[i].ID = genreByName[movie.Genres[i].Name]
 				}
 			}
 		}
@@ -97,21 +103,15 @@ func prepareMovieForUpsert(tx *gorm.DB, movie *models.Movie, genreTranslations [
 				if a.DMMID > 0 {
 					actressByDMMID[a.DMMID] = a.ID
 				}
-				key := a.FirstName + "|" + a.LastName + "|" + a.JapaneseName
-				actressByComposite[key] = a.ID
+				actressByComposite[actressCompositeKey(a)] = a.ID
 			}
 			for i := range movie.Actresses {
 				if movie.Actresses[i].ID == 0 {
 					if movie.Actresses[i].DMMID > 0 {
-						if id, ok := actressByDMMID[movie.Actresses[i].DMMID]; ok {
-							movie.Actresses[i].ID = id
-						}
+						movie.Actresses[i].ID = actressByDMMID[movie.Actresses[i].DMMID]
 					}
 					if movie.Actresses[i].ID == 0 {
-						key := movie.Actresses[i].FirstName + "|" + movie.Actresses[i].LastName + "|" + movie.Actresses[i].JapaneseName
-						if id, ok := actressByComposite[key]; ok {
-							movie.Actresses[i].ID = id
-						}
+						movie.Actresses[i].ID = actressByComposite[actressCompositeKey(movie.Actresses[i])]
 					}
 				}
 			}

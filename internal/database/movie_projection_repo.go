@@ -28,21 +28,6 @@ func projectionIDs(values []string) []string {
 	return result
 }
 
-func projectionChunks(values []string) [][]string {
-	if len(values) == 0 {
-		return nil
-	}
-	chunks := make([][]string, 0, (len(values)+projectionQueryVariableLimit-1)/projectionQueryVariableLimit)
-	for start := 0; start < len(values); start += projectionQueryVariableLimit {
-		end := start + projectionQueryVariableLimit
-		if end > len(values) {
-			end = len(values)
-		}
-		chunks = append(chunks, values[start:end])
-	}
-	return chunks
-}
-
 // FindAuthoritativeProjections loads movie cast projections in bounded query phases.
 func (r *MovieRepository) FindAuthoritativeProjections(ctx context.Context, contentIDs, canonicalIDs []string) (*AuthoritativeMovieProjection, error) {
 	projection := &AuthoritativeMovieProjection{
@@ -72,13 +57,9 @@ func (r *MovieRepository) FindAuthoritativeProjections(ctx context.Context, cont
 		canonicalIDSet[id] = struct{}{}
 	}
 	moviesByContentID := make(map[string]models.Movie)
-	for start := 0; start < len(lookups); start += projectionQueryVariableLimit {
-		end := start + projectionQueryVariableLimit
-		if end > len(lookups) {
-			end = len(lookups)
-		}
+	if err := forEachChunk(lookups, projectionQueryVariableLimit, func(chunk []lookup) error {
 		contentChunk, canonicalChunk := make([]string, 0), make([]string, 0)
-		for _, item := range lookups[start:end] {
+		for _, item := range chunk {
 			if item.canonical {
 				canonicalChunk = append(canonicalChunk, item.value)
 			} else {
@@ -94,13 +75,16 @@ func (r *MovieRepository) FindAuthoritativeProjections(ctx context.Context, cont
 		case len(canonicalChunk) > 0:
 			query = query.Where("id IN ?", canonicalChunk)
 		}
-		var movies []models.Movie
-		if err := query.Find(&movies).Error; err != nil {
-			return nil, wrapDBErr("find", "authoritative movie projections", err)
+		movies, err := findAll[models.Movie](query, "find", "authoritative movie projections")
+		if err != nil {
+			return err
 		}
 		for i := range movies {
 			moviesByContentID[movies[i].ContentID] = movies[i]
 		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -113,18 +97,21 @@ func (r *MovieRepository) FindAuthoritativeProjections(ctx context.Context, cont
 	sort.Strings(foundContentIDs)
 	creditsByMovie := make(map[string][]models.MovieCredit)
 	actressIDs := make(map[uint]struct{})
-	for _, chunk := range projectionChunks(foundContentIDs) {
-		var credits []models.MovieCredit
-		if err := r.GetDB().WithContext(ctx).
-			Where("movie_content_id IN ? AND suppressed = ?", chunk, false).
-			Order("movie_content_id ASC, order_index ASC, id ASC").
-			Find(&credits).Error; err != nil {
-			return nil, wrapDBErr("list", "authoritative movie projection credits", err)
+	if err := forEachChunk(foundContentIDs, projectionQueryVariableLimit, func(chunk []string) error {
+		credits, err := findAll[models.MovieCredit](
+			r.GetDB().WithContext(ctx).Where("movie_content_id IN ? AND suppressed = ?", chunk, false).Order("movie_content_id ASC, order_index ASC, id ASC"),
+			"list", "authoritative movie projection credits",
+		)
+		if err != nil {
+			return err
 		}
 		for i := range credits {
 			creditsByMovie[credits[i].MovieContentID] = append(creditsByMovie[credits[i].MovieContentID], credits[i])
 			actressIDs[credits[i].ActressID] = struct{}{}
 		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -136,18 +123,17 @@ func (r *MovieRepository) FindAuthoritativeProjections(ctx context.Context, cont
 	}
 	sort.Slice(orderedActressIDs, func(i, j int) bool { return orderedActressIDs[i] < orderedActressIDs[j] })
 	actressesByID := make(map[uint]models.Actress, len(orderedActressIDs))
-	for start := 0; start < len(orderedActressIDs); start += projectionQueryVariableLimit {
-		end := start + projectionQueryVariableLimit
-		if end > len(orderedActressIDs) {
-			end = len(orderedActressIDs)
-		}
-		var actresses []models.Actress
-		if err := r.GetDB().WithContext(ctx).Where("id IN ?", orderedActressIDs[start:end]).Order("id ASC").Find(&actresses).Error; err != nil {
-			return nil, wrapDBErr("list", "authoritative movie projection actresses", err)
+	if err := forEachChunk(orderedActressIDs, projectionQueryVariableLimit, func(chunk []uint) error {
+		actresses, err := findAll[models.Actress](r.GetDB().WithContext(ctx).Where("id IN ?", chunk).Order("id ASC"), "list", "authoritative movie projection actresses")
+		if err != nil {
+			return err
 		}
 		for i := range actresses {
 			actressesByID[actresses[i].ID] = actresses[i]
 		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -64,6 +64,33 @@ func parseEnvelopeFormat(raw []byte) (*ParsedJobResults, error) {
 	return &ParsedJobResults{ApplyRetryFailures: envelope.ApplyRetryFailures, Results: envelope.Domain, Provenance: envelope.Provenance, CurrentPhase: envelope.CurrentPhase, ApplyGeneration: envelope.ApplyGeneration}, nil
 }
 
+func parseMappedResults[T any](
+	raw []byte,
+	label string,
+	convert func(*T) (*resultstore.MovieResult, map[string]string, map[string]string),
+) (*ParsedJobResults, error) {
+	var rawMap map[string]*T
+	if err := json.Unmarshal(raw, &rawMap); err != nil {
+		return nil, fmt.Errorf("%s: %w", label, err)
+	}
+	results := make(map[string]*resultstore.MovieResult, len(rawMap))
+	provenance := make(map[string]*resultstore.ProvenanceData, len(rawMap))
+	for k, v := range rawMap {
+		if v == nil {
+			continue
+		}
+		mr, fieldSources, actressSources := convert(v)
+		results[k] = mr
+		if fieldSources != nil || actressSources != nil {
+			provenance[k] = &resultstore.ProvenanceData{
+				FieldSources:   fieldSources,
+				ActressSources: actressSources,
+			}
+		}
+	}
+	return &ParsedJobResults{Results: results, Provenance: provenance}, nil
+}
+
 func parseLegacyFileResultFormat(raw []byte) (*ParsedJobResults, error) {
 	type legacyFileResult struct {
 		FilePath           string            `json:"file_path"`
@@ -83,19 +110,7 @@ func parseLegacyFileResultFormat(raw []byte) (*ParsedJobResults, error) {
 		PartNumber         int               `json:"part_number,omitempty"`
 		PartSuffix         string            `json:"part_suffix,omitempty"`
 	}
-
-	var legacyResults map[string]*legacyFileResult
-	if err := json.Unmarshal(raw, &legacyResults); err != nil {
-		return nil, fmt.Errorf("legacy format: %w", err)
-	}
-
-	results := make(map[string]*resultstore.MovieResult, len(legacyResults))
-	provenance := make(map[string]*resultstore.ProvenanceData, len(legacyResults))
-
-	for filePath, lfr := range legacyResults {
-		if lfr == nil {
-			continue
-		}
+	return parseMappedResults(raw, "legacy format", func(lfr *legacyFileResult) (*resultstore.MovieResult, map[string]string, map[string]string) {
 		mr := &resultstore.MovieResult{
 			FileMatchInfo: models.FileMatchInfo{
 				Path:        lfr.FilePath,
@@ -121,15 +136,8 @@ func parseLegacyFileResultFormat(raw []byte) (*ParsedJobResults, error) {
 				mr.Movie = &m
 			}
 		}
-		results[filePath] = mr
-		if lfr.FieldSources != nil || lfr.ActressSources != nil {
-			provenance[filePath] = &resultstore.ProvenanceData{
-				FieldSources:   lfr.FieldSources,
-				ActressSources: lfr.ActressSources,
-			}
-		}
-	}
-	return &ParsedJobResults{Results: results, Provenance: provenance}, nil
+		return mr, lfr.FieldSources, lfr.ActressSources
+	})
 }
 
 func parseOldMovieResultFormat(raw []byte) (*ParsedJobResults, error) {
@@ -150,20 +158,8 @@ func parseOldMovieResultFormat(raw []byte) (*ParsedJobResults, error) {
 		PosterError         *string              `json:"poster_error,omitempty"`
 		TranslationWarning  *string              `json:"translation_warning,omitempty"`
 	}
-
-	var oldResults map[string]*oldMovieResult
-	if err := json.Unmarshal(raw, &oldResults); err != nil {
-		return nil, fmt.Errorf("old movie result format: %w", err)
-	}
-
-	results := make(map[string]*resultstore.MovieResult, len(oldResults))
-	provenance := make(map[string]*resultstore.ProvenanceData, len(oldResults))
-
-	for k, v := range oldResults {
-		if v == nil {
-			continue
-		}
-		mr := &resultstore.MovieResult{
+	return parseMappedResults(raw, "old movie result format", func(v *oldMovieResult) (*resultstore.MovieResult, map[string]string, map[string]string) {
+		return &resultstore.MovieResult{
 			ResultID:      v.ResultID,
 			FileMatchInfo: v.FileMatchInfo,
 			Movie:         v.Movie,
@@ -179,14 +175,6 @@ func parseOldMovieResultFormat(raw []byte) (*ParsedJobResults, error) {
 				PosterError:         v.PosterError,
 				TranslationWarning:  v.TranslationWarning,
 			},
-		}
-		results[k] = mr
-		if v.FieldSources != nil || v.ActressSources != nil {
-			provenance[k] = &resultstore.ProvenanceData{
-				FieldSources:   v.FieldSources,
-				ActressSources: v.ActressSources,
-			}
-		}
-	}
-	return &ParsedJobResults{Results: results, Provenance: provenance}, nil
+		}, v.FieldSources, v.ActressSources
+	})
 }

@@ -110,12 +110,10 @@ func (r *HistoryRepository) List(ctx context.Context, limit, offset int) ([]mode
 
 // FindByBatchJobID returns all history records for the given batch job ID, oldest first.
 func (r *HistoryRepository) FindByBatchJobID(ctx context.Context, batchJobID string) ([]models.History, error) {
-	var history []models.History
-	err := r.GetDB().WithContext(ctx).Where("batch_job_id = ?", batchJobID).Order("created_at ASC").Find(&history).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("history for batch job %s", batchJobID), err)
-	}
-	return history, nil
+	return findAll[models.History](
+		r.GetDB().WithContext(ctx).Where("batch_job_id = ?", batchJobID).Order("created_at ASC"),
+		"find", fmt.Sprintf("history for batch job %s", batchJobID),
+	)
 }
 
 // HistoryFilter combines optional history predicates.
@@ -141,22 +139,14 @@ func (r *HistoryRepository) filteredQuery(ctx context.Context, filter HistoryFil
 
 // CountFiltered counts records matching all supplied predicates, before pagination.
 func (r *HistoryRepository) CountFiltered(ctx context.Context, filter HistoryFilter) (int64, error) {
-	var count int64
-	if err := r.filteredQuery(ctx, filter).Count(&count).Error; err != nil {
-		return 0, wrapDBErr("count", "history", err)
-	}
-	return count, nil
+	return countRows(r.filteredQuery(ctx, filter), "history")
 }
 
 // ListFiltered lists records matching all supplied predicates, newest first.
 func (r *HistoryRepository) ListFiltered(ctx context.Context, filter HistoryFilter, limit, offset int) ([]models.History, error) {
-	var history []models.History
 	query := r.filteredQuery(ctx, filter).Order("created_at DESC, id DESC")
 	if limit > 0 {
 		query = query.Limit(limit).Offset(offset)
 	}
-	if err := query.Find(&history).Error; err != nil {
-		return nil, wrapDBErr("find", "history", err)
-	}
-	return history, nil
+	return findAll[models.History](query, "find", "history")
 }

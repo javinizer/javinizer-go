@@ -181,6 +181,22 @@ func interpretScrapeResult(
 
 	now := time.Now()
 
+	recordFailure := func(status models.JobStatus, errMsg, errorCode string, errorScrapers []string, broadcastMsg string) scrapeFileOutcome {
+		inputs.Updater.UpdateFileResult(filePath, &resultstore.MovieResult{
+			FileMatchInfo: fmi,
+			Status:        status,
+			Error:         errMsg,
+			ErrorCode:     errorCode,
+			ErrorScrapers: errorScrapers,
+			StartedAt:     startTime,
+			EndedAt:       &now,
+		})
+		sendJobEvent(inputs.Broadcaster, inputs.JobID, cmd.MovieID, JobEventPhaseScrape, StepFailed, 0, broadcastMsg, time.Now())
+		outcome.Failed = true
+		outcome.ErrorMsg = errMsg
+		return outcome
+	}
+
 	if err != nil {
 		fileStatus := models.JobStatusFailed
 		if errors.Is(err, context.Canceled) {
@@ -188,52 +204,11 @@ func interpretScrapeResult(
 			outcome.Cancelled = true
 		}
 		errMsg, errorCode, errorScrapers := classifyFileScrapeError(err)
-		inputs.Updater.UpdateFileResult(filePath, &resultstore.MovieResult{
-			FileMatchInfo: fmi,
-			Status:        fileStatus,
-			Error:         errMsg,
-			ErrorCode:     errorCode,
-			ErrorScrapers: errorScrapers,
-			StartedAt:     startTime,
-			EndedAt:       &now,
-		})
-		inputs.Broadcaster.Send(JobEvent{
-			JobID:     inputs.JobID,
-			MovieID:   cmd.MovieID,
-			Phase:     JobEventPhaseScrape,
-			Step:      StepFailed,
-			Message:   fmt.Sprintf("Scrape failed: %s", errMsg),
-			Timestamp: time.Now(),
-		})
-		outcome.Failed = true
-		outcome.ErrorMsg = errMsg
-		return
+		return recordFailure(fileStatus, errMsg, errorCode, errorScrapers, fmt.Sprintf("Scrape failed: %s", errMsg))
 	}
 	if result == nil || result.Movie == nil {
 		failure := classifyNoResultFailure(result, "no result")
-		errorMsg := failure.Message
-		errorCode := string(failure.Kind)
-		errorScrapers := failure.Scrapers
-		inputs.Updater.UpdateFileResult(filePath, &resultstore.MovieResult{
-			FileMatchInfo: fmi,
-			Status:        models.JobStatusFailed,
-			Error:         errorMsg,
-			ErrorCode:     errorCode,
-			ErrorScrapers: errorScrapers,
-			StartedAt:     startTime,
-			EndedAt:       &now,
-		})
-		inputs.Broadcaster.Send(JobEvent{
-			JobID:     inputs.JobID,
-			MovieID:   cmd.MovieID,
-			Phase:     JobEventPhaseScrape,
-			Step:      StepFailed,
-			Message:   fmt.Sprintf("Scrape produced no result: %s", errorMsg),
-			Timestamp: time.Now(),
-		})
-		outcome.Failed = true
-		outcome.ErrorMsg = errorMsg
-		return outcome
+		return recordFailure(models.JobStatusFailed, failure.Message, string(failure.Kind), failure.Scrapers, fmt.Sprintf("Scrape produced no result: %s", failure.Message))
 	}
 
 	fileResult, prov := scrapeResultToMovieResult(fmi, result, meta, preserveMovieID)
@@ -266,15 +241,7 @@ func interpretScrapeResult(
 	}
 	publishInitialScrapeResult(inputs.Updater, filePath, fileResult, prov)
 
-	inputs.Broadcaster.Send(JobEvent{
-		JobID:     inputs.JobID,
-		MovieID:   result.Movie.ID,
-		Phase:     JobEventPhaseScrape,
-		Step:      StepComplete,
-		Progress:  1.0,
-		Message:   fmt.Sprintf("Scraped %s successfully", result.Movie.ID),
-		Timestamp: *fileResult.EndedAt,
-	})
+	sendJobEvent(inputs.Broadcaster, inputs.JobID, result.Movie.ID, JobEventPhaseScrape, StepComplete, 1.0, fmt.Sprintf("Scraped %s successfully", result.Movie.ID), *fileResult.EndedAt)
 	outcome.Success = true
 	outcome.Result = result
 	outcome.Meta = meta
@@ -390,6 +357,39 @@ func persistScrapeOutcomePool(ctx context.Context, outcomes []scrapeFileOutcome,
 	return recorded
 }
 
+func recordScrapeHistory(inputs scrapePhaseInputs, movieID, filePath string, status models.HistoryStatus, errMsg string) {
+	recordHistoryWithCtx(inputs.HistoryRepo, historyAuditContext, models.History{
+		MovieID: movieID, BatchJobID: jobIDPtr(inputs.JobID), Operation: models.HistoryOpScrape,
+		OriginalPath: filePath, Status: status, ErrorMessage: errMsg,
+	})
+}
+
+func failScrapePersist(o scrapeFileOutcome, inputs scrapePhaseInputs, errMsg string, broadcast bool, onFileFailed func(filePath, movieID, errMsg string)) {
+	_ = inputs.Updater.AtomicUpdateFileResult(o.FilePath, func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
+		current.RecoveryWarning = ""
+		current.Status = models.JobStatusFailed
+		current.Error = errMsg
+		return current, nil
+	})
+	if broadcast {
+		sendJobEvent(inputs.Broadcaster, inputs.JobID, o.MovieID, JobEventPhaseScrape, StepFailed, 0, "Scrape "+errMsg, time.Now())
+	}
+	if onFileFailed != nil {
+		onFileFailed(o.FilePath, o.MovieID, errMsg)
+	}
+	recordScrapeHistory(inputs, o.MovieID, o.FilePath, models.HistoryStatusFailed, errMsg)
+}
+
+func markScrapeResultPersisted(updater resultstore.Store, filePath string, saved *models.Movie) {
+	_ = updater.AtomicUpdateFileResult(filePath, func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
+		current.Persisted = true
+		if saved != nil {
+			current.Movie = saved.Clone()
+		}
+		return current, nil
+	})
+}
+
 func persistScrapeOutcomes(ctx context.Context, ch <-chan scrapeFileOutcome, inputs scrapePhaseInputs, onFileFailed func(filePath, movieID, errMsg string)) map[string]bool {
 	recorded := make(map[string]bool)
 	for o := range ch {
@@ -401,25 +401,7 @@ func persistScrapeOutcomes(ctx context.Context, ch <-chan scrapeFileOutcome, inp
 				if r := recover(); r != nil {
 					logging.Errorf("persistScrapeOutcome panic recovered: %v", r)
 					recorded[o.FilePath] = true
-					_ = inputs.Updater.AtomicUpdateFileResult(o.FilePath, func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
-						current.RecoveryWarning = ""
-						current.Status = models.JobStatusFailed
-						current.Error = fmt.Sprintf("persist panic: %v", r)
-						return current, nil
-					})
-					if onFileFailed != nil {
-						onFileFailed(o.FilePath, o.MovieID, fmt.Sprintf("persist panic: %v", r))
-					}
-					auditCtx, auditCancel := historyAuditContext()
-					defer auditCancel()
-					recordHistory(auditCtx, inputs.HistoryRepo, models.History{
-						MovieID:      o.MovieID,
-						BatchJobID:   jobIDPtr(inputs.JobID),
-						Operation:    models.HistoryOpScrape,
-						OriginalPath: o.FilePath,
-						Status:       models.HistoryStatusFailed,
-						ErrorMessage: fmt.Sprintf("persist panic: %v", r),
-					})
+					failScrapePersist(o, inputs, fmt.Sprintf("persist panic: %v", r), false, onFileFailed)
 				}
 			}()
 			if persistScrapeOutcome(ctx, o, inputs, onFileFailed) {
@@ -456,33 +438,7 @@ func persistScrapeOutcome(ctx context.Context, o scrapeFileOutcome, inputs scrap
 			return false
 		}
 		logging.Warnf("[scrape-phase] Failed to persist %s: %v", o.MovieID, err)
-		_ = inputs.Updater.AtomicUpdateFileResult(o.FilePath, func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
-			current.RecoveryWarning = ""
-			current.Status = models.JobStatusFailed
-			current.Error = fmt.Sprintf("persist failed: %v", err)
-			return current, nil
-		})
-		inputs.Broadcaster.Send(JobEvent{
-			JobID:     inputs.JobID,
-			MovieID:   o.MovieID,
-			Phase:     JobEventPhaseScrape,
-			Step:      StepFailed,
-			Message:   fmt.Sprintf("Scrape persist failed: %v", err),
-			Timestamp: time.Now(),
-		})
-		if onFileFailed != nil {
-			onFileFailed(o.FilePath, o.MovieID, fmt.Sprintf("persist failed: %v", err))
-		}
-		recordAuditCtx, recordAuditCancel := historyAuditContext()
-		defer recordAuditCancel()
-		recordHistory(recordAuditCtx, inputs.HistoryRepo, models.History{
-			MovieID:      o.MovieID,
-			BatchJobID:   jobIDPtr(inputs.JobID),
-			Operation:    models.HistoryOpScrape,
-			OriginalPath: o.FilePath,
-			Status:       models.HistoryStatusFailed,
-			ErrorMessage: fmt.Sprintf("persist failed: %v", err),
-		})
+		failScrapePersist(o, inputs, fmt.Sprintf("persist failed: %v", err), true, onFileFailed)
 		return true
 	}
 	if o.Result.OfflineEvidence != nil {
@@ -509,36 +465,16 @@ func persistScrapeOutcome(ctx context.Context, o scrapeFileOutcome, inputs scrap
 			return true
 		}
 		if err != nil {
-			_ = inputs.Updater.AtomicUpdateFileResult(o.FilePath, func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
-				current.Persisted = true
-				if saved != nil {
-					current.Movie = saved.Clone()
-				}
-				return current, nil
-			})
+			markScrapeResultPersisted(inputs.Updater, o.FilePath, saved)
 		}
 	} else {
-		_ = inputs.Updater.AtomicUpdateFileResult(o.FilePath, func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
-			current.Persisted = true
-			if saved != nil {
-				current.Movie = saved.Clone()
-			}
-			return current, nil
-		})
+		markScrapeResultPersisted(inputs.Updater, o.FilePath, saved)
 	}
 	movieID := o.MovieID
 	if saved != nil {
 		movieID = saved.ID
 	}
-	recordAuditCtx, recordAuditCancel := historyAuditContext()
-	defer recordAuditCancel()
-	recordHistory(recordAuditCtx, inputs.HistoryRepo, models.History{
-		MovieID:      movieID,
-		BatchJobID:   jobIDPtr(inputs.JobID),
-		Operation:    models.HistoryOpScrape,
-		OriginalPath: o.FilePath,
-		Status:       models.HistoryStatusSuccess,
-	})
+	recordScrapeHistory(inputs, movieID, o.FilePath, models.HistoryStatusSuccess, "")
 	return true
 }
 

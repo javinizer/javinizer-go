@@ -23,16 +23,26 @@ func (rt *ResultTracker) MarkPersistedMovie(filePath, resultID string, revision 
 	}
 }
 
+func (rt *ResultTracker) setProvenanceLocked(filePath string, prov *ProvenanceData) {
+	if rt.Provenance == nil {
+		rt.Provenance = make(map[string]*ProvenanceData)
+	}
+	rt.Provenance[filePath] = prov.Clone()
+}
+
+func (rt *ResultTracker) publishResultLocked(filePath string, oldResult, newResult *MovieResult) {
+	rt.reindexFilePathLocked(filePath, oldResult, newResult)
+	rt.Results[filePath] = newResult
+	rt.applyResultCountersLocked(filePath, oldResult, newResult)
+}
+
 // UpsertFileResultWithProvenance publishes a result and its provenance under one lock acquisition.
 func (rt *ResultTracker) UpsertFileResultWithProvenance(filePath string, result *MovieResult, prov *ProvenanceData) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	rt.updateFileResultLocked(filePath, result)
 	if prov != nil {
-		if rt.Provenance == nil {
-			rt.Provenance = make(map[string]*ProvenanceData)
-		}
-		rt.Provenance[filePath] = prov.Clone()
+		rt.setProvenanceLocked(filePath, prov)
 	}
 }
 
@@ -46,19 +56,14 @@ func (rt *ResultTracker) updateFileResultLocked(filePath string, result *MovieRe
 	} else {
 		result.Revision = 1
 	}
-	rt.reindexFilePathLocked(filePath, existing, result)
-	rt.Results[filePath] = result.Clone()
-	rt.applyResultCountersLocked(filePath, existing, result)
+	rt.publishResultLocked(filePath, existing, result.Clone())
 }
 
 // SetProvenance records provenance metadata for a file path.
 func (rt *ResultTracker) SetProvenance(filePath string, prov *ProvenanceData) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if rt.Provenance == nil {
-		rt.Provenance = make(map[string]*ProvenanceData)
-	}
-	rt.Provenance[filePath] = prov.Clone()
+	rt.setProvenanceLocked(filePath, prov)
 }
 
 // AtomicUpdateFileResult performs a locked read-modify-write on a file result.
@@ -69,16 +74,13 @@ func (rt *ResultTracker) AtomicUpdateFileResult(filePath string, updateFn func(*
 	if !exists || current == nil {
 		return fmt.Errorf("file result not found: %s", filePath)
 	}
-	copied := current.Clone()
-	updated, err := updateFn(copied)
+	updated, err := updateFn(current.Clone())
 	if err != nil {
 		return err
 	}
 
 	updated.Revision = current.Revision + 1
-	rt.reindexFilePathLocked(filePath, current, updated)
-	rt.Results[filePath] = updated
-	rt.applyResultCountersLocked(filePath, current, updated)
+	rt.publishResultLocked(filePath, current, updated)
 	return nil
 }
 
@@ -136,14 +138,9 @@ func (rt *ResultTracker) AtomicUpdateFileResultWithProvenanceAfter(filePath stri
 	}
 
 	updated.Revision = current.Revision + 1
-	rt.reindexFilePathLocked(filePath, current, updated)
-	rt.Results[filePath] = updated
-	rt.applyResultCountersLocked(filePath, current, updated)
+	rt.publishResultLocked(filePath, current, updated)
 	if newProv != nil {
-		if rt.Provenance == nil {
-			rt.Provenance = make(map[string]*ProvenanceData)
-		}
-		rt.Provenance[filePath] = newProv.Clone()
+		rt.setProvenanceLocked(filePath, newProv)
 	}
 	return nil
 }

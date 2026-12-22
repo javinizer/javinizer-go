@@ -74,23 +74,19 @@ func appendConflict(conflicts []ActressMergeConflict, field string, targetValue,
 
 func buildActressMergeConflicts(target, source *models.Actress) []ActressMergeConflict {
 	conflicts := make([]ActressMergeConflict, 0)
-
 	if target.DMMID > 0 && source.DMMID > 0 && target.DMMID != source.DMMID {
 		conflicts = appendConflict(conflicts, colDMMID, target.DMMID, source.DMMID)
 	}
-	if nonEmptyString(target.FirstName) && nonEmptyString(source.FirstName) && target.FirstName != source.FirstName {
-		conflicts = appendConflict(conflicts, colFirstName, target.FirstName, source.FirstName)
+	for _, pair := range []struct{ field, tv, sv string }{
+		{colFirstName, target.FirstName, source.FirstName},
+		{colLastName, target.LastName, source.LastName},
+		{colJapaneseName, target.JapaneseName, source.JapaneseName},
+		{colThumbURL, target.ThumbURL, source.ThumbURL},
+	} {
+		if nonEmptyString(pair.tv) && nonEmptyString(pair.sv) && pair.tv != pair.sv {
+			conflicts = appendConflict(conflicts, pair.field, pair.tv, pair.sv)
+		}
 	}
-	if nonEmptyString(target.LastName) && nonEmptyString(source.LastName) && target.LastName != source.LastName {
-		conflicts = appendConflict(conflicts, colLastName, target.LastName, source.LastName)
-	}
-	if nonEmptyString(target.JapaneseName) && nonEmptyString(source.JapaneseName) && target.JapaneseName != source.JapaneseName {
-		conflicts = appendConflict(conflicts, colJapaneseName, target.JapaneseName, source.JapaneseName)
-	}
-	if nonEmptyString(target.ThumbURL) && nonEmptyString(source.ThumbURL) && target.ThumbURL != source.ThumbURL {
-		conflicts = appendConflict(conflicts, "thumb_url", target.ThumbURL, source.ThumbURL)
-	}
-
 	return conflicts
 }
 
@@ -241,36 +237,23 @@ func mergeActressValuesResolved(target, source *models.Actress, decisions mergeD
 		merged.DMMID = source.DMMID
 	}
 
-	switch {
-	case decisions.sourceWins(colFirstName):
-		merged.FirstName = strings.TrimSpace(source.FirstName)
-	case decisions.targetWins(colFirstName):
-	case !nonEmptyString(target.FirstName) && nonEmptyString(source.FirstName):
-		merged.FirstName = strings.TrimSpace(source.FirstName)
-	}
-
-	switch {
-	case decisions.sourceWins(colLastName):
-		merged.LastName = strings.TrimSpace(source.LastName)
-	case decisions.targetWins(colLastName):
-	case !nonEmptyString(target.LastName) && nonEmptyString(source.LastName):
-		merged.LastName = strings.TrimSpace(source.LastName)
-	}
-
-	switch {
-	case decisions.sourceWins(colJapaneseName):
-		merged.JapaneseName = strings.TrimSpace(source.JapaneseName)
-	case decisions.targetWins(colJapaneseName):
-	case !nonEmptyString(target.JapaneseName) && nonEmptyString(source.JapaneseName):
-		merged.JapaneseName = strings.TrimSpace(source.JapaneseName)
-	}
-
-	switch {
-	case decisions.sourceWins("thumb_url"):
-		merged.ThumbURL = strings.TrimSpace(source.ThumbURL)
-	case decisions.targetWins("thumb_url"):
-	case !nonEmptyString(target.ThumbURL) && nonEmptyString(source.ThumbURL):
-		merged.ThumbURL = strings.TrimSpace(source.ThumbURL)
+	for _, f := range []struct {
+		name   string
+		dst    *string
+		tv, sv string
+	}{
+		{colFirstName, &merged.FirstName, target.FirstName, source.FirstName},
+		{colLastName, &merged.LastName, target.LastName, source.LastName},
+		{colJapaneseName, &merged.JapaneseName, target.JapaneseName, source.JapaneseName},
+		{colThumbURL, &merged.ThumbURL, target.ThumbURL, source.ThumbURL},
+	} {
+		switch {
+		case decisions.sourceWins(f.name):
+			*f.dst = strings.TrimSpace(f.sv)
+		case decisions.targetWins(f.name):
+		case !nonEmptyString(f.tv) && nonEmptyString(f.sv):
+			*f.dst = strings.TrimSpace(f.sv)
+		}
 	}
 
 	return merged

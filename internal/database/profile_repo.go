@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -92,11 +91,7 @@ func (r *ProfileRepository) Delete(ctx context.Context, id string) error {
 
 // FindByID returns a profile matching the given ID.
 func (r *ProfileRepository) FindByID(ctx context.Context, id string) (*models.Profile, error) {
-	var profile models.Profile
-	if err := r.db.WithContext(ctx).First(&profile, "id = ?", id).Error; err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("profile %s", id), err)
-	}
-	return &profile, nil
+	return findFirst[models.Profile](r.db.WithContext(ctx), "find", fmt.Sprintf("profile %s", id), "id = ?", id)
 }
 
 // FindBySlug returns a profile matching the given slug.
@@ -105,11 +100,7 @@ func (r *ProfileRepository) FindBySlug(ctx context.Context, slug string) (*model
 	if normalized == "" {
 		return nil, wrapDBErr("find", "profile by slug", gorm.ErrRecordNotFound)
 	}
-	var profile models.Profile
-	if err := r.db.WithContext(ctx).First(&profile, "slug = ?", normalized).Error; err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("profile slug %s", normalized), err)
-	}
-	return &profile, nil
+	return findFirst[models.Profile](r.db.WithContext(ctx), "find", fmt.Sprintf("profile slug %s", normalized), "slug = ?", normalized)
 }
 
 // FindByIDOrSlugOrName looks up a profile by ID, slug, or case-insensitive name.
@@ -118,40 +109,28 @@ func (r *ProfileRepository) FindByIDOrSlugOrName(ctx context.Context, key string
 	if trimmed == "" {
 		return nil, gorm.ErrRecordNotFound
 	}
-
-	var profile models.Profile
-	err := r.db.WithContext(ctx).First(&profile, "id = ?", key).Error
-	if err == nil {
-		return &profile, nil
+	db := r.db.WithContext(ctx)
+	for _, probe := range []struct {
+		query *gorm.DB
+		cond  string
+		arg   string
+	}{
+		{db, "id = ?", key},
+		{db, "slug = ?", strings.ToLower(trimmed)},
+		{db.Order("id ASC"), "LOWER(name) = LOWER(?)", trimmed},
+	} {
+		profile, found, err := findFirstOptional[models.Profile](probe.query, probe.cond, probe.arg)
+		if err != nil {
+			return nil, wrapDBErr("find", fmt.Sprintf("profile %s", key), err)
+		}
+		if found {
+			return &profile, nil
+		}
 	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, wrapDBErr("find", fmt.Sprintf("profile %s", key), err)
-	}
-
-	slug := strings.ToLower(trimmed)
-	err = r.db.WithContext(ctx).First(&profile, "slug = ?", slug).Error
-	if err == nil {
-		return &profile, nil
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, wrapDBErr("find", fmt.Sprintf("profile %s", key), err)
-	}
-
-	err = r.db.WithContext(ctx).Order("id ASC").First(&profile, "LOWER(name) = LOWER(?)", trimmed).Error
-	if err == nil {
-		return &profile, nil
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, gorm.ErrRecordNotFound
-	}
-	return nil, wrapDBErr("find", fmt.Sprintf("profile %s", key), err)
+	return nil, gorm.ErrRecordNotFound
 }
 
 // List returns all profiles ordered by name and ID.
 func (r *ProfileRepository) List(ctx context.Context) ([]models.Profile, error) {
-	var profiles []models.Profile
-	if err := r.db.WithContext(ctx).Order("name ASC, id ASC").Find(&profiles).Error; err != nil {
-		return nil, wrapDBErr("list", "profiles", err)
-	}
-	return profiles, nil
+	return findAll[models.Profile](r.db.WithContext(ctx).Order("name ASC, id ASC"), "list", "profiles")
 }

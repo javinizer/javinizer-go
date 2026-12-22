@@ -60,13 +60,32 @@ type Snapshot struct {
 // MarshalFn is swappable for testing.
 var MarshalFn = json.Marshal
 
+func marshalJobColumn(v any, label, jobID string) (string, error) {
+	b, err := MarshalFn(v)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal %s for job %s: %w", label, jobID, err)
+	}
+	return string(b), nil
+}
+
+func unmarshalJobColumn[T any](raw, label, jobID string, dst *T, errs *[]error) {
+	if raw == "" {
+		return
+	}
+	var v T
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		*errs = append(*errs, fmt.Errorf("failed to parse %s for job %s: %w", label, jobID, err))
+		return
+	}
+	*dst = v
+}
+
 // Encode takes an immutable Snapshot value and produces a *models.Job with all JSON text columns (Files, Results, Excluded, FileMatchInfo) filled by marshaling the corresponding snapshot fields.
 func Encode(snapshot Snapshot) (*models.Job, error) {
-	filesJSON, err := MarshalFn(snapshot.Files)
+	filesJSON, err := marshalJobColumn(snapshot.Files, "files", snapshot.ID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal files for job %s: %w", snapshot.ID, err)
+		return nil, err
 	}
-
 	envelope := JobResultsEnvelope{
 		ApplyRetryFailures: snapshot.ApplyRetryFailures,
 		Domain:             snapshot.Results,
@@ -74,19 +93,17 @@ func Encode(snapshot Snapshot) (*models.Job, error) {
 		CurrentPhase:       snapshot.CurrentPhase,
 		ApplyGeneration:    snapshot.ApplyGeneration,
 	}
-	resultsJSON, err := MarshalFn(envelope)
+	resultsJSON, err := marshalJobColumn(envelope, "results", snapshot.ID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal results for job %s: %w", snapshot.ID, err)
+		return nil, err
 	}
-
-	excludedJSON, err := MarshalFn(snapshot.Excluded)
+	excludedJSON, err := marshalJobColumn(snapshot.Excluded, "excluded", snapshot.ID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal excluded for job %s: %w", snapshot.ID, err)
+		return nil, err
 	}
-
-	fileMatchInfoJSON, err := MarshalFn(snapshot.FileMatchInfo)
+	fileMatchInfoJSON, err := marshalJobColumn(snapshot.FileMatchInfo, "file match info", snapshot.ID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal file match info for job %s: %w", snapshot.ID, err)
+		return nil, err
 	}
 
 	var applyPlanJSON *string
@@ -95,12 +112,11 @@ func Encode(snapshot Snapshot) (*models.Job, error) {
 		if normalizeErr != nil {
 			return nil, fmt.Errorf("invalid apply plan for job %s: %w", snapshot.ID, normalizeErr)
 		}
-		encoded, marshalErr := MarshalFn(normalized)
+		encoded, marshalErr := marshalJobColumn(normalized, "apply plan", snapshot.ID)
 		if marshalErr != nil {
-			return nil, fmt.Errorf("failed to marshal apply plan for job %s: %w", snapshot.ID, marshalErr)
+			return nil, marshalErr
 		}
-		value := string(encoded)
-		applyPlanJSON = &value
+		applyPlanJSON = &encoded
 	}
 
 	return &models.Job{
@@ -117,10 +133,10 @@ func Encode(snapshot Snapshot) (*models.Job, error) {
 		ProfileID:             snapshot.ProfileID,
 		OperationModeOverride: snapshot.OperationModeOverride,
 		ApplyPlan:             applyPlanJSON,
-		Files:                 string(filesJSON),
-		Results:               string(resultsJSON),
-		Excluded:              string(excludedJSON),
-		FileMatchInfo:         string(fileMatchInfoJSON),
+		Files:                 filesJSON,
+		Results:               resultsJSON,
+		Excluded:              excludedJSON,
+		FileMatchInfo:         fileMatchInfoJSON,
 		StartedAt:             snapshot.StartedAt,
 		CompletedAt:           snapshot.CompletedAt,
 		OrganizedAt:           snapshot.OrganizedAt,
@@ -170,14 +186,7 @@ func Decode(dbJob *models.Job) (Snapshot, []error) {
 		}
 	}
 
-	if dbJob.Files != "" {
-		var files []string
-		if err := json.Unmarshal([]byte(dbJob.Files), &files); err != nil {
-			errs = append(errs, fmt.Errorf("failed to parse files for job %s: %w", dbJob.ID, err))
-		} else {
-			snapshot.Files = files
-		}
-	}
+	unmarshalJobColumn(dbJob.Files, "files", dbJob.ID, &snapshot.Files, &errs)
 
 	if dbJob.Results != "" {
 		parsed, err := ParseResultsJSON([]byte(dbJob.Results))
@@ -192,23 +201,8 @@ func Decode(dbJob *models.Job) (Snapshot, []error) {
 		}
 	}
 
-	if dbJob.Excluded != "" {
-		var excluded map[string]bool
-		if err := json.Unmarshal([]byte(dbJob.Excluded), &excluded); err != nil {
-			errs = append(errs, fmt.Errorf("failed to parse excluded for job %s: %w", dbJob.ID, err))
-		} else {
-			snapshot.Excluded = excluded
-		}
-	}
-
-	if dbJob.FileMatchInfo != "" {
-		var fileMatchInfo map[string]models.FileMatchInfo
-		if err := json.Unmarshal([]byte(dbJob.FileMatchInfo), &fileMatchInfo); err != nil {
-			errs = append(errs, fmt.Errorf("failed to parse file match info for job %s: %w", dbJob.ID, err))
-		} else {
-			snapshot.FileMatchInfo = fileMatchInfo
-		}
-	}
+	unmarshalJobColumn(dbJob.Excluded, "excluded", dbJob.ID, &snapshot.Excluded, &errs)
+	unmarshalJobColumn(dbJob.FileMatchInfo, "file match info", dbJob.ID, &snapshot.FileMatchInfo, &errs)
 
 	return snapshot, errs
 }

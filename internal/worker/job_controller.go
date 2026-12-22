@@ -21,37 +21,55 @@ func newJobController(job *BatchJob) *jobController {
 	return &jobController{job: job}
 }
 
-func (c *jobController) StartScrape(ctx context.Context, files []string, cfg ScrapePhaseConfig) error {
-	wf := c.resolveWF()
-	batchCfg := c.resolveBatchCfg()
+type phaseStartSpec struct {
+	expectedFrom            models.JobStatus
+	phase                   JobPhase
+	label                   string
+	abortTag                string
+	expectedApplyGeneration *uint64
+	expectedProfileID       *string
+	onClaimed               func(claim startClaim) (rollback func())
+	afterDowngrade          func(claim startClaim, release func(), cancel context.CancelFunc, persistFn func() error) error
+	beforeLaunch            func(claim startClaim)
+	run                     func(ctx context.Context, claim startClaim, persistFn func() error)
+}
 
+func (c *jobController) startPhase(ctx context.Context, wf workflow.WorkflowInterface, spec phaseStartSpec) error {
 	if wf == nil {
-		return fmt.Errorf("job %s: cannot start scrape — workflow not configured (provide JobConfig.WF at creation or call SetWorkflow)", c.job.ID.String())
+		return fmt.Errorf("job %s: cannot start %s — workflow not configured (provide JobConfig.WF at creation or call SetWorkflow)", c.job.ID.String(), spec.label)
 	}
-
 	c.job.mu.RLock()
 	persistFn := c.job.deps.PersistFn
 	c.job.mu.RUnlock()
-
-	if cfg.FileMatchInfo != nil {
-		c.job.results.SetFileMatchInfoMap(cfg.FileMatchInfo)
-	}
 
 	if c.job.admission.IsGone() {
 		return ErrJobGone
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	pd, _, err := c.markStarted(models.JobStatusPending, JobPhaseScrape, cancel)
+	var claim startClaim
+	var err error
+	if spec.expectedProfileID == nil {
+		claim.phaseDone, claim.applyGeneration, err = c.markStarted(spec.expectedFrom, spec.phase, cancel, spec.expectedApplyGeneration)
+	} else {
+		claim, err = c.markStartedWithFences(spec.expectedFrom, spec.phase, cancel, spec.expectedApplyGeneration, spec.expectedProfileID)
+	}
 	if err != nil {
+		cancel()
 		if errors.Is(err, context.Canceled) {
-			cancel()
 			return nil
 		}
-		cancel()
 		return err
+	}
+	pd := claim.phaseDone
+	var rollback func()
+	if spec.onClaimed != nil {
+		rollback = spec.onClaimed(claim)
 	}
 	entry, err := c.job.admission.BeginPhase(ctx)
 	if err != nil {
+		if rollback != nil {
+			rollback()
+		}
 		cancel()
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			c.job.lifecycle.Cancel()
@@ -59,7 +77,7 @@ func (c *jobController) StartScrape(ctx context.Context, files []string, cfg Scr
 			close(pd)
 			if persistFn != nil {
 				if perr := persistFn(); perr != nil {
-					logging.Warnf("job %s: aborted-scrape cancel persist failed: %v", c.job.ID.String(), perr)
+					logging.Warnf("job %s: aborted-%s cancel persist failed: %v", c.job.ID.String(), spec.label, perr)
 				}
 			}
 			return nil
@@ -69,19 +87,29 @@ func (c *jobController) StartScrape(ctx context.Context, files []string, cfg Scr
 		return err
 	}
 	release := entry.Downgrade()
+	if spec.afterDowngrade != nil {
+		if err := spec.afterDowngrade(claim, release, cancel, persistFn); err != nil {
+			return err
+		}
+	}
 	if persistFn != nil {
 		if err := persistFn(); err != nil {
 			release()
 			cancel()
+			if rollback != nil {
+				rollback()
+			}
 			c.job.lifecycle.MarkFailed()
 			close(pd)
 			if err2 := persistFn(); err2 != nil {
-				logging.Warnf("[Scrape] post-abort persist failed for job %s: %v", c.job.ID.String(), err2)
+				logging.Warnf("[%s] post-abort persist failed for job %s: %v", spec.abortTag, c.job.ID.String(), err2)
 			}
 			return fmt.Errorf("job %s: persist phase-entry marker: %w", c.job.ID.String(), err)
 		}
 	}
-
+	if spec.beforeLaunch != nil {
+		spec.beforeLaunch(claim)
+	}
 	go func() {
 		defer close(pd)
 		defer release()
@@ -94,11 +122,26 @@ func (c *jobController) StartScrape(ctx context.Context, files []string, cfg Scr
 			}
 		}()
 		defer cancel()
-		inputs := c.buildScrapeInputs(wf, batchCfg, persistFn)
-		c.job.scrapePhase.Run(ctx, inputs, files, cfg)
+		spec.run(ctx, claim, persistFn)
 	}()
-
 	return nil
+}
+
+func (c *jobController) StartScrape(ctx context.Context, files []string, cfg ScrapePhaseConfig) error {
+	wf := c.resolveWF()
+	batchCfg := c.resolveBatchCfg()
+	if wf != nil && cfg.FileMatchInfo != nil {
+		c.job.results.SetFileMatchInfoMap(cfg.FileMatchInfo)
+	}
+	return c.startPhase(ctx, wf, phaseStartSpec{
+		expectedFrom: models.JobStatusPending,
+		phase:        JobPhaseScrape,
+		label:        "scrape",
+		abortTag:     "Scrape",
+		run: func(ctx context.Context, _ startClaim, persistFn func() error) {
+			c.job.scrapePhase.Run(ctx, c.buildScrapeInputs(wf, batchCfg, persistFn), files, cfg)
+		},
+	})
 }
 
 func (c *jobController) StartApply(ctx context.Context, cfg ApplyPhaseConfig) error {
@@ -110,158 +153,104 @@ func (c *jobController) StartApply(ctx context.Context, cfg ApplyPhaseConfig) er
 	if cfg.BatchCfg != nil {
 		batchCfg = *cfg.BatchCfg
 	}
+	return c.startPhase(ctx, wf, phaseStartSpec{
+		expectedFrom:            models.JobStatusCompleted,
+		phase:                   JobPhaseApply,
+		label:                   "apply",
+		abortTag:                "Apply",
+		expectedApplyGeneration: cfg.ExpectedApplyGeneration,
+		expectedProfileID:       cfg.ExpectedProfileID,
+		onClaimed: func(claim startClaim) func() {
+			cfg.OrganizeOptions.VideoCollisionGeneration = claim.applyGeneration - 1
+			return func() {
+				c.job.lifecycle.mu.Lock()
+				if c.job.lifecycle.phaseDone == claim.phaseDone && c.job.lifecycle.applyGeneration == claim.applyGeneration {
+					c.job.lifecycle.applyGeneration = claim.applyGeneration - 1
+				}
+				c.job.lifecycle.mu.Unlock()
+			}
+		},
+		afterDowngrade: func(claim startClaim, release func(), cancel context.CancelFunc, persistFn func() error) error {
+			if cfg.ExpectedProfileID != nil {
+				c.job.lifecycle.mu.Lock()
+				c.job.mu.RLock()
+				actualProfileID := c.job.cfg.profileID
+				c.job.mu.RUnlock()
+				if actualProfileID != *cfg.ExpectedProfileID {
+					if c.job.lifecycle.applyGeneration == claim.applyGeneration {
+						c.job.lifecycle.applyGeneration = claim.applyGeneration - 1
+					}
+					wasCancelled := c.job.lifecycle.cancelled || c.job.lifecycle.Status == models.JobStatusCancelled
+					c.job.lifecycle.currentPhase = ""
+					c.job.lifecycle.CancelFunc = nil
+					if !wasCancelled {
+						c.job.lifecycle.closeDoneIfOpen()
+						c.job.lifecycle.Status = models.JobStatusCompleted
+						c.job.lifecycle.CompletedAt = claim.prevCompletedAt
+						c.job.lifecycle.done = claim.prevDone
+						c.job.lifecycle.phaseDone = claim.prevPhaseDone
+					}
+					c.job.lifecycle.mu.Unlock()
+					release()
+					cancel()
+					close(claim.phaseDone)
+					if wasCancelled && persistFn != nil {
+						if perr := persistFn(); perr != nil {
+							logging.Warnf("job %s: aborted-apply cancel persist failed: %v", c.job.ID.String(), perr)
+						}
+					}
+					return fmt.Errorf("%w: expected %q but got %q", ErrApplyProfileMismatch, *cfg.ExpectedProfileID, actualProfileID)
+				}
+				c.job.lifecycle.mu.Unlock()
+			}
+			c.job.mu.Lock()
+			if cfg.Workflow != nil {
+				c.job.deps.WF = cfg.Workflow
+			}
+			if cfg.BatchCfg != nil {
+				c.job.deps.BatchCfg = *cfg.BatchCfg
+			}
+			if cfg.Destination != "" {
+				c.job.cfg.destination = cfg.Destination
+			}
+			if cfg.OperationModeOverride != "" {
+				c.job.cfg.operationMode = cfg.OperationModeOverride
+			}
+			if cfg.Update != nil {
+				c.job.cfg.update = *cfg.Update
+			}
+			if cfg.TempDir != "" {
+				c.job.cfg.tempDir = cfg.TempDir
+			}
+			c.job.mu.Unlock()
+			return nil
+		},
+		beforeLaunch: func(claim startClaim) {
+			if cfg.ApplyGenerationRef != nil {
+				atomic.StoreUint64(cfg.ApplyGenerationRef, claim.applyGeneration)
+			}
+		},
+		run: func(ctx context.Context, claim startClaim, persistFn func() error) {
+			inputs := c.buildApplyInputs(wf, batchCfg, cfg, persistFn)
+			inputs.ApplyGeneration = claim.applyGeneration
+			c.job.applyPhase.Run(ctx, inputs, cfg)
+		},
+	})
+}
 
+func (c *jobController) prepareRescrape() (rescrapePhaseInputs, *RescrapeResult) {
+	wf := c.resolveWF()
 	if wf == nil {
-		return fmt.Errorf("job %s: cannot start apply — workflow not configured (provide JobConfig.WF at creation or call SetWorkflow)", c.job.ID.String())
+		return rescrapePhaseInputs{}, &RescrapeResult{Status: models.RescrapeStatusFailed, Error: "workflow not configured"}
 	}
-
-	c.job.mu.RLock()
-	persistFn := c.job.deps.PersistFn
-	c.job.mu.RUnlock()
-
-	if c.job.admission.IsGone() {
-		return ErrJobGone
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	claim, err := c.markStartedWithFences(models.JobStatusCompleted, JobPhaseApply, cancel, cfg.ExpectedApplyGeneration, cfg.ExpectedProfileID)
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			cancel()
-			return nil
-		}
-		cancel()
-		return err
-	}
-	pd := claim.phaseDone
-	applyGeneration := claim.applyGeneration
-	cfg.OrganizeOptions.VideoCollisionGeneration = applyGeneration - 1
-	rollbackApplyGeneration := func() {
-		c.job.lifecycle.mu.Lock()
-		if c.job.lifecycle.phaseDone == pd && c.job.lifecycle.applyGeneration == applyGeneration {
-			c.job.lifecycle.applyGeneration = applyGeneration - 1
-		}
-		c.job.lifecycle.mu.Unlock()
-	}
-	entry, err := c.job.admission.BeginPhase(ctx)
-	if err != nil {
-		rollbackApplyGeneration()
-		cancel()
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			c.job.lifecycle.Cancel()
-			c.job.lifecycle.SetCurrentPhase("")
-			close(pd)
-			if persistFn != nil {
-				if perr := persistFn(); perr != nil {
-					logging.Warnf("job %s: aborted-apply cancel persist failed: %v", c.job.ID.String(), perr)
-				}
-			}
-			return nil
-		}
-		c.job.lifecycle.MarkFailed()
-		close(pd)
-		return err
-	}
-	release := entry.Downgrade()
-	if cfg.ExpectedProfileID != nil {
-		c.job.lifecycle.mu.Lock()
-		c.job.mu.RLock()
-		actualProfileID := c.job.cfg.profileID
-		c.job.mu.RUnlock()
-		if actualProfileID != *cfg.ExpectedProfileID {
-			if c.job.lifecycle.applyGeneration == applyGeneration {
-				c.job.lifecycle.applyGeneration = applyGeneration - 1
-			}
-			wasCancelled := c.job.lifecycle.cancelled || c.job.lifecycle.Status == models.JobStatusCancelled
-			c.job.lifecycle.currentPhase = ""
-			c.job.lifecycle.CancelFunc = nil
-			if !wasCancelled {
-				c.job.lifecycle.closeDoneIfOpen()
-				c.job.lifecycle.Status = models.JobStatusCompleted
-				c.job.lifecycle.CompletedAt = claim.prevCompletedAt
-				c.job.lifecycle.done = claim.prevDone
-				c.job.lifecycle.phaseDone = claim.prevPhaseDone
-			}
-			c.job.lifecycle.mu.Unlock()
-			release()
-			cancel()
-			close(pd)
-			if wasCancelled && persistFn != nil {
-				if perr := persistFn(); perr != nil {
-					logging.Warnf("job %s: aborted-apply cancel persist failed: %v", c.job.ID.String(), perr)
-				}
-			}
-			return fmt.Errorf("%w: expected %q but got %q", ErrApplyProfileMismatch, *cfg.ExpectedProfileID, actualProfileID)
-		}
-		c.job.lifecycle.mu.Unlock()
-	}
-	c.job.mu.Lock()
-	if cfg.Workflow != nil {
-		c.job.deps.WF = cfg.Workflow
-	}
-	if cfg.BatchCfg != nil {
-		c.job.deps.BatchCfg = *cfg.BatchCfg
-	}
-	if cfg.Destination != "" {
-		c.job.cfg.destination = cfg.Destination
-	}
-	if cfg.OperationModeOverride != "" {
-		c.job.cfg.operationMode = cfg.OperationModeOverride
-	}
-	if cfg.Update != nil {
-		c.job.cfg.update = *cfg.Update
-	}
-	if cfg.TempDir != "" {
-		c.job.cfg.tempDir = cfg.TempDir
-	}
-	c.job.mu.Unlock()
-
-	if persistFn != nil {
-		if err := persistFn(); err != nil {
-			release()
-			cancel()
-			rollbackApplyGeneration()
-			c.job.lifecycle.MarkFailed()
-			close(pd)
-			if err2 := persistFn(); err2 != nil {
-				logging.Warnf("[Apply] post-abort persist failed for job %s: %v", c.job.ID.String(), err2)
-			}
-			return fmt.Errorf("job %s: persist phase-entry marker: %w", c.job.ID.String(), err)
-		}
-	}
-
-	if cfg.ApplyGenerationRef != nil {
-		atomic.StoreUint64(cfg.ApplyGenerationRef, applyGeneration)
-	}
-
-	go func() {
-		defer close(pd)
-		defer release()
-		defer func() {
-			c.job.lifecycle.SetCurrentPhase("")
-			if persistFn != nil {
-				if err := persistFn(); err != nil {
-					logging.Warnf("[BatchJob] %s marker-clear persist on phase end failed: %v", c.job.ID.String(), err)
-				}
-			}
-		}()
-		defer cancel()
-		inputs := c.buildApplyInputs(wf, batchCfg, cfg, persistFn)
-		inputs.ApplyGeneration = applyGeneration
-		c.job.applyPhase.Run(ctx, inputs, cfg)
-	}()
-
-	return nil
+	return c.buildRescrapeInputs(wf, c.resolveBatchCfg()), nil
 }
 
 func (c *jobController) Rescrape(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error) {
-	wf := c.resolveWF()
-	batchCfg := c.resolveBatchCfg()
-
-	if wf == nil {
-		return &RescrapeResult{Status: models.RescrapeStatusFailed, Error: "workflow not configured"}, nil
+	inputs, fail := c.prepareRescrape()
+	if fail != nil {
+		return fail, nil
 	}
-
-	inputs := c.buildRescrapeInputs(wf, batchCfg)
 	var teardown func()
 	inputs.onPosterTeardown = func(fn func()) {
 		teardown = fn
@@ -283,14 +272,10 @@ func (c *jobController) Rescrape(ctx context.Context, cmd RescrapeCmd) (*Rescrap
 }
 
 func (c *jobController) RescrapeDeferred(ctx context.Context, batchID string, cmd RescrapeCmd) (*RescrapeResult, error) {
-	wf := c.resolveWF()
-	batchCfg := c.resolveBatchCfg()
-
-	if wf == nil {
-		return &RescrapeResult{Status: models.RescrapeStatusFailed, Error: "workflow not configured"}, nil
+	inputs, fail := c.prepareRescrape()
+	if fail != nil {
+		return fail, nil
 	}
-
-	inputs := c.buildRescrapeInputs(wf, batchCfg)
 	inputs.onPosterTeardown = func(fn func()) {
 		if fn == nil {
 			return

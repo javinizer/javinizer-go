@@ -68,8 +68,7 @@ func (r *MovieRepository) UpsertWithTranslations(ctx context.Context, movie *mod
 func (r *MovieRepository) FindByID(ctx context.Context, id string) (*models.Movie, error) {
 	var movie models.Movie
 	find := func(condition string) error {
-		return r.GetDB().WithContext(ctx).Preload("Actresses").Preload("Genres").Preload("Translations", func(db *gorm.DB) *gorm.DB { return db.Order("language ASC") }).
-			First(&movie, condition, id).Error
+		return preloadMovie(r.GetDB().WithContext(ctx)).First(&movie, condition, id).Error
 	}
 	err := find("id = ?")
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -81,52 +80,77 @@ func (r *MovieRepository) FindByID(ctx context.Context, id string) (*models.Movi
 		}
 		return nil, wrapDBErr("find", fmt.Sprintf("movie by id %s", id), err)
 	}
+	return r.attachMovieCredits(ctx, &movie)
+}
+
+func (r *MovieRepository) attachMovieCredits(ctx context.Context, movie *models.Movie) (*models.Movie, error) {
 	credits, err := NewMovieCreditRepository(r.GetDB()).ListByMovie(ctx, movie.ContentID)
 	if err != nil {
 		return nil, err
 	}
 	movie.Credits = credits
-	return &movie, nil
+	return movie, nil
 }
 
 // ErrApplyPublicationStale indicates the expected render generation no longer matches.
 var ErrApplyPublicationStale = errors.New("apply publication generation changed")
 
-// WithApplyPublicationFence invokes publish with a loaded movie under a generation-checked transaction.
-func (r *MovieRepository) WithApplyPublicationFence(ctx context.Context, contentID string, expectedGeneration int64, publish func(*models.Movie) error) error {
+func validatePublicationFenceArgs(prefix, contentID string, publish func(*models.Movie) error) error {
 	if strings.TrimSpace(contentID) == "" {
-		return fmt.Errorf("apply publication fence: empty content id")
+		return fmt.Errorf("%s: empty content id", prefix)
 	}
 	if publish == nil {
-		return fmt.Errorf("apply publication fence: nil publisher")
+		return fmt.Errorf("%s: nil publisher", prefix)
+	}
+	return nil
+}
+
+func (r *MovieRepository) lockAndLoadMovieForPublication(ctx context.Context, tx *gorm.DB, contentID, label, notFoundPrefix string) (*models.Movie, error) {
+	locked := tx.WithContext(ctx).Model(&models.Movie{}).Where("content_id = ?", contentID).
+		UpdateColumn("render_generation", gorm.Expr("render_generation"))
+	if locked.Error != nil {
+		return nil, wrapDBErr("lock", fmt.Sprintf("movie %s for %s", contentID, label), locked.Error)
+	}
+	if locked.RowsAffected != 1 {
+		return nil, fmt.Errorf("%s: movie %s: %w", notFoundPrefix, contentID, ErrNotFound)
+	}
+	movie, err := loadMovieWithCreditsTx(tx.WithContext(ctx), r.GetDB(), contentID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) || !strings.Contains(err.Error(), "list credits") {
+			return nil, wrapDBErr("find", fmt.Sprintf("movie %s for %s", contentID, label), err)
+		}
+		return nil, err
+	}
+	return movie, nil
+}
+
+func (r *MovieRepository) updateRenderDirtyAtGenerationTx(ctx context.Context, tx *gorm.DB, contentID string, expectedGeneration int64, dirty bool, op, errVerb, failVerb string) error {
+	res := tx.WithContext(ctx).Model(&models.Movie{}).
+		Where("content_id = ? AND render_generation = ?", contentID, expectedGeneration).
+		UpdateColumn("render_dirty", dirty)
+	if res.Error != nil {
+		return wrapDBErr(op, fmt.Sprintf("movie %s %s artifact publication", contentID, errVerb), res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("%w: movie %s could not be %s at generation %d", ErrApplyPublicationStale, contentID, failVerb, expectedGeneration)
+	}
+	return nil
+}
+
+// WithApplyPublicationFence invokes publish with a loaded movie under a generation-checked transaction.
+func (r *MovieRepository) WithApplyPublicationFence(ctx context.Context, contentID string, expectedGeneration int64, publish func(*models.Movie) error) error {
+	if err := validatePublicationFenceArgs("apply publication fence", contentID, publish); err != nil {
+		return err
 	}
 	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		locked := tx.Model(&models.Movie{}).Where("content_id = ?", contentID).
-			UpdateColumn("render_generation", gorm.Expr("render_generation"))
-		if locked.Error != nil {
-			return wrapDBErr("lock", fmt.Sprintf("movie %s for apply publication", contentID), locked.Error)
-		}
-		if locked.RowsAffected != 1 {
-			return fmt.Errorf("apply publication fence: movie %s: %w", contentID, ErrNotFound)
-		}
-
-		var movie models.Movie
-		if err := tx.WithContext(ctx).
-			Preload("Actresses").
-			Preload("Genres").
-			Preload("Translations", func(db *gorm.DB) *gorm.DB { return db.Order("language ASC") }).
-			First(&movie, "content_id = ?", contentID).Error; err != nil {
-			return wrapDBErr("find", fmt.Sprintf("movie %s for apply publication", contentID), err)
-		}
-		credits, err := NewMovieCreditRepository(r.GetDB()).ListByMovieTx(tx, movie.ContentID)
+		movie, err := r.lockAndLoadMovieForPublication(ctx, tx, contentID, "apply publication", "apply publication fence")
 		if err != nil {
 			return err
 		}
-		movie.Credits = credits
 		if movie.RenderGeneration != expectedGeneration {
 			return fmt.Errorf("%w: movie %s expected %d, found %d", ErrApplyPublicationStale, contentID, expectedGeneration, movie.RenderGeneration)
 		}
-		return publish(&movie)
+		return publish(movie)
 	})
 }
 
@@ -135,11 +159,8 @@ var ErrApplyArtifactPublicationBlocked = errors.New("apply artifact publication 
 
 // WithApplyArtifactPublicationFence admits and finalizes publication in short database transactions.
 func (r *MovieRepository) WithApplyArtifactPublicationFence(ctx context.Context, contentID string, expectedGeneration int64, publish func(*models.Movie) error) error {
-	if strings.TrimSpace(contentID) == "" {
-		return fmt.Errorf("apply artifact publication fence: empty content id")
-	}
-	if publish == nil {
-		return fmt.Errorf("apply artifact publication fence: nil publisher")
+	if err := validatePublicationFenceArgs("apply artifact publication fence", contentID, publish); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -171,20 +192,11 @@ func (r *MovieRepository) WithApplyArtifactPublicationFence(ctx context.Context,
 		if _, err := r.verifyArtifactPublicationFenceTx(ctx, tx, contentID, expectedGeneration); err != nil {
 			return err
 		}
-		cleaned := tx.WithContext(ctx).Model(&models.Movie{}).
-			Where("content_id = ? AND render_generation = ?", contentID, expectedGeneration).
-			UpdateColumn("render_dirty", false)
-		if cleaned.Error != nil {
-			return wrapDBErr("clean", fmt.Sprintf("movie %s after artifact publication", contentID), cleaned.Error)
-		}
-		if cleaned.RowsAffected != 1 {
-			return fmt.Errorf("%w: movie %s could not be cleaned at generation %d", ErrApplyPublicationStale, contentID, expectedGeneration)
-		}
-		return nil
+		return r.updateRenderDirtyAtGenerationTx(ctx, tx, contentID, expectedGeneration, false, "clean", "after", "cleaned")
 	})
 }
 
-func (r *MovieRepository) verifyArtifactPublicationFenceTx(ctx context.Context, tx *gorm.DB, contentID string, expectedGeneration int64) (*models.Movie, error) {
+func (r *MovieRepository) checkArtifactPublicationMovieTx(ctx context.Context, tx *gorm.DB, contentID string, expectedGeneration int64) (*models.Movie, error) {
 	movie, err := r.lockAndLoadArtifactPublicationMovie(ctx, tx, contentID)
 	if err != nil {
 		return nil, err
@@ -193,6 +205,14 @@ func (r *MovieRepository) verifyArtifactPublicationFenceTx(ctx context.Context, 
 		return nil, fmt.Errorf("%w: movie %s expected %d, found %d", ErrApplyPublicationStale, contentID, expectedGeneration, movie.RenderGeneration)
 	}
 	if err := rejectBlockedArtifactPublicationTx(ctx, tx, contentID); err != nil {
+		return nil, err
+	}
+	return movie, nil
+}
+
+func (r *MovieRepository) verifyArtifactPublicationFenceTx(ctx context.Context, tx *gorm.DB, contentID string, expectedGeneration int64) (*models.Movie, error) {
+	movie, err := r.checkArtifactPublicationMovieTx(ctx, tx, contentID, expectedGeneration)
+	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -241,97 +261,44 @@ func rejectBlockedArtifactPublicationTx(ctx context.Context, tx *gorm.DB, conten
 
 func (r *MovieRepository) admitArtifactPublication(ctx context.Context, contentID string, expectedGeneration int64) error {
 	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		movie, err := r.lockAndLoadArtifactPublicationMovie(ctx, tx, contentID)
+		movie, err := r.checkArtifactPublicationMovieTx(ctx, tx, contentID, expectedGeneration)
 		if err != nil {
-			return err
-		}
-		if movie.RenderGeneration != expectedGeneration {
-			return fmt.Errorf("%w: movie %s expected %d, found %d", ErrApplyPublicationStale, contentID, expectedGeneration, movie.RenderGeneration)
-		}
-		if err := rejectBlockedArtifactPublicationTx(ctx, tx, contentID); err != nil {
 			return err
 		}
 		if movie.RenderDirty {
 			return nil
 		}
-		admitted := tx.WithContext(ctx).Model(&models.Movie{}).
-			Where("content_id = ? AND render_generation = ?", contentID, expectedGeneration).
-			UpdateColumn("render_dirty", true)
-		if admitted.Error != nil {
-			return wrapDBErr("admit", fmt.Sprintf("movie %s for artifact publication", contentID), admitted.Error)
-		}
-		if admitted.RowsAffected != 1 {
-			return fmt.Errorf("%w: movie %s could not be admitted at generation %d", ErrApplyPublicationStale, contentID, expectedGeneration)
+		if err := r.updateRenderDirtyAtGenerationTx(ctx, tx, contentID, expectedGeneration, true, "admit", "for", "admitted"); err != nil {
+			return err
 		}
 		return ctx.Err()
 	})
 }
 
 func (r *MovieRepository) lockAndLoadArtifactPublicationMovie(ctx context.Context, tx *gorm.DB, contentID string) (*models.Movie, error) {
-	locked := tx.WithContext(ctx).Model(&models.Movie{}).Where("content_id = ?", contentID).
-		UpdateColumn("render_generation", gorm.Expr("render_generation"))
-	if locked.Error != nil {
-		return nil, wrapDBErr("lock", fmt.Sprintf("movie %s for artifact publication", contentID), locked.Error)
-	}
-	if locked.RowsAffected != 1 {
-		return nil, fmt.Errorf("apply artifact publication fence: movie %s: %w", contentID, ErrNotFound)
-	}
-	var movie models.Movie
-	if err := tx.WithContext(ctx).
-		Preload("Actresses").
-		Preload("Genres").
-		Preload("Translations", func(db *gorm.DB) *gorm.DB { return db.Order("language ASC") }).
-		First(&movie, "content_id = ?", contentID).Error; err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("movie %s for artifact publication", contentID), err)
-	}
-	credits, err := NewMovieCreditRepository(r.GetDB()).ListByMovieTx(tx, movie.ContentID)
-	if err != nil {
-		return nil, err
-	}
-	movie.Credits = credits
-	return &movie, nil
+	return r.lockAndLoadMovieForPublication(ctx, tx, contentID, "artifact publication", "apply artifact publication fence")
 }
 
 // FindByContentID loads a movie by its content_id, preloading actresses, genres, and translations.
 func (r *MovieRepository) FindByContentID(ctx context.Context, contentID string) (*models.Movie, error) {
-	var movie models.Movie
-	err := r.GetDB().WithContext(ctx).Preload("Actresses").Preload("Genres").Preload("Translations", func(db *gorm.DB) *gorm.DB { return db.Order("language ASC") }).First(&movie, "content_id = ?", contentID).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("find movie %s: %w", contentID, ErrNotFound)
-		}
-		return nil, wrapDBErr("find", fmt.Sprintf("movie %s", contentID), err)
-	}
-	credits, err := NewMovieCreditRepository(r.GetDB()).ListByMovie(ctx, movie.ContentID)
+	movie, err := findFirstNotFound[models.Movie](preloadMovie(r.GetDB().WithContext(ctx)), fmt.Sprintf("movie %s", contentID), "content_id = ?", contentID)
 	if err != nil {
 		return nil, err
 	}
-	movie.Credits = credits
-	return &movie, nil
+	return r.attachMovieCredits(ctx, movie)
 }
 
 // Delete removes a movie and its associated actresses, genres, translations, and tags.
 func (r *MovieRepository) Delete(ctx context.Context, id string) error {
 	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var movie models.Movie
-		err := tx.Model(&models.Movie{}).
-			Select("content_id", "id").
-			Where("id = ?", id).
-			First(&movie).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			err = tx.Model(&models.Movie{}).
-				Select("content_id", "id").
-				Where("content_id = ?", id).
-				First(&movie).Error
+		movie, found, err := findFirstOptional[models.Movie](tx.Model(&models.Movie{}).Select("content_id", "id"), "id = ?", id)
+		if err == nil && !found {
+			movie, found, err = findFirstOptional[models.Movie](tx.Model(&models.Movie{}).Select("content_id", "id"), "content_id = ?", id)
 		}
 		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil
-			}
 			return wrapDBErr("find", fmt.Sprintf("movie for delete %s", id), err)
 		}
-
-		if movie.ContentID == "" {
+		if !found || movie.ContentID == "" {
 			return nil
 		}
 
@@ -355,20 +322,9 @@ func (r *MovieRepository) Delete(ctx context.Context, id string) error {
 		}
 
 		if err := tx.Exec(`DELETE FROM movie_tags
-			WHERE movie_id = ?
-			   OR (
-			       ? <> ''
-			       AND ? <> ?
-			       AND movie_id = ?
-			       AND NOT EXISTS (
-			           SELECT 1 FROM movies other
-			           WHERE other.content_id <> ?
-			             AND (other.id = ? OR other.content_id = ?)
-			       )
-			   )`,
-			movie.ContentID,
-			movie.ID, movie.ID, movie.ContentID, movie.ID,
-			movie.ContentID, movie.ID, movie.ID,
+			WHERE movie_id = ? OR (? <> '' AND ? <> ? AND movie_id = ?
+				AND NOT EXISTS (SELECT 1 FROM movies other WHERE other.content_id <> ? AND (other.id = ? OR other.content_id = ?)))`,
+			movie.ContentID, movie.ID, movie.ID, movie.ContentID, movie.ID, movie.ContentID, movie.ID, movie.ID,
 		).Error; err != nil {
 			return wrapDBErr("delete", fmt.Sprintf("tags for movie %s", movie.ContentID), err)
 		}
@@ -382,10 +338,5 @@ func (r *MovieRepository) Delete(ctx context.Context, id string) error {
 
 // List returns a page of movies with actresses and genres preloaded.
 func (r *MovieRepository) List(ctx context.Context, limit, offset int) ([]models.Movie, error) {
-	var movies []models.Movie
-	err := r.GetDB().WithContext(ctx).Preload("Actresses").Preload("Genres").Limit(limit).Offset(offset).Find(&movies).Error
-	if err != nil {
-		return nil, wrapDBErr("find", "movies", err)
-	}
-	return movies, nil
+	return findAll[models.Movie](r.GetDB().WithContext(ctx).Preload("Actresses").Preload("Genres").Limit(limit).Offset(offset), "find", "movies")
 }

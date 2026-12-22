@@ -48,25 +48,21 @@ func sortedCanonicalActressKeys(actress *models.Actress) []string {
 	return keys
 }
 
-func canonicalActressesByKeysTx(tx *gorm.DB, keys []string, predicate string, args ...interface{}) ([]models.Actress, error) {
+func canonicalActressesByKeysTx(tx *gorm.DB, keys []string, predicate string, args ...any) ([]models.Actress, error) {
 	tx = tx.Session(&gorm.Session{})
 	if err := syncActressCanonicalKeysTx(tx); err != nil {
 		return nil, err
 	}
 	var matches []models.Actress
 	seen := make(map[uint]bool)
-	for start := 0; start < len(keys); start += 256 {
-		end := start + 256
-		if end > len(keys) {
-			end = len(keys)
-		}
-		query := tx.Where("id IN (SELECT actress_id FROM actress_canonical_keys WHERE name_key IN ?)", keys[start:end])
+	if err := forEachChunk(keys, 256, func(chunk []string) error {
+		query := tx.Where("id IN (SELECT actress_id FROM actress_canonical_keys WHERE name_key IN ?)", chunk)
 		if predicate != "" {
 			query = query.Where(predicate, args...)
 		}
 		var batch []models.Actress
 		if err := query.Find(&batch).Error; err != nil {
-			return nil, err
+			return err
 		}
 		for _, actress := range batch {
 			if !seen[actress.ID] {
@@ -74,6 +70,9 @@ func canonicalActressesByKeysTx(tx *gorm.DB, keys []string, predicate string, ar
 				seen[actress.ID] = true
 			}
 		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	return matches, nil
 }

@@ -143,73 +143,87 @@ func validSyncProblem(code string) bool {
 	return code == ActressSyncProblemSnapshotMissing || code == ActressSyncProblemSnapshotInvalid || code == ActressSyncProblemApplyFailed
 }
 
+func validSyncLease(lease ActressSyncLease, now time.Time) bool {
+	return lease.TaskID != 0 && lease.Generation > 0 && syncOpaque(lease.Owner) && syncClockValid(now)
+}
+
+func activeLeasedSyncTaskQuery(tx *gorm.DB, lease ActressSyncLease, now time.Time) *gorm.DB {
+	return tx.Model(&ActressSyncTask{}).Where(
+		"id = ? AND status = 'leased' AND lease_generation = ? AND lease_owner = ? AND lease_until_ms > ? AND job_id IN (SELECT id FROM actress_sync_jobs WHERE cancelled = 0)",
+		lease.TaskID, lease.Generation, lease.Owner, now.UnixMilli(),
+	)
+}
+
+func lockActiveSyncJobTx(tx *gorm.DB, jobID string) error {
+	if err := tx.Exec("UPDATE actress_sync_jobs SET cancelled = cancelled WHERE id = ?", jobID).Error; err != nil {
+		return err
+	}
+	var job ActressSyncJob
+	if err := tx.First(&job, "id = ?", jobID).Error; err != nil {
+		return err
+	}
+	if job.Cancelled {
+		return ErrActressSyncLease
+	}
+	return nil
+}
+
 // RecordOfflineNameSyncJobProblem is for failed exact-snapshot reads before claiming.
 func (r *ActressRepository) RecordOfflineNameSyncJobProblem(ctx context.Context, jobID, code string, now time.Time) error {
 	if jobID == "" || !validSyncJobCursor(jobID) || !validSyncProblem(code) || !syncClockValid(now) {
 		return ErrActressSyncConflict
 	}
-	return retryOnLocked(func() error {
-		return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := tx.Exec("UPDATE actress_sync_jobs SET cancelled = cancelled WHERE id = ?", jobID).Error; err != nil {
-				return err
-			}
-			var job ActressSyncJob
-			if err := tx.First(&job, "id = ?", jobID).Error; err != nil {
-				return err
-			}
-			if job.Cancelled {
-				return ErrActressSyncLease
-			}
-			var tasks []ActressSyncTask
-			if err := claimableOfflineNameSyncTasks(tx, now).Where("job_id = ?", jobID).
-				Order("id").Limit(actresssync.MaxSelection + 1).Find(&tasks).Error; err != nil {
-				return err
-			}
-			if len(tasks) == 0 {
-				return ErrActressSyncLease
-			}
-			if len(tasks) > actresssync.MaxSelection {
-				return ErrActressSyncConflict
-			}
-			for _, task := range tasks {
-				if task.Status == syncTaskLeased {
-					if err := tx.Model(&ActressSyncTask{}).Where("id = ?", task.ID).
-						Updates(map[string]any{colStatus: syncTaskPending, "lease_owner": "", "lease_until_ms": 0}).Error; err != nil {
-						return err
-					}
-				}
-				if err := recordOfflineNameSyncProblemTx(tx, task.ID, code, now); err != nil {
+	return retryTx(r.GetDB(), ctx, func(tx *gorm.DB) error {
+		if err := lockActiveSyncJobTx(tx, jobID); err != nil {
+			return err
+		}
+		var tasks []ActressSyncTask
+		if err := claimableOfflineNameSyncTasks(tx, now).Where("job_id = ?", jobID).
+			Order("id").Limit(actresssync.MaxSelection + 1).Find(&tasks).Error; err != nil {
+			return err
+		}
+		if len(tasks) == 0 {
+			return ErrActressSyncLease
+		}
+		if len(tasks) > actresssync.MaxSelection {
+			return ErrActressSyncConflict
+		}
+		for _, task := range tasks {
+			if task.Status == syncTaskLeased {
+				if err := tx.Model(&ActressSyncTask{}).Where("id = ?", task.ID).
+					Updates(map[string]any{colStatus: syncTaskPending, "lease_owner": "", "lease_until_ms": 0}).Error; err != nil {
 					return err
 				}
 			}
-			return ctx.Err()
-		})
+			if err := recordOfflineNameSyncProblemTx(tx, task.ID, code, now); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
 	})
 }
 
 // RecordOfflineNameSyncLeaseProblem records a failed apply only while its exact owner/generation/unexpired lease still holds.
 func (r *ActressRepository) RecordOfflineNameSyncLeaseProblem(ctx context.Context, lease ActressSyncLease, code string, now time.Time) error {
-	if lease.TaskID == 0 || lease.Generation <= 0 || !syncOpaque(lease.Owner) || !syncClockValid(now) {
+	if !validSyncLease(lease, now) {
 		return ErrActressSyncLease
 	}
 	if !validSyncProblem(code) {
 		return ErrActressSyncConflict
 	}
-	return retryOnLocked(func() error {
-		return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			result := tx.Model(&ActressSyncTask{}).Where("id = ? AND status = 'leased' AND lease_generation = ? AND lease_owner = ? AND lease_until_ms > ? AND job_id IN (SELECT id FROM actress_sync_jobs WHERE cancelled = 0)", lease.TaskID, lease.Generation, lease.Owner, now.UnixMilli()).
-				Updates(map[string]any{colStatus: syncTaskPending, "lease_owner": "", "lease_until_ms": 0})
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected != 1 {
-				return ErrActressSyncLease
-			}
-			if err := recordOfflineNameSyncProblemTx(tx, lease.TaskID, code, now); err != nil {
-				return err
-			}
-			return ctx.Err()
-		})
+	return retryTx(r.GetDB(), ctx, func(tx *gorm.DB) error {
+		result := activeLeasedSyncTaskQuery(tx, lease, now).
+			Updates(map[string]any{colStatus: syncTaskPending, "lease_owner": "", "lease_until_ms": 0})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrActressSyncLease
+		}
+		if err := recordOfflineNameSyncProblemTx(tx, lease.TaskID, code, now); err != nil {
+			return err
+		}
+		return ctx.Err()
 	})
 }
 

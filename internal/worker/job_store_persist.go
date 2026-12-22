@@ -2,13 +2,13 @@ package worker
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/javinizer/javinizer-go/internal/applyplan"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
-	"github.com/javinizer/javinizer-go/internal/worker/fscase"
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
@@ -66,35 +66,23 @@ func (s *JobStore) reconstructBatchJob(dbJob *models.Job) *BatchJob {
 		snapshot.Progress,
 	)
 
-	batchJob := &BatchJob{
-		applyRetryFailures: snapshot.ApplyRetryFailures,
-		ID:                 jobID,
-		pruneVersion:       snapshot.PruneVersion,
-		envelopeGeneration: snapshot.EnvelopeGeneration,
-		StartedAt:          snapshot.StartedAt,
-		persistFlight:      newJobPersistFlight(),
-		lifecycle: &JobLifecycle{
-			Status:          snapshot.Status,
-			applyGeneration: snapshot.ApplyGeneration,
-			CompletedAt:     snapshot.CompletedAt,
-			OrganizedAt:     snapshot.OrganizedAt,
-			RevertedAt:      snapshot.RevertedAt,
-			done:            make(chan struct{}),
-		},
-		results: tracker,
-		cfg: jobConfig{
-			destination: snapshot.Destination,
-			tempDir:     snapshot.TempDir,
-			profileID:   snapshot.ProfileID,
-			update:      snapshot.Update,
-			applyPlan:   applyplan.Clone(snapshot.ApplyPlan),
-		},
-		fs:                  s.fs,
-		batchJobEventSource: newBatchJobEventSource(),
-		rescrapePhase:       NewRescrapePhase(),
-		scrapePhase:         NewScrapePhase(),
-		applyPhase:          NewApplyPhase(),
-		fsCaseCache:         fscase.NewFSCaseCache(s.fs),
+	batchJob := newCoreBatchJob(jobID, &JobLifecycle{
+		Status:          snapshot.Status,
+		applyGeneration: snapshot.ApplyGeneration,
+		CompletedAt:     snapshot.CompletedAt,
+		OrganizedAt:     snapshot.OrganizedAt,
+		RevertedAt:      snapshot.RevertedAt,
+		done:            make(chan struct{}),
+	}, tracker, snapshot.StartedAt, s.fs)
+	batchJob.applyRetryFailures = snapshot.ApplyRetryFailures
+	batchJob.pruneVersion = snapshot.PruneVersion
+	batchJob.envelopeGeneration = snapshot.EnvelopeGeneration
+	batchJob.cfg = jobConfig{
+		destination: snapshot.Destination,
+		tempDir:     snapshot.TempDir,
+		profileID:   snapshot.ProfileID,
+		update:      snapshot.Update,
+		applyPlan:   applyplan.Clone(snapshot.ApplyPlan),
 	}
 
 	wireJobDeps(batchJob, s.movieRepo, s.actressRepo, s.historyRepo, func() error { return s.PersistJob(batchJob) })
@@ -164,32 +152,23 @@ func s_candidateEnvelope(job *BatchJob, overrides map[string]*resultstore.MovieR
 
 	if len(overrides) > 0 {
 		merged := make(map[string]*resultstore.MovieResult, len(snapshot.results))
-		for k, v := range snapshot.results {
-			if cand, ok := overrides[k]; ok && cand != nil {
-				merged[k] = cand
-			} else {
-				merged[k] = v
-			}
-		}
-		snapshot.results = merged
-		for k, cand := range merged {
-			if _, was := overrides[k]; !was || cand == nil {
+		maps.Copy(merged, snapshot.results)
+		for k, cand := range overrides {
+			if _, ok := snapshot.results[k]; !ok || cand == nil {
 				continue
 			}
+			merged[k] = cand
 			if fm, ok := snapshot.FileMatchInfo[k]; ok && fm.MovieID != cand.FileMatchInfo.MovieID {
 				fm.MovieID = cand.FileMatchInfo.MovieID
 				snapshot.FileMatchInfo[k] = fm
 			}
 		}
+		snapshot.results = merged
 	}
 	if len(provOverrides) > 0 {
-		mergedProv := make(map[string]*resultstore.ProvenanceData, len(snapshot.provenance))
-		for k, v := range snapshot.provenance {
-			mergedProv[k] = v
-		}
-		for k, v := range provOverrides {
-			mergedProv[k] = v
-		}
+		mergedProv := make(map[string]*resultstore.ProvenanceData, len(snapshot.provenance)+len(provOverrides))
+		maps.Copy(mergedProv, snapshot.provenance)
+		maps.Copy(mergedProv, provOverrides)
 		snapshot.provenance = mergedProv
 	}
 	if excluded != nil {

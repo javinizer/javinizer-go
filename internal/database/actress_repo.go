@@ -50,6 +50,14 @@ func (r *ActressRepository) Create(ctx context.Context, actress *models.Actress)
 	})
 }
 
+func (r *ActressRepository) mutateActressTx(ctx context.Context, id uint, fn func(*gorm.DB) error) error {
+	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return mutateActressRenderInputsTx(tx, []uint{id}, func() error {
+			return fn(tx)
+		})
+	})
+}
+
 // Update saves all fields of the given actress record.
 func (r *ActressRepository) Update(ctx context.Context, actress *models.Actress) error {
 	if actress == nil {
@@ -63,15 +71,7 @@ func (r *ActressRepository) Update(ctx context.Context, actress *models.Actress)
 			return recomputeActressCandidateQuarantineTx(tx)
 		})
 	}
-	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		contentIDs, err := movieContentIDsForActressesTx(tx, actress.ID)
-		if err != nil {
-			return err
-		}
-		before, err := captureMovieRenderSnapshotsTx(tx, contentIDs)
-		if err != nil {
-			return err
-		}
+	return r.mutateActressTx(ctx, actress.ID, func(tx *gorm.DB) error {
 		var current models.Actress
 		if err := tx.First(&current, actress.ID).Error; err != nil {
 			return wrapDBErr("update", fmt.Sprintf("actress %d", actress.ID), err)
@@ -95,26 +95,12 @@ func (r *ActressRepository) Update(ctx context.Context, actress *models.Actress)
 		if err := tx.Save(actress).Error; err != nil {
 			return wrapDBErr("update", fmt.Sprintf("actress %s", actress.JapaneseName), err)
 		}
-		if canonicalChanged {
-			if err := deleteActressTranslationsTx(tx, actress.ID); err != nil {
-				return err
-			}
-			if err := refreshIdentitySnapshotCreditsTx(tx, actress.ID, &current, actress.FirstName, actress.LastName, actress.JapaneseName); err != nil {
-				return err
-			}
-		}
-		if identityChanged {
-			if err := transitionActressCanonicalNamesTx(tx, actress.ID, &current); err != nil {
-				return err
-			}
-			if err := reconcileActressCollisionsTx(tx, actress.ID); err != nil {
-				return err
-			}
-		}
-		if err := recomputeActressCandidateQuarantineTx(tx); err != nil {
-			return err
-		}
-		return invalidateChangedMovieRenderInputsTx(tx, before, contentIDs)
+		return finalizeActressIdentityTx(tx, actress.ID, &current, actress.FirstName, actress.LastName, actress.JapaneseName, actressFinalizeOpts{
+			refreshSnapshot:     true,
+			runTransition:       identityChanged,
+			reconcileCollision:  identityChanged,
+			recomputeQuarantine: true,
+		})
 	})
 }
 
@@ -128,11 +114,38 @@ func (r *ActressRepository) RenameIdentityFields(ctx context.Context, id uint, f
 	return r.renameIdentityFields(ctx, id, firstName, lastName, japaneseName, &thumbURL)
 }
 
+func (r *ActressRepository) updateActressColumnsTx(
+	ctx context.Context,
+	id uint,
+	op string,
+	firstName, lastName, japaneseName string,
+	updates map[string]any,
+	promoteImportOrigin bool,
+	opts actressFinalizeOpts,
+) error {
+	return r.mutateActressTx(ctx, id, func(tx *gorm.DB) error {
+		var current models.Actress
+		if err := tx.First(&current, id).Error; err != nil {
+			return wrapDBErr(op, fmt.Sprintf("actress %d", id), err)
+		}
+		if err := revokeActressSyncNameTx(tx, id); err != nil {
+			return err
+		}
+		if promoteImportOrigin && actressCanonicalNameChanged(&current, firstName, lastName, japaneseName) && current.Origin == ActressOriginImport {
+			updates["origin"] = ActressOriginUser
+		}
+		if err := tx.Model(&models.Actress{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+			return wrapDBErr(op, fmt.Sprintf("actress %d", id), err)
+		}
+		return finalizeActressIdentityTx(tx, id, &current, firstName, lastName, japaneseName, opts)
+	})
+}
+
 func (r *ActressRepository) renameIdentityFields(ctx context.Context, id uint, firstName, lastName, japaneseName string, thumbURL *string) error {
 	if id == 0 {
 		return wrapDBErr("rename", "actress id 0", ErrInvalidLookup)
 	}
-	updates := map[string]interface{}{
+	updates := map[string]any{
 		colFirstName:    firstName,
 		colLastName:     lastName,
 		colJapaneseName: japaneseName,
@@ -140,49 +153,11 @@ func (r *ActressRepository) renameIdentityFields(ctx context.Context, id uint, f
 	if thumbURL != nil {
 		updates[colThumbURL] = *thumbURL
 	}
-	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		contentIDs, err := movieContentIDsForActressesTx(tx, id)
-		if err != nil {
-			return err
-		}
-		before, err := captureMovieRenderSnapshotsTx(tx, contentIDs)
-		if err != nil {
-			return err
-		}
-		var current models.Actress
-		if err := tx.First(&current, id).Error; err != nil {
-			return wrapDBErr("rename", fmt.Sprintf("actress %d", id), err)
-		}
-		if err := revokeActressSyncNameTx(tx, id); err != nil {
-			return err
-		}
-		nameChanged := actressCanonicalNameChanged(&current, firstName, lastName, japaneseName)
-		if nameChanged && current.Origin == ActressOriginImport {
-			updates["origin"] = ActressOriginUser
-		}
-		if err := tx.Model(&models.Actress{}).Where("id = ?", id).Updates(updates).Error; err != nil {
-			return wrapDBErr("rename", fmt.Sprintf("actress %d", id), err)
-		}
-		if nameChanged {
-			if err := deleteActressTranslationsTx(tx, id); err != nil {
-				return err
-			}
-		}
-		if err := transitionActressCanonicalNamesTx(tx, id, &current); err != nil {
-			return err
-		}
-		if nameChanged {
-			if err := refreshIdentitySnapshotCreditsTx(tx, id, &current, firstName, lastName, japaneseName); err != nil {
-				return err
-			}
-		}
-		if err := reconcileActressCollisionsTx(tx, id); err != nil {
-			return err
-		}
-		if err := recomputeActressCandidateQuarantineTx(tx); err != nil {
-			return err
-		}
-		return invalidateChangedMovieRenderInputsTx(tx, before, contentIDs)
+	return r.updateActressColumnsTx(ctx, id, "rename", firstName, lastName, japaneseName, updates, true, actressFinalizeOpts{
+		refreshSnapshot:     true,
+		runTransition:       true,
+		reconcileCollision:  true,
+		recomputeQuarantine: true,
 	})
 }
 
@@ -237,15 +212,7 @@ func (r *ActressRepository) FindByID(ctx context.Context, id uint) (*models.Actr
 
 // Delete removes the actress with the given primary key.
 func (r *ActressRepository) Delete(ctx context.Context, id uint) error {
-	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		contentIDs, err := movieContentIDsForActressesTx(tx, id)
-		if err != nil {
-			return err
-		}
-		before, err := captureMovieRenderSnapshotsTx(tx, contentIDs)
-		if err != nil {
-			return err
-		}
+	return r.mutateActressTx(ctx, id, func(tx *gorm.DB) error {
 		if err := deleteCreditReassignmentsTx(tx, "source_actress_id = ? OR target_actress_id = ?", fmt.Sprintf("actress %d", id), id, id); err != nil {
 			return err
 		}
@@ -255,8 +222,8 @@ func (r *ActressRepository) Delete(ctx context.Context, id uint) error {
 		if err := tx.Exec("DELETE FROM movie_actresses WHERE actress_id = ?", id).Error; err != nil {
 			return wrapDBErr("delete", fmt.Sprintf("legacy actress associations for %d", id), err)
 		}
-		if err := tx.Where("actress_id = ?", id).Delete(&models.ActressTranslation{}).Error; err != nil {
-			return wrapDBErr("delete", fmt.Sprintf("translations for actress %d", id), err)
+		if err := deleteActressTranslationsTx(tx, id); err != nil {
+			return err
 		}
 		if err := deleteCandidateDismissalTx(tx, id); err != nil {
 			return err
@@ -264,20 +231,13 @@ func (r *ActressRepository) Delete(ctx context.Context, id uint) error {
 		if err := tx.Delete(&models.Actress{}, id).Error; err != nil {
 			return wrapDBErr("delete", fmt.Sprintf("actress %d", id), err)
 		}
-		if err := recomputeActressCandidateQuarantineTx(tx); err != nil {
-			return err
-		}
-		return invalidateChangedMovieRenderInputsTx(tx, before, contentIDs)
+		return recomputeActressCandidateQuarantineTx(tx)
 	})
 }
 
 // Count returns the total number of actress records.
 func (r *ActressRepository) Count(ctx context.Context) (int64, error) {
-	var count int64
-	if err := r.catalogQuery(ctx).Model(&models.Actress{}).Count(&count).Error; err != nil {
-		return 0, wrapDBErr("count", "actresses", err)
-	}
-	return count, nil
+	return countRows(r.catalogQuery(ctx).Model(&models.Actress{}), "actresses")
 }
 
 // FindByDMMID loads the actress with the given DMM identifier, returning ErrNotFound when the id is zero and ErrInvalidLookup when negative.
@@ -288,43 +248,23 @@ func (r *ActressRepository) FindByDMMID(ctx context.Context, dmmID int) (*models
 	if dmmID == 0 {
 		return nil, wrapDBErr("find", fmt.Sprintf("actress by dmm_id %d", dmmID), ErrNotFound)
 	}
-	var actress models.Actress
-	err := r.GetDB().WithContext(ctx).First(&actress, "dmm_id = ?", dmmID).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("actress by dmm_id %d", dmmID), err)
-	}
-	return &actress, nil
+	return findFirst[models.Actress](r.GetDB().WithContext(ctx), "find", fmt.Sprintf("actress by dmm_id %d", dmmID), "dmm_id = ?", dmmID)
 }
 
 // FindByJapaneseName loads the first actress matching the given Japanese name, preferring higher DMM ids when duplicates exist.
 func (r *ActressRepository) FindByJapaneseName(ctx context.Context, name string) (*models.Actress, error) {
-	var actress models.Actress
-	err := r.GetDB().WithContext(ctx).Order("dmm_id DESC, id ASC").First(&actress, "japanese_name = ?", name).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("actress %s", name), err)
-	}
-	return &actress, nil
+	return findFirst[models.Actress](r.GetDB().WithContext(ctx).Order("dmm_id DESC, id ASC"), "find", fmt.Sprintf("actress %s", name), "japanese_name = ?", name)
 }
 
 // FindByFirstNameLastName loads the first actress matching the given first and last name, preferring higher DMM ids when duplicates exist.
 func (r *ActressRepository) FindByFirstNameLastName(ctx context.Context, firstName, lastName string) (*models.Actress, error) {
-	var actress models.Actress
-	err := r.GetDB().WithContext(ctx).Order("dmm_id DESC, id ASC").First(&actress, "first_name = ? AND last_name = ?", firstName, lastName).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("actress %s %s", lastName, firstName), err)
-	}
-	return &actress, nil
+	return findFirst[models.Actress](r.GetDB().WithContext(ctx).Order("dmm_id DESC, id ASC"), "find", fmt.Sprintf("actress %s %s", lastName, firstName), "first_name = ? AND last_name = ?", firstName, lastName)
 }
 
 // FindByJapaneseNameAndDMMID loads an actress by Japanese name and DMM id, falling back to whichever identifier is provided when only one is set.
 func (r *ActressRepository) FindByJapaneseNameAndDMMID(ctx context.Context, name string, dmmID int) (*models.Actress, error) {
-	var actress models.Actress
 	if name != "" && dmmID > 0 {
-		err := r.GetDB().WithContext(ctx).First(&actress, "japanese_name = ? AND dmm_id = ?", name, dmmID).Error
-		if err != nil {
-			return nil, wrapDBErr("find", fmt.Sprintf("actress %s dmm_id %d", name, dmmID), err)
-		}
-		return &actress, nil
+		return findFirst[models.Actress](r.GetDB().WithContext(ctx), "find", fmt.Sprintf("actress %s dmm_id %d", name, dmmID), "japanese_name = ? AND dmm_id = ?", name, dmmID)
 	} else if name != "" {
 		return r.FindByJapaneseName(ctx, name)
 	} else if dmmID > 0 {
@@ -335,11 +275,7 @@ func (r *ActressRepository) FindByJapaneseNameAndDMMID(ctx context.Context, name
 
 // ListAll returns every actress record in the default sort order.
 func (r *ActressRepository) ListAll(ctx context.Context) ([]models.Actress, error) {
-	var actresses []models.Actress
-	if err := r.catalogQuery(ctx).Order(r.defaultOrder).Find(&actresses).Error; err != nil {
-		return nil, wrapDBErr("list", "actresses", err)
-	}
-	return actresses, nil
+	return findAll[models.Actress](r.catalogQuery(ctx).Order(r.defaultOrder), "list", "actresses")
 }
 
 // FindOrCreate returns the existing actress with the given Japanese name, or creates a new record when none is found.
@@ -357,7 +293,6 @@ func (r *ActressRepository) FindOrCreate(ctx context.Context, actress *models.Ac
 
 // List returns a page of actresses limited by limit and offset.
 func (r *ActressRepository) List(ctx context.Context, limit, offset int) ([]models.Actress, error) {
-	var actresses []models.Actress
 	query := r.catalogQuery(ctx).Order(r.defaultOrder)
 	if limit > 0 {
 		query = query.Limit(limit)
@@ -365,34 +300,21 @@ func (r *ActressRepository) List(ctx context.Context, limit, offset int) ([]mode
 	if offset > 0 {
 		query = query.Offset(offset)
 	}
-	if err := query.Find(&actresses).Error; err != nil {
-		return nil, wrapDBErr("list", "actresses", err)
-	}
-	return actresses, nil
+	return findAll[models.Actress](query, "list", "actresses")
 }
 
 // Search returns up to 50 actresses matching the query, or up to 100 when the query is empty.
 func (r *ActressRepository) Search(ctx context.Context, query string) ([]models.Actress, error) {
-	var actresses []models.Actress
-
 	if query == "" {
-		err := r.catalogQuery(ctx).Limit(100).Order("japanese_name ASC, last_name ASC, first_name ASC").Find(&actresses).Error
-		if err != nil {
-			return nil, wrapDBErr("find", "actresses", err)
-		}
-		return actresses, nil
+		return findAll[models.Actress](r.catalogQuery(ctx).Limit(100).Order("japanese_name ASC, last_name ASC, first_name ASC"), "find", "actresses")
 	}
 
 	searchPattern := "%" + query + "%"
-	err := r.catalogQuery(ctx).Where(actressSearchCondition,
-		searchPattern, searchPattern, searchPattern, searchPattern).
-		Order("japanese_name ASC, last_name ASC, first_name ASC").
-		Limit(50).
-		Find(&actresses).Error
-	if err != nil {
-		return nil, wrapDBErr("search", "actresses", err)
-	}
-	return actresses, nil
+	return findAll[models.Actress](
+		r.catalogQuery(ctx).Where(actressSearchCondition, searchPattern, searchPattern, searchPattern, searchPattern).
+			Order("japanese_name ASC, last_name ASC, first_name ASC").Limit(50),
+		"search", "actresses",
+	)
 }
 
 // PreviewMerge computes a non-persistent preview of merging the source actress into the target actress.
@@ -417,15 +339,7 @@ func (r *ActressRepository) FindVerifiedByDMMID(ctx context.Context, dmmID int) 
 	if dmmID <= 0 {
 		return nil, fmt.Errorf("find verified actress by dmm %d: %w", dmmID, ErrNotFound)
 	}
-	var found models.Actress
-	err := r.GetDB().WithContext(ctx).First(&found, "dmm_id = ? AND verified = ?", dmmID, true).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("find verified actress by dmm %d: %w", dmmID, ErrNotFound)
-		}
-		return nil, wrapDBErr("find", fmt.Sprintf("verified actress dmm %d", dmmID), err)
-	}
-	return &found, nil
+	return findFirstNotFound[models.Actress](r.GetDB().WithContext(ctx), fmt.Sprintf("verified actress by dmm %d", dmmID), "dmm_id = ? AND verified = ?", dmmID, true)
 }
 
 // FindVerifiedByAlias resolves an alias to its verified identity via the alias table and canonical-name matching.
@@ -452,34 +366,18 @@ func (r *ActressRepository) FindVerifiedByAlias(ctx context.Context, aliasName s
 
 // FindVerifiedByExactName returns verified identities matching the given name exactly (normalized).
 func (r *ActressRepository) FindVerifiedByExactName(ctx context.Context, japaneseName, firstName, lastName string) ([]models.Actress, error) {
-	incoming := &models.Actress{JapaneseName: japaneseName, FirstName: firstName, LastName: lastName}
-	keys := make(map[string]struct{})
-	for _, representation := range canonicalActressRepresentations(incoming) {
-		if key := models.NormalizeActressNameKey(representation); key != "" {
-			keys[key] = struct{}{}
-		}
-	}
+	keys := canonicalActressRepresentationKeys(&models.Actress{JapaneseName: japaneseName, FirstName: firstName, LastName: lastName})
 	if len(keys) == 0 {
 		return nil, nil
 	}
-
-	var verified []models.Actress
-	if err := r.GetDB().WithContext(ctx).Where("verified = ?", true).Order("id ASC").Find(&verified).Error; err != nil {
-		return nil, wrapDBErr("find", "verified actresses by canonical name", err)
+	verified, err := findAll[models.Actress](r.GetDB().WithContext(ctx).Where("verified = ?", true).Order("id ASC"), "find", "verified actresses by canonical name")
+	if err != nil {
+		return nil, err
 	}
 	found := make([]models.Actress, 0)
-	seen := make(map[uint]struct{})
 	for i := range verified {
-		for _, representation := range canonicalActressRepresentations(&verified[i]) {
-			key := models.NormalizeActressNameKey(representation)
-			if _, matches := keys[key]; key == "" || !matches {
-				continue
-			}
-			if _, duplicate := seen[verified[i].ID]; !duplicate {
-				seen[verified[i].ID] = struct{}{}
-				found = append(found, verified[i])
-			}
-			break
+		if keySetsOverlap(keys, canonicalActressRepresentationKeys(&verified[i])) {
+			found = append(found, verified[i])
 		}
 	}
 	return found, nil
@@ -487,29 +385,12 @@ func (r *ActressRepository) FindVerifiedByExactName(ctx context.Context, japanes
 
 // ListCandidates returns pending, unverified identities, newest first.
 func (r *ActressRepository) ListCandidates(ctx context.Context, limit, offset int) ([]models.Actress, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	var candidates []models.Actress
-	err := r.GetDB().WithContext(ctx).
-		Where("verified = ?", false).
-		Where("NOT " + candidateDismissalExists).
-		Order("updated_at DESC, id ASC").
-		Limit(limit).Offset(offset).
-		Find(&candidates).Error
-	if err != nil {
-		return nil, wrapDBErr("list", "candidate actresses", err)
-	}
-	return candidates, nil
+	return r.listCandidates(ctx, false, limit, offset, "candidate actresses")
 }
 
 // CountCandidates returns the number of pending candidate identities.
 func (r *ActressRepository) CountCandidates(ctx context.Context) (int64, error) {
-	var count int64
-	if err := r.GetDB().WithContext(ctx).Model(&models.Actress{}).Where("verified = ?", false).Where("NOT " + candidateDismissalExists).Count(&count).Error; err != nil {
-		return 0, wrapDBErr("count", "candidate actresses", err)
-	}
-	return count, nil
+	return r.countCandidates(ctx, false, "candidate actresses")
 }
 
 // PromoteCandidate marks a quarantined candidate as a verified user-owned identity with the user-confirmed canonical fields.
@@ -521,21 +402,15 @@ func (r *ActressRepository) PromoteCandidate(ctx context.Context, id uint, first
 	if firstName == "" && japaneseName == "" {
 		return wrapDBErr("promote", fmt.Sprintf("candidate %d: either first_name or japanese_name is required", id), ErrInvalidLookup)
 	}
-	return retryOnLocked(func() error {
-		return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			contentIDs, err := movieContentIDsForActressesTx(tx, id)
-			if err != nil {
-				return err
-			}
-			return mutateMovieRenderInputsTx(tx, contentIDs, func() error {
-				return promoteCandidateTx(tx, id, firstName, lastName, japaneseName, thumbURL)
-			})
+	return retryTx(r.GetDB(), ctx, func(tx *gorm.DB) error {
+		return mutateActressRenderInputsTx(tx, []uint{id}, func() error {
+			return promoteCandidateTx(tx, id, firstName, lastName, japaneseName, thumbURL)
 		})
 	})
 }
 
 func promoteCandidateTx(tx *gorm.DB, id uint, firstName, lastName, japaneseName, thumbURL string) error {
-	updates := map[string]interface{}{
+	updates := map[string]any{
 		"verified":              true,
 		"origin":                ActressOriginUser,
 		colAmbiguityQuarantined: false,
@@ -565,21 +440,13 @@ func promoteCandidateTx(tx *gorm.DB, id uint, firstName, lastName, japaneseName,
 	if result.RowsAffected != 1 {
 		return ErrCandidateAlreadyVerified
 	}
-	if actressCanonicalNameChanged(&candidate, firstName, lastName, japaneseName) {
-		if err := deleteActressTranslationsTx(tx, id); err != nil {
-			return err
-		}
-	}
-	if err := transitionActressCanonicalNamesTx(tx, id, &candidate); err != nil {
-		return wrapDBErr("promote", fmt.Sprintf("aliases for candidate %d", id), err)
-	}
-	if err := resolveCandidateIdentityCollisionsTx(tx, id); err != nil {
-		return err
-	}
-	if err := restoreActressProjectionTx(tx, id); err != nil {
-		return err
-	}
-	return recomputeActressCandidateQuarantineTx(tx)
+	return finalizeActressIdentityTx(tx, id, &candidate, firstName, lastName, japaneseName, actressFinalizeOpts{
+		runTransition:       true,
+		transitionOp:        "promote",
+		resolveCandidate:    true,
+		restoreProjection:   true,
+		recomputeQuarantine: true,
+	})
 }
 
 // SetUserOwned marks an identity as user-owned so curated imports cannot overwrite user corrections.
@@ -598,45 +465,16 @@ func (r *ActressRepository) SetUserOwned(ctx context.Context, id uint) error {
 
 // UpdateCanonicalFields applies a user edit to the identity canonical fields, marks the row user-owned, and dirties crediting movies.
 func (r *ActressRepository) UpdateCanonicalFields(ctx context.Context, id uint, firstName, lastName, japaneseName, thumbURL string) error {
-	updates := map[string]interface{}{
+	updates := map[string]any{
 		colFirstName: firstName, colLastName: lastName, colJapaneseName: japaneseName,
 		"thumb_url": thumbURL, "origin": ActressOriginUser, "verified": true, colAmbiguityQuarantined: false,
 	}
-	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := revokeActressSyncNameTx(tx, id); err != nil {
-			return err
-		}
-		contentIDs, err := movieContentIDsForActressesTx(tx, id)
-		if err != nil {
-			return err
-		}
-		return mutateMovieRenderInputsTx(tx, contentIDs, func() error {
-			var current models.Actress
-			if err := tx.First(&current, id).Error; err != nil {
-				return wrapDBErr("update canonical", fmt.Sprintf("actress %d", id), err)
-			}
-			if err := tx.Model(&models.Actress{}).Where("id = ?", id).Updates(updates).Error; err != nil {
-				return wrapDBErr("update canonical", fmt.Sprintf("actress %d", id), err)
-			}
-			if actressCanonicalNameChanged(&current, firstName, lastName, japaneseName) {
-				if err := deleteActressTranslationsTx(tx, id); err != nil {
-					return err
-				}
-				if err := refreshIdentitySnapshotCreditsTx(tx, id, &current, firstName, lastName, japaneseName); err != nil {
-					return err
-				}
-			}
-			if err := transitionActressCanonicalNamesTx(tx, id, &current); err != nil {
-				return err
-			}
-			if err := reconcileActressCollisionsTx(tx, id); err != nil {
-				return err
-			}
-			if err := restoreActressProjectionTx(tx, id); err != nil {
-				return err
-			}
-			return recomputeActressCandidateQuarantineTx(tx)
-		})
+	return r.updateActressColumnsTx(ctx, id, "update canonical", firstName, lastName, japaneseName, updates, false, actressFinalizeOpts{
+		refreshSnapshot:     true,
+		runTransition:       true,
+		reconcileCollision:  true,
+		restoreProjection:   true,
+		recomputeQuarantine: true,
 	})
 }
 
@@ -789,31 +627,17 @@ func (r *ActressRepository) ImportUpsertWithOptions(ctx context.Context, incomin
 				fillEmptyActressFields(incoming, &previousIdentity)
 			}
 			if previousIdentity.Verified && (previousIdentity.Origin == ActressOriginUser || previousIdentity.Origin == ActressOriginImport) {
-				incoming.Verified = previousIdentity.Verified
-				incoming.Origin = previousIdentity.Origin
-				incoming.DMMID = previousIdentity.DMMID
+				incoming.Verified, incoming.Origin, incoming.DMMID = previousIdentity.Verified, previousIdentity.Origin, previousIdentity.DMMID
 				protectedIdentity := previousIdentity
 				fillEmptyActressFields(&protectedIdentity, incoming)
-				incoming.FirstName = protectedIdentity.FirstName
-				incoming.LastName = protectedIdentity.LastName
-				incoming.JapaneseName = protectedIdentity.JapaneseName
-				incoming.ThumbURL = protectedIdentity.ThumbURL
+				copyActressProfileFields(incoming, &protectedIdentity)
 			}
 			if options.OverwriteNames && previousIdentity.Origin == ActressOriginImport {
-				incoming.FirstName = previousIdentity.FirstName
-				incoming.LastName = previousIdentity.LastName
-				incoming.JapaneseName = previousIdentity.JapaneseName
+				copyActressProfileFields(incoming, &previousIdentity)
 				incoming.DMMID = previousIdentity.DMMID
-				incoming.ThumbURL = previousIdentity.ThumbURL
-				if requested.FirstName != "" {
-					incoming.FirstName = requested.FirstName
-				}
-				if requested.LastName != "" {
-					incoming.LastName = requested.LastName
-				}
-				if requested.JapaneseName != "" {
-					incoming.JapaneseName = requested.JapaneseName
-				}
+				overwriteNonEmpty(&incoming.FirstName, requested.FirstName)
+				overwriteNonEmpty(&incoming.LastName, requested.LastName)
+				overwriteNonEmpty(&incoming.JapaneseName, requested.JapaneseName)
 			}
 			outcome.Outcome = actressImportOutcomeUnchanged
 			if !sameImportIdentity(&previousIdentity, incoming) {
@@ -821,43 +645,19 @@ func (r *ActressRepository) ImportUpsertWithOptions(ctx context.Context, incomin
 			} else if importNamesDiffer(&previousIdentity, &requested) {
 				outcome.Outcome = "protected"
 			}
-			contentIDs, err := movieContentIDsForActressesTx(tx, incoming.ID)
-			if err != nil {
-				return err
-			}
-			before, err := captureMovieRenderSnapshotsTx(tx, contentIDs)
-			if err != nil {
-				return err
-			}
-			if err := tx.Save(incoming).Error; err != nil {
-				return wrapDBErr("save", fmt.Sprintf("imported actress %s", incoming.FullName()), err)
-			}
-			if actressCanonicalNameChanged(&previousIdentity, incoming.FirstName, incoming.LastName, incoming.JapaneseName) {
-				if err := deleteActressTranslationsTx(tx, incoming.ID); err != nil {
-					return err
+			if err := mutateActressRenderInputsTx(tx, []uint{incoming.ID}, func() error {
+				if err := tx.Save(incoming).Error; err != nil {
+					return wrapDBErr("save", fmt.Sprintf("imported actress %s", incoming.FullName()), err)
 				}
-				if err := refreshIdentitySnapshotCreditsTx(tx, incoming.ID, &previousIdentity, incoming.FirstName, incoming.LastName, incoming.JapaneseName); err != nil {
-					return err
-				}
-			}
-			if err := transitionActressCanonicalNamesTx(tx, incoming.ID, &previousIdentity); err != nil {
-				return err
-			}
-			if promotingCandidate {
-				if err := resolveCandidateIdentityCollisionsTx(tx, incoming.ID); err != nil {
-					return err
-				}
-				if err := restoreActressProjectionTx(tx, incoming.ID); err != nil {
-					return err
-				}
-			}
-			if err := reconcileActressCollisionsTx(tx, incoming.ID); err != nil {
-				return err
-			}
-			if err := recomputeActressCandidateQuarantineTx(tx); err != nil {
-				return err
-			}
-			if err := invalidateChangedMovieRenderInputsTx(tx, before, contentIDs); err != nil {
+				return finalizeActressIdentityTx(tx, incoming.ID, &previousIdentity, incoming.FirstName, incoming.LastName, incoming.JapaneseName, actressFinalizeOpts{
+					refreshSnapshot:     true,
+					runTransition:       true,
+					resolveCandidate:    promotingCandidate,
+					reconcileCollision:  true,
+					restoreProjection:   promotingCandidate,
+					recomputeQuarantine: true,
+				})
+			}); err != nil {
 				return err
 			}
 			if err := restoreImportNameProvenanceTx(tx, incoming.ID, provenance, previousIdentity.Origin); err != nil {
@@ -887,40 +687,38 @@ func sameImportIdentity(a, b *models.Actress) bool {
 
 func (r *ActressRepository) findImportMatch(ctx context.Context, incoming *models.Actress, strictOptions ...bool) (*models.Actress, error) {
 	strict := len(strictOptions) > 0 && strictOptions[0]
+	db := r.GetDB().WithContext(ctx)
 	if incoming.ID > 0 {
-		var found models.Actress
-		err := r.GetDB().WithContext(ctx).First(&found, "id = ?", incoming.ID).Error
-		if err == nil {
+		found, ok, err := findFirstOptional[models.Actress](db, "id = ?", incoming.ID)
+		if err != nil {
+			return nil, wrapDBErr("find", fmt.Sprintf("import match id %d", incoming.ID), err)
+		}
+		if ok {
 			if strict && incoming.DMMID > 0 && found.DMMID > 0 && incoming.DMMID != found.DMMID {
 				return nil, fmt.Errorf("local ID %d and DMM ID %d disagree: %w", incoming.ID, incoming.DMMID, ErrActressImportIdentityConflict)
 			}
 			if strict && incoming.DMMID > 0 && found.DMMID <= 0 {
-				var other models.Actress
-				err := r.GetDB().WithContext(ctx).First(&other, "dmm_id = ?", incoming.DMMID).Error
-				if err == nil {
-					return nil, fmt.Errorf("DMM ID %d belongs to another local identity: %w", incoming.DMMID, ErrActressImportIdentityConflict)
-				}
-				if !errors.Is(err, gorm.ErrRecordNotFound) {
+				_, otherFound, err := findFirstOptional[models.Actress](db, "dmm_id = ?", incoming.DMMID)
+				if err != nil {
 					return nil, err
+				}
+				if otherFound {
+					return nil, fmt.Errorf("DMM ID %d belongs to another local identity: %w", incoming.DMMID, ErrActressImportIdentityConflict)
 				}
 			}
 			return &found, nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, wrapDBErr("find", fmt.Sprintf("import match id %d", incoming.ID), err)
 		}
 		if strict {
 			return nil, fmt.Errorf("unknown local ID %d: %w", incoming.ID, ErrActressImportIdentityConflict)
 		}
 	}
 	if incoming.DMMID > 0 {
-		var found models.Actress
-		err := r.GetDB().WithContext(ctx).First(&found, "dmm_id = ?", incoming.DMMID).Error
-		if err == nil {
-			return &found, nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		found, ok, err := findFirstOptional[models.Actress](db, "dmm_id = ?", incoming.DMMID)
+		if err != nil {
 			return nil, wrapDBErr("find", fmt.Sprintf("import match dmm %d", incoming.DMMID), err)
+		}
+		if ok {
+			return &found, nil
 		}
 	}
 	matches, err := r.findImportMatchesByCanonicalUnion(ctx, incoming)
@@ -969,19 +767,21 @@ func canonicalActressRepresentationKeys(actress *models.Actress) map[string]stru
 	return keys
 }
 
+func copyActressProfileFields(dst, src *models.Actress) {
+	dst.FirstName, dst.LastName, dst.JapaneseName, dst.ThumbURL = src.FirstName, src.LastName, src.JapaneseName, src.ThumbURL
+}
+
+func overwriteNonEmpty(dst *string, val string) {
+	if val != "" {
+		*dst = val
+	}
+}
+
 func fillEmptyActressFields(existing, incoming *models.Actress) {
-	if existing.FirstName == "" {
-		existing.FirstName = incoming.FirstName
-	}
-	if existing.LastName == "" {
-		existing.LastName = incoming.LastName
-	}
-	if existing.JapaneseName == "" {
-		existing.JapaneseName = incoming.JapaneseName
-	}
-	if existing.ThumbURL == "" {
-		existing.ThumbURL = incoming.ThumbURL
-	}
+	fillIfEmpty(&existing.FirstName, incoming.FirstName)
+	fillIfEmpty(&existing.LastName, incoming.LastName)
+	fillIfEmpty(&existing.JapaneseName, incoming.JapaneseName)
+	fillIfEmpty(&existing.ThumbURL, incoming.ThumbURL)
 }
 
 // DeleteStaleCandidates prunes unverified candidates older than the given time that hold no credits and no aliases.
@@ -989,52 +789,24 @@ func (r *ActressRepository) DeleteStaleCandidates(ctx context.Context, olderThan
 	var pruned int64
 	cutoff := olderThan.UTC().Format(sqliteTimeFormat)
 	err := r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var candidates []models.Actress
-		if err := tx.Where("verified = ? AND datetime(updated_at) < datetime(?)", false, cutoff).Where("NOT " + candidateDismissalExists).Order("id").Find(&candidates).Error; err != nil {
-			return wrapDBErr("list", "stale candidates", err)
+		candidates, err := findAll[models.Actress](tx.Where("verified = ? AND datetime(updated_at) < datetime(?)", false, cutoff).Where("NOT "+candidateDismissalExists).Order("id"), "list", "stale candidates")
+		if err != nil {
+			return err
 		}
 		for i := range candidates {
-			if err := tx.Exec(`
-DELETE FROM movie_actresses
-WHERE actress_id = ?
-  AND (
-      movie_content_id IS NULL
-      OR NOT EXISTS (
-          SELECT 1 FROM movies m
-          WHERE m.content_id = movie_actresses.movie_content_id
-      )
-  )`, candidates[i].ID).Error; err != nil {
+			if err := pruneOrphanedLegacyActressAssociationsTx(tx, candidates[i].ID); err != nil {
 				return wrapDBErr("delete", fmt.Sprintf("non-projectable legacy associations for stale candidate %d", candidates[i].ID), err)
 			}
-			keys := make([]string, 0, 3)
-			for key := range canonicalActressRepresentationKeys(&candidates[i]) {
-				keys = append(keys, key)
-			}
-			query := `
-DELETE FROM actresses
-WHERE id = ?
-  AND verified = 0
-  AND datetime(updated_at) < datetime(?)
+			keys := sortedCanonicalActressKeys(&candidates[i])
+			query := `DELETE FROM actresses
+WHERE id = ? AND verified = 0 AND datetime(updated_at) < datetime(?)
   AND NOT EXISTS (SELECT 1 FROM actress_candidate_dismissals d WHERE d.actress_id = actresses.id)
   AND id NOT IN (SELECT DISTINCT actress_id FROM movie_credits)
-  AND NOT EXISTS (
-      SELECT 1
-      FROM movie_actresses ma
-      JOIN movies m ON m.content_id = ma.movie_content_id
-      WHERE ma.actress_id = actresses.id
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM movie_credit_reassignments mr
-      WHERE mr.source_actress_id = actresses.id
-         OR mr.target_actress_id = actresses.id
-  )`
-			args := []interface{}{candidates[i].ID, cutoff}
+  AND NOT EXISTS (SELECT 1 FROM movie_actresses ma JOIN movies m ON m.content_id = ma.movie_content_id WHERE ma.actress_id = actresses.id)
+  AND NOT EXISTS (SELECT 1 FROM movie_credit_reassignments mr WHERE mr.source_actress_id = actresses.id OR mr.target_actress_id = actresses.id)`
+			args := []any{candidates[i].ID, cutoff}
 			if len(keys) > 0 {
-				query += `
-  AND NOT EXISTS (
-      SELECT 1 FROM actress_aliases al
-      WHERE al.canonical_name_key IN ?
-  )`
+				query += ` AND NOT EXISTS (SELECT 1 FROM actress_aliases al WHERE al.canonical_name_key IN ?)`
 				args = append(args, keys)
 			}
 			res := tx.Exec(query, args...)
@@ -1044,7 +816,7 @@ WHERE id = ?
 			if res.RowsAffected == 0 {
 				continue
 			}
-			if err := tx.Where("actress_id = ?", candidates[i].ID).Delete(&models.ActressTranslation{}).Error; err != nil {
+			if err := tx.Delete(&models.ActressTranslation{}, "actress_id = ?", candidates[i].ID).Error; err != nil {
 				return wrapDBErr("delete", fmt.Sprintf("translations for stale candidate %d", candidates[i].ID), err)
 			}
 			pruned += res.RowsAffected
@@ -1060,11 +832,7 @@ WHERE id = ?
 func resolveCandidateIdentityCollisionsTx(tx *gorm.DB, actressID uint) error {
 	if err := tx.Model(&models.CreditCollision{}).
 		Where("credit_id IN (SELECT id FROM movie_credits WHERE actress_id = ?) AND field = ? AND status = ?", actressID, models.CreditFieldIdentityLink, models.CollisionStatusOpen).
-		Updates(map[string]interface{}{
-			colStatus:     models.CollisionStatusResolved,
-			colResolution: models.CollisionResolutionKeepIdentity,
-			colUpdatedAt:  time.Now().UTC(),
-		}).Error; err != nil {
+		Updates(collisionResolutionUpdates(models.CollisionStatusResolved, models.CollisionResolutionKeepIdentity)).Error; err != nil {
 		return wrapDBErr("resolve", fmt.Sprintf("identity collisions for actress %d", actressID), err)
 	}
 	return nil

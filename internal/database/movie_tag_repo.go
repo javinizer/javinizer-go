@@ -124,54 +124,53 @@ func invalidateMovieTagRenderTx(tx *gorm.DB, movieID string) error {
 	return nil
 }
 
-func (r *MovieTagRepository) mutate(ctx context.Context, supplied string, mutation func(*gorm.DB, string) (bool, error)) error {
-	return retryOnLocked(func() error {
-		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			key, err := resolveMovieTagKey(tx, supplied)
+func (r *MovieTagRepository) mutateWithKey(ctx context.Context, supplied string, beforeNormalize func(*gorm.DB, movieTagKey) (bool, error), mutation func(*gorm.DB, string) (bool, error)) error {
+	return retryTx(r.db, ctx, func(tx *gorm.DB) error {
+		key, err := resolveMovieTagKey(tx, supplied)
+		if err != nil {
+			return wrapDBErr("resolve", fmt.Sprintf("movie tag key %s", supplied), err)
+		}
+		var skip bool
+		if beforeNormalize != nil {
+			skip, err = beforeNormalize(tx, key)
 			if err != nil {
-				return wrapDBErr("resolve", fmt.Sprintf("movie tag key %s", supplied), err)
-			}
-			if err := normalizeMovieTagKeyTx(tx, key); err != nil {
-				return wrapDBErr("normalize", fmt.Sprintf("movie tag key %s", supplied), err)
-			}
-			changed, err := mutation(tx, key.canonical)
-			if err != nil || !changed || !key.found {
 				return err
 			}
-			return invalidateMovieTagRenderTx(tx, key.canonical)
-		})
+		}
+		if err := normalizeMovieTagKeyTx(tx, key); err != nil {
+			return wrapDBErr("normalize", fmt.Sprintf("movie tag key %s", supplied), err)
+		}
+		if skip {
+			return nil
+		}
+		changed, err := mutation(tx, key.canonical)
+		if err != nil || !changed || !key.found {
+			return err
+		}
+		return invalidateMovieTagRenderTx(tx, key.canonical)
 	})
+}
+
+func (r *MovieTagRepository) mutate(ctx context.Context, supplied string, mutation func(*gorm.DB, string) (bool, error)) error {
+	return r.mutateWithKey(ctx, supplied, nil, mutation)
 }
 
 // AddTag associates tag with the movie identified by movieID.
 func (r *MovieTagRepository) AddTag(ctx context.Context, movieID, tag string) error {
-	return retryOnLocked(func() error {
-		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			key, err := resolveMovieTagKey(tx, movieID)
-			if err != nil {
-				return wrapDBErr("resolve", fmt.Sprintf("movie tag key %s", movieID), err)
-			}
-			var legacyMatch int64
-			if key.legacy != "" {
-				if err := tx.Model(&models.MovieTag{}).Where("movie_id = ? AND tag = ?", key.legacy, tag).Count(&legacyMatch).Error; err != nil {
-					return wrapDBErr("find", fmt.Sprintf("legacy tag %s for movie %s", tag, movieID), err)
-				}
-			}
-			if err := normalizeMovieTagKeyTx(tx, key); err != nil {
-				return wrapDBErr("normalize", fmt.Sprintf("movie tag key %s", movieID), err)
-			}
-			if legacyMatch != 0 {
-				return nil
-			}
-			movieTag := &models.MovieTag{MovieID: key.canonical, Tag: tag}
-			if err := tx.Create(movieTag).Error; err != nil {
-				return wrapDBErr("create", fmt.Sprintf("tag %s for movie %s", tag, movieID), err)
-			}
-			if !key.found {
-				return nil
-			}
-			return invalidateMovieTagRenderTx(tx, key.canonical)
-		})
+	return r.mutateWithKey(ctx, movieID, func(tx *gorm.DB, key movieTagKey) (bool, error) {
+		if key.legacy == "" {
+			return false, nil
+		}
+		var legacyMatch int64
+		if err := tx.Model(&models.MovieTag{}).Where("movie_id = ? AND tag = ?", key.legacy, tag).Count(&legacyMatch).Error; err != nil {
+			return false, wrapDBErr("find", fmt.Sprintf("legacy tag %s for movie %s", tag, movieID), err)
+		}
+		return legacyMatch != 0, nil
+	}, func(tx *gorm.DB, canonical string) (bool, error) {
+		if err := tx.Create(&models.MovieTag{MovieID: canonical, Tag: tag}).Error; err != nil {
+			return false, wrapDBErr("create", fmt.Sprintf("tag %s for movie %s", tag, movieID), err)
+		}
+		return true, nil
 	})
 }
 
@@ -205,52 +204,48 @@ func (r *MovieTagRepository) canonicalKey(ctx context.Context, supplied string) 
 	return key.canonical, nil
 }
 
+func scanCanonicalMovieTags[T any](db *gorm.DB, selectCols, suffix, entity string, args ...any) ([]T, error) {
+	out := make([]T, 0)
+	query := "SELECT " + selectCols + " FROM (" + canonicalMovieTagsSQL + ") " + suffix
+	if err := db.Raw(query, args...).Scan(&out).Error; err != nil {
+		return nil, wrapDBErr("find", entity, err)
+	}
+	return out, nil
+}
+
+func appendMovieTagsByMovie(dst map[string][]string, tags []models.MovieTag) {
+	for _, mt := range tags {
+		dst[mt.MovieID] = append(dst[mt.MovieID], mt.Tag)
+	}
+}
+
 // GetTagsForMovie returns the tags associated with movieID, ordered by name.
 func (r *MovieTagRepository) GetTagsForMovie(ctx context.Context, movieID string) ([]string, error) {
 	canonical, err := r.canonicalKey(ctx, movieID)
 	if err != nil {
 		return nil, err
 	}
-	tags := make([]string, 0)
-	err = r.db.WithContext(ctx).Raw("SELECT tag FROM ("+canonicalMovieTagsSQL+") WHERE movie_id = ? ORDER BY tag ASC", canonical).Scan(&tags).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("tags for movie %s", movieID), err)
-	}
-	return tags, nil
+	return scanCanonicalMovieTags[string](r.db.WithContext(ctx), "tag", "WHERE movie_id = ? ORDER BY tag ASC", fmt.Sprintf("tags for movie %s", movieID), canonical)
 }
 
 // GetMoviesWithTag returns the IDs of movies associated with tag, ordered by movie ID.
 func (r *MovieTagRepository) GetMoviesWithTag(ctx context.Context, tag string) ([]string, error) {
-	movieIDs := make([]string, 0)
-	err := r.db.WithContext(ctx).Raw("SELECT movie_id FROM ("+canonicalMovieTagsSQL+") WHERE tag = ? ORDER BY movie_id ASC", tag).Scan(&movieIDs).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("movies with tag %s", tag), err)
-	}
-	return movieIDs, nil
+	return scanCanonicalMovieTags[string](r.db.WithContext(ctx), "movie_id", "WHERE tag = ? ORDER BY movie_id ASC", fmt.Sprintf("movies with tag %s", tag), tag)
 }
 
 // ListTagsPaginated returns a page of movie tags ordered by movie_id.
 func (r *MovieTagRepository) ListTagsPaginated(ctx context.Context, limit, offset int) ([]models.MovieTag, error) {
-	var movieTags []models.MovieTag
-	err := r.db.WithContext(ctx).Raw("SELECT id, movie_id, tag, created_at FROM ("+canonicalMovieTagsSQL+") ORDER BY movie_id ASC, tag ASC LIMIT ? OFFSET ?", limit, offset).Scan(&movieTags).Error
-	if err != nil {
-		return nil, wrapDBErr("find", "movie tags", err)
-	}
-	return movieTags, nil
+	return scanCanonicalMovieTags[models.MovieTag](r.db.WithContext(ctx), "id, movie_id, tag, created_at", "ORDER BY movie_id ASC, tag ASC LIMIT ? OFFSET ?", "movie tags", limit, offset)
 }
 
 // ListAll loads all movie tags into a movie_id→[]tag map.
 func (r *MovieTagRepository) ListAll(ctx context.Context) (map[string][]string, error) {
-	var movieTags []models.MovieTag
-	err := r.db.WithContext(ctx).Raw("SELECT id, movie_id, tag, created_at FROM (" + canonicalMovieTagsSQL + ") ORDER BY movie_id ASC, tag ASC").Scan(&movieTags).Error
+	movieTags, err := scanCanonicalMovieTags[models.MovieTag](r.db.WithContext(ctx), "id, movie_id, tag, created_at", "ORDER BY movie_id ASC, tag ASC", "movie tags")
 	if err != nil {
-		return nil, wrapDBErr("find", "movie tags", err)
+		return nil, err
 	}
-
 	result := make(map[string][]string)
-	for _, mt := range movieTags {
-		result[mt.MovieID] = append(result[mt.MovieID], mt.Tag)
-	}
+	appendMovieTagsByMovie(result, movieTags)
 	return result, nil
 }
 
@@ -260,8 +255,7 @@ func (r *MovieTagRepository) ListAllChunked(ctx context.Context, chunkSize int) 
 		chunkSize = 1000
 	}
 	result := make(map[string][]string)
-	offset := 0
-	for {
+	for offset := 0; ; offset += chunkSize {
 		tags, err := r.ListTagsPaginated(ctx, chunkSize, offset)
 		if err != nil {
 			return nil, err
@@ -269,10 +263,7 @@ func (r *MovieTagRepository) ListAllChunked(ctx context.Context, chunkSize int) 
 		if len(tags) == 0 {
 			break
 		}
-		for _, t := range tags {
-			result[t.MovieID] = append(result[t.MovieID], t.Tag)
-		}
-		offset += chunkSize
+		appendMovieTagsByMovie(result, tags)
 	}
 	return result, nil
 }

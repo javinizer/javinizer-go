@@ -87,24 +87,43 @@ func syncNameEvidence(snapshot *actresscache.Snapshot, key string, now time.Time
 	return evidence, nil
 }
 
+func validateSyncBatchItems[T any](items []T, options actresssync.Options, extract func(T) (uint, string, bool)) error {
+	if len(items) > actresssync.MaxSelection {
+		return ErrActressSyncConflict
+	}
+	ids := make([]uint, len(items))
+	seen := make(map[string]bool, len(items))
+	for i, item := range items {
+		id, sourceKey, ok := extract(item)
+		ids[i] = id
+		if !ok || len(sourceKey) == 0 || len(sourceKey) > 512 || seen[sourceKey] {
+			return ErrActressSyncConflict
+		}
+		seen[sourceKey] = true
+	}
+	return options.ValidateSelection(ids)
+}
+
+func resolveSyncPairTx(tx *gorm.DB, snapshot *actresscache.Snapshot, actressID uint, sourceKey string, now time.Time, maxAge time.Duration) (*models.Actress, actresscache.Evidence, error) {
+	actor, err := syncEligibleActorTx(tx, actressID)
+	if err != nil {
+		return nil, actresscache.Evidence{}, err
+	}
+	evidence, err := syncNameEvidence(snapshot, sourceKey, now, maxAge)
+	if err != nil {
+		return nil, actresscache.Evidence{}, err
+	}
+	return actor, evidence, nil
+}
+
 // ReviewOfflineNameSync prepares a bounded explicit actor/source association batch.
 func (r *ActressRepository) ReviewOfflineNameSync(ctx context.Context, choices []ActressSyncChoice, snapshot *actresscache.Snapshot, options actresssync.Options) (*ActressSyncReview, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(choices) > actresssync.MaxSelection {
-		return nil, ErrActressSyncConflict
-	}
-	ids := make([]uint, len(choices))
-	seen := map[string]bool{}
-	for i, c := range choices {
-		ids[i] = c.ActressID
-		if len(c.SourceKey) == 0 || len(c.SourceKey) > 512 || seen[c.SourceKey] {
-			return nil, ErrActressSyncConflict
-		}
-		seen[c.SourceKey] = true
-	}
-	if err := options.ValidateSelection(ids); err != nil {
+	if err := validateSyncBatchItems(choices, options, func(c ActressSyncChoice) (uint, string, bool) {
+		return c.ActressID, c.SourceKey, true
+	}); err != nil {
 		return nil, err
 	}
 	if snapshot == nil || snapshot.Digest() == "" {
@@ -113,11 +132,7 @@ func (r *ActressRepository) ReviewOfflineNameSync(ctx context.Context, choices [
 	review := &ActressSyncReview{SnapshotDigest: snapshot.Digest(), MaxAge: options.MaxAge}
 	err := r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, c := range choices {
-			actor, err := syncEligibleActorTx(tx, c.ActressID)
-			if err != nil {
-				return err
-			}
-			evidence, err := syncNameEvidence(snapshot, c.SourceKey, options.Now, options.MaxAge)
+			actor, evidence, err := resolveSyncPairTx(tx, snapshot, c.ActressID, c.SourceKey, options.Now, options.MaxAge)
 			if err != nil {
 				return err
 			}
@@ -133,96 +148,83 @@ func (r *ActressRepository) ReviewOfflineNameSync(ctx context.Context, choices [
 
 // SubmitConfirmedOfflineNameSyncWithLimits records one explicitly confirmed batch and its one-shot source bindings atomically, applying global admission only after resolving exact idempotent retries.
 func (r *ActressRepository) SubmitConfirmedOfflineNameSyncWithLimits(ctx context.Context, requestKey string, review ActressSyncReview, snapshot *actresscache.Snapshot, now time.Time, limits ActressSyncQueueLimits) (*ActressSyncJob, error) {
-	if !syncOpaque(requestKey) || !syncClockValid(now) || !validSyncHash(review.SnapshotDigest) || review.MaxAge <= 0 || len(review.Proposals) == 0 || len(review.Proposals) > actresssync.MaxSelection {
+	if !syncOpaque(requestKey) || !syncClockValid(now) || !validSyncHash(review.SnapshotDigest) || review.MaxAge <= 0 || len(review.Proposals) == 0 {
 		return nil, ErrActressSyncConflict
 	}
-	ids := make([]uint, len(review.Proposals))
-	seen := map[string]bool{}
-	for i, p := range review.Proposals {
-		ids[i] = p.ActressID
-		if len(p.SourceKey) == 0 || len(p.SourceKey) > 512 || seen[p.SourceKey] || !validSyncHash(p.ActorToken) || len(p.BeforeName) > 4096 || len(p.AfterName) > 4096 {
-			return nil, ErrActressSyncConflict
-		}
-		seen[p.SourceKey] = true
-	}
-	if err := (actresssync.Options{Now: now, MaxAge: review.MaxAge, MaxActors: actresssync.MaxSelection}).ValidateSelection(ids); err != nil {
+	if err := validateSyncBatchItems(review.Proposals, actresssync.Options{Now: now, MaxAge: review.MaxAge, MaxActors: actresssync.MaxSelection}, func(p ActressSyncProposal) (uint, string, bool) {
+		return p.ActressID, p.SourceKey, validSyncHash(p.ActorToken) && len(p.BeforeName) <= 4096 && len(p.AfterName) <= 4096
+	}); err != nil {
 		return nil, err
 	}
 	hash := syncDigest(review)
 	jobID := "name-" + syncDigest(requestKey)
 	var committed *ActressSyncJob
-	err := retryOnLocked(func() error {
-		return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := tx.Exec("UPDATE actress_sync_jobs SET cancelled = cancelled WHERE request_key = ?", requestKey).Error; err != nil {
+	err := retryTx(r.GetDB(), ctx, func(tx *gorm.DB) error {
+		if err := tx.Exec("UPDATE actress_sync_jobs SET cancelled = cancelled WHERE request_key = ?", requestKey).Error; err != nil {
+			return err
+		}
+		var existing ActressSyncJob
+		err := tx.Where("request_key = ?", requestKey).Take(&existing).Error
+		if err == nil {
+			if existing.RequestHash != hash {
+				return ErrActressSyncConflict
+			}
+			committed, err = offlineNameSyncJobTx(tx, existing.ID)
+			return err
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if err := admitOfflineNameSyncTx(tx, len(review.Proposals), limits); err != nil {
+			return err
+		}
+		if snapshot == nil || snapshot.Digest() != review.SnapshotDigest {
+			return ErrActressSyncStale
+		}
+		job := ActressSyncJob{ID: jobID, RequestKey: requestKey, RequestHash: hash, SnapshotDigest: review.SnapshotDigest, MaxAgeNS: int64(review.MaxAge), CreatedAt: now.UTC().Round(0)}
+		if err := tx.Omit("Tasks").Create(&job).Error; err != nil {
+			return err
+		}
+		for _, p := range review.Proposals {
+			actor, evidence, err := resolveSyncPairTx(tx, snapshot, p.ActressID, p.SourceKey, now, review.MaxAge)
+			if err != nil {
 				return err
 			}
-			var existing ActressSyncJob
-			err := tx.Where("request_key = ?", requestKey).Take(&existing).Error
-			if err == nil {
-				if existing.RequestHash != hash {
-					return ErrActressSyncConflict
-				}
-				committed, err = offlineNameSyncJobTx(tx, existing.ID)
-				return err
-			}
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
-				return err
-			}
-			if err := admitOfflineNameSyncTx(tx, len(review.Proposals), limits); err != nil {
-				return err
-			}
-			if snapshot == nil || snapshot.Digest() != review.SnapshotDigest {
+			if syncActorToken(actor) != p.ActorToken || actor.JapaneseName != p.BeforeName || evidence.Metadata.JapaneseName != p.AfterName {
 				return ErrActressSyncStale
 			}
-			job := ActressSyncJob{ID: jobID, RequestKey: requestKey, RequestHash: hash, SnapshotDigest: review.SnapshotDigest, MaxAgeNS: int64(review.MaxAge), CreatedAt: now.UTC().Round(0)}
-			if err := tx.Omit("Tasks").Create(&job).Error; err != nil {
+			var binding actressSyncBinding
+			err = tx.Where("source_key = ?", p.SourceKey).Take(&binding).Error
+			if err == nil {
+				if binding.ActressID != p.ActressID || binding.Revision == math.MaxInt64 {
+					return ErrActressSyncConflict
+				}
+				if err := tx.Model(&ActressSyncTask{}).Where("binding_id = ? AND status IN ?", binding.ID, []string{syncTaskPending, syncTaskLeased}).Updates(map[string]any{colStatus: "invalidated", syncColReason: "confirmation_replaced"}).Error; err != nil {
+					return err
+				}
+				binding.Revision++
+			} else if errors.Is(err, gorm.ErrRecordNotFound) {
+				binding = actressSyncBinding{ActressID: p.ActressID, SourceKey: p.SourceKey, Revision: 1}
+			} else {
 				return err
 			}
-			for _, p := range review.Proposals {
-				actor, err := syncEligibleActorTx(tx, p.ActressID)
-				if err != nil {
-					return err
-				}
-				evidence, err := syncNameEvidence(snapshot, p.SourceKey, now, review.MaxAge)
-				if err != nil {
-					return err
-				}
-				if syncActorToken(actor) != p.ActorToken || actor.JapaneseName != p.BeforeName || evidence.Metadata.JapaneseName != p.AfterName {
-					return ErrActressSyncStale
-				}
-				var binding actressSyncBinding
-				err = tx.Where("source_key = ?", p.SourceKey).Take(&binding).Error
-				if err == nil {
-					if binding.ActressID != p.ActressID || binding.Revision == math.MaxInt64 {
-						return ErrActressSyncConflict
-					}
-					if err := tx.Model(&ActressSyncTask{}).Where("binding_id = ? AND status IN ?", binding.ID, []string{syncTaskPending, syncTaskLeased}).Updates(map[string]any{colStatus: "invalidated", syncColReason: "confirmation_replaced"}).Error; err != nil {
-						return err
-					}
-					binding.Revision++
-				} else if errors.Is(err, gorm.ErrRecordNotFound) {
-					binding = actressSyncBinding{ActressID: p.ActressID, SourceKey: p.SourceKey, Revision: 1}
-				} else {
-					return err
-				}
-				binding.SnapshotDigest = review.SnapshotDigest
-				binding.ActorToken = p.ActorToken
-				binding.JapaneseName = p.AfterName
-				binding.Status = "active"
-				if err := tx.Save(&binding).Error; err != nil {
-					return err
-				}
-				task := ActressSyncTask{JobID: jobID, ActressID: p.ActressID, BindingID: binding.ID, BindingRevision: binding.Revision, SourceKey: p.SourceKey, SnapshotDigest: review.SnapshotDigest, ActorToken: p.ActorToken, BeforeName: p.BeforeName, AfterName: p.AfterName, Status: syncTaskPending}
-				if err := tx.Create(&task).Error; err != nil {
-					return fmt.Errorf("submit actress name task: %w", err)
-				}
-			}
-			if err := ctx.Err(); err != nil {
+			binding.SnapshotDigest = review.SnapshotDigest
+			binding.ActorToken = p.ActorToken
+			binding.JapaneseName = p.AfterName
+			binding.Status = "active"
+			if err := tx.Save(&binding).Error; err != nil {
 				return err
 			}
-			committed, err = offlineNameSyncJobTx(tx, jobID)
+			task := ActressSyncTask{JobID: jobID, ActressID: p.ActressID, BindingID: binding.ID, BindingRevision: binding.Revision, SourceKey: p.SourceKey, SnapshotDigest: review.SnapshotDigest, ActorToken: p.ActorToken, BeforeName: p.BeforeName, AfterName: p.AfterName, Status: syncTaskPending}
+			if err := tx.Create(&task).Error; err != nil {
+				return fmt.Errorf("submit actress name task: %w", err)
+			}
+		}
+		if err := ctx.Err(); err != nil {
 			return err
-		})
+		}
+		committed, err = offlineNameSyncJobTx(tx, jobID)
+		return err
 	})
 	if err != nil {
 		return nil, err

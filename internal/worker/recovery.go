@@ -92,13 +92,6 @@ func (o *scrapeFileOutcome) setPanic(msg string) {
 
 func broadcastFailure(broadcaster progressBroadcaster, jobID models.JobID, movieID string, phase JobEventPhase, label string) func(panicErr string) {
 	return func(panicErr string) {
-		broadcaster.Send(JobEvent{
-			JobID:     jobID,
-			MovieID:   movieID,
-			Phase:     phase,
-			Step:      StepFailed,
-			Message:   fmt.Sprintf("%s %s", label, panicErr),
-			Timestamp: time.Now(),
-		})
+		sendJobEvent(broadcaster, jobID, movieID, phase, StepFailed, 0, fmt.Sprintf("%s %s", label, panicErr), time.Now())
 	}
 }

@@ -65,25 +65,22 @@ func (p *dbJobPersistence) UpsertJob(dbJob *models.Job) error {
 	return nil
 }
 
+func normalizePersistJobForCompare(j *models.Job) models.Job {
+	cp := *j
+	cp.PruneVersion = 0
+	cp.EnvelopeGeneration = 0
+	cp.StartedAt = cp.StartedAt.Round(0).UTC()
+	cp.CompletedAt = normalizedPersistTime(cp.CompletedAt)
+	cp.OrganizedAt = normalizedPersistTime(cp.OrganizedAt)
+	cp.RevertedAt = normalizedPersistTime(cp.RevertedAt)
+	return cp
+}
+
 func samePersistEnvelope(a, b *models.Job) bool {
 	if a == nil || b == nil || a.ID != b.ID {
 		return false
 	}
-	left := *a
-	right := *b
-	left.PruneVersion = 0
-	right.PruneVersion = 0
-	left.EnvelopeGeneration = 0
-	right.EnvelopeGeneration = 0
-	left.StartedAt = left.StartedAt.Round(0).UTC()
-	right.StartedAt = right.StartedAt.Round(0).UTC()
-	left.CompletedAt = normalizedPersistTime(left.CompletedAt)
-	right.CompletedAt = normalizedPersistTime(right.CompletedAt)
-	left.OrganizedAt = normalizedPersistTime(left.OrganizedAt)
-	right.OrganizedAt = normalizedPersistTime(right.OrganizedAt)
-	left.RevertedAt = normalizedPersistTime(left.RevertedAt)
-	right.RevertedAt = normalizedPersistTime(right.RevertedAt)
-	return reflect.DeepEqual(left, right)
+	return reflect.DeepEqual(normalizePersistJobForCompare(a), normalizePersistJobForCompare(b))
 }
 
 func normalizedPersistTime(value *time.Time) *time.Time {

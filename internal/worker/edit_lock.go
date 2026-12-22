@@ -128,8 +128,7 @@ func (f *movieFamily) identityForMovieID(movieID string, incoming *models.Movie)
 	return fi
 }
 
-func (f *movieFamily) identityForIDs(ids []string, incoming *models.Movie) *familyIdentity {
-	fi := newFamilyIdentity()
+func (f *movieFamily) addIDsToIdentity(fi *familyIdentity, ids []string) {
 	for _, id := range ids {
 		trimmed := strings.TrimSpace(id)
 		if trimmed == "" {
@@ -146,6 +145,11 @@ func (f *movieFamily) identityForIDs(ids []string, incoming *models.Movie) *fami
 			}
 		}
 	}
+}
+
+func (f *movieFamily) identityForIDs(ids []string, incoming *models.Movie) *familyIdentity {
+	fi := newFamilyIdentity()
+	f.addIDsToIdentity(fi, ids)
 	fi.addMovie(incoming)
 	return fi
 }
@@ -264,22 +268,7 @@ func (f *movieFamily) WithWriteback(filePath string, incoming *models.Movie, ext
 	}
 	fi := newFamilyIdentity()
 	f.identityForFile(fi, filePath, incoming)
-	for _, id := range extraIDs {
-		trimmed := strings.TrimSpace(id)
-		if trimmed == "" {
-			continue
-		}
-		fi.addKey(trimmed)
-		if strings.HasPrefix(strings.ToLower(trimmed), "cid:") {
-			continue
-		}
-		fi.addWitnessID(trimmed)
-		if f != nil && f.store != nil {
-			if res, err := f.store.FindMovieResultForMovieID(trimmed); err == nil {
-				fi.addResult(res)
-			}
-		}
-	}
+	f.addIDsToIdentity(fi, extraIDs)
 	release := f.acquire(fi.keys)
 	defer release()
 	for _, id := range fi.witnessIDs {

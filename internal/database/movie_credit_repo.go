@@ -32,42 +32,20 @@ func NewMovieCreditRepository(db *DB) *MovieCreditRepository {
 
 // ListByMovie returns ordered credits (with nested identity) for a movie.
 func (r *MovieCreditRepository) ListByMovie(ctx context.Context, movieContentID string) ([]models.MovieCredit, error) {
-	var credits []models.MovieCredit
-	err := r.GetDB().WithContext(ctx).
-		Preload("Actress").
-		Where("movie_content_id = ?", movieContentID).
-		Order("order_index ASC, id ASC").
-		Find(&credits).Error
-	if err != nil {
-		return nil, wrapDBErr("list", fmt.Sprintf("credits for movie %s", movieContentID), err)
-	}
-	return credits, nil
+	return r.ListByMovieTx(r.GetDB().WithContext(ctx), movieContentID)
 }
 
 // ListByMovieTx is the transaction-scoped form of ListByMovie.
 func (r *MovieCreditRepository) ListByMovieTx(tx *gorm.DB, movieContentID string) ([]models.MovieCredit, error) {
-	var credits []models.MovieCredit
-	err := tx.Preload("Actress").
-		Where("movie_content_id = ?", movieContentID).
-		Order("order_index ASC, id ASC").
-		Find(&credits).Error
-	if err != nil {
-		return nil, wrapDBErr("list", fmt.Sprintf("credits for movie %s", movieContentID), err)
-	}
-	return credits, nil
+	return findAll[models.MovieCredit](
+		tx.Preload("Actress").Where("movie_content_id = ?", movieContentID).Order("order_index ASC, id ASC"),
+		"list", fmt.Sprintf("credits for movie %s", movieContentID),
+	)
 }
 
 // FindByCreditID loads a single credit by its primary key with the nested identity.
 func (r *MovieCreditRepository) FindByCreditID(ctx context.Context, creditID uint) (*models.MovieCredit, error) {
-	var credit models.MovieCredit
-	err := r.GetDB().WithContext(ctx).Preload("Actress").First(&credit, creditID).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("find movie credit %d: %w", creditID, ErrNotFound)
-		}
-		return nil, wrapDBErr("find", fmt.Sprintf("movie credit %d", creditID), err)
-	}
-	return &credit, nil
+	return findFirstNotFound[models.MovieCredit](r.GetDB().WithContext(ctx).Preload("Actress"), fmt.Sprintf("movie credit %d", creditID), creditID)
 }
 
 func (r *MovieCreditRepository) upsertDeferredTx(tx *gorm.DB, credit *models.MovieCredit) error {
@@ -136,37 +114,37 @@ func (r *MovieCreditRepository) mutateCreditRenderInputs(ctx context.Context, cr
 	})
 }
 
+func (r *MovieCreditRepository) updateCreditColumns(ctx context.Context, creditID uint, updates map[string]any) error {
+	return r.mutateCreditRenderInputs(ctx, creditID, func(tx *gorm.DB) error {
+		return tx.Model(&models.MovieCredit{}).Where("id = ?", creditID).Updates(updates).Error
+	})
+}
+
 // UpdateOverride sets the user-owned display override atomically.
 func (r *MovieCreditRepository) UpdateOverride(ctx context.Context, creditID uint, overrideName string, userOverride bool) error {
-	return r.mutateCreditRenderInputs(ctx, creditID, func(tx *gorm.DB) error {
-		return tx.Model(&models.MovieCredit{}).Where("id = ?", creditID).Updates(map[string]interface{}{
-			colOverrideName: overrideName, colUserOverride: userOverride, colOrigin: string(models.CreditOriginUser),
-		}).Error
+	return r.updateCreditColumns(ctx, creditID, map[string]any{
+		colOverrideName: overrideName, colUserOverride: userOverride, colOrigin: string(models.CreditOriginUser),
 	})
 }
 
 // UpdateSuppressed sets the user-owned suppression state atomically.
 func (r *MovieCreditRepository) UpdateSuppressed(ctx context.Context, creditID uint, suppressed bool) error {
-	return r.mutateCreditRenderInputs(ctx, creditID, func(tx *gorm.DB) error {
-		return tx.Model(&models.MovieCredit{}).Where("id = ?", creditID).Updates(map[string]interface{}{
-			colSuppressed: suppressed, colOrigin: string(models.CreditOriginUser),
-		}).Error
+	return r.updateCreditColumns(ctx, creditID, map[string]any{
+		colSuppressed: suppressed, colOrigin: string(models.CreditOriginUser),
 	})
 }
 
 // UpdateOrderPinned sets the user-owned cast order atomically.
 func (r *MovieCreditRepository) UpdateOrderPinned(ctx context.Context, creditID uint, orderIndex int, pinned bool) error {
-	return r.mutateCreditRenderInputs(ctx, creditID, func(tx *gorm.DB) error {
-		return tx.Model(&models.MovieCredit{}).Where("id = ?", creditID).Updates(map[string]interface{}{
-			colOrderIndex: orderIndex, colOrderPinned: pinned, colOrigin: string(models.CreditOriginUser),
-		}).Error
+	return r.updateCreditColumns(ctx, creditID, map[string]any{
+		colOrderIndex: orderIndex, colOrderPinned: pinned, colOrigin: string(models.CreditOriginUser),
 	})
 }
 
 // SetDisplayForceCanonical sets canonical display selection atomically.
 func (r *MovieCreditRepository) SetDisplayForceCanonical(ctx context.Context, creditID uint, forced bool) error {
-	return r.mutateCreditRenderInputs(ctx, creditID, func(tx *gorm.DB) error {
-		return tx.Model(&models.MovieCredit{}).Where("id = ?", creditID).Update("display_force_canonical", forced).Error
+	return r.updateCreditColumns(ctx, creditID, map[string]any{
+		colForceCanonical: forced,
 	})
 }
 

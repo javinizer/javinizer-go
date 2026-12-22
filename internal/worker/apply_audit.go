@@ -117,9 +117,7 @@ func (a applyAudit) warnings() []string {
 }
 
 func recordFileHistory(h models.History, repo database.HistoryRepositoryInterface) {
-	ctx, cancel := applyAuditCtx()
-	defer cancel()
-	recordHistory(ctx, repo, h)
+	recordHistoryWithCtx(repo, applyAuditCtx, h)
 }
 
 func (a applyAudit) history(status models.HistoryStatus, errMsg string) {
@@ -199,9 +197,7 @@ func auditOrganizePanic(inputs applyPhaseInputs, o applyFileOutcome) {
 	if inputs.HistoryRepo == nil || o.Cancelled || !o.Panic {
 		return
 	}
-	ctx, cancel := applyAuditCtx()
-	defer cancel()
-	recordHistory(ctx, inputs.HistoryRepo, models.History{
+	recordFileHistory(models.History{
 		MovieID:      o.MovieID,
 		BatchJobID:   jobIDPtr(inputs.JobID),
 		Operation:    models.HistoryOpOrganize,
@@ -209,5 +205,5 @@ func auditOrganizePanic(inputs applyPhaseInputs, o applyFileOutcome) {
 		Status:       models.HistoryStatusFailed,
 		ErrorMessage: o.PanicMsg,
 		DryRun:       o.DryRun,
-	})
+	}, inputs.HistoryRepo)
 }

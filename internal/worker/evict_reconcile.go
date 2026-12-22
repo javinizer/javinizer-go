@@ -2,48 +2,27 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/spf13/afero"
 
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/poster"
 )
 
 func (c *TempDirCleaner) reconcileEvictWitness(ctx context.Context, dir, jobID, wpath string) int {
-	data, err := afero.ReadFile(c.fs, wpath)
-	var w poster.EvictWitness
-	if err != nil || json.Unmarshal(data, &w) != nil || w.OldID == "" {
-		logging.Warnf("evict witness %s unreadable/corrupt — left in place", wpath)
-		return 0
-	}
-	if !poster.IsSafePosterFileID(w.OldID) {
-		logging.Warnf("evict witness %s carries an unsafe id — left in place", wpath)
-		return 0
-	}
-	if c.jobRepo == nil {
-		return 0
-	}
-	job, jerr := c.jobRepo.FindByID(ctx, jobID)
-	if jerr != nil {
-		logging.Warnf("evict reconcile: job %s lookup failed: %v — witness retained", jobID, jerr)
-		return 0
-	}
-	res, ok := arbitrateResults(job)
+	w, res, ok := loadWitnessForReconcile(c, ctx, jobID, wpath, "evict",
+		func(w *poster.EvictWitness) bool { return w.OldID != "" },
+		func(w *poster.EvictWitness) bool { return poster.IsSafePosterFileID(w.OldID) },
+		true,
+	)
 	if !ok {
 		return 0
 	}
 	committed := false
 	if w.FilePath != "" {
 		if r, ok := res[w.FilePath]; ok && r != nil && r.Movie != nil {
-			liveID := strings.TrimSpace(r.Movie.ID)
-			if liveID == "" {
-				liveID = strings.TrimSpace(r.FileMatchInfo.MovieID)
-			}
-			if strings.EqualFold(liveID, w.OldID) &&
+			if strings.EqualFold(effectiveResultMovieID(r), w.OldID) &&
 				effectivePosterSourceOf(r.Movie.Poster.PosterURL, r.Movie.Poster.CoverURL) == w.NewSourceURL {
 				committed = true
 			}
@@ -60,9 +39,9 @@ func (c *TempDirCleaner) reconcileEvictWitness(ctx context.Context, dir, jobID, 
 			}
 		}
 	}
-	failed := false
 	if committed {
-		for _, name := range []string{w.OldID + fullImageSuffix, w.OldID + jpgExtension} {
+		failed := false
+		for _, name := range posterPairNames(w.OldID) {
 			if rmErr := c.fs.Remove(filepath.Join(dir, name)); rmErr != nil && !os.IsNotExist(rmErr) {
 				failed = true
 				logging.Warnf("evict reconcile removal %s: %v", name, rmErr)
@@ -72,8 +51,7 @@ func (c *TempDirCleaner) reconcileEvictWitness(ctx context.Context, dir, jobID, 
 			return 0
 		}
 	}
-	if rmErr := c.fs.Remove(wpath); rmErr != nil && !os.IsNotExist(rmErr) {
-		logging.Warnf("evict witness sweep %s: %v", wpath, rmErr)
+	if !sweepWitnessFile(c.fs, wpath, "evict") {
 		return 0
 	}
 	return 1

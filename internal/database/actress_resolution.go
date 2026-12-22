@@ -34,33 +34,27 @@ func actressNameKey(a *models.Actress) string {
 	return ""
 }
 
-func findVerifiedByDMMIDTx(tx *gorm.DB, dmmID int) (*models.Actress, error) {
+func findActressByDMMIDTx(tx *gorm.DB, dmmID int, unverifiedOnly bool) (*models.Actress, error) {
 	if dmmID <= 0 {
 		return nil, gorm.ErrRecordNotFound
 	}
+	query := tx
+	if unverifiedOnly {
+		query = query.Where("verified = ?", false)
+	}
 	var found models.Actress
-	err := tx.First(&found, "dmm_id = ?", dmmID).Error
-	if err != nil {
+	if err := query.First(&found, "dmm_id = ?", dmmID).Error; err != nil {
 		return nil, err
 	}
 	return &found, nil
 }
 
+func findVerifiedByDMMIDTx(tx *gorm.DB, dmmID int) (*models.Actress, error) {
+	return findActressByDMMIDTx(tx, dmmID, false)
+}
+
 func findVerifiedByAliasTx(tx *gorm.DB, japaneseName, firstName, lastName string) ([]models.Actress, error) {
-	lookups := make([]string, 0, 3)
-	if ja := models.NormalizeActressNameKey(japaneseName); ja != "" {
-		lookups = append(lookups, ja)
-	}
-	if firstName != "" && lastName != "" {
-		lookups = append(lookups,
-			models.NormalizeActressNameKey(firstName+" "+lastName),
-			models.NormalizeActressNameKey(lastName+" "+firstName),
-		)
-	} else if first := models.NormalizeActressNameKey(firstName); first != "" {
-		lookups = append(lookups, first)
-	} else if last := models.NormalizeActressNameKey(lastName); last != "" {
-		lookups = append(lookups, last)
-	}
+	lookups := sortedCanonicalActressKeys(&models.Actress{JapaneseName: japaneseName, FirstName: firstName, LastName: lastName})
 	if len(lookups) == 0 {
 		return nil, nil
 	}
@@ -205,18 +199,9 @@ func findCandidateByNameEvidence(tx *gorm.DB, incoming *models.Actress, allowQua
 		if incoming.DMMID > 0 && candidate.DMMID > 0 && candidate.DMMID != incoming.DMMID {
 			continue
 		}
-		candidateKeys := candidateEvidenceKeys(candidate)
-		matched := false
-		for key := range incomingKeys {
-			if _, ok := candidateKeys[key]; ok {
-				matched = true
-				break
-			}
+		if keySetsOverlap(incomingKeys, candidateEvidenceKeys(candidate)) {
+			matches[candidate.ID] = *candidate
 		}
-		if !matched {
-			continue
-		}
-		matches[candidate.ID] = *candidate
 	}
 	if len(matches) > 1 {
 		return nil, fmt.Errorf("candidate name evidence matches %d preserved identities: %w", len(matches), ErrActressCandidateAmbiguous)
@@ -233,15 +218,7 @@ func findCandidateByNameEvidence(tx *gorm.DB, incoming *models.Actress, allowQua
 }
 
 func findCandidateByDMMIDTx(tx *gorm.DB, dmmID int) (*models.Actress, error) {
-	if dmmID <= 0 {
-		return nil, gorm.ErrRecordNotFound
-	}
-	var found models.Actress
-	err := tx.Where("verified = ? AND dmm_id = ?", false, dmmID).First(&found).Error
-	if err != nil {
-		return nil, err
-	}
-	return &found, nil
+	return findActressByDMMIDTx(tx, dmmID, true)
 }
 
 func resolveAmbiguousCandidateTx(tx *gorm.DB, scraped *models.Actress, nameKey string) (*models.Actress, error) {
@@ -250,23 +227,18 @@ func resolveAmbiguousCandidateTx(tx *gorm.DB, scraped *models.Actress, nameKey s
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, wrapDBErr("resolve candidate", fmt.Sprintf("dmm %d", scraped.DMMID), err)
 		}
-		if candidate != nil {
-			if !candidate.AmbiguityQuarantined {
-				if err := tx.Model(candidate).Update(colAmbiguityQuarantined, true).Error; err != nil {
-					return nil, wrapDBErr("quarantine candidate", fmt.Sprintf("dmm %d", scraped.DMMID), err)
-				}
-				candidate.AmbiguityQuarantined = true
+		if candidate == nil {
+			candidate, err = createCandidateTx(tx, scraped, "")
+			if err != nil {
+				return nil, err
 			}
-			return candidate, nil
 		}
-		candidate, err = createCandidateTx(tx, scraped, "")
-		if err != nil {
-			return nil, err
+		if !candidate.AmbiguityQuarantined {
+			if err := tx.Model(candidate).Update(colAmbiguityQuarantined, true).Error; err != nil {
+				return nil, wrapDBErr("quarantine candidate", fmt.Sprintf("dmm %d", scraped.DMMID), err)
+			}
+			candidate.AmbiguityQuarantined = true
 		}
-		if err := tx.Model(candidate).Update(colAmbiguityQuarantined, true).Error; err != nil {
-			return nil, wrapDBErr("quarantine candidate", fmt.Sprintf("dmm %d", scraped.DMMID), err)
-		}
-		candidate.AmbiguityQuarantined = true
 		return candidate, nil
 	}
 	if nameKey == "" {
@@ -412,26 +384,16 @@ func resolveActressIdentityDeferredTx(tx *gorm.DB, scraped *models.Actress, exac
 	nameKey := ""
 	if scraped.DMMID == 0 {
 		nameKey = actressNameKey(scraped)
-	}
-
-	if scraped.DMMID > 0 {
-		candidate, err := createCandidateTx(tx, scraped, "")
-		if err != nil {
-			return nil, ResolutionCandidateLinked, err
-		}
-		return candidate, ResolutionCandidateLinked, nil
-	}
-
-	if nameKey != "" {
-		candidate, err := findCandidateByNameEvidenceTx(tx, scraped)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ResolutionCandidateLinked, wrapDBErr("resolve candidate", nameKey, err)
-		}
-		if candidate != nil {
-			return candidate, ResolutionCandidateLinked, nil
+		if nameKey != "" {
+			candidate, err := findCandidateByNameEvidenceTx(tx, scraped)
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, ResolutionCandidateLinked, wrapDBErr("resolve candidate", nameKey, err)
+			}
+			if candidate != nil {
+				return candidate, ResolutionCandidateLinked, nil
+			}
 		}
 	}
-
 	candidate, err := createCandidateTx(tx, scraped, nameKey)
 	if err != nil {
 		return nil, ResolutionCandidateLinked, err

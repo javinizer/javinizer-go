@@ -33,40 +33,27 @@ func (r *ActressRepository) ProtectOfflineSyncName(ctx context.Context, id uint)
 }
 
 func applyConfirmedJapaneseNameTx(tx *gorm.DB, actor *models.Actress, name string) error {
-	contentIDs, err := movieContentIDsForActressesTx(tx, actor.ID)
-	if err != nil {
-		return err
-	}
-	before, err := captureMovieRenderSnapshotsTx(tx, contentIDs)
-	if err != nil {
-		return err
-	}
-	if err := tx.Model(&models.Actress{}).Where("id = ?", actor.ID).Update(colJapaneseName, name).Error; err != nil {
-		return err
-	}
-	if err := deleteActressTranslationsTx(tx, actor.ID); err != nil {
-		return err
-	}
-	if err := refreshIdentitySnapshotCreditsTx(tx, actor.ID, actor, actor.FirstName, actor.LastName, name); err != nil {
-		return err
-	}
-	if err := transitionActressCanonicalNamesTx(tx, actor.ID, actor); err != nil {
-		return err
-	}
-	if err := reconcileActressCollisionsTx(tx, actor.ID); err != nil {
-		return err
-	}
-	if err := recomputeActressCandidateQuarantineTx(tx); err != nil {
-		return err
-	}
-	var after models.Actress
-	if err := tx.First(&after, actor.ID).Error; err != nil {
-		return err
-	}
-	if !after.Verified || after.AmbiguityQuarantined || after.Origin != ActressOriginImport || after.DMMID != actor.DMMID {
-		return ErrActressSyncProtected
-	}
-	if err := invalidateChangedMovieRenderInputsTx(tx, before, contentIDs); err != nil {
+	if err := mutateActressRenderInputsTx(tx, []uint{actor.ID}, func() error {
+		if err := tx.Model(&models.Actress{}).Where("id = ?", actor.ID).Update(colJapaneseName, name).Error; err != nil {
+			return err
+		}
+		if err := finalizeActressIdentityTx(tx, actor.ID, actor, actor.FirstName, actor.LastName, name, actressFinalizeOpts{
+			refreshSnapshot:     true,
+			runTransition:       true,
+			reconcileCollision:  true,
+			recomputeQuarantine: true,
+		}); err != nil {
+			return err
+		}
+		var after models.Actress
+		if err := tx.First(&after, actor.ID).Error; err != nil {
+			return err
+		}
+		if !after.Verified || after.AmbiguityQuarantined || after.Origin != ActressOriginImport || after.DMMID != actor.DMMID {
+			return ErrActressSyncProtected
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	if err := restoreImportNameProvenanceTx(tx, actor.ID, importNamesManaged, actor.Origin); err != nil {
