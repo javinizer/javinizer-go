@@ -1,18 +1,3 @@
-/**
- * API Token Management (UI) full-stack spec.
- *
- * Ported from the legacy tests/e2e/ suite (mocked/real-mixed, now split into
- * suite: drives the /settings API Tokens section UI against the real e2emock
- * backend + real ApiTokenRepository + real SQLite. Auth is inherited from
- * the fullstack global-setup's storageState (no per-spec login).
- *
- * Complements token-api.spec.ts (which pins the /api/v1/tokens API contract
- * via APIRequestContext); this spec pins the UI: section expand, create
- * form, token list render, revoke/regenerate buttons, security-warning modal.
- *
- * afterEach cleans up any leftover test tokens via the UI so the suite stays
- * serial-safe against the single shared backend.
- */
 import { test, expect } from '@playwright/test';
 
 test.describe('API Token Management (UI)', () => {
@@ -40,9 +25,7 @@ test.describe('API Token Management (UI)', () => {
 					await page.waitForTimeout(500);
 				}
 			}
-		} catch {
-			/* cleanup */
-		}
+		} catch {}
 	});
 
 	test('create token with name appears in list', async ({ page }) => {

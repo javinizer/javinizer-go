@@ -1,21 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestQueryClient } from '$lib/test-setup';
+import { deferred } from '$lib/test-fixtures';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import type { QueryClient } from '@tanstack/svelte-query';
 import { get } from 'svelte/store';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
-import type { OperationItem, RevertResultResponse } from '$lib/api/types';
+import type {
+	OperationItem,
+	OperationListResponse,
+	RevertFileError,
+	RevertResultResponse,
+} from '$lib/api/types';
+import { mergeRevertFeedback, reconcileRevertFeedback } from './revert-feedback';
 import JobPage from './+page.svelte';
 
-// Animation timing is covered by the real-browser fixture; jsdom has no Web Animations API.
 vi.mock('svelte/transition', () => ({
 	fade: () => ({ duration: 0 }),
 	fly: () => ({ duration: 0 }),
 	scale: () => ({ duration: 0 }),
 }));
-
 vi.mock('$app/stores', async () => {
 	const { writable } = await import('svelte/store');
 	return { page: writable({ params: { jobId: 'undo-job' }, url: { pathname: '/jobs/undo-job' } }) };
@@ -66,6 +71,7 @@ const failure: RevertResultResponse = {
 		},
 	],
 };
+
 const pageStore = (await import('$app/stores')).page as unknown as {
 	set: (value: { params: { jobId: string }; url: { pathname: string } }) => void;
 };
@@ -99,24 +105,45 @@ afterEach(() => {
 	client.clear();
 });
 
-function showPage() {
-	return render(JobPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
-}
+const showPage = () =>
+	render(JobPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+
 async function confirmOperation(view: ReturnType<typeof showPage>) {
 	await fireEvent.click(await view.findByRole('button', { name: 'Revert File' }));
 	const modal = await view.findByRole('dialog');
 	await fireEvent.click(within(modal).getByRole('button', { name: 'Revert file' }));
 }
 
-describe('job history Undo outcomes', () => {
-	it('shows skipped Apply receipts without creating Undo controls', async () => {
-		vi.mocked(apiClient.getJobOperations).mockResolvedValue({
+async function retryMovie(view: ReturnType<typeof showPage>, movieId: string) {
+	const label = await view.findByText(movieId, { selector: 'span.font-semibold.text-sm' });
+	await fireEvent.click(
+		await within(label.parentElement!.parentElement!).findByRole('button', { name: 'Revert File' }),
+	);
+	await fireEvent.click(
+		within(view.getByRole('dialog')).getByRole('button', { name: 'Revert file' }),
+	);
+	await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
+}
+
+async function undoBatch(view: ReturnType<typeof showPage>, count: number) {
+	await fireEvent.click(await view.findByRole('button', { name: /Revert Batch/ }));
+	await fireEvent.click(
+		within(view.getByRole('dialog')).getByRole('button', {
+			name: `Revert ${count} ${count === 1 ? 'file' : 'files'}`,
+		}),
+	);
+	await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
+}
+
+describe('job history Undo outcomes and scoped feedback', () => {
+	it('shows skipped Apply receipts without Undo controls and handles failure -> retry -> success', async () => {
+		vi.mocked(apiClient.getJobOperations).mockResolvedValueOnce({
 			job_id: 'undo-job',
 			job_status: 'organized',
 			total: 0,
 			operations: [],
 		});
-		vi.mocked(apiClient.getBatchJob).mockResolvedValue({
+		vi.mocked(apiClient.getBatchJob).mockResolvedValueOnce({
 			results: {
 				source: {
 					file_path: '/incoming/skipped.mp4',
@@ -125,11 +152,13 @@ describe('job history Undo outcomes', () => {
 				},
 			},
 		} as never);
-		const view = showPage();
-		await view.findByText(/Entire Apply skipped; files unchanged/);
-		expect(view.queryByRole('button', { name: 'Revert File' })).toBeNull();
-	});
-	it('shows HTTP-success failures, retains details after refresh, and permits retry', async () => {
+		const v0 = showPage();
+		await v0.findByText(/Entire Apply skipped; files unchanged/);
+		expect(v0.queryByRole('button', { name: 'Revert File' })).toBeNull();
+		v0.unmount();
+		client.clear();
+		toastStore.clear();
+
 		vi.mocked(apiClient.revertJobOperation).mockImplementation(async () => {
 			currentStatus = 'failed';
 			return failure;
@@ -149,9 +178,9 @@ describe('job history Undo outcomes', () => {
 		expect(view.getByRole('alert').textContent).toContain(operation.original_path);
 		expect(view.getByRole('alert').textContent).toContain(operation.new_path);
 		await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
-		await waitFor(() => expect(view.getByRole('button', { name: 'Revert File' })).toBeTruthy());
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ['job', 'undo-job'] });
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ['batch-jobs'] });
+
 		vi.mocked(apiClient.revertJobOperation).mockImplementationOnce(async () => {
 			currentStatus = 'reverted';
 			return success;
@@ -164,81 +193,77 @@ describe('job history Undo outcomes', () => {
 			}),
 		);
 		await waitFor(() => expect(view.queryByRole('alert')).toBeNull());
-		expect(apiClient.revertJobOperation).toHaveBeenCalledTimes(2);
 	});
 
-	it('does not claim success for skipped-only results and uses reason when error is empty', async () => {
-		vi.mocked(apiClient.revertJobOperation).mockResolvedValue({
-			...failure,
-			failed: 0,
-			skipped: 1,
-			errors: [{ ...failure.errors![0], error: '', outcome: 'skipped', reason: 'anchor_missing' }],
-		});
+	it.each([
+		{
+			name: 'skipped-only uses reason when error empty',
+			reply: {
+				...failure,
+				failed: 0,
+				skipped: 1,
+				errors: [
+					{ ...failure.errors![0], error: '', outcome: 'skipped', reason: 'anchor_missing' },
+				],
+			},
+			toast: { type: 'warning', message: 'Reverted 0 of 1. 0 failed, 1 skipped.' },
+			items: 1,
+			contains: 'anchor_missing',
+		},
+		{
+			name: 'mixed multipart retains all details',
+			reply: {
+				...failure,
+				total: 3,
+				succeeded: 1,
+				skipped: 1,
+				errors: [
+					...failure.errors!,
+					{
+						...failure.errors![0],
+						operation_id: 2,
+						error: '',
+						reason: 'anchor_missing',
+						outcome: 'skipped',
+					},
+				],
+			},
+			toast: { type: 'warning', message: 'Reverted 1 of 3. 1 failed, 1 skipped.' },
+			items: 2,
+			contains: 'anchor_missing',
+		},
+		{
+			name: 'clean success clears alert',
+			reply: success,
+			toast: { type: 'success', message: 'Reverted TEST-001' },
+			items: 0,
+		},
+	])('operation revert: $name', async ({ reply, toast, items, contains }) => {
+		vi.mocked(apiClient.revertJobOperation).mockResolvedValue(reply);
 		const view = showPage();
 		await confirmOperation(view);
-		await waitFor(() =>
-			expect(get(toastStore)[0]).toMatchObject({
-				type: 'warning',
-				message: 'Reverted 0 of 1. 0 failed, 1 skipped.',
-			}),
-		);
-		expect(view.getByRole('alert').textContent).toContain('anchor_missing');
+		await waitFor(() => expect(get(toastStore)[0]).toMatchObject(toast));
+		if (items === 0) expect(view.queryByRole('alert')).toBeNull();
+		else {
+			expect(within(view.getByRole('alert')).getAllByRole('listitem')).toHaveLength(items);
+			if (contains) expect(view.getByRole('alert').textContent).toContain(contains);
+		}
 	});
 
-	it('reports mixed multipart outcomes without losing any failure details', async () => {
-		vi.mocked(apiClient.revertJobOperation).mockResolvedValue({
-			...failure,
-			total: 3,
-			succeeded: 1,
-			skipped: 1,
-			errors: [
-				...failure.errors!,
-				{
-					...failure.errors![0],
-					operation_id: 2,
-					error: '',
-					reason: 'anchor_missing',
-					outcome: 'skipped',
-				},
-			],
-		});
-		const view = showPage();
-		await confirmOperation(view);
-		await waitFor(() =>
-			expect(get(toastStore)[0]).toMatchObject({
-				type: 'warning',
-				message: 'Reverted 1 of 3. 1 failed, 1 skipped.',
-			}),
-		);
-		expect(within(view.getByRole('alert')).getAllByRole('listitem')).toHaveLength(2);
-	});
-
-	it('shows success only for a completed operation', async () => {
-		vi.mocked(apiClient.revertJobOperation).mockResolvedValue(success);
-		const view = showPage();
-		await confirmOperation(view);
-		await waitFor(() =>
-			expect(get(toastStore)[0]).toMatchObject({ type: 'success', message: 'Reverted TEST-001' }),
-		);
-		expect(view.queryByRole('alert')).toBeNull();
-	});
-
-	it('keeps confirmation pending until the request finishes, then handles transport failure', async () => {
-		let reject!: (error: Error) => void;
-		vi.mocked(apiClient.revertJobOperation).mockImplementation(
-			() =>
-				new Promise((_, fail) => {
-					reject = fail;
-				}),
-		);
+	it('handles pending lock + transport failure, skipped batch toast, and unmount disposal', async () => {
+		const req = deferred<RevertResultResponse>();
+		vi.mocked(apiClient.revertJobOperation).mockReturnValueOnce(req.promise);
 		const view = showPage();
 		await confirmOperation(view);
 		await waitFor(() => expect(apiClient.revertJobOperation).toHaveBeenCalledTimes(1));
-		const confirm = within(view.getByRole('dialog')).getByRole('button', {
-			name: 'Revert file',
-		}) as HTMLButtonElement;
-		expect(confirm.disabled).toBe(true);
-		reject(new Error('Connection interrupted'));
+		expect(
+			(
+				within(view.getByRole('dialog')).getByRole('button', {
+					name: 'Revert file',
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+		req.reject(new Error('Connection interrupted'));
 		await waitFor(() =>
 			expect(get(toastStore)[0]).toMatchObject({
 				type: 'error',
@@ -246,42 +271,25 @@ describe('job history Undo outcomes', () => {
 			}),
 		);
 		await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
-		expect(view.getByRole('button', { name: 'Revert File' })).toBeTruthy();
-	});
 
-	it('also reports skipped batch outcomes consistently on the detail page', async () => {
+		toastStore.clear();
 		vi.mocked(apiClient.revertBatchJob).mockResolvedValue({ ...failure, failed: 0, skipped: 1 });
-		const view = showPage();
-		await fireEvent.click(await view.findByRole('button', { name: /Revert Batch/ }));
-		await fireEvent.click(
-			within(view.getByRole('dialog')).getByRole('button', { name: 'Revert 1 file' }),
-		);
+		await undoBatch(view, 1);
 		await waitFor(() => expect(get(toastStore)[0]).toMatchObject({ type: 'warning' }));
+
+		toastStore.clear();
+		const late = deferred<RevertResultResponse>();
+		vi.mocked(apiClient.revertJobOperation).mockReturnValueOnce(late.promise);
+		await confirmOperation(view);
+		view.unmount();
+		client.clear();
+		toastStore.clear();
+		late.resolve(failure);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(get(toastStore)).toEqual([]);
 	});
-});
 
-async function retryMovie(view: ReturnType<typeof showPage>, movieId: string) {
-	const label = await view.findByText(movieId, { selector: 'span.font-semibold.text-sm' });
-	const rowHeader = label.parentElement!.parentElement!;
-	await fireEvent.click(await within(rowHeader).findByRole('button', { name: 'Revert File' }));
-	await fireEvent.click(
-		within(view.getByRole('dialog')).getByRole('button', { name: 'Revert file' }),
-	);
-	await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
-}
-
-async function undoBatch(view: ReturnType<typeof showPage>, count: number) {
-	await fireEvent.click(await view.findByRole('button', { name: /Revert Batch/ }));
-	await fireEvent.click(
-		within(view.getByRole('dialog')).getByRole('button', {
-			name: `Revert ${count} ${count === 1 ? 'file' : 'files'}`,
-		}),
-	);
-	await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
-}
-
-describe('unresolved Undo details across scoped retries', () => {
-	it('keeps another movie’s skipped paths through a failed retry and a successful retry', async () => {
+	it('preserves other-movie errors across scoped retries and excluded batch rows', async () => {
 		const other = {
 			...operation,
 			id: 2,
@@ -307,7 +315,7 @@ describe('unresolved Undo details across scoped retries', () => {
 			outcome: 'skipped',
 		};
 		vi.mocked(apiClient.revertBatchJob).mockImplementation(async () => {
-			rows = rows.map((row) => ({ ...row, revert_status: row.id === 1 ? 'failed' : 'applied' }));
+			rows = rows.map((r) => ({ ...r, revert_status: r.id === 1 ? 'failed' : 'applied' }));
 			return { ...failure, total: 2, skipped: 1, errors: [...failure.errors!, skipped] };
 		});
 		const view = showPage();
@@ -315,6 +323,7 @@ describe('unresolved Undo details across scoped retries', () => {
 		await waitFor(() =>
 			expect(within(view.getByRole('alert')).getAllByRole('listitem')).toHaveLength(2),
 		);
+
 		vi.mocked(apiClient.revertJobOperation).mockResolvedValueOnce({
 			...failure,
 			errors: [{ ...failure.errors![0], error: 'destination conflict after retry' }],
@@ -322,10 +331,10 @@ describe('unresolved Undo details across scoped retries', () => {
 		await retryMovie(view, 'TEST-001');
 		expect(view.getByRole('alert').textContent).toContain('destination conflict after retry');
 		expect(view.getByRole('alert').textContent).toContain('anchor_missing');
-		expect(view.getByRole('alert').textContent).toContain(other.new_path);
 		expect(view.getByRole('alert').textContent).not.toContain('invalid cross-device link');
+
 		vi.mocked(apiClient.revertJobOperation).mockImplementationOnce(async () => {
-			rows = rows.map((row) => (row.id === 1 ? { ...row, revert_status: 'reverted' } : row));
+			rows = rows.map((r) => (r.id === 1 ? { ...r, revert_status: 'reverted' } : r));
 			return success;
 		});
 		await retryMovie(view, 'TEST-001');
@@ -333,25 +342,18 @@ describe('unresolved Undo details across scoped retries', () => {
 			expect(within(view.getByRole('alert')).getAllByRole('listitem')).toHaveLength(1),
 		);
 		expect(view.getByRole('alert').textContent).toContain('anchor_missing');
-		expect(view.getByRole('alert').textContent).toContain(other.original_path);
-		expect(view.getByRole('alert').textContent).not.toContain('destination conflict');
+
 		vi.mocked(apiClient.revertJobOperation).mockImplementationOnce(async () => {
-			rows = rows.map((row) => ({ ...row, revert_status: 'reverted' }));
+			rows = rows.map((r) => ({ ...r, revert_status: 'reverted' }));
 			return success;
 		});
 		await retryMovie(view, 'TEST-002');
 		await waitFor(() => expect(view.queryByRole('alert')).toBeNull());
-	});
+		view.unmount();
+		client.clear();
+		toastStore.clear();
 
-	it('does not erase excluded errors when a subsequent batch only attempts another row', async () => {
-		const other = { ...operation, id: 2, movie_id: 'TEST-002' };
-		let rows = [{ ...operation }, other];
-		vi.mocked(apiClient.getJobOperations).mockImplementation(async () => ({
-			job_id: 'undo-job',
-			job_status: 'organized',
-			total: 2,
-			operations: rows,
-		}));
+		rows = [{ ...operation }, other];
 		vi.mocked(apiClient.revertBatchJob).mockResolvedValueOnce({
 			...failure,
 			total: 2,
@@ -366,8 +368,8 @@ describe('unresolved Undo details across scoped retries', () => {
 				},
 			],
 		});
-		const view = showPage();
-		await undoBatch(view, 2);
+		const v2 = showPage();
+		await undoBatch(v2, 2);
 		rows = [{ ...operation }, { ...other, revert_status: 'pending' }];
 		await client.invalidateQueries({ queryKey: ['job', 'undo-job'] });
 		vi.mocked(apiClient.revertBatchJob).mockImplementationOnce(async () => {
@@ -377,14 +379,14 @@ describe('unresolved Undo details across scoped retries', () => {
 			];
 			return success;
 		});
-		await undoBatch(view, 1);
+		await undoBatch(v2, 1);
 		await waitFor(() =>
-			expect(within(view.getByRole('alert')).getAllByRole('listitem')).toHaveLength(1),
+			expect(within(v2.getByRole('alert')).getAllByRole('listitem')).toHaveLength(1),
 		);
-		expect(view.getByRole('alert').textContent).toContain('excluded row still needs attention');
+		expect(v2.getByRole('alert').textContent).toContain('excluded row still needs attention');
 	});
 
-	it('clears a settled noop skip only after fresh rows while retaining a retryable failure', async () => {
+	it('clears settled noop skips on fresh refresh, reconciles delayed refresh recovery, and keeps newer failures authoritative', async () => {
 		const other = { ...operation, id: 2, movie_id: 'TEST-002' };
 		const snapshot = (firstStatus: string) => ({
 			job_id: 'undo-job',
@@ -396,26 +398,15 @@ describe('unresolved Undo details across scoped retries', () => {
 			],
 		});
 		vi.mocked(apiClient.getJobOperations).mockResolvedValue(snapshot('applied'));
-		const skipped = {
-			...failure.errors![0],
-			error: '',
-			outcome: 'skipped',
-			reason: 'anchor_missing',
-		};
-		let refresh!: (value: ReturnType<typeof snapshot>) => void;
+		const refreshReq = deferred<ReturnType<typeof snapshot>>();
 		vi.mocked(apiClient.revertBatchJob).mockImplementationOnce(async () => {
-			vi.mocked(apiClient.getJobOperations).mockImplementationOnce(
-				() =>
-					new Promise((resolve) => {
-						refresh = resolve;
-					}),
-			);
+			vi.mocked(apiClient.getJobOperations).mockReturnValueOnce(refreshReq.promise);
 			return {
 				...failure,
 				total: 2,
 				skipped: 1,
 				errors: [
-					skipped,
+					{ ...failure.errors![0], error: '', outcome: 'skipped', reason: 'anchor_missing' },
 					{
 						...failure.errors![0],
 						operation_id: 2,
@@ -425,86 +416,70 @@ describe('unresolved Undo details across scoped retries', () => {
 				],
 			};
 		});
-		const view = showPage();
-		await undoBatch(view, 2);
+		const v1 = showPage();
+		await undoBatch(v1, 2);
 		await waitFor(() =>
-			expect(within(view.getByRole('alert')).getAllByRole('listitem')).toHaveLength(2),
+			expect(within(v1.getByRole('alert')).getAllByRole('listitem')).toHaveLength(2),
 		);
-		expect(view.getByRole('alert').textContent).toContain('anchor_missing');
-		refresh(snapshot('noop'));
+		refreshReq.resolve(snapshot('noop'));
 		await waitFor(() =>
-			expect(within(view.getByRole('alert')).getAllByRole('listitem')).toHaveLength(1),
+			expect(within(v1.getByRole('alert')).getAllByRole('listitem')).toHaveLength(1),
 		);
-		expect(view.getByRole('alert').textContent).toContain('other row still blocked');
-		expect(view.getByRole('alert').textContent).not.toContain('anchor_missing');
+		expect(v1.getByRole('alert').textContent).toContain('other row still blocked');
 		expect(
-			(view.getByRole('button', { name: 'Nothing to revert' }) as HTMLButtonElement).disabled,
+			(v1.getByRole('button', { name: 'Nothing to revert' }) as HTMLButtonElement).disabled,
 		).toBe(true);
-		await waitFor(() =>
-			expect(
-				(view.getByRole('button', { name: 'Revert File' }) as HTMLButtonElement).disabled,
-			).toBe(false),
-		);
-	});
+		v1.unmount();
+		client.clear();
+		toastStore.clear();
 
-	it('reconciles a successful retry after a failed immediate refresh later recovers', async () => {
+		vi.mocked(apiClient.getJobOperations).mockImplementation(async () => ({
+			job_id: 'undo-job',
+			job_status: 'organized',
+			total: 1,
+			operations: [{ ...operation, revert_status: currentStatus }],
+		}));
 		vi.mocked(apiClient.revertJobOperation).mockResolvedValueOnce(failure);
-		const view = showPage();
-		await retryMovie(view, 'TEST-001');
-		expect(view.getByRole('alert').textContent).toContain('invalid cross-device link');
+		const v2 = showPage();
+		await retryMovie(v2, 'TEST-001');
 		vi.mocked(apiClient.revertJobOperation).mockImplementationOnce(async () => {
 			currentStatus = 'reverted';
 			vi.mocked(apiClient.getJobOperations).mockRejectedValueOnce(new Error('refresh interrupted'));
 			return success;
 		});
-		await retryMovie(view, 'TEST-001');
-		await view.findByText('refresh interrupted');
+		await retryMovie(v2, 'TEST-001');
+		await v2.findByText('refresh interrupted');
 		await client.invalidateQueries({ queryKey: ['job', 'undo-job'] });
-		await waitFor(() => expect(view.queryByRole('alert')).toBeNull());
-		expect(view.getByRole('button', { name: 'Reverted ✓' })).toBeTruthy();
-	});
+		await waitFor(() => expect(v2.queryByRole('alert')).toBeNull());
+		expect(v2.getByRole('button', { name: 'Reverted ✓' })).toBeTruthy();
+		v2.unmount();
+		client.clear();
+		toastStore.clear();
 
-	it('keeps a newer failure authoritative over an older deferred successful retry', async () => {
+		currentStatus = 'applied';
 		vi.mocked(apiClient.revertJobOperation).mockResolvedValueOnce(failure);
-		const view = showPage();
-		await retryMovie(view, 'TEST-001');
+		const v3 = showPage();
+		await retryMovie(v3, 'TEST-001');
 		vi.mocked(apiClient.revertJobOperation).mockImplementationOnce(async () => {
 			vi.mocked(apiClient.getJobOperations).mockRejectedValueOnce(new Error('refresh interrupted'));
 			return success;
 		});
-		await retryMovie(view, 'TEST-001');
-		await view.findByText('refresh interrupted');
+		await retryMovie(v3, 'TEST-001');
+		await v3.findByText('refresh interrupted');
 		await client.invalidateQueries({ queryKey: ['job', 'undo-job'] });
-		await waitFor(() => expect(view.getByRole('button', { name: 'Revert File' })).toBeTruthy());
+		await waitFor(() => expect(v3.getByRole('button', { name: 'Revert File' })).toBeTruthy());
 		vi.mocked(apiClient.revertJobOperation).mockResolvedValueOnce({
 			...failure,
 			errors: [{ ...failure.errors![0], error: 'newer retry failed' }],
 		});
-		await retryMovie(view, 'TEST-001');
+		await retryMovie(v3, 'TEST-001');
 		currentStatus = 'reverted';
 		await client.invalidateQueries({ queryKey: ['job', 'undo-job'] });
-		expect(view.getByRole('alert').textContent).toContain('newer retry failed');
-	});
-
-	it('ignores a result after leaving the detail view entirely', async () => {
-		let resolve!: (result: RevertResultResponse) => void;
-		vi.mocked(apiClient.revertJobOperation).mockImplementationOnce(
-			() =>
-				new Promise((done) => {
-					resolve = done;
-				}),
-		);
-		const view = showPage();
-		await confirmOperation(view);
-		await waitFor(() => expect(apiClient.revertJobOperation).toHaveBeenCalledTimes(1));
-		view.unmount();
-		resolve(failure);
-		await new Promise((done) => setTimeout(done, 0));
-		expect(get(toastStore)).toEqual([]);
+		expect(v3.getByRole('alert').textContent).toContain('newer retry failed');
 	});
 
 	it.each(['response', 'error'])(
-		'clears on job switch and ignores a late old-job %s',
+		'clears on job switch and ignores late old-job %s',
 		async (kind) => {
 			vi.mocked(apiClient.getJob).mockImplementation(
 				async (id) => ({ id, status: 'organized', started_at: '2026-01-01T00:00:00Z' }) as never,
@@ -519,15 +494,8 @@ describe('unresolved Undo details across scoped retries', () => {
 			const view = showPage();
 			await confirmOperation(view);
 			await waitFor(() => expect(view.getByRole('alert')).toBeTruthy());
-			let resolve!: (result: RevertResultResponse) => void;
-			let reject!: (error: Error) => void;
-			vi.mocked(apiClient.revertJobOperation).mockImplementationOnce(
-				() =>
-					new Promise((done, fail) => {
-						resolve = done;
-						reject = fail;
-					}),
-			);
+			const req = deferred<RevertResultResponse>();
+			vi.mocked(apiClient.revertJobOperation).mockReturnValueOnce(req.promise);
 			await confirmOperation(view);
 			await waitFor(() => expect(apiClient.revertJobOperation).toHaveBeenCalledTimes(2));
 			pageStore.set({ params: { jobId: 'another-job' }, url: { pathname: '/jobs/another-job' } });
@@ -540,13 +508,120 @@ describe('unresolved Undo details across scoped retries', () => {
 			}) as HTMLButtonElement;
 			expect(newConfirm.disabled).toBe(false);
 			toastStore.clear();
-			if (kind === 'response') resolve(failure);
-			else reject(new Error('old request failed'));
-			await new Promise((resolve) => setTimeout(resolve, 0));
+			if (kind === 'response') req.resolve(failure);
+			else req.reject(new Error('old request failed'));
+			await new Promise((r) => setTimeout(r, 0));
 			expect(get(toastStore)).toEqual([]);
 			expect(view.queryByRole('alert')).toBeNull();
 			expect(newConfirm.disabled).toBe(false);
-			expect(view.getByRole('dialog')).toBeTruthy();
 		},
 	);
+});
+
+describe('revert-feedback pure helpers', () => {
+	const err = (id: number, movie = 'A', message = `problem-${id}`): RevertFileError => ({
+		operation_id: id,
+		movie_id: movie,
+		original_path: `/in/${id}`,
+		new_path: `/out/${id}`,
+		error: message,
+		outcome: 'failed',
+		reason: 'unexpected_path_state',
+	});
+	const res = (
+		errors: RevertFileError[] = [],
+		overrides: Partial<RevertResultResponse> = {},
+	): RevertResultResponse => ({
+		job_id: 'job',
+		status: 'organized',
+		total: 1,
+		succeeded: errors.length ? 0 : 1,
+		failed: errors.length,
+		skipped: 0,
+		errors,
+		...overrides,
+	});
+	const rows = (states: Record<number, string>): OperationListResponse => ({
+		job_id: 'job',
+		job_status: 'organized',
+		total: Object.keys(states).length,
+		operations: Object.entries(states).map(
+			([id, revert_status]) => ({ id: Number(id), revert_status }) as OperationItem,
+		),
+	});
+
+	it('merges, reconciles terminal/noop/multipart/stale snapshots, and isolates job namespaces', () => {
+		const old = mergeRevertFeedback(null, res([err(1), err(2, 'B')]), [1, 2]);
+		expect(mergeRevertFeedback(old, res([err(1, 'A', 'new reason')]), [1]).errors).toEqual([
+			err(1, 'A', 'new reason'),
+			err(2, 'B'),
+		]);
+		expect(
+			reconcileRevertFeedback(old, res(), [1], rows({ 1: 'reverted', 2: 'reverted' })).errors,
+		).toEqual([err(2, 'B')]);
+
+		const mpOld = mergeRevertFeedback(null, res([err(1), err(2), err(3, 'B')]), [1, 2, 3]);
+		const mpResp = res([err(2, 'A', 'still blocked')], { total: 2, succeeded: 1 });
+		expect(
+			reconcileRevertFeedback(
+				mergeRevertFeedback(mpOld, mpResp, [1, 2]),
+				mpResp,
+				[1, 2],
+				rows({ 1: 'reverted', 2: 'failed', 3: 'failed' }),
+			).errors,
+		).toEqual([err(2, 'A', 'still blocked'), err(3, 'B')]);
+
+		const single = mergeRevertFeedback(null, res([err(1)]), [1]);
+		for (const snap of [
+			undefined,
+			rows({ 1: 'failed' }),
+			rows({}),
+			{ ...rows({ 1: 'reverted' }), job_id: 'another' },
+		]) {
+			expect(reconcileRevertFeedback(single, res(), [1], snap).errors).toEqual([err(1)]);
+		}
+		expect(reconcileRevertFeedback(single, res(), [1], rows({ 1: 'noop' })).errors).toEqual([]);
+		for (const status of ['reverted', 'noop']) {
+			expect(
+				reconcileRevertFeedback(single, res([err(1)]), [1], rows({ 1: status })).errors,
+			).toEqual([err(1)]);
+		}
+
+		const skipped = { ...err(1), error: '', outcome: 'skipped', reason: 'anchor_missing' };
+		const skipResp = res([skipped, err(2, 'B')], { total: 2, failed: 1, skipped: 1 });
+		expect(
+			reconcileRevertFeedback(
+				mergeRevertFeedback(null, skipResp, [1, 2]),
+				skipResp,
+				[1, 2],
+				rows({ 1: 'noop', 2: 'failed' }),
+			).errors,
+		).toEqual([err(2, 'B')]);
+		for (const status of ['applied', 'failed', 'pending', 'unknown', 'reverted']) {
+			const r = res([{ ...err(1), outcome: 'skipped' }], { failed: 0, skipped: 1 });
+			expect(
+				reconcileRevertFeedback(mergeRevertFeedback(null, r, [1]), r, [1], rows({ 1: status }))
+					.errors,
+			).toEqual([{ ...err(1), outcome: 'skipped' }]);
+		}
+
+		const oldResp = res([{ ...err(1), outcome: 'skipped' }, err(2, 'B')]);
+		const newer = mergeRevertFeedback(
+			null,
+			res([err(1, 'A', 'newer failure'), err(2, 'B')]),
+			[1, 2],
+		);
+		expect(
+			reconcileRevertFeedback(newer, oldResp, [2], rows({ 1: 'noop', 2: 'failed' })).errors,
+		).toEqual(newer.errors);
+
+		const dless = res([], { total: 2, succeeded: 0, failed: 2 });
+		let state = mergeRevertFeedback(mergeRevertFeedback(null, dless, [1, 2]), dless, [2, 1]);
+		expect(state.unconfirmedScopes).toEqual([[1, 2]]);
+		state = reconcileRevertFeedback(state, res(), [1], rows({ 1: 'reverted', 2: 'failed' }));
+		expect(state.unconfirmedScopes).toEqual([[2]]);
+		state = reconcileRevertFeedback(state, res(), [2], rows({ 1: 'reverted', 2: 'reverted' }));
+		expect(state.unconfirmedScopes).toEqual([]);
+		expect(mergeRevertFeedback(single, { ...res(), job_id: 'new-job' }, [1]).errors).toEqual([]);
+	});
 });

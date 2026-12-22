@@ -7,7 +7,10 @@ function batchDetailPattern(jobId: string): RegExp {
 	return new RegExp(`/api/v1/batch/${jobId.replaceAll('-', '\\-')}\\?include_data=true`);
 }
 
-test('times out a held review request and retries successfully without restart', async ({ page, request }) => {
+test('times out a held review request and retries successfully without restart', async ({
+	page,
+	request,
+}) => {
 	await loginAgainstRealBackend(request);
 	const movieId = 'GOOD-913';
 	const fileName = `${movieId}.mp4`;
@@ -33,9 +36,7 @@ test('times out a held review request and retries successfully without restart',
 		}
 		try {
 			await route.continue();
-		} catch {
-			// The first request is expected to be aborted by the client timeout.
-		}
+		} catch {}
 	});
 
 	try {

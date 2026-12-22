@@ -38,7 +38,9 @@ function makeOp(revert_status: string, overrides: Partial<OperationItem> = {}): 
 
 function findButton(container: HTMLElement, text: string): HTMLButtonElement | null {
 	const buttons = Array.from(container.querySelectorAll('button'));
-	return (buttons.find((b) => b.textContent?.includes(text)) as HTMLButtonElement | undefined) ?? null;
+	return (
+		(buttons.find((b) => b.textContent?.includes(text)) as HTMLButtonElement | undefined) ?? null
+	);
 }
 
 describe('OperationRow revert action gating (codex P2, PR #241 F2)', () => {
@@ -77,26 +79,32 @@ describe('OperationRow revert action gating (codex P2, PR #241 F2)', () => {
 		expect(onRevert).toHaveBeenCalledWith('ABC-123');
 	});
 
-	it.each(['applied', 'failed'])('hides the revert action for a %s row when policy disables revert', (status) => {
-		const onRevert = vi.fn();
-		const { container } = render(OperationRow, {
-			operation: makeOp(status),
-			onRevert,
-			revertible: false,
-		});
+	it.each(['applied', 'failed'])(
+		'hides the revert action for a %s row when policy disables revert',
+		(status) => {
+			const onRevert = vi.fn();
+			const { container } = render(OperationRow, {
+				operation: makeOp(status),
+				onRevert,
+				revertible: false,
+			});
 
-		expect(findButton(container, 'Revert File')).toBeNull();
-		expect(onRevert).not.toHaveBeenCalled();
-	});
+			expect(findButton(container, 'Revert File')).toBeNull();
+			expect(onRevert).not.toHaveBeenCalled();
+		},
+	);
 
-	it.each(['applied', 'failed'])('hides the revert action for a %s row without a handler', (status) => {
-		const { container } = render(OperationRow, {
-			operation: makeOp(status),
-			revertible: true,
-		});
+	it.each(['applied', 'failed'])(
+		'hides the revert action for a %s row without a handler',
+		(status) => {
+			const { container } = render(OperationRow, {
+				operation: makeOp(status),
+				revertible: true,
+			});
 
-		expect(findButton(container, 'Revert File')).toBeNull();
-	});
+			expect(findButton(container, 'Revert File')).toBeNull();
+		},
+	);
 
 	it('classifies a noop row as terminal + non-revertible — no revert action, even when the job allows revert', () => {
 		const onRevert = vi.fn();
@@ -106,9 +114,6 @@ describe('OperationRow revert action gating (codex P2, PR #241 F2)', () => {
 			revertible: true,
 		});
 
-		// The pre-F2 bug: noop rows rendered as success WITH a live revert
-		// button whose click reported success while the server returned an
-		// empty result.
 		expect(findButton(container, 'Revert File')).toBeNull();
 
 		const noopBtn = findButton(container, 'Nothing to revert');
@@ -120,8 +125,6 @@ describe('OperationRow revert action gating (codex P2, PR #241 F2)', () => {
 	it('keeps noop terminal when the row was one of several in the batch (noop stays noop after refresh)', () => {
 		const onRevert = vi.fn();
 		const { container } = render(OperationRow, {
-			// Server leaves revoked noop rows at 'noop' forever (revertLog
-			// finalize) — the row must not flip back to a success + action.
 			operation: makeOp('noop', { new_path: '' }),
 			onRevert,
 			revertible: true,
@@ -145,17 +148,20 @@ describe('OperationRow revert action gating (codex P2, PR #241 F2)', () => {
 		expect(revertedBtn?.disabled).toBe(true);
 	});
 
-	it.each(['applied', 'failed'])('disables the %s row action while a revert is in flight', (status) => {
-		const { container } = render(OperationRow, {
-			operation: makeOp(status),
-			onRevert: vi.fn(),
-			reverting: true,
-			revertible: true,
-		});
+	it.each(['applied', 'failed'])(
+		'disables the %s row action while a revert is in flight',
+		(status) => {
+			const { container } = render(OperationRow, {
+				operation: makeOp(status),
+				onRevert: vi.fn(),
+				reverting: true,
+				revertible: true,
+			});
 
-		const btn = findButton(container, 'Reverting...');
-		expect(btn).toBeTruthy();
-		expect(btn?.disabled).toBe(true);
-		expect(findButton(container, 'Revert File')).toBeNull();
-	});
+			const btn = findButton(container, 'Reverting...');
+			expect(btn).toBeTruthy();
+			expect(btn?.disabled).toBe(true);
+			expect(findButton(container, 'Revert File')).toBeNull();
+		},
+	);
 });

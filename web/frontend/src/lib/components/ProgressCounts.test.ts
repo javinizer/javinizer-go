@@ -9,7 +9,6 @@ import ProgressModal from './ProgressModal.svelte';
 import BackgroundJobIndicator from './BackgroundJobIndicator.svelte';
 import HomePage from '../../routes/+page.svelte';
 
-// Icons are presentational only; avoid compiling the entire icon catalog here.
 vi.mock('lucide-svelte', () => ({
 	Activity: () => {},
 	ArrowRight: () => {},
@@ -37,8 +36,6 @@ vi.mock('lucide-svelte', () => ({
 	ChevronRight: () => {},
 }));
 
-// Feed the real rendered consumers a controlled store snapshot. Neither the
-// authoritative-count selector nor the production progress arithmetic is mocked.
 vi.mock('$lib/stores/websocket', async () => {
 	const { writable } = await import('svelte/store');
 	return {
@@ -123,7 +120,6 @@ function renderConsumers(rest = job()) {
 		wrapper,
 	);
 	const home = render(HomePage, {}, wrapper);
-	// The modal deliberately portals outside its render container.
 	const modalContent = modal.getByText('Overall Progress').parentElement!.parentElement!;
 	const activity = home.getByText('Current Activity').parentElement!.parentElement!;
 	return { modal: within(modalContent), modalContent, indicator, activity };
@@ -164,8 +160,6 @@ async function expectProgress(
 
 beforeEach(() => {
 	publish([], {}, false);
-	// Guard against accidental live requests: all REST fixtures live in the real
-	// query cache, and these tests must not contact a backend or scraper provider.
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(() => Promise.reject(new Error('Unexpected network request'))),
@@ -259,7 +253,6 @@ describe('authoritative counts in the real Home, modal, and indicator', () => {
 		publish([counts]);
 		const views = renderConsumers();
 		await expectProgress(views, 3, 10, 30);
-		// A disconnected socket does not invalidate the retained WS snapshot.
 		publish([counts], {}, false);
 		await expectProgress(views, 3, 10, 30);
 		publish([], {}, false);

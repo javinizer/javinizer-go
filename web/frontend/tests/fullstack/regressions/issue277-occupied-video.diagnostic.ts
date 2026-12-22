@@ -1,8 +1,3 @@
-/** Issue #277 diagnostic, real Browse -> Review -> apply. No successful API mocks.
- * Synthetic bytes only. Run only this spec, using playwright.issue277.config.ts.
- * We observe the default Browse media policy, then explicitly skip downloads in
- * Review so this video-collision probe never needs external media providers.
- */
 import { test as base, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import {
@@ -17,11 +12,8 @@ import {
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DEFAULT_INPUT_DIR, DEFAULT_OUTPUT_DIR } from '../helpers';
 
-// Abort external requests; never fulfill/mutate a successful API response.
-// Install on the context before the page exists, covering popups as well.
 function isFixtureURL(raw: string): boolean {
 	const url = new URL(raw);
-	// Prevent remote image proxy requests before they can reach the backend.
 	if (url.pathname === '/api/v1/temp/image' && url.searchParams.has('url')) {
 		try {
 			if (!isFixtureURL(url.searchParams.get('url')!)) return false;
@@ -74,7 +66,6 @@ const snapshot = (path: string) => {
 			exists: true,
 			regularFile: stat.isFile(),
 			sha256: createHash('sha256').update(readFileSync(path)).digest('hex'),
-			// Bigints avoid rounding Windows' 64-bit file indexes in evidence.
 			identity: { device: stat.dev.toString(), inode: stat.ino.toString() },
 		};
 	} catch (error) {
@@ -118,8 +109,6 @@ for (const operation of ['move', 'copy'] as const) {
 				source = join(input, filename);
 				const sourceBytes = Buffer.from(`issue277 source ${id}\n`);
 				writeFileSync(source, sourceBytes);
-				// Each Playwright test has a fresh context. Clear app state once before
-				// Browse hydration, without changing the real authentication cookies.
 				await page.goto('/');
 				await page.evaluate(() => {
 					localStorage.clear();
@@ -162,8 +151,6 @@ for (const operation of ['move', 'copy'] as const) {
 				await page.getByRole('button', { name: /^Options$/i }).click();
 				await expect(page.getByText('Force Overwrite', { exact: true })).toHaveCount(0);
 				await expect(page.getByText('Replace Existing Media', { exact: true })).toHaveCount(0);
-				// Scope by the text unique to the destination card, not the second
-				// Skip Downloads checkbox in the expanded Options section.
 				await page
 					.locator('label')
 					.filter({ hasText: 'Skip Media Download' })
@@ -212,7 +199,6 @@ for (const operation of ['move', 'copy'] as const) {
 				expect(before.source.regularFile).toBe(true);
 				expect(before.source.identity?.inode).not.toBe('0');
 				expect(before.source.identity).not.toBeNull();
-				// This fixture intentionally tests same-volume move/copy semantics.
 				expect(lstatSync(dirname(target), { bigint: true }).dev.toString()).toBe(
 					before.source.identity!.device,
 				);
@@ -280,7 +266,6 @@ for (const operation of ['move', 'copy'] as const) {
 						expect(process.env.ISSUE277_SOURCE_REVISION).toBe(
 							'6e016085be7efded5f3d30f2932c2ad9a7cb2a36',
 						);
-						// The pinned v1.5.2 rejects this occupied target during validation.
 						expect(finalResult.error).toBe(
 							`organization failed: organization validation failed: [${target}]`,
 						);
@@ -299,8 +284,6 @@ for (const operation of ['move', 'copy'] as const) {
 					expect(after.target.identity).not.toBeNull();
 					expect(after.target.identity?.inode).not.toBe('0');
 					if (fixture === 'hardlink') {
-						// Both pinned versions treat an existing alias as a no-op,
-						// even when Move is selected: both names retain the same object.
 						expect(after.source).toEqual(before.source);
 						expect(after.target).toEqual(before.target);
 						expect(after.target.identity).toEqual(after.source.identity);
@@ -316,7 +299,6 @@ for (const operation of ['move', 'copy'] as const) {
 							sha256: null,
 							identity: null,
 						});
-						// Same-volume fresh-target Move renames the original video.
 						expect(after.target.identity).toEqual(before.source.identity);
 					}
 				}

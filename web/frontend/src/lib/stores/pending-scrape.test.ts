@@ -1,10 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PendingScrape } from './pending-scrape.svelte';
 
-// These tests isolate persisted store state, not translation rendering. Keep
-// the real message keys/text without reloading thousands of generated locale
-// modules after every vi.resetModules(); that otherwise hides state assertions
-// behind cold-import timeouts on constrained runners.
 vi.mock('$lib/paraglide/messages', async () => {
 	const { default: messages } = await import('../../../messages/en.json');
 	return Object.fromEntries(Object.entries(messages).map(([key, value]) => [key, () => value]));

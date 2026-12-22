@@ -128,7 +128,6 @@ it('blocks Enter and button submissions during the same event turn and pending r
 			}),
 	);
 	const { original, replacement, add } = await mountDraft();
-	// Deliberately dispatch without an intervening render or awaited event.
 	original.dispatchEvent(
 		new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
 	);

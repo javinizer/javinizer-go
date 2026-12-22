@@ -11,8 +11,6 @@ async function setup(page: Page, outcomes: Array<'failure' | 'success' | 'skippe
 	let calls = 0;
 	const unhandled: string[] = [];
 	await page.addInitScript(() => localStorage.setItem('javinizer-locale', 'en'));
-	// Everything in this fixture is synthetic: no backend, media files, remote
-	// service, or WebSocket server is reached, including unexpected requests.
 	await page.routeWebSocket('**/ws/**', (ws) => ws.close());
 	await page.route('**/*', async (route) => {
 		const request = route.request();

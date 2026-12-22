@@ -51,7 +51,6 @@ describe('VideoOperationSelector', () => {
 			),
 		).toBeTruthy();
 		off.unmount();
-		// Unknown config (undefined) keeps the default (files-renamed) copy.
 		const def = render(VideoOperationSelector, { value: 'rename-in-place' });
 		expect(def.getByText(/Rename videos and eligible dedicated folders/)).toBeTruthy();
 		def.unmount();

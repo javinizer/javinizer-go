@@ -4,7 +4,6 @@ import type { ProfileResponse } from '$lib/api/types';
 import * as m from '$lib/paraglide/messages';
 import ReviewHeader from './ReviewHeader.svelte';
 
-// Minimal valid prop set; only the fields under test vary.
 function renderHeader(overrides: Record<string, unknown> = {}) {
 	return render(ReviewHeader, {
 		isUpdateMode: false,
@@ -33,9 +32,6 @@ describe('ReviewHeader apply gating', () => {
 	});
 
 	it('blocks Organize when the effective plan is invalid (both NFO and media skipped)', () => {
-		// Regression: the sticky action bar and update-mode button honored
-		// applyInvalid, but this header button did not — it submitted a plan
-		// the backend rejects.
 		const { getByRole } = renderHeader({ operationMode: 'metadata-artwork', applyInvalid: true });
 		expect((getByRole('button', { name: /Organize 2 Files/ }) as HTMLButtonElement).disabled).toBe(
 			true,
@@ -43,11 +39,8 @@ describe('ReviewHeader apply gating', () => {
 	});
 
 	it('clears the preset when a custom merge strategy is chosen', async () => {
-		// Regression: with a preset active, editing a strategy by hand sent
-		// contradictory preset + strategy to the backend (rejected). The pure
-		// helper (withCustomReviewMergeStrategy) clears it — wire-level pin.
 		const { container, getByRole } = renderHeader({
-			isUpdateMode: true, // merge strategy controls are update-mode only
+			isUpdateMode: true,
 			applyPreset: 'aggressive',
 		});
 		await fireEvent.click(getByRole('button', { name: 'Options' }));
@@ -74,8 +67,6 @@ describe('ReviewHeader apply gating', () => {
 	});
 
 	it('clears replace-existing when downloads are skipped', async () => {
-		// Regression: Skip-downloads left Replace-existing checked-but-disabled,
-		// submitting skip_download + overwrite_existing_media (backend 400).
 		const { container, getByRole } = renderHeader({
 			isUpdateMode: true,
 			overwriteExistingMedia: true,

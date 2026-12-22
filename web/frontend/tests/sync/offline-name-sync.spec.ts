@@ -21,7 +21,6 @@ async function choose(page: Page, a: FixtureActor, id = a.source_id) {
 	await d.getByRole('button', { name: `Choose source for ${a.name}`, exact: true }).click();
 	await d.getByRole('searchbox', { name: 'Source name, alias, or ID' }).fill(id);
 	await d.getByRole('button', { name: 'Search offline evidence', exact: true }).click();
-	// has is resolved relative to each list item, so do not include the dialog ancestor.
 	const result = d.getByRole('listitem').filter({ has: page.getByText(id, { exact: true }) });
 	await expect(result).toHaveCount(1);
 	await result.getByRole('button', { name: 'Choose this source identity', exact: true }).click();
@@ -76,8 +75,6 @@ test('explicit review applies once, preserves historical credits, and survives r
 	expect(after.tasks[0].status).toBe('applied');
 	expect(after.actors.find((x) => x.id === a.id)?.japanese_name).toBe(a.after_name);
 	expect(after.credits).toEqual(before.credits);
-	// Canonical renames retain the former canonical name as a trusted alias.
-	// This is not permission to import the source's untrusted alias metadata.
 	const expectedAliases = [
 		...before.aliases,
 		{ alias_name: a.before_name, canonical_name: a.after_name },
@@ -200,8 +197,6 @@ test.describe('durable lifecycle', () => {
 		);
 		await dialog(page).getByRole('button', { name: 'Confirm cancellation', exact: true }).click();
 		expect((await cancelledResponse).status()).toBe(200);
-		// A click does not await the async write. Keep the next claim gated until
-		// the real cancellation is committed, rather than racing it with release.
 		expect((await sync.inspect()).jobs[0].cancelled).toBe(true);
 		await sync.releaseWorker();
 		await expect(dialog(page).getByRole('status').filter({ hasText: 'Cancelled' })).toBeVisible();
@@ -500,7 +495,6 @@ for (const pending of ['sources', 'reviews', 'jobs'] as const)
 					.click();
 			}
 			await received;
-			// Deliberate full-document navigation while delivery is held, not after closing.
 			await page.goto('/');
 			release();
 			await routeSettled;

@@ -1,17 +1,3 @@
-/**
- * /movies list endpoint spec — happy + pagination paths.
- *
- * Real stack: browser → Vite proxy → real GET /api/v1/movies → real
- * MovieRepository.List against :memory: SQLite (real GORM paginated read).
- *
- * Pins:
- * - Happy path: after a scrape, GET /movies returns the scraped movie
- *   with the canonical response shape ({ movies: [...], total: N }).
- * - Pagination contract: limit defaults to 20, max is 500 (server
- *   clamps). offset skips ahead.
- * - Empty DB response shape: with no movies scraped, returns
- *   { movies: [], total: 0 } (not null, not undefined).
- */
 import { test, expect, type APIRequestContext } from '@playwright/test';
 
 import {
@@ -30,17 +16,13 @@ test.describe('/movies list: real MovieRepository.List happy + pagination paths'
 	}) => {
 		await loginAgainstRealBackend(request);
 
-		// Seed at least one real scrape so the list isn't empty.
 		const job_id = await submitScrape(request, { files: [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`] });
 		await waitForJobCompletion(request, job_id);
 
-		// Default pagination — the frontend's movie list page uses
-		// these defaults on first load.
 		const resp = await request.get(`${BACKEND_BASE}/api/v1/movies`);
 		expect(resp.ok()).toBeTruthy();
 		const body = await resp.json();
 
-		// Canonical response shape — MoviesResponse contract.
 		expect(body.movies, '/movies response must include a movies array').toBeInstanceOf(Array);
 		expect(body.count, '/movies response must include a count field').toBeGreaterThan(0);
 
@@ -58,12 +40,8 @@ test.describe('/movies list: real MovieRepository.List happy + pagination paths'
 	}: {
 		request: APIRequestContext;
 	}) => {
-		// Pagination limit must be honored — a regression that ignored
-		// `limit` would dump every movie on one page + tank the /movies
-		// page's first paint on large libraries.
 		await loginAgainstRealBackend(request);
 
-		// Seed at least 2 movies so pagination is observable.
 		for (let i = 0; i < 2; i++) {
 			const id = await submitScrape(request, { files: [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`] });
 			await waitForJobCompletion(request, id);
@@ -84,10 +62,6 @@ test.describe('/movies list: real MovieRepository.List happy + pagination paths'
 	}: {
 		request: APIRequestContext;
 	}) => {
-		// The server clamps limit to MaxLimitMovies (500 per the handler).
-		// Pinning the clamp behavior so a regression that removed the
-		// clamp + let a huge limit through to GORM would surface —
-		// currently it would 500 on out-of-memory or DB-side rejection.
 		await loginAgainstRealBackend(request);
 
 		const job_id = await submitScrape(request, { files: [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`] });
@@ -96,8 +70,6 @@ test.describe('/movies list: real MovieRepository.List happy + pagination paths'
 		const resp = await request.get(`${BACKEND_BASE}/api/v1/movies?limit=1000`);
 		expect(resp.ok(), 'over-max limit must be clamped + return 200, not 500').toBeTruthy();
 		const body = await resp.json();
-		// The clamp is server-side — the response array's length must be
-		// <= the server's max (500), regardless of the requested limit.
 		expect(
 			body.movies.length,
 			'response array length must respect the server clamp',

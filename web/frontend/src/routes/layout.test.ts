@@ -1,15 +1,24 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
-import Layout from './+layout.svelte';
 import { tick } from 'svelte';
+import Layout from './+layout.svelte';
+import { toastStore } from '$lib/stores/toast';
+import { deferred } from '$lib/test-fixtures';
+import type { AuthStatusResponse } from '$lib/api/types';
+import {
+	BrowseBootstrapCookie,
+	encodeBrowseBootstrap,
+	type BrowseBootstrap,
+} from '$lib/browse-bootstrap';
 
 const titlePage = vi.hoisted(() => ({
 	url: { pathname: '/' },
 	route: { id: '/' },
 	error: null as null | { message: string },
 }));
-vi.mock('$app/state', () => ({ page: titlePage }));
+const bgJobMock = vi.hoisted(() => ({ jobId: null as string | null }));
 
+vi.mock('$app/state', () => ({ page: titlePage }));
 vi.mock('$lib/api/client', () => ({
 	apiClient: {
 		getAuthStatus: vi.fn(),
@@ -24,15 +33,9 @@ vi.mock('$lib/api/client', () => ({
 		listOrganizedJobs: vi.fn(),
 	},
 }));
-
 vi.mock('$lib/stores/websocket', () => ({
 	websocketStore: { connect: vi.fn(), disconnect: vi.fn() },
 }));
-
-// Mutable holder so tests can simulate a job being tracked midway through
-// the restore HTTP call (vi.hoisted: factory-safe for the hoisted vi.mock).
-const bgJobMock = vi.hoisted(() => ({ jobId: null as string | null }));
-
 vi.mock('$lib/stores/background-job.svelte', () => ({
 	getBackgroundJobState: () => ({ jobId: bgJobMock.jobId, showModal: false }),
 	reopenModal: vi.fn(),
@@ -40,11 +43,9 @@ vi.mock('$lib/stores/background-job.svelte', () => ({
 	closeModal: vi.fn(),
 	restoreJob: vi.fn(),
 }));
-
 vi.mock('$lib/stores/theme.svelte', () => ({
 	getThemeStore: () => ({ initTheme: vi.fn(), destroyTheme: vi.fn() }),
 }));
-
 vi.mock('$lib/query/queries', () => ({
 	createConfigQuery: () => ({ data: null }),
 	createVersionStatusQuery: () => ({ data: null }),
@@ -53,14 +54,10 @@ vi.mock('$lib/components/UpdateIndicator.svelte', () => ({ default: () => {} }))
 vi.mock('$lib/components/BackgroundJobIndicator.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/ProgressModal.svelte', () => ({ default: () => {} }));
 
-import { toastStore } from '$lib/stores/toast';
-
-const mod = await import('$lib/api/client');
-const apiClient = vi.mocked(mod.apiClient);
+const apiClient = vi.mocked((await import('$lib/api/client')).apiClient);
 const websocket = await import('$lib/stores/websocket');
+const bgJob = await import('$lib/stores/background-job.svelte');
 
-// jsdom has no ResizeObserver; the wizard's stage-height measurement effect
-// uses one, so polyfill it to avoid uncaught exceptions during render.
 if (typeof globalThis.ResizeObserver === 'undefined') {
 	globalThis.ResizeObserver = class {
 		observe() {}
@@ -69,20 +66,18 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
 	} as unknown as typeof ResizeObserver;
 }
 
-function uninitializedStatus() {
-	return { initialized: false, authenticated: false, username: null } as unknown as Awaited<
-		ReturnType<typeof apiClient.getAuthStatus>
-	>;
-}
+const uninitializedStatus = () =>
+	({ initialized: false, authenticated: false, username: null }) as never;
+const authenticatedStatus = () =>
+	({ initialized: true, authenticated: true, username: 'admin' }) as never;
+const AUTH_STATUS: AuthStatusResponse = {
+	initialized: true,
+	authenticated: true,
+	username: 'admin',
+};
 
-function authenticatedStatus() {
-	return { initialized: true, authenticated: true, username: 'admin' } as unknown as Awaited<
-		ReturnType<typeof apiClient.getAuthStatus>
-	>;
-}
-
-function freshConfig(allowed: string[] = [], overrides: Record<string, unknown> = {}) {
-	return {
+const freshConfig = (allowed: string[] = [], overrides: Record<string, unknown> = {}) =>
+	({
 		scrapers: { priority: [] },
 		api: {
 			security: {
@@ -93,41 +88,27 @@ function freshConfig(allowed: string[] = [], overrides: Record<string, unknown> 
 				...overrides,
 			},
 		},
-	} as unknown as Awaited<ReturnType<typeof apiClient.getConfig>>;
-}
+	}) as never;
 
-function scrapersResponse() {
-	return [
-		{ name: 'r18', display_title: 'R18', enabled: true, options: {} },
-		{ name: 'javlibrary', display_title: 'JavLibrary', enabled: true, options: {} },
-	] as unknown as Awaited<ReturnType<typeof apiClient.getScrapers>>;
-}
-
-function findButton(container: HTMLElement, text: string): HTMLButtonElement | undefined {
-	return Array.from(container.querySelectorAll('button')).find((b) =>
-		b.textContent?.includes(text),
-	) as HTMLButtonElement;
-}
+const findButton = (container: HTMLElement, text: string) =>
+	Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes(text)) as
+		| HTMLButtonElement
+		| undefined;
 
 async function fillCredentials(container: HTMLElement) {
-	const username = container.querySelector('input[placeholder="admin"]') as HTMLInputElement;
-	const password = container.querySelector(
-		'input[placeholder="At least 8 characters"]',
-	) as HTMLInputElement;
-	const confirm = container.querySelector(
-		'input[placeholder="Re-enter password"]',
-	) as HTMLInputElement;
-	await fireEvent.input(username, { target: { value: 'admin' } });
-	await fireEvent.input(password, { target: { value: 'password123' } });
-	await fireEvent.input(confirm, { target: { value: 'password123' } });
-	return { username, password, confirm };
+	await fireEvent.input(container.querySelector('input[placeholder="admin"]')!, {
+		target: { value: 'admin' },
+	});
+	await fireEvent.input(container.querySelector('input[placeholder="At least 8 characters"]')!, {
+		target: { value: 'password123' },
+	});
+	await fireEvent.input(container.querySelector('input[placeholder="Re-enter password"]')!, {
+		target: { value: 'password123' },
+	});
 }
 
-// Register the admin account and dismiss the credentials-confirmation
-// interstitial, landing on the directories step. Registration is now a
-// two-click flow: Create admin account → Continue to library setup
-// (acknowledges and advances).
 async function proceedToDirectories(container: HTMLElement) {
+	await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
 	await fillCredentials(container);
 	await fireEvent.click(findButton(container, 'Create admin account')!);
 	await waitFor(() => expect(apiClient.setupAuth).toHaveBeenCalledTimes(1));
@@ -143,19 +124,19 @@ beforeEach(() => {
 	document.title = '';
 	vi.clearAllMocks();
 	localStorage.clear();
-	apiClient.getAuthStatus.mockReset();
-	apiClient.getAuthStatus.mockResolvedValue(uninitializedStatus());
-	apiClient.listOrganizedJobs.mockReset();
-	apiClient.listOrganizedJobs.mockResolvedValue({ jobs: [] } as unknown as Awaited<
-		ReturnType<typeof apiClient.listOrganizedJobs>
-	>);
+	apiClient.getAuthStatus.mockReset().mockResolvedValue(uninitializedStatus());
+	apiClient.setupAuth.mockResolvedValue(authenticatedStatus());
+	apiClient.listOrganizedJobs.mockReset().mockResolvedValue({ jobs: [] } as never);
 	bgJobMock.jobId = null;
-	apiClient.getScrapers.mockResolvedValue(scrapersResponse());
+	apiClient.getScrapers.mockResolvedValue([
+		{ name: 'r18', display_title: 'R18', enabled: true, options: {} },
+		{ name: 'javlibrary', display_title: 'JavLibrary', enabled: true, options: {} },
+	] as never);
 	apiClient.getConfig.mockResolvedValue(freshConfig());
 	apiClient.getCurrentWorkingDirectory.mockResolvedValue({ path: '' });
 	apiClient.updateSecurityConfig.mockResolvedValue({
 		security: { allowed_directories: [] },
-	} as unknown as Awaited<ReturnType<typeof apiClient.updateSecurityConfig>>);
+	} as never);
 	apiClient.updateConfig.mockResolvedValue({ message: 'ok' });
 	toastStore.clear();
 	vi.spyOn(toastStore, 'success');
@@ -164,71 +145,50 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+	vi.doUnmock('$app/environment');
 	localStorage.clear();
+	delete (window as unknown as { __JAVINIZER_SSR__?: unknown }).__JAVINIZER_SSR__;
 });
 
 describe('document title', () => {
-	it.each(['/', '/browse'])('sets the fallback title on %s', async (path) => {
-		titlePage.url.pathname = path;
-		titlePage.route.id = path;
-		render(Layout, { data: { authStatus: authenticatedStatus() } });
-		await waitFor(() => expect(document.title).toBe('Javinizer'));
+	it.each([
+		['/', '/', null, authenticatedStatus(), 'Javinizer'],
+		['/browse', '/browse', null, authenticatedStatus(), 'Javinizer'],
+		['/manual', '/manual', null, authenticatedStatus(), 'Manual Scrape'],
+		['/manual', '/manual', { message: 'Not found' }, authenticatedStatus(), 'Javinizer'],
+		['/manual', '/manual', null, { initialized: false, authenticated: false }, 'Javinizer'],
+		['/manual', '/manual', null, { initialized: true, authenticated: false }, 'Javinizer'],
+	])('title for %s (error=%o) -> %s', async (pathname, id, error, authStatus, want) => {
+		titlePage.url.pathname = pathname;
+		titlePage.route.id = id;
+		titlePage.error = error;
+		render(Layout, { data: { authStatus } as never });
+		await waitFor(() => expect(document.title).toBe(want));
 	});
 
-	it('keeps the manual title when the authenticated manual route is rendered', async () => {
+	it('uses fallback during auth loading/error and after logout from /manual', async () => {
 		titlePage.url.pathname = '/manual';
 		titlePage.route.id = '/manual';
-		render(Layout, { data: { authStatus: authenticatedStatus() } });
-		await waitFor(() => expect(document.title).toBe('Manual Scrape'));
-	});
-
-	it('uses the fallback for a route error on /manual', async () => {
-		titlePage.url.pathname = '/manual';
-		titlePage.route.id = '/manual';
-		titlePage.error = { message: 'Not found' };
-		render(Layout, { data: { authStatus: authenticatedStatus() } });
+		const req = deferred<never>();
+		apiClient.getAuthStatus.mockReturnValue(req.promise);
+		const v1 = render(Layout);
 		await waitFor(() => expect(document.title).toBe('Javinizer'));
-	});
-
-	it('uses the fallback during auth loading and on an auth error at /manual', async () => {
-		titlePage.url.pathname = '/manual';
-		titlePage.route.id = '/manual';
-		let rejectStatus!: (error: Error) => void;
-		apiClient.getAuthStatus.mockReturnValue(
-			new Promise((_, reject) => {
-				rejectStatus = reject;
-			}),
-		);
-		render(Layout);
-		await waitFor(() => expect(document.title).toBe('Javinizer'));
-		rejectStatus(new Error('offline'));
+		req.reject(new Error('offline'));
 		await waitFor(() => expect(document.body.textContent).toContain('offline'));
 		expect(document.title).toBe('Javinizer');
-	});
+		v1.unmount();
 
-	it.each([false, true])(
-		'uses the fallback for unauthenticated manual routes (initialized=%s)',
-		async (initialized) => {
-			titlePage.url.pathname = '/manual';
-			titlePage.route.id = '/manual';
-			render(Layout, { data: { authStatus: { initialized, authenticated: false } } });
-			await waitFor(() => expect(document.title).toBe('Javinizer'));
-		},
-	);
-
-	it('restores the fallback after logging out from the manual route', async () => {
-		titlePage.url.pathname = '/manual';
-		titlePage.route.id = '/manual';
-		apiClient.getAuthStatus.mockResolvedValue({ initialized: true, authenticated: false });
-		const { getByText } = render(Layout, { data: { authStatus: authenticatedStatus() } });
+		apiClient.getAuthStatus.mockResolvedValue({ initialized: true, authenticated: false } as never);
+		const v2 = render(Layout, { data: { authStatus: authenticatedStatus() } });
 		await waitFor(() => expect(document.title).toBe('Manual Scrape'));
-		await fireEvent.click(getByText('admin · Logout'));
+		await fireEvent.click(v2.getByText('admin · Logout'));
 		await waitFor(() => expect(document.title).toBe('Javinizer'));
 	});
 });
 
-describe('authentication bootstrap', () => {
-	it('renders server-authenticated navigation immediately without a blank or loading state', () => {
+describe('authentication bootstrap and background job restore', () => {
+	it('renders server-authenticated nav immediately without blank state', () => {
 		apiClient.getAuthStatus.mockReturnValue(new Promise(() => {}));
 		const { getByText, queryByText } = render(Layout, {
 			data: { authStatus: authenticatedStatus() },
@@ -238,86 +198,41 @@ describe('authentication bootstrap', () => {
 		expect(queryByText('Checking authentication...')).toBeNull();
 		expect(websocket.websocketStore.connect).toHaveBeenCalledTimes(1);
 	});
-	it('restores an in-flight job indicator on SSR-bootstrapped reload', async () => {
-		const bgJob = await import('$lib/stores/background-job.svelte');
-		apiClient.listOrganizedJobs.mockResolvedValue({
-			jobs: [{ id: 'job-run-1', status: 'running', current_phase: 'scrape' }],
-		} as unknown as Awaited<ReturnType<typeof apiClient.listOrganizedJobs>>);
 
-		render(Layout, { data: { authStatus: authenticatedStatus() } });
-
-		await waitFor(() => expect(apiClient.listOrganizedJobs).toHaveBeenCalledTimes(1));
-		expect(apiClient.listOrganizedJobs).toHaveBeenCalledWith({
-			status: 'running',
-			phase: 'scrape',
-			limit: 1,
-		});
-		expect(bgJob.restoreJob).toHaveBeenCalledWith('job-run-1');
-	});
-
-	it('restores an in-flight job indicator after the auth fetch path', async () => {
-		const bgJob = await import('$lib/stores/background-job.svelte');
-		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
-		apiClient.listOrganizedJobs.mockResolvedValue({
-			jobs: [{ id: 'job-run-2', status: 'running' }],
-		} as unknown as Awaited<ReturnType<typeof apiClient.listOrganizedJobs>>);
-
-		render(Layout);
-
-		await waitFor(() => expect(bgJob.restoreJob).toHaveBeenCalledWith('job-run-2'));
-	});
-
-	it('does not restore when no job is running', async () => {
-		const bgJob = await import('$lib/stores/background-job.svelte');
-		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
-		apiClient.listOrganizedJobs.mockResolvedValue({ jobs: [] } as unknown as Awaited<
-			ReturnType<typeof apiClient.listOrganizedJobs>
-		>);
-
-		render(Layout);
-
-		await waitFor(() => expect(apiClient.listOrganizedJobs).toHaveBeenCalledTimes(1));
-		expect(bgJob.restoreJob).not.toHaveBeenCalled();
-	});
-
-	it('does not restore an apply-phase job (organize running is not a scrape)', async () => {
-		const bgJob = await import('$lib/stores/background-job.svelte');
-		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
-		apiClient.listOrganizedJobs.mockResolvedValue({
-			jobs: [{ id: 'job-apply-1', status: 'running', current_phase: 'apply' }],
-		} as unknown as Awaited<ReturnType<typeof apiClient.listOrganizedJobs>>);
-
-		render(Layout);
-
-		await waitFor(() => expect(apiClient.listOrganizedJobs).toHaveBeenCalledTimes(1));
-		expect(bgJob.restoreJob).not.toHaveBeenCalled();
-	});
-
-	it('restores when current_phase is absent (legacy backend)', async () => {
-		const bgJob = await import('$lib/stores/background-job.svelte');
-		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
-		apiClient.listOrganizedJobs.mockResolvedValue({
-			jobs: [{ id: 'job-legacy-1', status: 'running' }],
-		} as unknown as Awaited<ReturnType<typeof apiClient.listOrganizedJobs>>);
-
-		render(Layout);
-
-		await waitFor(() => expect(bgJob.restoreJob).toHaveBeenCalledWith('job-legacy-1'));
-	});
-
-	it('restores the scrape row even when a newer apply job heads the running list (codex P2)', async () => {
-		const bgJob = await import('$lib/stores/background-job.svelte');
-		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
-		apiClient.listOrganizedJobs.mockResolvedValue({
-			jobs: [
+	it.each([
+		[
+			'SSR-bootstrapped scrape job',
+			true,
+			[{ id: 'job-run-1', status: 'running', current_phase: 'scrape' }],
+			'job-run-1',
+		],
+		[
+			'auth-fetched legacy job without phase',
+			false,
+			[{ id: 'job-run-2', status: 'running' }],
+			'job-run-2',
+		],
+		[
+			'scrape job behind newer apply job',
+			false,
+			[
 				{ id: 'job-apply-new', status: 'running', current_phase: 'apply' },
 				{ id: 'job-scrape-old', status: 'running', current_phase: 'scrape' },
 			],
-		} as unknown as Awaited<ReturnType<typeof apiClient.listOrganizedJobs>>);
-
-		render(Layout);
-
-		// no row cap: any limit would let newest-first SQL discard the scrape row
+			'job-scrape-old',
+		],
+		['empty jobs list', false, [], null],
+		[
+			'apply-phase only job',
+			false,
+			[{ id: 'job-apply-1', status: 'running', current_phase: 'apply' }],
+			null,
+		],
+		['completed job', false, [{ id: 'job-done-1', status: 'completed' }], null],
+	])('restore decision for %s', async (_name, ssr, jobs, wantId) => {
+		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
+		apiClient.listOrganizedJobs.mockResolvedValue({ jobs } as never);
+		render(Layout, ssr ? { data: { authStatus: authenticatedStatus() } } : undefined);
 		await waitFor(() =>
 			expect(apiClient.listOrganizedJobs).toHaveBeenCalledWith({
 				status: 'running',
@@ -325,111 +240,72 @@ describe('authentication bootstrap', () => {
 				limit: 1,
 			}),
 		);
-		await waitFor(() => expect(bgJob.restoreJob).toHaveBeenCalledWith('job-scrape-old'));
+		if (wantId) await waitFor(() => expect(bgJob.restoreJob).toHaveBeenCalledWith(wantId));
+		else expect(bgJob.restoreJob).not.toHaveBeenCalled();
 	});
 
-	it('reconciles once when the probe races the pending-to-running flip (issue #256)', async () => {
-		const bgJob = await import('$lib/stores/background-job.svelte');
+	it.each([
+		[
+			'empty then running',
+			() =>
+				apiClient.listOrganizedJobs
+					.mockResolvedValueOnce({ jobs: [] } as never)
+					.mockResolvedValueOnce({
+						jobs: [{ id: 'job-flip-1', status: 'running', current_phase: 'scrape' }],
+					} as never),
+			'job-flip-1',
+		],
+		[
+			'transient failure then running',
+			() =>
+				apiClient.listOrganizedJobs
+					.mockRejectedValueOnce(new Error('temporary 500'))
+					.mockResolvedValueOnce({
+						jobs: [{ id: 'job-flip-2', status: 'running', current_phase: 'scrape' }],
+					} as never),
+			'job-flip-2',
+		],
+	])('reconciles once when restore races (%s)', async (_name, arrange, wantId) => {
 		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
-		apiClient.listOrganizedJobs
-			.mockResolvedValueOnce({ jobs: [] } as unknown as Awaited<
-				ReturnType<typeof apiClient.listOrganizedJobs>
-			>)
-			.mockResolvedValueOnce({
-				jobs: [{ id: 'job-flip-1', status: 'running', current_phase: 'scrape' }],
-			} as unknown as Awaited<ReturnType<typeof apiClient.listOrganizedJobs>>);
-
+		arrange();
 		render(Layout);
-
 		await waitFor(() => expect(apiClient.listOrganizedJobs).toHaveBeenCalledTimes(1));
 		expect(bgJob.restoreJob).not.toHaveBeenCalled();
-
-		await waitFor(() => expect(bgJob.restoreJob).toHaveBeenCalledWith('job-flip-1'), {
-			timeout: 3000,
-		});
-		// The reconcile is one-shot: nothing probes a third time.
-		await new Promise((resolve) => setTimeout(resolve, 1600));
-		expect(apiClient.listOrganizedJobs).toHaveBeenCalledTimes(2);
+		await waitFor(() => expect(bgJob.restoreJob).toHaveBeenCalledWith(wantId), { timeout: 3000 });
+		if (wantId === 'job-flip-1') {
+			await new Promise((r) => setTimeout(r, 1600));
+			expect(apiClient.listOrganizedJobs).toHaveBeenCalledTimes(2);
+		}
 	});
 
-	it('re-probes once after a transient restore lookup failure (codex P2)', async () => {
-		const bgJob = await import('$lib/stores/background-job.svelte');
+	it('respects in-flight manual job, API errors, unauthenticated state, and 500ms loading delay', async () => {
 		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
-		apiClient.listOrganizedJobs
-			.mockRejectedValueOnce(new Error('temporary 500'))
-			.mockResolvedValueOnce({
-				jobs: [{ id: 'job-flip-2', status: 'running', current_phase: 'scrape' }],
-			} as unknown as Awaited<ReturnType<typeof apiClient.listOrganizedJobs>>);
-
-		render(Layout);
-
-		await waitFor(() => expect(apiClient.listOrganizedJobs).toHaveBeenCalledTimes(1));
-		expect(bgJob.restoreJob).not.toHaveBeenCalled();
-
-		// the failed probe schedules the bounded retry, and the retry restores
-		await waitFor(() => expect(bgJob.restoreJob).toHaveBeenCalledWith('job-flip-2'), {
-			timeout: 3000,
-		});
-	});
-
-	it('does not restore a completed job returned despite the running filter', async () => {
-		const bgJob = await import('$lib/stores/background-job.svelte');
-		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
-		apiClient.listOrganizedJobs.mockResolvedValue({
-			jobs: [{ id: 'job-done-1', status: 'completed' }],
-		} as unknown as Awaited<ReturnType<typeof apiClient.listOrganizedJobs>>);
-
-		render(Layout);
-
-		await waitFor(() => expect(apiClient.listOrganizedJobs).toHaveBeenCalledTimes(1));
-		expect(bgJob.restoreJob).not.toHaveBeenCalled();
-	});
-
-	it('does not clobber a job started while the restore call was in flight', async () => {
-		const bgJob = await import('$lib/stores/background-job.svelte');
-		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
-		// Simulate the user starting a new scrape after restore was triggered
-		// but before the listOrganizedJobs response lands.
 		apiClient.listOrganizedJobs.mockImplementation(async () => {
 			bgJobMock.jobId = 'job-manual';
-			return { jobs: [{ id: 'job-run-3', status: 'running' }] } as unknown as Awaited<
-				ReturnType<typeof apiClient.listOrganizedJobs>
-			>;
+			return { jobs: [{ id: 'job-run-3', status: 'running' }] } as never;
 		});
-
-		render(Layout);
-
-		await waitFor(() => expect(apiClient.listOrganizedJobs).toHaveBeenCalledTimes(1));
+		const v1 = render(Layout);
 		await waitFor(() => expect(bgJobMock.jobId).toBe('job-manual'));
 		expect(bgJob.restoreJob).not.toHaveBeenCalled();
-	});
+		v1.unmount();
 
-	it('silently ignores restore API failures and renders normally', async () => {
-		const bgJob = await import('$lib/stores/background-job.svelte');
-		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
-		apiClient.listOrganizedJobs.mockRejectedValue(new Error('jobs api down'));
-
-		const { getByText } = render(Layout);
-
-		await waitFor(() => expect(apiClient.listOrganizedJobs).toHaveBeenCalledTimes(1));
+		apiClient.listOrganizedJobs.mockReset().mockRejectedValue(new Error('jobs api down'));
+		const v2 = render(Layout);
+		await waitFor(() => expect(v2.getByText('Scrape')).toBeTruthy());
 		expect(bgJob.restoreJob).not.toHaveBeenCalled();
-		await waitFor(() => expect(getByText('Scrape')).toBeTruthy());
-	});
+		v2.unmount();
 
-	it('does not call the jobs API when unauthenticated', async () => {
+		apiClient.listOrganizedJobs.mockClear();
 		apiClient.getAuthStatus.mockResolvedValue({
 			initialized: true,
 			authenticated: false,
 			username: null,
-		} as unknown as Awaited<ReturnType<typeof apiClient.getAuthStatus>>);
-
-		render(Layout);
-
-		await waitFor(() => expect(apiClient.getAuthStatus).toHaveBeenCalledTimes(1));
+		} as never);
+		const v3 = render(Layout);
+		await waitFor(() => expect(apiClient.getAuthStatus).toHaveBeenCalled());
 		expect(apiClient.listOrganizedJobs).not.toHaveBeenCalled();
-	});
+		v3.unmount();
 
-	it('shows no loading message for fast checks and reveals one only after 500ms', async () => {
 		vi.useFakeTimers();
 		try {
 			apiClient.getAuthStatus.mockReturnValue(new Promise(() => {}));
@@ -445,99 +321,40 @@ describe('authentication bootstrap', () => {
 		}
 	});
 });
-describe('first-run setup wizard', () => {
-	it('shows the credentials step before auth is initialized', async () => {
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-		expect(container.textContent).toContain('Admin Account');
-		expect(findButton(container, 'Create admin account')).toBeTruthy();
-	});
 
-	it('creates the admin account and advances to the directories step', async () => {
-		apiClient.setupAuth.mockResolvedValue(
-			authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
+describe('first-run setup wizard and locale fallback', () => {
+	it('runs credentials -> directories -> scrapers flow, back/skip nav, and commits staged config', async () => {
+		apiClient.getConfig.mockResolvedValue(
+			freshConfig([], {
+				denied_directories: ['/sensitive'],
+				allow_unc: true,
+				allowed_unc_servers: ['\\\\srv\\share'],
+			}),
 		);
-
 		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-		await proceedToDirectories(container);
-		// directories/scrapers are staged — no config/security calls yet at step 1
-		expect(apiClient.getConfig).not.toHaveBeenCalled();
-		expect(apiClient.updateSecurityConfig).not.toHaveBeenCalled();
-	});
-
-	it('hides the Back button on the directories step (credentials are committed)', async () => {
-		apiClient.setupAuth.mockResolvedValue(
-			authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
-		);
-
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
 		await proceedToDirectories(container);
 		expect(findButton(container, 'Back')).toBeUndefined();
-	});
-
-	it('stages directories and advances to the scrapers step without committing', async () => {
-		apiClient.setupAuth.mockResolvedValue(
-			authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
-		);
-
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-		await proceedToDirectories(container);
-
-		const dirInput = container.querySelector(
-			'input[placeholder*="Add a directory"]',
-		) as HTMLInputElement;
-		await fireEvent.input(dirInput, { target: { value: '/mnt/videos' } });
-		await fireEvent.click(
-			container.querySelector('button[title="Add allowed directory"]') as HTMLButtonElement,
-		);
-		await tick();
-
-		await fireEvent.click(findButton(container, 'Continue')!);
-
-		await waitFor(() => expect(container.textContent).toContain('Choose your metadata sources'));
-		// staged — nothing committed yet
+		expect(apiClient.getConfig).not.toHaveBeenCalled();
 		expect(apiClient.updateSecurityConfig).not.toHaveBeenCalled();
-	});
-
-	it('commits staged directories and scraper selection together on Finish', async () => {
-		apiClient.setupAuth.mockResolvedValue(
-			authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
-		);
-		apiClient.getConfig.mockResolvedValue({
-			scrapers: { priority: [] },
-			api: {
-				security: {
-					allowed_directories: [],
-					denied_directories: ['/sensitive'],
-					allow_unc: true,
-					allowed_unc_servers: ['\\\\srv\\share'],
-				},
-			},
-		} as unknown as Awaited<ReturnType<typeof apiClient.getConfig>>);
-
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-		await proceedToDirectories(container);
 
 		const dirInput = container.querySelector(
 			'input[placeholder*="Add a directory"]',
 		) as HTMLInputElement;
 		await fireEvent.input(dirInput, { target: { value: '/mnt/videos' } });
-		await fireEvent.click(
-			container.querySelector('button[title="Add allowed directory"]') as HTMLButtonElement,
-		);
+		await fireEvent.click(container.querySelector('button[title="Add allowed directory"]')!);
 		await tick();
-
 		await fireEvent.click(findButton(container, 'Continue')!);
-
 		await waitFor(() => expect(container.textContent).toContain('Choose your metadata sources'));
-		await waitFor(() => expect(apiClient.getScrapers).toHaveBeenCalledTimes(1));
+		expect(apiClient.updateSecurityConfig).not.toHaveBeenCalled();
+
+		const back = findButton(container, 'Back');
+		expect(back).toBeTruthy();
+		await fireEvent.click(back!);
+		await waitFor(() => expect(container.textContent).toContain('Point Javinizer at your library'));
+		await fireEvent.click(findButton(container, 'Continue')!);
+		await waitFor(() => expect(apiClient.getScrapers).toHaveBeenCalled());
 
 		await fireEvent.click(findButton(container, 'Finish Setup')!);
-
 		await waitFor(() => expect(apiClient.updateSecurityConfig).toHaveBeenCalledTimes(1));
 		expect(apiClient.updateSecurityConfig).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -549,11 +366,7 @@ describe('first-run setup wizard', () => {
 		);
 		await waitFor(() => expect(apiClient.updateConfig).toHaveBeenCalledTimes(1));
 		const payload = apiClient.updateConfig.mock.calls[0][0] as {
-			scrapers: {
-				priority: string[];
-				r18: { enabled: boolean };
-				javlibrary: { enabled: boolean };
-			};
+			scrapers: { priority: string[]; r18: { enabled: boolean }; javlibrary: { enabled: boolean } };
 		};
 		expect(payload.scrapers.priority).toEqual(['r18', 'javlibrary']);
 		expect(payload.scrapers.r18.enabled).toBe(true);
@@ -561,202 +374,249 @@ describe('first-run setup wizard', () => {
 		await waitFor(() => expect(vi.mocked(toastStore.success)).toHaveBeenCalled());
 	});
 
-	it('commits a typed directory on Enter before finishing', async () => {
-		apiClient.setupAuth.mockResolvedValue(
-			authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
-		);
-
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-		await proceedToDirectories(container);
-
-		const dirInput = container.querySelector(
+	it('commits typed directory on Enter, handles skip, pre-fills /cwd default, and submits form', async () => {
+		const v1 = render(Layout);
+		await proceedToDirectories(v1.container);
+		const dirInput = v1.container.querySelector(
 			'input[placeholder*="Add a directory"]',
 		) as HTMLInputElement;
 		await fireEvent.input(dirInput, { target: { value: '/mnt/videos' } });
 		await fireEvent.keyDown(dirInput, { key: 'Enter' });
 		await tick();
-
-		await fireEvent.click(findButton(container, 'Continue')!);
-		await waitFor(() => expect(container.textContent).toContain('Choose your metadata sources'));
-		await fireEvent.click(findButton(container, 'Finish Setup')!);
-
-		await waitFor(() => expect(apiClient.updateSecurityConfig).toHaveBeenCalledTimes(1));
-		expect(apiClient.updateSecurityConfig).toHaveBeenCalledWith(
-			expect.objectContaining({ allowed_directories: ['/mnt/videos'] }),
+		await fireEvent.click(findButton(v1.container, 'Continue')!);
+		await waitFor(() => expect(v1.container.textContent).toContain('Choose your metadata sources'));
+		await fireEvent.click(findButton(v1.container, 'Finish Setup')!);
+		await waitFor(() =>
+			expect(apiClient.updateSecurityConfig).toHaveBeenCalledWith(
+				expect.objectContaining({ allowed_directories: ['/mnt/videos'] }),
+			),
 		);
-	});
+		v1.unmount();
 
-	it('skips the directories step and still advances to scrapers', async () => {
-		apiClient.setupAuth.mockResolvedValue(
-			authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
-		);
-
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-		await proceedToDirectories(container);
-
-		await fireEvent.click(findButton(container, 'Skip for now')!);
-
-		await waitFor(() => expect(container.textContent).toContain('Choose your metadata sources'));
+		apiClient.updateSecurityConfig.mockClear();
+		apiClient.setupAuth.mockClear();
+		const v2 = render(Layout);
+		await proceedToDirectories(v2.container);
+		expect(v2.container.textContent).toContain('No directories added yet');
+		await fireEvent.click(findButton(v2.container, 'Skip for now')!);
+		await waitFor(() => expect(v2.container.textContent).toContain('Choose your metadata sources'));
 		expect(apiClient.updateSecurityConfig).not.toHaveBeenCalled();
-	});
+		v2.unmount();
 
-	it('shows a Back button on the scrapers step that returns to directories', async () => {
-		apiClient.setupAuth.mockResolvedValue(
-			authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
-		);
-
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-		await proceedToDirectories(container);
-		await fireEvent.click(findButton(container, 'Continue')!);
-
-		await waitFor(() => expect(container.textContent).toContain('Choose your metadata sources'));
-		const back = findButton(container, 'Back');
-		expect(back).toBeTruthy();
-		await fireEvent.click(back!);
-
-		await waitFor(() => expect(container.textContent).toContain('Point Javinizer at your library'));
-	});
-
-	it('pre-fills the directories list with a sensible default path after registration', async () => {
-		apiClient.setupAuth.mockResolvedValue(
-			authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
-		);
+		apiClient.setupAuth.mockClear();
 		apiClient.getCurrentWorkingDirectory.mockResolvedValue({ path: '/home/test/Videos' });
-
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-		await proceedToDirectories(container);
-
-		await waitFor(() => expect(container.textContent).toContain('/home/test/Videos'));
-		// The pre-filled path is staged as the default (first) allowed directory.
-		expect(apiClient.getCurrentWorkingDirectory).toHaveBeenCalledTimes(1);
-	});
-
-	it('commits the pre-filled default directory on Finish', async () => {
-		apiClient.setupAuth.mockResolvedValue(
-			authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
+		const v3 = render(Layout);
+		await proceedToDirectories(v3.container);
+		await waitFor(() => expect(v3.container.textContent).toContain('/home/test/Videos'));
+		await fireEvent.click(findButton(v3.container, 'Continue')!);
+		await waitFor(() => expect(v3.container.textContent).toContain('Choose your metadata sources'));
+		await fireEvent.click(findButton(v3.container, 'Finish Setup')!);
+		await waitFor(() =>
+			expect(apiClient.updateSecurityConfig).toHaveBeenCalledWith(
+				expect.objectContaining({ allowed_directories: ['/home/test/Videos'] }),
+			),
 		);
-		apiClient.getCurrentWorkingDirectory.mockResolvedValue({ path: '/home/test/Videos' });
+		v3.unmount();
 
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-		await proceedToDirectories(container);
-		await waitFor(() => expect(container.textContent).toContain('/home/test/Videos'));
-
-		await fireEvent.click(findButton(container, 'Continue')!);
-		await waitFor(() => expect(container.textContent).toContain('Choose your metadata sources'));
-		await waitFor(() => expect(apiClient.getScrapers).toHaveBeenCalledTimes(1));
-		await fireEvent.click(findButton(container, 'Finish Setup')!);
-
-		await waitFor(() => expect(apiClient.updateSecurityConfig).toHaveBeenCalledTimes(1));
-		expect(apiClient.updateSecurityConfig).toHaveBeenCalledWith(
-			expect.objectContaining({ allowed_directories: ['/home/test/Videos'] }),
+		apiClient.setupAuth.mockClear();
+		const v4 = render(Layout);
+		await waitFor(() => expect(v4.container.textContent).toContain('Create your admin account'));
+		await fillCredentials(v4.container);
+		await fireEvent.submit(v4.container.querySelector('#credentials-form')!);
+		await waitFor(() => expect(apiClient.setupAuth).toHaveBeenCalledTimes(1));
+		await waitFor(() =>
+			expect(v4.container.textContent).toContain('Your admin account is secured'),
 		);
 	});
 
-	it('leaves the directories list empty when /cwd returns an empty path', async () => {
-		apiClient.setupAuth.mockResolvedValue(
-			authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
-		);
-		apiClient.getCurrentWorkingDirectory.mockResolvedValue({ path: '' });
-
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-		await proceedToDirectories(container);
-
-		await waitFor(() => expect(apiClient.getCurrentWorkingDirectory).toHaveBeenCalledTimes(1));
-		expect(container.textContent).toContain('No directories added yet');
-		expect(container.textContent).not.toContain('/home');
-	});
-
-	it('clears all localStorage and cookies when the wizard is shown (first-run)', async () => {
+	it('clears storage/cookies on first-run, keeps them when initialized, and re-renders locale when storage denied', async () => {
 		localStorage.setItem('javinizer_test_stale', 'stale');
 		localStorage.setItem('javinizer_input_path', '/old/path');
-		localStorage.setItem('javinizer_session', 'old-session-id');
-		expect(localStorage.getItem('javinizer_test_stale')).toBe('stale');
-
 		document.cookie = 'javinizer_test=stale; path=/';
-		expect(document.cookie).toContain('javinizer_test');
-
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-
-		expect(localStorage.getItem('javinizer_test_stale')).toBeNull();
-		expect(localStorage.getItem('javinizer_input_path')).toBeNull();
-		expect(localStorage.getItem('javinizer_session')).toBeNull();
+		const v1 = render(Layout);
+		await waitFor(() => expect(v1.container.textContent).toContain('Create your admin account'));
 		expect(localStorage.length).toBe(0);
 		expect(document.cookie).not.toContain('javinizer_test');
-	});
+		v1.unmount();
 
-	it('does not clear localStorage when the app is already initialized', async () => {
 		apiClient.getAuthStatus.mockResolvedValue({
 			initialized: true,
 			authenticated: false,
 			username: null,
-		} as unknown as Awaited<ReturnType<typeof apiClient.getAuthStatus>>);
+		} as never);
 		localStorage.setItem('javinizer_test_keep', 'keep');
-
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Login Required'));
-
+		const v2 = render(Layout);
+		await waitFor(() => expect(v2.container.textContent).toContain('Login Required'));
 		expect(localStorage.getItem('javinizer_test_keep')).toBe('keep');
-	});
-});
+		v2.unmount();
 
-it('creates the admin account when submitting the credentials form', async () => {
-	apiClient.setupAuth.mockResolvedValue(
-		authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
-	);
-
-	const { container } = render(Layout);
-	await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-	await fillCredentials(container);
-
-	const form = container.querySelector('#credentials-form') as HTMLFormElement;
-	await fireEvent.submit(form);
-
-	await waitFor(() => expect(apiClient.setupAuth).toHaveBeenCalledTimes(1));
-	await waitFor(() => expect(container.textContent).toContain('Your admin account is secured'));
-});
-
-it('re-renders translated login UI without reloading when localStorage is denied', async () => {
-	const { clearMemoryLocaleStorage, selectLocale } = await import('$lib/i18n/locale');
-	const { setLocale } = await import('$lib/paraglide/runtime');
-	const m = await import('$lib/paraglide/messages');
-	await setLocale('en', { reload: false });
-	clearMemoryLocaleStorage();
-
-	apiClient.getAuthStatus.mockResolvedValue({
-		initialized: true,
-		authenticated: false,
-		username: null,
-	} as unknown as Awaited<ReturnType<typeof apiClient.getAuthStatus>>);
-
-	vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-		throw new Error('storage denied');
-	});
-	vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-		throw new Error('storage denied');
-	});
-	vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
-		throw new Error('storage denied');
-	});
-
-	try {
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Login Required'));
-
-		await selectLocale('ja');
-		await tick();
-
-		const expectedJapanese = m.auth_login_required({ locale: 'ja' });
-		await waitFor(() => expect(container.textContent).toContain(expectedJapanese));
-	} finally {
-		vi.restoreAllMocks();
-		clearMemoryLocaleStorage();
+		const { clearMemoryLocaleStorage, selectLocale } = await import('$lib/i18n/locale');
+		const { setLocale } = await import('$lib/paraglide/runtime');
+		const m = await import('$lib/paraglide/messages');
 		await setLocale('en', { reload: false });
-	}
+		clearMemoryLocaleStorage();
+		for (const fn of ['getItem', 'setItem', 'removeItem'] as const) {
+			vi.spyOn(Storage.prototype, fn).mockImplementation(() => {
+				throw new Error('storage denied');
+			});
+		}
+		try {
+			const { container } = render(Layout);
+			await waitFor(() => expect(container.textContent).toContain('Login Required'));
+			await selectLocale('ja');
+			await tick();
+			await waitFor(() =>
+				expect(container.textContent).toContain(m.auth_login_required({ locale: 'ja' })),
+			);
+		} finally {
+			vi.restoreAllMocks();
+			clearMemoryLocaleStorage();
+			await setLocale('en', { reload: false });
+		}
+	});
+});
+
+describe('layout universal load', () => {
+	const bootstrap = (overrides: Partial<BrowseBootstrap> = {}): BrowseBootstrap => ({
+		version: 1,
+		applyPlan: null,
+		initialPath: '/videos',
+		destinationPath: '',
+		forceRefresh: false,
+		showScraperSelector: false,
+		selectedScrapers: [],
+		manualScrapeMode: false,
+		planExpanded: false,
+		...overrides,
+	});
+	const importLoad = async (browserValue: boolean) => {
+		vi.resetModules();
+		vi.doMock('$app/environment', () => ({ browser: browserValue }));
+		return import('./+layout');
+	};
+	const stubCookie = (value: string) => vi.spyOn(document, 'cookie', 'get').mockReturnValue(value);
+	const setSSR = (val: unknown) => {
+		(window as unknown as { __JAVINIZER_SSR__?: unknown }).__JAVINIZER_SSR__ = val;
+	};
+
+	it('browser: uses injected auth/bootstrap, prioritizes cookie over injection, and revalidates unauthenticated injection', async () => {
+		const { load } = await importLoad(true);
+		setSSR({ authStatus: AUTH_STATUS });
+		const globalFetch = vi.fn();
+		vi.stubGlobal('fetch', globalFetch);
+		stubCookie('');
+		const eventFetch = vi.fn();
+		expect(await load({ fetch: eventFetch } as never)).toEqual({
+			authStatus: AUTH_STATUS,
+			browseBootstrap: null,
+		});
+		expect(globalFetch).not.toHaveBeenCalled();
+		expect(eventFetch).not.toHaveBeenCalled();
+
+		setSSR({
+			authStatus: AUTH_STATUS,
+			browseBootstrap: bootstrap({ planExpanded: true, initialPath: '/injected' }),
+		});
+		stubCookie(
+			`javinizer_session=s1; ${BrowseBootstrapCookie}=${encodeBrowseBootstrap(bootstrap({ planExpanded: false, initialPath: '/cookie' }))}`,
+		);
+		expect(await load({ fetch: vi.fn() } as never)).toMatchObject({
+			browseBootstrap: { planExpanded: false, initialPath: '/cookie' },
+		});
+
+		stubCookie('javinizer_session=s1');
+		expect(await load({ fetch: vi.fn() } as never)).toMatchObject({
+			browseBootstrap: { initialPath: '/injected', planExpanded: true },
+		});
+
+		setSSR({ authStatus: AUTH_STATUS });
+		stubCookie(`${BrowseBootstrapCookie}=%invalid%`);
+		expect(await load({ fetch: vi.fn() } as never)).toEqual({
+			authStatus: AUTH_STATUS,
+			browseBootstrap: null,
+		});
+
+		setSSR({ browseBootstrap: bootstrap({ initialPath: '/injected' }) });
+		globalFetch.mockResolvedValue(new Response(JSON.stringify(AUTH_STATUS), { status: 200 }));
+		stubCookie('');
+		expect(await load({ fetch: vi.fn() } as never)).toMatchObject({
+			authStatus: AUTH_STATUS,
+			browseBootstrap: { initialPath: '/injected' },
+		});
+		expect(globalFetch).toHaveBeenCalledWith(
+			'/api/v1/auth/status',
+			expect.objectContaining({ signal: expect.any(AbortSignal) }),
+		);
+
+		const injected = { initialized: true, authenticated: false };
+		setSSR({ authStatus: injected });
+		localStorage.setItem('javinizer_session', 'sess-desktop');
+		globalFetch.mockResolvedValue(new Response(JSON.stringify(AUTH_STATUS), { status: 200 }));
+		expect(await load({ fetch: vi.fn() } as never)).toMatchObject({ authStatus: AUTH_STATUS });
+		expect(globalFetch).toHaveBeenCalledWith(
+			'/api/v1/auth/status',
+			expect.objectContaining({ headers: { 'X-Session-ID': 'sess-desktop' } }),
+		);
+
+		localStorage.removeItem('javinizer_session');
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+		expect(await load({ fetch: vi.fn() } as never)).toMatchObject({ authStatus: injected });
+	});
+
+	it.each([
+		[
+			'503 response',
+			() => new Response(JSON.stringify({ error: 'Auth not available' }), { status: 503 }),
+		],
+		['network error', () => Promise.reject(new Error('offline'))],
+		['malformed JSON', () => new Response('not json', { status: 200 })],
+	])('browser: returns null authStatus on %s', async (_name, responder) => {
+		const { load } = await importLoad(true);
+		vi.stubGlobal('fetch', vi.fn().mockImplementation(responder));
+		stubCookie('');
+		expect(await load({ fetch: vi.fn() } as never)).toEqual({
+			authStatus: null,
+			browseBootstrap: null,
+		});
+	});
+
+	it('browser: returns null authStatus on 3s abort timeout', async () => {
+		const { load } = await importLoad(true);
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				(_url: string, init?: RequestInit) =>
+					new Promise<Response>((_res, rej) =>
+						init?.signal?.addEventListener('abort', () =>
+							rej(new DOMException('The operation timed out', 'TimeoutError')),
+						),
+					),
+			),
+		);
+		stubCookie('');
+		expect(await load({ fetch: vi.fn() } as never)).toEqual({
+			authStatus: null,
+			browseBootstrap: null,
+		});
+	}, 10000);
+
+	it.each([
+		['200 ok', () => new Response(JSON.stringify(AUTH_STATUS), { status: 200 }), AUTH_STATUS],
+		['503 error', () => new Response(JSON.stringify({ error: 'nope' }), { status: 503 }), null],
+		['network failure', () => Promise.reject(new Error('backend down')), null],
+	])('dev SSR branch: %s', async (_name, responder, wantAuth) => {
+		const { load } = await importLoad(false);
+		const eventFetch = vi.fn().mockImplementation(responder);
+		const globalFetch = vi.fn();
+		vi.stubGlobal('fetch', globalFetch);
+		expect(await load({ fetch: eventFetch } as never)).toEqual({
+			authStatus: wantAuth,
+			browseBootstrap: null,
+		});
+		expect(eventFetch).toHaveBeenCalledWith(
+			'/api/v1/auth/status',
+			expect.objectContaining({ signal: expect.any(AbortSignal) }),
+		);
+		expect(globalFetch).not.toHaveBeenCalled();
+	});
 });

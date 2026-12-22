@@ -6,10 +6,6 @@ import QueryClientWrapper from './QueryClientWrapper.svelte';
 import type { VersionStatusResponse } from '$lib/api/types';
 import { toastStore } from '$lib/stores/toast';
 
-// The component drives its state through createVersionStatusQuery() →
-// apiClient.getVersionStatus() and a createMutation() → apiClient.checkVersion().
-// Mock the api client so the query resolves with controlled fixtures and no
-// network call is attempted under jsdom.
 vi.mock('$lib/api/client', () => ({
 	apiClient: {
 		getVersionStatus: vi.fn(),
@@ -32,10 +28,6 @@ function makeStatus(overrides: Partial<VersionStatusResponse> = {}): VersionStat
 		checked_at: '2026-06-27T23:21:20Z',
 		source: 'fresh',
 		install_environment: 'cli',
-		// Mirrors the real API on a macOS/Linux host: Homebrew only makes
-		// sense there; Windows hosts get a Scoop row instead (the backend
-		// gates the package-manager row on runtime.GOOS — no host offers
-		// both). Docker/desktop fixtures override this per test.
 		upgrade_commands: [
 			{ key: 'cli_binary', command: 'javinizer upgrade' },
 			{ key: 'homebrew', command: 'brew upgrade javinizer' },
@@ -44,9 +36,6 @@ function makeStatus(overrides: Partial<VersionStatusResponse> = {}): VersionStat
 	};
 }
 
-// Each test gets a fresh QueryClient (via the wrapper) so cached state from one
-// test can't bleed into the next. The wrapper provides the svelte-query context
-// UpdateIndicator reads via useQueryClient().
 import type { QueryClient } from '@tanstack/svelte-query';
 function renderWithClient(status: VersionStatusResponse | null) {
 	if (status !== null) {
@@ -76,7 +65,6 @@ describe('UpdateIndicator', () => {
 	it('is hidden when no update is available', async () => {
 		const { container } = renderWithClient(makeStatus({ update_available: false }));
 		await waitFor(() => expect(mockGetVersionStatus).toHaveBeenCalled());
-		// No indicator button renders.
 		expect(container.querySelector('button[aria-label="Update available"]')).toBeNull();
 	});
 
@@ -140,12 +128,10 @@ describe('UpdateIndicator', () => {
 			expect(rows.length).toBe(2);
 			const keys = Array.from(rows).map((row) => row.getAttribute('data-upgrade-command'));
 			expect(keys).toEqual(['cli_binary', 'homebrew']);
-			// Each row carries its own copy affordance, labeled with its command.
 			const copyButtons = container.querySelectorAll(
 				'[data-upgrade-command] button[aria-label^="Copy"]',
 			);
 			expect(copyButtons.length).toBe(2);
-			// The prose blob and its fake `sh` header are gone.
 			expect(container.querySelector('pre')).toBeNull();
 			expect(container.textContent).toContain('Update with one of these commands');
 		});
@@ -176,7 +162,6 @@ describe('UpdateIndicator', () => {
 			expect(writeText).toHaveBeenCalledTimes(1);
 			expect(writeText).toHaveBeenCalledWith('brew upgrade javinizer');
 		});
-		// Swap to the check icon confirms the copy landed.
 		await waitFor(() => {
 			expect(copyButton!.querySelector('svg.text-emerald-500')).toBeTruthy();
 		});
@@ -209,10 +194,6 @@ describe('UpdateIndicator', () => {
 	});
 
 	it('shows pull + compose command rows for Docker installs', async () => {
-		// Docker guidance used to be hidden entirely ("docker users already
-		// know to docker pull") because the old UI rendered it as a noisy prose
-		// blob. As discrete, copyable command rows it earns its space: what you
-		// copy is exactly what you paste.
 		const { container } = renderWithClient(
 			makeStatus({
 				install_environment: 'docker',
@@ -232,7 +213,6 @@ describe('UpdateIndicator', () => {
 		await fireEvent.click(button!);
 
 		await waitFor(() => {
-			// Environment badge still labels the install type.
 			expect(container.textContent).toContain('Running in Docker');
 			const pullRow = container.querySelector('[data-upgrade-command="docker_pull"]');
 			const composeRow = container.querySelector('[data-upgrade-command="docker_compose"]');
@@ -240,7 +220,6 @@ describe('UpdateIndicator', () => {
 			expect(composeRow).toBeTruthy();
 			expect(pullRow!.textContent).toContain('docker pull ghcr.io/javinizer/javinizer-go:latest');
 			expect(composeRow!.textContent).toContain('docker compose pull && docker compose up -d');
-			// No prose instructions block / no fake shell snippet.
 			expect(container.querySelector('pre')).toBeNull();
 		});
 	});
@@ -257,7 +236,6 @@ describe('UpdateIndicator', () => {
 		await waitFor(() => {
 			expect(container.textContent).toContain('Update available');
 			expect(container.textContent).toContain('v1.0.0');
-			// No "prerelease" tag in the popover body.
 			const tags = container.querySelectorAll('span.bg-amber-500\\/15');
 			expect(tags.length).toBe(0);
 		});
@@ -275,9 +253,6 @@ describe('UpdateIndicator', () => {
 
 		let checkButton: HTMLButtonElement | null = null;
 		await waitFor(() => {
-			// Pin by label: with per-row copy buttons also in the popover, the
-			// old "first button without the aria-label" heuristic no longer
-			// lands on "Check again".
 			checkButton =
 				Array.from(container.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(
 					(b) => b.textContent?.includes('Check again'),
@@ -318,12 +293,10 @@ describe('UpdateIndicator', () => {
 		await fireEvent.click(button!);
 
 		await waitFor(() => {
-			// Desktop replaces the releases-link CTA with an in-app upgrade button.
 			const upgradeBtn = container.querySelector('button[aria-label="Update and restart"]');
 			expect(upgradeBtn).toBeTruthy();
 			expect(container.textContent).toContain('Update & restart');
 			expect(container.querySelector('a[href*="releases"]')).toBeNull();
-			// No terminal commands for desktop: the button IS the self-upgrade.
 			expect(container.querySelector('[data-upgrade-commands]')).toBeNull();
 		});
 	});
@@ -349,11 +322,9 @@ describe('UpdateIndicator', () => {
 
 		await waitFor(() => {
 			expect(mockUpgradeDesktop).toHaveBeenCalledWith({ force: false });
-			// Spinner state: label flips to "Restarting…" and the button is disabled.
 			expect(container.textContent).toContain('Restarting');
 			expect(upgradeBtn!.hasAttribute('disabled')).toBe(true);
 		});
-		// On 200 the relaunch takes over — the spinner state is held, no revert.
 		expect(mockUpgradeDesktop).toHaveBeenCalledTimes(1);
 		expect(container.textContent).toContain('Restarting');
 	});
@@ -382,7 +353,6 @@ describe('UpdateIndicator', () => {
 			expect(mockUpgradeDesktop).toHaveBeenCalledWith({ force: false });
 			expect(errorSpy).toHaveBeenCalled();
 		});
-		// Reverted: label is back to "Update & restart" and the button is re-enabled.
 		await waitFor(() => {
 			expect(container.textContent).toContain('Update & restart');
 			expect(upgradeBtn!.hasAttribute('disabled')).toBe(false);

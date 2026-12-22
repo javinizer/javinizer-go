@@ -1,4 +1,3 @@
-/** Genuine production dump adapter and artifact reader; no successful API response mocks. */
 import {
 	test,
 	expect,
@@ -17,8 +16,6 @@ import type {
 import { DEFAULT_INPUT_DIR, DEFAULT_OUTPUT_DIR, seedInputFiles } from '../helpers/fixtures';
 import { installOfflineEvidenceBrowserGuard } from '../helpers/offline-evidence-browser.cjs';
 
-// Assert the evidence can actually be reached without sticky chrome covering its heading,
-// retain that viewport, then capture the complete page with fixed bars at the page edge.
 async function captureEvidenceScreenshots(
 	page: Page,
 	panel: Locator,
@@ -112,7 +109,6 @@ test('real R18 dump evidence is explicitly requested, read-only, preserved on fa
 			const response = await request.get(`/api/v1/batch/${jobId}?include_data=true`);
 			expect(response.ok()).toBe(true);
 			const job: BatchJobResponse = await response.json();
-			// Admission can precede the first result. A missing row is pending, not an assertion error.
 			return Object.values(job.results ?? {})[0]?.status ?? 'pending';
 		})
 		.toBe('completed');
@@ -177,7 +173,6 @@ test('real R18 dump evidence is explicitly requested, read-only, preserved on fa
 	await expect(
 		panel.getByText(withEvidence.offline_evidence!.snapshot_digest!, { exact: true }),
 	).toBeVisible();
-	// Keep transient toast and sticky navigation out of the evidence region without hiding UI.
 	await expect(page.getByRole('alert').filter({ hasText: 'Successfully rescraped' })).toHaveCount(
 		0,
 	);
@@ -224,7 +219,6 @@ test('real R18 dump evidence is explicitly requested, read-only, preserved on fa
 	await expect(panel.getByText('Supplemental evidence name', { exact: true })).toBeVisible();
 	expect((await getResult(request, jobId)).offline_evidence).toEqual(withEvidence.offline_evidence);
 
-	// A real unsupported fixture query must fail, retaining the committed result/report.
 	await page.getByRole('button', { name: 'Rescrape', exact: true }).click();
 	await expect(option).not.toBeChecked();
 	await option.check();
@@ -244,7 +238,6 @@ test('real R18 dump evidence is explicitly requested, read-only, preserved on fa
 	await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await expect(panel.getByText('Supplemental evidence name', { exact: true })).toBeVisible();
 
-	// Successful fresh opt-out must omit the flag and clear the whole sidecar.
 	await page.getByRole('button', { name: 'Rescrape', exact: true }).click();
 	await expect(option).not.toBeChecked();
 	await modal.getByRole('button', { name: 'Rescrape from File', exact: true }).click();

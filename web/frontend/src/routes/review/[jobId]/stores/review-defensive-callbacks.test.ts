@@ -27,9 +27,6 @@ vi.mock('@tanstack/svelte-query', async (importOriginal) => {
 		createQuery: (...args: Parameters<typeof actual.createQuery>) => {
 			const query = actual.createQuery(...args);
 			if (args[0]().queryKey[0] !== 'batch-job') return query;
-			// Keep the real reactive query for loading/navigation. Override only the
-			// refetch boundary to deliver exceptions and reentrant result objects
-			// that the store must defend against independently of query internals.
 			return new Proxy(query, {
 				get(target, property, receiver) {
 					if (property === 'refetch' && boundary.refetch) return boundary.refetch;
@@ -152,8 +149,6 @@ it('ignores an accepted-Apply callback after its recovery owner was cleared', as
 	sessionStorage.setItem(recoveryKey, newerRecord);
 	const writes = vi.spyOn(Storage.prototype, 'setItem');
 	const removals = vi.spyOn(Storage.prototype, 'removeItem');
-	// Invoke the captured callback directly: the state boundary must remain safe
-	// even if a delayed controller callback outlives its recovery ownership.
 	deps.recordApplyAccepted!(1);
 	expect(sessionStorage.getItem(recoveryKey)).toBe(newerRecord);
 	expect(writes).not.toHaveBeenCalled();

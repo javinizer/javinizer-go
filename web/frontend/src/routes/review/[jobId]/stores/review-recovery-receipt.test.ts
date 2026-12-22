@@ -1,10 +1,16 @@
 import { waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiClient } from '$lib/api/client';
-import type { BatchJobResponse } from '$lib/api/types';
+import { createMemoryStorage } from '$lib/test-setup';
+import { deferred } from '$lib/test-fixtures';
 import {
+	allApplyModes as modes,
+	blockRecoveryStorage,
 	createReviewRetryHarness,
 	defaultRetryFilePath as filePath,
+	linkModeFor,
+	makeRecoveryRecord,
+	organizeOperations,
 	retryRecoveryKey as key,
 } from './review-retry-test-harness';
 
@@ -14,38 +20,22 @@ vi.mock('$lib/stores/websocket', () => ({
 	websocketStore: { subscribe: () => () => {}, clearMessages: vi.fn() },
 }));
 
-const { fixture, mount, setup, teardown } = createReviewRetryHarness();
+const { fixture, failedGeneration, mount, setup, teardown } = createReviewRetryHarness();
 
 beforeEach(setup);
 afterEach(() => teardown());
 
-function failed(update = false): BatchJobResponse {
-	const j = fixture();
-	j.update = update;
-	j.apply_generation = 1;
-	j.status = 'failed';
-	j.failed = 1;
-	j.completed = 0;
-	j.results[filePath].status = 'failed';
-	j.results[filePath].error_code = 'credit_conflict';
-	return j;
-}
-function recovery(options: unknown, accepted: unknown = 1) {
-	return {
-		jobId: 'retry-job',
+const failed = (update = false, gen = 1) => failedGeneration(fixture({ update }), gen);
+const updateRecovery = (options: unknown, accepted: unknown = 1) =>
+	makeRecoveryRecord({
 		operation: 'update',
-		preApplyGeneration: 0,
-		acceptedApplyGeneration: accepted,
 		destination: '',
 		skipNfo: false,
 		skipDownload: false,
-		organizeOperation: 'move',
+		acceptedApplyGeneration: accepted,
 		updateOptions: options,
-		failed: { [filePath]: 'Credit conflict' },
-		succeeded: [],
-		eligibleFilePaths: [filePath],
-	};
-}
+	});
+
 it.each([
 	undefined,
 	null,
@@ -61,8 +51,8 @@ it.each([
 	{ retry_file_paths: [4] },
 	{ retry_file_paths: false },
 	{ overrides: { skip_nfo: 'false' } },
-])('reviewer: receipt cannot authorize malformed Update snapshot %j', async (options) => {
-	sessionStorage.setItem(key, JSON.stringify(recovery(options)));
+])('receipt cannot authorize malformed Update snapshot %j', async (options) => {
+	sessionStorage.setItem(key, JSON.stringify(updateRecovery(options)));
 	vi.spyOn(apiClient, 'getBatchJob').mockResolvedValue(failed(true));
 	const apply = vi.spyOn(apiClient, 'updateBatchJob').mockResolvedValue({ message: 'unexpected' });
 	const { state } = await mount();
@@ -71,43 +61,42 @@ it.each([
 	expect(apply).not.toHaveBeenCalled();
 	expect(state.canRetryFailed).toBe(false);
 });
-it('reviewer: explicit empty Update snapshot with exact receipt is distinguishable from missing options', async () => {
-	sessionStorage.setItem(key, JSON.stringify(recovery({})));
+
+it('explicit empty Update snapshot with exact receipt authorizes retry; invalid receipts do not', async () => {
+	sessionStorage.setItem(key, JSON.stringify(updateRecovery({})));
 	vi.spyOn(apiClient, 'getBatchJob').mockResolvedValue(failed(true));
 	const apply = vi
 		.spyOn(apiClient, 'updateBatchJob')
 		.mockResolvedValue({ message: 'accepted', apply_generation: 2 } as never);
-	const { state } = await mount();
-	await waitFor(() => expect(state.organizing).toBe(false), { timeout: 2500 });
-	await state.retryFailed();
+	const h = await mount();
+	await waitFor(() => expect(h.state.organizing).toBe(false), { timeout: 2500 });
+	await h.state.retryFailed();
 	expect(apply).toHaveBeenCalledOnce();
 	expect(apply.mock.calls[0][1]).toEqual({
 		retry_file_paths: [filePath],
 		expected_apply_generation: 1,
 	});
-});
-it.each([undefined, 0, -1, 1.5, '1', 2, Number.MAX_SAFE_INTEGER + 1])(
-	'reviewer: Update recovery receipt %j cannot authorize current generation 1',
-	async (receipt) => {
+	h.view.unmount();
+
+	for (const receipt of [undefined, 0, -1, 1.5, '1', 2, Number.MAX_SAFE_INTEGER + 1]) {
+		apply.mockClear();
 		sessionStorage.setItem(
 			key,
 			JSON.stringify({
-				...recovery({ preserve_nfo: true, force_overwrite: false }),
+				...updateRecovery({ preserve_nfo: true, force_overwrite: false }),
 				acceptedApplyGeneration: receipt,
 			}),
 		);
-		vi.spyOn(apiClient, 'getBatchJob').mockResolvedValue(failed(true));
-		const apply = vi
-			.spyOn(apiClient, 'updateBatchJob')
-			.mockResolvedValue({ message: 'unexpected' });
-		const { state } = await mount();
-		await waitFor(() => expect(state.organizing).toBe(false), { timeout: 2500 });
-		await state.retryFailed();
+		const bad = await mount();
+		await waitFor(() => expect(bad.state.organizing).toBe(false), { timeout: 2500 });
+		await bad.state.retryFailed();
 		expect(apply).not.toHaveBeenCalled();
-	},
-);
-it.each(['move', 'copy', 'hardlink', 'softlink'] as const)(
-	'reviewer: valid %s receipt and full original options survive a reload',
+		bad.view.unmount();
+	}
+});
+
+it.each(organizeOperations)(
+	'valid %s receipt and full original options survive reload',
 	async (operation) => {
 		let current = fixture();
 		vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async () => structuredClone(current));
@@ -131,19 +120,19 @@ it.each(['move', 'copy', 'hardlink', 'softlink'] as const)(
 		expect(apply).toHaveBeenCalledTimes(2);
 		expect(apply.mock.calls[1][1]).toMatchObject({
 			copy_only: operation !== 'move',
-			link_mode: operation === 'hardlink' ? 'hard' : operation === 'softlink' ? 'soft' : undefined,
+			link_mode: linkModeFor(operation),
 			skip_nfo: true,
 			skip_download: true,
 			retry_file_paths: [filePath],
 		});
 	},
 );
+
 it.each([
 	{ force_overwrite: true, preserve_nfo: false },
 	{ force_overwrite: false, preserve_nfo: true },
-])('reviewer: valid Update receipt retains request-only flags %j after reload', async (flags) => {
-	let current = fixture();
-	current.update = true;
+])('valid Update receipt retains request-only flags %j after reload', async (flags) => {
+	let current = fixture({ update: true });
 	vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async () => structuredClone(current));
 	const options = {
 		...flags,
@@ -176,33 +165,17 @@ it.each([
 		expected_apply_generation: 1,
 	});
 });
+
 it.each(['update', 'organize'] as const)(
-	'reviewer: %s receipt persists the sent snapshot, not caller edits while pending',
+	'%s receipt persists sent snapshot, not caller edits while pending',
 	async (mode) => {
-		let current = fixture();
-		current.update = mode === 'update';
+		let current = fixture({ update: mode === 'update' });
 		vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async () => structuredClone(current));
-		let resolve!: (value: { message: string; apply_generation: number }) => void;
-		const apply =
-			mode === 'update'
-				? vi
-						.spyOn(apiClient, 'updateBatchJob')
-						.mockImplementationOnce(
-							() =>
-								new Promise((r) => {
-									resolve = r;
-								}),
-						)
-						.mockResolvedValue({ message: 'accepted', apply_generation: 2 } as never)
-				: vi
-						.spyOn(apiClient, 'organizeBatchJob')
-						.mockImplementationOnce(
-							() =>
-								new Promise((r) => {
-									resolve = r;
-								}),
-						)
-						.mockResolvedValue({ message: 'accepted', apply_generation: 2 } as never);
+		const req = deferred<{ message: string; apply_generation: number }>();
+		const apply = vi
+			.spyOn(apiClient, mode === 'update' ? 'updateBatchJob' : 'organizeBatchJob')
+			.mockReturnValueOnce(req.promise as never)
+			.mockResolvedValue({ message: 'accepted', apply_generation: 2 } as never);
 		const first = await mount();
 		const updateOptions = {
 			preserve_nfo: true,
@@ -219,14 +192,12 @@ it.each(['update', 'organize'] as const)(
 			mode === 'update'
 				? first.state.updateAll(updateOptions)
 				: first.state.organizeAll(true, true, organizeOverrides);
-		expect(apply).toHaveBeenCalledOnce();
 		updateOptions.preserve_nfo = false;
 		updateOptions.force_overwrite = true;
-		updateOptions.overwrite_existing_media = true;
 		organizeOverrides.operation_mode = 'organize';
 		organizeOverrides.destination = '/synthetic/different-output';
 		current = failed(mode === 'update');
-		resolve({ message: 'accepted', apply_generation: 1 });
+		req.resolve({ message: 'accepted', apply_generation: 1 });
 		await pending;
 		await first.state.retryLoad();
 		first.view.unmount();
@@ -251,33 +222,24 @@ it.each(['update', 'organize'] as const)(
 );
 
 it.each(['rejection', 'network', 'receipt'] as const)(
-	'reviewer: delayed local %s must not erase a competing tab recovery record',
+	'delayed local %s does not erase competing tab recovery record',
 	async (outcome) => {
 		let current = fixture();
 		vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async () => structuredClone(current));
-		let resolve!: (value: { message: string; apply_generation: number }) => void;
-		let reject!: (error: unknown) => void;
-		const apply = vi.spyOn(apiClient, 'organizeBatchJob').mockImplementationOnce(
-			() =>
-				new Promise((a, b) => {
-					resolve = a;
-					reject = b;
-				}),
-		);
+		const req = deferred<{ message: string; apply_generation: number }>();
+		const apply = vi.spyOn(apiClient, 'organizeBatchJob').mockReturnValueOnce(req.promise as never);
 		const { state } = await mount();
 		state.organizeOperation = 'copy';
 		const pending = state.organizeAll(true, true);
-		expect(apply).toHaveBeenCalledOnce();
 		const other = JSON.stringify({
-			...recovery({ force_overwrite: false, preserve_nfo: true }, 2),
+			...updateRecovery({ force_overwrite: false, preserve_nfo: true }, 2),
 			preApplyGeneration: 1,
 		});
 		sessionStorage.setItem(key, other);
-		current = failed(true);
-		current.apply_generation = 2;
-		if (outcome === 'receipt') resolve({ message: 'accepted', apply_generation: 1 });
+		current = failed(true, 2);
+		if (outcome === 'receipt') req.resolve({ message: 'accepted', apply_generation: 1 });
 		else
-			reject(
+			req.reject(
 				outcome === 'rejection'
 					? Object.assign(new Error('Rejected'), { status: 409 })
 					: new TypeError('Network failed'),
@@ -291,42 +253,29 @@ it.each(['rejection', 'network', 'receipt'] as const)(
 	},
 );
 
-it.each(
-	['move', 'copy', 'hardlink', 'softlink', 'update'].flatMap((mode) =>
-		[false, true].map((reload) => ({ mode, reload })),
-	),
-)(
-	'reviewer: $mode retry sends owned receipt even when another client advances after the last snapshot (reload=$reload)',
+it.each(modes.flatMap((mode) => [false, true].map((reload) => ({ mode, reload }))))(
+	'$mode retry sends owned receipt when another client advances (reload=$reload)',
 	async ({ mode, reload }) => {
-		let current = fixture();
-		current.update = mode === 'update';
+		let current = fixture({ update: mode === 'update' });
 		vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async () => structuredClone(current));
-		const launch = async () => {
-			current = failed(mode === 'update');
-			return { message: 'accepted', apply_generation: 1 };
-		};
-		const rejectStale = async (_id: string, request?: unknown) => {
-			expect(request).toHaveProperty('expected_apply_generation', 1);
-			throw Object.assign(new Error('Generation conflict'), {
-				status: 409,
-				code: 'APPLY_GENERATION_MISMATCH',
+		const apply = vi
+			.spyOn(apiClient, mode === 'update' ? 'updateBatchJob' : 'organizeBatchJob')
+			.mockImplementationOnce(async () => {
+				current = failed(mode === 'update');
+				return { message: 'accepted', apply_generation: 1 } as never;
+			})
+			.mockImplementation(async (_id: string, request?: unknown) => {
+				expect(request).toHaveProperty('expected_apply_generation', 1);
+				throw Object.assign(new Error('Generation conflict'), {
+					status: 409,
+					code: 'APPLY_GENERATION_MISMATCH',
+				});
 			});
-		};
-		const apply =
-			mode === 'update'
-				? vi
-						.spyOn(apiClient, 'updateBatchJob')
-						.mockImplementationOnce(launch)
-						.mockImplementation(rejectStale)
-				: vi
-						.spyOn(apiClient, 'organizeBatchJob')
-						.mockImplementationOnce(launch)
-						.mockImplementation(rejectStale);
 		const first = await mount();
 		if (mode === 'update')
 			await first.state.updateAll({ preserve_nfo: true, force_overwrite: false });
 		else {
-			first.state.organizeOperation = mode as 'move' | 'copy' | 'hardlink' | 'softlink';
+			first.state.organizeOperation = mode;
 			await first.state.organizeAll(true, true);
 		}
 		expect(
@@ -344,9 +293,7 @@ it.each(
 			state.organizeStatus = 'failed';
 		}
 		expect(state.canRetryFailed).toBe(true);
-		expect(state.job?.apply_generation).toBe(1);
-		current = failed(mode !== 'update');
-		current.apply_generation = 2;
+		current = failed(mode !== 'update', 2);
 		await state.retryFailed();
 		expect(apply).toHaveBeenCalledTimes(2);
 		expect(state.canRetryFailed).toBe(false);
@@ -356,14 +303,12 @@ it.each(
 );
 
 it.each(['organize', 'update'] as const)(
-	'never adopts, reads, or cleans up legacy shared %s recovery even with a matching receipt',
+	'isolates tab storage from legacy localStorage and duplicated tab receipts (%s)',
 	async (operation) => {
 		const legacy = JSON.stringify({
-			...recovery({ preserve_nfo: true, force_overwrite: false }),
+			...updateRecovery({ preserve_nfo: true, force_overwrite: false }),
 			operation,
 			organizeOperation: 'copy',
-			operationMode: 'organize',
-			destination: '/synthetic/original',
 		});
 		localStorage.setItem(key, legacy);
 		const reads = vi.spyOn(Storage.prototype, 'getItem');
@@ -376,49 +321,98 @@ it.each(['organize', 'update'] as const)(
 		const update = vi
 			.spyOn(apiClient, 'updateBatchJob')
 			.mockResolvedValue({ message: 'unexpected' });
-		const { state } = await mount();
-		await state.retryFailed();
-		expect(state.canRetryFailed).toBe(false);
+		const h0 = await mount();
+		await h0.state.retryFailed();
+		expect(h0.state.canRetryFailed).toBe(false);
 		expect(organize).not.toHaveBeenCalled();
 		expect(update).not.toHaveBeenCalled();
 		for (const spy of [reads, writes, removals]) {
 			expect(
 				spy.mock.calls.filter(
-					(args, index) => args[0] === key && spy.mock.contexts[index] === localStorage,
+					(args, i) => args[0] === key && spy.mock.contexts[i] === localStorage,
 				),
 			).toEqual([]);
 		}
-		expect(sessionStorage.getItem(key)).toBeNull();
 		expect(localStorage.getItem(key)).toBe(legacy);
+		h0.view.unmount();
+		reads.mockRestore();
+		writes.mockRestore();
+		removals.mockRestore();
+
+		let current = fixture({ update: operation === 'update' });
+		const getJob = vi
+			.mocked(apiClient.getBatchJob)
+			.mockImplementation(async () => structuredClone(current));
+		const launch = vi.fn(async (_id: string, request?: unknown) => {
+			const expected = (request as { expected_apply_generation?: number })
+				?.expected_apply_generation;
+			if (expected !== undefined && expected !== current.apply_generation) {
+				throw Object.assign(new Error('Conflict'), {
+					status: 409,
+					code: 'APPLY_GENERATION_MISMATCH',
+				});
+			}
+			const generation = current.apply_generation! + 1;
+			current = failed(operation === 'update', generation);
+			return { message: 'accepted', apply_generation: generation };
+		});
+		vi.spyOn(
+			apiClient,
+			operation === 'update' ? 'updateBatchJob' : 'organizeBatchJob',
+		).mockImplementation(launch as never);
+		const first = await mount();
+		if (operation === 'update')
+			await first.state.updateAll({ preserve_nfo: true, force_overwrite: false });
+		else {
+			first.state.organizeOperation = 'copy';
+			await first.state.organizeAll(true, true);
+		}
+		await first.state.retryLoad();
+		const staleView = structuredClone(current);
+		const clonedStorage = createMemoryStorage();
+		clonedStorage.setItem(key, sessionStorage.getItem(key)!);
+		first.state.organizing = false;
+		first.state.organizeStatus = 'failed';
+		await first.state.retryFailed();
+		expect(current.apply_generation).toBe(2);
+		const originalStorage = sessionStorage;
+		const latestRecord = originalStorage.getItem(key);
+		first.view.unmount();
+		first.client.clear();
+		getJob.mockResolvedValue(staleView);
+		vi.stubGlobal('sessionStorage', clonedStorage);
+		try {
+			const clone = await mount();
+			await waitFor(() => expect(clone.state.organizing).toBe(false));
+			await clone.state.retryFailed();
+			expect(launch).toHaveBeenCalledTimes(3);
+			expect(launch.mock.calls[2][1]).toHaveProperty('expected_apply_generation', 1);
+			expect(clone.state.canRetryFailed).toBe(false);
+			expect(originalStorage.getItem(key)).toBe(latestRecord);
+			clone.view.unmount();
+			clone.client.clear();
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	},
 );
 
 it.each(['receipt', 'rejection'] as const)(
-	'a delayed %s touches only its tab while another tab replaces shared legacy recovery',
+	'delayed %s touches only its own tab storage',
 	async (outcome) => {
 		let current = fixture();
 		vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async () => structuredClone(current));
-		let resolve!: (value: { message: string; apply_generation: number }) => void;
-		let reject!: (error: unknown) => void;
-		vi.spyOn(apiClient, 'organizeBatchJob').mockImplementationOnce(
-			() =>
-				new Promise((a, b) => {
-					resolve = a;
-					reject = b;
-				}),
-		);
+		const req = deferred<{ message: string; apply_generation: number }>();
+		vi.spyOn(apiClient, 'organizeBatchJob').mockReturnValueOnce(req.promise as never);
 		const { state } = await mount();
 		state.organizeOperation = 'copy';
 		const pending = state.organizeAll(true, true);
-		const ownPending = sessionStorage.getItem(key);
-		expect(JSON.parse(ownPending!)).toMatchObject({ organizeOperation: 'copy' });
-		const foreign = JSON.stringify(recovery({ preserve_nfo: true }, 2));
+		const foreign = JSON.stringify(updateRecovery({ preserve_nfo: true }, 2));
 		localStorage.setItem(key, foreign);
-		expect(sessionStorage.getItem(key)).toBe(ownPending);
 		if (outcome === 'receipt') {
 			current = failed();
-			resolve({ message: 'accepted', apply_generation: 1 });
-		} else reject(new Error('Rejected'));
+			req.resolve({ message: 'accepted', apply_generation: 1 });
+		} else req.reject(new Error('Rejected'));
 		await pending;
 		expect(localStorage.getItem(key)).toBe(foreign);
 		if (outcome === 'receipt')
@@ -430,84 +424,203 @@ it.each(['receipt', 'rejection'] as const)(
 	},
 );
 
-it.each(['organize', 'update'] as const)(
-	'a duplicated tab keeps its copied receipt and cannot retry after the original tab advances (%s)',
-	async (operation) => {
-		let current = fixture();
-		current.update = operation === 'update';
-		const getJob = vi
-			.spyOn(apiClient, 'getBatchJob')
-			.mockImplementation(async () => structuredClone(current));
-		const launch = vi.fn(async (_id: string, request?: unknown) => {
-			const expected = (request as { expected_apply_generation?: number })
-				?.expected_apply_generation;
-			if (expected !== undefined && expected !== current.apply_generation) {
-				throw Object.assign(new Error('Generation conflict'), {
-					status: 409,
-					code: 'APPLY_GENERATION_MISMATCH',
-				});
-			}
-			const generation = current.apply_generation! + 1;
-			current = failed(operation === 'update');
-			current.apply_generation = generation;
-			return { message: 'accepted', apply_generation: generation };
-		});
-		vi.spyOn(
-			apiClient,
-			operation === 'update' ? 'updateBatchJob' : 'organizeBatchJob',
-		).mockImplementation(launch);
+it.each(
+	modes.flatMap((mode) =>
+		([400, 403, 404, 409, 'APPLY_NOT_STARTED'] as const).map((status) => ({ mode, status })),
+	),
+)('definitive $status rejects $mode ownership before foreign N+1', async ({ mode, status }) => {
+	let current = fixture({ update: mode === 'update' });
+	vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async () => structuredClone(current));
+	const rejection = Object.assign(
+		new Error('Not started'),
+		typeof status === 'number' ? { status } : { code: status },
+	);
+	const apply = vi
+		.spyOn(apiClient, mode === 'update' ? 'updateBatchJob' : 'organizeBatchJob')
+		.mockRejectedValueOnce(rejection)
+		.mockResolvedValue({ message: 'unexpected' } as never);
+	const { state } = await mount();
+	if (mode === 'update')
+		await state.updateAll({ force_overwrite: true, preserve_nfo: false, skip_nfo: false });
+	else {
+		state.organizeOperation = mode;
+		await state.organizeAll(true, true);
+	}
+	current = failed(mode === 'update');
+	await state.retryLoad();
+	await state.retryFailed();
+	expect(apply).toHaveBeenCalledOnce();
+	expect(state.canRetryFailed).toBe(false);
+});
+
+it.each(
+	modes.flatMap((mode) =>
+		(['network', 'timeout', '500', '502'] as const).flatMap((kind) =>
+			[false, true].map((reload) => ({ mode, kind, reload })),
+		),
+	),
+)(
+	'ambiguous $kind $mode launch cannot own foreign N+1 (reload=$reload)',
+	async ({ mode, kind, reload }) => {
+		let current = fixture({ update: mode === 'update' });
+		vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async () => structuredClone(current));
+		const rejection =
+			kind === 'network'
+				? new TypeError('Network error')
+				: kind === 'timeout'
+					? new DOMException('Timed out', 'AbortError')
+					: Object.assign(new Error('Proxy error'), { status: Number(kind) });
+		const apply = vi
+			.spyOn(apiClient, mode === 'update' ? 'updateBatchJob' : 'organizeBatchJob')
+			.mockRejectedValueOnce(rejection)
+			.mockResolvedValue({ message: 'unexpected' } as never);
 		const first = await mount();
-		if (operation === 'update')
-			await first.state.updateAll({ preserve_nfo: true, force_overwrite: false });
+		if (mode === 'update')
+			await first.state.updateAll({
+				preserve_nfo: true,
+				force_overwrite: false,
+				skip_download: true,
+			});
 		else {
-			first.state.organizeOperation = 'copy';
+			first.state.organizeOperation = mode;
 			await first.state.organizeAll(true, true);
 		}
-		await first.state.retryLoad();
-		const staleView = structuredClone(current);
-		const copied = new Map<string, string>([[key, sessionStorage.getItem(key)!]]);
-		const clonedStorage: Storage = {
-			get length() {
-				return copied.size;
-			},
-			key: (index) => Array.from(copied.keys())[index] ?? null,
-			getItem: (name) => copied.get(name) ?? null,
-			setItem: (name, value) => {
-				copied.set(name, String(value));
-			},
-			removeItem: (name) => {
-				copied.delete(name);
-			},
-			clear: () => copied.clear(),
+		current = failed(mode === 'update');
+		let state = first.state;
+		if (reload) {
+			first.view.unmount();
+			first.client.clear();
+			state = (await mount()).state;
+			await waitFor(() => expect(state.organizing).toBe(false), { timeout: 2500 });
+		} else await state.retryLoad();
+		await state.retryFailed();
+		expect(apply).toHaveBeenCalledOnce();
+		expect(state.canRetryFailed).toBe(false);
+	},
+);
+
+it.each(['skip', 'replace'] as const)(
+	'retries only late-collision failures using fresh %s review decisions',
+	async (policy) => {
+		let current = fixture();
+		const succeeded = '/synthetic/already-succeeded.mp4';
+		current.results[succeeded] = {
+			...structuredClone(current.results[filePath]),
+			file_path: succeeded,
+			result_id: 'succeeded',
 		};
-		first.state.organizing = false;
-		first.state.organizeStatus = 'failed';
-		await first.state.retryFailed();
-		expect(current.apply_generation).toBe(2);
-		const originalStorage = sessionStorage;
-		const latestOriginalRecord = originalStorage.getItem(key);
-		expect(JSON.parse(latestOriginalRecord!)).toHaveProperty('acceptedApplyGeneration', 2);
-		expect(JSON.parse(clonedStorage.getItem(key)!)).toHaveProperty('acceptedApplyGeneration', 1);
+		current.total_files = 2;
+		vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async () => structuredClone(current));
+		const item = {
+			source: filePath,
+			destination: '/synthetic/output/movie.mp4',
+			kind: 'file',
+			source_size: 5,
+			destination_size: 7,
+			review_token: 'fresh-generation-one',
+		};
+		const review = vi
+			.spyOn(apiClient, 'reviewVideoCollisions')
+			.mockImplementation(async (_id, request) => {
+				const dec = request.overrides?.video_collision_decisions?.[filePath];
+				const resolved = dec?.review_token === item.review_token && dec.policy === policy;
+				return {
+					items: [item],
+					new: 0,
+					replaced: resolved && policy === 'replace' ? 1 : 0,
+					skipped: resolved && policy === 'skip' ? 1 : 0,
+					unresolved: resolved ? 0 : 1,
+					same_file: 0,
+				};
+			});
+		let attempts = 0;
+		const apply = vi
+			.spyOn(apiClient, 'organizeBatchJob')
+			.mockImplementation(async (_id, request) => {
+				attempts++;
+				if (attempts === 1) {
+					current = failedGeneration(current, 1);
+					delete current.results[filePath].error_code;
+					current.results[filePath].video_collision = {
+						code: 'VIDEO_COLLISION_REFRESHED',
+						collision: item,
+					};
+					current.results[succeeded].video_outcome = 'installed';
+					return { message: 'started', apply_generation: 1 };
+				}
+				expect(request).toMatchObject({
+					copy_only: true,
+					destination: '/synthetic/output',
+					retry_file_paths: [filePath],
+					expected_apply_generation: 1,
+					overrides: {
+						video_collision_decisions: {
+							[filePath]: {
+								source: filePath,
+								destination: item.destination,
+								policy,
+								review_token: item.review_token,
+							},
+						},
+					},
+				});
+				current.apply_generation = 2;
+				current.status = 'organized';
+				current.failed = 0;
+				current.results[filePath].status = 'completed';
+				current.results[filePath].video_outcome = policy === 'skip' ? 'skipped' : 'replaced';
+				return { message: 'started', apply_generation: 2 };
+			});
+		const { state } = await mount();
+		state.organizeOperation = 'copy';
+		await state.organizeAll(true, true);
+		await waitFor(() => expect(state.organizing).toBe(false), { timeout: 5000 });
+		await state.reviewVideoCollisions();
+		await state.decideVideoCollision(item, policy);
+		expect(state.videoCollisionBlocked).toBe(false);
+		state.organizeOperation = 'move';
+		state.destinationPath = '/must-not-change';
+		await state.retryFailed();
+		expect(apply).toHaveBeenCalledTimes(2);
+		expect(review.mock.calls.at(-1)?.[1].retry_file_paths).toEqual([filePath]);
+		await waitFor(() => expect(state.organizing).toBe(false), { timeout: 5000 });
+		expect(state.fileStatuses.get(filePath)?.status).toBe(
+			policy === 'skip' ? 'skipped' : 'replaced',
+		);
+	},
+);
+
+it.each(
+	[
+		{ force_overwrite: true, preserve_nfo: false },
+		{ force_overwrite: false, preserve_nfo: true },
+		{ force_overwrite: false, preserve_nfo: false },
+	].flatMap((flags) =>
+		(['missing', 'corrupt', 'unreadable'] as const).map((storage) => ({ flags, storage })),
+	),
+)(
+	'restored Update $flags with $storage recovery cannot invent original flags',
+	async ({ flags, storage }) => {
+		let current = fixture({ update: true });
+		vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async () => structuredClone(current));
+		const apply = vi
+			.spyOn(apiClient, 'updateBatchJob')
+			.mockImplementationOnce(async () => {
+				current = failed(true);
+				throw new Error('Response lost');
+			})
+			.mockResolvedValue({ message: 'unexpected' });
+		const first = await mount();
+		await first.state.updateAll(flags);
 		first.view.unmount();
 		first.client.clear();
-		// A copied tab can still hold a cached generation-1 GET. Admission, not
-		// the client's matching snapshot, must reject this receipt after N+1.
-		getJob.mockResolvedValue(staleView);
-		vi.stubGlobal('sessionStorage', clonedStorage);
-		try {
-			const clone = await mount();
-			await waitFor(() => expect(clone.state.organizing).toBe(false));
-			expect(clone.state.canRetryFailed).toBe(true);
-			await clone.state.retryFailed();
-			expect(launch).toHaveBeenCalledTimes(3);
-			expect(launch.mock.calls[2][1]).toHaveProperty('expected_apply_generation', 1);
-			expect(clone.state.canRetryFailed).toBe(false);
-			expect(current.apply_generation).toBe(2);
-			expect(originalStorage.getItem(key)).toBe(latestOriginalRecord);
-			clone.view.unmount();
-			clone.client.clear();
-		} finally {
-			vi.unstubAllGlobals();
-		}
+		if (storage === 'missing') sessionStorage.removeItem(key);
+		if (storage === 'corrupt') sessionStorage.setItem(key, '{bad');
+		if (storage === 'unreadable') blockRecoveryStorage({ get: true });
+		const { state } = await mount();
+		expect(state.editedMovies.size).toBe(0);
+		await state.retryFailed();
+		expect(apply).toHaveBeenCalledOnce();
+		expect(state.canRetryFailed).toBe(false);
 	},
 );

@@ -21,7 +21,6 @@ vi.mock('$lib/api/client', () => ({
 		listFavoriteGenres: vi.fn(),
 	},
 }));
-// Animation timing is not part of the navigation contract, and jsdom has no Web Animations API.
 vi.mock('svelte/transition', () => ({
 	fly: () => ({ duration: 0 }),
 	fade: () => ({ duration: 0 }),

@@ -10,7 +10,6 @@ import Harness from '../../../../../test/harness/ReviewStateHarness.svelte';
 import Page from '../+page.svelte';
 
 vi.setConfig({ testTimeout: 20000 });
-// Disable visual fade timing only; Page, grouping and navigation remain real.
 vi.mock('svelte/transition', async (importOriginal) => ({
 	...(await importOriginal<typeof import('svelte/transition')>()),
 	fade: () => ({ duration: 0 }),
@@ -29,7 +28,6 @@ vi.mock('./review-state.svelte', async (importOriginal) => {
 	};
 });
 vi.mock('$app/environment', () => ({ browser: true }));
-// These editors do not participate in grouping or tab/navigation behavior.
 vi.mock('$lib/components/ActressEditor.svelte', async () => ({
 	default: (await import('$lib/components/ui/Card.svelte')).default,
 }));
@@ -143,7 +141,6 @@ beforeEach(() => {
 	sessionStorage.clear();
 	localStorage.clear();
 	window.history.replaceState({}, '', '/review/selection-job?view=detail');
-	// jsdom has no Web Animations API; animation timing is not under test.
 	Object.defineProperty(Element.prototype, 'animate', {
 		configurable: true,
 		value: () => {

@@ -104,7 +104,6 @@ it('distinguishes form reset from search clear on a filtered search page', async
 		}));
 		return { actresses, count: 20, total: 60, limit: 20, offset };
 	});
-	// Match the application's default cache behavior (no staleTime override).
 	const client = createTestQueryClient();
 	clients.push(client);
 	const view = render(Page, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
@@ -114,8 +113,6 @@ it('distinguishes form reset from search clear on a filtered search page', async
 	const search = view.getByRole('textbox', {
 		name: 'Search actresses',
 	}) as HTMLInputElement;
-	// Filter/sort transition matrices are covered above and in the browser test.
-	// Here only establish the non-default state needed to exercise both Clear buttons.
 	await fireEvent.change(filter, { target: { value: 'has_dmm' } });
 	await fireEvent.input(search, { target: { value: '  1001  ' } });
 	await fireEvent.keyDown(search, { key: 'Enter' });
@@ -136,7 +133,6 @@ it('distinguishes form reset from search clear on a filtered search page', async
 	}) as HTMLInputElement;
 	await fireEvent.input(firstName, { target: { value: 'Unsaved form name' } });
 	const requestsBeforeFormReset = vi.mocked(apiClient.listActresses).mock.calls.length;
-	// The former global-first E2E selector targets this form reset, not search clear.
 	await fireEvent.click(view.getAllByRole('button', { name: 'Clear' })[0]);
 	expect(firstName.value).toBe('');
 	expect(search.value).toBe('  1001  ');

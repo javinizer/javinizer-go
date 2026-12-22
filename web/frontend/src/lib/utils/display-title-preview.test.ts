@@ -71,8 +71,6 @@ describe('manual actress order', () => {
 
 describe('buildDisplayTitlePreviewSignature', () => {
 	it('invalidates after Keep catalog using real API-projected credits', () => {
-		// The Go contract test validates this shared fixture against MovieView JSON
-		// and the actual title renderer before/after the collision decision.
 		const [alias, canonical] = creditSelectionFixture;
 		const actress = makeActress({ first_name: 'Canonical', last_name: 'Name', japanese_name: '' });
 		const before = makeMovie([actress], alias.credits);
@@ -129,8 +127,6 @@ describe('buildDisplayTitlePreviewSignature', () => {
 	});
 
 	it('is stable when a raw verified flag flips (render gate is quarantine-based)', () => {
-		// v1.6.1 follow-up: #265 gates rendering on verified || !quarantined, so a
-		// bare verified transition does not change the rendered title.
 		const a = makeMovie([makeActress({ verified: false })]);
 		const b = makeMovie([makeActress({ verified: true })]);
 		expect(buildDisplayTitlePreviewSignature(b)).toBe(buildDisplayTitlePreviewSignature(a));
@@ -159,8 +155,6 @@ describe('buildDisplayTitlePreviewSignature', () => {
 	});
 
 	it('changes when a credit-referenced actress canonical name changes', () => {
-		// Default canonical-name rendering draws the rendered name from the
-		// identity row: a rename must refire even when credit fields are static.
 		const credits = [makeCredit({})];
 		const a = makeMovie([makeActress({})], credits);
 		const b = makeMovie([makeActress({ first_name: 'Aoi' })], credits);
@@ -181,16 +175,12 @@ describe('buildDisplayTitlePreviewSignature', () => {
 	});
 
 	it('is stable when a hidden credit churns actress_id (identity reconciliation)', () => {
-		// Hidden credits never render: identity reconciliation re-pointing
-		// their actress_id must not refire the preview.
 		const a = makeMovie([], [makeCredit({ render_visible: false, actress_id: 7 })]);
 		const b = makeMovie([], [makeCredit({ render_visible: false, actress_id: 42 })]);
 		expect(buildDisplayTitlePreviewSignature(b)).toBe(buildDisplayTitlePreviewSignature(a));
 	});
 
 	it('changes when a visible credit churns actress_id', () => {
-		// Visible credits stay identity-bearing (both the render token and the
-		// referenced-actress token), so an identity re-point refires.
 		const a = makeMovie([], [makeCredit({ actress_id: 7 })]);
 		const b = makeMovie([], [makeCredit({ actress_id: 42 })]);
 		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
@@ -233,17 +223,12 @@ describe('buildDisplayTitlePreviewSignature', () => {
 	});
 
 	it('changes when user_override toggles with the same override text', () => {
-		// RenderNameWithSelection applies override_name only when user_override is
-		// set, so the boolean is render-relevant independent of the text.
 		const a = makeMovie([], [makeCredit({ override_name: 'Alias', user_override: false })]);
 		const b = makeMovie([], [makeCredit({ override_name: 'Alias', user_override: true })]);
 		expect(buildDisplayTitlePreviewSignature(b)).not.toBe(buildDisplayTitlePreviewSignature(a));
 	});
 
 	it("is stable when an override-bearing credit's referenced actress canonical name changes", () => {
-		// user_override + non-blank override_name: RenderNameWithSelection
-		// renders the override regardless of the canonical identity row, so
-		// canonical-name churn must not refire the preview.
 		const credits = [makeCredit({ user_override: true, override_name: 'Alias A' })];
 		const a = makeMovie([makeActress({})], credits);
 		const b = makeMovie(
@@ -254,8 +239,6 @@ describe('buildDisplayTitlePreviewSignature', () => {
 	});
 
 	it('changes when the override is blank or unset so canonical churn reaches the render', () => {
-		// A blank override falls through to credited/canonical rendering
-		// (RenderNameWithSelection trims), so canonical churn must refire.
 		const blank = [makeCredit({ user_override: true, override_name: '   ' })];
 		const a = makeMovie([makeActress({})], blank);
 		const b = makeMovie([makeActress({ first_name: 'Aoi' })], blank);

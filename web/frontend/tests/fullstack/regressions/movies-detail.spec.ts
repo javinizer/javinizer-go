@@ -1,24 +1,3 @@
-/**
- * /movies/:id detail endpoint spec — happy + bad paths.
- *
- * Real stack: browser → Vite proxy → real GET /api/v1/movies/:id → real
- * MovieRepository.FindByID against :memory: SQLite (real GORM read).
- *
- * Hard-core dependency on a real scrape that produced a Movie first —
- * so this spec submits a real scrape + waits for completion (which
- * writes the Movie to the DB via the real scrape-phase persistence
- * path) before issuing the detail GET.
- *
- * Pins:
- * - Happy path: GET /movies/:id returns the full Movie payload with
- *   every field the frontend's movie detail page expects (id, title,
- *   poster_url, cover_url, actresses, genres, maker, label, etc.).
- * - Bad path: GET /movies/:id for an unknown ID returns 404 + the
- *   canonical "Movie not found" message (not 500 / not empty body).
- * - Bad path: GET /movies/:id for a malformed ID (empty string) does
- *   not panic the handler — returns 404 (the path param won't match
- *   any row).
- */
 import { test, expect, type APIRequestContext } from '@playwright/test';
 
 import {
@@ -44,13 +23,9 @@ test.describe('/movies/:id detail: real MovieRepository.FindByID happy + bad pat
 		expect(resp.ok(), `GET /movies/GOOD-001 must return 200, got ${resp.status()}`).toBeTruthy();
 		const body = await resp.json();
 
-		// The Movie payload must be under body.movie (the MovieResponse contract).
 		expect(body.movie, 'GET /movies/:id response must wrap Movie in body.movie').toBeTruthy();
 		const movie = body.movie;
 
-		// Every field the frontend's movie detail page renders must be
-		// populated. A regression that dropped a field on the Movie
-		// serializer would surface here as undefined.
 		expect(movie.id, 'Movie.id must match the requested ID').toBe('GOOD-001');
 		expect(movie.code, 'Movie.code must be populated').toBe('GOOD-001');
 		expect(movie.title, 'Movie.title must be populated').toBeTruthy();
@@ -67,9 +42,6 @@ test.describe('/movies/:id detail: real MovieRepository.FindByID happy + bad pat
 			'Movie.cover_url must be populated (banner / fanart source)',
 		).toBeTruthy();
 
-		// Arrays the details page renders as lists (actresses, genres)
-		// must survive the JSON roundtrip — a regression that dropped the
-		// relationship preload on FindByID would make these empty arrays.
 		expect(Array.isArray(movie.actresses), 'Movie.actresses must be an array').toBeTruthy();
 		expect(movie.actresses.length, 'Movie.actresses must be populated').toBeGreaterThan(0);
 		expect(
@@ -95,11 +67,6 @@ test.describe('/movies/:id detail: real MovieRepository.FindByID happy + bad pat
 	}) => {
 		await loginAgainstRealBackend(request);
 
-		// Issue GET for a movie ID the e2emock never wrote to the DB. The
-		// handler must 404 with the canonical message — not 500 (which
-		// would mean a GORM error surfaced as a stack trace) and not 200
-		// with a null movie (which would break the frontend's "movie
-		// doesn't exist" UI branch).
 		const resp = await request.get(`${BACKEND_BASE}/api/v1/movies/UNKNOWN-99999`, {
 			failOnStatusCode: false,
 		});
@@ -115,13 +82,6 @@ test.describe('/movies/:id detail: real MovieRepository.FindByID happy + bad pat
 	}: {
 		request: APIRequestContext;
 	}) => {
-		// A failed-scrape job must NOT have a Movie in the DB — the
-		// scrape phase only persists on success (the commit
-		// 7289effc "move movie persist off critical path" preserves this
-		// invariant under concurrency). Pinning here so a regression
-		// that persisted a half-built Movie on failure surfaces:
-		// the movie detail page would render a card with no metadata
-		// for a "failed" movie ID.
 		await loginAgainstRealBackend(request);
 
 		const job_id = await submitScrape(request, { files: [`${DEFAULT_INPUT_DIR}/FAIL-002.mp4`] });

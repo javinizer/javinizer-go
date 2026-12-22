@@ -14,7 +14,6 @@ describe('clearClientStorage', () => {
 		localStorage.setItem('javinizer-locale', 'zh-Hans');
 		localStorage.setItem('javinizer-locale-choice', 'auto');
 		localStorage.setItem('javinizer-theme', 'dark');
-		// Real session key used by BaseClient (lib/api/clients/common.ts).
 		localStorage.setItem('javinizer_session', 'stale-session-id');
 		localStorage.setItem('some-other-cache', 'x');
 

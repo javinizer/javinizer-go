@@ -1,41 +1,3 @@
-/**
- * Bulk-rescrape endpoint spec.
- *
- * Real stack: browser → Vite proxy → real POST
- * /api/v1/batch/:id/movies/batch-rescrape → real BatchRescrapeRequest
- * binding → real batch-rescrape handler → real per-movie rescrape
- * pipeline using selected_scrapers.
- *
- * Endpoint contract (verified against the live backend before writing
- * this spec):
- *   Request  body:  { movie_ids: string[], selected_scrapers?: string[],
- *                     force?: bool, manual_search_input?: string }
- *   Response body:  { results: Array<{ movie_id, status, movie? }>,
- *                     succeeded: number, failed: number,
- *                     job: BatchJobResponse }   // refreshed source job
- *
- * The endpoint runs the rescrape SYNCHRONOUSLY — it returns the
- * rescraped Movies inline + the refreshed source-job state under `job`.
- * There is no separate rescrape job_id (unlike the per-result rescrape
- * endpoint at /results/:resultId/rescrape, which uses BatchScrapeResponse
- * shape with a new job_id).
- *
- * Bulk-rescrape is the "Rescrape all selected" action on the review page.
- * It requires `movie_ids` (binding:"required") AND either
- * `selected_scrapers` or `manual_search_input` (use-case-layer validation
- * — the use-case rejects requests that omit both).
- *
- * Pins:
- * - Validation: missing movie_ids → 400 (binding error).
- * - Validation: movie_ids present but no scrapers + no manual input → 400
- *   (use-case error "either selected_scrapers or manual_search_input
- *   must be provided").
- * - Bad path: rescrape on a non-existent job (with valid body) → 404.
- * - Happy path: rescrape on a completed job with a successful result →
- *   200, response.results includes the rescraped Movie with matching
- *   movie_id, succeeded count > 0.
- * - The response's `job` field carries the refreshed source-job state.
- */
 import { test, expect, type APIRequestContext } from '@playwright/test';
 
 import {
@@ -52,11 +14,6 @@ test.describe('Bulk-rescrape: real batch-rescrape handler happy + bad paths', ()
 	}: {
 		request: APIRequestContext;
 	}) => {
-		// The BindingError is from gin's ShouldBindJSON validator — the
-		// `required` tag on MovieIDs rejects `{}` bodies. A regression that
-		// removed the `binding:"required"` tag would let empty movie_ids
-		// propagate to the use-case layer (which would happily no-op
-		// instead of erroring). This test pins the at-bind-time rejection.
 		await loginAgainstRealBackend(request);
 
 		const resp = await request.post(
@@ -73,15 +30,6 @@ test.describe('Bulk-rescrape: real batch-rescrape handler happy + bad paths', ()
 	}: {
 		request: APIRequestContext;
 	}) => {
-		// The use-case rejects requests that provide neither scrapers nor a
-		// manual_search_input — without at least one, there's nothing to
-		// scrape against. This validation happens AFTER binding (the
-		// request body has valid movie_ids) but BEFORE any job lookup.
-		//
-		// A regression that dropped this validation would proceed to
-		// scrape every movie_id with NO scrapers registered — returning
-		// every per-movie rescrape as "failed" silently + a misleading
-		// "succeeded: 0, failed: N" response.
 		await loginAgainstRealBackend(request);
 
 		const resp = await request.post(
@@ -99,11 +47,6 @@ test.describe('Bulk-rescrape: real batch-rescrape handler happy + bad paths', ()
 	}: {
 		request: APIRequestContext;
 	}) => {
-		// After binding + use-case validation pass, the handler resolves
-		// the job — an unknown job_id must 404 with the canonical "Job not
-		// found" message. A regression that returned 200 with an empty
-		// results array (silently treating unknown jobs as no-ops) would
-		// surface here.
 		await loginAgainstRealBackend(request);
 
 		const resp = await request.post(
@@ -123,21 +66,6 @@ test.describe('Bulk-rescrape: real batch-rescrape handler happy + bad paths', ()
 	}: {
 		request: APIRequestContext;
 	}) => {
-		// Happy path — exercises the real rescrape pipeline synchronously
-		// and verifies the response shape the FRONTEND depends on:
-		//   - body.results: every requested movie_id's freshly-rescraped
-		//     Movie payload (so the frontend can update the per-card state
-		//     without a follow-up GET).
-		//   - body.succeeded + body.failed: counts the frontend uses to
-		//     render a toast ("Rescraped 3 / 5 movies").
-		//   - body.job: the refreshed source-job state, so the frontend
-		//     can update the per-job card's status badge without an extra
-		//     GET /batch/:id call.
-		//
-		// A regression that returned a new job_id (instead of running
-		// synchronously) would surface here — body.results would be
-		// missing + the frontend's bulk-rescrape UI would need to be
-		// rewritten.
 		await loginAgainstRealBackend(request);
 
 		const job_id = await submitScrape(request, { files: [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`] });
@@ -150,8 +78,6 @@ test.describe('Bulk-rescrape: real batch-rescrape handler happy + bad paths', ()
 		expect(resp.ok(), `bulk-rescrape must return 200, got ${resp.status()}`).toBeTruthy();
 		const body = await resp.json();
 
-		// results must include the requested movie_id with a real Movie
-		// payload + success status.
 		expect(body.results, 'response must include a results array').toBeInstanceOf(Array);
 		expect(body.results.length, 'results array must have at least one entry').toBeGreaterThan(0);
 		const good = body.results.find((r: { movie_id: string }) => r.movie_id === 'GOOD-001');
@@ -161,13 +87,11 @@ test.describe('Bulk-rescrape: real batch-rescrape handler happy + bad paths', ()
 		expect(good.movie.id, 'rescraped Movie.id must match the request').toBe('GOOD-001');
 		expect(good.movie.poster_url, 'rescraped Movie must carry the e2emock poster_url').toBeTruthy();
 
-		// succeeded + failed counts must reconcile with the results array.
 		expect(body.succeeded, 'succeeded count must be at least 1').toBeGreaterThanOrEqual(1);
 		expect(body.succeeded + body.failed, 'succeeded + failed must equal results.length').toBe(
 			body.results.length,
 		);
 
-		// job field must carry the refreshed source-job state.
 		expect(body.job, 'response must include the refreshed source job').toBeTruthy();
 		expect(body.job.id, 'response job.id must match the source job_id').toBe(job_id);
 		expect(body.job.status, 'refreshed job status must be completed').toBe('completed');
@@ -178,10 +102,6 @@ test.describe('Bulk-rescrape: real batch-rescrape handler happy + bad paths', ()
 	}: {
 		request: APIRequestContext;
 	}) => {
-		// The force flag bypasses the per-MovieID cache + re-fetches from
-		// the scraper — the "Rescrape with cache bypass" UX. Pin the
-		// contract: force=true is accepted (not 400-rejected) + the
-		// response is the same shape as the non-force happy path.
 		await loginAgainstRealBackend(request);
 
 		const job_id = await submitScrape(request, { files: [`${DEFAULT_INPUT_DIR}/GOOD-001.mp4`] });
