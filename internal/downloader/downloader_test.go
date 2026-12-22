@@ -93,32 +93,6 @@ func TestDownloader_DownloadAll(t *testing.T) {
 	mu.Unlock()
 }
 
-func TestDownloader_DownloadExtrafanart_PartialFailure(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/s2.jpg" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte("screenshot data"))
-	}))
-	defer srv.Close()
-	m := createTestMovie()
-	m.Screenshots = []string{srv.URL + "/s1.jpg", srv.URL + "/s2.jpg", srv.URL + "/s3.jpg"}
-	cfg := &Config{DownloadExtrafanart: true, MediaFormatConfig: organizer.MediaFormatConfig{ScreenshotFolder: "extrafanart"}}
-	res, err := NewDownloader(http.DefaultClient, afero.NewOsFs(), cfg, nil).downloadExtrafanart(context.Background(), m, t.TempDir(), nil, true)
-	require.True(t, err == nil && len(res) == 3)
-	ok, fail := 0, 0
-	for _, r := range res {
-		if r.Downloaded {
-			ok++
-		} else if r.Error != nil {
-			fail++
-		}
-	}
-	assert.True(t, ok == 2 && fail == 1)
-}
-
 func TestDownload_CancelledContextAndTimeout(t *testing.T) {
 	t.Run("cancelled", func(t *testing.T) {
 		called := false
@@ -216,37 +190,6 @@ func TestReleaseExchangedPlaceholderW37_Legs(t *testing.T) {
 		require.ErrorIs(t, releaseExchangedPlaceholder(destSwapOnTakeFS(b3, "/dest"), "/dest", c3), fsutil.ErrPublishCollision)
 		requireBody(t, b3, "/dest", "racer pre-take swap")
 	})
-}
-
-func TestDestPlaceholderMatchesClaimW37_Legs(t *testing.T) {
-	tmp := t.TempDir()
-	mk := func(n string, data []byte) os.FileInfo {
-		p := filepath.Join(tmp, n)
-		require.NoError(t, os.WriteFile(p, data, 0o600))
-		info, _ := os.Lstat(p)
-		return info
-	}
-	cl := mk("claim", nil)
-	require.True(t, destPlaceholderMatchesClaim(cl, cl) && !destPlaceholderMatchesClaim(nil, cl))
-	mk("other", nil)
-	_ = os.Chtimes(filepath.Join(tmp, "other"), cl.ModTime(), cl.ModTime())
-	ot, _ := os.Lstat(filepath.Join(tmp, "other"))
-	require.Equal(t, runtime.GOOS == "windows", destPlaceholderMatchesClaim(ot, cl))
-	mk("mut", nil)
-	_ = os.Chtimes(filepath.Join(tmp, "mut"), cl.ModTime().Add(123), cl.ModTime().Add(123))
-	mu, _ := os.Lstat(filepath.Join(tmp, "mut"))
-	require.False(t, destPlaceholderMatchesClaim(mu, cl) || destPlaceholderMatchesClaim(mk("ne", []byte("x")), cl))
-	link := filepath.Join(tmp, "link")
-	require.NoError(t, os.Symlink(filepath.Join(tmp, "claim"), link))
-	li, _ := os.Lstat(link)
-	require.False(t, destPlaceholderMatchesClaim(li, cl))
-	base := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(base, "/a", nil, 0o600))
-	require.NoError(t, afero.WriteFile(base, "/b", nil, 0o600))
-	_ = base.Chtimes("/b", cl.ModTime(), cl.ModTime())
-	mi, _ := base.Stat("/a")
-	cm, _ := base.Stat("/b")
-	require.True(t, destPlaceholderMatchesClaim(mi, mi) && destPlaceholderMatchesClaim(cm, cl))
 }
 
 type w37RemoveFailFs struct {

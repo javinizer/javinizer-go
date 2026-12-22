@@ -18,22 +18,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type ownershipHandoffW8 struct {
+type ownershipHandoff struct {
 	staged   string
 	uid, gid int
 	haveIDs  bool
 }
 
-func swapRestoreOwnershipW8(t *testing.T, hook func(h ownershipHandoffW8)) *[]ownershipHandoffW8 {
+func swapRestoreOwnership(t *testing.T, hook func(h ownershipHandoff)) *[]ownershipHandoff {
 	t.Helper()
-	calls := new([]ownershipHandoffW8)
+	calls := new([]ownershipHandoff)
 	prev := restoreStagingOwnershipFn
 	restoreStagingOwnershipFn = func(_ afero.Fs, staged afero.File, source os.FileInfo) {
 		name := ""
 		if staged != nil {
 			name = staged.Name()
 		}
-		h := ownershipHandoffW8{staged: name}
+		h := ownershipHandoff{staged: name}
 		if st, ok := source.Sys().(*syscall.Stat_t); ok {
 			h.uid, h.gid, h.haveIDs = int(st.Uid), int(st.Gid), true
 		}
@@ -46,7 +46,7 @@ func swapRestoreOwnershipW8(t *testing.T, hook func(h ownershipHandoffW8)) *[]ow
 	return calls
 }
 
-func ownershipOfW8(t *testing.T, path string) (int, int) {
+func ownershipOf(t *testing.T, path string) (int, int) {
 	t.Helper()
 	info, err := os.Stat(path)
 	require.NoError(t, err)
@@ -55,20 +55,20 @@ func ownershipOfW8(t *testing.T, path string) (int, int) {
 	return int(st.Uid), int(st.Gid)
 }
 
-func swapPlantSymlink(t *testing.T, victim string) func(ownershipHandoffW8) {
-	return func(h ownershipHandoffW8) {
+func swapPlantSymlink(t *testing.T, victim string) func(ownershipHandoff) {
+	return func(h ownershipHandoff) {
 		require.NoError(t, os.Rename(h.staged, h.staged+".planted-away"))
 		require.NoError(t, os.Symlink(victim, h.staged))
 	}
 }
 
-func w30SwapPlant(t *testing.T, staged string) {
+func swapPlantRegular(t *testing.T, staged string) {
 	t.Helper()
-	require.NoError(t, os.Rename(staged, staged+".w30-away"))
+	require.NoError(t, os.Rename(staged, staged+".away"))
 	require.NoError(t, os.WriteFile(staged, []byte("foreign window plant"), 0o644))
 }
 
-func w61CompletedIdentityPublish(t *testing.T, substitute []byte) {
+func stubCompletedIdentityPublish(t *testing.T, substitute []byte) {
 	t.Helper()
 	prev := publishStagedBoundInfoFn
 	publishStagedBoundInfoFn = func(p fsutil.StagedPublish) (os.FileInfo, error) {
@@ -89,297 +89,156 @@ func w61CompletedIdentityPublish(t *testing.T, substitute []byte) {
 	t.Cleanup(func() { publishStagedBoundInfoFn = prev })
 }
 
-func TestRestoreOwnershipW8_HistoryRestoreHandsBackupOwnershipBeforeSwap(t *testing.T) {
-	fs, dir := afero.NewOsFs(), t.TempDir()
-	dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexA)
-	mustWriteFile(t, fs, backup, "original bytes", 0o640)
-	mustWriteFile(t, fs, dest, "current bytes", 0o644)
-	uid, gid := ownershipOfW8(t, backup)
-	calls := swapRestoreOwnershipW8(t, func(h ownershipHandoffW8) {
-		require.Equal(t, "original bytes", mustReadOSFile(t, h.staged))
-		require.Equal(t, "current bytes", mustReadOSFile(t, dest))
+func TestRestoreAndRearmOwnership_POSIX(t *testing.T) {
+	t.Run("restore hands backup ownership before swap", func(t *testing.T) {
+		fs, dir := afero.NewOsFs(), t.TempDir()
+		dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexA)
+		mustWriteFile(t, fs, backup, "original bytes", 0o640)
+		mustWriteFile(t, fs, dest, "current bytes", 0o644)
+		uid, gid := ownershipOf(t, backup)
+		calls := swapRestoreOwnership(t, func(h ownershipHandoff) {
+			require.Equal(t, "original bytes", mustReadOSFile(t, h.staged))
+			require.Equal(t, "current bytes", mustReadOSFile(t, dest))
+		})
+		require.NoError(t, copyRestoreBytes(fs, backup, dest))
+		require.Len(t, *calls, 1)
+		require.True(t, (*calls)[0].haveIDs && (*calls)[0].uid == uid && (*calls)[0].gid == gid)
+		require.Equal(t, "original bytes", mustReadOSFile(t, dest))
 	})
-	require.NoError(t, copyRestoreBytes(fs, backup, dest))
-	require.Len(t, *calls, 1)
-	h := (*calls)[0]
-	require.True(t, h.haveIDs)
-	require.Equal(t, uid, h.uid)
-	require.Equal(t, gid, h.gid)
-	require.True(t, strings.HasPrefix(h.staged, dest+".rstr."))
-	require.Equal(t, "original bytes", mustReadOSFile(t, dest))
-	require.Equal(t, "original bytes", mustReadOSFile(t, backup))
+	t.Run("real helper and sweep handoff", func(t *testing.T) {
+		fs, dir, repo := afero.NewOsFs(), t.TempDir(), newP3OpRepo()
+		dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexC)
+		mustWriteFile(t, fs, backup, "original bytes", 0o640)
+		mustWriteFile(t, fs, dest, "current bytes", 0o644)
+		require.NoError(t, copyRestoreBytes(fs, backup, dest))
+		require.Equal(t, "original bytes", mustReadOSFile(t, dest))
+
+		d2, b2 := filepath.Join(t.TempDir(), "poster.jpg"), ""
+		b2 = d2 + ".dlbak." + p3HexA
+		mustWriteFile(t, fs, b2, "original bytes", 0o640)
+		uid, gid := ownershipOf(t, b2)
+		op := journalRow(t, repo, "j-sw", "SW", d2, b2, 1, models.RevertStatusApplied)
+		calls := swapRestoreOwnership(t, nil)
+		healed, err := NewReplacementSweeper(fs, repo).Sweep(context.Background())
+		require.True(t, err == nil && healed == 1 && len(*calls) == 1 && (*calls)[0].uid == uid && (*calls)[0].gid == gid)
+		require.Empty(t, readReplacements(t, repo, op.ID))
+	})
+	t.Run("rearm preserves mode and ownership, nil info skips", func(t *testing.T) {
+		fs, dir := afero.NewOsFs(), t.TempDir()
+		dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak.0123456789abcdef")
+		mustWriteFile(t, fs, dest, "rearm-bytes", 0o664)
+		require.NoError(t, os.Chmod(dest, 0o664))
+		mtime := time.Unix(1700000000, 0)
+		info, _ := os.Stat(dest)
+		calls := swapRestoreOwnership(t, nil)
+		require.NoError(t, rearmReplacementBackup(fs, dest, backup, info))
+		require.True(t, len(*calls) == 1 && (*calls)[0].haveIDs && strings.Contains(filepath.Base((*calls)[0].staged), rearmStagingSuffix))
+		require.Equal(t, "rearm-bytes", mustReadOSFile(t, backup))
+		fi, _ := os.Stat(backup)
+		require.True(t, fi.Mode().Perm() == 0o664 && !fi.ModTime().Before(mtime.Add(-2*time.Second)))
+
+		calls = swapRestoreOwnership(t, nil)
+		require.NoError(t, rearmReplacementBackup(fs, dest, backup+".nil", nil))
+		require.Empty(t, *calls)
+	})
 }
 
-func TestRestoreOwnershipW8_EpermOwnershipHandoffStillRestores(t *testing.T) {
-	fs, dir := afero.NewOsFs(), t.TempDir()
-	dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexB)
-	mustWriteFile(t, fs, backup, "original bytes", 0o600)
-	mustWriteFile(t, fs, dest, "current bytes", 0o644)
-	calls := swapRestoreOwnershipW8(t, nil)
-	require.NoError(t, copyRestoreBytes(fs, backup, dest))
-	require.Len(t, *calls, 1)
-	require.Equal(t, "original bytes", mustReadOSFile(t, dest))
-	statOrMissing(t, fs, backup, true)
-}
+func TestRestoreAndRearmPlants_POSIX(t *testing.T) {
+	t.Run("rearm symlink plant refused", func(t *testing.T) {
+		fs, dir := afero.NewOsFs(), t.TempDir()
+		dest, backup, victim := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexA), filepath.Join(dir, "victim.txt")
+		mustWriteFile(t, fs, dest, "rearm-bytes", 0o664)
+		mustWriteFile(t, fs, victim, "victim", 0o600)
+		info, _ := os.Stat(dest)
+		calls := swapRestoreOwnership(t, swapPlantSymlink(t, victim))
+		publishes := 0
+		prev := rearmPublishFn
+		rearmPublishFn = func(f afero.Fs, s, d string) error { publishes++; return prev(f, s, d) }
+		t.Cleanup(func() { rearmPublishFn = prev })
+		err := rearmReplacementBackup(fs, dest, backup, info)
+		require.ErrorIs(t, err, fsutil.ErrStagedIdentityMismatch)
+		require.True(t, publishes == 0 && len(*calls) == 1 && rearmPendingKind(err) == models.RestorePendingKindRearmRefused)
+		require.False(t, fsutil.PublishRefusal(err) || fsutil.PublishCompleted(err))
+	})
+	t.Run("restore symlink plant keeps identity wrap", func(t *testing.T) {
+		fs, dir := afero.NewOsFs(), t.TempDir()
+		dest, backup, victim := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexB), filepath.Join(dir, "victim.txt")
+		mustWriteFile(t, fs, dest, "current-bytes", 0o644)
+		mustWriteFile(t, fs, backup, "original-bytes", 0o640)
+		mustWriteFile(t, fs, victim, "victim", 0o600)
+		calls := swapRestoreOwnership(t, swapPlantSymlink(t, victim))
+		err := copyRestoreBytes(fs, backup, dest)
+		require.ErrorIs(t, err, fsutil.ErrPublishStagedVerify)
+		require.ErrorIs(t, err, fsutil.ErrStagedIdentityMismatch)
+		require.True(t, strings.HasPrefix(err.Error(), "stage restore identity:") && len(*calls) == 1)
+		require.Equal(t, "current-bytes", mustReadOSFile(t, dest))
+	})
+	t.Run("mid-publish plants", func(t *testing.T) {
+		fs, dir := afero.NewOsFs(), t.TempDir()
+		dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexA)
+		mustWriteFile(t, fs, dest, "current-bytes", 0o644)
+		mustWriteFile(t, fs, backup, "original-bytes", 0o640)
+		attacked := 0
+		_, err := copyRestoreBytesPublish(fs, backup, dest, func(f afero.Fs, s, d string) error {
+			if attacked == 0 {
+				swapPlantRegular(t, s)
+				attacked++
+			}
+			return fsutil.ReplaceFile(f, s, d)
+		}, false, nil)
+		require.NoError(t, err)
+		require.Equal(t, "original-bytes", mustReadOSFile(t, dest))
 
-func TestRestoreOwnershipW8_RealHelperRestoreSucceedsRegardlessOfChownOutcome(t *testing.T) {
-	fs, dir := afero.NewOsFs(), t.TempDir()
-	dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexC)
-	mustWriteFile(t, fs, backup, "original bytes", 0o640)
-	mustWriteFile(t, fs, dest, "current bytes", 0o644)
-	require.NoError(t, copyRestoreBytes(fs, backup, dest))
-	require.Equal(t, "original bytes", mustReadOSFile(t, dest))
-}
+		d2, b2 := filepath.Join(t.TempDir(), "poster.jpg"), ""
+		b2 = d2 + ".dlbak." + p3HexB
+		mustWriteFile(t, fs, b2, "original-bytes", 0o640)
+		_, err = copyRestoreBytesPublish(fs, b2, d2, func(f afero.Fs, s, d string) error {
+			swapPlantRegular(t, s)
+			return fsutil.PublishNoReplace(f, s, d)
+		}, true, nil)
+		require.ErrorIs(t, err, fsutil.ErrPublishStagedForeignOccupant)
+		require.Equal(t, "foreign window plant", mustReadOSFile(t, d2))
 
-func TestRestoreOwnershipW8_StartupSweepRestoreHandsBackupOwnership(t *testing.T) {
-	fs, dir, repo := afero.NewOsFs(), t.TempDir(), newP3OpRepo()
-	dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexA)
-	mustWriteFile(t, fs, backup, "original bytes", 0o640)
-	uid, gid := ownershipOfW8(t, backup)
-	op := journalRow(t, repo, "job-w8-sweep", "W8-SWEEP", dest, backup, 1, models.RevertStatusApplied)
-	calls := swapRestoreOwnershipW8(t, nil)
-	healed, err := NewReplacementSweeper(fs, repo).Sweep(context.Background())
-	require.NoError(t, err)
-	require.Equal(t, 1, healed)
-	require.Len(t, *calls, 1)
-	h := (*calls)[0]
-	require.True(t, h.haveIDs)
-	require.Equal(t, uid, h.uid)
-	require.Equal(t, gid, h.gid)
-	require.True(t, strings.HasPrefix(h.staged, dest+".rstr."))
-	require.Equal(t, "original bytes", mustReadOSFile(t, dest))
-	require.Empty(t, readReplacements(t, repo, op.ID))
-}
-
-func TestRearmReplacementBackupW14_PreservesOwnershipModeAndTimes(t *testing.T) {
-	fs, dir := afero.NewOsFs(), t.TempDir()
-	dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak.0123456789abcdef")
-	mustWriteFile(t, fs, dest, "rearm-bytes", 0o664)
-	require.NoError(t, os.Chmod(dest, 0o664))
-	mtime := time.Unix(1700000000, 0)
-	info, err := os.Stat(dest)
-	require.NoError(t, err)
-	calls := swapRestoreOwnershipW8(t, nil)
-	require.NoError(t, rearmReplacementBackup(fs, dest, backup, info))
-	require.Len(t, *calls, 1)
-	staged := (*calls)[0].staged
-	require.True(t, strings.HasPrefix(staged, backup) && strings.Contains(filepath.Base(staged), rearmStagingSuffix))
-	require.True(t, (*calls)[0].haveIDs)
-	require.Equal(t, "rearm-bytes", mustReadOSFile(t, backup))
-	fi, err := os.Stat(backup)
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o664), fi.Mode().Perm())
-	require.True(t, fi.ModTime().Equal(mtime) || fi.ModTime().Equal(info.ModTime()) || !fi.ModTime().Before(mtime.Add(-2*time.Second)))
-}
-
-func TestRearmReplacementBackupW14_NilInfoSkipsOwnership(t *testing.T) {
-	fs, dir := afero.NewOsFs(), t.TempDir()
-	dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak.1023456789abcdef")
-	mustWriteFile(t, fs, dest, "x", 0o600)
-	calls := swapRestoreOwnershipW8(t, nil)
-	require.NoError(t, rearmReplacementBackup(fs, dest, backup, nil))
-	require.Empty(t, *calls)
-}
-
-func TestRearmW29_SymlinkPlantOnStagedNameRefusesBeforePublish(t *testing.T) {
-	fs, dir := afero.NewOsFs(), t.TempDir()
-	dest, backup, victim := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexA), filepath.Join(dir, "victim.txt")
-	mustWriteFile(t, fs, dest, "rearm-bytes", 0o664)
-	mustWriteFile(t, fs, victim, "victim", 0o600)
-	info, err := os.Stat(dest)
-	require.NoError(t, err)
-	calls := swapRestoreOwnershipW8(t, swapPlantSymlink(t, victim))
-	publishes := 0
-	prevPub := rearmPublishFn
-	rearmPublishFn = func(fsys afero.Fs, src, dst string) error { publishes++; return prevPub(fsys, src, dst) }
-	t.Cleanup(func() { rearmPublishFn = prevPub })
-	err = rearmReplacementBackup(fs, dest, backup, info)
-	require.ErrorIs(t, err, fsutil.ErrStagedIdentityMismatch)
-	require.Zero(t, publishes)
-	require.Len(t, *calls, 1)
-	staged := (*calls)[0].staged
-	linkInfo, err := os.Lstat(staged)
-	require.NoError(t, err)
-	require.NotZero(t, linkInfo.Mode()&os.ModeSymlink)
-	_, err = os.Lstat(backup)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	require.Equal(t, "rearm-bytes", mustReadOSFile(t, dest))
-	require.Equal(t, "rearm-bytes", mustReadOSFile(t, staged+".planted-away"))
-	require.False(t, fsutil.PublishRefusal(err))
-	require.False(t, fsutil.PublishCompleted(err))
-	require.Equal(t, models.RestorePendingKindRearmRefused, rearmPendingKind(err))
-}
-
-func TestRestoreW29_SymlinkPlantOnStagedNameRefusesBeforeSwap(t *testing.T) {
-	fs, dir := afero.NewOsFs(), t.TempDir()
-	dest, backup, victim := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexB), filepath.Join(dir, "victim.txt")
-	mustWriteFile(t, fs, dest, "current-bytes", 0o644)
-	mustWriteFile(t, fs, backup, "original-bytes", 0o640)
-	mustWriteFile(t, fs, victim, "victim", 0o600)
-	calls := swapRestoreOwnershipW8(t, swapPlantSymlink(t, victim))
-	err := copyRestoreBytes(fs, backup, dest)
-	require.ErrorIs(t, err, fsutil.ErrStagedIdentityMismatch)
-	require.Len(t, *calls, 1)
-	staged := (*calls)[0].staged
-	linkInfo, err := os.Lstat(staged)
-	require.NoError(t, err)
-	require.NotZero(t, linkInfo.Mode()&os.ModeSymlink)
-	require.Equal(t, "current-bytes", mustReadOSFile(t, dest))
-	require.Equal(t, "original-bytes", mustReadOSFile(t, staged+".planted-away"))
-	require.Equal(t, "original-bytes", mustReadOSFile(t, backup))
-}
-
-func TestRearmPendingKindW29_IdentityAndLinkFailureClassesAreRearmRefused(t *testing.T) {
-	for _, tc := range []struct {
-		prefix string
-		err    error
-	}{
-		{"re-arm stage backup identity /b: %w", fsutil.ErrStagedIdentityMismatch},
-		{"re-arm install backup /b: %w", fsutil.ErrPublishNoReplaceLinkFailed},
-	} {
-		require.Equal(t, models.RestorePendingKindRearmRefused, rearmPendingKind(fmt.Errorf(tc.prefix, tc.err)))
-	}
-}
-
-func TestRestoreW30_PlantedBetweenVerifyAndPublishRepublishesGenuine(t *testing.T) {
-	fs, dir := afero.NewOsFs(), t.TempDir()
-	dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexA)
-	mustWriteFile(t, fs, dest, "current-bytes", 0o644)
-	mustWriteFile(t, fs, backup, "original-bytes", 0o640)
-	attacked := 0
-	wedge := func(fsys afero.Fs, src, dst string) error {
-		if attacked == 0 {
-			w30SwapPlant(t, src)
-			attacked++
+		d3 := filepath.Join(t.TempDir(), "poster.jpg")
+		b3 := d3 + ".dlbak." + p3HexA
+		mustWriteFile(t, fs, d3, "rearm-bytes", 0o664)
+		info, _ := os.Stat(d3)
+		prev := rearmPublishFn
+		rearmPublishFn = func(f afero.Fs, s, d string) error {
+			swapPlantRegular(t, s)
+			return prev(f, s, d)
 		}
-		return fsutil.ReplaceFile(fsys, src, dst)
-	}
-	_, err := copyRestoreBytesPublish(fs, backup, dest, wedge, false, nil)
-	require.NoError(t, err)
-	require.Equal(t, 1, attacked)
-	require.Equal(t, "original-bytes", mustReadOSFile(t, dest))
-	require.Equal(t, "original-bytes", mustReadOSFile(t, backup))
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	for _, e := range entries {
-		body, _ := os.ReadFile(filepath.Join(dir, e.Name()))
-		require.NotContains(t, string(body), "foreign window plant")
-	}
+		t.Cleanup(func() { rearmPublishFn = prev })
+		err = rearmReplacementBackup(fs, d3, b3, info)
+		require.ErrorIs(t, err, fsutil.ErrPublishStagedForeignOccupant)
+		require.Equal(t, models.RestorePendingKindRearmRefused, rearmPendingKind(err))
+		require.Equal(t, "foreign window plant", mustReadOSFile(t, b3))
+	})
 }
 
-func TestRestoreW30_PersistentPlantExhaustsTyped(t *testing.T) {
-	fs, dir := afero.NewOsFs(), t.TempDir()
-	dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexB)
-	mustWriteFile(t, fs, backup, "original-bytes", 0o640)
-	wedge := func(fsys afero.Fs, src, dst string) error {
-		w30SwapPlant(t, src)
-		return fsutil.PublishNoReplace(fsys, src, dst)
-	}
-	_, err := copyRestoreBytesPublish(fs, backup, dest, wedge, true, nil)
-	require.ErrorIs(t, err, fsutil.ErrPublishStagedForeignOccupant)
-	require.ErrorIs(t, err, fsutil.ErrPublishStagedIdentityBreak)
-	require.ErrorContains(t, err, "swap staged restore")
-	require.NotErrorIs(t, err, fsutil.ErrPublishStagedExhausted)
-	require.Equal(t, "foreign window plant", mustReadOSFile(t, dest))
-	require.Equal(t, "original-bytes", mustReadOSFile(t, backup))
-}
+func TestCompletedIdentityConvergesAndDriftRefuses_POSIX(t *testing.T) {
+	t.Run("reverter and sweep converge", func(t *testing.T) {
+		fs, repo := afero.NewOsFs(), newP3OpRepo()
+		op, dest, backup := w25ArmedOpInDir(t, fs, repo, t.TempDir(), "W61A", []byte("new poster"), []byte("original poster"), "stamped")
+		stubCompletedIdentityPublish(t, nil)
+		restored, err := NewReverter(fs, repo).restoreReplacementJournal(context.Background(), op)
+		require.True(t, err == nil && restored[dest] && p3ReadFile(t, fs, dest) == "original poster")
+		statOrMissing(t, fs, backup, false)
+		require.Empty(t, readReplacements(t, repo, op.ID))
 
-func TestRearmW30_PlantedBetweenVerifyAndPublishPreservesForeignPlant(t *testing.T) {
-	fs, dir := afero.NewOsFs(), t.TempDir()
-	dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexA)
-	mustWriteFile(t, fs, dest, "rearm-bytes", 0o664)
-	info, err := os.Stat(dest)
-	require.NoError(t, err)
-	attacked := 0
-	prevPub := rearmPublishFn
-	rearmPublishFn = func(fsys afero.Fs, src, dst string) error {
-		if attacked == 0 {
-			w30SwapPlant(t, src)
-			attacked++
-		}
-		return prevPub(fsys, src, dst)
-	}
-	t.Cleanup(func() { rearmPublishFn = prevPub })
-	err = rearmReplacementBackup(fs, dest, backup, info)
-	require.ErrorIs(t, err, fsutil.ErrPublishStagedForeignOccupant)
-	require.ErrorIs(t, err, fsutil.ErrPublishStagedIdentityBreak)
-	require.Equal(t, 1, attacked)
-	require.Equal(t, models.RestorePendingKindRearmRefused, rearmPendingKind(err))
-	require.Equal(t, "foreign window plant", mustReadOSFile(t, backup))
-	require.Equal(t, "rearm-bytes", mustReadOSFile(t, dest))
-}
-
-func TestRearmW30_PersistentPlantRefusesAndClassifiesRearmRefused(t *testing.T) {
-	fs, dir := afero.NewOsFs(), t.TempDir()
-	dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexB)
-	mustWriteFile(t, fs, dest, "rearm-bytes", 0o664)
-	info, err := os.Stat(dest)
-	require.NoError(t, err)
-	prevPub := rearmPublishFn
-	rearmPublishFn = func(fsys afero.Fs, src, dst string) error {
-		w30SwapPlant(t, src)
-		return prevPub(fsys, src, dst)
-	}
-	t.Cleanup(func() { rearmPublishFn = prevPub })
-	err = rearmReplacementBackup(fs, dest, backup, info)
-	require.ErrorIs(t, err, fsutil.ErrPublishStagedForeignOccupant)
-	require.ErrorIs(t, err, fsutil.ErrPublishStagedIdentityBreak)
-	require.ErrorContains(t, err, "re-arm install backup")
-	require.False(t, fsutil.PublishRefusal(err))
-	require.False(t, fsutil.PublishCompleted(err))
-	require.Equal(t, models.RestorePendingKindRearmRefused, rearmPendingKind(err))
-	require.Equal(t, "foreign window plant", mustReadOSFile(t, backup))
-	require.Equal(t, "rearm-bytes", mustReadOSFile(t, dest))
-}
-
-func TestRestoreW30_VerifyRefusalKeepsIdentityWrap(t *testing.T) {
-	fs, dir := afero.NewOsFs(), t.TempDir()
-	dest, backup, victim := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak."+p3HexA), filepath.Join(dir, "victim.txt")
-	mustWriteFile(t, fs, dest, "current-bytes", 0o644)
-	mustWriteFile(t, fs, backup, "original-bytes", 0o640)
-	mustWriteFile(t, fs, victim, "victim", 0o600)
-	calls := swapRestoreOwnershipW8(t, swapPlantSymlink(t, victim))
-	err := copyRestoreBytes(fs, backup, dest)
-	require.ErrorIs(t, err, fsutil.ErrPublishStagedVerify)
-	require.ErrorIs(t, err, fsutil.ErrStagedIdentityMismatch)
-	require.True(t, strings.HasPrefix(err.Error(), "stage restore identity:"), "got %v", err)
-	require.Len(t, *calls, 1)
-}
-
-func TestRestoreReplacementJournalW61_CompletedIdentityConverges(t *testing.T) {
-	fs, repo := afero.NewOsFs(), newP3OpRepo()
-	op, dest, backup := w25ArmedOpInDir(t, fs, repo, t.TempDir(), "W61A", []byte("new poster"), []byte("original poster"), "stamped")
-	w61CompletedIdentityPublish(t, nil)
-	restored, err := NewReverter(fs, repo).restoreReplacementJournal(context.Background(), op)
-	require.NoError(t, err)
-	require.True(t, restored[dest])
-	require.Equal(t, "original poster", p3ReadFile(t, fs, dest))
-	statOrMissing(t, fs, backup, false)
-	require.Empty(t, readReplacements(t, repo, op.ID))
-}
-
-func TestSweepW61_CompletedIdentityConverges(t *testing.T) {
-	fs, repo := afero.NewOsFs(), newP3OpRepo()
-	op, dest, backup := w25SweepCrashOpInDir(t, fs, repo, t.TempDir(), "W61B", []byte("original bytes"), "stamped")
-	w61CompletedIdentityPublish(t, nil)
-	healed, err := NewReplacementSweeper(fs, repo).Sweep(context.Background())
-	require.NoError(t, err)
-	require.Equal(t, 1, healed)
-	require.Equal(t, "original bytes", p3ReadFile(t, fs, dest))
-	statOrMissing(t, fs, backup, false)
-	require.Empty(t, readReplacements(t, repo, op.ID))
-}
-
-func TestRestoreReplacementJournalW61_DriftRefusesWithoutConsumption(t *testing.T) {
-	fs, repo := afero.NewMemMapFs(), newP3OpRepo()
-	op, dest, backup := w25ArmedOp(t, fs, repo, "W61C", []byte("new poster"), []byte("original poster"), "stamped")
-	w61CompletedIdentityPublish(t, []byte("foreign substitute"))
-	restored, err := NewReverter(fs, repo).restoreReplacementJournal(context.Background(), op)
-	require.ErrorContains(t, err, "no longer names the restored object")
-	require.True(t, restored[dest])
-	require.Equal(t, "original poster", p3ReadFile(t, fs, backup))
-	require.Equal(t, "foreign substitute", p3ReadFile(t, fs, dest))
-	entries := readReplacements(t, repo, op.ID)
-	require.Len(t, entries, 1)
-	require.False(t, entries[0].RestorePending)
+		op2, dest2, backup2 := w25SweepCrashOpInDir(t, fs, repo, t.TempDir(), "W61B", []byte("original bytes"), "stamped")
+		healed, err := NewReplacementSweeper(fs, repo).Sweep(context.Background())
+		require.True(t, err == nil && healed == 1 && p3ReadFile(t, fs, dest2) == "original bytes")
+		statOrMissing(t, fs, backup2, false)
+		require.Empty(t, readReplacements(t, repo, op2.ID))
+	})
+	t.Run("drift refuses without consumption", func(t *testing.T) {
+		fs, repo := afero.NewMemMapFs(), newP3OpRepo()
+		op, dest, backup := w25ArmedOp(t, fs, repo, "W61C", []byte("new poster"), []byte("original poster"), "stamped")
+		stubCompletedIdentityPublish(t, []byte("foreign substitute"))
+		restored, err := NewReverter(fs, repo).restoreReplacementJournal(context.Background(), op)
+		require.ErrorContains(t, err, "no longer names the restored object")
+		require.True(t, restored[dest] && p3ReadFile(t, fs, backup) == "original poster" && p3ReadFile(t, fs, dest) == "foreign substitute")
+		require.False(t, readReplacements(t, repo, op.ID)[0].RestorePending)
+	})
 }

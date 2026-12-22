@@ -107,6 +107,33 @@ func busyFaultFS(base afero.Fs, marker string) (*hookLstaterFS, *int) {
 	}}}, &fails
 }
 
+func armedBatchDest(t *testing.T, op, seed, newBody string, rec ReplacementRecorder) (afero.Fs, *ReplacementBatch) {
+	t.Helper()
+	fs := afero.NewMemMapFs()
+	mustWrite(t, fs, "/dest", seed)
+	b := newBatch(t, fs, op, rec)
+	_, err := b.BeforePublish(t.Context(), "/dest", true)
+	require.NoError(t, err)
+	if newBody != "" {
+		mustWrite(t, fs, "/dest", newBody)
+	}
+	return fs, b
+}
+
+func openBusyBatchFix(t *testing.T, op string, fails int) (afero.Fs, *ReplacementBatch, string, string, *int) {
+	t.Helper()
+	base, root := afero.NewOsFs(), t.TempDir()
+	src, dst := filepath.Join(root, "input"), filepath.Join(root, "fanart.jpg")
+	mustWrite(t, base, src, "owned artifact")
+	marker := fsutil.ReplacementBusyPath(dst)
+	fs, fptr := busyFaultFS(base, marker)
+	b := newBatch(t, fs, op, nil)
+	installObs(t, base, b, src, dst, false)
+	*fptr = fails
+	require.NoError(t, b.ConfirmPublish(t.Context(), dst))
+	return base, b, dst, marker, fptr
+}
+
 func TestReplacementBatchValidationAndCreatedRollback(t *testing.T) {
 	_, err := NewReplacementBatch(nil, "op", &mockLedger{})
 	require.Error(t, err)
@@ -170,18 +197,15 @@ func TestReplacementBatchReplacementLifecycleAndFailures(t *testing.T) {
 }
 
 func TestReplacementBatchConfirmAndReleaseErrorsRemainActionable(t *testing.T) {
-	ctx, fs, rec := context.Background(), afero.NewMemMapFs(), &mockLedger{confirmErr: errors.New("confirm failed")}
-	mustWrite(t, fs, "/dest", "old")
-	b := newBatch(t, fs, "op", rec)
-	_, err := b.BeforePublish(ctx, "/dest", true)
-	require.NoError(t, err)
+	rec := &mockLedger{confirmErr: errors.New("confirm failed")}
+	fs, b := armedBatchDest(t, "op", "old", "", rec)
 	require.NoError(t, fs.Mkdir("/dest", 0o755))
-	require.Error(t, b.ConfirmPublish(ctx, "/dest"))
+	require.Error(t, b.ConfirmPublish(t.Context(), "/dest"))
 	require.NoError(t, fs.Remove("/dest"))
 	mustWrite(t, fs, "/dest", "new")
-	require.ErrorContains(t, b.ConfirmPublish(ctx, "/dest"), "confirm staged replacement")
+	require.ErrorContains(t, b.ConfirmPublish(t.Context(), "/dest"), "confirm staged replacement")
 	rec.confirmErr, rec.releaseErr = nil, errors.New("release failed")
-	require.ErrorContains(t, b.Rollback(ctx), "release rolled-back replacement")
+	require.ErrorContains(t, b.Rollback(t.Context()), "release rolled-back replacement")
 	r, _, _, _, _ := rec.counts()
 	require.GreaterOrEqual(t, r, 1)
 }
@@ -319,58 +343,34 @@ func TestReplacementBatchAbsentParentUnpublishedRelease(t *testing.T) {
 }
 
 func TestReplacementBatchRollbackPreservesForeignBusyMarker(t *testing.T) {
-	ctx, base, root := context.Background(), afero.NewOsFs(), t.TempDir()
-	src, dst := filepath.Join(root, "input"), filepath.Join(root, "fanart.jpg")
-	mustWrite(t, base, src, "owned artifact")
-	marker := fsutil.ReplacementBusyPath(dst)
-	fs, fails := busyFaultFS(base, marker)
-	b := newBatch(t, fs, "foreign-busy", nil)
-	defer func() { _ = b.Rollback(ctx) }()
-	installObs(t, base, b, src, dst, false)
-	*fails = 1
-	require.NoError(t, b.ConfirmPublish(ctx, dst))
+	base, b, dst, marker, _ := openBusyBatchFix(t, "foreign-busy", 1)
+	defer func() { _ = b.Rollback(t.Context()) }()
 	require.NoError(t, base.Rename(marker, marker+".held"))
 	rel, tok, err := fsutil.AcquireReplacementBusyEx(base, dst)
 	require.NoError(t, err)
 	defer rel()
-	require.ErrorIs(t, b.Rollback(ctx), fsutil.ErrReplacementBusy)
+	require.ErrorIs(t, b.Rollback(t.Context()), fsutil.ErrReplacementBusy)
 	requireBody(t, base, marker, tok)
 	requireBody(t, base, dst, "owned artifact")
 }
 
 func TestReplacementBatchRollbackPreservesOutputWhileBusyMarkerUnreadable(t *testing.T) {
-	ctx, base, root := context.Background(), afero.NewOsFs(), t.TempDir()
-	src, dst := filepath.Join(root, "input"), filepath.Join(root, "fanart.jpg")
-	mustWrite(t, base, src, "owned artifact")
-	marker := fsutil.ReplacementBusyPath(dst)
-	fs, fails := busyFaultFS(base, marker)
-	b := newBatch(t, fs, "unreadable-busy", nil)
-	defer func() { *fails = 0; _ = b.Rollback(ctx) }()
-	installObs(t, base, b, src, dst, false)
-	*fails = 3
-	require.NoError(t, b.ConfirmPublish(ctx, dst))
-	require.ErrorIs(t, b.Rollback(ctx), os.ErrPermission)
+	base, b, dst, marker, fails := openBusyBatchFix(t, "unreadable-busy", 3)
+	defer func() { *fails = 0; _ = b.Rollback(t.Context()) }()
+	require.ErrorIs(t, b.Rollback(t.Context()), os.ErrPermission)
 	requireBody(t, base, dst, "owned artifact")
 	_, err := base.Stat(marker)
 	require.NoError(t, err)
 	*fails = 0
-	require.NoError(t, b.Rollback(ctx))
+	require.NoError(t, b.Rollback(t.Context()))
 }
 
 func TestReplacementBatchRollbackRetriesOwnedBusyRelease(t *testing.T) {
-	ctx, base, root := context.Background(), afero.NewOsFs(), t.TempDir()
-	src, dst := filepath.Join(root, "input"), filepath.Join(root, "fanart.jpg")
-	mustWrite(t, base, src, "owned artifact")
-	marker := fsutil.ReplacementBusyPath(dst)
-	fs, fails := busyFaultFS(base, marker)
-	b := newBatch(t, fs, "busy-retry", nil)
-	defer func() { _ = b.Rollback(ctx) }()
-	installObs(t, base, b, src, dst, false)
-	*fails = 1
-	require.NoError(t, b.ConfirmPublish(ctx, dst))
+	base, b, dst, marker, _ := openBusyBatchFix(t, "busy-retry", 1)
+	defer func() { _ = b.Rollback(t.Context()) }()
 	_, err := base.Stat(marker)
 	require.NoError(t, err)
-	require.NoError(t, b.Rollback(ctx))
+	require.NoError(t, b.Rollback(t.Context()))
 	requireMissing(t, base, dst)
 	requireMissing(t, base, marker)
 }
@@ -746,18 +746,15 @@ func TestReplacementBatchRollbackReportsMarkerAndRestoreFailures(t *testing.T) {
 }
 
 func TestReplacementBatchMarksRestorePendingWhenJournalReleaseCannotRearm(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	mustWrite(t, fs, "/dest", "old")
+	var fs afero.Fs
 	rec := &mockLedger{releaseHook: func(bk string) error {
 		if err := afero.WriteFile(fs, bk, []byte("foreign"), 0o644); err != nil {
 			return err
 		}
 		return errors.New("journal release unavailable")
 	}}
-	b := newBatch(t, fs, "op", rec)
-	_, err := b.BeforePublish(t.Context(), "/dest", true)
-	require.NoError(t, err)
-	mustWrite(t, fs, "/dest", "new")
+	var b *ReplacementBatch
+	fs, b = armedBatchDest(t, "op", "old", "new", rec)
 	require.NoError(t, b.ConfirmPublish(t.Context(), "/dest"))
 	require.ErrorContains(t, b.Rollback(t.Context()), "journal release unavailable")
 	requireBody(t, fs, "/dest", "old")

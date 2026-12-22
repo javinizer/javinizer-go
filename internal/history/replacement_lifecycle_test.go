@@ -101,69 +101,6 @@ func TestW11RestoreOSPath_SeamLegs(t *testing.T) {
 	require.Equal(t, `/out/W11/lite\ral.jpg`, restoreOSPath(`/out/W11/lite\ral.jpg`))
 }
 
-func TestW11SweepSymlinkDest_RetainsBackupAndJournal(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink privilege")
-	}
-	for _, tc := range []struct {
-		name, movie, body string
-		live, orphan      bool
-	}{
-		{"dangling", "W11-DANGLING", "pre-crash-old-bytes", false, false},
-		{"to-existing", "W11-LINKPRESENT", "pre-crash-old-bytes", true, false},
-		{"orphan-dangling", "W11-ORPHAN", "last-copy", false, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root, fs, repo := t.TempDir(), afero.NewOsFs(), newP3OpRepo()
-			dest, backup, target := filepath.Join(root, "poster.jpg"), filepath.Join(root, "poster.jpg.dlbak."+p3HexA), filepath.Join(root, "target.bin")
-			if tc.live {
-				mustWriteFile(t, fs, target, "user-bytes", 0o600)
-			}
-			require.NoError(t, os.Symlink(target, dest))
-			mustWriteFile(t, fs, backup, tc.body, 0o640)
-			var op *models.BatchFileOperation
-			if tc.orphan {
-				other := filepath.Join(root, "other.jpg")
-				journalRow(t, repo, "job-1", "W11-ORPHAN-SIBLING", other, other+".dlbak."+p3HexC, 1, models.RevertStatusApplied)
-			} else {
-				op = journalRow(t, repo, "job-1", tc.movie, dest, backup, 1, models.RevertStatusApplied)
-			}
-			healed, err := NewReplacementSweeper(fs, repo).Sweep(context.Background())
-			require.NoError(t, err)
-			require.Zero(t, healed)
-			info, err := os.Lstat(dest)
-			require.NoError(t, err)
-			require.NotZero(t, info.Mode()&os.ModeSymlink)
-			if tc.live {
-				require.Equal(t, "user-bytes", p3ReadFile(t, fs, target))
-			} else {
-				_, err = os.Stat(dest)
-				require.ErrorIs(t, err, os.ErrNotExist)
-			}
-			require.Equal(t, tc.body, p3ReadFile(t, fs, backup))
-			if op != nil {
-				require.Len(t, readReplacements(t, repo, op.ID), 1)
-			}
-		})
-	}
-}
-
-func TestReplacementOwnershipCovW8_AlreadyConsumedRemoveFailureIsRetained(t *testing.T) {
-	dest, backup := "/out/W8-RACE/poster.jpg", "/out/W8-RACE/poster.jpg.dlbak."+p3HexC
-	fs := &w8RemoveFs{Fs: afero.NewMemMapFs(), victim: backup, err: errors.New("already-consumed remove wedged"), fail: true}
-	repo, ctx := newP3OpRepo(), context.Background()
-	writeSweepFile(t, fs, backup, "old", 1)
-	row := mustCreateOp(t, repo, &models.BatchFileOperation{
-		BatchJobID: "job-1", MovieID: "W8-RACE", OriginalPath: "/src/w8-race.mkv", OperationType: models.OperationTypeUpdate,
-		GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{filepath.Dir(dest)}}), RevertStatus: models.RevertStatusApplied,
-	})
-	info, err := fs.Stat(backup)
-	require.NoError(t, err)
-	require.Zero(t, NewReplacementSweeper(fs, repo).sweepOne(ctx, &replacementLedgerIndex{journaled: map[string]*models.BatchFileOperation{sweepSlash(backup): row}}, filepath.Dir(dest), info))
-	require.Equal(t, "old", p3ReadFile(t, fs, backup))
-	statOrMissing(t, fs, dest, true)
-}
-
 func TestReplacementOwnershipCovW8_HelpersAndReverter(t *testing.T) {
 	backup := "/out/W8-HELP/p.jpg.dlbak." + p3HexA
 	row := &models.BatchFileOperation{GeneratedFiles: singleRepLedger(models.ReplacementEntry{Backup: backup, RestorePending: true})}

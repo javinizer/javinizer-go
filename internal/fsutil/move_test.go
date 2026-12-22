@@ -99,30 +99,23 @@ func newProbeWindowFs(base afero.Fs, dst string, wedge func(afero.Fs)) (*hookLst
 	}, &fired
 }
 
-func TestMoveFileFs_MkdirAllFails(t *testing.T) {
+func TestMoveAndCopy_BasicEdges(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(fs, "/src.txt", []byte("data"), 0o644))
 	_, err := MoveFileFsDestReplaced(afero.NewReadOnlyFs(fs), "/src.txt", "/nested/dir/dst.txt")
 	assert.Error(t, err)
-}
-
-func TestMoveFileFs_SourceNotFoundMemMap(t *testing.T) {
-	_, err := MoveFileFsDestReplaced(afero.NewMemMapFs(), "/no-such-file.txt", "/dst.txt")
+	_, err = MoveFileFsDestReplaced(afero.NewMemMapFs(), "/no-such-file.txt", "/dst.txt")
 	assert.Error(t, err)
-}
-
-func TestAferoRemoveAll_SingleFile(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(fs, "/file.txt", []byte("hello"), 0o644))
-	require.NoError(t, AferoRemoveAll(fs, "/file.txt"))
-	_, err := fs.Stat("/file.txt")
+	require.NoError(t, AferoRemoveAll(fs, "/src.txt"))
+	_, err = fs.Stat("/src.txt")
 	assert.True(t, os.IsNotExist(err))
-}
-
-func TestCanonicalizePath_EmptyString(t *testing.T) {
 	result, err := CanonicalizePath("")
 	require.NoError(t, err)
 	assert.NotEmpty(t, result)
+	assert.Error(t, CopyFileFs(afero.NewMemMapFs(), "/nonexistent.txt", "/dest.txt"))
+	require.NoError(t, afero.WriteFile(fs, "/source.txt", []byte("same"), 0o644))
+	_, err = MoveFileFsDestReplaced(fs, "/source.txt", "/source.txt")
+	assert.NoError(t, err)
 }
 
 func TestDestReplaced_ProbeAdjacencyWindow(t *testing.T) {
@@ -254,17 +247,6 @@ func TestCopyFileFsDestReplaced(t *testing.T) {
 	})
 }
 
-func TestCopyFileFs_SourceNotFound(t *testing.T) {
-	assert.Error(t, CopyFileFs(afero.NewMemMapFs(), "/nonexistent.txt", "/dest.txt"))
-}
-
-func TestMoveFileFs_SamePath(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(fs, "/source.txt", []byte("same"), 0o644))
-	_, err := MoveFileFsDestReplaced(fs, "/source.txt", "/source.txt")
-	assert.NoError(t, err)
-}
-
 func TestCopyFileFs_MidCopyFailureLeavesNoPartialDst(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	src, dst := "/src.txt", "/nested/dir/dst.txt"
@@ -301,59 +283,35 @@ func TestCopyFileFs_MidCopyFailureLeavesNoPartialDst(t *testing.T) {
 	}
 }
 
-func TestCoverMoveNoReplaceVerifiedInstall_IndeterminateInstalledLookup(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(fs, "/in/a.mp4", []byte("data"), 0o644))
-	require.NoError(t, fs.MkdirAll("/out", 0o755))
-	_, err := CopyFileNoReplaceVerifiedInstall(newLstatIndeterminateOnDestCreateFs(fs, "/out/x.mp4"), "/in/a.mp4", "/out/x.mp4", admitAll)
-	require.ErrorIs(t, err, ErrPublishCompleted)
-	assert.Contains(t, err.Error(), "indeterminate")
-}
-
 func seedSrc(t *testing.T, fs afero.Fs) {
 	t.Helper()
 	require.NoError(t, afero.WriteFile(fs, "/in/a.mp4", []byte("data"), 0o644))
 }
 
-func TestCoverMoveNoReplace_MkdirAllFailure(t *testing.T) {
+func TestCoverNoReplace_FaultsAndStaging(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	seedSrc(t, fs)
-	wrap := &hookFS{Fs: fs, mkdirAll: func(p string, m os.FileMode) error {
-		if filepath.ToSlash(filepath.Clean(p)) == "/out" {
+	require.NoError(t, fs.MkdirAll("/out", 0o755))
+	_, err := CopyFileNoReplaceVerifiedInstall(newLstatIndeterminateOnDestCreateFs(fs, "/out/x.mp4"), "/in/a.mp4", "/out/x.mp4", admitAll)
+	require.ErrorIs(t, err, ErrPublishCompleted)
+	assert.Contains(t, err.Error(), "indeterminate")
+
+	mkErr := &hookFS{Fs: fs, mkdirAll: func(p string, m os.FileMode) error {
+		if filepath.ToSlash(filepath.Clean(p)) == "/out2" {
 			return errors.New("simulated mkdir failure")
 		}
 		return fs.MkdirAll(p, m)
 	}}
-	require.ErrorContains(t, MoveFileNoReplace(wrap, "/in/a.mp4", "/out/a.mp4"), "create destination directory")
-}
-
-func TestCoverCopyNoReplace_MkdirAllFailure(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	seedSrc(t, fs)
-	wrap := &hookFS{Fs: fs, mkdirAll: func(p string, m os.FileMode) error {
-		if filepath.ToSlash(filepath.Clean(p)) == "/out" {
-			return errors.New("simulated mkdir failure")
-		}
-		return fs.MkdirAll(p, m)
-	}}
-	require.ErrorContains(t, CopyFileNoReplace(wrap, "/in/a.mp4", "/out/a.mp4"), "create destination directory")
-}
-
-func TestCoverCopyNoReplace_OpenSourceFailure(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	seedSrc(t, fs)
-	wrap := &hookFS{Fs: fs, open: func(n string) (afero.File, error) {
+	require.ErrorContains(t, MoveFileNoReplace(mkErr, "/in/a.mp4", "/out2/a.mp4"), "create destination directory")
+	require.ErrorContains(t, CopyFileNoReplace(mkErr, "/in/a.mp4", "/out2/a.mp4"), "create destination directory")
+	openErr := &hookFS{Fs: fs, open: func(n string) (afero.File, error) {
 		if filepath.ToSlash(filepath.Clean(n)) == "/in/a.mp4" {
 			return nil, errors.New("simulated open failure")
 		}
 		return fs.Open(n)
 	}}
-	require.ErrorContains(t, CopyFileNoReplace(wrap, "/in/a.mp4", "/out/a.mp4"), "open source")
-}
+	require.ErrorContains(t, CopyFileNoReplace(openErr, "/in/a.mp4", "/out/a.mp4"), "open source")
 
-func TestCoverCopyNoReplace_PublishFailureDiscardsStaging(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	seedSrc(t, fs)
 	for _, tc := range []struct {
 		path string
 		err  error
@@ -364,19 +322,13 @@ func TestCoverCopyNoReplace_PublishFailureDiscardsStaging(t *testing.T) {
 		{"/out/a.mp4.nrstg.2", fmt.Errorf("published then failed: %w", ErrPublishCompleted), true},
 	} {
 		require.NoError(t, afero.WriteFile(fs, tc.path, []byte("staged"), 0o644))
-		info, err := fs.Stat(tc.path)
-		require.NoError(t, err)
+		info, serr := fs.Stat(tc.path)
+		require.NoError(t, serr)
 		discardStagedAfterFailedPublish(fs, tc.path, info, tc.err)
-		_, err = fs.Stat(tc.path)
-		if tc.keep {
-			assert.NoError(t, err)
-		} else {
-			assert.True(t, os.IsNotExist(err))
-		}
+		_, serr = fs.Stat(tc.path)
+		assert.Equal(t, tc.keep, serr == nil)
 	}
-}
 
-func TestCoverMoveNoReplace_EXDEVReProbeFailure(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "a.mp4"), filepath.Join(dir, "sub", "a.mp4")
 	writeFileOS(t, src, "x", 0o644)

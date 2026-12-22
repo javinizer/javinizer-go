@@ -149,6 +149,19 @@ func TestDownloadPosterNoURLsAndCancellations(t *testing.T) {
 		res, err := d.downloadActressImages(context.Background(), &models.Movie{ID: "T43", Actresses: []models.Actress{{FirstName: "Err", LastName: "Actress", ThumbURL: srv.URL + "/missing.jpg"}}}, "/output")
 		require.True(t, err == nil && len(res) == 1 && res[0].Error != nil && !res[0].Downloaded)
 	})
+	t.Run("secondary media failures warn and canceled returns nil", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+		defer srv.Close()
+		cfg := &Config{DownloadExtrafanart: true, DownloadTrailer: true, DownloadActress: true, MediaFormatConfig: organizer.MediaFormatConfig{ScreenshotFolder: "extrafanart", ScreenshotFormat: "fanart<INDEX>.jpg", TrailerFormat: "<ID>-trailer.mp4", ActressFolder: ".actors", ActressFormat: "<ACTORNAME>.jpg"}}
+		m := &models.Movie{ID: "IPX-999", Screenshots: []string{srv.URL + "/s.jpg"}, TrailerURL: srv.URL + "/t.mp4", Actresses: []models.Actress{{FirstName: "Alice", ThumbURL: srv.URL + "/a.jpg"}}}
+		d := NewDownloader(srv.Client(), afero.NewMemMapFs(), cfg, nil)
+		res, err := d.downloadAllWithExtrafanart(context.Background(), m, "/out", nil, true)
+		assert.True(t, err == nil && len(res) > 0)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err = d.downloadAllWithExtrafanart(ctx, m, "/out", nil, false)
+		assert.NoError(t, err)
+	})
 }
 
 func TestMediaPathResolverBranches(t *testing.T) {

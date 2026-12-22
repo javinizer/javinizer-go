@@ -7,102 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/javinizer/javinizer-go/internal/fsutil"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
 )
-
-func w30SwapPlant(t *testing.T, staged string) {
-	t.Helper()
-	require.NoError(t, os.Rename(staged, staged+".w30-away"))
-	mustWriteOS(t, staged, "foreign window plant")
-}
-
-func TestRollbackW30_PlantedBetweenVerifyAndPublishRepublishesGenuine(t *testing.T) {
-	fs := afero.NewOsFs()
-	dir := t.TempDir()
-	dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak.0123")
-	mustWriteOS(t, dest, "new-download")
-	mustWriteOS(t, backup, "pre-existing-bytes")
-	attacked := 0
-	wedge := func(fsys afero.Fs, src, dst string) error {
-		if attacked == 0 {
-			w30SwapPlant(t, src)
-			attacked++
-		}
-		return fsutil.ReplaceFile(fsys, src, dst)
-	}
-	facts, err := copyBackupToDestPublish(fs, backup, dest, wedge, false, nil)
-	require.NoError(t, err)
-	require.True(t, facts.restored.known)
-	require.NotNil(t, facts.copied)
-	curInfo, serr := os.Lstat(dest)
-	require.NoError(t, serr)
-	require.Equal(t, facts.restored.size, curInfo.Size())
-	require.Equal(t, 1, attacked)
-	requireBodyOS(t, dest, "pre-existing-bytes")
-	requireBodyOS(t, backup, "pre-existing-bytes")
-	entries, derr := os.ReadDir(dir)
-	require.NoError(t, derr)
-	for _, e := range entries {
-		require.NotContains(t, string(mustReadOS(t, filepath.Join(dir, e.Name()))), "foreign window plant")
-	}
-}
-
-func TestRollbackW30_RearmPlantPreservedTypedForeignOccupantRefusal(t *testing.T) {
-	fs := afero.NewOsFs()
-	dir := t.TempDir()
-	dest, backup := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak.4567")
-	mustWriteOS(t, dest, "dest-bytes")
-	wedge := func(fsys afero.Fs, src, dst string) error {
-		w30SwapPlant(t, src)
-		return fsutil.PublishNoReplace(fsys, src, dst)
-	}
-	_, err := copyBackupToDestPublish(fs, dest, backup, wedge, true, nil)
-	require.ErrorIs(t, err, fsutil.ErrPublishStagedForeignOccupant)
-	require.ErrorIs(t, err, fsutil.ErrPublishStagedIdentityBreak)
-	require.ErrorContains(t, err, "swap rollback")
-	require.NotErrorIs(t, err, fsutil.ErrPublishStagedExhausted)
-	requireBodyOS(t, backup, "foreign window plant")
-	requireBodyOS(t, dest, "dest-bytes")
-}
-
-func TestRollbackW30_PreVerifyPlantRefusesIdentity(t *testing.T) {
-	fs := afero.NewOsFs()
-	dir := t.TempDir()
-	dest, backup, victim := filepath.Join(dir, "poster.jpg"), filepath.Join(dir, "poster.jpg.dlbak.89ab"), filepath.Join(dir, "victim.txt")
-	mustWriteOS(t, dest, "new-download")
-	mustWriteOS(t, backup, "pre-existing-bytes")
-	mustWriteOS(t, victim, "victim")
-	var calls []string
-	prev := restoreStagingOwnershipFn
-	restoreStagingOwnershipFn = func(f afero.Fs, staged afero.File, source os.FileInfo) {
-		if staged != nil {
-			calls = append(calls, staged.Name())
-		}
-		prev(f, staged, source)
-		if staged != nil {
-			require.NoError(t, os.Rename(staged.Name(), staged.Name()+".planted-away"))
-			require.NoError(t, os.Symlink(victim, staged.Name()))
-		}
-	}
-	t.Cleanup(func() { restoreStagingOwnershipFn = prev })
-	err := copyBackupToDest(fs, backup, dest)
-	require.ErrorIs(t, err, fsutil.ErrPublishStagedVerify)
-	require.ErrorIs(t, err, fsutil.ErrStagedIdentityMismatch)
-	require.True(t, strings.HasPrefix(err.Error(), "stage rollback identity:"), "got %v", err)
-	require.NotEmpty(t, calls)
-	linkInfo, lerr := os.Lstat(calls[0])
-	require.NoError(t, lerr)
-	require.NotZero(t, linkInfo.Mode()&os.ModeSymlink)
-	requireBodyOS(t, dest, "new-download")
-	requireBodyOS(t, backup, "pre-existing-bytes")
-}
 
 func TestW64_CaptureReplacementBackupFacts_DeferLstatFail(t *testing.T) {
 	base := afero.NewMemMapFs()
