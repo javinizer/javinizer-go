@@ -27,14 +27,6 @@
     "description": "Label for the target side of a merge conflict resolution",
     "other": "目標"
   },
-  "TUIActressMergeErrInvalidID": {
-    "description": "Validation error when actress merge IDs are not positive",
-    "other": "目標與來源必須為正的女優 ID"
-  },
-  "TUIActressMergeErrSameID": {
-    "description": "Validation error when actress merge target and source IDs are identical",
-    "other": "目標與來源必須為不同的女優 ID"
-  },
   "TUIActressMergeErrorPrefix": {
     "description": "Prefix shown before an actress merge error message",
     "other": "錯誤："
@@ -143,21 +135,9 @@
     "description": "Label for the source path in the browser",
     "other": "從："
   },
-  "TUIBrowserNoFiles": {
-    "description": "Empty state shown when no files are loaded in the browser",
-    "other": "找不到檔案"
-  },
-  "TUIBrowserTitle": {
-    "description": "Title of the file browser panel",
-    "other": "瀏覽器"
-  },
   "TUIBrowserTo": {
     "description": "Label for the destination path in the browser",
     "other": "至："
-  },
-  "TUICompleted": {
-    "description": "Completion banner shown when processing finishes",
-    "other": "完成"
   },
   "TUIConsoleNoOutput": {
     "description": "Empty state shown in the console panel when no output has been produced yet",
@@ -199,10 +179,6 @@
     "description": "Title of the dashboard view",
     "other": "儀表板"
   },
-  "TUIDryRunBadge": {
-    "description": "Badge shown when dry-run mode is active",
-    "other": "模擬執行"
-  },
   "TUIEmptyBrowser": {
     "description": "Empty state shown when no files are loaded in the browser",
     "other": "找不到檔案。按 'r' 重新掃描或 'm' 手動搜尋。"
@@ -210,10 +186,6 @@
   "TUIEmptyTasks": {
     "description": "Empty state shown when there are no active tasks",
     "other": "無進行中的工作"
-  },
-  "TUIEnterFolderPath": {
-    "description": "Placeholder text for the folder path input",
-    "other": "輸入資料夾路徑…"
   },
   "TUIFailed": {
     "description": "Number of files that failed processing in the completion banner",
@@ -249,22 +221,6 @@
   "TUIFolderPickerSourceTitle": {
     "description": "Title of the folder picker when selecting a source folder",
     "other": "選擇來源資料夾"
-  },
-  "TUIFooterHelp": {
-    "description": "Footer key hint to open help",
-    "other": "說明"
-  },
-  "TUIFooterQuit": {
-    "description": "Footer key hint to quit the application",
-    "other": "結束"
-  },
-  "TUIFooterSettings": {
-    "description": "Footer key hint to open settings",
-    "other": "設定"
-  },
-  "TUIFooterTab": {
-    "description": "Footer key hint to switch tabs",
-    "other": "分頁"
   },
   "TUIHeaderDryRun": {
     "description": "Dry-run indicator shown in the header bar",
@@ -675,10 +631,6 @@
   "TUITabDashboard": {
     "description": "Tab label for the dashboard view",
     "other": "儀表板"
-  },
-  "TUITabHelp": {
-    "description": "Tab label for the help view",
-    "other": "說明"
   },
   "TUITabLogs": {
     "description": "Tab label for the logs view",

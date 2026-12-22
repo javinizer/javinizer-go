@@ -1,23 +1,18 @@
 #!/usr/bin/env python3
-"""SOURCE-ONLY prototype: real CLI children of a fixture-owned Windows console.
-
-Not CI-wired. Read owned_windows_console.md before authorizing native execution.
-This program never attaches/detaches a console or changes standard handles.
-"""
 import argparse
 import ctypes
-from ctypes import wintypes
 import hashlib
 import json
 import os
 import re
-from pathlib import Path
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import time
+from ctypes import wintypes
+from pathlib import Path
 
 TIMEOUT = 20
 
@@ -65,26 +60,25 @@ def checked(value):
 
 
 class BasicLimits(ctypes.Structure):
-    _fields_ = [('process_time', ctypes.c_longlong), ('job_time', ctypes.c_longlong),
-                ('flags', wintypes.DWORD), ('min_working_set', ctypes.c_size_t),
-                ('max_working_set', ctypes.c_size_t), ('active_processes', wintypes.DWORD),
-                ('affinity', ctypes.c_size_t), ('priority', wintypes.DWORD),
-                ('scheduling', wintypes.DWORD)]
+    _fields_ = [
+        ('process_time', ctypes.c_longlong), ('job_time', ctypes.c_longlong), ('flags', wintypes.DWORD),
+        ('min_working_set', ctypes.c_size_t), ('max_working_set', ctypes.c_size_t),
+        ('active_processes', wintypes.DWORD), ('affinity', ctypes.c_size_t),
+        ('priority', wintypes.DWORD), ('scheduling', wintypes.DWORD),
+    ]
 
 
 class IOCounters(ctypes.Structure):
-    _fields_ = [(name, ctypes.c_ulonglong) for name in
-                ('read_ops', 'write_ops', 'other_ops', 'read_bytes', 'write_bytes', 'other_bytes')]
+    _fields_ = [(n, ctypes.c_ulonglong) for n in ('read_ops', 'write_ops', 'other_ops', 'read_bytes', 'write_bytes', 'other_bytes')]
 
 
 class ExtendedLimits(ctypes.Structure):
-    _fields_ = [('basic', BasicLimits), ('io', IOCounters),
-                ('process_memory', ctypes.c_size_t), ('job_memory', ctypes.c_size_t),
-                ('peak_process_memory', ctypes.c_size_t), ('peak_job_memory', ctypes.c_size_t)]
+    _fields_ = [
+        ('basic', BasicLimits), ('io', IOCounters), ('process_memory', ctypes.c_size_t),
+        ('job_memory', ctypes.c_size_t), ('peak_process_memory', ctypes.c_size_t), ('peak_job_memory', ctypes.c_size_t),
+    ]
 
 
-# Derived from version.NewCommand/root flags and pinned Cobra/pflag templates.
-# Includes Cobra's UsageString newline + Println newline, then main's crash log.
 INVALID_STDERR = """Usage:
   javinizer version [flags]
 
@@ -106,8 +100,6 @@ def save_receipt(save, record):
         save()
     except Exception as error:
         record.setdefault('receipt_failures', []).append(repr(error))
-        # Disk failure cannot create durable evidence; report without masking the
-        # primary process failure, and prohibit a successful final admission.
         try:
             print('Cannot persist owned-process receipt: ' + repr(error), file=sys.stderr)
         except Exception:
@@ -122,7 +114,6 @@ def remember_output(record, out, err):
 
 
 def cleanup_process(child, record, save):
-    """Bounded best effort; retain original failure and every cleanup failure."""
     failures = record.setdefault('cleanup_failures', [])
     try:
         alive = child.poll() is None
@@ -139,8 +130,7 @@ def cleanup_process(child, record, save):
     try:
         out, err = child.communicate(timeout=TIMEOUT)
         remember_output(record, out, err)
-        record['exit'] = child.returncode
-        record['joined'] = True
+        record['exit'], record['joined'] = child.returncode, True
     except Exception as error:
         failures.append('bounded drain: ' + repr(error))
         if isinstance(error, subprocess.TimeoutExpired):
@@ -152,7 +142,6 @@ def cleanup_process(child, record, save):
 
 
 def capture(child, record, save, payload=None, timeout=TIMEOUT, abort=None, cleanup_on_error=True):
-    """Persist partial bytes before trying cleanup; no implicit __exit__.wait."""
     record['pid'] = child.pid
     save_receipt(save, record)
     partial_out = partial_err = None
@@ -169,11 +158,9 @@ def capture(child, record, save, payload=None, timeout=TIMEOUT, abort=None, clea
                 out, err = child.communicate(pending, timeout=min(remaining, 0.5) if abort is not None else remaining)
                 break
             except subprocess.TimeoutExpired as progress:
-                partial_out, partial_err = progress.output, progress.stderr
-                pending = None
+                partial_out, partial_err, pending = progress.output, progress.stderr, None
                 if abort is None:
                     raise
-                # Continue draining the SAME process, never rerun its command.
     except BaseException as error:
         remember_output(record, partial_out, partial_err)
         record['failure'] = repr(error)
@@ -188,8 +175,7 @@ def capture(child, record, save, payload=None, timeout=TIMEOUT, abort=None, clea
             cleanup_process(child, record, save)
         raise
     remember_output(record, out, err)
-    record['exit'] = child.returncode
-    record['joined'] = True
+    record['exit'], record['joined'] = child.returncode, True
     save_receipt(save, record)
     return out, err
 
@@ -204,7 +190,6 @@ def best_effort(action, label, record, save):
 
 
 def host():
-    # No children before the supervisor's post-job-assignment handshake.
     request = json.loads(sys.stdin.buffer.readline())
     k = kernel()
     pids = (wintypes.DWORD * 4)()
@@ -234,9 +219,7 @@ def host():
                 record = {'case': label, 'args': command, 'coverage_dir': str(coverage), 'gc': gc}
                 observations.append(record)
                 save_receipt(save, record)
-                child = subprocess.Popen([str(executable), *command], cwd=root, env=env,
-                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, close_fds=True)
+                child = subprocess.Popen([str(executable), *command], cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True)
                 out, err = capture(child, record, save)
                 if record.get('receipt_failures'):
                     raise RuntimeError('child evidence could not be persisted')
@@ -244,12 +227,10 @@ def host():
                     record['oracle_mismatch'] = True
                     save_receipt(save, record)
                     raise RuntimeError(f'{label}: exact public output/exit mismatch (see observations.json)')
-    print(json.dumps({'host_pid': os.getpid(), 'console_pids_before_children': list(pids)[:count],
-                      'observations': observations}), flush=True)
+    print(json.dumps({'host_pid': os.getpid(), 'console_pids_before_children': list(pids)[:count], 'observations': observations}), flush=True)
 
 
 def assert_native_abi():
-    # Check the actual native amd64 ABI, not a Linux ctypes approximation.
     if tuple(map(ctypes.sizeof, (BasicLimits, IOCounters, ExtendedLimits))) != (64, 48, 144):
         raise RuntimeError('unexpected Windows amd64 job structure ABI')
     if (BasicLimits.flags.offset, ExtendedLimits.io.offset, ExtendedLimits.process_memory.offset) != (16, 64, 112):
@@ -278,28 +259,21 @@ def supervise(args):
     version = manifest['expected_version_line']
     if not version.startswith('javinizer ') or not version.endswith('\n') or version.count('\n') != 1:
         raise ValueError('independently derived exact version line required')
-    request = {'root': str(root), 'cases': [
-        [['--version'], version, '', 0],
-        [['version', '--owned-console-probe-invalid'], '', INVALID_STDERR, 1],
-    ]}
+    request = {'root': str(root), 'cases': [[['--version'], version, '', 0], [['version', '--owned-console-probe-invalid'], '', INVALID_STDERR, 1]]}
     k = kernel()
     record = {'status': 'started', 'root': str(root)}
 
     def save():
         (root / 'lifecycle.json').write_text(json.dumps(record, indent=2), encoding='utf-8')
 
-    job = None
-    process = None
-    child = None
+    job = process = child = None
     try:
         assert_native_abi()
         job = checked(k.CreateJobObjectW(None, None))
         limits = ExtendedLimits()
-        limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        limits.basic.flags = 0x2000
         checked(k.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
-        child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--host'],
-                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
+        child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--host'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
         record['pid'] = child.pid
         save_receipt(save, record)
         process = checked(k.OpenProcess(0x0100 | 0x0001, False, child.pid))
@@ -320,8 +294,6 @@ def supervise(args):
         raise
     finally:
         primary_failure = sys.exc_info()[0] is not None
-        # Termination targets only our assigned job, never a console broadcast.
-        # Even a failed CloseHandle gets a preceding independent terminate attempt.
         if job is not None:
             best_effort(lambda: checked(k.TerminateJobObject(job, 124)), 'terminate owned job', record, save)
             best_effort(lambda: checked(k.CloseHandle(job)), 'close job handle', record, save)

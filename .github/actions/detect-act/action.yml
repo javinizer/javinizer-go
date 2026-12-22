@@ -1,0 +1,20 @@
+name: Detect act environment
+description: Detect whether the workflow is running under local act.
+outputs:
+  running_in_act:
+    description: "'true' when ACT is set, otherwise 'false'."
+    value: ${{ steps.detect.outputs.running_in_act }}
+runs:
+  using: composite
+  steps:
+    - name: Detect act environment
+      id: detect
+      shell: bash
+      run: |
+        if [ -n "${ACT:-}" ]; then
+          echo "running_in_act=true" >> "$GITHUB_OUTPUT"
+          echo "Running in act (local testing mode)"
+        else
+          echo "running_in_act=false" >> "$GITHUB_OUTPUT"
+          echo "Running in GitHub Actions"
+        fi

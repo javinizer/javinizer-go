@@ -1,12 +1,5 @@
 """Verifier unit fixtures are synthetic; they do not claim Windows execution."""
-import copy
-import json
-import unittest
-import pathlib
-import subprocess
-import sys
-import tempfile
-
+import copy, json, pathlib, subprocess, sys, tempfile, unittest
 from verify_windows_autocomplete_coverage import PACKAGE, ROOT, SOURCE, verify, FSUTIL_PACKAGE, FSUTIL_ROOTS, FSUTIL_COMMAND, fsutil_environment
 
 

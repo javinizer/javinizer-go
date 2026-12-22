@@ -1,0 +1,12 @@
+name: Exclude workspace and caches from Windows Defender
+description: Add Windows Defender exclusions for workspace and Go cache directories.
+runs:
+  using: composite
+  steps:
+    - name: Exclude workspace and caches from Windows Defender
+      shell: pwsh
+      run: |
+        $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go\pkg\mod") | Where-Object { $_ }
+        foreach ($p in $paths) {
+          try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
+        }

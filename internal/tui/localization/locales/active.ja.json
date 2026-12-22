@@ -27,14 +27,6 @@
     "description": "Label for the target side of a merge conflict resolution",
     "other": "ターゲット"
   },
-  "TUIActressMergeErrInvalidID": {
-    "description": "Validation error when actress merge IDs are not positive",
-    "other": "ターゲットとソースには正の女優 ID を指定してください"
-  },
-  "TUIActressMergeErrSameID": {
-    "description": "Validation error when actress merge target and source IDs are identical",
-    "other": "ターゲットとソースは異なる女優 ID にしてください"
-  },
   "TUIActressMergeErrorPrefix": {
     "description": "Prefix shown before an actress merge error message",
     "other": "エラー:"
@@ -143,21 +135,9 @@
     "description": "Label for the source path in the browser",
     "other": "元:"
   },
-  "TUIBrowserNoFiles": {
-    "description": "Empty state shown when no files are loaded in the browser",
-    "other": "ファイルが見つかりません"
-  },
-  "TUIBrowserTitle": {
-    "description": "Title of the file browser panel",
-    "other": "ブラウザー"
-  },
   "TUIBrowserTo": {
     "description": "Label for the destination path in the browser",
     "other": "先:"
-  },
-  "TUICompleted": {
-    "description": "Completion banner shown when processing finishes",
-    "other": "完了"
   },
   "TUIConsoleNoOutput": {
     "description": "Empty state shown in the console panel when no output has been produced yet",
@@ -199,10 +179,6 @@
     "description": "Title of the dashboard view",
     "other": "ダッシュボード"
   },
-  "TUIDryRunBadge": {
-    "description": "Badge shown when dry-run mode is active",
-    "other": "ドライラン"
-  },
   "TUIEmptyBrowser": {
     "description": "Empty state shown when no files are loaded in the browser",
     "other": "ファイルが見つかりません。'r' で再スキャン、'm' で手動検索。"
@@ -210,10 +186,6 @@
   "TUIEmptyTasks": {
     "description": "Empty state shown when there are no active tasks",
     "other": "アクティブなタスクはありません"
-  },
-  "TUIEnterFolderPath": {
-    "description": "Placeholder text for the folder path input",
-    "other": "フォルダーパスを入力..."
   },
   "TUIFailed": {
     "description": "Number of files that failed processing in the completion banner",
@@ -249,22 +221,6 @@
   "TUIFolderPickerSourceTitle": {
     "description": "Title of the folder picker when selecting a source folder",
     "other": "ソースフォルダーを選択"
-  },
-  "TUIFooterHelp": {
-    "description": "Footer key hint to open help",
-    "other": "ヘルプ"
-  },
-  "TUIFooterQuit": {
-    "description": "Footer key hint to quit the application",
-    "other": "終了"
-  },
-  "TUIFooterSettings": {
-    "description": "Footer key hint to open settings",
-    "other": "設定"
-  },
-  "TUIFooterTab": {
-    "description": "Footer key hint to switch tabs",
-    "other": "タブ"
   },
   "TUIHeaderDryRun": {
     "description": "Dry-run indicator shown in the header bar",
@@ -675,10 +631,6 @@
   "TUITabDashboard": {
     "description": "Tab label for the dashboard view",
     "other": "ダッシュボード"
-  },
-  "TUITabHelp": {
-    "description": "Tab label for the help view",
-    "other": "ヘルプ"
   },
   "TUITabLogs": {
     "description": "Tab label for the logs view",
