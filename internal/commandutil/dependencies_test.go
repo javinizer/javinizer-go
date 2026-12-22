@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/profile"
+	"github.com/javinizer/javinizer-go/internal/r18devdump"
 	"github.com/javinizer/javinizer-go/internal/scraper"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/updater"
@@ -603,4 +606,84 @@ func TestResolveConfigPath(t *testing.T) {
 
 	t.Setenv("JAVINIZER_CONFIG", "")
 	assert.Equal(t, "configs/config.yaml", ResolveConfigPath(newCmd("")))
+}
+
+func seedDumpDB(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "r18dev_dump.db")
+	dump := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118ipx00535\tIPX-535\nh_086mesu00103\tMESU-103\n\\.\n"
+	res, err := r18devdump.Import(context.Background(), strings.NewReader(dump), path, r18devdump.ImportOptions{
+		SourceURL: "https://example.com/dumps/r18dotdev_dump_2026-04-28.sql.gz", SourceDate: "2026-04-28",
+	})
+	require.NoError(t, err)
+	require.Equal(t, path, res.Path)
+	return path
+}
+
+func dumpConfig(t *testing.T, dumpPath string) *config.Config {
+	t.Helper()
+	cfg := &config.Config{Database: config.DatabaseConfig{Type: "sqlite", DSN: filepath.Join(t.TempDir(), "test.db")}}
+	cfg.Metadata.R18DevDump.Enabled, cfg.Metadata.R18DevDump.Path = true, dumpPath
+	return cfg
+}
+
+func TestOpenR18DevDumpLookup_AndWiring(t *testing.T) {
+	corrupt := filepath.Join(t.TempDir(), "r18dev_dump.db")
+	require.NoError(t, os.WriteFile(corrupt, []byte("not a sqlite database"), 0o600))
+	disabledCfg := dumpConfig(t, seedDumpDB(t))
+	disabledCfg.Metadata.R18DevDump.Enabled = false
+
+	for _, tc := range []struct {
+		name    string
+		cfg     *config.Config
+		chdir   bool
+		wantErr string
+	}{
+		{"nil_config", nil, false, ""},
+		{"disabled", disabledCfg, false, ""},
+		{"absent_enoent", dumpConfig(t, filepath.Join(t.TempDir(), "does-not-exist.db")), false, ""},
+		{"default_path_absent", dumpConfig(t, ""), true, ""},
+		{"corrupt_file", dumpConfig(t, corrupt), false, "failed to open"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.chdir {
+				t.Chdir(t.TempDir())
+			}
+			lookup, closer, err := OpenR18DevDumpLookup(tc.cfg)
+			assert.True(t, lookup == nil && closer == nil)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+
+	t.Run("stat_error_not_enoent", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("POSIX non-root permission check required")
+		}
+		lockedDir := filepath.Join(t.TempDir(), "locked")
+		require.NoError(t, os.Mkdir(lockedDir, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o755) })
+		lookup, closer, err := OpenR18DevDumpLookup(dumpConfig(t, filepath.Join(lockedDir, "r18dev_dump.db")))
+		assert.True(t, lookup == nil && closer == nil)
+		require.ErrorContains(t, err, "cannot stat")
+	})
+
+	deps, err := NewDependencies(dumpConfig(t, filepath.Join(t.TempDir(), "does-not-exist.db")))
+	require.NoError(t, err)
+	assert.True(t, deps.r18DumpCloser == nil && deps.ScraperRegistry != nil)
+	assert.NoError(t, deps.Close())
+
+	dir := t.TempDir()
+	corrupt2 := filepath.Join(dir, "r18dev_dump.db")
+	require.NoError(t, os.WriteFile(corrupt2, []byte("not a sqlite database"), 0o600))
+	cfg := dumpConfig(t, corrupt2)
+	cfg.Database.DSN = filepath.Join(dir, "test.db")
+	deps2, err := NewDependencies(cfg)
+	require.NoError(t, err)
+	defer func() { _ = deps2.Close() }()
+	instance, ok := deps2.GetRegistry().GetInstance("r18dev")
+	require.True(t, ok && instance != nil)
 }

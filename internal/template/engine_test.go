@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -817,4 +818,105 @@ func BenchmarkTemplateRender(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestSanitizeFolderPathTranslationsMediaAndSecurity(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{
+		{`Test\Folder\Path`, "Test_Folder_Path"}, {"Test/Folder/Path", "Test_Folder_Path"},
+		{`Test\Folder/SubFolder\Final`, "Test_Folder_SubFolder_Final"}, {"Test//Folder///Path", "Test__Folder___Path"},
+		{"Test: Folder", "Test - Folder"}, {"Test* Folder", "Test Folder"}, {"Test? Folder", "Test Folder"},
+		{`Test "Folder"`, "Test 'Folder'"}, {"Test<Folder>", "Test(Folder)"}, {"Test|Folder", "Test-Folder"},
+		{`2020\Test Studio\IPX-535: "Test Movie" <HD>`, `2020_Test Studio_IPX-535 - 'Test Movie' (HD)`},
+		{`C:\Users\Test\Videos\Movie.mp4`, `C -_Users_Test_Videos_Movie.mp4`},
+		{"/home/test/videos/movie.mp4", "_home_test_videos_movie.mp4"}, {`\\server\share\folder`, "__server_share_folder"},
+		{`Test\Folder/SubFolder\`, "Test_Folder_SubFolder_"}, {"/", "_"}, {"\\", "_"}, {"", ""},
+		{`\:*?"<>|`, `_ -'()-`}, {"テスト/フォルダ/パス", "テスト_フォルダ_パス"},
+		{`Test\テスト: "Movie" 映画`, `Test_テスト - 'Movie' 映画`}, {"Truncated Title...", "Truncated Title~"},
+		{"Movie Title.", "Movie Title~"}, {"Movie Title .", "Movie Title~"}, {" . Movie Title . ", " . Movie Title"},
+		{"IPX-123 - Long Title... (2020)", "IPX-123 - Long Title... (2020)"},
+		{"Test/Folder?param=value&other=test", "Test_Folderparam=value&other=test"}, {"Test\x00/Folder", "Test_Folder"},
+	} {
+		assert.Equal(t, tt.want, SanitizeFolderPath(tt.in), tt.in)
+	}
+
+	for _, tt := range []struct {
+		input []models.MovieTranslation
+		want  map[string]string
+	}{
+		{nil, map[string]string{}},
+		{[]models.MovieTranslation{{Language: "en", Title: "English Title"}}, map[string]string{"en": "English Title"}},
+		{[]models.MovieTranslation{{Language: "en", Title: "EN"}, {Language: "ja", Title: "JA"}, {Language: "zh", Title: "ZH"}}, map[string]string{"en": "EN", "ja": "JA", "zh": "ZH"}},
+		{[]models.MovieTranslation{{Language: "en", Title: "First"}, {Language: "en", Title: "Second"}}, map[string]string{"en": "First"}},
+		{[]models.MovieTranslation{{Language: "en", Title: "OK"}, {Language: "eng", Title: "3"}, {Language: "", Title: "e"}, {Language: "x", Title: "1"}, {Language: "123", Title: "n"}}, map[string]string{"en": "OK"}},
+		{[]models.MovieTranslation{{Language: "en-US", Title: "US"}, {Language: "ja_JP", Title: "JP"}, {Language: "zh-Hant", Title: "TW"}}, map[string]string{"en": "US", "ja": "JP", "zh": "TW"}},
+		{[]models.MovieTranslation{{Language: "EN", Title: "Up"}, {Language: "Ja", Title: "Mix"}}, map[string]string{"en": "Up", "ja": "Mix"}},
+	} {
+		got := buildTranslationMap(tt.input)
+		assert.Len(t, got, len(tt.want))
+		for k, v := range tt.want {
+			assert.Equal(t, v, got[k].Title)
+		}
+	}
+
+	cached := &mediainfo.VideoInfo{Height: 1080, Width: 1920}
+	mctx := &Context{ID: "TEST-001", cachedMediaInfo: cached}
+	info1 := mctx.getMediaInfo()
+	require.True(t, info1 != nil && info1.Height == 1080 && info1 == mctx.getMediaInfo())
+	assert.Nil(t, (&Context{ID: "TEST-001"}).getMediaInfo())
+	assert.Nil(t, (&Context{ID: "TEST-001", VideoFilePath: "/nonexistent/path/to/video.mp4"}).getMediaInfo())
+
+	rd := time.Date(2023, 5, 15, 0, 0, 0, 0, time.UTC)
+	movie := &models.Movie{
+		ID: "TEST-123", ContentID: "test00123", Title: "Test Title", OriginalTitle: "Original Title",
+		ReleaseDate: &rd, Runtime: 150, Director: "Director Name", Maker: "Studio Name",
+		Label: "Label Name", Series: "Series Name", Description: "Long description", RatingScore: 3.8,
+		Poster: models.PosterState{CoverURL: "https://example.com/cover.jpg"}, TrailerURL: "https://example.com/trailer.mp4",
+		OriginalFileName: "test_file.mp4", Actresses: []models.Actress{{FirstName: "First", LastName: "Last"}}, Genres: []models.Genre{{Name: "Genre1"}},
+	}
+	c := NewContextFromMovie(movie)
+	assert.Equal(t, []any{movie.ID, movie.ContentID, movie.Title, movie.OriginalTitle, movie.ReleaseDate, movie.Runtime, movie.Director, movie.Maker, movie.Label, movie.Series, movie.Description, movie.RatingScore, movie.Poster.CoverURL, movie.TrailerURL, movie.OriginalFileName, []string{"Last First"}, "First", "Last", []string{"Genre1"}},
+		[]any{c.ID, c.ContentID, c.Title, c.OriginalTitle, c.ReleaseDate, c.Runtime, c.Director, c.Maker, c.Label, c.Series, c.Description, c.Rating, c.CoverURL, c.TrailerURL, c.OriginalFilename, c.Actresses, c.FirstName, c.LastName, c.Genres})
+
+	e, now := NewEngine(), time.Now()
+	for _, tt := range []struct {
+		tmpl, wantErr string
+		ctx           *Context
+		maxLen        int
+	}{
+		{"<TITLE>", "", &Context{Title: "Test Movie"}, 100},
+		{"<TITLE>", "context cannot be nil", nil, 0},
+		{"<UNKNOWN_TAG>", "", &Context{Title: "test"}, 0},
+		{strings.Repeat("<TITLE>", 200), "", &Context{Title: "Test"}, 10000},
+		{strings.Repeat("<IF:TITLE>", 5) + "deep" + strings.Repeat("</IF>", 5), "", &Context{Title: "Test", ReleaseDate: &now}, 100},
+	} {
+		got, err := e.Execute(tt.tmpl, tt.ctx)
+		if tt.wantErr != "" {
+			require.ErrorContains(t, err, tt.wantErr)
+		} else {
+			require.NoError(t, err)
+			assert.LessOrEqual(t, len(got), tt.maxLen)
+		}
+	}
+	for _, tt := range []struct {
+		eng           *Engine
+		tmpl, wantErr string
+	}{
+		{newEngineWithOptions(engineOptions{MaxTemplateBytes: 10}), strings.Repeat("A", 11), "template size"},
+		{newEngineWithOptions(engineOptions{MaxConditionalDepth: 2}), strings.Repeat("<IF:TITLE>", 3) + "x" + strings.Repeat("</IF>", 3), "conditional depth"},
+		{e, "</IF><TITLE>", "unexpected closing"},
+		{e, "<IF:TITLE><TITLE>", "unclosed"},
+	} {
+		require.ErrorContains(t, tt.eng.Validate(tt.tmpl), tt.wantErr)
+	}
+	execCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := e.ExecuteWithContext(execCtx, "<TITLE>", &Context{Title: "Test"})
+	require.ErrorContains(t, err, "template execution canceled")
+	_, err = newEngineWithOptions(engineOptions{MaxOutputBytes: 8}).Execute("<TITLE>", &Context{Title: "This output is too long"})
+	require.ErrorContains(t, err, "rendered template size")
+	for _, raw := range []string{"../../../etc/passwd", "file:name*with?chars"} {
+		got := mustExec(t, e, "<TITLE>", &Context{Title: raw})
+		s := SanitizeFilename(got)
+		assert.True(t, got == raw && !strings.Contains(s, "../") && !strings.ContainsAny(s, ":*?"))
+	}
 }

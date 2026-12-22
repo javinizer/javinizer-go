@@ -449,3 +449,129 @@ func TestNumericWidthDisplayAndExplicitCIDContract(t *testing.T) {
 		assert.Nil(t, m.MatchFile(models.FileMatchInfo{Name: input + ".mkv", Extension: ".mkv"}))
 	}
 }
+
+func TestMatcher_ShapesEmbeddedAndPartSuffixes(t *testing.T) {
+	m, err := NewMatcher(&Config{})
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		filename, wantID string
+		wantPart         int
+		wantMulti        bool
+	}{
+		{"hhd800.com@IPX-535.mp4", "IPX-535", 0, false}, {"jav101.com-IPX-535.mp4", "IPX-535", 0, false},
+		{"hhd800.com@SSIS-001-C.mp4", "SSIS-001", 0, false}, {"[hhd800.com][jav101.com]IPX-535.mp4", "IPX-535", 0, false},
+		{"hhd800.com@IPX-535-pt2.mp4", "IPX-535", 2, true}, {"SGKI071.javgg.net-uncensored-1.mp4", "SGKI071", 0, false},
+		{"IPX535.hhd800.com-1080p.mp4", "IPX535", 0, false}, {"N1234.site.com-pt1.mp4", "N1234", 0, false},
+		{"IPX535.tv-x264.mp4", "IPX535", 0, false}, {"hhd800.com@1rct00156h.mp4", "1RCT00156H", 0, false},
+		{"120419-001.mp4", "120419-001", 0, false}, {"120419_001_1080p_pt2.mp4", "120419_001", 2, true},
+		{"Carib-120419-001_1080p.mp4", "CARIB-120419-001", 0, false}, {"caribbeancom-120419-001.mp4", "CARIBBEANCOM-120419-001", 0, false},
+		{"1pondo-120419_001_1080p.mp4", "1PONDO-120419_001", 0, false}, {"1pon_120419_001_1080p.mp4", "1PON_120419_001", 0, false},
+		{"10musume-120419_01_hd_pt1.mp4", "10MUSUME-120419_01", 1, true}, {"pacopacomama-120419_001_uncensored.mp4", "PACOPACOMAMA-120419_001", 0, false},
+		{"1080p_120419_001_uncensored.mp4", "120419_001", 0, false}, {"x264-120419-001_1080p.mp4", "120419-001", 0, false},
+		{"IMG-120419-001.mp4", "IMG-120419", 0, false}, {"120419-001-carib-1080p.mp4", "120419-001-CARIB", 0, false},
+		{"020326_001-1PON_1080p.mp4", "020326_001-1PON", 0, false}, {"120419_01-10MU.mp4", "120419_01-10MU", 0, false},
+		{"050419_844-1pon-1080p.mp4", "050419_844-1PON", 0, false}, {"S2M-012.mp4", "S2M-012", 0, false},
+		{"3DSVR-0123.mp4", "3DSVR-0123", 0, false}, {"MKBD-S123-pt1.mp4", "MKBD-S123", 1, true},
+		{"MKBD-S123-HD.mp4", "MKBD-S123H", 0, false}, {"CWPBD-S01.mp4", "CWPBD-S01", 0, false},
+		{"FHD-S1-SSIS-001.mp4", "SSIS-001", 0, false}, {"1080p-S1-SSIS-001.mp4", "SSIS-001", 0, false},
+		{"AV-S1-SSIS-001.mp4", "SSIS-001", 0, false}, {"HD-S2M-012.mp4", "S2M-012", 0, false},
+		{"UNCENSORED-S2M-012.mp4", "S2M-012", 0, false}, {"HD-S2MBD-012.mp4", "S2MBD-012", 0, false},
+		{"118abp-123.mp4", "118ABP-123", 0, false}, {"N1234.mp4", "N1234", 0, false},
+		{"h_1472smkcx003.mp4", "H_1472SMKCX003", 0, false}, {"2019.12.04 IPX-535.mp4", "IPX-535", 0, false},
+		{"OFJE-123 Best Collection Vol.2.mp4", "OFJE-123", 0, false}, {"MIDE-123 Some Title Part 2 Story.mp4", "MIDE-123", 0, false},
+		{"RCT-156-HD-vol2.mp4", "RCT-156H", 2, true}, {"RCT156HDvol2.mp4", "RCT-156H", 2, true},
+		{"IPX-535-pt1 Disc1.mp4", "IPX-535", 1, true}, {"IPX-535 [4K] (Uncensored) -C -cd2.mp4", "IPX-535", 2, true},
+	} {
+		got := m.MatchFile(models.FileMatchInfo{Path: "/v/" + tt.filename, Name: tt.filename, Extension: ".mp4"})
+		require.NotNil(t, got, tt.filename)
+		assert.Equal(t, tt.wantID, got.ID, tt.filename)
+		assert.Equal(t, tt.wantMulti, got.IsMultiPart, tt.filename)
+		if tt.wantMulti {
+			assert.Equal(t, tt.wantPart, got.PartNumber, tt.filename)
+		}
+		assert.Equal(t, tt.wantID, m.MatchString(tt.filename), tt.filename)
+	}
+
+	for _, tc := range []struct {
+		name, id string
+		part     int
+	}{
+		{"-MFYD4K-224.1080p (1).mkv", "MFYD-224", 0}, {"site.com@mfyd8k-002-pt2.mkv", "MFYD-002", 2},
+		{"[IPX4k-535]-1080p.mkv", "IPX-535", 0}, {"RCT4K-156-HD-cd2.mkv", "RCT-156H", 2},
+		{"T28-123.mkv", "T28-123", 0}, {"S2M-012.mkv", "S2M-012", 0},
+		{"259LUXU-1683.mkv", "259LUXU-1683", 0}, {"S4K-123.mkv", "S4K-123", 0}, {"MFYD-224-4K.mkv", "MFYD-224", 0},
+	} {
+		file := models.FileMatchInfo{Path: "/2/" + tc.name, Name: tc.name, Extension: ".mkv"}
+		match := m.MatchFile(file)
+		require.NotNil(t, match, tc.name)
+		assert.Equal(t, []any{tc.id, tc.id, tc.part, tc.part != 0, file}, []any{match.ID, m.MatchString(tc.name), match.PartNumber, match.IsMultiPart, match.File})
+	}
+	for _, name := range []string{"VIDEO4K-224.mkv", "SAMPLE8K-896.mkv", "MFYD4K-1080p.mkv", "XMFYD4K-224.mkv"} {
+		assert.Empty(t, m.MatchString(name), name)
+	}
+	custom, err := NewMatcher(&Config{RegexEnabled: true, RegexPattern: `^(MFYD4K-224)`})
+	require.NoError(t, err)
+	assert.Equal(t, "MFYD4K-224", custom.MatchString("MFYD4K-224.mkv"))
+
+	results := ValidateMultipartInDirectory(m.Match([]models.FileMatchInfo{
+		{Path: "/v/SGKI071.javgg.net-1.mp4", Name: "SGKI071.javgg.net-1.mp4", Extension: ".mp4"},
+		{Path: "/v/SGKI071.javgg.net-2.mp4", Name: "SGKI071.javgg.net-2.mp4", Extension: ".mp4"},
+	}))
+	require.Len(t, results, 2)
+	for i, r := range results {
+		assert.Equal(t, []any{"SGKI071", true, i + 1, PatternTrailing, ".javgg.net"}, []any{r.ID, r.IsMultiPart, r.PartNumber, r.MultipartPattern, r.TrailingPrefix})
+	}
+	for _, name := range []string{"1234567_001.mp4", "120419_0012.mp4"} {
+		assert.Nil(t, m.MatchFile(models.FileMatchInfo{Path: "/v/" + name, Name: name, Extension: ".mp4"}))
+		assert.Empty(t, m.MatchString(name))
+	}
+
+	for _, tt := range []struct {
+		name, id, wantSuf, wantPat string
+		wantNum                    int
+	}{
+		{"IPX-535-pt1", "IPX-535", "-pt1", PatternExplicit, 1}, {"IPX-535PT2", "IPX-535", "-pt2", PatternExplicit, 2},
+		{"IPX-535-part1", "IPX-535", "-part1", PatternExplicit, 1}, {"IPX-535part2", "IPX-535", "-part2", PatternExplicit, 2},
+		{"IPX-535 pt1", "IPX-535", "-pt1", PatternExplicit, 1}, {"IPX-535_part3", "IPX-535", "-part3", PatternExplicit, 3},
+		{"PRED-151-1", "PRED-151", "-1", PatternExplicit, 1}, {"ABC-123-CD1", "ABC-123", "-cd1", PatternExplicit, 1},
+		{"IPX-535_CD2", "IPX-535", "-cd2", PatternExplicit, 2}, {"IPX-535.disc2", "IPX-535", "-disc2", PatternExplicit, 2},
+		{"IPX-535-disk3", "IPX-535", "-disk3", PatternExplicit, 3}, {"IPX-535 CD1", "IPX-535", "-cd1", PatternExplicit, 1},
+		{"IPX-535-cd1-4k", "IPX-535", "-cd1", PatternExplicit, 1}, {"IPX-535-disc-1", "IPX-535", "-disc1", PatternExplicit, 1},
+		{"IPX-535-cd12", "IPX-535", "-cd12", PatternExplicit, 12}, {"IPX-535cd1", "IPX-535", "-cd1", PatternExplicit, 1},
+		{"ABC-123-vol1", "ABC-123", "-vol1", PatternExplicit, 1}, {"IPX-535.vol2", "IPX-535", "-vol2", PatternExplicit, 2},
+		{"IPX-535 vol3", "IPX-535", "-vol3", PatternExplicit, 3}, {"IPX-535-vol-1", "IPX-535", "-vol1", PatternExplicit, 1},
+		{"IPX-535vol2", "IPX-535", "-vol2", PatternExplicit, 2}, {"IPX-535-C-pt1", "IPX-535", "-pt1", PatternExplicit, 1},
+		{"IPX-535-UC-cd2", "IPX-535", "-cd2", PatternExplicit, 2}, {"IPX-535-1080p-pt1", "IPX-535", "-pt1", PatternExplicit, 1},
+		{"IPX-535 (1080p) pt1", "IPX-535", "-pt1", PatternExplicit, 1}, {"IPX-535-8K-VR-HEVC-pt1", "IPX-535", "-pt1", PatternExplicit, 1},
+		{"IPX-535【無修正】pt1", "IPX-535", "-pt1", PatternExplicit, 1}, {"IPX-535 {1080p} disc2", "IPX-535", "-disc2", PatternExplicit, 2},
+		{"[IPX-535]-pt1", "IPX-535", "-pt1", PatternExplicit, 1}, {"(IPX-535) cd2", "IPX-535", "-cd2", PatternExplicit, 2},
+		{"{IPX-535}_part1", "IPX-535", "-part1", PatternExplicit, 1}, {"【IPX-535】-cd1", "IPX-535", "-cd1", PatternExplicit, 1},
+		{"[IPX-535-C]-pt1", "IPX-535", "-pt1", PatternExplicit, 1}, {"[IPX-535] [4K] pt2", "IPX-535", "-pt2", PatternExplicit, 2},
+		{"[OFJE-123] Best Collection Vol.2", "OFJE-123", "-2", PatternTrailing, 2},
+		{"(ABC-123) Title pt1", "ABC-123", "", PatternNone, 0}, {"ABC-123 Some Title Part 2 Story", "ABC-123", "", PatternNone, 0},
+		{"MDB-087A", "MDB-087", "-A", PatternLetter, 1}, {"MDB-087-b", "MDB-087", "-B", PatternLetter, 2},
+		{"IPX-535-Z", "IPX-535", "-Z", PatternLetter, 26}, {"SVFLA-001a-4k", "SVFLA-001", "-A", PatternLetter, 1},
+		{"IPX-535a-4k-60", "IPX-535", "-A", PatternLetter, 1}, {"IPX-535-C-1", "IPX-535", "-1", PatternTrailing, 1},
+		{"SVFLA-001a-4k-HDR", "SVFLA-001", "-A", PatternLetter, 1}, {"SVFLA-001a-1080", "SVFLA-001", "-A", PatternLetter, 1},
+		{"SVFLA-001a-[4k]", "SVFLA-001", "-A", PatternLetter, 1}, {"ABC-123", "ABC-123", "", PatternNone, 0},
+		{"IPX-535-4k", "IPX-535", "", PatternNone, 0}, {"IPX-535-cd", "IPX-535", "", PatternNone, 0},
+		{"IPX-535-cd1x", "IPX-535", "", PatternNone, 0}, {"IPX-535-hdcd1", "IPX-535", "", PatternNone, 0},
+		{"IPX-535-cd0", "IPX-535", "", PatternNone, 0}, {"IPX-535-cd100", "IPX-535", "", PatternNone, 0},
+		{"IPX-535-vol0", "IPX-535", "", PatternNone, 0}, {"IPX-535-vol100", "IPX-535", "", PatternNone, 0},
+		{"IPX-535-evol2", "IPX-535", "", PatternNone, 0},
+	} {
+		num, suf, pat, _ := DetectPartSuffix(tt.name, tt.id)
+		assert.Equal(t, []any{tt.wantNum, tt.wantSuf, tt.wantPat}, []any{num, suf, pat}, tt.name)
+	}
+	assert.Equal(t, []string{"explicit", "letter", ""}, []string{PatternExplicit, PatternLetter, PatternNone})
+	for _, tt := range []struct {
+		letter string
+		ok     bool
+	}{{"0", false}, {"9", false}, {"@", false}, {"a", true}, {"z", true}} {
+		n, suf, ok := letterPart(tt.letter)
+		assert.Equal(t, tt.ok, ok, tt.letter)
+		if !ok {
+			assert.True(t, n == 0 && suf == "")
+		}
+	}
+}

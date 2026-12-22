@@ -13,7 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
@@ -172,4 +174,89 @@ func holdReloadArtifactLease(t *testing.T, path string) {
 	require.Equal(t, "release\n", line)
 	_, err = unix.FcntlInt(file.Fd(), unix.F_SETLEASE, unix.F_UNLCK)
 	require.NoError(t, err)
+}
+
+type historicalReadShutdownRepository struct {
+	Repository
+	claims, problems int
+}
+
+func (r *historicalReadShutdownRepository) ClaimOfflineNameSync(ctx context.Context, jobID, owner string, now time.Time, duration time.Duration) (*database.ActressSyncLease, error) {
+	r.claims++
+	return r.Repository.ClaimOfflineNameSync(ctx, jobID, owner, now, duration)
+}
+
+func (r *historicalReadShutdownRepository) RecordOfflineNameSyncJobProblem(ctx context.Context, jobID, code string, now time.Time) error {
+	r.problems++
+	return r.Repository.RecordOfflineNameSyncJobProblem(ctx, jobID, code, now)
+}
+
+func TestWorkerShutdownDuringHistoricalArtifactReadPreservesPendingJob(t *testing.T) {
+	f := newServiceFixture(t)
+	admission, _ := f.service(t, f.repo)
+	admission.initialize()
+	_, job := f.confirm(t, admission)
+	oldPath := filepath.Join(f.directory, f.snapshot.Digest()+".ndjson")
+	next := f.publish(t, "更新名")
+	manifestBefore, err := os.ReadFile(filepath.Join(f.directory, "current.json"))
+	require.NoError(t, err)
+	before := reloadDatabaseState(t, f.db)
+	actorBefore, err := f.repo.FindByID(t.Context(), f.actor.ID)
+	require.NoError(t, err)
+
+	shutdownRepo := &historicalReadShutdownRepository{Repository: f.repo}
+	worker, cancel := f.service(t, shutdownRepo)
+	var workerDone chan struct{}
+	t.Cleanup(func() {
+		cancel()
+		if workerDone != nil {
+			awaitServiceSignal(t, workerDone)
+		}
+	})
+	events, releaseLease := startNativeArtifactReadLease(t, oldPath)
+	workerDone = make(chan struct{})
+	go func() { worker.Run(); close(workerDone) }()
+	awaitServiceSignal(t, worker.Ready())
+	info, err := worker.Info(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, next.Digest(), info.ArtifactDigest)
+	require.Equal(t, "reader blocked", awaitServiceSignal(t, events))
+	cancel()
+	releaseLease()
+	awaitServiceSignal(t, workerDone)
+
+	require.True(t, shutdownRepo.claims == 0 && shutdownRepo.problems == 0)
+	require.Equal(t, before, reloadDatabaseState(t, f.db))
+	pending, err := f.repo.OfflineNameSyncJob(t.Context(), job.ID)
+	require.NoError(t, err)
+	require.True(t, !pending.Cancelled && len(pending.Tasks) == 1 && pending.Tasks[0].Status == "pending" && pending.Tasks[0].LeaseGeneration == 0 && pending.Tasks[0].ProblemAttempts == 0 && pending.Tasks[0].ProblemCode == "")
+
+	f.reopen(t)
+	observer := &observedApplyRepository{Repository: f.repo, applied: make(chan applyResult, 1)}
+	restarted, stopContext := f.service(t, observer)
+	stop := startService(t, restarted, stopContext)
+	applied := awaitServiceSignal(t, observer.applied)
+	require.True(t, applied.err == nil && applied.task != nil && applied.task.Status == "applied")
+	stop()
+	durable, err := f.repo.OfflineNameSyncJob(t.Context(), job.ID)
+	require.NoError(t, err)
+	require.Len(t, durable.Tasks, 1)
+	task := durable.Tasks[0]
+	require.Equal(t, []any{"applied", f.snapshot.Digest(), "旧名", "新名", int64(1), "", 0}, []any{task.Status, task.SnapshotDigest, task.BeforeName, task.AfterName, task.LeaseGeneration, task.ProblemCode, task.ProblemAttempts})
+	actorAfter, err := f.repo.FindByID(t.Context(), f.actor.ID)
+	require.NoError(t, err)
+	require.Equal(t, actorBefore.ID, actorAfter.ID)
+	require.Equal(t, actorBefore.DMMID, actorAfter.DMMID)
+	require.Equal(t, actorBefore.FirstName, actorAfter.FirstName)
+	require.Equal(t, actorBefore.LastName, actorAfter.LastName)
+	require.Equal(t, actorBefore.Aliases, actorAfter.Aliases)
+	require.Equal(t, actorBefore.ThumbURL, actorAfter.ThumbURL)
+	require.Equal(t, "新名", actorAfter.JapaneseName)
+	requireServiceCounts(t, f.db, 1, 1)
+	manifestAfter, err := os.ReadFile(filepath.Join(f.directory, "current.json"))
+	require.NoError(t, err)
+	require.Equal(t, manifestBefore, manifestAfter)
+	artifactAfter, err := os.ReadFile(oldPath)
+	require.NoError(t, err)
+	require.Equal(t, f.snapshot.Bytes(), artifactAfter)
 }
