@@ -217,7 +217,6 @@ func TestE2E_Binary_UpdateSkipsUnchanged(t *testing.T) {
 	}
 	env := []string{"JAVINIZER_R18DEV_DUMP_URL=" + srv.URL + "/latest"}
 
-	// First download to populate the dump + store the source URL.
 	_ = runBinary(t, bin, workDir, env, "--config", "config.yaml", "dump", "download")
 
 	// Second run as `update` — same server, same redirect target → skip.

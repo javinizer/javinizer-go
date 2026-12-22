@@ -13,7 +13,6 @@ import (
 
 // TestAggregatePriority_JapaneseFirst tests that DMM (Japanese) takes priority over R18Dev (English)
 func TestAggregatePriority_JapaneseFirst(t *testing.T) {
-	// Setup config with DMM prioritized before R18Dev
 	cfg := &config.Config{
 		Metadata: config.MetadataConfig{
 			Priority: config.PriorityConfig{
@@ -26,7 +25,6 @@ func TestAggregatePriority_JapaneseFirst(t *testing.T) {
 
 	releaseDate := time.Date(2021, 1, 8, 0, 0, 0, 0, time.UTC)
 
-	// Create mock scraper results
 	r18devResult := &models.ScraperResult{
 		Source:      "r18dev",
 		Language:    "en",
@@ -59,7 +57,6 @@ func TestAggregatePriority_JapaneseFirst(t *testing.T) {
 		Runtime:     120,
 	}
 
-	// Test with DMM first in results array
 	t.Run("DMM prioritized in config", func(t *testing.T) {
 		results := []*models.ScraperResult{r18devResult, dmmResult}
 		movie, _, err := agg.Aggregate(results)
@@ -87,7 +84,6 @@ func TestAggregatePriority_JapaneseFirst(t *testing.T) {
 
 	// Test with R18Dev prioritized (opposite config)
 	t.Run("R18Dev prioritized in config", func(t *testing.T) {
-		// Create config with R18Dev first
 		cfgR18First := &config.Config{
 			Metadata: config.MetadataConfig{
 				Priority: config.PriorityConfig{
@@ -177,7 +173,6 @@ func TestAggregatePriority_EmptyPriorityFallsBackToGlobal(t *testing.T) {
 	assert.Equal(t, []string{"r18dev", "dmm"}, agg.resolvedPriorities["Description"])
 	assert.Equal(t, []string{"r18dev", "dmm"}, agg.resolvedPriorities["Maker"])
 
-	// Create mock scraper results
 	r18devResult := &models.ScraperResult{
 		Source:      "r18dev",
 		Language:    "en",
@@ -231,7 +226,6 @@ func TestAggregatePriority_MissingPriorityFallsBackToGlobal(t *testing.T) {
 	assert.Equal(t, []string{"r18dev", "dmm"}, agg.resolvedPriorities["Description"])
 	assert.Equal(t, []string{"r18dev", "dmm"}, agg.resolvedPriorities["Maker"])
 
-	// Create mock scraper results
 	r18devResult := &models.ScraperResult{
 		Source:      "r18dev",
 		ID:          "TEST-001",
@@ -358,7 +352,6 @@ func TestAggregateWithPriority_FallbackToNextPriority(t *testing.T) {
 	cfg := &config.Config{}
 	agg := newAggregatorNoDB(testConfigFromAppConfig(cfg))
 
-	// First scraper has incomplete data
 	firstResult := &models.ScraperResult{
 		Source:      "scraper1",
 		ID:          "TEST-001",
@@ -367,7 +360,6 @@ func TestAggregateWithPriority_FallbackToNextPriority(t *testing.T) {
 		Description: "", // Empty description
 	}
 
-	// Second scraper has complete data
 	secondResult := &models.ScraperResult{
 		Source:      "scraper2",
 		ID:          "TEST-001",
@@ -449,7 +441,6 @@ func TestAggregateWithPriority_AllFields(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, movie)
 
-	// Verify all fields are populated
 	assert.Equal(t, "TEST-123", movie.ID)
 	assert.Equal(t, "test00123", movie.ContentID)
 	assert.Equal(t, "Test Movie Title", movie.Title)
@@ -475,7 +466,6 @@ func TestAggregateWithPriority_AllFields(t *testing.T) {
 	assert.Equal(t, "https://test-scraper.com/movie/123", movie.SourceURL)
 	assert.Empty(t, movie.DisplayTitle, "aggregator should not apply DisplayTitle")
 
-	// Verify timestamps are set
 	assert.False(t, movie.CreatedAt.IsZero())
 	assert.False(t, movie.UpdatedAt.IsZero())
 }

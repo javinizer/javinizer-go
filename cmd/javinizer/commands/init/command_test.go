@@ -31,20 +31,17 @@ func TestRunInit_Success(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(tmpDir, "data", "javinizer.db")
 
-	// Create initial config
 	testCfg := config.DefaultConfig(nil, nil)
 	testCfg.Database.DSN = dbPath
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err)
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := initcmd.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Execute the init subcommand
 	rootCmd.SetArgs([]string{"init"})
 
 	stdout, _ := testutil.CaptureOutput(t, func() {
@@ -52,13 +49,10 @@ func TestRunInit_Success(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Verify config file exists
 	assertFileExists(t, configPath)
 
-	// Verify database was created
 	assertFileExists(t, dbPath)
 
-	// Verify output messages
 	assert.Contains(t, stdout, "Initializing Javinizer")
 	assert.Contains(t, stdout, "Created data directory")
 	assert.Contains(t, stdout, "Initialized database")
@@ -72,20 +66,17 @@ func TestRunInit_DatabaseMigrations(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(tmpDir, "data", "javinizer.db")
 
-	// Create initial config
 	testCfg := config.DefaultConfig(nil, nil)
 	testCfg.Database.DSN = dbPath
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err)
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := initcmd.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Execute the init subcommand
 	rootCmd.SetArgs([]string{"init"})
 
 	testutil.CaptureOutput(t, func() {
@@ -93,10 +84,8 @@ func TestRunInit_DatabaseMigrations(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Verify database file was created
 	assertFileExists(t, dbPath)
 
-	// Load the created config
 	cfgLoaded, err := config.Load(configPath)
 	require.NoError(t, err)
 
@@ -109,23 +98,18 @@ func TestRunInit_DatabaseMigrations(t *testing.T) {
 	// If migrations failed, these queries would fail
 	var count int64
 
-	// Test movies table
 	err = db.Model(&struct{ ID string }{}).Table("movies").Count(&count).Error
 	assert.NoError(t, err, "movies table should exist")
 
-	// Test actresses table
 	err = db.Model(&struct{ ID uint }{}).Table("actresses").Count(&count).Error
 	assert.NoError(t, err, "actresses table should exist")
 
-	// Test genres table
 	err = db.Model(&struct{ ID uint }{}).Table("genres").Count(&count).Error
 	assert.NoError(t, err, "genres table should exist")
 
-	// Test genre_replacements table
 	err = db.Model(&struct{ ID uint }{}).Table("genre_replacements").Count(&count).Error
 	assert.NoError(t, err, "genre_replacements table should exist")
 
-	// Test movie_tags table
 	err = db.Model(&struct{ ID uint }{}).Table("movie_tags").Count(&count).Error
 	assert.NoError(t, err, "movie_tags table should exist")
 }
@@ -137,20 +121,17 @@ func TestRunInit_DirectoryCreation(t *testing.T) {
 	dataDir := filepath.Join(tmpDir, "data")
 	dbPath := filepath.Join(dataDir, "javinizer.db")
 
-	// Create initial config
 	testCfg := config.DefaultConfig(nil, nil)
 	testCfg.Database.DSN = dbPath
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err)
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := initcmd.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Execute the init subcommand
 	rootCmd.SetArgs([]string{"init"})
 
 	stdout, _ := testutil.CaptureOutput(t, func() {
@@ -158,12 +139,10 @@ func TestRunInit_DirectoryCreation(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Verify data directory was created
 	info, err := os.Stat(dataDir)
 	require.NoError(t, err, "data directory should exist")
 	assert.True(t, info.IsDir(), "data should be a directory")
 
-	// Verify output mentions directory creation
 	assert.Contains(t, stdout, "Created data directory")
 	assert.Contains(t, stdout, dataDir)
 }
@@ -174,20 +153,17 @@ func TestRunInit_ConfigFileContent(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(tmpDir, "data", "javinizer.db")
 
-	// Create initial config
 	testCfg := config.DefaultConfig(nil, nil)
 	testCfg.Database.DSN = dbPath
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err)
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := initcmd.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Execute the init subcommand
 	rootCmd.SetArgs([]string{"init"})
 
 	testutil.CaptureOutput(t, func() {
@@ -195,18 +171,15 @@ func TestRunInit_ConfigFileContent(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Load and verify config content
 	cfgLoaded, err := config.Load(configPath)
 	require.NoError(t, err)
 
-	// Verify critical config fields have sensible defaults
 	assert.NotEmpty(t, cfgLoaded.Database.DSN, "database DSN should be set")
 	assert.Equal(t, "sqlite", cfgLoaded.Database.Type, "default database type should be sqlite")
 	assert.NotEmpty(t, cfgLoaded.Scrapers.Priority, "scraper priority should be set")
 	assert.NotEmpty(t, cfgLoaded.Output.Template.FolderFormat, "folder format should be set")
 	assert.NotEmpty(t, cfgLoaded.Output.Template.FileFormat, "file format should be set")
 
-	// Verify scrapers are configured
 	assert.True(t, len(cfgLoaded.Scrapers.Priority) > 0, "should have at least one scraper in priority")
 }
 
@@ -216,20 +189,17 @@ func TestRunInit_RepeatedInitialization(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(tmpDir, "data", "javinizer.db")
 
-	// Create initial config
 	testCfg := config.DefaultConfig(nil, nil)
 	testCfg.Database.DSN = dbPath
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err)
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := initcmd.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Execute the init subcommand first time
 	rootCmd.SetArgs([]string{"init"})
 
 	stdout1, _ := testutil.CaptureOutput(t, func() {
@@ -238,10 +208,8 @@ func TestRunInit_RepeatedInitialization(t *testing.T) {
 	})
 	assert.Contains(t, stdout1, "Initialization complete")
 
-	// Verify config exists
 	assertFileExists(t, configPath)
 
-	// Get initial config content
 	initialContent, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 
@@ -252,7 +220,6 @@ func TestRunInit_RepeatedInitialization(t *testing.T) {
 	cmd2 := initcmd.NewCommand()
 	rootCmd2.AddCommand(cmd2)
 
-	// Execute the init subcommand second time
 	rootCmd2.SetArgs([]string{"init"})
 
 	stdout2, _ := testutil.CaptureOutput(t, func() {
@@ -261,7 +228,6 @@ func TestRunInit_RepeatedInitialization(t *testing.T) {
 	})
 	assert.Contains(t, stdout2, "Initialization complete")
 
-	// Verify config still exists and wasn't corrupted
 	assertFileExists(t, configPath)
 
 	// Verify both configs are valid (content should be idempotent)

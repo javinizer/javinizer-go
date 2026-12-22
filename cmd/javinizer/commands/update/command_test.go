@@ -25,7 +25,6 @@ func TestNewCommand(t *testing.T) {
 	assert.NotEmpty(t, cmd.Short)
 	assert.NotEmpty(t, cmd.Long)
 
-	// Verify flags are registered
 	assert.NotNil(t, cmd.Flags().Lookup("dry-run"))
 	assert.NotNil(t, cmd.Flags().Lookup("download"))
 	assert.NotNil(t, cmd.Flags().Lookup("extrafanart"))
@@ -79,7 +78,6 @@ func TestFlags_DefaultValues(t *testing.T) {
 func TestFlags_ShortForms(t *testing.T) {
 	cmd := update.NewCommand()
 
-	// Verify short forms are registered
 	assert.NotNil(t, cmd.Flags().ShorthandLookup("n"), "should have -n for dry-run")
 	assert.NotNil(t, cmd.Flags().ShorthandLookup("p"), "should have -p for scrapers")
 }
@@ -88,17 +86,14 @@ func TestFlags_ShortForms(t *testing.T) {
 func TestFlags_MergeStrategies(t *testing.T) {
 	cmd := update.NewCommand()
 
-	// Verify scalar strategy flag
 	scalarStrategy, err := cmd.Flags().GetString("scalar-strategy")
 	assert.NoError(t, err)
 	assert.Equal(t, "prefer-nfo", scalarStrategy)
 
-	// Verify array strategy flag
 	arrayStrategy, err := cmd.Flags().GetString("array-strategy")
 	assert.NoError(t, err)
 	assert.Equal(t, "merge", arrayStrategy)
 
-	// Verify preset flag exists
 	preset, err := cmd.Flags().GetString("preset")
 	assert.NoError(t, err)
 	assert.Empty(t, preset)
@@ -130,7 +125,6 @@ func TestRun_Integration_NoVideoFiles(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath, _ := createOfflineUpdateConfig(t, false)
 
-	// Create a non-video file
 	textFile := filepath.Join(tmpDir, "readme.txt")
 	require.NoError(t, os.WriteFile(textFile, []byte("not a video"), 0644))
 
@@ -164,7 +158,6 @@ func TestRun_Integration_DryRunMode(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath, fixture := createOfflineUpdateConfig(t, false)
 
-	// Create a test video file
 	videoFile := filepath.Join(tmpDir, "IPX-123.mp4")
 	require.NoError(t, os.WriteFile(videoFile, []byte("fake video"), 0644))
 
@@ -324,11 +317,9 @@ func TestRun_Integration_WithExistingNFO(t *testing.T) {
 		cfg.Metadata.NFO.Format.DisplayTitle = ""
 	})
 
-	// Create a test video file
 	videoFile := filepath.Join(tmpDir, "IPX-123.mp4")
 	require.NoError(t, os.WriteFile(videoFile, []byte("fake video"), 0644))
 
-	// Create an existing NFO file with some metadata
 	existingNFO := filepath.Join(tmpDir, "IPX-123.nfo")
 	nfoContent := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <movie>
@@ -363,7 +354,6 @@ func TestRun_Integration_InvalidConfig(t *testing.T) {
 	}
 	tmpDir := t.TempDir()
 
-	// Use a non-existent config file
 	invalidConfigPath := testutil.UnreachableConfigPath(t)
 
 	cmd := update.NewCommand()
@@ -429,7 +419,6 @@ func TestRun_Integration_DownloadMediaEnabled(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath, fixture := createOfflineUpdateConfig(t, true)
 
-	// Create a test video file
 	videoFile := filepath.Join(tmpDir, "IPX-123.mp4")
 	require.NoError(t, os.WriteFile(videoFile, []byte("fake video"), 0644))
 

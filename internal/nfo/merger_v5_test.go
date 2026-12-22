@@ -545,7 +545,6 @@ func TestIsFieldEmpty_V5_AllFields(t *testing.T) {
 		}
 	}
 
-	// Check a few fields that should be non-empty
 	nonEmptyFields := []string{"ID", "ContentID", "Title", "Maker", "Actresses", "Genres"}
 	for _, fieldName := range nonEmptyFields {
 		if isFieldEmptySpec(fieldName, nonEmptyMovie) {

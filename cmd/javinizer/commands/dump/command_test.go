@@ -210,7 +210,6 @@ func TestUpdate_UnchangedSkips(t *testing.T) {
 	tmp := t.TempDir()
 	runInDir(t, tmp, func() {
 		var buf bytes.Buffer
-		// First download.
 		if err := runDownload(context.Background(), &buf, "config.yaml", false); err != nil {
 			t.Fatalf("first download: %v", err)
 		}

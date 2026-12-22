@@ -542,7 +542,6 @@ func TestMergeFloatField_Timestamps(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
-	// Check that provenance has LastUpdated timestamp
 	assert.NotNil(t, result.Provenance["RatingScore"].LastUpdated)
 	assert.Equal(t, scrapedTS, *result.Provenance["RatingScore"].LastUpdated)
 }
@@ -563,7 +562,6 @@ func TestMergeBoolField_Timestamps(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
-	// Check that provenance has LastUpdated timestamp
 	assert.NotNil(t, result.Provenance["ShouldCropPoster"].LastUpdated)
 	assert.Equal(t, scrapedTS, *result.Provenance["ShouldCropPoster"].LastUpdated)
 }

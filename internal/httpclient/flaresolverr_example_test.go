@@ -83,7 +83,6 @@ func (s *ExampleScraper) fetchMultiplePages(urls []string) (map[string]string, e
 			}
 			results[url] = html
 
-			// Apply cookies to client
 			for _, c := range cookies {
 				s.client.SetCookie(&c)
 			}

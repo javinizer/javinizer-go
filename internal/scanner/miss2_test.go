@@ -121,7 +121,6 @@ func TestMiss2_ScanSingle_NonLstaterFS_ExcludedFile(t *testing.T) {
 func TestMiss2_ScanWithFilter_SubdirFilter(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create nested directories with different names
 	actionDir := tmpDir + "/action"
 	require.NoError(t, os.Mkdir(actionDir, 0755))
 	dramaDir := tmpDir + "/drama"

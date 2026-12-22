@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- genre add via cobra ---
-
 func TestRunAdd_Miss2_ViaCobra(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
 
@@ -30,8 +28,6 @@ func TestRunAdd_Miss2_ViaCobra(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- genre add with invalid config ---
-
 func TestRunAdd_Miss2_InvalidConfig(t *testing.T) {
 	rootCmd := &cobra.Command{Use: "root"}
 	configPath := testutil.UnreachableConfigPath(t)
@@ -43,8 +39,6 @@ func TestRunAdd_Miss2_InvalidConfig(t *testing.T) {
 	err := rootCmd.Execute()
 	assert.Error(t, err)
 }
-
-// --- genre list via cobra ---
 
 func TestRunList_Miss2_ViaCobra(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
@@ -59,8 +53,6 @@ func TestRunList_Miss2_ViaCobra(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- genre list with invalid config ---
-
 func TestRunList_Miss2_InvalidConfig(t *testing.T) {
 	rootCmd := &cobra.Command{Use: "root"}
 	configPath := testutil.UnreachableConfigPath(t)
@@ -73,12 +65,9 @@ func TestRunList_Miss2_InvalidConfig(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- genre remove via cobra ---
-
 func TestRunRemove_Miss2_ViaCobra(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
 
-	// Add first, then remove
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := genrecmd.NewCommand()
@@ -96,8 +85,6 @@ func TestRunRemove_Miss2_ViaCobra(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- genre remove with invalid config ---
-
 func TestRunRemove_Miss2_InvalidConfig(t *testing.T) {
 	rootCmd := &cobra.Command{Use: "root"}
 	configPath := testutil.UnreachableConfigPath(t)
@@ -109,8 +96,6 @@ func TestRunRemove_Miss2_InvalidConfig(t *testing.T) {
 	err := rootCmd.Execute()
 	assert.Error(t, err)
 }
-
-// --- genre export to file ---
 
 func TestRunGenreExport_Miss2_ToFile(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
@@ -132,8 +117,6 @@ func TestRunGenreExport_Miss2_ToFile(t *testing.T) {
 	assert.True(t, len(fileData) > 0)
 }
 
-// --- genre export to stdout ---
-
 func TestRunGenreExport_Miss2_Stdout(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
 
@@ -151,8 +134,6 @@ func TestRunGenreExport_Miss2_Stdout(t *testing.T) {
 	assert.True(t, buf.Len() > 0)
 }
 
-// --- genre export with invalid config ---
-
 func TestRunGenreExport_Miss2_InvalidConfig(t *testing.T) {
 	rootCmd := &cobra.Command{Use: "root"}
 	configPath := testutil.UnreachableConfigPath(t)
@@ -164,8 +145,6 @@ func TestRunGenreExport_Miss2_InvalidConfig(t *testing.T) {
 	err := rootCmd.Execute()
 	assert.Error(t, err)
 }
-
-// --- genre import via cobra ---
 
 func TestRunGenreImport_Miss2_ViaCobra(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
@@ -185,8 +164,6 @@ func TestRunGenreImport_Miss2_ViaCobra(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- genre import with nonexistent file ---
-
 func TestRunGenreImport_Miss2_FileReadError(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
 
@@ -199,8 +176,6 @@ func TestRunGenreImport_Miss2_FileReadError(t *testing.T) {
 	err := rootCmd.Execute()
 	assert.Error(t, err)
 }
-
-// --- genre import with invalid JSON ---
 
 func TestRunGenreImport_Miss2_InvalidJSON(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
@@ -218,8 +193,6 @@ func TestRunGenreImport_Miss2_InvalidJSON(t *testing.T) {
 	err := rootCmd.Execute()
 	assert.Error(t, err)
 }
-
-// --- genre import with empty array ---
 
 func TestRunGenreImport_Miss2_EmptyArray(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
@@ -253,12 +226,9 @@ func TestRunGenreExport_Miss2_WriteError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- genre import with skipped existing (same replacement) ---
-
 func TestRunGenreImport_Miss2_SkippedExisting(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
 
-	// Add a genre replacement first
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := genrecmd.NewCommand()

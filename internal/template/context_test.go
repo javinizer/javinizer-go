@@ -372,7 +372,6 @@ func TestClone(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			clone := tt.ctx.Clone()
 
-			// Verify all fields are equal
 			assert.Equal(t, tt.ctx.ID, clone.ID)
 			assert.Equal(t, tt.ctx.ContentID, clone.ContentID)
 			assert.Equal(t, tt.ctx.Title, clone.Title)
@@ -402,11 +401,9 @@ func TestClone(t *testing.T) {
 			assert.Equal(t, tt.ctx.GroupActressMin, clone.GroupActressMin)
 			assert.Equal(t, tt.ctx.GroupActressName, clone.GroupActressName)
 
-			// Verify slices are equal
 			assert.Equal(t, tt.ctx.Actresses, clone.Actresses)
 			assert.Equal(t, tt.ctx.Genres, clone.Genres)
 
-			// Verify translations map is equal
 			assert.Equal(t, tt.ctx.Translations, clone.Translations)
 
 			// Verify deep copy: modifying clone should not affect original
@@ -424,7 +421,6 @@ func TestClone(t *testing.T) {
 				assert.Equal(t, "Modified Genre", clone.Genres[0], "Clone should be modified")
 			}
 
-			// Verify that appending to clone does not affect original
 			if clone.Actresses != nil {
 				originalLen := len(tt.ctx.Actresses)
 				clone.Actresses = append(clone.Actresses, "New Actress")
@@ -711,7 +707,6 @@ func TestGetMediaInfo(t *testing.T) {
 			cachedMediaInfo: cachedInfo,
 		}
 
-		// First call should return the cached info
 		info1 := ctx.getMediaInfo()
 		require.NotNil(t, info1, "Should return cached mediainfo")
 		assert.Equal(t, 1080, info1.Height)
@@ -775,7 +770,6 @@ func TestContextFieldPreservation(t *testing.T) {
 
 	ctx := NewContextFromMovie(movie)
 
-	// Verify all scalar fields
 	assert.Equal(t, movie.ID, ctx.ID)
 	assert.Equal(t, movie.ContentID, ctx.ContentID)
 	assert.Equal(t, movie.Title, ctx.Title)
@@ -792,7 +786,6 @@ func TestContextFieldPreservation(t *testing.T) {
 	assert.Equal(t, movie.TrailerURL, ctx.TrailerURL)
 	assert.Equal(t, movie.OriginalFileName, ctx.OriginalFilename)
 
-	// Verify transformed fields
 	require.Len(t, ctx.Actresses, 1)
 	assert.Equal(t, "Last First", ctx.Actresses[0])
 	assert.Equal(t, "First", ctx.FirstName)

@@ -65,7 +65,6 @@ func TestMovieClone_EqualValues(t *testing.T) {
 		t.Fatal("Clone() returned nil for non-nil receiver")
 	}
 
-	// Verify all primitive fields equal
 	if clone.ContentID != orig.ContentID {
 		t.Errorf("ContentID: got %q, want %q", clone.ContentID, orig.ContentID)
 	}
@@ -91,7 +90,6 @@ func TestMovieClone_EqualValues(t *testing.T) {
 		t.Errorf("ShouldCropPoster: got %v, want %v", clone.Poster.ShouldCropPoster, orig.Poster.ShouldCropPoster)
 	}
 
-	// Verify pointer fields equal in value but different in address
 	if clone.ReleaseDate == nil {
 		t.Error("ReleaseDate: got nil, want non-nil")
 	} else if !clone.ReleaseDate.Equal(*orig.ReleaseDate) {
@@ -103,7 +101,6 @@ func TestMovieClone_EqualValues(t *testing.T) {
 		t.Errorf("OriginalShouldCropPoster value: got %v, want %v", *clone.Poster.OriginalShouldCropPoster, *orig.Poster.OriginalShouldCropPoster)
 	}
 
-	// Verify slice lengths equal
 	if len(clone.Actresses) != len(orig.Actresses) {
 		t.Errorf("Actresses length: got %d, want %d", len(clone.Actresses), len(orig.Actresses))
 	}
@@ -135,7 +132,6 @@ func TestMovieClone_PointerFields_Independent(t *testing.T) {
 	clone.ReleaseDate = &later
 	*clone.Poster.OriginalShouldCropPoster = false
 
-	// Verify originals unchanged
 	if !orig.ReleaseDate.Equal(now) {
 		t.Errorf("original ReleaseDate changed: got %v, want %v", *orig.ReleaseDate, now)
 	}
@@ -154,13 +150,11 @@ func TestMovieClone_SliceFields_Independent(t *testing.T) {
 	}
 	clone := orig.Clone()
 
-	// Append to clone's slices
 	clone.Actresses = append(clone.Actresses, Actress{FirstName: "New"})
 	clone.Genres = append(clone.Genres, Genre{Name: "New"})
 	clone.Screenshots = append(clone.Screenshots, "new.jpg")
 	clone.Translations = append(clone.Translations, MovieTranslation{Language: "zh"})
 
-	// Verify originals unchanged
 	if len(orig.Actresses) != 2 {
 		t.Errorf("original Actresses length: got %d, want 2", len(orig.Actresses))
 	}
@@ -197,7 +191,6 @@ func TestMovieClone_NestedSliceFields_Independent(t *testing.T) {
 	clone.Actresses[0].Translations = append(clone.Actresses[0].Translations, ActressTranslation{Language: "zh"})
 	clone.Genres[0].Translations = append(clone.Genres[0].Translations, GenreTranslation{Language: "zh"})
 
-	// Verify originals unchanged
 	if len(orig.Actresses[0].Translations) != 2 {
 		t.Errorf("original Actresses[0].Translations length: got %d, want 2", len(orig.Actresses[0].Translations))
 	}

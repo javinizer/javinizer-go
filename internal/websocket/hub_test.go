@@ -40,7 +40,6 @@ func TestNewHub(t *testing.T) {
 		t.Error("Hub unregister channel not initialized")
 	}
 
-	// Check initial state
 	if len(hub.clients) != 0 {
 		t.Errorf("New hub should have 0 clients, got %d", len(hub.clients))
 	}
@@ -124,7 +123,6 @@ func TestBroadcast(t *testing.T) {
 				t.Errorf("Broadcast() unexpected error: %v", err)
 			}
 
-			// Verify message was sent to broadcast channel
 			if err == nil {
 				select {
 				case msg := <-hub.broadcast:
@@ -156,7 +154,6 @@ func TestBroadcastProgress(t *testing.T) {
 		t.Errorf("BroadcastProgress() unexpected error: %v", err)
 	}
 
-	// Verify message was sent
 	select {
 	case data := <-hub.broadcast:
 		if data == nil {
@@ -187,7 +184,6 @@ func TestBroadcastProgress_WithError(t *testing.T) {
 		t.Errorf("BroadcastProgress() with error field: unexpected error: %v", err)
 	}
 
-	// Verify message was sent
 	select {
 	case <-hub.broadcast:
 		// Success - message sent
@@ -248,7 +244,6 @@ func TestRegisterAndUnregister_ChannelOperations(t *testing.T) {
 		// Registration completed (sent to channel)
 	}
 
-	// Test that Unregister sends to unregister channel
 	go func() {
 		hub.Unregister(client)
 		done <- true
@@ -280,7 +275,6 @@ func TestHub_Run(t *testing.T) {
 	t.Run("register client", func(t *testing.T) {
 		client := NewClient(nil)
 
-		// Register a client
 		hub.Register(client)
 
 		// Give time for hub to process
@@ -296,10 +290,8 @@ func TestHub_Run(t *testing.T) {
 	t.Run("unregister client", func(t *testing.T) {
 		client := NewClient(nil)
 
-		// Register first
 		hub.Register(client)
 
-		// Then unregister
 		hub.Unregister(client)
 
 		// Broadcast should still work even with no clients
@@ -310,12 +302,10 @@ func TestHub_Run(t *testing.T) {
 	})
 
 	t.Run("broadcast to multiple clients", func(t *testing.T) {
-		// Create multiple clients
 		client1 := NewClient(nil)
 		client2 := NewClient(nil)
 		client3 := NewClient(nil)
 
-		// Register all clients
 		hub.Register(client1)
 		hub.Register(client2)
 		hub.Register(client3)
@@ -352,7 +342,6 @@ func TestClient_WritePump(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 	t.Run("write message successfully", func(t *testing.T) {
-		// Create a pipe to simulate a connection
 		serverConn, clientConn, httpServer := createTestConnections(t)
 		defer httpServer.Close()
 		defer func() { _ = serverConn.Close() }()
@@ -367,11 +356,9 @@ func TestClient_WritePump(t *testing.T) {
 			done <- true
 		}()
 
-		// Send a message
 		testMsg := []byte("test message")
 		wsClient.send <- testMsg
 
-		// Read the message on server side
 		messageType, message, err := serverConn.ReadMessage()
 		if err != nil {
 			t.Fatalf("Failed to read message: %v", err)
@@ -391,7 +378,6 @@ func TestClient_WritePump(t *testing.T) {
 	})
 
 	t.Run("handle closed channel", func(t *testing.T) {
-		// Create test connections
 		serverConn, clientConn, httpServer := createTestConnections(t)
 		defer httpServer.Close()
 		defer func() { _ = serverConn.Close() }()
@@ -424,7 +410,6 @@ func TestClient_ReadPump(t *testing.T) {
 		defer cancel()
 		go hub.Run(ctx)
 
-		// Create test connections
 		serverConn, clientConn, httpServer := createTestConnections(t)
 		defer httpServer.Close()
 		defer func() { _ = serverConn.Close() }()
@@ -432,14 +417,12 @@ func TestClient_ReadPump(t *testing.T) {
 		wsClient := NewClient(clientConn)
 		hub.Register(wsClient)
 
-		// Start ReadPump
 		done := make(chan bool)
 		go func() {
 			wsClient.ReadPump(hub)
 			done <- true
 		}()
 
-		// Send a message from server
 		err := serverConn.WriteMessage(websocket.TextMessage, []byte("test"))
 		if err != nil {
 			t.Fatalf("Failed to write message: %v", err)
@@ -498,7 +481,6 @@ func createTestConnections(t *testing.T) (*websocket.Conn, *websocket.Conn, *htt
 		serverConnChan <- conn
 	}))
 
-	// Create client connection
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
 	clientConn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	if err != nil {

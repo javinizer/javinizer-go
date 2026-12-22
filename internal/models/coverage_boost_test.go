@@ -192,7 +192,6 @@ func TestOrchestrationState_Clone(t *testing.T) {
 	assert.Equal(t, orig.DisplayTitleApplied, cloned.DisplayTitleApplied)
 	assert.Equal(t, orig.Persisted, cloned.Persisted)
 	assert.Equal(t, *orig.PosterError, *cloned.PosterError)
-	// Verify it's a deep copy
 	*cloned.PosterError = "changed"
 	assert.NotEqual(t, *orig.PosterError, *cloned.PosterError)
 }

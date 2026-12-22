@@ -11,16 +11,10 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// =====================================================================
-// MovieUpserter — error branches inside UpsertWithTranslations transaction
-// These are the `return err` lines that are only hit when sub-functions fail
-// =====================================================================
-
 func TestMiss5_UpsertWithTranslations_InsertDupKeyLoadErr(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create initial movie
 	movie := &models.Movie{ContentID: "dup-load-err", ID: "DUP-LOAD-ERR-001", DisplayTitle: "Test"}
 	require.NoError(t, repo.Create(context.TODO(), movie))
 
@@ -72,20 +66,13 @@ func TestMiss5_InsertOrHandleDuplicate_DupKeyLoadNotFound(t *testing.T) {
 	}
 }
 
-// =====================================================================
-// MovieUpserter — upsertGenresTx error inside UpsertWithTranslations
-// Line 73: if err := u.upsertGenresTx(tx, movie); err != nil
-// =====================================================================
-
 func TestMiss5_UpsertWithTranslations_GenreTxError(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create initial movie without genres
 	movie := &models.Movie{ContentID: "genre-tx-err", ID: "GENRE-TX-ERR-001", DisplayTitle: "Test"}
 	require.NoError(t, repo.Create(context.TODO(), movie))
 
-	// Now update with genres but drop the genres table
 	require.NoError(t, db.DB.Exec("DROP TABLE genres").Error)
 
 	movie2 := &models.Movie{
@@ -98,20 +85,13 @@ func TestMiss5_UpsertWithTranslations_GenreTxError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// MovieUpserter — upsertActressesTx error inside UpsertWithTranslations
-// Line 78: if err := u.upsertActressesTx(tx, movie); err != nil
-// =====================================================================
-
 func TestMiss5_UpsertWithTranslations_ActressTxError(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create initial movie without actresses
 	movie := &models.Movie{ContentID: "actress-tx-err", ID: "ACTRESS-TX-ERR-001", DisplayTitle: "Test"}
 	require.NoError(t, repo.Create(context.TODO(), movie))
 
-	// Now update with actresses but drop the actresses table
 	require.NoError(t, db.DB.Exec("DROP TABLE actresses").Error)
 
 	movie2 := &models.Movie{
@@ -124,16 +104,10 @@ func TestMiss5_UpsertWithTranslations_ActressTxError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// MovieUpserter — upsertTranslationsTx error inside UpsertWithTranslations
-// Line 89: if err := u.upsertTranslationsTx(...); err != nil
-// =====================================================================
-
 func TestMiss5_UpsertWithTranslations_TranslationsTxError(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create initial movie
 	movie := &models.Movie{ContentID: "trans-tx-err", ID: "TRANS-TX-ERR-001", DisplayTitle: "Test"}
 	require.NoError(t, repo.Create(context.TODO(), movie))
 
@@ -148,15 +122,6 @@ func TestMiss5_UpsertWithTranslations_TranslationsTxError(t *testing.T) {
 	_, err := repo.Upsert(context.TODO(), movie2)
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// MovieUpserter — insertOrHandleDuplicateTx non-duplicate create error
-// Line 132: return wrapDBErr("create", ...)
-// Line 150: existing movie's created_at from duplicate key load fails
-// Lines 157-160: duplicate key load not found → still try save
-// Lines 164-166: saveMovieWithAssociations error
-// Lines 168-170: reload after save duplicate
-// =====================================================================
 
 func TestMiss5_InsertOrHandleDuplicate_CreateErr(t *testing.T) {
 	db := missDB(t)
@@ -174,7 +139,6 @@ func TestMiss5_InsertOrHandleDuplicate_SaveAssocErr(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create initial movie
 	require.NoError(t, repo.Create(context.TODO(), &models.Movie{ContentID: "save-assoc-err", ID: "SAVE-ASSOC-ERR-001", DisplayTitle: "Test"}))
 
 	// Inject duplicate key, then break saveMovieWithAssociations
@@ -202,11 +166,6 @@ func TestMiss5_InsertOrHandleDuplicate_SaveAssocErr(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// MovieUpserter — upsertGenresTx/upsertActressesTx error wrapping
-// Lines 179, 188
-// =====================================================================
-
 func TestMiss5_UpsertGenresTx_WrapErr(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
@@ -232,11 +191,6 @@ func TestMiss5_UpsertActressesTx_WrapErr(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "ensure actresses")
 }
-
-// =====================================================================
-// MovieUpserter — saveMovieWithAssociations error branches
-// Lines 205, 208
-// =====================================================================
 
 func TestMiss5_SaveMovieWithAssociations_GenreErr(t *testing.T) {
 	db := missDB(t)
@@ -293,16 +247,10 @@ func TestMiss5_SaveMovieWithAssociations_UpsertCoreErr(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// MovieUpserter — ensureGenresExistTx: batch find then race retry
-// Lines 246-255
-// =====================================================================
-
 func TestMiss5_EnsureGenresExistTx_NewGenreSuccess(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create a genre that exists
 	require.NoError(t, db.DB.Create(&models.Genre{Name: "ExistingGenre"}).Error)
 
 	genres := []models.Genre{{Name: "ExistingGenre"}, {Name: "NewGenre"}}
@@ -343,17 +291,11 @@ func TestMiss5_EnsureGenresExistTx_RaceRetryFindErr(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// MovieUpserter — resolveActressGroup: found with merge+save
-// Lines 304,312-318,322
-// =====================================================================
-
 func TestMiss5_ResolveActressGroup_FoundNoMerge(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 	actressRepo := NewActressRepository(db)
 
-	// Create an actress with all fields filled
 	existing := &models.Actress{DMMID: 20101, JapaneseName: "NoMergeActress", ThumbURL: "http://existing.jpg", FirstName: "ExistingFirst"}
 	require.NoError(t, actressRepo.Create(context.TODO(), existing))
 
@@ -373,7 +315,6 @@ func TestMiss5_ResolveActressGroup_FoundWithMerge(t *testing.T) {
 	repo := NewMovieRepository(db)
 	actressRepo := NewActressRepository(db)
 
-	// Create an actress without ThumbURL
 	existing := &models.Actress{DMMID: 20111, JapaneseName: "MergeActress", FirstName: "ExistingFirst"}
 	require.NoError(t, actressRepo.Create(context.TODO(), existing))
 
@@ -386,7 +327,6 @@ func TestMiss5_ResolveActressGroup_FoundWithMerge(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Verify merge happened
 	updated, err := actressRepo.FindByDMMID(context.TODO(), 20111)
 	require.NoError(t, err)
 	assert.Equal(t, "http://new.jpg", updated.ThumbURL)
@@ -413,7 +353,6 @@ func TestMiss5_ResolveActressGroup_RaceRetryMergeSaveErr(t *testing.T) {
 	repo := NewMovieRepository(db)
 	actressRepo := NewActressRepository(db)
 
-	// Create existing actress
 	existing := &models.Actress{DMMID: 20131, JapaneseName: "RaceMergeSaveErr", FirstName: "ExistingFirst"}
 	require.NoError(t, actressRepo.Create(context.TODO(), existing))
 
@@ -441,11 +380,6 @@ func TestMiss5_ResolveActressGroup_RaceRetryMergeSaveErr(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// lookupActressByJapaneseName — non-ErrRecordNotFound error
-// Line 304
-// =====================================================================
-
 func TestMiss5_LookupActressByJapaneseName_DBError(t *testing.T) {
 	db := missDB(t)
 
@@ -454,11 +388,6 @@ func TestMiss5_LookupActressByJapaneseName_DBError(t *testing.T) {
 	_, _, err := lookupActressByJapaneseName(db.WithContext(context.TODO()), &models.Actress{JapaneseName: "ErrTest"})
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// lookupActressByName — non-ErrRecordNotFound error
-// Line 312-318, 322
-// =====================================================================
 
 func TestMiss5_LookupActressByName_DBError(t *testing.T) {
 	db := missDB(t)
@@ -469,17 +398,11 @@ func TestMiss5_LookupActressByName_DBError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// ensureActressesExistTx — jpGroup and nameGroup paths
-// Lines 409, 415
-// =====================================================================
-
 func TestMiss5_EnsureActressesExistTx_JPGroupExisting(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 	actressRepo := NewActressRepository(db)
 
-	// Create an actress with JapaneseName
 	existing := &models.Actress{JapaneseName: "ExistingJPActress"}
 	require.NoError(t, actressRepo.Create(context.TODO(), existing))
 
@@ -497,7 +420,6 @@ func TestMiss5_EnsureActressesExistTx_NameGroupExisting(t *testing.T) {
 	repo := NewMovieRepository(db)
 	actressRepo := NewActressRepository(db)
 
-	// Create an actress with name only
 	existing := &models.Actress{FirstName: "ExistingFirst", LastName: "ExistingLast"}
 	require.NoError(t, actressRepo.Create(context.TODO(), existing))
 
@@ -536,11 +458,6 @@ func TestMiss5_EnsureActressesExistTx_NameGroupErr(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// ActressMerge — PreviewMerge with conflicting fields
-// Lines 192-201: error paths from mergeActressValues
-// =====================================================================
-
 func TestMiss5_PreviewMerge_WithConflicts(t *testing.T) {
 	db := missDB(t)
 	actressRepo := NewActressRepository(db)
@@ -555,11 +472,6 @@ func TestMiss5_PreviewMerge_WithConflicts(t *testing.T) {
 	assert.GreaterOrEqual(t, len(preview.Conflicts), 2) // dmm_id + first_name + last_name + japanese_name
 	assert.NotNil(t, preview.ConflictByField)
 }
-
-// =====================================================================
-// ActressMerge — PlanMerge with custom resolutions
-// Lines 225-242
-// =====================================================================
 
 func TestMiss5_PlanMerge_WithCustomResolutions(t *testing.T) {
 	db := missDB(t)
@@ -580,11 +492,6 @@ func TestMiss5_PlanMerge_WithCustomResolutions(t *testing.T) {
 	assert.True(t, plan.decisions.sourceWins("first_name"))
 }
 
-// =====================================================================
-// ActressMerge — ExecuteMerge error when FindByID fails after merge
-// Lines 315-319
-// =====================================================================
-
 func TestMiss5_ExecuteMerge_FindByIDAfterErr(t *testing.T) {
 	db := missDB(t)
 	actressRepo := NewActressRepository(db)
@@ -598,16 +505,10 @@ func TestMiss5_ExecuteMerge_FindByIDAfterErr(t *testing.T) {
 	plan, err := actressRepo.merger.PlanMerge(context.TODO(), target.ID, source.ID, nil)
 	require.NoError(t, err)
 
-	// Execute the merge
 	result, err := actressRepo.merger.ExecuteMerge(context.TODO(), plan, db)
 	require.NoError(t, err)
 	assert.Equal(t, target.ID, result.MergedActress.ID)
 }
-
-// =====================================================================
-// ActressMerge — ExecuteMerge DMMID swap for sourceID=0 edge case
-// Line 298: tempDMMID == 0
-// =====================================================================
 
 func TestMiss5_ExecuteMerge_TempDMMIDEdge(t *testing.T) {
 	db := missDB(t)
@@ -626,16 +527,10 @@ func TestMiss5_ExecuteMerge_TempDMMIDEdge(t *testing.T) {
 	assert.Equal(t, 20231, result.MergedActress.DMMID)
 }
 
-// =====================================================================
-// helpers.go — persistTranslations: genre/actress translation error paths
-// Lines 147, 152, 169, 193
-// =====================================================================
-
 func TestMiss5_PersistTranslations_GenreTransErr(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create movie with genres
 	movie := &models.Movie{
 		ContentID:    "genre-trans-err-test",
 		ID:           "GENRE-TRANS-ERR-001",
@@ -665,7 +560,6 @@ func TestMiss5_PersistTranslations_ActressTransErr(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create movie with actresses
 	movie := &models.Movie{
 		ContentID:    "actress-trans-err-test",
 		ID:           "ACTRESS-TRANS-ERR-001",
@@ -695,7 +589,6 @@ func TestMiss5_PersistTranslations_InvalidGenreIndex(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create movie with genres
 	movie := &models.Movie{
 		ContentID:    "invalid-genre-idx-test",
 		ID:           "INVALID-GENRE-IDX-001",
@@ -724,7 +617,6 @@ func TestMiss5_PersistTranslations_InvalidActressIndex(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create movie with actresses
 	movie := &models.Movie{
 		ContentID:    "invalid-actress-idx-test",
 		ID:           "INVALID-ACTRESS-IDX-001",
@@ -749,15 +641,9 @@ func TestMiss5_PersistTranslations_InvalidActressIndex(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// =====================================================================
-// upsertMovieCore — Association Replace error
-// Line 231
-// =====================================================================
-
 func TestMiss5_UpsertMovieCore_AssocErr(t *testing.T) {
 	db := missDB(t)
 
-	// Create a movie first
 	require.NoError(t, db.DB.Create(&models.Movie{ContentID: "assoc-err-core", ID: "ASSOC-ERR-CORE-001", DisplayTitle: "Test"}).Error)
 
 	// Drop join tables to cause association errors
@@ -780,11 +666,6 @@ func TestMiss5_UpsertMovieCore_ActressAssocErr(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// prepareMovieForUpsert — genre/actress with zero ID resolution
-// Lines 80-112
-// =====================================================================
-
 func TestMiss5_PrepareMovieForUpsert_GenreIDNotResolved(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
@@ -805,10 +686,6 @@ func TestMiss5_PrepareMovieForUpsert_GenreIDNotResolved(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// =====================================================================
-// ActressMerge — loadPair error for both zero and same IDs
-// =====================================================================
-
 func TestMiss5_LoadPair_Errors(t *testing.T) {
 	db := missDB(t)
 	actressRepo := NewActressRepository(db)
@@ -826,10 +703,6 @@ func TestMiss5_LoadPair_Errors(t *testing.T) {
 	_, _, err = merger.loadPair(context.TODO(), 5, 5)
 	assert.ErrorIs(t, err, ErrActressMergeSameID)
 }
-
-// =====================================================================
-// Migrations runner — DSN-specific paths
-// =====================================================================
 
 func TestMiss5_NormalizeSQLiteDSN_FilePath(t *testing.T) {
 	// Non-:memory: (file-backed) DSNs are enhanced with WAL journal mode and a
@@ -850,18 +723,10 @@ func TestMiss5_MigrationLocker_EmptyDSN(t *testing.T) {
 	assert.True(t, ok)
 }
 
-// =====================================================================
-// Migrations — sqliteFilePathFromDSN with whitespace
-// =====================================================================
-
 func TestMiss5_SqliteFilePathFromDSN_Whitespace(t *testing.T) {
 	_, ok := sqliteFilePathFromDSN("  ")
 	assert.False(t, ok)
 }
-
-// =====================================================================
-// Migrations — quoteSQLiteStringLiteral
-// =====================================================================
 
 func TestMiss5_QuoteSQLiteStringLiteral(t *testing.T) {
 	result := quoteSQLiteStringLiteral("it's a test")
@@ -872,11 +737,6 @@ func TestMiss5_QuoteSQLiteStringLiteral_NoQuote(t *testing.T) {
 	result := quoteSQLiteStringLiteral("simple")
 	assert.Equal(t, "'simple'", result)
 }
-
-// =====================================================================
-// BaseRepository — Create with string ID
-// Line 39
-// =====================================================================
 
 func TestMiss5_BaseRepository_CreateStringID(t *testing.T) {
 	db := missDB(t)
@@ -937,19 +797,11 @@ func TestMiss5_ActressListCatalog_InvalidSort(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// MovieRepository — movieEntityID with ContentID
-// =====================================================================
-
 func TestMiss5_MovieEntityID_WithContentID(t *testing.T) {
 	movie := &models.Movie{ContentID: "test-content-id", ID: "TEST-ID"}
 	id := movieEntityID(movie)
 	assert.Equal(t, "test-content-id", id)
 }
-
-// =====================================================================
-// GenreReplacementRepository — Delete error
-// =====================================================================
 
 func TestMiss5_GenreReplacementDelete_Success(t *testing.T) {
 	db := missDB(t)
@@ -965,10 +817,6 @@ func TestMiss5_GenreReplacementDelete_Success(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// WordReplacementRepository — Delete success
-// =====================================================================
-
 func TestMiss5_WordReplacementDelete_Success(t *testing.T) {
 	db := missDB(t)
 	repo := NewWordReplacementRepository(db)
@@ -983,20 +831,13 @@ func TestMiss5_WordReplacementDelete_Success(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// ActressAliasRepository — Upsert error path
-// Lines 39
-// =====================================================================
-
 func TestMiss5_ActressAliasUpsert_SaveError(t *testing.T) {
 	db := missDB(t)
 	repo := NewActressAliasRepository(db)
 
-	// Create first
 	alias := &models.ActressAlias{AliasName: "SaveErrAlias", CanonicalName: "Original"}
 	require.NoError(t, repo.Create(context.TODO(), alias))
 
-	// Now break the table and try to update
 	require.NoError(t, db.DB.Exec("DROP TABLE actress_aliases").Error)
 
 	alias2 := &models.ActressAlias{AliasName: "SaveErrAlias", CanonicalName: "Updated"}
@@ -1004,25 +845,15 @@ func TestMiss5_ActressAliasUpsert_SaveError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// BatchFileOperationRepository — constructor paths
-// Lines 20-21
-// =====================================================================
-
 func TestMiss5_BFOConstructor(t *testing.T) {
 	db := missDB(t)
 	repo := NewBatchFileOperationRepository(db)
 	require.NotNil(t, repo)
 
-	// Verify it works
 	op := &models.BatchFileOperation{BatchJobID: "constructor-test", MovieID: "MOV-001", OriginalPath: "/a", NewPath: "/b", OperationType: models.OperationTypeMove}
 	require.NoError(t, repo.Create(context.TODO(), op))
 	assert.NotZero(t, op.ID)
 }
-
-// =====================================================================
-// GenreRepository — List error
-// =====================================================================
 
 func TestMiss5_GenreList_Error(t *testing.T) {
 	db := missDB(t)
@@ -1032,14 +863,6 @@ func TestMiss5_GenreList_Error(t *testing.T) {
 	_, err := repo.List(context.TODO())
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// Migrations runner — processMigrationLocker
-// =====================================================================
-
-// =====================================================================
-// lookupActressByDMMID — error path
-// =====================================================================
 
 func TestMiss5_LookupActressByDMMID_DBError(t *testing.T) {
 	db := missDB(t)
@@ -1057,10 +880,6 @@ func TestMiss5_ParseLogLevel_Invalid(t *testing.T) {
 	level := parseLogLevel("invalid")
 	assert.Equal(t, level, logger.Silent)
 }
-
-// =====================================================================
-// Migrations — RunMigrationsOnStartup with invalid DSN
-// =====================================================================
 
 func TestMiss5_RunMigrations_InvalidType(t *testing.T) {
 	cfg := &Config{Type: "postgres", DSN: "host=localhost", LogLevel: "error"}

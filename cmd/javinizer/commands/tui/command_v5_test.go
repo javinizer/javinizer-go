@@ -13,7 +13,6 @@ func TestNewCommand_V5_Structure(t *testing.T) {
 	assert.Contains(t, cmd.Short, "interactive")
 	assert.NotNil(t, cmd.RunE)
 
-	// Check flags are registered
 	flags := cmd.Flags()
 	assert.NotNil(t, flags)
 

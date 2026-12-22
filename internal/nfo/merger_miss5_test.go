@@ -74,8 +74,6 @@ func TestMiss5_MergeActressSlices_Phase2ScrapedJPNameNFORomanized(t *testing.T) 
 	assert.Len(t, result, 2, "scraped JP name and NFO romanized name don't cross-match without shared identifier")
 }
 
-// --- mergeActressSlices: Phase 2 reverse match where scraped has romanized that matches NFO romanized ---
-
 func TestMiss5_MergeActressSlices_Phase2ScrapedRomanizedMatchesNFORomanized(t *testing.T) {
 	// Scraped has JP name AND romanized name
 	// NFO has romanized name only
@@ -93,8 +91,6 @@ func TestMiss5_MergeActressSlices_Phase2ScrapedRomanizedMatchesNFORomanized(t *t
 	assert.Equal(t, "佐藤美咲", result[0].JapaneseName)
 	assert.Equal(t, "https://example.com/thumb.jpg", result[0].ThumbURL)
 }
-
-// --- mergeActressSlices: Phase 2 with scraped having romanized name that matches NFO via reversed order ---
 
 func TestMiss5_MergeActressSlices_Phase2ReverseOrderMatch(t *testing.T) {
 	// Scraped has FirstName/LastName in one order, NFO has them reversed
@@ -153,8 +149,6 @@ func TestMiss5_MergeActressSlices_Phase2PreferNFOFalseFillsEmptyFields(t *testin
 	assert.Equal(t, "https://example.com/thumb.jpg", result[0].ThumbURL)
 }
 
-// --- mergeScalarField: int conflict with PreferNFO strategy ---
-
 func TestMiss5_MergeScalarField_IntConflictPreferNFO(t *testing.T) {
 	scraped := &models.Movie{ReleaseYear: 2023, Runtime: 120}
 	nfo := &models.Movie{ReleaseYear: 2020, Runtime: 90}
@@ -164,8 +158,6 @@ func TestMiss5_MergeScalarField_IntConflictPreferNFO(t *testing.T) {
 	assert.Equal(t, 2020, result.Merged.ReleaseYear, "PreferNFO should choose NFO value")
 	assert.Equal(t, 90, result.Merged.Runtime)
 }
-
-// --- mergeScalarField: int conflict with PreferScraper strategy ---
 
 func TestMiss5_MergeScalarField_IntConflictPreferScraper(t *testing.T) {
 	scraped := &models.Movie{ReleaseYear: 2023, Runtime: 120}
@@ -177,8 +169,6 @@ func TestMiss5_MergeScalarField_IntConflictPreferScraper(t *testing.T) {
 	assert.Equal(t, 120, result.Merged.Runtime)
 }
 
-// --- mergeScalarField: float conflict with PreferScraper ---
-
 func TestMiss5_MergeScalarField_FloatConflictPreferScraper(t *testing.T) {
 	scraped := &models.Movie{RatingScore: 8.5}
 	nfo := &models.Movie{RatingScore: 7.0}
@@ -187,8 +177,6 @@ func TestMiss5_MergeScalarField_FloatConflictPreferScraper(t *testing.T) {
 	requireNoError(t, err)
 	assert.Equal(t, 8.5, result.Merged.RatingScore)
 }
-
-// --- mergeScalarField: bool with PreferScraper ---
 
 func TestMiss5_MergeScalarField_BoolWithPreferScraper(t *testing.T) {
 	scraped := &models.Movie{}
@@ -201,8 +189,6 @@ func TestMiss5_MergeScalarField_BoolWithPreferScraper(t *testing.T) {
 	assert.True(t, result.Merged.Poster.ShouldCropPoster)
 }
 
-// --- mergeScalarField: time.Time with PreferNFO ---
-
 func TestMiss5_MergeScalarField_TimeConflictPreferNFO(t *testing.T) {
 	scrapedDate := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	nfoDate := time.Date(2023, 6, 15, 0, 0, 0, 0, time.UTC)
@@ -213,8 +199,6 @@ func TestMiss5_MergeScalarField_TimeConflictPreferNFO(t *testing.T) {
 	requireNoError(t, err)
 	assert.True(t, result.Merged.ReleaseDate.Equal(nfoDate), "PreferNFO should choose NFO date")
 }
-
-// --- mergeScalarField: scraped empty, nfo has value, PreferScraper ---
 
 func TestMiss5_MergeScalarField_ScrapedEmptyPreferScraper(t *testing.T) {
 	// With PreferScraper on scalars, when scraped is empty but NFO has value,
@@ -228,8 +212,6 @@ func TestMiss5_MergeScalarField_ScrapedEmptyPreferScraper(t *testing.T) {
 	assert.Equal(t, 2020, result.Merged.ReleaseYear, "when scraped is empty, scalar field falls back to NFO")
 }
 
-// --- mergeScalarField: nfo empty, scraped has value, PreferNFO ---
-
 func TestMiss5_MergeScalarField_NFOEmptyPreferNFO(t *testing.T) {
 	scraped := &models.Movie{RatingVotes: 1000}
 	nfo := &models.Movie{RatingVotes: 0}
@@ -240,8 +222,6 @@ func TestMiss5_MergeScalarField_NFOEmptyPreferNFO(t *testing.T) {
 	assert.Equal(t, 1000, result.Merged.RatingVotes, "when NFO is empty, scalar field falls back to scraped")
 }
 
-// --- mergeScalarField: both empty ---
-
 func TestMiss5_MergeScalarField_BothEmpty(t *testing.T) {
 	scraped := &models.Movie{ReleaseYear: 0}
 	nfo := &models.Movie{ReleaseYear: 0}
@@ -251,8 +231,6 @@ func TestMiss5_MergeScalarField_BothEmpty(t *testing.T) {
 	assert.Equal(t, 0, result.Merged.ReleaseYear)
 	assert.Greater(t, result.Stats.EmptyFields, 0, "should have at least one empty field count")
 }
-
-// --- mergeActressSlices: Phase 2 with findNFOMatch by romanized reversed order ---
 
 func TestMiss5_MergeActressSlices_Phase2FindNFOMatchByRomanized(t *testing.T) {
 	// Scraped has romanized name, NFO has romanized name in same order
@@ -272,8 +250,6 @@ func TestMiss5_MergeActressSlices_Phase2FindNFOMatchByRomanized(t *testing.T) {
 	assert.Len(t, result, 1)
 	assert.Equal(t, "https://example.com/thumb.jpg", result[0].ThumbURL)
 }
-
-// --- mergeActressSlices: multiple scraped actresses, some match, some don't ---
 
 func TestMiss5_MergeActressSlices_MultipleWithPartialMatch(t *testing.T) {
 	scraped := []models.Actress{

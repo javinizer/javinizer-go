@@ -15,11 +15,9 @@ func TestNewCommand_V5_Structure(t *testing.T) {
 	assert.Equal(t, "actress", cmd.Use)
 	assert.NotEmpty(t, cmd.Short)
 
-	// Check subcommands exist
 	subcmds := cmd.Commands()
 	assert.NotEmpty(t, subcmds, "actress command should have subcommands")
 
-	// Verify subcommand names
 	subNames := make(map[string]bool)
 	for _, sub := range subcmds {
 		subNames[sub.Name()] = true
@@ -28,7 +26,6 @@ func TestNewCommand_V5_Structure(t *testing.T) {
 }
 
 func TestActressCommandFlags_V5_MergeFlags(t *testing.T) {
-	// Test that merge command has expected flags
 	mergeCmd := &cobra.Command{Use: "merge"}
 	mergeCmd.Flags().String("source", "", "Source actress identifier")
 	mergeCmd.Flags().String("target", "", "Target actress identifier")

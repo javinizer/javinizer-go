@@ -43,7 +43,6 @@ func NewCommand() *cobra.Command {
 }
 
 // Run executes the update command with the given arguments and config file.
-// Exported for testing purposes (Epic 6 Story 6.3).
 func Run(cmd *cobra.Command, args []string, configFile string) error {
 	w := cmd.OutOrStdout()
 	profileKey, _ := cmd.Flags().GetString("profile")

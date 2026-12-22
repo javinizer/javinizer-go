@@ -84,8 +84,6 @@ func TestMergeActressSlices_Phase2_DuplicateRomanizedName_EntersRangeLoop(t *tes
 	assert.Equal(t, "", unmatched.ThumbURL)
 }
 
-// --- findNFOMatch: JP name AND romanized name range loops ---
-
 func TestMergeActressSlices_Phase2_DuplicateJPAndRomanized_EntersBothRangeLoops(t *testing.T) {
 	// scraped has two actresses with same JP name AND same romanized name.
 	// NFO has one actress with same JP and romanized.
@@ -102,8 +100,6 @@ func TestMergeActressSlices_Phase2_DuplicateJPAndRomanized_EntersBothRangeLoops(
 	assert.Len(t, result, 2)
 }
 
-// --- Actress with only FirstName (no LastName) ---
-
 func TestMergeActressSlices_OnlyFirstName_RomanizedIndex(t *testing.T) {
 	// An actress with only FirstName should still be indexed in romanized name index
 	// (the condition is `fn != "" || ln != ""`)
@@ -118,8 +114,6 @@ func TestMergeActressSlices_OnlyFirstName_RomanizedIndex(t *testing.T) {
 	require.Len(t, result, 1)
 	assert.Equal(t, "http://thumb.jpg", result[0].ThumbURL)
 }
-
-// --- Actress with only LastName (no FirstName) ---
 
 func TestMergeActressSlices_OnlyLastName_RomanizedIndex(t *testing.T) {
 	// An actress with only LastName should still be indexed in romanized name index
@@ -151,8 +145,6 @@ func TestMergeActressSlices_Phase2_UnmatchedScrapedWithJPName_NoMatch(t *testing
 	assert.Len(t, result, 2)
 }
 
-// --- DMMID preservation from scraped source ---
-
 func TestMergeActressSlices_DMMIDAlwaysFromScraped(t *testing.T) {
 	scraped := []models.Actress{
 		{JapaneseName: "テスト", DMMID: 999, ThumbURL: "http://sc.jpg"},
@@ -165,8 +157,6 @@ func TestMergeActressSlices_DMMIDAlwaysFromScraped(t *testing.T) {
 	require.Len(t, result, 1)
 	assert.Equal(t, 999, result[0].DMMID, "DMMID should always come from scraped source")
 }
-
-// --- Whitespace handling in JapaneseName matching ---
 
 func TestMergeActressSlices_JPNameWhitespaceTrimming(t *testing.T) {
 	scraped := []models.Actress{
@@ -181,8 +171,6 @@ func TestMergeActressSlices_JPNameWhitespaceTrimming(t *testing.T) {
 	assert.Equal(t, 10, result[0].DMMID)
 	assert.Equal(t, "Tanaka", result[0].FirstName)
 }
-
-// --- Whitespace handling in romanized name matching ---
 
 func TestMergeActressSlices_RomanizedNameWhitespaceTrimming(t *testing.T) {
 	scraped := []models.Actress{
@@ -215,8 +203,6 @@ func TestMergeActressSlices_JPNameCaseInsensitive(t *testing.T) {
 	assert.Equal(t, 10, result[0].DMMID)
 	assert.Equal(t, "http://thumb.jpg", result[0].ThumbURL)
 }
-
-// --- Multiple NFO actresses, one matches by JP name, another by romanized ---
 
 func TestMergeActressSlices_MultipleNFO_DifferentMatchTypes(t *testing.T) {
 	scraped := []models.Actress{
@@ -299,8 +285,6 @@ func TestMergeActressSlices_Phase2_RomanizedNameLookupWithMatchedNFO(t *testing.
 	assert.Equal(t, 1, thumbCount)
 }
 
-// --- Phase 2: unmatched scraped with BOTH JP name and romanized name keys existing in NFO indices ---
-
 func TestMergeActressSlices_Phase2_BothJPAndRomanizedKeysExistInNFOIndices(t *testing.T) {
 	// Two scraped actresses with same JP name and romanized name.
 	// One NFO actress with same JP name and romanized name.
@@ -317,7 +301,6 @@ func TestMergeActressSlices_Phase2_BothJPAndRomanizedKeysExistInNFOIndices(t *te
 	result := mergeActressSlices(scraped, nfo, false)
 	assert.Len(t, result, 2)
 
-	// First scraped gets merged with NFO
 	thumbCount := 0
 	for _, a := range result {
 		if a.ThumbURL == "http://thumb.jpg" {
@@ -326,8 +309,6 @@ func TestMergeActressSlices_Phase2_BothJPAndRomanizedKeysExistInNFOIndices(t *te
 	}
 	assert.Equal(t, 1, thumbCount)
 }
-
-// --- Phase 2: unmatched scraped with romanized name matching NFO via reversed order ---
 
 func TestMergeActressSlices_Phase2_ReversedRomanizedLookupInNFOIndices(t *testing.T) {
 	// Scraped has romanized name "A B", NFO has romanized "B A" (reversed).
@@ -346,8 +327,6 @@ func TestMergeActressSlices_Phase2_ReversedRomanizedLookupInNFOIndices(t *testin
 	assert.Equal(t, "http://thumb.jpg", result[0].ThumbURL)
 }
 
-// --- Phase 2: scraped actress with JP name only, no NFO actress has that JP name ---
-
 func TestMergeActressSlices_Phase2_JPNameNotInNFOIndices(t *testing.T) {
 	// Scraped has JP name "X" that no NFO actress shares.
 	// findNFOMatch: JP name key doesn't exist in nfoIndicesByJpName → range loop not entered.
@@ -362,8 +341,6 @@ func TestMergeActressSlices_Phase2_JPNameNotInNFOIndices(t *testing.T) {
 	result := mergeActressSlices(scraped, nfo, false)
 	assert.Len(t, result, 2)
 }
-
-// --- Mixed matching: some match by JP name, some by romanized, some unmatched ---
 
 func TestMergeActressSlices_MixedMatchTypes(t *testing.T) {
 	scraped := []models.Actress{
@@ -392,8 +369,6 @@ func TestMergeActressSlices_MixedMatchTypes(t *testing.T) {
 		}
 	}
 }
-
-// --- Actress with empty strings for all name fields ---
 
 func TestMergeActressSlices_EmptyNameFields_NoCrash(t *testing.T) {
 	scraped := []models.Actress{
@@ -477,8 +452,6 @@ func TestMergeActressSlices_PreferNFOFalse_ScrapedJPNamePreserved(t *testing.T) 
 	assert.Equal(t, "A", result[0].FirstName, "scraped FirstName should be preserved when non-empty")
 }
 
-// --- Multiple scraped actresses matching different NFO actresses in Phase 2 range loop ---
-
 func TestMergeActressSlices_Phase2_MultipleScrapedWithSameJP(t *testing.T) {
 	// 4 scraped actresses with JP "X", 2 NFO actresses with JP "X".
 	// Phase 1: NFO[0] → scraped[0], NFO[1] → scraped[1].
@@ -508,8 +481,6 @@ func TestMergeActressSlices_Phase2_MultipleScrapedWithSameJP(t *testing.T) {
 	assert.Equal(t, 2, thumbCount)
 }
 
-// --- Phase 2: findNFOMatch romanized with reversed key lookup ---
-
 func TestMergeActressSlices_Phase2_RomanizedReversedKeyLookup(t *testing.T) {
 	// Scraped has romanized "A B" (two actresses), NFO has romanized "B A" (reversed).
 	// Phase 1: NFO looks up "name:b|a" → not found, then "name:a|b" → found in scraped.
@@ -536,8 +507,6 @@ func TestMergeActressSlices_Phase2_RomanizedReversedKeyLookup(t *testing.T) {
 	assert.Equal(t, 1, thumbCount)
 }
 
-// --- Large number of actresses stress test ---
-
 func TestMergeActressSlices_ManyActresses(t *testing.T) {
 	scraped := make([]models.Actress, 10)
 	nfo := make([]models.Actress, 10)
@@ -561,8 +530,6 @@ func TestMergeActressSlices_ManyActresses(t *testing.T) {
 		assert.NotEmpty(t, a.FirstName, "FirstName should be filled from NFO")
 	}
 }
-
-// --- Verify result ordering: scraped entries come first ---
 
 func TestMergeActressSlices_ResultOrdering(t *testing.T) {
 	scraped := []models.Actress{

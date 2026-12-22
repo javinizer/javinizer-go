@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- WriteNFO: successful write to nested directory ---
-
 func TestWriteNFO_NestedDirectory_Miss(t *testing.T) {
 	memFS := afero.NewMemMapFs()
 	cfg := &Config{FilenameTemplate: "<ID>.nfo", FirstNameOrder: true}
@@ -25,8 +23,6 @@ func TestWriteNFO_NestedDirectory_Miss(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, exists)
 }
-
-// --- Generate: template that sanitizes to just "nfo" ---
 
 func TestGenerate_TemplateProducesJustNfo_Miss(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -43,8 +39,6 @@ func TestGenerate_TemplateProducesJustNfo_Miss(t *testing.T) {
 	assert.True(t, exists)
 }
 
-// --- Generate: template with part suffix when PerFile is enabled ---
-
 func TestGenerate_PartSuffixWithPerFile_Miss(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{FilenameTemplate: "<ID>.nfo", FirstNameOrder: true, PerFile: true}
@@ -59,8 +53,6 @@ func TestGenerate_PartSuffixWithPerFile_Miss(t *testing.T) {
 	assert.True(t, exists)
 }
 
-// --- GenerateAtPath: successful write ---
-
 func TestGenerateAtPath_Success_Miss(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{FilenameTemplate: "<ID>.nfo", FirstNameOrder: true}
@@ -74,8 +66,6 @@ func TestGenerateAtPath_Success_Miss(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, exists)
 }
-
-// --- ResolveAndGenerate: successful generation returns path ---
 
 func TestResolveAndGenerate_SuccessReturnsPath_Miss(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -97,8 +87,6 @@ func TestResolveAndGenerate_SuccessReturnsPath_Miss(t *testing.T) {
 	assert.True(t, exists)
 }
 
-// --- Generate: WriteNFO XML encoding error ---
-
 func TestGenerate_WriteNFOXMLError_Miss(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{FilenameTemplate: "<ID>.nfo", FirstNameOrder: true}
@@ -108,8 +96,6 @@ func TestGenerate_WriteNFOXMLError_Miss(t *testing.T) {
 	err := g.Generate(context.Background(), movie, "/output", "", "", nil)
 	require.NoError(t, err)
 }
-
-// --- buildNFO: actress dedup with DMMID ---
 
 func TestBuildNFO_ActressDedupWithDMMID_Miss(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -133,12 +119,9 @@ func TestBuildNFO_ActressDedupWithDMMID_Miss(t *testing.T) {
 	err := g.Generate(context.Background(), movie, "/output", "", "", nil)
 	require.NoError(t, err)
 
-	// Read the NFO and verify only one actress
 	exists, _ := afero.Exists(fs, "/output/DEDUP-001.nfo")
 	assert.True(t, exists)
 }
-
-// --- buildNFO: rating with zero score and votes ---
 
 func TestBuildNFO_NoRatingWhenZero_Miss(t *testing.T) {
 	fs := afero.NewMemMapFs()

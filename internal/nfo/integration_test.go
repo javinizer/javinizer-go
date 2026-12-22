@@ -16,7 +16,6 @@ import (
 
 // TestNFOGenerationEndToEnd tests the complete NFO generation workflow
 func TestNFOGenerationEndToEnd(t *testing.T) {
-	// Create a realistic movie with all fields
 	releaseDate := time.Date(2020, 9, 13, 0, 0, 0, 0, time.UTC)
 	movie := &models.Movie{
 		ID:            "IPX-535",
@@ -66,13 +65,11 @@ func TestNFOGenerationEndToEnd(t *testing.T) {
 			t.Fatalf("Generate failed: %v", err)
 		}
 
-		// Verify file was created
 		nfoPath := filepath.Join(tmpDir, "IPX-535.nfo")
 		if _, err := os.Stat(nfoPath); os.IsNotExist(err) {
 			t.Fatalf("NFO file was not created at %s", nfoPath)
 		}
 
-		// Read and parse the NFO
 		content, err := os.ReadFile(nfoPath)
 		if err != nil {
 			t.Fatalf("Failed to read NFO: %v", err)
@@ -83,11 +80,9 @@ func TestNFOGenerationEndToEnd(t *testing.T) {
 			t.Fatalf("Failed to parse NFO XML: %v", err)
 		}
 
-		// Verify all fields
 		verifyNFOContent(t, &parsed, movie, defaultConfig())
 	})
 
-	// Test with custom config
 	t.Run("Custom Config - Japanese Names", func(t *testing.T) {
 		cfg := &Config{
 			FirstNameOrder:     false,
@@ -106,7 +101,6 @@ func TestNFOGenerationEndToEnd(t *testing.T) {
 			t.Fatalf("Generate failed: %v", err)
 		}
 
-		// Verify custom filename
 		expectedName := "IPX-535 - Beautiful Day with Sakura.nfo"
 		nfoPath := filepath.Join(tmpDir2, expectedName)
 		if _, err := os.Stat(nfoPath); os.IsNotExist(err) {
@@ -119,7 +113,6 @@ func TestNFOGenerationEndToEnd(t *testing.T) {
 			t.Fatalf("NFO file was not created at %s", nfoPath)
 		}
 
-		// Parse and verify
 		content, err := os.ReadFile(nfoPath)
 		if err != nil {
 			t.Fatalf("Failed to read NFO: %v", err)
@@ -130,14 +123,12 @@ func TestNFOGenerationEndToEnd(t *testing.T) {
 			t.Fatalf("Failed to parse NFO XML: %v", err)
 		}
 
-		// Verify Japanese name is used
 		if len(parsed.Actors) > 0 {
 			if parsed.Actors[0].Name != "桜空もも" {
 				t.Errorf("Expected Japanese name '桜空もも', got '%s'", parsed.Actors[0].Name)
 			}
 		}
 
-		// Verify rating source
 		if len(parsed.Ratings.Rating) > 0 {
 			if parsed.Ratings.Rating[0].Name != "javinizer" {
 				t.Errorf("Expected rating source 'javinizer', got '%s'", parsed.Ratings.Rating[0].Name)
@@ -176,7 +167,6 @@ func TestNFOGenerationEndToEnd(t *testing.T) {
 			t.Fatalf("Failed to parse NFO XML: %v", err)
 		}
 
-		// Verify fanart and trailer are not included
 		if parsed.Fanart != nil {
 			t.Error("Fanart should not be included with IncludeFanart=false")
 		}
@@ -267,13 +257,11 @@ func TestNFOFromMovie(t *testing.T) {
 		t.Fatalf("Generate failed: %v", err)
 	}
 
-	// Verify file exists
 	nfoPath := filepath.Join(tmpDir, "IPX-535.nfo")
 	if _, err := os.Stat(nfoPath); os.IsNotExist(err) {
 		t.Fatalf("NFO file was not created")
 	}
 
-	// Parse and verify
 	content, err := os.ReadFile(nfoPath)
 	if err != nil {
 		t.Fatalf("Failed to read NFO: %v", err)
@@ -316,7 +304,6 @@ func TestXMLFormatting(t *testing.T) {
 		t.Fatalf("Generate failed: %v", err)
 	}
 
-	// Read the raw content
 	nfoPath := filepath.Join(tmpDir, "TEST-001.nfo")
 	content, err := os.ReadFile(nfoPath)
 	if err != nil {
@@ -335,12 +322,10 @@ func TestXMLFormatting(t *testing.T) {
 		t.Error("NFO should be properly indented")
 	}
 
-	// Verify root element
 	if !strings.Contains(contentStr, "<movie>") {
 		t.Error("NFO should have <movie> root element")
 	}
 
-	// Verify closing tag
 	if !strings.HasSuffix(strings.TrimSpace(contentStr), "</movie>") {
 		t.Error("NFO should end with </movie>")
 	}
@@ -468,7 +453,6 @@ func TestMultipleActresses(t *testing.T) {
 		t.Fatalf("Expected 3 actors, got %d", len(nfo.Actors))
 	}
 
-	// Verify order is preserved
 	for i, actor := range nfo.Actors {
 		if actor.Order != i {
 			t.Errorf("Actor %d has wrong order: got %d, want %d", i, actor.Order, i)

@@ -206,7 +206,6 @@ func TestExtractStreamDetails(t *testing.T) {
 			Title: "Test",
 		}
 
-		// Create a non-video file
 		tmpFile := filepath.Join(t.TempDir(), "notavideo.txt")
 		err := os.WriteFile(tmpFile, []byte("This is not a video file"), 0644)
 		require.NoError(t, err)
@@ -292,7 +291,6 @@ func TestFormatActressNameFromInfo_EdgeCases(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			gen := NewGenerator(afero.NewOsFs(), tt.config)
 
-			// Use the private method via a public one
 			actress := models.Actress{
 				FirstName:    tt.firstName,
 				LastName:     tt.lastName,
@@ -401,7 +399,6 @@ func TestMovieToNFO_TagDeduplication(t *testing.T) {
 	// Pass "Yui Hatano" as pre-resolved tag — should deduplicate with actress-as-tag and config tag
 	nfo, _ := gen.movieToNFO(context.Background(), movie, "", "", 0, false, []string{"Yui Hatano"})
 
-	// Count occurrences of "Yui Hatano"
 	count := 0
 	for _, tag := range nfo.Tags {
 		if tag == "Yui Hatano" {
@@ -440,7 +437,6 @@ func TestMovieToNFO_AllFields(t *testing.T) {
 
 	nfo, _ := gen.movieToNFO(context.Background(), movie, "", "", 0, false, nil)
 
-	// Verify all fields
 	assert.Equal(t, "IPX-001", nfo.ID)
 	assert.Equal(t, "ipx00001", nfo.UniqueID[0].Value)
 	assert.Equal(t, "Test Title", nfo.Title)

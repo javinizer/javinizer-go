@@ -205,7 +205,6 @@ func TestHistoryCreation(t *testing.T) {
 			}
 
 			assert.NoError(t, err)
-			// Verify critical fields are populated
 			if !tt.wantErr {
 				assert.NotEmpty(t, h.Operation)
 				assert.NotEmpty(t, h.Status)
@@ -279,7 +278,6 @@ func TestHistoryJSONMarshal(t *testing.T) {
 			err = json.Unmarshal(data, &unmarshaled)
 			require.NoError(t, err)
 
-			// Verify fields match
 			assert.Equal(t, tt.h.ID, unmarshaled.ID)
 			assert.Equal(t, tt.h.MovieID, unmarshaled.MovieID)
 			assert.Equal(t, tt.h.Operation, unmarshaled.Operation)

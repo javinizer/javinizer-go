@@ -9,17 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Merge uncovered branches ---
-
 func TestActressRepository_Merge_UniqueConstraintViolation(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	// Create target with a DMMID
 	target := &models.Actress{DMMID: 50001, JapaneseName: "ターゲット", FirstName: "Target"}
 	require.NoError(t, repo.Create(context.TODO(), target))
 
-	// Create source with different DMMID
 	source := &models.Actress{DMMID: 50002, JapaneseName: "ソース", FirstName: "Source"}
 	require.NoError(t, repo.Create(context.TODO(), source))
 
@@ -137,8 +133,6 @@ func TestActressRepository_Merge_SourceDeletedAfterMerge(t *testing.T) {
 	assert.NotNil(t, found)
 }
 
-// --- FindByDMMID uncovered branches ---
-
 func TestActressRepository_FindByDMMID_NegativeID(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -176,8 +170,6 @@ func TestActressRepository_FindByDMMID_Found(t *testing.T) {
 	assert.Equal(t, "検索対象", found.JapaneseName)
 }
 
-// --- FindByJapaneseName uncovered branches ---
-
 func TestActressRepository_FindByJapaneseName_NotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -190,7 +182,6 @@ func TestActressRepository_FindByJapaneseName_PrefersHigherDMMID(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	// Create two actresses with same Japanese name but different DMMIDs
 	low := &models.Actress{DMMID: 100, JapaneseName: "同名女優", FirstName: "Low"}
 	require.NoError(t, repo.Create(context.TODO(), low))
 
@@ -202,8 +193,6 @@ func TestActressRepository_FindByJapaneseName_PrefersHigherDMMID(t *testing.T) {
 	// Should prefer the one with higher DMMID
 	assert.Equal(t, "High", found.FirstName)
 }
-
-// --- FindByFirstNameLastName uncovered branches ---
 
 func TestActressRepository_FindByFirstNameLastName_NotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -230,8 +219,6 @@ func TestActressRepository_FindByFirstNameLastName_Found(t *testing.T) {
 	assert.Equal(t, "Hatano", found.LastName)
 }
 
-// --- FindByJapaneseNameAndDMMID uncovered branches ---
-
 func TestActressRepository_FindByJapaneseNameAndDMMID_BothSpecified(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -252,8 +239,6 @@ func TestActressRepository_FindByJapaneseNameAndDMMID_BothEmpty(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- Merge: invalid field resolution ---
-
 func TestActressRepository_Merge_InvalidResolution(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -270,8 +255,6 @@ func TestActressRepository_Merge_InvalidResolution(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- Merge: invalid field name ---
-
 func TestActressRepository_Merge_InvalidFieldName(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -287,8 +270,6 @@ func TestActressRepository_Merge_InvalidFieldName(t *testing.T) {
 	})
 	assert.Error(t, err)
 }
-
-// --- Merge: source DMMID same as target (temp DMMID swap) ---
 
 func TestActressRepository_Merge_SourceDMMIDMatchesMerged(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -308,8 +289,6 @@ func TestActressRepository_Merge_SourceDMMIDMatchesMerged(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 59001, result.MergedActress.DMMID)
 }
-
-// --- PreviewMerge uncovered branches ---
 
 func TestActressRepository_PreviewMerge_NoConflicts(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -345,8 +324,6 @@ func TestActressRepository_PreviewMerge_WithConflicts(t *testing.T) {
 	assert.NotNil(t, preview.ConflictByField)
 }
 
-// --- Count ---
-
 func TestActressRepository_Count(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -362,8 +339,6 @@ func TestActressRepository_Count(t *testing.T) {
 	assert.Equal(t, count1+1, count2)
 }
 
-// --- ListAll ---
-
 func TestActressRepository_ListAll(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -375,8 +350,6 @@ func TestActressRepository_ListAll(t *testing.T) {
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(actresses), 2)
 }
-
-// --- Delete ---
 
 func TestActressRepository_Delete(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -390,8 +363,6 @@ func TestActressRepository_Delete(t *testing.T) {
 	_, err := repo.FindByID(context.TODO(), actress.ID)
 	assert.Error(t, err)
 }
-
-// --- Update ---
 
 func TestActressRepository_Update(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -410,8 +381,6 @@ func TestActressRepository_Update(t *testing.T) {
 	assert.Equal(t, "更新後", found.JapaneseName)
 }
 
-// --- FindByJapaneseNameAndDMMID: name only ---
-
 func TestActressRepository_FindByJapaneseNameAndDMMID_NameOnlyNotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -420,8 +389,6 @@ func TestActressRepository_FindByJapaneseNameAndDMMID_NameOnlyNotFound(t *testin
 	assert.Error(t, err)
 }
 
-// --- FindByJapaneseNameAndDMMID: DMMID only not found ---
-
 func TestActressRepository_FindByJapaneseNameAndDMMID_DMMIDOnlyNotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -429,8 +396,6 @@ func TestActressRepository_FindByJapaneseNameAndDMMID_DMMIDOnlyNotFound(t *testi
 	_, err := repo.FindByJapaneseNameAndDMMID(context.TODO(), "", 999999)
 	assert.Error(t, err)
 }
-
-// --- Merge: with movie associations ---
 
 func TestActressRepository_Merge_WithMovieAssociations(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -443,7 +408,6 @@ func TestActressRepository_Merge_WithMovieAssociations(t *testing.T) {
 	source := &models.Actress{DMMID: 66002, JapaneseName: "マージソース"}
 	require.NoError(t, repo.Create(context.TODO(), source))
 
-	// Create a movie associated with the source actress
 	movie := createTestMovie("MERGE-MOVIE-001")
 	movie.Actresses = []models.Actress{*source}
 	_, err := movieRepo.Upsert(context.TODO(), movie)
@@ -453,7 +417,6 @@ func TestActressRepository_Merge_WithMovieAssociations(t *testing.T) {
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, result.UpdatedMovies, 1)
 
-	// Verify movie now points to target
 	found, err := movieRepo.FindByID(context.TODO(), "MERGE-MOVIE-001")
 	require.NoError(t, err)
 	assert.Len(t, found.Actresses, 1)

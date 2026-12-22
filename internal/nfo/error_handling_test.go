@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestGenerator_NilFieldSafety tests AC#1: Nil field safety
 func TestGenerator_NilFieldSafety(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -84,7 +83,6 @@ func TestGenerator_NilFieldSafety(t *testing.T) {
 	}
 }
 
-// TestGenerator_EmptyRequiredFields tests AC#2: Empty required fields handling
 func TestGenerator_EmptyRequiredFields(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -150,7 +148,6 @@ func TestGenerator_EmptyRequiredFields(t *testing.T) {
 	}
 }
 
-// TestGenerator_VeryLongFields tests AC#3: Very long field handling
 func TestGenerator_VeryLongFields(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -200,7 +197,6 @@ func TestGenerator_VeryLongFields(t *testing.T) {
 	}
 }
 
-// TestGenerator_InvalidXMLCharacters tests AC#4: Invalid XML characters
 func TestGenerator_InvalidXMLCharacters(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -249,12 +245,8 @@ func TestGenerator_InvalidXMLCharacters(t *testing.T) {
 	}
 }
 
-// TestGenerator_FilesystemErrors tests AC#5: File write permission error
-// This is already covered by TestWriteNFO_ErrorPaths in coverage_test.go
-// Adding additional test for afero.ReadOnlyFs pattern
 func TestGenerator_ReadOnlyFilesystem(t *testing.T) {
 	t.Run("read-only filesystem", func(t *testing.T) {
-		// Create read-only filesystem
 		memFs := afero.NewMemMapFs()
 		roFs := afero.NewReadOnlyFs(memFs)
 
@@ -294,10 +286,8 @@ func TestGenerator_ReadOnlyFilesystem(t *testing.T) {
 	})
 }
 
-// TestGenerator_LargeActressGenreLists tests AC#6: Large actress/genre lists
 func TestGenerator_LargeActressGenreLists(t *testing.T) {
 	t.Run("large actress list", func(t *testing.T) {
-		// Create movie with 25 actresses
 		actresses := make([]models.Actress, 25)
 		for i := 0; i < 25; i++ {
 			actresses[i] = models.Actress{
@@ -338,7 +328,6 @@ func TestGenerator_LargeActressGenreLists(t *testing.T) {
 	})
 
 	t.Run("large genre list", func(t *testing.T) {
-		// Create movie with 60 genres
 		genres := make([]models.Genre, 60)
 		for i := 0; i < 60; i++ {
 			genres[i] = models.Genre{
@@ -372,7 +361,6 @@ func TestGenerator_LargeActressGenreLists(t *testing.T) {
 	})
 }
 
-// TestGenerator_InvalidReleaseDates tests AC#7: Invalid release dates
 func TestGenerator_InvalidReleaseDates(t *testing.T) {
 	tests := []struct {
 		name string
@@ -403,7 +391,6 @@ func TestGenerator_InvalidReleaseDates(t *testing.T) {
 			err := gen.Generate(context.Background(), movie, "/output", "", "", nil)
 			assert.NoError(t, err, "should handle edge case dates gracefully")
 
-			// Read and verify ISO 8601 format
 			data, err := afero.ReadFile(fs, filepath.Join("/output", "DATE-001.nfo"))
 			require.NoError(t, err)
 
@@ -418,7 +405,6 @@ func TestGenerator_InvalidReleaseDates(t *testing.T) {
 	}
 }
 
-// TestGenerator_DuplicateActresses tests AC#8: Duplicate actresses
 func TestGenerator_DuplicateActresses(t *testing.T) {
 	t.Run("duplicate actress names", func(t *testing.T) {
 		movie := &models.Movie{
@@ -442,7 +428,6 @@ func TestGenerator_DuplicateActresses(t *testing.T) {
 		assert.Equal(t, "Ai Uehara", nfo.Actors[1].Name)
 		assert.Equal(t, 1, nfo.Actors[1].Order)
 
-		// Count "Yui Hatano" occurrences
 		count := 0
 		for _, actor := range nfo.Actors {
 			if actor.Name == "Yui Hatano" {

@@ -16,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- runMerge with source prefer (line 105) ---
-
 func TestRunMerge_SourcePrefer(t *testing.T) {
 	configPath, _ := setupMissTestDB(t)
 	target := &models.Actress{DMMID: 91001, FirstName: "TargetFirst", LastName: "Act", JapaneseName: "ターゲット"}
@@ -121,7 +119,6 @@ func TestRunActressExport_ToFile(t *testing.T) {
 	err := rootCmd.Execute()
 	require.NoError(t, err)
 
-	// Verify file was written
 	data, err := os.ReadFile(outputPath)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "FileExport")
@@ -144,8 +141,6 @@ func TestRunActressExport_EmptyDatabase(t *testing.T) {
 	// Should export an empty array
 	assert.Contains(t, buf.String(), "[]")
 }
-
-// --- runActressImport with existing actress by ID that matches exactly (skip, line 243) ---
 
 func TestRunActressImport_SkipIdenticalByID(t *testing.T) {
 	configPath, _ := setupMissTestDB(t)
@@ -186,8 +181,6 @@ func TestImportActressRecords_ImportUpsertError(t *testing.T) {
 	assert.Equal(t, 1, errorsCount)
 }
 
-// --- runActressImport with existing actress by ID but different data (update, line 248) ---
-
 func TestRunActressImport_UpdateExistingByID(t *testing.T) {
 	configPath, _ := setupMissTestDB(t)
 	existing := &models.Actress{DMMID: 96001, FirstName: "OriginalName", LastName: "Act", JapaneseName: "更新ID"}
@@ -214,8 +207,6 @@ func TestRunActressImport_UpdateExistingByID(t *testing.T) {
 	assert.Contains(t, buf.String(), "Protected: 1")
 }
 
-// --- runActressImport with empty actresses array (line 232) ---
-
 func TestRunActressImport_EmptyArray(t *testing.T) {
 	configPath, _ := setupMissTestDB(t)
 
@@ -233,8 +224,6 @@ func TestRunActressImport_EmptyArray(t *testing.T) {
 	assert.Contains(t, err.Error(), "no actresses found")
 }
 
-// --- runActressImport with invalid JSON (line 224) ---
-
 func TestRunActressImport_InvalidJSON(t *testing.T) {
 	configPath, _ := setupMissTestDB(t)
 
@@ -251,7 +240,3 @@ func TestRunActressImport_InvalidJSON(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to parse JSON")
 }
-
-// --- promptConfirmation "yes" full word (line 171) ---
-
-// --- promptMergeResolutions with "target" spelled out (line 155) ---

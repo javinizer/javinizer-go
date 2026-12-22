@@ -21,7 +21,6 @@ func TestGenreRepository(t *testing.T) {
 	})
 
 	t.Run("FindOrCreate - finds existing genre", func(t *testing.T) {
-		// Create first
 		genre1, err := repo.FindOrCreate(context.TODO(), "Drama")
 		require.NoError(t, err)
 
@@ -35,7 +34,6 @@ func TestGenreRepository(t *testing.T) {
 	})
 
 	t.Run("List all genres", func(t *testing.T) {
-		// Create multiple genres
 		genreNames := []string{"Comedy", "Romance", "Thriller", "Horror"}
 		for _, name := range genreNames {
 			_, err := repo.FindOrCreate(context.TODO(), name)
@@ -47,7 +45,6 @@ func TestGenreRepository(t *testing.T) {
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, len(genres), len(genreNames))
 
-		// Verify all genres are present
 		genreMap := make(map[string]bool)
 		for _, g := range genres {
 			genreMap[g.Name] = true
@@ -124,7 +121,6 @@ func TestGenreReplacementRepository(t *testing.T) {
 		require.NoError(t, err)
 		originalID := replacement.ID
 
-		// Update via upsert
 		replacement2 := &models.GenreReplacement{
 			Original:    "Beautiful Girl",
 			Replacement: "Attractive",
@@ -134,14 +130,12 @@ func TestGenreReplacementRepository(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, originalID, replacement2.ID)
 
-		// Verify update
 		found, err := repo.FindByOriginal(context.TODO(), "Beautiful Girl")
 		require.NoError(t, err)
 		assert.Equal(t, "Attractive", found.Replacement)
 	})
 
 	t.Run("List all replacements", func(t *testing.T) {
-		// Create multiple replacements
 		replacements := []*models.GenreReplacement{
 			{Original: "Test1", Replacement: "Replaced1"},
 			{Original: "Test2", Replacement: "Replaced2"},
@@ -168,11 +162,9 @@ func TestGenreReplacementRepository(t *testing.T) {
 		err := repo.Create(context.TODO(), replacement)
 		require.NoError(t, err)
 
-		// Delete
 		err = repo.Delete(context.TODO(), "ToDelete")
 		require.NoError(t, err)
 
-		// Verify deletion
 		_, err = repo.FindByOriginal(context.TODO(), "ToDelete")
 		assert.Error(t, err)
 	})
@@ -183,7 +175,6 @@ func TestGenreReplacementRepository(t *testing.T) {
 	})
 
 	t.Run("GetReplacementMap", func(t *testing.T) {
-		// Create test replacements
 		replacements := []*models.GenreReplacement{
 			{Original: "Map1", Replacement: "MapValue1"},
 			{Original: "Map2", Replacement: "MapValue2"},
@@ -195,11 +186,9 @@ func TestGenreReplacementRepository(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		// Get replacement map
 		replMap, err := repo.GetReplacementMap(context.TODO())
 		require.NoError(t, err)
 
-		// Verify mappings
 		assert.Equal(t, "MapValue1", replMap["Map1"])
 		assert.Equal(t, "MapValue2", replMap["Map2"])
 		assert.Equal(t, "MapValue3", replMap["Map3"])
@@ -215,7 +204,6 @@ func TestGenreReplacementRepository(t *testing.T) {
 	})
 
 	t.Run("Create and List and Update", func(t *testing.T) {
-		// Create replacement
 		replacement := &models.GenreReplacement{
 			Original:    "OriginalGenre",
 			Replacement: "ReplacedGenre",
@@ -228,7 +216,6 @@ func TestGenreReplacementRepository(t *testing.T) {
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, len(replacements), 1)
 
-		// Update the first replacement using its ID
 		for i := range replacements {
 			if replacements[i].Original == "OriginalGenre" {
 				replacements[i].Replacement = "Updated After List"
@@ -238,7 +225,6 @@ func TestGenreReplacementRepository(t *testing.T) {
 			}
 		}
 
-		// Verify update persisted
 		found, err := repo.FindByOriginal(context.TODO(), "OriginalGenre")
 		require.NoError(t, err)
 		assert.Equal(t, "Updated After List", found.Replacement)
@@ -249,7 +235,6 @@ func TestGenreReplacementRepository(t *testing.T) {
 		db2 := newDatabaseTestDB(t)
 		repo2 := NewGenreReplacementRepository(db2)
 
-		// Create multiple replacements
 		replacements := []*models.GenreReplacement{
 			{Original: "MapTest1", Replacement: "Replaced1"},
 			{Original: "MapTest2", Replacement: "Replaced2"},
@@ -260,7 +245,6 @@ func TestGenreReplacementRepository(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		// Get map
 		replMap, err := repo2.GetReplacementMap(context.TODO())
 		require.NoError(t, err)
 		assert.Equal(t, 2, len(replMap))

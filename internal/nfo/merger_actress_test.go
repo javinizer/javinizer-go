@@ -159,7 +159,6 @@ func TestMergeActressSlices_DifferentActresses(t *testing.T) {
 
 	result := mergeActressSlices(scraped, nfo, false)
 	assert.Len(t, result, 2)
-	// Verify both actresses are preserved
 	assert.Equal(t, 456, result[0].DMMID)
 }
 

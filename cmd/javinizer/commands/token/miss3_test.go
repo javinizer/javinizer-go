@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- RunCreate: successful creation ---
-
 func TestMiss3_RunCreate_Success(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -26,10 +24,6 @@ func TestMiss3_RunCreate_Success(t *testing.T) {
 	assert.NotEmpty(t, result.Token)
 	assert.NotEmpty(t, result.ID)
 }
-
-// --- RunCreate: config error ---
-
-// --- RunRevoke: by full ID ---
 
 func TestMiss3_RunRevoke_ByID(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -44,8 +38,6 @@ func TestMiss3_RunRevoke_ByID(t *testing.T) {
 	assert.True(t, result.Revoked)
 }
 
-// --- RunRevoke: by prefix ---
-
 func TestMiss3_RunRevoke_ByPrefix(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -59,8 +51,6 @@ func TestMiss3_RunRevoke_ByPrefix(t *testing.T) {
 	assert.True(t, result.Revoked)
 }
 
-// --- RunList: empty list ---
-
 func TestMiss3_RunList_Empty(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -68,8 +58,6 @@ func TestMiss3_RunList_Empty(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 }
-
-// --- RunList: with tokens ---
 
 func TestMiss3_RunList_WithTokens(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -84,8 +72,6 @@ func TestMiss3_RunList_WithTokens(t *testing.T) {
 	require.NotEmpty(t, entries)
 	assert.Equal(t, "list-miss3", entries[0].Name)
 }
-
-// --- runCreate: text output with named token ---
 
 func TestMiss3_RunCreate_TextNamed(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -105,8 +91,6 @@ func TestMiss3_RunCreate_TextNamed(t *testing.T) {
 	assert.Contains(t, output, "miss3-named-text")
 }
 
-// --- runCreate: text output with unnamed token ---
-
 func TestMiss3_RunCreate_TextUnnamed(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -122,8 +106,6 @@ func TestMiss3_RunCreate_TextUnnamed(t *testing.T) {
 
 	assert.Contains(t, buf.String(), "(unnamed)")
 }
-
-// --- runCreate: JSON output ---
 
 func TestMiss3_RunCreate_JSON(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -142,8 +124,6 @@ func TestMiss3_RunCreate_JSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(buf.String()), &result))
 	assert.Equal(t, "miss3-json", result["name"])
 }
-
-// --- runRevoke: by ID text output ---
 
 func TestMiss3_RunRevoke_TextByID(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -167,8 +147,6 @@ func TestMiss3_RunRevoke_TextByID(t *testing.T) {
 	assert.Contains(t, buf.String(), "Token revoked successfully!")
 }
 
-// --- runList: empty list text output ---
-
 func TestMiss3_RunList_EmptyText(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -184,8 +162,6 @@ func TestMiss3_RunList_EmptyText(t *testing.T) {
 
 	assert.Contains(t, buf.String(), "No active tokens found.")
 }
-
-// --- runList: with tokens text output (tabwriter) ---
 
 func TestMiss3_RunList_WithTokensText(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -208,10 +184,6 @@ func TestMiss3_RunList_WithTokensText(t *testing.T) {
 	assert.Contains(t, buf.String(), "list-text-miss3")
 	assert.Contains(t, buf.String(), "never")
 }
-
-// --- RunRevoke: prefix too short ---
-
-// --- RunRevoke: prefix not found ---
 
 // Suppress unused imports
 var _ = context.Background

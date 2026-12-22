@@ -39,7 +39,6 @@ func TestRunHistoryRevert_BatchAlreadyReverted(t *testing.T) {
 
 	createOrganizedJob(t, db, "already-reverted-batch")
 
-	// Create operations that are all already reverted
 	batchRepo := database.NewBatchFileOperationRepository(db)
 	ctx := context.Background()
 	require.NoError(t, batchRepo.Create(ctx, &models.BatchFileOperation{
@@ -65,13 +64,10 @@ func TestRunHistoryRevert_BatchAlreadyReverted(t *testing.T) {
 	assert.Contains(t, output, "already reverted")
 }
 
-// --- runHistoryRevert: batch revert with no operations found ---
-
 func TestRunHistoryRevert_NoOpsForOrganizedJob(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
-	// Create a job with organized status but no operations
 	jobRepo := database.NewJobRepository(db)
 	ctx := context.Background()
 	job := &models.Job{
@@ -95,8 +91,6 @@ func TestRunHistoryRevert_NoOpsForOrganizedJob(t *testing.T) {
 
 	assert.Contains(t, output, "No operations found")
 }
-
-// --- runHistoryRevert: batch revert success with all reverted (no failed/skipped) ---
 
 func TestRunHistoryRevert_BatchRevertAllSuccess(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
@@ -143,7 +137,6 @@ func TestRunHistoryRevert_BatchRevertAllSuccess(t *testing.T) {
 	assert.Contains(t, output, "Reverted batch")
 	assert.Contains(t, output, "successfully")
 
-	// Verify job status updated to reverted
 	jobRepo := database.NewJobRepository(db)
 	job, err := jobRepo.FindByID(ctx, batchID)
 	require.NoError(t, err)
@@ -374,8 +367,6 @@ func TestRunHistoryRevert_ScrapeIDsWhitespace(t *testing.T) {
 	assert.NotContains(t, output, "reverted successfully")
 }
 
-// --- runHistoryRevert: batch revert with failed/skipped outcomes ---
-
 func TestRunHistoryRevert_BatchWithSkipped(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
 	defer db.Close()
@@ -409,8 +400,6 @@ func TestRunHistoryRevert_BatchWithSkipped(t *testing.T) {
 	assert.Contains(t, output, "Reverted batch")
 	assert.Contains(t, output, "skipped")
 }
-
-// --- runHistoryRevert: batch revert with both failed and skipped ---
 
 func TestRunHistoryRevert_BatchWithFailedAndSkipped(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
@@ -456,15 +445,11 @@ func TestRunHistoryRevert_BatchWithFailedAndSkipped(t *testing.T) {
 	assert.Contains(t, output, "Reverted batch")
 }
 
-// --- NewRevertCommand: verify command structure ---
-
 func TestNewRevertCommand_Use(t *testing.T) {
 	cmd := NewRevertCommand()
 	assert.Equal(t, "revert [batch-id]", cmd.Use)
 	assert.NotNil(t, cmd.Args, "should have Args validator")
 }
-
-// --- runHistoryRevert: invalid config path ---
 
 func TestRunHistoryRevert_InvalidConfigPath(t *testing.T) {
 	cmd := NewRevertCommand()

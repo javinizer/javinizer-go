@@ -13,8 +13,6 @@ import (
 
 func ptrStr(s string) *string { return &s }
 
-// --- movie_repo.go uncovered ---
-
 func TestMovieEntityID_Uncovered(t *testing.T) {
 	t.Run("uses ContentID when present", func(t *testing.T) {
 		m := &models.Movie{ContentID: "abc123", ID: "ABC-123"}
@@ -162,8 +160,6 @@ func TestMovieRepository_MergeActressData_Uncovered(t *testing.T) {
 	assert.False(t, needsUpdate2)
 }
 
-// --- actress_repo.go uncovered ---
-
 func TestActressRepository_FindByJapaneseNameAndDMMID_Uncovered(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -272,8 +268,6 @@ func TestActressRepository_FindByDMMID_EdgeCases(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- migrations_runner.go uncovered ---
-
 func TestSqliteFilePathFromDSN_Uncovered(t *testing.T) {
 	tests := []struct {
 		name string
@@ -308,8 +302,6 @@ func TestQuoteSQLiteStringLiteral_Uncovered(t *testing.T) {
 	assert.Equal(t, "'hello'", quoteSQLiteStringLiteral("hello"))
 	assert.Equal(t, "'it''s'", quoteSQLiteStringLiteral("it's"))
 }
-
-// --- actress_translation_repo.go uncovered ---
 
 func TestActressTranslationRepository_UpsertTx_Uncovered(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -403,8 +395,6 @@ func TestActressTranslationRepository_Delete_Uncovered(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- genre_translation_repo.go uncovered ---
-
 func TestGenreTranslationRepository_UpsertTx_Uncovered(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := newGenreTranslationRepository(db)
@@ -497,8 +487,6 @@ func TestGenreTranslationRepository_Delete_Uncovered(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- batch_file_operation_repo.go uncovered ---
-
 func TestBatchFileOperationRepository_UpdateUncovered(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewBatchFileOperationRepository(db)
@@ -588,8 +576,6 @@ func TestBatchFileOperationRepository_UpdateRevertStatus_Reverted(t *testing.T) 
 	assert.NotZero(t, found.RevertedAt)
 }
 
-// --- history_repo.go uncovered ---
-
 func TestHistoryRepository_FindByOperation_Uncovered(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewHistoryRepository(db)
@@ -651,7 +637,6 @@ func TestHistoryRepository_DeleteOlderThan_Uncovered(t *testing.T) {
 		MovieID: "HIST-DO-001", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusSuccess, OriginalPath: "/src", NewPath: "/dst",
 	}))
 
-	// Delete everything older than far future should delete nothing
 	require.NoError(t, repo.DeleteOlderThan(context.TODO(), time.Now().Add(24*time.Hour)))
 }
 
@@ -667,8 +652,6 @@ func TestHistoryRepository_FindByBatchJobID_Uncovered(t *testing.T) {
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(result), 1)
 }
-
-// --- movie_tag_repo.go uncovered ---
 
 func TestMovieTagRepository_Uncovered(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -738,8 +721,6 @@ func TestMovieTagRepository_Uncovered(t *testing.T) {
 	})
 }
 
-// --- actress_alias_repo.go uncovered ---
-
 func TestActressAliasRepository_Upsert_Uncovered(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressAliasRepository(db)
@@ -807,8 +788,6 @@ func TestActressAliasRepository_GetAliasMap_Uncovered(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "MapCanon", aliasMap["mapalias"])
 }
-
-// --- base_repository.go uncovered ---
 
 func TestBaseRepository_CreateNilEntity_Uncovered(t *testing.T) {
 	db := newDatabaseTestDB(t)

@@ -786,7 +786,6 @@ func TestImport_BatchFlushAndSkipTable(t *testing.T) {
 	if res.Rows != 80 {
 		t.Errorf("Rows: got %d, want 80", res.Rows)
 	}
-	// Verify the store opens and the data is queryable.
 	store, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

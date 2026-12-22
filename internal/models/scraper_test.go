@@ -292,7 +292,6 @@ func TestScraperResultCreation(t *testing.T) {
 			t.Parallel()
 			result := tt.builder()
 
-			// Validate ScraperResult
 			err := validateScraperResult(result)
 
 			if tt.wantErr {
@@ -414,12 +413,10 @@ func TestScraperResultJSONMarshal(t *testing.T) {
 			err = json.Unmarshal(jsonData, &jsonMap)
 			require.NoError(t, err, "Unmarshaling to map should not error")
 
-			// Verify expected fields exist
 			for field := range tt.expectedFields {
 				assert.Contains(t, jsonMap, field, "JSON should contain field: %s", field)
 			}
 
-			// Verify empty arrays are [] not null
 			if tt.name == "empty arrays serialize as [] not null" {
 				actresses := jsonMap["actresses"]
 				assert.NotNil(t, actresses, "actresses should not be null")
@@ -442,7 +439,6 @@ func TestScraperResultJSONMarshal(t *testing.T) {
 				assert.Contains(t, releaseDate, "T", "release_date should be ISO 8601 format with T separator")
 			}
 
-			// Verify nested ActressInfo structure
 			if len(tt.scraperResult.Actresses) > 0 {
 				actresses, ok := jsonMap["actresses"].([]interface{})
 				assert.True(t, ok, "actresses should be an array")
@@ -765,7 +761,6 @@ func TestActressInfoJSONMarshal(t *testing.T) {
 			err = json.Unmarshal(jsonData, &unmarshaled)
 			require.NoError(t, err, "JSON unmarshaling should not error")
 
-			// Verify round-trip consistency
 			assert.Equal(t, tt.actress.DMMID, unmarshaled.DMMID)
 			assert.Equal(t, tt.actress.FirstName, unmarshaled.FirstName)
 			assert.Equal(t, tt.actress.LastName, unmarshaled.LastName)

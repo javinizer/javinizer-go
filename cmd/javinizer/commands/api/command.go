@@ -63,7 +63,6 @@ func NewCommand() *cobra.Command {
 }
 
 // Run executes the API command initialization without starting the server.
-// Exported for testing purposes (Epic 7 Story 7.1).
 // Returns initialized APIDeps for the API server.
 func Run(cmd *cobra.Command, configFile string, hostFlag string, portFlag int) (*apicore.APIDeps, *apicore.APIRuntime, error) {
 	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration", func(cfg *config.Config) {

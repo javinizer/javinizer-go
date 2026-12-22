@@ -30,7 +30,6 @@ func TestNewCommandStructureDeep(t *testing.T) {
 	}
 	require.NotNil(t, migrateCmd, "migrate subcommand should be registered")
 
-	// Verify migrate subcommand flags
 	dryRunFlag := migrateCmd.Flags().Lookup("dry-run")
 	require.NotNil(t, dryRunFlag, "dry-run flag should be registered on migrate")
 	dryRunDefault, _ := migrateCmd.Flags().GetBool("dry-run")

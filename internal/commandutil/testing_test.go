@@ -43,7 +43,6 @@ func setupTestDB(t *testing.T) *gorm.DB {
 	sqlDB.SetMaxOpenConns(1)
 	sqlDB.SetMaxIdleConns(1)
 
-	// Run all migrations
 	wrappedDB := &database.DB{DB: db}
 	err = wrappedDB.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err, "Failed to run migrations")
@@ -123,7 +122,6 @@ func createTestConfig(t *testing.T, options ...ConfigOption) (string, *config.Co
 		opt(cfg)
 	}
 
-	// Save config to file
 	err := config.Save(cfg, configPath)
 	require.NoError(t, err, "Failed to save test config")
 

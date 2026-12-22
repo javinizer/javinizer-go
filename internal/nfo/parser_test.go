@@ -297,7 +297,6 @@ func TestParseDate(t *testing.T) {
 
 // TestRoundTrip tests that we can write an NFO and then parse it back
 func TestRoundTrip(t *testing.T) {
-	// Create a test movie
 	releaseDate := time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC)
 	originalMovie := &models.Movie{
 		ContentID:     "IPX-789",
@@ -344,11 +343,9 @@ func TestRoundTrip(t *testing.T) {
 	err := generator.WriteNFO(nfoStruct, nfoPath)
 	require.NoError(t, err)
 
-	// Verify file exists
 	_, err = os.Stat(nfoPath)
 	require.NoError(t, err)
 
-	// Parse it back
 	result, err := ParseNFO(afero.NewOsFs(), nfoPath)
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -372,23 +369,19 @@ func TestRoundTrip(t *testing.T) {
 	assert.Equal(t, originalMovie.ReleaseDate.Month(), parsedMovie.ReleaseDate.Month())
 	assert.Equal(t, originalMovie.ReleaseDate.Day(), parsedMovie.ReleaseDate.Day())
 
-	// Verify rating
 	assert.InDelta(t, originalMovie.RatingScore, parsedMovie.RatingScore, 0.01)
 	assert.Equal(t, originalMovie.RatingVotes, parsedMovie.RatingVotes)
 
-	// Verify actresses
 	require.Len(t, parsedMovie.Actresses, 1)
 	assert.Equal(t, "Yui", parsedMovie.Actresses[0].FirstName)
 	assert.Equal(t, "Hatano", parsedMovie.Actresses[0].LastName)
 	assert.Equal(t, "波多野結衣", parsedMovie.Actresses[0].JapaneseName)
 
-	// Verify genres
 	require.Len(t, parsedMovie.Genres, 2)
 	genreNames := []string{parsedMovie.Genres[0].Name, parsedMovie.Genres[1].Name}
 	assert.Contains(t, genreNames, "Drama")
 	assert.Contains(t, genreNames, "Romance")
 
-	// Verify media URLs
 	assert.Equal(t, originalMovie.Poster.CoverURL, parsedMovie.Poster.CoverURL)
 	assert.Equal(t, originalMovie.TrailerURL, parsedMovie.TrailerURL)
 	assert.Equal(t, originalMovie.Screenshots, parsedMovie.Screenshots)

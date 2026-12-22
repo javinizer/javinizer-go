@@ -16,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- RunBatchCommand integration tests ---
-
 func TestRunBatchCommand_WithVideoFile_FullPipeline(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping full-pipeline integration test in short mode")
@@ -26,7 +24,6 @@ func TestRunBatchCommand_WithVideoFile_FullPipeline(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	// Create a video file with a JAV ID pattern in the name
 	videoFile := filepath.Join(tmpDir, "ABC-123.mp4")
 	err := os.WriteFile(videoFile, []byte("fake video content"), 0644)
 	require.NoError(t, err)
@@ -66,7 +63,6 @@ func TestRunBatchCommand_WithVideoFile_SilentPresenter(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	// Create a video file with a JAV ID pattern in the name
 	videoFile := filepath.Join(tmpDir, "DEF-456.mp4")
 	err := os.WriteFile(videoFile, []byte("fake video content"), 0644)
 	require.NoError(t, err)
@@ -107,7 +103,6 @@ func TestRunBatchCommand_WithVideoFile_CustomEventHandler(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	// Create a video file with a JAV ID pattern in the name
 	videoFile := filepath.Join(tmpDir, "GHI-789.mp4")
 	err := os.WriteFile(videoFile, []byte("fake video content"), 0644)
 	require.NoError(t, err)
@@ -153,7 +148,6 @@ func TestRunBatchCommand_WithVideoFile_CustomSummaryPrinter(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	// Create a video file with a JAV ID pattern
 	videoFile := filepath.Join(tmpDir, "JKL-012.mp4")
 	err := os.WriteFile(videoFile, []byte("fake video content"), 0644)
 	require.NoError(t, err)
@@ -200,7 +194,6 @@ func TestRunBatchCommand_WithVideoFile_RecursiveSearch(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(t.TempDir(), "test.db")
 
-	// Create a subdirectory with a video file, but scan non-recursive
 	subDir := filepath.Join(tmpDir, "subdir")
 	err := os.MkdirAll(subDir, 0755)
 	require.NoError(t, err)
@@ -238,7 +231,6 @@ func TestRunBatchCommand_Recursive_FindsFiles(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(t.TempDir(), "test.db")
 
-	// Create a subdirectory with a video file
 	subDir := filepath.Join(tmpDir, "subdir")
 	err := os.MkdirAll(subDir, 0755)
 	require.NoError(t, err)

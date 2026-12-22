@@ -15,7 +15,6 @@ func TestNewCommandStructure_Deep(t *testing.T) {
 	assert.Equal(t, "version", cmd.Use)
 	assert.Contains(t, cmd.Short, "version")
 
-	// Verify flags
 	shortFlag := cmd.Flags().Lookup("short")
 	require.NotNil(t, shortFlag, "short flag should be registered")
 	assert.Equal(t, "s", shortFlag.Shorthand)
@@ -28,7 +27,6 @@ func TestNewCommandStructure_Deep(t *testing.T) {
 	checkDefault, _ := cmd.Flags().GetBool("check")
 	assert.False(t, checkDefault, "check flag should default to false")
 
-	// Verify Args validation
 	assert.NotNil(t, cmd.Args, "Args validation should be set (NoArgs)")
 
 	// Verify RunE is set

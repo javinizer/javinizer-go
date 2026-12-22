@@ -130,8 +130,6 @@ func TestRunMerge_InvalidConfig(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- promptMergeResolutions with invalid choice (line 158) ---
-
 func TestPromptMergeResolutions_InvalidChoice(t *testing.T) {
 	preview := &database.ActressMergePreview{
 		Target: models.Actress{ID: 1, FirstName: "Target"},
@@ -250,7 +248,6 @@ func TestPromptMergeResolutions_ReadError(t *testing.T) {
 	resolutions := map[string]string{}
 
 	cmd := &cobra.Command{}
-	// Use a reader that will return an error on ReadString
 	cmd.SetIn(bufio.NewReader(strings.NewReader("")))
 	outBuf := new(bytes.Buffer)
 	cmd.SetOut(outBuf)
@@ -577,8 +574,6 @@ func TestRunActressImport_WithIDNoExisting(t *testing.T) {
 	assert.Contains(t, buf.String(), "Imported: 1")
 }
 
-// --- runActressExport with error writer for stdout (line 196) ---
-
 func TestRunActressExport_StdoutWriteError(t *testing.T) {
 	configPath, _ := setupMissTestDB(t)
 	a := &models.Actress{DMMID: 71001, FirstName: "StdoutErr", LastName: "Act", JapaneseName: "出力エラー"}
@@ -724,8 +719,6 @@ func TestRunActressImport_JapaneseNameDifferentFields(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, buf.String(), "Protected: 1")
 }
-
-// --- runActressExport to stdout with data (line 191) ---
 
 func TestRunActressExport_StdoutWithData(t *testing.T) {
 	configPath, _ := setupMissTestDB(t)

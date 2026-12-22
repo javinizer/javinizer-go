@@ -65,10 +65,6 @@ func setupSingleFileBatch(t *testing.T, id string) (configPath, src, dest, dbPat
 	return configPath, src, dest, dbPath
 }
 
-// ---------------------------------------------------------------------------
-// F1: persisted job identity pins
-// ---------------------------------------------------------------------------
-
 // TestCLIApplyOptions_ToApplyPhaseConfig_UpdateModeJobIdentity pins the
 // ApplyPhaseConfig-side mapping an update-mode apply commits onto the job at
 // apply entry: the same identity an API leave-in-place batch carries.

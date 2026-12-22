@@ -8,8 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// --- mergeActressSlices: NFO has romanized name, scraped has JapaneseName, reverse match by romanized name ---
-
 func TestMiss4_MergeActressSlices_ReverseMatchRomanizedToJapanese(t *testing.T) {
 	// Scraped has romanized name, NFO has romanized name too
 	scraped := []models.Actress{
@@ -61,8 +59,6 @@ func TestMiss4_MergeActressSlices_PreferNFOFalseFillsEmpty(t *testing.T) {
 	assert.Equal(t, "Sato", result[0].LastName)
 }
 
-// --- mergeActressSlices: NFO actress with ThumbURL fills scraped empty ThumbURL ---
-
 func TestMiss4_MergeActressSlices_ThumbURLFillsFromNFO(t *testing.T) {
 	scraped := []models.Actress{
 		{JapaneseName: "テスト", ThumbURL: ""},
@@ -76,8 +72,6 @@ func TestMiss4_MergeActressSlices_ThumbURLFillsFromNFO(t *testing.T) {
 	assert.Equal(t, "https://example.com/thumb.jpg", result[0].ThumbURL)
 }
 
-// --- mergeActressSlices: unmatched actresses from both sources appear in result ---
-
 func TestMiss4_MergeActressSlices_UnmatchedActressesBothAppear(t *testing.T) {
 	scraped := []models.Actress{
 		{JapaneseName: "女優A", FirstName: "Actress", LastName: "A"},
@@ -89,8 +83,6 @@ func TestMiss4_MergeActressSlices_UnmatchedActressesBothAppear(t *testing.T) {
 	result := mergeActressSlices(scraped, nfo, false)
 	assert.Len(t, result, 2) // Both appear since they don't match
 }
-
-// --- mergeActressSlices: matched by reversed romanized name order ---
 
 func TestMiss4_MergeActressSlices_MatchByReversedRomanizedName(t *testing.T) {
 	// Japanese names often have reversed first/last order between sources
@@ -106,8 +98,6 @@ func TestMiss4_MergeActressSlices_MatchByReversedRomanizedName(t *testing.T) {
 	// Should match because reversed order is checked
 	assert.Equal(t, "https://example.com/thumb.jpg", result[0].ThumbURL)
 }
-
-// --- mergeActressSlices: empty slices ---
 
 func TestMiss4_MergeActressSlices_EmptySlices(t *testing.T) {
 	result := mergeActressSlices(nil, nil, false)
@@ -138,8 +128,6 @@ func TestMiss4_MergeActressSlices_Phase2ReverseMatchJpAndRomanized(t *testing.T)
 	assert.Equal(t, "https://example.com/thumb.jpg", result[0].ThumbURL)
 }
 
-// --- mergeActresses: PreferScraper strategy returns scraped ---
-
 func TestMiss4_MergeActresses_PreferScraperReturnsScraped(t *testing.T) {
 	scraped := []models.Actress{
 		{JapaneseName: "女優A"},
@@ -158,8 +146,6 @@ func TestMiss4_MergeActresses_PreferScraperReturnsScraped(t *testing.T) {
 	assert.Equal(t, "", result[0].ThumbURL)
 }
 
-// --- mergeActresses: PreserveExisting strategy merges like PreferNFO ---
-
 func TestMiss4_MergeActresses_PreserveExistingMergesLikeNFO(t *testing.T) {
 	scraped := []models.Actress{
 		{JapaneseName: "テスト", FirstName: "Test", ThumbURL: ""},
@@ -177,8 +163,6 @@ func TestMiss4_MergeActresses_PreserveExistingMergesLikeNFO(t *testing.T) {
 	assert.Equal(t, "https://example.com/thumb.jpg", result[0].ThumbURL)
 }
 
-// --- mergeActresses: FillMissingOnly strategy merges like PreferNFO ---
-
 func TestMiss4_MergeActresses_FillMissingOnlyMergesLikeNFO(t *testing.T) {
 	scraped := []models.Actress{
 		{JapaneseName: "テスト", FirstName: "Test", ThumbURL: ""},
@@ -195,8 +179,6 @@ func TestMiss4_MergeActresses_FillMissingOnlyMergesLikeNFO(t *testing.T) {
 	assert.Len(t, result, 1)
 	assert.Equal(t, "https://example.com/thumb.jpg", result[0].ThumbURL)
 }
-
-// --- mergeActresses: MergeArrays strategy ---
 
 func TestMiss4_MergeActresses_MergeArraysStrategy(t *testing.T) {
 	scraped := []models.Actress{

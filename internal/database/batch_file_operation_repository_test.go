@@ -59,7 +59,6 @@ func TestBatchFileOperationRepository_CreateBatch(t *testing.T) {
 	assert.NotZero(t, ops[0].ID)
 	assert.NotZero(t, ops[1].ID)
 
-	// Verify both records exist
 	results, err := repo.FindByBatchJobID(context.TODO(), "batch-createbatch-001")
 	require.NoError(t, err)
 	assert.Len(t, results, 2)
@@ -172,12 +171,10 @@ func TestBatchFileOperationRepository_FindByBatchJobIDAndRevertStatus(t *testing
 		require.NoError(t, repo.Create(context.TODO(), op))
 	}
 
-	// Find only pending operations
 	pending, err := repo.FindByBatchJobIDAndRevertStatus(context.TODO(), "batch-revert-001", models.RevertStatusApplied)
 	require.NoError(t, err)
 	assert.Len(t, pending, 2)
 
-	// Find only reverted operations
 	reverted, err := repo.FindByBatchJobIDAndRevertStatus(context.TODO(), "batch-revert-001", models.RevertStatusReverted)
 	require.NoError(t, err)
 	assert.Len(t, reverted, 1)
@@ -204,11 +201,9 @@ func TestBatchFileOperationRepository_UpdateRevertStatus(t *testing.T) {
 
 	beforeUpdate := time.Now().UTC()
 
-	// Update to reverted
 	err := repo.UpdateRevertStatus(context.TODO(), op.ID, models.RevertStatusReverted)
 	require.NoError(t, err)
 
-	// Verify status and reverted_at timestamp
 	found, err := repo.FindByID(context.TODO(), op.ID)
 	require.NoError(t, err)
 	assert.Equal(t, models.RevertStatusReverted, found.RevertStatus)
@@ -322,7 +317,6 @@ func TestHistoryRepository_FindByBatchJobID(t *testing.T) {
 	}
 	require.NoError(t, repo.Create(context.TODO(), history))
 
-	// Find by batch job ID
 	results, err := repo.FindByBatchJobID(context.TODO(), "history-batch-001")
 	require.NoError(t, err)
 	assert.Len(t, results, 3)
@@ -339,7 +333,6 @@ func TestHistoryRepository_FindByBatchJobID_NonExistent(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewHistoryRepository(db)
 
-	// Create a record without batch job ID
 	history := &models.History{
 		MovieID:   "NO-BATCH",
 		Operation: models.HistoryOpScrape,
@@ -358,7 +351,6 @@ func TestHistoryRepository_FindByBatchJobID_NullBatchJobID(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewHistoryRepository(db)
 
-	// Create a record with NULL batch_job_id
 	history := &models.History{
 		MovieID:    "NULL-BATCH",
 		BatchJobID: nil,

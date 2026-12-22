@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- NewCommand structure and subcommands ---
-
 func TestNewCommand_HasSubcommands(t *testing.T) {
 	cmd := NewCommand()
 	assert.Equal(t, "token", cmd.Use)
@@ -31,8 +29,6 @@ func TestNewCommand_HasSubcommands(t *testing.T) {
 	assert.True(t, subNames["revoke"])
 	assert.True(t, subNames["list"])
 }
-
-// --- runCreate with named token via cobra command (text output path) ---
 
 func TestMiss2_RunCreate_NamedTextOutput(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -54,8 +50,6 @@ func TestMiss2_RunCreate_NamedTextOutput(t *testing.T) {
 	assert.Contains(t, output, "This token value will NOT be shown again")
 }
 
-// --- runCreate unnamed token text output ---
-
 func TestMiss2_RunCreate_UnnamedTextOutput(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -73,8 +67,6 @@ func TestMiss2_RunCreate_UnnamedTextOutput(t *testing.T) {
 	assert.Contains(t, output, "(unnamed)")
 	assert.Contains(t, output, "Token:")
 }
-
-// --- runCreate JSON output ---
 
 func TestMiss2_RunCreate_JSONOutput(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -95,8 +87,6 @@ func TestMiss2_RunCreate_JSONOutput(t *testing.T) {
 	assert.NotEmpty(t, result["token"])
 	assert.NotEmpty(t, result["id"])
 }
-
-// --- runRevoke by full ID text output ---
 
 func TestMiss2_RunRevoke_ByIDTextOutput(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -123,8 +113,6 @@ func TestMiss2_RunRevoke_ByIDTextOutput(t *testing.T) {
 	assert.Contains(t, output, "jv_")
 }
 
-// --- runRevoke by prefix text output ---
-
 func TestMiss2_RunRevoke_ByPrefixTextOutput(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -148,8 +136,6 @@ func TestMiss2_RunRevoke_ByPrefixTextOutput(t *testing.T) {
 	output := buf.String()
 	assert.Contains(t, output, "Token revoked successfully!")
 }
-
-// --- runRevoke JSON output ---
 
 func TestMiss2_RunRevoke_JSONOutput(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -175,10 +161,6 @@ func TestMiss2_RunRevoke_JSONOutput(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(buf.String()), &result))
 	assert.Equal(t, true, result["revoked"])
 }
-
-// --- runList empty list text output ---
-
-// --- runList with tokens text output (tabwriter path) ---
 
 func TestMiss2_RunList_WithTokensTextOutput(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -209,8 +191,6 @@ func TestMiss2_RunList_WithTokensTextOutput(t *testing.T) {
 	assert.Contains(t, output, "never")
 }
 
-// --- runList JSON output ---
-
 func TestMiss2_RunList_JSONOutput(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -236,20 +216,12 @@ func TestMiss2_RunList_JSONOutput(t *testing.T) {
 	assert.Equal(t, "list-json-test2", entries[0]["name"])
 }
 
-// --- RunCreate with config error ---
-
-// --- RunRevoke with prefix too short ---
-
-// --- RunRevoke with prefix not found ---
-
 func TestMiss2_RunRevoke_PrefixNotFound(t *testing.T) {
 	configPath := setupMissTestDB(t)
 	result, err := RunRevoke(&cobra.Command{}, []string{"jv_zzzzzzzz"}, configPath)
 	assert.Error(t, err)
 	assert.Nil(t, result)
 }
-
-// --- RunRevoke with nonexistent UUID ---
 
 func TestMiss2_RunRevoke_NonexistentUUID(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -258,15 +230,11 @@ func TestMiss2_RunRevoke_NonexistentUUID(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// --- shortID function edge cases ---
-
 func TestMiss2_ShortID_ShortString(t *testing.T) {
 	assert.Equal(t, "abc", shortID("abc"))
 	assert.Equal(t, "12345678", shortID("12345678"))
 	assert.Equal(t, "12345678", shortID("1234567890"))
 }
-
-// --- printJSON success ---
 
 func TestMiss2_PrintJSON_Success(t *testing.T) {
 	cmd := &cobra.Command{}
@@ -279,8 +247,6 @@ func TestMiss2_PrintJSON_Success(t *testing.T) {
 	assert.Contains(t, buf.String(), `"value"`)
 }
 
-// --- runCreate with invalid config ---
-
 func TestMiss2_RunCreate_InvalidConfig(t *testing.T) {
 	cmd := newCreateCommand()
 	configPath := testutil.UnreachableConfigPath(t)
@@ -288,18 +254,12 @@ func TestMiss2_RunCreate_InvalidConfig(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- runRevoke with invalid config ---
-
 func TestMiss2_RunRevoke_InvalidConfig(t *testing.T) {
 	revokeCmd := newRevokeCommand()
 	configPath := testutil.UnreachableConfigPath(t)
 	err := runRevoke(revokeCmd, configPath, "some-id")
 	assert.Error(t, err)
 }
-
-// --- runList with invalid config ---
-
-// --- RunCreate with name flag ---
 
 func TestMiss2_RunCreate_WithNameFlag(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -311,8 +271,6 @@ func TestMiss2_RunCreate_WithNameFlag(t *testing.T) {
 	assert.Equal(t, "flag-name-test", result.Name)
 }
 
-// --- RunList with token that has last_used_at set ---
-
 func TestMiss2_RunList_WithLastUsedAt(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -322,7 +280,6 @@ func TestMiss2_RunList_WithLastUsedAt(t *testing.T) {
 	_, err := RunCreate(createCmd, nil, configPath)
 	require.NoError(t, err)
 
-	// Set last_used_at directly in DB
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
@@ -350,8 +307,6 @@ func TestMiss2_RunList_WithLastUsedAt(t *testing.T) {
 	assert.Contains(t, output, "lastused-miss2")
 	assert.NotContains(t, output, "never")
 }
-
-// --- RunList with long name (truncation) ---
 
 func TestMiss2_RunList_LongNameTruncation(t *testing.T) {
 	configPath := setupMissTestDB(t)

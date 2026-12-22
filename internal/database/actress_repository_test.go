@@ -41,7 +41,6 @@ func TestActressRepository(t *testing.T) {
 		err := repo.Create(context.TODO(), actress)
 		require.NoError(t, err)
 
-		// Update
 		actress.FirstName = "Updated"
 		actress.LastName = "Updated Name"
 		err = repo.Update(context.TODO(), actress)
@@ -116,7 +115,6 @@ func TestActressRepository(t *testing.T) {
 	})
 
 	t.Run("List with pagination", func(t *testing.T) {
-		// Create multiple actresses
 		for i := 1; i <= 5; i++ {
 			actress := &models.Actress{
 				DMMID:        10000 + i,
@@ -128,19 +126,16 @@ func TestActressRepository(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		// Get first 3
 		actresses, err := repo.List(context.TODO(), 3, 0)
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, len(actresses), 3)
 
-		// Get next batch
 		actresses, err = repo.List(context.TODO(), 3, 3)
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, len(actresses), 0)
 	})
 
 	t.Run("Search by name", func(t *testing.T) {
-		// Create test actresses
 		actresses := []*models.Actress{
 			{DMMID: 20001, JapaneseName: "山田花子", FirstName: "Hanako", LastName: "Yamada"},
 			{DMMID: 20002, JapaneseName: "佐藤美咲", FirstName: "Misaki", LastName: "Sato"},
@@ -276,7 +271,6 @@ func TestActressRepository_Crud(t *testing.T) {
 	repo := NewActressRepository(db)
 
 	t.Run("FindByID", func(t *testing.T) {
-		// Create actress
 		actress := &models.Actress{
 			DMMID:        12345,
 			FirstName:    "Test",
@@ -286,7 +280,6 @@ func TestActressRepository_Crud(t *testing.T) {
 		err := repo.Create(context.TODO(), actress)
 		require.NoError(t, err)
 
-		// Find by ID
 		found, err := repo.FindByID(context.TODO(), actress.ID)
 		require.NoError(t, err)
 		assert.NotNil(t, found)
@@ -300,7 +293,6 @@ func TestActressRepository_Crud(t *testing.T) {
 	})
 
 	t.Run("Delete", func(t *testing.T) {
-		// Create actress
 		actress := &models.Actress{
 			DMMID:     67890,
 			FirstName: "Delete",
@@ -309,17 +301,14 @@ func TestActressRepository_Crud(t *testing.T) {
 		err := repo.Create(context.TODO(), actress)
 		require.NoError(t, err)
 
-		// Delete
 		err = repo.Delete(context.TODO(), actress.ID)
 		require.NoError(t, err)
 
-		// Verify deleted
 		_, err = repo.FindByID(context.TODO(), actress.ID)
 		require.Error(t, err)
 	})
 
 	t.Run("Count", func(t *testing.T) {
-		// Create some actresses
 		for i := 0; i < 5; i++ {
 			actress := &models.Actress{
 				DMMID:     20000 + i,
@@ -330,7 +319,6 @@ func TestActressRepository_Crud(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		// Count only actresses with DMMID >= 20000
 		count, err := repo.Count(context.TODO())
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, count, int64(5))
@@ -342,7 +330,6 @@ func TestActressRepository_Sorting(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	// Create actresses
 	actresses := []*models.Actress{
 		{DMMID: 1, FirstName: "Zara", LastName: "Test"},
 		{DMMID: 2, FirstName: "Alice", LastName: "Test"},
@@ -450,7 +437,6 @@ func TestActressRepository_Search(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	// Create actresses with unique DMMID
 	actresses := []*models.Actress{
 		{DMMID: 30001, FirstName: "John", LastName: "Doe"},
 		{DMMID: 30002, FirstName: "Jane", LastName: "Smith"},

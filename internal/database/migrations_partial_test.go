@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- RunMigrationsOnStartup: error getting sql.DB handle (line 46) ---
-
 func TestRunMigrationsOnStartup_GetSQLDBHandleError_Partial(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "silent"}
 	db, err := New(cfg)
@@ -30,8 +28,6 @@ func TestRunMigrationsOnStartup_GetSQLDBHandleError_Partial(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- RunMigrationsOnStartup: ensureMigrationHashTable error (line 55) ---
-
 func TestRunMigrationsOnStartup_EnsureHashError_Partial(t *testing.T) {
 	// This is hard to trigger directly; the previous test covers the case where
 	// the DB is closed. Let's verify the normal path works.
@@ -40,8 +36,6 @@ func TestRunMigrationsOnStartup_EnsureHashError_Partial(t *testing.T) {
 	err := db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
 }
-
-// --- newStartupMigrationLocker: file path DSN (line 58+) ---
 
 func TestNewStartupMigrationLocker_InMemoryDSN_Partial(t *testing.T) {
 	// In-memory DSN should return processMigrationLocker
@@ -69,8 +63,6 @@ func TestNewStartupMigrationLocker_FileDSN_Partial(t *testing.T) {
 	_ = fl.fileLock.Close()
 }
 
-// --- newStartupMigrationLocker: MkdirAll error (line 192) ---
-
 func TestNewStartupMigrationLocker_MkdirAllError_Partial(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root can create directories anywhere")
@@ -85,8 +77,6 @@ func TestNewStartupMigrationLocker_MkdirAllError_Partial(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, locker)
 }
-
-// --- fileMigrationLocker: Lock and Unlock (lines 160, 167) ---
 
 func TestFileMigrationLocker_LockUnlock_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -103,8 +93,6 @@ func TestFileMigrationLocker_LockUnlock_Partial(t *testing.T) {
 	err = locker.Unlock(context.Background(), nil)
 	require.NoError(t, err)
 }
-
-// --- fileMigrationLocker: Lock conflict (line 160) ---
 
 func TestFileMigrationLocker_LockConflict_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -128,8 +116,6 @@ func TestFileMigrationLocker_LockConflict_Partial(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- processMigrationLocker: Lock and Unlock ---
-
 func TestProcessMigrationLocker_LockUnlock_Partial(t *testing.T) {
 	locker := processMigrationLocker{}
 
@@ -140,8 +126,6 @@ func TestProcessMigrationLocker_LockUnlock_Partial(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- RunMigrationsOnStartup: nil context (line 40) ---
-
 func TestRunMigrationsOnStartup_NilContext_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
@@ -151,8 +135,6 @@ func TestRunMigrationsOnStartup_NilContext_Partial(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- RunMigrationsOnStartup: unlock error in defer (line 63) ---
-
 func TestRunMigrationsOnStartup_UnlockErrorInDefer_Partial(t *testing.T) {
 	// This path occurs when the migration succeeds but the unlock fails.
 	// It's hard to trigger with a real DB. Verify the normal path works.
@@ -161,8 +143,6 @@ func TestRunMigrationsOnStartup_UnlockErrorInDefer_Partial(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- RunMigrationsOnStartup: pending migrations check error (line 76) ---
-
 func TestRunMigrationsOnStartup_PendingCheckError_Partial(t *testing.T) {
 	// This is hard to trigger; just verify normal path
 	db := newDatabaseTestDB(t)
@@ -170,16 +150,12 @@ func TestRunMigrationsOnStartup_PendingCheckError_Partial(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- RunMigrationsOnStartup: backup creation error (line 88) ---
-
 func TestCreateSQLiteBackupSnapshot_InMemoryDSN_Partial(t *testing.T) {
 	// In-memory DSN should return empty string without error
 	path, err := createSQLiteBackupSnapshot(context.Background(), nil, ":memory:", afero.NewOsFs())
 	require.NoError(t, err)
 	assert.Equal(t, "", path)
 }
-
-// --- sqliteFilePathFromDSN: various edge cases ---
 
 func TestSqliteFilePathFromDSN_EmptyString_Partial(t *testing.T) {
 	path, ok := sqliteFilePathFromDSN("")
@@ -235,15 +211,11 @@ func TestSqliteFilePathFromDSN_URLEncodedPath_Partial(t *testing.T) {
 	assert.Equal(t, "/tmp/path with spaces/test.db", path)
 }
 
-// --- quoteSQLiteStringLiteral ---
-
 func TestQuoteSQLiteStringLiteral_Partial(t *testing.T) {
 	assert.Equal(t, "'hello'", quoteSQLiteStringLiteral("hello"))
 	assert.Equal(t, "'it''s'", quoteSQLiteStringLiteral("it's"))
 	assert.Equal(t, "''", quoteSQLiteStringLiteral(""))
 }
-
-// --- createSQLiteBackupSnapshot: with real file DSN ---
 
 func TestCreateSQLiteBackupSnapshot_FileDSN_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -268,12 +240,9 @@ func TestCreateSQLiteBackupSnapshot_FileDSN_Partial(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, backupPath)
 
-	// Verify the backup file exists
 	_, err = os.Stat(backupPath)
 	require.NoError(t, err)
 }
-
-// --- RunMigrationsOnStartup: baseline hash mismatch (line 100) ---
 
 func TestRunMigrationsOnStartup_BaselineHashMismatch_Partial(t *testing.T) {
 	// This is hard to trigger because it requires the baseline migration content
@@ -291,8 +260,6 @@ func TestRunMigrationsOnStartup_BaselineHashMismatch_Partial(t *testing.T) {
 	assert.Contains(t, err.Error(), "baseline migration hash mismatch")
 }
 
-// --- RunMigrationsOnStartup: migration failure with backup (line 94) ---
-
 func TestRunMigrationsOnStartup_MigrationFailureWithBackup_Partial(t *testing.T) {
 	// This path is hard to trigger in normal testing because it requires
 	// migrations to fail after a backup is created.
@@ -301,8 +268,6 @@ func TestRunMigrationsOnStartup_MigrationFailureWithBackup_Partial(t *testing.T)
 	err := db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
 }
-
-// --- fileMigrationLocker: Unlock error ---
 
 func TestFileMigrationLocker_UnlockAfterClose_Partial(t *testing.T) {
 	tmpDir := t.TempDir()

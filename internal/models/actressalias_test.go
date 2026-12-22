@@ -206,7 +206,6 @@ func TestActressAliasJSONMarshal(t *testing.T) {
 			err = json.Unmarshal(data, &unmarshaled)
 			require.NoError(t, err)
 
-			// Verify fields match
 			assert.Equal(t, tt.aa.ID, unmarshaled.ID)
 			assert.Equal(t, tt.aa.AliasName, unmarshaled.AliasName)
 			assert.Equal(t, tt.aa.CanonicalName, unmarshaled.CanonicalName)

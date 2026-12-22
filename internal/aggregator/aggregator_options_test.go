@@ -112,7 +112,6 @@ func TestNew_InjectedRepositories(t *testing.T) {
 func TestNew_CachePrecedence(t *testing.T) {
 	cfg := createTestConfig()
 
-	// Create in-memory database and populate with data
 	dbCfg := &config.Config{
 		Database: config.DatabaseConfig{
 			Type: "sqlite",
@@ -129,7 +128,6 @@ func TestNew_CachePrecedence(t *testing.T) {
 
 	genreRepo := database.NewGenreReplacementRepository(db)
 
-	// Populate DB with one genre replacement
 	err = genreRepo.Create(context.TODO(), &models.GenreReplacement{
 		Original:    "Creampie",
 		Replacement: "FromDatabase",
@@ -154,7 +152,6 @@ func TestNew_CachePrecedence(t *testing.T) {
 func TestNewWithRepos_BackwardCompatibility(t *testing.T) {
 	cfg := createTestConfig()
 
-	// Create in-memory database
 	dbCfg := &config.Config{
 		Database: config.DatabaseConfig{
 			Type: "sqlite",
@@ -169,7 +166,6 @@ func TestNewWithRepos_BackwardCompatibility(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 
-	// Populate database with test data
 	genreRepo := database.NewGenreReplacementRepository(db)
 	err = genreRepo.Create(context.TODO(), &models.GenreReplacement{
 		Original:    "Creampie",
@@ -197,7 +193,6 @@ func TestNewWithRepos_BackwardCompatibility(t *testing.T) {
 	assert.NotNil(t, agg.aliasResolver, "alias resolver should be set")
 	assert.NotNil(t, agg.resolvedPriorities, "priorities should be resolved")
 
-	// Verify database caches were loaded via the sub-modules
 	assert.Equal(t, "中出し", agg.genreProcessor.applyReplacement("Creampie"))
 }
 
@@ -246,7 +241,6 @@ func TestAggregate_WithMockedActressAlias(t *testing.T) {
 	agg := New(testConfigFromAppConfig(cfg), NewGenreProcessor(MetadataConfigFromApp(&cfg.Metadata), nil), NewWordProcessor(MetadataConfigFromApp(&cfg.Metadata), nil), ar)
 	require.NotNil(t, agg)
 
-	// Create test scraper result with actress alias
 	result := &models.ScraperResult{
 		Source: "r18dev",
 		ID:     "IPX-123",

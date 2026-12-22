@@ -59,7 +59,6 @@ func TestMiss2_Merge_DMMIDUniqueConstraint(t *testing.T) {
 	source := &models.Actress{DMMID: 73002, JapaneseName: "UCソース"}
 	require.NoError(t, repo.Create(context.TODO(), source))
 
-	// Test normal merge with target resolution
 	result, err := repo.Merge(context.TODO(), target.ID, source.ID, map[string]string{
 		"dmm_id": "target",
 	})
@@ -270,7 +269,6 @@ func TestMiss2_Merge_WithMovieAssociations(t *testing.T) {
 	source := &models.Actress{DMMID: 86002, JapaneseName: "マージソース2"}
 	require.NoError(t, repo.Create(context.TODO(), source))
 
-	// Create a movie associated with the source actress
 	movie := createTestMovie("MERGE-MOVIE2-001")
 	movie.Actresses = []models.Actress{*source}
 	_, err := movieRepo.Upsert(context.TODO(), movie)

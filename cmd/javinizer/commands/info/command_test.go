@@ -132,14 +132,12 @@ func TestRunInfo_DisplaysConfiguration(t *testing.T) {
 		WithDownloadCover(true),
 	)
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := info.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Execute the info subcommand
 	rootCmd.SetArgs([]string{"info"})
 
 	stdout, _ := testutil.CaptureOutput(t, func() {
@@ -153,26 +151,21 @@ func TestRunInfo_DisplaysConfiguration(t *testing.T) {
 	// Verify config file path is shown
 	assert.Contains(t, stdout, "Config file:")
 
-	// Verify database info
 	assert.Contains(t, stdout, "Database:")
 	assert.Contains(t, stdout, testCfg.Database.DSN)
 	assert.Contains(t, stdout, testCfg.Database.Type)
 
-	// Verify server info
 	assert.Contains(t, stdout, "Server:")
 	assert.Contains(t, stdout, testCfg.Server.Host)
 
-	// Verify scrapers section
 	assert.Contains(t, stdout, "Scrapers:")
 	assert.Contains(t, stdout, "Priority:")
 	assert.Contains(t, stdout, "r18dev")
 	assert.Contains(t, stdout, "dmm")
 
-	// Verify scraper status
 	assert.Contains(t, stdout, "R18.dev:")
 	assert.Contains(t, stdout, "DMM/Fanza:")
 
-	// Verify output settings
 	assert.Contains(t, stdout, "Output:")
 	assert.Contains(t, stdout, "Folder format:")
 	assert.Contains(t, stdout, "<ID> - <TITLE>")
@@ -212,14 +205,12 @@ func TestRunInfo_ShowsScraperPriority(t *testing.T) {
 				WithScraperPriority(tt.priority),
 			)
 
-			// Set up root command with persistent flag
 			rootCmd := &cobra.Command{Use: "root"}
 			rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 			cmd := info.NewCommand()
 			rootCmd.AddCommand(cmd)
 
-			// Execute the info subcommand
 			rootCmd.SetArgs([]string{"info"})
 
 			stdout, _ := testutil.CaptureOutput(t, func() {
@@ -227,7 +218,6 @@ func TestRunInfo_ShowsScraperPriority(t *testing.T) {
 				require.NoError(t, err, "command execution failed")
 			})
 
-			// Verify all expected scrapers are shown
 			for _, scraper := range tt.contains {
 				assert.Contains(t, stdout, scraper,
 					"Expected scraper %s to be shown in priority", scraper)
@@ -276,14 +266,12 @@ func TestRunInfo_ShowsOutputConfiguration(t *testing.T) {
 				WithDownloadCover(tt.downloadCover),
 			)
 
-			// Set up root command with persistent flag
 			rootCmd := &cobra.Command{Use: "root"}
 			rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 			cmd := info.NewCommand()
 			rootCmd.AddCommand(cmd)
 
-			// Execute the info subcommand
 			rootCmd.SetArgs([]string{"info"})
 
 			stdout, _ := testutil.CaptureOutput(t, func() {
@@ -291,15 +279,12 @@ func TestRunInfo_ShowsOutputConfiguration(t *testing.T) {
 				require.NoError(t, err, "command execution failed")
 			})
 
-			// Verify folder format
 			assert.Contains(t, stdout, "Folder format:")
 			assert.Contains(t, stdout, tt.folderFormat)
 
-			// Verify file format
 			assert.Contains(t, stdout, "File format:")
 			assert.Contains(t, stdout, tt.fileFormat)
 
-			// Verify download settings
 			assert.Contains(t, stdout, "Download cover:")
 			if tt.downloadCover {
 				assert.Contains(t, stdout, "true")
@@ -319,14 +304,12 @@ func TestRunInfo_ShowsDatabasePath(t *testing.T) {
 		WithDatabaseDSN(customDBPath),
 	)
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := info.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Execute the info subcommand
 	rootCmd.SetArgs([]string{"info"})
 
 	stdout, _ := testutil.CaptureOutput(t, func() {
@@ -345,20 +328,17 @@ func TestRunInfo_WithDefaultConfig(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.yaml")
 
-	// Create config with all defaults
 	testCfg := config.DefaultConfig(nil, nil)
 	testCfg.Database.DSN = filepath.Join(tmpDir, "test.db")
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err, "Failed to save default config")
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := info.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Execute the info subcommand
 	rootCmd.SetArgs([]string{"info"})
 
 	stdout, _ := testutil.CaptureOutput(t, func() {
@@ -366,7 +346,6 @@ func TestRunInfo_WithDefaultConfig(t *testing.T) {
 		require.NoError(t, err, "command execution failed")
 	})
 
-	// Verify basic sections are present even with defaults
 	assert.Contains(t, stdout, "Javinizer Configuration")
 	assert.Contains(t, stdout, "Config file:")
 	assert.Contains(t, stdout, "Database:")

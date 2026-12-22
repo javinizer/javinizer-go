@@ -216,8 +216,6 @@ func TestDownload_InvalidGzip(t *testing.T) {
 	}
 }
 
-// --- resumeReader coverage ---
-
 // truncatingServer serves the gzip body with a declared Content-Length but
 // writes only truncateAt bytes on the first (non-Range) request, then closes
 // the connection — producing io.ErrUnexpectedEOF on the client. Range

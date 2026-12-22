@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- ScanWithFilter: directory filter matching ---
-
 func TestScanWithFilter_DirectoryFilter(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -76,8 +74,6 @@ func TestScanWithFilter_FileNameFilter(t *testing.T) {
 	assert.Equal(t, 1, len(result.Files))
 	assert.Equal(t, "action-movie.mp4", result.Files[0].Name)
 }
-
-// --- ScanWithFilter: symlink root directory ---
 
 func TestScanWithFilter_SymlinkRoot(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -167,8 +163,6 @@ func TestScanSingle_MemMapFs_SingleFileExcluded(t *testing.T) {
 	assert.Equal(t, 1, result.SkippedCount)
 }
 
-// --- ScanSingle: directory with lstatInfo errors ---
-
 func TestScanSingle_MemMapFs_SubdirectorySkipped(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	dir := filepath.Join(t.TempDir(), "dir")
@@ -183,8 +177,6 @@ func TestScanSingle_MemMapFs_SubdirectorySkipped(t *testing.T) {
 	// Non-recursive: should find movie.mp4 but not recurse into subdir
 	assert.Equal(t, 1, len(result.Files))
 }
-
-// --- Scan: MemMapFs full recursive scan ---
 
 func TestScan_MemMapFs_Recursive(t *testing.T) {
 	// NOTE: Scan uses filepath.WalkDir which operates on the OS filesystem,
@@ -202,8 +194,6 @@ func TestScan_MemMapFs_Recursive(t *testing.T) {
 	assert.Equal(t, 2, len(result.Files))
 }
 
-// --- ScanWithLimits: MemMapFs with max files limit ---
-
 func TestScanWithLimits_MemMapFs_MaxFiles(t *testing.T) {
 	// NOTE: ScanWithLimits uses filepath.WalkDir which operates on the OS filesystem.
 	tmpDir := t.TempDir()
@@ -219,8 +209,6 @@ func TestScanWithLimits_MemMapFs_MaxFiles(t *testing.T) {
 	assert.LessOrEqual(t, len(result.Files), 5)
 }
 
-// --- ScanSingleFromHandle: nil handle ---
-
 func TestScanSingleFromHandle_NilHandle(t *testing.T) {
 	cfg := &Config{Extensions: []string{".mp4"}}
 	s := NewScanner(afero.NewOsFs(), cfg)
@@ -229,8 +217,6 @@ func TestScanSingleFromHandle_NilHandle(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "nil")
 }
-
-// --- ScanSingleFromHandle: file info error ---
 
 func TestScanSingleFromHandle_FileInfoError(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -247,8 +233,6 @@ func TestScanSingleFromHandle_FileInfoError(t *testing.T) {
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(result.Files), 1)
 }
-
-// --- ScanWithFilter: MinSizeMB filter via MemMapFs ---
 
 func TestScanWithFilter_MemMapFs_MinSize(t *testing.T) {
 	// NOTE: ScanWithFilter uses filepath.WalkDir which operates on the OS filesystem.
@@ -277,8 +261,6 @@ func TestScanWithFilter_MemMapFs_MinSize(t *testing.T) {
 	assert.Equal(t, "large.mp4", result.Files[0].Name)
 }
 
-// --- ScanWithFilter: context timeout with many files ---
-
 func TestScanWithFilter_ContextTimeout(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -299,8 +281,6 @@ func TestScanWithFilter_ContextTimeout(t *testing.T) {
 	assert.True(t, result.TimedOut)
 	assert.Less(t, len(result.Files), 250)
 }
-
-// --- Filter: MemMapFs ---
 
 func TestFilter_MemMapFs(t *testing.T) {
 	fs := afero.NewMemMapFs()

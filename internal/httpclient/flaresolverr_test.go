@@ -244,7 +244,6 @@ func TestNewRestyClientWithFlareSolverr_RequestLevelProxy(t *testing.T) {
 }
 
 func TestFlareSolverrResponseJSON(t *testing.T) {
-	// Test that flareSolverrResponse struct has expected fields
 	resp := flareSolverrResponse{
 		Status:  "ok",
 		Message: "",
@@ -471,7 +470,6 @@ func TestCookieConversion(t *testing.T) {
 		{Name: "__cf_bm", Value: "xyz789"},
 	}
 
-	// Simulate the conversion that happens in ResolveURL
 	cookies := make([]http.Cookie, len(resp.Solution.Cookies))
 	for i, c := range resp.Solution.Cookies {
 		cookies[i] = http.Cookie{
@@ -516,7 +514,6 @@ func TestFlareSolverr_DestroySession(t *testing.T) {
 	fs, err := newFlareSolverr(&cfg)
 	require.NoError(t, err)
 
-	// Create a session first
 	sessionID, err := fs.createSession(context.Background())
 	require.NoError(t, err)
 	require.NotEmpty(t, sessionID)
@@ -555,7 +552,6 @@ func TestFlareSolverr_SessionResetOnFailure(t *testing.T) {
 		case "request.get":
 			requestCalls++
 			mu.Unlock()
-			// Return error on first request to trigger session reset
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"error","message":"session invalid"}`))
 		default:
@@ -576,12 +572,10 @@ func TestFlareSolverr_SessionResetOnFailure(t *testing.T) {
 	fs, err := newFlareSolverr(&cfg)
 	require.NoError(t, err)
 
-	// First call will fail and trigger session reset
 	_, _, err = fs.ResolveURLCtx(context.Background(), "https://example.com/page1")
 	// Error expected since we return error responses
 	assert.Error(t, err)
 
-	// Verify session was destroyed and recreated
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Greater(t, destroyCalls, 0, "session should be destroyed on failure")
@@ -613,7 +607,6 @@ func TestFlareSolverr_SessionCacheAfterDestroy(t *testing.T) {
 	fs, err := newFlareSolverr(&cfg)
 	require.NoError(t, err)
 
-	// Create session
 	sessionID, err := fs.createSession(context.Background())
 	require.NoError(t, err)
 

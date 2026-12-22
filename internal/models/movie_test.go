@@ -94,7 +94,6 @@ func TestMovieCreation(t *testing.T) {
 			t.Parallel()
 			movie := tt.builder()
 
-			// Validate movie
 			err := validateMovie(movie)
 
 			if tt.wantErr {
@@ -251,7 +250,6 @@ func validateContentID(contentID string) error {
 func TestMovieJSONMarshaling(t *testing.T) {
 	t.Run("marshal full movie to JSON", func(t *testing.T) {
 		t.Parallel()
-		// Create a movie with all fields
 		releaseDate := time.Date(2023, 5, 15, 0, 0, 0, 0, time.UTC)
 		createdAt := time.Date(2023, 1, 15, 10, 30, 0, 0, time.UTC)
 		updatedAt := time.Date(2023, 1, 15, 10, 30, 0, 0, time.UTC)
@@ -663,7 +661,6 @@ func TestFieldValidation(t *testing.T) {
 
 // validateMovieFields validates business logic rules for Movie fields
 func validateMovieFields(m *Movie) error {
-	// Validate ReleaseDate
 	if m.ReleaseDate != nil {
 		if m.ReleaseDate.After(time.Now()) {
 			return &ValidationError{Field: "ReleaseDate", Message: "ReleaseDate cannot be in the future"}
@@ -673,17 +670,14 @@ func validateMovieFields(m *Movie) error {
 		}
 	}
 
-	// Validate Runtime
 	if m.Runtime < 0 {
 		return &ValidationError{Field: "Runtime", Message: "Runtime cannot be negative"}
 	}
 
-	// Validate RatingScore
 	if m.RatingScore < 0 || m.RatingScore > 10 {
 		return &ValidationError{Field: "RatingScore", Message: "RatingScore must be between 0 and 10"}
 	}
 
-	// Validate RatingVotes
 	if m.RatingVotes < 0 {
 		return &ValidationError{Field: "RatingVotes", Message: "RatingVotes cannot be negative"}
 	}

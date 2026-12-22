@@ -370,7 +370,6 @@ func TestEngine_SecurityAuditFindings(t *testing.T) {
 		engine := NewEngine()
 		assert.NotNil(t, engine, "Engine initialized")
 
-		// Verify engine structure matches audit findings
 		assert.NotNil(t, engine.tagPattern, "Tag pattern regex exists")
 		assert.NotNil(t, engine.conditionalPattern, "Conditional pattern regex exists")
 

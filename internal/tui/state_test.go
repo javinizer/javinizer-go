@@ -237,8 +237,6 @@ func TestStateFunctionsPurity(t *testing.T) {
 	})
 }
 
-// --- viewManager tests (migrated from state_test.go) ---
-
 func TestNewViewManager(t *testing.T) {
 	vm := newViewManager()
 	assert.Equal(t, viewBrowser, vm.currentView(), "Should default to browser view")
@@ -486,8 +484,6 @@ func TestIsValidView(t *testing.T) {
 	}
 }
 
-// --- settingsManager tests ---
-
 func TestNewSettingsManager(t *testing.T) {
 	sm := newSettingsManager(settingsManagerDeps{}, false, false)
 	s := sm.get()
@@ -507,14 +503,12 @@ func TestNewSettingsManager(t *testing.T) {
 func TestSettingsManager_MoveCursor(t *testing.T) {
 	sm := newSettingsManager(settingsManagerDeps{}, false, false)
 
-	// Move down
 	sm.moveCursor(1)
 	assert.Equal(t, 1, sm.cursorPos())
 
 	sm.moveCursor(1)
 	assert.Equal(t, 2, sm.cursorPos())
 
-	// Move up
 	sm.moveCursor(-1)
 	assert.Equal(t, 1, sm.cursorPos())
 

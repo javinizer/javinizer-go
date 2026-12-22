@@ -20,8 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- RunBatchCommand tests ---
-
 func TestRunBatchCommand_ConfigLoadError(t *testing.T) {
 	// Use an invalid config file path that will cause LoadOrCreate to fail
 	invalidConfigPath := testutil.InvalidConfigPath(t)
@@ -124,7 +122,6 @@ func TestRunBatchCommand_DefaultPresenter(t *testing.T) {
 }
 
 func TestRunBatchCommand_DownloadExtrafanartFlag(t *testing.T) {
-	// Test that DownloadExtrafanart flag is applied to config
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(tmpDir, "test.db")
@@ -177,8 +174,6 @@ func TestRunBatchCommand_SummaryPrinterBackwardCompat_NoFiles(t *testing.T) {
 	assert.False(t, summaryCalled, "SummaryPrinter should not be called when no files found")
 }
 
-// --- NewDependenciesWithOptions error paths ---
-
 func TestNewDependenciesWithOptions_DirCreationFailure(t *testing.T) {
 	// Create a path where the parent is a file, not a directory
 	tmpDir := t.TempDir()
@@ -221,8 +216,6 @@ func TestNewDependenciesWithOptions_InjectedDBAndCtx(t *testing.T) {
 	assert.NotNil(t, deps)
 	assert.Equal(t, mockDB, deps.DB)
 }
-
-// --- Bootstrap error paths ---
 
 func TestBootstrap_InvalidDSN(t *testing.T) {
 	if os.Getuid() == 0 {
@@ -268,8 +261,6 @@ func TestBootstrapScrapeOnly_InvalidDSN(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// --- BatchCommandResult tests ---
-
 func TestBatchCommandResult_Fields(t *testing.T) {
 	result := BatchCommandResult{
 		ScanResult: &workflow.ScanAndMatchResult{
@@ -292,8 +283,6 @@ func TestBatchCommandResult_Fields(t *testing.T) {
 	assert.NotNil(t, result.Movies["ABC-123"])
 }
 
-// --- BatchCommandOptions fields ---
-
 func TestBatchCommandOptions_EventHandler(t *testing.T) {
 	handlerCalled := false
 	customHandler := func(w io.Writer, event worker.JobEvent) {
@@ -312,8 +301,6 @@ func TestBatchCommandOptions_EventHandler(t *testing.T) {
 	})
 	assert.True(t, handlerCalled)
 }
-
-// --- defaultEventHandler additional tests ---
 
 func TestDefaultEventHandler_FailedWithMessage(t *testing.T) {
 	var buf bytes.Buffer
@@ -353,8 +340,6 @@ func TestDefaultEventHandler_QueuedStep(t *testing.T) {
 	assert.Empty(t, buf.String())
 }
 
-// --- UpdateEventHandler edge cases ---
-
 func TestUpdateEventHandler_FailedNoMessage(t *testing.T) {
 	var buf bytes.Buffer
 	event := worker.JobEvent{
@@ -378,8 +363,6 @@ func TestUpdateEventHandler_ScrapeCompleteNoMovieID(t *testing.T) {
 	assert.Contains(t, output, "✅")
 	assert.Contains(t, output, "(scraped)")
 }
-
-// --- defaultSummaryPrinter edge cases ---
 
 func TestDefaultSummaryPrinter_ZeroFiles(t *testing.T) {
 	var buf bytes.Buffer
@@ -488,8 +471,6 @@ func TestDefaultSummaryPrinter_GenerateNFO_SkipOrganize(t *testing.T) {
 	assert.NotContains(t, output, "Files organized")
 }
 
-// --- CoreDeps_GetLogger with full deps ---
-
 func TestNewDependencies_GetLogger_Default(t *testing.T) {
 	cfg := &config.Config{
 		Database: config.DatabaseConfig{
@@ -505,8 +486,6 @@ func TestNewDependencies_GetLogger_Default(t *testing.T) {
 	assert.NotNil(t, logger)
 }
 
-// --- HasConfig with full deps ---
-
 func TestNewDependencies_HasConfig_True(t *testing.T) {
 	cfg := &config.Config{
 		Database: config.DatabaseConfig{
@@ -521,8 +500,6 @@ func TestNewDependencies_HasConfig_True(t *testing.T) {
 	assert.True(t, deps.HasConfig())
 }
 
-// --- BatchCommandOptions Resolved field ---
-
 func TestBatchCommandOptions_ResolvedSeamStrings(t *testing.T) {
 	opts := BatchCommandOptions{
 		Resolved: &workflow.ResolvedSeamStrings{
@@ -536,8 +513,6 @@ func TestBatchCommandOptions_ResolvedSeamStrings(t *testing.T) {
 	assert.Equal(t, "prefer-new", string(opts.Resolved.ScalarStrategy))
 	assert.True(t, opts.Resolved.ArrayStrategy)
 }
-
-// --- RunBatchCommand with cancelled context ---
 
 func TestRunBatchCommand_CancelledContext(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -564,8 +539,6 @@ func TestRunBatchCommand_CancelledContext(t *testing.T) {
 	// Either way it should not panic
 	_ = err
 }
-
-// --- Full summary output verification ---
 
 func TestDefaultSummaryPrinter_FullSortOutput(t *testing.T) {
 	var buf bytes.Buffer

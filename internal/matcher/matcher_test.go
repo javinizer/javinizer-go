@@ -247,7 +247,6 @@ func TestMatcher_Match(t *testing.T) {
 		t.Errorf("Expected %d matches, got %d", expectedCount, len(results))
 	}
 
-	// Verify IDs
 	expectedIDs := map[string]int{
 		"IPX-535": 1,
 		"ABC-123": 1,
@@ -2345,7 +2344,6 @@ func TestValidateMultipartInDirectory_DoesNotModifyInput(t *testing.T) {
 
 	_ = ValidateMultipartInDirectory(input)
 
-	// Verify input wasn't modified
 	if input[0].IsMultiPart != originalMulti0 {
 		t.Errorf("Input[0].IsMultiPart was modified: expected %v, got %v", originalMulti0, input[0].IsMultiPart)
 	}
@@ -2370,7 +2368,6 @@ func TestValidateMultipartInDirectory_RealWorldScenario(t *testing.T) {
 		{Name: "ABW-121-C.mp4", Extension: ".mp4", Path: "/videos/ABW-121-C.mp4"},
 	}
 
-	// Match files
 	results := matcher.Match(files)
 	if len(results) != 1 {
 		t.Fatalf("Expected 1 result, got %d", len(results))
@@ -2408,7 +2405,6 @@ func TestValidateMultipartInDirectory_ActualMultipart(t *testing.T) {
 		{Name: "ABW-121-B.mp4", Extension: ".mp4", Path: "/videos/ABW-121-B.mp4"},
 	}
 
-	// Match files
 	results := matcher.Match(files)
 	if len(results) != 2 {
 		t.Fatalf("Expected 2 results, got %d", len(results))

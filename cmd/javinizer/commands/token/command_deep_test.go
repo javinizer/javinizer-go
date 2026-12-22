@@ -15,13 +15,11 @@ func TestNewCommandStructure_Deep(t *testing.T) {
 	assert.NotEmpty(t, cmd.Short)
 	assert.NotEmpty(t, cmd.Long)
 
-	// Verify persistent flags
 	jsonFlag := cmd.PersistentFlags().Lookup("json")
 	require.NotNil(t, jsonFlag, "json persistent flag should be registered")
 	jsonDefault, _ := cmd.PersistentFlags().GetBool("json")
 	assert.False(t, jsonDefault, "json flag should default to false")
 
-	// Verify subcommands
 	subCommands := cmd.Commands()
 	subNames := make(map[string]bool)
 	for _, sub := range subCommands {

@@ -2650,7 +2650,6 @@ func BenchmarkTemplateRender_Simple(b *testing.B) {
 	// Simple template
 	template := "<ID> - <TITLE>"
 
-	// Reset timer to exclude setup time
 	b.ResetTimer()
 
 	// Benchmark loop
@@ -2688,7 +2687,6 @@ func BenchmarkTemplateRender_Complex(b *testing.B) {
 	// Complex template with custom functions
 	template := "<ID> [<STUDIO>] - <TITLE> (<YEAR>)"
 
-	// Reset timer to exclude setup time
 	b.ResetTimer()
 
 	// Benchmark loop
@@ -2726,10 +2724,8 @@ func BenchmarkTemplateRender_Parallel(b *testing.B) {
 	// Template to test
 	template := "<ID> [<STUDIO>] - <TITLE> (<YEAR>)"
 
-	// Reset timer to exclude setup time
 	b.ResetTimer()
 
-	// Run parallel benchmark
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			_, err := engine.Execute(template, ctx)

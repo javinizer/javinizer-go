@@ -41,7 +41,6 @@ func TestBatchFileOperation_Constants(t *testing.T) {
 func TestMigration_BatchFileOperationsTable(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
-	// Verify batch_file_operations table exists by inserting a record
 	op := &models.BatchFileOperation{
 		BatchJobID:     "test-batch-001",
 		MovieID:        "ABC-001",
@@ -60,7 +59,6 @@ func TestHistory_BatchJobID_RoundTrip(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewHistoryRepository(db)
 
-	// Create a history record with BatchJobID set
 	batchJobID := "test-batch-002"
 	history := &models.History{
 		MovieID:    "ABC-002",
@@ -72,7 +70,6 @@ func TestHistory_BatchJobID_RoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotZero(t, history.ID)
 
-	// Read it back
 	found, err := repo.FindByID(context.TODO(), history.ID)
 	require.NoError(t, err)
 	require.NotNil(t, found.BatchJobID)

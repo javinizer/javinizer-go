@@ -196,7 +196,6 @@ func TestScrapeCommand_RequiresArgument(t *testing.T) {
 	// Command should have Args validation set
 	assert.NotNil(t, cmd.Args, "Args validation should be set")
 
-	// Test that command fails without argument
 	cmd.SetArgs([]string{})
 	err := cmd.Execute()
 	assert.Error(t, err, "Command should fail without ID argument")
@@ -223,7 +222,6 @@ func TestScrapeCommand_Integration_ForceRefresh(t *testing.T) {
 func TestScrapeCommand_CanBeInstantiated(t *testing.T) {
 	cmd := scrape.NewCommand()
 
-	// Verify command can be created without errors
 	assert.NotNil(t, cmd)
 	assert.Equal(t, "scrape [id|file]...", cmd.Use)
 	assert.NotNil(t, cmd.RunE, "RunE should be set")
@@ -234,7 +232,6 @@ func TestRun_CacheHit_HashMismatch(t *testing.T) {
 		t.Skip("integration test")
 	}
 
-	// Setup mock OpenAI server
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// OpenAI expects content to be a JSON array string
 		response := map[string]interface{}{
@@ -282,7 +279,6 @@ matching:
 	tmpFile := t.TempDir() + "/config.yaml"
 	require.NoError(t, os.WriteFile(tmpFile, []byte(configContent), 0644))
 
-	// Load config and create database
 	cfg, err := config.Load(tmpFile)
 	require.NoError(t, err)
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
@@ -314,7 +310,6 @@ matching:
 	movieRepo := database.NewMovieRepository(db)
 	require.NoError(t, movieRepo.Create(context.TODO(), cachedMovie))
 
-	// Setup command and dependencies
 	cmd := scrape.NewCommand()
 	registry := scraperutil.NewScraperRegistry()
 	deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{
@@ -377,7 +372,6 @@ matching:
 	tmpFile := t.TempDir() + "/config.yaml"
 	require.NoError(t, os.WriteFile(tmpFile, []byte(configContent), 0644))
 
-	// Load config and create database
 	cfg, err := config.Load(tmpFile)
 	require.NoError(t, err)
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
@@ -404,7 +398,6 @@ matching:
 	movieRepo := database.NewMovieRepository(db)
 	require.NoError(t, movieRepo.Create(context.TODO(), cachedMovie))
 
-	// Setup command and dependencies
 	cmd := scrape.NewCommand()
 	registry := scraperutil.NewScraperRegistry()
 	deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{

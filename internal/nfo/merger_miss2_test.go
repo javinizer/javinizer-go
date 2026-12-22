@@ -32,8 +32,6 @@ func TestMergeActressSlices_Miss2_ReverseMatchJapaneseToJapanese(t *testing.T) {
 	}
 }
 
-// --- mergeActressSlices: with preferNFO ---
-
 func TestMergeActressSlices_Miss2_PreferNFO(t *testing.T) {
 	scraped := []models.Actress{
 		{JapaneseName: "田中麻里", FirstName: "Mari", LastName: "ScraperLast"},
@@ -53,8 +51,6 @@ func TestMergeActressSlices_Miss2_PreferNFO(t *testing.T) {
 		}
 	}
 }
-
-// --- mergeActressSlices: ThumbURL fill from NFO ---
 
 func TestMergeActressSlices_Miss2_ThumbURLFromNFO(t *testing.T) {
 	scraped := []models.Actress{
@@ -78,8 +74,6 @@ func TestMergeActressSlices_Miss2_ThumbURLFromNFO(t *testing.T) {
 	assert.True(t, found)
 }
 
-// --- mergeActressSlices: ThumbURL fill from NFO (same JapaneseName) ---
-
 func TestMergeActressSlices_Miss2_ThumbURLFromNFOReverseMatch(t *testing.T) {
 	scraped := []models.Actress{
 		{JapaneseName: "田中麻里", ThumbURL: ""},
@@ -97,8 +91,6 @@ func TestMergeActressSlices_Miss2_ThumbURLFromNFOReverseMatch(t *testing.T) {
 		}
 	}
 }
-
-// --- mergeSlice: MergeArrays strategy with dedup ---
 
 func TestMergeSlice_Miss2_MergeArraysWithDedup(t *testing.T) {
 	stats := &MergeStats{}
@@ -124,8 +116,6 @@ func TestMergeSlice_Miss2_MergeArraysWithDedup(t *testing.T) {
 	assert.Len(t, result, 4) // item1, item2, item3, item4
 }
 
-// --- mergeSlice: MergeArrays with empty dedupKey ---
-
 func TestMergeSlice_Miss2_MergeArraysEmptyDedupKey(t *testing.T) {
 	stats := &MergeStats{}
 	provenance := make(map[string]DataSource)
@@ -141,8 +131,6 @@ func TestMergeSlice_Miss2_MergeArraysEmptyDedupKey(t *testing.T) {
 
 	assert.Len(t, result, 2)
 }
-
-// --- mergeSlice: PreferScraper strategy (default branch) ---
 
 func TestMergeSlice_Miss2_PreferScraper(t *testing.T) {
 	stats := &MergeStats{}
@@ -161,8 +149,6 @@ func TestMergeSlice_Miss2_PreferScraper(t *testing.T) {
 	assert.Equal(t, 1, stats.FromScraper)
 }
 
-// --- mergeSlice: both empty returns nil ---
-
 func TestMergeSlice_Miss2_BothEmpty(t *testing.T) {
 	stats := &MergeStats{}
 	provenance := make(map[string]DataSource)
@@ -177,8 +163,6 @@ func TestMergeSlice_Miss2_BothEmpty(t *testing.T) {
 	assert.Equal(t, 1, stats.EmptyFields)
 }
 
-// --- MergeMovieMetadataWithOptions: critical field both empty ---
-
 func TestMergeMovieMetadataWithOptions_Miss2_CriticalFieldBothEmpty(t *testing.T) {
 	scraped := &models.Movie{ID: "", ContentID: "test", Title: "test"}
 	nfo := &models.Movie{ID: "", ContentID: "nfo", Title: "nfo"}
@@ -189,8 +173,6 @@ func TestMergeMovieMetadataWithOptions_Miss2_CriticalFieldBothEmpty(t *testing.T
 	// ID was empty in both sources, should get the "[Unknown ID]" fallback
 	assert.Contains(t, result.Merged.ID, "Unknown")
 }
-
-// --- MergeMovieMetadataWithOptions: critical field empty in scraper, filled in NFO ---
 
 func TestMergeMovieMetadataWithOptions_Miss2_CriticalFieldEmptyInScraper(t *testing.T) {
 	scraped := &models.Movie{ID: "", ContentID: "test", Title: "test"}
@@ -203,8 +185,6 @@ func TestMergeMovieMetadataWithOptions_Miss2_CriticalFieldEmptyInScraper(t *test
 	assert.Equal(t, "NFO-ID", result.Merged.ID)
 }
 
-// --- MergeMovieMetadataWithOptions: PreferScraper with empty scraper field ---
-
 func TestMergeMovieMetadataWithOptions_Miss2_PreferScraperEmptyField(t *testing.T) {
 	scraped := &models.Movie{ID: "S-001", ContentID: "test", Title: "", Maker: ""}
 	nfo := &models.Movie{ID: "N-001", ContentID: "nfo", Title: "NFO Title", Maker: "NFO Maker"}
@@ -215,8 +195,6 @@ func TestMergeMovieMetadataWithOptions_Miss2_PreferScraperEmptyField(t *testing.
 	// With PreferScraper, empty scraper fields should remain empty (strict mode)
 	assert.Equal(t, "", result.Merged.Maker)
 }
-
-// --- MergeMovieMetadataWithOptions: PreferNFO with empty NFO field ---
 
 func TestMergeMovieMetadataWithOptions_Miss2_PreferNFOEmptyField(t *testing.T) {
 	scraped := &models.Movie{ID: "S-001", ContentID: "test", Title: "Scraper Title", Maker: "Scraper Maker"}
@@ -229,8 +207,6 @@ func TestMergeMovieMetadataWithOptions_Miss2_PreferNFOEmptyField(t *testing.T) {
 	assert.Equal(t, "", result.Merged.Maker)
 }
 
-// --- MergeMovieMetadataWithOptions: MergeArrays strategy for scalar fields ---
-
 func TestMergeMovieMetadataWithOptions_Miss2_MergeArraysScalar(t *testing.T) {
 	scraped := &models.Movie{ID: "S-001", ContentID: "test", Title: "Scraper Title", Maker: "Scraper Maker"}
 	nfo := &models.Movie{ID: "N-001", ContentID: "nfo", Title: "NFO Title", Maker: "NFO Maker"}
@@ -242,8 +218,6 @@ func TestMergeMovieMetadataWithOptions_Miss2_MergeArraysScalar(t *testing.T) {
 	assert.Equal(t, "Scraper Title", result.Merged.Title)
 }
 
-// --- MergeMovieMetadataWithOptions: unknown strategy falls through to scraper ---
-
 func TestMergeMovieMetadataWithOptions_Miss2_UnknownStrategy(t *testing.T) {
 	scraped := &models.Movie{ID: "S-001", ContentID: "test", Title: "Scraper Title", Maker: "Scraper Maker"}
 	nfo := &models.Movie{ID: "N-001", ContentID: "nfo", Title: "NFO Title", Maker: "NFO Maker"}
@@ -254,8 +228,6 @@ func TestMergeMovieMetadataWithOptions_Miss2_UnknownStrategy(t *testing.T) {
 	// Unknown strategy should fall through to scraper
 	assert.Equal(t, "Scraper Title", result.Merged.Title)
 }
-
-// --- MergeMovieMetadataWithOptions: timestamps ---
 
 func TestMergeMovieMetadataWithOptions_Miss2_Timestamps(t *testing.T) {
 	now := time.Now()
@@ -280,12 +252,6 @@ func TestMergeMovieMetadataWithOptions_Miss2_Timestamps(t *testing.T) {
 	// CreatedAt should use the older one
 	assert.True(t, result.Merged.CreatedAt.Before(now.Add(-24*time.Hour)) || result.Merged.CreatedAt.Equal(now.Add(-24*time.Hour)))
 }
-
-// --- countNonEmptyFields: nil movie ---
-
-// --- makeProvenanceMap: nil movie ---
-
-// --- isFieldEmpty: various fields ---
 
 func TestIsFieldEmpty_Miss2_VariousFields(t *testing.T) {
 	movie := &models.Movie{
@@ -325,8 +291,6 @@ func TestIsFieldEmpty_Miss2_VariousFields(t *testing.T) {
 	assert.True(t, isFieldEmptySpec("UnknownField", movie))
 }
 
-// --- isFieldEmpty: poster fields ---
-
 func TestIsFieldEmpty_Miss2_PosterFields(t *testing.T) {
 	movie := &models.Movie{
 		Poster: models.PosterState{
@@ -346,8 +310,6 @@ func TestIsFieldEmpty_Miss2_PosterFields(t *testing.T) {
 	assert.False(t, isFieldEmptySpec("OriginalCroppedPosterURL", movie))
 	assert.False(t, isFieldEmptySpec("OriginalShouldCropPoster", movie))
 }
-
-// --- isFieldEmpty: array fields ---
 
 func TestIsFieldEmpty_Miss2_ArrayFields(t *testing.T) {
 	movie := &models.Movie{

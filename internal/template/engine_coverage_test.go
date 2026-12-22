@@ -9,11 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- ExecuteWithMaxBytes coverage ---
-
 func TestExecuteWithMaxBytes_OriginalTitleDiffersFromTitle(t *testing.T) {
 	e := NewEngine()
-	// Use strings that are clearly different
 	ctx := &Context{
 		Title:         "English Title",
 		OriginalTitle: "Japanese Title",
@@ -49,8 +46,6 @@ func TestExecuteWithMaxBytes_TitleFitsInBudget(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ABC - Short", got)
 }
-
-// --- ExecuteWithContext coverage ---
 
 func TestExecuteWithContext_NilCtx(t *testing.T) {
 	e := NewEngine()
@@ -102,8 +97,6 @@ func TestExecuteWithContext_InvalidTemplate(t *testing.T) {
 	assert.Contains(t, err.Error(), "unclosed")
 }
 
-// --- processConditionalsWithContext coverage ---
-
 func TestProcessConditionalsWithContext_CancelledDuringLoop(t *testing.T) {
 	e := NewEngine()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -124,8 +117,6 @@ func TestProcessConditionalsWithContext_ElseBranchEmpty(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "", result)
 }
-
-// --- resolveTag coverage ---
 
 func TestResolveTag_TitleWithRejectedLanguage(t *testing.T) {
 	e := newEngineWithOptions(engineOptions{DefaultLanguage: "en"})
@@ -243,8 +234,6 @@ func TestResolveTag_IndexZeroNoModifier(t *testing.T) {
 	assert.Equal(t, "", val)
 }
 
-// --- TruncateTitle coverage ---
-
 func TestTruncateTitle_CJKTitleFitsWithinMaxLen(t *testing.T) {
 	e := NewEngine()
 	// CJK title where rune count <= maxLen-3, so it returns title as-is
@@ -296,8 +285,6 @@ func TestTruncateTitle_NonCJKMaxLenLTE3NoTruncation(t *testing.T) {
 	assert.Equal(t, "AB", result)
 }
 
-// --- TruncateTitleBytes coverage ---
-
 func TestTruncateTitleBytes_CJKFirstRuneTooBig(t *testing.T) {
 	e := NewEngine()
 	// maxBytes=2, CJK char needs 3 bytes → can't fit even one → i==0 → return ""
@@ -335,8 +322,6 @@ func TestTruncateTitleBytes_NonCJKNoWordBoundary(t *testing.T) {
 	result := e.TruncateTitleBytes("Supercalifragilistic", 12)
 	assert.Equal(t, "Supercali...", result)
 }
-
-// --- parseModifier coverage ---
 
 func TestParseModifier_FallbackChainInvalidPart(t *testing.T) {
 	e := NewEngine()
@@ -379,8 +364,6 @@ func TestParseModifier_EmptyModifier(t *testing.T) {
 	assert.False(t, p.rejectedLanguage)
 	assert.Equal(t, "", p.truncationModifier)
 }
-
-// --- looksLikeLanguageSpec coverage ---
 
 func TestLooksLikeLanguageSpec_PrefixLength4(t *testing.T) {
 	e := NewEngine()
@@ -434,8 +417,6 @@ func TestLooksLikeLanguageSpec_PrefixLen3Alpha(t *testing.T) {
 	// "eng-US" → prefix "eng" len=3, all alpha → true
 	assert.True(t, e.translationResolver.looksLikeLanguageSpec("eng-US"))
 }
-
-// --- Additional edge cases for comprehensive coverage ---
 
 func TestTruncateTitleBytes_CJKWordBoundary(t *testing.T) {
 	e := NewEngine()

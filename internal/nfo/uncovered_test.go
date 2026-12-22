@@ -29,7 +29,6 @@ func TestGenerator_Generate_WithPartSuffix_Uncovered(t *testing.T) {
 	err := g.Generate(context.Background(), movie, "/output", "-pt1", "", nil)
 	require.NoError(t, err)
 
-	// Verify the NFO file was created with part suffix
 	exists, err := afero.Exists(fs, "/output/TEST-001-pt1.nfo")
 	require.NoError(t, err)
 	assert.True(t, exists)
@@ -229,7 +228,6 @@ func TestMergeWithExistingNFO_PreserveNFO_Uncovered(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	nfoImpl := NewGenerator(fs, &Config{FirstNameOrder: true, TemplateEngine: template.NewEngine()})
 
-	// Create an existing NFO file
 	nfoContent := "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<movie>\n  <id>EXISTING-001</id>\n  <title>Existing Title</title>\n</movie>"
 	require.NoError(t, afero.WriteFile(fs, "/media/EXISTING-001.nfo", []byte(nfoContent), 0644))
 

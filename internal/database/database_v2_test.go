@@ -14,7 +14,6 @@ func TestActressRepositoryListAllV2(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	// Create test actresses
 	err := repo.Create(context.Background(), &models.Actress{JapaneseName: "Test Actress 1"})
 	require.NoError(t, err)
 	err = repo.Create(context.Background(), &models.Actress{JapaneseName: "Test Actress 2"})
@@ -31,7 +30,6 @@ func TestGenreReplacementRepositoryFindByIDV2(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewGenreReplacementRepository(db)
 
-	// Create a genre replacement
 	gr := &models.GenreReplacement{Original: "test_genre", Replacement: "replaced_genre"}
 	err := repo.Create(context.Background(), gr)
 	require.NoError(t, err)
@@ -49,7 +47,6 @@ func TestGenreReplacementRepositoryDeleteByIDV2(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewGenreReplacementRepository(db)
 
-	// Create a genre replacement
 	gr := &models.GenreReplacement{Original: "to_delete", Replacement: "deleted_genre"}
 	err := repo.Create(context.Background(), gr)
 	require.NoError(t, err)
@@ -59,7 +56,6 @@ func TestGenreReplacementRepositoryDeleteByIDV2(t *testing.T) {
 	err = repo.DeleteByID(context.Background(), gr.ID)
 	require.NoError(t, err)
 
-	// Verify it's deleted
 	_, err = repo.FindByID(context.Background(), gr.ID)
 	assert.Error(t, err)
 }
@@ -69,17 +65,14 @@ func TestJobRepositoryUpdateV2(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewJobRepository(db)
 
-	// Create a job
 	job := &models.Job{ID: "test-job-update", Status: models.JobStatusPending, TotalFiles: 10}
 	err := repo.Create(context.Background(), job)
 	require.NoError(t, err)
 
-	// Update the job
 	job.Status = models.JobStatusCompleted
 	err = repo.Update(context.Background(), job)
 	require.NoError(t, err)
 
-	// Verify update
 	found, err := repo.FindByID(context.Background(), job.ID)
 	require.NoError(t, err)
 	assert.Equal(t, models.JobStatusCompleted, found.Status)
@@ -90,7 +83,6 @@ func TestJobRepositoryUpsertV2(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewJobRepository(db)
 
-	// Create a job first
 	job := &models.Job{ID: "test-job-upsert", Status: models.JobStatusPending, TotalFiles: 10}
 	err := repo.Create(context.Background(), job)
 	require.NoError(t, err)

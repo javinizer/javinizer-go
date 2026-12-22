@@ -44,7 +44,6 @@ func TestRunHistoryClean_DeletesOldRecords(t *testing.T) {
 	repo := database.NewHistoryRepository(db)
 	ctx := context.Background()
 
-	// Create a record and manually set its created_at to be old
 	require.NoError(t, repo.Create(ctx, &models.History{
 		MovieID:   "OLD-001",
 		Operation: models.HistoryOpScrape,
@@ -460,10 +459,6 @@ func TestRunHistoryMovie_WithMetadata(t *testing.T) {
 	assert.Contains(t, output, "Metadata:")
 }
 
-// --- runHistoryClean error paths ---
-
-// --- runHistoryClean with zero days (deletes all records) ---
-
 func TestRunHistoryClean_ZeroDays(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
 	defer db.Close()
@@ -490,8 +485,6 @@ func TestRunHistoryClean_ZeroDays(t *testing.T) {
 
 	assert.Contains(t, output, "Cleaned up")
 }
-
-// --- runHistoryList with reverted status icon ---
 
 func TestRunHistoryList_RevertedStatusIcon(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
@@ -549,8 +542,6 @@ func TestRunHistoryList_DryRunRecord(t *testing.T) {
 
 	assert.Contains(t, output, "✓")
 }
-
-// --- runHistoryListBatch with organized job (completed status icon) ---
 
 func TestRunHistoryListBatch_OrganizedStatusIcon(t *testing.T) {
 	configPath, db := setupMissTestDB(t)

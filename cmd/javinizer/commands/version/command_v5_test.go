@@ -13,7 +13,6 @@ func TestNewCommand_V5_Structure(t *testing.T) {
 	assert.NotEmpty(t, cmd.Short)
 	assert.NotNil(t, cmd.RunE)
 
-	// Check flags
 	flags := cmd.Flags()
 	_, err := flags.GetBool("check")
 	assert.NoError(t, err, "check flag should exist")

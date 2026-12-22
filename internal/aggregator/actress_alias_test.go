@@ -12,7 +12,6 @@ import (
 )
 
 func TestActressAliasConversion(t *testing.T) {
-	// Create in-memory database
 	cfg := &config.Config{
 		Database: config.DatabaseConfig{
 			Type: "sqlite",
@@ -39,7 +38,6 @@ func TestActressAliasConversion(t *testing.T) {
 	err = db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
 
-	// Create alias repository and add test aliases
 	aliasRepo := database.NewActressAliasRepository(db)
 
 	// Alias: "Yui Hatano" -> "Hatano Yui"
@@ -299,7 +297,6 @@ func TestActressAliasWithAggregate(t *testing.T) {
 	err = db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
 
-	// Add aliases
 	aliasRepo := database.NewActressAliasRepository(db)
 	err = aliasRepo.Create(context.TODO(), &models.ActressAlias{
 		AliasName:     "Yui Hatano",

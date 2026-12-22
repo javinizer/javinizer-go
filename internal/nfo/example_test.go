@@ -14,7 +14,6 @@ import (
 
 // ExampleGenerator_Generate demonstrates how to generate an NFO file
 func ExampleGenerator_Generate() {
-	// Create a movie with metadata
 	releaseDate := time.Date(2020, 9, 13, 0, 0, 0, 0, time.UTC)
 	movie := &models.Movie{
 		ID:          "IPX-535",

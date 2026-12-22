@@ -213,7 +213,6 @@ func TestRunList_WithTokenLastUsedAt(t *testing.T) {
 	tokens, err := repo.ListActive(context.Background())
 	require.NoError(t, err)
 	require.NotEmpty(t, tokens)
-	// Update last_used_at via direct DB call
 	require.NoError(t, db.DB.Exec("UPDATE api_tokens SET last_used_at = datetime('now') WHERE id = ?", tokens[0].ID).Error)
 
 	// List with text output — should show a date instead of "never"
@@ -282,8 +281,6 @@ func TestRunList_LongNameTruncation(t *testing.T) {
 	assert.Contains(t, buf.String(), "...")
 }
 
-// --- printJSON error path (line 337) ---
-
 func TestPrintJSON_MarshalError(t *testing.T) {
 	cmd := &cobra.Command{}
 	buf := new(bytes.Buffer)
@@ -318,8 +315,6 @@ func TestRunRevoke_ByIDWithPrefixFallback(t *testing.T) {
 	assert.NotEmpty(t, result.Prefix)
 }
 
-// --- runCreate error return path (line 113) ---
-
 func TestRunCreate_RunCreateErrorPropagated(t *testing.T) {
 	cmd := newCreateCommand()
 	// Invalid config will cause RunCreate to return error
@@ -328,8 +323,6 @@ func TestRunCreate_RunCreateErrorPropagated(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- runRevoke error return path (line 228) ---
-
 func TestRunRevoke_RunRevokeErrorPropagated(t *testing.T) {
 	revokeCmd := newRevokeCommand()
 	// Invalid config will cause RunRevoke to return error
@@ -337,8 +330,6 @@ func TestRunRevoke_RunRevokeErrorPropagated(t *testing.T) {
 	err := runRevoke(revokeCmd, configPath, "some-id")
 	assert.Error(t, err)
 }
-
-// --- runList error return path (line 288) ---
 
 func TestRunList_RunListErrorPropagated(t *testing.T) {
 	listCmd := newListCommand()
@@ -450,8 +441,6 @@ func TestRunRevoke_RevokNotFoundByUUID(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// --- Verify RunRevoke with prefix but <8 chars after jv_ ---
-
 func TestRunRevoke_PrefixExactly7CharsAfterJV(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -460,8 +449,6 @@ func TestRunRevoke_PrefixExactly7CharsAfterJV(t *testing.T) {
 	assert.Nil(t, result)
 	assert.Contains(t, err.Error(), "prefix too short")
 }
-
-// --- Verify RunList with entries having LastUsedAt nil (shows "never") ---
 
 func TestRunList_NeverUsedOutput(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -486,8 +473,6 @@ func TestRunList_NeverUsedOutput(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, buf.String(), "never")
 }
-
-// --- errorWriter is a writer that always returns an error ---
 
 type errorWriter struct{}
 
@@ -523,8 +508,6 @@ func TestRunRevoke_TextOutputWriteError(t *testing.T) {
 	err = runRevoke(revokeCmd, configPath, createResult.ID)
 	assert.Error(t, err)
 }
-
-// --- runList with error writer (lines 303, 327) ---
 
 func TestRunList_TabwriterWriteError(t *testing.T) {
 	configPath := setupMissTestDB(t)

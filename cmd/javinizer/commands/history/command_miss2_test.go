@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- runHistoryList with operation filter (line 93) ---
-
 func TestRunHistoryList_FilterByOperation_Miss2(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
 	defer db.Close()
@@ -23,7 +21,6 @@ func TestRunHistoryList_FilterByOperation_Miss2(t *testing.T) {
 	repo := database.NewHistoryRepository(db)
 	ctx := context.Background()
 
-	// Create records with different operations
 	require.NoError(t, repo.Create(ctx, &models.History{
 		MovieID:   "OP-001",
 		Operation: models.HistoryOpScrape,
@@ -50,8 +47,6 @@ func TestRunHistoryList_FilterByOperation_Miss2(t *testing.T) {
 
 	assert.Contains(t, output, "OP-001")
 }
-
-// --- runHistoryList with status filter (line 95) ---
 
 func TestRunHistoryList_FilterByStatus_Miss2(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
@@ -87,8 +82,6 @@ func TestRunHistoryList_FilterByStatus_Miss2(t *testing.T) {
 
 	assert.Contains(t, output, "ST-002")
 }
-
-// --- runHistoryList with no records (line 99) ---
 
 func TestRunHistoryList_NoRecords(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
@@ -357,8 +350,6 @@ func TestRunHistoryMovie_WithMetadataNonEmpty(t *testing.T) {
 	assert.Contains(t, output, "Metadata:")
 }
 
-// --- runHistoryListBatch with no operations (line 370) ---
-
 func TestRunHistoryListBatch_NoOperations_Miss2(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
 	defer db.Close()
@@ -386,8 +377,6 @@ func TestRunHistoryListBatch_NoOperations_Miss2(t *testing.T) {
 
 	assert.Contains(t, output, "No operations found for this batch")
 }
-
-// --- runHistoryListBatch with completed job (status icon) ---
 
 func TestRunHistoryListBatch_CompletedJob(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
@@ -420,8 +409,6 @@ func TestRunHistoryListBatch_CompletedJob(t *testing.T) {
 	assert.Contains(t, output, "✅")
 }
 
-// --- runHistoryListBatch not found (line 330) ---
-
 func TestRunHistoryListBatch_BatchNotFound_Miss2(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
 	defer db.Close()
@@ -437,8 +424,6 @@ func TestRunHistoryListBatch_BatchNotFound_Miss2(t *testing.T) {
 	assert.Contains(t, err.Error(), "batch job not found")
 }
 
-// --- percentage function (line 393) ---
-
 func TestPercentage_ZeroTotal(t *testing.T) {
 	result := percentage(5, 0)
 	assert.Equal(t, 0.0, result)
@@ -448,8 +433,6 @@ func TestPercentage_NonZeroTotal(t *testing.T) {
 	result := percentage(25, 100)
 	assert.InDelta(t, 25.0, result, 0.01)
 }
-
-// --- truncatePath function (line 388) ---
 
 func TestTruncatePath_ShortPath(t *testing.T) {
 	result := truncatePath("/short/path.mp4", 47)
@@ -463,15 +446,12 @@ func TestTruncatePath_LongPath(t *testing.T) {
 	assert.Contains(t, result, "...")
 }
 
-// --- runHistoryClean with no records to delete ---
-
 func TestRunHistoryClean_NoOldRecords(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	repo := database.NewHistoryRepository(db)
 	ctx := context.Background()
-	// Create a very recent record
 	require.NoError(t, repo.Create(ctx, &models.History{
 		MovieID:   "RECENT-001",
 		Operation: models.HistoryOpScrape,

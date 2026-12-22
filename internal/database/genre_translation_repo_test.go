@@ -52,7 +52,6 @@ func TestGenreTranslationRepository(t *testing.T) {
 		// Verify ID remains the same (dedup by genre_id+language)
 		assert.Equal(t, originalID, translation.ID)
 
-		// Verify update
 		found, err := repo.FindByGenreAndLanguage(context.TODO(), genre.ID, "zh")
 		require.NoError(t, err)
 		assert.Equal(t, "动作片", found.Name)
@@ -81,7 +80,6 @@ func TestGenreTranslationRepository(t *testing.T) {
 	})
 
 	t.Run("FindAllByGenre", func(t *testing.T) {
-		// Create a new genre with multiple translations
 		genre2, err := genreRepo.FindOrCreate(context.TODO(), "Comedy")
 		require.NoError(t, err)
 
@@ -101,7 +99,6 @@ func TestGenreTranslationRepository(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, results, 3)
 
-		// Verify languages
 		languages := make(map[string]bool)
 		for _, r := range results {
 			languages[r.Language] = true
@@ -133,11 +130,9 @@ func TestGenreTranslationRepository(t *testing.T) {
 		err = repo.Upsert(context.TODO(), translation)
 		require.NoError(t, err)
 
-		// Delete
 		err = repo.Delete(context.TODO(), genre4.ID, "de")
 		require.NoError(t, err)
 
-		// Verify deletion
 		_, err = repo.FindByGenreAndLanguage(context.TODO(), genre4.ID, "de")
 		assert.Error(t, err)
 	})
@@ -206,7 +201,6 @@ func TestGenreTranslationRepository(t *testing.T) {
 		err = repo.Upsert(context.TODO(), trans2)
 		require.NoError(t, err)
 
-		// Verify each genre has its own translation
 		found1, err := repo.FindByGenreAndLanguage(context.TODO(), genreA.ID, "en")
 		require.NoError(t, err)
 		assert.Equal(t, "Science Fiction", found1.Name)

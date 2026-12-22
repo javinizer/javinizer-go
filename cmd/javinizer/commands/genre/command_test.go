@@ -29,7 +29,6 @@ func setupGenreTestDB(t *testing.T) (configPath string, dbPath string) {
 	err := os.MkdirAll(filepath.Dir(dbPath), 0755)
 	require.NoError(t, err)
 
-	// Create test config
 	testCfg := config.DefaultConfig(nil, nil)
 	testCfg.Database.DSN = dbPath
 	configPath = filepath.Join(tmpDir, "config.yaml")
@@ -52,14 +51,12 @@ func setupGenreTestDB(t *testing.T) (configPath string, dbPath string) {
 func TestRunGenreAdd_Success(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := genre.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Execute the genre add subcommand
 	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
 
 	stdout, _ := testutil.CaptureOutput(t, func() {
@@ -67,12 +64,10 @@ func TestRunGenreAdd_Success(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Verify success message
 	assert.Contains(t, stdout, "Genre replacement added")
 	assert.Contains(t, stdout, "ドラマ")
 	assert.Contains(t, stdout, "Drama")
 
-	// Verify in database
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
@@ -91,14 +86,12 @@ func TestRunGenreAdd_Success(t *testing.T) {
 func TestRunGenreAdd_MultipleReplacements(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := genre.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Add first replacement
 	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
 	stdout1, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
@@ -112,7 +105,6 @@ func TestRunGenreAdd_MultipleReplacements(t *testing.T) {
 	cmd2 := genre.NewCommand()
 	rootCmd2.AddCommand(cmd2)
 
-	// Add second replacement
 	rootCmd2.SetArgs([]string{"genre", "add", "アクション", "Action"})
 	stdout2, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
@@ -126,7 +118,6 @@ func TestRunGenreAdd_MultipleReplacements(t *testing.T) {
 	cmd3 := genre.NewCommand()
 	rootCmd3.AddCommand(cmd3)
 
-	// Add third replacement
 	rootCmd3.SetArgs([]string{"genre", "add", "コメディ", "Comedy"})
 	stdout3, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd3.Execute()
@@ -134,7 +125,6 @@ func TestRunGenreAdd_MultipleReplacements(t *testing.T) {
 	})
 	assert.Contains(t, stdout3, "Genre replacement added")
 
-	// Verify all in database
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
@@ -148,7 +138,6 @@ func TestRunGenreAdd_MultipleReplacements(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, len(replacements))
 
-	// Verify specific entries
 	originalToReplacement := make(map[string]string)
 	for _, r := range replacements {
 		originalToReplacement[r.Original] = r.Replacement
@@ -163,14 +152,12 @@ func TestRunGenreAdd_MultipleReplacements(t *testing.T) {
 func TestRunGenreAdd_Duplicate(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := genre.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Add first time
 	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
 	stdout1, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
@@ -192,7 +179,6 @@ func TestRunGenreAdd_Duplicate(t *testing.T) {
 	})
 	assert.Contains(t, stdout2, "Genre replacement added")
 
-	// Verify updated in database
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
@@ -215,7 +201,6 @@ func TestRunGenreAdd_Duplicate(t *testing.T) {
 func TestRunGenreList_Success(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
 
-	// Add some test data first
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := genre.NewCommand()
@@ -250,7 +235,6 @@ func TestRunGenreList_Success(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Verify output format
 	assert.Contains(t, stdout, "=== Genre Replacements ===")
 	assert.Contains(t, stdout, "Original")
 	assert.Contains(t, stdout, "Replacement")
@@ -265,14 +249,12 @@ func TestRunGenreList_Success(t *testing.T) {
 func TestRunGenreList_Empty(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := genre.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Execute the genre list subcommand
 	rootCmd.SetArgs([]string{"genre", "list"})
 
 	stdout, _ := testutil.CaptureOutput(t, func() {
@@ -280,7 +262,6 @@ func TestRunGenreList_Empty(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Verify empty message
 	assert.Contains(t, stdout, "No genre replacements configured")
 	assert.NotContains(t, stdout, "===")
 	assert.NotContains(t, stdout, "Total:")
@@ -290,7 +271,6 @@ func TestRunGenreList_Empty(t *testing.T) {
 func TestRunGenreRemove_Success(t *testing.T) {
 	configPath, _ := setupGenreTestDB(t)
 
-	// Add a replacement first
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := genre.NewCommand()
@@ -302,7 +282,6 @@ func TestRunGenreRemove_Success(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Verify it exists
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
@@ -313,7 +292,6 @@ func TestRunGenreRemove_Success(t *testing.T) {
 	err = db.DB.Where("original = ?", "ドラマ").First(&replacement).Error
 	require.NoError(t, err)
 
-	// Remove it
 	rootCmd2 := &cobra.Command{Use: "root"}
 	rootCmd2.PersistentFlags().String("config", configPath, "config file")
 	cmd2 := genre.NewCommand()
@@ -328,7 +306,6 @@ func TestRunGenreRemove_Success(t *testing.T) {
 	assert.Contains(t, stdout, "Genre replacement removed")
 	assert.Contains(t, stdout, "ドラマ")
 
-	// Verify it's gone from database
 	err = db.DB.Where("original = ?", "ドラマ").First(&replacement).Error
 	assert.Error(t, err, "should not find removed replacement")
 }

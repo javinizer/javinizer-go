@@ -11,11 +11,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// ---------------------------------------------------------------------------
-// movie_repo.go miss2 coverage tests
-// Targeting specific uncovered branches from the coverage profile.
-// ---------------------------------------------------------------------------
-
 // Line 22.60-22.85: WithNewEntity closure — called only by BaseRepository
 // FindOrCreate which isn't used for movies. We exercise it indirectly.
 
@@ -65,7 +60,6 @@ func TestMovieRepository_UpsertWithTranslations_ExistingByContentIDWithGenres(t 
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create initial movie with genres and actresses
 	movie := createTestMovie("IPX-EG-001")
 	movie.Genres = []models.Genre{{Name: "Action"}, {Name: "Drama"}}
 	movie.Actresses = []models.Actress{{DMMID: 77001, JapaneseName: "ExistingAct"}}
@@ -102,7 +96,6 @@ func TestMovieRepository_SaveMovieWithAssociations_EnsureGenresError(t *testing.
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create the movie first
 	movie := createTestMovie("IPX-SMA-001")
 	movie.Genres = []models.Genre{{Name: "SmaGenre"}}
 	movie.Actresses = []models.Actress{{DMMID: 78001, JapaneseName: "SmaAct"}}
@@ -133,7 +126,6 @@ func TestMovieRepository_EnsureGenresExistTx_BatchLookup(t *testing.T) {
 	require.NoError(t, db.DB.Create(&g1).Error)
 	require.NoError(t, db.DB.Create(&g2).Error)
 
-	// Lookup existing + create new in the same batch
 	genres := []models.Genre{
 		{Name: "BatchGenre1"},   // existing
 		{Name: "BatchGenre2"},   // existing
@@ -177,7 +169,6 @@ func TestMovieRepository_EnsureActressesExistTx_DMMGroup_RaceRetryMerge(t *testi
 	assert.Equal(t, "http://example.com/dmm_merge.jpg", updated.ThumbURL)
 }
 
-// Lines 298-300: JP group batch lookup error path
 func TestMovieRepository_EnsureActressesExistTx_JPGroup_BatchLookup(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -198,7 +189,6 @@ func TestMovieRepository_EnsureActressesExistTx_JPGroup_BatchLookup(t *testing.T
 	assert.NotZero(t, actresses[1].ID)
 }
 
-// Lines 308-328: JP group race retry create with merge
 func TestMovieRepository_EnsureActressesExistTx_JPGroup_RaceRetryMerge(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -230,7 +220,6 @@ func TestMovieRepository_EnsureActressesExistTx_NameGroup_MergeAndSave(t *testin
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create an actress with FirstName+LastName but no ThumbURL
 	existing := models.Actress{FirstName: "MergeFirst", LastName: "MergeLast"}
 	require.NoError(t, db.DB.Create(&existing).Error)
 
@@ -249,7 +238,6 @@ func TestMovieRepository_EnsureActressesExistTx_NameGroup_MergeAndSave(t *testin
 	assert.Equal(t, "http://example.com/name_merge.jpg", updated.ThumbURL)
 }
 
-// Lines 363-383: name group race retry with various field lookups
 func TestMovieRepository_EnsureActressesExistTx_NameGroup_RaceRetryLookupVariants(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -313,7 +301,6 @@ func TestMovieRepository_EnsureActressesExistTx_NameGroup_RaceRetryLookupVariant
 	})
 }
 
-// Lines 372-383: name group race retry — mergeActressData + save inside race retry
 func TestMovieRepository_EnsureActressesExistTx_NameGroup_RaceRetryMergeSave(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -349,14 +336,11 @@ func TestMovieRepository_EnsureActressesExistTx_NameGroup_RaceRetryMergeSave(t *
 // (Clear actresses, Clear genres, Delete translations errors).
 // These are hard to trigger with SQLite.
 
-// Lines 446.93-448.4: Delete movie_tags error path.
-
 func TestMovieRepository_Delete_WithTagsAndTranslations(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 	tagRepo := NewMovieTagRepository(db)
 
-	// Create movie with genres, actresses, and translations
 	movie := createTestMovie("IPX-DEL-TAG2")
 	movie.Genres = []models.Genre{{Name: "DelTagGenre"}}
 	movie.Actresses = []models.Actress{{DMMID: 85001, JapaneseName: "DelTagAct"}}
@@ -367,11 +351,9 @@ func TestMovieRepository_Delete_WithTagsAndTranslations(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, result.ContentID)
 
-	// Add tags
 	require.NoError(t, tagRepo.AddTag(context.TODO(), result.ContentID, "watched"))
 	require.NoError(t, tagRepo.AddTag(context.TODO(), result.ContentID, "favorite"))
 
-	// Verify tags exist
 	tags, err := tagRepo.GetTagsForMovie(context.TODO(), result.ContentID)
 	require.NoError(t, err)
 	assert.Len(t, tags, 2)
@@ -380,7 +362,6 @@ func TestMovieRepository_Delete_WithTagsAndTranslations(t *testing.T) {
 	err = repo.Delete(context.TODO(), "IPX-DEL-TAG2")
 	require.NoError(t, err)
 
-	// Verify movie is gone
 	_, err = repo.FindByID(context.TODO(), "IPX-DEL-TAG2")
 	require.Error(t, err)
 }
@@ -389,7 +370,6 @@ func TestMovieRepository_Delete_MovieWithNoContentID(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create a movie with a known ContentID
 	movie := createTestMovie("IPX-NO-CID")
 	_, err := repo.UpsertWithTranslations(context.TODO(), movie, nil, nil)
 	require.NoError(t, err)
@@ -410,7 +390,6 @@ func TestMovieRepository_UpsertWithTranslations_DupKeyPath2(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create initial movie
 	movie1 := createTestMovie("IPX-DUP2-001")
 	movie1.Genres = []models.Genre{{Name: "Dup2Genre"}}
 	movie1.Actresses = []models.Actress{{DMMID: 86001, JapaneseName: "Dup2Actress"}}
@@ -467,7 +446,6 @@ func TestMovieRepository_SaveMovieWithAssociations_GenresAndActresses(t *testing
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create initial movie
 	movie := createTestMovie("IPX-SAVE2-001")
 	movie.Genres = []models.Genre{{Name: "Save2Genre"}}
 	movie.Actresses = []models.Actress{{DMMID: 88001, JapaneseName: "Save2Actress"}}
@@ -671,7 +649,6 @@ func TestMovieRepository_Delete_MovieFoundButContentIDEmpty(t *testing.T) {
 	}
 	require.NoError(t, db.DB.Omit("Actresses", "Genres", "Translations").Create(movie).Error)
 
-	// Update ContentID to empty
 	require.NoError(t, db.DB.Model(&models.Movie{}).Where("id = ?", "EMPTY-CID-DEL").Update("content_id", "").Error)
 
 	// Delete should return nil (early return for empty ContentID)
@@ -893,7 +870,6 @@ func TestMovieRepository_UpsertWithTranslations_FoundByIDNotContentID(t *testing
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create movie with specific ContentID
 	movie := &models.Movie{
 		ContentID:    "foundbyid-cid",
 		ID:           "FOUNDBYID-001",

@@ -226,7 +226,6 @@ func TestAltNameRoleInXML(t *testing.T) {
 
 	xmlStr := string(xmlData)
 
-	// Verify Japanese name in role field
 	assert.True(t, strings.Contains(xmlStr, "<role>波多野結衣</role>"), "XML should contain Japanese name in role")
 	assert.True(t, strings.Contains(xmlStr, "<name>Yui Hatano</name>"), "XML should contain English name")
 }

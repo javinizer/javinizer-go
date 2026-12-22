@@ -158,7 +158,6 @@ func TestGenreReplacementCreation(t *testing.T) {
 			}
 
 			assert.NoError(t, err)
-			// Verify struct fields are populated
 			if !tt.wantErr {
 				assert.NotEmpty(t, gr.Original)
 				assert.NotEmpty(t, gr.Replacement)
@@ -209,7 +208,6 @@ func TestGenreReplacementJSONMarshal(t *testing.T) {
 			err = json.Unmarshal(data, &unmarshaled)
 			require.NoError(t, err)
 
-			// Verify fields match
 			assert.Equal(t, tt.gr.ID, unmarshaled.ID)
 			assert.Equal(t, tt.gr.Original, unmarshaled.Original)
 			assert.Equal(t, tt.gr.Replacement, unmarshaled.Replacement)

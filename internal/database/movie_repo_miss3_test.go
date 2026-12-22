@@ -10,10 +10,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// ---------------------------------------------------------------------------
-// movie_repo.go miss3 coverage: targeted tests for uncovered branches
-// ---------------------------------------------------------------------------
-
 // UpsertWithTranslations: 87.7% → duplicate key path with loadErr != ErrRecordNotFound
 // This exercises the wrapDBErr("find duplicate", ...) branch.
 func TestMiss3_UpsertWithTranslations_DuplicateKeyLoadErr(t *testing.T) {
@@ -46,7 +42,6 @@ func TestMiss3_UpsertWithTranslations_FoundByIDOnly(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create movie with specific ContentID
 	movie := &models.Movie{
 		ContentID:    "foundbyid3-cid",
 		ID:           "FOUNDBYID3-001",
@@ -106,7 +101,6 @@ func TestMiss3_SaveMovieWithAssociations_BothPaths(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create initial movie
 	movie := createTestMovie("IPX-SAVE3-001")
 	movie.Genres = []models.Genre{{Name: "Save3Genre"}}
 	movie.Actresses = []models.Actress{{DMMID: 78001, JapaneseName: "Save3Act"}}
@@ -291,7 +285,6 @@ func TestMiss3_Delete_WithTagsAndTranslations(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, result.ContentID)
 
-	// Add tags
 	require.NoError(t, tagRepo.AddTag(context.TODO(), result.ContentID, "watched"))
 	require.NoError(t, tagRepo.AddTag(context.TODO(), result.ContentID, "favorite"))
 

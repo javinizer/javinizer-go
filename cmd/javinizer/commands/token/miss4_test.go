@@ -105,8 +105,6 @@ func TestMiss4_RunCreate_TextOutputWriteError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- runCreate: fmt.Fprintf error on 2nd write (line 134) ---
-
 func TestMiss4_RunCreate_TextOutputWriteError2(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -119,8 +117,6 @@ func TestMiss4_RunCreate_TextOutputWriteError2(t *testing.T) {
 	err := runCreate(cmd, configPath)
 	assert.Error(t, err)
 }
-
-// --- runCreate: fmt.Fprintf error on 3rd write (line 137) ---
 
 func TestMiss4_RunCreate_TextOutputWriteError3(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -135,8 +131,6 @@ func TestMiss4_RunCreate_TextOutputWriteError3(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- runCreate: fmt.Fprintf error on 4th write (line 140) ---
-
 func TestMiss4_RunCreate_TextOutputWriteError4(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -149,8 +143,6 @@ func TestMiss4_RunCreate_TextOutputWriteError4(t *testing.T) {
 	err := runCreate(cmd, configPath)
 	assert.Error(t, err)
 }
-
-// --- runCreate: fmt.Fprintf error on later writes ---
 
 func TestMiss4_RunCreate_TextOutputWriteError5(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -307,8 +299,6 @@ func TestMiss4_RunList_TabwriterWriteError2(t *testing.T) {
 	err = runList(cmd, configPath)
 	assert.Error(t, err)
 }
-
-// --- runList: name truncation (> 30 chars, line 303) ---
 
 func TestMiss4_RunList_LongNameTruncation(t *testing.T) {
 	configPath := setupMissTestDB(t)

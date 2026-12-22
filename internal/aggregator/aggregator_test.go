@@ -268,7 +268,6 @@ func TestGenreFilteringIntegration(t *testing.T) {
 		t.Errorf("Expected 3 compiled regex patterns, got %d", len(gp.ignoreGenreRegexes))
 	}
 
-	// Test genres that should be filtered
 	shouldFilter := []string{
 		"Featured Actress", // Matches ^Featured
 		"HD mosaic",        // Matches .*mosaic.*
@@ -284,7 +283,6 @@ func TestGenreFilteringIntegration(t *testing.T) {
 		}
 	}
 
-	// Test genres that should NOT be filtered
 	shouldKeep := []string{
 		"Beautiful Girl",
 		"Blowjob",
@@ -301,14 +299,12 @@ func TestGenreFilteringIntegration(t *testing.T) {
 }
 
 func TestGenreAutoAdd(t *testing.T) {
-	// Create a temporary database
 	db, err := database.New(&database.Config{Type: "sqlite", DSN: ":memory:"})
 	if err != nil {
 		t.Fatalf("Failed to create database: %v", err)
 	}
 	defer func() { _ = db.Close() }()
 
-	// Run migrations
 	if err := db.RunMigrationsOnStartup(context.Background()); err != nil {
 		t.Fatalf("Failed to migrate database: %v", err)
 	}
@@ -782,7 +778,6 @@ func TestRequiredFieldsValidationAliases(t *testing.T) {
 
 	for fieldName, aliases := range aliasGroups {
 		t.Run(fieldName, func(t *testing.T) {
-			// Create a movie with the field missing
 			movie := &models.ScraperResult{
 				Source: "r18dev",
 				ID:     "IPX-001",
@@ -1040,7 +1035,6 @@ func TestAggregateConcurrentCacheAccess(t *testing.T) {
 					if genre.Name == "Drama" {
 						foundDrama = true
 					}
-					// Verify ignored genres were filtered
 					if genre.Name == "Sample" || genre.Name == "Featured Actress" {
 						t.Errorf("Goroutine %d: Found ignored genre: %s", iteration, genre.Name)
 					}
@@ -1457,7 +1451,6 @@ func TestAggregateConcurrencySameID(t *testing.T) {
 
 	releaseDate := time.Date(2021, 1, 8, 0, 0, 0, 0, time.UTC)
 
-	// Create consistent test data
 	createResults := func() []*models.ScraperResult {
 		return []*models.ScraperResult{
 			{
@@ -1489,7 +1482,6 @@ func TestAggregateConcurrencySameID(t *testing.T) {
 
 		results := make(chan result, numGoroutines)
 
-		// Start all goroutines simultaneously
 		for i := 0; i < numGoroutines; i++ {
 			go func() {
 				movie, _, err := agg.Aggregate(createResults())
@@ -1506,7 +1498,6 @@ func TestAggregateConcurrencySameID(t *testing.T) {
 			movies = append(movies, res.movie)
 		}
 
-		// Verify all results are consistent
 		firstMovie := movies[0]
 		for i, movie := range movies {
 			assert.Equal(t, firstMovie.ID, movie.ID, "Goroutine %d: Inconsistent ID", i)
@@ -1649,7 +1640,6 @@ func BenchmarkAggregateBatch(b *testing.B) {
 
 	releaseDate := time.Date(2021, 1, 8, 0, 0, 0, 0, time.UTC)
 
-	// Test different batch sizes
 	benchmarks := []struct {
 		name  string
 		count int
@@ -1721,7 +1711,6 @@ func TestAggregateAllScrapersEmptyResults(t *testing.T) {
 		require.NoError(t, err, "Aggregator accepts empty results and lets caller validate")
 		require.NotNil(t, movie)
 
-		// Verify all fields are empty/zero
 		assert.Equal(t, "", movie.ID, "Empty ID from empty results")
 		assert.Equal(t, "", movie.Title, "Empty title from empty results")
 		assert.Equal(t, "", movie.Description, "Empty description from empty results")
@@ -1857,7 +1846,6 @@ func TestAggregateConcurrentCacheReload(t *testing.T) {
 
 		results := make(chan error, numAggregations+numReloads)
 
-		// Create consistent test data
 		createResults := func(id string) []*models.ScraperResult {
 			return []*models.ScraperResult{
 				{
@@ -1879,7 +1867,6 @@ func TestAggregateConcurrentCacheReload(t *testing.T) {
 			}
 		}
 
-		// Start multiple aggregations
 		for i := 0; i < numAggregations; i++ {
 			go func(idx int) {
 				movieID := fmt.Sprintf("IPX-%03d", idx+1)
@@ -2201,7 +2188,6 @@ func TestApplyWordReplacement(t *testing.T) {
 		},
 	}
 
-	// Test WordProcessor directly
 	wp := newWordProcessorWithCache(MetadataConfigFromApp(&cfg.Metadata), nil, map[string]string{"foo": "bar", "baz": "qux"})
 
 	assert.Equal(t, "bar qux", wp.Apply("foo baz"))
