@@ -11,7 +11,7 @@ export interface FileInfo {
 export interface ScanRequest {
 	path: string;
 	recursive: boolean;
-	filter?: string; // Filter folder/file names (case-insensitive substring match)
+	filter?: string;
 	profile_id?: string;
 }
 
@@ -69,21 +69,20 @@ export type TranslationWarningCode =
 	| 'degraded'
 	| 'unknown';
 
-export interface ScrapeResponse {
-	offline_evidence?: OfflineEvidenceReport;
-	cached?: boolean;
-	movie: Movie;
-	sources_used?: number;
-	errors?: string[];
+interface TranslationWarningMeta {
 	translation_warning?: string;
 	translation_warning_code?: TranslationWarningCode;
 }
 
-export interface ScrapeMovieResult {
+export interface ScrapeMovieResult extends TranslationWarningMeta {
 	offline_evidence?: OfflineEvidenceReport;
 	movie: Movie;
-	translation_warning?: string;
-	translation_warning_code?: TranslationWarningCode;
+}
+
+export interface ScrapeResponse extends ScrapeMovieResult {
+	cached?: boolean;
+	sources_used?: number;
+	errors?: string[];
 }
 
 export type OperationMode =
@@ -168,7 +167,15 @@ export interface EffectiveApplyPlan {
 	merge_override: 'none' | 'force-overwrite' | 'preserve-nfo';
 }
 
-export interface BatchScrapeRequest {
+type RequestScalarMergeStrategy = ScalarMergeStrategy | 'merge-arrays';
+
+interface MergeStrategyOptions {
+	preset?: MergePreset;
+	scalar_strategy?: RequestScalarMergeStrategy;
+	array_strategy?: ArrayMergeStrategy;
+}
+
+export interface BatchScrapeRequest extends MergeStrategyOptions {
 	show_offline_evidence?: boolean;
 	files: string[];
 	strict: boolean;
@@ -176,16 +183,8 @@ export interface BatchScrapeRequest {
 	destination?: string;
 	update?: boolean;
 	selected_scrapers?: string[];
-	preset?: 'conservative' | 'gap-fill' | 'aggressive'; // Merge strategy preset (overrides scalar/array)
-	scalar_strategy?:
-		| 'prefer-nfo'
-		| 'prefer-scraper'
-		| 'preserve-existing'
-		| 'fill-missing-only'
-		| 'merge-arrays';
-	array_strategy?: 'merge' | 'replace';
-	operation_mode?: OperationMode; // Per-request override of config operation_mode
-	manual_inputs?: Record<string, string>; // Per-file manual input override keyed by file path; an ID scrapes as that ID (bypasses matcher), a URL scrapes with URL-compatible scrapers
+	operation_mode?: OperationMode;
+	manual_inputs?: Record<string, string>;
 	apply_plan?: BatchApplyPlan;
 	profile_id?: string;
 }
@@ -215,7 +214,22 @@ export interface CropBounds {
 	source_fingerprint?: string;
 }
 
-export interface PosterCropResponse {
+interface RevisionMeta {
+	revision?: number;
+	revisions?: Record<string, number>;
+}
+
+interface PosterRevisionMeta extends RevisionMeta {
+	poster_revision?: number;
+	poster_fingerprint?: string;
+}
+
+interface FieldSourcesMeta extends RevisionMeta {
+	field_sources?: Record<string, string>;
+	actress_sources?: Record<string, string>;
+}
+
+export interface PosterCropResponse extends PosterRevisionMeta {
 	cropped_poster_url: string;
 	poster_crop_bounds: CropBounds | null;
 	poster_crop_source_full: boolean;
@@ -223,23 +237,15 @@ export interface PosterCropResponse {
 	original_poster_url?: string;
 	original_cropped_poster_url?: string;
 	original_should_crop_poster?: boolean | null;
-	revision?: number;
-	revisions?: Record<string, number>;
-	poster_revision?: number;
-	poster_fingerprint?: string;
 }
 
 export interface PosterFromURLRequest {
 	url: string;
 }
 
-export interface PosterFromURLResponse {
+export interface PosterFromURLResponse extends PosterRevisionMeta {
 	cropped_poster_url: string;
 	poster_url: string;
-	revision?: number;
-	revisions?: Record<string, number>;
-	poster_revision?: number;
-	poster_fingerprint?: string;
 }
 
 export interface ScraperRating {
@@ -253,6 +259,15 @@ export interface ActressInfo {
 	last_name?: string;
 	japanese_name?: string;
 	thumb_url?: string;
+}
+
+interface MediaTextFields {
+	original_title?: string;
+	description?: string;
+	director?: string;
+	maker?: string;
+	label?: string;
+	series?: string;
 }
 
 export interface CastNameProvenance {
@@ -276,21 +291,15 @@ export interface SaveActressNameOverrideRequest extends ActressNameOverride {
 	expected_rule: ActressNameOverride | null;
 }
 
-export interface ScraperResult {
+export interface ScraperResult extends MediaTextFields {
 	source?: string;
 	source_url?: string;
 	language?: string;
 	id?: string;
 	content_id?: string;
 	title?: string;
-	original_title?: string;
-	description?: string;
 	release_date?: string;
 	runtime?: number;
-	director?: string;
-	maker?: string;
-	label?: string;
-	series?: string;
 	rating?: ScraperRating;
 	actresses?: ActressInfo[];
 	cast_name_provenance?: (CastNameProvenance | null)[];
@@ -333,53 +342,27 @@ export interface FieldOverrideRequest {
 	source: string;
 }
 
-export interface FieldOverrideResponse {
+export interface FieldOverrideResponse extends FieldSourcesMeta {
 	movie?: Movie;
-	field_sources?: Record<string, string>;
-	actress_sources?: Record<string, string>;
-	revision?: number;
-	revisions?: Record<string, number>;
 }
 
-export interface BatchRescrapeRequest {
+export interface BatchRescrapeRequest extends MergeStrategyOptions {
 	show_offline_evidence?: boolean;
 	force?: boolean;
 	selected_scrapers?: string[];
 	manual_search_input?: string;
-	preset?: 'conservative' | 'gap-fill' | 'aggressive'; // Merge strategy preset (overrides scalar/array)
-	scalar_strategy?:
-		| 'prefer-nfo'
-		| 'prefer-scraper'
-		| 'preserve-existing'
-		| 'fill-missing-only'
-		| 'merge-arrays';
-	array_strategy?: 'merge' | 'replace';
 }
 
-export interface BatchRescrapeResponse {
+export interface BatchRescrapeResponse extends FieldSourcesMeta, TranslationWarningMeta {
 	offline_evidence?: OfflineEvidenceReport;
 	movie: Movie;
-	field_sources?: Record<string, string>;
-	actress_sources?: Record<string, string>;
-	translation_warning?: string;
-	translation_warning_code?: TranslationWarningCode;
-	revision?: number;
-	revisions?: Record<string, number>;
 }
 
-export interface BulkRescrapeRequest {
+export interface BulkRescrapeRequest extends MergeStrategyOptions {
 	show_offline_evidence?: boolean;
 	movie_ids: string[];
 	selected_scrapers?: string[];
 	force?: boolean;
-	preset?: 'conservative' | 'gap-fill' | 'aggressive';
-	scalar_strategy?:
-		| 'prefer-nfo'
-		| 'prefer-scraper'
-		| 'preserve-existing'
-		| 'fill-missing-only'
-		| 'merge-arrays';
-	array_strategy?: 'merge' | 'replace';
 }
 
 export interface BulkRescrapeMovieResult {
@@ -427,7 +410,7 @@ export type FileResultErrorCode =
 	| 'credit_conflict'
 	| 'credit_status_unavailable';
 
-export interface FileResult {
+export interface FileResult extends TranslationWarningMeta {
 	offline_evidence?: OfflineEvidenceReport;
 	recovery_warning?: string;
 	video_collision?: { code: string; collision: VideoCollision };
@@ -440,8 +423,6 @@ export interface FileResult {
 	error?: string;
 	error_code?: FileResultErrorCode;
 	error_scrapers?: string[];
-	translation_warning?: string;
-	translation_warning_code?: TranslationWarningCode;
 	field_sources?: Record<string, string>;
 	actress_sources?: Record<string, string>;
 	movie?: Movie;
@@ -452,8 +433,7 @@ export interface FileResult {
 	part_suffix: string;
 }
 
-export interface BatchJobResponse {
-	browse_source_path?: string;
+interface BatchJobSummaryFields {
 	id: string;
 	status: string;
 	total_files: number;
@@ -461,14 +441,18 @@ export interface BatchJobResponse {
 	failed: number;
 	operation_count: number;
 	reverted_count: number;
-	noop_count: number;
-	excluded: Record<string, boolean>;
 	progress: number;
 	destination: string;
-	results: Record<string, FileResult>;
-	files?: string[];
 	started_at: string;
 	completed_at?: string;
+}
+
+export interface BatchJobResponse extends BatchJobSummaryFields {
+	browse_source_path?: string;
+	noop_count: number;
+	excluded: Record<string, boolean>;
+	results: Record<string, FileResult>;
+	files?: string[];
 	apply_generation?: number;
 	operation_mode_override?: string;
 	update: boolean;
@@ -510,12 +494,18 @@ export interface GenreReplacement {
 	updated_at: string;
 }
 
-export interface GenreReplacementListResponse {
-	replacements: GenreReplacement[];
-	count: number;
+interface PaginationMeta {
 	total: number;
 	limit: number;
 	offset: number;
+}
+
+interface CountedPaginationMeta extends PaginationMeta {
+	count: number;
+}
+
+export interface GenreReplacementListResponse extends CountedPaginationMeta {
+	replacements: GenreReplacement[];
 }
 
 export interface GenreReplacementCreateRequest {
@@ -549,37 +539,25 @@ export interface WordReplacement extends GenreReplacement {
 	match_mode?: WordMatchMode;
 }
 
-export interface WordReplacementListResponse {
+export interface WordReplacementListResponse extends CountedPaginationMeta {
 	replacements: WordReplacement[];
-	count: number;
-	total: number;
-	limit: number;
-	offset: number;
 }
 
-export interface WordReplacementCreateRequest {
-	original: string;
-	replacement: string;
+export interface WordReplacementCreateRequest extends GenreReplacementCreateRequest {
 	match_mode?: WordMatchMode;
 }
 
 export type WordReplacementUpdateRequest = WordReplacementCreateRequest;
 
-export interface Movie {
+export interface Movie extends MediaTextFields {
 	id: string;
 	code?: string;
 	content_id?: string;
 	title: string;
 	display_title?: string;
-	original_title?: string;
-	description?: string;
 	release_date?: string;
 	release_year?: number;
 	runtime?: number;
-	director?: string;
-	maker?: string;
-	label?: string;
-	series?: string;
 	rating_score?: number;
 	rating_votes?: number;
 	genres?: Genre[];
@@ -608,30 +586,18 @@ export interface Movie {
 	updated_at?: string;
 }
 
-export interface MovieTranslation {
+export interface MovieTranslation extends MediaTextFields {
 	id?: number;
 	movie_id?: string;
 	language?: string;
 	title?: string;
-	original_title?: string;
-	description?: string;
-	director?: string;
-	maker?: string;
-	label?: string;
-	series?: string;
 	source_name?: string;
 	created_at?: string;
 	updated_at?: string;
 }
 
-export interface Actress {
+export interface Actress extends ActressUpsertRequest {
 	id?: number;
-	dmm_id?: number;
-	first_name?: string;
-	last_name?: string;
-	japanese_name?: string;
-	thumb_url?: string;
-	aliases?: string;
 	verified?: boolean;
 	origin?: string;
 	name_key?: string;
@@ -715,29 +681,18 @@ export interface ActressListParams {
 	sort_order?: 'asc' | 'desc';
 }
 
-export interface ActressListResponse {
+export interface ActressListResponse extends CountedPaginationMeta {
 	actresses: Actress[];
-	count: number;
-	total: number;
-	limit: number;
-	offset: number;
 }
 
-export interface ActressUpsertRequest {
-	dmm_id?: number;
-	first_name?: string;
-	last_name?: string;
-	japanese_name?: string;
-	thumb_url?: string;
+export interface ActressUpsertRequest extends ActressInfo {
 	aliases?: string;
 }
 
-export interface CandidatePromotionRequest {
-	first_name?: string;
-	last_name?: string;
-	japanese_name?: string;
-	thumb_url?: string;
-}
+export type CandidatePromotionRequest = Pick<
+	ActressUpsertRequest,
+	'first_name' | 'last_name' | 'japanese_name' | 'thumb_url'
+>;
 
 export type ActressMergeResolution = 'target' | 'source';
 export type ActressMergePolicy = 'fill_empty' | 'preserve_target';
@@ -775,12 +730,7 @@ export interface ActressMergePreviewResponse {
 	default_resolutions: Record<string, ActressMergeResolution>;
 }
 
-export interface ActressMergeRequest {
-	target_id: number;
-	source_id: number;
-	policy?: ActressMergePolicy;
-	resolutions?: Record<string, ActressMergeResolution>;
-}
+export type ActressMergeRequest = ActressMergePreviewRequest;
 
 export interface ActressMergeResponse {
 	merged_actress: Actress;
@@ -818,29 +768,18 @@ export interface HealthResponse {
 	build_date?: string;
 }
 
-export interface UpdateRequest {
+export interface UpdateRequest extends MergeStrategyOptions {
 	expected_apply_generation?: number;
 	overrides?: ReviewApplyOverrides;
 	force_overwrite?: boolean;
 	overwrite_existing_media?: boolean;
 	preserve_nfo?: boolean;
-	preset?: 'conservative' | 'gap-fill' | 'aggressive';
-	scalar_strategy?:
-		| 'prefer-nfo'
-		| 'prefer-scraper'
-		| 'preserve-existing'
-		| 'fill-missing-only'
-		| 'merge-arrays';
-	array_strategy?: 'merge' | 'replace';
 	skip_nfo?: boolean;
 	skip_download?: boolean;
 	retry_file_paths?: string[];
 }
 
-export interface OrganizeRequest {
-	video_collision_policy?: VideoCollisionPolicy;
-	video_collision_decisions?: Record<string, VideoCollisionDecision>;
-	expected_apply_generation?: number;
+interface BaseOrganizeParams {
 	overrides?: ReviewApplyOverrides;
 	destination: string;
 	copy_only?: boolean;
@@ -848,6 +787,12 @@ export interface OrganizeRequest {
 	operation_mode?: OperationMode;
 	skip_nfo?: boolean;
 	skip_download?: boolean;
+}
+
+export interface OrganizeRequest extends BaseOrganizeParams {
+	video_collision_policy?: VideoCollisionPolicy;
+	video_collision_decisions?: Record<string, VideoCollisionDecision>;
+	expected_apply_generation?: number;
 	retry_file_paths?: string[];
 }
 
@@ -856,14 +801,7 @@ export interface OrganizeResponse {
 	apply_generation?: number;
 }
 
-export interface OrganizePreviewRequest {
-	overrides?: ReviewApplyOverrides;
-	destination: string;
-	copy_only?: boolean;
-	link_mode?: 'hard' | 'soft';
-	operation_mode?: OperationMode;
-	skip_nfo?: boolean;
-	skip_download?: boolean;
+export interface OrganizePreviewRequest extends BaseOrganizeParams {
 	movie?: Movie;
 }
 
@@ -871,17 +809,17 @@ export interface OrganizePreviewResponse {
 	video_collisions?: VideoCollision[];
 	folder_name: string;
 	file_name: string;
-	subfolder_path?: string; // Subfolder hierarchy relative to destination (e.g. "Studio/2025")
+	subfolder_path?: string;
 	full_path: string;
-	video_files?: string[]; // For multi-part files: all video file paths
-	nfo_path?: string; // Single NFO (backward compatibility) - empty if NFO disabled
-	nfo_paths?: string[]; // For per_file=true multi-part: all NFO file paths
-	poster_path?: string; // Empty if cover/poster download disabled
-	fanart_path?: string; // Empty if fanart download disabled
-	extrafanart_path?: string; // Empty if extrafanart download disabled
-	screenshots?: string[]; // Empty if extrafanart download disabled
-	trailer_path?: string; // Empty if trailer download disabled or no trailer URL
-	source_path?: string; // Original file path (for in-place modes)
+	video_files?: string[];
+	nfo_path?: string;
+	nfo_paths?: string[];
+	poster_path?: string;
+	fanart_path?: string;
+	extrafanart_path?: string;
+	screenshots?: string[];
+	trailer_path?: string;
+	source_path?: string;
 	operation_mode?: string;
 	effective_apply?: EffectiveApplyPlan;
 }
@@ -898,12 +836,12 @@ export interface ScraperOption {
 	key: string;
 	label: string;
 	description: string;
-	type: string; // 'boolean', 'string', 'number', etc.
+	type: string;
 	default?: string | number | boolean;
-	min?: number; // For number type
-	max?: number; // For number type
-	unit?: string; // For number type (e.g., 'seconds', 'MB')
-	choices?: { value: string; label: string }[]; // For select type
+	min?: number;
+	max?: number;
+	unit?: string;
+	choices?: { value: string; label: string }[];
 }
 
 export interface ScraperInfo {
@@ -1127,11 +1065,7 @@ export interface TranslationFieldsConfig extends TranslationFieldsOverride {
 	[key: string]: boolean | undefined;
 }
 
-export interface OpenAITranslationConfig {
-	base_url?: string;
-	api_key?: string;
-	model?: string;
-}
+export type OpenAITranslationConfig = Partial<AnthropicTranslationConfig>;
 
 export interface DeepLTranslationConfig {
 	mode?: string;
@@ -1157,25 +1091,23 @@ export interface TranslationConfig {
 	anthropic?: AnthropicTranslationConfig;
 }
 
-export interface ActressDatabaseConfig {
+interface BaseEnabledConfig {
 	enabled?: boolean;
+}
+
+export interface ActressDatabaseConfig extends BaseEnabledConfig {
 	auto_add?: boolean;
 	convert_alias?: boolean;
 	collision_policy?: string;
 }
 
-export interface GenreReplacementConfig {
-	enabled?: boolean;
+export interface GenreReplacementConfig extends BaseEnabledConfig {
 	auto_add?: boolean;
 }
 
-export interface TagDatabaseConfig {
-	enabled?: boolean;
-}
+export type TagDatabaseConfig = BaseEnabledConfig;
 
-export interface WordReplacementConfig {
-	enabled?: boolean;
-}
+export type WordReplacementConfig = BaseEnabledConfig;
 
 export interface CompletenessTierDefinition {
 	weight: number;
@@ -1390,11 +1322,8 @@ export interface HistoryStats {
 	};
 }
 
-export interface HistoryListResponse {
+export interface HistoryListResponse extends PaginationMeta {
 	records: HistoryRecord[];
-	total: number;
-	limit: number;
-	offset: number;
 }
 
 export interface HistoryListParams {
@@ -1414,19 +1343,8 @@ export interface DeleteHistoryBulkResponse {
 	deleted: number;
 }
 
-export interface JobListItem {
-	id: string;
-	status: string;
-	total_files: number;
-	completed: number;
-	failed: number;
-	operation_count: number;
-	reverted_count: number;
+export interface JobListItem extends BatchJobSummaryFields {
 	noop_count?: number;
-	progress: number;
-	destination: string;
-	started_at: string;
-	completed_at?: string;
 	organized_at?: string;
 	reverted_at?: string;
 	current_phase?: string;
@@ -1550,11 +1468,11 @@ export interface ImportResponse {
 }
 
 export interface GenreReplacementsImportRequest {
-	replacements: { original: string; replacement: string }[];
+	replacements: GenreReplacementCreateRequest[];
 }
 
 export interface WordReplacementsImportRequest {
-	replacements: { original: string; replacement: string; match_mode?: WordMatchMode }[];
+	replacements: WordReplacementCreateRequest[];
 	includeDefaults?: boolean;
 }
 
@@ -1675,16 +1593,8 @@ export interface ProfileOverrides {
 	output?: OutputOverride;
 }
 
-export interface ProfileResponse {
+export interface ProfileResponse extends UpdateProfileRequest {
 	id: string;
-	slug: string;
-	name: string;
-	description: string;
-	source_dir: string;
-	destination_dir: string;
-	default_apply_plan?: BatchApplyPlan | null;
-	selected_scrapers: string[];
-	overrides: ProfileOverrides;
 	overridden_sections: ProfileSectionName[];
 	version: number;
 	created_at: string;

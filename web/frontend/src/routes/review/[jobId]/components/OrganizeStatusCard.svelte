@@ -41,13 +41,14 @@
 		reviewCreditsDisabled = false
 	}: Props = $props();
 
-	const recoveryWarnings = $derived(Array.from(fileStatuses.entries()).filter(([, s]) => s.recovery_warning));
-	const failures = $derived(Array.from(fileStatuses.values()).filter((s) => s.status === 'failed'));
-	const skippedCount = $derived(Array.from(fileStatuses.values()).filter((s) => s.status === 'skipped').length);
-	const successes = $derived(Array.from(fileStatuses.values()).filter((s) => s.status === 'success' || s.status === 'replaced'));
-	const successCount = $derived(
-		fileStatuses.size > 0 ? successes.length : expectedOrganizeFilePaths.length
-	);
+	const statusEntries = $derived(Array.from(fileStatuses.entries()));
+	const recoveryWarnings = $derived(statusEntries.filter(([, s]) => s.recovery_warning));
+	const failedEntries = $derived(statusEntries.filter(([, s]) => s.status === 'failed'));
+	const failures = $derived(failedEntries.map(([, s]) => s));
+	const skippedCount = $derived(statusEntries.filter(([, s]) => s.status === 'skipped').length);
+	const successes = $derived(statusEntries.filter(([, s]) => s.status === 'success' || s.status === 'replaced'));
+	const successCount = $derived(fileStatuses.size > 0 ? successes.length : expectedOrganizeFilePaths.length);
+	const fileName = (path: string) => path.split(/[\\/]/).pop();
 </script>
 
 {#if recoveryWarnings.length > 0}
@@ -55,7 +56,7 @@
 		{#each recoveryWarnings as [filePath, status]}
 			<div role="status" class="flex items-start gap-2 text-sm text-orange-800 dark:text-orange-300">
 				<CircleAlert class="h-5 w-5 shrink-0" />
-				<div><div class="font-medium">{filePath.split(/[\\/]/).pop()}</div>{status.recovery_warning}</div>
+				<div><div class="font-medium">{fileName(filePath)}</div>{status.recovery_warning}</div>
 			</div>
 		{/each}
 	</Card>
@@ -78,9 +79,9 @@
 			</div>
 		</div>
 
-		{#if fileStatuses.size > 0}
+		{#if statusEntries.length > 0}
 			<div class="space-y-2 max-h-64 overflow-y-auto">
-				{#each Array.from(fileStatuses.entries()) as [filePath, status] (filePath)}
+				{#each statusEntries as [filePath, status] (filePath)}
 					<div
 						animate:flip={{ duration: 220, easing: quintOut }}
 						class="flex items-start gap-2 text-sm p-2 rounded {status.status === 'failed' ? 'bg-red-50 dark:bg-red-900/20' : 'bg-green-50 dark:bg-green-900/20'}"
@@ -91,7 +92,7 @@
 							<Check class="h-4 w-4 text-green-600 dark:text-green-400 shrink-0 mt-0.5" />
 						{/if}
 						<div class="flex-1 min-w-0">
-							<div class="font-medium truncate">{filePath.split(/[\\/]/).pop()} · {status.status}</div>
+							<div class="font-medium truncate">{fileName(filePath)} · {status.status}</div>
 							{#if status.error}
 								<div class="text-red-700 dark:text-red-400 text-xs mt-1">{status.error}</div>
 							{/if}
@@ -140,9 +141,9 @@
 
 					<div class="space-y-2 max-h-96 overflow-y-auto">
 						<h4 class="font-medium text-sm">{m.review_failed_files()}</h4>
-						{#each Array.from(fileStatuses.entries()).filter(([_, s]) => s.status === 'failed') as [filePath, status]}
+						{#each failedEntries as [filePath, status]}
 							<div class="bg-red-50 dark:bg-red-900/20 p-3 rounded text-sm">
-								<div class="font-medium">{filePath.split(/[\\/]/).pop()}</div>
+								<div class="font-medium">{fileName(filePath)}</div>
 								<div class="text-red-700 dark:text-red-400 text-xs mt-1">{status.error}</div>
 								{#if creditGuidance.has(filePath)}
 									{@const guidance = creditGuidance.get(filePath)!}

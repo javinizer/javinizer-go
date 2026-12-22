@@ -9,31 +9,9 @@ import type {
 } from '../types';
 import { browser } from '$app/environment';
 import { isDesktopApp } from '$lib/utils/desktop';
+import { readStorage, removeStorage, writeStorage } from '$lib/utils/storage';
 
 const sessionStorageKey = 'javinizer_session';
-
-function readStoredSession(): string | null {
-	if (!browser) return null;
-	try {
-		return localStorage.getItem(sessionStorageKey);
-	} catch {
-		return null;
-	}
-}
-
-function writeStoredSession(id: string): void {
-	if (!browser) return;
-	try {
-		localStorage.setItem(sessionStorageKey, id);
-	} catch {}
-}
-
-function clearStoredSession(): void {
-	if (!browser) return;
-	try {
-		localStorage.removeItem(sessionStorageKey);
-	} catch {}
-}
 
 export class ApiError extends Error {
 	code?: string;
@@ -104,18 +82,15 @@ export class BaseClient {
 	private static sessionID: string | null = null;
 
 	static setSessionID(id: string | null) {
-		if (id) {
-			BaseClient.sessionID = id;
-			writeStoredSession(id);
-		} else {
-			BaseClient.sessionID = null;
-			clearStoredSession();
-		}
+		BaseClient.sessionID = id || null;
+		if (!browser) return;
+		if (id) writeStorage(sessionStorageKey, id);
+		else removeStorage(sessionStorageKey);
 	}
 
 	static getSessionID(): string | null {
 		if (BaseClient.sessionID) return BaseClient.sessionID;
-		const stored = readStoredSession();
+		const stored = browser ? readStorage(sessionStorageKey) : null;
 		if (stored) BaseClient.sessionID = stored;
 		return stored;
 	}

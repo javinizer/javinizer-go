@@ -51,8 +51,6 @@
 	let hasMore = $state(false);
 	let expandedEvents = $state<Set<number>>(new Set());
 	let isLiveMode = $state(false);
-	let showFilters = $state(true);
-	let searchFocused = $state(false);
 	let requestSeq = 0;
 	let prevDateRange = '|';
 
@@ -65,11 +63,11 @@
 		{ key: 'system', label: m.logs_type_system() }
 	];
 
-	const severityConfig: Record<string, { label: string; icon: typeof AlertTriangle; dotClass: string; badgeClass: string }> = {
-		error: { label: m.common_error(), icon: CircleAlert, dotClass: 'bg-red-500', badgeClass: 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300' },
-		warn: { label: m.logs_severity_warn(), icon: AlertTriangle, dotClass: 'bg-amber-500', badgeClass: 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300' },
-		info: { label: m.common_severity_info(), icon: Info, dotClass: 'bg-blue-500', badgeClass: 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300' },
-		debug: { label: m.common_severity_debug(), icon: Bug, dotClass: 'bg-violet-500', badgeClass: 'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300' }
+	const severityConfig: Record<string, { label: string; icon: typeof AlertTriangle; iconClass: string; badgeClass: string }> = {
+		error: { label: m.common_error(), icon: CircleAlert, iconClass: 'text-red-500', badgeClass: 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300' },
+		warn: { label: m.logs_severity_warn(), icon: AlertTriangle, iconClass: 'text-amber-500', badgeClass: 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300' },
+		info: { label: m.common_severity_info(), icon: Info, iconClass: 'text-blue-500', badgeClass: 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300' },
+		debug: { label: m.common_severity_debug(), icon: Bug, iconClass: 'text-violet-500', badgeClass: 'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300' }
 	};
 
 	function hasActiveFilters(): boolean {
@@ -318,10 +316,8 @@
 
 							<div class="flex items-center gap-1.5">
 								{#each ['all', 'error', 'warn', 'info', 'debug'] as sev}
-									{@const config = sev === 'all' ? null : severityConfig[sev]}
-									{@const isActive = activeSeverityFilter === sev}
 									<Button
-										variant={isActive ? 'default' : 'ghost'}
+										variant={activeSeverityFilter === sev ? 'default' : 'ghost'}
 										size="sm"
 										onclick={() => setSeverityFilter(sev)}
 									>
@@ -452,7 +448,7 @@
 									tabindex="0"
 								>
 								<div class="flex-shrink-0 pt-0.5">
-								<SevIcon class="h-4 w-4 {isError ? 'text-red-500' : event.severity.toLowerCase() === 'warn' ? 'text-amber-500' : event.severity.toLowerCase() === 'info' ? 'text-blue-500' : 'text-violet-500'}" />
+								<SevIcon class="h-4 w-4 {sevConfig.iconClass}" />
 								</div>
 
 								<div class="flex-1 min-w-0">

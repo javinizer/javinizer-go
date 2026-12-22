@@ -8,7 +8,7 @@
 
 	interface Props {
 		show: boolean;
-		images: string[]; // Array of image URLs
+		images: string[];
 		initialIndex?: number;
 		title?: string;
 		onClose: () => void;
@@ -17,22 +17,28 @@
 	let { show = $bindable(false), images, initialIndex = 0, title, onClose }: Props = $props();
 
 	let currentIndex = $state(0);
-	let zoom = $state(1); // Changed to decimal scale (1 = 100%)
+	let zoom = $state(1);
 	let panX = $state(0);
 	let panY = $state(0);
 	let isDragging = $state(false);
 	let dragStartX = $state(0);
 	let dragStartY = $state(0);
-	let hasDragged = $state(false); // Track if user has dragged
-	let pointerDownTracking = $state(false); // Track if pointer down was initiated
+	let hasDragged = $state(false);
+	let pointerDownTracking = $state(false);
 	let imageContainer: HTMLDivElement | undefined = $state();
+
+	const resetPan = () => { panX = 0; panY = 0; };
+	const resetZoom = () => { zoom = 1; resetPan(); };
+	const setZoom = (next: number) => {
+		zoom = Math.min(Math.max(next, 0.5), 3);
+		if (zoom <= 1) resetPan();
+	};
+	const toggleZoom = () => { if (zoom === 1) zoom = 1.5; else resetZoom(); };
 
 	$effect(() => {
 		if (show) {
 			currentIndex = initialIndex;
-			zoom = 1;
-			panX = 0;
-			panY = 0;
+			resetZoom();
 		}
 	});
 
@@ -41,61 +47,32 @@
 		onClose();
 	}
 
-	function nextImage() {
-		if (currentIndex < images.length - 1) {
-			currentIndex++;
-			panX = 0;
-			panY = 0;
+	function stepImage(delta: number) {
+		const next = currentIndex + delta;
+		if (next >= 0 && next < images.length) {
+			currentIndex = next;
+			resetPan();
 		}
 	}
 
-	function prevImage() {
-		if (currentIndex > 0) {
-			currentIndex--;
-			panX = 0;
-			panY = 0;
-		}
-	}
-
-	function zoomIn() {
-		zoom = Math.min(zoom + 0.25, 3); // Max 300%
-	}
-
-	function zoomOut() {
-		zoom = Math.max(zoom - 0.25, 0.5); // Min 50%
-		if (zoom <= 1) {
-			panX = 0;
-			panY = 0;
-		}
-	}
-
-	function resetZoom() {
-		zoom = 1;
-		panX = 0;
-		panY = 0;
-	}
+	const nextImage = () => stepImage(1);
+	const prevImage = () => stepImage(-1);
+	const zoomIn = () => setZoom(zoom + 0.25);
+	const zoomOut = () => setZoom(zoom - 0.25);
 
 	function handleWheel(e: WheelEvent) {
 		if (e.ctrlKey || e.metaKey) {
 			e.preventDefault();
-			const delta = e.deltaY > 0 ? -0.1 : 0.1;
-			zoom = Math.min(Math.max(zoom + delta, 0.5), 3);
-
-			if (zoom <= 1) {
-				panX = 0;
-				panY = 0;
-			}
+			setZoom(zoom + (e.deltaY > 0 ? -0.1 : 0.1));
 		}
 	}
 
 	function handlePointerDown(e: PointerEvent) {
-		if (zoom > 1) {
-			pointerDownTracking = true;
-			hasDragged = false; // Reset drag state
+		pointerDownTracking = zoom > 1;
+		if (pointerDownTracking) {
+			hasDragged = false;
 			dragStartX = e.clientX;
 			dragStartY = e.clientY;
-		} else {
-			pointerDownTracking = false;
 		}
 	}
 
@@ -148,17 +125,7 @@
 		e.stopPropagation();
 		e.stopImmediatePropagation();
 
-		if (hasDragged) {
-			hasDragged = false; // Reset for next interaction
-			return;
-		}
-
-		if (zoom === 1) {
-			zoom = 1.5;
-		} else {
-			resetZoom();
-		}
-
+		if (!hasDragged) toggleZoom();
 		hasDragged = false;
 	}
 
@@ -167,11 +134,7 @@
 
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
-			if (zoom === 1) {
-				zoom = 1.5;
-			} else {
-				resetZoom();
-			}
+			toggleZoom();
 		}
 	}
 

@@ -21,7 +21,6 @@
 	} from 'lucide-svelte';
 	import { GITHUB_REPO_URL } from '$lib/constants/links';
 	import { getThemeStore } from '$lib/stores/theme.svelte';
-	import type { Theme } from '$lib/stores/theme.svelte';
 	import UpdateIndicator from '$lib/components/UpdateIndicator.svelte';
 	import * as m from '$lib/paraglide/messages';
 
@@ -64,23 +63,8 @@
 		themeStore.current === 'dark' ? m.nav_theme_dark() : themeStore.current === 'light' ? m.nav_theme_light() : m.nav_theme_system()
 	);
 
-	function toggleSubMenu() {
-		subMenuOpen = !subMenuOpen;
-	}
-
-	function closeSubMenu() {
-		subMenuOpen = false;
-	}
-
-	function handleSubMenuClick() {
-		closeSubMenu();
-	}
-
 	function handleClickOutside(event: MouseEvent) {
-		const target = event.target as HTMLElement;
-		if (!target.closest('[data-submenu]')) {
-			closeSubMenu();
-		}
+		if (!(event.target as HTMLElement).closest('[data-submenu]')) subMenuOpen = false;
 	}
 </script>
 
@@ -133,7 +117,7 @@
 				<div class="relative shrink-0" data-submenu>
 					<button
 						type="button"
-						onclick={toggleSubMenu}
+						onclick={() => (subMenuOpen = !subMenuOpen)}
 						aria-label={m.nav_settings()}
 						aria-expanded={subMenuOpen}
 						aria-controls="navigation-settings-menu"
@@ -169,7 +153,7 @@
 								{@const Icon = item.icon}
 								<a
 									href={item.href}
-									onclick={handleSubMenuClick}
+									onclick={() => (subMenuOpen = false)}
 									class="flex items-center gap-2.5 px-3 py-2 rounded-md text-sm transition-all duration-150 {currentPath ===
 									item.href
 										? 'bg-accent text-accent-foreground font-medium'

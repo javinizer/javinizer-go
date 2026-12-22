@@ -51,25 +51,16 @@
 		dragOverIndex = null;
 	}
 
-	function moveUp(index: number) {
-		if (index === 0 || disabled) return;
-		const newItems = [...items];
-		[newItems[index], newItems[index - 1]] = [newItems[index - 1], newItems[index]];
-		items = newItems;
-		if (onReorder) {
-			onReorder(newItems);
-		}
-	}
-
-	function moveDown(index: number) {
-		if (index === items.length - 1 || disabled) return;
-		const newItems = [...items];
-		[newItems[index], newItems[index + 1]] = [newItems[index + 1], newItems[index]];
-		items = newItems;
-		if (onReorder) {
-			onReorder(newItems);
-		}
-	}
+	const moveItem = (index: number, delta: -1 | 1) => {
+		const target = index + delta;
+		if (disabled || target < 0 || target >= items.length) return;
+		const next = [...items];
+		[next[index], next[target]] = [next[target], next[index]];
+		items = next;
+		onReorder?.(next);
+	};
+	const moveUp = (index: number) => moveItem(index, -1);
+	const moveDown = (index: number) => moveItem(index, 1);
 </script>
 
 <div class="space-y-2">

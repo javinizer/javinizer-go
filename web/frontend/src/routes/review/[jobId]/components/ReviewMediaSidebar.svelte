@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { retryDmmPreview } from '$lib/utils/dmm-preview';
+	import { PLACEHOLDER_COVER_SVG, PLACEHOLDER_POSTER_SVG, retryDmmPreview } from '$lib/utils/dmm-preview';
 	import { isFallbackSourcePreview, resolveFallbackPreviewUrl } from '$lib/utils/poster-fallback';
 	import type { Movie } from '$lib/api/types';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -40,9 +40,6 @@
 	}: Props = $props();
 
 	let showAllScreenshots = $state(false);
-
-	const PLACEHOLDER_SVG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='450' fill='%23374151'%3E%3Crect width='300' height='450'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' fill='%239CA3AF' font-family='system-ui' font-size='14'%3ENo Poster%3C/text%3E%3C/svg%3E";
-	const COVER_PLACEHOLDER_SVG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='225' fill='%23374151'%3E%3Crect width='400' height='225'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' fill='%239CA3AF' font-family='system-ui' font-size='14'%3ENo Cover%3C/text%3E%3C/svg%3E";
 	let fallbackSourcePreview = $derived(isFallbackSourcePreview(currentMovie, posterFallbackMode));
 	let posterPreviewUrl = $derived(resolveFallbackPreviewUrl(currentMovie, posterFallbackMode, displayPosterUrl));
 
@@ -70,14 +67,14 @@
 									alt={m.field_poster()}
 									class="absolute h-full"
 									style="right: 0; width: auto; min-width: 211.8%; object-fit: cover; object-position: right center;"
-									onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(posterPreviewUrl))) e.currentTarget.setAttribute('src', PLACEHOLDER_SVG); }}
+									onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(posterPreviewUrl))) e.currentTarget.setAttribute('src', PLACEHOLDER_POSTER_SVG); }}
 								/>
 							{:else}
 								<img
 									src={previewImageURL(posterPreviewUrl)}
 									alt={m.field_poster()}
 									class="w-full h-full object-contain"
-									onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(posterPreviewUrl))) e.currentTarget.setAttribute('src', PLACEHOLDER_SVG); }}
+									onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(posterPreviewUrl))) e.currentTarget.setAttribute('src', PLACEHOLDER_POSTER_SVG); }}
 								/>
 							{/if}
 						</div>
@@ -99,7 +96,7 @@
 								src={previewImageURL(currentMovie.cover_url)}
 								alt={m.field_cover()}
 								class="w-full rounded border"
-								onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(currentMovie.cover_url))) e.currentTarget.setAttribute('src', COVER_PLACEHOLDER_SVG); }}
+								onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(currentMovie.cover_url))) e.currentTarget.setAttribute('src', PLACEHOLDER_COVER_SVG); }}
 							/>
 						</button>
 					{:else}
@@ -128,25 +125,21 @@
 									src={previewImageURL(url)}
 									alt={m.review_screenshot_alt()}
 									class="w-full aspect-video object-cover rounded border"
-									onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(url))) e.currentTarget.setAttribute('src', COVER_PLACEHOLDER_SVG); }}
+									onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(url))) e.currentTarget.setAttribute('src', PLACEHOLDER_COVER_SVG); }}
 								/>
 							</button>
 						{/each}
 					</div>
-					{#if currentMovie.screenshot_urls.length > 4 && !showAllScreenshots}
+					{#if currentMovie.screenshot_urls.length > 4}
 						<button
-							onclick={() => (showAllScreenshots = true)}
-							class="w-full text-xs text-primary hover:text-primary/80 hover:bg-accent mt-2 py-1.5 rounded transition-all cursor-pointer"
+							onclick={() => (showAllScreenshots = !showAllScreenshots)}
+							class="w-full text-xs hover:bg-accent mt-2 py-1.5 rounded transition-all cursor-pointer {showAllScreenshots
+								? 'text-muted-foreground hover:text-primary'
+								: 'text-primary hover:text-primary/80'}"
 						>
-							{m.review_more_screenshots({ count: currentMovie.screenshot_urls.length - 4 })}
-						</button>
-					{/if}
-					{#if showAllScreenshots && currentMovie.screenshot_urls.length > 4}
-						<button
-							onclick={() => (showAllScreenshots = false)}
-							class="w-full text-xs text-muted-foreground hover:text-primary hover:bg-accent mt-2 py-1.5 rounded transition-all cursor-pointer"
-						>
-							{m.review_show_less()}
+							{showAllScreenshots
+								? m.review_show_less()
+								: m.review_more_screenshots({ count: currentMovie.screenshot_urls.length - 4 })}
 						</button>
 					{/if}
 				</div>

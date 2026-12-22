@@ -10,6 +10,7 @@
 	import { formatActressName } from '$lib/utils/actress';
 	import { createActressNamePrefs } from '$lib/utils/actress-prefs.svelte';
 	import { formatSourceLabel } from '$lib/utils/source-label';
+	import { PLACEHOLDER_IMAGE_SVG } from '$lib/utils/dmm-preview';
 	import Button from './ui/Button.svelte';
 	import Card from './ui/Card.svelte';
 	import Modal from './ui/Modal.svelte';
@@ -613,8 +614,7 @@
 								alt={getFullName(actress)}
 								class="w-28 aspect-2/3 object-cover rounded mx-auto"
 								onerror={(e) => {
-									(e.currentTarget as HTMLImageElement).src =
-										"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='300' fill='%23374151'%3E%3Crect width='200' height='300'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' fill='%239CA3AF' font-family='system-ui' font-size='14'%3ENo Image%3C/text%3E%3C/svg%3E";
+									(e.currentTarget as HTMLImageElement).src = PLACEHOLDER_IMAGE_SVG;
 								}}
 							/>
 						{:else}

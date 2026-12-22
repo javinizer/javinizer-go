@@ -9,6 +9,7 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import ReplacementRulesManager, {
+		sharedReplacementLabels,
 		type ReplacementLabels,
 		type ReplacementRuleInput,
 	} from '$lib/components/ReplacementRulesManager.svelte';
@@ -112,19 +113,13 @@
 	}
 
 	const labels: ReplacementLabels = {
+		...sharedReplacementLabels(),
 		title: m.field_genres(),
 		subtitle: m.genres_subtitle(),
-		exportButton: m.common_export(),
-		importButton: m.common_import(),
 		loadFailed: (error) => m.genres_load_failed_replacements({ error }),
 		addHeading: m.genres_add_rule_heading(),
-		originalLabel: m.replacements_original(),
 		originalPlaceholder: m.genres_original_ph(),
-		replacementLabel: m.replacements_replacement(),
 		replacementPlaceholder: m.genres_replacement_ph(),
-		addButton: m.common_add(),
-		bothFieldsRequired: m.replacements_both_fields_required(),
-		bothFieldsRequiredEdit: m.replacements_both_fields_required_edit(),
 		added: (original, replacement) => m.genres_added({ original, replacement }),
 		addFailed: m.genres_add_failed(),
 		updated: (original, replacement) => m.genres_updated({ original, replacement }),
@@ -133,30 +128,10 @@
 		deleteFailed: m.genres_delete_failed(),
 		exported: (count) => m.genres_exported({ count }),
 		exportFailed: m.genres_export_failed(),
-		importComplete: (imported, skipped, errors) =>
-			m.common_import_complete({ imported, skipped, errors }),
 		importFailed: m.genres_import_failed(),
-		expectedJsonArray: m.common_expected_json_array(),
-		noValidInFile: m.replacements_no_valid_in_file(),
 		importConfirm: (count) => m.genres_import_confirm({ count }),
-		invalidJson: (error) => m.common_invalid_json({ error }),
 		loadingReplacements: m.genres_loading_replacements(),
 		noneConfigured: m.genres_none_configured(),
-		searchPlaceholder: m.replacements_search_ph(),
-		clearSearch: m.common_clear_search(),
-		toggleSort: m.replacements_toggle_sort(),
-		colOriginal: m.replacements_original(),
-		colReplacement: m.replacements_replacement(),
-		colActions: m.common_actions(),
-		noMatchSearch: (query) => m.replacements_no_match_search({ query }),
-		save: m.common_save(),
-		cancel: m.common_cancel(),
-		edit: m.common_edit(),
-		delete: m.common_delete(),
-		showingOf: (shown, total) => m.replacements_showing_of({ shown, total }),
-		configuredCount: (count) => m.replacements_configured_count({ count }),
-		pageOf: (current, total) => m.actresses_page_of({ current, total }),
-		nextScrapeNote: m.replacements_next_scrape_note(),
 	};
 
 	function onCreate(input: ReplacementRuleInput) {

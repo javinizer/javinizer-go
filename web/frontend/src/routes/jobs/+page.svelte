@@ -233,24 +233,20 @@
 		return formatDateL(date, { dateStyle: 'medium' });
 	}
 
-	function getStatusConfig(status: string): { icon: typeof Clock; color: string; bg: string; label: string } {
-		const s = status.toLowerCase();
-		switch (s) {
-			case 'running':
-				return { icon: Clock, color: 'text-blue-500', bg: 'bg-blue-500/10', label: m.status_running() };
-			case 'completed':
-				return { icon: CheckCircle2, color: 'text-green-500', bg: 'bg-green-500/10', label: m.jobs_status_ready() };
-			case 'failed':
-				return { icon: AlertTriangle, color: 'text-red-500', bg: 'bg-red-500/10', label: m.status_failed() };
-			case 'organized':
-				return { icon: CheckCircle2, color: 'text-purple-500', bg: 'bg-purple-500/10', label: m.status_organized() };
-			case 'cancelled':
-				return { icon: CircleX, color: 'text-gray-400', bg: 'bg-gray-500/10', label: m.status_cancelled() };
-			case 'reverted':
-				return { icon: Undo2, color: 'text-yellow-500', bg: 'bg-yellow-500/10', label: m.status_reverted() };
-			default:
-				return { icon: Clock, color: 'text-gray-400', bg: 'bg-gray-500/10', label: status };
-		}
+	const STATUS_CONFIG: Record<string, { icon: typeof Clock; color: string; bg: string; label: () => string }> = {
+		running: { icon: Clock, color: 'text-blue-500', bg: 'bg-blue-500/10', label: m.status_running },
+		completed: { icon: CheckCircle2, color: 'text-green-500', bg: 'bg-green-500/10', label: m.jobs_status_ready },
+		failed: { icon: AlertTriangle, color: 'text-red-500', bg: 'bg-red-500/10', label: m.status_failed },
+		organized: { icon: CheckCircle2, color: 'text-purple-500', bg: 'bg-purple-500/10', label: m.status_organized },
+		cancelled: { icon: CircleX, color: 'text-gray-400', bg: 'bg-gray-500/10', label: m.status_cancelled },
+		reverted: { icon: Undo2, color: 'text-yellow-500', bg: 'bg-yellow-500/10', label: m.status_reverted },
+	};
+
+	function getStatusConfig(status: string) {
+		const cfg = STATUS_CONFIG[status.toLowerCase()];
+		return cfg
+			? { icon: cfg.icon, color: cfg.color, bg: cfg.bg, label: cfg.label() }
+			: { icon: Clock, color: 'text-gray-400', bg: 'bg-gray-500/10', label: status };
 	}
 
 	function getFirstPoster(job: BatchJobResponse): string | null {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { retryDmmPreview } from '$lib/utils/dmm-preview';
+	import { PLACEHOLDER_COVER_SVG, PLACEHOLDER_POSTER_SVG, retryDmmPreview } from '$lib/utils/dmm-preview';
 	import { isFallbackSourcePreview, resolveFallbackPreviewUrl } from '$lib/utils/poster-fallback';
 	import type { FileResult, Movie, CompletenessConfig } from '$lib/api/types';
 	import { CircleAlert, Image as ImageIcon } from 'lucide-svelte';
@@ -86,9 +86,6 @@
 			if (hoverTimeout) clearTimeout(hoverTimeout);
 		};
 	});
-
-	const PLACEHOLDER_SVG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='450' fill='%23374151'%3E%3Crect width='300' height='450'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' fill='%239CA3AF' font-family='system-ui' font-size='14'%3ENo Poster%3C/text%3E%3C/svg%3E";
-	const COVER_PLACEHOLDER_SVG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='225' fill='%23374151'%3E%3Crect width='400' height='225'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' fill='%239CA3AF' font-family='system-ui' font-size='14'%3ENo Cover%3C/text%3E%3C/svg%3E";
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -118,7 +115,7 @@
 				class="w-full h-full {fallbackSourcePreview ? 'object-contain' : 'object-cover'}"
 				onerror={(e) => {
 					if (!retryDmmPreview(e.currentTarget, imageSrc)) {
-						e.currentTarget.setAttribute('src', displayImageType === 'cover' ? COVER_PLACEHOLDER_SVG : PLACEHOLDER_SVG);
+						e.currentTarget.setAttribute('src', displayImageType === 'cover' ? PLACEHOLDER_COVER_SVG : PLACEHOLDER_POSTER_SVG);
 					}
 				}}
 			/>

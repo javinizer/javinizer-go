@@ -51,20 +51,14 @@
 		formatMergeValue: (value: unknown) => string;
 	} = $props();
 
-	function fieldLabel(field: ActressMergeField['field']): string {
-		switch (field) {
-			case 'dmm_id':
-				return m.actresses_dmm_id();
-			case 'first_name':
-				return m.field_first_name();
-			case 'last_name':
-				return m.field_last_name();
-			case 'japanese_name':
-				return m.field_japanese_name();
-			case 'thumb_url':
-				return m.field_thumbnail_url();
-		}
-	}
+	const FIELD_LABELS: Record<ActressMergeField['field'], () => string> = {
+		dmm_id: m.actresses_dmm_id,
+		first_name: m.field_first_name,
+		last_name: m.field_last_name,
+		japanese_name: m.field_japanese_name,
+		thumb_url: m.field_thumbnail_url,
+	};
+	const fieldLabel = (field: ActressMergeField['field']) => FIELD_LABELS[field]();
 
 	let discardsSourceDmm = $derived(
 		mergePreview?.fields.some((field) =>
@@ -163,30 +157,23 @@
 											{m.actresses_merge_use_policy({ decision: field.default_resolution === 'target' ? m.actresses_keep_target() : m.actresses_use_source() })}
 										</label>
 										<div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
-											<label class="min-w-0 rounded-md border border-input p-2 flex items-start gap-2 cursor-pointer">
-												<input
-													type="radio"
-													name={`merge-${field.field}`}
-													checked={mergeResolutions[field.field] === 'target'}
-													onchange={() => onSetResolution(field.field, 'target')}
-												/>
-												<span class="min-w-0 break-words">
-													<span class="font-medium">{m.actresses_keep_target()}</span><br />
-													<span class="text-muted-foreground">{formatMergeValue(field.target_value)}</span>
-												</span>
-											</label>
-											<label class="min-w-0 rounded-md border border-input p-2 flex items-start gap-2 cursor-pointer">
-												<input
-													type="radio"
-													name={`merge-${field.field}`}
-													checked={mergeResolutions[field.field] === 'source'}
-													onchange={() => onSetResolution(field.field, 'source')}
-												/>
-												<span class="min-w-0 break-words">
-													<span class="font-medium">{m.actresses_use_source()}</span><br />
-													<span class="text-muted-foreground">{formatMergeValue(field.source_value)}</span>
-												</span>
-											</label>
+											{#each ([
+												{ choice: 'target' as const, label: m.actresses_keep_target(), value: field.target_value },
+												{ choice: 'source' as const, label: m.actresses_use_source(), value: field.source_value },
+											]) as side (side.choice)}
+												<label class="min-w-0 rounded-md border border-input p-2 flex items-start gap-2 cursor-pointer">
+													<input
+														type="radio"
+														name={`merge-${field.field}`}
+														checked={mergeResolutions[field.field] === side.choice}
+														onchange={() => onSetResolution(field.field, side.choice)}
+													/>
+													<span class="min-w-0 break-words">
+														<span class="font-medium">{side.label}</span><br />
+														<span class="text-muted-foreground">{formatMergeValue(side.value)}</span>
+													</span>
+												</label>
+											{/each}
 										</div>
 										<p class="text-sm break-words" data-merge-result={field.field}>
 											{m.actresses_merge_result({ value: formatMergeValue(field.result_value) })}

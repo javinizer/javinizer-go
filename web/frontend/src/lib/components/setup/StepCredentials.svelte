@@ -93,79 +93,56 @@
 		</div>
 	</label>
 
-	<label class="flex flex-col gap-[0.4rem]">
-		<span class="text-[0.82rem] font-semibold">{m.common_password()}</span>
-		<div class="relative flex items-center">
-			<KeyRound class="pointer-events-none absolute left-[0.7rem] h-4 w-4 text-muted-foreground" />
-			<input
-				class="{inputCls} pr-10"
-				type={showPassword ? 'text' : 'password'}
-				required
-				minlength="8"
-				autocomplete="new-password"
-				placeholder={m.setup_credentials_placeholder_password()}
-				bind:value={credentials.password}
-				disabled={submitting}
-			/>
-			<button
-				type="button"
-				class={eyeBtnCls}
-				onclick={() => (showPassword = !showPassword)}
-				tabindex="0"
-				disabled={submitting}
-				aria-label={showPassword ? m.setup_credentials_hide_password() : m.setup_credentials_show_password()}
-			>
-				{#if showPassword}<EyeOff class="h-4 w-4" />{:else}<Eye class="h-4 w-4" />{/if}
-			</button>
-		</div>
-		{#if credentials.password.length > 0}
-			<div class="flex items-center gap-[0.6rem]">
-				<div class="h-[5px] flex-1 overflow-hidden rounded-full bg-muted">
-					<span
-						class="block h-full rounded-full transition-[width,background] duration-[240ms] ease-[cubic-bezier(0.33,1,0.68,1)] {strengthBarColor(passwordStrength.score)}"
-						data-score={passwordStrength.score}
-						style="width: {passwordStrength.pct}%"
-					></span>
-				</div>
-				<span
-					class="min-w-12 text-right text-[0.72rem] font-semibold {strengthTextColor(passwordStrength.score)}"
-					data-score={passwordStrength.score}
+	{#each ([
+		{ key: 'password' as const, label: m.common_password(), placeholder: m.setup_credentials_placeholder_password(), show: () => showPassword, toggle: () => (showPassword = !showPassword) },
+		{ key: 'confirm' as const, label: m.setup_credentials_confirm(), placeholder: m.setup_credentials_placeholder_confirm(), show: () => showConfirm, toggle: () => (showConfirm = !showConfirm) },
+	]) as field (field.key)}
+		<label class="flex flex-col gap-[0.4rem]">
+			<span class="text-[0.82rem] font-semibold">{field.label}</span>
+			<div class="relative flex items-center">
+				<KeyRound class="pointer-events-none absolute left-[0.7rem] h-4 w-4 text-muted-foreground" />
+				<input
+					class="{inputCls} pr-10"
+					type={field.show() ? 'text' : 'password'}
+					required
+					minlength="8"
+					autocomplete="new-password"
+					placeholder={field.placeholder}
+					bind:value={credentials[field.key]}
+					disabled={submitting}
+				/>
+				<button
+					type="button"
+					class={eyeBtnCls}
+					onclick={field.toggle}
+					tabindex="0"
+					disabled={submitting}
+					aria-label={field.show() ? m.setup_credentials_hide_password() : m.setup_credentials_show_password()}
 				>
-					{passwordStrength.label}
-				</span>
+					{#if field.show()}<EyeOff class="h-4 w-4" />{:else}<Eye class="h-4 w-4" />{/if}
+				</button>
 			</div>
-		{/if}
-	</label>
-
-	<label class="flex flex-col gap-[0.4rem]">
-		<span class="text-[0.82rem] font-semibold">{m.setup_credentials_confirm()}</span>
-		<div class="relative flex items-center">
-			<KeyRound class="pointer-events-none absolute left-[0.7rem] h-4 w-4 text-muted-foreground" />
-			<input
-				class="{inputCls} pr-10"
-				type={showConfirm ? 'text' : 'password'}
-				required
-				minlength="8"
-				autocomplete="new-password"
-				placeholder={m.setup_credentials_placeholder_confirm()}
-				bind:value={credentials.confirm}
-				disabled={submitting}
-			/>
-			<button
-				type="button"
-				class={eyeBtnCls}
-				onclick={() => (showConfirm = !showConfirm)}
-				tabindex="0"
-				disabled={submitting}
-				aria-label={showConfirm ? m.setup_credentials_hide_password() : m.setup_credentials_show_password()}
-			>
-				{#if showConfirm}<EyeOff class="h-4 w-4" />{:else}<Eye class="h-4 w-4" />{/if}
-			</button>
-		</div>
-		{#if credentials.confirm.length > 0 && !match}
-			<span class="text-[0.78rem] text-destructive">{m.setup_err_passwords_mismatch()}</span>
-		{/if}
-	</label>
+			{#if field.key === 'password' && credentials.password.length > 0}
+				<div class="flex items-center gap-[0.6rem]">
+					<div class="h-[5px] flex-1 overflow-hidden rounded-full bg-muted">
+						<span
+							class="block h-full rounded-full transition-[width,background] duration-[240ms] ease-[cubic-bezier(0.33,1,0.68,1)] {strengthBarColor(passwordStrength.score)}"
+							data-score={passwordStrength.score}
+							style="width: {passwordStrength.pct}%"
+						></span>
+					</div>
+					<span
+						class="min-w-12 text-right text-[0.72rem] font-semibold {strengthTextColor(passwordStrength.score)}"
+						data-score={passwordStrength.score}
+					>
+						{passwordStrength.label}
+					</span>
+				</div>
+			{:else if field.key === 'confirm' && credentials.confirm.length > 0 && !match}
+				<span class="text-[0.78rem] text-destructive">{m.setup_err_passwords_mismatch()}</span>
+			{/if}
+		</label>
+	{/each}
 </form>
 
 <button type="submit" form="credentials-form" class="sr-only" aria-hidden="true" tabindex="-1"></button>

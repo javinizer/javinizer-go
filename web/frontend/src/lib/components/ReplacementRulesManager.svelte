@@ -1,3 +1,39 @@
+<script module lang="ts">
+	import * as m from '$lib/paraglide/messages';
+
+	export function sharedReplacementLabels() {
+		return {
+			exportButton: m.common_export(),
+			importButton: m.common_import(),
+			originalLabel: m.replacements_original(),
+			replacementLabel: m.replacements_replacement(),
+			addButton: m.common_add(),
+			bothFieldsRequired: m.replacements_both_fields_required(),
+			bothFieldsRequiredEdit: m.replacements_both_fields_required_edit(),
+			importComplete: (imported: number, skipped: number, errors: number) =>
+				m.common_import_complete({ imported, skipped, errors }),
+			expectedJsonArray: m.common_expected_json_array(),
+			noValidInFile: m.replacements_no_valid_in_file(),
+			invalidJson: (error: string) => m.common_invalid_json({ error }),
+			searchPlaceholder: m.replacements_search_ph(),
+			clearSearch: m.common_clear_search(),
+			toggleSort: m.replacements_toggle_sort(),
+			colOriginal: m.replacements_original(),
+			colReplacement: m.replacements_replacement(),
+			colActions: m.common_actions(),
+			noMatchSearch: (query: string) => m.replacements_no_match_search({ query }),
+			save: m.common_save(),
+			cancel: m.common_cancel(),
+			edit: m.common_edit(),
+			delete: m.common_delete(),
+			showingOf: (shown: number, total: number) => m.replacements_showing_of({ shown, total }),
+			configuredCount: (count: number) => m.replacements_configured_count({ count }),
+			pageOf: (current: number, total: number) => m.actresses_page_of({ current, total }),
+			nextScrapeNote: m.replacements_next_scrape_note(),
+		};
+	}
+</script>
+
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
 	import { cubicOut } from 'svelte/easing';

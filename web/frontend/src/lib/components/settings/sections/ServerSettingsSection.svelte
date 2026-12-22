@@ -59,15 +59,9 @@
 		return sanitized;
 	}
 
-	function handleTempDirInput(e: Event) {
-		const target = e.target as HTMLInputElement;
-		config.system.temp_dir = sanitizeTempDir(target.value, false);
-	}
-
-	function handleTempDirBlur(e: Event) {
-		const target = e.target as HTMLInputElement;
-		config.system.temp_dir = sanitizeTempDir(target.value, true);
-	}
+	const setTempDir = (trimTrailing: boolean) => (e: Event) => {
+		config.system.temp_dir = sanitizeTempDir((e.target as HTMLInputElement).value, trimTrailing);
+	};
 
 	onMount(() => {
 		loadVersionStatus();
@@ -149,8 +143,8 @@
 				id="system-temp-dir"
 				type="text"
 				value={config.system.temp_dir}
-				oninput={handleTempDirInput}
-				onblur={handleTempDirBlur}
+				oninput={setTempDir(false)}
+				onblur={setTempDir(true)}
 				class={inputClass}
 				placeholder="data/temp"
 			/>

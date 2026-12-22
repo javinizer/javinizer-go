@@ -106,47 +106,32 @@
 					{/if}
 
 					{#if manualSearchMode}
-						<div class="space-y-4">
-							<div>
-								<label for="manual-search-input" class="text-sm font-medium mb-2 block">
-									{m.review_search_input_label()}
-								</label>
-								<input
-									id="manual-search-input"
-									type="text"
-									bind:value={manualSearchInput}
-									placeholder={m.review_search_input_placeholder()}
-									class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all font-mono text-sm"
-								/>
-								<p class="text-xs text-muted-foreground mt-2">
-									{m.review_search_input_hint()}
-								</p>
-							</div>
-
-							<div>
-								<p class="text-sm text-muted-foreground mb-4">
-									{m.review_select_scrapers_aggregate()}
-								</p>
-
-								<ScraperSelector
-									scrapers={availableScrapers}
-									bind:selected={selectedScrapers}
-									disabled={false}
-								/>
-							</div>
+						<div class="mb-4">
+							<label for="manual-search-input" class="text-sm font-medium mb-2 block">
+								{m.review_search_input_label()}
+							</label>
+							<input
+								id="manual-search-input"
+								type="text"
+								bind:value={manualSearchInput}
+								placeholder={m.review_search_input_placeholder()}
+								class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all font-mono text-sm"
+							/>
+							<p class="text-xs text-muted-foreground mt-2">
+								{m.review_search_input_hint()}
+							</p>
 						</div>
-					{:else}
-						<p class="text-sm text-muted-foreground mb-4">
-							Select which scrapers to use for fetching fresh metadata. The results will be
-							aggregated according to your configured priorities.
-						</p>
-
-						<ScraperSelector
-							scrapers={availableScrapers}
-							bind:selected={selectedScrapers}
-							disabled={false}
-						/>
 					{/if}
+					<p class="text-sm text-muted-foreground mb-4">
+						{manualSearchMode
+							? m.review_select_scrapers_aggregate()
+							: 'Select which scrapers to use for fetching fresh metadata. The results will be aggregated according to your configured priorities.'}
+					</p>
+					<ScraperSelector
+						scrapers={availableScrapers}
+						bind:selected={selectedScrapers}
+						disabled={false}
+					/>
 
 					<div class="mt-6 space-y-4">
 						<div>

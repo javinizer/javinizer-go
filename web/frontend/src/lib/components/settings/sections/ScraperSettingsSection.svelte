@@ -9,8 +9,7 @@
 	import FormToggle from '$lib/components/settings/FormToggle.svelte';
 	import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
 	import type { SettingsConfig, ScraperOption, ScraperSettings } from '$lib/api/types';
-
-	type ScraperProxyMode = 'direct' | 'inherit' | 'specific';
+	import type { ScraperProxyMode } from '$lib/proxy/proxy-logic';
 
 	interface ScraperItem {
 		name: string;

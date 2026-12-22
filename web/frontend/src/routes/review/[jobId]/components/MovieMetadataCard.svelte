@@ -51,33 +51,30 @@
 	});
 
 	const queryClient = useQueryClient();
-	const addFavoriteMutation = createMutation(() => ({
-		mutationFn: (genre: string) => apiClient.addFavoriteGenre({ genre }),
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: ['genre-favorites'] });
-			void queryClient.invalidateQueries({ queryKey: ['config'] });
-		},
-		onError: (err: Error) => {
-			toastStore.error(err.message || m.genres_add_favorite_failed(), 4000);
-		},
-	}));
-	const removeFavoriteMutation = createMutation(() => ({
-		mutationFn: (genre: string) => apiClient.deleteFavoriteGenre(genre),
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: ['genre-favorites'] });
-			void queryClient.invalidateQueries({ queryKey: ['config'] });
-		},
-		onError: (err: Error) => {
-			toastStore.error(err.message || m.genres_remove_favorite_failed(), 4000);
-		},
-	}));
+	const makeFavoriteMutation = (
+		mutationFn: (genre: string) => Promise<unknown>,
+		fallbackError: () => string,
+	) =>
+		createMutation(() => ({
+			mutationFn,
+			onSuccess: () => {
+				void queryClient.invalidateQueries({ queryKey: ['genre-favorites'] });
+				void queryClient.invalidateQueries({ queryKey: ['config'] });
+			},
+			onError: (err: Error) => toastStore.error(err.message || fallbackError(), 4000),
+		}));
 
-	function handleAddFavorite(genre: string) {
-		addFavoriteMutation.mutate(genre);
-	}
-	function handleRemoveFavorite(genre: string) {
-		removeFavoriteMutation.mutate(genre);
-	}
+	const addFavoriteMutation = makeFavoriteMutation(
+		(genre) => apiClient.addFavoriteGenre({ genre }),
+		m.genres_add_favorite_failed,
+	);
+	const removeFavoriteMutation = makeFavoriteMutation(
+		(genre) => apiClient.deleteFavoriteGenre(genre),
+		m.genres_remove_favorite_failed,
+	);
+
+	const handleAddFavorite = (genre: string) => addFavoriteMutation.mutate(genre);
+	const handleRemoveFavorite = (genre: string) => removeFavoriteMutation.mutate(genre);
 	let favoriteMutationPending = $derived(addFavoriteMutation.isPending || removeFavoriteMutation.isPending);
 </script>
 

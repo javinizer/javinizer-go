@@ -18,10 +18,7 @@
 	let { config, badgeText, headerActions }: Props = $props();
 	const nfoEnabled = $derived(config?.metadata?.nfo?.enabled ?? true);
 
-	function ensureNfo() {
-		if (!config.metadata.nfo) config.metadata.nfo = {};
-		return config.metadata.nfo;
-	}
+	const ensureNfo = () => (config.metadata.nfo ??= {});
 
 	const NFO_TITLE_TEMPLATE_TAGS = [
 		'<ID>', '<TITLE>', '<ORIGINALTITLE>', '<STUDIO>', '<MAKER>', '<LABEL>',

@@ -64,21 +64,12 @@
 
 	function handleFieldToggle(tierKey: 'essential' | 'important' | 'nice_to_have', fieldKey: string, checked: boolean) {
 		ensureCompletenessConfig();
-		const tierKeys = ['essential', 'important', 'nice_to_have'] as const;
-		if (checked) {
-			for (const tk of tierKeys) {
-				if (tk !== tierKey) {
-					config.metadata.completeness!.tiers[tk].fields =
-						config.metadata.completeness!.tiers[tk].fields.filter(f => f !== fieldKey);
-				}
-			}
-			if (!config.metadata.completeness!.tiers[tierKey].fields.includes(fieldKey)) {
-				config.metadata.completeness!.tiers[tierKey].fields = [...config.metadata.completeness!.tiers[tierKey].fields, fieldKey];
-			}
-		} else {
-			config.metadata.completeness!.tiers[tierKey].fields =
-				config.metadata.completeness!.tiers[tierKey].fields.filter(f => f !== fieldKey);
+		const tiers = config.metadata.completeness!.tiers;
+		for (const tk of ['essential', 'important', 'nice_to_have'] as const) {
+			if (!checked && tk !== tierKey) continue;
+			tiers[tk].fields = tiers[tk].fields.filter((f) => f !== fieldKey);
 		}
+		if (checked) tiers[tierKey].fields = [...tiers[tierKey].fields, fieldKey];
 	}
 
 	function resetToDefaults() {

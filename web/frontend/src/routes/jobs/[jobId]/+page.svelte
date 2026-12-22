@@ -147,16 +147,10 @@
 		onSettled: (_result, _error, attempt) => settleRevertAttempt(attempt)
 	}));
 
+	const JOB_BADGE_STATUSES = new Set(['organized', 'reverted', 'failed', 'running', 'cancelled', 'partially-reverted'] as const);
 	function getStatusFromJobStatus(status: string): 'success' | 'failed' | 'reverted' | 'running' | 'organized' | 'cancelled' | 'partially-reverted' {
 		const s = status.toLowerCase();
-		if (s === 'organized') return 'organized';
-		if (s === 'reverted') return 'reverted';
-		if (s === 'completed') return 'success';
-		if (s === 'failed') return 'failed';
-		if (s === 'running') return 'running';
-		if (s === 'cancelled') return 'cancelled';
-		if (s === 'partially-reverted') return 'partially-reverted';
-		return 'success';
+		return JOB_BADGE_STATUSES.has(s as never) ? (s as 'organized' | 'reverted' | 'failed' | 'running' | 'cancelled' | 'partially-reverted') : 'success';
 	}
 
 	function openBatchRevertModal() {
@@ -240,28 +234,17 @@
 								<span class="ml-2 font-mono text-xs">{job.destination}</span>
 							</div>
 						{/if}
-						<div>
-							<span class="text-muted-foreground">{m.jobs_summary_started()}</span>
-							<span class="ml-2">{formatDateTime(job.started_at)}</span>
-						</div>
-						{#if job.completed_at}
+						{#each [
+							{ label: m.jobs_summary_started(), value: job.started_at },
+							...(job.completed_at ? [{ label: m.jobs_summary_completed(), value: job.completed_at }] : []),
+							...(job.organized_at ? [{ label: m.jobs_summary_organized(), value: job.organized_at }] : []),
+							...(job.reverted_at ? [{ label: m.jobs_summary_reverted(), value: job.reverted_at }] : []),
+						] as row (row.label)}
 							<div>
-								<span class="text-muted-foreground">{m.jobs_summary_completed()}</span>
-								<span class="ml-2">{formatDateTime(job.completed_at)}</span>
+								<span class="text-muted-foreground">{row.label}</span>
+								<span class="ml-2">{formatDateTime(row.value)}</span>
 							</div>
-						{/if}
-						{#if job.organized_at}
-							<div>
-								<span class="text-muted-foreground">{m.jobs_summary_organized()}</span>
-								<span class="ml-2">{formatDateTime(job.organized_at)}</span>
-							</div>
-						{/if}
-						{#if job.reverted_at}
-							<div>
-								<span class="text-muted-foreground">{m.jobs_summary_reverted()}</span>
-								<span class="ml-2">{formatDateTime(job.reverted_at)}</span>
-							</div>
-						{/if}
+						{/each}
 					</div>
 
 					{#if revertEligibleCount > 0 && jobStatus.toLowerCase() === 'organized' && config?.output?.allow_revert}
