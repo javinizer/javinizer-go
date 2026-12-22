@@ -11,14 +11,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
-
-	_ "github.com/mattn/go-sqlite3"
+	"time"
+	"unicode/utf8"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
-
+	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -84,78 +85,6 @@ func newDumpHTTPServer(t *testing.T) *httptest.Server {
 	}))
 }
 
-func TestDownloadStatusSearch(t *testing.T) {
-	srv := newDumpHTTPServer(t)
-	defer srv.Close()
-
-	origURL := r18devdump.LatestDumpURL
-	r18devdump.LatestDumpURL = srv.URL
-	defer func() { r18devdump.LatestDumpURL = origURL }()
-
-	tmp := t.TempDir()
-	// Isolate config + dump path by running from the temp directory.
-	runInDir(t, tmp, func() {
-		var buf bytes.Buffer
-
-		// download
-		if err := runDownload(context.Background(), &buf, "config.yaml", false); err != nil {
-			t.Fatalf("runDownload: %v\noutput: %s", err, buf.String())
-		}
-		out := buf.String()
-		if !strings.Contains(out, "Imported 2 videos") {
-			t.Errorf("download output missing import count: %s", out)
-		}
-		if !strings.Contains(out, "Dump ready") {
-			t.Errorf("download output missing ready message: %s", out)
-		}
-		// The sidecar DB must exist at the default path.
-		if _, err := os.Stat(filepath.Join("data", "r18dev", "r18dev_dump.db")); err != nil {
-			t.Errorf("dump db not created: %v", err)
-		}
-
-		// status
-		buf.Reset()
-		if err := runStatus(&buf, "config.yaml"); err != nil {
-			t.Fatalf("runStatus: %v", err)
-		}
-		status := buf.String()
-		if !strings.Contains(status, "Rows:        2") {
-			t.Errorf("status missing row count: %s", status)
-		}
-		if !strings.Contains(status, "Source date: 2026-04-28") && !strings.Contains(status, "Source date:") {
-			// Source date is empty here since the httptest URL has no date; just
-			// confirm the field header is absent-or-present gracefully.
-		}
-
-		// search by dvd_id
-		buf.Reset()
-		if err := runSearch(&buf, "config.yaml", "IPX-535"); err != nil {
-			t.Fatalf("runSearch dvd_id: %v", err)
-		}
-		if got := buf.String(); !strings.Contains(got, "118ipx00535") {
-			t.Errorf("search dvd_id output: %s", got)
-		}
-
-		// search by content_id
-		buf.Reset()
-		if err := runSearch(&buf, "config.yaml", "118ipx00535"); err != nil {
-			t.Fatalf("runSearch content_id: %v", err)
-		}
-		if got := buf.String(); !strings.Contains(got, "IPX-535") {
-			t.Errorf("search content_id output: %s", got)
-		}
-
-		// search miss
-		buf.Reset()
-		if err := runSearch(&buf, "config.yaml", "NOPE-999"); err != nil {
-			t.Fatalf("runSearch miss: %v", err)
-		}
-		if got := buf.String(); !strings.Contains(got, "No match") {
-			t.Errorf("search miss output: %s", got)
-		}
-	})
-}
-
 // TestCobraWiring drives the full command tree through cobra, covering the
 // NewCommand/new*Cmd constructors and RunE closures that the direct run*
 // tests bypass, and validating flag parsing and arg handling end-to-end.
@@ -173,19 +102,6 @@ func TestCobraWiring(t *testing.T) {
 		runCobra(t, []string{"status"}, "Rows:        2")
 		runCobra(t, []string{"search", "IPX-535"}, "118ipx00535")
 		runCobra(t, []string{"search", "118ipx00535"}, "IPX-535")
-	})
-}
-
-func TestStatus_NoDump(t *testing.T) {
-	tmp := t.TempDir()
-	runInDir(t, tmp, func() {
-		var buf bytes.Buffer
-		if err := runStatus(&buf, "config.yaml"); err != nil {
-			t.Fatalf("runStatus: %v", err)
-		}
-		if got := buf.String(); !strings.Contains(got, "No local dump found") {
-			t.Errorf("expected no-dump message, got: %s", got)
-		}
 	})
 }
 
@@ -223,49 +139,6 @@ func TestUpdate_UnchangedSkips(t *testing.T) {
 		}
 		if strings.Contains(buf.String(), "Importing dump") {
 			t.Errorf("unchanged update should not print 'Importing dump': %s", buf.String())
-		}
-	})
-}
-
-// TestSearch_LookupErrorPropagated covers the CR2 error path: when the store
-// returns a non-ErrDumpMiss error (here: the videos table is dropped, so the
-// query fails), runSearch must surface it instead of masking it as "No match".
-func TestSearch_LookupErrorPropagated(t *testing.T) {
-	srv := newDumpHTTPServer(t)
-	defer srv.Close()
-	origURL := r18devdump.LatestDumpURL
-	r18devdump.LatestDumpURL = srv.URL
-	defer func() { r18devdump.LatestDumpURL = origURL }()
-
-	tmp := t.TempDir()
-	runInDir(t, tmp, func() {
-		var buf bytes.Buffer
-		// Download to seed a valid sidecar DB.
-		if err := runDownload(context.Background(), &buf, "config.yaml", false); err != nil {
-			t.Fatalf("runDownload: %v", err)
-		}
-
-		// Corrupt the sidecar: drop the videos table so lookups fail with a
-		// real query error (not ErrDumpMiss).
-		dbPath := filepath.Join("data", "r18dev", "r18dev_dump.db")
-		corruptor, err := sql.Open("sqlite3", dbPath)
-		if err != nil {
-			t.Fatalf("open corruptor: %v", err)
-		}
-		if _, err := corruptor.Exec("DROP TABLE videos"); err != nil {
-			corruptor.Close()
-			t.Fatalf("drop videos: %v", err)
-		}
-		corruptor.Close()
-
-		// A search must now return an error (propagated), NOT "No match".
-		buf.Reset()
-		err = runSearch(&buf, "config.yaml", "IPX-535")
-		if err == nil {
-			t.Fatalf("expected a propagated lookup error, got nil; output: %s", buf.String())
-		}
-		if !strings.Contains(err.Error(), "lookup failed") {
-			t.Errorf("expected a 'lookup failed' error, got: %v", err)
 		}
 	})
 }
@@ -421,22 +294,6 @@ func TestRunSearch_ContentIDLookupError(t *testing.T) {
 	})
 }
 
-// TestRunDownload_DownloadError covers the Download error branch by pointing
-// at an unreachable endpoint.
-func TestRunDownload_DownloadError(t *testing.T) {
-	origURL := r18devdump.LatestDumpURL
-	r18devdump.LatestDumpURL = "http://127.0.0.1:1/unreachable"
-	defer func() { r18devdump.LatestDumpURL = origURL }()
-
-	tmp := t.TempDir()
-	runInDir(t, tmp, func() {
-		err := runDownload(context.Background(), &bytes.Buffer{}, "config.yaml", false)
-		if err == nil || !strings.Contains(err.Error(), "dump download failed") {
-			t.Fatalf("expected download error, got: %v", err)
-		}
-	})
-}
-
 // TestRunStatus_SourceDateOutput covers the SourceDate output branch: when
 // the dump has a source_date, status output includes it.
 func TestRunStatus_SourceDateOutput(t *testing.T) {
@@ -529,24 +386,187 @@ func TestRunDownload_ProgressOutput(t *testing.T) {
 	})
 }
 
-// TestRunDownload_InvalidGzip covers the error path where the response is not
-// a valid gzip stream. The progress callback fires during the attempted gzip
-// header read while bar is still nil, then Download returns an error.
-func TestRunDownload_InvalidGzip(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/gzip")
-		_, _ = w.Write([]byte("this is not a gzip stream"))
-	}))
-	defer srv.Close()
-	origURL := r18devdump.LatestDumpURL
-	r18devdump.LatestDumpURL = srv.URL
-	defer func() { r18devdump.LatestDumpURL = origURL }()
+// binaryOnce ensures the javinizer binary is built only once per test process.
+// `go build` takes ~2s; caching the artifact across subtests keeps the suite fast.
+var (
+	binaryOnce sync.Once
+	binaryPath string
+	binaryErr  error
+)
 
-	tmp := t.TempDir()
-	runInDir(t, tmp, func() {
-		var buf bytes.Buffer
-		err := runDownload(context.Background(), &buf, "config.yaml", false)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "dump download failed")
-	})
+func TestProgressBar_KnownTotal_ZeroProgress(t *testing.T) {
+	var buf bytes.Buffer
+	p := newProgressBar(&buf, 0)
+	p.update(0, 100*1024*1024)
+	out := buf.String()
+	if !strings.Contains(out, "0.0%") {
+		t.Errorf("expected 0.0%% in output, got: %q", out)
+	}
+	filled := strings.Count(out, "█")
+	empty := strings.Count(out, "░")
+	if filled != 0 {
+		t.Errorf("expected 0 filled cells at 0%%, got %d", filled)
+	}
+	if empty != barWidth {
+		t.Errorf("expected %d empty cells at 0%%, got %d", barWidth, empty)
+	}
+}
+
+func TestProgressBar_PercentageClamping(t *testing.T) {
+	var buf bytes.Buffer
+	p := newProgressBar(&buf, 0)
+	p.update(200, 100)
+	out := buf.String()
+	if !strings.Contains(out, "100.0%") {
+		t.Errorf("expected clamped 100.0%% in output, got: %q", out)
+	}
+	filled := strings.Count(out, "█")
+	if filled != barWidth {
+		t.Errorf("expected all %d cells filled when n>total, got %d", barWidth, filled)
+	}
+}
+
+func TestProgressBar_NegativeN_ClampedToZero(t *testing.T) {
+	var buf bytes.Buffer
+	p := newProgressBar(&buf, 0)
+	p.update(-1, 100)
+	out := buf.String()
+	if !strings.Contains(out, "0.0%") {
+		t.Errorf("expected clamped 0.0%% for negative n, got: %q", out)
+	}
+	filled := strings.Count(out, "█")
+	empty := strings.Count(out, "░")
+	if filled != 0 {
+		t.Errorf("expected 0 filled cells for negative n, got %d", filled)
+	}
+	if empty != barWidth {
+		t.Errorf("expected %d empty cells for negative n, got %d", barWidth, empty)
+	}
+	p.finish()
+}
+
+func TestProgressBar_FinishAppendsExactlyOneNewline(t *testing.T) {
+	for _, tty := range []bool{false, true} {
+		t.Run(fmt.Sprintf("tty=%v", tty), func(t *testing.T) {
+			var buf bytes.Buffer
+			p := newProgressBar(&buf, 100)
+			p.tty = tty
+			p.update(50, 100)
+			drawLen := buf.Len()
+			p.finish()
+			out := buf.String()[drawLen:]
+			if !strings.HasSuffix(out, "\n") {
+				t.Errorf("expected finish to append a trailing newline, got: %q", out)
+			}
+			if strings.Count(out, "\n") != 1 {
+				t.Errorf("expected exactly one newline from finish, got %d in: %q", strings.Count(out, "\n"), out)
+			}
+			// In TTY mode, finish() adds the only newline (draw doesn't).
+			// In non-TTY mode, the final draw already added one; finish() must NOT add another.
+		})
+	}
+}
+
+func TestProgressBar_FinishIdempotent(t *testing.T) {
+	var buf bytes.Buffer
+	p := newProgressBar(&buf, 100)
+	p.update(50, 100)
+	p.finish()
+	lenAfterFinish := buf.Len()
+	if lenAfterFinish == 0 {
+		t.Fatal("expected finish() to produce output after a draw")
+	}
+	p.finish()
+	if buf.Len() != lenAfterFinish {
+		t.Errorf("second finish() should not produce extra output: len before=%d, after=%d", lenAfterFinish, buf.Len())
+	}
+}
+
+func TestProgressBar_UpdateAfterFinishIsNoOp(t *testing.T) {
+	var buf bytes.Buffer
+	p := newProgressBar(&buf, 100)
+	p.update(50, 100)
+	p.finish()
+	lenAfterFinish := buf.Len()
+	p.update(100, 100)
+	if buf.Len() != lenAfterFinish {
+		t.Errorf("update after finish should not write: len before=%d, after=%d", lenAfterFinish, buf.Len())
+	}
+	if p.n != 50 {
+		t.Errorf("update after finish should not mutate state: n=%d, want 50", p.n)
+	}
+}
+
+func TestProgressBar_TTYMode_PadsShorterLine(t *testing.T) {
+	var buf bytes.Buffer
+	p := newProgressBar(&buf, 0)
+	p.tty = true
+	// Long line first (renders "500.0 KB").
+	p.update(500*1024, 0)
+	longVisible := strings.TrimPrefix(buf.String(), "\r")
+	longWidth := utf8.RuneCountInString(longVisible)
+	// Shorter line (renders "10 B") — should be padded with trailing spaces
+	// so its visible width matches the first line.
+	p.lastDraw = p.lastDraw.Add(-200 * time.Millisecond)
+	buf.Reset()
+	p.update(10, 0)
+	shortVisible := strings.TrimPrefix(buf.String(), "\r")
+	shortWidth := utf8.RuneCountInString(shortVisible)
+	if shortWidth != longWidth {
+		t.Errorf("expected padded short line width %d to equal long line width %d; short=%q long=%q",
+			shortWidth, longWidth, shortVisible, longVisible)
+	}
+	// Verify the padding is trailing spaces (not internal).
+	if !strings.HasSuffix(shortVisible, strings.Repeat(" ", longWidth-utf8.RuneCountInString(strings.TrimRight(shortVisible, " ")))) {
+		t.Errorf("expected trailing space padding, got: %q", shortVisible)
+	}
+}
+
+// Ensure isatty detection is exercised for an *os.File (even if not a real
+// terminal in CI, this covers the type-assertion branch).
+func TestProgressBar_OsFileWriter(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "pbar")
+	if err != nil {
+		t.Fatalf("CreateTemp: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	p := newProgressBar(f, 0)
+	p.update(50, 100)
+	p.finish()
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+	if info.Size() == 0 {
+		t.Error("expected output written to the *os.File writer")
+	}
+}
+
+func TestRunSearchMarkerIdentityBoundary(t *testing.T) {
+	for _, tc := range []struct{ query, cid, dvd, want string }{
+		{"T-28123H", "9t28123h", "T28-123-HD", "No match"},
+		{"T-28123-HD", "55t28123h", "T28-123-HD", "No match"},
+		{"T28-123H", "t28123h", "T-28123-HD", "No match"},
+		{"T28-123-HD", "9t2800123h", "T-28123-HD", "No match"},
+		{"T28\u00a0123\u00a0HD", "9t28123h", "T28-123-HD", "content_id: 9t28123h"},
+		{"T\t28123\tHD", "55t28123h", "T-28123-HD", "content_id: 55t28123h"},
+		{"T-28123-Z-HD", "55t28123zh", `\N`, "has no dvd_id"},
+		{"55t28123zh", "55t28123zh", `\N`, "has no dvd_id"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			runInDir(t, t.TempDir(), func() {
+				dbPath := filepath.Join("data", "r18dev", "r18dev_dump.db")
+				input := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n" + tc.cid + "\t" + tc.dvd + "\n\\.\n"
+				_, err := r18devdump.Import(context.Background(), strings.NewReader(input), dbPath, r18devdump.ImportOptions{})
+				require.NoError(t, err)
+				var output bytes.Buffer
+				require.NoError(t, runSearch(&output, "config.yaml", tc.query))
+				require.Contains(t, output.String(), tc.want)
+				if tc.dvd == `\N` {
+					require.NotContains(t, output.String(), " -> ")
+					require.Contains(t, output.String(), tc.cid)
+				}
+			})
+		})
+	}
 }

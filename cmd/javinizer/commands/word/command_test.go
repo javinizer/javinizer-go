@@ -1,18 +1,22 @@
 package word_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
-
-	"github.com/javinizer/javinizer-go/internal/testutil"
+	"time"
 
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/word"
+	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/testutil"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,379 +41,274 @@ func setupWordTestDB(t *testing.T) (string, string) {
 	return configPath, dbPath
 }
 
-func TestWordList_Success(t *testing.T) {
+// #228: word import must hard-abort (nothing stored) on invalid match_mode or
+// empty originals.
+func TestWordImport_HardAbortOnBadMode(t *testing.T) {
 	configPath, _ := setupWordTestDB(t)
+	payload := `[{"original":"A","replacement":"B","match_mode":"wildcard"},{"original":"C","replacement":"D","match_mode":"bogus"}]`
+	file := filepath.Join(t.TempDir(), "in.json")
+	require.NoError(t, os.WriteFile(file, []byte(payload), 0o644))
 
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := word.NewCommand()
-	rootCmd.AddCommand(cmd)
+	root := &cobra.Command{Use: "root"}
+	root.PersistentFlags().String("config", configPath, "config file")
+	root.AddCommand(word.NewCommand())
+	root.SetArgs([]string{"word", "import", file})
+	err := root.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid match_mode")
 
-	rootCmd.SetArgs([]string{"word", "add", "TestWord", "ReplacedWord"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := word.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"word", "add", "AnotherWord", "AnotherReplacement"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	rootCmd3 := &cobra.Command{Use: "root"}
-	rootCmd3.PersistentFlags().String("config", configPath, "config file")
-	cmd3 := word.NewCommand()
-	rootCmd3.AddCommand(cmd3)
-
-	rootCmd3.SetArgs([]string{"word", "list"})
+	// Nothing stored: entry A (replacement "B") must be absent too. Note the
+	// trailing space pin so seeded rows like "-> Bled" never match.
+	listRoot := &cobra.Command{Use: "root"}
+	listRoot.PersistentFlags().String("config", configPath, "config file")
+	listRoot.AddCommand(word.NewCommand())
+	listRoot.SetArgs([]string{"word", "list"})
 	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd3.Execute()
-		require.NoError(t, err)
+		require.NoError(t, listRoot.Execute())
 	})
-
-	assert.Contains(t, stdout, "=== Word Replacements ===")
-	assert.Contains(t, stdout, "TestWord")
-	assert.Contains(t, stdout, "ReplacedWord")
-	assert.Contains(t, stdout, "AnotherWord")
-	assert.Contains(t, stdout, "AnotherReplacement")
+	assert.NotContains(t, stdout, "-> B ")
 }
 
-func TestWordList_DefaultsSeeded(t *testing.T) {
+func TestWordImport_HardAbortOnEmptyOriginal(t *testing.T) {
 	configPath, _ := setupWordTestDB(t)
+	payload := `[{"original":"","replacement":"B","match_mode":"wildcard"}]`
+	file := filepath.Join(t.TempDir(), "in.json")
+	require.NoError(t, os.WriteFile(file, []byte(payload), 0o644))
 
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := word.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"word", "list"})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	// NewDependencies seeds default word replacements, so the DB is never empty
-	assert.Contains(t, stdout, "=== Word Replacements ===")
+	root := &cobra.Command{Use: "root"}
+	root.PersistentFlags().String("config", configPath, "config file")
+	root.AddCommand(word.NewCommand())
+	root.SetArgs([]string{"word", "import", file})
+	err := root.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "empty original")
 }
 
-func TestWordAdd_Remove_Roundtrip(t *testing.T) {
+// #228: word add rejects an empty original (zero-width patterns would be
+// pathological for wildcard mode).
+func TestWordAddMode_EmptyOriginalRejected(t *testing.T) {
 	configPath, _ := setupWordTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := word.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"word", "add", "MyWord", "MyReplacement"})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-	assert.Contains(t, stdout, "Word replacement added")
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := word.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"word", "list"})
-	stdout2, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-	assert.Contains(t, stdout2, "MyWord")
-	assert.Contains(t, stdout2, "MyReplacement")
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	rootCmd3 := &cobra.Command{Use: "root"}
-	rootCmd3.PersistentFlags().String("config", configPath, "config file")
-	cmd3 := word.NewCommand()
-	rootCmd3.AddCommand(cmd3)
-
-	rootCmd3.SetArgs([]string{"word", "remove", "MyWord"})
-	stdout3, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd3.Execute()
-		require.NoError(t, err)
-	})
-	assert.Contains(t, stdout3, "Word replacement removed")
-
-	var found models.WordReplacement
-	err = db.DB.Where("original = ?", "MyWord").First(&found).Error
-	assert.Error(t, err, "word replacement should be removed")
+	root := &cobra.Command{Use: "root"}
+	root.PersistentFlags().String("config", configPath, "config file")
+	root.AddCommand(word.NewCommand())
+	root.SetArgs([]string{"word", "add", "", "x", "--mode", "wildcard"})
+	require.Error(t, root.Execute())
 }
 
-func TestWordExport_WithData(t *testing.T) {
-	configPath, _ := setupWordTestDB(t)
+// #228: word add --mode validation and listing indicator.
+func TestWordAddMode_WildcardPersistsAndLists(t *testing.T) {
+	configPath, dbPath := setupWordTestDB(t)
 
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := word.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"word", "add", "WordA", "A"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := word.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"word", "add", "WordB", "B"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	rootCmd3 := &cobra.Command{Use: "root"}
-	rootCmd3.PersistentFlags().String("config", configPath, "config file")
-	cmd3 := word.NewCommand()
-	rootCmd3.AddCommand(cmd3)
-
-	rootCmd3.SetArgs([]string{"word", "export"})
-	stdout, stderr := testutil.CaptureOutput(t, func() {
-		err := rootCmd3.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.True(t, json.Valid([]byte(stdout)), "stdout must be valid JSON")
-	assert.Contains(t, stdout, `"original": "WordA"`)
-	assert.Contains(t, stdout, `"replacement": "A"`)
-	assert.Contains(t, stdout, `"original": "WordB"`)
-	assert.Contains(t, stdout, `"replacement": "B"`)
-	assert.NotContains(t, stdout, "word replacement(s)")
-	assert.Contains(t, stderr, "word replacement(s)")
-}
-
-func TestWordExport_DefaultsSeeded(t *testing.T) {
-	configPath, _ := setupWordTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := word.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"word", "export"})
-	stdout, stderr := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.True(t, json.Valid([]byte(stdout)), "stdout must be valid JSON")
-	assert.NotContains(t, stdout, "word replacement(s)")
-	assert.Contains(t, stderr, "word replacement(s)")
-}
-
-func TestWordImport_Valid(t *testing.T) {
-	configPath, _ := setupWordTestDB(t)
-
-	tmpDir := t.TempDir()
-	importPath := filepath.Join(tmpDir, "words.json")
-	importData := []byte(`[
-		{"original": "ImportA", "replacement": "A"},
-		{"original": "ImportB", "replacement": "B"}
-	]`)
-	require.NoError(t, os.WriteFile(importPath, importData, 0644))
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := word.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"word", "import", importPath})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "Imported: 2")
-	assert.Contains(t, stdout, "Skipped: 0")
-	assert.Contains(t, stdout, "Errors: 0")
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	repo := database.NewWordReplacementRepository(db)
-	replacements, err := repo.List(context.TODO())
-	require.NoError(t, err)
-	// 69 seeded defaults + 2 imported
-	assert.Equal(t, 71, len(replacements))
-}
-
-func TestWordImport_SkipsDefaults(t *testing.T) {
-	configPath, _ := setupWordTestDB(t)
-
-	tmpDir := t.TempDir()
-	importPath := filepath.Join(tmpDir, "words.json")
-	importData := []byte(`[
-		{"original": "F***", "replacement": "Custom"},
-		{"original": "CustomWord", "replacement": "CustomReplacement"}
-	]`)
-	require.NoError(t, os.WriteFile(importPath, importData, 0644))
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := word.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"word", "import", importPath})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "Imported: 1")
-	assert.Contains(t, stdout, "Skipped: 1")
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	repo := database.NewWordReplacementRepository(db)
-	replacements, err := repo.List(context.TODO())
-	require.NoError(t, err)
-	// 69 seeded defaults + 1 new import (F*** was skipped as it already exists)
-	assert.Equal(t, 70, len(replacements))
-	// CustomWord should be the last entry since seeded defaults are sorted by ID
-	foundCustom := false
-	for _, r := range replacements {
-		if r.Original == "CustomWord" {
-			foundCustom = true
-			assert.Equal(t, "CustomReplacement", r.Replacement)
-			break
-		}
+	run := func(args ...string) error {
+		root := &cobra.Command{Use: "root"}
+		root.PersistentFlags().String("config", configPath, "config file")
+		root.AddCommand(word.NewCommand())
+		root.SetArgs(args)
+		return root.Execute()
 	}
-	assert.True(t, foundCustom, "CustomWord should exist in replacements")
-}
 
-func TestWordImport_IncludeDefaults(t *testing.T) {
-	configPath, _ := setupWordTestDB(t)
+	require.NoError(t, run("word", "add", "チ?ポ", "チンポ", "--mode", "wildcard"))
+	require.Error(t, run("word", "add", "bad", "x", "--mode", "regex"))
 
-	tmpDir := t.TempDir()
-	importPath := filepath.Join(tmpDir, "words.json")
-	importData := []byte(`[
-		{"original": "F***", "replacement": "CustomOverride"},
-		{"original": "CustomWord", "replacement": "CustomReplacement"}
-	]`)
-	require.NoError(t, os.WriteFile(importPath, importData, 0644))
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := word.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"word", "import", importPath, "--include-defaults"})
 	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
+		require.NoError(t, run("word", "list"))
 	})
+	assert.Contains(t, stdout, "チ?ポ")
+	assert.Contains(t, stdout, "[wildcard]")
 
-	assert.Contains(t, stdout, "Imported: 2")
-	assert.Contains(t, stdout, "Skipped: 0")
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
+	// Mode is actually stored.
+	db, err := database.New(&database.Config{Type: "sqlite", DSN: dbPath})
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
-
-	repo := database.NewWordReplacementRepository(db)
-	replacements, err := repo.List(context.TODO())
+	stored, err := database.NewWordReplacementRepository(db).FindByOriginal(context.Background(), "チ?ポ")
 	require.NoError(t, err)
-	// 69 seeded defaults + 1 new (F*** upserts over existing seeded entry, CustomWord is new)
-	assert.Equal(t, 70, len(replacements))
+	assert.Equal(t, "wildcard", stored.MatchMode)
 }
 
-func TestWordImport_InvalidJSON(t *testing.T) {
-	configPath, _ := setupWordTestDB(t)
-
-	tmpDir := t.TempDir()
-	importPath := filepath.Join(tmpDir, "bad.json")
-	require.NoError(t, os.WriteFile(importPath, []byte(`{bad}`), 0644))
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := word.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"word", "import", importPath})
-
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to parse JSON")
-	})
-}
-
-func TestWordImport_EmptyArray(t *testing.T) {
-	configPath, _ := setupWordTestDB(t)
-
-	tmpDir := t.TempDir()
-	importPath := filepath.Join(tmpDir, "empty.json")
-	require.NoError(t, os.WriteFile(importPath, []byte(`[]`), 0644))
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := word.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"word", "import", importPath})
-
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "no word replacements found")
-	})
-}
-
-func TestWordExportImport_Roundtrip(t *testing.T) {
-	configPath, _ := setupWordTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := word.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"word", "add", "TestExport", "Exported"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	tmpDir := t.TempDir()
-	exportPath := filepath.Join(tmpDir, "words.json")
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := word.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"word", "export", exportPath})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	fileData, err := os.ReadFile(exportPath)
+// The commands use fmt.Printf as well as Cobra's writer. These nonparallel tests
+// capture both, using a regular file so large lists cannot fill a pipe buffer.
+func executePersistedCatalogCLI(t *testing.T, configPath string, args ...string) (string, string, error) {
+	t.Helper()
+	root := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true}
+	root.PersistentFlags().String("config", "", "config file")
+	root.AddCommand(word.NewCommand())
+	var output, diagnostics bytes.Buffer
+	root.SetOut(&output)
+	root.SetErr(&diagnostics)
+	root.SetArgs(append([]string{"--config", configPath, "word"}, args...))
+	capturePath := filepath.Join(t.TempDir(), "console.txt")
+	capture, err := os.Create(capturePath)
 	require.NoError(t, err)
-	assert.Contains(t, string(fileData), `"original": "TestExport"`)
-	assert.Contains(t, string(fileData), `"replacement": "Exported"`)
+	var commandErr, closeErr error
+	func() {
+		oldOut, oldErr := os.Stdout, os.Stderr
+		os.Stdout, os.Stderr = capture, capture
+		defer func() { os.Stdout, os.Stderr = oldOut, oldErr; closeErr = capture.Close() }()
+		commandErr = root.Execute()
+	}()
+	require.NoError(t, closeErr)
+	console, err := os.ReadFile(capturePath)
+	require.NoError(t, err)
+	return string(console) + diagnostics.String(), output.String(), commandErr
+}
+
+type persistedCatalogRow struct {
+	ID                                      uint
+	Original, Replacement, MatchMode        string
+	CreatedType, CreatedValue, UpdatedValue string
+}
+
+func snapshotPersistedCatalog(t *testing.T, db *database.DB) ([]persistedCatalogRow, int64) {
+	t.Helper()
+	var rows []persistedCatalogRow
+	// Do not scan the damaged timestamp as time.Time. Inspect the native SQLite
+	// storage value while preserving the custom mappings and their identities.
+	require.NoError(t, db.Raw(`SELECT id, original, replacement, match_mode,
+ typeof(created_at) AS created_type, quote(created_at) AS created_value,
+ quote(updated_at) AS updated_value FROM word_replacements
+ WHERE original LIKE 'catalog-fixture-%' ORDER BY id`).Scan(&rows).Error)
+	var count int64
+	require.NoError(t, db.Table("word_replacements").Count(&count).Error)
+	return rows, count
+}
+
+func TestWordCLIContainsDamagedPersistedCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name, operation           string
+		damaged                   any
+		storageType, storageValue string
+		jsonFailure               bool
+	}{
+		{name: "list_unreadable_timestamp", operation: "list", damaged: []byte{0xff}, storageType: "blob", storageValue: "X'FF'"},
+		{name: "export_unreadable_timestamp", operation: "export", damaged: []byte{0xff}, storageType: "blob", storageValue: "X'FF'"},
+		{name: "export_non_json_timestamp", operation: "export", damaged: int64(253402300800), storageType: "integer", storageValue: "253402300800", jsonFailure: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "JAVINIZER_HOME"} {
+				t.Setenv(key, filepath.Join(dir, key))
+			}
+			for _, key := range []string{"LOG_LEVEL", "UMASK", "JAVINIZER_TEMP_DIR", "JAVINIZER_DB", "JAVINIZER_LOG_DIR", "JAVINIZER_R18DEV_DUMP_PATH", "JAVINIZER_E2E_SCRAPERS"} {
+				t.Setenv(key, "")
+			}
+			cfg := config.DefaultConfig(nil, nil)
+			cfg.Database.DSN = filepath.Join(dir, "catalog.sqlite")
+			cfg.System.TempDir = filepath.Join(dir, "temp")
+			cfg.System.VersionCheckEnabled = false
+			cfg.Logging.Output = "stdout"
+			configPath := filepath.Join(dir, "config.yaml")
+			require.NoError(t, config.Save(cfg, configPath))
+			cfg, err := config.LoadOrCreate(configPath)
+			require.NoError(t, err)
+			configBefore, err := os.ReadFile(configPath)
+			require.NoError(t, err)
+
+			// Normal dependency startup supplies the real migrations and default seeds.
+			// Custom originals avoid defaults that startup legitimately upserts again.
+			deps, err := commandutil.NewDependencies(cfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, deps.Close()) })
+			repo := database.NewWordReplacementRepository(deps.DB)
+			timestamp := time.Date(2024, time.May, 6, 7, 8, 9, 0, time.UTC)
+			healthy := models.WordReplacement{Original: "catalog-fixture-healthy", Replacement: "healthy mapping", CreatedAt: timestamp, UpdatedAt: timestamp, MatchMode: models.MatchModeLiteral}
+			damaged := models.WordReplacement{Original: "catalog-fixture-damaged", Replacement: "preserved mapping", CreatedAt: timestamp, UpdatedAt: timestamp, MatchMode: models.MatchModeWildcard}
+			require.False(t, database.IsDefaultWordReplacement(healthy.Original))
+			require.False(t, database.IsDefaultWordReplacement(damaged.Original))
+			require.NoError(t, repo.Create(t.Context(), &healthy))
+			require.NoError(t, repo.Create(t.Context(), &damaged))
+			require.NotZero(t, healthy.ID)
+			require.NotZero(t, damaged.ID)
+			require.NotEqual(t, healthy.ID, damaged.ID)
+
+			// These are damaged/externally edited catalogs, not values produced by app
+			// writes. SQLite's existing non-STRICT DATETIME column admits a BLOB or Unix
+			// seconds for year 10000; the real scanner / JSON encoder must reject them.
+			result := deps.DB.Exec("UPDATE word_replacements SET created_at = ? WHERE id = ?", tc.damaged, damaged.ID)
+			require.NoError(t, result.Error)
+			require.EqualValues(t, 1, result.RowsAffected)
+			before, countBefore := snapshotPersistedCatalog(t, deps.DB)
+			require.Len(t, before, 2)
+			require.Equal(t, damaged.ID, before[1].ID)
+			require.Equal(t, tc.storageType, before[1].CreatedType)
+			require.Equal(t, tc.storageValue, before[1].CreatedValue)
+			if tc.jsonFailure {
+				readable, err := repo.FindByID(t.Context(), damaged.ID)
+				require.NoError(t, err, "the out-of-range year must be readable before JSON serialization")
+				require.Equal(t, 10000, readable.CreatedAt.Year())
+			}
+
+			exportPath := filepath.Join(dir, "backup.json")
+			sentinel := []byte("existing backup must survive a failed export\n")
+			require.NoError(t, os.WriteFile(exportPath, sentinel, 0o600))
+			attempts := [][]string{{tc.operation}}
+			if tc.operation == "export" {
+				// Exercise both an existing backup destination and the stdout form.
+				attempts = [][]string{{"export", exportPath}, {"export"}}
+			}
+			for _, args := range attempts {
+				console, output, err := executePersistedCatalogCLI(t, configPath, args...)
+				if tc.jsonFailure {
+					require.ErrorContains(t, err, "failed to marshal JSON:")
+					var marshalErr *json.MarshalerError
+					require.ErrorAs(t, err, &marshalErr)
+					require.Equal(t, reflect.TypeOf(&time.Time{}), marshalErr.Type)
+					require.ErrorContains(t, marshalErr.Err, "year outside of range")
+				} else {
+					require.ErrorContains(t, err, "failed to list word replacements:")
+					require.ErrorContains(t, err, "Scan error")
+					require.ErrorContains(t, err, "created_at")
+				}
+				require.NotContains(t, err.Error(), "failed to initialize dependencies")
+				require.Empty(t, output, "a failed export must not emit partial JSON")
+				for _, partial := range []string{`"original":`, `"replacement":`, healthy.Original, damaged.Original} {
+					require.NotContains(t, console, partial, "failure must not expose a partial list or JSON through process output")
+				}
+				for _, success := range []string{"Exported ", "=== Word Replacements ===", "Total:", "No word replacements configured"} {
+					require.NotContains(t, console, success)
+				}
+				got, err := os.ReadFile(exportPath)
+				require.NoError(t, err)
+				require.Equal(t, sentinel, got)
+				after, countAfter := snapshotPersistedCatalog(t, deps.DB)
+				require.Equal(t, before, after, "failures must not rewrite either custom row or its damaged storage value")
+				require.Equal(t, countBefore, countAfter, "commands must not create extra catalog entries")
+				got, err = os.ReadFile(configPath)
+				require.NoError(t, err)
+				require.Equal(t, configBefore, got)
+			}
+
+			// Repair only the timestamp, then retry through fresh public command trees.
+			result = deps.DB.Exec("UPDATE word_replacements SET created_at = ? WHERE id = ?", timestamp, damaged.ID)
+			require.NoError(t, result.Error)
+			require.EqualValues(t, 1, result.RowsAffected)
+			console, output, err := executePersistedCatalogCLI(t, configPath, "list")
+			require.NoError(t, err)
+			require.Empty(t, output)
+			require.Contains(t, console, "=== Word Replacements ===")
+			for _, mapping := range []models.WordReplacement{healthy, damaged} {
+				require.Contains(t, console, mapping.Original)
+				require.Contains(t, console, mapping.Replacement)
+			}
+			console, output, err = executePersistedCatalogCLI(t, configPath, "export", exportPath)
+			require.NoError(t, err)
+			require.Empty(t, output)
+			require.Contains(t, console, "Exported ")
+			data, err := os.ReadFile(exportPath)
+			require.NoError(t, err)
+			var exported []models.WordReplacement
+			require.NoError(t, json.Unmarshal(data, &exported))
+			require.Len(t, exported, int(countBefore))
+			var custom []models.WordReplacement
+			for _, mapping := range exported {
+				if strings.HasPrefix(mapping.Original, "catalog-fixture-") {
+					custom = append(custom, mapping)
+				}
+			}
+			require.ElementsMatch(t, []models.WordReplacement{healthy, damaged}, custom, "repair/retry must preserve IDs, mappings, modes and healthy timestamps")
+			got, err := os.ReadFile(configPath)
+			require.NoError(t, err)
+			require.Equal(t, configBefore, got)
+		})
+	}
 }

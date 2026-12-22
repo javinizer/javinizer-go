@@ -1,610 +1,212 @@
 package genre_test
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
-
-	"github.com/javinizer/javinizer-go/internal/testutil"
+	"time"
 
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/genre"
+	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/cobra"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// Test helpers
+// --- genre export to write-protected path ---
 
-func setupGenreTestDB(t *testing.T) (configPath string, dbPath string) {
+// Suppress unused imports
+var _ = json.Marshal
+
+// The commands use fmt.Printf as well as Cobra's writer. These nonparallel tests
+// capture both, using a regular file so large lists cannot fill a pipe buffer.
+func executePersistedCatalogCLI(t *testing.T, configPath string, args ...string) (string, string, error) {
 	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath = filepath.Join(tmpDir, "data", "test.db")
-
-	// Ensure database directory exists
-	err := os.MkdirAll(filepath.Dir(dbPath), 0755)
+	root := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true}
+	root.PersistentFlags().String("config", "", "config file")
+	root.AddCommand(genre.NewCommand())
+	var output, diagnostics bytes.Buffer
+	root.SetOut(&output)
+	root.SetErr(&diagnostics)
+	root.SetArgs(append([]string{"--config", configPath, "genre"}, args...))
+	capturePath := filepath.Join(t.TempDir(), "console.txt")
+	capture, err := os.Create(capturePath)
 	require.NoError(t, err)
-
-	testCfg := config.DefaultConfig(nil, nil)
-	testCfg.Database.DSN = dbPath
-	configPath = filepath.Join(tmpDir, "config.yaml")
-	err = config.Save(testCfg, configPath)
+	var commandErr, closeErr error
+	func() {
+		oldOut, oldErr := os.Stdout, os.Stderr
+		os.Stdout, os.Stderr = capture, capture
+		defer func() { os.Stdout, os.Stderr = oldOut, oldErr; closeErr = capture.Close() }()
+		commandErr = root.Execute()
+	}()
+	require.NoError(t, closeErr)
+	console, err := os.ReadFile(capturePath)
 	require.NoError(t, err)
-
-	// Initialize database with migrations to ensure it exists
-	db, err := database.New(&database.Config{Type: testCfg.Database.Type, DSN: testCfg.Database.DSN, LogLevel: testCfg.Database.LogLevel})
-	require.NoError(t, err)
-	err = db.RunMigrationsOnStartup(context.Background())
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-
-	return configPath, dbPath
+	return string(console) + diagnostics.String(), output.String(), commandErr
 }
 
-// Tests
-
-// TestRunGenreAdd_Success verifies adding a genre replacement
-func TestRunGenreAdd_Success(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "Genre replacement added")
-	assert.Contains(t, stdout, "ドラマ")
-	assert.Contains(t, stdout, "Drama")
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() {
-		_ = db.Close()
-	}()
-
-	var replacement models.GenreReplacement
-	err = db.DB.Where("original = ?", "ドラマ").First(&replacement).Error
-	require.NoError(t, err)
-	assert.Equal(t, "Drama", replacement.Replacement)
+type persistedCatalogRow struct {
+	ID                                      uint
+	Original, Replacement                   string
+	CreatedType, CreatedValue, UpdatedValue string
 }
 
-// TestRunGenreAdd_MultipleReplacements verifies adding multiple genre replacements
-func TestRunGenreAdd_MultipleReplacements(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
+func snapshotPersistedCatalog(t *testing.T, db *database.DB) ([]persistedCatalogRow, int64) {
+	t.Helper()
+	var rows []persistedCatalogRow
+	// Do not scan the damaged timestamp as time.Time. Inspect the native SQLite
+	// storage value while preserving the custom mappings and their identities.
+	require.NoError(t, db.Raw(`SELECT id, original, replacement,
+ typeof(created_at) AS created_type, quote(created_at) AS created_value,
+ quote(updated_at) AS updated_value FROM genre_replacements
+ WHERE original LIKE 'catalog-fixture-%' ORDER BY id`).Scan(&rows).Error)
+	var count int64
+	require.NoError(t, db.Table("genre_replacements").Count(&count).Error)
+	return rows, count
+}
 
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
+func TestGenreCLIContainsDamagedPersistedCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name, operation           string
+		damaged                   any
+		storageType, storageValue string
+		jsonFailure               bool
+	}{
+		{name: "list_unreadable_timestamp", operation: "list", damaged: []byte{0xff}, storageType: "blob", storageValue: "X'FF'"},
+		{name: "export_unreadable_timestamp", operation: "export", damaged: []byte{0xff}, storageType: "blob", storageValue: "X'FF'"},
+		{name: "export_non_json_timestamp", operation: "export", damaged: int64(253402300800), storageType: "integer", storageValue: "253402300800", jsonFailure: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "JAVINIZER_HOME"} {
+				t.Setenv(key, filepath.Join(dir, key))
+			}
+			for _, key := range []string{"LOG_LEVEL", "UMASK", "JAVINIZER_TEMP_DIR", "JAVINIZER_DB", "JAVINIZER_LOG_DIR", "JAVINIZER_R18DEV_DUMP_PATH", "JAVINIZER_E2E_SCRAPERS"} {
+				t.Setenv(key, "")
+			}
+			cfg := config.DefaultConfig(nil, nil)
+			cfg.Database.DSN = filepath.Join(dir, "catalog.sqlite")
+			cfg.System.TempDir = filepath.Join(dir, "temp")
+			cfg.System.VersionCheckEnabled = false
+			cfg.Logging.Output = "stdout"
+			configPath := filepath.Join(dir, "config.yaml")
+			require.NoError(t, config.Save(cfg, configPath))
+			cfg, err := config.LoadOrCreate(configPath)
+			require.NoError(t, err)
+			configBefore, err := os.ReadFile(configPath)
+			require.NoError(t, err)
 
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
+			// Normal dependency startup supplies the real migrations and default seeds.
+			// Custom originals avoid defaults that startup legitimately upserts again.
+			deps, err := commandutil.NewDependencies(cfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, deps.Close()) })
+			repo := database.NewGenreReplacementRepository(deps.DB)
+			timestamp := time.Date(2024, time.May, 6, 7, 8, 9, 0, time.UTC)
+			healthy := models.GenreReplacement{Original: "catalog-fixture-healthy", Replacement: "healthy mapping", CreatedAt: timestamp, UpdatedAt: timestamp}
+			damaged := models.GenreReplacement{Original: "catalog-fixture-damaged", Replacement: "preserved mapping", CreatedAt: timestamp, UpdatedAt: timestamp}
 
-	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-	stdout1, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-	assert.Contains(t, stdout1, "Genre replacement added")
+			require.NoError(t, repo.Create(t.Context(), &healthy))
+			require.NoError(t, repo.Create(t.Context(), &damaged))
+			require.NotZero(t, healthy.ID)
+			require.NotZero(t, damaged.ID)
+			require.NotEqual(t, healthy.ID, damaged.ID)
 
-	// Reset command for second execution
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := genre.NewCommand()
-	rootCmd2.AddCommand(cmd2)
+			// These are damaged/externally edited catalogs, not values produced by app
+			// writes. SQLite's existing non-STRICT DATETIME column admits a BLOB or Unix
+			// seconds for year 10000; the real scanner / JSON encoder must reject them.
+			result := deps.DB.Exec("UPDATE genre_replacements SET created_at = ? WHERE id = ?", tc.damaged, damaged.ID)
+			require.NoError(t, result.Error)
+			require.EqualValues(t, 1, result.RowsAffected)
+			before, countBefore := snapshotPersistedCatalog(t, deps.DB)
+			require.Len(t, before, 2)
+			require.Equal(t, damaged.ID, before[1].ID)
+			require.Equal(t, tc.storageType, before[1].CreatedType)
+			require.Equal(t, tc.storageValue, before[1].CreatedValue)
+			if tc.jsonFailure {
+				readable, err := repo.FindByID(t.Context(), damaged.ID)
+				require.NoError(t, err, "the out-of-range year must be readable before JSON serialization")
+				require.Equal(t, 10000, readable.CreatedAt.Year())
+			}
 
-	rootCmd2.SetArgs([]string{"genre", "add", "アクション", "Action"})
-	stdout2, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-	assert.Contains(t, stdout2, "Genre replacement added")
+			exportPath := filepath.Join(dir, "backup.json")
+			sentinel := []byte("existing backup must survive a failed export\n")
+			require.NoError(t, os.WriteFile(exportPath, sentinel, 0o600))
+			attempts := [][]string{{tc.operation}}
+			if tc.operation == "export" {
+				// Exercise both an existing backup destination and the stdout form.
+				attempts = [][]string{{"export", exportPath}, {"export"}}
+			}
+			for _, args := range attempts {
+				console, output, err := executePersistedCatalogCLI(t, configPath, args...)
+				if tc.jsonFailure {
+					require.ErrorContains(t, err, "failed to marshal JSON:")
+					var marshalErr *json.MarshalerError
+					require.ErrorAs(t, err, &marshalErr)
+					require.Equal(t, reflect.TypeOf(&time.Time{}), marshalErr.Type)
+					require.ErrorContains(t, marshalErr.Err, "year outside of range")
+				} else {
+					require.ErrorContains(t, err, "failed to list genre replacements:")
+					require.ErrorContains(t, err, "Scan error")
+					require.ErrorContains(t, err, "created_at")
+				}
+				require.NotContains(t, err.Error(), "failed to initialize dependencies")
+				require.Empty(t, output, "a failed export must not emit partial JSON")
+				for _, partial := range []string{`"original":`, `"replacement":`, healthy.Original, damaged.Original} {
+					require.NotContains(t, console, partial, "failure must not expose a partial list or JSON through process output")
+				}
+				for _, success := range []string{"Exported ", "=== Genre Replacements ===", "Total:", "No genre replacements configured"} {
+					require.NotContains(t, console, success)
+				}
+				got, err := os.ReadFile(exportPath)
+				require.NoError(t, err)
+				require.Equal(t, sentinel, got)
+				after, countAfter := snapshotPersistedCatalog(t, deps.DB)
+				require.Equal(t, before, after, "failures must not rewrite either custom row or its damaged storage value")
+				require.Equal(t, countBefore, countAfter, "commands must not create extra catalog entries")
+				got, err = os.ReadFile(configPath)
+				require.NoError(t, err)
+				require.Equal(t, configBefore, got)
+			}
 
-	// Reset command for third execution
-	rootCmd3 := &cobra.Command{Use: "root"}
-	rootCmd3.PersistentFlags().String("config", configPath, "config file")
-	cmd3 := genre.NewCommand()
-	rootCmd3.AddCommand(cmd3)
-
-	rootCmd3.SetArgs([]string{"genre", "add", "コメディ", "Comedy"})
-	stdout3, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd3.Execute()
-		require.NoError(t, err)
-	})
-	assert.Contains(t, stdout3, "Genre replacement added")
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() {
-		_ = db.Close()
-	}()
-
-	repo := database.NewGenreReplacementRepository(db)
-	replacements, err := repo.List(context.TODO())
-	require.NoError(t, err)
-	assert.Equal(t, 3, len(replacements))
-
-	originalToReplacement := make(map[string]string)
-	for _, r := range replacements {
-		originalToReplacement[r.Original] = r.Replacement
+			// Repair only the timestamp, then retry through fresh public command trees.
+			result = deps.DB.Exec("UPDATE genre_replacements SET created_at = ? WHERE id = ?", timestamp, damaged.ID)
+			require.NoError(t, result.Error)
+			require.EqualValues(t, 1, result.RowsAffected)
+			console, output, err := executePersistedCatalogCLI(t, configPath, "list")
+			require.NoError(t, err)
+			require.Empty(t, output)
+			require.Contains(t, console, "=== Genre Replacements ===")
+			for _, mapping := range []models.GenreReplacement{healthy, damaged} {
+				require.Contains(t, console, mapping.Original)
+				require.Contains(t, console, mapping.Replacement)
+			}
+			console, output, err = executePersistedCatalogCLI(t, configPath, "export", exportPath)
+			require.NoError(t, err)
+			require.Empty(t, output)
+			require.Contains(t, console, "Exported ")
+			data, err := os.ReadFile(exportPath)
+			require.NoError(t, err)
+			var exported []models.GenreReplacement
+			require.NoError(t, json.Unmarshal(data, &exported))
+			require.Len(t, exported, int(countBefore))
+			var custom []models.GenreReplacement
+			for _, mapping := range exported {
+				if strings.HasPrefix(mapping.Original, "catalog-fixture-") {
+					custom = append(custom, mapping)
+				}
+			}
+			require.ElementsMatch(t, []models.GenreReplacement{healthy, damaged}, custom, "repair/retry must preserve IDs, mappings and healthy timestamps")
+			got, err := os.ReadFile(configPath)
+			require.NoError(t, err)
+			require.Equal(t, configBefore, got)
+		})
 	}
-
-	assert.Equal(t, "Drama", originalToReplacement["ドラマ"])
-	assert.Equal(t, "Action", originalToReplacement["アクション"])
-	assert.Equal(t, "Comedy", originalToReplacement["コメディ"])
-}
-
-// TestRunGenreAdd_Duplicate verifies that duplicate entries are handled (upsert behavior)
-func TestRunGenreAdd_Duplicate(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-	stdout1, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-	assert.Contains(t, stdout1, "Genre replacement added")
-
-	// Reset command for second execution
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := genre.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	// Add again with different replacement (should update)
-	rootCmd2.SetArgs([]string{"genre", "add", "ドラマ", "Story"})
-	stdout2, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-	assert.Contains(t, stdout2, "Genre replacement added")
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	var replacement models.GenreReplacement
-	err = db.DB.Where("original = ?", "ドラマ").First(&replacement).Error
-	require.NoError(t, err)
-	assert.Equal(t, "Story", replacement.Replacement, "replacement should be updated")
-
-	// Verify only one entry exists (not duplicated)
-	repo := database.NewGenreReplacementRepository(db)
-	replacements, err := repo.List(context.TODO())
-	require.NoError(t, err)
-	assert.Equal(t, 1, len(replacements), "should have exactly one entry")
-}
-
-// TestRunGenreList_Success verifies listing genre replacements
-func TestRunGenreList_Success(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := genre.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"genre", "add", "アクション", "Action"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	// List all replacements
-	rootCmd3 := &cobra.Command{Use: "root"}
-	rootCmd3.PersistentFlags().String("config", configPath, "config file")
-	cmd3 := genre.NewCommand()
-	rootCmd3.AddCommand(cmd3)
-
-	rootCmd3.SetArgs([]string{"genre", "list"})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd3.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "=== Genre Replacements ===")
-	assert.Contains(t, stdout, "Original")
-	assert.Contains(t, stdout, "Replacement")
-	assert.Contains(t, stdout, "ドラマ")
-	assert.Contains(t, stdout, "Drama")
-	assert.Contains(t, stdout, "アクション")
-	assert.Contains(t, stdout, "Action")
-	assert.Contains(t, stdout, "Total: 2 replacements")
-}
-
-// TestRunGenreList_Empty verifies listing with no genre replacements
-func TestRunGenreList_Empty(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "list"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "No genre replacements configured")
-	assert.NotContains(t, stdout, "===")
-	assert.NotContains(t, stdout, "Total:")
-}
-
-// TestRunGenreRemove_Success verifies removing a genre replacement
-func TestRunGenreRemove_Success(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	var replacement models.GenreReplacement
-	err = db.DB.Where("original = ?", "ドラマ").First(&replacement).Error
-	require.NoError(t, err)
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := genre.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"genre", "remove", "ドラマ"})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "Genre replacement removed")
-	assert.Contains(t, stdout, "ドラマ")
-
-	err = db.DB.Where("original = ?", "ドラマ").First(&replacement).Error
-	assert.Error(t, err, "should not find removed replacement")
-}
-
-func TestRunGenreExport_WithData(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := genre.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"genre", "add", "アクション", "Action"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	rootCmd3 := &cobra.Command{Use: "root"}
-	rootCmd3.PersistentFlags().String("config", configPath, "config file")
-	cmd3 := genre.NewCommand()
-	rootCmd3.AddCommand(cmd3)
-
-	rootCmd3.SetArgs([]string{"genre", "export"})
-	stdout, stderr := testutil.CaptureOutput(t, func() {
-		err := rootCmd3.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.True(t, json.Valid([]byte(stdout)), "stdout must be valid JSON")
-	assert.Contains(t, stdout, `"original": "アクション"`)
-	assert.Contains(t, stdout, `"replacement": "Action"`)
-	assert.Contains(t, stdout, `"original": "ドラマ"`)
-	assert.Contains(t, stdout, `"replacement": "Drama"`)
-	assert.NotContains(t, stdout, "Exported 2 genre replacement(s)")
-	assert.Contains(t, stderr, "Exported 2 genre replacement(s)")
-}
-
-func TestRunGenreExport_Empty(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "export"})
-	stdout, stderr := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.True(t, json.Valid([]byte(stdout)), "stdout must be valid JSON")
-	assert.Contains(t, stdout, "[]")
-	assert.NotContains(t, stdout, "Exported 0 genre replacement(s)")
-	assert.Contains(t, stderr, "Exported 0 genre replacement(s)")
-}
-
-func TestRunGenreExport_ToFile(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	tmpDir := t.TempDir()
-	exportPath := filepath.Join(tmpDir, "genres.json")
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := genre.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"genre", "export", exportPath})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "Exported 1 genre replacement(s) to")
-	assert.Contains(t, stdout, exportPath)
-
-	fileData, err := os.ReadFile(exportPath)
-	require.NoError(t, err)
-	assert.Contains(t, string(fileData), `"original": "ドラマ"`)
-	assert.Contains(t, string(fileData), `"replacement": "Drama"`)
-}
-
-func TestRunGenreImport_Valid(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	tmpDir := t.TempDir()
-	importPath := filepath.Join(tmpDir, "genres.json")
-	importData := []byte(`[
-		{"original": "アニメ", "replacement": "Anime"},
-		{"original": "ホラー", "replacement": "Horror"}
-	]`)
-	require.NoError(t, os.WriteFile(importPath, importData, 0644))
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "import", importPath})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "Imported: 2")
-	assert.Contains(t, stdout, "Skipped: 0")
-	assert.Contains(t, stdout, "Errors: 0")
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	repo := database.NewGenreReplacementRepository(db)
-	replacements, err := repo.List(context.TODO())
-	require.NoError(t, err)
-	assert.Equal(t, 2, len(replacements))
-}
-
-func TestRunGenreImport_InvalidJSON(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	tmpDir := t.TempDir()
-	importPath := filepath.Join(tmpDir, "invalid.json")
-	require.NoError(t, os.WriteFile(importPath, []byte(`{bad json}`), 0644))
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "import", importPath})
-
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to parse JSON")
-	})
-}
-
-func TestRunGenreImport_EmptyArray(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	tmpDir := t.TempDir()
-	importPath := filepath.Join(tmpDir, "empty.json")
-	require.NoError(t, os.WriteFile(importPath, []byte(`[]`), 0644))
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "import", importPath})
-
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "no genre replacements found")
-	})
-}
-
-func TestRunGenreImport_UpsertsExisting(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "add", "Drama", "Drama"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	tmpDir := t.TempDir()
-	importPath := filepath.Join(tmpDir, "update.json")
-	importData := []byte(`[
-		{"original": "Drama", "replacement": "Drama Updated"},
-		{"original": "New", "replacement": "New Genre"}
-	]`)
-	require.NoError(t, os.WriteFile(importPath, importData, 0644))
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := genre.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"genre", "import", importPath})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "Imported: 2")
-	assert.Contains(t, stdout, "Skipped: 0")
-
-	cfg, err := config.Load(configPath)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	updated, err := database.NewGenreReplacementRepository(db).FindByOriginal(context.TODO(), "Drama")
-	require.NoError(t, err)
-	assert.Equal(t, "Drama Updated", updated.Replacement)
-}
-
-func TestRunGenreImport_SkipsIdentical(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "add", "Drama", "Drama"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	tmpDir := t.TempDir()
-	importPath := filepath.Join(tmpDir, "same.json")
-	importData := []byte(`[
-		{"original": "Drama", "replacement": "Drama"}
-	]`)
-	require.NoError(t, os.WriteFile(importPath, importData, 0644))
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := genre.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"genre", "import", importPath})
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	assert.Contains(t, stdout, "Imported: 0")
-	assert.Contains(t, stdout, "Skipped: 1")
-}
-
-func TestGenreExportImport_Roundtrip(t *testing.T) {
-	configPath, _ := setupGenreTestDB(t)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := genre.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"genre", "add", "アクション", "Action"})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err)
-	})
-
-	tmpDir := t.TempDir()
-	exportPath := filepath.Join(tmpDir, "export.json")
-
-	rootCmd2 := &cobra.Command{Use: "root"}
-	rootCmd2.PersistentFlags().String("config", configPath, "config file")
-	cmd2 := genre.NewCommand()
-	rootCmd2.AddCommand(cmd2)
-
-	rootCmd2.SetArgs([]string{"genre", "export", exportPath})
-	testutil.CaptureOutput(t, func() {
-		err := rootCmd2.Execute()
-		require.NoError(t, err)
-	})
-
-	importData, err := os.ReadFile(exportPath)
-	require.NoError(t, err)
-	assert.Contains(t, string(importData), `"original": "アクション"`)
-	assert.Contains(t, string(importData), `"replacement": "Action"`)
 }

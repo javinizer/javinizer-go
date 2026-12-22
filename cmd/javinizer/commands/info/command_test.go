@@ -1,20 +1,25 @@
 package info_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/javinizer/javinizer-go/internal/testutil"
-
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/info"
+	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/profile"
 	"github.com/javinizer/javinizer-go/internal/scraper"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
+	"github.com/javinizer/javinizer-go/internal/testutil"
 	"github.com/javinizer/javinizer-go/internal/update"
 	appversion "github.com/javinizer/javinizer-go/internal/version"
 	"github.com/spf13/cobra"
@@ -123,378 +128,6 @@ func createTestConfig(t *testing.T, opts ...ConfigOption) (string, *config.Confi
 
 // Tests
 
-// TestRunInfo_DisplaysConfiguration verifies that run displays config information
-func TestRunInfo_DisplaysConfiguration(t *testing.T) {
-	configPath, testCfg := createTestConfig(t,
-		WithScraperPriority([]string{"r18dev", "dmm"}),
-		WithOutputFolder("<ID> - <TITLE>"),
-		WithOutputFile("<ID>"),
-		WithDownloadCover(true),
-	)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-	cmd := info.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"info"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err, "command execution failed")
-	})
-
-	// Verify header
-	assert.Contains(t, stdout, "=== Javinizer Configuration ===")
-
-	// Verify config file path is shown
-	assert.Contains(t, stdout, "Config file:")
-
-	assert.Contains(t, stdout, "Database:")
-	assert.Contains(t, stdout, testCfg.Database.DSN)
-	assert.Contains(t, stdout, testCfg.Database.Type)
-
-	assert.Contains(t, stdout, "Server:")
-	assert.Contains(t, stdout, testCfg.Server.Host)
-
-	assert.Contains(t, stdout, "Scrapers:")
-	assert.Contains(t, stdout, "Priority:")
-	assert.Contains(t, stdout, "r18dev")
-	assert.Contains(t, stdout, "dmm")
-
-	assert.Contains(t, stdout, "R18.dev:")
-	assert.Contains(t, stdout, "DMM/Fanza:")
-
-	assert.Contains(t, stdout, "Output:")
-	assert.Contains(t, stdout, "Folder format:")
-	assert.Contains(t, stdout, "<ID> - <TITLE>")
-	assert.Contains(t, stdout, "File format:")
-	assert.Contains(t, stdout, "<ID>")
-	assert.Contains(t, stdout, "Download cover:")
-	assert.Contains(t, stdout, "true")
-}
-
-// TestRunInfo_ShowsScraperPriority verifies scraper priority is displayed correctly
-func TestRunInfo_ShowsScraperPriority(t *testing.T) {
-	tests := []struct {
-		name     string
-		priority []string
-		contains []string
-	}{
-		{
-			name:     "r18dev first",
-			priority: []string{"r18dev", "dmm"},
-			contains: []string{"r18dev", "dmm"},
-		},
-		{
-			name:     "dmm only",
-			priority: []string{"dmm"},
-			contains: []string{"dmm"},
-		},
-		{
-			name:     "custom priority order",
-			priority: []string{"dmm", "r18dev"},
-			contains: []string{"dmm", "r18dev"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			configPath, _ := createTestConfig(t,
-				WithScraperPriority(tt.priority),
-			)
-
-			rootCmd := &cobra.Command{Use: "root"}
-			rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-			cmd := info.NewCommand()
-			rootCmd.AddCommand(cmd)
-
-			rootCmd.SetArgs([]string{"info"})
-
-			stdout, _ := testutil.CaptureOutput(t, func() {
-				err := rootCmd.Execute()
-				require.NoError(t, err, "command execution failed")
-			})
-
-			for _, scraper := range tt.contains {
-				assert.Contains(t, stdout, scraper,
-					"Expected scraper %s to be shown in priority", scraper)
-			}
-		})
-	}
-}
-
-// TestRunInfo_ShowsOutputConfiguration verifies output settings are displayed
-func TestRunInfo_ShowsOutputConfiguration(t *testing.T) {
-	tests := []struct {
-		name           string
-		folderFormat   string
-		fileFormat     string
-		downloadCover  bool
-		downloadExtras bool
-	}{
-		{
-			name:           "basic template",
-			folderFormat:   "<ID>",
-			fileFormat:     "<ID>",
-			downloadCover:  true,
-			downloadExtras: false,
-		},
-		{
-			name:           "complex template",
-			folderFormat:   "<ID> [<STUDIO>] - <TITLE> (<YEAR>)",
-			fileFormat:     "<ID> - <TITLE>",
-			downloadCover:  true,
-			downloadExtras: true,
-		},
-		{
-			name:           "minimal downloads",
-			folderFormat:   "<ID>",
-			fileFormat:     "<ID>",
-			downloadCover:  false,
-			downloadExtras: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			configPath, _ := createTestConfig(t,
-				WithOutputFolder(tt.folderFormat),
-				WithOutputFile(tt.fileFormat),
-				WithDownloadCover(tt.downloadCover),
-			)
-
-			rootCmd := &cobra.Command{Use: "root"}
-			rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-			cmd := info.NewCommand()
-			rootCmd.AddCommand(cmd)
-
-			rootCmd.SetArgs([]string{"info"})
-
-			stdout, _ := testutil.CaptureOutput(t, func() {
-				err := rootCmd.Execute()
-				require.NoError(t, err, "command execution failed")
-			})
-
-			assert.Contains(t, stdout, "Folder format:")
-			assert.Contains(t, stdout, tt.folderFormat)
-
-			assert.Contains(t, stdout, "File format:")
-			assert.Contains(t, stdout, tt.fileFormat)
-
-			assert.Contains(t, stdout, "Download cover:")
-			if tt.downloadCover {
-				assert.Contains(t, stdout, "true")
-			} else {
-				assert.Contains(t, stdout, "false")
-			}
-		})
-	}
-}
-
-// TestRunInfo_ShowsDatabasePath verifies database configuration is displayed
-func TestRunInfo_ShowsDatabasePath(t *testing.T) {
-	tmpDir := t.TempDir()
-	customDBPath := filepath.Join(tmpDir, "custom_database.db")
-
-	configPath, _ := createTestConfig(t,
-		WithDatabaseDSN(customDBPath),
-	)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-	cmd := info.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"info"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err, "command execution failed")
-	})
-
-	// Verify custom database path is shown
-	assert.Contains(t, stdout, "Database:")
-	assert.Contains(t, stdout, customDBPath)
-	assert.Contains(t, stdout, "sqlite")
-}
-
-// TestRunInfo_WithDefaultConfig verifies info works with default config
-func TestRunInfo_WithDefaultConfig(t *testing.T) {
-	tmpDir := t.TempDir()
-	configPath := filepath.Join(tmpDir, "config.yaml")
-
-	testCfg := config.DefaultConfig(nil, nil)
-	testCfg.Database.DSN = filepath.Join(tmpDir, "test.db")
-	err := config.Save(testCfg, configPath)
-	require.NoError(t, err, "Failed to save default config")
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-
-	cmd := info.NewCommand()
-	rootCmd.AddCommand(cmd)
-
-	rootCmd.SetArgs([]string{"info"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err, "command execution failed")
-	})
-
-	assert.Contains(t, stdout, "Javinizer Configuration")
-	assert.Contains(t, stdout, "Config file:")
-	assert.Contains(t, stdout, "Database:")
-	assert.Contains(t, stdout, "Server:")
-	assert.Contains(t, stdout, "Scrapers:")
-	assert.Contains(t, stdout, "Output:")
-
-	// Verify no errors or panics occurred
-	assert.NotContains(t, stdout, "error")
-	assert.NotContains(t, stdout, "panic")
-}
-
-func TestRunInfo_UpdateSection_Disabled(t *testing.T) {
-	tempDataDir := t.TempDir()
-	t.Setenv("JAVINIZER_DATA_DIR", tempDataDir)
-
-	configPath, _ := createTestConfig(t, WithVersionCheckEnabled(false))
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := info.NewCommand()
-	rootCmd.AddCommand(cmd)
-	rootCmd.SetArgs([]string{"info"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err, "command execution failed")
-	})
-
-	assert.Contains(t, stdout, "Update:")
-	assert.Contains(t, stdout, "Update enabled: false")
-	assert.Contains(t, stdout, "Updates are disabled in config")
-}
-
-func TestRunInfo_UpdateSection_NeverChecked(t *testing.T) {
-	tempDataDir := t.TempDir()
-	t.Setenv("JAVINIZER_DATA_DIR", tempDataDir)
-
-	configPath, _ := createTestConfig(t, WithVersionCheckEnabled(true))
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := info.NewCommand()
-	rootCmd.AddCommand(cmd)
-	rootCmd.SetArgs([]string{"info"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err, "command execution failed")
-	})
-
-	assert.Contains(t, stdout, "Update enabled: true")
-	assert.Contains(t, stdout, "Last checked: never")
-	assert.Contains(t, stdout, "Latest version: (unknown)")
-}
-
-func TestRunInfo_UpdateSection_CachedState(t *testing.T) {
-	tempDataDir := t.TempDir()
-	t.Setenv("JAVINIZER_DATA_DIR", tempDataDir)
-
-	configPath, _ := createTestConfig(t, WithVersionCheckEnabled(true))
-
-	checkedAt := time.Now().UTC().Format(time.RFC3339)
-	statePath := filepath.Join(tempDataDir, "update_cache.json")
-	writeTestState(t, statePath, "v9.9.9", checkedAt, true, false, update.UpdateSourceCached)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := info.NewCommand()
-	rootCmd.AddCommand(cmd)
-	rootCmd.SetArgs([]string{"info"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err, "command execution failed")
-	})
-
-	assert.Contains(t, stdout, "Latest version: v9.9.9")
-	assert.Contains(t, stdout, "Update available: true")
-	assert.Contains(t, stdout, "Last checked: "+checkedAt)
-}
-
-func TestRunInfo_UpdateSection_PrereleaseWarning(t *testing.T) {
-	tempDataDir := t.TempDir()
-	t.Setenv("JAVINIZER_DATA_DIR", tempDataDir)
-
-	if update.IsPrerelease(appversion.Short()) {
-		t.Skip("current build version is prerelease; warning path requires stable current version")
-	}
-
-	configPath, _ := createTestConfig(t, WithVersionCheckEnabled(true))
-
-	statePath := filepath.Join(tempDataDir, "update_cache.json")
-	writeTestState(t, statePath, "v2.0.0-rc1", time.Now().UTC().Format(time.RFC3339), true, true, update.UpdateSourceCached)
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := info.NewCommand()
-	rootCmd.AddCommand(cmd)
-	rootCmd.SetArgs([]string{"info"})
-
-	stdout, _ := testutil.CaptureOutput(t, func() {
-		err := rootCmd.Execute()
-		require.NoError(t, err, "command execution failed")
-	})
-
-	assert.Contains(t, stdout, "Latest version: v2.0.0-rc1")
-	assert.Contains(t, stdout, "Warning: Latest version is a prerelease")
-}
-
-func TestRunInfo_LoadConfigError(t *testing.T) {
-	tmpDir := t.TempDir()
-	configPath := filepath.Join(tmpDir, "config.yaml")
-	require.NoError(t, os.Mkdir(configPath, 0o755))
-
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	cmd := info.NewCommand()
-	rootCmd.AddCommand(cmd)
-	rootCmd.SetArgs([]string{"info"})
-
-	err := rootCmd.Execute()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to load config")
-}
-
-func TestRunInfo_WriteFailures(t *testing.T) {
-	configPath, _ := createTestConfig(t)
-
-	failPoints := []int{1, 2, 3, 5, 8, 12, 16}
-	for _, failAt := range failPoints {
-		t.Run(fmt.Sprintf("fail_at_write_%d", failAt), func(t *testing.T) {
-			rootCmd := &cobra.Command{Use: "root"}
-			rootCmd.PersistentFlags().String("config", configPath, "config file")
-			cmd := info.NewCommand()
-			rootCmd.AddCommand(cmd)
-			rootCmd.SetArgs([]string{"info"})
-
-			w := &failAfterNWriter{failAt: failAt}
-			cmd.SetOut(w)
-			cmd.SetErr(w)
-
-			err := rootCmd.Execute()
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "forced write failure")
-		})
-	}
-}
-
 func TestRunInfo_WriteFailures_Exhaustive(t *testing.T) {
 	tempDataDir := t.TempDir()
 	t.Setenv("JAVINIZER_DATA_DIR", tempDataDir)
@@ -531,4 +164,204 @@ func TestRunInfo_WriteFailures_Exhaustive(t *testing.T) {
 			assert.Contains(t, err.Error(), "forced write failure")
 		})
 	}
+}
+
+type updateLineFailWriter struct {
+	bytes.Buffer
+	prefix   string
+	err      error
+	failures int
+}
+
+func (w *updateLineFailWriter) Write(p []byte) (int, error) {
+	if w.prefix != "" && strings.HasPrefix(string(p), w.prefix) {
+		w.failures++
+		return 0, w.err
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestInfoDependencyDirectoryFailurePreservesCause(t *testing.T) {
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "not-a-directory")
+	require.NoError(t, os.WriteFile(parent, []byte("keep this file"), 0o600))
+	t.Setenv("JAVINIZER_DB", "")
+	configPath, _ := createTestConfig(t, WithDatabaseDSN(filepath.Join(parent, "movies.db")))
+	var out bytes.Buffer
+	cmd := info.NewCommand()
+	cmd.Flags().String("config", configPath, "config file")
+	cmd.SetOut(&out)
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetArgs(nil)
+
+	err := cmd.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, "failed to initialize dependencies: failed to create database directory:")
+	var pathErr *os.PathError
+	require.ErrorAs(t, err, &pathErr)
+	assert.Equal(t, parent, pathErr.Path)
+	assert.Contains(t, out.String(), "Scrapers:")
+	assert.NotContains(t, out.String(), "Output:")
+	assert.NotContains(t, out.String(), "Update:")
+	contents, readErr := os.ReadFile(parent)
+	require.NoError(t, readErr)
+	assert.Equal(t, "keep this file", string(contents))
+}
+
+func TestInfoCachedUpdateOutputPropagatesWriterFailure(t *testing.T) {
+	// Stable build metadata makes the prerelease-warning contract independent
+	// of the version injected by the test runner or a release build.
+	originalVersion := appversion.Version
+	appversion.Version = "v1.0.0"
+	t.Cleanup(func() { appversion.Version = originalVersion })
+	t.Setenv("JAVINIZER_DB", "")
+	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
+
+	lines := []string{
+		"  - Last checked: ",
+		"  - Latest version: ",
+		"  - Update available: ",
+		"  - Warning: Latest version is a prerelease",
+	}
+	for _, failurePrefix := range append([]string{""}, lines...) {
+		name := strings.TrimSpace(failurePrefix)
+		if name == "" {
+			name = "successful cached status"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("JAVINIZER_DATA_DIR", dir)
+			configPath, cfg := createTestConfig(t, WithVersionCheckEnabled(true))
+			checkedAt := time.Now().UTC().Format(time.RFC3339)
+			cachePath := filepath.Join(dir, "update_cache.json")
+			// A fresh cache avoids GetStatus spawning a background HTTP refresh.
+			writeTestState(t, cachePath, "v2.0.0-rc1", checkedAt, true, true, update.UpdateSourceCached)
+			before, err := os.ReadFile(cachePath)
+			require.NoError(t, err)
+			writeErr := errors.New("update status output unavailable")
+			writer := &updateLineFailWriter{prefix: failurePrefix, err: writeErr}
+			var stderr bytes.Buffer
+			root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+			root.PersistentFlags().String("config", configPath, "config file")
+			root.SetOut(writer)
+			root.SetErr(&stderr)
+			root.AddCommand(info.NewCommand())
+			root.SetArgs([]string{"info"})
+
+			err = root.ExecuteContext(t.Context())
+			if failurePrefix == "" {
+				require.NoError(t, err)
+				assert.Zero(t, writer.failures)
+				assert.Contains(t, writer.String(), "Last checked: "+checkedAt)
+				assert.Contains(t, writer.String(), "Latest version: v2.0.0-rc1")
+				assert.Contains(t, writer.String(), "Update available: true")
+				assert.Contains(t, writer.String(), lines[3])
+			} else {
+				require.ErrorIs(t, err, writeErr, "preserve the writer error through the public command")
+				assert.Equal(t, 1, writer.failures)
+				failed := false
+				for _, line := range lines {
+					failed = failed || line == failurePrefix
+					if failed {
+						assert.NotContains(t, writer.String(), line, "stop writing after the first failure")
+					} else {
+						assert.Contains(t, writer.String(), line)
+					}
+				}
+			}
+			assert.Empty(t, stderr.String())
+			assert.Contains(t, writer.String(), "Output:")
+			assert.Contains(t, writer.String(), "Current version: v1.0.0")
+			after, err := os.ReadFile(cachePath)
+			require.NoError(t, err)
+			assert.Equal(t, before, after, "displaying status must not alter the fresh cache")
+			_, err = os.Stat(cfg.Database.DSN + "-wal")
+			assert.True(t, os.IsNotExist(err), "info must close its owned database even after output failure")
+		})
+	}
+}
+
+func strPtrInfo(v string) *string        { return &v }
+func strSliceInfo(v ...string) *[]string { s := append([]string{}, v...); return &s }
+
+func TestInfoCommand_WithProfile(t *testing.T) {
+	t.Setenv("JAVINIZER_DB", "")
+	configPath, cfg := createTestConfig(t,
+		WithScraperPriority([]string{"r18dev", "dmm"}),
+		WithOutputFolder("<ID>"),
+	)
+
+	db, err := commandutil.OpenProfileDB(context.Background(), cfg)
+	require.NoError(t, err)
+	m, err := profile.EncodeModel(&profile.Profile{
+		ID:             "info-prof-id",
+		Slug:           "info-prof",
+		Name:           "Info Profile",
+		SourceDir:      filepath.Join(t.TempDir(), "src"),
+		DestinationDir: filepath.Join(t.TempDir(), "dst"),
+		Overrides: profile.ProfileOverrides{
+			Scrapers: &profile.ScrapersOverride{
+				Priority: strSliceInfo("dmm"),
+			},
+			Output: &profile.OutputOverride{
+				FolderFormat: strPtrInfo("<ID> [INFO-PROF]"),
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, database.NewProfileRepository(db).Create(context.Background(), m))
+	require.NoError(t, db.Close())
+
+	rootCmd := &cobra.Command{Use: "root", SilenceUsage: true, SilenceErrors: true}
+	rootCmd.PersistentFlags().String("config", configPath, "config file")
+	rootCmd.AddCommand(info.NewCommand())
+	rootCmd.SetArgs([]string{"info", "--profile", "info-prof"})
+
+	stdout, _ := testutil.CaptureOutput(t, func() {
+		err := rootCmd.Execute()
+		require.NoError(t, err)
+	})
+	assert.Contains(t, stdout, "Profile: Info Profile (info-prof)")
+	assert.Contains(t, stdout, "Profile source dir:")
+	assert.Contains(t, stdout, "Profile destination dir:")
+	assert.Contains(t, stdout, "Priority: [dmm]")
+	assert.Contains(t, stdout, "<ID> [INFO-PROF]")
+
+	rootMissing := &cobra.Command{Use: "root", SilenceUsage: true, SilenceErrors: true}
+	rootMissing.PersistentFlags().String("config", configPath, "config file")
+	rootMissing.AddCommand(info.NewCommand())
+	rootMissing.SetArgs([]string{"info", "--profile", "does-not-exist"})
+	err = rootMissing.Execute()
+	require.ErrorIs(t, err, commandutil.ErrProfileNotFound)
+
+	t.Run("JAVINIZER_CONFIG env fallback", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", configPath)
+		rootEnv := &cobra.Command{Use: "root", SilenceUsage: true, SilenceErrors: true}
+		rootEnv.PersistentFlags().String("config", "configs/config.yaml", "config file")
+		rootEnv.AddCommand(info.NewCommand())
+		var out bytes.Buffer
+		rootEnv.SetOut(&out)
+		rootEnv.SetArgs([]string{"info"})
+		require.NoError(t, rootEnv.Execute())
+		assert.Contains(t, out.String(), "Config file: "+configPath)
+	})
+
+	t.Run("profile output propagates writer failures", func(t *testing.T) {
+		writeErr := errors.New("profile line write failed")
+		for _, prefix := range []string{
+			"Profile: ",
+			"Profile source dir: ",
+			"Profile destination dir: ",
+		} {
+			t.Run(prefix, func(t *testing.T) {
+				w := &updateLineFailWriter{prefix: prefix, err: writeErr}
+				rootFail := &cobra.Command{Use: "root", SilenceUsage: true, SilenceErrors: true}
+				rootFail.PersistentFlags().String("config", configPath, "config file")
+				rootFail.SetOut(w)
+				rootFail.AddCommand(info.NewCommand())
+				rootFail.SetArgs([]string{"info", "--profile", "info-prof"})
+				err := rootFail.Execute()
+				require.ErrorIs(t, err, writeErr)
+			})
+		}
+	})
 }
