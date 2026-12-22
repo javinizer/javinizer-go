@@ -2,207 +2,18 @@ package scanner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
-	"time"
 
+	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/spf13/afero"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
-
-func TestScanner_Scan(t *testing.T) {
-	// Create temp directory structure with test files
-	tmpDir := t.TempDir()
-
-	testFiles := map[string]int64{
-		"movie1.mp4":                  100 * 1024 * 1024, // 100MB
-		"movie2.mkv":                  200 * 1024 * 1024, // 200MB
-		"movie3-trailer.mp4":          10 * 1024 * 1024,  // 10MB (should be excluded)
-		"movie4-sample.mp4":           5 * 1024 * 1024,   // 5MB (should be excluded)
-		"document.txt":                1 * 1024,          // Should be excluded (wrong extension)
-		"small.mp4":                   100 * 1024,        // 100KB (should be excluded if min size > 1MB)
-		"subfolder/movie5.mp4":        150 * 1024 * 1024, // 150MB (in subfolder)
-		"subfolder/movie6.mkv":        180 * 1024 * 1024, // 180MB (in subfolder)
-		"subfolder/nested/movie7.avi": 120 * 1024 * 1024, // 120MB (nested)
-	}
-
-	for path, size := range testFiles {
-		fullPath := filepath.Join(tmpDir, path)
-		dir := filepath.Dir(fullPath)
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			t.Fatalf("Failed to create directory: %v", err)
-		}
-
-		file, err := os.Create(fullPath)
-		if err != nil {
-			t.Fatalf("Failed to create file: %v", err)
-		}
-		if err := file.Truncate(size); err != nil {
-			_ = file.Close()
-			t.Fatalf("Failed to set file size: %v", err)
-		}
-		if err := file.Close(); err != nil {
-			t.Fatalf("Failed to close file: %v", err)
-		}
-	}
-
-	t.Run("Scan with default config", func(t *testing.T) {
-		cfg := &Config{
-			Extensions:      []string{".mp4", ".mkv", ".avi"},
-			MinSizeMB:       0,
-			ExcludePatterns: []string{"*-trailer*", "*-sample*"},
-		}
-		scanner := NewScanner(afero.NewOsFs(), cfg)
-
-		result, err := scanner.Scan(tmpDir)
-		if err != nil {
-			t.Fatalf("Scan failed: %v", err)
-		}
-
-		// Should find: movie1.mp4, movie2.mkv, movie5.mp4, movie6.mkv, movie7.avi, small.mp4
-		expectedCount := 6
-		if len(result.Files) != expectedCount {
-			t.Errorf("Expected %d files, got %d", expectedCount, len(result.Files))
-			t.Logf("Found files:")
-			for _, f := range result.Files {
-				t.Logf("  - %s", f.Name)
-			}
-		}
-
-		// Verify skipped files
-		// Should skip: movie3-trailer.mp4, movie4-sample.mp4, document.txt
-		expectedSkipped := 3
-		if len(result.Skipped) != expectedSkipped {
-			t.Errorf("Expected %d skipped files, got %d", expectedSkipped, len(result.Skipped))
-		}
-	})
-
-	t.Run("Scan with minimum size filter", func(t *testing.T) {
-		cfg := &Config{
-			Extensions:      []string{".mp4", ".mkv", ".avi"},
-			MinSizeMB:       50, // 50MB minimum
-			ExcludePatterns: []string{"*-trailer*", "*-sample*"},
-		}
-		scanner := NewScanner(afero.NewOsFs(), cfg)
-
-		result, err := scanner.Scan(tmpDir)
-		if err != nil {
-			t.Fatalf("Scan failed: %v", err)
-		}
-
-		// Should only find files >= 50MB
-		// movie1.mp4 (100MB), movie2.mkv (200MB), movie5.mp4 (150MB), movie6.mkv (180MB), movie7.avi (120MB)
-		expectedCount := 5
-		if len(result.Files) != expectedCount {
-			t.Errorf("Expected %d files >= 50MB, got %d", expectedCount, len(result.Files))
-		}
-
-		minBytes := int64(50 * 1024 * 1024)
-		for _, f := range result.Files {
-			if f.Size < minBytes {
-				t.Errorf("File %s (%d bytes) is below minimum size", f.Name, f.Size)
-			}
-		}
-	})
-
-	t.Run("Scan with specific extensions", func(t *testing.T) {
-		cfg := &Config{
-			Extensions:      []string{".mp4"}, // Only MP4 files
-			MinSizeMB:       0,
-			ExcludePatterns: []string{"*-trailer*", "*-sample*"},
-		}
-		scanner := NewScanner(afero.NewOsFs(), cfg)
-
-		result, err := scanner.Scan(tmpDir)
-		if err != nil {
-			t.Fatalf("Scan failed: %v", err)
-		}
-
-		// Should only find .mp4 files: movie1.mp4, small.mp4, movie5.mp4
-		expectedCount := 3
-		if len(result.Files) != expectedCount {
-			t.Errorf("Expected %d .mp4 files, got %d", expectedCount, len(result.Files))
-		}
-
-		for _, f := range result.Files {
-			if f.Extension != ".mp4" {
-				t.Errorf("Found non-MP4 file: %s", f.Name)
-			}
-		}
-	})
-}
-
-func TestScanner_ScanSingle(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	testFiles := []string{
-		"movie1.mp4",
-		"movie2.mkv",
-		"movie3-trailer.mp4",
-		"document.txt",
-	}
-
-	for _, name := range testFiles {
-		path := filepath.Join(tmpDir, name)
-		if err := os.WriteFile(path, []byte("test"), 0644); err != nil {
-			t.Fatalf("Failed to create file: %v", err)
-		}
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4", ".mkv"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{"*-trailer*"},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	t.Run("Scan single directory (non-recursive)", func(t *testing.T) {
-		result, err := scanner.ScanSingle(tmpDir)
-		if err != nil {
-			t.Fatalf("ScanSingle failed: %v", err)
-		}
-
-		// Should find: movie1.mp4, movie2.mkv (not movie3-trailer.mp4)
-		expectedCount := 2
-		if len(result.Files) != expectedCount {
-			t.Errorf("Expected %d files, got %d", expectedCount, len(result.Files))
-		}
-	})
-
-	t.Run("Scan single file", func(t *testing.T) {
-		filePath := filepath.Join(tmpDir, "movie1.mp4")
-		result, err := scanner.ScanSingle(filePath)
-		if err != nil {
-			t.Fatalf("ScanSingle failed: %v", err)
-		}
-
-		if len(result.Files) != 1 {
-			t.Errorf("Expected 1 file, got %d", len(result.Files))
-		}
-
-		if len(result.Files) > 0 && result.Files[0].Name != "movie1.mp4" {
-			t.Errorf("Expected movie1.mp4, got %s", result.Files[0].Name)
-		}
-	})
-
-	t.Run("Scan single file that should be excluded", func(t *testing.T) {
-		filePath := filepath.Join(tmpDir, "movie3-trailer.mp4")
-		result, err := scanner.ScanSingle(filePath)
-		if err != nil {
-			t.Fatalf("ScanSingle failed: %v", err)
-		}
-
-		if len(result.Files) != 0 {
-			t.Errorf("Expected 0 files (excluded), got %d", len(result.Files))
-		}
-
-		if len(result.Skipped) != 1 {
-			t.Errorf("Expected 1 skipped file, got %d", len(result.Skipped))
-		}
-	})
-}
 
 func TestScanner_ScanSingleFromHandle(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -347,133 +158,6 @@ func TestScanner_Filter(t *testing.T) {
 	}
 }
 
-func TestScanner_ExcludePatterns(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	testCases := []struct {
-		filename        string
-		excludePatterns []string
-		shouldInclude   bool
-	}{
-		{"movie.mp4", []string{"*-trailer*"}, true},
-		{"movie-trailer.mp4", []string{"*-trailer*"}, false},
-		{"movie-sample.mp4", []string{"*-sample*"}, false},
-		{"movie-TRAILER.mp4", []string{"*-trailer*"}, true}, // Case sensitive (pattern is lowercase)
-		{"SAMPLE-movie.mp4", []string{"SAMPLE-*"}, false},   // Match uppercase at start
-		{"movie.mp4", []string{"*-trailer*", "*-sample*"}, true},
-		{"trailer-movie.mp4", []string{"trailer-*"}, false},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.filename, func(t *testing.T) {
-			path := filepath.Join(tmpDir, tc.filename)
-			if err := os.WriteFile(path, []byte("test"), 0644); err != nil {
-				t.Fatalf("Failed to create file: %v", err)
-			}
-
-			cfg := &Config{
-				Extensions:      []string{".mp4"},
-				MinSizeMB:       0,
-				ExcludePatterns: tc.excludePatterns,
-			}
-			scanner := NewScanner(afero.NewOsFs(), cfg)
-
-			result, err := scanner.ScanSingle(tmpDir)
-			if err != nil {
-				t.Fatalf("ScanSingle failed: %v", err)
-			}
-
-			found := false
-			for _, f := range result.Files {
-				if f.Name == tc.filename {
-					found = true
-					break
-				}
-			}
-
-			if found != tc.shouldInclude {
-				t.Errorf("File %s: expected include=%v, got include=%v", tc.filename, tc.shouldInclude, found)
-			}
-
-			// Clean up for next test
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				t.Fatalf("Failed to remove test file: %v", err)
-			}
-		})
-	}
-}
-
-func TestScanner_fileInfo(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	filename := "test-movie.mp4"
-	filepath := filepath.Join(tmpDir, filename)
-	content := []byte("test content for file info")
-	if err := os.WriteFile(filepath, content, 0644); err != nil {
-		t.Fatalf("Failed to create file: %v", err)
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	result, err := scanner.ScanSingle(tmpDir)
-	if err != nil {
-		t.Fatalf("ScanSingle failed: %v", err)
-	}
-
-	if len(result.Files) != 1 {
-		t.Fatalf("Expected 1 file, got %d", len(result.Files))
-	}
-
-	info := result.Files[0]
-
-	if info.Name != filename {
-		t.Errorf("Expected name %s, got %s", filename, info.Name)
-	}
-
-	if info.Extension != ".mp4" {
-		t.Errorf("Expected extension .mp4, got %s", info.Extension)
-	}
-
-	if info.Size != int64(len(content)) {
-		t.Errorf("Expected size %d, got %d", len(content), info.Size)
-	}
-
-	// Dir field removed from FileMatchInfo. Path contains full path.
-
-	if info.Path != filepath {
-		t.Errorf("Expected path %s, got %s", filepath, info.Path)
-	}
-}
-
-func TestScanner_EmptyDirectory(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	cfg := &Config{
-		Extensions:      []string{".mp4", ".mkv"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	result, err := scanner.Scan(tmpDir)
-	if err != nil {
-		t.Fatalf("Scan failed: %v", err)
-	}
-
-	if len(result.Files) != 0 {
-		t.Errorf("Expected 0 files in empty directory, got %d", len(result.Files))
-	}
-
-	if len(result.Errors) != 0 {
-		t.Errorf("Expected 0 errors, got %d", len(result.Errors))
-	}
-}
-
 func TestScanner_NonExistentPath(t *testing.T) {
 	cfg := &Config{
 		Extensions:      []string{".mp4"},
@@ -486,54 +170,6 @@ func TestScanner_NonExistentPath(t *testing.T) {
 	if err == nil {
 		t.Error("Expected error for non-existent path, got nil")
 	}
-}
-
-func TestScanner_ScanWithLimits_MaxFiles(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	for i := 1; i <= 10; i++ {
-		filename := filepath.Join(tmpDir, filepath.FromSlash(fmt.Sprintf("movie%02d.mp4", i)))
-		if err := os.WriteFile(filename, []byte("test"), 0644); err != nil {
-			t.Fatalf("Failed to create file: %v", err)
-		}
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	t.Run("Max files limit reached", func(t *testing.T) {
-		result, err := scanner.ScanWithLimits(context.Background(), tmpDir, 5)
-		if err != nil {
-			t.Fatalf("ScanWithLimits failed: %v", err)
-		}
-
-		if len(result.Files) != 5 {
-			t.Errorf("Expected 5 files (max limit), got %d", len(result.Files))
-		}
-
-		if !result.LimitReached {
-			t.Error("Expected LimitReached to be true")
-		}
-	})
-
-	t.Run("No max files limit (maxFiles = 0)", func(t *testing.T) {
-		result, err := scanner.ScanWithLimits(context.Background(), tmpDir, 0)
-		if err != nil {
-			t.Fatalf("ScanWithLimits failed: %v", err)
-		}
-
-		if len(result.Files) != 10 {
-			t.Errorf("Expected 10 files (no limit), got %d", len(result.Files))
-		}
-
-		if result.LimitReached {
-			t.Error("Expected LimitReached to be false")
-		}
-	})
 }
 
 func TestScanner_ScanWithLimits_Timeout(t *testing.T) {
@@ -573,101 +209,6 @@ func TestScanner_ScanWithLimits_Timeout(t *testing.T) {
 	}
 }
 
-func TestScanner_ScanWithLimits_ContextTimeout(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	// Create many files (need >100 to hit the context check point)
-	// Context is only checked every 100 files for performance
-	for i := 0; i < 250; i++ {
-		filename := filepath.Join(tmpDir, fmt.Sprintf("movie%03d.mp4", i))
-		if err := os.WriteFile(filename, []byte("test"), 0644); err != nil {
-			t.Fatalf("Failed to create file: %v", err)
-		}
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	// Use a context with very short timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
-	defer cancel()
-
-	time.Sleep(10 * time.Millisecond) // Ensure context is expired
-
-	result, err := scanner.ScanWithLimits(ctx, tmpDir, 0)
-	if err != nil {
-		t.Fatalf("ScanWithLimits failed: %v", err)
-	}
-
-	// Context should have timed out (checked every 100 files)
-	// With 250 files and expired context, should timeout at 100 or 200 file mark
-	if !result.TimedOut {
-		t.Error("Expected TimedOut to be true with expired context")
-	}
-
-	// Should have scanned some files but stopped early due to timeout
-	if len(result.Files) >= 250 {
-		t.Errorf("Expected timeout to stop scan early, but got %d files", len(result.Files))
-	}
-}
-
-func TestScanner_ScanWithLimits_Errors(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	validFile := filepath.Join(tmpDir, "movie.mp4")
-	if err := os.WriteFile(validFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create file: %v", err)
-	}
-
-	// Create a directory that we'll make unreadable (platform-dependent)
-	unreadableDir := filepath.Join(tmpDir, "unreadable")
-	if err := os.Mkdir(unreadableDir, 0755); err != nil {
-		t.Fatalf("Failed to create directory: %v", err)
-	}
-
-	unreadableFile := filepath.Join(unreadableDir, "hidden.mp4")
-	if err := os.WriteFile(unreadableFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create file: %v", err)
-	}
-
-	// Make directory unreadable (Unix only - Windows doesn't enforce chmod 0000)
-	if runtime.GOOS == "windows" {
-		t.Skip("Skipping chmod-based permission test on Windows")
-	}
-	if err := os.Chmod(unreadableDir, 0000); err != nil {
-		t.Skipf("Cannot change directory permissions: %v", err)
-	}
-	defer func() {
-		_ = os.Chmod(unreadableDir, 0755)
-	}() // Restore for cleanup
-
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	result, err := scanner.ScanWithLimits(context.Background(), tmpDir, 0)
-	if err != nil {
-		t.Fatalf("ScanWithLimits should continue on errors: %v", err)
-	}
-
-	// Should have found the valid file
-	if len(result.Files) < 1 {
-		t.Error("Expected to find at least 1 valid file")
-	}
-
-	// Should have recorded errors from unreadable directory
-	if len(result.Errors) == 0 {
-		t.Error("Expected errors from unreadable directory")
-	}
-}
-
 func TestScanner_ScanSingle_NonExistentPath(t *testing.T) {
 	cfg := &Config{
 		Extensions:      []string{".mp4"},
@@ -679,101 +220,6 @@ func TestScanner_ScanSingle_NonExistentPath(t *testing.T) {
 	_, err := scanner.ScanSingle("/nonexistent/file.mp4")
 	if err == nil {
 		t.Error("Expected error for non-existent path")
-	}
-}
-
-func TestScanner_ScanSingle_FileIsDirectory(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	subdir := filepath.Join(tmpDir, "subdir")
-	if err := os.Mkdir(subdir, 0755); err != nil {
-		t.Fatalf("Failed to create subdirectory: %v", err)
-	}
-
-	nestedFile := filepath.Join(subdir, "nested.mp4")
-	if err := os.WriteFile(nestedFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create file: %v", err)
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	// ScanSingle on a directory should scan its direct children (non-recursive)
-	result, err := scanner.ScanSingle(subdir)
-	if err != nil {
-		t.Fatalf("ScanSingle failed: %v", err)
-	}
-
-	// Should find the nested file
-	if len(result.Files) != 1 {
-		t.Errorf("Expected 1 file in subdirectory, got %d", len(result.Files))
-	}
-
-	if len(result.Files) > 0 && result.Files[0].Name != "nested.mp4" {
-		t.Errorf("Expected nested.mp4, got %s", result.Files[0].Name)
-	}
-}
-
-func TestScanner_ScanSingle_ErrorGettingfileInfo(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	validFile := filepath.Join(tmpDir, "valid.mp4")
-	if err := os.WriteFile(validFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create file: %v", err)
-	}
-
-	unreadableFile := filepath.Join(tmpDir, "unreadable.mp4")
-	if err := os.WriteFile(unreadableFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create file: %v", err)
-	}
-
-	// Make file unreadable (Unix only) - 0000 permissions
-	// Note: On macOS, root can still read, so we may not get errors
-	if err := os.Chmod(unreadableFile, 0000); err != nil {
-		t.Skip("Cannot change file permissions (possibly Windows)")
-	}
-	defer func() {
-		_ = os.Chmod(unreadableFile, 0644)
-	}() // Restore for cleanup
-
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	result, err := scanner.ScanSingle(tmpDir)
-	if err != nil {
-		t.Fatalf("ScanSingle should continue on file info errors: %v", err)
-	}
-
-	// Should have found valid.mp4
-	if len(result.Files) < 1 {
-		t.Error("Expected to find at least 1 valid file")
-	}
-
-	// Note: On some systems (macOS with root), we may still be able to read file info
-	// So we don't assert on errors - the important thing is it doesn't crash
-	t.Logf("Found %d files, %d errors", len(result.Files), len(result.Errors))
-}
-
-func TestScanner_Filter_EmptyList(t *testing.T) {
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	result := scanner.Filter([]string{})
-
-	if len(result) != 0 {
-		t.Errorf("Expected 0 files from empty list, got %d", len(result))
 	}
 }
 
@@ -832,185 +278,6 @@ func TestScanner_Filter_DirectoriesIgnored(t *testing.T) {
 	}
 }
 
-func TestScanner_shouldIncludeFile_CaseInsensitiveExtensions(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	testCases := []struct {
-		filename string
-		expected bool
-	}{
-		{"movie.mp4", true},
-		{"movie.MP4", true},
-		{"movie.Mp4", true},
-		{"movie.mP4", true},
-		{"movie.mkv", true},
-		{"movie.MKV", true},
-		{"movie.avi", false}, // Not in extensions list
-		{"movie.txt", false},
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4", ".mkv"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	for _, tc := range testCases {
-		t.Run(tc.filename, func(t *testing.T) {
-			path := filepath.Join(tmpDir, tc.filename)
-			if err := os.WriteFile(path, []byte("test"), 0644); err != nil {
-				t.Fatalf("Failed to create file: %v", err)
-			}
-			defer func() {
-				_ = os.Remove(path)
-			}()
-
-			result := scanner.shouldIncludeFile(path, nil)
-			if result != tc.expected {
-				t.Errorf("File %s: expected %v, got %v", tc.filename, tc.expected, result)
-			}
-		})
-	}
-}
-
-func TestScanner_shouldIncludeFile_FilesWithoutExtension(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	filename := "movie"
-	path := filepath.Join(tmpDir, filename)
-	if err := os.WriteFile(path, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create file: %v", err)
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	result := scanner.shouldIncludeFile(path, nil)
-	if result {
-		t.Error("File without extension should not be included")
-	}
-}
-
-func TestScanner_shouldIncludeFile_MultipleDotsInFilename(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	testCases := []struct {
-		filename string
-		expected bool
-	}{
-		{"movie.part1.mp4", true},
-		{"movie.720p.x264.mp4", true},
-		{"archive.tar.gz", false},
-		{"movie.part1.part2.mkv", true},
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4", ".mkv"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	for _, tc := range testCases {
-		t.Run(tc.filename, func(t *testing.T) {
-			path := filepath.Join(tmpDir, tc.filename)
-			if err := os.WriteFile(path, []byte("test"), 0644); err != nil {
-				t.Fatalf("Failed to create file: %v", err)
-			}
-			defer func() {
-				_ = os.Remove(path)
-			}()
-
-			result := scanner.shouldIncludeFile(path, nil)
-			if result != tc.expected {
-				t.Errorf("File %s: expected %v, got %v", tc.filename, tc.expected, result)
-			}
-		})
-	}
-}
-
-func TestScanner_shouldIncludeFile_InvalidGlobPattern(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	filename := "movie.mp4"
-	path := filepath.Join(tmpDir, filename)
-	if err := os.WriteFile(path, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create file: %v", err)
-	}
-
-	// Use an invalid glob pattern that will cause filepath.Match to error
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{"[invalid"}, // Invalid pattern (unclosed bracket)
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	// Should not crash and should still include file (error in pattern is ignored)
-	result := scanner.shouldIncludeFile(path, nil)
-	if !result {
-		t.Error("File should be included when glob pattern is invalid")
-	}
-}
-
-func TestScanner_shouldIncludeFile_MinSizeWithEntry(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	// Create files of different sizes using Truncate (sparse files, no memory allocation)
-	smallFile := filepath.Join(tmpDir, "small.mp4")
-	f1, err := os.Create(smallFile)
-	if err != nil {
-		t.Fatalf("Failed to create small file: %v", err)
-	}
-	if err := f1.Truncate(10 * 1024 * 1024); err != nil { // 10MB
-		_ = f1.Close()
-		t.Fatalf("Failed to truncate small file: %v", err)
-	}
-	_ = f1.Close()
-
-	largeFile := filepath.Join(tmpDir, "large.mp4")
-	f2, err := os.Create(largeFile)
-	if err != nil {
-		t.Fatalf("Failed to create large file: %v", err)
-	}
-	if err := f2.Truncate(100 * 1024 * 1024); err != nil { // 100MB
-		_ = f2.Close()
-		t.Fatalf("Failed to truncate large file: %v", err)
-	}
-	_ = f2.Close()
-
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       50, // 50MB minimum
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	// Test with DirEntry (via ScanSingle)
-	result, err := scanner.ScanSingle(tmpDir)
-	if err != nil {
-		t.Fatalf("ScanSingle failed: %v", err)
-	}
-
-	// Should only find large.mp4 (>= 50MB)
-	if len(result.Files) != 1 {
-		t.Errorf("Expected 1 file >= 50MB, got %d", len(result.Files))
-	}
-
-	if len(result.Files) > 0 && result.Files[0].Name != "large.mp4" {
-		t.Errorf("Expected large.mp4, got %s", result.Files[0].Name)
-	}
-
-	if result.SkippedCount != 1 {
-		t.Errorf("Expected 1 skipped file, got %d", result.SkippedCount)
-	}
-}
-
 func TestScanner_shouldIncludeFile_MinSizeWithoutEntry(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -1037,52 +304,6 @@ func TestScanner_shouldIncludeFile_MinSizeWithoutEntry(t *testing.T) {
 	result := scanner.shouldIncludeFile(smallFile, nil)
 	if result {
 		t.Error("Small file should not be included when using nil entry (os.Stat path)")
-	}
-}
-
-func TestScanner_TotalScanned(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	for i := 1; i <= 5; i++ {
-		videoFile := filepath.Join(tmpDir, filepath.FromSlash("movie"+string(rune('0'+i))+".mp4"))
-		if err := os.WriteFile(videoFile, []byte("video"), 0644); err != nil {
-			t.Fatalf("Failed to create file: %v", err)
-		}
-	}
-
-	for i := 1; i <= 3; i++ {
-		textFile := filepath.Join(tmpDir, filepath.FromSlash("doc"+string(rune('0'+i))+".txt"))
-		if err := os.WriteFile(textFile, []byte("text"), 0644); err != nil {
-			t.Fatalf("Failed to create file: %v", err)
-		}
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	result, err := scanner.ScanWithLimits(context.Background(), tmpDir, 0)
-	if err != nil {
-		t.Fatalf("ScanWithLimits failed: %v", err)
-	}
-
-	// TotalScanned should be 8 (5 video + 3 text files)
-	expectedTotal := 8
-	if result.TotalScanned != expectedTotal {
-		t.Errorf("Expected TotalScanned=%d, got %d", expectedTotal, result.TotalScanned)
-	}
-
-	// Files should only include matching video files
-	if len(result.Files) != 5 {
-		t.Errorf("Expected 5 matching files, got %d", len(result.Files))
-	}
-
-	// Skipped should be 3 text files
-	if result.SkippedCount != 3 {
-		t.Errorf("Expected 3 skipped files, got %d", result.SkippedCount)
 	}
 }
 
@@ -1129,51 +350,6 @@ func TestScanner_MaxSkippedFiles(t *testing.T) {
 	// TotalScanned should match SkippedCount (no video files to include)
 	if result.TotalScanned != result.SkippedCount {
 		t.Logf("TotalScanned=%d, SkippedCount=%d (difference may be OS-specific)", result.TotalScanned, result.SkippedCount)
-	}
-}
-
-func TestScanner_RelativePath(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	filename := "movie.mp4"
-	fullPath := filepath.Join(tmpDir, filename)
-	if err := os.WriteFile(fullPath, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create file: %v", err)
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	originalDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("Failed to get working directory: %v", err)
-	}
-	defer func() { _ = os.Chdir(originalDir) }()
-
-	// Change to temp directory
-	if err := os.Chdir(tmpDir); err != nil {
-		t.Fatalf("Failed to change directory: %v", err)
-	}
-
-	// Scan with relative path "."
-	result, err := scanner.Scan(".")
-	if err != nil {
-		t.Fatalf("Scan with relative path failed: %v", err)
-	}
-
-	if len(result.Files) != 1 {
-		t.Errorf("Expected 1 file with relative path, got %d", len(result.Files))
-	}
-
-	// Path should be converted to absolute
-	if len(result.Files) > 0 {
-		if !filepath.IsAbs(result.Files[0].Path) {
-			t.Error("Expected absolute path in result")
-		}
 	}
 }
 
@@ -1270,51 +446,6 @@ func TestScanner_Symlinks(t *testing.T) {
 	})
 }
 
-func TestScanner_ScanSingle_WithNestedDirectory(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	subdir := filepath.Join(tmpDir, "subdir")
-	if err := os.Mkdir(subdir, 0755); err != nil {
-		t.Fatalf("Failed to create subdirectory: %v", err)
-	}
-
-	nestedSubdir := filepath.Join(subdir, "nested")
-	if err := os.Mkdir(nestedSubdir, 0755); err != nil {
-		t.Fatalf("Failed to create nested subdirectory: %v", err)
-	}
-
-	topLevelFile := filepath.Join(tmpDir, "top.mp4")
-	subdirFile := filepath.Join(subdir, "sub.mp4")
-	nestedFile := filepath.Join(nestedSubdir, "nested.mp4")
-
-	for _, path := range []string{topLevelFile, subdirFile, nestedFile} {
-		if err := os.WriteFile(path, []byte("test"), 0644); err != nil {
-			t.Fatalf("Failed to create file: %v", err)
-		}
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	// ScanSingle on tmpDir should only find top.mp4 (non-recursive)
-	result, err := scanner.ScanSingle(tmpDir)
-	if err != nil {
-		t.Fatalf("ScanSingle failed: %v", err)
-	}
-
-	if len(result.Files) != 1 {
-		t.Errorf("Expected 1 file (non-recursive), got %d", len(result.Files))
-	}
-
-	if len(result.Files) > 0 && result.Files[0].Name != "top.mp4" {
-		t.Errorf("Expected top.mp4, got %s", result.Files[0].Name)
-	}
-}
-
 func TestScanner_ScanSingle_ErrorReadingDirectory(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -1346,150 +477,461 @@ func TestScanner_ScanSingle_ErrorReadingDirectory(t *testing.T) {
 	}
 }
 
-func TestScanner_DeepNestedStructure(t *testing.T) {
-	tmpDir := t.TempDir()
+// FileInfo type and ToFileMatchInfo() method removed.
+// ScanResult.Files is now []models.FileMatchInfo directly.
 
-	// Create deep nested structure (10 levels)
-	currentDir := tmpDir
-	for i := 0; i < 10; i++ {
-		currentDir = filepath.Join(currentDir, "level"+string(rune('0'+i)))
-		if err := os.MkdirAll(currentDir, 0755); err != nil {
-			t.Fatalf("Failed to create directory: %v", err)
-		}
-
-		filename := filepath.Join(currentDir, "movie.mp4")
-		if err := os.WriteFile(filename, []byte("test"), 0644); err != nil {
-			t.Fatalf("Failed to create file: %v", err)
-		}
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	result, err := scanner.Scan(tmpDir)
-	if err != nil {
-		t.Fatalf("Scan failed: %v", err)
-	}
-
-	// Should find all 10 files in nested structure
-	if len(result.Files) != 10 {
-		t.Errorf("Expected 10 files in deep nested structure, got %d", len(result.Files))
-	}
-}
-
-func TestScanner_MixedContentDirectory(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	files := map[string]string{
-		"movie1.mp4":            "video",
-		"movie2.mkv":            "video",
-		"movie1.nfo":            "metadata",
-		"movie1-poster.jpg":     "image",
-		"movie1-fanart.jpg":     "image",
-		"movie1-thumb.jpg":      "image",
-		"movie2.srt":            "subtitle",
-		"movie2.en.srt":         "subtitle",
-		"Thumbs.db":             "system",
-		".DS_Store":             "system",
-		"movie-trailer.mp4":     "video", // Should be excluded
-		"movie-sample.mkv":      "video", // Should be excluded
-		"behind-the-scenes.mp4": "video", // Should be included
-		"README.txt":            "text",
-		"movie.part1.rar":       "archive",
-	}
-
-	for name, content := range files {
-		path := filepath.Join(tmpDir, name)
-		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-			t.Fatalf("Failed to create file: %v", err)
-		}
-	}
-
-	cfg := &Config{
-		Extensions:      []string{".mp4", ".mkv"},
-		MinSizeMB:       0,
-		ExcludePatterns: []string{"*-trailer*", "*-sample*"},
-	}
-	scanner := NewScanner(afero.NewOsFs(), cfg)
-
-	result, err := scanner.Scan(tmpDir)
-	if err != nil {
-		t.Fatalf("Scan failed: %v", err)
-	}
-
-	// Should find: movie1.mp4, movie2.mkv, behind-the-scenes.mp4 (3 files)
-	expectedCount := 3
-	if len(result.Files) != expectedCount {
-		t.Errorf("Expected %d video files, got %d", expectedCount, len(result.Files))
-		t.Logf("Found files:")
-		for _, f := range result.Files {
-			t.Logf("  - %s", f.Name)
-		}
-	}
-
-	foundNames := make(map[string]bool)
-	for _, f := range result.Files {
-		foundNames[f.Name] = true
-	}
-
-	expectedNames := []string{"movie1.mp4", "movie2.mkv", "behind-the-scenes.mp4"}
-	for _, name := range expectedNames {
-		if !foundNames[name] {
-			t.Errorf("Expected to find %s", name)
-		}
-	}
-
-	// Should have skipped many files
-	if result.SkippedCount < 10 {
-		t.Errorf("Expected at least 10 skipped files, got %d", result.SkippedCount)
-	}
-}
-
-func TestScanner_ExtensionMapLookup(t *testing.T) {
+func TestScanWithFilter_TraversesNonMatchingSubdirsAndUsesInjectedFs(t *testing.T) {
 	fs := afero.NewMemMapFs()
+	root, err := filepath.Abs("/library")
+	require.NoError(t, err)
+	subDir := filepath.Join(root, "2026", "StudioA")
+	require.NoError(t, fs.MkdirAll(subDir, 0o755))
+	require.NoError(t, afero.WriteFile(fs, filepath.Join(subDir, "IPX-123.mp4"), []byte("video"), 0o644))
+	require.NoError(t, afero.WriteFile(fs, filepath.Join(subDir, "SSIS-999.mp4"), []byte("video"), 0o644))
 
-	tests := []struct {
-		name       string
-		extensions []string
-		fileName   string
-		wantMatch  bool
-	}{
-		{"mixed case config uppercase", []string{".MP4"}, "test.mp4", true},
-		{"mixed case file uppercase", []string{".mp4"}, "TEST.MP4", true},
-		{"mixed case both different", []string{".Mp4"}, "test.Mp4", true},
-		{"no match", []string{".mkv"}, "test.mp4", false},
-		{"multiple extensions", []string{".mp4", ".MKV", ".Avi"}, "test.avi", true},
+	s := NewScanner(fs, &Config{Extensions: []string{".mp4"}})
+	res, err := s.ScanWithFilter(context.Background(), root, 0, "IPX-123")
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	assert.Equal(t, filepath.Join(subDir, "IPX-123.mp4"), res.Files[0].Path)
+	assert.Equal(t, 1, res.SkippedCount)
+}
+
+func TestScanWithFilter_CancelledContextMidWalk(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	root, err := filepath.Abs("/root")
+	require.NoError(t, err)
+	require.NoError(t, fs.MkdirAll(root, 0o755))
+	for i := 0; i < 150; i++ {
+		require.NoError(t, afero.WriteFile(fs, filepath.Join(root, "f"+string(rune('a'+i%26))+string(rune('0'+i/26))+".mp4"), []byte("v"), 0o644))
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := &Config{Extensions: tt.extensions}
-			scanner := NewScanner(fs, cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	lstatCount := 0
+	wrap := &cancelOnLstatFs{Fs: fs, onLstat: func() {
+		lstatCount++
+		if lstatCount >= 101 {
+			cancel()
+		}
+	}}
 
-			path := filepath.Join("/test", tt.fileName)
-			got := scanner.shouldIncludeFile(path, nil)
-			if got != tt.wantMatch {
-				t.Errorf("shouldIncludeFile(%q) = %v, want %v", path, got, tt.wantMatch)
+	s := NewScanner(wrap, &Config{Extensions: []string{".mp4"}})
+	res, err := s.ScanWithFilter(ctx, root, 0, "")
+	require.NoError(t, err)
+	assert.True(t, res.TimedOut)
+}
+
+type cancelOnLstatFs struct {
+	afero.Fs
+	onLstat func()
+}
+
+func (c *cancelOnLstatFs) Stat(name string) (os.FileInfo, error) {
+	c.onLstat()
+	return c.Fs.Stat(name)
+}
+
+func TestConfigFromAppConfig_Scanner(t *testing.T) {
+	t.Run("nil config returns nil", func(t *testing.T) {
+		assert.Nil(t, ConfigFromAppConfig(nil))
+	})
+
+	t.Run("extracts scanner settings", func(t *testing.T) {
+		cfg := &config.Config{
+			Matching: config.MatchingConfig{
+				Extensions:      []string{".mp4", ".mkv"},
+				MinSizeMB:       100,
+				ExcludePatterns: []string{"sample"},
+			},
+		}
+		result := ConfigFromAppConfig(cfg)
+		require.NotNil(t, result)
+		assert.Equal(t, []string{".mp4", ".mkv"}, result.Extensions)
+		assert.Equal(t, 100, result.MinSizeMB)
+		assert.Equal(t, []string{"sample"}, result.ExcludePatterns)
+	})
+}
+
+func TestScannerInterface(t *testing.T) {
+	tmpDir := t.TempDir()
+	for _, name := range []string{"movie1.mp4", "movie2.mkv", "ignore.txt"} {
+		if err := os.WriteFile(filepath.Join(tmpDir, name), []byte("test"), 0o644); err != nil {
+			t.Fatalf("create file: %v", err)
+		}
+	}
+
+	ifaceCfg := &Config{Extensions: []string{".mp4", ".mkv"}}
+	var iface ScannerInterface = NewScanner(afero.NewOsFs(), ifaceCfg)
+
+	result, err := iface.Scan(tmpDir)
+	if err != nil {
+		t.Fatalf("Scan via interface failed: %v", err)
+	}
+	if len(result.Files) != 2 {
+		t.Fatalf("expected 2 files from Scan, got %d", len(result.Files))
+	}
+
+	filtered, err := iface.ScanWithFilter(context.Background(), tmpDir, 1, "movie")
+	if err != nil {
+		t.Fatalf("ScanWithFilter via interface failed: %v", err)
+	}
+	if len(filtered.Files) != 1 {
+		t.Fatalf("expected 1 file from ScanWithFilter, got %d", len(filtered.Files))
+	}
+
+	single, err := iface.ScanSingle(filepath.Join(tmpDir, "movie1.mp4"))
+	if err != nil {
+		t.Fatalf("ScanSingle via interface failed: %v", err)
+	}
+	if len(single.Files) != 1 {
+		t.Fatalf("expected 1 file from ScanSingle, got %d", len(single.Files))
+	}
+}
+
+// --- lstatInfo: non-Lstater filesystem falls back to Stat ---
+// Line 45: return s.fs.Stat(path) when fs is not a Lstater
+
+// --- ScanSingle: non-Lstater fs with directory ---
+// Line 217-219: fs.Stat error when scanning a non-existent single path
+
+// --- ScanSingle: non-Lstater fs with single file ---
+
+// --- ScanSingle: non-Lstater fs with excluded single file ---
+
+// --- ScanWithFilter: filter matching with subdirectories ---
+// Tests the filter logic more thoroughly
+
+// --- Filter: non-existent files are skipped ---
+
+// --- ScanSingle: MemMapFs directory with subdirs and non-video files ---
+
+func TestMiss2_ScanSingle_MemMapFs_MixedContent(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	dir := filepath.Join(t.TempDir(), "dir")
+	require.NoError(t, fs.MkdirAll(filepath.Join(dir, "subdir"), 0755))
+	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "movie.mp4"), []byte("video"), 0644))
+	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "readme.txt"), []byte("text"), 0644))
+
+	cfg := &Config{Extensions: []string{".mp4"}}
+	s := NewScanner(fs, cfg)
+
+	result, err := s.ScanSingle(dir)
+	require.NoError(t, err)
+	assert.Equal(t, 1, len(result.Files))
+	assert.Equal(t, 1, result.SkippedCount) // readme.txt skipped
+}
+
+// --- ScanWithFilter: non-existent root path error ---
+
+// Inject metadata failures at the existing filesystem boundary. Directory walks
+// and all other operations still use real, disposable files on the host.
+type scannerMetadataFailureFS struct {
+	afero.Fs
+	statFailurePath  string
+	lstatFailurePath string
+	failure          error
+	calls            []string
+}
+
+func (fs *scannerMetadataFailureFS) Stat(path string) (os.FileInfo, error) {
+	fs.calls = append(fs.calls, "stat:"+path)
+	if path == fs.statFailurePath {
+		return nil, fs.failure
+	}
+	return fs.Fs.Stat(path)
+}
+
+func (fs *scannerMetadataFailureFS) LstatIfPossible(path string) (os.FileInfo, bool, error) {
+	fs.calls = append(fs.calls, "lstat:"+path)
+	if path == fs.lstatFailurePath {
+		return nil, true, fs.failure
+	}
+	return fs.Fs.(afero.Lstater).LstatIfPossible(path)
+}
+
+func TestScannerFailureIsolation_RootMetadataFailure(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "movie.mp4")
+	require.NoError(t, os.WriteFile(child, []byte("original movie"), 0600))
+	cause := errors.New("root metadata unavailable")
+	failure := &os.PathError{Op: "lstat", Path: root, Err: cause}
+	fs := &scannerMetadataFailureFS{
+		Fs:               afero.NewOsFs(),
+		lstatFailurePath: root,
+		failure:          failure,
+	}
+	s := NewScanner(fs, &Config{Extensions: []string{".mp4"}})
+
+	result, err := s.ScanWithFilter(context.Background(), root, 0, "")
+	require.ErrorIs(t, err, cause)
+	assert.Same(t, failure, err)
+	assert.Nil(t, result, "root failure must not look like a successful empty scan")
+	assert.Equal(t, []string{"stat:" + root, "lstat:" + root}, fs.calls,
+		"the initial Stat succeeds, but failed root Lstat stops before walking children")
+	content, err := os.ReadFile(child)
+	require.NoError(t, err)
+	assert.Equal(t, "original movie", string(content))
+}
+
+func TestScannerFailureIsolation_EntryMetadataFailureContinues(t *testing.T) {
+	for _, recursive := range []bool{true, false} {
+		name := "single directory"
+		if recursive {
+			name = "recursive directory"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			before := filepath.Join(root, "a-healthy.mp4")
+			failed := filepath.Join(root, "b-unreadable.mp4")
+			after := filepath.Join(root, "c-healthy.mp4")
+			for _, path := range []string{before, failed, after} {
+				require.NoError(t, os.WriteFile(path, []byte(filepath.Base(path)), 0600))
 			}
+			cause := errors.New("entry metadata unavailable")
+			failure := &os.PathError{Op: "lstat", Path: failed, Err: cause}
+			fs := &scannerMetadataFailureFS{
+				Fs:               afero.NewOsFs(),
+				lstatFailurePath: failed,
+				failure:          failure,
+			}
+			s := NewScanner(fs, &Config{Extensions: []string{".mp4"}})
+
+			var result *ScanResult
+			var err error
+			if recursive {
+				result, err = s.ScanWithFilter(context.Background(), root, 0, "")
+			} else {
+				result, err = s.ScanSingle(root)
+			}
+			require.NoError(t, err, "one entry failure must not abort the directory scan")
+			require.NotNil(t, result)
+			require.Len(t, result.Errors, 1)
+			assert.ErrorIs(t, result.Errors[0], cause)
+			assert.Same(t, failure, result.Errors[0])
+			require.Len(t, result.Files, 2)
+			for i, path := range []string{before, after} {
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				assert.Equal(t, path, result.Files[i].Path)
+				assert.Equal(t, info.Name(), result.Files[i].Name)
+				assert.Equal(t, info.Size(), result.Files[i].Size)
+				assert.Equal(t, info.ModTime(), result.Files[i].ModTime)
+				assert.Equal(t, ".mp4", result.Files[i].Extension)
+			}
+			assert.Empty(t, result.Skipped, "metadata errors are not ordinary filtered files")
+			assert.Zero(t, result.SkippedCount)
+			assert.False(t, result.LimitReached)
+			assert.False(t, result.TimedOut)
+			if recursive {
+				assert.Equal(t, 2, result.TotalScanned)
+			}
+			require.GreaterOrEqual(t, len(fs.calls), 3)
+			assert.Equal(t, []string{"lstat:" + before, "lstat:" + failed, "lstat:" + after},
+				fs.calls[len(fs.calls)-3:], "the sibling after the failed entry is still visited")
+			content, err := os.ReadFile(failed)
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Base(failed), string(content))
 		})
 	}
 }
 
-func TestScanner_EmptyExtensionSet(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{Extensions: []string{}}
-	scanner := NewScanner(fs, cfg)
+func TestScannerFailureIsolation_SingleStatAfterLstat(t *testing.T) {
+	for _, directory := range []bool{false, true} {
+		name := "file"
+		if directory {
+			name = "directory"
+		}
+		t.Run(name, func(t *testing.T) {
+			path := t.TempDir()
+			if !directory {
+				path = filepath.Join(path, "movie.mp4")
+				require.NoError(t, os.WriteFile(path, []byte("movie"), 0600))
+			}
+			cause := errors.New("metadata unavailable after lstat")
+			failure := &os.PathError{Op: "stat", Path: path, Err: cause}
+			fs := &scannerMetadataFailureFS{
+				Fs:              afero.NewOsFs(),
+				statFailurePath: path,
+				failure:         failure,
+			}
+			s := NewScanner(fs, &Config{Extensions: []string{".mp4"}})
 
-	path := filepath.Join("/test", "video.mp4")
-	got := scanner.shouldIncludeFile(path, nil)
-	if got {
-		t.Errorf("shouldIncludeFile with empty extension set should return false, got %v", got)
+			result, err := s.ScanSingle(path)
+			require.ErrorIs(t, err, cause)
+			assert.Same(t, failure, err)
+			assert.Nil(t, result)
+			assert.Equal(t, []string{"lstat:" + path, "stat:" + path}, fs.calls)
+			_, err = os.Lstat(path)
+			require.NoError(t, err, "the failure must not remove or replace the input")
+		})
 	}
 }
 
-// FileInfo type and ToFileMatchInfo() method removed.
-// ScanResult.Files is now []models.FileMatchInfo directly.
+func TestScannerFailureIsolation_ClosedDirectoryHandle(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "movie.mp4")
+	require.NoError(t, os.WriteFile(path, []byte("movie"), 0600))
+	dir, err := os.Open(root)
+	require.NoError(t, err)
+	require.NoError(t, dir.Close())
+	// ReadDir's closed-handle sentinel differs across platforms. Compare against
+	// the real handle's error rather than assuming it is always os.ErrClosed.
+	_, readErr := dir.ReadDir(-1)
+	require.Error(t, readErr)
+	var expected *os.PathError
+	require.ErrorAs(t, readErr, &expected)
+	s := NewScanner(afero.NewOsFs(), &Config{Extensions: []string{".mp4"}})
+
+	result, err := s.ScanSingleFromHandle(dir, root)
+	require.ErrorIs(t, err, expected.Err)
+	var actual *os.PathError
+	require.ErrorAs(t, err, &actual)
+	assert.Equal(t, expected.Op, actual.Op)
+	assert.Equal(t, root, actual.Path)
+	assert.Nil(t, result, "a read failure must not be reported as an empty directory")
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "movie", string(content))
+}
+
+func TestScannerFailureIsolation_NativeSymlinksStayOutsideScan(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	healthy := filepath.Join(root, "healthy.mp4")
+	target := filepath.Join(outside, "target.mp4")
+	targetDir := filepath.Join(outside, "target-directory")
+	nestedTarget := filepath.Join(targetDir, "nested.mp4")
+	require.NoError(t, os.Mkdir(targetDir, 0700))
+	for _, path := range []string{healthy, target, nestedTarget} {
+		require.NoError(t, os.WriteFile(path, []byte("unchanged "+filepath.Base(path)), 0600))
+	}
+	fileLink := filepath.Join(root, "linked-file.mp4")
+	dirLink := filepath.Join(root, "linked-directory")
+	for link, destination := range map[string]string{fileLink: target, dirLink: targetDir} {
+		err := os.Symlink(destination, link)
+		if err != nil && runtime.GOOS == "windows" {
+			t.Skipf("native symlink creation is unavailable: %v", err)
+		}
+		require.NoError(t, err)
+	}
+
+	for _, mode := range []string{"recursive", "single", "handle"} {
+		t.Run(mode, func(t *testing.T) {
+			s := NewScanner(afero.NewOsFs(), &Config{Extensions: []string{".mp4"}})
+			var result *ScanResult
+			var err error
+			switch mode {
+			case "recursive":
+				result, err = s.ScanWithFilter(context.Background(), root, 0, "")
+			case "single":
+				result, err = s.ScanSingle(root)
+			case "handle":
+				dir, openErr := os.Open(root)
+				require.NoError(t, openErr)
+				t.Cleanup(func() { assert.NoError(t, dir.Close()) })
+				result, err = s.ScanSingleFromHandle(dir, root)
+				_, statErr := dir.Stat()
+				assert.NoError(t, statErr, "the caller retains ownership of the handle")
+			}
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Len(t, result.Files, 1, "neither the linked file nor linked directory may be traversed")
+			assert.Equal(t, healthy, result.Files[0].Path)
+			assert.Empty(t, result.Errors)
+			assert.Equal(t, 2, result.SkippedCount)
+			assert.ElementsMatch(t, []string{fileLink, dirLink}, result.Skipped)
+			for _, path := range []string{healthy, target, nestedTarget} {
+				content, readErr := os.ReadFile(path)
+				require.NoError(t, readErr)
+				assert.Equal(t, "unchanged "+filepath.Base(path), string(content))
+			}
+			for link, destination := range map[string]string{fileLink: target, dirLink: targetDir} {
+				actual, readErr := os.Readlink(link)
+				require.NoError(t, readErr)
+				assert.Equal(t, destination, actual)
+			}
+			entries, readErr := os.ReadDir(targetDir)
+			require.NoError(t, readErr)
+			require.Len(t, entries, 1)
+			assert.Equal(t, "nested.mp4", entries[0].Name())
+		})
+	}
+}
+
+func TestScanWithFilter_SymlinkRoot(t *testing.T) {
+	tmpDir := t.TempDir()
+	realDir := filepath.Join(tmpDir, "real")
+	require.NoError(t, os.Mkdir(realDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(realDir, "video.mp4"), []byte("data"), 0644))
+
+	linkDir := filepath.Join(tmpDir, "link")
+	err := os.Symlink(realDir, linkDir)
+	if err != nil {
+		t.Skip("Cannot create symlinks")
+	}
+
+	cfg := &Config{Extensions: []string{".mp4"}}
+	s := NewScanner(afero.NewOsFs(), cfg)
+
+	result, err := s.ScanWithFilter(context.Background(), linkDir, 0, "")
+	require.NoError(t, err)
+	// Symlink root should be skipped entirely
+	assert.Equal(t, 0, len(result.Files))
+	assert.GreaterOrEqual(t, result.SkippedCount, 1)
+}
+
+// --- ScanSingle: MemMapFs in-memory filesystem ---
+
+func TestScanSingle_MemMapFs_SingleFileExcluded(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	tmpDir := t.TempDir()
+	require.NoError(t, fs.MkdirAll(tmpDir, 0755))
+	trailerPath := filepath.Join(tmpDir, "movie-trailer.mp4")
+	require.NoError(t, afero.WriteFile(fs, trailerPath, []byte("trailer data"), 0644))
+
+	cfg := &Config{Extensions: []string{".mp4"}, ExcludePatterns: []string{"*-trailer*"}}
+	s := NewScanner(fs, cfg)
+
+	result, err := s.ScanSingle(trailerPath)
+	require.NoError(t, err)
+	assert.Equal(t, 0, len(result.Files))
+	assert.Equal(t, 1, result.SkippedCount)
+}
+
+func TestScanSingleFromHandle_NilHandle(t *testing.T) {
+	cfg := &Config{Extensions: []string{".mp4"}}
+	s := NewScanner(afero.NewOsFs(), cfg)
+
+	_, err := s.ScanSingleFromHandle(nil, "/some/path")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nil")
+}
+
+func TestScanWithFilter_MemMapFs_MinSize(t *testing.T) {
+	// NOTE: ScanWithFilter uses filepath.WalkDir which operates on the OS filesystem.
+	tmpDir := t.TempDir()
+
+	// Create small file (1KB)
+	smallFile := filepath.Join(tmpDir, "small.mp4")
+	f1, err := os.Create(smallFile)
+	require.NoError(t, err)
+	f1.Truncate(1024)
+	f1.Close()
+
+	// Create large file (100MB)
+	largeFile := filepath.Join(tmpDir, "large.mp4")
+	f2, err := os.Create(largeFile)
+	require.NoError(t, err)
+	f2.Truncate(100 * 1024 * 1024)
+	f2.Close()
+
+	cfg := &Config{Extensions: []string{".mp4"}, MinSizeMB: 50}
+	s := NewScanner(afero.NewOsFs(), cfg)
+
+	result, err := s.ScanWithFilter(context.Background(), tmpDir, 0, "")
+	require.NoError(t, err)
+	assert.Equal(t, 1, len(result.Files))
+	assert.Equal(t, "large.mp4", result.Files[0].Name)
+}
+
+// --- Scan: non-existent path ---

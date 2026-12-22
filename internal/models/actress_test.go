@@ -1,608 +1,15 @@
 package models
 
-// All tests in this package are safe for parallel execution (no shared state).
-// Pure validation logic with no database writes or global config modifications.
-// Reference: Architecture Decision 8 (concurrent testing with -race flag)
-
 import (
 	_ "embed"
 	"encoding/json"
-	"reflect"
-	"strings"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm/schema"
 )
-
-// Embedded golden files for JSON marshaling tests
-//
-//go:embed testdata/actress_full.json.golden
-var actressFullGolden []byte
-
-//go:embed testdata/actress_with_aliases.json.golden
-var actressWithAliasesGolden []byte
-
-// ValidationError represents a validation error for test purposes
-type ActressValidationError struct {
-	Field   string
-	Message string
-}
-
-func (e *ActressValidationError) Error() string {
-	return e.Field + ": " + e.Message
-}
-
-// validateActress validates an Actress struct for test purposes
-// This is a test helper following the pattern from movie_test.go
-func validateActress(a *Actress) error {
-	// Note: In Story 2.4, we're not implementing full validation on the model itself
-	// This is a test-only validation helper to verify business rules
-	// Actual model validation should be implemented in Epic 3
-
-	if a.JapaneseName == "" {
-		return &ActressValidationError{Field: "JapaneseName", Message: "cannot be empty"}
-	}
-
-	// DMMID must be non-negative if provided (0 means not set)
-	if a.DMMID < 0 {
-		return &ActressValidationError{Field: "DMMID", Message: "cannot be negative"}
-	}
-
-	// Name length validation (business rule: max 200 chars)
-	if len(a.JapaneseName) > 200 {
-		return &ActressValidationError{Field: "JapaneseName", Message: "exceeds 200 characters"}
-	}
-
-	return nil
-}
-
-// isDuplicateByDMMID checks if two actresses are duplicates based on DMMID
-// Two actresses with the same non-zero DMMID are considered duplicates
-// This is the core deduplication logic being tested
-func isDuplicateByDMMID(a1, a2 *Actress) bool {
-	// If either DMMID is 0 (not set), cannot determine duplication
-	if a1.DMMID == 0 || a2.DMMID == 0 {
-		return false
-	}
-	// Same DMMID = duplicate
-	return a1.DMMID == a2.DMMID
-}
-
-// TestActressCreation tests Actress struct creation with various field configurations (AC-2.4.1)
-func TestActressCreation(t *testing.T) {
-	tests := []struct {
-		name    string
-		builder func() *Actress
-		wantErr bool
-		errMsg  string
-	}{
-		{
-			name: "valid actress with DMMID",
-			builder: func() *Actress {
-				return &Actress{
-					ID:           1,
-					DMMID:        123456,
-					FirstName:    "Yui",
-					LastName:     "Hatano",
-					JapaneseName: "波多野結衣",
-					ThumbURL:     "https://example.com/thumb.jpg",
-					Aliases:      "",
-					CreatedAt:    time.Date(2023, 1, 15, 10, 30, 0, 0, time.UTC),
-					UpdatedAt:    time.Date(2023, 1, 15, 10, 30, 0, 0, time.UTC),
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid actress without DMMID (zero value allowed)",
-			builder: func() *Actress {
-				return &Actress{
-					ID:           2,
-					DMMID:        0, // Zero DMMID is allowed (actress doesn't have DMM ID)
-					FirstName:    "Test",
-					LastName:     "Actress",
-					JapaneseName: "テスト女優",
-					ThumbURL:     "",
-					Aliases:      "",
-					CreatedAt:    time.Date(2023, 2, 20, 14, 0, 0, 0, time.UTC),
-					UpdatedAt:    time.Date(2023, 2, 20, 14, 0, 0, 0, time.UTC),
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid actress with all fields populated",
-			builder: func() *Actress {
-				return &Actress{
-					ID:           3,
-					DMMID:        789012,
-					FirstName:    "Full",
-					LastName:     "Name",
-					JapaneseName: "完全名前",
-					ThumbURL:     "https://example.com/full.jpg",
-					Aliases:      "Alias1|Alias2|別名",
-					CreatedAt:    time.Date(2023, 3, 10, 9, 0, 0, 0, time.UTC),
-					UpdatedAt:    time.Date(2023, 3, 10, 9, 0, 0, 0, time.UTC),
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid actress with minimal fields (JapaneseName only)",
-			builder: func() *Actress {
-				return &Actress{
-					JapaneseName: "最小名前",
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "invalid actress with empty JapaneseName",
-			builder: func() *Actress {
-				return &Actress{
-					FirstName: "Test",
-					LastName:  "Actress",
-				}
-			},
-			wantErr: true,
-			errMsg:  "JapaneseName: cannot be empty",
-		},
-		{
-			name: "invalid actress with negative DMMID",
-			builder: func() *Actress {
-				return &Actress{
-					DMMID:        -1,
-					JapaneseName: "Test",
-				}
-			},
-			wantErr: true,
-			errMsg:  "DMMID: cannot be negative",
-		},
-		{
-			name: "invalid actress with JapaneseName exceeding 200 chars",
-			builder: func() *Actress {
-				longName := strings.Repeat("あ", 201) // 201 characters
-				return &Actress{
-					JapaneseName: longName,
-				}
-			},
-			wantErr: true,
-			errMsg:  "JapaneseName: exceeds 200 characters",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			actress := tt.builder()
-
-			err := validateActress(actress)
-
-			if tt.wantErr {
-				assert.Error(t, err)
-				if tt.errMsg != "" {
-					assert.Contains(t, err.Error(), tt.errMsg)
-				}
-				return
-			}
-
-			assert.NoError(t, err)
-			if actress.DMMID != 0 {
-				assert.Greater(t, actress.DMMID, 0, "DMMID should be positive when set")
-			}
-			assert.NotEmpty(t, actress.JapaneseName, "JapaneseName should not be empty for valid actress")
-		})
-	}
-}
-
-// TestDMMIDDeduplication tests DMMID-based deduplication logic (AC-2.4.2)
-func TestDMMIDDeduplication(t *testing.T) {
-	tests := []struct {
-		name        string
-		actress1    *Actress
-		actress2    *Actress
-		isDuplicate bool
-		description string
-	}{
-		{
-			name: "same DMMID different names - detected as duplicates",
-			actress1: &Actress{
-				DMMID:        12345,
-				JapaneseName: "波多野結衣",
-				FirstName:    "",
-				LastName:     "",
-			},
-			actress2: &Actress{
-				DMMID:        12345,
-				JapaneseName: "Yui Hatano",
-				FirstName:    "Yui",
-				LastName:     "Hatano",
-			},
-			isDuplicate: true,
-			description: "r18dev and dmm return same DMMID with different names",
-		},
-		{
-			name: "same name different DMMID - NOT duplicates",
-			actress1: &Actress{
-				DMMID:        12345,
-				JapaneseName: "Test Actress",
-			},
-			actress2: &Actress{
-				DMMID:        67890,
-				JapaneseName: "Test Actress",
-			},
-			isDuplicate: false,
-			description: "Different actresses with same name",
-		},
-		{
-			name: "same name both zero DMMID - cannot determine (allowed)",
-			actress1: &Actress{
-				DMMID:        0,
-				JapaneseName: "Unknown Actress",
-			},
-			actress2: &Actress{
-				DMMID:        0,
-				JapaneseName: "Unknown Actress",
-			},
-			isDuplicate: false,
-			description: "No DMMID means we cannot determine if duplicate",
-		},
-		{
-			name: "one has DMMID one doesn't - cannot determine",
-			actress1: &Actress{
-				DMMID:        12345,
-				JapaneseName: "Test",
-			},
-			actress2: &Actress{
-				DMMID:        0,
-				JapaneseName: "Test",
-			},
-			isDuplicate: false,
-			description: "Cannot determine duplication when one lacks DMMID",
-		},
-		{
-			name: "r18dev and dmm scraper scenario - same actress",
-			actress1: &Actress{
-				DMMID:        123456,
-				JapaneseName: "Yui Hatano",
-				FirstName:    "Yui",
-				LastName:     "Hatano",
-			},
-			actress2: &Actress{
-				DMMID:        123456,
-				JapaneseName: "波多野結衣",
-				FirstName:    "",
-				LastName:     "",
-			},
-			isDuplicate: true,
-			description: "Real-world scenario: r18dev (English) and dmm (Japanese) return same DMMID",
-		},
-		{
-			name: "different DMMID different names - NOT duplicates",
-			actress1: &Actress{
-				DMMID:        11111,
-				JapaneseName: "Actress One",
-			},
-			actress2: &Actress{
-				DMMID:        22222,
-				JapaneseName: "Actress Two",
-			},
-			isDuplicate: false,
-			description: "Completely different actresses",
-		},
-		{
-			name: "identical DMMID - duplicates",
-			actress1: &Actress{
-				DMMID:        99999,
-				JapaneseName: "Same Actress",
-				FirstName:    "First",
-			},
-			actress2: &Actress{
-				DMMID:        99999,
-				JapaneseName: "Same Actress",
-				FirstName:    "First",
-			},
-			isDuplicate: true,
-			description: "Exact match including names",
-		},
-		{
-			name: "both zero DMMID different names - cannot determine",
-			actress1: &Actress{
-				DMMID:        0,
-				JapaneseName: "Actress A",
-			},
-			actress2: &Actress{
-				DMMID:        0,
-				JapaneseName: "Actress B",
-			},
-			isDuplicate: false,
-			description: "Different names but no DMMID to verify",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			result := isDuplicateByDMMID(tt.actress1, tt.actress2)
-			assert.Equal(t, tt.isDuplicate, result, tt.description)
-		})
-	}
-}
-
-// TestDMMIDFieldConstraintTagging validates that DMMID does not use a model-level unique tag.
-// Uniqueness for real DMM IDs is enforced by a database partial index (dmm_id > 0).
-func TestDMMIDFieldConstraintTagging(t *testing.T) {
-	actressType := reflect.TypeOf(Actress{})
-	field, found := actressType.FieldByName("DMMID")
-	require.True(t, found, "DMMID field should exist in Actress struct")
-
-	gormTag := field.Tag.Get("gorm")
-	assert.NotContains(t, gormTag, "uniqueIndex", "DMMID uniqueness is managed by DB migration (partial unique index)")
-
-	// Document the behavior
-	t.Log("✓ DMMID has no model-level uniqueIndex tag")
-	t.Log("✓ Database migration enforces uniqueness only for dmm_id > 0")
-	t.Log("✓ Business rule: Two actresses with same DMMID are the same person")
-	t.Log("✓ Zero DMMID allowed: Unknown/non-DMM IDs may repeat")
-}
-
-// TestActressJSONMarshaling tests Actress struct to JSON conversion (AC-2.4.3)
-func TestActressJSONMarshaling(t *testing.T) {
-	tests := []struct {
-		name         string
-		actress      *Actress
-		goldenFile   []byte
-		useGolden    bool
-		validateJSON func(*testing.T, []byte)
-	}{
-		{
-			name: "marshal full actress to JSON",
-			actress: &Actress{
-				ID:           1,
-				DMMID:        123456,
-				FirstName:    "Yui",
-				LastName:     "Hatano",
-				JapaneseName: "波多野結衣",
-				ThumbURL:     "https://example.com/actress_thumb.jpg",
-				Aliases:      "Yui H.|ゆい",
-				CreatedAt:    time.Date(2023, 1, 15, 10, 30, 0, 0, time.UTC),
-				UpdatedAt:    time.Date(2023, 1, 15, 10, 30, 0, 0, time.UTC),
-			},
-			goldenFile: actressFullGolden,
-			useGolden:  true,
-		},
-		{
-			name: "marshal actress with aliases to JSON",
-			actress: &Actress{
-				ID:           2,
-				DMMID:        789012,
-				FirstName:    "Test",
-				LastName:     "Actress",
-				JapaneseName: "テスト女優",
-				ThumbURL:     "https://example.com/test_actress.jpg",
-				Aliases:      "Alias One|Alias Two|テストさん",
-				CreatedAt:    time.Date(2023, 2, 20, 14, 0, 0, 0, time.UTC),
-				UpdatedAt:    time.Date(2023, 2, 20, 14, 0, 0, 0, time.UTC),
-			},
-			goldenFile: actressWithAliasesGolden,
-			useGolden:  true,
-		},
-		{
-			name: "marshal actress with zero DMMID",
-			actress: &Actress{
-				ID:           3,
-				DMMID:        0, // Zero DMMID should serialize as 0
-				JapaneseName: "No DMM ID",
-				Aliases:      "",
-			},
-			validateJSON: func(t *testing.T, data []byte) {
-				var result map[string]interface{}
-				err := json.Unmarshal(data, &result)
-				require.NoError(t, err)
-
-				// DMMID should be 0 in JSON
-				dmmID, ok := result["dmm_id"].(float64)
-				require.True(t, ok, "dmm_id should be present in JSON")
-				assert.Equal(t, float64(0), dmmID, "Zero DMMID should serialize as 0")
-			},
-		},
-		{
-			name: "marshal actress with empty aliases",
-			actress: &Actress{
-				ID:           4,
-				DMMID:        999,
-				JapaneseName: "Single Name",
-				Aliases:      "", // Empty aliases should serialize as empty string
-			},
-			validateJSON: func(t *testing.T, data []byte) {
-				var result map[string]interface{}
-				err := json.Unmarshal(data, &result)
-				require.NoError(t, err)
-
-				aliases, ok := result["aliases"].(string)
-				require.True(t, ok, "aliases should be string in JSON")
-				assert.Empty(t, aliases, "Empty aliases should serialize as empty string")
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			// Marshal actress to JSON
-			actual, err := json.MarshalIndent(tt.actress, "", "  ")
-			require.NoError(t, err, "Failed to marshal actress to JSON")
-
-			if tt.useGolden {
-				// Compare with golden file
-				var expectedMap, actualMap map[string]interface{}
-				err = json.Unmarshal(tt.goldenFile, &expectedMap)
-				require.NoError(t, err, "Failed to unmarshal golden file")
-				err = json.Unmarshal(actual, &actualMap)
-				require.NoError(t, err, "Failed to unmarshal actual JSON")
-
-				// Compare key fields (ignoring timestamps that may differ slightly)
-				assert.Equal(t, expectedMap["id"], actualMap["id"])
-				assert.Equal(t, expectedMap["dmm_id"], actualMap["dmm_id"])
-				assert.Equal(t, expectedMap["first_name"], actualMap["first_name"])
-				assert.Equal(t, expectedMap["last_name"], actualMap["last_name"])
-				assert.Equal(t, expectedMap["japanese_name"], actualMap["japanese_name"])
-				assert.Equal(t, expectedMap["aliases"], actualMap["aliases"])
-			}
-
-			if tt.validateJSON != nil {
-				tt.validateJSON(t, actual)
-			}
-		})
-	}
-}
-
-// TestActressJSONUnmarshaling tests JSON to Actress struct conversion (AC-2.4.3)
-func TestActressJSONUnmarshaling(t *testing.T) {
-	tests := []struct {
-		name     string
-		json     string
-		wantErr  bool
-		validate func(*testing.T, *Actress)
-	}{
-		{
-			name: "unmarshal valid JSON to actress",
-			json: `{
-				"id": 1,
-				"dmm_id": 123456,
-				"first_name": "Yui",
-				"last_name": "Hatano",
-				"japanese_name": "波多野結衣",
-				"thumb_url": "https://example.com/thumb.jpg",
-				"aliases": "Alias1|Alias2",
-				"created_at": "2023-01-15T10:30:00Z",
-				"updated_at": "2023-01-15T10:30:00Z"
-			}`,
-			wantErr: false,
-			validate: func(t *testing.T, a *Actress) {
-				assert.Equal(t, uint(1), a.ID)
-				assert.Equal(t, 123456, a.DMMID)
-				assert.Equal(t, "Yui", a.FirstName)
-				assert.Equal(t, "Hatano", a.LastName)
-				assert.Equal(t, "波多野結衣", a.JapaneseName)
-				assert.Equal(t, "Alias1|Alias2", a.Aliases)
-			},
-		},
-		{
-			name: "unmarshal JSON with missing optional fields",
-			json: `{
-				"japanese_name": "Test"
-			}`,
-			wantErr: false,
-			validate: func(t *testing.T, a *Actress) {
-				assert.Equal(t, uint(0), a.ID) // Zero value
-				assert.Equal(t, 0, a.DMMID)    // Zero value
-				assert.Equal(t, "Test", a.JapaneseName)
-				assert.Empty(t, a.FirstName)
-				assert.Empty(t, a.Aliases)
-			},
-		},
-		{
-			name: "unmarshal JSON with zero DMMID",
-			json: `{
-				"dmm_id": 0,
-				"japanese_name": "No DMM ID"
-			}`,
-			wantErr: false,
-			validate: func(t *testing.T, a *Actress) {
-				assert.Equal(t, 0, a.DMMID, "Zero DMMID should unmarshal correctly")
-				assert.Equal(t, "No DMM ID", a.JapaneseName)
-			},
-		},
-		{
-			name:    "unmarshal invalid JSON",
-			json:    `{"invalid json syntax`,
-			wantErr: true,
-		},
-		{
-			name: "unmarshal JSON with empty aliases",
-			json: `{
-				"japanese_name": "Test",
-				"aliases": ""
-			}`,
-			wantErr: false,
-			validate: func(t *testing.T, a *Actress) {
-				assert.Empty(t, a.Aliases, "Empty aliases should unmarshal as empty string")
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			var actress Actress
-			err := json.Unmarshal([]byte(tt.json), &actress)
-
-			if tt.wantErr {
-				assert.Error(t, err)
-				return
-			}
-
-			assert.NoError(t, err)
-			if tt.validate != nil {
-				tt.validate(t, &actress)
-			}
-		})
-	}
-}
-
-// TestActressGORMTags validates GORM tags on Actress struct fields (AC-2.4.4)
-func TestActressGORMTags(t *testing.T) {
-	actressType := reflect.TypeOf(Actress{})
-
-	tests := []struct {
-		name         string
-		fieldName    string
-		expectedTags []string
-		description  string
-	}{
-		{
-			name:         "ID field has primaryKey tag",
-			fieldName:    "ID",
-			expectedTags: []string{"primaryKey"},
-			description:  "Primary key for actress records",
-		},
-		{
-			name:         "JapaneseName field has index tag",
-			fieldName:    "JapaneseName",
-			expectedTags: []string{"index"},
-			description:  "Index for efficient name lookups",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			field, found := actressType.FieldByName(tt.fieldName)
-			require.True(t, found, "Field %s should exist in Actress struct", tt.fieldName)
-
-			gormTag := field.Tag.Get("gorm")
-			for _, expectedTag := range tt.expectedTags {
-				assert.Contains(t, gormTag, expectedTag,
-					"Field %s should have %s tag: %s", tt.fieldName, expectedTag, tt.description)
-			}
-		})
-	}
-
-	// Verify timestamp fields exist (CreatedAt, UpdatedAt)
-	t.Run("timestamp fields exist", func(t *testing.T) {
-		t.Parallel()
-		_, foundCreated := actressType.FieldByName("CreatedAt")
-		_, foundUpdated := actressType.FieldByName("UpdatedAt")
-		assert.True(t, foundCreated, "CreatedAt field should exist")
-		assert.True(t, foundUpdated, "UpdatedAt field should exist")
-	})
-
-	t.Log("✓ GORM tags validated - ready for database integration in Epic 3")
-	t.Log("✓ Full GORM integration tests (actual DB operations) deferred to Epic 3")
-}
 
 // TestActressFullNameMethod tests FullName() method with various name combinations (AC-2.4.5)
 func TestActressFullNameMethod(t *testing.T) {
@@ -678,9 +85,268 @@ func TestActressFullNameMethod(t *testing.T) {
 	t.Log("✓ FullName() method tested - complements existing tests in models_test.go")
 }
 
-// TestActressTableName tests TableName() method for GORM (AC-2.4.5)
-func TestActressTableName(t *testing.T) {
-	actress := Actress{}
-	tableName := actress.TableName()
-	assert.Equal(t, "actresses", tableName, "TableName() should return 'actresses'")
+func challengeRenderStateFixture() (*Movie, []MovieCredit) {
+	a := Actress{ID: 3, FirstName: "Durable", Verified: true, Translations: []ActressTranslation{{Language: "en", FirstName: "Original"}}}
+	m := &Movie{ContentID: "render-state", RenderGeneration: 9, Actresses: []Actress{a}, Credits: []MovieCredit{{ID: 7, ActressID: 3, Actress: &a, CreditedName: "Durable", Scraped: a}}}
+	projection := m.Clone().Credits
+	projection[0].OverrideName = "Presentation"
+	projection[0].UserOverride = true
+	projection = append(projection, MovieCredit{Actress: &Actress{FirstName: "NFO-only"}})
+	return m, projection
+}
+
+func TestChallengeRenderStateInvalidation(t *testing.T) {
+	for name, mutate := range map[string]func(*Movie){
+		"generation":  func(m *Movie) { m.RenderGeneration++ },
+		"suppression": func(m *Movie) { m.Credits[0].Suppressed = true },
+		"override":    func(m *Movie) { m.Credits[0].UserOverride = true; m.Credits[0].OverrideName = "Later" },
+		"canonical":   func(m *Movie) { m.Credits[0].Actress.FirstName = "Later" },
+		"legacy cast": func(m *Movie) { m.Actresses[0].ThumbURL = "Later" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, projection := challengeRenderStateFixture()
+			m.SetRenderCredits(projection)
+			mutate(m)
+			got, ok := m.RenderingCredits()
+			require.True(t, ok)
+			require.Equal(t, m.Credits, got, "changed authority must discard stale NFO-only rows")
+		})
+	}
+}
+
+func TestChallengeRenderStateExplicitEmpty(t *testing.T) {
+	m := &Movie{Actresses: []Actress{{FirstName: "Stale"}}}
+	m.SetRenderCredits(nil)
+	got, ok := m.RenderingCredits()
+	require.True(t, ok, "explicit empty projection must not fall back to legacy cast")
+	require.Empty(t, got)
+	clone := m.Clone()
+	got, ok = clone.RenderingCredits()
+	require.True(t, ok)
+	require.Empty(t, got)
+}
+
+func TestActressCastVersionCanonicalizesOrderAndFields(t *testing.T) {
+	actresses := []Actress{
+		{ID: 2, DMMID: 20, FirstName: "Beta", LastName: "Actress", NameKey: "beta-actress"},
+		{ID: 1, DMMID: 10, FirstName: "Alpha", LastName: "Actress", NameKey: "alpha-actress"},
+		{ID: 1, DMMID: 11, FirstName: "Alpha", LastName: "Other", NameKey: "alpha-other"},
+	}
+	reordered := []Actress{actresses[2], actresses[0], actresses[1]}
+	version := ActressCastVersion(actresses)
+	if got := ActressCastVersion(reordered); got != version {
+		t.Fatalf("reordered actresses changed cast version: got %q want %q", got, version)
+	}
+	if actresses[0].ID != 2 {
+		t.Fatalf("ActressCastVersion mutated input order")
+	}
+	changed := append([]Actress(nil), actresses...)
+	changed[0].ThumbURL = "https://example.invalid/changed.jpg"
+	if got := ActressCastVersion(changed); got == version {
+		t.Fatalf("cast field change did not change version: %q", got)
+	}
+}
+
+func TestActressOrderVersionAndProjection(t *testing.T) {
+	movie := &Movie{Credits: []MovieCredit{
+		{ID: 1, ActressID: 7, Actress: &Actress{ID: 7, FirstName: "Alice"}, ManualOrder: new(0)},
+		{ID: 2, ActressID: 8, Suppressed: true},
+		{ID: 3, ActressID: 9, Actress: &Actress{ID: 9, FirstName: "Zoe"}},
+	}}
+	version := ActressOrderVersion(movie.Credits)
+	visible := []MovieCredit{movie.Credits[0], movie.Credits[2]}
+	require.Equal(t, version, ActressOrderVersion(visible))
+	copy := movie.Clone()
+	*copy.Credits[0].ManualOrder = 1
+	require.NotEqual(t, version, ActressOrderVersion(copy.Credits))
+	require.Equal(t, 0, *movie.Credits[0].ManualOrder)
+	copy.Credits[0].ManualOrder = nil
+	require.NotEqual(t, version, ActressOrderVersion(copy.Credits))
+	ordered, _ := movie.OrderedRenderingCredits("alphabetical_desc")
+	require.Equal(t, uint(7), ordered[0].ActressID)
+}
+
+func TestActressOrderStableEnglishNames(t *testing.T) {
+	cast := []Actress{
+		{ID: 1, JapaneseName: "あ"},
+		{ID: 2, LastName: "Minami", FirstName: "Yui"},
+		{ID: 3, FirstName: "Anna", Translations: []ActressTranslation{{DisplayName: "アンナ"}}},
+		{ID: 4, LastName: " minami ", FirstName: "AI"},
+		{ID: 5, LastName: "MINAMI", FirstName: "ai"},
+		{ID: 6, JapaneseName: "い"},
+	}
+	for _, tc := range []struct {
+		order string
+		ids   []uint
+	}{
+		{"", []uint{1, 2, 3, 4, 5, 6}},
+		{"original", []uint{1, 2, 3, 4, 5, 6}},
+		{"alphabetical_asc", []uint{3, 4, 5, 2, 1, 6}},
+		{"alphabetical_desc", []uint{2, 4, 5, 3, 1, 6}},
+	} {
+		t.Run(tc.order, func(t *testing.T) {
+			ordered := OrderedActresses(cast, tc.order)
+			for i, id := range tc.ids {
+				require.Equal(t, id, ordered[i].ID)
+				if id == 3 {
+					require.Equal(t, "アンナ", ordered[i].Translations[0].DisplayName)
+				}
+			}
+			ordered[0].ID = 99
+			require.Equal(t, uint(1), cast[0].ID)
+		})
+	}
+}
+
+func TestActressOrderManualProjection(t *testing.T) {
+	movie := &Movie{Credits: []MovieCredit{
+		{ID: 1, Actress: &Actress{LastName: "Z"}, OrderIndex: 9},
+		{ID: 2, Actress: &Actress{LastName: "B"}, ManualOrder: new(1)},
+		{ID: 3, Actress: &Actress{LastName: "C"}, ManualOrder: new(0)},
+	}}
+	movie.SetRenderCredits(append(movie.Credits, MovieCredit{Actress: &Actress{LastName: "A"}}))
+	for _, order := range []string{"original", "alphabetical_asc", "alphabetical_desc"} {
+		credits, present := movie.OrderedRenderingCredits(order)
+		require.True(t, present)
+		var names []string
+		for _, c := range credits {
+			names = append(names, c.Actress.LastName)
+		}
+		require.Equal(t, []string{"C", "B", "Z", "A"}, names)
+		require.Equal(t, 9, credits[2].OrderIndex)
+		require.Equal(t, uint(1), movie.Credits[0].ID)
+	}
+	movie.Credits = []MovieCredit{{ID: 1}, {ID: 2, Actress: &Actress{LastName: "Z"}}}
+	credits, _ := movie.OrderedRenderingCredits("alphabetical_desc")
+	require.Equal(t, uint(2), credits[0].ID)
+}
+
+func TestActressScrapeEvidenceIsServerOnlyAndDetached(t *testing.T) {
+	info := ActressInfo{FirstName: "Reported", JapaneseName: "報告", ThumbURL: "reported.jpg"}
+	actress := Actress{FirstName: "Canonical"}
+	actress.SetScrapeEvidence("first", info, 2)
+	movie := &Movie{Actresses: []Actress{actress}, Credits: []MovieCredit{{Scraped: actress}}}
+	clone := movie.Clone()
+	clone.Actresses[0].SetScrapeEvidence("other", ActressInfo{}, 4)
+	clone.Credits[0].Scraped.SetScrapeEvidence("other", ActressInfo{}, 4)
+	for _, original := range []Actress{movie.Actresses[0], movie.Credits[0].Scraped} {
+		source, evidence, priority := original.ScrapeEvidence()
+		require.Equal(t, "first", source)
+		require.Equal(t, info, evidence)
+		require.Equal(t, 2, priority)
+	}
+	encoded, err := json.Marshal(actress)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "reported.jpg")
+	var decoded Actress
+	require.NoError(t, json.Unmarshal([]byte(`{"first_name":"Client","scrapeEvidence":{"source":"forged"},"scrape_evidence":{"source":"forged"}}`), &decoded))
+	source, _, _ := decoded.ScrapeEvidence()
+	require.Empty(t, source)
+	parsed, err := schema.Parse(&Actress{}, &sync.Map{}, schema.NamingStrategy{})
+	require.NoError(t, err)
+	require.NotContains(t, parsed.FieldsByName, "scrapeEvidence")
+}
+
+func TestSplitFullNameWhitespaceAndByteContract(t *testing.T) {
+	for _, tc := range []struct{ name, input, first, last string }{
+		{"empty", "", "", ""},
+		{"ascii whitespace", " \t\r\n\v\f", "", ""},
+		{"unicode whitespace", "\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000", "", ""},
+		{"one", "\u3000花子\u00a0", "花子", ""},
+		{"two", " Hana\tExample ", "Hana", "Example"},
+		{"many", "\u2003Mary\u00a0Jane\nvan\tExample\u3000", "Mary", "Jane van Example"},
+		{"zero width is not whitespace", " \u200b\ufeff ", "\u200b\ufeff", ""},
+		{"zero width inside name", "Hana\u200bExample", "Hana\u200bExample", ""},
+		{"invalid UTF8 retained", " \xffA\u3000B\xfe C ", "\xffA", "B\xfe C"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first, last := SplitFullName(tc.input)
+			if first != tc.first || last != tc.last {
+				t.Fatalf("SplitFullName(%q) = (%q, %q), want (%q, %q)", tc.input, first, last, tc.first, tc.last)
+			}
+		})
+	}
+}
+
+func TestIsKnownInvalidDMMActressThumbnail(t *testing.T) {
+	tests := []struct {
+		name string
+		url  string
+		want bool
+	}{
+		{name: "missing image extension", url: "https://pics.dmm.co.jp/mono/actjpgs/iseya_takami", want: true},
+		{name: "AWS missing image extension", url: "https://awsimgsrc.dmm.co.jp/pics_dig/mono/actjpgs/iseya_takami?width=125", want: true},
+		{name: "DMM placeholder", url: "https://pics.dmm.co.jp/mono/noimage/now_printing.jpg", want: true},
+		{name: "valid DMM actress image", url: "https://pics.dmm.co.jp/mono/actjpgs/iseya_takami.jpg", want: false},
+		{name: "custom extensionless image", url: "https://example.com/mono/actjpgs/custom", want: false},
+		{name: "unrelated DMM extensionless URL", url: "https://www.dmm.co.jp/mono/actjpgs/custom", want: false},
+		{name: "other DMM placeholder", url: "https://pics.dmm.co.jp/mono/noimage/other.jpg", want: false},
+		{name: "malformed escape", url: "https://pics.dmm.co.jp/%zz", want: false},
+		{name: "non HTTP scheme", url: "ftp://pics.dmm.co.jp/mono/actjpgs/name", want: false},
+		{name: "directory", url: "https://pics.dmm.co.jp/mono/actjpgs/", want: false},
+		{name: "uppercase host and path", url: " https://PICS.DMM.CO.JP/MONO/NOIMAGE/NOW_PRINTING.JPG ", want: true},
+		{name: "similar host", url: "https://pics.dmm.co.jp.example.com/mono/actjpgs/name", want: false},
+		{name: "blank", url: "", want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.want, IsKnownInvalidDMMActressThumbnail(test.url))
+		})
+	}
+}
+
+// TestActressTranslationTableName tests the TableName method
+func TestActressTranslationTableName(t *testing.T) {
+	t.Parallel()
+	at := ActressTranslation{}
+	tableName := at.TableName()
+	assert.Equal(t, "actress_translations", tableName)
+}
+
+func TestCastNameProvenanceAdditiveCloneContract(t *testing.T) {
+	for _, provenance := range [][]CastNameProvenance{nil, {}, {{Source: "javlibrary", SourceID: "aa6sc", DisplayName: "Yorimoto Shiori", State: CastNameUnknownOrder}}} {
+		original := &ScraperResult{Actresses: []ActressInfo{{FirstName: "Yorimoto", LastName: "Shiori"}}, CastNameProvenance: provenance}
+		clone := original.Clone()
+		require.Equal(t, original, clone)
+		before, err := json.Marshal(original)
+		require.NoError(t, err)
+		var roundtrip ScraperResult
+		require.NoError(t, json.Unmarshal(before, &roundtrip))
+		require.Equal(t, original.Actresses, roundtrip.Actresses)
+		if len(provenance) > 0 {
+			require.Equal(t, provenance, roundtrip.CastNameProvenance)
+			clone.CastNameProvenance[0].DisplayName = "changed"
+			require.Equal(t, "Yorimoto Shiori", original.CastNameProvenance[0].DisplayName)
+		} else {
+			require.NotContains(t, string(before), "cast_name_provenance")
+		}
+	}
+}
+
+func TestScraperResultCloneCastNameEvidence(t *testing.T) {
+	t.Parallel()
+	for _, evidence := range [][]CastNameEvidence{nil, {}, {{SourceID: "aa6sc", DisplayName: "Yorimoto Shiori", ManualOverride: true}}} {
+		original := &ScraperResult{Source: "javlibrary", CastNameEvidence: evidence}
+		clone := original.Clone()
+		require.Equal(t, original, clone, "nil and non-nil empty evidence retain their shape")
+		if len(evidence) > 0 {
+			clone.CastNameEvidence[0] = CastNameEvidence{SourceID: "other", DisplayName: "Other Name"}
+			require.Equal(t, CastNameEvidence{SourceID: "aa6sc", DisplayName: "Yorimoto Shiori", ManualOverride: true}, original.CastNameEvidence[0], "editing cloned provenance must not change the source result")
+		}
+		before, err := json.Marshal(original)
+		require.NoError(t, err)
+		original.CastNameEvidence = nil
+		after, err := json.Marshal(original)
+		require.NoError(t, err)
+		require.Equal(t, string(before), string(after), "transient source evidence never leaks into raw JSON")
+	}
+}
+
+// TestGenreTranslationTableName tests the TableName method
+func TestGenreTranslationTableName(t *testing.T) {
+	t.Parallel()
+	gt := GenreTranslation{}
+	tableName := gt.TableName()
+	assert.Equal(t, "genre_translations", tableName)
 }

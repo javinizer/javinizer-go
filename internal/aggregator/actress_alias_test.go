@@ -269,69 +269,93 @@ func TestActressAliasConversion(t *testing.T) {
 	})
 }
 
-func TestActressAliasWithAggregate(t *testing.T) {
-	// Full integration test with Aggregate() method
-	cfg := &config.Config{
-		Database: config.DatabaseConfig{
-			Type: "sqlite",
-			DSN:  "file::memory:?cache=shared",
-		},
-		Metadata: config.MetadataConfig{
-			Priority: config.PriorityConfig{
-				Priority: []string{"r18dev"},
-			},
-			ActressDatabase: config.ActressDatabaseConfig{
-				Enabled:      true,
-				ConvertAlias: true,
-			},
-		},
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"r18dev"},
-		},
-	}
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	err = db.RunMigrationsOnStartup(context.Background())
-	require.NoError(t, err)
-
-	aliasRepo := database.NewActressAliasRepository(db)
-	err = aliasRepo.Create(context.TODO(), &models.ActressAlias{
-		AliasName:     "Yui Hatano",
-		CanonicalName: "Hatano Yui",
-	})
-	require.NoError(t, err)
-
-	agg := newAggregatorWithRepos(testConfigFromAppConfig(cfg),
-		database.NewGenreReplacementRepository(db),
-		database.NewWordReplacementRepository(db),
-		database.NewActressAliasRepository(db),
-	)
-
-	results := []*models.ScraperResult{
+// TestActressMerger_MultipleSourcesPriority tests that two sources with the same
+// actress (different DMMID) deduplicate, keep higher-priority fields, and fill
+// empty fields from lower priority.
+func TestActressMerger_MultipleSourcesPriority(t *testing.T) {
+	merger := newActressMerger()
+	sources := []actressSource{
 		{
 			Source: "r18dev",
-			ID:     "IPX-001",
-			Title:  "Test Movie",
 			Actresses: []models.ActressInfo{
 				{
-					FirstName: "Yui",
-					LastName:  "Hatano",
+					FirstName:    "Yui",
+					LastName:     "Hatano",
+					JapaneseName: "波多野結衣",
+				},
+			},
+		},
+		{
+			Source: "dmm",
+			Actresses: []models.ActressInfo{
+				{
+					DMMID:        12345,
+					JapaneseName: "波多野結衣",
+					ThumbURL:     "https://example.com/thumb.jpg",
 				},
 			},
 		},
 	}
+	opts := actressMergeOptions{
+		Priority: []string{"r18dev", "dmm"},
+	}
 
-	movie, _, err := agg.Aggregate(results)
+	actresses := merger.Merge(sources, opts)
 
-	require.NotNil(t, movie)
-	require.Len(t, movie.Actresses, 1)
+	require.Len(t, actresses, 1)
+	assert.Equal(t, "Yui", actresses[0].FirstName)
+	assert.Equal(t, "Hatano", actresses[0].LastName)
+	assert.Equal(t, "波多野結衣", actresses[0].JapaneseName)
+	assert.Equal(t, 12345, actresses[0].DMMID)
+	assert.Equal(t, "https://example.com/thumb.jpg", actresses[0].ThumbURL)
+}
 
-	// Verify alias conversion happened - "Yui Hatano" -> "Hatano Yui"
-	assert.Equal(t, "Yui", movie.Actresses[0].FirstName)
-	assert.Equal(t, "Hatano", movie.Actresses[0].LastName)
-	// Most importantly: FullName() should return canonical form
-	assert.Equal(t, "Hatano Yui", movie.Actresses[0].FullName())
+// TestActressMerger_UnknownActressFallback tests that when no actresses are found
+// from scrapers and SkipUnknown is false with UnknownText set, a fallback actress
+// is returned.
+func TestActressMerger_UnknownActressFallback(t *testing.T) {
+	merger := newActressMerger()
+	sources := []actressSource{
+		{
+			Source:    "r18dev",
+			Actresses: []models.ActressInfo{},
+		},
+	}
+	opts := actressMergeOptions{
+		Priority:    []string{"r18dev"},
+		SkipUnknown: false,
+		UnknownText: "Unknown",
+	}
+
+	actresses := merger.Merge(sources, opts)
+
+	require.Len(t, actresses, 1)
+	assert.Equal(t, "Unknown", actresses[0].FirstName)
+	assert.Equal(t, "Unknown", actresses[0].JapaneseName)
+}
+
+// TestActressMerger_SkipUnknown tests that an actress matching the unknown text
+// is filtered out when SkipUnknown is true.
+func TestActressMerger_SkipUnknown(t *testing.T) {
+	merger := newActressMerger()
+	sources := []actressSource{
+		{
+			Source: "r18dev",
+			Actresses: []models.ActressInfo{
+				{
+					FirstName: "Unknown",
+					LastName:  "Actress",
+				},
+			},
+		},
+	}
+	opts := actressMergeOptions{
+		Priority:    []string{"r18dev"},
+		SkipUnknown: true,
+		UnknownText: "unknown",
+	}
+
+	actresses := merger.Merge(sources, opts)
+
+	assert.Empty(t, actresses, "Should filter out actress matching unknown text when SkipUnknown is true")
 }

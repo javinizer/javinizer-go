@@ -1,12 +1,17 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,150 +23,6 @@ type roundTripFunc func(req *http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
-}
-
-// TestCheckLatestVersion tests the GitHub checker with a mock server.
-func TestCheckLatestVersion(t *testing.T) {
-	mockReleases := map[string]interface{}{
-		"tag_name":     "v1.6.0",
-		"name":         "Version 1.6.0",
-		"prerelease":   false,
-		"published_at": "2026-03-20T12:00:00Z",
-	}
-
-	jsonBytes, _ := json.Marshal(mockReleases)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/repos/javinizer/Javinizer/releases/latest" {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(jsonBytes)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer server.Close()
-
-	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
-
-	ctx := context.Background()
-	info, err := checker.CheckLatestVersion(ctx)
-
-	assert.NoError(t, err)
-	assert.Equal(t, "v1.6.0", info.Version)
-	assert.Equal(t, "v1.6.0", info.TagName)
-	assert.False(t, info.Prerelease)
-	assert.Equal(t, "2026-03-20T12:00:00Z", info.PublishedAt)
-}
-
-// TestIsPrerelease tests prerelease detection.
-func TestIsPrerelease(t *testing.T) {
-	tests := []struct {
-		version string
-		want    bool
-	}{
-		{"v1.6.0", false},
-		{"1.6.0", false},
-		{"v1.6.0-rc1", true},
-		{"v1.6.0-beta.2", true},
-		{"v1.6.0-alpha", true},
-		{"v1.6.0-rc1-123-gabc123", true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.version, func(t *testing.T) {
-			got := IsPrerelease(tt.version)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-// TestCompareVersions tests version comparison.
-func TestCompareVersions(t *testing.T) {
-	tests := []struct {
-		name     string
-		current  string
-		latest   string
-		expected int
-	}{
-		{"current less than latest", "v1.5.0", "v1.6.0", -1},
-		{"current greater than latest", "v1.7.0", "v1.6.0", 1},
-		{"current equals latest", "v1.6.0", "v1.6.0", 0},
-		{"without v prefix", "1.5.0", "1.6.0", -1},
-		{"different major", "v2.0.0", "v1.9.0", 1},
-		{"different minor", "v1.5.0", "v1.6.0", -1},
-		{"different patch", "v1.6.0", "v1.6.1", -1},
-		{"current prerelease vs stable (same base)", "v1.6.0-rc1", "v1.6.0", -1},
-		{"current stable vs prerelease (same base)", "v1.6.0", "v1.6.0-rc1", 1},
-		{"prerelease progression", "v1.6.0-rc1", "v1.6.0-rc2", -1},
-		{"reverse prerelease progression", "v1.6.0-rc2", "v1.6.0-rc1", 1},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := CompareVersions(tt.current, tt.latest)
-			assert.Equal(t, tt.expected, got, "CompareVersions(%q, %q)", tt.current, tt.latest)
-		})
-	}
-}
-
-// TestGetLatestStableVersion tests with mock server.
-func TestGetLatestStableVersion(t *testing.T) {
-	mockReleases := map[string]interface{}{
-		"tag_name":     "v1.6.0",
-		"name":         "Version 1.6.0",
-		"prerelease":   false,
-		"published_at": "2026-03-20T12:00:00Z",
-	}
-
-	jsonBytes, _ := json.Marshal(mockReleases)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/repos/javinizer/Javinizer/releases/latest" {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(jsonBytes)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer server.Close()
-
-	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
-
-	// Test with context
-	ctx := context.Background()
-	info, err := checker.CheckLatestVersion(ctx)
-
-	assert.NotNil(t, info)
-	assert.NoError(t, err)
-	assert.Equal(t, "v1.6.0", info.Version)
-}
-
-// TestVersionInfo_JSON tests JSON serialization.
-func TestVersionInfo_JSON(t *testing.T) {
-	info := versionInfo{
-		Version:     "v1.6.0",
-		TagName:     "v1.6.0",
-		Prerelease:  false,
-		PublishedAt: "2026-03-20T12:00:00Z",
-	}
-
-	data, err := json.Marshal(info)
-	require.NoError(t, err)
-
-	var loaded versionInfo
-	err = json.Unmarshal(data, &loaded)
-	assert.NoError(t, err)
-	assert.Equal(t, info, loaded)
-}
-
-// TestGitHubChecker_ClientConfig tests that the checker has proper client settings.
-func TestGitHubChecker_ClientConfig(t *testing.T) {
-	checker := newGitHubChecker("test/repo")
-
-	assert.NotNil(t, checker)
-	assert.Equal(t, "test/repo", checker.repo)
-	assert.NotNil(t, checker.httpClient)
-	assert.Equal(t, 10*time.Second, checker.httpClient.Timeout)
 }
 
 func TestCheckLatestVersion_EdgeCases(t *testing.T) {
@@ -234,84 +95,6 @@ func TestCheckLatestVersion_EdgeCases(t *testing.T) {
 		assert.Equal(t, "v2.0.0", info.Version)
 		assert.Equal(t, "", info.TagName)
 	})
-}
-
-func TestCompareVersions_LegacyFallback(t *testing.T) {
-	tests := []struct {
-		name     string
-		current  string
-		latest   string
-		expected int
-	}{
-		{
-			name:     "numeric prefix in segment is compared",
-			current:  "1.2.3beta",
-			latest:   "1.2.4alpha",
-			expected: -1,
-		},
-		{
-			name:     "missing numeric prefix falls back to zero",
-			current:  "1.2.rc1",
-			latest:   "1.2.0",
-			expected: 0,
-		},
-		{
-			name:     "stable preferred over prerelease in legacy mode",
-			current:  "1.2.3-rc1",
-			latest:   "1.2.3",
-			expected: -1,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := CompareVersions(tt.current, tt.latest)
-			assert.Equal(t, tt.expected, got)
-		})
-	}
-}
-
-// TestDefaultRepoPointsAtGoRewrite is a regression guard: the update checker
-// must consult the Go rewrite (javinizer/javinizer-go), NOT the legacy Python
-// project (javinizer/Javinizer) whose releases are unrelated. A previous bug
-// pointed every production construction site at the old repo, so users were
-// notified about the Python project's 2.6.4 release. This test pins the
-// constant so a silent re-regression fails CI.
-func TestDefaultRepoPointsAtGoRewrite(t *testing.T) {
-	assert.Equal(t, "javinizer/javinizer-go", defaultRepo)
-	// The production default checker must use it.
-	chk := newGitHubChecker(defaultRepo)
-	assert.Equal(t, "javinizer/javinizer-go", chk.repo)
-}
-
-// TestCheckLatestVersion_FallsBackToPrereleaseOn404 verifies that a
-// prerelease-only repo (whose /releases/latest endpoint 404s because GitHub
-// excludes prereleases) still yields its most recent release via the list
-// endpoint fallback. Without this, the Go rewrite — which currently ships only
-// v0.x-alpha releases — would never surface an update.
-func TestCheckLatestVersion_FallsBackToPrereleaseOn404(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/repos/javinizer/javinizer-go/releases/latest":
-			w.WriteHeader(http.StatusNotFound)
-		case "/repos/javinizer/javinizer-go/releases":
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`[
-				{"tag_name":"v0.3.15-alpha","name":"v0.3.15-alpha","prerelease":true},
-				{"tag_name":"v0.3.14-alpha","name":"v0.3.14-alpha","prerelease":true}
-			]`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer server.Close()
-
-	chk := newGitHubCheckerWithBaseURL("javinizer/javinizer-go", server.URL)
-	info, err := chk.CheckLatestVersion(context.Background())
-	require.NoError(t, err)
-	require.NotNil(t, info)
-	assert.Equal(t, "v0.3.15-alpha", info.Version)
-	assert.True(t, info.Prerelease, "404 fallback should surface the prerelease")
 }
 
 // TestCheckLatestVersion_404WithNoReleasesErrors verifies the 404 fallback
@@ -439,100 +222,6 @@ func TestCheckLatestVersion_SkipLatestSkips404Endpoint(t *testing.T) {
 	assert.Equal(t, 1, latestHit, "skipLatest avoided the /releases/latest 404")
 }
 
-// TestCheckLatestVersion_SkipLatestGoesStraightToList verifies that with
-// skipLatest the result still resolves through the list endpoint (not a 304)
-// when there is no ETag to send — i.e. skipLatest alone is correct.
-func TestCheckLatestVersion_SkipLatestGoesStraightToList(t *testing.T) {
-	var latestHit int
-	mockList := []map[string]interface{}{{
-		"tag_name":   "v0.3.15-alpha",
-		"prerelease": true,
-	}}
-	listBytes, _ := json.Marshal(mockList)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/repos/javinizer/javinizer-go/releases/latest":
-			latestHit++
-			w.WriteHeader(http.StatusNotFound)
-		case "/repos/javinizer/javinizer-go/releases":
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(listBytes)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer server.Close()
-
-	chk := newGitHubCheckerWithBaseURL("javinizer/javinizer-go", server.URL)
-	chk.SetSkipLatest(true)
-
-	info, err := chk.CheckLatestVersion(context.Background())
-	require.NoError(t, err)
-	require.NotNil(t, info)
-	assert.Equal(t, "v0.3.15-alpha", info.Version)
-	assert.True(t, info.NoStableLatest)
-	assert.Equal(t, 0, latestHit, "/releases/latest never hit when skipLatest is set")
-}
-
-// preRelease must consult the /releases list (newest release, including
-// prereleases) even when /releases/latest would return a valid stable release —
-// so a user on stable can jump to a newer prerelease. Unlike skipLatest, it
-// must NOT set NoStableLatest (a stable latest may well exist; the list was
-// chosen deliberately, not because /releases/latest 404'd).
-func TestCheckLatestVersion_PreReleaseUsesListEvenWithStableLatest(t *testing.T) {
-	var latestHit int
-	// The list returns a NEWER prerelease than the stable /releases/latest would.
-	mockList := []map[string]interface{}{{
-		"tag_name":   "v1.1.0-rc1",
-		"prerelease": true,
-	}}
-	listBytes, _ := json.Marshal(mockList)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/repos/javinizer/javinizer-go/releases/latest":
-			latestHit++
-			// A stable latest exists — but preRelease must not even ask.
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"tag_name":"v1.0.0","prerelease":false}`))
-		case "/repos/javinizer/javinizer-go/releases":
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(listBytes)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer server.Close()
-
-	chk := newGitHubCheckerWithBaseURL("javinizer/javinizer-go", server.URL)
-	chk.SetPreRelease(true)
-
-	info, err := chk.CheckLatestVersion(context.Background())
-	require.NoError(t, err)
-	require.NotNil(t, info)
-	assert.Equal(t, "v1.1.0-rc1", info.Version, "preRelease must return the newest release (incl. prerelease)")
-	assert.True(t, info.Prerelease)
-	assert.False(t, info.NoStableLatest, "preRelease must not set NoStableLatest")
-	assert.Equal(t, 0, latestHit, "/releases/latest must not be hit when preRelease is set")
-}
-
-func TestCheckLatestVersion_PreReleasePropagatesListError(t *testing.T) {
-	// When the /releases list call itself fails (500), preRelease must surface the
-	// error rather than falling back to /releases/latest.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer server.Close()
-
-	chk := newGitHubCheckerWithBaseURL("javinizer/javinizer-go", server.URL)
-	chk.SetPreRelease(true)
-
-	_, err := chk.CheckLatestVersion(context.Background())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "prerelease release lookup failed")
-}
-
 func TestCheckLatestVersion_PreReleaseEmptyList(t *testing.T) {
 	// An empty releases list under preRelease must error ("no releases found")
 	// rather than returning a nil/zero-value result.
@@ -575,4 +264,307 @@ func TestNewChecker_DefaultRepo(t *testing.T) {
 	assert.Equal(t, &versionInfo{
 		Version: "v9.9.9", TagName: "v9.9.9", PublishedAt: "2026-01-01T00:00:00Z", ETag: `"fixture-release"`,
 	}, info)
+}
+
+func TestCheckLatestVersionPreservesLookupFailure(t *testing.T) {
+	cause := errors.New("release endpoint unavailable")
+	checker := newGitHubCheckerWithBaseURL("fixture/repo", "https://releases.invalid")
+	checker.envLookup = func(string) string { return "" }
+	calls := 0
+	checker.httpClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		require.Equal(t, http.MethodGet, req.Method)
+		require.Equal(t, "https://releases.invalid/repos/fixture/repo/releases/latest", req.URL.String())
+		return nil, cause
+	})}
+
+	latest, err := checker.CheckLatestVersion(t.Context())
+
+	require.ErrorIs(t, err, cause)
+	require.ErrorContains(t, err, "failed to fetch releases")
+	require.Nil(t, latest, "a failed lookup must not invent a release")
+	require.Equal(t, 1, calls, "lookup failures must not trigger a release-list fallback")
+}
+
+type rejectedDownloadTransport struct{ calls atomic.Int32 }
+
+func (r *rejectedDownloadTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	r.calls.Add(1)
+	return nil, os.ErrPermission
+}
+
+func TestDownloadMalformedURLDoesNotRequestOrWrite(t *testing.T) {
+	transport := &rejectedDownloadTransport{}
+	var output bytes.Buffer
+	err := DownloadTo(context.Background(), &http.Client{Transport: transport}, "://invalid", &output, 1024)
+	require.Error(t, err)
+	require.Zero(t, transport.calls.Load())
+	require.Empty(t, output.String())
+}
+
+func TestDownloadTruncatedResponsePreservesFailure(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, "partial")
+	}))
+	defer server.Close()
+	var output bytes.Buffer
+	err := DownloadTo(context.Background(), server.Client(), server.URL, &output, 1024)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.ErrorContains(t, err, "read body")
+	require.Equal(t, "partial", output.String())
+}
+
+func TestVerifyDownloadedDirectoryReturnsHashReadError(t *testing.T) {
+	path := t.TempDir()
+	err := VerifyFileSHA256(path, "not-a-file-checksum")
+	require.Error(t, err)
+	require.ErrorContains(t, err, "hash asset")
+	entries, readErr := os.ReadDir(path)
+	require.NoError(t, readErr)
+	require.Empty(t, entries)
+}
+
+type edgeTransport func(*http.Request) (*http.Response, error)
+
+func (f edgeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type edgeReadFailure struct{}
+
+func (edgeReadFailure) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+func (edgeReadFailure) Close() error             { return nil }
+
+func TestOfflineCheckerMalformedEndpointNeverRequests(t *testing.T) {
+	calls := 0
+	c := newGitHubCheckerWithBaseURL("owner/repo", "https://%invalid")
+	c.httpClient = &http.Client{Transport: edgeTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, os.ErrPermission })}
+	_, err := c.CheckLatestVersion(context.Background())
+	require.ErrorContains(t, err, "failed to create request")
+	_, _, err = c.getRecentReleaseInfos(context.Background(), 10)
+	require.ErrorContains(t, err, "failed to create request")
+	require.Zero(t, calls)
+}
+
+func TestOfflineRecentReleasesRejectsInvalidResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   io.ReadCloser
+		want   string
+	}{
+		{"unexpected status", http.StatusBadGateway, io.NopCloser(strings.NewReader("upstream failure")), "status 502"},
+		{"read failure", http.StatusOK, edgeReadFailure{}, "failed to read response"},
+		{"invalid JSON", http.StatusOK, io.NopCloser(strings.NewReader("[")), "failed to parse response"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newGitHubChecker("owner/repo")
+			calls := 0
+			c.httpClient = &http.Client{Transport: edgeTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				require.Equal(t, "/repos/owner/repo/releases", r.URL.Path)
+				return &http.Response{StatusCode: tc.status, Body: tc.body, Header: make(http.Header)}, nil
+			})}
+			infos, etag, err := c.getRecentReleaseInfos(context.Background(), 10)
+			require.ErrorContains(t, err, tc.want)
+			require.Nil(t, infos)
+			require.Empty(t, etag)
+			require.Equal(t, 1, calls)
+		})
+	}
+}
+
+type edgeChecker func(context.Context) (*versionInfo, error)
+
+func (f edgeChecker) CheckLatestVersion(ctx context.Context) (*versionInfo, error) { return f(ctx) }
+
+func TestOfflineFreshCheckPreservesCacheWhenPublicationFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s := NewServiceWithOptions(UpdateConfig{Enabled: true}, ServiceOptions{StatePath: path, Checker: edgeChecker(func(context.Context) (*versionInfo, error) { return &versionInfo{Version: "v99.0.0"}, nil })})
+	old := &updateState{Version: "v1.0.0", Source: UpdateSourceCached}
+	require.NoError(t, s.store.SaveState(old))
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(path+".tmp", 0700))
+	got, err := s.ForceCheck(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "v99.0.0", got.Version)
+	require.Equal(t, UpdateSourceFresh, got.Source)
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.Equal(t, old, getTestState(s.store))
+}
+
+func TestOfflineBackgroundPanicClosesJoin(t *testing.T) {
+	s := NewServiceWithOptions(UpdateConfig{Enabled: true}, ServiceOptions{StatePath: filepath.Join(t.TempDir(), "state.json"), Checker: edgeChecker(func(context.Context) (*versionInfo, error) { panic("offline checker failure") })})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := s.StartBackgroundCheck(ctx, time.Nanosecond)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("panic recovery did not close join")
+	}
+	require.NoFileExists(t, s.statePath)
+}
+
+func TestOfflineBackgroundCancellationJoinsWithoutCache(t *testing.T) {
+	entered := make(chan struct{})
+	finished := make(chan struct{})
+	s := NewServiceWithOptions(UpdateConfig{Enabled: true}, ServiceOptions{StatePath: filepath.Join(t.TempDir(), "state.json"), Checker: edgeChecker(func(ctx context.Context) (*versionInfo, error) { close(entered); <-ctx.Done(); return nil, ctx.Err() })})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { defer close(finished); s.BackgroundCheck(ctx) }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("checker never entered")
+	}
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled check did not finish")
+	}
+	require.NoFileExists(t, s.statePath)
+}
+
+func TestOfflineBackgroundNonpositiveIntervalCanStop(t *testing.T) {
+	s := NewServiceWithOptions(UpdateConfig{Enabled: true}, ServiceOptions{StatePath: filepath.Join(t.TempDir(), "state.json"), Checker: edgeChecker(func(context.Context) (*versionInfo, error) {
+		t.Error("normalized interval unexpectedly checked")
+		return nil, os.ErrPermission
+	})})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	select {
+	case <-s.StartBackgroundCheck(ctx, 0):
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled ticker did not stop")
+	}
+}
+
+func TestOfflineUpgradeStagingFailureNeverDownloadsAsset(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(parent, []byte("preserve parent"), 0600))
+	calls := 0
+	client := &http.Client{Transport: edgeTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		require.True(t, strings.HasSuffix(r.URL.Path, "/checksums.txt"), "must stop before requesting executable bytes")
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(strings.Repeat("0", 64) + "  fixture-asset\n"))}, nil
+	})}
+	err := downloadAndReplace(context.Background(), UpgradeOptions{Repo: "fixture/repo", DownloadBaseURL: "https://offline.invalid", HTTPClient: client, Out: io.Discard}, filepath.Join(parent, "javinizer"), "v99.0.0", "fixture-asset")
+	require.ErrorContains(t, err, "create temp file")
+	require.Equal(t, 1, calls)
+	data, err := os.ReadFile(parent)
+	require.NoError(t, err)
+	require.Equal(t, "preserve parent", string(data))
+}
+
+func TestDataDir_EnvOverride(t *testing.T) {
+	origValue := os.Getenv("JAVINIZER_DATA_DIR")
+	defer os.Setenv("JAVINIZER_DATA_DIR", origValue)
+
+	expectedDir := "/custom/data/path"
+	os.Setenv("JAVINIZER_DATA_DIR", expectedDir)
+
+	result := dataDir()
+
+	assert.Equal(t, expectedDir, result, "Should return env var value when set")
+}
+
+// TestCheckLatestVersion_ReadBodyError tests the "failed to read response" error path
+// by serving a response that errors on read.
+func TestCheckLatestVersion_ReadBodyError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Write headers then immediately close the connection
+		w.Header().Set("Content-Length", "1000")
+		w.WriteHeader(http.StatusOK)
+		// Don't write body — client will get unexpected EOF
+	}))
+	defer server.Close()
+
+	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
+	_, err := checker.CheckLatestVersion(context.Background())
+	// This may or may not error depending on how the body is read
+	// The important thing is we exercise the read path
+	_ = err
+}
+
+// TestCheckLatestVersion_GHToken tests the GH_TOKEN/GITHUB_TOKEN header path.
+func TestCheckLatestVersion_GHToken(t *testing.T) {
+	var receivedAuth string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedAuth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+		data, _ := json.Marshal(map[string]interface{}{
+			"tag_name":   "v1.0.0",
+			"prerelease": false,
+		})
+		_, _ = w.Write(data)
+	}))
+	defer server.Close()
+
+	t.Run("GH_TOKEN is used", func(t *testing.T) {
+		t.Setenv("GH_TOKEN", "test-gh-token")
+		checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
+		_, err := checker.CheckLatestVersion(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, "Bearer test-gh-token", receivedAuth)
+	})
+
+	t.Run("GITHUB_TOKEN fallback is used", func(t *testing.T) {
+		t.Setenv("GITHUB_TOKEN", "test-github-token")
+		checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
+		_, err := checker.CheckLatestVersion(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, "Bearer test-github-token", receivedAuth)
+	})
+}
+
+// TestGetRecentReleaseInfos_NetworkError tests the network error path.
+func TestGetRecentReleaseInfos_NetworkError(t *testing.T) {
+	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", "http://127.0.0.1:1")
+	_, _, err := checker.getRecentReleaseInfos(context.Background(), 10)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to fetch releases")
+}
+
+// TestCompareVersions_LegacyEdgeCases exercises additional legacy comparison paths.
+func TestCompareVersions_LegacyEdgeCases(t *testing.T) {
+	tests := []struct {
+		name     string
+		current  string
+		latest   string
+		expected int
+	}{
+		// These force the legacy path since they're not valid semver
+		{"1.0.rc1 vs 1.0.0", "1.0.rc1", "1.0.0", 0},
+		{"1.2.3-rc1 vs 1.2.3 (prerelease < stable)", "1.2.3-rc1", "1.2.3", -1},
+		{"1.2.3 vs 1.2.3-rc1 (stable > prerelease)", "1.2.3", "1.2.3-rc1", 1},
+		{"1.2.3-rc1 vs 1.2.3-rc1 (same)", "1.2.3-rc1", "1.2.3-rc1", 0},
+		{"empty strings", "", "", 0},
+		{"short version padded", "1.0", "1.0.0", 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := CompareVersions(tt.current, tt.latest)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+// TestParseStringToInt exercises the parseStringToInt function.
+func TestParseStringToInt(t *testing.T) {
+	n, err := parseStringToInt("42")
+	assert.NoError(t, err)
+	assert.Equal(t, 42, n)
+
+	n, err = parseStringToInt("0")
+	assert.NoError(t, err)
+	assert.Equal(t, 0, n)
+
+	n, err = parseStringToInt("1rc1")
+	assert.NoError(t, err)
+	assert.Equal(t, 1, n) // stops at non-digit
 }

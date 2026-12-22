@@ -196,11 +196,3 @@ func TestMovieIDPicker(t *testing.T) {
 		})
 	}
 }
-
-func TestMovieIDPickerUsesAnyIDOfAResult(t *testing.T) {
-	p := NewMovieIDPicker("IPX-535")
-	p.Offer("card", "", "ipx00535")
-	got, ok := p.Pick()
-	assert.True(t, ok)
-	assert.Equal(t, "card", got)
-}

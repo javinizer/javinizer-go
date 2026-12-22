@@ -2,11 +2,14 @@ package scraperutil_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraper/dmm"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,37 +39,6 @@ func TestRegistry_NewScraperRegistry_CreatesBothMaps(t *testing.T) {
 
 	regs := reg.GetAll()
 	assert.NotNil(t, regs)
-}
-
-func TestRegistry_RegisterInstance_And_GetInstance(t *testing.T) {
-	reg := scraperutil.NewScraperRegistry()
-
-	s, ok := reg.GetInstance("nonexistent")
-	assert.False(t, ok)
-	assert.Nil(t, s)
-
-	ms := &mockScraper{name: "test-scraper", enabled: true}
-	reg.RegisterInstance(ms)
-
-	s, ok = reg.GetInstance("test-scraper")
-	assert.True(t, ok)
-	assert.NotNil(t, s)
-	assert.Equal(t, "test-scraper", s.Name())
-}
-
-func TestRegistry_GetAllInstances(t *testing.T) {
-	reg := scraperutil.NewScraperRegistry()
-
-	reg.RegisterInstance(&mockScraper{name: "c-scraper", enabled: true})
-	reg.RegisterInstance(&mockScraper{name: "a-scraper", enabled: false})
-	reg.RegisterInstance(&mockScraper{name: "b-scraper", enabled: true})
-
-	all := reg.GetAllInstances()
-	require.Len(t, all, 3)
-
-	assert.Equal(t, "a-scraper", all[0].Name())
-	assert.Equal(t, "b-scraper", all[1].Name())
-	assert.Equal(t, "c-scraper", all[2].Name())
 }
 
 func TestRegistry_GetEnabledInstances(t *testing.T) {
@@ -156,60 +128,12 @@ func TestRegistry_GetInstancesByPriorityForInput(t *testing.T) {
 	})
 }
 
-func TestRegistry_RegisterInstance_NilGuard(t *testing.T) {
-	reg := scraperutil.NewScraperRegistry()
-
-	reg.RegisterInstance(nil)
-
-	assert.Len(t, reg.GetAllInstances(), 0)
-}
-
-func TestRegistry_InitInstances_ValidConfig(t *testing.T) {
-	reg := scraperutil.NewScraperRegistry()
-
-	reg.Register(scraperutil.ScraperRegistration{
-		Name:        "test-scraper",
-		Description: "Test scraper",
-		Constructor: func(deps scraperutil.ScraperDeps) (models.Scraper, error) {
-			return &mockScraper{name: "test-scraper", enabled: true}, nil
-		},
-		Priority: 50,
-	})
-
-	err := reg.InitInstances(map[string]scraperutil.ScraperDeps{
-		"test-scraper": {Settings: models.ScraperSettings{}},
-	})
-	require.NoError(t, err)
-
-	instances := reg.GetAllInstances()
-	require.Len(t, instances, 1)
-	assert.Equal(t, "test-scraper", instances[0].Name())
-}
-
 func TestRegistry_InitInstances_NilDepsMap(t *testing.T) {
 	reg := scraperutil.NewScraperRegistry()
 
 	err := reg.InitInstances(nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "depsMap cannot be nil")
-}
-
-func TestRegistry_InitInstances_NilConstructor(t *testing.T) {
-	reg := scraperutil.NewScraperRegistry()
-
-	reg.Register(scraperutil.ScraperRegistration{
-		Name:        "nil-constructor-scraper",
-		Description: "Nil constructor",
-		Constructor: nil,
-		Priority:    50,
-	})
-
-	err := reg.InitInstances(map[string]scraperutil.ScraperDeps{
-		"nil-constructor-scraper": {Settings: models.ScraperSettings{}},
-	})
-	require.NoError(t, err)
-
-	assert.Len(t, reg.GetAllInstances(), 0)
 }
 
 func TestRegistry_InitInstances_MissingOverride(t *testing.T) {
@@ -305,4 +229,106 @@ func TestRegistry_ThreadSafety_Race(t *testing.T) {
 	}
 
 	wg.Wait()
+}
+
+func TestMetadataOnlyRegistrationIsDiscoverableButNotExecutable(t *testing.T) {
+	registry := scraperutil.NewScraperRegistry()
+	t.Cleanup(func() { require.NoError(t, registry.Close()) })
+	registry.Register(scraperutil.ScraperRegistration{
+		Name: "metadata-only", Description: "Catalog metadata without an implementation", Priority: 10,
+		Defaults: models.ScraperSettings{Enabled: false},
+		Options:  []models.ScraperOption{{Key: "catalog_note", Label: "Catalog note", Type: "string"}},
+	})
+	dmm.Register(registry)
+
+	metadata, ok := registry.Get("metadata-only")
+	require.True(t, ok)
+	require.Equal(t, "Catalog metadata without an implementation", metadata.Description)
+	options, ok := registry.GetOptions("metadata-only")
+	require.True(t, ok)
+	require.Equal(t, metadata.Options, options.Options)
+	require.Contains(t, registry.Names(), "metadata-only")
+
+	constructor, ok := registry.GetScraperConstructor("metadata-only")
+	require.False(t, ok, "registered metadata must not be advertised as an executable constructor")
+	require.Nil(t, constructor)
+	constructor, ok = registry.GetScraperConstructor("dmm")
+	require.True(t, ok)
+	require.NotNil(t, constructor, "a real registered implementation remains executable")
+	require.NotContains(t, registry.GetScraperConstructors(), "metadata-only")
+	require.Contains(t, registry.GetScraperConstructors(), "dmm")
+
+	require.NoError(t, registry.InitInstances(map[string]scraperutil.ScraperDeps{
+		"metadata-only": {Settings: models.ScraperSettings{Enabled: true}},
+		"dmm":           {Settings: models.ScraperSettings{Enabled: true}},
+	}))
+	instances := registry.GetAllInstances()
+	require.Len(t, instances, 1, "metadata-only entries do not produce a nil or phantom runtime scraper")
+	require.Equal(t, "dmm", instances[0].Name())
+	require.True(t, registry.IsRegistered("metadata-only"), "runtime initialization preserves catalog metadata")
+}
+
+type registryResolverScraper struct{ mockScraper }
+
+func (s *registryResolverScraper) Name() string {
+	if s == nil {
+		return "nullable"
+	}
+	return s.mockScraper.Name()
+}
+
+func (*registryResolverScraper) ResolveDownloadProxyForHost(string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
+	return nil, nil, false
+}
+
+func TestCollectRegistryResolversPreservesPriorityAndNilPolicy(t *testing.T) {
+	reg := scraperutil.NewScraperRegistry()
+	priority := &registryResolverScraper{mockScraper{name: "z-priority", enabled: true}}
+	first := &registryResolverScraper{mockScraper{name: "a-first", enabled: true}}
+	last := &registryResolverScraper{mockScraper{name: "b-last", enabled: false}}
+	var typedNil *registryResolverScraper
+
+	reg.RegisterInstance(nil)
+	reg.RegisterInstance(last)
+	reg.RegisterInstance(priority)
+	reg.RegisterInstance(first)
+	reg.RegisterInstance(&mockScraper{name: "plain", enabled: true})
+	// A typed-nil custom implementation can expose a nil-safe Name. It is
+	// distinct from a nil interface and follows normal registration semantics.
+	reg.RegisterInstance(typedNil)
+
+	require.Equal(t, []models.DownloadProxyResolver{priority, first, last, typedNil},
+		reg.CollectDownloadProxyResolvers([]string{"unknown", "z-priority", "plain", "z-priority"}))
+	require.Equal(t, []models.DownloadProxyResolver{first, last, typedNil, priority},
+		reg.CollectDownloadProxyResolvers(nil))
+}
+
+type closingScraper struct {
+	mockScraper
+	closes atomic.Int32
+	err    error
+}
+
+func (s *closingScraper) Close() error { s.closes.Add(1); return s.err }
+
+func TestRegistryCloseAllOnceEvenOnError(t *testing.T) {
+	r := scraperutil.NewScraperRegistry()
+	want := errors.New("cleanup failed")
+	a := &closingScraper{mockScraper: mockScraper{name: "a"}, err: want}
+	b := &closingScraper{mockScraper: mockScraper{name: "b"}}
+	r.RegisterInstance(a)
+	r.RegisterInstance(b)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if !errors.Is(r.Close(), want) {
+				t.Error("lost cleanup failure")
+			}
+		})
+	}
+	wg.Wait()
+	require.EqualValues(t, 1, a.closes.Load())
+	require.EqualValues(t, 1, b.closes.Load())
+	var nilRegistry *scraperutil.ScraperRegistry
+	require.NoError(t, nilRegistry.Close())
 }

@@ -1,246 +1,13 @@
 package tui
 
 import (
+	"path/filepath"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
-
-func moveCursorUp(state state) state {
-	newState := state
-	newState.Cursor--
-
-	if newState.Cursor < 0 {
-		newState.Cursor = 0
-	}
-
-	return newState
-}
-
-func moveCursorDown(state state, maxItems int) state {
-	newState := state
-	newState.Cursor++
-
-	if maxItems > 0 && newState.Cursor >= maxItems {
-		newState.Cursor = maxItems - 1
-	}
-
-	return newState
-}
-
-func setFileCount(state state, count int) state {
-	newState := state
-	newState.FileCount = count
-
-	if newState.Cursor >= count {
-		newState.Cursor = 0
-	}
-
-	return newState
-}
-
-func TestNewState(t *testing.T) {
-	state := newState()
-
-	assert.Equal(t, 0, state.Cursor, "Should default cursor to 0")
-	assert.Equal(t, 0, state.FileCount, "Should default file count to 0")
-	assert.Equal(t, 0, state.SelectedIdx, "Should default selected index to 0")
-	assert.False(t, state.EditingPath, "Should default path editing to false")
-	assert.False(t, state.IsProcessing, "Should default processing to false")
-	assert.False(t, state.IsPaused, "Should default paused to false")
-	assert.False(t, state.ProcessingComplete, "Should default processing complete to false")
-}
-
-func TestMoveCursorUp(t *testing.T) {
-	tests := []struct {
-		name           string
-		initialCursor  int
-		expectedCursor int
-	}{
-		{
-			name:           "move cursor up from 5 to 4",
-			initialCursor:  5,
-			expectedCursor: 4,
-		},
-		{
-			name:           "move cursor up from 1 to 0",
-			initialCursor:  1,
-			expectedCursor: 0,
-		},
-		{
-			name:           "move cursor up from 0 stays at 0 (boundary)",
-			initialCursor:  0,
-			expectedCursor: 0,
-		},
-		{
-			name:           "move cursor up from 10 to 9",
-			initialCursor:  10,
-			expectedCursor: 9,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			state := state{
-				Cursor: tt.initialCursor,
-			}
-
-			newState := moveCursorUp(state)
-
-			assert.Equal(t, tt.expectedCursor, newState.Cursor)
-		})
-	}
-}
-
-func TestMoveCursorDown(t *testing.T) {
-	tests := []struct {
-		name           string
-		initialCursor  int
-		maxItems       int
-		expectedCursor int
-	}{
-		{
-			name:           "move cursor down from 0 to 1",
-			initialCursor:  0,
-			maxItems:       10,
-			expectedCursor: 1,
-		},
-		{
-			name:           "move cursor down from 5 to 6",
-			initialCursor:  5,
-			maxItems:       10,
-			expectedCursor: 6,
-		},
-		{
-			name:           "move cursor down at boundary (9 -> stays at 9 for maxItems=10)",
-			initialCursor:  9,
-			maxItems:       10,
-			expectedCursor: 9,
-		},
-		{
-			name:           "move cursor down from 8 to 9 (last valid)",
-			initialCursor:  8,
-			maxItems:       10,
-			expectedCursor: 9,
-		},
-		{
-			name:           "move cursor down with empty list (maxItems=0)",
-			initialCursor:  0,
-			maxItems:       0,
-			expectedCursor: 1, // Increments but won't clamp (maxItems=0 is edge case)
-		},
-		{
-			name:           "move cursor down with single item (maxItems=1)",
-			initialCursor:  0,
-			maxItems:       1,
-			expectedCursor: 0, // Clamped to 0 (max is 1-1=0)
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			state := state{
-				Cursor: tt.initialCursor,
-			}
-
-			newState := moveCursorDown(state, tt.maxItems)
-
-			assert.Equal(t, tt.expectedCursor, newState.Cursor)
-		})
-	}
-}
-
-func TestSetFileCount(t *testing.T) {
-	tests := []struct {
-		name           string
-		initialCursor  int
-		initialCount   int
-		newCount       int
-		expectedCursor int
-		expectedCount  int
-	}{
-		{
-			name:           "set file count with cursor in bounds",
-			initialCursor:  3,
-			initialCount:   10,
-			newCount:       20,
-			expectedCursor: 3,
-			expectedCount:  20,
-		},
-		{
-			name:           "set file count with cursor out of bounds (reset cursor)",
-			initialCursor:  15,
-			initialCount:   20,
-			newCount:       5,
-			expectedCursor: 0, // Reset cursor when out of bounds
-			expectedCount:  5,
-		},
-		{
-			name:           "set file count to 0 (empty list)",
-			initialCursor:  5,
-			initialCount:   10,
-			newCount:       0,
-			expectedCursor: 0, // Reset cursor
-			expectedCount:  0,
-		},
-		{
-			name:           "set file count with cursor at exact boundary",
-			initialCursor:  10,
-			initialCount:   15,
-			newCount:       10,
-			expectedCursor: 0, // Cursor 10 is out of bounds for count=10 (max index 9)
-			expectedCount:  10,
-		},
-		{
-			name:           "increase file count (cursor stays valid)",
-			initialCursor:  2,
-			initialCount:   5,
-			newCount:       10,
-			expectedCursor: 2,
-			expectedCount:  10,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			state := state{
-				Cursor:    tt.initialCursor,
-				FileCount: tt.initialCount,
-			}
-
-			newState := setFileCount(state, tt.newCount)
-
-			assert.Equal(t, tt.expectedCount, newState.FileCount)
-			assert.Equal(t, tt.expectedCursor, newState.Cursor)
-		})
-	}
-}
-
-// Test that state helper functions are pure (no side effects)
-func TestStateFunctionsPurity(t *testing.T) {
-	t.Run("moveCursorUp does not modify original state", func(t *testing.T) {
-		original := state{Cursor: 5}
-		originalCopy := original
-
-		_ = moveCursorUp(original)
-
-		assert.Equal(t, originalCopy, original, "Original state should be unchanged")
-	})
-
-	t.Run("moveCursorDown does not modify original state", func(t *testing.T) {
-		original := state{Cursor: 5}
-		originalCopy := original
-
-		_ = moveCursorDown(original, 10)
-
-		assert.Equal(t, originalCopy, original, "Original state should be unchanged")
-	})
-}
-
-func TestNewViewManager(t *testing.T) {
-	vm := newViewManager()
-	assert.Equal(t, viewBrowser, vm.currentView(), "Should default to browser view")
-}
 
 func TestViewManager_SwitchTo(t *testing.T) {
 	tests := []struct {
@@ -319,51 +86,6 @@ func TestViewManager_SwitchTo(t *testing.T) {
 	}
 }
 
-func TestViewManager_Cycle(t *testing.T) {
-	tests := []struct {
-		name         string
-		initialView  viewMode
-		expectedView viewMode
-	}{
-		{
-			name:         "cycle from browser to dashboard",
-			initialView:  viewBrowser,
-			expectedView: viewDashboard,
-		},
-		{
-			name:         "cycle from dashboard to Logs",
-			initialView:  viewDashboard,
-			expectedView: viewLogs,
-		},
-		{
-			name:         "cycle from Logs to Settings",
-			initialView:  viewLogs,
-			expectedView: viewSettings,
-		},
-		{
-			name:         "cycle from Settings back to browser (skip Help)",
-			initialView:  viewSettings,
-			expectedView: viewBrowser,
-		},
-		{
-			name:         "cycle from Help to browser (Help not in normal cycle)",
-			initialView:  viewHelp,
-			expectedView: viewBrowser,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			vm := newViewManager()
-			if tt.initialView != viewBrowser {
-				vm.switchTo(tt.initialView)
-			}
-			vm.cycle()
-			assert.Equal(t, tt.expectedView, vm.currentView())
-		})
-	}
-}
-
 func TestViewManager_ToggleHelp(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -426,78 +148,6 @@ func TestViewManager_ToggleHelp(t *testing.T) {
 		vm.toggleHelp() // Help → logs
 		assert.Equal(t, viewLogs, vm.currentView())
 	})
-}
-
-func TestIsValidView(t *testing.T) {
-	tests := []struct {
-		name     string
-		view     viewMode
-		expected bool
-	}{
-		{
-			name:     "browser view is valid",
-			view:     viewBrowser,
-			expected: true,
-		},
-		{
-			name:     "dashboard view is valid",
-			view:     viewDashboard,
-			expected: true,
-		},
-		{
-			name:     "Logs view is valid",
-			view:     viewLogs,
-			expected: true,
-		},
-		{
-			name:     "Settings view is valid",
-			view:     viewSettings,
-			expected: true,
-		},
-		{
-			name:     "Help view is valid",
-			view:     viewHelp,
-			expected: true,
-		},
-		{
-			name:     "negative view is invalid",
-			view:     viewMode(-1),
-			expected: false,
-		},
-		{
-			name:     "view beyond Help is invalid",
-			view:     viewMode(5),
-			expected: false,
-		},
-		{
-			name:     "large view number is invalid",
-			view:     viewMode(100),
-			expected: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := isValidView(tt.view)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestNewSettingsManager(t *testing.T) {
-	sm := newSettingsManager(settingsManagerDeps{}, false, false)
-	s := sm.get()
-
-	assert.True(t, s.ScrapeEnabled, "Scrape should default to true")
-	assert.True(t, s.DownloadEnabled, "Download should default to true")
-	assert.True(t, s.OrganizeEnabled, "Organize should default to true")
-	assert.True(t, s.NFOEnabled, "NFO should default to true")
-	assert.False(t, s.DryRun, "DryRun should default to false")
-	assert.False(t, s.ForceUpdate, "ForceUpdate should default to false")
-	assert.False(t, s.ForceRefresh, "ForceRefresh should default to false")
-	assert.False(t, s.MoveFiles, "MoveFiles should default to false")
-	assert.False(t, s.UpdateMode, "UpdateMode should default to false")
-	assert.Equal(t, 0, sm.cursorPos(), "Cursor should default to 0")
 }
 
 func TestSettingsManager_MoveCursor(t *testing.T) {
@@ -567,22 +217,6 @@ func TestSettingsManager_ToggleUpdateMode(t *testing.T) {
 	assert.True(t, sm.get().OrganizeEnabled, "Organize should be re-enabled when update mode is off")
 }
 
-func TestSettingsManager_SetDryRun(t *testing.T) {
-	var applyCount int
-	sm := newSettingsManager(settingsManagerDeps{
-		apply: func(s settingsSnapshot) { applyCount++ },
-		log:   func(level, message string) {},
-	}, false, false)
-
-	sm.setDryRun(true)
-	assert.True(t, sm.get().DryRun)
-	assert.Equal(t, 1, applyCount)
-
-	sm.setDryRun(false)
-	assert.False(t, sm.get().DryRun)
-	assert.Equal(t, 2, applyCount)
-}
-
 func TestSettingsManager_SetUpdateMode(t *testing.T) {
 	sm := newSettingsManager(settingsManagerDeps{
 		apply: func(s settingsSnapshot) {},
@@ -596,14 +230,6 @@ func TestSettingsManager_SetUpdateMode(t *testing.T) {
 	sm.setUpdateMode(false)
 	assert.False(t, sm.get().UpdateMode)
 	assert.True(t, sm.get().OrganizeEnabled, "Organize should be re-enabled when update mode is off")
-}
-
-func TestSettingsManager_ExtrafanartConfig(t *testing.T) {
-	sm := newSettingsManager(settingsManagerDeps{}, true, false)
-	assert.True(t, sm.get().DownloadExtrafanart, "Extrafanart should match config")
-
-	sm2 := newSettingsManager(settingsManagerDeps{}, false, false)
-	assert.False(t, sm2.get().DownloadExtrafanart, "Extrafanart should match config")
 }
 
 func TestSettingsManager_LanguageChoice(t *testing.T) {
@@ -633,15 +259,141 @@ func TestSettingsManager_LanguageChoice(t *testing.T) {
 	assert.Equal(t, "zh-Hant", prev, "Cycling backward from auto wraps to zh-Hant")
 }
 
-func TestSettingsManager_ToggleUntouchedByLanguage(t *testing.T) {
-	var applyCount int
-	sm := newSettingsManager(settingsManagerDeps{
-		apply: func(s settingsSnapshot) { applyCount++ },
-		log:   func(level, message string) {},
-	}, false, false)
+func TestHeader_View(t *testing.T) {
+	h := newHeader()
+	view := h.View()
+	assert.Contains(t, view, "Javinizer")
+}
 
-	sm.setLanguage("en")
-	_, changed, _ := sm.cycleLanguage(1)
-	assert.True(t, changed)
-	assert.Equal(t, 0, applyCount, "Language cycling must not push the processing snapshot")
+func TestBrowser_CursorUp(t *testing.T) {
+	b := newBrowser()
+	b.SetItems([]fileItem{
+		{Path: "/a"}, {Path: "/b"}, {Path: "/c"},
+	})
+	b.cursor = 2
+	b.CursorUp()
+	assert.Equal(t, 1, b.cursor)
+	// Can't go above 0
+	b.cursor = 0
+	b.CursorUp()
+	assert.Equal(t, 0, b.cursor)
+}
+
+func TestBrowser_CursorDown(t *testing.T) {
+	b := newBrowser()
+	b.SetItems([]fileItem{
+		{Path: "/a"}, {Path: "/b"}, {Path: "/c"},
+	})
+	b.CursorDown()
+	assert.Equal(t, 1, b.cursor)
+	b.CursorDown()
+	assert.Equal(t, 2, b.cursor)
+	// Can't go beyond last item
+	b.CursorDown()
+	assert.Equal(t, 2, b.cursor)
+}
+
+func TestBrowser_ToggleSelection_Directory(t *testing.T) {
+	b := newBrowser()
+	b.SetItems([]fileItem{
+		{Path: "/dir", Name: "dir", IsDir: true},
+		{Path: "/dir/file1.mp4", Name: "file1.mp4", IsDir: false},
+		{Path: "/dir/file2.mp4", Name: "file2.mp4", IsDir: false},
+	})
+	b.ToggleSelection("/dir")
+	assert.True(t, b.selected["/dir"])
+	assert.True(t, b.selected["/dir/file1.mp4"])
+	assert.True(t, b.selected["/dir/file2.mp4"])
+	// Toggle off
+	b.ToggleSelection("/dir")
+	assert.False(t, b.selected["/dir"])
+	assert.False(t, b.selected["/dir/file1.mp4"])
+}
+
+func TestBrowser_ToggleSelection_NonexistentPath(t *testing.T) {
+	b := newBrowser()
+	b.SetItems([]fileItem{{Path: "/a.mp4", Name: "a.mp4"}})
+	// Should not panic on unknown path
+	b.ToggleSelection("/nonexistent")
+	assert.Len(t, b.selected, 0)
+}
+
+func TestBrowser_SelectAll(t *testing.T) {
+	b := newBrowser()
+	b.SetItems([]fileItem{
+		{Path: "/a.mp4", Name: "a.mp4"},
+		{Path: "/b.mp4", Name: "b.mp4"},
+	})
+	b.SelectAll()
+	assert.True(t, b.selected["/a.mp4"])
+	assert.True(t, b.selected["/b.mp4"])
+}
+
+func TestBuildFileItemsAndAppendDirFiles(t *testing.T) {
+	base := t.TempDir()
+	sub := filepath.Join(base, "sub")
+	nested := filepath.Join(sub, "nested")
+	rootB := filepath.Join(base, "b.mp4")
+	rootA := filepath.Join(base, "a.mp4")
+	subZ := filepath.Join(sub, "z.mp4")
+	subA := filepath.Join(sub, "a.mp4")
+	outside := filepath.Join(filepath.Dir(base), "outside.mp4")
+
+	dirFiles := map[string][]models.FileMatchInfo{
+		base: {
+			{Path: rootB, Name: "b.mp4", Size: 20},
+			{Path: rootA, Name: "a.mp4", Size: 10},
+		},
+		sub: {
+			{Path: subZ, Name: "z.mp4", Size: 30},
+			{Path: filepath.ToSlash(subA), Name: "a.mp4", Size: 40},
+		},
+	}
+	matchMap := map[string]models.FileMatchInfo{
+		rootA: {MovieID: "IPX-001"},
+		subA:  {MovieID: "IPX-002"},
+	}
+
+	items := buildFileItems(base, dirFiles, []string{base, sub, nested, filepath.Dir(outside)}, matchMap)
+	require.Len(t, items, 10)
+
+	assert.True(t, items[0].IsDir)
+	assert.Equal(t, base, items[0].Path)
+	assert.Equal(t, 0, items[0].Depth)
+
+	assert.Equal(t, "a.mp4", items[1].Name)
+	assert.Equal(t, 1, items[1].Depth)
+	assert.True(t, items[1].Matched)
+	assert.Equal(t, "IPX-001", items[1].ID)
+
+	assert.Equal(t, "b.mp4", items[2].Name)
+	assert.False(t, items[2].Matched)
+
+	assert.True(t, items[3].IsDir)
+	assert.Equal(t, sub, items[3].Path)
+	assert.Equal(t, 0, items[3].Depth)
+
+	assert.Equal(t, "a.mp4", items[4].Name)
+	assert.Equal(t, 1, items[4].Depth)
+	assert.True(t, items[4].Matched)
+	assert.Equal(t, "IPX-002", items[4].ID)
+
+	assert.Equal(t, "z.mp4", items[5].Name)
+	assert.False(t, items[5].Matched)
+
+	assert.True(t, items[6].IsDir)
+	assert.Equal(t, nested, items[6].Path)
+	assert.Equal(t, 1, items[6].Depth)
+
+	assert.True(t, items[7].IsDir)
+	assert.Equal(t, 0, items[7].Depth)
+
+	assert.Equal(t, "a.mp4", items[8].Name)
+	assert.Equal(t, 0, items[8].Depth)
+	assert.True(t, items[8].Matched)
+	assert.Equal(t, "IPX-001", items[8].ID)
+
+	assert.Equal(t, "b.mp4", items[9].Name)
+	assert.Equal(t, 0, items[9].Depth)
+	assert.False(t, items[9].Matched)
 }

@@ -1,39 +1,11 @@
 package tui
 
 import (
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 )
-
-func calculateTotalProgress(tasks map[string]*taskState) float64 {
-	if len(tasks) == 0 {
-		return 0.0
-	}
-
-	total := 0.0
-	for _, task := range tasks {
-		total += task.Progress
-	}
-
-	return total / float64(len(tasks))
-}
-
-func handleLogMessage(level, message string) logEntry {
-	return logEntry{
-		Level:   level,
-		Message: message,
-	}
-}
-
-func handleError(err error) logEntry {
-	return logEntry{
-		Level:   "error",
-		Message: err.Error(),
-	}
-}
 
 func TestHandleSortEvent(t *testing.T) {
 	baseTime := time.Now()
@@ -222,93 +194,6 @@ func TestHandleSortEvent(t *testing.T) {
 	}
 }
 
-func TestCalculateTotalProgress(t *testing.T) {
-	tests := []struct {
-		name  string
-		tasks map[string]*taskState
-		want  float64
-	}{
-		{
-			name:  "empty tasks map",
-			tasks: map[string]*taskState{},
-			want:  0.0,
-		},
-		{
-			name: "single task at 50%",
-			tasks: map[string]*taskState{
-				"task1": {Progress: 0.5},
-			},
-			want: 0.5,
-		},
-		{
-			name: "single task at 100%",
-			tasks: map[string]*taskState{
-				"task1": {Progress: 1.0},
-			},
-			want: 1.0,
-		},
-		{
-			name: "single task at 0%",
-			tasks: map[string]*taskState{
-				"task1": {Progress: 0.0},
-			},
-			want: 0.0,
-		},
-		{
-			name: "two tasks - average 50%",
-			tasks: map[string]*taskState{
-				"task1": {Progress: 0.0},
-				"task2": {Progress: 1.0},
-			},
-			want: 0.5,
-		},
-		{
-			name: "three tasks - mixed progress",
-			tasks: map[string]*taskState{
-				"task1": {Progress: 0.0},
-				"task2": {Progress: 0.5},
-				"task3": {Progress: 1.0},
-			},
-			want: 0.5,
-		},
-		{
-			name: "multiple tasks all complete",
-			tasks: map[string]*taskState{
-				"task1": {Progress: 1.0},
-				"task2": {Progress: 1.0},
-				"task3": {Progress: 1.0},
-			},
-			want: 1.0,
-		},
-		{
-			name: "multiple tasks all pending",
-			tasks: map[string]*taskState{
-				"task1": {Progress: 0.0},
-				"task2": {Progress: 0.0},
-				"task3": {Progress: 0.0},
-			},
-			want: 0.0,
-		},
-		{
-			name: "four tasks - varying progress",
-			tasks: map[string]*taskState{
-				"task1": {Progress: 0.25},
-				"task2": {Progress: 0.5},
-				"task3": {Progress: 0.75},
-				"task4": {Progress: 1.0},
-			},
-			want: 0.625,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := calculateTotalProgress(tt.tasks)
-			assert.InDelta(t, tt.want, got, 0.001, "progress should match within 0.001 delta")
-		})
-	}
-}
-
 func TestCalculateStats(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -367,100 +252,6 @@ func TestCalculateStats(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := calculateStats(tt.tasks)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-func TestHandleLogMessage(t *testing.T) {
-	tests := []struct {
-		name    string
-		level   string
-		message string
-		want    logEntry
-	}{
-		{
-			name:    "info log",
-			level:   "info",
-			message: "Processing started",
-			want: logEntry{
-				Level:   "info",
-				Message: "Processing started",
-			},
-		},
-		{
-			name:    "warn log",
-			level:   "warn",
-			message: "Scraper timeout",
-			want: logEntry{
-				Level:   "warn",
-				Message: "Scraper timeout",
-			},
-		},
-		{
-			name:    "error log",
-			level:   "error",
-			message: "Failed to download",
-			want: logEntry{
-				Level:   "error",
-				Message: "Failed to download",
-			},
-		},
-		{
-			name:    "debug log",
-			level:   "debug",
-			message: "Cache hit",
-			want: logEntry{
-				Level:   "debug",
-				Message: "Cache hit",
-			},
-		},
-		{
-			name:    "empty message",
-			level:   "info",
-			message: "",
-			want: logEntry{
-				Level:   "info",
-				Message: "",
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := handleLogMessage(tt.level, tt.message)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-func TestHandleError(t *testing.T) {
-	tests := []struct {
-		name string
-		err  error
-		want logEntry
-	}{
-		{
-			name: "standard error",
-			err:  errors.New("connection failed"),
-			want: logEntry{
-				Level:   "error",
-				Message: "connection failed",
-			},
-		},
-		{
-			name: "formatted error",
-			err:  errors.New("scraper timeout: 30s exceeded"),
-			want: logEntry{
-				Level:   "error",
-				Message: "scraper timeout: 30s exceeded",
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := handleError(tt.err)
 			assert.Equal(t, tt.want, got)
 		})
 	}

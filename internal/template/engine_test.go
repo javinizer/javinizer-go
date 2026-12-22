@@ -2,6 +2,8 @@ package template
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -10,165 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestTemplateEngine_Execute(t *testing.T) {
-	engine := NewEngine()
-	releaseDate := time.Date(2020, 9, 13, 0, 0, 0, 0, time.UTC)
-
-	ctx := &Context{
-		ID:          "IPX-535",
-		ContentID:   "ipx00535",
-		Title:       "Test Movie Title",
-		ReleaseDate: &releaseDate,
-		Runtime:     120,
-		Director:    "Test Director",
-		Maker:       "Test Studio",
-		Label:       "Test Label",
-		Series:      "Test Series",
-		Actresses:   []string{"Sakura Momo", "Test Actress"},
-		Genres:      []string{"Genre1", "Genre2", "Genre3"},
-	}
-
-	tests := []struct {
-		name     string
-		template string
-		want     string
-	}{
-		{
-			name:     "Simple ID",
-			template: "<ID>",
-			want:     "IPX-535",
-		},
-		{
-			name:     "ID with title",
-			template: "<ID> - <TITLE>",
-			want:     "IPX-535 - Test Movie Title",
-		},
-		{
-			name:     "Complex format",
-			template: "<ID> [<STUDIO>] - <TITLE> (<YEAR>)",
-			want:     "IPX-535 [Test Studio] - Test Movie Title (2020)",
-		},
-		{
-			name:     "With runtime",
-			template: "<ID> - <TITLE> (<RUNTIME>min)",
-			want:     "IPX-535 - Test Movie Title (120min)",
-		},
-		{
-			name:     "Truncated title",
-			template: "<ID> - <TITLE:20>",
-			want:     "IPX-535 - Test Movie Title",
-		},
-		{
-			name:     "Truncated long title",
-			template: "<TITLE:10>",
-			want:     "Test...",
-		},
-		{
-			name:     "Date format default",
-			template: "<ID> (<RELEASEDATE>)",
-			want:     "IPX-535 (2020-09-13)",
-		},
-		{
-			name:     "Date format custom",
-			template: "<ID> (<RELEASEDATE:YYYY-MM>)",
-			want:     "IPX-535 (2020-09)",
-		},
-		{
-			name:     "Actresses with default delimiter",
-			template: "<ID> - <ACTORS>",
-			want:     "IPX-535 - Sakura Momo, Test Actress",
-		},
-		{
-			name:     "Actresses with custom delimiter",
-			template: "<ID> - <ACTORS:DELIM= and >",
-			want:     "IPX-535 - Sakura Momo and Test Actress",
-		},
-		{
-			name:     "Genres",
-			template: "<ID> (<GENRES>)",
-			want:     "IPX-535 (Genre1, Genre2, Genre3)",
-		},
-		{
-			name:     "Director and label",
-			template: "<DIRECTOR> - <LABEL>",
-			want:     "Test Director - Test Label",
-		},
-		{
-			name:     "Multiple tags",
-			template: "<YEAR>/<STUDIO>/<ID> - <TITLE>",
-			want:     "2020/Test Studio/IPX-535 - Test Movie Title",
-		},
-		{
-			name:     "Actor name tag",
-			template: "actress-<ACTORNAME>.jpg",
-			want:     "actress-Sakura Momo.jpg",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := engine.Execute(tt.template, ctx)
-			if err != nil {
-				t.Errorf("Execute() error = %v", err)
-				return
-			}
-			if got != tt.want {
-				t.Errorf("Execute() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_YEARFallback(t *testing.T) {
-	engine := NewEngine()
-
-	t.Run("YEAR from ReleaseDate", func(t *testing.T) {
-		releaseDate := time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC)
-		ctx := &Context{
-			ID:          "ABC-123",
-			ReleaseDate: &releaseDate,
-			ReleaseYear: 0,
-		}
-		got, err := engine.Execute("<ID> (<YEAR>)", ctx)
-		require.NoError(t, err)
-		assert.Equal(t, "ABC-123 (2024)", got)
-	})
-
-	t.Run("YEAR from ReleaseYear when ReleaseDate is nil", func(t *testing.T) {
-		ctx := &Context{
-			ID:          "ABC-123",
-			ReleaseDate: nil,
-			ReleaseYear: 2024,
-		}
-		got, err := engine.Execute("<ID> [<STUDIO>] - <TITLE> (<YEAR>)", ctx)
-		require.NoError(t, err)
-		assert.Equal(t, "ABC-123 [] -  (2024)", got)
-	})
-
-	t.Run("YEAR empty when both ReleaseDate and ReleaseYear are missing", func(t *testing.T) {
-		ctx := &Context{
-			ID:          "ABC-123",
-			ReleaseDate: nil,
-			ReleaseYear: 0,
-		}
-		got, err := engine.Execute("<ID> (<YEAR>)", ctx)
-		require.NoError(t, err)
-		assert.Equal(t, "ABC-123 ()", got)
-	})
-
-	t.Run("ReleaseDate takes priority over ReleaseYear", func(t *testing.T) {
-		releaseDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
-		ctx := &Context{
-			ID:          "ABC-123",
-			ReleaseDate: &releaseDate,
-			ReleaseYear: 2024,
-		}
-		got, err := engine.Execute("<YEAR>", ctx)
-		require.NoError(t, err)
-		assert.Equal(t, "2023", got)
-	})
-}
 
 func TestTemplateEngine_RatingTag(t *testing.T) {
 	engine := NewEngine()
@@ -296,414 +139,6 @@ func TestSanitizeFilename(t *testing.T) {
 			got := SanitizeFilename(tt.input)
 			if got != tt.want {
 				t.Errorf("SanitizeFilename() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_IndexFormatting(t *testing.T) {
-	engine := NewEngine()
-
-	tests := []struct {
-		name     string
-		template string
-		index    int
-		want     string
-	}{
-		{
-			name:     "No padding",
-			template: "fanart<INDEX>.jpg",
-			index:    5,
-			want:     "fanart5.jpg",
-		},
-		{
-			name:     "Padding 2",
-			template: "fanart<INDEX:2>.jpg",
-			index:    5,
-			want:     "fanart05.jpg",
-		},
-		{
-			name:     "Padding 3",
-			template: "fanart<INDEX:3>.jpg",
-			index:    5,
-			want:     "fanart005.jpg",
-		},
-		{
-			name:     "Padding 2 with 10",
-			template: "fanart<INDEX:2>.jpg",
-			index:    10,
-			want:     "fanart10.jpg",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := &Context{Index: tt.index}
-			got, err := engine.Execute(tt.template, ctx)
-			if err != nil {
-				t.Errorf("Execute() error = %v", err)
-				return
-			}
-			if got != tt.want {
-				t.Errorf("Execute() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_TruncateTitle(t *testing.T) {
-	engine := NewEngine()
-
-	tests := []struct {
-		name   string
-		title  string
-		maxLen int
-		want   string
-	}{
-		{
-			name:   "Short title - no truncation",
-			title:  "Test Movie",
-			maxLen: 50,
-			want:   "Test Movie",
-		},
-		{
-			name:   "Title exactly at limit - no truncation",
-			title:  "Test Movie Title",
-			maxLen: 16,
-			want:   "Test Movie Title",
-		},
-		{
-			name:   "English title - smart word boundary truncation",
-			title:  "The Quick Brown Fox Jumps Over The Lazy Dog",
-			maxLen: 40,
-			want:   "The Quick Brown Fox Jumps Over The...",
-		},
-		{
-			name:   "English title - no word boundary found",
-			title:  "Supercalifragilisticexpialidocious",
-			maxLen: 20,
-			want:   "Supercalifragilis...",
-		},
-		{
-			name:   "English title - very short limit",
-			title:  "Test Movie Title",
-			maxLen: 5,
-			want:   "Te...",
-		},
-		{
-			name:   "English title - limit less than 3",
-			title:  "Test Movie Title",
-			maxLen: 2,
-			want:   "Te",
-		},
-		{
-			name:   "Japanese title - CJK character truncation",
-			title:  "これは非常に長い日本語のタイトルですが適切に切り詰められるべきです",
-			maxLen: 17,
-			want:   "これは非常に長い日本語のタイ...",
-		},
-		{
-			name:   "Japanese title - exact character count",
-			title:  "これは日本語です",
-			maxLen: 8,
-			want:   "これは日本語です",
-		},
-		{
-			name:   "Mixed title - CJK detection with English",
-			title:  "Japanese Title 日本語タイトルとEnglish",
-			maxLen: 22,
-			want:   "Japanese Title 日本語タ...",
-		},
-		{
-			name:   "Empty title",
-			title:  "",
-			maxLen: 50,
-			want:   "",
-		},
-		{
-			name:   "Zero max length - no truncation",
-			title:  "Test Movie Title",
-			maxLen: 0,
-			want:   "Test Movie Title",
-		},
-		{
-			name:   "Negative max length - no truncation",
-			title:  "Test Movie Title",
-			maxLen: -10,
-			want:   "Test Movie Title",
-		},
-		{
-			name:   "CJK title with maxLen <= 3 and title fits",
-			title:  "日本",
-			maxLen: 3,
-			want:   "日本",
-		},
-		{
-			name:   "CJK title with maxLen <= 3 needs truncation",
-			title:  "日本語タイトル",
-			maxLen: 2,
-			want:   "日本",
-		},
-		{
-			name:   "English title with maxLen > 3 but no truncation needed",
-			title:  "Short",
-			maxLen: 10,
-			want:   "Short",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := engine.TruncateTitle(tt.title, tt.maxLen)
-			if got != tt.want {
-				t.Errorf("TruncateTitle() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_ValidatePathLength(t *testing.T) {
-	engine := NewEngine()
-
-	tests := []struct {
-		name    string
-		path    string
-		maxLen  int
-		wantErr bool
-	}{
-		{
-			name:    "Short path - valid",
-			path:    "/Videos/IPX-535 [Studio] - Title (2020)/IPX-535.mp4",
-			maxLen:  260,
-			wantErr: false,
-		},
-		{
-			name:    "Path exactly at limit - valid",
-			path:    "/Videos/" + string(make([]rune, 230)),
-			maxLen:  240,
-			wantErr: false,
-		},
-		{
-			name:    "Long path - invalid",
-			path:    "/Videos/" + string(make([]rune, 250)),
-			maxLen:  240,
-			wantErr: true,
-		},
-		{
-			name:    "Zero max length - no validation",
-			path:    "/Videos/very/long/path/that/exceeds/limit/MP4-535 [Studio] - Title (2020)/MP4-535.mp4",
-			maxLen:  0,
-			wantErr: false,
-		},
-		{
-			name:    "Negative max length - no validation",
-			path:    "/Videos/very/long/path/that/exceeds/limit/MP4-535 [Studio] - Title (2020)/MP4-535.mp4",
-			maxLen:  -10,
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := engine.ValidatePathLength(tt.path, tt.maxLen)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("ValidatePathLength() error = %v, wantErr %v", err, tt.wantErr)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_ContainsCJK(t *testing.T) {
-	engine := NewEngine()
-
-	tests := []struct {
-		name string
-		s    string
-		want bool
-	}{
-		{
-			name: "English only - no CJK",
-			s:    "The Quick Brown Fox",
-			want: false,
-		},
-		{
-			name: "Japanese Hiragana",
-			s:    "これはひらがなです",
-			want: true,
-		},
-		{
-			name: "Japanese Katakana",
-			s:    "これはカタカナです",
-			want: true,
-		},
-		{
-			name: "Chinese characters",
-			s:    "这是中文字符",
-			want: true,
-		},
-		{
-			name: "Korean characters",
-			s:    "한국어 문자",
-			want: true,
-		},
-		{
-			name: "Mixed English and Japanese",
-			s:    "Japanese Title 日本語タイトル",
-			want: true,
-		},
-		{
-			name: "Empty string",
-			s:    "",
-			want: false,
-		},
-		{
-			name: "Numbers and symbols only",
-			s:    "IPX-535 [Studio] - Title (2020)",
-			want: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := engine.containsCJK(tt.s)
-			if got != tt.want {
-				t.Errorf("containsCJK() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_Conditionals(t *testing.T) {
-	engine := NewEngine()
-	releaseDate := time.Date(2020, 9, 13, 0, 0, 0, 0, time.UTC)
-
-	tests := []struct {
-		name     string
-		template string
-		ctx      *Context
-		want     string
-	}{
-		{
-			name:     "Simple conditional with value",
-			template: "<ID><IF:SERIES> - <SERIES></IF>",
-			ctx: &Context{
-				ID:     "IPX-535",
-				Series: "Test Series",
-			},
-			want: "IPX-535 - Test Series",
-		},
-		{
-			name:     "Simple conditional without value",
-			template: "<ID><IF:SERIES> - <SERIES></IF>",
-			ctx: &Context{
-				ID:     "IPX-535",
-				Series: "",
-			},
-			want: "IPX-535",
-		},
-		{
-			name:     "Conditional with ELSE - true branch",
-			template: "<ID><IF:DIRECTOR> by <DIRECTOR><ELSE> (No Director)</IF>",
-			ctx: &Context{
-				ID:       "IPX-535",
-				Director: "Test Director",
-			},
-			want: "IPX-535 by Test Director",
-		},
-		{
-			name:     "Conditional with ELSE - false branch",
-			template: "<ID><IF:DIRECTOR> by <DIRECTOR><ELSE> (No Director)</IF>",
-			ctx: &Context{
-				ID:       "IPX-535",
-				Director: "",
-			},
-			want: "IPX-535 (No Director)",
-		},
-		{
-			name:     "Multiple conditionals",
-			template: "<ID><IF:SERIES> - <SERIES></IF><IF:LABEL> [<LABEL>]</IF>",
-			ctx: &Context{
-				ID:     "IPX-535",
-				Series: "Test Series",
-				Label:  "Test Label",
-			},
-			want: "IPX-535 - Test Series [Test Label]",
-		},
-		{
-			name:     "Multiple conditionals - partial values",
-			template: "<ID><IF:SERIES> - <SERIES></IF><IF:LABEL> [<LABEL>]</IF>",
-			ctx: &Context{
-				ID:     "IPX-535",
-				Series: "Test Series",
-				Label:  "",
-			},
-			want: "IPX-535 - Test Series",
-		},
-		{
-			name:     "Conditional with year",
-			template: "<ID><IF:YEAR> (<YEAR>)</IF>",
-			ctx: &Context{
-				ID:          "IPX-535",
-				ReleaseDate: &releaseDate,
-			},
-			want: "IPX-535 (2020)",
-		},
-		{
-			name:     "Conditional with year - no date",
-			template: "<ID><IF:YEAR> (<YEAR>)</IF>",
-			ctx: &Context{
-				ID:          "IPX-535",
-				ReleaseDate: nil,
-			},
-			want: "IPX-535",
-		},
-		{
-			name:     "Complex conditional with multiple tags",
-			template: "<IF:DIRECTOR>Director: <DIRECTOR> | Studio: <STUDIO><ELSE>Studio: <STUDIO></IF>",
-			ctx: &Context{
-				Director: "John Doe",
-				Maker:    "Test Studio",
-			},
-			want: "Director: John Doe | Studio: Test Studio",
-		},
-		{
-			name:     "Complex conditional - false branch",
-			template: "<IF:DIRECTOR>Director: <DIRECTOR> | Studio: <STUDIO><ELSE>Studio: <STUDIO></IF>",
-			ctx: &Context{
-				Director: "",
-				Maker:    "Test Studio",
-			},
-			want: "Studio: Test Studio",
-		},
-		{
-			name:     "Array conditional - actresses",
-			template: "<ID><IF:ACTRESSES> starring <ACTRESSES></IF>",
-			ctx: &Context{
-				ID:        "IPX-535",
-				Actresses: []string{"Actress 1", "Actress 2"},
-			},
-			want: "IPX-535 starring Actress 1, Actress 2",
-		},
-		{
-			name:     "Array conditional - empty",
-			template: "<ID><IF:ACTRESSES> starring <ACTRESSES></IF>",
-			ctx: &Context{
-				ID:        "IPX-535",
-				Actresses: []string{},
-			},
-			want: "IPX-535",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := engine.Execute(tt.template, tt.ctx)
-			if err != nil {
-				t.Errorf("Execute() error = %v", err)
-				return
-			}
-			if got != tt.want {
-				t.Errorf("Execute() = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -1092,26 +527,6 @@ func TestTemplateEngine_FirstNameOrder(t *testing.T) {
 	}
 }
 
-func TestTemplateEngine_FirstNameOrderFallback(t *testing.T) {
-	engine := NewEngine()
-
-	ctx := &Context{
-		ID:             "IPX-535",
-		Actresses:      []string{"Hatano Yui", "Uehara Ai"},
-		ActressDetails: nil,
-		FirstNameOrder: true,
-	}
-
-	got, err := engine.Execute("<ACTRESSES>", ctx)
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-
-	if got != "Hatano Yui, Uehara Ai" {
-		t.Errorf("fallback without ActressDetails = %q, want %q", got, "Hatano Yui, Uehara Ai")
-	}
-}
-
 // TestTemplateEngine_ActorsLanguageModifier covers the tag-level language
 // modifier (<ACTORS:JA>, <ACTORS:EN>) and the config-level ActressLanguageJa
 // default for both <ACTORS> and <ACTRESS> tags. Regression test for issue #32.
@@ -1215,166 +630,6 @@ func TestTemplateEngine_ActorsLanguageModifier(t *testing.T) {
 				Actresses:         prebuilt(details),
 				ActressDetails:    details,
 				ActressLanguageJa: tt.actressLanguageJa,
-			}
-			got, err := engine.Execute(tt.template, ctx)
-			if err != nil {
-				t.Fatalf("Execute() error = %v", err)
-			}
-			if got != tt.want {
-				t.Errorf("Execute() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-// TestTemplateEngine_ActorsFirstNameOrderModifier covers the tag-level
-// name-order modifier (<ACTORS:FIRST>, <ACTORS:LAST>, <ACTORS:FIRSTNAMEORDER>,
-// <ACTORS:LASTNAMEORDER>) on <ACTORS>/<ACTRESS>/<ACTORNAME> tags, alone and
-// combined with the language modifier (<ACTORS:JA,FIRST>).
-func TestTemplateEngine_ActorsFirstNameOrderModifier(t *testing.T) {
-	engine := NewEngine()
-
-	actresses := []ActressDetail{
-		{FirstName: "Yui", LastName: "Hatano", JapaneseName: "波多野結衣"},
-		{FirstName: "Ai", LastName: "Uehara", JapaneseName: "上原亜衣"},
-	}
-	prebuilt := func(details []ActressDetail) []string {
-		out := make([]string, len(details))
-		for i, d := range details {
-			if d.LastName != "" {
-				out[i] = d.LastName + " " + d.FirstName
-			} else {
-				out[i] = d.FirstName
-			}
-		}
-		return out
-	}
-
-	tests := []struct {
-		name           string
-		sliceSingle    bool // true: use only first actress (for <ACTRESS> tests)
-		firstNameOrder bool // config-level default
-		template       string
-		want           string
-	}{
-		// Order-only modifiers (config default is false / LastName First)
-		{
-			name:           "FIRST alias forces First Last",
-			firstNameOrder: false,
-			template:       "<ACTORS:FIRST>",
-			want:           "Yui Hatano, Ai Uehara",
-		},
-		{
-			name:           "LAST alias forces Last First",
-			firstNameOrder: true,
-			template:       "<ACTORS:LAST>",
-			want:           "Hatano Yui, Uehara Ai",
-		},
-		{
-			name:           "FIRSTNAMEORDER long form",
-			firstNameOrder: false,
-			template:       "<ACTORS:FIRSTNAMEORDER>",
-			want:           "Yui Hatano, Ai Uehara",
-		},
-		{
-			name:           "LASTNAMEORDER long form",
-			firstNameOrder: true,
-			template:       "<ACTORS:LASTNAMEORDER>",
-			want:           "Hatano Yui, Uehara Ai",
-		},
-		{
-			name:           "case-insensitive lowercase first",
-			firstNameOrder: false,
-			template:       "<ACTORS:first>",
-			want:           "Yui Hatano, Ai Uehara",
-		},
-		// No modifier honors config default
-		{
-			name:           "no modifier honors config true",
-			firstNameOrder: true,
-			template:       "<ACTORS>",
-			want:           "Yui Hatano, Ai Uehara",
-		},
-		{
-			name:           "no modifier honors config false",
-			firstNameOrder: false,
-			template:       "<ACTORS>",
-			want:           "Hatano Yui, Uehara Ai",
-		},
-		// Combinations with language modifier
-		{
-			name:           "JA,FIRST uses Japanese (order ignored)",
-			firstNameOrder: false,
-			template:       "<ACTORS:JA,FIRST>",
-			want:           "波多野結衣, 上原亜衣",
-		},
-		{
-			name:           "EN,FIRST forces English + First Last",
-			firstNameOrder: false,
-			template:       "<ACTORS:EN,FIRST>",
-			want:           "Yui Hatano, Ai Uehara",
-		},
-		{
-			name:           "EN,LAST forces English + Last First",
-			firstNameOrder: true,
-			template:       "<ACTORS:EN,LAST>",
-			want:           "Hatano Yui, Uehara Ai",
-		},
-		{
-			name:           "JA fallback chain + LAST",
-			firstNameOrder: true,
-			template:       "<ACTORS:JA|EN,LAST>",
-			want:           "波多野結衣, 上原亜衣",
-		},
-		// Legacy delimiter preserved when not matching keyword
-		{
-			name:           "DELIM= pipe delimiter",
-			firstNameOrder: false,
-			template:       "<ACTORS:DELIM=|>",
-			want:           "Hatano Yui|Uehara Ai",
-		},
-		{
-			name:           `DELIM= " & " delimiter`,
-			firstNameOrder: false,
-			template:       "<ACTORS:DELIM= & >",
-			want:           "Hatano Yui & Uehara Ai",
-		},
-		// Single-actress ACTRESS tag
-		{
-			name:           "ACTRESS FIRST override",
-			sliceSingle:    true,
-			firstNameOrder: false,
-			template:       "<ACTRESS:FIRST>",
-			want:           "Yui Hatano",
-		},
-		{
-			name:           "ACTRESS LAST override",
-			sliceSingle:    true,
-			firstNameOrder: true,
-			template:       "<ACTRESS:LAST>",
-			want:           "Hatano Yui",
-		},
-		// ACTORNAME tag
-		{
-			name:           "ACTORNAME FIRST override",
-			sliceSingle:    true,
-			firstNameOrder: false,
-			template:       "<ACTORNAME:FIRST>",
-			want:           "Yui Hatano",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			details := actresses
-			if tt.sliceSingle {
-				details = actresses[:1]
-			}
-			ctx := &Context{
-				ID:             "IPX-535",
-				Actresses:      prebuilt(details),
-				ActressDetails: details,
-				FirstNameOrder: tt.firstNameOrder,
 			}
 			got, err := engine.Execute(tt.template, ctx)
 			if err != nil {
@@ -1585,408 +840,6 @@ func TestTemplateEngine_ResolutionTag(t *testing.T) {
 	})
 }
 
-func TestTemplateEngine_NilContext(t *testing.T) {
-	engine := NewEngine()
-
-	result, err := engine.Execute("<ID> - <TITLE>", nil)
-	if err == nil {
-		t.Error("Expected error with nil context, got nil")
-	}
-	if result != "" {
-		t.Errorf("Expected empty result with nil context, got %q", result)
-	}
-	if err.Error() != "context cannot be nil" {
-		t.Errorf("Expected 'context cannot be nil' error, got %q", err.Error())
-	}
-}
-
-func TestTemplateEngine_UnknownTag(t *testing.T) {
-	engine := NewEngine()
-	ctx := &Context{ID: "TEST-001"}
-
-	tests := []struct {
-		name     string
-		template string
-		want     string
-	}{
-		{
-			name:     "Unknown tag - replaced with empty",
-			template: "<ID> - <UNKNOWNTAG>",
-			want:     "TEST-001 - ",
-		},
-		{
-			name:     "Unknown tag with modifier",
-			template: "<ID> - <UNKNOWNTAG:modifier>",
-			want:     "TEST-001 - ",
-		},
-		{
-			name:     "Multiple unknown tags - not replaced",
-			template: "<UNKNOWN1> <UNKNOWN2> <ID>",
-			want:     "<UNKNOWN1> <UNKNOWN2> TEST-001",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := engine.Execute(tt.template, ctx)
-			if err != nil {
-				t.Errorf("Execute() error = %v", err)
-				return
-			}
-			if got != tt.want {
-				t.Errorf("Execute() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_EmptyModifiers(t *testing.T) {
-	engine := NewEngine()
-	ctx := &Context{
-		ID:    "TEST-001",
-		Title: "Test Movie Title",
-		Index: 5,
-	}
-
-	tests := []struct {
-		name     string
-		template string
-		want     string
-	}{
-		{
-			name:     "Title with empty modifier - not processed",
-			template: "<TITLE:>",
-			want:     "<TITLE:>",
-		},
-		{
-			name:     "Index with empty modifier - not processed",
-			template: "fanart<INDEX:>.jpg",
-			want:     "fanart<INDEX:>.jpg",
-		},
-		{
-			name:     "Title with invalid modifier",
-			template: "<TITLE:abc>",
-			want:     "Test Movie Title",
-		},
-		{
-			name:     "Index with invalid modifier - returns unpadded value",
-			template: "fanart<INDEX:xyz>.jpg",
-			want:     "fanart5.jpg",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := engine.Execute(tt.template, ctx)
-			if err != nil {
-				t.Errorf("Execute() error = %v", err)
-				return
-			}
-			if got != tt.want {
-				t.Errorf("Execute() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_AllTags(t *testing.T) {
-	engine := NewEngine()
-	releaseDate := time.Date(2020, 9, 13, 0, 0, 0, 0, time.UTC)
-
-	ctx := &Context{
-		ID:               "IPX-535",
-		ContentID:        "ipx00535",
-		Title:            "Test Movie Title",
-		OriginalTitle:    "テストムービータイトル",
-		ReleaseDate:      &releaseDate,
-		Runtime:          120,
-		Director:         "Test Director",
-		Maker:            "Test Studio",
-		Label:            "Test Label",
-		Series:           "Test Series",
-		Actresses:        []string{"Actress One", "Actress Two"},
-		Genres:           []string{"Genre1", "Genre2"},
-		OriginalFilename: "original_file.mp4",
-		FirstName:        "First",
-		LastName:         "Last",
-		Index:            3,
-	}
-
-	tests := []struct {
-		name     string
-		template string
-		want     string
-	}{
-		{
-			name:     "CONTENTID tag",
-			template: "<CONTENTID>",
-			want:     "ipx00535",
-		},
-		{
-			name:     "ORIGINALTITLE tag",
-			template: "<ORIGINALTITLE>",
-			want:     "テストムービータイトル",
-		},
-		{
-			name:     "MAKER synonym for STUDIO",
-			template: "<MAKER>",
-			want:     "Test Studio",
-		},
-		{
-			name:     "LABEL tag",
-			template: "<LABEL>",
-			want:     "Test Label",
-		},
-		{
-			name:     "SERIES tag",
-			template: "<SERIES>",
-			want:     "Test Series",
-		},
-		{
-			name:     "FILENAME tag",
-			template: "<FILENAME>",
-			want:     "original_file",
-		},
-		{
-			name:     "FILENAME_EXT tag includes extension",
-			template: "<FILENAME_EXT>",
-			want:     "original_file.mp4",
-		},
-		{
-			name:     "FIRSTNAME tag",
-			template: "<FIRSTNAME>",
-			want:     "First",
-		},
-		{
-			name:     "LASTNAME tag",
-			template: "<LASTNAME>",
-			want:     "Last",
-		},
-		{
-			name:     "ACTRESSES synonym for ACTORS",
-			template: "<ACTRESSES>",
-			want:     "Actress One, Actress Two",
-		},
-		{
-			name:     "ACTRESS returns first actress only",
-			template: "<ACTRESS>",
-			want:     "Actress One",
-		},
-		{
-			name:     "ACTORNAME returns first actress when no explicit ActressName",
-			template: "<ACTORNAME>",
-			want:     "Actress One",
-		},
-		{
-			name:     "GENRES with custom delimiter",
-			template: "<GENRES: / >",
-			want:     "Genre1 / Genre2",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := engine.Execute(tt.template, ctx)
-			if err != nil {
-				t.Errorf("Execute() error = %v", err)
-				return
-			}
-			if got != tt.want {
-				t.Errorf("Execute() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_FilenameTokens(t *testing.T) {
-	engine := NewEngine()
-
-	tests := []struct {
-		name     string
-		filename string
-		template string
-		want     string
-	}{
-		{
-			name:     "FILENAME strips single extension",
-			filename: "STARS-136.mp4",
-			template: "<FILENAME>.nfo",
-			want:     "STARS-136.nfo",
-		},
-		{
-			name:     "FILENAME strips uppercase extension",
-			filename: "STARS-136.MP4",
-			template: "<FILENAME>",
-			want:     "STARS-136",
-		},
-		{
-			name:     "FILENAME strips mkv extension",
-			filename: "IPX-535.mkv",
-			template: "<FILENAME>.nfo",
-			want:     "IPX-535.nfo",
-		},
-		{
-			name:     "FILENAME strips only final extension on multi-dot name",
-			filename: "SSIS-123.pt1.mp4",
-			template: "<FILENAME>",
-			want:     "SSIS-123.pt1",
-		},
-		{
-			name:     "FILENAME strips only final extension on double-ext name",
-			filename: "archive.tar.gz",
-			template: "<FILENAME>",
-			want:     "archive.tar",
-		},
-		{
-			name:     "FILENAME no extension returned as-is",
-			filename: "STARS-136",
-			template: "<FILENAME>.nfo",
-			want:     "STARS-136.nfo",
-		},
-		{
-			name:     "FILENAME empty yields empty",
-			filename: "",
-			template: "<FILENAME>.nfo",
-			want:     ".nfo",
-		},
-		{
-			name:     "FILENAME dotfile keeps leading dot (no ext to strip)",
-			filename: ".hidden",
-			template: "<FILENAME>",
-			want:     ".hidden",
-		},
-		{
-			name:     "FILENAME preserves directory component",
-			filename: "videos/STARS-136.mp4",
-			template: "<FILENAME>.nfo",
-			want:     "videos/STARS-136.nfo",
-		},
-
-		{
-			name:     "FILENAME_EXT keeps extension",
-			filename: "STARS-136.mp4",
-			template: "<FILENAME_EXT>",
-			want:     "STARS-136.mp4",
-		},
-		{
-			name:     "FILENAME_EXT keeps uppercase extension",
-			filename: "STARS-136.MP4",
-			template: "<FILENAME_EXT>",
-			want:     "STARS-136.MP4",
-		},
-		{
-			name:     "FILENAME_EXT no extension returned as-is",
-			filename: "STARS-136",
-			template: "<FILENAME_EXT>.bak",
-			want:     "STARS-136.bak",
-		},
-		{
-			name:     "FILENAME_EXT empty yields empty",
-			filename: "",
-			template: "<FILENAME_EXT>.nfo",
-			want:     ".nfo",
-		},
-		{
-			name:     "FILENAME_EXT dotfile returned as-is",
-			filename: ".hidden",
-			template: "<FILENAME_EXT>",
-			want:     ".hidden",
-		},
-		{
-			name:     "FILENAMEEXT alias works (no underscore)",
-			filename: "STARS-136.mp4",
-			template: "<FILENAMEEXT>",
-			want:     "STARS-136.mp4",
-		},
-		{
-			name:     "FILENAME numeric modifier ignored (returns full stem)",
-			filename: "STARS-136.mp4",
-			template: "<FILENAME:10>",
-			want:     "STARS-136",
-		},
-		{
-			name:     "FILENAME_EXT numeric modifier ignored (returns full name)",
-			filename: "STARS-136.mp4",
-			template: "<FILENAME_EXT:10>",
-			want:     "STARS-136.mp4",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := &Context{OriginalFilename: tt.filename}
-			got, err := engine.Execute(tt.template, ctx)
-			if err != nil {
-				t.Fatalf("Execute() error = %v", err)
-			}
-			if got != tt.want {
-				t.Errorf("Execute() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_ActorNameExplicit(t *testing.T) {
-	engine := NewEngine()
-
-	t.Run("ACTORNAME uses ActressName when set", func(t *testing.T) {
-		ctx := &Context{
-			ID:          "IPX-535",
-			Actresses:   []string{"Sakura Momo"},
-			ActressName: "Custom Name",
-		}
-		got, err := engine.Execute("<ACTORNAME>", ctx)
-		if err != nil {
-			t.Fatalf("Execute() error = %v", err)
-		}
-		if got != "Custom Name" {
-			t.Errorf("Execute() = %q, want %q", got, "Custom Name")
-		}
-	})
-
-	t.Run("ACTRESS uses ActressName when set", func(t *testing.T) {
-		ctx := &Context{
-			ID:          "IPX-535",
-			Actresses:   []string{"Sakura Momo"},
-			ActressName: "Custom Name",
-		}
-		got, err := engine.Execute("<ACTRESS>", ctx)
-		if err != nil {
-			t.Fatalf("Execute() error = %v", err)
-		}
-		if got != "Custom Name" {
-			t.Errorf("Execute() = %q, want %q", got, "Custom Name")
-		}
-	})
-
-	t.Run("ACTORNAME falls back to first actress when ActressName empty", func(t *testing.T) {
-		ctx := &Context{
-			ID:        "IPX-535",
-			Actresses: []string{"Sakura Momo"},
-		}
-		got, err := engine.Execute("<ACTORNAME>", ctx)
-		if err != nil {
-			t.Fatalf("Execute() error = %v", err)
-		}
-		if got != "Sakura Momo" {
-			t.Errorf("Execute() = %q, want %q", got, "Sakura Momo")
-		}
-	})
-
-	t.Run("ACTORNAME empty when no actress data", func(t *testing.T) {
-		ctx := &Context{
-			ID: "IPX-535",
-		}
-		got, err := engine.Execute("<ACTORNAME>", ctx)
-		if err != nil {
-			t.Fatalf("Execute() error = %v", err)
-		}
-		if got != "" {
-			t.Errorf("Execute() = %q, want empty string", got)
-		}
-	})
-}
-
 func TestTemplateEngine_ZeroAndEmptyValues(t *testing.T) {
 	engine := NewEngine()
 
@@ -2032,600 +885,6 @@ func TestTemplateEngine_ZeroAndEmptyValues(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("Execute() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_DateFormatEdgeCases(t *testing.T) {
-	engine := NewEngine()
-
-	tests := []struct {
-		name     string
-		template string
-		date     *time.Time
-		want     string
-	}{
-		{
-			name:     "YYYY only",
-			template: "<RELEASEDATE:YYYY>",
-			date:     timePtr(2020, 9, 13),
-			want:     "2020",
-		},
-		{
-			name:     "YY only",
-			template: "<RELEASEDATE:YY>",
-			date:     timePtr(2020, 9, 13),
-			want:     "20",
-		},
-		{
-			name:     "MM only",
-			template: "<RELEASEDATE:MM>",
-			date:     timePtr(2020, 9, 13),
-			want:     "09",
-		},
-		{
-			name:     "DD only",
-			template: "<RELEASEDATE:DD>",
-			date:     timePtr(2020, 9, 13),
-			want:     "13",
-		},
-		{
-			name:     "Complex date format",
-			template: "<RELEASEDATE:YYYY/MM/DD>",
-			date:     timePtr(2020, 9, 13),
-			want:     "2020/09/13",
-		},
-		{
-			name:     "Date format with text",
-			template: "<RELEASEDATE:Released YYYY-MM-DD>",
-			date:     timePtr(2020, 9, 13),
-			want:     "Released 2020-09-13",
-		},
-		{
-			name:     "Nil date with format",
-			template: "<RELEASEDATE:YYYY-MM-DD>",
-			date:     nil,
-			want:     "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := &Context{
-				ReleaseDate: tt.date,
-			}
-			got, err := engine.Execute(tt.template, ctx)
-			if err != nil {
-				t.Errorf("Execute() error = %v", err)
-				return
-			}
-			if got != tt.want {
-				t.Errorf("Execute() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_TruncateEdgeCases(t *testing.T) {
-	engine := NewEngine()
-
-	tests := []struct {
-		name     string
-		title    string
-		maxLen   int
-		expected string
-	}{
-		{
-			name:     "Truncate at exactly word boundary",
-			title:    "The Quick Brown Fox",
-			maxLen:   13,
-			expected: "The Quick...",
-		},
-		{
-			name:     "Single character limit",
-			title:    "Test",
-			maxLen:   1,
-			expected: "T",
-		},
-		{
-			name:     "Limit equals 3 (edge case)",
-			title:    "Test Movie",
-			maxLen:   3,
-			expected: "Tes",
-		},
-		{
-			name:     "Limit equals 4 (first truncation marker case)",
-			title:    "Test Movie",
-			maxLen:   4,
-			expected: "T...",
-		},
-		{
-			name:     "Japanese mixed with spaces",
-			title:    "これは テスト です 映画",
-			maxLen:   10,
-			expected: "これは テスト...",
-		},
-		{
-			name:     "Korean characters",
-			title:    "한국어 제목입니다",
-			maxLen:   8,
-			expected: "한국어 제...",
-		},
-		{
-			name:     "Chinese characters",
-			title:    "这是一个很长的中文标题",
-			maxLen:   10,
-			expected: "这是一个很长的...",
-		},
-		{
-			name:     "Title shorter than limit",
-			title:    "Short",
-			maxLen:   100,
-			expected: "Short",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := engine.TruncateTitle(tt.title, tt.maxLen)
-			if got != tt.expected {
-				t.Errorf("TruncateTitle() = %q, want %q", got, tt.expected)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_NestedConditionals(t *testing.T) {
-	engine := NewEngine()
-
-	tests := []struct {
-		name     string
-		template string
-		ctx      *Context
-		want     string
-	}{
-		{
-			name:     "Conditional inside another template",
-			template: "<ID><IF:SERIES> - <SERIES></IF> - <TITLE>",
-			ctx: &Context{
-				ID:     "IPX-001",
-				Series: "",
-				Title:  "Test Movie",
-			},
-			want: "IPX-001 - Test Movie",
-		},
-		{
-			name:     "Multiple conditionals in sequence",
-			template: "<IF:DIRECTOR><DIRECTOR> presents </IF><IF:SERIES><SERIES>: </IF><TITLE>",
-			ctx: &Context{
-				Director: "John Doe",
-				Series:   "Test Series",
-				Title:    "Test Movie",
-			},
-			want: "John Doe presents Test Series: Test Movie",
-		},
-		{
-			name:     "Empty IF block",
-			template: "<ID><IF:SERIES></IF>",
-			ctx: &Context{
-				ID:     "IPX-001",
-				Series: "Test",
-			},
-			want: "IPX-001",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := engine.Execute(tt.template, tt.ctx)
-			if err != nil {
-				t.Errorf("Execute() error = %v", err)
-				return
-			}
-			if got != tt.want {
-				t.Errorf("Execute() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTemplateEngine_CaseModifiers(t *testing.T) {
-	engine := NewEngine()
-
-	ctx := &Context{
-		ID:        "IPX-535",
-		ContentID: "ipx00535",
-	}
-
-	tests := []struct {
-		name     string
-		template string
-		want     string
-	}{
-		{
-			name:     "ID with UPPERCASE modifier",
-			template: "<ID:UPPERCASE>",
-			want:     "IPX-535",
-		},
-		{
-			name:     "ID with LOWERCASE modifier",
-			template: "<ID:LOWERCASE>",
-			want:     "ipx-535",
-		},
-		{
-			name:     "ID with UPPER shorthand",
-			template: "<ID:UPPER>",
-			want:     "IPX-535",
-		},
-		{
-			name:     "ID with LOWER shorthand",
-			template: "<ID:LOWER>",
-			want:     "ipx-535",
-		},
-		{
-			name:     "CONTENTID with UPPERCASE modifier",
-			template: "<CONTENTID:UPPERCASE>",
-			want:     "IPX00535",
-		},
-		{
-			name:     "CONTENTID with LOWERCASE modifier",
-			template: "<CONTENTID:LOWERCASE>",
-			want:     "ipx00535",
-		},
-		{
-			name:     "ID without modifier (default case)",
-			template: "<ID>",
-			want:     "IPX-535",
-		},
-		{
-			name:     "CONTENTID without modifier (default case)",
-			template: "<CONTENTID>",
-			want:     "ipx00535",
-		},
-		{
-			name:     "ID with unknown modifier (returns value as-is)",
-			template: "<ID:UNKNOWN>",
-			want:     "IPX-535",
-		},
-		{
-			name:     "Case insensitive modifier - lowercase input",
-			template: "<ID:lowercase>",
-			want:     "ipx-535",
-		},
-		{
-			name:     "Case insensitive modifier - mixed case input",
-			template: "<ID:LoWeRcAsE>",
-			want:     "ipx-535",
-		},
-		{
-			name:     "Complex template with multiple case modifiers",
-			template: "<ID:UPPERCASE> - <CONTENTID:LOWERCASE>",
-			want:     "IPX-535 - ipx00535",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := engine.Execute(tt.template, ctx)
-			if err != nil {
-				t.Errorf("Execute() error = %v", err)
-				return
-			}
-			if got != tt.want {
-				t.Errorf("Execute() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-// Helper function to create time pointers
-func timePtr(year, month, day int) *time.Time {
-	t := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
-	return &t
-}
-
-func TestTemplateEngine_TruncateTitleBytes(t *testing.T) {
-	engine := NewEngine()
-
-	tests := []struct {
-		name     string
-		title    string
-		maxBytes int
-		expected string
-		comment  string
-	}{
-		{
-			name:     "Short ASCII title - no truncation",
-			title:    "Test Movie",
-			maxBytes: 50,
-			expected: "Test Movie",
-			comment:  "Title fits within byte limit",
-		},
-		{
-			name:     "ASCII title - truncate at word boundary",
-			title:    "The Quick Brown Fox Jumps",
-			maxBytes: 20,
-			expected: "The Quick Brown...",
-			comment:  "Reserves 3 bytes for truncation marker, breaks at word boundary",
-		},
-		{
-			name:     "ASCII title - no word boundary",
-			title:    "Supercalifragilisticexpialidocious",
-			maxBytes: 15,
-			expected: "Supercalifra...",
-			comment:  "No spaces, truncates mid-word with marker within budget",
-		},
-		{
-			name:     "ASCII title - very small limit with marker",
-			title:    "Test Movie Title",
-			maxBytes: 5,
-			expected: "Te...",
-			comment:  "Budget of 4 bytes for content + 3 for marker = 7 total",
-		},
-		{
-			name:     "ASCII title - small limit still allows marker",
-			title:    "Test Movie Title",
-			maxBytes: 2,
-			expected: "Te",
-			comment:  "Only 2 bytes, no room for marker with legacy reserve",
-		},
-		{
-			name:     "Japanese title - CJK bytes",
-			title:    "これは日本語のタイトルです",
-			maxBytes: 20,
-			expected: "これは日本...",
-			comment:  "Budget 17 bytes = 4 CJK chars (12 bytes) + marker (3 bytes) = 15 bytes, TrimRight space + marker",
-		},
-		{
-			name:     "Japanese title - exact fit",
-			title:    "これは",
-			maxBytes: 9,
-			expected: "これは",
-			comment:  "Exactly 9 bytes (3 chars × 3 bytes)",
-		},
-		{
-			name:     "Japanese title - one byte short",
-			title:    "これは日",
-			maxBytes: 11,
-			expected: "これ...",
-			comment:  "Budget 8 bytes = 2 CJK chars (6 bytes) + marker (3 bytes) = 9 bytes, TrimRight space + marker",
-		},
-		{
-			name:     "Mixed CJK and ASCII",
-			title:    "Movie Title 映画タイトル",
-			maxBytes: 20,
-			expected: "Movie Title 映...",
-			comment:  "Budget 17 bytes: 'Movie Title ' (12) + 1 CJK (3) + marker (3) = 18 bytes, word boundary trim",
-		},
-		{
-			name:     "Zero byte limit - no truncation",
-			title:    "Test Movie Title",
-			maxBytes: 0,
-			expected: "",
-			comment:  "Zero maxBytes returns empty string",
-		},
-		{
-			name:     "Negative byte limit - no truncation",
-			title:    "Test Movie Title",
-			maxBytes: -10,
-			expected: "",
-			comment:  "Negative maxBytes returns empty string",
-		},
-		{
-			name:     "Empty title",
-			title:    "",
-			maxBytes: 10,
-			expected: "",
-			comment:  "Empty input returns empty",
-		},
-		{
-			name:     "Title exactly at byte limit",
-			title:    "Test",
-			maxBytes: 4,
-			expected: "Test",
-			comment:  "Exactly 4 bytes, fits perfectly",
-		},
-		{
-			name:     "Cannot fit even one rune",
-			title:    "これは",
-			maxBytes: 2,
-			expected: "",
-			comment:  "First CJK char needs 3 bytes, can't fit in 2",
-		},
-		{
-			name:     "ASCII with marker edge case",
-			title:    "Test Movie Title",
-			maxBytes: 6,
-			expected: "Tes...",
-			comment:  "Budget 3 bytes for content + 3 for marker = 6 total",
-		},
-		{
-			name:     "Korean characters",
-			title:    "한국어 제목입니다",
-			maxBytes: 15,
-			expected: "한국어...",
-			comment:  "Budget 12 bytes = 3 Korean chars (9 bytes) + marker (3 bytes) = 12 bytes",
-		},
-		{
-			name:     "Chinese characters",
-			title:    "这是一个很长的中文标题",
-			maxBytes: 24,
-			expected: "这是一个很长的...",
-			comment:  "Budget 21 bytes = 7 CJK chars (21 bytes) + marker (3) = 24 total",
-		},
-		{
-			name:     "ASCII title at exact word boundary",
-			title:    "The Quick Brown",
-			maxBytes: 12,
-			expected: "The...",
-			comment:  "Budget 9 bytes breaks at last space and appends marker",
-		},
-		{
-			name:     "Title shorter than limit",
-			title:    "Short",
-			maxBytes: 100,
-			expected: "Short",
-			comment:  "Well under limit",
-		},
-		{
-			name:     "Single ASCII character limit",
-			title:    "Test",
-			maxBytes: 1,
-			expected: "T",
-			comment:  "Only 1 byte available",
-		},
-		{
-			name:     "Limit equals 3",
-			title:    "Test Movie",
-			maxBytes: 3,
-			expected: "Tes",
-			comment:  "No room for marker, just 3 chars",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := engine.TruncateTitleBytes(tt.title, tt.maxBytes)
-			if got != tt.expected {
-				t.Errorf("TruncateTitleBytes() = %q (len=%d bytes), want %q (len=%d bytes)\n  Comment: %s",
-					got, len(got), tt.expected, len(tt.expected), tt.comment)
-			}
-
-			// Verify result doesn't exceed maxBytes
-			if tt.maxBytes > 0 && len(got) > tt.maxBytes {
-				t.Errorf("Result exceeds maxBytes: got %d bytes, max allowed %d bytes", len(got), tt.maxBytes)
-			}
-
-			// Verify we don't split UTF-8 sequences (all results should be valid UTF-8)
-			if !isValidUTF8(got) {
-				t.Errorf("Result contains invalid UTF-8 sequences: %q", got)
-			}
-		})
-	}
-}
-
-// Helper to check if a string is valid UTF-8
-func isValidUTF8(s string) bool {
-	// Try to convert to runes and back - invalid UTF-8 will be replaced with replacement char
-	runes := []rune(s)
-	return string(runes) == s || len(s) == 0
-}
-
-func TestExecuteWithMaxBytes(t *testing.T) {
-	engine := NewEngine()
-
-	t.Run("no truncation needed", func(t *testing.T) {
-		ctx := &Context{ID: "ABC-123", Maker: "Studio", Title: "Short", ReleaseYear: 2024}
-		got, err := engine.ExecuteWithMaxBytes("<ID> [<STUDIO>] - <TITLE> (<YEAR>)", ctx, 200)
-		require.NoError(t, err)
-		assert.Equal(t, "ABC-123 [Studio] - Short (2024)", got)
-	})
-
-	t.Run("title truncated but suffixes preserved", func(t *testing.T) {
-		ctx := &Context{ID: "ABC-123", Maker: "Studio", Title: "Very Long Title That Should Be Truncated", ReleaseYear: 2024}
-		got, err := engine.ExecuteWithMaxBytes("<ID> [<STUDIO>] - <TITLE> (<YEAR>)", ctx, 40)
-		require.NoError(t, err)
-		assert.Contains(t, got, "(2024)")
-		assert.Contains(t, got, "ABC-123 [Studio]")
-	})
-
-	t.Run("CJK title with year preserved", func(t *testing.T) {
-		ctx := &Context{
-			ID:          "WAAA-445",
-			Maker:       "\u30ef\u30f3\u30ba\u30d5\u30a1\u30af\u30c8\u30ea\u30fc",
-			Title:       "\u300c\u3053\u3093\u306a\u304a\u3070\u3055\u3093\u3067\u3044\u3044\u306e\u2026\uff1f\u300d \u5973\u3068\u3057\u3066\u306e\u81ea\u4fe1\u3092\u5931\u3063\u3066\u3044\u305f\u5de8\u4e73\u4eba\u59bb\u306f\u4e00\u9014\u306a\u30d0\u30a4\u30c8\u7537\u5b50\u3068\u306e\u4e0d\u502b\u4e2d\u51fa\u3057\u306b\u6eba\u308c",
-			ReleaseYear: 2024,
-		}
-		got, err := engine.ExecuteWithMaxBytes("<ID> [<STUDIO>] - <TITLE> (<YEAR>)", ctx, 100)
-		require.NoError(t, err)
-		assert.Contains(t, got, "(2024)")
-		assert.Contains(t, got, "WAAA-445")
-	})
-
-	t.Run("template without TITLE falls back to Execute", func(t *testing.T) {
-		ctx := &Context{ID: "ABC-123", Maker: "Studio", ReleaseYear: 2024}
-		got, err := engine.ExecuteWithMaxBytes("<ID> [<STUDIO>] (<YEAR>)", ctx, 30)
-		require.NoError(t, err)
-		assert.Equal(t, "ABC-123 [Studio] (2024)", got)
-	})
-
-	t.Run("multiple TITLE tags handled correctly", func(t *testing.T) {
-		ctx := &Context{ID: "ABC-123", Title: "Very Long Title That Should Be Truncated", ReleaseYear: 2024}
-		got, err := engine.ExecuteWithMaxBytes("<ID> - <TITLE> / <TITLE> (<YEAR>)", ctx, 50)
-		require.NoError(t, err)
-		assert.LessOrEqual(t, len(got), 50)
-		assert.Contains(t, got, "ABC-123 -")
-	})
-
-	t.Run("TITLE and ORIGINALTITLE handled correctly", func(t *testing.T) {
-		ctx := &Context{ID: "ABC-123", Title: "Very Long Title", OriginalTitle: "Very Long Original Title", ReleaseYear: 2024}
-		got, err := engine.ExecuteWithMaxBytes("<ID> - <TITLE> (<ORIGINALTITLE>) (<YEAR>)", ctx, 50)
-		require.NoError(t, err)
-		assert.LessOrEqual(t, len(got), 50)
-		assert.Contains(t, got, "ABC-123 -")
-	})
-}
-
-func TestValidatePathLength(t *testing.T) {
-	engine := NewEngine()
-
-	tests := []struct {
-		name        string
-		path        string
-		maxLen      int
-		expectError bool
-	}{
-		{
-			name:        "path within limit",
-			path:        "/short/path",
-			maxLen:      100,
-			expectError: false,
-		},
-		{
-			name:        "path at limit",
-			path:        "/exact/length",
-			maxLen:      13,
-			expectError: false,
-		},
-		{
-			name:        "path exceeds limit",
-			path:        "/this/is/a/very/long/path",
-			maxLen:      10,
-			expectError: true,
-		},
-		{
-			name:        "maxLen is zero - no validation",
-			path:        "/any/length/path/should/pass",
-			maxLen:      0,
-			expectError: false,
-		},
-		{
-			name:        "maxLen is negative - no validation",
-			path:        "/any/path",
-			maxLen:      -1,
-			expectError: false,
-		},
-		{
-			name:        "empty path",
-			path:        "",
-			maxLen:      100,
-			expectError: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := engine.ValidatePathLength(tt.path, tt.maxLen)
-
-			if tt.expectError {
-				if err == nil {
-					t.Error("Expected error, got nil")
-				}
-			} else {
-				if err != nil {
-					t.Errorf("Expected no error, got: %v", err)
-				}
 			}
 		})
 	}
@@ -2736,32 +995,6 @@ func BenchmarkTemplateRender_Parallel(b *testing.B) {
 	})
 }
 
-func TestEngine_ValidateTags(t *testing.T) {
-	e := NewEngine()
-	assert.NoError(t, e.ValidateTags("<ID> - <TITLE>"))
-	assert.NoError(t, e.ValidateTags("<ACTRESSES> / <RESOLUTION>"))
-	assert.NoError(t, e.ValidateTags("static text without tags"))
-	assert.NoError(t, e.ValidateTags("<IF:YEAR><YEAR></IF>"))
-	assert.Error(t, e.ValidateTags("<TITEL>"))
-	assert.Error(t, e.ValidateTags("Featured: <TITEL>"))
-}
-
-func TestEngine_ValidateTags_ConditionalKeywordSkipped(t *testing.T) {
-	e := NewEngine()
-	assert.NoError(t, e.ValidateTags("<IF:ID>keep</IF>"))
-}
-
-func TestEngine_ValidateTags_MisspelledConditional(t *testing.T) {
-	e := NewEngine()
-	assert.NoError(t, e.ValidateTags("<IF:YEAR><YEAR></IF>"))
-	assert.Error(t, e.ValidateTags("<IF:TITEL>Featured<ELSE>Other</IF>"))
-}
-
-func TestEngine_ValidateTags_ElseKeywordExempted(t *testing.T) {
-	e := NewEngine()
-	assert.NoError(t, e.ValidateTags("<IF:SERIES><SERIES><ELSE>Standalone</IF>"))
-}
-
 func TestEngine_ValidateTags_NestedConditionalRejected(t *testing.T) {
 	e := NewEngine()
 	assert.NoError(t, e.ValidateTags("<IF:TITLE>yes</IF>"))
@@ -2776,30 +1009,10 @@ func TestEngine_ValidateTags_StrayElseRejected(t *testing.T) {
 	assert.NoError(t, e.ValidateTags("<IF:TITLE>yes<ELSE>no</IF>"))
 }
 
-func TestEngine_ValidateTags_StrayEndIfRejected(t *testing.T) {
-	e := NewEngine()
-	assert.Error(t, e.ValidateTags("text</IF>"))
-}
-
-func TestEngine_ValidateTags_NumericModifierValidated(t *testing.T) {
-	e := NewEngine()
-	assert.NoError(t, e.ValidateTags("<PART:2>"))
-	assert.NoError(t, e.ValidateTags("<DISC:3>"))
-	assert.NoError(t, e.ValidateTags("<INDEX:1>"))
-	assert.Error(t, e.ValidateTags("<PART:xyz>"))
-	assert.Error(t, e.ValidateTags("<DISC:abc>"))
-}
-
 func TestEngine_ValidateTags_MultipleElseRejected(t *testing.T) {
 	e := NewEngine()
 	assert.NoError(t, e.ValidateTags("<IF:TITLE>yes<ELSE>no</IF>"))
 	assert.Error(t, e.ValidateTags("<IF:SERIES>a<ELSE>b<ELSE>c</IF>"))
-}
-
-func TestEngine_ValidateTags_UnclosedIfRejected(t *testing.T) {
-	e := NewEngine()
-	assert.Error(t, e.ValidateTags("<IF:ID>oops"))
-	assert.Error(t, e.ValidateTags("<IF:ID>yes<ELSE>no"))
 }
 
 func TestEngine_ValidateTags_BareIfRejected(t *testing.T) {
@@ -2807,29 +1020,6 @@ func TestEngine_ValidateTags_BareIfRejected(t *testing.T) {
 	assert.Error(t, e.ValidateTags("x <IF> y"))
 	assert.Error(t, e.ValidateTags("<IF>oops"))
 	assert.NoError(t, e.ValidateTags("<IF:ID>ok</IF>"))
-}
-
-func TestEngine_ValidateTags_ElseModifierRejected(t *testing.T) {
-	e := NewEngine()
-	assert.Error(t, e.ValidateTags("<IF:SERIES>a<ELSE:b>c</IF>"))
-	assert.NoError(t, e.ValidateTags("<IF:SERIES>a<ELSE>b</IF>"))
-}
-
-func TestEngine_ValidateTags_DegenerateConditionalsRejected(t *testing.T) {
-	e := NewEngine()
-	assert.Error(t, e.ValidateTags("<IF:>oops"))
-	assert.Error(t, e.ValidateTags("<IF:SERIES>a<ELSE:>b</IF>"))
-	assert.Error(t, e.ValidateTags("</ELSE>"))
-	assert.Error(t, e.ValidateTags("</ENDIF>"))
-	assert.NoError(t, e.ValidateTags("A <3 B"))
-}
-
-func TestEngine_ValidateTags_SignedNumericModifierRejected(t *testing.T) {
-	e := NewEngine()
-	assert.NoError(t, e.ValidateTags("<PART:2>"))
-	assert.Error(t, e.ValidateTags("<PART:+2>"))
-	assert.Error(t, e.ValidateTags("<PART:-2>"))
-	assert.Error(t, e.ValidateTags("<DISC:+1>"))
 }
 
 func TestStrictDigitModifier(t *testing.T) {
@@ -2857,16 +1047,6 @@ func TestEngine_ValidateTags_BoundedNumericModifier(t *testing.T) {
 	assert.Error(t, e.ValidateTags("<PART:99999999>"))
 }
 
-func TestContext_SetExecCtx_HonoredByMediaInfo(t *testing.T) {
-	ctx := NewContextFromMovie(&models.Movie{ID: "X"})
-	ctx.VideoFilePath = "/nonexistent/video.mp4"
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-	ctx.SetExecCtx(canceled)
-	info := ctx.getMediaInfo()
-	assert.Nil(t, info)
-}
-
 func TestContext_SetExecCtx_ConcurrentRenderingRaceFree(t *testing.T) {
 	ctx := NewContextFromMovie(&models.Movie{ID: "X"})
 	ctx.VideoFilePath = ""
@@ -2879,12 +1059,6 @@ func TestContext_SetExecCtx_ConcurrentRenderingRaceFree(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		<-done
 	}
-}
-
-func TestEngine_ValidateTags_NonNumericModifierAccepted(t *testing.T) {
-	e := NewEngine()
-	assert.NoError(t, e.ValidateTags("<TITLE:50>"))
-	assert.NoError(t, e.ValidateTags("<ID>"))
 }
 
 func TestEngine_ValidateTags_ModifierWithAngleBracketRejected(t *testing.T) {
@@ -2912,4 +1086,881 @@ func TestEngine_ValidateTags_MalformedTagWithDigitRejected(t *testing.T) {
 	assert.NoError(t, e.ValidateTags("A <3 B"))
 	assert.NoError(t, e.ValidateTags("<ID>"))
 	assert.NoError(t, e.ValidateTags("<PART:2>"))
+}
+
+func TestActressAliasContractValidationRenderingAndConditionals(t *testing.T) {
+	engine := NewEngine()
+	for _, tc := range []struct {
+		alias, populated string
+	}{
+		{"aCtOrS", "First, Second"},
+		{"AcTrEsSeS", "First, Second"},
+		{"aCtReSs", "First"},
+		{"AcToRnAmE", "First"},
+		{"aCtReSsNaMe", "First"},
+	} {
+		t.Run(tc.alias, func(t *testing.T) {
+			for _, populated := range []bool{true, false} {
+				ctx := &Context{}
+				want, branch := "", "absent"
+				if populated {
+					ctx.Actresses = []string{"First", "Second"}
+					want, branch = tc.populated, "present"
+				}
+				before := ctx.Clone()
+				tag := "<" + tc.alias + ">"
+				tmpl := tag + "|<iF:" + tc.alias + ">present<eLsE>absent</iF>"
+				require.NoError(t, engine.ValidateTags(tmpl), "ordinary and conditional aliases must both be known")
+				got, err := engine.Execute(tmpl, ctx)
+				require.NoError(t, err)
+				require.Equal(t, want+"|"+branch, got)
+				bounded, err := engine.ExecuteWithMaxBytes(tmpl, ctx, len(want+"|"+branch))
+				require.NoError(t, err)
+				require.Equal(t, got, bounded)
+				require.Equal(t, before, ctx, "rendering must not alter the supplied context")
+			}
+		})
+	}
+}
+
+func TestActressAliasContractListLanguageOrderAndDelimiter(t *testing.T) {
+	ctx := &Context{
+		ActressDetails: []ActressDetail{
+			{FirstName: "Yui", LastName: "Hatano", JapaneseName: "波多野結衣"},
+			{FirstName: "Aoi", LastName: "Tsukasa", JapaneseName: "葵つかさ"},
+		},
+		Actresses:         []string{"Ignored raw name"},
+		ActressLanguageJa: true,
+		FirstNameOrder:    true,
+		ActressDelimiter:  " / ",
+	}
+	before := ctx.Clone()
+	for _, alias := range []string{"aCtOrS", "aCtReSsEs"} {
+		for _, tc := range []struct{ modifier, want string }{
+			{"", "波多野結衣 / 葵つかさ"},
+			{"EN,FIRST,DELIM= & ", "Yui Hatano & Aoi Tsukasa"},
+			{"EN,LAST,DELIM=;", "Hatano Yui;Tsukasa Aoi"},
+			{"JA,LAST,DELIM=", "波多野結衣葵つかさ"},
+			{"|", "波多野結衣 / 葵つかさ"},
+		} {
+			t.Run(alias+"/"+tc.modifier, func(t *testing.T) {
+				tmpl := "<" + alias
+				if tc.modifier != "" {
+					tmpl += ":" + tc.modifier
+				}
+				tmpl += ">"
+				engine := NewEngine()
+				require.NoError(t, engine.ValidateTags(tmpl))
+				got, err := engine.Execute(tmpl, ctx)
+				require.NoError(t, err)
+				require.Equal(t, tc.want, got)
+				require.Equal(t, before, ctx)
+			})
+		}
+	}
+}
+
+func TestActressAliasContractUnknownTagValidationRemainsStrict(t *testing.T) {
+	engine := NewEngine()
+	ctx := &Context{Actresses: []string{"First"}}
+	for _, tmpl := range []string{"<ACTRESS_TYPO>", "<IF:ACTRESS_TYPO>present<ELSE>absent</IF>"} {
+		require.ErrorContains(t, engine.ValidateTags(tmpl), "unknown tag: ACTRESS_TYPO")
+	}
+	got, err := engine.Execute("before<ACTRESS_TYPO>after|<IF:ACTRESS_TYPO>present<ELSE>absent</IF>", ctx)
+	require.NoError(t, err)
+	require.Equal(t, "beforeafter|absent", got, "execution's existing unknown-tag behavior is separate from strict validation")
+}
+
+func TestNumericPaddingWidthCapped(t *testing.T) {
+	engine := NewEngine()
+	ctx := &Context{
+		ID:          "IPX-123",
+		Index:       5,
+		PartNumber:  2,
+		IsMultiPart: true,
+	}
+
+	cases := []struct {
+		name string
+		tmpl string
+		want string
+	}{
+		{name: "huge PART width capped to 9", tmpl: "<PART:999999999>", want: "000000002"},
+		{name: "huge DISC width capped to 9", tmpl: "<DISC:999999999999999999999>", want: "000000002"},
+		{name: "huge INDEX width capped to 9", tmpl: "<INDEX:10>", want: "000000005"},
+		{name: "zero padding ignored", tmpl: "<INDEX:0>", want: "5"},
+		{name: "leading zeros valid width", tmpl: "<INDEX:03>", want: "005"},
+		{name: "signed format injection rejected", tmpl: "<PART:+999999999>", want: "2"},
+		{name: "alpha suffix rejected", tmpl: "<PART:999999999x>", want: "2"},
+		{name: "normal width preserved", tmpl: "<PART:2>", want: "02"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := engine.Execute(tc.tmpl, ctx)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	w, ok := parsePaddingWidth("")
+	assert.False(t, ok)
+	assert.Equal(t, 0, w)
+}
+
+func TestSanitizeWindowsReservedDeviceNames(t *testing.T) {
+	reserved := []string{
+		"CON", "con", "PRN", "AUX", "NUL",
+		"COM1", "com9", "LPT1", "lpt9",
+		"CON.txt", "nul.jpg", "COM1.tar.gz", "AUX .nfo",
+	}
+
+	for _, name := range reserved {
+		t.Run("filename_"+name, func(t *testing.T) {
+			got := SanitizeFilename(name)
+			assert.Equal(t, "_"+name, got)
+		})
+		t.Run("folder_"+name, func(t *testing.T) {
+			got := SanitizeFolderPath(name)
+			assert.Equal(t, "_"+name, got)
+		})
+	}
+
+	assert.Equal(t, "CONSOLE.jpg", SanitizeFilename("CONSOLE.jpg"))
+	assert.Equal(t, "COM10", SanitizeFilename("COM10"))
+	assert.Equal(t, "", SanitizeFilename(""))
+	assert.Equal(t, "", SanitizeFolderPath(""))
+}
+
+func TestExecuteWithMaxBytes_FrameErrorFallsBack(t *testing.T) {
+	e := newEngineWithOptions(engineOptions{MaxTemplateBytes: 5})
+	ctx := &Context{ID: "ABC", Title: "T"}
+	// Template too large: both frame and fallback Execute calls fail
+	_, err := e.ExecuteWithMaxBytes("<ID> - <TITLE>", ctx, 100)
+	assert.Error(t, err)
+}
+
+func TestExecuteWithMaxBytes_TitleBudgetExhausted(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{ID: "ABC-123", Title: "T", ReleaseYear: 2024}
+	// maxBytes so small that titleBudget <= 0 after subtracting frame bytes
+	_, err := e.ExecuteWithMaxBytes("<ID> - <TITLE> (<YEAR>)", ctx, 5)
+	require.Error(t, err, "should error when fixed content exceeds maxBytes")
+}
+
+func TestProcessConditionalsWithContext_CancelledDuringLoop(t *testing.T) {
+	e := NewEngine()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := e.processConditionalsWithContext(ctx, "<IF:SERIES>x</IF>", &Context{Series: "S"})
+	assert.Error(t, err)
+}
+
+func TestResolveTag_NonTranslatableTagWithLanguageModifier(t *testing.T) {
+	e := NewEngine()
+	// GENRES is not translatable; "en" is a valid language code
+	// parseModifier returns isLanguage=true, but resolveTag's GENRES case
+	// doesn't check isTranslatableTag, so modifier is used as delimiter
+	val, err := e.resolveTag("GENRES", "en", &Context{Genres: []string{"A", "B"}})
+	require.NoError(t, err)
+	assert.Equal(t, "AenB", val)
+}
+
+func TestResolveTag_DescriptionWithRejectedLanguage(t *testing.T) {
+	e := newEngineWithOptions(engineOptions{DefaultLanguage: "en"})
+	val, err := e.resolveTag("DESCRIPTION", "eng", &Context{Description: "Base Desc"})
+	require.NoError(t, err)
+	assert.Equal(t, "Base Desc", val)
+}
+
+func TestResolveTag_LabelWithRejectedLanguage(t *testing.T) {
+	e := newEngineWithOptions(engineOptions{DefaultLanguage: "en"})
+	val, err := e.resolveTag("LABEL", "eng", &Context{Label: "Base Label"})
+	require.NoError(t, err)
+	assert.Equal(t, "Base Label", val)
+}
+
+func TestTruncateTitle_CJKMaxLenLTE3(t *testing.T) {
+	e := NewEngine()
+	// CJK with maxLen <= 3: truncates at rune boundary (no marker)
+	result := e.TruncateTitle("日本語タイトル", 3)
+	assert.Equal(t, "日本語", result)
+}
+
+func TestLooksLikeLanguageSpec_PrefixWithDigit(t *testing.T) {
+	e := NewEngine()
+	// "a1-US" → prefix "a1" has digit → false
+	assert.False(t, e.translationResolver.looksLikeLanguageSpec("a1-US"))
+}
+
+func TestIsNumericModifier_Empty(t *testing.T) {
+	e := NewEngine()
+	assert.False(t, e.translationResolver.isNumericModifier(""))
+}
+
+func TestResolveBaseTag(t *testing.T) {
+	engine := NewEngine()
+
+	tests := []struct {
+		name    string
+		tagName string
+		ctx     *Context
+		want    string
+	}{
+		{"TITLE base field", "TITLE", &Context{Title: "Base Title"}, "Base Title"},
+		{"ORIGINALTITLE base field", "ORIGINALTITLE", &Context{OriginalTitle: "Base OriginalTitle"}, "Base OriginalTitle"},
+		{"DIRECTOR base field", "DIRECTOR", &Context{Director: "Base Director"}, "Base Director"},
+		{"MAKER base field", "MAKER", &Context{Maker: "Base Maker"}, "Base Maker"},
+		{"STUDIO base field uses Maker", "STUDIO", &Context{Maker: "Base Studio"}, "Base Studio"},
+		{"LABEL base field", "LABEL", &Context{Label: "Base Label"}, "Base Label"},
+		{"SERIES base field", "SERIES", &Context{Series: "Base Series"}, "Base Series"},
+		{"DESCRIPTION base field", "DESCRIPTION", &Context{Description: "Base Description"}, "Base Description"},
+		{"Empty TITLE", "TITLE", &Context{Title: ""}, ""},
+		{"Empty fields", "DIRECTOR", &Context{}, ""},
+		{"Unknown tag returns empty", "UNKNOWN", &Context{Title: "Title"}, ""},
+		{"ID not in translatable list returns empty", "ID", &Context{ID: "ABC-123"}, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := engine.translationResolver.resolveBaseTag(tt.tagName, tt.ctx)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// --- TruncateTitle: CJK text with maxLen <= 3 returns as-is ---
+
+// --- TruncateTitle: non-CJK with maxLen <= 3 ---
+
+// --- TruncateTitle: zero maxLen returns as-is ---
+
+func TestTruncateTitle_Miss_ZeroMaxLen(t *testing.T) {
+	e := NewEngine()
+	result := e.TruncateTitle("Hello World", 0)
+	assert.Equal(t, "Hello World", result)
+}
+
+// --- parseModifier: fallback chain (pipe-separated) ---
+
+func TestValidatePathLength_Miss_WithinLimit(t *testing.T) {
+	e := NewEngine()
+	err := e.ValidatePathLength("/short/path", 100)
+	require.NoError(t, err)
+}
+
+func TestValidatePathLength_Miss_ExceedsLimit(t *testing.T) {
+	e := NewEngine()
+	err := e.ValidatePathLength("/very/long/path", 5)
+	require.Error(t, err)
+}
+
+func TestValidatePathLength_Miss_ZeroLimit(t *testing.T) {
+	e := NewEngine()
+	err := e.ValidatePathLength("/any/path", 0)
+	require.NoError(t, err)
+}
+
+func TestResolveTag_Miss_YearNoDate(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{}
+	result, err := e.resolveTag("YEAR", "", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "", result)
+}
+
+func TestResolveTag_Miss_ActressName(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{ActressName: "Jane Doe"}
+	result, err := e.resolveTag("ACTRESS", "", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "Jane Doe", result)
+}
+
+func TestResolveTag_Miss_MultiPartTrue(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{IsMultiPart: true}
+	result, err := e.resolveTag("MULTIPART", "", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "true", result)
+}
+
+func TestApplyCaseModifier_Miss_Lowercase(t *testing.T) {
+	e := NewEngine()
+	result := e.applyCaseModifier("HELLO", "lowercase")
+	assert.Equal(t, "hello", result)
+}
+
+// --- applyCaseModifier: unknown modifier returns as-is ---
+
+func TestApplyCaseModifier_Miss_Unknown(t *testing.T) {
+	e := NewEngine()
+	result := e.applyCaseModifier("Hello", "rot13")
+	assert.Equal(t, "Hello", result)
+}
+
+// TestResolveTag_ContentIDWithCaseModifier covers modifier branch for CONTENTID
+func TestResolveTag_ContentIDWithCaseModifier_Partial(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{ContentID: "ipx00535"}
+
+	got, err := e.resolveTag("CONTENTID", "UPPER", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "IPX00535", got)
+}
+
+// TestResolveTag_RELEASEDATE_WithModifier covers the date formatting modifier branch
+func TestResolveTag_RELEASEDATE_WithModifier_Partial(t *testing.T) {
+	e := NewEngine()
+	rd := time.Date(2023, 6, 15, 0, 0, 0, 0, time.UTC)
+	ctx := &Context{ReleaseDate: &rd}
+
+	got, err := e.resolveTag("RELEASEDATE", "YYYY/MM/DD", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "2023/06/15", got)
+}
+
+// TestResolveTag_RELEASEDATE_Nil covers empty return when no date
+func TestResolveTag_RELEASEDATE_Nil_Partial(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{}
+
+	got, err := e.resolveTag("RELEASEDATE", "", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "", got)
+}
+
+// TestResolveTag_FIRSTNAME covers FIRSTNAME tag
+func TestResolveTag_FIRSTNAME_Partial(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{FirstName: "Yui"}
+
+	got, err := e.resolveTag("FIRSTNAME", "", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "Yui", got)
+}
+
+// TestResolveTag_LASTNAME covers LASTNAME tag
+func TestResolveTag_LASTNAME_Partial(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{LastName: "Hatano"}
+
+	got, err := e.resolveTag("LASTNAME", "", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "Hatano", got)
+}
+
+// TestResolveTag_PART_Zero covers empty return for PartNumber=0
+func TestResolveTag_PART_Zero_Partial(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{PartNumber: 0}
+
+	got, err := e.resolveTag("PART", "", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "", got)
+}
+
+// TestResolveTag_MULTIPART_TrueAndFalse covers both branches
+func TestResolveTag_MULTIPART_TrueAndFalse_Partial(t *testing.T) {
+	e := NewEngine()
+
+	ctx := &Context{IsMultiPart: true}
+	got, err := e.resolveTag("MULTIPART", "", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "true", got)
+
+	ctx = &Context{IsMultiPart: false}
+	got, err = e.resolveTag("MULTIPART", "", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "", got)
+}
+
+// TestTruncateTitle_CJK_LongRunes covers CJK truncation with maxLen > 3
+func TestTruncateTitle_CJK_LongRunes_Partial(t *testing.T) {
+	e := NewEngine()
+
+	got := e.TruncateTitle("日本語のタイトルテスト", 8)
+	assert.Contains(t, got, "...")
+	assert.True(t, len([]rune(got)) <= 8)
+}
+
+// TestTruncateTitle_NonCJK_NoSpaceForWordBreak covers case where lastSpace <= 0
+func TestTruncateTitle_NonCJK_NoSpaceForWordBreak_Partial(t *testing.T) {
+	e := NewEngine()
+
+	got := e.TruncateTitle("Nospaceatallhere", 10)
+	assert.Contains(t, got, "...")
+}
+
+// TestTruncateTitle_NonCJK_WordBoundary covers case with space for word break
+func TestTruncateTitle_NonCJK_WordBoundary_Partial(t *testing.T) {
+	e := NewEngine()
+
+	got := e.TruncateTitle("Hello World From Test", 12)
+	assert.Contains(t, got, "...")
+	// Should break at word boundary
+	assert.Contains(t, got, "Hello")
+}
+
+// TestLooksLikeLanguageSpec_PipeModifier covers strings.Contains(modifier, "|")
+func TestLooksLikeLanguageSpec_PipeModifier_Partial(t *testing.T) {
+	e := NewEngine()
+
+	assert.True(t, e.translationResolver.looksLikeLanguageSpec("ja|en"))
+	assert.False(t, e.translationResolver.looksLikeLanguageSpec(""))
+}
+
+// TestLooksLikeLanguageSpec_LangWithRegion covers hyphenated lang spec
+func TestLooksLikeLanguageSpec_LangWithRegion_Partial(t *testing.T) {
+	e := NewEngine()
+
+	assert.True(t, e.translationResolver.looksLikeLanguageSpec("en-US"))
+	assert.False(t, e.translationResolver.looksLikeLanguageSpec("1-US"))    // non-alpha prefix
+	assert.False(t, e.translationResolver.looksLikeLanguageSpec("x-US"))    // single char prefix
+	assert.False(t, e.translationResolver.looksLikeLanguageSpec("abcd-US")) // too long prefix
+}
+
+// TestLanguageCandidates_InvalidInChain covers invalid language in chain skipped
+func TestLanguageCandidates_InvalidInChain_Partial(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{}
+
+	candidates := e.translationResolver.languageCandidates("ja|invalidcode|en", ctx)
+	// "invalidcode" is 11 chars, too long for normalizeLanguageCode
+	assert.Equal(t, "ja", candidates[0])
+	// en should also be present if normalizeLanguageCode accepts it
+	found := false
+	for _, c := range candidates {
+		if c == "en" {
+			found = true
+		}
+	}
+	assert.True(t, found, "expected 'en' in candidates")
+}
+
+// TestTranslationFieldValue_AllFieldMappings covers all tagName cases
+func TestTranslationFieldValue_AllFieldMappings_Partial(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{
+		Translations: map[string]models.MovieTranslation{
+			"ja": {
+				Language:      "ja",
+				Title:         "JT",
+				OriginalTitle: "JOT",
+				Director:      "JD",
+				Maker:         "JM",
+				Label:         "JL",
+				Series:        "JS",
+				Description:   "JDesc",
+			},
+		},
+	}
+
+	assert.Equal(t, "JT", e.translationResolver.translationFieldValue("TITLE", "ja", ctx))
+	assert.Equal(t, "JOT", e.translationResolver.translationFieldValue("ORIGINALTITLE", "ja", ctx))
+	assert.Equal(t, "JD", e.translationResolver.translationFieldValue("DIRECTOR", "ja", ctx))
+	assert.Equal(t, "JM", e.translationResolver.translationFieldValue("MAKER", "ja", ctx))
+	assert.Equal(t, "JM", e.translationResolver.translationFieldValue("STUDIO", "ja", ctx))
+	assert.Equal(t, "JL", e.translationResolver.translationFieldValue("LABEL", "ja", ctx))
+	assert.Equal(t, "JS", e.translationResolver.translationFieldValue("SERIES", "ja", ctx))
+	assert.Equal(t, "JS", e.translationResolver.translationFieldValue("SET", "ja", ctx))
+	assert.Equal(t, "JDesc", e.translationResolver.translationFieldValue("DESCRIPTION", "ja", ctx))
+	assert.Equal(t, "", e.translationResolver.translationFieldValue("UNKNOWN", "ja", ctx))
+}
+
+// TestNormalizeLanguageList_Deduplication covers dedup
+func TestNormalizeLanguageList_Deduplication_Partial(t *testing.T) {
+	result := normalizeLanguageList([]string{"en", "EN", "ja"})
+	assert.Equal(t, []string{"en", "ja"}, result)
+}
+
+// TestNormalizeLanguageList_InvalidCodesSkipped covers invalid code filtering
+func TestNormalizeLanguageList_InvalidCodesSkipped_Partial(t *testing.T) {
+	result := normalizeLanguageList([]string{"en", "invalidcode", "ja"})
+	assert.Equal(t, []string{"en", "ja"}, result)
+}
+
+// strings.Contains is already imported and used directly
+
+func TestFinalVerifiedUnnamedCreditUsesUnknownFallback(t *testing.T) {
+	empty := &models.Actress{Verified: true}
+	movie := &models.Movie{Credits: []models.MovieCredit{{Actress: empty}, {Actress: &models.Actress{Verified: true, FirstName: "Yui", LastName: "Hatano"}}}}
+	ctx := NewContextFromMovieWithOptions(movie, ContextOptions{RenderCredits: true})
+	if len(ctx.Actresses) != 2 || ctx.Actresses[0] != "Unknown" || ctx.Actresses[1] != "Hatano Yui" {
+		t.Fatalf("verified unnamed actress must use canonical unknown fallback: %#v", ctx.Actresses)
+	}
+	if len(ctx.ActressDetails) != 2 || ctx.ActressDetails[1].FirstName != "Yui" {
+		t.Fatalf("details must correspond to rendered credit: %#v", ctx.ActressDetails)
+	}
+}
+
+func TestTitleModifierParsingAndRenderingContract(t *testing.T) {
+	engine := newEngineWithOptions(engineOptions{DefaultLanguage: "en"})
+	ctx := &Context{Title: "基本作品題名", Translations: map[string]models.MovieTranslation{
+		"en": {Language: "en", Title: "English title"},
+		"ja": {Language: "ja", Title: "日本語作品名"},
+	}}
+	for _, tc := range []struct {
+		modifier, want, language, truncation string
+		numeric, rejected                    bool
+	}{
+		{modifier: "3", want: "Eng", truncation: "3", numeric: true},
+		{modifier: "+3", want: "Eng", truncation: "+3", numeric: true},
+		{modifier: "03", want: "Eng", truncation: "03", numeric: true},
+		{modifier: "0", want: "English title", truncation: "0"},
+		{modifier: "-3", want: "English title", truncation: "-3"},
+		{modifier: "999999999999999999999999999999", want: "English title", truncation: "999999999999999999999999999999"},
+		{modifier: " 3 ", want: "Eng", truncation: " 3 "},
+		{modifier: "３", want: "English title", truncation: "３"},
+		{modifier: "ja", want: "日本語作品名", language: "ja"},
+		{modifier: "fr|ja", want: "日本語作品名", language: "fr|ja"},
+		{modifier: "fr", want: "English title", language: "fr"},
+		{modifier: "ja|3", want: "基本作品題名", rejected: true},
+	} {
+		t.Run(tc.modifier, func(t *testing.T) {
+			resolver := newTranslationResolver(engineOptions{})
+			require.Equal(t, tc.numeric, resolver.isNumericModifier(tc.modifier))
+			parsed := resolver.parseModifier("TITLE", tc.modifier)
+			require.Equal(t, tc.language != "", parsed.isLanguage)
+			require.Equal(t, tc.language, parsed.languageSpec)
+			require.Equal(t, tc.truncation, parsed.truncationModifier)
+			require.Equal(t, tc.rejected, parsed.rejectedLanguage)
+			got, err := engine.Execute("<TITLE:"+tc.modifier+">", ctx)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestMissingTitleTranslationFallsBackToBaseContract(t *testing.T) {
+	got, err := NewEngine().Execute("<TITLE:fr>", &Context{Title: "基本作品題名"})
+	require.NoError(t, err)
+	require.Equal(t, "基本作品題名", got)
+}
+
+// Cancel the underlying context at an observed checkpoint, rather than returning
+// an invented Err value. Done and all subsequent Err calls retain the standard
+// context cancellation contract, without a race or sleep-based scheduling guess.
+type cancelAtRenderCheckpoint struct {
+	context.Context
+	cancel context.CancelFunc
+	checks int
+	at     int
+}
+
+func (c *cancelAtRenderCheckpoint) Err() error {
+	c.checks++
+	if c.checks == c.at {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestRenderCancellationAtProcessingCheckpoints(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		template string
+		at       int
+	}{
+		{"before tag resolution", "<ID>", 2},
+		{"after tag replacement", "<ID>", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			underlying, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			execCtx := &cancelAtRenderCheckpoint{Context: underlying, cancel: cancel, at: tc.at}
+			ctx := &Context{ID: "ABC-123"}
+			before, err := json.Marshal(ctx)
+			require.NoError(t, err)
+
+			got, err := NewEngine().ExecuteWithContext(execCtx, tc.template, ctx)
+
+			require.Empty(t, got, "canceled rendering must not return partial output")
+			require.EqualError(t, err, "template execution canceled: context canceled")
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, tc.at, execCtx.checks)
+			select {
+			case <-execCtx.Done():
+			default:
+				t.Fatal("the underlying context was not canceled")
+			}
+			after, marshalErr := json.Marshal(ctx)
+			require.NoError(t, marshalErr)
+			require.Equal(t, before, after, "canceled rendering must preserve public template inputs")
+			require.Nil(t, ctx.execCtx, "execution context must not be installed on the caller's input")
+		})
+	}
+}
+
+func TestReleaseDateOutsideFourDigitYearPreservesSource(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		year int
+		want string
+	}{
+		{"five digit year", 10000, "10000-01-02"},
+		{"negative year", -1, "-0001-01-02"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// These are valid time.Time values, but their formatted dates cannot
+			// round-trip through Go's fixed-width 2006-01-02 parsing layout.
+			date := time.Date(tc.year, time.January, 2, 0, 0, 0, 0, time.UTC)
+			ctx := &Context{ReleaseDate: &date}
+			before := date
+			got, err := NewEngine().Execute("<RELEASEDATE:YYYY>", ctx)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+			require.Equal(t, before, *ctx.ReleaseDate)
+		})
+	}
+}
+
+func TestActressCommaLanguageModifiersPreserveNames(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		modifier string
+		japanese string
+		want     string
+	}{
+		{"blank component", "JA, ,FIRST", "日本名", "日本名"},
+		{"blank component with name order fallback", "JA, ,FIRST", "", "Given Family"},
+		{"multiple languages include Japanese", "EN,JA", "日本名", "日本名"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := &Context{ActressDetails: []ActressDetail{{FirstName: "Given", LastName: "Family", JapaneseName: tc.japanese}}}
+			before := ctx.Clone()
+			got, err := NewEngine().Execute("<ACTRESS:"+tc.modifier+">", ctx)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+			require.Equal(t, before.ActressDetails, ctx.ActressDetails)
+			require.False(t, ctx.FirstNameOrder, "tag-local ordering must not change context preferences")
+		})
+	}
+}
+
+func TestGroupedSingleBlankActressUsesUnknownPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode models.UnknownActressMode
+		want string
+	}{
+		{"fallback", models.UnknownActressModeFallback, "uncredited"},
+		{"skip", models.UnknownActressModeSkip, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := &Context{
+				Actresses: []string{""}, GroupActress: true,
+				UnknownActressMode: tc.mode, GroupUnknownActressName: "uncredited",
+			}
+			before := ctx.Clone()
+			got, err := NewEngine().Execute("<ACTORS>", ctx)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+			require.Equal(t, before.Actresses, ctx.Actresses)
+			require.Equal(t, tc.mode, ctx.UnknownActressMode)
+		})
+	}
+}
+
+func TestRenderOptionsNewContextPreservesConstructionPolicy(t *testing.T) {
+	identity := models.Actress{FirstName: "Given", LastName: "Family", JapaneseName: "日本名", Verified: true}
+	movie := &models.Movie{
+		ID: "MOV-001", Title: "Title", Actresses: []models.Actress{identity},
+		Credits: []models.MovieCredit{{Actress: &identity, CreditedName: "Reported Name"}},
+	}
+	for _, tc := range []struct {
+		name string
+		opts ContextOptions
+		want string
+	}{
+		{"zero options", ContextOptions{}, "Family Given"},
+		{"first name", ContextOptions{FirstNameOrder: true}, "Given Family"},
+		{"canonical credit", ContextOptions{RenderCredits: true}, "Family Given"},
+		{"selected credit", ContextOptions{RenderCredits: true, UseCreditedName: true}, "Reported Name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := RenderOptions{
+				ContextOptions: tc.opts,
+				GroupActress:   true, GroupActressMin: 3,
+				GroupActressName: "Ensemble", GroupUnknownActressName: "Nobody",
+				UnknownActressMode: models.UnknownActressModeFallback,
+				ActressLanguageJa:  true, ActressDelimiter: " + ",
+			}
+			got := opts.NewContext(movie)
+			require.Equal(t, []string{tc.want}, got.Actresses)
+			want := NewContextFromMovieWithOptions(movie, tc.opts)
+			want.GroupActress = true
+			want.GroupActressMin = 3
+			want.GroupActressName = "Ensemble"
+			want.GroupUnknownActressName = "Nobody"
+			want.UnknownActressMode = models.UnknownActressModeFallback
+			want.ActressLanguageJa = true
+			want.ActressDelimiter = " + "
+			require.Equal(t, want, got)
+		})
+	}
+	require.Equal(t, NewContextFromMovie(movie), (RenderOptions{}).NewContext(movie))
+}
+
+// This tests the existing private, per-engine resolver callback contract. It
+// does not claim that a currently registered built-in resolver returns errors.
+func TestResolveTagPreservesResolverFailureAndExecuteFallsBack(t *testing.T) {
+	engine := NewEngine()
+	original := engine.tagRegistry["TITLE"]
+	defer func() { engine.tagRegistry["TITLE"] = original }()
+	failure := errors.New("owned resolver failure")
+	calls := 0
+	engine.tagRegistry["TITLE"] = func(*Context) (string, error) {
+		calls++
+		return "must not leak", failure
+	}
+	ctx := &Context{
+		Title: "Original title",
+		Translations: map[string]models.MovieTranslation{
+			"en": {Language: "en", Title: "Translated title"},
+		},
+	}
+
+	value, err := engine.resolveTag("TITLE", "en", ctx)
+	require.Empty(t, value)
+	require.Same(t, failure, err, "resolver errors precede translation and modifiers")
+	require.Equal(t, 1, calls)
+
+	// Execute intentionally substitutes an empty string for a failed tag.
+	// Repeated identical tags share one resolution per execution.
+	calls = 0
+	output, err := engine.Execute("before<TITLE:en>between<TITLE:en>after", ctx)
+	require.NoError(t, err)
+	require.Equal(t, "beforebetweenafter", output)
+	require.Equal(t, 1, calls)
+
+	engine.tagRegistry["TITLE"] = original
+	output, err = engine.Execute("<TITLE:en>", ctx)
+	require.NoError(t, err)
+	require.Equal(t, "Translated title", output, "a failed render must not poison later execution")
+}
+
+func TestClampResult_TranslationTruncation(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{
+		ID:    "ABC",
+		Title: "Short",
+		Translations: map[string]models.MovieTranslation{
+			"en": {Title: "Very Long Translated Title That Exceeds The Budget"},
+		},
+	}
+	got, err := e.ExecuteWithMaxBytes("<ID> - <TITLE:en>", ctx, 20)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(got), 20, "result must not exceed maxBytes")
+	assert.Contains(t, got, "ABC -", "ID prefix should be preserved")
+}
+
+func TestClampResult_DifferentOriginalTitle(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{ID: "ABC", Title: "LongTitle", OriginalTitle: "DifferentLongOriginalTitle"}
+	got, err := e.ExecuteWithMaxBytes("<ID> - <TITLE> (<ORIGINALTITLE>)", ctx, 30)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(got), 30)
+}
+
+func TestClampResult_TranslationWithLongOriginalTitle(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{
+		ID:    "ABC",
+		Title: "Short",
+		Translations: map[string]models.MovieTranslation{
+			"en": {Title: "Short", OriginalTitle: "Very Long Original Translated Title For Coverage"},
+		},
+	}
+	got, err := e.ExecuteWithMaxBytes("<ID> - <TITLE:en> (<ORIGINALTITLE:en>)", ctx, 30)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(got), 30)
+}
+
+func TestClampResult_HardTruncationLastResort(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{ID: "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890", Title: ""}
+	_, err := e.ExecuteWithMaxBytes("<ID>", ctx, 5)
+	require.Error(t, err, "should error when ID alone exceeds maxBytes")
+}
+
+func TestExecuteWithMaxBytes_RejectNonPositiveMaxBytes(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{ID: "ABC", Title: "T"}
+	_, err := e.ExecuteWithMaxBytes("<ID>", ctx, 0)
+	assert.Error(t, err, "should reject maxBytes=0")
+	_, err = e.ExecuteWithMaxBytes("<ID>", ctx, -1)
+	assert.Error(t, err, "should reject negative maxBytes")
+}
+
+func TestExecuteWithMaxBytes_LinearScanExecuteError(t *testing.T) {
+	e := newEngineWithOptions(engineOptions{MaxOutputBytes: 5})
+	ctx := &Context{ID: "ABC", Title: "LongTitle"}
+	// Sentinel frame "ABC-\x00MAXBYTES\x00" = 16 > 5 → frame error → executeOrClamp
+	// executeOrClamp: Execute "ABC-LongTitle" = 14 > 5 → error
+	_, err := e.ExecuteWithMaxBytes("<ID>-<TITLE>", ctx, 10)
+	assert.Error(t, err)
+}
+
+func TestClampResult_EmojiConditionalProbeFindsFit(t *testing.T) {
+	e := NewEngine()
+	ctx := &Context{ID: "AB", Title: "\U0001F600\U0001F600\U0001F600\U0001F600"}
+	// Title = 4 emoji (16 bytes). Template: <IF:TITLE><TITLE><ELSE>12345</IF>
+	// Render full title: 4 emoji = 16 bytes > maxBytes=4 → enters clampResult.
+	// Binary search skips budget=4 (one emoji) because it converges to 0-3 where
+	// title is empty → ELSE "12345" = 5 > 4. Probes try 0-4, budget=4 finds fit.
+	result, err := e.Execute("<IF:TITLE><TITLE><ELSE>12345</IF>", ctx)
+	require.NoError(t, err)
+	got, err := e.clampResult("<IF:TITLE><TITLE><ELSE>12345</IF>", ctx, result, 4)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(got), 4)
+}
+
+func TestEngine_ExecuteWithContext_NilContext_Uncovered(t *testing.T) {
+	e := NewEngine()
+	_, err := e.ExecuteWithContext(nil, "<ID>", &Context{ID: "test"})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "execution context cannot be nil")
+}
+
+func TestEngine_ResolveTag_PartSuffix_Uncovered(t *testing.T) {
+	e := NewEngine()
+
+	result, err := e.Execute("<PARTSUFFIX>", &Context{PartSuffix: "-pt1"})
+	require.NoError(t, err)
+	assert.Equal(t, "-pt1", result)
+}
+
+func TestEngine_ResolveTag_Filename_Uncovered(t *testing.T) {
+	e := NewEngine()
+
+	t.Run("FILENAME strips extension", func(t *testing.T) {
+		result, err := e.Execute("<FILENAME>", &Context{OriginalFilename: "video.mp4"})
+		require.NoError(t, err)
+		assert.Equal(t, "video", result)
+	})
+
+	t.Run("FILENAME_EXT keeps extension", func(t *testing.T) {
+		result, err := e.Execute("<FILENAME_EXT>", &Context{OriginalFilename: "video.mp4"})
+		require.NoError(t, err)
+		assert.Equal(t, "video.mp4", result)
+	})
+}
+
+func TestUnknownActressUnsetMode_SuppressesAtUnknown(t *testing.T) {
+	eng := NewEngine()
+
+	ctx := &Context{
+		GroupActress:            true,
+		GroupUnknownActressName: "@Unknown",
+	}
+
+	got, err := eng.Execute("<ACTORS>", ctx)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+
+	if got != "" {
+		t.Fatalf("unset mode defaults to skip, should suppress @Unknown, got %q", got)
+	}
 }

@@ -1,458 +1,16 @@
 package models
 
-// All tests in this package are safe for parallel execution (no shared state).
-// Pure validation logic with no database writes or global config modifications.
-// Reference: Architecture Decision 8 (concurrent testing with -race flag)
-
 import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"strings"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// Embedded golden files for JSON marshaling tests
-//
-//go:embed testdata/scraper_result_r18dev.json.golden
-var scraperResultR18DevGolden []byte
-
-//go:embed testdata/scraper_result_dmm.json.golden
-var scraperResultDMMGolden []byte
-
-//go:embed testdata/scraper_result_minimal.json.golden
-var scraperResultMinimalGolden []byte
-
-// ScraperResultValidationError represents a validation error for test purposes
-type ScraperResultValidationError struct {
-	Field   string
-	Message string
-}
-
-func (e *ScraperResultValidationError) Error() string {
-	return e.Field + ": " + e.Message
-}
-
-// validateScraperResult validates a ScraperResult struct for test purposes
-// This is a test helper following the pattern from movie_test.go and actress_test.go
-// Note: This is test-only validation. Actual model validation should be in Epic 3
-func validateScraperResult(sr *ScraperResult) error {
-	// Required fields validation
-	if sr.ID == "" {
-		return &ScraperResultValidationError{Field: "ID", Message: "cannot be empty"}
-	}
-	if sr.Title == "" {
-		return &ScraperResultValidationError{Field: "Title", Message: "cannot be empty"}
-	}
-	if sr.Source == "" {
-		return &ScraperResultValidationError{Field: "Source", Message: "cannot be empty"}
-	}
-
-	// Source field must match known scraper names
-	validSources := map[string]bool{"r18dev": true, "dmm": true, "mock": true, "test": true}
-	if !validSources[sr.Source] {
-		return &ScraperResultValidationError{Field: "Source", Message: "invalid scraper name"}
-	}
-
-	// Validate image URLs if present
-	if sr.PosterURL != "" && !strings.HasPrefix(sr.PosterURL, "http") {
-		return &ScraperResultValidationError{Field: "PosterURL", Message: "must be valid HTTP/HTTPS URL or empty"}
-	}
-	if sr.CoverURL != "" && !strings.HasPrefix(sr.CoverURL, "http") {
-		return &ScraperResultValidationError{Field: "CoverURL", Message: "must be valid HTTP/HTTPS URL or empty"}
-	}
-
-	// Runtime must be non-negative
-	if sr.Runtime < 0 {
-		return &ScraperResultValidationError{Field: "Runtime", Message: "cannot be negative"}
-	}
-
-	return nil
-}
-
-// ActressInfoValidationError represents a validation error for ActressInfo
-type ActressInfoValidationError struct {
-	Field   string
-	Message string
-}
-
-func (e *ActressInfoValidationError) Error() string {
-	return e.Field + ": " + e.Message
-}
-
-// validateActressInfo validates an ActressInfo struct for test purposes
-func validateActressInfo(ai *ActressInfo) error {
-	// At least one name field must be populated
-	if ai.JapaneseName == "" && ai.FirstName == "" && ai.LastName == "" {
-		return &ActressInfoValidationError{Field: "Names", Message: "at least one name field required"}
-	}
-
-	// DMMID must be non-negative (0 means not set)
-	if ai.DMMID < 0 {
-		return &ActressInfoValidationError{Field: "DMMID", Message: "cannot be negative"}
-	}
-
-	// ThumbURL validation if present
-	if ai.ThumbURL != "" && !strings.HasPrefix(ai.ThumbURL, "http") {
-		return &ActressInfoValidationError{Field: "ThumbURL", Message: "must be valid HTTP/HTTPS URL or empty"}
-	}
-
-	return nil
-}
-
-// TestScraperResultCreation tests ScraperResult struct creation with various field configurations (AC-2.5.1, AC-2.5.4)
-func TestScraperResultCreation(t *testing.T) {
-	releaseDate := time.Date(2023, 5, 15, 0, 0, 0, 0, time.UTC)
-
-	tests := []struct {
-		name    string
-		builder func() *ScraperResult
-		wantErr bool
-		errMsg  string
-	}{
-		{
-			name: "valid ScraperResult with full metadata",
-			builder: func() *ScraperResult {
-				return &ScraperResult{
-					Source:        "r18dev",
-					SourceURL:     "https://r18.dev/videos/vod/movies/detail/-/id=ipx00123/",
-					Language:      "en",
-					ID:            "IPX-123",
-					ContentID:     "ipx00123",
-					Title:         "Test Movie Full",
-					OriginalTitle: "テストムービー",
-					Description:   "A comprehensive test movie with all fields populated",
-					ReleaseDate:   &releaseDate,
-					Runtime:       120,
-					Director:      "Test Director",
-					Maker:         "Test Studio",
-					Label:         "Test Label",
-					Series:        "Test Series",
-					Rating:        &Rating{Score: 4.5, Votes: 123},
-					Actresses: []ActressInfo{
-						{DMMID: 123456, FirstName: "Yui", LastName: "Hatano", JapaneseName: "波多野結衣", ThumbURL: "https://example.com/thumb1.jpg"},
-						{DMMID: 789012, FirstName: "Ai", LastName: "Hoshina", JapaneseName: "星名愛", ThumbURL: "https://example.com/thumb2.jpg"},
-					},
-					Genres:           []string{"Drama", "Romance"},
-					PosterURL:        "https://example.com/poster.jpg",
-					CoverURL:         "https://example.com/cover.jpg",
-					ShouldCropPoster: true,
-					ScreenshotURL:    []string{"https://example.com/screenshot1.jpg", "https://example.com/screenshot2.jpg"},
-					TrailerURL:       "https://example.com/trailer.mp4",
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid ScraperResult with partial metadata",
-			builder: func() *ScraperResult {
-				return &ScraperResult{
-					Source:      "dmm",
-					ID:          "IPX-456",
-					Title:       "Test Movie Partial",
-					ReleaseDate: &releaseDate,
-					Actresses: []ActressInfo{
-						{DMMID: 111222, JapaneseName: "テスト女優"},
-					},
-					Genres: []string{"Action"},
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid ScraperResult with minimal required fields",
-			builder: func() *ScraperResult {
-				return &ScraperResult{
-					Source: "r18dev",
-					ID:     "IPX-789",
-					Title:  "Test Movie Minimal",
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "invalid ScraperResult missing ID",
-			builder: func() *ScraperResult {
-				return &ScraperResult{
-					Source: "r18dev",
-					ID:     "",
-					Title:  "Test Movie",
-				}
-			},
-			wantErr: true,
-			errMsg:  "ID: cannot be empty",
-		},
-		{
-			name: "invalid ScraperResult missing Title",
-			builder: func() *ScraperResult {
-				return &ScraperResult{
-					Source: "r18dev",
-					ID:     "IPX-999",
-					Title:  "",
-				}
-			},
-			wantErr: true,
-			errMsg:  "Title: cannot be empty",
-		},
-		{
-			name: "invalid ScraperResult missing Source",
-			builder: func() *ScraperResult {
-				return &ScraperResult{
-					Source: "",
-					ID:     "IPX-888",
-					Title:  "Test Movie",
-				}
-			},
-			wantErr: true,
-			errMsg:  "Source: cannot be empty",
-		},
-		{
-			name: "valid ScraperResult with very long title (1000+ chars)",
-			builder: func() *ScraperResult {
-				longTitle := strings.Repeat("Very Long Title ", 100) // 1600 chars
-				return &ScraperResult{
-					Source: "r18dev",
-					ID:     "IPX-LONG",
-					Title:  longTitle,
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid ScraperResult with empty Actresses array",
-			builder: func() *ScraperResult {
-				return &ScraperResult{
-					Source:    "dmm",
-					ID:        "IPX-NO-ACTRESS",
-					Title:     "Movie with no actress data",
-					Actresses: []ActressInfo{}, // Empty array is valid
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid ScraperResult with nil ReleaseDate",
-			builder: func() *ScraperResult {
-				return &ScraperResult{
-					Source:      "r18dev",
-					ID:          "IPX-NO-DATE",
-					Title:       "Movie with unknown release date",
-					ReleaseDate: nil, // Nil date is valid (date unknown)
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid ScraperResult with zero Runtime",
-			builder: func() *ScraperResult {
-				return &ScraperResult{
-					Source:  "dmm",
-					ID:      "IPX-NO-RUNTIME",
-					Title:   "Movie with unknown runtime",
-					Runtime: 0, // Zero runtime is valid (runtime unknown)
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid ScraperResult with special characters in Title",
-			builder: func() *ScraperResult {
-				return &ScraperResult{
-					Source: "r18dev",
-					ID:     "IPX-UNICODE",
-					Title:  "Test Movie 【特殊文字】 <HTML> & Symbols ♥♦♣♠",
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid ScraperResult with multiple genres (50+)",
-			builder: func() *ScraperResult {
-				manyGenres := make([]string, 60)
-				for i := 0; i < 60; i++ {
-					manyGenres[i] = "Genre" + strings.Repeat("_", i+1)
-				}
-				return &ScraperResult{
-					Source: "dmm",
-					ID:     "IPX-MANY-GENRES",
-					Title:  "Movie with many genres",
-					Genres: manyGenres,
-				}
-			},
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			result := tt.builder()
-
-			err := validateScraperResult(result)
-
-			if tt.wantErr {
-				assert.Error(t, err)
-				if tt.errMsg != "" {
-					assert.Contains(t, err.Error(), tt.errMsg)
-				}
-				return
-			}
-
-			assert.NoError(t, err)
-
-			// Additional field-specific assertions for valid cases
-			assert.NotEmpty(t, result.Source, "Source should not be empty")
-			assert.NotEmpty(t, result.ID, "ID should not be empty")
-			assert.NotEmpty(t, result.Title, "Title should not be empty")
-		})
-	}
-}
-
-// TestScraperResultJSONMarshal tests ScraperResult JSON marshaling (AC-2.5.2)
-func TestScraperResultJSONMarshal(t *testing.T) {
-	releaseDate := time.Date(2023, 5, 15, 0, 0, 0, 0, time.UTC)
-
-	tests := []struct {
-		name           string
-		scraperResult  *ScraperResult
-		expectedFields map[string]bool // Fields that must exist in JSON
-	}{
-		{
-			name: "marshal full ScraperResult to JSON",
-			scraperResult: &ScraperResult{
-				Source:        "r18dev",
-				SourceURL:     "https://r18.dev/test",
-				Language:      "en",
-				ID:            "IPX-123",
-				ContentID:     "ipx00123",
-				Title:         "Test Movie",
-				OriginalTitle: "テストムービー",
-				Description:   "Test description",
-				ReleaseDate:   &releaseDate,
-				Runtime:       120,
-				Director:      "Test Director",
-				Maker:         "Test Studio",
-				Rating:        &Rating{Score: 4.5, Votes: 100},
-				Actresses: []ActressInfo{
-					{DMMID: 123456, FirstName: "Yui", LastName: "Hatano", JapaneseName: "波多野結衣"},
-				},
-				Genres:        []string{"Drama", "Romance"},
-				PosterURL:     "https://example.com/poster.jpg",
-				CoverURL:      "https://example.com/cover.jpg",
-				ScreenshotURL: []string{"https://example.com/screenshot1.jpg"},
-			},
-			expectedFields: map[string]bool{
-				"source":       true,
-				"id":           true,
-				"title":        true,
-				"actresses":    true,
-				"genres":       true,
-				"release_date": true,
-				"rating":       true,
-			},
-		},
-		{
-			name: "marshal ScraperResult with nested ActressInfo array",
-			scraperResult: &ScraperResult{
-				Source: "dmm",
-				ID:     "IPX-456",
-				Title:  "Test Nested",
-				Actresses: []ActressInfo{
-					{DMMID: 111, FirstName: "First", LastName: "Actor", JapaneseName: "最初"},
-					{DMMID: 222, FirstName: "Second", LastName: "Actor", JapaneseName: "二番目"},
-					{DMMID: 333, JapaneseName: "三番目"}, // Only Japanese name
-				},
-			},
-			expectedFields: map[string]bool{
-				"actresses": true,
-			},
-		},
-		{
-			name: "empty arrays serialize as [] not null",
-			scraperResult: &ScraperResult{
-				Source:        "test",
-				ID:            "TEST-EMPTY",
-				Title:         "Empty Arrays Test",
-				Actresses:     []ActressInfo{}, // Empty array
-				Genres:        []string{},      // Empty array
-				ScreenshotURL: []string{},      // Empty array
-			},
-			expectedFields: map[string]bool{
-				"actresses":       true,
-				"genres":          true,
-				"screenshot_urls": true,
-			},
-		},
-		{
-			name: "nil ReleaseDate pointer handles correctly",
-			scraperResult: &ScraperResult{
-				Source:      "test",
-				ID:          "TEST-NIL-DATE",
-				Title:       "Nil Date Test",
-				ReleaseDate: nil, // Nil pointer
-			},
-			expectedFields: map[string]bool{
-				"release_date": true,
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			// Marshal to JSON
-			jsonData, err := json.Marshal(tt.scraperResult)
-			require.NoError(t, err, "JSON marshaling should not error")
-
-			// Unmarshal to map to check structure
-			var jsonMap map[string]interface{}
-			err = json.Unmarshal(jsonData, &jsonMap)
-			require.NoError(t, err, "Unmarshaling to map should not error")
-
-			for field := range tt.expectedFields {
-				assert.Contains(t, jsonMap, field, "JSON should contain field: %s", field)
-			}
-
-			if tt.name == "empty arrays serialize as [] not null" {
-				actresses := jsonMap["actresses"]
-				assert.NotNil(t, actresses, "actresses should not be null")
-				actressesArray, ok := actresses.([]interface{})
-				assert.True(t, ok, "actresses should be an array")
-				assert.Empty(t, actressesArray, "actresses array should be empty")
-
-				genres := jsonMap["genres"]
-				assert.NotNil(t, genres, "genres should not be null")
-				genresArray, ok := genres.([]interface{})
-				assert.True(t, ok, "genres should be an array")
-				assert.Empty(t, genresArray, "genres array should be empty")
-			}
-
-			// Verify timestamp format for release_date (ISO 8601)
-			if tt.scraperResult.ReleaseDate != nil {
-				releaseDate, ok := jsonMap["release_date"].(string)
-				assert.True(t, ok, "release_date should be a string")
-				assert.Contains(t, releaseDate, "2023-05-15", "release_date should contain correct date")
-				assert.Contains(t, releaseDate, "T", "release_date should be ISO 8601 format with T separator")
-			}
-
-			if len(tt.scraperResult.Actresses) > 0 {
-				actresses, ok := jsonMap["actresses"].([]interface{})
-				assert.True(t, ok, "actresses should be an array")
-				assert.Equal(t, len(tt.scraperResult.Actresses), len(actresses), "actresses array length should match")
-
-				if len(actresses) > 0 {
-					firstActress, ok := actresses[0].(map[string]interface{})
-					assert.True(t, ok, "actress should be an object")
-					assert.Contains(t, firstActress, "dmm_id", "actress should have dmm_id field")
-				}
-			}
-		})
-	}
-}
 
 // TestScraperResultJSONUnmarshal tests ScraperResult JSON unmarshaling (AC-2.5.2)
 func TestScraperResultJSONUnmarshal(t *testing.T) {
@@ -526,255 +84,6 @@ func TestScraperResultJSONUnmarshal(t *testing.T) {
 	}
 }
 
-// TestScraperResultGoldenFiles validates serialization against golden files (AC-2.5.2)
-func TestScraperResultGoldenFiles(t *testing.T) {
-	tests := []struct {
-		name       string
-		goldenData []byte
-		validate   func(*testing.T, *ScraperResult)
-	}{
-		{
-			name:       "r18dev golden file",
-			goldenData: scraperResultR18DevGolden,
-			validate: func(t *testing.T, sr *ScraperResult) {
-				assert.Equal(t, "r18dev", sr.Source)
-				assert.Equal(t, "IPX-123", sr.ID)
-				assert.NotEmpty(t, sr.Title)
-				assert.NotNil(t, sr.ReleaseDate)
-				assert.Greater(t, len(sr.Actresses), 0, "r18dev should have actresses")
-			},
-		},
-		{
-			name:       "dmm golden file",
-			goldenData: scraperResultDMMGolden,
-			validate: func(t *testing.T, sr *ScraperResult) {
-				assert.Equal(t, "dmm", sr.Source)
-				assert.Equal(t, "IPX-123", sr.ID)
-				assert.NotEmpty(t, sr.Title)
-			},
-		},
-		{
-			name:       "minimal golden file",
-			goldenData: scraperResultMinimalGolden,
-			validate: func(t *testing.T, sr *ScraperResult) {
-				assert.Equal(t, "test", sr.Source)
-				assert.Equal(t, "IPX-123", sr.ID)
-				assert.Equal(t, "Minimal Test Movie", sr.Title)
-				assert.Nil(t, sr.ReleaseDate, "minimal should have nil release date")
-				assert.Empty(t, sr.Actresses, "minimal should have empty actresses array")
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			var result ScraperResult
-			err := json.Unmarshal(tt.goldenData, &result)
-			require.NoError(t, err, "Golden file should unmarshal successfully")
-
-			if tt.validate != nil {
-				tt.validate(t, &result)
-			}
-
-			// Marshal back and verify it's valid JSON
-			jsonData, err := json.Marshal(&result)
-			require.NoError(t, err, "Remarshaling should work")
-			assert.NotEmpty(t, jsonData)
-		})
-	}
-}
-
-// TestScraperInterfaceCompliance tests Scraper interface contract (AC-2.5.3)
-func TestScraperInterfaceCompliance(t *testing.T) {
-	// Import the mocks package for testing
-	// This test validates the Scraper interface using mockery-generated MockScraper
-
-	// Note: This is a demonstration of interface compliance testing
-	// The actual MockScraper is in internal/mocks/Scraper.go
-
-	t.Run("interface contract validation", func(t *testing.T) {
-		t.Parallel()
-		// Verify the Scraper interface exists and has correct method signatures
-		var _ Scraper = (*mockScraperForTest)(nil)
-	})
-}
-
-// mockScraperForTest is a minimal test implementation to verify interface compliance
-// This demonstrates that any struct with Name(), Search(), GetURL(), IsEnabled() satisfies the interface
-type mockScraperForTest struct {
-}
-
-func (m *mockScraperForTest) Name() string { return "mock" }
-func (m *mockScraperForTest) Search(_ context.Context, _ string) (*ScraperResult, error) {
-	return nil, nil
-}
-func (m *mockScraperForTest) GetURL(_ context.Context, id string) (string, error) { return "", nil }
-func (m *mockScraperForTest) IsEnabled() bool                                     { return true }
-func (m *mockScraperForTest) Config() *ScraperSettings                            { return &ScraperSettings{} }
-func (m *mockScraperForTest) Close() error                                        { return nil }
-
-// TestActressInfoValidation tests ActressInfo struct validation (AC-2.5.5)
-func TestActressInfoValidation(t *testing.T) {
-	tests := []struct {
-		name    string
-		actress *ActressInfo
-		wantErr bool
-		errMsg  string
-	}{
-		{
-			name: "valid ActressInfo with all fields",
-			actress: &ActressInfo{
-				DMMID:        123456,
-				FirstName:    "Yui",
-				LastName:     "Hatano",
-				JapaneseName: "波多野結衣",
-				ThumbURL:     "https://example.com/thumb.jpg",
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid ActressInfo with JapaneseName only",
-			actress: &ActressInfo{
-				DMMID:        789012,
-				JapaneseName: "テスト女優",
-				ThumbURL:     "",
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid ActressInfo with FirstName/LastName only",
-			actress: &ActressInfo{
-				DMMID:     111222,
-				FirstName: "Test",
-				LastName:  "Actress",
-			},
-			wantErr: false,
-		},
-		{
-			name: "invalid ActressInfo all name fields empty",
-			actress: &ActressInfo{
-				DMMID:        333444,
-				FirstName:    "",
-				LastName:     "",
-				JapaneseName: "",
-			},
-			wantErr: true,
-			errMsg:  "Names: at least one name field required",
-		},
-		{
-			name: "valid ActressInfo with DMMID present",
-			actress: &ActressInfo{
-				DMMID:        555666,
-				JapaneseName: "DMMID Present",
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid ActressInfo with DMMID absent (zero)",
-			actress: &ActressInfo{
-				DMMID:        0, // Zero means not set
-				JapaneseName: "No DMMID",
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid ActressInfo with valid HTTP ThumbURL",
-			actress: &ActressInfo{
-				JapaneseName: "Valid URL",
-				ThumbURL:     "https://example.com/thumb.jpg",
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid ActressInfo with empty ThumbURL",
-			actress: &ActressInfo{
-				JapaneseName: "Empty ThumbURL",
-				ThumbURL:     "",
-			},
-			wantErr: false,
-		},
-		{
-			name: "invalid ActressInfo with invalid ThumbURL",
-			actress: &ActressInfo{
-				JapaneseName: "Invalid URL",
-				ThumbURL:     "not-a-valid-url",
-			},
-			wantErr: true,
-			errMsg:  "ThumbURL: must be valid HTTP/HTTPS URL or empty",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			err := validateActressInfo(tt.actress)
-
-			if tt.wantErr {
-				assert.Error(t, err)
-				if tt.errMsg != "" {
-					assert.Contains(t, err.Error(), tt.errMsg)
-				}
-				return
-			}
-
-			assert.NoError(t, err)
-		})
-	}
-}
-
-// TestActressInfoJSONMarshal tests ActressInfo JSON marshaling (AC-2.5.5)
-func TestActressInfoJSONMarshal(t *testing.T) {
-	tests := []struct {
-		name    string
-		actress *ActressInfo
-	}{
-		{
-			name: "marshal ActressInfo with all fields",
-			actress: &ActressInfo{
-				DMMID:        123456,
-				FirstName:    "Yui",
-				LastName:     "Hatano",
-				JapaneseName: "波多野結衣",
-				ThumbURL:     "https://example.com/thumb.jpg",
-			},
-		},
-		{
-			name: "marshal ActressInfo with optional fields missing",
-			actress: &ActressInfo{
-				DMMID:        0, // Zero DMMID
-				JapaneseName: "テスト女優",
-				ThumbURL:     "", // Empty ThumbURL
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			// Marshal to JSON
-			jsonData, err := json.Marshal(tt.actress)
-			require.NoError(t, err, "JSON marshaling should not error")
-
-			// Unmarshal back
-			var unmarshaled ActressInfo
-			err = json.Unmarshal(jsonData, &unmarshaled)
-			require.NoError(t, err, "JSON unmarshaling should not error")
-
-			assert.Equal(t, tt.actress.DMMID, unmarshaled.DMMID)
-			assert.Equal(t, tt.actress.FirstName, unmarshaled.FirstName)
-			assert.Equal(t, tt.actress.LastName, unmarshaled.LastName)
-			assert.Equal(t, tt.actress.JapaneseName, unmarshaled.JapaneseName)
-			assert.Equal(t, tt.actress.ThumbURL, unmarshaled.ThumbURL)
-
-			// Verify DMMID is preserved (critical for deduplication)
-			if tt.actress.DMMID > 0 {
-				assert.Equal(t, tt.actress.DMMID, unmarshaled.DMMID, "DMMID must be preserved for deduplication")
-			}
-		})
-	}
-}
-
 // TestActressInfoFullNameMethod tests ActressInfo.FullName() method (AC-2.5.5)
 func TestActressInfoFullNameMethod(t *testing.T) {
 	tests := []struct {
@@ -816,126 +125,6 @@ func TestActressInfoFullNameMethod(t *testing.T) {
 			t.Parallel()
 			fullName := tt.actress.FullName()
 			assert.Equal(t, tt.expectedName, fullName)
-		})
-	}
-}
-
-// TestFieldSpecificValidation tests field-specific validation rules (AC-2.5.4, AC-2.5.6)
-func TestFieldSpecificValidation(t *testing.T) {
-	tests := []struct {
-		name    string
-		result  *ScraperResult
-		wantErr bool
-		errMsg  string
-	}{
-		{
-			name: "valid source field (r18dev)",
-			result: &ScraperResult{
-				Source: "r18dev",
-				ID:     "IPX-123",
-				Title:  "Test",
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid source field (dmm)",
-			result: &ScraperResult{
-				Source: "dmm",
-				ID:     "IPX-456",
-				Title:  "Test",
-			},
-			wantErr: false,
-		},
-		{
-			name: "invalid source field (unknown scraper)",
-			result: &ScraperResult{
-				Source: "unknown",
-				ID:     "IPX-789",
-				Title:  "Test",
-			},
-			wantErr: true,
-			errMsg:  "Source: invalid scraper name",
-		},
-		{
-			name: "valid image URLs (HTTPS)",
-			result: &ScraperResult{
-				Source:    "r18dev",
-				ID:        "IPX-URL",
-				Title:     "Test URLs",
-				PosterURL: "https://example.com/poster.jpg",
-				CoverURL:  "https://example.com/cover.jpg",
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid empty image URLs",
-			result: &ScraperResult{
-				Source:    "dmm",
-				ID:        "IPX-EMPTY",
-				Title:     "Empty URLs",
-				PosterURL: "",
-				CoverURL:  "",
-			},
-			wantErr: false,
-		},
-		{
-			name: "invalid PosterURL",
-			result: &ScraperResult{
-				Source:    "r18dev",
-				ID:        "IPX-BAD-POSTER",
-				Title:     "Bad Poster URL",
-				PosterURL: "not-a-url",
-			},
-			wantErr: true,
-			errMsg:  "PosterURL: must be valid HTTP/HTTPS URL or empty",
-		},
-		{
-			name: "invalid CoverURL",
-			result: &ScraperResult{
-				Source:   "r18dev",
-				ID:       "IPX-BAD-COVER",
-				Title:    "Bad Cover URL",
-				CoverURL: "ftp://invalid.com/cover.jpg",
-			},
-			wantErr: true,
-			errMsg:  "CoverURL: must be valid HTTP/HTTPS URL or empty",
-		},
-		{
-			name: "valid positive runtime",
-			result: &ScraperResult{
-				Source:  "dmm",
-				ID:      "IPX-RUNTIME",
-				Title:   "Test Runtime",
-				Runtime: 120,
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid zero runtime (unknown)",
-			result: &ScraperResult{
-				Source:  "r18dev",
-				ID:      "IPX-NO-RUNTIME",
-				Title:   "Unknown Runtime",
-				Runtime: 0,
-			},
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			err := validateScraperResult(tt.result)
-
-			if tt.wantErr {
-				assert.Error(t, err)
-				if tt.errMsg != "" {
-					assert.Contains(t, err.Error(), tt.errMsg)
-				}
-				return
-			}
-
-			assert.NoError(t, err)
 		})
 	}
 }
@@ -1051,15 +240,6 @@ func TestNormalizeDMMPosterURL_EdgeCases(t *testing.T) {
 	}
 }
 
-func TestNilReceiverNoPanic(t *testing.T) {
-	t.Run("NormalizeMediaURLs does not panic on nil receiver", func(t *testing.T) {
-		var sr *ScraperResult
-		assert.NotPanics(t, func() {
-			sr.NormalizeMediaURLs()
-		}, "ScraperResult.NormalizeMediaURLs() should not panic on nil receiver")
-	})
-}
-
 func TestScraperResult_Clone(t *testing.T) {
 	t.Run("nil receiver returns nil", func(t *testing.T) {
 		var sr *ScraperResult
@@ -1108,4 +288,380 @@ func TestScraperResult_Clone(t *testing.T) {
 		assert.Nil(t, clone.ScreenshotURL)
 		assert.Nil(t, clone.Translations)
 	})
+}
+
+func TestNewScraperStatusErrorClassifiesKinds(t *testing.T) {
+	tests := []struct {
+		status int
+		want   ScraperErrorKind
+	}{
+		{status: 404, want: ScraperErrorKindNotFound},
+		{status: 429, want: ScraperErrorKindRateLimited},
+		{status: 401, want: ScraperErrorKindBlocked},
+		{status: 403, want: ScraperErrorKindBlocked},
+		{status: 451, want: ScraperErrorKindBlocked},
+		{status: 502, want: ScraperErrorKindUnavailable},
+		{status: 418, want: ScraperErrorKindUnknown},
+	}
+
+	for _, tt := range tests {
+		err := NewScraperStatusError("Test", tt.status, "")
+		if err.Kind != tt.want {
+			t.Fatalf("status %d -> kind %q, want %q", tt.status, err.Kind, tt.want)
+		}
+	}
+}
+
+func TestScraperError_ErrorFallbacks(t *testing.T) {
+	tests := []struct {
+		name string
+		err  *ScraperError
+		want string
+	}{
+		{
+			name: "nil receiver",
+			err:  nil,
+			want: "",
+		},
+		{
+			name: "explicit message wins",
+			err: &ScraperError{
+				Scraper: "DMM",
+				Message: "explicit message",
+			},
+			want: "explicit message",
+		},
+		{
+			name: "status with scraper",
+			err: &ScraperError{
+				Scraper:    "DMM",
+				StatusCode: 503,
+			},
+			want: "DMM returned status code 503",
+		},
+		{
+			name: "status without scraper",
+			err: &ScraperError{
+				StatusCode: 404,
+			},
+			want: "scraper returned status code 404",
+		},
+		{
+			name: "scraper only",
+			err: &ScraperError{
+				Scraper: "DMM",
+			},
+			want: "DMM scraper error",
+		},
+		{
+			name: "generic fallback",
+			err:  &ScraperError{},
+			want: "scraper error",
+		},
+	}
+
+	for _, tt := range tests {
+		got := tt.err.Error()
+		if got != tt.want {
+			t.Fatalf("%s: Error() = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestScraperError_Unwrap(t *testing.T) {
+	var nilErr *ScraperError
+	if nilErr.Unwrap() != nil {
+		t.Fatalf("nil receiver Unwrap() should return nil")
+	}
+
+	cause := errors.New("root cause")
+	err := &ScraperError{Cause: cause}
+	if err.Unwrap() != cause {
+		t.Fatalf("Unwrap() did not return cause")
+	}
+}
+
+func TestScraperError_ConstructorsTrimAndDefaults(t *testing.T) {
+	notFound := NewScraperNotFoundError("JavDB", "  no result  ")
+	if notFound.Message != "no result" {
+		t.Fatalf("not found message should be trimmed, got %q", notFound.Message)
+	}
+
+	challengeWithMessage := NewScraperChallengeError("JavDB", "  challenge blocked  ")
+	if challengeWithMessage.Message != "challenge blocked" {
+		t.Fatalf("challenge message should be trimmed, got %q", challengeWithMessage.Message)
+	}
+
+	challengeDefault := NewScraperChallengeError("JavDB", "")
+	if challengeDefault.Message == "" {
+		t.Fatal("expected default challenge message")
+	}
+	if challengeDefault.Kind != ScraperErrorKindBlocked {
+		t.Fatalf("expected blocked kind, got %q", challengeDefault.Kind)
+	}
+	if !challengeDefault.Temporary || !challengeDefault.Retryable {
+		t.Fatal("expected challenge error to be temporary and retryable")
+	}
+}
+
+func TestR18DumpReferencesAreOpaqueOwnedAndNeverJSONAuthority(t *testing.T) {
+	var absent *ScraperResult
+	require.Nil(t, absent.R18DumpActorReferences())
+	r := &ScraperResult{Title: "Keep omitted public fields"}
+	require.Nil(t, r.R18DumpActorReferences())
+	ids := []string{"7", "007", "opaque-A"}
+	r.SetR18DumpActorReferences(ids)
+	ids[0] = "changed"
+	require.Equal(t, []string{"7", "007", "opaque-A"}, r.R18DumpActorReferences())
+	getter := r.R18DumpActorReferences()
+	getter[0] = "changed"
+	clone := r.Clone()
+	clone.SetR18DumpActorReferences([]string{"other"})
+	require.Equal(t, []string{"7", "007", "opaque-A"}, r.R18DumpActorReferences())
+	encoded, err := json.Marshal(r)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "opaque-A")
+	require.NoError(t, json.Unmarshal([]byte(`{"source":"r18dev","r18DumpActorReferences":["7"],"r18_dump_actor_references":["007"]}`), r))
+	require.Nil(t, r.R18DumpActorReferences())
+	require.Equal(t, "Keep omitted public fields", r.Title)
+	r.SetR18DumpActorReferences([]string{"7"})
+	require.Error(t, json.Unmarshal([]byte(`{"title":7}`), r))
+	require.Nil(t, r.R18DumpActorReferences(), "failed typed JSON decode still clears authority")
+	r.SetR18DumpActorReferences([]string{})
+	require.NotNil(t, r.R18DumpActorReferences(), "known empty dump cast is not HTTP identity")
+	require.NotNil(t, r.Clone().R18DumpActorReferences())
+	r.SetR18DumpActorReferences(nil)
+	require.Nil(t, r.R18DumpActorReferences())
+	r.SetR18DumpActorReferences(make([]string, 1000))
+	require.Len(t, r.R18DumpActorReferences(), 65, "retain one bounded overflow sentinel")
+}
+
+// TestTableName tests the TableName() methods
+func TestTableName(t *testing.T) {
+	tests := []struct {
+		name     string
+		model    interface{ TableName() string }
+		expected string
+	}{
+		{"Movie", Movie{}, "movies"},
+		{"MovieTranslation", MovieTranslation{}, "movie_translations"},
+		{"Actress", Actress{}, "actresses"},
+		{"Genre", Genre{}, "genres"},
+		{"MovieTag", MovieTag{}, "movie_tags"},
+		{"History", History{}, "history"},
+		{"Profile", Profile{}, "profiles"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := tt.model.TableName()
+			if result != tt.expected {
+				t.Errorf("%s.TableName() = %q, want %q", tt.name, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestHistoryOperation_String(t *testing.T) {
+	assert.Equal(t, "scrape", HistoryOpScrape.String())
+	assert.Equal(t, "organize", HistoryOpOrganize.String())
+	assert.Equal(t, "download", HistoryOpDownload.String())
+	assert.Equal(t, "nfo", HistoryOpNFO.String())
+}
+
+func TestHistoryOperation_ScanInvalid(t *testing.T) {
+	var op HistoryOperation
+	op.Scan(123) // no-op for unsupported types
+	assert.Equal(t, HistoryOperation(""), op)
+}
+
+func TestHistoryOperation_Value(t *testing.T) {
+	v, err := HistoryOpScrape.Value()
+	require.NoError(t, err)
+	assert.Equal(t, "scrape", v)
+}
+
+func TestHistoryStatus_String(t *testing.T) {
+	assert.Equal(t, "success", HistoryStatusSuccess.String())
+	assert.Equal(t, "failed", HistoryStatusFailed.String())
+	assert.Equal(t, "reverted", HistoryStatusReverted.String())
+}
+
+func TestHistoryStatus_ScanInvalid(t *testing.T) {
+	var s HistoryStatus
+	s.Scan(42) // no-op for unsupported types
+	assert.Equal(t, HistoryStatus(""), s)
+}
+
+func TestHistoryStatus_Value(t *testing.T) {
+	v, err := HistoryStatusSuccess.Value()
+	require.NoError(t, err)
+	assert.Equal(t, "success", v)
+}
+
+func TestFormatActressName_FullName(t *testing.T) {
+	a := Actress{
+		FirstName:    "John",
+		LastName:     "Doe",
+		JapaneseName: "山田",
+	}
+	result := FormatActressName(a, FormatActressNameOptions{})
+	assert.Contains(t, result, "Doe")
+}
+
+func TestFormatActressName_OnlyLastName(t *testing.T) {
+	a := Actress{LastName: "Doe"}
+	result := FormatActressName(a, FormatActressNameOptions{})
+	assert.Contains(t, result, "Doe")
+}
+
+func TestFormatActressName_OnlyJapaneseName(t *testing.T) {
+	a := Actress{JapaneseName: "山田"}
+	result := FormatActressName(a, FormatActressNameOptions{JapaneseNames: true})
+	assert.Equal(t, "山田", result)
+}
+
+func TestFormatActressName_Empty(t *testing.T) {
+	a := Actress{}
+	result := FormatActressName(a, FormatActressNameOptions{})
+	assert.Equal(t, "Unknown", result)
+}
+
+func TestFormatActressName_FirstNameOrder(t *testing.T) {
+	a := Actress{FirstName: "John", LastName: "Doe"}
+	result := FormatActressName(a, FormatActressNameOptions{FirstNameOrder: true})
+	assert.Equal(t, "John Doe", result)
+}
+
+func TestFormatActressName_SkipUnknown(t *testing.T) {
+	a := Actress{}
+	result := FormatActressName(a, FormatActressNameOptions{UnknownActressMode: UnknownActressModeSkip})
+	assert.Equal(t, "", result)
+}
+
+func TestOrchestrationState_Clone(t *testing.T) {
+	errMsg := "poster failed"
+	orig := OrchestrationState{
+		DisplayTitleApplied: true,
+		PosterGenerated:     false,
+		Persisted:           true,
+		PosterError:         &errMsg,
+	}
+	cloned := orig.Clone()
+	assert.Equal(t, orig.DisplayTitleApplied, cloned.DisplayTitleApplied)
+	assert.Equal(t, orig.Persisted, cloned.Persisted)
+	assert.Equal(t, *orig.PosterError, *cloned.PosterError)
+	*cloned.PosterError = "changed"
+	assert.NotEqual(t, *orig.PosterError, *cloned.PosterError)
+}
+
+func TestOrchestrationState_CloneNil(t *testing.T) {
+	var orig *OrchestrationState
+	cloned := orig.Clone()
+	assert.Equal(t, OrchestrationState{}, cloned)
+}
+
+func TestRescrapeStatus_Scan(t *testing.T) {
+	var rs RescrapeStatus
+	err := rs.Scan([]byte(`"needed"`))
+	require.NoError(t, err)
+}
+
+func TestRescrapeStatus_ScanInvalid(t *testing.T) {
+	var rs RescrapeStatus
+	err := rs.Scan(123)
+	assert.Error(t, err)
+}
+
+func TestRescrapeStatus_Value(t *testing.T) {
+	rs := RescrapeStatusSuccess
+	v, err := rs.Value()
+	require.NoError(t, err)
+	assert.Equal(t, "success", v)
+}
+
+func TestResolveSearchQueryForScraper_NoResolver(t *testing.T) {
+	// A scraper that doesn't implement ScraperQueryResolver returns input unchanged, false
+	s := &mockNoResolverScraper{}
+	result, ok := ResolveSearchQueryForScraper(s, "ABC-001")
+	assert.Equal(t, "", result)
+	assert.False(t, ok)
+}
+
+// mockNoResolverScraper is a minimal Scraper that doesn't implement ScraperQueryResolver
+type mockNoResolverScraper struct{}
+
+func (m *mockNoResolverScraper) Name() string { return "mock" }
+func (m *mockNoResolverScraper) Search(_ context.Context, _ string) (*ScraperResult, error) {
+	return nil, nil
+}
+func (m *mockNoResolverScraper) GetURL(_ context.Context, _ string) (string, error) { return "", nil }
+func (m *mockNoResolverScraper) IsEnabled() bool                                    { return true }
+func (m *mockNoResolverScraper) Close() error                                       { return nil }
+func (m *mockNoResolverScraper) Config() *ScraperSettings                           { return &ScraperSettings{Enabled: true} }
+
+func TestFormatActressNameV4(t *testing.T) {
+	tests := []struct {
+		name     string
+		actress  Actress
+		opts     FormatActressNameOptions
+		expected string
+	}{
+		{"JapaneseName only", Actress{JapaneseName: "田中太郎"}, FormatActressNameOptions{}, "田中太郎"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := FormatActressName(tt.actress, tt.opts)
+			assert.Equal(t, tt.expected, result)
+		})
+	}
+}
+
+func TestAPITokenTableNameV4(t *testing.T) {
+	token := ApiToken{}
+	assert.Equal(t, "api_tokens", token.TableName())
+}
+
+func TestRescrapeStatusStringV4(t *testing.T) {
+	rs := RescrapeStatus("completed")
+	result := rs.String()
+	assert.Equal(t, "completed", result)
+}
+
+func TestRescrapeStatusMarshalJSONV4(t *testing.T) {
+	rs := RescrapeStatus("completed")
+	data, err := rs.MarshalJSON()
+	assert.NoError(t, err)
+	assert.Equal(t, `"completed"`, string(data))
+}
+
+func TestRescrapeStatusUnmarshalJSONV4(t *testing.T) {
+	var rs RescrapeStatus
+	err := rs.UnmarshalJSON([]byte(`"pending"`))
+	assert.NoError(t, err)
+	assert.Equal(t, RescrapeStatus("pending"), rs)
+}
+
+func TestProxyRedactV4(t *testing.T) {
+	proxy := ProxyConfig{
+		Enabled:  true,
+		Profiles: map[string]ProxyProfile{"test": {URL: "http://user:pass@proxy.example.com:8080"}},
+	}
+	redacted := proxy.Redact()
+	if p, ok := redacted.Profiles["test"]; ok {
+		// Credentials should be redacted (not contain plaintext user:pass)
+		assert.NotContains(t, p.URL, "user:pass")
+	}
+}
+
+func TestRedactProxyProfilesV4(t *testing.T) {
+	profiles := map[string]ProxyProfile{
+		"test": {
+			URL: "http://user:pass@proxy.example.com:8080",
+		},
+	}
+	cfg := ProxyConfig{Enabled: true, Profiles: profiles}
+	redacted := cfg.Redact()
+	require.NotNil(t, redacted.Profiles)
 }

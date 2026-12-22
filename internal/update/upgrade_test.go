@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,7 +16,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/system"
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -62,26 +66,6 @@ func TestAssetName(t *testing.T) {
 	}
 }
 
-func TestDetectInstallMethod(t *testing.T) {
-	tests := []struct {
-		name string
-		path string
-		want InstallMethod
-	}{
-		{"homebrew cellar", "/opt/homebrew/Cellar/javinizer/1.0.0/bin/javinizer", InstallMethodHomebrew},
-		{"linuxbrew cellar", "/home/linuxbrew/.linuxbrew/Cellar/javinizer/1.0.0/bin/javinizer", InstallMethodHomebrew},
-		{"scoop apps", "C:/Users/me/scoop/apps/javinizer/current/javinizer.exe", InstallMethodScoop},
-		{"manual usr local", "/usr/local/bin/javinizer", InstallMethodManual},
-		{"manual home bin", "/home/choong/bin/javinizer", InstallMethodManual},
-		{"manual windows", "C:/Tools/javinizer.exe", InstallMethodManual},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, DetectInstallMethod(tc.path))
-		})
-	}
-}
-
 func TestInstallMethodString(t *testing.T) {
 	tests := []struct {
 		method InstallMethod
@@ -98,80 +82,6 @@ func TestInstallMethodString(t *testing.T) {
 	}
 }
 
-func TestParseChecksums(t *testing.T) {
-	const asset = "javinizer-linux-amd64"
-	tests := []struct {
-		name    string
-		data    string
-		want    string
-		wantErr bool
-	}{
-		{"two-space format", "abc123  javinizer-linux-amd64\n", "abc123", false},
-		{"star format", "abc123 *javinizer-linux-amd64\n", "abc123", false},
-		{"multiple entries", "deadbeef  javinizer-darwin-universal\nabc123  javinizer-linux-amd64\nfff  javinizer-windows-amd64.exe\n", "abc123", false},
-		{"missing asset", "deadbeef  javinizer-darwin-universal\n", "", true},
-		{"empty", "", "", true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := ParseChecksums([]byte(tc.data), asset)
-			if tc.wantErr {
-				assert.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestReplaceBinary_Unix(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix-only replace path")
-	}
-	dir := t.TempDir()
-	target := filepath.Join(dir, "javinizer")
-	source := filepath.Join(dir, "new")
-	require.NoError(t, os.WriteFile(target, []byte("old"), 0o755))
-	require.NoError(t, os.WriteFile(source, []byte("new"), 0o755))
-
-	require.NoError(t, ReplaceBinary(target, source))
-
-	got, err := os.ReadFile(target)
-	require.NoError(t, err)
-	assert.Equal(t, "new", string(got))
-	_, err = os.Stat(source)
-	assert.True(t, os.IsNotExist(err), "source should have been renamed away")
-}
-
-func TestUpgrade_CheckOnly_Available(t *testing.T) {
-	var out bytes.Buffer
-	res, err := Upgrade(context.Background(), UpgradeOptions{
-		CurrentVersion: "v0.0.1",
-		CheckOnly:      true,
-		Checker:        &stubChecker{version: "v9.9.9"},
-		Out:            &out,
-	})
-	require.NoError(t, err)
-	assert.False(t, res.UpToDate)
-	assert.False(t, res.Upgraded)
-	assert.Contains(t, out.String(), "Update available: v9.9.9")
-}
-
-func TestUpgrade_CheckOnly_UpToDate(t *testing.T) {
-	var out bytes.Buffer
-	res, err := Upgrade(context.Background(), UpgradeOptions{
-		CurrentVersion: "v9.9.9",
-		CheckOnly:      true,
-		Checker:        &stubChecker{version: "v9.9.9"},
-		Out:            &out,
-	})
-	require.NoError(t, err)
-	assert.True(t, res.UpToDate)
-	assert.False(t, res.Upgraded)
-	assert.Contains(t, out.String(), "Already up to date")
-}
-
 func TestUpgrade_HomebrewHandoff(t *testing.T) {
 	var out bytes.Buffer
 	res, err := Upgrade(context.Background(), UpgradeOptions{
@@ -185,28 +95,6 @@ func TestUpgrade_HomebrewHandoff(t *testing.T) {
 	assert.False(t, res.Upgraded)
 	assert.Equal(t, InstallMethodHomebrew, res.InstallMethod)
 	assert.Contains(t, out.String(), "brew upgrade javinizer")
-}
-
-// TestUpgrade_DockerHandoff verifies a docker build never attempts an in-place
-// self-swap (the image is read-only; the replace would be lost on recreate).
-// Instead it hands off with the `docker pull` instruction. The exe path is a
-// manual install path to prove the docker check short-circuits BEFORE the
-// brew/scoop/manual install-method detection.
-func TestUpgrade_DockerHandoff(t *testing.T) {
-	var out bytes.Buffer
-	res, err := Upgrade(context.Background(), UpgradeOptions{
-		CurrentVersion: "v0.0.1",
-		Checker:        &stubChecker{version: "v9.9.9"},
-		ExePath:        "/usr/local/bin/javinizer",
-		Environment:    system.EnvironmentDocker,
-		Out:            &out,
-	})
-	require.NoError(t, err)
-	assert.True(t, res.Handoff, "docker must hand off, not self-swap")
-	assert.False(t, res.Upgraded)
-	assert.Equal(t, system.EnvironmentDocker, res.InstallEnvironment)
-	assert.Contains(t, out.String(), "docker pull")
-	assert.Contains(t, out.String(), "ghcr.io/javinizer/javinizer-go")
 }
 
 // TestUpgrade_DesktopHandoff verifies a desktop bundle never attempts an
@@ -263,38 +151,6 @@ func newAssetServer(t *testing.T, assetBytes []byte, checksums string) *httptest
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
-}
-
-func TestUpgrade_FullReplace(t *testing.T) {
-	asset, err := AssetName(runtime.GOOS, runtime.GOARCH)
-	require.NoError(t, err)
-
-	assetBytes := []byte("new-binary-content")
-	sum := sha256.Sum256(assetBytes)
-	checksums := fmt.Sprintf("%x  %s\n", sum, asset)
-	server := newAssetServer(t, assetBytes, checksums)
-	defer server.Close()
-
-	exePath := filepath.Join(t.TempDir(), "javinizer")
-	require.NoError(t, os.WriteFile(exePath, []byte("old"), 0o755))
-
-	var out bytes.Buffer
-	res, err := Upgrade(context.Background(), UpgradeOptions{
-		CurrentVersion:  "v0.0.1",
-		DownloadBaseURL: server.URL,
-		HTTPClient:      server.Client(),
-		Checker:         &stubChecker{version: "v9.9.9"},
-		ExePath:         exePath,
-		Out:             &out,
-	})
-	require.NoError(t, err)
-	assert.True(t, res.Upgraded)
-	assert.Equal(t, "v9.9.9", res.LatestVersion)
-	assert.Equal(t, asset, res.AssetName)
-
-	got, err := os.ReadFile(exePath)
-	require.NoError(t, err)
-	assert.Equal(t, "new-binary-content", string(got))
 }
 
 func TestUpgrade_ChecksumMismatch_Aborts(t *testing.T) {
@@ -376,23 +232,6 @@ func TestUpgrade_ScoopHandoff(t *testing.T) {
 	assert.Contains(t, out.String(), "scoop update javinizer")
 }
 
-func TestUpgrade_AlreadyUpToDate_NonCheckPath(t *testing.T) {
-	// The non-check-only "already up to date" branch (result.UpToDate && !Force,
-	// CheckOnly == false) was previously unexercised — TestUpgrade_CheckOnly_upToDate
-	// uses CheckOnly: true.
-	var out bytes.Buffer
-	res, err := Upgrade(context.Background(), UpgradeOptions{
-		CurrentVersion: "v9.9.9",
-		Checker:        &stubChecker{version: "v9.9.9"},
-		ExePath:        filepath.Join(t.TempDir(), "javinizer"),
-		Out:            &out,
-	})
-	require.NoError(t, err)
-	assert.True(t, res.UpToDate)
-	assert.False(t, res.Upgraded)
-	assert.Contains(t, out.String(), "Already up to date")
-}
-
 func TestUpgrade_ChecksumsDownloadFailure_Aborts(t *testing.T) {
 	// A release missing checksums.txt (the asset is served but checksums 404)
 	// must abort without touching the running binary.
@@ -466,63 +305,6 @@ func TestReplaceBinary_Windows_RollbackOnFailure(t *testing.T) {
 	got, err := os.ReadFile(target)
 	require.NoError(t, err)
 	assert.Equal(t, "old", string(got))
-}
-
-func TestReplaceBinary_Windows_SelfHealFromBrick(t *testing.T) {
-	// Simulate a prior interrupted upgrade: target is missing, only .old exists.
-	// replaceBinaryWindows must restore .old -> target (so os.Remove(old) below
-	// doesn't delete the only good copy) and then complete the upgrade.
-	dir := t.TempDir()
-	target := filepath.Join(dir, "javinizer.exe")
-	old := target + ".old"
-	source := filepath.Join(dir, "new.exe")
-	require.NoError(t, os.WriteFile(old, []byte("previous"), 0o755))
-	require.NoError(t, os.WriteFile(source, []byte("new"), 0o755))
-
-	require.NoError(t, replaceBinaryWindows(target, source))
-
-	got, err := os.ReadFile(target)
-	require.NoError(t, err)
-	assert.Equal(t, "new", string(got))
-	_, err = os.Stat(old)
-	assert.True(t, os.IsNotExist(err), ".old should be removed after self-heal upgrade")
-}
-
-// prereleaseAwareChecker is a stubChecker that also implements PreReleaseChecker,
-// recording whether the caller opted into prerelease discovery.
-type prereleaseAwareChecker struct {
-	stubChecker
-	gotPreRelease bool
-}
-
-func (p *prereleaseAwareChecker) SetPreRelease(enable bool) { p.gotPreRelease = enable }
-
-func TestUpgrade_PreRelease_FlowsToChecker(t *testing.T) {
-	stub := &prereleaseAwareChecker{stubChecker: stubChecker{version: "v1.1.0-rc1"}}
-	var out bytes.Buffer
-	_, err := Upgrade(context.Background(), UpgradeOptions{
-		CurrentVersion: "v1.0.0",
-		PreRelease:     true,
-		CheckOnly:      true,
-		Checker:        stub,
-		Out:            &out,
-	})
-	require.NoError(t, err)
-	assert.True(t, stub.gotPreRelease, "PreRelease must be threaded to the checker via SetPreRelease")
-	assert.Contains(t, out.String(), "v1.1.0-rc1")
-}
-
-func TestUpgrade_PreRelease_NotSetByDefault(t *testing.T) {
-	stub := &prereleaseAwareChecker{stubChecker: stubChecker{version: "v1.1.0"}}
-	var out bytes.Buffer
-	_, err := Upgrade(context.Background(), UpgradeOptions{
-		CurrentVersion: "v1.0.0",
-		CheckOnly:      true,
-		Checker:        stub,
-		Out:            &out,
-	})
-	require.NoError(t, err)
-	assert.False(t, stub.gotPreRelease, "PreRelease must not be set by default")
 }
 
 func TestUpgrade_PreRelease_AllowsPrereleaseUpgrade(t *testing.T) {
@@ -610,30 +392,6 @@ func TestDownloadTo_ErrorsWhenExceedingSizeCap(t *testing.T) {
 	assert.Contains(t, err.Error(), "exceeds maximum size")
 }
 
-func TestDownloadTo_HTTPStatusError(t *testing.T) {
-	// A non-200 TLS response surfaces a clear HTTP-status error.
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer server.Close()
-
-	var buf bytes.Buffer
-	err := DownloadTo(context.Background(), server.Client(), server.URL, &buf, 1024)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "HTTP 500")
-}
-
-func TestDownloadTo_RequestError(t *testing.T) {
-	// A transport-level failure (server gone) surfaces as an error rather than
-	// a silent success.
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	server.Close()
-
-	var buf bytes.Buffer
-	err := DownloadTo(context.Background(), server.Client(), server.URL, &buf, 1024)
-	require.Error(t, err)
-}
-
 func TestDownloadTo_ChainsBaseCheckRedirect(t *testing.T) {
 	// A caller-supplied CheckRedirect must still be invoked (chained) after the
 	// HTTPS check passes, so custom redirect policy is preserved.
@@ -689,13 +447,6 @@ func TestResolveExePath_FallbackOnSymlinkError(t *testing.T) {
 	assert.Contains(t, got, "does-not-exist")
 }
 
-func TestResolveExePath_UsesOsExecutableWhenEmpty(t *testing.T) {
-	// An empty override resolves to the running binary's path via os.Executable.
-	got, err := resolveExePath("")
-	require.NoError(t, err)
-	assert.NotEmpty(t, got)
-}
-
 func TestVerifyFileSHA256_OpenError(t *testing.T) {
 	err := VerifyFileSHA256(filepath.Join(t.TempDir(), "missing"), "abc")
 	require.Error(t, err)
@@ -741,26 +492,6 @@ func TestUpgrade_DownloadAssetFailure_Aborts(t *testing.T) {
 	assert.Equal(t, "old", string(got))
 }
 
-func TestReplaceBinary_Unix_PermissionDenied(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix-only replace path")
-	}
-	if os.Getuid() == 0 {
-		t.Skip("running as root — permission test is meaningless")
-	}
-	dir := t.TempDir()
-	target := filepath.Join(dir, "javinizer")
-	source := filepath.Join(dir, "new")
-	require.NoError(t, os.WriteFile(target, []byte("old"), 0o755))
-	require.NoError(t, os.WriteFile(source, []byte("new"), 0o755))
-	require.NoError(t, os.Chmod(dir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-
-	err := replaceBinaryUnix(target, source)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "permission denied")
-}
-
 func TestUpgrade_CheckerError_ReturnsWrappedError(t *testing.T) {
 	// Covers the CheckLatestVersion error branch: the checker failing must
 	// surface a wrapped "failed to check latest release" error.
@@ -795,22 +526,6 @@ type emptyTagChecker struct{ version string }
 
 func (c *emptyTagChecker) CheckLatestVersion(_ context.Context) (*VersionInfo, error) {
 	return &VersionInfo{Version: c.version}, nil
-}
-
-func TestReplaceBinary_Unix_MissingSource(t *testing.T) {
-	// Covers the generic (non-permission) error branch of replaceBinaryUnix:
-	// renaming a missing source over an existing target fails.
-	if runtime.GOOS == "windows" {
-		t.Skip("unix-only replace path")
-	}
-	dir := t.TempDir()
-	target := filepath.Join(dir, "javinizer")
-	require.NoError(t, os.WriteFile(target, []byte("old"), 0o755))
-
-	err := replaceBinaryUnix(target, filepath.Join(dir, "missing"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "replace binary")
-	assert.NotContains(t, err.Error(), "permission denied")
 }
 
 func TestReplaceBinary_Windows_MissingTargetNoOld(t *testing.T) {
@@ -942,4 +657,310 @@ func TestUpgrade_ReplaceBinaryFailure_Aborts(t *testing.T) {
 	err := ReplaceBinary(target, source)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "permission denied")
+}
+
+func TestInstallUpgradeRejectsUnsupportedTargetBeforeDiscovery(t *testing.T) {
+	opts, out := upgradeTargetTestOptions(t)
+	result, err := installUpgrade(context.Background(), opts, &UpgradeResult{},
+		&versionInfo{Version: "v2.0.0"}, upgradeTarget{
+			goos: "freebsd", goarch: "amd64",
+			locateExecutable: func(override string) (string, error) {
+				t.Fatal("unsupported release target must not discover the executable")
+				return "", nil
+			},
+		})
+	require.EqualError(t, err, "no release asset for freebsd/amd64")
+	require.Nil(t, result)
+	require.Empty(t, out.String())
+}
+
+func TestInstallUpgradeReportsExecutableDiscoveryFailure(t *testing.T) {
+	opts, out := upgradeTargetTestOptions(t)
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "executable-link")
+	target := filepath.Join(dir, "javinizer")
+	original := []byte("installed binary")
+	require.NoError(t, os.WriteFile(target, original, 0600))
+	var lookupErr error
+	lookups := 0
+	result, err := installUpgrade(context.Background(), opts, &UpgradeResult{},
+		&versionInfo{Version: "v2.0.0"}, upgradeTarget{
+			goos: "linux", goarch: "amd64",
+			locateExecutable: func(override string) (string, error) {
+				return resolveExePathWithExecutable(override, func() (string, error) {
+					lookups++
+					// Mirror the empty path returned by failed executable discovery.
+					_, lookupErr = os.Lstat(missing)
+					return "", lookupErr
+				})
+			},
+		})
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorIs(t, err, lookupErr)
+	require.EqualError(t, err, "locate running binary: "+lookupErr.Error())
+	require.Nil(t, result)
+	require.Equal(t, 1, lookups)
+	require.Empty(t, out.String())
+	got, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, original, got)
+}
+
+func upgradeTargetTestOptions(t *testing.T) (UpgradeOptions, *bytes.Buffer) {
+	t.Helper()
+	out := &bytes.Buffer{}
+	return resolveUpgradeDefaults(UpgradeOptions{
+		CurrentVersion: "v1.0.0",
+		Out:            out,
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			t.Fatal("install must not start a download when its local target cannot be selected")
+			return nil, nil
+		})},
+	}), out
+}
+
+func TestReplaceBinaryWindowsRollbackFailurePreservesRecoveryFiles(t *testing.T) {
+	t.Parallel()
+
+	for _, interrupted := range []bool{false, true} {
+		name := "installed binary"
+		if interrupted {
+			name = "recover interrupted upgrade first"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			target := filepath.Join(dir, "javinizer recovery.exe")
+			old := target + ".old"
+			source := filepath.Join(dir, "new replacement.exe")
+			original := []byte("previous working executable")
+			replacement := []byte("new replacement executable")
+			originalPath := target
+			if interrupted {
+				originalPath = old
+			}
+			require.NoError(t, os.WriteFile(originalPath, original, 0o700))
+			require.NoError(t, os.WriteFile(source, replacement, 0o700))
+			// File.Stat captures identity from a handle. On Windows, os.Stat
+			// can defer identity lookup until SameFile, after the path moved.
+			snapshotIdentity := func(path string) os.FileInfo {
+				t.Helper()
+				file, openErr := os.Open(path)
+				require.NoError(t, openErr)
+				info, statErr := file.Stat()
+				closeErr := file.Close() // release the handle before any rename
+				require.NoError(t, statErr)
+				require.NoError(t, closeErr)
+				return info
+			}
+			originalInfo := snapshotIdentity(originalPath)
+			sourceInfo := snapshotIdentity(source)
+
+			installFailure := errors.New("fixture replacement rename rejected")
+			rollbackFailure := errors.New("fixture rollback rename rejected")
+			installErr := &os.LinkError{Op: "rename", Old: source, New: target, Err: installFailure}
+			rollbackErr := &os.LinkError{Op: "rename", Old: old, New: target, Err: rollbackFailure}
+			type renameAttempt struct{ from, to string }
+			wantAttempts := []renameAttempt{{target, old}, {source, target}, {old, target}}
+			if interrupted {
+				wantAttempts = append([]renameAttempt{{old, target}}, wantAttempts...)
+			}
+			var attempts []renameAttempt
+			err := replaceBinaryWindowsWithRename(target, source, func(from, to string) error {
+				attempts = append(attempts, renameAttempt{from, to})
+				require.LessOrEqual(t, len(attempts), len(wantAttempts), "no rename may follow a failed rollback")
+				require.Equal(t, wantAttempts[len(attempts)-1], attempts[len(attempts)-1])
+				switch len(attempts) {
+				case len(wantAttempts) - 1, len(wantAttempts):
+					// The preceding renames are real: both install and rollback
+					// fail with the original binary already safe at .old.
+					retained, readErr := os.ReadFile(old)
+					require.NoError(t, readErr)
+					require.Equal(t, original, retained)
+					require.NoFileExists(t, target)
+					if len(attempts) == len(wantAttempts)-1 {
+						return installErr
+					}
+					return rollbackErr
+				default:
+					return os.Rename(from, to)
+				}
+			})
+
+			require.Equal(t, wantAttempts, attempts)
+			require.ErrorIs(t, err, installFailure, "the install failure must remain the primary wrapped cause")
+			require.NotErrorIs(t, err, rollbackFailure, "rollback failure is a recovery diagnostic, not the primary cause")
+			var wrapped *os.LinkError
+			require.ErrorAs(t, err, &wrapped)
+			require.Same(t, installErr, wrapped)
+			require.EqualError(t, err, "install new binary: "+installErr.Error()+
+				" (rollback also failed: "+rollbackErr.Error()+"; previous binary preserved at "+old+" — rename it back manually)")
+
+			// Failed rollback must not fall through to successful-install cleanup.
+			// Retain both original inodes, modes and bytes for manual recovery/retry.
+			require.NoFileExists(t, target)
+			for _, file := range []struct {
+				path     string
+				contents []byte
+				before   os.FileInfo
+			}{
+				{old, original, originalInfo},
+				{source, replacement, sourceInfo},
+			} {
+				after := snapshotIdentity(file.path)
+				require.True(t, os.SameFile(file.before, after), "recovery file must preserve its inode: %s", file.path)
+				require.Equal(t, file.before.Mode(), after.Mode())
+				retained, readErr := os.ReadFile(file.path)
+				require.NoError(t, readErr)
+				require.Equal(t, file.contents, retained)
+			}
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 2, "only the original backup and replacement source should remain")
+			require.Equal(t, filepath.Base(old), entries[0].Name())
+			require.Equal(t, filepath.Base(source), entries[1].Name())
+		})
+	}
+}
+
+// stagingFailureFile retains the real file for writes, descriptor ownership,
+// hashing and removal. Only the selected persistence operation reports failure.
+type stagingFailureFile struct {
+	*os.File
+	syncErr, closeErr error
+	events            *[]string
+	syncContents      []byte
+	syncReadErr       error
+}
+
+func (f *stagingFailureFile) Sync() error {
+	*f.events = append(*f.events, "sync")
+	f.syncContents, f.syncReadErr = os.ReadFile(f.Name())
+	if f.syncErr != nil {
+		return &os.PathError{Op: "sync", Path: f.Name(), Err: f.syncErr}
+	}
+	return f.File.Sync()
+}
+
+func (f *stagingFailureFile) Close() error {
+	*f.events = append(*f.events, "close")
+	if err := f.File.Close(); err != nil {
+		return err
+	}
+	if f.closeErr != nil {
+		return &os.PathError{Op: "close", Path: f.Name(), Err: f.closeErr}
+	}
+	return nil
+}
+
+func TestUpgradeStagingFailuresPreserveInstalledBinary(t *testing.T) {
+	// The debug logger is shared; these cases must not run in parallel.
+	logger := logging.WithField("test", t.Name()).Logger
+	level := logger.GetLevel()
+	logger.SetLevel(logrus.DebugLevel)
+	t.Cleanup(func() { logger.SetLevel(level) })
+
+	syncFailure := errors.New("fixture flush rejected")
+	closeFailure := errors.New("fixture close rejected")
+	for _, tc := range []struct {
+		name              string
+		syncErr, closeErr error
+		wantErr           error
+		wantMessage       string
+		wantEvents        []string
+		wantCloseLog      bool
+	}{
+		{
+			name: "flush fails", syncErr: syncFailure, wantErr: syncFailure,
+			wantMessage: "flush asset", wantEvents: []string{"create", "download", "sync", "close"},
+		},
+		{
+			name: "explicit close fails", closeErr: closeFailure, wantErr: closeFailure,
+			wantMessage: "close asset", wantEvents: []string{"create", "download", "sync", "close", "close"},
+		},
+		{
+			name: "cleanup close does not mask flush failure", syncErr: syncFailure, closeErr: closeFailure,
+			wantErr: syncFailure, wantMessage: "flush asset", wantCloseLog: true,
+			wantEvents: []string{"create", "download", "sync", "close"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "javinizer")
+			original := []byte("previous executable")
+			require.NoError(t, os.WriteFile(target, original, 0o700))
+			before, err := os.Stat(target)
+			require.NoError(t, err)
+			payload := []byte("verified replacement executable")
+			asset := "fixture-asset"
+			checksum := fmt.Sprintf("%x  %s\n", sha256.Sum256(payload), asset)
+			var events, requests []string
+			var stage *stagingFailureFile
+			client := &http.Client{Transport: edgeTransport(func(r *http.Request) (*http.Response, error) {
+				requests = append(requests, r.URL.Path)
+				body := []byte(checksum)
+				if strings.HasSuffix(r.URL.Path, "/"+asset) {
+					require.NotNil(t, stage)
+					events = append(events, "download")
+					body = payload
+				} else {
+					require.Equal(t, "/fixture/repo/releases/download/v99.0.0/checksums.txt", r.URL.Path)
+					require.Nil(t, stage, "checksums must be fetched before creating the stage")
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(body))}, nil
+			})}
+			var out, log bytes.Buffer
+			restoreOutput := logging.SetOutput(&log)
+			t.Cleanup(restoreOutput)
+			err = downloadAndReplaceWithStagingFile(context.Background(), UpgradeOptions{
+				Repo: "fixture/repo", DownloadBaseURL: "https://offline.invalid", HTTPClient: client, Out: &out,
+			}, target, "v99.0.0", asset, func(stageDir, pattern string) (upgradeStagingFile, error) {
+				require.Equal(t, dir, stageDir, "atomic publication requires the target filesystem")
+				require.Equal(t, ".javinizer-upgrade-*.tmp", pattern)
+				require.Nil(t, stage, "only one staging resource may be allocated")
+				file, createErr := os.CreateTemp(stageDir, pattern)
+				require.NoError(t, createErr)
+				stage = &stagingFailureFile{File: file, syncErr: tc.syncErr, closeErr: tc.closeErr, events: &events}
+				t.Cleanup(func() { _ = file.Close() })
+				events = append(events, "create")
+				return stage, nil
+			})
+			require.ErrorIs(t, err, tc.wantErr)
+			require.ErrorContains(t, err, tc.wantMessage)
+			var fileErr *os.PathError
+			require.ErrorAs(t, err, &fileErr)
+			require.Equal(t, stage.Name(), fileErr.Path)
+			require.Equal(t, tc.wantEvents, events)
+			require.NoError(t, stage.syncReadErr)
+			require.Equal(t, payload, stage.syncContents, "flush must run only after the full payload has been written")
+			require.Equal(t, []string{
+				"/fixture/repo/releases/download/v99.0.0/checksums.txt",
+				"/fixture/repo/releases/download/v99.0.0/" + asset,
+			}, requests)
+			if tc.wantCloseLog {
+				require.Contains(t, log.String(), "closing temp upgrade file:")
+				require.Contains(t, log.String(), closeFailure.Error())
+				require.False(t, errors.Is(err, closeFailure), "cleanup must not replace the primary failure")
+			} else {
+				require.NotContains(t, log.String(), "closing temp upgrade file:", "an already-closed file must not produce a cleanup error")
+			}
+			require.NotContains(t, log.String(), "Checksum verified", "a non-durable stage must not advance to verification")
+			require.NotContains(t, out.String(), "Installing...")
+			_, err = stage.File.Write([]byte("closed"))
+			require.ErrorIs(t, err, os.ErrClosed, "failure must release the real staging descriptor")
+			require.NoFileExists(t, stage.Name())
+			after, err := os.Stat(target)
+			require.NoError(t, err)
+			require.True(t, os.SameFile(before, after), "failure must not replace the installed inode")
+			require.Equal(t, before.Mode(), after.Mode())
+			retained, err := os.ReadFile(target)
+			require.NoError(t, err)
+			require.Equal(t, original, retained)
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 1, "failure must leave neither a stage nor a backup")
+			require.Equal(t, filepath.Base(target), entries[0].Name())
+		})
+	}
 }

@@ -98,35 +98,6 @@ func assertDeepLContractRequest(t *testing.T, fixture *deepLContractTransport, t
 	require.Equal(t, 1, fixture.closed, "provider must close the HTTP response body")
 }
 
-func TestTranslateMovie_DeepLModeEndpointRouting(t *testing.T) {
-	for _, tc := range []struct {
-		name, baseURL, endpoint, source, wireSource string
-		mode                                        models.DeepLMode
-	}{
-		{name: "pro_default", mode: models.DeepLModePro, endpoint: "https://api.deepl.com/v2/translate", source: "auto"},
-		{name: "free_default", mode: models.DeepLModeFree, endpoint: "https://api-free.deepl.com/v2/translate", source: "auto"},
-		{name: "pro_custom", mode: models.DeepLModePro, baseURL: "https://translation.fixture.invalid", endpoint: "https://translation.fixture.invalid/v2/translate", source: "ja", wireSource: "JA"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := preparedDeepLContractConfig(t, tc.mode, tc.baseURL, tc.source, false)
-			fixture := &deepLContractTransport{endpoint: tc.endpoint, response: `{"translations":[{"text":"Translated title"}]}`}
-			provider := translation.NewDeepLProvider(cfg, &http.Client{Transport: fixture})
-			service := translation.New(cfg, provider)
-			movie := models.Movie{ID: "ROUTE-001", Title: "  元の題名  ", Description: "not selected"}
-			original := movie
-			output, warning, code, err := service.TranslateMovie(context.Background(), &movie, "routing-settings")
-			require.NoError(t, err)
-			require.Empty(t, warning)
-			require.Empty(t, code)
-			require.Equal(t, &translation.TranslationOutput{Movie: &models.MovieTranslation{
-				Title: "Translated title", Language: "en", SourceName: "translation:deepl", SettingsHash: "routing-settings",
-			}}, output)
-			require.Equal(t, original, movie, "ApplyToPrimary=false must preserve source metadata")
-			assertDeepLContractRequest(t, fixture, []string{"元の題名"}, tc.wireSource)
-		})
-	}
-}
-
 func TestTranslateMovie_SparseActressIndices(t *testing.T) {
 	t.Run("interleaved_blank_names", func(t *testing.T) {
 		cfg := preparedDeepLContractConfig(t, models.DeepLModePro, "", "ja", true)

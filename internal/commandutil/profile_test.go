@@ -12,9 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/profile"
@@ -22,6 +19,9 @@ import (
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/testutil"
 	"github.com/javinizer/javinizer-go/internal/workflow"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func boolPtrTest(v bool) *bool           { return &v }
@@ -325,99 +325,6 @@ func TestRunBatchCommand_ProfileDefaultsAndCLIOverrides(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 	assert.Equal(t, prof.ID, jobs[0].ProfileID)
-}
-
-func TestRunBatchCommand_SplitScrapeAndOrganizeProfiles(t *testing.T) {
-	root := t.TempDir()
-	srcDir := filepath.Join(root, "src")
-	scrapeDst := filepath.Join(root, "scrape-dst")
-	orgDst := filepath.Join(root, "org-dst")
-	require.NoError(t, os.MkdirAll(srcDir, 0o755))
-	require.NoError(t, os.MkdirAll(scrapeDst, 0o755))
-	require.NoError(t, os.MkdirAll(orgDst, 0o755))
-	testutil.CreateTestVideoFile(t, srcDir, "GOOD-202.mp4")
-
-	configPath, cfg, db, imageData := setupProfileBatchEnv(t, true, nil)
-
-	scrapeProf := seedCLIProfile(t, db, &profile.Profile{
-		ID:             "prof-scrape",
-		Slug:           "scrape-only",
-		Name:           "Scrape Phase",
-		SourceDir:      srcDir,
-		DestinationDir: scrapeDst,
-		Overrides: profile.ProfileOverrides{
-			Scrapers: &profile.ScrapersOverride{
-				Priority: strSliceTest("libredmm"),
-			},
-			Metadata: &profile.MetadataOverride{
-				NFO: &profile.NFOOverride{
-					Enabled:          boolPtrTest(false),
-					FilenameTemplate: strPtrTest("<ID>.scrape.nfo"),
-				},
-			},
-			Output: &profile.OutputOverride{
-				FolderFormat:        strPtrTest("<ID> [SCRAPE]"),
-				MoveFiles:           boolPtrTest(true),
-				DownloadExtrafanart: boolPtrTest(false),
-			},
-		},
-	})
-
-	seedCLIProfile(t, db, &profile.Profile{
-		ID:             "prof-org",
-		Slug:           "org-phase",
-		Name:           "Organize Phase",
-		DestinationDir: orgDst,
-		Overrides: profile.ProfileOverrides{
-			Metadata: &profile.MetadataOverride{
-				NFO: &profile.NFOOverride{
-					Enabled:          boolPtrTest(true),
-					FilenameTemplate: strPtrTest("<ID>.organized.nfo"),
-				},
-			},
-			Output: &profile.OutputOverride{
-				FolderFormat:        strPtrTest("<ID> [ORGANIZED]"),
-				MoveFiles:           boolPtrTest(false),
-				DownloadExtrafanart: boolPtrTest(true),
-			},
-		},
-	})
-
-	var buf bytes.Buffer
-	err := RunBatchCommand(context.Background(), &buf, BatchCommandOptions{
-		ConfigFile:        configPath,
-		Profile:           "scrape-only",
-		OrganizeProfile:   "org-phase",
-		Recursive:         true,
-		ForceUpdate:       true,
-		Resolved:          &workflow.ResolvedSeamStrings{},
-		CommandLabel:      "Javinizer Sort",
-		OperationLabel:    "COPY",
-		ActionVerb:        "Processing files",
-		CompletionMessage: "Sort complete!",
-	})
-	require.NoError(t, err)
-	out := buf.String()
-	assert.Contains(t, out, "Profile: Scrape Phase (scrape-only)")
-	assert.Contains(t, out, "Organize Profile: Organize Phase (org-phase)")
-	assert.Contains(t, out, "Operation: COPY")
-	assert.Contains(t, out, "Destination: "+orgDst)
-
-	assert.FileExists(t, filepath.Join(srcDir, "GOOD-202.mp4"))
-	assert.FileExists(t, filepath.Join(orgDst, "GOOD-202 [ORGANIZED]", "GOOD-202.mp4"))
-	assert.FileExists(t, filepath.Join(orgDst, "GOOD-202 [ORGANIZED]", "GOOD-202.organized.nfo"))
-	downloaded, err := os.ReadFile(filepath.Join(orgDst, "GOOD-202 [ORGANIZED]", "extrafanart", "fanart1.jpg"))
-	require.NoError(t, err)
-	assert.Equal(t, imageData, downloaded)
-	assert.NoDirExists(t, filepath.Join(scrapeDst, "GOOD-202 [SCRAPE]"))
-
-	verifyDB, err := database.New(&database.Config{Type: "sqlite", DSN: cfg.Database.DSN, LogLevel: "silent"})
-	require.NoError(t, err)
-	defer func() { _ = verifyDB.Close() }()
-	jobs, err := verifyDB.Repositories().JobRepo.List(context.Background())
-	require.NoError(t, err)
-	require.Len(t, jobs, 1)
-	assert.Equal(t, scrapeProf.ID, jobs[0].ProfileID)
 }
 
 func TestRunBatchCommand_ProfileErrorsAndPresenter(t *testing.T) {
@@ -889,4 +796,30 @@ func TestOpenDBAndOpenCLIDB(t *testing.T) {
 		_, _, err = OpenCLIDB(context.Background(), dbErrCfg)
 		require.ErrorContains(t, err, "failed to initialize dependencies:")
 	})
+}
+
+func TestProfileScrapersFlag(t *testing.T) {
+	p := &profile.Profile{SelectedScrapers: []string{"dmm"}}
+	for _, tc := range []struct {
+		name       string
+		args, want []string
+	}{
+		{"inherit", nil, []string{"dmm"}},
+		{"clear", []string{"--scrapers="}, []string{}},
+		{"override", []string{"--scrapers=r18dev,dmm"}, []string{"r18dev", "dmm"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := &cobra.Command{}
+			cmd.Flags().StringSlice("scrapers", nil, "")
+			require.NoError(t, cmd.ParseFlags(tc.args))
+			requested := ScrapersFlag(cmd)
+			got := p.ResolveSelectedScrapers(requested)
+			require.Equal(t, tc.want, got)
+			if len(got) > 0 {
+				got[0] = "changed"
+			}
+			require.Equal(t, tc.want, p.ResolveSelectedScrapers(requested))
+		})
+	}
+	require.Nil(t, (*profile.Profile)(nil).ResolveSelectedScrapers(nil))
 }

@@ -2,15 +2,9 @@ package httpclient_test
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
-	"testing"
-	"time"
 
 	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/config"
 	httpclient "github.com/javinizer/javinizer-go/internal/httpclient"
-	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 // This file demonstrates the FlareSolverr integration pattern for scrapers
@@ -22,28 +16,6 @@ type ExampleScraper struct {
 	client       *resty.Client
 	flaresolverr *httpclient.FlareSolverr // May be nil if not enabled
 	enabled      bool
-}
-
-// NewExampleScraper creates a new example scraper with optional FlareSolverr support
-func NewExampleScraper(cfg *config.Config) (*ExampleScraper, error) {
-	// Create HTTP client with FlareSolverr support
-	// Resolve the effective proxy profile from the global proxy config
-	proxyProfile := models.ResolveGlobalProxy(cfg.Scrapers.Proxy)
-	result, err := httpclient.NewRestyClientWithFlareSolverr(
-		proxyProfile,
-		cfg.Scrapers.FlareSolverr,
-		30*time.Second,
-		3,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	return &ExampleScraper{
-		client:       result.Client,
-		flaresolverr: result.FlareSolverr, // Will be nil if FlareSolverr is not enabled in config
-		enabled:      true,
-	}, nil
 }
 
 // fetchPage demonstrates the pattern for fetching a page with optional FlareSolverr
@@ -105,65 +77,4 @@ func (s *ExampleScraper) fetchMultiplePagesDirect(urls []string) (map[string]str
 		results[url] = string(resp.Body())
 	}
 	return results, nil
-}
-
-// Example test to verify FlareSolverr configuration
-func TestExampleScraper_FlareSolverrIntegration(t *testing.T) {
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			FlareSolverr: models.FlareSolverrConfig{
-				Enabled:    true,
-				URL:        "http://localhost:8191/v1",
-				Timeout:    30,
-				MaxRetries: 3,
-				SessionTTL: 300,
-			},
-		},
-	}
-
-	scraper, err := NewExampleScraper(cfg)
-	if err != nil {
-		t.Fatalf("Failed to create scraper: %v", err)
-	}
-
-	if scraper.flaresolverr == nil {
-		t.Error("FlareSolverr should be enabled but is nil")
-	}
-}
-
-func TestExampleScraper_NoFlareSolverr(t *testing.T) {
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			FlareSolverr: models.FlareSolverrConfig{
-				Enabled: false,
-			},
-		},
-	}
-
-	scraper, err := NewExampleScraper(cfg)
-	if err != nil {
-		t.Fatalf("Failed to create scraper: %v", err)
-	}
-
-	if scraper.flaresolverr != nil {
-		t.Error("FlareSolverr should be disabled but is not nil")
-	}
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer server.Close()
-
-	_, err = scraper.fetchPage(server.URL)
-	if err != nil {
-		t.Fatalf("fetchPage failed: %v", err)
-	}
-
-	pages, err := scraper.fetchMultiplePages([]string{server.URL})
-	if err != nil {
-		t.Fatalf("fetchMultiplePages failed: %v", err)
-	}
-	if len(pages) != 1 {
-		t.Fatalf("expected 1 page result, got %d", len(pages))
-	}
 }

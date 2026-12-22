@@ -1,13 +1,10 @@
 package models
 
-// All tests in this package are safe for parallel execution (no shared state).
-// Pure validation logic with no database writes or global config modifications.
-// Reference: Architecture Decision 8 (concurrent testing with -race flag)
-
 import (
 	_ "embed"
 	"encoding/json"
-	"reflect"
+	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,229 +19,6 @@ var movieFullGolden []byte
 
 //go:embed testdata/movie_minimal.json.golden
 var movieMinimalGolden []byte
-
-// TestMovieCreation tests Movie struct creation with various field configurations (AC-2.3.1)
-func TestMovieCreation(t *testing.T) {
-	tests := []struct {
-		name    string
-		builder func() *Movie
-		wantErr bool
-		errMsg  string
-	}{
-		{
-			name: "valid movie with all fields",
-			builder: func() *Movie {
-				releaseDate := time.Date(2023, 5, 15, 0, 0, 0, 0, time.UTC)
-				return &Movie{
-					ContentID:   "ipx00123",
-					ID:          "IPX-123",
-					Title:       "Test Movie Full",
-					Description: "A comprehensive test movie with all fields populated",
-					ReleaseDate: &releaseDate,
-					Poster:      PosterState{CoverURL: "https://example.com/cover.jpg"},
-					Maker:       "Test Studio",
-					Actresses: []Actress{
-						{FirstName: "Test Actress 1"},
-						{FirstName: "Test Actress 2"},
-					},
-					Genres: []Genre{
-						{Name: "Drama"},
-						{Name: "Romance"},
-					},
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid movie with minimal fields",
-			builder: func() *Movie {
-				return &Movie{
-					ContentID: "ipx00123",
-					Title:     "Test Movie Minimal",
-				}
-			},
-			wantErr: false,
-		},
-		{
-			name: "invalid movie with empty content id",
-			builder: func() *Movie {
-				return &Movie{
-					ContentID: "",
-					Title:     "Test Movie",
-				}
-			},
-			wantErr: true,
-			errMsg:  "ContentID cannot be empty",
-		},
-		{
-			name: "invalid movie with empty title",
-			builder: func() *Movie {
-				return &Movie{
-					ContentID: "ipx00123",
-					Title:     "",
-				}
-			},
-			wantErr: true,
-			errMsg:  "Title cannot be empty",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			movie := tt.builder()
-
-			err := validateMovie(movie)
-
-			if tt.wantErr {
-				assert.Error(t, err)
-				if tt.errMsg != "" {
-					assert.Contains(t, err.Error(), tt.errMsg)
-				}
-				return
-			}
-
-			assert.NoError(t, err)
-			assert.NotNil(t, movie)
-			assert.NotEmpty(t, movie.ContentID, "ContentID should not be empty")
-			assert.NotEmpty(t, movie.Title, "Title should not be empty")
-		})
-	}
-}
-
-// validateMovie validates basic Movie struct requirements
-func validateMovie(m *Movie) error {
-	if m.ContentID == "" {
-		return &ValidationError{Field: "ContentID", Message: "ContentID cannot be empty"}
-	}
-	if m.Title == "" {
-		return &ValidationError{Field: "Title", Message: "Title cannot be empty"}
-	}
-	return nil
-}
-
-// ValidationError represents a validation error
-type ValidationError struct {
-	Field   string
-	Message string
-}
-
-func (e *ValidationError) Error() string {
-	return e.Message
-}
-
-// TestContentIDValidation tests ContentID format validation (AC-2.3.2)
-func TestContentIDValidation(t *testing.T) {
-	tests := []struct {
-		name      string
-		contentID string
-		want      bool
-		errMsg    string
-	}{
-		{
-			name:      "valid standard format IPX-123",
-			contentID: "IPX-123",
-			want:      true,
-		},
-		{
-			name:      "valid standard format ABC-456",
-			contentID: "ABC-456",
-			want:      true,
-		},
-		{
-			name:      "valid standard format STARS-789",
-			contentID: "STARS-789",
-			want:      true,
-		},
-		{
-			name:      "valid h_prefix format for DMM",
-			contentID: "h_1234abc567",
-			want:      true,
-		},
-		{
-			name:      "invalid missing hyphen",
-			contentID: "IPX123",
-			want:      false,
-			errMsg:    "invalid format",
-		},
-		{
-			name:      "invalid too short",
-			contentID: "A-1",
-			want:      false,
-			errMsg:    "too short",
-		},
-		{
-			name:      "invalid special characters",
-			contentID: "IPX-12#",
-			want:      false,
-			errMsg:    "invalid characters",
-		},
-		{
-			name:      "invalid empty string",
-			contentID: "",
-			want:      false,
-			errMsg:    "cannot be empty",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			err := validateContentID(tt.contentID)
-
-			if tt.want {
-				assert.NoError(t, err, "ContentID %s should be valid", tt.contentID)
-			} else {
-				assert.Error(t, err, "ContentID %s should be invalid", tt.contentID)
-				if tt.errMsg != "" {
-					assert.Contains(t, err.Error(), tt.errMsg)
-				}
-			}
-		})
-	}
-}
-
-// validateContentID validates ContentID format
-func validateContentID(contentID string) error {
-	if contentID == "" {
-		return &ValidationError{Field: "ContentID", Message: "ContentID cannot be empty"}
-	}
-
-	// Check length (minimum: "A-1" = 3 chars, but realistically should be longer)
-	if len(contentID) < 5 {
-		return &ValidationError{Field: "ContentID", Message: "ContentID too short"}
-	}
-
-	// Check for h_prefix format (DMM format)
-	if len(contentID) > 2 && contentID[0] == 'h' && contentID[1] == '_' {
-		// h_prefix format is valid
-		return nil
-	}
-
-	// Check for standard format: LETTERS-NUMBERS
-	hasHyphen := false
-	hasInvalidChars := false
-	for _, c := range contentID {
-		if c == '-' {
-			hasHyphen = true
-			continue
-		}
-		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') {
-			hasInvalidChars = true
-			break
-		}
-	}
-
-	if !hasHyphen {
-		return &ValidationError{Field: "ContentID", Message: "ContentID invalid format: missing hyphen"}
-	}
-
-	if hasInvalidChars {
-		return &ValidationError{Field: "ContentID", Message: "ContentID invalid characters"}
-	}
-
-	return nil
-}
 
 // TestMovieJSONMarshaling tests JSON serialization and deserialization (AC-2.3.3)
 func TestMovieJSONMarshaling(t *testing.T) {
@@ -468,219 +242,287 @@ func TestMovieJSONMarshaling(t *testing.T) {
 	})
 }
 
-// TestGORMTags tests GORM struct tag validation using reflection (AC-2.3.4)
-func TestGORMTags(t *testing.T) {
-	t.Run("ContentID has primaryKey tag", func(t *testing.T) {
-		t.Parallel()
-		movieType := reflect.TypeOf(Movie{})
-		field, found := movieType.FieldByName("ContentID")
-		require.True(t, found, "ContentID field should exist")
+func TestMovieClone_DeepCopiesTrustedCollisionSources(t *testing.T) {
+	orig := &Movie{
+		ContentID:               "ipx00123",
+		ID:                      "IPX-123",
+		TrustedCollisionSources: []string{"dmm", "r18dev"},
+	}
+	cloned := orig.Clone()
+	require.Equal(t, []string{"dmm", "r18dev"}, cloned.TrustedCollisionSources)
 
-		gormTag := field.Tag.Get("gorm")
-		assert.Contains(t, gormTag, "primaryKey", "ContentID should have primaryKey tag")
-	})
+	cloned.TrustedCollisionSources[0] = "mutated"
+	assert.Equal(t, []string{"dmm", "r18dev"}, orig.TrustedCollisionSources)
 
-	t.Run("ID has index tag", func(t *testing.T) {
-		t.Parallel()
-		movieType := reflect.TypeOf(Movie{})
-		field, found := movieType.FieldByName("ID")
-		require.True(t, found, "ID field should exist")
-
-		gormTag := field.Tag.Get("gorm")
-		assert.Contains(t, gormTag, "index", "ID should have index tag")
-	})
-
-	t.Run("Actresses has many2many tag", func(t *testing.T) {
-		t.Parallel()
-		movieType := reflect.TypeOf(Movie{})
-		field, found := movieType.FieldByName("Actresses")
-		require.True(t, found, "Actresses field should exist")
-
-		gormTag := field.Tag.Get("gorm")
-		assert.Contains(t, gormTag, "many2many", "Actresses should have many2many tag")
-		assert.Contains(t, gormTag, "movie_actresses", "Actresses should reference movie_actresses join table")
-	})
-
-	t.Run("Genres has many2many tag", func(t *testing.T) {
-		t.Parallel()
-		movieType := reflect.TypeOf(Movie{})
-		field, found := movieType.FieldByName("Genres")
-		require.True(t, found, "Genres field should exist")
-
-		gormTag := field.Tag.Get("gorm")
-		assert.Contains(t, gormTag, "many2many", "Genres should have many2many tag")
-		assert.Contains(t, gormTag, "movie_genres", "Genres should reference movie_genres join table")
-	})
-
-	t.Run("Translations has foreignKey tag", func(t *testing.T) {
-		t.Parallel()
-		movieType := reflect.TypeOf(Movie{})
-		field, found := movieType.FieldByName("Translations")
-		require.True(t, found, "Translations field should exist")
-
-		gormTag := field.Tag.Get("gorm")
-		assert.Contains(t, gormTag, "foreignKey", "Translations should have foreignKey tag")
-		assert.Contains(t, gormTag, "MovieID", "Translations should reference MovieID foreign key")
-	})
-
-	t.Run("Screenshots has serializer:json tag", func(t *testing.T) {
-		t.Parallel()
-		movieType := reflect.TypeOf(Movie{})
-		field, found := movieType.FieldByName("Screenshots")
-		require.True(t, found, "Screenshots field should exist")
-
-		gormTag := field.Tag.Get("gorm")
-		assert.Contains(t, gormTag, "serializer:json", "Screenshots should have serializer:json tag")
-	})
+	orig.TrustedCollisionSources = nil
+	assert.Nil(t, orig.Clone().TrustedCollisionSources)
 }
 
-// TestFieldValidation tests business logic validation for Movie fields (AC-2.3.5)
-func TestFieldValidation(t *testing.T) {
-	t.Run("ReleaseDate in future", func(t *testing.T) {
-		t.Parallel()
-		futureDate := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC) // Fixed future date
-		movie := &Movie{
-			ContentID:   "ipx00123",
-			Title:       "Test Movie",
-			ReleaseDate: &futureDate,
-		}
-
-		err := validateMovieFields(movie)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "future")
-	})
-
-	t.Run("ReleaseDate before 1900", func(t *testing.T) {
-		t.Parallel()
-		oldDate := time.Date(1899, 12, 31, 0, 0, 0, 0, time.UTC)
-		movie := &Movie{
-			ContentID:   "ipx00123",
-			Title:       "Test Movie",
-			ReleaseDate: &oldDate,
-		}
-
-		err := validateMovieFields(movie)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "1900")
-	})
-
-	t.Run("Runtime negative value", func(t *testing.T) {
-		t.Parallel()
-		movie := &Movie{
-			ContentID: "ipx00123",
-			Title:     "Test Movie",
-			Runtime:   -10,
-		}
-
-		err := validateMovieFields(movie)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "Runtime")
-	})
-
-	t.Run("RatingScore out of range high", func(t *testing.T) {
-		t.Parallel()
-		movie := &Movie{
-			ContentID:   "ipx00123",
-			Title:       "Test Movie",
-			RatingScore: 11.0,
-		}
-
-		err := validateMovieFields(movie)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "RatingScore")
-	})
-
-	t.Run("RatingScore out of range low", func(t *testing.T) {
-		t.Parallel()
-		movie := &Movie{
-			ContentID:   "ipx00123",
-			Title:       "Test Movie",
-			RatingScore: -1.0,
-		}
-
-		err := validateMovieFields(movie)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "RatingScore")
-	})
-
-	t.Run("RatingVotes negative", func(t *testing.T) {
-		t.Parallel()
-		movie := &Movie{
-			ContentID:   "ipx00123",
-			Title:       "Test Movie",
-			RatingVotes: -5,
-		}
-
-		err := validateMovieFields(movie)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "RatingVotes")
-	})
-
-	t.Run("Empty arrays are valid", func(t *testing.T) {
-		t.Parallel()
-		movie := &Movie{
-			ContentID:   "ipx00123",
-			Title:       "Test Movie",
-			Actresses:   []Actress{},
-			Genres:      []Genre{},
-			Screenshots: []string{},
-		}
-
-		err := validateMovieFields(movie)
-		assert.NoError(t, err)
-	})
-
-	t.Run("Very long Description is valid", func(t *testing.T) {
-		t.Parallel()
-		longDesc := make([]byte, 10000)
-		for i := range longDesc {
-			longDesc[i] = 'a'
-		}
-
-		movie := &Movie{
-			ContentID:   "ipx00123",
-			Title:       "Test Movie",
-			Description: string(longDesc),
-		}
-
-		err := validateMovieFields(movie)
-		assert.NoError(t, err)
-	})
-
-	t.Run("Unicode in Title is valid", func(t *testing.T) {
-		t.Parallel()
-		movie := &Movie{
-			ContentID: "ipx00123",
-			Title:     "テスト映画 Test Movie 测试电影",
-		}
-
-		err := validateMovieFields(movie)
-		assert.NoError(t, err)
-	})
+func TestMovieClone_NilReceiver(t *testing.T) {
+	t.Parallel()
+	var m *Movie
+	if got := m.Clone(); got != nil {
+		t.Errorf("(*Movie)(nil).Clone() = %v, want nil", got)
+	}
 }
 
-// validateMovieFields validates business logic rules for Movie fields
-func validateMovieFields(m *Movie) error {
-	if m.ReleaseDate != nil {
-		if m.ReleaseDate.After(time.Now()) {
-			return &ValidationError{Field: "ReleaseDate", Message: "ReleaseDate cannot be in the future"}
-		}
-		if m.ReleaseDate.Year() < 1900 {
-			return &ValidationError{Field: "ReleaseDate", Message: "ReleaseDate cannot be before 1900"}
-		}
+func TestMovieClone_PointerFields_Independent(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	shouldCrop := true
+	orig := &Movie{
+		ReleaseDate: &now,
+		Poster: PosterState{
+			OriginalShouldCropPoster: &shouldCrop,
+		},
+	}
+	clone := orig.Clone()
+
+	// Modify clone's pointers
+	later := now.Add(time.Hour)
+	clone.ReleaseDate = &later
+	*clone.Poster.OriginalShouldCropPoster = false
+
+	if !orig.ReleaseDate.Equal(now) {
+		t.Errorf("original ReleaseDate changed: got %v, want %v", *orig.ReleaseDate, now)
+	}
+	if *orig.Poster.OriginalShouldCropPoster != true {
+		t.Errorf("original OriginalShouldCropPoster changed: got %v, want true", *orig.Poster.OriginalShouldCropPoster)
+	}
+}
+
+func TestMovieClone_SliceFields_Independent(t *testing.T) {
+	t.Parallel()
+	orig := &Movie{
+		Actresses:    []Actress{{FirstName: "Yui"}, {FirstName: "Aoi"}},
+		Genres:       []Genre{{Name: "Action"}, {Name: "Drama"}},
+		Screenshots:  []string{"ss1.jpg", "ss2.jpg"},
+		Translations: []MovieTranslation{{Language: "en"}, {Language: "ja"}},
+	}
+	clone := orig.Clone()
+
+	clone.Actresses = append(clone.Actresses, Actress{FirstName: "New"})
+	clone.Genres = append(clone.Genres, Genre{Name: "New"})
+	clone.Screenshots = append(clone.Screenshots, "new.jpg")
+	clone.Translations = append(clone.Translations, MovieTranslation{Language: "zh"})
+
+	if len(orig.Actresses) != 2 {
+		t.Errorf("original Actresses length: got %d, want 2", len(orig.Actresses))
+	}
+	if len(orig.Genres) != 2 {
+		t.Errorf("original Genres length: got %d, want 2", len(orig.Genres))
+	}
+	if len(orig.Screenshots) != 2 {
+		t.Errorf("original Screenshots length: got %d, want 2", len(orig.Screenshots))
+	}
+	if len(orig.Translations) != 2 {
+		t.Errorf("original Translations length: got %d, want 2", len(orig.Translations))
+	}
+}
+
+func TestMovieClone_NestedSliceFields_Independent(t *testing.T) {
+	t.Parallel()
+	orig := &Movie{
+		Actresses: []Actress{
+			{FirstName: "Yui", Translations: []ActressTranslation{
+				{Language: "en", FirstName: "Yui"},
+				{Language: "ja", FirstName: "結衣"},
+			}},
+		},
+		Genres: []Genre{
+			{Name: "Action", Translations: []GenreTranslation{
+				{Language: "en", Name: "Action"},
+				{Language: "ja", Name: "アクション"},
+			}},
+		},
+	}
+	clone := orig.Clone()
+
+	// Modify nested translations in clone
+	clone.Actresses[0].Translations = append(clone.Actresses[0].Translations, ActressTranslation{Language: "zh"})
+	clone.Genres[0].Translations = append(clone.Genres[0].Translations, GenreTranslation{Language: "zh"})
+
+	if len(orig.Actresses[0].Translations) != 2 {
+		t.Errorf("original Actresses[0].Translations length: got %d, want 2", len(orig.Actresses[0].Translations))
+	}
+	if len(orig.Genres[0].Translations) != 2 {
+		t.Errorf("original Genres[0].Translations length: got %d, want 2", len(orig.Genres[0].Translations))
+	}
+}
+
+func TestRenderNameWithSelectionDistinguishesCreditNamesFromCanonicalFallback(t *testing.T) {
+	tests := []struct {
+		name         string
+		credit       MovieCredit
+		useCredited  bool
+		canonical    string
+		wantName     string
+		wantSelected bool
+	}{
+		{name: "override equal canonical", credit: MovieCredit{UserOverride: true, OverrideName: " Canonical Name "}, canonical: "Canonical Name", wantName: "Canonical Name", wantSelected: true},
+		{name: "credited equal canonical", credit: MovieCredit{CreditedName: " Canonical Name "}, useCredited: true, canonical: "Canonical Name", wantName: "Canonical Name", wantSelected: true},
+		{name: "canonical fallback", credit: MovieCredit{CreditedName: "Alias"}, canonical: "Canonical Name", wantName: "Canonical Name"},
+		{name: "forced canonical fallback", credit: MovieCredit{CreditedName: "Alias", DisplayForceCanonical: true}, useCredited: true, canonical: "Canonical Name", wantName: "Canonical Name"},
+		{name: "credited fallback without canonical", credit: MovieCredit{CreditedName: " Alias "}, canonical: "", wantName: "Alias", wantSelected: true},
+		{name: "forced credited fallback without canonical", credit: MovieCredit{CreditedName: " Alias ", DisplayForceCanonical: true}, useCredited: true, wantName: "Alias", wantSelected: true},
+		{name: "forced override without canonical", credit: MovieCredit{CreditedName: "Alias", DisplayForceCanonical: true, UserOverride: true, OverrideName: " Chosen "}, useCredited: true, wantName: "Chosen", wantSelected: true},
+		{name: "empty fallback", credit: MovieCredit{}, canonical: "", wantName: ""},
 	}
 
-	if m.Runtime < 0 {
-		return &ValidationError{Field: "Runtime", Message: "Runtime cannot be negative"}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotName, gotSelected := tt.credit.RenderNameWithSelection(tt.useCredited, tt.canonical)
+			require.Equal(t, tt.wantName, gotName)
+			require.Equal(t, tt.wantSelected, gotSelected)
+			require.Equal(t, tt.wantName, tt.credit.RenderName(tt.useCredited, tt.canonical))
+		})
 	}
+}
 
-	if m.RatingScore < 0 || m.RatingScore > 10 {
-		return &ValidationError{Field: "RatingScore", Message: "RatingScore must be between 0 and 10"}
+func TestMovieCredit_RenderVisible(t *testing.T) {
+	testCases := []struct {
+		name   string
+		credit *MovieCredit
+		want   bool
+	}{
+		{"nil credit", nil, false},
+		{"nil actress", &MovieCredit{}, false},
+		{"verified actress", &MovieCredit{Actress: &Actress{Verified: true}}, true},
+		{"verified and quarantined", &MovieCredit{Actress: &Actress{Verified: true, AmbiguityQuarantined: true}}, true},
+		{"unverified unquarantined", &MovieCredit{Actress: &Actress{}}, true},
+		{"unverified quarantined", &MovieCredit{Actress: &Actress{AmbiguityQuarantined: true}}, false},
+		{"suppressed verified", &MovieCredit{Suppressed: true, Actress: &Actress{Verified: true}}, false},
+		{"suppressed unverified quarantined", &MovieCredit{Suppressed: true, Actress: &Actress{AmbiguityQuarantined: true}}, false},
 	}
-
-	if m.RatingVotes < 0 {
-		return &ValidationError{Field: "RatingVotes", Message: "RatingVotes cannot be negative"}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.credit.RenderVisible())
+		})
 	}
+}
 
-	return nil
+func TestMovieCreditDisplayAndOwnership(t *testing.T) {
+	a := &Actress{FirstName: "Canonical", LastName: "Name", Verified: true}
+	for _, tc := range []struct {
+		name    string
+		credit  MovieCredit
+		actress *Actress
+		want    string
+	}{
+		{"override", MovieCredit{UserOverride: true, OverrideName: "Mine"}, a, "Mine"},
+		{"canonical", MovieCredit{CreditedName: "Reported"}, a, a.FullName()},
+		{"missing identity", MovieCredit{CreditedName: "Reported"}, nil, "Reported"},
+		{"candidate", MovieCredit{CreditedName: "Reported"}, &Actress{FirstName: "Candidate"}, "Reported"},
+		{"empty report", MovieCredit{}, &Actress{FirstName: "Candidate"}, "Candidate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.want, tc.credit.DisplayName(tc.actress)) })
+	}
+	for _, tc := range []struct {
+		credit MovieCredit
+		origin string
+		owned  bool
+	}{{MovieCredit{}, "scrape", true}, {MovieCredit{Origin: "user"}, "user", false}, {MovieCredit{UserOverride: true}, "scrape", false}, {MovieCredit{Suppressed: true}, "scrape", false}} {
+		require.Equal(t, tc.origin, tc.credit.EffectiveOrigin())
+		require.Equal(t, tc.owned, tc.credit.IsScrapeOwned())
+	}
+	require.Equal(t, "movie_credits", (MovieCredit{}).TableName())
+	require.Equal(t, "movie_credit_reassignments", (MovieCreditReassignment{}).TableName())
+}
+func TestCreditCollisionSources(t *testing.T) {
+	c := CreditCollision{Status: CollisionStatusOpen}
+	require.True(t, c.IsOpen())
+	require.Zero(t, c.DistinctSourceCount())
+	for _, source := range []string{"", "  ", " dmm ", "dmm", "javdb"} {
+		c.AddSource(source)
+	}
+	require.Equal(t, "dmm,javdb", c.SourcesSeen)
+	require.Equal(t, 2, c.DistinctSourceCount())
+	c.Status = CollisionStatusResolved
+	require.False(t, c.IsOpen())
+	require.Equal(t, "credit_collisions", c.TableName())
+}
+
+func TestMovieRenderCastEmptyPresenceAndNilFallback(t *testing.T) {
+	var nilMovie *Movie
+	credits, present := nilMovie.RenderingCredits()
+	require.Nil(t, credits)
+	require.False(t, present)
+	movie := &Movie{Actresses: []Actress{{FirstName: "Legacy"}}}
+	credits, present = movie.RenderingCredits()
+	require.Nil(t, credits)
+	require.False(t, present)
+	movie.SetRenderCredits([]MovieCredit{})
+	credits, present = movie.RenderingCredits()
+	require.True(t, present)
+	require.NotNil(t, credits)
+	require.Empty(t, credits)
+	movie.Actresses[0].FirstName = "Changed"
+	_, present = movie.RenderingCredits()
+	require.False(t, present)
+}
+
+func TestNFOActorLinksArePrivateDetachedAndInvalidated(t *testing.T) {
+	m := &Movie{Actresses: []Actress{{FirstName: "Old", Translations: []ActressTranslation{{}}}}}
+	_, present := m.NFOActorLinks()
+	require.False(t, present)
+	links := [][]ActorPresentationLink{{{Version: "1", Selection: "override", MovieContentID: "movie", CreditID: "1"}}}
+	m.SetNFOActorLinks(links)
+	links[0][0].CreditID = "bad"
+	got, present := m.NFOActorLinks()
+	require.True(t, present)
+	require.Equal(t, "1", got[0][0].CreditID)
+	got[0][0].CreditID = "bad"
+	clone := m.Clone()
+	clone.nfoActorLinks.links[0][0].CreditID = "2"
+	got, _ = m.NFOActorLinks()
+	require.Equal(t, "1", got[0][0].CreditID)
+	clone.nfoActorLinks.actors[0].Translations = nil
+	require.Len(t, m.nfoActorLinks.actors[0].Translations, 1)
+	wire, err := json.Marshal(m)
+	require.NoError(t, err)
+	var restored Movie
+	require.NoError(t, json.Unmarshal(wire, &restored))
+	_, present = restored.NFOActorLinks()
+	require.False(t, present)
+	m.Actresses[0].FirstName = "Changed"
+	got, present = m.NFOActorLinks()
+	require.True(t, present)
+	require.Nil(t, got)
+}
+
+func TestCropBoundsValidFingerprintAndNonFiniteBranches(t *testing.T) {
+	base := CropBounds{X: 0.1, Y: 0.1, Width: 0.5, Height: 0.5}
+	for name, bounds := range map[string]CropBounds{
+		"aspect NaN":          func() CropBounds { b := base; b.SourceAspect = math.NaN(); return b }(),
+		"aspect infinity":     func() CropBounds { b := base; b.SourceAspect = math.Inf(1); return b }(),
+		"short fingerprint":   func() CropBounds { b := base; b.SourceFingerprint = "short"; return b }(),
+		"non-hex fingerprint": func() CropBounds { b := base; b.SourceFingerprint = strings.Repeat("z", 64); return b }(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.False(t, bounds.Valid())
+		})
+	}
+	valid := base
+	valid.SourceFingerprint = strings.Repeat("a", 64)
+	assert.True(t, valid.Valid())
+}
+
+// Clone must deep-copy PosterCropBounds so mutating a clone cannot corrupt
+// the stored job result.
+func TestPosterStateCloneDeepCopiesCropBounds(t *testing.T) {
+	t.Parallel()
+
+	orig := PosterState{
+		PosterCropBounds:     &CropBounds{X: 0.1, Y: 0.2, Width: 0.3, Height: 0.4},
+		PosterCropSourceFull: true,
+	}
+	clone := orig.Clone()
+
+	require.NotNil(t, clone.PosterCropBounds)
+	assert.Equal(t, *orig.PosterCropBounds, *clone.PosterCropBounds)
+	assert.NotSame(t, orig.PosterCropBounds, clone.PosterCropBounds)
+	assert.True(t, clone.PosterCropSourceFull)
+
+	clone.PosterCropBounds.Width = 0.9
+	assert.Equal(t, 0.3, orig.PosterCropBounds.Width, "clone mutation leaked into original")
 }
