@@ -15,10 +15,7 @@ import (
 	"github.com/spf13/afero"
 )
 
-// ReplacementBatch extends the downloader replacement ledger across a staged
-// multi-file publication. Every occupied destination is moved to an owned,
-// same-directory backup and journaled before the publisher is allowed to run.
-// Rollback unwinds all published legs in reverse order.
+// ReplacementBatch extends the downloader replacement ledger across a staged multi-file publication.
 type ReplacementBatch struct {
 	fs              afero.Fs
 	opID            string
@@ -48,9 +45,7 @@ func NewReplacementBatch(fs afero.Fs, opID string, recorder ReplacementRecorder)
 	return &ReplacementBatch{fs: fs, opID: strings.TrimSpace(opID), recorder: recorder}, nil
 }
 
-// Preflight rejects every non-regular occupied destination before any final is
-// touched. Lstat semantics deliberately refuse symlink objects, including
-// dangling links.
+// Preflight rejects every non-regular occupied destination before any final is touched.
 func (b *ReplacementBatch) Preflight(destinations []string) error {
 	seen := make(map[string]struct{}, len(destinations))
 	for _, destination := range destinations {
@@ -73,15 +68,12 @@ func (b *ReplacementBatch) Preflight(destinations []string) error {
 	return nil
 }
 
-// BeforePublish arms one destination. The returned boolean reports whether a
-// pre-existing regular file was journaled; an absent destination is tracked as
-// created and removed on rollback.
+// BeforePublish arms one destination.
 func (b *ReplacementBatch) BeforePublish(ctx context.Context, destination string, allowReplace bool) (bool, error) {
 	return b.BeforePublishChecked(ctx, destination, allowReplace, nil)
 }
 
-// BeforePublishChecked verifies a destination under its lock, including the
-// taken-aside backup, before allowing publication to proceed.
+// BeforePublishChecked verifies a destination under its lock, including the taken-aside backup, before allowing publication to proceed.
 func (b *ReplacementBatch) BeforePublishChecked(ctx context.Context, destination string, allowReplace bool, verify func(string) error) (bool, error) {
 	leg := &replacementBatchLeg{destination: filepath.Clean(destination)}
 	leg.releaseLock = fsutil.SharedDestLocks().Acquire(leg.destination)
@@ -105,8 +97,6 @@ func (b *ReplacementBatch) BeforePublishChecked(ctx context.Context, destination
 			return false, fmt.Errorf("arm staged publication destination %s: %w", destination, busyErr)
 		}
 		leg.releaseBusy = busyRelease
-		// The marker acquisition is a blocking boundary. Reclassify while the
-		// process lock is still held before moving any bytes aside.
 		info, err = lstatBackupCandidate(b.fs, leg.destination)
 	}
 	if verify != nil {
@@ -179,17 +169,14 @@ func (b *ReplacementBatch) BeforePublishChecked(ctx context.Context, destination
 	return true, verifyErr
 }
 
-// YieldToLockedPublisher releases the in-process lock when the publisher has
-// its own destination-locking critical section (the organizer video lane).
+// YieldToLockedPublisher releases the in-process lock when the publisher has its own destination-locking critical section (the organizer video lane).
 func (b *ReplacementBatch) YieldToLockedPublisher(destination string) {
 	if leg := b.find(destination); leg != nil {
 		leg.unlock()
 	}
 }
 
-// ObservePublishResult binds an output that may have landed even when its
-// publisher returned an error. The caller invokes this immediately on return
-// while the cross-process busy marker is still held.
+// ObservePublishResult binds an output that may have landed even when its publisher returned an error.
 func (b *ReplacementBatch) ObservePublishResult(destination string) {
 	leg := b.find(destination)
 	if leg == nil || leg.installed {
@@ -200,13 +187,6 @@ func (b *ReplacementBatch) ObservePublishResult(destination string) {
 	}
 }
 
-// observedInstallIdentity records the observed install for the unverified
-// (name-based) recording seams (codex P1, PRRT_kwDORn9KaM6qKDM5): a symlink
-// occupant carries no kernel key a FileInfo can serve, so its readlink payload
-// — the entire ownership certificate for a link object — is captured with the
-// record; rollback then routes the link to the link-object unlink instead of
-// stranding it (the regular-file unlink has no link model). Regular files keep
-// an eager identity when the filesystem exposes one.
 func observedInstallIdentity(fs afero.Fs, destination string, info os.FileInfo) *fsutil.BoundInstallIdentity {
 	if info == nil {
 		return nil
@@ -219,29 +199,7 @@ func observedInstallIdentity(fs afero.Fs, destination string, info os.FileInfo) 
 	return fsutil.NewObservedBoundInstallIdentity(fs, destination, info)
 }
 
-// ObservePublishResultBound is ObservePublishResult with the observation
-// bound to the identity the publish operation PRODUCED (codex P1, PR #276,
-// finding ntCe6) instead of whatever the destination name resolves to at
-// observation time: a publisher that released its destination lock before
-// this observation (the organizer's copied-sidecar lane) leaves a window in
-// which an external writer can replace the freshly installed bytes, and a
-// name-derived observation would record the foreign SUCCESSOR's identity as
-// this batch's install — arming rollback's UnlinkVerified against it (an
-// identity-verified delete of bytes the batch never wrote, executed before
-// any displaced-backup restore). The re-proof rides
-// fsutil.ObserveVerifiedInstall, the same predicate the rollback unlink
-// applies, so observation and deletion can never disagree on which object is
-// ours:
-//
-//   - match: the leg adopts the publish-time identity;
-//   - vacant/indeterminate lookup: nothing is adopted and no error is
-//     returned (the caller's ConfirmPublish surfaces the legacy failure);
-//   - affirmative divergence: the leg stays UNINSTALLED and the typed
-//     successor refusal propagates (ErrPublishSuccessorUnproven joined with
-//     ErrPublishCompleted) — the occupant is retained byte-intact, exactly
-//     the verified hard-link leg's post-link successor contract
-//     (PRRT_kwDORn9KaM6nsX9a) applied to the copy lane's record;
-//   - a nil installed identity is a caller bug and fails closed.
+// ObservePublishResultBound is ObservePublishResult with the observation bound to the identity the publish operation PRODUCED (codex P1, PR #276, finding ntCe6) instead of whatever the destination name resolves to at observation time: a publisher that released its destination lock before this observation (the organizer's copied-sidecar lane) leaves a window in which an external writer can replace the freshly installed bytes, and a name-derived observation would record the foreign SUCCESSOR's identity as this batch's install — arming rollback's UnlinkVerified against it (an identity-verified delete of bytes the batch never wrote, executed before any displaced-backup restore).
 func (b *ReplacementBatch) ObservePublishResultBound(destination string, installed *fsutil.BoundInstallIdentity) error {
 	leg := b.find(destination)
 	if leg == nil || leg.installed {
@@ -257,8 +215,7 @@ func (b *ReplacementBatch) ObservePublishResultBound(destination string, install
 	return nil
 }
 
-// ConfirmPublish marks the most recently armed destination installed only
-// after the publisher has landed its output.
+// ConfirmPublish marks the most recently armed destination installed only after the publisher has landed its output.
 func (b *ReplacementBatch) ConfirmPublish(ctx context.Context, destination string) error {
 	leg := b.find(destination)
 	if leg == nil {
@@ -272,12 +229,6 @@ func (b *ReplacementBatch) ConfirmPublish(ctx context.Context, destination strin
 		return fmt.Errorf("staged publication did not install a file at %s", destination)
 	}
 	leg.installed = true
-	// An identity an earlier observation bound to the publish's own output
-	// (ObservePublishResult's record or ObservePublishResultBound's proven
-	// install) outranks a fresh name lookup here: re-deriving the identity
-	// at confirmation time would re-anchor rollback to whatever occupies the
-	// name AFTER the observation window closed — exactly the successor
-	// substitution the bound observation exists to refuse (finding ntCe6).
 	if leg.installedID == nil {
 		leg.installedID = observedInstallIdentity(b.fs, leg.destination, info)
 	}
@@ -300,17 +251,12 @@ func (b *ReplacementBatch) ConfirmPublish(ctx context.Context, destination strin
 	return nil
 }
 
-// SetRollbackOrigin preserves an installed output as the source-side inverse
-// during rollback instead of deleting it. The origin must already have been
-// removed by the caller; rollback uses no-replace move semantics.
+// SetRollbackOrigin preserves an installed output as the source-side inverse during rollback instead of deleting it.
 func (b *ReplacementBatch) SetRollbackOrigin(destination, origin string) error {
 	return b.setRollbackOrigin(destination, origin, nil)
 }
 
-// SetRollbackOriginBound is SetRollbackOrigin with the arm bound to the
-// publish-time identity the caller carried forward (codex P1,
-// PRRT_kwDORn9KaM6qLkJ4). It never creates or arms a rollback inverse from a
-// destination name lookup alone.
+// SetRollbackOriginBound is SetRollbackOrigin with the arm bound to the publish-time identity the caller carried forward (codex P1, PRRT_kwDORn9KaM6qLkJ4).
 func (b *ReplacementBatch) SetRollbackOriginBound(destination, origin string, installed *fsutil.BoundInstallIdentity) error {
 	var err error
 	if installed == nil || installed.FileInfo() == nil {
@@ -319,8 +265,6 @@ func (b *ReplacementBatch) SetRollbackOriginBound(destination, origin string, in
 		err = b.setRollbackOrigin(destination, origin, installed)
 	}
 	if err != nil {
-		// The publisher already mutated this endpoint. A failed inverse arm must
-		// still revoke stale by-name claims and retain its carried recovery proof.
 		recoveryOrigin := ""
 		if strings.TrimSpace(origin) != "" {
 			recoveryOrigin = filepath.Clean(origin)
@@ -378,7 +322,6 @@ func (b *ReplacementBatch) setRollbackOrigin(destination, origin string, install
 }
 
 // Rollback restores replacements and removes created outputs in reverse order.
-// A failed restore keeps the backup and its journal entry actionable.
 func (b *ReplacementBatch) Rollback(ctx context.Context) error { return b.rollback(ctx, true) }
 
 func (b *ReplacementBatch) rollback(ctx context.Context, releaseJournal bool) error {
@@ -403,12 +346,6 @@ func (b *ReplacementBatch) rollback(ctx context.Context, releaseJournal bool) er
 		if leg.installed {
 			var err error
 			if leg.rollbackOrigin != "" {
-				// Identity-bound move-back (codex P1, PRRT_kwDORn9KaM6qLkJ9): the
-				// move composite re-proves the take-aside object against the install
-				// identity before publishing it back to the source. The proof and the
-				// path action are one operation, so a rename-swap inside the old
-				// ObserveVerifiedInstall→MoveFileNoReplace window is taken aside,
-				// rejected, and restored instead of being relocated onto origin.
 				proof := fsutil.VerifiedSourceProofFromBoundInstallIdentity(b.fs, leg.installedID)
 				mode := fsutil.StagingFileMode()
 				if leg.installedID != nil {
@@ -418,11 +355,6 @@ func (b *ReplacementBatch) rollback(ctx context.Context, releaseJournal bool) er
 				}
 				_, err = fsutil.MoveFileNoReplaceVerifiedMode(b.fs, leg.destination, leg.rollbackOrigin, proof, mode)
 			} else {
-				// A soft-link leg carries its ownership proof as the recorded
-				// readlink payload — a symlink has no kernel key the regular-file
-				// unlink can prove, so it rolls back through the link-object twin
-				// (codex P1, PRRT_kwDORn9KaM6qKDM5). Legacy recordings (no payload)
-				// keep the verified-unlink shape they always had.
 				if target := leg.installedID.LinkTarget(); target != "" {
 					err = fsutil.UnlinkSymlinkVerified(b.fs, leg.destination, target)
 				} else {
@@ -518,10 +450,7 @@ func (l *replacementBatchLeg) unlock() {
 	}
 }
 
-// ReleaseUninstalled frees a destination leg whose publish never landed
-// (armed but never confirmed): the destination lock and busy marker release,
-// and the leg drops out of the batch, so nothing observes ErrReplacementBusy
-// for the server's lifetime.
+// ReleaseUninstalled frees a destination leg whose publish never landed (armed but never confirmed): the destination lock and busy marker release, and the leg drops out of the batch, so nothing observes ErrReplacementBusy for the server's lifetime.
 func (b *ReplacementBatch) ReleaseUninstalled(destination string) error {
 	target := filepath.Clean(destination)
 	for i, leg := range b.legs {

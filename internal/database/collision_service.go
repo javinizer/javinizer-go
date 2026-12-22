@@ -32,8 +32,7 @@ func NewCollisionService(db *DB) *CollisionService {
 	}
 }
 
-// AllowedCollisionResolutions returns the actions accepted by Resolve for the
-// collision's current field, status, and linked identity state.
+// AllowedCollisionResolutions returns the actions accepted by Resolve for the collision's current field, status, and linked identity state.
 func AllowedCollisionResolutions(collision *models.CreditCollision, credit *models.MovieCredit) []string {
 	allowed := make([]string, 0, 4)
 	if collision == nil || credit == nil || collision.Status != models.CollisionStatusOpen {
@@ -77,9 +76,7 @@ func validateCollisionResolution(collision *models.CreditCollision, credit *mode
 	return fmt.Errorf("resolve collision: resolution %q is not allowed for this collision", resolution)
 }
 
-// CollisionActressSummary describes the currently linked identity, not historical
-// scraped evidence or a suggested resolution. Keep the API context limited to
-// fields a reviewer needs to distinguish identically displayed names.
+// CollisionActressSummary describes the currently linked identity, not historical scraped evidence or a suggested resolution.
 type CollisionActressSummary struct {
 	ID           uint   `json:"id"`
 	DMMID        int    `json:"dmm_id"`
@@ -145,8 +142,6 @@ func (s *CollisionService) AllowedResolutions(ctx context.Context, collisions []
 	return result, nil
 }
 
-// resolveTx applies the resolution outcome atomically and recomputes the
-// open-collision count.
 func (s *CollisionService) resolveTx(tx *gorm.DB, collisionID uint, resolution string, targetActressID uint) (remaining int, err error) {
 	var collision models.CreditCollision
 	if err := tx.First(&collision, collisionID).Error; err != nil {
@@ -269,9 +264,6 @@ func (s *CollisionService) resolveTx(tx *gorm.DB, collisionID uint, resolution s
 			if err := deleteActressTranslationsTx(tx, credit.ActressID); err != nil {
 				return 0, err
 			}
-			// Canonical adoption renames the identity row like a catalog edit,
-			// so identity-snapshot credits must be refreshed with it or movies
-			// rendered with use_credited_name keep the pre-adoption name.
 			if err := refreshIdentitySnapshotCreditsTx(tx, credit.ActressID, previousIdentity,
 				currentIdentity.FirstName, currentIdentity.LastName, currentIdentity.JapaneseName); err != nil {
 				return 0, err
@@ -300,8 +292,7 @@ func (s *CollisionService) resolveTx(tx *gorm.DB, collisionID uint, resolution s
 	return int(remainingCount), nil
 }
 
-// Resolve applies one of the four resolution outcomes atomically and
-// returns the remaining open-collision count for the movie.
+// Resolve applies one of the four resolution outcomes atomically and returns the remaining open-collision count for the movie.
 func (s *CollisionService) Resolve(ctx context.Context, collisionID uint, resolution string, targetActressID uint) (remaining int, err error) {
 	switch resolution {
 	case models.CollisionResolutionKeepIdentity, models.CollisionResolutionAdoptCanonical,
@@ -336,8 +327,7 @@ func (s *CollisionService) Resolve(ctx context.Context, collisionID uint, resolu
 	return remainingOut, nil
 }
 
-// UpdateCreditOverride sets a per-movie display override on a credit and
-// dirties the crediting movie.
+// UpdateCreditOverride sets a per-movie display override on a credit and dirties the crediting movie.
 func (s *CollisionService) UpdateCreditOverride(ctx context.Context, creditID uint, overrideName string, userOverride bool) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		contentID, err := movieContentIDForCreditTx(tx, creditID)
@@ -357,8 +347,7 @@ func (s *CollisionService) UpdateCreditOverride(ctx context.Context, creditID ui
 	})
 }
 
-// SetCreditSuppressed toggles the user-removal tombstone on a credit and
-// closes its open collisions when suppressed.
+// SetCreditSuppressed toggles the user-removal tombstone on a credit and closes its open collisions when suppressed.
 func (s *CollisionService) SetCreditSuppressed(ctx context.Context, creditID uint, suppressed bool) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		contentID, err := movieContentIDForCreditTx(tx, creditID)
@@ -634,9 +623,6 @@ func transitionActressCanonicalNamesTx(tx *gorm.DB, actressID uint, previous *mo
 	return transitionActressCanonicalNamesForMergeTx(tx, actressID, actressID, previous)
 }
 
-// transitionActressCanonicalNamesForMergeTx binds canonical ownership proof to
-// the one source and one target selected by the merge. Rename callers pass the
-// same ID for both arguments.
 func transitionActressCanonicalNamesForMergeTx(tx *gorm.DB, targetActressID, sourceActressID uint, previous *models.Actress) error {
 	actressID := targetActressID
 	if previous == nil {
@@ -693,9 +679,6 @@ func transitionActressCanonicalNamesForMergeTx(tx *gorm.DB, targetActressID, sou
 				continue
 			}
 			if _, owned := previousKeys[ownerKey]; !owned {
-				// This spelling belongs to an unrelated identity. A merge may
-				// retarget only aliases whose old owner is represented by the
-				// source snapshot loaded in this transaction.
 				continue
 			}
 			ids := make([]uint, len(existing))

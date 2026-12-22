@@ -8,42 +8,28 @@ import (
 )
 
 // Config holds the subset of application configuration needed by the Organizer.
-// Fields are grouped into named sub-categories for locality — adding a
-// template field doesn't touch download or subtitle code.
-// OperationMode is pre-resolved from the config type by the bridge function
-// so the organizer never imports config types.
 type Config struct {
-	// TemplateConfig controls filename and folder formatting.
 	FolderFormat     string
 	FileFormat       string
 	SubfolderFormat  []string
-	ActressDelimiter string // Delimiter between actress names when no DELIM= modifier is present (default: ", ")
+	ActressDelimiter string
 	MaxTitleLength   int
 	MaxPathLength    int
 
-	// OperationConfig controls file operations and revert behavior.
 	OperationMode     operationmode.OperationMode
 	RenameFile        bool
 	AllowRevert       bool
-	FirstNameOrder    bool // true = FirstName LastName, false = LastName FirstName
-	ActressLanguageJA bool // true = prefer JapaneseName over First/Last for <ACTORS>/<ACTRESS> (mirrors nfo.actress_language_ja)
+	FirstNameOrder    bool
+	ActressLanguageJA bool
 	UseCreditedName   bool
 
-	// MediaFormatConfig controls media filename templates and actress grouping.
-	// Embedded so downstream code can access fields directly (e.g. cfg.PosterFormat)
-	// while also passing cfg.MediaFormatConfig as a unit to helpers.
 	MediaFormatConfig
 
-	// SubtitleConfig controls subtitle file handling.
 	MoveSubtitles      bool
 	SubtitleExtensions []string
 }
 
 // ConfigFromAppConfig extracts Organizer-relevant fields from the application config.
-// nameCfg is the pre-constructed NFONameConfig shared across nfo, organizer, and
-// downloader bridges — constructed once in extractDomainConfigs so that overlapping
-// fields (FirstNameOrder, GroupActress, GroupActressName) are read from the monolith
-// config exactly once.
 //
 // Config-bridge reads: cfg.Output.Template.FolderFormat, cfg.Output.Template.FileFormat, cfg.Output.Template.SubfolderFormat,
 // cfg.Output.Template.ActressDelimiter, cfg.Output.Template.MaxTitleLength, cfg.Output.Template.MaxPathLength,
@@ -97,7 +83,6 @@ func ConfigFromAppConfig(cfg *config.Config, nameCfg nfo.NFONameConfig) *Config 
 
 func (c *Config) templateRenderOptions() template.RenderOptions {
 	opts := RenderOptionsFromMediaFormat(c.MediaFormatConfig, c.UseCreditedName)
-	// These outer fields intentionally take precedence over the embedded copies.
 	opts.FirstNameOrder = c.FirstNameOrder
 	opts.ActressLanguageJa = c.ActressLanguageJA
 	opts.ActressDelimiter = c.ActressDelimiter

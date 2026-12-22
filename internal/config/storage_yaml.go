@@ -90,8 +90,6 @@ func mergeYAMLNode(dst, src *yaml.Node) {
 	*dst = *replacement
 }
 
-// Full Save preserves unknown YAML generally, but performer rules are an explicit
-// replacement map: a removed rule must not be resurrected from the old file.
 func reconcileJavLibraryNameOverrides(dst, src *yaml.Node) {
 	dstScraper := navigateToMapping(dst, "scrapers", "javlibrary")
 	if dstScraper == nil || dstScraper.Kind != yaml.MappingNode {
@@ -200,8 +198,6 @@ func parseYAMLDocument(data []byte) (*yaml.Node, error) {
 	return &doc, nil
 }
 
-// yamlEncoder is the subset of *yaml.Encoder used by encodeYAMLDocument so
-// tests can inject an encoder whose Close fails.
 type yamlEncoder interface {
 	Encode(any) error
 	Close() error

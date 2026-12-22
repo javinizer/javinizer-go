@@ -9,71 +9,41 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// EditTransactor is the composite SQLite transaction seam for review edits
-// (POSTER-WRITE-HARDENING D4). *database.DB satisfies it via WithEditTx: the
-// EditUnit handed to fn holds movie/actress/job repositories scoped to ONE
-// gorm transaction, so movie-row writes, actress renames, and the job
-// envelope upsert commit — or roll back — together.
+// EditTransactor is the composite SQLite transaction seam for review edits (POSTER-WRITE-HARDENING D4).
 type EditTransactor interface {
 	WithEditTx(ctx context.Context, fn func(u database.EditUnit) error) error
 }
 
 // ActressRenamePlan describes one actress name-field rename by primary key.
-// Names are snapshotted from the REQUEST payload BEFORE the movie Upsert runs
-// — Upsert may normalize movie.Actresses in place (D4 preTx snapshot rule).
 type ActressRenamePlan struct {
 	ID           uint
 	FirstName    string
 	LastName     string
 	JapaneseName string
 	ThumbURL     string
-	// ThumbEdited carries explicit client intent for the thumbnail. The server
-	// never infers it: inference from any baseline can revert a newer database
-	// value or silently drop a legitimate edit when the client is fresher.
-	ThumbEdited bool
+	ThumbEdited  bool
 }
 
 // EditCommitPlan is the complete atomic unit of a review-edit commit.
-// Build it entirely under the keyed edit lock, hand it to Commit, and keep
-// all publication inside Publish: ANY leg failing rolls ALL DB writes back
-// and Publish never runs — no half-state ever becomes observable (D4).
 type EditCommitPlan struct {
-	// UpsertMovie, when non-nil, is upserted after validation and actress
-	// renames so credit reconciliation sees the accepted identity edits.
-	UpsertMovie *models.Movie
-	// RenderDisplayTitle runs after the upsert resolves authoritative credits,
-	// before the transaction encodes or publishes the candidate envelope.
+	UpsertMovie        *models.Movie
 	RenderDisplayTitle database.DisplayTitleRenderer
 
-	// MutateMovieID + MutateMovie perform a find→mutate→upsert INSIDE the
-	// transaction (e.g. poster-from-URL field mutation of the canonical row).
-	// A missing row is a no-op with a warning, matching legacy best-effort.
 	MutateMovieID string
 	MutateMovie   func(m *models.Movie)
 
-	// Renames are explicit actress name edits, executed before the upsert.
 	Renames []ActressRenamePlan
 
-	// EnvelopeFn builds the candidate-merged job envelope row. Returning a
-	// nil row skips the envelope upsert leg gracefully.
 	EnvelopeFn func() (*models.Job, error)
 
-	// EnvelopeGenerationCommitted updates the owning BatchJob after the
-	// generation-aware envelope transaction accepts and publication succeeds.
-	// A failed publication leaves the in-memory generation stale, forcing a
-	// later persist to fail closed rather than overwrite the committed row.
 	EnvelopeGenerationCommitted func(uint64)
 
 	Validate func(context.Context, database.EditUnit) error
 
-	// Publish commits the candidate to in-memory state. Executed only AFTER
-	// the transaction commits — never inside it, never before it.
 	Publish func() error
 }
 
-// HasDBLegs reports whether the plan carries any database writes. Plans with
-// no DB legs (e.g. geometry-only crop edits whose only leg is the envelope)
-// still route through Commit when an envelope is present.
+// HasDBLegs reports whether the plan carries any database writes.
 func (p *EditCommitPlan) HasDBLegs() bool {
 	if p == nil {
 		return false
@@ -82,37 +52,19 @@ func (p *EditCommitPlan) HasDBLegs() bool {
 }
 
 // EditCommitter executes EditCommitPlans inside one composite transaction.
-// It holds the job's envelope lock for the WHOLE commit (D2): candidate
-// snapshot → tx legs → publish serialize against phase persists
-// (PersistJob/ByID) and competing edit commits, so the last committed
-// envelope can never regress committed edits.
 type EditCommitter struct {
-	tx     EditTransactor
-	locks  *keyedMutexRegistry
-	jobKey string
-	// famLocks serializes cross-entity rows (actress renames by PK) on the
-	// process-wide registry (D15): two different families sharing an actress
-	// record otherwise interleave read/rename/write legs across their
-	// composite transactions (codex r13).
+	tx       EditTransactor
+	locks    *keyedMutexRegistry
+	jobKey   string
 	famLocks *keyedMutexRegistry
 }
 
-// NewEditCommitter binds the tx seam to one job's envelope lock key; famLocks
-// gates the actress-rename leg per actress ID.
+// NewEditCommitter binds the tx seam to one job's envelope lock key; famLocks gates the actress-rename leg per actress ID.
 func NewEditCommitter(tx EditTransactor, locks *keyedMutexRegistry, jobKey string, famLocks *keyedMutexRegistry) *EditCommitter {
 	return &EditCommitter{tx: tx, locks: locks, jobKey: jobKey, famLocks: famLocks}
 }
 
-// Commit runs the plan atomically:
-//  1. Validate current state
-//  2. Actress renames (preTx-snapshotted fields)
-//  3. Movie-row upsert and optional find→mutate→upsert mutation
-//  4. Candidate-merged envelope build + upsert
-//  5. Publish (only after commit success)
-//
-// Any leg failing rolls ALL back and the caller maps the error to HTTP; nothing
-// observable changes (no partial movie row, no stale-provenance envelope, no
-// in-memory divergence).
+// Commit runs the plan atomically.
 func (c *EditCommitter) Commit(ctx context.Context, plan *EditCommitPlan) error {
 	if c == nil || c.tx == nil {
 		return fmt.Errorf("edit committer requires a transaction seam")
@@ -127,10 +79,6 @@ func (c *EditCommitter) Commit(ctx context.Context, plan *EditCommitPlan) error 
 		}
 		return nil
 	}
-	// Acquire ALL actress-ID keys from the renames leg before the tx opens —
-	// folded onto the process-wide registry so concurrent family edits on
-	// two jobs sharing an actress serialize (codex r13). Sorted set keeps a
-	// single global acquisition order.
 	if c.famLocks != nil && len(plan.Renames) > 0 {
 		keys := make([]string, 0, len(plan.Renames))
 		for _, rn := range plan.Renames {
@@ -205,9 +153,6 @@ func (c *EditCommitter) Commit(ctx context.Context, plan *EditCommitPlan) error 
 	}
 	if plan.Publish != nil {
 		if err := plan.Publish(); err != nil {
-			// The DB committed but in-memory publication failed — an extreme
-			// edge (AtomicUpdate enforces invariants). Leave the live generation
-			// unchanged so a later persist cannot overwrite the committed row.
 			return fmt.Errorf("publish committed edit: %w", err)
 		}
 	}

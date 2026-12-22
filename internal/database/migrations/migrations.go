@@ -13,8 +13,7 @@ var sqlMigrations embed.FS
 //go:embed 000001_baseline.sql
 var baselineSQL string
 
-// BaselineSQL returns the immutable SQL bytes shared with Filesystem. Naming
-// this migration in the embed directive makes its presence a build invariant.
+// BaselineSQL returns the immutable SQL bytes shared with Filesystem.
 func BaselineSQL() string {
 	return baselineSQL
 }
@@ -25,7 +24,6 @@ func Filesystem() fs.FS {
 }
 
 // GoMigrations returns programmatic migrations that are bundled into the binary.
-// All migrations are now in SQL baseline, so no Go migrations needed.
 func GoMigrations() []*goose.Migration {
 	return []*goose.Migration{}
 }

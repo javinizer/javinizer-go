@@ -25,44 +25,35 @@ var (
 )
 
 // JobStore manages batch jobs with database persistence.
-// Temp dir cleanup is delegated to TempDirCleaner.
 type JobStore struct {
-	jobs             map[models.JobID]*BatchJob
-	jobRepo          database.JobRepositoryInterface
-	batchFileOpRepo  database.BatchFileOperationRepositoryInterface
-	movieRepo        database.MovieRepositoryInterface
-	actressRepo      database.ActressRepositoryInterface
-	historyRepo      database.HistoryRepositoryInterface
-	emitter          eventlog.EventEmitter
-	collisionRepo    database.CreditCollisionRepositoryInterface
-	persistence      JobPersistencer
-	envLocks         *keyedMutexRegistry // per-job envelope persist lock
-	persistFlightsMu sync.Mutex
-	persistFlights   map[models.JobID]*jobPersistFlight
-	movieLocks       *keyedMutexRegistry // process-wide family lock registry shared by all jobs
-	// Disjoint from movieLocks so a movie ID like "actress:123" cannot
-	// deadlock by re-locking the same registry during an actress rename.
+	jobs              map[models.JobID]*BatchJob
+	jobRepo           database.JobRepositoryInterface
+	batchFileOpRepo   database.BatchFileOperationRepositoryInterface
+	movieRepo         database.MovieRepositoryInterface
+	actressRepo       database.ActressRepositoryInterface
+	historyRepo       database.HistoryRepositoryInterface
+	emitter           eventlog.EventEmitter
+	collisionRepo     database.CreditCollisionRepositoryInterface
+	persistence       JobPersistencer
+	envLocks          *keyedMutexRegistry
+	persistFlightsMu  sync.Mutex
+	persistFlights    map[models.JobID]*jobPersistFlight
+	movieLocks        *keyedMutexRegistry
 	actressLocks      *keyedMutexRegistry
-	tombstones        *tombstoneRegistry // deleted-job 410 registry
-	editTx            EditTransactor     // composite tx seam; nil falls back to best-effort persists
+	tombstones        *tombstoneRegistry
+	editTx            EditTransactor
 	tempDir           string
 	templateEngine    template.EngineInterface
 	fs                afero.Fs
 	mu                sync.RWMutex
-	deserializeErrors atomic.Int64 // count of JSON deserialization failures in reconstructBatchJob
+	deserializeErrors atomic.Int64
 	tempCleaner       *TempDirCleaner
-	tempCleanerOnce   sync.Once // guards lazy init against concurrent RLock callers
+	tempCleanerOnce   sync.Once
 
-	// skipStartupRecovery skips rekey reconciliation, DB load, and orphan
-	// recovery so one-shot CLI runs do not disturb a live server sharing the DB.
 	skipStartupRecovery bool
 
-	// initialPersistErrFn observes create-time persist failures while keeping
-	// createJob's log-and-continue behavior (CLI runtimes treat it as fatal).
 	initialPersistErrFn func(err error)
 
-	// Reconstruction deps are installed after construction via
-	// SetReconstructionDeps once the BatchJobFactory is built.
 	reconMatcher   matcher.MatcherInterface
 	reconPosterGen poster.PosterGenerator
 	reconBatchCfg  BatchJobConfig
@@ -78,56 +69,49 @@ func WithPersistence(p JobPersistencer) JobStoreOption {
 	}
 }
 
-// WithEditTransactor wires the composite transaction seam used so review-edit
-// movie writes, actress renames, and job envelope upserts commit atomically.
+// WithEditTransactor wires the composite transaction seam used so review-edit movie writes, actress renames, and job envelope upserts commit atomically.
 func WithEditTransactor(tx EditTransactor) JobStoreOption {
 	return func(s *JobStore) {
 		s.editTx = tx
 	}
 }
 
-// WithActressRepo sets the actress repository used to persist explicit actress
-// name edits by primary key; when unset, fill-missing upsert discards them.
+// WithActressRepo sets the actress repository used to persist explicit actress name edits by primary key; when unset, fill-missing upsert discards them.
 func WithActressRepo(r database.ActressRepositoryInterface) JobStoreOption {
 	return func(s *JobStore) {
 		s.actressRepo = r
 	}
 }
 
-// WithHistoryRepo sets the history repository used to record operation
-// history during scrape and organize. When unset, history writes are skipped.
+// WithHistoryRepo sets the history repository used to record operation history during scrape and organize.
 func WithHistoryRepo(r database.HistoryRepositoryInterface) JobStoreOption {
 	return func(s *JobStore) {
 		s.historyRepo = r
 	}
 }
 
-// WithEventEmitter sets the eventlog emitter for jobs whose JobConfig carries
-// none, including jobs reconstructed from the database.
+// WithEventEmitter sets the eventlog emitter for jobs whose JobConfig carries none, including jobs reconstructed from the database.
 func WithEventEmitter(e eventlog.EventEmitter) JobStoreOption {
 	return func(s *JobStore) {
 		s.emitter = e
 	}
 }
 
-// WithCollisionRepo sets the credit collision repository used by the organize
-// collision gate. When unset (tests, scan-only), the gate is disabled.
+// WithCollisionRepo sets the credit collision repository used by the organize collision gate.
 func WithCollisionRepo(r database.CreditCollisionRepositoryInterface) JobStoreOption {
 	return func(s *JobStore) {
 		s.collisionRepo = r
 	}
 }
 
-// WithSkipStartupRecovery disables boot-time rekey reconciliation, job loading,
-// and orphan recovery for one-shot CLI stores sharing a DB with a live server.
+// WithSkipStartupRecovery disables boot-time rekey reconciliation, job loading, and orphan recovery for one-shot CLI stores sharing a DB with a live server.
 func WithSkipStartupRecovery() JobStoreOption {
 	return func(s *JobStore) {
 		s.skipStartupRecovery = true
 	}
 }
 
-// WithInitialPersistErrorReporter observes create-time jobs-row persist
-// failures without changing createJob's log-and-continue behavior.
+// WithInitialPersistErrorReporter observes create-time jobs-row persist failures without changing createJob's log-and-continue behavior.
 func WithInitialPersistErrorReporter(fn func(err error)) JobStoreOption {
 	return func(s *JobStore) {
 		s.initialPersistErrFn = fn
@@ -179,18 +163,15 @@ func NewJobStore(jobRepo database.JobRepositoryInterface, batchFileOpRepo databa
 		tempDir:        tempDir,
 		templateEngine: engine,
 		fs:             filesystem,
-		tempCleaner:    nil, // built below with the admission probe attached
+		tempCleaner:    nil,
 	}
 
 	s.tempCleaner = NewTempDirCleaner(filesystem, tempDir, jobRepo, WithAdmissionProbe(s.admissionBusy))
 
-	// Apply options, which may override the default persistence.
 	for _, opt := range opts {
 		opt(s)
 	}
 
-	// Reconcile rekey witnesses synchronously before job reconstruction so
-	// ClearMissingTempPosters cannot drop a URL whose bytes moved to the new ID.
 	if !s.skipStartupRecovery {
 		if n, err := s.tempCleaner.ReconcileRekeyWitnesses(context.Background()); err != nil {
 			logging.Warnf("rekey witness reconciliation failed at startup: %v", err)
@@ -204,8 +185,7 @@ func NewJobStore(jobRepo database.JobRepositoryInterface, batchFileOpRepo databa
 	return s
 }
 
-// SetReconstructionDeps installs infrastructure dependencies for DB-loaded jobs
-// and re-hydrates any jobs already reconstructed before this call.
+// SetReconstructionDeps installs infrastructure dependencies for DB-loaded jobs and re-hydrates any jobs already reconstructed before this call.
 func (s *JobStore) SetReconstructionDeps(m matcher.MatcherInterface, pg poster.PosterGenerator, batchCfg BatchJobConfig) {
 	s.mu.Lock()
 	s.reconMatcher = m
@@ -219,7 +199,6 @@ func (s *JobStore) SetReconstructionDeps(m matcher.MatcherInterface, pg poster.P
 		if pg != nil {
 			job.deps.PosterGen = pg
 		}
-		// BatchCfg is a value type; always overwrite to apply the latest snapshot.
 		job.deps.BatchCfg = batchCfg
 		if s.historyRepo != nil {
 			job.deps.HistoryRepo = s.historyRepo
@@ -229,7 +208,6 @@ func (s *JobStore) SetReconstructionDeps(m matcher.MatcherInterface, pg poster.P
 	s.mu.Unlock()
 }
 
-// loadFromDatabase loads existing jobs from the database on startup
 func (s *JobStore) loadFromDatabase() {
 	jobs, err := s.persistence.LoadJobs(context.Background())
 	if err != nil {
@@ -240,7 +218,7 @@ func (s *JobStore) loadFromDatabase() {
 	for i := range jobs {
 		batchJob := s.reconstructBatchJob(&jobs[i])
 		if batchJob != nil {
-			s.tombstones.Unmark(batchJob.ID.String()) // live row wins
+			s.tombstones.Unmark(batchJob.ID.String())
 			s.bindPersistFlight(batchJob)
 			s.jobs[batchJob.ID] = batchJob
 		}
@@ -249,7 +227,6 @@ func (s *JobStore) loadFromDatabase() {
 	s.recoverOrphanedJobs()
 }
 
-// attachEditDeps wires edit-path dependencies onto a job's posterEditor (idempotent).
 func (s *JobStore) attachEditDeps(job *BatchJob) {
 	if job == nil || job.posterEditor == nil {
 		return
@@ -264,7 +241,6 @@ func (s *JobStore) attachEditDeps(job *BatchJob) {
 		jobID:     job.ID.String(),
 		tempDir:   job.GetTempDir(),
 		fs:        job.fs,
-		// Per-job ActressRepo override wins over the store-level repo.
 		actressRepo: func() database.ActressRepositoryInterface {
 			if job.deps.ActressRepo != nil {
 				return job.deps.ActressRepo
@@ -286,8 +262,7 @@ func (s *JobStore) attachEditDeps(job *BatchJob) {
 	})
 }
 
-// SyncEnvelopeGeneration advances an in-memory job's generation after an
-// external durable mutation without ever lowering a higher in-memory value.
+// SyncEnvelopeGeneration advances an in-memory job's generation after an external durable mutation without ever lowering a higher in-memory value.
 func (s *JobStore) SyncEnvelopeGeneration(id string, generation uint64) bool {
 	s.mu.RLock()
 	job, ok := s.jobs[models.JobID(id)]
@@ -318,8 +293,6 @@ func (s *JobStore) JobGone(id string) bool {
 	return ok && job.admission.IsGone()
 }
 
-// acquireAdmission resolves the job (410 gone / 404 unknown), acquires a
-// shared delete-drain lease, and applies gate. Callers must release the lease.
 func (s *JobStore) acquireAdmission(id string, gate func(status models.JobStatus, phase string) error) (BatchJobInterface, func(), error) {
 	s.mu.RLock()
 	job, ok := s.jobs[models.JobID(id)]
@@ -334,7 +307,6 @@ func (s *JobStore) acquireAdmission(id string, gate func(status models.JobStatus
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %s", ErrJobGone, id)
 	}
-	// Lifecycle-deleted jobs are gone even when test fixtures bypass tombstones.
 	if job.lifecycle.IsDeleted() {
 		release()
 		return nil, nil, fmt.Errorf("%w: %s", ErrJobGone, id)
@@ -355,15 +327,13 @@ func (s *JobStore) AcquireEditAccess(id string) (BatchJobInterface, func(), erro
 	})
 }
 
-// AcquireRescrapeAccess atomically acquires a shared lease and gates rescrape
-// to Pending or Completed, mutually excluding phase starts via TryBeginPhase.
+// AcquireRescrapeAccess atomically acquires a shared lease and gates rescrape to Pending or Completed, mutually excluding phase starts via TryBeginPhase.
 func (s *JobStore) AcquireRescrapeAccess(id string) (ControlledJob, func(), error) {
 	job, release, err := s.acquireAdmission(id, func(status models.JobStatus, phase string) error {
 		switch status {
 		case models.JobStatusPending, models.JobStatusCompleted:
 			return nil
 		default:
-			// Running rejects rescrape until apply-phase merged write-back exists.
 			return &EditPhaseBusyError{JobID: id, Status: status, Phase: phase}
 		}
 	})
@@ -373,8 +343,7 @@ func (s *JobStore) AcquireRescrapeAccess(id string) (ControlledJob, func(), erro
 	return job, release, nil
 }
 
-// AcquireSharedLease takes a gone-checked shared lease without a lifecycle gate
-// so DeleteJob cannot reclaim the job mid-operation. Callers must release it.
+// AcquireSharedLease takes a gone-checked shared lease without a lifecycle gate so DeleteJob cannot reclaim the job mid-operation.
 func (s *JobStore) AcquireSharedLease(id string) (func(), error) {
 	s.mu.RLock()
 	job, ok := s.jobs[models.JobID(id)]
@@ -414,7 +383,6 @@ func (s *JobStore) recoverOrphanedJobs() {
 		job.lifecycle.mu.Unlock()
 
 		job.lifecycle.MarkFailed()
-		// Clear the dead phase marker before persisting or edits will 409 forever.
 		job.lifecycle.SetCurrentPhase("")
 		if err := s.persistence.PersistJob(job); err != nil {
 			logging.Warnf("Failed to persist recovered job %s: %v", id, err)
@@ -453,14 +421,12 @@ func (s *JobStore) createJob(files []string, jobCfg ...*JobConfig) *BatchJob {
 		job.templateEngine = s.templateEngine
 	}
 
-	// Swap the movie repo on the existing editor so its lock registry and env stay attached.
 	if s.movieRepo != nil {
 		job.posterEditor.setMovieRepo(s.movieRepo)
 	}
 
 	job.deps.PersistFn = func() error { return s.PersistJob(job) }
 
-	// Fallback: if JobConfig didn't provide these repos, use JobStore's
 	if job.deps.BatchFileOpRepo == nil {
 		job.deps.BatchFileOpRepo = s.batchFileOpRepo
 	}
@@ -533,7 +499,6 @@ func (s *JobStore) GetBatchJob(id string) (BatchJobInterface, bool) {
 	return job, true
 }
 
-// deleteJobFromDB deletes a job row from the repository.
 func deleteJobFromDB(jobRepo database.JobRepositoryInterface, id string) error {
 	if jobRepo == nil {
 		return nil
@@ -545,9 +510,7 @@ func deleteJobFromDB(jobRepo database.JobRepositoryInterface, id string) error {
 	return nil
 }
 
-// DeleteJob drains in-flight leases, deletes the DB row under the envelope lock
-// before tombstoning, and then removes the job and cleans its temp dir.
-// Any DB failure leaves the job unchanged.
+// DeleteJob drains in-flight leases, deletes the DB row under the envelope lock before tombstoning, and then removes the job and cleans its temp dir.
 func (s *JobStore) DeleteJob(id string) error {
 	s.mu.RLock()
 	job, ok := s.jobs[models.JobID(id)]
@@ -559,14 +522,11 @@ func (s *JobStore) DeleteJob(id string) error {
 		return fmt.Errorf("%w: %s", ErrJobNotFound, id)
 	}
 
-	// Fast-fail Running before waiting on the exclusive lease; re-checked under the lease below.
 	preSnap := job.lifecycle.StatusSnapshot()
 	if preSnap.Status == models.JobStatusRunning {
 		return fmt.Errorf("cannot delete running job")
 	}
 
-	// Register writer-preference delete intent before polling so new shared
-	// admissions park during drain while Running transitions still fast-fail.
 	job.admission.EnterExclusiveWait()
 	var release func()
 	deadline := time.Now().Add(deleteJobDrainTimeout)
@@ -595,8 +555,6 @@ func (s *JobStore) DeleteJob(id string) error {
 	}
 	defer release()
 
-	// Fence the persistence flight before the envelope lock so in-flight
-	// persists drain; failed deletes reopen it, successful ones seal it.
 	persistFlight := s.persistFlightForJob(job)
 	flightRelease, flightErr := persistFlight.acquireExclusive(context.Background())
 	if flightErr != nil {
@@ -617,7 +575,6 @@ func (s *JobStore) DeleteJob(id string) error {
 		return fmt.Errorf("cannot delete running job")
 	}
 
-	// Envelope-locked: [row delete + tombstone] serialize against persists.
 	envRelease := s.envLocks.Acquire(id)
 	if err := s.persistence.DeleteJobFromDB(id); err != nil {
 		envRelease()
@@ -626,12 +583,9 @@ func (s *JobStore) DeleteJob(id string) error {
 	s.tombstones.Mark(id)
 	persistFlight.sealExclusive(ErrJobGone)
 	keepFlightClosed = true
-	// Drop the ID-map entry once tombstoned so deleted jobs do not leak flights;
-	// old BatchJob pointers keep their own sealed instance flight.
 	s.resetPersistFlight(job.ID)
 	envRelease()
 
-	// Row is gone: fence the job, then remove + cancel + clean up.
 	job.admission.MarkGone()
 	s.mu.Lock()
 	delete(s.jobs, models.JobID(id))
@@ -642,7 +596,6 @@ func (s *JobStore) DeleteJob(id string) error {
 	}
 	job.lifecycle.markDeleted()
 
-	// Only jobs cancelled from Pending have a worker goroutine closing done.
 	if lcSnap.Status == models.JobStatusPending {
 		select {
 		case <-job.lifecycle.done:
@@ -656,8 +609,6 @@ func (s *JobStore) DeleteJob(id string) error {
 	return nil
 }
 
-// persistFlightFor returns the per-job persistence coordinator, lazily
-// initializing the map for test-constructed JobStores.
 func (s *JobStore) persistFlightFor(id models.JobID) *jobPersistFlight {
 	s.persistFlightsMu.Lock()
 	defer s.persistFlightsMu.Unlock()
@@ -672,8 +623,6 @@ func (s *JobStore) persistFlightFor(id models.JobID) *jobPersistFlight {
 	return flight
 }
 
-// persistFlightForJob returns this BatchJob instance's coordinator so a deleted
-// pointer cannot join a recreated job that reuses the same ID.
 func (s *JobStore) persistFlightForJob(job *BatchJob) *jobPersistFlight {
 	job.mu.Lock()
 	defer job.mu.Unlock()
@@ -683,9 +632,6 @@ func (s *JobStore) persistFlightForJob(job *BatchJob) *jobPersistFlight {
 	return job.persistFlight
 }
 
-// bindPersistFlight makes the compatibility ID map point at the instance
-// flight. The BatchJob-owned pointer remains authoritative for persistence,
-// so resetting this map cannot make an old pointer join a recreated job.
 func (s *JobStore) bindPersistFlight(job *BatchJob) {
 	flight := s.persistFlightForJob(job)
 	s.persistFlightsMu.Lock()
@@ -702,8 +648,7 @@ func (s *JobStore) resetPersistFlight(id models.JobID) {
 	s.persistFlightsMu.Unlock()
 }
 
-// PersistJob saves a job under its per-job envelope lock, refusing tombstoned
-// or deleted jobs so an in-flight persist cannot resurrect a deleted row.
+// PersistJob saves a job under its per-job envelope lock, refusing tombstoned or deleted jobs so an in-flight persist cannot resurrect a deleted row.
 func (s *JobStore) PersistJob(job *BatchJob) error {
 	return s.persistFlightForJob(job).do(context.Background(), func() error {
 		release := s.envLocks.Acquire(job.ID.String())
@@ -711,8 +656,6 @@ func (s *JobStore) PersistJob(job *BatchJob) error {
 		if s.tombstones.Contains(job.ID.String()) || job.Lifecycle().IsDeleted() {
 			return fmt.Errorf("%w: %s", ErrJobGone, job.ID.String())
 		}
-		// The callback snapshots only after acquiring the existing envelope lock;
-		// a coalesced follow-up therefore sees the latest completed mutation.
 		return s.persistence.PersistJob(job)
 	})
 }
@@ -752,7 +695,6 @@ func (s *JobStore) CleanupStaleTempDirs(ctx context.Context) (int, error) {
 	return s.getTempCleaner().CleanupStaleTempDirs(ctx)
 }
 
-// getTempCleaner lazily initializes or finishes wiring the TempDirCleaner under sync.Once.
 func (s *JobStore) getTempCleaner() *TempDirCleaner {
 	s.tempCleanerOnce.Do(func() {
 		if s.tempCleaner == nil {
@@ -764,7 +706,6 @@ func (s *JobStore) getTempCleaner() *TempDirCleaner {
 	return s.tempCleaner
 }
 
-// isPastActiveStatus reports whether status is eligible for stale temp cleanup.
 func isPastActiveStatus(status models.JobStatus) bool {
 	switch status {
 	case models.JobStatusOrganized, models.JobStatusFailed,
@@ -775,8 +716,6 @@ func isPastActiveStatus(status models.JobStatus) bool {
 	return false
 }
 
-// latestInactiveTime returns the most recent past-active timestamp from a Job.
-// Returns nil if no inactive timestamp is set.
 func latestInactiveTime(job *models.Job) *time.Time {
 	var latest *time.Time
 	if job.OrganizedAt != nil {

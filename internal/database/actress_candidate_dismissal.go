@@ -12,7 +12,6 @@ import (
 const candidateDismissalExists = "EXISTS (SELECT 1 FROM actress_candidate_dismissals d WHERE d.actress_id = actresses.id)"
 
 // ListDismissedCandidates lists unverified identities dismissed from review.
-// Dismissal never changes identity matching, cast visibility or scrape evidence.
 func (r *ActressRepository) ListDismissedCandidates(ctx context.Context, limit, offset int) ([]models.Actress, error) {
 	if limit <= 0 {
 		limit = 50
@@ -35,11 +34,7 @@ func (r *ActressRepository) CountDismissedCandidates(ctx context.Context) (int64
 	return count, wrapDBErr("count", "dismissed candidate actresses", err)
 }
 
-// SetCandidateDismissed changes only the review-queue disposition. Repeated
-// requests are idempotent, including the original dismissal timestamp. Both
-// identity verification and the write run in one retried transaction, sharing
-// the serialization boundary with PromoteCandidate; neither can win on a stale
-// read after the other commits. No actress timestamp or render state is touched.
+// SetCandidateDismissed changes only the review-queue disposition.
 func (r *ActressRepository) SetCandidateDismissed(ctx context.Context, id uint, dismissed bool) error {
 	if id == 0 {
 		return ErrInvalidLookup
@@ -68,7 +63,6 @@ func candidateDismissedTx(tx *gorm.DB, id uint) (bool, error) {
 	return count > 0, err
 }
 
-// Explicit cleanup also supports databases where SQLite foreign keys are off.
 func deleteCandidateDismissalTx(tx *gorm.DB, id uint) error {
 	return tx.Exec("DELETE FROM actress_candidate_dismissals WHERE actress_id = ?", id).Error
 }

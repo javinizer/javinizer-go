@@ -8,11 +8,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// fieldOverrideKeys is the canonical set of field-source keys a user may
-// re-pick from another scraper's raw results. It mirrors the keys emitted by
-// the aggregator (stringFieldSpecs + the dedicated assign* methods) and
-// buildFieldSourcesFromCachedMovie, so the override speaks the same language
-// as the existing "via {source}" provenance tooltips.
 var supportedFieldOverrideKeys = []string{
 	"id", "content_id", "title", "display_title", "original_title",
 	"description", "director", "maker", "label", "series", "runtime",
@@ -29,19 +24,6 @@ var fieldOverrideKeys = func() map[string]struct{} {
 	return m
 }()
 
-// applyFieldOverride overwrites a single field on movie with the value from the
-// named source's raw ScraperResult, and updates the provenance maps so the
-// review UI's "via {source}" tooltip reflects the new attribution. Mirrors the
-// original PowerShell Javinizer "Replace" button (javinizergui.ps1:2538):
-//
-//	$cache:findData[$cache:index].Data.($prop.Name) = $prop.Value
-//	$cache:findData[$cache:index].Selected.($prop.Name) = $source
-//
-// This is a raw assignment from the chosen source — it does not re-run genre
-// replacement, actress alias resolution, or word processing. That matches the
-// original's semantics (the user explicitly cherry-picked this source's value)
-// and avoids re-instantiating the full Aggregator in the review path. movie and
-// prov are mutated in place; the caller is expected to persist both.
 func applyFieldOverride(movie *models.Movie, prov *resultstore.ProvenanceData, fieldKey, source string) error {
 	if movie == nil {
 		return fmt.Errorf("cannot override field on nil movie")
@@ -54,10 +36,6 @@ func applyFieldOverride(movie *models.Movie, prov *resultstore.ProvenanceData, f
 	}
 	result := findScraperResult(prov.ScraperResults, source)
 	if result == nil {
-		// Legacy/cache-hit movies may carry no persisted raw ScraperResults,
-		// but getBatchMovieSources synthesizes a single-source envelope from
-		// the cached movie for display. Mirror that fallback here so the
-		// displayed source remains selectable.
 		if synth := scrape.ScraperResultFromCachedMovie(movie); synth != nil {
 			result = findScraperResult([]*models.ScraperResult{synth}, source)
 		}
@@ -81,10 +59,6 @@ func applyFieldOverride(movie *models.Movie, prov *resultstore.ProvenanceData, f
 		movie.ContentID = result.ContentID
 		setFieldSource("content_id")
 	case "title", "display_title":
-		// Title and DisplayTitle are linked: the aggregator attributes both to
-		// the same source, and the workflow derives DisplayTitle from Title.
-		// Keep them in sync so the review Title input (bound to display_title)
-		// and the persisted NFO <title> stay consistent.
 		movie.Title = result.Title
 		movie.DisplayTitle = result.Title
 		setFieldSource("title")
@@ -139,11 +113,7 @@ func applyFieldOverride(movie *models.Movie, prov *resultstore.ProvenanceData, f
 		prevEffective := effectivePosterSourceOf(movie.Poster.PosterURL, movie.Poster.CoverURL)
 		movie.Poster.PosterURL = result.PosterURL
 		setFieldSource("poster_url")
-		clearPosterCropGeometry(movie) // new source: stored geometry is stale
-		// P2 (D6/R13): the committed row must not point at bytes describing the
-		// old source once the pair eviction runs in ApplyFieldOverride. But when
-		// the override re-selects the SAME source, no eviction runs — keep the
-		// still-valid preview pointer (codex P2 review round on PR #211).
+		clearPosterCropGeometry(movie)
 		if effectivePosterSourceOf(movie.Poster.PosterURL, movie.Poster.CoverURL) != prevEffective {
 			movie.Poster.CroppedPosterURL = ""
 		}
@@ -151,13 +121,9 @@ func applyFieldOverride(movie *models.Movie, prov *resultstore.ProvenanceData, f
 		prevCover := movie.Poster.CoverURL
 		movie.Poster.CoverURL = result.CoverURL
 		setFieldSource("cover_url")
-		// Only clears when the cover IS the effective poster source
-		// (poster_url empty): swapping fanart under an explicit poster must
-		// keep a still-valid manual crop.
 		if movie.Poster.PosterURL == "" {
 			prevEffective := effectivePosterSourceOf(movie.Poster.PosterURL, prevCover)
 			clearPosterCropGeometry(movie)
-			// Same-source override ⇒ no eviction ⇒ pointer stays valid.
 			if effectivePosterSourceOf(movie.Poster.PosterURL, movie.Poster.CoverURL) != prevEffective {
 				movie.Poster.CroppedPosterURL = ""
 			}
@@ -168,14 +134,13 @@ func applyFieldOverride(movie *models.Movie, prov *resultstore.ProvenanceData, f
 	case "should_crop_poster":
 		movie.Poster.ShouldCropPoster = result.ShouldCropPoster
 		setFieldSource("should_crop_poster")
-		clearPosterCropGeometry(movie) // intent change invalidates geometry
+		clearPosterCropGeometry(movie)
 	default:
 		return fmt.Errorf("unhandled field: %s", fieldKey)
 	}
 	return nil
 }
 
-// findScraperResult returns the first raw result whose Source matches, or nil.
 func findScraperResult(results []*models.ScraperResult, source string) *models.ScraperResult {
 	for _, r := range results {
 		if r != nil && r.Source == source {
@@ -199,9 +164,6 @@ func scraperRatingVotes(r *models.ScraperResult) int {
 	return 0
 }
 
-// actressesFromScraperInfo converts a scraper's ActressInfo slice to the model
-// Actress slice stored on Movie. Mirrors the field mapping in the aggregator's
-// actressMerger without the alias/dedup pass.
 func actressesFromScraperInfo(infos []models.ActressInfo) []models.Actress {
 	if len(infos) == 0 {
 		return nil
@@ -230,11 +192,6 @@ func genresFromScraperStrings(names []string) []models.Genre {
 	return out
 }
 
-// rebuildActressSources re-attributes every actress in the overridden list to
-// the chosen source. The list was wholesale-replaced, so any prior per-actress
-// attribution is stale; this keeps the ActressSources map consistent with the
-// new Actresses slice. Keying uses scrape.ActressSourceKey so the review
-// tooltip lookup matches.
 func rebuildActressSources(prov *resultstore.ProvenanceData, actresses []models.Actress, source string) {
 	if len(actresses) == 0 {
 		prov.ActressSources = nil

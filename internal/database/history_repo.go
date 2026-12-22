@@ -118,7 +118,7 @@ func (r *HistoryRepository) FindByBatchJobID(ctx context.Context, batchJobID str
 	return history, nil
 }
 
-// HistoryFilter combines optional history predicates. Empty fields are unfiltered.
+// HistoryFilter combines optional history predicates.
 type HistoryFilter struct {
 	MovieID   string
 	Operation models.HistoryOperation
@@ -149,7 +149,6 @@ func (r *HistoryRepository) CountFiltered(ctx context.Context, filter HistoryFil
 }
 
 // ListFiltered lists records matching all supplied predicates, newest first.
-// Nonpositive limits disable pagination, matching List's existing semantics.
 func (r *HistoryRepository) ListFiltered(ctx context.Context, filter HistoryFilter, limit, offset int) ([]models.History, error) {
 	var history []models.History
 	query := r.filteredQuery(ctx, filter).Order("created_at DESC, id DESC")

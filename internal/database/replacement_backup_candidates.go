@@ -8,9 +8,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// replacementBackupNonce recognizes generated backup names, including the
-// allocator's hexadecimal ordinal suffix. Unsupported/legacy/quarantine names
-// deliberately take the complete ledger projection instead of guessing.
 func replacementBackupNonce(backup string) string {
 	lower := strings.ToLower(backup)
 	i := strings.LastIndex(lower, ".dlbak.")
@@ -38,16 +35,6 @@ func replacementBackupNonce(backup string) string {
 }
 
 // FindReplacementBackupCandidates avoids hydrating historical NFO snapshots.
-// A generated ASCII nonce is invariant under path cleaning, separator aliases,
-// current simple per-rune case mapping and NFC of parent/name components. We search
-// only that nonce, never the whole pathname or the operation's destination.
-// Any JSON Unicode escape is included conservatively because it can conceal a
-// nonce character. Malformed JSON is included for the caller's fail-closed gate.
-// A syntactically valid ledger with neither spelling cannot refer to this
-// backup, even if unrelated fields would fail Go schema decoding; it need not
-// globally block cleanup. Candidate schema errors still fail closed in callers.
-// This bounds normal Go hydration/parsing, not SQL work: the text query remains
-// a table scan, and unsupported names deliberately retain a broad projection.
 func (r *BatchFileOperationRepository) FindReplacementBackupCandidates(ctx context.Context, backup string) ([]models.BatchFileOperation, error) {
 	query := r.GetDB().WithContext(ctx).Select("id", "generated_files").Where("generated_files IS NOT NULL AND generated_files <> ''")
 	if nonce := replacementBackupNonce(backup); nonce != "" {

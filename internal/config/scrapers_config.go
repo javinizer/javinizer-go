@@ -9,9 +9,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// scraperSettingsYAMLKeys is the set of valid YAML keys for ScraperSettings,
-// built at init time via reflection. Used by UnmarshalYAML for unknown-field
-// rejection on scraper entries.
 var scraperSettingsYAMLKeys map[string]bool
 
 func init() {
@@ -27,13 +24,11 @@ func init() {
 			scraperSettingsYAMLKeys[name] = true
 		}
 	}
-	// Deprecated aliases: accepted but mapped to canonical fields.
 	scraperSettingsYAMLKeys["request_delay"] = true
 	scraperSettingsYAMLKeys["max_retries"] = true
 }
 
 // ScrapersConfig holds scraper-specific settings.
-// PLUGIN-01: No concrete scraper type fields - map-backed storage only.
 type ScrapersConfig struct {
 	UserAgent             string                                         `yaml:"user_agent" json:"user_agent"`
 	Referer               string                                         `yaml:"referer" json:"referer"`                                 // Referer header for CDN compatibility (default: https://www.dmm.co.jp/)
@@ -45,14 +40,12 @@ type ScrapersConfig struct {
 	Browser               models.BrowserConfig                           `yaml:"browser" json:"browser"`                                 // Global Browser configuration block
 	Proxy                 models.ProxyConfig                             `yaml:"proxy" json:"proxy"`                                     // Default HTTP/SOCKS5 proxy for scraper requests
 	TrustedMediaCIDRs     []string                                       `yaml:"trusted_media_cidrs,omitempty" json:"trusted_media_cidrs,omitempty"`
-	Overrides             map[string]*models.ScraperSettings             `yaml:"-" json:"-"` // Canonical per-scraper settings map
-	validateFns           map[string]func(*models.ScraperSettings) error `yaml:"-" json:"-"` // Per-scraper validation functions
-	resolver              models.ScraperConfigResolverInterface          `yaml:"-" json:"-"` // Injected by Finalize
+	Overrides             map[string]*models.ScraperSettings             `yaml:"-" json:"-"`
+	validateFns           map[string]func(*models.ScraperSettings) error `yaml:"-" json:"-"`
+	resolver              models.ScraperConfigResolverInterface          `yaml:"-" json:"-"`
 }
 
 // Finalize stores the resolver and normalizes per-scraper settings.
-// Returns an error if resolver is nil. Must be called after loading config
-// and before using Overrides.
 func (c *ScrapersConfig) Finalize(resolver models.ScraperConfigResolverInterface) error {
 	if resolver == nil {
 		return fmt.Errorf("scrapers: Finalize called with nil resolver")
@@ -63,9 +56,6 @@ func (c *ScrapersConfig) Finalize(resolver models.ScraperConfigResolverInterface
 }
 
 // Normalize re-normalizes per-scraper settings using the already-stored resolver.
-// Returns nothing. If Finalize has not been called (resolver is nil), this is a no-op —
-// the CLI startup path calls Normalize before Finalize is available.
-// This is idempotent and safe to call multiple times.
 func (c *ScrapersConfig) Normalize() {
 	if c.resolver == nil {
 		return
@@ -73,7 +63,6 @@ func (c *ScrapersConfig) Normalize() {
 	c.normalize()
 }
 
-// normalize is the shared implementation for Finalize and Normalize.
 func (c *ScrapersConfig) normalize() {
 	if c.Overrides == nil {
 		c.Overrides = make(map[string]*models.ScraperSettings)
@@ -87,9 +76,7 @@ func (c *ScrapersConfig) normalize() {
 	c.validateFns = nextFns
 }
 
-// ResolvedSettings returns the effective settings for a scraper by deep-cloning
-// the registered module defaults and merging any user override on top. It never
-// mutates Overrides or the resolver's defaults.
+// ResolvedSettings returns the effective settings for a scraper by deep-cloning the registered module defaults and merging any user override on top.
 func (c *ScrapersConfig) ResolvedSettings(name string) models.ScraperSettings {
 	if c.resolver == nil {
 		if c.Overrides[name] != nil {
@@ -124,8 +111,6 @@ func (c *ScrapersConfig) defaultEnabled(name string) bool {
 	return defaults.Enabled
 }
 
-// getValidateFn returns the scraper-specific validation function for the named scraper.
-// Returns nil if no ValidateFn is registered.
 func (c *ScrapersConfig) getValidateFn(name string) func(*models.ScraperSettings) error {
 	if c.validateFns == nil {
 		return nil
@@ -145,7 +130,6 @@ func (c *ScrapersConfig) Override(name string) *models.ScraperSettings {
 }
 
 // ApplyOverride applies the given options to the named scraper's override block.
-// With no options it returns immediately without creating an override block.
 func (c *ScrapersConfig) ApplyOverride(name string, opts ...models.ScraperOverride) {
 	if len(opts) == 0 {
 		return
@@ -166,8 +150,6 @@ func (c *ScrapersConfig) UserOverride(name string) (*models.ScraperSettings, boo
 }
 
 // UnmarshalYAML implements custom YAML unmarshaling for ScrapersConfig.
-// Uses yaml.Node walk for direct decoding into ScraperSettings — no map[string]any
-// intermediary or bytes round-trip.
 func (s *ScrapersConfig) UnmarshalYAML(node *yaml.Node) error {
 	if node == nil || node.Kind == 0 {
 		s.Overrides = make(map[string]*models.ScraperSettings)
@@ -178,10 +160,8 @@ func (s *ScrapersConfig) UnmarshalYAML(node *yaml.Node) error {
 		return fmt.Errorf("scrapers config must be a mapping, got kind %d", node.Kind)
 	}
 
-	// Always reset map state on unmarshal to avoid stale entries.
 	s.Overrides = make(map[string]*models.ScraperSettings)
 
-	// yaml.Node Content is a flat array: keys at even indices, values at odd.
 	for i := 0; i < len(node.Content); i += 2 {
 		keyNode := node.Content[i]
 		valNode := node.Content[i+1]
@@ -243,7 +223,6 @@ func (s *ScrapersConfig) UnmarshalYAML(node *yaml.Node) error {
 			}
 			s.TrustedMediaCIDRs = v
 		default:
-			// Scraper entry — decode directly into ScraperSettings.
 			if valNode.Kind == yaml.MappingNode && len(valNode.Content) == 0 {
 				continue
 			}
@@ -261,8 +240,6 @@ func (s *ScrapersConfig) UnmarshalYAML(node *yaml.Node) error {
 			}
 			ss.SetEnabledPresence(scraperYAMLHasEnabledKey(valNode))
 
-			// Unknown-field checking: walk the node's Content pairs and compare
-			// against the known-fields set for ScraperSettings.
 			if err := s.validateYAMLScraperKeys(key, valNode); err != nil {
 				return err
 			}
@@ -286,7 +263,6 @@ func scraperYAMLHasEnabledKey(valNode *yaml.Node) bool {
 	return false
 }
 
-// validateYAMLScraperKeys checks for unknown fields in a scraper entry's YAML node.
 func (s *ScrapersConfig) validateYAMLScraperKeys(scraperName string, valNode *yaml.Node) error {
 	if valNode.Kind != yaml.MappingNode {
 		return nil

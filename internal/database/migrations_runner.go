@@ -26,10 +26,6 @@ const (
 	migrationLockRetry    = 250 * time.Millisecond
 )
 
-// startupMigrationMu serializes :memory: DB migrations within a single process.
-// This is only used for the in-memory DSN path (tests) — production uses fileMigrationLocker.
-// Package-level is acceptable because :memory: databases are process-scoped;
-// concurrent test processes each get their own in-memory DB.
 var startupMigrationMu sync.Mutex
 
 var (
@@ -94,12 +90,6 @@ func (db *DB) applyTestMigrationSnapshot(ctx context.Context, sqlDB *sql.DB) boo
 }
 
 // RunMigrationsOnStartup applies all pending versioned database migrations.
-//
-// The migration flow is fail-fast:
-// - acquire startup migration lock
-// - check pending migrations
-// - create a pre-migration SQLite backup snapshot when pending work exists
-// - apply migrations
 func (db *DB) RunMigrationsOnStartup(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()

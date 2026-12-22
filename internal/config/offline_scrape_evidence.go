@@ -8,7 +8,6 @@ import (
 )
 
 // OfflineScrapeEvidenceConfig enables read-only review, never name-sync consent.
-// Directory and policy are administrator-owned and pinned at runtime startup.
 type OfflineScrapeEvidenceConfig struct {
 	Enabled           bool    `yaml:"enabled" json:"enabled"`
 	ArtifactDirectory string  `yaml:"artifact_directory" json:"artifact_directory"`

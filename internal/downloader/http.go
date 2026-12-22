@@ -77,8 +77,6 @@ func (d *Downloader) downloadAttempts(ctx context.Context, url, destPath string,
 	default:
 	}
 
-	// Classify twice on overwrite: fail-fast before downloading, then again
-	// under the destination lock so concurrent ops cannot both choose "create".
 	if overwriteExisting {
 		info, err := d.fs.Stat(destPath)
 		switch {
@@ -114,9 +112,6 @@ func (d *Downloader) downloadAttempts(ctx context.Context, url, destPath string,
 	}
 	switch mediaType {
 	case MediaTypeCover, MediaTypePoster, MediaTypeExtrafanart, MediaTypeActress:
-		// Keep apply-time image representation negotiation aligned with the
-		// review poster fetch. A content-negotiating host must return the same
-		// bytes for the later fingerprint comparison to be meaningful.
 		req.Header.Set("Accept", imageAcceptHeader)
 	}
 	if referer := resolveDownloadReferer(url); referer != "" {
@@ -203,7 +198,6 @@ func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, d
 		return result, result.Error
 	}
 
-	// Reject empty 200 responses before overwriting existing artwork.
 	if written == 0 {
 		_ = d.fs.Remove(tempPath)
 		result.Error = fmt.Errorf("%w: downloaded 0 bytes for %s", errDownloadEmpty, url)
@@ -211,7 +205,6 @@ func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, d
 		return result, result.Error
 	}
 
-	// Only positive Content-Length proves truncation (0=unspecified, -1=chunked).
 	if resp.ContentLength > 0 && written != resp.ContentLength {
 		_ = d.fs.Remove(tempPath)
 		result.Error = fmt.Errorf("%w: downloaded %d of %d bytes for %s (truncated)", errDownloadTruncated, written, resp.ContentLength, url)
@@ -219,8 +212,6 @@ func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, d
 		return result, result.Error
 	}
 
-	// Shrink oversized artwork before validation so the install provenance
-	// snapshot below already describes the final bytes.
 	if d.shouldCompressImage(mediaType, options) {
 		tempPath, written, _ = d.compressDownloadedImage(tempPath, destPath, written, url)
 	}
@@ -232,8 +223,6 @@ func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, d
 		result.Duration = time.Since(startTime)
 		return result, result.Error
 	}
-	// Pass the validated handle and its fstat identity into installOverwriting
-	// so a swap after validation cannot publish unverified bytes.
 	provenance := stagedInstallProvenance{
 		identity: installedIdentityFromFileInfo(validatedInfo),
 		handle:   validatedHandle,
@@ -243,16 +232,12 @@ func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, d
 	var installedID installedDestIdentity
 	skipped, replaced, instErr := d.installOverwritingIdentity(ctx, tempPath, destPath, ledger, &installedID, provenance)
 	if instErr != nil {
-		// Retain tempPath on substitution so a foreign file is never unlinked.
 		if errors.Is(instErr, errStagedInputSubstituted) {
 			logging.Warnf("downloader: install of %s refused — staged name %s no longer names the validated download object (foreign substitution after validation); substitute preserved, destination untouched, manual cleanup advised", destPath, tempPath)
 			result.Error = instErr
 			result.Duration = time.Since(startTime)
 			return result, result.Error
 		}
-		// ErrPublishCompleted means dest has the new bytes, while tempPath may
-		// now name a foreign object and must not be removed. Refuse to certify
-		// success if installedID is unknown.
 		if fsutil.PublishCompleted(instErr) {
 			if installedID.known {
 				logging.Warnf("downloader: install of %s completed despite the returned error (%v) — staged name %s could not be re-proven (possibly foreign) and is left in place; manual cleanup advised", destPath, instErr, tempPath)
@@ -268,7 +253,6 @@ func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, d
 			result.Duration = time.Since(startTime)
 			return result, result.Error
 		}
-		// Remove tempPath only while it still matches the validated identity.
 		if destStillHoldsInstalledObject(d.fs, tempPath, provenance.identity) {
 			_ = d.fs.Remove(tempPath)
 		} else if _, lerr := lstatBackupCandidate(d.fs, tempPath); !os.IsNotExist(lerr) {
@@ -279,7 +263,6 @@ func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, d
 		return result, result.Error
 	}
 	if skipped {
-		// Remove tempPath only while it still matches the validated identity.
 		if destStillHoldsInstalledObject(d.fs, tempPath, provenance.identity) {
 			_ = d.fs.Remove(tempPath)
 		} else if _, lerr := lstatBackupCandidate(d.fs, tempPath); !os.IsNotExist(lerr) {
@@ -287,7 +270,7 @@ func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, d
 		}
 		result.Skipped = true
 		result.Downloaded = false
-		result.LocalPath = destPath // the preserved existing artwork
+		result.LocalPath = destPath
 		result.Duration = time.Since(startTime)
 		return result, nil
 	}
@@ -301,15 +284,8 @@ func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, d
 	return result, nil
 }
 
-// validateDownloadedMedia rejects provably non-media payloads (text/HTML/JSON/XML)
-// while passing unknown binary bytes through. On success it returns the open
-// handle and its fstat identity for provenance-bound installation.
 func validateDownloadedMedia(fs afero.Fs, tempPath, contentType, destPath string) (os.FileInfo, afero.File, error) {
 	ct := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
-	// Any declared text/* type is provably not image/video payload —
-	// "text/plain" prose like "rate limit exceeded" must not reach
-	// replaceFile. Media arrives as image/*, video/*, octet-stream, or an
-	// undeclared type (checked by content below).
 	if strings.HasPrefix(ct, "text/") || strings.HasPrefix(ct, "application/json") ||
 		strings.HasPrefix(ct, "application/xml") ||
 		strings.HasSuffix(ct, "+xml") {
@@ -321,11 +297,6 @@ func validateDownloadedMedia(fs afero.Fs, tempPath, contentType, destPath string
 		return nil, nil, fmt.Errorf("failed to read downloaded file: %w", err)
 	}
 
-	// Capture the validated object's identity THROUGH THE HANDLE before the
-	// sniff read: on OsFs this is fstat — dev/inode, size, and mtime of
-	// exactly the object being sniffed. InstallOverwriting's provenance gate
-	// compares the staged name against this snapshot, never against a later
-	// path re-lookup of the mutable temp name.
 	info, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
@@ -349,8 +320,7 @@ func validateDownloadedMedia(fs afero.Fs, tempPath, contentType, destPath string
 	return info, f, nil
 }
 
-// ValidateMediaFile checks that tempPath is not an HTML, JSON, XML, or text
-// error document disguised as media.
+// ValidateMediaFile checks that tempPath is not an HTML, JSON, XML, or text error document disguised as media.
 func ValidateMediaFile(fs afero.Fs, tempPath, contentType, destPath string) error {
 	_, handle, err := validateDownloadedMedia(fs, tempPath, contentType, destPath)
 	if err != nil {
@@ -374,9 +344,6 @@ func resolveDownloadOptions(options []any) (bool, *sync.Map) {
 	return overwriteExisting, dedup
 }
 
-// downloadOwnerOptions carries the apply phase's deterministic owner claim
-// into the poster reservation. Empty values retain the legacy first-arrival
-// reservation behavior for direct downloader callers.
 type downloadOwnerOptions struct {
 	logicalKey string
 	ownerKey   string
@@ -393,9 +360,6 @@ func resolveDownloadOwnerOptions(options []any) downloadOwnerOptions {
 
 const downloadOwnerClaimPrefix = "\x00poster-owner:"
 
-// downloadOwnerClaim is primed before apply fan-out. The owner binds the
-// concrete destination when it starts; workers for a different destination
-// under the same logical movie key do not get incorrectly skipped.
 type downloadOwnerClaim struct {
 	logicalKey string
 	ownerKey   string
@@ -409,8 +373,7 @@ func ownerClaimKey(logicalKey string) string {
 	return downloadOwnerClaimPrefix + strings.ToLower(strings.TrimSpace(logicalKey))
 }
 
-// PrimeDownloadOwners registers one deterministic owner per logical key. It
-// is safe to call with an existing map and never overwrites a prior claim.
+// PrimeDownloadOwners registers one deterministic owner per logical key.
 func PrimeDownloadOwners(dedup *sync.Map, owners map[string]string) {
 	if dedup == nil {
 		return
@@ -458,9 +421,6 @@ type downloadReservation struct {
 	claim   *downloadOwnerClaim
 }
 
-// acquireDownloadReservation accepts optional logicalKey, ownerKey arguments
-// so the pre-registered owner gets the first reservation even when worker
-// scheduling is arbitrary. Existing direct callers may omit them.
 func acquireDownloadReservation(ctx context.Context, dedup *sync.Map, destPath string, ownerArgs ...string) (*downloadReservation, bool, error) {
 	if dedup == nil {
 		return nil, false, nil
@@ -532,8 +492,6 @@ func finishDownloadReservation(dedup *sync.Map, destPath string, reservation *do
 	close(reservation.done)
 }
 
-// releaseDownloadOwnerClaim unblocks the next sibling when the primed owner
-// has no poster work (for example, no source URL or overwrite disabled).
 func releaseDownloadOwnerClaim(dedup *sync.Map, logicalKey, ownerKey string) {
 	if dedup == nil || strings.TrimSpace(logicalKey) == "" || strings.TrimSpace(ownerKey) == "" {
 		return
@@ -550,9 +508,7 @@ func releaseDownloadOwnerClaim(dedup *sync.Map, logicalKey, ownerKey string) {
 	}
 }
 
-// ReleaseDownloadOwnerClaim releases a primed poster owner when the complete
-// apply item exits before the poster reservation can do so (for example after
-// a pre-apply skip, organize failure, or recovered panic).
+// ReleaseDownloadOwnerClaim releases a primed poster owner when the complete apply item exits before the poster reservation can do so (for example after a pre-apply skip, organize failure, or recovered panic).
 func ReleaseDownloadOwnerClaim(dedup *sync.Map, logicalKey, ownerKey string) {
 	releaseDownloadOwnerClaim(dedup, logicalKey, ownerKey)
 }
@@ -563,12 +519,8 @@ func uniqueTempPath(destPath, suffix string) string {
 	return fsutil.HiddenTempPath(destPath, "."+hex.EncodeToString(buf)+"."+suffix)
 }
 
-// downloadTempClaimTries bounds the exclusive temp-name claim loop; every
-// collision (or racing claimant) costs one draw.
 const downloadTempClaimTries = 8
 
-// createDownloadTempFile claims a fresh staging file with O_CREATE|O_EXCL so
-// an existing occupant is never truncated.
 func createDownloadTempFile(fs afero.Fs, destPath string) (string, afero.File, error) {
 	for attempt := 0; attempt < downloadTempClaimTries; attempt++ {
 		tempPath := uniqueTempPath(destPath, "tmp")
@@ -578,7 +530,7 @@ func createDownloadTempFile(fs afero.Fs, destPath string) (string, afero.File, e
 			fsutil.SetHiddenAttribute(fs, tempPath)
 			return tempPath, outFile, nil
 		case os.IsExist(err):
-			continue // a racer (or a stale shard) owns this draw — draw again
+			continue
 		default:
 			return "", nil, err
 		}
@@ -586,24 +538,18 @@ func createDownloadTempFile(fs afero.Fs, destPath string) (string, afero.File, e
 	return "", nil, fmt.Errorf("download temp names exhausted for %s after %d attempts", destPath, downloadTempClaimTries)
 }
 
-// retryableOperation wraps an attempt function with retry logic for transient errors.
 type retryableOperation struct {
 	initialDelay time.Duration
 	maxDelay     time.Duration
 }
 
-// ExecuteWithRetry runs attemptFn with exponential backoff for retryable errors.
-// It retries on errors classified as retryable by isRetryableError, and fails
-// immediately on non-retryable errors.
-// Exponential backoff formula: delay = min(initialDelay * 2^(retryAttempt-1), maxDelay)
-// Context cancellation is respected during backoff delays and attempts.
 func (ro *retryableOperation) ExecuteWithRetry(ctx context.Context, attemptFn func() error, maxRetries int, url string) error {
 	if maxRetries < 0 {
 		maxRetries = 0
 	}
 
 	var lastErr error
-	totalAttempts := maxRetries + 1 // Initial attempt + retries
+	totalAttempts := maxRetries + 1
 
 	for attempt := 0; attempt < totalAttempts; attempt++ {
 		select {
@@ -644,7 +590,6 @@ func (ro *retryableOperation) ExecuteWithRetry(ctx context.Context, attemptFn fu
 	return fmt.Errorf("download failed after %d attempt(s): %s returned %w", totalAttempts, url, lastErr)
 }
 
-// statusError represents an HTTP status code error
 type statusError struct {
 	statusCode int
 }
@@ -672,8 +617,6 @@ func IsRetryableError(err error) bool {
 	return isRetryableError(err)
 }
 
-// isRetryableError determines if an error is retryable (503, 500, 429, network errors)
-// Returns false for non-retryable errors (404, 403, 401, 400)
 func isRetryableError(err error) bool {
 	if err == nil {
 		return false
@@ -708,7 +651,6 @@ func isRetryableError(err error) bool {
 	return errors.As(err, &opErr)
 }
 
-// validateURLScheme checks if the URL uses http or https scheme
 func validateURLScheme(urlStr string) error {
 	parsedURL, err := url.Parse(urlStr)
 	if err != nil {
@@ -723,13 +665,10 @@ func validateURLScheme(urlStr string) error {
 	return nil
 }
 
-// ResolveMediaReferer selects a compatible Referer header for media requests.
-// Delegates to httpclient.ResolveMediaReferer.
 func resolveMediaReferer(downloadURL, configuredReferer string) string {
 	return httpclient.ResolveMediaReferer(downloadURL, configuredReferer)
 }
 
-// resolveDownloadReferer selects a compatible Referer header for media downloads.
 func resolveDownloadReferer(downloadURL string) string {
 	return resolveMediaReferer(downloadURL, "")
 }

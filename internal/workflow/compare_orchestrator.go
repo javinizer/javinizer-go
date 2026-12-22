@@ -15,8 +15,6 @@ import (
 	"github.com/spf13/afero"
 )
 
-// compareOrchestrator is the internal interface for the Compare phase.
-// Unexported — only the composition root (Workflow) uses it.
 type compareOrchestrator interface {
 	Execute(ctx context.Context, cmd CompareCmd) (*CompareResult, error)
 }
@@ -37,13 +35,11 @@ func newCompareOrchestrator(fs afero.Fs, scraper scrape.ScraperInterface, logger
 	}
 }
 
-// Execute runs the compare pipeline: parse NFO → scrape fresh → merge.
 func (o *compareOrchImpl) Execute(ctx context.Context, cmd CompareCmd) (*CompareResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	// Validate required inputs.
 	if cmd.MovieID == "" {
 		return nil, fmt.Errorf("movie_id is required for comparison")
 	}
@@ -53,15 +49,11 @@ func (o *compareOrchImpl) Execute(ctx context.Context, cmd CompareCmd) (*Compare
 
 	result := &CompareResult{}
 
-	// Step 1: Parse NFO file.
 	if o.fs == nil {
 		return nil, fmt.Errorf("filesystem not configured")
 	}
 	parseResult, parseErr := nfo.ParseNFO(o.fs, cmd.NFOPath)
 	if parseErr != nil {
-		// Distinguish between "file not found" (expected — continue without NFO)
-		// and "parse error" (malformed XML — return as error so the handler
-		// can return an appropriate HTTP status code).
 		if errors.Is(parseErr, os.ErrNotExist) {
 			resolveLogger(o.logger).Debugf("[workflow] Compare: NFO not found at %s", cmd.NFOPath)
 			result.NFOExists = false
@@ -71,16 +63,9 @@ func (o *compareOrchImpl) Execute(ctx context.Context, cmd CompareCmd) (*Compare
 	} else {
 		result.NFOExists = true
 		result.NFOData = parseResult.Movie
-		// Only return the filename (not absolute path) to avoid disclosing server directory structure
 		result.NFOPath = filepath.Base(cmd.NFOPath)
 	}
 
-	// Step 2: Scrape fresh data.
-	// Compare's purpose is to diff the existing NFO against freshly scraped
-	// source data, so the DB cache must always be bypassed (ForceRefresh=true).
-	// main's compareNFO handler scraped live sources directly with no cache;
-	// without this, the default compare path returns the cached movie and the
-	// diff shows no differences even when sources have changed.
 	if o.scraper == nil {
 		return nil, fmt.Errorf("workflow scraper not configured (scraper was nil at construction)")
 	}
@@ -100,26 +85,15 @@ func (o *compareOrchImpl) Execute(ctx context.Context, cmd CompareCmd) (*Compare
 	}
 	result.ScrapedData = scrapeResult.Movie
 
-	// Step 3: If NFO doesn't exist, return scraped data without merge.
 	if !result.NFOExists || result.NFOData == nil {
 		result.Movie = result.ScrapedData
 		return result, nil
 	}
 
-	// Step 4: Merge using pre-resolved strategies.
-	// preset resolution happens at the factory boundary.
-	// By the time we reach the orchestrator, ScalarStrategy and ArrayStrategy
-	// are fully resolved — no Parse* or ApplyPreset calls here.
 	scalarStrategy := cmd.ScalarStrategy
 	mergeArrays := cmd.ArrayStrategy
 
-	// Step 5: Merge. The parsed NFO <title> is a display title (javinizer writes
-	// DisplayTitle there), so merge with a remapped copy; NFOData keeps the raw
-	// file values for the diff view.
 	nfoForMerge := *result.NFOData
-	// Compare uses fresh raw scraper data, not the durable credit ledger. Its
-	// legacy-field preview cannot authenticate an existing presentation link.
-	// Apply reparses the file and validates links/choices before publication.
 	links, _ := nfoForMerge.NFOActorLinks()
 	if slices.ContainsFunc(links, func(row []models.ActorPresentationLink) bool { return len(row) > 0 }) {
 		resolveLogger(o.logger).Warnf("[workflow] Compare shows NFO presentation without validating credit links; Apply will validate the authoritative cast before publication")
@@ -134,16 +108,11 @@ func (o *compareOrchImpl) Execute(ctx context.Context, cmd CompareCmd) (*Compare
 	result.Movie = mergeResult.Merged
 	result.MergeStats = &mergeResult.Stats
 
-	// Step 6: Identify per-field differences.
-	// Domain logic lives behind the seam — the API layer maps to JSON.
 	result.Differences = identifyDifferences(result.NFOData, result.ScrapedData, result.Movie)
 
 	return result, nil
 }
 
-// noOpCompareOrchestrator returns an error when Compare is called on a Workflow
-// that was not configured for comparison (e.g., scan-only mode via WorkflowFactory).
-// Per T-098-03: returns error (not silent success) — callers detect misconfiguration.
 type noOpCompareOrchestrator struct{}
 
 var _ compareOrchestrator = (*noOpCompareOrchestrator)(nil)

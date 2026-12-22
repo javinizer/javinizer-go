@@ -7,15 +7,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// syncActressCanonicalKeysTx refreshes a derived index inside its caller's
-// transaction. SQLite serializes writers; queue entries and keys commit or roll
-// back together with the authoritative names. SQL triggers also cover callers
-// that bypass GORM hooks. Batches bound migration/backfill memory and parameters.
-// Changing canonical representation/normalization rules requires a migration
-// that re-enqueues every identity; persisted keys are derived, versioned data.
 func syncActressCanonicalKeysTx(tx *gorm.DB) error {
-	// Chained handles (for example Unscoped) must not retain lookup table/WHERE
-	// state between queue operations. Preserve context and transaction connection.
 	tx = tx.Session(&gorm.Session{})
 	for {
 		var ids []uint
@@ -56,9 +48,6 @@ func sortedCanonicalActressKeys(actress *models.Actress) []string {
 	return keys
 }
 
-// canonicalActressesByKeysTx unions all canonical representations, not aliases.
-// Chunking stays below SQLite's bind limit and de-duplicates cross-key matches.
-// The predicate must be a trusted SQL fragment, never user input.
 func canonicalActressesByKeysTx(tx *gorm.DB, keys []string, predicate string, args ...interface{}) ([]models.Actress, error) {
 	tx = tx.Session(&gorm.Session{})
 	if err := syncActressCanonicalKeysTx(tx); err != nil {

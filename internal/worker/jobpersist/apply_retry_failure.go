@@ -11,8 +11,6 @@ func (failure ApplyRetryFailure) Matches(result *resultstore.MovieResult) bool {
 }
 
 // ProjectApplyRetryFailures overlays retry status on a disposable read snapshot.
-// Never call this on the domain snapshot used for persistence or witness recovery.
-// The return value is the number of completed rows projected as failed.
 func ProjectApplyRetryFailures(results map[string]*resultstore.MovieResult, excluded map[string]bool, failures map[string]ApplyRetryFailure) int {
 	delta := 0
 	for path, failure := range failures {

@@ -6,9 +6,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// filterIdentifiableActresses removes actresses from the list that have no
-// identifying information (no DMMID, no JapaneseName, no FirstName, no LastName).
-// This prevents zero-value placeholders from being persisted as real actress records.
 func filterIdentifiableActresses(actresses []models.Actress) []models.Actress {
 	if len(actresses) == 0 {
 		return actresses

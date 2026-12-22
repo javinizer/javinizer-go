@@ -24,16 +24,10 @@ var stagedSubtitleBindPublish = func(batch *downloader.ReplacementBatch, target 
 	return batch.SetRollbackOriginBound(target, "", installed)
 }
 
-// Staging-only subtitle results describe temporary copies, not ownership of
-// their final destinations. Keep them out of the generic replacement tree and
-// translate their outcomes only after the no-replace publisher runs.
 func (s *artifactStage) collectStagedSubtitleOutputs(result *organizer.OrganizeResult) error {
 	if !s.inPlace || s.videoDeferred || result == nil {
 		return nil
 	}
-	// Every admitted subtitle input stays out of generic artwork replacement,
-	// including failed or omitted organizer seats. Only the canonical outputs
-	// enrolled below may publish, through their no-replace ownership lane.
 	for _, sibling := range s.siblings {
 		if sibling.subtitle && sibling.stagedPath != "" {
 			if s.excludedStagedSubtitleInputs == nil {
@@ -66,14 +60,9 @@ func (s *artifactStage) collectStagedSubtitleOutputs(result *organizer.OrganizeR
 			return fmt.Errorf("staged subtitle output escapes staging area: %s", staged)
 		}
 		sr.NewPath = filepath.Join(s.finalRoot, rel)
-		// Case-insensitive filesystems may report a self-skip using a different
-		// spelling. Enroll only a strongly proven alias of this admitted private
-		// input; a distinct occupied output remains a terminal skip.
 		if !selfPath && stagedInput != "" && sr.Skipped && sr.Error == nil {
 			selfPath = artifactSameRegularFile(s.fs, stagedInput, staged)
 		}
-		// A self-path skip owns a private canonical input, not the final target.
-		// It still needs final no-replace publication when the folder changes.
 		if sr.Copied || sr.Moved || sr.Planned || fsutil.PublishCompleted(sr.Error) || (selfPath && sr.Error == nil) {
 			if source == "" {
 				return fmt.Errorf("staged subtitle output has no admitted source: %s", staged)
@@ -92,9 +81,6 @@ func (s *artifactStage) isStagedSubtitleOutput(path string) bool {
 	if _, ok := s.stagedSubtitleOutputs[path]; ok {
 		return true
 	}
-	// This is an exclusion only, never an ownership proof. Do not let a
-	// case-spelling alias fall into generic replacement if an identity lookup
-	// is unavailable; enrollment and publication still prove their own input.
 	for output := range s.stagedSubtitleOutputs {
 		if strings.EqualFold(path, output) {
 			return true
@@ -118,8 +104,6 @@ func (s *artifactStage) publishStagedSubtitles(ctx context.Context, o *applyOrch
 		sources = append(sources, source)
 	}
 	sort.Strings(sources)
-	// Share this backing slice with the final result so skipped and refused
-	// destinations cannot graduate into a copied-subtitle deletion ledger.
 	result.Subtitles = s.stagedSubtitleResults
 	for _, source := range sources {
 		sr := &result.Subtitles[s.stagedSubtitleOutputs[source]]
@@ -149,8 +133,6 @@ func (s *artifactStage) publishStagedSubtitle(ctx context.Context, o *applyOrchI
 		return fmt.Errorf("create final subtitle directory: %w", err)
 	}
 	if _, err := stagedSubtitleBeforePublish(s.publishBatch, ctx, target, false); err != nil {
-		// An occupant may arrive after the initial check. BeforePublish(false)
-		// never vacates it; retain the organizer's skip-on-exists behavior.
 		if _, occupiedErr := lstatArtifactSource(s.fs, target); occupiedErr == nil {
 			return nil
 		}
@@ -165,8 +147,6 @@ func (s *artifactStage) publishStagedSubtitle(ctx context.Context, o *applyOrchI
 	}
 	durable := o.revertLog != nil && opID != ""
 	if durable {
-		// An unsealed copy pin is intent only, never authority to delete a
-		// same-content foreign file that wins the no-replace race.
 		if err := o.revertLog.RecordDeleteIntent(ctx, opID, []models.DeleteEntry{{Path: target, CopySize: pinned.Size(), CopyPartialSHA256: partial}}); err != nil {
 			return fmt.Errorf("journal staged subtitle intent: %w", err)
 		}
@@ -192,17 +172,12 @@ func (s *artifactStage) publishStagedSubtitle(ctx context.Context, o *applyOrchI
 		}
 		return fmt.Errorf("bind staged subtitle %s: %w", target, err)
 	}
-	// A completed-with-error copy still owns its bound install. Observe it
-	// before returning so rollback removes only that object, never a successor.
 	if copyErr != nil {
 		return fmt.Errorf("publish staged subtitle %s: %w", target, copyErr)
 	}
 	if err := stagedSubtitleConfirmPublish(s.publishBatch, ctx, target); err != nil {
 		return err
 	}
-	// Confirmation must not promote an absent or substituted output into
-	// durable ownership. Its rollback identity stays the publisher's bound
-	// object even when a later writer claims the destination name.
 	observed, observeErr := fsutil.ObserveVerifiedInstall(s.fs, target, installed)
 	if observed == nil || observeErr != nil {
 		return errors.Join(fmt.Errorf("confirm bound staged subtitle %s", target), observeErr)

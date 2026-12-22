@@ -19,10 +19,9 @@ type ApplyFileContext struct {
 	MovieResult           *resultstore.MovieResult
 	reviewBaseline        *models.Movie
 	PublicationGeneration int64
-	// PersistedMovie means apply observed the row before publication, not merely a ContentID.
-	PersistedMovie bool
-	Match          models.FileMatchInfo
-	Destination    string
+	PersistedMovie        bool
+	Match                 models.FileMatchInfo
+	Destination           string
 }
 
 // ApplyFileResult captures the outcome of applying to a single file.
@@ -31,9 +30,7 @@ type ApplyFileResult struct {
 	Err    error
 }
 
-// Warnings lists the organizer warnings, plus the recovery warning when the
-// apply succeeded. A failed apply supersedes its recovery warning. Entries are
-// raw; callers redact them for persistence.
+// Warnings lists the organizer warnings, plus the recovery warning when the apply succeeded.
 func (r *ApplyFileResult) Warnings() []string {
 	if r.Result == nil {
 		return nil
@@ -50,14 +47,13 @@ func (r *ApplyFileResult) Warnings() []string {
 
 // BatchJobConfig holds the narrow config fields BatchJob reads during scrape and apply.
 type BatchJobConfig struct {
-	MaxWorkers      int           // cfg.Performance.MaxWorkers → pool sizing
-	WorkerTimeout   time.Duration // cfg.Performance.WorkerTimeout → per-task timeout
-	ScraperPriority []string      // cfg.Scrapers.Priority → selected scrapers
-	NFOEnabled      bool          // cfg.Metadata.NFO.Feature.Enabled → NFO generation toggle
-	PosterDisabled  bool          // derived from !cfg.Output.Download.DownloadPoster; marker gate skips blocking when set
+	MaxWorkers      int
+	WorkerTimeout   time.Duration
+	ScraperPriority []string
+	NFOEnabled      bool
+	PosterDisabled  bool
 }
 
-// batchJobBase holds shared snapshot fields embedded by BatchJobStatus to keep JSON flat.
 type batchJobBase struct {
 	ID                    models.JobID                    `json:"id"`
 	Status                models.JobStatus                `json:"status"`
@@ -96,48 +92,39 @@ type JobProgressCounts struct {
 type BatchJobStatus struct {
 	batchJobBase
 	Results     map[string]*resultstore.MovieResult    `json:"results"`
-	ResultIndex map[string]string                      `json:"result_index,omitempty"` // ResultID → FilePath lookup
+	ResultIndex map[string]string                      `json:"result_index,omitempty"`
 	Provenance  map[string]*resultstore.ProvenanceData `json:"provenance,omitempty"`
 }
 
 // RescrapeCmd carries inputs for rescrape; infrastructure deps come from the BatchJob.
-// Callers must set deps.WF on reconstructed jobs before invoking phase methods.
 type RescrapeCmd struct {
-	MovieID           string   // JAV ID to rescrape
-	ManualSearchInput string   // Optional manual query or URL
-	SelectedScrapers  []string // Optional scraper filter
-	Force             bool     // Force refresh
+	MovieID           string
+	ManualSearchInput string
+	SelectedScrapers  []string
+	Force             bool
 
-	// FilePath overrides FindFileForMovieID when set.
 	FilePath string
 
-	// Merge applies only when MergeEnabled is true; false preserves wholesale replacement.
 	Merge        workflow.MergeOptions
 	MergeEnabled bool
 }
 
 // RescrapeResult holds the rescrape outcome returned to the API layer.
 type RescrapeResult struct {
-	OfflineEvidence        *scrapeevidence.Report // Read-only source evidence, separate from Movie.
+	OfflineEvidence        *scrapeevidence.Report
 	Movie                  *models.Movie
-	FieldSources           map[string]string       // Per-field scraper attribution
-	ActressSources         map[string]string       // Per-actress scraper attribution
-	ScraperResults         []*models.ScraperResult // Raw per-scraper results for the review source viewer
-	Status                 models.RescrapeStatus   // success, failed, gone, conflict
-	Error                  string                  // Human-readable error for "failed" status
+	FieldSources           map[string]string
+	ActressSources         map[string]string
+	ScraperResults         []*models.ScraperResult
+	Status                 models.RescrapeStatus
+	Error                  string
 	TranslationWarning     string
 	TranslationWarningCode string
-	OrphanedMovieIDs       []string // IDs that became orphaned during rescrape cleanup
-	FilePath               string   // File path that was rescraped (for provenance propagation)
-	// Revision and Revisions are captured inside the commit's keyed section so
-	// CAS echoes cannot observe a racing commit landing after unlock.
-	Revision  *uint64
-	Revisions map[string]uint64
+	OrphanedMovieIDs       []string
+	FilePath               string
+	Revision               *uint64
+	Revisions              map[string]uint64
 }
-
-// ---------------------------------------------------------------------------
-// Atomic sub-interfaces
-// ---------------------------------------------------------------------------
 
 // JobReader provides read-only access to job state and movie lookups.
 type JobReader interface {
@@ -161,33 +148,23 @@ type JobReader interface {
 
 // JobEditor provides mutation operations on a job's results.
 type JobEditor interface {
-	// UpdateMovie saves a whole-movie edit under the keyed family edit lock.
 	UpdateMovie(ctx context.Context, filePath string, movie *models.Movie) error
 
-	// UpdateMovieFamily saves an edit for every file of movieID under one family
-	// lock (dual-key locked on rekey), carrying crop geometry when omitted.
 	UpdateMovieFamily(ctx context.Context, movieID, resultID string, movie *models.Movie, opts FamilySaveOptions) error
 
-	// UpdateMovieFamilyWithEcho is UpdateMovieFamily plus the post-commit
-	// revision echo captured before releasing the family lock.
 	UpdateMovieFamilyWithEcho(ctx context.Context, movieID, resultID string, movie *models.Movie, opts FamilySaveOptions) (*uint64, map[string]uint64, error)
 
 	ExcludeFile(filePath string)
 
-	// ExcludeMovieFamily excludes every file of movieID; callers must run the admission gate first.
 	ExcludeMovieFamily(ctx context.Context, movieID string) error
 
 	UpdatePosterCrop(movieID string, croppedURL string, bounds *models.CropBounds, sourceFull bool) error
 	UpdatePosterFromURL(ctx context.Context, movieID string, posterURL string, croppedURL string) error
 
-	// WithMovieEditLock runs fn under the family lock with LockedMovieOps so
-	// multiple operations share one lock acquisition.
 	WithMovieEditLock(movieID string, fn func(m *LockedMovieOps) error) error
 
-	// ApplyFieldOverride applies one field from source's raw results under the family lock.
 	ApplyFieldOverride(ctx context.Context, resultID, fieldKey, source string) (*resultstore.MovieResult, *resultstore.ProvenanceData, error)
 
-	// ApplyFieldOverrideWithRevisions also returns the family revisions captured before unlock.
 	ApplyFieldOverrideWithRevisions(ctx context.Context, resultID, fieldKey, source string) (*resultstore.MovieResult, *resultstore.ProvenanceData, map[string]uint64, error)
 
 	MarkPersistedMovie(filePath, resultID string, revision uint64)
@@ -195,13 +172,10 @@ type JobEditor interface {
 
 // PhaseController provides phase execution, lifecycle, and dependency wiring on a job.
 type PhaseController interface {
-	// StartScrape begins the scrape phase for files.
 	StartScrape(ctx context.Context, files []string, cfg ScrapePhaseConfig) error
 
-	// StartApply begins the apply (organize) phase.
 	StartApply(ctx context.Context, cfg ApplyPhaseConfig) error
 
-	// Wait blocks until the running phase settles (including deferred persistence).
 	Wait() error
 
 	Rescrape(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error)
@@ -221,13 +195,8 @@ type JobCanceller interface {
 	Cancel()
 	MarkReverted()
 
-	// Done is closed when the job reaches a terminal state.
 	Done() <-chan struct{}
 }
-
-// ---------------------------------------------------------------------------
-// Handler-oriented composites
-// ---------------------------------------------------------------------------
 
 // ControlledJob is the composite interface for phase execution handlers.
 type ControlledJob interface {
@@ -256,8 +225,7 @@ func newStandaloneJobFromBatchJob(job *BatchJob) StandaloneJob {
 	}
 }
 
-// StandaloneJob is the composite interface for CLI/TUI usage where no
-// JobStore persistence is needed.
+// StandaloneJob is the composite interface for CLI/TUI usage where no JobStore persistence is needed.
 type StandaloneJob interface {
 	ControlledJob
 
@@ -306,22 +274,17 @@ var (
 	_ StandaloneJob     = (*standaloneJobAdapter)(nil)
 )
 
-// ---------------------------------------------------------------------------
-// Phase configuration types
-// ---------------------------------------------------------------------------
-
 // ScrapePhaseConfig configures a scrape phase run.
 type ScrapePhaseConfig struct {
-	SelectedScrapers []string          // Restrict scraping to these scrapers (empty = all)
-	Strict           bool              // Strict mode: fail if no results from any scraper
-	Force            bool              // Force refresh: bypass cache and re-scrape
-	MovieIDOverride  map[string]string // Override movie ID per file path
-	RawInputOverride map[string]string // Per-file manual input (ID or URL); overrides matcher and MovieIDOverride
-	PriorityOverride []string          // Reorder scraper priority instead of restricting
+	SelectedScrapers []string
+	Strict           bool
+	Force            bool
+	MovieIDOverride  map[string]string
+	RawInputOverride map[string]string
+	PriorityOverride []string
 
-	FileMatchInfo map[string]models.FileMatchInfo // Match metadata per file
+	FileMatchInfo map[string]models.FileMatchInfo
 
-	// Progress callbacks may be invoked concurrently from worker goroutines.
 	OnFileScraped        func(filePath, movieID, message string)
 	OnFileScrapeFailed   func(filePath, movieID, errMsg string)
 	OnScrapeStepProgress func(filePath, step string, pct float64, msg string)
@@ -336,34 +299,29 @@ type ApplyPhaseConfig struct {
 	GenerateNFO            bool
 	ForceNFO               bool
 	Download               bool
-	DownloadExtrafanart    *bool // nil uses config default
+	DownloadExtrafanart    *bool
 	OverwriteExistingMedia bool
 	DryRun                 bool
 	RetryFilePaths         []string
-	ApplyGenerationRef     *uint64 // Set to the actual lifecycle generation before apply starts
+	ApplyGenerationRef     *uint64
 
-	ExpectedApplyGeneration *uint64 // Optional retry fence checked atomically with launch claim
-	ExpectedProfileID       *string // Optional profile fence checked atomically with launch claim
+	ExpectedApplyGeneration *uint64
+	ExpectedProfileID       *string
 	Workflow                workflow.WorkflowInterface
 	BatchCfg                *BatchJobConfig
 
 	OperationModeOverride operationmode.OperationMode
-	Update                *bool // nil leaves unchanged
+	Update                *bool
 	TempDir               string
 
 	PreApplyFunc  func(ctx context.Context, afc *ApplyFileContext) error
 	PostApplyFunc func(ctx context.Context, afc *ApplyFileContext, afr *ApplyFileResult)
 
-	// Progress callbacks may be invoked concurrently from worker goroutines.
-	OnPhaseComplete func(organized, failed int)
-	OnFileProgress  func(processed, total int)
-	// OnFileOrganizeStart fires before apply work begins; emitters must keep
-	// Progress < 100 so the row stays non-terminal until OnFileOrganized/OnFileFailed.
+	OnPhaseComplete     func(organized, failed int)
+	OnFileProgress      func(processed, total int)
 	OnFileOrganizeStart func(filePath string)
 	OnFileOrganized     func(filePath string)
 
-	// OnFileRecoveryWarning replaces OnFileOrganized (never OnFileFailed) when
-	// apply completed on disk with a recovery warning and must retain apply generation.
 	OnFileRecoveryWarning func(filePath, warning string)
 	OnFileFailed          func(filePath, errMsg string)
 }

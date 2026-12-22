@@ -50,9 +50,6 @@ func (s *scrapedMediaSnapshot) overlay(movie *models.Movie) *models.Movie {
 	renderCredits, hasRenderCredits := result.RenderingCredits()
 	result.Actresses = overlayActressThumbs(result.Actresses, s.Actresses)
 	if hasRenderCredits {
-		// Preserve merged names/order while restoring only authoritative fresh
-		// credit thumbnails. NFO-only actors have no identity link, so their
-		// stale NFO image URLs must not be downloaded during an overwrite.
 		for i := range renderCredits {
 			credit := &renderCredits[i]
 			if credit.Actress == nil {

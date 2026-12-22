@@ -17,9 +17,6 @@ import (
 var newHTTPClientFunc = httpclient.NewHTTPClient
 
 // NewHTTPClient creates an HTTP client for the downloader using pre-resolved configuration.
-// The bridge function resolves all proxy profiles so this function never imports internal/config.
-// Construction always returns a usable client: invalid proxies fall back to direct
-// routing, and direct transport construction failures use the fallback client.
 func NewHTTPClient(cfg HTTPClientConfig) httpclient.HTTPClient {
 	logging.Debugf("Downloader: HTTP client idle/stall timeout=%s (client timeout disabled)", timeout.FromDuration(cfg.Timeout, "config:downloader.timeout"))
 	adaptiveClient := &adaptiveDownloaderHTTPClient{
@@ -29,7 +26,6 @@ func NewHTTPClient(cfg HTTPClientConfig) httpclient.HTTPClient {
 		proxyResolvers: cfg.ProxyResolvers,
 	}
 
-	// Explicit download proxy override still takes precedence when configured.
 	if cfg.DownloadProxy != nil && cfg.DownloadProxy.URL != "" {
 		client, err := newHTTPClientFunc(cfg.DownloadProxy, 0)
 		if err != nil {
@@ -42,9 +38,6 @@ func NewHTTPClient(cfg HTTPClientConfig) httpclient.HTTPClient {
 		}
 	}
 
-	// Default direct client — timeout=0 (stall watchdog governs body reads;
-	// worker context governs overall budget). ResponseHeaderTimeout catches
-	// dead servers at the transport level.
 	directClient, err := newHTTPClientFunc(nil, 0)
 	if err != nil {
 		logging.Errorf("Downloader: Failed to create direct HTTP client: %v, using fallback client", err)
@@ -57,19 +50,17 @@ func NewHTTPClient(cfg HTTPClientConfig) httpclient.HTTPClient {
 	return adaptiveClient
 }
 
-// adaptiveDownloaderHTTPClient routes media downloads through per-scraper proxies when needed.
 type adaptiveDownloaderHTTPClient struct {
 	timeout        time.Duration
 	httpCfg        HTTPClientConfig
-	forceClient    httpclient.HTTPClient // forced proxy client for all downloads
+	forceClient    httpclient.HTTPClient
 	directClient   httpclient.HTTPClient
 	proxyResolvers []models.DownloadProxyResolver
 	mu             sync.Mutex
-	clients        map[string]httpclient.HTTPClient // keyed by proxy fingerprint
+	clients        map[string]httpclient.HTTPClient
 }
 
 func (c *adaptiveDownloaderHTTPClient) Do(req *http.Request) (*http.Response, error) {
-	// If a force client is configured, always use it.
 	if c.forceClient != nil {
 		return c.forceClient.Do(req)
 	}
@@ -105,7 +96,6 @@ func (c *adaptiveDownloaderHTTPClient) selectProxyForRequest(req *http.Request) 
 		}
 	}
 
-	// Fallback to global scraper proxy, if enabled.
 	if c.httpCfg.GlobalProxy != nil && c.httpCfg.GlobalProxy.URL != "" {
 		return c.httpCfg.GlobalProxy
 	}

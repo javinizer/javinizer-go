@@ -22,38 +22,14 @@ type BatchJobOptions struct {
 }
 
 // BatchJobFactoryInterface encapsulates job construction and phase configuration.
-// Per NEW-1: API and TUI previously constructed worker.JobConfig, worker.BatchJobDeps,
-// worker.ScrapePhaseConfig, worker.ApplyPhaseConfig, and worker.RescrapeCmd directly.
-// The BatchJobInterface seam covered read/control but NOT construction.
-//
-// The factory owns the infrastructure dependencies (WF, Matcher, PosterGen, BatchCfg)
-// so callers only provide per-call varying fields via BatchJobOptions.
-// Adding a new field to ApplyPhaseConfig or ScrapePhaseConfig changes the factory,
-// not 3 callers independently.
 type BatchJobFactoryInterface interface {
-	// CreateJob creates a new batch job via the JobStore and returns BatchJobInterface.
-	// Use this for API handlers that need persistence and JobStore registration.
 	CreateJob(files []string, opts BatchJobOptions) BatchJobInterface
 
-	// CreateStandaloneJob creates a new BatchJob without a JobStore.
-	// Use this for CLI/TUI usage where persistence is not needed.
 	CreateStandaloneJob(files []string, opts BatchJobOptions) StandaloneJob
 
-	// CreatePersistentStandaloneJob creates a StandaloneJob registered on the
-	// factory's JobStore: the job row is written at creation and phase state
-	// persists through the store's JobPersistencer, so batch history (jobs row,
-	// batch_file_operations via the per-job workflow, history and events rows)
-	// is durable exactly like an API batch. Keeps the standalone lifecycle
-	// (SetRunOptions/Run with keep-open event broadcaster) for CLI usage.
-	// Falls back to CreateStandaloneJob (no persistence) when the factory's
-	// jobStore is nil — callers passing NewInMemoryJobStore get store
-	// registration with the no-op persistence that store carries.
 	CreatePersistentStandaloneJob(files []string, opts BatchJobOptions) StandaloneJob
 }
 
-// batchJobFactory is the concrete implementation of BatchJobFactoryInterface.
-// It holds the infrastructure dependencies so callers don't need to reach into
-// the worker package for construction.
 type batchJobFactory struct {
 	jobStore         JobStoreInterface
 	wf               workflow.WorkflowInterface
@@ -64,14 +40,7 @@ type batchJobFactory struct {
 	publicationFence database.ApplyPublicationFencer
 }
 
-// NewBatchJobFactory creates a BatchJobFactoryInterface with the given infrastructure
-// dependencies. The jobStore parameter is used by CreateJob for persistence;
-// CreateStandaloneJob does not require it.
-//
-// Per NEW-1: this is the single source of truth for job construction. All callers
-// (API, TUI, CLI) should use the factory instead of constructing worker.JobConfig,
-// worker.BatchJobDeps, worker.ScrapePhaseConfig, worker.ApplyPhaseConfig, or
-// worker.RescrapeCmd directly.
+// NewBatchJobFactory creates a BatchJobFactoryInterface with the given infrastructure dependencies.
 func NewBatchJobFactory(jobStore JobStoreInterface, wf workflow.WorkflowInterface, m matcher.MatcherInterface, posterGen poster.PosterGenerator, batchCfg BatchJobConfig, emitter eventlog.EventEmitter, publicationFence ...database.ApplyPublicationFencer) BatchJobFactoryInterface {
 	var fence database.ApplyPublicationFencer
 	if len(publicationFence) > 0 {
@@ -88,22 +57,11 @@ func NewBatchJobFactory(jobStore JobStoreInterface, wf workflow.WorkflowInterfac
 	}
 }
 
-// CreateJob creates a new batch job via the JobStore and returns BatchJobInterface.
-// The factory provides the infrastructure dependencies (WF, Matcher, PosterGen, BatchCfg)
-// so the caller only needs to specify per-call varying fields in BatchJobOptions.
 func (f *batchJobFactory) CreateJob(files []string, opts BatchJobOptions) BatchJobInterface {
 	jobCfg := f.buildJobConfig(opts)
 	return f.jobStore.CreateJob(files, jobCfg)
 }
 
-// CreateStandaloneJob creates a new StandaloneJob using an in-memory JobStore.
-// Per NEW-2: routes through JobStore.createJob (the single construction path)
-// instead of calling NewBatchJob directly. The in-memory JobStore has no
-// database, so persistence is a no-op, but the job still gets JobStore
-// registration and PersistFn wiring for free.
-// Per DEEP-2: returns StandaloneJob interface instead of *BatchJob, so CLI/TUI
-// callers access sub-managers through the composite interface rather than
-// passthrough methods on BatchJob.
 func (f *batchJobFactory) CreateStandaloneJob(files []string, opts BatchJobOptions) StandaloneJob {
 	jobCfg := f.buildJobConfig(opts)
 	memStore := NewInMemoryJobStore()
@@ -111,12 +69,6 @@ func (f *batchJobFactory) CreateStandaloneJob(files []string, opts BatchJobOptio
 	return newStandaloneJobFromBatchJob(job)
 }
 
-// CreatePersistentStandaloneJob creates a StandaloneJob routed through the
-// factory's JobStore. Per NEW-2 this still uses JobStore.createJob as the
-// single construction path — the only difference from CreateJob is the
-// returned seam: the standalone adapter (JobRunner + broadcaster lifecycle)
-// CLI callers drive synchronously. When the factory has no JobStore, the
-// in-memory fallback keeps TUI/test callers working unchanged (no jobs row).
 func (f *batchJobFactory) CreatePersistentStandaloneJob(files []string, opts BatchJobOptions) StandaloneJob {
 	store, ok := f.jobStore.(*JobStore)
 	if !ok || store == nil {
@@ -126,9 +78,6 @@ func (f *batchJobFactory) CreatePersistentStandaloneJob(files []string, opts Bat
 	return newStandaloneJobFromBatchJob(job)
 }
 
-// buildJobConfig constructs a *JobConfig from BatchJobOptions and the factory's
-// infrastructure dependencies. This is the single source of truth for mapping
-// BatchJobOptions → JobConfig — callers never build JobConfig directly.
 func (f *batchJobFactory) buildJobConfig(opts BatchJobOptions) *JobConfig {
 	wf := f.wf
 	if opts.WF != nil {
@@ -150,5 +99,4 @@ func (f *batchJobFactory) buildJobConfig(opts BatchJobOptions) *JobConfig {
 	}
 }
 
-// Compile-time assertion that batchJobFactory satisfies BatchJobFactoryInterface.
 var _ BatchJobFactoryInterface = (*batchJobFactory)(nil)

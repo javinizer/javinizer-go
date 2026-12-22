@@ -9,10 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/organizer"
 )
 
-// ResolvePreset validates and normalizes a preset string. Returns the
-// lowercase normalized preset, or an error for invalid values. Returns
-// ("", nil) for empty input. validation and resolution are
-// a single pass — callers use this instead of ValidatePreset.
+// ResolvePreset validates and normalizes a preset string.
 func ResolvePreset(preset string) (string, error) {
 	normalized := strings.ToLower(strings.TrimSpace(preset))
 	switch normalized {
@@ -24,8 +21,6 @@ func ResolvePreset(preset string) (string, error) {
 }
 
 // ResolveOperationMode parses an operation mode string into an OperationMode.
-// Returns OperationModeOrganize for empty input (default). Returns error for invalid values.
-// callers resolve at the factory boundary before constructing commands.
 func ResolveOperationMode(mode string) (operationmode.OperationMode, error) {
 	if mode == "" {
 		return operationmode.OperationModeOrganize, nil
@@ -38,16 +33,11 @@ func ResolveOperationMode(mode string) (operationmode.OperationMode, error) {
 }
 
 // ResolveLinkMode parses a link mode string and returns the validated organizer.LinkMode.
-// Returns LinkModeNone for empty input (no override). Returns error for invalid values.
-// callers resolve at the factory boundary before constructing commands.
 func ResolveLinkMode(mode string) (organizer.LinkMode, error) {
 	return organizer.ParseLinkMode(mode)
 }
 
-// ResolvedSeamStrings holds the typed, validated results of resolving all
-// string-typed seam parameters. Preset is resolved at the
-// boundary — downstream code receives fully-resolved typed values with no
-// preset field remaining.
+// ResolvedSeamStrings holds the typed, validated results of resolving all string-typed seam parameters.
 type ResolvedSeamStrings struct {
 	OperationMode  operationmode.OperationMode
 	LinkMode       organizer.LinkMode
@@ -55,10 +45,7 @@ type ResolvedSeamStrings struct {
 	ArrayStrategy  bool
 }
 
-// SeamStringsInput collects the raw string-typed seam parameters from a
-// caller (API request, CLI flags, TUI options). Not every field is required
-// — empty strings mean "use the default" and are handled by the underlying
-// Resolve* functions.
+// SeamStringsInput collects the raw string-typed seam parameters from a caller (API request, CLI flags, TUI options).
 type SeamStringsInput struct {
 	OperationMode  string
 	LinkMode       string
@@ -67,15 +54,7 @@ type SeamStringsInput struct {
 	ArrayStrategy  string
 }
 
-// ResolveSeamStrings resolves all non-empty seam string inputs to their typed
-// equivalents and returns the result. This is the single shared function that
-// all boundaries (API, TUI, CLI) should call instead of calling individual
-// Resolve* functions inline.
-//
-// validation and resolution are now a single pass. The Resolve*
-// and Parse* functions already return errors for invalid input, so a separate
-// validation pass was redundant — it validated every field twice on the happy
-// path. Errors are accumulated and returned as a single combined error.
+// ResolveSeamStrings resolves all non-empty seam string inputs to their typed equivalents and returns the result.
 func ResolveSeamStrings(in SeamStringsInput) (*ResolvedSeamStrings, error) {
 	var errs []string
 
@@ -102,7 +81,7 @@ func ResolveSeamStrings(in SeamStringsInput) (*ResolvedSeamStrings, error) {
 		errs = append(errs, fmt.Errorf("invalid array strategy %q: %w", in.ArrayStrategy, err).Error())
 	}
 	if in.ArrayStrategy == "" {
-		resolvedArray = true // default: merge
+		resolvedArray = true
 	}
 
 	if in.Preset != "" {
@@ -115,8 +94,6 @@ func ResolveSeamStrings(in SeamStringsInput) (*ResolvedSeamStrings, error) {
 		return nil, fmt.Errorf("%s", strings.Join(errs, "; "))
 	}
 
-	// resolve preset at the boundary. If preset is specified,
-	// it overrides the individual strategy values.
 	if in.Preset != "" {
 		resolvedScalar, resolvedArray, err = nfo.ApplyPresetTyped(in.Preset, resolvedScalar, resolvedArray)
 		if err != nil {

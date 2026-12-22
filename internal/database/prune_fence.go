@@ -10,10 +10,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// ensureJobWritable rejects operation creation/mutation after retention has
-// claimed the owning organized job. The query and the later write are used by
-// callers whose write is already conditional or protected by BEGIN IMMEDIATE;
-// this helper also keeps the ordinary repository paths fail-closed.
 func ensureJobWritable(db *gorm.DB, jobID string) error {
 	if jobID == "" {
 		return nil
@@ -32,9 +28,6 @@ func ensureJobWritable(db *gorm.DB, jobID string) error {
 	return nil
 }
 
-// ensureOperationWritableConn is the transaction-local form used by the
-// BEGIN IMMEDIATE journal/non-journal writers. A claim that wins the writer
-// lock before this check is therefore observed before any operation mutation.
 func ensureOperationWritableConn(ctx context.Context, conn *sql.Conn, opID uint, allowMaintenance bool) error {
 	if allowMaintenance && pruneMaintenance(ctx) {
 		return nil
@@ -57,10 +50,6 @@ func ensureOperationWritableConn(ctx context.Context, conn *sql.Conn, opID uint,
 	return nil
 }
 
-// ensureOperationWritable is the repository-level operation-id form used by
-// status updates whose SQL statement reports zero affected rows. The status
-// lookup is only diagnostic after the conditional UPDATE; the UPDATE itself
-// is the race-free fence.
 func ensureOperationWritable(db *gorm.DB, opID uint) error {
 	var row struct {
 		Status models.JobStatus

@@ -1,9 +1,6 @@
 package database
 
-// ContentRepos groups repositories for the core content domain:
-// movies, actresses, and their associated metadata (aliases, content IDs, tags).
-// Callers that scrape or organize content accept this sub-struct
-// rather than the full Repositories bag.
+// ContentRepos groups repositories for the core content domain: movies, actresses, and their associated metadata (aliases, content IDs, tags).
 type ContentRepos struct {
 	MovieRepo            MovieRepositoryInterface
 	MovieProjectionRepo  MovieProjectionRepositoryInterface
@@ -22,16 +19,13 @@ type TranslationRepos struct {
 }
 
 // ReplacementRepos groups repositories for genre/word replacement rules.
-// The genre handlers and aggregator both use these together.
 type ReplacementRepos struct {
 	GenreRepo            GenreRepositoryInterface
 	GenreReplacementRepo GenreReplacementRepositoryInterface
 	WordReplacementRepo  WordReplacementRepositoryInterface
 }
 
-// Repositories is the top-level repository bag. It embeds domain-oriented
-// sub-structs consumed by downstream services alongside top-level lifecycle
-// and system repositories.
+// Repositories is the top-level repository bag.
 type Repositories struct {
 	ContentRepos
 	TranslationRepos

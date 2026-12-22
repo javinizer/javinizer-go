@@ -40,15 +40,11 @@ func syncOpaque(value string) bool {
 	return err == nil
 }
 func syncDigest(value any) string {
-	// The only callers pass fixed structs of supported JSON scalars.
 	data, _ := json.Marshal(value)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
 func syncActorToken(actor *models.Actress) string {
-	// Keep the fingerprint schema to JSON-safe strings rather than marshaling
-	// model time/custom fields whose serialization could fail. This is a state
-	// precondition, never a biological identity or authorization credential.
 	return syncDigest([]string{strconv.FormatUint(uint64(actor.ID), 10), strconv.Itoa(actor.DMMID),
 		actor.FirstName, actor.LastName, actor.JapaneseName, actor.ThumbURL, actor.Aliases,
 		strconv.FormatBool(actor.Verified), actor.Origin, actor.NameKey, strconv.FormatBool(actor.AmbiguityQuarantined),
@@ -92,8 +88,6 @@ func syncNameEvidence(snapshot *actresscache.Snapshot, key string, now time.Time
 }
 
 // ReviewOfflineNameSync prepares a bounded explicit actor/source association batch.
-// It performs no name matching and grants no permission. A future UI must show
-// these exact before/after names and identities and request human confirmation.
 func (r *ActressRepository) ReviewOfflineNameSync(ctx context.Context, choices []ActressSyncChoice, snapshot *actresscache.Snapshot, options actresssync.Options) (*ActressSyncReview, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -137,12 +131,7 @@ func (r *ActressRepository) ReviewOfflineNameSync(ctx context.Context, choices [
 	return review, nil
 }
 
-// SubmitConfirmedOfflineNameSyncWithLimits records one explicitly confirmed batch
-// and its one-shot source bindings atomically, applying global admission only
-// after resolving exact idempotent retries. Callers must establish human
-// confirmation; neither an import nor ordinary scrape may call this method
-// automatically. Queue pressure cannot hide an already-committed request,
-// including one whose evidence is no longer available.
+// SubmitConfirmedOfflineNameSyncWithLimits records one explicitly confirmed batch and its one-shot source bindings atomically, applying global admission only after resolving exact idempotent retries.
 func (r *ActressRepository) SubmitConfirmedOfflineNameSyncWithLimits(ctx context.Context, requestKey string, review ActressSyncReview, snapshot *actresscache.Snapshot, now time.Time, limits ActressSyncQueueLimits) (*ActressSyncJob, error) {
 	if !syncOpaque(requestKey) || !syncClockValid(now) || !validSyncHash(review.SnapshotDigest) || review.MaxAge <= 0 || len(review.Proposals) == 0 || len(review.Proposals) > actresssync.MaxSelection {
 		return nil, ErrActressSyncConflict
@@ -164,8 +153,6 @@ func (r *ActressRepository) SubmitConfirmedOfflineNameSyncWithLimits(ctx context
 	var committed *ActressSyncJob
 	err := retryOnLocked(func() error {
 		return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			// Acquire SQLite's write admission before read/decision work. Idempotent
-			// duplicate requests do not mutate rows; conflicting concurrent writers retry.
 			if err := tx.Exec("UPDATE actress_sync_jobs SET cancelled = cancelled WHERE request_key = ?", requestKey).Error; err != nil {
 				return err
 			}
@@ -209,7 +196,6 @@ func (r *ActressRepository) SubmitConfirmedOfflineNameSyncWithLimits(ctx context
 					if binding.ActressID != p.ActressID || binding.Revision == math.MaxInt64 {
 						return ErrActressSyncConflict
 					}
-					// A new explicit confirmation replaces only the same actor/source mapping.
 					if err := tx.Model(&ActressSyncTask{}).Where("binding_id = ? AND status IN ?", binding.ID, []string{syncTaskPending, syncTaskLeased}).Updates(map[string]any{colStatus: "invalidated", syncColReason: "confirmation_replaced"}).Error; err != nil {
 						return err
 					}

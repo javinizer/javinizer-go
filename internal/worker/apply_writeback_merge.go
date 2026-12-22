@@ -15,21 +15,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// mergeLiveReviewEdits is the per-file three-way apply write-back merge
-// (POSTER-WRITE-HARDENING D5-lite, codex P6-B):
-//
-//   - phaseOut wins everything it computed during the phase (post-apply
-//     movie state — poster bytes written, NFO-derived fields, etc.).
-//   - For the REVIEW-EDITABLE field set, when the LIVE in-memory value has
-//     drifted from the phase-entry BASELINE (i.e. the user committed an edit
-//     while the phase was running), the live value wins — apply admission
-//     D16 promised those edits survive the phase.
-//   - Unedited-but-first-class computed fields (organized paths, statuses)
-//     live outside this set and stay phase-side.
-//
-// baseline is the frozen pre-phase snapshot; live is the current in-memory
-// movie (may be nil → baseline passes through); phaseOut may be nil (panic
-// path produced nothing → baseline+drift merge is the output).
 func mergeLiveReviewEdits(baseline, phaseOut, live *models.Movie) *models.Movie {
 	switch {
 	case phaseOut == nil && live == nil:
@@ -44,9 +29,6 @@ func mergeLiveReviewEdits(baseline, phaseOut, live *models.Movie) *models.Movie 
 		return out
 	}
 
-	// Identity drift (rescrape rekey committed mid-phase): the live identity
-	// survives, or the result ends with FileMatchInfo pointing at a family
-	// that no longer matches the movie (codex P7-C).
 	if live.ID != baseline.ID {
 		out.ID = live.ID
 	}
@@ -99,8 +81,6 @@ func mergeLiveReviewEdits(baseline, phaseOut, live *models.Movie) *models.Movie 
 	if live.ContentID != baseline.ContentID {
 		out.ContentID = live.ContentID
 	}
-	// codex cloud P2 (@apply_closeout): EVERY PATCH-editable field merges —
-	// the phase's stale value must never clobber a concurrent review edit.
 	if live.OriginalFileName != baseline.OriginalFileName {
 		out.OriginalFileName = live.OriginalFileName
 	}
@@ -173,11 +153,6 @@ func withApplyPublicationFence(ctx context.Context, inputs applyPhaseInputs, mov
 	return nil
 }
 
-// updateApplyFailureWithPublicationFence publishes staged result state only
-// after the generation-fenced DB transaction has successfully finished. The
-// DB writer is acquired before the result-store lock, matching review edits.
-// A cancelled transaction may release its DB writer while a store callback is
-// blocked; its eventual candidate must therefore remain private until outcome.
 func updateApplyFailureWithPublicationFence(ctx context.Context, inputs applyPhaseInputs, movie *models.Movie, afc *ApplyFileContext, filePath string, update func(*resultstore.MovieResult, *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error)) error {
 	fencer, fenced := inputs.MovieRepo.(database.ApplyPublicationFencer)
 	if !fenced || movie == nil || strings.TrimSpace(movie.ContentID) == "" {
@@ -262,13 +237,6 @@ func (w fileWriteback) publish(update resultMutation, commit func(resultMutation
 	})
 }
 
-// mergeWriteBackProvenance merges per-file provenance for a write-back commit
-// (D5): live (phase-time edited) attribution wins the keys it covers; the
-// phase-frozen snapshot fills keys the user never touched. Raw ScraperResults
-// are one global set rather than per-key data: when a live set exists and
-// differs, it represents a post-phase rescrape and wins as a whole; otherwise
-// the frozen set is retained. Every returned slice/map is detached from the
-// result store so the atomic updater can publish it safely.
 func mergeWriteBackProvenance(frozen, live *resultstore.ProvenanceData) *resultstore.ProvenanceData {
 	switch {
 	case frozen == nil && live == nil:
@@ -281,7 +249,6 @@ func mergeWriteBackProvenance(frozen, live *resultstore.ProvenanceData) *results
 		return live.Clone()
 	}
 	out := frozen.Clone()
-	// Evidence is an indivisible live snapshot, including an intentional clear.
 	out.OfflineEvidence = live.OfflineEvidence.Clone()
 	out.FieldSources = mergeSourceMap(frozen.FieldSources, live.FieldSources)
 	out.ActressSources = mergeSourceMap(frozen.ActressSources, live.ActressSources)
@@ -310,19 +277,10 @@ func mergeSourceMap(frozen, live map[string]string) map[string]string {
 	return merged
 }
 
-// applyWritebackIdentityMismatch reports whether the live result already
-// belongs to a different movie family than the apply phase's frozen
-// baseline (codex r14-B): in that case the phase output was computed for
-// the OLD identity and the write-back must be a pure no-op (D5's
-// identity-mismatch rule), never a stale-metadata overlay onto the rekeyed
-// result.
 func applyWritebackIdentityMismatch(phaseMovie *models.Movie, current *resultstore.MovieResult) bool {
 	if phaseMovie == nil || current == nil {
 		return false
 	}
-	// codex r27: FileMatchInfo.MovieID is the matcher alias and legitimately
-	// differs from Movie.ID (see 96b37354); compare the live canonical Movie
-	// identity, falling back to the match alias only when the movie is gone.
 	liveID := ""
 	if current.Movie != nil {
 		liveID = strings.TrimSpace(current.Movie.ID)
@@ -334,16 +292,6 @@ func applyWritebackIdentityMismatch(phaseMovie *models.Movie, current *resultsto
 	return liveID != "" && phaseID != "" && !strings.EqualFold(liveID, phaseID)
 }
 
-// applyMatchFollowedByLiveIdentity keeps the result's FileMatchInfo identity
-// aligned with a live rekey drift (codex P7-C): when the in-memory result
-// moved to a different movie family mid-phase, the match map must follow it
-// even though the apply was recorded against the pre-phase match.
-// writebackPreSkipped checks the identity BEFORE the mutating AtomicUpdate:
-// AtomicUpdateFileResult bumps the revision even on a callback no-op
-// (codex P2-C: a skip would otherwise advance the revision with no state
-// change, breaking the client's CAS against the just-committed rekey).
-// Returns true to skip the atomic call entirely. The in-callback mismatch
-// check stays in place as the same-race safety net.
 func writebackPreSkipped(updater resultstore.Store, movie *models.Movie, filePath, label string) bool {
 	cur, err := updater.GetMovieResult(filePath)
 	if err != nil || cur == nil {

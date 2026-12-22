@@ -15,13 +15,13 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ConfigStorage provides file-system–backed config I/O with injectable\n// dependencies. Production code uses the package-level functions (Load,\n// Save, LoadOrCreate) which delegate to defaultStorage(). Tests can\n// construct ConfigStorage directly with afero.NewMemMapFs() for\n// filesystem-free operation.
+// ConfigStorage provides file-system–backed config I/O with injectable dependencies.
 type ConfigStorage struct {
 	fs          afero.Fs
-	lockFactory func(string) (func(), error) // nil = use real flock
+	lockFactory func(string) (func(), error)
 }
 
-// NewConfigStorage creates a ConfigStorage with the given filesystem.\n// If fs is nil, afero.NewOsFs() is used.\n// If lockFactory is nil, the default file-based lock is used.
+// NewConfigStorage creates a ConfigStorage with the given filesystem.
 func NewConfigStorage(fs afero.Fs, lockFactory func(string) (func(), error)) *ConfigStorage {
 	if fs == nil {
 		fs = afero.NewOsFs()
@@ -29,7 +29,6 @@ func NewConfigStorage(fs afero.Fs, lockFactory func(string) (func(), error)) *Co
 	return &ConfigStorage{fs: fs, lockFactory: lockFactory}
 }
 
-// defaultStorage returns a ConfigStorage backed by the real OS filesystem.
 func defaultStorage() *ConfigStorage {
 	return &ConfigStorage{fs: afero.NewOsFs()}
 }
@@ -56,14 +55,12 @@ func (cs *ConfigStorage) Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// LoadForMigration reads configuration from a YAML file, allowing legacy schema versions
-// to bypass strict v3 scraper validation so they can reach migration.
+// LoadForMigration reads configuration from a YAML file, allowing legacy schema versions to bypass strict v3 scraper validation so they can reach migration.
 func LoadForMigration(path string) (*Config, error) {
 	return defaultStorage().LoadForMigration(path)
 }
 
-// LoadForMigration reads configuration from a YAML file using the configured filesystem,
-// allowing legacy schema versions to bypass strict v3 validation.
+// LoadForMigration reads configuration from a YAML file using the configured filesystem, allowing legacy schema versions to bypass strict v3 validation.
 func (cs *ConfigStorage) LoadForMigration(path string) (*Config, error) {
 	data, err := afero.ReadFile(cs.fs, path)
 	if err != nil {
@@ -114,22 +111,12 @@ var staticScraperKeys = map[string]bool{
 	"proxy":                   true,
 }
 
-// BuildSparseSaveContextWithNames constructs a SparseSaveContext seeded with the
-// registered scraper names so reconcileMappings can recognise (and therefore
-// delete) registered scraper blocks under the `scrapers` mapping. Registered
-// scraper defaults are not supplied, so default-only scraper blocks are
-// preserved as explicit overrides. Callers with a scraper registry should prefer
-// BuildSparseSaveContextWithScrapers to also prune default-only scraper blocks.
+// BuildSparseSaveContextWithNames constructs a SparseSaveContext seeded with the registered scraper names so reconcileMappings can recognise (and therefore delete) registered scraper blocks under the `scrapers` mapping.
 func BuildSparseSaveContextWithNames(names []string) (SparseSaveContext, error) {
 	return buildSparseSaveContextWithScrapers(names, nil, configToYAMLDocument)
 }
 
-// BuildSparseSaveContextWithScrapers constructs a SparseSaveContext seeded with
-// the registered scraper names and their registered default settings. Seeding
-// the defaults lets the sparse diff prune scraper blocks that merely repeat
-// registered defaults (e.g. r18dev: {enabled: true}) while preserving explicit
-// overrides that differ, so unrelated saves remain minimal and future
-// module-default changes are inherited.
+// BuildSparseSaveContextWithScrapers constructs a SparseSaveContext seeded with the registered scraper names and their registered default settings.
 func BuildSparseSaveContextWithScrapers(names []string, scraperDefaults map[string]models.ScraperSettings) (SparseSaveContext, error) {
 	return buildSparseSaveContextWithScrapers(names, scraperDefaults, configToYAMLDocument)
 }
@@ -168,17 +155,12 @@ func (cs *ConfigStorage) Save(cfg *Config, path string) error {
 	}, configToYAMLDocument, defaultYAMLEncoderFactory)
 }
 
-// writeConfigLocked owns the full-save merge/encode/publication protocol. The
-// caller owns directory creation and the lock. readFile preserves the caller's
-// filesystem reader; factory is per-call so encoding failures need no global hook.
 func (cs *ConfigStorage) writeConfigLocked(cfg *Config, path string, readFile func(string) ([]byte, error), toYAMLDoc func(*Config) (*yaml.Node, error), factory func(io.Writer) yamlEncoder) error {
 	targetDoc, err := toYAMLDoc(cfg)
 	if err != nil {
 		return err
 	}
 
-	// Convert before reading, and preserve comments and unknown keys when the
-	// existing document is valid. Malformed YAML falls back to canonical output.
 	doc := targetDoc
 	existingData, readErr := readFile(path)
 	if readErr == nil {
@@ -187,8 +169,6 @@ func (cs *ConfigStorage) writeConfigLocked(cfg *Config, path string, readFile fu
 			mergeYAMLNode(doc, targetDoc)
 		}
 	}
-	// Missing and unreadable files both use canonical output. For an unreadable
-	// destination, let the write path return the final error, as before.
 	var buf bytes.Buffer
 	if err := encodeYAMLDocumentWith(&buf, doc, factory); err != nil {
 		return err
@@ -203,8 +183,7 @@ func (cs *ConfigStorage) writeConfigLocked(cfg *Config, path string, readFile fu
 	return nil
 }
 
-// SaveFresh writes the configuration to a YAML file using the configured filesystem
-// without merging into any existing file on disk.
+// SaveFresh writes the configuration to a YAML file using the configured filesystem without merging into any existing file on disk.
 func (cs *ConfigStorage) SaveFresh(cfg *Config, path string) error {
 	dir := filepath.Dir(path)
 	if err := cs.fs.MkdirAll(dir, DirPerm); err != nil {
@@ -255,7 +234,6 @@ func (cs *ConfigStorage) LoadOrCreate(path string) (*Config, error) {
 	return cs.loadExisting(path)
 }
 
-// loadExisting applies migrations and runtime preparation to an existing config.
 func (cs *ConfigStorage) loadExisting(path string) (*Config, error) {
 	cfg, err := cs.LoadForMigration(path)
 	if err != nil {
@@ -336,7 +314,6 @@ func (cs *ConfigStorage) migrateExistingConfig(path string) (*Config, error) {
 	return reloaded, nil
 }
 
-// createFromEmbedded creates a new config file from the embedded example.
 func (cs *ConfigStorage) createFromEmbedded(path string) (*Config, error) {
 	dir := filepath.Dir(path)
 	if err := cs.fs.MkdirAll(dir, DirPerm); err != nil {
@@ -355,9 +332,6 @@ func (cs *ConfigStorage) createFromEmbedded(path string) (*Config, error) {
 	return cs.loadExisting(path)
 }
 
-// createFromEmbeddedLocked holds the config lock through init-only defaults and
-// their sparse save. A nil config means another writer already created the file;
-// the caller must release the lock before loading/migrating that existing config.
 func (cs *ConfigStorage) createFromEmbeddedLocked(path string) (*Config, error) {
 	if _, err := cs.fs.Stat(path); err == nil {
 		return nil, nil
@@ -365,13 +339,10 @@ func (cs *ConfigStorage) createFromEmbeddedLocked(path string) (*Config, error) 
 		return nil, fmt.Errorf("failed to stat config file: %w", err)
 	}
 
-	// Reserve a private sibling so readers cannot observe the initial stub before
-	// init-only defaults have been saved. TempFile exclusively owns this name.
 	stage, err := afero.TempFile(cs.fs, filepath.Dir(path), ".javinizer-init-")
 	if err != nil {
 		return nil, fmt.Errorf("failed to save default config: %w", err)
 	}
-	// Keep the path in the configured filesystem namespace (for BasePathFs).
 	stagePath := filepath.Join(filepath.Dir(path), filepath.Base(stage.Name()))
 	cleanup := true
 	defer func() {
@@ -415,7 +386,6 @@ func (cs *ConfigStorage) createFromEmbeddedLocked(path string) (*Config, error) 
 		return nil, fmt.Errorf("failed to save default config: %w", err)
 	}
 	cleanup = false
-	// The final canonical-name publication needs its own directory sync.
 	_ = syncDir(filepath.Dir(path))
 	return cfg, nil
 }
@@ -429,7 +399,6 @@ func (cs *ConfigStorage) SaveSparse(cfg *Config, path string, ctx SparseSaveCont
 	return cs.saveSparseWith(cfg, path, ctx, configToYAMLDocument, encodeYAMLDocument)
 }
 
-// encodeYAMLDocFunc mirrors encodeYAMLDocument for dependency injection.
 type encodeYAMLDocFunc func(*yaml.Node) ([]byte, error)
 
 func (cs *ConfigStorage) saveSparseWith(cfg *Config, path string, ctx SparseSaveContext, toDocument configDocumentFunc, encode encodeYAMLDocFunc) error {
@@ -445,8 +414,6 @@ func (cs *ConfigStorage) saveSparseWith(cfg *Config, path string, ctx SparseSave
 	return cs.saveSparseLockedWith(cfg, path, ctx, toDocument, encode)
 }
 
-// saveSparseLockedWith persists a sparse config while the caller holds the
-// canonical config lock, including when writing its private initialization stage.
 func (cs *ConfigStorage) saveSparseLockedWith(cfg *Config, path string, ctx SparseSaveContext, toDocument configDocumentFunc, encode encodeYAMLDocFunc) error {
 	diffCfg, diffDefaults := resolveScraperOverridesForDiff(cfg, ctx.Defaults, ctx.ScraperDefaults)
 	sparseTarget, err := diffYAMLDocumentsWith(diffCfg, diffDefaults, toDocument)
@@ -485,8 +452,6 @@ func (cs *ConfigStorage) saveSparseLockedWith(cfg *Config, path string, ctx Spar
 	return nil
 }
 
-// acquireLock acquires a config file lock using the configured lockFactory,
-// falling back to the real flock-based implementation when lockFactory is nil.
 func (cs *ConfigStorage) acquireLock(path string) (func(), error) {
 	if cs.lockFactory != nil {
 		return cs.lockFactory(path)
@@ -494,8 +459,6 @@ func (cs *ConfigStorage) acquireLock(path string) (func(), error) {
 	return acquireConfigFileLock(path)
 }
 
-// atomicReplace stages and syncs data before publishing it with Rename.
-// Replacement is atomic where the configured filesystem supports atomic Rename.
 func (cs *ConfigStorage) atomicReplace(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	tmpPath := filepath.Join(dir, fmt.Sprintf(".%s.tmp-%d-%d", filepath.Base(path), time.Now().UnixNano(), os.Getpid()))
@@ -518,24 +481,12 @@ func (cs *ConfigStorage) atomicReplace(path string, data []byte) error {
 		return err
 	}
 
-	// fsync the directory after the atomic rename so the rename itself is
-	// durable. The interface{ Sync(name string) error } assertion never matched
-	// afero.NewOsFs() (Sync is a File method, not an Fs method), so this fsync
-	// was silently skipped for normal writes. syncDir performs the real OS
-	// directory sync; ignore the error since a failed dir sync does not
-	// invalidate the already-durable file rename.
 	_ = syncDir(dir)
 
 	cleanup = false
 	return nil
 }
 
-// replaceFile publishes the staged file without moving the destination aside.
-// Go's Windows Rename already uses MoveFileExW with REPLACE_EXISTING. If it fails
-// (for example, because of a sharing violation), return that error and leave the
-// committed destination in place. A backup/rollback fallback creates a missing-
-// name window and can lose the destination if rollback also fails. Atomicity is
-// still subject to the filesystem and OS guarantees of Rename.
 func (cs *ConfigStorage) replaceFile(path string, tmpPath string) error {
 	if err := cs.fs.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("failed to atomically replace config file: %w", err)
@@ -543,8 +494,6 @@ func (cs *ConfigStorage) replaceFile(path string, tmpPath string) error {
 	return nil
 }
 
-// isNotExist checks if an error indicates a missing file, handling both
-// os and afero error types.
 func isNotExist(err error) bool {
 	if err == nil {
 		return false
@@ -552,14 +501,10 @@ func isNotExist(err error) bool {
 	if os.IsNotExist(err) {
 		return true
 	}
-	// afero MemMapFs may wrap errors differently
 	return strings.Contains(err.Error(), "file does not exist")
 }
 
-// Update atomically reads, mutates, and writes the config under an exclusive
-// file lock. Use this instead of Load+Save when persisting a single setting
-// to avoid a TOCTOU race where a concurrent writer's changes (e.g. from
-// `javinizer web`) between the read and write are silently reverted.
+// Update atomically reads, mutates, and writes the config under an exclusive file lock.
 func Update(path string, mutate func(*Config)) error {
 	if mutate == nil {
 		return fmt.Errorf("config.Update: mutate callback must not be nil")
@@ -583,7 +528,6 @@ func Update(path string, mutate func(*Config)) error {
 	return writeLocked(path, cfg)
 }
 
-// loadLocked reads and decodes the config from path. Caller must hold the file lock.
 func loadLocked(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -595,8 +539,6 @@ func loadLocked(path string) (*Config, error) {
 	return decodeConfig(data)
 }
 
-// writeLocked merges cfg into the existing on-disk config (preserving comments)
-// and atomically writes it. Caller must hold the file lock.
 func writeLocked(path string, cfg *Config) error {
 	return defaultStorage().writeConfigLocked(cfg, path, os.ReadFile, configToYAMLDocument, defaultYAMLEncoderFactory)
 }
@@ -629,9 +571,6 @@ func decodeConfigForMigrationBytes(data []byte) (*Config, error) {
 
 func decodeConfig(data []byte) (*Config, error) {
 	cfg := DefaultConfig(nil, nil)
-	// Deprecated: Legacy config schema v0 detection. Remove after v1.0 migration period.
-	// Treat existing files without config_version as legacy schema (v0) so
-	// LoadOrCreate can apply migrations and persist newly introduced fields.
 	cfg.ConfigVersion = 0
 
 	if err := yaml.Unmarshal(data, cfg); err != nil {
@@ -641,10 +580,6 @@ func decodeConfig(data []byte) (*Config, error) {
 	if cfg.Metadata.R18DevDump.LookupStrategy == "" {
 		cfg.Metadata.R18DevDump.LookupStrategy = "balanced"
 	}
-
-	// CONF-02: Populate Overrides and validateFns maps from scraper registry.
-	// No Finalize call here — resolver is not available during Load.
-	// The caller (NewDependencies) calls Finalize after Load.
 
 	return cfg, nil
 }
@@ -699,7 +634,6 @@ func applyInitDefaultsFromEnv(cfg *Config, envLookup ...func(key string) string)
 	return changed
 }
 
-// syncDir syncs a directory to disk for durability.
 func syncDir(dir string) error {
 	f, err := os.Open(dir)
 	if err != nil {

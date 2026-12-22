@@ -17,25 +17,15 @@ import (
 	"github.com/spf13/afero"
 )
 
-// defaultMaxWorkers is the default concurrency limit for the scrape phase.
-// Apply phase uses a different default (1) because file operations are I/O-bound
-// and benefit less from parallelism than network-bound scraping.
 const defaultMaxWorkers = 5
 
-// defaultWorkerTimeout is the default per-task timeout for scrape and apply phases.
 const defaultWorkerTimeout = 5 * time.Minute
 
-// concurrencyConfig holds resolved concurrency settings for a phase.
-// Construct via newConcurrencyConfig to apply defaults — zero-value fields
-// are replaced with the provided defaults.
 type concurrencyConfig struct {
 	MaxWorkers    int
 	WorkerTimeout time.Duration
 }
 
-// newConcurrencyConfig constructs a concurrencyConfig, applying defaults for
-// any zero or negative values. This is the single source of truth for default
-// resolution — callers should not duplicate the if/else logic.
 func newConcurrencyConfig(maxWorkers int, workerTimeout time.Duration, defaultMaxWorkers int, defaultWorkerTimeout time.Duration) concurrencyConfig {
 	cc := concurrencyConfig{
 		MaxWorkers:    maxWorkers,
@@ -55,15 +45,12 @@ func newConcurrencyConfig(maxWorkers int, workerTimeout time.Duration, defaultMa
 	return cc
 }
 
-// progressBroadcaster sends job events to subscribers.
-// *jobEventBroadcaster satisfies this interface.
 type progressBroadcaster interface {
 	Send(event JobEvent)
 	Close()
 }
 
 // PhaseLifecycle handles phase lifecycle transitions.
-// *BatchJob satisfies this interface.
 type PhaseLifecycle interface {
 	MarkCompleted()
 	MarkFailed()
@@ -71,17 +58,10 @@ type PhaseLifecycle interface {
 	MarkOrganized()
 }
 
-// persister persists job state. Called by phases after state mutations.
-// *BatchJob satisfies this interface via persistFunc adapter wrapping job.deps.PersistFn.
-// Phase-driven persists are best-effort: phases log-and-continue on error
-// (surfaced via persist_error on the job), review-edit paths surface errors
-// to the caller instead (POSTER-WRITE-HARDENING D2/D4).
 type persister interface {
 	Persist() error
 }
 
-// persistFunc wraps a func() error to satisfy the persister interface.
-// A nil persistFunc is safe to call — Persist() becomes a nil-error no-op.
 type persistFunc func() error
 
 func (p persistFunc) Persist() error {
@@ -91,8 +71,6 @@ func (p persistFunc) Persist() error {
 	return nil
 }
 
-// scrapePhaseInputs carries only what the scrape phase needs.
-// Not the full *BatchJob — each field is a narrow dependency.
 type scrapePhaseInputs struct {
 	JobID               models.JobID
 	Concurrency         concurrencyConfig
@@ -102,12 +80,6 @@ type scrapePhaseInputs struct {
 	KeepBroadcasterOpen bool
 	FileMatchInfo       map[string]models.FileMatchInfo
 
-	// MovieRepo persists scraped movies OFF the per-goroutine critical path.
-	// When set, the scrape phase opts out of the workflow's inline persist
-	// (cmd.SkipPersist=true) and runs persistence in a dedicated goroutine pool
-	// independent of eg.SetLimit(MaxWorkers), so SQLite's single-writer lock does
-	// not serialize the per-file scrape workers. When nil (tests, scan-only),
-	// the workflow's Scrape persists inline as before.
 	MovieRepo database.MovieRepositoryInterface
 
 	HistoryRepo database.HistoryRepositoryInterface
@@ -118,40 +90,31 @@ type scrapePhaseInputs struct {
 	persister   persister
 }
 
-// applyPhaseInputs carries only what the apply phase needs.
-// Not the full *BatchJob — each field is a narrow dependency.
 type applyPhaseInputs struct {
-	// RecordApplyRetryFailure retains a fenced failure without revising domain/provenance.
 	RecordApplyRetryFailure  func(string, *resultstore.MovieResult, string)
 	ApplyRetryFailurePending func(string, *resultstore.MovieResult) bool
 	JobID                    models.JobID
 	Family                   *movieFamily
 	Concurrency              concurrencyConfig
 	NFOEnabled               bool
-	// PosterDisabled mirrors output.download.download_poster=false.
-	// The marker gate must never block when poster output is off.
-	PosterDisabled   bool
-	WF               workflow.WorkflowInterface
-	MovieRepo        database.MovieRepositoryInterface
-	PublicationFence database.ApplyPublicationFencer
+	PosterDisabled           bool
+	WF                       workflow.WorkflowInterface
+	MovieRepo                database.MovieRepositoryInterface
+	PublicationFence         database.ApplyPublicationFencer
 
-	// Current state snapshot (frozen at construction, not live)
 	Results         map[string]*resultstore.MovieResult
 	ReviewBaselines map[string]*models.Movie
-	// PersistedMovies is populated by successful pre-apply repository refresh.
 	PersistedMovies map[string]bool
 	Provenance      map[string]*resultstore.ProvenanceData
 	Excluded        map[string]bool
 	Destination     string
-	Update          bool // Update mode (in-place, no file organization)
+	Update          bool
 
 	HistoryRepo database.HistoryRepositoryInterface
 
 	Emitter         eventlog.EventEmitter
 	ApplyGeneration uint64
 
-	// CollisionRepo gates organize on unresolved scrape-vs-truth collisions.
-	// nil (tests, scan-only) disables the gate.
 	CollisionRepo database.CreditCollisionRepositoryInterface
 
 	OperationMode   string
@@ -199,11 +162,8 @@ func (i rescrapePhaseInputs) family() *movieFamily {
 	return newMovieFamily(i.ResultMap, nil, i.Fs, i.TempDir, i.JobID.String())
 }
 
-// Compile-time assertions that concrete types satisfy the interfaces.
 var (
 	_ progressBroadcaster = (*jobEventBroadcaster)(nil)
 	_ PhaseLifecycle      = (*JobLifecycle)(nil)
 	_ persister           = persistFunc(nil)
 )
-
-// IsGone returns true if the job is deleted or in a terminal-running state.

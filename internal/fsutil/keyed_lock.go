@@ -22,7 +22,6 @@ import (
 )
 
 // KeyedLockRegistry provides per-key RWMutexes with reference-counted eviction.
-// Keys are case-folded by default so case variants contend on the same lock.
 type KeyedLockRegistry struct {
 	mu        sync.Mutex
 	locks     map[string]*keyedLock
@@ -40,8 +39,7 @@ func NewKeyedLockRegistry() *KeyedLockRegistry {
 	return &KeyedLockRegistry{locks: make(map[string]*keyedLock)}
 }
 
-// NewKeyedLockRegistryWithNormalizer returns an empty registry using fold to
-// normalize keys and, when skipEmpty is true, ignoring empty folded keys in AcquireMany.
+// NewKeyedLockRegistryWithNormalizer returns an empty registry using fold to normalize keys and, when skipEmpty is true, ignoring empty folded keys in AcquireMany.
 func NewKeyedLockRegistryWithNormalizer(fold func(string) string, skipEmpty bool) *KeyedLockRegistry {
 	return &KeyedLockRegistry{
 		locks:     make(map[string]*keyedLock),
@@ -61,25 +59,16 @@ func foldKeyedLock(s string) string {
 	return norm.NFC.String(strings.ToUpper(strings.ToLower(normalizeDestPath(s))))
 }
 
-// PathBackslashesAreSeparators is the path-separator seam used by destination
-// keys and keyed locks. It defaults to the runtime platform behavior, while
-// tests may select either platform's spelling rules on one host.
+// PathBackslashesAreSeparators is the path-separator seam used by destination keys and keyed locks.
 var PathBackslashesAreSeparators = runtime.GOOS == "windows"
 
-// caseSensitivityProbe is intentionally injectable so filesystem semantics can
-// be forced by tests without changing the journal format.
 type caseSensitivityProbe func(root string) (bool, error)
 
-// CaseSensitiveProbe is the process-wide probe seam. A probe error is
-// undecidable, so IsCaseSensitiveRoot keeps case distinctions for that root
-// (conservative distinct-key posture) rather than folding on a guess.
+// CaseSensitiveProbe is the process-wide probe seam.
 var CaseSensitiveProbe caseSensitivityProbe = defaultCaseSensitiveProbe
 
 const caseProbeMaxAttempts = 8
 
-// probeFlight deduplicates concurrent first-time probes for a single root.
-// Only definitive outcomes are cached; done is closed under the cache mutex
-// after result is set.
 type probeFlight struct {
 	done   chan struct{}
 	result bool
@@ -90,13 +79,10 @@ var (
 	caseSensitivityCache    = make(map[string]bool)
 	caseSensitivityInflight = make(map[string]*probeFlight)
 	caseProbeOrdinal        atomic.Uint64
-	// caseProbeRandReader is a test seam for entropy failure injection.
-	caseProbeRandReader io.Reader = cryptorand.Reader
+	caseProbeRandReader     io.Reader = cryptorand.Reader
 )
 
-// ResetCaseSensitivityCache clears the cached case-sensitivity probes and
-// in-flight slots (primarily for tests). Existing waiters still receive their
-// flight's result.
+// ResetCaseSensitivityCache clears the cached case-sensitivity probes and in-flight slots (primarily for tests).
 func ResetCaseSensitivityCache() {
 	caseSensitivityCacheMu.Lock()
 	caseSensitivityCache = make(map[string]bool)
@@ -104,10 +90,7 @@ func ResetCaseSensitivityCache() {
 	caseSensitivityCacheMu.Unlock()
 }
 
-// IsCaseSensitiveRoot reports the cached case behavior for root using a
-// single-flight probe per root with no mutex-held IO. Probe errors are never
-// cached and fail closed to case-preserving so distinct files never alias; a
-// nil CaseSensitiveProbe is a cached forced-insensitive test posture.
+// IsCaseSensitiveRoot reports the cached case behavior for root using a single-flight probe per root with no mutex-held IO.
 func IsCaseSensitiveRoot(root string) bool {
 	root = cleanProbeRoot(root)
 	caseSensitivityCacheMu.Lock()
@@ -131,7 +114,6 @@ func IsCaseSensitiveRoot(root string) bool {
 		result = false
 		definitive = true
 	} else if probed, err := probe(root); err != nil {
-		// Fail closed to case-preserving without caching transient probe errors.
 		result = true
 	} else {
 		result = probed
@@ -145,7 +127,6 @@ func IsCaseSensitiveRoot(root string) bool {
 			caseSensitivityCache[root] = result
 		}
 	}
-	// Clear only our own slot so a concurrent Reset cannot be overwritten.
 	if caseSensitivityInflight[root] == flight {
 		delete(caseSensitivityInflight, root)
 	}
@@ -154,23 +135,16 @@ func IsCaseSensitiveRoot(root string) bool {
 	return result
 }
 
-// DestKey canonicalizes p according to its destination root's filesystem
-// semantics. Case and NFC normalization fold only after positive insensitivity
-// determinations; whitespace is never folded because it is part of the filename.
+// DestKey canonicalizes p according to its destination root's filesystem semantics.
 func DestKey(p string) string {
 	return DestKeyForRoot(destinationProbeRoot(p), p)
 }
 
-// destKeyInsensitive uses per-rune unicode.ToUpper: strings.ToLower leaves
-// Greek final sigma (ς) distinct from σ, while full cases.Fold expands ß→"ss"
-// and ligatures (ﬃ→"ffi") that NTFS/APFS treat as distinct filenames.
 func destKeyInsensitive(s string) string {
 	return strings.Map(unicode.ToUpper, s)
 }
 
-// DestKeyForRoot is DestKey with an explicit root. On insensitive roots it
-// applies per-rune uppercase before NFC so post-uppercase compositions match
-// precomposed spellings.
+// DestKeyForRoot is DestKey with an explicit root.
 func DestKeyForRoot(root, p string) string {
 	posture := destKeyPosture{normInsensitive: IsNormalizationInsensitiveRoot(root)}
 	posture.caseSensitive = IsCaseSensitiveRoot(root)
@@ -197,8 +171,7 @@ func (p destKeyPosture) key(s string) string {
 	return s
 }
 
-// DestKeyResolver freezes per-root fold postures for a single pass so
-// transient probe errors cannot split one destination's spellings across buckets.
+// DestKeyResolver freezes per-root fold postures for a single pass so transient probe errors cannot split one destination's spellings across buckets.
 type DestKeyResolver struct {
 	postures map[string]destKeyPosture
 }
@@ -220,10 +193,7 @@ func (r *DestKeyResolver) Key(p string) string {
 	return posture.key(p)
 }
 
-// KeyNonProbing derives p's key without filesystem writes, reading definitive
-// process caches and falling back to case-/normalization-sensitive. The
-// resolved posture freezes in r for the pass but fallbacks are never published
-// to process-wide caches.
+// KeyNonProbing derives p's key without filesystem writes, reading definitive process caches and falling back to case-/normalization-sensitive.
 func (r *DestKeyResolver) KeyNonProbing(p string) string {
 	root := destinationProbeRoot(p)
 	if posture, ok := r.postures[root]; ok {
@@ -236,8 +206,6 @@ func (r *DestKeyResolver) KeyNonProbing(p string) string {
 	return posture.key(p)
 }
 
-// cachedCaseSensitivity reads the case-sensitivity cache without probing,
-// defaulting to case-sensitive (definitive=false) when uncached.
 func cachedCaseSensitivity(root string) (sensitive, definitive bool) {
 	caseSensitivityCacheMu.Lock()
 	defer caseSensitivityCacheMu.Unlock()
@@ -248,8 +216,6 @@ func cachedCaseSensitivity(root string) (sensitive, definitive bool) {
 	return result, true
 }
 
-// cachedNormalizationInsensitivity reads the normalization cache without probing,
-// defaulting to normalization-sensitive (definitive=false) when uncached.
 func cachedNormalizationInsensitivity(root string) (insensitive, definitive bool) {
 	normalizationCacheMu.Lock()
 	defer normalizationCacheMu.Unlock()
@@ -261,7 +227,6 @@ func cachedNormalizationInsensitivity(root string) (insensitive, definitive bool
 }
 
 // NormalizationProbe is the process-wide Unicode-normalization probe seam.
-// Probe errors fail closed to normalization-sensitive; nil forces insensitive.
 var NormalizationProbe caseSensitivityProbe = defaultNormalizationInsensitiveProbe
 
 var (
@@ -270,8 +235,7 @@ var (
 	normalizationInflight = make(map[string]*probeFlight)
 )
 
-// ResetNormalizationCache clears the cached normalization probes and in-flight
-// slots (primarily for tests).
+// ResetNormalizationCache clears the cached normalization probes and in-flight slots (primarily for tests).
 func ResetNormalizationCache() {
 	normalizationCacheMu.Lock()
 	normalizationCache = make(map[string]bool)
@@ -279,9 +243,7 @@ func ResetNormalizationCache() {
 	normalizationCacheMu.Unlock()
 }
 
-// IsNormalizationInsensitiveRoot reports whether root aliases NFD and NFC
-// spellings, using the same single-flight, uncached-error caching contract as
-// IsCaseSensitiveRoot.
+// IsNormalizationInsensitiveRoot reports whether root aliases NFD and NFC spellings, using the same single-flight, uncached-error caching contract as IsCaseSensitiveRoot.
 func IsNormalizationInsensitiveRoot(root string) bool {
 	root = cleanProbeRoot(root)
 	normalizationCacheMu.Lock()
@@ -326,19 +288,14 @@ func IsNormalizationInsensitiveRoot(root string) bool {
 	return result
 }
 
-// normProbeName returns a unique NFD probe name (decomposed a + U+0308).
 func normProbeName() string {
 	return ".javinizer_norm_probe_" + caseProbeToken() + "_a\u0308"
 }
 
-// defaultNormalizationInsensitiveProbe creates a unique NFD file and checks
-// whether its NFC spelling resolves to the same object.
 func defaultNormalizationInsensitiveProbe(root string) (bool, error) {
 	return probeNormalizationInsensitive(osCaseProbeOps, root)
 }
 
-// probeSameFile compares probe file identities (os.SameFile in production;
-// test seam for virtual FileInfos).
 var probeSameFile = os.SameFile
 
 func probeNormalizationInsensitive(ops caseProbeOps, root string) (bool, error) {
@@ -352,9 +309,7 @@ func probeNormalizationInsensitive(ops caseProbeOps, root string) (bool, error) 
 			}
 			return false, err
 		}
-		// Never clean up alternatePath; it may belong to the user.
 		alternatePath := filepath.Join(root, norm.NFC.String(name))
-		// Capture identity from the open handle before close to avoid post-close substitution.
 		created, sErr := file.Stat()
 		closeErr := file.Close()
 		cleanup := func() error { return boundProbeCleanup(ops, path, created) }
@@ -369,7 +324,6 @@ func probeNormalizationInsensitive(ops caseProbeOps, root string) (bool, error) 
 
 		insensitive := false
 		if altInfo, statErr := ops.stat(alternatePath); statErr == nil {
-			// Require identity match so a racer's file cannot masquerade as our probe.
 			if probeSameFile(created, altInfo) {
 				insensitive = true
 			}
@@ -385,8 +339,6 @@ func probeNormalizationInsensitive(ops caseProbeOps, root string) (bool, error) 
 }
 
 func normalizeDestPath(p string) string {
-	// Never trim whitespace (legal filename chars); normalize backslashes before Clean
-	// so POSIX literal backslashes survive when PathBackslashesAreSeparators is false.
 	s := p
 	if PathBackslashesAreSeparators {
 		s = strings.ReplaceAll(s, "\\", "/")
@@ -396,8 +348,6 @@ func normalizeDestPath(p string) string {
 
 var probeRootStat = os.Stat
 
-// destinationProbeRoot walks stat-only up to the nearest existing directory
-// so probes run alongside the destination without modifying it.
 func destinationProbeRoot(p string) string {
 	root := filepath.Dir(filepath.FromSlash(normalizeDestPath(p)))
 	for {
@@ -413,7 +363,6 @@ func destinationProbeRoot(p string) string {
 }
 
 func cleanProbeRoot(root string) string {
-	// Do not trim whitespace; distinct whitespace-padded roots must not alias.
 	if PathBackslashesAreSeparators {
 		root = strings.ReplaceAll(root, "\\", "/")
 	}
@@ -425,8 +374,6 @@ func cleanProbeRoot(root string) string {
 	return filepath.Clean(absolute)
 }
 
-// caseProbeFile represents an O_EXCL-created probe handle; Stat supplies the
-// identity before Close so post-close swaps cannot spoof probe results.
 type caseProbeFile interface {
 	Stat() (os.FileInfo, error)
 	Close() error
@@ -435,9 +382,8 @@ type caseProbeFile interface {
 type caseProbeOps struct {
 	openFile func(string, int, os.FileMode) (caseProbeFile, error)
 	stat     func(string) (os.FileInfo, error)
-	// rename must be no-replace (PublishNoReplace in production).
-	rename func(oldPath, newPath string) error
-	remove func(string) error
+	rename   func(oldPath, newPath string) error
+	remove   func(string) error
 }
 
 var osCaseProbeOps = caseProbeOps{
@@ -455,12 +401,8 @@ func probeRenameNoReplace(oldPath, newPath string) error {
 
 const probeCleanupScratchSuffix = ".cleanup"
 
-// boundProbeCleanup removes a created probe file through a no-replace take-aside
-// bound to the handle-captured created identity. A nil created retains the path
-// rather than risking removal of an unproven object.
 func boundProbeCleanup(ops caseProbeOps, path string, created os.FileInfo) error {
 	if created == nil {
-		// No captured identity to verify against; retain rather than risk unlinking a foreign file.
 		return nil
 	}
 	cur, statErr := ops.stat(path)
@@ -488,7 +430,6 @@ func boundProbeCleanup(ops caseProbeOps, path string, created os.FileInfo) error
 	case !probeSameFile(created, moved):
 		return fmt.Errorf("probe cleanup scratch %s no longer names the created probe (foreign substitution under the take-aside) — foreign bytes preserved: %w", scratch, ErrTakeAsideForeign)
 	}
-	// Re-bind via fd fstat and pathname stat before unlink (residual POSIX pathname-unlink limit).
 	proceed, ferr := bindScratchForUnlink(ops, scratch, created)
 	if ferr != nil {
 		return ferr
@@ -502,8 +443,6 @@ func boundProbeCleanup(ops caseProbeOps, path string, created os.FileInfo) error
 	return nil
 }
 
-// bindScratchForUnlink verifies scratch matches created by both fstat and
-// pathname stat before unlinking.
 func bindScratchForUnlink(ops caseProbeOps, scratch string, created os.FileInfo) (bool, error) {
 	fh, err := ops.openFile(scratch, os.O_RDONLY, 0)
 	if err != nil {
@@ -556,8 +495,6 @@ func caseProbeName() string {
 	return ".javinizer_case_probe_" + caseProbeToken()
 }
 
-// defaultCaseSensitiveProbe creates a unique file and stats its uppercased
-// spelling, cleaning up only the created path via boundProbeCleanup.
 func defaultCaseSensitiveProbe(root string) (bool, error) {
 	return probeCaseSensitive(osCaseProbeOps, root)
 }
@@ -573,9 +510,7 @@ func probeCaseSensitive(ops caseProbeOps, root string) (bool, error) {
 			}
 			return false, err
 		}
-		// Never clean up alternatePath; it may belong to the user.
 		alternatePath := filepath.Join(root, strings.ToUpper(name))
-		// Capture identity from the open handle before close to avoid post-close substitution.
 		created, sErr := file.Stat()
 		closeErr := file.Close()
 		cleanup := func() error { return boundProbeCleanup(ops, path, created) }
@@ -590,14 +525,12 @@ func probeCaseSensitive(ops caseProbeOps, root string) (bool, error) {
 
 		caseSensitive := false
 		if altInfo, statErr := ops.stat(alternatePath); statErr == nil {
-			// Require identity match so a racer's uppercased file cannot spoof insensitivity.
 			if !probeSameFile(created, altInfo) {
 				caseSensitive = true
 			}
 		} else if os.IsNotExist(statErr) {
 			caseSensitive = true
 		} else {
-			// Fail closed without ReadDir fallback; errors remain uncached.
 			_ = cleanup()
 			return false, statErr
 		}
@@ -608,8 +541,7 @@ func probeCaseSensitive(ops caseProbeOps, root string) (bool, error) {
 	}
 }
 
-// Acquire blocks until the mutex for key is held and returns a release
-// function. The release function MUST be called exactly once.
+// Acquire blocks until the mutex for key is held and returns a release function.
 func (r *KeyedLockRegistry) Acquire(key string) func() {
 	return r.acquireFolded(r.foldKey(key))
 }
@@ -637,14 +569,12 @@ func (r *KeyedLockRegistry) acquireFolded(folded string) func() {
 	}
 }
 
-// AcquirePair acquires two keys atomically in lexical (folded) order to avoid
-// AB-BA deadlock for cross-key operations. Identical folded keys acquire once.
+// AcquirePair acquires two keys atomically in lexical (folded) order to avoid AB-BA deadlock for cross-key operations.
 func (r *KeyedLockRegistry) AcquirePair(a, b string) func() {
 	return r.AcquireMany([]string{a, b})
 }
 
-// AcquireMany acquires an arbitrary key set atomically: globally sorted
-// (folded) order, deduped — THE total order for multi-key operations.
+// AcquireMany acquires an arbitrary key set atomically: globally sorted (folded) order, deduped — THE total order for multi-key operations.
 func (r *KeyedLockRegistry) AcquireMany(keys []string) func() {
 	folded := make([]string, 0, len(keys))
 	seen := make(map[string]struct{}, len(keys))
@@ -674,12 +604,7 @@ func (r *KeyedLockRegistry) AcquireMany(keys []string) func() {
 	}
 }
 
-// AcquireShared blocks until the key is held in shared (read) mode and
-// returns a release function. Concurrent shared holds overlap; an exclusive
-// Acquire excludes them. A goroutine holding a shared (or exclusive) hold
-// must NEVER acquire the same folded key again: sync.RWMutex has no
-// re-entrancy, and writer preference deadlocks even read-read recursion once
-// a writer queues. The release function MUST be called exactly once.
+// AcquireShared blocks until the key is held in shared (read) mode and returns a release function.
 func (r *KeyedLockRegistry) AcquireShared(key string) func() {
 	folded := r.foldKey(key)
 	r.mu.Lock()
@@ -704,16 +629,11 @@ func (r *KeyedLockRegistry) AcquireShared(key string) func() {
 	}
 }
 
-// dirLockTierSuffix namespaces directory locks inside the same registry as file
-// locks; NUL cannot appear in paths, and keeping it as a suffix prevents
-// filepath.Clean from stripping it.
 const dirLockTierSuffix = "\x00dir"
 
-// dirTierKey normalizes before appending the suffix so '/dst' and '/dst/' match.
 func dirTierKey(dir string) string { return normalizeDestPath(dir) + dirLockTierSuffix }
 
-// AcquireDirExclusive acquires an exclusive directory-tier hold (e.g. for
-// directory rename/install draining child writes).
+// AcquireDirExclusive acquires an exclusive directory-tier hold (e.g. for directory rename/install draining child writes).
 func (r *KeyedLockRegistry) AcquireDirExclusive(dir string) func() {
 	return r.Acquire(dirTierKey(dir))
 }
@@ -723,7 +643,6 @@ func (r *KeyedLockRegistry) AcquireDirShared(dir string) func() {
 	return r.AcquireShared(dirTierKey(dir))
 }
 
-// sharedJournalLocks serializes read-modify-write updates per journal row.
 var sharedJournalLocks = NewKeyedLockRegistry()
 
 // SharedJournalLocks returns the process-wide per-operation-row journal registry.
@@ -731,7 +650,5 @@ func SharedJournalLocks() *KeyedLockRegistry { return sharedJournalLocks }
 
 var sharedDestLocks = NewKeyedLockRegistry()
 
-// SharedDestLocks returns the process-wide destination lock registry with
-// separate file-tier (Acquire/AcquireShared) and directory-tier
-// (AcquireDirShared/AcquireDirExclusive) namespaces.
+// SharedDestLocks returns the process-wide destination lock registry with separate file-tier (Acquire/AcquireShared) and directory-tier (AcquireDirShared/AcquireDirExclusive) namespaces.
 func SharedDestLocks() *KeyedLockRegistry { return sharedDestLocks }

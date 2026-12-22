@@ -9,7 +9,6 @@ import (
 )
 
 // InvalidActressRenameError rejects clearing all names of a named identity.
-// Existing unnamed identities remain valid, including DMM-only records.
 type InvalidActressRenameError struct {
 	ActressID uint
 }
@@ -22,9 +21,7 @@ func actressNamesEmpty(first, last, japanese string) bool {
 	return strings.TrimSpace(first) == "" && strings.TrimSpace(last) == "" && strings.TrimSpace(japanese) == ""
 }
 
-// ApplyActressRenames is the DB-only identity-edit leg shared by review saves
-// and rollback-only previews. The caller supplies transaction-scoped repositories.
-// It does not publish results, write envelopes, or touch media/cache files.
+// ApplyActressRenames is the DB-only identity-edit leg shared by review saves and rollback-only previews.
 func ApplyActressRenames(ctx context.Context, repo database.ActressRepositoryInterface, renames []ActressRenamePlan) error {
 	for _, rn := range renames {
 		existing, err := repo.FindByID(ctx, rn.ID)

@@ -18,8 +18,6 @@ import (
 	"github.com/spf13/afero"
 )
 
-// Fault seams operate outside the SQL merge callback. Tests use only synthetic
-// media, and can reopen SQLite and a fresh Reverter at each durable boundary.
 var primaryUndoPublish = primaryUndoPublishNoReplace
 var primaryUndoRemove = func(fs afero.Fs, path string) error { return fs.Remove(path) }
 var primaryUndoRandom io.Reader = rand.Reader
@@ -28,11 +26,6 @@ var primaryUndoPrepareStage = fsutil.SyncStagedMetadata
 
 const primaryUndoPlannedState = "planned"
 
-// Admission requires the intersection of fd-scoped staging metadata, a native
-// mutation witness, and the POSIX directory-sync/no-replace recovery primitives.
-// In particular, Solaris/illumos have a witness but stagedHandleChtimes returns
-// ENOSYS. Reject before creating a journal or stage instead of rotating a full
-// copy on every retry. Windows retains its separate, stricter admission refusal.
 func primaryUndoDurabilitySupportedOn(goos string) error {
 	switch goos {
 	case "linux", "darwin", "dragonfly", "freebsd", "netbsd", "openbsd":
@@ -86,7 +79,7 @@ func primaryUndoOpenPinned(fs afero.Fs, path string, expected models.PrimaryUndo
 		err = fmt.Errorf("primary Undo refuses changed object at %s", path)
 	}
 	if err != nil {
-		_ = file.Close() // Read-only pin; retain the ownership/admission error.
+		_ = file.Close()
 		return nil, err
 	}
 	return file, nil
@@ -108,7 +101,7 @@ func primaryUndoVerifyWitness(ctx context.Context, fs afero.Fs, path string, exp
 	if err != nil {
 		return empty, err
 	}
-	defer func() { _ = file.Close() }() // Read-only hash handle; no writes to flush.
+	defer func() { _ = file.Close() }()
 	witness, err := primaryUndoObserveChange(file)
 	if err != nil {
 		return empty, err
@@ -197,9 +190,6 @@ func primaryUndoState(ctx context.Context, repo database.BatchFileOperationRepos
 	return nil
 }
 
-// beginPrimaryUndo is entered only after an ordinary move's native rename
-// reported EXDEV. No source bytes are consumed before the published copy and
-// its ownership proof are durably journaled.
 func beginPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation) error {
 	if err := primaryUndoDurabilitySupported(); err != nil {
 		return err
@@ -218,7 +208,7 @@ func beginPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFileO
 		return err
 	}
 	identity, _, err := primaryUndoIdentity(source)
-	_ = source.Close() // Read-only identity probe; no writes to flush.
+	_ = source.Close()
 	if err != nil {
 		return err
 	}
@@ -323,9 +313,6 @@ func resumePrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFile
 		return err
 	}
 	if j.State == "copying" {
-		// A previous process may still have this generation open for writes.
-		// Never reuse its inode: rotate by CAS, retaining its ownership, so
-		// every stale producer can affect only an unpublished old generation.
 		if err := rotatePrimaryUndoStage(ctx, repo, op, j); err != nil {
 			return err
 		}
@@ -344,8 +331,6 @@ func resumePrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFile
 			if err := primaryUndoVerify(ctx, fs, j.Stage, j.StageIdentity, j.SHA256); err != nil {
 				return err
 			}
-			// The one sealed inode is published exactly once; no helper may restage
-			// it to an unjournaled identity. A substitution retains the library copy.
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -395,7 +380,7 @@ func copyPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFileOp
 	if err != nil {
 		return err
 	}
-	defer func() { _ = source.Close() }() // Read-only source pin; no writes to flush.
+	defer func() { _ = source.Close() }()
 	_, sourceInfo, err := primaryUndoIdentity(source)
 	if err != nil {
 		return err
@@ -410,8 +395,6 @@ func copyPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFileOp
 	if err != nil {
 		return fmt.Errorf("create primary Undo stage (an existing unsealed name requires manual recovery): %w", err)
 	}
-	// Error-path cleanup only; the writable stage's successful Close is checked
-	// explicitly below before the sealed journal can authorize publication.
 	defer func() { _ = stage.Close() }()
 	identity, _, err := primaryUndoIdentity(stage)
 	if err != nil {
@@ -479,9 +462,6 @@ func cleanupPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFil
 	}
 	location := j.Source
 	if j.State == "unlinking" {
-		// A different process may still act on this committed claim. Never
-		// replace its endpoints or take ownership from a restarted process:
-		// even apparently absent endpoints do not fence a delayed producer.
 		return fmt.Errorf("interrupted primary Undo cleanup claim requires manual recovery; retain source %s, claim %s, and history", j.CleanupFrom, j.Cleanup)
 	}
 	if j.State != "published" {
@@ -506,15 +486,9 @@ func cleanupPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFil
 	if err != nil {
 		return err
 	}
-	// The source's FINAL full hash follows every long SQL/destination proof.
-	// Native change-time checks detect same-size, mtime-restamped edits.
 	if err := primaryUndoVerify(ctx, fs, location, j.SourceIdentity, j.SHA256); err != nil {
 		return err
 	}
-	// The only unlink addresses this unpredictable, durably recorded terminal.
-	// Only this live producer may use its newly committed claim. A restarted
-	// process retains that claim for manual recovery rather than superseding
-	// an endpoint a delayed producer may still use. No hop is unjournaled.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -525,9 +499,6 @@ func cleanupPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFil
 	if takeErr != nil {
 		return fmt.Errorf("take primary Undo cleanup claim: %w", takeErr)
 	}
-	// Rename changes native change time, so a pre-take witness cannot prove
-	// content afterwards. Rehash the claimed source and capture its post-take
-	// witness: same-size, mtime-restamped edits during the take must survive.
 	sourceWitness, err := primaryUndoVerifyWitness(ctx, fs, j.Cleanup, j.SourceIdentity, j.SHA256)
 	if err != nil {
 		return err
@@ -538,9 +509,6 @@ func cleanupPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFil
 	if _, err := lstatRestoreSource(fs, location); !os.IsNotExist(err) {
 		return fmt.Errorf("primary Undo cleanup source reoccupied or unreadable; terminal retained")
 	}
-	// No long read or journal write follows this final source witness check.
-	// This is not an atomic conditional unlink: an unconstrained writer can
-	// still modify an already-open object after the check and before removal.
 	if err := primaryUndoRecheckWitness(fs, j.Cleanup, j.SourceIdentity, sourceWitness); err != nil {
 		return err
 	}
@@ -591,10 +559,6 @@ func cleanupSupersededPrimaryUndo(ctx context.Context, fs afero.Fs, repo databas
 		if err != nil {
 			return err
 		}
-		// An old producer may still be writing this EXCLUSIVELY CREATED
-		// scratch inode. It can never publish after losing its generation
-		// CAS. Ownership uses its strong object key, never mutable size/time
-		// or equal bytes. No old generation is ever opened for writes here.
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -634,9 +598,6 @@ func cleanupSupersededPrimaryUndo(ctx context.Context, fs afero.Fs, repo databas
 	return primaryUndoState(ctx, repo, op, j, "done")
 }
 
-// A stale producer may lose its generation CAS after another process has
-// completed Undo. Report that caller's failure without overwriting the
-// winner's terminal RevertStatus. The journal itself remains retryable.
 func primaryUndoFailure(op *models.BatchFileOperation, err error) *RevertFileResult {
 	return &RevertFileResult{OperationID: op.ID, MovieID: op.MovieID, OriginalPath: op.OriginalPath, NewPath: op.NewPath, Outcome: models.RevertOutcomeFailed, Reason: models.RevertReasonUnexpectedPathState, Error: err.Error()}
 }

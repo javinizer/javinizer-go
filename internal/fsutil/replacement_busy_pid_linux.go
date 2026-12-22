@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// /proc/<pid>/stat reports starttime in clock ticks since boot. Linux's
-// SC_CLK_TCK is 100 for the supported user-space ABI; keep the read behind a
-// seam so the classifier can be exercised without depending on a real PID.
 var replacementReadProcFile = os.ReadFile
 var replacementLinuxClockTicks = func() int64 { return 100 }
 
@@ -55,8 +52,6 @@ func replacementProcessStartTimePlatform(pid int) *time.Time {
 }
 
 func parseReplacementLinuxProcStartTicks(stat string) (int64, bool) {
-	// The comm field may contain spaces and ')' characters. The final ')' is
-	// the delimiter before field 3; field 22 is index 19 in the remainder.
 	closeComm := strings.LastIndexByte(stat, ')')
 	if closeComm < 0 || closeComm+1 >= len(stat) {
 		return 0, false

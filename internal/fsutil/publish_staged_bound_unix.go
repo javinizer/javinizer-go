@@ -9,11 +9,6 @@ import (
 	"syscall"
 )
 
-// publishStagedBoundOS is PublishStagedBound's POSIX implementation. It keeps
-// the staged handle open across publish, verifies staged identity pre-publish
-// and dest identity post-publish via Lstat, refuses name-based timestamp
-// fallback on ENOSYS, preserves post-publish occupants and collision winners
-// byte-intact, and restages from the open handle only when dest vanished.
 func publishStagedBoundOS(p StagedPublish) (os.FileInfo, error) {
 	staged, fh := p.Staged, p.Handle
 	of, _ := osStagingHandle(p.FS, fh)
@@ -30,14 +25,10 @@ func publishStagedBoundOS(p StagedPublish) (os.FileInfo, error) {
 					_ = fh.Close()
 					return nil, &StagingTimesError{Staged: staged, Err: terr}
 				}
-				// No fd-scoped times primitive on this platform; skip times instead
-				// of calling Chtimes by pathname (which could chase a planted substitute).
 				deferredTimesErr = terr
 			}
 		}
 		if pubErr := p.Publish(p.FS, staged, p.Dest); pubErr != nil {
-			// Surface publish refusals (including ErrPublishCollision) verbatim;
-			// never displace a winner that claimed dest first.
 			_ = fh.Close()
 			return nil, pubErr
 		}
@@ -46,7 +37,6 @@ func publishStagedBoundOS(p StagedPublish) (os.FileInfo, error) {
 		case lerr == nil && os.SameFile(handleInfo, destInfo):
 			_ = fh.Close()
 			if deferredTimesErr != nil {
-				// Return destInfo with ErrPublishCompleted so callers run revalidation.
 				return destInfo, fmt.Errorf("staged times for %s never applied — no fd-scoped times primitive on this platform and the name-based fallback is refused (its check/apply window could chase a planted substitute); the destination carries the published bytes: %w: %w", p.Dest, deferredTimesErr, ErrPublishCompleted)
 			}
 			return destInfo, nil
@@ -55,7 +45,6 @@ func publishStagedBoundOS(p StagedPublish) (os.FileInfo, error) {
 			return nil, fmt.Errorf("post-publish publish reverify of %s: %w: %w", p.Dest, lerr, ErrPublishStagedIdentityBreak)
 		}
 		if !os.IsNotExist(lerr) && p.NoReplace {
-			// Never unlink a post-publish occupant; restage only if it vanished.
 			_, oerr := publishStagedBoundDestLstat(p.Dest)
 			switch {
 			case os.IsNotExist(oerr):

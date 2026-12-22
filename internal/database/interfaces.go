@@ -51,7 +51,6 @@ type ActressRepositoryInterface interface {
 	Create(ctx context.Context, actress *models.Actress) error
 	Update(ctx context.Context, actress *models.Actress) error
 	RenameNameFields(ctx context.Context, id uint, firstName, lastName, japaneseName string) error
-	// RenameIdentityFields applies an explicit identity edit including the thumbnail.
 	RenameIdentityFields(ctx context.Context, id uint, firstName, lastName, japaneseName, thumbURL string) error
 	FindByID(ctx context.Context, id uint) (*models.Actress, error)
 	FindByDMMID(ctx context.Context, dmmID int) (*models.Actress, error)
@@ -165,7 +164,6 @@ type MovieTagRepositoryInterface interface {
 }
 
 // ContentIDMappingRepositoryInterface is an alias for models.ContentIDMappingRepositoryInterface.
-// The canonical definition lives in models to avoid import cycles (scraperutil → database → config).
 type ContentIDMappingRepositoryInterface = models.ContentIDMappingRepositoryInterface
 
 // JobRepositoryInterface defines the contract for job database operations
@@ -179,10 +177,7 @@ type JobRepositoryInterface interface {
 	DeleteOrganizedOlderThan(ctx context.Context, date time.Time) error
 }
 
-// EnvelopeCommitter is the optional generation-aware persistence seam for job
-// envelope rows. It is separate from the broad repository interface so legacy
-// test doubles and read-only API consumers do not need to implement a write
-// protocol they never exercise. The concrete JobRepository always implements it.
+// EnvelopeCommitter is the optional generation-aware persistence seam for job envelope rows.
 type EnvelopeCommitter interface {
 	CommitEnvelope(ctx context.Context, job *models.Job, expectedGeneration uint64) (uint64, error)
 }
@@ -198,44 +193,13 @@ type BatchFileOperationRepositoryInterface interface {
 	UpdateRevertStatus(ctx context.Context, id uint, status models.RevertStatusEnum) error
 	CountByBatchJobID(ctx context.Context, batchJobID string) (int64, error)
 	CountByBatchJobIDAndRevertStatus(ctx context.Context, batchJobID string, status models.RevertStatusEnum) (int64, error)
-	// CountByBatchJobIDs returns a map of jobID→count for all given job IDs in a single query.
-	// Used by the batch job listing endpoint to avoid N+1 queries.
 	CountByBatchJobIDs(ctx context.Context, jobIDs []string) (map[string]int64, error)
-	// CountRevertedByBatchJobIDs returns a map of jobID→reverted count for all given job IDs.
 	CountRevertedByBatchJobIDs(ctx context.Context, jobIDs []string) (map[string]int64, error)
-	// CountNoOpByBatchJobIDs returns a map of jobID→noop count for all given job IDs (codex P2,
-	// PR #241 F2): completed-noop rows are terminal and non-revertible, so list endpoints
-	// expose them separately for revertible-count math (operation_count − reverted − noop).
 	CountNoOpByBatchJobIDs(ctx context.Context, jobIDs []string) (map[string]int64, error)
-	// FindOperationsByDestination returns every operation whose generated-files ledger
-	// holds a replacement journal entry for destination — SQL LIKE pre-filter plus
-	// exact in-process filter (POSTER-WRITE-HARDENING P3 revert-ledger read path).
 	FindOperationsByDestination(ctx context.Context, destination string) ([]models.BatchFileOperation, error)
-	// FindOperationsWithReplacements returns every operation whose ledger journals
-	// at least one replacement — the replacement sweeper's row scan (P3).
 	FindOperationsWithReplacements(ctx context.Context) ([]models.BatchFileOperation, error)
-	// FindOperationsWithLedger returns every operation carrying ANY generated-files
-	// ledger (delete/move-back/replacements). The sweeper derives destination
-	// directories from it so pre-journal crash windows (backup set aside, process
-	// died before RecordReplacement) remain discoverable (codex P3 R2-3).
 	FindOperationsWithLedger(ctx context.Context) ([]models.BatchFileOperation, error)
-	// UpdateJournalInTx atomically rewrites one row's generated-files journal:
-	// BEGIN IMMEDIATE → re-read the row → fn merges against that fresh state →
-	// UPDATE generated_files → optional WithJournalCompletionColumns update →
-	// COMMIT (POSTER-WRITE-HARDENING review 4960250562 — durable cross-process
-	// serialization beyond process-local journal locks and .dlbusy markers).
 	UpdateJournalInTx(ctx context.Context, id uint, fn JournalUpdateFn) error
-	// UpdateNonJournalFields persists one row's non-journal columns WITHOUT
-	// writing generated_files: the journal column is owned exclusively by
-	// UpdateJournalInTx, so a completion's post-transaction column update must
-	// never re-persist its (possibly stale) journal snapshot — a concurrent
-	// append/consume committed in between would otherwise be erased/resurrected
-	// (POSTER-WRITE-HARDENING wave-10 codex follow-up).
-	// Wave-15: the revert-status columns are conditional — they persist only
-	// while the STORED row is not already reverted, so a completion carrying a
-	// stale Applied/Failed snapshot can never resurface a concurrently
-	// reverted operation as live; a suppressed status write reports
-	// ErrOperationRowReverted with the non-status columns committed.
 	UpdateNonJournalFields(ctx context.Context, op *models.BatchFileOperation) error
 }
 

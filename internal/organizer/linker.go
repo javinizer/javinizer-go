@@ -7,20 +7,9 @@ import (
 	"github.com/spf13/afero"
 )
 
-// linker abstracts file materialization operations that afero.Fs cannot perform
-// (hard links, symbolic links). The default OSLinker wraps os.Link/os.Symlink;
-// memLinker provides in-memory simulation for tests.
 type linker interface {
-	// symlink creates a symbolic link from oldname to newname.
 	symlink(oldname, newname string) error
-	// hardlink creates a hard link from oldname to newname.
 	hardlink(oldname, newname string) error
-	// copyFile copies the file content from src to dst using the provided fs.
-	// destReplaced reports — bound to the staged replace-publish itself, not
-	// to any earlier classification (PR #249 codex P2) — whether the publish
-	// displaced an occupied destination whose object does NOT alias the
-	// source's own inode, so the authorized overwrite audit crumb keys on
-	// publish-time PHYSICAL occupancy.
 	copyFile(fs afero.Fs, src, dst string) (destReplaced bool, err error)
 }
 
@@ -33,9 +22,8 @@ func (OSLinker) copyFile(fs afero.Fs, src, dst string) (bool, error) {
 	return fsutil.CopyFileFsDestReplaced(fs, src, dst)
 }
 
-// linkRecord records a link operation for test assertions.
 type linkRecord struct {
-	Kind    string // "hard" or "soft"
+	Kind    string
 	OldName string
 	NewName string
 }

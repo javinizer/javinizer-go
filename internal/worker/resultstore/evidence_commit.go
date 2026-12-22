@@ -2,9 +2,7 @@ package resultstore
 
 import "fmt"
 
-// ScrapeReplacementProvenance retains legacy attribution when a successful
-// scrape has none, while replacing evidence as a whole (nil clears opt-out).
-// The returned data is owned and safe to publish under the result store lock.
+// ScrapeReplacementProvenance retains legacy attribution when a successful scrape has none, while replacing evidence as a whole (nil clears opt-out).
 func ScrapeReplacementProvenance(current, incoming *ProvenanceData) *ProvenanceData {
 	if incoming != nil && (incoming.FieldSources != nil || incoming.ActressSources != nil || incoming.ScraperResults != nil) {
 		return incoming.Clone()
@@ -21,15 +19,12 @@ func ScrapeReplacementProvenance(current, incoming *ProvenanceData) *ProvenanceD
 	return out
 }
 
-// CommitResultAndProvenance atomically writes a result and its provenance under
-// one store lock with optimistic revision checking.
+// CommitResultAndProvenance atomically writes a result and its provenance under one store lock with optimistic revision checking.
 func (rt *ResultTracker) CommitResultAndProvenance(filePath string, result *MovieResult, expectedRevision uint64, prov *ProvenanceData) error {
 	return rt.CommitFamilyAndProvenance(filePath, result, expectedRevision, nil, prov, nil)
 }
 
 // CommitFamilyAndProvenance publishes all parts and their provenance atomically.
-// The optional beforeCommit hook runs outside the store lock. A revision conflict
-// before or after the hook prevents publication but does not undo hook effects.
 func (rt *ResultTracker) CommitFamilyAndProvenance(filePath string, result *MovieResult, expectedRevision uint64, siblings map[string]uint64, prov *ProvenanceData, beforeCommit func()) error {
 	if result == nil {
 		return fmt.Errorf("cannot commit nil result")

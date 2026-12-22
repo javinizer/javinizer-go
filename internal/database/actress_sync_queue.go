@@ -18,10 +18,6 @@ type actressSyncTaskProblem struct {
 	UpdatedAt    time.Time
 }
 
-// admitOfflineNameSyncTx must run after write admission and the idempotency read.
-// Counting only up to the configured caps bounds work even for legacy databases
-// that predate queue admission. Replacement confirmations are conservatively
-// counted as new work until the whole submit transaction has committed.
 func admitOfflineNameSyncTx(tx *gorm.DB, incoming int, limits ActressSyncQueueLimits) error {
 	if limits.MaxQueuedJobs == 0 {
 		limits.MaxQueuedJobs = DefaultActressSyncQueuedJobs
@@ -68,8 +64,6 @@ func syncPageLimit(limit, defaultLimit, maxLimit int) (int, error) {
 	return limit, nil
 }
 
-// claimableOfflineNameSyncTasks skips live leases and persisted backoff in SQL,
-// before LIMIT. A blocked or currently leased earlier task cannot hide due work.
 func claimableOfflineNameSyncTasks(tx *gorm.DB, now time.Time) *gorm.DB {
 	return tx.Model(&ActressSyncTask{}).
 		Where("(status = 'pending' OR (status = 'leased' AND lease_until_ms <= ?))", now.UnixMilli()).
@@ -78,9 +72,6 @@ func claimableOfflineNameSyncTasks(tx *gorm.DB, now time.Time) *gorm.DB {
 }
 
 // DueOfflineNameSyncJobs returns metadata only, in stable ascending ID order.
-// Workers carry the last returned ID between bounded passes and wrap to an empty
-// cursor after an empty page. This lets later jobs progress even when earlier
-// jobs have many pending tasks. No evidence is selected, loaded, or replaced here.
 func (r *ActressRepository) DueOfflineNameSyncJobs(ctx context.Context, now time.Time, afterID string, limit int) ([]ActressSyncJob, error) {
 	if !syncClockValid(now) || !validSyncJobCursor(afterID) {
 		return nil, ErrActressSyncConflict
@@ -100,9 +91,7 @@ func (r *ActressRepository) DueOfflineNameSyncJobs(ctx context.Context, now time
 	return jobs, nil
 }
 
-// ListOfflineNameSyncJobs returns metadata-only history, newest first. beforeID
-// is the last job ID on the previous page, resolved in the same read transaction;
-// equal creation times are ordered deterministically by descending ID.
+// ListOfflineNameSyncJobs returns metadata-only history, newest first.
 func (r *ActressRepository) ListOfflineNameSyncJobs(ctx context.Context, beforeID string, limit int) ([]ActressSyncJob, error) {
 	if !validSyncJobCursor(beforeID) {
 		return nil, ErrActressSyncConflict
@@ -129,9 +118,7 @@ func (r *ActressRepository) ListOfflineNameSyncJobs(ctx context.Context, beforeI
 	return jobs, nil
 }
 
-// OfflineNameSyncJobByRequestKey resolves server-generated confirmation replay
-// after restart. The service must bind the key to its authenticated principal;
-// the repository does not authenticate users or accept a client review as consent.
+// OfflineNameSyncJobByRequestKey resolves server-generated confirmation replay after restart.
 func (r *ActressRepository) OfflineNameSyncJobByRequestKey(ctx context.Context, requestKey string) (*ActressSyncJob, error) {
 	if !syncOpaque(requestKey) {
 		return nil, ErrActressSyncConflict
@@ -156,9 +143,7 @@ func validSyncProblem(code string) bool {
 	return code == ActressSyncProblemSnapshotMissing || code == ActressSyncProblemSnapshotInvalid || code == ActressSyncProblemApplyFailed
 }
 
-// RecordOfflineNameSyncJobProblem is for failed exact-snapshot reads before
-// claiming. Only due, claimable tasks are touched under write admission; live
-// leases, cancelled jobs and terminal receipts cannot be overwritten.
+// RecordOfflineNameSyncJobProblem is for failed exact-snapshot reads before claiming.
 func (r *ActressRepository) RecordOfflineNameSyncJobProblem(ctx context.Context, jobID, code string, now time.Time) error {
 	if jobID == "" || !validSyncJobCursor(jobID) || !validSyncProblem(code) || !syncClockValid(now) {
 		return ErrActressSyncConflict
@@ -187,10 +172,6 @@ func (r *ActressRepository) RecordOfflineNameSyncJobProblem(ctx context.Context,
 				return ErrActressSyncConflict
 			}
 			for _, task := range tasks {
-				// The query admits only pending tasks and expired leases. Release
-				// an expired owner under the same write lock so durable status
-				// describes blocked work, not a worker that no longer owns it.
-				// Retain the generation; the next claim increments it.
 				if task.Status == syncTaskLeased {
 					if err := tx.Model(&ActressSyncTask{}).Where("id = ?", task.ID).
 						Updates(map[string]any{colStatus: syncTaskPending, "lease_owner": "", "lease_until_ms": 0}).Error; err != nil {
@@ -206,9 +187,7 @@ func (r *ActressRepository) RecordOfflineNameSyncJobProblem(ctx context.Context,
 	})
 }
 
-// RecordOfflineNameSyncLeaseProblem records a failed apply only while its exact
-// owner/generation/unexpired lease still holds. Returning to pending invalidates
-// that token immediately; the next claim must increment the retained generation.
+// RecordOfflineNameSyncLeaseProblem records a failed apply only while its exact owner/generation/unexpired lease still holds.
 func (r *ActressRepository) RecordOfflineNameSyncLeaseProblem(ctx context.Context, lease ActressSyncLease, code string, now time.Time) error {
 	if lease.TaskID == 0 || lease.Generation <= 0 || !syncOpaque(lease.Owner) || !syncClockValid(now) {
 		return ErrActressSyncLease

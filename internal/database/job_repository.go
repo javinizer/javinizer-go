@@ -17,14 +17,12 @@ const pruningJobStatus models.JobStatus = "pruning"
 // ErrJobPruning reports that a mutation raced a durable organized-job prune claim.
 var ErrJobPruning = errors.New("organized job is being pruned")
 
-// ErrStaleEnvelopeGeneration reports that an envelope write was based on an
-// older (or otherwise invalid) durable generation.
+// ErrStaleEnvelopeGeneration reports that an envelope write was based on an older (or otherwise invalid) durable generation.
 var ErrStaleEnvelopeGeneration = errors.New("stale envelope generation")
 
 type pruneMaintenanceContextKey struct{}
 
-// WithPruneMaintenance authorizes the retention hook to mutate operation
-// journals while their owning jobs carry the durable pruning fence.
+// WithPruneMaintenance authorizes the retention hook to mutate operation journals while their owning jobs carry the durable pruning fence.
 func WithPruneMaintenance(ctx context.Context) context.Context {
 	return context.WithValue(ctx, pruneMaintenanceContextKey{}, true)
 }
@@ -47,20 +45,13 @@ func NewJobRepository(db *DB) *JobRepository {
 		BaseRepository: NewBaseRepository[models.Job, string](
 			db, "job",
 			func(j models.Job) string { return j.ID },
-			// Tiebreak on id DESC so pagination (LIMIT/OFFSET) is deterministic
-			// when multiple jobs share the same started_at (same-ms creation in
-			// tight test loops or batch-enqueue bursts). Without the tiebreaker,
-			// two paginated queries can return rows in inconsistent order across
-			// separateLIMIT/OFFSET calls.
 			withDefaultOrder[models.Job, string]("started_at DESC, id DESC"),
 			WithNewEntity[models.Job, string](func() models.Job { return models.Job{} }),
 		),
 	}
 }
 
-// SetOrganizedJobPruneHook installs the post-commit cleanup invoked after
-// organized jobs and their operation rows are pruned. The hook is optional so
-// database-only callers can retain the repository's original behavior.
+// SetOrganizedJobPruneHook installs the post-commit cleanup invoked after organized jobs and their operation rows are pruned.
 func (r *JobRepository) SetOrganizedJobPruneHook(hook func(context.Context, []models.BatchFileOperation) error) {
 	r.pruneMu.Lock()
 	r.pruneHook = hook
@@ -94,17 +85,11 @@ func (r *JobRepository) Upsert(ctx context.Context, job *models.Job) error {
 	return r.saveVersioned(ctx, job, "upsert")
 }
 
-// saveVersioned advances both durable fences before saving metadata fields.
-// The conditional first write acquires SQLite's writer lock, so a stale
-// whole-row caller cannot race a generation-aware envelope commit.
 func (r *JobRepository) saveVersioned(ctx context.Context, job *models.Job, operation string) error {
 	expectedGeneration := job.EnvelopeGeneration
 	var saved models.Job
 	var savedOK bool
 	err := r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// The conditional increment is the first statement: either this writer
-		// wins the database writer lock before pruning claims the row, or the
-		// pruning fence is observed and the mutation is rejected.
 		result := tx.Model(&models.Job{}).
 			Where("id = ? AND status <> ? AND envelope_generation = ?", job.ID, pruningJobStatus, expectedGeneration).
 			Updates(map[string]any{
@@ -139,8 +124,6 @@ func (r *JobRepository) saveVersioned(ctx context.Context, job *models.Job, oper
 		if err := tx.Where("id = ?", job.ID).First(&durable).Error; err != nil {
 			return err
 		}
-		// Legacy Update/Upsert may change metadata fields, but envelope columns
-		// are owned by CommitEnvelope and must come from the row we just fenced.
 		candidate := *job
 		preserveDurableEnvelopeColumns(&candidate, &durable)
 		candidate.PruneVersion = durable.PruneVersion
@@ -177,10 +160,7 @@ func cloneStringPtr(value *string) *string {
 	return &copy
 }
 
-// CommitEnvelope compare-and-accepts a job envelope at the next durable
-// generation. The conditional generation update is the first transaction
-// write, acquiring SQLite's writer lock before the payload is saved; stale
-// callers therefore cannot overwrite a newer accepted envelope.
+// CommitEnvelope compare-and-accepts a job envelope at the next durable generation.
 func (r *JobRepository) CommitEnvelope(ctx context.Context, job *models.Job, expectedGeneration uint64) (uint64, error) {
 	if job == nil {
 		return 0, fmt.Errorf("commit envelope: job must not be nil")
@@ -190,9 +170,6 @@ func (r *JobRepository) CommitEnvelope(ctx context.Context, job *models.Job, exp
 		accepted      uint64
 		acceptedPrune uint64
 	)
-	// SQLite may report a transient table lock when two same-base commits
-	// race. Retry only that transient class; CAS/stale and context errors
-	// return immediately.
 	err := retryOnLocked(func() error {
 		return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			result := tx.Model(&models.Job{}).
@@ -227,8 +204,6 @@ func (r *JobRepository) CommitEnvelope(ctx context.Context, job *models.Job, exp
 			}
 			accepted = current.EnvelopeGeneration
 			acceptedPrune = current.PruneVersion
-			// The caller's snapshot may predate a retention-fence increment; never
-			// let an envelope commit roll that independent fence backward.
 			candidate := *job
 			candidate.EnvelopeGeneration = accepted
 			candidate.PruneVersion = current.PruneVersion
@@ -253,21 +228,15 @@ func (r *JobRepository) List(ctx context.Context) ([]models.Job, error) {
 	return r.ListAll(ctx)
 }
 
-// ListByStatus returns jobs whose status equals the filter, ordered by the
-// base repository's default order. Used by status-filtered API lookups so a
-// "running?" probe doesn't hydrate the full history table. A positive limit
-// bounds the SQL query itself (the reload-restore probe sends limit=1;
-// codex P2, PR #255); limit <= 0 keeps the unbounded behavior.
+// ListByStatus returns jobs whose status equals the filter, ordered by the base repository's default order.
 func (r *JobRepository) ListByStatus(ctx context.Context, status string, limit int) ([]models.Job, error) {
 	var jobs []models.Job
 	query := r.GetDB().WithContext(ctx).
 		Model(&models.Job{})
 	if status != "" {
-		// An empty status is a LIMIT-only query (?limit=1): bound the fetch
-		// without filtering rows (codex P2, PR #255).
 		query = query.Where("status = ?", status)
 	}
-	query = query.Order("started_at DESC, id DESC") // matches NewJobRepository's default order
+	query = query.Order("started_at DESC, id DESC")
 	if limit > 0 {
 		query = query.Limit(limit)
 	}
@@ -278,15 +247,7 @@ func (r *JobRepository) ListByStatus(ctx context.Context, status string, limit i
 	return jobs, nil
 }
 
-// ListByStatusAndPhase is ListByStatus with the durable phase marker
-// (jobs.results envelope's current_phase key) pushed down to SQL. The
-// reload-restore probe asks for status=running, phase=scrape, limit=1, so
-// neither the fetch nor the aggregate-count queries fan out over every
-// running job when many apply-phase jobs run concurrently (codex P2,
-// PR #255). Rows whose envelope lacks the marker (pre-envelope legacy
-// records) stay eligible for any phase, matching the frontend's
-// missing-phase-is-scrape-eligible rule. An empty phase degrades to the
-// plain status filter.
+// ListByStatusAndPhase is ListByStatus with the durable phase marker (jobs.results envelope's current_phase key) pushed down to SQL.
 func (r *JobRepository) ListByStatusAndPhase(ctx context.Context, status, phase string, limit int) ([]models.Job, error) {
 	var jobs []models.Job
 	query := r.GetDB().WithContext(ctx).
@@ -295,19 +256,13 @@ func (r *JobRepository) ListByStatusAndPhase(ctx context.Context, status, phase 
 		query = query.Where("status = ?", status)
 	}
 	if phase != "" {
-		// json_extract raises "malformed JSON" on empty/corrupt results that
-		// jobpersist.Decode historically tolerated, so guard with json_valid
-		// (codex P2, PR #255). Missing markers count ONLY for the legacy
-		// scrape restore path — an exact match for any other phase, otherwise
-		// phase-less rows would displace real apply jobs under limit=1
-		// (codex P2, PR #255).
 		if phase == "scrape" {
 			query = query.Where("COALESCE(CASE WHEN json_valid(results) THEN json_extract(results, '$.current_phase') END, '') IN ('', ?)", phase)
 		} else {
 			query = query.Where("COALESCE(CASE WHEN json_valid(results) THEN json_extract(results, '$.current_phase') END, '') = ?", phase)
 		}
 	}
-	query = query.Order("started_at DESC, id DESC") // matches ListByStatus's default order
+	query = query.Order("started_at DESC, id DESC")
 	if limit > 0 {
 		query = query.Limit(limit)
 	}
@@ -323,18 +278,12 @@ func (r *JobRepository) Delete(ctx context.Context, id string) error {
 }
 
 // DeleteOrganizedOlderThan removes organized jobs whose organized_at predates the given date.
-// Filesystem-owned replacement backups are cleaned BEFORE the rows are deleted;
-// a crash during cleanup therefore leaves their ledger rows available to startup
-// reconciliation rather than creating an unowned backup.
 func (r *JobRepository) DeleteOrganizedOlderThan(ctx context.Context, date time.Time) error {
 	var prunedJobs []models.Job
 	var prunedOps []models.BatchFileOperation
 	cutoff := date.UTC().Format(sqliteTimeFormat)
 	hook := r.organizedJobPruneHook()
 	err := r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Claim is the first write. A concurrent job/operation writer either
-		// commits before this fence and is included in the fresh snapshot, or
-		// observes pruningJobStatus and is rejected until cleanup finishes.
 		if err := tx.Model(&models.Job{}).
 			Where("status = ? AND datetime(organized_at) < datetime(?)", models.JobStatusOrganized, cutoff).
 			Update("status", pruningJobStatus).Error; err != nil {
@@ -361,9 +310,6 @@ func (r *JobRepository) DeleteOrganizedOlderThan(ctx context.Context, date time.
 			}
 			prunedOps = append(prunedOps, chunk...)
 		}
-		// The claim and fresh journal snapshot share this write transaction
-		// with PrimaryUndo admission. Keep whole jobs whose recovery is still
-		// live, and RELEASE their claim before commit so retry remains possible.
 		blocked := make(map[string]bool)
 		for _, op := range prunedOps {
 			if models.PrimaryUndoNeedsRetention(op) {

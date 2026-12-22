@@ -15,18 +15,12 @@ import (
 const (
 	CurrentConfigVersion = 3
 
-	// DirPerm is the default permission for directory creation.
-	DirPerm = 0777
-	// DirPermTemp is the permission for temporary directory creation.
+	DirPerm     = 0777
 	DirPermTemp = 0700
-	// FilePerm is the default permission for file creation.
-	FilePerm = 0666
+	FilePerm    = 0666
 
-	// DefaultUserAgent is the true/identifying UA for Javinizer.
 	DefaultUserAgent = "Javinizer (+https://github.com/javinizer/javinizer-go)"
 
-	// DefaultScraperUserAgent is a browser-like UA used as the default for scrapers
-	// when no scraper-specific or global user_agent is configured.
 	DefaultScraperUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
 
 	DefaultTempDir = "data/temp"
@@ -35,9 +29,6 @@ const (
 var cachedUmask atomic.Int32
 
 func init() {
-	// Capture the process's inherited umask up front (probe-and-restore is
-	// thread-unsafe; init runs before anything else). StoreUmask from config
-	// overrides this at startup when a setting is applied.
 	cachedUmask.Store(int32(currentProcessUmask()))
 }
 
@@ -46,23 +37,17 @@ func StoreUmask(mask int) {
 	cachedUmask.Store(int32(mask))
 }
 
-// UmaskValue returns the cached process umask bits (0 when unset). The value
-// is used to re-derive the mode an OpenFile-style create would have inherited
-// from the kernel — exclusive staging asserts exact modes through Chmod, which
-// bypasses the umask, so parity requires masking explicitly (#224 codex P1).
+// UmaskValue returns the cached process umask bits (0 when unset).
 func UmaskValue() int {
 	return int(cachedUmask.Load())
 }
 
 // ValidateHTTPBaseURL checks that raw is a valid HTTP or HTTPS URL.
-// An empty string is accepted (the field is optional).
 func ValidateHTTPBaseURL(path, raw string) error {
 	_, err := parseHTTPBaseURL(path, raw)
 	return err
 }
 
-// parseHTTPBaseURL validates once and returns the parsed URL for callers that
-// also enforce host policy. A nil URL represents the optional empty value.
 func parseHTTPBaseURL(path, raw string) (*url.URL, error) {
 	if raw == "" {
 		return nil, nil
@@ -75,22 +60,13 @@ func parseHTTPBaseURL(path, raw string) (*url.URL, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s must be a valid URL: %w", path, err)
 	}
-	// url.Parse accepts "http://" (no host) and "http:///path". Require a host
-	// so a base URL with no authority is rejected rather than silently accepted.
 	if u.Host == "" {
 		return nil, fmt.Errorf("%s must be a valid HTTP or HTTPS URL with a host", path)
 	}
 	return u, nil
 }
 
-// ValidateScraperBaseURL validates a configurable scraper base URL and enforces
-// that its host is on the source's allow-list. A generic HTTP base-URL check is
-// not enough for scraper egress: this setting steers outbound requests, so a
-// user-set base_url pointing at an arbitrary host (or a loopback/private host)
-// must be rejected before use. allowedHosts is the set of hosts the scraper is
-// permitted to talk to (e.g. dmm.co.jp, www.dmm.co.jp, video.dmm.co.jp). Host
-// comparison is case-insensitive. An empty raw value is allowed (the scraper
-// falls back to its compiled-in default).
+// ValidateScraperBaseURL validates a configurable scraper base URL and enforces that its host is on the source's allow-list.
 func ValidateScraperBaseURL(path, raw string, allowedHosts []string) error {
 	u, err := parseHTTPBaseURL(path, raw)
 	if err != nil {
@@ -114,14 +90,11 @@ type webUIConfig struct {
 }
 
 // FavoritesConfig holds user-curated quick-apply lists surfaced in the web UI.
-// Genre favorites back the "quick apply" workflow on the Genres page.
 type FavoritesConfig struct {
 	Genre []string `yaml:"genre" json:"genre"`
 }
 
-// UIConfig holds interface-locale (chrome) preferences shared by the Web UI
-// and TUI. It is deliberately separate from metadata.translation (movie data)
-// and scraper/output language options. See the i18n design doc.
+// UIConfig holds interface-locale (chrome) preferences shared by the Web UI and TUI.
 type UIConfig struct {
 	// Language is the interface locale: "auto" (default, resolve per
 	// environment) or a syntactically valid BCP 47 tag such as "en", "ja",
@@ -218,8 +191,7 @@ type SystemConfig struct {
 	ImageCacheMaxSizeMB int `yaml:"image_cache_max_size_mb" json:"image_cache_max_size_mb"`
 }
 
-// MarshalYAML keeps Config marshaling explicit and ensures ScrapersConfig custom
-// marshaling is always applied.
+// MarshalYAML keeps Config marshaling explicit and ensures ScrapersConfig custom marshaling is always applied.
 func (c *Config) MarshalYAML() (interface{}, error) {
 	m := map[string]any{
 		"config_version": c.ConfigVersion,
@@ -242,8 +214,7 @@ func (c *Config) MarshalYAML() (interface{}, error) {
 	return m, nil
 }
 
-// UnmarshalYAML delegates to yaml.v3 node decoding and lets field-level
-// unmarshalers (e.g. ScrapersConfig) handle their own logic.
+// UnmarshalYAML delegates to yaml.v3 node decoding and lets field-level unmarshalers (e.g. ScrapersConfig) handle their own logic.
 func (c *Config) UnmarshalYAML(node *yaml.Node) error {
 	if node == nil || node.Kind == 0 {
 		return nil
@@ -268,25 +239,16 @@ type MatchingConfig struct {
 
 // OutputTemplateConfig controls filename and folder formatting.
 type OutputTemplateConfig struct {
-	FolderFormat     string   `yaml:"folder_format" json:"folder_format"`
-	FileFormat       string   `yaml:"file_format" json:"file_format"`
-	SubfolderFormat  []string `yaml:"subfolder_format" json:"subfolder_format"`
-	ActressDelimiter string   `yaml:"actress_delimiter" json:"actress_delimiter"` // Delimiter between actress names when joining <ACTORS>/<ACTRESSES> with no in-tag DELIM= modifier (default: ", ")
-	ActressSortOrder string   `yaml:"actress_sort_order" json:"actress_sort_order"`
-	// LegacyDelimiter is a legacy alias for actress_delimiter retained for
-	// backward compatibility with configs written before the rename. It is
-	// omitted from JSON output and copied into ActressDelimiter during
-	// Normalize when the new key is unset and the legacy one is not.
-	// backward compatibility with configs written before the rename. It is
-	// omitted from JSON output and copied into ActressDelimiter during
-	// Normalize when the new key is unset and the legacy one is not.
-	// Exported because yaml.v3 cannot decode into unexported fields when
-	// UnmarshalYAML uses a type-alias decode path.
-	LegacyDelimiter   string `yaml:"delimiter,omitempty" json:"-"`
-	MaxTitleLength    int    `yaml:"max_title_length" json:"max_title_length"`
-	MaxPathLength     int    `yaml:"max_path_length" json:"max_path_length"`
-	FirstNameOrder    bool   `yaml:"first_name_order" json:"first_name_order"`       // true = FirstName LastName, false = LastName FirstName (default: false)
-	ActressLanguageJA bool   `yaml:"actress_language_ja" json:"actress_language_ja"` // true = prefer JapaneseName over First/Last for <ACTORS>/<ACTRESS> in folder/file naming (default: false), mirrors nfo.actress_language_ja; tag-level <ACTORS:JA> still takes precedence
+	FolderFormat      string   `yaml:"folder_format" json:"folder_format"`
+	FileFormat        string   `yaml:"file_format" json:"file_format"`
+	SubfolderFormat   []string `yaml:"subfolder_format" json:"subfolder_format"`
+	ActressDelimiter  string   `yaml:"actress_delimiter" json:"actress_delimiter"` // Delimiter between actress names when joining <ACTORS>/<ACTRESSES> with no in-tag DELIM= modifier (default: ", ")
+	ActressSortOrder  string   `yaml:"actress_sort_order" json:"actress_sort_order"`
+	LegacyDelimiter   string   `yaml:"delimiter,omitempty" json:"-"`
+	MaxTitleLength    int      `yaml:"max_title_length" json:"max_title_length"`
+	MaxPathLength     int      `yaml:"max_path_length" json:"max_path_length"`
+	FirstNameOrder    bool     `yaml:"first_name_order" json:"first_name_order"`       // true = FirstName LastName, false = LastName FirstName (default: false)
+	ActressLanguageJA bool     `yaml:"actress_language_ja" json:"actress_language_ja"` // true = prefer JapaneseName over First/Last for <ACTORS>/<ACTRESS> in folder/file naming (default: false), mirrors nfo.actress_language_ja; tag-level <ACTORS:JA> still takes precedence
 }
 
 // OutputOperationConfig controls file operations and revert behavior.
@@ -333,9 +295,6 @@ type OutputDownloadConfig struct {
 }
 
 // OutputConfig holds output/organization settings.
-// Fields are grouped into named sub-structs using yaml:",inline" so the
-// YAML format stays flat (output.folder_format) while the Go type system
-// provides named access groups (cfg.Output.Template.FolderFormat).
 type OutputConfig struct {
 	Template    OutputTemplateConfig    `yaml:",inline"`
 	Operation   OutputOperationConfig   `yaml:",inline"`
@@ -369,7 +328,6 @@ type PerformanceConfig struct {
 	UpdateInterval int `yaml:"update_interval" json:"update_interval"` // UI update interval in milliseconds (default: 100)
 }
 
-// mediaInfoConfig holds MediaInfo functionality configuration
 type mediaInfoConfig struct {
 	CLIEnabled bool   `yaml:"cli_enabled" json:"cli_enabled"` // Enable MediaInfo CLI fallback (default: false)
 	CLIPath    string `yaml:"cli_path" json:"cli_path"`       // Path to mediainfo binary (default: "mediainfo")
@@ -377,7 +335,6 @@ type mediaInfoConfig struct {
 }
 
 // Validate checks configuration values for validity.
-// Structural/field-level checks run first, then cross-field validators in sequence.
 func (c *Config) Validate() error {
 	c.Scrapers.Normalize()
 	if err := ValidateConfig(c); err != nil {
@@ -387,21 +344,13 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// RecomputeWarnings updates Config.Warnings based on the current scraper
-// override state. Call after Validate (initial pass) and after Finalize
-// (which populates scraper defaults). Safe to call multiple times.
+// RecomputeWarnings updates Config.Warnings based on the current scraper override state.
 func (c *Config) RecomputeWarnings() {
 	c.Warnings = ValidatePriorityOverrides(c)
 }
 
 // ValidateConfig validates a Config without mutating it.
-// Extracted from Config.Validate so that pure validation can be tested
-// independently of the Normalize side-effect.
 func ValidateConfig(cfg *Config) error {
-	// Validate a clone so the delegated validators (which call
-	// Scrapers.Normalize to populate/repair state) cannot mutate the caller's
-	// Config. ValidateConfig is documented as pure/non-mutating; without this
-	// clone, direct callers would observe normalization side-effects.
 	cfg = cfg.Clone()
 
 	if err := validateConfigStructure(cfg); err != nil {

@@ -26,8 +26,6 @@ func normalizeField(value *string, defaultValue string, toLower bool) bool {
 	return true
 }
 
-// normalizeTranslationMode normalizes a typed mode field (DeepLMode or GoogleMode).
-// It trims whitespace, lowercases, and sets a default if empty.
 func normalizeTranslationMode[T ~string](value *T, defaultValue T) bool {
 	if value == nil {
 		return false
@@ -65,13 +63,11 @@ func normalizeTranslationConfig(t *TranslationConfig) bool {
 	return changed
 }
 
-// normalize applies idempotent value normalization to config data.
 func normalize(cfg *Config) bool {
 	if cfg == nil {
 		return false
 	}
 
-	// Ensure Overrides is populated before accessing it.
 	cfg.Scrapers.Normalize()
 
 	changed := false
@@ -86,10 +82,6 @@ func normalize(cfg *Config) bool {
 	}
 	changed = normalizeField(&cfg.Database.Type, "sqlite", true) || changed
 
-	// Logging.Output: default to the standard dual-output target if empty. A config
-	// saved via the API (JSON) without an explicit output would otherwise leave
-	// InitLogger with no valid targets, which now errors instead of silently
-	// falling back to stdout.
 	if strings.TrimSpace(cfg.Logging.Output) == "" {
 		cfg.Logging.Output = DefaultConfig(nil, nil).Logging.Output
 		changed = true
@@ -102,15 +94,7 @@ func normalize(cfg *Config) bool {
 
 	changed = normalizeTranslationConfig(&cfg.Metadata.Translation) || changed
 
-	// Backward-compat shim: pre-existing configs may use the legacy
-	// `output.delimiter` key (renamed to `output.actress_delimiter`). Carry the
-	// legacy value over to the renamed field when it differs from what was
-	// already loaded. yaml.v3 doesn't tell us which key was explicitly present,
-	// so the shim is conservative: only carry over when the legacy value is
-	// non-empty AND the new field still holds the default ', '. This preserves
-	// pre-rename user settings without clobbering an explicitly-set new key
-	// that happens to equal the default.
-	defaultDelim := ", " // matches defaultOutputConfig().Output.Template.ActressDelimiter
+	defaultDelim := ", "
 	if cfg.Output.Template.LegacyDelimiter != "" && cfg.Output.Template.ActressDelimiter == defaultDelim && cfg.Output.Template.LegacyDelimiter != defaultDelim {
 		cfg.Output.Template.ActressDelimiter = cfg.Output.Template.LegacyDelimiter
 		cfg.Output.Template.LegacyDelimiter = ""

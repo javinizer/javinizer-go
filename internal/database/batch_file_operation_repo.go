@@ -34,17 +34,12 @@ func NewBatchFileOperationRepository(db *DB) *BatchFileOperationRepository {
 	}
 }
 
-// createInsertSQL atomically fences inserts against an owning job's retention
-// claim inside SQLite's statement write lock. RETURNING id reports the new key;
-// zero rows means the WHERE NOT EXISTS pruning probe suppressed the insert.
 const createInsertSQL = `INSERT INTO batch_file_operations
 	(batch_job_id, movie_id, original_path, new_path, operation_type, nfo_snapshot, nfo_path, generated_files, revert_status, reverted_at, in_place_renamed, original_dir_path, created_at, updated_at)
 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = ? AND jobs.status = ?)
 RETURNING id`
 
-// createInsertArgs binds op into createInsertSQL, applying schema defaults
-// and zero-timestamp initialization back onto op.
 func createInsertArgs(op *models.BatchFileOperation, now time.Time) []any {
 	if op.OperationType == "" {
 		op.OperationType = models.OperationTypeMove
@@ -67,7 +62,6 @@ func createInsertArgs(op *models.BatchFileOperation, now time.Time) []any {
 }
 
 // Create inserts a single batch file operation record.
-// Uses createInsertSQL directly (no read-then-write WAL upgrade) with retryOnLocked.
 func (r *BatchFileOperationRepository) Create(ctx context.Context, op *models.BatchFileOperation) error {
 	label := fmt.Sprintf("batch file operation %d", op.ID)
 	var ids []uint
@@ -79,15 +73,13 @@ func (r *BatchFileOperationRepository) Create(ctx context.Context, op *models.Ba
 		return wrapDBErr("create", label, err)
 	}
 	if len(ids) == 0 {
-		// Zero returned rows means the pruning probe suppressed the insert.
 		return wrapDBErr("create", label, ErrJobPruning)
 	}
 	op.ID = ids[0]
 	return nil
 }
 
-// CreateBatch inserts multiple batch file operation records in one write-only
-// transaction, rolling back the whole batch if any op is fenced by pruning.
+// CreateBatch inserts multiple batch file operation records in one write-only transaction, rolling back the whole batch if any op is fenced by pruning.
 func (r *BatchFileOperationRepository) CreateBatch(ctx context.Context, ops []*models.BatchFileOperation) error {
 	if len(ops) == 0 {
 		return nil
@@ -101,7 +93,6 @@ func (r *BatchFileOperationRepository) CreateBatch(ctx context.Context, ops []*m
 					return wrapDBErr("create", label, err)
 				}
 				if len(ids) == 0 {
-					// Roll back the whole batch on a mid-batch prune fence.
 					return wrapDBErr("create", label, ErrJobPruning)
 				}
 				op.ID = ids[0]
@@ -181,14 +172,9 @@ func (r *BatchFileOperationRepository) CountByBatchJobIDAndRevertStatus(ctx cont
 }
 
 // JournalUpdateFn computes the next generated-files ledger inside UpdateJournalInTx.
-// Only ID, GeneratedFiles, and RevertStatus are populated on current. Returning
-// persist=false skips the journal write; non-nil errors roll back and propagate.
 type JournalUpdateFn func(current *models.BatchFileOperation) (next models.GeneratedFilesJSON, persist bool, err error)
 
-// UpdateJournalInTx durably serializes generated_files read-modify-writes
-// across processes via BEGIN IMMEDIATE (avoiding WAL SQLITE_BUSY_SNAPSHOT
-// upgrades from deferred transactions). Only generated_files and updated_at are
-// written unless WithJournalCompletionColumns opts in. Missing rows return ErrNotFound.
+// UpdateJournalInTx durably serializes generated_files read-modify-writes across processes via BEGIN IMMEDIATE (avoiding WAL SQLITE_BUSY_SNAPSHOT upgrades from deferred transactions).
 func (r *BatchFileOperationRepository) UpdateJournalInTx(ctx context.Context, id uint, fn JournalUpdateFn) (retErr error) {
 	label := fmt.Sprintf("batch file operation %d", id)
 	if fn == nil {
@@ -220,7 +206,6 @@ func (r *BatchFileOperationRepository) UpdateJournalInTx(ctx context.Context, id
 	committed := false
 	defer func() {
 		if !committed {
-			// Use a fresh context so ROLLBACK releases the write lock even when ctx is cancelled.
 			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
 		}
 	}()
@@ -279,14 +264,10 @@ func (r *BatchFileOperationRepository) UpdateJournalInTx(ctx context.Context, id
 	return wrapDBErr("update journal", label, commitErr)
 }
 
-// updateSQL atomically fences full-row updates against the owning job's pruning
-// status without GORM Save's insert fallback (SQLite FK enforcement is off, so
-// an implicit re-insert would resurrect a pruned row).
 const updateSQL = `UPDATE batch_file_operations SET
 	batch_job_id = ?, movie_id = ?, original_path = ?, new_path = ?, operation_type = ?, nfo_snapshot = ?, nfo_path = ?, generated_files = ?, revert_status = ?, reverted_at = ?, in_place_renamed = ?, original_dir_path = ?, created_at = ?, updated_at = ?
 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = ? AND jobs.status = ?)`
 
-// updateArgs binds all persisted columns of op into updateSQL and stamps UpdatedAt.
 func updateArgs(op *models.BatchFileOperation, now time.Time) []any {
 	op.UpdatedAt = now
 	return []any{
@@ -298,9 +279,6 @@ func updateArgs(op *models.BatchFileOperation, now time.Time) []any {
 }
 
 // Update saves all fields of the given batch file operation record.
-// Callers carrying a generated_files journal must use UpdateJournalInTx (or
-// UpdateNonJournalFields) instead so concurrent journal writes are not clobbered.
-// Zero affected rows reports ErrJobPruning when fenced, otherwise ErrNotFound.
 func (r *BatchFileOperationRepository) Update(ctx context.Context, op *models.BatchFileOperation) error {
 	label := fmt.Sprintf("batch file operation %d", op.ID)
 	var rowsAffected int64
@@ -316,7 +294,6 @@ func (r *BatchFileOperationRepository) Update(ctx context.Context, op *models.Ba
 		return wrapDBErr("update", label, err)
 	}
 	if rowsAffected == 0 {
-		// Classify zero affected rows on committed state: ErrJobPruning beats ErrNotFound.
 		if fenceErr := ensureJobWritable(r.GetDB().WithContext(ctx), op.BatchJobID); fenceErr != nil {
 			return wrapDBErr("update", label, fenceErr)
 		}
@@ -325,14 +302,10 @@ func (r *BatchFileOperationRepository) Update(ctx context.Context, op *models.Ba
 	return nil
 }
 
-// ErrOperationRowReverted reports that UpdateNonJournalFields persisted non-status
-// columns while preserving an already-committed reverted status and reverted_at.
+// ErrOperationRowReverted reports that UpdateNonJournalFields persisted non-status columns while preserving an already-committed reverted status and reverted_at.
 var ErrOperationRowReverted = errors.New("batch file operation row already reverted")
 
-// UpdateNonJournalFields persists all non-journal columns (including zero values)
-// without touching generated_files, inside one BEGIN IMMEDIATE transaction.
-// Revert status columns update only when the stored row is not already reverted;
-// a suppressed non-reverted status returns ErrOperationRowReverted after commit.
+// UpdateNonJournalFields persists all non-journal columns (including zero values) without touching generated_files, inside one BEGIN IMMEDIATE transaction.
 func (r *BatchFileOperationRepository) UpdateNonJournalFields(ctx context.Context, op *models.BatchFileOperation) error {
 	if op == nil {
 		return fmt.Errorf("update non-journal fields for batch file operation: record must not be nil")
@@ -354,7 +327,6 @@ func (r *BatchFileOperationRepository) UpdateNonJournalFields(ctx context.Contex
 	committed := false
 	defer func() {
 		if !committed {
-			// Use a fresh context so ROLLBACK releases the write lock even when ctx is cancelled.
 			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
 		}
 	}()
@@ -362,7 +334,6 @@ func (r *BatchFileOperationRepository) UpdateNonJournalFields(ctx context.Contex
 		return wrapDBErr("update non-journal fields", label, err)
 	}
 
-	// Optional completion guard shares the writer lock with both UPDATEs.
 	if guard, _ := ctx.Value(operationColumnGuardContextKey{}).(func(*models.BatchFileOperation) error); guard != nil {
 		var raw, status sql.NullString
 		scanErr := conn.QueryRowContext(ctx,
@@ -370,7 +341,6 @@ func (r *BatchFileOperationRepository) UpdateNonJournalFields(ctx context.Contex
 		).Scan(&raw, &status)
 		switch {
 		case errors.Is(scanErr, sql.ErrNoRows):
-			// Missing row stays a no-op.
 		case scanErr != nil:
 			return wrapDBErr("update non-journal fields", label, scanErr)
 		default:
@@ -390,7 +360,6 @@ func (r *BatchFileOperationRepository) UpdateNonJournalFields(ctx context.Contex
 		return wrapDBErr("update non-journal fields", label, err)
 	}
 
-	// Only update revert status while stored row is not already reverted.
 	res, err := conn.ExecContext(ctx,
 		`UPDATE batch_file_operations SET revert_status = ?, reverted_at = ?, updated_at = ? WHERE id = ? AND (revert_status IS NULL OR revert_status <> ?)`,
 		op.RevertStatus, op.RevertedAt, now, op.ID, models.RevertStatusReverted,
@@ -401,7 +370,6 @@ func (r *BatchFileOperationRepository) UpdateNonJournalFields(ctx context.Contex
 
 	var suppressedErr error
 	if affected, affErr := res.RowsAffected(); affErr == nil && affected == 0 {
-		// Re-read inside the transaction to distinguish already-reverted from missing.
 		var stored models.RevertStatusEnum
 		scanErr := conn.QueryRowContext(ctx,
 			"SELECT revert_status FROM batch_file_operations WHERE id = ?", op.ID,
@@ -416,7 +384,6 @@ func (r *BatchFileOperationRepository) UpdateNonJournalFields(ctx context.Contex
 		}
 	}
 
-	// Commit non-status updates before surfacing ErrOperationRowReverted.
 	_, commitErr := conn.ExecContext(ctx, "COMMIT")
 	committed = commitErr == nil
 	if commitErr != nil {
@@ -425,7 +392,6 @@ func (r *BatchFileOperationRepository) UpdateNonJournalFields(ctx context.Contex
 	return suppressedErr
 }
 
-// countByBatchJobIDsResult is a GORM scan target for GROUP BY queries.
 type countByBatchJobIDsResult struct {
 	BatchJobID string `gorm:"column:batch_job_id"`
 	Count      int64  `gorm:"column:cnt"`
@@ -464,13 +430,10 @@ func (r *BatchFileOperationRepository) CountRevertedByBatchJobIDs(ctx context.Co
 }
 
 // CountNoOpByBatchJobIDs returns a map of jobID→noop count for all given job IDs.
-// Terminal noop rows are counted separately so revertible totals exclude them.
 func (r *BatchFileOperationRepository) CountNoOpByBatchJobIDs(ctx context.Context, jobIDs []string) (map[string]int64, error) {
 	return r.countByBatchJobIDs(ctx, jobIDs, models.RevertStatusNoOp, "count_noop_by_batch_job_ids")
 }
 
-// destinationLikePattern builds a LIKE pattern (ESCAPE '\') matching destination
-// as JSON-encoded inside text columns, so Windows backslashes are escaped before LIKE.
 func destinationLikePattern(destination string) string {
 	jsonEsc := destination
 	if enc, err := json.Marshal(destination); err == nil && len(enc) >= 2 {
@@ -480,10 +443,7 @@ func destinationLikePattern(destination string) string {
 	return "%" + escaped + "%"
 }
 
-// FindOperationsByDestination returns every operation whose generated-files
-// ledger journals a replacement for destination. SQL LIKE pre-filters
-// candidates; entries are matched exactly in-process so path substrings and
-// LIKE metacharacters can neither over- nor under-match.
+// FindOperationsByDestination returns every operation whose generated-files ledger journals a replacement for destination.
 func (r *BatchFileOperationRepository) FindOperationsByDestination(ctx context.Context, destination string) ([]models.BatchFileOperation, error) {
 	likePattern := destinationLikePattern(destination)
 	var candidates []models.BatchFileOperation
@@ -493,8 +453,6 @@ func (r *BatchFileOperationRepository) FindOperationsByDestination(ctx context.C
 	if err != nil {
 		return nil, wrapDBErr("find", "batch file operations by destination", err)
 	}
-	// Union with bounded cross-form candidate scan because LIKE cannot see through
-	// separator/case/normalization differences resolved by fsutil.DestKey.
 	norm := fsutil.DestKey
 	seam := fallbackSeam{}
 	return seam.finish(ctx, candidates, destination, norm, func(ctx2 context.Context) ([]models.BatchFileOperation, error) {
@@ -502,9 +460,6 @@ func (r *BatchFileOperationRepository) FindOperationsByDestination(ctx context.C
 	})
 }
 
-// hasCaseFoldingNonASCII reports whether s contains a non-ASCII cased letter.
-// SQLite's LIKE folds ASCII only, so full Unicode folding (cases.Fold) requires
-// bypassing the prefilter and matching in-process.
 func hasCaseFoldingNonASCII(s string) bool {
 	for _, r := range s {
 		if r > unicode.MaxASCII && (unicode.ToLower(r) != r || unicode.ToUpper(r) != r) {
@@ -514,17 +469,10 @@ func hasCaseFoldingNonASCII(s string) bool {
 	return false
 }
 
-// hasNormalizationVariants reports whether s differs from NFC or NFD.
-// SQLite's LIKE does not normalize canonical decomposition, so unstable strings
-// bypass the prefilter and match via DestKey's NFC normalization in-process.
 func hasNormalizationVariants(s string) bool {
 	return norm.NFC.String(s) != s || norm.NFD.String(s) != s
 }
 
-// destinationLikePatterns returns the destination LIKE pattern plus raw '/'↔'\'
-// cross-spellings (rewritten before JSON/LIKE escaping). Returns nil for
-// non-ASCII case-foldable or NFC/NFD-unstable strings so callers fall back to
-// full-ledger hydration instead of missing mixed-case or decomposed rows.
 func destinationLikePatterns(destination string) []string {
 	if hasCaseFoldingNonASCII(destination) || hasNormalizationVariants(destination) {
 		return nil
@@ -550,9 +498,6 @@ func destinationLikePatterns(destination string) []string {
 	return patterns
 }
 
-// findDestinationCandidates queries generated_files and new_path using
-// destinationLikePatterns, falling back to FindOperationsWithLedger when
-// SQLite LIKE cannot safely narrow the destination.
 func (r *BatchFileOperationRepository) findDestinationCandidates(ctx context.Context, destination string) ([]models.BatchFileOperation, error) {
 	patterns := destinationLikePatterns(destination)
 	if patterns == nil {
@@ -574,13 +519,10 @@ func (r *BatchFileOperationRepository) findDestinationCandidates(ctx context.Con
 	return rows, nil
 }
 
-// fallbackSeam factors the cross-form fallback union for testing; scan errors propagate.
 type fallbackSeam struct{}
 
 func (fallbackSeam) finish(ctx context.Context, candidates []models.BatchFileOperation, destination string, norm func(string) string, ledgerScan func(context.Context) ([]models.BatchFileOperation, error)) ([]models.BatchFileOperation, error) {
 	matched := matchOpsByDestination(candidates, destination, norm)
-	// Always union the cross-form candidate scan so equivalent spellings cannot
-	// hide behind a partial prefilter hit; surface scan errors.
 	fallback, ferr := ledgerScan(ctx)
 	if ferr != nil {
 		return nil, wrapDBErr("find", "batch file operations by destination fallback", ferr)
@@ -598,15 +540,13 @@ func (fallbackSeam) finish(ctx context.Context, candidates []models.BatchFileOpe
 	return matched, nil
 }
 
-// matchOpsByDestination keeps rows journaling the destination, compared under
-// the caller's normalizer.
 func matchOpsByDestination(ops []models.BatchFileOperation, destination string, norm func(string) string) []models.BatchFileOperation {
 	want := norm(destination)
 	matched := make([]models.BatchFileOperation, 0, len(ops))
 	for _, op := range ops {
 		gf, perr := models.ParseGeneratedFiles(op.GeneratedFiles)
 		if perr != nil {
-			continue // unparsable legacy rows never match a destination journal
+			continue
 		}
 		for _, rep := range gf.Replacements {
 			if norm(rep.Destination) == want {
@@ -618,8 +558,7 @@ func matchOpsByDestination(ops []models.BatchFileOperation, destination string, 
 	return matched
 }
 
-// FindOperationsWithReplacements returns operations whose ledger records at
-// least one replacement entry, regardless of revert status.
+// FindOperationsWithReplacements returns operations whose ledger records at least one replacement entry, regardless of revert status.
 func (r *BatchFileOperationRepository) FindOperationsWithReplacements(ctx context.Context) ([]models.BatchFileOperation, error) {
 	var candidates []models.BatchFileOperation
 	err := r.GetDB().WithContext(ctx).
@@ -641,8 +580,7 @@ func (r *BatchFileOperationRepository) FindOperationsWithReplacements(ctx contex
 	return matched, nil
 }
 
-// FindOperationsWithLedger returns every operation carrying a non-empty
-// generated-files ledger of any shape.
+// FindOperationsWithLedger returns every operation carrying a non-empty generated-files ledger of any shape.
 func (r *BatchFileOperationRepository) FindOperationsWithLedger(ctx context.Context) ([]models.BatchFileOperation, error) {
 	var rows []models.BatchFileOperation
 	err := r.GetDB().WithContext(ctx).

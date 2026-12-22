@@ -13,39 +13,21 @@ import (
 )
 
 // JobPersistencer abstracts the database persistence operations for batch jobs.
-// JobStore takes this at construction instead of raw repos, eliminating nil-checks.
-// Two implementations are provided: noopJobPersistence (no-op) and
-// dbJobPersistence (delegates to real repos).
-//
-// Scope: persist + lifecycle only. DB queries (ListPersistedJobs, CountOperations*)
-// were removed — callers use database repos directly via APIDeps.GetJobRepo() /
-// GetBatchFileOpRepo(). See architecture-review.md candidate #1.
 type JobPersistencer interface {
-	// PersistJob persists a concrete *BatchJob to the database. Returns a
-	// non-nil error when the envelope could not be encoded or the upsert
-	// failed (POSTER-WRITE-HARDENING D2: encode failures ride the same typed
-	// error channel as repo failures).
 	PersistJob(job *BatchJob) error
 
-	// DeleteJobFromDB deletes a job from the database.
 	DeleteJobFromDB(id string) error
 
-	// LoadJobs loads all jobs from the database for store initialization.
 	LoadJobs(ctx context.Context) ([]models.Job, error)
 
-	// UpsertJob persists a models.Job to the database.
 	UpsertJob(dbJob *models.Job) error
 }
 
 // NewNoopJobPersistence returns a no-op JobPersistencer.
-// Useful when persistence is not needed, such as in CLI/TUI mode or tests
-// that don't require database interaction.
 func NewNoopJobPersistence() JobPersistencer {
 	return noopJobPersistence{}
 }
 
-// noopJobPersistence is a no-op implementation of JobPersistencer.
-// Used by NewInMemoryJobStore where database persistence is not needed.
 type noopJobPersistence struct{}
 
 func (noopJobPersistence) PersistJob(_ *BatchJob) error                     { return nil }
@@ -53,7 +35,6 @@ func (noopJobPersistence) DeleteJobFromDB(_ string) error                   { re
 func (noopJobPersistence) LoadJobs(_ context.Context) ([]models.Job, error) { return nil, nil }
 func (noopJobPersistence) UpsertJob(_ *models.Job) error                    { return nil }
 
-// dbJobPersistence is the database-backed implementation of JobPersistencer.
 type dbJobPersistence struct {
 	jobRepo database.JobRepositoryInterface
 }
@@ -84,9 +65,6 @@ func (p *dbJobPersistence) UpsertJob(dbJob *models.Job) error {
 	return nil
 }
 
-// persistToDatabase saves a BatchJob to the database via the job repository.
-// Encode (marshal) failures surface the same way as repository upsert
-// failures: typed error to the caller AND persisted onto persist_error state.
 func samePersistEnvelope(a, b *models.Job) bool {
 	if a == nil || b == nil || a.ID != b.ID {
 		return false
@@ -127,7 +105,7 @@ func persistToDatabase(jobRepo database.JobRepositoryInterface, job *BatchJob) e
 		return err
 	}
 	if dbJob == nil {
-		return nil // deleted job — persist intentionally skipped
+		return nil
 	}
 
 	var (
@@ -139,15 +117,9 @@ func persistToDatabase(jobRepo database.JobRepositoryInterface, job *BatchJob) e
 		if committer, ok := jobRepo.(database.EnvelopeCommitter); ok {
 			return committer.CommitEnvelope(context.Background(), candidate, candidate.EnvelopeGeneration)
 		}
-		// Legacy/test repositories without the optional seam retain the old
-		// upsert behavior; production JobRepository implements EnvelopeCommitter.
 		return candidate.EnvelopeGeneration, jobRepo.Upsert(context.Background(), candidate)
 	}
 	if _, hasCommitter := jobRepo.(database.EnvelopeCommitter); hasCommitter && dbJob.EnvelopeGeneration == 0 {
-		// New jobs are registered through the historical create path before
-		// their first update-style envelope commit. Probe once so a missing row
-		// is initialized without allowing a deleted/reconstructed row to be
-		// recreated by CommitEnvelope.
 		_, findErr := jobRepo.FindByID(context.Background(), job.ID.String())
 		switch {
 		case database.IsNotFound(findErr):
@@ -164,24 +136,14 @@ func persistToDatabase(jobRepo database.JobRepositoryInterface, job *BatchJob) e
 		acceptedGeneration, persistErr = commit(dbJob)
 	}
 	if errors.Is(persistErr, database.ErrStaleEnvelopeGeneration) {
-		// Ordinary phase/recovery persists may retry once only when the durable
-		// envelope is unchanged and differs by fencing generation alone. A
-		// different durable candidate fails closed; transactional edit candidates
-		// never enter this function.
 		latest, findErr := jobRepo.FindByID(context.Background(), job.ID.String())
 		if findErr != nil {
 			persistErr = findErr
 		} else if latest == nil {
 			persistErr = database.ErrNotFound
 		} else if !samePersistEnvelope(dbJob, latest) {
-			// A different durable envelope means another writer accepted newer
-			// state. Replaying the old in-memory snapshot at the new generation
-			// would turn the CAS into an overwrite loophole; fail closed and let
-			// the caller reload/retry from the durable state.
 			persistErr = database.ErrStaleEnvelopeGeneration
 		} else {
-			// The durable row differs only by generation/prune fencing, so it is
-			// safe to commit that durable candidate once at its current base.
 			dbJob = latest
 			acceptedGeneration, persistErr = commit(dbJob)
 		}

@@ -9,8 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// Merge policies affect only the five resolvable scalar fields, not identity,
-// aliases, credits, provenance, verification, quarantine or associations.
+// Merge policies affect only the five resolvable scalar fields, not identity, aliases, credits, provenance, verification, quarantine or associations.
 const (
 	MergePolicyFillEmpty      = "fill_empty"
 	MergePolicyPreserveTarget = "preserve_target"
@@ -19,15 +18,13 @@ const (
 // ErrActressMergeInvalidPolicy indicates that the requested merge policy is unsupported.
 var ErrActressMergeInvalidPolicy = errors.New("invalid merge policy")
 
-// ActressMergeOptions leaves omitted fields to Policy. Explicit decisions win,
-// including empty strings and zero identifiers. Empty Policy is legacy fill_empty.
+// ActressMergeOptions leaves omitted fields to Policy.
 type ActressMergeOptions struct {
 	Policy      string
 	Resolutions map[string]string
 }
 
 // ActressMergeField includes blanks and the actual proposed scalar result.
-// DefaultResolution describes the policy alone, before explicit overrides.
 type ActressMergeField struct {
 	Field             string `json:"field"`
 	TargetValue       any    `json:"target_value"`
@@ -78,8 +75,7 @@ func actressMergeFields(target, source, merged *models.Actress, policy string) [
 	return fields
 }
 
-// PreviewMergeWithOptions previews the same options execution will recompute
-// against transaction-current rows. It never persists the preview's values.
+// PreviewMergeWithOptions previews the same options execution will recompute against transaction-current rows.
 func (r *ActressRepository) PreviewMergeWithOptions(ctx context.Context, targetID, sourceID uint, options ActressMergeOptions) (*ActressMergePreview, error) {
 	return r.merger.previewWithOptions(ctx, targetID, sourceID, options)
 }

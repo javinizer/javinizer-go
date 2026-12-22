@@ -40,9 +40,6 @@ func newInPlaceStrategy(fs afero.Fs, cfg *Config, m matcher.MatcherInterface, en
 func (s *inPlaceStrategy) isDedicatedFolder(dir string, id string, m matcher.MatcherInterface) (bool, error) {
 	entries, err := afero.ReadDir(s.fs, dir)
 	if err != nil {
-		// Propagate the directory-read error instead of treating an unreadable
-		// source folder as "not dedicated" (which could misclassify it and allow
-		// an invalid move plan).
 		return false, fmt.Errorf("failed to read source directory %q: %w", dir, err)
 	}
 
@@ -100,13 +97,9 @@ func (s *inPlaceStrategy) Plan(match models.FileMatchInfo, movie *models.Movie, 
 		skipInPlaceReason = "matcher not set"
 	}
 
-	// Compute the budgeted folder name only when the folder will be used.
-	// For non-dedicated in-place folders, the folder name is never used.
 	folderName := pc.FolderName
 	folderWillRename := s.config.OperationMode == operationmode.OperationModeOrganize || isDedicated
 	if folderWillRename {
-		// In in-place mode, the target is under the source directory tree,
-		// so destDir is irrelevant for overhead calculation.
 		baseDir := parentDir
 		if s.config.OperationMode == operationmode.OperationModeOrganize && !isDedicated {
 			baseDir = destDir
@@ -161,10 +154,6 @@ func (s *inPlaceStrategy) Plan(match models.FileMatchInfo, movie *models.Movie, 
 
 	conflicts := checkTargetConflict(s.fs, match.Path, targetPath, forceUpdate, willMove)
 	if inPlace {
-		// Target-dir occupation is a directory conflict unconditionally — force
-		// update must never swap a foreign folder even if it is empty. #224.
-		// Symlink occupant (live or dangling): refuse as well (never silently
-		// treat the link's target as the real directory — plan/execute agree).
 		if symlinkObjectExists(s.fs, targetDir) {
 			conflicts = append(conflicts, PlanConflict{Path: targetDir, Kind: ConflictSymlink})
 		} else if stat, err := s.fs.Stat(targetDir); err == nil {
@@ -213,23 +202,7 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 	}
 
 	if plan.InPlace {
-		// innerFileReplacedOccupant is the force-overwrite audit crumb's
-		// PUBLISH-BOUND evidence for the inner file rename below (PR #249
-		// codex P2): the authorized rename publish reports AT the publish
-		// instant whether a bytes-bearing foreign occupant at the new file
-		// name was displaced, so a post-classify plant/vacate can neither
-		// forge nor hide the crumb. No-op (identical / same-inode) and
-		// refused lanes never set it; a failed inner rename discards it
-		// through the rollback/error legs. The pure DIRECTORY rename
-		// deliberately never crumbs: its target was proven absent-or-self-alias
-		// before the rename, so it replaces nothing foreign.
 		innerFileReplacedOccupant := false
-		// The WHOLE directory sequence — stat, renames, inner file step, and any rollback —
-		// runs while holding the EXCLUSIVE TargetDir lock plus the inner TargetPath file
-		// lock, acquired up front (dir before file): a sibling worker holding only the
-		// child path's shared dir lock can never write a file between the directory
-		// rename and the inner file step, so rollback can never displace a sibling's
-		// entry. Unrelated writes into OTHER directories stay fully parallel.
 		err := withDestDirExclusiveLock(plan.TargetDir, func() error {
 			return withDestFileLock(plan.TargetPath, func() error {
 				info, err := s.fs.Stat(plan.OldDir)
@@ -258,8 +231,6 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 					sameDir := false
 					if oldErr == nil {
 						newInfo, newErr := s.fs.Stat(plan.TargetDir)
-						// Same directory reached through another name (alias/symlink): falling
-						// through is the no-op case — anything else is a real conflict.
 						sameDir = newErr == nil && os.SameFile(oldInfo, newInfo)
 					}
 					if !sameDir {
@@ -267,11 +238,6 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 					}
 				}
 
-				// Force-overwrite audit crumb stays silent HERE by construction
-				// (non-obvious intent): the target directory was just proven absent
-				// or a self-alias, so this rename replaces NO foreign bytes — it only
-				// changes a directory NAME. Only the inner FILE rename below can
-				// replace resident bytes, and it carries the crumb.
 				if err := s.fs.Rename(plan.OldDir, plan.TargetDir); err != nil {
 					return fmt.Errorf("failed to rename directory: %w", err)
 				}
@@ -286,19 +252,6 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 				}
 				currentFilePath := filepath.Join(plan.TargetDir, oldFileName)
 				if currentFilePath != plan.TargetPath {
-					// Both destination locks are already held (see above), so no sibling can slip a
-					// file into the renamed directory at plan.TargetPath between the directory
-					// rename and this inner step — refuse-then-rename with rollback is atomic.
-					// codex P1 (PR #241): the rollback's OUTCOME decides the failure's
-					// journal shape, so rb reports it through the result: a landed
-					// rollback means NOTHING survived on disk — the journal-bearing
-					// in-place fields clear so the organizer can treat the leg exactly
-					// like a pre-publication failure (completed-noop, claim released);
-					// a REFUSED rollback leaves the directory rename standing, so the
-					// rename marker stands and NewPath/FileName re-name where the
-					// file's bytes ACTUALLY are — the OLD name inside the renamed
-					// directory — keeping the settle+journal of the surviving
-					// mutation an exact-inverse revert target.
 					rb := func() {
 						if rerr := s.fs.Rename(plan.TargetDir, plan.OldDir); rerr != nil {
 							logging.Errorf("[in-place] Failed to rollback directory rename %s → %s: %v", plan.TargetDir, plan.OldDir, rerr)
@@ -326,19 +279,11 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 							return e2
 						}
 						if lexicalSelf || sameIn {
-							return nil // inner target names the same file — nothing to rename
+							return nil
 						}
 					}
-					// #224: inner file rename is a terminal op of the same race class
-					// — publish no-replace so a plant inside the renamed dir conflicts
-					// atomically instead of being replaced. On collision, roll the
-					// directory rename back exactly as before.
 					innerOp := fsutil.PublishNoReplace
 					if plan.overwriteAuthorized {
-						// Publish-bound crumb (PR #249 codex P2): the inline rename
-						// publish itself reports — one syscall ahead of it — whether
-						// resident bytes were displaced; classify-time occupancy
-						// could go stale inside the classify → rename window.
 						innerOp = func(fs afero.Fs, a, b string) error {
 							replaced, err := fsutil.RenameDestReplaced(fs, a, b)
 							innerFileReplacedOccupant = err == nil && replaced
@@ -380,15 +325,6 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 	return result, nil
 }
 
-// finishInPlaceInnerRename is only invoked on an inner-op failure (call site
-// guarantees err != nil), so branches reach every classification. codex P1
-// (PR #241): a rollback here shapes the failed result exactly like the rb
-// seam above — a landed rollback clears every journal-bearing in-place field
-// (nothing survived on disk: the organizer releases the claim and finalizes
-// the leg pre-publication noop), while a REFUSED rollback keeps the rename
-// marker standing and re-points NewPath/FileName at where the file actually
-// sits (its OLD name inside the renamed directory), the settle+journal
-// target that reverts exactly this surviving mutation.
 func (s *inPlaceStrategy) finishInPlaceInnerRename(plan *OrganizePlan, result *OrganizeResult, err error) error {
 	if fsutil.PublishCompleted(err) {
 		return fmt.Errorf("in-place inner rename published to %s but finished ambiguously (directory left at %s): %w", plan.TargetPath, plan.TargetDir, err)

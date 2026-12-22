@@ -14,19 +14,14 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// ActressAliasRepository persists and queries actress alias records that map
-// alternate names to their canonical actress name.
+// ActressAliasRepository persists and queries actress alias records that map alternate names to their canonical actress name.
 type ActressAliasRepository struct {
 	*BaseRepository[models.ActressAlias, uint]
 }
 
-// ErrActressAliasAmbiguous means one normalized alias key points at different
-// canonical owners. Legacy databases may contain these rows because alias_name
-// was historically unique only in its raw form; callers must not choose one.
+// ErrActressAliasAmbiguous means one normalized alias key points at different canonical owners.
 var (
-	ErrActressAliasAmbiguous = errors.New("normalized actress alias has conflicting canonical owners")
-	// ErrActressAliasOwnershipConflict means an ordinary alias claim attempted
-	// to replace a normalized key already owned by another identity.
+	ErrActressAliasAmbiguous         = errors.New("normalized actress alias has conflicting canonical owners")
 	ErrActressAliasOwnershipConflict = errors.New("normalized actress alias is owned by another canonical identity")
 )
 
@@ -93,9 +88,6 @@ func retargetProvenCanonicalAliasesDeferredTx(tx *gorm.DB, sourceActressID, targ
 	if len(aliases) == 0 {
 		return nil
 	}
-	// A canonical string is not identity. Prove that every actress exposing
-	// this representation is one of the two IDs being coalesced before moving
-	// any aliases. For a rename, source and target are the same ID.
 	allowedOwnerIDs := map[uint]struct{}{sourceActressID: {}, targetActressID: {}}
 	identities, err := canonicalActressesByKeysTx(tx.Unscoped(), []string{oldKey}, "")
 	if err != nil {
@@ -138,9 +130,6 @@ func retargetProvenCanonicalAliasesDeferredTx(tx *gorm.DB, sourceActressID, targ
 	return nil
 }
 
-// claimNormalizedActressAliasTx is the ordinary create/accept mode. Existing
-// ownership is immutable: equivalent same-owner claims are idempotent, while a
-// different owner fails so the caller transaction can roll back.
 func claimNormalizedActressAliasTx(tx *gorm.DB, alias *models.ActressAlias) error {
 	existing, err := normalizedActressAliasesTx(tx, alias.AliasName)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -186,26 +175,18 @@ func backfillActressAliasNameKeys(ctx context.Context, db *gorm.DB) error {
 	})
 }
 
-// backfillActressCandidateNameKeys derives candidate keys and quarantine from live evidence.
 func backfillActressCandidateNameKeys(ctx context.Context, db *gorm.DB) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Startup retains its unconditional repair opportunity.
 		return reconcileActressQuarantineRevisionTx(tx, true)
 	})
 }
 
-// recomputeActressCandidateQuarantineUnconditionallyTx derives the candidate quarantine bit
-// from current candidate components, live identity-link evidence, and verified
-// DMM-less canonical/curated-alias representations. It must be called with the
-// caller's transaction; it only writes rows whose derived state changed.
 func recomputeActressCandidateQuarantineUnconditionallyTx(tx *gorm.DB) error {
 	var candidates []models.Actress
 	if err := tx.Where("verified = ?", false).Order("id").Find(&candidates).Error; err != nil {
 		return wrapDBErr("list", "actress candidates for normalized-key backfill", err)
 	}
 
-	// Only candidates receive derived updates. Avoid loading the growing verified
-	// catalogue (and unrelated evidence) when there is nothing to reconcile.
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -222,8 +203,6 @@ func recomputeActressCandidateQuarantineUnconditionallyTx(tx *gorm.DB) error {
 	if err := tx.Order("id").Find(&aliases).Error; err != nil {
 		return wrapDBErr("list", "actress aliases for candidate backfill", err)
 	}
-	// Only owners whose canonical keys can affect positive candidates matter.
-	// Alias metadata is not trusted as canonical identity; its owner must exist.
 	relevant := make(map[string]struct{})
 	for i := range candidates {
 		if candidates[i].DMMID > 0 {
@@ -530,8 +509,7 @@ func creditingMovieContentIDsTx(tx *gorm.DB, actressIDs []uint) ([]string, error
 	return contentIDs, nil
 }
 
-// NewActressAliasRepository constructs an ActressAliasRepository backed by
-// the given DB.
+// NewActressAliasRepository constructs an ActressAliasRepository backed by the given DB.
 func NewActressAliasRepository(db *DB) *ActressAliasRepository {
 	return &ActressAliasRepository{
 		BaseRepository: NewBaseRepository[models.ActressAlias, uint](
@@ -549,8 +527,7 @@ func (r *ActressAliasRepository) Create(ctx context.Context, alias *models.Actre
 	})
 }
 
-// Upsert inserts the alias when new or updates the existing alias record
-// keyed by alias name.
+// Upsert inserts the alias when new or updates the existing alias record keyed by alias name.
 func (r *ActressAliasRepository) Upsert(ctx context.Context, alias *models.ActressAlias) error {
 	return runCandidateQuarantineMutationTx(r.GetDB().WithContext(ctx), func(tx *gorm.DB) error {
 		return claimNormalizedActressAliasTx(tx, alias)
@@ -573,8 +550,7 @@ func (r *ActressAliasRepository) FindByAliasName(ctx context.Context, aliasName 
 	return &aliases[0], nil
 }
 
-// FindByCanonicalName returns every alias whose canonical owner normalizes to
-// the given name. Conflicting normalized alias owners fail closed.
+// FindByCanonicalName returns every alias whose canonical owner normalizes to the given name.
 func (r *ActressAliasRepository) FindByCanonicalName(ctx context.Context, canonicalName string) ([]models.ActressAlias, error) {
 	aliases, err := normalizedAliasesForCanonicalTx(r.GetDB().WithContext(ctx), canonicalName)
 	if err != nil {
@@ -632,31 +608,19 @@ func (r *ActressAliasRepository) GetAliasMap(ctx context.Context) (map[string]st
 	return result, nil
 }
 
-// AliasGroup is the set of all known names for a single performer: the
-// canonical name plus every alias that resolves to it.
+// AliasGroup is the set of all known names for a single performer: the canonical name plus every alias that resolves to it.
 type AliasGroup struct {
-	Canonical string   // The canonical (preferred) name; empty when name is unknown.
-	Names     []string // Canonical first, then aliases, deduplicated, order-stable.
+	Canonical string
+	Names     []string
 }
 
-// GetAliasGroup resolves a name to its full known-names group. The input may
-// be either an alias or a canonical name. When the name is not present in the
-// alias table at all, Canonical is empty and Names is nil — callers should
-// treat this as "no known aliases, nothing to choose between". The returned
-// Names slice is deduplicated and order-stable (canonical first, then aliases
-// in the order the database returns them).
+// GetAliasGroup resolves a name to its full known-names group.
 func (r *ActressAliasRepository) GetAliasGroup(ctx context.Context, name string) (AliasGroup, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return AliasGroup{}, nil
 	}
 
-	// Resolve the canonical form. Prefer treating `name` as a canonical when
-	// rows point at it; only follow the alias mapping when `name` is not itself
-	// a canonical. This avoids returning the wrong group when a name is both a
-	// former name (alias) of one performer and the current name (canonical) of
-	// another. Order is deterministic (FindByCanonicalName sorts by alias_name)
-	// so the dropdown is stable.
 	canonical := name
 	matching, err := r.FindByCanonicalName(ctx, name)
 	if err != nil {
@@ -673,8 +637,6 @@ func (r *ActressAliasRepository) GetAliasGroup(ctx context.Context, name string)
 		}
 	}
 	if len(matching) == 0 {
-		// `name` is not a canonical — try following it as an alias. The alias
-		// row itself guarantees FindByCanonicalName returns at least one row.
 		if a, ferr := r.FindByAliasName(ctx, name); ferr == nil {
 			canonical = a.CanonicalName
 			matching, err = r.FindByCanonicalName(ctx, canonical)
@@ -685,9 +647,6 @@ func (r *ActressAliasRepository) GetAliasGroup(ctx context.Context, name string)
 			return AliasGroup{}, ferr
 		}
 	}
-	// FindByCanonicalName uses a Find() query, which returns an empty slice
-	// (not IsNotFound) when nothing matches. An empty result means the name is
-	// neither an alias nor a canonical in the table — there is no group.
 	if len(matching) == 0 {
 		return AliasGroup{}, nil
 	}
@@ -716,35 +675,21 @@ func (r *ActressAliasRepository) GetAliasGroup(ctx context.Context, name string)
 var defaultActressAliases []models.ActressAlias
 
 func init() {
-	// Curated rename mappings for well-known AV actresses who have changed
-	// stage names. Canonical form is the most current name. Each alias maps
-	// directly to the canonical (no transitive chains) so that single-hop
-	// resolution collapses all of a performer's credits into one entry.
-	//
-	// Sources: ja.wikipedia.org and community wikis (seesaawiki av_neme,
-	// av-wiki.net), cross-checked across multiple titles.
 	defaultActressAliases = []models.ActressAlias{
-		// 新セリナ — renamed 青木桃 → 朝日芹奈 (2022-10) → 堤セリナ (2024-03) → 新セリナ (2025-04)
 		{AliasName: "青木桃", CanonicalName: "新セリナ"},
 		{AliasName: "朝日芹奈", CanonicalName: "新セリナ"},
 		{AliasName: "堤セリナ", CanonicalName: "新セリナ"},
-		// 尾崎えりか — renamed 与田さくら → 尾崎えりか (2022-09)
 		{AliasName: "与田さくら", CanonicalName: "尾崎えりか"},
-		// 日向ゆら — renamed 広瀬みつき → 日向ゆら (2022-08)
 		{AliasName: "広瀬みつき", CanonicalName: "日向ゆら"},
 	}
 }
 
-// SeedDefaultActressAliases inserts the built-in default actress alias mappings
-// into the repository. Existing user-curated aliases are preserved: only
-// alias names that are not already present are inserted, so a user's choice of
-// canonical name for an alias is never overwritten by the seed.
+// SeedDefaultActressAliases inserts the built-in default actress alias mappings into the repository.
 func SeedDefaultActressAliases(ctx context.Context, repo ActressAliasRepositoryInterface) {
 	for i := range defaultActressAliases {
 		a := defaultActressAliases[i]
 		_, err := repo.FindByAliasName(ctx, a.AliasName)
 		if err == nil {
-			// Already present (possibly user-curated) — leave it untouched.
 			continue
 		}
 		if !IsNotFound(err) {

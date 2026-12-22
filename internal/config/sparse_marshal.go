@@ -353,7 +353,6 @@ func buildScraperSettingsSchema() *yaml.Node {
 
 func buildScraperSettingsSchemaWith(marshal yamlMarshalFunc, parse yamlParseFunc) *yaml.Node {
 	s := models.ScraperSettings{
-		// Schema-only sample: makes removed rules known, never a runtime default.
 		ActressNameOverrides: scraperconfig.ActressNameOverrides{"xx": {SourceName: "xx yy", FirstName: "yy", LastName: "xx"}},
 		Enabled:              true,
 		Language:             "xx",

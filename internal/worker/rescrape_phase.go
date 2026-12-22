@@ -18,8 +18,6 @@ import (
 )
 
 // RescrapePhase handles single-file rescrape operations.
-// Rescrape owns the full rescrape sequence (scrape + poster gen +
-// commit + cleanup). ScrapeSingle and CompleteRescrape remain for backward compat.
 type RescrapePhase interface {
 	CompleteRescrape(inputs rescrapePhaseInputs, filePath string, result *resultstore.MovieResult, capturedRevision uint64, movieID string, oldMovieID string, prov *resultstore.ProvenanceData) (*RescrapeResult, error)
 	Rescrape(ctx context.Context, inputs rescrapePhaseInputs, cmd RescrapeCmd) (*RescrapeResult, error)
@@ -76,10 +74,8 @@ func (p *rescrapePhase) completeRescrapeWithHook(inputs rescrapePhaseInputs, fil
 		return &RescrapeResult{Status: models.RescrapeStatusGone}, nil
 	}
 
-	// Read current movie ID before the commit (via the accessor)
 	currentMovieIDBeforeUpdate := inputs.ResultMap.GetCurrentMovieID(filePath)
 
-	// Apply multipart metadata from models.FileMatchInfo
 	if info, ok := inputs.ResultMap.GetFileMatchInfo(filePath); ok {
 		result.FileMatchInfo = info
 	}
@@ -92,9 +88,6 @@ func (p *rescrapePhase) completeRescrapeWithHook(inputs rescrapePhaseInputs, fil
 		return nil, commitErr
 	}
 
-	// Only the ID read immediately before the commit can become orphaned.
-	// The caller's old ID may be stale; if it agrees with that snapshot, it
-	// names the same candidate rather than an additional orphan.
 	var orphanedIDs []string
 	if currentMovieIDBeforeUpdate != "" && currentMovieIDBeforeUpdate != movieID &&
 		!inputs.ResultMap.OtherResultUsesMovieID(filePath, currentMovieIDBeforeUpdate) {
@@ -102,28 +95,17 @@ func (p *rescrapePhase) completeRescrapeWithHook(inputs rescrapePhaseInputs, fil
 	}
 
 	rescrapeResult := &RescrapeResult{OrphanedMovieIDs: orphanedIDs, Revisions: revisions, Status: models.RescrapeStatusSuccess}
-	// audit F-R15-1: carry the COMMITTED revision — the commit's update phase
-	// mutated result.Revision in the keyed section, so this echo reflects OUR
-	// landing, never whatever a racer did next.
 	rv := result.Revision
 	rescrapeResult.Revision = &rv
 	auditRescrapeSuccess(inputs, movieID, filePath)
 	return rescrapeResult, nil
 }
 
-// singleScrapeWork was removed. ScrapeSingle now calls
-// wf.Scrape directly with panic recovery, eliminating the callback pattern.
-
-// rescrapeLifecycle holds the cleanup context for a rescrape operation,
-// enabling automatic rollback on failure via withRescrapeStatus.
 type rescrapeLifecycle struct {
 	inputs rescrapePhaseInputs
 	lookup *resultstore.FileLookupResult
 }
 
-// rescrapeGenScope carries generation facts OUT of the scrape closure so the
-// closeout can tell "bytes this op created" from "pre-existing/winner bytes"
-// (audit R1: cleanup may only delete the former).
 func anyResultUsesMovieID(acc resultstore.Store, movieID string) bool {
 	if acc == nil || movieID == "" {
 		return false
@@ -228,10 +210,6 @@ func withRescrapeStatus(lc rescrapeLifecycle, fn func(tx *posterTx) (*RescrapeRe
 	return outcome, nil
 }
 
-// replaceRescrapeResult attaches provenance metadata, the translation warning
-// fields, and file path to the rescrape outcome. Separated from the
-// status-transition logic so that withRescrapeStatus stays focused on
-// cleanup/rollback.
 func replaceRescrapeResult(outcome *RescrapeResult, filePath string, movieResult *resultstore.MovieResult, prov *resultstore.ProvenanceData) {
 	if prov != nil {
 		outcome.Movie = movieResult.Movie
@@ -250,8 +228,6 @@ func replaceRescrapeResult(outcome *RescrapeResult, filePath string, movieResult
 	outcome.TranslationWarningCode = movieResult.TranslationWarningCode
 }
 
-// Rescrape performs the full rescrape lifecycle: file lookup, scrape,
-// poster generation, result commit, and cleanup.
 func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs, cmd RescrapeCmd) (*RescrapeResult, error) {
 	var queryOverride string
 	var rawInput string
@@ -272,7 +248,6 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 		SelectedScrapers: selectedScrapers,
 	}
 
-	// File lookup
 	var lookup *resultstore.FileLookupResult
 	if cmd.FilePath != "" {
 		var capturedRevision uint64
@@ -325,9 +300,6 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 		fallbackFMI := backfillFileMatchInfo(models.FileMatchInfo{}, lookup.FilePath)
 		movieResult, prov = scrapeResultToMovieResult(fallbackFMI, scrapeResult, meta, false)
 
-		// Honor cancellation before any poster generation/commit work: ScrapeSingle
-		// checks ctx, but once it returns this path would otherwise still generate
-		// posters and CommitResult even if cancellation fired mid-scrape.
 		if err := ctx.Err(); err != nil {
 			return nil, movieResult, err
 		}
@@ -337,7 +309,6 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 			return nil, movieResult, heldErr
 		}
 
-		// Re-check after poster generation before committing.
 		if err := ctx.Err(); err != nil {
 			return nil, movieResult, err
 		}
@@ -347,22 +318,6 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 			newMovieID = movieResult.Movie.ID
 		}
 
-		// Honor the caller's merge policy (preset/scalar_strategy/array_strategy).
-		// When MergeEnabled is set and an existing result is present, merge the
-		// freshly scraped Movie into the existing one via the same NFO merge
-		// engine the apply path uses, instead of wholesale-replacing it. This
-		// closes the gap where the API accepted + validated merge options but
-		// RescrapeCmd silently dropped them. When MergeEnabled is false (the
-		// default for callers that supply no merge options), behavior is
-		// unchanged: the scraped Movie replaces the existing one on commit.
-		// Merge the scraped Movie into the existing one when requested AND an
-		// existing result is present. MergeEnabled gates whether
-		// merging is applied at all; when false (the default for callers that
-		// supply no merge options), behavior is unchanged: the scraped Movie
-		// replaces the existing one on commit. The image-URL reconciliation and
-		// scraped-baseline establishment happen in mergeRescrapeMovie (merge path
-		// with existing) or in the unified establishScrapedBaseline call below
-		// (non-merge, or merge-enabled with no prior result).
 		baselineFromScraped := true
 		var scrapedActresses []models.Actress
 		var scrapedCredits []models.MovieCredit
@@ -371,22 +326,13 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 				scrapedActresses = append([]models.Actress(nil), movieResult.Movie.Actresses...)
 				scrapedCredits = append([]models.MovieCredit(nil), movieResult.Movie.Credits...)
 				movieResult.Movie = mergeRescrapeMovie(existing.Movie, movieResult.Movie, cmd.Merge, lookup.FilePath)
-				baselineFromScraped = false // mergeRescrapeMovie already established it
+				baselineFromScraped = false
 			}
 		}
 		if baselineFromScraped && movieResult.Movie != nil {
-			// Non-merge (wholesale-replace) path, or merge-enabled with no prior
-			// result: the scraped movie carries no Original* (scrapers don't
-			// populate them), so establish the revert baseline from its own poster
-			// fields. Without this, Reset would have no target until the first
-			// manual edit snapshotted it lazily.
 			establishScrapedBaseline(movieResult.Movie, movieResult.Movie)
 		}
 
-		// A rescrape refreshes the poster source: any manual crop geometry
-		// measured against the previous source is stale. Clear it explicitly
-		// (including same-URL refreshes) rather than relying on the merge
-		// engine incidentally dropping the runtime-only field.
 		clearPosterCropGeometry(movieResult.Movie)
 
 		var persistMerged func()
@@ -396,7 +342,6 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 			}
 		}
 
-		// Commit result (provenance rides the same keyed section via prov).
 		outcome, commitErr := p.completeRescrapeWithHook(inputs, lookup.FilePath, movieResult, lookup.CapturedRevision, siblings, newMovieID, lookup.OldMovieID, prov, persistMerged)
 		if commitErr != nil {
 			return nil, movieResult, commitErr
@@ -409,7 +354,6 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 		return nil, err
 	}
 
-	// Attach provenance and file path on success
 	if outcome.Status == models.RescrapeStatusSuccess {
 		replaceRescrapeResult(outcome, lookup.FilePath, movieResult, prov)
 	}
@@ -438,31 +382,14 @@ func persistMergedRescrapeMovie(ctx context.Context, repo database.MovieReposito
 	}
 }
 
-// mergeRescrapeMovie merges a freshly scraped Movie into the existing one for
-// a rescrape, using the same NFO merge engine as the apply path. The scraped
-// movie's ID is preserved (a rescrape may resolve a new/corrected ID); all
-// other fields are merged per the resolved scalar/array strategy, with the
-// existing movie treated as the "nfo"/preserved side. On merge failure the
-// scraped movie is returned unchanged (wholesale-replace fallback) so a bad
-// merge never blocks the rescrape; the failure is logged.
 func mergeRescrapeMovie(existing, scraped *models.Movie, opts workflow.MergeOptions, filePath string) *models.Movie {
 	merged, err := nfo.MergeMovieMetadataWithOptions(scraped, existing, opts.ScalarStrategy, opts.ArrayStrategy)
 	if err != nil {
 		logging.Errorf("rescrape merge failed for %s, falling back to replace: %v", filePath, err)
-		// Establish the scraped baseline on the wholesale-replace fallback so
-		// the caller's baselineFromScraped=false expectation still holds; without
-		// this the returned movie would carry no Original* and Reset would have
-		// no target until the first manual edit snapshotted it lazily.
 		establishScrapedBaseline(scraped, scraped)
 		return scraped
 	}
-	// A successful metadata merge always contains a movie; invalid inputs
-	// and rejected credit links return an error handled above.
 	if merged.Merged.ID != scraped.ID {
-		// The rescrape deliberately corrects only the display ID. Rebase a
-		// currently valid cast projection before this assignment invalidates
-		// its snapshot; subsequent ownership, generation, or cast changes
-		// must still invalidate it normally.
 		credits, present := merged.Merged.RenderingCredits()
 		merged.Merged.ID = scraped.ID
 		if present {
@@ -470,24 +397,6 @@ func mergeRescrapeMovie(existing, scraped *models.Movie, opts workflow.MergeOpti
 		}
 	}
 
-	// Image URLs (PosterURL/CoverURL) are content-bound scraped assets, not
-	// curated metadata. The generic merge treats them as ordinary string
-	// fields, so the default prefer-nfo rescrape preserves the existing
-	// movie's images — defeating the rescrape's purpose (a refresh rescrape
-	// kept a stale/broken poster) and, when the rescrape resolves a different
-	// content-id, leaving images that belong to a different movie on the
-	// resolved content. CroppedPosterURL is already special-cased to always
-	// use the scraped value in the merge engine; PosterURL/CoverURL are
-	// reconciled here, locally to the rescrape path (the shared merge engine
-	// is intentionally untouched so the organize/apply path can still
-	// preserve a user's on-disk NFO images).
-	//
-	// Rule:
-	//   - content-id change: take the scraper's images, clearing when the
-	//     scraper has none (the existing images are for different content).
-	//   - same content: take the scraper's images when it provides them
-	//     (a rescrape should refresh), otherwise keep the merged value so a
-	//     scraper that found no image doesn't wipe a valid existing one.
 	takeScraperImages := false
 	if existing != nil && scraped.ID != "" && scraped.ID != existing.ID {
 		merged.Merged.Poster.CoverURL = strings.TrimSpace(scraped.Poster.CoverURL)
@@ -503,25 +412,10 @@ func mergeRescrapeMovie(existing, scraped *models.Movie, opts workflow.MergeOpti
 			takeScraperImages = true
 		}
 	}
-	// When the scraper's poster is authoritative (content-id change, or it
-	// provided a fresh image), carry its crop state too — otherwise the merged
-	// movie would keep the existing (possibly different) ShouldCropPoster and
-	// Reset would not reflect the rescrape's crop intent.
 	if takeScraperImages {
 		merged.Merged.Poster.ShouldCropPoster = scraped.Poster.ShouldCropPoster
 	}
 
-	// The poster-original group (OriginalPosterURL/OriginalCroppedPosterURL/
-	// OriginalShouldCropPoster/OriginalCoverURL) is the revert baseline the
-	// review UI restores on Reset — it must track the scraper's value, not be
-	// preserved across content changes. The generic prefer-nfo merge would
-	// carry the existing (possibly previous-content) Original* forward, so a
-	// rescrape that resolved a different content-id would leave the revert
-	// target pointing at the old content's images. Re-establish the baseline
-	// from the freshly scraped movie so Reset always returns to what this
-	// rescrape produced. (The frontend already falls back to the current field
-	// when Original* is empty, so an empty scraper value is the correct
-	// baseline when the scraper found no image.)
 	establishScrapedBaseline(merged.Merged, scraped)
 	return merged.Merged
 }

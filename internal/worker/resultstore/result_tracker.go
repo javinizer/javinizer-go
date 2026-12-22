@@ -7,8 +7,6 @@ import (
 )
 
 // ResultTracker manages the shared mutable state for result tracking.
-// It satisfies the Store interface (and all narrow sub-interfaces) defined in
-// store.go.
 type ResultTracker struct {
 	mu            sync.RWMutex
 	Results       map[string]*MovieResult
@@ -25,8 +23,7 @@ type ResultTracker struct {
 	goneChecker   func() bool
 }
 
-// New creates a fully-wired Store with empty result maps, a movie-ID index, a
-// result-ID index, and zero progress.
+// New creates a fully-wired Store with empty result maps, a movie-ID index, a result-ID index, and zero progress.
 func New(totalFiles int, files []string) Store {
 	return &ResultTracker{
 		TotalFiles:    totalFiles,
@@ -39,8 +36,7 @@ func New(totalFiles int, files []string) Store {
 	}
 }
 
-// NewFromSnapshot constructs a Store pre-populated with all persisted fields
-// and rebuilds the movie-ID and result-ID indexes from the provided results.
+// NewFromSnapshot constructs a Store pre-populated with all persisted fields and rebuilds the movie-ID and result-ID indexes from the provided results.
 func NewFromSnapshot(
 	totalFiles int,
 	files []string,
@@ -82,15 +78,14 @@ func NewFromSnapshot(
 	return rt
 }
 
-// SetGoneChecker installs the callback consulted by IsGone. Store-only.
+// SetGoneChecker installs the callback consulted by IsGone.
 func (rt *ResultTracker) SetGoneChecker(fn func() bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	rt.goneChecker = fn
 }
 
-// ForceCompleteProgress recalculates progress and, if below 100%, sets it to
-// 100%. Store-only.
+// ForceCompleteProgress recalculates progress and, if below 100%, sets it to 100%.
 func (rt *ResultTracker) ForceCompleteProgress() {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -100,8 +95,7 @@ func (rt *ResultTracker) ForceCompleteProgress() {
 	}
 }
 
-// ReplaceResultRaw directly replaces a file's result without recalculating
-// progress counters or incrementing revisions, rebuilding both indexes.
+// ReplaceResultRaw directly replaces a file's result without recalculating progress counters or incrementing revisions, rebuilding both indexes.
 func (rt *ResultTracker) ReplaceResultRaw(filePath string, result *MovieResult) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -116,24 +110,21 @@ func (rt *ResultTracker) RawResults() map[string]*MovieResult {
 	return rt.Results
 }
 
-// RebuildIndexes performs a full rebuild of both movieIDIndex and resultIDIndex
-// from the current Results map. Store-only.
+// RebuildIndexes performs a full rebuild of both movieIDIndex and resultIDIndex from the current Results map.
 func (rt *ResultTracker) RebuildIndexes() {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	rt.rebuildIndexesLocked()
 }
 
-// RecalculateProgress recalculates progress counters from the Results map
-// without forcing to 100%. Store-only.
+// RecalculateProgress recalculates progress counters from the Results map without forcing to 100%.
 func (rt *ResultTracker) RecalculateProgress() {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	rt.recalculateProgressLocked()
 }
 
-// LoadResultsRaw bulk-replaces the results map and file match info map without
-// cloning, recalculating progress, or incrementing revisions. Store-only.
+// LoadResultsRaw bulk-replaces the results map and file match info map without cloning, recalculating progress, or incrementing revisions.
 func (rt *ResultTracker) LoadResultsRaw(results map[string]*MovieResult, fileMatchInfo map[string]models.FileMatchInfo) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()

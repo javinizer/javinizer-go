@@ -60,8 +60,6 @@ func raceRetryCreate(tx *gorm.DB, entity any, findExisting func(tx *gorm.DB) err
 	return nil
 }
 
-// preparedMovie holds the results of business-logic preparation before GORM persistence.
-// It carries the genre/actress ID-resolution state needed by persistTranslations.
 type preparedMovie struct {
 	movie                 *models.Movie
 	genreTranslations     []models.GenreTranslationData
@@ -69,9 +67,6 @@ type preparedMovie struct {
 	actressTranslationIDs map[int]uint
 }
 
-// prepareMovieForUpsert resolves genre and actress IDs from the database after associations
-// have been replaced, so that translation carry-field logic can map GenreIndex/ActressIndex
-// to concrete database IDs.
 func prepareMovieForUpsert(tx *gorm.DB, movie *models.Movie, genreTranslations []models.GenreTranslationData, actressTranslations []models.ActressTranslationData) (*preparedMovie, error) {
 	if len(genreTranslations) > 0 || len(actressTranslations) > 0 {
 		if len(movie.Genres) > 0 {
@@ -130,12 +125,6 @@ func prepareMovieForUpsert(tx *gorm.DB, movie *models.Movie, genreTranslations [
 	}, nil
 }
 
-// persistTranslations persists movie, genre, and actress translations for a prepared movie.
-// Translations are managed via UpsertTx instead of Association().Replace() to preserve
-// ID and CreatedAt on existing rows, and to maintain the SettingsHash field per translation.
-// When the incoming translations list is empty, existing translations are preserved — unlike
-// Genres/Actresses which are cleared. This is intentional: most scrapers do not return
-// translations, and an empty list should not wipe translations provided by a different scraper.
 func persistTranslations(tx *gorm.DB, db *DB, pm *preparedMovie, translations []models.MovieTranslation) error {
 	movie := pm.movie
 
@@ -146,15 +135,9 @@ func persistTranslations(tx *gorm.DB, db *DB, pm *preparedMovie, translations []
 			return err
 		}
 	}
-	// Translations accumulate across languages: re-scraping after switching
-	// metadata.translation.target_language upserts the new language alongside
-	// any previously-persisted ones rather than deleting them. This mirrors
-	// main's upsertMovieCore, which only upserted incoming translations and
-	// never deleted, preserving a multilingual translation history.
 
 	movie.Translations = translations
 
-	// Persist genre translations (from Movie, populated by TranslateMovie).
 	if len(pm.genreTranslations) > 0 {
 		genreTranslationRepo := newGenreTranslationRepository(db)
 		for _, gt := range pm.genreTranslations {
@@ -178,7 +161,6 @@ func persistTranslations(tx *gorm.DB, db *DB, pm *preparedMovie, translations []
 		}
 	}
 
-	// Persist actress translations (from Movie, populated by TranslateMovie).
 	if len(pm.actressTranslations) > 0 {
 		actressTranslationRepo := newActressTranslationRepository(db)
 		for _, at := range pm.actressTranslations {
@@ -220,12 +202,10 @@ func upsertMovieCore(tx *gorm.DB, db *DB, movie *models.Movie, translations []mo
 }
 
 func upsertMovieCoreWithActressTranslationIDs(tx *gorm.DB, db *DB, movie *models.Movie, translations []models.MovieTranslation, genreTranslations []models.GenreTranslationData, actressTranslations []models.ActressTranslationData, actressTranslationIDs map[int]uint) error {
-	// Step 1: GORM upsert the movie record (without associations)
 	if err := tx.Omit("Actresses", "Genres", "Translations", "RenderDirty", "RenderGeneration").Save(movie).Error; err != nil {
 		return err
 	}
 
-	// Step 2: Handle associations (replace genres and actresses)
 	if err := tx.Model(movie).Association("Genres").Replace(movie.Genres); err != nil {
 		return err
 	}
@@ -233,13 +213,11 @@ func upsertMovieCoreWithActressTranslationIDs(tx *gorm.DB, db *DB, movie *models
 		return err
 	}
 
-	// Step 3: Prepare — resolve genre/actress IDs for translation carry-field logic
 	pm, err := prepareMovieForUpsert(tx, movie, genreTranslations, actressTranslations)
 	if err != nil {
 		return err
 	}
 	pm.actressTranslationIDs = actressTranslationIDs
 
-	// Step 4: Persist translations (movie, genre, actress)
 	return persistTranslations(tx, db, pm, translations)
 }

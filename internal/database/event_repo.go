@@ -36,7 +36,6 @@ func (r *EventRepository) FindByID(ctx context.Context, id uint) (*models.Event,
 	return r.BaseRepository.FindByID(ctx, id)
 }
 
-// filteredQuery applies the shared predicates without ordering or pagination.
 func (r *EventRepository) filteredQuery(ctx context.Context, filter EventFilter) *gorm.DB {
 	query := r.GetDB().WithContext(ctx).Model(&models.Event{})
 	if filter.EventType != "" {

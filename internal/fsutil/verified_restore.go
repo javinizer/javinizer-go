@@ -25,8 +25,7 @@ type StagedStreamErrorLabels struct {
 	LogPrefix string
 }
 
-// StreamVerifiedStagedSpec configures streaming from an already-open reader into an exclusively staged
-// sibling file followed by handle-bound ownership, times, close, and publish.
+// StreamVerifiedStagedSpec configures streaming from an already-open reader into an exclusively staged sibling file followed by handle-bound ownership, times, close, and publish.
 type StreamVerifiedStagedSpec struct {
 	FS                      afero.Fs
 	Src                     io.Reader
@@ -46,9 +45,7 @@ type StreamVerifiedStagedSpec struct {
 	Labels                  StagedStreamErrorLabels
 }
 
-// StreamVerifiedStaged copies spec.Src into an exclusively staged sibling next to spec.Dest,
-// applies optional SHA-256 verification and metadata preservation through the open handle,
-// and publishes atomically via PublishStagedBoundInfo.
+// StreamVerifiedStaged copies spec.Src into an exclusively staged sibling next to spec.Dest, applies optional SHA-256 verification and metadata preservation through the open handle, and publishes atomically via PublishStagedBoundInfo.
 func StreamVerifiedStaged(spec StreamVerifiedStagedSpec) (os.FileInfo, [32]byte, error) {
 	var sum [32]byte
 	staged, dstFile, err := CreateExclusiveStagingFile(spec.FS, spec.Dest, spec.Suffix, spec.NextOrdinal(), spec.Mode)

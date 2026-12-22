@@ -230,8 +230,6 @@ func (r *MovieTagRepository) GetMoviesWithTag(ctx context.Context, tag string) (
 }
 
 // ListTagsPaginated returns a page of movie tags ordered by movie_id.
-// Use this instead of ListAll for large libraries where loading all tags
-// into memory at once would be prohibitively expensive.
 func (r *MovieTagRepository) ListTagsPaginated(ctx context.Context, limit, offset int) ([]models.MovieTag, error) {
 	var movieTags []models.MovieTag
 	err := r.db.WithContext(ctx).Raw("SELECT id, movie_id, tag, created_at FROM ("+canonicalMovieTagsSQL+") ORDER BY movie_id ASC, tag ASC LIMIT ? OFFSET ?", limit, offset).Scan(&movieTags).Error
@@ -242,10 +240,6 @@ func (r *MovieTagRepository) ListTagsPaginated(ctx context.Context, limit, offse
 }
 
 // ListAll loads all movie tags into a movie_id→[]tag map.
-//
-// Deprecated: for large libraries, use ListTagsPaginated with chunked loading
-// to avoid loading the entire table into memory. ListAllChunked provides a
-// drop-in replacement that loads in configurable chunk sizes.
 func (r *MovieTagRepository) ListAll(ctx context.Context) (map[string][]string, error) {
 	var movieTags []models.MovieTag
 	err := r.db.WithContext(ctx).Raw("SELECT id, movie_id, tag, created_at FROM (" + canonicalMovieTagsSQL + ") ORDER BY movie_id ASC, tag ASC").Scan(&movieTags).Error
@@ -260,9 +254,7 @@ func (r *MovieTagRepository) ListAll(ctx context.Context) (map[string][]string, 
 	return result, nil
 }
 
-// ListAllChunked loads all movie tags into a movie_id→[]tag map using chunked
-// queries. This avoids loading the entire movie_tags table into memory at once.
-// A chunkSize of 1000 is recommended for most libraries.
+// ListAllChunked loads all movie tags into a movie_id→[]tag map using chunked queries.
 func (r *MovieTagRepository) ListAllChunked(ctx context.Context, chunkSize int) (map[string][]string, error) {
 	if chunkSize <= 0 {
 		chunkSize = 1000

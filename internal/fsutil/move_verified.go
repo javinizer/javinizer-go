@@ -11,20 +11,16 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 )
 
-// VerifiedSourceProof validates a freshly inspected source object against the
-// caller's admitted identity before a verified publish consumes it.
+// VerifiedSourceProof validates a freshly inspected source object against the caller's admitted identity before a verified publish consumes it.
 type VerifiedSourceProof func(path string, info os.FileInfo) error
 
-// MoveFileNoReplaceVerified moves src to dst without replacement while binding
-// consumption to proof via a take-aside claim name (and handle pinning on EXDEV).
-// A nil proof preserves MoveFileNoReplace's by-name behavior.
+// MoveFileNoReplaceVerified moves src to dst without replacement while binding consumption to proof via a take-aside claim name (and handle pinning on EXDEV).
 func MoveFileNoReplaceVerified(fs afero.Fs, src, dst string, proof VerifiedSourceProof) error {
 	_, err := MoveFileNoReplaceVerifiedMode(fs, src, dst, proof, stagingFileMode())
 	return err
 }
 
-// MoveFileNoReplaceVerifiedMode is MoveFileNoReplaceVerified with an explicit
-// staging mode for cross-device copies and returns the installed object identity.
+// MoveFileNoReplaceVerifiedMode is MoveFileNoReplaceVerified with an explicit staging mode for cross-device copies and returns the installed object identity.
 func MoveFileNoReplaceVerifiedMode(fs afero.Fs, src, dst string, proof VerifiedSourceProof, mode os.FileMode) (*BoundInstallIdentity, error) {
 	if proof == nil {
 		return nil, MoveFileNoReplace(fs, src, dst)
@@ -44,7 +40,6 @@ func MoveFileNoReplaceVerifiedMode(fs afero.Fs, src, dst string, proof VerifiedS
 		return nil, fmt.Errorf("verified move: free the source claim name for %s: %w", src, relErr)
 	}
 	restoreClaim := func(cause error) error {
-		// Restore no-replace so a racer re-claiming src is never clobbered.
 		if back := PublishNoReplace(fs, claimName, src); back != nil {
 			return errors.Join(cause, fmt.Errorf("%w: %s stays recoverable at claim %s: %v", ErrTakeAsideRestoreFailed, src, claimName, back))
 		}
@@ -55,7 +50,6 @@ func MoveFileNoReplaceVerifiedMode(fs afero.Fs, src, dst string, proof VerifiedS
 			return nil, fmt.Errorf("%w: verified move source %s vanished under the claim take", ErrTakeAsideVanished, src)
 		}
 		if PublishCompleted(takeErr) && !PublishRefusal(takeErr) {
-			// Strip ErrPublishCompleted because this internal hop never reached dst.
 			return nil, fmt.Errorf("verified move: claim take of %s refused — nothing reached the destination (any residue recoverable at the claim name): %v", src, takeErr)
 		}
 		return nil, fmt.Errorf("verified move: claim take of %s refused — nothing relocated: %w", src, takeErr)
@@ -82,17 +76,11 @@ func MoveFileNoReplaceVerifiedMode(fs afero.Fs, src, dst string, proof VerifiedS
 		if rmErr := UnlinkVerified(fs, claimName, claimInfo); rmErr != nil {
 			return installed, fmt.Errorf("%w: verified move published to %s but the claimed-source cleanup refused (%w) — the taken-aside source stays recoverable at %s", ErrPublishCompleted, dst, rmErr, claimName)
 		}
-		// The cross-device leg published a NEW object: the stream tail's
-		// installed identity is the object this call produced.
 		return installed, nil
 	}
-	// Same-volume rename: the destination now names the claimed object the take
-	// hop captured, so that pre-publish stat IS the installed identity.
 	return newBoundInstallIdentity(claimInfo, claimDevice, claimInode, claimOK), nil
 }
 
-// copyClaimAcrossDevices opens the claimed source and streams it across volumes;
-// streamVerifiedSource closes the handle before the caller unlinks the claim.
 func copyClaimAcrossDevices(fs afero.Fs, claimName, dst string, proof VerifiedSourceProof, mode os.FileMode) (*BoundInstallIdentity, error) {
 	srcFile, err := openVerifiedSource(fs, claimName)
 	if err != nil {
@@ -101,9 +89,6 @@ func copyClaimAcrossDevices(fs afero.Fs, claimName, dst string, proof VerifiedSo
 	return streamVerifiedSource(fs, srcFile, claimName, dst, proof, "verified move", "claim handle", true, mode)
 }
 
-// streamVerifiedSource closes srcFile on every exit path (required on Windows
-// before subsequent unlink/publish), validates proof against the handle Stat,
-// and re-proves handle identity after streaming to reject in-place rewrites.
 func streamVerifiedSource(fs afero.Fs, srcFile afero.File, src, dst string, proof VerifiedSourceProof, op, noun string, crossDevice bool, mode os.FileMode) (*BoundInstallIdentity, error) {
 	defer func() { _ = srcFile.Close() }()
 	srcInfo, statErr := srcFile.Stat()
@@ -123,15 +108,13 @@ func streamVerifiedSource(fs afero.Fs, srcFile afero.File, src, dst string, proo
 	return installed, nil
 }
 
-// CopyFileNoReplaceVerified copies src to dst without replacement, binding the
-// streamed bytes to proof via the open source handle. A nil proof falls back to CopyFileNoReplace.
+// CopyFileNoReplaceVerified copies src to dst without replacement, binding the streamed bytes to proof via the open source handle.
 func CopyFileNoReplaceVerified(fs afero.Fs, src, dst string, proof VerifiedSourceProof) error {
 	_, err := CopyFileNoReplaceVerifiedMode(fs, src, dst, proof, stagingFileMode())
 	return err
 }
 
-// CopyFileNoReplaceVerifiedMode is CopyFileNoReplaceVerified with an explicit
-// destination staging mode applied verbatim (no umask masking).
+// CopyFileNoReplaceVerifiedMode is CopyFileNoReplaceVerified with an explicit destination staging mode applied verbatim (no umask masking).
 func CopyFileNoReplaceVerifiedMode(fs afero.Fs, src, dst string, proof VerifiedSourceProof, mode os.FileMode) (*BoundInstallIdentity, error) {
 	if proof == nil {
 		return nil, CopyFileNoReplace(fs, src, dst)
@@ -150,8 +133,7 @@ func CopyFileNoReplaceVerifiedMode(fs afero.Fs, src, dst string, proof VerifiedS
 	return streamVerifiedSource(fs, srcFile, src, dst, proof, "verified copy", "source handle", false, mode)
 }
 
-// CopyFileNoReplaceVerifiedInstall is CopyFileNoReplaceVerified returning the
-// installed destination object's identity so callers do not re-stat dst by name.
+// CopyFileNoReplaceVerifiedInstall is CopyFileNoReplaceVerified returning the installed destination object's identity so callers do not re-stat dst by name.
 func CopyFileNoReplaceVerifiedInstall(fs afero.Fs, src, dst string, proof VerifiedSourceProof) (*BoundInstallIdentity, error) {
 	if proof == nil {
 		return nil, CopyFileNoReplace(fs, src, dst)
@@ -170,7 +152,6 @@ func CopyFileNoReplaceVerifiedInstall(fs afero.Fs, src, dst string, proof Verifi
 	return streamVerifiedSourceInstall(fs, srcFile, src, dst, proof)
 }
 
-// streamVerifiedSourceInstall is the identity-returning variant of streamVerifiedSource.
 func streamVerifiedSourceInstall(fs afero.Fs, srcFile afero.File, src, dst string, proof VerifiedSourceProof) (*BoundInstallIdentity, error) {
 	defer func() { _ = srcFile.Close() }()
 	srcInfo, statErr := srcFile.Stat()
@@ -203,7 +184,6 @@ func CopyFileNoReplaceVerifiedDigestMode(fs afero.Fs, src, dst string, proof Ver
 	return streamVerifiedSourceDigest(fs, srcFile, src, dst, proof, "verified copy", "source handle", mode)
 }
 
-// streamVerifiedSourceDigest is the digest-returning variant of streamVerifiedSource.
 func streamVerifiedSourceDigest(fs afero.Fs, srcFile afero.File, src, dst string, proof VerifiedSourceProof, op, noun string, mode os.FileMode) (string, *BoundInstallIdentity, error) {
 	defer func() { _ = srcFile.Close() }()
 	srcInfo, statErr := srcFile.Stat()
@@ -216,9 +196,6 @@ func streamVerifiedSourceDigest(fs afero.Fs, srcFile afero.File, src, dst string
 	return copyStreamNoReplaceDigestReproof(fs, srcFile, dst, reproofStreamedSource(srcFile, srcInfo, src, op, noun), mode)
 }
 
-// reproofStreamedSource re-checks the opened handle's identity, size, mtime,
-// and mode after streaming to detect in-place rewrites without re-resolving src
-// (a post-open rename-over on Windows would make path re-resolution falsely fail).
 func reproofStreamedSource(srcFile afero.File, admitted os.FileInfo, src, op, noun string) func() error {
 	admDevice, admInode, admStrong := streamedHandleIdentity(srcFile, admitted)
 	admSize, admModTime, admMode := admitted.Size(), admitted.ModTime(), admitted.Mode().Perm()

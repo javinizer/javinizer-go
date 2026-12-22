@@ -142,11 +142,8 @@ func isProcessAlive(pid int) bool {
 		return false
 	}
 
-	// FindProcess may own a native handle (a pidfd on Linux). A probe never
-	// waits for the process, so release the handle before returning.
 	defer func() { _ = process.Release() }()
 
-	// Signal(0) probes process existence without sending a signal.
 	err = process.Signal(syscall.Signal(0))
 	if err == nil {
 		return true
@@ -157,8 +154,6 @@ func isProcessAlive(pid int) bool {
 func shouldReapConfigLock(content []byte, modTime time.Time, now time.Time) bool {
 	pid, createdUnixNano, ok := parseConfigLockMetadata(string(content))
 	if !ok {
-		// Fallback for corrupt/partial lock files (e.g., crash between create and write):
-		// reclaim only when the lock file itself is stale by mtime.
 		return now.Sub(modTime) > configLockStaleAge
 	}
 
@@ -168,8 +163,6 @@ func shouldReapConfigLock(content []byte, modTime time.Time, now time.Time) bool
 	}
 
 	if runtime.GOOS == "windows" {
-		// PID liveness probing via Signal(0) is unreliable on Windows.
-		// Reclaim parseable stale locks by age, but avoid stealing our own lock.
 		return pid != os.Getpid()
 	}
 

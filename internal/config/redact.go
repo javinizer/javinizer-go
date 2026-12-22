@@ -10,7 +10,6 @@ func (c *Config) Redact() *Config {
 		return nil
 	}
 
-	// Start from a deep copy so pointer/slice/map fields are independent.
 	copy := c.Clone()
 
 	copy.Database.DSN = redactString(copy.Database.DSN)

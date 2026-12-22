@@ -9,39 +9,21 @@ import (
 	"github.com/spf13/afero"
 )
 
-// ConflictKind classifies a destination occupation detected during organize
-// planning. Force-update/overwrite authorization suppresses ONLY ConflictFile
-// kinds; directories and symlinks always conflict regardless of authorization.
-// (#224 Phase C.)
+// ConflictKind classifies a destination occupation detected during organize planning.
 type ConflictKind int
 
 const (
-	// ConflictFile is a regular file already occupying the destination — the
-	// only kind authorization may suppress.
+	// ConflictFile is a regular file already occupying the destination — the only kind authorization may suppress.
 	ConflictFile ConflictKind = iota
-	// ConflictDirectory is a directory at what must be a file path — never
-	// authorizable-over; also covers a TargetDir that exists as a regular file
-	// (a folder conflict).
+	// ConflictDirectory is a directory at what must be a file path — never authorizable-over; also covers a TargetDir that exists as a regular file (a folder conflict).
 	ConflictDirectory
-	// ConflictSymlink is a symlink object (live or dangling) at what must be a
-	// file path — never authorizable-over (replacement would destroy the link
-	// target's metadata chain).
+	// ConflictSymlink is a symlink object (live or dangling) at what must be a file path — never authorizable-over (replacement would destroy the link target's metadata chain).
 	ConflictSymlink
-	// ConflictDuplicate is an intra-batch destination collision detected at
-	// plan time (#224 phase E): an earlier file of the same batch already
-	// claimed the proven-equal canonical target key. It is reserved from the
-	// destination-occupation kinds (no object exists at the destination yet —
-	// the collision is between planned outcomes) and flows through the same
-	// plan-conflict pipeline; overwrite authorization demotes it to a persisted
-	// per-file warning + audit event instead of silently suppressing it.
+	// ConflictDuplicate is an intra-batch destination collision detected at plan time (#224 phase E): an earlier file of the same batch already claimed the proven-equal canonical target key.
 	ConflictDuplicate
 )
 
 // PlanConflict is a destination occupation recorded on a plan.
-// Path is always populated; Kind classifies how an authorized run may react.
-// String() renders the bare path (parity with the string-slice pipeline that
-// predates this type); the full refusal sentence is produced at execute time
-// by refuseExistingDestination on its own lane.
 type PlanConflict struct {
 	Path string
 	Kind ConflictKind
@@ -49,8 +31,6 @@ type PlanConflict struct {
 
 func (c PlanConflict) String() string { return c.Path }
 
-// folderFallbackUnknown is the fallback folder display name when formats
-// produce an empty result (also used for kindName's unknown).
 const folderFallbackUnknown = "unknown"
 
 const (
@@ -61,8 +41,6 @@ const (
 	kindNameUnknown   = folderFallbackUnknown
 )
 
-// kindName renders the kind for internal logs/errors; users see the concrete
-// refusal sentence at execute time (per D1).
 func (c PlanConflict) kindName() string {
 	switch c.Kind {
 	case ConflictFile:
@@ -78,47 +56,22 @@ func (c PlanConflict) kindName() string {
 	}
 }
 
-// logDestRefusal emits the consistent blocked-destination log when an execute
-// path encounters a non-suppressible conflict.
 func logDestRefusal(c PlanConflict) {
 	logging.Warnf("[organizer] destination conflict (%s) cannot be authorized-over: %s", c.kindName(), c.Path)
 }
 
-// classifyAuthorizedDestination is the authorized-execute leg gate (task
-// 2.3's refuseIfUnsuppressibleAuthorizedDestination, unified) used by every
-// authorized lane: symlink and directory destinations refuse with a sentence
-// (authorized overlays deliberately report a different class; regular-file
-// destinations are suppressed per authorization; self/same-inode → no-op per
-// D2) — one classifyExistingDestination call, identical refusal rules.
-// The force-overwrite audit crumb no longer takes ANY evidence from this
-// classification (PR #249 codex P2): a regular-file occupation seen here can
-// be raced stale before the publish (the copy lane stages the whole stream
-// between classify and publish), so every authorized lane keys the crumb to
-// the PUBLISH-BOUND replacement signal returned by the fsutil publish verbs
-// (MoveFileFsDestReplaced / CopyFileFsDestReplaced / RenameDestReplaced).
 func classifyAuthorizedDestination(fs afero.Fs, src, dst string) (identical, sameInode bool, err error) {
 	c := classifyExistingDestination(fs, src, dst)
 	if c.Err != nil {
 		return false, false, c.Err
 	}
 	if c.Conflict == nil || c.Conflict.Kind == ConflictFile {
-		// A regular-file occupation is suppressed by authorization — the
-		// publish reports whether resident bytes were ACTUALLY displaced.
 		return c.Identical, c.SameInode, nil
 	}
 	logDestRefusal(*c.Conflict)
 	return false, false, fmt.Errorf("cannot authorize-over a %s destination (refusing to replace): %s", c.Conflict.kindName(), c.Conflict.Path)
 }
 
-// distinctConflictRenders returns each conflict's rendered form exactly once,
-// first occurrence kept, zero/all/one surviving untouched. #246: an
-// unauthorized intra-batch duplicate of an on-disk-OCCUPIED destination
-// records TWO conflicts whose bare-path renders are identical (the
-// destination-occupation PlanConflict plus the appended ConflictDuplicate),
-// and composing both into the failure message printed the destination twice.
-// Semantics of every distinct conflict stay on the Kind list — only the
-// message render dedupes, so a genuinely twice-relevant destination still
-// blocks through plan.Conflicts exactly as before.
 func distinctConflictRenders(cs []PlanConflict) []string {
 	seen := make(map[string]struct{}, len(cs))
 	out := make([]string, 0, len(cs))
@@ -133,9 +86,6 @@ func distinctConflictRenders(cs []PlanConflict) []string {
 	return out
 }
 
-// joinPlanConflictPaths joins conflict paths with "; " matching today's plan
-// rendering (bare paths, in order, deduplicated per #246). PlanConflict.String()
-// renders a bare path; conflict semantics live in Kind.
 func joinPlanConflictPaths(cs []PlanConflict) string {
 	return strings.Join(distinctConflictRenders(cs), "; ")
 }

@@ -23,8 +23,7 @@ func (rt *ResultTracker) MarkPersistedMovie(filePath, resultID string, revision 
 	}
 }
 
-// UpsertFileResultWithProvenance publishes a result and its provenance under
-// one lock acquisition.
+// UpsertFileResultWithProvenance publishes a result and its provenance under one lock acquisition.
 func (rt *ResultTracker) UpsertFileResultWithProvenance(filePath string, result *MovieResult, prov *ProvenanceData) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -83,16 +82,14 @@ func (rt *ResultTracker) AtomicUpdateFileResult(filePath string, updateFn func(*
 	return nil
 }
 
-// AtomicUpdateFileResultWithProvenance performs a locked read-modify-write on
-// a file result and its provenance in one acquisition.
+// AtomicUpdateFileResultWithProvenance performs a locked read-modify-write on a file result and its provenance in one acquisition.
 func (rt *ResultTracker) AtomicUpdateFileResultWithProvenance(filePath string, updateFn func(*MovieResult, *ProvenanceData) (*MovieResult, *ProvenanceData, error)) error {
 	return rt.AtomicUpdateFileResultWithProvenanceAfter(filePath, func(prepare func() error) error {
 		return prepare()
 	}, updateFn)
 }
 
-// AtomicUpdateFileResultWithProvenanceAfter stages the update inside transaction
-// and publishes only after transaction succeeds.
+// AtomicUpdateFileResultWithProvenanceAfter stages the update inside transaction and publishes only after transaction succeeds.
 func (rt *ResultTracker) AtomicUpdateFileResultWithProvenanceAfter(filePath string, transaction func(prepare func() error) error, updateFn func(*MovieResult, *ProvenanceData) (*MovieResult, *ProvenanceData, error)) error {
 	var current, curArg, updated *MovieResult
 	var provCopy, newProv *ProvenanceData

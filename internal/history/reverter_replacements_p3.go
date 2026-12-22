@@ -22,15 +22,10 @@ import (
 	"github.com/spf13/afero"
 )
 
-// Revert-ledger move-back for journalized media replacements.
-// The downloader journals each destructive overwrite before new bytes land;
-// reverting restores the set-aside backups with replace-aware rename semantics.
-
 // ErrRestoreSourceRefused identifies a restore refusal caused by an unsafe backup object.
 var ErrRestoreSourceRefused = fsutil.ErrRestoreSourceRefused
 
-// RestoreSourceRefusedError is returned when a journaled backup is not a
-// regular, non-symlink file that can safely be used as a restore source.
+// RestoreSourceRefusedError is returned when a journaled backup is not a regular, non-symlink file that can safely be used as a restore source.
 type RestoreSourceRefusedError = fsutil.RestoreSourceRefusedError
 
 func refuseRestoreSource(backup, reason string) error {
@@ -38,9 +33,7 @@ func refuseRestoreSource(backup, reason string) error {
 	return &RestoreSourceRefusedError{Backup: backup, Reason: reason}
 }
 
-// NewerAppliedDestError rejects an operation revert whose destinations would
-// climb above a newer journalized replacement owned by an operation that is
-// not part of the current revert run and has not itself been reverted.
+// NewerAppliedDestError rejects an operation revert whose destinations would climb above a newer journalized replacement owned by an operation that is not part of the current revert run and has not itself been reverted.
 type NewerAppliedDestError struct {
 	Destination  string
 	NewerOpID    uint
@@ -51,9 +44,6 @@ func (e *NewerAppliedDestError) Error() string {
 	return fmt.Sprintf("destination %s carries a newer journalized replacement from operation %d (movie %s); revert that operation first", e.Destination, e.NewerOpID, e.NewerMovieID)
 }
 
-// rejectedRevert reports a failed revert while leaving status Applied so a
-// properly ordered retry succeeds. NewerAppliedDestError maps to destination
-// conflict; all other errors map to unexpected path state.
 func rejectedRevert(op *models.BatchFileOperation, err error) *RevertFileResult {
 	var chainErr *NewerAppliedDestError
 	reason := models.RevertReasonUnexpectedPathState
@@ -71,8 +61,6 @@ func rejectedRevert(op *models.BatchFileOperation, err error) *RevertFileResult 
 	}
 }
 
-// withRetryable marks NewerAppliedDestError rejections retryable within the
-// current run after the blocking sibling is consumed.
 func (r *RevertFileResult) withRetryable(cause error) *RevertFileResult {
 	var nerr *NewerAppliedDestError
 	if errors.As(cause, &nerr) {
@@ -108,14 +96,6 @@ func (r *Reverter) restorePrimaryReplacementJournal(ctx context.Context, op *mod
 	return nil
 }
 
-// restoreReplacementJournal replays an operation's replacement journal in
-// reverse DestSeq order per destination, consulting the live journal so failed
-// or skipped siblings still block older restores. Returns restored destinations
-// and consumed backups for delete-list subtraction. Failed backup removal leaves
-// the entry armed; any failed re-arm marks it RestorePending via
-// rearmPendingKind (rearm-refused when the backup name is foreign/absent, clean
-// when this operation's bytes were already published there).
-//
 //nolint:unused // retained as the direct all-destinations test seam
 func (r *Reverter) restoreReplacementJournal(ctx context.Context, op *models.BatchFileOperation) (map[string]bool, error) {
 	return r.restoreReplacementJournalWhere(ctx, op, nil)
@@ -131,8 +111,6 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 		return restored, nil
 	}
 
-	// Group by probe-aware key: backslash variants match only under the Windows
-	// separator seam, and case variants only on case-insensitive roots.
 	byDest, destSpelling, destOrder := groupReplacementEntries(gf.Replacements)
 	if include != nil {
 		filtered := destOrder[:0]
@@ -144,8 +122,6 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 		destOrder = filtered
 	}
 
-	// Phase 1 — lock-free preflight in deterministic destOrder so rejected ops
-	// halt before any bytes move. Phase 2 re-checks under each dest lock.
 	for _, key := range destOrder {
 		dest := destSpelling[key]
 		entries := byDest[key]
@@ -160,21 +136,11 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 		}
 	}
 
-	// Phase 2 — per-destination restore scoped inside a closure so each busy
-	// marker releases promptly. A wedged sweep claim skips its dest and fails
-	// busy at loop end so other dests still proceed and a later retry recovers it.
 	var wedgedDest string
 	for _, key := range destOrder {
 		dest := destSpelling[key]
 		entries := byDest[key]
 		restoreErr := func() error {
-			// Ordering contract with stranded sweep workers:
-			//   1. Consult and revoke abandoned claims BEFORE acquiring the dest lock
-			//      (a stranded worker may hold both the dest lock and busy marker).
-			//   2. Acquire the dest lock and durable busy marker.
-			//   3. Re-read each entry under SharedJournalLocks (replacementEntryIsLive).
-			//   4. Only then mutate dest, backup, or journal, so any worker commit
-			//      landing in (1)-(3) is observed in (3) and skipped.
 			reclaimAbandonedSweepBusyMarker(dest)
 			if sweepClaimIsWedged(dest) {
 				logging.Warnf("replacement restore %s: sweep claim wedged (in-flight mutation, holds retained) — skipping destination for retry", dest)
@@ -185,14 +151,8 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 			release := fsutil.SharedDestLocks().Acquire(dest)
 			defer release()
 
-			// SharedDestLocks is process-local; the durable marker also blocks
-			// downloaders in other processes. Acquire stays non-blocking for live
-			// markers, including this process's own, to preserve liveness checks.
 			busyRelease, busyErr := fsutil.AcquireReplacementBusy(r.fs, dest)
 			if errors.Is(busyErr, fsutil.ErrReplacementBusy) && reclaimAbandonedSweepBusyMarker(dest) {
-				// Blocker may be an abandoned in-process sweep claim; retry once
-				// after reclaiming its token-bound marker directly. Live or foreign
-				// markers are never touched and keep the busy refusal below.
 				busyRelease, busyErr = fsutil.AcquireReplacementBusy(r.fs, dest)
 			}
 			if errors.Is(busyErr, fsutil.ErrReplacementBusy) {
@@ -213,8 +173,6 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 				return rjErr
 			}
 			for _, e := range entries {
-				// Re-read before touching the backup so a concurrent loop that
-				// already consumed this entry is skipped without double-restoring.
 				armed, pendingKind, freshErr := r.replacementEntryIsLive(ctx, op, e)
 				if freshErr != nil {
 					return freshErr
@@ -224,9 +182,6 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 				}
 				restorePending := pendingKind != ""
 
-				// Use Lstat, not Stat: Stat follows dangling symlinks and reports
-				// ENOENT, which would let compensation delete a pre-existing link.
-				// Only a genuine Lstat ENOENT counts as missing for undo.
 				destInfo, destLstatErr := lstatRestoreSource(r.fs, dest)
 				destMissingBeforeRestore := errors.Is(destLstatErr, afero.ErrFileNotFound)
 				if !restorePending && !destMissingBeforeRestore && e.InstalledSHA256 != "" {
@@ -239,9 +194,6 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 					}
 				}
 
-				// A rearm-refused pending entry's backup name is unowned (foreign
-				// or absent), so skip all backup-path ops and backup-facts checks;
-				// verify destination presence only before consuming the journal.
 				if restorePending && pendingKind == models.RestorePendingKindPrune {
 					return fmt.Errorf("journaled prune-pending entry for destination %s is owned by retention cleanup", dest)
 				}
@@ -259,19 +211,12 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 					continue
 				}
 
-				// Capture the original backup metadata before removal so a failed
-				// journal consumption can re-arm the same permission bits and mtime.
 				backupInfo, statErr := lstatRestoreSource(r.fs, e.Backup)
 				if statErr != nil {
 					return fmt.Errorf("journaled backup %s for destination %s is unreadable: %w", e.Backup, dest, statErr)
 				}
-				// Entry facts authenticate the opened backup before copying to dest
-				// and also feed the removal-side quarantine check below.
 				entryFacts := e
-				// Filled only by the armed leg; pending legs skip copy and recheck.
 				var restoredID restoredDestIdentity
-				// Never copy from backup for a RestorePending entry: dest already
-				// holds the certified restored bytes; only cleanup/consume remain.
 				if !restorePending {
 					var repErr error
 					restoredID, repErr = copyRestoreBytesIdentityFacts(r.fs, e.Backup, dest, &entryFacts)
@@ -280,21 +225,13 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 					}
 				}
 				restored[dest] = true
-				// Verify dest still names the object just published before unlinking
-				// the backup or consuming the journal; keep the entry armed on swap.
 				if !restorePending && !restoredDestStillOurs(r.fs, dest, restoredID) {
 					return fmt.Errorf("restored %s → %s but the destination no longer names the restored object (foreign swap or deletion in the restore window) — backup retained, journal entry left armed, destination untouched", e.Backup, dest)
 				}
-				// Quarantine the verified backup (bound to arm-time facts + backupInfo),
-				// re-gate dest, and only then unlink the quarantined object:
-				//   - armed leg: dest must still match restoredID;
-				//   - pending-clean leg: dest must still pass Lstat.
-				// On divergence, restore the backup no-replace and leave the entry live.
 				hold, rmErr := quarantineReplacementBackupForRemoval(r.fs, e.Backup, "replacement restore", &entryFacts, backupInfo)
 				if rmErr == nil {
 					diverged := false
 					if restorePending {
-						// Pending-clean retry re-gates dest presence; rearm-refused returns above.
 						if _, derr := lstatRestoreSource(r.fs, dest); derr != nil {
 							diverged = true
 						}
@@ -303,8 +240,6 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 					}
 					if diverged {
 						if rerr := hold.Restore(); rerr != nil {
-							// Move-back failed so the backup name is unowned; mark rearm-refused
-							// so retries stay journal-only while quarantined bytes remain recoverable.
 							absoluteBackupPath, _ := filepath.Abs(e.Backup)
 							if markErr := markReplacementEntryRestorePendingKind(ctx, r.batchFileOpRepo, op.ID, sweepSlash(e.Backup), models.RestorePendingKindRearmRefused); markErr != nil {
 								logging.Warnf("replacement restore %s: destination diverged after the backup was quarantined, the verified move-back failed (%v), AND the rearm-refused marker could not be persisted (%v) — entry left as-is, destination untouched, verified bytes recoverable at the quarantine name %s", absoluteBackupPath, rerr, markErr, hold.QuarantinePath())
@@ -316,13 +251,9 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 					rmErr = hold.RemoveVerified()
 				}
 				if rmErr != nil {
-					// Vanished backups mark rearm-refused (journal-only); other errors keep clean.
 					if markErr := markReplacementEntryRestorePendingKind(ctx, r.batchFileOpRepo, op.ID, sweepSlash(e.Backup), pendingKindForRemovalError(rmErr)); markErr != nil {
 						absoluteBackup, _ := filepath.Abs(e.Backup)
 						logging.Warnf("replacement restore failed to retain cleanup marker for backup %s: %v", absoluteBackup, markErr)
-						// Without a durable marker, undo only if dest was missing pre-copy
-						// AND still matches restoredID (via quarantine so concurrent swaps
-						// are retained intact). Pending legs published nothing, so never unlink.
 						if destMissingBeforeRestore {
 							switch {
 							case restorePending:
@@ -337,9 +268,6 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 								}
 							}
 						} else {
-							// The destination was not proven missing before this restore.
-							// Keep the backup bytes in place and leave the armed entry
-							// for an explicit retry; removing them would create a hole.
 							logging.Warnf("replacement restore %s: cleanup marker persistence failed (%v) — restored destination retained for retry", absoluteBackup, markErr)
 						}
 					}
@@ -348,9 +276,6 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 				if cErr := r.consumeReplacementEntry(ctx, op, e); cErr != nil {
 					if rearmErr := rearmReplacementBackup(r.fs, dest, e.Backup, backupInfo); rearmErr != nil {
 						absoluteBackup, _ := filepath.Abs(e.Backup)
-						// Any re-arm failure must leave the entry RestorePending rather
-						// than armed: rearmPendingKind picks rearm-refused (foreign or
-						// absent backup name) or clean (ErrPublishCompleted).
 						pendingKind := rearmPendingKind(rearmErr)
 						if markErr := markReplacementEntryRestorePendingKind(ctx, r.batchFileOpRepo, op.ID, sweepSlash(e.Backup), pendingKind); markErr != nil {
 							if rearmOccupiedClass(rearmErr) {
@@ -374,7 +299,6 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 		}
 	}
 	if wedgedDest != "" {
-		// Fail busy so a later retry handles the skipped dest after it releases.
 		return restored, fmt.Errorf("replacement destination %s is wedged by an in-flight sweep mutation: %w", wedgedDest, fsutil.ErrReplacementBusy)
 	}
 	return restored, nil
@@ -410,10 +334,6 @@ func installedDestinationMatches(fs afero.Fs, path string, info os.FileInfo, ent
 	return info != nil && info.Size() == entry.InstalledSize && hex.EncodeToString(h.Sum(nil)) == entry.InstalledSHA256, nil
 }
 
-// groupReplacementEntries buckets entries by destination key using one
-// DestKeyResolver so probe posture stays frozen across the invocation.
-// Entries sort by DestSeq descending within each group; groups sort by max
-// DestSeq descending, breaking ties by destination key ascending.
 func groupReplacementEntries(reps []models.ReplacementEntry) (map[string][]models.ReplacementEntry, map[string]string, []string) {
 	resolver := fsutil.NewDestKeyResolver()
 	byDest := make(map[string][]models.ReplacementEntry)
@@ -447,11 +367,6 @@ func groupReplacementEntries(reps []models.ReplacementEntry) (map[string][]model
 	return byDest, destSpelling, destOrder
 }
 
-// replacementEntryIsLive re-reads the operation row before opening a backup.
-// A false return means another revert or sweep already consumed the entry.
-// The second return is the fresh RestorePending kind ("" if not pending);
-// pending entries must never restore from the backup path, and rearm-refused
-// forbids all backup-path operations.
 func (r *Reverter) replacementEntryIsLive(ctx context.Context, op *models.BatchFileOperation, entry models.ReplacementEntry) (bool, string, error) {
 	release := fsutil.SharedJournalLocks().Acquire(fmt.Sprintf("%d", op.ID))
 	defer release()
@@ -468,10 +383,6 @@ func (r *Reverter) replacementEntryIsLive(ctx context.Context, op *models.BatchF
 		return false, "", fmt.Errorf("failed to re-parse journal before restoring on op %d: %w", op.ID, parseErr)
 	}
 
-	// Keep all later cleanup/consumption decisions on the same fresh ledger
-	// even when this particular snapshot entry has already disappeared. The
-	// status matters too: the primary revert must not follow a stale snapshot
-	// after another request has already completed the operation.
 	op.GeneratedFiles = fresh.GeneratedFiles
 	op.RevertStatus = fresh.RevertStatus
 	for _, cur := range gf.Replacements {
@@ -482,12 +393,7 @@ func (r *Reverter) replacementEntryIsLive(ctx context.Context, op *models.BatchF
 	return false, "", nil
 }
 
-// consumeReplacementEntry removes one journaled entry from the operation
-// row's ledger and persists it. The in-memory op is updated too so the
-// cleanup that follows sees the post-restore journal.
 func (r *Reverter) consumeReplacementEntry(ctx context.Context, op *models.BatchFileOperation, entry models.ReplacementEntry) error {
-	// Serialize with other row mutators and merge inside a DB transaction so
-	// concurrent in-process and cross-process updates never overwrite each other.
 	release := fsutil.SharedJournalLocks().Acquire(fmt.Sprintf("%d", op.ID))
 	defer release()
 	var finalBlob string
@@ -508,8 +414,6 @@ func (r *Reverter) consumeReplacementEntry(ctx context.Context, op *models.Batch
 			kept = append(kept, e)
 		}
 		if !removed {
-			// Another consumer committed first. Its restore leg already installed
-			// the bytes; persist nothing and adopt its ledger as the fresh view.
 			finalBlob = current.GeneratedFiles
 			return gf, false, nil
 		}
@@ -521,41 +425,26 @@ func (r *Reverter) consumeReplacementEntry(ctx context.Context, op *models.Batch
 	case fnErr != nil:
 		return fnErr
 	case errors.Is(txErr, database.ErrNotFound):
-		// Row vanished after the restore leg re-read it: the restore is retried
-		// through the caller's re-arm path as before.
 		return fmt.Errorf("failed to re-read row for consumption on op %d: row not found", op.ID)
 	case txErr != nil:
 		return fmt.Errorf("backup %s restored to %s but journal consumption failed for op %d: %w", entry.Backup, entry.Destination, op.ID, txErr)
 	}
-	// Sync caller's view so later passes do not retry already-consumed entries.
 	op.GeneratedFiles = finalBlob
 	return nil
 }
 
-// Revert order (max DestSeq descending) drives safety, not exclusion: a failed
-// newer owner leaves its entries live and blocks older ops.
-
-// reverterSweepTimeout bounds the pre-revert targeted sweep so a stalled
-// filesystem cannot hang RevertBatch/RevertScrape. Package-level for tests.
 var reverterSweepTimeout = 30 * time.Second
 
-// reverterSweepDestinations is the targeted-sweep test seam.
 var reverterSweepDestinations = func(ctx context.Context, sweeper *ReplacementSweeper, dests []string) (int, error) {
 	return sweeper.SweepDestinations(ctx, dests)
 }
 
-// preDestLockConsultHook fires between the pre-acquisition claim-ledger
-// consult and the blocking dest-lock acquire. No-op in production.
 var preDestLockConsultHook = func(string) {}
 
-// reverterSweepRoots is the root-directory pre-sweep seam covering backups
-// stranded between move-aside and RecordReplacement.
 var reverterSweepRoots = func(ctx context.Context, sweeper *ReplacementSweeper, dirs []string) (int, error) {
 	return sweeper.SweepDirs(ctx, dirs)
 }
 
-// opSweepRoots returns Begin-persisted roots unioned with replacement
-// destination directories to catch backups stranded before RecordReplacement.
 func opSweepRoots(op *models.BatchFileOperation) []string {
 	gf, err := models.ParseGeneratedFiles(op.GeneratedFiles)
 	if err != nil {
@@ -583,10 +472,6 @@ func opSweepRoots(op *models.BatchFileOperation) []string {
 	return dirs
 }
 
-// sweepJournaledDestinations runs a best-effort bounded pre-revert sweep over
-// journaled destinations and Begin-persisted roots so crash-window restores
-// land before revert checks run. Runs in a goroutine because afero.ReadDir
-// ignores context cancellation; overruns log and let the revert proceed.
 func (r *Reverter) sweepJournaledDestinations(ctx context.Context, ops []models.BatchFileOperation) {
 	if r.sweeper == nil {
 		return
@@ -615,14 +500,10 @@ func (r *Reverter) sweepJournaledDestinations(ctx context.Context, ops []models.
 	}
 
 	sweepCtx, cancel := context.WithTimeout(ctx, reverterSweepTimeout)
-	// Buffered so an abandoned sweep (deadline leg below) never parks on the
-	// send after the caller has moved on.
 	sweepDests := reverterSweepDestinations
 	sweepRoots := reverterSweepRoots
 	done := make(chan error, 1)
 	go func() {
-		// Destination sweep runs first to preserve ordering; roots sweep catches
-		// unjournaled move-aside backups. Keep the first error seen.
 		var firstErr error
 		if len(dests) > 0 {
 			if _, err := sweepDests(sweepCtx, r.sweeper, dests); err != nil {
@@ -647,8 +528,6 @@ func (r *Reverter) sweepJournaledDestinations(ctx context.Context, ops []models.
 	cancel()
 }
 
-// checkDestBlocking rejects restores when a newer or interleaved live entry
-// exists for dest. Caller holds the destination lock.
 func (r *Reverter) checkDestBlocking(ctx context.Context, op *models.BatchFileOperation, dest string, minOwn int64) error {
 	rows, qErr := r.batchFileOpRepo.FindOperationsByDestination(ctx, dest)
 	if qErr != nil {
@@ -667,7 +546,6 @@ func (r *Reverter) checkDestBlocking(ctx context.Context, op *models.BatchFileOp
 			if fsutil.DestKey(e.Destination) != fsutil.DestKey(dest) {
 				continue
 			}
-			// Newer owner or interleaved foreign entry strictly above minOwn.
 			if e.DestSeq > minOwn {
 				return &NewerAppliedDestError{Destination: dest, NewerOpID: row.ID, NewerMovieID: row.MovieID}
 			}
@@ -676,47 +554,30 @@ func (r *Reverter) checkDestBlocking(ctx context.Context, op *models.BatchFileOp
 	return nil
 }
 
-// restoreCopyNonce uniquifies the staged copy path for a destination restore.
 var restoreCopyNonce atomic.Uint64
 
-// rearmNextOrdinal supplies strictly increasing ordinals for re-arm staging names.
 var rearmNextOrdinal = func() uint64 { return rearmCopyNonce.Add(1) }
 
-// rearmCopyNonce uniquifies the exclusively-staged copy path for the backup
-// re-arm (journal-consumption compensation).
 var rearmCopyNonce atomic.Uint64
 
-// rearmStagingSuffix must stay distinct from the sweeper's `.dlbak.<16hex>` grammar.
 const rearmStagingSuffix = ".dlrarm"
 
-// rearmPublishFn is the publish seam behind copyRearmSourceBytes.
 var rearmPublishFn = fsutil.PublishNoReplace
 
-// publishStagedBoundInfoFn is the bound-publish seam behind copyRestoreBytesPublish.
 var publishStagedBoundInfoFn = fsutil.PublishStagedBoundInfo
 
-// restoreOpenReplacementSource opens a backup without following a final symlink;
-// Windows init replaces it with a reparse-point handle open.
 var restoreOpenReplacementSource = openRestoreSourceNoFollow
 
-// openRestoreSourceNoFollow is the POSIX/default no-follow backup open.
 func openRestoreSourceNoFollow(fsys afero.Fs, backup string) (afero.File, error) {
 	return fsutil.OpenRestoreSourceNoFollow(fsys, backup, refuseRestoreSource)
 }
 
-// restoreStagingOwnershipFn is the open-handle (fchown) ownership hand-off seam.
 var restoreStagingOwnershipFn = fsutil.RestoreStagingOwnership
 
-// lstatRestoreSource stats without following a final symlink when supported,
-// so dangling symlinks remain classified as present rather than absent.
 func lstatRestoreSource(fs afero.Fs, backup string) (info os.FileInfo, err error) {
 	return fsutil.LstatIfPossible(fs, backup)
 }
 
-// restoreOSPath converts slash-normalized paths to OS-native separators via the
-// PathBackslashesAreSeparators seam (MemMapFs Chmod does raw lookups and
-// MoveFileEx takes verbatim paths on Windows; POSIX is a no-op so literal
-// backslashes stay exact).
 func restoreOSPath(p string) string {
 	if fsutil.PathBackslashesAreSeparators {
 		return strings.ReplaceAll(p, "/", "\\")
@@ -724,30 +585,21 @@ func restoreOSPath(p string) string {
 	return p
 }
 
-// copyRestoreBytes stages backup bytes adjacent to dest and swaps them in
-// without consuming the backup file.
-//
 //nolint:unused // test-facing error-only seam; production uses the identity variant.
 func copyRestoreBytes(fs afero.Fs, backup, dest string) error {
 	_, err := copyRestoreBytesIdentityFacts(fs, backup, dest, nil)
 	return err
 }
 
-// copyRestoreBytesNoReplace refuses to overwrite an occupied destination or
-// fall back to replace on volumes lacking no-replace support (FAT/exFAT).
 func copyRestoreBytesNoReplace(fs afero.Fs, backup, dest string) error {
 	_, err := copyRestoreBytesNoReplaceIdentityFacts(fs, backup, dest, nil)
 	return err
 }
 
-// copyRestoreBytesNoReplaceIdentityFacts is the no-replace restore variant that
-// authenticates the opened backup against entry's stamped facts before publishing.
 func copyRestoreBytesNoReplaceIdentityFacts(fs afero.Fs, backup, dest string, entry *models.ReplacementEntry) (restoredDestIdentity, error) {
 	return copyRestoreBytesPublish(fs, backup, dest, fsutil.PublishNoReplace, true, entry)
 }
 
-// copyRestoreBytesIdentityFacts authenticates the opened backup against entry's
-// stamped facts before publishing, refusing mismatches without touching dest.
 func copyRestoreBytesIdentityFacts(fs afero.Fs, backup, dest string, entry *models.ReplacementEntry) (restoredDestIdentity, error) {
 	return copyRestoreBytesPublish(fs, backup, dest, fsutil.ReplaceFile, false, entry)
 }
@@ -868,7 +720,6 @@ func copyRearmSourceBytes(fs afero.Fs, src io.Reader, backup string, info os.Fil
 	return nil
 }
 
-// maxJournalSeq returns the highest journaled DestSeq on op (0 if none).
 func maxJournalSeq(op *models.BatchFileOperation) int64 {
 	gf, err := models.ParseGeneratedFiles(op.GeneratedFiles)
 	if err != nil {

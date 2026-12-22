@@ -13,21 +13,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// JobResultsEnvelope and the JSON marshal/unmarshal logic now live in the
-// internal/worker/jobpersist package (codec.go). Legacy format parsing for the
-// Results column lives in jobpersist/result_parse.go (ParseResultsJSON).
-// DataTypeMovie (dead code) has been deleted.
-
-// wireJobDeps attaches shared infrastructure to a BatchJob that both
-// newBatchJob and reconstructBatchJob require. Per P-2: this eliminates the
-// divergence where the two construction paths wired attachLifecycleCallback,
-// posterEditor, controller, and PersistFn differently.
-//
-// movieRepo may be nil (for newBatchJob, the caller sets it later via
-// JobStore.createJob; for reconstructed jobs it comes from JobStore).
-// When non-nil, it is set on job.deps.MovieRepo so that job.posterEditor
-// can persist movie edits to the database. Without this, reconstructed jobs
-// have nil MovieRepo and UpdateMovie() silently skips DB persistence.
 func wireJobDeps(job *BatchJob, movieRepo database.MovieRepositoryInterface, actressRepo database.ActressRepositoryInterface, historyRepo database.HistoryRepositoryInterface, persistFn func() error) {
 	job.attachLifecycleCallback()
 	if job.editLocks == nil {
@@ -56,13 +41,6 @@ func wireJobDeps(job *BatchJob, movieRepo database.MovieRepositoryInterface, act
 	job.controller = newJobController(job)
 }
 
-// reconstructBatchJob reconstructs a BatchJob from a database Job model.
-// It calls jobpersist.Decode once to deserialize all JSON columns into a
-// Snapshot, logs returned errors (incrementing s.deserializeErrors once per
-// error to preserve the prior error metric), then constructs the
-// resultstore.Store from the decoded Snapshot and wires the live BatchJob.
-// Job ID parsing (malformed ID fallback) stays here as a worker concern —
-// Snapshot.ID is a string matching models.Job.ID.
 func (s *JobStore) reconstructBatchJob(dbJob *models.Job) *BatchJob {
 	snapshot, errs := jobpersist.Decode(dbJob)
 	for _, err := range errs {
@@ -120,12 +98,7 @@ func (s *JobStore) reconstructBatchJob(dbJob *models.Job) *BatchJob {
 	}
 
 	wireJobDeps(batchJob, s.movieRepo, s.actressRepo, s.historyRepo, func() error { return s.PersistJob(batchJob) })
-	// Restore the durable phase marker (D16): legacy envelopes predating the
-	// marker decode "" and read conservatively-busy for edits on Running rows.
 	batchJob.lifecycle.currentPhase = snapshot.CurrentPhase
-	// audit F4: a TERMINAL row with a marker is poison across restarts — no
-	// phase goroutine survives the process boundary to clear it, so every
-	// future edit 409s forever (EditPhaseBusyError). Clear + re-persist once.
 	if snapshot.CurrentPhase != "" {
 		switch snapshot.Status {
 		case models.JobStatusCompleted, models.JobStatusOrganized, models.JobStatusFailed, models.JobStatusCancelled, models.JobStatusReverted:
@@ -167,10 +140,6 @@ func (s *JobStore) reconstructBatchJob(dbJob *models.Job) *BatchJob {
 
 	ClearMissingTempPosters(s.fs, batchJob.cfg.tempDir, dbJob.ID, batchJob.results.RawResults())
 
-	// D13: reconstructed jobs get the same edit seams as fresh jobs — without
-	// this the composite-tx path is silently inert after a restart (envelope
-	// never persisted on edits, renames dropped) because handlers no longer
-	// run post-op PersistJobByID.
 	s.attachEditDeps(batchJob)
 
 	batchJob.lifecycle.closeDoneIfOpen()
@@ -178,28 +147,10 @@ func (s *JobStore) reconstructBatchJob(dbJob *models.Job) *BatchJob {
 	return batchJob
 }
 
-// snapshotForPersist delegates to snapshotFull, which takes separate snapshots
-// from each sub-manager (lifecycle, results, job) rather than holding all locks
-// simultaneously. The result snapshot is from Store.SnapshotForStatus() which
-// acquires its own read lock independently. The batchJobSnapshot is converted
-// to a jobpersist.Snapshot (dropping worker-only fields PersistError, IsDeleted,
-// ResultIndex) and encoded via jobpersist.Encode. Returns (nil, false) if the
-// job is deleted or if any JSON marshal fails.
 func snapshotForPersist(job *BatchJob) (*models.Job, error) {
 	return s_candidateEnvelope(job, nil, nil, nil)
 }
 
-// candidateEnvelope builds the encoded DB row for job, substituting candidate
-// (unpublished) results/provenance/excluded for the store's live values
-// (POSTER-WRITE-HARDENING D1/D4): review-edit transactions commit an envelope
-// reflecting the CANDIDATE-MERGED state without first publishing it in
-// memory, so a mid-transaction crash can never leave the envelope ahead of or
-// behind the movie-row writes. Snapshot maps are clones (SnapshotForStatus),
-// so substitution is allocation-only. Both nil-overrides paths collapse to
-// the plain snapshot flow.
-//
-// The envelope lock is held by JobStore callers around this build+upsert, so
-// the snapshot is taken inside the locked section per D2.
 func (s *JobStore) candidateEnvelope(job *BatchJob, overrides map[string]*resultstore.MovieResult, provOverrides map[string]*resultstore.ProvenanceData, excluded map[string]bool) (*models.Job, error) {
 	return s_candidateEnvelope(job, overrides, provOverrides, excluded)
 }
@@ -221,9 +172,6 @@ func s_candidateEnvelope(job *BatchJob, overrides map[string]*resultstore.MovieR
 			}
 		}
 		snapshot.results = merged
-		// Rekeyed identity PATCHes must keep the top-level FileMatchInfo map
-		// consistent with the candidate's identity (codex P6-A): a stale
-		// match entry would otherwise resurrect the old ID after restart.
 		for k, cand := range merged {
 			if _, was := overrides[k]; !was || cand == nil {
 				continue
@@ -246,22 +194,15 @@ func s_candidateEnvelope(job *BatchJob, overrides map[string]*resultstore.MovieR
 	}
 	if excluded != nil {
 		snapshot.Excluded = excluded
-		// Project MarkExcluded's full effect into the candidate envelope
-		// (codex r17): terminal counters recomputed against the substituted
-		// exclusion map, in-flight excluded entries flip Running→Cancelled,
-		// and progress mirrors stateRecalculateProgress (denominator shrinks
-		// by the excluded count, terminal files removed from num/denom).
 		completed, failed, excludedCount := 0, 0, 0
 		for _, v := range excluded {
 			if v {
 				excludedCount++
 			}
 		}
-		// Snapshot boundaries (stateCloneResultsLocked) never emit nil-valued
-		// rows; no nil guard is needed here.
 		for k, r := range snapshot.results {
 			if excluded[k] && r.Status == models.JobStatusRunning {
-				r.Status = models.JobStatusCancelled // clone — safe to mutate
+				r.Status = models.JobStatusCancelled
 			}
 			if excluded[k] {
 				continue

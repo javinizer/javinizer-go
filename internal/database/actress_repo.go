@@ -12,15 +12,13 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// ActressRepository persists and queries actress records, providing CRUD,
-// lookup, search, and merge operations on top of BaseRepository.
+// ActressRepository persists and queries actress records, providing CRUD, lookup, search, and merge operations on top of BaseRepository.
 type ActressRepository struct {
 	*BaseRepository[models.Actress, uint]
 	merger *actressMerger
 }
 
-// NewActressRepository constructs an ActressRepository backed by the given DB
-// with the default sort order for listing actresses.
+// NewActressRepository constructs an ActressRepository backed by the given DB with the default sort order for listing actresses.
 func NewActressRepository(db *DB) *ActressRepository {
 	repo := &ActressRepository{
 		BaseRepository: NewBaseRepository[models.Actress, uint](
@@ -82,8 +80,6 @@ func (r *ActressRepository) Update(ctx context.Context, actress *models.Actress)
 			return err
 		}
 		canonicalChanged := actressCanonicalNameChanged(&current, actress.FirstName, actress.LastName, actress.JapaneseName)
-		// An explicit catalog rename takes ownership from a curated import.
-		// A stale import-owned caller must not undo a committed manual edit.
 		if canonicalChanged && current.Origin == ActressOriginImport || current.Origin == ActressOriginUser && actress.Origin == ActressOriginImport {
 			actress.Origin = ActressOriginUser
 		}
@@ -103,8 +99,6 @@ func (r *ActressRepository) Update(ctx context.Context, actress *models.Actress)
 			if err := deleteActressTranslationsTx(tx, actress.ID); err != nil {
 				return err
 			}
-			// Catalog renames must refresh identity-snapshot credits too, otherwise
-			// movies rendered with use_credited_name keep the pre-rename name.
 			if err := refreshIdentitySnapshotCreditsTx(tx, actress.ID, &current, actress.FirstName, actress.LastName, actress.JapaneseName); err != nil {
 				return err
 			}
@@ -124,26 +118,16 @@ func (r *ActressRepository) Update(ctx context.Context, actress *models.Actress)
 	})
 }
 
-// RenameNameFields updates only the editable name columns (first_name,
-// last_name, japanese_name) of the actress identified by id. It is used by the
-// review-page edit path to apply an explicit actress rename without clobbering
-// other columns (created_at, dmm_id, thumb_url, aliases) the way a full-row
-// Save would. Callers should gate on a name-field change to avoid bumping
-// updated_at for unedited actresses.
-// RenameNameFields applies an explicit name edit and leaves the thumbnail alone.
+// RenameNameFields updates only the editable name columns (first_name, last_name, japanese_name) of the actress identified by id.
 func (r *ActressRepository) RenameNameFields(ctx context.Context, id uint, firstName, lastName, japaneseName string) error {
 	return r.renameIdentityFields(ctx, id, firstName, lastName, japaneseName, nil)
 }
 
-// RenameIdentityFields applies an explicit identity edit: canonical name fields
-// plus the thumbnail. Review-page edits arrive here, because the movie upsert
-// merge is deliberately fill-only for scraper-supplied data.
+// RenameIdentityFields applies an explicit identity edit: canonical name fields plus the thumbnail.
 func (r *ActressRepository) RenameIdentityFields(ctx context.Context, id uint, firstName, lastName, japaneseName, thumbURL string) error {
 	return r.renameIdentityFields(ctx, id, firstName, lastName, japaneseName, &thumbURL)
 }
 
-// renameIdentityFields keeps the transactional rename semantics shared by both
-// entry points; thumbURL is nil when the caller did not edit the thumbnail.
 func (r *ActressRepository) renameIdentityFields(ctx context.Context, id uint, firstName, lastName, japaneseName string, thumbURL *string) error {
 	if id == 0 {
 		return wrapDBErr("rename", "actress id 0", ErrInvalidLookup)
@@ -202,11 +186,6 @@ func (r *ActressRepository) renameIdentityFields(ctx context.Context, id uint, f
 	})
 }
 
-// refreshIdentitySnapshotCreditsTx re-derives credited names for credits that
-// are pure identity snapshots: their credited_name still carries the previous
-// canonical name because no scraper ever reported a name for that movie.
-// Scraper-reported attribution and user overrides are left untouched, so a
-// rename can never rewrite reported history.
 func refreshIdentitySnapshotCreditsTx(tx *gorm.DB, actressID uint, previous *models.Actress, firstName, lastName, japaneseName string) error {
 	if previous == nil {
 		return nil
@@ -222,11 +201,6 @@ func refreshIdentitySnapshotCreditsTx(tx *gorm.DB, actressID uint, previous *mod
 	}
 	matchingName := tx.Where("credited_name = ?", previousName)
 	if (previous.FirstName == "") != (previous.LastName == "") {
-		// Migration 16 stored last + " " + first even for one-part names.
-		// Match only that exact synthetic spelling and its migration provenance;
-		// trimming every credited name would also claim real reported aliases.
-		// A name/identity decision or reassignment makes the credit historical
-		// attribution rather than an untouched identity snapshot.
 		matchingName = matchingName.Or(`
 			credited_name = ? AND source = 'legacy' AND legacy_inferred = ?
 			AND override_name = '' AND display_force_canonical = ?
@@ -306,8 +280,7 @@ func (r *ActressRepository) Count(ctx context.Context) (int64, error) {
 	return count, nil
 }
 
-// FindByDMMID loads the actress with the given DMM identifier, returning
-// ErrNotFound when the id is zero and ErrInvalidLookup when negative.
+// FindByDMMID loads the actress with the given DMM identifier, returning ErrNotFound when the id is zero and ErrInvalidLookup when negative.
 func (r *ActressRepository) FindByDMMID(ctx context.Context, dmmID int) (*models.Actress, error) {
 	if dmmID < 0 {
 		return nil, wrapDBErr("find", fmt.Sprintf("actress by dmm_id %d", dmmID), ErrInvalidLookup)
@@ -323,8 +296,7 @@ func (r *ActressRepository) FindByDMMID(ctx context.Context, dmmID int) (*models
 	return &actress, nil
 }
 
-// FindByJapaneseName loads the first actress matching the given Japanese name,
-// preferring higher DMM ids when duplicates exist.
+// FindByJapaneseName loads the first actress matching the given Japanese name, preferring higher DMM ids when duplicates exist.
 func (r *ActressRepository) FindByJapaneseName(ctx context.Context, name string) (*models.Actress, error) {
 	var actress models.Actress
 	err := r.GetDB().WithContext(ctx).Order("dmm_id DESC, id ASC").First(&actress, "japanese_name = ?", name).Error
@@ -334,8 +306,7 @@ func (r *ActressRepository) FindByJapaneseName(ctx context.Context, name string)
 	return &actress, nil
 }
 
-// FindByFirstNameLastName loads the first actress matching the given first and
-// last name, preferring higher DMM ids when duplicates exist.
+// FindByFirstNameLastName loads the first actress matching the given first and last name, preferring higher DMM ids when duplicates exist.
 func (r *ActressRepository) FindByFirstNameLastName(ctx context.Context, firstName, lastName string) (*models.Actress, error) {
 	var actress models.Actress
 	err := r.GetDB().WithContext(ctx).Order("dmm_id DESC, id ASC").First(&actress, "first_name = ? AND last_name = ?", firstName, lastName).Error
@@ -345,8 +316,7 @@ func (r *ActressRepository) FindByFirstNameLastName(ctx context.Context, firstNa
 	return &actress, nil
 }
 
-// FindByJapaneseNameAndDMMID loads an actress by Japanese name and DMM id,
-// falling back to whichever identifier is provided when only one is set.
+// FindByJapaneseNameAndDMMID loads an actress by Japanese name and DMM id, falling back to whichever identifier is provided when only one is set.
 func (r *ActressRepository) FindByJapaneseNameAndDMMID(ctx context.Context, name string, dmmID int) (*models.Actress, error) {
 	var actress models.Actress
 	if name != "" && dmmID > 0 {
@@ -372,8 +342,7 @@ func (r *ActressRepository) ListAll(ctx context.Context) ([]models.Actress, erro
 	return actresses, nil
 }
 
-// FindOrCreate returns the existing actress with the given Japanese name, or
-// creates a new record when none is found.
+// FindOrCreate returns the existing actress with the given Japanese name, or creates a new record when none is found.
 func (r *ActressRepository) FindOrCreate(ctx context.Context, actress *models.Actress) error {
 	if actress.JapaneseName != "" {
 		existing, err := r.FindByJapaneseName(ctx, actress.JapaneseName)
@@ -402,8 +371,7 @@ func (r *ActressRepository) List(ctx context.Context, limit, offset int) ([]mode
 	return actresses, nil
 }
 
-// Search returns up to 50 actresses matching the query, or up to 100 when
-// the query is empty.
+// Search returns up to 50 actresses matching the query, or up to 100 when the query is empty.
 func (r *ActressRepository) Search(ctx context.Context, query string) ([]models.Actress, error) {
 	var actresses []models.Actress
 
@@ -427,23 +395,21 @@ func (r *ActressRepository) Search(ctx context.Context, query string) ([]models.
 	return actresses, nil
 }
 
-// PreviewMerge computes a non-persistent preview of merging the source
-// actress into the target actress.
+// PreviewMerge computes a non-persistent preview of merging the source actress into the target actress.
 func (r *ActressRepository) PreviewMerge(ctx context.Context, targetID, sourceID uint) (*ActressMergePreview, error) {
 	return r.merger.PreviewMerge(ctx, targetID, sourceID)
 }
 
-// Merge computes a merge plan for the source actress into the target and
-// executes it within a transaction.
+// Merge computes a merge plan for the source actress into the target and executes it within a transaction.
 func (r *ActressRepository) Merge(ctx context.Context, targetID, sourceID uint, resolutions map[string]string) (*ActressMergeResult, error) {
 	return r.merger.Merge(ctx, targetID, sourceID, resolutions, r.GetDB())
 }
 
 // Actress origin values mark who owns an identity row.
 const (
-	ActressOriginUser   = "user"   // Created or edited by the user
-	ActressOriginImport = "import" // Created by a curated import
-	ActressOriginScrape = "scrape" // Created by a scrape resolution miss
+	ActressOriginUser   = "user"
+	ActressOriginImport = "import"
+	ActressOriginScrape = "scrape"
 )
 
 // FindVerifiedByDMMID loads a verified identity by its DMM ID.
@@ -462,8 +428,7 @@ func (r *ActressRepository) FindVerifiedByDMMID(ctx context.Context, dmmID int) 
 	return &found, nil
 }
 
-// FindVerifiedByAlias resolves an alias to its verified identity via the
-// alias table and canonical-name matching.
+// FindVerifiedByAlias resolves an alias to its verified identity via the alias table and canonical-name matching.
 func (r *ActressRepository) FindVerifiedByAlias(ctx context.Context, aliasName string) (*models.Actress, error) {
 	aliases, err := normalizedActressAliasesTx(r.GetDB().WithContext(ctx), aliasName)
 	if err != nil {
@@ -485,8 +450,7 @@ func (r *ActressRepository) FindVerifiedByAlias(ctx context.Context, aliasName s
 	return &found[0], nil
 }
 
-// FindVerifiedByExactName returns verified identities matching the given
-// name exactly (normalized). Multiple results indicate a homonym ambiguity.
+// FindVerifiedByExactName returns verified identities matching the given name exactly (normalized).
 func (r *ActressRepository) FindVerifiedByExactName(ctx context.Context, japaneseName, firstName, lastName string) ([]models.Actress, error) {
 	incoming := &models.Actress{JapaneseName: japaneseName, FirstName: firstName, LastName: lastName}
 	keys := make(map[string]struct{})
@@ -548,8 +512,7 @@ func (r *ActressRepository) CountCandidates(ctx context.Context) (int64, error) 
 	return count, nil
 }
 
-// PromoteCandidate marks a quarantined candidate as a verified user-owned
-// identity with the user-confirmed canonical fields.
+// PromoteCandidate marks a quarantined candidate as a verified user-owned identity with the user-confirmed canonical fields.
 func (r *ActressRepository) PromoteCandidate(ctx context.Context, id uint, firstName, lastName, japaneseName, thumbURL string) error {
 	firstName = strings.TrimSpace(firstName)
 	lastName = strings.TrimSpace(lastName)
@@ -619,8 +582,7 @@ func promoteCandidateTx(tx *gorm.DB, id uint, firstName, lastName, japaneseName,
 	return recomputeActressCandidateQuarantineTx(tx)
 }
 
-// SetUserOwned marks an identity as user-owned so curated imports cannot
-// overwrite user corrections.
+// SetUserOwned marks an identity as user-owned so curated imports cannot overwrite user corrections.
 func (r *ActressRepository) SetUserOwned(ctx context.Context, id uint) error {
 	err := r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := revokeActressSyncNameTx(tx, id); err != nil {
@@ -634,8 +596,7 @@ func (r *ActressRepository) SetUserOwned(ctx context.Context, id uint) error {
 	return nil
 }
 
-// UpdateCanonicalFields applies a user edit to the identity canonical
-// fields, marks the row user-owned, and dirties crediting movies.
+// UpdateCanonicalFields applies a user edit to the identity canonical fields, marks the row user-owned, and dirties crediting movies.
 func (r *ActressRepository) UpdateCanonicalFields(ctx context.Context, id uint, firstName, lastName, japaneseName, thumbURL string) error {
 	updates := map[string]interface{}{
 		colFirstName: firstName, colLastName: lastName, colJapaneseName: japaneseName,
@@ -686,7 +647,6 @@ type ActressImportOptions struct {
 }
 
 // ActressImportResult reports the committed identity outcome, not preflight guesses.
-// Conflicted is returned with an error when stable identity or alias ownership conflicts.
 type ActressImportResult struct {
 	Outcome string `json:"outcome"`
 }
@@ -739,9 +699,7 @@ func (r *ActressRepository) ImportUpsert(ctx context.Context, incoming *models.A
 	return err
 }
 
-// ImportUpsertWithOptions changes supplied nonempty names only when explicitly
-// requested and the selected identity remains import-owned in the transaction.
-// With overwrite enabled, local IDs are references, never instructions to allocate or redirect identity.
+// ImportUpsertWithOptions changes supplied nonempty names only when explicitly requested and the selected identity remains import-owned in the transaction.
 func (r *ActressRepository) ImportUpsertWithOptions(ctx context.Context, incoming *models.Actress, options ActressImportOptions) (*ActressImportResult, error) {
 	if incoming == nil {
 		return nil, fmt.Errorf("import upsert: incoming actress must not be nil")
@@ -763,8 +721,6 @@ func (r *ActressRepository) ImportUpsertWithOptions(ctx context.Context, incomin
 	outcome := &ActressImportResult{}
 	err := retryOnLocked(func() error {
 		return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			// Each retry selects again, so concurrent manual edits or identity
-			// changes cannot turn a stale preflight match into authorization.
 			working := requested
 			incoming := &working
 			transactionRepo := NewActressRepository(&DB{DB: tx})
@@ -809,8 +765,6 @@ func (r *ActressRepository) ImportUpsertWithOptions(ctx context.Context, incomin
 					outcome.Outcome = "protected"
 				}
 				if existing.Aliases != requested.Aliases {
-					// Inline alias metadata retains replacement semantics; protected
-					// identity fields and canonical alias ownership remain untouched.
 					if err := tx.Model(existing).Update("aliases", requested.Aliases).Error; err != nil {
 						return wrapDBErr("save", "imported actress aliases", err)
 					}
@@ -832,14 +786,12 @@ func (r *ActressRepository) ImportUpsertWithOptions(ctx context.Context, incomin
 				incoming.AmbiguityQuarantined = false
 			}
 			if options.OverwriteNames {
-				// Sparse references preserve omitted fields even for candidates or legacy origins.
 				fillEmptyActressFields(incoming, &previousIdentity)
 			}
 			if previousIdentity.Verified && (previousIdentity.Origin == ActressOriginUser || previousIdentity.Origin == ActressOriginImport) {
 				incoming.Verified = previousIdentity.Verified
 				incoming.Origin = previousIdentity.Origin
 				incoming.DMMID = previousIdentity.DMMID
-				// Keep the before-image intact for canonical-name reconciliation.
 				protectedIdentity := previousIdentity
 				fillEmptyActressFields(&protectedIdentity, incoming)
 				incoming.FirstName = protectedIdentity.FirstName
@@ -899,8 +851,6 @@ func (r *ActressRepository) ImportUpsertWithOptions(ctx context.Context, incomin
 					return err
 				}
 			}
-			// Re-imports can repair matching collisions left open by older imports,
-			// even when the canonical fields are already unchanged.
 			if err := reconcileActressCollisionsTx(tx, incoming.ID); err != nil {
 				return err
 			}
@@ -992,12 +942,7 @@ func (r *ActressRepository) findImportMatchesByCanonicalUnion(ctx context.Contex
 		return nil, nil
 	}
 	predicate := ""
-	// Preserve legacy eligibility: positive DMM fallback accepts exactly zero,
-	// whereas a name-only import can match any canonical identity.
 	if incoming.DMMID > 0 {
-		// A positive-only catalogue has no eligible fallback owner. Avoid
-		// hydrating its deferred keys until a lookup actually needs them.
-		// Read eligibility in this transaction, never from cached metadata.
 		var eligible bool
 		if err := r.GetDB().WithContext(ctx).Raw("SELECT EXISTS(SELECT 1 FROM actresses WHERE dmm_id = 0)").Scan(&eligible).Error; err != nil {
 			return nil, wrapDBErr("find", "import zero-DMM eligibility", err)
@@ -1039,8 +984,7 @@ func fillEmptyActressFields(existing, incoming *models.Actress) {
 	}
 }
 
-// DeleteStaleCandidates prunes unverified candidates older than the given
-// time that hold no credits and no aliases. Returns the pruned count.
+// DeleteStaleCandidates prunes unverified candidates older than the given time that hold no credits and no aliases.
 func (r *ActressRepository) DeleteStaleCandidates(ctx context.Context, olderThan time.Time) (int64, error) {
 	var pruned int64
 	cutoff := olderThan.UTC().Format(sqliteTimeFormat)
@@ -1141,8 +1085,7 @@ func (r *ActressRepository) catalogQuery(ctx context.Context) *gorm.DB {
 	return r.GetDB().WithContext(ctx).Where("verified = ?", true)
 }
 
-// FreshTranslationsByActress returns translations whose source name still
-// matches the current canonical name, omitting stale rows.
+// FreshTranslationsByActress returns translations whose source name still matches the current canonical name, omitting stale rows.
 func (r *ActressRepository) FreshTranslationsByActress(ctx context.Context, actressID uint) ([]models.ActressTranslation, error) {
 	return newActressTranslationRepository(r.GetDB()).FindAllByActress(ctx, actressID)
 }

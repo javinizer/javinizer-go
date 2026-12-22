@@ -32,8 +32,6 @@ type ScraperResolver interface {
 	CollectDownloadProxyResolvers(priority []string) []models.DownloadProxyResolver
 }
 
-// workflowFactoryConfig holds pre-constructed domain objects for WorkflowFactory.
-// Callers starting from *config.Config should use NewFactoryConfigFromRepos.
 type workflowFactoryConfig struct {
 	MaxFilesPerScan int
 	DownloadHTTPCfg downloader.HTTPClientConfig
@@ -62,11 +60,9 @@ type workflowFactoryConfig struct {
 
 	OperationMode *operationmode.OperationMode
 
-	// Logger defaults to logging.GlobalLogger() when nil.
 	Logger logging.Logger
 }
 
-// resolveLogger returns l or logging.GlobalLogger() when nil.
 func resolveLogger(l logging.Logger) logging.Logger {
 	if l == nil {
 		return logging.GlobalLogger()
@@ -74,8 +70,7 @@ func resolveLogger(l logging.Logger) logging.Logger {
 	return l
 }
 
-// WorkflowComponents holds a Workflow and its supporting components returned
-// by NewWorkflowFactory + .NewWorkflow().
+// WorkflowComponents holds a Workflow and its supporting components returned by NewWorkflowFactory + .NewWorkflow().
 type WorkflowComponents struct {
 	Workflow  WorkflowInterface
 	Matcher   matcher.MatcherInterface
@@ -83,10 +78,8 @@ type WorkflowComponents struct {
 	PosterGen poster.PosterGenerator
 }
 
-// domainConfigs holds the narrow configs extracted from *config.Config by each
-// domain package's ConfigFromAppConfig bridge. Created by extractDomainConfigs.
 type domainConfigs struct {
-	nfoNameCfg  nfo.NFONameConfig // Pre-constructed, shared across nfo/organizer/downloader bridges
+	nfoNameCfg  nfo.NFONameConfig
 	snCfg       *scanner.Config
 	matchCfg    *matcher.Config
 	orgCfg      *organizer.Config
@@ -97,8 +90,6 @@ type domainConfigs struct {
 	translation scrape.Translator
 }
 
-// extractDomainConfigs reads narrow domain configs from cfg via each package's
-// ConfigFromAppConfig bridge, constructing NFONameConfig once for shared use.
 func extractDomainConfigs(cfg *config.Config) domainConfigs {
 	nfoNameCfg := nfo.NFONameConfigFromAppConfig(cfg)
 	return domainConfigs{
@@ -114,8 +105,6 @@ func extractDomainConfigs(cfg *config.Config) domainConfigs {
 	}
 }
 
-// buildDownloadHTTPCfg constructs the HTTP client configuration for the downloader,
-// including proxy resolution and timeout defaults.
 func buildDownloadHTTPCfg(cfg *config.Config, downloadCfg *downloader.Config, scrapeCfg *scrape.Config, registry ScraperResolver) downloader.HTTPClientConfig {
 	var downloadProxyProfile *models.ProxyProfile
 	scrapersProxyCfg := &cfg.Scrapers.Proxy
@@ -139,12 +128,10 @@ func buildDownloadHTTPCfg(cfg *config.Config, downloadCfg *downloader.Config, sc
 	}
 }
 
-// buildScanner constructs a scanner from its narrow config.
 func buildScanner(fs afero.Fs, snCfg *scanner.Config) scanner.ScannerInterface {
 	return scanner.NewScanner(fs, snCfg)
 }
 
-// buildScraper constructs the scraper and aggregator with narrow repo interfaces.
 func buildScraper(scrapeCfg *scrape.Config, aggCfg *aggregator.Config, translator scrape.Translator, registry ScraperResolver, content database.ContentRepos, replacement database.ReplacementRepos) (scrape.ScraperInterface, aggregator.AggregatorInterface, error) {
 	if content.MovieRepo == nil {
 		return nil, nil, fmt.Errorf("buildScraper: movieRepo must not be nil")
@@ -157,7 +144,6 @@ func buildScraper(scrapeCfg *scrape.Config, aggCfg *aggregator.Config, translato
 	return scrape.New(registry, agg, content.ActressRepo, content.MovieRepo, scrapeCfg, translator), agg, nil
 }
 
-// buildMatcher constructs a matcher from its narrow config.
 func buildMatcher(matchCfg *matcher.Config) (matcher.MatcherInterface, error) {
 	m, err := matcher.NewMatcher(matchCfg)
 	if err != nil {
@@ -182,7 +168,6 @@ func buildOrganizer(fs afero.Fs, orgCfg *organizer.Config, engine *template.Engi
 	return organizer.NewOrganizer(fs, orgCfg, engine, m)
 }
 
-// newStrategyResolver returns a closure that clones orgCfg with the requested OperationMode.
 func newStrategyResolver(fs afero.Fs, orgCfg *organizer.Config, m matcher.MatcherInterface, engine *template.Engine) StrategyResolverFunc {
 	return func(operationMode operationmode.OperationMode) organizer.OperationStrategy {
 		if orgCfg != nil {
@@ -201,13 +186,11 @@ func buildNFO(fs afero.Fs, nfoCfg *nfo.Config, engine *template.Engine) nfo.Gene
 	return nfo.NewGenerator(fs, &nfoConfig)
 }
 
-// buildDownloader constructs the media downloader and its HTTP client.
 func buildDownloader(httpCfg downloader.HTTPClientConfig, fs afero.Fs, downloadCfg *downloader.Config, engine *template.Engine) (downloader.DownloaderInterface, httpclient.HTTPClient) {
 	httpClient := downloader.NewHTTPClient(httpCfg)
 	return downloader.NewDownloader(httpClient, fs, downloadCfg, engine), httpClient
 }
 
-// buildPosterGenerator constructs the poster generator from its dependencies.
 func buildPosterGenerator(fs afero.Fs, scrapeCfg *scrape.Config, httpClient httpclient.HTTPClient, idleTimeout time.Duration, globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver, trustedMediaCIDRs ...string) poster.PosterGenerator {
 	posterManager := poster.NewPosterManager(fs, scrapeCfg.TempDir, httpClient, idleTimeout).WithSSRFCheck(func(rawURL string) error {
 		return httpclient.CheckMediaURL(rawURL, globalProxy, downloadProxy, resolvers, trustedMediaCIDRs...)
@@ -215,8 +198,7 @@ func buildPosterGenerator(fs afero.Fs, scrapeCfg *scrape.Config, httpClient http
 	return poster.NewScrapePosterGenerator(posterManager, scrapeCfg.UserAgent, scrapeCfg.Referer)
 }
 
-// ScraperConstructionError marks a scraper-only construction failure so callers
-// such as scan-only workflows can proceed with a nil Scraper.
+// ScraperConstructionError marks a scraper-only construction failure so callers such as scan-only workflows can proceed with a nil Scraper.
 type ScraperConstructionError struct {
 	err error
 }
@@ -229,7 +211,6 @@ func NewScraperConstructionError(err error) *ScraperConstructionError {
 	return &ScraperConstructionError{err: err}
 }
 
-// buildOrchestratorConfigs constructs PreviewConfig and ApplyConfig from domain configs.
 func buildOrchestratorConfigs(cfg *config.Config, dcs domainConfigs, fs afero.Fs, fileMatcher matcher.MatcherInterface, sharedEngine *template.Engine) (PreviewConfig, ApplyConfig) {
 	previewCfg := PreviewConfig{
 		PathCfg: PreviewPathConfig{
@@ -263,17 +244,13 @@ func NewFactoryConfigFromRepos(cfg *config.Config, registry ScraperResolver, rep
 		return workflowFactoryConfig{Repositories: repos}, fmt.Errorf("NewFactoryConfigFromRepos: cfg and registry must not be nil")
 	}
 
-	// Step 1: Extract narrow configs from monolith.
 	dcs := extractDomainConfigs(cfg)
 
-	// Step 2: Build download HTTP client config.
 	downloadHTTPCfg := buildDownloadHTTPCfg(cfg, dcs.downloadCfg, dcs.scrapeCfg, registry)
 
-	// Step 3: Construct shared infrastructure.
 	fs := afero.NewOsFs()
 	sharedEngine := template.NewEngine()
 
-	// Step 4: Construct domain objects via named steps.
 	fileMatcher, err := buildMatcher(dcs.matchCfg)
 	if err != nil {
 		return workflowFactoryConfig{}, err
@@ -311,7 +288,6 @@ func NewFactoryConfigFromRepos(cfg *config.Config, registry ScraperResolver, rep
 	}
 
 	if scraperErr != nil {
-		// Return assembled non-scraper deps so scan-only workflows remain usable.
 		baseFC.Scraper = nil
 		baseFC.Aggregator = nil
 		return baseFC, NewScraperConstructionError(fmt.Errorf("scraper construction failed: %w", scraperErr))
@@ -330,10 +306,7 @@ func isNilScraperResolver(r ScraperResolver) bool {
 	return v.Kind() == reflect.Pointer && v.IsNil()
 }
 
-// NewWorkflowFactoryFromRepos builds the shared factory from application
-// settings. A scraper-only construction failure is returned alongside a
-// usable factory so callers can diagnose it and still offer scan-only work.
-// Other failures leave no factory.
+// NewWorkflowFactoryFromRepos builds the shared factory from application settings.
 func NewWorkflowFactoryFromRepos(cfg *config.Config, registry ScraperResolver, repos database.Repositories) (*WorkflowFactory, error) {
 	fc, configErr := NewFactoryConfigFromRepos(cfg, registry, repos)
 	var scraperErr *ScraperConstructionError
@@ -344,9 +317,7 @@ func NewWorkflowFactoryFromRepos(cfg *config.Config, registry ScraperResolver, r
 	return factory, errors.Join(configErr, factoryErr)
 }
 
-// NewStrictWorkflowFactoryFromRepos builds a factory only if configuration
-// and factory construction both succeed. Unlike NewWorkflowFactoryFromRepos,
-// it rejects partial configuration and returns the first error unchanged.
+// NewStrictWorkflowFactoryFromRepos builds a factory only if configuration and factory construction both succeed.
 func NewStrictWorkflowFactoryFromRepos(cfg *config.Config, registry ScraperResolver, repos database.Repositories) (*WorkflowFactory, error) {
 	fc, err := NewFactoryConfigFromRepos(cfg, registry, repos)
 	if err != nil {
@@ -355,9 +326,7 @@ func NewStrictWorkflowFactoryFromRepos(cfg *config.Config, registry ScraperResol
 	return NewWorkflowFactory(fc)
 }
 
-// NewScrapeOnlyWorkflowFromRepos builds a strict repo-backed factory and its
-// scrape-only workflow. The successful config producer supplies both the
-// matcher and scraper; generic factories still validate their inputs.
+// NewScrapeOnlyWorkflowFromRepos builds a strict repo-backed factory and its scrape-only workflow.
 func NewScrapeOnlyWorkflowFromRepos(cfg *config.Config, registry ScraperResolver, repos database.Repositories) (*WorkflowFactory, WorkflowInterface, error) {
 	fc, err := NewFactoryConfigFromRepos(cfg, registry, repos)
 	if err != nil {
@@ -367,9 +336,7 @@ func NewScrapeOnlyWorkflowFromRepos(cfg *config.Config, registry ScraperResolver
 	return factory, factory.buildScrapeOnlyWorkflow(), nil
 }
 
-// WorkflowFactory caches the shared read-only dependency graph and creates
-// per-call Workflow instances (only RevertLog varies per jobID).
-// Replacement caches can be refreshed in-place via ReloadReplacementCaches.
+// WorkflowFactory caches the shared read-only dependency graph and creates per-call Workflow instances (only RevertLog varies per jobID).
 type WorkflowFactory struct {
 	fc workflowFactoryConfig
 
@@ -380,7 +347,6 @@ type WorkflowFactory struct {
 }
 
 // NewWorkflowFactory builds a WorkflowFactory supporting all workflow modes.
-// Only Matcher is required; missing optional deps use no-op placeholders validated per mode.
 func NewWorkflowFactory(fc workflowFactoryConfig) (*WorkflowFactory, error) {
 	if fc.Matcher == nil {
 		return nil, fmt.Errorf("dependencies: matcher must not be nil")
@@ -507,8 +473,7 @@ func (f *WorkflowFactory) MaxFilesPerScan() int {
 	return f.fc.MaxFilesPerScan
 }
 
-// ReloadReplacementCaches refreshes the aggregator's genre, word, and alias
-// caches atomically without rebuilding the factory.
+// ReloadReplacementCaches refreshes the aggregator's genre, word, and alias caches atomically without rebuilding the factory.
 func (f *WorkflowFactory) ReloadReplacementCaches(ctx context.Context) {
 	if f == nil || f.fc.Aggregator == nil {
 		return
@@ -516,8 +481,7 @@ func (f *WorkflowFactory) ReloadReplacementCaches(ctx context.Context) {
 	f.fc.Aggregator.ReloadReplacementCaches(ctx)
 }
 
-// RenderDisplayTitle renders the configured display_title template for movie
-// without mutating it.
+// RenderDisplayTitle renders the configured display_title template for movie without mutating it.
 func (f *WorkflowFactory) RenderDisplayTitle(ctx context.Context, movie *models.Movie) string {
 	if f == nil || movie == nil {
 		return ""
