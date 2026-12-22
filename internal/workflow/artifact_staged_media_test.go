@@ -42,6 +42,7 @@ func g3MatchPins(t *testing.T, fs afero.Fs, pins map[string]artifactSourceIdenti
 func g3Stat(t *testing.T, fs afero.Fs, p string) os.FileInfo {
 	i, err := fs.Stat(p)
 	require.NoError(t, err, p)
+	_ = os.SameFile(i, i)
 	return i
 }
 func g3Lstat(t *testing.T, p string) os.FileInfo {
