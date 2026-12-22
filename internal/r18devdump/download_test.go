@@ -123,6 +123,17 @@ func TestDownload_BasicAndErrorCases(t *testing.T) {
 	assert.Equal(t, "https://mirror.example.com/dump.sql.gz", DumpURLOverride())
 }
 
+func downloadAndRead(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	var received bytes.Buffer
+	_, err := Download(context.Background(), srv.Client(), "", "", nil, func(r io.Reader, _ DownloadResult) error {
+		_, err := io.Copy(&received, r)
+		return err
+	})
+	require.NoError(t, err)
+	return received.String()
+}
+
 func TestDownload_ResumeScenarios(t *testing.T) {
 	gz := gzipped(t, oneRowDump)
 	half := len(gz) / 2
@@ -156,10 +167,8 @@ func TestDownload_ResumeScenarios(t *testing.T) {
 			gotIfRange.Store(r.Header.Get("If-Range"))
 			serveRangeTail(w, r, gz)
 		})
-		require.NoError(t, func() error {
-			_, e := Download(context.Background(), srv.Client(), "", "", nil, discardImport)
-			return e
-		}())
+		_, err := Download(context.Background(), srv.Client(), "", "", nil, discardImport)
+		require.NoError(t, err)
 		assert.Equal(t, lastMod, gotIfRange.Load())
 	})
 
@@ -176,14 +185,8 @@ func TestDownload_ResumeScenarios(t *testing.T) {
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", len(gz)))
 			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 		})
-		var received bytes.Buffer
-		_, err := Download(context.Background(), srv.Client(), "", "", nil, func(r io.Reader, _ DownloadResult) error {
-			_, err := io.Copy(&received, r)
-			return err
-		})
-		require.NoError(t, err)
+		assert.Equal(t, oneRowDump, downloadAndRead(t, srv))
 		assert.True(t, sawRange.Load())
-		assert.Equal(t, oneRowDump, received.String())
 	})
 
 	t.Run("unknown length truncation via 416 then resume", func(t *testing.T) {
@@ -202,13 +205,7 @@ func TestDownload_ResumeScenarios(t *testing.T) {
 			}
 			serveRangeTail(w, r, gz)
 		})
-		var received bytes.Buffer
-		_, err := Download(context.Background(), srv.Client(), "", "", nil, func(r io.Reader, _ DownloadResult) error {
-			_, err := io.Copy(&received, r)
-			return err
-		})
-		require.NoError(t, err)
-		assert.Equal(t, oneRowDump, received.String())
+		assert.Equal(t, oneRowDump, downloadAndRead(t, srv))
 	})
 
 	t.Run("refused without validator", func(t *testing.T) {

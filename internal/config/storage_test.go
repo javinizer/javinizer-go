@@ -617,89 +617,21 @@ func TestConfigLocksAndRetries(t *testing.T) {
 	})
 }
 
-type saveProtocolFs struct {
-	afero.Fs
-	target, phase   string
-	failure         error
-	trace           []string
-	stages, removed []string
-	renames         [][2]string
-}
-
-func (fs *saveProtocolFs) OpenFile(name string, flags int, mode os.FileMode) (afero.File, error) {
-	f, err := fs.Fs.OpenFile(name, flags, mode)
-	if err != nil {
-		return nil, err
-	}
-	if filepath.Dir(name) == filepath.Dir(fs.target) && strings.HasPrefix(filepath.Base(name), "."+filepath.Base(fs.target)+".tmp-") && flags&(os.O_CREATE|os.O_EXCL) == os.O_CREATE|os.O_EXCL {
-		fs.stages = append(fs.stages, name)
-		return &saveProtocolFile{File: f, owner: fs}, nil
-	}
-	return f, nil
-}
-func (fs *saveProtocolFs) Remove(n string) error {
-	fs.removed = append(fs.removed, n)
-	return fs.Fs.Remove(n)
-}
-func (fs *saveProtocolFs) Rename(o, n string) error {
-	fs.renames = append(fs.renames, [2]string{o, n})
-	return fs.Fs.Rename(o, n)
-}
-
-type saveProtocolFile struct {
-	afero.File
-	owner *saveProtocolFs
-}
-
-func (f *saveProtocolFile) Write(p []byte) (int, error) {
-	f.owner.trace = append(f.owner.trace, "write")
-	if f.owner.phase == "write" {
-		n, err := f.File.Write(p[:len(p)/2])
-		if err != nil {
-			return n, err
-		}
-		return n, f.owner.failure
-	}
-	return f.File.Write(p)
-}
-func (f *saveProtocolFile) Sync() error {
-	f.owner.trace = append(f.owner.trace, "sync")
-	if f.owner.phase == "sync" {
-		return f.owner.failure
-	}
-	return f.File.Sync()
-}
-func (f *saveProtocolFile) Close() error {
-	f.owner.trace = append(f.owner.trace, "close")
-	if err := f.File.Close(); err != nil {
-		return err
-	}
-	if f.owner.phase == "close" {
-		return f.owner.failure
-	}
-	return nil
-}
-
-type writeCoreTraceFS struct {
-	afero.Fs
-	mutations []string
-}
-
-func (fs *writeCoreTraceFS) OpenFile(n string, fl int, m os.FileMode) (afero.File, error) {
-	fs.mutations = append(fs.mutations, "open-file")
-	return fs.Fs.OpenFile(n, fl, m)
-}
-func (fs *writeCoreTraceFS) MkdirAll(p string, m os.FileMode) error {
-	fs.mutations = append(fs.mutations, "mkdir-all")
-	return fs.Fs.MkdirAll(p, m)
-}
-func (fs *writeCoreTraceFS) Remove(p string) error {
-	fs.mutations = append(fs.mutations, "remove")
-	return fs.Fs.Remove(p)
-}
-func (fs *writeCoreTraceFS) Rename(o, n string) error {
-	fs.mutations = append(fs.mutations, "rename")
-	return fs.Fs.Rename(o, n)
+func newWriteCoreTraceFS(base afero.Fs) (*hookFS, *[]string) {
+	var mutations []string
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(n string, fl int, m os.FileMode) (afero.File, error) {
+			mutations = append(mutations, "open-file")
+			return base.OpenFile(n, fl, m)
+		},
+		onMkdirAll: func(p string, m os.FileMode) error {
+			mutations = append(mutations, "mkdir-all")
+			return base.MkdirAll(p, m)
+		},
+		onRemove: func(p string) error { mutations = append(mutations, "remove"); return base.Remove(p) },
+		onRename: func(o, n string) error { mutations = append(mutations, "rename"); return base.Rename(o, n) },
+	}, &mutations
 }
 
 type writeCoreEncoder struct {
@@ -731,12 +663,57 @@ func TestSaveProtocolAndWriteCoreContracts(t *testing.T) {
 			before := saveProtocolIdentitySnapshot(t, path)
 			cfg.Server.Port++
 			cause := errors.New("storage handle unavailable")
-			fs := &saveProtocolFs{Fs: afero.NewOsFs(), target: path, phase: phase, failure: cause}
+			var stages, removed []string
+			var renames [][2]string
+			base := afero.NewOsFs()
+			fs := &hookFS{
+				Fs: base,
+				onOpenFile: func(name string, flags int, mode os.FileMode) (afero.File, error) {
+					f, err := base.OpenFile(name, flags, mode)
+					if err != nil {
+						return nil, err
+					}
+					if filepath.Dir(name) == filepath.Dir(path) && strings.HasPrefix(filepath.Base(name), "."+filepath.Base(path)+".tmp-") && flags&(os.O_CREATE|os.O_EXCL) == os.O_CREATE|os.O_EXCL {
+						stages = append(stages, name)
+						return &hookFile{
+							File: f,
+							onWrite: func(p []byte) (int, error) {
+								if phase == "write" {
+									n, err := f.Write(p[:len(p)/2])
+									if err != nil {
+										return n, err
+									}
+									return n, cause
+								}
+								return f.Write(p)
+							},
+							onSync: func() error {
+								if phase == "sync" {
+									return cause
+								}
+								return f.Sync()
+							},
+							onClose: func() error {
+								if err := f.Close(); err != nil {
+									return err
+								}
+								if phase == "close" {
+									return cause
+								}
+								return nil
+							},
+						}, nil
+					}
+					return f, nil
+				},
+				onRemove: func(n string) error { removed = append(removed, n); return base.Remove(n) },
+				onRename: func(o, n string) error { renames = append(renames, [2]string{o, n}); return base.Rename(o, n) },
+			}
 			err := NewConfigStorage(fs, nil).Save(cfg, path)
 			require.ErrorIs(t, err, cause)
 			require.EqualError(t, err, "failed to write config file: failed to "+phase+" temp config file: "+cause.Error())
-			assert.Equal(t, fs.stages, fs.removed)
-			assert.Empty(t, fs.renames)
+			assert.Equal(t, stages, removed)
+			assert.Empty(t, renames)
 			got, _ := os.ReadFile(path)
 			assert.Equal(t, orig, got)
 			assert.True(t, os.SameFile(before, saveProtocolIdentitySnapshot(t, path)))
@@ -772,7 +749,7 @@ func TestSaveProtocolAndWriteCoreContracts(t *testing.T) {
 				if phase != "encode" {
 					enc.closeErr = closeCause
 				}
-				fs := &writeCoreTraceFS{Fs: afero.NewOsFs()}
+				fs, mutations := newWriteCoreTraceFS(afero.NewOsFs())
 				cs := NewConfigStorage(fs, nil)
 				unlock, err := cs.acquireLock(path)
 				require.NoError(t, err)
@@ -786,7 +763,7 @@ func TestSaveProtocolAndWriteCoreContracts(t *testing.T) {
 					require.ErrorIs(t, err, encodeCause)
 					require.NotErrorIs(t, err, closeCause)
 				}
-				require.Empty(t, fs.mutations)
+				require.Empty(t, *mutations)
 				assert.Equal(t, []string{"encode", "close"}, enc.calls)
 				if target == "mapping" {
 					assert.Equal(t, "retained", navigateToMapping(enc.doc, "unknown").Value)
@@ -796,14 +773,14 @@ func TestSaveProtocolAndWriteCoreContracts(t *testing.T) {
 	}
 
 	p := filepath.Join(t.TempDir(), "id.yaml")
-	fs := &writeCoreTraceFS{Fs: afero.NewOsFs()}
+	fs, mutations := newWriteCoreTraceFS(afero.NewOsFs())
 	cs := NewConfigStorage(fs, nil)
 	cfg := DefaultConfig(nil, nil)
 	require.NoError(t, cs.Save(cfg, p))
 	before := saveProtocolIdentitySnapshot(t, p)
-	fs.mutations = nil
+	*mutations = nil
 	require.NoError(t, cs.Save(cfg, p))
-	assert.Equal(t, []string{"mkdir-all"}, fs.mutations)
+	assert.Equal(t, []string{"mkdir-all"}, *mutations)
 	assert.True(t, os.SameFile(before, saveProtocolIdentitySnapshot(t, p)))
 	err := cs.writeConfigLocked(cfg, p, func(string) ([]byte, error) { t.Fatal("unexpected read"); return nil, nil }, func(*Config) (*yaml.Node, error) { return nil, errors.New("marshal err") }, defaultYAMLEncoderFactory)
 	assert.ErrorContains(t, err, "marshal err")

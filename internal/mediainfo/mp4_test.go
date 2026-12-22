@@ -269,68 +269,74 @@ func TestMP4Fallback_AndBoxParsers(t *testing.T) {
 		ts, dur := parseStts([]byte{0})
 		assert.Zero(t, uint64(ts)+dur)
 
-		mv0 := make([]byte, 100)
+		mv0, mv1 := make([]byte, 100), make([]byte, 120)
 		binary.BigEndian.PutUint32(mv0[12:16], 1000)
 		binary.BigEndian.PutUint32(mv0[16:20], 30000)
-		t0, d0 := parseMvhd(mv0)
-		assert.Equal(t, uint32(1000), t0)
-		assert.Equal(t, uint64(30000), d0)
-		mv1 := make([]byte, 120)
 		mv1[0] = 1
 		binary.BigEndian.PutUint32(mv1[20:24], 1000)
 		binary.BigEndian.PutUint64(mv1[24:32], 60000)
-		t1, d1 := parseMvhd(mv1)
-		assert.Equal(t, uint32(1000), t1)
-		assert.Equal(t, uint64(60000), d1)
-		ts0, du0 := parseMvhd(make([]byte, 50))
-		assert.Zero(t, uint64(ts0)+du0)
+		for _, tc := range []struct {
+			in   []byte
+			want uint64
+		}{{mv0, 30000}, {mv1, 60000}, {make([]byte, 50), 0}} {
+			gotTS, gotDur := parseMvhd(tc.in)
+			if tc.want == 0 {
+				assert.Zero(t, uint64(gotTS)+gotDur)
+			} else {
+				assert.Equal(t, uint32(1000), gotTS)
+				assert.Equal(t, tc.want, gotDur)
+			}
+		}
 
-		md0 := make([]byte, 24)
+		md0, md1 := make([]byte, 24), make([]byte, 40)
 		binary.BigEndian.PutUint32(md0[12:16], 24000)
 		binary.BigEndian.PutUint32(md0[16:20], 72000)
-		mt0, mdu0 := parseMdhd(md0)
-		assert.Equal(t, uint32(24000), mt0)
-		assert.Equal(t, uint64(72000), mdu0)
-		md1 := make([]byte, 40)
 		md1[0] = 1
 		binary.BigEndian.PutUint32(md1[20:24], 24000)
 		binary.BigEndian.PutUint64(md1[24:32], 144000)
-		mt1, mdu1 := parseMdhd(md1)
-		assert.Equal(t, uint32(24000), mt1)
-		assert.Equal(t, uint64(144000), mdu1)
-		ms, mds := parseMdhd([]byte{0, 1})
-		assert.Zero(t, uint64(ms)+mds)
-		ms, mds = parseMdhd(make([]byte, 24))
-		assert.Zero(t, uint64(ms)+mds)
-		md1[0] = 1
-		ms2, mds2 := parseMdhd(md1[:24])
-		assert.Zero(t, uint64(ms2)+mds2)
+		for _, tc := range []struct {
+			in   []byte
+			want uint64
+		}{{md0, 72000}, {md1, 144000}, {[]byte{0, 1}, 0}, {make([]byte, 24), 0}, {md1[:24], 0}} {
+			gotTS, gotDur := parseMdhd(tc.in)
+			if tc.want == 0 {
+				assert.Zero(t, uint64(gotTS)+gotDur)
+			} else {
+				assert.Equal(t, uint32(24000), gotTS)
+				assert.Equal(t, tc.want, gotDur)
+			}
+		}
 
-		assert.Equal(t, "vide", parseHdlr(hdlrBox("vide")[8:]))
-		assert.Equal(t, "soun", parseHdlr(hdlrBox("soun")[8:]))
-		assert.Equal(t, "", parseHdlr([]byte{0, 1}))
+		for _, tc := range []struct {
+			in   []byte
+			want string
+		}{{hdlrBox("vide")[8:], "vide"}, {hdlrBox("soun")[8:], "soun"}, {[]byte{0, 1}, ""}} {
+			assert.Equal(t, tc.want, parseHdlr(tc.in))
+		}
 
-		c, w, h := parseStsdVideo([]byte{0, 0, 0})
-		assert.Equal(t, "", c)
-		assert.Zero(t, w+h)
 		sv := make([]byte, 42)
 		binary.BigEndian.PutUint32(sv[4:8], 1)
 		copy(sv[12:16], "avc1")
-		c, w, h = parseStsdVideo(sv)
-		assert.Equal(t, "avc1", c)
-		assert.Zero(t, w+h)
+		for _, tc := range []struct {
+			in   []byte
+			want string
+		}{{[]byte{0, 0, 0}, ""}, {sv, "avc1"}} {
+			c, w, h := parseStsdVideo(tc.in)
+			assert.Equal(t, tc.want, c)
+			assert.Zero(t, w+h)
+		}
+
 		sa := make([]byte, 40)
 		binary.BigEndian.PutUint32(sa[4:8], 1)
 		copy(sa[12:16], "mp4a")
-		ac, ch, sr := parseStsdAudio(sa)
-		assert.Equal(t, "mp4a", ac)
-		assert.Zero(t, ch+sr)
-		ac, ch, sr = parseStsdAudio(make([]byte, 8))
-		assert.Equal(t, "", ac)
-		assert.Zero(t, ch+sr)
-		ac, ch, sr = parseStsdAudio([]byte{0, 0, 0, 0, 0, 0, 0, 1})
-		assert.Equal(t, "", ac)
-		assert.Zero(t, ch+sr)
+		for _, tc := range []struct {
+			in   []byte
+			want string
+		}{{sa, "mp4a"}, {make([]byte, 8), ""}, {[]byte{0, 0, 0, 0, 0, 0, 0, 1}, ""}} {
+			ac, ch, sr := parseStsdAudio(tc.in)
+			assert.Equal(t, tc.want, ac)
+			assert.Zero(t, ch+sr)
+		}
 	})
 
 	t.Run("readBox and skipBox boundaries", func(t *testing.T) {

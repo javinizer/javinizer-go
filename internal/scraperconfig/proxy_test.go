@@ -17,6 +17,30 @@ func seedProxyConfig() ProxyConfig {
 	}
 }
 
+func assertProfiles(t *testing.T, p ProxyConfig, wantKeys, notKeys []string, wantURL map[string]string) {
+	t.Helper()
+	for _, k := range wantKeys {
+		assert.Contains(t, p.Profiles, k)
+	}
+	for _, k := range notKeys {
+		assert.NotContains(t, p.Profiles, k)
+	}
+	for k, u := range wantURL {
+		assert.Equal(t, u, p.Profiles[k].URL)
+	}
+}
+
+func assertProxyErrUnchanged(t *testing.T, wantSub string, unmarshal func(*ProxyConfig) error) {
+	t.Helper()
+	p := seedProxyConfig()
+	err := unmarshal(&p)
+	require.Error(t, err)
+	if wantSub != "" {
+		assert.Contains(t, err.Error(), wantSub)
+	}
+	assert.Equal(t, seedProxyConfig(), p)
+}
+
 func TestProxyConfig_UnmarshalYAML(t *testing.T) {
 	t.Parallel()
 
@@ -61,15 +85,7 @@ func TestProxyConfig_UnmarshalYAML(t *testing.T) {
 				p = *seeded()
 			}
 			require.NoError(t, yaml.Unmarshal([]byte(tc.input), &p))
-			for _, k := range tc.wantKeys {
-				assert.Contains(t, p.Profiles, k)
-			}
-			for _, k := range tc.notKeys {
-				assert.NotContains(t, p.Profiles, k)
-			}
-			for k, u := range tc.wantURL {
-				assert.Equal(t, u, p.Profiles[k].URL)
-			}
+			assertProfiles(t, p, tc.wantKeys, tc.notKeys, tc.wantURL)
 			if tc.wantEn != nil {
 				assert.Equal(t, *tc.wantEn, p.Enabled)
 			}
@@ -92,13 +108,7 @@ func TestProxyConfig_UnmarshalYAML(t *testing.T) {
 	} {
 		t.Run("err_"+tc.name, func(t *testing.T) {
 			t.Parallel()
-			p := seedProxyConfig()
-			err := yaml.Unmarshal([]byte(tc.input), &p)
-			require.Error(t, err)
-			if tc.wantSub != "" {
-				assert.Contains(t, err.Error(), tc.wantSub)
-			}
-			assert.Equal(t, seedProxyConfig(), p)
+			assertProxyErrUnchanged(t, tc.wantSub, func(p *ProxyConfig) error { return yaml.Unmarshal([]byte(tc.input), p) })
 		})
 	}
 }
@@ -192,15 +202,7 @@ func TestProxyConfig_UnmarshalJSON(t *testing.T) {
 			p := ProxyConfig{Enabled: true, Profile: "seed", DefaultProfile: "seed-default", Profiles: tc.seed}
 			require.NoError(t, json.Unmarshal([]byte(tc.input), &p))
 			assert.Equal(t, "seed", p.Profile)
-			for _, k := range tc.wantKeys {
-				assert.Contains(t, p.Profiles, k)
-			}
-			for _, k := range tc.notKeys {
-				assert.NotContains(t, p.Profiles, k)
-			}
-			for k, u := range tc.wantURL {
-				assert.Equal(t, u, p.Profiles[k].URL)
-			}
+			assertProfiles(t, p, tc.wantKeys, tc.notKeys, tc.wantURL)
 		})
 	}
 
@@ -216,13 +218,7 @@ func TestProxyConfig_UnmarshalJSON(t *testing.T) {
 	} {
 		t.Run("err_"+tc.name, func(t *testing.T) {
 			t.Parallel()
-			p := seedProxyConfig()
-			err := (&p).UnmarshalJSON([]byte(tc.input))
-			require.Error(t, err)
-			if tc.wantSub != "" {
-				assert.Contains(t, err.Error(), tc.wantSub)
-			}
-			assert.Equal(t, seedProxyConfig(), p)
+			assertProxyErrUnchanged(t, tc.wantSub, func(p *ProxyConfig) error { return p.UnmarshalJSON([]byte(tc.input)) })
 		})
 	}
 

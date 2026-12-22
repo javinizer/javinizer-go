@@ -189,13 +189,19 @@ func (rt *remasterRoundTripper) RoundTrip(req *http.Request) (*http.Response, er
 	return resp, nil
 }
 
+type dmmMockResp struct {
+	status int
+	body   string
+}
+
 type dmmSearchSuccessRoundTripper struct {
-	responses map[string]struct {
-		status int
-		body   string
-	}
+	responses map[string]dmmMockResp
 	mu        sync.Mutex
 	requested []string
+}
+
+func newDMMSearchRT(responses map[string]dmmMockResp) *dmmSearchSuccessRoundTripper {
+	return &dmmSearchSuccessRoundTripper{responses: responses}
 }
 
 func (rt *dmmSearchSuccessRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -221,4 +227,18 @@ func (rt *dmmTestTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		resp.Request = req
 	}
 	return resp, err
+}
+
+func TestExtractMP4AndRatingEdgeCases(t *testing.T) {
+	assert.Equal(t, "", extractMP4FromSnippet("no url here", `"'`))
+	assert.Equal(t, "", extractMP4FromSnippet("https://example.com/no-stop-char.mp4", `"'`))
+	assert.Equal(t, "", extractMP4FromSnippet(`"https://example.com/not-video.jpg"`, `"`))
+	assert.Equal(t, "https://example.com/sample.mp4", extractMP4FromSnippet(`"https:\/\/example.com\/sample.mp4"`, `"`))
+	doc := boundaryDocument(t, `<html><head><script type="application/ld+json">{"aggregateRating":{"ratingValue":"4.5","ratingCount":200}}</script></head></html>`)
+	rating, votes := (&scraper{}).extractRatingNewSite(doc)
+	assert.Equal(t, 0.0, rating)
+	assert.Equal(t, 200, votes)
+	res := &models.ScraperResult{}
+	(&scraper{}).extractIdentifiers(res, doc, "https://www.dmm.co.jp/no-cid/", false)
+	assert.Empty(t, res.ContentID)
 }
