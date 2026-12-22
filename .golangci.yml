@@ -66,9 +66,6 @@ linters:
     paths:
       - web/frontend/node_modules/
     rules:
-      - path: internal/r18devdump/content_id_prefixes\.go
-        linters:
-          - goconst
       - path: internal/api/auth/session\.go
         linters:
           - gosec
@@ -257,9 +254,6 @@ linters:
       - path: internal/scraper/r18dev/r18dev\.go
         linters:
           - unparam
-      - path: internal/r18devdump/content_id_prefixes\.go
-        linters:
-          - misspell
       - path: internal/tui/update\.go
         linters:
           - unparam
