@@ -561,20 +561,23 @@ func TestMovieRepository_CreditsOrderDisplayTitleAndPersistence(t *testing.T) {
 			db := openTestDB(t)
 			a, g := models.Actress{DMMID: 879001, LastName: "C", FirstName: "P", Verified: true, Origin: ActressOriginUser}, models.Genre{Name: "OG"}
 			mustCreate(t, db, &a, &g)
-			mustCreate(t, db, &models.Movie{ContentID: "persist", ID: "PERSIST", Title: "O", Actresses: []models.Actress{a}, Genres: []models.Genre{g}})
+			mustCreate(t, db, &models.Movie{ContentID: "persist", ID: "PERSIST", Title: "O", Actresses: []models.Actress{a}, Genres: []models.Genre{g}}, &models.Movie{ContentID: "other", ID: "OTHER", Title: "Keep"})
+			before := dbSnapshot(t, db)
 			in := &models.Movie{ContentID: "persist", ID: "PERSIST", Title: "U", Genres: []models.Genre{{Name: "NG"}}, Actresses: []models.Actress{a}, Credits: []models.MovieCredit{{ActressID: a.ID, CreditedName: "NS", Source: "t", Origin: "scrape", Scraped: a}}}
 			if tc.prep != nil {
 				tc.prep(in)
 			}
 			fired := false
-			registerTableCallbackAt(t, db, "query", "", true, func(tx *gorm.DB) {
+			rem := registerTableCallbackAt(t, db, "query", "", true, func(tx *gorm.DB) {
 				if !fired && tx.Error == nil && tc.match(tx) {
 					fired = true
 					_ = tx.AddError(errors.New("mp read fail"))
 				}
 			})
 			_, err := creditUpserter(db).UpsertWithTranslations(ctx, in, []models.GenreTranslationData{{GenreIndex: 0, Language: "en"}}, []models.ActressTranslationData{{ActressIndex: 0, Language: "en"}})
+			rem()
 			require.ErrorContains(t, err, tc.want, tc.name)
+			assert.Equal(t, before, dbSnapshot(t, db), tc.name)
 		}
 		for _, tc := range []struct {
 			name string
@@ -922,12 +925,22 @@ func TestMovieRepository_CreditsOrderDisplayTitleAndPersistence(t *testing.T) {
 		require.NoError(t, db.Create(&movies).Error)
 		require.NoError(t, db.Create(&credits).Error)
 		repo := NewMovieRepository(db)
+		cids := make([]string, 0, len(movies)+1)
+		ids := make([]string, 0, len(movies)+1)
+		for _, m := range movies {
+			cids = append(cids, m.ContentID)
+			ids = append(ids, m.ID)
+		}
+		cids = append(cids, movies[0].ContentID)
+		ids = append(ids, movies[0].ID)
 		var q atomic.Int64
 		rem := registerTableCallbackAt(t, db, "query", "", true, func(*gorm.DB) { q.Add(1) })
-		proj, err := repo.FindAuthoritativeProjections(ctx, []string{movies[0].ContentID, movies[0].ContentID}, []string{movies[0].ID, movies[0].ID})
+		proj, err := repo.FindAuthoritativeProjections(ctx, cids, ids)
 		rem()
 		require.NoError(t, err)
 		require.EqualValues(t, 3, q.Load())
+		require.Len(t, proj.ByContentID, len(movies))
+		require.Len(t, proj.ByCanonicalID, len(movies))
 		require.Len(t, proj.ByContentID[movies[0].ContentID].Credits, 2)
 		empty, err := repo.FindAuthoritativeProjections(ctx, nil, nil)
 		require.NoError(t, err)
