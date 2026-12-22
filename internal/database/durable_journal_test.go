@@ -46,7 +46,6 @@ func (c *testDurableJournalConnection) setSynchronous(ctx context.Context, mode 
 	return nil
 }
 func (c *testDurableJournalConnection) discard() error { c.discards++; return c.errorDiscard }
-
 func TestDurableJournalPragmaBoundaries(t *testing.T) {
 	for _, prior := range []int{0, 1, 2, 3} {
 		c := &testDurableJournalConnection{mode: "wal", sync: prior}
@@ -139,8 +138,6 @@ func TestDurableJournalNativePinnedRestoreAndErrors(t *testing.T) {
 			if kind == "commit" {
 				require.NoError(t, err)
 			} else if kind == "canceled-commit" {
-				// Cancellation may race a completed COMMIT. Either result must
-				// release the transaction and restore the exact pooled setting.
 				if err != nil {
 					require.ErrorIs(t, err, context.Canceled)
 				}

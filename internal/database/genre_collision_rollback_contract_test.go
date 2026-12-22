@@ -11,9 +11,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// This is caller-configured repository composition, not the application's
-// default error-translation setting or a simulated concurrent insertion.
-// Both facades use the real, normally initialized and migrated SQLite pool.
 func TestMovieGenreCollisionRollsBackWithTranslatedErrors(t *testing.T) {
 	db, err := database.New(&database.Config{Type: "sqlite", DSN: filepath.Join(t.TempDir(), "catalog.db"), LogLevel: "silent"})
 	require.NoError(t, err)
@@ -27,8 +24,6 @@ func TestMovieGenreCollisionRollsBackWithTranslatedErrors(t *testing.T) {
 	require.NoError(t, err)
 	require.NotSame(t, originalConfig, facade.Config)
 	require.True(t, facade.Config.TranslateError)
-	// The original DB owns the shared pool; closing the facade separately would
-	// close the same pool twice. Its lifetime is bounded by this test's cleanup.
 	translated := database.NewMovieRepository(&database.DB{DB: facade})
 	ordinary := database.NewMovieRepository(db)
 	existing, err := db.Repositories().GenreRepo.FindOrCreate(t.Context(), "Existing owner")
@@ -55,15 +50,11 @@ func TestMovieGenreCollisionRollsBackWithTranslatedErrors(t *testing.T) {
 	require.ErrorIs(t, err, gorm.ErrDuplicatedKey)
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 	require.EqualError(t, err, "ensure genres for movie collision: create duplicate key, then reload also failed: create=duplicated key not allowed, reload=record not found")
-	// Input hydration is allowed. A generated ID proves the earlier genre insert
-	// succeeded before the collision, while the durable snapshot proves rollback.
 	require.NotZero(t, proposed.Genres[0].ID)
 	require.NotEqual(t, existing.ID, proposed.Genres[0].ID)
 	require.Equal(t, before, snapshot())
 	require.Same(t, originalConfig, db.Config)
 	require.False(t, db.Config.TranslateError)
-
-	// Retry a fresh corrected request, without carrying rollback-generated IDs.
 	retry := &models.Movie{ContentID: "collision", ID: "COLLISION-001", Title: "Proposed", Genres: []models.Genre{
 		{Name: "Created before collision"}, {Name: "Different identity"},
 	}}

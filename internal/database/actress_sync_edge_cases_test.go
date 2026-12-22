@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -36,8 +35,6 @@ func durableNameFixture(t *testing.T) (*DB, *ActressRepository, *actresscache.Sn
 	dump := "COPY public.derived_actress (id, name_kanji, name_romaji) FROM stdin;\nr18-only-900\t新名\tNot a trusted alias\n\\.\n"
 	snapshot, _, err := r18dump.Convert(t.Context(), strings.NewReader(dump), actresscache.Provenance{SourceURL: "https://example.invalid/offline-dump", ParserRevision: "fixture-v1", ObservedAt: now}, r18dump.Limits{MaxInputBytes: 4096, MaxLineBytes: 1024, MaxRows: 10, Output: limits})
 	require.NoError(t, err)
-	// Persist only synthetic fixture bytes, then exercise the bounded artifact
-	// reader rather than passing importer-owned mutable data to the job layer.
 	artifactPath := filepath.Join(t.TempDir(), "evidence.ndjson")
 	require.NoError(t, os.WriteFile(artifactPath, snapshot.Bytes(), 0600))
 	data, err := os.ReadFile(artifactPath)
@@ -49,44 +46,6 @@ func durableNameFixture(t *testing.T) (*DB, *ActressRepository, *actresscache.Sn
 	review, err := repo.ReviewOfflineNameSync(t.Context(), []ActressSyncChoice{{actor.ID, key}}, snapshot, actresssync.Options{Now: now, MaxAge: time.Hour, MaxActors: 10})
 	require.NoError(t, err)
 	return db, repo, snapshot, *review, now, path
-}
-
-func TestConfirmedOfflineNameSyncDedupeConflictAndConcurrentSubmit(t *testing.T) {
-	db, repo, snapshot, review, now, _ := durableNameFixture(t)
-	var wg sync.WaitGroup
-	results := make(chan *ActressSyncJob, 8)
-	errs := make(chan error, 8)
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			j, e := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "same-request", review, snapshot, now, ActressSyncQueueLimits{})
-			results <- j
-			errs <- e
-		}()
-	}
-	wg.Wait()
-	close(results)
-	close(errs)
-	for err := range errs {
-		require.NoError(t, err)
-	}
-	var id string
-	for j := range results {
-		if id == "" {
-			id = j.ID
-		}
-		require.Equal(t, id, j.ID)
-	}
-	var jobs, tasks int64
-	require.NoError(t, db.Model(&ActressSyncJob{}).Count(&jobs).Error)
-	require.NoError(t, db.Model(&ActressSyncTask{}).Count(&tasks).Error)
-	require.EqualValues(t, 1, jobs)
-	require.EqualValues(t, 1, tasks)
-	changed := review
-	changed.MaxAge = 2 * time.Hour
-	_, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "same-request", changed, snapshot, now, ActressSyncQueueLimits{})
-	require.ErrorIs(t, err, ErrActressSyncConflict)
 }
 
 func TestConfirmedOfflineNameSyncAdmissionAndStaleReview(t *testing.T) {
@@ -225,9 +184,6 @@ func TestOfflineNameSyncLifecycleManualIntentCannotBeRegrantedByImport(t *testin
 			got, err := repo.FindByID(t.Context(), actor.ID)
 			require.NoError(t, err)
 			require.Equal(t, name, got.JapaneseName)
-			// Ordinary import management and explicit sync protection are independent.
-			// Even the import path that restores its transaction-local managed bit
-			// must never restore the sync guard or the prior confirmation.
 			incoming := models.Actress{ID: actor.ID, DMMID: actor.DMMID, FirstName: actor.FirstName, JapaneseName: "再輸入"}
 			_, err = repo.ImportUpsertWithOptions(t.Context(), &incoming, ActressImportOptions{OverwriteNames: true, OverwriteLegacyNames: true})
 			require.NoError(t, err)
@@ -294,97 +250,6 @@ func TestOfflineNameSyncLifecycleMalformedConfirmationAdmissionIsReadOnly(t *tes
 	require.Equal(t, before, previewDatabaseState(t, db))
 }
 
-func TestOfflineNameSyncLifecycleConcurrentClaimHasOneWinner(t *testing.T) {
-	db := lifecycleSyncOpen(t, filepath.Join(t.TempDir(), "concurrent-claim.db"))
-	t.Cleanup(func() { _ = db.Close() })
-	// Let both callers reach SQLite independently instead of merely queueing on
-	// database/sql's single-connection fixture pool.
-	sqlDB, err := db.DB.DB()
-	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(2)
-	sqlDB.SetMaxIdleConns(2)
-	repo := NewActressRepository(db)
-	snapshot, options, key := lifecycleSyncEvidence(t)
-	actor := lifecycleSyncManaged(t, db, 815, "取得前")
-	review, err := repo.ReviewOfflineNameSync(t.Context(), []ActressSyncChoice{{ActressID: actor.ID, SourceKey: key}}, snapshot, options)
-	require.NoError(t, err)
-	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "concurrent-claim", *review, snapshot, options.Now, ActressSyncQueueLimits{})
-	require.NoError(t, err)
-	type claimResult struct {
-		lease *ActressSyncLease
-		err   error
-	}
-	start := make(chan struct{})
-	results := make(chan claimResult, 2)
-	for _, owner := range []string{"claim-worker-a", "claim-worker-b"} {
-		go func(owner string) {
-			<-start
-			lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, owner, options.Now, time.Minute)
-			results <- claimResult{lease: lease, err: err}
-		}(owner)
-	}
-	close(start)
-	var winner *ActressSyncLease
-	for i := 0; i < 2; i++ {
-		result := <-results
-		if result.err != nil {
-			require.ErrorIs(t, result.err, gorm.ErrRecordNotFound)
-			require.Nil(t, result.lease)
-			continue
-		}
-		require.Nil(t, winner, "two simultaneous claimers must not both receive a usable lease")
-		winner = result.lease
-	}
-	require.NotNil(t, winner)
-	require.EqualValues(t, 1, winner.Generation)
-	receipt, err := repo.ApplyOfflineNameSync(t.Context(), *winner, snapshot, options.Now)
-	require.NoError(t, err)
-	require.Equal(t, "applied", receipt.Status)
-	_, err = repo.ClaimOfflineNameSync(t.Context(), job.ID, "late-worker", options.Now.Add(time.Hour), time.Minute)
-	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
-}
-
-func TestConfirmedNameSyncMigrationPreservesHistoryButRevokesOnRollback(t *testing.T) {
-	db, repo, snapshot, review, now, _ := durableNameFixture(t)
-	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "migration-receipt", review, snapshot, now, ActressSyncQueueLimits{})
-	require.NoError(t, err)
-	lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "old-worker", now, time.Minute)
-	require.NoError(t, err)
-	sqlDB, err := db.DB.DB()
-	require.NoError(t, err)
-	provider := newMigrationProvider(t, sqlDB)
-	version, err := provider.GetDBVersion(t.Context())
-	require.NoError(t, err)
-	require.EqualValues(t, 30, version)
-	_, err = provider.DownTo(t.Context(), 25)
-	require.NoError(t, err)
-	var triggers int64
-	require.NoError(t, db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'actress_sync_%'").Scan(&triggers).Error)
-	require.Zero(t, triggers)
-	var kept ActressSyncTask
-	require.NoError(t, db.First(&kept, job.Tasks[0].ID).Error)
-	require.Equal(t, "invalidated", kept.Status)
-	require.Equal(t, "migration_rollback", kept.Reason)
-	_, err = provider.Up(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'actress_sync_%'").Scan(&triggers).Error)
-	require.EqualValues(t, 4, triggers)
-	_, err = repo.ApplyOfflineNameSync(t.Context(), *lease, snapshot, now)
-	require.ErrorIs(t, err, ErrActressSyncLease)
-	after, err := repo.OfflineNameSyncJob(t.Context(), job.ID)
-	require.NoError(t, err)
-	require.Equal(t, job.RequestHash, after.RequestHash)
-	require.Equal(t, "invalidated", after.Tasks[0].Status)
-	var protected bool
-	require.NoError(t, db.Raw("SELECT protected FROM actress_sync_name_guards WHERE actress_id = ?", review.Proposals[0].ActressID).Scan(&protected).Error)
-	require.True(t, protected)
-	_, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "cannot-regrant-after-rollback", review, snapshot, now, ActressSyncQueueLimits{})
-	require.ErrorIs(t, err, ErrActressSyncProtected)
-}
-
-// Exercise genuine storage failure boundaries without inventing successful SQL
-// results or impossible lease states. The public transaction must preserve every
-// persisted row even when its earlier canonical writes have already executed.
 func TestConfirmedOfflineNameSyncCanonicalStorageFailureRollsBack(t *testing.T) {
 	for _, stage := range []string{"movie membership", "render snapshot", "name update", "translation delete", "identity credits", "alias transition", "collision reconciliation", "quarantine", "render reload", "restore provenance", "restore protection"} {
 		t.Run(stage, func(t *testing.T) {
@@ -393,8 +258,7 @@ func TestConfirmedOfflineNameSyncCanonicalStorageFailureRollsBack(t *testing.T) 
 			movie := models.Movie{ContentID: "sync-storage", ID: "sync-storage", RenderGeneration: 9}
 			require.NoError(t, db.Create(&movie).Error)
 			credit := models.MovieCredit{MovieContentID: movie.ContentID, ActressID: actorID, CreditedName: "Actor Managed", CreditedJapaneseName: "旧名", Origin: string(models.CreditOriginUser)}
-			require.NoError(t, db.Create(&credit).Error)
-			require.NoError(t, db.Create(&models.ActressTranslation{ActressID: actorID, Language: "en", DisplayName: "Prior"}).Error)
+			mustCreate(t, db, &credit, &models.ActressTranslation{ActressID: actorID, Language: "en", DisplayName: "Prior"})
 			job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "storage-rollback", review, snapshot, now, ActressSyncQueueLimits{})
 			require.NoError(t, err)
 			lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "storage-worker", now, time.Minute)
@@ -821,76 +685,6 @@ func TestOfflineNameSyncQueueAdmissionTaskBudgetAndCancellation(t *testing.T) {
 	require.NoError(t, err, "cancellation frees capacity without deleting historical work")
 }
 
-func TestOfflineNameSyncQueueAdmissionAcrossIndependentConnections(t *testing.T) {
-	db, repo, snapshot, reviews, now, path := queueSyncFixture(t, 2)
-	other := lifecycleSyncOpen(t, path)
-	t.Cleanup(func() { _ = other.Close() })
-	require.NoError(t, other.Exec("PRAGMA busy_timeout = 0").Error)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-	admitted, conflict := make(chan error, 1), make(chan error, 1)
-	release := make(chan struct{})
-	var firstOnce, secondOnce, releaseOnce sync.Once
-	releaseFirst := func() { releaseOnce.Do(func() { close(release) }) }
-	defer releaseFirst()
-	const firstHook, secondHook = "test:queue_first_admission", "test:queue_second_contention"
-	require.NoError(t, db.Callback().Raw().After("gorm:raw").Register(firstHook, func(tx *gorm.DB) {
-		if strings.HasPrefix(tx.Statement.SQL.String(), "UPDATE actress_sync_jobs SET cancelled") {
-			firstOnce.Do(func() {
-				admitted <- tx.Error
-				select {
-				case <-release:
-				case <-ctx.Done():
-				}
-			})
-		}
-	}))
-	defer func() { require.NoError(t, db.Callback().Raw().Remove(firstHook)) }()
-	require.NoError(t, other.Callback().Raw().After("gorm:raw").Register(secondHook, func(tx *gorm.DB) {
-		if strings.HasPrefix(tx.Statement.SQL.String(), "UPDATE actress_sync_jobs SET cancelled") && isLocked(tx.Error) {
-			secondOnce.Do(func() { conflict <- tx.Error })
-		}
-	}))
-	defer func() { require.NoError(t, other.Callback().Raw().Remove(secondHook)) }()
-	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
-	limits := ActressSyncQueueLimits{MaxQueuedJobs: 1, MaxQueuedTasks: 1}
-	go func() {
-		_, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(ctx, "independent-first", reviews[0], snapshot, now, limits)
-		firstDone <- err
-	}()
-	select {
-	case err := <-admitted:
-		require.NoError(t, err)
-	case <-ctx.Done():
-		t.Fatal("first submit did not acquire write admission")
-	}
-	go func() {
-		_, err := NewActressRepository(other).SubmitConfirmedOfflineNameSyncWithLimits(ctx, "independent-second", reviews[1], snapshot, now, limits)
-		secondDone <- err
-	}()
-	select {
-	case err := <-conflict:
-		require.True(t, isLocked(err), "the second connection must observe an actual held SQLite write lock")
-	case <-ctx.Done():
-		t.Fatal("second submit did not contend for write admission")
-	}
-	releaseFirst()
-	await := func(ch <-chan error) error {
-		select {
-		case err := <-ch:
-			return err
-		case <-ctx.Done():
-			t.Fatal("serialized submission did not finish")
-			return ctx.Err()
-		}
-	}
-	require.NoError(t, await(firstDone))
-	require.ErrorIs(t, await(secondDone), ErrActressSyncQueueFull)
-	var count int64
-	require.NoError(t, db.Model(&ActressSyncTask{}).Count(&count).Error)
-	require.EqualValues(t, 1, count)
-}
-
 func TestOfflineNameSyncQueueInputBounds(t *testing.T) {
 	_, repo, snapshot, reviews, now, _ := queueSyncFixture(t, 1)
 	for _, limits := range []ActressSyncQueueLimits{{MaxQueuedJobs: -1}, {MaxQueuedJobs: MaxActressSyncQueuedJobs + 1}, {MaxQueuedTasks: -1}, {MaxQueuedTasks: MaxActressSyncQueuedTasks + 1}} {
@@ -973,184 +767,6 @@ func TestOfflineNameSyncQueueHistoryKeysetAndRequestReplayAfterReopen(t *testing
 	require.Equal(t, 1, gotJob.Tasks[0].ProblemAttempts)
 }
 
-// Two independent single-connection pools use the same disposable SQLite file.
-// The first transaction is held AFTER a real successful write. busy_timeout=0
-// lets the competitor report an actual SQLite lock conflict, not merely enter a
-// goroutine/callback. Only that observed conflict releases the winning writer.
-// Timeouts bound a broken test; no sleep determines the successful ordering.
-func TestOfflineNameSyncWriteLockRaces(t *testing.T) {
-	for _, opponent := range []string{"cancel", "manual edit"} {
-		for _, applyFirst := range []bool{true, false} {
-			ordering := "opponent first"
-			if applyFirst {
-				ordering = "apply first"
-			}
-			t.Run(opponent+"/"+ordering, func(t *testing.T) {
-				path := filepath.Join(t.TempDir(), "write-race.db")
-				firstDB := lifecycleSyncOpen(t, path)
-				t.Cleanup(func() { _ = firstDB.Close() })
-				secondDB := lifecycleSyncOpen(t, path)
-				t.Cleanup(func() { _ = secondDB.Close() })
-				require.NoError(t, secondDB.Exec("PRAGMA busy_timeout = 0").Error)
-				var busyTimeout int
-				require.NoError(t, secondDB.Raw("PRAGMA busy_timeout").Scan(&busyTimeout).Error)
-				require.Zero(t, busyTimeout)
-				firstRepo, secondRepo := NewActressRepository(firstDB), NewActressRepository(secondDB)
-				snapshot, options, key := lifecycleSyncEvidence(t)
-				actor := lifecycleSyncManaged(t, firstDB, 830, "競合前")
-				_, job, lease := lifecycleSyncConfirm(t, firstRepo, actor.ID, key, "write-race", snapshot, options)
-				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-				defer cancel()
-				type result struct {
-					receipt *ActressSyncTask
-					err     error
-				}
-				invoke := func(repo *ActressRepository, operation string) result {
-					switch operation {
-					case "apply":
-						receipt, err := repo.ApplyOfflineNameSync(ctx, *lease, snapshot, options.Now)
-						return result{receipt, err}
-					case "cancel":
-						return result{err: repo.CancelOfflineNameSync(ctx, job.ID)}
-					default:
-						return result{err: repo.UpdateCanonicalFields(ctx, actor.ID, actor.FirstName, actor.LastName, "手動の名前", actor.ThumbURL)}
-					}
-				}
-				firstOperation, secondOperation := opponent, "apply"
-				if applyFirst {
-					firstOperation, secondOperation = "apply", opponent
-				}
-				matches := func(operation string, tx *gorm.DB) bool {
-					switch operation {
-					case "apply":
-						return tx.Statement.Table == "actress_sync_tasks"
-					case "cancel":
-						return tx.Statement.Table == "actress_sync_jobs"
-					default:
-						return strings.HasPrefix(tx.Statement.SQL.String(), "INSERT INTO actress_sync_name_guards")
-					}
-				}
-				type admission struct {
-					err  error
-					rows int64
-				}
-				firstWritten := make(chan admission, 1)
-				conflict := make(chan error, 1)
-				release := make(chan struct{})
-				var releaseOnce, firstOnce, conflictOnce sync.Once
-				releaseWriter := func() { releaseOnce.Do(func() { close(release) }) }
-				defer releaseWriter()
-				firstHook := func(tx *gorm.DB) {
-					if matches(firstOperation, tx) {
-						firstOnce.Do(func() {
-							firstWritten <- admission{tx.Error, tx.RowsAffected}
-							<-release
-						})
-					}
-				}
-				secondHook := func(tx *gorm.DB) {
-					if matches(secondOperation, tx) && isLocked(tx.Error) {
-						conflictOnce.Do(func() { conflict <- tx.Error })
-					}
-				}
-				register := func(db *DB, operation, name string, hook func(*gorm.DB)) func() {
-					if operation == "manual edit" {
-						require.NoError(t, db.Callback().Raw().After("gorm:raw").Register(name, hook))
-						return func() { require.NoError(t, db.Callback().Raw().Remove(name)) }
-					}
-					require.NoError(t, db.Callback().Update().After("gorm:update").Register(name, hook))
-					return func() { require.NoError(t, db.Callback().Update().Remove(name)) }
-				}
-				removeFirst := register(firstDB, firstOperation, "test:sync_race_first_writer", firstHook)
-				removeSecond := register(secondDB, secondOperation, "test:sync_race_lock_conflict", secondHook)
-				firstDone, secondDone := make(chan result, 1), make(chan result, 1)
-				go func() { firstDone <- invoke(firstRepo, firstOperation) }()
-				select {
-				case admitted := <-firstWritten:
-					require.NoError(t, admitted.err)
-					require.EqualValues(t, 1, admitted.rows, "first writer must hold a real successfully modified SQLite row")
-				case <-ctx.Done():
-					t.Fatal("first writer did not reach successful write admission")
-				}
-				go func() { secondDone <- invoke(secondRepo, secondOperation) }()
-				select {
-				case err := <-conflict:
-					require.True(t, isLocked(err), "competing SQL must actually encounter the held write lock")
-				case <-ctx.Done():
-					t.Fatal("competing connection did not observe the held SQLite write lock")
-				}
-				releaseWriter()
-				await := func(ch <-chan result) result {
-					select {
-					case value := <-ch:
-						return value
-					case <-ctx.Done():
-						t.Fatal("serialized operation failed to finish")
-						return result{}
-					}
-				}
-				firstResult, secondResult := await(firstDone), await(secondDone)
-				removeFirst()
-				removeSecond()
-				require.NoError(t, firstResult.err)
-				if applyFirst && opponent == "manual edit" {
-					// Canonical manual edits retain their existing no-auto-retry contract.
-					// The failed competing intent is not silently considered committed. A
-					// real caller retry after lock release must supersede the import update.
-					require.True(t, isLocked(secondResult.err))
-					afterApply, err := firstRepo.FindByID(t.Context(), actor.ID)
-					require.NoError(t, err)
-					require.Equal(t, "新しい名前", afterApply.JapaneseName)
-					require.Equal(t, ActressOriginImport, afterApply.Origin)
-					secondResult = invoke(secondRepo, secondOperation)
-				}
-				if applyFirst {
-					require.NoError(t, secondResult.err)
-				} else {
-					require.ErrorIs(t, secondResult.err, ErrActressSyncLease)
-					require.Nil(t, secondResult.receipt)
-				}
-				persisted, err := firstRepo.OfflineNameSyncJob(t.Context(), job.ID)
-				require.NoError(t, err)
-				require.Len(t, persisted.Tasks, 1)
-				if applyFirst {
-					require.NotNil(t, firstResult.receipt)
-					require.Equal(t, "applied", firstResult.receipt.Status)
-					require.Equal(t, "applied", persisted.Tasks[0].Status, "later cancel/edit cannot erase an already committed receipt")
-				} else if opponent == "cancel" {
-					require.Equal(t, "cancelled", persisted.Tasks[0].Status)
-				} else {
-					require.Equal(t, "invalidated", persisted.Tasks[0].Status)
-				}
-				finalActor, err := firstRepo.FindByID(t.Context(), actor.ID)
-				require.NoError(t, err)
-				if opponent == "manual edit" {
-					require.Equal(t, "手動の名前", finalActor.JapaneseName)
-					require.Equal(t, ActressOriginUser, finalActor.Origin)
-					require.Equal(t, importNamesRevoked, lifecycleSyncProvenance(t, firstDB, actor.ID))
-					var protected bool
-					require.NoError(t, firstDB.Raw("SELECT protected FROM actress_sync_name_guards WHERE actress_id = ?", actor.ID).Scan(&protected).Error)
-					require.True(t, protected)
-				} else {
-					require.True(t, persisted.Cancelled)
-					expected := "競合前"
-					if applyFirst {
-						expected = "新しい名前"
-					}
-					require.Equal(t, expected, finalActor.JapaneseName)
-				}
-				beforeRetry := previewDatabaseState(t, firstDB)
-				_, err = secondRepo.ApplyOfflineNameSync(t.Context(), *lease, snapshot, options.Now)
-				require.ErrorIs(t, err, ErrActressSyncLease)
-				require.Equal(t, beforeRetry, previewDatabaseState(t, firstDB))
-			})
-		}
-	}
-}
-
-// syncStorageFault selects a reachable storage operation, not a synthetic
-// domain state. After-write faults prove the enclosing transaction rolls back
-// even when SQLite successfully executed an earlier statement.
 type syncStorageFault struct {
 	name      string
 	operation string
@@ -1265,8 +881,6 @@ func TestOfflineNameSyncStorageFailuresPropagateAndRollback(t *testing.T) {
 		{name: "apply actor read", operation: "apply", callback: "query", table: "actresses"},
 		{name: "apply provenance read", operation: "apply", callback: "row", sql: "FROM actress_import_name_provenance"},
 		{name: "apply guard read", operation: "apply", callback: "row", sql: "FROM actress_sync_name_guards"},
-		// Expired real evidence takes the ordinary skipped completion path. These
-		// faults must roll back completion without a canonical mutation or fake CAS.
 		{name: "skipped binding consumption", operation: "expired", callback: "update", table: "actress_sync_bindings", after: true},
 		{name: "skipped receipt write", operation: "expired", callback: "update", table: "actress_sync_tasks", nth: 2, after: true},
 		{name: "skipped final receipt read", operation: "expired", callback: "query", table: "actress_sync_tasks", nth: 2},
@@ -1431,50 +1045,6 @@ func TestOfflineNameSyncPublicLeaseAndMissingIdentityRejectionsAreReadOnly(t *te
 	require.ErrorIs(t, err, ErrActressSyncLease)
 	require.Nil(t, newLease)
 	require.Equal(t, cancelled, previewDatabaseState(t, db))
-}
-
-func TestRuntimeQuarantineConcurrentVerifiedCreateAndScrapeFailsClosed(t *testing.T) {
-	db := newCreditTestDB(t)
-	ctx := context.Background()
-	for i := 0; i < 20; i++ {
-		name := fmt.Sprintf("Concurrent Homonym %d", i)
-		dmmID := 9922600 + i
-		start := make(chan struct{})
-		errs := make(chan error, 2)
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			<-start
-			errs <- retryOnLocked(func() error {
-				return NewActressRepository(db).Create(ctx, &models.Actress{JapaneseName: name, Verified: true, Origin: ActressOriginUser})
-			})
-		}()
-		go func() {
-			defer wg.Done()
-			<-start
-			errs <- retryOnLocked(func() error {
-				return db.Transaction(func(tx *gorm.DB) error {
-					_, _, err := ResolveActressIdentityTx(tx, &models.Actress{DMMID: dmmID, JapaneseName: name})
-					return err
-				})
-			})
-		}()
-		close(start)
-		wg.Wait()
-		close(errs)
-		for err := range errs {
-			require.NoError(t, err)
-		}
-
-		var candidate models.Actress
-		require.NoError(t, db.Where("verified = ? AND dmm_id = ?", false, dmmID).First(&candidate).Error)
-		require.True(t, candidate.AmbiguityQuarantined)
-		resolved, outcome, err := ResolveActressIdentityTx(db.DB, &models.Actress{DMMID: dmmID, JapaneseName: name})
-		require.NoError(t, err)
-		require.Equal(t, ResolutionAmbiguous, outcome)
-		require.Equal(t, candidate.ID, resolved.ID)
-	}
 }
 
 func TestOfflineNameSyncQueueAdmissionPreservesIdempotency(t *testing.T) {

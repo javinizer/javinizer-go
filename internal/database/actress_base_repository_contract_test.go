@@ -10,9 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The exported BaseRepository supports low-level generic reads. All
-// successful writes below still go through the domain
-// repository. Only already-cancelled writes exercise the exported base API.
 func TestActressEmbeddedBaseRepositoryOwnsFreshEntityQueries(t *testing.T) {
 	db, err := database.New(&database.Config{Type: "sqlite", DSN: filepath.Join(t.TempDir(), "base.db"), LogLevel: "silent"})
 	require.NoError(t, err)
@@ -30,7 +27,6 @@ func TestActressEmbeddedBaseRepositoryOwnsFreshEntityQueries(t *testing.T) {
 	count, err = base.Count(t.Context())
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
-
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	count, err = base.Count(cancelled)
@@ -44,7 +40,6 @@ func TestActressEmbeddedBaseRepositoryOwnsFreshEntityQueries(t *testing.T) {
 	count, err = base.Count(t.Context())
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count, "cancelled generic operations must not poison subsequent count queries")
-
 	require.NoError(t, repo.Delete(t.Context(), actor.ID))
 	count, err = base.Count(t.Context())
 	require.NoError(t, err)

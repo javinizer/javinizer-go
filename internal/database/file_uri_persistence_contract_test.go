@@ -20,7 +20,6 @@ func TestFileURIConnectionSettingsAndPersistence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "owned database.sqlite")
-			// Escape the URI path, not its separators or Windows drive colon.
 			uriPath := (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()
 			dsn := "file:" + uriPath + tc.query
 			open := func() *database.DB {
@@ -28,7 +27,6 @@ func TestFileURIConnectionSettingsAndPersistence(t *testing.T) {
 				require.NoError(t, err)
 				sqlDB, err := db.DB.DB()
 				require.NoError(t, err)
-				// These pragmas are connection-local; hold one connection in the pool.
 				sqlDB.SetMaxOpenConns(1)
 				sqlDB.SetMaxIdleConns(1)
 				t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })

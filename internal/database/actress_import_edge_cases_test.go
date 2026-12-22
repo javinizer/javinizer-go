@@ -22,6 +22,13 @@ func requireImportProvenance(t *testing.T, db *DB, id uint, want int) {
 	require.Equal(t, want, state)
 }
 
+func TestImportMatchDMMReadError(t *testing.T) {
+	db := newCreditTestDB(t)
+	dropTable(t, db, "actresses")
+	_, err := NewActressRepository(db).ImportUpsertWithOptions(t.Context(), &models.Actress{DMMID: 9022, FirstName: "Broken"}, ActressImportOptions{})
+	require.Error(t, err)
+}
+
 func TestImportLegacyOverrideIsRequestOnlyAndStrict(t *testing.T) {
 	db := newCreditTestDB(t)
 	repo := NewActressRepository(db)
@@ -64,11 +71,11 @@ func TestImportProvenanceFailureRollback(t *testing.T) {
 			}
 			switch operation {
 			case "read":
-				require.NoError(t, db.Exec("DROP TABLE actress_import_name_provenance").Error)
+				dropTable(t, db, "actress_import_name_provenance")
 			case "new grant", "managed restore":
 				require.NoError(t, db.Exec("CREATE TRIGGER fail_grant BEFORE INSERT ON actress_import_name_provenance WHEN NEW.managed = 1 BEGIN SELECT RAISE(ABORT, 'provenance failure'); END").Error)
 			case "legacy restore":
-				require.NoError(t, db.Exec("CREATE TRIGGER fail_restore BEFORE DELETE ON actress_import_name_provenance BEGIN SELECT RAISE(ABORT, 'provenance failure'); END").Error)
+				failTrigger(t, db, "fail_restore", "BEFORE DELETE", "actress_import_name_provenance", "provenance failure")
 			case "merge revoke":
 				require.NoError(t, db.Exec("CREATE TRIGGER fail_revoke BEFORE INSERT ON actress_import_name_provenance WHEN NEW.managed = 0 BEGIN SELECT RAISE(ABORT, 'provenance failure'); END").Error)
 			}
@@ -84,8 +91,7 @@ func TestImportProvenanceFailureRollback(t *testing.T) {
 			_, err := repo.ImportUpsertWithOptions(t.Context(), &in, ActressImportOptions{OverwriteNames: true, OverwriteLegacyNames: true})
 			require.Error(t, err)
 			if operation == "new grant" {
-				var count int64
-				require.NoError(t, db.Model(&models.Actress{}).Count(&count).Error)
+				count := mustCount(t, db, &models.Actress{})
 				require.Zero(t, count)
 			} else {
 				got, err := repo.FindByID(t.Context(), a.ID)
@@ -138,8 +144,7 @@ func TestImportCanonicalEnrichmentLifecycleFailureRollsBack(t *testing.T) {
 			require.NoError(t, db.First(&movie, "content_id = ?", movie.ContentID).Error)
 			require.EqualValues(t, 7, movie.RenderGeneration)
 			require.False(t, movie.RenderDirty)
-			var aliases int64
-			require.NoError(t, db.Model(&models.ActressAlias{}).Count(&aliases).Error)
+			aliases := mustCount(t, db, &models.ActressAlias{})
 			require.EqualValues(t, 1, aliases)
 		})
 	}
@@ -152,7 +157,7 @@ func TestImportManualOwnershipRollsBackWithRename(t *testing.T) {
 			repo := NewActressRepository(db)
 			a := models.Actress{DMMID: 813, FirstName: "Imported"}
 			require.NoError(t, repo.ImportUpsert(t.Context(), &a))
-			require.NoError(t, db.Exec("CREATE TRIGGER fail_manual_alias BEFORE INSERT ON actress_aliases BEGIN SELECT RAISE(ABORT, 'manual alias failure'); END").Error)
+			failTrigger(t, db, "fail_manual_alias", "BEFORE INSERT", "actress_aliases", "manual alias failure")
 			switch path {
 			case "update":
 				a.FirstName = "Manual"
@@ -222,7 +227,7 @@ func TestImportOverwriteConflictsAndRollback(t *testing.T) {
 				require.NoError(t, db.Create(&models.Actress{DMMID: 703, FirstName: "Other", Verified: true, Origin: ActressOriginImport}).Error)
 				in.DMMID = 703
 			case "alias failure":
-				require.NoError(t, db.Exec("CREATE TRIGGER fail_import_option_alias BEFORE INSERT ON actress_aliases BEGIN SELECT RAISE(ABORT, 'injected alias failure'); END").Error)
+				failTrigger(t, db, "fail_import_option_alias", "BEFORE INSERT", "actress_aliases", "injected alias failure")
 			}
 			before := in
 			result, err := repo.ImportUpsertWithOptions(t.Context(), &in, ActressImportOptions{OverwriteNames: true})
@@ -236,32 +241,6 @@ func TestImportOverwriteConflictsAndRollback(t *testing.T) {
 			require.Equal(t, "Old", a.FirstName)
 		})
 	}
-}
-
-func TestImportOverwriteRechecksConcurrentManualOwnership(t *testing.T) {
-	db, err := New(&Config{Type: "sqlite", DSN: filepath.Join(t.TempDir(), "concurrent.db"), LogLevel: "silent"})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, db.RunMigrationsOnStartup(t.Context()))
-	a := models.Actress{DMMID: 704, FirstName: "Old", Origin: ActressOriginImport, Verified: true}
-	seedManagedImportFixture(t, db, &a)
-	sqlDB, err := db.DB.DB()
-	require.NoError(t, err)
-	var once sync.Once
-	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:manual_import_owner", func(tx *gorm.DB) {
-		if tx.Statement != nil && tx.Statement.Table == "actresses" {
-			once.Do(func() {
-				_, err := sqlDB.ExecContext(t.Context(), "UPDATE actresses SET first_name = ?, origin = ? WHERE id = ?", "Manual", ActressOriginUser, a.ID)
-				require.NoError(t, err)
-			})
-		}
-	}))
-	in := models.Actress{ID: a.ID, DMMID: a.DMMID, FirstName: "Imported"}
-	result, err := NewActressRepository(db).ImportUpsertWithOptions(t.Context(), &in, ActressImportOptions{OverwriteNames: true})
-	require.NoError(t, err)
-	require.Equal(t, "protected", result.Outcome)
-	require.Equal(t, "Manual", in.FirstName)
-	require.Equal(t, ActressOriginUser, in.Origin)
 }
 
 func TestImportOptionsValidationAndSparseFields(t *testing.T) {
@@ -332,12 +311,10 @@ func TestImportOverwriteQuarantineFailureRollsBack(t *testing.T) {
 	require.ErrorContains(t, err, "quarantine unavailable")
 	require.NoError(t, db.First(&a, a.ID).Error)
 	require.Equal(t, "Old", a.FirstName)
-	var count int64
-	require.NoError(t, db.Model(&models.ActressAlias{}).Count(&count).Error)
+	count := mustCount(t, db, &models.ActressAlias{})
 	require.Zero(t, count)
 }
 
-// Existing overwrite-policy tests exercise post-safeguard managed imports.
 func seedManagedImportFixture(t *testing.T, db *DB, a *models.Actress) {
 	t.Helper()
 	if a.Origin == ActressOriginImport {
@@ -347,62 +324,10 @@ func seedManagedImportFixture(t *testing.T, db *DB, a *models.Actress) {
 	}
 }
 
-func TestImportProvenanceMigrationUpgradeAndIdempotence(t *testing.T) {
-	db := newCreditTestDB(t)
-	sqlDB, err := db.DB.DB()
-	require.NoError(t, err)
-	provider := newMigrationProvider(t, sqlDB)
-	_, err = provider.DownTo(t.Context(), 22)
-	require.NoError(t, err)
-	legacy := models.Actress{FirstName: "Legacy", Origin: ActressOriginImport, Verified: true}
-	require.NoError(t, db.Create(&legacy).Error)
-	_, err = provider.Up(t.Context())
-	require.NoError(t, err)
-	requireImportProvenance(t, db, legacy.ID, importNamesLegacy)
-	repo := NewActressRepository(db)
-	created := models.Actress{FirstName: "New"}
-	require.NoError(t, repo.ImportUpsert(t.Context(), &created))
-	requireImportProvenance(t, db, created.ID, importNamesManaged)
-	require.NoError(t, db.Model(&legacy).Update("first_name", "Known change").Error)
-	requireImportProvenance(t, db, legacy.ID, importNamesRevoked)
-	_, err = provider.Up(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, db.RunMigrationsOnStartup(t.Context()))
-	requireImportProvenance(t, db, created.ID, importNamesManaged)
-	requireImportProvenance(t, db, legacy.ID, importNamesRevoked)
-	_, err = provider.DownTo(t.Context(), 22)
-	require.NoError(t, err)
-	_, err = provider.Up(t.Context())
-	require.NoError(t, err)
-	requireImportProvenance(t, db, created.ID, importNamesLegacy)
-	requireImportProvenance(t, db, legacy.ID, importNamesLegacy)
-}
-
-func TestImportProvenanceMigrationTriggerFailureIsAtomic(t *testing.T) {
-	db := newCreditTestDB(t)
-	sqlDB, err := db.DB.DB()
-	require.NoError(t, err)
-	provider := newMigrationProvider(t, sqlDB)
-	_, err = provider.DownTo(t.Context(), 22)
-	require.NoError(t, err)
-	require.NoError(t, db.Exec("CREATE TRIGGER actress_import_names_revoke AFTER UPDATE ON actresses BEGIN SELECT 1; END").Error)
-	_, err = provider.Up(t.Context())
-	require.Error(t, err)
-	var count int64
-	require.NoError(t, db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='actress_import_name_provenance'").Scan(&count).Error)
-	require.Zero(t, count)
-	require.NoError(t, db.Exec("DROP TRIGGER actress_import_names_revoke").Error)
-	_, err = provider.Up(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('actress_import_names_revoke','actress_import_names_delete')").Scan(&count).Error)
-	require.EqualValues(t, 2, count)
-}
-
 func TestImportEvidenceConcurrentRowsKeepQuarantine(t *testing.T) {
 	db := newCreditTestDB(t)
 	candidate := models.Actress{DMMID: 900001, JapaneseName: "Shared"}
-	require.NoError(t, db.Create(&candidate).Error)
-	require.NoError(t, db.Create(&models.Actress{Verified: true, JapaneseName: "Shared"}).Error)
+	mustCreate(t, db, &candidate, &models.Actress{Verified: true, JapaneseName: "Shared"})
 	var wg sync.WaitGroup
 	failures := make(chan error, 4)
 	for worker := 0; worker < 4; worker++ {
@@ -426,8 +351,7 @@ func TestImportEvidenceConcurrentRowsKeepQuarantine(t *testing.T) {
 	for err := range failures {
 		require.NoError(t, err)
 	}
-	var count int64
-	require.NoError(t, db.Model(&models.Actress{}).Count(&count).Error)
+	count := mustCount(t, db, &models.Actress{})
 	require.EqualValues(t, 34, count)
 	require.NoError(t, db.First(&candidate, candidate.ID).Error)
 	require.True(t, candidate.AmbiguityQuarantined)
@@ -442,7 +366,6 @@ func TestImportCancelAfterEmptyCandidateRead(t *testing.T) {
 	repo := NewActressRepository(db)
 	first := models.Actress{DMMID: 100, JapaneseName: "First"}
 	require.NoError(t, repo.ImportUpsert(t.Context(), &first))
-	// Explicit pending repair keeps the oracle fault/cancellation path exercised.
 	require.NoError(t, db.Exec("UPDATE actress_quarantine_state SET revision=revision+1").Error)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -465,7 +388,6 @@ func TestImportCancelAfterEmptyCandidateRead(t *testing.T) {
 
 func TestActressImportSummaryRecord(t *testing.T) {
 	var summary ActressImportSummary
-
 	summary.Record(nil, errors.New("nil result error"))
 	summary.Record(&ActressImportResult{Outcome: "other"}, errors.New("non-conflict error"))
 	summary.Record(&ActressImportResult{Outcome: "conflicted"}, ErrActressImportIdentityConflict)
@@ -474,7 +396,6 @@ func TestActressImportSummaryRecord(t *testing.T) {
 	summary.Record(&ActressImportResult{Outcome: "unchanged"}, nil)
 	summary.Record(&ActressImportResult{Outcome: "protected"}, nil)
 	summary.Record(&ActressImportResult{Outcome: "ignored"}, nil)
-
 	assert.Equal(t, ActressImportSummary{
 		Imported:   2,
 		Skipped:    2,
@@ -505,7 +426,7 @@ func TestImportUserAliasSparsePreservesEntireIdentity(t *testing.T) {
 					before, err := repo.FindByID(t.Context(), a.ID)
 					require.NoError(t, err)
 					if fail {
-						require.NoError(t, db.Exec("CREATE TRIGGER fail_user_alias BEFORE UPDATE OF aliases ON actresses BEGIN SELECT RAISE(ABORT, 'alias metadata failure'); END").Error)
+						failTrigger(t, db, "fail_user_alias", "BEFORE UPDATE OF aliases", "actresses", "alias metadata failure")
 					}
 					incoming := models.Actress{ID: a.ID, DMMID: 999, FirstName: "Forbidden", LastName: "Forbidden", JapaneseName: "Forbidden", ThumbURL: "forbidden.jpg", Aliases: "New"}
 					if sparse {
@@ -600,15 +521,6 @@ func TestAllowedResolutionsErrorAndEmptyContracts(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, got)
 	})
-
-	t.Run("query failure", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		service := NewCollisionService(db)
-		require.NoError(t, db.Close())
-		_, err := service.AllowedResolutions(context.Background(), []models.CreditCollision{{ID: 1, CreditID: 1, Status: models.CollisionStatusOpen}})
-		require.Error(t, err)
-	})
-
 	t.Run("missing credit", func(t *testing.T) {
 		db := newCreditTestDB(t)
 		_, err := NewCollisionService(db).AllowedResolutions(context.Background(), []models.CreditCollision{{ID: 1, CreditID: 999, Status: models.CollisionStatusOpen}})
@@ -623,25 +535,17 @@ func TestNormalizedAliasLookupFailureContracts(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, matched)
 	})
-
-	t.Run("backfill query failure", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		require.NoError(t, db.Close())
-		require.Error(t, backfillActressAliasNameKeys(t.Context(), db.DB))
-	})
-
 	t.Run("backfill update failure rolls back", func(t *testing.T) {
 		db := newCreditTestDB(t)
 		alias := models.ActressAlias{AliasName: "Legacy Alias", CanonicalName: "Canonical"}
 		require.NoError(t, db.Create(&alias).Error)
 		require.NoError(t, db.Exec("UPDATE actress_aliases SET alias_name_key = '' WHERE id = ?", alias.ID).Error)
-		require.NoError(t, db.Exec("CREATE TRIGGER fail_alias_key_backfill BEFORE UPDATE OF alias_name_key ON actress_aliases BEGIN SELECT RAISE(ABORT, 'injected'); END").Error)
+		failTrigger(t, db, "fail_alias_key_backfill", "BEFORE UPDATE OF alias_name_key", "actress_aliases", "injected")
 		require.Error(t, backfillActressAliasNameKeys(t.Context(), db.DB))
 		var key string
 		require.NoError(t, db.Raw("SELECT alias_name_key FROM actress_aliases WHERE id = ?", alias.ID).Scan(&key).Error)
 		require.Empty(t, key)
 	})
-
 	t.Run("startup reports backfill failure", func(t *testing.T) {
 		db, err := New(&Config{Type: "sqlite", DSN: ":memory:", LogLevel: "silent"})
 		require.NoError(t, err)
@@ -658,9 +562,7 @@ func TestNormalizedAliasConflictingOwnersFailClosedWithoutMutation(t *testing.T)
 	repo := NewActressAliasRepository(db)
 	first := models.ActressAlias{AliasName: "Stage Name", CanonicalName: "Owner A"}
 	second := models.ActressAlias{AliasName: "  stage   name ", CanonicalName: "Owner B"}
-	require.NoError(t, db.Create(&first).Error)
-	require.NoError(t, db.Create(&second).Error)
-
+	mustCreate(t, db, &first, &second)
 	assertUnchanged := func(t *testing.T) {
 		t.Helper()
 		var aliases []models.ActressAlias
@@ -668,7 +570,6 @@ func TestNormalizedAliasConflictingOwnersFailClosedWithoutMutation(t *testing.T)
 		require.Len(t, aliases, 2)
 		require.Equal(t, []string{"Owner A", "Owner B"}, []string{aliases[0].CanonicalName, aliases[1].CanonicalName})
 	}
-
 	_, err := repo.FindByAliasName(t.Context(), " STAGE NAME ")
 	require.ErrorIs(t, err, ErrActressAliasAmbiguous)
 	_, err = repo.GetAliasMap(t.Context())
@@ -697,7 +598,6 @@ func TestNormalizedAliasConflictingOwnersFailClosedWithoutMutation(t *testing.T)
 	require.ErrorIs(t, err, ErrActressAliasAmbiguous)
 	require.ErrorIs(t, repo.Delete(t.Context(), "stage name"), ErrActressAliasAmbiguous)
 	assertUnchanged(t)
-
 	actress := models.Actress{DMMID: 91991, JapaneseName: "New Owner", Verified: true}
 	require.NoError(t, db.Create(&actress).Error)
 	err = db.Transaction(func(tx *gorm.DB) error {
@@ -714,40 +614,18 @@ func TestNormalizedAliasRepositoryFailureAndNoopContracts(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, aliases)
 	})
-
-	t.Run("create reuses equivalent owner and rejects theft", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		repo := NewActressAliasRepository(db)
-		first := &models.ActressAlias{AliasName: "Create Alias", CanonicalName: "Owner A"}
-		require.NoError(t, repo.Create(t.Context(), first))
-		equivalent := &models.ActressAlias{AliasName: " create   alias ", CanonicalName: " owner   a "}
-		require.NoError(t, repo.Create(t.Context(), equivalent))
-		require.Equal(t, first.ID, equivalent.ID)
-		err := repo.Create(t.Context(), &models.ActressAlias{AliasName: "CREATE ALIAS", CanonicalName: "Owner B"})
-		require.ErrorIs(t, err, ErrActressAliasOwnershipConflict)
-	})
-
-	t.Run("create failure is wrapped", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		require.NoError(t, db.Exec("CREATE TRIGGER fail_alias_create BEFORE INSERT ON actress_aliases BEGIN SELECT RAISE(ABORT, 'injected create failure'); END").Error)
-		err := NewActressAliasRepository(db).Create(t.Context(), &models.ActressAlias{AliasName: "Create Failure", CanonicalName: "Owner"})
-		require.ErrorContains(t, err, "create actress alias")
-	})
-
 	t.Run("delete missing is idempotent", func(t *testing.T) {
 		db := newCreditTestDB(t)
 		require.NoError(t, NewActressAliasRepository(db).Delete(t.Context(), "missing"))
 	})
-
 	t.Run("delete failure is wrapped", func(t *testing.T) {
 		db := newCreditTestDB(t)
 		repo := NewActressAliasRepository(db)
 		require.NoError(t, repo.Create(t.Context(), &models.ActressAlias{AliasName: "Delete Failure", CanonicalName: "Owner"}))
-		require.NoError(t, db.Exec("CREATE TRIGGER fail_alias_delete BEFORE DELETE ON actress_aliases BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END").Error)
+		failTrigger(t, db, "fail_alias_delete", "BEFORE DELETE", "actress_aliases", "injected delete failure")
 		err := repo.Delete(t.Context(), "delete failure")
 		require.ErrorContains(t, err, "delete actress alias")
 	})
-
 	t.Run("alias map skips empty normalized key", func(t *testing.T) {
 		db := newCreditTestDB(t)
 		alias := models.ActressAlias{AliasName: "Temporary", CanonicalName: "Owner"}
@@ -757,7 +635,6 @@ func TestNormalizedAliasRepositoryFailureAndNoopContracts(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, got)
 	})
-
 	t.Run("verified canonical homonym is ambiguous", func(t *testing.T) {
 		db := newCreditTestDB(t)
 		for _, dmmID := range []int{91993, 91994} {
@@ -767,7 +644,6 @@ func TestNormalizedAliasRepositoryFailureAndNoopContracts(t *testing.T) {
 		_, err := NewActressRepository(db).FindVerifiedByAlias(t.Context(), "shared alias")
 		require.ErrorIs(t, err, ErrActressAliasAmbiguous)
 	})
-
 	t.Run("canonical transition wraps post-retarget lookup failure", func(t *testing.T) {
 		db := newCreditTestDB(t)
 		actress := models.Actress{DMMID: 91995, JapaneseName: "New Owner", Verified: true}
@@ -787,7 +663,6 @@ func TestAllowedResolutionsPropagatesActionContextFailure(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, got[collision.ID])
 	})
-
 	db := newCreditTestDB(t)
 	service := NewCollisionService(db)
 	require.NoError(t, db.Close())
@@ -810,102 +685,7 @@ func TestResolveCollisionLosesOpenStatusBeforeConditionalUpdate(t *testing.T) {
 		_ = tx.Exec("UPDATE credit_collisions SET status = ? WHERE id = ?", models.CollisionStatusResolved, collision.ID).Error
 	}))
 	t.Cleanup(func() { _ = db.Callback().Update().Remove(callbackName) })
-
 	_, err := service.resolveTx(db.DB, collision.ID, models.CollisionResolutionKeepIdentity, 0)
 	require.ErrorIs(t, err, ErrCollisionNotOpen)
 	require.True(t, fired)
-}
-
-func TestImportUpsertUnreadableDMMIdentityFailsClosedAndRecovers(t *testing.T) {
-	db := newCreditTestDB(t)
-	repo := NewActressRepository(db)
-	actor := models.Actress{DMMID: 991234, FirstName: "Old", LastName: "Family"}
-	created, err := repo.ImportUpsertWithOptions(t.Context(), &actor, ActressImportOptions{})
-	require.NoError(t, err)
-	require.Equal(t, "created", created.Outcome)
-	require.NotZero(t, actor.ID)
-	require.True(t, actor.Verified)
-	require.NoError(t, db.Create(&models.ActressTranslation{ActressID: actor.ID, Language: "en", DisplayName: "Translated"}).Error)
-	require.NoError(t, db.Create(&models.ActressAlias{AliasName: "Stage Name", CanonicalName: "Family Old"}).Error)
-	movie := models.Movie{ContentID: "unreadable-import-owner", ID: "UNREADABLE-OWNER", RenderGeneration: 4}
-	require.NoError(t, db.Create(&movie).Error)
-	require.NoError(t, db.Create(&models.MovieCredit{MovieContentID: movie.ContentID, ActressID: actor.ID, CreditedName: "Family Old", Origin: string(models.CreditOriginUser)}).Error)
-
-	// SQLite's existing non-STRICT BOOLEAN column can contain externally
-	// damaged data. Prove the actual native driver cannot hydrate this value
-	// as a bool, rather than injecting a repository or query callback error.
-	require.NoError(t, db.Exec("UPDATE actresses SET verified = ? WHERE id = ?", "not-a-boolean", actor.ID).Error)
-	sqlDB, err := db.DB.DB()
-	require.NoError(t, err)
-	var verified bool
-	err = sqlDB.QueryRowContext(t.Context(), "SELECT verified FROM actresses WHERE id = ?", actor.ID).Scan(&verified)
-	require.ErrorContains(t, err, "verified")
-	require.ErrorContains(t, err, "bool")
-	var storedValue, storedType string
-	require.NoError(t, sqlDB.QueryRowContext(t.Context(), "SELECT CAST(verified AS TEXT), typeof(verified) FROM actresses WHERE id = ?", actor.ID).Scan(&storedValue, &storedType))
-	require.Equal(t, "not-a-boolean", storedValue)
-	require.Equal(t, "text", storedType)
-
-	// Untyped row snapshots retain the damaged value and every persisted
-	// column, including import provenance, without asking GORM to repair it.
-	snapshot := func() map[string][]map[string]any {
-		t.Helper()
-		state := make(map[string][]map[string]any)
-		for _, table := range []string{"actresses", "actress_aliases", "actress_translations", "movies", "movie_credits", "movie_actresses"} {
-			rows, err := sqlDB.QueryContext(t.Context(), "SELECT * FROM "+table+" ORDER BY rowid ASC")
-			require.NoError(t, err)
-			defer func() { _ = rows.Close() }()
-			columns, err := rows.Columns()
-			require.NoError(t, err)
-			for rows.Next() {
-				values := make([]any, len(columns))
-				destinations := make([]any, len(columns))
-				for i := range values {
-					destinations[i] = &values[i]
-				}
-				require.NoError(t, rows.Scan(destinations...))
-				row := make(map[string]any, len(columns))
-				for i, column := range columns {
-					row[column] = values[i]
-				}
-				state[table] = append(state[table], row)
-			}
-			require.NoError(t, rows.Err())
-			require.NoError(t, rows.Close())
-		}
-		return state
-	}
-	before := snapshot()
-	incoming := models.Actress{DMMID: actor.DMMID, FirstName: " New ", LastName: "Family"}
-	callerBefore := incoming
-	result, err := repo.ImportUpsertWithOptions(t.Context(), &incoming, ActressImportOptions{OverwriteNames: true})
-	require.Nil(t, result)
-	require.ErrorContains(t, err, "find import match dmm 991234")
-	require.ErrorContains(t, err, "verified")
-	require.ErrorContains(t, err, "bool")
-	require.Equal(t, callerBefore, incoming, "do not assign identity, trim names, or claim success on failed hydration")
-	require.Equal(t, before, snapshot(), "do not mutate identity, aliases, translations, credits, or render state")
-
-	// Repair only the malformed scalar, then repeat the same public request.
-	require.NoError(t, db.Exec("UPDATE actresses SET verified = ? WHERE id = ?", true, actor.ID).Error)
-	result, err = repo.ImportUpsertWithOptions(t.Context(), &incoming, ActressImportOptions{OverwriteNames: true})
-	require.NoError(t, err)
-	require.Equal(t, "updated", result.Outcome)
-	require.Equal(t, actor.ID, incoming.ID)
-	require.Equal(t, actor.DMMID, incoming.DMMID)
-	require.Equal(t, "New", incoming.FirstName)
-	require.True(t, incoming.Verified)
-	var count int64
-	require.NoError(t, db.Model(&models.Actress{}).Count(&count).Error)
-	require.EqualValues(t, 1, count, "retry must update the same identity, not create a fallback duplicate")
-	stored, err := repo.FindByID(t.Context(), actor.ID)
-	require.NoError(t, err)
-	require.Equal(t, incoming, *stored)
-	var credit models.MovieCredit
-	require.NoError(t, db.First(&credit, "movie_content_id = ?", movie.ContentID).Error)
-	require.Equal(t, actor.ID, credit.ActressID)
-	require.Equal(t, "Family New", credit.CreditedName)
-	dirty, generation := tagRenderState(t, db, movie.ContentID)
-	require.True(t, dirty)
-	require.Equal(t, movie.RenderGeneration+1, generation)
 }

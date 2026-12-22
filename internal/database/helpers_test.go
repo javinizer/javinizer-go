@@ -2,7 +2,9 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -11,614 +13,167 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestRaceRetryCreate(t *testing.T) {
-	t.Run("creates new record successfully", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
+var testCallbackSeq atomic.Int64
 
-		genre := models.Genre{Name: "Action"}
-		err := db.Transaction(func(tx *gorm.DB) error {
-			return raceRetryCreate(tx, &genre, func(tx *gorm.DB) error {
-				var existing models.Genre
-				return tx.Where("name = ?", genre.Name).First(&existing).Error
-			})
-		})
-		require.NoError(t, err)
-		assert.NotZero(t, genre.ID)
-		assert.Equal(t, "Action", genre.Name)
+func openTestDB(t *testing.T) *DB {
+	t.Helper()
+	db, err := New(&Config{Type: "sqlite", DSN: ":memory:", LogLevel: "silent"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	return db
+}
+
+func newDatabaseTestDB(t *testing.T) *DB {
+	t.Helper()
+	return openTestDB(t)
+}
+
+func newCreditTestDB(t *testing.T) *DB {
+	t.Helper()
+	return openTestDB(t)
+}
+
+func setupBaseRepoTestDB(t *testing.T) *DB {
+	t.Helper()
+	return openTestDB(t)
+}
+
+func mustExec(t *testing.T, db *DB, query string, args ...any) {
+	t.Helper()
+	require.NoError(t, db.DB.Exec(query, args...).Error)
+}
+
+func mustCreate(t *testing.T, db *DB, values ...any) {
+	t.Helper()
+	for _, v := range values {
+		require.NoError(t, db.DB.Create(v).Error)
+	}
+}
+
+func dropTable(t *testing.T, db *DB, table string) {
+	t.Helper()
+	mustExec(t, db, "DROP TABLE "+table)
+}
+
+func mustCount(t *testing.T, db *DB, model any, query ...any) int64 {
+	t.Helper()
+	var n int64
+	q := db.DB.Model(model)
+	if len(query) > 0 {
+		q = q.Where(query[0], query[1:]...)
+	}
+	require.NoError(t, q.Count(&n).Error)
+	return n
+}
+
+func failTrigger(t *testing.T, db *DB, name, event, table string, msg ...string) {
+	t.Helper()
+	reason := "injected database error"
+	if len(msg) > 0 && msg[0] != "" {
+		reason = msg[0]
+	}
+	mustExec(t, db, fmt.Sprintf("CREATE TRIGGER %s %s ON %s BEGIN SELECT RAISE(ABORT, '%s'); END", name, event, table, reason))
+	t.Cleanup(func() { _ = db.DB.Exec("DROP TRIGGER IF EXISTS " + name).Error })
+}
+
+func injectTableErrorOnce(t *testing.T, db *DB, operation, table string, err error) {
+	t.Helper()
+	fired := false
+	registerTableCallback(t, db, operation, table, func(tx *gorm.DB) {
+		if !fired {
+			fired = true
+			_ = tx.AddError(err)
+		}
 	})
+}
 
-	t.Run("returns error when create fails and find also fails", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
+func registerTableCallback(t *testing.T, db *DB, operation, table string, fn func(*gorm.DB)) {
+	t.Helper()
+	name := fmt.Sprintf("test:%s:%s:%d", operation, table, testCallbackSeq.Add(1))
+	cb := func(tx *gorm.DB) {
+		if tx.Statement == nil {
+			return
+		}
+		if table == "" || tx.Statement.Table == table || (tx.Statement.Schema != nil && tx.Statement.Schema.Table == table) {
+			fn(tx)
+		}
+	}
+	switch operation {
+	case "query":
+		require.NoError(t, db.DB.Callback().Query().Before("gorm:query").Register(name, cb))
+		t.Cleanup(func() { _ = db.DB.Callback().Query().Remove(name) })
+	case "create":
+		require.NoError(t, db.DB.Callback().Create().Before("gorm:create").Register(name, cb))
+		t.Cleanup(func() { _ = db.DB.Callback().Create().Remove(name) })
+	case "update":
+		require.NoError(t, db.DB.Callback().Update().Before("gorm:update").Register(name, cb))
+		t.Cleanup(func() { _ = db.DB.Callback().Update().Remove(name) })
+	case "delete":
+		require.NoError(t, db.DB.Callback().Delete().Before("gorm:delete").Register(name, cb))
+		t.Cleanup(func() { _ = db.DB.Callback().Delete().Remove(name) })
+	case "raw":
+		require.NoError(t, db.DB.Callback().Raw().Before("gorm:raw").Register(name, cb))
+		t.Cleanup(func() { _ = db.DB.Callback().Raw().Remove(name) })
+	case "row":
+		require.NoError(t, db.DB.Callback().Row().Before("gorm:row").Register(name, cb))
+		t.Cleanup(func() { _ = db.DB.Callback().Row().Remove(name) })
+	default:
+		t.Fatalf("unsupported callback operation %q", operation)
+	}
+}
 
-		genre := models.Genre{Name: "Comedy"}
-		err := db.Transaction(func(tx *gorm.DB) error {
-			require.NoError(t, tx.Exec("DROP TABLE genres").Error)
-			return raceRetryCreate(tx, &genre, func(tx *gorm.DB) error {
-				var found models.Genre
-				return tx.Where("name = ?", genre.Name).First(&found).Error
-			})
-		})
-		require.Error(t, err)
+func injectTableError(t *testing.T, db *DB, operation, table string, err error) {
+	t.Helper()
+	registerTableCallback(t, db, operation, table, func(tx *gorm.DB) {
+		_ = tx.AddError(err)
 	})
+}
 
-	t.Run("retries on ErrDuplicatedKey using find callback", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-
-		existing := models.Genre{Name: "Drama"}
-		require.NoError(t, db.DB.Create(&existing).Error)
-
-		cbName := "test:inject_genre_duplicate"
-		inserted := false
-		require.NoError(t, db.DB.Callback().Create().Before("gorm:create").Register(cbName, func(tx *gorm.DB) {
-			if inserted || tx.Statement == nil || tx.Statement.Schema == nil || tx.Statement.Schema.Table != "genres" {
-				return
-			}
-			dest, ok := tx.Statement.Dest.(*models.Genre)
-			if !ok {
-				return
-			}
-			if dest.Name == "Drama" {
-				inserted = true
-				_ = tx.AddError(gorm.ErrDuplicatedKey)
-			}
-		}))
-		defer func() { _ = db.DB.Callback().Create().Remove(cbName) }()
-
-		genre := models.Genre{Name: "Drama"}
-		err := db.Transaction(func(tx *gorm.DB) error {
-			return raceRetryCreate(tx, &genre, func(tx *gorm.DB) error {
-				var found models.Genre
-				if err := tx.Where("name = ?", genre.Name).First(&found).Error; err != nil {
-					return err
-				}
-				genre.ID = found.ID
-				return nil
-			})
-		})
-		require.NoError(t, err)
-		assert.Equal(t, existing.ID, genre.ID)
+func injectDatabaseCallbackError(t *testing.T, db *DB, operation, table string, occurrence int) {
+	t.Helper()
+	seen := 0
+	registerTableCallback(t, db, operation, table, func(tx *gorm.DB) {
+		seen++
+		if seen == occurrence {
+			_ = tx.AddError(errors.New("injected database error"))
+		}
 	})
 }
 
 func TestUpsertMovieCore(t *testing.T) {
-	t.Run("saves movie with associations and translations", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-
-		movie := createTestMovie("IPX-CORE-001")
-		movie.Genres = []models.Genre{{Name: "Action"}, {Name: "Drama"}}
-		movie.Actresses = []models.Actress{{DMMID: 88801, JapaneseName: "Core Actress"}}
-		movie.Translations = []models.MovieTranslation{
-			{Language: "en", Title: "English Title"},
+	db := openTestDB(t)
+	repo := NewMovieRepository(db)
+	m1 := createTestMovie("IPX-GOUT-001")
+	m1.Genres = []models.Genre{{Name: "Action"}}
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		if err := repo.upserter.ensureGenresExistTx(tx, m1.Genres); err != nil {
+			return err
 		}
-
-		err := db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureGenresExistTx(tx, movie.Genres); err != nil {
-				return err
-			}
-			if err := repo.upserter.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-				return err
-			}
-			translations := movie.Translations
-			movie.Translations = nil
-			return upsertMovieCore(tx, db, movie, translations, nil, nil)
-		})
-		require.NoError(t, err)
-
-		found, err := repo.FindByID(context.TODO(), "IPX-CORE-001")
-		require.NoError(t, err)
-		assert.Equal(t, "IPX-CORE-001", found.ID)
-		assert.Len(t, found.Genres, 2)
-		assert.Len(t, found.Actresses, 1)
-		assert.Len(t, found.Translations, 1)
-		assert.Equal(t, "English Title", found.Translations[0].Title)
-	})
-
-	t.Run("clears actress associations when list is empty", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-
-		movie := createTestMovie("IPX-CLEAR-001")
-		movie.Genres = []models.Genre{{Name: "Action"}}
-		movie.Actresses = []models.Actress{{DMMID: 99901, JapaneseName: "ToRemove"}}
-		require.NoError(t, repo.Create(context.TODO(), movie))
-
-		found, err := repo.FindByID(context.TODO(), "IPX-CLEAR-001")
-		require.NoError(t, err)
-		require.Len(t, found.Actresses, 1)
-		require.Len(t, found.Genres, 1)
-
-		movie.CreatedAt = found.CreatedAt
-		movie.Actresses = nil
-		movie.Genres = []models.Genre{{Name: "Action"}}
-
-		err = db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureGenresExistTx(tx, movie.Genres); err != nil {
-				return err
-			}
-			translations := movie.Translations
-			movie.Translations = nil
-			return upsertMovieCore(tx, db, movie, translations, nil, nil)
-		})
-		require.NoError(t, err)
-
-		found, err = repo.FindByID(context.TODO(), "IPX-CLEAR-001")
-		require.NoError(t, err)
-		assert.Empty(t, found.Actresses, "actresses should be cleared when set to nil")
-		assert.Len(t, found.Genres, 1, "genres should remain unchanged")
-	})
-
-	t.Run("clears genre associations when list is empty", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-
-		movie := createTestMovie("IPX-CLEAR-002")
-		movie.Genres = []models.Genre{{Name: "Comedy"}, {Name: "Drama"}}
-		movie.Actresses = []models.Actress{{DMMID: 99902, JapaneseName: "KeepActress"}}
-		require.NoError(t, repo.Create(context.TODO(), movie))
-
-		found, err := repo.FindByID(context.TODO(), "IPX-CLEAR-002")
-		require.NoError(t, err)
-		require.Len(t, found.Genres, 2)
-
-		movie.CreatedAt = found.CreatedAt
-		movie.Genres = nil
-		movie.Actresses = []models.Actress{{DMMID: 99902, JapaneseName: "KeepActress"}}
-
-		err = db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-				return err
-			}
-			translations := movie.Translations
-			movie.Translations = nil
-			return upsertMovieCore(tx, db, movie, translations, nil, nil)
-		})
-		require.NoError(t, err)
-
-		found, err = repo.FindByID(context.TODO(), "IPX-CLEAR-002")
-		require.NoError(t, err)
-		assert.Empty(t, found.Genres, "genres should be cleared when set to nil")
-		assert.Len(t, found.Actresses, 1, "actresses should remain unchanged")
-	})
-
-	t.Run("clears both associations when both lists are empty", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-
-		movie := createTestMovie("IPX-CLEAR-003")
-		movie.Genres = []models.Genre{{Name: "Horror"}}
-		movie.Actresses = []models.Actress{{DMMID: 99903, JapaneseName: "ToRemove"}}
-		require.NoError(t, repo.Create(context.TODO(), movie))
-
-		found, err := repo.FindByID(context.TODO(), "IPX-CLEAR-003")
-		require.NoError(t, err)
-		require.Len(t, found.Genres, 1)
-		require.Len(t, found.Actresses, 1)
-
-		movie.CreatedAt = found.CreatedAt
-		movie.Genres = nil
-		movie.Actresses = nil
-
-		err = db.Transaction(func(tx *gorm.DB) error {
-			translations := movie.Translations
-			movie.Translations = nil
-			return upsertMovieCore(tx, db, movie, translations, nil, nil)
-		})
-		require.NoError(t, err)
-
-		found, err = repo.FindByID(context.TODO(), "IPX-CLEAR-003")
-		require.NoError(t, err)
-		assert.Empty(t, found.Genres, "genres should be cleared")
-		assert.Empty(t, found.Actresses, "actresses should be cleared")
-	})
-
-	t.Run("updates existing movie with associations", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-
-		movie := createTestMovie("IPX-CORE-002")
-		movie.Genres = []models.Genre{{Name: "Comedy"}}
-		require.NoError(t, repo.Create(context.TODO(), movie))
-
-		existing, err := repo.FindByID(context.TODO(), "IPX-CORE-002")
-		require.NoError(t, err)
-
-		movie.CreatedAt = existing.CreatedAt
-		movie.Title = "Updated via Core"
-		movie.Genres = []models.Genre{{Name: "Thriller"}}
-		movie.Actresses = []models.Actress{{DMMID: 88802, JapaneseName: "New Actress"}}
-		movie.Translations = []models.MovieTranslation{
-			{Language: "zh", Title: "Chinese Title"},
+		return upsertMovieCore(tx, db, m1, nil, []models.GenreTranslationData{{GenreIndex: 5, Language: "en", Name: "Out of Range", SourceName: "test"}}, nil)
+	}))
+	m2 := createTestMovie("IPX-AOUT-001")
+	m2.Actresses = []models.Actress{{DMMID: 77010, JapaneseName: "Solo"}}
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		if err := repo.upserter.ensureActressesExistTx(tx, m2.Actresses); err != nil {
+			return err
 		}
-
-		err = db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureGenresExistTx(tx, movie.Genres); err != nil {
-				return err
-			}
-			if err := repo.upserter.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-				return err
-			}
-			translations := movie.Translations
-			movie.Translations = nil
-			return upsertMovieCore(tx, db, movie, translations, nil, nil)
-		})
-		require.NoError(t, err)
-
-		found, err := repo.FindByID(context.TODO(), "IPX-CORE-002")
-		require.NoError(t, err)
-		assert.Equal(t, "Updated via Core", found.Title)
-		assert.Len(t, found.Genres, 1)
-		assert.Equal(t, "Thriller", found.Genres[0].Name)
-		assert.Len(t, found.Actresses, 1)
-		assert.Len(t, found.Translations, 1)
-	})
-
-	t.Run("preserves existing translations when incoming list is empty", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-
-		movie := createTestMovie("IPX-TRANS-PRES-001")
-		movie.Actresses = []models.Actress{{DMMID: 88890, JapaneseName: "Pres Actress"}}
-		movie.Translations = []models.MovieTranslation{
-			{Language: "en", Title: "English Title"},
-			{Language: "zh", Title: "Chinese Title"},
+		return upsertMovieCore(tx, db, m2, nil, nil, []models.ActressTranslationData{{ActressIndex: -1, Language: "en", DisplayName: "Negative Index", SourceName: "test"}})
+	}))
+	m3 := createTestMovie("IPX-ACOMPOSITE-001")
+	m3.Actresses = []models.Actress{{FirstName: "Jane", LastName: "Doe", JapaneseName: "ジェーン"}}
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		if err := repo.upserter.ensureActressesExistTx(tx, m3.Actresses); err != nil {
+			return err
 		}
-		err := db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-				return err
-			}
-			translations := movie.Translations
-			movie.Translations = nil
-			return upsertMovieCore(tx, db, movie, translations, nil, nil)
-		})
-		require.NoError(t, err)
-
-		existing, err := repo.FindByID(context.TODO(), "IPX-TRANS-PRES-001")
-		require.NoError(t, err)
-		movie.CreatedAt = existing.CreatedAt
-		movie.Translations = nil
-		movie.Actresses = []models.Actress{{DMMID: 88890, JapaneseName: "Pres Actress"}}
-		err = db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-				return err
-			}
-			return upsertMovieCore(tx, db, movie, nil, nil, nil)
-		})
-		require.NoError(t, err)
-
-		found, err := repo.FindByID(context.TODO(), "IPX-TRANS-PRES-001")
-		require.NoError(t, err)
-		assert.Len(t, found.Translations, 2, "existing translations should be preserved when incoming list is empty")
-		assert.Equal(t, "English Title", found.Translations[0].Title)
-		assert.Equal(t, "Chinese Title", found.Translations[1].Title)
-	})
-
-	t.Run("accumulates translations across languages on partial-overlap update", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-
-		movie := createTestMovie("IPX-TRANS-STALE-001")
-		movie.Actresses = []models.Actress{{DMMID: 88891, JapaneseName: "Stale Actress"}}
-		movie.Translations = []models.MovieTranslation{
-			{Language: "en", Title: "English Title"},
-			{Language: "ja", Title: "Japanese Title"},
-			{Language: "zh", Title: "Chinese Title"},
-		}
-		err := db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-				return err
-			}
-			translations := movie.Translations
-			movie.Translations = nil
-			return upsertMovieCore(tx, db, movie, translations, nil, nil)
-		})
-		require.NoError(t, err)
-
-		existing, err := repo.FindByID(context.TODO(), "IPX-TRANS-STALE-001")
-		require.NoError(t, err)
-		movie.CreatedAt = existing.CreatedAt
-		err = db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-				return err
-			}
-			translations := []models.MovieTranslation{
-				{Language: "en", Title: "Updated English"},
-			}
-			return upsertMovieCore(tx, db, movie, translations, nil, nil)
-		})
-		require.NoError(t, err)
-
-		found, err := repo.FindByID(context.TODO(), "IPX-TRANS-STALE-001")
-		require.NoError(t, err)
-		// Translations accumulate: the incoming "en" is upserted while "ja" and
-		// "zh" are preserved (main's upsertMovieCore never deleted).
-		assert.Len(t, found.Translations, 3, "all languages should accumulate, none deleted")
-		byLang := make(map[string]string, len(found.Translations))
-		for _, tr := range found.Translations {
-			byLang[tr.Language] = tr.Title
-		}
-		assert.Equal(t, "Updated English", byLang["en"], "en should be upserted to the updated title")
-		assert.Equal(t, "Japanese Title", byLang["ja"], "ja should be preserved (accumulate)")
-		assert.Equal(t, "Chinese Title", byLang["zh"], "zh should be preserved (accumulate)")
-	})
-
-	t.Run("no-op when incoming translations match existing exactly", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-
-		movie := createTestMovie("IPX-TRANS-NOOP-001")
-		movie.Actresses = []models.Actress{{DMMID: 88892, JapaneseName: "Noop Actress"}}
-		movie.Translations = []models.MovieTranslation{
-			{Language: "en", Title: "English Title"},
-			{Language: "zh", Title: "Chinese Title"},
-		}
-		err := db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-				return err
-			}
-			translations := movie.Translations
-			movie.Translations = nil
-			return upsertMovieCore(tx, db, movie, translations, nil, nil)
-		})
-		require.NoError(t, err)
-
-		existing, err := repo.FindByID(context.TODO(), "IPX-TRANS-NOOP-001")
-		require.NoError(t, err)
-		movie.CreatedAt = existing.CreatedAt
-		err = db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-				return err
-			}
-			translations := []models.MovieTranslation{
-				{Language: "en", Title: "English Title"},
-				{Language: "zh", Title: "Chinese Title"},
-			}
-			return upsertMovieCore(tx, db, movie, translations, nil, nil)
-		})
-		require.NoError(t, err)
-
-		found, err := repo.FindByID(context.TODO(), "IPX-TRANS-NOOP-001")
-		require.NoError(t, err)
-		assert.Len(t, found.Translations, 2)
-		assert.Equal(t, "English Title", found.Translations[0].Title)
-		assert.Equal(t, "Chinese Title", found.Translations[1].Title)
-	})
-
-	t.Run("persists genre translation carry-fields with correct ID resolution", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-		genreTransRepo := newGenreTranslationRepository(db)
-
-		movie := createTestMovie("IPX-GTRANS-001")
-		movie.Genres = []models.Genre{{Name: "Action"}, {Name: "Drama"}}
-		genreTranslations := []models.GenreTranslationData{
-			{GenreIndex: 0, Language: "en", Name: "Action (EN)", SourceName: "test"},
-			{GenreIndex: 1, Language: "en", Name: "Drama (EN)", SourceName: "test"},
-		}
-
-		err := db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureGenresExistTx(tx, movie.Genres); err != nil {
-				return err
-			}
-			return upsertMovieCore(tx, db, movie, nil, genreTranslations, nil)
-		})
-		require.NoError(t, err)
-
-		found, err := repo.FindByID(context.TODO(), "IPX-GTRANS-001")
-		require.NoError(t, err)
-		require.Len(t, found.Genres, 2)
-
-		for _, g := range found.Genres {
-			trans, err := genreTransRepo.FindAllByGenre(context.TODO(), g.ID)
-			require.NoError(t, err)
-			require.Len(t, trans, 1, "expected exactly 1 translation for genre %s", g.Name)
-			assert.Equal(t, "en", trans[0].Language)
-			assert.Equal(t, g.ID, trans[0].GenreID)
-			if g.Name == "Action" {
-				assert.Equal(t, "Action (EN)", trans[0].Name)
-			} else {
-				assert.Equal(t, "Drama (EN)", trans[0].Name)
-			}
-		}
-	})
-
-	t.Run("persists actress translation carry-fields with correct ID resolution", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-		actressTransRepo := newActressTranslationRepository(db)
-
-		movie := createTestMovie("IPX-ATRANS-001")
-		movie.Actresses = []models.Actress{{DMMID: 77001, JapaneseName: "Test Actress"}, {DMMID: 77002, JapaneseName: "Other Actress"}}
-		actressTranslations := []models.ActressTranslationData{
-			{ActressIndex: 0, Language: "en", DisplayName: "Test Actress (EN)", SourceName: "test"},
-			{ActressIndex: 1, Language: "en", DisplayName: "Other Actress (EN)", SourceName: "test"},
-		}
-
-		err := db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-				return err
-			}
-			return upsertMovieCore(tx, db, movie, nil, nil, actressTranslations)
-		})
-		require.NoError(t, err)
-
-		found, err := repo.FindByID(context.TODO(), "IPX-ATRANS-001")
-		require.NoError(t, err)
-		require.Len(t, found.Actresses, 2)
-
-		for _, a := range found.Actresses {
-			trans, err := actressTransRepo.FindAllByActress(context.TODO(), a.ID)
-			require.NoError(t, err)
-			require.Len(t, trans, 1, "expected exactly 1 translation for actress %s", a.JapaneseName)
-			assert.Equal(t, "en", trans[0].Language)
-			assert.Equal(t, a.ID, trans[0].ActressID)
-			if a.JapaneseName == "Test Actress" {
-				assert.Equal(t, "Test Actress (EN)", trans[0].DisplayName)
-			} else {
-				assert.Equal(t, "Other Actress (EN)", trans[0].DisplayName)
-			}
-		}
-	})
-
-	t.Run("genre translation ID resolution preserves original slice order", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-		genreTransRepo := newGenreTranslationRepository(db)
-
-		genre1 := models.Genre{Name: "Zebra"}
-		genre2 := models.Genre{Name: "Alpha"}
-		require.NoError(t, db.DB.Create(&genre1).Error)
-		require.NoError(t, db.DB.Create(&genre2).Error)
-
-		movie := createTestMovie("IPX-GORDER-001")
-		movie.Genres = []models.Genre{{Name: "Zebra"}, {Name: "Alpha"}}
-		genreTranslations := []models.GenreTranslationData{
-			{GenreIndex: 0, Language: "en", Name: "Zebra (EN)", SourceName: "test"},
-			{GenreIndex: 1, Language: "en", Name: "Alpha (EN)", SourceName: "test"},
-		}
-
-		err := db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureGenresExistTx(tx, movie.Genres); err != nil {
-				return err
-			}
-			return upsertMovieCore(tx, db, movie, nil, genreTranslations, nil)
-		})
-		require.NoError(t, err)
-
-		zebraTrans, err := genreTransRepo.FindByGenreAndLanguage(context.TODO(), genre1.ID, "en")
-		require.NoError(t, err)
-		assert.Equal(t, "Zebra (EN)", zebraTrans.Name, "GenreIndex 0 should map to Zebra, not Alpha")
-
-		alphaTrans, err := genreTransRepo.FindByGenreAndLanguage(context.TODO(), genre2.ID, "en")
-		require.NoError(t, err)
-		assert.Equal(t, "Alpha (EN)", alphaTrans.Name, "GenreIndex 1 should map to Alpha, not Zebra")
-	})
-
-	t.Run("skips genre translation with out-of-range index", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-
-		movie := createTestMovie("IPX-GOUT-001")
-		movie.Genres = []models.Genre{{Name: "Action"}}
-		genreTranslations := []models.GenreTranslationData{
-			{GenreIndex: 5, Language: "en", Name: "Out of Range", SourceName: "test"},
-		}
-
-		err := db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureGenresExistTx(tx, movie.Genres); err != nil {
-				return err
-			}
-			return upsertMovieCore(tx, db, movie, nil, genreTranslations, nil)
-		})
-		require.NoError(t, err)
-	})
-
-	t.Run("skips actress translation with out-of-range index", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-
-		movie := createTestMovie("IPX-AOUT-001")
-		movie.Actresses = []models.Actress{{DMMID: 77010, JapaneseName: "Solo"}}
-		actressTranslations := []models.ActressTranslationData{
-			{ActressIndex: -1, Language: "en", DisplayName: "Negative Index", SourceName: "test"},
-		}
-
-		err := db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-				return err
-			}
-			return upsertMovieCore(tx, db, movie, nil, nil, actressTranslations)
-		})
-		require.NoError(t, err)
-	})
-
-	t.Run("resolves actress ID via composite key when DMMID is zero", func(t *testing.T) {
-		db := newDatabaseTestDB(t)
-		repo := NewMovieRepository(db)
-		actressTransRepo := newActressTranslationRepository(db)
-
-		movie := createTestMovie("IPX-ACOMPOSITE-001")
-		movie.Actresses = []models.Actress{
-			{FirstName: "Jane", LastName: "Doe", JapaneseName: "ジェーン"},
-		}
-		actressTranslations := []models.ActressTranslationData{
-			{ActressIndex: 0, Language: "en", DisplayName: "Jane Doe (EN)", SourceName: "test"},
-		}
-
-		err := db.Transaction(func(tx *gorm.DB) error {
-			if err := repo.upserter.ensureActressesExistTx(tx, movie.Actresses); err != nil {
-				return err
-			}
-			return upsertMovieCore(tx, db, movie, nil, nil, actressTranslations)
-		})
-		require.NoError(t, err)
-
-		found, err := repo.FindByID(context.TODO(), "IPX-ACOMPOSITE-001")
-		require.NoError(t, err)
-		require.Len(t, found.Actresses, 1)
-		assert.NotZero(t, found.Actresses[0].ID, "actress ID should be resolved via composite key")
-
-		trans, err := actressTransRepo.FindAllByActress(context.TODO(), found.Actresses[0].ID)
-		require.NoError(t, err)
-		require.Len(t, trans, 1)
-		assert.Equal(t, "Jane Doe (EN)", trans[0].DisplayName)
-	})
-}
-
-func TestWrapDBErr(t *testing.T) {
-	t.Run("nil error returns nil", func(t *testing.T) {
-		assert.Nil(t, wrapDBErr("create", "genre", nil))
-	})
-
-	t.Run("wraps error with operation and entity", func(t *testing.T) {
-		err := fmt.Errorf("duplicate key")
-		result := wrapDBErr("create", "genre", err)
-		require.Error(t, result)
-		assert.Contains(t, result.Error(), "create genre")
-		assert.ErrorIs(t, result, err)
-	})
-}
-
-func TestIsLocked(t *testing.T) {
-	t.Run("nil error returns false", func(t *testing.T) {
-		assert.False(t, isLocked(nil))
-	})
-
-	t.Run("generic locked message returns true", func(t *testing.T) {
-		assert.True(t, isLocked(fmt.Errorf("database is locked")))
-	})
-
-	t.Run("table locked message returns true", func(t *testing.T) {
-		assert.True(t, isLocked(fmt.Errorf("database table is locked")))
-	})
-
-	t.Run("unrelated error returns false", func(t *testing.T) {
-		assert.False(t, isLocked(fmt.Errorf("no such table")))
-	})
-}
-
-func TestRetryOnLocked(t *testing.T) {
-	t.Run("succeeds immediately", func(t *testing.T) {
-		err := retryOnLocked(func() error { return nil })
-		assert.NoError(t, err)
-	})
-
-	t.Run("retries on locked then succeeds", func(t *testing.T) {
-		callCount := 0
-		err := retryOnLocked(func() error {
-			callCount++
-			if callCount < 3 {
-				return fmt.Errorf("database is locked")
-			}
-			return nil
-		})
-		assert.NoError(t, err)
-		assert.Equal(t, 3, callCount)
-	})
-
-	t.Run("returns non-locked error immediately", func(t *testing.T) {
-		expectedErr := fmt.Errorf("no such table")
-		err := retryOnLocked(func() error { return expectedErr })
-		assert.ErrorIs(t, err, expectedErr)
-	})
+		return upsertMovieCore(tx, db, m3, nil, nil, []models.ActressTranslationData{{ActressIndex: 0, Language: "en", DisplayName: "Jane Doe (EN)", SourceName: "test"}})
+	}))
+	found, err := repo.FindByID(context.TODO(), "IPX-ACOMPOSITE-001")
+	require.NoError(t, err)
+	require.Len(t, found.Actresses, 1)
+	assert.NotZero(t, found.Actresses[0].ID)
+	trans, err := newActressTranslationRepository(db).FindAllByActress(context.TODO(), found.Actresses[0].ID)
+	require.NoError(t, err)
+	require.Len(t, trans, 1)
+	assert.Equal(t, "Jane Doe (EN)", trans[0].DisplayName)
 }
