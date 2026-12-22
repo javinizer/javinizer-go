@@ -81,102 +81,74 @@ func (h *hookFS) Remove(name string) error {
 }
 
 func newOpenFailSuffixFS(base afero.Fs, suffix, msg string) *hookFS {
-	err := errors.New(msg)
-	want := filepath.ToSlash(suffix)
-	return &hookFS{
-		Fs: base,
-		open: func(b afero.Fs, name string) (afero.File, error) {
-			if strings.HasSuffix(filepath.ToSlash(name), want) {
-				return nil, err
-			}
-			return b.Open(name)
-		},
-	}
+	err, want := errors.New(msg), filepath.ToSlash(suffix)
+	return &hookFS{Fs: base, open: func(b afero.Fs, n string) (afero.File, error) {
+		if strings.HasSuffix(filepath.ToSlash(n), want) {
+			return nil, err
+		}
+		return b.Open(n)
+	}}
 }
 
 func newOpenFailAfterNFS(base afero.Fs, suffix string, allow int) *hookFS {
-	count := 0
-	want := filepath.ToSlash(suffix)
-	return &hookFS{
-		Fs: base,
-		open: func(b afero.Fs, name string) (afero.File, error) {
-			if strings.HasSuffix(filepath.ToSlash(name), want) {
-				count++
-				if count > allow {
-					return nil, errors.New("open wedged")
-				}
+	count, want := 0, filepath.ToSlash(suffix)
+	return &hookFS{Fs: base, open: func(b afero.Fs, n string) (afero.File, error) {
+		if strings.HasSuffix(filepath.ToSlash(n), want) {
+			if count++; count > allow {
+				return nil, errors.New("open wedged")
 			}
-			return b.Open(name)
-		},
-	}
+		}
+		return b.Open(n)
+	}}
 }
 
 func newOpenFailExactFS(base afero.Fs, target string, err error) *hookFS {
-	return &hookFS{
-		Fs: base,
-		open: func(b afero.Fs, name string) (afero.File, error) {
-			if filepath.ToSlash(name) == filepath.ToSlash(target) {
-				return nil, err
-			}
-			return b.Open(name)
-		},
-	}
+	want := filepath.ToSlash(target)
+	return &hookFS{Fs: base, open: func(b afero.Fs, n string) (afero.File, error) {
+		if filepath.ToSlash(n) == want {
+			return nil, err
+		}
+		return b.Open(n)
+	}}
 }
 
 func newStatFailSuffixFS(base afero.Fs, suffix string, err error) *hookFS {
-	return &hookFS{
-		Fs: base,
-		stat: func(b afero.Fs, name string) (os.FileInfo, error) {
-			if strings.HasSuffix(name, suffix) {
-				return nil, err
-			}
-			return b.Stat(name)
-		},
-	}
+	return &hookFS{Fs: base, stat: func(b afero.Fs, n string) (os.FileInfo, error) {
+		if strings.HasSuffix(n, suffix) {
+			return nil, err
+		}
+		return b.Stat(n)
+	}}
 }
 
 func newRemoveFailAllFS(base afero.Fs, msg string) *hookFS {
 	err := errors.New(msg)
-	return &hookFS{
-		Fs:     base,
-		remove: func(afero.Fs, string) error { return err },
-	}
+	return &hookFS{Fs: base, remove: func(afero.Fs, string) error { return err }}
 }
 
 func newRemoveFailSuffixFS(base afero.Fs, suffix, msg string) *hookFS {
 	err := errors.New(msg)
-	return &hookFS{
-		Fs: base,
-		remove: func(b afero.Fs, name string) error {
-			if strings.HasSuffix(name, suffix) {
-				return err
-			}
-			return b.Remove(name)
-		},
-	}
+	return &hookFS{Fs: base, remove: func(b afero.Fs, n string) error {
+		if strings.HasSuffix(n, suffix) {
+			return err
+		}
+		return b.Remove(n)
+	}}
 }
 
 func newRemoveFailExactOrSuffixFS(base afero.Fs, target, msg string) *hookFS {
-	err := errors.New(msg)
-	want := filepath.ToSlash(target)
-	return &hookFS{
-		Fs: base,
-		remove: func(b afero.Fs, name string) error {
-			got := filepath.ToSlash(name)
-			if got == want || strings.HasSuffix(got, target) {
-				return err
-			}
-			return b.Remove(name)
-		},
-	}
+	err, want := errors.New(msg), filepath.ToSlash(target)
+	return &hookFS{Fs: base, remove: func(b afero.Fs, n string) error {
+		if got := filepath.ToSlash(n); got == want || strings.HasSuffix(got, target) {
+			return err
+		}
+		return b.Remove(n)
+	}}
 }
 
 func newRenameFailAllFS(base afero.Fs, msg string) *hookFS {
 	err := errors.New(msg)
-	return &hookFS{
-		Fs:     base,
-		rename: func(afero.Fs, string, string) error { return err },
-	}
+	return &hookFS{Fs: base, rename: func(afero.Fs, string, string) error { return err }}
 }
 
 func newSeqRenameFailFS(base afero.Fs, failOn map[int]bool) *hookFS {
@@ -186,42 +158,48 @@ func newSeqRenameFailFS(base afero.Fs, failOn map[int]bool) *hookFS {
 
 func newCountedSeqRenameFailFS(base afero.Fs, failOn map[int]bool) (*hookFS, *int) {
 	call := 0
-	return &hookFS{
-		Fs: base,
-		rename: func(b afero.Fs, oldname, newname string) error {
-			call++
-			if failOn[call] {
-				return errors.New("simulated rename failure")
-			}
-			return b.Rename(oldname, newname)
-		},
-	}, &call
+	return &hookFS{Fs: base, rename: func(b afero.Fs, o, n string) error {
+		if call++; failOn[call] {
+			return errors.New("simulated rename failure")
+		}
+		return b.Rename(o, n)
+	}}, &call
 }
 
 func newWriteOpenFailSuffixFS(base afero.Fs, suffix, msg string) *hookFS {
 	err := errors.New(msg)
-	return &hookFS{
-		Fs: base,
-		openFile: func(b afero.Fs, name string, flag int, perm os.FileMode) (afero.File, error) {
-			if strings.HasSuffix(name, suffix) && (flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0) {
-				return nil, err
-			}
-			return b.OpenFile(name, flag, perm)
-		},
-	}
+	return &hookFS{Fs: base, openFile: func(b afero.Fs, n string, fl int, perm os.FileMode) (afero.File, error) {
+		if strings.HasSuffix(n, suffix) && fl&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0 {
+			return nil, err
+		}
+		return b.OpenFile(n, fl, perm)
+	}}
 }
 
 func newCreateWedgeFS(base afero.Fs, contains string) *hookFS {
-	return &hookFS{
-		Fs: base,
-		openFile: func(b afero.Fs, name string, flag int, perm os.FileMode) (afero.File, error) {
-			if flag&os.O_CREATE != 0 && strings.Contains(name, contains) {
-				return nil, errors.New("create wedged")
-			}
-			return b.OpenFile(name, flag, perm)
-		},
-	}
+	return &hookFS{Fs: base, openFile: func(b afero.Fs, n string, fl int, perm os.FileMode) (afero.File, error) {
+		if fl&os.O_CREATE != 0 && strings.Contains(n, contains) {
+			return nil, errors.New("create wedged")
+		}
+		return b.OpenFile(n, fl, perm)
+	}}
 }
+
+func newActressEditTestDB(t *testing.T) *database.DB {
+	t.Helper()
+	db, err := database.New(&database.Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	sqlDB, err := db.DB.DB()
+	require.NoError(t, err)
+	keepAlive, err := sqlDB.Conn(context.Background())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = keepAlive.Close() })
+	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	return db
+}
+
+func newHistoryTestDB(t *testing.T) *database.DB { return newActressEditTestDB(t) }
 
 func (job *BatchJob) snap() resultstore.ResultSnapshot {
 	return job.results.SnapshotData()

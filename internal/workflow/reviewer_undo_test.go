@@ -53,7 +53,7 @@ func (f postPublishFence) WithApplyArtifactPublicationFence(_ context.Context, _
 var _ database.ApplyArtifactPublicationFencer = postPublishFence{}
 
 type completionFaultLog struct {
-	RevertLog
+	noOpRevertLog
 	complete func() error
 }
 
@@ -61,21 +61,6 @@ func (l *completionFaultLog) Complete(context.Context, OperationID, *ApplyResult
 	if l.complete != nil {
 		return l.complete()
 	}
-	return nil
-}
-func (l *completionFaultLog) RecordMoveIntent(context.Context, OperationID, string, string) error {
-	return nil
-}
-func (l *completionFaultLog) RecordDeleteIntent(context.Context, OperationID, []models.DeleteEntry) error {
-	return nil
-}
-func (l *completionFaultLog) FinalizeDeleteIntentCopyDigest(context.Context, OperationID, string, string) error {
-	return nil
-}
-func (l *completionFaultLog) ReconcileMoveIntents(context.Context, OperationID, []models.FileMove) error {
-	return nil
-}
-func (l *completionFaultLog) ReconcileDeleteIntents(context.Context, OperationID, []string) error {
 	return nil
 }
 
