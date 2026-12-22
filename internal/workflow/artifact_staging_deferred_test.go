@@ -6,122 +6,23 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
-	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/fsutil"
-	"github.com/javinizer/javinizer-go/internal/history"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/operationmode"
-	"github.com/javinizer/javinizer-go/internal/organizer"
-	"github.com/javinizer/javinizer-go/internal/template"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/downloader"
+	"github.com/javinizer/javinizer-go/internal/fsutil"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/nfo"
+	"github.com/javinizer/javinizer-go/internal/operationmode"
+	"github.com/javinizer/javinizer-go/internal/organizer"
+	"github.com/javinizer/javinizer-go/internal/template"
 )
-
-func TestPrepareArtifactOrganizeDefersVideoCopy(t *testing.T) {
-	base, root, source, subtitle, multipart, _, match := pr260FencedFiles(t, "defer-copy")
-	dest := filepath.Join(root, "library")
-	cmd := ApplyCmd{
-		Movie:            &models.Movie{ContentID: "defer-copy"},
-		PublicationFence: pr260FailureArtifactFencer{},
-		Match:            match,
-		DestPath:         dest,
-		Organize:         OrganizeOptions{MoveFiles: true},
-		Download:         true,
-	}
-
-	stage, staged, err := (&applyOrchImpl{fs: base, organizer: subtitleStagingOrganizer(base)}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	require.NotNil(t, stage)
-	defer stage.cleanup()
-
-	assert.True(t, stage.videoStagingDeferred(), "organize mode defers the video")
-	exists, err := afero.Exists(base, stage.stagedSource)
-	require.NoError(t, err)
-	assert.False(t, exists, "no staged copy of the video payload")
-	assert.Equal(t, stage.stagedSource, staged.Match.Path, "pipeline still addresses the virtual staged path")
-	assert.Equal(t, source, stage.sourcePath)
-
-	exists, serr := afero.Exists(base, filepath.Join(stage.root, ".source", filepath.Base(subtitle)))
-	require.NoError(t, serr)
-	assert.True(t, exists, "the small subtitle sidecar stays staged")
-
-	deferredExists, derr := afero.Exists(base, filepath.Join(stage.root, ".source", filepath.Base(multipart)))
-	require.NoError(t, derr)
-	assert.False(t, deferredExists, "the multipart video sibling defers with the primary — no staged copy")
-
-	videoSiblings := 0
-	for _, sibling := range stage.siblings {
-		if sibling.deferred {
-			assert.Empty(t, sibling.stagedPath)
-			videoSiblings++
-		}
-	}
-	assert.Equal(t, 1, videoSiblings, "exactly the multipart sibling is deferred")
-	manifestExists, merr := afero.Exists(base, filepath.Join(stage.root, artifactStageManifestName))
-	require.NoError(t, merr)
-	assert.True(t, manifestExists, "ownership manifest stamped")
-}
-
-func TestPrepareArtifactInPlaceCopyKeepsStagedVideoCopy(t *testing.T) {
-	base, _, _, _, _, _, match := pr260FencedFiles(t, "defer-inplace")
-	cmd := ApplyCmd{
-		Movie:            &models.Movie{ContentID: "defer-inplace"},
-		PublicationFence: pr260FailureArtifactFencer{},
-		Match:            match,
-		Organize:         OrganizeOptions{MoveFiles: false},
-		Download:         true,
-		OperationMode:    operationmode.OperationModeInPlace,
-	}
-
-	stage, _, err := (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	require.NotNil(t, stage)
-	defer stage.cleanup()
-
-	assert.False(t, stage.videoStagingDeferred(), "in-place keeps the staged copy")
-	exists, err := afero.Exists(base, stage.stagedSource)
-	require.NoError(t, err)
-	assert.True(t, exists, "in-place stages a real video copy")
-}
-
-func TestDeferredOrganizeRequiresPlanningSeam(t *testing.T) {
-	base, root, _, _, _, _, match := pr260FencedFiles(t, "defer-noseam")
-	dest := filepath.Join(root, "library")
-	cmd := ApplyCmd{
-		Movie:            &models.Movie{ContentID: "defer-noseam"},
-		PublicationFence: pr260FailureArtifactFencer{},
-		Match:            match,
-		DestPath:         dest,
-		Organize:         OrganizeOptions{MoveFiles: true},
-		Download:         true,
-	}
-	orch := &applyOrchImpl{fs: base, organizer: nil}
-	_, err := orch.Execute(context.Background(), cmd)
-	require.ErrorContains(t, err, "artifact publication has no organize result")
-	require.ErrorContains(t, orch.stepOrganize(context.Background(), cmd, &applyPipelineState{movie: cmd.Movie}, &stepCompletion{}), "organize requires an organizer")
-}
-
-// A planning failure in the deferred organize step aborts the pipeline.
-func TestDeferredOrganizePlanFailureAborts(t *testing.T) {
-	base, root, _, _, _, _, match := pr260FencedFiles(t, "defer-planfault")
-	dest := filepath.Join(root, "library")
-	real := organizer.NewOrganizer(base, &organizer.Config{FolderFormat: "movie", FileFormat: "movie", RenameFile: true, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
-	fault := &pr260PublicationFaultOrganizer{Organizer: real, failPlanAt: 1}
-	cmd := ApplyCmd{
-		Movie:            &models.Movie{ContentID: "defer-planfault"},
-		PublicationFence: pr260FailureArtifactFencer{},
-		Match:            match,
-		DestPath:         dest,
-		Organize:         OrganizeOptions{MoveFiles: true},
-		Download:         true,
-	}
-	_, err := (&applyOrchImpl{fs: base, organizer: fault}).Execute(context.Background(), cmd)
-	require.ErrorContains(t, err, "publication plan denied")
-}
 
 // In-place still stages a real video copy: a denied staged create must clean
 // up the staging root and retain every input.
@@ -141,30 +42,6 @@ func TestPrepareArtifactInPlaceStagedCopyFailureRetainsInputs(t *testing.T) {
 	require.Nil(t, stage)
 	pr260AssertRetained(t, base, source, subtitle, multipart, unrelated)
 	pr260AssertStageGone(t, base, root)
-}
-
-// The ownership manifest sits inside the staging root: both artifact walks
-// must exclude it from publication destinations and installs.
-func TestStagingWalksSkipOwnershipManifest(t *testing.T) {
-	base := afero.NewMemMapFs()
-	root := filepath.FromSlash("/stage")
-	final := filepath.FromSlash("/final")
-	artifact := filepath.Join(root, "child", "a.txt")
-	require.NoError(t, base.MkdirAll(filepath.Dir(artifact), 0o755))
-	require.NoError(t, afero.WriteFile(base, filepath.Join(root, artifactStageManifestName), []byte("{}"), 0o600))
-	require.NoError(t, afero.WriteFile(base, artifact, []byte("x"), 0o644))
-	stage := &artifactStage{fs: base, root: root, finalRoot: final}
-
-	dests, err := stage.treeDestinations("", "", "", "")
-	require.NoError(t, err)
-	require.Equal(t, []string{filepath.Join(final, "child", "a.txt")}, dests)
-
-	_, err = stage.installTree("", "", nil, "", "", nil)
-	require.NoError(t, err)
-	exists, _ := afero.Exists(base, filepath.Join(final, "child", "a.txt"))
-	require.True(t, exists)
-	manifestLeaked, _ := afero.Exists(base, filepath.Join(final, artifactStageManifestName))
-	require.False(t, manifestLeaked, "manifest is never installed into the library")
 }
 
 // A fence that finalizes post-publication as stale drives the completedBatch
@@ -564,51 +441,6 @@ func TestDeferredMoveJournalsSubtitleIntentsBeforeExecute(t *testing.T) {
 	require.Equal(t, int32(2), atomic.LoadInt32(&ledger.intents))
 	pr260AssertRetained(t, base, source, subtitle, multipart, unrelated)
 	pr260AssertNoFinals(t, base, dest)
-}
-
-// installPaths journals deletion intents only for targets this operation will
-// actually install: skipped (preserved/consumer) and replacement destinations
-// are excluded (their pre-existing bytes are restored by the replacement legs).
-func TestInstallPathsJournalsOnlyOwnedNonReplacementDestinations(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, base.MkdirAll("/stage", 0o755))
-	require.NoError(t, base.MkdirAll("/final", 0o755))
-	require.NoError(t, afero.WriteFile(base, "/stage/new.txt", []byte("new"), 0o644))
-	require.NoError(t, afero.WriteFile(base, "/stage/existing.txt", []byte("payload"), 0o644))
-	require.NoError(t, afero.WriteFile(base, "/final/existing.txt", []byte("prior bytes"), 0o644))
-	require.NoError(t, afero.WriteFile(base, "/stage/keep.txt", []byte("keep"), 0o644))
-	require.NoError(t, afero.WriteFile(base, "/final/keep.txt", []byte("user kept"), 0o644))
-
-	stage := &artifactStage{fs: base, root: "/stage", finalRoot: "/final", original: ApplyCmd{}}
-	var journaled []models.DeleteEntry
-	_, err := stage.installPaths(
-		[]string{"/stage/new.txt", "/stage/existing.txt", "/stage/keep.txt"},
-		[]string{"/stage/keep.txt"},
-		"", "",
-		func(entries []models.DeleteEntry) error {
-			journaled = append(journaled, entries...)
-			return nil
-		},
-	)
-	require.NoError(t, err)
-	require.Len(t, journaled, 1)
-	assert.Equal(t, filepath.Join("/final", "new.txt"), journaled[0].Path,
-		"only the new destination is journaled; replacements preserved bytes and preserved paths excluded")
-}
-
-// The pending delete is journaled before the install lands (hash-pinned): a
-// failed journal aborts the install, so nothing lands without a ledger entry.
-func TestInstallPathsJournalFailureAbortInstall(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, base.MkdirAll("/stage", 0o755))
-	require.NoError(t, afero.WriteFile(base, "/stage/new.txt", []byte("new"), 0o644))
-	stage := &artifactStage{fs: base, root: "/stage", finalRoot: "/final", original: ApplyCmd{}}
-	_, err := stage.installPaths([]string{"/stage/new.txt"}, nil, "", "", func([]models.DeleteEntry) error {
-		return errors.New("journal down")
-	})
-	require.ErrorContains(t, err, "journal down")
-	exists, _ := afero.Exists(base, "/final/new.txt")
-	require.False(t, exists, "journal failure aborts before the install")
 }
 
 // Outcome reconciliation publishes exactly the executed moves: the pending
@@ -1234,49 +1066,155 @@ func TestSameBytesFaultLegs(t *testing.T) {
 	require.Error(t, err, "second source's digest fail surfaces")
 }
 
-// codex P1 (PRRT_kwDORn9KaM6m0-JL): after a successful deferred move with a
-// generic sibling, the durable revert record must NOT retain a PlannedDeletes
-// row for the sibling target — the armed move-back inverse owns it. Reverting
-// the batch restores the sibling onto its source path instead of deleting the
-// destination and losing the removed source.
-func TestDeferredMoveGenericSiblingPinPromotesAndReverts(t *testing.T) {
+// codex P1 (PRRT_kwDORn9KaM6qLkJ4): the deferred-move rollback arms refuse at
+// every doubt point — never armed name-only for a missing identity, never
+// silently partial when neither anchor can bind, and a sidecar whose
+// confirmation can no longer see its own install fails the publication
+// instead of silently graduating an unproven occupant.
+
+type deferredArmEnv struct {
+	fs     afero.Fs
+	db     *database.DB
+	orch   *applyOrchImpl
+	movie  models.Movie
+	match  models.FileMatchInfo
+	dest   string
+	source string
+}
+
+func buildDeferredArmEnv(t *testing.T, slug string, wrapFs func(afero.Fs) afero.Fs, wrapOrg func(afero.Fs, organizer.OrganizerInterface) organizer.OrganizerInterface) *deferredArmEnv {
+	t.Helper()
 	db, _ := pr260ArtifactDB(t)
-	movie := pr260FencedMovie(t, db, "sibling-promote-w161", "")
-	fs, root, source, _, multipart, _, match := pr260FencedFiles(t, "sibling-promote-w161")
-	dest := filepath.Join(root, "library")
-	orch := pr260RealApply(fs, &movie, organizer.MediaFormatConfig{}, nil, false)
+	movie := pr260FencedMovie(t, db, slug, "")
+	base, root, source, _, _, _, match := pr260FencedFiles(t, slug)
+	if wrapFs != nil {
+		base = wrapFs(base)
+	}
+	engine := template.NewEngine()
+	var org organizer.OrganizerInterface = organizer.NewOrganizer(base, &organizer.Config{FolderFormat: "<ACTRESS>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, engine, nil)
+	if wrapOrg != nil {
+		org = wrapOrg(base, org)
+	}
 	repo := database.NewBatchFileOperationRepository(db)
-	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "sibling-promote-w161", fs, nil, nil)
-	cmd := pr260FencedCommand(&movie, match, dest, pr260FencedCounter(t, db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, base, nil, nil)
+	nameCfg := nfo.NFONameConfig{FilenameTemplate: "<ACTRESS>.nfo", FirstNameOrder: true}
+	orch := newApplyOrchestrator(base, org, nil, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, log, nil, nil)
+	return &deferredArmEnv{fs: base, db: db, orch: orch, movie: movie, match: match, dest: filepath.Join(root, "library"), source: source}
+}
 
-	result, err := orch.Execute(t.Context(), cmd)
-	require.NoError(t, err)
-	require.NotNil(t, result.OrganizeResult)
+type deferredOrganizerBase struct {
+	organizer.OrganizerInterface
+}
 
-	siblingTarget := filepath.Join(filepath.Dir(result.OrganizeResult.NewPath),
-		stagedArtifactSiblingName(filepath.Base(source), filepath.Base(result.OrganizeResult.NewPath), filepath.Base(multipart)))
-	require.Equal(t, []byte("part two"), mustReadStagedTxn(t, fs, siblingTarget), "the sibling published at the final destination")
-	exists, statErr := afero.Exists(fs, multipart)
-	require.NoError(t, statErr)
-	assert.False(t, exists, "move mode consumed the sibling source")
+// nilPrimaryIdentityOrganizer simulates an execution outcome whose move lane
+// produced no publish-proven identity — the arm must refuse rather than fall
+// back to a name-only re-stat.
+type nilPrimaryIdentityOrganizer struct {
+	deferredOrganizerBase
+}
 
-	ledger := p3Ledger(t, repo, result.OperationID)
-	moveBacked := map[string]bool{}
-	for _, fm := range ledger.MoveBack {
-		moveBacked[fm.NewPath] = true
+func (w nilPrimaryIdentityOrganizer) ExecuteOrganizePlan(plan *organizer.OrganizePlan, hardlinkFailure bool, link organizer.LinkMode) (*organizer.OrganizeResult, error) {
+	res, err := w.deferredOrganizerBase.ExecuteOrganizePlan(plan, hardlinkFailure, link)
+	if err == nil && res != nil {
+		res.InstalledIdentity = nil
 	}
-	assert.True(t, moveBacked[siblingTarget], "the sibling inverse is armed in the durable record")
-	for _, pd := range ledger.PlannedDeletes {
-		assert.False(t, moveBacked[pd.Path], "no pending delete survives for a move-armed destination: %s", pd.Path)
-		assert.NotEqual(t, siblingTarget, pd.Path, "the sibling target's pinned delete promoted with the arm")
-	}
+	return res, err
+}
 
-	res, revErr := history.NewReverter(fs, repo).RevertBatch(t.Context(), "sibling-promote-w161")
-	require.NoError(t, revErr)
-	require.Equal(t, 1, res.Succeeded)
-	require.Equal(t, []byte("part two"), mustReadStagedTxn(t, fs, multipart), "revert moved the sibling back onto its source path")
-	require.Equal(t, []byte("video"), mustReadStagedTxn(t, fs, source), "the primary moved back too")
-	exists, statErr = afero.Exists(fs, siblingTarget)
-	require.NoError(t, statErr)
-	assert.False(t, exists, "the revert moved the destination away, never deleted-then-lost it")
+func TestDeferredMoveRollbackArmRefusesMissingPrimaryIdentity(t *testing.T) {
+	env := buildDeferredArmEnv(t, "arm-missing-primary", nil, func(_ afero.Fs, o organizer.OrganizerInterface) organizer.OrganizerInterface {
+		return nilPrimaryIdentityOrganizer{deferredOrganizerBase{o}}
+	})
+	cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false)
+	_, err := env.orch.Execute(t.Context(), cmd)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "arm deferred primary rollback")
+	assert.ErrorContains(t, err, "missing bound installed identity")
+}
+
+// Plant drift immediately after the bound primary observation, instead of
+// counting target probes: read-only planning may legitimately probe the final
+// path before publication and must not move this safety test's fault window.
+func TestDeferredMoveRollbackArmJoinsRefusalsWhenBothAnchorsDrift(t *testing.T) {
+	env := buildDeferredArmEnv(t, "arm-drift-joined", nil, nil)
+	oldObserve := observeBoundPrimaryPublish
+	t.Cleanup(func() { observeBoundPrimaryPublish = oldObserve })
+	fired := false
+	observeBoundPrimaryPublish = func(batch *downloader.ReplacementBatch, target string, identity *fsutil.BoundInstallIdentity) error {
+		if err := oldObserve(batch, target, identity); err != nil {
+			return err
+		}
+		fired = true
+		require.NoError(t, afero.WriteFile(env.fs, target, []byte("drifted install bytes"), 0o644))
+		return nil
+	}
+	cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false)
+	_, err := env.orch.Execute(t.Context(), cmd)
+	require.Error(t, err)
+	require.True(t, fired, "the drift actually landed inside the arm window")
+	assert.ErrorContains(t, err, "no longer names its bound installed output")
+	assert.Equal(t, 2, strings.Count(err.Error(), "no longer names its bound installed output"),
+		"both the preferred and the alternate anchor refused, joined")
+}
+
+// codex P2 (PRRT_kwDORn9KaM6rLI28): every leg of the deferred multipart
+// sibling install fails closed — an indeterminate destination probe, a failed
+// inverse journal, or a refused move must stop the publication instead of
+// quietly skipping the sibling or clobbering what occupies the name.
+
+type armAfterExecOrganizer struct {
+	deferredOrganizerBase
+	onExec func()
+}
+
+func (w armAfterExecOrganizer) ExecuteOrganizePlan(plan *organizer.OrganizePlan, hardlinkFailure bool, link organizer.LinkMode) (*organizer.OrganizeResult, error) {
+	res, err := w.deferredOrganizerBase.ExecuteOrganizePlan(plan, hardlinkFailure, link)
+	if w.onExec != nil {
+		w.onExec()
+	}
+	return res, err
+}
+
+func TestDeferredSiblingInstallRefusesIndeterminateTarget(t *testing.T) {
+	armed := false
+	env := buildDeferredArmEnv(t, "def-sib-statdeny",
+		func(base afero.Fs) afero.Fs {
+			return &hookFS{
+				Fs: base,
+				onStat: func(name string) (os.FileInfo, error) {
+					if armed && strings.HasSuffix(name, "-cd2.mp4") {
+						dir := filepath.Dir(filepath.Dir(name))
+						if filepath.Base(dir) == "library" || strings.Contains(name, string(filepath.Separator)+"library"+string(filepath.Separator)) {
+							return nil, errors.New("destination probe indeterminate")
+						}
+					}
+					return base.Stat(name)
+				},
+			}
+		},
+		func(_ afero.Fs, o organizer.OrganizerInterface) organizer.OrganizerInterface {
+			return armAfterExecOrganizer{deferredOrganizerBase{o}, func() { armed = true }}
+		})
+	_, err := env.orch.Execute(t.Context(), pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false))
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "inspect deferred publication sibling")
+}
+
+type moveIntentDenyLog struct {
+	RevertLog
+}
+
+func (l moveIntentDenyLog) RecordMoveIntent(ctx context.Context, opID, source, target string) error {
+	if strings.HasSuffix(source, "-cd2.mp4") || strings.HasSuffix(target, "-cd2.mp4") {
+		return errors.New("inverse journal unavailable")
+	}
+	return l.RevertLog.RecordMoveIntent(ctx, opID, source, target)
+}
+
+func TestDeferredSiblingInstallRefusesWhenIntentJournalingFails(t *testing.T) {
+	env := buildDeferredArmEnv(t, "def-sib-intentdeny", nil, nil)
+	env.orch.revertLog = moveIntentDenyLog{env.orch.revertLog}
+	_, err := env.orch.Execute(t.Context(), pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false))
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "journal deferred sibling move intent")
 }

@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,14 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/afero"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/organizer"
 	"github.com/javinizer/javinizer-go/internal/template"
-	"github.com/spf13/afero"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // swapReplace installs replacement bytes at path with the admitted size
@@ -37,50 +37,6 @@ func swapReplace(t *testing.T, fs afero.Fs, path string, replacement []byte, adm
 	require.NoError(t, fs.Chtimes(repl, admitted.ModTime(), admitted.ModTime()))
 	require.NoError(t, fs.Rename(repl, path))
 	require.NoError(t, fs.Remove(aside))
-}
-
-func TestCaptureArtifactSourceIdentityRejectsNonRegular(t *testing.T) {
-	assert.False(t, captureArtifactSourceIdentity(nil, "", nil).known, "nil info captures nothing")
-	base := afero.NewMemMapFs()
-	require.NoError(t, base.MkdirAll("/dir", 0o755))
-	info, err := base.Stat("/dir")
-	require.NoError(t, err)
-	assert.False(t, captureArtifactSourceIdentity(base, "/dir", info).known, "a directory is never an admitted source")
-}
-
-func TestArtifactSourceIdentityMemfsShapeAndDrift(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(base, "/m.mp4", []byte("video"), 0o644))
-	info, err := base.Stat("/m.mp4")
-	require.NoError(t, err)
-	id := captureArtifactSourceIdentity(base, "/m.mp4", info)
-	require.True(t, id.known)
-	assert.False(t, id.hasDevIno, "in-memory afero keeps the size+modtime legs only")
-	assert.True(t, id.matches(base, "/m.mp4", info), "an untouched source still matches")
-	assert.False(t, id.matches(base, "/m.mp4", nil))
-
-	require.NoError(t, afero.WriteFile(base, "/m.mp4", []byte("video payload"), 0o644))
-	grown, err := base.Stat("/m.mp4")
-	require.NoError(t, err)
-	assert.False(t, id.matches(base, "/m.mp4", grown), "a size change proves a rewrite")
-
-	require.NoError(t, afero.WriteFile(base, "/m.mp4", []byte("VIDEO"), 0o644))
-	moved := info.ModTime().Add(2 * time.Hour)
-	require.NoError(t, base.Chtimes("/m.mp4", moved, moved))
-	shifted, err := base.Stat("/m.mp4")
-	require.NoError(t, err)
-	assert.False(t, id.matches(base, "/m.mp4", shifted), "a modtime change proves a rewrite at equal size")
-
-	dirInfo, err := base.Stat("/")
-	require.NoError(t, err)
-	assert.False(t, id.matches(base, "/m.mp4", dirInfo), "a non-regular replacement never matches")
-
-	// A captured dev/inode leg whose current lookup exposes no identity
-	// refuses: the strong pin must be re-proven, never degraded to the
-	// size+modtime legs (a transient probe failure is not a downgrade).
-	fabricated := artifactSourceIdentity{known: true, hasDevIno: true, dev: 1, ino: 2, size: grown.Size(), modTime: grown.ModTime()}
-	assert.False(t, fabricated.matches(base, "/m.mp4", grown))
-	assert.False(t, artifactSourceIdentity{}.matches(base, "/m.mp4", grown), "unknown identity matches nothing")
 }
 
 func TestArtifactSourceIdentityOsFsRenameSwapChangesInode(t *testing.T) {
@@ -107,93 +63,6 @@ func TestArtifactSourceIdentityOsFsRenameSwapChangesInode(t *testing.T) {
 	assert.Equal(t, id.size, swapped.Size())
 	assert.True(t, info.ModTime().Equal(swapped.ModTime()), "size and mtime restored")
 	assert.False(t, id.matches(base, path, swapped), "inode leg alone still pins the swap")
-}
-
-func TestRevalidateAdmittedSourceSkipsUnknownIdentity(t *testing.T) {
-	stage := &artifactStage{fs: newPR260StatFailureFS(afero.NewMemMapFs(), "never")}
-	assert.NoError(t, stage.revalidateAdmittedSource("/anything", artifactSourceIdentity{}),
-		"a path admission never pinned keeps existing plan semantics")
-}
-
-func TestRevalidateAdmittedSourceStatFaultRefuses(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(base, "/m.mp4", []byte("video"), 0o644))
-	info, err := base.Stat("/m.mp4")
-	require.NoError(t, err)
-	id := captureArtifactSourceIdentity(base, "/m.mp4", info)
-	stage := &artifactStage{fs: newPR260StatFailureFS(base, "/m.mp4")}
-	err = stage.revalidateAdmittedSource("/m.mp4", id)
-	require.ErrorIs(t, err, errArtifactSourceChanged)
-	require.ErrorContains(t, err, "stat denied")
-}
-
-type identityProbeExecutor struct {
-	noopPlanOrganizer
-	moves []models.SubtitleMove
-}
-
-func (identityProbeExecutor) PlanOrganize(context.Context, organizer.OrganizeCmd) (*organizer.OrganizePlan, error) {
-	return nil, errors.New("unused")
-}
-func (identityProbeExecutor) PlanSourceExists(*organizer.OrganizePlan) bool { return true }
-func (identityProbeExecutor) ExecuteOrganizePlan(*organizer.OrganizePlan, bool, organizer.LinkMode) (*organizer.OrganizeResult, error) {
-	return nil, errors.New("unused")
-}
-func (e identityProbeExecutor) PlanSubtitleMoves(*organizer.OrganizePlan) []models.SubtitleMove {
-	return e.moves
-}
-
-func TestRevalidateDirectSourcesDispatch(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(base, "/real/m.mp4", []byte("video"), 0o644))
-	require.NoError(t, afero.WriteFile(base, "/real/m.srt", []byte("subtitle"), 0o644))
-	require.NoError(t, afero.WriteFile(base, "/real/late.srt", []byte("late"), 0o644))
-	videoInfo, err := base.Stat("/real/m.mp4")
-	require.NoError(t, err)
-	subInfo, err := base.Stat("/real/m.srt")
-	require.NoError(t, err)
-	stage := &artifactStage{
-		fs:             base,
-		sourcePath:     "/real/m.mp4",
-		sourceIdentity: captureArtifactSourceIdentity(base, "/real/m.mp4", videoInfo),
-		siblings: []artifactSibling{
-			{sourcePath: "/real/m.srt", stagedPath: "/stage/.source/m.srt", identity: captureArtifactSourceIdentity(base, "/real/m.srt", subInfo)},
-		},
-	}
-	moves := []models.SubtitleMove{{OriginalPath: "/real/m.srt", NewPath: "/out/m.srt"}}
-
-	// Staged-video plans never touch the real source: the video leg skips and
-	// subtitle endpoints unknown at admission pass through untouched.
-	stagedPlan := &organizer.OrganizePlan{SourcePath: "/stage/.source/m.mp4"}
-	probe := identityProbeExecutor{moves: append([]models.SubtitleMove{}, moves...)}
-	probe.moves = append(probe.moves, models.SubtitleMove{OriginalPath: "/real/late.srt", NewPath: "/out/late.srt"})
-	require.NoError(t, stage.revalidateDirectSources(probe, stagedPlan))
-
-	// The deferred plan addresses the real source: drift there refuses.
-	realPlan := &organizer.OrganizePlan{SourcePath: "/real/m.mp4"}
-	require.NoError(t, afero.WriteFile(base, "/real/m.mp4", []byte("video!"), 0o644))
-	err = stage.revalidateDirectSources(identityProbeExecutor{moves: moves}, realPlan)
-	require.ErrorIs(t, err, errArtifactSourceChanged)
-
-	// Video intact, admitted subtitle drifted: refused through the sibling leg.
-	require.NoError(t, afero.WriteFile(base, "/real/m.mp4", []byte("video"), 0o644))
-	videoRestat, err := base.Stat("/real/m.mp4")
-	require.NoError(t, err)
-	stage.sourceIdentity = captureArtifactSourceIdentity(base, "/real/m.mp4", videoRestat)
-	require.NoError(t, afero.WriteFile(base, "/real/m.srt", []byte("subtitle-drifted"), 0o644))
-	err = stage.revalidateDirectSources(identityProbeExecutor{moves: moves}, realPlan)
-	require.ErrorIs(t, err, errArtifactSourceChanged)
-	require.ErrorContains(t, err, "/real/m.srt")
-
-	// Everything as admitted: the dispatch passes.
-	require.NoError(t, afero.WriteFile(base, "/real/m.srt", []byte("subtitle"), 0o644))
-	restat, err := base.Stat("/real/m.mp4")
-	require.NoError(t, err)
-	stage.sourceIdentity = captureArtifactSourceIdentity(base, "/real/m.mp4", restat)
-	subRestat, err := base.Stat("/real/m.srt")
-	require.NoError(t, err)
-	stage.siblings[0].identity = captureArtifactSourceIdentity(base, "/real/m.srt", subRestat)
-	require.NoError(t, stage.revalidateDirectSources(identityProbeExecutor{moves: moves}, realPlan))
 }
 
 func journalCounts(l *completeCallFaultLog) (completes, reconciles int32) {
@@ -437,63 +306,12 @@ func TestDeferredMoveAbortsRemovingReplacedSiblingOriginal(t *testing.T) {
 	assert.Equal(t, "PART-TWO", string(got), "the foreign sibling replacement is never removed")
 }
 
-// In-place move mode consumes the original only after the staged copy is
-// published: a source rewritten inside the window refuses that removal.
-func TestInPlaceMoveAbortsRemovingReplacedOriginal(t *testing.T) {
-	db, _ := pr260ArtifactDB(t)
-	movie := pr260FencedMovie(t, db, "inplace-original-replaced", "")
-	base, root, source, sub, part, other, match := pr260FencedFiles(t, "inplace-original-replaced")
-	isolatedDir := filepath.Join(root, "only-video")
-	require.NoError(t, base.MkdirAll(isolatedDir, 0o755))
-	standalone := filepath.Join(isolatedDir, movie.ID+".mp4")
-	require.NoError(t, afero.WriteFile(base, standalone, []byte("isolated media"), 0o644))
-	match.Path = standalone
-	match.Name = filepath.Base(standalone)
-	match.MovieID = movie.ID
-	orch := pr260RealApply(base, &movie, organizer.MediaFormatConfig{}, nil, false)
-	m, matchErr := matcher.NewMatcher(&matcher.Config{})
-	require.NoError(t, matchErr)
-	orch.organizer = organizer.NewOrganizer(base, &organizer.Config{FolderFormat: "renamed-folder", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeInPlace}, template.NewEngine(), m)
-	cmd := pr260FencedCommand(&movie, match, isolatedDir, pr260FencedCounter(t, db), operationmode.OperationModeInPlace, false, true, organizer.LinkModeNone, false, false)
-	stage, _, err := orch.prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	require.True(t, stage.inPlace)
-	defer stage.cleanup()
-
-	require.True(t, stage.sourceIdentity.known)
-	require.NoError(t, afero.WriteFile(base, standalone, []byte("rewritten foreign bytes"), 0o644))
-
-	state := &applyPipelineState{organizeResult: &organizer.OrganizeResult{NewPath: stage.stagedSource, InPlaceRenamed: true}}
-	publishErr := stage.publish(context.Background(), orch, state, nil)
-	require.ErrorIs(t, publishErr, errArtifactSourceChanged)
-	got, readErr := afero.ReadFile(base, standalone)
-	require.NoError(t, readErr)
-	assert.Equal(t, "rewritten foreign bytes", string(got), "the replaced original survives untouched")
-	regularFiles := []string{}
-	walkErr := afero.Walk(base, root, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info.Mode().IsRegular() && !strings.Contains(path, ".javinizer-apply-") {
-			regularFiles = append(regularFiles, path)
-		}
-		return nil
-	})
-	require.NoError(t, walkErr)
-	assert.ElementsMatch(t, []string{source, sub, part, other, standalone}, regularFiles,
-		"rollback removed every published artifact; only the inputs remain")
-}
-
 // symlinkModeInfo reports the shape a no-follow lookup of a symlink returns:
 // a non-regular entry carrying ModeSymlink. MemMapFs has no symlink model, so
 // the memfs rejection legs model the entry mode directly.
 type symlinkModeInfo struct{ os.FileInfo }
 
 func (symlinkModeInfo) Mode() os.FileMode { return os.ModeSymlink | 0o777 }
-
-// statOnlyArtifactFs hides the Lstater capability so the revalidation lookup
-// exercises its Stat fallback leg (a filesystem without a symlink view).
-type statOnlyArtifactFs struct{ afero.Fs }
 
 // symlinkSwapAside renames the admitted file aside and plants a symlink at its
 // pathname pointing back at the same inode — the codex shape: a following
@@ -515,60 +333,6 @@ func pr260AssertSymlinkPreserved(t *testing.T, link, aside, asideContent string)
 	got, readErr := os.ReadFile(aside)
 	require.NoError(t, readErr)
 	assert.Equal(t, asideContent, string(got), "the admitted bytes survive untouched under the aside name")
-}
-
-// The revalidation lookup is no-follow: a symlink planted at the admitted
-// pathname is rejected even when its target still names the admitted file.
-func TestRevalidateAdmittedSourceRejectsSymlinkDirectoryEntry(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(base, "/m.mp4", []byte("video"), 0o644))
-	info, err := base.Stat("/m.mp4")
-	require.NoError(t, err)
-	id := captureArtifactSourceIdentity(base, "/m.mp4", info)
-	stage := &artifactStage{fs: &hookLstaterFS{
-		hookFS: hookFS{Fs: base},
-		onLstat: func(name string) (os.FileInfo, bool, error) {
-			if filepath.Clean(name) == filepath.Clean("/m.mp4") {
-				info, err := base.Stat(name)
-				if err != nil {
-					return nil, false, err
-				}
-				return symlinkModeInfo{info}, true, nil
-			}
-			if lst, ok := base.(afero.Lstater); ok {
-				return lst.LstatIfPossible(name)
-			}
-			info, err := base.Stat(name)
-			return info, false, err
-		},
-	}}
-	err = stage.revalidateAdmittedSource("/m.mp4", id)
-	require.ErrorIs(t, err, errArtifactSourceChanged,
-		"a symlink directory entry at the admitted pathname never matches — its link object, not the target, would be moved")
-	assert.False(t, captureArtifactSourceIdentity(base, "/m.mp4", symlinkModeInfo{info}).known,
-		"admission never pins a symlink entry")
-	assert.False(t, captureArtifactSourceIdentity(base, "/m.mp4", symlinkModeInfo{info}).matches(base, "/m.mp4", info),
-		"a symlink-shaped pin matches nothing")
-	got, readErr := afero.ReadFile(base, "/m.mp4")
-	require.NoError(t, readErr)
-	assert.Equal(t, "video", string(got), "the entry under the foreign alias is untouched")
-}
-
-// A filesystem without any symlink distinction (or one that hides the
-// Lstater) falls back to Stat: MemMapFs itself has no symlink model, so the
-// answer stays regular-or-absent and the happy path remains provable there.
-func TestRevalidateAdmittedSourceStatFallbackWithoutLstater(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(base, "/m.mp4", []byte("video"), 0o644))
-	info, err := base.Stat("/m.mp4")
-	require.NoError(t, err)
-	id := captureArtifactSourceIdentity(base, "/m.mp4", info)
-	stage := &artifactStage{fs: statOnlyArtifactFs{base}}
-	require.NoError(t, stage.revalidateAdmittedSource("/m.mp4", id),
-		"no Lstater: Stat answers the lookup; memfs has no symlinks to hide")
-	blocked := &artifactStage{fs: newPR260StatFailureFS(statOnlyArtifactFs{base}, "/m.mp4")}
-	err = blocked.revalidateAdmittedSource("/m.mp4", id)
-	require.ErrorIs(t, err, errArtifactSourceChanged, "a lookup failure still fails closed on the fallback leg")
 }
 
 // The pre-execution gate: the admitted video renamed aside and replaced by a

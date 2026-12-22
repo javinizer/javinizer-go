@@ -3,9 +3,10 @@ package resultstore_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
-	"github.com/stretchr/testify/require"
 )
 
 func TestCommitResultPreservesAuthorityAndIdentityAcrossConflict(t *testing.T) {
@@ -71,4 +72,35 @@ func TestCommitResultPreservesAuthorityAndIdentityAcrossConflict(t *testing.T) {
 	require.False(t, ok)
 	require.Nil(t, missing)
 	require.Empty(t, missingPath)
+}
+
+func TestResultUpdateDiscardedIDCannotHijackSiblingAndKeepsExclusion(t *testing.T) {
+	const first, sibling = "first.mp4", "sibling.mp4"
+	s := resultstore.New(2, []string{first, sibling})
+	s.UpdateFileResult(first, &resultstore.MovieResult{ResultID: "first-id", FileMatchInfo: models.FileMatchInfo{MovieID: "OLD-001"}, Status: models.JobStatusFailed})
+	s.UpdateFileResult(sibling, &resultstore.MovieResult{ResultID: "sibling-id", FileMatchInfo: models.FileMatchInfo{MovieID: "OTHER-002"}, Status: models.JobStatusRunning})
+	s.SetProvenance(first, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "kept"}})
+	s.MarkExcluded(first)
+	before, siblingPath, found := s.GetFileResultByResultID("sibling-id")
+	require.True(t, found)
+	require.Equal(t, sibling, siblingPath)
+	s.UpdateFileResult(first, &resultstore.MovieResult{ResultID: "sibling-id", FileMatchInfo: models.FileMatchInfo{MovieID: "NEW-003"}, Status: models.JobStatusCompleted})
+	current, path, found := s.GetFileResultByResultID("first-id")
+	require.True(t, found)
+	require.Equal(t, first, path)
+	require.Equal(t, "first-id", current.ResultID)
+	require.Equal(t, uint64(2), current.Revision)
+	after, path, found := s.GetFileResultByResultID("sibling-id")
+	require.True(t, found)
+	require.Equal(t, sibling, path)
+	require.Equal(t, before, after, "discarded incoming alias must not steal an unrelated result's index")
+	require.Empty(t, s.FindFilePathsForMovieID("OLD-001"))
+	require.Equal(t, []string{first}, s.FindFilePathsForMovieID("new-003"))
+	require.Equal(t, []string{sibling}, s.FindFilePathsForMovieID("other-002"))
+	state, progress := s.SnapshotForStatus()
+	require.True(t, state.Excluded[first])
+	require.Zero(t, progress.Completed)
+	require.Zero(t, progress.Failed)
+	require.Zero(t, progress.Progress)
+	require.Equal(t, "kept", s.GetProvenance(first).FieldSources["title"])
 }
