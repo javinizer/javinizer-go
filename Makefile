@@ -1,6 +1,6 @@
 .PHONY: help build run run-api run-api-dev test test-short test-race test-verbose bench clean clean-all deps install web-dev web-build web-preview web-install web-clean web-restore-placeholder web-test
-.PHONY: coverage coverage-fast coverage-html coverage-check coverage-pkg coverage-patch coverage-patch-check coverage-func ci ci-full config-drift config-sync check-import-guard check-mocks i18n-check simulate-ci
-.PHONY: fmt lint vet vuln swagger docs mocks test-e2e-fullstack test-e2e-review-load test-e2e-frontend test-static-e2e test-e2e-field-drop test-e2e-cli test-e2e-live test-coverage
+.PHONY: coverage coverage-fast coverage-html coverage-check coverage-pkg coverage-patch coverage-patch-check coverage-func ci ci-full config-drift config-sync check-import-guard i18n-check simulate-ci
+.PHONY: fmt lint vet vuln swagger docs test-e2e-fullstack test-e2e-review-load test-e2e-frontend test-static-e2e test-e2e-field-drop test-e2e-cli test-e2e-live test-coverage
 .PHONY: build-cli-linux build-cli-darwin build-cli-windows build-cli-all
 .PHONY: build-app-darwin build-app-local build-app-windows build-app-linux build-app-all
 .PHONY: act-list act-test act-build act-lint act-docker act-cli-release act-ci act-dry act-help
@@ -44,8 +44,6 @@ help:
 	@echo "  make vuln               - Run govulncheck vulnerability scan"
 	@echo "  make swagger            - Generate Swagger API documentation"
 	@echo "  make check-swagger      - Check if Swagger docs are up to date"
-	@echo "  make check-mocks        - Check if mockery mocks are up to date"
-	@echo "  make mocks              - Generate mocks from interfaces (mockery v3)"
 	@echo ""
 	@echo "CI/CD:"
 	@echo "  make ci                 - Run full CI suite (vet + lint + coverage + race + drift)"
@@ -244,7 +242,7 @@ check-no-hardcoded-timeouts:
 	@./scripts/check_no_hardcoded_timeouts.sh
 
 # Run full CI test suite
-ci: vet lint vuln coverage-check test-race config-drift check-import-guard check-mocks i18n-check check-no-hardcoded-timeouts
+ci: vet lint vuln coverage-check test-race config-drift check-import-guard i18n-check check-no-hardcoded-timeouts
 	@echo "All CI checks passed!"
 
 # Run full CI suite including frontend tests
@@ -322,48 +320,6 @@ check-swagger:
 docs: swagger
 	@echo "✅ Documentation up-to-date"
 	@echo "View at: http://localhost:8765/docs"
-
-# Generate mocks from interfaces using mockery v3
-# Built from tools/mockery (mockery v3.8.0 + x/tools v0.52.0) because the
-# x/tools v0.49.0 pinned in mockery v3.8.0 cannot read Go 1.27 export data
-# (format v5), breaking package loading on this module.
-# Config: .mockery.yaml
-# Output: internal/mocks/
-MOCKERY_BIN := bin/mockery
-
-$(MOCKERY_BIN): tools/mockery/go.mod tools/mockery/go.sum
-	@cd tools/mockery && go build -o ../../$(MOCKERY_BIN) github.com/vektra/mockery/v3
-
-mocks: $(MOCKERY_BIN)
-	@echo "Generating mocks with mockery..."
-	@$(MOCKERY_BIN) --config .mockery.yaml
-	@echo "Post-processing: Unifying package names to 'mocks'..."
-	@for file in internal/mocks/*.go; do \
-		sed -i.bak 's/^package models$$/package mocks/' "$$file"; \
-		sed -i.bak 's/^package database$$/package mocks/' "$$file"; \
-		sed -i.bak 's/^package httpclient$$/package mocks/' "$$file"; \
-		sed -i.bak 's/^package aggregator$$/package mocks/' "$$file"; \
-		rm -f "$$file.bak"; \
-	done
-	@echo "Mock generation complete! Generated mocks in internal/mocks/"
-
-# Check if mocks are up to date (mirrors check-swagger)
-check-mocks: $(MOCKERY_BIN)
-	@echo "Checking mocks are up to date..."
-	@$(MOCKERY_BIN) --config .mockery.yaml >/dev/null
-	@for file in internal/mocks/*.go; do \
-		sed -i.bak 's/^package models$$/package mocks/' "$$file"; \
-		sed -i.bak 's/^package database$$/package mocks/' "$$file"; \
-		sed -i.bak 's/^package httpclient$$/package mocks/' "$$file"; \
-		sed -i.bak 's/^package aggregator$$/package mocks/' "$$file"; \
-		rm -f "$$file.bak"; \
-	done
-	@if ! git diff --quiet -- internal/mocks/; then \
-		echo "❌ Mocks are out of date"; \
-		echo "Run 'make mocks' and commit the changes"; \
-		exit 1; \
-	fi
-	@echo "✅ Mocks are up to date"
 
 # Web frontend targets
 web-dev:

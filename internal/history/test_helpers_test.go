@@ -19,17 +19,39 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/afero"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
-func setupReverterTest(t *testing.T) (afero.Fs, *mocks.MockBatchFileOperationRepositoryInterface, *Reverter) {
+type stubOpRepo struct {
+	database.BatchFileOperationRepositoryInterface
+	findByID           func(context.Context, uint) (*models.BatchFileOperation, error)
+	findByBatchJobID   func(context.Context, string) ([]models.BatchFileOperation, error)
+	updateJournalInTx  func(context.Context, uint, database.JournalUpdateFn) error
+	updateRevertStatus func(context.Context, uint, models.RevertStatusEnum) error
+}
+
+func (r *stubOpRepo) FindByID(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
+	return r.findByID(ctx, id)
+}
+
+func (r *stubOpRepo) FindByBatchJobID(ctx context.Context, batchJobID string) ([]models.BatchFileOperation, error) {
+	return r.findByBatchJobID(ctx, batchJobID)
+}
+
+func (r *stubOpRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+	return r.updateJournalInTx(ctx, id, fn)
+}
+
+func (r *stubOpRepo) UpdateRevertStatus(ctx context.Context, id uint, status models.RevertStatusEnum) error {
+	return r.updateRevertStatus(ctx, id, status)
+}
+
+func setupReverterTest(t *testing.T) (afero.Fs, *stubOpRepo, *Reverter) {
 	t.Helper()
 	fs := afero.NewMemMapFs()
-	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
+	repo := &stubOpRepo{}
 	return fs, repo, NewReverter(fs, repo)
 }
 
@@ -141,9 +163,10 @@ func requireLogPathContains(t *testing.T, logs, path string) {
 	require.True(t, strings.Contains(logs, path) || strings.Contains(logs, string(escaped[1:len(escaped)-1])), "logs %q do not contain path %q", logs, path)
 }
 
-func expectMockUndoAdmission(t *testing.T, repo *mocks.MockBatchFileOperationRepositoryInterface, stored *models.BatchFileOperation) *mock.Call {
+func undoAdmissionHandler(t *testing.T, stored *models.BatchFileOperation) func(context.Context, uint, database.JournalUpdateFn) error {
 	t.Helper()
-	return repo.On("UpdateJournalInTx", mock.Anything, stored.ID, mock.Anything).Return(func(_ context.Context, _ uint, fn database.JournalUpdateFn) error {
+	return func(_ context.Context, id uint, fn database.JournalUpdateFn) error {
+		require.Equal(t, stored.ID, id)
 		current := &models.BatchFileOperation{ID: stored.ID, GeneratedFiles: stored.GeneratedFiles, RevertStatus: stored.RevertStatus}
 		before, err := models.ParseGeneratedFiles(current.GeneratedFiles)
 		require.NoError(t, err)
@@ -158,7 +181,7 @@ func expectMockUndoAdmission(t *testing.T, repo *mocks.MockBatchFileOperationRep
 			stored.GeneratedFiles = models.MarshalLedgerJSON(next)
 		}
 		return nil
-	}).Once()
+	}
 }
 
 func requireOnlyUndoAdmissionChanged(t *testing.T, before, after string) {

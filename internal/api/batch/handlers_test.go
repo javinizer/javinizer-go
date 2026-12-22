@@ -29,7 +29,6 @@ import (
 	logrustest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
@@ -40,7 +39,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/poster"
@@ -852,45 +850,89 @@ func TestPosterAndMockedEdgePaths(t *testing.T) {
 	})
 }
 
+type stubBatchOpRepo struct {
+	database.BatchFileOperationRepositoryInterface
+	countByJobIDs         func(context.Context, []string) (map[string]int64, error)
+	countRevertedByJobIDs func(context.Context, []string) (map[string]int64, error)
+	countNoOpByJobIDs     func(context.Context, []string) (map[string]int64, error)
+}
+
+func (r *stubBatchOpRepo) CountByBatchJobIDs(ctx context.Context, ids []string) (map[string]int64, error) {
+	return r.countByJobIDs(ctx, ids)
+}
+func (r *stubBatchOpRepo) CountRevertedByBatchJobIDs(ctx context.Context, ids []string) (map[string]int64, error) {
+	return r.countRevertedByJobIDs(ctx, ids)
+}
+func (r *stubBatchOpRepo) CountNoOpByBatchJobIDs(ctx context.Context, ids []string) (map[string]int64, error) {
+	return r.countNoOpByJobIDs(ctx, ids)
+}
+
 func TestListJobsAndParseAndSafetyAndRequestHelpers(t *testing.T) {
 	t.Run("list jobs pagination, errors, malformed plan", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string
 			in   ListJobsInput
-			mock func(*stubJobRepo, *mocks.MockBatchFileOperationRepositoryInterface)
+			mock func(*testing.T, *stubJobRepo, *stubBatchOpRepo)
 			want string
 		}{
-			{"negative limit", ListJobsInput{Limit: -1, Offset: -1}, func(jr *stubJobRepo, _ *mocks.MockBatchFileOperationRepositoryInterface) {
+			{"negative limit", ListJobsInput{Limit: -1, Offset: -1}, func(_ *testing.T, jr *stubJobRepo, _ *stubBatchOpRepo) {
 				jr.list = func(context.Context) ([]models.Job, error) { return []models.Job{{ID: "kept"}}, nil }
 			}, ""},
-			{"malformed plan", ListJobsInput{Limit: 10}, func(jr *stubJobRepo, or *mocks.MockBatchFileOperationRepositoryInterface) {
+			{"malformed plan", ListJobsInput{Limit: 10}, func(t *testing.T, jr *stubJobRepo, or *stubBatchOpRepo) {
 				raw := "{"
 				jr.list = func(context.Context) ([]models.Job, error) {
 					return []models.Job{{ID: "bad-plan", ApplyPlan: &raw}}, nil
 				}
-				or.On("CountByBatchJobIDs", mock.Anything, []string{"bad-plan"}).Return(map[string]int64{}, nil)
-				or.On("CountRevertedByBatchJobIDs", mock.Anything, []string{"bad-plan"}).Return(map[string]int64{}, nil)
-				or.On("CountNoOpByBatchJobIDs", mock.Anything, []string{"bad-plan"}).Return(map[string]int64{}, nil)
+				or.countByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
+					assert.Equal(t, []string{"bad-plan"}, ids)
+					return map[string]int64{}, nil
+				}
+				or.countRevertedByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
+					assert.Equal(t, []string{"bad-plan"}, ids)
+					return map[string]int64{}, nil
+				}
+				or.countNoOpByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
+					assert.Equal(t, []string{"bad-plan"}, ids)
+					return map[string]int64{}, nil
+				}
 			}, ""},
-			{"op count err", ListJobsInput{Limit: 10}, func(jr *stubJobRepo, or *mocks.MockBatchFileOperationRepositoryInterface) {
+			{"op count err", ListJobsInput{Limit: 10}, func(t *testing.T, jr *stubJobRepo, or *stubBatchOpRepo) {
 				jr.list = func(context.Context) ([]models.Job, error) { return []models.Job{sampleJob("job-1", time.Now())}, nil }
-				or.On("CountByBatchJobIDs", mock.Anything, []string{"job-1"}).Return(nil, assert.AnError)
+				or.countByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
+					assert.Equal(t, []string{"job-1"}, ids)
+					return nil, assert.AnError
+				}
 			}, "operation counts"},
-			{"revert count err", ListJobsInput{Limit: 10}, func(jr *stubJobRepo, or *mocks.MockBatchFileOperationRepositoryInterface) {
+			{"revert count err", ListJobsInput{Limit: 10}, func(t *testing.T, jr *stubJobRepo, or *stubBatchOpRepo) {
 				jr.list = func(context.Context) ([]models.Job, error) { return []models.Job{sampleJob("job-1", time.Now())}, nil }
-				or.On("CountByBatchJobIDs", mock.Anything, []string{"job-1"}).Return(map[string]int64{"job-1": 2}, nil)
-				or.On("CountRevertedByBatchJobIDs", mock.Anything, []string{"job-1"}).Return(nil, assert.AnError)
+				or.countByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
+					assert.Equal(t, []string{"job-1"}, ids)
+					return map[string]int64{"job-1": 2}, nil
+				}
+				or.countRevertedByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
+					assert.Equal(t, []string{"job-1"}, ids)
+					return nil, assert.AnError
+				}
 			}, "revert counts"},
-			{"noop count err", ListJobsInput{Limit: 10}, func(jr *stubJobRepo, or *mocks.MockBatchFileOperationRepositoryInterface) {
+			{"noop count err", ListJobsInput{Limit: 10}, func(t *testing.T, jr *stubJobRepo, or *stubBatchOpRepo) {
 				jr.list = func(context.Context) ([]models.Job, error) { return []models.Job{sampleJob("job-1", time.Now())}, nil }
-				or.On("CountByBatchJobIDs", mock.Anything, []string{"job-1"}).Return(map[string]int64{"job-1": 2}, nil)
-				or.On("CountRevertedByBatchJobIDs", mock.Anything, []string{"job-1"}).Return(map[string]int64{}, nil)
-				or.On("CountNoOpByBatchJobIDs", mock.Anything, []string{"job-1"}).Return(nil, assert.AnError)
+				or.countByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
+					assert.Equal(t, []string{"job-1"}, ids)
+					return map[string]int64{"job-1": 2}, nil
+				}
+				or.countRevertedByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
+					assert.Equal(t, []string{"job-1"}, ids)
+					return map[string]int64{}, nil
+				}
+				or.countNoOpByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
+					assert.Equal(t, []string{"job-1"}, ids)
+					return nil, assert.AnError
+				}
 			}, "noop counts"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				jr, or := &stubJobRepo{}, mocks.NewMockBatchFileOperationRepositoryInterface(t)
-				tc.mock(jr, or)
+				jr, or := &stubJobRepo{}, &stubBatchOpRepo{}
+				tc.mock(t, jr, or)
 				out, err := ListJobsUseCase(context.Background(), newTestAPIDeps(t, jr, or), tc.in)
 				if tc.want != "" {
 					require.ErrorContains(t, err, tc.want)

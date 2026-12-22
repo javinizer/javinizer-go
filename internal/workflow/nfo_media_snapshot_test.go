@@ -17,7 +17,6 @@ import (
 
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -26,7 +25,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 	"github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/logging"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
@@ -54,6 +52,15 @@ type g4CastGateOrganizer struct {
 func (o *g4CastGateOrganizer) Organize(_ context.Context, cmd organizer.OrganizeCmd) (*organizer.OrganizeResult, error) {
 	o.calls++
 	return nil, o.fs.Rename(cmd.Match.Path, "/mutated.mp4")
+}
+
+type stubBatchOpRepo struct {
+	hookJournalRepo
+	onFindByBatchJobID func(context.Context, string) ([]models.BatchFileOperation, error)
+}
+
+func (r *stubBatchOpRepo) FindByBatchJobID(ctx context.Context, batchJobID string) ([]models.BatchFileOperation, error) {
+	return r.onFindByBatchJobID(ctx, batchJobID)
 }
 
 func TestScrapedMediaSnapshotAndUpdateRevert(t *testing.T) {
@@ -90,20 +97,37 @@ func TestScrapedMediaSnapshotAndUpdateRevert(t *testing.T) {
 	anchor, replaced, created := "/source/T-16.mp4", "/source/T-16-fanart.jpg", "/source/T-16-trailer.mp4"
 	fs := wfMemFS(t, map[string]string{anchor: "video", replaced: "old cover", created: "new trailer"})
 	gen := g4Ok(json.Marshal(models.GeneratedFilesJSON{Delete: []string{created}}))
-	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	op := models.BatchFileOperation{ID: 1600, BatchJobID: "job-016", MovieID: "T-16", OriginalPath: anchor, OperationType: models.OperationTypeUpdate, RevertStatus: models.RevertStatusApplied, GeneratedFiles: string(gen)}
-	repo.On("FindByBatchJobID", mock.Anything, "job-016").Return([]models.BatchFileOperation{op}, nil)
-	repo.On("FindByID", mock.Anything, uint(1600)).Return(&op, nil)
-	repo.On("UpdateJournalInTx", mock.Anything, op.ID, mock.Anything).Return(func(_ context.Context, _ uint, fn database.JournalUpdateFn) error {
-		next, p, err := fn(&models.BatchFileOperation{ID: op.ID, GeneratedFiles: op.GeneratedFiles, RevertStatus: op.RevertStatus})
-		if err == nil {
-			require.True(t, p && next.UndoStarted)
-			op.GeneratedFiles = models.MarshalLedgerJSON(next)
-		}
-		return err
-	}).Once()
-	repo.On("UpdateRevertStatus", mock.Anything, uint(1600), models.RevertStatusReverted).Return(nil)
+	var txCalls int
+	repo := &stubBatchOpRepo{
+		onFindByBatchJobID: func(_ context.Context, batchJobID string) ([]models.BatchFileOperation, error) {
+			require.Equal(t, "job-016", batchJobID)
+			return []models.BatchFileOperation{op}, nil
+		},
+		hookJournalRepo: hookJournalRepo{
+			onFindByID: func(_ context.Context, id uint) (*models.BatchFileOperation, error) {
+				require.Equal(t, uint(1600), id)
+				return &op, nil
+			},
+			onUpdateJournalInTx: func(_ context.Context, id uint, fn database.JournalUpdateFn) error {
+				txCalls++
+				require.Equal(t, op.ID, id)
+				next, p, err := fn(&models.BatchFileOperation{ID: op.ID, GeneratedFiles: op.GeneratedFiles, RevertStatus: op.RevertStatus})
+				if err == nil {
+					require.True(t, p && next.UndoStarted)
+					op.GeneratedFiles = models.MarshalLedgerJSON(next)
+				}
+				return err
+			},
+			onUpdateRevertStatus: func(_ context.Context, id uint, status models.RevertStatusEnum) error {
+				require.Equal(t, uint(1600), id)
+				require.Equal(t, models.RevertStatusReverted, status)
+				return nil
+			},
+		},
+	}
 	require.Equal(t, 1, g4Ok(history.NewReverter(fs, repo).RevertScrape(context.Background(), "job-016", "T-16")).Succeeded)
+	require.Equal(t, 1, txCalls)
 	wfNoExist(t, fs, created)
 	assert.Equal(t, "old cover", wfRead(t, fs, replaced))
 
@@ -278,18 +302,28 @@ func TestNFONativeSnapshotPathCompatibility(t *testing.T) {
 func checkNFONativeCapturePersistence(t *testing.T, source, path string) {
 	t.Helper()
 	_, fs, _, _ := g4NFOSnapshotReadProbe(t, filepath.Clean(path))
-	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	rec := &models.BatchFileOperation{ID: 55, OriginalPath: source, RevertStatus: models.RevertStatusApplied}
-	repo.On("FindByID", mock.Anything, uint(55)).Return(rec, nil).Once()
-	repo.On("UpdateNonJournalFields", mock.Anything, mock.MatchedBy(func(g *models.BatchFileOperation) bool {
-		return g.NFOPath == filepath.Clean(path) && g.NFOSnapshot == "intended snapshot" && g.OriginalPath == source
-	})).Return(nil).Once()
+	var findCalls, updateCalls int
+	repo := &hookJournalRepo{
+		onFindByID: func(_ context.Context, id uint) (*models.BatchFileOperation, error) {
+			findCalls++
+			require.Equal(t, uint(55), id)
+			return rec, nil
+		},
+		onUpdateNonJournalFields: func(_ context.Context, g *models.BatchFileOperation) error {
+			updateCalls++
+			require.Equal(t, filepath.Clean(path), g.NFOPath)
+			require.Equal(t, "intended snapshot", g.NFOSnapshot)
+			require.Equal(t, source, g.OriginalPath)
+			return nil
+		},
+	}
 	log := NewDBRevertLog(repo, nil, "native-snapshot", fs, nil, nil)
 	log.(*dbRevertLog).resolveNFOPath = func(string, *models.Movie, nfo.NFONameConfig, string, template.EngineInterface) (string, []string) {
 		return path, nil
 	}
 	log.CaptureSnapshot(t.Context(), "55", ApplyCmd{Movie: &models.Movie{ID: "MOVIE"}, Match: models.FileMatchInfo{Path: source}})
-	require.True(t, rec.NFOPath == filepath.Clean(path) && rec.NFOSnapshot == "intended snapshot")
+	require.True(t, findCalls == 1 && updateCalls == 1 && rec.NFOPath == filepath.Clean(path) && rec.NFOSnapshot == "intended snapshot")
 }
 
 func TestNFONativeSnapshotCapturePersistsPath(t *testing.T) {

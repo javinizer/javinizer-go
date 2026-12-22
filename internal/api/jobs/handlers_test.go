@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
@@ -23,7 +22,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/history"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
@@ -338,6 +336,36 @@ func (noopErrOpRepo) CountNoOpByBatchJobIDs(context.Context, []string) (map[stri
 	return nil, errors.New("w241 outage")
 }
 
+type stubBatchOpRepo struct {
+	database.BatchFileOperationRepositoryInterface
+	countByJobID           func(context.Context, string) (int64, error)
+	countByJobIDAndStatus  func(context.Context, string, models.RevertStatusEnum) (int64, error)
+	countByJobIDs          func(context.Context, []string) (map[string]int64, error)
+	countRevertedByJobIDs  func(context.Context, []string) (map[string]int64, error)
+	countNoOpByJobIDsCalls int
+	findByBatchJobID       func(context.Context, string) ([]models.BatchFileOperation, error)
+}
+
+func (r *stubBatchOpRepo) CountByBatchJobID(ctx context.Context, id string) (int64, error) {
+	return r.countByJobID(ctx, id)
+}
+func (r *stubBatchOpRepo) CountByBatchJobIDAndRevertStatus(ctx context.Context, id string, status models.RevertStatusEnum) (int64, error) {
+	return r.countByJobIDAndStatus(ctx, id, status)
+}
+func (r *stubBatchOpRepo) CountByBatchJobIDs(ctx context.Context, ids []string) (map[string]int64, error) {
+	return r.countByJobIDs(ctx, ids)
+}
+func (r *stubBatchOpRepo) CountRevertedByBatchJobIDs(ctx context.Context, ids []string) (map[string]int64, error) {
+	return r.countRevertedByJobIDs(ctx, ids)
+}
+func (r *stubBatchOpRepo) CountNoOpByBatchJobIDs(context.Context, []string) (map[string]int64, error) {
+	r.countNoOpByJobIDsCalls++
+	return nil, errors.New("unexpected CountNoOpByBatchJobIDs call")
+}
+func (r *stubBatchOpRepo) FindByBatchJobID(ctx context.Context, id string) ([]models.BatchFileOperation, error) {
+	return r.findByBatchJobID(ctx, id)
+}
+
 func TestJobStats_RepositoryBoundaryFailures(t *testing.T) {
 	deps := NewJobDeps(noopErrJobRepo{}, noopErrOpRepo{}, nil, nil, nil, false)
 	got, err := deps.GetJobWithStats(context.Background(), "job-err")
@@ -359,31 +387,52 @@ func TestJobStats_RepositoryBoundaryFailures(t *testing.T) {
 						return []models.Job{{ID: "job"}}, nil
 					},
 				}
-				ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
+				var countCalls, revertedCalls int
 				failure := errors.New("count repository unavailable")
-				d := JobDeps{JobRepo: repo, BatchFileOpRepo: ops}
 				var countErr error
 				if stage == "operations" {
 					countErr = failure
 				}
+				ops := &stubBatchOpRepo{
+					countByJobID: func(_ context.Context, id string) (int64, error) {
+						countCalls++
+						assert.Equal(t, "job", id)
+						return 4, countErr
+					},
+					countByJobIDAndStatus: func(_ context.Context, id string, status models.RevertStatusEnum) (int64, error) {
+						revertedCalls++
+						assert.Equal(t, "job", id)
+						assert.Equal(t, models.RevertStatusReverted, status)
+						return 0, failure
+					},
+					countByJobIDs: func(_ context.Context, ids []string) (map[string]int64, error) {
+						countCalls++
+						assert.Equal(t, []string{"job"}, ids)
+						return map[string]int64{"job": 4}, countErr
+					},
+					countRevertedByJobIDs: func(_ context.Context, ids []string) (map[string]int64, error) {
+						revertedCalls++
+						assert.Equal(t, []string{"job"}, ids)
+						return nil, failure
+					},
+				}
+				d := JobDeps{JobRepo: repo, BatchFileOpRepo: ops}
 				if single {
-					ops.On("CountByBatchJobID", mock.Anything, "job").Return(int64(4), countErr).Once()
-					if stage == "reverted" {
-						ops.On("CountByBatchJobIDAndRevertStatus", mock.Anything, "job", models.RevertStatusReverted).Return(int64(0), failure).Once()
-					}
 					res, err := d.GetJobWithStats(t.Context(), "job")
 					require.ErrorIs(t, err, failure)
 					require.Nil(t, res)
 				} else {
-					ops.On("CountByBatchJobIDs", mock.Anything, []string{"job"}).Return(map[string]int64{"job": 4}, countErr).Once()
-					if stage == "reverted" {
-						ops.On("CountRevertedByBatchJobIDs", mock.Anything, []string{"job"}).Return(nil, failure).Once()
-					}
 					res, err := d.ListJobsWithStatsByStatus(t.Context(), "", 0)
 					require.ErrorIs(t, err, failure)
 					require.Nil(t, res)
 				}
-				ops.AssertNotCalled(t, "CountNoOpByBatchJobIDs", mock.Anything, mock.Anything)
+				assert.Equal(t, 1, countCalls)
+				wantReverted := 0
+				if stage == "reverted" {
+					wantReverted = 1
+				}
+				assert.Equal(t, wantReverted, revertedCalls)
+				assert.Zero(t, ops.countNoOpByJobIDsCalls)
 			})
 		}
 	}
@@ -394,9 +443,16 @@ func TestJobStats_RepositoryBoundaryFailures(t *testing.T) {
 			return &models.Job{ID: "job"}, nil
 		},
 	}
-	ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	ops.On("FindByBatchJobID", mock.Anything, "job").Return(nil, errors.New("private database detail")).Once()
+	var findCalls int
+	ops := &stubBatchOpRepo{
+		findByBatchJobID: func(_ context.Context, id string) ([]models.BatchFileOperation, error) {
+			findCalls++
+			assert.Equal(t, "job", id)
+			return nil, errors.New("private database detail")
+		},
+	}
 	rec := doJobReq(http.MethodGet, "/jobs/:id/operations", "/jobs/job/operations", listOperations(JobDeps{JobRepo: repo, BatchFileOpRepo: ops}))
+	assert.Equal(t, 1, findCalls)
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	require.Contains(t, rec.Body.String(), "Failed to retrieve operations")
 	require.NotContains(t, rec.Body.String(), "private database detail")
@@ -557,18 +613,39 @@ func TestRevertBackendAndPersistenceErrors(t *testing.T) {
 					return job, nil
 				},
 			}
-			ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 			failure := errors.New("private count failure")
 			var appliedErr error
 			if failedStatus == models.RevertStatusApplied {
 				appliedErr = failure
 			}
-			ops.On("CountByBatchJobIDAndRevertStatus", mock.Anything, "job", models.RevertStatusApplied).Return(int64(0), appliedErr).Once()
-			if failedStatus == models.RevertStatusFailed {
-				ops.On("CountByBatchJobIDAndRevertStatus", mock.Anything, "job", models.RevertStatusFailed).Return(int64(0), failure).Once()
+			var appliedCalls, failedCalls int
+			ops := &stubBatchOpRepo{
+				countByJobIDAndStatus: func(_ context.Context, id string, status models.RevertStatusEnum) (int64, error) {
+					assert.Equal(t, "job", id)
+					switch status {
+					case models.RevertStatusApplied:
+						appliedCalls++
+						return 0, appliedErr
+					case models.RevertStatusFailed:
+						failedCalls++
+						if failedStatus != models.RevertStatusFailed {
+							t.Fatalf("unexpected status query %q", status)
+						}
+						return 0, failure
+					default:
+						t.Fatalf("unexpected status query %q", status)
+						return 0, nil
+					}
+				},
 			}
 			rev := &stubReverter{}
 			rec := doJobReq(http.MethodPost, "/jobs/:id/operations/:movieId/revert", "/jobs/job/operations/MOV-001/revert", revertOperation(JobDeps{JobRepo: repo, BatchFileOpRepo: ops, Reverter: rev, AllowRevert: true}))
+			assert.Equal(t, 1, appliedCalls)
+			wantFailed := 0
+			if failedStatus == models.RevertStatusFailed {
+				wantFailed = 1
+			}
+			assert.Equal(t, wantFailed, failedCalls)
 			require.Equal(t, http.StatusInternalServerError, rec.Code)
 			require.Contains(t, rec.Body.String(), "Failed to verify revert completion")
 			require.NotContains(t, rec.Body.String(), "private count failure")
@@ -619,12 +696,32 @@ func TestRevertCheck_FailuresAndFiltering(t *testing.T) {
 					return []models.Job{{ID: "later", StartedAt: now.Add(time.Hour)}}, listErr
 				},
 			}
-			ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-			ops.On("FindByBatchJobID", mock.Anything, "target").Return([]models.BatchFileOperation{{OriginalPath: "/original", NewPath: "/shared", RevertStatus: models.RevertStatusApplied}}, targetErr).Once()
-			if stage == "later operations" {
-				ops.On("FindByBatchJobID", mock.Anything, "later").Return(nil, failure).Once()
+			var targetCalls, laterCalls int
+			ops := &stubBatchOpRepo{
+				findByBatchJobID: func(_ context.Context, id string) ([]models.BatchFileOperation, error) {
+					switch id {
+					case "target":
+						targetCalls++
+						return []models.BatchFileOperation{{OriginalPath: "/original", NewPath: "/shared", RevertStatus: models.RevertStatusApplied}}, targetErr
+					case "later":
+						laterCalls++
+						if stage != "later operations" {
+							t.Fatalf("unexpected FindByBatchJobID(%q)", id)
+						}
+						return nil, failure
+					default:
+						t.Fatalf("unexpected FindByBatchJobID(%q)", id)
+						return nil, nil
+					}
+				},
 			}
 			rec := doJobReq(http.MethodGet, "/jobs/:id/revert-check", "/jobs/target/revert-check", revertCheck(JobDeps{JobRepo: repo, BatchFileOpRepo: ops, AllowRevert: true}))
+			assert.Equal(t, 1, targetCalls)
+			wantLater := 0
+			if stage == "later operations" {
+				wantLater = 1
+			}
+			assert.Equal(t, wantLater, laterCalls)
 			require.Equal(t, http.StatusInternalServerError, rec.Code)
 			require.NotContains(t, rec.Body.String(), "private database detail")
 			require.NotContains(t, rec.Body.String(), "overlapping_batches")
@@ -648,17 +745,32 @@ func TestRevertCheck_FailuresAndFiltering(t *testing.T) {
 			}, nil
 		},
 	}
-	ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	ops.On("FindByBatchJobID", mock.Anything, "b").Return([]models.BatchFileOperation{
-		{OriginalPath: "/original", NewPath: "/shared", RevertStatus: models.RevertStatusApplied},
-		{OriginalPath: "/ignored", NewPath: "/ignored-new", RevertStatus: models.RevertStatusReverted},
-	}, nil).Once()
-	ops.On("FindByBatchJobID", mock.Anything, "c").Return([]models.BatchFileOperation{
-		{OriginalPath: "/shared", NewPath: "/new", RevertStatus: models.RevertStatusApplied},
-		{OriginalPath: "/shared", NewPath: "/old", RevertStatus: models.RevertStatusReverted},
-		{OriginalPath: "/ignored", NewPath: "/other", RevertStatus: models.RevertStatusApplied},
-	}, nil).Once()
+	var bCalls, cCalls int
+	ops := &stubBatchOpRepo{
+		findByBatchJobID: func(_ context.Context, id string) ([]models.BatchFileOperation, error) {
+			switch id {
+			case "b":
+				bCalls++
+				return []models.BatchFileOperation{
+					{OriginalPath: "/original", NewPath: "/shared", RevertStatus: models.RevertStatusApplied},
+					{OriginalPath: "/ignored", NewPath: "/ignored-new", RevertStatus: models.RevertStatusReverted},
+				}, nil
+			case "c":
+				cCalls++
+				return []models.BatchFileOperation{
+					{OriginalPath: "/shared", NewPath: "/new", RevertStatus: models.RevertStatusApplied},
+					{OriginalPath: "/shared", NewPath: "/old", RevertStatus: models.RevertStatusReverted},
+					{OriginalPath: "/ignored", NewPath: "/other", RevertStatus: models.RevertStatusApplied},
+				}, nil
+			default:
+				t.Fatalf("unexpected FindByBatchJobID(%q)", id)
+				return nil, nil
+			}
+		},
+	}
 	rec := doJobReq(http.MethodGet, "/jobs/:id/revert-check", "/jobs/b/revert-check", revertCheck(JobDeps{JobRepo: repo, BatchFileOpRepo: ops, AllowRevert: true}))
+	assert.Equal(t, 1, bCalls)
+	assert.Equal(t, 1, cCalls)
 	require.Equal(t, http.StatusOK, rec.Code)
 	var result contracts.RevertCheckResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
