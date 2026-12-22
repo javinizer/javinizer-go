@@ -198,7 +198,9 @@ func TestRescrapeOrchestratorContracts(t *testing.T) {
 			observed <- ctx.Err()
 			return nil, ctx.Err()
 		case <-time.After(5 * time.Second):
-			return nil, errors.New("cancellation not propagated")
+			err := errors.New("cancellation not propagated")
+			observed <- err
+			return nil, err
 		}
 	}}
 	p := &boundaryPersister{}
