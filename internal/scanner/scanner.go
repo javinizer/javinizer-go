@@ -74,13 +74,36 @@ func (s *Scanner) ScanWithLimits(ctx context.Context, rootPath string, maxFiles 
 	return s.ScanWithFilter(ctx, rootPath, maxFiles, "")
 }
 
-// ScanWithFilter recursively scans a directory for video files with timeout, file count limits, and optional name filter
-func (s *Scanner) ScanWithFilter(ctx context.Context, rootPath string, maxFiles int, filter string) (*ScanResult, error) {
-	result := &ScanResult{
+func newScanResult() *ScanResult {
+	return &ScanResult{
 		Files:   make([]models.FileMatchInfo, 0),
 		Skipped: make([]string, 0),
 		Errors:  make([]error, 0),
 	}
+}
+
+func newFileMatchInfo(path string, info os.FileInfo) models.FileMatchInfo {
+	return models.FileMatchInfo{
+		Path:      path,
+		Name:      info.Name(),
+		Extension: filepath.Ext(path),
+		Size:      info.Size(),
+		ModTime:   info.ModTime(),
+	}
+}
+
+func (s *Scanner) recordFile(result *ScanResult, path string, info os.FileInfo, entry os.DirEntry) bool {
+	if s.shouldIncludeFile(path, entry) {
+		result.Files = append(result.Files, newFileMatchInfo(path, info))
+		return true
+	}
+	trackSkipped(result, path)
+	return false
+}
+
+// ScanWithFilter recursively scans a directory for video files with timeout, file count limits, and optional name filter
+func (s *Scanner) ScanWithFilter(ctx context.Context, rootPath string, maxFiles int, filter string) (*ScanResult, error) {
+	result := newScanResult()
 
 	absPath, err := filepath.Abs(rootPath)
 	if err != nil {
@@ -120,50 +143,26 @@ func (s *Scanner) ScanWithFilter(ctx context.Context, rootPath string, maxFiles 
 			default:
 			}
 		}
-
 		if err != nil {
 			result.Errors = append(result.Errors, err)
 			return nil
 		}
-
 		if info.Mode()&os.ModeSymlink != 0 {
 			trackSkipped(result, path)
 			return nil
 		}
-
 		if info.IsDir() {
 			return nil
 		}
-
-		if filterLower != "" {
-			fileName := strings.ToLower(info.Name())
-			if !strings.Contains(fileName, filterLower) {
-				result.SkippedCount++
-				return nil
-			}
+		if filterLower != "" && !strings.Contains(strings.ToLower(info.Name()), filterLower) {
+			result.SkippedCount++
+			return nil
 		}
-
 		result.TotalScanned++
-
-		if s.shouldIncludeFile(path, fs.FileInfoToDirEntry(info)) {
-			fmi := models.FileMatchInfo{
-				Path:      path,
-				Name:      info.Name(),
-				Extension: filepath.Ext(path),
-				Size:      info.Size(),
-				ModTime:   info.ModTime(),
-			}
-
-			result.Files = append(result.Files, fmi)
-
-			if maxFiles > 0 && len(result.Files) >= maxFiles {
-				result.LimitReached = true
-				return filepath.SkipAll
-			}
-		} else {
-			trackSkipped(result, path)
+		if s.recordFile(result, path, info, fs.FileInfoToDirEntry(info)) && maxFiles > 0 && len(result.Files) >= maxFiles {
+			result.LimitReached = true
+			return filepath.SkipAll
 		}
-
 		return nil
 	})
 
@@ -197,17 +196,12 @@ func (s *Scanner) walkDirEntry(path string, info os.FileInfo, fn func(path strin
 
 // ScanSingle scans a single file or directory (non-recursive)
 func (s *Scanner) ScanSingle(path string) (*ScanResult, error) {
-	result := &ScanResult{
-		Files:   make([]models.FileMatchInfo, 0),
-		Skipped: make([]string, 0),
-		Errors:  make([]error, 0),
-	}
+	result := newScanResult()
 
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-
 	lstatInfo, err := s.lstatInfo(absPath)
 	if err != nil {
 		return nil, err
@@ -216,189 +210,104 @@ func (s *Scanner) ScanSingle(path string) (*ScanResult, error) {
 		trackSkipped(result, absPath)
 		return result, nil
 	}
-
 	info, err := s.fs.Stat(absPath)
 	if err != nil {
 		return nil, err
 	}
-
-	if info.IsDir() {
-		entries, err := afero.ReadDir(s.fs, absPath)
-		if err != nil {
-			return nil, err
-		}
-
-		for _, entry := range entries {
-			fullPath := filepath.Join(absPath, entry.Name())
-
-			entryInfo, err := s.lstatInfo(fullPath)
-			if err != nil {
-				result.Errors = append(result.Errors, err)
-				continue
-			}
-
-			if entryInfo.IsDir() {
-				continue
-			}
-
-			if entryInfo.Mode()&os.ModeSymlink != 0 {
-				trackSkipped(result, fullPath)
-				continue
-			}
-
-			if s.shouldIncludeFile(fullPath, nil) {
-				fmi := models.FileMatchInfo{
-					Path:      fullPath,
-					Name:      entryInfo.Name(),
-					Extension: filepath.Ext(fullPath),
-					Size:      entryInfo.Size(),
-					ModTime:   entryInfo.ModTime(),
-				}
-
-				result.Files = append(result.Files, fmi)
-			} else {
-				trackSkipped(result, fullPath)
-			}
-		}
-	} else {
-		if s.shouldIncludeFile(absPath, nil) {
-			fmi := models.FileMatchInfo{
-				Path:      absPath,
-				Name:      info.Name(),
-				Extension: filepath.Ext(absPath),
-				Size:      info.Size(),
-				ModTime:   info.ModTime(),
-			}
-
-			result.Files = append(result.Files, fmi)
-		} else {
-			trackSkipped(result, absPath)
-		}
+	if !info.IsDir() {
+		s.recordFile(result, absPath, info, nil)
+		return result, nil
 	}
-
+	entries, err := afero.ReadDir(s.fs, absPath)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		fullPath := filepath.Join(absPath, entry.Name())
+		entryInfo, err := s.lstatInfo(fullPath)
+		if err != nil {
+			result.Errors = append(result.Errors, err)
+			continue
+		}
+		if entryInfo.IsDir() {
+			continue
+		}
+		if entryInfo.Mode()&os.ModeSymlink != 0 {
+			trackSkipped(result, fullPath)
+			continue
+		}
+		s.recordFile(result, fullPath, entryInfo, nil)
+	}
 	return result, nil
 }
 
 // ScanSingleFromHandle scans an open directory handle (non-recursive, TOCTOU-safe).
 func (s *Scanner) ScanSingleFromHandle(dir *os.File, canonicalPath string) (*ScanResult, error) {
-	result := &ScanResult{
-		Files:   make([]models.FileMatchInfo, 0),
-		Skipped: make([]string, 0),
-		Errors:  make([]error, 0),
-	}
-
+	result := newScanResult()
 	if dir == nil {
 		return nil, errors.New("ScanSingleFromHandle: nil directory handle")
 	}
-
 	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return nil, err
 	}
-
 	for _, entry := range entries {
 		fullPath := filepath.Join(canonicalPath, entry.Name())
-
 		info, err := entry.Info()
 		if err != nil {
 			result.Errors = append(result.Errors, err)
 			continue
 		}
-
 		if info.IsDir() {
 			continue
 		}
-
 		if info.Mode()&os.ModeSymlink != 0 {
 			trackSkipped(result, fullPath)
 			continue
 		}
-
-		if s.shouldIncludeFile(fullPath, entry) {
-			fmi := models.FileMatchInfo{
-				Path:      fullPath,
-				Name:      info.Name(),
-				Extension: filepath.Ext(fullPath),
-				Size:      info.Size(),
-				ModTime:   info.ModTime(),
-			}
-			result.Files = append(result.Files, fmi)
-		} else {
-			trackSkipped(result, fullPath)
-		}
+		s.recordFile(result, fullPath, info, entry)
 	}
-
 	return result, nil
 }
 
 func (s *Scanner) shouldIncludeFile(path string, entry os.DirEntry) bool {
-	ext := strings.ToLower(filepath.Ext(path))
-	_, hasValidExt := s.extSet[ext]
-	if !hasValidExt {
+	if _, ok := s.extSet[strings.ToLower(filepath.Ext(path))]; !ok {
 		return false
 	}
-
 	basename := filepath.Base(path)
 	for _, pattern := range s.config.ExcludePatterns {
-		matched, err := filepath.Match(pattern, basename)
-		if err == nil && matched {
+		if matched, err := filepath.Match(pattern, basename); err == nil && matched {
 			return false
 		}
 	}
-
 	if s.config.MinSizeMB > 0 {
 		var size int64
+		var info os.FileInfo
+		var err error
 		if entry != nil {
-			info, err := entry.Info()
-			if err == nil {
-				size = info.Size()
-			}
+			info, err = entry.Info()
 		} else {
-			info, err := s.fs.Stat(path)
-			if err == nil {
-				size = info.Size()
-			}
+			info, err = s.fs.Stat(path)
 		}
-
-		minBytes := int64(s.config.MinSizeMB) * 1024 * 1024
-		if size < minBytes {
+		if err == nil {
+			size = info.Size()
+		}
+		if size < int64(s.config.MinSizeMB)*1024*1024 {
 			return false
 		}
 	}
-
 	return true
 }
 
 // Filter filters a list of files based on configuration
 func (s *Scanner) Filter(files []string) []models.FileMatchInfo {
 	result := make([]models.FileMatchInfo, 0)
-
 	for _, path := range files {
 		info, err := s.lstatInfo(path)
-		if err != nil {
+		if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !s.shouldIncludeFile(path, nil) {
 			continue
 		}
-		if info.IsDir() {
-			continue
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
-
-		if !s.shouldIncludeFile(path, nil) {
-			continue
-		}
-
-		fmi := models.FileMatchInfo{
-			Path:      path,
-			Name:      info.Name(),
-			Extension: filepath.Ext(path),
-			Size:      info.Size(),
-			ModTime:   info.ModTime(),
-		}
-
-		result = append(result, fmi)
+		result = append(result, newFileMatchInfo(path, info))
 	}
-
 	return result
 }

@@ -3,6 +3,7 @@ package cliutil
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/spf13/cobra"
@@ -66,4 +67,16 @@ func WriteLines(w io.Writer, lines ...string) error {
 		}
 	}
 	return nil
+}
+
+// RequireSourceOrProfile returns args[0] if present, or an error when both source path and profile key are empty.
+func RequireSourceOrProfile(args []string, profileKey string) (string, error) {
+	sourcePath := ""
+	if len(args) > 0 {
+		sourcePath = args[0]
+	}
+	if strings.TrimSpace(sourcePath) == "" && strings.TrimSpace(profileKey) == "" {
+		return "", fmt.Errorf("source path argument is required unless --profile is provided with a source_dir")
+	}
+	return sourcePath, nil
 }

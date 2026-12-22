@@ -19,49 +19,35 @@ func newTranslationResolver(opts engineOptions) *translationResolver {
 	}
 }
 
+func normalizeLanguageChain(raw string) (string, bool) {
+	if norm := normalizeLanguageCode(raw); norm != "" {
+		return norm, true
+	}
+	if !strings.Contains(raw, "|") {
+		return "", false
+	}
+	for _, part := range strings.Split(raw, "|") {
+		if normalizeLanguageCode(part) == "" {
+			return "", false
+		}
+	}
+	return raw, true
+}
+
 func (r *translationResolver) parseModifier(tagName, modifier string) parsedModifier {
 	if modifier == "" {
 		return parsedModifier{}
 	}
-
-	normalized := normalizeLanguageCode(modifier)
-	if normalized != "" {
-		return parsedModifier{
-			isLanguage:   true,
-			languageSpec: normalized,
-		}
+	if spec, ok := normalizeLanguageChain(modifier); ok {
+		return parsedModifier{isLanguage: true, languageSpec: spec}
 	}
-
-	if strings.Contains(modifier, "|") {
-		parts := strings.Split(modifier, "|")
-		valid := true
-		for _, part := range parts {
-			if normalizeLanguageCode(part) == "" {
-				valid = false
-				break
-			}
-		}
-		if valid {
-			return parsedModifier{
-				isLanguage:   true,
-				languageSpec: modifier,
-			}
-		}
-	}
-
 	if tagName == "TITLE" && r.isNumericModifier(modifier) {
-		return parsedModifier{
-			truncationModifier: modifier,
-		}
+		return parsedModifier{truncationModifier: modifier}
 	}
-
 	if r.isTranslatableTag(tagName) && r.looksLikeLanguageSpec(modifier) {
 		return parsedModifier{rejectedLanguage: true}
 	}
-
-	return parsedModifier{
-		truncationModifier: modifier,
-	}
+	return parsedModifier{truncationModifier: modifier}
 }
 
 func (r *translationResolver) isNumericModifier(modifier string) bool {
@@ -120,53 +106,37 @@ func (r *translationResolver) isTranslatableTag(tagName string) bool {
 	return ok
 }
 
+func appendUniqueLangs(dst []string, seen map[string]struct{}, langs ...string) []string {
+	for _, lang := range langs {
+		norm := normalizeLanguageCode(lang)
+		if norm == "" {
+			continue
+		}
+		if _, exists := seen[norm]; exists {
+			continue
+		}
+		seen[norm] = struct{}{}
+		dst = append(dst, norm)
+	}
+	return dst
+}
+
 func (r *translationResolver) languageCandidates(explicitLang string, ctx *Context) []string {
 	var candidates []string
 	seen := map[string]struct{}{}
-
-	addCandidate := func(lang string) {
-		lang = normalizeLanguageCode(lang)
-		if lang == "" {
-			return
-		}
-		if _, exists := seen[lang]; exists {
-			return
-		}
-		seen[lang] = struct{}{}
-		candidates = append(candidates, lang)
-	}
-
 	if explicitLang != "" {
-		for _, lang := range strings.Split(explicitLang, "|") {
-			addCandidate(lang)
-		}
+		candidates = appendUniqueLangs(candidates, seen, strings.Split(explicitLang, "|")...)
 	}
-
-	if ctx.DefaultLanguage != "" {
-		addCandidate(ctx.DefaultLanguage)
-	}
-
-	if r.defaultLanguage != "" {
-		addCandidate(r.defaultLanguage)
-	}
-
-	for _, lang := range r.fallbackLanguages {
-		addCandidate(lang)
-	}
-
-	return candidates
+	candidates = appendUniqueLangs(candidates, seen, ctx.DefaultLanguage, r.defaultLanguage)
+	return appendUniqueLangs(candidates, seen, r.fallbackLanguages...)
 }
 
 func (r *translationResolver) resolveTranslatedTag(tagName, explicitLang string, ctx *Context) string {
-	candidates := r.languageCandidates(explicitLang, ctx)
-
-	for _, lang := range candidates {
-		value := r.translationFieldValue(tagName, lang, ctx)
-		if value != "" {
+	for _, lang := range r.languageCandidates(explicitLang, ctx) {
+		if value := r.translationFieldValue(tagName, lang, ctx); value != "" {
 			return value
 		}
 	}
-
 	return r.resolveBaseTag(tagName, ctx)
 }
 
@@ -181,12 +151,12 @@ func (r *translationResolver) translationFieldValue(tagName, lang string, ctx *C
 	if ctx.Translations == nil {
 		return ""
 	}
-	translation, ok := ctx.Translations[lang]
+	tr, ok := ctx.Translations[lang]
 	if !ok {
 		return ""
 	}
 	if acc, ok := translatableTagAccessors[tagName]; ok {
-		return acc.fromTranslation(&translation)
+		return acc.fromTranslation(&tr)
 	}
 	return ""
 }
@@ -195,19 +165,5 @@ func normalizeLanguageList(langs []string) []string {
 	if len(langs) == 0 {
 		return nil
 	}
-
-	out := make([]string, 0, len(langs))
-	seen := map[string]struct{}{}
-	for _, lang := range langs {
-		norm := normalizeLanguageCode(lang)
-		if norm == "" {
-			continue
-		}
-		if _, ok := seen[norm]; ok {
-			continue
-		}
-		seen[norm] = struct{}{}
-		out = append(out, norm)
-	}
-	return out
+	return appendUniqueLangs(make([]string, 0, len(langs)), map[string]struct{}{}, langs...)
 }

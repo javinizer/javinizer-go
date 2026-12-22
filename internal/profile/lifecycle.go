@@ -97,58 +97,42 @@ func PrepareForSave(p *Profile, validateEffective func(*Profile) error) (*models
 	return model, nil
 }
 
-// Create validates, checks slug uniqueness, and persists a new profile.
-func Create(ctx context.Context, repo database.ProfileRepositoryInterface, p *Profile, validateEffective func(*Profile) error) error {
+func saveProfile(ctx context.Context, repo database.ProfileRepositoryInterface, p *Profile, validateEffective func(*Profile) error, isCreate bool) error {
 	model, err := PrepareForSave(p, validateEffective)
 	if err != nil {
 		return err
 	}
-
 	dup, dupErr := repo.FindBySlug(ctx, p.Slug)
 	if dupErr != nil && !database.IsNotFound(dupErr) {
 		return fmt.Errorf("failed to check existing profile slug: %w", dupErr)
 	}
-	if dup != nil {
+	if dup != nil && (isCreate || dup.ID != p.ID) {
 		return &SlugConflictError{Slug: p.Slug}
 	}
-
-	if err := repo.Create(ctx, model); err != nil {
+	if isCreate {
+		err = repo.Create(ctx, model)
+	} else {
+		err = repo.Update(ctx, model)
+	}
+	if err != nil {
 		if database.IsDuplicateKey(err) {
 			return &SlugConflictError{Slug: p.Slug}
 		}
-		return fmt.Errorf("failed to save profile: %w", err)
+		if isCreate {
+			return fmt.Errorf("failed to save profile: %w", err)
+		}
+		return err
 	}
-
-	p.Version = model.Version
-	p.CreatedAt = model.CreatedAt
-	p.UpdatedAt = model.UpdatedAt
+	p.Version, p.CreatedAt, p.UpdatedAt = model.Version, model.CreatedAt, model.UpdatedAt
 	return nil
+}
+
+// Create validates, checks slug uniqueness, and persists a new profile.
+func Create(ctx context.Context, repo database.ProfileRepositoryInterface, p *Profile, validateEffective func(*Profile) error) error {
+	return saveProfile(ctx, repo, p, validateEffective, true)
 }
 
 // Update validates, checks slug uniqueness against other profiles, and persists updates.
 func Update(ctx context.Context, repo database.ProfileRepositoryInterface, p *Profile, validateEffective func(*Profile) error) error {
-	model, err := PrepareForSave(p, validateEffective)
-	if err != nil {
-		return err
-	}
-
-	dup, dupErr := repo.FindBySlug(ctx, p.Slug)
-	if dupErr != nil && !database.IsNotFound(dupErr) {
-		return fmt.Errorf("failed to check existing profile slug: %w", dupErr)
-	}
-	if dup != nil && dup.ID != p.ID {
-		return &SlugConflictError{Slug: p.Slug}
-	}
-
-	if err := repo.Update(ctx, model); err != nil {
-		if database.IsDuplicateKey(err) {
-			return &SlugConflictError{Slug: p.Slug}
-		}
-		return err
-	}
-
-	p.Version = model.Version
-	p.CreatedAt = model.CreatedAt
-	p.UpdatedAt = model.UpdatedAt
-	return nil
+	return saveProfile(ctx, repo, p, validateEffective, false)
 }

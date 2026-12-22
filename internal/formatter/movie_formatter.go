@@ -8,12 +8,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-type fieldSpec struct {
-	label     string
-	valueFunc func() string
-	condition func() bool
-}
-
 // WriteMovie writes formatted movie metadata to w.
 func WriteMovie(w io.Writer, movie *models.Movie, scraperResults []*models.ScraperResult) {
 	if movie == nil {
@@ -26,87 +20,42 @@ func WriteMovie(w io.Writer, movie *models.Movie, scraperResults []*models.Scrap
 }
 
 func buildMovieRows(movie *models.Movie) [][]string {
-	rows := [][]string{}
-
-	specs := movieFieldSpecs(movie)
-	for _, spec := range specs {
-		if spec.condition() {
-			rows = append(rows, []string{spec.label, spec.valueFunc()})
+	rows := [][]string{{"ID", movie.ID}}
+	add := func(label, value string) {
+		if value != "" {
+			rows = append(rows, []string{label, value})
 		}
 	}
-
+	if movie.ContentID != "" && movie.ContentID != movie.ID {
+		add("ContentID", movie.ContentID)
+	}
+	add("Title", movie.Title)
+	if movie.ReleaseDate != nil {
+		add("ReleaseDate", movie.ReleaseDate.Format("2006-01-02"))
+	}
+	if movie.Runtime > 0 {
+		add("Runtime", fmt.Sprintf("%d min", movie.Runtime))
+	}
+	add("Director", movie.Director)
+	add("Maker", movie.Maker)
+	add("Label", movie.Label)
+	add("Series", movie.Series)
+	if movie.RatingScore > 0 {
+		add("Rating", formatRating(movie.RatingScore, movie.RatingVotes))
+	}
 	if len(movie.Actresses) > 0 {
 		rows = appendActressRows(rows, movie.Actresses)
 	}
-
 	if len(movie.Genres) > 0 {
 		rows = append(rows, []string{"Genres", formatGenres(movie.Genres)})
 	}
-
 	if len(movie.Translations) > 1 {
 		rows = append(rows, []string{"Translations", formatTranslations(movie.Translations)})
 	}
-
 	if sources := collectSources(movie); len(sources) > 0 {
 		rows = append(rows, []string{"Sources", strings.Join(sources, ", ")})
 	}
-
 	return rows
-}
-
-func movieFieldSpecs(movie *models.Movie) []fieldSpec {
-	return []fieldSpec{
-		{
-			label:     "ID",
-			valueFunc: func() string { return movie.ID },
-			condition: func() bool { return true },
-		},
-		{
-			label:     "ContentID",
-			valueFunc: func() string { return movie.ContentID },
-			condition: func() bool { return movie.ContentID != "" && movie.ContentID != movie.ID },
-		},
-		{
-			label:     "Title",
-			valueFunc: func() string { return movie.Title },
-			condition: func() bool { return movie.Title != "" },
-		},
-		{
-			label:     "ReleaseDate",
-			valueFunc: func() string { return movie.ReleaseDate.Format("2006-01-02") },
-			condition: func() bool { return movie.ReleaseDate != nil },
-		},
-		{
-			label:     "Runtime",
-			valueFunc: func() string { return fmt.Sprintf("%d min", movie.Runtime) },
-			condition: func() bool { return movie.Runtime > 0 },
-		},
-		{
-			label:     "Director",
-			valueFunc: func() string { return movie.Director },
-			condition: func() bool { return movie.Director != "" },
-		},
-		{
-			label:     "Maker",
-			valueFunc: func() string { return movie.Maker },
-			condition: func() bool { return movie.Maker != "" },
-		},
-		{
-			label:     "Label",
-			valueFunc: func() string { return movie.Label },
-			condition: func() bool { return movie.Label != "" },
-		},
-		{
-			label:     "Series",
-			valueFunc: func() string { return movie.Series },
-			condition: func() bool { return movie.Series != "" },
-		},
-		{
-			label:     "Rating",
-			valueFunc: func() string { return formatRating(movie.RatingScore, movie.RatingVotes) },
-			condition: func() bool { return movie.RatingScore > 0 },
-		},
-	}
 }
 
 func appendActressRows(rows [][]string, actresses []models.Actress) [][]string {
@@ -197,8 +146,9 @@ func renderMovieTable(w io.Writer, rows [][]string, movie *models.Movie, scraper
 
 	terminalWidth := 120
 	valueWidth := terminalWidth - maxLabelWidth - 5
+	sep := strings.Repeat("-", maxLabelWidth+2) + " " + strings.Repeat("-", 100)
 
-	fmt.Fprintln(w, strings.Repeat("-", maxLabelWidth+2)+" "+strings.Repeat("-", 100))
+	fmt.Fprintln(w, sep)
 
 	for _, row := range rows {
 		label := row[0]
@@ -217,7 +167,7 @@ func renderMovieTable(w io.Writer, rows [][]string, movie *models.Movie, scraper
 	}
 
 	if len(scraperResults) > 0 {
-		fmt.Fprintln(w, strings.Repeat("-", maxLabelWidth+2)+" "+strings.Repeat("-", 100))
+		fmt.Fprintln(w, sep)
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Source URLs:")
 		fmt.Fprintln(w)
@@ -228,7 +178,7 @@ func renderMovieTable(w io.Writer, rows [][]string, movie *models.Movie, scraper
 	}
 
 	if movie.Poster.CoverURL != "" || movie.Poster.PosterURL != "" || len(movie.Screenshots) > 0 || movie.TrailerURL != "" {
-		fmt.Fprintln(w, strings.Repeat("-", maxLabelWidth+2)+" "+strings.Repeat("-", 100))
+		fmt.Fprintln(w, sep)
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Media URLs:")
 		fmt.Fprintln(w)
@@ -252,7 +202,7 @@ func renderMovieTable(w io.Writer, rows [][]string, movie *models.Movie, scraper
 
 	if movie.Description != "" {
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, strings.Repeat("-", maxLabelWidth+2)+" "+strings.Repeat("-", 100))
+		fmt.Fprintln(w, sep)
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Description:")
 		fmt.Fprintln(w)
@@ -264,7 +214,7 @@ func renderMovieTable(w io.Writer, rows [][]string, movie *models.Movie, scraper
 	}
 
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, strings.Repeat("-", maxLabelWidth+2)+" "+strings.Repeat("-", 100))
+	fmt.Fprintln(w, sep)
 	fmt.Fprintln(w)
 }
 

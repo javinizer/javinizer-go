@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,15 +81,9 @@ func (r *ScraperResult) Clone() *ScraperResult {
 		return nil
 	}
 	copied := *r
-	if r.r18DumpActorReferences != nil {
-		copied.r18DumpActorReferences = append([]string{}, r.r18DumpActorReferences...)
-	}
-	if r.CastNameProvenance != nil {
-		copied.CastNameProvenance = append([]CastNameProvenance{}, r.CastNameProvenance...)
-	}
-	if r.CastNameEvidence != nil {
-		copied.CastNameEvidence = append([]CastNameEvidence{}, r.CastNameEvidence...)
-	}
+	copied.r18DumpActorReferences = slices.Clone(r.r18DumpActorReferences)
+	copied.CastNameProvenance = slices.Clone(r.CastNameProvenance)
+	copied.CastNameEvidence = slices.Clone(r.CastNameEvidence)
 	if r.ReleaseDate != nil {
 		t := *r.ReleaseDate
 		copied.ReleaseDate = &t
@@ -97,22 +92,10 @@ func (r *ScraperResult) Clone() *ScraperResult {
 		rating := *r.Rating
 		copied.Rating = &rating
 	}
-	if r.Actresses != nil {
-		copied.Actresses = make([]ActressInfo, len(r.Actresses))
-		copy(copied.Actresses, r.Actresses)
-	}
-	if r.Genres != nil {
-		copied.Genres = make([]string, len(r.Genres))
-		copy(copied.Genres, r.Genres)
-	}
-	if r.ScreenshotURL != nil {
-		copied.ScreenshotURL = make([]string, len(r.ScreenshotURL))
-		copy(copied.ScreenshotURL, r.ScreenshotURL)
-	}
-	if r.Translations != nil {
-		copied.Translations = make([]MovieTranslation, len(r.Translations))
-		copy(copied.Translations, r.Translations)
-	}
+	copied.Actresses = slices.Clone(r.Actresses)
+	copied.Genres = slices.Clone(r.Genres)
+	copied.ScreenshotURL = slices.Clone(r.ScreenshotURL)
+	copied.Translations = slices.Clone(r.Translations)
 	return &copied
 }
 

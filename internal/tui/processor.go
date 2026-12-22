@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,6 +35,12 @@ func NewSimpleRunner(ctx context.Context) *simpleRunner {
 	}
 }
 
+func (r *simpleRunner) recordErr(err error) {
+	r.mu.Lock()
+	r.errs = append(r.errs, err)
+	r.mu.Unlock()
+}
+
 func (r *simpleRunner) Go(fn func() error) error {
 	if r.ctx.Err() != nil {
 		return r.ctx.Err()
@@ -43,15 +50,11 @@ func (r *simpleRunner) Go(fn func() error) error {
 		defer r.wg.Done()
 		defer func() {
 			if rec := recover(); rec != nil {
-				r.mu.Lock()
-				r.errs = append(r.errs, panicutil.FormatRecover(rec))
-				r.mu.Unlock()
+				r.recordErr(panicutil.FormatRecover(rec))
 			}
 		}()
 		if err := fn(); err != nil {
-			r.mu.Lock()
-			r.errs = append(r.errs, err)
-			r.mu.Unlock()
+			r.recordErr(err)
 		}
 	}()
 	return nil
@@ -180,8 +183,8 @@ func (pc *processingCoordinator) Registry() scrape.ScraperInstanceResolver {
 }
 
 func (pc *processingCoordinator) SetOptions(opts ProcessorOptions) {
-	opts.ScraperPriority = append([]string(nil), opts.ScraperPriority...)
-	opts.CustomScraperPriority = append([]string(nil), opts.CustomScraperPriority...)
+	opts.ScraperPriority = slices.Clone(opts.ScraperPriority)
+	opts.CustomScraperPriority = slices.Clone(opts.CustomScraperPriority)
 	pc.opts.Store(opts)
 }
 
@@ -195,7 +198,7 @@ func (pc *processingCoordinator) SetConfig(cfg TUIProcessorConfig) {
 		o.DownloadExtrafanartOverride = cfg.DownloadExtrafanart
 		o.MaxWorkers = cfg.MaxWorkers
 		o.WorkerTimeout = cfg.WorkerTimeout
-		o.ScraperPriority = append([]string(nil), cfg.ScraperPriority...)
+		o.ScraperPriority = slices.Clone(cfg.ScraperPriority)
 	})
 }
 
@@ -236,12 +239,8 @@ func (pc *processingCoordinator) ProcessFiles(
 	}
 
 	optsSnapshot := opts
-	if optsSnapshot.ScraperPriority != nil {
-		optsSnapshot.ScraperPriority = append([]string(nil), optsSnapshot.ScraperPriority...)
-	}
-	if optsSnapshot.CustomScraperPriority != nil {
-		optsSnapshot.CustomScraperPriority = append([]string(nil), optsSnapshot.CustomScraperPriority...)
-	}
+	optsSnapshot.ScraperPriority = slices.Clone(optsSnapshot.ScraperPriority)
+	optsSnapshot.CustomScraperPriority = slices.Clone(optsSnapshot.CustomScraperPriority)
 
 	if err := pc.runner.Go(func() error {
 		return pc.runBatchJob(ctx, filePaths, fileMatches, optsSnapshot)
@@ -288,13 +287,9 @@ func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []st
 		return fmt.Errorf("failed to create batch job: %w", err)
 	}
 
-	scrapersCopy := []string(nil)
-	if opts.CustomScraperPriority != nil {
-		scrapersCopy = make([]string, len(opts.CustomScraperPriority))
-		copy(scrapersCopy, opts.CustomScraperPriority)
-	} else if opts.ScraperPriority != nil {
-		scrapersCopy = make([]string, len(opts.ScraperPriority))
-		copy(scrapersCopy, opts.ScraperPriority)
+	scrapersCopy := slices.Clone(opts.CustomScraperPriority)
+	if scrapersCopy == nil {
+		scrapersCopy = slices.Clone(opts.ScraperPriority)
 	}
 
 	resolved, resolveErr := workflow.ResolveSeamStrings(workflow.SeamStringsInput{

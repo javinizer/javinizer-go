@@ -311,20 +311,15 @@ func (g *Generator) buildActors(movieActresses []models.Actress) []actor {
 			if _, exists := seenDMMID[a.DMMID]; exists {
 				continue
 			}
-			if nameKey != "" {
-				if _, exists := seenNames[nameKey]; exists {
-					continue
-				}
-			}
-			seenDMMID[a.DMMID] = struct{}{}
-			if nameKey != "" {
-				seenNames[nameKey] = struct{}{}
-			}
-		} else {
+		}
+		if nameKey != "" || a.DMMID == 0 {
 			if _, exists := seenNames[nameKey]; exists {
 				continue
 			}
 			seenNames[nameKey] = struct{}{}
+		}
+		if a.DMMID > 0 {
+			seenDMMID[a.DMMID] = struct{}{}
 		}
 
 		act := actor{Name: actorName, Order: len(actors)}

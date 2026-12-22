@@ -44,12 +44,9 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 	profileKey, _ := cmd.Flags().GetString("profile")
 	organizeProfileKey, _ := cmd.Flags().GetString("organize-profile")
 
-	sourcePath := ""
-	if len(args) > 0 {
-		sourcePath = args[0]
-	}
-	if strings.TrimSpace(sourcePath) == "" && strings.TrimSpace(profileKey) == "" {
-		return fmt.Errorf("source path argument is required unless --profile is provided with a source_dir")
+	sourcePath, err := cliutil.RequireSourceOrProfile(args, profileKey)
+	if err != nil {
+		return err
 	}
 
 	dryRun, _ := cmd.Flags().GetBool("dry-run")

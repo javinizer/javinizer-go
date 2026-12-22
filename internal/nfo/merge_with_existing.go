@@ -103,46 +103,40 @@ func RemapParsedNFOTitleForMerge(movie *models.Movie, scrapedTitle string) {
 	movie.Title = ""
 }
 
-func looksLikeJavinizerDisplayTitle(title, movieID string) bool {
+func trimCodePrefix(title, movieID string) (rest string, matched, bracketed bool) {
 	title = strings.TrimSpace(title)
 	if movieID == "" || title == "" {
-		return false
+		return title, false, false
 	}
 	lower := strings.ToLower(title)
 	id := strings.ToLower(movieID)
 	if strings.HasPrefix(lower, "["+id+"]") {
-		return true
+		return title[len(movieID)+2:], true, true
 	}
-	if !strings.HasPrefix(lower, id) {
+	if strings.HasPrefix(lower, id) {
+		return title[len(movieID):], true, false
+	}
+	return title, false, false
+}
+
+func looksLikeJavinizerDisplayTitle(title, movieID string) bool {
+	rest, matched, bracketed := trimCodePrefix(title, movieID)
+	if !matched {
 		return false
 	}
-	rest := lower[len(id):]
-	if rest == "" {
-		return false
-	}
-	return !isAlnum(rune(rest[0]))
+	return bracketed || (rest != "" && !isAlnum(rune(rest[0])))
 }
 
 func stripCodePrefix(title, movieID string) string {
-	title = strings.TrimSpace(title)
-	if movieID == "" {
-		return title
+	rest, matched, _ := trimCodePrefix(title, movieID)
+	if !matched {
+		return rest
 	}
-	lower := strings.ToLower(title)
-	id := strings.ToLower(movieID)
-	var stripped string
-	if strings.HasPrefix(lower, "["+id+"]") {
-		stripped = title[len(movieID)+2:]
-	} else if strings.HasPrefix(lower, id) {
-		stripped = title[len(movieID):]
-	} else {
-		return title
+	rest = strings.TrimSpace(rest)
+	if rest != "" && rest[0] < utf8.RuneSelf && !isAlnum(rune(rest[0])) {
+		return strings.TrimSpace(rest[1:])
 	}
-	stripped = strings.TrimSpace(stripped)
-	if stripped != "" && stripped[0] < utf8.RuneSelf && !isAlnum(rune(stripped[0])) {
-		stripped = strings.TrimSpace(stripped[1:])
-	}
-	return stripped
+	return rest
 }
 
 func isAlnum(r rune) bool {

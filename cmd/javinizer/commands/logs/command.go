@@ -140,8 +140,7 @@ func runLogsStats(cmd *cobra.Command, args []string, configFile string) error {
 		}
 		for _, tc := range typeCounts {
 			count, _ := eventRepo.CountFiltered(ctx, database.EventFilter{EventType: tc.category})
-			pct := percentage(count, total)
-			fmt.Printf("  %s %-10s %d (%.1f%%)\n", tc.emoji, tc.name+":", count, pct)
+			fmt.Printf("  %s %-10s %d (%.1f%%)\n", tc.emoji, tc.name+":", count, cliutil.Percentage(count, total))
 		}
 
 		fmt.Println("\nBy Severity:")
@@ -157,23 +156,17 @@ func runLogsStats(cmd *cobra.Command, args []string, configFile string) error {
 		}
 		for _, sc := range sevCounts {
 			count, _ := eventRepo.CountFiltered(ctx, database.EventFilter{Severity: sc.severity})
-			pct := percentage(count, total)
-			fmt.Printf("  %s %-8s %d (%.1f%%)\n", sc.emoji, sc.name+":", count, pct)
+			fmt.Printf("  %s %-8s %d (%.1f%%)\n", sc.emoji, sc.name+":", count, cliutil.Percentage(count, total))
 		}
 
 		sourceCounts, err := eventRepo.CountGroupBySource(ctx)
 		if err == nil && len(sourceCounts) > 0 {
 			fmt.Println("\nBy Source:")
 			for src, count := range sourceCounts {
-				pct := percentage(count, total)
-				fmt.Printf("  %-15s %d (%.1f%%)\n", src+":", count, pct)
+				fmt.Printf("  %-15s %d (%.1f%%)\n", src+":", count, cliutil.Percentage(count, total))
 			}
 		}
 
 		return nil
 	})
-}
-
-func percentage(part, total int64) float64 {
-	return cliutil.Percentage(part, total)
 }

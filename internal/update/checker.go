@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
@@ -75,12 +74,7 @@ func NewChecker(repo string) Checker {
 }
 
 func newGitHubChecker(repo string) *githubChecker {
-	return &githubChecker{
-		repo:       repo,
-		httpClient: &http.Client{Timeout: 10 * time.Second},
-		apiBaseURL: "https://api.github.com",
-		envLookup:  os.Getenv,
-	}
+	return newGitHubCheckerWithBaseURL(repo, "https://api.github.com")
 }
 
 func newGitHubCheckerWithBaseURL(repo, baseURL string) *githubChecker {
@@ -90,6 +84,38 @@ func newGitHubCheckerWithBaseURL(repo, baseURL string) *githubChecker {
 		apiBaseURL: baseURL,
 		envLookup:  os.Getenv,
 	}
+}
+
+var errReleaseNotFound = errors.New("release endpoint not found")
+
+func (c *githubChecker) fetchReleaseBody(ctx context.Context, url string, allowNotFound bool) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to create request: %w", err)
+	}
+	c.setCommonHeaders(req)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to fetch releases: %w", err)
+	}
+	defer func() { _ = httpclient.DrainAndClose(resp.Body) }()
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		return nil, "", fmt.Errorf("rate limited by GitHub API (status: %d)", resp.StatusCode)
+	}
+	if resp.StatusCode == http.StatusNotModified {
+		return nil, "", ErrNotModified
+	}
+	if allowNotFound && resp.StatusCode == http.StatusNotFound {
+		return nil, "", errReleaseNotFound
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("GitHub API returned status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUpdateResponseSize))
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to read response: %w", err)
+	}
+	return body, resp.Header.Get("ETag"), nil
 }
 
 func (c *githubChecker) CheckLatestVersion(ctx context.Context) (*versionInfo, error) {
@@ -108,68 +134,30 @@ func (c *githubChecker) CheckLatestVersion(ctx context.Context) (*versionInfo, e
 	if c.skipLatest {
 		return c.latestFromReleaseList(ctx)
 	}
-
 	url := fmt.Sprintf("%s/repos/%s/releases/latest", c.apiBaseURL, c.repo)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	c.setCommonHeaders(req)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch releases: %w", err)
-	}
-	defer func() {
-		_ = httpclient.DrainAndClose(resp.Body)
-	}()
-
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-		return nil, fmt.Errorf("rate limited by GitHub API (status: %d)", resp.StatusCode)
-	}
-
-	if resp.StatusCode == http.StatusNotModified {
-		return nil, ErrNotModified
-	}
-
-	if resp.StatusCode == http.StatusNotFound {
+	body, etag, err := c.fetchReleaseBody(ctx, url, true)
+	if errors.Is(err, errReleaseNotFound) {
 		return c.latestFromReleaseList(ctx)
 	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub API returned status %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUpdateResponseSize))
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
+		return nil, err
 	}
-
 	var release struct {
 		TagName     string `json:"tag_name"`
 		Name        string `json:"name"`
 		Prerelease  bool   `json:"prerelease"`
 		PublishedAt string `json:"published_at"`
 	}
-
 	if err := json.Unmarshal(body, &release); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
-
 	version := release.TagName
 	if version == "" && release.Name != "" {
 		version = release.Name
 	}
-
 	return &versionInfo{
-		Version:        version,
-		TagName:        release.TagName,
-		Prerelease:     release.Prerelease,
-		PublishedAt:    release.PublishedAt,
-		ETag:           resp.Header.Get("ETag"),
-		NoStableLatest: false,
+		Version: version, TagName: release.TagName, Prerelease: release.Prerelease,
+		PublishedAt: release.PublishedAt, ETag: etag,
 	}, nil
 }
 
@@ -207,15 +195,7 @@ func compareSemver(current, latest string) (int, bool) {
 	if !semver.IsValid(c) || !semver.IsValid(l) {
 		return 0, false
 	}
-
-	cmp := semver.Compare(c, l)
-	if cmp < 0 {
-		return -1, true
-	}
-	if cmp > 0 {
-		return 1, true
-	}
-	return 0, true
+	return semver.Compare(c, l), true
 }
 
 func normalizeSemver(v string) string {
@@ -268,12 +248,10 @@ func compareLegacyVersions(current, latest string) int {
 }
 
 func parseInt(s string) (int, error) {
-	re := regexp.MustCompile(`^\d+`)
-	match := re.FindString(s)
-	if match == "" {
+	if len(s) == 0 || s[0] < '0' || s[0] > '9' {
 		return 0, fmt.Errorf("no numeric prefix in %s", s)
 	}
-	return parseStringToInt(match)
+	return parseStringToInt(s)
 }
 
 func parseStringToInt(s string) (int, error) {
@@ -303,37 +281,9 @@ func (c *githubChecker) latestFromReleaseList(ctx context.Context) (*versionInfo
 
 func (c *githubChecker) getRecentReleaseInfos(ctx context.Context, limit int) ([]versionInfo, string, error) {
 	url := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", c.apiBaseURL, c.repo, limit)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	body, etag, err := c.fetchReleaseBody(ctx, url, false)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to create request: %w", err)
-	}
-
-	c.setCommonHeaders(req)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to fetch releases: %w", err)
-	}
-	defer func() {
-		_ = httpclient.DrainAndClose(resp.Body)
-	}()
-
-	if resp.StatusCode == http.StatusNotModified {
-		return nil, "", ErrNotModified
-	}
-
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-		return nil, "", fmt.Errorf("rate limited by GitHub API (status: %d)", resp.StatusCode)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("GitHub API returned status %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUpdateResponseSize))
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to read response: %w", err)
+		return nil, "", err
 	}
 
 	var releases []struct {
@@ -372,5 +322,5 @@ func (c *githubChecker) getRecentReleaseInfos(ctx context.Context, limit int) ([
 		})
 	}
 
-	return infos, resp.Header.Get("ETag"), nil
+	return infos, etag, nil
 }

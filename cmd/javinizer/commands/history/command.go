@@ -139,15 +139,15 @@ func runHistoryStats(cmd *cobra.Command, args []string, configFile string) error
 		fmt.Printf("\nTotal Operations: %d\n", stats.Total)
 
 		fmt.Println("\nBy Status:")
-		fmt.Printf("  ✅ Success:  %d (%.1f%%)\n", stats.Success, percentage(stats.Success, stats.Total))
-		fmt.Printf("  ❌ Failed:   %d (%.1f%%)\n", stats.Failed, percentage(stats.Failed, stats.Total))
-		fmt.Printf("  ↩️  Reverted: %d (%.1f%%)\n", stats.Reverted, percentage(stats.Reverted, stats.Total))
+		fmt.Printf("  ✅ Success:  %d (%.1f%%)\n", stats.Success, cliutil.Percentage(stats.Success, stats.Total))
+		fmt.Printf("  ❌ Failed:   %d (%.1f%%)\n", stats.Failed, cliutil.Percentage(stats.Failed, stats.Total))
+		fmt.Printf("  ↩️  Reverted: %d (%.1f%%)\n", stats.Reverted, cliutil.Percentage(stats.Reverted, stats.Total))
 
 		fmt.Println("\nBy Operation:")
-		fmt.Printf("  🌐 Scrape:   %d (%.1f%%)\n", stats.Scrape, percentage(stats.Scrape, stats.Total))
-		fmt.Printf("  📦 Organize: %d (%.1f%%)\n", stats.Organize, percentage(stats.Organize, stats.Total))
-		fmt.Printf("  📥 Download: %d (%.1f%%)\n", stats.Download, percentage(stats.Download, stats.Total))
-		fmt.Printf("  📝 NFO:      %d (%.1f%%)\n", stats.NFO, percentage(stats.NFO, stats.Total))
+		fmt.Printf("  🌐 Scrape:   %d (%.1f%%)\n", stats.Scrape, cliutil.Percentage(stats.Scrape, stats.Total))
+		fmt.Printf("  📦 Organize: %d (%.1f%%)\n", stats.Organize, cliutil.Percentage(stats.Organize, stats.Total))
+		fmt.Printf("  📥 Download: %d (%.1f%%)\n", stats.Download, cliutil.Percentage(stats.Download, stats.Total))
+		fmt.Printf("  📝 NFO:      %d (%.1f%%)\n", stats.NFO, cliutil.Percentage(stats.NFO, stats.Total))
 
 		return nil
 	})
@@ -324,8 +324,4 @@ func truncatePath(path string, maxLen int) string {
 		return path
 	}
 	return "..." + path[len(path)-(maxLen-3):]
-}
-
-func percentage(part, total int64) float64 {
-	return cliutil.Percentage(part, total)
 }

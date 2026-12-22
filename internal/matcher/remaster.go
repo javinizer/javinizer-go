@@ -343,12 +343,16 @@ func normalizeBuiltinID(loc []int, raw string) string {
 	}
 }
 
+func isVetoedFallbackCandidate(s string, start, end int) (string, bool) {
+	cand := s[start:end]
+	vetoed := builtinQualitySpanRegex.MatchString(trailingCandidateVetoSpan(s, []int{start, end})) ||
+		isResolutionToken(cand) || cameraFilenameTokenRegex.MatchString(cand)
+	return cand, vetoed
+}
+
 func separatedLabelFallbackMatch(s string) (string, string) {
 	for _, loc := range separatedLabelCandidateRegex.FindAllStringSubmatchIndex(s, -1) {
-		start, end := loc[2], loc[3]
-		cand := s[start:end]
-		if builtinQualitySpanRegex.MatchString(trailingCandidateVetoSpan(s, []int{start, end})) ||
-			isResolutionToken(cand) || cameraFilenameTokenRegex.MatchString(cand) {
+		if _, vetoed := isVetoedFallbackCandidate(s, loc[2], loc[3]); vetoed {
 			continue
 		}
 		rawSeries := s[loc[4]:loc[5]]
@@ -358,24 +362,21 @@ func separatedLabelFallbackMatch(s string) (string, string) {
 			continue
 		}
 		_, inLookup := r18devdump.ContentIDPrefixLookup[lowSeries]
-		isAllUpper := rawSeries == strings.ToUpper(rawSeries)
-		if !inLookup && !isAllUpper {
+		if !inLookup && rawSeries != strings.ToUpper(rawSeries) {
 			continue
 		}
 		if len(num) == 2 && len(rawSeries) > 4 {
 			continue
 		}
-		return strings.ToUpper(rawSeries) + "-" + num, strings.TrimSpace(s[end:])
+		return strings.ToUpper(rawSeries) + "-" + num, strings.TrimSpace(s[loc[3]:])
 	}
 	return "", ""
 }
 
 func catalogVerifiedFallbackMatch(s string) (string, string) {
 	for _, loc := range catalogFallbackCandidateRegex.FindAllStringSubmatchIndex(s, -1) {
-		start, end := loc[2], loc[3]
-		cand := s[start:end]
-		if builtinQualitySpanRegex.MatchString(trailingCandidateVetoSpan(s, []int{start, end})) ||
-			isResolutionToken(cand) || cameraFilenameTokenRegex.MatchString(cand) {
+		cand, vetoed := isVetoedFallbackCandidate(s, loc[2], loc[3])
+		if vetoed {
 			continue
 		}
 		var series string
@@ -400,7 +401,7 @@ func catalogVerifiedFallbackMatch(s string) (string, string) {
 		if _, ok := r18devdump.ContentIDPrefixLookup[series]; !ok {
 			continue
 		}
-		return cand, strings.TrimSpace(s[end:])
+		return cand, strings.TrimSpace(s[loc[3]:])
 	}
 	return "", ""
 }
@@ -617,6 +618,15 @@ func remasterPartLabelDebris(token string) bool {
 	return explicitMarkerTailRegex.MatchString(token[:loc[0]])
 }
 
+func findFirstRawTokenCandidate(s string) (int, int, bool) {
+	for _, loc := range rawTokenRegex.FindAllStringIndex(s, -1) {
+		if tokEnd, ok := rawTokenCandidateEnd(s[loc[0]:loc[1]]); ok {
+			return loc[0], loc[0] + tokEnd, true
+		}
+	}
+	return 0, 0, false
+}
+
 func contentIDCandidate(s string) (start, end int, ok bool) {
 	m := contentIDShapeRegex.FindStringSubmatchIndex(s)
 	if m == nil {
@@ -626,22 +636,12 @@ func contentIDCandidate(s string) (start, end int, ok bool) {
 	if remasterMarkerTailRegex.MatchString(id) && !proseWordYearID(id) {
 		return m[2], m[3], true
 	}
-	if isResolutionToken(id) || trailingQualityTagRegex.MatchString(trailingCandidateVetoSpan(s, []int{m[2], m[3]})) || remasterPartLabelDebris(id) {
-		for _, loc := range rawTokenRegex.FindAllStringIndex(s, -1) {
-			tokEnd, isCandidate := rawTokenCandidateEnd(s[loc[0]:loc[1]])
-			if !isCandidate {
-				continue
-			}
-			return loc[0], loc[0] + tokEnd, true
-		}
-		return 0, 0, false
+	vetoed := isResolutionToken(id) || trailingQualityTagRegex.MatchString(trailingCandidateVetoSpan(s, []int{m[2], m[3]})) || remasterPartLabelDebris(id)
+	if tokStart, tokEnd, found := findFirstRawTokenCandidate(s); found {
+		return tokStart, tokEnd, true
 	}
-	for _, loc := range rawTokenRegex.FindAllStringIndex(s, -1) {
-		tokEnd, isCandidate := rawTokenCandidateEnd(s[loc[0]:loc[1]])
-		if !isCandidate {
-			continue
-		}
-		return loc[0], loc[0] + tokEnd, true
+	if vetoed {
+		return 0, 0, false
 	}
 	if weakContentIDWordYearRegex.MatchString(id) && !isKnownCatalogSeries(id) {
 		return 0, 0, false

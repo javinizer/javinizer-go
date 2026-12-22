@@ -212,56 +212,42 @@ func writeNFOXML(w io.Writer, nfo *Movie) error {
 
 func unescapeQuotesInText(s string) string {
 	const (
-		stText = iota
-		stTag
-	)
-	const (
 		encQuote = "&#34;"
 		encApos  = "&#39;"
 	)
-	state := stText
-	var quote byte
 	var b strings.Builder
 	b.Grow(len(s))
+	inTag := false
+	var quote byte
 	for i := 0; i < len(s); {
 		c := s[i]
-		switch state {
-		case stText:
+		if !inTag {
 			if c == '<' {
-				b.WriteByte(c)
-				state = stTag
-				quote = 0
-				i++
-			} else if c == '&' && i+len(encQuote) <= len(s) && s[i:i+len(encQuote)] == encQuote {
+				inTag = true
+			} else if strings.HasPrefix(s[i:], encQuote) {
 				b.WriteByte('"')
 				i += len(encQuote)
-			} else if c == '&' && i+len(encApos) <= len(s) && s[i:i+len(encApos)] == encApos {
+				continue
+			} else if strings.HasPrefix(s[i:], encApos) {
 				b.WriteByte('\'')
 				i += len(encApos)
-			} else {
-				b.WriteByte(c)
-				i++
+				continue
 			}
-		case stTag:
-			if quote != 0 {
-				b.WriteByte(c)
-				if c == quote {
-					quote = 0
-				}
-				i++
-			} else if c == '"' || c == '\'' {
-				quote = c
-				b.WriteByte(c)
-				i++
-			} else if c == '>' {
-				b.WriteByte(c)
-				state = stText
-				i++
-			} else {
-				b.WriteByte(c)
-				i++
-			}
+			b.WriteByte(c)
+			i++
+			continue
 		}
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+		} else if c == '"' || c == '\'' {
+			quote = c
+		} else if c == '>' {
+			inTag = false
+		}
+		b.WriteByte(c)
+		i++
 	}
 	return b.String()
 }

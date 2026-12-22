@@ -56,6 +56,14 @@ func NewHub() *Hub {
 	}
 }
 
+func (h *Hub) snapshotClientsLocked() []*Client {
+	clients := make([]*Client, 0, len(h.clients))
+	for client := range h.clients {
+		clients = append(clients, client)
+	}
+	return clients
+}
+
 // Run starts the hub's main loop
 func (h *Hub) Run(ctx context.Context) {
 	for {
@@ -64,10 +72,7 @@ func (h *Hub) Run(ctx context.Context) {
 			h.closeDone()
 
 			h.mu.Lock()
-			clients := make([]*Client, 0, len(h.clients))
-			for client := range h.clients {
-				clients = append(clients, client)
-			}
+			clients := h.snapshotClientsLocked()
 			h.clients = make(map[*Client]bool)
 			h.mu.Unlock()
 
@@ -106,10 +111,7 @@ func (h *Hub) Run(ctx context.Context) {
 
 		case message := <-h.broadcast:
 			h.mu.RLock()
-			clients := make([]*Client, 0, len(h.clients))
-			for client := range h.clients {
-				clients = append(clients, client)
-			}
+			clients := h.snapshotClientsLocked()
 			h.mu.RUnlock()
 
 			var toRemove []*Client

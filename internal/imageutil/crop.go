@@ -47,13 +47,9 @@ func CropPosterFromCover(fs afero.Fs, coverPath, posterPath string, maxPosterHei
 
 // CropPosterFromCoverReader crops from a caller-bound source snapshot (e.g. the bytes whose fingerprint was just verified) rather than reopening a mutable path — a scratch substitution after verification must never feed the crop.
 func CropPosterFromCoverReader(fs afero.Fs, source io.Reader, posterPath string, maxPosterHeight int) (os.FileInfo, error) {
-	img, _, err := image.Decode(source)
+	img, width, height, err := decodeCoverReader(source, true)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode cover image: %w", err)
-	}
-	width, height := img.Bounds().Dx(), img.Bounds().Dy()
-	if width <= 0 || height <= 0 {
-		return nil, fmt.Errorf("invalid image dimensions: %dx%d", width, height)
+		return nil, err
 	}
 	return cropPosterToBounds(fs, img, width, height, posterPath, maxPosterHeight)
 }
@@ -104,11 +100,10 @@ func CropPosterWithBounds(fs afero.Fs, coverPath, posterPath string, left, top, 
 
 // CropPosterWithBoundsReader consumes a caller-bound snapshot without reopening a mutable source path.
 func CropPosterWithBoundsReader(fs afero.Fs, source io.Reader, posterPath string, left, top, right, bottom, maxPosterHeight int) (os.FileInfo, error) {
-	img, _, err := image.Decode(source)
+	img, width, height, err := decodeCoverReader(source, false)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode cover image: %w", err)
+		return nil, err
 	}
-	width, height := img.Bounds().Dx(), img.Bounds().Dy()
 
 	if left < 0 || top < 0 || right > width || bottom > height {
 		return nil, fmt.Errorf("crop bounds out of range: left=%d top=%d right=%d bottom=%d image=%dx%d",
@@ -122,26 +117,25 @@ func CropPosterWithBoundsReader(fs afero.Fs, source io.Reader, posterPath string
 	return cropAndWritePoster(fs, img, posterPath, left, top, right, bottom, maxPosterHeight)
 }
 
+func decodeCoverReader(source io.Reader, checkPositive bool) (image.Image, int, int, error) {
+	img, _, err := image.Decode(source)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("failed to decode cover image: %w", err)
+	}
+	width, height := img.Bounds().Dx(), img.Bounds().Dy()
+	if checkPositive && (width <= 0 || height <= 0) {
+		return nil, 0, 0, fmt.Errorf("invalid image dimensions: %dx%d", width, height)
+	}
+	return img, width, height, nil
+}
+
 func decodePosterSource(fs afero.Fs, coverPath string) (image.Image, int, int, error) {
 	coverFile, err := fs.Open(coverPath)
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("failed to open cover image: %w", err)
 	}
 	defer func() { _ = coverFile.Close() }()
-
-	img, _, err := image.Decode(coverFile)
-	if err != nil {
-		return nil, 0, 0, fmt.Errorf("failed to decode cover image: %w", err)
-	}
-
-	bounds := img.Bounds()
-	width := bounds.Dx()
-	height := bounds.Dy()
-	if width <= 0 || height <= 0 {
-		return nil, 0, 0, fmt.Errorf("invalid image dimensions: %dx%d", width, height)
-	}
-
-	return img, width, height, nil
+	return decodeCoverReader(coverFile, true)
 }
 
 func cropAndWritePoster(fs afero.Fs, img image.Image, posterPath string, left, top, right, bottom, maxPosterHeight int) (os.FileInfo, error) {
