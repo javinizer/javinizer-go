@@ -106,24 +106,6 @@ func g1SeedCache(t *testing.T, fs afero.Fs, tempDir, sub, name string, size int,
 	return p
 }
 
-func g1ExactStatFail(base afero.Fs, target string) *hookFS {
-	return &hookFS{Fs: base, stat: func(b afero.Fs, n string) (os.FileInfo, error) {
-		if n == target {
-			return nil, errors.New("stat denied")
-		}
-		return b.Stat(n)
-	}}
-}
-
-func g1ExactRemoveFail(base afero.Fs, target string) *hookFS {
-	return &hookFS{Fs: base, remove: func(b afero.Fs, n string) error {
-		if n == target {
-			return errors.New("remove denied")
-		}
-		return b.Remove(n)
-	}}
-}
-
 func TestCleanupStaleImageCache(t *testing.T) {
 	const ttl = 168 * time.Hour
 	fs0, dir0 := afero.NewMemMapFs(), t.TempDir()
@@ -134,51 +116,46 @@ func TestCleanupStaleImageCache(t *testing.T) {
 	_, err := CleanupStaleImageCache(newOpenFailExactFS(afero.NewMemMapFs(), filepath.Join(dir0, "image-cache"), errors.New("io")), dir0, ttl)
 	require.ErrorContains(t, err, "read image-cache dir")
 
+	statErr, rmErr := errors.New("stat denied"), errors.New("remove denied")
 	for _, tc := range []struct {
-		setup   func(*testing.T, afero.Fs, string) (afero.Fs, string)
-		wantRem int
-		wantExt bool
+		sub, name string
+		size      int
+		age       time.Duration
+		kind      string
+		wantRem   int
+		wantExt   bool
 	}{
-		{func(t *testing.T, fs afero.Fs, d string) (afero.Fs, string) {
-			return fs, g1SeedCache(t, fs, d, ".tmp", "o", 7, 200*time.Hour)
-		}, 1, false},
-		{func(t *testing.T, fs afero.Fs, d string) (afero.Fs, string) {
-			return fs, g1SeedCache(t, fs, d, ".tmp", "f", 5, 0)
-		}, 0, true},
-		{func(t *testing.T, fs afero.Fs, d string) (afero.Fs, string) {
-			return fs, g1SeedCache(t, fs, d, "ab", "g.jpg", 5, 200*time.Hour)
-		}, 0, true},
-		{func(t *testing.T, fs afero.Fs, d string) (afero.Fs, string) {
-			p, sp := g1SeedCache(t, fs, d, "ab", "x.jpg", 3, 400*time.Hour), filepath.Join(d, "image-cache", "ab")
-			return newOpenFailExactFS(fs, sp, &os.PathError{Op: "open", Path: sp, Err: os.ErrNotExist}), p
-		}, 0, true},
-		{func(t *testing.T, fs afero.Fs, d string) (afero.Fs, string) {
-			return newOpenFailExactFS(fs, filepath.Join(d, "image-cache", "cd"), errors.New("perm")), g1SeedCache(t, fs, d, "cd", "x.jpg", 3, 400*time.Hour)
-		}, 0, true},
-		{func(t *testing.T, fs afero.Fs, d string) (afero.Fs, string) {
-			p := filepath.Join(d, "image-cache", "ef", "nested")
-			require.NoError(t, fs.MkdirAll(p, 0o755))
-			return fs, p
-		}, 0, true},
-		{func(t *testing.T, fs afero.Fs, d string) (afero.Fs, string) {
-			p := g1SeedCache(t, fs, d, "ab", "x.jpg", 3, 400*time.Hour)
-			return g1ExactStatFail(fs, p), p
-		}, 0, true},
-		{func(t *testing.T, fs afero.Fs, d string) (afero.Fs, string) {
-			p := g1SeedCache(t, fs, d, "ab", "x.jpg", 3, 400*time.Hour)
-			return g1ExactRemoveFail(fs, p), p
-		}, 0, true},
-		{func(t *testing.T, fs afero.Fs, d string) (afero.Fs, string) {
-			p := g1SeedCache(t, fs, d, ".tmp", "o", 3, 400*time.Hour)
-			return g1ExactStatFail(fs, p), p
-		}, 0, true},
-		{func(t *testing.T, fs afero.Fs, d string) (afero.Fs, string) {
-			p := g1SeedCache(t, fs, d, ".tmp", "o", 3, 400*time.Hour)
-			return g1ExactRemoveFail(fs, p), p
-		}, 0, true},
+		{".tmp", "o", 7, 200 * time.Hour, "", 1, false},
+		{".tmp", "f", 5, 0, "", 0, true},
+		{"ab", "g.jpg", 5, 200 * time.Hour, "", 0, true},
+		{"ab", "x.jpg", 3, 400 * time.Hour, "enoent", 0, true},
+		{"cd", "x.jpg", 3, 400 * time.Hour, "perm", 0, true},
+		{"ef", "nested", 0, 0, "mkdir", 0, true},
+		{"ab", "x.jpg", 3, 400 * time.Hour, "stat", 0, true},
+		{"ab", "x.jpg", 3, 400 * time.Hour, "rm", 0, true},
+		{".tmp", "o", 3, 400 * time.Hour, "stat", 0, true},
+		{".tmp", "o", 3, 400 * time.Hour, "rm", 0, true},
 	} {
 		mem, dir := afero.NewMemMapFs(), t.TempDir()
-		fs, target := tc.setup(t, mem, dir)
+		var fs afero.Fs = mem
+		var target string
+		if tc.kind == "mkdir" {
+			target = filepath.Join(dir, "image-cache", tc.sub, tc.name)
+			require.NoError(t, mem.MkdirAll(target, 0o755))
+		} else {
+			target = g1SeedCache(t, mem, dir, tc.sub, tc.name, tc.size, tc.age)
+			sp := filepath.Join(dir, "image-cache", tc.sub)
+			switch tc.kind {
+			case "enoent":
+				fs = newOpenFailExactFS(mem, sp, &os.PathError{Op: "open", Path: sp, Err: os.ErrNotExist})
+			case "perm":
+				fs = newOpenFailExactFS(mem, sp, errors.New("perm"))
+			case "stat":
+				fs = newExactFailFS(mem, target, statErr, nil)
+			case "rm":
+				fs = newExactFailFS(mem, target, nil, rmErr)
+			}
+		}
 		n, err := CleanupStaleImageCache(fs, dir, ttl)
 		ex, _ := afero.Exists(mem, target)
 		assert.True(t, err == nil && n == tc.wantRem && ex == tc.wantExt)
@@ -223,7 +200,7 @@ func TestEvictImageCacheToSizeAndMissingPosters(t *testing.T) {
 	mustStatOK(t, mem, nw)
 	mustStatOK(t, mem, part)
 
-	tot, rem, err = EvictImageCacheToSize(g1ExactRemoveFail(mem, mid), dir, 100)
+	tot, rem, err = EvictImageCacheToSize(newExactFailFS(mem, mid, nil, errors.New("remove denied")), dir, 100)
 	assert.True(t, err == nil && tot == 800 && rem == 1)
 	mustStatOK(t, mem, mid)
 	mustNotExist(t, mem, nw)
@@ -601,66 +578,59 @@ func TestReconcileWitnesses_ErrorAndSweepPaths(t *testing.T) {
 	cropURL := "/api/v1/temp/posters/JOB-W1/CP-1.jpg?v=777"
 	oldSHA := poster.SHA256Hex([]byte("old"))
 	oldFullSHA := poster.SHA256Hex([]byte("old-full"))
-	pFull := g2JSON(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", OldSHA: map[string]string{"full": oldFullSHA}})
-	pCrop := g2JSON(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", OldSHA: map[string]string{"crop": oldSHA}})
-	pEmpty := g2JSON(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", OldSHA: map[string]string{}})
-	pNoSHA := g2JSON(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1"})
-	rWit := g2JSON(poster.RekeyWitness{OldID: "OLD", NewID: "NEW"})
-	cWit := g2JSON(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropURL})
+	pFull := mkPromoteJSON("PI-1", "https://x", "res-1", 0, map[string]string{"full": oldFullSHA})
+	pCrop := mkPromoteJSON("PI-1", "https://x", "res-1", 0, map[string]string{"crop": oldSHA})
+	pEmpty := mkPromoteJSON("PI-1", "https://x", "res-1", 0, map[string]string{})
+	pNoSHA := mkPromoteJSON("PI-1", "https://x", "res-1", 0, nil)
+	rWit := mkRekeyJSON("OLD", "NEW", "")
+	cWit := mkCropJSON("CP-1", "res-c1", "stage-x", cropURL)
 
 	for _, tc := range []struct {
-		name   string
-		files  map[string]string
-		mkDir  string
-		row    *models.Job
-		rowErr error
-		wrap   func(afero.Fs) afero.Fs
-		wantN  int
+		name, mkDir string
+		files       map[string]string
+		row         *models.Job
+		rowErr      error
+		wrap        func(afero.Fs) afero.Fs
+		wantN       int
 	}{
-		{"corrupt rekey", map[string]string{".rekey-OLD.json": "{bad"}, "", nil, database.ErrNotFound, nil, 0},
-		{"corrupt promote", map[string]string{".promote-PI-1.json": "{bad"}, "", nil, nil, nil, 0},
-		{"promote lookup err", map[string]string{".promote-PI-1.json": pNoSHA}, "", nil, errors.New("db down"), nil, 0},
-		{"promote orphaned", map[string]string{".promote-PI-1.json": pNoSHA}, "", nil, database.ErrNotFound, nil, 0},
-		{"promote missing fields", map[string]string{".promote-PI-1.json": g2JSON(poster.PromoteWitness{PosterID: "PI-1"})}, "", nil, nil, nil, 0},
-		{"corrupt crop", map[string]string{".crop-stage-x.json": "{bad"}, "", nil, nil, nil, 0},
-		{"crop lookup err", map[string]string{".crop-stage-x.json": cWit}, "", nil, errors.New("db down"), nil, 0},
-		{"crop orphaned", map[string]string{".crop-stage-x.json": cWit}, "", nil, database.ErrNotFound, nil, 0},
-		{"crop missing fields", map[string]string{".crop-stage-x.json": g2JSON(poster.CropWitness{PosterID: "CP-1"})}, "", nil, nil, nil, 0},
-		{"rekey lookup err", map[string]string{".rekey-OLD.json": rWit}, "", nil, errors.New("db down"), nil, 0},
-		{"rekey new stat err", map[string]string{"NEW-full.jpg": "n", ".rekey-OLD.json": rWit}, "", witnessJobRowRev(t, "OLD", 0), nil, func(b afero.Fs) afero.Fs { return newStatFailSuffixFS(b, "NEW-full.jpg", os.ErrPermission) }, 0},
-		{"rekey old bytes still there", map[string]string{"NEW-full.jpg": "n", "OLD-full.jpg": "o", ".rekey-OLD.json": rWit}, "", witnessJobRowRev(t, "OLD", 0), nil, nil, 0},
-		{"rekey old stat err", map[string]string{"NEW-full.jpg": "n", ".rekey-OLD.json": rWit}, "", witnessJobRowRev(t, "OLD", 0), nil, func(b afero.Fs) afero.Fs { return newStatFailSuffixFS(b, "OLD-full.jpg", os.ErrPermission) }, 0},
-		{"rekey sweep err", map[string]string{".rekey-OLD.json": rWit}, "", witnessJobRowRev(t, "NEW", 1), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 0},
-		{"promote canon stat err", map[string]string{"PI-1-full.jpg": "x", "PI-1-full.jpg.bak": "old", ".promote-PI-1.json": pFull}, "", witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newStatFailSuffixFS(b, "PI-1-full.jpg", os.ErrPermission) }, 0},
-		{"promote bak stat err", map[string]string{"PI-1-full.jpg": "n", "PI-1-full.jpg.bak": "old", ".promote-PI-1.json": pFull}, "", witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newStatFailSuffixFS(b, ".bak", os.ErrPermission) }, 0},
-		{"promote sweep err", map[string]string{"PI-1.jpg": "n", ".promote-PI-1.json": pNoSHA}, "", witnessJobRowPosterRev(t, "https://x", 1), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 0},
-		{"promote sweep err after bak", map[string]string{"PI-1.jpg": "n", "PI-1-full.jpg.bak": "o", ".promote-PI-1.json": pNoSHA}, "", witnessJobRowPosterRev(t, "https://x", 1), nil, func(b afero.Fs) afero.Fs { return newRemoveFailSuffixFS(b, ".promote-PI-1.json", "rm") }, 0},
-		{"promote canon read fail", map[string]string{"PI-1.jpg": "n", "PI-1.jpg.bak": "old", ".promote-PI-1.json": pCrop}, "", witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newOpenFailSuffixFS(b, "PI-1.jpg", "open") }, 0},
-		{"promote canon rm fail", map[string]string{"PI-1.jpg": "n", "PI-1.jpg.bak": "old", ".promote-PI-1.json": pCrop}, "", witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 0},
-		{"promote bak rename fail", map[string]string{"PI-1.jpg": "n", "PI-1.jpg.bak": "old", ".promote-PI-1.json": pCrop}, "", witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newRenameFailAllFS(b, "rn") }, 0},
-		{"promote no-bak mismatch rm fail", map[string]string{"PI-1-full.jpg": "n", ".promote-PI-1.json": pFull}, "", witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 0},
-		{"promote no-bak canon read fail", map[string]string{"PI-1-full.jpg": "n", ".promote-PI-1.json": pFull}, "", witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newOpenFailSuffixFS(b, "PI-1-full.jpg", "open") }, 0},
-		{"promote no-bak empty sha rm fail", map[string]string{"PI-1-full.jpg": "n", ".promote-PI-1.json": pEmpty}, "", witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 0},
-		{"crop sweep err", map[string]string{".crop-stage-x.json": cWit}, "", cropWitnessJobRow(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 0},
-		{"crop sweep err after promote", map[string]string{"stage-x.jpg": "n", "stage-x-full.jpg": "f", ".crop-stage-x.json": cWit}, "", cropWitnessJobRow(t, cropURL, 1), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 1},
-		{"rekey dir-as-witness", nil, ".rekey-OLD.json", nil, nil, nil, 0},
-		{"rekey read fail", map[string]string{".rekey-OLD.json": "{}"}, "", nil, nil, func(b afero.Fs) afero.Fs { return newOpenFailSuffixFS(b, ".rekey-OLD.json", "open") }, 0},
-		{"job dir read fail", map[string]string{".rekey-OLD.json": "{}"}, "", nil, nil, func(b afero.Fs) afero.Fs { return newOpenFailExactFS(b, "/tmp/posters/JOB-W1", errors.New("open")) }, 0},
-		{"non-dir entry in posters root", map[string]string{"../stray.txt": "x"}, "", nil, nil, nil, 0},
+		{"corrupt rekey", "", map[string]string{".rekey-OLD.json": "{bad"}, nil, database.ErrNotFound, nil, 0},
+		{"corrupt promote", "", map[string]string{".promote-PI-1.json": "{bad"}, nil, nil, nil, 0},
+		{"promote lookup err", "", map[string]string{".promote-PI-1.json": pNoSHA}, nil, errors.New("db down"), nil, 0},
+		{"promote orphaned", "", map[string]string{".promote-PI-1.json": pNoSHA}, nil, database.ErrNotFound, nil, 0},
+		{"promote missing fields", "", map[string]string{".promote-PI-1.json": mkPromoteJSON("PI-1", "", "", 0, nil)}, nil, nil, nil, 0},
+		{"corrupt crop", "", map[string]string{".crop-stage-x.json": "{bad"}, nil, nil, nil, 0},
+		{"crop lookup err", "", map[string]string{".crop-stage-x.json": cWit}, nil, errors.New("db down"), nil, 0},
+		{"crop orphaned", "", map[string]string{".crop-stage-x.json": cWit}, nil, database.ErrNotFound, nil, 0},
+		{"crop missing fields", "", map[string]string{".crop-stage-x.json": mkCropJSON("CP-1", "", "", "")}, nil, nil, nil, 0},
+		{"rekey lookup err", "", map[string]string{".rekey-OLD.json": rWit}, nil, errors.New("db down"), nil, 0},
+		{"rekey new stat err", "", map[string]string{"NEW-full.jpg": "n", ".rekey-OLD.json": rWit}, witnessJobRowRev(t, "OLD", 0), nil, func(b afero.Fs) afero.Fs { return newStatFailSuffixFS(b, "NEW-full.jpg", os.ErrPermission) }, 0},
+		{"rekey old bytes still there", "", map[string]string{"NEW-full.jpg": "n", "OLD-full.jpg": "o", ".rekey-OLD.json": rWit}, witnessJobRowRev(t, "OLD", 0), nil, nil, 0},
+		{"rekey old stat err", "", map[string]string{"NEW-full.jpg": "n", ".rekey-OLD.json": rWit}, witnessJobRowRev(t, "OLD", 0), nil, func(b afero.Fs) afero.Fs { return newStatFailSuffixFS(b, "OLD-full.jpg", os.ErrPermission) }, 0},
+		{"rekey sweep err", "", map[string]string{".rekey-OLD.json": rWit}, witnessJobRowRev(t, "NEW", 1), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 0},
+		{"promote canon stat err", "", map[string]string{"PI-1-full.jpg": "x", "PI-1-full.jpg.bak": "old", ".promote-PI-1.json": pFull}, witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newStatFailSuffixFS(b, "PI-1-full.jpg", os.ErrPermission) }, 0},
+		{"promote bak stat err", "", map[string]string{"PI-1-full.jpg": "n", "PI-1-full.jpg.bak": "old", ".promote-PI-1.json": pFull}, witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newStatFailSuffixFS(b, ".bak", os.ErrPermission) }, 0},
+		{"promote sweep err", "", map[string]string{"PI-1.jpg": "n", ".promote-PI-1.json": pNoSHA}, witnessJobRowPosterRev(t, "https://x", 1), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 0},
+		{"promote sweep err after bak", "", map[string]string{"PI-1.jpg": "n", "PI-1-full.jpg.bak": "o", ".promote-PI-1.json": pNoSHA}, witnessJobRowPosterRev(t, "https://x", 1), nil, func(b afero.Fs) afero.Fs { return newRemoveFailSuffixFS(b, ".promote-PI-1.json", "rm") }, 0},
+		{"promote canon read fail", "", map[string]string{"PI-1.jpg": "n", "PI-1.jpg.bak": "old", ".promote-PI-1.json": pCrop}, witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newOpenFailSuffixFS(b, "PI-1.jpg", "open") }, 0},
+		{"promote canon rm fail", "", map[string]string{"PI-1.jpg": "n", "PI-1.jpg.bak": "old", ".promote-PI-1.json": pCrop}, witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 0},
+		{"promote bak rename fail", "", map[string]string{"PI-1.jpg": "n", "PI-1.jpg.bak": "old", ".promote-PI-1.json": pCrop}, witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newRenameFailAllFS(b, "rn") }, 0},
+		{"promote no-bak mismatch rm fail", "", map[string]string{"PI-1-full.jpg": "n", ".promote-PI-1.json": pFull}, witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 0},
+		{"promote no-bak canon read fail", "", map[string]string{"PI-1-full.jpg": "n", ".promote-PI-1.json": pFull}, witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newOpenFailSuffixFS(b, "PI-1-full.jpg", "open") }, 0},
+		{"promote no-bak empty sha rm fail", "", map[string]string{"PI-1-full.jpg": "n", ".promote-PI-1.json": pEmpty}, witnessJobRowPosterRev(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 0},
+		{"crop sweep err", "", map[string]string{".crop-stage-x.json": cWit}, cropWitnessJobRow(t, "https://old", 0), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 0},
+		{"crop sweep err after promote", "", map[string]string{"stage-x.jpg": "n", "stage-x-full.jpg": "f", ".crop-stage-x.json": cWit}, cropWitnessJobRow(t, cropURL, 1), nil, func(b afero.Fs) afero.Fs { return newRemoveFailAllFS(b, "rm") }, 1},
+		{"rekey dir-as-witness", ".rekey-OLD.json", nil, nil, nil, nil, 0},
+		{"rekey read fail", "", map[string]string{".rekey-OLD.json": "{}"}, nil, nil, func(b afero.Fs) afero.Fs { return newOpenFailSuffixFS(b, ".rekey-OLD.json", "open") }, 0},
+		{"job dir read fail", "", map[string]string{".rekey-OLD.json": "{}"}, nil, nil, func(b afero.Fs) afero.Fs { return newOpenFailExactFS(b, "/tmp/posters/JOB-W1", errors.New("open")) }, 0},
+		{"non-dir entry in posters root", "", map[string]string{"../stray.txt": "x"}, nil, nil, nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs, dir := witnessFixture(t)
-			for k, v := range tc.files {
-				mustWriteFile(t, fs, filepath.Join(dir, k), v)
-			}
+			seedFiles(t, fs, dir, tc.files)
 			if tc.mkDir != "" {
 				require.NoError(t, fs.MkdirAll(filepath.Join(dir, tc.mkDir), 0o755))
 			}
-			useFS := fs
-			if tc.wrap != nil {
-				useFS = tc.wrap(fs)
-			}
-			n, rerr := (&TempDirCleaner{fs: useFS, tempDir: "/tmp", jobRepo: g2RepoRow(tc.row, tc.rowErr)}).ReconcileRekeyWitnesses(ctx)
+			n, rerr := newWitnessCleaner(wrapFSOrBase(fs, tc.wrap), g2RepoRow(tc.row, tc.rowErr)).ReconcileRekeyWitnesses(ctx)
 			require.NoError(t, rerr)
 			assert.Equal(t, tc.wantN, n)
 		})
@@ -715,22 +685,14 @@ func TestRekeyAndPhaseWaitErrorPaths(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				st, base, dir := familyRelocationSetup(t)
-				for k, v := range tc.extra {
-					mustWriteFile(t, base, filepath.Join(dir, k), v)
-				}
+				seedFiles(t, base, dir, tc.extra)
 				if tc.mkDir != "" {
 					require.NoError(t, base.MkdirAll(filepath.Join(dir, tc.mkDir), 0o755))
 				}
-				useFS := base
-				if tc.wrap != nil {
-					useFS = tc.wrap(base)
-				}
+				useFS := wrapFSOrBase(base, tc.wrap)
 				env := &posterEditEnv{fs: useFS, tempDir: "/tmp", jobID: "JOB-9"}
 				if tc.failTx {
-					env.committer = NewEditCommitter(failTransactor{err: errors.New("tx wedged")}, newKeyedMutexRegistry(), "JOB-9", newKeyedMutexRegistry())
-					env.envelope = func(map[string]*resultstore.MovieResult, map[string]*resultstore.ProvenanceData, map[string]bool) (*models.Job, error) {
-						return &models.Job{}, nil
-					}
+					env = newFailTxEnv(useFS, "JOB-9", errors.New("tx wedged"))
 				}
 				pe := newEditorForStore(st)
 				pe.attachEnv(env)
@@ -760,11 +722,11 @@ func TestRekeyAndPhaseWaitErrorPaths(t *testing.T) {
 
 		for _, isApply := range []bool{false, true} {
 			for _, mode := range []string{"gone", "cancel", "abortPersist"} {
-				job := newBatchJob([]string{"/f/a.mp4"})
-				job.Controller().SetWorkflow(noopWorkflow{})
+				st := models.JobStatusPending
 				if isApply {
-					job.lifecycle.Status = models.JobStatusCompleted
+					st = models.JobStatusCompleted
 				}
+				job := newWFJob(noopWorkflow{}, st, "/f/a.mp4")
 				if mode == "abortPersist" {
 					job.deps.PersistFn = func() error { return errors.New("disk wedged") }
 				}
@@ -780,11 +742,7 @@ func TestRekeyAndPhaseWaitErrorPaths(t *testing.T) {
 						done <- job.Controller().StartScrape(cctx, nil, ScrapePhaseConfig{})
 					}
 				}()
-				require.Eventually(t, func() bool {
-					job.admission.mu.Lock()
-					defer job.admission.mu.Unlock()
-					return job.admission.pendingPhase == 1
-				}, 2*time.Second, 5*time.Millisecond)
+				waitPendingPhase(t, job)
 				if mode == "gone" {
 					job.admission.MarkGone()
 					require.ErrorIs(t, <-done, ErrJobGone)

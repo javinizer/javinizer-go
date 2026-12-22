@@ -1081,13 +1081,12 @@ func TestApplyPhaseRecoveryRetryAuditAndGates(t *testing.T) {
 	job.results = f.store
 	f.inputs.RecordApplyRetryFailure = job.recordApplyRetryFailure
 	fs, dir := witnessFixture(t)
-	w, _ := json.Marshal(poster.PromoteWitness{PosterID: f.movie.ID, URL: f.movie.Poster.PosterURL, ResultID: adm.ResultID, PrevRevision: adm.Revision, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})
-	mustWriteFile(t, fs, filepath.Join(dir, ".promote-"+f.movie.ID+".json"), string(w))
-	mustWriteFile(t, fs, filepath.Join(dir, f.movie.ID+".jpg"), "uncommitted")
-	mustWriteFile(t, fs, filepath.Join(dir, f.movie.ID+".jpg.bak"), "old")
-	ed := newEditorForStore(f.store)
-	ed.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-W1"})
-	f.inputs.Family = ed.family()
+	seedFiles(t, fs, dir, map[string]string{
+		".promote-" + f.movie.ID + ".json": mkPromoteJSON(f.movie.ID, f.movie.Poster.PosterURL, adm.ResultID, adm.Revision, map[string]string{"crop": poster.SHA256Hex([]byte("old"))}),
+		f.movie.ID + ".jpg":                "uncommitted",
+		f.movie.ID + ".jpg.bak":            "old",
+	})
+	f.inputs.Family = newMemEditor(f.store, fs, "JOB-W1").family()
 	before, prov := f.store.CloneResults(), f.store.GetProvenance(g1SkippedFencePath)
 	f.assertFenced(t, f.run(t), before, prov)
 	dRepo := &g1RetryLedgerRepo{}
@@ -1102,7 +1101,7 @@ func TestApplyPhaseRecoveryRetryAuditAndGates(t *testing.T) {
 			return dRepo.saved, nil
 		},
 	}
-	n, err := (&TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: mjRepo}).ReconcileRekeyWitnesses(t.Context())
+	n, err := newWitnessCleaner(fs, mjRepo).ReconcileRekeyWitnesses(t.Context())
 	require.True(t, err == nil && n == 1)
 	f.inputs = rIn
 	retry := f.run(t)
@@ -1635,25 +1634,17 @@ func TestRescrape_PosterStagingAndStatusMethods(t *testing.T) {
 		{"legacy gen err", "LEG-1", nil, errors.New("legacy wedge"), nil, false, nil, false, true, "legacy wedge", 0},
 		{"commit fail", "CF-9", nil, nil, nil, false, errors.New("promote wedge"), false, true, "promote wedge", 1},
 	} {
-		fs, jobID := afero.NewMemMapFs(), models.NewJobID()
-		dir := mkPosterDir(t, fs, "/tmp", jobID.String(), tc.files)
-		st := resultstore.New(1, []string{"f1.mp4"})
-		seedFamilyResult(st, "f1.mp4", "res-"+tc.id, tc.id, "")
 		disc := 0
 		var gen poster.PosterGenerator = &g2StagingGen{stageErr: tc.stageErr, stageNil: tc.stageNil, commitErr: tc.commitErr, discarded: &disc}
 		if tc.legacyErr != nil {
 			gen = funcPosterGen{fn: func(context.Context, string, *models.Movie) error { return tc.legacyErr }}
 		}
-		res, err := NewRescrapePhase().Rescrape(context.Background(), rescrapePhaseInputs{
-			WF:        &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: tc.id}, Status: scrape.StatusCompleted}},
-			ResultMap: st, JobID: jobID, PosterGen: gen, Fs: fs, TempDir: "/tmp",
-		}, RescrapeCmd{MovieID: tc.id, FilePath: "f1.mp4"})
+		res, st, fs, dir, err := seedAndRunRescrape(t, tc.id, tc.files, &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: tc.id}, Status: scrape.StatusCompleted}}, gen)
 		if tc.wantFence {
 			var cfe *EditAdmissionConflictError
 			require.ErrorAs(t, err, &cfe)
 			assert.Equal(t, tc.wantDisc, disc)
-			b, _ := afero.ReadFile(fs, filepath.Join(dir, tc.id+".jpg"))
-			assert.Equal(t, "old", string(b))
+			mustEqualBody(t, fs, filepath.Join(dir, tc.id+".jpg"), "old")
 			continue
 		}
 		require.NoError(t, err)
@@ -2046,9 +2037,7 @@ func TestEvidencePublicationAndRescrape(t *testing.T) {
 	}
 
 	for _, mode := range []string{"error", "cancel", "panic", "success off", "success on"} {
-		st := resultstore.New(1, []string{"file.mp4"})
-		st.UpdateFileResult("file.mp4", &resultstore.MovieResult{ResultID: "stable", Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: "file.mp4", MovieID: "ID"}, Movie: &models.Movie{ID: "ID", Title: "old"}})
-		st.SetProvenance("file.mp4", &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "old"}, OfflineEvidence: workerEvidence("A")})
+		st := newStoreWithRes("file.mp4", "stable", "ID", &models.Movie{ID: "ID", Title: "old"}, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "old"}, OfflineEvidence: workerEvidence("A")})
 		before := st.SnapshotData()
 		ctx, cancel := context.WithCancel(context.Background())
 		sr := &scrape.ScrapeResult{Movie: &models.Movie{ID: "ID", Title: "new"}}

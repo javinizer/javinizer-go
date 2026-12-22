@@ -342,9 +342,7 @@ func TestArtifactStageNativeCrossDeviceDestination(t *testing.T) {
 			g3SymOrSkip(t, dest, lib)
 			src := filepath.Join(root, "incoming", "ABC-123.mkv")
 			sources := map[string]string{src: "video", filepath.Join(filepath.Dir(src), "ABC-123.srt"): "subtitle", filepath.Join(filepath.Dir(src), "ABC-123-cd2.mkv"): "part two"}
-			for p, b := range sources {
-				wfWrite(t, fs, p, b)
-			}
+			g4WriteAll(t, fs, sources)
 			mv := models.Movie{ID: "ABC-123", ContentID: "cross-device", Title: "Cross-device", RenderGeneration: 1}
 			orch := pr260RealApply(fs, &mv, organizer.MediaFormatConfig{}, nil, true)
 			orch.organizer = g3VerifiedOrg(fs, true)
@@ -717,8 +715,7 @@ func TestStationaryPrimaryMoveUndo(t *testing.T) {
 					require.NoError(t, fs.Rename(src, src+".saved"))
 					g3SymOrSkip(t, src+".saved", src)
 				}
-				recDB, err := database.New(&database.Config{Type: "sqlite", DSN: path, LogLevel: "error"})
-				require.NoError(t, err)
+				recDB := g4OpenSQLite(t, path)
 				recRepo := database.NewBatchFileOperationRepository(recDB)
 				if term == "checkpoint only" {
 					unt := &publicationNoMutationFS{Fs: fs}
@@ -1238,9 +1235,7 @@ func TestPR260PublicationFaultsByteIdenticalAndBusyRelease(t *testing.T) {
 		opID, _ := e.orch.revertLog.Begin(context.Background(), ApplyCmd{Movie: &e.movie, Match: e.match, DestPath: e.dest})
 		sp, fp := copyIntentPlans(t, e.org, st, e.match, e.source, e.dest)
 		sNfo, sIdP, sNewP, fDir := filepath.Join(sp.TargetDir, "movie.nfo"), filepath.Join(sp.TargetDir, "poster.jpg"), filepath.Join(sp.TargetDir, "new.jpg"), filepath.Dir(fp.TargetPath)
-		for p, v := range map[string]string{sNfo: "m", sIdP: "p", sNewP: "n", filepath.Join(fDir, "movie.nfo"): "m", filepath.Join(fDir, "poster.jpg"): "p"} {
-			wfWrite(t, e.fs, p, v)
-		}
+		g4WriteAll(t, e.fs, map[string]string{sNfo: "m", sIdP: "p", sNewP: "n", filepath.Join(fDir, "movie.nfo"): "m", filepath.Join(fDir, "poster.jpg"): "p"})
 		state := &applyPipelineState{operationID: opID, organizeResult: &organizer.OrganizeResult{NewPath: sp.TargetPath, FolderPath: sp.TargetDir}, nfoPath: sNfo, downloadPaths: []string{sIdP, sNewP}}
 		require.NoError(t, st.publish(context.Background(), e.orch, state, nil))
 		require.NoError(t, e.orch.revertLog.Complete(context.Background(), opID, &ApplyResult{OrganizeResult: state.organizeResult, DownloadPaths: state.downloadPaths, OperationID: opID}))
@@ -2095,10 +2090,9 @@ func g3InPlaceApply(t *testing.T, fs afero.Fs, dest, src, jobID string, mode ope
 
 func g3ReopenAndRevert(t *testing.T, fs afero.Fs, db *database.DB, dsn, jobID string) *history.RevertBatchResult {
 	require.NoError(t, db.Close())
-	fresh, err := database.New(&database.Config{Type: "sqlite", DSN: dsn, LogLevel: "error"})
-	require.NoError(t, err)
+	fresh := g4OpenSQLite(t, dsn)
 	t.Cleanup(func() { _ = fresh.Close() })
-	return g3RevertRepo(t, fs, database.NewBatchFileOperationRepository(fresh), jobID)
+	return g4Revert(t, fs, database.NewBatchFileOperationRepository(fresh), jobID)
 }
 
 func TestArtifactInPlaceCopyStaysInsideFence(t *testing.T) {

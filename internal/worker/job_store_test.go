@@ -1005,14 +1005,12 @@ func TestJobPersistFlight_AllPaths(t *testing.T) {
 }
 
 func TestPhaseStalePersistAndMarkerRecovery(t *testing.T) {
-	j1 := newBatchJob(nil)
-	j1.Controller().SetWorkflow(noopWorkflow{})
+	j1 := newWFJob(noopWorkflow{}, models.JobStatusPending)
 	j1.deps.PersistFn = func() error { return database.ErrStaleEnvelopeGeneration }
 	require.ErrorIs(t, j1.Controller().StartScrape(context.Background(), nil, ScrapePhaseConfig{}), database.ErrStaleEnvelopeGeneration)
 	require.Equal(t, models.JobStatusFailed, j1.lifecycle.GetJobStatus())
 
-	j2 := newBatchJob(nil)
-	j2.Controller().SetWorkflow(noopWorkflow{})
+	j2 := newWFJob(noopWorkflow{}, models.JobStatusPending)
 	var calls atomic.Int32
 	j2.deps.PersistFn = func() error {
 		if calls.Add(1) == 1 {
@@ -1238,23 +1236,19 @@ func TestBatchJobPosterWitnessesAndConcurrency(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, h1 && !h2)
 
-	stMk := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(stMk, "/f/a.mp4", "r1", "OLD-MK", "")
-	peMk := newEditorForStore(stMk)
-	peMk.attachEnv(&posterEditEnv{fs: &hookFS{Fs: afero.NewMemMapFs(), mkdirAll: func(b afero.Fs, p string, perm os.FileMode) error {
+	stMk := newSingleStore("/f/a.mp4", "r1", "OLD-MK")
+	peMk := newMemEditor(stMk, &hookFS{Fs: afero.NewMemMapFs(), mkdirAll: func(b afero.Fs, p string, perm os.FileMode) error {
 		if strings.Contains(p, "posters") {
 			return errors.New("mkdir denied")
 		}
 		return b.MkdirAll(p, perm)
-	}}, tempDir: "/tmp", jobID: "JMK"})
+	}}, "JMK")
 	require.ErrorContains(t, (&LockedMovieOps{pe: peMk, movieID: "OLD-MK"}).UpdateMovieFamily(ctx, &models.Movie{ID: "NEW-MK"}), "mkdir denied")
 
 	dir := filepath.Join("/tmp", "posters", "JEVF")
 	b2 := mkMemFS(t, map[string]string{filepath.Join(dir, "OLD-EV-1-full.jpg"): "full", filepath.Join(dir, "OLD-EV-1.jpg"): "crop"})
-	stEv := resultstore.New(1, []string{"/f/a.mp4"})
-	stEv.UpdateFileResult("/f/a.mp4", &resultstore.MovieResult{ResultID: "re", Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "OLD-EV-1", Poster: models.PosterState{PosterURL: "old", CroppedPosterURL: "/api/v1/temp/posters/JEVF/OLD-EV-1.jpg"}}, FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "OLD-EV-1"}})
-	peEv := newEditorForStore(stEv)
-	peEv.attachEnv(&posterEditEnv{fs: newWriteOpenFailSuffixFS(b2, ".evict-NEW-EV-1.json.tmp", "blocked"), tempDir: "/tmp", jobID: "JEVF"})
+	stEv := newStoreWithRes("/f/a.mp4", "re", "OLD-EV-1", &models.Movie{ID: "OLD-EV-1", Poster: models.PosterState{PosterURL: "old", CroppedPosterURL: "/api/v1/temp/posters/JEVF/OLD-EV-1.jpg"}}, nil)
+	peEv := newMemEditor(stEv, newWriteOpenFailSuffixFS(b2, ".evict-NEW-EV-1.json.tmp", "blocked"), "JEVF")
 	require.ErrorContains(t, (&LockedMovieOps{pe: peEv, movieID: "OLD-EV-1"}).UpdateMovieFamily(ctx, &models.Movie{ID: "NEW-EV-1", Poster: models.PosterState{PosterURL: "new"}}), "stale poster eviction witness")
 	mustStatOK(t, b2, filepath.Join(dir, "OLD-EV-1.jpg"))
 	mustNotExist(t, b2, filepath.Join(dir, "NEW-EV-1.jpg"))
@@ -1327,11 +1321,7 @@ func TestBatchJobPosterWitnessesAndConcurrency(t *testing.T) {
 		go func() {
 			apCh <- jPM.controller.StartApply(ctx, ApplyPhaseConfig{ExpectedProfileID: &exp, Workflow: &funcWorkflow{}})
 		}()
-		require.Eventually(t, func() bool {
-			jPM.admission.mu.Lock()
-			defer jPM.admission.mu.Unlock()
-			return jPM.admission.pendingPhase > 0
-		}, 2*time.Second, 5*time.Millisecond)
+		waitPendingPhase(t, jPM)
 		jPM.lifecycle.mu.Lock()
 		jPM.lifecycle.cancelled, jPM.lifecycle.Status, jPM.lifecycle.CompletedAt = true, models.JobStatusCancelled, nowTimePtr()
 		jPM.lifecycle.closeDoneIfOpen()
@@ -1703,8 +1693,7 @@ func TestIntegration_BatchJobPhases(t *testing.T) {
 }
 
 func TestPhaseLaunchGuardsAndPersistence(t *testing.T) {
-	job := newBatchJob(nil)
-	job.Controller().SetWorkflow(noopWorkflow{})
+	job := newWFJob(noopWorkflow{}, models.JobStatusPending)
 	var persists atomic.Int32
 	openDuringClear := false
 	job.deps.PersistFn = func() error {
@@ -1726,8 +1715,7 @@ func TestPhaseLaunchGuardsAndPersistence(t *testing.T) {
 	assert.True(t, openDuringClear && persists.Load() >= 2 && job.lifecycle.CurrentPhase() == "")
 
 	for _, isApply := range []bool{false, true} {
-		j := newBatchJob(nil)
-		j.Controller().SetWorkflow(noopWorkflow{})
+		j := newWFJob(noopWorkflow{}, models.JobStatusPending)
 		var calls atomic.Int32
 		j.deps.PersistFn = func() error {
 			if calls.Add(1) == 1 {
@@ -1745,26 +1733,18 @@ func TestPhaseLaunchGuardsAndPersistence(t *testing.T) {
 		assert.Equal(t, "", j.lifecycle.CurrentPhase())
 	}
 
-	gJob := newBatchJob(nil)
-	gJob.Controller().SetWorkflow(noopWorkflow{})
-	gJob.lifecycle.Status = models.JobStatusCompleted
+	gJob := newWFJob(noopWorkflow{}, models.JobStatusCompleted)
 	var gen uint64
 	require.NoError(t, gJob.Controller().StartApply(context.Background(), ApplyPhaseConfig{ApplyGenerationRef: &gen}))
 	assert.Equal(t, uint64(1), atomic.LoadUint64(&gen))
 	require.NoError(t, gJob.Controller().Wait())
 
-	qJob := newBatchJob([]string{"/f/a.mp4"})
-	qJob.Controller().SetWorkflow(noopWorkflow{})
-	qJob.lifecycle.Status = models.JobStatusCompleted
+	qJob := newWFJob(noopWorkflow{}, models.JobStatusCompleted, "/f/a.mp4")
 	qJob.deps.PersistFn = func() error { return nil }
 	rel, _ := qJob.admission.AdmitShared()
 	done := make(chan error, 1)
 	go func() { done <- qJob.Controller().StartApply(context.Background(), ApplyPhaseConfig{}) }()
-	require.Eventually(t, func() bool {
-		qJob.admission.mu.Lock()
-		defer qJob.admission.mu.Unlock()
-		return qJob.admission.pendingPhase == 1
-	}, 2*time.Second, 5*time.Millisecond)
+	waitPendingPhase(t, qJob)
 	qJob.lifecycle.Cancel()
 	require.NoError(t, <-done)
 	rel()
@@ -1790,8 +1770,7 @@ func TestPhaseLaunchGuardsAndPersistence(t *testing.T) {
 		r1()
 	}
 
-	gone := newBatchJob([]string{"/f/a.mp4"})
-	gone.Controller().SetWorkflow(noopWorkflow{})
+	gone := newWFJob(noopWorkflow{}, models.JobStatusPending, "/f/a.mp4")
 	gone.admission.MarkGone()
 	require.ErrorIs(t, gone.Controller().StartScrape(context.Background(), []string{"/f/a.mp4"}, ScrapePhaseConfig{}), ErrJobGone)
 	require.ErrorIs(t, gone.Controller().StartApply(context.Background(), ApplyPhaseConfig{}), ErrJobGone)
@@ -1855,8 +1834,7 @@ func TestMergeLiveReviewEditsAndExclusionArms(t *testing.T) {
 	seedFamilyResult(st, "/f/z.mp4", "res-z", "FC-2", "")
 	assert.False(t, allExcludedTerminal(&JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{})}, map[string]bool{"/f/a.mp4": true}, st))
 
-	st1 := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(st1, "/f/a.mp4", "res-a", "FC-F1", "")
+	st1 := newSingleStore("/f/a.mp4", "res-a", "FC-F1")
 	lc := &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{})}
 	captured := make(chan models.JobStatus, 1)
 	pe := NewPosterEditor(st1, nil)
@@ -2136,11 +2114,7 @@ func TestBatchJob_ProfileID(t *testing.T) {
 	go func() {
 		applyCh <- rb.controller.StartApply(context.Background(), ApplyPhaseConfig{ExpectedProfileID: &exp, Workflow: &funcWorkflow{}})
 	}()
-	require.Eventually(t, func() bool {
-		rb.admission.mu.Lock()
-		defer rb.admission.mu.Unlock()
-		return rb.admission.pendingPhase > 0
-	}, 2*time.Second, 5*time.Millisecond)
+	waitPendingPhase(t, rb)
 	close(pRel)
 	require.Error(t, <-swapCh)
 	require.ErrorIs(t, <-applyCh, ErrApplyProfileMismatch)

@@ -59,11 +59,8 @@ func newEditorForStore(store resultstore.Store) *PosterEditor { return NewPoster
 
 func familyRelocationSetup(t *testing.T) (resultstore.Store, afero.Fs, string) {
 	t.Helper()
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-1", "SSNI-R1", "")
 	fs := afero.NewMemMapFs()
-	dir := mkPosterDir(t, fs, "/tmp", "JOB-9", map[string]string{"SSNI-R1-full.jpg": "full", "SSNI-R1.jpg": "crop"})
-	return store, fs, dir
+	return newSingleStore("/f/a.mp4", "res-1", "SSNI-R1"), fs, mkPosterDir(t, fs, "/tmp", "JOB-9", map[string]string{"SSNI-R1-full.jpg": "full", "SSNI-R1.jpg": "crop"})
 }
 
 type flipFMLookup struct {
@@ -91,9 +88,7 @@ func (f *flipFMLookup) GetFileResultByResultID(id string) (*resultstore.MovieRes
 
 func flipStore(t *testing.T) resultstore.Store {
 	t.Helper()
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-flip", "PING-1", "")
-	return store
+	return newSingleStore("/f/a.mp4", "res-flip", "PING-1")
 }
 
 func arbJobRow(t *testing.T, id string, rev uint64) *models.Job {
@@ -264,8 +259,7 @@ func TestPosterEditor_UpdateFamilySingleAndValidation(t *testing.T) {
 	seedFamilyResult(inner, "/f/x.mp4", "res-2", "TGT-2", "")
 	require.NoError(t, (&LockedMovieOps{pe: NewPosterEditor(&g2ErrGetMovieLookup{Store: inner, errPaths: map[string]bool{"/f/x.mp4": true}}, nil), movieID: "FW-2"}).UpdateMovieFamily(ctx, &models.Movie{ID: "TGT-2"}))
 
-	stR := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(stR, "/f/a.mp4", "res-1", "OLD-1", "")
+	stR := newSingleStore("/f/a.mp4", "res-1", "OLD-1")
 	stR.SetFileMatchInfo("/f/a.mp4", models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "OLD-1"})
 	peR := newEditorForStore(stR)
 	mR := &LockedMovieOps{pe: peR, movieID: "OLD-1"}
@@ -334,8 +328,7 @@ func TestPosterEditor_RelocationEvictionOverridesAndExclusions(t *testing.T) {
 
 	t.Run("relocation matrix and eviction guards", func(t *testing.T) {
 		st, fs, dir := familyRelocationSetup(t)
-		pe := newEditorForStore(st)
-		pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
+		pe := newMemEditor(st, fs, "JOB-9")
 		require.NoError(t, (&LockedMovieOps{pe: pe, movieID: "SSNI-R1"}).UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-N9", Poster: models.PosterState{PosterURL: "https://img.example/changed.jpg"}}))
 		mustNotExist(t, fs, filepath.Join(dir, "SSNI-N9-full.jpg"))
 
@@ -357,8 +350,7 @@ func TestPosterEditor_RelocationEvictionOverridesAndExclusions(t *testing.T) {
 			s, f, d := familyRelocationSetup(t)
 			env := &posterEditEnv{fs: tc.prep(f, d), tempDir: "/tmp", jobID: "JOB-9"}
 			if tc.failTx {
-				env.committer = NewEditCommitter(failTransactor{err: errors.New("tx wedged")}, newKeyedMutexRegistry(), "JOB-9", newKeyedMutexRegistry())
-				env.envelope = g2EmptyEnvelope
+				env = newFailTxEnv(env.fs, "JOB-9", errors.New("tx wedged"))
 			}
 			e := newEditorForStore(s)
 			e.attachEnv(env)
@@ -366,13 +358,9 @@ func TestPosterEditor_RelocationEvictionOverridesAndExclusions(t *testing.T) {
 			mustStatOK(t, f, filepath.Join(d, "SSNI-R1-full.jpg"))
 		}
 
-		stU := resultstore.New(1, []string{"/f/a.mp4"})
-		seedFamilyResult(stU, "/f/a.mp4", "res-1", "../legacy-evil", "")
-		fsU := afero.NewMemMapFs()
+		stU, fsU := newSingleStore("/f/a.mp4", "res-1", "../legacy-evil"), afero.NewMemMapFs()
 		mkPosterDir(t, fsU, "/tmp", "JOB-9", nil)
-		peU := newEditorForStore(stU)
-		peU.attachEnv(&posterEditEnv{fs: fsU, tempDir: "/tmp", jobID: "JOB-9"})
-		require.NoError(t, (&LockedMovieOps{pe: peU, movieID: "../legacy-evil"}).UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-SAFE", Title: "t"}))
+		require.NoError(t, (&LockedMovieOps{pe: newMemEditor(stU, fsU, "JOB-9"), movieID: "../legacy-evil"}).UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-SAFE", Title: "t"}))
 
 		for _, ci := range []bool{false, true} {
 			stC := resultstore.New(1, []string{"/f/a.mp4"})
@@ -397,25 +385,16 @@ func TestPosterEditor_RelocationEvictionOverridesAndExclusions(t *testing.T) {
 		fsE := afero.NewMemMapFs()
 		mkPosterDir(t, fsE, "/tmp", "JOB-9", nil)
 		mustWriteFile(t, fsE, "/tmp/posters/sentinelfull.jpg", "keep")
-		peE := newEditorForStore(resultstore.New(1, []string{"/f/a.mp4"}))
-		peE.attachEnv(&posterEditEnv{fs: fsE, tempDir: "/tmp", jobID: "JOB-9"})
+		peE := newMemEditor(resultstore.New(1, []string{"/f/a.mp4"}), fsE, "JOB-9")
 		(&LockedMovieOps{pe: peE, movieID: "SSNI-G"}).evictStalePosterPair("../../sentine", "")
 		(&LockedMovieOps{pe: peE, movieID: "SSNI-G"}).evictStalePosterPair("", "")
 		mustStatOK(t, fsE, "/tmp/posters/sentinelfull.jpg")
 
-		stW := resultstore.New(1, []string{"/f/a.mp4"})
-		stW.UpdateFileResult("/f/a.mp4", &resultstore.MovieResult{
-			ResultID: "res-w", Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "SRCW-9"},
-			Movie: &models.Movie{ID: "SRCW-9", Poster: models.PosterState{PosterURL: "https://cook/old.jpg", CoverURL: "https://cook/old-cover.jpg"}},
-		})
-		peW := newEditorForStore(stW)
-		peW.attachEnv(&posterEditEnv{fs: newCreateWedgeFS(fsE, ".evict-"), tempDir: "/tmp", jobID: "JOB-EW2"})
-		require.ErrorContains(t, peW.UpdateMovieFamily(ctx, "SRCW-9", "res-w", &models.Movie{ID: "SRCW-9", Poster: models.PosterState{PosterURL: "https://cook/new.jpg"}}, FamilySaveOptions{}), "stale poster eviction witness")
+		stW := newStoreWithRes("/f/a.mp4", "res-w", "SRCW-9", &models.Movie{ID: "SRCW-9", Poster: models.PosterState{PosterURL: "https://cook/old.jpg", CoverURL: "https://cook/old-cover.jpg"}}, nil)
+		require.ErrorContains(t, newMemEditor(stW, newCreateWedgeFS(fsE, ".evict-"), "JOB-EW2").UpdateMovieFamily(ctx, "SRCW-9", "res-w", &models.Movie{ID: "SRCW-9", Poster: models.PosterState{PosterURL: "https://cook/new.jpg"}}, FamilySaveOptions{}), "stale poster eviction witness")
 
 		stRm, baseRm, dirRm := familyRelocationSetup(t)
-		peRm := newEditorForStore(stRm)
-		peRm.attachEnv(&posterEditEnv{fs: newRemoveFailAllFS(baseRm, "rm fail"), tempDir: "/tmp", jobID: "JOB-9"})
-		(&LockedMovieOps{pe: peRm, movieID: "SSNI-R1"}).evictStalePosterPair("SSNI-R1", "")
+		(&LockedMovieOps{pe: newMemEditor(stRm, newRemoveFailAllFS(baseRm, "rm fail"), "JOB-9"), movieID: "SSNI-R1"}).evictStalePosterPair("SSNI-R1", "")
 		mustStatOK(t, baseRm, filepath.Join(dirRm, "SSNI-R1.jpg"))
 	})
 
@@ -618,10 +597,9 @@ func TestReconcileParkedArbitrationAndTokens(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, d := witnessFixture(t)
 			useFS, repo := tc.setup(f, d)
-			assert.Equal(t, tc.wantHealed, (&TempDirCleaner{fs: useFS, tempDir: "/tmp", jobRepo: repo}).reconcileParkedPosterBackups(ctx, "JOB-W1", d))
+			assert.Equal(t, tc.wantHealed, newWitnessCleaner(useFS, repo).reconcileParkedPosterBackups(ctx, "JOB-W1", d))
 			if tc.wantImg[0] != "" {
-				b, _ := afero.ReadFile(f, filepath.Join(d, tc.wantImg[0]))
-				assert.Equal(t, tc.wantImg[1], string(b))
+				mustEqualBody(t, f, filepath.Join(d, tc.wantImg[0]), tc.wantImg[1])
 			}
 		})
 	}
@@ -872,13 +850,12 @@ func TestPosterRecropWritebackVerifyAndControllerDeferred(t *testing.T) {
 
 	const cropURL = "/api/v1/temp/posters/JOB-W1/CP-1.jpg?v=777"
 	for _, tc := range []struct {
-		name    string
-		rowURL  string
-		rowRev  uint64
-		wrap    func(afero.Fs) afero.Fs
-		wantN   int
-		wantImg string
-		wantW   bool
+		name, rowURL string
+		rowRev       uint64
+		wrap         func(afero.Fs) afero.Fs
+		wantN        int
+		wantImg      string
+		wantW        bool
 	}{
 		{"committed promotes", cropURL, 5, nil, 1, "staged-crop", false},
 		{"uncommitted drops", "/api/v1/temp/posters/JOB-W1/CP-1.jpg?v=111", 4, nil, 0, "old-crop", false},
@@ -886,25 +863,17 @@ func TestPosterRecropWritebackVerifyAndControllerDeferred(t *testing.T) {
 		{"rename err retains", cropURL, 5, func(b afero.Fs) afero.Fs { return newRenameFailAllFS(b, "rn") }, 0, "old-crop", true},
 	} {
 		f, d := witnessFixture(t)
-		mustWriteFile(t, f, filepath.Join(d, "stage-c1.jpg"), "staged-crop")
-		mustWriteFile(t, f, filepath.Join(d, "stage-c1-full.jpg"), "staged-full")
-		mustWriteFile(t, f, filepath.Join(d, "CP-1.jpg"), "old-crop")
-		w, _ := json.Marshal(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-c1", CroppedURL: cropURL, PrevRevision: 4})
-		mustWriteFile(t, f, filepath.Join(d, ".crop-stage-c1.json"), string(w))
-		useFS := f
-		if tc.wrap != nil {
-			useFS = tc.wrap(f)
-		}
-		n, rerr := (&TempDirCleaner{fs: useFS, tempDir: "/tmp", jobRepo: g2RepoRow(cropWitnessJobRow(t, tc.rowURL, tc.rowRev), nil)}).ReconcileRekeyWitnesses(context.Background())
+		seedFiles(t, f, d, map[string]string{
+			"stage-c1.jpg":        "staged-crop",
+			"stage-c1-full.jpg":   "staged-full",
+			"CP-1.jpg":            "old-crop",
+			".crop-stage-c1.json": g2JSON(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-c1", CroppedURL: cropURL, PrevRevision: 4}),
+		})
+		n, rerr := newWitnessCleaner(wrapFSOrBase(f, tc.wrap), g2RepoRow(cropWitnessJobRow(t, tc.rowURL, tc.rowRev), nil)).ReconcileRekeyWitnesses(context.Background())
 		require.NoError(t, rerr, tc.name)
 		assert.Equal(t, tc.wantN, n, tc.name)
-		got, _ := afero.ReadFile(f, filepath.Join(d, "CP-1.jpg"))
-		assert.Equal(t, tc.wantImg, string(got), tc.name)
-		if tc.wantW {
-			mustStatOK(t, f, filepath.Join(d, ".crop-stage-c1.json"))
-		} else {
-			mustNotExist(t, f, filepath.Join(d, ".crop-stage-c1.json"))
-		}
+		mustEqualBody(t, f, filepath.Join(d, "CP-1.jpg"), tc.wantImg)
+		mustCheckExists(t, f, filepath.Join(d, ".crop-stage-c1.json"), tc.wantW)
 	}
 }
 
@@ -1456,8 +1425,7 @@ func TestExcludeFamilyAndAllExcludedTerminal(t *testing.T) {
 	require.NoError(t, job.WithMovieEditLock("EJ-1", func(m *LockedMovieOps) error { assert.Equal(t, "EJ-1", m.MovieID()); return nil }))
 
 	mkEx := func(env *posterEditEnv) (resultstore.Store, *JobLifecycle, *LockedMovieOps) {
-		s := resultstore.New(1, []string{"/f/a.mp4"})
-		seedFamilyResult(s, "/f/a.mp4", "r", "FC", "")
+		s := newSingleStore("/f/a.mp4", "r", "FC")
 		lc := &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{})}
 		env.lifecycle = lc
 		pe := NewPosterEditor(s, nil)
@@ -1618,11 +1586,9 @@ func TestApplyFieldOverrideCoreAndEdges(t *testing.T) {
 	_, _, err = (&BatchJob{results: trNoProv, posterEditor: NewPosterEditor(trNoProv, repo)}).ApplyFieldOverride(context.Background(), "r1", "maker", "scraper")
 	require.ErrorContains(t, err, "persist field override")
 
-	st := resultstore.New(1, []string{"/f/a.mp4"})
 	mv3, prov3 := overrideFixture()
 	mv3.ID, mv3.ContentID = "FO-9", "fo-9-content"
-	st.UpdateFileResult("/f/a.mp4", &resultstore.MovieResult{ResultID: "res-cid", Status: models.JobStatusCompleted, Movie: mv3, FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "FO-9"}})
-	st.SetProvenance("/f/a.mp4", prov3)
+	st := newStoreWithRes("/f/a.mp4", "res-cid", "FO-9", mv3, prov3)
 	pe := NewPosterEditor(st, nil)
 	hold := pe.lockRegistry().Acquire("cid:fo-9-content")
 	done := make(chan error, 1)
@@ -1665,16 +1631,11 @@ func TestApplyFieldOverrideCoreAndEdges(t *testing.T) {
 func TestApplyFieldOverridePosterEvictionGuards(t *testing.T) {
 	ctx := context.Background()
 	mkOv := func(id, fmiID string) resultstore.Store {
-		st := resultstore.New(1, []string{"/f/ov.mp4"})
-		st.UpdateFileResult("/f/ov.mp4", &resultstore.MovieResult{ResultID: "r", Status: models.JobStatusCompleted, Movie: &models.Movie{ID: id, Poster: models.PosterState{PosterURL: "old", CroppedPosterURL: "c"}}, FileMatchInfo: models.FileMatchInfo{Path: "/f/ov.mp4", MovieID: fmiID}})
-		st.SetProvenance("/f/ov.mp4", &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "r18dev"}, ScraperResults: []*models.ScraperResult{{Source: "dmm", PosterURL: "new"}}})
-		return st
+		return newStoreWithRes("/f/ov.mp4", "r", fmiID, &models.Movie{ID: id, Poster: models.PosterState{PosterURL: "old", CroppedPosterURL: "c"}}, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "r18dev"}, ScraperResults: []*models.ScraperResult{{Source: "dmm", PosterURL: "new"}}})
 	}
 
 	fs := afero.NewMemMapFs()
-	pe1 := newEditorForStore(mkOv("../evil", "OV-U"))
-	pe1.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "J-OV"})
-	out, _, err := pe1.ApplyFieldOverride(ctx, "r", "OV-U", "poster_url", "dmm")
+	out, _, err := newMemEditor(mkOv("../evil", "OV-U"), fs, "J-OV").ApplyFieldOverride(ctx, "r", "OV-U", "poster_url", "dmm")
 	require.NoError(t, err)
 	assert.Empty(t, out.Movie.Poster.CroppedPosterURL)
 	mustNotExist(t, fs, "/tmp/posters/J-OV")
@@ -1682,9 +1643,7 @@ func TestApplyFieldOverridePosterEvictionGuards(t *testing.T) {
 	base, dir := afero.NewMemMapFs(), "/tmp/posters/J-OV"
 	g1SeedPair(t, base, dir, "OV-6")
 	st2 := mkOv("OV-6", "OV-6")
-	pe2 := newEditorForStore(st2)
-	pe2.attachEnv(&posterEditEnv{fs: newCreateWedgeFS(base, ".evict-"), tempDir: "/tmp", jobID: "J-OV"})
-	_, _, err = pe2.ApplyFieldOverride(ctx, "r", "OV-6", "poster_url", "dmm")
+	_, _, err = newMemEditor(st2, newCreateWedgeFS(base, ".evict-"), "J-OV").ApplyFieldOverride(ctx, "r", "OV-6", "poster_url", "dmm")
 	require.ErrorContains(t, err, "stale poster eviction witness")
 	got, _ := st2.GetMovieResult("/f/ov.mp4")
 	assert.Equal(t, "old", got.Movie.Poster.PosterURL)
@@ -1693,13 +1652,7 @@ func TestApplyFieldOverridePosterEvictionGuards(t *testing.T) {
 	g1SeedPair(t, base, dir, "OV-7")
 	txErr := errors.New("tx wedged")
 	pe3 := newEditorForStore(mkOv("OV-7", "OV-7"))
-	pe3.attachEnv(&posterEditEnv{
-		fs: base, tempDir: "/tmp", jobID: "J-OV",
-		committer: NewEditCommitter(failTransactor{err: txErr}, newKeyedMutexRegistry(), "J-OV", newKeyedMutexRegistry()),
-		envelope: func(map[string]*resultstore.MovieResult, map[string]*resultstore.ProvenanceData, map[string]bool) (*models.Job, error) {
-			return &models.Job{}, nil
-		},
-	})
+	pe3.attachEnv(newFailTxEnv(base, "J-OV", txErr))
 	_, _, err = pe3.ApplyFieldOverride(ctx, "r", "OV-7", "poster_url", "dmm")
 	require.ErrorIs(t, err, txErr)
 	mustStatOK(t, base, dir+"/OV-7.jpg")

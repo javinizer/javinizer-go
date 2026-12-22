@@ -353,9 +353,7 @@ func TestArtifactStageInPlacePlannedMount(t *testing.T) {
 				case "no folder rename":
 					mode, finalDir = operationmode.OperationModeInPlaceNoRenameFolder, inc
 				}
-				for p, b := range sources {
-					wfWrite(t, fs, p, b)
-				}
+				g4WriteAll(t, fs, sources)
 				mv := models.Movie{ID: "ABC-123", ContentID: "ip-mount", Title: "Mounted", RenderGeneration: 1}
 				orch := pr260RealApply(fs, &mv, organizer.MediaFormatConfig{}, nil, true)
 				orch.organizer = organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: folder, FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: mode}, template.NewEngine(), matchEng)
