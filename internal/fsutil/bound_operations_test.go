@@ -14,52 +14,31 @@ import (
 )
 
 func TestBoundObjectIdentityNativeDirectorySurvivesRename(t *testing.T) {
-	fs := afero.NewOsFs()
-	root := filepath.Join(t.TempDir(), "stage")
+	fs, root := afero.NewOsFs(), filepath.Join(t.TempDir(), "stage")
 	require.NoError(t, fs.MkdirAll(root, 0o755))
-	owned, err := fs.Stat(root)
-	require.NoError(t, err)
+	owned := stubOSStat(t, root)
 	dev, ino, strong := BoundObjectIdentity(fs, root, owned)
 	require.True(t, strong)
 	aside := root + ".retained"
 	require.NoError(t, fs.Rename(root, aside))
-	asideInfo, err := fs.Stat(aside)
-	require.NoError(t, err)
-	ad, ai, strong := BoundObjectIdentity(fs, aside, asideInfo)
-	require.True(t, strong)
-	assert.Equal(t, [2]uint64{dev, ino}, [2]uint64{ad, ai})
+	ad, ai, strong := BoundObjectIdentity(fs, aside, stubOSStat(t, aside))
+	require.True(t, strong && dev == ad && ino == ai)
 	require.NoError(t, fs.MkdirAll(root, 0o755))
 	require.NoError(t, fs.Chtimes(root, owned.ModTime(), owned.ModTime()))
-	foreign, err := fs.Stat(root)
-	require.NoError(t, err)
-	assert.Equal(t, owned.Size(), foreign.Size())
-	assert.Equal(t, owned.ModTime(), foreign.ModTime())
+	foreign := stubOSStat(t, root)
 	fd, fi, strong := BoundObjectIdentity(fs, root, foreign)
-	require.True(t, strong)
-	assert.NotEqual(t, [2]uint64{dev, ino}, [2]uint64{fd, fi})
+	require.True(t, strong && owned.Size() == foreign.Size() && owned.ModTime().Equal(foreign.ModTime()) && [2]uint64{dev, ino} != [2]uint64{fd, fi})
 }
 
-func TestVerifiedSourceProofFromBoundInstallIdentityRefusesNilIdentity(t *testing.T) {
-	require.ErrorContains(t, VerifiedSourceProofFromBoundInstallIdentity(afero.NewMemMapFs(), nil)("/anywhere/file.mkv", nil), "requires the identity its publish produced")
-}
-
-func TestVerifiedSourceProofFromBoundInstallIdentityRefusesMissingObject(t *testing.T) {
+func TestVerifiedSourceProofFromBoundInstallIdentity_Refusals(t *testing.T) {
 	fs := afero.NewMemMapFs()
+	require.ErrorContains(t, VerifiedSourceProofFromBoundInstallIdentity(fs, nil)("/anywhere/file.mkv", nil), "requires the identity its publish produced")
 	require.NoError(t, afero.WriteFile(fs, "/installed.mkv", []byte("payload"), 0o644))
 	info, err := fs.Stat("/installed.mkv")
 	require.NoError(t, err)
 	require.ErrorContains(t, VerifiedSourceProofFromBoundInstallIdentity(fs, NewWeakBoundInstallIdentity(info))("/installed.mkv", nil), "found no regular-file object")
-}
-
-func TestVerifiedSourceProofFromBoundInstallIdentityFailsWhenStrongIdentityNotRederivable(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(fs, "/installed.mkv", []byte("payload"), 0o644))
-	info, err := fs.Stat("/installed.mkv")
-	require.NoError(t, err)
-	cur, err := fs.Stat("/installed.mkv")
-	require.NoError(t, err)
-	err = VerifiedSourceProofFromBoundInstallIdentity(fs, newBoundInstallIdentity(info, 4242, 987654, true))("/installed.mkv", cur)
-	assert.ErrorIs(t, err, ErrPublishCompleted)
+	err = VerifiedSourceProofFromBoundInstallIdentity(fs, newBoundInstallIdentity(info, 4242, 987654, true))("/installed.mkv", info)
+	assert.True(t, errors.Is(err, ErrPublishCompleted) && err != nil)
 	assert.ErrorContains(t, err, "cannot re-derive the strong identity")
 }
 
@@ -68,10 +47,9 @@ type openedProofOpaqueFile struct{ afero.File }
 func TestBoundInstallProofUsesOpenedDescriptor(t *testing.T) {
 	base, dir := afero.NewOsFs(), t.TempDir()
 	own, foreign := filepath.Join(dir, "owned"), filepath.Join(dir, "foreign")
-	require.NoError(t, afero.WriteFile(base, own, []byte("owneddata"), 0o600))
-	require.NoError(t, afero.WriteFile(base, foreign, []byte("foreign!!"), 0o600))
-	info, err := base.Stat(own)
-	require.NoError(t, err)
+	writeFileOS(t, own, "owneddata", 0o600)
+	writeFileOS(t, foreign, "foreign!!", 0o600)
+	info := stubOSStat(t, own)
 	dev, ino, strong := BoundObjectIdentity(base, own, info)
 	if !strong {
 		t.Skip("native strong identity unavailable")
@@ -90,68 +68,56 @@ func TestBoundInstallProofUsesOpenedDescriptor(t *testing.T) {
 	fi, err := ff.Stat()
 	require.NoError(t, err)
 	require.Error(t, VerifiedSourceProofFromBoundInstallIdentity(base, installed, ff)(own, fi))
-	err = VerifiedSourceProofFromBoundInstallIdentity(base, installed, &openedProofOpaqueFile{File: f})(own, newSyslessInfo(cur))
-	require.ErrorIs(t, err, ErrPublishCompleted)
+	require.ErrorIs(t, VerifiedSourceProofFromBoundInstallIdentity(base, installed, &openedProofOpaqueFile{File: f})(own, newSyslessInfo(cur)), ErrPublishCompleted)
 }
 
-func TestBoundRecoveryIdentityUnavailable(t *testing.T) {
+func TestBoundRecoveryIdentity_AvailabilityAndStoredKey(t *testing.T) {
 	var id *BoundInstallIdentity
 	_, _, ok := id.ObjectIdentity()
 	require.False(t, ok)
 	_, _, ok = NewBoundInstallLinkIdentity(nil, "source").ObjectIdentity()
 	require.False(t, ok)
-}
-
-func TestBoundRecoveryIdentityUsesStoredKernelKey(t *testing.T) {
-	fs := afero.NewOsFs()
-	p := filepath.Join(t.TempDir(), "owned")
-	require.NoError(t, afero.WriteFile(fs, p, []byte("data"), 0o600))
-	info, err := fs.Stat(p)
-	require.NoError(t, err)
-	id := NewObservedBoundInstallIdentity(fs, p, info)
+	fs, p := afero.NewOsFs(), filepath.Join(t.TempDir(), "owned")
+	writeFileOS(t, p, "data", 0o600)
+	info := stubOSStat(t, p)
+	id = NewObservedBoundInstallIdentity(fs, p, info)
 	dev, ino, ok := id.ObjectIdentity()
 	require.True(t, ok)
 	require.NoError(t, fs.Rename(p, p+".saved"))
-	require.NoError(t, afero.WriteFile(fs, p, []byte("data"), 0o600))
+	writeFileOS(t, p, "data", 0o600)
 	gd, gi, gok := id.ObjectIdentity()
-	require.True(t, gok)
-	require.Equal(t, [2]uint64{dev, ino}, [2]uint64{gd, gi})
+	require.True(t, gok && [2]uint64{dev, ino} == [2]uint64{gd, gi})
 	_, _, _ = NewWeakBoundInstallIdentity(info).ObjectIdentity()
 }
 
 func TestObserveVerifiedInstalledLink(t *testing.T) {
 	base, dir := afero.NewOsFs(), t.TempDir()
 	src, target := filepath.Join(dir, "source"), filepath.Join(dir, "link")
-	require.NoError(t, afero.WriteFile(base, src, []byte("own source"), 0o600))
+	writeFileOS(t, src, "own source", 0o600)
 	if err := os.Symlink(src, target); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	info, err := os.Lstat(target)
 	require.NoError(t, err)
 	installed := NewBoundInstallLinkIdentity(nil, src)
-	require.Nil(t, installed.FileInfo())
-	require.Nil(t, NewBoundInstallLinkIdentity(nil, ""))
-	require.NotNil(t, NewBoundInstallLinkIdentity(info, src))
+	require.True(t, installed.FileInfo() == nil && NewBoundInstallLinkIdentity(nil, "") == nil && NewBoundInstallLinkIdentity(info, src) != nil)
 	obs, err := ObserveVerifiedInstall(base, target, installed)
-	require.NoError(t, err)
-	require.NotZero(t, obs.Mode()&os.ModeSymlink)
+	require.True(t, err == nil && obs.Mode()&os.ModeSymlink != 0)
 	limited := &hookLstaterFS{hookFS: hookFS{Fs: base}}
 	_, err = ObserveVerifiedInstall(limited, target, installed)
-	require.ErrorIs(t, err, ErrPublishCompleted)
-	require.NotErrorIs(t, err, ErrPublishSuccessorUnproven)
+	require.True(t, errors.Is(err, ErrPublishCompleted) && !errors.Is(err, ErrPublishSuccessorUnproven))
 	fault := errors.New("injected readlink fault")
 	_, err = ObserveVerifiedInstall(&hookLinkFS{hookLstaterFS: *limited, readlink: func(string) (string, error) { return "", fault }}, target, installed)
-	require.ErrorIs(t, err, fault)
-	require.ErrorIs(t, err, ErrPublishCompleted)
-	require.NoError(t, os.Remove(target))
-	require.NoError(t, os.Symlink(src+".foreign", target))
-	_, err = ObserveVerifiedInstall(base, target, installed)
-	require.ErrorIs(t, err, ErrPublishSuccessorUnproven)
-	require.NoError(t, os.Remove(target))
-	require.NoError(t, afero.WriteFile(base, target, []byte("foreign output"), 0o600))
-	_, err = ObserveVerifiedInstall(base, target, installed)
-	require.ErrorIs(t, err, ErrPublishSuccessorUnproven)
-	require.ErrorIs(t, err, ErrPublishCompleted)
+	require.True(t, errors.Is(err, fault) && errors.Is(err, ErrPublishCompleted))
+	for _, replace := range []func(){
+		func() { require.NoError(t, os.Symlink(src+".foreign", target)) },
+		func() { writeFileOS(t, target, "foreign output", 0o600) },
+	} {
+		require.NoError(t, os.Remove(target))
+		replace()
+		_, err = ObserveVerifiedInstall(base, target, installed)
+		require.True(t, errors.Is(err, ErrPublishSuccessorUnproven) && errors.Is(err, ErrPublishCompleted))
+	}
 }
 
 type boundDirectoryFaultRoot struct {
@@ -201,17 +167,15 @@ func (f boundDirectoryFaultFile) Readdirnames(c int) ([]string, error) {
 
 func boundDirectoryFixture(t *testing.T) (afero.Fs, string, uint64, uint64) {
 	t.Helper()
-	fs := afero.NewOsFs()
-	root := filepath.Join(t.TempDir(), "owned")
-	require.NoError(t, fs.MkdirAll(filepath.Join(root, "nested"), 0o700))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(root, "nested", "owned.bin"), []byte("owned"), 0o600))
+	fs, root := afero.NewOsFs(), filepath.Join(t.TempDir(), "owned")
+	writeFileOS(t, filepath.Join(root, "nested", "owned.bin"), "owned", 0o600)
 	f, err := fs.Open(root)
 	require.NoError(t, err)
 	info, err := f.Stat()
 	require.NoError(t, err)
 	dev, ino, ok := streamedHandleIdentity(f, info)
-	require.True(t, ok)
 	require.NoError(t, f.Close())
+	require.True(t, ok)
 	return fs, root, dev, ino
 }
 
@@ -279,57 +243,50 @@ func TestAferoRemoveAllBoundDirectory(t *testing.T) {
 	}
 }
 
-func TestBoundDirectoryContentsRemoveNestedOwnedTree(t *testing.T) {
-	fs, root, dev, ino := boundDirectoryFixture(t)
-	require.NoError(t, removeDirectoryContentsBound(fs, root, dev, ino))
-	entries, err := os.ReadDir(root)
-	require.NoError(t, err)
-	assert.Empty(t, entries)
-}
-
-func TestBoundDirectoryRetainsReplacementAfterLastProof(t *testing.T) {
-	fs, root, dev, ino := boundDirectoryFixture(t)
-	orig := removeBoundDirectoryChild
-	t.Cleanup(func() { removeBoundDirectoryChild = orig })
-	swapped, blocked := false, false
-	removeBoundDirectoryChild = func(pinned boundDirectoryRootInterface, child string) error {
-		if !swapped {
-			if err := fs.Rename(root, root+".retained"); err != nil {
-				require.Equal(t, "windows", runtime.GOOS)
-				require.ErrorIs(t, err, syscall.Errno(32))
-				blocked = true
-				return orig(pinned, child)
-			}
-			require.NoError(t, fs.MkdirAll(filepath.Join(root, "nested"), 0o700))
-			require.NoError(t, afero.WriteFile(fs, filepath.Join(root, "nested", "foreign.bin"), []byte("foreign nested bytes"), 0o600))
-			require.NoError(t, afero.WriteFile(fs, filepath.Join(root, "foreign.bin"), []byte("foreign root bytes"), 0o600))
-			swapped = true
-		}
-		return orig(pinned, child)
-	}
-	require.NoError(t, removeDirectoryContentsBound(fs, root, dev, ino))
-	if blocked {
+func TestBoundDirectoryContentsAndRetainReplacement(t *testing.T) {
+	t.Run("remove nested owned tree", func(t *testing.T) {
+		fs, root, dev, ino := boundDirectoryFixture(t)
+		require.NoError(t, removeDirectoryContentsBound(fs, root, dev, ino))
 		entries, err := os.ReadDir(root)
-		require.NoError(t, err)
-		assert.Empty(t, entries)
-		_, err = os.Stat(root + ".retained")
-		require.ErrorIs(t, err, os.ErrNotExist)
-		return
-	}
-	require.True(t, swapped)
-	for name, want := range map[string]string{"foreign.bin": "foreign root bytes", filepath.Join("nested", "foreign.bin"): "foreign nested bytes"} {
-		assert.Equal(t, []byte(want), mustReadBytes(t, fs, filepath.Join(root, name)))
-	}
-	entries, err := os.ReadDir(root + ".retained")
-	require.NoError(t, err)
-	assert.Empty(t, entries)
-}
-
-func TestBoundDirectoryRejectsWrongAdmissionAndMissingRoot(t *testing.T) {
-	fs, root, dev, ino := boundDirectoryFixture(t)
-	require.ErrorIs(t, removeDirectoryContentsBound(fs, root, dev+1, ino), ErrTakeAsideForeign)
-	require.Error(t, removeDirectoryContentsBound(fs, filepath.Join(root, "missing"), dev, ino))
-	assert.Equal(t, []byte("owned"), mustReadBytes(t, fs, filepath.Join(root, "nested", "owned.bin")))
+		require.True(t, err == nil && len(entries) == 0)
+	})
+	t.Run("retains replacement after last proof", func(t *testing.T) {
+		fs, root, dev, ino := boundDirectoryFixture(t)
+		orig := removeBoundDirectoryChild
+		t.Cleanup(func() { removeBoundDirectoryChild = orig })
+		swapped, blocked := false, false
+		removeBoundDirectoryChild = func(pinned boundDirectoryRootInterface, child string) error {
+			if !swapped {
+				if err := fs.Rename(root, root+".retained"); err != nil {
+					require.Equal(t, "windows", runtime.GOOS)
+					require.ErrorIs(t, err, syscall.Errno(32))
+					blocked = true
+					return orig(pinned, child)
+				}
+				writeFileOS(t, filepath.Join(root, "nested", "foreign.bin"), "foreign nested bytes", 0o600)
+				writeFileOS(t, filepath.Join(root, "foreign.bin"), "foreign root bytes", 0o600)
+				swapped = true
+			}
+			return orig(pinned, child)
+		}
+		require.NoError(t, removeDirectoryContentsBound(fs, root, dev, ino))
+		if blocked {
+			entries, err := os.ReadDir(root)
+			require.True(t, err == nil && len(entries) == 0)
+			_, err = os.Stat(root + ".retained")
+			require.ErrorIs(t, err, os.ErrNotExist)
+			return
+		}
+		require.True(t, swapped && mustReadOS(t, filepath.Join(root, "foreign.bin")) == "foreign root bytes" && mustReadOS(t, filepath.Join(root, "nested", "foreign.bin")) == "foreign nested bytes")
+		entries, err := os.ReadDir(root + ".retained")
+		require.True(t, err == nil && len(entries) == 0)
+	})
+	t.Run("rejects wrong admission and missing root", func(t *testing.T) {
+		fs, root, dev, ino := boundDirectoryFixture(t)
+		require.ErrorIs(t, removeDirectoryContentsBound(fs, root, dev+1, ino), ErrTakeAsideForeign)
+		require.Error(t, removeDirectoryContentsBound(fs, filepath.Join(root, "missing"), dev, ino))
+		assert.Equal(t, "owned", mustReadOS(t, filepath.Join(root, "nested", "owned.bin")))
+	})
 }
 
 func TestBoundDirectoryCapabilityFaultsRetainOwnedTree(t *testing.T) {
@@ -381,13 +338,12 @@ func TestBoundDirectoryCapabilityFaultsRetainOwnedTree(t *testing.T) {
 				}
 			}
 			err := removeDirectoryContentsBound(fs, root, dev, ino)
-			require.Error(t, err)
+			want := sentinel
 			if point == "foreign descriptor" || point == "named identity" || point == "namespace identity" {
-				require.ErrorIs(t, err, ErrTakeAsideForeign)
-			} else {
-				require.ErrorIs(t, err, sentinel)
+				want = ErrTakeAsideForeign
 			}
-			assert.Equal(t, []byte("owned"), mustReadBytes(t, base, filepath.Join(root, "nested", "owned.bin")))
+			require.ErrorIs(t, err, want)
+			assert.Equal(t, "owned", mustReadOS(t, filepath.Join(root, "nested", "owned.bin")))
 		})
 	}
 }

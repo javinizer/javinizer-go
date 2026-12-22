@@ -44,23 +44,17 @@ func TestSuccessfulCleanupUsesFreshBackupCandidates(t *testing.T) {
 	repo.lookup = func(ctx context.Context, backup string) ([]models.BatchFileOperation, error) {
 		if repo.queries == 2 {
 			shared := ledger.Replacements[1]
-			shared.Destination = filepath.Join(t.TempDir(), "OTHER.nfo")
-			shared.Backup = filepath.Dir(backup) + string(filepath.Separator) + "." + string(filepath.Separator) + filepath.Base(backup)
+			shared.Destination, shared.Backup = filepath.Join(t.TempDir(), "OTHER.nfo"), filepath.Dir(backup)+string(filepath.Separator)+"."+string(filepath.Separator)+filepath.Base(backup)
 			ch := make(chan error, 1)
-			go func() {
-				ch <- base.Create(ctx, &models.BatchFileOperation{GeneratedFiles: singleRepLedger(shared)})
-			}()
+			go func() { ch <- base.Create(ctx, &models.BatchFileOperation{GeneratedFiles: singleRepLedger(shared)}) }()
 			require.NoError(t, <-ch)
 		}
 		return base.FindOperationsWithLedger(ctx)
 	}
 	err := NewReplacementSweeper(fs, repo).CleanupSuccessfulOperation(ctx, row.ID)
 	require.ErrorContains(t, err, "retains backup cleanup intent")
-	require.Equal(t, 2, repo.queries)
-	require.Zero(t, repo.fullScans)
+	require.True(t, repo.queries == 2 && repo.fullScans == 0 && p3ReadFile(t, fs, ledger.Replacements[1].Backup) == "old synthetic metadata 1" && len(readReplacements(t, base, row.ID)) == 1)
 	statOrMissing(t, fs, ledger.Replacements[0].Backup, false)
-	require.Equal(t, "old synthetic metadata 1", p3ReadFile(t, fs, ledger.Replacements[1].Backup))
-	require.Len(t, readReplacements(t, base, row.ID), 1)
 }
 
 func TestPruneAdmissionMissingRecordRetainsBackup(t *testing.T) {
@@ -71,17 +65,12 @@ func TestPruneAdmissionMissingRecordRetainsBackup(t *testing.T) {
 			require.Equal(t, uint(42), id)
 			return nil, nil
 		},
-		updateJournalInTx: func(context.Context, uint, database.JournalUpdateFn) error {
-			txCalls++
-			return nil
-		},
+		updateJournalInTx: func(context.Context, uint, database.JournalUpdateFn) error { txCalls++; return nil },
 	}
 	fs, backup := afero.NewMemMapFs(), "/library/poster.jpg.dlbak.0123456789abcdef"
-	require.NoError(t, afero.WriteFile(fs, backup, []byte("recoverable original"), 0600))
+	mustWriteFile(t, fs, backup, "recoverable original", 0600)
 	require.EqualError(t, NewReplacementSweeper(fs, repo).markPruneCleanupPending(t.Context(), 42, models.ReplacementEntry{Destination: "/library/poster.jpg", Backup: backup}), "operation 42 missing during prune admission")
-	require.Equal(t, "recoverable original", p3ReadFile(t, fs, backup))
-	require.Equal(t, 1, findCalls)
-	require.Zero(t, txCalls)
+	require.True(t, p3ReadFile(t, fs, backup) == "recoverable original" && findCalls == 1 && txCalls == 0)
 }
 
 func TestW11RestoreOSPath_SeamLegs(t *testing.T) {
@@ -97,21 +86,16 @@ func TestW11RestoreOSPath_SeamLegs(t *testing.T) {
 		require.Equal(t, want, restoreOSPath(in))
 	}
 	fsutil.PathBackslashesAreSeparators = false
-	require.Equal(t, "/out/W11/dest.jpg.dlbak.0123456789abcdef", restoreOSPath("/out/W11/dest.jpg.dlbak.0123456789abcdef"))
-	require.Equal(t, `/out/W11/lite\ral.jpg`, restoreOSPath(`/out/W11/lite\ral.jpg`))
+	require.True(t, restoreOSPath("/out/W11/dest.jpg.dlbak.0123456789abcdef") == "/out/W11/dest.jpg.dlbak.0123456789abcdef" && restoreOSPath(`/out/W11/lite\ral.jpg`) == `/out/W11/lite\ral.jpg`)
 }
 
 func TestReplacementOwnershipCovW8_HelpersAndReverter(t *testing.T) {
-	backup := "/out/W8-HELP/p.jpg.dlbak." + p3HexA
+	backup, ctx := "/out/W8-HELP/p.jpg.dlbak."+p3HexA, context.Background()
 	row := &models.BatchFileOperation{GeneratedFiles: singleRepLedger(models.ReplacementEntry{Backup: backup, RestorePending: true})}
-	require.True(t, journalEntryRestorePending(row, sweepSlash(backup)))
-	require.False(t, journalEntryRestorePending(row, sweepSlash("/out/W8-HELP/other.dlbak."+p3HexA)))
-	require.False(t, journalEntryRestorePending(&models.BatchFileOperation{GeneratedFiles: `{"replacements":broken`}, sweepSlash(backup)))
+	require.True(t, journalEntryRestorePending(row, sweepSlash(backup)) && !journalEntryRestorePending(row, sweepSlash("/out/W8-HELP/other.dlbak."+p3HexA)) && !journalEntryRestorePending(&models.BatchFileOperation{GeneratedFiles: `{"replacements":broken`}, sweepSlash(backup)))
 	gf := models.GeneratedFilesJSON{Replacements: []models.ReplacementEntry{{Backup: "/out/W8-HELP/other.dlbak." + p3HexB}, {Backup: backup}}}
-	require.True(t, markReplacementRestorePendingKind(&gf, sweepSlash(backup), models.RestorePendingKindClean))
-	require.False(t, markReplacementRestorePendingKind(&gf, sweepSlash(backup), models.RestorePendingKindClean))
-	require.False(t, markReplacementRestorePendingKind(&gf, sweepSlash("/out/W8-HELP/missing.dlbak."+p3HexA), models.RestorePendingKindClean))
-	repo, ctx := newP3OpRepo(), context.Background()
+	require.True(t, markReplacementRestorePendingKind(&gf, sweepSlash(backup), models.RestorePendingKindClean) && !markReplacementRestorePendingKind(&gf, sweepSlash(backup), models.RestorePendingKindClean) && !markReplacementRestorePendingKind(&gf, sweepSlash("/out/W8-HELP/missing.dlbak."+p3HexA), models.RestorePendingKindClean))
+	repo := newP3OpRepo()
 	live := mustCreateOp(t, repo, &models.BatchFileOperation{GeneratedFiles: singleRepLedger(models.ReplacementEntry{Backup: backup})})
 	require.NoError(t, markReplacementEntryRestorePendingKind(ctx, repo, live.ID, sweepSlash(backup), models.RestorePendingKindClean))
 	require.NoError(t, markReplacementEntryRestorePendingKind(ctx, repo, live.ID, sweepSlash(backup), models.RestorePendingKindClean))
@@ -152,14 +136,10 @@ func TestReplacementOwnershipCovW8_RetryPendingRemovalLegs(t *testing.T) {
 		name, mode string
 		want       bool
 	}{
-		{"reverted", "reverted", false},
-		{"malformed", "malformed", false},
-		{"consumed-ok", "consumed", true},
-		{"consumed-rm-fail", "consumed-fail", false},
-		{"non-pending", "non-pending", false},
-		{"retry-rm-fail", "retry-fail", false},
-		{"pending-rearm-fail", "rearm-fail", false},
-		{"keeps-concurrent", "concurrent", true},
+		{"reverted", "reverted", false}, {"malformed", "malformed", false},
+		{"consumed-ok", "consumed", true}, {"consumed-rm-fail", "consumed-fail", false},
+		{"non-pending", "non-pending", false}, {"retry-rm-fail", "retry-fail", false},
+		{"pending-rearm-fail", "rearm-fail", false}, {"keeps-concurrent", "concurrent", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var fs afero.Fs = afero.NewMemMapFs()
@@ -245,17 +225,12 @@ func TestReplacementPendingCovW9_ConcurrentSweepsSynchronizePendingState(t *test
 	for err := range errs {
 		require.NoError(t, err)
 	}
-	require.Equal(t, "old", p3ReadFile(t, fs, dest))
-	require.Equal(t, "old", p3ReadFile(t, fs, backup))
 	row, err := repo.FindByID(ctx, op.ID)
-	require.NoError(t, err)
-	require.True(t, journalEntryRestorePending(row, sweepSlash(backup)))
+	require.True(t, err == nil && p3ReadFile(t, fs, dest) == "old" && p3ReadFile(t, fs, backup) == "old" && journalEntryRestorePending(row, sweepSlash(backup)))
 	fs.fail = false
 	healed, err := s.Sweep(ctx)
-	require.NoError(t, err)
-	require.Equal(t, 1, healed)
+	require.True(t, err == nil && healed == 1 && len(readReplacements(t, repo, op.ID)) == 0)
 	statOrMissing(t, fs, backup, false)
-	require.Empty(t, readReplacements(t, repo, op.ID))
 }
 
 func newW9MalformedSecondCallRepo(base *p3OpRepo) *hookJournalRepo {
@@ -278,10 +253,8 @@ func TestReplacementPendingCovW9_MalformedLedgerRearms(t *testing.T) {
 		writeSweepFile(t, base, backup, "old", time.Hour)
 		journalRow(t, baseRepo, "job-1", "W9-MALCONSUME", dest, backup, 1, models.RevertStatusApplied)
 		healed, err := NewReplacementSweeper(base, newW9MalformedSecondCallRepo(baseRepo)).Sweep(ctx)
-		require.NoError(t, err)
-		require.Zero(t, healed)
+		require.True(t, err == nil && healed == 0 && p3ReadFile(t, base, backup) == "old")
 		statOrMissing(t, base, dest, false)
-		require.Equal(t, "old", p3ReadFile(t, base, backup))
 	})
 	t.Run("retry consume", func(t *testing.T) {
 		base, baseRepo := afero.NewMemMapFs(), newP3OpRepo()
@@ -291,32 +264,33 @@ func TestReplacementPendingCovW9_MalformedLedgerRearms(t *testing.T) {
 		op := w19PendingSweepRow(t, baseRepo, "W9-RETRYMAL", dest, backup, true, "")
 		s := NewReplacementSweeper(base, newW9MalformedSecondCallRepo(baseRepo))
 		require.False(t, s.retryPendingRemoval(ctx, op.ID, backup, dest, sweepSlash(backup)))
-		require.Equal(t, "new", p3ReadFile(t, base, backup))
-		require.True(t, s.hasPendingRemoval(sweepSlash(backup)))
 		row, err := baseRepo.FindByID(ctx, op.ID)
-		require.NoError(t, err)
-		require.True(t, journalEntryRestorePending(row, sweepSlash(backup)))
+		require.True(t, err == nil && p3ReadFile(t, base, backup) == "new" && s.hasPendingRemoval(sweepSlash(backup)) && journalEntryRestorePending(row, sweepSlash(backup)))
 	})
 }
 
 func requirePruneAdmissionFilesUnchanged(t *testing.T, fs afero.Fs, dest, backup string) {
 	t.Helper()
-	require.Equal(t, "organized", p3ReadFile(t, fs, dest))
-	require.Equal(t, "old backup", p3ReadFile(t, fs, backup))
-	require.Len(t, dirNames(t, fs, filepath.Dir(dest)), 2)
+	require.True(t, p3ReadFile(t, fs, dest) == "organized" && p3ReadFile(t, fs, backup) == "old backup" && len(dirNames(t, fs, filepath.Dir(dest))) == 2)
 	release, err := fsutil.AcquireReplacementBusy(fs, dest)
 	require.NoError(t, err)
 	release()
 }
 
 func TestPruneOperationBackupsAdmissionEdges(t *testing.T) {
-	t.Run("malformed candidate", func(t *testing.T) {
+	setup := func(t *testing.T, job, movie string) (afero.Fs, *p3OpRepo, string, string, *models.BatchFileOperation, *models.BatchFileOperation) {
 		fs, repo := afero.NewOsFs(), newP3OpRepo()
 		dest := filepath.Join(t.TempDir(), "poster.jpg")
 		backup := dest + ".dlbak." + p3HexA
 		mustWriteFile(t, fs, dest, "organized", 0644)
 		mustWriteFile(t, fs, backup, "old backup", 0644)
-		op := installedPruneCandidate(t, repo, "prune-malformed-admission", "PRUNE-MALFORMED", dest, backup)
+		op := installedPruneCandidate(t, repo, job, movie, dest, backup)
+		before, err := repo.FindByID(t.Context(), op.ID)
+		require.NoError(t, err)
+		return fs, repo, dest, backup, op, before
+	}
+	t.Run("malformed candidate", func(t *testing.T) {
+		fs, repo, dest, backup, op, _ := setup(t, "prune-malformed-admission", "PRUNE-MALFORMED")
 		candidate := *op
 		op.GeneratedFiles = `{"replacements":broken`
 		require.NoError(t, repo.Update(t.Context(), op))
@@ -332,14 +306,7 @@ func TestPruneOperationBackupsAdmissionEdges(t *testing.T) {
 		require.Equal(t, before, after)
 	})
 	t.Run("tx failure retries", func(t *testing.T) {
-		fs, base := afero.NewOsFs(), newP3OpRepo()
-		dest := filepath.Join(t.TempDir(), "poster.jpg")
-		backup := dest + ".dlbak." + p3HexA
-		mustWriteFile(t, fs, dest, "organized", 0644)
-		mustWriteFile(t, fs, backup, "old backup", 0644)
-		op := installedPruneCandidate(t, base, "prune-admission-tx", "PRUNE-TX", dest, backup)
-		before, err := base.FindByID(t.Context(), op.ID)
-		require.NoError(t, err)
+		fs, base, dest, backup, op, before := setup(t, "prune-admission-tx", "PRUNE-TX")
 		admissionErr := errors.New("prune Undo admission transaction unavailable")
 		repo := &w18TxFailRepo{p3OpRepo: base, fail: map[int]error{1: admissionErr}}
 		require.ErrorIs(t, NewReplacementSweeper(fs, repo).PruneOperationBackups(t.Context(), []models.BatchFileOperation{*op}), admissionErr)
@@ -349,12 +316,9 @@ func TestPruneOperationBackupsAdmissionEdges(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, before, after)
 		require.NoError(t, NewReplacementSweeper(fs, repo).PruneOperationBackups(t.Context(), []models.BatchFileOperation{*op}))
-		require.NoFileExists(t, backup)
-		require.Equal(t, "organized", p3ReadFile(t, fs, dest))
-		require.Empty(t, readReplacements(t, base, op.ID))
 		after, err = base.FindByID(t.Context(), op.ID)
-		require.NoError(t, err)
-		require.Equal(t, before.RevertStatus, after.RevertStatus)
+		require.True(t, err == nil && p3ReadFile(t, fs, dest) == "organized" && len(readReplacements(t, base, op.ID)) == 0 && before.RevertStatus == after.RevertStatus)
+		require.NoFileExists(t, backup)
 	})
 }
 
@@ -388,13 +352,9 @@ func TestW10RearmReplacementBackup_RegularFileUnchanged(t *testing.T) {
 	}
 	t.Cleanup(func() { restoreOpenReplacementSource = prev })
 	require.NoError(t, rearmReplacementBackup(fs, dest, backup, info))
-	require.Equal(t, dest, openedPath)
-	require.Same(t, fs, openedFs)
-	require.Equal(t, "current-bytes", p3ReadFile(t, fs, backup))
+	require.True(t, openedPath == dest && openedFs == fs && p3ReadFile(t, fs, backup) == "current-bytes")
 	rearmed, err := fs.Stat(backup)
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o640), rearmed.Mode().Perm())
-	require.True(t, rearmed.ModTime().Equal(modTime))
+	require.True(t, err == nil && rearmed.Mode().Perm() == 0o640 && rearmed.ModTime().Equal(modTime))
 	require.NoError(t, rearmReplacementBackup(fs, dest, backup+".1", nil))
 	require.Equal(t, "current-bytes", p3ReadFile(t, fs, backup+".1"))
 	require.NoError(t, rearmReplacementBackup(fs, "/out/W10-REARM/same", "/out/W10-REARM/same", info))
@@ -423,11 +383,8 @@ func TestPrimaryReplacementAndInstalledVerificationEdges(t *testing.T) {
 		fs, repo := afero.NewMemMapFs(), newP3OpRepo()
 		op := primaryReplacementOperation(t, fs, repo, false, false)
 		result, err := NewReverter(fs, repo).revertFile(t.Context(), op)
-		require.NoError(t, err)
-		require.Equal(t, models.RevertOutcomeFailed, result.Outcome)
-		stored, err := repo.FindByID(t.Context(), op.ID)
-		require.NoError(t, err)
-		require.Equal(t, models.RevertStatusApplied, stored.RevertStatus)
+		stored, ferr := repo.FindByID(t.Context(), op.ID)
+		require.True(t, err == nil && ferr == nil && result.Outcome == models.RevertOutcomeFailed && stored.RevertStatus == models.RevertStatusApplied)
 	})
 	t.Run("missing installed primary status err", func(t *testing.T) {
 		fs, baseRepo := afero.NewMemMapFs(), newP3OpRepo()
@@ -436,24 +393,20 @@ func TestPrimaryReplacementAndInstalledVerificationEdges(t *testing.T) {
 			return errors.New("status unavailable")
 		}}
 		result, err := NewReverter(fs, repo).revertFile(t.Context(), op)
-		require.Nil(t, result)
+		require.True(t, result == nil && p3ReadFile(t, fs, op.NewPath) == "prior")
 		require.ErrorContains(t, err, "status unavailable")
-		require.Equal(t, "prior", p3ReadFile(t, fs, op.NewPath))
 	})
 	t.Run("move back restore retryable", func(t *testing.T) {
 		fs, repo := afero.NewMemMapFs(), newP3OpRepo()
 		op := primaryReplacementOperation(t, fs, repo, true, false)
 		result, err := NewReverter(fs, repo).revertFile(t.Context(), op)
-		require.NoError(t, err)
-		require.Equal(t, models.RevertOutcomeFailed, result.Outcome)
-		require.Equal(t, "installed", p3ReadFile(t, fs, op.OriginalPath))
+		require.True(t, err == nil && result.Outcome == models.RevertOutcomeFailed && p3ReadFile(t, fs, op.OriginalPath) == "installed")
 	})
 	require.False(t, replacementJournalContainsDestination(&models.BatchFileOperation{GeneratedFiles: "{"}, "/dest"))
 	t.Run("read and close failures", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		mustWriteFile(t, base, "/dest", "installed", 0o644)
-		info, err := base.Stat("/dest")
-		require.NoError(t, err)
+		info, _ := base.Stat("/dest")
 		entry := models.ReplacementEntry{InstalledSize: info.Size(), InstalledSHA256: "unused"}
 		for _, closeFail := range []bool{false, true} {
 			sentinel := errors.New("io failed")
@@ -474,10 +427,9 @@ func TestPrimaryReplacementAndInstalledVerificationEdges(t *testing.T) {
 		require.NoError(t, os.WriteFile(target, []byte("target"), 0o644))
 		require.NoError(t, os.Symlink(target, link))
 		base := afero.NewOsFs()
-		info, err := os.Lstat(link)
-		require.NoError(t, err)
+		info, _ := os.Lstat(link)
 		entry := models.ReplacementEntry{InstalledSize: int64(len("target")), InstalledSHA256: sha256HexOf([]byte("target"))}
-		_, err = installedDestinationMatches(&hookFS{Fs: base}, link, info, entry)
+		_, err := installedDestinationMatches(&hookFS{Fs: base}, link, info, entry)
 		require.ErrorContains(t, err, "cannot read symlink")
 		sentinel := errors.New("readlink failed")
 		_, err = installedDestinationMatches(&hookLinkReaderFS{hookLstaterFS: hookLstaterFS{hookFS: hookFS{Fs: base}}, onReadlink: func(string) (string, error) { return "", sentinel }}, link, info, entry)
@@ -486,8 +438,7 @@ func TestPrimaryReplacementAndInstalledVerificationEdges(t *testing.T) {
 	t.Run("revert preserves journal when verify read fails", func(t *testing.T) {
 		f := newP3Fixture()
 		op, dest := f.addAppliedOp(t, "verify-fault", "VERIFY", false, "installed", p3Replacement{seq: 1, backupBytes: "prior"})
-		gf, err := models.ParseGeneratedFiles(op.GeneratedFiles)
-		require.NoError(t, err)
+		gf, _ := models.ParseGeneratedFiles(op.GeneratedFiles)
 		gf.Replacements[0].Installed, gf.Replacements[0].InstalledSize, gf.Replacements[0].InstalledSHA256 = true, int64(len("installed")), sha256HexOf([]byte("installed"))
 		op.GeneratedFiles = models.MarshalLedgerJSON(gf)
 		require.NoError(t, f.repo.Update(t.Context(), op))
@@ -498,9 +449,7 @@ func TestPrimaryReplacementAndInstalledVerificationEdges(t *testing.T) {
 			}
 			return f.fs.Open(name)
 		}}, f.repo).revertFile(t.Context(), op)
-		require.NoError(t, err)
-		require.Equal(t, models.RevertOutcomeFailed, result.Outcome)
+		require.True(t, err == nil && result.Outcome == models.RevertOutcomeFailed && p3ReadFile(t, f.fs, dest) == "installed")
 		require.Contains(t, result.Error, sentinel.Error())
-		require.Equal(t, "installed", p3ReadFile(t, f.fs, dest))
 	})
 }

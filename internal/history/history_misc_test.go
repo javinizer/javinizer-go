@@ -29,10 +29,7 @@ func TestIndependentDirectoryUndoPublishSuccessor(t *testing.T) {
 	root, base := t.TempDir(), afero.NewOsFs()
 	old, cur := filepath.Join(root, "incoming"), filepath.Join(root, "ABC-123")
 	mustWriteFile(t, base, filepath.Join(cur, "poster.jpg"), "owned poster", 0644)
-	info, err := base.Stat(cur)
-	require.NoError(t, err)
-	dev, ino, ok := fsutil.BoundObjectIdentity(base, cur, info)
-	require.True(t, ok)
+	_, dev, ino, _ := mustResidentProof(t, base, cur, false)
 	saved, swapped := old+".saved", false
 	fs := &hookLstaterFS{hookFS: hookFS{Fs: base, onRename: func(a, b string) error {
 		if err := base.Rename(a, b); err != nil {
@@ -59,9 +56,7 @@ func TestIndependentDirectoryUndoPublishSuccessor(t *testing.T) {
 		GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{PrimaryResident: true, DirectoryMove: &models.DirectoryMove{Original: old, Locations: []string{cur}, Device: dev, Inode: ino}, Delete: []string{filepath.Join(cur, "poster.jpg")}}),
 	})
 	result, err := NewReverter(fs, repo).RevertBatch(context.Background(), op.BatchJobID)
-	require.NoError(t, err)
-	t.Logf("Undo %+v", result)
-	require.True(t, swapped && result.Succeeded == 0 && p3ReadFile(t, base, filepath.Join(old, "poster.jpg")) == "foreign poster")
+	require.True(t, err == nil && swapped && result.Succeeded == 0 && p3ReadFile(t, base, filepath.Join(old, "poster.jpg")) == "foreign poster")
 }
 
 func TestIndependentResidentInterruptedDirectoryUndo(t *testing.T) {
@@ -71,12 +66,8 @@ func TestIndependentResidentInterruptedDirectoryUndo(t *testing.T) {
 			old, cur := filepath.Join(root, "incoming"), filepath.Join(root, "ABC-123")
 			mustWriteFile(t, base, filepath.Join(cur, "poster.jpg"), "owned poster", 0644)
 			mustWriteFile(t, base, filepath.Join(cur, "ABC-123.mp4"), "resident", 0644)
-			primary, err := statResidentTestIdentity(t, base, filepath.Join(cur, "ABC-123.mp4"))
-			require.NoError(t, err)
-			info, err := statResidentTestIdentity(t, base, cur)
-			require.NoError(t, err)
-			dev, ino, ok := fsutil.BoundObjectIdentity(base, cur, info)
-			require.True(t, ok)
+			primary, _, _, _ := mustResidentProof(t, base, filepath.Join(cur, "ABC-123.mp4"), false)
+			info, dev, ino, _ := mustResidentProof(t, base, cur, false)
 			tripped := false
 			fs := &hookLstaterFS{hookFS: hookFS{Fs: base, onRename: func(a, b string) error {
 				err := base.Rename(a, b)
@@ -99,10 +90,9 @@ func TestIndependentResidentInterruptedDirectoryUndo(t *testing.T) {
 				_, _ = NewReverter(fs, repo).RevertBatch(context.Background(), op.BatchJobID)
 			}()
 			require.True(t, tripped)
-			require.NoError(t, db.Close())
-			db = openTestSQLite(t, dsn)
+			db, repo = reopenResidentRepo(t, db, dsn)
 			defer db.Close()
-			result, err := NewReverter(base, database.NewBatchFileOperationRepository(db)).RevertBatch(context.Background(), op.BatchJobID)
+			result, err := NewReverter(base, repo).RevertBatch(context.Background(), op.BatchJobID)
 			require.True(t, err == nil && result.Succeeded == 1 && result.Failed == 0)
 			now, err := statResidentTestIdentity(t, base, old)
 			require.True(t, err == nil && sameResidentTestIdentity(info, now))
@@ -116,8 +106,7 @@ func TestIndependentResidentInterruptedDirectoryUndo(t *testing.T) {
 
 func requireSuccessfulCleanupFiles(t *testing.T, fs afero.Fs, entry models.ReplacementEntry) {
 	t.Helper()
-	require.Equal(t, "old synthetic metadata 0", p3ReadFile(t, fs, entry.Backup))
-	require.Equal(t, "new synthetic metadata", p3ReadFile(t, fs, entry.Destination))
+	require.True(t, p3ReadFile(t, fs, entry.Backup) == "old synthetic metadata 0" && p3ReadFile(t, fs, entry.Destination) == "new synthetic metadata")
 }
 
 func successCleanupFixture(t *testing.T, count int) (afero.Fs, *p3OpRepo, *models.BatchFileOperation, models.GeneratedFilesJSON) {
@@ -126,8 +115,7 @@ func successCleanupFixture(t *testing.T, count int) (afero.Fs, *p3OpRepo, *model
 	ledger := models.GeneratedFilesJSON{UndoRetention: &disabled, ApplyTerminal: &models.ApplyTerminal{Outcome: "success", Fingerprint: "synthetic-committed"}}
 	for i := range count {
 		dest := filepath.Join(dir, fmt.Sprintf("TEST-%d.nfo", i))
-		backup := dest + ".dlbak." + p3HexA
-		body := []byte(fmt.Sprintf("old synthetic metadata %d", i))
+		backup, body := dest+".dlbak."+p3HexA, []byte(fmt.Sprintf("old synthetic metadata %d", i))
 		mustWriteFile(t, fs, dest, "new synthetic metadata", 0644)
 		require.NoError(t, afero.WriteFile(fs, backup, body, 0644))
 		info, err := fs.Stat(backup)
@@ -185,7 +173,8 @@ func TestSuccessfulCleanupSafetyReadFailureRetainsPendingIntent(t *testing.T) {
 					require.ErrorAs(t, err, &syntaxErr)
 				}
 				current, err := base.FindByID(t.Context(), row.ID)
-				require.True(t, err == nil && reads == readAt && *row == *current)
+				require.True(t, err == nil && reads == readAt)
+				require.Equal(t, row, current)
 				requireSuccessfulCleanupFiles(t, fs, ledger.Replacements[0])
 			})
 		}
@@ -235,7 +224,8 @@ func TestSuccessfulCleanupSafetyAdmissionAndPending(t *testing.T) {
 				require.ErrorContains(t, err, wantError)
 			}
 			current, err := base.FindByID(t.Context(), row.ID)
-			require.True(t, err == nil && *row == *current)
+			require.NoError(t, err)
+			require.Equal(t, row, current)
 			requireSuccessfulCleanupFiles(t, fs, original)
 		})
 	}
@@ -381,34 +371,30 @@ func (f *undoAdmissionNoMutationFS) refuse(action, path string) error {
 	f.mutations = append(f.mutations, action+":"+path)
 	return os.ErrPermission
 }
-func (f *undoAdmissionNoMutationFS) Create(path string) (afero.File, error) {
-	return nil, f.refuse("create", path)
+func (f *undoAdmissionNoMutationFS) Create(p string) (afero.File, error) {
+	return nil, f.refuse("create", p)
 }
-func (f *undoAdmissionNoMutationFS) OpenFile(path string, flag int, mode os.FileMode) (afero.File, error) {
+func (f *undoAdmissionNoMutationFS) OpenFile(p string, flag int, m os.FileMode) (afero.File, error) {
 	if flag&(os.O_WRONLY|os.O_RDWR|os.O_APPEND|os.O_CREATE|os.O_TRUNC) != 0 {
-		return nil, f.refuse("open-write", path)
+		return nil, f.refuse("open-write", p)
 	}
-	return f.Fs.OpenFile(path, flag, mode)
+	return f.Fs.OpenFile(p, flag, m)
 }
-func (f *undoAdmissionNoMutationFS) Mkdir(path string, _ os.FileMode) error {
-	return f.refuse("mkdir", path)
+func (f *undoAdmissionNoMutationFS) Mkdir(p string, _ os.FileMode) error {
+	return f.refuse("mkdir", p)
 }
-func (f *undoAdmissionNoMutationFS) MkdirAll(path string, _ os.FileMode) error {
-	return f.refuse("mkdir-all", path)
+func (f *undoAdmissionNoMutationFS) MkdirAll(p string, _ os.FileMode) error {
+	return f.refuse("mkdir-all", p)
 }
-func (f *undoAdmissionNoMutationFS) Remove(path string) error    { return f.refuse("remove", path) }
-func (f *undoAdmissionNoMutationFS) RemoveAll(path string) error { return f.refuse("remove-all", path) }
-func (f *undoAdmissionNoMutationFS) Rename(from, to string) error {
-	return f.refuse("rename", from+"->"+to)
+func (f *undoAdmissionNoMutationFS) Remove(p string) error    { return f.refuse("remove", p) }
+func (f *undoAdmissionNoMutationFS) RemoveAll(p string) error { return f.refuse("remove-all", p) }
+func (f *undoAdmissionNoMutationFS) Rename(a, b string) error { return f.refuse("rename", a+"->"+b) }
+func (f *undoAdmissionNoMutationFS) Chmod(p string, _ os.FileMode) error {
+	return f.refuse("chmod", p)
 }
-func (f *undoAdmissionNoMutationFS) Chmod(path string, _ os.FileMode) error {
-	return f.refuse("chmod", path)
-}
-func (f *undoAdmissionNoMutationFS) Chown(path string, _, _ int) error {
-	return f.refuse("chown", path)
-}
-func (f *undoAdmissionNoMutationFS) Chtimes(path string, _, _ time.Time) error {
-	return f.refuse("chtimes", path)
+func (f *undoAdmissionNoMutationFS) Chown(p string, _, _ int) error { return f.refuse("chown", p) }
+func (f *undoAdmissionNoMutationFS) Chtimes(p string, _, _ time.Time) error {
+	return f.refuse("chtimes", p)
 }
 
 func undoAdmissionTree(t *testing.T, fs afero.Fs) map[string]string {

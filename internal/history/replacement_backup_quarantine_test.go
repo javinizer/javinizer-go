@@ -93,11 +93,9 @@ func TestRestoreReplacementJournalW32_PendingCleanPresenceDivergenceRestoresBack
 	})
 	_, err := NewReverter(newW32DestPresenceGateFS(base, dest, errors.New("dest lookup wedged post-quarantine")), repo).restoreReplacementJournal(context.Background(), op)
 	require.ErrorContains(t, err, "diverged after the backup was quarantined")
-	require.Equal(t, "original poster", p3ReadFile(t, base, backup))
-	require.Equal(t, "certified restored bytes", p3ReadFile(t, base, dest))
+	require.True(t, p3ReadFile(t, base, backup) == "original poster" && p3ReadFile(t, base, dest) == "certified restored bytes")
 	entries := readReplacements(t, repo, op.ID)
-	require.Len(t, entries, 1)
-	require.True(t, entries[0].RestorePending)
+	require.True(t, len(entries) == 1 && entries[0].RestorePending)
 	require.Empty(t, w26DirQuarNames(t, base, "/dst/W32P"))
 }
 
@@ -108,13 +106,9 @@ func TestSweepW32_PostQuarantineDivergenceLegs(t *testing.T) {
 		op, dest, backup := w25SweepCrashOpInDir(t, fs, repo, t.TempDir(), "W32B", []byte("original bytes"), "stamped")
 		w32ScriptRestoredDestSeam(t, true, false)
 		healed, err := NewReplacementSweeper(fs, repo).Sweep(ctx)
-		require.NoError(t, err)
-		require.Zero(t, healed)
-		require.Equal(t, "original bytes", p3ReadFile(t, fs, backup))
-		require.Equal(t, "original bytes", p3ReadFile(t, fs, dest))
+		require.True(t, err == nil && healed == 0 && p3ReadFile(t, fs, backup) == "original bytes" && p3ReadFile(t, fs, dest) == "original bytes")
 		entries := readReplacements(t, repo, op.ID)
-		require.Len(t, entries, 1)
-		require.False(t, entries[0].RestorePending)
+		require.True(t, len(entries) == 1 && !entries[0].RestorePending)
 		require.Empty(t, w26DirQuarNames(t, fs, filepath.Dir(backup)))
 	})
 	t.Run("already-consumed", func(t *testing.T) {
@@ -129,8 +123,7 @@ func TestSweepW32_PostQuarantineDivergenceLegs(t *testing.T) {
 		require.NoError(t, err)
 		w32ScriptRestoredDestSeam(t, true, false)
 		require.Zero(t, NewReplacementSweeper(base, repo).sweepOne(ctx, &replacementLedgerIndex{journaled: map[string]*models.BatchFileOperation{sweepSlash(backup): row}}, "/out/W32R", info))
-		require.Equal(t, "old", p3ReadFile(t, base, backup))
-		require.Equal(t, "old", p3ReadFile(t, base, dest))
+		require.True(t, p3ReadFile(t, base, backup) == "old" && p3ReadFile(t, base, dest) == "old")
 		require.Empty(t, w26DirQuarNames(t, base, "/out/W32R"))
 	})
 	for _, durable := range []bool{false, true} {
@@ -150,8 +143,7 @@ func TestSweepW32_PostQuarantineDivergenceLegs(t *testing.T) {
 			require.Equal(t, "old", p3ReadFile(t, base, backup))
 			if durable {
 				entries := readReplacements(t, repo, op.ID)
-				require.Len(t, entries, 1)
-				require.True(t, entries[0].RestorePending)
+				require.True(t, len(entries) == 1 && entries[0].RestorePending)
 			} else {
 				require.Equal(t, "old", p3ReadFile(t, base, dest))
 			}
@@ -172,10 +164,8 @@ func TestSweepW32_PostQuarantineDivergenceLegs(t *testing.T) {
 		sweeper := NewReplacementSweeper(fs, repo)
 		require.False(t, sweeper.retryPendingRemoval(ctx, op.ID, backup, dest, sweepSlash(backup)))
 		entries := readReplacements(t, baseRepo, op.ID)
-		require.Len(t, entries, 1)
-		require.True(t, entries[0].RestorePending && entries[0].PendingKind() == models.RestorePendingKindClean)
 		kind, ok := sweeper.pendingRemovalKind(sweepSlash(backup))
-		require.True(t, ok && kind == models.RestorePendingKindRearmRefused)
+		require.True(t, len(entries) == 1 && entries[0].RestorePending && entries[0].PendingKind() == models.RestorePendingKindClean && ok && kind == models.RestorePendingKindRearmRefused)
 		statOrMissing(t, base, backup, false)
 		repo.fail = nil
 		require.True(t, sweeper.retryPendingRemoval(ctx, op.ID, backup, dest, sweepSlash(backup)))

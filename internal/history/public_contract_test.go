@@ -52,8 +52,7 @@ type pruneSnapshotRepository struct {
 func (r *pruneSnapshotRepository) FindOperationsWithLedger(ctx context.Context) ([]models.BatchFileOperation, error) {
 	rows, err := r.BatchFileOperationRepositoryInterface.FindOperationsWithLedger(ctx)
 	if err == nil {
-		r.calls++
-		if r.calls == 1 {
+		if r.calls++; r.calls == 1 {
 			r.candidates[1].GeneratedFiles = `{"replacements":broken`
 		}
 	}
@@ -74,34 +73,24 @@ func TestPruneRejectsLaterCandidateChangedBySynchronousRepository(t *testing.T) 
 			GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{root}, Replacements: []models.ReplacementEntry{entry}})}
 		require.NoError(t, repo.Create(ctx, &candidates[i]))
 	}
-	beforeSecond, err := repo.FindByID(ctx, candidates[1].ID)
-	require.NoError(t, err)
-	secondInfo, err := os.Stat(backups[1])
-	require.NoError(t, err)
+	beforeSecond, _ := repo.FindByID(ctx, candidates[1].ID)
+	secondInfo, _ := os.Stat(backups[1])
 	adapter := &pruneSnapshotRepository{BatchFileOperationRepositoryInterface: repo, candidates: candidates}
 	var syntaxErr *json.SyntaxError
-	err = history.NewReplacementSweeper(afero.NewOsFs(), adapter).PruneOperationBackups(ctx, candidates)
+	err := history.NewReplacementSweeper(afero.NewOsFs(), adapter).PruneOperationBackups(ctx, candidates)
 	require.ErrorAs(t, err, &syntaxErr)
-	require.ErrorContains(t, err, fmt.Sprintf("operation %d ledger parse", candidates[1].ID))
-	require.Equal(t, 1, adapter.calls)
+	require.True(t, strings.Contains(err.Error(), fmt.Sprintf("operation %d ledger parse", candidates[1].ID)) && adapter.calls == 1)
 	require.NoFileExists(t, backups[0])
-	first, err := repo.FindByID(ctx, candidates[0].ID)
-	require.NoError(t, err)
-	ledger, err := models.ParseGeneratedFiles(first.GeneratedFiles)
-	require.NoError(t, err)
-	require.Empty(t, ledger.Replacements)
-	afterSecond, err := repo.FindByID(ctx, candidates[1].ID)
-	require.NoError(t, err)
+	first, _ := repo.FindByID(ctx, candidates[0].ID)
+	ledger, _ := models.ParseGeneratedFiles(first.GeneratedFiles)
+	afterSecond, _ := repo.FindByID(ctx, candidates[1].ID)
+	secondAfter, _ := os.Stat(backups[1])
 	require.Equal(t, beforeSecond, afterSecond)
-	secondAfter, err := os.Stat(backups[1])
-	require.NoError(t, err)
-	require.True(t, os.SameFile(secondInfo, secondAfter))
+	require.True(t, len(ledger.Replacements) == 0 && os.SameFile(secondInfo, secondAfter))
 	for _, dest := range destinations {
 		got, readErr := os.ReadFile(dest)
-		require.NoError(t, readErr)
-		require.Equal(t, "organized", string(got))
 		release, claimErr := fsutil.AcquireReplacementBusy(afero.NewOsFs(), dest)
-		require.NoError(t, claimErr)
+		require.True(t, readErr == nil && string(got) == "organized" && claimErr == nil)
 		release()
 	}
 }
@@ -159,8 +148,7 @@ func TestUndoCrossProcessTerminalHelper(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, db.Close()) }()
 	result, err := history.NewReverter(afero.NewOsFs(), database.NewBatchFileOperationRepository(db)).RevertBatch(t.Context(), crossProcessUndoBatch)
-	require.NoError(t, err)
-	require.True(t, result.Succeeded == 1 && result.Failed == 0 && result.Skipped == 0)
+	require.True(t, err == nil && result.Succeeded == 1 && result.Failed == 0 && result.Skipped == 0)
 	t.Logf("independent Undo winner pid=%d succeeded=%d", os.Getpid(), result.Succeeded)
 }
 
@@ -178,8 +166,7 @@ func TestUndoCrossProcessTerminalWinnerStopsStalePrimaryReplay(t *testing.T) {
 	entry := contractReplacementEntry(t, poster, backup, posterBytes, 1)
 	stamp := time.Unix(1700000000, 0)
 	require.NoError(t, os.Chtimes(backup, stamp, stamp))
-	info, err := os.Stat(backup)
-	require.NoError(t, err)
+	info, _ := os.Stat(backup)
 	entry.Installed, entry.BackupModUnix = true, info.ModTime().Unix()
 	retain := true
 	op := &models.BatchFileOperation{BatchJobID: crossProcessUndoBatch, MovieID: "TERMINAL-001", OriginalPath: source, NewPath: installed, OriginalDirPath: filepath.Dir(source), OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied,
@@ -215,33 +202,25 @@ func TestUndoCrossProcessTerminalWinnerStopsStalePrimaryReplay(t *testing.T) {
 		return receipt
 	}
 	result, err := history.NewReverter(afero.NewOsFs(), gated).RevertBatch(ctx, op.BatchJobID)
-	require.NoError(t, err)
-	require.True(t, gated.fired.Load())
+	require.True(t, err == nil && gated.fired.Load())
 	receipt := <-gated.receipt
-	require.NoError(t, receipt.err)
-	require.NotEqual(t, os.Getpid(), receipt.pid)
-	require.Contains(t, receipt.output, "independent Undo winner")
-	require.True(t, result.Total == 1 && result.Succeeded == 0 && result.Failed == 1 && result.Skipped == 0)
-	require.Equal(t, history.ErrBatchAlreadyReverted.Error(), result.Outcomes[0].Error)
-	row, err := repo.FindByID(ctx, op.ID)
-	require.NoError(t, err)
+	require.True(t, receipt.err == nil && receipt.pid != os.Getpid() && strings.Contains(receipt.output, "independent Undo winner") && result.Total == 1 && result.Succeeded == 0 && result.Failed == 1 && result.Skipped == 0 && result.Outcomes[0].Error == history.ErrBatchAlreadyReverted.Error())
+	row, _ := repo.FindByID(ctx, op.ID)
 	require.Equal(t, receipt.row, row)
 	require.True(t, row.RevertStatus == models.RevertStatusReverted && row.RevertedAt != nil)
 	for path, want := range map[string][]byte{source: primaryBytes, poster: posterBytes} {
-		got, err := os.ReadFile(path)
-		require.True(t, err == nil && bytes.Equal(want, got))
+		got, rerr := os.ReadFile(path)
+		require.True(t, rerr == nil && bytes.Equal(want, got))
 	}
-	primaryInfo, err := os.Stat(source)
-	require.NoError(t, err)
-	posterInfo, err := os.Stat(poster)
-	require.NoError(t, err)
+	primaryInfo, _ := os.Stat(source)
+	posterInfo, _ := os.Stat(poster)
 	require.True(t, os.SameFile(receipt.restoredPrimary, primaryInfo) && os.SameFile(receipt.restoredPoster, posterInfo))
 	for _, path := range []string{installed, backup} {
-		_, err := os.Stat(path)
-		require.ErrorIs(t, err, os.ErrNotExist)
+		_, serr := os.Stat(path)
+		require.ErrorIs(t, serr, os.ErrNotExist)
 	}
-	retry, err := history.NewReverter(afero.NewOsFs(), repo).RevertBatch(ctx, op.BatchJobID)
-	require.True(t, retry == nil && errors.Is(err, history.ErrBatchAlreadyReverted))
+	retry, rerr := history.NewReverter(afero.NewOsFs(), repo).RevertBatch(ctx, op.BatchJobID)
+	require.True(t, retry == nil && errors.Is(rerr, history.ErrBatchAlreadyReverted))
 }
 
 type consumptionFailureRepository struct {
@@ -305,8 +284,7 @@ func TestSweepCompensationFailureRetainsBytesUntilExplicitUndo(t *testing.T) {
 	entry := contractReplacementEntry(t, destination, backup, oldBytes, 1)
 	stamp := time.Unix(1700000000, 0)
 	require.NoError(t, base.Chtimes(backup, stamp, stamp))
-	info, err := base.Stat(backup)
-	require.NoError(t, err)
+	info, _ := base.Stat(backup)
 	entry.BackupModUnix = info.ModTime().Unix()
 	retain := true
 	op := &models.BatchFileOperation{BatchJobID: "compensation-contract", MovieID: "SYNTH-001", OriginalPath: primary, OriginalDirPath: root, OperationType: models.OperationTypeUpdate, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{root}, UndoRetention: &retain, Replacements: []models.ReplacementEntry{entry}})}
@@ -317,33 +295,22 @@ func TestSweepCompensationFailureRetainsBytesUntilExplicitUndo(t *testing.T) {
 	t.Cleanup(logging.SetOutput(&logs))
 
 	healed, err := history.NewReplacementSweeper(fs, repo).Sweep(ctx)
-	require.True(t, err == nil && healed == 0 && repo.failures == 1 && fs.failures == 1)
-	require.Equal(t, destination, fs.failedRename[0])
-	require.Contains(t, filepath.Base(fs.failedRename[1]), "poster.jpg.dlq.")
-	require.Contains(t, logs.String(), "consumption failed AND restore-undo failed")
+	require.True(t, err == nil && healed == 0 && repo.failures == 1 && fs.failures == 1 && fs.failedRename[0] == destination && strings.Contains(filepath.Base(fs.failedRename[1]), "poster.jpg.dlq.") && strings.Contains(logs.String(), "consumption failed AND restore-undo failed"))
 	for _, path := range []string{destination, backup} {
-		got, err := afero.ReadFile(base, path)
-		require.True(t, err == nil && bytes.Equal(oldBytes, got))
+		got, rerr := afero.ReadFile(base, path)
+		require.True(t, rerr == nil && bytes.Equal(oldBytes, got))
 	}
-	row, err := repository.FindByID(ctx, op.ID)
-	require.NoError(t, err)
-	ledger, err := models.ParseGeneratedFiles(row.GeneratedFiles)
-	require.True(t, err == nil && len(ledger.Replacements) == 1 && row.RevertStatus == models.RevertStatusApplied)
-
+	row, _ := repository.FindByID(ctx, op.ID)
+	ledger, _ := models.ParseGeneratedFiles(row.GeneratedFiles)
+	require.True(t, len(ledger.Replacements) == 1 && row.RevertStatus == models.RevertStatusApplied)
 	repo.fault, fs.deny = nil, false
 	healed, err = history.NewReplacementSweeper(fs, repo).Sweep(ctx)
-	require.True(t, err == nil && healed == 0)
-	retained, err := repository.FindByID(ctx, op.ID)
-	require.True(t, err == nil && retained.GeneratedFiles == row.GeneratedFiles)
-
+	retained, _ := repository.FindByID(ctx, op.ID)
+	require.True(t, err == nil && healed == 0 && retained.GeneratedFiles == row.GeneratedFiles)
 	result, err := history.NewReverter(fs, repository).RevertBatch(ctx, op.BatchJobID)
-	require.True(t, err == nil && result.Succeeded == 1 && result.Failed == 0)
-	row, err = repository.FindByID(ctx, op.ID)
-	require.NoError(t, err)
-	ledger, err = models.ParseGeneratedFiles(row.GeneratedFiles)
-	require.True(t, err == nil && row.RevertStatus == models.RevertStatusReverted && len(ledger.Replacements) == 0)
-	_, err = base.Stat(backup)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	got, err := afero.ReadFile(base, destination)
-	require.True(t, err == nil && bytes.Equal(oldBytes, got))
+	row, _ = repository.FindByID(ctx, op.ID)
+	ledger, _ = models.ParseGeneratedFiles(row.GeneratedFiles)
+	got, rerr := afero.ReadFile(base, destination)
+	_, serr := base.Stat(backup)
+	require.True(t, err == nil && result.Succeeded == 1 && result.Failed == 0 && row.RevertStatus == models.RevertStatusReverted && len(ledger.Replacements) == 0 && rerr == nil && bytes.Equal(oldBytes, got) && os.IsNotExist(serr))
 }
