@@ -56,6 +56,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
+func ptr[T any](v T) *T { return &v }
+
 func newCoreDB(t *testing.T, dsn string) *database.DB {
 	t.Helper()
 	db, err := database.New(&database.Config{Type: "sqlite", DSN: dsn, LogLevel: "silent"})
@@ -80,6 +82,12 @@ func newRT(cfg *config.Config) *APIRuntime {
 	return rt
 }
 
+func newMemCfg() *config.Config {
+	c := config.DefaultConfig(nil, nil)
+	c.Database.DSN, c.System.VersionCheckEnabled = ":memory:", false
+	return c
+}
+
 func awaitCh[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
 	select {
@@ -98,6 +106,15 @@ func requireClosed(t *testing.T, ch <-chan struct{}, msg string) {
 	case <-ch:
 	default:
 		t.Fatal(msg)
+	}
+}
+
+func requireBlocks(t *testing.T, ch <-chan struct{}, msg string) {
+	t.Helper()
+	select {
+	case <-ch:
+		t.Fatal(msg)
+	case <-time.After(40 * time.Millisecond):
 	}
 }
 
@@ -131,6 +148,21 @@ func pv(fs afero.Fs, allow, deny []string) *PathValidator {
 	return NewPathValidatorWithUNC(fs, allow, deny, false, nil)
 }
 
+func statErrFs(err error) afero.Fs {
+	return &statHookFs{Fs: afero.NewOsFs(), fn: func(string) (os.FileInfo, error) { return nil, err }}
+}
+
+func mkOpenHook(base afero.Fs, target string) *openHookFs {
+	return &openHookFs{Fs: base, target: target, entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+func mkSweepRepo(root string) *sweepRepo {
+	return &sweepRepo{
+		rows:    []models.BatchFileOperation{{ID: 1, GeneratedFiles: `{"roots":["` + root + `"]}`, RevertStatus: models.RevertStatusApplied}},
+		ctxSeen: make(chan context.Context, 1),
+	}
+}
+
 func writeJPEG(t *testing.T, fs afero.Fs, path string, w, h int) {
 	t.Helper()
 	require.NoError(t, fs.MkdirAll(filepath.Dir(path), 0755))
@@ -140,21 +172,23 @@ func writeJPEG(t *testing.T, fs afero.Fs, path string, w, h int) {
 	require.NoError(t, jpeg.Encode(f, image.NewRGBA(image.Rect(0, 0, w, h)), &jpeg.Options{Quality: 90}))
 }
 
+func goReload(t *testing.T, wg *sync.WaitGroup, rt *APIRuntime, cfg *config.Config) <-chan struct{} {
+	t.Helper()
+	done := make(chan struct{})
+	wg.Go(func() { rt.ReplaceReloadable(cfg, scraperutil.NewScraperRegistry()); close(done) })
+	awaitReloadWriter(t, rt)
+	return done
+}
+
 type mockAuth struct {
+	commandutil.AuthProvider
 	initialized bool
 	username    string
 }
 
-func (m *mockAuth) SessionTTL() time.Duration                             { return 24 * time.Hour }
-func (m *mockAuth) PersistentSessionTTL() time.Duration                   { return 30 * 24 * time.Hour }
-func (m *mockAuth) IsInitialized() bool                                   { return m.initialized }
-func (m *mockAuth) AuthenticateSession(string) (string, error)            { return m.username, nil }
-func (m *mockAuth) Setup(u, _ string) error                               { m.username, m.initialized = u, true; return nil }
-func (m *mockAuth) Login(string, string, bool) (string, error)            { return "session-id", nil }
-func (m *mockAuth) Logout(string)                                         {}
-func (m *mockAuth) ValidateToken(context.Context, string) (string, error) { return "token-id", nil }
-func (m *mockAuth) UpdateTokenLastUsed(context.Context, string) error     { return nil }
-func (m *mockAuth) GetEnv(key string) string                              { return os.Getenv(key) }
+func (m *mockAuth) SessionTTL() time.Duration { return 24 * time.Hour }
+func (m *mockAuth) IsInitialized() bool       { return m.initialized }
+func (m *mockAuth) Setup(u, _ string) error   { m.username, m.initialized = u, true; return nil }
 
 type roundTripFn func(*http.Request) (*http.Response, error)
 
@@ -255,6 +289,7 @@ func (s stubProxyResolver) ResolveDownloadProxyForHost(host string) (*models.Pro
 }
 
 type stubResolverScraper struct {
+	models.Scraper
 	stubProxyResolver
 	name string
 }
@@ -265,31 +300,12 @@ func (s *stubResolverScraper) Config() *models.ScraperSettings {
 	return &models.ScraperSettings{Enabled: true}
 }
 func (s *stubResolverScraper) Close() error { return nil }
-func (s *stubResolverScraper) Search(context.Context, string) (*models.ScraperResult, error) {
-	return nil, nil
-}
-func (s *stubResolverScraper) GetURL(context.Context, string) (string, error) { return "", nil }
 
 type countingDumpLookup struct {
 	models.R18DevDumpLookup
 	closes atomic.Int32
 }
 
-func (c *countingDumpLookup) LookupByDVDID(context.Context, string) (string, error) {
-	return "", models.ErrDumpMiss
-}
-func (c *countingDumpLookup) LookupByContentID(context.Context, string) (string, error) {
-	return "", models.ErrDumpMiss
-}
-func (c *countingDumpLookup) MatchByDisplayID(context.Context, string) ([]models.DumpMatch, error) {
-	return nil, models.ErrDumpMiss
-}
-func (c *countingDumpLookup) LookupMovie(context.Context, string) (*models.DumpMovie, error) {
-	return nil, models.ErrDumpMiss
-}
-func (c *countingDumpLookup) Stats(context.Context) (models.DumpStats, error) {
-	return models.DumpStats{}, nil
-}
 func (c *countingDumpLookup) Close() error { c.closes.Add(1); return nil }
 
 type lifecycleJobStore struct {
@@ -372,8 +388,7 @@ func TestAPIDeps_BasicsAndRuntime(t *testing.T) {
 	assert.Equal(t, rs, rt.GetRuntime())
 	assert.NotNil(t, rt.NewMatcher())
 	assert.NotNil(t, rt.GetPosterManager())
-	auth := &mockAuth{}
-	deps.Auth = auth
+	deps.Auth = &mockAuth{}
 	assert.Equal(t, 24*time.Hour, deps.Auth.SessionTTL())
 	assert.False(t, deps.Auth.IsInitialized())
 	require.NoError(t, deps.Auth.Setup("u", "p"))
@@ -395,13 +410,9 @@ func TestAPIDeps_BasicsAndRuntime(t *testing.T) {
 		Logging:     config.LoggingConfig{Level: "debug"},
 		Database:    config.DatabaseConfig{DSN: "data/javinizer.db", LogLevel: "warn"},
 	})
-	assert.Equal(t, "0.0.0.0", res.Host)
-	assert.Equal(t, 8080, res.Port)
-	assert.Equal(t, 100, res.MaxFilesPerScan)
+	assert.True(t, res.Host == "0.0.0.0" && res.Port == 8080 && res.MaxFilesPerScan == 100 && res.WorkerTimeout == 120*time.Second && res.DatabaseDSN == "data/javinizer.db")
 	assert.True(t, res.AllowUNC && res.ForceSecureCookies && res.NFOEnabled && res.NFOPerFile && res.AllowRevert && res.RegexEnabled && res.VersionCheckEnabled)
 	assert.Equal(t, string(operationmode.OperationModeOrganize), res.OperationMode)
-	assert.Equal(t, 120*time.Second, res.WorkerTimeout)
-	assert.Equal(t, "data/javinizer.db", res.DatabaseDSN)
 
 	cfg1, cfg2 := newCfg("host1", 1111, 10), newCfg("host2", 2222, 20)
 	rtC := newRT(cfg1)
@@ -425,8 +436,7 @@ func TestAPIDeps_BasicsAndRuntime(t *testing.T) {
 	wg.Wait()
 
 	rtBG := NewAPIRuntime(&APIDeps{})
-	assert.Nil(t, rtBG.GetRuntime())
-	assert.True(t, rtBG.WaitBackgroundTasks(time.Second))
+	assert.True(t, rtBG.GetRuntime() == nil && rtBG.WaitBackgroundTasks(time.Second))
 	done := rtBG.TrackBackgroundTask()
 	require.NotNil(t, rtBG.GetRuntime())
 	assert.False(t, rtBG.WaitBackgroundTasks(50*time.Millisecond))
@@ -467,8 +477,7 @@ func TestAPIDeps_BasicsAndRuntime(t *testing.T) {
 	assert.NotPanics(t, st.Shutdown)
 	require.NotNil(t, st.ResetWebSocketHub())
 	st.Shutdown()
-	assert.Nil(t, st.wsHubCancel)
-	assert.Nil(t, st.wsHubShutdown)
+	assert.True(t, st.wsHubCancel == nil && st.wsHubShutdown == nil)
 	hub := ws.NewHub()
 	st.SetWebSocketHubForTesting(hub)
 	assert.Equal(t, hub, st.WebSocketHub())
@@ -495,8 +504,7 @@ func TestAPIDeps_BasicsAndRuntime(t *testing.T) {
 	stuck.wsHubCancel, stuck.wsHubShutdown = func() { cancelled = true }, make(chan struct{})
 	start := time.Now()
 	stuck.Shutdown()
-	require.True(t, cancelled && stuck.wsHubCancel == nil)
-	require.GreaterOrEqual(t, time.Since(start), 450*time.Millisecond)
+	require.True(t, cancelled && stuck.wsHubCancel == nil && time.Since(start) >= 450*time.Millisecond)
 	stuck.Shutdown()
 }
 
@@ -532,9 +540,7 @@ func TestWorkflowFactory_BootstrapAndReload(t *testing.T) {
 	bad.Matching.RegexEnabled, bad.Matching.RegexPattern = true, "["
 	rtBad := NewAPIRuntime(&APIDeps{})
 	rtBad.ReplaceReloadable(bad, scraperutil.NewScraperRegistry())
-	require.Nil(t, rtBad.GetWorkflow())
-	require.Nil(t, rtBad.NewMatcher())
-	require.Nil(t, rtBad.GetPosterGen())
+	require.True(t, rtBad.GetWorkflow() == nil && rtBad.NewMatcher() == nil && rtBad.GetPosterGen() == nil)
 	_, err = rtBad.GetBatchWorkflow("job")
 	require.ErrorContains(t, err, "workflow factory not available")
 	_, err = rtBad.Snapshot().ScanOnlyWorkflow()
@@ -556,8 +562,7 @@ func TestWorkflowFactory_BootstrapAndReload(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ABC-123.mp4"), []byte("x"), 0o600))
 	sr, err := scan.ScanAndMatch(t.Context(), workflow.ScanAndMatchCmd{Directory: dir})
 	require.NoError(t, err)
-	require.Len(t, sr.Files, 1)
-	require.Equal(t, "ABC-123", sr.Files[0].MovieID)
+	require.True(t, len(sr.Files) == 1 && sr.Files[0].MovieID == "ABC-123")
 
 	st, calls := NewRuntimeState(), 0
 	for range 2 {
@@ -569,13 +574,13 @@ func TestWorkflowFactory_BootstrapAndReload(t *testing.T) {
 	require.ErrorContains(t, err, "config cannot be nil")
 	_, _, err = BootstrapAPI(nil, "", nil)
 	require.ErrorContains(t, err, "config cannot be nil")
-	badDB := config.DefaultConfig(nil, nil)
-	badDB.Database.Type, badDB.Database.DSN = "unsupported", ":memory:"
+	badDB := newMemCfg()
+	badDB.Database.Type = "unsupported"
 	_, _, err = BootstrapAPIWithOpts(badDB, "", nil, &commandutil.DependenciesOptions{})
 	require.ErrorContains(t, err, "failed to initialize database")
 	for _, injected := range []bool{false, true} {
-		bc := config.DefaultConfig(nil, nil)
-		bc.Database.DSN, bc.System.TempDir, bc.System.VersionCheckEnabled = ":memory:", t.TempDir(), false
+		bc := newMemCfg()
+		bc.System.TempDir = t.TempDir()
 		var opts *commandutil.DependenciesOptions
 		reg := scraperutil.NewScraperRegistry()
 		if injected {
@@ -588,8 +593,7 @@ func TestWorkflowFactory_BootstrapAndReload(t *testing.T) {
 		if injected {
 			require.Same(t, reg, deps.CoreDeps.GetRegistry())
 		}
-		require.Nil(t, brt.updateCheckerDone)
-		require.NotNil(t, brt.OfflineNameSync())
+		require.True(t, brt.updateCheckerDone == nil && brt.OfflineNameSync() != nil)
 	}
 	_, err = HashProxyConfig(make(chan int))
 	require.ErrorContains(t, err, "hash proxy config")
@@ -666,11 +670,7 @@ func TestHotReload_RacesAndLocks(t *testing.T) {
 	assert.EqualError(t, rt3.ReloadConfigLocked(nil), "ReloadConfig: config is nil")
 	snapDone := make(chan struct{})
 	go func() { _ = rt3.Snapshot(); close(snapDone) }()
-	select {
-	case <-snapDone:
-		t.Fatal("Snapshot should block while LockReload held")
-	case <-time.After(40 * time.Millisecond):
-	}
+	requireBlocks(t, snapDone, "Snapshot should block while LockReload held")
 	unlock()
 	<-snapDone
 
@@ -702,8 +702,8 @@ func TestBootstrapAPIDeps_EventErrorAndCandidatePrune(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"tag_name":"v9.9.9","prerelease":false}`)), Request: req}, nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = orig; assert.Equal(t, int32(1), calls.Load()) })
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN, cfg.System.VersionCheckEnabled, cfg.System.VersionCheckIntervalHours = ":memory:", true, 24
+	cfg := newMemCfg()
+	cfg.System.VersionCheckEnabled, cfg.System.VersionCheckIntervalHours = true, 24
 	cd, err := commandutil.NewDependencies(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = cd.Close() })
@@ -715,8 +715,8 @@ func TestBootstrapAPIDeps_EventErrorAndCandidatePrune(t *testing.T) {
 	assert.Equal(t, int64(1), failed)
 
 	for _, drop := range []bool{false, true} {
-		cc := config.DefaultConfig(nil, nil)
-		cc.Database.DSN, cc.System.VersionCheckEnabled, cc.System.ImageCacheEnabled, cc.Metadata.ActressDatabase.CandidateRetentionDays = ":memory:", false, false, 30
+		cc := newMemCfg()
+		cc.System.ImageCacheEnabled, cc.Metadata.ActressDatabase.CandidateRetentionDays = false, 30
 		cd2, err := commandutil.NewDependencies(cc)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = cd2.Close() })
@@ -814,8 +814,7 @@ func TestShutdownDrainAndServerTasks(t *testing.T) {
 		stopped := make(chan struct{})
 		go func() { rt.Shutdown(); close(stopped) }()
 		synctest.Wait()
-		require.Nil(t, rt.TrackServerTask())
-		require.False(t, rt.WaitBackgroundTasks(time.Millisecond))
+		require.True(t, rt.TrackServerTask() == nil && !rt.WaitBackgroundTasks(time.Millisecond))
 		release()
 		synctest.Wait()
 		<-stopped
@@ -856,8 +855,7 @@ func TestStartupSweep_LifecycleAndShutdown(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, backup, []byte("pre-crash"), 0o644))
 	old := time.Now().Add(-time.Hour)
 	require.NoError(t, base.Chtimes(backup, old, old))
-	fs := &openHookFs{Fs: base, target: root, entered: make(chan struct{}), release: make(chan struct{})}
-	repo := &sweepRepo{rows: []models.BatchFileOperation{{ID: 1, GeneratedFiles: `{"roots":["/blocked-ledger-root"]}`, RevertStatus: models.RevertStatusApplied}}, ctxSeen: make(chan context.Context, 1)}
+	fs, repo := mkOpenHook(base, root), mkSweepRepo(root)
 	rt := NewAPIRuntime(&APIDeps{})
 	rt.EnsureRuntime()
 	serverCtx := rt.ServerCtx()
@@ -880,10 +878,9 @@ func TestStartupSweep_LifecycleAndShutdown(t *testing.T) {
 		const r2 = "/blocked-startup-root"
 		b2 := afero.NewMemMapFs()
 		require.NoError(t, b2.MkdirAll(r2, 0o755))
-		fs2 := &openHookFs{Fs: b2, target: r2, entered: make(chan struct{}), release: make(chan struct{})}
-		repo2 := &sweepRepo{rows: []models.BatchFileOperation{{ID: 1, GeneratedFiles: `{"roots":["/blocked-startup-root"]}`, RevertStatus: models.RevertStatusApplied}}, ctxSeen: make(chan context.Context, 1)}
+		fs2 := mkOpenHook(b2, r2)
 		rtB := NewAPIRuntime(&APIDeps{})
-		rtB.configureStartupSweep(fs2, repo2)
+		rtB.configureStartupSweep(fs2, mkSweepRepo(r2))
 		defer func() { fs2.unblock(); rtB.Shutdown(); synctest.Wait() }()
 		rtB.StartStartupSweep()
 		synctest.Wait()
@@ -919,9 +916,9 @@ func TestStartupSweep_LifecycleAndShutdown(t *testing.T) {
 		requireClosed(t, canceled, "did not cancel")
 		unblock()
 		synctest.Wait()
-		requireClosed(t, finished, "did not finish")
-		requireClosed(t, stopped, "did not join")
-		requireClosed(t, store.done, "store not closed")
+		for ch, msg := range map[<-chan struct{}]string{finished: "did not finish", stopped: "did not join", store.done: "store not closed"} {
+			requireClosed(t, ch, msg)
+		}
 	})
 	synctest.Test(t, func(t *testing.T) {
 		calls := 0
@@ -947,20 +944,18 @@ func TestStartUpdateChecker_Enabled_FiresOneShotAndStopsOnShutdown(t *testing.T)
 }
 
 func TestImageCacheCleanup_AllModes(t *testing.T) {
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.System.ImageCacheEnabled, cfg.System.ImageCacheTTLHours, cfg.System.TempDir = false, 0, t.TempDir()
+	mkCacheCfg := func(enabled bool, ttl int) *config.Config {
+		c := config.DefaultConfig(nil, nil)
+		c.System.ImageCacheEnabled, c.System.ImageCacheTTLHours, c.System.ImageCacheMaxSizeMB, c.System.TempDir = enabled, ttl, 1, t.TempDir()
+		return c
+	}
 	rt := NewAPIRuntime(&APIDeps{Fs: afero.NewMemMapFs()})
-	rt.SetConfig(cfg)
+	rt.SetConfig(mkCacheCfg(false, 0))
 	startImageCacheCleanup(rt, imageCacheCleanupOptions{interval: 50 * time.Millisecond})
 	rt.Shutdown()
 
-	for _, tc := range []struct {
-		age      time.Duration
-		interval time.Duration
-	}{{400 * time.Hour, 50 * time.Millisecond}, {2 * time.Hour, time.Hour}} {
-		c := config.DefaultConfig(nil, nil)
-		c.System.ImageCacheEnabled, c.System.ImageCacheTTLHours, c.System.ImageCacheMaxSizeMB, c.System.TempDir = true, 168, 1, t.TempDir()
-		fs := afero.NewMemMapFs()
+	for _, tc := range []struct{ age, interval time.Duration }{{400 * time.Hour, 50 * time.Millisecond}, {2 * time.Hour, time.Hour}} {
+		c, fs := mkCacheCfg(true, 168), afero.NewMemMapFs()
 		oldF, newF := c.System.TempDir+"/image-cache/ab/old.jpg", c.System.TempDir+"/image-cache/cd/new.jpg"
 		require.NoError(t, afero.WriteFile(fs, oldF, make([]byte, 700_000), 0o644))
 		require.NoError(t, fs.Chtimes(oldF, time.Now().Add(-tc.age), time.Now().Add(-tc.age)))
@@ -977,8 +972,7 @@ func TestImageCacheCleanup_AllModes(t *testing.T) {
 		assert.True(t, ok)
 	}
 
-	c2 := config.DefaultConfig(nil, nil)
-	c2.System.ImageCacheEnabled, c2.System.ImageCacheTTLHours, c2.System.ImageCacheMaxSizeMB, c2.System.TempDir = true, 168, 1, t.TempDir()
+	c2 := mkCacheCfg(true, 168)
 	var calls atomic.Int32
 	rtErr := NewAPIRuntime(&APIDeps{Fs: &openHookFs{Fs: afero.NewMemMapFs(), target: filepath.Join(c2.System.TempDir, "image-cache"), err: errors.New("root unreadable"), calls: &calls}})
 	rtErr.SetConfig(c2)
@@ -986,7 +980,7 @@ func TestImageCacheCleanup_AllModes(t *testing.T) {
 	require.Eventually(t, func() bool { return calls.Load() > 0 }, 2*time.Second, 5*time.Millisecond)
 	rtErr.Shutdown()
 
-	bfs := &openHookFs{Fs: afero.NewMemMapFs(), target: filepath.Join(c2.System.TempDir, "image-cache"), entered: make(chan struct{}), release: make(chan struct{})}
+	bfs := mkOpenHook(afero.NewMemMapFs(), filepath.Join(c2.System.TempDir, "image-cache"))
 	require.NoError(t, bfs.MkdirAll(bfs.target, 0o755))
 	rtBlk := NewAPIRuntime(&APIDeps{Fs: bfs})
 	rtBlk.SetConfig(c2)
@@ -994,11 +988,7 @@ func TestImageCacheCleanup_AllModes(t *testing.T) {
 	<-bfs.entered
 	done := make(chan struct{})
 	go func() { rtBlk.Shutdown(); close(done) }()
-	select {
-	case <-done:
-		t.Fatal("shutdown escaped cleanup")
-	case <-time.After(40 * time.Millisecond):
-	}
+	requireBlocks(t, done, "shutdown escaped cleanup")
 	bfs.unblock()
 	<-done
 	startImageCacheCleanup(rtBlk, imageCacheCleanupOptions{interval: time.Millisecond})
@@ -1072,8 +1062,7 @@ func assertPosterEpoch(t *testing.T, pm poster.PosterManagerInterface, root stri
 	t.Helper()
 	res, err := pm.CropWithBounds(t.Context(), "job", "poster", 0, 0, 100, 100, 0)
 	require.NoError(t, err)
-	require.Equal(t, filepath.Join(root, "posters", "job", "poster-full.jpg"), res.FullPath)
-	require.Equal(t, width, res.SourceWidth)
+	require.True(t, res.FullPath == filepath.Join(root, "posters", "job", "poster-full.jpg") && res.SourceWidth == width)
 }
 
 func TestPosterManagerConstructionPinsReloadEpochAndStaleBypass(t *testing.T) {
@@ -1102,9 +1091,7 @@ func TestPosterManagerConstructionPinsReloadEpochAndStaleBypass(t *testing.T) {
 			}
 			runtime.Gosched()
 		}
-		reloaded := make(chan struct{})
-		workers.Go(func() { rt.ReplaceReloadable(b, scraperutil.NewScraperRegistry()); close(reloaded) })
-		awaitReloadWriter(t, rt)
+		reloaded := goReload(t, &workers, rt, b)
 		once.Do(state.posterMgrCreateMu.Unlock)
 		assertPosterEpoch(t, awaitCh(t, res), a.System.TempDir, 200)
 		awaitCh(t, reloaded)
@@ -1139,7 +1126,7 @@ func TestAPICore_CoverageEdges(t *testing.T) {
 	got, err := pv(&statHookFs{Fs: afero.NewOsFs(), fn: afero.NewOsFs().Stat}, []string{dir}, nil).canonicalizePath(filepath.Join(dir, "missing", "child"))
 	require.NoError(t, err)
 	assert.Contains(t, got, "child")
-	_, err = pv(&statHookFs{Fs: afero.NewOsFs(), fn: func(string) (os.FileInfo, error) { return nil, errors.New("wedged") }}, []string{dir}, nil).canonicalizePath(filepath.Join(dir, "missing", "child"))
+	_, err = pv(statErrFs(errors.New("wedged")), []string{dir}, nil).canonicalizePath(filepath.Join(dir, "missing", "child"))
 	require.ErrorIs(t, err, apperrors.ErrPathUnresolvable)
 
 	m := &models.Movie{ID: "IPX-001", Title: "IPX-001"}
@@ -1290,16 +1277,14 @@ func TestOfflineEvidenceAndNameSyncRuntime(t *testing.T) {
 		close(failPin)
 		require.Same(t, pvVal, <-rec)
 		synctest.Wait()
-		<-closed
-		<-stopped
-		<-store.done
+		for _, ch := range []<-chan struct{}{closed, stopped, store.done} {
+			<-ch
+		}
 	})
 
-	require.Nil(t, absent.OfflineNameSync())
+	require.True(t, absent.OfflineNameSync() == nil && NewAPIRuntime(nil).OfflineNameSync() == nil && newOfflineRT(t, cfg, nil).OfflineNameSync() == nil)
 	absent.StartOfflineNameSync()
-	require.Nil(t, NewAPIRuntime(nil).OfflineNameSync())
 	NewAPIRuntime(nil).StartOfflineNameSync()
-	require.Nil(t, newOfflineRT(t, cfg, nil).OfflineNameSync())
 	inv := cfg.Clone()
 	inv.Metadata.ActressDatabase.OfflineNameSync.MaxQueuedJobs = 33
 	rtInv := newOfflineRT(t, inv, &offlineRepo{})
@@ -1385,8 +1370,7 @@ func TestLazyValue_LifecycleAndConcurrency(t *testing.T) {
 			require.Equal(t, int32(2), lv.Get())
 		}
 		unblock()
-		require.Equal(t, int32(2), awaitCh(t, done))
-		require.Equal(t, int32(2), calls.Load())
+		require.True(t, awaitCh(t, done) == int32(2) && calls.Load() == 2)
 	}
 	lv := newLazyValue(func() any { runtime.Gosched(); return new(int) }, func(v any) bool { return v == nil })
 	var wg sync.WaitGroup
@@ -1454,18 +1438,15 @@ func TestWorkflowAndBatchFactory_SerializeReload(t *testing.T) {
 	require.Equal(t, 100, awaitCh(t, built).(*workflow.WorkflowFactory).MaxFilesPerScan())
 	cfgB := before.Config().Clone()
 	cfgB.API.Security.MaxFilesPerScan = 200
-	reloaded := make(chan struct{})
-	workers.Go(func() { rt.ReplaceReloadable(cfgB, scraperutil.NewScraperRegistry()); close(reloaded) })
-	awaitReloadWriter(t, rt)
+	reloaded := goReload(t, &workers, rt, cfgB)
 	unblock()
 	require.NotNil(t, awaitCh(t, done))
 	awaitCh(t, reloaded)
 	cur, err := rt.Snapshot().WorkflowFactory()
 	require.NoError(t, err)
-	require.Equal(t, 200, cur.MaxFilesPerScan())
 	old, err := before.WorkflowFactory()
 	require.NoError(t, err)
-	require.Equal(t, 100, old.MaxFilesPerScan())
+	require.True(t, cur.MaxFilesPerScan() == 200 && old.MaxFilesPerScan() == 100)
 	require.Same(t, cur.PosterGen(), rt.GetPosterGen())
 
 	for _, snapMode := range []bool{false, true} {
@@ -1496,14 +1477,11 @@ func TestWorkflowAndBatchFactory_SerializeReload(t *testing.T) {
 		awaitCh(t, sCh)
 		cb := bef.Config().Clone()
 		cb.Performance.MaxWorkers = 7
-		relDone := make(chan struct{})
-		w2.Go(func() { rtB.ReplaceReloadable(cb, scraperutil.NewScraperRegistry()); close(relDone) })
-		awaitReloadWriter(t, rtB)
+		relDone := goReload(t, &w2, rtB, cb)
 		ub2()
 		require.NotNil(t, awaitCh(t, dCh))
 		awaitCh(t, relDone)
-		require.NotNil(t, rtB.Snapshot().BatchJobFactory())
-		require.NotNil(t, bef.BatchJobFactory())
+		require.True(t, rtB.Snapshot().BatchJobFactory() != nil && bef.BatchJobFactory() != nil)
 		st.mu.Lock()
 		require.Equal(t, []int{1, 7}, st.workers)
 		st.mu.Unlock()
@@ -1547,8 +1525,7 @@ func TestPagination_ParseAndBounds(t *testing.T) {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodGet, "/test"+tc.q, nil)
 		l, o := ParsePagination(c, tc.dl, tc.ml)
-		assert.Equal(t, tc.wl, l, tc.q)
-		assert.Equal(t, tc.wo, o, tc.q)
+		assert.Equal(t, [2]int{tc.wl, tc.wo}, [2]int{l, o}, tc.q)
 	}
 	for _, tc := range []struct{ n, l, o, ws, we int }{
 		{5, 2, 0, 0, 2}, {5, 2, 2, 2, 4}, {5, 2, 4, 4, 5}, {5, 2, 3, 3, 5}, {5, 2, 5, 5, 5}, {5, 2, 6, 5, 5},
@@ -1557,8 +1534,7 @@ func TestPagination_ParseAndBounds(t *testing.T) {
 		{math.MaxInt, math.MaxInt, math.MaxInt - 1, math.MaxInt - 1, math.MaxInt}, {math.MaxInt, math.MaxInt, math.MaxInt, math.MaxInt, math.MaxInt},
 	} {
 		s, e := PaginationBounds(tc.n, tc.l, tc.o)
-		assert.Equal(t, tc.ws, s)
-		assert.Equal(t, tc.we, e)
+		assert.Equal(t, [2]int{tc.ws, tc.we}, [2]int{s, e})
 	}
 }
 
@@ -1610,19 +1586,17 @@ func TestSnapshotForProfile_AllCases(t *testing.T) {
 	_, err = NewAPIRuntime(&APIDeps{CoreDeps: &commandutil.CoreDeps{}}).SnapshotForProfile(ctx, "prof-1")
 	require.ErrorIs(t, err, ErrProfileNotFound)
 
-	rx, disp, nfoT, postT, prio := `(CUSTOM-\d+)`, "<ID> [PROFILE]", true, true, []string{"dmm"}
 	p := &profile.Profile{ID: "prof-1", Slug: "custom-profile", Name: "Custom Profile", SelectedScrapers: []string{"dmm"}, Overrides: profile.ProfileOverrides{
-		Matching: &profile.MatchingOverride{RegexPattern: &rx},
-		Metadata: &profile.MetadataOverride{NFO: &profile.NFOOverride{DisplayTitle: &disp, Enabled: &nfoT}},
-		Output:   &profile.OutputOverride{DownloadPoster: &postT},
-		Scrapers: &profile.ScrapersOverride{Priority: &prio},
+		Matching: &profile.MatchingOverride{RegexPattern: ptr(`(CUSTOM-\d+)`)},
+		Metadata: &profile.MetadataOverride{NFO: &profile.NFOOverride{DisplayTitle: ptr("<ID> [PROFILE]"), Enabled: ptr(true)}},
+		Output:   &profile.OutputOverride{DownloadPoster: ptr(true)},
+		Scrapers: &profile.ScrapersOverride{Priority: ptr([]string{"dmm"})},
 	}}
 	m := seedProfile(t, repo, p)
 	s1, err := rt.SnapshotForProfile(ctx, "custom-profile")
 	require.NoError(t, err)
 	assert.Equal(t, "CUSTOM-42", s1.Matcher().MatchString("CUSTOM-42.mp4"))
-	assert.True(t, s1.WorkerBatchConfig().NFOEnabled && !s1.WorkerBatchConfig().PosterDisabled)
-	assert.Equal(t, 20*time.Second, s1.WorkerBatchConfig().WorkerTimeout)
+	assert.True(t, s1.WorkerBatchConfig().NFOEnabled && !s1.WorkerBatchConfig().PosterDisabled && s1.WorkerBatchConfig().WorkerTimeout == 20*time.Second)
 	assert.NotNil(t, s1.PosterManager())
 	_, err = s1.ScanOnlyWorkflow()
 	require.NoError(t, err)
@@ -1634,13 +1608,10 @@ func TestSnapshotForProfile_AllCases(t *testing.T) {
 	s2, err := rt.SnapshotForProfile(ctx, "Custom Profile")
 	require.NoError(t, err)
 	wf2, _ := s2.WorkflowFactory()
-	assert.Same(t, s1.Registry(), s2.Registry())
-	assert.Same(t, wf1, wf2)
-	assert.Same(t, s1.BatchJobFactory(), s2.BatchJobFactory())
+	assert.True(t, s1.Registry() == s2.Registry() && wf1 == wf2 && s1.BatchJobFactory() == s2.BatchJobFactory())
 	assert.Zero(t, dump.closes.Load())
 
-	updRx := `(UPDATED-\d+)`
-	p.Overrides.Matching.RegexPattern, p.SelectedScrapers = &updRx, []string{"r18dev"}
+	p.Overrides.Matching.RegexPattern, p.SelectedScrapers = ptr(`(UPDATED-\d+)`), []string{"r18dev"}
 	um, err := profile.EncodeModel(p)
 	require.NoError(t, err)
 	um.ID = m.ID
@@ -1673,14 +1644,12 @@ func TestSnapshotForProfile_AllCases(t *testing.T) {
 	_, err = rt.EffectiveProfileConfig(&profile.Profile{ID: "a", Slug: "a", Name: "a", Overrides: profile.ProfileOverrides{Scrapers: &profile.ScrapersOverride{Overrides: map[string]*profile.ScraperSettingsOverride{"dmm": {Extra: map[string]any{"api_key": "forbidden"}}}}}})
 	require.Error(t, err)
 
-	badEn, badRe := true, `(unclosed[`
-	seedProfile(t, repo, &profile.Profile{ID: "prof-bad-re", Slug: "bad-re", Name: "Bad Re", Overrides: profile.ProfileOverrides{Matching: &profile.MatchingOverride{RegexEnabled: &badEn, RegexPattern: &badRe}}})
+	seedProfile(t, repo, &profile.Profile{ID: "prof-bad-re", Slug: "bad-re", Name: "Bad Re", Overrides: profile.ProfileOverrides{Matching: &profile.MatchingOverride{RegexEnabled: ptr(true), RegexPattern: ptr(`(unclosed[`)}}})
 	_, err = rt.SnapshotForProfile(ctx, "bad-re")
 	require.ErrorContains(t, err, "file_matching.regex_pattern is invalid")
 	require.NoError(t, repo.Create(ctx, &models.Profile{ID: "prof-corrupt", Slug: "corrupt", Name: "Corrupt", Overrides: "{bad-json"}))
 	_, err = rt.SnapshotForProfile(ctx, "corrupt")
-	require.Error(t, err)
-	assert.False(t, errors.Is(err, ErrProfileNotFound))
+	require.True(t, err != nil && !errors.Is(err, ErrProfileNotFound))
 
 	cCtx, cancel := context.WithCancel(ctx)
 	cancel()
@@ -1700,10 +1669,9 @@ func TestSnapshotForProfile_AllCases(t *testing.T) {
 	assert.Equal(t, worker.BatchJobConfig{}, nilSnap.WorkerBatchConfig())
 	assert.NotNil(t, (&RuntimeSnapshot{rt: rt, cfg: cfg, runProfile: &profile.Profile{ID: "p-no-pm"}}).PosterManager())
 	badCfg := cfg.Clone()
-	badCfg.Matching.RegexEnabled, badCfg.Matching.RegexPattern = true, badRe
+	badCfg.Matching.RegexEnabled, badCfg.Matching.RegexPattern = true, `(unclosed[`
 	badSnap := &RuntimeSnapshot{rt: rt, cfg: badCfg, runProfile: &profile.Profile{ID: "b", Name: "Bad", DestinationDir: "/dest/bad"}}
-	assert.Equal(t, "Bad", badSnap.ProfileName())
-	assert.Equal(t, "/dest/bad", badSnap.ProfileDestinationDir())
+	assert.True(t, badSnap.ProfileName() == "Bad" && badSnap.ProfileDestinationDir() == "/dest/bad")
 	_, err = badSnap.WorkflowFactory()
 	require.Error(t, err)
 
@@ -1733,8 +1701,7 @@ func TestSnapshotAndTokenStore(t *testing.T) {
 		return rt
 	}
 	snapT := NewSnapshotForTesting(NewAPIRuntime(&APIDeps{}), APIConfig{Host: "t", Port: 9})
-	assert.Equal(t, "t", snapT.APIConfig().Host)
-	assert.Nil(t, snapT.Config())
+	assert.True(t, snapT.APIConfig().Host == "t" && snapT.Config() == nil)
 	rtBad := newSnapRT(`(unclosed[`)
 	snapBad := rtBad.Snapshot()
 	_, err := snapBad.WorkflowFactory()
@@ -1747,8 +1714,8 @@ func TestSnapshotAndTokenStore(t *testing.T) {
 	assert.Nil(t, snapBad.BatchJobFactory())
 	rtBad.ReplaceReloadable(&config.Config{Matching: config.MatchingConfig{RegexEnabled: true, RegexPattern: `([A-Z]+-\d+)`}}, scraperutil.NewScraperRegistry())
 	assert.Nil(t, snapBad.BatchJobFactory())
-	assert.NotNil(t, newSnapRT(`([A-Z]+-\d+)`).Snapshot().PosterManager())
-	assert.NotNil(t, newSnapRT(`([A-Z]+-\d+)`).GetPosterManager())
+	good := newSnapRT(`([A-Z]+-\d+)`)
+	assert.True(t, good.Snapshot().PosterManager() != nil && good.GetPosterManager() != nil)
 
 	synctest.Test(t, func(t *testing.T) {
 		store := NewTokenStore().(*tokenStore)
@@ -1797,8 +1764,7 @@ func TestSnapshotAndTokenStore(t *testing.T) {
 	require.NoError(t, err)
 	h3, err := HashProxyConfig("b")
 	require.NoError(t, err)
-	assert.Equal(t, h1, h2)
-	assert.NotEqual(t, h1, h3)
+	assert.True(t, h1 == h2 && h1 != h3)
 }
 
 func TestPathValidation_CoreSymlinksAndOpen(t *testing.T) {
@@ -1892,16 +1858,15 @@ func TestPathValidation_CoreSymlinksAndOpen(t *testing.T) {
 		assert.Equal(t, canonTarget, op)
 		_ = f.Close()
 
-		broken := filepath.Join(tempDir, "broken")
+		broken, loopA, loopB, loop := filepath.Join(tempDir, "broken"), filepath.Join(tempDir, "loopA"), filepath.Join(tempDir, "loopB"), filepath.Join(tempDir, "selfloop")
 		require.NoError(t, os.Symlink("/nonexistent/target", broken))
-		_, err = canon(filepath.Join(broken, "child"))
-		require.ErrorContains(t, err, "cannot resolve path")
-		loopA, loopB, loop := filepath.Join(tempDir, "loopA"), filepath.Join(tempDir, "loopB"), filepath.Join(tempDir, "selfloop")
 		require.NoError(t, os.Symlink(loopB, loopA))
 		require.NoError(t, os.Symlink(loopA, loopB))
-		_, err = canon(filepath.Join(loopA, "child"))
-		require.ErrorContains(t, err, "cannot resolve path")
 		require.NoError(t, os.Symlink("selfloop", loop))
+		for _, bad := range []string{filepath.Join(broken, "child"), filepath.Join(loopA, "child")} {
+			_, err = canon(bad)
+			require.ErrorContains(t, err, "cannot resolve path")
+		}
 		v := pv(afero.NewOsFs(), []string{tempDir}, []string{loop})
 		require.False(t, v.IsDirAllowed(loop))
 		_, err = v.ValidateDir(loop)
@@ -1914,10 +1879,7 @@ func TestPathValidation_CoreSymlinksAndOpen(t *testing.T) {
 	assert.Equal(t, "child", filepath.Base(missing))
 	assert.True(t, isAllowed(filepath.Join(allowed, "newsub"), []string{allowed}, nil))
 	assert.False(t, isAllowed(filepath.Join(forbidden, "newsub"), []string{allowed}, []string{forbidden}) || isAllowed(tempDir, nil, nil))
-	assert.Equal(t, ExpandHomeDir("~/test"), expandHomeDir("~/test"))
-	assert.Contains(t, ExpandHomeDir("~/Documents"), "Documents")
-	assert.Equal(t, "/absolute/path", ExpandHomeDir("/absolute/path"))
-	assert.Equal(t, "", ExpandHomeDir(""))
+	assert.True(t, ExpandHomeDir("~/test") == expandHomeDir("~/test") && strings.Contains(ExpandHomeDir("~/Documents"), "Documents") && ExpandHomeDir("/absolute/path") == "/absolute/path" && ExpandHomeDir("") == "")
 	if home, err := os.UserHomeDir(); err == nil {
 		assert.Equal(t, home, ExpandHomeDir("~"))
 	}
@@ -1938,17 +1900,23 @@ func TestPathValidation_CoreSymlinksAndOpen(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 	_ = f.Close()
-	_, _, err = ValidateAndOpenPath("/nonexistent", cfg)
-	require.Error(t, err)
-	_, _, err = ValidateAndOpenPath(fp, cfg)
-	require.ErrorIs(t, err, apperrors.ErrPathNotDir)
-	_, _, err = ValidateAndOpenPath(tempDir, &SecurityNarrowConfig{})
-	require.ErrorIs(t, err, apperrors.ErrAllowedDirsEmpty)
+	for _, tc := range []struct {
+		path string
+		cfg  *SecurityNarrowConfig
+		want *apperrors.PathError
+	}{{"/nonexistent", cfg, nil}, {fp, cfg, apperrors.ErrPathNotDir}, {tempDir, &SecurityNarrowConfig{}, apperrors.ErrAllowedDirsEmpty}} {
+		_, _, err = ValidateAndOpenPath(tc.path, tc.cfg)
+		if tc.want != nil {
+			require.ErrorIs(t, err, tc.want)
+		} else {
+			require.Error(t, err)
+		}
+	}
 	_, err = pv(afero.NewOsFs(), []string{tempDir}, nil).ValidateFile(sub)
 	require.ErrorIs(t, err, apperrors.ErrPathNotFile)
-	_, err = pv(&statHookFs{Fs: afero.NewOsFs(), fn: func(string) (os.FileInfo, error) { return nil, os.ErrPermission }}, []string{tempDir}, nil).ValidateDir(tempDir)
+	_, err = pv(statErrFs(os.ErrPermission), []string{tempDir}, nil).ValidateDir(tempDir)
 	require.ErrorIs(t, err, apperrors.ErrPathInvalid)
-	_, err = pv(&statHookFs{Fs: afero.NewOsFs(), fn: func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }}, []string{tempDir}, nil).ValidateDir(tempDir)
+	_, err = pv(statErrFs(os.ErrNotExist), []string{tempDir}, nil).ValidateDir(tempDir)
 	require.Error(t, err)
 
 	origEval, origAbs := evalSymlinksFunc, filepathAbs
@@ -1980,8 +1948,7 @@ func TestPathValidation_CoreSymlinksAndOpen(t *testing.T) {
 				return os.Stat(path)
 			}
 			hf, hp, err := openValidatedDirectory(tempDir, stat, func(path string) (*os.File, error) { return nil, &os.PathError{Op: stage, Path: path, Err: tc.err} })
-			require.Nil(t, hf)
-			require.Empty(t, hp)
+			require.True(t, hf == nil && hp == "")
 			require.ErrorIs(t, err, tc.want)
 		}
 	}
@@ -2016,8 +1983,7 @@ func TestPathValidation_CoreSymlinksAndOpen(t *testing.T) {
 		require.NoError(t, f.Close())
 		return f, nil
 	})
-	require.Nil(t, fClosed)
-	require.Same(t, apperrors.ErrPathInvalid, err)
+	require.True(t, fClosed == nil && err == apperrors.ErrPathInvalid)
 
 	canonDir, _ := filepath.EvalSymlinks(tempDir)
 	gotB, err := ValidateBrowsePath(tempDir, &SecurityNarrowConfig{})
@@ -2120,13 +2086,9 @@ func TestPathValidation_PolicyAndUNC(t *testing.T) {
 		assert.Equal(t, tc.want, isUNCPath(tc.p), tc.p)
 	}
 	if runtime.GOOS != "windows" {
-		assert.Equal(t, "/some/path", stripTrailingChars("/some/path"))
-		assert.False(t, isReservedDeviceName("CON"))
+		assert.True(t, stripTrailingChars("/some/path") == "/some/path" && !isReservedDeviceName("CON") && normalizePathForPlatform("/some/path") == "/some/path" && normalizeWindowsPath(`\\?\C:\Windows`) == `\\?\C:\Windows`)
 		out, err := normalizeUNCPath(`\\server\share`, false, nil)
-		assert.NoError(t, err)
-		assert.Equal(t, `\\server\share`, out)
-		assert.Equal(t, "/some/path", normalizePathForPlatform("/some/path"))
-		assert.Equal(t, `\\?\C:\Windows`, normalizeWindowsPath(`\\?\C:\Windows`))
+		assert.True(t, err == nil && out == `\\server\share`)
 	}
 	origOS := currentOS
 	currentOS = "windows"
@@ -2149,15 +2111,9 @@ func TestPathValidation_PolicyAndUNC(t *testing.T) {
 	}
 	assert.False(t, isReservedDeviceName("C") || isReservedDeviceName("AB") || isReservedDeviceName(":CON"))
 	assert.True(t, isReservedDeviceName("a:CON") && isReservedDeviceName("C:CON.txt"))
-	assert.Equal(t, "", stripTrailingChars(""))
-	assert.Equal(t, `C:\Windows`, normalizeWindowsPath(`\??\C:\Windows`))
-	assert.Equal(t, `C:\Windows`, normalizeWindowsPath(`\\.\C:\Windows`))
-	assert.Equal(t, `C:\Windows`, normalizePathForPlatform(`\\?\C:\Windows`))
-	assert.Equal(t, "", normalizeWindowsPath(`\??\`))
-	assert.Equal(t, "", normalizeWindowsPath(`\\.\`))
+	assert.True(t, stripTrailingChars("") == "" && normalizeWindowsPath(`\??\C:\Windows`) == `C:\Windows` && normalizeWindowsPath(`\\.\C:\Windows`) == `C:\Windows` && normalizePathForPlatform(`\\?\C:\Windows`) == `C:\Windows` && normalizeWindowsPath(`\??\`) == "" && normalizeWindowsPath(`\\.\`) == "")
 	got, err := normalizeUNCPath(`C:\Videos`, true, nil)
-	assert.NoError(t, err)
-	assert.Equal(t, `C:\Videos`, got)
+	assert.True(t, err == nil && got == `C:\Videos`)
 	_, err = normalizeUNCPath(`\\server\share`, false, nil)
 	require.ErrorIs(t, err, apperrors.ErrUNCPathBlocked)
 	vRes := pv(afero.NewOsFs(), []string{tempDir}, nil)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/system"
 	"github.com/javinizer/javinizer-go/internal/updater"
 )
+
+func TestMain(m *testing.M) { gin.SetMode(gin.TestMode); os.Exit(m.Run()) }
 
 type stubUpdater struct {
 	mu                        sync.Mutex
@@ -79,67 +82,61 @@ func doDesktopReq(method, path string, h gin.HandlerFunc, body io.Reader, jsonCT
 
 func TestUpgrade_Handler(t *testing.T) {
 	for _, tc := range []struct {
-		name                            string
 		deps                            *stubDeps
 		body, wantSub                   string
 		wantCode                        int
 		wantUpgrade, wantForce, wantRel bool
 	}{
-		{"404 non-desktop", &stubDeps{env: system.EnvironmentCLI, updater: &stubUpdater{status: updater.Status{State: updater.StateIdle}}}, "", "", 404, false, false, false},
-		{"404 no updater", &stubDeps{env: system.EnvironmentDesktop}, "", "", 404, false, false, false},
-		{"409 in progress status", newDesktopDeps(&stubUpdater{status: updater.Status{State: updater.StateDownloading}}), "", "", 409, false, false, false},
-		{"409 ErrAlreadyInProgress", newDesktopDeps(&stubUpdater{upgradeErr: updater.ErrAlreadyInProgress}), `{}`, "already in progress", 409, true, false, false},
-		{"400 invalid body", newDesktopDeps(&stubUpdater{}), "{not valid json", "invalid request body", 400, false, false, false},
-		{"500 upgrade error", newDesktopDeps(&stubUpdater{upgradeErr: errors.New("simulated download failure")}), "", "", 500, true, false, false},
-		{"200 up-to-date", newDesktopDeps(&stubUpdater{upgradeResult: &updater.UpgradeResult{UpToDate: true, LatestVersion: "1.2.3"}}), "", "up-to-date", 200, true, false, false},
-		{"200 relaunching", newDesktopDeps(&stubUpdater{upgradeResult: &updater.UpgradeResult{LatestVersion: "1.2.3"}}), `{"force":true}`, "relaunching", 200, true, true, true},
+		{&stubDeps{env: system.EnvironmentCLI, updater: &stubUpdater{status: updater.Status{State: updater.StateIdle}}}, "", "", 404, false, false, false},
+		{&stubDeps{env: system.EnvironmentDesktop}, "", "", 404, false, false, false},
+		{newDesktopDeps(&stubUpdater{status: updater.Status{State: updater.StateDownloading}}), "", "", 409, false, false, false},
+		{newDesktopDeps(&stubUpdater{upgradeErr: updater.ErrAlreadyInProgress}), `{}`, "already in progress", 409, true, false, false},
+		{newDesktopDeps(&stubUpdater{}), "{not valid json", "invalid request body", 400, false, false, false},
+		{newDesktopDeps(&stubUpdater{upgradeErr: errors.New("simulated download failure")}), "", "", 500, true, false, false},
+		{newDesktopDeps(&stubUpdater{upgradeResult: &updater.UpgradeResult{UpToDate: true, LatestVersion: "1.2.3"}}), "", "up-to-date", 200, true, false, false},
+		{newDesktopDeps(&stubUpdater{upgradeResult: &updater.UpgradeResult{LatestVersion: "1.2.3"}}), `{"force":true}`, "relaunching", 200, true, true, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rec := doDesktopReq("POST", "/desktop/upgrade", upgrade(tc.deps), strings.NewReader(tc.body), true)
-			assert.Equal(t, tc.wantCode, rec.Code)
-			if tc.wantSub != "" {
-				assert.Contains(t, rec.Body.String(), tc.wantSub)
-			}
-			stub, _ := tc.deps.updater.(*stubUpdater)
-			if tc.wantUpgrade {
-				require.NotNil(t, stub)
-				assert.Eventually(t, func() bool { u, _, _ := stub.state(); return u }, time.Second, 5*time.Millisecond)
-			}
-			if tc.wantForce {
-				_, _, f := stub.state()
-				assert.True(t, f)
-			}
-			if tc.wantRel {
-				assert.Eventually(t, func() bool { _, r, _ := stub.state(); return r }, time.Second, 5*time.Millisecond)
-				var resp upgradeResponse
-				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-				assert.Equal(t, upgradeResponse{Status: "relaunching", Version: "1.2.3"}, resp)
-			} else if stub != nil {
-				assert.Never(t, func() bool { _, r, _ := stub.state(); return r }, 100*time.Millisecond, 10*time.Millisecond)
-			}
-		})
+		rec := doDesktopReq("POST", "/desktop/upgrade", upgrade(tc.deps), strings.NewReader(tc.body), true)
+		assert.Equal(t, tc.wantCode, rec.Code)
+		if tc.wantSub != "" {
+			assert.Contains(t, rec.Body.String(), tc.wantSub)
+		}
+		stub, _ := tc.deps.updater.(*stubUpdater)
+		if tc.wantUpgrade {
+			require.NotNil(t, stub)
+			assert.Eventually(t, func() bool { u, _, _ := stub.state(); return u }, time.Second, 5*time.Millisecond)
+		}
+		if tc.wantForce {
+			_, _, f := stub.state()
+			assert.True(t, f)
+		}
+		if tc.wantRel {
+			assert.Eventually(t, func() bool { _, r, _ := stub.state(); return r }, time.Second, 5*time.Millisecond)
+			var resp upgradeResponse
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+			assert.Equal(t, upgradeResponse{Status: "relaunching", Version: "1.2.3"}, resp)
+		} else if stub != nil {
+			assert.Never(t, func() bool { _, r, _ := stub.state(); return r }, 100*time.Millisecond, 10*time.Millisecond)
+		}
 	}
 }
 
 func TestUpgradeStatus_Handler(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
 		deps     *stubDeps
 		wantCode int
 	}{
-		{"404 non-desktop", &stubDeps{env: system.EnvironmentCLI, updater: &stubUpdater{status: updater.Status{State: updater.StateIdle}}}, 404},
-		{"404 no updater", &stubDeps{env: system.EnvironmentDesktop}, 404},
-		{"200 returns status", newDesktopDeps(&stubUpdater{status: updater.Status{State: updater.StateRelaunching, Version: "1.2.3"}}), 200},
+		{&stubDeps{env: system.EnvironmentCLI, updater: &stubUpdater{status: updater.Status{State: updater.StateIdle}}}, 404},
+		{&stubDeps{env: system.EnvironmentDesktop}, 404},
+		{newDesktopDeps(&stubUpdater{status: updater.Status{State: updater.StateRelaunching, Version: "1.2.3"}}), 200},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rec := doDesktopReq("GET", "/desktop/upgrade/status", upgradeStatus(tc.deps), nil, false)
-			require.Equal(t, tc.wantCode, rec.Code)
-			if tc.wantCode == 200 {
-				var resp updater.Status
-				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-				assert.Equal(t, updater.Status{State: updater.StateRelaunching, Version: "1.2.3"}, resp)
-			}
-		})
+		rec := doDesktopReq("GET", "/desktop/upgrade/status", upgradeStatus(tc.deps), nil, false)
+		require.Equal(t, tc.wantCode, rec.Code)
+		if tc.wantCode == 200 {
+			var resp updater.Status
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+			assert.Equal(t, updater.Status{State: updater.StateRelaunching, Version: "1.2.3"}, resp)
+		}
 	}
 }
 

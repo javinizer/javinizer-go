@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,12 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	ws "github.com/javinizer/javinizer-go/internal/websocket"
 )
+
+func TestMain(m *testing.M) { gin.SetMode(gin.TestMode); os.Exit(m.Run()) }
+
+func validWSHeaders() map[string]string {
+	return map[string]string{"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13"}
+}
 
 func runHubWithCleanup(t *testing.T, hub *ws.Hub) func() {
 	t.Helper()
@@ -95,7 +102,10 @@ func TestWebSocketHandler(t *testing.T) {
 	rt := core.NewAPIRuntime(deps)
 	rt.Runtime = rs
 	testkit.SetTestRuntime(deps, rt)
-
+	valid := validWSHeaders()
+	missingUpgrade := map[string]string{"Connection": "Upgrade", "Sec-WebSocket-Key": valid["Sec-WebSocket-Key"], "Sec-WebSocket-Version": "13"}
+	wrongUpgrade := map[string]string{"Upgrade": "h2c", "Connection": "Upgrade", "Sec-WebSocket-Key": valid["Sec-WebSocket-Key"], "Sec-WebSocket-Version": "13"}
+	missingConn := map[string]string{"Upgrade": "websocket", "Sec-WebSocket-Key": valid["Sec-WebSocket-Key"], "Sec-WebSocket-Version": "13"}
 	for _, tc := range []struct {
 		name            string
 		headers         map[string]string
@@ -103,12 +113,12 @@ func TestWebSocketHandler(t *testing.T) {
 		isErr           bool
 		responseUpgrade []string
 	}{
-		{"valid upgrade", map[string]string{"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13"}, 200, false, nil},
+		{"valid upgrade", valid, 200, false, nil},
 		{"no ws headers", map[string]string{"Accept": "application/json"}, 400, true, nil},
-		{"missing Upgrade", map[string]string{"Connection": "Upgrade", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13"}, 400, true, nil},
-		{"wrong Upgrade token", map[string]string{"Upgrade": "h2c", "Connection": "Upgrade", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13"}, 400, true, nil},
+		{"missing Upgrade", missingUpgrade, 400, true, nil},
+		{"wrong Upgrade token", wrongUpgrade, 400, true, nil},
 		{"missing Upgrade keeps headers", map[string]string{"Connection": "Upgrade"}, 400, true, []string{"existing", "alternate"}},
-		{"missing Connection", map[string]string{"Upgrade": "websocket", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13"}, 400, true, nil},
+		{"missing Connection", missingConn, 400, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := gin.New()
@@ -159,7 +169,6 @@ func TestWebSocketHubAndBroadcasts(t *testing.T) {
 	hub := ws.NewHub()
 	defer runHubWithCleanup(t, hub)()
 	time.Sleep(10 * time.Millisecond)
-
 	for _, msg := range []*ws.ProgressMessage{
 		{JobID: "job-001", Status: "started", Message: "Job started"},
 		{JobID: "job-001", FilePath: "/video/IPX-535.mp4", Status: "processing", Progress: 50.5, Message: "Processing"},
@@ -180,7 +189,6 @@ func TestWebSocketHubAndBroadcasts(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-
 	r := newWSRouter(testkit.GetTestRuntime(newTestRuntimeDeps(hub)), "/ws")
 	for _, origin := range []string{"http://localhost:8080", "http://example.com", "http://different-origin.com", ""} {
 		req := httptest.NewRequest(http.MethodGet, "/ws", nil)
@@ -197,10 +205,7 @@ func TestWebSocketHandlerNilStates(t *testing.T) {
 	r := gin.New()
 	r.Use(gin.Recovery())
 	assert.NotPanics(t, func() { r.GET("/ws", handleWebSocket(nil)) })
-	assert.NotPanics(t, func() {
-		r.ServeHTTP(httptest.NewRecorder(), wsUpgradeReq(map[string]string{"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13"}))
-	})
-
+	assert.NotPanics(t, func() { r.ServeHTTP(httptest.NewRecorder(), wsUpgradeReq(validWSHeaders())) })
 	rt := core.NewAPIRuntime(&core.APIDeps{})
 	t.Cleanup(rt.Shutdown)
 	w := httptest.NewRecorder()
@@ -244,7 +249,6 @@ func TestWebSocketIntegration_ClientsOrderingAndLifecycle(t *testing.T) {
 		client := connectWS(t, srv.URL)
 		defer func() { _ = client.Close() }()
 		time.Sleep(50 * time.Millisecond)
-
 		for _, want := range []*ws.ProgressMessage{
 			{JobID: "schema-test-001", FileIndex: 5, FilePath: "/path/to/video.mp4", Status: "completed", Progress: 100, Message: "All fields present"},
 			{JobID: "schema-test-002", Status: "failed", Message: "Processing failed", Error: "File not found"},
@@ -265,7 +269,6 @@ func TestWebSocketIntegration_ClientsOrderingAndLifecycle(t *testing.T) {
 		srv := createTestServer(hub)
 		defer srv.Close()
 		defer cleanup()
-
 		clients := make([]*websocket.Conn, 5)
 		var wg sync.WaitGroup
 		for i := range clients {
@@ -274,7 +277,6 @@ func TestWebSocketIntegration_ClientsOrderingAndLifecycle(t *testing.T) {
 		}
 		wg.Wait()
 		time.Sleep(100 * time.Millisecond)
-
 		msg := &ws.ProgressMessage{JobID: "multi-client-test", Status: "started", Message: "Broadcasting"}
 		require.NoError(t, hub.BroadcastProgress(msg))
 		for i, c := range clients {
@@ -289,8 +291,7 @@ func TestWebSocketIntegration_ClientsOrderingAndLifecycle(t *testing.T) {
 		for i := range 10 {
 			got := readWS(t, clients[0], 2*time.Second)
 			require.NotNil(t, got)
-			assert.Equal(t, i, got.FileIndex)
-			assert.Equal(t, float64(i*10), got.Progress)
+			assert.Equal(t, []any{i, float64(i * 10)}, []any{got.FileIndex, got.Progress})
 		}
 		require.NoError(t, clients[0].Close())
 		for _, c := range clients[1:] {
@@ -306,7 +307,6 @@ func TestWebSocketIntegration_ClientsOrderingAndLifecycle(t *testing.T) {
 		defer runHubWithCleanup(t, hub)()
 		srv := createTestServer(hub)
 		defer srv.Close()
-
 		var wg sync.WaitGroup
 		for i := range 15 {
 			wg.Add(1)
@@ -333,7 +333,6 @@ func TestHandleWebSocket_RejectedByStoppedHubClosesConnWithoutGoroutineLeak(t *t
 	go func() { hub.Run(ctx); close(done) }()
 	cancel()
 	<-done
-
 	srv := createTestServer(hub)
 	defer srv.Close()
 	conn := connectWS(t, srv.URL)

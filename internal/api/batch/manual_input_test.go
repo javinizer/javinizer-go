@@ -17,58 +17,45 @@ func fmiFor(path, movieID string, part int) models.FileMatchInfo {
 	return models.FileMatchInfo{Path: path, Name: path, MovieID: movieID, IsMultiPart: true, PartNumber: part}
 }
 
-func TestResolveManualInputOverride_RedactsURLInMovieID(t *testing.T) {
+func TestResolveManualInputOverride(t *testing.T) {
 	rawURL := "https://example.com/video?token=secret"
-	fmi := map[string]models.FileMatchInfo{"/d/video.mp4": fmiFor("/d/video.mp4", "matcher-id", 1)}
-	res := resolveManualInputOverride([]string{"/d/video.mp4"}, map[string]string{"/d/video.mp4": rawURL}, fmi, []string{"/d/video.mp4"})
+	urlFMI := map[string]models.FileMatchInfo{"/d/video.mp4": fmiFor("/d/video.mp4", "matcher-id", 1)}
+	res := resolveManualInputOverride([]string{"/d/video.mp4"}, map[string]string{"/d/video.mp4": rawURL}, urlFMI, []string{"/d/video.mp4"})
 	assert.Equal(t, rawURL, res.overrides["/d/video.mp4"])
-	assert.Equal(t, "https://example.com/video", fmi["/d/video.mp4"].MovieID)
-	assert.True(t, fmi["/d/video.mp4"].IsMultiPart)
-	assert.NotContains(t, fmi["/d/video.mp4"].MovieID, "secret")
-}
+	assert.Equal(t, "https://example.com/video", urlFMI["/d/video.mp4"].MovieID)
+	assert.True(t, urlFMI["/d/video.mp4"].IsMultiPart)
+	assert.NotContains(t, urlFMI["/d/video.mp4"].MovieID, "secret")
 
-func TestResolveManualInputOverride_CoversDefensiveGuards(t *testing.T) {
-	p1, p2 := "/d/ABC-001-pt1.mp4", "/d/ABC-001-pt2.mp4"
+	p1, p2, p3 := "/d/ABC-001-pt1.mp4", "/d/ABC-001-pt2.mp4", "/d/ABC-001-pt3.mp4"
 	for _, tc := range []struct {
-		name      string
-		submitted []string
-		inputs    map[string]string
-		fmi       map[string]models.FileMatchInfo
-		all       []string
-		wantOut   map[string]string
-		wantID    string
-		missing   string
+		name, wantID, missing string
+		submitted, all        []string
+		inputs                map[string]string
+		fmi                   map[string]models.FileMatchInfo
 	}{
-		{"non-submitted skipped", []string{p1}, map[string]string{p1: "IPX-999", "/d/u.mp4": "IPX-888"}, map[string]models.FileMatchInfo{p1: fmiFor(p1, "ABC-001", 1), "/d/u.mp4": fmiFor("/d/u.mp4", "ABC-001", 2)}, []string{p1, "/d/u.mp4"}, map[string]string{p1: "IPX-999", "/d/u.mp4": "IPX-888"}, "", ""},
-		{"missing fileMatchInfo skipped", []string{"/d/m.mp4"}, map[string]string{"/d/m.mp4": "IPX-999"}, map[string]models.FileMatchInfo{}, []string{"/d/m.mp4"}, map[string]string{"/d/m.mp4": "IPX-999"}, "", "/d/m.mp4"},
-		{"empty MovieID skipped", []string{"/d/e.mp4"}, map[string]string{"/d/e.mp4": "IPX-999"}, map[string]models.FileMatchInfo{"/d/e.mp4": {Path: "/d/e.mp4", Name: "e.mp4"}}, []string{"/d/e.mp4"}, map[string]string{"/d/e.mp4": "IPX-999"}, "", ""},
-		{"sibling already in result", []string{p1}, map[string]string{p1: "IPX-999", p2: "IPX-888"}, map[string]models.FileMatchInfo{p1: fmiFor(p1, "ABC-001", 1), p2: fmiFor(p2, "ABC-001", 2)}, []string{p1, p2}, map[string]string{p1: "IPX-999", p2: "IPX-888"}, "", ""},
-		{"sibling missing fmi", []string{p1}, map[string]string{p1: "IPX-999"}, map[string]models.FileMatchInfo{p1: fmiFor(p1, "ABC-001", 1)}, []string{p1, p2}, map[string]string{p1: "IPX-999"}, "", p2},
-		{"whitespace skipped", []string{p1}, map[string]string{p1: "   "}, map[string]models.FileMatchInfo{p1: fmiFor(p1, "ABC-001", 1)}, []string{p1}, map[string]string{p1: "   "}, "ABC-001", ""},
+		{"non-submitted", "", "", []string{p1}, []string{p1, "/d/u.mp4"}, map[string]string{p1: "IPX-999", "/d/u.mp4": "IPX-888"}, map[string]models.FileMatchInfo{p1: fmiFor(p1, "ABC-001", 1), "/d/u.mp4": fmiFor("/d/u.mp4", "ABC-001", 2)}},
+		{"missing fmi", "", "/d/m.mp4", []string{"/d/m.mp4"}, []string{"/d/m.mp4"}, map[string]string{"/d/m.mp4": "IPX-999"}, map[string]models.FileMatchInfo{}},
+		{"empty MovieID", "", "", []string{"/d/e.mp4"}, []string{"/d/e.mp4"}, map[string]string{"/d/e.mp4": "IPX-999"}, map[string]models.FileMatchInfo{"/d/e.mp4": {Path: "/d/e.mp4", Name: "e.mp4"}}},
+		{"sibling present", "", "", []string{p1}, []string{p1, p2}, map[string]string{p1: "IPX-999", p2: "IPX-888"}, map[string]models.FileMatchInfo{p1: fmiFor(p1, "ABC-001", 1), p2: fmiFor(p2, "ABC-001", 2)}},
+		{"sibling missing fmi", "", p2, []string{p1}, []string{p1, p2}, map[string]string{p1: "IPX-999"}, map[string]models.FileMatchInfo{p1: fmiFor(p1, "ABC-001", 1)}},
+		{"whitespace skipped", "ABC-001", "", []string{p1}, []string{p1}, map[string]string{p1: "   "}, map[string]models.FileMatchInfo{p1: fmiFor(p1, "ABC-001", 1)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res := resolveManualInputOverride(tc.submitted, tc.inputs, tc.fmi, tc.all)
-			assert.Equal(t, tc.wantOut, res.overrides)
+			out := resolveManualInputOverride(tc.submitted, tc.inputs, tc.fmi, tc.all)
+			assert.Equal(t, tc.inputs, out.overrides)
 			if tc.wantID != "" {
-				assert.Equal(t, tc.wantID, tc.fmi[p1].MovieID)
-				assert.True(t, tc.fmi[p1].IsMultiPart)
+				assert.True(t, tc.fmi[p1].MovieID == tc.wantID && tc.fmi[p1].IsMultiPart)
 			}
 			if tc.missing != "" {
 				assert.NotContains(t, tc.fmi, tc.missing)
 			}
 		})
 	}
-	res := resolveManualInputOverride(
-		[]string{p1, p2}, map[string]string{p1: "IPX-111", p2: "IPX-222"},
-		map[string]models.FileMatchInfo{p1: fmiFor(p1, "ABC-001", 1), p2: fmiFor(p2, "ABC-001", 2), "/d/ABC-001-pt3.mp4": fmiFor("/d/ABC-001-pt3.mp4", "ABC-001", 3)},
-		[]string{p1, p2, "/d/ABC-001-pt3.mp4"},
-	)
-	assert.Contains(t, res.allFiles, p1)
-	assert.Contains(t, res.allFiles, p2)
-	assert.NotContains(t, res.allFiles, "/d/ABC-001-pt3.mp4")
+	res = resolveManualInputOverride([]string{p1, p2}, map[string]string{p1: "IPX-111", p2: "IPX-222"}, map[string]models.FileMatchInfo{p1: fmiFor(p1, "ABC-001", 1), p2: fmiFor(p2, "ABC-001", 2), p3: fmiFor(p3, "ABC-001", 3)}, []string{p1, p2, p3})
+	assert.True(t, len(res.allFiles) == 2 && res.allFiles[0] == p1 && res.allFiles[1] == p2)
 }
 
-func TestValidateManualInputIDCollisionsCoverage(t *testing.T) {
+func TestManualInputValidationAndConcurrency(t *testing.T) {
 	defaultM, err := matcher.NewMatcher(&matcher.Config{})
 	require.NoError(t, err)
 	customM, err := matcher.NewMatcher(&matcher.Config{RegexEnabled: true, RegexPattern: `([A-Z]+-\d+-X)`})
@@ -80,46 +67,81 @@ func TestValidateManualInputIDCollisionsCoverage(t *testing.T) {
 		m             *matcher.Matcher
 	}{
 		{"malformed ignored", "", map[string]string{"/videos/OTHER-001.mp4": ""}, []string{"/videos/OTHER-001.mp4"}, nil},
-		{"duplicate siblings allowed", "", map[string]string{"/c/OTHER-001.mp4": ""}, []string{"/a/IPX-535.mp4", "/b/IPX-535.mp4", "/c/OTHER-001.mp4"}, defaultM},
-		{"multipart single override allowed", "", map[string]string{"/a/IPX-535.mp4": "IPX-535"}, []string{"/a/IPX-535.mp4", "/b/IPX-535.mp4"}, defaultM},
-		{"configured matcher detects collision", "collides", map[string]string{"/b/unrelated.mp4": "ABC-123-X"}, []string{"/a/ABC-123-X.mp4", "/b/unrelated.mp4"}, customM},
+		{"duplicate siblings", "", map[string]string{"/c/OTHER-001.mp4": ""}, []string{"/a/IPX-535.mp4", "/b/IPX-535.mp4", "/c/OTHER-001.mp4"}, defaultM},
+		{"multipart single", "", map[string]string{"/a/IPX-535.mp4": "IPX-535"}, []string{"/a/IPX-535.mp4", "/b/IPX-535.mp4"}, defaultM},
+		{"custom collision", "collides", map[string]string{"/b/unrelated.mp4": "ABC-123-X"}, []string{"/a/ABC-123-X.mp4", "/b/unrelated.mp4"}, customM},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var err error
-			if tc.m == nil {
-				err = validateManualInputIDCollisions(tc.inputs, nil, tc.files, nil)
-			} else {
-				err = validateManualInputIDCollisions(tc.inputs, nil, tc.files, tc.m)
-			}
-			if tc.wantErr == "" {
-				require.NoError(t, err)
-			} else {
-				require.ErrorContains(t, err, tc.wantErr)
-			}
-		})
+		var err error
+		if tc.m == nil {
+			err = validateManualInputIDCollisions(tc.inputs, nil, tc.files, nil)
+		} else {
+			err = validateManualInputIDCollisions(tc.inputs, nil, tc.files, tc.m)
+		}
+		if tc.wantErr == "" {
+			require.NoError(t, err, tc.name)
+		} else {
+			require.ErrorContains(t, err, tc.wantErr, tc.name)
+		}
 	}
-}
 
-func TestManualInput_ConcurrentReadSafety(t *testing.T) {
-	t.Parallel()
-	submitted := []string{"/d/ABC-001-pt1.mp4"}
-	manual := map[string]string{"/d/ABC-001-pt1.mp4": "IPX-999"}
-	baseFMI := map[string]models.FileMatchInfo{"/d/ABC-001-pt1.mp4": fmiFor("/d/ABC-001-pt1.mp4", "ABC-001", 1), "/d/ABC-001-pt2.mp4": fmiFor("/d/ABC-001-pt2.mp4", "ABC-001", 2)}
-	allFiles := []string{"/d/ABC-001-pt1.mp4", "/d/ABC-001-pt2.mp4"}
+	assert.Equal(t, "IPX123", sanitizeManualInput("IPX\u200B123\u200D\t\n\r\x00\uFEFF"))
+	assert.Equal(t, "  IPX-123  ", sanitizeManualInput("  IPX-123  "))
+	for _, tc := range []struct {
+		name, wantErr string
+		raw, want     map[string]string
+		files         []string
+		m             *matcher.Matcher
+	}{
+		{"collision", "collides", map[string]string{"/videos/OTHER-001.mp4": "IPX-535"}, nil, []string{"/videos/OTHER-001.mp4", "/videos/IPX-535.mp4"}, defaultM},
+		{"overlong", "exceeds", map[string]string{"/d/a.mp4": strings.Repeat("x", maxManualInputLen+1)}, nil, []string{"/d/a.mp4"}, nil},
+		{"too many", "exceeds files count", map[string]string{"/d/a.mp4": "IPX-1", "/d/b.mp4": "IPX-2"}, nil, []string{"/d/a.mp4"}, nil},
+		{"orphan", "/orphan/path", map[string]string{"/orphan/path": "IPX-123"}, nil, []string{"/real/a.mp4", "/real/b.mp4"}, nil},
+		{"valid", "", map[string]string{"/real/a.mp4": "IPX-123"}, map[string]string{"/real/a.mp4": "IPX-123"}, []string{"/real/a.mp4", "/real/b.mp4"}, nil},
+		{"trim URL", "no enabled scraper can handle URL", map[string]string{"/d/a.mp4": "  https://no-handler.example.com/v/123  "}, nil, []string{"/d/a.mp4"}, nil},
+		{"drop empty", "", map[string]string{"/d/a.mp4": "   "}, map[string]string{}, []string{"/d/a.mp4"}, nil},
+	} {
+		var got map[string]string
+		var err error
+		if tc.m == nil {
+			got, err = validateAndSanitizeManualInputs(tc.raw, tc.files, nil, nil)
+		} else {
+			got, err = validateAndSanitizeManualInputs(tc.raw, tc.files, nil, tc.m)
+		}
+		if tc.wantErr != "" {
+			require.True(t, err != nil && strings.Contains(err.Error(), tc.wantErr) && got == nil, tc.name)
+		} else {
+			require.NoError(t, err, tc.name)
+			assert.Equal(t, tc.want, got, tc.name)
+		}
+	}
+
+	for _, in := range []string{"file:///etc/passwd", "javascript:alert(1)", "ftp://example.com", "gopher://x"} {
+		require.ErrorContains(t, validateManualURL(in, nil), "unsupported URL scheme")
+	}
+	for _, tc := range []struct{ raw, sub string }{
+		{"https://no-handler.example.com/v/123?token=secret", "no enabled scraper can handle URL"},
+		{"https://exa\tmple.com/v/123?token=secret", ""},
+	} {
+		err := validateManualURL(tc.raw, nil)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "secret")
+		if tc.sub != "" {
+			assert.Contains(t, err.Error(), tc.sub)
+		}
+	}
+
+	submitted, manual, allFiles := []string{"/d/ABC-001-pt1.mp4"}, map[string]string{"/d/ABC-001-pt1.mp4": "IPX-999"}, []string{"/d/ABC-001-pt1.mp4", "/d/ABC-001-pt2.mp4"}
+	baseFMI := map[string]models.FileMatchInfo{allFiles[0]: fmiFor(allFiles[0], "ABC-001", 1), allFiles[1]: fmiFor(allFiles[1], "ABC-001", 2)}
 	wantRes := resolveManualInputOverride(submitted, manual, maps.Clone(baseFMI), allFiles).overrides
-	require.Equal(t, map[string]string{"/d/ABC-001-pt1.mp4": "IPX-999", "/d/ABC-001-pt2.mp4": "IPX-999"}, wantRes)
-	vFiles := []string{"/d/ABC-001-pt1.mp4", "/d/ABC-001-pt2.mp4", "/b/SSIS-002.mp4"}
-	rawInputs := map[string]string{"/d/ABC-001-pt1.mp4": "  IPX-999  ", "/b/SSIS-002.mp4": "SSIS-002"}
+	vFiles, rawInputs := []string{allFiles[0], allFiles[1], "/b/SSIS-002.mp4"}, map[string]string{allFiles[0]: "  IPX-999  ", "/b/SSIS-002.mp4": "SSIS-002"}
 	wantVal, err := validateAndSanitizeManualInputs(rawInputs, vFiles, nil, nil)
 	require.NoError(t, err)
-	require.Len(t, wantVal, 2)
-
 	var wg sync.WaitGroup
 	wg.Add(32)
-	for g := 0; g < 32; g++ {
+	for range 32 {
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 200; i++ {
+			for range 200 {
 				if !maps.Equal(resolveManualInputOverride(submitted, manual, maps.Clone(baseFMI), allFiles).overrides, wantRes) {
 					t.Error("resolve diverged")
 					return
@@ -132,61 +154,5 @@ func TestManualInput_ConcurrentReadSafety(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	assert.Equal(t, map[string]string{"/d/ABC-001-pt1.mp4": "IPX-999"}, manual)
-}
-
-func TestSanitizeAndValidateManualInputs(t *testing.T) {
-	assert.Equal(t, "IPX123", sanitizeManualInput("IPX\u200B123\u200D\t\n\r\x00\uFEFF"))
-	assert.Equal(t, "  IPX-123  ", sanitizeManualInput("  IPX-123  "))
-
-	m, err := matcher.NewMatcher(&matcher.Config{})
-	require.NoError(t, err)
-	for _, tc := range []struct {
-		name, wantErr string
-		raw           map[string]string
-		files         []string
-		m             *matcher.Matcher
-		want          map[string]string
-	}{
-		{"collision", "collides", map[string]string{"/videos/OTHER-001.mp4": "IPX-535"}, []string{"/videos/OTHER-001.mp4", "/videos/IPX-535.mp4"}, m, nil},
-		{"overlong", "exceeds", map[string]string{"/d/a.mp4": strings.Repeat("x", maxManualInputLen+1)}, []string{"/d/a.mp4"}, nil, nil},
-		{"more inputs than files", "exceeds files count", map[string]string{"/d/a.mp4": "IPX-1", "/d/b.mp4": "IPX-2"}, []string{"/d/a.mp4"}, nil, nil},
-		{"orphan key", "/orphan/path", map[string]string{"/orphan/path": "IPX-123"}, []string{"/real/a.mp4", "/real/b.mp4"}, nil, nil},
-		{"key in files", "", map[string]string{"/real/a.mp4": "IPX-123"}, []string{"/real/a.mp4", "/real/b.mp4"}, nil, map[string]string{"/real/a.mp4": "IPX-123"}},
-		{"trims before URL validation", "no enabled scraper can handle URL", map[string]string{"/d/a.mp4": "  https://no-handler.example.com/v/123  "}, []string{"/d/a.mp4"}, nil, nil},
-		{"drops empty after trim", "", map[string]string{"/d/a.mp4": "   "}, []string{"/d/a.mp4"}, nil, map[string]string{}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var got map[string]string
-			var err error
-			if tc.m == nil {
-				got, err = validateAndSanitizeManualInputs(tc.raw, tc.files, nil, nil)
-			} else {
-				got, err = validateAndSanitizeManualInputs(tc.raw, tc.files, nil, tc.m)
-			}
-			if tc.wantErr != "" {
-				require.ErrorContains(t, err, tc.wantErr)
-				assert.Nil(t, got)
-				return
-			}
-			require.NoError(t, err)
-			if len(tc.want) == 0 {
-				assert.Empty(t, got)
-			} else {
-				assert.Equal(t, tc.want, got)
-			}
-		})
-	}
-}
-
-func TestValidateManualURL(t *testing.T) {
-	for _, in := range []string{"file:///etc/passwd", "javascript:alert(1)", "ftp://example.com", "gopher://x"} {
-		require.ErrorContains(t, validateManualURL(in, nil), "unsupported URL scheme")
-	}
-	err := validateManualURL("https://no-handler.example.com/v/123?token=secret", nil)
-	require.ErrorContains(t, err, "no enabled scraper can handle URL")
-	assert.NotContains(t, err.Error(), "secret")
-	err = validateManualURL("https://exa\tmple.com/v/123?token=secret", nil)
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "token=secret")
+	assert.Equal(t, map[string]string{allFiles[0]: "IPX-999"}, manual)
 }

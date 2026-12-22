@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
+
+func TestMain(m *testing.M) { gin.SetMode(gin.TestMode); os.Exit(m.Run()) }
 
 func setupEventsDB(t *testing.T) database.EventRepositoryInterface {
 	t.Helper()
@@ -61,7 +64,6 @@ func TestEventStats(t *testing.T) {
 	resp := decode[eventStatsResponse](t, w)
 	assert.Equal(t, int64(4), resp.Total)
 	assert.Equal(t, map[string]int64{string(models.EventCategoryScraper): 2, string(models.EventCategoryOrganize): 1, string(models.EventCategorySystem): 1}, resp.ByType)
-
 	wErr := doEventsReq("GET", "/events/stats", eventStats(&failingEventRepository{countErr: errors.New("db unavailable")}), "/events/stats")
 	assert.Equal(t, 500, wErr.Code)
 	assert.Contains(t, wErr.Body.String(), "Failed to count events")
@@ -79,61 +81,49 @@ func TestListEvents_ValidationAndDateFilter(t *testing.T) {
 	h := listEvents(repo)
 	for _, tc := range []struct {
 		query, errSub string
-		wantCode      int
-		wantTotal     int64
+		code          int
+		total         int64
 	}{
-		{"?start=invalid-date", "", 400, 0},
-		{"?end=not-a-date", "Invalid end date format", 400, 0},
-		{"?severity=critical", "Invalid severity filter", 400, 0},
-		{"?type=invalid_type", "Invalid type filter", 400, 0},
-		{"?source=%20%20%20", "", 400, 0},
-		{"", "", 200, 4},
-		{"?start=2026-04-14T04:00:00Z", "", 200, 1},
-		{"?start=2026-04-13T15:00:00Z", "", 200, 3},
-		{"?start=2026-04-14T00:00:00Z", "", 200, 2},
-		{"?end=2026-04-14T00:00:00Z", "", 200, 2},
+		{"?start=invalid-date", "", 400, 0}, {"?end=not-a-date", "Invalid end date format", 400, 0},
+		{"?severity=critical", "Invalid severity filter", 400, 0}, {"?type=invalid_type", "Invalid type filter", 400, 0},
+		{"?source=%20%20%20", "", 400, 0}, {"", "", 200, 4},
+		{"?start=2026-04-14T04:00:00Z", "", 200, 1}, {"?start=2026-04-13T15:00:00Z", "", 200, 3},
+		{"?start=2026-04-14T00:00:00Z", "", 200, 2}, {"?end=2026-04-14T00:00:00Z", "", 200, 2},
 		{"?start=2026-04-13T12:00:00Z&end=2026-04-14T06:00:00Z", "", 200, 2},
 	} {
-		t.Run(tc.query, func(t *testing.T) {
-			w := doEventsReq("GET", "/api/v1/events", h, "/api/v1/events"+tc.query)
-			require.Equal(t, tc.wantCode, w.Code)
-			if tc.errSub != "" {
-				assert.Contains(t, w.Body.String(), tc.errSub)
-			}
-			if tc.wantCode == 200 {
-				assert.Equal(t, tc.wantTotal, decode[eventListResponse](t, w).Total)
-			}
-		})
+		w := doEventsReq("GET", "/api/v1/events", h, "/api/v1/events"+tc.query)
+		require.Equal(t, tc.code, w.Code)
+		if tc.errSub != "" {
+			assert.Contains(t, w.Body.String(), tc.errSub)
+		}
+		if tc.code == 200 {
+			assert.Equal(t, tc.total, decode[eventListResponse](t, w).Total)
+		}
 	}
 }
 
 func TestDeleteEvents(t *testing.T) {
 	now := time.Now()
 	for _, tc := range []struct {
-		name, query string
-		age         time.Duration
-		wantCode    int
-		wantDeleted int64
+		query   string
+		age     time.Duration
+		code    int
+		deleted int64
 	}{
-		{"missing param", "", 0, 400, 0},
-		{"zero", "?older_than_days=0", 0, 400, 0},
-		{"negative", "?older_than_days=-5", 0, 400, 0},
-		{"recent preserved", "?older_than_days=1", 30 * time.Minute, 200, 0},
-		{"old deleted", "?older_than_days=1", 48 * time.Hour, 200, 1},
+		{"", 0, 400, 0}, {"?older_than_days=0", 0, 400, 0}, {"?older_than_days=-5", 0, 400, 0},
+		{"?older_than_days=1", 30 * time.Minute, 200, 0}, {"?older_than_days=1", 48 * time.Hour, 200, 1},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := setupEventsDB(t)
-			if tc.age > 0 {
-				seedEvents(t, repo, models.Event{EventType: models.EventCategorySystem, Severity: models.SeverityInfo, Message: "e", Source: "server", CreatedAt: now.Add(-tc.age)})
-			}
-			w := doEventsReq("DELETE", "/api/v1/events", deleteEvents(repo), "/api/v1/events"+tc.query)
-			require.Equal(t, tc.wantCode, w.Code)
-			if tc.wantCode == 200 {
-				resp := decode[deleteEventsResponse](t, w)
-				assert.Equal(t, tc.wantDeleted, resp.Deleted)
-				assert.Contains(t, resp.Message, "1 days")
-			}
-		})
+		repo := setupEventsDB(t)
+		if tc.age > 0 {
+			seedEvents(t, repo, models.Event{EventType: models.EventCategorySystem, Severity: models.SeverityInfo, Message: "e", Source: "server", CreatedAt: now.Add(-tc.age)})
+		}
+		w := doEventsReq("DELETE", "/api/v1/events", deleteEvents(repo), "/api/v1/events"+tc.query)
+		require.Equal(t, tc.code, w.Code)
+		if tc.code == 200 {
+			resp := decode[deleteEventsResponse](t, w)
+			assert.Equal(t, tc.deleted, resp.Deleted)
+			assert.Contains(t, resp.Message, "1 days")
+		}
 	}
 }
 
@@ -166,28 +156,25 @@ func (r *failingEventRepository) DeleteOlderThan(_ context.Context, cutoff time.
 
 func TestRepositoryFailuresAndEmptyResult(t *testing.T) {
 	for _, tc := range []struct {
-		fail, msg  string
-		status     int
-		countCalls int
+		fail, msg          string
+		status, countCalls int
 	}{
 		{"find", "Failed to retrieve events", 500, 0},
 		{"count", "Failed to count events", 500, 1},
 		{"", "", 200, 1},
 	} {
-		t.Run(tc.fail, func(t *testing.T) {
-			repo := &failingEventRepository{fail: tc.fail}
-			rec := doEventsReq("GET", "/events", listEvents(repo), "/events")
-			require.Equal(t, tc.status, rec.Code)
-			require.Equal(t, tc.countCalls, repo.countCalls)
-			require.NotContains(t, rec.Body.String(), "private database failure")
-			if tc.fail != "" {
-				require.Contains(t, rec.Body.String(), tc.msg)
-				return
-			}
-			body := decode[map[string]json.RawMessage](t, rec)
-			require.JSONEq(t, `[]`, string(body["events"]))
-			require.JSONEq(t, `0`, string(body["total"]))
-		})
+		repo := &failingEventRepository{fail: tc.fail}
+		rec := doEventsReq("GET", "/events", listEvents(repo), "/events")
+		require.Equal(t, tc.status, rec.Code)
+		require.Equal(t, tc.countCalls, repo.countCalls)
+		require.NotContains(t, rec.Body.String(), "private database failure")
+		if tc.fail != "" {
+			require.Contains(t, rec.Body.String(), tc.msg)
+			continue
+		}
+		body := decode[map[string]json.RawMessage](t, rec)
+		require.JSONEq(t, `[]`, string(body["events"]))
+		require.JSONEq(t, `0`, string(body["total"]))
 	}
 	repo := &failingEventRepository{}
 	before := time.Now().AddDate(0, 0, -7)
@@ -200,6 +187,5 @@ func TestRepositoryFailuresAndEmptyResult(t *testing.T) {
 }
 
 func TestRegisterRoutes(t *testing.T) {
-	repo := setupEventsDB(t)
-	assert.NotPanics(t, func() { RegisterRoutes(gin.New().Group("/api/v1"), repo) })
+	assert.NotPanics(t, func() { RegisterRoutes(gin.New().Group("/api/v1"), setupEventsDB(t)) })
 }

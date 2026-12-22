@@ -13,22 +13,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-type stubScraper struct{ name string }
+type stubScraper struct{ noPosterStubScraper }
 
-func (s *stubScraper) Name() string { return s.name }
-func (s *stubScraper) Search(_ context.Context, id string) (*models.ScraperResult, error) {
+func (s *stubScraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	parts := strings.Split(id, "-")
 	valid := len(parts) == 2 && len(parts[0]) > 0 && len(parts[1]) > 0
-	for _, r := range parts[0] {
-		valid = valid && ((r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z'))
-	}
-	if len(parts) == 2 {
+	if valid {
+		for _, r := range parts[0] {
+			valid = valid && ((r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z'))
+		}
 		for _, r := range parts[1] {
 			valid = valid && (r >= '0' && r <= '9')
 		}
@@ -36,23 +36,12 @@ func (s *stubScraper) Search(_ context.Context, id string) (*models.ScraperResul
 	if !valid {
 		return nil, fmt.Errorf("movie not found: %s", id)
 	}
-	d, _ := time.Parse("2006-01-02", "2024-01-15")
-	return &models.ScraperResult{
-		Source: s.name, SourceURL: "https://example.com/results/" + id, Language: "ja", ID: id, ContentID: id,
-		Title: "Test Movie " + id, OriginalTitle: "テストムービー " + id, Description: "Test movie",
-		ReleaseDate: &d, Runtime: 120, Director: "Test Director", Maker: "Test Studio", Label: "Test Label", Series: "Test Series",
-		Actresses: []models.ActressInfo{{FirstName: "Test", LastName: "Actress 1", JapaneseName: "テスト女優1", DMMID: 1001}, {FirstName: "Test", LastName: "Actress 2", JapaneseName: "テスト女優2", DMMID: 1002}},
-		Genres:    []string{"Drama", "Action"}, PosterURL: "https://example.com/posters/" + id + ".jpg", CoverURL: "https://example.com/covers/" + id + ".jpg",
-		ScreenshotURL: []string{"https://example.com/screens/" + id + "-1.jpg", "https://example.com/screens/" + id + "-2.jpg"},
-		TrailerURL:    "https://example.com/trailers/" + id + ".mp4",
-	}, nil
+	res, err := s.noPosterStubScraper.Search(ctx, id)
+	if err == nil {
+		res.Title, res.Maker = "Test Movie "+id, "Test Studio"
+	}
+	return res, err
 }
-func (s *stubScraper) GetURL(_ context.Context, id string) (string, error) {
-	return "https://example.com/results/" + id, nil
-}
-func (s *stubScraper) IsEnabled() bool                 { return true }
-func (s *stubScraper) Close() error                    { return nil }
-func (s *stubScraper) Config() *models.ScraperSettings { return &models.ScraperSettings{Enabled: true} }
 
 func makeBatchFiles(t *testing.T, dir string, count int, patterns []string) []string {
 	t.Helper()
@@ -76,24 +65,25 @@ func TestProcessBatchJobConcurrentScenarios(t *testing.T) {
 	cfgFor := func(prio string, workers int) *config.Config {
 		return &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{prio}}, Performance: config.PerformanceConfig{MaxWorkers: workers, WorkerTimeout: 30}}
 	}
+	startScrape := func(t *testing.T, files []string, prio string, workers int, sel []string) (*core.APIDeps, *worker.BatchJob, *config.Config) {
+		t.Helper()
+		cfg := cfgFor(prio, workers)
+		deps := createTestDeps(t, cfg, "")
+		if prio == "stub" {
+			deps.CoreDeps.GetRegistry().RegisterInstance(&stubScraper{noPosterStubScraper{name: "stub"}})
+		}
+		return deps, deps.JobStore.CreateJobBatch(files), cfg
+	}
 	t.Run("basic", func(t *testing.T) {
 		files, _ := validBatchFiles(t, 10)
-		cfg := cfgFor("r18dev", 3)
-		deps := createTestDeps(t, cfg, "")
-		job := deps.JobStore.CreateJobBatch(files)
+		deps, job, cfg := startScrape(t, files, "r18dev", 3, nil)
 		require.NoError(t, testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, false, false))
 		st := job.GetStatus()
-		assert.Equal(t, models.JobStatusCompleted, st.Status)
-		assert.Equal(t, len(files), st.TotalFiles)
-		assert.Equal(t, 100.0, st.Progress)
-		assert.Len(t, st.Results, len(files))
-		assert.Equal(t, len(files), st.Completed+st.Failed)
+		assert.True(t, st.Status == models.JobStatusCompleted && st.TotalFiles == len(files) && st.Progress == 100.0 && len(st.Results) == len(files) && st.Completed+st.Failed == len(files))
 	})
 	t.Run("cancellation", func(t *testing.T) {
 		files, _ := validBatchFiles(t, 25)
-		cfg := cfgFor("r18dev", 2)
-		deps := createTestDeps(t, cfg, "")
-		job := deps.JobStore.CreateJobBatch(files)
+		deps, job, cfg := startScrape(t, files, "r18dev", 2, nil)
 		done := make(chan struct{})
 		go func() {
 			_ = testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, false, false)
@@ -108,9 +98,7 @@ func TestProcessBatchJobConcurrentScenarios(t *testing.T) {
 	})
 	t.Run("race reads", func(t *testing.T) {
 		files, _ := validBatchFiles(t, 20)
-		cfg := cfgFor("r18dev", 5)
-		deps := createTestDeps(t, cfg, "")
-		job := deps.JobStore.CreateJobBatch(files)
+		deps, job, cfg := startScrape(t, files, "r18dev", 5, nil)
 		done, readsDone := make(chan struct{}), make(chan struct{})
 		go func() {
 			_ = testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, false, false)
@@ -129,10 +117,7 @@ func TestProcessBatchJobConcurrentScenarios(t *testing.T) {
 	t.Run("database safety", func(t *testing.T) {
 		files, dir := validBatchFiles(t, 1)
 		files = append(files, seedFile(t, filepath.Join(dir, "sub1", "IPX-001.mp4"), ""), seedFile(t, filepath.Join(dir, "sub2", "IPX-001.mp4"), ""))
-		cfg := cfgFor("stub", 1)
-		deps := createTestDeps(t, cfg, "")
-		deps.CoreDeps.GetRegistry().RegisterInstance(&stubScraper{name: "stub"})
-		job := deps.JobStore.CreateJobBatch(files)
+		deps, job, cfg := startScrape(t, files, "stub", 1, []string{"stub"})
 		require.NoError(t, testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, []string{"stub"}, false, false))
 		st := job.GetStatus()
 		assert.True(t, st.Status == models.JobStatusCompleted && st.Completed == len(files) && st.Failed == 0)
@@ -147,10 +132,7 @@ func TestProcessBatchJobConcurrentScenarios(t *testing.T) {
 		for i := range valid {
 			files = append(files, valid[i], invalid[i])
 		}
-		cfg := cfgFor("stub", 3)
-		deps := createTestDeps(t, cfg, "")
-		deps.CoreDeps.GetRegistry().RegisterInstance(&stubScraper{name: "stub"})
-		job := deps.JobStore.CreateJobBatch(files)
+		deps, job, cfg := startScrape(t, files, "stub", 3, []string{"stub"})
 		require.NoError(t, testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, []string{"stub"}, false, false))
 		st := job.GetStatus()
 		assert.True(t, st.Status == models.JobStatusCompleted && st.Completed == len(valid) && st.Failed == len(invalid))
@@ -183,13 +165,13 @@ func TestJobEventBroadcasterConcurrentSends(t *testing.T) {
 		}
 	}()
 	var wg sync.WaitGroup
-	for g := 0; g < 10; g++ {
+	for g := range 10 {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
 			mid := fmt.Sprintf("movie-%d", id)
 			job.SendJobEvent(worker.JobEvent{JobID: job.ID, MovieID: mid, Step: worker.StepScrape, Message: "Starting"})
-			for i := 0; i < 10; i++ {
+			for i := range 10 {
 				job.SendJobEvent(worker.JobEvent{JobID: job.ID, MovieID: mid, Step: worker.StepScrape, Progress: float64(i) / 10, Message: "Processing"})
 				time.Sleep(time.Millisecond)
 			}
@@ -212,7 +194,7 @@ func TestBatchJobResultConsistency(t *testing.T) {
 	}
 	job := worker.NewJobStore(nil, nil, nil, "", nil, nil).CreateJobBatch(files)
 	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
+	for i := range n {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
@@ -229,7 +211,7 @@ func TestBatchJobResultConsistency(t *testing.T) {
 	readsDone := make(chan struct{})
 	go func() {
 		defer close(readsDone)
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			st := job.GetStatus()
 			assert.True(t, st.TotalFiles == n && st.Completed <= n && st.Failed <= n && st.Progress <= 100.0)
 			reads.Add(1)

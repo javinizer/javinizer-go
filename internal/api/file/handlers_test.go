@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -40,6 +39,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/profile"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
+
+func TestMain(m *testing.M) { gin.SetMode(gin.TestMode); os.Exit(m.Run()) }
 
 func decodeJSON[T any](t *testing.T, w *httptest.ResponseRecorder) T {
 	t.Helper()
@@ -104,19 +105,24 @@ func postJSON(t *testing.T, router http.Handler, target string, v any) *httptest
 	return performJSONRequest(router, http.MethodPost, target, bytes.NewReader(body))
 }
 
-func doBrowse(t *testing.T, router *gin.Engine, path, scope string) *httptest.ResponseRecorder {
+func postTo(t *testing.T, method, path string, h gin.HandlerFunc, v any) *httptest.ResponseRecorder {
 	t.Helper()
-	return postJSON(t, router, "/browse", contracts.BrowseRequest{Path: path, Scope: scope})
+	return postJSON(t, newTestRouter(method, path, h), path, v)
 }
 
-func doAutocomplete(t *testing.T, router *gin.Engine, path, scope string) *httptest.ResponseRecorder {
+func doBrowse(t *testing.T, r *gin.Engine, path, scope string) *httptest.ResponseRecorder {
 	t.Helper()
-	return postJSON(t, router, "/browse/autocomplete", contracts.PathAutocompleteRequest{Path: path, Scope: scope})
+	return postJSON(t, r, "/browse", contracts.BrowseRequest{Path: path, Scope: scope})
 }
 
-func reqCurrentAuto(t *testing.T, router *gin.Engine, path, scope string) *httptest.ResponseRecorder {
+func doAutocomplete(t *testing.T, r *gin.Engine, path, scope string) *httptest.ResponseRecorder {
 	t.Helper()
-	return postJSON(t, router, "/api/v1/browse/autocomplete", contracts.PathAutocompleteRequest{Path: path, Scope: scope})
+	return postJSON(t, r, "/browse/autocomplete", contracts.PathAutocompleteRequest{Path: path, Scope: scope})
+}
+
+func reqCurrentAuto(t *testing.T, r *gin.Engine, path, scope string) *httptest.ResponseRecorder {
+	t.Helper()
+	return postJSON(t, r, "/api/v1/browse/autocomplete", contracts.PathAutocompleteRequest{Path: path, Scope: scope})
 }
 
 type missingDirEntry struct{ name string }
@@ -299,13 +305,7 @@ func TestPathHelpersAndInvalidJSON(t *testing.T) {
 	for path, want := range map[string]bool{"/": true, `C:\`: true, "C:/": true, `D:\`: true, "/home": false, "": false, ".": false} {
 		assert.Equal(t, want, isRootPath(path), path)
 	}
-	t.Run("home dir unresolvable", func(t *testing.T) {
-		orig := osUserHomeDir
-		t.Cleanup(func() { osUserHomeDir = orig })
-		osUserHomeDir = func() (string, error) { return "", errors.New("home: unresolvable") }
-		assert.True(t, isHomeDirectory("/any/path"))
-	})
-	t.Run("home dir symlink and missing", func(t *testing.T) {
+	t.Run("home dir", func(t *testing.T) {
 		if home, _ := os.UserHomeDir(); home != "" {
 			link := filepath.Join(t.TempDir(), "home_link")
 			require.NoError(t, os.Symlink(home, link))
@@ -317,14 +317,16 @@ func TestPathHelpersAndInvalidJSON(t *testing.T) {
 		t.Setenv("USERPROFILE", home)
 		require.True(t, isHomeDirectory(home))
 		require.False(t, isHomeDirectory(filepath.Join(root, "other")))
+		orig := osUserHomeDir
+		t.Cleanup(func() { osUserHomeDir = orig })
+		osUserHomeDir = func() (string, error) { return "", errors.New("home: unresolvable") }
+		assert.True(t, isHomeDirectory("/any/path"))
 	})
-	t.Run("resolve base path", func(t *testing.T) {
+	t.Run("resolve base invalid json and stat error", func(t *testing.T) {
 		if base, frag, err := resolveAutocompleteBasePath("/home/use", &core.SecurityNarrowConfig{}, ""); err == nil {
 			assert.Contains(t, base, "home")
 			assert.Equal(t, "use", frag)
 		}
-	})
-	t.Run("invalid json and stat error", func(t *testing.T) {
 		rt := newFileRT()
 		assert.Equal(t, 400, performJSONRequest(newTestRouter(http.MethodPost, "/scan", scanDirectory(rt)), http.MethodPost, "/scan", bytes.NewBufferString("bad")).Code)
 		assert.Equal(t, 400, performJSONRequest(newTestRouter(http.MethodPost, "/browse", browseDirectory(rt)), http.MethodPost, "/browse", bytes.NewBufferString("bad")).Code)
@@ -508,7 +510,7 @@ func TestAutocompleteUnreadableDirectoryAndPagination(t *testing.T) {
 		if _, err := os.ReadDir(root); !os.IsPermission(err) {
 			t.Skip("host does not enforce directory read permissions")
 		}
-		rec := postJSON(t, newTestRouter(http.MethodPost, "/autocomplete", autocompletePath(newFileRT(root))), "/autocomplete", contracts.PathAutocompleteRequest{Path: root + string(os.PathSeparator)})
+		rec := postTo(t, http.MethodPost, "/autocomplete", autocompletePath(newFileRT(root)), contracts.PathAutocompleteRequest{Path: root + string(os.PathSeparator)})
 		require.Equal(t, 500, rec.Code)
 		require.NotContains(t, rec.Body.String(), `"suggestions":`)
 	})
@@ -576,7 +578,7 @@ func TestScanDirectory_FailuresAndProfile(t *testing.T) {
 		root := t.TempDir()
 		cfg := config.DefaultConfig(nil, nil)
 		cfg.API.Security.AllowedDirectories, cfg.Matching.RegexEnabled, cfg.Matching.RegexPattern = []string{root}, true, "["
-		rec := postJSON(t, newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(newTestDepsFromConfig(cfg)))), "/scan", contracts.ScanRequest{Path: root, Recursive: true})
+		rec := postTo(t, http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(newTestDepsFromConfig(cfg))), contracts.ScanRequest{Path: root, Recursive: true})
 		require.Equal(t, 500, rec.Code)
 		require.Contains(t, rec.Body.String(), "workflow factory not available")
 		require.NotContains(t, rec.Body.String(), `"files":`)
@@ -673,14 +675,8 @@ func (f *thumbFixture) get(path, size string, headers ...string) *httptest.Respo
 
 func writePNG(t *testing.T, path string, w, h int) {
 	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for x := range w {
-		for y := range h {
-			img.Set(x, y, color.RGBA{uint8(x), uint8(y), 128, 255})
-		}
-	}
 	var buf bytes.Buffer
-	require.NoError(t, png.Encode(&buf, img))
+	require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, w, h))))
 	require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o644))
 }
 
@@ -988,24 +984,26 @@ func TestWriteThumbnailCache(t *testing.T) {
 	entries, _ := afero.ReadDir(base, "/")
 	assert.Empty(t, entries)
 
-	checkEvict := func(fs afero.Fs, limitMB int, wantOld bool, failOpen string) {
+	for _, tc := range []struct {
+		limitMB  int
+		wantOld  bool
+		failOpen string
+	}{{1, false, ""}, {0, true, ""}, {1, true, cacheRoot}} {
+		fs := afero.NewMemMapFs()
 		old := filepath.Join(shard, "old.jpg")
 		require.NoError(t, afero.WriteFile(fs, old, make([]byte, 2<<20), 0o644))
 		th := newThumbnailer()
 		th.writes.Store(thumbnailEvictEveryWrite - 1)
 		var target afero.Fs = fs
-		if failOpen != "" {
-			target = &faultFs{Fs: fs, failOpen: failOpen}
+		if tc.failOpen != "" {
+			target = &faultFs{Fs: fs, failOpen: tc.failOpen}
 		}
-		th.writeCache(target, &core.TempNarrowConfig{TempDir: tempDir, ImageCacheMaxSizeMB: limitMB}, filepath.Join(shard, "new.jpg"), []byte("jpeg"))
+		th.writeCache(target, &core.TempNarrowConfig{TempDir: tempDir, ImageCacheMaxSizeMB: tc.limitMB}, filepath.Join(shard, "new.jpg"), []byte("jpeg"))
 		ex, _ := afero.Exists(fs, old)
-		assert.Equal(t, wantOld, ex)
+		assert.Equal(t, tc.wantOld, ex)
 		ex, _ = afero.Exists(fs, filepath.Join(shard, "new.jpg"))
 		assert.True(t, ex)
 	}
-	checkEvict(afero.NewMemMapFs(), 1, false, "")
-	checkEvict(afero.NewMemMapFs(), 0, true, "")
-	checkEvict(afero.NewMemMapFs(), 1, true, cacheRoot)
 }
 
 func TestRunFFmpegProcess(t *testing.T) {

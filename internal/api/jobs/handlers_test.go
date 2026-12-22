@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -24,6 +25,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
+
+func TestMain(m *testing.M) { gin.SetMode(gin.TestMode); os.Exit(m.Run()) }
 
 func decodeJSON[T any](t *testing.T, w *httptest.ResponseRecorder) T {
 	t.Helper()
@@ -69,6 +72,13 @@ func doJobReq(method, route, target string, h gin.HandlerFunc) *httptest.Respons
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(method, target, nil))
 	return w
+}
+
+func runRevertReq(single bool, d JobDeps, id string) *httptest.ResponseRecorder {
+	if single {
+		return doJobReq("POST", "/jobs/:id/operations/:movieId/revert", "/jobs/"+id+"/operations/MOV-001/revert", revertOperation(d))
+	}
+	return doJobReq("POST", "/jobs/:id/revert", "/jobs/"+id+"/revert", revertBatch(d))
 }
 
 type revertOpSpec struct {
@@ -141,13 +151,11 @@ type legacyRepo struct {
 	database.JobRepositoryInterface
 }
 type sqlErrRepo struct{ legacyRepo }
+type phaseErrRepo struct{ legacyRepo }
 
 func (sqlErrRepo) ListByStatus(context.Context, string, int) ([]models.Job, error) {
 	return nil, errors.New("sql boom")
 }
-
-type phaseErrRepo struct{ legacyRepo }
-
 func (phaseErrRepo) ListByStatusAndPhase(context.Context, string, string, int) ([]models.Job, error) {
 	return nil, errors.New("phase sql boom")
 }
@@ -164,10 +172,7 @@ func (r *stubJobRepo) FindByID(ctx context.Context, id string) (*models.Job, err
 	return r.findByID(ctx, id)
 }
 func (r *stubJobRepo) List(ctx context.Context) ([]models.Job, error) { return r.list(ctx) }
-func (r *stubJobRepo) Update(context.Context, *models.Job) error {
-	r.updateCalls++
-	return r.updateErr
-}
+func (r *stubJobRepo) Update(context.Context, *models.Job) error      { r.updateCalls++; return r.updateErr }
 
 type stubBatchOpRepo struct {
 	database.BatchFileOperationRepositoryInterface
@@ -246,11 +251,8 @@ func TestListAndGetJobsAndOperations(t *testing.T) {
 		{movieID: "ABC-001"}, {movieID: "ABC-002"}, {movieID: "ABC-003", revertStatus: models.RevertStatusReverted},
 	}})
 	emptyJobID := seedRevertJob(t, deps, nil, revertJobOpts{})
-
 	item := decodeJSON[contracts.JobListItem](t, doJobReq("GET", "/api/v1/jobs/:id", "/api/v1/jobs/"+orgID, getJob(svc)))
-	assert.Equal(t, orgID, item.ID)
-	assert.Equal(t, int64(3), item.OperationCount)
-	assert.Equal(t, int64(1), item.RevertedCount)
+	assert.Equal(t, []any{orgID, int64(3), int64(1)}, []any{item.ID, item.OperationCount, item.RevertedCount})
 
 	for _, tc := range []struct {
 		id    string
@@ -268,12 +270,9 @@ func TestListAndGetJobsAndOperations(t *testing.T) {
 		assert.Len(t, resp.Operations, int(tc.total))
 		for _, op := range resp.Operations {
 			assert.NotZero(t, op.ID)
-			assert.NotEmpty(t, op.MovieID)
-			assert.NotEmpty(t, op.OriginalPath)
-			assert.NotEmpty(t, op.NewPath)
-			assert.NotEmpty(t, op.OperationType)
-			assert.NotEmpty(t, op.RevertStatus)
-			assert.NotEmpty(t, op.CreatedAt)
+			for _, s := range []string{op.MovieID, op.OriginalPath, op.NewPath, string(op.OperationType), string(op.RevertStatus), op.CreatedAt} {
+				assert.NotEmpty(t, s)
+			}
 		}
 	}
 }
@@ -289,18 +288,20 @@ func TestListJobs_SQLAndFallbackFilters(t *testing.T) {
 		require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), j))
 	}
 	svc := newTestJobDeps(deps)
-	h := listJobs(svc)
-	resp := decodeJSON[contracts.JobListResponse](t, doJobReq("GET", "/api/v1/jobs", "/api/v1/jobs?status=running&phase=scrape&limit=1", h))
-	require.Len(t, resp.Jobs, 1)
-	assert.Equal(t, "run-legacy-1", resp.Jobs[0].ID)
-	resp = decodeJSON[contracts.JobListResponse](t, doJobReq("GET", "/api/v1/jobs", "/api/v1/jobs?status=running&phase=scrape", h))
-	require.Len(t, resp.Jobs, 2)
-	for _, it := range resp.Jobs {
+	get := func(q string) []contracts.JobListItem {
+		return decodeJSON[contracts.JobListResponse](t, doJobReq("GET", "/api/v1/jobs", "/api/v1/jobs"+q, listJobs(svc))).Jobs
+	}
+	got := get("?status=running&phase=scrape&limit=1")
+	require.Len(t, got, 1)
+	assert.Equal(t, "run-legacy-1", got[0].ID)
+	got = get("?status=running&phase=scrape")
+	require.Len(t, got, 2)
+	for _, it := range got {
 		assert.NotEqual(t, "run-apply-1", it.ID)
 	}
-	resp = decodeJSON[contracts.JobListResponse](t, doJobReq("GET", "/api/v1/jobs", "/api/v1/jobs?limit=1", h))
-	require.Len(t, resp.Jobs, 1)
-	assert.Equal(t, "run-apply-1", resp.Jobs[0].ID)
+	got = get("?limit=1")
+	require.Len(t, got, 1)
+	assert.Equal(t, "run-apply-1", got[0].ID)
 
 	fb := svc
 	fb.JobRepo = legacyRepo{svc.JobRepo}
@@ -308,23 +309,21 @@ func TestListJobs_SQLAndFallbackFilters(t *testing.T) {
 		status, phase string
 		limit, want   int
 	}{{"running", "scrape", 0, 2}, {"running", "scrape", 1, 1}, {"running", "apply", 0, 1}} {
-		got, err := fb.ListJobsWithStatsByStatusAndPhase(context.Background(), tc.status, tc.phase, tc.limit)
+		res, err := fb.ListJobsWithStatsByStatusAndPhase(context.Background(), tc.status, tc.phase, tc.limit)
 		require.NoError(t, err)
-		assert.Len(t, got, tc.want)
+		assert.Len(t, res, tc.want)
 		if tc.phase == "apply" {
-			assert.Equal(t, "run-apply-1", got[0].Job.ID)
+			assert.Equal(t, "run-apply-1", res[0].Job.ID)
 		}
 	}
-	got, err := fb.ListJobsWithStatsByStatus(context.Background(), "", 1)
-	require.NoError(t, err)
-	assert.Len(t, got, 1)
-	got, err = fb.ListJobsWithStatsByStatus(context.Background(), "", 0)
-	require.NoError(t, err)
-	assert.Len(t, got, 4)
-
+	for _, tc := range []struct{ limit, want int }{{1, 1}, {0, 4}} {
+		res, err := fb.ListJobsWithStatsByStatus(context.Background(), "", tc.limit)
+		require.NoError(t, err)
+		assert.Len(t, res, tc.want)
+	}
 	errSvc := svc
 	errSvc.JobRepo = sqlErrRepo{}
-	_, err = errSvc.ListJobsWithStatsByStatus(context.Background(), "running", 0)
+	_, err := errSvc.ListJobsWithStatsByStatus(context.Background(), "running", 0)
 	require.ErrorContains(t, err, "sql boom")
 	errSvc.JobRepo = &stubJobRepo{list: func(context.Context) ([]models.Job, error) { return nil, errors.New("legacy list fail") }}
 	_, err = errSvc.ListJobsWithStatsByStatusAndPhase(context.Background(), "running", "scrape", 1)
@@ -355,49 +354,43 @@ func TestJobStats_RepositoryBoundaryFailures(t *testing.T) {
 	_, err = deps.ListJobsWithStatsByStatus(context.Background(), "", 0)
 	require.ErrorContains(t, err, "w241 outage")
 
+	failure := errors.New("count repository unavailable")
 	for _, single := range []bool{true, false} {
 		for _, stage := range []string{"operations", "reverted"} {
-			t.Run(stage, func(t *testing.T) {
-				repo := &stubJobRepo{
-					findByID: func(_ context.Context, id string) (*models.Job, error) {
-						assert.Equal(t, "job", id)
-						return &models.Job{ID: "job"}, nil
-					},
-					list: func(context.Context) ([]models.Job, error) { return []models.Job{{ID: "job"}}, nil },
-				}
-				var countCalls, revertedCalls int
-				failure := errors.New("count repository unavailable")
-				var countErr error
-				if stage == "operations" {
-					countErr = failure
-				}
-				ops := &stubBatchOpRepo{
-					countByJobID: func(context.Context, string) (int64, error) { countCalls++; return 4, countErr },
-					countByJobIDAndStatus: func(context.Context, string, models.RevertStatusEnum) (int64, error) {
-						revertedCalls++
-						return 0, failure
-					},
-					countByJobIDs: func(context.Context, []string) (map[string]int64, error) {
-						countCalls++
-						return map[string]int64{"job": 4}, countErr
-					},
-					countRevertedByJobIDs: func(context.Context, []string) (map[string]int64, error) { revertedCalls++; return nil, failure },
-				}
-				d := JobDeps{JobRepo: repo, BatchFileOpRepo: ops}
-				if single {
-					_, err = d.GetJobWithStats(t.Context(), "job")
-				} else {
-					_, err = d.ListJobsWithStatsByStatus(t.Context(), "", 0)
-				}
-				require.ErrorIs(t, err, failure)
-				assert.Equal(t, 1, countCalls)
-				wantRev := 0
-				if stage == "reverted" {
-					wantRev = 1
-				}
-				assert.Equal(t, wantRev, revertedCalls)
-				assert.Zero(t, ops.countNoOpCalls)
-			})
+			var countCalls, revertedCalls int
+			var countErr error
+			if stage == "operations" {
+				countErr = failure
+			}
+			repo := &stubJobRepo{
+				findByID: func(_ context.Context, id string) (*models.Job, error) {
+					assert.Equal(t, "job", id)
+					return &models.Job{ID: "job"}, nil
+				},
+				list: func(context.Context) ([]models.Job, error) { return []models.Job{{ID: "job"}}, nil },
+			}
+			ops := &stubBatchOpRepo{
+				countByJobID: func(context.Context, string) (int64, error) { countCalls++; return 4, countErr },
+				countByJobIDAndStatus: func(context.Context, string, models.RevertStatusEnum) (int64, error) {
+					revertedCalls++
+					return 0, failure
+				},
+				countByJobIDs: func(context.Context, []string) (map[string]int64, error) {
+					countCalls++
+					return map[string]int64{"job": 4}, countErr
+				},
+				countRevertedByJobIDs: func(context.Context, []string) (map[string]int64, error) { revertedCalls++; return nil, failure },
+			}
+			d := JobDeps{JobRepo: repo, BatchFileOpRepo: ops}
+			if single {
+				_, err = d.GetJobWithStats(t.Context(), "job")
+			} else {
+				_, err = d.ListJobsWithStatsByStatus(t.Context(), "", 0)
+			}
+			require.ErrorIs(t, err, failure)
+			assert.Equal(t, 1, countCalls)
+			assert.Equal(t, map[bool]int{true: 1}[stage == "reverted"], revertedCalls)
+			assert.Zero(t, ops.countNoOpCalls)
 		}
 	}
 
@@ -413,6 +406,7 @@ func TestJobStats_RepositoryBoundaryFailures(t *testing.T) {
 	require.Contains(t, rec.Body.String(), "Failed to retrieve operations")
 	require.NotContains(t, rec.Body.String(), "private database detail")
 
+	errRepo := &stubJobRepo{findByID: func(context.Context, string) (*models.Job, error) { return nil, errors.New("database unavailable") }}
 	for _, tc := range []struct {
 		method, route, path string
 		build               func(JobDeps) gin.HandlerFunc
@@ -423,8 +417,7 @@ func TestJobStats_RepositoryBoundaryFailures(t *testing.T) {
 		{"POST", "/jobs/:id/operations/:movieId/revert", "/jobs/job/operations/movie/revert", revertOperation},
 		{"GET", "/jobs/:id/revert-check", "/jobs/job/revert-check", revertCheck},
 	} {
-		r := &stubJobRepo{findByID: func(context.Context, string) (*models.Job, error) { return nil, errors.New("database unavailable") }}
-		assert.Equal(t, 500, doJobReq(tc.method, tc.route, tc.path, tc.build(JobDeps{JobRepo: r, AllowRevert: true})).Code)
+		assert.Equal(t, 500, doJobReq(tc.method, tc.route, tc.path, tc.build(JobDeps{JobRepo: errRepo, AllowRevert: true})).Code)
 	}
 }
 
@@ -434,37 +427,35 @@ func TestRevertHandlers_FlowsAndStatusChecks(t *testing.T) {
 	disabled := svc
 	disabled.AllowRevert = false
 	for _, tc := range []struct {
-		d                   JobDeps
-		m, route, path, sub string
-		code                int
+		d      JobDeps
+		single bool
+		id     string
+		sub    string
+		code   int
 	}{
-		{disabled, "POST", "/api/v1/jobs/:id/revert", "/api/v1/jobs/some/revert", "Revert is disabled", 403},
-		{disabled, "POST", "/api/v1/jobs/:id/operations/:movieId/revert", "/api/v1/jobs/some/operations/ABC-001/revert", "", 403},
-		{svc, "POST", "/api/v1/jobs/:id/revert", "/api/v1/jobs/missing/revert", "Job not found", 404},
-		{svc, "POST", "/api/v1/jobs/:id/operations/:movieId/revert", "/api/v1/jobs/missing/operations/ABC-001/revert", "", 404},
+		{disabled, false, "some", "Revert is disabled", 403},
+		{disabled, true, "some", "", 403},
+		{svc, false, "missing", "Job not found", 404},
+		{svc, true, "missing", "", 404},
 	} {
-		h := revertBatch(tc.d)
-		if tc.sub == "" {
-			h = revertOperation(tc.d)
-		}
-		w := doJobReq(tc.m, tc.route, tc.path, h)
+		w := runRevertReq(tc.single, tc.d, tc.id)
 		assert.Equal(t, tc.code, w.Code)
 		if tc.sub != "" {
 			assert.Contains(t, w.Body.String(), tc.sub)
 		}
 	}
 	completedID := seedRevertJob(t, deps, nil, revertJobOpts{status: models.JobStatusCompleted})
-	assert.Contains(t, doJobReq("POST", "/api/v1/jobs/:id/revert", "/api/v1/jobs/"+completedID+"/revert", revertBatch(svc)).Body.String(), "not in organized status")
-	assert.Contains(t, doJobReq("POST", "/api/v1/jobs/:id/operations/:movieId/revert", "/api/v1/jobs/"+completedID+"/operations/ABC-001/revert", revertOperation(svc)).Body.String(), "not in a revertible status")
+	assert.Contains(t, runRevertReq(false, svc, completedID).Body.String(), "not in organized status")
+	assert.Contains(t, runRevertReq(true, svc, completedID).Body.String(), "not in a revertible status")
 
 	revID := seedRevertJob(t, deps, fs, revertJobOpts{ops: []revertOpSpec{{movieID: "ABC-001", seedFile: true}}})
-	require.Equal(t, 200, doJobReq("POST", "/api/v1/jobs/:id/revert", "/api/v1/jobs/"+revID+"/revert", revertBatch(svc)).Code)
-	w := doJobReq("POST", "/api/v1/jobs/:id/revert", "/api/v1/jobs/"+revID+"/revert", revertBatch(svc))
+	require.Equal(t, 200, runRevertReq(false, svc, revID).Code)
+	w := runRevertReq(false, svc, revID)
 	assert.Equal(t, 409, w.Code)
 	assert.Contains(t, w.Body.String(), "already reverted")
 
 	partialID := seedRevertJob(t, deps, fs, revertJobOpts{ops: []revertOpSpec{{movieID: "PART-001", seedFile: true, content: "test-content-1"}, {movieID: "PART-002"}}})
-	revResp := decodeJSON[contracts.RevertResultResponse](t, doJobReq("POST", "/api/v1/jobs/:id/revert", "/api/v1/jobs/"+partialID+"/revert", revertBatch(svc)))
+	revResp := decodeJSON[contracts.RevertResultResponse](t, runRevertReq(false, svc, partialID))
 	assert.Equal(t, 2, revResp.Total)
 	assert.GreaterOrEqual(t, revResp.Succeeded, 1)
 	assert.Equal(t, models.JobStatusOrganized, revResp.Status)
@@ -482,66 +473,51 @@ func TestRevertHandlers_FlowsAndStatusChecks(t *testing.T) {
 func TestRevertBackendAndPersistenceErrors(t *testing.T) {
 	for _, single := range []bool{false, true} {
 		for _, tc := range []struct {
-			name string
 			err  error
 			code int
 		}{
-			{"already reverted", history.ErrBatchAlreadyReverted, 409},
-			{"no operations", history.ErrNoOperationsFound, 404},
-			{"backend failure", errors.New("private reverter failure"), 500},
+			{history.ErrBatchAlreadyReverted, 409},
+			{history.ErrNoOperationsFound, 404},
+			{errors.New("private reverter failure"), 500},
 		} {
-			t.Run(tc.name, func(t *testing.T) {
-				job := &models.Job{ID: "job", Status: models.JobStatusOrganized}
-				repo := &stubJobRepo{findByID: func(context.Context, string) (*models.Job, error) { return job, nil }}
-				rev := &stubReverter{err: tc.err}
-				d := JobDeps{JobRepo: repo, Reverter: rev, AllowRevert: true}
-				var rec *httptest.ResponseRecorder
-				if single {
-					rec = doJobReq("POST", "/jobs/:id/operations/:movieId/revert", "/jobs/job/operations/MOV-001/revert", revertOperation(d))
-				} else {
-					rec = doJobReq("POST", "/jobs/:id/revert", "/jobs/job/revert", revertBatch(d))
-				}
-				require.Equal(t, tc.code, rec.Code)
-				require.Equal(t, 1, rev.calls)
-				require.Equal(t, models.JobStatusOrganized, job.Status)
-				require.Nil(t, job.RevertedAt)
-				require.NotContains(t, rec.Body.String(), "private reverter failure")
-				assert.Zero(t, repo.updateCalls)
-			})
+			job := &models.Job{ID: "job", Status: models.JobStatusOrganized}
+			repo := &stubJobRepo{findByID: func(context.Context, string) (*models.Job, error) { return job, nil }}
+			rev := &stubReverter{err: tc.err}
+			rec := runRevertReq(single, JobDeps{JobRepo: repo, Reverter: rev, AllowRevert: true}, "job")
+			require.Equal(t, tc.code, rec.Code)
+			require.Equal(t, 1, rev.calls)
+			require.Equal(t, models.JobStatusOrganized, job.Status)
+			require.Nil(t, job.RevertedAt)
+			require.NotContains(t, rec.Body.String(), "private reverter failure")
+			assert.Zero(t, repo.updateCalls)
 		}
 	}
 	for _, failedStatus := range []models.RevertStatusEnum{models.RevertStatusApplied, models.RevertStatusFailed} {
-		t.Run("completion count "+string(failedStatus), func(t *testing.T) {
-			job := &models.Job{ID: "job", Status: models.JobStatusOrganized}
-			repo := &stubJobRepo{findByID: func(context.Context, string) (*models.Job, error) { return job, nil }}
-			failure := errors.New("private count failure")
-			var appliedErr error
-			if failedStatus == models.RevertStatusApplied {
-				appliedErr = failure
+		job := &models.Job{ID: "job", Status: models.JobStatusOrganized}
+		repo := &stubJobRepo{findByID: func(context.Context, string) (*models.Job, error) { return job, nil }}
+		failure := errors.New("private count failure")
+		var appliedCalls, failedCalls int
+		var appliedErr error
+		if failedStatus == models.RevertStatusApplied {
+			appliedErr = failure
+		}
+		ops := &stubBatchOpRepo{countByJobIDAndStatus: func(_ context.Context, _ string, status models.RevertStatusEnum) (int64, error) {
+			if status == models.RevertStatusApplied {
+				appliedCalls++
+				return 0, appliedErr
 			}
-			var appliedCalls, failedCalls int
-			ops := &stubBatchOpRepo{countByJobIDAndStatus: func(_ context.Context, _ string, status models.RevertStatusEnum) (int64, error) {
-				if status == models.RevertStatusApplied {
-					appliedCalls++
-					return 0, appliedErr
-				}
-				failedCalls++
-				return 0, failure
-			}}
-			rev := &stubReverter{}
-			rec := doJobReq("POST", "/jobs/:id/operations/:movieId/revert", "/jobs/job/operations/MOV-001/revert", revertOperation(JobDeps{JobRepo: repo, BatchFileOpRepo: ops, Reverter: rev, AllowRevert: true}))
-			assert.Equal(t, 1, appliedCalls)
-			wantFailed := 0
-			if failedStatus == models.RevertStatusFailed {
-				wantFailed = 1
-			}
-			assert.Equal(t, wantFailed, failedCalls)
-			require.Equal(t, 500, rec.Code)
-			require.Contains(t, rec.Body.String(), "Failed to verify revert completion")
-			require.NotContains(t, rec.Body.String(), "private count failure")
-			require.Equal(t, 1, rev.calls)
-			assert.Zero(t, repo.updateCalls)
-		})
+			failedCalls++
+			return 0, failure
+		}}
+		rev := &stubReverter{}
+		rec := runRevertReq(true, JobDeps{JobRepo: repo, BatchFileOpRepo: ops, Reverter: rev, AllowRevert: true}, "job")
+		assert.Equal(t, 1, appliedCalls)
+		assert.Equal(t, map[bool]int{true: 1}[failedStatus == models.RevertStatusFailed], failedCalls)
+		require.Equal(t, 500, rec.Code)
+		require.Contains(t, rec.Body.String(), "Failed to verify revert completion")
+		require.NotContains(t, rec.Body.String(), "private count failure")
+		require.Equal(t, 1, rev.calls)
+		assert.Zero(t, repo.updateCalls)
 	}
 	zeroOps := &stubBatchOpRepo{countByJobIDAndStatus: func(context.Context, string, models.RevertStatusEnum) (int64, error) { return 0, nil }}
 	for _, single := range []bool{false, true} {
@@ -555,14 +531,8 @@ func TestRevertBackendAndPersistenceErrors(t *testing.T) {
 			j := models.Job{ID: "p6-fail", Status: models.JobStatusOrganized}
 			return &j, nil
 		}, updateErr: errors.New("status update wedged")}
-		okDeps := NewJobDeps(okRepo, zeroOps, store, &stubReverter{}, nil, true)
-		failDeps := NewJobDeps(failRepo, zeroOps, nil, &stubReverter{}, nil, true)
-		route, okPath, failPath, build := "/api/v1/jobs/:id/revert", "/api/v1/jobs/"+liveID+"/revert", "/api/v1/jobs/p6-fail/revert", revertBatch
-		if single {
-			route, okPath, failPath, build = "/api/v1/jobs/:id/operations/:movieId/revert", "/api/v1/jobs/"+liveID+"/operations/MOV-001/revert", "/api/v1/jobs/p6-fail/operations/MOV-001/revert", revertOperation
-		}
-		require.Equal(t, 200, doJobReq("POST", route, okPath, build(okDeps)).Code)
-		require.Equal(t, 500, doJobReq("POST", route, failPath, build(failDeps)).Code)
+		require.Equal(t, 200, runRevertReq(single, NewJobDeps(okRepo, zeroOps, store, &stubReverter{}, nil, true), liveID).Code)
+		require.Equal(t, 500, runRevertReq(single, NewJobDeps(failRepo, zeroOps, nil, &stubReverter{}, nil, true), "p6-fail").Code)
 		_, ok := store.GetJobForControl(liveID)
 		require.True(t, ok)
 	}
@@ -570,43 +540,37 @@ func TestRevertBackendAndPersistenceErrors(t *testing.T) {
 
 func TestRevertCheck_FailuresAndFiltering(t *testing.T) {
 	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	failure := errors.New("private database detail")
 	for _, stage := range []string{"target operations", "job list", "later operations"} {
-		t.Run(stage, func(t *testing.T) {
-			failure := errors.New("private database detail")
-			var targetErr, listErr error
-			if stage == "target operations" {
-				targetErr = failure
-			} else if stage == "job list" {
-				listErr = failure
+		var targetErr, listErr error
+		if stage == "target operations" {
+			targetErr = failure
+		} else if stage == "job list" {
+			listErr = failure
+		}
+		repo := &stubJobRepo{
+			findByID: func(context.Context, string) (*models.Job, error) {
+				return &models.Job{ID: "target", Status: models.JobStatusOrganized, StartedAt: now}, nil
+			},
+			list: func(context.Context) ([]models.Job, error) {
+				return []models.Job{{ID: "later", StartedAt: now.Add(time.Hour)}}, listErr
+			},
+		}
+		var targetCalls, laterCalls int
+		ops := &stubBatchOpRepo{findByBatchJobID: func(_ context.Context, id string) ([]models.BatchFileOperation, error) {
+			if id == "target" {
+				targetCalls++
+				return []models.BatchFileOperation{{OriginalPath: "/original", NewPath: "/shared", RevertStatus: models.RevertStatusApplied}}, targetErr
 			}
-			repo := &stubJobRepo{
-				findByID: func(context.Context, string) (*models.Job, error) {
-					return &models.Job{ID: "target", Status: models.JobStatusOrganized, StartedAt: now}, nil
-				},
-				list: func(context.Context) ([]models.Job, error) {
-					return []models.Job{{ID: "later", StartedAt: now.Add(time.Hour)}}, listErr
-				},
-			}
-			var targetCalls, laterCalls int
-			ops := &stubBatchOpRepo{findByBatchJobID: func(_ context.Context, id string) ([]models.BatchFileOperation, error) {
-				if id == "target" {
-					targetCalls++
-					return []models.BatchFileOperation{{OriginalPath: "/original", NewPath: "/shared", RevertStatus: models.RevertStatusApplied}}, targetErr
-				}
-				laterCalls++
-				return nil, failure
-			}}
-			rec := doJobReq("GET", "/jobs/:id/revert-check", "/jobs/target/revert-check", revertCheck(JobDeps{JobRepo: repo, BatchFileOpRepo: ops, AllowRevert: true}))
-			assert.Equal(t, 1, targetCalls)
-			wantLater := 0
-			if stage == "later operations" {
-				wantLater = 1
-			}
-			assert.Equal(t, wantLater, laterCalls)
-			require.Equal(t, 500, rec.Code)
-			require.NotContains(t, rec.Body.String(), "private database detail")
-			require.NotContains(t, rec.Body.String(), "overlapping_batches")
-		})
+			laterCalls++
+			return nil, failure
+		}}
+		rec := doJobReq("GET", "/jobs/:id/revert-check", "/jobs/target/revert-check", revertCheck(JobDeps{JobRepo: repo, BatchFileOpRepo: ops, AllowRevert: true}))
+		assert.Equal(t, 1, targetCalls)
+		assert.Equal(t, map[bool]int{true: 1}[stage == "later operations"], laterCalls)
+		require.Equal(t, 500, rec.Code)
+		require.NotContains(t, rec.Body.String(), "private database detail")
+		require.NotContains(t, rec.Body.String(), "overlapping_batches")
 	}
 	target := models.Job{ID: "b", StartedAt: now, Status: models.JobStatusOrganized}
 	repo := &stubJobRepo{
@@ -647,9 +611,7 @@ func TestEmitRevertEvent_HotReloadAndRegisterRoutes(t *testing.T) {
 	} {
 		em := &captureEventEmitter{}
 		emitRevertEvent(context.Background(), em, "msg", "job-1", tc.res, map[string]any{"movie_id": "M1"})
-		assert.Equal(t, tc.want, em.severity)
-		assert.Equal(t, "M1", em.fields["movie_id"])
-		assert.Equal(t, "job-1", em.fields["job_id"])
+		assert.Equal(t, []any{tc.want, "M1", "job-1"}, []any{em.severity, em.fields["movie_id"], em.fields["job_id"]})
 	}
 	allowed, findCalls := false, 0
 	jobRepo := &stubJobRepo{findByID: func(context.Context, string) (*models.Job, error) { findCalls++; return nil, database.ErrNotFound }}

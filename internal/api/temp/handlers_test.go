@@ -44,6 +44,8 @@ const (
 	testAvifHeader = "\x00\x00\x00\x1cftypavif"
 )
 
+func TestMain(m *testing.M) { gin.SetMode(gin.TestMode); os.Exit(m.Run()) }
+
 func jpegBytes(s string) []byte { return append([]byte(testJpegMagic), s...) }
 func jpegStr(s string) string   { return testJpegMagic + s }
 func pngBytes(s string) []byte  { return append([]byte(testPngMagic), s...) }
@@ -301,6 +303,20 @@ func (s *socksReader) read(n int) []byte {
 	return b
 }
 
+func fanOutTemp(n int, h gin.HandlerFunc, target string) []*httptest.ResponseRecorder {
+	var wg sync.WaitGroup
+	out := make([]*httptest.ResponseRecorder, n)
+	for i := range out {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			out[idx] = doTempReq("GET", "/temp/image", target, h)
+		}(i)
+	}
+	wg.Wait()
+	return out
+}
+
 func startMockSOCKS5ImageProxy(t *testing.T, imgData []byte) (string, *atomic.Int32, *sync.Mutex, *[]string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -319,10 +335,10 @@ func startMockSOCKS5ImageProxy(t *testing.T, imgData []byte) (string, *atomic.In
 				defer func() { _ = c.Close() }()
 				sr := &socksReader{c: c}
 				hdr := sr.read(2)
-				if sr.err != nil {
-					return
+				if sr.err == nil {
+					sr.read(int(hdr[1]))
 				}
-				if sr.read(int(hdr[1])); sr.err != nil {
+				if sr.err != nil {
 					return
 				}
 				if _, err := c.Write([]byte{0x05, 0x00}); err != nil {
@@ -337,11 +353,9 @@ func startMockSOCKS5ImageProxy(t *testing.T, imgData []byte) (string, *atomic.In
 				case 0x01:
 					host = net.IP(sr.read(4)).String()
 				case 0x03:
-					l := sr.read(1)
-					if sr.err != nil {
-						return
+					if l := sr.read(1); sr.err == nil {
+						host = string(sr.read(int(l[0])))
 					}
-					host = string(sr.read(int(l[0])))
 				default:
 					return
 				}
@@ -552,16 +566,7 @@ func TestServeTempImage_CoalescingAndOverQuota(t *testing.T) {
 	}))
 	t.Cleanup(slow.Close)
 	h := serveTempImage(testkit.GetTestRuntime(newTempDeps(t, &hookFs{Fs: afero.NewMemMapFs(), mkdirSuffix: ".tmp"}, true, 1, 0, "")))
-	var wg sync.WaitGroup
-	results := make([]*httptest.ResponseRecorder, 5)
-	for i := range results {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			results[idx] = doTempReq("GET", "/temp/image", "/temp/image?url="+url.QueryEscape(slow.URL+"/img.jpg"), h)
-		}(i)
-	}
-	wg.Wait()
+	results := fanOutTemp(5, h, "/temp/image?url="+url.QueryEscape(slow.URL+"/img.jpg"))
 	assert.Equal(t, int32(1), atomic.LoadInt32(&hits))
 	for _, w := range results {
 		require.Equal(t, 200, w.Code)
@@ -589,16 +594,7 @@ func TestServeTempImage_CoalescingAndOverQuota(t *testing.T) {
 	}))
 	t.Cleanup(big.Close)
 	qh := serveTempImage(testkit.GetTestRuntime(newTempDeps(t, afero.NewMemMapFs(), true, 24, 1, "")))
-	qRes := make([]*httptest.ResponseRecorder, 3)
-	for i := range qRes {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			qRes[idx] = doTempReq("GET", "/temp/image", "/temp/image?url="+url.QueryEscape(big.URL+"/big.jpg"), qh)
-		}(i)
-	}
-	wg.Wait()
-	for _, r := range qRes {
+	for _, r := range fanOutTemp(3, qh, "/temp/image?url="+url.QueryEscape(big.URL+"/big.jpg")) {
 		require.Equal(t, 200, r.Code)
 		assert.Equal(t, len(payload), r.Body.Len())
 	}
@@ -617,22 +613,24 @@ func TestServeTempImageUncached_AndRedactURL(t *testing.T) {
 		assert.NotContains(t, got, "sig=")
 		assert.NotContains(t, got, "user:pass")
 	}
-	w := httptest.NewRecorder()
-	serveTempImageUncached(newGinCtx(w), &core.TempNarrowConfig{}, "http://exa mple.invalid/x.jpg", "http://93.184.216.34/x.jpg")
+	callUncached := func(raw, resolved string) *httptest.ResponseRecorder {
+		rw := httptest.NewRecorder()
+		serveTempImageUncached(newGinCtx(rw), &core.TempNarrowConfig{}, raw, resolved)
+		return rw
+	}
+	w := callUncached("http://exa mple.invalid/x.jpg", "http://93.184.216.34/x.jpg")
 	assert.Equal(t, 400, w.Code)
 	assert.Contains(t, w.Body.String(), "failed to create request")
 
 	dead := testUpstream(t, "image/jpeg", jpegBytes("x"))
 	deadURL := dead.URL + "/gone.jpg"
 	dead.Close()
-	w = httptest.NewRecorder()
-	serveTempImageUncached(newGinCtx(w), &core.TempNarrowConfig{}, deadURL, deadURL)
+	w = callUncached(deadURL, deadURL)
 	assert.Equal(t, 502, w.Code)
 	assert.Contains(t, w.Body.String(), "failed to fetch image")
 
 	noCT := testUpstream(t, "", jpegBytes("abc"))
-	w = httptest.NewRecorder()
-	serveTempImageUncached(newGinCtx(w), &core.TempNarrowConfig{}, noCT.URL+"/x", noCT.URL+"/x")
+	w = callUncached(noCT.URL+"/x", noCT.URL+"/x")
 	assert.Equal(t, 200, w.Code)
 	assert.Equal(t, defaultContentType, w.Header().Get("Content-Type"))
 	assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
@@ -643,9 +641,7 @@ func TestServeTempImageUncached_AndRedactURL(t *testing.T) {
 		w.WriteHeader(200)
 	}))
 	t.Cleanup(trunc.Close)
-	w = httptest.NewRecorder()
-	serveTempImageUncached(newGinCtx(w), &core.TempNarrowConfig{}, trunc.URL+"/t.jpg", trunc.URL+"/t.jpg")
-	assert.Equal(t, 502, w.Code)
+	assert.Equal(t, 502, callUncached(trunc.URL+"/t.jpg", trunc.URL+"/t.jpg").Code)
 
 	oversized := make([]byte, maxImageProxyResponseSize+1)
 	copy(oversized, jpegBytes("big"))
@@ -663,8 +659,7 @@ func TestServeTempImageUncached_AndRedactURL(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testUpstream(t, tc.ct, tc.body)
-			rw := httptest.NewRecorder()
-			serveTempImageUncached(newGinCtx(rw), &core.TempNarrowConfig{}, s.URL+"/x", s.URL+"/x")
+			rw := callUncached(s.URL+"/x", s.URL+"/x")
 			assert.Equal(t, tc.code, rw.Code)
 			if tc.code == 200 {
 				assert.Equal(t, "default-src 'none'; sandbox", rw.Header().Get("Content-Security-Policy"))

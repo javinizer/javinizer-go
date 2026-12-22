@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -14,34 +15,34 @@ import (
 	"github.com/javinizer/javinizer-go/internal/system"
 )
 
+func TestMain(m *testing.M) { gin.SetMode(gin.TestMode); os.Exit(m.Run()) }
+
 func TestPathErrorAndIsPathError(t *testing.T) {
 	assert.Equal(t, ErrPathOutsideAllowed.Message, ErrPathOutsideAllowed.Error())
 	for _, tc := range []struct {
-		name   string
 		err    *PathError
 		target error
 		want   bool
 	}{
-		{"same code", ErrPathOutsideAllowed, ErrPathOutsideAllowed, true},
-		{"different code", ErrPathOutsideAllowed, ErrPathNotExist, false},
-		{"non-PathError", ErrPathOutsideAllowed, errors.New("generic"), false},
-		{"wrapped base", NewPathError(ErrPathNotExist, "/missing"), ErrPathNotExist, true},
+		{ErrPathOutsideAllowed, ErrPathOutsideAllowed, true},
+		{ErrPathOutsideAllowed, ErrPathNotExist, false},
+		{ErrPathOutsideAllowed, errors.New("generic"), false},
+		{NewPathError(ErrPathNotExist, "/missing"), ErrPathNotExist, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, errors.Is(tc.err, tc.target)) })
+		assert.Equal(t, tc.want, errors.Is(tc.err, tc.target))
 	}
 	for _, tc := range []struct {
-		name   string
 		err    error
 		target *PathError
 		want   bool
 	}{
-		{"nil err", nil, &PathError{Code: "test"}, false},
-		{"nil target", &PathError{Code: "test"}, nil, false},
-		{"matching code", &PathError{Code: "not_found"}, &PathError{Code: "not_found"}, true},
-		{"different code", &PathError{Code: "not_found"}, &PathError{Code: "permission"}, false},
-		{"non-PathError", assert.AnError, &PathError{Code: "test"}, false},
+		{nil, &PathError{Code: "test"}, false},
+		{&PathError{Code: "test"}, nil, false},
+		{&PathError{Code: "not_found"}, &PathError{Code: "not_found"}, true},
+		{&PathError{Code: "not_found"}, &PathError{Code: "permission"}, false},
+		{assert.AnError, &PathError{Code: "test"}, false},
 	} {
-		t.Run("is/"+tc.name, func(t *testing.T) { assert.Equal(t, tc.want, IsPathError(tc.err, tc.target)) })
+		assert.Equal(t, tc.want, IsPathError(tc.err, tc.target))
 	}
 }
 
@@ -57,17 +58,14 @@ func TestInstallEnvironmentAndGuidance(t *testing.T) {
 		assert.Contains(t, AllowedDirsEmptyOperatorMessage(tc.env), tc.contains)
 	}
 	assert.Equal(t, ErrAllowedDirsEmpty.OperatorMessage, AllowedDirsEmptyOperatorMessage(system.EnvironmentCLI))
-
 	ctx := context.Background()
 	_, ok := InstallEnvironmentFromContext(ctx)
 	require.False(t, ok)
 	assert.Equal(t, ErrAllowedDirsEmpty.OperatorMessage, operatorMessageFor(ErrAllowedDirsEmpty, ctx))
-
 	ctx = WithInstallEnvironment(ctx, system.EnvironmentDesktop)
 	got, ok := InstallEnvironmentFromContext(ctx)
 	require.True(t, ok)
 	assert.Equal(t, system.EnvironmentDesktop, got)
-
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/browse", nil).WithContext(ctx)
 	assert.NotPanics(t, func() { logOperatorGuidance(c, ErrAllowedDirsEmpty) })
@@ -76,27 +74,24 @@ func TestInstallEnvironmentAndGuidance(t *testing.T) {
 
 func TestWriteAPIError(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
 		err      error
 		wantCode int
 		contains []string
 		excludes string
 	}{
-		{"generic", errors.New("some generic error"), 400, []string{"some generic error"}, "code"},
-		{"new path error", NewPathError(ErrPathNotExist, "/missing/path"), 400, []string{"does not exist", "PATH_NOT_EXIST"}, ""},
-		{"denylist", ErrPathInDenylist, 403, []string{"system directory", "PATH_IN_DENYLIST"}, ""},
+		{errors.New("some generic error"), 400, []string{"some generic error"}, "code"},
+		{NewPathError(ErrPathNotExist, "/missing/path"), 400, []string{"does not exist", "PATH_NOT_EXIST"}, ""},
+		{ErrPathInDenylist, 403, []string{"system directory", "PATH_IN_DENYLIST"}, ""},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			w := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(w)
-			WriteAPIError(c, tc.err)
-			assert.Equal(t, tc.wantCode, w.Code)
-			for _, sub := range tc.contains {
-				assert.Contains(t, w.Body.String(), sub)
-			}
-			if tc.excludes != "" {
-				assert.NotContains(t, w.Body.String(), tc.excludes)
-			}
-		})
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		WriteAPIError(c, tc.err)
+		assert.Equal(t, tc.wantCode, w.Code)
+		for _, sub := range tc.contains {
+			assert.Contains(t, w.Body.String(), sub)
+		}
+		if tc.excludes != "" {
+			assert.NotContains(t, w.Body.String(), tc.excludes)
+		}
 	}
 }

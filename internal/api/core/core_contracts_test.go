@@ -20,6 +20,15 @@ import (
 )
 
 func TestOfflineEvidenceInvalidStartupSettingsFailClosedWithoutIO(t *testing.T) {
+	checkUnavailable := func(t *testing.T, rt *core.APIRuntime) {
+		t.Helper()
+		ctx, release, err := rt.BeginOfflineScrapeEvidence(t.Context(), true)
+		require.NoError(t, err)
+		require.Equal(t, scrapeevidence.Unavailable, scrapeevidence.Resolve(ctx, nil, false).Outcome)
+		release()
+		release()
+		require.True(t, rt.WaitBackgroundTasks(time.Second))
+	}
 	for _, invalid := range []string{"relative directory", "invalid maximum age"} {
 		t.Run(invalid, func(t *testing.T) {
 			root := t.TempDir()
@@ -38,17 +47,11 @@ func TestOfflineEvidenceInvalidStartupSettingsFailClosedWithoutIO(t *testing.T) 
 			rt.SetConfig(cfg)
 			t.Cleanup(rt.Shutdown)
 			require.Nil(t, rt.OfflineScrapeEvidence())
-			ctx, release, err := rt.BeginOfflineScrapeEvidence(t.Context(), true)
-			require.NoError(t, err)
-			require.Equal(t, scrapeevidence.Unavailable, scrapeevidence.Resolve(ctx, nil, false).Outcome)
-			release()
-			release()
-			require.True(t, rt.WaitBackgroundTasks(time.Second))
+			checkUnavailable(t, rt)
 			require.Equal(t, before, cfg)
 			entries, err := os.ReadDir(root)
 			require.NoError(t, err)
 			require.Empty(t, entries)
-
 			valid := before.Clone()
 			valid.Metadata.OfflineScrapeEvidence = config.OfflineScrapeEvidenceConfig{Enabled: true, ArtifactDirectory: artifact, MaxAgeHours: 168}
 			fresh := core.NewAPIRuntime(&core.APIDeps{})
@@ -56,11 +59,7 @@ func TestOfflineEvidenceInvalidStartupSettingsFailClosedWithoutIO(t *testing.T) 
 			t.Cleanup(fresh.Shutdown)
 			require.NotNil(t, fresh.OfflineScrapeEvidence())
 			require.NoDirExists(t, artifact)
-			live, done, err := fresh.BeginOfflineScrapeEvidence(t.Context(), true)
-			require.NoError(t, err)
-			require.Equal(t, scrapeevidence.Unavailable, scrapeevidence.Resolve(live, nil, false).Outcome)
-			done()
-			require.True(t, fresh.WaitBackgroundTasks(time.Second))
+			checkUnavailable(t, fresh)
 			require.NoDirExists(t, artifact)
 		})
 	}

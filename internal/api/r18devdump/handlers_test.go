@@ -44,17 +44,37 @@ const (
 	fixtureWaitCeiling    = 60 * time.Second
 	fixtureCleanupReserve = 5 * time.Second
 	dumpTimeoutStackBytes = 32 << 10
+	dumpUploadURL         = "/api/v1/r18dev/dump/upload"
 )
 
 var (
 	errDumpWaitTimeout         = errors.New("dump wait budget exhausted")
 	errDumpDoneMissing         = errors.New("accepted operation has no done channel")
 	errDumpFinishedBeforeReady = errors.New("operation finished before fixture readiness")
+	noopReload                 = func(*config.Config, bool) error { return nil }
 )
 
 func TestMain(m *testing.M) { gin.SetMode(gin.TestMode); os.Exit(m.Run()) }
 
 func openRawDB(path string) (*sql.DB, error) { return sql.Open("sqlite3", path+"?mode=rwc") }
+
+func execSQL(t *testing.T, path string, stmts ...string) {
+	t.Helper()
+	db, err := openRawDB(path)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	for _, q := range stmts {
+		_, err = db.Exec(q)
+		require.NoError(t, err)
+	}
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return b
+}
 
 func newTestHandler(t *testing.T) (*dumpHandler, string) {
 	t.Helper()
@@ -111,6 +131,28 @@ func buildTestDump(t *testing.T, path, contentID, dvdID string) {
 	}
 	_, err = db.Exec(`INSERT OR REPLACE INTO videos (content_id, dvd_id, dvd_id_norm) VALUES (?, ?, ?)`, contentID, dvdID, "ABF030")
 	require.NoError(t, err)
+}
+
+func seedDefaultDump(t *testing.T, path string) { buildTestDump(t, path, "118abf030", "ABF-030") }
+
+func seedMatchingDump(t *testing.T, dumpPath, srcURL string) {
+	t.Helper()
+	buildTestDump(t, dumpPath, "118ipx00535", "IPX-535")
+	db, err := openRawDB(dumpPath)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	_, err = db.Exec(`INSERT OR REPLACE INTO dump_meta (key, value) VALUES (?, ?)`, "source_url", srcURL)
+	require.NoError(t, err)
+}
+
+func openAndStats(t *testing.T, path string) models.DumpStats {
+	t.Helper()
+	store, err := r18devdump.Open(path)
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+	stats, err := store.Stats(context.Background())
+	require.NoError(t, err)
+	return stats
 }
 
 func gzipped(body string) []byte {
@@ -172,12 +214,26 @@ func mustSignal(t *testing.T, ch <-chan struct{}, d time.Duration, msg string) {
 	}
 }
 
+func requireBlocks(t *testing.T, ch <-chan struct{}, d time.Duration, msg string) {
+	t.Helper()
+	select {
+	case <-ch:
+		t.Fatal(msg)
+	case <-time.After(d):
+	}
+}
+
 func callHandler(ctx context.Context, h gin.HandlerFunc, method, target string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(method, target, nil).WithContext(ctx)
 	h(c)
 	return w
+}
+
+func startDL(t *testing.T, h *dumpHandler) {
+	t.Helper()
+	require.Equal(t, 202, callHandler(t.Context(), h.startDownload, "POST", "/download").Code)
 }
 
 func dumpStatusRecorder(h *dumpHandler) *httptest.ResponseRecorder {
@@ -211,16 +267,6 @@ func seedStatusError(h *dumpHandler, kind string) {
 	h.mu.Lock()
 	h.lastError, h.lastErrorKind = "previous failure", kind
 	h.mu.Unlock()
-}
-
-func seedMatchingDump(t *testing.T, dumpPath, srcURL string) {
-	t.Helper()
-	buildTestDump(t, dumpPath, "118ipx00535", "IPX-535")
-	db, err := openRawDB(dumpPath)
-	require.NoError(t, err)
-	_, err = db.Exec(`INSERT OR REPLACE INTO dump_meta (key, value) VALUES (?, ?)`, "source_url", srcURL)
-	require.NoError(t, err)
-	_ = db.Close()
 }
 
 type atomicCloser struct {
@@ -293,44 +339,48 @@ func fixtureWaitBudget(now, deadline time.Time, hasDeadline bool) time.Duration 
 	return 0
 }
 
-func waitDumpDone(done <-chan struct{}, budget time.Duration) error {
+func waitDump(done <-chan struct{}, budget time.Duration, ready func() bool) error {
 	if done == nil {
 		return errDumpDoneMissing
 	}
-	select {
-	case <-done:
-		return nil
-	default:
-	}
-	if budget <= 0 {
-		return errDumpWaitTimeout
-	}
-	timer := time.NewTimer(budget)
-	defer timer.Stop()
-	select {
-	case <-done:
-		return nil
-	case <-timer.C:
-		return errDumpWaitTimeout
-	}
-}
-
-func waitDumpReady(done <-chan struct{}, budget time.Duration, ready func() bool) error {
-	if done == nil {
-		return errDumpDoneMissing
-	}
-	select {
-	case <-done:
-		return errDumpFinishedBeforeReady
-	default:
-	}
-	if ready() {
+	finished := func() bool {
 		select {
 		case <-done:
-			return errDumpFinishedBeforeReady
+			return true
 		default:
+			return false
+		}
+	}
+	if ready == nil {
+		if finished() {
 			return nil
 		}
+		if budget <= 0 {
+			return errDumpWaitTimeout
+		}
+		timer := time.NewTimer(budget)
+		defer timer.Stop()
+		select {
+		case <-done:
+			return nil
+		case <-timer.C:
+			return errDumpWaitTimeout
+		}
+	}
+	if finished() {
+		return errDumpFinishedBeforeReady
+	}
+	check := func() (bool, error) {
+		if !ready() {
+			return false, nil
+		}
+		if finished() {
+			return true, errDumpFinishedBeforeReady
+		}
+		return true, nil
+	}
+	if ok, err := check(); ok {
+		return err
 	}
 	if budget <= 0 {
 		return errDumpWaitTimeout
@@ -345,16 +395,19 @@ func waitDumpReady(done <-chan struct{}, budget time.Duration, ready func() bool
 		case <-timer.C:
 			return errDumpWaitTimeout
 		case <-tick.C:
-			if ready() {
-				select {
-				case <-done:
-					return errDumpFinishedBeforeReady
-				default:
-					return nil
-				}
+			if ok, err := check(); ok {
+				return err
 			}
 		}
 	}
+}
+
+func waitDumpDone(done <-chan struct{}, budget time.Duration) error {
+	return waitDump(done, budget, nil)
+}
+
+func waitDumpReady(done <-chan struct{}, budget time.Duration, ready func() bool) error {
+	return waitDump(done, budget, ready)
 }
 
 func awaitDoneWith(t *testing.T, h *dumpHandler, budget time.Duration) {
@@ -412,19 +465,26 @@ type uploadReq struct {
 	contentLength int64
 }
 
-func buildUploadBody(t *testing.T, data []byte, rawFilename string) uploadReq {
+func buildMultipart(t *testing.T, fn func(*multipart.Writer)) uploadReq {
 	t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
-	hdr := textproto.MIMEHeader{}
-	hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, rawFilename))
-	hdr.Set("Content-Type", "application/octet-stream")
-	pw, err := mw.CreatePart(hdr)
-	require.NoError(t, err)
-	_, err = pw.Write(data)
-	require.NoError(t, err)
+	fn(mw)
 	require.NoError(t, mw.Close())
 	return uploadReq{body: buf.Bytes(), contentType: mw.FormDataContentType(), contentLength: int64(buf.Len())}
+}
+
+func buildUploadBody(t *testing.T, data []byte, rawFilename string) uploadReq {
+	t.Helper()
+	return buildMultipart(t, func(mw *multipart.Writer) {
+		hdr := textproto.MIMEHeader{}
+		hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, rawFilename))
+		hdr.Set("Content-Type", "application/octet-stream")
+		pw, err := mw.CreatePart(hdr)
+		require.NoError(t, err)
+		_, err = pw.Write(data)
+		require.NoError(t, err)
+	})
 }
 
 type uploadTestServer struct {
@@ -435,7 +495,7 @@ type uploadTestServer struct {
 func newUploadSrv(t *testing.T, h *dumpHandler, h2 bool) *uploadTestServer {
 	t.Helper()
 	r := gin.New()
-	r.POST("/api/v1/r18dev/dump/upload", h.startUpload)
+	r.POST(dumpUploadURL, h.startUpload)
 	r.POST("/api/v1/r18dev/dump/update", h.startUpdate)
 	r.POST("/api/v1/r18dev/dump/download", h.startDownload)
 	r.DELETE("/api/v1/r18dev/dump", h.clearDump)
@@ -454,13 +514,13 @@ func newUploadSrv(t *testing.T, h *dumpHandler, h2 bool) *uploadTestServer {
 func newUploadHandler(t *testing.T) (*dumpHandler, string, *uploadTestServer) {
 	t.Helper()
 	h, p, _ := newTestHandlerWithHub(t)
-	h.reloadFn = func(*config.Config, bool) error { return nil }
+	h.reloadFn = noopReload
 	return h, p, newUploadSrv(t, h, false)
 }
 
 func (s *uploadTestServer) doUpload(t *testing.T, r uploadReq) (int, string, string) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, s.srv.URL+"/api/v1/r18dev/dump/upload", bytes.NewReader(r.body))
+	req, err := http.NewRequest(http.MethodPost, s.srv.URL+dumpUploadURL, bytes.NewReader(r.body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", r.contentType)
 	req.ContentLength = r.contentLength
@@ -473,6 +533,13 @@ func (s *uploadTestServer) doUpload(t *testing.T, r uploadReq) (int, string, str
 	b, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	return resp.StatusCode, string(b), resp.Header.Get("Connection")
+}
+
+func (s *uploadTestServer) uploadAndWait(t *testing.T, h *dumpHandler, data []byte, fn string) {
+	t.Helper()
+	code, body, _ := s.doUpload(t, buildUploadBody(t, data, fn))
+	require.Equal(t, 202, code, body)
+	awaitFixtureDone(t, h)
 }
 
 func (s *uploadTestServer) doClear(t *testing.T) *http.Response {
@@ -489,9 +556,7 @@ func validSidecarFixture(t *testing.T, sourceURL string) []byte {
 	src := filepath.Join(t.TempDir(), "sidecar.db")
 	_, err := r18devdump.Import(context.Background(), strings.NewReader(oneRowDump), src, r18devdump.ImportOptions{SourceURL: sourceURL, SourceDate: "2026-09-20"})
 	require.NoError(t, err)
-	data, err := os.ReadFile(src)
-	require.NoError(t, err)
-	return data
+	return readFile(t, src)
 }
 
 type deadlineRec struct {
@@ -502,13 +567,18 @@ type deadlineRec struct {
 func (*deadlineRec) SetReadDeadline(time.Time) error    { return nil }
 func (r *deadlineRec) SetWriteDeadline(time.Time) error { return r.writeErr }
 
+func stageReqWith(ctx context.Context, rw http.ResponseWriter, body io.Reader, ct string, cl int64) *gin.Context {
+	c, _ := gin.CreateTestContext(rw)
+	c.Request = httptest.NewRequest(http.MethodPost, dumpUploadURL, body).WithContext(ctx)
+	c.Request.Header.Set("Content-Type", ct)
+	c.Request.ContentLength = cl
+	return c
+}
+
 func stageRequest(t *testing.T, h *dumpHandler, pl uploadReq) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(&deadlineRec{ResponseRecorder: rec})
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/r18dev/dump/upload", bytes.NewReader(pl.body))
-	c.Request.Header.Set("Content-Type", pl.contentType)
-	h.startUpload(c)
+	h.startUpload(stageReqWith(t.Context(), &deadlineRec{ResponseRecorder: rec}, bytes.NewReader(pl.body), pl.contentType, pl.contentLength))
 	return rec
 }
 
@@ -565,22 +635,17 @@ func (r *deadlineErrReader) Read(p []byte) (int, error) {
 		p[0] = 'x'
 		return 1, nil
 	}
-	msg := r.msg
-	if msg == "" {
-		msg = "read"
+	if r.msg == "" {
+		return 0, fmt.Errorf("read: %w", os.ErrDeadlineExceeded)
 	}
-	return 0, fmt.Errorf("%s: %w", msg, os.ErrDeadlineExceeded)
+	return 0, fmt.Errorf("%s: %w", r.msg, os.ErrDeadlineExceeded)
 }
 func (*deadlineErrReader) Close() error { return nil }
 
 func TestDumpBasicsRoutesAndHelpers(t *testing.T) {
 	t.Run("status search guards", func(t *testing.T) {
 		h, path := newTestHandler(t)
-		db, err := openRawDB(path)
-		require.NoError(t, err)
-		_, err = db.Exec(`CREATE TABLE dump_meta (key TEXT PRIMARY KEY, value TEXT)`)
-		require.NoError(t, err)
-		require.NoError(t, db.Close())
+		execSQL(t, path, `CREATE TABLE dump_meta (key TEXT PRIMARY KEY, value TEXT)`)
 		assert.False(t, readDumpStatus(t, h).Present)
 
 		h2, _ := newTestHandler(t)
@@ -589,26 +654,26 @@ func TestDumpBasicsRoutesAndHelpers(t *testing.T) {
 		h2.mu.Lock()
 		h2.running = true
 		h2.mu.Unlock()
-		assert.Equal(t, 409, callHandler(t.Context(), h2.startDownload, "POST", "/download").Code)
-		assert.Equal(t, 409, callHandler(t.Context(), h2.startUpdate, "POST", "/update").Code)
-		assert.Equal(t, 503, callHandler(t.Context(), h2.search, "GET", "/search?q=ABF-030").Code)
+		for _, tc := range []struct {
+			fn     gin.HandlerFunc
+			m, p   string
+			status int
+		}{
+			{h2.startDownload, "POST", "/download", 409},
+			{h2.startUpdate, "POST", "/update", 409},
+			{h2.search, "GET", "/search?q=ABF-030", 503},
+		} {
+			assert.Equal(t, tc.status, callHandler(t.Context(), tc.fn, tc.m, tc.p).Code)
+		}
 	})
 	t.Run("search edge cases", func(t *testing.T) {
 		h, path := newTestHandler(t)
-		db, err := openRawDB(path)
-		require.NoError(t, err)
-		_, err = db.Exec(`CREATE TABLE videos (content_id TEXT PRIMARY KEY, dvd_id TEXT)`)
-		require.NoError(t, err)
-		require.NoError(t, db.Close())
+		execSQL(t, path, `CREATE TABLE videos (content_id TEXT PRIMARY KEY, dvd_id TEXT)`)
 		assert.Equal(t, 404, callHandler(t.Context(), h.search, "GET", "/search?q=ABF-030").Code)
 
 		h2, p2 := newTestHandler(t)
-		buildTestDump(t, p2, "118abf030", "ABF-030")
-		db2, err := openRawDB(p2)
-		require.NoError(t, err)
-		_, err = db2.Exec(`INSERT INTO videos (content_id, dvd_id, dvd_id_norm, release_date, service_code) VALUES ('lulu00441', NULL, '', '2026-07-03', 'digital')`)
-		require.NoError(t, err)
-		_ = db2.Close()
+		seedDefaultDump(t, p2)
+		execSQL(t, p2, `INSERT INTO videos (content_id, dvd_id, dvd_id_norm, release_date, service_code) VALUES ('lulu00441', NULL, '', '2026-07-03', 'digital')`)
 		for _, tc := range []struct {
 			q, state, dvd string
 			nilCID        bool
@@ -703,15 +768,13 @@ func TestDumpBasicsRoutesAndHelpers(t *testing.T) {
 		var fbc []string
 		fh := &dumpHandler{running: true, broadcastProgressFn: func(ph string, _, _ int64, _ string) { fbc = append(fbc, ph) }}
 		assert.NotPanics(t, func() { fh.finishDownload(false, nil) })
-		assert.Equal(t, "dump operation failed unexpectedly", fh.lastError)
-		assert.Empty(t, fbc)
+		assert.True(t, fh.lastError == "dump operation failed unexpectedly" && len(fbc) == 0)
 		fh.running = true
 		fh.finishDownload(false, errors.New("network dropped"))
 		assert.Equal(t, "network dropped", fh.lastError)
 		fh.running = true
 		fh.finishDownload(true, nil)
-		assert.Empty(t, fh.lastError)
-		assert.Equal(t, []string{"done"}, fbc)
+		assert.True(t, fh.lastError == "" && len(fbc) == 1 && fbc[0] == "done")
 	})
 }
 
@@ -719,12 +782,12 @@ func TestDumpDownloadAndUpdateFlows(t *testing.T) {
 	t.Run("full download and update unchanged", func(t *testing.T) {
 		srv := newDumpTestServer(t)
 		h, dumpPath, _ := newTestHandlerWithHub(t)
-		h.httpClient, h.reloadFn = srv.Client(), func(*config.Config, bool) error { return nil }
+		h.httpClient, h.reloadFn = srv.Client(), noopReload
 		closer := &atomicCloser{}
 		h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(closer)
 		seedStatusError(h, "")
 		setLatestURL(t, srv.URL+"/latest")
-		require.Equal(t, 202, callHandler(t.Context(), h.startDownload, "POST", "/download").Code)
+		startDL(t, h)
 		le, _, _ := handlerState(h)
 		assert.Empty(t, le)
 		awaitFixtureDone(t, h)
@@ -742,17 +805,14 @@ func TestDumpDownloadAndUpdateFlows(t *testing.T) {
 		assert.True(t, called)
 	})
 	t.Run("fetch and body errors restore only when dump exists", func(t *testing.T) {
-		for _, tc := range []struct {
-			name string
-			fn   http.HandlerFunc
-		}{
-			{"status500", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }},
-			{"badgzip", func(w http.ResponseWriter, _ *http.Request) {
+		for _, fn := range []http.HandlerFunc{
+			func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) },
+			func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/gzip")
 				_, _ = w.Write([]byte("not gzip"))
-			}},
+			},
 		} {
-			srv := httptest.NewServer(tc.fn)
+			srv := httptest.NewServer(fn)
 			defer srv.Close()
 			for _, withDump := range []bool{false, true} {
 				h, dumpPath, _ := newTestHandlerWithHub(t)
@@ -763,13 +823,10 @@ func TestDumpDownloadAndUpdateFlows(t *testing.T) {
 					buildTestDump(t, dumpPath, "118ipx030", "ABF-030")
 				}
 				setLatestURL(t, srv.URL+"/latest")
-				require.Equal(t, 202, callHandler(t.Context(), h.startDownload, "POST", "/download").Code)
+				startDL(t, h)
 				<-h.done
 				lastErr, _, running := handlerState(h)
-				assert.False(t, running)
-				assert.NotEmpty(t, lastErr)
-				assert.Equal(t, lastErr, readDumpStatus(t, h).LastError)
-				assert.Equal(t, withDump, called)
+				assert.True(t, !running && lastErr != "" && lastErr == readDumpStatus(t, h).LastError && called == withDump)
 			}
 		}
 	})
@@ -799,22 +856,21 @@ func TestDumpDownloadAndUpdateFlows(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(nonEmpty, "sentinel"), []byte("x"), 0o644))
 				h.rt.Deps().CoreDeps.GetConfig().Metadata.R18DevDump.Path = nonEmpty
 			}
-			require.Equal(t, 202, callHandler(t.Context(), h.startDownload, "POST", "/download").Code)
+			startDL(t, h)
 			<-h.done
 			if mode == "import" {
 				assert.FileExists(t, dumpPath)
 				assert.NotEmpty(t, h.lastError)
 			} else if mode == "rename" {
-				assert.True(t, restored)
-				assert.Contains(t, h.lastError, "rename tmp db")
+				assert.True(t, restored && strings.Contains(h.lastError, "rename tmp db"))
 			}
 		}
 		ds := newDumpTestServer(t)
 		h, dumpPath, _ := newTestHandlerWithHub(t)
-		h.httpClient, h.reloadFn = nil, func(*config.Config, bool) error { return nil }
+		h.httpClient, h.reloadFn = nil, noopReload
 		setLatestURL(t, ds.URL+"/latest")
 		t.Setenv("JAVINIZER_R18DEV_DUMP_URL", ds.URL+"/latest")
-		require.Equal(t, 202, callHandler(t.Context(), h.startDownload, "POST", "/download").Code)
+		startDL(t, h)
 		created := assert.Eventually(t, func() bool { _, err := os.Stat(dumpPath); return err == nil }, 60*time.Second, 100*time.Millisecond)
 		<-h.done
 		_ = os.Remove(dumpPath + ".tmp")
@@ -825,7 +881,7 @@ func TestDumpDownloadAndUpdateFlows(t *testing.T) {
 func TestDumpLocksClearAndConcurrency(t *testing.T) {
 	t.Run("clear dump cases", func(t *testing.T) {
 		h, path := newTestHandler(t)
-		buildTestDump(t, path, "118abf030", "ABF-030")
+		seedDefaultDump(t, path)
 		h.mu.Lock()
 		h.running, h.done = true, make(chan struct{})
 		h.mu.Unlock()
@@ -834,13 +890,13 @@ func TestDumpLocksClearAndConcurrency(t *testing.T) {
 		assert.FileExists(t, path)
 
 		h2, p2 := newTestHandler(t)
-		buildTestDump(t, p2, "118abf030", "ABF-030")
+		seedDefaultDump(t, p2)
 		h2.reloadFn = func(*config.Config, bool) error { return errors.New("reload fail") }
 		assert.Equal(t, 200, clearDumpResponse(h2).Code)
 		assert.NoFileExists(t, p2)
 
 		h3, p3 := newTestHandler(t)
-		buildTestDump(t, p3, "118abf030", "ABF-030")
+		seedDefaultDump(t, p3)
 		h3.removeFn = func(p string) error {
 			if p == p3 {
 				return errors.New("delete fail")
@@ -867,32 +923,30 @@ func TestDumpLocksClearAndConcurrency(t *testing.T) {
 				require.NoError(t, os.WriteFile(p, []byte("bad"), 0o600))
 			}},
 			{"delete err", 500, func(t *testing.T, h *dumpHandler, p string) {
-				buildTestDump(t, p, "118abf030", "ABF-030")
+				seedDefaultDump(t, p)
 				h.removeFn = func(string) error { return errors.New("fail") }
 			}},
 			{"conflict", 409, func(t *testing.T, h *dumpHandler, p string) {
-				buildTestDump(t, p, "118abf030", "ABF-030")
+				seedDefaultDump(t, p)
 				require.True(t, h.tryAcquireDumpOp())
 				t.Cleanup(h.releaseDumpOp)
 			}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				hc, pc := newTestHandler(t)
-				hc.reloadFn = func(*config.Config, bool) error { return nil }
+				hc.reloadFn = noopReload
 				tc.setup(t, hc, pc)
 				seedStatusError(hc, "import")
 				require.Equal(t, tc.status, clearDumpResponse(hc).Code)
 				after := readDumpStatus(t, hc)
-				assert.Equal(t, "previous failure", after.LastError)
-				assert.Equal(t, "import", after.LastErrorKind)
-				assert.Equal(t, tc.status == 409, after.Running)
+				assert.True(t, after.LastError == "previous failure" && after.LastErrorKind == "import" && after.Running == (tc.status == 409))
 			})
 		}
 	})
 	t.Run("readers and clear locking", func(t *testing.T) {
 		for _, op := range []string{"status", "search"} {
 			h, p := newTestHandler(t)
-			buildTestDump(t, p, "118abf030", "ABF-030")
+			seedDefaultDump(t, p)
 			h.dumpMu.Lock()
 			locked, done := true, make(chan struct{})
 			var w *httptest.ResponseRecorder
@@ -910,18 +964,14 @@ func TestDumpLocksClearAndConcurrency(t *testing.T) {
 				}
 				<-done
 			}()
-			select {
-			case <-done:
-				t.Fatalf("%s did not wait for dumpMu", op)
-			case <-time.After(100 * time.Millisecond):
-			}
+			requireBlocks(t, done, 100*time.Millisecond, op+" did not wait for dumpMu")
 			h.dumpMu.Unlock()
 			locked = false
 			mustSignal(t, done, 2*time.Second, op+" did not resume")
 			require.Equal(t, 200, w.Code)
 		}
 		h, p := newTestHandler(t)
-		buildTestDump(t, p, "118abf030", "ABF-030")
+		seedDefaultDump(t, p)
 		h.dumpMu.RLock()
 		locked, done := true, make(chan *httptest.ResponseRecorder, 1)
 		go func() { done <- clearDumpResponse(h) }()
@@ -941,7 +991,7 @@ func TestDumpLocksClearAndConcurrency(t *testing.T) {
 		assert.NoFileExists(t, p)
 
 		hc, pc := newTestHandler(t)
-		buildTestDump(t, pc, "118abf030", "ABF-030")
+		seedDefaultDump(t, pc)
 		seedStatusError(hc, "import")
 		entered, release := make(chan struct{}), make(chan struct{})
 		unblock := sync.OnceFunc(func() { close(release) })
@@ -997,17 +1047,13 @@ func TestDumpLocksClearAndConcurrency(t *testing.T) {
 		closer := &atomicCloser{}
 		h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(closer)
 		setLatestURL(t, srv.URL+"/latest")
-		require.Equal(t, 202, callHandler(t.Context(), h.startDownload, "POST", "/download").Code)
+		startDL(t, h)
 		require.True(t, <-pubStart)
-		assert.EqualValues(t, 1, closer.calls.Load())
+		assert.True(t, closer.calls.Load() == 1)
 		assert.FileExists(t, p)
 		snapDone := make(chan struct{})
 		go func() { _ = h.rt.GetAPIConfig(); close(snapDone) }()
-		select {
-		case <-snapDone:
-			t.Fatal("snapshot bypassed reload lock")
-		case <-time.After(100 * time.Millisecond):
-		}
+		requireBlocks(t, snapDone, 100*time.Millisecond, "snapshot bypassed reload lock")
 		unblock()
 		<-h.done
 		<-snapDone
@@ -1032,7 +1078,7 @@ func TestDumpLocksClearAndConcurrency(t *testing.T) {
 		h2, p2, _ := newTestHandlerWithHub(t)
 		h2.httpClient = slowSrv.Client()
 		setLatestURL(t, slowSrv.URL+"/dumps/r18dotdev_dump_2026-04-28.sql.gz")
-		require.Equal(t, 202, callHandler(t.Context(), h2.startDownload, "POST", "/download").Code)
+		startDL(t, h2)
 		<-impStart
 		require.Eventually(t, func() bool { _, err := os.Stat(p2 + ".tmp"); return err == nil }, 3*time.Second, 50*time.Millisecond)
 		time.Sleep(150 * time.Millisecond)
@@ -1060,7 +1106,7 @@ func TestDumpLocksClearAndConcurrency(t *testing.T) {
 				unlock()
 			}
 		}()
-		require.Equal(t, 202, callHandler(t.Context(), hc.startDownload, "POST", "/download").Code)
+		startDL(t, hc)
 		require.Eventually(t, func() bool {
 			if hc.dumpMu.TryLock() {
 				hc.dumpMu.Unlock()
@@ -1082,10 +1128,7 @@ func TestStartDownload_StallsAndSteady(t *testing.T) {
 	for _, tc := range []struct {
 		name, wantErr string
 		sendBody      bool
-	}{
-		{"body stall", "parse dump:", true},
-		{"headers stall", "fetch dump:", false},
-	} {
+	}{{"body stall", "parse dump:", true}, {"headers stall", "fetch dump:", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			reqCh, rel := make(chan struct{}), make(chan struct{})
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1107,15 +1150,13 @@ func TestStartDownload_StallsAndSteady(t *testing.T) {
 			defer srv.Close()
 			defer close(rel)
 			h, dumpPath, _ := newTestHandlerWithHub(t)
-			h.httpClient, h.reloadFn, h.stallTimeout = srv.Client(), func(*config.Config, bool) error { return nil }, 100*time.Millisecond
+			h.httpClient, h.reloadFn, h.stallTimeout = srv.Client(), noopReload, 100*time.Millisecond
 			t.Setenv("JAVINIZER_R18DEV_DUMP_URL", srv.URL+"/dump.sql.gz")
-			require.Equal(t, 202, callHandler(t.Context(), h.startDownload, "POST", "/download").Code)
+			startDL(t, h)
 			mustSignal(t, reqCh, 5*time.Second, "request never arrived")
 			mustSignal(t, h.done, 10*time.Second, "stalled download must abort promptly")
 			lastErr, _, running := handlerState(h)
-			assert.False(t, running)
-			assert.Contains(t, lastErr, "download stalled (no data received for 100ms)")
-			assert.Contains(t, lastErr, tc.wantErr)
+			assert.True(t, !running && strings.Contains(lastErr, "download stalled (no data received for 100ms)") && strings.Contains(lastErr, tc.wantErr))
 			assert.NoFileExists(t, dumpPath)
 			assertNoTmpFiles(t, dumpPath)
 		})
@@ -1153,20 +1194,15 @@ func TestStartDownload_StallsAndSteady(t *testing.T) {
 		}))
 		defer srv.Close()
 		h, dumpPath, _ := newTestHandlerWithHub(t)
-		h.httpClient, h.reloadFn, h.stallTimeout = srv.Client(), func(*config.Config, bool) error { return nil }, time.Second
+		h.httpClient, h.reloadFn, h.stallTimeout = srv.Client(), noopReload, time.Second
 		t.Setenv("JAVINIZER_R18DEV_DUMP_URL", srv.URL+"/dump.sql.gz")
-		require.Equal(t, 202, callHandler(t.Context(), h.startDownload, "POST", "/download").Code)
+		startDL(t, h)
 		mustSignal(t, h.done, 10*time.Second, "slow-but-steady download should complete")
 		lastErr, _, _ := handlerState(h)
 		assert.Empty(t, lastErr)
 		require.FileExists(t, dumpPath)
 		assert.Greater(t, <-durCh, 2*h.stallTimeout)
-		store, err := r18devdump.Open(dumpPath)
-		require.NoError(t, err)
-		defer func() { _ = store.Close() }()
-		stats, err := store.Stats(context.Background())
-		require.NoError(t, err)
-		assert.Equal(t, int64(20), stats.RowCount)
+		assert.Equal(t, int64(20), openAndStats(t, dumpPath).RowCount)
 	})
 	t.Run("complete chunked dump survives stalled EOF probe", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1185,18 +1221,13 @@ func TestStartDownload_StallsAndSteady(t *testing.T) {
 		defer srv.CloseClientConnections()
 		h, path := newTestHandler(t)
 		h.stallTimeout, h.eofProbeHeaderTimeout = 100*time.Millisecond, 400*time.Millisecond
-		h.httpClient, h.reloadFn = srv.Client(), func(*config.Config, bool) error { return nil }
+		h.httpClient, h.reloadFn = srv.Client(), noopReload
 		t.Setenv("JAVINIZER_R18DEV_DUMP_URL", srv.URL+"/complete.sql.gz")
-		require.Equal(t, 202, callHandler(t.Context(), h.startDownload, "POST", "/download").Code)
+		startDL(t, h)
 		mustSignal(t, h.done, 20*time.Second, "download did not finish")
 		lastErr, _, _ := handlerState(h)
 		require.Empty(t, lastErr)
-		store, err := r18devdump.Open(path)
-		require.NoError(t, err)
-		defer func() { _ = store.Close() }()
-		stats, err := store.Stats(context.Background())
-		require.NoError(t, err)
-		require.EqualValues(t, 1, stats.RowCount)
+		require.EqualValues(t, 1, openAndStats(t, path).RowCount)
 	})
 }
 
@@ -1233,13 +1264,10 @@ func TestEOFProbe_PreservesNearlySpentPayloadBudget(t *testing.T) {
 				require.Equal(t, 1, probes)
 				if adoptBody {
 					require.ErrorIs(t, err, context.Canceled)
-					require.True(t, watchdog.Fired())
-					require.Equal(t, 5*time.Second, time.Since(start))
+					require.True(t, watchdog.Fired() && time.Since(start) == 5*time.Second)
 				} else {
 					require.NoError(t, err)
-					require.False(t, watchdog.Fired())
-					require.Equal(t, "complete member\n", string(got))
-					require.Greater(t, time.Since(start), 5*time.Second)
+					require.True(t, !watchdog.Fired() && string(got) == "complete member\n" && time.Since(start) > 5*time.Second)
 				}
 			})
 		})
@@ -1269,8 +1297,7 @@ func TestDumpShutdownAndRetryLifecycle(t *testing.T) {
 			cancelReq()
 			require.NoError(t, wCtx.Err())
 			_, hasDL := wCtx.Deadline()
-			require.False(t, hasDL)
-			require.False(t, h.rt.WaitBackgroundTasks(time.Millisecond))
+			require.False(t, hasDL || h.rt.WaitBackgroundTasks(time.Millisecond))
 			require.Equal(t, 409, startShutdownTestDownload(h, context.Background(), update).Code)
 			sdDone := make(chan struct{})
 			go func() { h.rt.Shutdown(); close(sdDone) }()
@@ -1282,8 +1309,7 @@ func TestDumpShutdownAndRetryLifecycle(t *testing.T) {
 			}
 			unblock()
 			<-sdDone
-			require.True(t, h.rt.WaitBackgroundTasks(time.Second))
-			require.Contains(t, h.lastError, "context canceled")
+			require.True(t, h.rt.WaitBackgroundTasks(time.Second) && strings.Contains(h.lastError, "context canceled"))
 			require.Equal(t, 503, startShutdownTestDownload(h, context.Background(), update).Code)
 		}
 	})
@@ -1305,9 +1331,7 @@ func TestDumpShutdownAndRetryLifecycle(t *testing.T) {
 		for range 2 {
 			require.Equal(t, 202, startShutdownTestDownload(hs, context.Background(), false).Code)
 			<-hs.done
-			require.True(t, hs.rt.WaitBackgroundTasks(time.Second))
-			require.Contains(t, hs.lastError, "download stalled")
-			require.NoError(t, hs.rt.ServerCtx().Err())
+			require.True(t, hs.rt.WaitBackgroundTasks(time.Second) && strings.Contains(hs.lastError, "download stalled") && hs.rt.ServerCtx().Err() == nil)
 		}
 
 		hi, path := newTestHandler(t)
@@ -1330,7 +1354,7 @@ func TestDumpShutdownAndRetryLifecycle(t *testing.T) {
 
 		hok, pok := newTestHandler(t)
 		defer hok.rt.Shutdown()
-		hok.reloadFn = func(*config.Config, bool) error { return nil }
+		hok.reloadFn = noopReload
 		pl := gzipped("COPY public.derived_video (content_id, dvd_id) FROM stdin;\nsynthetic001\tTEST-001\n\\.\n")
 		hok.httpClient = &http.Client{Transport: rtFn(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(pl)), ContentLength: int64(len(pl)), Request: req}, nil
@@ -1338,7 +1362,7 @@ func TestDumpShutdownAndRetryLifecycle(t *testing.T) {
 		for range 2 {
 			require.Equal(t, 202, startShutdownTestDownload(hok, context.Background(), false).Code)
 			awaitFixtureDone(t, hok)
-			require.True(t, hok.lastError == "")
+			require.Empty(t, hok.lastError)
 			require.FileExists(t, pok)
 		}
 	})
@@ -1413,9 +1437,9 @@ func TestFixtureWaitsAndHarness(t *testing.T) {
 			}
 			unblock()
 			synctest.Wait()
-			<-exited
-			<-stopped
-			<-cl
+			for _, ch := range []<-chan struct{}{exited, stopped, cl} {
+				<-ch
+			}
 			shutdownTestHandler(h)
 		})
 		for _, mode := range []string{"handler", "hub", "http1", "http2"} {
@@ -1459,8 +1483,7 @@ func TestFixtureWaitsAndHarness(t *testing.T) {
 		h, _ := newTestHandler(t)
 		h.running, h.done, h.lastError, h.lastErrorKind = true, make(chan struct{}), "secret payload", kindImport
 		d := dumpTimeoutDiagnostics(h)
-		require.Contains(t, d, "running=true done_present=true done_closed=false")
-		require.NotContains(t, d, h.lastError)
+		require.True(t, strings.Contains(d, "running=true done_present=true done_closed=false") && !strings.Contains(d, h.lastError))
 		h.mu.Lock()
 		require.Contains(t, dumpTimeoutDiagnostics(h), "mutex held")
 		h.mu.Unlock()
@@ -1506,9 +1529,9 @@ func TestDumpCasingAndServiceVariants(t *testing.T) {
 		data := gzipped(casingDump)
 		srv := newGzipDumpServer(t, casingDump, "/r18dotdev_dump_2026-10-20.sql.gz")
 		h, p := newTestHandler(t)
-		h.httpClient, h.reloadFn = srv.Client(), func(*config.Config, bool) error { return nil }
+		h.httpClient, h.reloadFn = srv.Client(), noopReload
 		setLatestURL(t, srv.URL+"/r18dotdev_dump_2026-10-20.sql.gz")
-		require.Equal(t, 202, callHandler(t.Context(), h.startDownload, "POST", "/download").Code)
+		startDL(t, h)
 		assertCasingInstalled(t, h, p)
 		for _, sidecar := range []bool{false, true} {
 			hu, pu, us := newUploadHandler(t)
@@ -1517,12 +1540,9 @@ func TestDumpCasingAndServiceVariants(t *testing.T) {
 				src := filepath.Join(t.TempDir(), "src.db")
 				_, err := r18devdump.Import(context.Background(), strings.NewReader(casingDump), src, r18devdump.ImportOptions{SourceURL: "https://example.invalid/s.sql.gz"})
 				require.NoError(t, err)
-				body, err = os.ReadFile(src)
-				require.NoError(t, err)
-				fn = "copied.db"
+				body, fn = readFile(t, src), "copied.db"
 			}
-			code, _, _ := us.doUpload(t, buildUploadBody(t, body, fn))
-			require.Equal(t, 202, code)
+			us.uploadAndWait(t, hu, body, fn)
 			assertCasingInstalled(t, hu, pu)
 		}
 	})
@@ -1539,14 +1559,10 @@ func TestDumpCasingAndServiceVariants(t *testing.T) {
 				done.Add(1)
 			}
 		}
-		require.Equal(t, 202, callHandler(t.Context(), h.startDownload, "POST", "/download").Code)
+		startDL(t, h)
 		awaitFixtureDone(t, h)
 		s := readDumpStatus(t, h)
-		require.True(t, s.Present)
-		assert.EqualValues(t, 40, s.RowCount)
-		assert.Equal(t, srv.URL+dp, s.SourceURL)
-		assert.Equal(t, "2026-10-20", s.SourceDate)
-		assert.EqualValues(t, 1, done.Load())
+		require.True(t, s.Present && s.RowCount == 40 && s.SourceURL == srv.URL+dp && s.SourceDate == "2026-10-20" && done.Load() == 1)
 		store, err := r18devdump.Open(path)
 		require.NoError(t, err)
 		defer func() { _ = store.Close() }()
@@ -1572,70 +1588,52 @@ func TestDumpCasingAndServiceVariants(t *testing.T) {
 func TestUploadCoreAndValidationFlows(t *testing.T) {
 	t.Run("h2 happy path", func(t *testing.T) {
 		h, p, _ := newTestHandlerWithHub(t)
-		h.reloadFn = func(*config.Config, bool) error { return nil }
-		code, body, _ := newUploadSrv(t, h, true).doUpload(t, buildUploadBody(t, gzipped(oneRowDump), "r18dotdev_dump_2026-09-20.sql.gz"))
-		require.Equal(t, 202, code, body)
-		awaitFixtureDone(t, h)
+		h.reloadFn = noopReload
+		newUploadSrv(t, h, true).uploadAndWait(t, h, gzipped(oneRowDump), "r18dotdev_dump_2026-09-20.sql.gz")
 		le, k, _ := handlerState(h)
 		assert.True(t, le == "" && k == "")
-		st, err := r18devdump.Open(p)
-		require.NoError(t, err)
-		defer func() { _ = st.Close() }()
-		_, err = st.Stats(context.Background())
-		require.NoError(t, err)
+		_ = openAndStats(t, p)
 	})
 	t.Run("envelope failures", func(t *testing.T) {
-		mk := func(fn func(*multipart.Writer)) uploadReq {
-			var buf bytes.Buffer
-			mw := multipart.NewWriter(&buf)
-			fn(mw)
-			_ = mw.Close()
-			return uploadReq{body: buf.Bytes(), contentType: mw.FormDataContentType(), contentLength: int64(buf.Len())}
-		}
 		for _, tc := range []struct {
 			name string
-			req  func() uploadReq
+			fn   func(*multipart.Writer)
+			mod  func(*uploadReq)
 		}{
-			{"no file", func() uploadReq { return mk(func(mw *multipart.Writer) { _ = mw.WriteField("other", "x") }) }},
-			{"two files", func() uploadReq {
-				return mk(func(mw *multipart.Writer) {
-					for _, n := range []string{"a.gz", "b.gz"} {
-						pw, _ := mw.CreateFormFile("file", n)
-						_, _ = pw.Write([]byte("data"))
-					}
-				})
-			}},
-			{"empty file", func() uploadReq {
-				return mk(func(mw *multipart.Writer) { pw, _ := mw.CreateFormFile("file", "e.gz"); _, _ = pw.Write(nil) })
-			}},
-			{"wrong field", func() uploadReq {
-				return mk(func(mw *multipart.Writer) {
-					pw, _ := mw.CreateFormFile("notfile", "d.gz")
+			{"no file", func(mw *multipart.Writer) { _ = mw.WriteField("other", "x") }, nil},
+			{"two files", func(mw *multipart.Writer) {
+				for _, n := range []string{"a.gz", "b.gz"} {
+					pw, _ := mw.CreateFormFile("file", n)
 					_, _ = pw.Write([]byte("data"))
-				})
-			}},
-			{"bad boundary", func() uploadReq {
-				r := mk(func(mw *multipart.Writer) {
-					pw, _ := mw.CreateFormFile("file", "x.gz")
-					_, _ = pw.Write([]byte("data"))
-				})
+				}
+			}, nil},
+			{"empty file", func(mw *multipart.Writer) { pw, _ := mw.CreateFormFile("file", "e.gz"); _, _ = pw.Write(nil) }, nil},
+			{"wrong field", func(mw *multipart.Writer) {
+				pw, _ := mw.CreateFormFile("notfile", "d.gz")
+				_, _ = pw.Write([]byte("data"))
+			}, nil},
+			{"bad boundary", func(mw *multipart.Writer) {
+				pw, _ := mw.CreateFormFile("file", "x.gz")
+				_, _ = pw.Write([]byte("data"))
+			}, func(r *uploadReq) {
 				r.contentType = strings.Replace(r.contentType, "boundary=", "boundary=broken-", 1)
-				return r
 			}},
-			{"no filename", func() uploadReq {
-				return mk(func(mw *multipart.Writer) {
-					hdr := textproto.MIMEHeader{}
-					hdr.Set("Content-Disposition", `form-data; name="file"`)
-					hdr.Set("Content-Type", "application/octet-stream")
-					pw, _ := mw.CreatePart(hdr)
-					_, _ = pw.Write([]byte("data"))
-				})
-			}},
+			{"no filename", func(mw *multipart.Writer) {
+				hdr := textproto.MIMEHeader{}
+				hdr.Set("Content-Disposition", `form-data; name="file"`)
+				hdr.Set("Content-Type", "application/octet-stream")
+				pw, _ := mw.CreatePart(hdr)
+				_, _ = pw.Write([]byte("data"))
+			}, nil},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				h, p, srv := newUploadHandler(t)
 				seedStatusError(h, "import")
-				code, _, _ := srv.doUpload(t, tc.req())
+				req := buildMultipart(t, tc.fn)
+				if tc.mod != nil {
+					tc.mod(&req)
+				}
+				code, _, _ := srv.doUpload(t, req)
 				assert.Equal(t, 400, code)
 				le, k, run := handlerState(h)
 				assert.True(t, le == "previous failure" && k == "import" && !run)
@@ -1649,19 +1647,16 @@ func TestUploadCoreAndValidationFlows(t *testing.T) {
 		req := buildUploadBody(t, bytes.Repeat([]byte("x"), 5000), "big.gz")
 		req.contentLength = -1
 		code, _, _ := srv.doUpload(t, req)
-		assert.Equal(t, 413, code)
 		_, _, run := handlerState(h)
-		assert.False(t, run)
+		assert.True(t, code == 413 && !run)
 
 		h2, _, _ := newTestHandlerWithHub(t)
-		h2.reloadFn = func(*config.Config, bool) error { return nil }
+		h2.reloadFn = noopReload
 		nested := filepath.Join(t.TempDir(), "data", "r18dev", "r18dev_dump.db")
 		cfg := &config.Config{}
 		cfg.Metadata.R18DevDump.Path, cfg.Metadata.R18DevDump.Enabled = nested, true
 		h2.rt.SetConfig(cfg)
-		code, body, _ := newUploadSrv(t, h2, false).doUpload(t, buildUploadBody(t, gzipped(oneRowDump), "r18dotdev_dump_2026-09-20.sql.gz"))
-		require.Equal(t, 202, code, body)
-		awaitFixtureDone(t, h2)
+		newUploadSrv(t, h2, false).uploadAndWait(t, h2, gzipped(oneRowDump), "r18dotdev_dump_2026-09-20.sql.gz")
 		assert.FileExists(t, nested)
 	})
 	t.Run("payload validation matrix", func(t *testing.T) {
@@ -1684,22 +1679,15 @@ func TestUploadCoreAndValidationFlows(t *testing.T) {
 				if tc.name == "invalid sidecar" {
 					buildTestDump(t, p, "118ipx00535", "IPX-535")
 				}
-				code, _, _ := srv.doUpload(t, buildUploadBody(t, tc.data(t), tc.fn))
-				require.Equal(t, 202, code)
-				awaitFixtureDone(t, h)
+				srv.uploadAndWait(t, h, tc.data(t), tc.fn)
 				le, k, _ := handlerState(h)
 				assert.Equal(t, tc.wantKind, k)
 				if tc.wantSub != "" {
 					assert.Contains(t, le, tc.wantSub)
 				}
 				if tc.wantKind == "" {
-					st, err := r18devdump.Open(p)
-					require.NoError(t, err)
-					defer func() { _ = st.Close() }()
-					stats, err := st.Stats(context.Background())
-					require.NoError(t, err)
-					assert.Equal(t, tc.wantURL, stats.SourceURL)
-					assert.Equal(t, tc.wantDate, stats.SourceDate)
+					stats := openAndStats(t, p)
+					assert.True(t, stats.SourceURL == tc.wantURL && stats.SourceDate == tc.wantDate)
 				} else if tc.name == "invalid sidecar" {
 					assert.FileExists(t, p)
 				}
@@ -1707,12 +1695,9 @@ func TestUploadCoreAndValidationFlows(t *testing.T) {
 		}
 		h, p, srv := newUploadHandler(t)
 		h.reloadFn = func(*config.Config, bool) error { return errors.New("reload fail") }
-		code, _, _ := srv.doUpload(t, buildUploadBody(t, validSidecarFixture(t, "https://example/new.sql.gz"), "new.db"))
-		require.Equal(t, 202, code)
-		awaitFixtureDone(t, h)
+		srv.uploadAndWait(t, h, validSidecarFixture(t, "https://example/new.sql.gz"), "new.db")
 		le, k, _ := handlerState(h)
-		assert.Equal(t, "reload", k)
-		assert.Contains(t, le, "reload")
+		assert.True(t, k == "reload" && strings.Contains(le, "reload"))
 		assert.FileExists(t, p)
 	})
 	t.Run("duplicate service tuple preserves working dump", func(t *testing.T) {
@@ -1725,8 +1710,7 @@ func TestUploadCoreAndValidationFlows(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				h, p, srv := newUploadHandler(t)
 				buildTestDump(t, p, "old00001", "OLD-001")
-				before, err := os.ReadFile(p)
-				require.NoError(t, err)
+				before := readFile(t, p)
 				old, err := r18devdump.Open(p)
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = old.Close() })
@@ -1737,16 +1721,10 @@ func TestUploadCoreAndValidationFlows(t *testing.T) {
 						completed.Add(1)
 					}
 				}
-				code, body, _ := srv.doUpload(t, buildUploadBody(t, gzipped(serviceVariantAPIDump()+tc.block), "invalid.sql.gz"))
-				require.Equal(t, 202, code, body)
-				awaitFixtureDone(t, h)
+				srv.uploadAndWait(t, h, gzipped(serviceVariantAPIDump()+tc.block), "invalid.sql.gz")
 				s := readDumpStatus(t, h)
-				assert.Equal(t, kindValidation, s.LastErrorKind)
-				assert.Contains(t, s.LastError, r18devdump.ErrDumpInvalid.Error())
-				assert.Zero(t, completed.Load())
-				after, err := os.ReadFile(p)
-				require.NoError(t, err)
-				assert.Equal(t, before, after)
+				assert.True(t, s.LastErrorKind == kindValidation && strings.Contains(s.LastError, r18devdump.ErrDumpInvalid.Error()) && completed.Load() == 0)
+				assert.Equal(t, before, readFile(t, p))
 				assert.Same(t, old, h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(old))
 				assertNoUploadStages(t, p)
 			})
@@ -1759,7 +1737,7 @@ func TestUploadDeadlinesStallsAndGuards(t *testing.T) {
 		for _, h2 := range []bool{false, true} {
 			t.Run(fmt.Sprint("h2=", h2), func(t *testing.T) {
 				h, _, _ := newTestHandlerWithHub(t)
-				h.reloadFn, h.stallTimeout = func(*config.Config, bool) error { return nil }, 100*time.Millisecond
+				h.reloadFn, h.stallTimeout = noopReload, 100*time.Millisecond
 				seedStatusError(h, "import")
 				srv := newUploadSrv(t, h, h2)
 				var buf bytes.Buffer
@@ -1771,7 +1749,7 @@ func TestUploadDeadlinesStallsAndGuards(t *testing.T) {
 				require.NoError(t, err)
 				_, _ = pw.Write([]byte("partial"))
 				pr, pipeW := io.Pipe()
-				req, err := http.NewRequest(http.MethodPost, srv.srv.URL+"/api/v1/r18dev/dump/upload", pr)
+				req, err := http.NewRequest(http.MethodPost, srv.srv.URL+dumpUploadURL, pr)
 				require.NoError(t, err)
 				req.Header.Set("Content-Type", mw.FormDataContentType())
 				req.ContentLength = -1
@@ -1788,15 +1766,12 @@ func TestUploadDeadlinesStallsAndGuards(t *testing.T) {
 				require.NoError(t, err)
 				b, _ := io.ReadAll(resp.Body)
 				_ = resp.Body.Close()
-				assert.Equal(t, 408, resp.StatusCode)
-				assert.Contains(t, string(b), ErrReceiveStalled.Error())
+				assert.True(t, resp.StatusCode == 408 && strings.Contains(string(b), ErrReceiveStalled.Error()))
 				if !h2 {
 					assert.True(t, resp.Close)
 					le, k, run := handlerState(h)
 					assert.True(t, le == "previous failure" && k == "import" && !run)
-					code, _, _ := srv.doUpload(t, buildUploadBody(t, gzipped(oneRowDump), "r18dotdev_dump_2026-09-20.sql.gz"))
-					require.Equal(t, 202, code)
-					awaitFixtureDone(t, h)
+					srv.uploadAndWait(t, h, gzipped(oneRowDump), "r18dotdev_dump_2026-09-20.sql.gz")
 					le, k, _ = handlerState(h)
 					assert.True(t, le == "" && k == "")
 				}
@@ -1805,9 +1780,9 @@ func TestUploadDeadlinesStallsAndGuards(t *testing.T) {
 	})
 	t.Run("desktop deadline lift and mutual exclusion", func(t *testing.T) {
 		h, p, _ := newTestHandlerWithHub(t)
-		h.reloadFn = func(*config.Config, bool) error { return nil }
+		h.reloadFn = noopReload
 		r := gin.New()
-		r.POST("/api/v1/r18dev/dump/upload", h.startUpload)
+		r.POST(dumpUploadURL, h.startUpload)
 		srv := &http.Server{Handler: r, ReadTimeout: 300 * time.Millisecond, WriteTimeout: 300 * time.Millisecond}
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
@@ -1815,7 +1790,7 @@ func TestUploadDeadlinesStallsAndGuards(t *testing.T) {
 		t.Cleanup(func() { _ = srv.Close() })
 		data := buildUploadBody(t, gzipped(oneRowDump), "r18dotdev_dump_2026-09-20.sql.gz")
 		pr, pw := io.Pipe()
-		req, err := http.NewRequest("POST", "http://"+ln.Addr().String()+"/api/v1/r18dev/dump/upload", pr)
+		req, err := http.NewRequest("POST", "http://"+ln.Addr().String()+dumpUploadURL, pr)
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", data.contentType)
 		req.ContentLength = -1
@@ -1869,7 +1844,7 @@ func TestUploadDeadlinesStallsAndGuards(t *testing.T) {
 	})
 	t.Run("deadline writers timeout 408 and openPart errors", func(t *testing.T) {
 		h, _, _ := newTestHandlerWithHub(t)
-		h.reloadFn = func(*config.Config, bool) error { return nil }
+		h.reloadFn = noopReload
 		seedStatusError(h, "import")
 		req := buildUploadBody(t, gzipped(oneRowDump), "r18dotdev_dump_2026-09-20.sql.gz")
 		for _, rw := range []func(*httptest.ResponseRecorder) http.ResponseWriter{
@@ -1879,23 +1854,13 @@ func TestUploadDeadlinesStallsAndGuards(t *testing.T) {
 			},
 		} {
 			w := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(rw(w))
-			c.Request = httptest.NewRequest("POST", "/api/v1/r18dev/dump/upload", bytes.NewReader(req.body))
-			c.Request.Header.Set("Content-Type", req.contentType)
-			c.Request.ContentLength = req.contentLength
-			h.startUpload(c)
-			assert.Equal(t, 500, w.Code)
+			h.startUpload(stageReqWith(t.Context(), rw(w), bytes.NewReader(req.body), req.contentType, req.contentLength))
 			_, _, run := handlerState(h)
-			assert.False(t, run)
+			assert.True(t, w.Code == 500 && !run)
 		}
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(&deadlineRec{ResponseRecorder: w})
-		c.Request = httptest.NewRequest("POST", "/api/v1/r18dev/dump/upload", &deadlineErrReader{n: 1})
-		c.Request.Header.Set("Content-Type", "multipart/form-data; boundary=zzz")
-		c.Request.ContentLength = -1
-		h.startUpload(c)
-		assert.True(t, w.Code == 408 && w.Header().Get("Connection") == "close")
-		assert.Contains(t, w.Body.String(), ErrReceiveTimeout.Error())
+		h.startUpload(stageReqWith(t.Context(), &deadlineRec{ResponseRecorder: w}, &deadlineErrReader{n: 1}, "multipart/form-data; boundary=zzz", -1))
+		assert.True(t, w.Code == 408 && w.Header().Get("Connection") == "close" && strings.Contains(w.Body.String(), ErrReceiveTimeout.Error()))
 
 		ho, _, so := newUploadHandler(t)
 		seedStatusError(ho, "import")
@@ -1908,26 +1873,22 @@ func TestUploadDeadlinesStallsAndGuards(t *testing.T) {
 		} {
 			ho.openPartFn = tc.fn
 			code, body, _ := so.doUpload(t, req)
-			assert.Equal(t, 500, code)
-			assert.Contains(t, body, tc.want)
+			assert.True(t, code == 500 && strings.Contains(body, tc.want))
 		}
 		le, k, run := handlerState(ho)
 		assert.True(t, le == "previous failure" && k == "import" && !run)
 		ho.openPartFn = nil
-		code, _, _ := so.doUpload(t, req)
-		assert.Equal(t, 202, code)
-		awaitFixtureDone(t, ho)
+		so.uploadAndWait(t, ho, gzipped(oneRowDump), "r18dotdev_dump_2026-09-20.sql.gz")
 
 		h2, p2, _ := newTestHandlerWithHub(t)
-		h2.reloadFn = func(*config.Config, bool) error { return nil }
+		h2.reloadFn = noopReload
 		h2.mu.Lock()
 		h2.running, h2.done = true, make(chan struct{})
 		done := h2.done
 		h2.mu.Unlock()
 		h2.runUploadJob(context.Background(), p2, p2+".upload", provenanceCapture{}, done)
 		le, k, run = handlerState(h2)
-		assert.True(t, k == "staging" && !run)
-		assert.Contains(t, le, "staged")
+		assert.True(t, k == "staging" && !run && strings.Contains(le, "staged"))
 	})
 }
 
@@ -1955,29 +1916,17 @@ func TestProvenanceTokenAndDateAwareUpdate(t *testing.T) {
 			h, p, srv := newUploadHandler(t)
 			ds := newGzipDumpServer(t, oneRowDump, "/dumps/r18dotdev_dump_"+targetDate+".sql.gz")
 			setLatestURL(t, ds.URL+"/latest")
-			code, _, _ := srv.doUpload(t, buildUploadBody(t, gz, "r18dotdev_dump_2026-09-20.sql.gz"))
-			require.Equal(t, 202, code)
-			awaitFixtureDone(t, h)
-			s1, err := r18devdump.Open(p)
-			require.NoError(t, err)
-			st1, err := s1.Stats(context.Background())
-			require.NoError(t, err)
-			require.NoError(t, s1.Close())
+			srv.uploadAndWait(t, h, gz, "r18dotdev_dump_2026-09-20.sql.gz")
+			st1 := openAndStats(t, p)
 			resp, err := srv.client.Post(srv.srv.URL+"/api/v1/r18dev/dump/update", "application/json", nil)
 			require.NoError(t, err)
 			_ = resp.Body.Close()
 			awaitFixtureDone(t, h)
-			s2, err := r18devdump.Open(p)
-			require.NoError(t, err)
-			defer func() { _ = s2.Close() }()
-			st2, err := s2.Stats(context.Background())
-			require.NoError(t, err)
+			st2 := openAndStats(t, p)
 			if targetDate == "2026-09-20" {
-				assert.Equal(t, st1.ImportedAt, st2.ImportedAt)
-				assert.Equal(t, "r18dotdev_dump_2026-09-20.sql.gz", st2.SourceURL)
+				assert.True(t, st1.ImportedAt == st2.ImportedAt && st2.SourceURL == "r18dotdev_dump_2026-09-20.sql.gz")
 			} else {
-				assert.Contains(t, st2.SourceURL, "r18dotdev_dump_2026-09-21.sql.gz")
-				assert.Equal(t, "2026-09-21", st2.SourceDate)
+				assert.True(t, strings.Contains(st2.SourceURL, "r18dotdev_dump_2026-09-21.sql.gz") && st2.SourceDate == "2026-09-21")
 			}
 		})
 	}
@@ -1988,8 +1937,7 @@ func TestUploadStageReceiveHelpersAndFsFault(t *testing.T) {
 		h, p := newTestHandler(t)
 		t.Cleanup(h.rt.Shutdown)
 		buildTestDump(t, p, "118ipx00535", "IPX-535")
-		orig, err := os.ReadFile(p)
-		require.NoError(t, err)
+		orig := readFile(t, p)
 		seedStatusError(h, kindImport)
 		h.uploadMaxMemory = 1
 		srv := newUploadSrv(t, h, false)
@@ -1999,54 +1947,74 @@ func TestUploadStageReceiveHelpersAndFsFault(t *testing.T) {
 			t.Setenv(k, blocked)
 		}
 		code, body, _ := srv.doUpload(t, buildUploadBody(t, bytes.Repeat([]byte("x"), 4096), "synthetic.db"))
-		require.Equal(t, 500, code)
-		require.Contains(t, body, "stage upload")
-		after, err := os.ReadFile(p)
-		require.NoError(t, err)
-		assert.Equal(t, orig, after)
+		require.True(t, code == 500 && strings.Contains(body, "stage upload"))
+		assert.Equal(t, orig, readFile(t, p))
 		assertNoUploadStages(t, p)
 
 		h2, _, _ := newTestHandlerWithHub(t)
-		h2.reloadFn = func(*config.Config, bool) error { return nil }
+		h2.reloadFn = noopReload
 		bp := filepath.Join(t.TempDir(), "blocker")
 		require.NoError(t, os.WriteFile(bp, []byte("file"), 0o600))
 		cfg := &config.Config{}
 		cfg.Metadata.R18DevDump.Path, cfg.Metadata.R18DevDump.Enabled = filepath.Join(bp, "sub", "r18dev_dump.db"), true
 		h2.rt.SetConfig(cfg)
 		code, body, _ = newUploadSrv(t, h2, false).doUpload(t, buildUploadBody(t, gzipped(oneRowDump), "r18dotdev_dump_2026-09-20.sql.gz"))
-		assert.Equal(t, 500, code)
-		assert.Contains(t, body, "stage upload")
+		assert.True(t, code == 500 && strings.Contains(body, "stage upload"))
 	})
 	t.Run("copyUploadStage cooperative cancellation", func(t *testing.T) {
 		var dst bytes.Buffer
 		n, err := copyUploadStage(context.Background(), stageFastWriter{&dst}, stageFastReader{bytes.NewBufferString("tiny")})
 		require.NoError(t, err)
 		require.EqualValues(t, 4, n)
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		_, err = copyUploadStage(ctx, io.Discard, readFn(func([]byte) (int, error) { t.Fatal("read after cancel"); return 0, nil }))
-		require.ErrorIs(t, err, context.Canceled)
-		c1, cancel1 := context.WithCancel(context.Background())
-		defer cancel1()
-		_, err = copyUploadStage(c1, writeFn(func([]byte) (int, error) { t.Fatal("write after cancel"); return 0, nil }), readFn(func(p []byte) (int, error) { cancel1(); return copy(p, "tiny"), io.EOF }))
-		require.ErrorIs(t, err, context.Canceled)
-		c2, cancel2 := context.WithCancel(context.Background())
-		defer cancel2()
-		reads := 0
-		n, err = copyUploadStage(c2, writeFn(func(p []byte) (int, error) { cancel2(); return len(p), nil }), readFn(func(p []byte) (int, error) { reads++; return copy(p, "tiny"), nil }))
-		require.ErrorIs(t, err, context.Canceled)
-		require.True(t, reads == 1 && n == 4)
-		c3, cancel3 := context.WithCancel(context.Background())
-		defer cancel3()
-		_, err = copyUploadStage(c3, writeFn(func(p []byte) (int, error) { cancel3(); return len(p), nil }), readFn(func(p []byte) (int, error) { return copy(p, "tiny"), io.EOF }))
-		require.ErrorIs(t, err, context.Canceled)
 		fault := errors.New("write fail")
-		_, err = copyUploadStage(context.Background(), writeFn(func([]byte) (int, error) { return 0, fault }), bytes.NewBufferString("tiny"))
-		require.ErrorIs(t, err, fault)
+		for _, tc := range []struct {
+			name    string
+			pre     bool
+			wantErr error
+			wantN   int64
+			mk      func(cancel context.CancelFunc, reads *int) (io.Writer, io.Reader)
+		}{
+			{"pre-canceled", true, context.Canceled, 0, func(context.CancelFunc, *int) (io.Writer, io.Reader) {
+				return io.Discard, readFn(func([]byte) (int, error) { t.Fatal("read after cancel"); return 0, nil })
+			}},
+			{"before-write", false, context.Canceled, 0, func(cancel context.CancelFunc, _ *int) (io.Writer, io.Reader) {
+				return writeFn(func([]byte) (int, error) { t.Fatal("write after cancel"); return 0, nil }),
+					readFn(func(p []byte) (int, error) { cancel(); return copy(p, "tiny"), io.EOF })
+			}},
+			{"after-write", false, context.Canceled, 4, func(cancel context.CancelFunc, reads *int) (io.Writer, io.Reader) {
+				return writeFn(func(p []byte) (int, error) { cancel(); return len(p), nil }),
+					readFn(func(p []byte) (int, error) { *reads++; return copy(p, "tiny"), nil })
+			}},
+			{"after-write-eof", false, context.Canceled, 4, func(cancel context.CancelFunc, _ *int) (io.Writer, io.Reader) {
+				return writeFn(func(p []byte) (int, error) { cancel(); return len(p), nil }),
+					readFn(func(p []byte) (int, error) { return copy(p, "tiny"), io.EOF })
+			}},
+			{"write-fault", false, fault, 0, func(context.CancelFunc, *int) (io.Writer, io.Reader) {
+				return writeFn(func([]byte) (int, error) { return 0, fault }), bytes.NewBufferString("tiny")
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if tc.pre {
+					cancel()
+				}
+				reads := 0
+				w, r := tc.mk(cancel, &reads)
+				got, err := copyUploadStage(ctx, w, r)
+				require.ErrorIs(t, err, tc.wantErr)
+				if tc.wantN > 0 {
+					require.Equal(t, tc.wantN, got)
+				}
+				if tc.name == "after-write" {
+					require.Equal(t, 1, reads)
+				}
+			})
+		}
 	})
 	t.Run("fs fault mid import and receiveWrapper helpers", func(t *testing.T) {
 		h, p, _ := newTestHandlerWithHub(t)
-		h.reloadFn = func(*config.Config, bool) error { return nil }
+		h.reloadFn = noopReload
 		full := gzipped(oneRowDump)
 		fsFault := &atomic.Bool{}
 		br := bufio.NewReader(&fsTagReader{inner: &gzipThenFsFail{chunks: [][]byte{full[:len(full)/2]}, err: errors.New("disk read")}, failed: fsFault})
@@ -2063,23 +2031,18 @@ func TestUploadStageReceiveHelpersAndFsFault(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, dispStaging, lw.classify(nil))
 		_, err = lw.Read(buf)
-		assert.NotErrorIs(t, err, ErrReceiveTimeout)
-		assert.NotErrorIs(t, err, ErrReceiveStalled)
-		assert.ErrorContains(t, err, "late")
+		assert.True(t, !errors.Is(err, ErrReceiveTimeout) && !errors.Is(err, ErrReceiveStalled) && strings.Contains(err.Error(), "late"))
 
 		w1 := newReceiveWrapper(&deadlineErrReader{n: 1}, nil, nil)
 		_, err = w1.Read(buf)
 		assert.NoError(t, err)
 		_, err = w1.Read(buf)
-		assert.ErrorIs(t, err, ErrReceiveTimeout)
-		assert.Equal(t, dispServerTimeout, w1.classify(fmt.Errorf("parse: %w", err)))
+		assert.True(t, errors.Is(err, ErrReceiveTimeout) && w1.classify(fmt.Errorf("parse: %w", err)) == dispServerTimeout)
 
 		w2 := newReceiveWrapper(&deadlineErrReader{n: 0}, nil, nil)
 		w2.onStall(func() {})
 		_, err = w2.Read(buf)
-		assert.ErrorIs(t, err, ErrReceiveStalled)
-		assert.Equal(t, dispStalled, w2.classify(fmt.Errorf("parse: %w", err)))
-		assert.NoError(t, w2.Close())
+		assert.True(t, errors.Is(err, ErrReceiveStalled) && w2.classify(fmt.Errorf("parse: %w", err)) == dispStalled && w2.Close() == nil)
 		w3 := newReceiveWrapper(io.NopCloser(strings.NewReader("x")), nil, nil)
 		w3.state.Store(99)
 		assert.Equal(t, dispServerTimeout, w3.classify(errors.New("x")))
@@ -2091,8 +2054,7 @@ func TestUploadStageReceiveHelpersAndFsFault(t *testing.T) {
 			hdr.Set("Content-Disposition", tc.val)
 			assert.Equal(t, tc.want, rawFilenameParam(&multipart.FileHeader{Header: hdr}))
 		}
-		assert.Equal(t, dumpStallTimeout, (&dumpHandler{}).receiveStallTimeout())
-		assert.Equal(t, time.Second, (&dumpHandler{stallTimeout: time.Second}).receiveStallTimeout())
+		assert.True(t, (&dumpHandler{}).receiveStallTimeout() == dumpStallTimeout && (&dumpHandler{stallTimeout: time.Second}).receiveStallTimeout() == time.Second)
 	})
 }
 
@@ -2101,8 +2063,7 @@ func TestUploadShutdownStageAndInstallLifecycle(t *testing.T) {
 		h, p, srv := newUploadHandler(t)
 		h.rt.Shutdown()
 		code, body, _ := srv.doUpload(t, buildUploadBody(t, []byte("x"), "dump.db"))
-		require.Equal(t, 503, code)
-		require.Contains(t, body, "server is shutting down")
+		require.True(t, code == 503 && strings.Contains(body, "server is shutting down"))
 		require.NoFileExists(t, p+".upload")
 
 		hr, pr, sr := newUploadHandler(t)
@@ -2117,7 +2078,7 @@ func TestUploadShutdownStageAndInstallLifecycle(t *testing.T) {
 		conn, err := net.Dial("tcp", sr.srv.Listener.Addr().String())
 		require.NoError(t, err)
 		defer func() { _ = conn.Close() }()
-		_, err = fmt.Fprintf(conn, "POST /api/v1/r18dev/dump/upload HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=s\r\nContent-Length: 10000\r\n\r\n--s\r\n")
+		_, err = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=s\r\nContent-Length: 10000\r\n\r\n--s\r\n", dumpUploadURL)
 		require.NoError(t, err)
 		<-reading
 		stopped := make(chan struct{})
@@ -2139,7 +2100,7 @@ func TestUploadShutdownStageAndInstallLifecycle(t *testing.T) {
 			pl := buildUploadBody(t, gzipped(oneRowDump), "synthetic.sql.gz")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, "POST", sj.srv.URL+"/api/v1/r18dev/dump/upload", bytes.NewReader(pl.body))
+			req, err := http.NewRequestWithContext(ctx, "POST", sj.srv.URL+dumpUploadURL, bytes.NewReader(pl.body))
 			require.NoError(t, err)
 			req.Header.Set("Content-Type", pl.contentType)
 			resp, err := sj.client.Do(req)
@@ -2191,9 +2152,7 @@ func TestUploadShutdownStageAndInstallLifecycle(t *testing.T) {
 		unblock()
 		<-stopped
 		rec := <-respCh
-		require.Equal(t, 500, rec.Code)
-		require.Contains(t, rec.Body.String(), "stage upload: context canceled")
-		require.True(t, src.closed && h.done == nil)
+		require.True(t, rec.Code == 500 && strings.Contains(rec.Body.String(), "stage upload: context canceled") && src.closed && h.done == nil)
 		assertNoUploadStages(t, p)
 	})
 	t.Run("install lock wait server lifecycle", func(t *testing.T) {
@@ -2202,8 +2161,7 @@ func TestUploadShutdownStageAndInstallLifecycle(t *testing.T) {
 				t.Run(format+"/"+outcome, func(t *testing.T) {
 					h, p := newTestHandler(t)
 					require.NoError(t, os.WriteFile(p, validSidecarFixture(t, "synthetic-old"), 0o600))
-					before, err := os.ReadFile(p)
-					require.NoError(t, err)
+					before := readFile(t, p)
 					old := &atomicCloser{}
 					h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(old)
 					var reloads, completed atomic.Int32
@@ -2224,10 +2182,7 @@ func TestUploadShutdownStageAndInstallLifecycle(t *testing.T) {
 					reqCtx, cancelReq := context.WithCancel(t.Context())
 					defer cancelReq()
 					rec := httptest.NewRecorder()
-					c, _ := gin.CreateTestContext(&deadlineRec{ResponseRecorder: rec})
-					c.Request = httptest.NewRequest("POST", "/api/v1/r18dev/dump/upload", bytes.NewReader(pl.body)).WithContext(reqCtx)
-					c.Request.Header.Set("Content-Type", pl.contentType)
-					h.startUpload(c)
+					h.startUpload(stageReqWith(reqCtx, &deadlineRec{ResponseRecorder: rec}, bytes.NewReader(pl.body), pl.contentType, pl.contentLength))
 					require.Equal(t, 202, rec.Code)
 					awaitFixtureReady(t, h, "install lock", func() bool {
 						if h.dumpMu.TryLock() {
@@ -2251,13 +2206,11 @@ func TestUploadShutdownStageAndInstallLifecycle(t *testing.T) {
 					} else {
 						awaitFixtureDone(t, h)
 					}
-					after, err := os.ReadFile(p)
-					require.NoError(t, err)
+					after := readFile(t, p)
 					le, k, run := handlerState(h)
 					require.False(t, run)
 					if outcome == "server shutdown" {
-						require.True(t, bytes.Equal(before, after) && old.calls.Load() == 0)
-						require.Contains(t, le, context.Canceled.Error())
+						require.True(t, bytes.Equal(before, after) && old.calls.Load() == 0 && strings.Contains(le, context.Canceled.Error()))
 						require.Equal(t, map[string]string{"sidecar": kindStaging, "raw": kindImport}[format], k)
 					} else {
 						require.True(t, !bytes.Equal(before, after) && old.calls.Load() == 1 && reloads.Load() == 1 && completed.Load() == 1)
@@ -2274,8 +2227,7 @@ func TestUploadShutdownStageAndInstallLifecycle(t *testing.T) {
 				h, p := newTestHandler(t)
 				t.Cleanup(h.rt.Shutdown)
 				require.NoError(t, os.WriteFile(p, validSidecarFixture(t, "old"), 0o600))
-				before, err := os.ReadFile(p)
-				require.NoError(t, err)
+				before := readFile(t, p)
 				h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(&atomicCloser{})
 				h.reloadFn = func(*config.Config, bool) error { return errors.New("reload fail") }
 				pl, wantKind := buildUploadBody(t, gzipped(oneRowDump), "s.sql.gz"), kindReload
@@ -2288,10 +2240,7 @@ func TestUploadShutdownStageAndInstallLifecycle(t *testing.T) {
 				require.Equal(t, 202, stageRequest(t, h, pl).Code)
 				awaitFixtureDone(t, h)
 				_, k, _ := handlerState(h)
-				require.Equal(t, wantKind, k)
-				after, err := os.ReadFile(p)
-				require.NoError(t, err)
-				require.Equal(t, outcome != "reload failure", bytes.Equal(before, after))
+				require.True(t, k == wantKind && (bytes.Equal(before, readFile(t, p)) == (outcome != "reload failure")))
 				assertNoUploadStages(t, p)
 			})
 		}
@@ -2300,8 +2249,7 @@ func TestUploadShutdownStageAndInstallLifecycle(t *testing.T) {
 				h, p := newTestHandler(t)
 				t.Cleanup(h.rt.Shutdown)
 				buildTestDump(t, p, "118ipx00535", "IPX-535")
-				orig, err := os.ReadFile(p)
-				require.NoError(t, err)
+				orig := readFile(t, p)
 				leg, want := p+".upload", []byte("unowned")
 				switch occ {
 				case "regular":
@@ -2327,9 +2275,7 @@ func TestUploadShutdownStageAndInstallLifecycle(t *testing.T) {
 				if occ == "directory" {
 					keep = filepath.Join(leg, "keep")
 				}
-				got, err := os.ReadFile(keep)
-				require.NoError(t, err)
-				assert.Equal(t, want, got)
+				assert.Equal(t, want, readFile(t, keep))
 				assertNoUploadStages(t, p)
 			})
 		}
@@ -2343,7 +2289,7 @@ func TestUploadShutdownStageAndInstallLifecycle(t *testing.T) {
 			t.Run("owned/"+occ, func(t *testing.T) {
 				h, p := newTestHandler(t)
 				t.Cleanup(h.rt.Shutdown)
-				h.reloadFn = func(*config.Config, bool) error { return nil }
+				h.reloadFn = noopReload
 				pl := buildUploadBody(t, gzipped(oneRowDump), "s.sql.gz")
 				switch occ {
 				case "sidecar success", "rename failure":
@@ -2405,11 +2351,7 @@ func TestStallWatchdog_TimersAndStop(t *testing.T) {
 		}
 		w.Stop()
 		w.Stop()
-		select {
-		case <-fired:
-			t.Fatal("watchdog fired despite pings/stop")
-		case <-time.After(200 * time.Millisecond):
-		}
+		requireBlocks(t, fired, 200*time.Millisecond, "watchdog fired despite pings/stop")
 		assert.False(t, w.Fired())
 	})
 	t.Run("context cancel", func(t *testing.T) {
@@ -2435,8 +2377,7 @@ func TestStallWatchdog_TimersAndStop(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 			tc.prep(w)
 			fired := false
-			assert.Equal(t, tc.want, w.tryFire(time.Now(), func() { fired = true }))
-			assert.True(t, fired == tc.want && w.Fired() == tc.want)
+			assert.True(t, w.tryFire(time.Now(), func() { fired = true }) == tc.want && fired == tc.want && w.Fired() == tc.want)
 		})
 	}
 	t.Run("stop disarms immediately before deadline", func(t *testing.T) {
@@ -2478,13 +2419,11 @@ func TestStallWatchdog_PauseAndAtomicity(t *testing.T) {
 		w.Pause()
 		idle := w.idle
 		w.Pause()
-		require.Equal(t, idle, w.idle)
-		require.False(t, w.tryFire(time.Now().Add(10*timeout), func() { t.Error("paused") }))
+		require.True(t, w.idle == idle && !w.tryFire(time.Now().Add(10*timeout), func() { t.Error("paused") }))
 		w.Resume()
 		last := w.last
 		w.Resume()
-		require.Equal(t, last, w.last)
-		require.GreaterOrEqual(t, time.Since(last), timeout/2)
+		require.True(t, w.last == last && time.Since(last) >= timeout/2)
 		require.False(t, w.tryFire(last.Add(timeout-time.Nanosecond), func() { t.Error("budget remains") }))
 		require.True(t, w.tryFire(last.Add(timeout), func() {}))
 
@@ -2520,9 +2459,7 @@ func TestStallWatchdog_PauseAndAtomicity(t *testing.T) {
 					wg.Go(func() { w.tryFire(time.Now(), func() { fires.Add(1) }) })
 					wg.Go(func() { tc.op(w) })
 					wg.Wait()
-					require.LessOrEqual(t, fires.Load(), int32(1))
-					require.Equal(t, fires.Load() == 1, w.Fired())
-					require.False(t, w.tryFire(time.Now().Add(10*time.Hour), func() { fires.Add(1) }))
+					require.True(t, fires.Load() <= 1 && (fires.Load() == 1) == w.Fired() && !w.tryFire(time.Now().Add(10*time.Hour), func() { fires.Add(1) }))
 				}
 			})
 		}
@@ -2556,8 +2493,7 @@ func TestStallWatchdogReader_Contracts(t *testing.T) {
 		buf := make([]byte, 1)
 		for i := range 3 {
 			n, err := r.Read(buf)
-			require.True(t, err == nil && n == 0 && w.paused)
-			require.Equal(t, i == 2, w.tryFire(time.Now(), func() {}))
+			require.True(t, err == nil && n == 0 && w.paused && w.tryFire(time.Now(), func() {}) == (i == 2))
 		}
 		require.True(t, w.Fired())
 	})
@@ -2587,8 +2523,7 @@ func TestStallWatchdogReader_Contracts(t *testing.T) {
 			_, err := w.reader(readFn(func([]byte) (int, error) { return 0, io.EOF })).Read(make([]byte, 1))
 			require.ErrorIs(t, err, io.EOF)
 			w.Ping()
-			require.False(t, w.tryFire(time.Now().Add(10*timeout), func() { t.Error("terminal watchdog rearmed") }))
-			require.Equal(t, fire, w.Fired())
+			require.False(t, w.tryFire(time.Now().Add(10*timeout), func() { t.Error("terminal watchdog rearmed") }) || w.Fired() != fire)
 		}
 		w := newStallWatchdog(timeout)
 		r := &eofDetectReader{r: w.reader(readFn(func(p []byte) (int, error) { w.Ping(); p[0] = 'x'; return 1, io.EOF })), onEOF: w.Stop}

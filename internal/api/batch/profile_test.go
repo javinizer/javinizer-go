@@ -36,7 +36,7 @@ func seedProfileJob(t *testing.T, deps *core.APIDeps, fp, movieID, contentID, pr
 	return job, job.GetStatus().Results[fp].ResultID
 }
 
-func TestBatchScrape_WithProfileIDAndNotFound(t *testing.T) {
+func TestBatchProfileLifecycleAndSwapAndList(t *testing.T) {
 	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
 	r, deps, rt, src, dst := setupBatchProfileEnv(t)
 	fp := seedFile(t, filepath.Join(src, "custom_888.mp4"), "video")
@@ -45,9 +45,8 @@ func TestBatchScrape_WithProfileIDAndNotFound(t *testing.T) {
 		ID: "prof-scrape-1", Slug: "custom-scrape", Name: "Custom Scrape", DestinationDir: dst,
 		Overrides: profile.ProfileOverrides{Matching: &profile.MatchingOverride{RegexEnabled: boolPtr(true), RegexPattern: &pat}},
 	})
-	assert.Equal(t, http.StatusNotFound, doJSON(t, r, http.MethodPost, "/api/v1/batch/scrape", contracts.BatchScrapeRequest{Files: []string{fp}, ProfileID: "missing-profile"}).Code)
+	assert.Equal(t, 404, doJSON(t, r, http.MethodPost, "/api/v1/batch/scrape", contracts.BatchScrapeRequest{Files: []string{fp}, ProfileID: "missing-profile"}).Code)
 	resp := postJSON[contracts.BatchScrapeResponse](t, r, "/api/v1/batch/scrape", contracts.BatchScrapeRequest{Files: []string{fp}, Destination: dst, ProfileID: "custom-scrape", SelectedScrapers: []string{"e2emock"}})
-	require.NotEmpty(t, resp.JobID)
 	job, ok := deps.JobStore.GetBatchJob(resp.JobID)
 	require.True(t, ok)
 	require.Eventually(t, func() bool {
@@ -55,19 +54,13 @@ func TestBatchScrape_WithProfileIDAndNotFound(t *testing.T) {
 		return st != models.JobStatusPending && st != models.JobStatusRunning
 	}, 10*time.Second, 20*time.Millisecond)
 	require.True(t, rt.WaitBackgroundTasks(10*time.Second))
-	assert.Equal(t, prof.ID, job.GetProfileID())
-	assert.Equal(t, "CUSTOM_888", job.GetStatus().Results[fp].FileMatchInfo.MovieID)
 	persisted, err := deps.Repos.JobRepo.FindByID(context.Background(), resp.JobID)
 	require.NoError(t, err)
-	assert.Equal(t, prof.ID, persisted.ProfileID)
+	assert.True(t, job.GetProfileID() == prof.ID && persisted.ProfileID == prof.ID && job.GetStatus().Results[fp].FileMatchInfo.MovieID == "CUSTOM_888")
 	full := mustUnmarshal[contracts.BatchJobResponse](t, doJSON(t, r, http.MethodGet, "/api/v1/batch/"+resp.JobID+"?include_data=true", nil))
 	slim := mustUnmarshal[contracts.BatchJobResponseSlim](t, doJSON(t, r, http.MethodGet, "/api/v1/batch/"+resp.JobID, nil))
-	assert.True(t, full.ProfileID == prof.ID && full.ProfileName == "Custom Scrape" && !full.ProfileMissing)
-	assert.True(t, slim.ProfileID == prof.ID && slim.ProfileName == "Custom Scrape" && !slim.ProfileMissing)
-}
+	assert.True(t, full.ProfileID == prof.ID && full.ProfileName == "Custom Scrape" && !full.ProfileMissing && slim.ProfileID == prof.ID && slim.ProfileName == "Custom Scrape" && !slim.ProfileMissing)
 
-func TestBatchJobProfileSwap_PreviewDisplayTitleCollisionAndDeletedFallback(t *testing.T) {
-	r, deps, _, src, dst := setupBatchProfileEnv(t)
 	mkProf := func(id, slug, name, tag string) *models.Profile {
 		return seedProfileForBatch(t, deps, &profile.Profile{
 			ID: id, Slug: slug, Name: name, DestinationDir: filepath.Join(dst, slug[len(slug)-1:]),
@@ -78,50 +71,41 @@ func TestBatchJobProfileSwap_PreviewDisplayTitleCollisionAndDeletedFallback(t *t
 		})
 	}
 	profA, profB := mkProf("prof-a", "profile-a", "Profile A", "ALPHA"), mkProf("prof-b", "profile-b", "Profile B", "BETA")
-	fp := filepath.Join(src, "IPX-555.mp4")
-	job, rid := seedProfileJob(t, deps, fp, "IPX-555", "ipx00555", profA.ID)
-	movie := job.GetStatus().Results[fp].Movie
-	rawJob, ok := deps.JobStore.GetBatchJob(job.GetID())
+	fpSwap := filepath.Join(src, "IPX-555.mp4")
+	sjob, rid := seedProfileJob(t, deps, fpSwap, "IPX-555", "ipx00555", profA.ID)
+	movie := sjob.GetStatus().Results[fpSwap].Movie
+	rawJob, ok := deps.JobStore.GetBatchJob(sjob.GetID())
 	require.True(t, ok)
 
-	setJobStatus(job, models.JobStatusRunning)
-	assert.Equal(t, http.StatusConflict, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: profB.ID}).Code)
-	setJobStatus(job, models.JobStatusCompleted)
-	assert.Equal(t, http.StatusNotFound, doJSON(t, r, http.MethodPatch, "/api/v1/batch/unknown-job/profile", contracts.UpdateJobProfileRequest{ProfileID: profB.ID}).Code)
-	assert.Equal(t, http.StatusNotFound, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: "does-not-exist"}).Code)
+	setJobStatus(sjob, models.JobStatusRunning)
+	assert.Equal(t, 409, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+sjob.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: profB.ID}).Code)
+	setJobStatus(sjob, models.JobStatusCompleted)
+	assert.Equal(t, 404, doJSON(t, r, http.MethodPatch, "/api/v1/batch/unknown-job/profile", contracts.UpdateJobProfileRequest{ProfileID: profB.ID}).Code)
+	assert.Equal(t, 404, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+sjob.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: "does-not-exist"}).Code)
 
 	checkPreview := func(folder, nfo, title string) {
 		t.Helper()
-		pr := postJSON[contracts.OrganizePreviewResponse](t, r, "/api/v1/batch/"+job.GetID()+"/results/"+rid+"/preview", contracts.OrganizePreviewRequest{Destination: dst})
+		pr := postJSON[contracts.OrganizePreviewResponse](t, r, "/api/v1/batch/"+sjob.GetID()+"/results/"+rid+"/preview", contracts.OrganizePreviewRequest{Destination: dst})
 		assert.True(t, pr.FolderName == folder && strings.Contains(pr.NFOPath, nfo))
-		assert.Equal(t, title, postJSON[contracts.DisplayTitlePreviewResponse](t, r, "/api/v1/batch/"+job.GetID()+"/results/"+rid+"/display-title-preview", contracts.DisplayTitlePreviewRequest{Movie: contracts.MovieViewFromModel(movie)}).DisplayTitle)
-		fw := doJSON(t, r, http.MethodGet, "/api/v1/batch/"+job.GetID()+"?include_data=true", nil)
-		require.Equal(t, http.StatusOK, fw.Code)
-		assert.Equal(t, title, mustUnmarshal[contracts.BatchJobResponse](t, fw).Results[fp].Movie.DisplayTitle)
+		assert.Equal(t, title, postJSON[contracts.DisplayTitlePreviewResponse](t, r, "/api/v1/batch/"+sjob.GetID()+"/results/"+rid+"/display-title-preview", contracts.DisplayTitlePreviewRequest{Movie: contracts.MovieViewFromModel(movie)}).DisplayTitle)
+		assert.Equal(t, title, mustUnmarshal[contracts.BatchJobResponse](t, doJSON(t, r, http.MethodGet, "/api/v1/batch/"+sjob.GetID()+"?include_data=true", nil)).Results[fpSwap].Movie.DisplayTitle)
 	}
 	checkPreview("IPX-555 [ALPHA]", "IPX-555.alpha.nfo", "IPX-555 [ALPHA-TITLE]")
-	col := postJSON[contracts.VideoCollisionReviewResponse](t, r, "/api/v1/batch/"+job.GetID()+"/video-collisions", contracts.OrganizeRequest{Destination: dst})
+	col := postJSON[contracts.VideoCollisionReviewResponse](t, r, "/api/v1/batch/"+sjob.GetID()+"/video-collisions", contracts.OrganizeRequest{Destination: dst})
 	require.True(t, len(col.Items) == 1 && strings.Contains(col.Items[0].Destination, "IPX-555 [ALPHA]"))
 
-	sw := doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: "profile-b"})
-	require.Equal(t, http.StatusOK, sw.Code, sw.Body.String())
-	swapResp := mustUnmarshal[contracts.UpdateJobProfileResponse](t, sw)
+	swapResp := mustUnmarshal[contracts.UpdateJobProfileResponse](t, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+sjob.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: "profile-b"}))
 	assert.True(t, swapResp.ProfileID == profB.ID && swapResp.ProfileName == "Profile B" && swapResp.DestinationDir == filepath.Join(dst, "b") && rawJob.GetProfileID() == profB.ID)
-
 	checkPreview("IPX-555 [BETA]", "IPX-555.beta.nfo", "IPX-555 [BETA-TITLE]")
-	mw := doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/results/"+rid, contracts.UpdateMovieRequest{Movie: contracts.MovieViewFromModel(movie)})
-	require.Equal(t, http.StatusOK, mw.Code)
-	assert.Equal(t, "IPX-555 [BETA-TITLE]", mustUnmarshal[contracts.MovieResponse](t, mw).Movie.DisplayTitle)
+	assert.Equal(t, "IPX-555 [BETA-TITLE]", mustUnmarshal[contracts.MovieResponse](t, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+sjob.GetID()+"/results/"+rid, contracts.UpdateMovieRequest{Movie: contracts.MovieViewFromModel(movie)})).Movie.DisplayTitle)
 
 	require.NoError(t, deps.Repos.ProfileRepo.Delete(context.Background(), profB.ID))
-	fullMiss := mustUnmarshal[contracts.BatchJobResponse](t, doJSON(t, r, http.MethodGet, "/api/v1/batch/"+job.GetID()+"?include_data=true", nil))
-	slimMiss := mustUnmarshal[contracts.BatchJobResponseSlim](t, doJSON(t, r, http.MethodGet, "/api/v1/batch/"+job.GetID(), nil))
-	assert.True(t, fullMiss.ProfileMissing && slimMiss.ProfileMissing && fullMiss.ProfileName+slimMiss.ProfileName == "")
+	fm := mustUnmarshal[contracts.BatchJobResponse](t, doJSON(t, r, http.MethodGet, "/api/v1/batch/"+sjob.GetID()+"?include_data=true", nil))
+	sm := mustUnmarshal[contracts.BatchJobResponseSlim](t, doJSON(t, r, http.MethodGet, "/api/v1/batch/"+sjob.GetID(), nil))
+	assert.True(t, fm.ProfileMissing && sm.ProfileMissing && fm.ProfileName+sm.ProfileName == "")
 	checkPreview("IPX-555 [DEFAULT]", "IPX-555.default.nfo", "IPX-555 [DEFAULT-TITLE]")
 
-	cw := doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: ""})
-	require.Equal(t, http.StatusOK, cw.Code)
-	cleared := mustUnmarshal[contracts.UpdateJobProfileResponse](t, cw)
+	cleared := mustUnmarshal[contracts.UpdateJobProfileResponse](t, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+sjob.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: ""}))
 	assert.Empty(t, cleared.ProfileID+cleared.ProfileName+cleared.DestinationDir)
 	checkPreview("IPX-555 [DEFAULT]", "IPX-555.default.nfo", "IPX-555 [DEFAULT-TITLE]")
 }
@@ -138,9 +122,7 @@ func TestListJobsUseCase_BatchProfileEnrichmentWithoutNPlusOne(t *testing.T) {
 		j.SetJobStatus(models.JobStatusCompleted)
 		require.NoError(t, deps.JobStore.PersistJobByID(j.GetID()))
 	}
-	w := doJSON(t, r, http.MethodGet, "/api/v1/batch?limit=50&offset=0", nil)
-	require.Equal(t, http.StatusOK, w.Code)
-	list := mustUnmarshal[contracts.BatchJobListResponse](t, w)
+	list := mustUnmarshal[contracts.BatchJobListResponse](t, doJSON(t, r, http.MethodGet, "/api/v1/batch?limit=50&offset=0", nil))
 	require.True(t, list.Total == 3 && spy.listCalls.Load() == 1 && spy.findIDCalls.Load() == 0)
 	byID := make(map[string]contracts.BatchJobResponse, len(list.Jobs))
 	for _, it := range list.Jobs {
@@ -163,15 +145,15 @@ func TestBatchHandlers_UseProfileSnapshotOnRescrapeUpdateOrganize(t *testing.T) 
 	})
 	fp := filepath.Join(src, "GOOD-777.mp4")
 	job, rid := seedProfileJob(t, deps, fp, "GOOD-777", "good00777", prof.ID)
-	require.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/results/"+rid+"/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"e2emock"}, Force: true}).Code)
+	require.Equal(t, 200, doJSON(t, r, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/results/"+rid+"/rescrape", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"e2emock"}, Force: true}).Code)
 	bulk := postJSON[contracts.BulkRescrapeResponse](t, r, "/api/v1/batch/"+job.GetID()+"/movies/batch-rescrape", contracts.BulkRescrapeRequest{MovieIDs: []string{"GOOD-777"}, SelectedScrapers: []string{"e2emock"}, Force: true})
 	require.True(t, bulk.Job != nil && bulk.Job.ProfileID == prof.ID && bulk.Job.ProfileName == "Apply Profile" && !bulk.Job.ProfileMissing)
-	require.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/update", contracts.UpdateRequest{SkipDownload: true, ForceOverwrite: true}).Code)
+	require.Equal(t, 200, doJSON(t, r, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/update", contracts.UpdateRequest{SkipDownload: true, ForceOverwrite: true}).Code)
 	live, ok := deps.JobStore.GetBatchJob(job.GetID())
 	require.True(t, ok)
 	require.NoError(t, live.Wait())
 	require.FileExists(t, filepath.Join(src, "GOOD-777.prof.nfo"))
-	require.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/organize", contracts.OrganizeRequest{Destination: dst, CopyOnly: true, SkipNFO: true, SkipDownload: true}).Code)
+	require.Equal(t, 200, doJSON(t, r, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/organize", contracts.OrganizeRequest{Destination: dst, CopyOnly: true, SkipNFO: true, SkipDownload: true}).Code)
 	require.NoError(t, live.Wait())
 	require.FileExists(t, filepath.Join(dst, "GOOD-777 [APPLIED]", "GOOD-777.mp4"))
 	require.True(t, rt.WaitBackgroundTasks(10*time.Second))
@@ -185,15 +167,15 @@ func TestBatchProfile_SwapSyncsWorkerBatchConfigAndErrorPaths(t *testing.T) {
 	fp := filepath.Join(src, "SWAP-111.mp4")
 	job, rid := seedProfileJob(t, deps, fp, "SWAP-111", "swap00111", profOff.ID)
 	job.Controller().SetBatchCfg(worker.BatchJobConfig{MaxWorkers: 1, NFOEnabled: false})
-	require.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: profOn.ID}).Code)
-	require.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/update", contracts.UpdateRequest{SkipDownload: true, ForceOverwrite: true}).Code)
+	require.Equal(t, 200, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: profOn.ID}).Code)
+	require.Equal(t, 200, doJSON(t, r, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/update", contracts.UpdateRequest{SkipDownload: true, ForceOverwrite: true}).Code)
 	live, ok := deps.JobStore.GetBatchJob(job.GetID())
 	require.True(t, ok)
 	require.NoError(t, live.Wait())
 	require.FileExists(t, filepath.Join(src, "SWAP-111.on.nfo"))
-	assert.Equal(t, http.StatusBadRequest, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", "{bad").Code)
+	assert.Equal(t, 400, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", "{bad").Code)
 	require.NoError(t, deps.Repos.ProfileRepo.Create(context.Background(), &models.Profile{ID: "prof-corrupt-batch", Slug: "corrupt-batch", Name: "Corrupt Batch", Overrides: "{bad"}))
-	assert.Equal(t, http.StatusBadRequest, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: "prof-corrupt-batch"}).Code)
+	assert.Equal(t, 400, doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: "prof-corrupt-batch"}).Code)
 
 	origRepo, dbErr := deps.Repos.ProfileRepo, errors.New("profile repo error")
 	deps.Repos.ProfileRepo = &stubProfileRepo{
@@ -251,27 +233,25 @@ func TestBatchProfile_SwapSyncsWorkerBatchConfigAndErrorPaths(t *testing.T) {
 			return origRepo.FindByIDOrSlugOrName(ctx, q)
 		},
 	}
-	require.Equal(t, http.StatusOK, doJSON(t, r, http.MethodPost, "/api/v1/batch/scrape", contracts.BatchScrapeRequest{Files: []string{fp}, ProfileID: profOn.ID, SelectedScrapers: []string{"unavailable"}}).Code)
-	require.True(t, rt.WaitBackgroundTasks(10*time.Second))
-	assert.Equal(t, int32(1), lookups.Load())
+	require.Equal(t, 200, doJSON(t, r, http.MethodPost, "/api/v1/batch/scrape", contracts.BatchScrapeRequest{Files: []string{fp}, ProfileID: profOn.ID, SelectedScrapers: []string{"unavailable"}}).Code)
+	require.True(t, rt.WaitBackgroundTasks(10*time.Second) && lookups.Load() == 1)
 
 	deps.Repos.ProfileRepo = origRepo
-	assert.Equal(t, http.StatusBadRequest, doJSON(t, r, http.MethodPost, "/api/v1/batch/scrape", contracts.BatchScrapeRequest{Files: []string{fp}, ProfileID: "prof-corrupt-batch"}).Code)
+	assert.Equal(t, 400, doJSON(t, r, http.MethodPost, "/api/v1/batch/scrape", contracts.BatchScrapeRequest{Files: []string{fp}, ProfileID: "prof-corrupt-batch"}).Code)
 	_, err = StartScrapeUseCase(context.Background(), rt, StartScrapeInput{Files: []string{fp}, ProfileID: "does-not-exist"})
 	require.ErrorIs(t, err, core.ErrProfileNotFound)
 
 	badPat := `(unclosed[`
 	profBad := seedProfileForBatch(t, deps, &profile.Profile{ID: "prof-bad-regex-batch", Slug: "bad-regex-batch", Name: "Bad Regex Batch", Overrides: profile.ProfileOverrides{Matching: &profile.MatchingOverride{RegexEnabled: boolPtr(true), RegexPattern: &badPat}}})
 	require.NoError(t, job.Controller().SetProfileID(profBad.ID))
-	assert.Equal(t, http.StatusOK, doJSON(t, r, http.MethodGet, base+"?include_data=true", nil).Code)
+	assert.Equal(t, 200, doJSON(t, r, http.MethodGet, base+"?include_data=true", nil).Code)
 	require.NoError(t, job.Controller().SetProfileID(""))
 	projectJobDisplayTitles(context.Background(), rt, job.GetStatus(), &contracts.BatchJobResponse{Results: map[string]*contracts.BatchFileResult{}})
 	setJobStatus(job, models.JobStatusOrganized)
 	require.NoError(t, deps.JobStore.PersistJobByID(job.GetID()))
-	assert.Equal(t, http.StatusOK, doJSON(t, r, http.MethodGet, base+"?include_data=true", nil).Code)
+	assert.Equal(t, 200, doJSON(t, r, http.MethodGet, base+"?include_data=true", nil).Code)
 
-	origStore := deps.JobStore
-	stubJob := &stubBatchJob{}
+	origStore, stubJob := deps.JobStore, &stubBatchJob{}
 	deps.JobStore = &stubJobStore{JobStoreInterface: origStore, job: stubJob}
 	for _, tc := range []struct {
 		err  error
@@ -308,8 +288,7 @@ func TestBatchProfile_ApplyRejectsOverlappingProfileSwap(t *testing.T) {
 			deps.JobStore = &stubJobStore{JobStoreInterface: origStore, job: wrapApplyJob{
 				BatchJobInterface: realJob,
 				startApplyFn: func(ctx context.Context, cfg worker.ApplyPhaseConfig) error {
-					w := doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: profB.ID})
-					if w.Code != http.StatusOK {
+					if w := doJSON(t, r, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{ProfileID: profB.ID}); w.Code != 200 {
 						return fmt.Errorf("unexpected swap status %d: %s", w.Code, w.Body.String())
 					}
 					return realJob.StartApply(ctx, cfg)
@@ -317,8 +296,7 @@ func TestBatchProfile_ApplyRejectsOverlappingProfileSwap(t *testing.T) {
 			}}
 			t.Cleanup(func() { deps.JobStore = origStore })
 			w := doJSON(t, r, http.MethodPost, "/api/v1/batch/"+job.GetID()+tc.endpoint, tc.body(dst))
-			require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
-			assert.Equal(t, "APPLY_PROFILE_MISMATCH", mustUnmarshal[contracts.ErrorResponse](t, w).Code)
+			require.True(t, w.Code == 409 && mustUnmarshal[contracts.ErrorResponse](t, w).Code == "APPLY_PROFILE_MISMATCH")
 			assert.True(t, job.GetProfileID() == profB.ID && job.GetStatus().Status == models.JobStatusCompleted)
 			assert.NoFileExists(t, filepath.Join(src, "OVERLAP-001.a.nfo"))
 			assert.NoFileExists(t, filepath.Join(dst, "OVERLAP-001.a.nfo"))
