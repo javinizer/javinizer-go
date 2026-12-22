@@ -1,7 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test';
-import type { BatchJobResponse, CreditCollision } from '../../src/lib/api/types';
-import { mockConfig } from './review-helpers';
+import type { CreditCollision } from '../../src/lib/api/types';
 import { createRequire } from 'node:module';
+import { installReviewMockAPI, makeSingleResultJob } from './review-helpers';
 const { installOfflineEvidenceBrowserGuard } = createRequire(import.meta.url)(
 	'../fullstack/helpers/offline-evidence-browser.cjs',
 );
@@ -10,32 +10,27 @@ async function expectUnobscuredInViewport(locator: Locator) {
 	await expect(locator).toBeVisible();
 	await expect
 		.poll(() =>
-			locator.evaluate((element) => {
-				const bounds = element.getBoundingClientRect();
-				const hit = document.elementFromPoint(
-					bounds.x + bounds.width / 2,
-					bounds.y + bounds.height / 2,
-				);
+			locator.evaluate((el) => {
+				const b = el.getBoundingClientRect();
+				const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
 				return {
 					inViewport:
-						bounds.width > 0 &&
-						bounds.height > 0 &&
-						bounds.left >= 0 &&
-						bounds.top >= 0 &&
-						bounds.right <= document.documentElement.clientWidth &&
-						bounds.bottom <= window.innerHeight,
-					unobscured: hit !== null && element.contains(hit),
+						b.width > 0 &&
+						b.height > 0 &&
+						b.left >= 0 &&
+						b.top >= 0 &&
+						b.right <= document.documentElement.clientWidth &&
+						b.bottom <= window.innerHeight,
+					unobscured: hit !== null && el.contains(hit),
 				};
 			}),
 		)
 		.toEqual({ inViewport: true, unobscured: true });
 }
-
-async function centerInViewport(locator: Locator) {
-	await locator.evaluate((element) =>
-		element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }),
+const centerInViewport = (l: Locator) =>
+	l.evaluate((el) =>
+		el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }),
 	);
-}
 
 for (const width of [1280, 390]) {
 	test(`same-name conflicts expose identities and safe relinking at ${width}px`, async ({
@@ -45,12 +40,10 @@ for (const width of [1280, 390]) {
 		await page.setViewportSize({ width, height: 900 });
 		await installOfflineEvidenceBrowserGuard(context);
 		const external: string[] = [];
-		context.on('request', (request) => {
-			if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(request.url()).hostname))
-				external.push(request.url());
+		context.on('request', (req) => {
+			if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(req.url()).hostname))
+				external.push(req.url());
 		});
-		await context.addInitScript(() => localStorage.setItem('javinizer-locale', 'en'));
-		await context.routeWebSocket('**/ws/progress', () => {});
 		const identity = {
 			id: 7,
 			dmm_id: 0,
@@ -64,114 +57,73 @@ for (const width of [1280, 390]) {
 			{ ...identity, id: 9, dmm_id: 1034095, japanese_name: '葉月渚', verified: true },
 		];
 		const longPrefix = 'https://images.invalid/' + 'shared-path/'.repeat(25);
+		const baseCollision = {
+			credit_id: 1,
+			movie_content_id: 'identities',
+			status: 'open' as const,
+			occurrences: 1,
+			current_actress_id: 7,
+			current_actress: identity,
+		};
 		let collisions: CreditCollision[] = [
 			{
+				...baseCollision,
 				id: 1,
-				credit_id: 1,
-				movie_content_id: 'identities',
 				field: 'identity_link',
 				reported_value: 'Hazuki Nagisa',
 				canonical_value: 'Hazuki Nagisa',
-				status: 'open',
-				occurrences: 1,
-				current_actress_id: 7,
-				current_actress: identity,
 				allowed_resolutions: ['adopt_canonical', 'reassign'],
 			},
 			{
+				...baseCollision,
 				id: 2,
-				credit_id: 1,
-				movie_content_id: 'identities',
 				field: 'reported_thumb_url',
 				reported_value: longPrefix + 'reported.jpg',
 				canonical_value: longPrefix + 'catalog.jpg',
-				status: 'open',
-				occurrences: 1,
-				current_actress_id: 7,
-				current_actress: identity,
 				allowed_resolutions: ['reassign'],
 			},
 		];
-		const file = '/synthetic/IDENTITY-1.mp4';
-		const job: BatchJobResponse = {
-			id: 'collision-details',
-			status: 'completed',
-			total_files: 1,
-			completed: 1,
-			failed: 0,
-			operation_count: 0,
-			reverted_count: 0,
-			noop_count: 0,
-			excluded: {},
-			progress: 100,
-			destination: '/synthetic/output',
-			update: false,
-			started_at: '2026-11-01T00:00:00Z',
-			results: {
-				[file]: {
-					result_id: 'identity-result',
-					file_path: file,
-					movie_id: 'IDENTITY-1',
-					status: 'completed',
-					started_at: '2026-11-01T00:00:00Z',
-					is_multi_part: false,
-					part_number: 0,
-					part_suffix: '',
-					movie: {
-						id: 'IDENTITY-1',
-						code: 'identities',
-						title: 'Identity review fixture',
-						actresses: [identity],
-						credits: [],
-					},
-				},
+		const job = makeSingleResultJob({
+			jobId: 'collision-details',
+			resultId: 'identity-result',
+			movieId: 'IDENTITY-1',
+			filePath: '/synthetic/IDENTITY-1.mp4',
+			movie: {
+				code: 'identities',
+				title: 'Identity review fixture',
+				actresses: [identity],
+				credits: [],
 			},
-		};
+			job: { started_at: '2026-11-01T00:00:00Z' },
+			result: { started_at: '2026-11-01T00:00:00Z' },
+		});
 		const collisionMovieIDs: string[] = [];
 		const mutations: unknown[] = [];
-		const unexpected: string[] = [];
-		await context.route('**/api/v1/**', async (route) => {
-			const request = route.request(),
-				path = new URL(request.url()).pathname;
-			if (request.method() === 'GET' && path === '/api/v1/actresses/collisions') {
-				collisionMovieIDs.push(new URL(request.url()).searchParams.get('movie_id') ?? '');
-			}
-			if (request.method() === 'POST' && path === '/api/v1/actresses/collisions/1/resolve') {
-				mutations.push(request.postDataJSON());
-				collisions = collisions.filter((row) => row.id !== 1);
-				return route.fulfill({ json: { resolved: true, remaining_open: 1 } });
-			}
-			if (request.method() === 'POST' && path.endsWith('/video-collisions'))
-				return route.fulfill({
-					json: { items: [], new: 0, replaced: 0, skipped: 0, unresolved: 0, same_file: 0 },
-				});
-			if (request.method() === 'POST' && path.endsWith('/display-title-preview'))
-				return route.fulfill({ json: { display_title: 'Identity review fixture' } });
-			if (request.method() === 'POST' && path.endsWith('/preview'))
-				return route.fulfill({
-					json: {
-						folder_name: 'IDENTITY-1',
-						file_name: 'IDENTITY-1.mp4',
-						full_path: '/synthetic/output/IDENTITY-1.mp4',
-					},
-				});
-			const reads: Record<string, unknown> = {
-				'/api/v1/auth/status': { initialized: true, authenticated: true, username: 'fixture' },
-				'/api/v1/config': mockConfig,
-				'/api/v1/profiles': { profiles: [], total: 0 },
-				'/api/v1/scrapers': { scrapers: [] },
-				'/api/v1/version': { current: 'test', update_available: false, source: 'disabled' },
-				'/api/v1/jobs': { jobs: [], total: 0 },
-				'/api/v1/genres/favorites': { favorites: [] },
-				'/api/v1/batch/collision-details': job,
-				'/api/v1/batch/collision-details/results/identity-result/existing-nfo': { exists: false },
-				'/api/v1/actresses/collisions': { collisions },
-				'/api/v1/actresses/search': targets,
-			};
-			if (request.method() === 'GET' && Object.hasOwn(reads, path))
-				return route.fulfill({ json: reads[path] });
-			unexpected.push(`${request.method()} ${path}`);
-			return route.fulfill({ status: 501, json: { error: 'Unexpected mocked API request' } });
+		const { unexpected } = await installReviewMockAPI(context, {
+			jobId: 'collision-details',
+			resultId: 'identity-result',
+			movieId: 'IDENTITY-1',
+			displayTitle: 'Identity review fixture',
+			locale: 'en',
+			getJob: () => job,
+			handle: async (route, method, path) => {
+				if (method === 'GET' && path === '/api/v1/actresses/collisions') {
+					collisionMovieIDs.push(new URL(route.request().url()).searchParams.get('movie_id') ?? '');
+					await route.fulfill({ json: { collisions } });
+					return true;
+				}
+				if (method === 'GET' && path === '/api/v1/actresses/search') {
+					await route.fulfill({ json: targets });
+					return true;
+				}
+				if (method === 'POST' && path === '/api/v1/actresses/collisions/1/resolve') {
+					mutations.push(route.request().postDataJSON());
+					collisions = collisions.filter((row) => row.id !== 1);
+					await route.fulfill({ json: { resolved: true, remaining_open: 1 } });
+					return true;
+				}
+				return false;
+			},
 		});
 		await page.goto('/review/collision-details?view=detail');
 		await expect.poll(() => collisionMovieIDs).toContain('identities');
@@ -189,13 +141,13 @@ for (const width of [1280, 390]) {
 		const identityConflict = page.getByRole('listitem').filter({ has: explanation });
 		const currentDMM = identityConflict.getByText('Unknown', { exact: true });
 		await centerInViewport(currentDMM);
-		for (const detail of [
+		for (const d of [
 			identityConflict.getByText('Current linked identity #7', { exact: true }),
 			identityConflict.getByText('Japanese name', { exact: true }),
 			identityConflict.getByText('DMM ID', { exact: true }),
 			currentDMM,
 		])
-			await expectUnobscuredInViewport(detail);
+			await expectUnobscuredInViewport(d);
 		await page.screenshot({
 			path: test.info().outputPath(`collision-details-${width}-unresolved-viewport.png`),
 		});
@@ -208,12 +160,12 @@ for (const width of [1280, 390]) {
 				name: new RegExp(`^Hazuki Nagisa #${target.id}(?:\\s|$)`),
 			});
 			await centerInViewport(option);
-			for (const detail of [
+			for (const d of [
 				option.getByText(`#${target.id}`, { exact: true }),
 				option.getByText(target.japanese_name, { exact: true }),
 				option.getByText(String(target.dmm_id), { exact: true }),
 			])
-				await expectUnobscuredInViewport(detail);
+				await expectUnobscuredInViewport(d);
 			await page.screenshot({
 				path: test.info().outputPath(`collision-details-${width}-choice-${target.id}-viewport.png`),
 			});
@@ -227,12 +179,12 @@ for (const width of [1280, 390]) {
 		});
 		const selectedDMM = dialog.getByText('1109243', { exact: true }).first();
 		await centerInViewport(selectedDMM);
-		for (const detail of [
+		for (const d of [
 			dialog.getByText('Selected target: Hazuki Nagisa #8', { exact: true }),
 			dialog.getByText('葉月なぎさ', { exact: true }).first(),
 			selectedDMM,
 		])
-			await expectUnobscuredInViewport(detail);
+			await expectUnobscuredInViewport(d);
 		await page.screenshot({
 			path: test.info().outputPath(`collision-details-${width}-selected-viewport.png`),
 		});

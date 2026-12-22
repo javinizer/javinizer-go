@@ -1,15 +1,15 @@
-import { test, expect } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import {
-	mkdirSync,
-	mkdtempSync,
-	writeFileSync,
-	readFileSync,
 	existsSync,
 	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { DEFAULT_INPUT_DIR, DEFAULT_OUTPUT_DIR } from '../helpers';
 import { browseTo } from '../../browse-location';
+import { DEFAULT_INPUT_DIR, DEFAULT_OUTPUT_DIR, DEST_PLACEHOLDER } from '../helpers';
 
 test('skipped duplicate remains actionable after review refresh and reload', async ({
 	page,
@@ -36,41 +36,41 @@ test('skipped duplicate remains actionable after review refresh and reload', asy
 	expect(created.ok(), await created.text()).toBeTruthy();
 	const { job_id: jobId } = await created.json();
 	await expect
-		.poll(async () => {
-			const response = await request.get(`/api/v1/batch/${jobId}?include_data=true`);
-			return (await response.json()).status;
-		})
+		.poll(
+			async () =>
+				(await (await request.get(`/api/v1/batch/${jobId}?include_data=true`)).json()).status,
+		)
 		.toBe('completed');
+	const skipMedia = () =>
+		page
+			.locator('label')
+			.filter({ hasText: 'Skip Media Download' })
+			.locator('input[type=checkbox]')
+			.check();
+	const panel = page.getByTestId('video-collision-review');
+	const refresh = () =>
+		panel.getByRole('button', { name: 'Review / refresh destinations' }).click();
 	await page.goto(`/review/${jobId}`);
 	await page.getByRole('button', { name: /^Detail$/i }).click();
-	await page
-		.locator('label')
-		.filter({ hasText: 'Skip Media Download' })
-		.locator('input[type=checkbox]')
-		.check();
-	const panel = page.getByTestId('video-collision-review');
-	await panel.getByRole('button', { name: 'Review / refresh destinations' }).click();
+	await skipMedia();
+	await refresh();
 	await expect(panel).toContainText('Unresolved 1');
 	await panel.getByRole('combobox').selectOption('skip');
 	await expect(panel).toContainText('Skip 1');
 	await expect(panel).toContainText('Unresolved 0');
-	await panel.getByRole('button', { name: 'Review / refresh destinations' }).click();
+	await refresh();
 	await expect(panel.getByRole('combobox')).toHaveValue('skip');
 	await page.reload();
-	await page
-		.locator('label')
-		.filter({ hasText: 'Skip Media Download' })
-		.locator('input[type=checkbox]')
-		.check();
-	await panel.getByRole('button', { name: 'Review / refresh destinations' }).click();
+	await skipMedia();
+	await refresh();
 	await expect(panel.getByRole('combobox')).toHaveValue('skip');
 	await expect(panel).toContainText('Skip 1');
 	await panel.getByRole('combobox').selectOption('fail');
 	await expect(panel).toContainText('Unresolved 1');
 	await expect(panel).toContainText('Skip 0');
 	await expect(panel.getByRole('combobox')).toHaveValue('fail');
-	for (const [index, source] of sources.entries())
-		expect(readFileSync(source, 'utf8')).toBe(`synthetic duplicate ${['a', 'b'][index]}`);
+	for (const [i, source] of sources.entries())
+		expect(readFileSync(source, 'utf8')).toBe(`synthetic duplicate ${['a', 'b'][i]}`);
 });
 
 for (const operation of ['copy', 'move'] as const) {
@@ -95,39 +95,37 @@ for (const operation of ['copy', 'move'] as const) {
 				await page.waitForLoadState('networkidle');
 				await browseTo(page, input);
 				await page.getByText(filename, { exact: true }).first().click();
-				const destination = page
-					.getByPlaceholder('Enter destination path (e.g., /path/to/output)')
-					.first();
+				const destination = page.getByPlaceholder(DEST_PLACEHOLDER).first();
 				await destination.fill(output);
 				await destination.press('Tab');
-				const scrape = page.waitForResponse(
-					(response) =>
-						response.request().method() === 'POST' &&
-						new URL(response.url()).pathname === '/api/v1/batch/scrape',
+				const scrapeP = page.waitForResponse(
+					(r) =>
+						r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/batch/scrape',
 				);
 				await page.getByRole('button', { name: /Scrape 1 File/i }).click();
-				const scrapeResponse = await scrape;
-				expect(scrapeResponse.ok()).toBeTruthy();
-				const { job_id: jobId } = await scrapeResponse.json();
+				const scrapeResp = await scrapeP;
+				expect(scrapeResp.ok()).toBeTruthy();
+				const { job_id: jobId } = await scrapeResp.json();
 				await page.waitForURL(new RegExp(`/review/${jobId}`));
 				await page.getByRole('button', { name: /^Detail$/i }).click();
-				await page.locator('#organizeOperation').selectOption(operation);
-				await page
-					.locator('label')
-					.filter({ hasText: 'Skip Media Download' })
-					.locator('input[type="checkbox"]')
-					.check();
-				const jobResponse = await request.get(`/api/v1/batch/${jobId}?include_data=true`);
-				const job = await jobResponse.json();
+				const configure = async () => {
+					await page.locator('#organizeOperation').selectOption(operation);
+					await page
+						.locator('label')
+						.filter({ hasText: 'Skip Media Download' })
+						.locator('input[type="checkbox"]')
+						.check();
+				};
+				await configure();
+				const job = await (await request.get(`/api/v1/batch/${jobId}?include_data=true`)).json();
 				const resultSource = Object.keys(job.results)[0];
 				const result = Object.values(job.results)[0] as { result_id: string };
-				const previewResponse = await request.post(
+				const previewResp = await request.post(
 					`/api/v1/batch/${jobId}/results/${result.result_id}/preview`,
 					{ data: { destination: output, operation_mode: 'organize', skip_download: true } },
 				);
-				expect(previewResponse.ok(), await previewResponse.text()).toBeTruthy();
-				const preview = await previewResponse.json();
-				const target = preview.full_path as string;
+				expect(previewResp.ok(), await previewResp.text()).toBeTruthy();
+				const target = (await previewResp.json()).full_path as string;
 				mkdirSync(dirname(target), { recursive: true });
 				writeFileSync(target, previous);
 				const priorInode = lstatSync(target, { bigint: true }).ino;
@@ -139,47 +137,45 @@ for (const operation of ['copy', 'move'] as const) {
 				await expect(
 					page.getByRole('button', { name: /^Organize 1 File$/i }).first(),
 				).toBeDisabled();
-				const refused = await request.post(`/api/v1/batch/${jobId}/organize`, {
-					data: {
-						destination: output,
-						copy_only: operation === 'copy',
-						skip_nfo: true,
-						skip_download: true,
-					},
-				});
-				expect(refused.status()).toBe(409);
+				expect(
+					(
+						await request.post(`/api/v1/batch/${jobId}/organize`, {
+							data: {
+								destination: output,
+								copy_only: operation === 'copy',
+								skip_nfo: true,
+								skip_download: true,
+							},
+						})
+					).status(),
+				).toBe(409);
 				await panel.getByRole('combobox').selectOption(policy);
 				await expect(panel).toContainText('Unresolved 0');
 				await page.reload();
 				await page.waitForLoadState('networkidle');
-				await page.locator('#organizeOperation').selectOption(operation);
-				await page
-					.locator('label')
-					.filter({ hasText: 'Skip Media Download' })
-					.locator('input[type="checkbox"]')
-					.check();
+				await configure();
 				await panel.getByRole('button', { name: /Review \/ refresh destinations/i }).click();
 				await expect(panel.getByRole('combobox')).toHaveValue(policy);
 				await expect(panel).toContainText('Unresolved 0');
-				const apply = page.waitForResponse(
-					(response) =>
-						response.request().method() === 'POST' &&
-						new URL(response.url()).pathname === `/api/v1/batch/${jobId}/organize`,
+				const applyP = page.waitForResponse(
+					(r) =>
+						r.request().method() === 'POST' &&
+						new URL(r.url()).pathname === `/api/v1/batch/${jobId}/organize`,
 				);
 				await page
 					.getByRole('button', { name: /^Organize 1 File$/i })
 					.first()
 					.click();
-				const accepted = await apply;
-				expect(accepted.ok(), await accepted.text()).toBeTruthy();
+				expect((await applyP).ok()).toBeTruthy();
 				let completed: any;
 				await expect
 					.poll(
-						async () => {
-							const response = await request.get(`/api/v1/batch/${jobId}?include_data=true`);
-							completed = await response.json();
-							return completed.results[resultSource]?.video_outcome;
-						},
+						async () => (
+							(completed = await (
+								await request.get(`/api/v1/batch/${jobId}?include_data=true`)
+							).json()),
+							completed.results[resultSource]?.video_outcome
+						),
 						{ timeout: 30_000 },
 					)
 					.toBe(policy === 'skip' ? 'skipped' : 'replaced');

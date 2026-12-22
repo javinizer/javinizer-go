@@ -1,60 +1,31 @@
-import { test, expect, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
-async function login(page: Page) {
-	const response = await page.request.post('/api/v1/auth/login', {
+async function checkHardLoad(page: Page, path: string, heading: string, signal: string) {
+	const login = await page.request.post('/api/v1/auth/login', {
 		data: { username: 'admin', password: 'adminpassword123' },
 	});
-	expect(response.ok(), 'login against the e2e backend must succeed').toBeTruthy();
-}
-
-function trackServerDataRequests(page: Page): string[] {
-	const urls: string[] = [];
-	page.on('request', (request) => {
-		if (request.url().includes('__data.json')) urls.push(request.url());
+	expect(login.ok()).toBeTruthy();
+	const dataRequests: string[] = [];
+	page.on('request', (req) => {
+		if (req.url().includes('__data.json')) dataRequests.push(req.url());
 	});
-	return urls;
-}
-
-async function expectHardLoadRenders(
-	page: Page,
-	dataRequests: string[],
-	path: string,
-	heading: string,
-	postMountSignal: string,
-) {
-	const postMount = page.waitForResponse((candidate) => candidate.url().includes(postMountSignal));
+	const postMount = page.waitForResponse((r) => r.url().includes(signal));
 	const response = await page.goto(path);
-	expect(response, 'hard load must return a response').not.toBeNull();
-	expect(response!.ok(), 'hard load must return 200 HTML').toBeTruthy();
+	expect(response).not.toBeNull();
+	expect(response!.ok()).toBeTruthy();
 	await expect(page.getByRole('heading', { name: heading })).toBeVisible();
 	await postMount;
 	await expect(page.getByText('The requested resource does not exist')).toHaveCount(0);
-	expect(
-		dataRequests,
-		`hard load of ${path} issued SvelteKit server-data requests: ${dataRequests.join(', ')}`,
-	).toEqual([]);
+	expect(dataRequests).toEqual([]);
 }
 
-test('hard load of / renders the dashboard without __data.json requests', async ({ page }) => {
-	await login(page);
-	const dataRequests = trackServerDataRequests(page);
-	await expectHardLoadRenders(
+for (const [path, heading, signal] of [
+	['/', 'Javinizer Control Center', '/api/v1/history/stats'],
+	['/actresses', 'Actress Database', '/api/v1/config'],
+] as const) {
+	test(`hard load of ${path} renders ${path === '/' ? 'the dashboard' : 'the route'} without __data.json requests`, async ({
 		page,
-		dataRequests,
-		'/',
-		'Javinizer Control Center',
-		'/api/v1/history/stats',
-	);
-});
-
-test('hard load of /actresses renders the route without __data.json requests', async ({ page }) => {
-	await login(page);
-	const dataRequests = trackServerDataRequests(page);
-	await expectHardLoadRenders(
-		page,
-		dataRequests,
-		'/actresses',
-		'Actress Database',
-		'/api/v1/config',
-	);
-});
+	}) => {
+		await checkHardLoad(page, path, heading, signal);
+	});
+}

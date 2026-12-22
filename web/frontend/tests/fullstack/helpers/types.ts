@@ -13,7 +13,6 @@ export interface BatchJobResponse {
 	completed_at?: string;
 	update: boolean;
 }
-
 export type JobStatus =
 	| 'pending'
 	| 'running'
@@ -22,7 +21,6 @@ export type JobStatus =
 	| 'cancelled'
 	| 'organized'
 	| 'reverted';
-
 export interface FileResult {
 	result_id: string;
 	file_path: string;
@@ -34,37 +32,10 @@ export interface FileResult {
 	error?: string;
 	field_sources?: Record<string, string>;
 	actress_sources?: Record<string, string>;
-	movie?: MovieSummary;
+	movie?: { id: string; title?: string; poster_url?: string; cover_url?: string };
 	started_at: string;
 	ended_at?: string;
 }
-
-export interface MovieSummary {
-	id: string;
-	title?: string;
-	poster_url?: string;
-	cover_url?: string;
-}
-
-export interface MovieDetail {
-	id: string;
-	code: string;
-	title: string;
-	display_title: string;
-	maker?: string;
-	label?: string;
-	director?: string;
-	poster_url: string;
-	cover_url: string;
-	actresses: Array<{ first_name: string; last_name: string }>;
-	genres: Array<{ name: string }>;
-}
-
-export interface MoviesListResponse {
-	movies: MovieDetail[];
-	total: number;
-}
-
 export interface OrganizePreviewResponse {
 	folder_name: string;
 	file_name: string;
@@ -81,32 +52,27 @@ export interface OrganizePreviewResponse {
 	source_path?: string;
 	operation_mode?: string;
 }
-
 export interface AuthLoginResponse {
 	initialized: boolean;
 	authenticated: boolean;
 	username?: string;
 }
-
-export interface OperationItem {
-	id: number;
-	movie_id: string;
-	original_path: string;
-	new_path: string;
-	operation_type: string;
-	revert_status: string;
-	reverted_at?: string;
-	in_place_renamed: boolean;
-	created_at: string;
-}
-
 export interface OperationListResponse {
 	job_id: string;
 	job_status: JobStatus | string;
-	operations: OperationItem[];
+	operations: Array<{
+		id: number;
+		movie_id: string;
+		original_path: string;
+		new_path: string;
+		operation_type: string;
+		revert_status: string;
+		reverted_at?: string;
+		in_place_renamed: boolean;
+		created_at: string;
+	}>;
 	total: number;
 }
-
 export interface SubmitScrapeOptions {
 	files: string[];
 	selectedScrapers?: string[];
@@ -114,7 +80,6 @@ export interface SubmitScrapeOptions {
 	operationMode?: string;
 	update?: boolean;
 }
-
 export interface WaitForJobOptions {
 	timeoutMs?: number;
 	expectStatus?: JobStatus;

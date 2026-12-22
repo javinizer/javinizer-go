@@ -1,9 +1,9 @@
 import {
-	test,
 	expect,
+	test,
 	type APIRequestContext,
-	type Page,
 	type Locator,
+	type Page,
 	type TestInfo,
 } from '@playwright/test';
 import type {
@@ -23,20 +23,18 @@ async function captureEvidenceScreenshots(
 	mobile: boolean,
 ) {
 	const heading = panel.getByRole('heading', { name: 'R18 source evidence', exact: true });
-	await heading.evaluate((element) =>
+	await heading.evaluate((el) =>
 		window.scrollTo({
-			top: window.scrollY + element.getBoundingClientRect().top - 160,
+			top: window.scrollY + el.getBoundingClientRect().top - 160,
 			behavior: 'instant',
 		}),
 	);
 	await expect(heading).toBeInViewport();
 	await expect
 		.poll(() =>
-			heading.evaluate((element) => {
-				const rect = element.getBoundingClientRect();
-				return element.contains(
-					document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2),
-				);
+			heading.evaluate((el) => {
+				const r = el.getBoundingClientRect();
+				return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
 			}),
 		)
 		.toBe(true);
@@ -51,36 +49,31 @@ async function captureEvidenceScreenshots(
 	});
 }
 
-function canonicalActor(actor: Actress) {
-	return {
-		id: actor.id,
-		dmm_id: actor.dmm_id,
-		first_name: actor.first_name,
-		last_name: actor.last_name,
-		japanese_name: actor.japanese_name,
-		aliases: actor.aliases,
-		verified: actor.verified,
-		origin: actor.origin,
-	};
-}
-function canonicalMovie(movie: Movie | undefined) {
-	return {
-		actresses: movie?.actresses?.map(canonicalActor),
-		credits: movie?.credits?.map(({ created_at, updated_at, ...credit }) => credit),
-	};
-}
+const canonicalActor = ({
+	id,
+	dmm_id,
+	first_name,
+	last_name,
+	japanese_name,
+	aliases,
+	verified,
+	origin,
+}: Actress) => ({ id, dmm_id, first_name, last_name, japanese_name, aliases, verified, origin });
+const canonicalMovie = (movie: Movie | undefined) => ({
+	actresses: movie?.actresses?.map(canonicalActor),
+	credits: movie?.credits?.map(({ created_at, updated_at, ...credit }) => credit),
+});
 async function getResult(request: APIRequestContext, jobId: string): Promise<FileResult> {
-	const response = await request.get(`/api/v1/batch/${jobId}?include_data=true`);
-	expect(response.ok()).toBe(true);
-	const job: BatchJobResponse = await response.json();
+	const resp = await request.get(`/api/v1/batch/${jobId}?include_data=true`);
+	expect(resp.ok()).toBe(true);
+	const job: BatchJobResponse = await resp.json();
 	expect(Object.keys(job.results)).toHaveLength(1);
 	return Object.values(job.results)[0];
 }
 async function databaseActors(request: APIRequestContext) {
-	const response = await request.get('/api/v1/actresses?limit=100');
-	expect(response.ok()).toBe(true);
-	const body = await response.json();
-	return (body.actresses as Actress[])
+	const resp = await request.get('/api/v1/actresses?limit=100');
+	expect(resp.ok()).toBe(true);
+	return ((await resp.json()).actresses as Actress[])
 		.map(canonicalActor)
 		.sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
 }
@@ -106,10 +99,12 @@ test('real R18 dump evidence is explicitly requested, read-only, preserved on fa
 	const { job_id: jobId } = await start.json();
 	await expect
 		.poll(async () => {
-			const response = await request.get(`/api/v1/batch/${jobId}?include_data=true`);
-			expect(response.ok()).toBe(true);
-			const job: BatchJobResponse = await response.json();
-			return Object.values(job.results ?? {})[0]?.status ?? 'pending';
+			const resp = await request.get(`/api/v1/batch/${jobId}?include_data=true`);
+			expect(resp.ok()).toBe(true);
+			return (
+				Object.values(((await resp.json()) as BatchJobResponse).results ?? {})[0]?.status ??
+				'pending'
+			);
 		})
 		.toBe('completed');
 	const initial = await getResult(request, jobId);
@@ -125,6 +120,10 @@ test('real R18 dump evidence is explicitly requested, read-only, preserved on fa
 		if (req.method() === 'POST' && new URL(req.url()).pathname === endpoint)
 			requests.push(req.postDataJSON());
 	});
+	const waitEndpoint = () =>
+		page.waitForResponse(
+			(res) => res.request().method() === 'POST' && new URL(res.url()).pathname === endpoint,
+		);
 	await page.goto(`/review/${jobId}?view=detail`);
 	const panel = page.getByRole('region', { name: 'R18 source evidence', exact: true });
 	await expect(page.getByText('Original dump actor', { exact: true }).first()).toBeVisible();
@@ -133,14 +132,13 @@ test('real R18 dump evidence is explicitly requested, read-only, preserved on fa
 		.locator('.fixed.inset-0.bg-black\\/50')
 		.filter({ has: page.getByRole('checkbox', { name: /Show offline R18/ }) });
 	const option = modal.getByRole('checkbox', { name: /Show offline R18/ });
+
 	await page.getByRole('button', { name: 'Rescrape', exact: true }).click();
 	await expect(option).not.toBeChecked();
 	await option.check();
-	const optedResponse = page.waitForResponse(
-		(res) => res.request().method() === 'POST' && new URL(res.url()).pathname === endpoint,
-	);
+	const optedP = waitEndpoint();
 	await modal.getByRole('button', { name: 'Rescrape', exact: true }).click();
-	const response = await optedResponse;
+	const response = await optedP;
 	expect(response.ok(), await response.text()).toBe(true);
 	const withEvidence: BatchRescrapeResponse = await response.json();
 	await expect(modal).not.toBeVisible();
@@ -148,12 +146,13 @@ test('real R18 dump evidence is explicitly requested, read-only, preserved on fa
 	expect(requests[0].show_offline_evidence).toBe(true);
 	expect(withEvidence.offline_evidence?.outcome).toBe('evidence_available');
 	expect(withEvidence.offline_evidence?.snapshot_digest).toMatch(/^[a-f0-9]{64}$/);
-	expect(withEvidence.offline_evidence?.observations?.map((item) => item.source_id).sort()).toEqual(
-		['007', '7'],
-	);
+	expect(withEvidence.offline_evidence?.observations?.map((i) => i.source_id).sort()).toEqual([
+		'007',
+		'7',
+	]);
 	expect(
 		withEvidence.offline_evidence?.observations?.every(
-			(item) => item.source === 'r18dev' && item.outcome === 'evidence_available',
+			(i) => i.source === 'r18dev' && i.outcome === 'evidence_available',
 		),
 	).toBe(true);
 	expect(canonicalMovie(withEvidence.movie)).toEqual(canonical);
@@ -177,9 +176,10 @@ test('real R18 dump evidence is explicitly requested, read-only, preserved on fa
 		0,
 	);
 	await captureEvidenceScreenshots(page, panel, testInfo, false);
+
 	await page.setViewportSize({ width: 390, height: 844 });
-	await expect(panel.getByText('r18dev:007', { exact: true })).toBeVisible();
-	await expect(panel.getByText('r18dev:7', { exact: true })).toBeVisible();
+	for (const text of ['r18dev:007', 'r18dev:7'])
+		await expect(panel.getByText(text, { exact: true })).toBeVisible();
 	await expect(page.getByText('Original dump actor', { exact: true }).first()).toBeVisible();
 	await expect(panel.locator('input,button,img,a')).toHaveCount(0);
 	const bounds = await panel.boundingBox();
@@ -190,20 +190,18 @@ test('real R18 dump evidence is explicitly requested, read-only, preserved on fa
 		viewport: window.innerWidth,
 		document: document.documentElement.scrollWidth,
 		overflow: Array.from(document.querySelectorAll('body *'))
-			.map((element) => {
-				const rect = element.getBoundingClientRect();
+			.map((el) => {
+				const r = el.getBoundingClientRect();
 				return {
-					tag: element.tagName,
-					id: element.id,
-					classes: element.getAttribute('class'),
-					left: rect.left,
-					right: rect.right,
-					width: rect.width,
+					tag: el.tagName,
+					id: el.id,
+					classes: el.getAttribute('class'),
+					left: r.left,
+					right: r.right,
+					width: r.width,
 				};
 			})
-			.filter(
-				(element) => element.width > 0 && (element.right > window.innerWidth || element.left < 0),
-			)
+			.filter((el) => el.width > 0 && (el.right > window.innerWidth || el.left < 0))
 			.slice(0, 30),
 	}));
 	await testInfo.attach('mobile-layout.json', {
@@ -224,11 +222,9 @@ test('real R18 dump evidence is explicitly requested, read-only, preserved on fa
 	await option.check();
 	await modal.getByRole('button', { name: 'Manual Search', exact: true }).click();
 	await modal.locator('#manual-search-input').fill('UNKNOWN-999');
-	const failedResponse = page.waitForResponse(
-		(res) => res.request().method() === 'POST' && new URL(res.url()).pathname === endpoint,
-	);
+	const failedP = waitEndpoint();
 	await modal.getByRole('button', { name: 'Search', exact: true }).click();
-	expect((await failedResponse).ok()).toBe(false);
+	expect((await failedP).ok()).toBe(false);
 	expect(requests).toHaveLength(2);
 	expect(requests[1].show_offline_evidence).toBe(true);
 	const retained = await getResult(request, jobId);
@@ -241,11 +237,9 @@ test('real R18 dump evidence is explicitly requested, read-only, preserved on fa
 	await page.getByRole('button', { name: 'Rescrape', exact: true }).click();
 	await expect(option).not.toBeChecked();
 	await modal.getByRole('button', { name: 'Rescrape from File', exact: true }).click();
-	const optedOutResponse = page.waitForResponse(
-		(res) => res.request().method() === 'POST' && new URL(res.url()).pathname === endpoint,
-	);
+	const optOutP = waitEndpoint();
 	await modal.getByRole('button', { name: 'Rescrape', exact: true }).click();
-	const optedOut = await optedOutResponse;
+	const optedOut = await optOutP;
 	expect(optedOut.ok(), await optedOut.text()).toBe(true);
 	expect((await optedOut.json()).offline_evidence).toBeUndefined();
 	expect(requests).toHaveLength(3);

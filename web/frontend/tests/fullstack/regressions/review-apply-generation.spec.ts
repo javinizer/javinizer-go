@@ -1,17 +1,23 @@
-import { test, expect, type APIRequestContext } from '@playwright/test';
+import { expect, test, type APIRequestContext } from '@playwright/test';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BatchJobResponse, OrganizeRequest } from '../../../src/lib/api/types';
-import { BACKEND_BASE, loginAgainstRealBackend, submitScrape } from '../helpers/api';
-import { waitForJobCompletion } from '../helpers/jobs';
-import { DEFAULT_INPUT_DIR, DEFAULT_OUTPUT_DIR, seedInputFiles } from '../helpers/fixtures';
+import {
+	BACKEND_BASE,
+	DEFAULT_INPUT_DIR,
+	DEFAULT_OUTPUT_DIR,
+	DEST_PLACEHOLDER,
+	loginAgainstRealBackend,
+	seedInputFiles,
+	submitScrape,
+	waitForJobCompletion,
+} from '../helpers';
 
 async function readJob(request: APIRequestContext, jobId: string): Promise<BatchJobResponse> {
-	const response = await request.get(`${BACKEND_BASE}/api/v1/batch/${jobId}?include_data=true`);
-	expect(response.status(), await response.text()).toBe(200);
-	return response.json() as Promise<BatchJobResponse>;
+	const r = await request.get(`${BACKEND_BASE}/api/v1/batch/${jobId}?include_data=true`);
+	expect(r.status(), await r.text()).toBe(200);
+	return r.json() as Promise<BatchJobResponse>;
 }
-
 async function waitForFailedApply(
 	request: APIRequestContext,
 	jobId: string,
@@ -21,22 +27,18 @@ async function waitForFailedApply(
 	await expect
 		.poll(
 			async () => {
-				const snapshot = await readJob(request, jobId);
+				const s = await readJob(request, jobId);
 				return {
-					generation: snapshot.apply_generation,
-					status: snapshot.status,
-					fileStatus: snapshot.results[source]?.status,
+					generation: s.apply_generation,
+					status: s.status,
+					fileStatus: s.results[source]?.status,
 				};
 			},
-			{
-				timeout: 30_000,
-				message: `generation ${generation} must settle with the real missing-source failure`,
-			},
+			{ timeout: 30_000 },
 		)
 		.toEqual({ generation, status: 'completed', fileStatus: 'failed' });
 	const snapshot = await readJob(request, jobId);
-	expect(snapshot.results[source].error).toBeTruthy();
-	expect(snapshot.results[source].movie).toBeTruthy();
+	expect(snapshot.results[source].error && snapshot.results[source].movie).toBeTruthy();
 	return snapshot;
 }
 
@@ -60,27 +62,26 @@ test('copied recovery receipt sends its original generation and the real server 
 		baseURL,
 		storageState: await context.storageState(),
 	});
-
 	try {
 		await page.goto(`/review/${jobId}?view=detail`);
 		await page.getByLabel('File operation', { exact: true }).selectOption('copy');
-		await page.getByPlaceholder('Enter destination path (e.g., /path/to/output)').fill(destination);
+		await page.getByPlaceholder(DEST_PLACEHOLDER).fill(destination);
 		await page.getByRole('checkbox', { name: /Skip NFO Generation/ }).check();
 		await page.getByRole('checkbox', { name: /Skip Media Download/ }).check();
 		await rm(source);
-		const acceptedResponse = page.waitForResponse(
-			(response) =>
-				new URL(response.url()).pathname === endpoint && response.request().method() === 'POST',
+		const acceptedP = page.waitForResponse(
+			(r) => new URL(r.url()).pathname === endpoint && r.request().method() === 'POST',
 		);
 		await page
 			.getByRole('button', { name: /^Organize 1 File$/ })
 			.first()
 			.click();
-		const response = await acceptedResponse;
+		const response = await acceptedP;
 		expect(response.status(), await response.text()).toBe(200);
 		const receipt = (await response.json()) as { apply_generation: number };
-		expect(Number.isSafeInteger(receipt.apply_generation)).toBe(true);
-		expect(receipt.apply_generation).toBeGreaterThan(0);
+		expect(Number.isSafeInteger(receipt.apply_generation) && receipt.apply_generation > 0).toBe(
+			true,
+		);
 		const originalRequest = response.request().postDataJSON() as OrganizeRequest;
 		expect(originalRequest).not.toHaveProperty('expected_apply_generation');
 		expect(originalRequest).toMatchObject({
@@ -96,8 +97,7 @@ test('copied recovery receipt sends its original generation and the real server 
 			source,
 		);
 		await expect(page.getByRole('button', { name: 'Retry Failed', exact: true })).toBeEnabled();
-		const originalRecord = await page.evaluate((key) => sessionStorage.getItem(key), key);
-		expect(originalRecord).not.toBeNull();
+		const originalRecord = await page.evaluate((k) => sessionStorage.getItem(k), key);
 		expect(JSON.parse(originalRecord!)).toMatchObject({
 			acceptedApplyGeneration: receipt.apply_generation,
 			organizeOperation: 'copy',
@@ -105,18 +105,17 @@ test('copied recovery receipt sends its original generation and the real server 
 		});
 
 		const clone = await otherContext.newPage();
-		const detailPattern = `**/api/v1/batch/${jobId}?include_data=true`;
 		let staleReads = 0;
-		await clone.route(detailPattern, async (route) => {
+		await clone.route(`**/api/v1/batch/${jobId}?include_data=true`, async (route) => {
 			expect(route.request().method()).toBe('GET');
 			staleReads += 1;
 			await route.fulfill({ json: failedSnapshot });
 		});
 		await clone.goto(`/review/${jobId}?view=detail`);
-		expect(await clone.evaluate((key) => sessionStorage.getItem(key), key)).toBeNull();
-		await clone.evaluate(({ key, record }) => sessionStorage.setItem(key, record!), {
-			key,
-			record: originalRecord,
+		expect(await clone.evaluate((k) => sessionStorage.getItem(k), key)).toBeNull();
+		await clone.evaluate(({ k, r }) => sessionStorage.setItem(k, r!), {
+			k: key,
+			r: originalRecord,
 		});
 		await clone.reload();
 		const retry = clone.getByRole('button', { name: 'Retry Failed', exact: true });
@@ -128,8 +127,10 @@ test('copied recovery receipt sends its original generation and the real server 
 		});
 		expect(competing.status(), await competing.text()).toBe(200);
 		const newerReceipt = (await competing.json()) as { apply_generation: number };
-		expect(Number.isSafeInteger(newerReceipt.apply_generation)).toBe(true);
-		expect(newerReceipt.apply_generation).toBeGreaterThan(receipt.apply_generation);
+		expect(
+			Number.isSafeInteger(newerReceipt.apply_generation) &&
+				newerReceipt.apply_generation > receipt.apply_generation,
+		).toBe(true);
 		const beforeRejection = await waitForFailedApply(
 			request,
 			jobId,
@@ -137,12 +138,11 @@ test('copied recovery receipt sends its original generation and the real server 
 			source,
 		);
 		await expect(retry).toBeEnabled();
-		const rejectedResponse = clone.waitForResponse(
-			(result) =>
-				new URL(result.url()).pathname === endpoint && result.request().method() === 'POST',
+		const rejectedP = clone.waitForResponse(
+			(r) => new URL(r.url()).pathname === endpoint && r.request().method() === 'POST',
 		);
 		await retry.click();
-		const rejected = await rejectedResponse;
+		const rejected = await rejectedP;
 		expect(rejected.request().postDataJSON()).toEqual({
 			...originalRequest,
 			retry_file_paths: [source],
@@ -150,7 +150,7 @@ test('copied recovery receipt sends its original generation and the real server 
 		});
 		expect(rejected.status(), await rejected.text()).toBe(409);
 		expect(await rejected.json()).toMatchObject({ code: 'APPLY_GENERATION_MISMATCH' });
-		await expect.poll(() => clone.evaluate((key) => sessionStorage.getItem(key), key)).toBeNull();
+		await expect.poll(() => clone.evaluate((k) => sessionStorage.getItem(k), key)).toBeNull();
 		await expect(retry.and(clone.locator(':enabled'))).toHaveCount(0);
 		await clone.reload();
 		await expect(clone.getByRole('tab', { name: /^Failed/ })).toHaveAttribute(
@@ -158,13 +158,13 @@ test('copied recovery receipt sends its original generation and the real server 
 			'true',
 		);
 		await expect(retry.and(clone.locator(':enabled'))).toHaveCount(0);
-		expect(await clone.evaluate((key) => sessionStorage.getItem(key), key)).toBeNull();
-		expect(await page.evaluate((key) => sessionStorage.getItem(key), key)).toBe(originalRecord);
-		const afterRejection = await readJob(request, jobId);
-		expect(afterRejection.apply_generation).toBe(newerReceipt.apply_generation);
-		expect(afterRejection.results).toEqual(beforeRejection.results);
-		expect(afterRejection.operation_count).toBe(beforeRejection.operation_count);
-		expect(afterRejection.apply_plan).toEqual(beforeRejection.apply_plan);
+		expect(await clone.evaluate((k) => sessionStorage.getItem(k), key)).toBeNull();
+		expect(await page.evaluate((k) => sessionStorage.getItem(k), key)).toBe(originalRecord);
+		const after = await readJob(request, jobId);
+		expect(after.apply_generation).toBe(newerReceipt.apply_generation);
+		expect(after.results).toEqual(beforeRejection.results);
+		expect(after.operation_count).toBe(beforeRejection.operation_count);
+		expect(after.apply_plan).toEqual(beforeRejection.apply_plan);
 	} finally {
 		await otherContext.close();
 		await rm(source, { force: true });

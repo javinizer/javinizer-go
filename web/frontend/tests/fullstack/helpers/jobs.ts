@@ -1,12 +1,6 @@
-import type { APIRequestContext } from '@playwright/test';
-import { expect } from '@playwright/test';
+import { expect, type APIRequestContext } from '@playwright/test';
 import { BACKEND_BASE } from './api';
-import {
-	type BatchJobResponse,
-	type FileResult,
-	type JobStatus,
-	type WaitForJobOptions,
-} from './types';
+import type { BatchJobResponse, FileResult, JobStatus, WaitForJobOptions } from './types';
 
 export const TERMINAL_JOB_STATUSES: readonly JobStatus[] = [
 	'completed',
@@ -16,33 +10,32 @@ export const TERMINAL_JOB_STATUSES: readonly JobStatus[] = [
 	'reverted',
 ];
 
+async function getJob(api: APIRequestContext, jobId: string): Promise<BatchJobResponse> {
+	const resp = await api.get(`${BACKEND_BASE}/api/v1/batch/${jobId}?include_data=true`);
+	expect(resp.ok(), `GET /batch/${jobId} failed: ${resp.status()}`).toBeTruthy();
+	return (await resp.json()) as BatchJobResponse;
+}
+
 export async function waitForJobCompletion(
 	api: APIRequestContext,
 	jobId: string,
 	opts: WaitForJobOptions = {},
 ): Promise<BatchJobResponse> {
 	const timeoutMs = opts.timeoutMs ?? 30_000;
-	const expected = opts.expectStatus;
 	const deadline = Date.now() + timeoutMs;
-	let lastStatus: JobStatus | string = 'pending';
-
+	let lastStatus = 'pending';
 	while (Date.now() < deadline) {
-		const resp = await api.get(`${BACKEND_BASE}/api/v1/batch/${jobId}?include_data=true`);
-		expect(resp.ok(), `GET /batch/${jobId} failed: ${resp.status()}`).toBeTruthy();
-		const job = (await resp.json()) as BatchJobResponse;
+		const job = await getJob(api, jobId);
 		lastStatus = job.status;
 		if (TERMINAL_JOB_STATUSES.includes(job.status)) {
-			if (expected && job.status !== expected) {
-				throw new Error(
-					`expected job status ${expected}, got ${job.status} — job: ${JSON.stringify(job, null, 2)}`,
-				);
-			}
+			if (opts.expectStatus && job.status !== opts.expectStatus)
+				throw new Error(`expected job status ${opts.expectStatus}, got ${job.status}`);
 			return job;
 		}
-		await new Promise((resolve) => setTimeout(resolve, 500));
+		await new Promise((r) => setTimeout(r, 500));
 	}
 	throw new Error(
-		`job ${jobId} did not reach terminal status within ${timeoutMs}ms (last status: ${lastStatus})`,
+		`job ${jobId} did not reach terminal status within ${timeoutMs}ms (last: ${lastStatus})`,
 	);
 }
 
@@ -56,35 +49,18 @@ export async function waitForFileResultStatus(
 	const deadline = Date.now() + timeoutMs;
 	let lastResult: FileResult | undefined;
 	while (Date.now() < deadline) {
-		const resp = await api.get(`${BACKEND_BASE}/api/v1/batch/${jobId}?include_data=true`);
-		expect(resp.ok(), `GET /batch/${jobId} failed: ${resp.status()}`).toBeTruthy();
-		const job = (await resp.json()) as BatchJobResponse;
-		try {
-			lastResult = soleResult(job).result;
-		} catch {
-			throw new Error(`job ${jobId} has no file results to poll`);
-		}
-		if (lastResult.status === expectedStatus) {
+		const job = await getJob(api, jobId);
+		lastResult = soleResult(job).result;
+		if (lastResult.status === expectedStatus || TERMINAL_JOB_STATUSES.includes(job.status))
 			return lastResult;
-		}
-		if (TERMINAL_JOB_STATUSES.includes(job.status) && lastResult.status !== expectedStatus) {
-			return lastResult;
-		}
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await new Promise((r) => setTimeout(r, 200));
 	}
-	throw new Error(`
-		job ${jobId} per-file result did not reach status ${expectedStatus} within ${timeoutMs}ms
-		(last per-file status: ${lastResult?.status ?? 'unknown'})
-	`);
+	throw new Error(`job ${jobId} result did not reach ${expectedStatus} within ${timeoutMs}ms`);
 }
 
 export function soleResult(job: BatchJobResponse): { filePath: string; result: FileResult } {
 	const entries = Object.entries(job.results);
-	if (entries.length !== 1) {
-		throw new Error(
-			`expected exactly 1 result, got ${entries.length}: ${JSON.stringify(job.results, null, 2)}`,
-		);
-	}
+	if (entries.length !== 1) throw new Error(`expected 1 result, got ${entries.length}`);
 	const [filePath, result] = entries[0];
 	return { filePath, result };
 }

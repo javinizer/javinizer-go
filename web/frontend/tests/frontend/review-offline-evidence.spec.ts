@@ -13,7 +13,6 @@ const movieId = 'EVIDENCE-001';
 const file = `/synthetic/${movieId}.mp4`;
 const resultPath = `/api/v1/batch/${jobId}/results/${resultId}`;
 const timestamp = '2026-10-26T10:00:00Z';
-
 const report: OfflineEvidenceReport = {
 	outcome: 'evidence_available',
 	admitted_at: timestamp,
@@ -44,16 +43,13 @@ async function mockAPI(context: BrowserContext, initialReport?: OfflineEvidenceR
 		},
 		result: { offline_evidence: initialReport },
 	});
-	const state = {
-		requests: [] as Record<string, unknown>[],
-		unexpected: [] as string[],
-		external: [] as string[],
-	};
-	await context.route('https://evidence.invalid/**', (route) => {
-		state.external.push(route.request().url());
-		return route.abort();
-	});
-	const base = await installReviewMockAPI(context, {
+	const requests: Record<string, unknown>[] = [];
+	const external: string[] = [];
+	await context.route(
+		'https://evidence.invalid/**',
+		(r) => (external.push(r.request().url()), r.abort()),
+	);
+	const { unexpected } = await installReviewMockAPI(context, {
 		jobId,
 		resultId,
 		movieId,
@@ -63,27 +59,24 @@ async function mockAPI(context: BrowserContext, initialReport?: OfflineEvidenceR
 		scrapers: [{ name: 'r18dev', display_title: 'R18.dev', enabled: true }],
 		getJob: () => job,
 		handle: async (route, method, path) => {
-			if (method === 'POST' && path === `${resultPath}/rescrape`) {
-				const body = route.request().postDataJSON();
-				state.requests.push(body);
-				job.results[file].offline_evidence = body.show_offline_evidence
-					? structuredClone(report)
-					: undefined;
-				job.results[file].revision!++;
-				await route.fulfill({
-					json: {
-						movie: job.results[file].movie,
-						revision: job.results[file].revision,
-						offline_evidence: job.results[file].offline_evidence,
-					},
-				});
-				return true;
-			}
-			return false;
+			if (method !== 'POST' || path !== `${resultPath}/rescrape`) return false;
+			const body = route.request().postDataJSON();
+			requests.push(body);
+			job.results[file].offline_evidence = body.show_offline_evidence
+				? structuredClone(report)
+				: undefined;
+			job.results[file].revision!++;
+			await route.fulfill({
+				json: {
+					movie: job.results[file].movie,
+					revision: job.results[file].revision,
+					offline_evidence: job.results[file].offline_evidence,
+				},
+			});
+			return true;
 		},
 	});
-	state.unexpected = base.unexpected;
-	return state;
+	return { requests, unexpected, external };
 }
 
 for (const mobile of [false, true]) {
@@ -96,18 +89,15 @@ for (const mobile of [false, true]) {
 		await page.goto(`/review/${jobId}?view=detail`);
 		const panel = page.getByRole('region', { name: 'R18 source evidence', exact: true });
 		await expect(panel).toBeVisible();
-		for (const text of ['r18dev:007', 'r18dev:7', 'Source-only name']) {
+		for (const text of ['r18dev:007', 'r18dev:7', 'Source-only name'])
 			await expect(panel.getByText(text, { exact: true })).toBeVisible();
-		}
 		await expect(page.getByText('Canonical Actor', { exact: true })).toBeVisible();
 		await expect(panel.locator('button,input,img,a')).toHaveCount(0);
 		await panel.getByText('Stored snapshot details', { exact: true }).click();
 		await expect(panel.getByText('generation-A', { exact: true })).toBeVisible();
 		await page.reload();
 		await expect(panel).toBeVisible();
-		expect(state.requests).toEqual([]);
-		expect(state.external).toEqual([]);
-		expect(state.unexpected).toEqual([]);
+		expect(state).toEqual({ requests: [], external: [], unexpected: [] });
 	});
 }
 
@@ -120,20 +110,17 @@ test('rescrape requires a fresh opt-in and a later opt-out clears the stored rep
 	const panel = page.getByRole('region', { name: 'R18 source evidence', exact: true });
 	await expect(page.getByText('Canonical Actor', { exact: true })).toBeVisible();
 	await expect(panel).toHaveCount(0);
-	await page.getByRole('button', { name: 'Rescrape', exact: true }).click();
 	const modal = getRescrapeModal(page);
 	const option = modal.getByRole('checkbox', { name: /Show offline R18/ });
-	await expect(option).not.toBeChecked();
-	await option.check();
-	await modal.getByRole('button', { name: 'Rescrape', exact: true }).click();
-	await expect(modal).not.toBeVisible();
-	await expect(panel).toBeVisible();
+	for (const optIn of [true, false]) {
+		await page.getByRole('button', { name: 'Rescrape', exact: true }).click();
+		await expect(option).not.toBeChecked();
+		if (optIn) await option.check();
+		await modal.getByRole('button', { name: 'Rescrape', exact: true }).click();
+		await expect(modal).not.toBeVisible();
+		await expect(panel).toHaveCount(optIn ? 1 : 0);
+	}
 	expect(state.requests[0].show_offline_evidence).toBe(true);
-	await page.getByRole('button', { name: 'Rescrape', exact: true }).click();
-	await expect(option).not.toBeChecked();
-	await modal.getByRole('button', { name: 'Rescrape', exact: true }).click();
-	await expect(modal).not.toBeVisible();
-	await expect(panel).toHaveCount(0);
 	expect(state.requests[1]).not.toHaveProperty('show_offline_evidence');
 	await expect(page.getByText('Canonical Actor', { exact: true })).toBeVisible();
 	expect(state.external).toEqual([]);

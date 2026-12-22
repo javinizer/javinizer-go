@@ -1,15 +1,16 @@
-import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { BatchJobResponse, OrganizeRequest, UpdateRequest } from '../../src/lib/api/types';
 import { installReviewMockAPI, makeSingleResultJob } from './review-helpers';
 
 const JOB_ID = 'receipt-browser-job';
 const SOURCE = '/synthetic/RECEIPT-001.mp4';
-const DESTINATION = '/synthetic/original-output';
+const DEST = '/synthetic/original-output';
+const DEST_PH = 'Enter destination path (e.g., /path/to/output)';
 const KEY = `javinizer.review.applyRecovery.${JOB_ID}`;
 const UNKNOWN = 'The original apply attempt or settings could not be verified';
 type Reply = 'accepted' | 'rejected' | 'missing' | 'zero' | 'string' | 'unsafe' | 'lost';
 
-const job = (generation = 0, update = false): BatchJobResponse =>
+const makeJob = (gen = 0, update = false): BatchJobResponse =>
 	makeSingleResultJob({
 		jobId: JOB_ID,
 		resultId: 'receipt-result',
@@ -17,16 +18,14 @@ const job = (generation = 0, update = false): BatchJobResponse =>
 		filePath: SOURCE,
 		movie: { title: 'Synthetic receipt fixture' },
 		result: {
-			status: generation === 0 ? 'completed' : 'failed',
-			...(generation > 0
-				? { error: 'Synthetic credit conflict', error_code: 'credit_conflict' }
-				: {}),
+			status: gen === 0 ? 'completed' : 'failed',
+			...(gen > 0 ? { error: 'Synthetic credit conflict', error_code: 'credit_conflict' } : {}),
 		},
 		job: {
-			completed: generation === 0 ? 1 : 0,
-			failed: generation === 0 ? 0 : 1,
+			completed: gen === 0 ? 1 : 0,
+			failed: gen === 0 ? 0 : 1,
 			destination: '/synthetic/default-output',
-			apply_generation: generation,
+			apply_generation: gen,
 			update,
 			...(update
 				? {
@@ -43,7 +42,7 @@ const job = (generation = 0, update = false): BatchJobResponse =>
 	});
 
 async function mockAPI(context: BrowserContext, update = false) {
-	const state = {
+	const s = {
 		generation: 0,
 		reply: 'accepted' as Reply,
 		posts: [] as (OrganizeRequest | UpdateRequest)[],
@@ -55,163 +54,152 @@ async function mockAPI(context: BrowserContext, update = false) {
 		jobId: JOB_ID,
 		resultId: 'receipt-result',
 		movieId: 'RECEIPT-001',
-		destination: DESTINATION,
+		destination: DEST,
 		displayTitle: 'Synthetic receipt fixture',
-		getJob: () => job(state.generation, update),
+		getJob: () => makeJob(s.generation, update),
 		handle: async (route, method, path) => {
 			if (method === 'POST' && path === `/api/v1/batch/${JOB_ID}/video-collisions`) {
-				state.videoReviews.push(route.request().postDataJSON() as OrganizeRequest);
-				if (state.videoReviewError) {
-					await route.fulfill({
-						status: 503,
-						json: { error: 'Synthetic video review unavailable' },
-					});
-					return true;
-				}
-				await route.fulfill({
-					json: { items: [], new: 1, replaced: 0, skipped: 0, unresolved: 0, same_file: 0 },
-				});
+				s.videoReviews.push(route.request().postDataJSON() as OrganizeRequest);
+				await route.fulfill(
+					s.videoReviewError
+						? { status: 503, json: { error: 'Synthetic video review unavailable' } }
+						: { json: { items: [], new: 1, replaced: 0, skipped: 0, unresolved: 0, same_file: 0 } },
+				);
 				return true;
 			}
-			if (
-				method === 'POST' &&
-				path === `/api/v1/batch/${JOB_ID}/${update ? 'update' : 'organize'}`
-			) {
-				state.posts.push(route.request().postDataJSON() as OrganizeRequest | UpdateRequest);
-				state.generation += 1;
-				if (state.reply === 'lost') {
-					await route.abort('failed');
-					return true;
-				}
-				if (state.reply === 'rejected') {
-					await route.fulfill({
+			if (method !== 'POST' || path !== `/api/v1/batch/${JOB_ID}/${update ? 'update' : 'organize'}`)
+				return false;
+			s.posts.push(route.request().postDataJSON() as OrganizeRequest | UpdateRequest);
+			s.generation += 1;
+			if (s.reply === 'lost') return route.abort('failed').then(() => true);
+			if (s.reply === 'rejected')
+				return route
+					.fulfill({
 						status: 409,
 						json: { error: 'Synthetic admission rejected', code: 'APPLY_GENERATION_MISMATCH' },
-					});
-					return true;
-				}
-				const receipt = {
-					accepted: state.generation,
-					missing: undefined,
-					zero: 0,
-					string: String(state.generation),
-					unsafe: Number.MAX_SAFE_INTEGER + 1,
-				}[state.reply];
-				await route.fulfill({
+					})
+					.then(() => true);
+			const receipt = {
+				accepted: s.generation,
+				missing: undefined,
+				zero: 0,
+				string: String(s.generation),
+				unsafe: Number.MAX_SAFE_INTEGER + 1,
+			}[s.reply];
+			return route
+				.fulfill({
 					json: {
 						message: update ? 'Update started' : 'Organization started',
 						...(receipt === undefined ? {} : { apply_generation: receipt }),
 					},
-				});
-				return true;
-			}
-			return false;
+				})
+				.then(() => true);
 		},
 	});
-	state.unexpected = base.unexpected;
-	return state;
+	s.unexpected = base.unexpected;
+	return s;
 }
 
-const retry = (page: Page) => page.getByRole('button', { name: 'Retry Failed', exact: true });
-const apply = (page: Page) => page.getByRole('button', { name: /^Organize 1 File$/ }).first();
-const recovery = (page: Page) => page.evaluate((key) => sessionStorage.getItem(key), KEY);
-
-async function configure(page: Page, operation: string) {
-	await page.getByLabel('File operation', { exact: true }).selectOption(operation);
-	await page.getByPlaceholder('Enter destination path (e.g., /path/to/output)').fill(DESTINATION);
-	await page.getByRole('checkbox', { name: /Skip NFO Generation/ }).check();
-	await page.getByRole('checkbox', { name: /Skip Media Download/ }).check();
-}
+const open = (p: Page) => p.goto(`/review/${JOB_ID}?view=detail`);
+const retry = (p: Page) => p.getByRole('button', { name: 'Retry Failed', exact: true });
+const apply = (p: Page) => p.getByRole('button', { name: /^Organize 1 File$/ }).first();
+const rec = (p: Page) => p.evaluate((k) => sessionStorage.getItem(k), KEY);
+const parsedRec = async (p: Page) => JSON.parse((await rec(p))!);
+const configure = async (p: Page, op: string) => {
+	await p.getByLabel('File operation', { exact: true }).selectOption(op);
+	await p.getByPlaceholder(DEST_PH).fill(DEST);
+	await p.getByRole('checkbox', { name: /Skip NFO Generation/ }).check();
+	await p.getByRole('checkbox', { name: /Skip Media Download/ }).check();
+};
+const expectUnknownAfterReload = async (p: Page) => {
+	await p.reload();
+	await expect(p.getByRole('status').filter({ hasText: UNKNOWN })).toBeVisible();
+	await expect(retry(p)).toBeDisabled();
+	expect(await rec(p)).toBeNull();
+};
 
 test('failed video review blocks Apply until explicit successful refresh', async ({
 	page,
 	context,
 }) => {
-	const state = await mockAPI(context);
-	state.videoReviewError = true;
-	await page.goto(`/review/${JOB_ID}?view=detail`);
+	const s = await mockAPI(context);
+	s.videoReviewError = true;
+	await open(page);
 	await configure(page, 'move');
 	await expect(
 		page.getByRole('alert').filter({ hasText: 'Synthetic video review unavailable' }),
 	).toBeVisible();
 	await expect(apply(page)).toBeDisabled();
-	expect(state.posts).toEqual([]);
-	expect(await recovery(page)).toBeNull();
-	state.videoReviewError = false;
+	expect(s.posts).toEqual([]);
+	expect(await rec(page)).toBeNull();
+	s.videoReviewError = false;
 	await page.getByRole('button', { name: 'Review / refresh destinations', exact: true }).click();
 	await expect(apply(page)).toBeEnabled();
 	await apply(page).click();
 	await expect(retry(page)).toBeEnabled();
-	expect(state.posts).toHaveLength(1);
-	expect(JSON.parse((await recovery(page))!)).toMatchObject({ acceptedApplyGeneration: 1 });
-	expect(state.unexpected).toEqual([]);
+	expect(s.posts).toHaveLength(1);
+	expect(await parsedRec(page)).toMatchObject({ acceptedApplyGeneration: 1 });
+	expect(s.unexpected).toEqual([]);
 });
 
-for (const operation of ['move', 'copy', 'hardlink', 'softlink']) {
-	test(`accepted ${operation} receipt preserves original controls through retry, reload, and another retry`, async ({
+for (const op of ['move', 'copy', 'hardlink', 'softlink']) {
+	test(`accepted ${op} receipt preserves original controls through retry, reload, and another retry`, async ({
 		page,
 		context,
 	}) => {
-		const state = await mockAPI(context);
-		await page.goto(`/review/${JOB_ID}?view=detail`);
-		await configure(page, operation);
+		const s = await mockAPI(context);
+		await open(page);
+		await configure(page, op);
 		await apply(page).click();
 		await expect(retry(page)).toBeEnabled();
-		expect(state.posts).toHaveLength(1);
-		const original = structuredClone(state.posts[0]) as OrganizeRequest;
+		const original = structuredClone(s.posts[0]) as OrganizeRequest;
 		expect(original).toMatchObject({
-			destination: DESTINATION,
+			destination: DEST,
 			operation_mode: 'organize',
-			copy_only: operation !== 'move',
+			copy_only: op !== 'move',
 			skip_nfo: true,
 			skip_download: true,
 		});
 		expect(original.link_mode).toBe(
-			operation === 'hardlink' ? 'hard' : operation === 'softlink' ? 'soft' : undefined,
+			op === 'hardlink' ? 'hard' : op === 'softlink' ? 'soft' : undefined,
 		);
 		expect(original).not.toHaveProperty('expected_apply_generation');
-		expect(state.videoReviews.at(-1)).toMatchObject({
-			destination: DESTINATION,
+		expect(s.videoReviews.at(-1)).toMatchObject({
+			destination: DEST,
 			operation_mode: 'organize',
-			copy_only: operation !== 'move',
+			copy_only: op !== 'move',
 		});
-		expect(JSON.parse((await recovery(page))!)).toMatchObject({
-			acceptedApplyGeneration: 1,
-			organizeOperation: operation,
-			destination: DESTINATION,
+		const expectedRec = {
+			organizeOperation: op,
+			destination: DEST,
 			skipNfo: true,
 			skipDownload: true,
-		});
-
-		for (const generation of [1, 2]) {
+		};
+		expect(await parsedRec(page)).toMatchObject({ ...expectedRec, acceptedApplyGeneration: 1 });
+		for (const gen of [1, 2]) {
 			await page.reload();
 			await expect(retry(page)).toBeEnabled();
-			await expect(page.getByLabel('File operation', { exact: true })).toHaveValue(operation);
+			await expect(page.getByLabel('File operation', { exact: true })).toHaveValue(op);
 			await page
 				.getByLabel('File operation', { exact: true })
-				.selectOption(operation === 'move' ? 'copy' : 'move');
-			await page
-				.getByPlaceholder('Enter destination path (e.g., /path/to/output)')
-				.fill('/synthetic/changed-output');
-			await page.getByRole('checkbox', { name: /Skip NFO Generation/ }).uncheck();
-			await page.getByRole('checkbox', { name: /Skip Media Download/ }).uncheck();
+				.selectOption(op === 'move' ? 'copy' : 'move');
+			await page.getByPlaceholder(DEST_PH).fill('/synthetic/changed-output');
+			for (const re of [/Skip NFO Generation/, /Skip Media Download/])
+				await page.getByRole('checkbox', { name: re }).uncheck();
 			await retry(page).click();
-			await expect.poll(() => state.posts.length).toBe(generation + 1);
-			expect(state.posts[generation]).toEqual({
+			await expect.poll(() => s.posts.length).toBe(gen + 1);
+			expect(s.posts[gen]).toEqual({
 				...original,
 				retry_file_paths: [SOURCE],
-				expected_apply_generation: generation,
+				expected_apply_generation: gen,
 			});
 			await expect(retry(page)).toBeEnabled();
-			expect(JSON.parse((await recovery(page))!)).toMatchObject({
-				acceptedApplyGeneration: generation + 1,
-				organizeOperation: operation,
-				destination: DESTINATION,
-				skipNfo: true,
-				skipDownload: true,
+			expect(await parsedRec(page)).toMatchObject({
+				...expectedRec,
+				acceptedApplyGeneration: gen + 1,
 			});
 		}
-		expect(state.unexpected).toEqual([]);
+		expect(s.unexpected).toEqual([]);
 	});
 }
 
@@ -220,21 +208,18 @@ for (const reply of ['rejected', 'missing', 'zero', 'string', 'unsafe', 'lost'] 
 		page,
 		context,
 	}) => {
-		const state = await mockAPI(context);
-		state.reply = reply;
-		await page.goto(`/review/${JOB_ID}?view=detail`);
+		const s = await mockAPI(context);
+		s.reply = reply;
+		await open(page);
 		await configure(page, 'hardlink');
 		await apply(page).click();
-		await expect.poll(() => state.posts.length).toBe(1);
+		await expect.poll(() => s.posts.length).toBe(1);
 		await expect(apply(page)).toBeEnabled();
-		expect(await recovery(page)).toBeNull();
+		expect(await rec(page)).toBeNull();
 		await expect(retry(page).and(page.locator(':enabled'))).toHaveCount(0);
-		await page.reload();
-		await expect(page.getByRole('status').filter({ hasText: UNKNOWN })).toBeVisible();
-		await expect(retry(page)).toBeDisabled();
-		expect(await recovery(page)).toBeNull();
-		expect(state.posts).toHaveLength(1);
-		expect(state.unexpected).toEqual([]);
+		await expectUnknownAfterReload(page);
+		expect(s.posts).toHaveLength(1);
+		expect(s.unexpected).toEqual([]);
 	});
 }
 
@@ -242,42 +227,39 @@ test('same-origin tabs cannot adopt or erase another tab’s recovery or legacy 
 	page,
 	context,
 }) => {
-	const state = await mockAPI(context);
-	await page.goto(`/review/${JOB_ID}?view=detail`);
+	const s = await mockAPI(context);
+	await open(page);
 	await configure(page, 'hardlink');
 	await apply(page).click();
 	await expect(retry(page)).toBeEnabled();
-	const firstRecord = await recovery(page);
-	expect(firstRecord).not.toBeNull();
-	await page.evaluate(({ key, record }) => localStorage.setItem(key, record!), {
-		key: KEY,
-		record: firstRecord,
-	});
+	const first = await rec(page);
+	expect(first).not.toBeNull();
+	await page.evaluate(({ k, r }) => localStorage.setItem(k, r!), { k: KEY, r: first });
 	const other = await context.newPage();
 	try {
-		await other.goto(`/review/${JOB_ID}?view=detail`);
+		await open(other);
 		await expect(retry(other)).toBeDisabled();
-		expect(await recovery(other)).toBeNull();
-		expect(await recovery(page)).toBe(firstRecord);
+		expect(await rec(other)).toBeNull();
+		expect(await rec(page)).toBe(first);
 		await configure(other, 'copy');
 		await apply(other).click();
 		await expect(retry(other)).toBeEnabled();
-		expect(JSON.parse((await recovery(other))!)).toMatchObject({
+		expect(await parsedRec(other)).toMatchObject({
 			acceptedApplyGeneration: 2,
 			organizeOperation: 'copy',
 		});
-		expect(await recovery(page)).toBe(firstRecord);
-		state.reply = 'rejected';
+		expect(await rec(page)).toBe(first);
+		s.reply = 'rejected';
 		await apply(other).click();
 		await expect(apply(other)).toBeEnabled();
-		expect(await recovery(other)).toBeNull();
-		expect(await recovery(page)).toBe(firstRecord);
+		expect(await rec(other)).toBeNull();
+		expect(await rec(page)).toBe(first);
 		await page.reload();
 		await expect(retry(page)).toBeDisabled();
-		expect(await recovery(page)).toBe(firstRecord);
-		expect(await page.evaluate((key) => localStorage.getItem(key), KEY)).toBe(firstRecord);
-		expect(state.posts).toHaveLength(3);
-		expect(state.unexpected).toEqual([]);
+		expect(await rec(page)).toBe(first);
+		expect(await page.evaluate((k) => localStorage.getItem(k), KEY)).toBe(first);
+		expect(s.posts).toHaveLength(3);
+		expect(s.unexpected).toEqual([]);
 	} finally {
 		await other.close();
 	}
@@ -288,14 +270,14 @@ for (const flag of ['Force Overwrite', 'Preserve NFO']) {
 		page,
 		context,
 	}) => {
-		const state = await mockAPI(context, true);
-		await page.goto(`/review/${JOB_ID}?view=detail`);
+		const s = await mockAPI(context, true);
+		await open(page);
 		await page.getByRole('button', { name: 'Options', exact: true }).click();
 		await page.getByRole('checkbox', { name: new RegExp(`^${flag}`) }).check();
 		await page.getByRole('checkbox', { name: /^Skip Download/ }).check();
 		await page.getByRole('button', { name: 'Update 1 File', exact: true }).click();
 		await expect(retry(page)).toBeEnabled();
-		const original = structuredClone(state.posts[0]) as UpdateRequest;
+		const original = structuredClone(s.posts[0]) as UpdateRequest;
 		expect(original.overrides).toMatchObject({
 			force_overwrite: flag === 'Force Overwrite',
 			preserve_nfo: flag === 'Preserve NFO',
@@ -303,29 +285,28 @@ for (const flag of ['Force Overwrite', 'Preserve NFO']) {
 			skip_download: true,
 		});
 		expect(original).not.toHaveProperty('expected_apply_generation');
-		for (const generation of [1, 2]) {
+		for (const gen of [1, 2]) {
 			await page.reload();
 			await expect(retry(page)).toBeEnabled();
 			await page.getByRole('button', { name: 'Options', exact: true }).click();
-			await page.getByRole('checkbox', { name: /^Force Overwrite/ }).uncheck();
-			await page.getByRole('checkbox', { name: /^Preserve NFO/ }).uncheck();
-			await page.getByRole('checkbox', { name: /^Skip Download/ }).uncheck();
+			for (const re of [/^Force Overwrite/, /^Preserve NFO/, /^Skip Download/])
+				await page.getByRole('checkbox', { name: re }).uncheck();
 			await page.getByRole('checkbox', { name: /^Skip NFO/ }).check();
 			await retry(page).click();
-			await expect.poll(() => state.posts.length).toBe(generation + 1);
-			expect(state.posts[generation]).toEqual({
+			await expect.poll(() => s.posts.length).toBe(gen + 1);
+			expect(s.posts[gen]).toEqual({
 				...original,
 				retry_file_paths: [SOURCE],
-				expected_apply_generation: generation,
+				expected_apply_generation: gen,
 			});
 			await expect(retry(page)).toBeEnabled();
-			expect(JSON.parse((await recovery(page))!)).toMatchObject({
+			expect(await parsedRec(page)).toMatchObject({
 				operation: 'update',
-				acceptedApplyGeneration: generation + 1,
+				acceptedApplyGeneration: gen + 1,
 				updateOptions: original,
 			});
 		}
-		expect(state.unexpected).toEqual([]);
+		expect(s.unexpected).toEqual([]);
 	});
 }
 
@@ -334,20 +315,17 @@ for (const reply of ['rejected', 'missing'] as const) {
 		page,
 		context,
 	}) => {
-		const state = await mockAPI(context, true);
-		state.reply = reply;
-		await page.goto(`/review/${JOB_ID}?view=detail`);
+		const s = await mockAPI(context, true);
+		s.reply = reply;
+		await open(page);
 		const update = page.getByRole('button', { name: 'Update 1 File', exact: true });
 		await update.click();
-		await expect.poll(() => state.posts.length).toBe(1);
+		await expect.poll(() => s.posts.length).toBe(1);
 		await expect(update).toBeEnabled();
-		expect(await recovery(page)).toBeNull();
-		await page.reload();
-		await expect(page.getByRole('status').filter({ hasText: UNKNOWN })).toBeVisible();
-		await expect(retry(page)).toBeDisabled();
-		expect(await recovery(page)).toBeNull();
-		expect(state.posts).toHaveLength(1);
-		expect(state.unexpected).toEqual([]);
+		expect(await rec(page)).toBeNull();
+		await expectUnknownAfterReload(page);
+		expect(s.posts).toHaveLength(1);
+		expect(s.unexpected).toEqual([]);
 	});
 }
 
@@ -355,26 +333,24 @@ test('destination review is hidden during Apply and returns after failure', asyn
 	page,
 	context,
 }) => {
-	const state = await mockAPI(context);
+	const s = await mockAPI(context);
 	let release!: () => void;
-	const pending = new Promise<void>((r) => {
-		release = r;
-	});
-	await page.route(`**/api/v1/batch/${JOB_ID}/organize`, async (route) => {
+	const pending = new Promise<void>((r) => (release = r));
+	await page.route(`**/api/v1/batch/${JOB_ID}/organize`, async (r) => {
 		await pending;
-		await route.fallback();
+		await r.fallback();
 	});
-	await page.goto(`/review/${JOB_ID}?view=detail`);
+	await open(page);
 	await configure(page, 'move');
 	const panel = page.getByTestId('video-collision-review');
 	await expect(panel).toBeVisible();
 	await expect(apply(page)).toBeEnabled();
-	const reviewsBeforeApply = state.videoReviews.length;
+	const before = s.videoReviews.length;
 	try {
 		await apply(page).click();
 		await expect(page.getByRole('button', { name: /^Organizing/ }).first()).toBeDisabled();
 		await expect(panel).toHaveCount(0);
-		expect(state.videoReviews).toHaveLength(reviewsBeforeApply);
+		expect(s.videoReviews).toHaveLength(before);
 	} finally {
 		release();
 	}
@@ -383,27 +359,25 @@ test('destination review is hidden during Apply and returns after failure', asyn
 	await expect(
 		panel.getByRole('button', { name: 'Review / refresh destinations', exact: true }),
 	).toBeEnabled();
-	expect(state.posts).toHaveLength(1);
-	expect(state.unexpected).toEqual([]);
+	expect(s.posts).toHaveLength(1);
+	expect(s.unexpected).toEqual([]);
 });
 
 test('destination review stays hidden when resuming an active Apply with a valid receipt', async ({
 	page,
 	context,
 }) => {
-	const state = await mockAPI(context);
-	const active = job(1);
-	active.status = 'running';
+	const s = await mockAPI(context);
+	const active = makeJob(1);
+	Object.assign(active, { status: 'running', completed: 1, failed: 0 });
 	delete active.completed_at;
-	active.completed = 1;
-	active.failed = 0;
 	active.results[SOURCE].status = 'completed';
 	delete active.results[SOURCE].error;
 	delete active.results[SOURCE].error_code;
-	const isJobDetail = (url: URL) => url.pathname === `/api/v1/batch/${JOB_ID}`;
-	await page.route(isJobDetail, (route) => route.fulfill({ json: active }));
+	const isDetail = (url: URL) => url.pathname === `/api/v1/batch/${JOB_ID}`;
+	await page.route(isDetail, (r) => r.fulfill({ json: active }));
 	await page.addInitScript(
-		({ key, jobId, source, destination }) => {
+		({ key, jobId, source, destination }) =>
 			sessionStorage.setItem(
 				key,
 				JSON.stringify({
@@ -420,21 +394,20 @@ test('destination review stays hidden when resuming an active Apply with a valid
 					succeeded: [],
 					eligibleFilePaths: [source],
 				}),
-			);
-		},
-		{ key: KEY, jobId: JOB_ID, source: SOURCE, destination: DESTINATION },
+			),
+		{ key: KEY, jobId: JOB_ID, source: SOURCE, destination: DEST },
 	);
 	const loaded = page.waitForResponse(
-		(r) => r.request().method() === 'GET' && isJobDetail(new URL(r.url())),
+		(r) => r.request().method() === 'GET' && isDetail(new URL(r.url())),
 	);
-	await page.goto(`/review/${JOB_ID}?view=detail`);
+	await open(page);
 	expect(await (await loaded).json()).toMatchObject({ status: 'running', apply_generation: 1 });
 	await expect(
 		page.getByRole('heading', { name: 'Organizing Files...', exact: true }),
 	).toBeVisible();
 	await expect(page.getByRole('button', { name: /^Organizing/ }).first()).toBeDisabled();
 	await expect(page.getByTestId('video-collision-review')).toHaveCount(0);
-	expect(state.posts).toEqual([]);
-	expect(JSON.parse((await recovery(page))!)).toMatchObject({ acceptedApplyGeneration: 1 });
-	expect(state.unexpected).toEqual([]);
+	expect(s.posts).toEqual([]);
+	expect(await parsedRec(page)).toMatchObject({ acceptedApplyGeneration: 1 });
+	expect(s.unexpected).toEqual([]);
 });
