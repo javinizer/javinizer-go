@@ -374,3 +374,173 @@ func TestTextScrapeEmptyIDReturnsValidationErrorAndCloses(t *testing.T) {
 	_, statErr := os.Stat(cfg.Database.DSN + "-wal")
 	assert.True(t, os.IsNotExist(statErr), "owned database must close on validation failure")
 }
+
+func TestRun_CacheHit_HashMismatch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		response := map[string]interface{}{
+			"choices": []map[string]interface{}{
+				{
+					"message": map[string]interface{}{
+						"content": json.RawMessage(`["New Translation Title"]`),
+					},
+				},
+			},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(response)
+	}))
+	defer server.Close()
+
+	configContent := `
+config_version: 3
+database:
+  dsn: ":memory:"
+scrapers:
+  priority: ["mock"]
+metadata:
+  translation:
+    enabled: true
+    provider: openai
+    source_language: ja
+    target_language: en
+    fields:
+      title: true
+    openai:
+      model: gpt-4
+      api_key: test-key
+      base_url: ` + server.URL + `
+  priority:
+    id: ["mock"]
+    content_id: ["mock"]
+    title: ["mock"]
+    description: ["mock"]
+matching:
+  extensions: [".mp4"]
+  regex_enabled: false
+`
+	tmpFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(tmpFile, []byte(configContent), 0644))
+
+	cfg, err := config.Load(tmpFile)
+	require.NoError(t, err)
+	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+
+	oldConfig := config.TranslationConfig{
+		Provider:       "openai",
+		TargetLanguage: "en",
+		OpenAI:         config.OpenAITranslationConfig{Model: "gpt-3.5-turbo"},
+	}
+	cachedMovie := &models.Movie{
+		ContentID: "test001",
+		ID:        "TEST-001",
+		Title:     "Cached Title",
+		Translations: []models.MovieTranslation{
+			{
+				Language:     "en",
+				Title:        "Old Translation",
+				SettingsHash: oldConfig.SettingsHash(),
+				SourceName:   "translation-service",
+			},
+		},
+	}
+	require.NoError(t, database.NewMovieRepository(db).Create(context.TODO(), cachedMovie))
+
+	cmd := scrape.NewCommand()
+	deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{
+		DB:              db,
+		ScraperRegistry: scraperutil.NewScraperRegistry(),
+	})
+	require.NoError(t, err)
+	defer func() { _ = deps.Close() }()
+
+	movie, results, err := scrape.Run(context.Background(), cmd, []string{"TEST-001"}, tmpFile, deps)
+	require.NoError(t, err)
+	assert.NotNil(t, movie)
+	assert.Len(t, results, 1)
+	assert.NotEmpty(t, results[0].Source)
+	assert.Len(t, movie.Translations, 1)
+	assert.Equal(t, cfg.Metadata.Translation.SettingsHash(), movie.Translations[0].SettingsHash)
+	assert.Equal(t, "en", movie.Translations[0].Language)
+	assert.Equal(t, "New Translation Title", movie.Translations[0].Title)
+}
+
+func TestRun_CacheHit_HashMatch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	configContent := `
+config_version: 3
+database:
+  dsn: ":memory:"
+scrapers:
+  priority: ["mock"]
+metadata:
+  translation:
+    enabled: true
+    provider: openai
+    source_language: ja
+    target_language: en
+    fields:
+      title: true
+    openai:
+      model: gpt-4
+      api_key: test-key
+  priority:
+    id: ["mock"]
+    content_id: ["mock"]
+    title: ["mock"]
+    description: ["mock"]
+matching:
+  extensions: [".mp4"]
+  regex_enabled: false
+`
+	tmpFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(tmpFile, []byte(configContent), 0644))
+
+	cfg, err := config.Load(tmpFile)
+	require.NoError(t, err)
+	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+
+	matchingHash := cfg.Metadata.Translation.SettingsHash()
+	cachedMovie := &models.Movie{
+		ContentID: "test002",
+		ID:        "TEST-002",
+		Title:     "Cached Title",
+		Translations: []models.MovieTranslation{
+			{
+				Language:     "en",
+				Title:        "Cached Translation",
+				SettingsHash: matchingHash,
+				SourceName:   "translation-service",
+			},
+		},
+	}
+	require.NoError(t, database.NewMovieRepository(db).Create(context.TODO(), cachedMovie))
+
+	cmd := scrape.NewCommand()
+	deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{
+		DB:              db,
+		ScraperRegistry: scraperutil.NewScraperRegistry(),
+	})
+	require.NoError(t, err)
+	defer func() { _ = deps.Close() }()
+
+	movie, results, err := scrape.Run(context.Background(), cmd, []string{"TEST-002"}, tmpFile, deps)
+	require.NoError(t, err)
+	assert.NotNil(t, movie)
+	assert.Len(t, results, 1)
+	assert.NotEmpty(t, results[0].Source)
+	assert.Len(t, movie.Translations, 1)
+	assert.Equal(t, matchingHash, movie.Translations[0].SettingsHash)
+}
