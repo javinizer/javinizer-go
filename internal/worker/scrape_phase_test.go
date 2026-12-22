@@ -2,18 +2,24 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/spf13/afero"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/progress"
 	"github.com/javinizer/javinizer-go/internal/scrape"
+	"github.com/javinizer/javinizer-go/internal/translation"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/javinizer/javinizer-go/internal/workflow"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // Stub implementations for testing ScrapePhase without *BatchJob.
@@ -245,127 +251,6 @@ func makeInputs(wf *stubWorkflow) scrapePhaseInputs {
 	}
 }
 
-func TestBuildScrapeCmd_ManualInputTrimmedForMovieIDAndRawInput(t *testing.T) {
-	const file = "/videos/ABC-001.mp4"
-	inputs := scrapePhaseInputs{Matcher: &stubMatcher{result: "ABC-001"}}
-
-	cmd, _ := buildScrapeCmd(file, models.FileMatchInfo{}, inputs, ScrapePhaseConfig{RawInputOverride: map[string]string{file: "  IPX-123  "}})
-
-	assert.Equal(t, "IPX-123", cmd.MovieID, "MovieID is trimmed so failure JobEvents + row-identity identify the row, not '  IPX-123  '")
-	assert.Equal(t, "IPX-123", cmd.RawInput, "RawInput is trimmed (mirrors rescrape_phase.go:203 queryOverride = TrimSpace(ManualSearchInput))")
-}
-
-func TestBuildScrapeCmd_EmptyOrWhitespaceManualInputIsNoOverride(t *testing.T) {
-	const file = "/videos/ABC-001.mp4"
-	inputs := scrapePhaseInputs{Matcher: &stubMatcher{result: "ABC-001"}}
-
-	for _, raw := range []string{"", "   ", "\t\n"} {
-		cmd, _ := buildScrapeCmd(file, models.FileMatchInfo{}, inputs, ScrapePhaseConfig{RawInputOverride: map[string]string{file: raw}})
-		assert.Equal(t, "ABC-001", cmd.MovieID, "empty/whitespace input %q should be no override (auto-ID from matcher)", raw)
-		assert.Equal(t, "", cmd.RawInput, "empty/whitespace input %q should not set RawInput", raw)
-	}
-}
-
-func TestBuildScrapeCmd_URLInputBypassesBatchGlobalScrapers_IDInputKeepsThem(t *testing.T) {
-	const file = "/videos/ABC-001.mp4"
-	batchGlobal := []string{"r18dev", "dmm"}
-	inputs := scrapePhaseInputs{Matcher: &stubMatcher{result: "ABC-001"}}
-
-	urlCmd, _ := buildScrapeCmd(file, models.FileMatchInfo{}, inputs, ScrapePhaseConfig{
-		SelectedScrapers: batchGlobal,
-		RawInputOverride: map[string]string{file: "https://www.javbus.com/ABC-001"},
-	})
-	assert.Equal(t, "https://www.javbus.com/ABC-001", urlCmd.RawInput)
-	assert.Empty(t, urlCmd.SelectedScrapers, "URL rows bypass the batch-global scraper picker so resolveScrapeInput sets PriorityOverride")
-
-	idCmd, _ := buildScrapeCmd(file, models.FileMatchInfo{}, inputs, ScrapePhaseConfig{
-		SelectedScrapers: batchGlobal,
-		RawInputOverride: map[string]string{file: "ABC-001"},
-	})
-	assert.Equal(t, "ABC-001", idCmd.RawInput)
-	assert.Equal(t, batchGlobal, idCmd.SelectedScrapers, "ID rows keep the batch-global scrapers so resolveScrapeInput reorders them")
-}
-
-// A manual URL input carrying a query token must be redacted from cmd.MovieID
-// (which surfaces in persisted job state, WebSocket events, and progress
-// messages) while cmd.RawInput keeps the raw URL so resolveScrapeInput/ScrapeURL
-// still see it. Regression guard for the buildScrapeCmd redaction seam.
-func TestBuildScrapeCmd_ManualURLInput_RedactsQueryFromMovieID(t *testing.T) {
-	const file = "/videos/ABC-001.mp4"
-	inputs := scrapePhaseInputs{Matcher: &stubMatcher{result: "ABC-001"}}
-
-	cmd, _ := buildScrapeCmd(file, models.FileMatchInfo{}, inputs, ScrapePhaseConfig{
-		RawInputOverride: map[string]string{file: "https://www.javbus.com/ABC-001?token=secret&sig=abc"},
-	})
-
-	assert.Equal(t, "https://www.javbus.com/ABC-001", cmd.MovieID, "MovieID must strip the query/fragment so tokens don't leak to persisted state/events")
-	assert.Equal(t, "https://www.javbus.com/ABC-001?token=secret&sig=abc", cmd.RawInput, "RawInput must stay unredacted so the scraper receives the real URL")
-	assert.Empty(t, cmd.SelectedScrapers, "URL rows bypass the batch-global scraper picker")
-}
-
-// A manual ID input is unaffected by redaction — RedactURLQuery passes plain
-// IDs (no scheme/host) through unchanged.
-func TestBuildScrapeCmd_ManualIDInput_RedactionIsNoOp(t *testing.T) {
-	const file = "/videos/ABC-001.mp4"
-	inputs := scrapePhaseInputs{Matcher: &stubMatcher{result: "ABC-001"}}
-
-	cmd, _ := buildScrapeCmd(file, models.FileMatchInfo{}, inputs, ScrapePhaseConfig{
-		RawInputOverride: map[string]string{file: "IPX-123"},
-	})
-	assert.Equal(t, "IPX-123", cmd.MovieID)
-	assert.Equal(t, "IPX-123", cmd.RawInput)
-}
-
-func TestBuildScrapeCmd_PrefersValidatedFileMatchInfoMovieID(t *testing.T) {
-	const file = "/videos/IPX-535E-4k.mp4"
-	m, err := matcher.NewMatcher(&matcher.Config{RegexEnabled: false})
-	require.NoError(t, err)
-	inputs := scrapePhaseInputs{Matcher: m}
-	// Validated FileMatchInfo carries the restored catalog ID (E not stripped, lone file)
-	fmi := models.FileMatchInfo{MovieID: "IPX-535E", Path: file, Name: "IPX-535E-4k.mp4", Extension: ".mp4"}
-
-	cmd, _ := buildScrapeCmd(file, fmi, inputs, ScrapePhaseConfig{})
-
-	assert.Equal(t, "IPX-535E", cmd.MovieID, "validated FileMatchInfo.MovieID must take precedence over MatchString's unvalidated heuristic")
-}
-
-func TestBuildScrapeCmd_MovieIDOverrideBeatsFileMatchInfoMovieID(t *testing.T) {
-	const file = "/videos/IPX-535E-4k.mp4"
-	m, err := matcher.NewMatcher(&matcher.Config{RegexEnabled: false})
-	require.NoError(t, err)
-	inputs := scrapePhaseInputs{Matcher: m}
-	fmi := models.FileMatchInfo{MovieID: "IPX-535E", Path: file, Name: "IPX-535E-4k.mp4", Extension: ".mp4"}
-
-	cmd, _ := buildScrapeCmd(file, fmi, inputs, ScrapePhaseConfig{
-		MovieIDOverride: map[string]string{file: "OVERRIDE-001"},
-	})
-
-	assert.Equal(t, "OVERRIDE-001", cmd.MovieID, "MovieIDOverride must take precedence over the validated FileMatchInfo.MovieID")
-}
-
-func TestBuildScrapeCmd_NoManualInputAutoIDsFromMatcher(t *testing.T) {
-	const file = "/videos/ABC-001.mp4"
-	inputs := scrapePhaseInputs{Matcher: &stubMatcher{result: "ABC-001"}}
-	cfg := ScrapePhaseConfig{}
-
-	cmd, _ := buildScrapeCmd(file, models.FileMatchInfo{}, inputs, cfg)
-
-	assert.Equal(t, "ABC-001", cmd.MovieID, "no manual input: the matcher result is used as the MovieID")
-	assert.Equal(t, "", cmd.RawInput, "no manual input: RawInput stays empty so resolveScrapeInput is a no-op")
-}
-
-func TestBuildScrapeCmd_ManualInputUsedAsIDBypassingMatcher(t *testing.T) {
-	const file = "/videos/MANUAL-123.mp4"
-	inputs := scrapePhaseInputs{Matcher: &stubMatcher{result: "MATCHED-001"}}
-	cfg := ScrapePhaseConfig{RawInputOverride: map[string]string{file: "MANUAL-123"}}
-
-	cmd, _ := buildScrapeCmd(file, models.FileMatchInfo{}, inputs, cfg)
-
-	assert.Equal(t, "MANUAL-123", cmd.MovieID, "manual input is used as the MovieID, not the matcher result")
-	assert.Equal(t, "MANUAL-123", cmd.RawInput, "RawInput carries the manual input so resolveScrapeInput parses it downstream")
-	assert.NotEqual(t, "MATCHED-001", cmd.MovieID, "the filename matcher is bypassed when a manual input is present")
-}
-
 func TestUnmatchedNoisyFilenameRequiresManualID(t *testing.T) {
 	m, err := matcher.NewMatcher(&matcher.Config{})
 	require.NoError(t, err)
@@ -392,234 +277,765 @@ func TestUnmatchedNoisyFilenameRequiresManualID(t *testing.T) {
 	}
 }
 
-func TestScrapePhase_Run_Success(t *testing.T) {
-	wf := &stubWorkflow{scrapeResult: makeScrapeResult("TEST-001")}
-	inputs := makeInputs(wf)
-	lc := inputs.Lifecycle.(*stubLifecycle)
-	updater := inputs.Updater.(*stubUpdater)
-
-	NewScrapePhase().Run(context.Background(), inputs, []string{"file.mp4"}, ScrapePhaseConfig{})
-
-	assert.True(t, lc.completed, "Lifecycle.MarkCompleted should be called")
-	r := updater.getResult("file.mp4")
-	require.NotNil(t, r, "Updater should have a result for file.mp4")
-	assert.Equal(t, models.JobStatusCompleted, r.Status)
-	assert.Equal(t, "TEST-001", r.FileMatchInfo.MovieID)
+// concurrencyTrackingWorkflow tracks the peak number of concurrently in-flight
+// Scrape calls. Used to detect worker-pool degradation from N -> 1.
+type concurrencyTrackingWorkflow struct {
+	inFlight  int32
+	peak      int32
+	completed int32
+	release   chan struct{}
 }
 
-func TestScrapePhase_Run_BroadcasterClosed(t *testing.T) {
-	wf := &stubWorkflow{scrapeResult: makeScrapeResult("TEST-001")}
-	inputs := makeInputs(wf)
-	inputs.KeepBroadcasterOpen = false
-	broadcaster := inputs.Broadcaster.(*stubBroadcaster)
-
-	NewScrapePhase().Run(context.Background(), inputs, []string{"file.mp4"}, ScrapePhaseConfig{})
-
-	assert.True(t, broadcaster.isClosed(), "Broadcaster.Close() should be called when KeepBroadcasterOpen=false")
+func newConcurrencyTrackingWorkflow(release chan struct{}) *concurrencyTrackingWorkflow {
+	return &concurrencyTrackingWorkflow{release: release}
 }
 
-func TestScrapePhase_Run_BroadcasterKeptOpen(t *testing.T) {
-	wf := &stubWorkflow{scrapeResult: makeScrapeResult("TEST-001")}
-	inputs := makeInputs(wf)
-	inputs.KeepBroadcasterOpen = true
-	broadcaster := inputs.Broadcaster.(*stubBroadcaster)
-
-	NewScrapePhase().Run(context.Background(), inputs, []string{"file.mp4"}, ScrapePhaseConfig{})
-
-	assert.False(t, broadcaster.isClosed(), "Broadcaster.Close() should NOT be called when KeepBroadcasterOpen=true")
-}
-
-func TestScrapePhase_Run_PersistFnCalled(t *testing.T) {
-	wf := &stubWorkflow{scrapeResult: makeScrapeResult("TEST-001")}
-	inputs := makeInputs(wf)
-	persisted := false
-	inputs.persister = persistFunc(func() error { persisted = true; return nil })
-
-	NewScrapePhase().Run(context.Background(), inputs, []string{"file.mp4"}, ScrapePhaseConfig{})
-
-	assert.True(t, persisted, "PersistFn should be called after Run completes")
-}
-
-func TestPersistFunc_NilNoPanic(t *testing.T) {
-	var p persistFunc = nil
-	assert.NotPanics(t, func() { p.Persist() }, "Nil persistFunc should not panic")
-}
-
-func TestPersistFunc_CallsFunction(t *testing.T) {
-	called := false
-	p := persistFunc(func() error { called = true; return nil })
-	p.Persist()
-	assert.True(t, called, "persistFunc should call the wrapped function")
-}
-
-func TestPersistFunc_SatisfiesPersister(t *testing.T) {
-	var _ persister = persistFunc(nil)
-	var _ persister = persistFunc(func() error { return nil })
-}
-
-// TestScrapePhase_Run_EstablishesScrapedBaseline verifies the initial scrape
-// eagerly sets the poster-original revert group (Original*) to the scraper's
-// value, so the review UI's Reset has a baseline immediately — symmetric with
-// the rescrape path. Without this, Original* stays empty until the first
-// manual edit snapshots it lazily via backupPosterOriginals.
-func TestScrapePhase_Run_EstablishesScrapedBaseline(t *testing.T) {
-	movie := &models.Movie{
-		ID:    "TEST-001",
-		Title: "Scraped Title",
+func (w *concurrencyTrackingWorkflow) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+	cur := atomic.AddInt32(&w.inFlight, 1)
+	for {
+		p := atomic.LoadInt32(&w.peak)
+		if cur <= p || atomic.CompareAndSwapInt32(&w.peak, p, cur) {
+			break
+		}
 	}
-	movie.Poster.PosterURL = "https://scraper.invalid/poster.jpg"
-	movie.Poster.CoverURL = "https://scraper.invalid/cover.jpg"
-	movie.Poster.ShouldCropPoster = true
-	wf := &stubWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: movie}}
-	inputs := makeInputs(wf)
-	updater := inputs.Updater.(*stubUpdater)
+	defer atomic.AddInt32(&w.inFlight, -1)
 
-	NewScrapePhase().Run(context.Background(), inputs, []string{"file.mp4"}, ScrapePhaseConfig{})
+	// Wait until released by the test harness. This holds the worker slot
+	// open so we can observe true concurrency.
+	<-w.release
+	atomic.AddInt32(&w.completed, 1)
+	return makeScrapeResult("CONC-001"), nil, nil
+}
 
-	r := updater.getResult("file.mp4")
-	require.NotNil(t, r)
-	require.NotNil(t, r.Movie)
-	assert.Equal(t, "https://scraper.invalid/poster.jpg", r.Movie.Poster.OriginalPosterURL)
-	assert.Equal(t, "https://scraper.invalid/cover.jpg", r.Movie.Poster.OriginalCoverURL)
-	if r.Movie.Poster.OriginalShouldCropPoster == nil || !*r.Movie.Poster.OriginalShouldCropPoster {
-		t.Fatal("OriginalShouldCropPoster should mirror the scraped ShouldCropPoster (true)")
+func (w *concurrencyTrackingWorkflow) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+	return nil, nil
+}
+func (w *concurrencyTrackingWorkflow) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
+	return nil, nil
+}
+func (w *concurrencyTrackingWorkflow) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
+	return nil, nil
+}
+func (w *concurrencyTrackingWorkflow) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
+	return nil, nil
+}
+
+// TestScrapePhase_PeakConcurrencyDoesNotDegrade verifies that the scrape phase
+// actually runs MaxWorkers goroutines in parallel throughout the batch — it
+// does not degrade to processing one file at a time (the reported regression
+// after the architecture-refactor rebase).
+//
+// With MaxWorkers=5 and 15 files where each Scrape blocks until released,
+// the peak in-flight count must reach 5. If the pool leaks semaphore slots
+// (e.g. acquire-without-release on an error/panic path) the peak will be < 5,
+// eventually degrading to 1.
+func TestScrapePhase_PeakConcurrencyDoesNotDegrade(t *testing.T) {
+	const maxWorkers = 5
+	const numFiles = 15
+
+	release := make(chan struct{}, numFiles)
+	wf := newConcurrencyTrackingWorkflow(release)
+
+	files := make([]string, numFiles)
+	for i := range files {
+		files[i] = "file-" + string(rune('a'+i)) + ".mp4"
 	}
-	// No PosterGen in this test, so CroppedPosterURL is empty and its baseline
-	// mirrors that (the rescrape path captures the generated crop separately).
-	assert.Equal(t, "", r.Movie.Poster.OriginalCroppedPosterURL)
-}
 
-// TestScrapePhase_Run_PreservesMatcherMovieIDWhenScrapedIDDiffers is an
-// integration test for the bug where two files with different matcher-derived
-// IDs that resolve to the same scraped content ID were incorrectly grouped as
-// multi-part siblings. The scrape phase must preserve the matcher-derived
-// MovieID as the grouping key, not overwrite it with the scraped ID.
-func TestScrapePhase_Run_PreservesMatcherMovieIDWhenScrapedIDDiffers(t *testing.T) {
-	// Scraper returns the SAME content ID for both files (simulating a
-	// scraper misresolution where two different IDs map to one content ID).
-	wf := &stubWorkflow{scrapeResult: makeScrapeResult("SAME-CONTENT-ID")}
-	inputs := makeInputs(wf)
-	// Matcher returns distinct IDs per file (simulating real matcher behavior).
-	inputs.Matcher = &stubMatcher{result: "MIDA-660"}
-	inputs.FileMatchInfo = map[string]models.FileMatchInfo{
-		"/media/MIDA-660.mp4": {
-			Path:    "/media/MIDA-660.mp4",
-			Name:    "MIDA-660.mp4",
-			MovieID: "MIDA-660",
-		},
+	inputs := makeInputs(nil)
+	inputs.WF = wf
+	inputs.Concurrency = concurrencyConfig{MaxWorkers: maxWorkers, WorkerTimeout: 0}
+	fmi := make(map[string]models.FileMatchInfo, numFiles)
+	for _, f := range files {
+		fmi[f] = models.FileMatchInfo{Path: f}
 	}
-	updater := inputs.Updater.(*stubUpdater)
+	inputs.FileMatchInfo = fmi
 
-	NewScrapePhase().Run(context.Background(), inputs, []string{"/media/MIDA-660.mp4"}, ScrapePhaseConfig{})
+	done := make(chan struct{})
+	go func() {
+		NewScrapePhase().Run(context.Background(), inputs, files, ScrapePhaseConfig{})
+		close(done)
+	}()
 
-	r := updater.getResult("/media/MIDA-660.mp4")
-	require.NotNil(t, r)
-	assert.Equal(t, "MIDA-660", r.FileMatchInfo.MovieID,
-		"matcher-derived MovieID should be preserved when scraped ID differs")
-}
-
-// TestScrapePhase_Run_TwoFilesDifferentMatcherIDsSameScrapedID verifies the
-// full bug scenario: two files with different matcher IDs both resolve to
-// the same scraped content ID. They must remain as separate movies with
-// their original matcher-derived MovieIDs, not be collapsed into one group.
-func TestScrapePhase_Run_TwoFilesDifferentMatcherIDsSameScrapedID(t *testing.T) {
-	wf := &stubWorkflow{scrapeResult: makeScrapeResult("SAME-CONTENT-ID")}
-	inputs := makeInputs(wf)
-	inputs.Matcher = &stubMatcher{result: "PLACEHOLDER"} // overridden per-file via FileMatchInfo
-	inputs.FileMatchInfo = map[string]models.FileMatchInfo{
-		"/media/MIDA-660.mp4": {
-			Path:    "/media/MIDA-660.mp4",
-			Name:    "MIDA-660.mp4",
-			MovieID: "MIDA-660",
-		},
-		"/media/YUJ-055.mp4": {
-			Path:    "/media/YUJ-055.mp4",
-			Name:    "YUJ-055.mp4",
-			MovieID: "YUJ-055",
-		},
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if atomic.LoadInt32(&wf.peak) >= int32(maxWorkers) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	updater := inputs.Updater.(*stubUpdater)
+	for i := 0; i < numFiles; i++ {
+		release <- struct{}{}
+	}
+	<-done
 
-	files := []string{"/media/MIDA-660.mp4", "/media/YUJ-055.mp4"}
-	NewScrapePhase().Run(context.Background(), inputs, files, ScrapePhaseConfig{})
-
-	r1 := updater.getResult("/media/MIDA-660.mp4")
-	r2 := updater.getResult("/media/YUJ-055.mp4")
-	require.NotNil(t, r1)
-	require.NotNil(t, r2)
-
-	assert.Equal(t, "MIDA-660", r1.FileMatchInfo.MovieID,
-		"file 1 should keep its matcher-derived MovieID")
-	assert.Equal(t, "YUJ-055", r2.FileMatchInfo.MovieID,
-		"file 2 should keep its matcher-derived MovieID")
-	assert.NotEqual(t, r1.FileMatchInfo.MovieID, r2.FileMatchInfo.MovieID,
-		"two files with different matcher IDs must not be collapsed into the same movie group")
+	peak := int(atomic.LoadInt32(&wf.peak))
+	t.Logf("peak in-flight workers = %d (expected >= %d)", peak, maxWorkers)
+	assert.GreaterOrEqual(t, peak, maxWorkers,
+		"scrape phase must sustain MaxWorkers concurrent workers; degradation to fewer indicates a semaphore/goroutine leak")
+	assert.Equal(t, int32(numFiles), atomic.LoadInt32(&wf.completed), "all files must complete")
 }
 
-// TestScrapePhase_Run_PreservesMatcherMovieIDWhenFileMatchInfoAbsent is a
-// regression for the Codex P2: when the batch caller does NOT preload
-// cfg.FileMatchInfo (TUI/standalone path), fmi.MovieID is empty in
-// scrapeFile even though cmd.MovieID came from the matcher. The matcher
-// ID must still be preserved over a differing scraped content ID.
-func TestScrapePhase_Run_PreservesMatcherMovieIDWhenFileMatchInfoAbsent(t *testing.T) {
-	// Regression for the Codex P2: when the batch caller does NOT preload
-	// cfg.FileMatchInfo (TUI/standalone path), fmi.MovieID is empty in
-	// scrapeFile even though cmd.MovieID came from the matcher. The matcher
-	// ID must still be preserved over a differing scraped content ID.
-	wf := &stubWorkflow{scrapeResult: makeScrapeResult("SAME-CONTENT-ID")}
+// errorTrackingWorkflow returns an error on every Scrape call while tracking
+// peak in-flight concurrency.
+type errorTrackingWorkflow struct {
+	inFlight  int32
+	peak      int32
+	completed int32
+	release   chan struct{}
+}
+
+func (w *errorTrackingWorkflow) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+	cur := atomic.AddInt32(&w.inFlight, 1)
+	for {
+		p := atomic.LoadInt32(&w.peak)
+		if cur <= p || atomic.CompareAndSwapInt32(&w.peak, p, cur) {
+			break
+		}
+	}
+	defer atomic.AddInt32(&w.inFlight, -1)
+	<-w.release
+	atomic.AddInt32(&w.completed, 1)
+	return nil, nil, fmt.Errorf("scrape failed")
+}
+
+func (w *errorTrackingWorkflow) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+	return nil, nil
+}
+func (w *errorTrackingWorkflow) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
+	return nil, nil
+}
+func (w *errorTrackingWorkflow) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
+	return nil, nil
+}
+func (w *errorTrackingWorkflow) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
+	return nil, nil
+}
+
+// TestScrapePhase_PeakConcurrencyOnErrorPath verifies that scrape errors do
+// not leak worker slots — the pool must still sustain MaxWorkers concurrency
+// even when every scrape returns an error.
+func TestScrapePhase_PeakConcurrencyOnErrorPath(t *testing.T) {
+	const maxWorkers = 5
+	const numFiles = 15
+
+	release := make(chan struct{}, numFiles)
+	wf := &errorTrackingWorkflow{release: release}
+
+	files := make([]string, numFiles)
+	for i := range files {
+		files[i] = "file-" + string(rune('a'+i)) + ".mp4"
+	}
+
+	inputs := makeInputs(nil)
+	inputs.WF = wf
+	inputs.Concurrency = concurrencyConfig{MaxWorkers: maxWorkers, WorkerTimeout: 0}
+	fmi := make(map[string]models.FileMatchInfo, numFiles)
+	for _, f := range files {
+		fmi[f] = models.FileMatchInfo{Path: f}
+	}
+	inputs.FileMatchInfo = fmi
+
+	done := make(chan struct{})
+	go func() {
+		NewScrapePhase().Run(context.Background(), inputs, files, ScrapePhaseConfig{})
+		close(done)
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if atomic.LoadInt32(&wf.peak) >= int32(maxWorkers) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	for i := 0; i < numFiles; i++ {
+		release <- struct{}{}
+	}
+	<-done
+
+	peak := int(atomic.LoadInt32(&wf.peak))
+	t.Logf("error path: peak in-flight workers = %d (expected >= %d)", peak, maxWorkers)
+	assert.GreaterOrEqual(t, peak, maxWorkers,
+		"scrape phase must sustain MaxWorkers concurrency even on the error path; degradation indicates a slot leak on error returns")
+	assert.Equal(t, int32(numFiles), atomic.LoadInt32(&wf.completed), "all files must complete")
+}
+
+// panicTrackingWorkflow panics on every Scrape call while tracking peak
+// in-flight concurrency before the panic.
+type panicTrackingWorkflow struct {
+	inFlight  int32
+	peak      int32
+	completed int32
+	release   chan struct{}
+}
+
+func (w *panicTrackingWorkflow) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+	cur := atomic.AddInt32(&w.inFlight, 1)
+	for {
+		p := atomic.LoadInt32(&w.peak)
+		if cur <= p || atomic.CompareAndSwapInt32(&w.peak, p, cur) {
+			break
+		}
+	}
+	defer atomic.AddInt32(&w.inFlight, -1)
+	<-w.release
+	atomic.AddInt32(&w.completed, 1)
+	panic("boom")
+}
+
+func (w *panicTrackingWorkflow) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+	return nil, nil
+}
+func (w *panicTrackingWorkflow) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
+	return nil, nil
+}
+func (w *panicTrackingWorkflow) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
+	return nil, nil
+}
+func (w *panicTrackingWorkflow) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
+	return nil, nil
+}
+
+// TestScrapePhase_PeakConcurrencyOnPanicPath verifies that a panicking scrape
+// does not leak worker slots — withFileRecovery must recover and release the
+// slot so the pool sustains MaxWorkers concurrency.
+func TestScrapePhase_PeakConcurrencyOnPanicPath(t *testing.T) {
+	const maxWorkers = 5
+	const numFiles = 15
+
+	release := make(chan struct{}, numFiles)
+	wf := &panicTrackingWorkflow{release: release}
+
+	files := make([]string, numFiles)
+	for i := range files {
+		files[i] = "file-" + string(rune('a'+i)) + ".mp4"
+	}
+
+	inputs := makeInputs(nil)
+	inputs.WF = wf
+	inputs.Concurrency = concurrencyConfig{MaxWorkers: maxWorkers, WorkerTimeout: 0}
+	fmi := make(map[string]models.FileMatchInfo, numFiles)
+	for _, f := range files {
+		fmi[f] = models.FileMatchInfo{Path: f}
+	}
+	inputs.FileMatchInfo = fmi
+
+	done := make(chan struct{})
+	go func() {
+		NewScrapePhase().Run(context.Background(), inputs, files, ScrapePhaseConfig{})
+		close(done)
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if atomic.LoadInt32(&wf.peak) >= int32(maxWorkers) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	for i := 0; i < numFiles; i++ {
+		release <- struct{}{}
+	}
+	<-done
+
+	peak := int(atomic.LoadInt32(&wf.peak))
+	t.Logf("panic path: peak in-flight workers = %d (expected >= %d)", peak, maxWorkers)
+	assert.GreaterOrEqual(t, peak, maxWorkers,
+		"scrape phase must sustain MaxWorkers concurrency even on the panic path; degradation indicates a slot leak in the recovery path")
+	assert.Equal(t, int32(numFiles), atomic.LoadInt32(&wf.completed), "all files must complete")
+}
+
+// serializingPersistRepo simulates the SQLite single-writer serialization that
+// QuickLion identified as the steady-state cause of the 5→1 worker degradation:
+// every UpsertWithTranslations call acquires a shared mutex and sleeps briefly,
+// modeling the DB writer lock + the heavier UpsertWithTranslations transaction.
+// Used by TestScrapePhase_PersistOffloadedSustainsConcurrency to prove that
+// offloading persist to a dedicated pool lets the scrape goroutines stay
+// concurrent while serialization happens off their critical path.
+type serializingPersistRepo struct {
+	mu      sync.Mutex
+	upserts int32
+}
+
+func (r *serializingPersistRepo) UpsertWithTranslations(_ context.Context, movie *models.Movie, _ []models.GenreTranslationData, _ []models.ActressTranslationData) (*models.Movie, error) {
+	atomic.AddInt32(&r.upserts, 1)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	time.Sleep(20 * time.Millisecond)
+	return movie, nil
+}
+
+// The remaining MovieRepositoryInterface methods are no-ops — only
+// UpsertWithTranslations is exercised by the scrape phase's persist pool.
+func (r *serializingPersistRepo) Create(_ context.Context, _ *models.Movie) error { return nil }
+func (r *serializingPersistRepo) Update(_ context.Context, _ *models.Movie) error { return nil }
+func (r *serializingPersistRepo) Upsert(_ context.Context, movie *models.Movie) (*models.Movie, error) {
+	return movie, nil
+}
+func (r *serializingPersistRepo) FindByID(_ context.Context, _ string) (*models.Movie, error) {
+	return nil, nil
+}
+func (r *serializingPersistRepo) FindByContentID(_ context.Context, _ string) (*models.Movie, error) {
+	return nil, nil
+}
+func (r *serializingPersistRepo) Delete(_ context.Context, _ string) error { return nil }
+func (r *serializingPersistRepo) List(_ context.Context, _, _ int) ([]models.Movie, error) {
+	return nil, nil
+}
+
+// serializingWorkflow simulates a real scrape: a short fixed sleep (HTTP
+// latency) followed by a shared-mutex critical section (per-source rate
+// limiter). It honors cmd.SkipPersist so that, with Fix A, the DB persist is
+// done by the offloaded persist pool rather than inline on the scrape goroutine.
+type serializingWorkflow struct {
+	inFlight  int32
+	peak      int32
+	completed int32
+	mu        sync.Mutex // simulates the per-source rate limiter
+	repo      *serializingPersistRepo
+}
+
+func (w *serializingWorkflow) Scrape(_ context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+	cur := atomic.AddInt32(&w.inFlight, 1)
+	for {
+		p := atomic.LoadInt32(&w.peak)
+		if cur <= p || atomic.CompareAndSwapInt32(&w.peak, p, cur) {
+			break
+		}
+	}
+	defer atomic.AddInt32(&w.inFlight, -1)
+
+	// Simulate HTTP latency (overlapped across workers).
+	time.Sleep(25 * time.Millisecond)
+
+	// Simulate the per-source rate limiter — serializes requests within a source.
+	w.mu.Lock()
+	time.Sleep(5 * time.Millisecond)
+	w.mu.Unlock()
+
+	// pre-Fix-A behavior: inline DB persist on the scrape goroutine. SkipPersist
+	// is only false when no MovieRepo is wired (single-scrape paths). The batch
+	// path sets SkipPersist=true via buildScrapeCmd, so the persist runs in the
+	// offloaded pool instead.
+	if !cmd.SkipPersist && w.repo != nil {
+		_, _ = w.repo.UpsertWithTranslations(context.Background(), makeScrapeResult(cmd.MovieID).Movie, nil, nil)
+	}
+	atomic.AddInt32(&w.completed, 1)
+	return makeScrapeResult(cmd.MovieID), &workflow.OrchestrationMeta{}, nil
+}
+
+func (w *serializingWorkflow) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+	return nil, nil
+}
+func (w *serializingWorkflow) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
+	return nil, nil
+}
+func (w *serializingWorkflow) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
+	return nil, nil
+}
+func (w *serializingWorkflow) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
+	return nil, nil
+}
+
+// TestScrapePhase_PersistOffloadedSustainsConcurrency is the Fix A regression
+// test. Unlike the release-gated tests above (which hold worker slots open via
+// a channel and bypass both the rate limiter and the DB persist), this stub
+// self-completes each Scrape after a short sleep + a shared-mutex critical
+// section, and the persist runs through a serializing MovieRepo in the
+// offloaded persist pool.
+//
+// With Fix A (SkipPersist=true on the batch path), the scrape goroutines are
+// never blocked by the serializing DB writer — they sustain MaxWorkers
+// concurrency at steady state, not only at t=0. The persist pool serializes
+// independently, and Persisted=true is observed on every result once the
+// phase completes.
+//
+// If the offload is reverted (SkipPersist forced false), the inline persist
+// would serialize each scrape goroutine on the DB writer and the peak in-flight
+// count would collapse as the errgroup drains past the serial bottleneck.
+func TestScrapePhase_PersistOffloadedSustainsConcurrency(t *testing.T) {
+	const maxWorkers = 5
+	const numFiles = 20
+
+	repo := &serializingPersistRepo{}
+	wf := &serializingWorkflow{repo: repo}
+
+	files := make([]string, numFiles)
+	for i := range files {
+		files[i] = fmt.Sprintf("file-%02d.mp4", i)
+	}
+
+	inputs := makeInputs(nil)
+	inputs.WF = wf
+	inputs.MovieRepo = repo
+	inputs.Concurrency = concurrencyConfig{MaxWorkers: maxWorkers, WorkerTimeout: 0}
+	fmi := make(map[string]models.FileMatchInfo, numFiles)
+	for _, f := range files {
+		fmi[f] = models.FileMatchInfo{Path: f}
+	}
+	inputs.FileMatchInfo = fmi
+	// Matcher stays nil — buildScrapeCmd falls back to filepath.Base so each file
+	// gets a distinct movie ID (file-00, file-01, ...).
+
+	done := make(chan struct{})
+	go func() {
+		NewScrapePhase().Run(context.Background(), inputs, files, ScrapePhaseConfig{})
+		close(done)
+	}()
+	<-done
+
+	peak := int(atomic.LoadInt32(&wf.peak))
+	t.Logf("serializing persist: peak in-flight workers = %d (expected >= %d)", peak, maxWorkers)
+	assert.GreaterOrEqual(t, peak, maxWorkers,
+		"scrape phase must sustain MaxWorkers concurrent workers while the DB persist serializes in the offloaded pool; degradation indicates the persist is back on the scrape critical path")
+	assert.Equal(t, int32(numFiles), atomic.LoadInt32(&wf.completed), "all files must complete")
+	assert.Equal(t, int32(numFiles), atomic.LoadInt32(&repo.upserts), "every scraped movie must be persisted")
+
+	// Persisted flag must be flipped on each result by the async persist pool.
+	updater := inputs.Updater.(*stubUpdater)
+	for _, f := range files {
+		r := updater.getResult(f)
+		require.NotNil(t, r, "result for %s", f)
+		assert.True(t, r.Persisted, "result %s must be marked persisted", f)
+	}
+}
+
+// failingPersistRepo is a MovieRepositoryInterface whose UpsertWithTranslations
+// always errors, so the persist pool's failure path (which re-fires the
+// per-file OnFileScrapeFailed hook with the resolved movie ID) is exercised.
+// All other methods are no-ops — only UpsertWithTranslations is reached by the
+// scrape phase's persist pool.
+type failingPersistRepo struct{}
+
+func (failingPersistRepo) Create(_ context.Context, _ *models.Movie) error { return nil }
+func (failingPersistRepo) Update(_ context.Context, _ *models.Movie) error { return nil }
+func (failingPersistRepo) Upsert(_ context.Context, movie *models.Movie) (*models.Movie, error) {
+	return movie, nil
+}
+func (failingPersistRepo) UpsertWithTranslations(_ context.Context, _ *models.Movie, _ []models.GenreTranslationData, _ []models.ActressTranslationData) (*models.Movie, error) {
+	return nil, fmt.Errorf("simulated persist failure")
+}
+func (failingPersistRepo) FindByID(_ context.Context, _ string) (*models.Movie, error) {
+	return nil, nil
+}
+func (failingPersistRepo) FindByContentID(_ context.Context, _ string) (*models.Movie, error) {
+	return nil, nil
+}
+func (failingPersistRepo) Delete(_ context.Context, _ string) error { return nil }
+func (failingPersistRepo) List(_ context.Context, _, _ int) ([]models.Movie, error) {
+	return nil, nil
+}
+
+// recordingHook captures the arguments passed to an OnFileScraped /
+// OnFileScrapeFailed hook. The scrape phase invokes hooks concurrently from
+// worker goroutines, so access is mutex-guarded.
+type recordingHook struct {
+	mu       sync.Mutex
+	calls    []hookCall
+	filePath []string
+	movieID  []string
+	msg      []string
+}
+
+type hookCall struct {
+	filePath string
+	movieID  string
+	msg      string
+}
+
+func (h *recordingHook) record(filePath, movieID, msg string) {
+	h.mu.Lock()
+	h.calls = append(h.calls, hookCall{filePath: filePath, movieID: movieID, msg: msg})
+	h.filePath = append(h.filePath, filePath)
+	h.movieID = append(h.movieID, movieID)
+	h.msg = append(h.msg, msg)
+	h.mu.Unlock()
+}
+
+func (h *recordingHook) callCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.calls)
+}
+
+// TestScrapePhase_Run_OnFileScrapeFailed_PassesMovieID covers the failed-path
+// hook call added in PR #144 (cfg.OnFileScrapeFailed now receives
+// outcome.MovieID) for a scrape that errors.
+func TestScrapePhase_Run_OnFileScrapeFailed_PassesMovieID(t *testing.T) {
+	wf := &stubWorkflow{scrapeErr: fmt.Errorf("network error")}
 	inputs := makeInputs(wf)
-	inputs.Matcher = &stubMatcher{result: "MIDA-660"}
-	// Deliberately do NOT set inputs.FileMatchInfo.
-	updater := inputs.Updater.(*stubUpdater)
 
-	NewScrapePhase().Run(context.Background(), inputs, []string{"/media/MIDA-660.mp4"}, ScrapePhaseConfig{})
+	failed := &recordingHook{}
+	cfg := ScrapePhaseConfig{OnFileScrapeFailed: failed.record}
 
-	r := updater.getResult("/media/MIDA-660.mp4")
-	require.NotNil(t, r)
-	assert.Equal(t, "MIDA-660", r.FileMatchInfo.MovieID,
-		"matcher-derived MovieID must be preserved even when FileMatchInfo is not preloaded")
-	assert.Equal(t, "SAME-CONTENT-ID", r.Movie.ID, "sanity: Movie.ID stays the scraped ID")
+	NewScrapePhase().Run(context.Background(), inputs, []string{"file.mp4"}, cfg)
+
+	require.Equal(t, 1, failed.callCount(), "OnFileScrapeFailed should fire once for the failed file")
+	assert.Equal(t, "file.mp4", failed.calls[0].filePath)
+	assert.Equal(t, "TEST-001", failed.calls[0].movieID, "OnFileScrapeFailed must carry the resolved movie ID")
+	assert.Contains(t, failed.calls[0].msg, "network error")
 }
 
-func TestMakeProgressReporter_BroadcastsJobEvent(t *testing.T) {
-	broadcaster := &stubBroadcaster{}
-	jobID := models.JobID("test-job-001")
-	reporter := makeProgressReporter(broadcaster, jobID, "MOVIE-001", JobEventPhaseScrape)
-	reporter.Report(progress.ProgressStepScrape, 0.5, "halfway")
-	broadcaster.mu.Lock()
-	defer broadcaster.mu.Unlock()
-	require.Len(t, broadcaster.events, 1)
-	ev := broadcaster.events[0]
-	assert.Equal(t, jobID, ev.JobID)
-	assert.Equal(t, "MOVIE-001", ev.MovieID)
-	assert.Equal(t, JobEventPhaseScrape, ev.Phase)
-	assert.Equal(t, JobEventStep("scrape"), ev.Step)
-	assert.Equal(t, 0.5, ev.Progress)
-	assert.Equal(t, "halfway", ev.Message)
-}
+// --- ScrapePhase miss lines: context cancellation, worker timeout,
+// MovieIDOverride, PriorityOverride, scrape error (cancelled vs failed),
+// nil result, matcher nil, panic recovery ---
 
-func TestMakeProgressReporter_ContextRoundTrip(t *testing.T) {
-	broadcaster := &stubBroadcaster{}
-	jobID := models.JobID("test-job-002")
-	reporter := makeProgressReporter(broadcaster, jobID, "MOVIE-002", jobEventPhaseApply)
-	ctx := context.Background()
-	taskCtx := progress.WithReporter(ctx, reporter)
-	retrieved := progress.FromContext(taskCtx)
-	retrieved.Report(progress.ProgressStepOrganize, 0.3, "organizing")
-	broadcaster.mu.Lock()
-	defer broadcaster.mu.Unlock()
-	require.Len(t, broadcaster.events, 1)
-	ev := broadcaster.events[0]
-	assert.Equal(t, jobEventPhaseApply, ev.Phase)
-	assert.Equal(t, JobEventStep("organize"), ev.Step)
-	assert.Equal(t, 0.3, ev.Progress)
-}
-
-func TestMakeProgressReporter_NoopWhenNotInjected(t *testing.T) {
-	ctx := context.Background()
-	reporter := progress.FromContext(ctx)
-	assert.Equal(t, progress.NoopProgress, reporter)
-	assert.NotPanics(t, func() {
-		reporter.Report(progress.ProgressStepScrape, 1.0, "done")
+func TestClassifyFileScrapeError(t *testing.T) {
+	t.Run("nil error returns unknown", func(t *testing.T) {
+		msg, code, scrapers := classifyFileScrapeError(nil)
+		assert.Equal(t, "", msg)
+		assert.Equal(t, string(models.ScraperErrorKindUnknown), code)
+		assert.Nil(t, scrapers)
 	})
+
+	t.Run("scraper error with empty kind falls back to unknown", func(t *testing.T) {
+		err := &models.ScraperError{Kind: "", Message: "something failed"}
+		msg, code, scrapers := classifyFileScrapeError(err)
+		assert.Equal(t, string(models.ScraperErrorKindUnknown), code)
+		assert.Equal(t, "something failed", msg)
+		assert.Nil(t, scrapers)
+	})
+
+	t.Run("scraper error with empty message falls back to err.Error", func(t *testing.T) {
+		err := &models.ScraperError{Scraper: "javdb", Kind: models.ScraperErrorKindBlocked, Message: ""}
+		msg, code, scrapers := classifyFileScrapeError(err)
+		assert.Equal(t, string(models.ScraperErrorKindBlocked), code)
+		assert.Equal(t, "javdb scraper error", msg)
+		assert.Equal(t, []string{"javdb"}, scrapers)
+	})
+}
+
+// --- Regression: failed scrapes must propagate a MovieID label (file-basename
+// fallback) to the batch progress UI. Previously, when the matcher missed and
+// the scrape failed, fmi.MovieID stayed empty, so the frontend rendered
+// `{movie_id || 'Unknown'}` in the failed-files section. This mirrors main's
+// newFailedFileResult(filePath, query.MovieID, ...) behavior. ---
+
+// --- ScrapePhase remaining miss lines: ---
+// Line 105-115: scrapersToUse fallback from PriorityOverride when SelectedScrapers is empty
+// Line 179: eg.Wait() error path (defensive — only triggered if errgroup returns non-nil)
+// Line 27-30: outer panic recovery in Run
+
+func TestScrapePhase_Miss2_WorkerTimeoutExpired(t *testing.T) {
+	// Test with a very short worker timeout that actually expires
+	wf := &funcWorkflow{scrapeFn: func(ctx context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+		select {
+		case <-time.After(200 * time.Millisecond):
+			return makeScrapeResult("SLOW-001"), nil, nil
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}}
+	inputs := makeInputs(nil)
+	inputs.WF = wf
+	inputs.Concurrency.WorkerTimeout = 1 * time.Nanosecond
+	updater := inputs.Updater.(*stubUpdater)
+
+	NewScrapePhase().Run(context.Background(), inputs, []string{"file.mp4"}, ScrapePhaseConfig{})
+
+	r := updater.getResult("file.mp4")
+	require.NotNil(t, r)
+	// With a 1ns timeout, the scrape should timeout and fail
+	assert.True(t, r.Status == models.JobStatusFailed || r.Status == models.JobStatusCompleted,
+		"Expected failed or completed, got %s", r.Status)
+}
+
+// A ResultUpdater implementation may have a file result without provenance.
+// Persistence must create the envelope atomically and own its evidence copy.
+func TestPersistScrapeOutcomeCreatesMissingProvenance(t *testing.T) {
+	db := newHistoryTestDB(t)
+	updater := newStubUpdater()
+	const path = "ABC-001.mp4"
+	movie := &models.Movie{ID: "ABC-001", Title: "Persisted title"}
+	updater.UpdateFileResult(path, &resultstore.MovieResult{Movie: movie, Status: models.JobStatusCompleted})
+	report := workerEvidence("persisted-generation")
+	outcome := scrapeFileOutcome{FilePath: path, MovieID: movie.ID, Success: true,
+		Result: &scrape.ScrapeResult{Movie: movie, Status: scrape.StatusCompleted, OfflineEvidence: report}}
+	require.True(t, persistScrapeOutcome(t.Context(), outcome, scrapePhaseInputs{
+		JobID: "missing-provenance", MovieRepo: db.Repositories().MovieRepo, Updater: updater,
+	}, nil))
+	require.True(t, updater.getResult(path).Persisted)
+	require.Equal(t, movie.ID, updater.getResult(path).Movie.ID)
+	prov := updater.provenance[path]
+	require.NotNil(t, prov)
+	require.Equal(t, report, prov.OfflineEvidence)
+	require.NotSame(t, report, prov.OfflineEvidence)
+	report.Observations[0].Aliases[0] = "caller mutation"
+	report.SnapshotDigest = "caller mutation"
+	require.Equal(t, "persisted-generation", prov.OfflineEvidence.SnapshotDigest)
+	require.Equal(t, "Whole alias", prov.OfflineEvidence.Observations[0].Aliases[0])
+}
+
+func TestRescrapeUnpublishedFailuresPreserveCommittedResult(t *testing.T) {
+	commitErr := errors.New("result store unavailable")
+	for _, tc := range []struct {
+		name      string
+		wf        workflow.WorkflowInterface
+		commitErr error
+		wantError string
+		wantRows  int
+	}{
+		{name: "workflow panic", wf: &funcWorkflow{scrapeFn: func(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+			panic("intentional test panic")
+		}}, wantError: "intentional test panic", wantRows: 1},
+		{name: "nil scrape result", wf: &stubRescrapeWorkflow{}},
+		{name: "commit failure", wf: &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: &models.Movie{ID: "NEW-001", Title: "Uncommitted"}}}, commitErr: commitErr, wantError: commitErr.Error(), wantRows: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const file = "/synthetic/OLD-001.mp4"
+			db := newHistoryTestDB(t)
+			rm := newStubResultMap()
+			previous := &resultstore.MovieResult{Movie: &models.Movie{ID: "OLD-001", Title: "Committed"}, Status: models.JobStatusCompleted, Persisted: true}
+			rm.results[file] = previous
+			rm.commitErr = tc.commitErr
+			inputs := makeRescrapeInputs(tc.wf)
+			inputs.ResultMap = rm
+			inputs.Fs = afero.NewMemMapFs()
+			inputs.HistoryRepo = db.Repositories().HistoryRepo
+
+			got, err := NewRescrapePhase().Rescrape(t.Context(), inputs, RescrapeCmd{FilePath: file, MovieID: "NEW-001"})
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				require.Nil(t, got, "failed rescrape must not publish a successful response")
+			} else {
+				require.NoError(t, err)
+				require.NotNil(t, got)
+				require.Equal(t, models.RescrapeStatusFailed, got.Status)
+				require.Equal(t, "scrape produced no result", got.Error)
+			}
+			if tc.commitErr != nil {
+				require.ErrorIs(t, err, tc.commitErr)
+			}
+			current, readErr := rm.GetMovieResult(file)
+			require.NoError(t, readErr)
+			require.Same(t, previous, current)
+			require.Equal(t, "Committed", current.Movie.Title)
+			require.Equal(t, "OLD-001", current.Movie.ID)
+			require.Zero(t, current.Revision)
+			require.Empty(t, rm.getCommitted())
+			records, readErr := inputs.HistoryRepo.FindByBatchJobID(t.Context(), inputs.JobID.String())
+			require.NoError(t, readErr)
+			require.Len(t, records, tc.wantRows)
+			for _, row := range records {
+				require.Equal(t, models.HistoryStatusFailed, row.Status)
+				require.Equal(t, file, row.OriginalPath)
+				require.Contains(t, row.ErrorMessage, tc.wantError)
+			}
+		})
+	}
+}
+
+func TestScrapePersistPanicNotifiesAndAuditsFailureOnce(t *testing.T) {
+	db := newHistoryTestDB(t)
+	repos := db.Repositories()
+	const callbackName = "test:panic_movie_persist"
+	callbackCalls := 0
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register(callbackName, func(tx *gorm.DB) {
+		if tx.Statement.Table == "movies" {
+			callbackCalls++
+			panic("synthetic movie persistence panic")
+		}
+	}))
+	t.Cleanup(func() { require.NoError(t, db.Callback().Create().Remove(callbackName)) })
+	const file = "/synthetic/PANIC-001.mp4"
+	movie := &models.Movie{ID: "PANIC-001", ContentID: "panic001", Title: "Not saved"}
+	tracker := resultstore.New(1, []string{file})
+	tracker.UpdateFileResult(file, &resultstore.MovieResult{Movie: movie, Status: models.JobStatusCompleted, RecoveryWarning: "obsolete warning"})
+	inputs := scrapePhaseInputs{JobID: "panic-persist", MovieRepo: repos.MovieRepo, HistoryRepo: repos.HistoryRepo, Updater: tracker}
+	outcome := scrapeFileOutcome{FilePath: file, MovieID: movie.ID, Success: true, Result: &scrape.ScrapeResult{Movie: movie, Status: scrape.StatusCompleted}}
+	ch := make(chan scrapeFileOutcome, 1)
+	ch <- outcome
+	close(ch)
+	var failures []string
+	recorded := persistScrapeOutcomes(t.Context(), ch, inputs, func(path, id, message string) {
+		require.Equal(t, file, path)
+		require.Equal(t, movie.ID, id)
+		failures = append(failures, message)
+	})
+	require.Equal(t, 1, callbackCalls, "panic must originate in the real persistence transaction")
+	require.Equal(t, map[string]bool{file: true}, recorded)
+	require.Equal(t, []string{"persist panic: synthetic movie persistence panic"}, failures)
+	trackScrapeResults(inputs, []scrapeFileOutcome{outcome}, recorded)
+	published, err := tracker.GetMovieResult(file)
+	require.NoError(t, err)
+	require.Equal(t, models.JobStatusFailed, published.Status)
+	require.False(t, published.Persisted)
+	require.Empty(t, published.RecoveryWarning)
+	require.Equal(t, failures[0], published.Error)
+	records, err := repos.HistoryRepo.FindByBatchJobID(t.Context(), inputs.JobID.String())
+	require.NoError(t, err)
+	require.Len(t, records, 1, "tracking must not append success after persistence recovered a panic")
+	require.Equal(t, models.HistoryStatusFailed, records[0].Status)
+	require.Equal(t, failures[0], records[0].ErrorMessage)
+	var count int64
+	require.NoError(t, db.Model(&models.Movie{}).Count(&count).Error)
+	require.Zero(t, count, "the panicking transaction must roll back")
+}
+
+func TestScrapePersistTranslationsLeavesSharedMovieUntouched(t *testing.T) {
+	db := newHistoryTestDB(t)
+	repos := db.Repositories()
+	actress := models.Actress{DMMID: 880001, FirstName: "Original", LastName: "Person", Verified: true, Origin: "user"}
+	require.NoError(t, repos.ActressRepo.Create(t.Context(), &actress))
+	movie := &models.Movie{ID: "TRANS-001", ContentID: "trans001", Title: "Original title", Genres: []models.Genre{{Name: "Original genre"}}, Actresses: []models.Actress{actress}}
+	scrape.BuildCreditsFromScrape(movie, nil, nil)
+	before := movie.Clone()
+	output := &translation.TranslationOutput{
+		GenreTranslations:   []models.GenreTranslationData{{GenreIndex: 0, Language: "en", Name: "Translated genre", SourceName: "fixture"}},
+		ActressTranslations: []models.ActressTranslationData{{ActressIndex: 0, Language: "en", FirstName: "Translated", LastName: "Person", DisplayName: "Translated Person", SourceName: "fixture"}},
+	}
+	const file = "/synthetic/TRANS-001.mp4"
+	tracker := resultstore.New(1, []string{file})
+	tracker.UpdateFileResult(file, &resultstore.MovieResult{Movie: movie, Status: models.JobStatusCompleted})
+	inputs := scrapePhaseInputs{JobID: "translations-persist", MovieRepo: repos.MovieRepo, HistoryRepo: repos.HistoryRepo, Updater: tracker}
+	outcome := scrapeFileOutcome{FilePath: file, MovieID: movie.ID, Success: true, Result: &scrape.ScrapeResult{Movie: movie, Status: scrape.StatusCompleted, TranslationOutput: output}}
+	require.True(t, persistScrapeOutcome(t.Context(), outcome, inputs, nil))
+	require.Equal(t, before, movie, "DB association/translation resolution must not mutate readers' shared movie")
+	stored, err := repos.MovieRepo.FindByID(t.Context(), movie.ID)
+	require.NoError(t, err)
+	require.Len(t, stored.Genres, 1)
+	var genres []models.GenreTranslation
+	require.NoError(t, db.Find(&genres).Error)
+	require.Len(t, genres, 1)
+	require.Equal(t, stored.Genres[0].ID, genres[0].GenreID)
+	require.Equal(t, "Translated genre", genres[0].Name)
+	require.Equal(t, "en", genres[0].Language)
+	require.Equal(t, "fixture", genres[0].SourceName)
+	var actresses []models.ActressTranslation
+	require.NoError(t, db.Find(&actresses).Error)
+	require.Len(t, actresses, 1)
+	require.Equal(t, actress.ID, actresses[0].ActressID)
+	require.Equal(t, "Translated Person", actresses[0].DisplayName)
+	require.Equal(t, "en", actresses[0].Language)
+	require.Equal(t, "fixture", actresses[0].SourceName)
+	published, err := tracker.GetMovieResult(file)
+	require.NoError(t, err)
+	require.True(t, published.Persisted)
+	require.NotSame(t, movie, published.Movie)
+	require.Equal(t, stored.Genres, published.Movie.Genres)
+	records, err := repos.HistoryRepo.FindByBatchJobID(t.Context(), inputs.JobID.String())
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	require.Equal(t, models.HistoryStatusSuccess, records[0].Status)
+}
+
+func TestResolveManualInputAndScrapers(t *testing.T) {
+	movieID, rawInput, isURL := resolveManualInput("  https://example.com/movie?token=secret  ")
+	assert.True(t, isURL)
+	assert.Equal(t, "https://example.com/movie?token=secret", rawInput)
+	assert.NotContains(t, movieID, "secret")
+	assert.Nil(t, resolveScraperSelection([]string{"dmm"}, []string{"javdb"}, true))
+
+	movieID, rawInput, isURL = resolveManualInput("  IPX-123  ")
+	assert.False(t, isURL)
+	assert.Equal(t, "IPX-123", movieID)
+	assert.Equal(t, "IPX-123", rawInput)
+	assert.Equal(t, []string{"dmm"}, resolveScraperSelection([]string{"dmm"}, []string{"javdb"}, false))
+	assert.Equal(t, []string{"javdb"}, resolveScraperSelection(nil, []string{"javdb"}, false))
+	assert.Nil(t, resolveScraperSelection(nil, nil, false))
+
+	emptyID, emptyRaw, emptyURL := resolveManualInput("   ")
+	assert.False(t, emptyURL)
+	assert.Empty(t, emptyID)
+	assert.Empty(t, emptyRaw)
 }

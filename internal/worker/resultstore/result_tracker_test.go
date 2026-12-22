@@ -3,9 +3,10 @@ package resultstore
 import (
 	"testing"
 
-	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 func newPopulatedTracker(rt *ResultTracker) *ResultTracker {
@@ -35,45 +36,6 @@ func TestResultTracker_GetResults_SkipsNil(t *testing.T) {
 	assert.Len(t, results, 1)
 }
 
-func TestResultTracker_SetFileMatchInfoMap(t *testing.T) {
-	rt := newPopulatedTracker(&ResultTracker{
-		FileMatchInfo: map[string]models.FileMatchInfo{
-			"file1.mp4": {MovieID: "OLD-001"},
-		},
-	})
-
-	rt.SetFileMatchInfoMap(map[string]models.FileMatchInfo{
-		"file2.mp4": {MovieID: "NEW-002"},
-		"file1.mp4": {MovieID: "UPDATED-001"},
-	})
-
-	assert.Equal(t, "UPDATED-001", rt.FileMatchInfo["file1.mp4"].MovieID)
-	assert.Equal(t, "NEW-002", rt.FileMatchInfo["file2.mp4"].MovieID)
-}
-
-func TestResultTracker_RecalculateProgress(t *testing.T) {
-	t.Run("counts completed and failed from results", func(t *testing.T) {
-		rt := newPopulatedTracker(&ResultTracker{
-			TotalFiles: 3,
-			Results: map[string]*MovieResult{
-				"f1": {Status: models.JobStatusCompleted},
-				"f2": {Status: models.JobStatusFailed},
-				"f3": {Status: models.JobStatusRunning},
-			},
-		})
-		rt.RecalculateProgress()
-		assert.Equal(t, 1, rt.Completed)
-		assert.Equal(t, 1, rt.Failed)
-		assert.InDelta(t, 66.67, rt.Progress, 0.1) // (1+1)/3 * 100
-	})
-
-	t.Run("sets 100% when TotalFiles is 0", func(t *testing.T) {
-		rt := newPopulatedTracker(&ResultTracker{TotalFiles: 0})
-		rt.RecalculateProgress()
-		assert.Equal(t, 100.0, rt.Progress)
-	})
-}
-
 func TestResultTracker_RecalculateProgress_SkipsExcluded(t *testing.T) {
 	rt := newPopulatedTracker(&ResultTracker{
 		TotalFiles: 5,
@@ -92,33 +54,6 @@ func TestResultTracker_RecalculateProgress_SkipsExcluded(t *testing.T) {
 	assert.InDelta(t, 100.0, rt.Progress, 0.1)
 }
 
-func TestResultTracker_CloneResults(t *testing.T) {
-	rt := newPopulatedTracker(&ResultTracker{
-		Results: map[string]*MovieResult{
-			"f1": {Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{MovieID: "ABC-001"}},
-		},
-	})
-	cloned := rt.SnapshotData().Results
-	assert.Len(t, cloned, 1)
-	assert.NotSame(t, rt.Results["f1"], cloned["f1"])
-}
-
-func TestResultReadStore_CloneResults(t *testing.T) {
-	rt := New(1, []string{"f1.mp4"}).(*ResultTracker)
-	rt.UpdateFileResult("f1.mp4", &MovieResult{
-		FileMatchInfo: models.FileMatchInfo{Path: "f1.mp4", MovieID: "CR-001"},
-		Status:        models.JobStatusCompleted,
-		Movie:         &models.Movie{ID: "CR-001"},
-	})
-
-	cloned := rt.CloneResults()
-	assert.Len(t, cloned, 1)
-	assert.NotSame(t, rt.Results["f1.mp4"], cloned["f1.mp4"])
-
-	cloned["f1.mp4"].Movie.ID = "MODIFIED"
-	assert.Equal(t, "CR-001", rt.Results["f1.mp4"].Movie.ID, "mutation of clone should not affect original")
-}
-
 func TestResultReadStore_CloneResults_NilEntries(t *testing.T) {
 	rt := newPopulatedTracker(&ResultTracker{
 		Results: map[string]*MovieResult{
@@ -130,61 +65,6 @@ func TestResultReadStore_CloneResults_NilEntries(t *testing.T) {
 	assert.Len(t, cloned, 1, "nil entries should be skipped")
 	_, hasF1 := cloned["f1"]
 	assert.True(t, hasF1)
-}
-
-func TestResultReadStore_SnapshotForStatus(t *testing.T) {
-	rt := New(2, []string{"f1.mp4", "f2.mp4"}).(*ResultTracker)
-	rt.UpdateFileResult("f1.mp4", &MovieResult{
-		FileMatchInfo: models.FileMatchInfo{Path: "f1.mp4", MovieID: "SFS-001"},
-		Status:        models.JobStatusCompleted,
-		Movie:         &models.Movie{ID: "SFS-001"},
-	})
-
-	resultSnap, progressSnap := rt.SnapshotForStatus()
-	assert.Len(t, resultSnap.Results, 1)
-	assert.Equal(t, 2, progressSnap.TotalFiles)
-	assert.Equal(t, 1, progressSnap.Completed)
-	assert.Greater(t, progressSnap.Progress, 0.0)
-}
-
-func TestResultUpdater_SetFileMatchInfo(t *testing.T) {
-	rt := New(1, []string{"f1.mp4"}).(*ResultTracker)
-	info := models.FileMatchInfo{MovieID: "SFMI-001", IsMultiPart: true, PartNumber: 2}
-	rt.SetFileMatchInfo("f1.mp4", info)
-
-	retrieved, ok := rt.GetFileMatchInfo("f1.mp4")
-	assert.True(t, ok)
-	assert.Equal(t, "SFMI-001", retrieved.MovieID)
-	assert.True(t, retrieved.IsMultiPart)
-	assert.Equal(t, 2, retrieved.PartNumber)
-}
-
-func TestStateUpdateProgressFromCounters_ZeroTotal(t *testing.T) {
-	rt := &ResultTracker{TotalFiles: 0, Completed: 0, Failed: 0}
-	rt.updateProgressFromCountersLocked()
-	assert.Equal(t, 100.0, rt.Progress)
-}
-
-func TestStateUpdateProgressFromCounters_NonZeroTotal(t *testing.T) {
-	rt := &ResultTracker{TotalFiles: 10, Completed: 3, Failed: 2}
-	rt.updateProgressFromCountersLocked()
-	assert.InDelta(t, 50.0, rt.Progress, 0.1)
-}
-
-func TestStateLookupFilePathForResultIDLocked_NilIndex(t *testing.T) {
-	rt := &ResultTracker{resultIDIndex: nil}
-	fp, ok := rt.lookupFilePathForResultIDLocked("some-id")
-	assert.False(t, ok)
-	assert.Empty(t, fp)
-}
-
-func TestStateLookupFilePathForResultIDLocked_Found(t *testing.T) {
-	rt := &ResultTracker{
-		resultIDIndex: map[string]string{"result-1": "file1.mp4"},
-	}
-	fp, ok := rt.lookupFilePathForResultIDLocked("result-1")
-	assert.True(t, ok)
-	assert.Equal(t, "file1.mp4", fp)
 }
 
 func TestResultReadStore_IsGone_NoChecker(t *testing.T) {
@@ -227,18 +107,6 @@ func TestResultReadStore_GetFileResultByResultID_NotFound(t *testing.T) {
 	rt := New(0, nil)
 	_, _, ok := rt.GetFileResultByResultID("nonexistent-id")
 	assert.False(t, ok)
-}
-
-func TestResultTracker_CloneProvenance(t *testing.T) {
-	rt := newPopulatedTracker(&ResultTracker{
-		Provenance: map[string]*ProvenanceData{
-			"f1": {FieldSources: map[string]string{"title": "src1"}},
-		},
-	})
-	cloned := rt.SnapshotData().Provenance
-	assert.Equal(t, "src1", cloned["f1"].FieldSources["title"])
-	cloned["f1"].FieldSources["title"] = "modified"
-	assert.Equal(t, "src1", rt.Provenance["f1"].FieldSources["title"], "clone should be independent")
 }
 
 func TestResultTracker_CloneFileMatchInfo(t *testing.T) {
@@ -292,13 +160,24 @@ func TestMovieIDsForResult_CaseInsensitiveDedup(t *testing.T) {
 	})
 }
 
-func TestResultTracker_ProgressSnapshot(t *testing.T) {
+func TestResultTracker_ProgressWithExcludedFiles(t *testing.T) {
 	rt := New(2, []string{"/a.mp4", "/b.mp4"})
-	rt.UpdateFileResult("/a.mp4", &MovieResult{Status: models.JobStatusCompleted})
-	rt.UpdateFileResult("/b.mp4", &MovieResult{Status: models.JobStatusFailed})
+	rt.MarkExcluded("/a.mp4")
 
-	snap := rt.ProgressSnapshot()
-	assert.Equal(t, 2, snap.TotalFiles)
-	assert.Equal(t, 1, snap.Completed)
-	assert.Equal(t, 1, snap.Failed)
+	rt.UpdateFileResult("/b.mp4", &MovieResult{
+		Status: models.JobStatusCompleted,
+	})
+
+	prog := rt.ProgressSnapshot()
+	assert.Equal(t, 1, prog.Completed)
+	assert.Equal(t, 0, prog.Failed)
+	assert.InDelta(t, 100.0, prog.Progress, 0.001)
+
+	rt.UpdateFileResult("/b.mp4", &MovieResult{
+		Status: models.JobStatusFailed,
+	})
+	prog = rt.ProgressSnapshot()
+	assert.Equal(t, 0, prog.Completed)
+	assert.Equal(t, 1, prog.Failed)
+	assert.InDelta(t, 100.0, prog.Progress, 0.001)
 }

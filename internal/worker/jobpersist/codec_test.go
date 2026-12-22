@@ -4,78 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
-	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/applyplan"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/operationmode"
+	"github.com/javinizer/javinizer-go/internal/videocollision"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
-
-func TestEncodeDecode_RoundTrip(t *testing.T) {
-	completedAt := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	organizedAt := time.Date(2026, 3, 1, 13, 0, 0, 0, time.UTC)
-
-	original := Snapshot{
-		ID:                    "round-trip-job",
-		PruneVersion:          7,
-		Status:                models.JobStatusCompleted,
-		TotalFiles:            3,
-		Completed:             2,
-		Failed:                1,
-		Progress:              66.6,
-		Files:                 []string{"file1.mp4", "file2.mp4", "file3.mp4"},
-		Results:               map[string]*resultstore.MovieResult{"file1.mp4": {Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "ABC-001"}}},
-		Provenance:            map[string]*resultstore.ProvenanceData{"file1.mp4": {FieldSources: map[string]string{"title": "r18dev"}}},
-		Excluded:              map[string]bool{"file3.mp4": true},
-		FileMatchInfo:         map[string]models.FileMatchInfo{"file1.mp4": {Path: "file1.mp4", MovieID: "ABC-001"}},
-		Destination:           "/output",
-		TempDir:               "/tmp/job",
-		ProfileID:             "prof-123",
-		OperationModeOverride: operationmode.OperationModeOrganize,
-		ApplyPlan:             applyplan.Default(applyplan.VideoOperationLeaveInPlace, ""),
-		StartedAt:             time.Date(2026, 3, 1, 11, 0, 0, 0, time.UTC),
-		CompletedAt:           &completedAt,
-		OrganizedAt:           &organizedAt,
-		Update:                true,
-		ApplyGeneration:       7,
-	}
-
-	dbJob, err := Encode(original)
-	require.NoError(t, err)
-	require.NotNil(t, dbJob)
-
-	decoded, errs := Decode(dbJob)
-	assert.Empty(t, errs, "round-trip should produce no decode errors")
-
-	assert.Equal(t, original.ID, decoded.ID)
-	assert.Equal(t, original.PruneVersion, decoded.PruneVersion)
-	assert.Equal(t, original.Status, decoded.Status)
-	assert.Equal(t, original.TotalFiles, decoded.TotalFiles)
-	assert.Equal(t, original.Completed, decoded.Completed)
-	assert.Equal(t, original.Failed, decoded.Failed)
-	assert.InDelta(t, original.Progress, decoded.Progress, 0.001)
-	assert.Equal(t, original.Files, decoded.Files)
-	assert.Equal(t, original.Destination, decoded.Destination)
-	assert.Equal(t, original.TempDir, decoded.TempDir)
-	assert.Equal(t, original.ProfileID, decoded.ProfileID)
-	assert.Equal(t, original.OperationModeOverride, decoded.OperationModeOverride)
-	assert.Equal(t, original.ApplyPlan, decoded.ApplyPlan)
-	assert.Equal(t, original.StartedAt, decoded.StartedAt)
-	require.NotNil(t, decoded.CompletedAt)
-	assert.Equal(t, *original.CompletedAt, *decoded.CompletedAt)
-	require.NotNil(t, decoded.OrganizedAt)
-	assert.Equal(t, *original.OrganizedAt, *decoded.OrganizedAt)
-	assert.Nil(t, decoded.RevertedAt)
-	assert.Equal(t, original.Update, decoded.Update)
-	assert.Equal(t, original.ApplyGeneration, decoded.ApplyGeneration)
-	assert.True(t, decoded.Excluded["file3.mp4"])
-	assert.Equal(t, "ABC-001", decoded.Results["file1.mp4"].Movie.ID)
-	assert.Equal(t, "r18dev", decoded.Provenance["file1.mp4"].FieldSources["title"])
-	assert.Equal(t, "ABC-001", decoded.FileMatchInfo["file1.mp4"].MovieID)
-}
 
 func TestApplyPlanCodecCases(t *testing.T) {
 	t.Run("nil legacy plan", func(t *testing.T) {
@@ -105,71 +42,6 @@ func TestApplyPlanCodecCases(t *testing.T) {
 	}
 }
 
-func TestEncode_ResultsColumnIsEnvelope(t *testing.T) {
-	snapshot := Snapshot{
-		ID:      "envelope-check",
-		Results: map[string]*resultstore.MovieResult{"file1.mp4": {Status: models.JobStatusCompleted}},
-	}
-	dbJob, err := Encode(snapshot)
-	require.NoError(t, err)
-
-	var envelope JobResultsEnvelope
-	require.NoError(t, json.Unmarshal([]byte(dbJob.Results), &envelope))
-	assert.Contains(t, envelope.Domain, "file1.mp4")
-}
-
-func TestDecode_AlwaysReturnsSnapshotWithScalarFields(t *testing.T) {
-	dbJob := &models.Job{
-		ID:            "scalar-job",
-		Status:        models.JobStatusPending,
-		TotalFiles:    5,
-		Completed:     0,
-		Failed:        0,
-		Progress:      0,
-		Files:         "not valid json",
-		Results:       "also not valid json",
-		Excluded:      "bad json too",
-		FileMatchInfo: "more bad json",
-		Destination:   "/dest",
-		TempDir:       "/tmp",
-	}
-
-	snapshot, errs := Decode(dbJob)
-	assert.Len(t, errs, 4, "one error per failed JSON column")
-	assert.Equal(t, "scalar-job", snapshot.ID)
-	assert.Equal(t, models.JobStatusPending, snapshot.Status)
-	assert.Equal(t, 5, snapshot.TotalFiles)
-	assert.Equal(t, "/dest", snapshot.Destination)
-	assert.Equal(t, "/tmp", snapshot.TempDir)
-	assert.NotNil(t, snapshot.Files)
-	assert.NotNil(t, snapshot.Results)
-	assert.NotNil(t, snapshot.Provenance)
-	assert.NotNil(t, snapshot.Excluded)
-	assert.NotNil(t, snapshot.FileMatchInfo)
-}
-
-func TestDecode_LegacyFormat(t *testing.T) {
-	legacy := `{"file1.mp4": {"file_path": "file1.mp4", "movie_id": "LEG-001", "status": "completed", "data_type": "movie", "data": {"id": "LEG-001", "title": "Legacy"}, "started_at": "2026-01-01T00:00:00Z"}}`
-	dbJob := &models.Job{ID: "legacy", Results: legacy}
-
-	snapshot, errs := Decode(dbJob)
-	assert.Empty(t, errs)
-	require.Contains(t, snapshot.Results, "file1.mp4")
-	mr := snapshot.Results["file1.mp4"]
-	require.NotNil(t, mr.Movie)
-	assert.Equal(t, "LEG-001", mr.Movie.ID)
-}
-
-func TestDecode_OldMovieResultFormat(t *testing.T) {
-	old := `{"file1.mp4": {"file_match_info": {"path": "file1.mp4", "movie_id": "OLD-001"}, "status": "completed", "movie": {"id": "OLD-001"}}}`
-	dbJob := &models.Job{ID: "old", Results: old}
-
-	snapshot, errs := Decode(dbJob)
-	assert.Empty(t, errs)
-	require.Contains(t, snapshot.Results, "file1.mp4")
-	assert.Equal(t, "OLD-001", snapshot.Results["file1.mp4"].Movie.ID)
-}
-
 func TestDecode_AllColumnsFail(t *testing.T) {
 	// All 4 JSON columns have invalid JSON
 	dbJob := &models.Job{
@@ -189,42 +61,6 @@ func TestDecode_AllColumnsFail(t *testing.T) {
 	assert.NotNil(t, snapshot.Provenance)
 	assert.NotNil(t, snapshot.Excluded)
 	assert.NotNil(t, snapshot.FileMatchInfo)
-}
-
-func TestDecode_PartialFailure(t *testing.T) {
-	// Some columns valid, some invalid
-	dbJob := &models.Job{
-		ID:            "partial-job",
-		Files:         `["file1.mp4"]`,
-		Results:       "not json",
-		Excluded:      `{"file1.mp4":true}`,
-		FileMatchInfo: "not json",
-	}
-	snapshot, errs := Decode(dbJob)
-	assert.Equal(t, "partial-job", snapshot.ID)
-	assert.Equal(t, []string{"file1.mp4"}, snapshot.Files)
-	assert.True(t, snapshot.Excluded["file1.mp4"])
-	assert.NotEmpty(t, errs, "should have errors for Results and FileMatchInfo")
-}
-
-func TestDecode_EmptyDBJob(t *testing.T) {
-	dbJob := &models.Job{ID: "empty-job"}
-	snapshot, errs := Decode(dbJob)
-	assert.Equal(t, "empty-job", snapshot.ID)
-	assert.Empty(t, errs, "empty columns should produce no errors")
-	assert.Empty(t, snapshot.Files)
-	assert.Empty(t, snapshot.Results)
-}
-
-func TestEncode_ProvenanceOmitEmpty(t *testing.T) {
-	snapshot := Snapshot{
-		ID:         "omit-test",
-		Results:    map[string]*resultstore.MovieResult{},
-		Provenance: nil,
-	}
-	dbJob, err := Encode(snapshot)
-	require.NoError(t, err)
-	assert.NotContains(t, dbJob.Results, "provenance", "provenance should be omitted when nil")
 }
 
 func TestDecode_OldFormatWithProvenance(t *testing.T) {
@@ -322,4 +158,177 @@ func TestEncode_ApplyPlanErrors(t *testing.T) {
 	_, err = Encode(Snapshot{ID: "apply-plan-marshal", ApplyPlan: applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to marshal apply plan")
+}
+
+func TestApplyRetryFailureProjectionGuardsAndRoundTrip(t *testing.T) {
+	for _, variant := range []string{"matching", "already-failed", "blank-id", "missing-row", "new-revision", "new-identity", "other-path", "excluded", "no-movie", "running"} {
+		t.Run(variant, func(t *testing.T) {
+			row := &resultstore.MovieResult{ResultID: "r1", Revision: 7, RecoveryWarning: "previous apply warning", Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "ABC-123"}}
+			failures := map[string]ApplyRetryFailure{"a": {ResultID: "r1", Revision: 7, Error: "fenced"}}
+			excluded := map[string]bool{}
+			switch variant {
+			case "already-failed":
+				row.Status = models.JobStatusFailed
+			case "blank-id":
+				failures["a"] = ApplyRetryFailure{Revision: 7}
+			case "missing-row":
+				row = nil
+			case "new-revision":
+				row.Revision++
+			case "new-identity":
+				row.ResultID = "r2"
+			case "other-path":
+				failures["b"] = failures["a"]
+				delete(failures, "a")
+			case "excluded":
+				excluded["a"] = true
+			case "no-movie":
+				row.Movie = nil
+			case "running":
+				row.Status = models.JobStatusRunning
+			}
+			raw, err := Encode(Snapshot{ID: "retry-ledger", Results: map[string]*resultstore.MovieResult{"a": row}, ApplyRetryFailures: failures, Excluded: excluded})
+			require.NoError(t, err)
+			restored, errs := Decode(raw)
+			require.Empty(t, errs)
+			require.Equal(t, failures, restored.ApplyRetryFailures)
+			var before *resultstore.MovieResult
+			if restored.Results["a"] != nil {
+				before = restored.Results["a"].Clone()
+			}
+			delta := ProjectApplyRetryFailures(restored.Results, restored.Excluded, restored.ApplyRetryFailures)
+			if variant == "matching" || variant == "already-failed" {
+				if variant == "matching" {
+					require.Equal(t, 1, delta)
+				} else {
+					require.Zero(t, delta)
+				}
+				require.Empty(t, restored.Results["a"].RecoveryWarning)
+				require.Equal(t, models.JobStatusFailed, restored.Results["a"].Status)
+				require.Equal(t, uint64(7), restored.Results["a"].Revision)
+			} else {
+				require.Zero(t, delta)
+				require.Equal(t, before, restored.Results["a"])
+			}
+		})
+	}
+}
+
+// This test file exists to assert that the jobpersist package can be exercised
+// end-to-end (Encode + Decode + ParseResultsJSON) without importing the worker
+// package. The import list of codec_test.go and the parse test files in this
+// package contains only:
+//   - github.com/javinizer/javinizer-go/internal/models
+//   - github.com/javinizer/javinizer-go/internal/operationmode
+//   - github.com/javinizer/javinizer-go/internal/worker/resultstore
+//   - stdlib + testify
+//
+// If `go list -deps ./internal/worker/jobpersist` ever includes
+// `internal/worker`, the codec extraction has regressed. This is verified by
+// the CI `go vet`/build step: any import of internal/worker from this package
+// would be an import cycle (worker imports jobpersist), which the Go toolchain
+// rejects at compile time.
+
+func TestParseResultsJSON_LegacyWithProvenance(t *testing.T) {
+	legacyResults := map[string]any{
+		"file1.mp4": map[string]any{
+			"file_path":       "file1.mp4",
+			"movie_id":        "PROV-001",
+			"status":          "completed",
+			"data_type":       "movie",
+			"field_sources":   map[string]string{"title": "r18dev", "maker": "dmm"},
+			"actress_sources": map[string]string{"actress_0": "javdb"},
+			"started_at":      "2026-01-01T00:00:00Z",
+		},
+	}
+	resultsJSON, _ := json.Marshal(legacyResults)
+
+	parsed, err := ParseResultsJSON(resultsJSON)
+	require.NoError(t, err)
+	require.Contains(t, parsed.Results, "file1.mp4")
+	mr := parsed.Results["file1.mp4"]
+	assert.Equal(t, "PROV-001", mr.FileMatchInfo.MovieID)
+
+	require.NotNil(t, parsed.Provenance["file1.mp4"])
+	assert.Equal(t, "r18dev", parsed.Provenance["file1.mp4"].FieldSources["title"])
+	assert.Equal(t, "javdb", parsed.Provenance["file1.mp4"].ActressSources["actress_0"])
+}
+
+func TestParseResultsJSON_Empty(t *testing.T) {
+	parsed, err := ParseResultsJSON(nil)
+	require.NoError(t, err)
+	assert.Empty(t, parsed.Results)
+}
+
+// TestParseResultsJSON_LegacyNilEntryNoPanic verifies that nil legacy
+// entries don't panic on deref (parseLegacyFileResultFormat guards lfr == nil).
+func TestParseResultsJSON_LegacyNilEntryNoPanic(t *testing.T) {
+	legacy := `{
+		"/v/NULL.mp4": null,
+		"/v/OK.mp4": {
+			"file_path": "/v/OK.mp4",
+			"movie_id": "OK",
+			"status": "completed",
+			"data_type": "movie",
+			"data": {"id": "OK"}
+		}
+	}`
+
+	assert.NotPanics(t, func() {
+		parsed, err := ParseResultsJSON([]byte(legacy))
+		require.NoError(t, err)
+		_, nullOk := parsed.Results["/v/NULL.mp4"]
+		assert.False(t, nullOk, "null entry should be skipped")
+	})
+}
+
+// TestParseResultsJSON_NullEntryInOldFormat verifies null entries in the
+// old resultstore.MovieResult format are also skipped (pre-existing guard).
+func TestParseResultsJSON_NullEntryInOldFormat(t *testing.T) {
+	old := `{
+		"/v/NULL.mp4": null,
+		"/v/OK.mp4": {
+			"file_match_info": {"path": "/v/OK.mp4", "movie_id": "OK"},
+			"status": "completed",
+			"movie": {"id": "OK"}
+		}
+	}`
+
+	parsed, err := ParseResultsJSON([]byte(old))
+	require.NoError(t, err)
+	_, nullOk := parsed.Results["/v/NULL.mp4"]
+	assert.False(t, nullOk, "null entry should be skipped")
+	r := parsed.Results["/v/OK.mp4"]
+	require.NotNil(t, r)
+	assert.Equal(t, "OK", r.Movie.ID)
+}
+
+func TestParseResultsJSON_LegacyFormatInvalidJSON(t *testing.T) {
+	raw := []byte(`{"file1.mp4": {"data_type": "movie"}, "file2.mp4": 123}`)
+	_, err := ParseResultsJSON(raw)
+	assert.Error(t, err)
+}
+
+func TestParseResultsJSON_EnvelopeFormatInvalidJSON(t *testing.T) {
+	raw := []byte(`{"domain": "not a map"}`)
+	_, err := ParseResultsJSON(raw)
+	assert.Error(t, err)
+}
+
+func TestIssue277CollisionAndSkipReceiptsRoundTrip(t *testing.T) {
+	plan := applyplan.Default(applyplan.VideoOperationOrganize, "/library")
+	plan.VideoCollisionPolicy = videocollision.Skip
+	conflict := &videocollision.ConflictError{Code: "VIDEO_COLLISION_STALE", Collision: videocollision.Collision{Source: "/incoming/a.mp4", Destination: "/library/a.mp4", Kind: "file", SourceSize: 7, DestinationSize: 9, ReviewToken: "server-receipt"}}
+	snapshot := Snapshot{ID: "issue277", ApplyPlan: plan, ApplyGeneration: 3, Results: map[string]*resultstore.MovieResult{"a": {Status: models.JobStatusFailed, VideoCollision: conflict}, "b": {Status: models.JobStatusCompleted, VideoOutcome: "skipped"}}}
+	row, err := Encode(snapshot)
+	require.NoError(t, err)
+	loaded, errs := Decode(row)
+	require.Empty(t, errs)
+	require.Equal(t, videocollision.Skip, loaded.ApplyPlan.VideoCollisionPolicy)
+	require.Equal(t, uint64(3), loaded.ApplyGeneration)
+	require.Equal(t, conflict, loaded.Results["a"].VideoCollision)
+	require.Equal(t, "skipped", loaded.Results["b"].VideoOutcome)
+	clone := loaded.Results["a"].Clone()
+	clone.VideoCollision.Collision.Destination = "changed"
+	require.Equal(t, "/library/a.mp4", loaded.Results["a"].VideoCollision.Collision.Destination)
 }

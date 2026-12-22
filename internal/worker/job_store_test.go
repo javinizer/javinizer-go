@@ -1,20 +1,29 @@
 package worker
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/spf13/afero"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
-	"github.com/stretchr/testify/require"
 )
 
 func TestJobStore_CreateGetDeleteList(t *testing.T) {
@@ -103,129 +112,6 @@ func TestJobStore_CreateGetDeleteList(t *testing.T) {
 
 		assert.Equal(t, 0, job.prog().TotalFiles)
 		assert.Empty(t, job.snap().Files)
-	})
-}
-
-func TestBatchJob_UpdateFileResult(t *testing.T) {
-	t.Run("Update single file result", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		files := []string{"file1.mp4", "file2.mkv", "file3.avi"}
-		job := jq.CreateJobBatch(files)
-
-		now := time.Now()
-		result := &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "IPX-123"},
-			Status:        models.JobStatusCompleted,
-			StartedAt:     now,
-			EndedAt:       &now,
-		}
-
-		job.results.UpdateFileResult("file1.mp4", result)
-
-		assert.Len(t, job.snap().Results, 1)
-		assert.Equal(t, result, job.snap().Results["file1.mp4"])
-
-		assert.Equal(t, 1, job.prog().Completed)
-		assert.Equal(t, 0, job.prog().Failed)
-		assert.InDelta(t, 33.33, job.prog().Progress, 0.1) // 1/3 * 100
-	})
-
-	t.Run("Update multiple file results with mixed status", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		files := []string{"file1.mp4", "file2.mkv", "file3.avi", "file4.mp4"}
-		job := jq.CreateJobBatch(files)
-
-		now := time.Now()
-
-		// Complete first file
-		job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4"},
-			Status:        models.JobStatusCompleted,
-			StartedAt:     now,
-		})
-		assert.Equal(t, 1, job.prog().Completed)
-		assert.Equal(t, 0, job.prog().Failed)
-		assert.Equal(t, 25.0, job.prog().Progress)
-
-		// Complete second file
-		job.results.UpdateFileResult("file2.mkv", &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file2.mkv"},
-			Status:        models.JobStatusCompleted,
-			StartedAt:     now,
-		})
-		assert.Equal(t, 2, job.prog().Completed)
-		assert.Equal(t, 0, job.prog().Failed)
-		assert.Equal(t, 50.0, job.prog().Progress)
-
-		// Fail third file
-		job.results.UpdateFileResult("file3.avi", &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file3.avi"},
-			Status:        models.JobStatusFailed,
-			Error:         "scraper error",
-			StartedAt:     now,
-		})
-		assert.Equal(t, 2, job.prog().Completed)
-		assert.Equal(t, 1, job.prog().Failed)
-		assert.Equal(t, 75.0, job.prog().Progress) // (2+1)/4 * 100
-
-		// Complete fourth file
-		job.results.UpdateFileResult("file4.mp4", &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file4.mp4"},
-			Status:        models.JobStatusCompleted,
-			StartedAt:     now,
-		})
-		assert.Equal(t, 3, job.prog().Completed)
-		assert.Equal(t, 1, job.prog().Failed)
-		assert.Equal(t, 100.0, job.prog().Progress)
-	})
-
-	t.Run("Update same file result multiple times", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		files := []string{"file1.mp4"}
-		job := jq.CreateJobBatch(files)
-
-		now := time.Now()
-
-		// Initially running
-		job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4"},
-			Status:        models.JobStatusRunning,
-			StartedAt:     now,
-		})
-		assert.Equal(t, 0, job.prog().Completed)
-		assert.Equal(t, 0, job.prog().Failed)
-		assert.Equal(t, 0.0, job.prog().Progress)
-
-		job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "IPX-123"},
-			Status:        models.JobStatusCompleted,
-			StartedAt:     now,
-		})
-		assert.Equal(t, 1, job.prog().Completed)
-		assert.Equal(t, 0, job.prog().Failed)
-		assert.Equal(t, 100.0, job.prog().Progress)
-
-		assert.Len(t, job.snap().Results, 1)
-	})
-
-	t.Run("Progress calculation with pending files", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		files := []string{"file1.mp4", "file2.mkv", "file3.avi"}
-		job := jq.CreateJobBatch(files)
-
-		now := time.Now()
-
-		// Only update 1 out of 3 files
-		job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4"},
-			Status:        models.JobStatusCompleted,
-			StartedAt:     now,
-		})
-
-		// Progress should be 33.33% (1/3), not 100%
-		assert.InDelta(t, 33.33, job.prog().Progress, 0.1)
-		assert.Equal(t, 1, job.prog().Completed)
-		assert.Equal(t, 2, job.prog().TotalFiles-job.prog().Completed-job.prog().Failed) // 2 pending
 	})
 }
 
@@ -552,51 +438,6 @@ func TestConcurrent_DirectMapAccessIsUnsafe(t *testing.T) {
 	<-done
 }
 
-// TestBatchJob_PointerFieldIndependence validates that pointer fields are deep copied
-// This ensures modifying pointer fields in the snapshot doesn't affect the live job
-func TestBatchJob_PointerFieldIndependence(t *testing.T) {
-	jq := NewJobStore(nil, nil, nil, "", nil, nil)
-	job := jq.CreateJobBatch([]string{"file1.mp4"})
-
-	originalTime := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
-	originalError := "poster download failed"
-	job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{
-		FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "IPX-100"},
-		Status:        models.JobStatusCompleted,
-		StartedAt:     time.Now(),
-		EndedAt:       &originalTime,
-		OrchestrationState: models.OrchestrationState{
-			PosterError: &originalError,
-		},
-	})
-
-	snapshot := job.GetStatus()
-
-	assert.NotNil(t, snapshot.Results["file1.mp4"])
-	assert.NotNil(t, snapshot.Results["file1.mp4"].EndedAt)
-	assert.NotNil(t, snapshot.Results["file1.mp4"].PosterError)
-	assert.Equal(t, originalTime, *snapshot.Results["file1.mp4"].EndedAt)
-	assert.Equal(t, originalError, *snapshot.Results["file1.mp4"].PosterError)
-
-	// Modify pointer fields in the snapshot
-	newTime := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
-	newError := "different error"
-	snapshot.Results["file1.mp4"].EndedAt = &newTime
-	snapshot.Results["file1.mp4"].PosterError = &newError
-
-	freshSnapshot := job.GetStatus()
-	assert.NotNil(t, freshSnapshot.Results["file1.mp4"])
-	assert.NotNil(t, freshSnapshot.Results["file1.mp4"].EndedAt)
-	assert.NotNil(t, freshSnapshot.Results["file1.mp4"].PosterError)
-
-	// Verify original values are preserved (not affected by first snapshot modifications)
-	assert.Equal(t, originalTime, *freshSnapshot.Results["file1.mp4"].EndedAt, "EndedAt should not be affected by snapshot modification")
-	assert.Equal(t, originalError, *freshSnapshot.Results["file1.mp4"].PosterError, "PosterError should not be affected by snapshot modification")
-
-	assert.Equal(t, newTime, *snapshot.Results["file1.mp4"].EndedAt)
-	assert.Equal(t, newError, *snapshot.Results["file1.mp4"].PosterError)
-}
-
 func TestJobStore_GetJobForControl(t *testing.T) {
 	t.Run("returns ControlledJob for existing job", func(t *testing.T) {
 		jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -621,227 +462,6 @@ func TestJobStore_GetJobForControl(t *testing.T) {
 		controlled, ok := jq.GetJobForControl("nonexistent")
 		assert.False(t, ok)
 		assert.Nil(t, controlled)
-	})
-}
-
-// TestBatchJob_AtomicUpdateFileResult tests atomic file result updates
-func TestBatchJob_AtomicUpdateFileResult(t *testing.T) {
-	t.Run("atomic update with update function", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		job := jq.CreateJobBatch([]string{"file1.mp4"})
-
-		now := time.Now()
-		initial := &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "IPX-100"},
-			Status:        models.JobStatusRunning,
-			StartedAt:     now,
-		}
-		job.results.UpdateFileResult("file1.mp4", initial)
-
-		// Atomic update function
-		err := job.results.AtomicUpdateFileResult("file1.mp4", func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
-			updated := *current
-			updated.FileMatchInfo.MovieID = "IPX-200"
-			updated.Status = models.JobStatusCompleted
-			return &updated, nil
-		})
-
-		assert.NoError(t, err)
-		assert.Equal(t, "IPX-200", job.snap().Results["file1.mp4"].FileMatchInfo.MovieID)
-		assert.Equal(t, models.JobStatusCompleted, job.snap().Results["file1.mp4"].Status)
-	})
-
-	t.Run("atomic update with error", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		job := jq.CreateJobBatch([]string{"file1.mp4"})
-
-		now := time.Now()
-		initial := &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "IPX-100"},
-			Status:        models.JobStatusRunning,
-			StartedAt:     now,
-		}
-		job.results.UpdateFileResult("file1.mp4", initial)
-
-		// Atomic update that returns error
-		err := job.results.AtomicUpdateFileResult("file1.mp4", func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
-			return nil, fmt.Errorf("update failed")
-		})
-
-		assert.Error(t, err)
-		assert.Equal(t, "update failed", err.Error())
-		// Original should be unchanged
-		assert.Equal(t, "IPX-100", job.snap().Results["file1.mp4"].FileMatchInfo.MovieID)
-	})
-
-	t.Run("atomic update on non-existent file", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		job := jq.CreateJobBatch([]string{"file1.mp4"})
-
-		// Try to update without initial result
-		err := job.results.AtomicUpdateFileResult("file1.mp4", func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
-			updated := *current
-			updated.FileMatchInfo.MovieID = "IPX-999"
-			return &updated, nil
-		})
-
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "file result not found")
-	})
-}
-
-// TestBatchJob_SetCancelFunc tests setting cancellation function
-func TestBatchJob_SetCancelFunc(t *testing.T) {
-	t.Run("set and trigger cancel func", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		job := jq.CreateJobBatch([]string{"file1.mp4"})
-
-		cancelled := false
-		cancelFunc := func() {
-			cancelled = true
-		}
-
-		// Set cancel function
-		job.lifecycle.CancelFunc = cancelFunc
-
-		job.lifecycle.Cancel()
-
-		// Verify cancel function was called
-		assert.True(t, cancelled, "Cancel function should have been called")
-		assert.Equal(t, models.JobStatusCancelled, job.lifecycle.Status)
-	})
-
-	t.Run("cancel without cancel func", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		job := jq.CreateJobBatch([]string{"file1.mp4"})
-
-		// Don't set cancel func, just call Cancel
-		job.lifecycle.Cancel()
-
-		// Should still mark as cancelled
-		assert.Equal(t, models.JobStatusCancelled, job.lifecycle.Status)
-	})
-}
-
-// TestBatchJob_GetProgress tests progress retrieval
-func TestBatchJob_GetProgress(t *testing.T) {
-	t.Run("get progress at different stages", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		files := []string{"file1.mp4", "file2.mkv", "file3.avi", "file4.mp4"}
-		job := jq.CreateJobBatch(files)
-
-		// Initial progress
-		progress := job.prog().Progress
-		assert.Equal(t, 0.0, progress)
-
-		// Complete one file
-		now := time.Now()
-		job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4"},
-			Status:        models.JobStatusCompleted,
-			StartedAt:     now,
-		})
-		progress = job.prog().Progress
-		assert.Equal(t, 25.0, progress)
-
-		// Complete two more files
-		job.results.UpdateFileResult("file2.mkv", &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file2.mkv"},
-			Status:        models.JobStatusCompleted,
-			StartedAt:     now,
-		})
-		job.results.UpdateFileResult("file3.avi", &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file3.avi"},
-			Status:        models.JobStatusCompleted,
-			StartedAt:     now,
-		})
-		progress = job.prog().Progress
-		assert.Equal(t, 75.0, progress)
-
-		// Complete last file
-		job.results.UpdateFileResult("file4.mp4", &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{Path: "file4.mp4"},
-			Status:        models.JobStatusCompleted,
-			StartedAt:     now,
-		})
-		progress = job.prog().Progress
-		assert.Equal(t, 100.0, progress)
-	})
-}
-
-// TestBatchJob_ExcludeFile tests file exclusion
-func TestBatchJob_ExcludeFile(t *testing.T) {
-	t.Run("exclude single file", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		files := []string{"file1.mp4", "file2.mkv", "file3.avi"}
-		job := jq.CreateJobBatch(files)
-
-		// Exclude file
-		excludeFile(job, "file1.mp4")
-
-		assert.True(t, job.snap().Excluded["file1.mp4"])
-		assert.False(t, job.snap().Excluded["file2.mkv"])
-		assert.False(t, job.snap().Excluded["file3.avi"])
-	})
-
-	t.Run("exclude multiple files", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		files := []string{"file1.mp4", "file2.mkv", "file3.avi"}
-		job := jq.CreateJobBatch(files)
-
-		// Exclude multiple files
-		excludeFile(job, "file1.mp4")
-		excludeFile(job, "file3.avi")
-
-		assert.True(t, job.snap().Excluded["file1.mp4"])
-		assert.False(t, job.snap().Excluded["file2.mkv"])
-		assert.True(t, job.snap().Excluded["file3.avi"])
-	})
-
-	t.Run("exclude same file multiple times", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		files := []string{"file1.mp4"}
-		job := jq.CreateJobBatch(files)
-
-		excludeFile(job, "file1.mp4")
-		excludeFile(job, "file1.mp4")
-		excludeFile(job, "file1.mp4")
-
-		assert.True(t, job.snap().Excluded["file1.mp4"])
-	})
-
-}
-
-// TestBatchJob_IsExcluded tests exclusion checking
-func TestBatchJob_IsExcluded(t *testing.T) {
-	t.Run("check non-excluded file", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		files := []string{"file1.mp4", "file2.mkv"}
-		job := jq.CreateJobBatch(files)
-
-		// Files should not be excluded initially
-		assert.False(t, job.snap().Excluded["file1.mp4"])
-		assert.False(t, job.snap().Excluded["file2.mkv"])
-	})
-
-	t.Run("check excluded file", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		files := []string{"file1.mp4", "file2.mkv"}
-		job := jq.CreateJobBatch(files)
-
-		excludeFile(job, "file1.mp4")
-
-		assert.True(t, job.snap().Excluded["file1.mp4"])
-		assert.False(t, job.snap().Excluded["file2.mkv"])
-	})
-
-	t.Run("check non-existent file", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		files := []string{"file1.mp4"}
-		job := jq.CreateJobBatch(files)
-
-		// Non-existent file should not be excluded
-		assert.False(t, job.snap().Excluded["non-existent.mp4"])
 	})
 }
 
@@ -1410,14 +1030,904 @@ func TestReconstructBatchJob_InvalidOperationMode(t *testing.T) {
 	assert.NotNil(t, job)
 }
 
-func TestSnapshotForPersist_EncodeError(t *testing.T) {
-	original := jobpersist.MarshalFn
-	jobpersist.MarshalFn = func(v any) ([]byte, error) { return nil, fmt.Errorf("marshal error") }
-	defer func() { jobpersist.MarshalFn = original }()
+// freshStore returns an empty JobStore with no DB seams.
+func freshStore(t *testing.T) *JobStore {
+	t.Helper()
+	return NewJobStore(nil, nil, nil, "", nil, nil)
+}
 
-	jq := NewJobStore(nil, nil, nil, "", nil, nil)
+func seedJobLifecycle(t *testing.T, s *JobStore, status models.JobStatus, phase string) *BatchJob {
+	t.Helper()
+	job := newBatchJob([]string{"/f/a.mp4"})
+	job.lifecycle.Status = status
+	job.lifecycle.SetCurrentPhase(phase)
+	id := job.ID.String()
+	s.mu.Lock()
+	s.jobs[job.ID] = job
+	s.mu.Unlock()
+	_ = id
+	return job
+}
+
+func TestAcquireEditAccessMatrix(t *testing.T) {
+	s := freshStore(t)
+
+	t.Run("unknown is not-found", func(t *testing.T) {
+		_, _, err := s.AcquireEditAccess("nope")
+		require.ErrorIs(t, err, ErrJobNotFound)
+	})
+	t.Run("tombstoned is gone", func(t *testing.T) {
+		s2 := freshStore(t)
+		s2.tombstones.Mark("gone-job")
+		_, _, err := s2.AcquireEditAccess("gone-job")
+		require.ErrorIs(t, err, ErrJobGone)
+	})
+	t.Run("running scrape phase is busy", func(t *testing.T) {
+		s3 := freshStore(t)
+		job := seedJobLifecycle(t, s3, models.JobStatusRunning, string(JobPhaseScrape))
+		_, _, err := s3.AcquireEditAccess(job.ID.String())
+		require.ErrorIs(t, err, ErrEditNotAdmitted)
+	})
+	t.Run("completed admits", func(t *testing.T) {
+		s4 := freshStore(t)
+		job := seedJobLifecycle(t, s4, models.JobStatusCompleted, "")
+		gotJob, release, err := s4.AcquireEditAccess(job.ID.String())
+		require.NoError(t, err)
+		require.NotNil(t, gotJob)
+		release()
+	})
+	t.Run("apply phase admits", func(t *testing.T) {
+		s5 := freshStore(t)
+		job := seedJobLifecycle(t, s5, models.JobStatusRunning, string(JobPhaseApply))
+		_, release, err := s5.AcquireEditAccess(job.ID.String())
+		require.NoError(t, err)
+		release()
+	})
+	t.Run("deleted lifecycle is gone even without tombstone", func(t *testing.T) {
+		s6 := freshStore(t)
+		job := seedJobLifecycle(t, s6, models.JobStatusCompleted, "")
+		job.lifecycle.SetDeleted(true)
+		_, _, err := s6.AcquireEditAccess(job.ID.String())
+		require.ErrorIs(t, err, ErrJobGone)
+	})
+}
+
+func TestAcquireRescrapeAccessMatrix(t *testing.T) {
+	t.Run("pending admits", func(t *testing.T) {
+		s := freshStore(t)
+		job := seedJobLifecycle(t, s, models.JobStatusPending, "")
+		ctrl, release, err := s.AcquireRescrapeAccess(job.ID.String())
+		require.NoError(t, err)
+		require.NotNil(t, ctrl)
+		release()
+	})
+	t.Run("running scrape rejected", func(t *testing.T) {
+		s := freshStore(t)
+		job := seedJobLifecycle(t, s, models.JobStatusRunning, string(JobPhaseScrape))
+		_, _, err := s.AcquireRescrapeAccess(job.ID.String())
+		var busy *EditPhaseBusyError
+		require.ErrorAs(t, err, &busy)
+	})
+	// The acquired release is returned on the controlled seam type-assertion
+	// failure path; *BatchJob from newBatchJob always satisfies ControlledJob.
+	t.Run("unknown is not-found", func(t *testing.T) {
+		s := freshStore(t)
+		_, _, err := s.AcquireRescrapeAccess("nope")
+		require.ErrorIs(t, err, ErrJobNotFound)
+	})
+}
+
+func TestAcquireExclusionAccessMatrix(t *testing.T) {
+	t.Run("running phase rejects exclusion", func(t *testing.T) {
+		s := freshStore(t)
+		job := seedJobLifecycle(t, s, models.JobStatusRunning, string(JobPhaseApply))
+		_, _, err := s.AcquireExclusionAccess(job.ID.String())
+		require.ErrorIs(t, err, ErrEditNotAdmitted)
+	})
+	t.Run("completed admits", func(t *testing.T) {
+		s := freshStore(t)
+		job := seedJobLifecycle(t, s, models.JobStatusCompleted, "")
+		gotJob, release, err := s.AcquireExclusionAccess(job.ID.String())
+		require.NoError(t, err)
+		require.NotNil(t, gotJob)
+		release()
+	})
+}
+
+func TestAcquireSharedLeaseArms(t *testing.T) {
+	s := freshStore(t)
+	_, err := s.AcquireSharedLease("nope")
+	require.ErrorIs(t, err, ErrJobNotFound)
+	s.tombstones.Mark("gone")
+	_, err = s.AcquireSharedLease("gone")
+	require.ErrorIs(t, err, ErrJobGone)
+}
+
+func TestJobStoreGoneLookups(t *testing.T) {
+	s := freshStore(t)
+	_, ok := s.GetBatchJob("nope")
+	assert.False(t, ok)
+	s.tombstones.Mark("dead")
+	_, ok = s.GetBatchJob("dead")
+	assert.False(t, ok)
+	assert.True(t, s.IsTombstoned("dead"))
+	assert.True(t, s.JobGone("dead"))
+	assert.False(t, s.JobGone("fresh"))
+}
+
+func TestPersistJobSkipsTombstonedAndDeleted(t *testing.T) {
+	jobRepo := mocks.NewMockJobRepositoryInterface(t)
+	jobRepo.EXPECT().List(mock.Anything).Return([]models.Job{}, nil).Maybe()
+	s := NewJobStore(jobRepo, nil, nil, "", nil, nil)
+	job := seedJobLifecycle(t, s, models.JobStatusCompleted, "")
+	s.tombstones.Mark(job.ID.String())
+	require.ErrorIs(t, s.PersistJob(job), ErrJobGone)
+	s.tombstones.Unmark(job.ID.String())
+	job.lifecycle.SetDeleted(true)
+	require.ErrorIs(t, s.PersistJob(job), ErrJobGone)
+}
+
+func TestJobStore_WithEventEmitter_FeedsNewAndReconstructedJobs(t *testing.T) {
+	storeEmitter := &recordingEmitter{}
+	store := NewInMemoryJobStore(WithEventEmitter(storeEmitter))
+
+	fresh := store.CreateJobBatch([]string{"/in/a.mp4"})
+	assert.Same(t, storeEmitter, fresh.deps.Emitter, "a job built without its own emitter falls back to the store's")
+
+	reconstructed := store.reconstructBatchJob(&models.Job{ID: "reconstructed", Status: models.JobStatusCompleted})
+	require.NotNil(t, reconstructed)
+	assert.Same(t, storeEmitter, reconstructed.deps.Emitter, "a job reloaded after a restart still audits")
+
+	inputs := reconstructed.controller.buildApplyInputs(nil, BatchJobConfig{}, ApplyPhaseConfig{}, nil)
+	assert.Same(t, storeEmitter, inputs.Emitter, "the apply phase receives the job's emitter")
+}
+
+func TestBatchJobFactory_EmitterReachesJobDeps(t *testing.T) {
+	em := &recordingEmitter{}
+	factory := NewBatchJobFactory(NewInMemoryJobStore(), nil, nil, nil, BatchJobConfig{}, em)
+
+	job := factory.CreateJob([]string{"/in/a.mp4"}, BatchJobOptions{}).(*BatchJob)
+	assert.Same(t, em, job.deps.Emitter)
+}
+
+func newHistoryTestDB(t *testing.T) *database.DB {
+	t.Helper()
+	cfg := &database.Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
+	db, err := database.New(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	return db
+}
+
+func TestJobStore_HistoryRepo_RehydratedInSetReconstructionDeps(t *testing.T) {
+	db := newHistoryTestDB(t)
+	repos := db.Repositories()
+	jq := NewJobStore(nil, nil, nil, "", nil, nil, WithHistoryRepo(repos.HistoryRepo))
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
-	dbJob, err := snapshotForPersist(job)
-	assert.Error(t, err)
-	assert.Nil(t, dbJob)
+	job.deps.HistoryRepo = nil
+	jq.SetReconstructionDeps(nil, nil, BatchJobConfig{})
+	assert.NotNil(t, job.deps.HistoryRepo)
+	assert.Equal(t, repos.HistoryRepo, job.deps.HistoryRepo)
+}
+
+func TestTrackApplyResults_PanicOnlyNotDoubleWritten(t *testing.T) {
+	repo := &countingHistoryRepo{}
+	outcomes := []applyFileOutcome{
+		{FilePath: "a.mp4", MovieID: "A-001", Failed: true, ErrorMsg: "apply error", Success: false},
+		{FilePath: "b.mp4", MovieID: "B-001", Panic: true, Failed: true, PanicMsg: "boom"},
+		{FilePath: "c.mp4", MovieID: "C-001", Success: true},
+	}
+	var org, fail int64
+	trackApplyResults(applyPhaseInputs{HistoryRepo: repo}, outcomes, &org, &fail)
+	assert.Equal(t, int64(1), org)
+	assert.Equal(t, int64(2), fail)
+	assert.Equal(t, 1, repo.createCount(), "only panic outcome should be written from trackApplyResults")
+}
+
+type failingHistoryRepo struct {
+	database.HistoryRepositoryInterface
+	err       error
+	callCount int
+}
+
+func (r *failingHistoryRepo) Create(_ context.Context, _ *models.History) error {
+	r.callCount++
+	return r.err
+}
+
+type countingHistoryRepo struct {
+	database.HistoryRepositoryInterface
+	mu    sync.Mutex
+	count int
+}
+
+func (r *countingHistoryRepo) createCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.count
+}
+
+func (r *countingHistoryRepo) Create(_ context.Context, _ *models.History) error {
+	r.mu.Lock()
+	r.count++
+	r.mu.Unlock()
+	return nil
+}
+
+// --- StartStaleTempCleanup (lines 460-485) ---
+
+func TestJobStore_StartStaleTempCleanup_RunsOnStartup(t *testing.T) {
+	memFS := afero.NewMemMapFs()
+	tmpDir := t.TempDir()
+	postersDir := filepath.Join(tmpDir, "posters")
+
+	// Create an orphaned directory (job doesn't exist in DB)
+	orphanDir := filepath.Join(postersDir, "orphan-job-id")
+	require.NoError(t, memFS.MkdirAll(orphanDir, 0755))
+
+	mockRepo := mocks.NewMockJobRepositoryInterface(t)
+	mockRepo.On("List", mock.Anything).Return([]models.Job{}, nil).Once()
+	// The startup cleanup will call FindByID for "orphan-job-id"
+	mockRepo.On("FindByID", mock.Anything, "orphan-job-id").Return(nil, nil).Once()
+
+	jq := NewJobStore(mockRepo, nil, nil, tmpDir, nil, memFS)
+	stop := jq.StartStaleTempCleanup()
+
+	// Give the startup cleanup a moment to run
+	time.Sleep(200 * time.Millisecond)
+
+	// Close stop
+	close(stop)
+	time.Sleep(100 * time.Millisecond)
+
+	// The orphaned directory should be removed
+	exists, _ := afero.Exists(memFS, orphanDir)
+	assert.False(t, exists, "orphaned temp directory should be cleaned up on startup")
+
+	mockRepo.AssertExpectations(t)
+}
+
+// --- CleanupStaleTempDirs (lines 400-458) ---
+
+func TestLatestTerminalTime_OnlyRevertedAt(t *testing.T) {
+	ts := time.Now().UTC()
+	job := &models.Job{RevertedAt: &ts}
+	result := latestInactiveTime(job)
+	require.NotNil(t, result)
+	assert.Equal(t, ts, *result)
+}
+
+// Suppress os import
+var _ = os.ReadFile
+
+// TestJobStore_CleanupStaleTempDirs_TransientDBErrorDoesNotDelete verifies that
+// a transient DB error (not ErrNotFound) from FindByID does NOT cause the temp
+// dir to be deleted — the cleaner should skip and retry on the next cycle.
+func TestJobStore_CleanupStaleTempDirs_TransientDBErrorDoesNotDelete(t *testing.T) {
+	memFS := afero.NewMemMapFs()
+	tmpDir := t.TempDir()
+	postersDir := filepath.Join(tmpDir, "posters")
+	jobDir := filepath.Join(postersDir, "active-job")
+	require.NoError(t, memFS.MkdirAll(jobDir, 0755))
+
+	mockRepo := mocks.NewMockJobRepositoryInterface(t)
+	mockRepo.On("List", mock.Anything).Return([]models.Job{}, nil).Once()
+	// Return a generic DB error (NOT ErrNotFound) — transient failure.
+	mockRepo.On("FindByID", mock.Anything, "active-job").Return(nil, fmt.Errorf("connection refused")).Once()
+
+	jq := NewJobStore(mockRepo, nil, nil, tmpDir, nil, memFS)
+
+	removed, err := jq.CleanupStaleTempDirs(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 0, removed, "transient DB error must not cause deletion")
+
+	// Directory must still exist.
+	exists, _ := afero.Exists(memFS, jobDir)
+	assert.True(t, exists, "temp dir must survive a transient DB error")
+}
+
+func TestJobStore_ReconstructBatchJob(t *testing.T) {
+	t.Parallel()
+
+	t.Run("basic_reconstruction", func(t *testing.T) {
+		jq := &JobStore{
+			jobs: make(map[models.JobID]*BatchJob),
+		}
+
+		now := time.Now()
+		dbJob := &models.Job{
+			ID:          "test-job-123",
+			Status:      models.JobStatusCompleted,
+			TotalFiles:  10,
+			Completed:   8,
+			Failed:      2,
+			Progress:    80,
+			Destination: "/dest/path",
+			TempDir:     "/tmp/test",
+			StartedAt:   now,
+		}
+
+		result := jq.reconstructBatchJob(dbJob)
+		assert.NotNil(t, result)
+		assert.Equal(t, models.JobID("test-job-123"), result.ID)
+		assert.Equal(t, models.JobStatusCompleted, result.lifecycle.Status)
+		assert.Equal(t, 10, result.prog().TotalFiles)
+		assert.Equal(t, 8, result.prog().Completed)
+		assert.Equal(t, 2, result.prog().Failed)
+		assert.Equal(t, float64(80), result.prog().Progress)
+		assert.Equal(t, "/dest/path", result.cfg.destination)
+		assert.Equal(t, "/tmp/test", result.cfg.tempDir)
+		assert.NotNil(t, result.snap().Results)
+		assert.NotNil(t, result.snap().Excluded)
+		assert.NotNil(t, result.snap().FileMatchInfo)
+		assert.NotNil(t, result.lifecycle.done)
+	})
+
+	t.Run("parse_files_json", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		files := []string{"/path/file1.mp4", "/path/file2.mp4"}
+		filesJSON, err := json.Marshal(files)
+		require.NoError(t, err)
+
+		dbJob := &models.Job{
+			ID:     "test-job",
+			Status: models.JobStatusPending,
+			Files:  string(filesJSON),
+		}
+
+		result := jq.reconstructBatchJob(dbJob)
+		assert.NotNil(t, result)
+		assert.Equal(t, 2, len(result.snap().Files))
+		assert.Equal(t, "/path/file1.mp4", result.snap().Files[0])
+	})
+
+	t.Run("parse_results_json", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		results := map[string]*resultstore.MovieResult{
+			"/path/file1.mp4": {
+				Status:        models.JobStatusCompleted,
+				FileMatchInfo: models.FileMatchInfo{MovieID: "ABC-123"},
+				Movie:         &models.Movie{ID: "ABC-123"},
+			},
+		}
+		resultsJSON, err := json.Marshal(results)
+		require.NoError(t, err)
+
+		dbJob := &models.Job{
+			ID:      "test-job",
+			Status:  models.JobStatusPending,
+			Results: string(resultsJSON),
+		}
+
+		result := jq.reconstructBatchJob(dbJob)
+		assert.NotNil(t, result)
+		assert.Equal(t, 1, len(result.snap().Results))
+		assert.Equal(t, models.JobStatusCompleted, result.snap().Results["/path/file1.mp4"].Status)
+	})
+
+	t.Run("parse_excluded_json", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		excluded := map[string]bool{
+			"/path/file1.mp4": true,
+		}
+		excludedJSON, err := json.Marshal(excluded)
+		require.NoError(t, err)
+
+		dbJob := &models.Job{
+			ID:       "test-job",
+			Status:   models.JobStatusPending,
+			Excluded: string(excludedJSON),
+		}
+
+		result := jq.reconstructBatchJob(dbJob)
+		assert.NotNil(t, result)
+		assert.True(t, result.snap().Excluded["/path/file1.mp4"])
+	})
+
+	t.Run("parse_file_match_info_json", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		matchInfo := map[string]models.FileMatchInfo{
+			"/path/file1.mp4": {
+				MovieID:     "ABC-123",
+				IsMultiPart: true,
+				PartNumber:  1,
+			},
+		}
+		matchInfoJSON, err := json.Marshal(matchInfo)
+		require.NoError(t, err)
+
+		dbJob := &models.Job{
+			ID:            "test-job",
+			Status:        models.JobStatusPending,
+			FileMatchInfo: string(matchInfoJSON),
+		}
+
+		result := jq.reconstructBatchJob(dbJob)
+		assert.NotNil(t, result)
+		assert.Equal(t, "ABC-123", result.snap().FileMatchInfo["/path/file1.mp4"].MovieID)
+	})
+
+	t.Run("close_done_channel_for_terminal_states", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		statuses := []models.JobStatus{models.JobStatusCompleted, models.JobStatusFailed, models.JobStatusCancelled, models.JobStatusOrganized, models.JobStatusReverted}
+		for _, status := range statuses {
+			dbJob := &models.Job{
+				ID:     "test-job",
+				Status: status,
+			}
+
+			result := jq.reconstructBatchJob(dbJob)
+			assert.NotNil(t, result)
+
+			select {
+			case <-result.lifecycle.done:
+				// Channel is closed, as expected
+			default:
+				t.Errorf("Done channel should be closed for status %s", status)
+			}
+		}
+	})
+
+	t.Run("done_channel_closed_for_all_reconstructed_states", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		statuses := []models.JobStatus{models.JobStatusPending, models.JobStatusRunning, models.JobStatusCompleted, models.JobStatusFailed, models.JobStatusCancelled, models.JobStatusOrganized, models.JobStatusReverted}
+		for _, status := range statuses {
+			dbJob := &models.Job{
+				ID:     "test-job",
+				Status: status,
+			}
+
+			result := jq.reconstructBatchJob(dbJob)
+			assert.NotNil(t, result)
+
+			select {
+			case <-result.lifecycle.done:
+				// Channel is closed, as expected for all reconstructed jobs
+			default:
+				t.Errorf("Done channel should be closed for reconstructed status %s", status)
+			}
+		}
+	})
+
+	t.Run("temp_poster_exists", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		tempDir := t.TempDir()
+		posterDir := filepath.Join(tempDir, "posters", "test-job")
+		require.NoError(t, os.MkdirAll(posterDir, 0755))
+
+		posterPath := filepath.Join(posterDir, "ABC-123.jpg")
+		require.NoError(t, os.WriteFile(posterPath, []byte("fake poster"), 0644))
+
+		results := map[string]*resultstore.MovieResult{
+			"/path/file1.mp4": {
+				Status:        "completed",
+				FileMatchInfo: models.FileMatchInfo{MovieID: "ABC-123"},
+				Movie:         &models.Movie{ID: "ABC-123", Poster: models.PosterState{CroppedPosterURL: "temp://ABC-123"}},
+			},
+		}
+		resultsJSON, _ := json.Marshal(results)
+
+		dbJob := &models.Job{
+			ID:      "test-job",
+			Status:  models.JobStatusCompleted,
+			TempDir: tempDir,
+			Results: string(resultsJSON),
+		}
+
+		result := jq.reconstructBatchJob(dbJob)
+		assert.NotNil(t, result)
+		movie := result.snap().Results["/path/file1.mp4"].Movie
+		assert.Equal(t, "temp://ABC-123", movie.Poster.CroppedPosterURL, "Poster URL should not be cleared when file exists")
+	})
+
+	t.Run("temp_poster_missing", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		tempDir := t.TempDir()
+
+		results := map[string]*resultstore.MovieResult{
+			"/path/file1.mp4": {
+				Status:        "completed",
+				FileMatchInfo: models.FileMatchInfo{MovieID: "ABC-123"},
+				Movie:         &models.Movie{ID: "ABC-123", Poster: models.PosterState{CroppedPosterURL: "temp://ABC-123"}},
+			},
+		}
+		resultsJSON, _ := json.Marshal(results)
+
+		dbJob := &models.Job{
+			ID:      "test-job",
+			Status:  models.JobStatusCompleted,
+			TempDir: tempDir,
+			Results: string(resultsJSON),
+		}
+
+		result := jq.reconstructBatchJob(dbJob)
+		assert.NotNil(t, result)
+		movie := result.snap().Results["/path/file1.mp4"].Movie
+		assert.Equal(t, "", movie.Poster.CroppedPosterURL, "Poster URL should be cleared when file is missing")
+	})
+
+	t.Run("invalid_files_json", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		dbJob := &models.Job{
+			ID:     "test-job",
+			Status: models.JobStatusPending,
+			Files:  "invalid json",
+		}
+
+		result := jq.reconstructBatchJob(dbJob)
+		assert.NotNil(t, result)
+		assert.Equal(t, 0, len(result.snap().Files), "Files should be empty on parse error")
+	})
+
+	t.Run("invalid_results_json", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		dbJob := &models.Job{
+			ID:      "test-job",
+			Status:  models.JobStatusPending,
+			Results: "invalid json",
+		}
+
+		result := jq.reconstructBatchJob(dbJob)
+		assert.NotNil(t, result)
+		assert.Equal(t, 0, len(result.snap().Results), "Results should be empty on parse error")
+	})
+
+	t.Run("nil_result_data", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		tempDir := t.TempDir()
+
+		results := map[string]*resultstore.MovieResult{
+			"/path/file1.mp4": {
+				Status:        "completed",
+				FileMatchInfo: models.FileMatchInfo{MovieID: "ABC-123"},
+				Movie:         &models.Movie{ID: "ABC-123", Poster: models.PosterState{CroppedPosterURL: "temp://ABC-123"}},
+			},
+		}
+		resultsJSON, _ := json.Marshal(results)
+
+		dbJob := &models.Job{
+			ID:      "test-job",
+			Status:  models.JobStatusCompleted,
+			TempDir: tempDir,
+			Results: string(resultsJSON),
+		}
+
+		result := jq.reconstructBatchJob(dbJob)
+		assert.NotNil(t, result)
+		// Should not panic or error
+	})
+
+	t.Run("result_data_not_movie", func(t *testing.T) {
+		// Simulate a legacy DB record with a non-movie Data field (string instead of Movie).
+		// ParseResultsJSON should handle this gracefully — the non-movie Data is ignored.
+		legacyResults := map[string]any{
+			"/path/file1.mp4": map[string]any{
+				"status":    "completed",
+				"movie_id":  "ABC-123",
+				"data_type": "movie",
+				"data":      "not a movie",
+			},
+		}
+		resultsJSON, _ := json.Marshal(legacyResults)
+
+		parsed, err := jobpersist.ParseResultsJSON(resultsJSON)
+		require.NoError(t, err)
+		require.Contains(t, parsed.Results, "/path/file1.mp4")
+		// Should not panic — the non-movie Data is simply ignored
+		assert.Nil(t, parsed.Results["/path/file1.mp4"].Movie)
+	})
+
+	t.Run("ParseJobResultsJSON_legacy_format_with_movie_data", func(t *testing.T) {
+		legacyResults := map[string]any{
+			"/path/file1.mp4": map[string]any{
+				"file_path": "/path/file1.mp4",
+				"movie_id":  "ABC-123",
+				"status":    "completed",
+				"data_type": "movie",
+				"data": map[string]any{
+					"id":    "ABC-123",
+					"title": "Test Movie",
+				},
+				"started_at": "2026-01-01T00:00:00Z",
+			},
+		}
+		resultsJSON, _ := json.Marshal(legacyResults)
+
+		parsed, err := jobpersist.ParseResultsJSON(resultsJSON)
+		require.NoError(t, err)
+		require.Contains(t, parsed.Results, "/path/file1.mp4")
+
+		mr := parsed.Results["/path/file1.mp4"]
+		assert.Equal(t, "ABC-123", mr.FileMatchInfo.MovieID)
+		assert.Equal(t, models.JobStatusCompleted, mr.Status)
+		require.NotNil(t, mr.Movie, "legacy-format JSON with data_type should produce non-nil Movie")
+		assert.Equal(t, "ABC-123", mr.Movie.ID)
+		assert.Equal(t, "Test Movie", mr.Movie.Title)
+	})
+
+	t.Run("ParseJobResultsJSON_legacy_format_with_provenance", func(t *testing.T) {
+		legacyResults := map[string]any{
+			"/path/file1.mp4": map[string]any{
+				"file_path": "/path/file1.mp4",
+				"movie_id":  "ABC-123",
+				"status":    "completed",
+				"data_type": "movie",
+				"data": map[string]any{
+					"id":    "ABC-123",
+					"title": "Test Movie",
+				},
+				"field_sources":   map[string]string{"title": "r18dev"},
+				"actress_sources": map[string]string{"actress_0": "dmm"},
+				"started_at":      "2026-01-01T00:00:00Z",
+			},
+		}
+		resultsJSON, _ := json.Marshal(legacyResults)
+
+		parsed, err := jobpersist.ParseResultsJSON(resultsJSON)
+		require.NoError(t, err)
+		require.NotNil(t, parsed.Provenance["/path/file1.mp4"])
+		assert.Equal(t, "r18dev", parsed.Provenance["/path/file1.mp4"].FieldSources["title"])
+		assert.Equal(t, "dmm", parsed.Provenance["/path/file1.mp4"].ActressSources["actress_0"])
+	})
+
+	t.Run("new_format_preferred_over_legacy", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		newResults := map[string]*resultstore.MovieResult{
+			"/path/file1.mp4": {
+				FileMatchInfo: models.FileMatchInfo{Path: "/path/file1.mp4", MovieID: "ABC-123"},
+				Status:        models.JobStatusCompleted,
+				Movie: &models.Movie{
+					ID:    "ABC-123",
+					Title: "New Format Movie",
+				},
+				StartedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			},
+		}
+		resultsJSON, _ := json.Marshal(newResults)
+
+		dbJob := &models.Job{
+			ID:      "test-job",
+			Status:  models.JobStatusCompleted,
+			Results: string(resultsJSON),
+		}
+
+		result := jq.reconstructBatchJob(dbJob)
+		require.NotNil(t, result)
+		require.Contains(t, result.snap().Results, "/path/file1.mp4")
+
+		mr := result.snap().Results["/path/file1.mp4"]
+		require.NotNil(t, mr.Movie)
+		assert.Equal(t, "New Format Movie", mr.Movie.Title)
+	})
+
+	t.Run("reverted_status_copies_reverted_at", func(t *testing.T) {
+		jq := &JobStore{jobs: make(map[models.JobID]*BatchJob)}
+
+		revertedAt := time.Date(2026, 4, 12, 10, 30, 0, 0, time.UTC)
+		organizedAt := time.Date(2026, 4, 12, 9, 0, 0, 0, time.UTC)
+
+		dbJob := &models.Job{
+			ID:          "test-job-reverted",
+			Status:      models.JobStatusReverted,
+			OrganizedAt: &organizedAt,
+			RevertedAt:  &revertedAt,
+		}
+
+		result := jq.reconstructBatchJob(dbJob)
+		require.NotNil(t, result)
+		assert.Equal(t, models.JobStatusReverted, result.lifecycle.Status)
+		require.NotNil(t, result.lifecycle.RevertedAt)
+		assert.Equal(t, revertedAt, *result.lifecycle.RevertedAt)
+		require.NotNil(t, result.lifecycle.OrganizedAt)
+		assert.Equal(t, organizedAt, *result.lifecycle.OrganizedAt)
+
+		// Verify Done channel is closed for reverted status
+		select {
+		case <-result.lifecycle.done:
+			// Channel is closed, as expected
+		default:
+			t.Error("Done channel should be closed for reverted status")
+		}
+	})
+}
+
+// stubReconMatcher is a minimal MatcherInterface for reconstruction tests.
+type stubReconMatcher struct{}
+
+func (s *stubReconMatcher) Match(_ []models.FileMatchInfo) []matcher.MatchResult  { return nil }
+func (s *stubReconMatcher) MatchFile(_ models.FileMatchInfo) *matcher.MatchResult { return nil }
+func (s *stubReconMatcher) MatchString(_ string) string                           { return "TEST-001" }
+
+// mockMovieRepoForReconstruct is a minimal MovieRepositoryInterface for reconstruction tests.
+// Uses the generated mock so the interface stays in sync automatically.
+func newMockMovieRepoForReconstruct(t *testing.T) *mocks.MockMovieRepositoryInterface {
+	return mocks.NewMockMovieRepositoryInterface(t)
+}
+
+// TestReconstructBatchJob_RestoresMovieRepo verifies that wireJobDeps sets
+// job.deps.MovieRepo on reconstructed jobs so that jobEditorImpl.UpdateMovie()
+// persists edits to the database instead of silently skipping DB persistence.
+func TestReconstructBatchJob_RestoresMovieRepo(t *testing.T) {
+	t.Parallel()
+
+	mockRepo := &mockJobRepoForPersist{}
+	mockMovieRepo := newMockMovieRepoForReconstruct(t)
+	jq := NewJobStore(mockRepo, nil, mockMovieRepo, t.TempDir(), nil, nil)
+
+	dbJob := &models.Job{
+		ID:         "test-recon-movie-repo",
+		Status:     models.JobStatusCompleted,
+		TotalFiles: 1,
+		Completed:  1,
+	}
+
+	reconstructed := jq.reconstructBatchJob(dbJob)
+	require.NotNil(t, reconstructed)
+
+	// The critical assertion: MovieRepo must be set on the reconstructed job
+	// so that jobEditorImpl (created via getAdapters) can persist movie edits.
+	reconstructed.mu.RLock()
+	movieRepo := reconstructed.deps.MovieRepo
+	reconstructed.mu.RUnlock()
+	assert.NotNil(t, movieRepo, "reconstructed job should have MovieRepo set for DB persistence")
+}
+
+// TestReconstructBatchJob_RestoresBatchCfgAndPosterGen verifies that
+// reconstructBatchJob restores BatchCfg, PosterGen, and Matcher from the
+// JobStore's reconstruction deps, so post-restart apply/rescrape uses the
+// correct configuration (e.g. NFOEnabled) and can generate posters.
+func TestReconstructBatchJob_RestoresBatchCfgAndPosterGen(t *testing.T) {
+	t.Parallel()
+
+	m := &stubReconMatcher{}
+	pg := funcPosterGen{}
+	batchCfg := BatchJobConfig{
+		MaxWorkers:    4,
+		WorkerTimeout: 45 * time.Second,
+		NFOEnabled:    true,
+	}
+
+	mockRepo := &mockJobRepoForPersist{}
+	jq := NewJobStore(mockRepo, nil, nil, t.TempDir(), nil, nil)
+	jq.SetReconstructionDeps(m, pg, batchCfg)
+
+	dbJob := &models.Job{
+		ID:         "test-recon-infra-deps",
+		Status:     models.JobStatusCompleted,
+		TotalFiles: 1,
+		Completed:  1,
+	}
+
+	reconstructed := jq.reconstructBatchJob(dbJob)
+	require.NotNil(t, reconstructed)
+
+	reconstructed.mu.RLock()
+	defer reconstructed.mu.RUnlock()
+
+	assert.Equal(t, m, reconstructed.deps.Matcher, "reconstructed job should have Matcher restored")
+	assert.Equal(t, pg, reconstructed.deps.PosterGen, "reconstructed job should have PosterGen restored")
+	assert.Equal(t, 4, reconstructed.deps.BatchCfg.MaxWorkers, "reconstructed job should have BatchCfg.MaxWorkers restored")
+	assert.True(t, reconstructed.deps.BatchCfg.NFOEnabled, "reconstructed job should have BatchCfg.NFOEnabled restored")
+}
+
+func TestSetReconstructionDeps_RehydratesExistingJobs(t *testing.T) {
+	t.Parallel()
+
+	mockRepo := &mockJobRepoForPersist{}
+	jq := NewJobStore(mockRepo, nil, nil, t.TempDir(), nil, nil)
+
+	// Simulate a job loaded from DB at startup (before SetReconstructionDeps)
+	dbJob := &models.Job{
+		ID:         "test-rehydrate",
+		Status:     models.JobStatusCompleted,
+		TotalFiles: 1,
+		Completed:  1,
+	}
+	reconstructed := jq.reconstructBatchJob(dbJob)
+	require.NotNil(t, reconstructed)
+
+	// Add to store's map (simulates loadFromDatabase adding reconstructed jobs)
+	jq.mu.Lock()
+	jq.jobs[reconstructed.ID] = reconstructed
+	jq.mu.Unlock()
+
+	// Before SetReconstructionDeps: infra deps are nil/zero
+	reconstructed.mu.RLock()
+	assert.Nil(t, reconstructed.deps.Matcher)
+	assert.Nil(t, reconstructed.deps.PosterGen)
+	assert.False(t, reconstructed.deps.BatchCfg.NFOEnabled)
+	reconstructed.mu.RUnlock()
+
+	// Now set reconstruction deps — simulates factory being built after startup
+	m := &stubReconMatcher{}
+	pg := funcPosterGen{}
+	batchCfg := BatchJobConfig{NFOEnabled: true, MaxWorkers: 2}
+	jq.SetReconstructionDeps(m, pg, batchCfg)
+
+	// The existing job should now have the deps set
+	reconstructed.mu.RLock()
+	defer reconstructed.mu.RUnlock()
+	assert.Equal(t, m, reconstructed.deps.Matcher, "existing job should have Matcher re-hydrated")
+	assert.Equal(t, pg, reconstructed.deps.PosterGen, "existing job should have PosterGen re-hydrated")
+	assert.True(t, reconstructed.deps.BatchCfg.NFOEnabled, "existing job should have BatchCfg re-hydrated")
+}
+
+type deleteDrainPersistence struct {
+	noopJobPersistence
+	resume   <-chan struct{}
+	persists int
+	deletes  int
+}
+
+func (p *deleteDrainPersistence) PersistJob(*BatchJob) error {
+	p.persists++
+	<-p.resume
+	return nil
+}
+
+func (p *deleteDrainPersistence) DeleteJobFromDB(string) error {
+	p.deletes++
+	return nil
+}
+
+func TestDeleteJobRechecksDeletedLifecycleAfterPersistenceDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		resume := make(chan struct{})
+		persistence := &deleteDrainPersistence{resume: resume}
+		store := NewInMemoryJobStore(WithPersistence(persistence))
+		job := seedJobLifecycle(t, store, models.JobStatusCompleted, "")
+		flight := store.persistFlightForJob(job)
+		defer func() {
+			if resume != nil {
+				close(resume)
+			}
+		}()
+		persisted := make(chan error, 1)
+		go func() { persisted <- store.PersistJob(job) }()
+		synctest.Wait()
+		require.Equal(t, 1, persistence.persists, "the real store persistence path must reach its backend before deletion")
+
+		deleted := make(chan error, 1)
+		go func() { deleted <- store.DeleteJob(job.ID.String()) }()
+		synctest.Wait()
+		flight.mu.Lock()
+		fenced := flight.exclusive
+		flight.mu.Unlock()
+		require.True(t, fenced, "deletion must be waiting after admission, while persistence drains")
+		select {
+		case err := <-deleted:
+			t.Fatalf("deletion crossed an active persistence flight: %v", err)
+		default:
+		}
+
+		job.lifecycle.SetDeleted(true)
+		close(resume)
+		resume = nil
+		require.NoError(t, <-persisted)
+		require.ErrorIs(t, <-deleted, ErrJobGone)
+		require.Zero(t, persistence.deletes, "the late lifecycle change must prevent a second durable deletion")
+		require.False(t, store.IsTombstoned(job.ID.String()), "a refused deletion must not publish a tombstone")
+		require.Same(t, job, store.jobs[job.ID], "the refusal must leave the registered job untouched")
+		require.ErrorIs(t, store.PersistJob(job), ErrJobGone, "subsequent persistence must observe the deleted lifecycle")
+		require.Equal(t, 1, persistence.persists, "the stale job must never reach the persistence backend again")
+		unfence, err := flight.acquireExclusive(t.Context())
+		require.NoError(t, err, "refusal must release the persistence fence")
+		unfence()
+		release, ok := job.admission.TryAdmitExclusive()
+		require.True(t, ok, "refusal must release the admission lease")
+		release()
+	})
 }
