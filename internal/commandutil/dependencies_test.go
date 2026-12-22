@@ -33,20 +33,32 @@ func (stubBundleUpdater) Upgrade(context.Context, updater.UpgradeOptions) (*upda
 func (stubBundleUpdater) Status() updater.Status         { return updater.Status{} }
 func (stubBundleUpdater) Relaunch(context.Context) error { return nil }
 
-func TestCoreDeps_NilAndEmptyAccessorPanics(t *testing.T) {
-	var nilDeps *CoreDeps
-	empty := &CoreDeps{}
-	for _, tc := range []struct {
-		name, msg string
-		fn        func()
-	}{
-		{"nil_config", "commandutil: GetConfig() called with nil config — this is a construction bug; use NewDependenciesWithOptions to construct CoreDeps with a valid config", func() { empty.GetConfig() }},
-		{"nil_registry", "commandutil: GetRegistry() called with nil ScraperRegistry — this is a construction bug; use NewDependenciesWithOptions to construct CoreDeps properly", func() { empty.GetRegistry() }},
-		{"nil_recv_config", "commandutil: GetConfig() called with nil CoreDeps — this is a construction bug", func() { nilDeps.GetConfig() }},
-		{"nil_recv_registry", "commandutil: GetRegistry() called with nil CoreDeps — this is a construction bug", func() { nilDeps.GetRegistry() }},
-	} {
-		t.Run(tc.name, func(t *testing.T) { assert.PanicsWithValue(t, tc.msg, tc.fn) })
-	}
+func TestDependencies_GetConfig_PanicsOnNil(t *testing.T) {
+	deps := &CoreDeps{}
+	assert.PanicsWithValue(t, "commandutil: GetConfig() called with nil config — this is a construction bug; use NewDependenciesWithOptions to construct CoreDeps with a valid config", func() {
+		deps.GetConfig()
+	})
+}
+
+func TestDependencies_GetRegistry_PanicsOnNil(t *testing.T) {
+	deps := &CoreDeps{}
+	assert.PanicsWithValue(t, "commandutil: GetRegistry() called with nil ScraperRegistry — this is a construction bug; use NewDependenciesWithOptions to construct CoreDeps properly", func() {
+		deps.GetRegistry()
+	})
+}
+
+func TestCoreDeps_NilReceiverAccessors(t *testing.T) {
+	var deps *CoreDeps
+	t.Run("GetConfig", func(t *testing.T) {
+		assert.PanicsWithValue(t, "commandutil: GetConfig() called with nil CoreDeps — this is a construction bug", func() {
+			deps.GetConfig()
+		})
+	})
+	t.Run("GetRegistry", func(t *testing.T) {
+		assert.PanicsWithValue(t, "commandutil: GetRegistry() called with nil CoreDeps — this is a construction bug", func() {
+			deps.GetRegistry()
+		})
+	})
 }
 
 func TestNewDependencies_AccessorsAndDefaults(t *testing.T) {
