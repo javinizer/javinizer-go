@@ -10,13 +10,18 @@ async function mockApp(page: Page, locale = 'en', initialAuth = true) {
 		reads: {
 			'/api/v1/cwd': { path: '/videos' },
 			'/api/v1/scrapers': { scrapers: MOCK_SCRAPER },
-			'/api/v1/browse': {
-				current_path: '/videos',
-				parent_path: '/',
-				items: [browseFile('IPX-123.mp4')],
-			},
 		},
 		handle: (route, _method, url) => {
+			if (url.pathname === '/api/v1/browse')
+				return route
+					.fulfill({
+						json: {
+							current_path: '/videos',
+							parent_path: '/',
+							items: [browseFile('IPX-123.mp4')],
+						},
+					})
+					.then(() => true);
 			if (url.pathname === '/api/v1/auth/logout') {
 				authenticated = false;
 				return route.fulfill({ json: {} }).then(() => true);
