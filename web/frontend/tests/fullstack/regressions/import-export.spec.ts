@@ -15,6 +15,17 @@ async function uploadIfVisible(page: Page, route: string, fixture: string, accep
 	if (!(await btn.isVisible().catch(() => false))) return false;
 	await btn.click();
 	await page.locator('input[type="file"]').setInputFiles(fixturePath(fixture));
+	if (acceptDialogs) {
+		for (let i = 0; i < 2; i++) {
+			const confirmBtn = page.getByRole('button', { name: 'Confirm', exact: true });
+			const shown = await confirmBtn
+				.waitFor({ state: 'visible', timeout: 2000 })
+				.then(() => true)
+				.catch(() => false);
+			if (!shown) break;
+			await confirmBtn.click();
+		}
+	}
 	return true;
 }
 

@@ -105,8 +105,14 @@ export async function mockBrowseApp(
 			'/api/v1/config': BROWSE_CONFIG,
 			'/api/v1/cwd': { path: '/videos' },
 			'/api/v1/scrapers': { scrapers: MOCK_SCRAPER },
-			'/api/v1/browse': { current_path: '/videos', parent_path: '/', items },
 			...extraReads,
+		},
+		handle: async (route, _method, url) => {
+			if (url.pathname === '/api/v1/browse') {
+				await route.fulfill({ json: { current_path: '/videos', parent_path: '/', items } });
+				return true;
+			}
+			return false;
 		},
 	});
 }

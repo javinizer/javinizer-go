@@ -219,7 +219,8 @@ test.describe('Bulk Exclude and Bulk Rescrape', () => {
 		const dialog = page.locator('[role="alertdialog"]').first();
 		await expect(dialog).toBeVisible();
 		await expect(dialog).toContainText(/exclude/i);
-		await btn(page, /cancel/i)
+		await dialog
+			.getByRole('button', { name: /cancel/i })
 			.first()
 			.click();
 		await expect(gridCard(page, 0)).toHaveAttribute('aria-checked', 'true');
