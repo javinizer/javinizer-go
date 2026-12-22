@@ -5,7 +5,7 @@
 
 	interface Props {
 		resetKey: unknown;
-		value: string[] | string | undefined;
+		value: string[] | string | null | undefined;
 		defaultValue?: string[];
 		label: string;
 		description?: string;
@@ -40,7 +40,7 @@
 		const key = resetKey;
 		const keyChanged = key !== lastResetKey;
 		const external =
-			value === undefined
+			value == null
 				? defaultValue
 				: Array.isArray(value)
 					? value
