@@ -60,14 +60,14 @@
 		{#if showPosterPanel || showCoverPanel || showTrailerPanel || showScreenshotsPanel}
 			{#if showPosterPanel}
 				<div class="mb-4">
-					<p class="text-xs font-medium text-muted-foreground mb-1.5">{fallbackSourcePreview ? m.review_poster_fallback_source() : currentMovie.should_crop_poster ? m.review_poster_cropped() : m.review_poster()}</p>
+					<p class="text-xs font-medium text-muted-foreground mb-1.5">{fallbackSourcePreview ? m.review_poster_fallback_source() : currentMovie.should_crop_poster ? m.review_poster_cropped() : m.field_poster()}</p>
 					{#if posterPreviewUrl}
 						<button onclick={() => { if (posterPreviewUrl) onOpenPosterViewer(posterPreviewUrl); }} class="cursor-zoom-in hover:opacity-80 transition-opacity w-full block" title={m.review_view_poster_image()} aria-label={m.review_view_poster_image()}>
 						<div class="w-full max-w-60 mx-auto aspect-2/3 overflow-hidden rounded border relative">
 							{#if currentMovie.should_crop_poster && !currentMovie.cropped_poster_url && !fallbackSourcePreview}
 								<img
 									src={previewImageURL(posterPreviewUrl)}
-									alt={m.review_poster_alt()}
+									alt={m.field_poster()}
 									class="absolute h-full"
 									style="right: 0; width: auto; min-width: 211.8%; object-fit: cover; object-position: right center;"
 									onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(posterPreviewUrl))) e.currentTarget.setAttribute('src', PLACEHOLDER_SVG); }}
@@ -75,7 +75,7 @@
 							{:else}
 								<img
 									src={previewImageURL(posterPreviewUrl)}
-									alt={m.review_poster_alt()}
+									alt={m.field_poster()}
 									class="w-full h-full object-contain"
 									onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(posterPreviewUrl))) e.currentTarget.setAttribute('src', PLACEHOLDER_SVG); }}
 								/>
@@ -84,7 +84,7 @@
 						</button>
 					{:else}
 						<div class="w-full max-w-60 mx-auto aspect-2/3 bg-accent rounded border flex items-center justify-center text-muted-foreground">
-							<div class="text-center text-xs"><ImageIcon class="h-8 w-8 mx-auto mb-1 opacity-50" />{m.review_no_poster()}</div>
+							<div class="text-center text-xs"><ImageIcon class="h-8 w-8 mx-auto mb-1 opacity-50" />{m.common_no_poster()}</div>
 						</div>
 					{/if}
 				</div>
@@ -92,19 +92,19 @@
 
 			{#if showCoverPanel}
 				<div class="mb-4">
-					<p class="text-xs font-medium text-muted-foreground mb-1.5">{m.review_cover_fanart()}</p>
+					<p class="text-xs font-medium text-muted-foreground mb-1.5">{m.field_cover_fanart()}</p>
 					{#if currentMovie.cover_url}
 						<button onclick={onOpenCoverViewer} class="cursor-zoom-in hover:opacity-80 transition-opacity w-full block" title={m.review_view_cover_image()} aria-label={m.review_view_cover_image()}>
 							<img
 								src={previewImageURL(currentMovie.cover_url)}
-								alt={m.review_cover_alt()}
+								alt={m.field_cover()}
 								class="w-full rounded border"
 								onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(currentMovie.cover_url))) e.currentTarget.setAttribute('src', COVER_PLACEHOLDER_SVG); }}
 							/>
 						</button>
 					{:else}
 						<div class="w-full aspect-video bg-accent rounded border flex items-center justify-center text-muted-foreground">
-							<div class="text-center text-xs"><ImageIcon class="h-8 w-8 mx-auto mb-1 opacity-50" />{m.review_no_cover_image()}</div>
+							<div class="text-center text-xs"><ImageIcon class="h-8 w-8 mx-auto mb-1 opacity-50" />{m.common_no_cover_image()}</div>
 						</div>
 					{/if}
 				</div>
@@ -113,14 +113,14 @@
 			{#if showTrailerPanel && currentMovie.trailer_url}
 				<div class="mb-4">
 					<Button class="w-full" size="sm" onclick={onOpenTrailerModal}>
-						{#snippet children()}<Play class="h-4 w-4 mr-2" />{m.review_play_trailer()}{/snippet}
+						{#snippet children()}<Play class="h-4 w-4 mr-2" />{m.common_play_trailer()}{/snippet}
 					</Button>
 				</div>
 			{/if}
 
 			{#if showScreenshotsPanel && currentMovie.screenshot_urls && currentMovie.screenshot_urls.length > 0}
 				<div>
-					<p class="text-xs font-medium text-muted-foreground mb-2">{m.review_screenshots_count({ count: currentMovie.screenshot_urls.length })}</p>
+					<p class="text-xs font-medium text-muted-foreground mb-2">{m.common_screenshots_count({ count: currentMovie.screenshot_urls.length })}</p>
 					<div class="grid grid-cols-2 gap-2">
 						{#each (showAllScreenshots ? currentMovie.screenshot_urls : currentMovie.screenshot_urls.slice(0, 4)) as url, index}
 							<button onclick={() => onOpenScreenshotViewer(index)} class="cursor-zoom-in hover:opacity-80 transition-opacity" title={m.review_screenshot_alt()}>

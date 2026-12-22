@@ -176,7 +176,7 @@
 			{m.settings_profile_translation_inherited_note()}
 		</p>
 	{/if}
-	<SettingsSubsection title={m.settings_translation_general_subsection()}>
+	<SettingsSubsection title={m.common_general()}>
 		<FormToggle
 			label={m.settings_translation_enable_label()}
 			description={m.settings_translation_enable_desc()}
@@ -272,7 +272,7 @@
 				<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
 					<FormSelect
 						id="deepl-mode"
-						label={m.settings_translation_deepl_mode_label()}
+						label={m.common_mode()}
 						description={m.settings_translation_deepl_mode_desc()}
 						value={config.metadata.translation?.deepl?.mode ?? 'free'}
 						{selectClass}
@@ -364,7 +364,7 @@
 				<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
 					<FormSelect
 						id="google-mode"
-						label={m.settings_translation_google_mode_label()}
+						label={m.common_mode()}
 						value={config.metadata.translation?.google?.mode ?? 'free'}
 						{selectClass}
 						options={[
@@ -424,7 +424,7 @@
 
 				{#if !profileMode}
 					<FormNumberInput
-						label={m.settings_translation_timeout_label()}
+						label={m.common_timeout()}
 						description={m.settings_translation_timeout_desc()}
 						value={config.metadata.translation?.timeout_seconds ?? 60}
 						min={5}

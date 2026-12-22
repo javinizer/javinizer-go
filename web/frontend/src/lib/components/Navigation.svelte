@@ -38,8 +38,8 @@
 	const navItems = $derived([
 		{ href: '/browse', label: m.nav_scrape(), icon: FolderOpen },
 		{ href: '/jobs', label: m.nav_jobs(), icon: Activity },
-		{ href: '/actresses', label: m.nav_actresses(), icon: Users },
-		{ href: '/genres', label: m.nav_genres(), icon: Tags },
+		{ href: '/actresses', label: m.field_actresses(), icon: Users },
+		{ href: '/genres', label: m.field_genres(), icon: Tags },
 		{ href: '/words', label: m.nav_words(), icon: Type }
 	]);
 

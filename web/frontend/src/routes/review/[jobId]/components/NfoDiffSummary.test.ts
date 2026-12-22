@@ -4,21 +4,21 @@ import NfoDiffSummary from './NfoDiffSummary.svelte';
 import type { FieldDifference } from '$lib/api/types';
 
 vi.mock('$lib/paraglide/messages', () => ({
-	movie_field_title: () => 'Title',
-	movie_field_description: () => 'Description',
-	movie_field_director: () => 'Director',
+	field_title: () => 'Title',
+	field_description: () => 'Description',
+	field_director: () => 'Director',
 	movie_field_maker: () => 'Studio / Maker',
-	movie_field_label: () => 'Label',
-	movie_field_series: () => 'Series',
-	movie_field_content_id: () => 'Content ID',
+	field_label: () => 'Label',
+	field_series: () => 'Series',
+	field_content_id: () => 'Content ID',
 	movie_field_runtime: () => 'Runtime (minutes)',
-	movie_field_rating: () => 'Rating',
-	movie_field_release_date: () => 'Release Date',
-	movie_field_cover: () => 'Cover URL',
-	movie_field_poster: () => 'PosterURL',
+	field_rating: () => 'Rating',
+	field_release_date: () => 'Release Date',
+	field_cover_url: () => 'Cover URL',
+	field_poster_url: () => 'PosterURL',
 	movie_field_trailer: () => 'Trailer URL',
 	movie_field_actresses: () => 'Actresses',
-	movie_field_genres: () => 'Genres',
+	field_genres: () => 'Genres',
 	review_nfo_diff_fields: ({ count }: { count: number }) =>
 		`${count} fields differ from the existing NFO`,
 	review_nfo_diff_fields_one: ({ count }: { count: number }) =>

@@ -87,13 +87,13 @@
 	{error}
 	submitLabel={submitting
 		? m.settings_profile_modal_creating()
-		: m.settings_profile_modal_create_submit()}
+		: m.settings_profile_modal_create_title()}
 	{onClose}
 	onSubmit={handleSubmit}
 >
 	<div>
 		<label for="create-profile-name" class="block text-sm font-medium mb-1">
-			{m.settings_profile_name_label()}
+			{m.common_name()}
 		</label>
 		<input
 			id="create-profile-name"

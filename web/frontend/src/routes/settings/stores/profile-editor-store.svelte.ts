@@ -530,7 +530,7 @@ export function createProfileEditorStore(deps: ProfileEditorStoreDeps): ProfileE
 		const confirmed = await confirmDialog(
 			m.settings_profile_delete_confirm_title(),
 			m.settings_profile_delete_confirm_desc({ name: target.name }),
-			{ variant: 'danger', confirmLabel: m.settings_profile_delete() },
+			{ variant: 'danger', confirmLabel: m.common_delete() },
 		);
 		if (!confirmed) return;
 

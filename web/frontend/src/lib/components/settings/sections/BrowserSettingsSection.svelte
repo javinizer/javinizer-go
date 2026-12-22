@@ -47,7 +47,7 @@
 </script>
 
 <SettingsSection title={m.settings_browser_title()} description={m.settings_browser_desc()} defaultExpanded={false}>
-	<SettingsSubsection title={m.settings_browser_general()}>
+	<SettingsSubsection title={m.common_general()}>
 		<FormToggle
 			id="browser-enabled"
 			label={m.settings_browser_enable_label()}

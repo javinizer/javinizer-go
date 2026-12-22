@@ -130,7 +130,7 @@
 					/>
 
 					<div class="py-2">
-						<p class="text-sm font-medium mb-2">{m.settings_completeness_fields()}</p>
+						<p class="text-sm font-medium mb-2">{m.common_fields()}</p>
 						<div class="grid grid-cols-1 md:grid-cols-2 gap-2">
 							{#each ALL_FIELDS as field}
 								<label class="flex items-center gap-2 text-sm">

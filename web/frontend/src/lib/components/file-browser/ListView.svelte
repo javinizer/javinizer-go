@@ -81,9 +81,9 @@
 			</button>
 		{/if}
 		<div class="fb-main h-full">
-			{@render sortHeader('name', m.filebrowser_sort_name())}
+			{@render sortHeader('name', m.common_name())}
 			<div class="hidden h-full sm:block">{@render sortHeader('mod_time', m.filebrowser_sort_modified())}</div>
-			<div class="hidden h-full sm:block">{@render sortHeader('size', m.filebrowser_sort_size(), 'right')}</div>
+			<div class="hidden h-full sm:block">{@render sortHeader('size', m.common_size(), 'right')}</div>
 			<div class="hidden h-full items-center px-2 sm:flex">{m.filebrowser_col_kind()}</div>
 		</div>
 		{#if actions.selectable}<span></span>{/if}

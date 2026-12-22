@@ -18,30 +18,30 @@
 	}
 
 	const FIELDS: FieldDef[] = [
-		{ key: 'title', label: m.review_field_title(), kind: 'text', get: (r) => r.title ?? '' },
-		{ key: 'original_title', label: m.review_field_original_title(), kind: 'text', get: (r) => r.original_title ?? '' },
-		{ key: 'description', label: m.review_field_description(), kind: 'text', get: (r) => r.description ?? '' },
-		{ key: 'maker', label: m.review_field_maker(), kind: 'text', get: (r) => r.maker ?? '' },
-		{ key: 'label', label: m.review_field_label(), kind: 'text', get: (r) => r.label ?? '' },
-		{ key: 'series', label: m.review_field_series(), kind: 'text', get: (r) => r.series ?? '' },
-		{ key: 'director', label: m.review_field_director(), kind: 'text', get: (r) => r.director ?? '' },
-		{ key: 'release_date', label: m.review_field_release_date(), kind: 'date', get: (r) => r.release_date ?? '' },
-		{ key: 'runtime', label: m.review_field_runtime(), kind: 'number', get: (r) => (r.runtime ? m.review_runtime_value({ value: r.runtime }) : '') },
-		{ key: 'rating_score', label: m.review_field_rating(), kind: 'number', get: (r) => r.rating?.score?.toString() ?? '' },
+		{ key: 'title', label: m.field_title(), kind: 'text', get: (r) => r.title ?? '' },
+		{ key: 'original_title', label: m.field_original_title(), kind: 'text', get: (r) => r.original_title ?? '' },
+		{ key: 'description', label: m.field_description(), kind: 'text', get: (r) => r.description ?? '' },
+		{ key: 'maker', label: m.field_maker(), kind: 'text', get: (r) => r.maker ?? '' },
+		{ key: 'label', label: m.field_label(), kind: 'text', get: (r) => r.label ?? '' },
+		{ key: 'series', label: m.field_series(), kind: 'text', get: (r) => r.series ?? '' },
+		{ key: 'director', label: m.field_director(), kind: 'text', get: (r) => r.director ?? '' },
+		{ key: 'release_date', label: m.field_release_date(), kind: 'date', get: (r) => r.release_date ?? '' },
+		{ key: 'runtime', label: m.field_runtime(), kind: 'number', get: (r) => (r.runtime ? m.review_runtime_value({ value: r.runtime }) : '') },
+		{ key: 'rating_score', label: m.field_rating(), kind: 'number', get: (r) => r.rating?.score?.toString() ?? '' },
 		{
 			key: 'actresses',
-			label: m.review_field_actresses(),
+			label: m.field_actresses(),
 			kind: 'list',
 			get: (r) => sourceCastNames(r, { firstNameOrder, japaneseNames })
 				.map((entry) => entry.displayName).join(', ')
 		},
-		{ key: 'genres', label: m.review_field_genres(), kind: 'list', get: (r) => r.genres?.filter(Boolean).join(', ') ?? '' },
-		{ key: 'poster_url', label: m.review_field_poster_url(), kind: 'url', get: (r) => r.poster_url ?? '' },
-		{ key: 'cover_url', label: m.review_field_cover_url(), kind: 'url', get: (r) => r.cover_url ?? '' },
-		{ key: 'trailer_url', label: m.review_field_trailer_url(), kind: 'url', get: (r) => r.trailer_url ?? '' },
+		{ key: 'genres', label: m.field_genres(), kind: 'list', get: (r) => r.genres?.filter(Boolean).join(', ') ?? '' },
+		{ key: 'poster_url', label: m.field_poster_url(), kind: 'url', get: (r) => r.poster_url ?? '' },
+		{ key: 'cover_url', label: m.field_cover_url(), kind: 'url', get: (r) => r.cover_url ?? '' },
+		{ key: 'trailer_url', label: m.field_trailer_url(), kind: 'url', get: (r) => r.trailer_url ?? '' },
 		{
 			key: 'screenshot_urls',
-			label: m.review_field_screenshots(),
+			label: m.field_screenshots(),
 			kind: 'count',
 			get: (r) =>
 				r.screenshot_urls?.length
@@ -233,7 +233,7 @@
 					</div>
 				{:else}
 					<div class="flex-1 flex min-h-0" role="group" aria-label={m.review_field_comparison_aria()}>
-						<nav class="w-56 shrink-0 border-r overflow-y-auto py-2" aria-label={m.review_fields_aria()}>
+						<nav class="w-56 shrink-0 border-r overflow-y-auto py-2" aria-label={m.common_fields()}>
 							{#each FIELDS as field (field.key)}
 								{@const st = statusFor(field)}
 								{@const isFocused = focusedKey === field.key}

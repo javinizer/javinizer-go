@@ -136,7 +136,7 @@
 						<table class="w-full text-sm">
 							<thead>
 								<tr class="border-b border-border bg-muted/50">
-									<th class="text-left py-2 px-3 font-medium text-muted-foreground">{m.settings_api_tokens_col_name()}</th>
+									<th class="text-left py-2 px-3 font-medium text-muted-foreground">{m.common_name()}</th>
 									<th class="text-left py-2 px-3 font-medium text-muted-foreground">{m.settings_api_tokens_col_prefix()}</th>
 									<th class="text-left py-2 px-3 font-medium text-muted-foreground">{m.settings_api_tokens_col_created()}</th>
 									<th class="text-left py-2 px-3 font-medium text-muted-foreground">{m.settings_api_tokens_col_last_used()}</th>

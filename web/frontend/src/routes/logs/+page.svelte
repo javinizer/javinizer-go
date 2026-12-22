@@ -59,17 +59,17 @@
 	const releaseVersion = $derived(health?.version ?? 'unknown');
 
 	const typeFilters = [
-		{ key: 'all', label: m.logs_severity_all() },
+		{ key: 'all', label: m.common_all() },
 		{ key: 'scraper', label: m.logs_type_scraper() },
-		{ key: 'organize', label: m.logs_type_organize() },
+		{ key: 'organize', label: m.common_op_organize() },
 		{ key: 'system', label: m.logs_type_system() }
 	];
 
 	const severityConfig: Record<string, { label: string; icon: typeof AlertTriangle; dotClass: string; badgeClass: string }> = {
-		error: { label: m.logs_severity_error(), icon: CircleAlert, dotClass: 'bg-red-500', badgeClass: 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300' },
+		error: { label: m.common_error(), icon: CircleAlert, dotClass: 'bg-red-500', badgeClass: 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300' },
 		warn: { label: m.logs_severity_warn(), icon: AlertTriangle, dotClass: 'bg-amber-500', badgeClass: 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300' },
-		info: { label: m.logs_severity_info(), icon: Info, dotClass: 'bg-blue-500', badgeClass: 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300' },
-		debug: { label: m.logs_severity_debug(), icon: Bug, dotClass: 'bg-violet-500', badgeClass: 'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300' }
+		info: { label: m.common_severity_info(), icon: Info, dotClass: 'bg-blue-500', badgeClass: 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300' },
+		debug: { label: m.common_severity_debug(), icon: Bug, dotClass: 'bg-violet-500', badgeClass: 'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300' }
 	};
 
 	function hasActiveFilters(): boolean {
@@ -212,10 +212,10 @@
 		const eventDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
 		const calendarDays = Math.round((today.getTime() - eventDay.getTime()) / 86400000);
 		if (diffMins < 1) return m.logs_just_now();
-		if (diffMins < 60) return m.logs_minutes_ago({ count: diffMins });
-		if (diffHours < 24) return m.logs_hours_ago({ count: diffHours });
+		if (diffMins < 60) return m.common_minutes_ago({ count: diffMins });
+		if (diffHours < 24) return m.common_hours_ago({ count: diffHours });
 		if (calendarDays === 1) return m.logs_yesterday();
-		if (calendarDays >= 2 && calendarDays < 7) return m.logs_days_ago({ count: calendarDays });
+		if (calendarDays >= 2 && calendarDays < 7) return m.common_days_ago({ count: calendarDays });
 		return formatDate(date);
 	}
 
@@ -261,14 +261,14 @@
 	<div class="w-full px-4 py-8 lg:px-6">
 		<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
 			<div>
-				<h1 class="text-2xl font-bold tracking-tight">{m.logs_title()}</h1>
+				<h1 class="text-2xl font-bold tracking-tight">{m.nav_logs()}</h1>
 				<p class="text-muted-foreground text-sm mt-1">{m.logs_subtitle()}</p>
 			</div>
 			<div class="flex items-center gap-2">
 				{#if hasActiveFilters()}
 					<Button variant="outline" size="sm" onclick={clearAllFilters}>
 						<X class="h-4 w-4 mr-1.5" />
-						{m.logs_clear()}
+						{m.common_clear()}
 					</Button>
 				{/if}
 				<Button
@@ -285,7 +285,7 @@
 				</Button>
 				<Button variant="outline" size="sm" onclick={refreshAll} disabled={isRefreshing}>
 					<RefreshCw class="h-4 w-4 mr-1.5 {isRefreshing ? 'animate-spin' : ''}" />
-					{m.logs_refresh()}
+					{m.common_refresh()}
 				</Button>
 			</div>
 		</div>
@@ -325,7 +325,7 @@
 										size="sm"
 										onclick={() => setSeverityFilter(sev)}
 									>
-										{sev === 'all' ? m.logs_severity_all() : severityConfig[sev].label}
+										{sev === 'all' ? m.common_all() : severityConfig[sev].label}
 									</Button>
 								{/each}
 							</div>
@@ -591,7 +591,7 @@
 				<span class="text-amber-500">{m.logs_warnings_count({ count: stats?.by_severity?.warn ?? 0 })}</span>
 			</div>
 			<div>
-				{m.logs_version({ version: releaseVersion })}
+				{m.common_version({ version: releaseVersion })}
 			</div>
 		</div>
 	</div>

@@ -874,7 +874,7 @@
 			<Button variant="ghost" size="sm" onclick={selectAll} disabled={selectableFileCount === 0 || allVisibleSelected}>
 				{#snippet children()}
 					<SquareCheck class="mr-1.5 h-3.5 w-3.5" />
-					{m.filebrowser_select_all()}
+					{m.common_select_all()}
 				{/snippet}
 			</Button>
 			<Button variant="ghost" size="sm" onclick={selectNone} disabled={visibleSelectedCount === 0}>
@@ -893,9 +893,9 @@
 						onchange={(e) => toggleSort((e.currentTarget as HTMLSelectElement).value as SortField)}
 						class="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground"
 					>
-						<option value="name">{m.filebrowser_sort_name()}</option>
+						<option value="name">{m.common_name()}</option>
 						<option value="mod_time">{m.filebrowser_sort_modified()}</option>
-						<option value="size">{m.filebrowser_sort_size()}</option>
+						<option value="size">{m.common_size()}</option>
 					</select>
 				</label>
 				<button
@@ -966,7 +966,7 @@
 			{/if}
 			{#if selectable && visibleSelectedCount > 0}
 				<span aria-hidden="true">·</span>
-				<span class="font-medium text-primary">{m.filebrowser_selected_count({ count: visibleSelectedCount })}</span>
+				<span class="font-medium text-primary">{m.common_selected_count({ count: visibleSelectedCount })}</span>
 			{/if}
 		</div>
 		<div class="flex flex-wrap items-center gap-x-4 gap-y-1">

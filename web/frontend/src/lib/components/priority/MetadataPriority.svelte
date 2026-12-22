@@ -101,24 +101,24 @@
 	});
 
 	const metadataFields = [
-		{ key: 'id', label: m.priority_field_id_label(), category: m.priority_category_primary(), description: m.priority_field_id_desc() },
-		{ key: 'title', label: m.priority_field_title_label(), category: m.priority_category_primary(), description: m.priority_field_title_desc() },
-		{ key: 'original_title', label: m.priority_field_original_title_label(), category: m.priority_category_primary(), description: m.priority_field_original_title_desc() },
-		{ key: 'description', label: m.priority_field_description_label(), category: m.priority_category_primary(), description: m.priority_field_description_desc() },
-		{ key: 'release_date', label: m.priority_field_release_date_label(), category: m.priority_category_primary(), description: m.priority_field_release_date_desc() },
-		{ key: 'runtime', label: m.priority_field_runtime_label(), category: m.priority_category_primary(), description: m.priority_field_runtime_desc() },
-		{ key: 'content_id', label: m.priority_field_content_id_label(), category: m.priority_category_primary(), description: m.priority_field_content_id_desc() },
-		{ key: 'actress', label: m.priority_field_actress_label(), category: m.priority_category_metadata(), description: m.priority_field_actress_desc() },
-		{ key: 'genre', label: m.priority_field_genre_label(), category: m.priority_category_metadata(), description: m.priority_field_genre_desc() },
-		{ key: 'director', label: m.priority_field_director_label(), category: m.priority_category_metadata(), description: m.priority_field_director_desc() },
-		{ key: 'maker', label: m.priority_field_maker_label(), category: m.priority_category_metadata(), description: m.priority_field_maker_desc() },
-		{ key: 'label', label: m.priority_field_label_label(), category: m.priority_category_metadata(), description: m.priority_field_label_desc() },
-		{ key: 'series', label: m.priority_field_series_label(), category: m.priority_category_metadata(), description: m.priority_field_series_desc() },
-		{ key: 'rating', label: m.priority_field_rating_label(), category: m.priority_category_metadata(), description: m.priority_field_rating_desc() },
+		{ key: 'id', label: m.field_movie_id(), category: m.priority_category_primary(), description: m.priority_field_id_desc() },
+		{ key: 'title', label: m.field_title(), category: m.priority_category_primary(), description: m.priority_field_title_desc() },
+		{ key: 'original_title', label: m.field_original_title(), category: m.priority_category_primary(), description: m.priority_field_original_title_desc() },
+		{ key: 'description', label: m.field_description(), category: m.priority_category_primary(), description: m.priority_field_description_desc() },
+		{ key: 'release_date', label: m.field_release_date(), category: m.priority_category_primary(), description: m.priority_field_release_date_desc() },
+		{ key: 'runtime', label: m.field_runtime(), category: m.priority_category_primary(), description: m.priority_field_runtime_desc() },
+		{ key: 'content_id', label: m.field_content_id(), category: m.priority_category_primary(), description: m.priority_field_content_id_desc() },
+		{ key: 'actress', label: m.field_actresses(), category: m.common_metadata(), description: m.priority_field_actress_desc() },
+		{ key: 'genre', label: m.field_genres(), category: m.common_metadata(), description: m.priority_field_genre_desc() },
+		{ key: 'director', label: m.field_director(), category: m.common_metadata(), description: m.priority_field_director_desc() },
+		{ key: 'maker', label: m.priority_field_maker_label(), category: m.common_metadata(), description: m.priority_field_maker_desc() },
+		{ key: 'label', label: m.field_label(), category: m.common_metadata(), description: m.priority_field_label_desc() },
+		{ key: 'series', label: m.field_series(), category: m.common_metadata(), description: m.priority_field_series_desc() },
+		{ key: 'rating', label: m.field_rating(), category: m.common_metadata(), description: m.priority_field_rating_desc() },
 		{ key: 'cover_url', label: m.priority_field_cover_url_label(), category: m.priority_category_media(), description: m.priority_field_cover_url_desc() },
-		{ key: 'poster_url', label: m.priority_field_poster_url_label(), category: m.priority_category_media(), description: m.priority_field_poster_url_desc() },
-		{ key: 'screenshot_url', label: m.priority_field_screenshot_url_label(), category: m.priority_category_media(), description: m.priority_field_screenshot_url_desc() },
-		{ key: 'trailer_url', label: m.priority_field_trailer_url_label(), category: m.priority_category_media(), description: m.priority_field_trailer_url_desc() }
+		{ key: 'poster_url', label: m.field_poster_image(), category: m.priority_category_media(), description: m.priority_field_poster_url_desc() },
+		{ key: 'screenshot_url', label: m.field_screenshots(), category: m.priority_category_media(), description: m.priority_field_screenshot_url_desc() },
+		{ key: 'trailer_url', label: m.field_trailer(), category: m.priority_category_media(), description: m.priority_field_trailer_url_desc() }
 	];
 
 	function filterEnabledScrapers(priority: string[]): string[] {

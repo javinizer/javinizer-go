@@ -31,11 +31,11 @@
 
 	function getOperationLabel(mode?: string): string {
 		switch (mode) {
-			case 'in-place': return m.browse_op_reorganize();
-			case 'in-place-norenamefolder': return m.browse_op_rename_only();
-			case 'metadata-artwork': return m.browse_op_metadata_artwork();
-			case 'organize': return m.browse_op_organize();
-			default: return m.browse_op_organize();
+			case 'in-place': return m.common_op_reorganize();
+			case 'in-place-norenamefolder': return m.common_op_rename_only();
+			case 'metadata-artwork': return m.common_op_metadata_artwork();
+			case 'organize': return m.common_op_organize();
+			default: return m.common_op_organize();
 		}
 	}
 </script>
@@ -45,7 +45,7 @@
 		<div class="flex items-center gap-2">
 			<FolderOpen class="h-5 w-5 text-primary" />
 			<h3 class="font-semibold">
-				{needsDestination ? m.browse_output_destination() : m.browse_file_operations()}
+				{needsDestination ? m.browse_output_destination() : m.common_file_operations()}
 			</h3>
 		</div>
 
@@ -54,14 +54,14 @@
 				<input
 					type="text"
 					bind:value={destinationPath}
-					placeholder={m.review_destination_placeholder()}
+					placeholder={m.common_destination_placeholder()}
 					class="flex-1 min-w-0 px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all font-mono text-sm"
 					title={destinationPath}
 				/>
 				<Button onclick={onOpenDestinationBrowser} variant="outline">
 					{#snippet children()}
 						<FolderOpen class="h-4 w-4 mr-2" />
-						{m.browse_browse_button()}
+						{m.common_browse()}
 					{/snippet}
 				</Button>
 			</div>
@@ -131,7 +131,7 @@
 				/>
 				<div class="flex-1">
 					<span class="text-sm font-medium">{m.review_skip_media_download()}</span>
-					<p class="text-xs text-muted-foreground">{m.review_skip_media_download_desc()}</p>
+					<p class="text-xs text-muted-foreground">{m.review_skip_download_desc()}</p>
 					</div>
 			</label>
 		</div>

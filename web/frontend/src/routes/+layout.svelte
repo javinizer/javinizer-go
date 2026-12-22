@@ -230,7 +230,7 @@
 				onclick={() => refreshAuthStatus()}
 				class="w-full rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
 			>
-				{m.auth_retry()}
+				{m.common_retry()}
 			</button>
 		</div>
 	</div>
@@ -261,7 +261,7 @@
 
 			<form class="space-y-3" onsubmit={handleLoginSubmit}>
 				<div class="space-y-1">
-					<label class="text-sm font-medium" for="login-username">{m.auth_username()}</label>
+					<label class="text-sm font-medium" for="login-username">{m.common_username()}</label>
 					<input
 						id="login-username"
 						class="w-full rounded-md border bg-background px-3 py-2 text-sm"
@@ -272,7 +272,7 @@
 					/>
 				</div>
 				<div class="space-y-1">
-					<label class="text-sm font-medium" for="login-password">{m.auth_password()}</label>
+					<label class="text-sm font-medium" for="login-password">{m.common_password()}</label>
 					<input
 						id="login-password"
 						class="w-full rounded-md border bg-background px-3 py-2 text-sm"

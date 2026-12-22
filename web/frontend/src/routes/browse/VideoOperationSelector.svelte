@@ -14,7 +14,7 @@
 		{ value: 'organize' as const, label: m.browse_plan_organize(), description: m.browse_plan_organize_desc(), icon: FolderOutput },
 		{ value: 'rename-in-place' as const, label: m.browse_plan_rename_in_place(), description: renameFile === false ? m.browse_plan_rename_in_place_desc_files_off() : m.browse_plan_rename_in_place_desc(), icon: FolderPen },
 		{ value: 'rename-file' as const, label: m.browse_plan_rename_file(), description: m.browse_plan_rename_file_desc(), icon: FilePenLine },
-		{ value: 'leave-in-place' as const, label: m.browse_plan_leave_in_place(), description: m.browse_plan_leave_in_place_desc(), icon: ShieldCheck },
+		{ value: 'leave-in-place' as const, label: m.common_op_leave_in_place(), description: m.browse_plan_leave_in_place_desc(), icon: ShieldCheck },
 		{ value: 'metadata-artwork' as const, label: m.browse_plan_metadata_artwork(), description: m.browse_plan_metadata_artwork_desc(), icon: FileText }
 	]);
 	const description = $derived(options.find((o) => o.value === value)?.description ?? m.browse_plan_video_operation_desc());

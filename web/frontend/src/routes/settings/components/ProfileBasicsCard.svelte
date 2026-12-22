@@ -39,11 +39,11 @@
 			case 'file_matching':
 				return m.profile_section_file_matching();
 			case 'metadata':
-				return m.profile_section_metadata();
+				return m.common_metadata();
 			case 'output':
 				return m.profile_section_output();
 			case 'scrapers':
-				return m.profile_section_scrapers();
+				return m.common_scrapers();
 		}
 	}
 </script>
@@ -57,7 +57,7 @@
 	<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
 		<div>
 			<label for="profile-name" class="block text-sm font-medium mb-1">
-				{m.settings_profile_name_label()}
+				{m.common_name()}
 			</label>
 			<input
 				id="profile-name"

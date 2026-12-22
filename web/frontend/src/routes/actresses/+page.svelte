@@ -59,7 +59,7 @@
 		mutationFn: (payload: { actresses: ActressUpsertRequest[] }) =>
 			apiClient.importActresses(payload),
 		onSuccess: (res: ImportResponse) => {
-			toastStore.success(m.actresses_import_complete({ imported: res.imported, skipped: res.skipped, errors: res.errors }), 5000);
+			toastStore.success(m.common_import_complete({ imported: res.imported, skipped: res.skipped, errors: res.errors }), 5000);
 			void queryClient.invalidateQueries({ queryKey: ['actresses'] });
 		},
 		onError: (err: Error) => {
@@ -83,7 +83,7 @@
 		try {
 			const text = await file.text();
 			const parsed: ActressUpsertRequest[] = JSON.parse(text);
-			if (!Array.isArray(parsed)) throw new Error(m.actresses_expected_json_array());
+			if (!Array.isArray(parsed)) throw new Error(m.common_expected_json_array());
 
 			const actresses = parsed.filter(a => a.first_name || a.japanese_name);
 
@@ -92,11 +92,11 @@
 				return;
 			}
 
-			if (!(await confirmDialog(m.actresses_import(), m.actresses_import_confirm({ count: actresses.length })))) return;
+			if (!(await confirmDialog(m.common_import(), m.actresses_import_confirm({ count: actresses.length })))) return;
 
 			importMutation.mutate({ actresses });
 		} catch (err) {
-			toastStore.error(m.actresses_invalid_json({ error: getErrorMessage(err, String(err)) }), 4000);
+			toastStore.error(m.common_invalid_json({ error: getErrorMessage(err, String(err)) }), 4000);
 		} finally {
 			target.value = '';
 		}
@@ -132,7 +132,7 @@
 					{:else}
 						<Download class="h-4 w-4 mr-1" />
 					{/if}
-					{m.actresses_export()}
+					{m.common_export()}
 				</Button>
 				<Button
 					variant="outline"
@@ -145,7 +145,7 @@
 					{:else}
 						<Upload class="h-4 w-4 mr-1" />
 					{/if}
-					{m.actresses_import()}
+					{m.common_import()}
 				</Button>
 				<Button variant="outline" onclick={store.refresh}>
 					<RefreshCw class="h-4 w-4 {store.isRefreshing ? 'animate-spin' : ''}" />

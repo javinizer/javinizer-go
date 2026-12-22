@@ -96,8 +96,8 @@
 			size="icon"
 			onclick={onExclude}
 			class="h-8 w-8 text-destructive hover:bg-destructive hover:text-destructive-foreground shrink-0"
-			aria-label={m.review_remove()}
-			title={m.review_remove()}
+			aria-label={m.common_remove()}
+			title={m.common_remove()}
 		>
 			{#snippet children()}<Trash2 class="h-4 w-4" />{/snippet}
 		</Button>
@@ -121,8 +121,8 @@
 			size="icon"
 			onclick={() => (currentMovieIndex = Math.min(movieResultsLength - 1, currentMovieIndex + 1))}
 			disabled={currentMovieIndex === movieResultsLength - 1}
-			aria-label={m.review_next()}
-			title="{m.review_next()} (→)"
+			aria-label={m.common_next()}
+			title="{m.common_next()} (→)"
 			class="h-8 w-8"
 		>
 			{#snippet children()}<ChevronRight class="h-4 w-4" />{/snippet}
@@ -147,7 +147,7 @@
 							onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter') { e.stopPropagation(); showFullSourcePath = !showFullSourcePath; } }}
 							class="ml-auto text-primary hover:text-primary/80 shrink-0"
 						>
-							{showFullSourcePath ? m.review_hide_path() : m.review_show_full_path()}
+							{showFullSourcePath ? m.common_hide() : m.review_show_full_path()}
 						</span>
 					{/if}
 				</button>
@@ -177,7 +177,7 @@
 							onclick={() => (showFullSourcePath = !showFullSourcePath)}
 							class="text-xs text-primary hover:text-primary/80 transition-colors cursor-pointer shrink-0 ml-auto"
 						>
-							{showFullSourcePath ? m.review_hide_path() : m.review_show_full_path()}
+							{showFullSourcePath ? m.common_hide() : m.review_show_full_path()}
 						</button>
 					{/if}
 				</div>

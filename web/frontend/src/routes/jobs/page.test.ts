@@ -106,11 +106,11 @@ describe('jobs page profile badges', () => {
 
 		expect(view.getByText('Anime 4K')).toBeTruthy();
 		expect(view.getByText('prof-custom')).toBeTruthy();
-		expect(view.getByText(m.jobs_profile_missing())).toBeTruthy();
+		expect(view.getByText(m.common_profile_missing())).toBeTruthy();
 
 		const defaultRowId = view.getByText('job-defa');
 		const defaultBadgeRow = defaultRowId.parentElement!;
-		expect(within(defaultBadgeRow).queryByText(m.jobs_profile_missing())).toBeNull();
+		expect(within(defaultBadgeRow).queryByText(m.common_profile_missing())).toBeNull();
 		expect(within(defaultBadgeRow).queryByText('Anime 4K')).toBeNull();
 		expect(within(defaultBadgeRow).queryByText('prof-custom')).toBeNull();
 		expect(defaultBadgeRow.querySelectorAll('span')).toHaveLength(2);
@@ -164,7 +164,7 @@ describe('jobs page revert, pagination clamping, and error handling', () => {
 			expect(view.queryByText('job-rev-')).not.toBeNull();
 		});
 
-		const revertButtons = view.getAllByRole('button', { name: m.jobs_revert() });
+		const revertButtons = view.getAllByRole('button', { name: m.common_revert() });
 		expect(revertButtons).toHaveLength(1);
 
 		await fireEvent.click(revertButtons[0]);
@@ -174,7 +174,7 @@ describe('jobs page revert, pagination clamping, and error handling', () => {
 		await fireEvent.click(confirmBtn);
 
 		expect(revertSpy).toHaveBeenCalledWith('job-rev-1111');
-		await waitFor(() => expect(view.queryByText(m.revert_reverting())).not.toBeNull());
+		await waitFor(() => expect(view.queryByText(m.common_reverting())).not.toBeNull());
 
 		resolveRevert({
 			job_id: 'job-rev-1111',
@@ -196,7 +196,7 @@ describe('jobs page revert, pagination clamping, and error handling', () => {
 		const errorSpy = vi.spyOn(toastStore, 'error');
 
 		const view = render(JobsPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
-		const cancelBtn = await view.findByRole('button', { name: m.jobs_cancel() });
+		const cancelBtn = await view.findByRole('button', { name: m.common_cancel() });
 		await fireEvent.click(cancelBtn);
 
 		await waitFor(() => expect(errorSpy).toHaveBeenCalledWith('cancel boom'));

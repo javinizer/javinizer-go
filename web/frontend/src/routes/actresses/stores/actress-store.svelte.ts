@@ -370,7 +370,7 @@ export function createActressStore() {
 		const name = getDisplayName(actress, firstNameOrder, japaneseNames);
 		if (
 			!(await confirmDialog(m.actresses_delete_title(), m.actresses_delete_confirm({ name }), {
-				confirmLabel: m.actresses_delete_label(),
+				confirmLabel: m.common_delete(),
 				variant: 'danger',
 			}))
 		)

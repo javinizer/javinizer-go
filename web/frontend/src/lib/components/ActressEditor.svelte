@@ -354,7 +354,7 @@
 	}
 
 	async function removeActress(target: Actress) {
-		if (await confirmDialog(m.editor_remove_actress_title(), m.editor_remove_actress_body(), { variant: 'danger', confirmLabel: m.editor_remove_actress_action() })) {
+		if (await confirmDialog(m.editor_remove_actress_title(), m.editor_remove_actress_body(), { variant: 'danger', confirmLabel: m.common_remove() })) {
 			const index = indexOfActress(target);
 			if (index < 0 || savingEdits || organizing) return;
 			cast = cast.filter((_, i) => i !== index);
@@ -503,10 +503,10 @@
 		if (!source) return null;
 
 		const normalized = source.toLowerCase();
-		if (normalized === 'nfo') return m.editor_via_nfo();
-		if (normalized === 'merged') return m.editor_via_merged();
-		if (normalized === 'empty') return m.editor_empty_source();
-		return m.editor_via_source({ source });
+		if (normalized === 'nfo') return m.common_source_via_nfo();
+		if (normalized === 'merged') return m.common_source_via_merged();
+		if (normalized === 'empty') return m.common_source_empty();
+		return m.common_source_via({ source });
 	}
 
 	function sourceForActress(actress: Actress): string | null {
@@ -601,7 +601,7 @@
 									<GripVertical class="size-4" />{index + 1}
 								</span>
 								{#each [-1, 1] as step}
-									{@const label = step < 0 ? m.editor_actress_order_up() : m.editor_actress_order_down()}
+									{@const label = step < 0 ? m.common_move_up() : m.common_move_down()}
 									<button
 										type="button"
 										class="grid size-8 cursor-pointer place-items-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
@@ -720,7 +720,7 @@
 								size="sm"
 								onclick={() => openEditActress(index)}
 								class="flex-1"
-								aria-label={m.editor_edit_actress()}
+								aria-label={m.actresses_edit_actress()}
 								disabled={savingEdits || organizing}
 							>
 								{#snippet children()}
@@ -732,7 +732,7 @@
 								size="sm"
 								onclick={() => removeActress(actress)}
 								class="flex-1 text-destructive hover:bg-destructive/10"
-								aria-label={m.editor_remove_actress_action()}
+								aria-label={m.common_remove()}
 								disabled={savingEdits || organizing}
 							>
 								{#snippet children()}
@@ -756,7 +756,7 @@
 	<Card class="w-full flex flex-col max-h-[90vh]">
 			<div class="p-6 border-b flex items-center justify-between">
 				<h2 id="actress-editor-modal-title" class="text-xl font-bold">
-					{editingIndex !== null ? m.editor_edit_actress() : m.editor_add_actress()}
+					{editingIndex !== null ? m.actresses_edit_actress() : m.editor_add_actress()}
 				</h2>
 				<Button variant="ghost" size="icon" onclick={cancelEdit}>
 					{#snippet children()}
@@ -839,7 +839,7 @@
 				<div class="grid md:grid-cols-2 gap-6">
 					<div class="space-y-4">
 						<div>
-							<label class="text-sm font-medium mb-1 block" for="actress-first-name">{m.editor_first_name()}</label>
+							<label class="text-sm font-medium mb-1 block" for="actress-first-name">{m.field_first_name()}</label>
 							<input
 								id="actress-first-name"
 								type="text"
@@ -850,7 +850,7 @@
 						</div>
 
 						<div>
-							<label class="text-sm font-medium mb-1 block" for="actress-last-name">{m.editor_last_name()}</label>
+							<label class="text-sm font-medium mb-1 block" for="actress-last-name">{m.field_last_name()}</label>
 							<input
 								id="actress-last-name"
 								type="text"
@@ -861,7 +861,7 @@
 						</div>
 
 						<div>
-							<label class="text-sm font-medium mb-1 block" for="actress-japanese-name">{m.editor_japanese_name()}</label>
+							<label class="text-sm font-medium mb-1 block" for="actress-japanese-name">{m.field_japanese_name()}</label>
 							<input
 								id="actress-japanese-name"
 								type="text"
@@ -893,7 +893,7 @@
 						</div>
 
 						<div>
-							<label class="text-sm font-medium mb-1 block" for="actress-thumb-url">{m.editor_thumbnail_url()}</label>
+							<label class="text-sm font-medium mb-1 block" for="actress-thumb-url">{m.field_thumbnail_url()}</label>
 							<input
 								id="actress-thumb-url"
 								type="url"
@@ -913,12 +913,12 @@
 					</div>
 
 					<div>
-						<span class="text-sm font-medium mb-1 block">{m.editor_preview()}</span>
+						<span class="text-sm font-medium mb-1 block">{m.common_preview()}</span>
 						<Card class="p-3">
 							{#if thumbPreviewSrc && !thumbPreviewError}
 								<img
 									src={thumbPreviewSrc}
-									alt={getFullName(editingActress) || m.editor_preview_alt_fallback()}
+									alt={getFullName(editingActress) || m.common_preview()}
 									class="w-full aspect-2/3 object-cover rounded mb-2"
 									onerror={() => { thumbPreviewError = true; }}
 								/>
@@ -930,7 +930,7 @@
 								</div>
 							{/if}
 							<p class="font-medium text-sm truncate">
-								{getFullName(editingActress) || m.editor_preview_name_fallback()}
+								{getFullName(editingActress) || m.common_name()}
 							</p>
 							{#if editingActress.japanese_name}
 								<p class="text-xs text-muted-foreground truncate">
@@ -949,7 +949,7 @@
 				<Button onclick={saveActress} disabled={savingEdits || organizing}>
 					{#snippet children()}
 						<Save class="h-4 w-4 mr-2" />
-						{editingIndex !== null ? m.editor_save_changes() : m.editor_add_actress()}
+						{editingIndex !== null ? m.common_save_changes() : m.editor_add_actress()}
 					{/snippet}
 				</Button>
 			</div>

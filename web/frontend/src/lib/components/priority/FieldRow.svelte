@@ -99,7 +99,7 @@
 			size="icon"
 			onclick={onEdit}
 			class="h-8 w-8"
-			aria-label={m.priority_edit_aria()}
+			aria-label={m.priority_edit_title()}
 			title={m.priority_edit_title()}
 		>
 			{#snippet children()}

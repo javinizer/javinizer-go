@@ -110,7 +110,7 @@
 						onclick={() => moveUp(index)}
 						disabled={index === 0}
 						class="px-2 py-1 text-sm rounded hover:bg-accent disabled:opacity-30"
-						aria-label={m.priority_aria_move_up()}
+						aria-label={m.common_move_up()}
 					>
 						↑
 					</button>
@@ -119,7 +119,7 @@
 						onclick={() => moveDown(index)}
 						disabled={index === items.length - 1}
 						class="px-2 py-1 text-sm rounded hover:bg-accent disabled:opacity-30"
-						aria-label={m.priority_aria_move_down()}
+						aria-label={m.common_move_down()}
 					>
 						↓
 					</button>

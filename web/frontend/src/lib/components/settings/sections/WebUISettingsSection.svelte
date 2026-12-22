@@ -26,7 +26,7 @@
 			options={[
 				{ value: 'grid-poster', label: m.settings_review_view_grid_poster() },
 				{ value: 'grid-cover', label: m.settings_review_view_grid_cover() },
-				{ value: 'detail', label: m.settings_review_view_detail() },
+				{ value: 'detail', label: m.common_view_detail() },
 			]}
 			onchange={(v) => { (config.webui ??= {}).default_review_view = v; }}
 		/>

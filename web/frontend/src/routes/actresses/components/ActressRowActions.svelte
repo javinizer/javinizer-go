@@ -26,7 +26,7 @@
 <div class="flex items-center gap-2 {className}">
 	<Button variant="outline" size="sm" onclick={() => onStartEdit(actress)}>
 		<Pencil class="h-4 w-4" />
-		{#if showLabels}{m.actresses_edit()}{/if}
+		{#if showLabels}{m.common_edit()}{/if}
 	</Button>
 	<Button
 		variant="outline"
@@ -36,6 +36,6 @@
 		class="text-destructive hover:bg-destructive/10"
 	>
 		<Trash2 class="h-4 w-4" />
-		{#if showLabels}{m.actresses_delete()}{/if}
+		{#if showLabels}{m.common_delete()}{/if}
 	</Button>
 </div>

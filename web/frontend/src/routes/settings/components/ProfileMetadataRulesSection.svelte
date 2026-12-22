@@ -36,7 +36,7 @@
 	{badgeText}
 	{headerActions}
 >
-	<SettingsSubsection title={m.settings_database_actress_subsection()}>
+	<SettingsSubsection title={m.actresses_title()}>
 		<FormToggle
 			id="profile-actress-db-enabled"
 			label={m.settings_profile_actress_db_enable_label()}

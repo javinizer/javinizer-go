@@ -210,10 +210,10 @@
 			</Card>
 		{:else if job}
 			<div in:fly|local={{ y: 12, duration: 220, easing: quintOut }}>
-				<h1 class="text-2xl font-bold tracking-tight">{m.jobs_detail_title({ id: job.id.slice(0, 8) })}</h1>
+				<h1 class="text-2xl font-bold tracking-tight">{m.common_job_label({ id: job.id.slice(0, 8) })}</h1>
 				<div class="flex items-center gap-3 mt-2 text-sm text-muted-foreground">
 					<StatusBadge status={getStatusFromJobStatus(jobStatus)} />
-					<span>{m.jobs_file_count_short({ count: operations.length })}</span>
+					<span>{m.common_file_count({ count: operations.length })}</span>
 					{#if job.organized_at}
 						<span>{formatDateTime(job.organized_at)}</span>
 					{:else if job.started_at}

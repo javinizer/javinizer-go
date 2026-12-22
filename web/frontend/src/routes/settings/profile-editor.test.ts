@@ -205,7 +205,7 @@ const renderPage = () =>
 	render(SettingsPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
 
 async function selectProfile(view: ReturnType<typeof renderPage>, id = 'prof-1') {
-	const select = (await view.findByLabelText(m.settings_profile_label())) as HTMLSelectElement;
+	const select = (await view.findByLabelText(m.common_profile())) as HTMLSelectElement;
 	await fireEvent.change(select, { target: { value: id } });
 	await view.findByText(m.settings_profile_basics_title());
 	return select;
@@ -224,9 +224,7 @@ describe('Settings Profile Editor', () => {
 		vi.mocked(apiClient.getProfile).mockResolvedValue(p1);
 
 		const view = renderPage();
-		const profileSelect = (await view.findByLabelText(
-			m.settings_profile_label(),
-		)) as HTMLSelectElement;
+		const profileSelect = (await view.findByLabelText(m.common_profile())) as HTMLSelectElement;
 		expect(profileSelect.value).toBe('default');
 		await view.findByRole('button', { name: new RegExp(m.settings_server_title()) });
 		expect(
@@ -235,7 +233,7 @@ describe('Settings Profile Editor', () => {
 		expect(view.getByRole('button', { name: new RegExp(m.settings_proxy_title()) })).toBeTruthy();
 		expect(view.queryByText(m.settings_profile_basics_title())).toBeNull();
 		expect(view.queryByRole('button', { name: m.settings_profile_export_yaml() })).toBeNull();
-		expect(view.queryByRole('button', { name: m.settings_profile_delete() })).toBeNull();
+		expect(view.queryByRole('button', { name: m.common_delete() })).toBeNull();
 
 		await selectProfile(view);
 		expect(apiClient.getProfile).toHaveBeenCalledWith('prof-1', true);
@@ -251,7 +249,7 @@ describe('Settings Profile Editor', () => {
 			expect(view.queryByRole('button', { name: new RegExp(hidden) })).toBeNull();
 		}
 		expect(view.getByRole('button', { name: m.settings_profile_export_yaml() })).toBeTruthy();
-		expect(view.getByRole('button', { name: m.settings_profile_delete() })).toBeTruthy();
+		expect(view.getByRole('button', { name: m.common_delete() })).toBeTruthy();
 
 		await fireEvent.click(
 			view.getByRole('button', { name: new RegExp(m.settings_scraper_title()) }),
@@ -282,7 +280,7 @@ describe('Settings Profile Editor', () => {
 		for (const hidden of [
 			m.settings_translation_api_key_label(),
 			m.settings_translation_base_url_label(),
-			m.settings_translation_timeout_label(),
+			m.common_timeout(),
 		]) {
 			expect(view.queryByLabelText(hidden)).toBeNull();
 		}
@@ -307,9 +305,7 @@ describe('Settings Profile Editor', () => {
 		const view = renderPage();
 		await view.findByText(m.settings_profile_basics_title());
 		expect(apiClient.getProfile).toHaveBeenCalledWith('prof-1', true);
-		expect((view.getByLabelText(m.settings_profile_label()) as HTMLSelectElement).value).toBe(
-			'prof-1',
-		);
+		expect((view.getByLabelText(m.common_profile()) as HTMLSelectElement).value).toBe('prof-1');
 
 		cleanup();
 		client.clear();
@@ -330,9 +326,9 @@ describe('Settings Profile Editor', () => {
 			expect(toastStore.error).toHaveBeenCalledWith(m.settings_profile_not_found(), 5000),
 		);
 		expect(missingView.getByText(m.settings_profile_not_found())).toBeTruthy();
-		expect(
-			(missingView.getByLabelText(m.settings_profile_label()) as HTMLSelectElement).value,
-		).toBe('default');
+		expect((missingView.getByLabelText(m.common_profile()) as HTMLSelectElement).value).toBe(
+			'default',
+		);
 	});
 
 	it('shows Overridden badge, resets section to base, validates name, saves sparse overrides, and reloads', async () => {
@@ -381,7 +377,7 @@ describe('Settings Profile Editor', () => {
 		).toBeNull();
 		expect(view.getByText(m.settings_profile_no_overrides_yet())).toBeTruthy();
 
-		const nameInput = view.getByLabelText(m.settings_profile_name_label()) as HTMLInputElement;
+		const nameInput = view.getByLabelText(m.common_name()) as HTMLInputElement;
 		await fireEvent.input(nameInput, { target: { value: '   ' } });
 		await fireEvent.click(view.getByRole('button', { name: m.common_save_changes() }));
 		expect(apiClient.updateProfile).not.toHaveBeenCalled();
@@ -455,11 +451,11 @@ describe('Settings Profile Editor', () => {
 		vi.mocked(apiClient.deleteProfile).mockResolvedValueOnce(undefined);
 
 		const view = renderPage();
-		await view.findByLabelText(m.settings_profile_label());
+		await view.findByLabelText(m.common_profile());
 
 		await fireEvent.click(view.getByRole('button', { name: m.settings_profile_new() }));
 		const createDialog = view.getByRole('dialog');
-		await fireEvent.input(within(createDialog).getByLabelText(m.settings_profile_name_label()), {
+		await fireEvent.input(within(createDialog).getByLabelText(m.common_name()), {
 			target: { value: 'HD Clean' },
 		});
 		await fireEvent.input(within(createDialog).getByLabelText(m.settings_profile_slug_label()), {
@@ -472,7 +468,7 @@ describe('Settings Profile Editor', () => {
 			},
 		);
 		await fireEvent.click(
-			within(createDialog).getByRole('button', { name: m.settings_profile_modal_create_submit() }),
+			within(createDialog).getByRole('button', { name: m.settings_profile_modal_create_title() }),
 		);
 		await waitFor(() =>
 			expect(apiClient.createProfile).toHaveBeenCalledWith({
@@ -482,9 +478,7 @@ describe('Settings Profile Editor', () => {
 			}),
 		);
 		await waitFor(() =>
-			expect((view.getByLabelText(m.settings_profile_name_label()) as HTMLInputElement).value).toBe(
-				'HD Clean',
-			),
+			expect((view.getByLabelText(m.common_name()) as HTMLInputElement).value).toBe('HD Clean'),
 		);
 		expect(toastStore.success).toHaveBeenCalledWith(m.settings_profile_created_toast(), 4000);
 
@@ -498,7 +492,7 @@ describe('Settings Profile Editor', () => {
 			).value,
 		).toBe('prof-2');
 		await fireEvent.click(
-			within(dupDialog).getByRole('button', { name: m.settings_profile_modal_create_submit() }),
+			within(dupDialog).getByRole('button', { name: m.settings_profile_modal_create_title() }),
 		);
 		await waitFor(() =>
 			expect(apiClient.createProfile).toHaveBeenLastCalledWith({
@@ -508,7 +502,7 @@ describe('Settings Profile Editor', () => {
 			}),
 		);
 		await waitFor(() =>
-			expect((view.getByLabelText(m.settings_profile_name_label()) as HTMLInputElement).value).toBe(
+			expect((view.getByLabelText(m.common_name()) as HTMLInputElement).value).toBe(
 				'HD Clean Copy',
 			),
 		);
@@ -540,7 +534,7 @@ describe('Settings Profile Editor', () => {
 			),
 		);
 		await waitFor(() =>
-			expect((view.getByLabelText(m.settings_profile_name_label()) as HTMLInputElement).value).toBe(
+			expect((view.getByLabelText(m.common_name()) as HTMLInputElement).value).toBe(
 				'Imported YAML',
 			),
 		);
@@ -555,17 +549,15 @@ describe('Settings Profile Editor', () => {
 		expect(toastStore.success).toHaveBeenCalledWith(m.settings_profile_exported_toast(), 4000);
 
 		vi.mocked(confirmDialog).mockResolvedValueOnce(false);
-		await fireEvent.click(view.getByRole('button', { name: m.settings_profile_delete() }));
+		await fireEvent.click(view.getByRole('button', { name: m.common_delete() }));
 		await waitFor(() => expect(confirmDialog).toHaveBeenCalledTimes(1));
 		expect(apiClient.deleteProfile).not.toHaveBeenCalled();
 
 		vi.mocked(confirmDialog).mockResolvedValueOnce(true);
-		await fireEvent.click(view.getByRole('button', { name: m.settings_profile_delete() }));
+		await fireEvent.click(view.getByRole('button', { name: m.common_delete() }));
 		await waitFor(() => expect(apiClient.deleteProfile).toHaveBeenCalledWith('prof-4'));
 		await view.findByRole('button', { name: new RegExp(m.settings_server_title()) });
-		expect((view.getByLabelText(m.settings_profile_label()) as HTMLSelectElement).value).toBe(
-			'default',
-		);
+		expect((view.getByLabelText(m.common_profile()) as HTMLSelectElement).value).toBe('default');
 		expect(toastStore.success).toHaveBeenCalledWith(m.settings_profile_deleted_toast(), 4000);
 	});
 
@@ -680,12 +672,12 @@ describe('Settings Profile Editor', () => {
 		vi.mocked(saveYamlFile).mockResolvedValue({ saved: false });
 
 		const view = renderPage();
-		await view.findByLabelText(m.settings_profile_label());
+		await view.findByLabelText(m.common_profile());
 
 		await fireEvent.click(view.getByRole('button', { name: m.settings_profile_new() }));
 		const dialog = view.getByRole('dialog');
 		await fireEvent.click(
-			within(dialog).getByRole('button', { name: m.settings_profile_modal_create_submit() }),
+			within(dialog).getByRole('button', { name: m.settings_profile_modal_create_title() }),
 		);
 		expect(within(dialog).getByText(m.settings_profile_name_required())).toBeTruthy();
 		expect(apiClient.createProfile).not.toHaveBeenCalled();
@@ -715,9 +707,7 @@ describe('Settings Profile Editor', () => {
 			overrides: {},
 		});
 		expect(toastStore.error).not.toHaveBeenCalled();
-		expect((view.getByLabelText(m.settings_profile_label()) as HTMLSelectElement).value).toBe(
-			'prof-1',
-		);
+		expect((view.getByLabelText(m.common_profile()) as HTMLSelectElement).value).toBe('prof-1');
 
 		vi.mocked(toastStore.success).mockClear();
 		await fireEvent.click(view.getByRole('button', { name: m.settings_profile_export_yaml() }));

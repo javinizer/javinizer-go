@@ -164,7 +164,7 @@ describe('ReviewHeader profile switcher', () => {
 			onSwapProfile,
 		});
 
-		const select = getByLabelText(m.review_profile_label()) as HTMLSelectElement;
+		const select = getByLabelText(m.common_profile()) as HTMLSelectElement;
 		expect(select.value).toBe('prof-anime');
 		expect(Array.from(select.options).map((o) => o.textContent?.trim())).toEqual([
 			m.profile_default_option(),
@@ -187,12 +187,12 @@ describe('ReviewHeader profile switcher', () => {
 			onSwapProfile: vi.fn(),
 		});
 
-		const select = getByLabelText(m.review_profile_label()) as HTMLSelectElement;
+		const select = getByLabelText(m.common_profile()) as HTMLSelectElement;
 		expect(select.value).toBe('prof-deleted');
 		const missingOpt = Array.from(select.options).find((o) => o.value === 'prof-deleted');
 		expect(missingOpt?.disabled).toBe(true);
 		expect(missingOpt?.textContent?.trim()).toBe(m.review_profile_missing_option());
-		expect(getByText(m.review_profile_missing_badge())).toBeTruthy();
+		expect(getByText(m.common_profile_missing())).toBeTruthy();
 	});
 
 	it('disables profile select when profileDisabled or swappingProfile is true', () => {
@@ -201,18 +201,18 @@ describe('ReviewHeader profile switcher', () => {
 			profileDisabled: true,
 			onSwapProfile: vi.fn(),
 		});
-		expect(
-			(disabledView.getByLabelText(m.review_profile_label()) as HTMLSelectElement).disabled,
-		).toBe(true);
+		expect((disabledView.getByLabelText(m.common_profile()) as HTMLSelectElement).disabled).toBe(
+			true,
+		);
 
 		const swappingView = renderHeader({
 			profiles: sampleProfiles,
 			swappingProfile: true,
 			onSwapProfile: vi.fn(),
 		});
-		expect(
-			(swappingView.getByLabelText(m.review_profile_label()) as HTMLSelectElement).disabled,
-		).toBe(true);
+		expect((swappingView.getByLabelText(m.common_profile()) as HTMLSelectElement).disabled).toBe(
+			true,
+		);
 	});
 
 	it('renders suggested destination banner and handles accept and dismiss actions', async () => {
@@ -243,7 +243,7 @@ describe('ReviewHeader profile switcher', () => {
 			canOrganize: true,
 			viewMode: 'detail',
 		});
-		expect(organizeDetail.queryByRole('button', { name: m.review_options() })).toBeNull();
+		expect(organizeDetail.queryByRole('button', { name: m.common_options() })).toBeNull();
 		organizeDetail.unmount();
 
 		const organizeGridPoster = renderHeader({
@@ -251,7 +251,7 @@ describe('ReviewHeader profile switcher', () => {
 			canOrganize: true,
 			viewMode: 'grid-poster',
 		});
-		expect(organizeGridPoster.getByRole('button', { name: m.review_options() })).toBeTruthy();
+		expect(organizeGridPoster.getByRole('button', { name: m.common_options() })).toBeTruthy();
 		organizeGridPoster.unmount();
 
 		const organizeGridCover = renderHeader({
@@ -259,7 +259,7 @@ describe('ReviewHeader profile switcher', () => {
 			canOrganize: true,
 			viewMode: 'grid-cover',
 		});
-		expect(organizeGridCover.getByRole('button', { name: m.review_options() })).toBeTruthy();
+		expect(organizeGridCover.getByRole('button', { name: m.common_options() })).toBeTruthy();
 		organizeGridCover.unmount();
 
 		const updateDetail = renderHeader({
@@ -267,7 +267,7 @@ describe('ReviewHeader profile switcher', () => {
 			canOrganize: false,
 			viewMode: 'detail',
 		});
-		expect(updateDetail.getByRole('button', { name: m.review_options() })).toBeTruthy();
+		expect(updateDetail.getByRole('button', { name: m.common_options() })).toBeTruthy();
 		updateDetail.unmount();
 	});
 });

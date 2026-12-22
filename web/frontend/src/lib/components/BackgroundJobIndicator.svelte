@@ -138,7 +138,7 @@
 					onDismiss();
 				}}
 				class="p-1.5 hover:bg-accent/60 rounded-md transition-colors shrink-0 text-muted-foreground hover:text-foreground"
-				aria-label={m.bgjob_aria_dismiss()}
+				aria-label={m.common_dismiss()}
 			>
 				<X class="h-3.5 w-3.5" />
 			</button>
@@ -148,7 +148,7 @@
 			<div class="border-t border-border px-4 py-3 text-left" transition:slide|local={{ duration: 180, easing: cubicOut }}>
 				<div class="space-y-2.5">
 					<div class="flex items-center justify-between text-xs">
-						<span class="text-muted-foreground">{m.bgjob_progress()}</span>
+						<span class="text-muted-foreground">{m.common_progress()}</span>
 						<span class="font-medium tabular-nums">{liveProgress.toFixed(1)}%</span>
 					</div>
 					<div class="h-1.5 bg-muted rounded-full overflow-hidden">
@@ -158,8 +158,8 @@
 						></div>
 					</div>
 					<div class="grid grid-cols-3 gap-2 text-xs text-muted-foreground">
-						<span>{m.bgjob_completed_count({ count: displayCompleted })}</span>
-						<span class="text-center">{m.bgjob_failed_count({ count: displayFailed })}</span>
+						<span>{m.common_completed_count({ count: displayCompleted })}</span>
+						<span class="text-center">{m.common_failed_count({ count: displayFailed })}</span>
 						<span class="text-right">{m.bgjob_remaining_count({ count: Math.max(0, displayTotal - displayCompleted - displayFailed) })}</span>
 					</div>
 				</div>

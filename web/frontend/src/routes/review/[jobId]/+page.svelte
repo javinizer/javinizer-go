@@ -174,7 +174,7 @@
 			<Card class="p-6">
 				<div role="alert" aria-labelledby="review-load-error-title" class="text-center text-destructive">
 					<CircleAlert class="h-12 w-12 mx-auto mb-4" />
-					<p id="review-load-error-title" class="font-semibold">{m.review_error_title()}</p>
+					<p id="review-load-error-title" class="font-semibold">{m.common_error()}</p>
 					<p class="text-sm">{s.error}</p>
 					<div class="mt-4 flex justify-center gap-2">
 						<Button onclick={s.retryLoad}>{m.review_retry_load()}</Button>
@@ -266,7 +266,7 @@
 							{!hasFailed ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}"
 					>
 						<AlertTriangle class="h-4 w-4" />
-						{m.review_tab_failed()}
+						{m.status_failed()}
 						{#if hasFailed}
 							<span class="rounded-full bg-destructive/10 text-destructive px-2 py-0.5 text-xs font-normal">
 								{s.failedResults.length}
@@ -400,7 +400,7 @@
 							onOpenPosterViewer={(url) => {
 								s.imageViewerImages = [s.previewImageURL(url)];
 								s.imageViewerIndex = 0;
-								s.imageViewerTitle = m.review_poster();
+								s.imageViewerTitle = m.field_poster();
 								s.showImageViewer = true;
 							}}
 							onOpenCoverViewer={s.openCoverViewer}
@@ -559,7 +559,7 @@
 <VideoModal
 	bind:show={s.showTrailerModal}
 	videoUrl={s.currentMovie?.trailer_url ?? ''}
-	title={m.review_trailer_title()}
+	title={m.field_trailer()}
 	onClose={() => (s.showTrailerModal = false)}
 />
 

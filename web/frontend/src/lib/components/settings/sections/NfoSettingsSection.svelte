@@ -85,7 +85,7 @@
 					label={m.settings_nfo_unknown_text_label()}
 					description={m.settings_nfo_unknown_text_desc()}
 					value={config.metadata.nfo?.unknown_actress_text ?? 'Unknown'}
-					placeholder={m.settings_nfo_unknown_text_placeholder()}
+					placeholder={m.common_unknown()}
 					onchange={(val) => { ensureNfo().unknown_actress_text = val; }}
 				/>
 			{/if}

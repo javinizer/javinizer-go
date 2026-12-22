@@ -243,7 +243,7 @@
 			<button
 				onclick={close}
 				class="absolute top-4 right-4 z-10 p-2 bg-black/50 hover:bg-black/70 rounded-full text-white transition-colors"
-				title={m.viewer_close_esc()}
+				title={m.common_close_esc()}
 			>
 				<X class="h-6 w-6" />
 			</button>

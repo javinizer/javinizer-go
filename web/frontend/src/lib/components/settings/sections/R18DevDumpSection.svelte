@@ -252,7 +252,7 @@
 	}
 
 	function progressPhase(): string {
-		if (!downloadProgress) return downloading ? m.settings_r18dev_phase_starting() : '';
+		if (!downloadProgress) return downloading ? m.common_starting() : '';
 		const msg = downloadProgress.message || downloadProgress.status;
 		if (msg === 'downloading') return m.settings_r18dev_phase_downloading();
 		if (msg === 'importing') return m.settings_r18dev_phase_importing();
@@ -366,7 +366,7 @@
 						<dd class="font-medium">{#if status.row_count}{formatNumber(status.row_count)}{:else}—{/if}</dd>
 					</div>
 					<div>
-						<dt class="text-muted-foreground">{m.settings_r18dev_size()}</dt>
+						<dt class="text-muted-foreground">{m.common_size()}</dt>
 						<dd class="font-medium">{#if status.size_bytes}{formatBytes(status.size_bytes)}{:else}—{/if}</dd>
 					</div>
 					<div>
@@ -411,7 +411,7 @@
 							disabled={downloading}
 						>
 							<RefreshCw class="h-4 w-4"></RefreshCw>
-							{m.settings_r18dev_check_updates()}
+							{m.common_check_updates()}
 						</button>
 						<button
 							type="button"
@@ -428,7 +428,7 @@
 							onclick={() => fetchStatus(true)}
 						>
 							<RefreshCw class="h-4 w-4"></RefreshCw>
-							{m.settings_r18dev_refresh()}
+							{m.common_refresh()}
 						</button>
 						<button
 							type="button"
@@ -437,7 +437,7 @@
 							disabled={downloading || clearing}
 						>
 							<Trash2 class="h-4 w-4 {clearing ? 'animate-spin' : ''}"></Trash2>
-							{clearing ? m.settings_r18dev_clearing() : m.settings_r18dev_clear_dump()}
+							{clearing ? m.common_clearing() : m.settings_r18dev_clear_dump()}
 						</button>
 					</div>
 				{/if}
@@ -514,7 +514,7 @@
 					onclick={search}
 				>
 					<Search class="h-4 w-4"></Search>
-					{m.settings_r18dev_search_button()}
+					{m.common_search()}
 				</button>
 			</div>
 			{#if searchResult}
@@ -580,7 +580,7 @@
 					disabled={clearing}
 				>
 					{#if clearing}<RefreshCw class="h-4 w-4 animate-spin"></RefreshCw>{:else}<Trash2 class="h-4 w-4"></Trash2>{/if}
-					{clearing ? m.settings_r18dev_clearing() : m.settings_r18dev_clear_dump()}
+					{clearing ? m.common_clearing() : m.settings_r18dev_clear_dump()}
 				</button>
 			</div>
 		</div>

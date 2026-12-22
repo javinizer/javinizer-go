@@ -40,7 +40,7 @@
 <Modal
 	show={!!tokenResponse}
 	{onClose}
-	ariaLabel={m.settings_token_modal_aria()}
+	ariaLabel={m.settings_token_created_title()}
 	maxWidthClass="max-w-lg"
 	closeOnBackdrop={true}
 	closeOnEscape={true}
@@ -75,7 +75,7 @@
 
 					{#if tokenResponse.name}
 						<div>
-							<label for="token-name-display" class="block text-xs font-medium text-muted-foreground mb-1">{m.settings_token_name_label()}</label>
+							<label for="token-name-display" class="block text-xs font-medium text-muted-foreground mb-1">{m.common_name()}</label>
 							<p id="token-name-display" class="text-sm">{tokenResponse.name}</p>
 						</div>
 					{/if}
@@ -100,7 +100,7 @@
 									{m.settings_token_copied()}
 								{:else}
 									<Copy class="h-4 w-4 mr-1" />
-									{m.settings_token_copy()}
+									{m.common_copy()}
 								{/if}
 							</Button>
 						</div>
