@@ -12,11 +12,9 @@ import (
 
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
 	"github.com/javinizer/javinizer-go/internal/scrape"
@@ -45,8 +43,11 @@ func TestPR260TimeoutsCollisionAndWritebackFence(t *testing.T) {
 	NewScrapePhase().Run(context.Background(), in, []string{"movie.mp4"}, ScrapePhaseConfig{})
 	assert.Equal(t, models.JobStatusFailed, in.Updater.(*stubUpdater).getResult("movie.mp4").Status)
 
-	colRepo := mocks.NewMockCreditCollisionRepositoryInterface(t)
-	colRepo.EXPECT().CountOpenByMovieBatch(mock.Anything, mock.Anything).Return(nil, errors.New("db unavailable"))
+	colRepo := &stubCollisionRepo{
+		countOpenByMovieBatchFn: func(context.Context, []string) (map[string]int64, error) {
+			return nil, errors.New("db unavailable")
+		},
+	}
 	awf := &stubApplyWorkflow{applyResult: &workflow.ApplyResult{Movie: &models.Movie{ID: "clear"}}}
 	ain := makeApplyInputs(awf)
 	ain.CollisionRepo = colRepo
@@ -205,15 +206,20 @@ func TestPR260ResidualCastGuardsAndDLBak(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, uint(7), inc.Actresses[0].ID)
 
-	repo := mocks.NewMockMovieRepositoryInterface(t)
-	repo.EXPECT().FindByContentID(ctx, "cast-nil-row").Return(nil, nil)
+	fault := errors.New("cast read failed")
+	repo := &stubMovieRepo{
+		findByContentIDFn: func(_ context.Context, id string) (*models.Movie, error) {
+			if id == "cache-read-failure" {
+				return nil, fault
+			}
+			assert.Contains(t, []string{"cast-nil-row", "new-cast-row"}, id)
+			return nil, nil
+		},
+	}
 	var conflict *EditAdmissionConflictError
 	require.ErrorAs(t, validateActressEdit(ctx, database.EditUnit{Movies: repo}, &models.Movie{ID: "cast-nil-row"}, &ActressEditGuard{KnownPersisted: true}), &conflict)
-	repo.EXPECT().FindByContentID(ctx, "new-cast-row").Return(nil, nil)
 	require.NoError(t, validateActressEdit(ctx, database.EditUnit{Movies: repo}, &models.Movie{ID: "new-cast-row"}, &ActressEditGuard{KnownPersisted: false}))
 
-	fault := errors.New("cast read failed")
-	repo.EXPECT().FindByContentID(ctx, "cache-read-failure").Return(nil, fault)
 	st2 := resultstore.New(1, []string{"/f/r.mp4"})
 	base := &models.Movie{ID: "CACHE-ERR", ContentID: "cache-read-failure", Title: "baseline", Actresses: []models.Actress{{ID: 7}}}
 	st2.UpdateFileResult("/f/r.mp4", &resultstore.MovieResult{ResultID: "rf-res", Status: models.JobStatusCompleted, Movie: base, FileMatchInfo: models.FileMatchInfo{Path: "/f/r.mp4", MovieID: base.ID}})

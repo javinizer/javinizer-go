@@ -9,11 +9,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
@@ -41,7 +39,7 @@ func seedOneMovie(t *testing.T, s *JobStore, filePath, movieID string) *BatchJob
 }
 
 type g1StaleEnvelopeRepo struct {
-	*mocks.MockJobRepositoryInterface
+	database.JobRepositoryInterface
 	called bool
 }
 
@@ -94,43 +92,90 @@ func TestEditCommitterPlansAndLegs(t *testing.T) {
 	require.ErrorContains(t, (*EditCommitter)(nil).Commit(ctx, &EditCommitPlan{UpsertMovie: &models.Movie{ID: "X"}}), "transaction seam")
 	require.ErrorContains(t, NewEditCommitter(nil, nil, "", nil).Commit(ctx, &EditCommitPlan{UpsertMovie: &models.Movie{ID: "X"}}), "transaction seam")
 
-	act := mocks.NewMockActressRepositoryInterface(t)
-	act.EXPECT().FindByID(ctx, uint(11)).Return(nil, errors.New("io read"))
-	act.EXPECT().FindByID(ctx, uint(12)).Return(nil, database.ErrNotFound)
-	act.EXPECT().FindByID(ctx, uint(13)).Return(&models.Actress{ID: 13, FirstName: "same", LastName: "name"}, nil)
-	act.EXPECT().FindByID(ctx, uint(14)).Return(&models.Actress{ID: 14, FirstName: "old", LastName: "name"}, nil)
-	act.EXPECT().RenameNameFields(ctx, uint(14), "new", "name", "").Return(errors.New("rename write"))
-	act.EXPECT().FindByID(ctx, uint(21)).Return(&models.Actress{ID: 21, FirstName: "same", LastName: "name", ThumbURL: "old"}, nil)
-	act.EXPECT().RenameIdentityFields(ctx, uint(21), "same", "name", "", "new").Return(errors.New("thumb write"))
+	act := &stubActressRepo{
+		findByIDFn: func(_ context.Context, id uint) (*models.Actress, error) {
+			switch id {
+			case 11:
+				return nil, errors.New("io read")
+			case 12:
+				return nil, database.ErrNotFound
+			case 13:
+				return &models.Actress{ID: 13, FirstName: "same", LastName: "name"}, nil
+			case 14:
+				return &models.Actress{ID: 14, FirstName: "old", LastName: "name"}, nil
+			case 21:
+				return &models.Actress{ID: 21, FirstName: "same", LastName: "name", ThumbURL: "old"}, nil
+			default:
+				t.Fatalf("unexpected FindByID(%d)", id)
+				return nil, nil
+			}
+		},
+		renameNameFieldsFn: func(_ context.Context, id uint, f, l, j string) error {
+			assert.Equal(t, []any{uint(14), "new", "name", ""}, []any{id, f, l, j})
+			return errors.New("rename write")
+		},
+		renameIdentityFieldsFn: func(_ context.Context, id uint, f, l, j, th string) error {
+			assert.Equal(t, []any{uint(21), "same", "name", "", "new"}, []any{id, f, l, j, th})
+			return errors.New("thumb write")
+		},
+	}
 	cA := g1Committer(database.EditUnit{Actresses: act})
 	require.ErrorContains(t, cA.Commit(ctx, &EditCommitPlan{Renames: []ActressRenamePlan{{ID: 11}}}), "load actress")
 	require.ErrorContains(t, cA.Commit(ctx, &EditCommitPlan{Renames: []ActressRenamePlan{{ID: 14, FirstName: "new", LastName: "name"}}}), "persist actress name edit")
 	require.ErrorContains(t, cA.Commit(ctx, &EditCommitPlan{Renames: []ActressRenamePlan{{ID: 21, FirstName: "same", LastName: "name", ThumbURL: "new", ThumbEdited: true}}}), "persist actress identity edit")
 	require.NoError(t, cA.Commit(ctx, &EditCommitPlan{Renames: []ActressRenamePlan{{ID: 12}, {ID: 13, FirstName: "same", LastName: "name"}}}))
 
-	movies := mocks.NewMockMovieRepositoryInterface(t)
-	cM := g1Committer(database.EditUnit{Movies: movies})
-	movies.EXPECT().Upsert(ctx, &models.Movie{ID: "M-1"}).Return(nil, errors.New("db down"))
-	require.ErrorContains(t, cM.Commit(ctx, &EditCommitPlan{UpsertMovie: &models.Movie{ID: "M-1"}}), "persist movie update")
-	movies.EXPECT().FindByID(ctx, "M-2").Return(nil, database.ErrNotFound)
-	require.NoError(t, cM.Commit(ctx, &EditCommitPlan{MutateMovieID: "M-2", MutateMovie: func(m *models.Movie) { m.Title = "x" }}))
-	movies.EXPECT().FindByID(ctx, "M-3").Return(nil, errors.New("io read"))
-	require.ErrorContains(t, cM.Commit(ctx, &EditCommitPlan{MutateMovieID: "M-3", MutateMovie: func(*models.Movie) {}}), "find movie M-3")
 	ex4, ex5 := &models.Movie{ID: "M-4"}, &models.Movie{ID: "M-5"}
-	movies.EXPECT().FindByID(ctx, "M-4").Return(ex4, nil)
-	movies.EXPECT().Upsert(ctx, ex4).Return(nil, errors.New("db down"))
+	movies := &stubMovieRepo{
+		findByIDFn: func(_ context.Context, id string) (*models.Movie, error) {
+			switch id {
+			case "M-2":
+				return nil, database.ErrNotFound
+			case "M-3":
+				return nil, errors.New("io read")
+			case "M-4":
+				return ex4, nil
+			case "M-5":
+				return ex5, nil
+			default:
+				t.Fatalf("unexpected FindByID(%s)", id)
+				return nil, nil
+			}
+		},
+		upsertFn: func(_ context.Context, m *models.Movie) (*models.Movie, error) {
+			switch m.ID {
+			case "M-1":
+				return nil, errors.New("db down")
+			case "M-4":
+				assert.Same(t, ex4, m)
+				return nil, errors.New("db down")
+			case "M-5":
+				assert.Equal(t, &models.Movie{ID: "M-5", Title: "changed"}, m)
+				return &models.Movie{ID: "M-5", Title: "changed"}, nil
+			default:
+				t.Fatalf("unexpected Upsert(%s)", m.ID)
+				return nil, nil
+			}
+		},
+	}
+	cM := g1Committer(database.EditUnit{Movies: movies})
+	require.ErrorContains(t, cM.Commit(ctx, &EditCommitPlan{UpsertMovie: &models.Movie{ID: "M-1"}}), "persist movie update")
+	require.NoError(t, cM.Commit(ctx, &EditCommitPlan{MutateMovieID: "M-2", MutateMovie: func(m *models.Movie) { m.Title = "x" }}))
+	require.ErrorContains(t, cM.Commit(ctx, &EditCommitPlan{MutateMovieID: "M-3", MutateMovie: func(*models.Movie) {}}), "find movie M-3")
 	require.ErrorContains(t, cM.Commit(ctx, &EditCommitPlan{MutateMovieID: "M-4", MutateMovie: func(m *models.Movie) { m.Title = "x" }}), "persist mutated movie")
-	movies.EXPECT().FindByID(ctx, "M-5").Return(ex5, nil)
-	movies.EXPECT().Upsert(ctx, &models.Movie{ID: "M-5", Title: "changed"}).Return(&models.Movie{ID: "M-5", Title: "changed"}, nil)
 	require.NoError(t, cM.Commit(ctx, &EditCommitPlan{MutateMovieID: "M-5", MutateMovie: func(m *models.Movie) { m.Title = "changed" }}))
 	assert.Equal(t, "changed", ex5.Title)
 
 	require.ErrorContains(t, c.Commit(ctx, &EditCommitPlan{EnvelopeFn: func() (*models.Job, error) { return nil, errors.New("encode wedged") }}), "encode envelope")
-	jobs := mocks.NewMockJobRepositoryInterface(t)
-	jobs.EXPECT().Upsert(ctx, &models.Job{}).Return(errors.New("db down"))
+	jobs := &hookJobRepo{
+		upsertFn: func(_ context.Context, j *models.Job) error {
+			assert.Equal(t, &models.Job{}, j)
+			return errors.New("db down")
+		},
+	}
 	require.ErrorContains(t, g1Committer(database.EditUnit{Jobs: jobs}).Commit(ctx, &EditCommitPlan{EnvelopeFn: func() (*models.Job, error) { return &models.Job{}, nil }}), "persist job envelope")
 
-	staleRepo := &g1StaleEnvelopeRepo{MockJobRepositoryInterface: mocks.NewMockJobRepositoryInterface(t)}
+	staleRepo := &g1StaleEnvelopeRepo{}
 	pub = false
 	require.ErrorIs(t, NewEditCommitter(&execTransactor{unit: database.EditUnit{Jobs: staleRepo}}, newKeyedMutexRegistry(), "p6", nil).Commit(ctx, &EditCommitPlan{
 		EnvelopeFn: func() (*models.Job, error) { return &models.Job{ID: "p6", Status: models.JobStatusRunning}, nil },
@@ -153,14 +198,25 @@ func TestEditCommitterPlansAndLegs(t *testing.T) {
 
 	db := newActressEditTestDB(t)
 	repos := db.Repositories()
-	missing := mocks.NewMockActressRepositoryInterface(t)
-	missing.EXPECT().FindByID(mock.Anything, uint(9)).Return(nil, nil)
+	missing := &stubActressRepo{
+		findByIDFn: func(_ context.Context, id uint) (*models.Actress, error) {
+			assert.Equal(t, uint(9), id)
+			return nil, nil
+		},
+	}
 	_, ej := g1SeedActressJob(t, NewJobStore(nil, nil, repos.MovieRepo, "", nil, nil, WithActressRepo(missing)), &models.Movie{ID: "A-2", Actresses: []models.Actress{{ID: 9, FirstName: "G"}}})
 	require.NoError(t, ej.UpdateMovie(ctx, "file1.mp4", &models.Movie{ID: "A-2", Actresses: []models.Actress{{ID: 9, FirstName: "G2"}}}))
 
-	bad := mocks.NewMockActressRepositoryInterface(t)
-	bad.EXPECT().FindByID(mock.Anything, uint(1)).Return(&models.Actress{ID: 1, FirstName: "Y", LastName: "H", ThumbURL: "old"}, nil)
-	bad.EXPECT().RenameIdentityFields(mock.Anything, uint(1), "Y2", "H", "", "new").Return(errors.New("boom"))
+	bad := &stubActressRepo{
+		findByIDFn: func(_ context.Context, id uint) (*models.Actress, error) {
+			assert.Equal(t, uint(1), id)
+			return &models.Actress{ID: 1, FirstName: "Y", LastName: "H", ThumbURL: "old"}, nil
+		},
+		renameIdentityFieldsFn: func(_ context.Context, id uint, f, l, j, th string) error {
+			assert.Equal(t, []any{uint(1), "Y2", "H", "", "new"}, []any{id, f, l, j, th})
+			return errors.New("boom")
+		},
+	}
 	_, ej2 := g1SeedActressJob(t, NewJobStore(nil, nil, repos.MovieRepo, "", nil, nil, WithActressRepo(bad)), &models.Movie{ID: "A-1", Actresses: []models.Actress{{ID: 1, FirstName: "Y", LastName: "H", ThumbURL: "old"}}})
 	require.ErrorContains(t, ej2.UpdateMovie(ctx, "file1.mp4", &models.Movie{ID: "A-1", Actresses: []models.Actress{{ID: 1, FirstName: "Y2", LastName: "H", ThumbURL: "new", ThumbEdited: true}}}), "persist actress identity edit")
 
@@ -356,9 +412,13 @@ func TestExcludeFamilyAndAllExcludedTerminal(t *testing.T) {
 	require.ErrorContains(t, m4.ExcludeFamily(ctx), "tx wedged")
 	assert.Equal(t, models.JobStatusRunning, lc4.GetJobStatus())
 
-	jobs := mocks.NewMockJobRepositoryInterface(t)
 	var persisted *models.Job
-	jobs.EXPECT().Upsert(mock.Anything, mock.AnythingOfType("*models.Job")).Run(func(_ context.Context, j *models.Job) { persisted = j }).Return(nil)
+	jobs := &hookJobRepo{
+		upsertFn: func(_ context.Context, j *models.Job) error {
+			persisted = j
+			return nil
+		},
+	}
 	var liveAtEncode models.JobStatus
 	var lc5 *JobLifecycle
 	_, lc5, m5 := mkEx(&posterEditEnv{

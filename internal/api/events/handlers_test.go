@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
@@ -60,9 +59,8 @@ func TestEventStats(t *testing.T) {
 	assert.Equal(t, int64(1), resp.ByType[string(models.EventCategoryOrganize)])
 	assert.Equal(t, int64(1), resp.ByType[string(models.EventCategorySystem)])
 
-	mockRepo := mocks.NewMockEventRepositoryInterface(t)
-	mockRepo.EXPECT().Count(context.Background()).Return(int64(0), errors.New("db unavailable"))
-	wErr := doEventsReq(http.MethodGet, "/events/stats", eventStats(mockRepo), "/events/stats")
+	errRepo := &failingEventRepository{countErr: errors.New("db unavailable")}
+	wErr := doEventsReq(http.MethodGet, "/events/stats", eventStats(errRepo), "/events/stats")
 	assert.Equal(t, http.StatusInternalServerError, wErr.Code)
 	assert.Contains(t, wErr.Body.String(), "Failed to count events")
 }
@@ -142,8 +140,13 @@ func TestDeleteEvents(t *testing.T) {
 type failingEventRepository struct {
 	database.EventRepositoryInterface
 	fail       string
+	countErr   error
 	countCalls int
 	cutoff     time.Time
+}
+
+func (r *failingEventRepository) Count(context.Context) (int64, error) {
+	return 0, r.countErr
 }
 
 func (r *failingEventRepository) FindFiltered(context.Context, database.EventFilter, int, int) ([]models.Event, error) {

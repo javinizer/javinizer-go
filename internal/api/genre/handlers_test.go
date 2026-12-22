@@ -23,7 +23,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
@@ -292,6 +291,52 @@ func TestGenreReplacementCRUD(t *testing.T) {
 	assert.Equal(t, "HD", del["original"])
 }
 
+type stubGenreRepo struct {
+	database.GenreReplacementRepositoryInterface
+	findByOriginal func(context.Context, string) (*models.GenreReplacement, error)
+	findByID       func(context.Context, uint) (*models.GenreReplacement, error)
+	create         func(context.Context, *models.GenreReplacement) error
+	upsert         func(context.Context, *models.GenreReplacement) error
+	deleteByID     func(context.Context, uint) error
+	list           func(context.Context) ([]models.GenreReplacement, error)
+}
+
+func (r *stubGenreRepo) FindByOriginal(ctx context.Context, s string) (*models.GenreReplacement, error) {
+	return r.findByOriginal(ctx, s)
+}
+func (r *stubGenreRepo) FindByID(ctx context.Context, id uint) (*models.GenreReplacement, error) {
+	return r.findByID(ctx, id)
+}
+func (r *stubGenreRepo) Create(ctx context.Context, g *models.GenreReplacement) error {
+	return r.create(ctx, g)
+}
+func (r *stubGenreRepo) Upsert(ctx context.Context, g *models.GenreReplacement) error {
+	return r.upsert(ctx, g)
+}
+func (r *stubGenreRepo) DeleteByID(ctx context.Context, id uint) error {
+	return r.deleteByID(ctx, id)
+}
+func (r *stubGenreRepo) List(ctx context.Context) ([]models.GenreReplacement, error) {
+	return r.list(ctx)
+}
+
+type stubWordRepo struct {
+	database.WordReplacementRepositoryInterface
+	findByOriginal func(context.Context, string) (*models.WordReplacement, error)
+	upsert         func(context.Context, *models.WordReplacement) error
+	list           func(context.Context) ([]models.WordReplacement, error)
+}
+
+func (r *stubWordRepo) FindByOriginal(ctx context.Context, s string) (*models.WordReplacement, error) {
+	return r.findByOriginal(ctx, s)
+}
+func (r *stubWordRepo) Upsert(ctx context.Context, w *models.WordReplacement) error {
+	return r.upsert(ctx, w)
+}
+func (r *stubWordRepo) List(ctx context.Context) ([]models.WordReplacement, error) {
+	return r.list(ctx)
+}
+
 func TestGenreReplacementErrorsAndRace(t *testing.T) {
 	ctx, dbErr := context.Background(), errors.New("db error")
 	deps := GenreDeps{ReplacementRepos: database.ReplacementRepos{GenreReplacementRepo: &racingGenreRepo{existing: &models.GenreReplacement{ID: 42, Original: "Drama", Replacement: "Existing"}}}}
@@ -304,39 +349,65 @@ func TestGenreReplacementErrorsAndRace(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, path, body, wantSub string
 		code                              int
-		setup                             func(*mocks.MockGenreReplacementRepositoryInterface)
+		setup                             func(*testing.T, *stubGenreRepo)
 		handler                           func(GenreDeps) gin.HandlerFunc
 	}{
-		{"update empty", "PUT", "/p", `{"original":"","replacement":"V"}`, "original is required", 400, func(*mocks.MockGenreReplacementRepositoryInterface) {}, func(d GenreDeps) gin.HandlerFunc { return updateGenreReplacement(d, func() {}) }},
-		{"update find err", "PUT", "/p", `{"original":"HD","replacement":"V"}`, "internal server error", 500, func(m *mocks.MockGenreReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "HD").Return(nil, dbErr)
+		{"update empty", "PUT", "/p", `{"original":"","replacement":"V"}`, "original is required", 400, func(*testing.T, *stubGenreRepo) {}, func(d GenreDeps) gin.HandlerFunc { return updateGenreReplacement(d, func() {}) }},
+		{"update find err", "PUT", "/p", `{"original":"HD","replacement":"V"}`, "internal server error", 500, func(t *testing.T, r *stubGenreRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
+				assert.Equal(t, "HD", orig)
+				return nil, dbErr
+			}
 		}, func(d GenreDeps) gin.HandlerFunc { return updateGenreReplacement(d, func() {}) }},
-		{"create invalid json", "POST", "/p", "not json", "", 400, func(*mocks.MockGenreReplacementRepositoryInterface) {}, func(d GenreDeps) gin.HandlerFunc { return createGenreReplacement(d, func() {}) }},
-		{"create find err", "POST", "/p", `{"original":"HD","replacement":"V"}`, "internal server error", 500, func(m *mocks.MockGenreReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "HD").Return(nil, dbErr)
+		{"create invalid json", "POST", "/p", "not json", "", 400, func(*testing.T, *stubGenreRepo) {}, func(d GenreDeps) gin.HandlerFunc { return createGenreReplacement(d, func() {}) }},
+		{"create find err", "POST", "/p", `{"original":"HD","replacement":"V"}`, "internal server error", 500, func(t *testing.T, r *stubGenreRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
+				assert.Equal(t, "HD", orig)
+				return nil, dbErr
+			}
 		}, func(d GenreDeps) gin.HandlerFunc { return createGenreReplacement(d, func() {}) }},
-		{"create err", "POST", "/p", `{"original":"HD","replacement":"V"}`, "internal server error", 500, func(m *mocks.MockGenreReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "HD").Return(nil, database.ErrNotFound)
-			m.EXPECT().Create(ctx, &models.GenreReplacement{Original: "HD", Replacement: "V"}).Return(dbErr)
+		{"create err", "POST", "/p", `{"original":"HD","replacement":"V"}`, "internal server error", 500, func(t *testing.T, r *stubGenreRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
+				assert.Equal(t, "HD", orig)
+				return nil, database.ErrNotFound
+			}
+			r.create = func(_ context.Context, g *models.GenreReplacement) error {
+				assert.Equal(t, &models.GenreReplacement{Original: "HD", Replacement: "V"}, g)
+				return dbErr
+			}
 		}, func(d GenreDeps) gin.HandlerFunc { return createGenreReplacement(d, func() {}) }},
-		{"delete not found", "DELETE", "/p?original=NO", "", "", 404, func(m *mocks.MockGenreReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "NO").Return(nil, database.ErrNotFound)
+		{"delete not found", "DELETE", "/p?original=NO", "", "", 404, func(t *testing.T, r *stubGenreRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
+				assert.Equal(t, "NO", orig)
+				return nil, database.ErrNotFound
+			}
 		}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, func() {}) }},
-		{"delete invalid id", "DELETE", "/p?id=abc", "", "id must be a number", 400, func(*mocks.MockGenreReplacementRepositoryInterface) {}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, func() {}) }},
-		{"delete find orig err", "DELETE", "/p?original=HD", "", "internal server error", 500, func(m *mocks.MockGenreReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "HD").Return(nil, dbErr)
+		{"delete invalid id", "DELETE", "/p?id=abc", "", "id must be a number", 400, func(*testing.T, *stubGenreRepo) {}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, func() {}) }},
+		{"delete find orig err", "DELETE", "/p?original=HD", "", "internal server error", 500, func(t *testing.T, r *stubGenreRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
+				assert.Equal(t, "HD", orig)
+				return nil, dbErr
+			}
 		}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, func() {}) }},
-		{"delete id err", "DELETE", "/p?id=1", "", "internal server error", 500, func(m *mocks.MockGenreReplacementRepositoryInterface) {
-			m.EXPECT().FindByID(ctx, uint(1)).Return(&models.GenreReplacement{Original: "HD", Replacement: "V"}, nil)
-			m.EXPECT().DeleteByID(ctx, uint(1)).Return(dbErr)
+		{"delete id err", "DELETE", "/p?id=1", "", "internal server error", 500, func(t *testing.T, r *stubGenreRepo) {
+			r.findByID = func(_ context.Context, id uint) (*models.GenreReplacement, error) {
+				assert.Equal(t, uint(1), id)
+				return &models.GenreReplacement{Original: "HD", Replacement: "V"}, nil
+			}
+			r.deleteByID = func(_ context.Context, id uint) error {
+				assert.Equal(t, uint(1), id)
+				return dbErr
+			}
 		}, func(d GenreDeps) gin.HandlerFunc { return deleteGenreReplacement(d, func() {}) }},
-		{"export err", "GET", "/p", "", "", 500, func(m *mocks.MockGenreReplacementRepositoryInterface) { m.EXPECT().List(ctx).Return(nil, dbErr) }, exportGenreReplacements},
-		{"import bad json", "POST", "/p", "{bad", "", 400, func(*mocks.MockGenreReplacementRepositoryInterface) {}, func(d GenreDeps) gin.HandlerFunc { return importGenreReplacements(d, func() {}) }},
+		{"export err", "GET", "/p", "", "", 500, func(_ *testing.T, r *stubGenreRepo) {
+			r.list = func(context.Context) ([]models.GenreReplacement, error) { return nil, dbErr }
+		}, exportGenreReplacements},
+		{"import bad json", "POST", "/p", "{bad", "", 400, func(*testing.T, *stubGenreRepo) {}, func(d GenreDeps) gin.HandlerFunc { return importGenreReplacements(d, func() {}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := mocks.NewMockGenreReplacementRepositoryInterface(t)
-			tc.setup(m)
-			d := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: m}, database.TranslationRepos{})
+			r := &stubGenreRepo{}
+			tc.setup(t, r)
+			d := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: r}, database.TranslationRepos{})
 			w := doHTTP(singleRouter(tc.method, "/p", tc.handler(d)), tc.method, tc.path, tc.body)
 			assert.Equal(t, tc.code, w.Code)
 			if tc.wantSub != "" {
@@ -346,25 +417,40 @@ func TestGenreReplacementErrorsAndRace(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, body string
-		setup      func(*mocks.MockGenreReplacementRepositoryInterface)
+		setup      func(*testing.T, *stubGenreRepo)
 	}{
-		{"find err", `{"replacements":[{"original":"HD","replacement":"V"}]}`, func(m *mocks.MockGenreReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "HD").Return(nil, dbErr)
+		{"find err", `{"replacements":[{"original":"HD","replacement":"V"}]}`, func(t *testing.T, r *stubGenreRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
+				assert.Equal(t, "HD", orig)
+				return nil, dbErr
+			}
 		}},
-		{"create err", `{"replacements":[{"original":"HD","replacement":"V"}]}`, func(m *mocks.MockGenreReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "HD").Return(nil, database.ErrNotFound)
-			m.EXPECT().Create(ctx, &models.GenreReplacement{Original: "HD", Replacement: "V"}).Return(dbErr)
+		{"create err", `{"replacements":[{"original":"HD","replacement":"V"}]}`, func(t *testing.T, r *stubGenreRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
+				assert.Equal(t, "HD", orig)
+				return nil, database.ErrNotFound
+			}
+			r.create = func(_ context.Context, g *models.GenreReplacement) error {
+				assert.Equal(t, &models.GenreReplacement{Original: "HD", Replacement: "V"}, g)
+				return dbErr
+			}
 		}},
-		{"upsert err", `{"replacements":[{"original":"HD","replacement":"New"}]}`, func(m *mocks.MockGenreReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "HD").Return(&models.GenreReplacement{Original: "HD", Replacement: "Old"}, nil)
-			m.EXPECT().Upsert(ctx, &models.GenreReplacement{Original: "HD", Replacement: "New"}).Return(dbErr)
+		{"upsert err", `{"replacements":[{"original":"HD","replacement":"New"}]}`, func(t *testing.T, r *stubGenreRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.GenreReplacement, error) {
+				assert.Equal(t, "HD", orig)
+				return &models.GenreReplacement{Original: "HD", Replacement: "Old"}, nil
+			}
+			r.upsert = func(_ context.Context, g *models.GenreReplacement) error {
+				assert.Equal(t, &models.GenreReplacement{Original: "HD", Replacement: "New"}, g)
+				return dbErr
+			}
 		}},
-		{"empty original", `{"replacements":[{"original":"","replacement":"V"}]}`, func(*mocks.MockGenreReplacementRepositoryInterface) {}},
+		{"empty original", `{"replacements":[{"original":"","replacement":"V"}]}`, func(*testing.T, *stubGenreRepo) {}},
 	} {
 		t.Run("import/"+tc.name, func(t *testing.T) {
-			m := mocks.NewMockGenreReplacementRepositoryInterface(t)
-			tc.setup(m)
-			d := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: m}, database.TranslationRepos{})
+			r := &stubGenreRepo{}
+			tc.setup(t, r)
+			d := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: r}, database.TranslationRepos{})
 			w := doHTTP(singleRouter("POST", "/i", importGenreReplacements(d, func() {})), "POST", "/i", tc.body)
 			assert.Equal(t, 200, w.Code)
 			var sum importSummaryResponse
@@ -373,6 +459,7 @@ func TestGenreReplacementErrorsAndRace(t *testing.T) {
 			assert.Equal(t, 0, sum.Imported)
 		})
 	}
+	_ = ctx
 }
 
 func TestWordReplacementCRUDAndErrors(t *testing.T) {
@@ -420,36 +507,59 @@ func TestWordReplacementCRUDAndErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, path, body, wantSub string
 		code                              int
-		setup                             func(*mocks.MockWordReplacementRepositoryInterface)
+		setup                             func(*testing.T, *stubWordRepo)
 		handler                           func(GenreDeps) gin.HandlerFunc
 	}{
-		{"list err", "GET", "/p", "", "internal server error", 500, func(m *mocks.MockWordReplacementRepositoryInterface) { m.EXPECT().List(ctx).Return(nil, dbErr) }, listWordReplacements},
-		{"create find err", "POST", "/p", `{"original":"F***","replacement":"X"}`, "internal server error", 500, func(m *mocks.MockWordReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "F***").Return(nil, dbErr)
+		{"list err", "GET", "/p", "", "internal server error", 500, func(_ *testing.T, r *stubWordRepo) {
+			r.list = func(context.Context) ([]models.WordReplacement, error) { return nil, dbErr }
+		}, listWordReplacements},
+		{"create find err", "POST", "/p", `{"original":"F***","replacement":"X"}`, "internal server error", 500, func(t *testing.T, r *stubWordRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
+				assert.Equal(t, "F***", orig)
+				return nil, dbErr
+			}
 		}, func(d GenreDeps) gin.HandlerFunc { return createWordReplacement(d, func() {}) }},
-		{"delete find err", "DELETE", "/p?original=F***", "", "internal server error", 500, func(m *mocks.MockWordReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "F***").Return(nil, dbErr)
+		{"delete find err", "DELETE", "/p?original=F***", "", "internal server error", 500, func(t *testing.T, r *stubWordRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
+				assert.Equal(t, "F***", orig)
+				return nil, dbErr
+			}
 		}, func(d GenreDeps) gin.HandlerFunc { return deleteWordReplacement(d, func() {}) }},
-		{"update find err", "PUT", "/p", `{"original":"test","replacement":"new"}`, "internal server error", 500, func(m *mocks.MockWordReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "test").Return(nil, dbErr)
+		{"update find err", "PUT", "/p", `{"original":"test","replacement":"new"}`, "internal server error", 500, func(t *testing.T, r *stubWordRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
+				assert.Equal(t, "test", orig)
+				return nil, dbErr
+			}
 		}, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, func() {}) }},
-		{"update upsert err", "PUT", "/p", `{"original":"word","replacement":"new"}`, "internal server error", 500, func(m *mocks.MockWordReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "word").Return(&models.WordReplacement{Original: "word", Replacement: "old"}, nil)
-			m.EXPECT().Upsert(ctx, &models.WordReplacement{Original: "word", Replacement: "new"}).Return(dbErr)
+		{"update upsert err", "PUT", "/p", `{"original":"word","replacement":"new"}`, "internal server error", 500, func(t *testing.T, r *stubWordRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
+				assert.Equal(t, "word", orig)
+				return &models.WordReplacement{Original: "word", Replacement: "old"}, nil
+			}
+			r.upsert = func(_ context.Context, wr *models.WordReplacement) error {
+				assert.Equal(t, &models.WordReplacement{Original: "word", Replacement: "new"}, wr)
+				return dbErr
+			}
 		}, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, func() {}) }},
-		{"update unknown mode", "PUT", "/p", `{"original":"チ*ポ","replacement":"new","match_mode":"regex"}`, "", 400, func(*mocks.MockWordReplacementRepositoryInterface) {}, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, func() {}) }},
-		{"update mode switch", "PUT", "/p", `{"original":"チ*ポ","replacement":"x","match_mode":"literal"}`, "", 200, func(m *mocks.MockWordReplacementRepositoryInterface) {
+		{"update unknown mode", "PUT", "/p", `{"original":"チ*ポ","replacement":"new","match_mode":"regex"}`, "", 400, func(*testing.T, *stubWordRepo) {}, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, func() {}) }},
+		{"update mode switch", "PUT", "/p", `{"original":"チ*ポ","replacement":"x","match_mode":"literal"}`, "", 200, func(t *testing.T, r *stubWordRepo) {
 			st := &models.WordReplacement{ID: 9, Original: "チ*ポ", Replacement: "x", MatchMode: models.MatchModeWildcard}
 			want := *st
 			want.MatchMode = models.MatchModeLiteral
-			m.EXPECT().FindByOriginal(ctx, "チ*ポ").Return(st, nil)
-			m.EXPECT().Upsert(ctx, &want).Return(nil)
+			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
+				assert.Equal(t, "チ*ポ", orig)
+				return st, nil
+			}
+			r.upsert = func(_ context.Context, wr *models.WordReplacement) error {
+				assert.Equal(t, &want, wr)
+				return nil
+			}
 		}, func(d GenreDeps) gin.HandlerFunc { return updateWordReplacement(d, func() {}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := mocks.NewMockWordReplacementRepositoryInterface(t)
-			tc.setup(m)
-			d := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: m}, database.TranslationRepos{})
+			r := &stubWordRepo{}
+			tc.setup(t, r)
+			d := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: r}, database.TranslationRepos{})
 			w := doHTTP(singleRouter(tc.method, "/p", tc.handler(d)), tc.method, tc.path, tc.body)
 			assert.Equal(t, tc.code, w.Code)
 			if tc.wantSub != "" {
@@ -460,25 +570,34 @@ func TestWordReplacementCRUDAndErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
 		want       importSummaryResponse
-		setup      func(*mocks.MockWordReplacementRepositoryInterface)
+		setup      func(*testing.T, *stubWordRepo)
 	}{
-		{"find err", `{"replacements":[{"original":"C","replacement":"U"}],"includeDefaults":false}`, importSummaryResponse{Errors: 1}, func(m *mocks.MockWordReplacementRepositoryInterface) {
-			m.EXPECT().FindByOriginal(ctx, "C").Return(nil, dbErr)
+		{"find err", `{"replacements":[{"original":"C","replacement":"U"}],"includeDefaults":false}`, importSummaryResponse{Errors: 1}, func(t *testing.T, r *stubWordRepo) {
+			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
+				assert.Equal(t, "C", orig)
+				return nil, dbErr
+			}
 		}},
-		{"empty original", `{"replacements":[{"original":"","replacement":"V"}],"includeDefaults":false}`, importSummaryResponse{Errors: 1}, func(*mocks.MockWordReplacementRepositoryInterface) {}},
-		{"unknown mode", `{"replacements":[{"original":"A","replacement":"B","match_mode":"bogus"}]}`, importSummaryResponse{Errors: 1}, func(*mocks.MockWordReplacementRepositoryInterface) {}},
-		{"mode only change", `{"replacements":[{"original":"チ○ポ","replacement":"チンポ","match_mode":"wildcard"}]}`, importSummaryResponse{Imported: 1}, func(m *mocks.MockWordReplacementRepositoryInterface) {
+		{"empty original", `{"replacements":[{"original":"","replacement":"V"}],"includeDefaults":false}`, importSummaryResponse{Errors: 1}, func(*testing.T, *stubWordRepo) {}},
+		{"unknown mode", `{"replacements":[{"original":"A","replacement":"B","match_mode":"bogus"}]}`, importSummaryResponse{Errors: 1}, func(*testing.T, *stubWordRepo) {}},
+		{"mode only change", `{"replacements":[{"original":"チ○ポ","replacement":"チンポ","match_mode":"wildcard"}]}`, importSummaryResponse{Imported: 1}, func(t *testing.T, r *stubWordRepo) {
 			st := &models.WordReplacement{ID: 3, Original: "チ○ポ", Replacement: "チンポ", MatchMode: models.MatchModeLiteral}
 			upd := *st
 			upd.MatchMode = models.MatchModeWildcard
-			m.EXPECT().FindByOriginal(ctx, "チ○ポ").Return(st, nil)
-			m.EXPECT().Upsert(ctx, &upd).Return(nil)
+			r.findByOriginal = func(_ context.Context, orig string) (*models.WordReplacement, error) {
+				assert.Equal(t, "チ○ポ", orig)
+				return st, nil
+			}
+			r.upsert = func(_ context.Context, wr *models.WordReplacement) error {
+				assert.Equal(t, &upd, wr)
+				return nil
+			}
 		}},
 	} {
 		t.Run("import/"+tc.name, func(t *testing.T) {
-			m := mocks.NewMockWordReplacementRepositoryInterface(t)
-			tc.setup(m)
-			d := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: m}, database.TranslationRepos{})
+			r := &stubWordRepo{}
+			tc.setup(t, r)
+			d := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: r}, database.TranslationRepos{})
 			w := doHTTP(singleRouter("POST", "/i", importWordReplacements(d, func() {})), "POST", "/i", tc.body)
 			require.Equal(t, 200, w.Code)
 			var sum importSummaryResponse

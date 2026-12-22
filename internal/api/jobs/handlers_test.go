@@ -231,6 +231,24 @@ func (phaseErrRepo) ListByStatusAndPhase(context.Context, string, string, int) (
 	return nil, errors.New("phase sql boom")
 }
 
+type stubJobRepo struct {
+	database.JobRepositoryInterface
+	findByID    func(context.Context, string) (*models.Job, error)
+	list        func(context.Context) ([]models.Job, error)
+	updateCalls int
+}
+
+func (r *stubJobRepo) FindByID(ctx context.Context, id string) (*models.Job, error) {
+	return r.findByID(ctx, id)
+}
+func (r *stubJobRepo) List(ctx context.Context) ([]models.Job, error) {
+	return r.list(ctx)
+}
+func (r *stubJobRepo) Update(context.Context, *models.Job) error {
+	r.updateCalls++
+	return nil
+}
+
 func TestListJobs_SQLAndFallbackFilters(t *testing.T) {
 	deps, _ := setupJobsDeps(t, false)
 	seedMixedJobs(t, deps, true)
@@ -283,9 +301,7 @@ func TestListJobs_SQLAndFallbackFilters(t *testing.T) {
 	_, err = errSvc.ListJobsWithStatsByStatus(context.Background(), "running", 0)
 	require.ErrorContains(t, err, "sql boom")
 
-	mockRepo := mocks.NewMockJobRepositoryInterface(t)
-	mockRepo.EXPECT().List(mock.Anything).Return(nil, errors.New("legacy list fail"))
-	errSvc.JobRepo = mockRepo
+	errSvc.JobRepo = &stubJobRepo{list: func(context.Context) ([]models.Job, error) { return nil, errors.New("legacy list fail") }}
 	_, err = errSvc.ListJobsWithStatsByStatusAndPhase(context.Background(), "running", "scrape", 1)
 	require.ErrorContains(t, err, "legacy list fail")
 
@@ -334,7 +350,15 @@ func TestJobStats_RepositoryBoundaryFailures(t *testing.T) {
 	for _, single := range []bool{true, false} {
 		for _, stage := range []string{"operations", "reverted"} {
 			t.Run(stage, func(t *testing.T) {
-				repo := mocks.NewMockJobRepositoryInterface(t)
+				repo := &stubJobRepo{
+					findByID: func(_ context.Context, id string) (*models.Job, error) {
+						assert.Equal(t, "job", id)
+						return &models.Job{ID: "job"}, nil
+					},
+					list: func(context.Context) ([]models.Job, error) {
+						return []models.Job{{ID: "job"}}, nil
+					},
+				}
 				ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 				failure := errors.New("count repository unavailable")
 				d := JobDeps{JobRepo: repo, BatchFileOpRepo: ops}
@@ -343,7 +367,6 @@ func TestJobStats_RepositoryBoundaryFailures(t *testing.T) {
 					countErr = failure
 				}
 				if single {
-					repo.On("FindByID", mock.Anything, "job").Return(&models.Job{ID: "job"}, nil).Once()
 					ops.On("CountByBatchJobID", mock.Anything, "job").Return(int64(4), countErr).Once()
 					if stage == "reverted" {
 						ops.On("CountByBatchJobIDAndRevertStatus", mock.Anything, "job", models.RevertStatusReverted).Return(int64(0), failure).Once()
@@ -352,7 +375,6 @@ func TestJobStats_RepositoryBoundaryFailures(t *testing.T) {
 					require.ErrorIs(t, err, failure)
 					require.Nil(t, res)
 				} else {
-					repo.On("List", mock.Anything).Return([]models.Job{{ID: "job"}}, nil).Once()
 					ops.On("CountByBatchJobIDs", mock.Anything, []string{"job"}).Return(map[string]int64{"job": 4}, countErr).Once()
 					if stage == "reverted" {
 						ops.On("CountRevertedByBatchJobIDs", mock.Anything, []string{"job"}).Return(nil, failure).Once()
@@ -366,9 +388,13 @@ func TestJobStats_RepositoryBoundaryFailures(t *testing.T) {
 		}
 	}
 
-	repo := mocks.NewMockJobRepositoryInterface(t)
+	repo := &stubJobRepo{
+		findByID: func(_ context.Context, id string) (*models.Job, error) {
+			assert.Equal(t, "job", id)
+			return &models.Job{ID: "job"}, nil
+		},
+	}
 	ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	repo.On("FindByID", mock.Anything, "job").Return(&models.Job{ID: "job"}, nil).Once()
 	ops.On("FindByBatchJobID", mock.Anything, "job").Return(nil, errors.New("private database detail")).Once()
 	rec := doJobReq(http.MethodGet, "/jobs/:id/operations", "/jobs/job/operations", listOperations(JobDeps{JobRepo: repo, BatchFileOpRepo: ops}))
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
@@ -386,8 +412,12 @@ func TestJobStats_RepositoryBoundaryFailures(t *testing.T) {
 		{"revert check", http.MethodGet, "/jobs/:id/revert-check", "/jobs/job/revert-check", revertCheck},
 	} {
 		t.Run("repo err "+tc.name, func(t *testing.T) {
-			r := mocks.NewMockJobRepositoryInterface(t)
-			r.EXPECT().FindByID(mock.Anything, "job").Return(nil, errors.New("database unavailable"))
+			r := &stubJobRepo{
+				findByID: func(_ context.Context, id string) (*models.Job, error) {
+					assert.Equal(t, "job", id)
+					return nil, errors.New("database unavailable")
+				},
+			}
 			assert.Equal(t, http.StatusInternalServerError, doJobReq(tc.method, tc.route, tc.path, tc.build(JobDeps{JobRepo: r, AllowRevert: true})).Code)
 		})
 	}
@@ -493,9 +523,13 @@ func TestRevertBackendAndPersistenceErrors(t *testing.T) {
 			{"backend failure", errors.New("private reverter failure"), http.StatusInternalServerError},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				repo := mocks.NewMockJobRepositoryInterface(t)
 				job := &models.Job{ID: "job", Status: models.JobStatusOrganized}
-				repo.On("FindByID", mock.Anything, "job").Return(job, nil).Once()
+				repo := &stubJobRepo{
+					findByID: func(_ context.Context, id string) (*models.Job, error) {
+						assert.Equal(t, "job", id)
+						return job, nil
+					},
+				}
 				rev := &stubReverter{err: tc.err}
 				d := JobDeps{JobRepo: repo, Reverter: rev, AllowRevert: true}
 				var rec *httptest.ResponseRecorder
@@ -509,17 +543,21 @@ func TestRevertBackendAndPersistenceErrors(t *testing.T) {
 				require.Equal(t, models.JobStatusOrganized, job.Status)
 				require.Nil(t, job.RevertedAt)
 				require.NotContains(t, rec.Body.String(), "private reverter failure")
-				repo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+				assert.Zero(t, repo.updateCalls)
 			})
 		}
 	}
 
 	for _, failedStatus := range []models.RevertStatusEnum{models.RevertStatusApplied, models.RevertStatusFailed} {
 		t.Run("completion count "+string(failedStatus), func(t *testing.T) {
-			repo := mocks.NewMockJobRepositoryInterface(t)
-			ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 			job := &models.Job{ID: "job", Status: models.JobStatusOrganized}
-			repo.On("FindByID", mock.Anything, "job").Return(job, nil).Once()
+			repo := &stubJobRepo{
+				findByID: func(_ context.Context, id string) (*models.Job, error) {
+					assert.Equal(t, "job", id)
+					return job, nil
+				},
+			}
+			ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 			failure := errors.New("private count failure")
 			var appliedErr error
 			if failedStatus == models.RevertStatusApplied {
@@ -536,7 +574,7 @@ func TestRevertBackendAndPersistenceErrors(t *testing.T) {
 			require.NotContains(t, rec.Body.String(), "private count failure")
 			require.Equal(t, 1, rev.calls)
 			require.Equal(t, models.JobStatusOrganized, job.Status)
-			repo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+			assert.Zero(t, repo.updateCalls)
 		})
 	}
 
@@ -563,22 +601,26 @@ func TestRevertCheck_FailuresAndFiltering(t *testing.T) {
 	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, stage := range []string{"target operations", "job list", "later operations"} {
 		t.Run(stage, func(t *testing.T) {
-			repo := mocks.NewMockJobRepositoryInterface(t)
-			ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 			job := &models.Job{ID: "target", Status: models.JobStatusOrganized, StartedAt: now}
-			repo.On("FindByID", mock.Anything, "target").Return(job, nil).Once()
 			failure := errors.New("private database detail")
 			var targetErr, listErr error
 			if stage == "target operations" {
 				targetErr = failure
 			}
-			ops.On("FindByBatchJobID", mock.Anything, "target").Return([]models.BatchFileOperation{{OriginalPath: "/original", NewPath: "/shared", RevertStatus: models.RevertStatusApplied}}, targetErr).Once()
-			if stage != "target operations" {
-				if stage == "job list" {
-					listErr = failure
-				}
-				repo.On("List", mock.Anything).Return([]models.Job{{ID: "later", StartedAt: now.Add(time.Hour)}}, listErr).Once()
+			if stage == "job list" {
+				listErr = failure
 			}
+			repo := &stubJobRepo{
+				findByID: func(_ context.Context, id string) (*models.Job, error) {
+					assert.Equal(t, "target", id)
+					return job, nil
+				},
+				list: func(context.Context) ([]models.Job, error) {
+					return []models.Job{{ID: "later", StartedAt: now.Add(time.Hour)}}, listErr
+				},
+			}
+			ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
+			ops.On("FindByBatchJobID", mock.Anything, "target").Return([]models.BatchFileOperation{{OriginalPath: "/original", NewPath: "/shared", RevertStatus: models.RevertStatusApplied}}, targetErr).Once()
 			if stage == "later operations" {
 				ops.On("FindByBatchJobID", mock.Anything, "later").Return(nil, failure).Once()
 			}
@@ -586,24 +628,30 @@ func TestRevertCheck_FailuresAndFiltering(t *testing.T) {
 			require.Equal(t, http.StatusInternalServerError, rec.Code)
 			require.NotContains(t, rec.Body.String(), "private database detail")
 			require.NotContains(t, rec.Body.String(), "overlapping_batches")
-			repo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+			assert.Zero(t, repo.updateCalls)
 		})
 	}
 
-	repo := mocks.NewMockJobRepositoryInterface(t)
-	ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	target := models.Job{ID: "b", StartedAt: now, Status: models.JobStatusOrganized}
-	repo.On("FindByID", mock.Anything, "b").Return(&target, nil).Once()
+	repo := &stubJobRepo{
+		findByID: func(_ context.Context, id string) (*models.Job, error) {
+			assert.Equal(t, "b", id)
+			return &target, nil
+		},
+		list: func(context.Context) ([]models.Job, error) {
+			return []models.Job{
+				target,
+				{ID: "older", StartedAt: now.Add(-time.Hour)},
+				{ID: "a", StartedAt: now},
+				{ID: "reverted", StartedAt: now.Add(time.Hour), Status: models.JobStatusReverted},
+				{ID: "c", StartedAt: now},
+			}, nil
+		},
+	}
+	ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	ops.On("FindByBatchJobID", mock.Anything, "b").Return([]models.BatchFileOperation{
 		{OriginalPath: "/original", NewPath: "/shared", RevertStatus: models.RevertStatusApplied},
 		{OriginalPath: "/ignored", NewPath: "/ignored-new", RevertStatus: models.RevertStatusReverted},
-	}, nil).Once()
-	repo.On("List", mock.Anything).Return([]models.Job{
-		target,
-		{ID: "older", StartedAt: now.Add(-time.Hour)},
-		{ID: "a", StartedAt: now},
-		{ID: "reverted", StartedAt: now.Add(time.Hour), Status: models.JobStatusReverted},
-		{ID: "c", StartedAt: now},
 	}, nil).Once()
 	ops.On("FindByBatchJobID", mock.Anything, "c").Return([]models.BatchFileOperation{
 		{OriginalPath: "/shared", NewPath: "/new", RevertStatus: models.RevertStatusApplied},
@@ -653,14 +701,21 @@ func TestEmitRevertEvent_HotReloadAndRegisterRoutes(t *testing.T) {
 	}
 
 	allowed := false
-	jobRepo := mocks.NewMockJobRepositoryInterface(t)
-	jobRepo.EXPECT().FindByID(mock.Anything, "job-1").Return(nil, database.ErrNotFound).Once()
+	findCalls := 0
+	jobRepo := &stubJobRepo{
+		findByID: func(_ context.Context, id string) (*models.Job, error) {
+			findCalls++
+			assert.Equal(t, "job-1", id)
+			return nil, database.ErrNotFound
+		},
+	}
 	deps := NewJobDeps(jobRepo, nil, nil, nil, nil, false)
 	deps.AllowRevertFn = func() bool { return allowed }
 	h := revertCheck(deps)
 	assert.Equal(t, http.StatusForbidden, doJobReq(http.MethodGet, "/jobs/:id/revert-check", "/jobs/job-1/revert-check", h).Code)
 	allowed = true
 	assert.Equal(t, http.StatusNotFound, doJobReq(http.MethodGet, "/jobs/:id/revert-check", "/jobs/job-1/revert-check", h).Code)
+	assert.Equal(t, 1, findCalls)
 
 	dbDeps, _ := setupJobsDeps(t, false)
 	g := gin.New().Group("/api/v1")

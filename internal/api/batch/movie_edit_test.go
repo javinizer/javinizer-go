@@ -30,7 +30,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/assetidentity"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
-	workermocks "github.com/javinizer/javinizer-go/internal/mocks/worker"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
 	"github.com/javinizer/javinizer-go/internal/poster"
@@ -1013,8 +1012,7 @@ func TestPreviewEndpointsAndErrors(t *testing.T) {
 func snapshotClone(m *models.Movie) *models.Movie { return m.Clone() }
 
 func TestProcessBulkRescrapeMovieAndDeleteBatchJob(t *testing.T) {
-	mockJob := workermocks.NewMockBatchJobInterface(t)
-	out := processBulkRescrapeMovie(context.Background(), "batch-test", "MV-BM", mockJob, &contracts.BatchRescrapeRequest{Preset: "bogus"})
+	out := processBulkRescrapeMovie(context.Background(), "batch-test", "MV-BM", &stubBatchJob{}, &contracts.BatchRescrapeRequest{Preset: "bogus"})
 	assert.Equal(t, models.RescrapeStatusFailed, out.Status)
 	assert.Contains(t, out.Error, "invalid merge options")
 	for _, tc := range []struct {

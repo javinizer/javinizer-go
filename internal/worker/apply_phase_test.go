@@ -15,14 +15,11 @@ import (
 
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/downloader"
 	"github.com/javinizer/javinizer-go/internal/eventlog"
-	"github.com/javinizer/javinizer-go/internal/mocks"
-	wfmocks "github.com/javinizer/javinizer-go/internal/mocks/workflow"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/organizer"
@@ -71,7 +68,7 @@ func makeApplyInputs(wf workflow.WorkflowInterface) applyPhaseInputs {
 func minimalApplyInputs(t *testing.T, store resultstore.Store, withLock bool) applyPhaseInputs {
 	t.Helper()
 	in := applyPhaseInputs{
-		JobID: models.NewJobID(), WF: wfmocks.NewMockWorkflowInterface(t), Results: map[string]*resultstore.MovieResult{},
+		JobID: models.NewJobID(), WF: noopWorkflow{}, Results: map[string]*resultstore.MovieResult{},
 		Updater: store, Broadcaster: &stubBroadcaster{}, Lifecycle: &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{})},
 	}
 	if withLock {
@@ -566,7 +563,7 @@ func TestApplyPhaseRecoveryRetryAuditAndGates(t *testing.T) {
 	var pCalls int32
 	require.NotPanics(t, func() {
 		(&applyPhase{}).Run(context.Background(), applyPhaseInputs{
-			JobID: models.NewJobID(), WF: wfmocks.NewMockWorkflowInterface(t), Results: map[string]*resultstore.MovieResult{},
+			JobID: models.NewJobID(), WF: noopWorkflow{}, Results: map[string]*resultstore.MovieResult{},
 			Updater: resultstore.New(0, nil), Lifecycle: &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{})},
 			persister: &g1FailPersister{calls: &pCalls},
 		}, ApplyPhaseConfig{})
@@ -585,8 +582,11 @@ func TestApplyPhaseRecoveryRetryAuditAndGates(t *testing.T) {
 	require.False(t, retryWritebackClearedFailure(applyPhaseInputs{}, applyFileOutcome{FilePath: "/x.mp4"}))
 	var ce *EditAdmissionConflictError
 	require.ErrorAs(t, formatPosterWitnessConflict("IPX-100", poster.WitnessConflictKind(99)), &ce)
-	mRepo := mocks.NewMockMovieRepositoryInterface(t)
-	mRepo.EXPECT().UpsertWithTranslations(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil, context.Canceled)
+	mRepo := &stubMovieRepo{
+		upsertWithTranslationsFn: func(context.Context, *models.Movie, []models.GenreTranslationData, []models.ActressTranslationData) (*models.Movie, error) {
+			return nil, context.Canceled
+		},
+	}
 	require.False(t, persistScrapeOutcome(context.Background(), scrapeFileOutcome{FilePath: "/x.mp4", MovieID: "IPX-100", Result: &scrape.ScrapeResult{Movie: &models.Movie{ID: "IPX-100"}}}, scrapePhaseInputs{MovieRepo: mRepo}, nil))
 
 	f := g1NewSkippedFenceFixture(t)
@@ -614,8 +614,12 @@ func TestApplyPhaseRecoveryRetryAuditAndGates(t *testing.T) {
 	require.Equal(t, "APPLY_RECEIPT_PERSIST_FAILED", restored.GetStatus().Results[g1SkippedFencePath].ErrorCode)
 	rIn := restored.controller.buildApplyInputs(nil, BatchJobConfig{}, ApplyPhaseConfig{}, nil)
 	require.True(t, countRemainingApplyFailures(rIn, nil) == 1 && !retryWritebackClearedFailure(rIn, applyFileOutcome{FilePath: g1SkippedFencePath, Success: true}))
-	mjRepo := mocks.NewMockJobRepositoryInterface(t)
-	mjRepo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(dRepo.saved, nil)
+	mjRepo := &hookJobRepo{
+		findByIDFn: func(_ context.Context, id string) (*models.Job, error) {
+			assert.Equal(t, "JOB-W1", id)
+			return dRepo.saved, nil
+		},
+	}
 	n, err := (&TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: mjRepo}).ReconcileRekeyWitnesses(t.Context())
 	require.True(t, err == nil && n == 1)
 	f.inputs = rIn
@@ -726,8 +730,15 @@ func TestApplyPhaseRecoveryRetryAuditAndGates(t *testing.T) {
 		{nil, errors.New("db down"), models.FileErrorCodeCreditStatusUnavailable, "apply blocked because credit collision status is unavailable"},
 	} {
 		for _, pre := range []bool{false, true} {
-			repo := mocks.NewMockCreditCollisionRepositoryInterface(t)
-			repo.EXPECT().CountOpenByMovieBatch(mock.Anything, []string{"movie"}).Return(tc.counts, tc.err).Once()
+			calls := 0
+			repo := &stubCollisionRepo{
+				countOpenByMovieBatchFn: func(_ context.Context, ids []string) (map[string]int64, error) {
+					calls++
+					assert.Equal(t, []string{"movie"}, ids)
+					return tc.counts, tc.err
+				},
+			}
+			t.Cleanup(func() { assert.Equal(t, 1, calls) })
 			in, orig := makeApplyInputs(&stubApplyWorkflow{}), &resultstore.MovieResult{Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "movie", ContentID: "movie"}}
 			in.CollisionRepo, in.Results["s.mp4"] = repo, orig
 			if pre {

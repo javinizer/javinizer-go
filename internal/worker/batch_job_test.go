@@ -13,11 +13,9 @@ import (
 
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/matcher"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/poster"
@@ -168,10 +166,17 @@ func TestBatchJobPosterWitnessesAndConcurrency(t *testing.T) {
 
 	st := resultstore.New(1, []string{"/t/p.mp4"})
 	st.UpdateFileResult("/t/p.mp4", &resultstore.MovieResult{ResultID: "rp", Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "PCA-1", ContentID: "pca1"}, FileMatchInfo: models.FileMatchInfo{Path: "/t/p.mp4", MovieID: "PCA-1"}})
-	repo := mocks.NewMockMovieRepositoryInterface(t)
 	cached := []models.Actress{{ID: 7, FirstName: "Cached", LastName: "Actor"}}
-	repo.EXPECT().FindByContentID(ctx, "pca1").Return(&models.Movie{ID: "PCA-1", ContentID: "pca1", Actresses: cached}, nil)
-	repo.EXPECT().Upsert(ctx, &models.Movie{ID: "PCA-1", ContentID: "pca1", Title: "After", Actresses: cached}).Return(nil, nil)
+	repo := &stubMovieRepo{
+		findByContentIDFn: func(_ context.Context, id string) (*models.Movie, error) {
+			assert.Equal(t, "pca1", id)
+			return &models.Movie{ID: "PCA-1", ContentID: "pca1", Actresses: cached}, nil
+		},
+		upsertFn: func(_ context.Context, m *models.Movie) (*models.Movie, error) {
+			assert.Equal(t, &models.Movie{ID: "PCA-1", ContentID: "pca1", Title: "After", Actresses: cached}, m)
+			return nil, nil
+		},
+	}
 	require.NoError(t, NewPosterEditor(st, repo).UpdateMovieFamily(ctx, "PCA-1", "rp", &models.Movie{ID: "PCA-1", Title: "After"}, FamilySaveOptions{PreserveCachedActresses: true}))
 	gotP, _ := st.GetMovieResult("/t/p.mp4")
 	assert.Equal(t, cached, gotP.Movie.Actresses)
@@ -297,7 +302,7 @@ func TestBatchJobPosterWitnessesAndConcurrency(t *testing.T) {
 	cCtx, cCan := context.WithCancel(ctx)
 	stF := resultstore.New(2, []string{"/f/a.mp4", "/f/b.mp4"})
 	lcF := &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{})}
-	mRepo, hRepo := mocks.NewMockMovieRepositoryInterface(t), mocks.NewMockHistoryRepositoryInterface(t)
+	mRepo, hRepo := &stubMovieRepo{}, &stubHistoryRepo{}
 	NewScrapePhase().Run(cCtx, scrapePhaseInputs{
 		JobID: "jf1", Updater: stF, Lifecycle: lcF, Broadcaster: &stubBroadcaster{}, MovieRepo: mRepo, HistoryRepo: hRepo,
 		Concurrency: concurrencyConfig{MaxWorkers: 1},
@@ -312,18 +317,21 @@ func TestBatchJobPosterWitnessesAndConcurrency(t *testing.T) {
 	}, []string{"/f/a.mp4", "/f/b.mp4"}, ScrapePhaseConfig{Force: true})
 	rA, _ := stF.GetMovieResult("/f/a.mp4")
 	assert.True(t, lcF.GetJobStatus() == models.JobStatusCancelled && rA.Status == models.JobStatusCancelled && rA.Movie == nil)
-	hRepo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
+	assert.Zero(t, hRepo.createCalls)
 
 	stF2 := resultstore.New(2, []string{"/f/c.mp4", "/f/d.mp4"})
 	stF2.UpdateFileResult("/f/c.mp4", &resultstore.MovieResult{Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: "/f/c.mp4", MovieID: "FRC-3"}})
 	stF2.UpdateFileResult("/f/d.mp4", &resultstore.MovieResult{Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: "/f/d.mp4", MovieID: "FRC-4"}})
-	mRepo2, hRepo2 := mocks.NewMockMovieRepositoryInterface(t), mocks.NewMockHistoryRepositoryInterface(t)
+	mRepo2, hRepo2 := &stubMovieRepo{
+		upsertWithTranslationsFn: func(context.Context, *models.Movie, []models.GenreTranslationData, []models.ActressTranslationData) (*models.Movie, error) {
+			return nil, context.Canceled
+		},
+	}, &stubHistoryRepo{}
 	inF2 := scrapePhaseInputs{JobID: "jf2", Updater: stF2, Broadcaster: &stubBroadcaster{}, MovieRepo: mRepo2, HistoryRepo: hRepo2}
 	assert.True(t, persistScrapeOutcome(cCtx, scrapeFileOutcome{FilePath: "/f/c.mp4", MovieID: "FRC-3", Success: true, WithheldMovie: true, Result: &scrape.ScrapeResult{Movie: &models.Movie{ID: "FRC-3", ContentID: "frc3"}, Status: scrape.StatusCompleted}}, inF2, nil))
-	mRepo2.EXPECT().UpsertWithTranslations(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil, context.Canceled).Once()
 	assert.True(t, persistScrapeOutcome(ctx, scrapeFileOutcome{FilePath: "/f/d.mp4", MovieID: "FRC-4", Success: true, WithheldMovie: true, Result: &scrape.ScrapeResult{Movie: &models.Movie{ID: "FRC-4", ContentID: "frc4"}, Status: scrape.StatusCompleted}}, inF2, nil))
 	rC, _ := stF2.GetMovieResult("/f/c.mp4")
 	rD, _ := stF2.GetMovieResult("/f/d.mp4")
 	assert.True(t, rC.Status == models.JobStatusCancelled && rD.Status == models.JobStatusCancelled)
-	hRepo2.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
+	assert.Zero(t, hRepo2.createCalls)
 }

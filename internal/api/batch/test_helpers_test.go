@@ -33,7 +33,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/applyplan"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/poster"
@@ -60,9 +59,112 @@ func createTestDeps(t *testing.T, cfg *config.Config, configFile string) *core.A
 	return testkit.CreateTestDeps(t, cfg, configFile)
 }
 
-func newTestAPIDeps(t *testing.T, jobRepo *mocks.MockJobRepositoryInterface, opRepo *mocks.MockBatchFileOperationRepositoryInterface) *core.APIDeps {
+func newTestAPIDeps(t *testing.T, jobRepo database.JobRepositoryInterface, opRepo database.BatchFileOperationRepositoryInterface) *core.APIDeps {
 	t.Helper()
 	return &core.APIDeps{Repos: database.Repositories{JobRepo: jobRepo, BatchFileOpRepo: opRepo}}
+}
+
+type stubJobRepo struct {
+	database.JobRepositoryInterface
+	list func(context.Context) ([]models.Job, error)
+}
+
+func (r *stubJobRepo) List(ctx context.Context) ([]models.Job, error) {
+	return r.list(ctx)
+}
+
+type stubBatchJob struct {
+	worker.BatchJobInterface
+	id                  string
+	profileID           string
+	tempDir             string
+	statusFn            func() *worker.BatchJobStatus
+	cancelFn            func()
+	doneFn              func() <-chan struct{}
+	getFileResultFn     func(string) (*resultstore.MovieResult, string, bool)
+	findMovieResultFn   func(string) (*resultstore.MovieResult, error)
+	findFilePathsFn     func(string) []string
+	getMovieResultFn    func(string) (*resultstore.MovieResult, error)
+	withMovieEditLockFn func(string, func(*worker.LockedMovieOps) error) error
+	excludeFamilyFn     func(context.Context, string) error
+	applyFieldOvrFn     func(context.Context, string, string, string) (*resultstore.MovieResult, *resultstore.ProvenanceData, map[string]uint64, error)
+	startApplyFn        func(context.Context, worker.ApplyPhaseConfig) error
+	waitFn              func() error
+}
+
+func (s *stubBatchJob) GetID() string        { return s.id }
+func (s *stubBatchJob) GetProfileID() string { return s.profileID }
+func (s *stubBatchJob) GetTempDir() string   { return s.tempDir }
+func (s *stubBatchJob) GetStatus() *worker.BatchJobStatus {
+	if s.statusFn != nil {
+		return s.statusFn()
+	}
+	return &worker.BatchJobStatus{}
+}
+func (s *stubBatchJob) Cancel() {
+	if s.cancelFn != nil {
+		s.cancelFn()
+	}
+}
+func (s *stubBatchJob) Done() <-chan struct{} {
+	if s.doneFn != nil {
+		return s.doneFn()
+	}
+	return nil
+}
+func (s *stubBatchJob) GetFileResultByResultID(id string) (*resultstore.MovieResult, string, bool) {
+	if s.getFileResultFn != nil {
+		return s.getFileResultFn(id)
+	}
+	return nil, "", false
+}
+func (s *stubBatchJob) FindMovieResultForMovieID(id string) (*resultstore.MovieResult, error) {
+	if s.findMovieResultFn != nil {
+		return s.findMovieResultFn(id)
+	}
+	return nil, nil
+}
+func (s *stubBatchJob) FindFilePathsForMovieID(id string) []string {
+	if s.findFilePathsFn != nil {
+		return s.findFilePathsFn(id)
+	}
+	return nil
+}
+func (s *stubBatchJob) GetMovieResult(fp string) (*resultstore.MovieResult, error) {
+	if s.getMovieResultFn != nil {
+		return s.getMovieResultFn(fp)
+	}
+	return nil, nil
+}
+func (s *stubBatchJob) WithMovieEditLock(id string, fn func(*worker.LockedMovieOps) error) error {
+	if s.withMovieEditLockFn != nil {
+		return s.withMovieEditLockFn(id, fn)
+	}
+	return fn(nil)
+}
+func (s *stubBatchJob) ExcludeMovieFamily(ctx context.Context, id string) error {
+	if s.excludeFamilyFn != nil {
+		return s.excludeFamilyFn(ctx, id)
+	}
+	return nil
+}
+func (s *stubBatchJob) ApplyFieldOverrideWithRevisions(ctx context.Context, rid, field, src string) (*resultstore.MovieResult, *resultstore.ProvenanceData, map[string]uint64, error) {
+	if s.applyFieldOvrFn != nil {
+		return s.applyFieldOvrFn(ctx, rid, field, src)
+	}
+	return nil, nil, nil, nil
+}
+func (s *stubBatchJob) StartApply(ctx context.Context, cfg worker.ApplyPhaseConfig) error {
+	if s.startApplyFn != nil {
+		return s.startApplyFn(ctx, cfg)
+	}
+	return nil
+}
+func (s *stubBatchJob) Wait() error {
+	if s.waitFn != nil {
+		return s.waitFn()
+	}
+	return nil
 }
 
 func sampleJob(id string, started time.Time) models.Job {

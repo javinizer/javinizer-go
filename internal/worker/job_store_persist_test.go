@@ -15,8 +15,6 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
-	"github.com/javinizer/javinizer-go/internal/mocks"
-	wfmocks "github.com/javinizer/javinizer-go/internal/mocks/workflow"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
@@ -214,7 +212,7 @@ func TestPersistToDatabase_EnvelopeFencing(t *testing.T) {
 
 		jDel := newBatchJob([]string{"/f/a.mp4"})
 		jDel.lifecycle.SetDeleted(true)
-		require.NoError(t, persistToDatabase(mocks.NewMockJobRepositoryInterface(t), jDel))
+		require.NoError(t, persistToDatabase(&hookJobRepo{}, jDel))
 	})
 
 	for _, tc := range []struct {
@@ -496,13 +494,13 @@ func TestJobPersistFlight_AllPaths(t *testing.T) {
 
 func TestPhaseStalePersistAndMarkerRecovery(t *testing.T) {
 	j1 := newBatchJob(nil)
-	j1.Controller().SetWorkflow(wfmocks.NewMockWorkflowInterface(t))
+	j1.Controller().SetWorkflow(noopWorkflow{})
 	j1.deps.PersistFn = func() error { return database.ErrStaleEnvelopeGeneration }
 	require.ErrorIs(t, j1.Controller().StartScrape(context.Background(), nil, ScrapePhaseConfig{}), database.ErrStaleEnvelopeGeneration)
 	require.Equal(t, models.JobStatusFailed, j1.lifecycle.GetJobStatus())
 
 	j2 := newBatchJob(nil)
-	j2.Controller().SetWorkflow(wfmocks.NewMockWorkflowInterface(t))
+	j2.Controller().SetWorkflow(noopWorkflow{})
 	var calls atomic.Int32
 	j2.deps.PersistFn = func() error {
 		if calls.Add(1) == 1 {

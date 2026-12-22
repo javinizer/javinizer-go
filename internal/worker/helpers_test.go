@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/eventlog"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
@@ -385,3 +386,66 @@ func (f funcPosterGen) GeneratePoster(ctx context.Context, jobID string, movie *
 	}
 	return nil
 }
+
+type stubMovieRepo struct {
+	database.MovieRepositoryInterface
+	findByIDFn               func(context.Context, string) (*models.Movie, error)
+	findByContentIDFn        func(context.Context, string) (*models.Movie, error)
+	upsertFn                 func(context.Context, *models.Movie) (*models.Movie, error)
+	upsertWithTranslationsFn func(context.Context, *models.Movie, []models.GenreTranslationData, []models.ActressTranslationData) (*models.Movie, error)
+}
+
+func (r *stubMovieRepo) FindByID(ctx context.Context, id string) (*models.Movie, error) {
+	return r.findByIDFn(ctx, id)
+}
+func (r *stubMovieRepo) FindByContentID(ctx context.Context, id string) (*models.Movie, error) {
+	return r.findByContentIDFn(ctx, id)
+}
+func (r *stubMovieRepo) Upsert(ctx context.Context, m *models.Movie) (*models.Movie, error) {
+	return r.upsertFn(ctx, m)
+}
+func (r *stubMovieRepo) UpsertWithTranslations(ctx context.Context, m *models.Movie, gt []models.GenreTranslationData, at []models.ActressTranslationData) (*models.Movie, error) {
+	return r.upsertWithTranslationsFn(ctx, m, gt, at)
+}
+
+type stubActressRepo struct {
+	database.ActressRepositoryInterface
+	findByIDFn             func(context.Context, uint) (*models.Actress, error)
+	renameNameFieldsFn     func(context.Context, uint, string, string, string) error
+	renameIdentityFieldsFn func(context.Context, uint, string, string, string, string) error
+}
+
+func (r *stubActressRepo) FindByID(ctx context.Context, id uint) (*models.Actress, error) {
+	return r.findByIDFn(ctx, id)
+}
+func (r *stubActressRepo) RenameNameFields(ctx context.Context, id uint, f, l, j string) error {
+	return r.renameNameFieldsFn(ctx, id, f, l, j)
+}
+func (r *stubActressRepo) RenameIdentityFields(ctx context.Context, id uint, f, l, j, th string) error {
+	return r.renameIdentityFieldsFn(ctx, id, f, l, j, th)
+}
+
+type stubHistoryRepo struct {
+	database.HistoryRepositoryInterface
+	createFn    func(context.Context, *models.History) error
+	createCalls int
+}
+
+func (r *stubHistoryRepo) Create(ctx context.Context, h *models.History) error {
+	r.createCalls++
+	if r.createFn != nil {
+		return r.createFn(ctx, h)
+	}
+	return nil
+}
+
+type stubCollisionRepo struct {
+	database.CreditCollisionRepositoryInterface
+	countOpenByMovieBatchFn func(context.Context, []string) (map[string]int64, error)
+}
+
+func (r *stubCollisionRepo) CountOpenByMovieBatch(ctx context.Context, ids []string) (map[string]int64, error) {
+	return r.countOpenByMovieBatchFn(ctx, ids)
+}
+
+type stubEventEmitter struct{ eventlog.EventEmitter }

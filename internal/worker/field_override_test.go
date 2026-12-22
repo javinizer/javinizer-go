@@ -15,12 +15,10 @@ import (
 
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/downloader"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/organizer"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
@@ -105,8 +103,9 @@ func TestApplyFieldOverrideCoreAndEdges(t *testing.T) {
 	tr.SetProvenance("test.mp4", prov2)
 	_, _, err = je.ApplyFieldOverride(context.Background(), "r1", "maker", "nonexistent")
 	require.ErrorContains(t, err, "did not contribute")
-	repo := mocks.NewMockMovieRepositoryInterface(t)
-	repo.On("Upsert", mock.Anything, mock.Anything).Return(nil, errors.New("db down"))
+	repo := &stubMovieRepo{
+		upsertFn: func(context.Context, *models.Movie) (*models.Movie, error) { return nil, errors.New("db down") },
+	}
 	trNoProv := resultstore.New(1, []string{"test.mp4"})
 	trNoProv.UpdateFileResult("test.mp4", &resultstore.MovieResult{ResultID: "r1", FileMatchInfo: models.FileMatchInfo{Path: "test.mp4"}, Movie: mv2, Status: models.JobStatusCompleted})
 	_, _, err = (&BatchJob{results: trNoProv, posterEditor: NewPosterEditor(trNoProv, repo)}).ApplyFieldOverride(context.Background(), "r1", "maker", "scraper")

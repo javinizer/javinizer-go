@@ -17,13 +17,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
@@ -289,6 +287,40 @@ func TestActressCRUDAndErrorPaths(t *testing.T) {
 	})
 }
 
+type stubActressAliasRepo struct {
+	database.ActressAliasRepositoryInterface
+	getAliasGroup func(context.Context, string) (database.AliasGroup, error)
+}
+
+func (r *stubActressAliasRepo) GetAliasGroup(ctx context.Context, name string) (database.AliasGroup, error) {
+	return r.getAliasGroup(ctx, name)
+}
+
+type stubActressRepo struct {
+	database.ActressRepositoryInterface
+	importUpsertWithOptions func(context.Context, *models.Actress, database.ActressImportOptions) (*database.ActressImportResult, error)
+	listCandidates          func(context.Context, int, int) ([]models.Actress, error)
+	countCandidates         func(context.Context) (int64, error)
+	findByID                func(context.Context, uint) (*models.Actress, error)
+	promoteCandidate        func(context.Context, uint, string, string, string, string) error
+}
+
+func (r *stubActressRepo) ImportUpsertWithOptions(ctx context.Context, a *models.Actress, opts database.ActressImportOptions) (*database.ActressImportResult, error) {
+	return r.importUpsertWithOptions(ctx, a, opts)
+}
+func (r *stubActressRepo) ListCandidates(ctx context.Context, limit, offset int) ([]models.Actress, error) {
+	return r.listCandidates(ctx, limit, offset)
+}
+func (r *stubActressRepo) CountCandidates(ctx context.Context) (int64, error) {
+	return r.countCandidates(ctx)
+}
+func (r *stubActressRepo) FindByID(ctx context.Context, id uint) (*models.Actress, error) {
+	return r.findByID(ctx, id)
+}
+func (r *stubActressRepo) PromoteCandidate(ctx context.Context, id uint, f, l, j, th string) error {
+	return r.promoteCandidate(ctx, id, f, l, j, th)
+}
+
 func TestGetAliasGroupAndCatalogFilters(t *testing.T) {
 	_, repos, r := newActressDB(t)
 	for _, a := range []models.ActressAlias{
@@ -321,9 +353,13 @@ func TestGetAliasGroupAndCatalogFilters(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &empty))
 	assert.Empty(t, empty.Canonical)
 
-	mockAlias := mocks.NewMockActressAliasRepositoryInterface(t)
-	mockAlias.EXPECT().GetAliasGroup(mock.Anything, "朝日芹奈").Return(database.AliasGroup{}, errors.New("db unavailable"))
-	assert.Equal(t, 500, doReq(singleRouter("GET", "/actresses/alias-group", getAliasGroup(ActressDeps{ContentRepos: database.ContentRepos{ActressAliasRepo: mockAlias}})), "GET", "/actresses/alias-group?name="+url.QueryEscape("朝日芹奈"), "").Code)
+	aliasErrRepo := &stubActressAliasRepo{
+		getAliasGroup: func(_ context.Context, name string) (database.AliasGroup, error) {
+			assert.Equal(t, "朝日芹奈", name)
+			return database.AliasGroup{}, errors.New("db unavailable")
+		},
+	}
+	assert.Equal(t, 500, doReq(singleRouter("GET", "/actresses/alias-group", getAliasGroup(ActressDeps{ContentRepos: database.ContentRepos{ActressAliasRepo: aliasErrRepo}})), "GET", "/actresses/alias-group?name="+url.QueryEscape("朝日芹奈"), "").Code)
 
 	for _, p := range []url.Values{
 		{"filter": {"unknown"}}, {"filter": {"has_dmm OR 1=1"}}, {"filter": {"has_dmm,missing_thumbnail"}},
@@ -389,9 +425,18 @@ func TestExportActressesFailures(t *testing.T) {
 }
 
 func TestImportActressesOptionsAndLegacyOverride(t *testing.T) {
-	mockRepo := mocks.NewMockActressRepositoryInterface(t)
-	mockRepo.EXPECT().ImportUpsertWithOptions(mock.Anything, mock.MatchedBy(func(a *models.Actress) bool { return a.DMMID == 123 && a.FirstName == "" }), database.ActressImportOptions{OverwriteNames: true}).Return(&database.ActressImportResult{Outcome: "unchanged"}, nil).Once()
-	w := doReq(singleRouter("POST", "/actresses/import", importActresses(depsFor(mockRepo))), "POST", "/actresses/import", `{"overwrite_names":true,"actresses":[{"dmm_id":123},{"dmm_id":-1},{}]}`)
+	importCalls := 0
+	importRepo := &stubActressRepo{
+		importUpsertWithOptions: func(_ context.Context, a *models.Actress, opts database.ActressImportOptions) (*database.ActressImportResult, error) {
+			importCalls++
+			assert.Equal(t, 123, a.DMMID)
+			assert.Empty(t, a.FirstName)
+			assert.Equal(t, database.ActressImportOptions{OverwriteNames: true}, opts)
+			return &database.ActressImportResult{Outcome: "unchanged"}, nil
+		},
+	}
+	w := doReq(singleRouter("POST", "/actresses/import", importActresses(depsFor(importRepo))), "POST", "/actresses/import", `{"overwrite_names":true,"actresses":[{"dmm_id":123},{"dmm_id":-1},{}]}`)
+	require.Equal(t, 1, importCalls)
 	require.Equal(t, 200, w.Code)
 	var sum importSummaryResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &sum))
@@ -623,44 +668,83 @@ func TestCandidateDismissalAndPromotion(t *testing.T) {
 		}
 	})
 	t.Run("list count error and promote status mapping", func(t *testing.T) {
-		mr := mocks.NewMockActressRepositoryInterface(t)
-		mr.EXPECT().ListCandidates(mock.Anything, 7, 3).Return([]models.Actress{}, nil)
-		mr.EXPECT().CountCandidates(mock.Anything).Return(int64(0), errors.New("count failed"))
+		mr := &stubActressRepo{
+			listCandidates: func(_ context.Context, limit, offset int) ([]models.Actress, error) {
+				assert.Equal(t, 7, limit)
+				assert.Equal(t, 3, offset)
+				return []models.Actress{}, nil
+			},
+			countCandidates: func(context.Context) (int64, error) { return 0, errors.New("count failed") },
+		}
 		assert.Equal(t, 500, doReq(singleRouter("GET", "/candidates", ListCandidates(depsFor(mr))), "GET", "/candidates?limit=7&offset=3", "").Code)
 
 		for _, tc := range []struct {
 			name  string
 			code  int
-			setup func(*mocks.MockActressRepositoryInterface)
+			setup func(*testing.T, *stubActressRepo)
 		}{
-			{"missing", 404, func(m *mocks.MockActressRepositoryInterface) {
-				m.EXPECT().FindByID(mock.Anything, uint(1)).Return(nil, database.ErrNotFound)
+			{"missing", 404, func(t *testing.T, r *stubActressRepo) {
+				r.findByID = func(_ context.Context, id uint) (*models.Actress, error) {
+					assert.Equal(t, uint(1), id)
+					return nil, database.ErrNotFound
+				}
 			}},
-			{"lookup err", 500, func(m *mocks.MockActressRepositoryInterface) {
-				m.EXPECT().FindByID(mock.Anything, uint(1)).Return(nil, errors.New("err"))
+			{"lookup err", 500, func(t *testing.T, r *stubActressRepo) {
+				r.findByID = func(_ context.Context, id uint) (*models.Actress, error) {
+					assert.Equal(t, uint(1), id)
+					return nil, errors.New("err")
+				}
 			}},
-			{"invalid", 400, func(m *mocks.MockActressRepositoryInterface) {
-				m.EXPECT().FindByID(mock.Anything, uint(1)).Return(&models.Actress{ID: 1, FirstName: "V"}, nil)
-				m.EXPECT().PromoteCandidate(mock.Anything, uint(1), "V", "", "", "").Return(database.ErrInvalidLookup)
+			{"invalid", 400, func(t *testing.T, r *stubActressRepo) {
+				r.findByID = func(_ context.Context, id uint) (*models.Actress, error) {
+					assert.Equal(t, uint(1), id)
+					return &models.Actress{ID: 1, FirstName: "V"}, nil
+				}
+				r.promoteCandidate = func(_ context.Context, id uint, f, l, j, th string) error {
+					assert.Equal(t, []any{uint(1), "V", "", "", ""}, []any{id, f, l, j, th})
+					return database.ErrInvalidLookup
+				}
 			}},
-			{"already verified", 409, func(m *mocks.MockActressRepositoryInterface) {
-				m.EXPECT().FindByID(mock.Anything, uint(1)).Return(&models.Actress{ID: 1, FirstName: "V"}, nil)
-				m.EXPECT().PromoteCandidate(mock.Anything, uint(1), "V", "", "", "").Return(database.ErrCandidateAlreadyVerified)
+			{"already verified", 409, func(t *testing.T, r *stubActressRepo) {
+				r.findByID = func(_ context.Context, id uint) (*models.Actress, error) {
+					assert.Equal(t, uint(1), id)
+					return &models.Actress{ID: 1, FirstName: "V"}, nil
+				}
+				r.promoteCandidate = func(_ context.Context, id uint, f, l, j, th string) error {
+					assert.Equal(t, []any{uint(1), "V", "", "", ""}, []any{id, f, l, j, th})
+					return database.ErrCandidateAlreadyVerified
+				}
 			}},
-			{"promote err", 500, func(m *mocks.MockActressRepositoryInterface) {
-				m.EXPECT().FindByID(mock.Anything, uint(1)).Return(&models.Actress{ID: 1, JapaneseName: "n"}, nil).Once()
-				m.EXPECT().PromoteCandidate(mock.Anything, uint(1), "", "", "n", "").Return(errors.New("err"))
+			{"promote err", 500, func(t *testing.T, r *stubActressRepo) {
+				r.findByID = func(_ context.Context, id uint) (*models.Actress, error) {
+					assert.Equal(t, uint(1), id)
+					return &models.Actress{ID: 1, JapaneseName: "n"}, nil
+				}
+				r.promoteCandidate = func(_ context.Context, id uint, f, l, j, th string) error {
+					assert.Equal(t, []any{uint(1), "", "", "n", ""}, []any{id, f, l, j, th})
+					return errors.New("err")
+				}
 			}},
-			{"refetch err", 500, func(m *mocks.MockActressRepositoryInterface) {
-				m.EXPECT().FindByID(mock.Anything, uint(1)).Return(&models.Actress{ID: 1, JapaneseName: "n"}, nil).Once()
-				m.EXPECT().PromoteCandidate(mock.Anything, uint(1), "", "", "n", "").Return(nil)
-				m.EXPECT().FindByID(mock.Anything, uint(1)).Return(nil, errors.New("err")).Once()
+			{"refetch err", 500, func(t *testing.T, r *stubActressRepo) {
+				calls := 0
+				r.findByID = func(_ context.Context, id uint) (*models.Actress, error) {
+					assert.Equal(t, uint(1), id)
+					calls++
+					if calls == 1 {
+						return &models.Actress{ID: 1, JapaneseName: "n"}, nil
+					}
+					return nil, errors.New("err")
+				}
+				r.promoteCandidate = func(_ context.Context, id uint, f, l, j, th string) error {
+					assert.Equal(t, []any{uint(1), "", "", "n", ""}, []any{id, f, l, j, th})
+					return nil
+				}
 			}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				m := mocks.NewMockActressRepositoryInterface(t)
-				tc.setup(m)
-				assert.Equal(t, tc.code, doReq(singleRouter("POST", "/candidates/:id/promote", PromoteCandidate(depsFor(m))), "POST", "/candidates/1/promote", "{}").Code)
+				r := &stubActressRepo{}
+				tc.setup(t, r)
+				assert.Equal(t, tc.code, doReq(singleRouter("POST", "/candidates/:id/promote", PromoteCandidate(depsFor(r))), "POST", "/candidates/1/promote", "{}").Code)
 			})
 		}
 	})

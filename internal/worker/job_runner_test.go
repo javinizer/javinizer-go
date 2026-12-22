@@ -9,14 +9,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/aggregator"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/mocks"
-	wfmocks "github.com/javinizer/javinizer-go/internal/mocks/workflow"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/scrape"
@@ -221,17 +219,20 @@ func TestIntegration_BatchJobPhases(t *testing.T) {
 	_, err := nilJ.rescrapePhase.Rescrape(context.Background(), rescrapePhaseInputs{JobID: nilJ.ID, WF: nilJ.deps.WF, ResultMap: nilJ.results, Lifecycle: nilJ.lifecycle}, RescrapeCmd{MovieID: "TEST", FilePath: "/source/test.mp4"})
 	require.ErrorContains(t, err, "workflow not configured")
 
-	wfm := wfmocks.NewMockWorkflowInterface(t)
-	wfm.EXPECT().Scrape(mock.Anything, mock.Anything).Return(&scrape.ScrapeResult{}, nil, nil).Maybe()
+	wfm := &funcWorkflow{
+		scrapeFn: func(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+			return &scrape.ScrapeResult{}, nil, nil
+		},
+	}
 	nilJ.Controller().SetWorkflow(wfm)
 	_, _ = nilJ.Controller().Rescrape(context.Background(), RescrapeCmd{})
 	nilJ.controller.setDepsFromConfig(&JobConfig{BatchJobDeps: BatchJobDeps{
 		Matcher: &stubMatcher{}, PosterGen: funcPosterGen{},
 		BatchFileOpRepo: mocks.NewMockBatchFileOperationRepositoryInterface(t),
-		MovieRepo:       mocks.NewMockMovieRepositoryInterface(t),
-		ActressRepo:     mocks.NewMockActressRepositoryInterface(t),
-		HistoryRepo:     mocks.NewMockHistoryRepositoryInterface(t),
-		Emitter:         mocks.NewMockEventEmitter(t),
+		MovieRepo:       &stubMovieRepo{},
+		ActressRepo:     &stubActressRepo{},
+		HistoryRepo:     &stubHistoryRepo{},
+		Emitter:         &stubEventEmitter{},
 		PersistFn:       func() error { return nil }, Logger: logging.GlobalLogger(),
 	}})
 	require.NotNil(t, nilJ.deps.Emitter)
@@ -239,7 +240,7 @@ func TestIntegration_BatchJobPhases(t *testing.T) {
 
 func TestPhaseLaunchGuardsAndPersistence(t *testing.T) {
 	job := newBatchJob(nil)
-	job.Controller().SetWorkflow(wfmocks.NewMockWorkflowInterface(t))
+	job.Controller().SetWorkflow(noopWorkflow{})
 	var persists atomic.Int32
 	openDuringClear := false
 	job.deps.PersistFn = func() error {
@@ -262,7 +263,7 @@ func TestPhaseLaunchGuardsAndPersistence(t *testing.T) {
 
 	for _, isApply := range []bool{false, true} {
 		j := newBatchJob(nil)
-		j.Controller().SetWorkflow(wfmocks.NewMockWorkflowInterface(t))
+		j.Controller().SetWorkflow(noopWorkflow{})
 		var calls atomic.Int32
 		j.deps.PersistFn = func() error {
 			if calls.Add(1) == 1 {
@@ -281,7 +282,7 @@ func TestPhaseLaunchGuardsAndPersistence(t *testing.T) {
 	}
 
 	gJob := newBatchJob(nil)
-	gJob.Controller().SetWorkflow(wfmocks.NewMockWorkflowInterface(t))
+	gJob.Controller().SetWorkflow(noopWorkflow{})
 	gJob.lifecycle.Status = models.JobStatusCompleted
 	var gen uint64
 	require.NoError(t, gJob.Controller().StartApply(context.Background(), ApplyPhaseConfig{ApplyGenerationRef: &gen}))
@@ -289,7 +290,7 @@ func TestPhaseLaunchGuardsAndPersistence(t *testing.T) {
 	require.NoError(t, gJob.Controller().Wait())
 
 	qJob := newBatchJob([]string{"/f/a.mp4"})
-	qJob.Controller().SetWorkflow(wfmocks.NewMockWorkflowInterface(t))
+	qJob.Controller().SetWorkflow(noopWorkflow{})
 	qJob.lifecycle.Status = models.JobStatusCompleted
 	qJob.deps.PersistFn = func() error { return nil }
 	rel, _ := qJob.admission.AdmitShared()
@@ -310,7 +311,7 @@ func TestPhaseLaunchGuardsAndPersistence(t *testing.T) {
 		dup := newBatchJob([]string{"/f/a.mp4"})
 		dup.lifecycle.Status = models.JobStatusRunning
 		dup.lifecycle.SetCurrentPhase(string(JobPhaseApply))
-		dup.Controller().SetWorkflow(wfmocks.NewMockWorkflowInterface(t))
+		dup.Controller().SetWorkflow(noopWorkflow{})
 		r1, _ := dup.admission.AdmitShared()
 		var err error
 		if isApply {
@@ -326,7 +327,7 @@ func TestPhaseLaunchGuardsAndPersistence(t *testing.T) {
 	}
 
 	gone := newBatchJob([]string{"/f/a.mp4"})
-	gone.Controller().SetWorkflow(wfmocks.NewMockWorkflowInterface(t))
+	gone.Controller().SetWorkflow(noopWorkflow{})
 	gone.admission.MarkGone()
 	require.ErrorIs(t, gone.Controller().StartScrape(context.Background(), []string{"/f/a.mp4"}, ScrapePhaseConfig{}), ErrJobGone)
 	require.ErrorIs(t, gone.Controller().StartApply(context.Background(), ApplyPhaseConfig{}), ErrJobGone)
@@ -337,7 +338,7 @@ func TestPhaseLaunchGuardsAndPersistence(t *testing.T) {
 
 	mJob := newBatchJob([]string{"/f/a.mp4"})
 	mJob.lifecycle.Status = models.JobStatusCompleted
-	mJob.Controller().SetWorkflow(wfmocks.NewMockWorkflowInterface(t))
+	mJob.Controller().SetWorkflow(noopWorkflow{})
 	mCalls := 0
 	mJob.deps.PersistFn = func() error { mCalls++; return errors.New("disk wedged") }
 	require.ErrorContains(t, mJob.Controller().StartApply(context.Background(), ApplyPhaseConfig{}), "persist phase-entry marker")
@@ -349,7 +350,7 @@ func TestPhaseLaunchGuardsAndPersistence(t *testing.T) {
 
 	eCalls := 0
 	(&ScrapePhase{}).Run(context.Background(), scrapePhaseInputs{
-		JobID: models.NewJobID(), WF: wfmocks.NewMockWorkflowInterface(t), Broadcaster: &stubBroadcaster{},
+		JobID: models.NewJobID(), WF: noopWorkflow{}, Broadcaster: &stubBroadcaster{},
 		Lifecycle: &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{}), phaseDone: make(chan struct{}), CancelFunc: func() {}},
 		persister: persistFunc(func() error { eCalls++; return errors.New("ro") }),
 	}, nil, ScrapePhaseConfig{})
@@ -412,8 +413,12 @@ func TestJobStore_AttachLocksAdmissionsAndDeleteDrain(t *testing.T) {
 	s := freshStore(t)
 	s.attachEditDeps(nil)
 	s.attachEditDeps(&BatchJob{})
-	actresses := mocks.NewMockActressRepositoryInterface(t)
-	actresses.EXPECT().FindByID(mock.Anything, uint(7)).Return(nil, database.ErrNotFound)
+	actresses := &stubActressRepo{
+		findByIDFn: func(_ context.Context, id uint) (*models.Actress, error) {
+			assert.Equal(t, uint(7), id)
+			return nil, database.ErrNotFound
+		},
+	}
 	s.editTx = &execTransactor{unit: database.EditUnit{Actresses: actresses}}
 	job := seedJobLifecycle(t, s, models.JobStatusCompleted, "")
 	s.attachEditDeps(job)

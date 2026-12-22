@@ -18,7 +18,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/assetidentity"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/downloader"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/worker/fscase"
@@ -209,15 +208,28 @@ func TestUpdatePosterFromURL_DBBestEffort(t *testing.T) {
 				Status: models.JobStatusCompleted, Movie: &models.Movie{ID: tc.id, Poster: models.PosterState{PosterURL: "https://example.com/old.jpg"}},
 				FileMatchInfo: models.FileMatchInfo{Path: "/test/file.mp4", MovieID: tc.id},
 			})
-			repo := mocks.NewMockMovieRepositoryInterface(t)
-			job.posterEditor = NewPosterEditor(job.results, repo)
+			var repo *stubMovieRepo
 			if tc.found {
 				ex := &models.Movie{ID: tc.id, Poster: models.PosterState{PosterURL: "https://example.com/old.jpg"}}
-				repo.EXPECT().FindByID(context.TODO(), tc.id).Return(ex, nil)
-				repo.EXPECT().Upsert(context.TODO(), ex).Return(nil, tc.upsertErr)
+				repo = &stubMovieRepo{
+					findByIDFn: func(_ context.Context, id string) (*models.Movie, error) {
+						assert.Equal(t, tc.id, id)
+						return ex, nil
+					},
+					upsertFn: func(_ context.Context, m *models.Movie) (*models.Movie, error) {
+						assert.Same(t, ex, m)
+						return nil, tc.upsertErr
+					},
+				}
 			} else {
-				repo.EXPECT().FindByID(context.TODO(), tc.id).Return(nil, tc.findErr)
+				repo = &stubMovieRepo{
+					findByIDFn: func(_ context.Context, id string) (*models.Movie, error) {
+						assert.Equal(t, tc.id, id)
+						return nil, tc.findErr
+					},
+				}
 			}
+			job.posterEditor = NewPosterEditor(job.results, repo)
 			require.NoError(t, job.posterEditor.UpdatePosterFromURL(context.TODO(), tc.id, "https://example.com/new.jpg", "https://example.com/new-crop.jpg"))
 			r, err := job.results.GetMovieResult("/test/file.mp4")
 			require.NoError(t, err)

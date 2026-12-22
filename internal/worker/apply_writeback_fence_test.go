@@ -12,11 +12,9 @@ import (
 
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/poster"
@@ -55,7 +53,7 @@ func g1NewSkippedFenceFixture(t *testing.T) *g1SkippedFenceFixture {
 	st.SetProvenance(g1SkippedFencePath, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "user"}})
 	before, _ := st.GetMovieResult(g1SkippedFencePath)
 	f := &g1SkippedFenceFixture{store: st, movie: mv, inputs: makeApplyInputs(nil)}
-	f.inputs.Updater, f.inputs.HistoryRepo = st, mocks.NewMockHistoryRepositoryInterface(t)
+	f.inputs.Updater, f.inputs.HistoryRepo = st, &stubHistoryRepo{}
 	f.afc = &ApplyFileContext{FilePath: g1SkippedFencePath, Movie: mv, MovieResult: before, Match: before.FileMatchInfo, reviewBaseline: mv.Clone()}
 	f.cfg = ApplyPhaseConfig{
 		OnFileSkipped: func(string) { f.skipped++ }, OnFileOrganized: func(string) { f.organized++ },
@@ -382,8 +380,12 @@ func TestInterpretSkippedVideoFencing(t *testing.T) {
 		f.assertFenced(t, f.run(t), before, prov)
 		require.Zero(t, upd.atomicCalls)
 		raw, _ := json.Marshal(f.store.CloneResults())
-		repo := mocks.NewMockJobRepositoryInterface(t)
-		repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(&models.Job{Results: string(raw)}, nil)
+		repo := &hookJobRepo{
+			findByIDFn: func(_ context.Context, id string) (*models.Job, error) {
+				assert.Equal(t, "JOB-W1", id)
+				return &models.Job{Results: string(raw)}, nil
+			},
+		}
 		n, err := (&TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}).ReconcileRekeyWitnesses(t.Context())
 		got, _ := afero.ReadFile(fs, filepath.Join(dir, f.movie.ID+".jpg"))
 		require.True(t, err == nil && n == 1 && string(got) == "old")
@@ -460,8 +462,13 @@ func TestInterpretSkippedVideoFencing(t *testing.T) {
 	fL.inputs.Family = &movieFamily{store: fL.store, locker: reg, promoteWitness: func(string) bool { return false }}
 	entL, pubL := make(chan struct{}), make(chan struct{})
 	fL.inputs.Updater = &g1SkippedFenceUpdater{Store: fL.store, beforeWrite: func() { close(entL); <-pubL }}
-	hist := mocks.NewMockHistoryRepositoryInterface(t)
-	hist.EXPECT().Create(mock.Anything, mock.MatchedBy(func(h *models.History) bool { return h.Status == models.HistoryStatusSkipped })).Return(nil).Once()
+	hist := &stubHistoryRepo{
+		createFn: func(_ context.Context, h *models.History) error {
+			assert.Equal(t, models.HistoryStatusSkipped, h.Status)
+			return nil
+		},
+	}
+	t.Cleanup(func() { assert.Equal(t, 1, hist.createCalls) })
 	fL.inputs.HistoryRepo = hist
 	doneL := make(chan applyFileOutcome, 1)
 	go func() { doneL <- fL.run(t) }()
