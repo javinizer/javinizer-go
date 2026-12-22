@@ -319,7 +319,7 @@ func TestCoverMoveNoReplace_MkdirAllFailure(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	seedSrc(t, fs)
 	wrap := &hookFS{Fs: fs, mkdirAll: func(p string, m os.FileMode) error {
-		if filepath.Clean(p) == "/out" {
+		if filepath.ToSlash(filepath.Clean(p)) == "/out" {
 			return errors.New("simulated mkdir failure")
 		}
 		return fs.MkdirAll(p, m)
@@ -331,7 +331,7 @@ func TestCoverCopyNoReplace_MkdirAllFailure(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	seedSrc(t, fs)
 	wrap := &hookFS{Fs: fs, mkdirAll: func(p string, m os.FileMode) error {
-		if filepath.Clean(p) == "/out" {
+		if filepath.ToSlash(filepath.Clean(p)) == "/out" {
 			return errors.New("simulated mkdir failure")
 		}
 		return fs.MkdirAll(p, m)
@@ -343,7 +343,7 @@ func TestCoverCopyNoReplace_OpenSourceFailure(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	seedSrc(t, fs)
 	wrap := &hookFS{Fs: fs, open: func(n string) (afero.File, error) {
-		if filepath.Clean(n) == "/in/a.mp4" {
+		if filepath.ToSlash(filepath.Clean(n)) == "/in/a.mp4" {
 			return nil, errors.New("simulated open failure")
 		}
 		return fs.Open(n)
@@ -796,7 +796,7 @@ func TestCoverCopyVerifiedInstall_Faults(t *testing.T) {
 	}{
 		{"mkdir", func(fs afero.Fs) afero.Fs {
 			return &hookFS{Fs: fs, mkdirAll: func(p string, m os.FileMode) error {
-				if filepath.Clean(p) == "/out" {
+				if filepath.ToSlash(filepath.Clean(p)) == "/out" {
 					return errors.New("simulated mkdir failure")
 				}
 				return fs.MkdirAll(p, m)
@@ -804,7 +804,7 @@ func TestCoverCopyVerifiedInstall_Faults(t *testing.T) {
 		}, admitAll, "verified copy: create destination directory", nil},
 		{"open", func(fs afero.Fs) afero.Fs {
 			return &hookFS{Fs: fs, open: func(n string) (afero.File, error) {
-				if filepath.Clean(n) == "/in/a.mp4" {
+				if filepath.ToSlash(filepath.Clean(n)) == "/in/a.mp4" {
 					return nil, errors.New("simulated open failure")
 				}
 				return fs.Open(n)
