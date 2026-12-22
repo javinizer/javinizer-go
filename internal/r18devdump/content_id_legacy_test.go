@@ -6,12 +6,10 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"io"
 	"math/rand"
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,9 +24,10 @@ type legacyQueryRecorder struct {
 
 func (r *legacyQueryRecorder) add(q string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.queries = append(r.queries, q)
+	r.mu.Unlock()
 }
+
 func (r *legacyQueryRecorder) take() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -37,10 +36,14 @@ func (r *legacyQueryRecorder) take() []string {
 	return q
 }
 
-type legacyRecordingDriver struct{ recorder *legacyQueryRecorder }
+type legacyRecordingDriver struct {
+	recorder *legacyQueryRecorder
+	onQuery  func(string) error
+}
 type legacyRecordingConn struct {
 	*sqlite3.SQLiteConn
 	recorder *legacyQueryRecorder
+	onQuery  func(string) error
 }
 
 func (d *legacyRecordingDriver) Open(name string) (driver.Conn, error) {
@@ -48,26 +51,30 @@ func (d *legacyRecordingDriver) Open(name string) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &legacyRecordingConn{c.(*sqlite3.SQLiteConn), d.recorder}, nil
-}
-func (c *legacyRecordingConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
-	c.recorder.add(q)
-	return c.SQLiteConn.QueryContext(ctx, q, args)
+	return &legacyRecordingConn{c.(*sqlite3.SQLiteConn), d.recorder, d.onQuery}, nil
 }
 
-var legacyDriverSequence atomic.Uint64
+func (c *legacyRecordingConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	if c.recorder != nil {
+		c.recorder.add(q)
+	}
+	if c.onQuery != nil {
+		if err := c.onQuery(q); err != nil {
+			return nil, err
+		}
+	}
+	return c.SQLiteConn.QueryContext(ctx, q, args)
+}
 
 func recordedLegacyStore(t *testing.T, rows string) (*Store, *legacyQueryRecorder, string) {
 	t.Helper()
 	path := seedDump(t, rows)
-	// Recreate the exact old content-only key shape; the other columns remain
-	// identical. Neither legacy index is new or mutated by a read-only lookup.
 	ddl := strings.Replace(tableSchema[derivedVideoTable].create, "CREATE TABLE videos (", "CREATE TABLE videos_old (", 1)
 	ddl = strings.Replace(ddl, "PRIMARY KEY (content_id, service_code)", "PRIMARY KEY (content_id)", 1)
 	alterFixture(t, path, ddl, "INSERT INTO videos_old SELECT * FROM videos", "DROP TABLE videos", "ALTER TABLE videos_old RENAME TO videos", "CREATE INDEX idx_videos_dvd_id_norm ON videos(dvd_id_norm)")
 	recorder := &legacyQueryRecorder{}
-	name := fmt.Sprintf("legacy-recording-%d", legacyDriverSequence.Add(1))
-	sql.Register(name, &legacyRecordingDriver{recorder})
+	name := fmt.Sprintf("legacy-recording-%d", stubDriverSeq.Add(1))
+	sql.Register(name, &legacyRecordingDriver{recorder: recorder})
 	db, err := sql.Open(name, "file:"+path+"?mode=ro")
 	require.NoError(t, err)
 	store := &Store{db: db, path: path}
@@ -76,12 +83,10 @@ func recordedLegacyStore(t *testing.T, rows string) (*Store, *legacyQueryRecorde
 }
 
 func TestLegacyContentIDLookup_SeekBudgetFallsBackWithoutPartialIdentity(t *testing.T) {
-	// Every casing exists at the wrong numeric suffix. Enumerating all possible
-	// casings would explode with input length even though there are no aliases.
 	var fixture strings.Builder
-	for i := 0; i < 256; i++ {
+	for i := range 256 {
 		b := []byte("abcdefgh00002")
-		for j := 0; j < 8; j++ {
+		for j := range 8 {
 			if i&(1<<j) != 0 {
 				b[j] -= 32
 			}
@@ -91,7 +96,7 @@ func TestLegacyContentIDLookup_SeekBudgetFallsBackWithoutPartialIdentity(t *test
 	store, recorder, _ := recordedLegacyStore(t, strings.TrimSuffix(fixture.String(), "\n"))
 	got, err := store.queryContentIDs(context.Background(), []string{"abcdefgh00001", "ABCDefgh00002"}, true)
 	require.NoError(t, err)
-	require.Len(t, got, 256, "fallback must return all rows, not a partially collected case bucket")
+	require.Len(t, got, 256)
 	seeks, scans := 0, 0
 	for _, q := range recorder.take() {
 		if q == contentIDAliasSeekSQL {
@@ -108,7 +113,7 @@ func TestLegacyContentIDLookup_SeekBudgetFallsBackWithoutPartialIdentity(t *test
 func TestNextContentIDAlias_BruteForceOracle(t *testing.T) {
 	r := rand.New(rand.NewSource(715))
 	alphabet := []byte{'a', 'B', 'c', '0', '_', 0x80, 0xff}
-	for n := 0; n < 300; n++ {
+	for range 300 {
 		raw := make([]byte, r.Intn(8))
 		for i := range raw {
 			raw[i] = alphabet[r.Intn(len(alphabet))]
@@ -123,8 +128,7 @@ func TestNextContentIDAlias_BruteForceOracle(t *testing.T) {
 		variants := []string{string(low)}
 		for i := range low {
 			if low[i] != high[i] {
-				old := append([]string(nil), variants...)
-				for _, v := range old {
+				for _, v := range append([]string(nil), variants...) {
 					b := []byte(v)
 					b[i] = high[i]
 					variants = append(variants, string(b))
@@ -133,7 +137,7 @@ func TestNextContentIDAlias_BruteForceOracle(t *testing.T) {
 		}
 		sort.Strings(variants)
 		bounds := append([]string{"", string(raw), string(raw) + "!"}, variants...)
-		for i := 0; i < 8; i++ {
+		for range 8 {
 			b := make([]byte, r.Intn(10))
 			for j := range b {
 				b[j] = byte(r.Intn(256))
@@ -149,12 +153,10 @@ func TestNextContentIDAlias_BruteForceOracle(t *testing.T) {
 			}
 		}
 	}
-	require.Equal(t, "abc\xff", foldContentID("AbC\xff"), "invalid UTF-8 is not rewritten by SQLite NOCASE")
+	require.Equal(t, "abc\xff", foldContentID("AbC\xff"))
 }
 
-func TestLegacyContentIDLookup_EmbeddedNULUsesSQLiteSemantics(t *testing.T) {
-	// Imported/validated IDs reject controls; malformed/copied stores and caller
-	// input still must not change SQLite's historical NOCASE semantics.
+func TestLegacyContentIDLookup_EmbeddedNULAndDuplicateBudget(t *testing.T) {
 	store, recorder, path := recordedLegacyStore(t, "valid00001\tFIRST-001")
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
@@ -168,9 +170,30 @@ func TestLegacyContentIDLookup_EmbeddedNULUsesSQLiteSemantics(t *testing.T) {
 	for _, q := range recorder.take() {
 		require.NotEqual(t, contentIDAliasSeekSQL, q)
 	}
+
+	store2, rec2, _ := recordedLegacyStore(t, "AbC00001\tFIRST-001")
+	ids := make([]string, 200)
+	for i := range ids {
+		ids[i] = "ABC00001"
+		if i%2 == 0 {
+			ids[i] = "abc00001"
+		}
+	}
+	matches, err := store2.queryContentIDs(context.Background(), ids, true)
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+	require.Equal(t, "AbC00001", matches[0].contentID)
+	seeks := 0
+	for _, q := range rec2.take() {
+		if q == contentIDAliasSeekSQL {
+			seeks++
+		}
+		require.NotContains(t, q, "COLLATE NOCASE IN")
+	}
+	require.LessOrEqual(t, seeks, contentIDAliasSeeksPerID)
 }
 
-func TestLegacyContentIDLookup_CanceledCallerDoesNotWaitForOtherProbe(t *testing.T) {
+func TestLegacyContentIDLookup_CanceledCallerAndProbeFaults(t *testing.T) {
 	store, _, _ := recordedLegacyStore(t, "AbC00001\tFIRST-001")
 	store.db.SetMaxOpenConns(1)
 	held, err := store.db.Conn(context.Background())
@@ -178,7 +201,7 @@ func TestLegacyContentIDLookup_CanceledCallerDoesNotWaitForOtherProbe(t *testing
 	defer held.Close()
 	first := make(chan error, 1)
 	go func() { _, err := store.hasContentFoldIndex(context.Background()); first <- err }()
-	require.Eventually(t, func() bool { return store.db.Stats().WaitCount > 0 }, time.Second, time.Millisecond, "first probe must be waiting for the held connection")
+	require.Eventually(t, func() bool { return store.db.Stats().WaitCount > 0 }, time.Second, time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	second := make(chan error, 1)
@@ -191,78 +214,22 @@ func TestLegacyContentIDLookup_CanceledCallerDoesNotWaitForOtherProbe(t *testing
 	}
 	require.NoError(t, held.Close())
 	require.NoError(t, <-first)
-}
 
-type legacyIndexFaultDriver struct{ mode string }
-type legacyIndexFaultConn struct{ mode string }
-type legacyIndexFaultRows struct {
-	mode    string
-	emitted bool
-}
-
-func (d legacyIndexFaultDriver) Open(string) (driver.Conn, error) {
-	return &legacyIndexFaultConn{d.mode}, nil
-}
-func (*legacyIndexFaultConn) Prepare(string) (driver.Stmt, error) {
-	return nil, errors.New("unused prepare")
-}
-func (*legacyIndexFaultConn) Close() error              { return nil }
-func (*legacyIndexFaultConn) Begin() (driver.Tx, error) { return nil, errors.New("unused transaction") }
-func (c *legacyIndexFaultConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
-	return &legacyIndexFaultRows{mode: c.mode}, nil
-}
-func (*legacyIndexFaultRows) Columns() []string { return []string{"found"} }
-func (*legacyIndexFaultRows) Close() error      { return nil }
-func (r *legacyIndexFaultRows) Next(dest []driver.Value) error {
-	if !r.emitted {
-		r.emitted = true
-		if r.mode == "scan" {
-			dest[0] = "not an integer"
-		} else {
-			dest[0] = int64(1)
-		}
-		return nil
-	}
-	if r.mode == "iterate" {
-		return errors.New("index iteration failed")
-	}
-	return io.EOF
-}
-func TestLegacyContentIDLookup_ProbeScanAndIterationFailureNotCached(t *testing.T) {
-	for _, mode := range []string{"scan", "iterate"} {
-		t.Run(mode, func(t *testing.T) {
-			name := fmt.Sprintf("legacy-index-fault-%d", legacyDriverSequence.Add(1))
-			sql.Register(name, legacyIndexFaultDriver{mode})
-			db, err := sql.Open(name, "")
-			require.NoError(t, err)
-			defer db.Close()
-			store := &Store{db: db}
-			_, err = store.hasContentFoldIndex(context.Background())
+	for _, tc := range []struct {
+		name   string
+		val    driver.Value
+		eofErr error
+	}{
+		{"scan", "not an integer", nil},
+		{"iterate", int64(1), errors.New("index iteration failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Store{db: openStubDB(t, func(context.Context, string) (driver.Rows, error) {
+				return &stubSQLRows{cols: []string{"found"}, rows: [][]driver.Value{{tc.val}}, eofErr: tc.eofErr}, nil
+			})}
+			_, err := s.hasContentFoldIndex(context.Background())
 			require.ErrorContains(t, err, "index probe failed")
-			require.False(t, store.contentIndexKnown)
+			require.False(t, s.contentIndexKnown)
 		})
 	}
-}
-
-func TestLegacyContentIDLookup_DuplicateCandidatesShareBudget(t *testing.T) {
-	store, recorder, _ := recordedLegacyStore(t, "AbC00001\tFIRST-001")
-	ids := make([]string, 200)
-	for i := range ids {
-		ids[i] = "ABC00001"
-		if i%2 == 0 {
-			ids[i] = "abc00001"
-		}
-	}
-	matches, err := store.queryContentIDs(context.Background(), ids, true)
-	require.NoError(t, err)
-	require.Len(t, matches, 1)
-	require.Equal(t, "AbC00001", matches[0].contentID)
-	seeks := 0
-	for _, q := range recorder.take() {
-		if q == contentIDAliasSeekSQL {
-			seeks++
-		}
-		require.NotContains(t, q, "COLLATE NOCASE IN")
-	}
-	require.LessOrEqual(t, seeks, contentIDAliasSeeksPerID, "duplicate aliases must not restart their lookup")
 }

@@ -23,8 +23,7 @@ func TestScanSingleFromHandleReportsMetadataLossAfterDirectoryRename(t *testing.
 	handle, err := os.Open(original)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = handle.Close() })
-	// A separate native entry detects filesystems that eagerly provide metadata.
-	// The scanner's handle remains unread until after the rename.
+
 	probe, err := os.Open(original)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = probe.Close() })
@@ -55,7 +54,7 @@ func TestScanSingleFromHandleReportsMetadataLossAfterDirectoryRename(t *testing.
 		failedPaths = append(failedPaths, pathErr.Path)
 	}
 	require.ElementsMatch(t, []string{filepath.Join(original, "FIRST-001.mp4"), filepath.Join(original, "SECOND-002.mp4")}, failedPaths)
-	// The caller retains ownership, including after per-entry errors.
+
 	info, err := handle.Stat()
 	require.NoError(t, err)
 	movedInfo, err := os.Stat(moved)

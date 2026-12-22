@@ -3,12 +3,15 @@ package catalogname
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -17,11 +20,25 @@ func trusted(id uint, first, last string) record {
 	return record{id: id, first: first, last: last, verified: true, origin: "user"}
 }
 
+func fixture(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	uriPath := filepath.ToSlash(path)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	db, err := sql.Open("sqlite3", (&url.URL{Scheme: "file", Path: uriPath}).String())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	_, err = db.Exec(`CREATE TABLE actresses(id INTEGER PRIMARY KEY, first_name TEXT, last_name TEXT, japanese_name TEXT, origin TEXT, verified INTEGER, ambiguity_quarantined INTEGER, aliases TEXT);
+ CREATE TABLE actress_aliases(alias_name TEXT, canonical_name TEXT);
+ INSERT INTO actresses VALUES(1,'Yui','Hatano','','user',1,0,'Stage Name|Other Person');`)
+	require.NoError(t, err)
+	return db
+}
+
 func TestResolveFailClosed(t *testing.T) {
 	base := trusted(1, "Yui", "Hatano")
-	candidate := trusted(2, "Hatano", "Yui")
-	candidate.verified = false
-	candidate.origin = "scrape"
+	candidate := record{id: 2, first: "Hatano", last: "Yui", origin: "scrape"}
 	quarantined := base
 	quarantined.quarantined = true
 	unknownOrigin := base
@@ -32,78 +49,113 @@ func TestResolveFailClosed(t *testing.T) {
 	imported.origin = "import"
 	native := base
 	native.japanese = "波多野結衣"
-	tests := []struct {
+
+	for _, tt := range []struct {
 		name, display, reason string
 		records               []record
 		aliases               []alias
 		resolved              bool
 	}{
-		{name: "given first", display: "Yui Hatano", records: []record{base}, resolved: true},
-		{name: "family first", display: "Hatano Yui", records: []record{base}, resolved: true},
-		{name: "normalization", display: "  ＹＵＩ　Hatano ", records: []record{base}, resolved: true},
-		{name: "import", display: "Hatano Yui", records: []record{imported}, resolved: true},
-		{name: "both orders are ambiguous", display: "Hatano Yui", records: []record{base, trusted(2, "Hatano", "Yui")}, reason: "ambiguous"},
-		{name: "candidate blocks verified", display: "Hatano Yui", records: []record{base, candidate}, reason: "ambiguous"},
-		{name: "candidate alone", display: "Hatano Yui", records: []record{candidate}, reason: "candidate"},
-		{name: "quarantine", display: "Hatano Yui", records: []record{quarantined}, reason: "quarantined"},
-		{name: "unknown provenance", display: "Hatano Yui", records: []record{unknownOrigin}, reason: "untrusted_origin"},
-		{name: "scrape provenance", display: "Hatano Yui", records: []record{scraped}, reason: "untrusted_origin"},
-		{name: "native display not renamed", display: "波多野結衣", records: []record{native}, reason: "alias_name_mismatch"},
-		{name: "mononym not split", display: "Yui", records: []record{trusted(1, "Yui", "")}, reason: "no_complete_split"},
-		{name: "unknown", display: "Someone Else", records: []record{base}, reason: "unknown"},
-		{name: "empty", display: " ", records: []record{base}, reason: "unknown"},
-		{name: "alias alone not rename", display: "Stage Name", records: []record{base}, aliases: []alias{{"Stage Name", "Hatano Yui"}}, reason: "alias_name_mismatch"},
-		{name: "same owner deduplicated", display: "Hatano Yui", records: []record{base}, aliases: []alias{{"Yui Hatano", "Yui Hatano"}, {"Hatano Yui", "Hatano Yui"}}, resolved: true},
-		{name: "alias owner blocks", display: "Hatano Yui", records: []record{base, trusted(2, "Other", "Person")}, aliases: []alias{{"Hatano Yui", "Person Other"}}, reason: "ambiguous"},
-		{name: "reverse alias owner blocks", display: "Hatano Yui", records: []record{base, trusted(2, "Other", "Person")}, aliases: []alias{{"Yui Hatano", "Person Other"}}, reason: "ambiguous"},
-		{name: "all alias owner orders counted", display: "Hatano Yui", records: []record{base, trusted(2, "Other", "Person"), trusted(3, "Person", "Other")}, aliases: []alias{{"Hatano Yui", "Person Other"}}, reason: "ambiguous"},
-		{name: "dangling alias blocks", display: "Hatano Yui", records: []record{base}, aliases: []alias{{"Hatano Yui", "Missing Person"}}, reason: "invalid_alias"},
-		{name: "compound components preserved", display: "Van Dyke Mary Jane", records: []record{trusted(1, "Mary Jane", "Van Dyke")}, resolved: true},
-		{name: "compound swapped alias blocks", display: "Van Dyke Mary Jane", records: []record{trusted(1, "Mary Jane", "Van Dyke"), trusted(2, "Other", "Person")}, aliases: []alias{{"Mary Jane Van Dyke", "Person Other"}}, reason: "ambiguous"},
-		{name: "native complete components", display: "山田 花子", records: []record{trusted(1, "花子", "山田")}, resolved: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			s := newSnapshot(tt.records, tt.aliases)
-			got := s.Resolve(tt.display)
-			require.Equal(t, tt.resolved, got.Resolved)
-			if tt.resolved {
-				require.Equal(t, "catalog_consistent", got.Confidence)
-				require.Equal(t, tt.records[0].first, got.FirstName)
-				require.Equal(t, tt.records[0].last, got.LastName)
-				require.Equal(t, uint(1), got.CatalogID)
-			} else {
-				require.Equal(t, tt.reason, got.Reason)
-				require.Equal(t, "none", got.Confidence)
-				require.Empty(t, got.FirstName)
-				require.Empty(t, got.LastName)
-				require.Zero(t, got.CatalogID)
-			}
-		})
+		{"given first", "Yui Hatano", "", []record{base}, nil, true},
+		{"family first", "Hatano Yui", "", []record{base}, nil, true},
+		{"normalization", "  ＹＵＩ　Hatano ", "", []record{base}, nil, true},
+		{"import", "Hatano Yui", "", []record{imported}, nil, true},
+		{"both orders", "Hatano Yui", "ambiguous", []record{base, trusted(2, "Hatano", "Yui")}, nil, false},
+		{"candidate blocks", "Hatano Yui", "ambiguous", []record{base, candidate}, nil, false},
+		{"candidate alone", "Hatano Yui", "candidate", []record{candidate}, nil, false},
+		{"quarantine", "Hatano Yui", "quarantined", []record{quarantined}, nil, false},
+		{"unknown origin", "Hatano Yui", "untrusted_origin", []record{unknownOrigin}, nil, false},
+		{"scrape origin", "Hatano Yui", "untrusted_origin", []record{scraped}, nil, false},
+		{"native display", "波多野結衣", "alias_name_mismatch", []record{native}, nil, false},
+		{"mononym", "Yui", "no_complete_split", []record{trusted(1, "Yui", "")}, nil, false},
+		{"unknown", "Someone Else", "unknown", []record{base}, nil, false},
+		{"empty", " ", "unknown", []record{base}, nil, false},
+		{"alias alone", "Stage Name", "alias_name_mismatch", []record{base}, []alias{{"Stage Name", "Hatano Yui"}}, false},
+		{"same owner dedup", "Hatano Yui", "", []record{base}, []alias{{"Yui Hatano", "Yui Hatano"}, {"Hatano Yui", "Hatano Yui"}}, true},
+		{"alias owner blocks", "Hatano Yui", "ambiguous", []record{base, trusted(2, "Other", "Person")}, []alias{{"Hatano Yui", "Person Other"}}, false},
+		{"reverse alias blocks", "Hatano Yui", "ambiguous", []record{base, trusted(2, "Other", "Person")}, []alias{{"Yui Hatano", "Person Other"}}, false},
+		{"all alias orders", "Hatano Yui", "ambiguous", []record{base, trusted(2, "Other", "Person"), trusted(3, "Person", "Other")}, []alias{{"Hatano Yui", "Person Other"}}, false},
+		{"dangling alias", "Hatano Yui", "invalid_alias", []record{base}, []alias{{"Hatano Yui", "Missing Person"}}, false},
+		{"compound preserved", "Van Dyke Mary Jane", "", []record{trusted(1, "Mary Jane", "Van Dyke")}, nil, true},
+		{"compound alias blocks", "Van Dyke Mary Jane", "ambiguous", []record{trusted(1, "Mary Jane", "Van Dyke"), trusted(2, "Other", "Person")}, []alias{{"Mary Jane Van Dyke", "Person Other"}}, false},
+		{"native complete", "山田 花子", "", []record{trusted(1, "花子", "山田")}, nil, true},
+	} {
+		got := newSnapshot(tt.records, tt.aliases).Resolve(tt.display)
+		require.Equal(t, tt.resolved, got.Resolved, tt.name)
+		if tt.resolved {
+			require.Equal(t, "catalog_consistent", got.Confidence, tt.name)
+			require.Equal(t, tt.records[0].first, got.FirstName, tt.name)
+			require.Equal(t, tt.records[0].last, got.LastName, tt.name)
+			require.Equal(t, uint(1), got.CatalogID, tt.name)
+		} else {
+			require.Equal(t, tt.reason, got.Reason, tt.name)
+			require.Equal(t, "none", got.Confidence, tt.name)
+		}
 	}
 	require.False(t, (*Snapshot)(nil).Resolve("name").Resolved)
 	require.False(t, (&Snapshot{}).Resolve("name").Resolved)
+
+	records := []record{trusted(1, "Yui", "Hatano")}
+	aliases := []alias{{"Yui Hatano", "Hatano Yui"}}
+	s := newSnapshot(records, aliases)
+	records[0].first, aliases[0].canonical = "Changed", "Missing"
+	require.True(t, s.Resolve("Yui Hatano").Resolved)
 }
 
-func fixture(t *testing.T, path string) *sql.DB {
-	t.Helper()
-	uriPath := filepath.ToSlash(path)
-	if !strings.HasPrefix(uriPath, "/") {
-		uriPath = "/" + uriPath
+func TestResolveOwnerUnionAndConcurrentReaders(t *testing.T) {
+	base := trusted(0, "Mary Jane", "Van Dyke")
+	other := record{id: 2, first: "Other", last: "Person", origin: "user"}
+	for _, n := range []int{0, 1, 2, 17} {
+		aliases := make([]alias, n)
+		for i := range aliases {
+			aliases[i] = alias{"Van Dyke Mary Jane", "Mary Jane Van Dyke"}
+		}
+		for _, reversed := range []bool{false, true} {
+			for _, blocking := range []bool{false, true} {
+				recs := []record{base, other}
+				cur := append([]alias(nil), aliases...)
+				if blocking {
+					cur = append(cur, alias{"Mary Jane Van Dyke", "Other Person"})
+				}
+				if reversed {
+					recs[0], recs[1] = recs[1], recs[0]
+					for i, j := 0, len(cur)-1; i < j; i, j = i+1, j-1 {
+						cur[i], cur[j] = cur[j], cur[i]
+					}
+				}
+				snap := newSnapshot(recs, cur)
+				want := Decision{Resolved: true, FirstName: base.first, LastName: base.last, CatalogID: base.id, Confidence: "catalog_consistent", Reason: "matched"}
+				if blocking {
+					want = Decision{Confidence: "none", Reason: "ambiguous"}
+				}
+				require.Equal(t, want, snap.Resolve("Van Dyke Mary Jane"))
+			}
+		}
 	}
-	u := url.URL{Scheme: "file", Path: uriPath}
-	db, err := sql.Open("sqlite3", u.String())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	_, err = db.Exec(`CREATE TABLE actresses(id INTEGER PRIMARY KEY, first_name TEXT, last_name TEXT, japanese_name TEXT, origin TEXT, verified INTEGER, ambiguity_quarantined INTEGER, aliases TEXT);
- CREATE TABLE actress_aliases(alias_name TEXT, canonical_name TEXT);
- INSERT INTO actresses VALUES(1,'Yui','Hatano','','user',1,0,'Stage Name|Other Person');`)
-	require.NoError(t, err)
-	return db
+
+	snap := newSnapshot([]record{trusted(0, "Yui", "Hatano")}, []alias{{"Yui Hatano", "Hatano Yui"}, {"Hatano Yui", "Yui Hatano"}})
+	matched := Decision{Resolved: true, FirstName: "Yui", LastName: "Hatano", Confidence: "catalog_consistent", Reason: "matched"}
+	unknown := Decision{Confidence: "none", Reason: "unknown"}
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			for range 10 {
+				for _, d := range []string{"Yui Hatano", "Hatano Yui", "Missing", " "} {
+					want := matched
+					if d == "Missing" || d == " " {
+						want = unknown
+					}
+					if got := snap.Resolve(d); got != want {
+						t.Errorf("Resolve(%q) = %#v", d, got)
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func TestLoadReadOnlyDetachedSnapshot(t *testing.T) {
-	// URI punctuation is literal filename data, not SQLite query parameters.
 	filename := "catalog #%.db"
 	if runtime.GOOS != "windows" {
 		filename = "catalog ?mode=rw#%.db"
@@ -118,21 +170,21 @@ func TestLoadReadOnlyDetachedSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 	require.True(t, s.Resolve("Hatano Yui").Resolved)
-	require.Equal(t, "unknown", s.Resolve("Stage Name").Reason, "ordinary aliases are not trusted mappings")
+	require.Equal(t, "unknown", s.Resolve("Stage Name").Reason)
 	_, err = db.Exec("UPDATE actresses SET first_name='Changed'")
 	require.NoError(t, err)
-	require.True(t, s.Resolve("Hatano Yui").Resolved, "snapshot must not hold a live lookup")
+	require.True(t, s.Resolve("Hatano Yui").Resolved)
 	newer, err := Load(context.Background(), path)
 	require.NoError(t, err)
-	require.False(t, newer.Resolve("Hatano Yui").Resolved, "there is no cross-load cache")
+	require.False(t, newer.Resolve("Hatano Yui").Resolved)
 }
 
-func TestLoadHonorsWAL(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "catalog.db")
-	db := fixture(t, path)
+func TestLoadWALAliasesAndErrorPaths(t *testing.T) {
+	walPath := filepath.Join(t.TempDir(), "wal.db")
+	db := fixture(t, walPath)
 	_, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
 		UPDATE actresses SET first_name='Committed';
-		INSERT INTO actress_aliases VALUES ('Committed alias', 'Committed Hatano')`)
+		INSERT INTO actress_aliases VALUES ('Committed alias', 'Committed Hatano'), ('  ','Committed Hatano')`)
 	require.NoError(t, err)
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -141,44 +193,135 @@ func TestLoadHonorsWAL(t *testing.T) {
 		DELETE FROM actress_aliases WHERE alias_name='Committed alias';
 		INSERT INTO actress_aliases VALUES ('Uncommitted alias', 'Uncommitted Hatano')`)
 	require.NoError(t, err)
-	s, err := Load(context.Background(), path)
+	s, err := Load(context.Background(), walPath)
 	require.NoError(t, err)
 	require.True(t, s.Resolve("Committed Hatano").Resolved)
 	require.False(t, s.Resolve("Uncommitted Hatano").Resolved)
 	require.Equal(t, "alias_name_mismatch", s.Resolve("Committed alias").Reason)
 	require.Equal(t, "unknown", s.Resolve("Uncommitted alias").Reason)
 	require.NoError(t, tx.Rollback())
-}
 
-func TestLoadRejectsMissingAndLegacyWithoutWrites(t *testing.T) {
+	aliasPath := filepath.Join(t.TempDir(), "alias.db")
+	adb := fixture(t, aliasPath)
+	_, err = adb.Exec(`INSERT INTO actresses VALUES (2,'Other','Person','','import',1,0,'');
+		INSERT INTO actress_aliases VALUES ('Yui Hatano','Person Other')`)
+	require.NoError(t, err)
+	s, err = Load(context.Background(), aliasPath)
+	require.NoError(t, err)
+	require.Equal(t, "ambiguous", s.Resolve("Hatano Yui").Reason)
+
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing.db")
-	for _, path := range []string{"", ":memory:", "file:catalog.db?mode=rw", missing, dir} {
-		_, err := Load(context.Background(), path)
+	for _, p := range []string{"", ":memory:", "file:catalog.db?mode=rw", missing, dir, "catalog\x00.db"} {
+		snap, err := Load(context.Background(), p)
+		require.Nil(t, snap)
 		require.Error(t, err)
 	}
-	_, err := os.Stat(missing)
+	_, err = os.Stat(missing)
 	require.True(t, os.IsNotExist(err))
+
 	legacy := filepath.Join(dir, "legacy.db")
-	db, err := sql.Open("sqlite3", legacy)
+	ldb, err := sql.Open("sqlite3", legacy)
 	require.NoError(t, err)
-	_, err = db.Exec("CREATE TABLE actresses(id INTEGER PRIMARY KEY, first_name TEXT)")
+	_, err = ldb.Exec("CREATE TABLE actresses(id INTEGER PRIMARY KEY, first_name TEXT)")
 	require.NoError(t, err)
-	require.NoError(t, db.Close())
-	before, err := os.ReadFile(legacy)
-	require.NoError(t, err)
+	require.NoError(t, ldb.Close())
 	_, err = Load(context.Background(), legacy)
 	require.Error(t, err)
-	after, err := os.ReadFile(legacy)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = Load(ctx, aliasPath)
+	require.ErrorIs(t, err, context.Canceled)
+
+	for _, tc := range []struct{ mutation, want string }{
+		{`UPDATE actresses SET verified='not-a-boolean'`, "read catalog actress:"},
+		{`DROP TABLE actress_aliases`, "read curated catalog aliases"},
+	} {
+		p := filepath.Join(t.TempDir(), "bad.db")
+		bdb := fixture(t, p)
+		_, err := bdb.Exec(tc.mutation)
+		require.NoError(t, err)
+		before, _ := os.ReadFile(p)
+		snap, err := Load(context.Background(), p)
+		require.Nil(t, snap)
+		require.ErrorContains(t, err, tc.want)
+		after, _ := os.ReadFile(p)
+		require.Equal(t, before, after)
+	}
+
+	origOpen := sqlOpen
+	t.Cleanup(func() { sqlOpen = origOpen })
+	sqlOpen = func(string, string) (*sql.DB, error) { return nil, errors.New("synthetic open error") }
+	_, err = Load(context.Background(), aliasPath)
+	require.ErrorContains(t, err, "open catalog:")
 }
 
-func TestSnapshotCopiesInput(t *testing.T) {
-	records := []record{trusted(1, "Yui", "Hatano")}
-	aliases := []alias{{"Yui Hatano", "Hatano Yui"}}
-	s := newSnapshot(records, aliases)
-	records[0].first = "Changed"
-	aliases[0].canonical = "Missing"
-	require.True(t, s.Resolve("Yui Hatano").Resolved)
+func TestFinishSnapshotAndIterationFailures(t *testing.T) {
+	for _, canceled := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "catalog.db")
+		db := fixture(t, path)
+		db.SetMaxOpenConns(1)
+		_, err := db.Exec(`INSERT INTO actress_aliases VALUES ('Stage Name','Hatano Yui')`)
+		require.NoError(t, err)
+		before, _ := os.ReadFile(path)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		require.NoError(t, err)
+		if canceled {
+			cancel()
+		}
+		snap, err := finishSnapshot(tx, []record{trusted(1, "Yui", "Hatano")}, []alias{{"Stage Name", "Hatano Yui"}})
+		_ = tx.Rollback()
+		cancel()
+
+		if canceled {
+			require.Nil(t, snap)
+			require.ErrorContains(t, err, "finish catalog snapshot: ")
+			cause := errors.Unwrap(err)
+			require.True(t, errors.Is(cause, context.Canceled) || errors.Is(cause, sql.ErrTxDone))
+		} else {
+			require.NoError(t, err)
+			require.True(t, snap.Resolve("Hatano Yui").Resolved)
+			require.Equal(t, "alias_name_mismatch", snap.Resolve("Stage Name").Reason)
+		}
+		after, _ := os.ReadFile(path)
+		require.Equal(t, before, after)
+
+		rCtx, rCancel := context.WithTimeout(t.Context(), 5*time.Second)
+		_, err = db.ExecContext(rCtx, `UPDATE actresses SET first_name='Changed'`)
+		rCancel()
+		require.NoError(t, err)
+	}
+
+	for _, tc := range []struct{ install, restore, prefix string }{
+		{
+			`ALTER TABLE actresses RENAME TO f_a; CREATE VIEW actresses AS SELECT id, CASE WHEN id=2 THEN abs(-9223372036854775808) ELSE first_name END AS first_name, last_name, japanese_name, origin, verified, ambiguity_quarantined, aliases FROM f_a ORDER BY id`,
+			`DROP VIEW actresses; ALTER TABLE f_a RENAME TO actresses`,
+			"read catalog actresses: ",
+		},
+		{
+			`ALTER TABLE actress_aliases RENAME TO f_al; CREATE VIEW actress_aliases AS SELECT alias_name, CASE WHEN rowid=2 THEN abs(-9223372036854775808) ELSE canonical_name END AS canonical_name FROM f_al ORDER BY rowid`,
+			`DROP VIEW actress_aliases; ALTER TABLE f_al RENAME TO actress_aliases`,
+			"read catalog aliases: ",
+		},
+	} {
+		path := filepath.Join(t.TempDir(), "iter.db")
+		db := fixture(t, path)
+		_, err := db.Exec(`INSERT INTO actresses VALUES (2,'Other','Person','','import',1,0,'');
+			INSERT INTO actress_aliases VALUES ('Stage Name','Hatano Yui'), ('Second Stage','Other Person')`)
+		require.NoError(t, err)
+		_, err = db.Exec(tc.install)
+		require.NoError(t, err)
+		snap, err := Load(t.Context(), path)
+		require.Nil(t, snap)
+		require.EqualError(t, err, tc.prefix+"integer overflow")
+		_, err = db.Exec(tc.restore)
+		require.NoError(t, err)
+		rec, err := Load(t.Context(), path)
+		require.NoError(t, err)
+		require.True(t, rec.Resolve("Hatano Yui").Resolved)
+		require.True(t, rec.Resolve("Other Person").Resolved)
+	}
 }

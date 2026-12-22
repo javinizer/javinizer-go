@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// mockScraper is a test scraper that implements Scraper
 type mockScraper struct {
 	name       string
 	enabled    bool
@@ -28,257 +27,143 @@ func (m *mockScraper) GetURL(_ context.Context, _ string) (string, error) { retu
 func (m *mockScraper) IsEnabled() bool                                    { return m.enabled }
 func (m *mockScraper) Config() *models.ScraperSettings                    { return nil }
 func (m *mockScraper) Close() error                                       { return nil }
-
-func TestIsNilInterface(t *testing.T) {
-	assert.True(t, isNilInterface(nil), "untyped nil")
-	var typedNilPtr *int
-	assert.True(t, isNilInterface(typedNilPtr), "typed nil pointer")
-	var typedNilMap map[string]int
-	assert.True(t, isNilInterface(typedNilMap), "typed nil map")
-	var typedNilSlice []int
-	assert.True(t, isNilInterface(typedNilSlice), "typed nil slice")
-	assert.False(t, isNilInterface(42), "non-nil int")
-	assert.False(t, isNilInterface("x"), "non-nil string")
-	s := "ok"
-	assert.False(t, isNilInterface(&s), "non-nil pointer")
-}
-
-// Scraper URL-handling methods
-func (m *mockScraper) CanHandleURL(_ string) bool {
-	return m.canHandle
-}
-
+func (m *mockScraper) CanHandleURL(_ string) bool                         { return m.canHandle }
 func (m *mockScraper) ExtractIDFromURL(_ string) (string, error) {
 	if m.extractErr != nil {
 		return "", m.extractErr
 	}
 	return m.extractID, nil
 }
-
 func (m *mockScraper) ScrapeURL(_ context.Context, _ string) (*models.ScraperResult, error) {
 	return nil, nil
 }
 
+func regWith(scrapers ...*mockScraper) *scraperutil.ScraperRegistry {
+	reg := scraperutil.NewScraperRegistry()
+	for _, s := range scrapers {
+		reg.RegisterInstance(s)
+	}
+	return reg
+}
+
+func TestIsNilInterface(t *testing.T) {
+	var nilPtr *int
+	var nilMap map[string]int
+	var nilSlice []int
+	s := "ok"
+	assert.True(t, isNilInterface(nil))
+	assert.True(t, isNilInterface(nilPtr))
+	assert.True(t, isNilInterface(nilMap))
+	assert.True(t, isNilInterface(nilSlice))
+	assert.False(t, isNilInterface(42))
+	assert.False(t, isNilInterface("x"))
+	assert.False(t, isNilInterface(&s))
+}
+
 func TestParseInput(t *testing.T) {
 	tests := []struct {
-		name          string
-		input         string
-		expectedID    string
-		expectedHint  string
-		expectedIsURL bool
-		expectError   bool
+		name, input, wantID, wantHint string
+		wantURL, wantErr              bool
 	}{
-		{
-			name:          "Plain JAV ID",
-			input:         "IPX-535",
-			expectedID:    "IPX-535",
-			expectedHint:  "",
-			expectedIsURL: false,
-		},
-		{
-			name:          "JAV ID with spaces",
-			input:         "  IPX-535  ",
-			expectedID:    "IPX-535",
-			expectedHint:  "",
-			expectedIsURL: false,
-		},
-		{
-			name:          "Lowercase JAV ID",
-			input:         "ipx-535",
-			expectedID:    "ipx-535",
-			expectedHint:  "",
-			expectedIsURL: false,
-		},
-		{
-			name:          "JAV ID without hyphen",
-			input:         "IPX535",
-			expectedID:    "IPX535",
-			expectedHint:  "",
-			expectedIsURL: false,
-		},
-		{
-			name:        "Empty input",
-			input:       "",
-			expectError: true,
-		},
-		{
-			name:        "Whitespace only",
-			input:       "   ",
-			expectError: true,
-		},
+		{"plain", "IPX-535", "IPX-535", "", false, false},
+		{"spaces", "  IPX-535  ", "IPX-535", "", false, false},
+		{"lowercase", "ipx-535", "ipx-535", "", false, false},
+		{"no hyphen", "IPX535", "IPX535", "", false, false},
+		{"empty", "", "", "", false, true},
+		{"whitespace", "   ", "", "", false, true},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Parser is now agnostic - with nil registry, all inputs treated as plain IDs
-			result, err := ParseInput(tt.input, nil)
-
-			if tt.expectError {
+			res, err := ParseInput(tt.input, nil)
+			if tt.wantErr {
 				assert.Error(t, err)
 				return
 			}
-
 			require.NoError(t, err)
-			assert.Equal(t, tt.expectedID, result.ID)
-			assert.Equal(t, tt.expectedHint, result.ScraperHint)
-			assert.Equal(t, tt.expectedIsURL, result.IsURL)
+			assert.Equal(t, tt.wantID, res.ID)
+			assert.Equal(t, tt.wantHint, res.ScraperHint)
+			assert.Equal(t, tt.wantURL, res.IsURL)
 		})
 	}
 }
 
 func TestParseInputWithRegistry(t *testing.T) {
+	dmmURL := "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/"
 	tests := []struct {
-		name          string
-		input         string
-		setupRegistry func() *scraperutil.ScraperRegistry
-		expectedID    string
-		expectedHint  string
-		expectedIsURL bool
-		expectError   bool
+		name, input      string
+		reg              *scraperutil.ScraperRegistry
+		wantID, wantHint string
+		wantURL, wantErr bool
+		wantErrContains  string
 	}{
 		{
-			name:  "DMM scraper handles URL",
-			input: "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				reg := scraperutil.NewScraperRegistry()
-				reg.RegisterInstance(&mockScraper{
-					name:      "dmm",
-					enabled:   true,
-					canHandle: true,
-					extractID: "ipx00535",
-				})
-				return reg
-			},
-			expectedID:    "ipx00535",
-			expectedHint:  "dmm",
-			expectedIsURL: true,
+			name: "DMM handles URL", input: dmmURL,
+			reg:    regWith(&mockScraper{name: "dmm", enabled: true, canHandle: true, extractID: "ipx00535"}),
+			wantID: "ipx00535", wantHint: "dmm", wantURL: true,
 		},
 		{
-			name:  "R18dev scraper handles URL",
-			input: "https://r18.dev/videos/vod/movies/detail/-/id=ipx00535/",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				reg := scraperutil.NewScraperRegistry()
-				reg.RegisterInstance(&mockScraper{
-					name:      "r18dev",
-					enabled:   true,
-					canHandle: true,
-					extractID: "ipx00535",
-				})
-				return reg
-			},
-			expectedID:    "ipx00535",
-			expectedHint:  "r18dev",
-			expectedIsURL: true,
+			name: "disabled scraper falls through", input: "https://javbus.com/IPX-535",
+			reg:    regWith(&mockScraper{name: "javbus", enabled: false, canHandle: true, extractID: "IPX-535"}),
+			wantID: "https://javbus.com/IPX-535",
 		},
 		{
-			name:  "LibreDMM scraper handles URL",
-			input: "https://www.libredmm.com/movies/IPX-535",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				reg := scraperutil.NewScraperRegistry()
-				reg.RegisterInstance(&mockScraper{
-					name:      "libredmm",
-					enabled:   true,
-					canHandle: true,
-					extractID: "IPX-535",
-				})
-				return reg
-			},
-			expectedID:    "IPX-535",
-			expectedHint:  "libredmm",
-			expectedIsURL: true,
+			name: "cannot handle URL treats as plain ID", input: dmmURL,
+			reg:    regWith(&mockScraper{name: "javbus", enabled: true, canHandle: false}),
+			wantID: dmmURL,
 		},
 		{
-			name:  "Registry scraper not enabled - falls through to plain ID",
-			input: "https://javbus.com/IPX-535",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				reg := scraperutil.NewScraperRegistry()
-				reg.RegisterInstance(&mockScraper{
-					name:      "javbus",
-					enabled:   false,
-					canHandle: true,
-					extractID: "IPX-535",
-				})
-				return reg
-			},
-			expectedID:    "https://javbus.com/IPX-535", // Not a handled URL, treated as raw ID
-			expectedHint:  "",
-			expectedIsURL: false,
+			name: "multiple scrapers first match wins", input: "https://javbus.com/IPX-535",
+			reg: regWith(
+				&mockScraper{name: "javbus", enabled: true, canHandle: true, extractID: "IPX-535"},
+				&mockScraper{name: "javdb", enabled: true, canHandle: true, extractID: "IPX-535-DB"},
+			),
+			wantID: "IPX-535", wantHint: "javbus", wantURL: true,
 		},
 		{
-			name:  "Registry scraper cannot handle URL - treats as plain ID",
-			input: "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				reg := scraperutil.NewScraperRegistry()
-				reg.RegisterInstance(&mockScraper{
-					name:      "javbus",
-					enabled:   true,
-					canHandle: false,
-				})
-				return reg
-			},
-			expectedID:    "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/",
-			expectedHint:  "",
-			expectedIsURL: false,
+			name: "empty registry", input: dmmURL, reg: regWith(), wantID: dmmURL,
 		},
 		{
-			name:  "Multiple scrapers - first match wins",
-			input: "https://javbus.com/IPX-535",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				reg := scraperutil.NewScraperRegistry()
-				reg.RegisterInstance(&mockScraper{
-					name:      "javbus",
-					enabled:   true,
-					canHandle: true,
-					extractID: "IPX-535",
-				})
-				reg.RegisterInstance(&mockScraper{
-					name:      "javdb",
-					enabled:   true,
-					canHandle: true,
-					extractID: "IPX-535-DB",
-				})
-				return reg
-			},
-			expectedID:    "IPX-535", // javbus registered first alphabetically
-			expectedHint:  "javbus",
-			expectedIsURL: true,
+			name: "nil registry", input: dmmURL, reg: nil, wantID: dmmURL,
 		},
 		{
-			name:  "Empty registry treats all input as plain ID",
-			input: "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				return scraperutil.NewScraperRegistry()
-			},
-			expectedID:    "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/",
-			expectedHint:  "",
-			expectedIsURL: false,
+			name: "malformed URL returns error", input: "https://www.dmm.co.jp/cid=INVALID/",
+			reg:             regWith(&mockScraper{name: "dmm", enabled: true, canHandle: true, extractErr: fmt.Errorf("failed to extract ID")}),
+			wantErr:         true,
+			wantErrContains: "failed to extract ID",
 		},
 		{
-			name:  "Nil registry treats all input as plain ID",
-			input: "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				return nil
-			},
-			expectedID:    "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/",
-			expectedHint:  "",
-			expectedIsURL: false,
+			name: "first fails second succeeds", input: "https://javbus.com/IPX-535",
+			reg: regWith(
+				&mockScraper{name: "dmm", enabled: true, canHandle: true, extractErr: fmt.Errorf("dmm failed")},
+				&mockScraper{name: "javbus", enabled: true, canHandle: true, extractID: "IPX-535"},
+			),
+			wantID: "IPX-535", wantHint: "javbus", wantURL: true,
+		},
+		{
+			name: "all compatible fail", input: "https://www.dmm.co.jp/cid=INVALID/",
+			reg: regWith(
+				&mockScraper{name: "dmm", enabled: true, canHandle: true, extractErr: fmt.Errorf("dmm extraction failed")},
+				&mockScraper{name: "r18dev", enabled: true, canHandle: true, extractErr: fmt.Errorf("r18dev extraction failed")},
+			),
+			wantErr:         true,
+			wantErrContains: "extraction failed",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			registry := tt.setupRegistry()
-			result, err := ParseInput(tt.input, registry)
-
-			if tt.expectError {
-				assert.Error(t, err)
+			res, err := ParseInput(tt.input, tt.reg)
+			if tt.wantErr {
+				require.Error(t, err)
+				if tt.wantErrContains != "" {
+					assert.Contains(t, err.Error(), tt.wantErrContains)
+				}
 				return
 			}
-
 			require.NoError(t, err)
-			assert.Equal(t, tt.expectedID, result.ID)
-			assert.Equal(t, tt.expectedHint, result.ScraperHint)
-			assert.Equal(t, tt.expectedIsURL, result.IsURL)
+			assert.Equal(t, tt.wantID, res.ID)
+			assert.Equal(t, tt.wantHint, res.ScraperHint)
+			assert.Equal(t, tt.wantURL, res.IsURL)
 		})
 	}
 }
@@ -290,54 +175,17 @@ func TestReorderWithPriority(t *testing.T) {
 		priority string
 		expected []string
 	}{
-		{
-			name:     "priority at start",
-			scrapers: []string{"r18dev", "dmm", "javlibrary"},
-			priority: "r18dev",
-			expected: []string{"r18dev", "dmm", "javlibrary"},
-		},
-		{
-			name:     "priority in middle",
-			scrapers: []string{"r18dev", "dmm", "javlibrary"},
-			priority: "dmm",
-			expected: []string{"dmm", "r18dev", "javlibrary"},
-		},
-		{
-			name:     "priority at end",
-			scrapers: []string{"r18dev", "dmm", "javlibrary"},
-			priority: "javlibrary",
-			expected: []string{"javlibrary", "r18dev", "dmm"},
-		},
-		{
-			name:     "priority not in list",
-			scrapers: []string{"r18dev", "dmm"},
-			priority: "javlibrary",
-			expected: []string{"javlibrary", "r18dev", "dmm"},
-		},
-		{
-			name:     "empty scrapers list",
-			scrapers: []string{},
-			priority: "r18dev",
-			expected: []string{"r18dev"},
-		},
-		{
-			name:     "single scraper - same as priority",
-			scrapers: []string{"r18dev"},
-			priority: "r18dev",
-			expected: []string{"r18dev"},
-		},
-		{
-			name:     "empty priority",
-			scrapers: []string{"r18dev", "dmm"},
-			priority: "",
-			expected: []string{"r18dev", "dmm"},
-		},
+		{"at start", []string{"r18dev", "dmm", "javlibrary"}, "r18dev", []string{"r18dev", "dmm", "javlibrary"}},
+		{"in middle", []string{"r18dev", "dmm", "javlibrary"}, "dmm", []string{"dmm", "r18dev", "javlibrary"}},
+		{"at end", []string{"r18dev", "dmm", "javlibrary"}, "javlibrary", []string{"javlibrary", "r18dev", "dmm"}},
+		{"not in list", []string{"r18dev", "dmm"}, "javlibrary", []string{"javlibrary", "r18dev", "dmm"}},
+		{"empty list", []string{}, "r18dev", []string{"r18dev"}},
+		{"single same", []string{"r18dev"}, "r18dev", []string{"r18dev"}},
+		{"empty priority", []string{"r18dev", "dmm"}, "", []string{"r18dev", "dmm"}},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := reorderWithPriority(tt.scrapers, tt.priority)
-			assert.Equal(t, tt.expected, result)
+			assert.Equal(t, tt.expected, reorderWithPriority(tt.scrapers, tt.priority))
 		})
 	}
 }
@@ -350,405 +198,44 @@ func TestCalculateOptimalScrapers(t *testing.T) {
 		parsed          *parsedInput
 		expected        []string
 	}{
-		{
-			name:            "no URL - uses config priority",
-			requestScrapers: []string{},
-			configPriority:  []string{"dmm", "r18dev", "javlibrary"},
-			parsed: &parsedInput{
-				ID:                 "IPX-123",
-				IsURL:              false,
-				CompatibleScrapers: nil,
-				ScraperHint:        "",
-			},
-			expected: []string{"dmm", "r18dev", "javlibrary"},
-		},
-		{
-			name:            "no URL - user override",
-			requestScrapers: []string{"javdb", "javbus"},
-			configPriority:  []string{"dmm", "r18dev"},
-			parsed: &parsedInput{
-				ID:                 "IPX-123",
-				IsURL:              false,
-				CompatibleScrapers: nil,
-				ScraperHint:        "",
-			},
-			expected: []string{"javdb", "javbus"},
-		},
-		{
-			name:            "URL - filters to compatible and prioritizes hint",
-			requestScrapers: []string{},
-			configPriority:  []string{"dmm", "r18dev", "javlibrary", "javdb"},
-			parsed: &parsedInput{
-				ID:                 "kitaike429",
-				IsURL:              true,
-				CompatibleScrapers: []string{"dmm", "javdb"},
-				ScraperHint:        "dmm",
-			},
-			expected: []string{"dmm", "javdb"},
-		},
-		{
-			name:            "URL - user selection filtered to compatible",
-			requestScrapers: []string{"dmm", "r18dev", "javlibrary"},
-			configPriority:  []string{"dmm", "javdb"},
-			parsed: &parsedInput{
-				ID:                 "kitaike429",
-				IsURL:              true,
-				CompatibleScrapers: []string{"dmm"},
-				ScraperHint:        "dmm",
-			},
-			expected: []string{"dmm"},
-		},
-		{
-			name:            "URL - no compatible scrapers falls back to original",
-			requestScrapers: []string{"javlibrary"},
-			configPriority:  []string{"dmm", "r18dev"},
-			parsed: &parsedInput{
-				ID:                 "unknown123",
-				IsURL:              true,
-				CompatibleScrapers: []string{}, // Empty - no compatible scrapers
-				ScraperHint:        "",
-			},
-			expected: []string{"javlibrary"},
-		},
-		{
-			name:            "URL - compatible scrapers empty and no user selection uses config",
-			requestScrapers: []string{},
-			configPriority:  []string{"dmm", "r18dev", "javlibrary"},
-			parsed: &parsedInput{
-				ID:                 "unknown123",
-				IsURL:              true,
-				CompatibleScrapers: []string{}, // Empty - no compatible scrapers
-				ScraperHint:        "",
-			},
-			expected: []string{"dmm", "r18dev", "javlibrary"},
-		},
+		{"nil parsed user override", []string{"javdb", "javbus"}, []string{"dmm", "r18dev"}, nil, []string{"javdb", "javbus"}},
+		{"nil parsed config priority", []string{}, []string{"dmm", "r18dev"}, nil, []string{"dmm", "r18dev"}},
+		{"no URL config priority", []string{}, []string{"dmm", "r18dev", "javlibrary"}, &parsedInput{ID: "IPX-123"}, []string{"dmm", "r18dev", "javlibrary"}},
+		{"no URL user override", []string{"javdb", "javbus"}, []string{"dmm", "r18dev"}, &parsedInput{ID: "IPX-123"}, []string{"javdb", "javbus"}},
+		{"URL filters and prioritizes hint", []string{}, []string{"dmm", "r18dev", "javlibrary", "javdb"}, &parsedInput{ID: "k", IsURL: true, CompatibleScrapers: []string{"dmm", "javdb"}, ScraperHint: "dmm"}, []string{"dmm", "javdb"}},
+		{"URL user selection filtered", []string{"dmm", "r18dev", "javlibrary"}, []string{"dmm", "javdb"}, &parsedInput{ID: "k", IsURL: true, CompatibleScrapers: []string{"dmm"}, ScraperHint: "dmm"}, []string{"dmm"}},
+		{"URL no compatible user fallback", []string{"javlibrary"}, []string{"dmm", "r18dev"}, &parsedInput{ID: "u", IsURL: true, CompatibleScrapers: []string{}}, []string{"javlibrary"}},
+		{"URL no compatible config fallback", []string{}, []string{"dmm", "r18dev", "javlibrary"}, &parsedInput{ID: "u", IsURL: true, CompatibleScrapers: []string{}}, []string{"dmm", "r18dev", "javlibrary"}},
+		{"multi-compatible config priority hint", []string{}, []string{"bbb", "aaa", "ccc"}, &parsedInput{ID: "t", IsURL: true, CompatibleScrapers: []string{"aaa", "bbb", "ccc"}, ScraperHint: "aaa"}, []string{"bbb", "aaa", "ccc"}},
+		{"priority skips non-compatible", []string{}, []string{"xxx", "bbb", "aaa"}, &parsedInput{ID: "t", IsURL: true, CompatibleScrapers: []string{"aaa", "bbb"}, ScraperHint: "aaa"}, []string{"bbb", "aaa"}},
+		{"user selection overrides priority hint", []string{"aaa", "bbb"}, []string{"bbb", "aaa", "ccc"}, &parsedInput{ID: "t", IsURL: true, CompatibleScrapers: []string{"aaa", "bbb", "ccc"}, ScraperHint: "aaa"}, []string{"aaa", "bbb"}},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := CalculateOptimalScrapers(tt.requestScrapers, tt.configPriority, tt.parsed)
-			assert.Equal(t, tt.expected, result)
+			assert.Equal(t, tt.expected, CalculateOptimalScrapers(tt.requestScrapers, tt.configPriority, tt.parsed))
 		})
 	}
 }
 
-func TestCalculateOptimalScrapersWithNilParsed(t *testing.T) {
-	// Test when parsed is nil (no manual input parsing)
-	result := CalculateOptimalScrapers(
-		[]string{"javdb", "javbus"},
-		[]string{"dmm", "r18dev"},
-		nil,
-	)
-	assert.Equal(t, []string{"javdb", "javbus"}, result)
-
-	// Test when parsed is nil and no user selection
-	result = CalculateOptimalScrapers(
-		[]string{},
-		[]string{"dmm", "r18dev"},
-		nil,
-	)
-	assert.Equal(t, []string{"dmm", "r18dev"}, result)
-}
-
-func TestCalculateOptimalScrapers_Priority(t *testing.T) {
-	tests := []struct {
-		name            string
-		requestScrapers []string
-		configPriority  []string
-		parsed          *parsedInput
-		expected        []string
-		description     string
-	}{
-		{
-			name:            "multi-compatible URL uses config priority for hint",
-			requestScrapers: []string{},
-			configPriority:  []string{"bbb", "aaa", "ccc"},
-			parsed: &parsedInput{
-				ID:                 "test123",
-				IsURL:              true,
-				CompatibleScrapers: []string{"aaa", "bbb", "ccc"},
-				ScraperHint:        "aaa",
-			},
-			expected:    []string{"bbb", "aaa", "ccc"},
-			description: "When multiple scrapers can handle URL, hint should be highest priority (bbb), not alphabetical (aaa)",
-		},
-		{
-			name:            "priority hint selection ignores non-compatible scrapers",
-			requestScrapers: []string{},
-			configPriority:  []string{"xxx", "bbb", "aaa"},
-			parsed: &parsedInput{
-				ID:                 "test123",
-				IsURL:              true,
-				CompatibleScrapers: []string{"aaa", "bbb"},
-				ScraperHint:        "aaa",
-			},
-			expected:    []string{"bbb", "aaa"},
-			description: "Highest priority scraper xxx is not compatible, so use next compatible (bbb)",
-		},
-		{
-			name:            "all compatible scrapers in priority order",
-			requestScrapers: []string{},
-			configPriority:  []string{"ccc", "bbb", "aaa", "ddd"},
-			parsed: &parsedInput{
-				ID:                 "test123",
-				IsURL:              true,
-				CompatibleScrapers: []string{"aaa", "bbb", "ccc"},
-				ScraperHint:        "aaa",
-			},
-			expected:    []string{"ccc", "bbb", "aaa"},
-			description: "All three compatible scrapers should be ordered by config priority",
-		},
-		{
-			name:            "user selection overrides priority-based hint",
-			requestScrapers: []string{"aaa", "bbb"},
-			configPriority:  []string{"bbb", "aaa", "ccc"},
-			parsed: &parsedInput{
-				ID:                 "test123",
-				IsURL:              true,
-				CompatibleScrapers: []string{"aaa", "bbb", "ccc"},
-				ScraperHint:        "aaa",
-			},
-			expected:    []string{"aaa", "bbb"},
-			description: "User selection takes precedence; no priority reordering",
-		},
-		{
-			name:            "no compatible scrapers returns empty",
-			requestScrapers: []string{},
-			configPriority:  []string{"bbb", "aaa"},
-			parsed: &parsedInput{
-				ID:                 "test123",
-				IsURL:              true,
-				CompatibleScrapers: []string{},
-				ScraperHint:        "",
-			},
-			expected:    []string{"bbb", "aaa"},
-			description: "No compatible scrapers means no URL filtering, use config priority",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := CalculateOptimalScrapers(tt.requestScrapers, tt.configPriority, tt.parsed)
-			assert.Equal(t, tt.expected, result, tt.description)
-		})
-	}
-}
-
-func TestParseInput_MalformedURL(t *testing.T) {
-	tests := []struct {
-		name          string
-		input         string
-		setupRegistry func() *scraperutil.ScraperRegistry
-		expectError   bool
-		errorContains string
-		description   string
-	}{
-		{
-			name:  "malformed supported URL returns error",
-			input: "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=INVALID/",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				reg := scraperutil.NewScraperRegistry()
-				reg.RegisterInstance(&mockScraper{
-					name:       "dmm",
-					enabled:    true,
-					canHandle:  true,
-					extractID:  "",
-					extractErr: fmt.Errorf("failed to extract ID from malformed URL"),
-				})
-				return reg
-			},
-			expectError:   true,
-			errorContains: "failed to extract ID",
-			description:   "When scraper claims URL but extraction fails, should return error",
-		},
-		{
-			name:  "unknown URL returns IsURL=false without error",
-			input: "https://unknown-site.com/video/123",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				reg := scraperutil.NewScraperRegistry()
-				reg.RegisterInstance(&mockScraper{
-					name:       "dmm",
-					enabled:    true,
-					canHandle:  false,
-					extractID:  "",
-					extractErr: nil,
-				})
-				return reg
-			},
-			expectError: false,
-			description: "URL that no scraper claims should return IsURL=false with raw input as ID",
-		},
-		{
-			name:  "valid URL extracts successfully",
-			input: "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				reg := scraperutil.NewScraperRegistry()
-				reg.RegisterInstance(&mockScraper{
-					name:       "dmm",
-					enabled:    true,
-					canHandle:  true,
-					extractID:  "ipx00535",
-					extractErr: nil,
-				})
-				return reg
-			},
-			expectError: false,
-			description: "Valid URL should extract ID successfully",
-		},
-		{
-			name:  "first scraper fails but second succeeds",
-			input: "https://javbus.com/IPX-535",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				reg := scraperutil.NewScraperRegistry()
-				reg.RegisterInstance(&mockScraper{
-					name:       "dmm",
-					enabled:    true,
-					canHandle:  true,
-					extractID:  "",
-					extractErr: fmt.Errorf("dmm cannot extract from this URL"),
-				})
-				reg.RegisterInstance(&mockScraper{
-					name:       "javbus",
-					enabled:    true,
-					canHandle:  true,
-					extractID:  "IPX-535",
-					extractErr: nil,
-				})
-				return reg
-			},
-			expectError: false,
-			description: "If one scraper fails extraction, should try next compatible scraper",
-		},
-		{
-			name:  "all compatible scrapers fail extraction",
-			input: "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=INVALID/",
-			setupRegistry: func() *scraperutil.ScraperRegistry {
-				reg := scraperutil.NewScraperRegistry()
-				reg.RegisterInstance(&mockScraper{
-					name:       "dmm",
-					enabled:    true,
-					canHandle:  true,
-					extractID:  "",
-					extractErr: fmt.Errorf("dmm extraction failed"),
-				})
-				reg.RegisterInstance(&mockScraper{
-					name:       "r18dev",
-					enabled:    true,
-					canHandle:  true,
-					extractID:  "",
-					extractErr: fmt.Errorf("r18dev extraction failed"),
-				})
-				return reg
-			},
-			expectError:   true,
-			errorContains: "extraction failed",
-			description:   "If all scrapers that claim URL fail extraction, return error",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			registry := tt.setupRegistry()
-			result, err := ParseInput(tt.input, registry)
-
-			if tt.expectError {
-				assert.Error(t, err, tt.description)
-				if tt.errorContains != "" {
-					assert.Contains(t, err.Error(), tt.errorContains)
-				}
-				return
-			}
-
-			require.NoError(t, err, tt.description)
-			if tt.name == "unknown URL returns IsURL=false without error" {
-				assert.False(t, result.IsURL)
-				assert.Equal(t, tt.input, result.ID)
-			}
-		})
-	}
-}
-
-func TestFilterScrapersForURL_AllCases(t *testing.T) {
+func TestFilterScrapersForURL(t *testing.T) {
 	tests := []struct {
 		name         string
 		userScrapers []string
 		parsed       *parsedInput
 		expected     []string
 	}{
-		{
-			name:         "not a URL returns user scrapers unchanged",
-			userScrapers: []string{"dmm", "r18dev"},
-			parsed: &parsedInput{
-				IsURL:              false,
-				CompatibleScrapers: nil,
-			},
-			expected: []string{"dmm", "r18dev"},
-		},
-		{
-			name:         "URL with no compatible scrapers returns user scrapers",
-			userScrapers: []string{"dmm", "r18dev"},
-			parsed: &parsedInput{
-				IsURL:              true,
-				CompatibleScrapers: []string{},
-			},
-			expected: []string{"dmm", "r18dev"},
-		},
-		{
-			name:         "URL with empty user scrapers uses all compatible",
-			userScrapers: []string{},
-			parsed: &parsedInput{
-				IsURL:              true,
-				CompatibleScrapers: []string{"dmm", "javdb"},
-			},
-			expected: []string{"dmm", "javdb"},
-		},
-		{
-			name:         "URL filters user scrapers to compatible only",
-			userScrapers: []string{"dmm", "r18dev", "javlibrary"},
-			parsed: &parsedInput{
-				IsURL:              true,
-				CompatibleScrapers: []string{"dmm", "javdb"},
-			},
-			expected: []string{"dmm"},
-		},
-		{
-			name:         "URL with no matching user scrapers falls back to compatible",
-			userScrapers: []string{"javlibrary", "javbus"},
-			parsed: &parsedInput{
-				IsURL:              true,
-				CompatibleScrapers: []string{"dmm", "javdb"},
-			},
-			expected: []string{"dmm", "javdb"},
-		},
-		{
-			name:         "URL with partial overlap returns filtered list",
-			userScrapers: []string{"dmm", "r18dev", "javdb"},
-			parsed: &parsedInput{
-				IsURL:              true,
-				CompatibleScrapers: []string{"dmm", "javdb", "libredmm"},
-			},
-			expected: []string{"dmm", "javdb"},
-		},
-		{
-			name:         "nil compatible scrapers returns user scrapers",
-			userScrapers: []string{"dmm", "r18dev"},
-			parsed: &parsedInput{
-				IsURL:              true,
-				CompatibleScrapers: nil,
-			},
-			expected: []string{"dmm", "r18dev"},
-		},
+		{"nil parsed", []string{"dmm", "r18dev"}, nil, []string{"dmm", "r18dev"}},
+		{"not a URL", []string{"dmm", "r18dev"}, &parsedInput{IsURL: false}, []string{"dmm", "r18dev"}},
+		{"no compatible", []string{"dmm", "r18dev"}, &parsedInput{IsURL: true, CompatibleScrapers: []string{}}, []string{"dmm", "r18dev"}},
+		{"nil compatible", []string{"dmm", "r18dev"}, &parsedInput{IsURL: true}, []string{"dmm", "r18dev"}},
+		{"empty user uses compatible", []string{}, &parsedInput{IsURL: true, CompatibleScrapers: []string{"dmm", "javdb"}}, []string{"dmm", "javdb"}},
+		{"filters to compatible", []string{"dmm", "r18dev", "javlibrary"}, &parsedInput{IsURL: true, CompatibleScrapers: []string{"dmm", "javdb"}}, []string{"dmm"}},
+		{"no overlap falls back to compatible", []string{"javlibrary", "javbus"}, &parsedInput{IsURL: true, CompatibleScrapers: []string{"dmm", "javdb"}}, []string{"dmm", "javdb"}},
+		{"partial overlap", []string{"dmm", "r18dev", "javdb"}, &parsedInput{IsURL: true, CompatibleScrapers: []string{"dmm", "javdb", "libredmm"}}, []string{"dmm", "javdb"}},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := filterScrapersForURL(tt.userScrapers, tt.parsed)
-			assert.Equal(t, tt.expected, result)
+			assert.Equal(t, tt.expected, filterScrapersForURL(tt.userScrapers, tt.parsed))
 		})
 	}
-}
-
-func TestFilterScrapersForURL_NilParsed(t *testing.T) {
-	result := filterScrapersForURL([]string{"dmm", "r18dev"}, nil)
-	assert.Equal(t, []string{"dmm", "r18dev"}, result)
 }

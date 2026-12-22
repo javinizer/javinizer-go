@@ -63,8 +63,7 @@ func TestReplaceFileWindowsSharingFailurePreservesAndRetries(t *testing.T) {
 	src, dst := replacementFixture(t)
 	name, err := windows.UTF16PtrFromString(dst)
 	require.NoError(t, err)
-	// A reader without FILE_SHARE_DELETE must prevent replacement. This is a
-	// real native handle, rather than a fake closer or injected rename error.
+
 	handle, err := windows.CreateFile(name, windows.GENERIC_READ,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
 		windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)

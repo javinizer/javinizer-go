@@ -17,8 +17,6 @@ import (
 
 const deepLContractKey = "synthetic-deepl-routing-key"
 
-// This transport never delegates to a network transport, even for an unexpected
-// request. It records the public provider's wire contract and response ownership.
 type deepLContractTransport struct {
 	endpoint string
 	response string
@@ -53,19 +51,15 @@ type deepLContractBody struct {
 	closed *int
 }
 
-func (b *deepLContractBody) Close() error {
-	(*b.closed)++
-	return nil
-}
+func (b *deepLContractBody) Close() error { (*b.closed)++; return nil }
 
 func preparedDeepLContractConfig(t *testing.T, mode models.DeepLMode, baseURL, source string, actresses bool) translation.Config {
 	t.Helper()
 	app := config.DefaultConfig(nil, nil)
 	app.Metadata.Translation = config.TranslationConfig{
 		Enabled: true, Provider: "deepl", SourceLanguage: source, TargetLanguage: "en",
-		ApplyToPrimary: false,
-		Fields:         config.TranslationFieldsConfig{Title: true, Actresses: actresses},
-		DeepL:          config.DeepLTranslationConfig{Mode: mode, BaseURL: baseURL, APIKey: deepLContractKey},
+		Fields: config.TranslationFieldsConfig{Title: true, Actresses: actresses},
+		DeepL:  config.DeepLTranslationConfig{Mode: mode, BaseURL: baseURL, APIKey: deepLContractKey},
 	}
 	_, err := config.Prepare(app)
 	require.NoError(t, err)
@@ -74,28 +68,28 @@ func preparedDeepLContractConfig(t *testing.T, mode models.DeepLMode, baseURL, s
 
 func assertDeepLContractRequest(t *testing.T, fixture *deepLContractTransport, texts []string, source string) {
 	t.Helper()
-	require.Len(t, fixture.requests, 1, "one batch, not one billable request per field")
+	require.Len(t, fixture.requests, 1)
 	require.Len(t, fixture.payloads, 1)
 	req := fixture.requests[0]
 	require.Equal(t, http.MethodPost, req.Method)
 	require.Equal(t, fixture.endpoint, req.URL.String())
-	require.Nil(t, req.URL.User, "credentials must not be placed in the endpoint")
+	require.Nil(t, req.URL.User)
 	require.Empty(t, req.URL.RawQuery)
 	require.Equal(t, "DeepL-Auth-Key "+deepLContractKey, req.Header.Get("Authorization"))
 	require.Equal(t, "application/json", req.Header.Get("Content-Type"))
 	payload := fixture.payloads[0]
 	var gotTexts []string
 	require.NoError(t, json.Unmarshal(payload["text"], &gotTexts))
-	require.Equal(t, texts, gotTexts, "selected fields must retain their batch order")
+	require.Equal(t, texts, gotTexts)
 	require.JSONEq(t, `"EN"`, string(payload["target_lang"]))
 	if source == "" {
-		require.NotContains(t, payload, "source_lang", "auto detection omits source_lang")
+		require.NotContains(t, payload, "source_lang")
 		require.Len(t, payload, 2)
 	} else {
 		require.JSONEq(t, `"`+source+`"`, string(payload["source_lang"]))
 		require.Len(t, payload, 3)
 	}
-	require.Equal(t, 1, fixture.closed, "provider must close the HTTP response body")
+	require.Equal(t, 1, fixture.closed)
 }
 
 func TestTranslateMovie_SparseActressIndices(t *testing.T) {
@@ -128,7 +122,7 @@ func TestTranslateMovie_SparseActressIndices(t *testing.T) {
 				{ActressIndex: 3, Language: "en", FirstName: "Romanized", LastName: "Cast", DisplayName: "Romanized Cast", SourceName: "translation:deepl"},
 			},
 		}, output)
-		require.Equal(t, original, movie, "blank entries and all source names/identities must be preserved")
+		require.Equal(t, original, movie)
 		assertDeepLContractRequest(t, fixture, []string{"映画の題名", "架空女優", "Example Hana"}, "JA")
 	})
 
@@ -146,7 +140,7 @@ func TestTranslateMovie_SparseActressIndices(t *testing.T) {
 		require.Empty(t, warning)
 		require.Empty(t, code)
 		require.Equal(t, &translation.TranslationOutput{}, output)
-		require.Empty(t, fixture.requests, "empty cast metadata must never create a billable request")
+		require.Empty(t, fixture.requests)
 		require.Zero(t, fixture.closed)
 		require.Equal(t, original, movie)
 	})
