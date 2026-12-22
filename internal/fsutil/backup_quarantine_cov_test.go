@@ -76,17 +76,19 @@ func TestKeyedLockAndReplacementBusy_CoverageEdges(t *testing.T) {
 
 	dir := t.TempDir()
 	ops := osCaseProbeOps
+	var createdPath string
 	var createdInfo os.FileInfo
 	ops.openFile = func(name string, flag int, perm os.FileMode) (caseProbeFile, error) {
 		f, err := osCaseProbeOps.openFile(name, flag, perm)
 		if err == nil && flag&os.O_CREATE != 0 {
+			createdPath = name
 			createdInfo, _ = f.Stat()
 		}
 		return f, err
 	}
 	ops.stat = func(p string) (os.FileInfo, error) {
 		fi, err := osCaseProbeOps.stat(p)
-		if os.IsNotExist(err) && createdInfo != nil && (strings.Contains(filepath.Base(p), "e\u0301") || strings.Contains(filepath.Base(p), "\u00e9")) {
+		if os.IsNotExist(err) && createdInfo != nil && p != createdPath && !strings.HasSuffix(p, probeCleanupScratchSuffix) {
 			return createdInfo, nil
 		}
 		return fi, err
