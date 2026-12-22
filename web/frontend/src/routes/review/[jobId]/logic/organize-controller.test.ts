@@ -3,21 +3,12 @@ import { createOrganizeController } from './organize-controller';
 import type {
 	BatchJobResponse,
 	FileResult,
-	Movie,
-	ProgressMessage,
 	UpdateRequest,
 	ReviewApplyOverrides,
 } from '$lib/api/types';
 import { deferred, makeBatchJob, makeFileResult } from '$lib/test-fixtures';
-
-interface DepsOverrides {
-	jobId?: string;
-	job?: BatchJobResponse | null;
-	isUpdateMode?: boolean;
-	organizeBatchJob?: (...args: any[]) => Promise<any>;
-	updateBatchJob?: (jobId: string, request?: UpdateRequest) => Promise<void>;
-	clearApplyRecovery?: () => void;
-}
+import { makeProgressMessage as wsMsg } from '../../../../../test/harness/fixtures';
+import { makeOrganizeControllerDeps as makeDeps } from '../../../../../test/harness/review';
 
 const makeJob = (status: string, extra: Partial<BatchJobResponse> = {}): BatchJobResponse =>
 	makeBatchJob({
@@ -28,79 +19,6 @@ const makeJob = (status: string, extra: Partial<BatchJobResponse> = {}): BatchJo
 		apply_generation: 0,
 		...extra,
 	});
-
-const wsMsg = (overrides: Partial<ProgressMessage> = {}): ProgressMessage => ({
-	job_id: 'job-1',
-	file_index: 0,
-	file_path: '',
-	status: 'pending',
-	progress: 0,
-	message: '',
-	...overrides,
-});
-
-function makeDeps(overrides: DepsOverrides = {}) {
-	let currentJob: BatchJobResponse | null =
-		overrides.job === undefined ? makeJob('organizing') : overrides.job;
-	const fileStatuses = new Map<
-		string,
-		{ status: string; error?: string; recovery_warning?: string }
-	>();
-	let expectedPaths: string[] = [];
-	const calls = {
-		setJob: [] as BatchJobResponse[],
-		setOrganizeStatus: [] as string[],
-		setOrganizeProgress: [] as number[],
-		toastSuccess: [] as string[],
-		toastInfo: [] as string[],
-		toastError: [] as string[],
-		navigateBrowse: 0,
-	};
-	const deps = {
-		getJobId: () => overrides.jobId ?? 'job-1',
-		getIsUpdateMode: () => overrides.isUpdateMode ?? false,
-		getJob: () => currentJob,
-		setJob: (job: BatchJobResponse) => {
-			calls.setJob.push(job);
-			currentJob = job;
-		},
-		getDestinationPath: () => '/out',
-		getOrganizeOperation: () => 'move' as const,
-		getOperationMode: () => 'organize',
-		getEditedMovies: () => new Map<string, Movie>(),
-		saveAllEdits: () => Promise.resolve(),
-		getOrganizeStatus: () => 'organizing' as const,
-		setOrganizeStatus: (s: string) => calls.setOrganizeStatus.push(s),
-		setOrganizing: () => {},
-		clearApplyRecovery: overrides.clearApplyRecovery ?? (() => {}),
-		setOrganizeProgress: (p: number) => calls.setOrganizeProgress.push(p),
-		getFileStatuses: () => fileStatuses,
-		getExpectedOrganizeFilePaths: () => expectedPaths,
-		setExpectedOrganizeFilePaths: (paths: string[]) => {
-			expectedPaths = paths;
-		},
-		clearWebSocketMessages: () => {},
-		toastSuccess: (m: string) => calls.toastSuccess.push(m),
-		toastError: (m: string) => calls.toastError.push(m),
-		toastInfo: (m: string) => calls.toastInfo.push(m),
-		recordApplySuccess: vi.fn(),
-		navigateBrowse: () => {
-			calls.navigateBrowse++;
-		},
-		api: {
-			getBatchJob: async () => currentJob ?? makeJob('organizing'),
-			organizeBatchJob:
-				overrides.organizeBatchJob ??
-				vi.fn(async () => ({ apply_generation: (currentJob?.apply_generation ?? 0) + 1 })),
-			updateBatchJob: overrides.updateBatchJob ?? (async () => undefined),
-		},
-		pollIntervalMs: 5,
-		pollTimeoutMs: 60_000,
-		completionDelayMs: 0,
-		redirectDelayMs: 0,
-	};
-	return { deps, calls, fileStatuses };
-}
 
 describe('organize-controller polling, generations, and recovery', () => {
 	beforeEach(() => vi.useFakeTimers());

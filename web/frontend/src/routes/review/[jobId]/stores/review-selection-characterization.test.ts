@@ -1,11 +1,10 @@
-import { cleanup, render, waitFor } from '@testing-library/svelte';
+import { cleanup, waitFor } from '@testing-library/svelte';
+import { createQueryClientTracker, renderWithQuery } from '../../../../../test/harness/dom';
 import { createReviewTestClient } from '../../../../../test/harness/review';
-import type { QueryClient } from '@tanstack/svelte-query';
 import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '$lib/api/client';
 import type { BatchJobResponse, CompletenessConfig, Movie } from '$lib/api/types';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { confirmDialog } from '$lib/stores/dialog.svelte';
 import type { createReviewState } from './review-state.svelte';
 import Harness from '../../../../../test/harness/ReviewStateHarness.svelte';
@@ -82,19 +81,19 @@ function fixture(id = 'selection-job'): BatchJobResponse {
 		),
 	} as BatchJobResponse;
 }
-const clients: QueryClient[] = [];
+const tracker = createQueryClientTracker();
 async function mount() {
-	const client = createReviewTestClient(clients);
+	const client = createReviewTestClient(tracker.clients);
 	let state!: ReturnType<typeof createReviewState>;
-	const view = render(
+	const view = renderWithQuery(
 		Harness,
 		{
 			jobId: 'selection-job',
-			capture: (value) => {
+			capture: (value: ReturnType<typeof createReviewState>) => {
 				state = value;
 			},
 		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
+		client,
 	);
 	await waitFor(() => expect(state.movieGroups).toHaveLength(4));
 	return { state, view };
@@ -126,7 +125,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
-	clients.splice(0).forEach((client) => client.clear());
+	tracker.clear();
 	vi.restoreAllMocks();
 });
 

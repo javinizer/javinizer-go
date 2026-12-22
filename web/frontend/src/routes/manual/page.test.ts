@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createTestQueryClient } from '$lib/test-setup';
-import { render, fireEvent, waitFor } from '@testing-library/svelte';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
+import { fireEvent, waitFor } from '@testing-library/svelte';
+import { renderWithQuery } from '../../../test/harness/dom';
 import {
 	setPendingScrape,
 	getPendingScrape,
@@ -41,8 +41,7 @@ const snapshot = (overrides: Partial<PendingScrape> = {}): PendingScrape => ({
 	force: false,
 	...overrides,
 });
-const renderPage = () =>
-	render(ManualPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+const renderPage = () => renderWithQuery(ManualPage, {}, client);
 
 beforeEach(() => {
 	vi.clearAllMocks();

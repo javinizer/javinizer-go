@@ -1,21 +1,22 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createTestQueryClient } from '$lib/test-setup';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { createTrackedQueryClient, renderWithQuery } from '../../../../test/harness/dom';
+import { cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import type { QueryClient } from '@tanstack/svelte-query';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
 import type { Config } from '$lib/api/types';
 import Harness from './test/SettingsStoreHarness.svelte';
 
 vi.mock('$lib/api/client', () => ({ apiClient: { getConfig: vi.fn(), updateConfig: vi.fn() } }));
-vi.mock('$lib/stores/toast', () => ({ toastStore: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('$lib/stores/toast', async () => {
+	const { createToastMock } = await import('../../../../test/harness/mocks');
+	return { toastStore: createToastMock() };
+});
 vi.mock('$lib/i18n/locale', () => ({ applySavedLocale: vi.fn() }));
 
 let client: QueryClient;
 const config = { ui: { language: 'en' }, scrapers: {}, metadata: {} } as Config;
-const renderStore = () =>
-	render(Harness, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+const renderStore = () => renderWithQuery(Harness, {}, client);
 type View = ReturnType<typeof renderStore>;
 const text = (v: View, id: string) => v.getByTestId(id).textContent;
 const click = (v: View, name: string) => fireEvent.click(v.getByRole('button', { name }));
@@ -29,9 +30,7 @@ async function loaded() {
 
 beforeEach(() => {
 	vi.resetAllMocks();
-	client = createTestQueryClient({
-		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-	});
+	client = createTrackedQueryClient();
 	vi.mocked(apiClient.getConfig).mockResolvedValue(config);
 });
 afterEach(() => {

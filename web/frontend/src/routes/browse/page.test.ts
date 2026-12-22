@@ -1,8 +1,8 @@
-import { describe, it, expect, vi, beforeEach, afterEach, afterAll, beforeAll } from 'vitest';
-import { cleanup, render, fireEvent, waitFor, within } from '@testing-library/svelte';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { cleanup, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { notifyManager } from '@tanstack/svelte-query';
-import { createMemoryStorage, createTestQueryClient } from '$lib/test-setup';
+import { createTestQueryClient } from '$lib/test-setup';
 import {
 	deferred,
 	expectBrowserPath,
@@ -10,7 +10,8 @@ import {
 	makeBrowseResponse,
 	openPathInput,
 } from '$lib/test-fixtures';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
+import { renderWithQuery, useMemoryStorage } from '../../../test/harness/dom';
+import { makeBrowseConfig } from '../../../test/harness/fixtures';
 import BrowsePage from './+page.svelte';
 import { goto as mockGoto, replaceState as mockReplaceState } from '$app/navigation';
 import {
@@ -50,25 +51,13 @@ vi.mock('$lib/stores/pending-scrape.svelte', () => ({
 }));
 
 const STORAGE_KEY_SCRAPE_STATE = 'javinizer_browse_scrape_state';
-const savedSession = (globalThis as { sessionStorage?: Storage }).sessionStorage;
-const savedLocal = (globalThis as { localStorage?: Storage }).localStorage;
-beforeAll(() => {
-	(globalThis as { sessionStorage?: Storage }).sessionStorage = createMemoryStorage();
-	(globalThis as { localStorage?: Storage }).localStorage = createMemoryStorage();
-});
-afterAll(() => {
-	(globalThis as { sessionStorage?: Storage }).sessionStorage = savedSession;
-	(globalThis as { localStorage?: Storage }).localStorage = savedLocal;
-});
+useMemoryStorage();
 
 const client = createTestQueryClient();
 const apiClient = vi.mocked((await import('$lib/api/client')).apiClient);
 const pendingSet = vi.mocked((await import('$lib/stores/pending-scrape.svelte')).setPendingScrape);
 
-const mockConfig = (operation_mode = 'organize') => ({
-	output: { folder_format: '', file_format: '', subfolder_format: [], operation_mode },
-	api: { security: { allowed_directories: [] } },
-});
+const mockConfig = makeBrowseConfig;
 
 const mockBrowse = (path: string, names = ['a.mp4', 'b.mp4']) =>
 	makeBrowseResponse(
@@ -116,7 +105,7 @@ const seedScrapeState = (overrides: Record<string, unknown> = {}) =>
 	);
 
 const renderPage = (props: Record<string, unknown> = {}) =>
-	render(BrowsePage, props, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+	renderWithQuery(BrowsePage, props, client);
 
 const navigateInput = async (view: ReturnType<typeof renderPage>, value: string) => {
 	const input = await openPathInput(view);

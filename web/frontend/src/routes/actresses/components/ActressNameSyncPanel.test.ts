@@ -6,23 +6,18 @@ import Evidence from './ActressNameSyncEvidence.svelte';
 import { createActressNameSyncController } from '../stores/actress-name-sync.svelte';
 import { ActressNameSyncClient } from '$lib/api/clients/actress-name-sync';
 import type { ActressNameSyncJob, ActressNameSyncSource } from '$lib/api/types/actress-name-sync';
-const source: ActressNameSyncSource = {
+import { makeSyncJob, makeSyncSource } from '../../../../test/harness/fixtures';
+const source: ActressNameSyncSource = makeSyncSource({
 	source_key: 'r18:1',
-	source_id: '1',
 	japanese_name: '新名',
 	aliases: ['Alias'],
 	source_url: 'https://example.test/person',
-	observed_at: '2026-10-25T00:00:00Z',
-};
+});
 const actor = { id: 1, first_name: 'Actor', japanese_name: '旧名' };
-const job: ActressNameSyncJob = {
-	id: 'job-a',
+const job: ActressNameSyncJob = makeSyncJob({
 	snapshot_digest: 'digest',
 	created_at: '2026-10-25',
-	status: 'completed',
-	cancelled: false,
-	counts: { applied: 1 },
-};
+});
 const controllers: ReturnType<typeof createActressNameSyncController>[] = [];
 let closeSpy: ReturnType<typeof vi.fn>;
 beforeEach(() => {

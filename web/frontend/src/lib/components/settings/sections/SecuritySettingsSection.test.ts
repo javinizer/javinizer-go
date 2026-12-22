@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createTestQueryClient } from '$lib/test-setup';
 import { makeBaseConfig } from '$lib/test-fixtures';
-import { render, fireEvent, waitFor } from '@testing-library/svelte';
+import { fireEvent, waitFor } from '@testing-library/svelte';
+import { renderWithQuery } from '../../../../../test/harness/dom';
 import SecuritySettingsSection from './SecuritySettingsSection.svelte';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import type { SettingsConfig } from '$lib/api/types';
 import { toastStore } from '$lib/stores/toast';
 
@@ -38,11 +37,11 @@ const saveBtn = (container: HTMLElement) =>
 	) as HTMLButtonElement;
 
 async function renderExpanded(config: SettingsConfig) {
-	const view = render(
-		SecuritySettingsSection,
-		{ config, inputClass: 'w-full', selectClass: 'w-full' },
-		{ wrapper: QueryClientWrapper, wrapperProps: { client: createTestQueryClient() } },
-	);
+	const view = renderWithQuery(SecuritySettingsSection, {
+		config,
+		inputClass: 'w-full',
+		selectClass: 'w-full',
+	});
 	const header = view.container.querySelector('button[aria-expanded="false"]') as HTMLButtonElement;
 	if (header) {
 		await fireEvent.click(header);

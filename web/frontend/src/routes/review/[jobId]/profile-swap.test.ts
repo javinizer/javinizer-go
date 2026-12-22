@@ -1,9 +1,11 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
-import { createTestQueryClient } from '$lib/test-setup';
+import { cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import { makeBatchJob, makeFileResult, makeMovie, makeProfile } from '$lib/test-fixtures';
-import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
+import {
+	createQueryClientTracker,
+	renderWithQuery,
+	stubElementAnimations,
+} from '../../../../test/harness/dom';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
 import * as m from '$lib/paraglide/messages';
@@ -146,7 +148,7 @@ const makeJob = (overrides: Partial<BatchJobResponse> = {}): BatchJobResponse =>
 		...overrides,
 	});
 
-const clients: QueryClient[] = [];
+const tracker = createQueryClientTracker();
 
 function setupProfileAPIs(initialJob: BatchJobResponse) {
 	let liveJob = structuredClone(initialJob);
@@ -176,20 +178,13 @@ function setupProfileAPIs(initialJob: BatchJobResponse) {
 				destination_dir: match?.destination_dir ?? '',
 			};
 		});
-	const client = createTestQueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	clients.push(client);
-	return { client, updateSpy };
+	return { client: tracker.create(), updateSpy };
 }
 
 async function mountState(initialJob: BatchJobResponse) {
 	const { client, updateSpy } = setupProfileAPIs(initialJob);
 	let state!: ReturnType<typeof createReviewState>;
-	const view = render(
+	const view = renderWithQuery(
 		Harness,
 		{
 			jobId: initialJob.id,
@@ -197,7 +192,7 @@ async function mountState(initialJob: BatchJobResponse) {
 				state = captured;
 			},
 		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
+		client,
 	);
 	await waitFor(() => expect(state.job?.id).toBe(initialJob.id));
 	return { state, view, client, updateSpy };
@@ -207,14 +202,7 @@ beforeEach(() => {
 	localStorage.clear();
 	sessionStorage.clear();
 	toastStore.clear();
-	Object.defineProperty(Element.prototype, 'animate', {
-		configurable: true,
-		value: () => ({ cancel: vi.fn(), finished: Promise.resolve(), onfinish: null }),
-	});
-	Object.defineProperty(Element.prototype, 'getAnimations', {
-		configurable: true,
-		value: () => [],
-	});
+	stubElementAnimations();
 	vi.spyOn(apiClient, 'previewOrganize').mockResolvedValue({
 		folder_name: 'IPX-001',
 		file_name: 'IPX-001.mp4',
@@ -235,7 +223,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
-	clients.splice(0).forEach((c) => c.clear());
+	tracker.clear();
 	vi.restoreAllMocks();
 	localStorage.clear();
 	sessionStorage.clear();
@@ -371,7 +359,7 @@ describe('review profile switching and hydration', () => {
 		harnessView.unmount();
 
 		const { client } = setupProfileAPIs(makeJob());
-		const view = render(Page, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+		const view = renderWithQuery(Page, {}, client);
 		const select = (await view.findByLabelText(m.common_profile())) as HTMLSelectElement;
 		await waitFor(() => expect(select.options.length).toBe(3));
 		await fireEvent.change(select, { target: { value: 'prof-anime' } });

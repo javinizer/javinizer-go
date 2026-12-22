@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createTestQueryClient } from '$lib/test-setup';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { deferred } from '$lib/test-fixtures';
+import {
+	createTrackedQueryClient,
+	renderWithQuery,
+	stubElementAnimations,
+} from '../../../test/harness/dom';
+import { cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import type { QueryClient } from '@tanstack/svelte-query';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
 import type { WordReplacement } from '$lib/api/types';
@@ -11,19 +15,17 @@ import Words from './+page.svelte';
 vi.mock('$lib/api/client', () => ({
 	apiClient: { listWordReplacements: vi.fn(), createWordReplacement: vi.fn() },
 }));
-vi.mock('$lib/stores/toast', () => ({
-	toastStore: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
-}));
+vi.mock('$lib/stores/toast', async () => {
+	const { createToastMock } = await import('../../../test/harness/mocks');
+	return { toastStore: createToastMock() };
+});
 
 let client: QueryClient;
 
 beforeEach(() => {
 	vi.resetAllMocks();
-	Object.defineProperty(Element.prototype, 'animate', {
-		configurable: true,
-		value: () => ({ cancel: vi.fn(), finished: Promise.resolve(), onfinish: null }),
-	});
-	client = createTestQueryClient();
+	stubElementAnimations();
+	client = createTrackedQueryClient();
 	vi.mocked(apiClient.listWordReplacements).mockResolvedValue({
 		replacements: [],
 		total: 0,
@@ -39,7 +41,7 @@ afterEach(() => {
 });
 
 async function mountDraft(originalValue = 'First', replacementValue = 'One') {
-	const view = render(Words, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+	const view = renderWithQuery(Words, {}, client);
 	const original = view.container.querySelector('#word-original') as HTMLInputElement;
 	const replacement = view.container.querySelector('#word-replacement') as HTMLInputElement;
 	const mode = view.container.querySelector('#word-match-mode') as HTMLSelectElement;
@@ -50,28 +52,21 @@ async function mountDraft(originalValue = 'First', replacementValue = 'One') {
 }
 
 async function startPending() {
-	let resolve!: (value: WordReplacement) => void;
-	let reject!: (reason: Error) => void;
-	vi.mocked(apiClient.createWordReplacement).mockImplementation(
-		() =>
-			new Promise((done, fail) => {
-				resolve = done;
-				reject = fail;
-			}),
-	);
+	const req = deferred<WordReplacement>();
+	vi.mocked(apiClient.createWordReplacement).mockReturnValue(req.promise);
 	const draft = await mountDraft();
 	await fireEvent.click(draft.add);
 	await waitFor(() => expect(apiClient.createWordReplacement).toHaveBeenCalledTimes(1));
 	return {
 		...draft,
 		complete: () =>
-			resolve({
+			req.resolve({
 				id: 1,
 				original: 'First',
 				replacement: 'One',
 				match_mode: 'literal',
 			} as WordReplacement),
-		fail: (message = 'Add failed') => reject(new Error(message)),
+		fail: (message = 'Add failed') => req.reject(new Error(message)),
 	};
 }
 
@@ -224,7 +219,7 @@ it('displays total count and supports paginating beyond 200 word replacements', 
 		};
 	});
 
-	const view = render(Words, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+	const view = renderWithQuery(Words, {}, client);
 	await waitFor(() => expect(view.getByText('orig-0')).toBeTruthy());
 	expect(view.getByText(/250/)).toBeTruthy();
 

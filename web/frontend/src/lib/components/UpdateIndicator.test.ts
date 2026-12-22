@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createTestQueryClient } from '$lib/test-setup';
-import { render, fireEvent, waitFor } from '@testing-library/svelte';
+import { fireEvent, waitFor } from '@testing-library/svelte';
+import { renderWithQuery } from '../../../test/harness/dom';
 import UpdateIndicator from './UpdateIndicator.svelte';
-import QueryClientWrapper from './QueryClientWrapper.svelte';
 import type { VersionStatusResponse } from '$lib/api/types';
 import { toastStore } from '$lib/stores/toast';
 
@@ -37,11 +36,7 @@ const makeStatus = (overrides: Partial<VersionStatusResponse> = {}): VersionStat
 function renderWithClient(status: VersionStatusResponse | null) {
 	if (status !== null) mockGetVersionStatus.mockResolvedValue(status);
 	else mockGetVersionStatus.mockRejectedValue(new Error('network'));
-	return render(
-		UpdateIndicator,
-		{},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client: createTestQueryClient() } },
-	);
+	return renderWithQuery(UpdateIndicator);
 }
 
 async function openPopover(status: VersionStatusResponse = makeStatus()) {

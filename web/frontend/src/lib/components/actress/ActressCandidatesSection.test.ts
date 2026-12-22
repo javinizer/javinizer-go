@@ -1,8 +1,13 @@
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { createTestQueryClient } from '$lib/test-setup';
 import { deferred } from '$lib/test-fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
+import {
+	fieldVal,
+	renderWithQuery,
+	setField,
+	stubElementAnimations,
+} from '../../../../test/harness/dom';
 import type { Actress } from '$lib/api/types';
 import ActressCandidatesSection from './ActressCandidatesSection.svelte';
 
@@ -33,14 +38,13 @@ function renderSection(
 	props: Record<string, unknown> = {},
 ) {
 	listCandidates.mockResolvedValue({ candidates, total });
-	const client = createTestQueryClient({
-		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-	});
-	const view = render(ActressCandidatesSection, props, {
-		wrapper: QueryClientWrapper,
-		wrapperProps: { client },
-	});
-	return { ...view, client };
+	return renderWithQuery(
+		ActressCandidatesSection,
+		props,
+		createTestQueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		}),
+	);
 }
 
 type View = ReturnType<typeof renderSection>;
@@ -48,10 +52,6 @@ const group = (view: View, id = 1) =>
 	view.getByRole('group', { name: new RegExp(`candidate #${id}`, 'i') });
 const findGroup = (view: View, id = 1) =>
 	view.findByRole('group', { name: new RegExp(`candidate #${id}`, 'i') });
-const setField = (el: HTMLElement, label: string, value: string) =>
-	fireEvent.input(within(el).getByLabelText(label), { target: { value } });
-const fieldVal = (el: HTMLElement, label: string) =>
-	(within(el).getByLabelText(label) as HTMLInputElement).value;
 
 async function openCandidates(view: View, id = 1) {
 	await fireEvent.click(view.getByRole('button', { name: /Candidate identities/i }));
@@ -61,10 +61,7 @@ async function openCandidates(view: View, id = 1) {
 afterEach(cleanup);
 beforeEach(() => {
 	vi.clearAllMocks();
-	Object.defineProperty(Element.prototype, 'animate', {
-		configurable: true,
-		value: () => ({ cancel: vi.fn(), finished: Promise.resolve(), onfinish: null }),
-	});
+	stubElementAnimations();
 });
 
 describe('ActressCandidatesSection', () => {

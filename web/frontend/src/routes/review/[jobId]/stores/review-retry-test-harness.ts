@@ -1,11 +1,9 @@
-import { cleanup, render, waitFor } from '@testing-library/svelte';
-import type { QueryClient } from '@tanstack/svelte-query';
+import { cleanup, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { expect, vi } from 'vitest';
 import { apiClient } from '$lib/api/client';
 import type { BatchJobResponse } from '$lib/api/types';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
-import { createTestQueryClient } from '$lib/test-setup';
+import { createQueryClientTracker, renderWithQuery } from '../../../../../test/harness/dom';
 import Harness from '../../../../../test/harness/ReviewStateHarness.svelte';
 import type { createReviewState } from './review-state.svelte';
 
@@ -163,27 +161,21 @@ export async function settleAcceptedApply(
 }
 
 export function createReviewRetryHarness(options: { destination?: string } = {}) {
-	const clients: QueryClient[] = [];
+	const tracker = createQueryClientTracker();
 	const destination = options.destination ?? defaultRetryDestination;
 
 	async function mount(jobId = retryJobId) {
-		const client = createTestQueryClient({
-			defaultOptions: {
-				queries: { retry: false, gcTime: 0 },
-				mutations: { retry: false, gcTime: 0 },
-			},
-		});
-		clients.push(client);
+		const client = tracker.create();
 		let state!: ReturnType<typeof createReviewState>;
-		const view = render(
+		const view = renderWithQuery(
 			Harness,
 			{
 				jobId,
-				capture: (value) => {
+				capture: (value: ReturnType<typeof createReviewState>) => {
 					state = value;
 				},
 			},
-			{ wrapper: QueryClientWrapper, wrapperProps: { client } },
+			client,
 		);
 		await waitFor(() => expect(state.job?.id).toBe(jobId));
 		state.destinationPath = destination;
@@ -200,7 +192,7 @@ export function createReviewRetryHarness(options: { destination?: string } = {})
 	function teardown(extraCleanup?: () => void) {
 		cleanup();
 		vi.useRealTimers();
-		clients.splice(0).forEach((client) => client.clear());
+		tracker.clear();
 		vi.restoreAllMocks();
 		localStorage.clear();
 		sessionStorage.clear();
@@ -208,7 +200,7 @@ export function createReviewRetryHarness(options: { destination?: string } = {})
 	}
 
 	return {
-		clients,
+		clients: tracker.clients,
 		fixture: createRetryFixture,
 		failedGeneration: createFailedGeneration,
 		settleAcceptedApply,

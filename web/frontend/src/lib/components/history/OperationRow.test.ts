@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import OperationRow from './OperationRow.svelte';
 import type { OperationItem } from '$lib/api/types';
+import { makeOperation } from '../../../../test/harness/fixtures';
 
 vi.mock('$lib/paraglide/messages', () => ({
 	history_from_label: () => 'From:',
@@ -22,19 +23,14 @@ vi.mock('$lib/paraglide/messages', () => ({
 	status_partial: () => 'Partial',
 }));
 
-function makeOp(revert_status: string, overrides: Partial<OperationItem> = {}): OperationItem {
-	return {
-		id: 1,
+const makeOp = (revert_status: string, overrides: Partial<OperationItem> = {}): OperationItem =>
+	makeOperation({
 		movie_id: 'ABC-123',
 		original_path: '/src/ABC-123.mp4',
 		new_path: '/dest/ABC-123/ABC-123.mp4',
-		operation_type: 'move',
 		revert_status,
-		in_place_renamed: false,
-		created_at: '2026-01-01T00:00:00Z',
 		...overrides,
-	};
-}
+	});
 
 function findButton(container: HTMLElement, text: string): HTMLButtonElement | null {
 	const buttons = Array.from(container.querySelectorAll('button'));

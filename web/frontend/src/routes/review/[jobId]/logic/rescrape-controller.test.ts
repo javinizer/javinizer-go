@@ -12,6 +12,7 @@ import type {
 	Scraper,
 } from '$lib/api/types';
 import { deferred, makeBatchJob, makeFileResult, makeMovie } from '$lib/test-fixtures';
+import { makeEvidenceReport } from '../../../../../test/harness/fixtures';
 
 const FILE_PATH = '/tmp/IPX-951.mp4';
 const makeResult = (overrides: Partial<FileResult> = {}): FileResult =>
@@ -79,12 +80,7 @@ function makeStore(
 }
 
 describe('rescrape store reconciliation, offline evidence, and multipart handling', () => {
-	const report = {
-		outcome: 'evidence_available' as const,
-		admitted_at: 'stored',
-		snapshot_digest: 'A',
-		observations: [],
-	};
+	const report = makeEvidenceReport('A');
 
 	it.each([
 		[

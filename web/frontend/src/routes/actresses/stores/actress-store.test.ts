@@ -1,15 +1,13 @@
-import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { createTestQueryClient } from '$lib/test-setup';
-import type { QueryClient } from '@tanstack/svelte-query';
+import { cleanup, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
+import { createQueryClientTracker, renderWithQuery } from '../../../../test/harness/dom';
 import { apiClient } from '$lib/api/client';
 import type { ActressFilter } from '$lib/api/types';
 import { createActressStore } from './actress-store.svelte';
 import Harness from '../../../../test/harness/ActressStoreHarness.svelte';
 import { ACTRESS_SORT_STORAGE_KEY } from '../sort-preferences';
-const clients: QueryClient[] = [];
+const tracker = createQueryClientTracker();
 beforeEach(() => {
 	localStorage.clear();
 	vi.spyOn(apiClient, 'listActresses').mockImplementation(async (params) => ({
@@ -22,24 +20,20 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
-	clients.splice(0).forEach((c) => c.clear());
+	tracker.clear();
 	vi.restoreAllMocks();
 	localStorage.clear();
 });
 async function mount() {
-	const client = createTestQueryClient({
-		defaultOptions: { queries: { retry: false, gcTime: 0 } },
-	});
-	clients.push(client);
 	let store!: ReturnType<typeof createActressStore>;
-	render(
+	renderWithQuery(
 		Harness,
 		{
-			capture: (s) => {
+			capture: (s: ReturnType<typeof createActressStore>) => {
 				store = s;
 			},
 		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
+		tracker.create(),
 	);
 	await waitFor(() => expect(store.total).toBe(60));
 	return store;

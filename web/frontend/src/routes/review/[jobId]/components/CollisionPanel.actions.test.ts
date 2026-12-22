@@ -1,9 +1,8 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
-import type { QueryClient } from '@tanstack/svelte-query';
+import { cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTestQueryClient } from '$lib/test-setup';
 import { deferred } from '$lib/test-fixtures';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
+import { createQueryClientTracker, renderWithQuery } from '../../../../../test/harness/dom';
+import { makeCollision as collision } from '../../../../../test/harness/fixtures';
 import { ActressClient } from '$lib/api/clients/actress';
 import { ApiError } from '$lib/api/clients/common';
 import type { CreditCollision } from '$lib/api/types';
@@ -18,51 +17,24 @@ const listCollisions = vi.mocked(apiClient.listCollisions);
 const resolveCollision = vi.mocked(apiClient.resolveCollision);
 const searchActresses = vi.mocked(apiClient.searchActresses);
 
-const clients: QueryClient[] = [];
+const tracker = createQueryClientTracker();
 const verifiedTarget = { id: 8, first_name: 'Verified', last_name: 'Target', verified: true };
-
-const collision = (overrides: Partial<CreditCollision> = {}): CreditCollision => ({
-	id: 1,
-	credit_id: 1,
-	movie_content_id: 'movie-1',
-	field: 'identity_link',
-	reported_value: 'Candidate Name',
-	canonical_value: 'Candidate Name',
-	status: 'open',
-	occurrences: 1,
-	current_actress_id: 7,
-	allowed_resolutions: ['adopt_canonical', 'reassign'],
-	...overrides,
-});
 
 function mountPanel(
 	props: Record<string, unknown> = {},
 	opts: { rows?: CreditCollision[]; cached?: CreditCollision[] } = {},
 ) {
 	if (opts.rows !== undefined) listCollisions.mockResolvedValue({ collisions: opts.rows });
-	const client = createTestQueryClient({
-		defaultOptions: { queries: { retry: false, gcTime: 0 } },
-	});
-	clients.push(client);
+	const client = tracker.create();
 	if (opts.cached) client.setQueryData(['collisions', 'movie-1'], { collisions: opts.cached });
-	return {
-		...render(
-			CollisionPanel,
-			{ movieContentId: 'movie-1', ...props },
-			{
-				wrapper: QueryClientWrapper,
-				wrapperProps: { client },
-			},
-		),
-		client,
-	};
+	return renderWithQuery(CollisionPanel, { movieContentId: 'movie-1', ...props }, client);
 }
 
 beforeEach(() => vi.resetAllMocks());
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	clients.splice(0).forEach((c) => c.clear());
+	tracker.clear();
 });
 
 describe('CollisionPanel server-derived actions, stale handling, and mutation lifecycle', () => {
