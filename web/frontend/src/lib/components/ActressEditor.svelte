@@ -8,7 +8,8 @@
 	import { apiClient } from '$lib/api/client';
 	import type { Movie, Actress, ActressAliasGroup, MovieCredit } from '$lib/api/types';
 	import { formatActressName } from '$lib/utils/actress';
-	import { createConfigQuery } from '$lib/query/queries';
+	import { createActressNamePrefs } from '$lib/utils/actress-prefs.svelte';
+	import { formatSourceLabel } from '$lib/utils/source-label';
 	import Button from './ui/Button.svelte';
 	import Card from './ui/Card.svelte';
 	import Modal from './ui/Modal.svelte';
@@ -30,12 +31,7 @@
 	let { movie, actressSortOrder, onUpdate, onPersistEdits, onCreditMutationStart, onCreditOverridePersisted, actressSources, showFieldSources = false, savingEdits = false, organizing = false }: Props = $props();
 	let disposed = false;
 	onDestroy(() => { disposed = true; });
-	const configQuery = createConfigQuery();
-	let firstNameOrder = $derived(configQuery.data?.output?.first_name_order ?? false);
-	let japaneseNames = $derived(
-		(configQuery.data?.output?.actress_language_ja ?? false) ||
-		(configQuery.data?.metadata?.nfo?.actress_language_ja ?? false)
-	);
+	const { configQuery, firstNameOrder, japaneseNames } = createActressNamePrefs();
 
 	let sortOrder = $derived(actressSortOrder ?? configQuery.data?.output?.actress_sort_order);
 	const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -497,24 +493,12 @@
 		return '';
 	}
 
-	function sourceText(rawSource: string | undefined): string | null {
-		if (!rawSource) return null;
-		const source = rawSource.trim();
-		if (!source) return null;
-
-		const normalized = source.toLowerCase();
-		if (normalized === 'nfo') return m.common_source_via_nfo();
-		if (normalized === 'merged') return m.common_source_via_merged();
-		if (normalized === 'empty') return m.common_source_empty();
-		return m.common_source_via({ source });
-	}
-
 	function sourceForActress(actress: Actress): string | null {
 		if (!showFieldSources || !actressSources) return null;
 
 		const primaryKey = actressKey(actress);
 		const rawSource = primaryKey ? actressSources[primaryKey] : undefined;
-		if (rawSource) return sourceText(rawSource);
+		if (rawSource) return formatSourceLabel(rawSource);
 
 		const altKeys = [
 			`name:${normalizeName(actress.japanese_name)}`,
@@ -524,7 +508,7 @@
 
 		for (const key of altKeys) {
 			const altSource = actressSources[key];
-			if (altSource) return sourceText(altSource);
+			if (altSource) return formatSourceLabel(altSource);
 		}
 
 		return null;

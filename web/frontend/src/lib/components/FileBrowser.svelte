@@ -5,6 +5,7 @@
 	import { getErrorMessage } from '$lib/utils';
 	import { pruneStaleFileSelections } from '$lib/utils/file-selection';
 	import { buildPathUp, isRootPath } from '$lib/utils/path';
+	import { readJsonStorage, readStorage, writeJsonStorage, writeStorage } from '$lib/utils/storage';
 	import type { FileInfo, BrowseResponse } from '$lib/api/types';
 	import {
 		Folder,
@@ -97,16 +98,12 @@
 
 	function loadEntryFilter(): 'all' | 'files' | 'folders' {
 		if (!showEntryFilter) return 'all';
-		try {
-			const stored = localStorage.getItem(ENTRY_FILTER_STORAGE_KEY);
-			if (stored === 'files' || stored === 'folders') return stored;
-		} catch {}
-		return 'all';
+		const stored = readStorage(ENTRY_FILTER_STORAGE_KEY);
+		return stored === 'files' || stored === 'folders' ? stored : 'all';
 	}
 
 	$effect(() => {
-		if (!showEntryFilter) return;
-		try { localStorage.setItem(ENTRY_FILTER_STORAGE_KEY, entryFilter); } catch {}
+		if (showEntryFilter) writeStorage(ENTRY_FILTER_STORAGE_KEY, entryFilter);
 	});
 
 	let pathInputValue = $state(untrack(() => initialData?.current_path ?? initialPath));
@@ -131,30 +128,24 @@
 	let previewItem = $state<FileInfo | null>(null);
 
 	function loadViewMode(): ViewMode {
-		try {
-			const stored = localStorage.getItem(VIEW_STORAGE_KEY);
-			if (stored === 'list' || stored === 'columns' || (stored === 'grid' && !folderOnly)) return stored;
-		} catch {}
-		return 'list';
+		const stored = readStorage(VIEW_STORAGE_KEY);
+		return stored === 'list' || stored === 'columns' || (stored === 'grid' && !folderOnly) ? stored : 'list';
 	}
 
 	function loadTileSize(): number {
-		try {
-			const stored = Number(localStorage.getItem(TILE_STORAGE_KEY));
-			if (stored >= TILE_MIN && stored <= TILE_MAX) return stored;
-		} catch {}
-		return 144;
+		const stored = Number(readStorage(TILE_STORAGE_KEY));
+		return stored >= TILE_MIN && stored <= TILE_MAX ? stored : 144;
 	}
 
 	function setViewMode(mode: ViewMode) {
 		viewMode = mode;
 		previewItem = null;
-		try { localStorage.setItem(VIEW_STORAGE_KEY, mode); } catch {}
+		writeStorage(VIEW_STORAGE_KEY, mode);
 	}
 
 	function setTileSize(size: number) {
 		tileSize = size;
-		try { localStorage.setItem(TILE_STORAGE_KEY, String(size)); } catch {}
+		writeStorage(TILE_STORAGE_KEY, String(size));
 	}
 
 	$effect(() => {
@@ -184,25 +175,13 @@
 	let sortDirection = $state<SortDirection>('asc');
 
 	function loadSortFromStorage() {
-		try {
-			const stored = sessionStorage.getItem(SORT_STORAGE_KEY);
-			if (stored) {
-				const parsed = JSON.parse(stored);
-				if (parsed.field === 'name' || parsed.field === 'mod_time' || parsed.field === 'size') {
-					sortField = parsed.field;
-				}
-				if (parsed.direction === 'asc' || parsed.direction === 'desc') {
-					sortDirection = parsed.direction;
-				}
-			}
-		} catch {}
+		const parsed = readJsonStorage<{ field?: string; direction?: string }>(SORT_STORAGE_KEY, 'session');
+		if (!parsed) return;
+		if (parsed.field === 'name' || parsed.field === 'mod_time' || parsed.field === 'size') sortField = parsed.field;
+		if (parsed.direction === 'asc' || parsed.direction === 'desc') sortDirection = parsed.direction;
 	}
 
-	function saveSortToStorage() {
-		try {
-			sessionStorage.setItem(SORT_STORAGE_KEY, JSON.stringify({ field: sortField, direction: sortDirection }));
-		} catch {}
-	}
+	const saveSortToStorage = () => writeJsonStorage(SORT_STORAGE_KEY, { field: sortField, direction: sortDirection }, 'session');
 
 	loadSortFromStorage();
 

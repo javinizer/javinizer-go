@@ -164,6 +164,13 @@
 
 <svelte:window onkeydown={handleDetailKeydown} />
 
+{#snippet refreshBanner()}
+	<div role="status" aria-live="polite" class="flex items-center justify-between gap-4 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+		<span>{s.refreshError}</span>
+		<Button variant="outline" size="sm" onclick={s.retryLoad}>{m.review_retry_load()}</Button>
+	</div>
+{/snippet}
+
 <div class="w-full px-4 py-6 lg:px-6">
 	<div class="space-y-6">
 		{#if s.loading}
@@ -188,12 +195,9 @@
 				</div>
 			</Card>
 		{:else if s.job && !hasMovies && !hasFailed}
-			{#if s.refreshError}
-				<div role="status" aria-live="polite" class="flex items-center justify-between gap-4 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-					<span>{s.refreshError}</span>
-					<Button variant="outline" size="sm" onclick={s.retryLoad}>{m.review_retry_load()}</Button>
-				</div>
-			{/if}
+		{#if s.refreshError}
+			{@render refreshBanner()}
+		{/if}
 			<Card class="p-6">
 				<div class="text-center">
 					<p class="text-muted-foreground">{m.review_no_movies()}</p>
@@ -206,12 +210,9 @@
 				</div>
 			</Card>
 		{:else if s.job}
-			{#if s.refreshError}
-				<div role="status" aria-live="polite" class="flex items-center justify-between gap-4 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-					<span>{s.refreshError}</span>
-					<Button variant="outline" size="sm" onclick={s.retryLoad}>{m.review_retry_load()}</Button>
-				</div>
-			{/if}
+		{#if s.refreshError}
+			{@render refreshBanner()}
+		{/if}
 			<OrganizeStatusCard
 				organizeStatus={s.organizeStatus}
 				organizeProgress={s.organizeProgress}
@@ -229,50 +230,34 @@
 			/>
 			<div class="border-b border-border">
 				<nav class="flex gap-1" aria-label={m.review_tabs_aria()}>
-					<button
-						type="button"
-						role="tab"
-						id="movies-tab"
-						aria-selected={activeTab === 'movies'}
-						aria-controls="movies-panel"
-						onclick={() => (activeTab = 'movies')}
-						disabled={!hasMovies}
-						class="inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-medium transition-colors
-							{activeTab === 'movies'
-								? 'border-primary text-primary'
-								: 'border-transparent text-muted-foreground hover:border-border hover:text-foreground'}
-							{!hasMovies ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}"
-					>
-						<Film class="h-4 w-4" />
-						{m.review_tab_movies()}
-						{#if hasMovies}
-							<span class="rounded-full bg-muted px-2 py-0.5 text-xs font-normal">
-								{s.movieResults.length}
-							</span>
-						{/if}
-					</button>
-					<button
-						type="button"
-						role="tab"
-						id="failed-tab"
-						aria-selected={activeTab === 'failed'}
-						aria-controls="failed-panel"
-						onclick={() => (activeTab = 'failed')}
-						disabled={!hasFailed}
-						class="inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-medium transition-colors
-							{activeTab === 'failed'
-								? 'border-primary text-primary'
-								: 'border-transparent text-muted-foreground hover:border-border hover:text-foreground'}
-							{!hasFailed ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}"
-					>
-						<AlertTriangle class="h-4 w-4" />
-						{m.status_failed()}
-						{#if hasFailed}
-							<span class="rounded-full bg-destructive/10 text-destructive px-2 py-0.5 text-xs font-normal">
-								{s.failedResults.length}
-							</span>
-						{/if}
-					</button>
+					{#each ([
+						{ id: 'movies' as const, label: m.review_tab_movies(), count: s.movieResults.length, enabled: hasMovies, icon: Film, badgeCls: 'bg-muted' },
+						{ id: 'failed' as const, label: m.status_failed(), count: s.failedResults.length, enabled: hasFailed, icon: AlertTriangle, badgeCls: 'bg-destructive/10 text-destructive' },
+					]) as tab (tab.id)}
+						{@const Icon = tab.icon}
+						<button
+							type="button"
+							role="tab"
+							id="{tab.id}-tab"
+							aria-selected={activeTab === tab.id}
+							aria-controls="{tab.id}-panel"
+							onclick={() => (activeTab = tab.id)}
+							disabled={!tab.enabled}
+							class="inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-medium transition-colors
+								{activeTab === tab.id
+									? 'border-primary text-primary'
+									: 'border-transparent text-muted-foreground hover:border-border hover:text-foreground'}
+								{!tab.enabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}"
+						>
+							<Icon class="h-4 w-4" />
+							{tab.label}
+							{#if tab.enabled}
+								<span class="rounded-full {tab.badgeCls} px-2 py-0.5 text-xs font-normal">
+									{tab.count}
+								</span>
+							{/if}
+						</button>
+					{/each}
 				</nav>
 			</div>
 

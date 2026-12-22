@@ -3,6 +3,7 @@
 	import { fly } from 'svelte/transition';
 	import Card from '$lib/components/ui/Card.svelte';
 	import ActressRowActions from './ActressRowActions.svelte';
+	import ActressSelectCheckbox from './ActressSelectCheckbox.svelte';
 	import type { ActressViewProps } from './actress-view-props';
 	import * as m from '$lib/paraglide/messages';
 
@@ -36,14 +37,7 @@
 				{#each actresses as actress, index (`${actress.id ?? 'na'}-${index}`)}
 					<tr class="border-b last:border-b-0 {isSelected(actress) ? 'bg-primary/5' : ''}" in:fly|local={{ y: 6, duration: 170, delay: itemDelay(index), easing: quintOut }}>
 						<td class="px-3 py-2 text-muted-foreground">
-							<input
-								type="checkbox"
-								checked={isSelected(actress)}
-								disabled={!actress.id}
-								onchange={() => onToggleSelection(actress)}
-								aria-label={m.actresses_select_for_merge_aria()}
-								class="rounded border-input"
-							/>
+							<ActressSelectCheckbox {actress} checked={isSelected(actress)} onToggle={onToggleSelection} />
 						</td>
 						<td class="px-3 py-2 text-muted-foreground">{actress.id ?? '-'}</td>
 						<td class="px-3 py-2 font-medium max-w-44 truncate">{getDisplayName(actress)}</td>

@@ -6,8 +6,8 @@
 	import * as m from '$lib/paraglide/messages';
 	import FileIcon from './FileIcon.svelte';
 	import FileThumbnail from './FileThumbnail.svelte';
-	import SelectBox from './SelectBox.svelte';
-	import { ariaChecked, DIMMED, fileKind, formatFullDate, isVideoFile, selectionTone, type AncestorColumn, type ItemActions } from './file-browser-utils';
+	import ItemCheckButton from './ItemCheckButton.svelte';
+	import { DIMMED, fileKind, formatFullDate, isVideoFile, selectionTone, type AncestorColumn, type ItemActions } from './file-browser-utils';
 
 	interface Props {
 		ancestors: AncestorColumn[];
@@ -74,18 +74,12 @@
 	>
 		{#if actions.selectable}
 			{#if selectable}
-				<button
-					type="button"
-					role="checkbox"
-					aria-checked={ariaChecked(state)}
-					aria-busy={state === 'loading'}
-					aria-label={item.is_dir ? m.filebrowser_select_folder({ name: item.name }) : m.filebrowser_select_item({ name: item.name })}
-					title={item.is_dir ? m.filebrowser_select_folder_hint() : undefined}
+				<ItemCheckButton
+					{item}
+					{state}
 					onclick={(e) => actions.onToggle(item, e)}
-					class="group/check grid w-7 shrink-0 place-items-center rounded-l focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-				>
-					<SelectBox {state} />
-				</button>
+					class="w-7 shrink-0 rounded-l focus-visible:ring-inset"
+				/>
 			{:else}
 				<span class="w-7 shrink-0" aria-hidden="true"></span>
 			{/if}

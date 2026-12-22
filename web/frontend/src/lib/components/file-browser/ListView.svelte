@@ -5,9 +5,9 @@
 	import { ArrowUp, ArrowDown, ChevronRight } from 'lucide-svelte';
 	import * as m from '$lib/paraglide/messages';
 	import FileIcon from './FileIcon.svelte';
+	import ItemCheckButton from './ItemCheckButton.svelte';
 	import SelectBox from './SelectBox.svelte';
 	import {
-		ariaChecked,
 		DIMMED,
 		selectionTone,
 		fileKind,
@@ -104,18 +104,12 @@
 				>
 					{#if actions.selectable}
 						{#if actions.canSelect(item)}
-							<button
-								type="button"
-								role="checkbox"
-								aria-checked={ariaChecked(state)}
-								aria-busy={state === 'loading'}
-								aria-label={item.is_dir ? m.filebrowser_select_folder({ name: item.name }) : m.filebrowser_select_item({ name: item.name })}
-								title={item.is_dir ? m.filebrowser_select_folder_hint() : undefined}
+							<ItemCheckButton
+								{item}
+								{state}
 								onclick={(e) => actions.onToggle(item, e)}
-								class="group/check grid h-full min-h-10 place-items-center rounded-l-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-9"
-							>
-								<SelectBox {state} />
-							</button>
+								class="h-full min-h-10 rounded-l-md focus-visible:ring-inset sm:min-h-9"
+							/>
 						{:else}
 							<span></span>
 						{/if}

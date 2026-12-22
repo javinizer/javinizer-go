@@ -161,16 +161,25 @@ export function createReviewPosterCropStore(deps: ReviewPosterCropStoreDeps) {
 		refreshPosterCropMetrics();
 	}
 
-	function getLegacyPosterCropSourceURL(sourceURL: string): string | null {
-		if (!sourceURL.includes('-full.jpg')) return null;
+	const clearCropPreview = (message: string) => {
+		posterCropLoadError = message;
+		cropMetrics = null;
+		cropBox = null;
+	};
+
+	const posterSourceBaseURL = (suffix = '') => {
 		const currentMovie = deps.getCurrentMovie();
 		if (!currentMovie) return null;
-		const posterMovieId =
-			deps.getCurrentResult()?.movie?.id || deps.getCurrentResult()?.movie_id || currentMovie.id;
-		const fallbackURL = BaseClient.appendSessionParam(
-			`/api/v1/temp/posters/${deps.getJobId()}/${posterMovieId}.jpg`,
+		const currentResult = deps.getCurrentResult();
+		const posterMovieId = currentResult?.movie?.id || currentResult?.movie_id || currentMovie.id;
+		const base = BaseClient.appendSessionParam(
+			`/api/v1/temp/posters/${deps.getJobId()}/${posterMovieId}${suffix}.jpg`,
 		);
-		return `${fallbackURL}${fallbackURL.includes('?') ? '&' : '?'}v=${now()}`;
+		return `${base}${base.includes('?') ? '&' : '?'}v=${now()}`;
+	};
+
+	function getLegacyPosterCropSourceURL(sourceURL: string): string | null {
+		return sourceURL.includes('-full.jpg') ? posterSourceBaseURL() : null;
 	}
 
 	function handlePosterCropImageError() {
@@ -179,10 +188,7 @@ export function createReviewPosterCropStore(deps: ReviewPosterCropStoreDeps) {
 			cropSourceURL = fallbackURL;
 			return;
 		}
-
-		posterCropLoadError = 'Poster source is not available for manual cropping';
-		cropMetrics = null;
-		cropBox = null;
+		clearCropPreview('Poster source is not available for manual cropping');
 	}
 
 	function openPosterCropModal() {
@@ -192,22 +198,18 @@ export function createReviewPosterCropStore(deps: ReviewPosterCropStoreDeps) {
 		const currentResult = deps.getCurrentResult();
 		const effectiveSourceOf = (movie: { poster_url?: string; cover_url?: string }) =>
 			movie.poster_url || movie.cover_url || '';
-		const currentEffective = effectiveSourceOf(currentMovie);
-		const storedEffective = currentResult?.movie ? effectiveSourceOf(currentResult.movie) : '';
-		if (currentEffective !== storedEffective) {
+		if (
+			effectiveSourceOf(currentMovie) !==
+			(currentResult?.movie ? effectiveSourceOf(currentResult.movie) : '')
+		) {
 			cropSourceURL = '';
-			posterCropLoadError =
-				'Poster URL was changed but not applied. Apply it with "Poster from URL" first, then crop.';
-			cropMetrics = null;
-			cropBox = null;
+			clearCropPreview(
+				'Poster URL was changed but not applied. Apply it with "Poster from URL" first, then crop.',
+			);
 			showPosterCropModal = true;
 			return;
 		}
-		const posterMovieId = currentResult?.movie?.id || currentResult?.movie_id || currentMovie.id;
-		const sourceURL = BaseClient.appendSessionParam(
-			`/api/v1/temp/posters/${deps.getJobId()}/${posterMovieId}-full.jpg`,
-		);
-		const resolvedSourceURL = `${sourceURL}${sourceURL.includes('?') ? '&' : '?'}v=${now()}`;
+		const resolvedSourceURL = posterSourceBaseURL('-full')!;
 		discardPreparedCropAsset();
 		cropAssetPreparing = Boolean(deps.prepareCropAsset);
 		cropSourceURL = deps.prepareCropAsset

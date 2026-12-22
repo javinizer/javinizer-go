@@ -327,21 +327,15 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 		return value.replace(/[\r\n\x00-\x1F\x7F]/g, '');
 	}
 
-	function handleScraperUserAgentInput(e: Event) {
+	const setScraperHeader = (key: 'user_agent' | 'referer') => (e: Event) => {
 		const config = deps.getConfig();
 		if (!config) return;
-		if (!config.scrapers) config.scrapers = {};
-		const target = e.target as HTMLInputElement;
-		config.scrapers.user_agent = sanitizeHeaderValue(target.value);
-	}
+		config.scrapers ??= {};
+		config.scrapers[key] = sanitizeHeaderValue((e.target as HTMLInputElement).value);
+	};
 
-	function handleScraperRefererInput(e: Event) {
-		const config = deps.getConfig();
-		if (!config) return;
-		if (!config.scrapers) config.scrapers = {};
-		const target = e.target as HTMLInputElement;
-		config.scrapers.referer = sanitizeHeaderValue(target.value);
-	}
+	const handleScraperUserAgentInput = setScraperHeader('user_agent');
+	const handleScraperRefererInput = setScraperHeader('referer');
 
 	function updateEnabledFromScrapers() {
 		const config = deps.getConfig();

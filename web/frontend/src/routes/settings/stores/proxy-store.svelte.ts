@@ -124,11 +124,25 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 		return true;
 	}
 
+	const toTestResult = (
+		result: Awaited<ReturnType<typeof apiClient.testProxy>>,
+		snapshotTarget: unknown,
+		includeToken = true,
+	): TestResult => ({
+		success: result.success,
+		timestamp: Date.now(),
+		message: result.message,
+		configSnapshot: JSON.stringify(snapshotTarget),
+		...(includeToken
+			? { verificationToken: result.verification_token, tokenExpiresAt: result.token_expires_at }
+			: {}),
+	});
+
 	function buildVerificationTokenPayload(): Record<string, string> {
 		const tokens: Record<string, string> = {};
-		if (verificationTokens['global']) tokens['global'] = verificationTokens['global'];
-		if (verificationTokens['flaresolverr'])
-			tokens['flaresolverr'] = verificationTokens['flaresolverr'];
+		for (const key of ['global', 'flaresolverr'] as const) {
+			if (verificationTokens[key]) tokens[key] = verificationTokens[key];
+		}
 		return tokens;
 	}
 
@@ -156,26 +170,26 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 		return !isTestValid(result, undefined, TEST_VALIDITY_MS);
 	}
 
+	const deleteKey = <T extends Record<string, unknown>>(obj: T, key: string): T => {
+		const next = { ...obj };
+		delete next[key];
+		return next;
+	};
+
 	function invalidateProfileTest(profileName: string): void {
 		if (profileTestResults[profileName]) {
-			const next = { ...profileTestResults };
-			delete next[profileName];
-			profileTestResults = next;
+			profileTestResults = deleteKey(profileTestResults, profileName);
 		}
 	}
 
 	function invalidateGlobalProxyTest(): void {
 		globalProxyTestResult = null;
-		const next = { ...verificationTokens };
-		delete next['global'];
-		verificationTokens = next;
+		verificationTokens = deleteKey(verificationTokens, 'global');
 	}
 
 	function invalidateGlobalFlareSolverrTest(): void {
 		globalFlareSolverrTestResult = null;
-		const next = { ...verificationTokens };
-		delete next['flaresolverr'];
-		verificationTokens = next;
+		verificationTokens = deleteKey(verificationTokens, 'flaresolverr');
 	}
 
 	function getProxyProfileNames(): string[] {
@@ -378,22 +392,10 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 				testingProfile[profileName] = loading;
 			},
 			onResult: (result) => {
-				profileTestResults[profileName] = {
-					success: result.success,
-					timestamp: Date.now(),
-					message: result.message,
-					configSnapshot: JSON.stringify(profile),
-				};
+				profileTestResults[profileName] = toTestResult(result, profile, false);
 
 				if (globalProxyEnabled && (result.success || shouldUpdateGlobalProxy)) {
-					globalProxyTestResult = {
-						success: result.success,
-						timestamp: Date.now(),
-						message: result.message,
-						configSnapshot: JSON.stringify(config?.scrapers?.proxy),
-						verificationToken: result.verification_token,
-						tokenExpiresAt: result.token_expires_at,
-					};
+					globalProxyTestResult = toTestResult(result, config?.scrapers?.proxy);
 					setVerificationToken('global', result.verification_token, !result.success);
 				}
 			},
@@ -447,14 +449,7 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 					testingProxy = loading;
 				},
 				onResult: (result) => {
-					globalProxyTestResult = {
-						success: result.success,
-						timestamp: Date.now(),
-						message: result.message,
-						configSnapshot: JSON.stringify(proxyConfig),
-						verificationToken: result.verification_token,
-						tokenExpiresAt: result.token_expires_at,
-					};
+					globalProxyTestResult = toTestResult(result, proxyConfig);
 					setVerificationToken('global', result.verification_token, !result.success);
 				},
 				onError: () => {
@@ -501,14 +496,7 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 					testingFlareSolverr = loading;
 				},
 				onResult: (result) => {
-					globalFlareSolverrTestResult = {
-						success: result.success,
-						timestamp: Date.now(),
-						message: result.message,
-						configSnapshot: JSON.stringify(flaresolverrConfig),
-						verificationToken: result.verification_token,
-						tokenExpiresAt: result.token_expires_at,
-					};
+					globalFlareSolverrTestResult = toTestResult(result, flaresolverrConfig);
 					setVerificationToken('flaresolverr', result.verification_token, !result.success);
 				},
 				onError: () => {

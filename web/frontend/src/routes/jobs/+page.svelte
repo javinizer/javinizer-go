@@ -70,21 +70,15 @@
 		}
 	});
 
-	const cancelJobMutation = createMutation(() => ({
-		mutationFn: (id: string) => apiClient.cancelBatchJob(id),
-		onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['batch-jobs'] }); },
-		onError: (err: Error) => {
-			toastStore.error(err.message || m.common_unknown_error());
-		}
-	}));
+	const makeJobActionMutation = (action: (id: string) => Promise<unknown>) =>
+		createMutation(() => ({
+			mutationFn: action,
+			onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['batch-jobs'] }); },
+			onError: (err: Error) => { toastStore.error(err.message || m.common_unknown_error()); },
+		}));
 
-	const dismissJobMutation = createMutation(() => ({
-		mutationFn: (id: string) => apiClient.deleteBatchJob(id),
-		onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['batch-jobs'] }); },
-		onError: (err: Error) => {
-			toastStore.error(err.message || m.common_unknown_error());
-		}
-	}));
+	const cancelJobMutation = makeJobActionMutation((id) => apiClient.cancelBatchJob(id));
+	const dismissJobMutation = makeJobActionMutation((id) => apiClient.deleteBatchJob(id));
 
 	const revertBatchMutation = createMutation(() => ({
 		mutationFn: (targetJobId: string) => apiClient.revertBatchJob(targetJobId),
@@ -171,37 +165,42 @@
 		}
 	}
 
-	async function cleanHistory() {
+	async function runCleanup(
+		setBusy: (v: boolean) => void,
+		run: (days: number) => Promise<{ deleted: number }>,
+		successMsg: (args: { deleted: number; days: number }) => string,
+		failMsg: (args: { error: string }) => string,
+	) {
 		if (!olderThanDays || !Number.isFinite(olderThanDays) || olderThanDays < 1) {
 			toastStore.error(m.jobs_valid_days());
 			return;
 		}
-		isCleaningHistory = true;
+		setBusy(true);
 		try {
-			const result = await apiClient.deleteHistoryBulk({ older_than_days: olderThanDays });
-			toastStore.success(m.jobs_history_deleted({ deleted: result.deleted, days: olderThanDays }));
+			const result = await run(olderThanDays);
+			toastStore.success(successMsg({ deleted: result.deleted, days: olderThanDays }));
 		} catch (e) {
-			toastStore.error(m.jobs_history_clean_failed({ error: getErrorMessage(e, m.common_unknown_error()) }));
+			toastStore.error(failMsg({ error: getErrorMessage(e, m.common_unknown_error()) }));
 		} finally {
-			isCleaningHistory = false;
+			setBusy(false);
 		}
 	}
 
-	async function cleanEvents() {
-		if (!olderThanDays || !Number.isFinite(olderThanDays) || olderThanDays < 1) {
-			toastStore.error(m.jobs_valid_days());
-			return;
-		}
-		isCleaningEvents = true;
-		try {
-			const result = await apiClient.deleteEvents({ older_than_days: olderThanDays });
-			toastStore.success(m.jobs_events_deleted({ deleted: result.deleted, days: olderThanDays }));
-		} catch (e) {
-			toastStore.error(m.jobs_events_clean_failed({ error: getErrorMessage(e, m.common_unknown_error()) }));
-		} finally {
-			isCleaningEvents = false;
-		}
-	}
+	const cleanHistory = () =>
+		runCleanup(
+			(v) => (isCleaningHistory = v),
+			(days) => apiClient.deleteHistoryBulk({ older_than_days: days }),
+			m.jobs_history_deleted,
+			m.jobs_history_clean_failed,
+		);
+
+	const cleanEvents = () =>
+		runCleanup(
+			(v) => (isCleaningEvents = v),
+			(days) => apiClient.deleteEvents({ older_than_days: days }),
+			m.jobs_events_deleted,
+			m.jobs_events_clean_failed,
+		);
 
 	function openRevertModal(jobId: string, fileCount: number) {
 		revertTargetId = jobId;
@@ -391,6 +390,7 @@
 					{#each paginatedJobs as job, index (job.id)}
 						{@const statusConfig = getStatusConfig(job.status)}
 						{@const poster = getFirstPoster(job)}
+						{@const status = job.status.toLowerCase()}
 						<div
 							in:fly={{ y: 10, duration: 200, delay: Math.min(index * 30, 150) }}
 							class="group"
@@ -461,57 +461,39 @@
 									</div>
 
 									<div class="flex items-center gap-1.5 flex-shrink-0">
-										{#if job.status.toLowerCase() === 'running'}
+										{#if status === 'running'}
 											<Button variant="destructive" size="sm" onclick={() => cancelJobMutation.mutate(job.id)} disabled={cancelJobMutation.isPending}>
-													{m.common_cancel()}
+												{m.common_cancel()}
 											</Button>
 											<Button variant="default" size="sm" onclick={() => goto(`/review/${job.id}?return=source`)}>
-												<Eye class="h-4 w-4 mr-1" />
-													{m.jobs_view()}
-											</Button>
-										{:else if job.status.toLowerCase() === 'completed'}
-											{#if job.completed > 0}
-												<Button variant="default" size="sm" onclick={() => goto(`/review/${job.id}?return=source`)}>
-														{m.jobs_review_organize()}
-												</Button>
-											{/if}
-											{#if job.failed > 0}
-												<Button variant="outline" size="sm" class="min-w-[150px]" onclick={() => goto(`/review/${job.id}?tab=failed&return=source`)} title={m.jobs_view_failed_tooltip()}>
-													<Eye class="h-4 w-4 mr-1" />
-													{job.completed > 0 ? m.jobs_review_failed() : m.jobs_view_failed()}
-												</Button>
-											{/if}
-											<Button variant="ghost" size="sm" onclick={() => dismissJobMutation.mutate(job.id)} disabled={dismissJobMutation.isPending} title={m.common_dismiss()}>
-												<Trash2 class="h-4 w-4 text-muted-foreground" />
-											</Button>
-										{:else if job.status.toLowerCase() === 'organized'}
-											<Button variant="secondary" size="sm" onclick={() => goto(`/jobs/${job.id}`)}>
-												<ArrowRight class="h-4 w-4 mr-1" />
-													{m.jobs_view_details()}
-											</Button>
-											{#if config?.output?.allow_revert && getRevertableCount(job) > 0}
-											<Button
-												variant="destructive"
-												size="sm"
-												onclick={() => openRevertModal(job.id, getRevertableCount(job))}
-												disabled={revertBatchMutation.isPending}
-											>
-												<Undo2 class="h-4 w-4 mr-1" />
-													{m.common_revert()}
-											</Button>
-											{/if}
-											<Button variant="ghost" size="sm" onclick={() => dismissJobMutation.mutate(job.id)} disabled={dismissJobMutation.isPending} title={m.common_dismiss()}>
-												<Trash2 class="h-4 w-4 text-muted-foreground" />
-											</Button>
-										{:else if job.status.toLowerCase() === 'failed'}
-											<Button variant="outline" size="sm" class="min-w-[150px]" onclick={() => goto(`/review/${job.id}?tab=failed&return=source`)} title={m.jobs_view_failed_tooltip()}>
-												<Eye class="h-4 w-4 mr-1" />
-												{job.completed > 0 ? m.jobs_review() : m.jobs_view_failed()}
-											</Button>
-											<Button variant="ghost" size="sm" onclick={() => dismissJobMutation.mutate(job.id)} disabled={dismissJobMutation.isPending} title={m.common_dismiss()}>
-												<Trash2 class="h-4 w-4 text-muted-foreground" />
+												<Eye class="h-4 w-4 mr-1" />{m.jobs_view()}
 											</Button>
 										{:else}
+											{#if status === 'completed'}
+												{#if job.completed > 0}
+													<Button variant="default" size="sm" onclick={() => goto(`/review/${job.id}?return=source`)}>
+														{m.jobs_review_organize()}
+													</Button>
+												{/if}
+												{#if job.failed > 0}
+													<Button variant="outline" size="sm" class="min-w-[150px]" onclick={() => goto(`/review/${job.id}?tab=failed&return=source`)} title={m.jobs_view_failed_tooltip()}>
+														<Eye class="h-4 w-4 mr-1" />{job.completed > 0 ? m.jobs_review_failed() : m.jobs_view_failed()}
+													</Button>
+												{/if}
+											{:else if status === 'organized'}
+												<Button variant="secondary" size="sm" onclick={() => goto(`/jobs/${job.id}`)}>
+													<ArrowRight class="h-4 w-4 mr-1" />{m.jobs_view_details()}
+												</Button>
+												{#if config?.output?.allow_revert && getRevertableCount(job) > 0}
+													<Button variant="destructive" size="sm" onclick={() => openRevertModal(job.id, getRevertableCount(job))} disabled={revertBatchMutation.isPending}>
+														<Undo2 class="h-4 w-4 mr-1" />{m.common_revert()}
+													</Button>
+												{/if}
+											{:else if status === 'failed'}
+												<Button variant="outline" size="sm" class="min-w-[150px]" onclick={() => goto(`/review/${job.id}?tab=failed&return=source`)} title={m.jobs_view_failed_tooltip()}>
+													<Eye class="h-4 w-4 mr-1" />{job.completed > 0 ? m.jobs_review() : m.jobs_view_failed()}
+												</Button>
+											{/if}
 											<Button variant="ghost" size="sm" onclick={() => dismissJobMutation.mutate(job.id)} disabled={dismissJobMutation.isPending} title={m.common_dismiss()}>
 												<Trash2 class="h-4 w-4 text-muted-foreground" />
 											</Button>

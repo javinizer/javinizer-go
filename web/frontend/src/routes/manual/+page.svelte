@@ -78,36 +78,14 @@
 		return 'auto';
 	}
 
-	function badgeClass(input: string): string {
+	function badgeMeta(input: string): { cls: string; short: string; title: string } {
 		switch (classifyInput(input)) {
 			case 'manual-id':
-				return 'bg-primary/10 text-primary ring-1 ring-primary/20';
+				return { cls: 'bg-primary/10 text-primary ring-1 ring-primary/20', short: m.common_id(), title: m.manual_badge_id_title() };
 			case 'manual-url':
-				return 'bg-violet-500/10 text-violet-600 dark:text-violet-400 ring-1 ring-violet-500/25';
+				return { cls: 'bg-violet-500/10 text-violet-600 dark:text-violet-400 ring-1 ring-violet-500/25', short: m.manual_badge_url(), title: m.manual_badge_url_title() };
 			default:
-				return 'bg-muted text-muted-foreground';
-		}
-	}
-
-	function badgeShort(input: string): string {
-		switch (classifyInput(input)) {
-			case 'manual-id':
-				return m.common_id();
-			case 'manual-url':
-				return m.manual_badge_url();
-			default:
-				return m.manual_badge_auto();
-		}
-	}
-
-	function badgeTitle(input: string): string {
-		switch (classifyInput(input)) {
-			case 'manual-id':
-				return m.manual_badge_id_title();
-			case 'manual-url':
-				return m.manual_badge_url_title();
-			default:
-				return m.manual_badge_auto_title();
+				return { cls: 'bg-muted text-muted-foreground', short: m.manual_badge_auto(), title: m.manual_badge_auto_title() };
 		}
 	}
 
@@ -314,6 +292,7 @@
 						{#each rows as row, i (row.filePath)}
 							{@const parts = fileParts(row.filePath)}
 							{@const overridden = row.input.trim() !== ''}
+							{@const badge = badgeMeta(row.input)}
 							<li
 								class="row-in flex flex-col gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:border-primary/40 lg:flex-row lg:items-center"
 								style="--i: {i}"
@@ -346,10 +325,10 @@
 										bind:value={row.input}
 									/>
 									<span
-										class="shrink-0 self-stretch rounded-full px-2.5 py-1 text-xs font-medium leading-none flex items-center gap-1 {badgeClass(row.input)}"
+										class="shrink-0 self-stretch rounded-full px-2.5 py-1 text-xs font-medium leading-none flex items-center gap-1 {badge.cls}"
 										role="status"
 										aria-live="polite"
-										title={badgeTitle(row.input)}
+										title={badge.title}
 									>
 										{#if classifyKind(row.input) === 'id'}
 											<Hash class="h-3 w-3" aria-hidden="true" />
@@ -358,7 +337,7 @@
 										{:else}
 											<Sparkles class="h-3 w-3" aria-hidden="true" />
 										{/if}
-										{badgeShort(row.input)}
+										{badge.short}
 									</span>
 									<button
 										type="button"

@@ -24,19 +24,14 @@
 	import ActressNameSyncPanel from './components/ActressNameSyncPanel.svelte';
 	import { createActressNameSyncController } from './stores/actress-name-sync.svelte';
 	import * as m from '$lib/paraglide/messages';
-	import { createConfigQuery } from '$lib/query/queries';
+	import { createActressNamePrefs } from '$lib/utils/actress-prefs.svelte';
 
 	const store = createActressStore();
 	onMount(store.hydrateSortPreferences);
 	const queryClient = useQueryClient();
 	const nameSync = createActressNameSyncController({ changed: () => { void queryClient.invalidateQueries({ queryKey: ['actresses'] }); } });
 	onDestroy(() => nameSync.close());
-	const configQuery = createConfigQuery();
-	let firstNameOrder = $derived(configQuery.data?.output?.first_name_order ?? false);
-	let japaneseNames = $derived(
-		(configQuery.data?.output?.actress_language_ja ?? false) ||
-		(configQuery.data?.metadata?.nfo?.actress_language_ja ?? false)
-	);
+	const { firstNameOrder, japaneseNames } = createActressNamePrefs();
 	let importFile = $state<HTMLInputElement | null>(null);
 
 	const exportMutation = createMutation(() => ({
