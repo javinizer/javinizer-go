@@ -58,11 +58,7 @@ func (r *Reverter) restoreResidentDirectory(ctx context.Context, op *models.Batc
 	}
 	scratch := filepath.Join(filepath.Dir(source), ".javinizer-directory-"+rand.Text())
 	release := fsutil.SharedJournalLocks().Acquire(strconv.Itoa(int(op.ID)))
-	err = r.batchFileOpRepo.UpdateJournalInTx(ctx, op.ID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		ledger, err := models.ParseGeneratedFiles(current.GeneratedFiles)
-		if err != nil {
-			return ledger, false, err
-		}
+	err = updateParsedJournal(ctx, r.batchFileOpRepo, op.ID, func(_ *models.BatchFileOperation, ledger models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		if ledger.DirectoryMove == nil {
 			return ledger, false, fmt.Errorf("directory recovery journal disappeared")
 		}
@@ -117,11 +113,7 @@ func remapResidentDirectoryPath(move *models.DirectoryMove, path string) string 
 	return path
 }
 
-func remapResidentDirectoryLedger(ledger *models.GeneratedFilesJSON) {
-	if ledger.DirectoryMove == nil {
-		return
-	}
-	remap := func(path string) string { return remapResidentDirectoryPath(ledger.DirectoryMove, path) }
+func remapLedgerPaths(ledger *models.GeneratedFilesJSON, remap func(string) string, includeProof bool) {
 	for i := range ledger.Delete {
 		ledger.Delete[i] = remap(ledger.Delete[i])
 	}
@@ -131,10 +123,17 @@ func remapResidentDirectoryLedger(ledger *models.GeneratedFilesJSON) {
 	for i := range ledger.MoveBack {
 		ledger.MoveBack[i].OriginalPath = remap(ledger.MoveBack[i].OriginalPath)
 		ledger.MoveBack[i].NewPath = remap(ledger.MoveBack[i].NewPath)
-		if ledger.MoveBack[i].Proof != nil {
+		if includeProof && ledger.MoveBack[i].Proof != nil {
 			ledger.MoveBack[i].Proof.Path = remap(ledger.MoveBack[i].Proof.Path)
 		}
 	}
+}
+
+func remapResidentDirectoryLedger(ledger *models.GeneratedFilesJSON) {
+	if ledger.DirectoryMove == nil {
+		return
+	}
+	remapLedgerPaths(ledger, func(path string) string { return remapResidentDirectoryPath(ledger.DirectoryMove, path) }, true)
 }
 
 func residentCleanupAliasBoundary(fs afero.Fs, dir, stop string) string {

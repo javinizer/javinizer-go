@@ -64,69 +64,42 @@ func copyBackupToDestNoReplace(fsys afero.Fs, backup, dest string) error {
 }
 
 func copyBackupToDestPublish(fsys afero.Fs, backup, dest string, publish func(afero.Fs, string, string) error, noReplace bool, armedFacts *models.ReplacementBackupFacts) (rollbackCopyFacts, error) {
-	src, sourceInfo, openedInfo, err := fsutil.OpenVerifiedRegularFile(fsutil.OpenVerifiedRegularFileSpec{
-		FS:                  fsys,
-		Path:                backup,
-		OpenFn:              restoreOpenReplacementSource,
-		RecheckSymlinkOnErr: true,
-		KindLabel:           "backup",
-		OpenErrPrefix:       "open backup",
-		StatErrPrefix:       "stat opened backup",
-		Refuse:              refuseRestoreSource,
-	})
-	if err != nil {
-		return rollbackCopyFacts{}, err
+	spec := fsutil.VerifiedBackupCopySpec{
+		Open: fsutil.OpenVerifiedRegularFileSpec{
+			FS: fsys, Path: backup, OpenFn: restoreOpenReplacementSource, RecheckSymlinkOnErr: true,
+			KindLabel: "backup", OpenErrPrefix: "open backup", StatErrPrefix: "stat opened backup", Refuse: refuseRestoreSource,
+		},
+		Stream: fsutil.StreamVerifiedStagedSpec{
+			Dest: dest, Suffix: ".dlrstr", NextOrdinal: func() uint64 { return restoreCopyOrdinal.Add(1) },
+			BufferSize: 256 * 1024, ComputeSHA256: true, RestoreOwnershipFn: restoreStagingOwnershipFn,
+			Publish: publish, NoReplace: noReplace, PublishBoundInfoFn: rollbackPublishStagedBoundInfoFn, AcceptCompletedWithInfo: true,
+			Labels: fsutil.StagedStreamErrorLabels{
+				StageOpen: "stage rollback", Copy: "copy rollback", Identity: "stage rollback identity",
+				Times: "stage rollback times", Close: "close rollback", Swap: "swap rollback", LogPrefix: "downloader: rollback ",
+			},
+		},
 	}
-	defer func() { _ = src.Close() }()
-
 	if armedFacts != nil && armedFacts.ModUnix != 0 {
-		if openedInfo.Size() != armedFacts.Size || openedInfo.ModTime().Unix() != armedFacts.ModUnix {
-			return rollbackCopyFacts{}, fmt.Errorf("rollback backup %s no longer names the armed set-aside (identity mismatch — armed %d bytes @ %d, found %d bytes @ %d); foreign bytes preserved, dest untouched: %w", backup, armedFacts.Size, armedFacts.ModUnix, openedInfo.Size(), openedInfo.ModTime().Unix(), fsutil.ErrTakeAsideForeign)
+		spec.CheckInfo = func(openedInfo os.FileInfo) error {
+			if openedInfo.Size() != armedFacts.Size || openedInfo.ModTime().Unix() != armedFacts.ModUnix {
+				return fmt.Errorf("rollback backup %s no longer names the armed set-aside (identity mismatch — armed %d bytes @ %d, found %d bytes @ %d); foreign bytes preserved, dest untouched: %w", backup, armedFacts.Size, armedFacts.ModUnix, openedInfo.Size(), openedInfo.ModTime().Unix(), fsutil.ErrTakeAsideForeign)
+			}
+			return nil
 		}
 	}
-	facts := rollbackCopyFacts{copied: sourceInfo}
-
-	var verifySHA func(string) error
 	if armedFacts != nil && armedFacts.SHA256 != "" {
-		verifySHA = func(streamed string) error {
+		spec.Stream.VerifySHA256 = func(streamed string) error {
 			if streamed != armedFacts.SHA256 {
 				return fmt.Errorf("rollback backup %s sha256 mismatch — armed %s, streamed %s; foreign bytes preserved, dest untouched: %w", backup, armedFacts.SHA256, streamed, fsutil.ErrTakeAsideForeign)
 			}
 			return nil
 		}
 	}
-
-	published, _, err := fsutil.StreamVerifiedStaged(fsutil.StreamVerifiedStagedSpec{
-		FS:                      fsys,
-		Src:                     src,
-		Dest:                    dest,
-		Suffix:                  ".dlrstr",
-		Mode:                    openedInfo.Mode().Perm(),
-		NextOrdinal:             func() uint64 { return restoreCopyOrdinal.Add(1) },
-		BufferSize:              256 * 1024,
-		ComputeSHA256:           true,
-		VerifySHA256:            verifySHA,
-		ApplyMetadataFrom:       openedInfo,
-		RestoreOwnershipFn:      restoreStagingOwnershipFn,
-		Publish:                 publish,
-		NoReplace:               noReplace,
-		PublishBoundInfoFn:      rollbackPublishStagedBoundInfoFn,
-		AcceptCompletedWithInfo: true,
-		Labels: fsutil.StagedStreamErrorLabels{
-			StageOpen: "stage rollback",
-			Copy:      "copy rollback",
-			Identity:  "stage rollback identity",
-			Times:     "stage rollback times",
-			Close:     "close rollback",
-			Swap:      "swap rollback",
-			LogPrefix: "downloader: rollback ",
-		},
-	})
+	sourceInfo, published, _, err := fsutil.OpenAndStreamVerifiedBackup(spec)
 	if err != nil {
 		return rollbackCopyFacts{}, err
 	}
-	facts.restored = installedIdentityFromFileInfo(published)
-	return facts, nil
+	return rollbackCopyFacts{copied: sourceInfo, restored: installedIdentityFromFileInfo(published)}, nil
 }
 
 func rearmReplacementBackup(fsys afero.Fs, dest, backup string) error {
@@ -267,16 +240,10 @@ func destStillHoldsInstalledObject(fsys afero.Fs, destPath string, id installedD
 		return false
 	}
 	info, err := lstatBackupCandidate(fsys, destPath)
-	if err != nil || info == nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+	if err != nil {
 		return false
 	}
-	if id.hasDevIno {
-		dev, ino, ok := restoreSourceIdentity(info)
-		if ok && (dev != id.dev || ino != id.ino) {
-			return false
-		}
-	}
-	return info.Size() == id.size && info.ModTime().Equal(id.modTime)
+	return identityInfoMatchesRecord(info, id)
 }
 
 func overwriteBackupPath(destPath, opID string) string {
@@ -300,44 +267,22 @@ func claimOverwriteBackupPath(fsys afero.Fs, destPath, opID string) (string, os.
 		} else if !os.IsNotExist(err) {
 			return "", nil, fmt.Errorf("inspect backup candidate %s: %w", candidate, err)
 		}
-		reservation, reserveErr := fsys.OpenFile(candidate, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		switch {
-		case reserveErr == nil:
-			info, statErr := reservation.Stat()
-			if statErr != nil {
-				_ = reservation.Close()
-				logging.Warnf("downloader: backup reservation %s left in place — its identity could not be proven (%v); manual cleanup advised", candidate, statErr)
-				return "", nil, fmt.Errorf("stat backup reservation %s: %w", candidate, statErr)
-			}
-			if err := reservation.Close(); err != nil {
-				releaseClaimedReservation(fsys, candidate, info)
-				return "", nil, fmt.Errorf("close backup reservation %s: %w", candidate, err)
-			}
-			fsutil.SetHiddenAttribute(fsys, candidate)
-			return candidate, info, nil
-		case os.IsExist(reserveErr):
+		info, existed, err := fsutil.ClaimPlaceholderFile(fsys, candidate, "backup", "backup candidate", "downloader: ", true, func(info os.FileInfo) {
+			releaseClaimedReservation(fsys, candidate, info)
+		})
+		if existed {
 			continue
-		default:
-			return "", nil, fmt.Errorf("reserve backup candidate %s: %w", candidate, reserveErr)
 		}
+		if err != nil {
+			return "", nil, err
+		}
+		return candidate, info, nil
 	}
 	return "", nil, fmt.Errorf("backup names exhausted for %s after %d attempts", destPath, backupNameClaimTries)
 }
 
 func overwriteBackupReservationStillOurs(fsys afero.Fs, backupPath string, claim os.FileInfo) error {
-	cur, err := lstatBackupCandidate(fsys, backupPath)
-	switch {
-	case err != nil:
-		return fmt.Errorf("inspect backup reservation %s before the move: %w", backupPath, err)
-	case cur == nil || cur.Mode()&os.ModeSymlink != 0 || !cur.Mode().IsRegular() || cur.Size() != 0 || !cur.ModTime().Equal(claim.ModTime()):
-		return fmt.Errorf("backup reservation %s no longer names the claimed empty placeholder (foreign reservation swap) — foreign bytes preserved: %w", backupPath, fsutil.ErrPublishCollision)
-	}
-	if claimDev, claimIno, claimOK := restoreSourceIdentity(claim); claimOK {
-		if curDev, curIno, curOK := restoreSourceIdentity(cur); curOK && (claimDev != curDev || claimIno != curIno) {
-			return fmt.Errorf("backup reservation %s no longer names the claimed placeholder (dev/inode mismatch) — foreign bytes preserved: %w", backupPath, fsutil.ErrPublishCollision)
-		}
-	}
-	return nil
+	return fsutil.CheckPlaceholderReservation(fsys, backupPath, claim, "backup", backupPath)
 }
 
 type stagedInstallProvenance struct {
@@ -429,22 +374,26 @@ func bindCandidateProvenance(fsys afero.Fs, candidate string, producer installed
 		}
 		return provenance, nil
 	}
+	keepHandle := false
+	defer func() {
+		if !keepHandle {
+			_ = handle.Close()
+		}
+	}()
 	info, serr := handle.Stat()
 	if serr != nil {
-		_ = handle.Close()
 		if !provenance.identity.known {
 			return stagedInstallProvenance{}, fmt.Errorf("candidate %s could not be proven for publish (path Lstat failed AND no-follow handle fstat failed: %v) — refusing to publish by pathname alone: %w", candidate, serr, errCandidateProvenanceUnprobeable)
 		}
-		return provenance, nil //nolint:nilerr // identity known from Lstat; no handle available
+		return provenance, nil
 	}
 	if provenance.identity.known && !identityInfoMatchesRecord(info, provenance.identity) {
-		_ = handle.Close()
 		return stagedInstallProvenance{}, fmt.Errorf("candidate %s no longer names the Lstat-verified object at the no-follow open (fd fstat ≠ 1st snapshot; foreign substitution mid-window) — substitute preserved byte-intact, nothing installed: %w", candidate, errStagedInputSubstituted)
 	}
 	if producer.known && !identityInfoMatchesRecord(info, producer) {
-		_ = handle.Close()
 		return stagedInstallProvenance{}, fmt.Errorf("candidate %s no longer names the producer-written object at the install-time bind (fd fstat ≠ producer record — foreign substitution between the producer write and the bind) — substitute preserved byte-intact, nothing installed: %w", candidate, errStagedInputSubstituted)
 	}
+	keepHandle = true
 	provenance.identity = installedIdentityFromFileInfo(info)
 	provenance.handle = handle
 	return provenance, nil
@@ -473,6 +422,68 @@ func classifyStagedInput(fsys afero.Fs, stagedPath string, provenance installedD
 		return stagedInputMismatch
 	}
 	return stagedInputMatch
+}
+
+func claimVerifiedOverwriteBackupPath(fsys afero.Fs, destPath, opID string, logDisplaced bool) (string, os.FileInfo, error) {
+	var claimErr error
+	for attempt := 0; attempt < backupNameClaimTries; attempt++ {
+		candidate, reservation, err := claimOverwriteBackupPath(fsys, destPath, opID)
+		if err != nil {
+			return "", nil, err
+		}
+		if verErr := overwriteBackupReservationStillOurs(fsys, candidate, reservation); verErr != nil {
+			if logDisplaced {
+				logging.Warnf("downloader: backup reservation for %s was displaced between claim and move (%v) — climbing to a fresh backup name; the foreign occupant is never touched", destPath, verErr)
+			}
+			claimErr = verErr
+			continue
+		}
+		return candidate, reservation, nil
+	}
+	return "", nil, claimErr
+}
+
+func bindProvenanceForPublish(fsys afero.Fs, stagedPath string, provenanceID installedDestIdentity, boundHandle *afero.File) (afero.File, error) {
+	if *boundHandle != nil {
+		h := *boundHandle
+		*boundHandle = nil
+		return h, nil
+	}
+	return bindStagedProvenanceHandle(fsys, stagedPath, provenanceID)
+}
+
+func formatRestoreAsideFailure(fsys afero.Fs, destPath, backupPath, opPrefix string, cause error, refusedNote string) error {
+	restored, rErr := restoreAsideBackup(fsys, destPath, backupPath)
+	if rErr != nil {
+		return fmt.Errorf("%s: %w (AND backup restore failed: %v — bytes remain at %s)", opPrefix, cause, rErr, backupPath)
+	}
+	if !restored {
+		return fmt.Errorf("%s: %w (rollback restore refused — destination occupied or no-replace unsupported; %s)", opPrefix, cause, refusedNote)
+	}
+	return nil
+}
+
+func publishStagedWithProvenance(fsys afero.Fs, stagedPath, destPath string, provenanceID installedDestIdentity, boundHandle *afero.File, publish func(afero.Fs, string, string) error, tolerateCompleted bool) (installedDestIdentity, error) {
+	publishHandle, bindErr := bindProvenanceForPublish(fsys, stagedPath, provenanceID, boundHandle)
+	if bindErr != nil {
+		return installedDestIdentity{}, bindErr
+	}
+	published, pubErr := publishStagedInstall(fsys, stagedPath, destPath, publishHandle, publish)
+	if subErr := stagedPublishVerdict(pubErr); subErr != nil {
+		return installedDestIdentity{}, subErr
+	}
+	var id installedDestIdentity
+	if pubErr == nil || (fsutil.PublishCompleted(pubErr) && published != nil) {
+		if published != nil {
+			id = installedIdentityFromFileInfo(published)
+		} else {
+			id = captureInstalledDestIdentity(fsys, destPath)
+		}
+		if tolerateCompleted {
+			return id, nil
+		}
+	}
+	return id, pubErr
 }
 
 func (d *Downloader) installOverwriting(ctx context.Context, stagedPath, destPath string, ledger downloadLedger, provenance ...stagedInstallProvenance) (bool, bool, error) {
@@ -522,26 +533,10 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 		}
 		var pubErr error
 		if provenanceID.known {
-			publishHandle := boundHandle
-			if publishHandle == nil {
-				var bindErr error
-				publishHandle, bindErr = bindStagedProvenanceHandle(d.fs, stagedPath, provenanceID)
-				if bindErr != nil {
-					return false, false, bindErr
-				}
-			}
-			boundHandle = nil
-			var published os.FileInfo
-			published, pubErr = publishStagedInstall(d.fs, stagedPath, destPath, publishHandle, fsutil.PublishNoReplace)
-			if subErr := stagedPublishVerdict(pubErr); subErr != nil {
-				return false, false, subErr
-			}
-			if installedOut != nil && (pubErr == nil || (fsutil.PublishCompleted(pubErr) && published != nil)) {
-				if published != nil {
-					*installedOut = installedIdentityFromFileInfo(published)
-				} else {
-					*installedOut = captureInstalledDestIdentity(d.fs, destPath)
-				}
+			var installed installedDestIdentity
+			installed, pubErr = publishStagedWithProvenance(d.fs, stagedPath, destPath, provenanceID, &boundHandle, fsutil.PublishNoReplace, false)
+			if installedOut != nil && installed.known {
+				*installedOut = installed
 			}
 		} else {
 			pubErr = fsutil.PublishNoReplace(d.fs, stagedPath, destPath)
@@ -562,42 +557,23 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 		return false, false, fmt.Errorf("failed to stat destination %s: filesystem returned no file information", destPath)
 	}
 
-	if info.Mode()&os.ModeSymlink != 0 {
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
 		logging.Warnf("downloader: overwrite of %s refused — destination is a symlink; keeping the link intact", destPath)
 		return true, true, nil
-	}
-	if info.IsDir() {
+	case info.IsDir():
 		logging.Warnf("downloader: overwrite of %s refused — destination is a directory; keeping it intact", destPath)
 		return true, true, nil
-	}
-	if !info.Mode().IsRegular() {
+	case !info.Mode().IsRegular():
 		logging.Warnf("downloader: overwrite of %s refused — destination is not a regular file (mode %s); keeping it intact", destPath, info.Mode())
 		return true, true, nil
-	}
-
-	if !ledger.armed() {
+	case !ledger.armed():
 		logging.Warnf("downloader: overwrite of %s refused — no revert-ledger operation recorded; keeping existing bytes", destPath)
 		return true, true, nil
 	}
 
-	var backupPath string
-	var backupClaim os.FileInfo
-	var claimErr error
-	for attempt := 0; attempt < backupNameClaimTries && backupPath == ""; attempt++ {
-		candidate, reservation, err := claimOverwriteBackupPath(d.fs, destPath, ledger.opID)
-		if err != nil {
-			claimErr = err
-			break
-		}
-		if verErr := overwriteBackupReservationStillOurs(d.fs, candidate, reservation); verErr != nil {
-			logging.Warnf("downloader: backup reservation for %s was displaced between claim and move (%v) — climbing to a fresh backup name; the foreign occupant is never touched", destPath, verErr)
-			claimErr = verErr
-			continue
-		}
-		backupPath = candidate
-		backupClaim = reservation
-	}
-	if backupPath == "" {
+	backupPath, backupClaim, claimErr := claimVerifiedOverwriteBackupPath(d.fs, destPath, ledger.opID, true)
+	if claimErr != nil {
 		return false, true, fmt.Errorf("failed to claim backup path for %s: %w", destPath, claimErr)
 	}
 	if err := handoffToReservedBackup(d.fs, destPath, backupPath, backupClaim); err != nil {
@@ -613,12 +589,8 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 		armErr = ledger.recorder.RecordReplacement(ctx, ledger.opID, destPath, backupPath, facts)
 	}
 	if armErr != nil {
-		restored, rErr := restoreAsideBackup(d.fs, destPath, backupPath)
-		if rErr != nil {
-			return false, true, fmt.Errorf("revert-ledger record failed: %w (AND backup restore failed: %v — bytes remain at %s)", armErr, rErr, backupPath)
-		}
-		if !restored {
-			return false, true, fmt.Errorf("revert-ledger record failed for %s: %w (rollback restore refused — destination occupied or no-replace unsupported; backup retained at %s with no journal entry)", destPath, armErr, backupPath)
+		if err := formatRestoreAsideFailure(d.fs, destPath, backupPath, fmt.Sprintf("revert-ledger record failed for %s", destPath), armErr, fmt.Sprintf("backup retained at %s with no journal entry", backupPath)); err != nil {
+			return false, true, err
 		}
 		return false, true, fmt.Errorf("revert-ledger record failed for %s: %w", destPath, armErr)
 	}
@@ -628,30 +600,7 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 	case classifyStagedInput(d.fs, stagedPath, provenanceID) == stagedInputMismatch:
 		replaceErr = fmt.Errorf("staged install input %s no longer names the validated download object before replace of %s (foreign substitution after validation) — substitute preserved: %w", stagedPath, destPath, errStagedInputSubstituted)
 	case provenanceID.known:
-		bindHandle := boundHandle
-		if bindHandle == nil {
-			var bindErr error
-			bindHandle, bindErr = bindStagedProvenanceHandle(d.fs, stagedPath, provenanceID)
-			if bindErr != nil {
-				replaceErr = bindErr
-			}
-		}
-		if replaceErr == nil {
-			boundHandle = nil
-			published, pubErr := publishStagedInstall(d.fs, stagedPath, destPath, bindHandle, fsutil.ReplaceFile)
-			if pubErr == nil {
-				installedIdentity = installedIdentityFromFileInfo(published)
-				if published == nil {
-					installedIdentity = captureInstalledDestIdentity(d.fs, destPath)
-				}
-			} else if subErr := stagedPublishVerdict(pubErr); subErr != nil {
-				replaceErr = subErr
-			} else if fsutil.PublishCompleted(pubErr) && published != nil {
-				installedIdentity = installedIdentityFromFileInfo(published)
-			} else {
-				replaceErr = pubErr
-			}
-		}
+		installedIdentity, replaceErr = publishStagedWithProvenance(d.fs, stagedPath, destPath, provenanceID, &boundHandle, fsutil.ReplaceFile, true)
 	default:
 		installedIdentity = captureInstalledDestIdentity(d.fs, stagedPath)
 		replaceErr = fsutil.ReplaceFile(d.fs, stagedPath, destPath)
@@ -660,12 +609,8 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 		replaceErr = fmt.Errorf("post-publish identity break — destination %s does not name the staged install object: %w", destPath, fsutil.ErrPublishStagedIdentityBreak)
 	}
 	if replaceErr != nil {
-		restored, rErr := restoreAsideBackup(d.fs, destPath, backupPath)
-		if rErr != nil {
-			return false, true, fmt.Errorf("failed to replace %s: %w (AND backup restore failed: %v — bytes remain at %s)", destPath, replaceErr, rErr, backupPath)
-		}
-		if !restored {
-			return false, true, fmt.Errorf("failed to replace %s: %w (rollback restore refused — destination occupied or no-replace unsupported; journal entry stays armed against the retained backup %s)", destPath, replaceErr, backupPath)
+		if err := formatRestoreAsideFailure(d.fs, destPath, backupPath, fmt.Sprintf("failed to replace %s", destPath), replaceErr, fmt.Sprintf("journal entry stays armed against the retained backup %s", backupPath)); err != nil {
+			return false, true, err
 		}
 		if relErr := ledger.recorder.ReleaseReplacement(ctx, ledger.opID, destPath, backupPath); relErr != nil {
 			logging.Warnf("downloader: release of rolled-back journal entry failed for %s: %v (destination is correct); re-arming backup", destPath, relErr)

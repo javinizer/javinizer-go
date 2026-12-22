@@ -74,11 +74,7 @@ func (s *ReplacementSweeper) CleanupSuccessfulOperation(ctx context.Context, id 
 }
 
 func (s *ReplacementSweeper) markSuccessfulCleanupPending(ctx context.Context, id uint, entry models.ReplacementEntry) error {
-	return s.repo.UpdateJournalInTx(ctx, id, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		ledger, err := models.ParseGeneratedFiles(current.GeneratedFiles)
-		if err != nil {
-			return models.GeneratedFilesJSON{}, false, err
-		}
+	return updateParsedJournal(ctx, s.repo, id, func(current *models.BatchFileOperation, ledger models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		if !successfulCleanupEligible(current, ledger) {
 			return ledger, false, fmt.Errorf("operation %d is not eligible for successful backup cleanup", id)
 		}

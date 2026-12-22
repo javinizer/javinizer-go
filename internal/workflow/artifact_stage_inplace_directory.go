@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/fsutil"
@@ -35,7 +34,9 @@ func (s *artifactStage) relocateInPlaceDirectory(ctx context.Context, o *applyOr
 	if o.organizer == nil {
 		return fmt.Errorf("in-place directory publication requires an organizer")
 	}
-	plan, err := o.organizer.PlanOrganize(ctx, organizer.OrganizeCmd{Match: s.original.Match, Movie: s.original.Movie, DestDir: s.finalRoot, ForceUpdate: s.original.Organize.ForceUpdate, MoveFiles: true, OperationMode: s.original.OperationMode, ForceRenameFile: s.original.Organize.ForceRenameFile})
+	dirCmd := s.original.toOrganizeCmd(s.original.Match, s.original.Movie, s.finalRoot)
+	dirCmd.MoveFiles, dirCmd.LinkMode = true, ""
+	plan, err := o.organizer.PlanOrganize(ctx, dirCmd)
 	if err != nil {
 		return fmt.Errorf("plan in-place directory publication: %w", err)
 	}
@@ -191,8 +192,8 @@ func artifactDirectoryPath(oldDir, newDir, path string) string {
 	if path == "" {
 		return ""
 	}
-	rel, err := filepath.Rel(oldDir, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	rel, ok := relWithinRoot(oldDir, path)
+	if !ok {
 		return path
 	}
 	return filepath.Join(newDir, rel)

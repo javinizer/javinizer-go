@@ -54,11 +54,7 @@ func (id artifactSourceIdentity) matches(fs afero.Fs, path string, info os.FileI
 }
 
 func lstatArtifactSource(fs afero.Fs, path string) (os.FileInfo, error) {
-	if lst, ok := fs.(afero.Lstater); ok {
-		info, _, err := lst.LstatIfPossible(path)
-		return info, err
-	}
-	return fs.Stat(path)
+	return fsutil.LstatIfPossible(fs, path)
 }
 
 func (s *artifactStage) revalidateAdmittedSource(path string, admitted artifactSourceIdentity) error {

@@ -82,57 +82,71 @@ var (
 	caseProbeRandReader     io.Reader = cryptorand.Reader
 )
 
-// ResetCaseSensitivityCache clears the cached case-sensitivity probes and in-flight slots (primarily for tests).
-func ResetCaseSensitivityCache() {
-	caseSensitivityCacheMu.Lock()
-	caseSensitivityCache = make(map[string]bool)
-	caseSensitivityInflight = make(map[string]*probeFlight)
-	caseSensitivityCacheMu.Unlock()
+func resetProbeCache(mu *sync.Mutex, cache *map[string]bool, inflight *map[string]*probeFlight) {
+	mu.Lock()
+	*cache = make(map[string]bool)
+	*inflight = make(map[string]*probeFlight)
+	mu.Unlock()
 }
 
-// IsCaseSensitiveRoot reports the cached case behavior for root using a single-flight probe per root with no mutex-held IO.
-func IsCaseSensitiveRoot(root string) bool {
+func singleFlightProbe(mu *sync.Mutex, cache map[string]bool, inflight map[string]*probeFlight, root string, probe caseSensitivityProbe, nilDefault, errDefault bool) bool {
 	root = cleanProbeRoot(root)
-	caseSensitivityCacheMu.Lock()
-	if result, ok := caseSensitivityCache[root]; ok {
-		caseSensitivityCacheMu.Unlock()
+	mu.Lock()
+	if result, ok := cache[root]; ok {
+		mu.Unlock()
 		return result
 	}
-	if flight, ok := caseSensitivityInflight[root]; ok {
-		caseSensitivityCacheMu.Unlock()
+	if flight, ok := inflight[root]; ok {
+		mu.Unlock()
 		<-flight.done
 		return flight.result
 	}
 	flight := &probeFlight{done: make(chan struct{})}
-	caseSensitivityInflight[root] = flight
-	caseSensitivityCacheMu.Unlock()
+	inflight[root] = flight
+	mu.Unlock()
 
-	probe := CaseSensitiveProbe
-	result := false
+	result := errDefault
 	definitive := false
 	if probe == nil {
-		result = false
+		result = nilDefault
 		definitive = true
-	} else if probed, err := probe(root); err != nil {
-		result = true
-	} else {
+	} else if probed, err := probe(root); err == nil {
 		result = probed
 		definitive = true
 	}
 
-	caseSensitivityCacheMu.Lock()
-	defer caseSensitivityCacheMu.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
 	if definitive {
-		if _, ok := caseSensitivityCache[root]; !ok {
-			caseSensitivityCache[root] = result
+		if _, ok := cache[root]; !ok {
+			cache[root] = result
 		}
 	}
-	if caseSensitivityInflight[root] == flight {
-		delete(caseSensitivityInflight, root)
+	if inflight[root] == flight {
+		delete(inflight, root)
 	}
 	flight.result = result
 	close(flight.done)
 	return result
+}
+
+func cachedProbeResult(mu *sync.Mutex, cache map[string]bool, root string, missDefault bool) (bool, bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	if result, ok := cache[root]; ok {
+		return result, true
+	}
+	return missDefault, false
+}
+
+// ResetCaseSensitivityCache clears the cached case-sensitivity probes and in-flight slots (primarily for tests).
+func ResetCaseSensitivityCache() {
+	resetProbeCache(&caseSensitivityCacheMu, &caseSensitivityCache, &caseSensitivityInflight)
+}
+
+// IsCaseSensitiveRoot reports the cached case behavior for root using a single-flight probe per root with no mutex-held IO.
+func IsCaseSensitiveRoot(root string) bool {
+	return singleFlightProbe(&caseSensitivityCacheMu, caseSensitivityCache, caseSensitivityInflight, root, CaseSensitiveProbe, false, true)
 }
 
 // DestKey canonicalizes p according to its destination root's filesystem semantics.
@@ -158,13 +172,9 @@ type destKeyPosture struct {
 
 func (p destKeyPosture) key(s string) string {
 	s = normalizeDestPath(s)
-	if p.caseSensitive {
-		if p.normInsensitive {
-			return norm.NFC.String(s)
-		}
-		return s
+	if !p.caseSensitive {
+		s = destKeyInsensitive(s)
 	}
-	s = destKeyInsensitive(s)
 	if p.normInsensitive {
 		s = norm.NFC.String(s)
 	}
@@ -207,23 +217,11 @@ func (r *DestKeyResolver) KeyNonProbing(p string) string {
 }
 
 func cachedCaseSensitivity(root string) (sensitive, definitive bool) {
-	caseSensitivityCacheMu.Lock()
-	defer caseSensitivityCacheMu.Unlock()
-	result, ok := caseSensitivityCache[root]
-	if !ok {
-		return true, false
-	}
-	return result, true
+	return cachedProbeResult(&caseSensitivityCacheMu, caseSensitivityCache, root, true)
 }
 
 func cachedNormalizationInsensitivity(root string) (insensitive, definitive bool) {
-	normalizationCacheMu.Lock()
-	defer normalizationCacheMu.Unlock()
-	result, ok := normalizationCache[root]
-	if !ok {
-		return false, false
-	}
-	return result, true
+	return cachedProbeResult(&normalizationCacheMu, normalizationCache, root, false)
 }
 
 // NormalizationProbe is the process-wide Unicode-normalization probe seam.
@@ -237,55 +235,12 @@ var (
 
 // ResetNormalizationCache clears the cached normalization probes and in-flight slots (primarily for tests).
 func ResetNormalizationCache() {
-	normalizationCacheMu.Lock()
-	normalizationCache = make(map[string]bool)
-	normalizationInflight = make(map[string]*probeFlight)
-	normalizationCacheMu.Unlock()
+	resetProbeCache(&normalizationCacheMu, &normalizationCache, &normalizationInflight)
 }
 
 // IsNormalizationInsensitiveRoot reports whether root aliases NFD and NFC spellings, using the same single-flight, uncached-error caching contract as IsCaseSensitiveRoot.
 func IsNormalizationInsensitiveRoot(root string) bool {
-	root = cleanProbeRoot(root)
-	normalizationCacheMu.Lock()
-	if result, ok := normalizationCache[root]; ok {
-		normalizationCacheMu.Unlock()
-		return result
-	}
-	if flight, ok := normalizationInflight[root]; ok {
-		normalizationCacheMu.Unlock()
-		<-flight.done
-		return flight.result
-	}
-	flight := &probeFlight{done: make(chan struct{})}
-	normalizationInflight[root] = flight
-	normalizationCacheMu.Unlock()
-
-	probe := NormalizationProbe
-	result := false
-	definitive := false
-	if probe == nil {
-		result = true
-		definitive = true
-	} else if probed, err := probe(root); err != nil {
-		result = false
-	} else {
-		result = probed
-		definitive = true
-	}
-
-	normalizationCacheMu.Lock()
-	defer normalizationCacheMu.Unlock()
-	if definitive {
-		if _, ok := normalizationCache[root]; !ok {
-			normalizationCache[root] = result
-		}
-	}
-	if normalizationInflight[root] == flight {
-		delete(normalizationInflight, root)
-	}
-	flight.result = result
-	close(flight.done)
-	return result
+	return singleFlightProbe(&normalizationCacheMu, normalizationCache, normalizationInflight, root, NormalizationProbe, true, false)
 }
 
 func normProbeName() string {
@@ -298,9 +253,9 @@ func defaultNormalizationInsensitiveProbe(root string) (bool, error) {
 
 var probeSameFile = os.SameFile
 
-func probeNormalizationInsensitive(ops caseProbeOps, root string) (bool, error) {
+func runAlternateNameProbe(ops caseProbeOps, root string, makeName func() string, altName func(string) string, expectSame bool) (bool, error) {
 	for attempt := 0; ; attempt++ {
-		name := normProbeName()
+		name := makeName()
 		path := filepath.Join(root, name)
 		file, err := ops.openFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
@@ -309,7 +264,7 @@ func probeNormalizationInsensitive(ops caseProbeOps, root string) (bool, error) 
 			}
 			return false, err
 		}
-		alternatePath := filepath.Join(root, norm.NFC.String(name))
+		alternatePath := filepath.Join(root, altName(name))
 		created, sErr := file.Stat()
 		closeErr := file.Close()
 		cleanup := func() error { return boundProbeCleanup(ops, path, created) }
@@ -322,11 +277,9 @@ func probeNormalizationInsensitive(ops caseProbeOps, root string) (bool, error) 
 			return false, sErr
 		}
 
-		insensitive := false
+		matched := false
 		if altInfo, statErr := ops.stat(alternatePath); statErr == nil {
-			if probeSameFile(created, altInfo) {
-				insensitive = true
-			}
+			matched = probeSameFile(created, altInfo)
 		} else if !os.IsNotExist(statErr) {
 			_ = cleanup()
 			return false, statErr
@@ -334,8 +287,12 @@ func probeNormalizationInsensitive(ops caseProbeOps, root string) (bool, error) 
 		if err := cleanup(); err != nil {
 			return false, err
 		}
-		return insensitive, nil
+		return matched == expectSame, nil
 	}
+}
+
+func probeNormalizationInsensitive(ops caseProbeOps, root string) (bool, error) {
+	return runAlternateNameProbe(ops, root, normProbeName, norm.NFC.String, true)
 }
 
 func normalizeDestPath(p string) string {
@@ -401,18 +358,26 @@ func probeRenameNoReplace(oldPath, newPath string) error {
 
 const probeCleanupScratchSuffix = ".cleanup"
 
+func checkProbePathMatches(ops caseProbeOps, path string, created os.FileInfo, foreignMsg string) (bool, error) {
+	cur, statErr := ops.stat(path)
+	switch {
+	case os.IsNotExist(statErr):
+		return false, nil
+	case statErr != nil:
+		return false, statErr
+	case !probeSameFile(created, cur):
+		return false, fmt.Errorf(foreignMsg, path, ErrTakeAsideForeign)
+	}
+	return true, nil
+}
+
 func boundProbeCleanup(ops caseProbeOps, path string, created os.FileInfo) error {
 	if created == nil {
 		return nil
 	}
-	cur, statErr := ops.stat(path)
-	switch {
-	case os.IsNotExist(statErr):
-		return nil
-	case statErr != nil:
-		return statErr
-	case !probeSameFile(created, cur):
-		return fmt.Errorf("case/normalization probe path %s no longer names the created probe (foreign substitution) — foreign bytes preserved: %w", path, ErrTakeAsideForeign)
+	ok, err := checkProbePathMatches(ops, path, created, "case/normalization probe path %s no longer names the created probe (foreign substitution) — foreign bytes preserved: %w")
+	if err != nil || !ok {
+		return err
 	}
 	scratch := path + probeCleanupScratchSuffix
 	if err := ops.rename(path, scratch); err != nil {
@@ -421,26 +386,39 @@ func boundProbeCleanup(ops caseProbeOps, path string, created os.FileInfo) error
 		}
 		return fmt.Errorf("move probe %s onto cleanup scratch %s: %w", path, scratch, err)
 	}
-	moved, statErr := ops.stat(scratch)
-	switch {
-	case os.IsNotExist(statErr):
-		return nil
-	case statErr != nil:
-		return statErr
-	case !probeSameFile(created, moved):
-		return fmt.Errorf("probe cleanup scratch %s no longer names the created probe (foreign substitution under the take-aside) — foreign bytes preserved: %w", scratch, ErrTakeAsideForeign)
+	ok, err = checkProbePathMatches(ops, scratch, created, "probe cleanup scratch %s no longer names the created probe (foreign substitution under the take-aside) — foreign bytes preserved: %w")
+	if err != nil || !ok {
+		return err
 	}
 	proceed, ferr := bindScratchForUnlink(ops, scratch, created)
-	if ferr != nil {
+	if ferr != nil || !proceed {
 		return ferr
-	}
-	if !proceed {
-		return nil
 	}
 	if err := ops.remove(scratch); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove probe cleanup scratch %s (verified): %w", scratch, err)
 	}
 	return nil
+}
+
+func verifyBoundProbeHandle(ops caseProbeOps, path string, fh caseProbeFile, created os.FileInfo, label string, ignoreNotExist bool) (bool, error) {
+	fdStat, serr := fh.Stat()
+	if serr != nil {
+		return false, fmt.Errorf("fstat %s %s: %w", label, path, serr)
+	}
+	if created == nil || !probeSameFile(created, fdStat) {
+		return false, fmt.Errorf("%s %s fails descriptor identity — foreign bytes preserved: %w", label, path, ErrTakeAsideForeign)
+	}
+	linkStat, lerr := ops.stat(path)
+	if lerr != nil {
+		if ignoreNotExist && os.IsNotExist(lerr) {
+			return false, nil
+		}
+		return false, fmt.Errorf("stat %s %s during binding: %w", label, path, lerr)
+	}
+	if !probeSameFile(fdStat, linkStat) {
+		return false, fmt.Errorf("%s %s pathname identity diverged while bound — foreign bytes preserved: %w", label, path, ErrTakeAsideForeign)
+	}
+	return true, nil
 }
 
 func bindScratchForUnlink(ops caseProbeOps, scratch string, created os.FileInfo) (bool, error) {
@@ -452,43 +430,19 @@ func bindScratchForUnlink(ops caseProbeOps, scratch string, created os.FileInfo)
 		return false, fmt.Errorf("open probe cleanup scratch %s for binding: %w", scratch, err)
 	}
 	defer func() { _ = fh.Close() }()
-	fdStat, serr := fh.Stat()
-	if serr != nil {
-		return false, fmt.Errorf("fstat probe cleanup scratch %s: %w", scratch, serr)
-	}
-	if !probeSameFile(created, fdStat) {
-		return false, fmt.Errorf("probe cleanup scratch %s fails descriptor identity — foreign bytes preserved: %w", scratch, ErrTakeAsideForeign)
-	}
-	linkStat, lerr := ops.stat(scratch)
-	if lerr != nil {
-		if os.IsNotExist(lerr) {
-			return false, nil
-		}
-		return false, fmt.Errorf("stat probe cleanup scratch %s during binding: %w", scratch, lerr)
-	}
-	if !probeSameFile(fdStat, linkStat) {
-		return false, fmt.Errorf("probe cleanup scratch %s pathname identity diverged while bound — foreign bytes preserved: %w", scratch, ErrTakeAsideForeign)
-	}
-	return true, nil
+	return verifyBoundProbeHandle(ops, scratch, fh, created, "probe cleanup scratch", true)
 }
 
 func caseProbeToken() string {
 	ordinal := caseProbeOrdinal.Add(1)
+	mid := strconv.FormatInt(time.Now().UnixNano(), 10)
 	if caseProbeRandReader != nil {
 		entropy := make([]byte, 8)
 		if _, err := io.ReadFull(caseProbeRandReader, entropy); err == nil {
-			return strings.Join([]string{
-				strconv.Itoa(os.Getpid()),
-				hex.EncodeToString(entropy),
-				strconv.FormatUint(ordinal, 10),
-			}, "_")
+			mid = hex.EncodeToString(entropy)
 		}
 	}
-	return strings.Join([]string{
-		strconv.Itoa(os.Getpid()),
-		strconv.FormatInt(time.Now().UnixNano(), 10),
-		strconv.FormatUint(ordinal, 10),
-	}, "_")
+	return strconv.Itoa(os.Getpid()) + "_" + mid + "_" + strconv.FormatUint(ordinal, 10)
 }
 
 func caseProbeName() string {
@@ -500,45 +454,7 @@ func defaultCaseSensitiveProbe(root string) (bool, error) {
 }
 
 func probeCaseSensitive(ops caseProbeOps, root string) (bool, error) {
-	for attempt := 0; ; attempt++ {
-		name := caseProbeName()
-		path := filepath.Join(root, name)
-		file, err := ops.openFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			if errors.Is(err, os.ErrExist) && attempt+1 < caseProbeMaxAttempts {
-				continue
-			}
-			return false, err
-		}
-		alternatePath := filepath.Join(root, strings.ToUpper(name))
-		created, sErr := file.Stat()
-		closeErr := file.Close()
-		cleanup := func() error { return boundProbeCleanup(ops, path, created) }
-		if closeErr != nil {
-			_ = cleanup()
-			return false, closeErr
-		}
-		if sErr != nil {
-			_ = cleanup()
-			return false, sErr
-		}
-
-		caseSensitive := false
-		if altInfo, statErr := ops.stat(alternatePath); statErr == nil {
-			if !probeSameFile(created, altInfo) {
-				caseSensitive = true
-			}
-		} else if os.IsNotExist(statErr) {
-			caseSensitive = true
-		} else {
-			_ = cleanup()
-			return false, statErr
-		}
-		if err := cleanup(); err != nil {
-			return false, err
-		}
-		return caseSensitive, nil
-	}
+	return runAlternateNameProbe(ops, root, caseProbeName, strings.ToUpper, false)
 }
 
 // Acquire blocks until the mutex for key is held and returns a release function.
@@ -547,6 +463,10 @@ func (r *KeyedLockRegistry) Acquire(key string) func() {
 }
 
 func (r *KeyedLockRegistry) acquireFolded(folded string) func() {
+	return r.acquireLock(folded, false)
+}
+
+func (r *KeyedLockRegistry) acquireLock(folded string, shared bool) func() {
 	r.mu.Lock()
 	kl, ok := r.locks[folded]
 	if !ok {
@@ -556,10 +476,18 @@ func (r *KeyedLockRegistry) acquireFolded(folded string) func() {
 	kl.refs++
 	r.mu.Unlock()
 
-	kl.mu.Lock()
+	if shared {
+		kl.mu.RLock()
+	} else {
+		kl.mu.Lock()
+	}
 
 	return func() {
-		kl.mu.Unlock()
+		if shared {
+			kl.mu.RUnlock()
+		} else {
+			kl.mu.Unlock()
+		}
 		r.mu.Lock()
 		kl.refs--
 		if kl.refs == 0 {
@@ -606,27 +534,7 @@ func (r *KeyedLockRegistry) AcquireMany(keys []string) func() {
 
 // AcquireShared blocks until the key is held in shared (read) mode and returns a release function.
 func (r *KeyedLockRegistry) AcquireShared(key string) func() {
-	folded := r.foldKey(key)
-	r.mu.Lock()
-	kl, ok := r.locks[folded]
-	if !ok {
-		kl = &keyedLock{}
-		r.locks[folded] = kl
-	}
-	kl.refs++
-	r.mu.Unlock()
-
-	kl.mu.RLock()
-
-	return func() {
-		kl.mu.RUnlock()
-		r.mu.Lock()
-		kl.refs--
-		if kl.refs == 0 {
-			delete(r.locks, folded)
-		}
-		r.mu.Unlock()
-	}
+	return r.acquireLock(r.foldKey(key), true)
 }
 
 const dirLockTierSuffix = "\x00dir"

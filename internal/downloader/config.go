@@ -57,25 +57,7 @@ func ConfigFromAppConfig(cfg *config.Config, nameCfg nfo.NFONameConfig) *Config 
 		return nil
 	}
 	return &Config{
-		MediaFormatConfig: organizer.MediaFormatConfig{
-			PosterFormat:            cfg.Output.MediaFormat.PosterFormat,
-			FanartFormat:            cfg.Output.MediaFormat.FanartFormat,
-			TrailerFormat:           cfg.Output.MediaFormat.TrailerFormat,
-			ScreenshotFormat:        cfg.Output.MediaFormat.ScreenshotFormat,
-			ScreenshotFolder:        cfg.Output.MediaFormat.ScreenshotFolder,
-			ScreenshotPadding:       cfg.Output.MediaFormat.ScreenshotPadding,
-			GroupActress:            nameCfg.GroupActress,
-			GroupActressMin:         nameCfg.GroupActressMin,
-			GroupActressName:        nameCfg.GroupActressName,
-			GroupUnknownActressName: nameCfg.GroupUnknownActressName,
-			UnknownActressMode:      nameCfg.UnknownActressMode,
-			ActressFolder:           cfg.Output.MediaFormat.ActressFolder,
-			ActressSortOrder:        nameCfg.ActressSortOrder,
-			ActressDelimiter:        nameCfg.ActressDelimiter,
-			FirstNameOrder:          nameCfg.FirstNameOrder,
-			ActressLanguageJA:       nameCfg.ActressLanguageJA,
-			ActressFormat:           cfg.Output.MediaFormat.ActressFormat,
-		},
+		MediaFormatConfig:   organizer.MediaFormatConfigFromAppConfig(cfg, nameCfg, nameCfg.ActressDelimiter),
 		DownloadCover:       cfg.Output.Download.DownloadCover,
 		DownloadPoster:      cfg.Output.Download.DownloadPoster,
 		DownloadExtrafanart: cfg.Output.Download.DownloadExtrafanart,

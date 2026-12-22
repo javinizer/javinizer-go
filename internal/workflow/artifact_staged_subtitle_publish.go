@@ -14,6 +14,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/organizer"
+	"github.com/spf13/afero"
 )
 
 var stagedSubtitleCopy = fsutil.CopyFileNoReplaceVerifiedDigestMode
@@ -55,8 +56,8 @@ func (s *artifactStage) collectStagedSubtitleOutputs(result *organizer.OrganizeR
 			continue
 		}
 		staged := filepath.Clean(sr.NewPath)
-		rel, err := filepath.Rel(s.root, staged)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		rel, ok := relWithinRoot(s.root, staged)
+		if !ok {
 			return fmt.Errorf("staged subtitle output escapes staging area: %s", staged)
 		}
 		sr.NewPath = filepath.Join(s.finalRoot, rel)
@@ -114,6 +115,46 @@ func (s *artifactStage) publishStagedSubtitles(ctx context.Context, o *applyOrch
 	return nil
 }
 
+func inspectStagedRegularFile(fs afero.Fs, source, kind string) (os.FileInfo, artifactSourceIdentity, error) {
+	info, err := lstatArtifactSource(fs, source)
+	if err != nil {
+		return nil, artifactSourceIdentity{}, fmt.Errorf("inspect staged %s %s: %w", kind, source, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, artifactSourceIdentity{}, fmt.Errorf("staged %s is not a regular file: %s", kind, source)
+	}
+	return info, captureArtifactSourceIdentity(fs, source, info), nil
+}
+
+func observeAndSealStagedPublish(ctx context.Context, fs afero.Fs, log RevertLog, opID OperationID, target, kind string, installed *fsutil.BoundInstallIdentity, durable bool, digest string) error {
+	observed, observeErr := fsutil.ObserveVerifiedInstall(fs, target, installed)
+	if observed == nil || observeErr != nil {
+		return errors.Join(fmt.Errorf("confirm bound staged %s %s", kind, target), observeErr)
+	}
+	if durable {
+		if err := log.FinalizeDeleteIntentCopyDigest(ctx, opID, target, digest); err != nil {
+			return fmt.Errorf("seal staged %s intent: %w", kind, err)
+		}
+	}
+	return nil
+}
+
+func pinAndJournalStagedIntent(ctx context.Context, fs afero.Fs, log RevertLog, opID OperationID, source, target, kind string, admitted artifactSourceIdentity, partialFn func(afero.Fs, string) (os.FileInfo, string, error), record bool) error {
+	pinned, partial, err := partialFn(fs, source)
+	if err != nil {
+		return fmt.Errorf("pin staged %s: %w", kind, err)
+	}
+	if !admitted.matches(fs, source, pinned) {
+		return fmt.Errorf("%w: staged %s %s", errArtifactSourceChanged, kind, source)
+	}
+	if record {
+		if err := log.RecordDeleteIntent(ctx, opID, []models.DeleteEntry{{Path: target, CopySize: pinned.Size(), CopyPartialSHA256: partial}}); err != nil {
+			return fmt.Errorf("journal staged %s intent: %w", kind, err)
+		}
+	}
+	return nil
+}
+
 func (s *artifactStage) publishStagedSubtitle(ctx context.Context, o *applyOrchImpl, opID OperationID, source string, sr *organizer.SubtitleResult) error {
 	target := sr.NewPath
 	if _, err := lstatArtifactSource(s.fs, target); err == nil {
@@ -121,14 +162,10 @@ func (s *artifactStage) publishStagedSubtitle(ctx context.Context, o *applyOrchI
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("inspect final subtitle %s: %w", target, err)
 	}
-	info, err := lstatArtifactSource(s.fs, source)
+	info, admitted, err := inspectStagedRegularFile(s.fs, source, "subtitle")
 	if err != nil {
-		return fmt.Errorf("inspect staged subtitle %s: %w", source, err)
+		return err
 	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("staged subtitle is not a regular file: %s", source)
-	}
-	admitted := captureArtifactSourceIdentity(s.fs, source, info)
 	if err := s.fs.MkdirAll(filepath.Dir(target), config.DirPerm); err != nil {
 		return fmt.Errorf("create final subtitle directory: %w", err)
 	}
@@ -138,18 +175,9 @@ func (s *artifactStage) publishStagedSubtitle(ctx context.Context, o *applyOrchI
 		}
 		return err
 	}
-	pinned, partial, err := stagedSubtitlePartialDigest(s.fs, source)
-	if err != nil {
-		return fmt.Errorf("pin staged subtitle: %w", err)
-	}
-	if !admitted.matches(s.fs, source, pinned) {
-		return fmt.Errorf("%w: staged subtitle %s", errArtifactSourceChanged, source)
-	}
 	durable := o.revertLog != nil && opID != ""
-	if durable {
-		if err := o.revertLog.RecordDeleteIntent(ctx, opID, []models.DeleteEntry{{Path: target, CopySize: pinned.Size(), CopyPartialSHA256: partial}}); err != nil {
-			return fmt.Errorf("journal staged subtitle intent: %w", err)
-		}
+	if err := pinAndJournalStagedIntent(ctx, s.fs, o.revertLog, opID, source, target, "subtitle", admitted, stagedSubtitlePartialDigest, durable); err != nil {
+		return err
 	}
 	proof := func(path string, current os.FileInfo) error {
 		if !admitted.matches(s.fs, path, current) {
@@ -178,14 +206,8 @@ func (s *artifactStage) publishStagedSubtitle(ctx context.Context, o *applyOrchI
 	if err := stagedSubtitleConfirmPublish(s.publishBatch, ctx, target); err != nil {
 		return err
 	}
-	observed, observeErr := fsutil.ObserveVerifiedInstall(s.fs, target, installed)
-	if observed == nil || observeErr != nil {
-		return errors.Join(fmt.Errorf("confirm bound staged subtitle %s", target), observeErr)
-	}
-	if durable {
-		if err := o.revertLog.FinalizeDeleteIntentCopyDigest(ctx, opID, target, digest); err != nil {
-			return fmt.Errorf("seal staged subtitle intent: %w", err)
-		}
+	if err := observeAndSealStagedPublish(ctx, s.fs, o.revertLog, opID, target, "subtitle", installed, durable, digest); err != nil {
+		return err
 	}
 	sr.Copied, sr.Skipped = true, false
 	sr.InstalledIdentity = installed

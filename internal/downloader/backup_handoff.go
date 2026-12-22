@@ -15,57 +15,20 @@ func handoffViaVerifiedRename(fsys afero.Fs, destPath, backupPath string, claim 
 	if verErr := overwriteBackupReservationStillOurs(fsys, backupPath, claim); verErr != nil {
 		return verErr
 	}
-	scratch, scratchClaim, cerr := claimRollbackQuarantineName(fsys, backupPath)
-	if cerr != nil {
-		releaseClaimedReservation(fsys, backupPath, claim)
-		return fmt.Errorf("reserved backup handoff (take-aside scratch claim): %w", cerr)
-	}
-	hold, terr := fsutil.TakeAside(fsutil.TakeAsideSpec{
-		FS:      fsys,
-		Src:     backupPath,
-		Scratch: scratch,
-		Claim:   scratchClaim,
-		Prove: func(moved os.FileInfo) error {
-			if !destPlaceholderMatchesClaim(moved, claim) {
-				return fmt.Errorf("object taken aside from %s is not the claimed reservation placeholder — foreign bytes preserved: %w", backupPath, fsutil.ErrPublishCollision)
-			}
-			return nil
-		},
+	return fsutil.HandoffToReservedPlaceholder(fsutil.PlaceholderHandoffSpec{
+		FS:              fsys,
+		Src:             destPath,
+		Reserved:        backupPath,
+		Claim:           claim,
+		ClaimScratch:    func() (string, os.FileInfo, error) { return claimRollbackQuarantineName(fsys, backupPath) },
+		ReleaseClaim:    func() { releaseClaimedReservation(fsys, backupPath, claim) },
+		LogPrefix:       "downloader: ",
+		ErrorPrefix:     "reserved backup handoff",
+		ClaimErrFmt:     "reserved backup handoff (take-aside scratch claim): %w",
+		TakeAsideErrFmt: "reserved backup handoff (take-aside of the reservation): %w",
+		PublishErrFmt:   "reserved backup handoff (no-replace move of the destination): %w",
+		UnlinkWarnFmt:   "downloader: take-aside release of the backup reservation placeholder at %s failed: %v — inert scratch retained for manual cleanup",
 	})
-	if terr != nil {
-		releaseClaimedReservation(fsys, backupPath, claim)
-		return fmt.Errorf("reserved backup handoff (take-aside of the reservation): %w", terr)
-	}
-	if _, lerr := lstatBackupCandidate(fsys, backupPath); lerr == nil {
-		rerr := hold.Restore()
-		if rerr == nil {
-			releaseClaimedReservation(fsys, backupPath, claim)
-		}
-		return errors.Join(
-			fmt.Errorf("reserved backup handoff: %s re-occupied between the take-aside and the source-freedom proof (plant preserved): %w", backupPath, fsutil.ErrPublishCollision),
-			rerr,
-		)
-	} else if !os.IsNotExist(lerr) {
-		rerr := hold.Restore()
-		if rerr == nil {
-			releaseClaimedReservation(fsys, backupPath, claim)
-		}
-		return errors.Join(
-			fmt.Errorf("reserved backup handoff: %s indeterminate after the take-aside: %w", backupPath, lerr),
-			rerr,
-		)
-	}
-	if moveErr := fsutil.PublishNoReplace(fsys, destPath, backupPath); moveErr != nil {
-		rerr := hold.Restore()
-		if rerr == nil {
-			releaseClaimedReservation(fsys, backupPath, claim)
-		}
-		return errors.Join(fmt.Errorf("reserved backup handoff (no-replace move of the destination): %w", moveErr), rerr)
-	}
-	if uerr := hold.Unlink(); uerr != nil {
-		logging.Warnf("downloader: take-aside release of the backup reservation placeholder at %s failed: %v — inert scratch retained for manual cleanup", hold.Scratch(), uerr)
-	}
-	return nil
 }
 
 func releaseClaimedReservation(fsys afero.Fs, backupPath string, claim os.FileInfo) {

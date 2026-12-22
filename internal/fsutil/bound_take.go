@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/afero"
 
@@ -32,11 +33,7 @@ type TakeAsideSpec struct {
 }
 
 func asideLstat(fs afero.Fs, name string) (os.FileInfo, error) {
-	if ls, ok := fs.(afero.Lstater); ok {
-		info, _, err := ls.LstatIfPossible(name)
-		return info, err
-	}
-	return fs.Stat(name)
+	return LstatIfPossible(fs, name)
 }
 
 func asideSameObject(cur, expect os.FileInfo) bool {
@@ -62,29 +59,31 @@ func claimTakeAsideVacName(fs afero.Fs, scratch string) (string, os.FileInfo, er
 			return "", nil, fmt.Errorf("vacated-name token for %s: %w", scratch, err)
 		}
 		candidate := scratch + ".vac." + hex.EncodeToString(token[:])
-		reservation, rerr := fs.OpenFile(candidate, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		switch {
-		case rerr == nil:
-			info, serr := reservation.Stat()
-			if serr != nil {
-				_ = reservation.Close()
-				logging.Warnf("take-aside vacated reservation %s left in place — its identity could not be proven (%v); manual cleanup advised", candidate, serr)
-				return "", nil, fmt.Errorf("stat take-aside vacated reservation %s: %w", candidate, serr)
+		info, existed, err := ClaimPlaceholderFile(fs, candidate, "take-aside vacated", "take-aside vacated name", "", false, func(info os.FileInfo) {
+			if relErr := releaseTakeAsideVacClaim(fs, candidate, info); relErr != nil {
+				logging.Warnf("take-aside vacated reservation %s close-failure cleanup refused — the occupant no longer provably names our claimed placeholder (%v); left byte-intact for manual cleanup", candidate, relErr)
 			}
-			if cerr := reservation.Close(); cerr != nil {
-				if relErr := releaseTakeAsideVacClaim(fs, candidate, info); relErr != nil {
-					logging.Warnf("take-aside vacated reservation %s close-failure cleanup refused — the occupant no longer provably names our claimed placeholder (%v); left byte-intact for manual cleanup", candidate, relErr)
-				}
-				return "", nil, fmt.Errorf("close take-aside vacated reservation %s: %w", candidate, cerr)
-			}
-			return candidate, info, nil
-		case os.IsExist(rerr):
+		})
+		if existed {
 			continue
-		default:
-			return "", nil, fmt.Errorf("reserve take-aside vacated name %s: %w", candidate, rerr)
 		}
+		if err != nil {
+			return "", nil, err
+		}
+		return candidate, info, nil
 	}
 	return "", nil, fmt.Errorf("take-aside vacated names exhausted for %s after %d attempts", scratch, takeAsideVacClaimTries)
+}
+
+func reserveVacatedTerminal(fs afero.Fs, base, reserveErrFmt string) (string, error) {
+	vacName, vacClaim, cerr := claimTakeAsideVacName(fs, base)
+	if cerr != nil {
+		return "", fmt.Errorf(reserveErrFmt, base, cerr)
+	}
+	if relErr := releaseTakeAsideVacClaim(fs, vacName, vacClaim); relErr != nil {
+		return "", relErr
+	}
+	return vacName, nil
 }
 
 func releaseTakeAsideVacClaim(fs afero.Fs, vacName string, vacClaim os.FileInfo) error {
@@ -165,14 +164,10 @@ func TakeAside(spec TakeAsideSpec) (*BoundAside, error) {
 	case !asideSameObject(reservation, spec.Claim):
 		return nil, fmt.Errorf("take-aside reservation %s no longer names the claimed placeholder — foreign reservation swap: %w", spec.Scratch, ErrTakeAsideForeign)
 	}
-	vacName, vacClaim, cerr := claimTakeAsideVacName(spec.FS, spec.Scratch)
-	if cerr != nil {
+	vacName, err := reserveVacatedTerminal(spec.FS, spec.Scratch, "reserve the take-aside vacated name for %s: %w")
+	if err != nil {
 		dropClaimedReservation(spec.FS, spec.Scratch, spec.Claim)
-		return nil, fmt.Errorf("reserve the take-aside vacated name for %s: %w", spec.Scratch, cerr)
-	}
-	if relErr := releaseTakeAsideVacClaim(spec.FS, vacName, vacClaim); relErr != nil {
-		dropClaimedReservation(spec.FS, spec.Scratch, spec.Claim)
-		return nil, relErr
+		return nil, err
 	}
 	if vacErr := PublishNoReplace(spec.FS, spec.Scratch, vacName); vacErr != nil {
 		if os.IsNotExist(vacErr) {
@@ -252,12 +247,9 @@ func (h *BoundAside) Unlink() error {
 	case !asideSameObject(cur, h.held):
 		return fmt.Errorf("take-aside object %s no longer names the verified object at the unlink: %w", h.scratch, ErrTakeAsideForeign)
 	}
-	vacName, vacClaim, cerr := claimTakeAsideVacName(h.fs, h.scratch)
-	if cerr != nil {
-		return fmt.Errorf("reserve the bound unlink's terminal name for %s: %w", h.scratch, cerr)
-	}
-	if relErr := releaseTakeAsideVacClaim(h.fs, vacName, vacClaim); relErr != nil {
-		return relErr
+	vacName, err := reserveVacatedTerminal(h.fs, h.scratch, "reserve the bound unlink's terminal name for %s: %w")
+	if err != nil {
+		return err
 	}
 	if pubErr := PublishNoReplace(h.fs, h.scratch, vacName); pubErr != nil {
 		return fmt.Errorf("bound unlink's terminal vacate of %s onto %s refused — every occupant preserved byte-intact: %w", h.scratch, vacName, pubErr)
@@ -291,37 +283,58 @@ func (h *BoundAside) rerideTerminal(vacName string, err error) error {
 	return err
 }
 
-// UnlinkVerified removes name only after vacating it no-replace to a fresh crypto-claimed terminal sibling and re-binding it against verified.
-func UnlinkVerified(fs afero.Fs, name string, verified os.FileInfo) error {
-	terminal, termClaim, cerr := claimTakeAsideVacName(fs, name)
-	if cerr != nil {
-		return fmt.Errorf("reserve the bound-unlink terminal for %s: %w", name, cerr)
+func unlinkVacatedVerified(
+	fs afero.Fs,
+	name, label string,
+	vacate func(afero.Fs, string, string) error,
+	verify func(terminal string, term os.FileInfo) error,
+) error {
+	terminal, err := reserveVacatedTerminal(fs, name, "reserve the "+label+" terminal for %s: %w")
+	if err != nil {
+		return err
 	}
-	if relErr := releaseTakeAsideVacClaim(fs, terminal, termClaim); relErr != nil {
-		return relErr
-	}
-	if moveErr := PublishNoReplace(fs, name, terminal); moveErr != nil {
-		if os.IsNotExist(moveErr) {
-			return fmt.Errorf("%w: %s vanished under the bound unlink", ErrTakeAsideVanished, name)
+	rewind := func(cause error) error {
+		if back := vacate(fs, terminal, name); back != nil {
+			return errors.Join(cause, fmt.Errorf("%w: %s re-claimed or indeterminate — the terminal object stays recoverable at %s: %v", ErrTakeAsideRestoreFailed, name, terminal, back))
 		}
-		return fmt.Errorf("bound-unlink vacate of %s onto %s refused — occupant preserved byte-intact: %w", name, terminal, moveErr)
+		return cause
+	}
+	if moveErr := vacate(fs, name, terminal); moveErr != nil {
+		if errors.Is(moveErr, os.ErrNotExist) {
+			return fmt.Errorf("%w: %s vanished under the %s", ErrTakeAsideVanished, name, strings.ReplaceAll(label, "-", " "))
+		}
+		return fmt.Errorf("%s vacate of %s onto %s refused — occupant preserved byte-intact: %w", label, name, terminal, moveErr)
 	}
 	term, terr := asideLstat(fs, terminal)
 	switch {
-	case os.IsNotExist(terr):
+	case errors.Is(terr, os.ErrNotExist):
 		return fmt.Errorf("%w: %s (terminal %s empty after the vacate)", ErrTakeAsideVanished, name, terminal)
 	case terr != nil:
-		return rerideBoundUnlink(fs, terminal, name, fmt.Errorf("inspect the bound-unlink terminal %s: %w", terminal, terr))
-	case !asideSameObject(term, verified):
-		return rerideBoundUnlink(fs, terminal, name, fmt.Errorf("bound-unlink terminal %s names a foreign object, not the verified one — foreign bytes preserved (never unlinked): %w", terminal, ErrTakeAsideForeign))
+		return rewind(fmt.Errorf("inspect the %s terminal %s: %w", label, terminal, terr))
+	}
+	if verr := verify(terminal, term); verr != nil {
+		if errors.Is(verr, ErrTakeAsideVanished) {
+			return verr
+		}
+		return rewind(verr)
 	}
 	if rerr := fs.Remove(terminal); rerr != nil {
-		if os.IsNotExist(rerr) {
+		if errors.Is(rerr, os.ErrNotExist) {
 			return fmt.Errorf("%w: %s (terminal %s vanished under the unlink)", ErrTakeAsideVanished, name, terminal)
 		}
-		return rerideBoundUnlink(fs, terminal, name, fmt.Errorf("remove the bound-unlink terminal %s: %w", terminal, rerr))
+		return rewind(fmt.Errorf("remove the %s terminal %s: %w", label, terminal, rerr))
 	}
 	return nil
+}
+
+// UnlinkVerified removes name only after vacating it no-replace to a fresh crypto-claimed terminal sibling and re-binding it against verified.
+func UnlinkVerified(fs afero.Fs, name string, verified os.FileInfo) error {
+	return unlinkVacatedVerified(fs, name, "bound-unlink", PublishNoReplace, func(terminal string, term os.FileInfo) error {
+		if !asideSameObject(term, verified) {
+			return fmt.Errorf("bound-unlink terminal %s names a foreign object, not the verified one — foreign bytes preserved (never unlinked): %w", terminal, ErrTakeAsideForeign)
+		}
+		return nil
+	})
 }
 
 // UnlinkVerifiedInstall is UnlinkVerified for identities whose publish carried a strong kernel key.
@@ -329,40 +342,16 @@ func UnlinkVerifiedInstall(fs afero.Fs, name string, verified *BoundInstallIdent
 	if verified == nil || verified.FileInfo() == nil {
 		return fmt.Errorf("bound install unlink of %s requires the identity its publish produced", name)
 	}
-	terminal, termClaim, cerr := claimTakeAsideVacName(fs, name)
-	if cerr != nil {
-		return fmt.Errorf("reserve the bound-unlink terminal for %s: %w", name, cerr)
-	}
-	if relErr := releaseTakeAsideVacClaim(fs, terminal, termClaim); relErr != nil {
-		return relErr
-	}
-	if moveErr := PublishNoReplace(fs, name, terminal); moveErr != nil {
-		if os.IsNotExist(moveErr) {
-			return fmt.Errorf("%w: %s vanished under the bound unlink", ErrTakeAsideVanished, name)
+	return unlinkVacatedVerified(fs, name, "bound-unlink", PublishNoReplace, func(terminal string, term os.FileInfo) error {
+		same, serr := sameBoundInstallObject(fs, terminal, term, verified)
+		if serr != nil {
+			return serr
 		}
-		return fmt.Errorf("bound-unlink vacate of %s onto %s refused — occupant preserved byte-intact: %w", name, terminal, moveErr)
-	}
-	term, terr := asideLstat(fs, terminal)
-	switch {
-	case os.IsNotExist(terr):
-		return fmt.Errorf("%w: %s (terminal %s empty after the vacate)", ErrTakeAsideVanished, name, terminal)
-	case terr != nil:
-		return rerideBoundUnlink(fs, terminal, name, fmt.Errorf("inspect the bound-unlink terminal %s: %w", terminal, terr))
-	}
-	same, serr := sameBoundInstallObject(fs, terminal, term, verified)
-	if serr != nil {
-		return rerideBoundUnlink(fs, terminal, name, serr)
-	}
-	if !same {
-		return rerideBoundUnlink(fs, terminal, name, fmt.Errorf("bound-unlink terminal %s names a foreign object, not the verified one — foreign bytes preserved (never unlinked): %w", terminal, ErrTakeAsideForeign))
-	}
-	if rerr := fs.Remove(terminal); rerr != nil {
-		if os.IsNotExist(rerr) {
-			return fmt.Errorf("%w: %s (terminal %s vanished under the unlink)", ErrTakeAsideVanished, name, terminal)
+		if !same {
+			return fmt.Errorf("bound-unlink terminal %s names a foreign object, not the verified one — foreign bytes preserved (never unlinked): %w", terminal, ErrTakeAsideForeign)
 		}
-		return rerideBoundUnlink(fs, terminal, name, fmt.Errorf("remove the bound-unlink terminal %s: %w", terminal, rerr))
-	}
-	return nil
+		return nil
+	})
 }
 
 // ObserveVerifiedInstall confirms name still addresses the object a verified publish installed.
@@ -433,11 +422,4 @@ func sameBoundInstallObject(fs afero.Fs, name string, cur os.FileInfo, installed
 	}
 	info := installed.FileInfo()
 	return cur.Size() == info.Size() && cur.ModTime().Equal(info.ModTime()), nil
-}
-
-func rerideBoundUnlink(fs afero.Fs, terminal, name string, err error) error {
-	if back := PublishNoReplace(fs, terminal, name); back != nil {
-		return errors.Join(err, fmt.Errorf("%w: %s re-claimed or indeterminate — the terminal object stays recoverable at %s: %v", ErrTakeAsideRestoreFailed, name, terminal, back))
-	}
-	return err
 }

@@ -99,10 +99,7 @@ func classifyExistingDestination(fs afero.Fs, src, dst string) destinationClassi
 		return destinationClassification{Conflict: &PlanConflict{Path: dst, Kind: ConflictSymlink}}
 	}
 	if dstErr == nil {
-		if lstatDst.Mode()&os.ModeSymlink != 0 {
-			return destinationClassification{Conflict: &PlanConflict{Path: dst, Kind: ConflictSymlink}}
-		}
-		if !dstLstat && symlinkObjectExists(fs, dst) {
+		if lstatDst.Mode()&os.ModeSymlink != 0 || (!dstLstat && symlinkObjectExists(fs, dst)) {
 			return destinationClassification{Conflict: &PlanConflict{Path: dst, Kind: ConflictSymlink}}
 		}
 		if lstatDst.IsDir() {
@@ -111,10 +108,7 @@ func classifyExistingDestination(fs afero.Fs, src, dst string) destinationClassi
 		if srcErr != nil || (srcLstat && lstatSrc.Mode()&os.ModeSymlink != 0) || !os.SameFile(lstatSrc, lstatDst) {
 			return destinationClassification{Conflict: &PlanConflict{Path: dst, Kind: ConflictFile}}
 		}
-		if sameDirectoryEntry(fs, src, dst) {
-			return destinationClassification{Identical: true, SameInode: true}
-		}
-		return destinationClassification{SameInode: true}
+		return destinationClassification{Identical: sameDirectoryEntry(fs, src, dst), SameInode: true}
 	}
 	if !errors.Is(dstErr, os.ErrNotExist) {
 		return destinationClassification{Err: fmt.Errorf("failed to check destination: %w", dstErr)}
@@ -267,10 +261,8 @@ func (s *organizeStrategy) Plan(match models.FileMatchInfo, movie *models.Movie,
 	targetDir := filepath.Join(pathParts...)
 	targetPath := filepath.Join(targetDir, pc.FileName)
 
-	if s.config.MaxPathLength > 0 {
-		if err := s.templateEngine.ValidatePathLength(targetPath, s.config.MaxPathLength); err != nil {
-			return nil, fmt.Errorf("path validation failed: %w", err)
-		}
+	if err := validateMaxPathLength(s.templateEngine, targetPath, s.config.MaxPathLength); err != nil {
+		return nil, err
 	}
 
 	willMove := filepath.ToSlash(match.Path) != filepath.ToSlash(targetPath)
@@ -287,51 +279,26 @@ func (s *organizeStrategy) Plan(match models.FileMatchInfo, movie *models.Movie,
 		subfolderPath = filepath.Join(subfolderParts...)
 	}
 
-	return &OrganizePlan{
-		Match:               match,
-		Movie:               movie,
-		SourcePath:          match.Path,
-		TargetDir:           targetDir,
-		TargetFile:          pc.FileName,
-		TargetPath:          targetPath,
-		WillMove:            willMove,
-		Conflicts:           conflicts,
-		InPlace:             false,
-		OldDir:              "",
-		IsDedicated:         false,
-		SkipInPlaceReason:   "organize mode - always move to destination",
-		FolderName:          folderName,
-		SubfolderPath:       subfolderPath,
-		BaseFileName:        resolveBaseFileName(s.config, s.templateEngine, movie, match),
-		PreserveSourcePath:  false,
-		RenameFolder:        false,
-		strategy:            strategyOrganize,
-		executeStrategy:     s,
-		moveFiles:           true,
-		overwriteAuthorized: forceUpdate,
-	}, nil
+	plan := newBaseOrganizePlan(s.config, s.templateEngine, match, movie, targetDir, pc.FileName, targetPath, willMove, conflicts, "organize mode - always move to destination", strategyOrganize, s, forceUpdate)
+	plan.FolderName = folderName
+	plan.SubfolderPath = subfolderPath
+	return plan, nil
+}
+
+func classifyPlanDestination(fs afero.Fs, src, dst string, overwriteAuthorized bool) (identical, sameInode bool, err error) {
+	if overwriteAuthorized {
+		return classifyAuthorizedDestination(fs, src, dst)
+	}
+	return refuseExistingDestination(fs, src, dst)
 }
 
 func classifyAndPublishMove(fs afero.Fs, plan *OrganizePlan, ensureDir bool) (bool, *fsutil.BoundInstallIdentity, error) {
 	overwroteOccupiedDest := false
 	var installedIdentity *fsutil.BoundInstallIdentity
 	move := func() error {
-		if plan.overwriteAuthorized {
-			identical, sameIn, err := classifyAuthorizedDestination(fs, plan.SourcePath, plan.TargetPath)
-			if err != nil {
-				return err
-			}
-			if identical || sameIn {
-				return nil
-			}
-		} else {
-			identical, sameIn, err := refuseExistingDestination(fs, plan.SourcePath, plan.TargetPath)
-			if err != nil {
-				return err
-			}
-			if identical || sameIn {
-				return nil
-			}
+		identical, sameIn, err := classifyPlanDestination(fs, plan.SourcePath, plan.TargetPath, plan.overwriteAuthorized)
+		if err != nil || identical || sameIn {
+			return err
 		}
 
 		if ensureDir {
@@ -367,19 +334,10 @@ func classifyAndPublishMove(fs afero.Fs, plan *OrganizePlan, ensureDir bool) (bo
 }
 
 func (s *organizeStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
-	result := &OrganizeResult{
-		OriginalPath:           plan.SourcePath,
-		NewPath:                plan.TargetPath,
-		FolderPath:             plan.TargetDir,
-		FileName:               plan.TargetFile,
-		Moved:                  false,
-		ShouldGenerateMetadata: true,
-	}
-
+	result := newOrganizeResult(plan, true)
 	if !plan.WillMove {
 		return result, nil
 	}
-
 	if plan.moveFiles {
 		return s.executeMove(plan, result)
 	}
@@ -389,19 +347,7 @@ func (s *organizeStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) 
 func (s *organizeStrategy) executeMove(plan *OrganizePlan, result *OrganizeResult) (*OrganizeResult, error) {
 	overwroteOccupiedDest, installedIdentity, err := classifyAndPublishMove(s.fs, plan, true)
 	result.InstalledIdentity = installedIdentity
-	if err != nil {
-		result.Error = err
-		if overwroteOccupiedDest {
-			result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
-		}
-		return result, result.Error
-	}
-
-	result.Moved = true
-	if overwroteOccupiedDest {
-		result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
-	}
-	return result, nil
+	return finishMoveResult(result, plan.TargetPath, overwroteOccupiedDest, err, "")
 }
 
 func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *OrganizeResult) (*OrganizeResult, error) {
@@ -442,13 +388,7 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 			}
 
 			if plan.LinkMode != LinkModeNone && !dstLexicalSelf && plan.overwriteAuthorized {
-				var linfo os.FileInfo
-				var lerr error
-				if lst, ok := s.fs.(afero.Lstater); ok {
-					linfo, _, lerr = lst.LstatIfPossible(plan.TargetPath)
-				} else {
-					linfo, lerr = s.fs.Stat(plan.TargetPath)
-				}
+				linfo, _, lerr := destMaybeLstat(s.fs, plan.TargetPath)
 				if lerr != nil {
 					if !os.IsNotExist(lerr) {
 						return fmt.Errorf("failed to inspect target before link install: %w", lerr)
@@ -456,18 +396,12 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 				} else if !linfo.Mode().IsRegular() {
 					return fmt.Errorf("destination is not a regular file (cannot authorize-over): %s", plan.TargetPath)
 				}
-				var srcSnapshot os.FileInfo
-				if lst, ok := s.fs.(afero.Lstater); ok {
-					srcSnapshot, _, _ = lst.LstatIfPossible(plan.SourcePath)
-				} else {
-					srcSnapshot, _ = s.fs.Stat(plan.SourcePath)
-				}
+				srcSnapshot, _, _ := destMaybeLstat(s.fs, plan.SourcePath)
 				rmErr := s.fs.Remove(plan.TargetPath)
 				if rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 					return fmt.Errorf("failed to prepare target path for link: %w", rmErr)
 				}
-				linkInstallOccupant := rmErr == nil && !linkInstallOccupantIsSnapshotAlias(srcSnapshot, linfo)
-				overwroteOccupiedDest = linkInstallOccupant
+				overwroteOccupiedDest = rmErr == nil && !linkInstallOccupantIsSnapshotAlias(srcSnapshot, linfo)
 			}
 
 			if dstLexicalSelf || (dstSameInode && !plan.overwriteAuthorized && plan.LinkMode == LinkModeHard) {
@@ -505,20 +439,15 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 				}
 				if !plan.overwriteAuthorized {
 					if plan.verifiedSourceProof != nil {
+						var copyErr error
 						if plan.copyDigestCapture {
-							digest, installed, copyErr := fsutil.CopyFileNoReplaceVerifiedDigestMode(s.fs, plan.SourcePath, plan.TargetPath, plan.verifiedSourceProof, plan.copyStagingMode())
-							if copyErr != nil {
-								return mapNoReplaceRefusal(fmt.Errorf("failed to copy file: %w", copyErr), plan.TargetPath)
-							}
-							copySHA256 = digest
-							installedIdentity = installed
-							return nil
+							copySHA256, installedIdentity, copyErr = fsutil.CopyFileNoReplaceVerifiedDigestMode(s.fs, plan.SourcePath, plan.TargetPath, plan.verifiedSourceProof, plan.copyStagingMode())
+						} else {
+							installedIdentity, copyErr = fsutil.CopyFileNoReplaceVerifiedMode(s.fs, plan.SourcePath, plan.TargetPath, plan.verifiedSourceProof, plan.copyStagingMode())
 						}
-						installed, copyErr := fsutil.CopyFileNoReplaceVerifiedMode(s.fs, plan.SourcePath, plan.TargetPath, plan.verifiedSourceProof, plan.copyStagingMode())
 						if copyErr != nil {
 							return mapNoReplaceRefusal(fmt.Errorf("failed to copy file: %w", copyErr), plan.TargetPath)
 						}
-						installedIdentity = installed
 						return nil
 					}
 					if err := fsutil.CopyFileNoReplace(s.fs, plan.SourcePath, plan.TargetPath); err != nil {
@@ -526,18 +455,13 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 					}
 					return nil
 				}
-				if plan.overwriteAuthorized && !dstLexicalSelf {
+				if !dstLexicalSelf {
 					linfo, followed, lerr := destMaybeLstat(s.fs, plan.TargetPath)
 					if lerr != nil && !errors.Is(lerr, os.ErrNotExist) {
 						return fmt.Errorf("failed to inspect target before copy: %w", lerr)
 					}
-					if linfo != nil {
-						if followed && symlinkObjectExists(s.fs, plan.TargetPath) {
-							return fmt.Errorf("destination is not a regular file (cannot authorize-over): %s", plan.TargetPath)
-						}
-						if !linfo.Mode().IsRegular() {
-							return fmt.Errorf("destination is not a regular file (cannot authorize-over): %s", plan.TargetPath)
-						}
+					if linfo != nil && ((followed && symlinkObjectExists(s.fs, plan.TargetPath)) || !linfo.Mode().IsRegular()) {
+						return fmt.Errorf("destination is not a regular file (cannot authorize-over): %s", plan.TargetPath)
 					}
 				}
 				destReplaced, cerr := s.linker.copyFile(s.fs, plan.SourcePath, plan.TargetPath)
@@ -552,21 +476,8 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 			return nil
 		})
 	})
-	if err != nil {
-		result.Error = err
-		if overwroteOccupiedDest {
-			result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
-		}
-		return result, result.Error
-	}
-
-	result.Moved = true
 	result.PrimaryCopySHA256 = copySHA256
 	result.InstalledIdentity = installedIdentity
-	if overwroteOccupiedDest {
-		result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
-	}
 	result.ShouldGenerateMetadata = true
-
-	return result, nil
+	return finishMoveResult(result, plan.TargetPath, overwroteOccupiedDest, err, "")
 }

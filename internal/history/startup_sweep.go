@@ -17,30 +17,25 @@ func SweepOnStartup(fs afero.Fs, repo database.BatchFileOperationRepositoryInter
 	SweepOnStartupWithContext(context.Background(), fs, repo)
 }
 
-// SweepOnStartupWithContext runs the replacement sweep with the caller's lifetime context.
-func SweepOnStartupWithContext(ctx context.Context, fs afero.Fs, repo database.BatchFileOperationRepositoryInterface) {
-	sweeper := NewReplacementSweeper(fs, repo)
-	healed, err := sweeper.Sweep(ctx)
+func runStartupSweep(label string, fn func() (int, error)) {
+	healed, err := fn()
 	if err != nil {
-		logging.Warnf("startup replacement sweep failed: %v", err)
+		logging.Warnf("%s replacement sweep failed: %v", label, err)
 		return
 	}
 	if healed > 0 {
-		logging.Infof("startup replacement sweep healed %d backup(s)", healed)
+		logging.Infof("%s replacement sweep healed %d backup(s)", label, healed)
 	}
+}
+
+// SweepOnStartupWithContext runs the replacement sweep with the caller's lifetime context.
+func SweepOnStartupWithContext(ctx context.Context, fs afero.Fs, repo database.BatchFileOperationRepositoryInterface) {
+	runStartupSweep("startup", func() (int, error) { return NewReplacementSweeper(fs, repo).Sweep(ctx) })
 }
 
 // SweepRootsOnStartupWithContext runs the replacement sweep over the given roots ONLY (codex P2 CLI bound): the pre-revert sweep heals the directories the target batch can touch, not every journaled root, so an unrelated hung network share cannot block the revert.
 func SweepRootsOnStartupWithContext(ctx context.Context, fs afero.Fs, repo database.BatchFileOperationRepositoryInterface, roots []string) {
-	sweeper := NewReplacementSweeper(fs, repo)
-	healed, err := sweeper.SweepDirs(ctx, roots)
-	if err != nil {
-		logging.Warnf("scoped pre-revert replacement sweep failed: %v", err)
-		return
-	}
-	if healed > 0 {
-		logging.Infof("scoped pre-revert replacement sweep healed %d backup(s)", healed)
-	}
+	runStartupSweep("scoped pre-revert", func() (int, error) { return NewReplacementSweeper(fs, repo).SweepDirs(ctx, roots) })
 }
 
 // OperationSweepRoots computes the unique, sorted set of directories a revert of ops can touch — every place a leftover replacement backup from an interrupted apply of THIS batch could sit.

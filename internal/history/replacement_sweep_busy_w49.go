@@ -99,20 +99,30 @@ var sweepReclaimAdmitGrace = 100 * time.Millisecond
 
 var sweepReclaimAdmitPoll = 5 * time.Millisecond
 
-func (c *sweepBusyMarkerClaim) waitReleased() bool {
-	deadline := time.Now().Add(sweepReclaimReleaseGrace)
+func pollUntil(grace, poll time.Duration, check func() (done, res bool)) bool {
+	deadline := time.Now().Add(grace)
 	for {
-		if c.released.Load() {
-			return true
-		}
-		if c.wedged.Load() {
-			return false
+		if done, res := check(); done {
+			return res
 		}
 		if !time.Now().Before(deadline) {
-			return c.released.Load()
+			_, res := check()
+			return res
 		}
-		time.Sleep(sweepReclaimReleasePoll)
+		time.Sleep(poll)
 	}
+}
+
+func (c *sweepBusyMarkerClaim) waitReleased() bool {
+	return pollUntil(sweepReclaimReleaseGrace, sweepReclaimReleasePoll, func() (bool, bool) {
+		if c.released.Load() {
+			return true, true
+		}
+		if c.wedged.Load() {
+			return true, false
+		}
+		return false, false
+	})
 }
 
 func (c *sweepBusyMarkerClaim) releaseForReclaim() {
@@ -139,16 +149,10 @@ func (c *sweepBusyMarkerClaim) releaseForReclaim() {
 }
 
 func (c *sweepBusyMarkerClaim) waitAdmitted() bool {
-	deadline := time.Now().Add(sweepReclaimAdmitGrace)
-	for {
-		if c.admitMu.TryLock() {
-			return true
-		}
-		if !time.Now().Before(deadline) {
-			return false
-		}
-		time.Sleep(sweepReclaimAdmitPoll)
-	}
+	return pollUntil(sweepReclaimAdmitGrace, sweepReclaimAdmitPoll, func() (bool, bool) {
+		locked := c.admitMu.TryLock()
+		return locked, locked
+	})
 }
 
 type sweepBusyClaimLedger struct {
@@ -234,15 +238,7 @@ func (l *sweepBusyClaimLedger) reclaim(dest string) bool {
 	l.mu.Lock()
 	key := l.resolver.Key(dest)
 	rec := l.byDest[key]
-	if rec == nil || rec.ctx.Err() == nil {
-		l.mu.Unlock()
-		return false
-	}
-	if rec.wedged.Load() {
-		l.mu.Unlock()
-		return false
-	}
-	if rec.reclaimStarted {
+	if rec == nil || rec.ctx.Err() == nil || rec.wedged.Load() || rec.reclaimStarted {
 		l.mu.Unlock()
 		return false
 	}

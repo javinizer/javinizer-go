@@ -180,14 +180,18 @@ func primaryUndoWrite(ctx context.Context, repo database.BatchFileOperationRepos
 	return nil
 }
 
-func primaryUndoState(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, j *models.PrimaryUndo, state string) error {
-	next := *j
-	next.State = state
+func primaryUndoWriteAndApply(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, j *models.PrimaryUndo, next models.PrimaryUndo) error {
 	if err := primaryUndoWrite(ctx, repo, op, j, &next); err != nil {
 		return err
 	}
 	*j = next
 	return nil
+}
+
+func primaryUndoState(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, j *models.PrimaryUndo, state string) error {
+	next := *j
+	next.State = state
+	return primaryUndoWriteAndApply(ctx, repo, op, j, next)
 }
 
 func beginPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation) error {
@@ -223,16 +227,17 @@ func beginPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFileO
 	return resumePrimaryUndo(ctx, fs, repo, op, j)
 }
 
-func primaryUndoStagePath(j *models.PrimaryUndo, path string) bool {
-	prefix := j.Destination + ".undo." + j.Token
-	if path == prefix {
-		return true
-	}
-	if !strings.HasPrefix(path, prefix+".") {
+func hasHex16Suffix(path, prefix string) bool {
+	if !strings.HasPrefix(path, prefix) {
 		return false
 	}
-	token, err := hex.DecodeString(strings.TrimPrefix(path, prefix+"."))
+	token, err := hex.DecodeString(strings.TrimPrefix(path, prefix))
 	return err == nil && len(token) == 16
+}
+
+func primaryUndoStagePath(j *models.PrimaryUndo, path string) bool {
+	prefix := j.Destination + ".undo." + j.Token
+	return path == prefix || hasHex16Suffix(path, prefix+".")
 }
 
 func clonePrimaryUndo(j *models.PrimaryUndo) models.PrimaryUndo {
@@ -255,11 +260,7 @@ func rotatePrimaryUndoStage(ctx context.Context, repo database.BatchFileOperatio
 	next.StageIdentity = models.PrimaryUndoIdentity{}
 	next.SHA256 = ""
 	next.State = primaryUndoPlannedState
-	if err := primaryUndoWrite(ctx, repo, op, j, &next); err != nil {
-		return err
-	}
-	*j = next
-	return nil
+	return primaryUndoWriteAndApply(ctx, repo, op, j, next)
 }
 
 func validatePrimaryUndo(op *models.BatchFileOperation, j *models.PrimaryUndo) error {
@@ -272,29 +273,14 @@ func validatePrimaryUndo(op *models.BatchFileOperation, j *models.PrimaryUndo) e
 			return fmt.Errorf("invalid superseded primary Undo stage")
 		}
 		for _, path := range []string{stage.CleanupFrom, stage.Cleanup} {
-			if path == "" || path == stage.Path {
-				continue
-			}
-			prefix := stage.Path + ".undo-remove."
-			if !strings.HasPrefix(path, prefix) {
+			if path != "" && path != stage.Path && !hasHex16Suffix(path, stage.Path+".undo-remove.") {
 				return fmt.Errorf("invalid superseded-stage cleanup path")
-			}
-			token, err := hex.DecodeString(strings.TrimPrefix(path, prefix))
-			if err != nil || len(token) != 16 {
-				return fmt.Errorf("invalid superseded-stage cleanup token")
 			}
 		}
 	}
 	for _, path := range []string{j.Cleanup, j.CleanupFrom} {
-		if path == "" || path == j.Source {
-			continue
-		}
-		prefix := j.Source + ".undo-remove."
-		if len(path) != len(prefix)+32 || path[:len(prefix)] != prefix {
+		if path != "" && path != j.Source && !hasHex16Suffix(path, j.Source+".undo-remove.") {
 			return fmt.Errorf("invalid primary Undo cleanup path")
-		}
-		if token, err := hex.DecodeString(path[len(prefix):]); err != nil || len(token) != 16 {
-			return fmt.Errorf("invalid primary Undo cleanup token")
 		}
 	}
 	return nil
@@ -406,10 +392,9 @@ func copyPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFileOp
 	next := clonePrimaryUndo(j)
 	next.State = "copying"
 	next.StageIdentity = identity
-	if err := primaryUndoWrite(ctx, repo, op, j, &next); err != nil {
+	if err := primaryUndoWriteAndApply(ctx, repo, op, j, next); err != nil {
 		return err
 	}
-	*j = next
 	sourceWitness, err := primaryUndoObserveChange(source)
 	if err != nil {
 		return err
@@ -447,11 +432,57 @@ func copyPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFileOp
 	if err := stage.Close(); err != nil {
 		return err
 	}
-	if err := primaryUndoWrite(ctx, repo, op, j, &next); err != nil {
+	return primaryUndoWriteAndApply(ctx, repo, op, j, next)
+}
+
+func takeAndRemovePrimaryUndoClaim(
+	ctx context.Context,
+	fs afero.Fs,
+	j *models.PrimaryUndo,
+	location, claimPath string,
+	mutated *string,
+	beforeTake func() error,
+	verifyClaim func() error,
+	wrapTakeErr, wrapRemoveErr string,
+) error {
+	destinationWitness, err := primaryUndoVerifyWitness(ctx, fs, j.Destination, j.StageIdentity, j.SHA256)
+	if err != nil {
 		return err
 	}
-	*j = next
-	return nil
+	if beforeTake != nil {
+		if err := beforeTake(); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	takeErr := primaryUndoPublish(fs, location, claimPath)
+	if takeErr == nil || errors.Is(takeErr, fsutil.ErrPublishCompleted) {
+		*mutated = claimPath
+	}
+	if takeErr != nil {
+		if wrapTakeErr != "" {
+			return fmt.Errorf("%s: %w", wrapTakeErr, takeErr)
+		}
+		return takeErr
+	}
+	if err := verifyClaim(); err != nil {
+		return err
+	}
+	if err := primaryUndoRecheckWitness(fs, j.Destination, j.StageIdentity, destinationWitness); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := primaryUndoRemove(fs, claimPath); err != nil {
+		if wrapRemoveErr != "" {
+			return fmt.Errorf("%s: %w", wrapRemoveErr, err)
+		}
+		return err
+	}
+	return primaryUndoSyncParent(claimPath)
 }
 
 func cleanupPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, j *models.PrimaryUndo) (retErr error) {
@@ -478,47 +509,24 @@ func cleanupPrimaryUndo(ctx context.Context, fs afero.Fs, repo database.BatchFil
 	next.State = "unlinking"
 	next.CleanupFrom = location
 	next.Cleanup = j.Source + ".undo-remove." + token
-	if err := primaryUndoWrite(ctx, repo, op, j, &next); err != nil {
+	if err := primaryUndoWriteAndApply(ctx, repo, op, j, next); err != nil {
 		return err
 	}
-	*j = next
-	destinationWitness, err := primaryUndoVerifyWitness(ctx, fs, j.Destination, j.StageIdentity, j.SHA256)
-	if err != nil {
-		return err
-	}
-	if err := primaryUndoVerify(ctx, fs, location, j.SourceIdentity, j.SHA256); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	takeErr := primaryUndoPublish(fs, location, j.Cleanup)
-	if takeErr == nil || errors.Is(takeErr, fsutil.ErrPublishCompleted) {
-		mutated = j.Cleanup
-	}
-	if takeErr != nil {
-		return fmt.Errorf("take primary Undo cleanup claim: %w", takeErr)
-	}
-	sourceWitness, err := primaryUndoVerifyWitness(ctx, fs, j.Cleanup, j.SourceIdentity, j.SHA256)
-	if err != nil {
-		return err
-	}
-	if err := primaryUndoRecheckWitness(fs, j.Destination, j.StageIdentity, destinationWitness); err != nil {
-		return err
-	}
-	if _, err := lstatRestoreSource(fs, location); !os.IsNotExist(err) {
-		return fmt.Errorf("primary Undo cleanup source reoccupied or unreadable; terminal retained")
-	}
-	if err := primaryUndoRecheckWitness(fs, j.Cleanup, j.SourceIdentity, sourceWitness); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := primaryUndoRemove(fs, j.Cleanup); err != nil {
-		return fmt.Errorf("remove primary Undo cleanup claim: %w", err)
-	}
-	if err := primaryUndoSyncParent(j.Cleanup); err != nil {
+	if err := takeAndRemovePrimaryUndoClaim(
+		ctx, fs, j, location, j.Cleanup, &mutated,
+		func() error { return primaryUndoVerify(ctx, fs, location, j.SourceIdentity, j.SHA256) },
+		func() error {
+			sourceWitness, err := primaryUndoVerifyWitness(ctx, fs, j.Cleanup, j.SourceIdentity, j.SHA256)
+			if err != nil {
+				return err
+			}
+			if _, err := lstatRestoreSource(fs, location); !os.IsNotExist(err) {
+				return fmt.Errorf("primary Undo cleanup source reoccupied or unreadable; terminal retained")
+			}
+			return primaryUndoRecheckWitness(fs, j.Cleanup, j.SourceIdentity, sourceWitness)
+		},
+		"take primary Undo cleanup claim", "remove primary Undo cleanup claim",
+	); err != nil {
 		return err
 	}
 	return primaryUndoState(ctx, repo, op, j, "primary_removed")
@@ -536,11 +544,14 @@ func cleanupSupersededPrimaryUndo(ctx context.Context, fs afero.Fs, repo databas
 		if stage.Cleanup != "" {
 			return fmt.Errorf("interrupted superseded-stage cleanup claim requires manual recovery; retain stage %s, claim %s, and history", stage.CleanupFrom, stage.Cleanup)
 		}
-		owned, err := primaryUndoOpenPinned(fs, location, stage.Identity, false)
-		if err != nil {
-			return err
+		verifyPinned := func(path string) error {
+			owned, err := primaryUndoOpenPinned(fs, path, stage.Identity, false)
+			if err != nil {
+				return err
+			}
+			return owned.Close()
 		}
-		if err := owned.Close(); err != nil {
+		if err := verifyPinned(location); err != nil {
 			return err
 		}
 		token, err := primaryUndoToken()
@@ -551,53 +562,26 @@ func cleanupSupersededPrimaryUndo(ctx context.Context, fs afero.Fs, repo databas
 		stage.Cleanup = stage.Path + ".undo-remove." + token
 		next := clonePrimaryUndo(j)
 		next.SupersededStages[0] = stage
-		if err := primaryUndoWrite(ctx, repo, op, j, &next); err != nil {
+		if err := primaryUndoWriteAndApply(ctx, repo, op, j, next); err != nil {
 			return err
 		}
-		*j = next
-		destinationWitness, err := primaryUndoVerifyWitness(ctx, fs, j.Destination, j.StageIdentity, j.SHA256)
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		takeErr := primaryUndoPublish(fs, location, stage.Cleanup)
-		if takeErr == nil || errors.Is(takeErr, fsutil.ErrPublishCompleted) {
-			mutated = stage.Cleanup
-		}
-		if takeErr != nil {
-			return takeErr
-		}
-		owned, err = primaryUndoOpenPinned(fs, stage.Cleanup, stage.Identity, false)
-		if err != nil {
-			return err
-		}
-		if err := owned.Close(); err != nil {
-			return err
-		}
-		if err := primaryUndoRecheckWitness(fs, j.Destination, j.StageIdentity, destinationWitness); err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := primaryUndoRemove(fs, stage.Cleanup); err != nil {
-			return err
-		}
-		if err := primaryUndoSyncParent(stage.Cleanup); err != nil {
+		if err := takeAndRemovePrimaryUndoClaim(
+			ctx, fs, j, location, stage.Cleanup, &mutated,
+			nil,
+			func() error { return verifyPinned(stage.Cleanup) },
+			"", "",
+		); err != nil {
 			return err
 		}
 		next = clonePrimaryUndo(j)
 		next.SupersededStages = append([]models.PrimaryUndoStage(nil), next.SupersededStages[1:]...)
-		if err := primaryUndoWrite(ctx, repo, op, j, &next); err != nil {
+		if err := primaryUndoWriteAndApply(ctx, repo, op, j, next); err != nil {
 			return err
 		}
-		*j = next
 	}
 	return primaryUndoState(ctx, repo, op, j, "done")
 }
 
 func primaryUndoFailure(op *models.BatchFileOperation, err error) *RevertFileResult {
-	return &RevertFileResult{OperationID: op.ID, MovieID: op.MovieID, OriginalPath: op.OriginalPath, NewPath: op.NewPath, Outcome: models.RevertOutcomeFailed, Reason: models.RevertReasonUnexpectedPathState, Error: err.Error()}
+	return newRevertFileResult(op, models.RevertOutcomeFailed, models.RevertReasonUnexpectedPathState, err.Error())
 }

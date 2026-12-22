@@ -89,56 +89,36 @@ func (c *RevertLogConfig) ToNFONameConfig(isMultiPart bool, partSuffix string, p
 
 type noOpRevertLog struct{}
 
-func (noOpRevertLog) Begin(_ context.Context, _ ApplyCmd) (OperationID, error) {
-	return "", nil
-}
-
-func (noOpRevertLog) CaptureSnapshot(_ context.Context, _ OperationID, _ ApplyCmd) {
-}
-
-func (noOpRevertLog) Complete(_ context.Context, _ OperationID, _ *ApplyResult) error {
-	return nil
-}
-
+func (noOpRevertLog) Begin(context.Context, ApplyCmd) (OperationID, error)                { return "", nil }
+func (noOpRevertLog) CaptureSnapshot(context.Context, OperationID, ApplyCmd)              {}
+func (noOpRevertLog) Complete(context.Context, OperationID, *ApplyResult) error           { return nil }
+func (noOpRevertLog) CompleteFailed(context.Context, OperationID, *ApplyResult) error     { return nil }
 func (noOpRevertLog) RecordMoveIntent(context.Context, OperationID, string, string) error { return nil }
-
 func (noOpRevertLog) RecordDeleteIntent(context.Context, OperationID, []models.DeleteEntry) error {
 	return nil
 }
-
 func (noOpRevertLog) ReconcileMoveIntents(context.Context, OperationID, []models.FileMove) error {
 	return nil
 }
-
 func (noOpRevertLog) ReconcileDeleteIntents(context.Context, OperationID, []string) error {
 	return nil
 }
-
 func (noOpRevertLog) FinalizeDeleteIntentCopyDigest(context.Context, OperationID, string, string) error {
 	return nil
 }
-
-func (noOpRevertLog) CompleteFailed(_ context.Context, _ OperationID, _ *ApplyResult) error {
+func (noOpRevertLog) RecordReplacement(context.Context, OperationID, string, string, ...models.ReplacementBackupFacts) error {
 	return nil
 }
-
-func (noOpRevertLog) RecordReplacement(_ context.Context, _ OperationID, _, _ string, _ ...models.ReplacementBackupFacts) error {
+func (noOpRevertLog) ReleaseReplacement(context.Context, OperationID, string, string) error {
 	return nil
 }
-
-func (noOpRevertLog) ReleaseReplacement(_ context.Context, _ OperationID, _, _ string) error {
+func (noOpRevertLog) MarkReplacementRestorePending(context.Context, OperationID, string, string) error {
 	return nil
 }
-
-func (noOpRevertLog) MarkReplacementRestorePending(_ context.Context, _ OperationID, _, _ string) error {
+func (noOpRevertLog) MarkReplacementRestorePendingKind(context.Context, OperationID, string, string, string) error {
 	return nil
 }
-
-func (noOpRevertLog) MarkReplacementRestorePendingKind(_ context.Context, _ OperationID, _, _, _ string) error {
-	return nil
-}
-
-func (noOpRevertLog) ConfirmReplacement(_ context.Context, _ OperationID, _, _ string) error {
+func (noOpRevertLog) ConfirmReplacement(context.Context, OperationID, string, string) error {
 	return nil
 }
 
@@ -298,26 +278,14 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 		fresh.Roots = prior.Roots
 	}
 	for _, priorMB := range prior.MoveBack {
-		dupe := false
-		for _, freshMB := range fresh.MoveBack {
-			if freshMB.OriginalPath == priorMB.OriginalPath && freshMB.NewPath == priorMB.NewPath {
-				dupe = true
-				break
-			}
-		}
-		if !dupe {
+		if !slices.ContainsFunc(fresh.MoveBack, func(freshMB models.FileMove) bool {
+			return freshMB.OriginalPath == priorMB.OriginalPath && freshMB.NewPath == priorMB.NewPath
+		}) {
 			fresh.MoveBack = append(fresh.MoveBack, priorMB)
 		}
 	}
 	for _, priorDel := range prior.Delete {
-		dupe := false
-		for _, freshDel := range fresh.Delete {
-			if freshDel == priorDel {
-				dupe = true
-				break
-			}
-		}
-		if !dupe {
+		if !slices.Contains(fresh.Delete, priorDel) {
 			fresh.Delete = append(fresh.Delete, priorDel)
 		}
 	}
@@ -326,38 +294,17 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 		moveBackTargets[freshMB.NewPath] = true
 	}
 	if len(moveBackTargets) > 0 {
-		keptPinned := fresh.PlannedDeletes[:0]
-		for _, freshPD := range fresh.PlannedDeletes {
-			if !moveBackTargets[freshPD.Path] {
-				keptPinned = append(keptPinned, freshPD)
-			}
-		}
-		fresh.PlannedDeletes = keptPinned
+		fresh.PlannedDeletes = slices.DeleteFunc(fresh.PlannedDeletes, func(pd models.DeleteEntry) bool {
+			return moveBackTargets[pd.Path]
+		})
 	}
 	for _, priorPD := range prior.PlannedDeletes {
-		if promotePinnedDeletes && moveBackTargets[priorPD.Path] {
+		if (promotePinnedDeletes && moveBackTargets[priorPD.Path]) ||
+			slices.Contains(fresh.Delete, priorPD.Path) ||
+			slices.ContainsFunc(fresh.PlannedDeletes, func(pd models.DeleteEntry) bool { return pd.Path == priorPD.Path }) {
 			continue
 		}
-		graduated := false
-		for _, freshDel := range fresh.Delete {
-			if freshDel == priorPD.Path {
-				graduated = true
-				break
-			}
-		}
-		if graduated {
-			continue
-		}
-		dupe := false
-		for _, freshPD := range fresh.PlannedDeletes {
-			if freshPD.Path == priorPD.Path {
-				dupe = true
-				break
-			}
-		}
-		if !dupe {
-			fresh.PlannedDeletes = append(fresh.PlannedDeletes, priorPD)
-		}
+		fresh.PlannedDeletes = append(fresh.PlannedDeletes, priorPD)
 	}
 	if fresh.DirectoryMove != nil {
 		owned := make(map[string]bool, len(prior.Delete)+len(prior.PlannedDeletes))
@@ -434,6 +381,7 @@ func completionLedgerMergeOpt(currentRaw, newRaw, folderRoot string, promotePinn
 	return gf, true, merged, nil
 }
 
+//nolint:unused // test-facing wrapper
 func (l *dbRevertLog) mergeJournalInTx(ctx context.Context, recordID uint, opID OperationID, caller, newRaw, folderRoot string, recovery ...*models.PublicationRecovery) (string, error) {
 	return l.mergeJournalInTxOpt(ctx, recordID, opID, caller, newRaw, folderRoot, true, recovery...)
 }
@@ -505,60 +453,59 @@ func (l *dbRevertLog) Begin(ctx context.Context, cmd ApplyCmd) (OperationID, err
 	return fmt.Sprintf("%d", preRecord.ID), nil
 }
 
-func (l *dbRevertLog) ReconcileMoveIntents(ctx context.Context, opID OperationID, keep []models.FileMove) error {
+func parseRevertRecordID(caller string, opID OperationID, requireNonEmpty bool) (uint, bool, error) {
 	if opID == "" {
-		return nil
+		if requireNonEmpty {
+			return 0, false, fmt.Errorf("revert log %s: empty operation ID", caller)
+		}
+		return 0, false, nil
 	}
 	recordID64, err := strconv.ParseUint(opID, 10, 64)
 	if err != nil || recordID64 == 0 {
-		return fmt.Errorf("revert log ReconcileMoveIntents: unparsable operation ID %q", opID)
+		return 0, false, fmt.Errorf("revert log %s: unparsable operation ID %q", caller, opID)
 	}
-	recordID := uint(recordID64)
+	return uint(recordID64), true, nil
+}
 
+func (l *dbRevertLog) mutateJournalLocked(ctx context.Context, caller string, opID OperationID, requireNonEmpty, wrapPersistErr bool, fn applyJournalUpdateFn) error {
+	recordID, ok, err := parseRevertRecordID(caller, opID, requireNonEmpty)
+	if err != nil || !ok {
+		return err
+	}
 	release := replacementLedgerLocks.Acquire(opID)
 	defer release()
 
-	_, txErr := l.updateApplyJournal(ctx, recordID, applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
+	_, txErr := l.updateApplyJournal(ctx, recordID, applyJournalRequest{}, fn)
+	if errors.Is(txErr, database.ErrNotFound) {
+		return fmt.Errorf("revert log %s: record %s not found", caller, opID)
+	}
+	if txErr != nil && wrapPersistErr {
+		return fmt.Errorf("revert log %s: persist record %s: %w", caller, opID, txErr)
+	}
+	return txErr
+}
+
+func (l *dbRevertLog) ReconcileMoveIntents(ctx context.Context, opID OperationID, keep []models.FileMove) error {
+	return l.mutateJournalLocked(ctx, "ReconcileMoveIntents", opID, false, false, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		gf.MoveBack = append([]models.FileMove(nil), keep...)
 		if len(gf.PlannedDeletes) > 0 {
 			keepTargets := make(map[string]bool, len(keep))
 			for _, fm := range keep {
 				keepTargets[fm.NewPath] = true
 			}
-			remaining := gf.PlannedDeletes[:0]
-			for _, pd := range gf.PlannedDeletes {
-				if !keepTargets[pd.Path] {
-					remaining = append(remaining, pd)
-				}
-			}
-			gf.PlannedDeletes = remaining
+			gf.PlannedDeletes = slices.DeleteFunc(gf.PlannedDeletes, func(pd models.DeleteEntry) bool {
+				return keepTargets[pd.Path]
+			})
 		}
-		next := models.MarshalLedgerJSON(gf)
-		if next == current.GeneratedFiles {
+		if models.MarshalLedgerJSON(gf) == current.GeneratedFiles {
 			return models.GeneratedFilesJSON{}, false, nil
 		}
 		return gf, true, nil
 	})
-	if errors.Is(txErr, database.ErrNotFound) {
-		return fmt.Errorf("revert log ReconcileMoveIntents: record %s not found", opID)
-	}
-	return txErr
 }
 
 func (l *dbRevertLog) ReconcileDeleteIntents(ctx context.Context, opID OperationID, keep []string) error {
-	if opID == "" {
-		return nil
-	}
-	recordID64, err := strconv.ParseUint(opID, 10, 64)
-	if err != nil || recordID64 == 0 {
-		return fmt.Errorf("revert log ReconcileDeleteIntents: unparsable operation ID %q", opID)
-	}
-	recordID := uint(recordID64)
-
-	release := replacementLedgerLocks.Acquire(opID)
-	defer release()
-
-	_, txErr := l.updateApplyJournal(ctx, recordID, applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
+	return l.mutateJournalLocked(ctx, "ReconcileDeleteIntents", opID, false, false, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		if len(gf.PlannedDeletes) == 0 {
 			return models.GeneratedFilesJSON{}, false, nil
 		}
@@ -566,42 +513,24 @@ func (l *dbRevertLog) ReconcileDeleteIntents(ctx context.Context, opID Operation
 		for _, path := range keep {
 			keepTargets[path] = true
 		}
-		remaining := gf.PlannedDeletes[:0]
-		for _, pd := range gf.PlannedDeletes {
-			if keepTargets[pd.Path] {
-				remaining = append(remaining, pd)
-			}
-		}
-		gf.PlannedDeletes = remaining
-		next := models.MarshalLedgerJSON(gf)
-		if next == current.GeneratedFiles {
+		gf.PlannedDeletes = slices.DeleteFunc(gf.PlannedDeletes, func(pd models.DeleteEntry) bool {
+			return !keepTargets[pd.Path]
+		})
+		if models.MarshalLedgerJSON(gf) == current.GeneratedFiles {
 			return models.GeneratedFilesJSON{}, false, nil
 		}
 		return gf, true, nil
 	})
-	if errors.Is(txErr, database.ErrNotFound) {
-		return fmt.Errorf("revert log ReconcileDeleteIntents: record %s not found", opID)
-	}
-	return txErr
 }
 
 func (l *dbRevertLog) FinalizeDeleteIntentCopyDigest(ctx context.Context, opID OperationID, path, sha256 string) error {
-	if opID == "" {
-		return nil
-	}
-	recordID64, err := strconv.ParseUint(opID, 10, 64)
-	if err != nil || recordID64 == 0 {
-		return fmt.Errorf("revert log FinalizeDeleteIntentCopyDigest: unparsable operation ID %q", opID)
-	}
-	if path == "" || sha256 == "" {
+	if opID != "" && (path == "" || sha256 == "") {
+		if _, _, err := parseRevertRecordID("FinalizeDeleteIntentCopyDigest", opID, false); err != nil {
+			return err
+		}
 		return fmt.Errorf("revert log FinalizeDeleteIntentCopyDigest: empty seal endpoint")
 	}
-	recordID := uint(recordID64)
-
-	release := replacementLedgerLocks.Acquire(opID)
-	defer release()
-
-	_, txErr := l.updateApplyJournal(ctx, recordID, applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
+	return l.mutateJournalLocked(ctx, "FinalizeDeleteIntentCopyDigest", opID, false, false, func(_ *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		sealed := false
 		for i, pd := range gf.PlannedDeletes {
 			if pd.Path != path || pd.CopyPartialSHA256 == "" || pd.SHA256 != "" {
@@ -615,62 +544,44 @@ func (l *dbRevertLog) FinalizeDeleteIntentCopyDigest(ctx context.Context, opID O
 		}
 		return gf, true, nil
 	})
-	if errors.Is(txErr, database.ErrNotFound) {
-		return fmt.Errorf("revert log FinalizeDeleteIntentCopyDigest: record %s not found", opID)
+}
+
+func (l *dbRevertLog) mergeIntentLocked(ctx context.Context, caller string, opID OperationID, intent models.GeneratedFilesJSON, promotePinnedDeletes bool) error {
+	recordID, ok, err := parseRevertRecordID(caller, opID, false)
+	if err != nil || !ok {
+		return err
 	}
-	return txErr
+	release := replacementLedgerLocks.Acquire(opID)
+	defer release()
+	_, err = l.mergeJournalInTxOpt(ctx, recordID, opID, caller, models.MarshalLedgerJSON(intent), "", promotePinnedDeletes)
+	return err
 }
 
 func (l *dbRevertLog) RecordMoveIntent(ctx context.Context, opID OperationID, originalPath, newPath string) error {
-	if opID == "" {
-		return nil
-	}
-	recordID64, err := strconv.ParseUint(opID, 10, 64)
-	if err != nil || recordID64 == 0 {
-		return fmt.Errorf("revert log RecordMoveIntent: unparsable operation ID %q", opID)
-	}
-	if originalPath == "" || newPath == "" {
+	if opID != "" && (originalPath == "" || newPath == "") {
+		if _, _, err := parseRevertRecordID("RecordMoveIntent", opID, false); err != nil {
+			return err
+		}
 		return fmt.Errorf("revert log RecordMoveIntent: empty move endpoint")
 	}
-	recordID := uint(recordID64)
-
-	release := replacementLedgerLocks.Acquire(opID)
-	defer release()
-
-	intent := models.MarshalLedgerJSON(models.GeneratedFilesJSON{MoveBack: []models.FileMove{{OriginalPath: originalPath, NewPath: newPath}}})
-	_, err = l.mergeJournalInTxOpt(ctx, recordID, opID, "RecordMoveIntent", intent, "", false)
-	return err
+	return l.mergeIntentLocked(ctx, "RecordMoveIntent", opID, models.GeneratedFilesJSON{MoveBack: []models.FileMove{{OriginalPath: originalPath, NewPath: newPath}}}, false)
 }
 
 func (l *dbRevertLog) RecordDeleteIntent(ctx context.Context, opID OperationID, entries []models.DeleteEntry) error {
-	if opID == "" || len(entries) == 0 {
+	if len(entries) == 0 {
 		return nil
 	}
-	recordID64, err := strconv.ParseUint(opID, 10, 64)
-	if err != nil || recordID64 == 0 {
-		return fmt.Errorf("revert log RecordDeleteIntent: unparsable operation ID %q", opID)
-	}
-	recordID := uint(recordID64)
-
-	release := replacementLedgerLocks.Acquire(opID)
-	defer release()
-
-	intent := models.MarshalLedgerJSON(models.GeneratedFilesJSON{PlannedDeletes: append([]models.DeleteEntry(nil), entries...)})
-	_, err = l.mergeJournalInTx(ctx, recordID, opID, "RecordDeleteIntent", intent, "")
-	return err
+	return l.mergeIntentLocked(ctx, "RecordDeleteIntent", opID, models.GeneratedFilesJSON{PlannedDeletes: append([]models.DeleteEntry(nil), entries...)}, true)
 }
 
 func (l *dbRevertLog) CaptureSnapshot(ctx context.Context, opID OperationID, cmd ApplyCmd) {
-	if opID == "" || cmd.Movie == nil {
+	if cmd.Movie == nil {
 		return
 	}
-
-	recordID64, err := strconv.ParseUint(opID, 10, 64)
-	if err != nil || recordID64 == 0 {
+	recordID, ok, err := parseRevertRecordID("CaptureSnapshot", opID, false)
+	if err != nil || !ok {
 		return
 	}
-	recordID := uint(recordID64)
-
 	preRecord, err := l.repo.FindByID(ctx, recordID)
 	if err != nil {
 		resolveLogger(l.logger).Warnf("[revert-log] CaptureSnapshot: failed to find record %d (opID: %s): %v", recordID, opID, err)
@@ -695,28 +606,18 @@ func (l *dbRevertLog) CaptureSnapshot(ctx context.Context, opID OperationID, cmd
 	if isMultiPart {
 		partSuffix = cmd.Match.PartSuffix
 	}
-
-	var nameCfg nfo.NFONameConfig
+	var cfg RevertLogConfig
 	if l.cfg != nil {
-		nameCfg = l.cfg.ToNFONameConfig(isMultiPart, partSuffix, cmd.Match.PartNumber)
-	} else {
-		nameCfg = nfo.NFONameConfig{
-			IsMultiPart: isMultiPart,
-			PartSuffix:  partSuffix,
-			PartNumber:  cmd.Match.PartNumber,
-		}
+		cfg = *l.cfg
 	}
-
+	nameCfg := cfg.ToNFONameConfig(isMultiPart, partSuffix, cmd.Match.PartNumber)
 	nfoPath, legacyPaths := l.resolveNFOPath(sourceDir, cmd.Movie, nameCfg, cmd.Match.Path, l.templateEngine)
-
-	snapshotCandidates := []string{nfoPath}
-	snapshotCandidates = append(snapshotCandidates, legacyPaths...)
-
+	snapshotCandidates := append([]string{nfoPath}, legacyPaths...)
 	snapshotResult := readNFOSnapshot(resolveLogger(l.logger), l.fs, snapshotCandidates...)
 
 	effectiveNFOPath := snapshotResult.FoundPath
-	if effectiveNFOPath == "" && len(snapshotCandidates) > 0 {
-		effectiveNFOPath = snapshotCandidates[0]
+	if effectiveNFOPath == "" {
+		effectiveNFOPath = nfoPath
 	}
 
 	preRecord.NFOSnapshot = snapshotResult.Content
@@ -876,14 +777,10 @@ func (l *dbRevertLog) completeOperation(ctx context.Context, opID OperationID, r
 var replacementLedgerLocks = fsutil.SharedJournalLocks()
 
 func (l *dbRevertLog) RecordReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string, backupFacts ...models.ReplacementBackupFacts) error {
-	if opID == "" {
-		return fmt.Errorf("revert log RecordReplacement: empty operation ID")
+	recordID, _, err := parseRevertRecordID("RecordReplacement", opID, true)
+	if err != nil {
+		return err
 	}
-	recordID64, err := strconv.ParseUint(opID, 10, 64)
-	if err != nil || recordID64 == 0 {
-		return fmt.Errorf("revert log RecordReplacement: unparsable operation ID %q", opID)
-	}
-
 	release := replacementLedgerLocks.Acquire(opID)
 	defer release()
 
@@ -891,8 +788,7 @@ func (l *dbRevertLog) RecordReplacement(ctx context.Context, opID OperationID, r
 	if err != nil {
 		return fmt.Errorf("revert log RecordReplacement: sequence for %s: %w", replacedPath, err)
 	}
-
-	_, txErr := l.updateApplyJournal(ctx, uint(recordID64), applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
+	_, txErr := l.updateApplyJournal(ctx, recordID, applyJournalRequest{}, func(_ *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		var facts models.ReplacementBackupFacts
 		if len(backupFacts) > 0 {
 			facts = backupFacts[0]
@@ -907,48 +803,23 @@ func (l *dbRevertLog) RecordReplacement(ctx context.Context, opID OperationID, r
 		})
 		return gf, true, nil
 	})
-	switch {
-	case errors.Is(txErr, database.ErrNotFound):
+	if errors.Is(txErr, database.ErrNotFound) {
 		return fmt.Errorf("revert log RecordReplacement: record %s not found", opID)
-	case txErr != nil:
+	}
+	if txErr != nil {
 		return fmt.Errorf("revert log RecordReplacement: persist record %s: %w", opID, txErr)
 	}
 	return nil
 }
 
 func (l *dbRevertLog) ReleaseReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string) error {
-	if opID == "" {
-		return fmt.Errorf("revert log ReleaseReplacement: empty operation ID")
-	}
-	recordID64, err := strconv.ParseUint(opID, 10, 64)
-	if err != nil || recordID64 == 0 {
-		return fmt.Errorf("revert log ReleaseReplacement: unparsable operation ID %q", opID)
-	}
-
-	release := replacementLedgerLocks.Acquire(opID)
-	defer release()
-
-	_, txErr := l.updateApplyJournal(ctx, uint(recordID64), applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
-		kept := gf.Replacements[:0]
-		for _, e := range gf.Replacements {
-			if e.Destination == replacedPath && e.Backup == backupPath {
-				continue
-			}
-			kept = append(kept, e)
-		}
-		if len(kept) == len(gf.Replacements) {
-			return gf, false, nil
-		}
-		gf.Replacements = kept
-		return gf, true, nil
+	return l.mutateJournalLocked(ctx, "ReleaseReplacement", opID, true, true, func(_ *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
+		before := len(gf.Replacements)
+		gf.Replacements = slices.DeleteFunc(gf.Replacements, func(e models.ReplacementEntry) bool {
+			return e.Destination == replacedPath && e.Backup == backupPath
+		})
+		return gf, len(gf.Replacements) != before, nil
 	})
-	switch {
-	case errors.Is(txErr, database.ErrNotFound):
-		return fmt.Errorf("revert log ReleaseReplacement: record %s not found", opID)
-	case txErr != nil:
-		return fmt.Errorf("revert log ReleaseReplacement: persist record %s: %w", opID, txErr)
-	}
-	return nil
 }
 
 func (l *dbRevertLog) MarkReplacementRestorePending(ctx context.Context, opID OperationID, replacedPath, backupPath string) error {
@@ -956,41 +827,23 @@ func (l *dbRevertLog) MarkReplacementRestorePending(ctx context.Context, opID Op
 }
 
 func (l *dbRevertLog) MarkReplacementRestorePendingKind(ctx context.Context, opID OperationID, replacedPath, backupPath, kind string) error {
-	if opID == "" {
-		return fmt.Errorf("revert log MarkReplacementRestorePending: empty operation ID")
-	}
-	recordID64, err := strconv.ParseUint(opID, 10, 64)
-	if err != nil || recordID64 == 0 {
-		return fmt.Errorf("revert log MarkReplacementRestorePending: unparsable operation ID %q", opID)
+	if _, _, err := parseRevertRecordID("MarkReplacementRestorePending", opID, true); err != nil {
+		return err
 	}
 	switch kind {
 	case models.RestorePendingKindClean, models.RestorePendingKindRearmRefused:
 	default:
 		return fmt.Errorf("revert log MarkReplacementRestorePending: unknown restore-pending kind %q", kind)
 	}
-
-	release := replacementLedgerLocks.Acquire(opID)
-	defer release()
-
-	_, txErr := l.updateApplyJournal(ctx, uint(recordID64), applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
+	return l.mutateJournalLocked(ctx, "MarkReplacementRestorePending", opID, true, true, func(_ *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		for i := range gf.Replacements {
 			e := &gf.Replacements[i]
 			if e.Destination == replacedPath && e.Backup == backupPath {
-				if !e.SetRestorePending(kind) {
-					return gf, false, nil
-				}
-				return gf, true, nil
+				return gf, e.SetRestorePending(kind), nil
 			}
 		}
 		return gf, false, nil
 	})
-	switch {
-	case errors.Is(txErr, database.ErrNotFound):
-		return fmt.Errorf("revert log MarkReplacementRestorePending: record %s not found", opID)
-	case txErr != nil:
-		return fmt.Errorf("revert log MarkReplacementRestorePending: persist record %s: %w", opID, txErr)
-	}
-	return nil
 }
 
 func (l *dbRevertLog) ConfirmReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string) error {
@@ -1002,18 +855,7 @@ func (l *dbRevertLog) ConfirmReplacementInstalled(ctx context.Context, opID, rep
 }
 
 func (l *dbRevertLog) confirmReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string, facts *models.ReplacementBackupFacts) error {
-	if opID == "" {
-		return fmt.Errorf("revert log ConfirmReplacement: empty operation ID")
-	}
-	recordID64, err := strconv.ParseUint(opID, 10, 64)
-	if err != nil || recordID64 == 0 {
-		return fmt.Errorf("revert log ConfirmReplacement: unparsable operation ID %q", opID)
-	}
-
-	release := replacementLedgerLocks.Acquire(opID)
-	defer release()
-
-	_, txErr := l.updateApplyJournal(ctx, uint(recordID64), applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
+	return l.mutateJournalLocked(ctx, "ConfirmReplacement", opID, true, true, func(_ *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		changed := false
 		for i := range gf.Replacements {
 			e := &gf.Replacements[i]
@@ -1028,46 +870,25 @@ func (l *dbRevertLog) confirmReplacement(ctx context.Context, opID OperationID, 
 				}
 			}
 		}
-		if !changed {
-			return gf, false, nil
-		}
-		return gf, true, nil
+		return gf, changed, nil
 	})
-	switch {
-	case errors.Is(txErr, database.ErrNotFound):
-		return fmt.Errorf("revert log ConfirmReplacement: record %s not found", opID)
-	case txErr != nil:
-		return fmt.Errorf("revert log ConfirmReplacement: persist record %s: %w", opID, txErr)
-	}
-	return nil
 }
 
 func (l *dbRevertLog) seedRoot(ctx context.Context, opID OperationID, root string) error {
-	if opID == "" || root == "" {
+	if root == "" {
 		return nil
 	}
-	recordID64, err := strconv.ParseUint(opID, 10, 64)
-	if err != nil || recordID64 == 0 {
+	if _, ok, err := parseRevertRecordID("seedRoot", opID, false); err != nil || !ok {
+		//nolint:nilerr // non-numeric opIDs are ignored by seedRoot
 		return nil
 	}
-	release := replacementLedgerLocks.Acquire(opID)
-	defer release()
-	_, txErr := l.updateApplyJournal(ctx, uint(recordID64), applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
-		for _, r := range gf.Roots {
-			if r == root {
-				return gf, false, nil
-			}
+	return l.mutateJournalLocked(ctx, "seedRoot", opID, false, true, func(_ *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
+		if slices.Contains(gf.Roots, root) {
+			return gf, false, nil
 		}
 		gf.Roots = append(gf.Roots, root)
 		return gf, true, nil
 	})
-	switch {
-	case errors.Is(txErr, database.ErrNotFound):
-		return fmt.Errorf("revert log seedRoot: record %s not found", opID)
-	case txErr != nil:
-		return fmt.Errorf("revert log seedRoot: persist root %s for %s: %w", root, opID, txErr)
-	}
-	return nil
 }
 
 func nextDestSequence(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, destination string) (int64, error) {

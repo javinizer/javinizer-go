@@ -4,11 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/spf13/afero"
-
-	"github.com/javinizer/javinizer-go/internal/config"
 )
 
 // LinkFunc creates a hard link from oldname to newname — os.Link's exact shape.
@@ -19,24 +16,14 @@ func LinkFileNoReplaceVerifiedInstall(fs afero.Fs, src, dst string, link LinkFun
 	if proof == nil {
 		return nil, link(src, dst)
 	}
-	done, err := classifyNoreplaceDestination(fs, src, dst)
+	srcFile, done, err := openVerifiedNoReplaceSource(fs, src, dst, "verified link")
 	if done || err != nil {
 		return nil, err
 	}
-	if err := fs.MkdirAll(filepath.Dir(dst), config.DirPerm); err != nil {
-		return nil, fmt.Errorf("verified link: create destination directory: %w", err)
-	}
-	srcFile, err := openVerifiedSource(fs, src)
-	if err != nil {
-		return nil, fmt.Errorf("verified link: open source %s: %w", src, err)
-	}
 	defer func() { _ = srcFile.Close() }()
-	srcInfo, statErr := srcFile.Stat()
-	if statErr != nil {
-		return nil, fmt.Errorf("verified link: inspect the open source handle %s: %w", src, statErr)
-	}
-	if perr := proof(src, srcInfo); perr != nil {
-		return nil, fmt.Errorf("verified link: the open source handle failed its admission proof (%w): %w", ErrTakeAsideForeign, perr)
+	srcInfo, err := proveOpenVerifiedSource(srcFile, src, "verified link", "source handle", proof)
+	if err != nil {
+		return nil, err
 	}
 	srcDevice, srcInode, srcOK := streamedHandleIdentity(srcFile, srcInfo)
 	if lerr := link(src, dst); lerr != nil {

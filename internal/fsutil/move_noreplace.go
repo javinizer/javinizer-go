@@ -93,25 +93,8 @@ func MoveFileNoReplace(fs afero.Fs, src, dst string) error {
 
 // CopyFileNoReplace copies src to dst via dest-adjacent exclusive staging and a bound no-replace publish.
 func CopyFileNoReplace(fs afero.Fs, src, dst string) error {
-	done, err := classifyNoreplaceDestination(fs, src, dst)
-	if done || err != nil {
-		return err
-	}
-	if err := fs.MkdirAll(filepath.Dir(dst), config.DirPerm); err != nil {
-		return fmt.Errorf("no-replace copy: create destination directory: %w", err)
-	}
-
-	if err := ProbeNoClobberPublish(fs, filepath.Dir(dst)); err != nil {
-		return err
-	}
-
-	srcFile, err := fs.Open(src)
-	if err != nil {
-		return fmt.Errorf("no-replace copy: open source %s: %w", src, err)
-	}
-	defer func() { _ = srcFile.Close() }()
-
-	return copyStreamNoReplace(fs, srcFile, dst)
+	_, err := copyFileNoReplaceDigest(fs, src, dst)
+	return err
 }
 
 func copyFileNoReplaceDigest(fs afero.Fs, src, dst string) (string, error) {
@@ -122,23 +105,15 @@ func copyFileNoReplaceDigest(fs afero.Fs, src, dst string) (string, error) {
 	if err := fs.MkdirAll(filepath.Dir(dst), config.DirPerm); err != nil {
 		return "", fmt.Errorf("no-replace copy: create destination directory: %w", err)
 	}
-
 	if err := ProbeNoClobberPublish(fs, filepath.Dir(dst)); err != nil {
 		return "", err
 	}
-
 	srcFile, err := fs.Open(src)
 	if err != nil {
 		return "", fmt.Errorf("no-replace copy: open source %s: %w", src, err)
 	}
 	defer func() { _ = srcFile.Close() }()
-
 	return copyStreamNoReplaceDigest(fs, srcFile, dst)
-}
-
-func copyStreamNoReplace(fs afero.Fs, srcFile afero.File, dst string) error {
-	_, err := copyStreamNoReplaceDigest(fs, srcFile, dst)
-	return err
 }
 
 func copyStreamNoReplaceDigest(fs afero.Fs, srcFile afero.File, dst string) (string, error) {
@@ -152,56 +127,15 @@ func copyStreamNoReplaceReproof(fs afero.Fs, srcFile afero.File, dst string, rep
 }
 
 func copyStreamNoReplaceInstallReproof(fs afero.Fs, srcFile afero.File, dst string, reproof func() error) (*BoundInstallIdentity, error) {
-	if err := ProbeNoClobberPublish(fs, filepath.Dir(dst)); err != nil {
-		return nil, err
-	}
-	staged, handle, err := CreateExclusiveStagingFileModeBestEffort(fs, dst, ".nrstg", noreplaceOrdinal.Add(1), stagingFileMode())
-	if err != nil {
-		return nil, fmt.Errorf("no-replace copy: exclusive staging for %s: %w", dst, err)
-	}
-	if _, err := io.Copy(handle, srcFile); err != nil {
-		DiscardFailedExclusiveStaging(fs, staged, handle)
-		return nil, fmt.Errorf("no-replace copy: stream into staging for %s: %w", dst, err)
-	}
-	if reproof != nil {
-		if rerr := reproof(); rerr != nil {
-			DiscardFailedExclusiveStaging(fs, staged, handle)
-			return nil, rerr
-		}
-	}
-
-	stagedIdentity := stagingIdentity(handle)
-	strongDevice, strongInode, strongOK := streamedHandleIdentity(handle, stagedIdentity)
-	p := StagedPublish{
-		FS:             fs,
-		Publish:        func(fsys afero.Fs, s, d string) error { return PublishNoReplace(fsys, s, d) },
-		NoReplace:      true,
-		Staged:         staged,
-		Handle:         handle,
-		Dest:           dst,
-		Suffix:         ".nrstg",
-		NextOrdinal:    nextNoReplaceOrdinal,
-		ModeBestEffort: true,
-	}
-	info, err := PublishStagedBoundInfo(p)
-	if err != nil {
-		discardStagedAfterFailedPublish(fs, staged, stagedIdentity, err)
-		return nil, fmt.Errorf("no-replace copy: publish %s: %w", dst, err)
-	}
-	if info != nil {
-		if dev, ino, ok := boundObjectIdentity(info); ok {
-			strongDevice, strongInode, strongOK = dev, ino, true
-		}
-		return newBoundInstallIdentity(info, strongDevice, strongInode, strongOK), nil
-	}
-	installed, lerr := asideLstat(fs, dst)
-	if lerr != nil {
-		return nil, fmt.Errorf("no-replace copy: the installed identity at %s is indeterminate (%w): %w", dst, ErrPublishCompleted, lerr)
-	}
-	return verifiedWrapperCopyIdentity(fs, dst, installed, strongDevice, strongInode, strongOK)
+	_, installed, err := copyStreamNoReplaceCore(fs, srcFile, dst, reproof, stagingFileMode(), false)
+	return installed, err
 }
 
 func copyStreamNoReplaceDigestReproof(fs afero.Fs, srcFile afero.File, dst string, reproof func() error, mode os.FileMode) (string, *BoundInstallIdentity, error) {
+	return copyStreamNoReplaceCore(fs, srcFile, dst, reproof, mode, true)
+}
+
+func copyStreamNoReplaceCore(fs afero.Fs, srcFile afero.File, dst string, reproof func() error, mode os.FileMode, computeDigest bool) (string, *BoundInstallIdentity, error) {
 	if err := ProbeNoClobberPublish(fs, filepath.Dir(dst)); err != nil {
 		return "", nil, err
 	}
@@ -209,8 +143,12 @@ func copyStreamNoReplaceDigestReproof(fs afero.Fs, srcFile afero.File, dst strin
 	if err != nil {
 		return "", nil, fmt.Errorf("no-replace copy: exclusive staging for %s: %w", dst, err)
 	}
-	h := sha256.New()
-	if _, err := io.Copy(handle, io.TeeReader(srcFile, h)); err != nil {
+	reader := io.Reader(srcFile)
+	var h = sha256.New()
+	if computeDigest {
+		reader = io.TeeReader(srcFile, h)
+	}
+	if _, err := io.Copy(handle, reader); err != nil {
 		DiscardFailedExclusiveStaging(fs, staged, handle)
 		return "", nil, fmt.Errorf("no-replace copy: stream into staging for %s: %w", dst, err)
 	}
@@ -223,7 +161,7 @@ func copyStreamNoReplaceDigestReproof(fs afero.Fs, srcFile afero.File, dst strin
 
 	stagedIdentity := stagingIdentity(handle)
 	strongDevice, strongInode, strongOK := streamedHandleIdentity(handle, stagedIdentity)
-	p := StagedPublish{
+	info, err := PublishStagedBoundInfo(StagedPublish{
 		FS:             fs,
 		Publish:        func(fsys afero.Fs, s, d string) error { return PublishNoReplace(fsys, s, d) },
 		NoReplace:      true,
@@ -233,25 +171,30 @@ func copyStreamNoReplaceDigestReproof(fs afero.Fs, srcFile afero.File, dst strin
 		Suffix:         ".nrstg",
 		NextOrdinal:    nextNoReplaceOrdinal,
 		ModeBestEffort: true,
-	}
-	info, err := PublishStagedBoundInfo(p)
+	})
 	if err != nil {
 		discardStagedAfterFailedPublish(fs, staged, stagedIdentity, err)
 		return "", nil, fmt.Errorf("no-replace copy: publish %s: %w", dst, err)
 	}
+	var identity *BoundInstallIdentity
 	if info != nil {
 		if dev, ino, ok := boundObjectIdentity(info); ok {
 			strongDevice, strongInode, strongOK = dev, ino, true
 		}
-		return hex.EncodeToString(h.Sum(nil)), newBoundInstallIdentity(info, strongDevice, strongInode, strongOK), nil
+		identity = newBoundInstallIdentity(info, strongDevice, strongInode, strongOK)
+	} else {
+		installed, lerr := asideLstat(fs, dst)
+		if lerr != nil {
+			return "", nil, fmt.Errorf("no-replace copy: the installed identity at %s is indeterminate (%w): %w", dst, ErrPublishCompleted, lerr)
+		}
+		var identityErr error
+		identity, identityErr = verifiedWrapperCopyIdentity(fs, dst, installed, strongDevice, strongInode, strongOK)
+		if identityErr != nil {
+			return "", nil, identityErr
+		}
 	}
-	installed, lerr := asideLstat(fs, dst)
-	if lerr != nil {
-		return "", nil, fmt.Errorf("no-replace copy: the installed identity at %s is indeterminate (%w): %w", dst, ErrPublishCompleted, lerr)
-	}
-	identity, identityErr := verifiedWrapperCopyIdentity(fs, dst, installed, strongDevice, strongInode, strongOK)
-	if identityErr != nil {
-		return "", nil, identityErr
+	if !computeDigest {
+		return "", identity, nil
 	}
 	return hex.EncodeToString(h.Sum(nil)), identity, nil
 }

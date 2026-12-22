@@ -132,24 +132,21 @@ func (s *inPlaceStrategy) Plan(match models.FileMatchInfo, movie *models.Movie, 
 		skipInPlaceReason = "folder contains mixed IDs"
 	}
 
-	if !inPlace && s.config.OperationMode == operationmode.OperationModeOrganize {
-		pathParts := []string{destDir}
-		if folderName != "" {
-			pathParts = append(pathParts, folderName)
+	if !inPlace {
+		if s.config.OperationMode == operationmode.OperationModeOrganize {
+			targetDir = destDir
+			if folderName != "" {
+				targetDir = filepath.Join(destDir, folderName)
+			}
+		} else {
+			targetDir = sourceDir
 		}
-		targetDir = filepath.Join(pathParts...)
-		targetPath = filepath.Join(targetDir, pc.FileName)
-		willMove = filepath.ToSlash(match.Path) != filepath.ToSlash(targetPath)
-	} else if !inPlace {
-		targetDir = sourceDir
 		targetPath = filepath.Join(targetDir, pc.FileName)
 		willMove = filepath.ToSlash(match.Path) != filepath.ToSlash(targetPath)
 	}
 
-	if s.config.MaxPathLength > 0 {
-		if err := s.templateEngine.ValidatePathLength(targetPath, s.config.MaxPathLength); err != nil {
-			return nil, fmt.Errorf("path validation failed: %w", err)
-		}
+	if err := validateMaxPathLength(s.templateEngine, targetPath, s.config.MaxPathLength); err != nil {
+		return nil, err
 	}
 
 	conflicts := checkTargetConflict(s.fs, match.Path, targetPath, forceUpdate, willMove)
@@ -157,49 +154,23 @@ func (s *inPlaceStrategy) Plan(match models.FileMatchInfo, movie *models.Movie, 
 		if symlinkObjectExists(s.fs, targetDir) {
 			conflicts = append(conflicts, PlanConflict{Path: targetDir, Kind: ConflictSymlink})
 		} else if stat, err := s.fs.Stat(targetDir); err == nil {
-			oldStat, oldErr := s.fs.Stat(oldDir)
-			if oldErr != nil {
-				conflicts = append(conflicts, PlanConflict{Path: targetDir, Kind: ConflictDirectory})
-			} else if !os.SameFile(oldStat, stat) {
+			if oldStat, oldErr := s.fs.Stat(oldDir); oldErr != nil || !os.SameFile(oldStat, stat) {
 				conflicts = append(conflicts, PlanConflict{Path: targetDir, Kind: ConflictDirectory})
 			}
 		}
 	}
 
-	return &OrganizePlan{
-		Match:               match,
-		Movie:               movie,
-		SourcePath:          match.Path,
-		TargetDir:           targetDir,
-		TargetFile:          pc.FileName,
-		TargetPath:          targetPath,
-		WillMove:            willMove,
-		Conflicts:           conflicts,
-		InPlace:             inPlace,
-		OldDir:              oldDir,
-		IsDedicated:         isDedicated,
-		SkipInPlaceReason:   skipInPlaceReason,
-		FolderName:          folderName,
-		SubfolderPath:       "",
-		BaseFileName:        resolveBaseFileName(s.config, s.templateEngine, movie, match),
-		PreserveSourcePath:  false,
-		RenameFolder:        inPlace,
-		strategy:            strategyInPlace,
-		executeStrategy:     s,
-		moveFiles:           true,
-		overwriteAuthorized: forceUpdate,
-	}, nil
+	plan := newBaseOrganizePlan(s.config, s.templateEngine, match, movie, targetDir, pc.FileName, targetPath, willMove, conflicts, skipInPlaceReason, strategyInPlace, s, forceUpdate)
+	plan.InPlace = inPlace
+	plan.OldDir = oldDir
+	plan.IsDedicated = isDedicated
+	plan.FolderName = folderName
+	plan.RenameFolder = inPlace
+	return plan, nil
 }
 
 func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
-	result := &OrganizeResult{
-		OriginalPath:           plan.SourcePath,
-		NewPath:                plan.TargetPath,
-		FolderPath:             plan.TargetDir,
-		FileName:               plan.TargetFile,
-		Moved:                  false,
-		ShouldGenerateMetadata: true,
-	}
+	result := newOrganizeResult(plan, true)
 
 	if plan.InPlace {
 		innerFileReplacedOccupant := false
@@ -252,35 +223,13 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 				}
 				currentFilePath := filepath.Join(plan.TargetDir, oldFileName)
 				if currentFilePath != plan.TargetPath {
-					rb := func() {
-						if rerr := s.fs.Rename(plan.TargetDir, plan.OldDir); rerr != nil {
-							logging.Errorf("[in-place] Failed to rollback directory rename %s → %s: %v", plan.TargetDir, plan.OldDir, rerr)
-							result.NewPath = filepath.Join(plan.TargetDir, oldFileName)
-							result.FileName = oldFileName
-							return
-						}
-						result.InPlaceRenamed = false
-						result.OldDirectoryPath = ""
-						result.NewDirectoryPath = ""
+					identical, sameIn, lerr := classifyPlanDestination(s.fs, currentFilePath, plan.TargetPath, plan.overwriteAuthorized)
+					if lerr != nil {
+						_ = s.rollbackInPlaceDirRename(plan, result, oldFileName)
+						return lerr
 					}
-					if plan.overwriteAuthorized {
-						identical, sameIn, lerr := classifyAuthorizedDestination(s.fs, currentFilePath, plan.TargetPath)
-						if lerr != nil {
-							rb()
-							return lerr
-						}
-						if identical || sameIn {
-							return nil
-						}
-					} else {
-						lexicalSelf, sameIn, e2 := refuseExistingDestination(s.fs, currentFilePath, plan.TargetPath)
-						if e2 != nil {
-							rb()
-							return e2
-						}
-						if lexicalSelf || sameIn {
-							return nil
-						}
+					if identical || sameIn {
+						return nil
 					}
 					innerOp := fsutil.PublishNoReplace
 					if plan.overwriteAuthorized {
@@ -306,41 +255,34 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 		}
 		result.Moved = true
 		return result, nil
-	} else {
-		overwroteOccupiedDest, _, err := classifyAndPublishMove(s.fs, plan, true)
-		if err != nil {
-			result.Error = fmt.Errorf("failed to move file: %w", err)
-			if overwroteOccupiedDest {
-				result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
-			}
-			return result, result.Error
-		}
-
-		result.Moved = true
-		if overwroteOccupiedDest {
-			result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
-		}
 	}
+	overwroteOccupiedDest, _, err := classifyAndPublishMove(s.fs, plan, true)
+	return finishMoveResult(result, plan.TargetPath, overwroteOccupiedDest, err, "failed to move file")
+}
 
-	return result, nil
+func (s *inPlaceStrategy) rollbackInPlaceDirRename(plan *OrganizePlan, result *OrganizeResult, oldFileName string) error {
+	if rerr := s.fs.Rename(plan.TargetDir, plan.OldDir); rerr != nil {
+		logging.Errorf("[in-place] Failed to rollback directory rename %s → %s: %v", plan.TargetDir, plan.OldDir, rerr)
+		result.NewPath = filepath.Join(plan.TargetDir, oldFileName)
+		result.FileName = oldFileName
+		return rerr
+	}
+	result.InPlaceRenamed = false
+	result.OldDirectoryPath = ""
+	result.NewDirectoryPath = ""
+	return nil
 }
 
 func (s *inPlaceStrategy) finishInPlaceInnerRename(plan *OrganizePlan, result *OrganizeResult, err error) error {
 	if fsutil.PublishCompleted(err) {
 		return fmt.Errorf("in-place inner rename published to %s but finished ambiguously (directory left at %s): %w", plan.TargetPath, plan.TargetDir, err)
 	}
-	if rb := s.fs.Rename(plan.TargetDir, plan.OldDir); rb != nil {
-		logging.Errorf("[in-place] Failed to rollback directory rename %s → %s: %v", plan.TargetDir, plan.OldDir, rb)
-		oldFileName := plan.Match.Name
-		if oldFileName == "" {
-			oldFileName = filepath.Base(plan.SourcePath)
-		}
-		result.NewPath = filepath.Join(plan.TargetDir, oldFileName)
-		result.FileName = oldFileName
+	oldFileName := plan.Match.Name
+	if oldFileName == "" {
+		oldFileName = filepath.Base(plan.SourcePath)
+	}
+	if s.rollbackInPlaceDirRename(plan, result, oldFileName) != nil {
 		return fmt.Errorf("failed to rename file after directory rename (directory rename survived — rollback refused): %w", mapNoReplaceRefusal(err, plan.TargetPath))
 	}
-	result.InPlaceRenamed = false
-	result.OldDirectoryPath = ""
-	result.NewDirectoryPath = ""
 	return fmt.Errorf("failed to rename file after directory rename: %w", mapNoReplaceRefusal(err, plan.TargetPath))
 }

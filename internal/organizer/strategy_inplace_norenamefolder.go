@@ -1,7 +1,6 @@
 package organizer
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -36,8 +35,7 @@ func (s *inPlaceNoRenameFolderStrategy) Plan(match models.FileMatchInfo, movie *
 		return nil, pc.Err
 	}
 
-	sourceDir := filepath.Dir(match.Path)
-	targetDir := sourceDir
+	targetDir := filepath.Dir(match.Path)
 	targetPath := filepath.Join(targetDir, pc.FileName)
 	willMove := filepath.ToSlash(match.Path) != filepath.ToSlash(targetPath)
 
@@ -55,62 +53,17 @@ func (s *inPlaceNoRenameFolderStrategy) Plan(match models.FileMatchInfo, movie *
 		}
 	}
 
-	if s.config.MaxPathLength > 0 {
-		if err := s.templateEngine.ValidatePathLength(targetPath, s.config.MaxPathLength); err != nil {
-			return nil, fmt.Errorf("path validation failed: %w", err)
-		}
+	if err := validateMaxPathLength(s.templateEngine, targetPath, s.config.MaxPathLength); err != nil {
+		return nil, err
 	}
 
-	conflicts := checkTargetConflict(s.fs, match.Path, targetPath, forceUpdate, willMove)
-
-	return &OrganizePlan{
-		Match:               match,
-		Movie:               movie,
-		SourcePath:          match.Path,
-		TargetDir:           targetDir,
-		TargetFile:          pc.FileName,
-		TargetPath:          targetPath,
-		WillMove:            willMove,
-		Conflicts:           conflicts,
-		InPlace:             false,
-		OldDir:              "",
-		IsDedicated:         false,
-		SkipInPlaceReason:   "in-place-norenamefolder mode - file rename only",
-		FolderName:          "",
-		SubfolderPath:       "",
-		BaseFileName:        resolveBaseFileName(s.config, s.templateEngine, movie, match),
-		PreserveSourcePath:  true,
-		RenameFolder:        false,
-		strategy:            strategyInPlaceNoRenameFolder,
-		executeStrategy:     s,
-		moveFiles:           true,
-		overwriteAuthorized: forceUpdate,
-	}, nil
+	plan := newBaseOrganizePlan(s.config, s.templateEngine, match, movie, targetDir, pc.FileName, targetPath, willMove, checkTargetConflict(s.fs, match.Path, targetPath, forceUpdate, willMove), "in-place-norenamefolder mode - file rename only", strategyInPlaceNoRenameFolder, s, forceUpdate)
+	plan.PreserveSourcePath = true
+	return plan, nil
 }
 
 func (s *inPlaceNoRenameFolderStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
-	result := &OrganizeResult{
-		OriginalPath:           plan.SourcePath,
-		NewPath:                plan.TargetPath,
-		FolderPath:             plan.TargetDir,
-		FileName:               plan.TargetFile,
-		Moved:                  false,
-		ShouldGenerateMetadata: true,
-	}
-
+	result := newOrganizeResult(plan, true)
 	overwroteOccupiedDest, _, err := classifyAndPublishMove(s.fs, plan, false)
-	if err != nil {
-		result.Error = fmt.Errorf("failed to rename file: %w", err)
-		if overwroteOccupiedDest {
-			result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
-		}
-		return result, result.Error
-	}
-
-	result.Moved = true
-	if overwroteOccupiedDest {
-		result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
-	}
-
-	return result, nil
+	return finishMoveResult(result, plan.TargetPath, overwroteOccupiedDest, err, "failed to rename file")
 }

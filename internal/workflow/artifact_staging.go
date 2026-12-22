@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -81,6 +82,27 @@ type artifactStage struct {
 
 var errArtifactDirtyAdmission = errors.New("artifact publication preparation failed")
 
+func relWithinRoot(root, path string) (string, bool) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
+}
+
+func (cmd ApplyCmd) toOrganizeCmd(match models.FileMatchInfo, movie *models.Movie, destDir string) organizer.OrganizeCmd {
+	return organizer.OrganizeCmd{
+		Match:           match,
+		Movie:           movie,
+		DestDir:         destDir,
+		ForceUpdate:     cmd.Organize.ForceUpdate,
+		MoveFiles:       cmd.Organize.MoveFiles,
+		LinkMode:        cmd.Organize.LinkMode,
+		OperationMode:   cmd.OperationMode,
+		ForceRenameFile: cmd.Organize.ForceRenameFile,
+	}
+}
+
 func artifactFencer(cmd ApplyCmd) database.ApplyArtifactPublicationFencer {
 	fencer, _ := cmd.PublicationFence.(database.ApplyArtifactPublicationFencer)
 	return fencer
@@ -98,17 +120,13 @@ func markArtifactDirty(cmd ApplyCmd) {
 
 func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*artifactStage, ApplyCmd, error) {
 	cmd = normalizeInPlaceLinkMode(cmd)
-	if cmd.DryRun {
+	if cmd.DryRun || (cmd.Organize.Skip && !cmd.Download && !cmd.GenerateNFO) {
 		return nil, cmd, nil
 	}
-	needsArtifacts := !cmd.Organize.Skip || cmd.Download || cmd.GenerateNFO
-	if needsArtifacts && cmd.PublicationFence != nil && artifactFencer(cmd) == nil {
+	if cmd.PublicationFence != nil && artifactFencer(cmd) == nil {
 		return nil, cmd, fmt.Errorf("artifact staging blocked: publication fence lacks artifact capability")
 	}
-	if artifactFencer(cmd) == nil {
-		return nil, cmd, nil
-	}
-	if cmd.Movie == nil || strings.TrimSpace(cmd.Movie.ContentID) == "" {
+	if artifactFencer(cmd) == nil || cmd.Movie == nil || strings.TrimSpace(cmd.Movie.ContentID) == "" {
 		return nil, cmd, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -119,9 +137,6 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 		mode = operationmode.OperationModeOrganize
 	}
 	inPlace := mode == operationmode.OperationModeInPlace || mode == operationmode.OperationModeInPlaceNoRenameFolder
-	if cmd.Organize.Skip && !cmd.Download && !cmd.GenerateNFO {
-		return nil, cmd, nil
-	}
 	sourcePath := strings.TrimSpace(cmd.Match.Path)
 	finalRoot := strings.TrimSpace(cmd.DestPath)
 	if finalRoot == "" {
@@ -140,7 +155,7 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 		if o.organizer == nil {
 			return nil, cmd, fmt.Errorf("artifact staging blocked: organizer has no planned execution seam")
 		}
-		plan, planErr := o.organizer.PlanOrganize(ctx, organizer.OrganizeCmd{Match: cmd.Match, Movie: cmd.Movie, DestDir: finalRoot, ForceUpdate: cmd.Organize.ForceUpdate, MoveFiles: cmd.Organize.MoveFiles, LinkMode: cmd.Organize.LinkMode, OperationMode: cmd.OperationMode, ForceRenameFile: cmd.Organize.ForceRenameFile})
+		plan, planErr := o.organizer.PlanOrganize(ctx, cmd.toOrganizeCmd(cmd.Match, cmd.Movie, finalRoot))
 		if planErr != nil {
 			return nil, cmd, fmt.Errorf("plan artifact duplicate claim: %w", planErr)
 		}
@@ -162,22 +177,25 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 	}
 	writeArtifactStageManifest(o.fs, root)
 	stage := &artifactStage{fs: o.fs, fencer: artifactFencer(cmd), root: root, finalRoot: finalRoot, sourcePath: cmd.Match.Path, inPlace: inPlace, original: cmd, duplicatePlan: duplicatePlan}
+	prepared := false
+	defer func() {
+		if !prepared {
+			stage.cleanup()
+		}
+	}()
 	stagedCmd := cmd
 	if duplicatePlan != nil {
 		stagedCmd.Organize.DuplicateTracker = nil
 	}
 	if !cmd.Organize.Skip {
 		if sourcePath == "" {
-			stage.cleanup()
 			return nil, cmd, fmt.Errorf("artifact staging requires a source path")
 		}
 		sourceInfo, statErr := lstatArtifactSource(o.fs, sourcePath)
 		if statErr != nil {
-			stage.cleanup()
 			return nil, cmd, fmt.Errorf("artifact staging source: %w", statErr)
 		}
 		if !sourceInfo.Mode().IsRegular() {
-			stage.cleanup()
 			return nil, cmd, fmt.Errorf("artifact staging blocked for non-regular source %s", cmd.Match.Path)
 		}
 		stage.sourceIdentity = captureArtifactSourceIdentity(o.fs, sourcePath, sourceInfo)
@@ -185,7 +203,6 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 			dir := filepath.Dir(sourcePath)
 			dirInfo, dirErr := lstatArtifactStageDir(o.fs, dir)
 			if dirErr != nil {
-				stage.cleanup()
 				return nil, cmd, fmt.Errorf("admit in-place source directory: %w", dirErr)
 			}
 			stage.sourceDirIdentity = captureArtifactStageDirIdentity(o.fs, dir, dirInfo)
@@ -198,7 +215,6 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 		stage.stagedSource = filepath.Join(stagedDir, base)
 		if inPlace && !cmd.Organize.MoveFiles {
 			if err := copyArtifactFile(o.fs, sourcePath, stage.stagedSource, sourceInfo.Mode().Perm()); err != nil {
-				stage.cleanup()
 				return nil, cmd, err
 			}
 		} else {
@@ -206,7 +222,6 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 		}
 		entries, readErr := afero.ReadDir(o.fs, filepath.Dir(sourcePath))
 		if readErr != nil {
-			stage.cleanup()
 			return nil, cmd, fmt.Errorf("artifact staging source directory: %w", readErr)
 		}
 		selectedSubtitles := map[string]bool{}
@@ -226,7 +241,6 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 			}
 			siblingInfo, siblingErr := lstatArtifactSource(o.fs, sibling)
 			if siblingErr != nil {
-				stage.cleanup()
 				return nil, cmd, fmt.Errorf("artifact staging sibling %s: %w", sibling, siblingErr)
 			}
 			if !siblingInfo.Mode().IsRegular() {
@@ -240,7 +254,6 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 			}
 			stagedSibling := filepath.Join(stagedDir, entry.Name())
 			if err := copyArtifactFile(o.fs, sibling, stagedSibling, siblingInfo.Mode().Perm()); err != nil {
-				stage.cleanup()
 				return nil, cmd, err
 			}
 			admitted.stagedPath = stagedSibling
@@ -250,22 +263,18 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 		stagedCmd.Match.Name = base
 	}
 	stagedCmd.DestPath = root
+	prepared = true
 	return stage, stagedCmd, nil
 }
 
 func isStagedArtifactVideoSibling(sourceName, siblingName string) bool {
 	sourceStem := strings.TrimSuffix(strings.ToLower(sourceName), strings.ToLower(filepath.Ext(sourceName)))
 	siblingExt := strings.ToLower(filepath.Ext(siblingName))
+	if !isStagedArtifactVideoExtension(siblingExt) || stagedArtifactMultipartRoot(sourceStem) != "" {
+		return false
+	}
 	siblingStem := strings.TrimSuffix(strings.ToLower(siblingName), siblingExt)
-	if !isStagedArtifactVideoExtension(siblingExt) {
-		return false
-	}
-	if stagedArtifactMultipartRoot(sourceStem) != "" {
-		return false
-	}
-	sourcePart := stagedArtifactMultipartRoot(sourceStem)
-	siblingPart := stagedArtifactMultipartRoot(siblingStem)
-	return siblingPart == sourceStem || sourcePart == siblingStem || (sourcePart != "" && sourcePart == siblingPart)
+	return stagedArtifactMultipartRoot(siblingStem) == sourceStem
 }
 
 func isStagedArtifactVideoExtension(ext string) bool {
@@ -279,24 +288,13 @@ func isStagedArtifactVideoExtension(ext string) bool {
 
 func stagedArtifactMultipartRoot(stem string) string {
 	lower := strings.ToLower(stem)
-	markers := []string{"-cd", ".cd", "_cd", "-disc", ".disc", "_disc", "-part", ".part", "_part", "-pt", ".pt", "_pt"}
-	for _, marker := range markers {
+	for _, marker := range []string{"-cd", ".cd", "_cd", "-disc", ".disc", "_disc", "-part", ".part", "_part", "-pt", ".pt", "_pt"} {
 		index := strings.LastIndex(lower, marker)
 		if index <= 0 {
 			continue
 		}
 		suffix := lower[index+len(marker):]
-		if suffix == "" {
-			continue
-		}
-		digits := true
-		for _, r := range suffix {
-			if r < '0' || r > '9' {
-				digits = false
-				break
-			}
-		}
-		if digits {
+		if suffix != "" && strings.IndexFunc(suffix, func(r rune) bool { return r < '0' || r > '9' }) == -1 {
 			return lower[:index]
 		}
 	}
@@ -336,7 +334,7 @@ func (s *artifactStage) cleanup() {
 	if os.IsNotExist(stagedInfoErr) {
 		return
 	}
-	if stagedInfoErr != nil || stagedInfo == nil || stagedInfo.Mode()&os.ModeSymlink != 0 || !stagedInfo.IsDir() {
+	if stagedInfoErr != nil || !isRegularStageDir(stagedInfo) {
 		logging.Warnf("artifact staging cleanup retained %s: directory identity unavailable: %v", s.root, stagedInfoErr)
 		return
 	}
@@ -392,14 +390,10 @@ func (s *artifactStage) cleanup() {
 
 func (s *artifactStage) finalPath(path string) (string, error) {
 	cleanPath := filepath.Clean(path)
-	rel, err := filepath.Rel(s.root, cleanPath)
-	if err != nil {
-		return "", fmt.Errorf("staged path escapes staging area: %s", path)
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	rel, ok := relWithinRoot(s.root, cleanPath)
+	if !ok {
 		if s.inPlace {
-			parentRel, parentErr := filepath.Rel(filepath.Dir(s.finalRoot), cleanPath)
-			if parentErr == nil && parentRel != ".." && !strings.HasPrefix(parentRel, ".."+string(filepath.Separator)) {
+			if _, parentOK := relWithinRoot(filepath.Dir(s.finalRoot), cleanPath); parentOK {
 				return cleanPath, nil
 			}
 		}
@@ -441,6 +435,31 @@ func (s *artifactStage) finishDuplicateClaim(err error) {
 	s.duplicatePlan = nil
 }
 
+func (s *artifactStage) rollbackPublicationBatch(ctx context.Context, o *applyOrchImpl, state *applyPipelineState, batch *downloader.ReplacementBatch, errPrefix string, trackUnresolved bool) error {
+	rollbackCtx := context.WithoutCancel(ctx)
+	rollbackErr := batch.Rollback(rollbackCtx)
+	if s.residentPrimary {
+		state.publicationRecovery = batch.RecoverySnapshot()
+	}
+	if rollbackErr != nil {
+		if trackUnresolved {
+			s.unresolvedBatch = batch
+		}
+		s.sharedPoisoned = true
+		return fmt.Errorf("%s: %w", errPrefix, rollbackErr)
+	}
+	if directoryErr := s.rollbackInPlaceDirectory(rollbackCtx, o, state); directoryErr != nil {
+		s.sharedPoisoned = true
+		return directoryErr
+	}
+	s.clearRestoredResidentSidecars()
+	if s.directOriginArmed {
+		s.sourceCleanupArmed = false
+		s.directOriginArmed = false
+	}
+	return nil
+}
+
 func (s *artifactStage) publish(ctx context.Context, o *applyOrchImpl, state *applyPipelineState, steps *stepCompletion) (returnErr error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -465,22 +484,8 @@ func (s *artifactStage) publish(ctx context.Context, o *applyOrchImpl, state *ap
 		returnErr = s.publishUnderFence(ctx, o, state.operationID, state, steps)
 	}
 	if returnErr != nil && s.completedBatch != nil {
-		rollbackErr := s.completedBatch.Rollback(context.WithoutCancel(ctx))
-		if s.residentPrimary {
-			state.publicationRecovery = s.completedBatch.RecoverySnapshot()
-		}
-		if rollbackErr != nil {
-			s.sharedPoisoned = true
-			returnErr = errors.Join(returnErr, fmt.Errorf("rollback staged publication after fence failure: %w", rollbackErr))
-		} else if directoryErr := s.rollbackInPlaceDirectory(context.WithoutCancel(ctx), o, state); directoryErr != nil {
-			s.sharedPoisoned = true
-			returnErr = errors.Join(returnErr, directoryErr)
-		} else {
-			s.clearRestoredResidentSidecars()
-			if s.directOriginArmed {
-				s.sourceCleanupArmed = false
-				s.directOriginArmed = false
-			}
+		if rbErr := s.rollbackPublicationBatch(ctx, o, state, s.completedBatch, "rollback staged publication after fence failure", false); rbErr != nil {
+			returnErr = errors.Join(returnErr, rbErr)
 		}
 	}
 	s.completedBatch, s.unresolvedBatch = nil, nil
@@ -501,6 +506,16 @@ func (s *artifactStage) reject(state *applyPipelineState) {
 	state.targetDir = s.finalRoot
 }
 
+func (s *artifactStage) restoreMoveAfterRollbackArmRefusal(target, origin string, installed *fsutil.BoundInstallIdentity, fallbackMode os.FileMode) error {
+	proof := fsutil.VerifiedSourceProofFromBoundInstallIdentity(s.fs, installed)
+	mode := fallbackMode
+	if installed != nil && installed.FileInfo() != nil {
+		mode = installed.FileInfo().Mode().Perm()
+	}
+	_, err := fsutil.MoveFileNoReplaceVerifiedMode(s.fs, target, origin, proof, mode)
+	return err
+}
+
 func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl, opID OperationID, state *applyPipelineState, steps *stepCompletion) (returnErr error) {
 	batch, err := downloader.NewReplacementBatch(s.fs, opID, replacementRecorder(o.revertLog))
 	if err != nil {
@@ -514,23 +529,8 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		s.publishBatch, s.publishCtx = nil, nil
 		s.publishVideoLog, s.publishVideoOpID = nil, ""
 		if !committed {
-			rollbackErr := batch.Rollback(context.WithoutCancel(ctx))
-			if s.residentPrimary {
-				state.publicationRecovery = batch.RecoverySnapshot()
-			}
-			if rollbackErr != nil {
-				s.unresolvedBatch = batch
-				s.sharedPoisoned = true
-				returnErr = errors.Join(returnErr, fmt.Errorf("rollback staged publication: %w", rollbackErr))
-			} else if directoryErr := s.rollbackInPlaceDirectory(context.WithoutCancel(ctx), o, state); directoryErr != nil {
-				s.sharedPoisoned = true
-				returnErr = errors.Join(returnErr, directoryErr)
-			} else {
-				s.clearRestoredResidentSidecars()
-				if s.directOriginArmed {
-					s.sourceCleanupArmed = false
-					s.directOriginArmed = false
-				}
+			if rbErr := s.rollbackPublicationBatch(ctx, o, state, batch, "rollback staged publication", true); rbErr != nil {
+				returnErr = errors.Join(returnErr, rbErr)
 			}
 			if createdFinalParent != "" {
 				_ = s.fs.Remove(createdFinalParent)
@@ -539,21 +539,14 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			s.completedBatch = batch
 		}
 	}()
+	durable := o.revertLog != nil && opID != ""
 	var finalResult *organizer.OrganizeResult
-	finalReplaced := false
+	var finalReplaced, videoInstalledByTree, primaryResident, primaryPinRecorded, primaryPinCopyPartial, primarySuccessorRefused bool
 	stagedVideo := ""
-	videoInstalledByTree := false
 	sidecarIntentTargets := []string{}
 	copiedSidecarTargets := map[string]bool{}
 	copiedSidecarIdentities := map[string]*fsutil.BoundInstallIdentity{}
-	primaryResident := false
-	primaryPinRecorded := false
-	primaryPinCopyPartial := false
-	primarySuccessorRefused := false
-	publishMove := s.original.Organize.MoveFiles || s.original.Organize.LinkMode == organizer.LinkModeNone
-	if s.videoDeferred {
-		publishMove = s.original.Organize.MoveFiles
-	}
+	publishMove := s.original.Organize.MoveFiles || (!s.videoDeferred && s.original.Organize.LinkMode == organizer.LinkModeNone)
 	if !s.original.Organize.Skip {
 		if state.organizeResult == nil {
 			return fmt.Errorf("artifact publication has no organize result")
@@ -580,7 +573,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			match.Path = s.sourcePath
 		}
 		match.Name = filepath.Base(match.Path)
-		organizeCmd := organizer.OrganizeCmd{Match: match, Movie: s.original.Movie, DestDir: s.finalRoot, ForceUpdate: s.original.Organize.ForceUpdate, MoveFiles: s.original.Organize.MoveFiles, LinkMode: s.original.Organize.LinkMode, OperationMode: s.original.OperationMode, ForceRenameFile: s.original.Organize.ForceRenameFile}
+		organizeCmd := s.original.toOrganizeCmd(match, s.original.Movie, s.finalRoot)
 		if s.inPlace && !s.videoDeferred {
 			organizeCmd.OperationMode = operationmode.OperationModeInPlaceNoRenameFolder
 			organizeCmd.StagingFinalDir = s.finalRoot
@@ -629,7 +622,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			if primaryResident {
 				s.residentPrimary = true
 				plan.BindResidentSource(s.deferredSourceProof())
-				if o.revertLog != nil && opID != "" {
+				if durable {
 					resident := &organizer.OrganizeResult{PrimaryResident: true, OriginalPath: s.sourcePath, FolderPath: plan.TargetDir}
 					if err := o.revertLog.Complete(ctx, opID, &ApplyResult{OrganizeResult: resident, Movie: state.movie, OperationID: opID, PublicationPending: true}); err != nil {
 						return fmt.Errorf("persist resident primary before sidecar publication: %w", err)
@@ -669,35 +662,25 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		if s.videoDeferred && filepath.Clean(plan.SourcePath) == filepath.Clean(s.sourcePath) {
 			plan.BindSubtitleAdmissionSet(s.admittedSubtitleSources())
 		}
-		if s.videoDeferred && publishMove && filepath.Clean(plan.SourcePath) != filepath.Clean(plan.TargetPath) && o.revertLog != nil && opID != "" {
+		if s.videoDeferred && publishMove && filepath.Clean(plan.SourcePath) != filepath.Clean(plan.TargetPath) && durable {
 			if !primaryResident {
 				if err := o.revertLog.RecordMoveIntent(ctx, opID, s.directoryOriginalPath(plan.SourcePath), plan.TargetPath); err != nil {
 					return fmt.Errorf("persist inverse before direct video publication: %w", err)
 				}
 			}
-			journaledSubtitleEndpoints := map[string]bool{}
-			for _, mv := range o.organizer.PlanSubtitleMoves(plan) {
-				if journaledSubtitleEndpoints[filepath.Clean(mv.NewPath)] {
-					continue
-				}
-				journaledSubtitleEndpoints[filepath.Clean(mv.NewPath)] = true
+			for _, mv := range uniqueSubtitleMoves(o.organizer.PlanSubtitleMoves(plan)) {
 				if err := o.revertLog.RecordMoveIntent(ctx, opID, s.directoryOriginalPath(mv.OriginalPath), mv.NewPath); err != nil {
 					return fmt.Errorf("persist inverse before subtitle publication: %w", err)
 				}
 			}
 		}
 		if s.videoDeferred && !publishMove && plan.WillMove {
-			armedSidecarEndpoints := map[string]bool{}
-			for _, mv := range o.organizer.PlanSubtitleMoves(plan) {
-				if armedSidecarEndpoints[filepath.Clean(mv.NewPath)] {
-					continue
-				}
-				armedSidecarEndpoints[filepath.Clean(mv.NewPath)] = true
+			for _, mv := range uniqueSubtitleMoves(o.organizer.PlanSubtitleMoves(plan)) {
 				if _, err := batch.BeforePublish(ctx, mv.NewPath, false); err != nil {
 					return fmt.Errorf("arm copy-installed sidecar %s: %w", mv.NewPath, err)
 				}
 				sidecarIntentTargets = append(sidecarIntentTargets, mv.NewPath)
-				if o.revertLog != nil && opID != "" {
+				if durable {
 					digest, digestErr := artifactDigest(s.fs, mv.OriginalPath)
 					if digestErr != nil {
 						return fmt.Errorf("arm copy-installed sidecar digest %s: %w", mv.NewPath, digestErr)
@@ -708,7 +691,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 				}
 				batch.YieldToLockedPublisher(mv.NewPath)
 			}
-			if !primaryResident && filepath.Clean(plan.SourcePath) != filepath.Clean(plan.TargetPath) && !finalReplaced && o.revertLog != nil && opID != "" {
+			if !primaryResident && filepath.Clean(plan.SourcePath) != filepath.Clean(plan.TargetPath) && !finalReplaced && durable {
 				entry, pinErr := s.deferredPrimaryDeleteEntry(plan)
 				if pinErr != nil {
 					return pinErr
@@ -742,20 +725,32 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		}
 		s.annotateInPlaceDirectory(finalResult)
 		if filepath.Clean(plan.SourcePath) != filepath.Clean(plan.TargetPath) && (err == nil || fsutil.PublishCompleted(err)) {
-			if !primaryResident && !fsutil.PublishSuccessorUnproven(err) {
-				if finalResult != nil && finalResult.InstalledIdentity != nil {
-					if oerr := observeBoundPrimaryPublish(batch, plan.TargetPath, finalResult.InstalledIdentity); oerr != nil {
-						if fsutil.PublishSuccessorUnproven(oerr) {
-							logging.Warnf("deferred primary %s holds an explicitly unproven successor — retained byte-intact and never armed for rollback deletion: %v", plan.TargetPath, oerr)
-							_ = batch.ReleaseUninstalled(plan.TargetPath)
-							primarySuccessorRefused = true
-						} else {
-							return fmt.Errorf("bind deferred primary install %s to its published identity: %w", plan.TargetPath, oerr)
-						}
-					}
-				} else {
-					batch.ObservePublishResult(plan.TargetPath)
+			observeBound := func(observeFn func(*downloader.ReplacementBatch, string, *fsutil.BoundInstallIdentity) error, target string, id *fsutil.BoundInstallIdentity, warnLabel, bindPrefix, bindSuffix string) (bool, error) {
+				if id == nil {
+					batch.ObservePublishResult(target)
+					return false, nil
 				}
+				oerr := observeFn(batch, target, id)
+				if oerr == nil {
+					return false, nil
+				}
+				if fsutil.PublishSuccessorUnproven(oerr) {
+					logging.Warnf("%s %s holds an explicitly unproven successor — retained byte-intact and never armed for rollback deletion: %v", warnLabel, target, oerr)
+					_ = batch.ReleaseUninstalled(target)
+					return true, nil
+				}
+				return false, fmt.Errorf("bind %s %s to its %s identity: %w", bindPrefix, target, bindSuffix, oerr)
+			}
+			if !primaryResident && !fsutil.PublishSuccessorUnproven(err) {
+				var id *fsutil.BoundInstallIdentity
+				if finalResult != nil {
+					id = finalResult.InstalledIdentity
+				}
+				refused, oerr := observeBound(observeBoundPrimaryPublish, plan.TargetPath, id, "deferred primary", "deferred primary install", "published")
+				if oerr != nil {
+					return oerr
+				}
+				primarySuccessorRefused = refused
 			}
 			if finalResult != nil {
 				for _, sr := range finalResult.Subtitles {
@@ -772,18 +767,13 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 					_ = batch.ReleaseUninstalled(target)
 					continue
 				}
-				if identity := copiedSidecarIdentities[filepath.Clean(target)]; identity != nil {
-					if oerr := observeBoundSidecarPublish(batch, target, identity); oerr != nil {
-						if fsutil.PublishSuccessorUnproven(oerr) {
-							logging.Warnf("copy-installed sidecar %s holds an explicitly unproven successor — retained byte-intact and never armed for rollback deletion: %v", target, oerr)
-							_ = batch.ReleaseUninstalled(target)
-							retractCopiedSidecarOwnership(finalResult, copiedSidecarTargets, copiedSidecarIdentities, target)
-							continue
-						}
-						return fmt.Errorf("bind copy-installed sidecar %s to its installed identity: %w", target, oerr)
-					}
-				} else {
-					batch.ObservePublishResult(target)
+				refused, oerr := observeBound(observeBoundSidecarPublish, target, copiedSidecarIdentities[filepath.Clean(target)], "copy-installed sidecar", "copy-installed sidecar", "installed")
+				if oerr != nil {
+					return oerr
+				}
+				if refused {
+					retractCopiedSidecarOwnership(finalResult, copiedSidecarTargets, copiedSidecarIdentities, target)
+					continue
 				}
 				if cerr := batch.ConfirmPublish(ctx, target); cerr != nil {
 					return cerr
@@ -856,12 +846,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			}
 			if err := batch.SetRollbackOriginBound(sr.NewPath, sr.OriginalPath, sr.InstalledIdentity); err != nil {
 				if _, statErr := s.fs.Stat(sr.OriginalPath); os.IsNotExist(statErr) {
-					proof := fsutil.VerifiedSourceProofFromBoundInstallIdentity(s.fs, sr.InstalledIdentity)
-					mode := fsutil.StagingFileMode()
-					if info := sr.InstalledIdentity.FileInfo(); info != nil {
-						mode = info.Mode().Perm()
-					}
-					if _, rerr := fsutil.MoveFileNoReplaceVerifiedMode(s.fs, sr.NewPath, sr.OriginalPath, proof, mode); rerr != nil {
+					if rerr := s.restoreMoveAfterRollbackArmRefusal(sr.NewPath, sr.OriginalPath, sr.InstalledIdentity, fsutil.StagingFileMode()); rerr != nil {
 						logging.Warnf("subtitle direct rollback failed for %s: %v (arm error: %v)", sr.NewPath, rerr, err)
 					}
 				}
@@ -1037,12 +1022,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			}
 			if moveErr == nil || (fsutil.PublishCompleted(moveErr) && !fsutil.PublishSuccessorUnproven(moveErr)) {
 				if armErr := batch.SetRollbackOriginBound(target, sibling.sourcePath, movedID); armErr != nil {
-					rollbackProof := fsutil.VerifiedSourceProofFromBoundInstallIdentity(s.fs, movedID)
-					mode := sibling.identity.perm
-					if movedID != nil && movedID.FileInfo() != nil {
-						mode = movedID.FileInfo().Mode().Perm()
-					}
-					if _, rollbackErr := fsutil.MoveFileNoReplaceVerifiedMode(s.fs, target, sibling.sourcePath, rollbackProof, mode); rollbackErr != nil {
+					if rollbackErr := s.restoreMoveAfterRollbackArmRefusal(target, sibling.sourcePath, movedID, sibling.identity.perm); rollbackErr != nil {
 						return errors.Join(moveErr, armErr, fmt.Errorf("restore deferred sibling after rollback arm refusal: %w", rollbackErr))
 					}
 					return errors.Join(moveErr, armErr)
@@ -1056,8 +1036,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			}
 		}
 
-		if s.videoDeferred {
-		} else {
+		if !s.videoDeferred {
 			if o.revertLog != nil && opID != "" {
 				partial := &ApplyResult{OrganizeResult: finalResult, Movie: state.movie, DownloadPaths: state.downloadPaths, NFOPath: state.nfoPath, FoundNFOPath: state.foundNFOPath, Merged: state.merged, OperationID: opID}
 				if err := o.revertLog.Complete(ctx, opID, partial); err != nil {
@@ -1092,54 +1071,51 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 	return nil
 }
 
-func (s *artifactStage) refusedSidecarExcludedSiblings(finalResult *organizer.OrganizeResult) map[string]bool {
+func uniqueSubtitleMoves(moves []models.SubtitleMove) []models.SubtitleMove {
+	seen := make(map[string]bool, len(moves))
+	out := make([]models.SubtitleMove, 0, len(moves))
+	for _, mv := range moves {
+		key := filepath.Clean(mv.NewPath)
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, mv)
+		}
+	}
+	return out
+}
+
+func (s *artifactStage) excludedSiblingsForSubtitles(finalResult *organizer.OrganizeResult, match func(organizer.SubtitleResult) bool) map[string]bool {
 	if !s.videoDeferred || s.original.Organize.MoveFiles || s.original.Organize.LinkMode != organizer.LinkModeNone || finalResult == nil {
 		return nil
 	}
-	skipped := make(map[string]bool, len(finalResult.Subtitles))
+	matched := make(map[string]bool)
 	for _, sr := range finalResult.Subtitles {
-		if (sr.Skipped || (sr.Error != nil && !fsutil.PublishCompleted(sr.Error))) && sr.OriginalPath != "" {
-			skipped[filepath.Clean(sr.OriginalPath)] = true
+		if sr.OriginalPath != "" && match(sr) {
+			matched[filepath.Clean(sr.OriginalPath)] = true
 		}
 	}
-	if len(skipped) == 0 {
+	if len(matched) == 0 {
 		return nil
 	}
 	excluded := make(map[string]bool)
 	for _, sibling := range s.siblings {
-		if skipped[filepath.Clean(sibling.sourcePath)] {
+		if matched[filepath.Clean(sibling.sourcePath)] {
 			excluded[filepath.Clean(sibling.stagedPath)] = true
 		}
 	}
 	return excluded
 }
 
+func (s *artifactStage) refusedSidecarExcludedSiblings(finalResult *organizer.OrganizeResult) map[string]bool {
+	return s.excludedSiblingsForSubtitles(finalResult, func(sr organizer.SubtitleResult) bool {
+		return sr.Skipped || (sr.Error != nil && !fsutil.PublishCompleted(sr.Error))
+	})
+}
+
 func (s *artifactStage) installedSidecarExcludedSiblings(finalResult *organizer.OrganizeResult) map[string]bool {
-	if !s.videoDeferred || s.original.Organize.MoveFiles || s.original.Organize.LinkMode != organizer.LinkModeNone || finalResult == nil {
-		return nil
-	}
-	var installed map[string]bool
-	for _, sr := range finalResult.Subtitles {
-		if sr.NewPath != "" && sr.OriginalPath != "" && (sr.Copied || fsutil.PublishCompleted(sr.Error)) {
-			if installed == nil {
-				installed = map[string]bool{}
-			}
-			installed[filepath.Clean(sr.OriginalPath)] = true
-		}
-	}
-	if installed == nil {
-		return nil
-	}
-	var excluded map[string]bool
-	for _, sibling := range s.siblings {
-		if installed[filepath.Clean(sibling.sourcePath)] {
-			if excluded == nil {
-				excluded = map[string]bool{}
-			}
-			excluded[filepath.Clean(sibling.stagedPath)] = true
-		}
-	}
-	return excluded
+	return s.excludedSiblingsForSubtitles(finalResult, func(sr organizer.SubtitleResult) bool {
+		return sr.NewPath != "" && (sr.Copied || fsutil.PublishCompleted(sr.Error))
+	})
 }
 
 func retractCopiedSidecarOwnership(result *organizer.OrganizeResult, targets map[string]bool, identities map[string]*fsutil.BoundInstallIdentity, target string) {
@@ -1218,13 +1194,23 @@ func stagedArtifactSiblingName(sourceName, targetName, siblingName string) strin
 	return siblingName
 }
 
-func (s *artifactStage) treeDestinations(skipFile, skipDir, stagedArtifactDir, finalArtifactDir string) ([]string, error) {
-	paths := make([]string, 0)
-	if _, err := s.fs.Stat(s.root); os.IsNotExist(err) {
-		return paths, nil
-	} else if err != nil {
-		return nil, fmt.Errorf("inspect staged artifact root: %w", err)
+func (s *artifactStage) walkStagedFiles(skipFile, skipDir, errPrefix string, checkRoot bool, visit func(string) error) (bool, error) {
+	if checkRoot {
+		if _, err := s.fs.Stat(s.root); os.IsNotExist(err) {
+			return false, nil
+		} else if err != nil {
+			return false, fmt.Errorf("inspect staged artifact root: %w", err)
+		}
 	}
+	cleanSkipFile := ""
+	if skipFile != "" {
+		cleanSkipFile = filepath.Clean(skipFile)
+	}
+	skipPrefix := ""
+	if skipDir != "" {
+		skipPrefix = filepath.Clean(skipDir) + string(filepath.Separator)
+	}
+	cleanRoot := filepath.Clean(s.root)
 	if err := afero.Walk(s.fs, s.root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -1236,15 +1222,25 @@ func (s *artifactStage) treeDestinations(skipFile, skipDir, stagedArtifactDir, f
 		if s.excludedStagedSubtitleInputs[clean] || s.isStagedSubtitleOutput(clean) {
 			return nil
 		}
-		if info.Name() == artifactStageManifestName && filepath.Clean(filepath.Dir(path)) == filepath.Clean(s.root) {
+		if info.Name() == artifactStageManifestName && filepath.Clean(filepath.Dir(path)) == cleanRoot {
 			return nil
 		}
-		if skipFile != "" && clean == filepath.Clean(skipFile) {
+		if cleanSkipFile != "" && clean == cleanSkipFile {
 			return nil
 		}
-		if skipDir != "" && strings.HasPrefix(clean, filepath.Clean(skipDir)+string(filepath.Separator)) {
+		if skipPrefix != "" && strings.HasPrefix(clean, skipPrefix) {
 			return nil
 		}
+		return visit(path)
+	}); err != nil {
+		return false, fmt.Errorf("%s: %w", errPrefix, err)
+	}
+	return true, nil
+}
+
+func (s *artifactStage) treeDestinations(skipFile, skipDir, stagedArtifactDir, finalArtifactDir string) ([]string, error) {
+	paths := make([]string, 0)
+	_, err := s.walkStagedFiles(skipFile, skipDir, "preflight staged artifacts", true, func(path string) error {
 		target, mapErr := s.publicationPath(path, stagedArtifactDir, finalArtifactDir)
 		if mapErr != nil {
 			return mapErr
@@ -1253,49 +1249,22 @@ func (s *artifactStage) treeDestinations(skipFile, skipDir, stagedArtifactDir, f
 			paths = append(paths, target)
 		}
 		return nil
-	}); err != nil {
-		return nil, fmt.Errorf("preflight staged artifacts: %w", err)
+	})
+	if err != nil {
+		return nil, err
 	}
 	sort.Strings(paths)
 	return paths, nil
 }
 
 func (s *artifactStage) installTree(skipFile, skipDir string, preserve []string, stagedArtifactDir, finalArtifactDir string, journalDeleteIntent func([]models.DeleteEntry) error) (bool, error) {
-	if s.inPlace {
-		if _, err := s.fs.Stat(s.root); os.IsNotExist(err) {
-			return false, nil
-		} else if err != nil {
-			return false, fmt.Errorf("inspect staged artifact root: %w", err)
-		}
-	}
 	paths := make([]string, 0)
-	if err := afero.Walk(s.fs, s.root, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info.IsDir() || stagedBusyReservation(info.Name()) {
-			return nil
-		}
-		clean := filepath.Clean(path)
-		if s.excludedStagedSubtitleInputs[clean] || s.isStagedSubtitleOutput(clean) {
-			return nil
-		}
-		if info.Name() == artifactStageManifestName && filepath.Clean(filepath.Dir(path)) == filepath.Clean(s.root) {
-			return nil
-		}
-		if skipFile != "" && clean == filepath.Clean(skipFile) {
-			return nil
-		}
-		if skipDir != "" {
-			prefix := filepath.Clean(skipDir) + string(filepath.Separator)
-			if strings.HasPrefix(clean, prefix) {
-				return nil
-			}
-		}
+	walked, err := s.walkStagedFiles(skipFile, skipDir, "walk staged artifacts", s.inPlace, func(path string) error {
 		paths = append(paths, path)
 		return nil
-	}); err != nil {
-		return false, fmt.Errorf("walk staged artifacts: %w", err)
+	})
+	if err != nil || !walked {
+		return false, err
 	}
 	sort.Strings(paths)
 	return s.installPaths(paths, preserve, stagedArtifactDir, finalArtifactDir, journalDeleteIntent)
@@ -1312,6 +1281,11 @@ func (s *artifactStage) installPaths(paths, preserve []string, stagedArtifactDir
 	}
 	plans := make([]installPath, 0, len(paths))
 	preserved := false
+	skipUnowned := func(plan installPath) {
+		plan.skip = true
+		s.markUnownedSkipped(plan.target)
+		plans = append(plans, plan)
+	}
 
 	for _, source := range paths {
 		target, err := s.publicationPath(source, stagedArtifactDir, finalArtifactDir)
@@ -1341,9 +1315,7 @@ func (s *artifactStage) installPaths(paths, preserve []string, stagedArtifactDir
 				if plan.primary {
 					s.sameFilePrimary = true
 				}
-				plan.skip = true
-				s.markUnownedSkipped(target)
-				plans = append(plans, plan)
+				skipUnowned(plan)
 				continue
 			}
 		}
@@ -1365,12 +1337,10 @@ func (s *artifactStage) installPaths(paths, preserve []string, stagedArtifactDir
 			}
 		}
 		if filepath.Clean(source) == filepath.Clean(target) {
-			plan.skip = true
-			s.markUnownedSkipped(target)
 			if !s.original.OverwriteExistingMedia && containsPath(preserve, source) {
 				preserved = true
 			}
-			plans = append(plans, plan)
+			skipUnowned(plan)
 			continue
 		}
 		if plan.skip {
@@ -1391,18 +1361,15 @@ func (s *artifactStage) installPaths(paths, preserve []string, stagedArtifactDir
 				return false, errors.Join(fmt.Errorf("%w: staged video destination %s", fsutil.ErrPublishCollision, target), &videocollision.ConflictError{Code: "VIDEO_COLLISION_REFRESHED", Collision: videocollision.Collision{Source: originalSource, Destination: target, Kind: "multipart"}})
 			}
 			if digestEq, eqErr := sameBytes(s.fs, source, target); !plan.video && eqErr == nil && digestEq {
-				plan.skip = true
-				s.markUnownedSkipped(target)
-				plans = append(plans, plan)
+				skipUnowned(plan)
 				continue
 			}
 			if !s.original.OverwriteExistingMedia && containsPath(preserve, source) {
-				plan.skip = true
-				s.markUnownedSkipped(target)
 				preserved = true
-			} else {
-				plan.replace = true
+				skipUnowned(plan)
+				continue
 			}
+			plan.replace = true
 		} else if !os.IsNotExist(targetErr) {
 			return false, fmt.Errorf("inspect artifact destination %s: %w", target, targetErr)
 		}
@@ -1484,8 +1451,8 @@ func (s *artifactStage) publicationPath(path, stagedArtifactDir, finalArtifactDi
 	if stagedArtifactDir == "" || finalArtifactDir == "" {
 		return target, nil
 	}
-	rel, _ := filepath.Rel(stagedArtifactDir, path)
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	rel, ok := relWithinRoot(stagedArtifactDir, path)
+	if !ok {
 		return target, nil
 	}
 	return filepath.Join(finalArtifactDir, rel), nil
@@ -1590,22 +1557,12 @@ func (s *artifactStage) skippedUnowned(target string) bool {
 
 func (s *artifactStage) isSharedConsumer(path string) bool {
 	requested := filepath.Clean(path)
-	for _, claim := range s.sharedConsumers {
-		if claim.requested == requested {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.sharedConsumers, func(c SharedArtifactClaim) bool { return c.requested == requested })
 }
 
 func containsPath(paths []string, path string) bool {
 	clean := filepath.Clean(path)
-	for _, candidate := range paths {
-		if filepath.Clean(candidate) == clean {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(paths, func(candidate string) bool { return filepath.Clean(candidate) == clean })
 }
 
 func (s *artifactStage) clearRestoredResidentSidecars() {

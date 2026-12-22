@@ -111,13 +111,9 @@ func NewDownloader(client httpclient.HTTPClient, fs afero.Fs, cfg *Config, engin
 		engine = template.NewEngine()
 	}
 	return &Downloader{
-		fs:                  fs,
-		config:              cfg,
-		httpClient:          client,
-		templateEngine:      engine,
-		pathResolver:        NewMediaPathResolver(cfg.MediaFormatConfig, engine),
-		destLocks:           fsutil.SharedDestLocks(),
-		actorFirstNameOrder: cfg.ActorFirstNameOrder,
+		fs: fs, config: cfg, httpClient: client, templateEngine: engine,
+		pathResolver: NewMediaPathResolver(cfg.MediaFormatConfig, engine),
+		destLocks:    fsutil.SharedDestLocks(), actorFirstNameOrder: cfg.ActorFirstNameOrder,
 	}
 }
 
@@ -130,21 +126,16 @@ func (d *Downloader) WithDestLocks(reg *fsutil.KeyedLockRegistry) *Downloader {
 
 func (d *Downloader) templateRenderOptions() template.RenderOptions {
 	opts := organizer.RenderOptionsFromMediaFormat(d.config.MediaFormatConfig, d.config.UseCreditedName)
-	opts.FirstNameOrder = d.actorFirstNameOrder
-	opts.ActressLanguageJa = d.config.ActorJapaneseNames
-	opts.ActressDelimiter = d.config.ActressDelimiter
-	opts.UnknownActressMode = d.config.UnknownActressMode
+	opts.FirstNameOrder, opts.ActressLanguageJa = d.actorFirstNameOrder, d.config.ActorJapaneseNames
+	opts.ActressDelimiter, opts.UnknownActressMode = d.config.ActressDelimiter, d.config.UnknownActressMode
 	return opts
 }
 
 func (d *Downloader) buildTemplateContext(movie *models.Movie, multipart *MultipartInfo) *template.Context {
 	ctx := d.templateRenderOptions().NewContext(movie)
 	ctx.Index = 0
-
 	if multipart != nil {
-		ctx.IsMultiPart = multipart.IsMultiPart
-		ctx.PartNumber = multipart.PartNumber
-		ctx.PartSuffix = multipart.PartSuffix
+		ctx.IsMultiPart, ctx.PartNumber, ctx.PartSuffix = multipart.IsMultiPart, multipart.PartNumber, multipart.PartSuffix
 	}
 	return ctx
 }
@@ -153,17 +144,12 @@ func (d *Downloader) generateActressFilename(movie *models.Movie, actressName st
 	if templateStr == "" {
 		return ""
 	}
-
 	ctx := d.templateRenderOptions().NewContext(movie)
 	ctx.ActressName = actressName
-
-	engine := d.templateEngine
-	filename, err := engine.Execute(templateStr, ctx)
+	filename, err := d.templateEngine.Execute(templateStr, ctx)
 	if err != nil {
-		name := template.SanitizeFilename(actressName)
-		return fmt.Sprintf("%s.jpg", name)
+		return fmt.Sprintf("%s.jpg", template.SanitizeFilename(actressName))
 	}
-
 	return template.SanitizeFilename(filename)
 }
 
@@ -173,7 +159,6 @@ func (d *Downloader) Download(ctx context.Context, cmd DownloadCmd) (*DownloadOu
 	if cmd.DownloadExtrafanart != nil {
 		extrafanartEnabled = *cmd.DownloadExtrafanart
 	}
-
 	results, err := d.downloadAllWithExtrafanart(ctx, cmd.Movie, cmd.DestDir, cmd.Multipart, extrafanartEnabled, cmd.OverwriteExistingMedia, cmd.Dedup, downloadLedger{opID: cmd.OperationID, recorder: cmd.Recorder}, downloadOwnerOptions{logicalKey: cmd.DedupLogicalKey, ownerKey: cmd.DedupOwnerKey})
 	createdPaths := make([]string, 0, len(results))
 	downloadedPaths := make([]string, 0, len(results))
@@ -185,9 +170,5 @@ func (d *Downloader) Download(ctx context.Context, cmd DownloadCmd) (*DownloadOu
 			}
 		}
 	}
-	return &DownloadOutcome{
-		Results:         results,
-		DownloadedPaths: downloadedPaths,
-		CreatedPaths:    createdPaths,
-	}, err
+	return &DownloadOutcome{Results: results, DownloadedPaths: downloadedPaths, CreatedPaths: createdPaths}, err
 }

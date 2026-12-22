@@ -45,6 +45,10 @@ func NewReplacementBatch(fs afero.Fs, opID string, recorder ReplacementRecorder)
 	return &ReplacementBatch{fs: fs, opID: strings.TrimSpace(opID), recorder: recorder}, nil
 }
 
+func isRegularNonSymlink(info os.FileInfo) bool {
+	return info != nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular()
+}
+
 // Preflight rejects every non-regular occupied destination before any final is touched.
 func (b *ReplacementBatch) Preflight(destinations []string) error {
 	seen := make(map[string]struct{}, len(destinations))
@@ -61,7 +65,7 @@ func (b *ReplacementBatch) Preflight(destinations []string) error {
 		if err != nil {
 			return fmt.Errorf("inspect staged publication destination %s: %w", destination, err)
 		}
-		if info == nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		if !isRegularNonSymlink(info) {
 			return fmt.Errorf("staged publication destination is not a regular file: %s", destination)
 		}
 	}
@@ -113,7 +117,7 @@ func (b *ReplacementBatch) BeforePublishChecked(ctx context.Context, destination
 		leg.release()
 		return false, fmt.Errorf("inspect staged publication destination %s: %w", destination, err)
 	}
-	if info == nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+	if !isRegularNonSymlink(info) {
 		leg.release()
 		return false, fmt.Errorf("staged publication destination is not a regular file: %s", destination)
 	}
@@ -125,24 +129,12 @@ func (b *ReplacementBatch) BeforePublishChecked(ctx context.Context, destination
 		leg.release()
 		return false, fmt.Errorf("replace artifact destination %s requires an armed durable recorder", destination)
 	}
-	var claim os.FileInfo
-	var claimErr error
-	for attempt := 0; attempt < backupNameClaimTries && leg.backup == ""; attempt++ {
-		candidate, reservation, claimError := claimOverwriteBackupPath(b.fs, leg.destination, b.opID)
-		if claimError != nil {
-			claimErr = claimError
-			break
-		}
-		if verifyErr := overwriteBackupReservationStillOurs(b.fs, candidate, reservation); verifyErr != nil {
-			claimErr = verifyErr
-			continue
-		}
-		leg.backup, claim = candidate, reservation
-	}
-	if leg.backup == "" {
+	backup, claim, claimErr := claimVerifiedOverwriteBackupPath(b.fs, leg.destination, b.opID, false)
+	if claimErr != nil {
 		leg.release()
 		return false, fmt.Errorf("claim staged replacement backup for %s: %w", destination, claimErr)
 	}
+	leg.backup = backup
 	if err := handoffToReservedBackup(b.fs, leg.destination, leg.backup, claim); err != nil {
 		leg.release()
 		return false, fmt.Errorf("set aside staged replacement destination %s: %w", destination, err)
@@ -296,7 +288,7 @@ func (b *ReplacementBatch) setRollbackOrigin(destination, origin string, install
 			leg.installed, leg.installedID = true, installed
 		} else {
 			info, err := lstatBackupCandidate(b.fs, leg.destination)
-			if err != nil || info == nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			if err != nil || !isRegularNonSymlink(info) {
 				leg.release()
 				return fmt.Errorf("staged publication destination has no regular installed output: %s: %w", destination, err)
 			}
@@ -392,6 +384,11 @@ func (b *ReplacementBatch) rollback(ctx context.Context, releaseJournal bool) er
 	return joined
 }
 
+func symlinkReplacementFacts(info os.FileInfo, target string) models.ReplacementBackupFacts {
+	sum := sha256.Sum256([]byte(target))
+	return models.ReplacementBackupFacts{Size: int64(len(target)), ModUnix: info.ModTime().Unix(), SHA256: hex.EncodeToString(sum[:])}
+}
+
 func captureInstalledReplacementFacts(fs afero.Fs, path string, installed ...*fsutil.BoundInstallIdentity) (models.ReplacementBackupFacts, error) {
 	if len(installed) > 0 {
 		info, err := fsutil.ObserveVerifiedInstall(fs, path, installed[0])
@@ -399,8 +396,7 @@ func captureInstalledReplacementFacts(fs afero.Fs, path string, installed ...*fs
 			return models.ReplacementBackupFacts{}, err
 		}
 		if target := installed[0].LinkTarget(); target != "" {
-			sum := sha256.Sum256([]byte(target))
-			return models.ReplacementBackupFacts{Size: int64(len(target)), ModUnix: info.ModTime().Unix(), SHA256: hex.EncodeToString(sum[:])}, nil
+			return symlinkReplacementFacts(info, target), nil
 		}
 		expected := installed[0].FileInfo()
 		facts := models.ReplacementBackupFacts{Size: expected.Size(), ModUnix: expected.ModTime().Unix()}
@@ -423,8 +419,7 @@ func captureInstalledReplacementFacts(fs afero.Fs, path string, installed ...*fs
 	if err != nil {
 		return models.ReplacementBackupFacts{}, err
 	}
-	sum := sha256.Sum256([]byte(target))
-	return models.ReplacementBackupFacts{Size: int64(len(target)), ModUnix: info.ModTime().Unix(), SHA256: hex.EncodeToString(sum[:])}, nil
+	return symlinkReplacementFacts(info, target), nil
 }
 
 // IsReplacement reports whether destination displaced pre-existing bytes.

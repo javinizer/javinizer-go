@@ -45,6 +45,38 @@ type StreamVerifiedStagedSpec struct {
 	Labels                  StagedStreamErrorLabels
 }
 
+// VerifiedBackupCopySpec configures opening a verified regular backup file, optionally checking its stamped facts, and streaming it through StreamVerifiedStaged.
+type VerifiedBackupCopySpec struct {
+	Open      OpenVerifiedRegularFileSpec
+	CheckInfo func(openedInfo os.FileInfo) error
+	Stream    StreamVerifiedStagedSpec
+}
+
+// OpenAndStreamVerifiedBackup opens spec.Open, runs optional spec.CheckInfo, and streams into spec.Stream.
+func OpenAndStreamVerifiedBackup(spec VerifiedBackupCopySpec) (os.FileInfo, os.FileInfo, [32]byte, error) {
+	var zero [32]byte
+	src, sourceInfo, openedInfo, err := OpenVerifiedRegularFile(spec.Open)
+	if err != nil {
+		return nil, nil, zero, err
+	}
+	defer func() { _ = src.Close() }()
+	if spec.CheckInfo != nil {
+		if err := spec.CheckInfo(openedInfo); err != nil {
+			return nil, nil, zero, err
+		}
+	}
+	stream := spec.Stream
+	stream.FS = spec.Open.FS
+	stream.Src = src
+	stream.Mode = openedInfo.Mode().Perm()
+	stream.ApplyMetadataFrom = openedInfo
+	published, sum, err := StreamVerifiedStaged(stream)
+	if err != nil {
+		return nil, nil, zero, err
+	}
+	return sourceInfo, published, sum, nil
+}
+
 // StreamVerifiedStaged copies spec.Src into an exclusively staged sibling next to spec.Dest, applies optional SHA-256 verification and metadata preservation through the open handle, and publishes atomically via PublishStagedBoundInfo.
 func StreamVerifiedStaged(spec StreamVerifiedStagedSpec) (os.FileInfo, [32]byte, error) {
 	var sum [32]byte

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -62,37 +63,23 @@ func (t *DuplicateTracker) PrimeBatch(primings []DuplicatePriming) {
 		return
 	}
 	t.primed = true
-	for _, p := range primings {
-		if p.WillMove || p.TargetPath == "" {
-			continue
-		}
-		key := t.keyLocked(p.TargetPath)
-		if entry, ok := t.claims[key]; ok {
-			if filepath.Clean(p.SourcePath) != filepath.Clean(entry.claim.source) && !containsClaimant(entry.standby, p.SourcePath) {
-				entry.standby = append(entry.standby, p.SourcePath)
+	for _, parked := range []bool{true, false} {
+		for _, p := range primings {
+			if p.TargetPath == "" || p.WillMove == parked {
+				continue
 			}
-			continue
-		}
-		t.claims[key] = &claimEntry{
-			claim:  duplicateClaim{source: p.SourcePath, target: p.TargetPath},
-			done:   make(chan struct{}),
-			parked: true,
-		}
-	}
-	for _, p := range primings {
-		if !p.WillMove || p.TargetPath == "" {
-			continue
-		}
-		key := t.keyLocked(p.TargetPath)
-		if entry, ok := t.claims[key]; ok {
-			if filepath.Clean(p.SourcePath) != filepath.Clean(entry.claim.source) && !containsClaimant(entry.standby, p.SourcePath) {
-				entry.standby = append(entry.standby, p.SourcePath)
+			key := t.keyLocked(p.TargetPath)
+			if entry, ok := t.claims[key]; ok {
+				if filepath.Clean(p.SourcePath) != filepath.Clean(entry.claim.source) && !slices.Contains(entry.standby, p.SourcePath) {
+					entry.standby = append(entry.standby, p.SourcePath)
+				}
+				continue
 			}
-			continue
-		}
-		t.claims[key] = &claimEntry{
-			claim: duplicateClaim{source: p.SourcePath, target: p.TargetPath},
-			done:  make(chan struct{}),
+			t.claims[key] = &claimEntry{
+				claim:  duplicateClaim{source: p.SourcePath, target: p.TargetPath},
+				done:   make(chan struct{}),
+				parked: parked,
+			}
 		}
 	}
 }
@@ -117,15 +104,6 @@ func (t *DuplicateTracker) SettleClaim(source, target string) {
 // ReleaseClaim relinquishes a destination claim.
 func (t *DuplicateTracker) ReleaseClaim(source, target string) {
 	t.release(&OrganizePlan{SourcePath: source, TargetPath: target})
-}
-
-func containsClaimant(queue []string, source string) bool {
-	for _, s := range queue {
-		if s == source {
-			return true
-		}
-	}
-	return false
 }
 
 func removeClaimant(queue []string, src string) []string {
@@ -172,14 +150,7 @@ func (t *DuplicateTracker) observe(ctx context.Context, plan *OrganizePlan) (dup
 			t.mu.Unlock()
 			return claim, true
 		}
-		registered := false
-		for _, w := range entry.waiters {
-			if w == plan.SourcePath {
-				registered = true
-				break
-			}
-		}
-		if !registered {
+		if !slices.Contains(entry.waiters, plan.SourcePath) {
 			entry.waiters = append(entry.waiters, plan.SourcePath)
 		}
 		done := entry.done
@@ -205,7 +176,7 @@ func (t *DuplicateTracker) cancelWaiterLocked(key, src string) {
 	entry.standby = removeClaimant(entry.standby, src)
 }
 
-func (t *DuplicateTracker) settle(plan *OrganizePlan) {
+func (t *DuplicateTracker) withOwnedClaim(plan *OrganizePlan, fn func(key string, entry *claimEntry)) {
 	if t == nil || plan == nil || plan.TargetPath == "" {
 		return
 	}
@@ -216,23 +187,19 @@ func (t *DuplicateTracker) settle(plan *OrganizePlan) {
 	if !ok || entry.settled || filepath.Clean(entry.claim.source) != filepath.Clean(plan.SourcePath) {
 		return
 	}
-	entry.settled = true
-	entry.success = true
-	close(entry.done)
+	fn(key, entry)
+}
+
+func (t *DuplicateTracker) settle(plan *OrganizePlan) {
+	t.withOwnedClaim(plan, func(_ string, entry *claimEntry) {
+		entry.settled = true
+		entry.success = true
+		close(entry.done)
+	})
 }
 
 func (t *DuplicateTracker) release(plan *OrganizePlan) {
-	if t == nil || plan == nil || plan.TargetPath == "" {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	key := t.keyLocked(plan.TargetPath)
-	entry, ok := t.claims[key]
-	if !ok || entry.settled || filepath.Clean(entry.claim.source) != filepath.Clean(plan.SourcePath) {
-		return
-	}
-	t.failEntryLocked(key, entry)
+	t.withOwnedClaim(plan, t.failEntryLocked)
 }
 
 // ReleaseAbandonedBy fails every unsettled claim owned by source and scrubs source from all open waiter/standby queues so dead workers cannot hold or inherit keys.

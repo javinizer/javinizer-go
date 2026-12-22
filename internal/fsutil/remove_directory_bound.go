@@ -29,6 +29,30 @@ var removeBoundDirectoryChild = func(root boundDirectoryRootInterface, child str
 	return root.RemoveAll(child)
 }
 
+func verifyBoundDirHandle(file afero.File, device, inode uint64, errFmt, path string) error {
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	dev, ino, ok := streamedHandleIdentity(file, info)
+	if !ok || dev != device || ino != inode || !info.IsDir() {
+		return fmt.Errorf(errFmt, path, ErrTakeAsideForeign)
+	}
+	return nil
+}
+
+func verifyBoundDirPath(fs afero.Fs, path string, device, inode uint64, errFmt string) error {
+	current, err := asideLstat(fs, path)
+	if err != nil {
+		return err
+	}
+	dev, ino, ok := BoundObjectIdentity(fs, path, current)
+	if !ok || dev != device || ino != inode || !current.IsDir() || current.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf(errFmt, path, ErrTakeAsideForeign)
+	}
+	return nil
+}
+
 func removeDirectoryContentsBound(fs afero.Fs, path string, device, inode uint64) error {
 	root, err := openBoundDirectoryRoot(path)
 	if err != nil {
@@ -40,34 +64,19 @@ func removeDirectoryContentsBound(fs afero.Fs, path string, device, inode uint64
 		return err
 	}
 	defer func() { _ = directory.Close() }()
-	info, err := directory.Stat()
-	if err != nil {
+	if err := verifyBoundDirHandle(directory, device, inode, "bound directory %s no longer names the admitted object: %w", path); err != nil {
 		return err
-	}
-	dev, ino, ok := streamedHandleIdentity(directory, info)
-	if !ok || dev != device || ino != inode || !info.IsDir() {
-		return fmt.Errorf("bound directory %s no longer names the admitted object: %w", path, ErrTakeAsideForeign)
 	}
 	named, err := fs.Open(path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = named.Close() }()
-	namedInfo, err := named.Stat()
-	if err != nil {
+	if err := verifyBoundDirHandle(named, device, inode, "filesystem directory %s diverged from the pinned root: %w", path); err != nil {
 		return err
 	}
-	dev, ino, ok = streamedHandleIdentity(named, namedInfo)
-	if !ok || dev != device || ino != inode || !namedInfo.IsDir() {
-		return fmt.Errorf("filesystem directory %s diverged from the pinned root: %w", path, ErrTakeAsideForeign)
-	}
-	current, err := asideLstat(fs, path)
-	if err != nil {
+	if err := verifyBoundDirPath(fs, path, device, inode, "directory namespace %s changed before bound removal: %w"); err != nil {
 		return err
-	}
-	dev, ino, ok = BoundObjectIdentity(fs, path, current)
-	if !ok || dev != device || ino != inode || !current.IsDir() || current.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("directory namespace %s changed before bound removal: %w", path, ErrTakeAsideForeign)
 	}
 	children, err := directory.Readdirnames(-1)
 	if err != nil {

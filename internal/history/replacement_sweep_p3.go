@@ -106,15 +106,7 @@ func journaledEntryFacts(row *models.BatchFileOperation, backupSlash string) *mo
 }
 
 func quarantineReplacementBackupForRemoval(fs afero.Fs, backup, phase string, entry *models.ReplacementEntry, copiedFrom os.FileInfo) (*replacementBackupQuarantine, error) {
-	handle, verified, err := openVerifiedReplacementBackup(fs, backup, phase, entry, copiedFrom)
-	if err != nil {
-		return nil, err
-	}
-	if handle == nil {
-		return fsutil.NewUnlinkedBackupQuarantineHold(fs, backup, phase), nil
-	}
-	defer func() { _ = handle.Close() }()
-	hold, err := quarantineVerifiedBackup(fs, backup, phase, handle, verified)
+	hold, err := quarantineReplacementBackupForPrune(fs, backup, phase, entry, copiedFrom)
 	if err != nil {
 		return nil, err
 	}
@@ -134,77 +126,35 @@ func quarantineReplacementBackupForPrune(fs afero.Fs, backup, phase string, entr
 }
 
 func openVerifiedReplacementBackup(fs afero.Fs, backup, phase string, entry *models.ReplacementEntry, copiedFrom os.FileInfo) (afero.File, os.FileInfo, error) {
-	absoluteBackup, _ := filepath.Abs(backup)
-	info, lerr := lstatRestoreSource(fs, backup)
-	if lerr != nil {
-		if errors.Is(lerr, afero.ErrFileNotFound) {
-			return nil, nil, nil
-		}
-		logging.Warnf("%s failed to inspect backup %s before removal: %v — journal entry retained live", phase, absoluteBackup, lerr)
-		return nil, nil, lerr
-	}
-	if info == nil {
-		err := fmt.Errorf("filesystem returned no file information for %s", backup)
-		logging.Warnf("%s failed to inspect backup %s before removal: %v — journal entry retained live", phase, absoluteBackup, err)
-		return nil, nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, nil, refuseReplacementBackupRemoval(backup, phase, "name names a symlink, never the owned set-aside")
-	}
-	if !info.Mode().IsRegular() {
-		return nil, nil, refuseReplacementBackupRemoval(backup, phase, fmt.Sprintf("name names a non-regular object (mode %s)", info.Mode()))
+	spec := fsutil.OpenVerifiedBackupSpec{
+		FS:         fs,
+		Backup:     backup,
+		Phase:      phase,
+		CopiedFrom: copiedFrom,
+		OpenFn:     restoreOpenReplacementSource,
+		Refuse:     refuseReplacementBackupRemoval,
 	}
 	if entry != nil && entry.BackupFactsStamped() {
-		if info.Size() != entry.BackupSize || info.ModTime().Unix() != entry.BackupModUnix {
-			return nil, nil, refuseReplacementBackupRemoval(backup, phase, fmt.Sprintf("occupant identity mismatch — journaled %d bytes @ %d, found %d bytes @ %d", entry.BackupSize, entry.BackupModUnix, info.Size(), info.ModTime().Unix()))
-		}
-	}
-	if copiedFrom != nil {
-		if srcDev, srcIno, srcOK := restoreSourceIdentity(copiedFrom); srcOK {
-			if curDev, curIno, curOK := restoreSourceIdentity(info); curOK && (srcDev != curDev || srcIno != curIno) {
-				return nil, nil, refuseReplacementBackupRemoval(backup, phase, "occupant is not the object the restore read (dev/inode mismatch)")
+		spec.VerifyLstat = func(info os.FileInfo) error {
+			if info.Size() != entry.BackupSize || info.ModTime().Unix() != entry.BackupModUnix {
+				return refuseReplacementBackupRemoval(backup, phase, fmt.Sprintf("occupant identity mismatch — journaled %d bytes @ %d, found %d bytes @ %d", entry.BackupSize, entry.BackupModUnix, info.Size(), info.ModTime().Unix()))
 			}
-		}
-		if info.Size() != copiedFrom.Size() || !info.ModTime().Equal(copiedFrom.ModTime()) {
-			return nil, nil, refuseReplacementBackupRemoval(backup, phase, "occupant metadata differs from the object the restore read")
-		}
-	}
-	handle, oerr := restoreOpenReplacementSource(fs, backup)
-	if oerr != nil {
-		if os.IsNotExist(oerr) {
-			return nil, nil, nil
-		}
-		logging.Warnf("%s failed to reopen backup %s before removal: %v — journal entry retained live", phase, absoluteBackup, oerr)
-		return nil, nil, oerr
-	}
-	openedInfo, serr := handle.Stat()
-	if serr != nil {
-		_ = handle.Close()
-		logging.Warnf("%s failed to stat opened backup %s before removal: %v — journal entry retained live", phase, absoluteBackup, serr)
-		return nil, nil, serr
-	}
-	if openedInfo == nil || openedInfo.Mode()&os.ModeSymlink != 0 || !openedInfo.Mode().IsRegular() {
-		_ = handle.Close()
-		return nil, nil, refuseReplacementBackupRemoval(backup, phase, "opened object is not the regular file Lstat verified")
-	}
-	if curDev, curIno, curOK := restoreSourceIdentity(info); curOK {
-		if opDev, opIno, opOK := restoreSourceIdentity(openedInfo); opOK && (curDev != opDev || curIno != opIno) {
-			_ = handle.Close()
-			return nil, nil, refuseReplacementBackupRemoval(backup, phase, "opened object differs from the Lstat object")
+			return nil
 		}
 	}
 	if entry != nil && entry.BackupSHA256 != "" {
-		h := sha256.New()
-		if _, herr := io.Copy(h, handle); herr != nil {
-			_ = handle.Close()
-			return nil, nil, fmt.Errorf("hash backup %s before removal: %w", backup, herr)
-		}
-		if hex.EncodeToString(h.Sum(nil)) != entry.BackupSHA256 {
-			_ = handle.Close()
-			return nil, nil, refuseReplacementBackupRemoval(backup, phase, fmt.Sprintf("occupant sha256 mismatch — journaled %s, found %s", entry.BackupSHA256, hex.EncodeToString(h.Sum(nil))))
+		spec.VerifyOpened = func(handle afero.File) error {
+			h := sha256.New()
+			if _, herr := io.Copy(h, handle); herr != nil {
+				return fmt.Errorf("hash backup %s before removal: %w", backup, herr)
+			}
+			if sum := hex.EncodeToString(h.Sum(nil)); sum != entry.BackupSHA256 {
+				return refuseReplacementBackupRemoval(backup, phase, fmt.Sprintf("occupant sha256 mismatch — journaled %s, found %s", entry.BackupSHA256, sum))
+			}
+			return nil
 		}
 	}
-	return handle, openedInfo, nil
+	return fsutil.OpenVerifiedBackupForQuarantine(spec)
 }
 
 func markReplacementRestorePendingKind(gf *models.GeneratedFilesJSON, backupSlash, kind string) bool {
@@ -217,19 +167,26 @@ func markReplacementRestorePendingKind(gf *models.GeneratedFilesJSON, backupSlas
 	return false
 }
 
-func markReplacementEntryRestorePendingKind(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, rowID uint, backupSlash, kind string) error {
-	release := fsutil.SharedJournalLocks().Acquire(strconv.Itoa(int(rowID)))
-	defer release()
-	txErr := repo.UpdateJournalInTx(ctx, rowID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
+func updateParsedJournal(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, rowID uint, fn func(*models.BatchFileOperation, models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error)) error {
+	return repo.UpdateJournalInTx(ctx, rowID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
 		gf, err := models.ParseGeneratedFiles(current.GeneratedFiles)
 		if err != nil {
 			return models.GeneratedFilesJSON{}, false, err
 		}
-		if !markReplacementRestorePendingKind(&gf, backupSlash, kind) {
-			return gf, false, nil
-		}
-		return gf, true, nil
+		return fn(current, gf)
 	})
+}
+
+func updateRestorePendingMarkerTx(backupSlash, kind string) func(*models.BatchFileOperation, models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
+	return func(_ *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
+		return gf, markReplacementRestorePendingKind(&gf, backupSlash, kind), nil
+	}
+}
+
+func markReplacementEntryRestorePendingKind(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, rowID uint, backupSlash, kind string) error {
+	release := fsutil.SharedJournalLocks().Acquire(strconv.Itoa(int(rowID)))
+	defer release()
+	txErr := updateParsedJournal(ctx, repo, rowID, updateRestorePendingMarkerTx(backupSlash, kind))
 	if errors.Is(txErr, database.ErrNotFound) {
 		return fmt.Errorf("owner row %d not found", rowID)
 	}
@@ -280,6 +237,81 @@ func NewReplacementSweeper(fs afero.Fs, repo database.BatchFileOperationReposito
 	return &ReplacementSweeper{fs: fs, repo: repo, pendingRemovals: map[string]string{}}
 }
 
+func (s *ReplacementSweeper) acquireSweepDestClaim(ctx context.Context, dest, backup string, abandonOnBindFail bool) (*sweepBusyMarkerClaim, func(), error) {
+	busyRelease, busyToken, busyErr := acquireReplacementBusyExFn(s.fs, dest)
+	if busyErr != nil {
+		return nil, nil, busyErr
+	}
+	if busyRelease == nil || busyToken == "" {
+		if busyRelease != nil {
+			busyRelease()
+		}
+		return nil, nil, errSweepBusyTokenUnavailable
+	}
+	claim, untrack := recordSweepBusyClaim(ctx, s.fs, dest, busyToken, busyRelease)
+	rawRelease := fsutil.SharedDestLocks().Acquire(dest)
+	if !claim.bindDestLock(rawRelease) {
+		rawRelease()
+		if abandonOnBindFail {
+			claim.abandonIfRevoked("destination lock acquisition", backup, dest)
+		}
+		claim.releaseAdmit()
+		untrack()
+		busyRelease()
+		return nil, nil, errSweepClaimRevokedBeforeLock
+	}
+	return claim, func() {
+		claim.releaseAdmit()
+		claim.releaseDestLock()
+		untrack()
+		busyRelease()
+	}, nil
+}
+
+var (
+	errSweepBusyTokenUnavailable   = errors.New("busy-marker provenance unavailable")
+	errSweepClaimRevokedBeforeLock = errors.New("claim revoked before destination lock")
+)
+
+func (s *ReplacementSweeper) acquireSweepDestClaimOrLog(ctx context.Context, dest, backup, suffix string) (*sweepBusyMarkerClaim, func(), bool) {
+	claim, release, err := s.acquireSweepDestClaim(ctx, dest, backup, true)
+	if err == nil {
+		return claim, release, true
+	}
+	if suffix != "" && !errors.Is(err, fsutil.ErrReplacementBusy) && !errors.Is(err, errSweepClaimRevokedBeforeLock) {
+		if errors.Is(err, errSweepBusyTokenUnavailable) {
+			logging.Warnf("replacement sweep %s: busy-marker token provenance unavailable — %s", backup, suffix)
+		} else {
+			logging.Warnf("replacement sweep %s: busy-marker arbitration failed (%v) — %s", backup, err, suffix)
+		}
+	}
+	return nil, nil, false
+}
+
+func validatePruneEntry(opID uint, entry models.ReplacementEntry) error {
+	if strings.TrimSpace(entry.Backup) == "" || strings.TrimSpace(entry.Destination) == "" {
+		return fmt.Errorf("operation %d has an incomplete replacement entry", opID)
+	}
+	if !entry.Installed {
+		return fmt.Errorf("operation %d backup %s: install is unconfirmed", opID, entry.Backup)
+	}
+	if entry.PendingKind() == models.RestorePendingKindRearmRefused {
+		return fmt.Errorf("operation %d backup %s: ownership is rearm-refused", opID, entry.Backup)
+	}
+	return nil
+}
+
+func formatPruneClaimError(dest string, claimErr error) error {
+	switch {
+	case errors.Is(claimErr, errSweepBusyTokenUnavailable):
+		return fmt.Errorf("claim destination %s: busy-marker provenance unavailable", dest)
+	case errors.Is(claimErr, errSweepClaimRevokedBeforeLock):
+		return fmt.Errorf("claim destination %s was revoked before cleanup", dest)
+	default:
+		return fmt.Errorf("claim destination %s: %w", dest, claimErr)
+	}
+}
+
 // PruneOperationBackups removes replacement backups belonging to operation rows that are about to be pruned.
 func (s *ReplacementSweeper) PruneOperationBackups(ctx context.Context, ops []models.BatchFileOperation) error {
 	if len(ops) == 0 {
@@ -298,12 +330,6 @@ func (s *ReplacementSweeper) PruneOperationBackups(ctx context.Context, ops []mo
 	}
 	var errs []error
 	consumed := make(map[uint]map[string]struct{})
-	markConsumed := func(opID uint, backup string) {
-		if consumed[opID] == nil {
-			consumed[opID] = make(map[string]struct{})
-		}
-		consumed[opID][backup] = struct{}{}
-	}
 pruneEntries:
 	for _, op := range ops {
 		gf, err := models.ParseGeneratedFiles(op.GeneratedFiles)
@@ -311,54 +337,27 @@ pruneEntries:
 			errs = append(errs, fmt.Errorf("operation %d ledger parse: %w", op.ID, err))
 			continue
 		}
-		for j := range gf.Replacements {
-			entry := gf.Replacements[j]
-			if strings.TrimSpace(entry.Backup) == "" || strings.TrimSpace(entry.Destination) == "" {
-				errs = append(errs, fmt.Errorf("operation %d has an incomplete replacement entry", op.ID))
-				continue
-			}
-			if !entry.Installed {
-				errs = append(errs, fmt.Errorf("operation %d backup %s: install is unconfirmed", op.ID, entry.Backup))
-				continue
-			}
-			if entry.PendingKind() == models.RestorePendingKindRearmRefused {
-				errs = append(errs, fmt.Errorf("operation %d backup %s: ownership is rearm-refused", op.ID, entry.Backup))
+		for _, entry := range gf.Replacements {
+			if err := validatePruneEntry(op.ID, entry); err != nil {
+				errs = append(errs, err)
 				continue
 			}
 			if err := ctx.Err(); err != nil {
 				errs = append(errs, err)
 				break pruneEntries
 			}
-
-			busyRelease, busyToken, busyErr := acquireReplacementBusyExFn(s.fs, entry.Destination)
-			if busyErr != nil {
-				errs = append(errs, fmt.Errorf("claim destination %s: %w", entry.Destination, busyErr))
-				continue
-			}
-			if busyRelease == nil || busyToken == "" {
-				if busyRelease != nil {
-					busyRelease()
-				}
-				errs = append(errs, fmt.Errorf("claim destination %s: busy-marker provenance unavailable", entry.Destination))
-				continue
-			}
-			claim, untrack := recordSweepBusyClaim(ctx, s.fs, entry.Destination, busyToken, busyRelease)
-			rawRelease := fsutil.SharedDestLocks().Acquire(entry.Destination)
-			if !claim.bindDestLock(rawRelease) {
-				rawRelease()
-				untrack()
-				claim.releaseAdmit()
-				busyRelease()
-				errs = append(errs, fmt.Errorf("claim destination %s was revoked before cleanup", entry.Destination))
+			claim, releaseClaim, claimErr := s.acquireSweepDestClaim(ctx, entry.Destination, entry.Backup, false)
+			if claimErr != nil {
+				errs = append(errs, formatPruneClaimError(entry.Destination, claimErr))
 				continue
 			}
 			wasConsumed, pruneErr := s.pruneOperationBackup(ctx, op.ID, entry, candidateIDs, claim)
-			claim.releaseAdmit()
-			claim.releaseDestLock()
-			untrack()
-			busyRelease()
+			releaseClaim()
 			if wasConsumed {
-				markConsumed(op.ID, entry.Backup)
+				if consumed[op.ID] == nil {
+					consumed[op.ID] = make(map[string]struct{})
+				}
+				consumed[op.ID][entry.Backup] = struct{}{}
 			}
 			if pruneErr != nil {
 				errs = append(errs, fmt.Errorf("operation %d backup %s: %w", op.ID, entry.Backup, pruneErr))
@@ -368,9 +367,6 @@ pruneEntries:
 	retractCtx := ctx
 	if retractCtx.Err() != nil {
 		retractCtx = context.WithoutCancel(retractCtx)
-	}
-	if len(errs) == 0 {
-		return s.retractConsumedEntries(retractCtx, consumed, candidateIDs)
 	}
 	if err := s.retractConsumedEntries(retractCtx, consumed, candidateIDs); err != nil {
 		errs = append(errs, err)
@@ -400,11 +396,7 @@ func (s *ReplacementSweeper) retractConsumedEntries(parentCtx context.Context, c
 			errs = append(errs, fmt.Errorf("retract consumed entries lock for operation %d: %w", opID, lockErr))
 			continue
 		}
-		err := s.repo.UpdateJournalInTx(ctx, opID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-			gf, err := models.ParseGeneratedFiles(current.GeneratedFiles)
-			if err != nil {
-				return models.GeneratedFilesJSON{}, false, err
-			}
+		err := updateParsedJournal(ctx, s.repo, opID, func(_ *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 			kept := gf.Replacements[:0]
 			for _, entry := range gf.Replacements {
 				if _, remove := want[sweepSlash(entry.Backup)]; !remove {
@@ -546,11 +538,7 @@ func (s *ReplacementSweeper) persistPruneQuarantine(opID uint, original models.R
 func (s *ReplacementSweeper) persistPruneQuarantineLocked(opID uint, original models.ReplacementEntry, quarantine string) error {
 	ctx, cancel := context.WithTimeout(database.WithPruneMaintenance(context.Background()), 30*time.Second)
 	defer cancel()
-	err := s.repo.UpdateJournalInTx(ctx, opID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		gf, err := models.ParseGeneratedFiles(current.GeneratedFiles)
-		if err != nil {
-			return models.GeneratedFilesJSON{}, false, err
-		}
+	return updateParsedJournal(ctx, s.repo, opID, func(_ *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		for i := range gf.Replacements {
 			if sweepSlash(gf.Replacements[i].Backup) != sweepSlash(original.Backup) || sweepSlash(gf.Replacements[i].Destination) != sweepSlash(original.Destination) {
 				continue
@@ -561,7 +549,6 @@ func (s *ReplacementSweeper) persistPruneQuarantineLocked(opID uint, original mo
 		}
 		return gf, false, nil
 	})
-	return err
 }
 
 func (s *ReplacementSweeper) rememberPendingRemoval(backupKey string) {
@@ -581,9 +568,7 @@ func (s *ReplacementSweeper) rememberPendingRemovalKind(backupKey, kind string) 
 }
 
 func (s *ReplacementSweeper) hasPendingRemoval(backupKey string) bool {
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
-	_, ok := s.pendingRemovals[backupKey]
+	_, ok := s.pendingRemovalKind(backupKey)
 	return ok
 }
 
@@ -602,17 +587,49 @@ func (s *ReplacementSweeper) forgetPendingRemoval(backupKey string) {
 	}
 }
 
+func (s *ReplacementSweeper) persistPendingRemovalKind(ctx context.Context, rowID uint, backupSlash, kind string) error {
+	s.rememberPendingRemovalKind(backupSlash, kind)
+	return s.persistRestorePendingMarkerKind(ctx, rowID, backupSlash, kind)
+}
+
 func (s *ReplacementSweeper) persistRestorePendingMarkerKind(ctx context.Context, rowID uint, backupSlash, kind string) error {
+	return updateParsedJournal(ctx, s.repo, rowID, updateRestorePendingMarkerTx(backupSlash, kind))
+}
+
+func (s *ReplacementSweeper) consumeJournalBackup(ctx context.Context, rowID uint, backupSlash string) error {
 	return s.repo.UpdateJournalInTx(ctx, rowID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		gf, err := models.ParseGeneratedFiles(current.GeneratedFiles)
-		if err != nil {
-			return models.GeneratedFilesJSON{}, false, err
-		}
-		if !markReplacementRestorePendingKind(&gf, backupSlash, kind) {
-			return gf, false, nil
-		}
-		return gf, true, nil
+		return consumeSweepJournalEntry(current, backupSlash)
 	})
+}
+
+func (s *ReplacementSweeper) quarantineAndRemoveRestoredBackup(ctx context.Context, rowID uint, backup, dest, backupSlash string, entry *models.ReplacementEntry, copiedFrom os.FileInfo, claim *sweepBusyMarkerClaim, diverged func() bool, divergePersistPhase string, onRestored func()) (removed bool, rmErr error) {
+	hold, err := quarantineReplacementBackupForRemoval(s.fs, backup, "replacement sweep", entry, copiedFrom)
+	if err != nil {
+		return false, err
+	}
+	if diverged() {
+		if rerr := hold.Restore(); rerr != nil {
+			if divergePersistPhase != "" && !claim.abandonIfRevoked(divergePersistPhase, backup, dest) {
+				if markErr := s.persistPendingRemovalKind(ctx, rowID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
+					logging.Warnf("replacement sweep %s: restored destination %s diverged after the backup was quarantined, the verified move-back failed (%v), AND the rearm-refused marker could not be persisted (%v) — entry left armed, foreign name untouched, verified bytes recoverable at %s", backup, dest, rerr, markErr, hold.QuarantinePath())
+				} else {
+					logging.Warnf("replacement sweep %s: restored destination %s diverged after the backup was quarantined and the verified move-back failed (%v) — entry marked restore-pending (rearm-refused), foreign name untouched, verified bytes recoverable at %s", backup, dest, rerr, hold.QuarantinePath())
+				}
+			} else if divergePersistPhase == "" {
+				logging.Warnf("replacement sweep %s: restored destination %s diverged after the backup was quarantined AND the verified move-back failed (%v) — the unowned backup name keeps its occupant, verified bytes recoverable at the quarantine name %s; nothing consumed, nothing removed", backup, dest, rerr, hold.QuarantinePath())
+			}
+			return false, nil
+		}
+		logging.Warnf("replacement sweep %s: restored destination %s diverged after the backup was quarantined (foreign swap or deletion inside the check-to-delete window) — backup restored to its journaled name, destination untouched", backup, dest)
+		if onRestored != nil {
+			onRestored()
+		}
+		return false, nil
+	}
+	if err := hold.RemoveVerified(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 type replacementLedgerIndex struct {
@@ -697,27 +714,11 @@ func (s *ReplacementSweeper) index(ctx context.Context) (*replacementLedgerIndex
 }
 
 func (s *ReplacementSweeper) consumePrunePending(ctx context.Context, idx *replacementLedgerIndex, entry prunePendingLedgerEntry) int {
-	busyRelease, busyToken, busyErr := acquireReplacementBusyExFn(s.fs, entry.dest)
-	if errors.Is(busyErr, fsutil.ErrReplacementBusy) {
+	claim, release, ok := s.acquireSweepDestClaimOrLog(ctx, entry.dest, entry.backup, "")
+	if !ok {
 		return 0
 	}
-	if busyErr != nil || busyToken == "" {
-		if busyErr == nil {
-			busyRelease()
-		}
-		return 0
-	}
-	defer busyRelease()
-	claim, untrack := recordSweepBusyClaim(ctx, s.fs, entry.dest, busyToken, busyRelease)
-	defer untrack()
-	defer claim.releaseAdmit()
-	rawDestRelease := fsutil.SharedDestLocks().Acquire(entry.dest)
-	if !claim.bindDestLock(rawDestRelease) {
-		rawDestRelease()
-		claim.abandonIfRevoked("destination lock acquisition", entry.backup, entry.dest)
-		return 0
-	}
-	defer claim.releaseDestLock()
+	defer release()
 	if s.retryPendingRemovalClaimed(database.WithPruneMaintenance(ctx), entry.rowID, entry.backup, entry.dest, entry.backupSlash, claim) {
 		delete(idx.journaled, entry.backupSlash)
 		return 1
@@ -756,6 +757,40 @@ func journalEntryDestination(row *models.BatchFileOperation, backupSlash string)
 	return rep.Destination
 }
 
+func (s *ReplacementSweeper) scanDirForSweep(ctx context.Context, dirSlash string, visit func(os.FileInfo) int) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	entries, rdErr := afero.ReadDir(s.fs, filepath.FromSlash(dirSlash))
+	if rdErr != nil {
+		//nolint:nilerr // unreadable sweep directory is skipped
+		return 0, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	healed := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			healed += visit(e)
+		}
+	}
+	return healed, nil
+}
+
+func (s *ReplacementSweeper) indexForSweep(ctx context.Context, checkCtx bool) (*replacementLedgerIndex, error) {
+	if checkCtx {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	idx, err := s.index(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("replacement sweep: row scan failed: %w", err)
+	}
+	return idx, nil
+}
+
 // Sweep runs a full startup sweep over journaled destination directories and retries ledger-enumerated rearm-refused pending entries journal-only.
 func (s *ReplacementSweeper) Sweep(ctx context.Context) (int, error) {
 	if err := ctx.Err(); err != nil {
@@ -764,9 +799,9 @@ func (s *ReplacementSweeper) Sweep(ctx context.Context) (int, error) {
 	if err := s.cleanupSuccessfulOperations(ctx); err != nil {
 		logging.Warnf("successful-operation backup cleanup pending: %v", err)
 	}
-	idx, err := s.index(ctx)
+	idx, err := s.indexForSweep(ctx, false)
 	if err != nil {
-		return 0, fmt.Errorf("replacement sweep: row scan failed: %w", err)
+		return 0, err
 	}
 	healed := 0
 	for _, entry := range idx.refusedPendings {
@@ -776,33 +811,23 @@ func (s *ReplacementSweeper) Sweep(ctx context.Context) (int, error) {
 		healed += s.consumeRearmRefusedPending(ctx, idx, entry)
 	}
 	for dir := range idx.dirs {
-		if err := ctx.Err(); err != nil {
-			return healed, err
-		}
-		entries, rdErr := afero.ReadDir(s.fs, filepath.FromSlash(dir))
-		if rdErr != nil {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return healed, err
-		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
+		n, err := s.scanDirForSweep(ctx, dir, func(e os.FileInfo) int {
 			switch {
 			case IsReplacementBackupName(e.Name()):
-				healed += s.sweepOne(ctx, idx, dir, e)
+				return s.sweepOne(ctx, idx, dir, e)
 			case isReplacementBackupQuarantineName(e.Name()):
-				healed += s.sweepPruneQuarantine(ctx, idx, dir, e)
+				return s.sweepPruneQuarantine(ctx, idx, dir, e)
+			default:
+				return 0
 			}
+		})
+		healed += n
+		if err != nil {
+			return healed, err
 		}
 	}
 	for _, entry := range idx.prunePendings {
-		if _, ok := idx.journaled[entry.backupSlash]; !ok {
-			continue
-		}
-		if idx.pruneQuarantineFailures[entry.backupSlash] {
+		if _, ok := idx.journaled[entry.backupSlash]; !ok || idx.pruneQuarantineFailures[entry.backupSlash] {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -815,36 +840,27 @@ func (s *ReplacementSweeper) Sweep(ctx context.Context) (int, error) {
 
 // SweepDirs scans only dirs for backup markers while still consulting the full journal index, preventing unrelated hung roots from blocking targeted CLI reverts.
 func (s *ReplacementSweeper) SweepDirs(ctx context.Context, dirs []string) (int, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	idx, err := s.index(ctx)
+	idx, err := s.indexForSweep(ctx, true)
 	if err != nil {
-		return 0, fmt.Errorf("replacement sweep: row scan failed: %w", err)
+		return 0, err
 	}
 	healed := 0
 	seen := map[string]bool{}
 	for _, dir := range dirs {
-		if err := ctx.Err(); err != nil {
-			return healed, err
-		}
 		cleaned := filepath.ToSlash(filepath.Clean(dir))
 		if seen[cleaned] {
 			continue
 		}
 		seen[cleaned] = true
-		entries, rdErr := afero.ReadDir(s.fs, filepath.FromSlash(cleaned))
-		if rdErr != nil {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return healed, err
-		}
-		for _, e := range entries {
-			if e.IsDir() || !IsReplacementBackupName(e.Name()) {
-				continue
+		n, err := s.scanDirForSweep(ctx, cleaned, func(e os.FileInfo) int {
+			if !IsReplacementBackupName(e.Name()) {
+				return 0
 			}
-			healed += s.sweepOne(ctx, idx, cleaned, e)
+			return s.sweepOne(ctx, idx, cleaned, e)
+		})
+		healed += n
+		if err != nil {
+			return healed, err
 		}
 	}
 	return healed, nil
@@ -852,9 +868,9 @@ func (s *ReplacementSweeper) SweepDirs(ctx context.Context, dirs []string) (int,
 
 // SweepDestinations sweeps the requested destinations grouped by probe-aware directory key so shared folders are scanned once and case-folded spellings collapse into one scan.
 func (s *ReplacementSweeper) SweepDestinations(ctx context.Context, destinations []string) (int, error) {
-	idx, err := s.index(ctx)
+	idx, err := s.indexForSweep(ctx, false)
 	if err != nil {
-		return 0, fmt.Errorf("replacement sweep: row scan failed: %w", err)
+		return 0, err
 	}
 	type destGroup struct {
 		enumDir  string
@@ -875,34 +891,23 @@ func (s *ReplacementSweeper) SweepDestinations(ctx context.Context, destinations
 	}
 	healed := 0
 	for _, groupKey := range order {
-		if err := ctx.Err(); err != nil {
-			return healed, err
-		}
 		g := groups[groupKey]
-		entries, rdErr := afero.ReadDir(s.fs, filepath.FromSlash(g.enumDir))
-		if rdErr != nil {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return healed, err
-		}
-		for _, e := range entries {
-			if e.IsDir() || !IsReplacementBackupName(e.Name()) {
-				continue
+		n, err := s.scanDirForSweep(ctx, g.enumDir, func(e os.FileInfo) int {
+			if !IsReplacementBackupName(e.Name()) {
+				return 0
 			}
 			backupKey := sweepSlash(filepath.FromSlash(g.enumDir + "/" + e.Name()))
 			candidateDest := sweepSlash(resolveBackupDestination(idx, g.enumDir, e.Name(), backupKey))
-			matched := false
 			for _, destKey := range g.destKeys {
 				if candidateDest == destKey {
-					matched = true
-					break
+					return s.sweepOne(ctx, idx, g.enumDir, e)
 				}
 			}
-			if !matched {
-				continue
-			}
-			healed += s.sweepOne(ctx, idx, g.enumDir, e)
+			return 0
+		})
+		healed += n
+		if err != nil {
+			return healed, err
 		}
 	}
 	return healed, nil
@@ -914,34 +919,13 @@ func (s *ReplacementSweeper) sweepOne(ctx context.Context, idx *replacementLedge
 	}
 	backup := filepath.FromSlash(dirSlash + "/" + e.Name())
 	backupKey := sweepSlash(backup)
-
 	dest := resolveBackupDestination(idx, dirSlash, e.Name(), backupKey)
 
-	busyRelease, busyToken, busyErr := acquireReplacementBusyExFn(s.fs, dest)
-	if errors.Is(busyErr, fsutil.ErrReplacementBusy) {
+	claim, release, ok := s.acquireSweepDestClaimOrLog(ctx, dest, backup, "kept")
+	if !ok {
 		return 0
 	}
-	if busyErr != nil {
-		logging.Warnf("replacement sweep %s: busy-marker arbitration failed (%v) — kept", backup, busyErr)
-		return 0
-	}
-	if busyToken == "" {
-		busyRelease()
-		logging.Warnf("replacement sweep %s: busy-marker token provenance unavailable — kept", backup)
-		return 0
-	}
-	defer busyRelease()
-	claim, untrackSweepClaim := recordSweepBusyClaim(ctx, s.fs, dest, busyToken, busyRelease)
-	defer untrackSweepClaim()
-	defer claim.releaseAdmit()
-
-	rawDestRelease := fsutil.SharedDestLocks().Acquire(dest)
-	if !claim.bindDestLock(rawDestRelease) {
-		rawDestRelease()
-		claim.abandonIfRevoked("destination lock acquisition", backup, dest)
-		return 0
-	}
-	defer claim.releaseDestLock()
+	defer release()
 
 	if owner, ok := idx.journaled[backupKey]; ok {
 		if s.restoreAndConsume(ctx, owner, backup, dest, backupKey, claim) {
@@ -1077,11 +1061,7 @@ func (s *ReplacementSweeper) restoreAndConsume(ctx context.Context, row *models.
 	defer jrel()
 
 	entryPresent := false
-	pErr := s.repo.UpdateJournalInTx(ctx, row.ID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		gf, err := models.ParseGeneratedFiles(current.GeneratedFiles)
-		if err != nil {
-			return models.GeneratedFilesJSON{}, false, err
-		}
+	pErr := updateParsedJournal(ctx, s.repo, row.ID, func(_ *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		for _, rep := range gf.Replacements {
 			if sweepSlash(rep.Backup) == backupSlash {
 				entryPresent = true
@@ -1101,19 +1081,10 @@ func (s *ReplacementSweeper) restoreAndConsume(ctx context.Context, row *models.
 		if claim.abandonIfRevoked("consumed-entry backup quarantine removal", backup, dest) {
 			return false
 		}
-		hold, rmErr := quarantineReplacementBackupForRemoval(s.fs, backup, "replacement sweep", nil, backupInfoBeforeCopy)
-		if rmErr == nil && !restoredDestStillOurs(s.fs, dest, restoredID) {
-			if rerr := hold.Restore(); rerr != nil {
-				logging.Warnf("replacement sweep %s: restored destination %s diverged after the backup was quarantined AND the verified move-back failed (%v) — the unowned backup name keeps its occupant, verified bytes recoverable at the quarantine name %s; nothing consumed, nothing removed", backup, dest, rerr, hold.QuarantinePath())
-				return false
-			}
-			logging.Warnf("replacement sweep %s: restored destination %s diverged after the backup was quarantined (foreign swap or deletion inside the check-to-delete window) — backup restored to its journaled name, destination untouched", backup, dest)
-			return false
-		}
-		if rmErr == nil {
-			rmErr = hold.RemoveVerified()
-		}
-		if rmErr != nil {
+		removed, _ := s.quarantineAndRemoveRestoredBackup(ctx, row.ID, backup, dest, backupSlash, nil, backupInfoBeforeCopy, claim, func() bool {
+			return !restoredDestStillOurs(s.fs, dest, restoredID)
+		}, "", nil)
+		if !removed {
 			return false
 		}
 		s.forgetPendingRemoval(backupSlash)
@@ -1124,34 +1095,14 @@ func (s *ReplacementSweeper) restoreAndConsume(ctx context.Context, row *models.
 	if claim.abandonIfRevoked("armed-entry backup quarantine removal", backup, dest) {
 		return false
 	}
-	hold, rmErr := quarantineReplacementBackupForRemoval(s.fs, backup, "replacement sweep", journaledEntryFacts(row, backupSlash), backupInfoBeforeCopy)
-	if rmErr == nil && !restoredDestStillOurs(s.fs, dest, restoredID) {
-		if rerr := hold.Restore(); rerr != nil {
-			if claim.abandonIfRevoked("divergence recovery restore-pending persist", backup, dest) {
-				return false
-			}
-			s.rememberPendingRemovalKind(backupSlash, models.RestorePendingKindRearmRefused)
-			if markErr := s.persistRestorePendingMarkerKind(ctx, row.ID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
-				logging.Warnf("replacement sweep %s: restored destination %s diverged after the backup was quarantined, the verified move-back failed (%v), AND the rearm-refused marker could not be persisted (%v) — entry left armed, foreign name untouched, verified bytes recoverable at %s", backup, dest, rerr, markErr, hold.QuarantinePath())
-			} else {
-				logging.Warnf("replacement sweep %s: restored destination %s diverged after the backup was quarantined and the verified move-back failed (%v) — entry marked restore-pending (rearm-refused), foreign name untouched, verified bytes recoverable at %s", backup, dest, rerr, hold.QuarantinePath())
-			}
-			return false
-		}
-		logging.Warnf("replacement sweep %s: restored destination %s diverged after the backup was quarantined (foreign swap or deletion inside the check-to-delete window) — backup restored to its journaled name, journal entry left armed, destination untouched", backup, dest)
-		return false
-	}
-	if rmErr == nil {
-		rmErr = hold.RemoveVerified()
-	}
+	removed, rmErr := s.quarantineAndRemoveRestoredBackup(ctx, row.ID, backup, dest, backupSlash, journaledEntryFacts(row, backupSlash), backupInfoBeforeCopy, claim, func() bool {
+		return !restoredDestStillOurs(s.fs, dest, restoredID)
+	}, "divergence recovery restore-pending persist", nil)
 	if rmErr != nil {
 		if claim.abandonIfRevoked("removal-failure pending persist", backup, dest) {
 			return false
 		}
-		persistKind := pendingKindForRemovalError(rmErr)
-		s.rememberPendingRemovalKind(backupSlash, persistKind)
-		markErr := s.persistRestorePendingMarkerKind(ctx, row.ID, backupSlash, persistKind)
-		if markErr != nil {
+		if markErr := s.persistPendingRemovalKind(ctx, row.ID, backupSlash, pendingKindForRemovalError(rmErr)); markErr != nil {
 			absoluteBackup, _ := filepath.Abs(backup)
 			logging.Warnf("replacement sweep failed to retain cleanup marker for backup %s: %v", absoluteBackup, markErr)
 			s.forgetPendingRemoval(backupSlash)
@@ -1159,29 +1110,27 @@ func (s *ReplacementSweeper) restoreAndConsume(ctx context.Context, row *models.
 		}
 		return false
 	}
+	if !removed {
+		return false
+	}
 
 	if claim.abandonIfRevoked("journal consumption", backup, dest) {
-		s.rememberPendingRemovalKind(backupSlash, models.RestorePendingKindRearmRefused)
-		if markErr := s.persistRestorePendingMarkerKind(ctx, row.ID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
+		if markErr := s.persistPendingRemovalKind(ctx, row.ID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
 			logging.Warnf("replacement sweep %s: claim reclaimed after the backup removal — the consumption was skipped AND the rearm-refused restore-pending restage could not be persisted (%v) — restored destination retained, absent backup name untouched", backup, markErr)
 		}
 		return false
 	}
-	uErr := s.repo.UpdateJournalInTx(ctx, row.ID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		return consumeSweepJournalEntry(current, backupSlash)
-	})
+	uErr := s.consumeJournalBackup(ctx, row.ID, backupSlash)
 	if uErr != nil {
 		if claim.abandonIfRevoked("consumption failure compensation (re-arm)", backup, dest) {
-			s.rememberPendingRemovalKind(backupSlash, models.RestorePendingKindRearmRefused)
-			if markErr := s.persistRestorePendingMarkerKind(ctx, row.ID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
+			if markErr := s.persistPendingRemovalKind(ctx, row.ID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
 				logging.Warnf("replacement sweep %s: consumption failed (%v) under a reclaimed claim AND the rearm-refused restore-pending restage could not be persisted (%v) — restored destination retained, no re-arm attempted, absent backup name untouched", backup, uErr, markErr)
 			}
 			return false
 		}
 		if rearmErr := rearmReplacementBackup(s.fs, dest, backup, backupInfo); rearmErr != nil {
 			persistKind := rearmPendingKind(rearmErr)
-			s.rememberPendingRemovalKind(backupSlash, persistKind)
-			if markErr := s.persistRestorePendingMarkerKind(ctx, row.ID, backupSlash, persistKind); markErr != nil {
+			if markErr := s.persistPendingRemovalKind(ctx, row.ID, backupSlash, persistKind); markErr != nil {
 				logging.Warnf("replacement sweep %s: consumption failed (%v), re-arm failed (%v), and restore-pending persistence failed (%v) — restored destination retained, backup path untouched (pending kind %s)", backup, uErr, rearmErr, markErr, persistKind)
 			} else {
 				logging.Warnf("replacement sweep %s: consumption failed (%v) and re-arm failed (%v) — restored destination retained, cleanup marked restore-pending (%s)", backup, uErr, rearmErr, persistKind)
@@ -1285,19 +1234,11 @@ func (s *ReplacementSweeper) retryPendingRemovalClaimed(ctx context.Context, row
 		if claim.abandonIfRevoked("unowned pending-entry backup cleanup", backup, dest) {
 			return false
 		}
-		hold, rmErr := quarantineReplacementBackupForRemoval(s.fs, backup, "replacement sweep", nil, nil)
-		if rmErr == nil {
-			if _, derr := lstatRestoreSource(s.fs, dest); derr != nil {
-				if rerr := hold.Restore(); rerr != nil {
-					logging.Warnf("replacement sweep %s: pending cleanup kept — destination %s not present after the backup was quarantined (%v) AND the verified move-back failed (%v); the unowned backup name keeps its occupant, verified bytes recoverable at the quarantine name %s", backup, dest, derr, rerr, hold.QuarantinePath())
-					return false
-				}
-				logging.Warnf("replacement sweep %s: pending cleanup kept — destination %s not present after the backup was quarantined (%v); backup restored to its journaled name", backup, dest, derr)
-				return false
-			}
-			rmErr = hold.RemoveVerified()
-		}
-		if rmErr != nil {
+		removed, _ := s.quarantineAndRemoveRestoredBackup(ctx, rowID, backup, dest, backupSlash, nil, nil, claim, func() bool {
+			_, derr := lstatRestoreSource(s.fs, dest)
+			return derr != nil
+		}, "", nil)
+		if !removed {
 			return false
 		}
 		s.forgetPendingRemoval(backupSlash)
@@ -1319,10 +1260,7 @@ func (s *ReplacementSweeper) retryPendingRemovalClaimed(ctx context.Context, row
 			if claim.abandonIfRevoked("prune pending journal consumption", backup, dest) {
 				return false
 			}
-			consumeCtx := database.WithPruneMaintenance(ctx)
-			uErr := s.repo.UpdateJournalInTx(consumeCtx, rowID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-				return consumeSweepJournalEntry(current, backupSlash)
-			})
+			uErr := s.consumeJournalBackup(database.WithPruneMaintenance(ctx), rowID, backupSlash)
 			if uErr == nil {
 				s.forgetPendingRemoval(backupSlash)
 				return true
@@ -1336,15 +1274,12 @@ func (s *ReplacementSweeper) retryPendingRemovalClaimed(ctx context.Context, row
 	}
 
 	if effectiveKind == models.RestorePendingKindRearmRefused {
-		uErr := s.repo.UpdateJournalInTx(ctx, rowID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-			return consumeSweepJournalEntry(current, backupSlash)
-		})
+		uErr := s.consumeJournalBackup(ctx, rowID, backupSlash)
 		if uErr != nil {
 			if claim.abandonIfRevoked("rearm-refused pending re-persist", backup, dest) {
 				return false
 			}
-			s.rememberPendingRemovalKind(backupSlash, models.RestorePendingKindRearmRefused)
-			if markErr := s.persistRestorePendingMarkerKind(ctx, rowID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
+			if markErr := s.persistPendingRemovalKind(ctx, rowID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
 				logging.Warnf("replacement sweep %s: rearm-refused pending consumption failed (%v) and restore-pending persistence failed (%v) — restored destination retained, unowned backup name untouched", backup, uErr, markErr)
 			} else {
 				logging.Warnf("replacement sweep %s: rearm-refused pending consumption failed: %v — restored destination retained, unowned backup name untouched", backup, uErr)
@@ -1359,54 +1294,37 @@ func (s *ReplacementSweeper) retryPendingRemovalClaimed(ctx context.Context, row
 	if claim.abandonIfRevoked("clean pending backup quarantine removal", backup, dest) {
 		return false
 	}
-	var hold *replacementBackupQuarantine
 	var rmErr error
 	if effectiveKind == models.RestorePendingKindPrune {
-		hold, rmErr = quarantineReplacementBackupForPrune(s.fs, backup, "replacement sweep", &durableEntry, backupInfo)
+		hold, qErr := quarantineReplacementBackupForPrune(s.fs, backup, "replacement sweep", &durableEntry, backupInfo)
+		if qErr != nil && hold != nil && hold.Moved() {
+			_ = s.persistPruneQuarantineLocked(rowID, durableEntry, hold.QuarantinePath())
+		}
+		if qErr == nil {
+			qErr = hold.RemoveVerified()
+		}
+		rmErr = qErr
 	} else {
-		hold, rmErr = quarantineReplacementBackupForRemoval(s.fs, backup, "replacement sweep", &durableEntry, backupInfo)
-	}
-	if rmErr != nil && effectiveKind == models.RestorePendingKindPrune && hold != nil && hold.Moved() {
-		_ = s.persistPruneQuarantineLocked(rowID, durableEntry, hold.QuarantinePath())
-	}
-	if rmErr == nil && effectiveKind != models.RestorePendingKindPrune {
-		if _, derr := lstatRestoreSource(s.fs, dest); derr != nil {
-			if rerr := hold.Restore(); rerr != nil {
-				if claim.abandonIfRevoked("clean pending divergence marker persist", backup, dest) {
-					return false
-				}
-				s.rememberPendingRemovalKind(backupSlash, models.RestorePendingKindRearmRefused)
-				if markErr := s.persistRestorePendingMarkerKind(ctx, rowID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
-					logging.Warnf("replacement sweep %s: pending cleanup kept — destination %s not present after the backup was quarantined (%v), the verified move-back failed (%v), AND the rearm-refused marker could not be persisted (%v); verified bytes recoverable at the quarantine name %s", backup, dest, derr, rerr, markErr, hold.QuarantinePath())
-				} else {
-					logging.Warnf("replacement sweep %s: pending cleanup kept — destination %s not present after the backup was quarantined (%v) and the verified move-back failed (%v); entry upgraded to the rearm-refused pending kind, verified bytes recoverable at the quarantine name %s", backup, dest, derr, rerr, hold.QuarantinePath())
-				}
-				return false
-			}
-			logging.Warnf("replacement sweep %s: pending cleanup kept — destination %s not present after the backup was quarantined (%v); backup restored to its journaled name", backup, dest, derr)
-			s.rememberPendingRemoval(backupSlash)
+		var removed bool
+		removed, rmErr = s.quarantineAndRemoveRestoredBackup(ctx, rowID, backup, dest, backupSlash, &durableEntry, backupInfo, claim, func() bool {
+			_, derr := lstatRestoreSource(s.fs, dest)
+			return derr != nil
+		}, "clean pending divergence marker persist", func() { s.rememberPendingRemoval(backupSlash) })
+		if !removed && rmErr == nil {
 			return false
 		}
-	}
-	if rmErr == nil {
-		rmErr = hold.RemoveVerified()
 	}
 	if rmErr != nil {
 		if claim.abandonIfRevoked("clean pending removal-failure marker persist", backup, dest) {
 			return false
 		}
 		if errors.Is(rmErr, errReplacementBackupQuarantineVanished) && effectiveKind != models.RestorePendingKindPrune {
-			s.rememberPendingRemovalKind(backupSlash, models.RestorePendingKindRearmRefused)
-			if markErr := s.persistRestorePendingMarkerKind(ctx, rowID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
+			if markErr := s.persistPendingRemovalKind(ctx, rowID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
 				logging.Warnf("replacement sweep %s: vanished-quarantine removal could not persist the rearm-refused upgrade (%v after %v) — entry stays clean-pending for later arbitration", backup, markErr, rmErr)
 			}
 			return false
 		}
-		if effectiveKind == models.RestorePendingKindPrune {
-			s.rememberPendingRemovalKind(backupSlash, models.RestorePendingKindPrune)
-		} else {
-			s.rememberPendingRemoval(backupSlash)
-		}
+		s.rememberPendingRemovalKind(backupSlash, effectiveKind)
 		return false
 	}
 	if claim.abandonIfRevoked("clean pending journal consumption", backup, dest) {
@@ -1416,16 +1334,13 @@ func (s *ReplacementSweeper) retryPendingRemovalClaimed(ctx context.Context, row
 	if effectiveKind == models.RestorePendingKindPrune {
 		consumeCtx = database.WithPruneMaintenance(ctx)
 	}
-	uErr := s.repo.UpdateJournalInTx(consumeCtx, rowID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		return consumeSweepJournalEntry(current, backupSlash)
-	})
+	uErr := s.consumeJournalBackup(consumeCtx, rowID, backupSlash)
 	if uErr != nil {
 		if claim.abandonIfRevoked("clean pending consumption compensation (re-arm)", backup, dest) {
 			return false
 		}
 		if effectiveKind == models.RestorePendingKindPrune {
-			s.rememberPendingRemovalKind(backupSlash, models.RestorePendingKindPrune)
-			if markErr := s.persistRestorePendingMarkerKind(database.WithPruneMaintenance(ctx), rowID, backupSlash, models.RestorePendingKindPrune); markErr != nil {
+			if markErr := s.persistPendingRemovalKind(database.WithPruneMaintenance(ctx), rowID, backupSlash, models.RestorePendingKindPrune); markErr != nil {
 				logging.Warnf("replacement sweep %s: prune-pending consumption failed (%v) and marker persistence failed (%v)", backup, uErr, markErr)
 			}
 			logging.Warnf("replacement sweep %s: prune-pending consumption failed: %v — backup cleanup will retry without re-arming from organized bytes", backup, uErr)
@@ -1452,30 +1367,11 @@ func (s *ReplacementSweeper) retryPendingRemovalClaimed(ctx context.Context, row
 }
 
 func (s *ReplacementSweeper) consumeRearmRefusedPending(ctx context.Context, idx *replacementLedgerIndex, entry rearmRefusedLedgerEntry) int {
-	busyRelease, busyToken, busyErr := acquireReplacementBusyExFn(s.fs, entry.dest)
-	if errors.Is(busyErr, fsutil.ErrReplacementBusy) {
+	claim, release, ok := s.acquireSweepDestClaimOrLog(ctx, entry.dest, entry.backup, "rearm-refused pending kept")
+	if !ok {
 		return 0
 	}
-	if busyErr != nil {
-		logging.Warnf("replacement sweep %s: busy-marker arbitration failed (%v) — rearm-refused pending kept", entry.backup, busyErr)
-		return 0
-	}
-	if busyToken == "" {
-		busyRelease()
-		logging.Warnf("replacement sweep %s: busy-marker token provenance unavailable — rearm-refused pending kept", entry.backup)
-		return 0
-	}
-	defer busyRelease()
-	claim, untrackSweepClaim := recordSweepBusyClaim(ctx, s.fs, entry.dest, busyToken, busyRelease)
-	defer untrackSweepClaim()
-	defer claim.releaseAdmit()
-	rawDestRelease := fsutil.SharedDestLocks().Acquire(entry.dest)
-	if !claim.bindDestLock(rawDestRelease) {
-		rawDestRelease()
-		claim.abandonIfRevoked("destination lock acquisition", entry.backup, entry.dest)
-		return 0
-	}
-	defer claim.releaseDestLock()
+	defer release()
 
 	if _, lstatErr := lstatRestoreSource(s.fs, entry.dest); lstatErr != nil {
 		logging.Warnf("replacement sweep %s: rearm-refused pending kept — the restore-certified destination is not present (%v); entry retained for later arbitration", entry.backup, lstatErr)
