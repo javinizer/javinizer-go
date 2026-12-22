@@ -4,16 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+
+	"github.com/javinizer/javinizer-go/internal/database"
 )
 
 func TestRegisterRoutes(t *testing.T) {
@@ -255,4 +257,40 @@ func Test_regenerateToken_InternalError(t *testing.T) {
 	w := performRequest(router, http.MethodPost, "/api/v1/tokens/some-id/regenerate", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+func TestGenerateToken_PrefixMatchesHexSubstring(t *testing.T) {
+	fullToken, prefix, err := GenerateToken()
+	require.NoError(t, err)
+
+	hexPart := fullToken[len(TokenPrefix):]
+	assert.Equal(t, hexPart[:8], prefix, "prefix should equal the first 8 hex chars after jv_")
+}
+
+func TestListTokensClosedDatabaseFailsWithoutPartialResponse(t *testing.T) {
+	repo, db := setupHandlerTestDB(t)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	require.NoError(t, sqlDB.Close())
+	rec := httptest.NewRecorder()
+	setupHandlerRouter(repo).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tokens", nil))
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.NotContains(t, rec.Body.String(), "database is closed")
+	require.NotContains(t, rec.Body.String(), `"tokens":`, "repository failure must not look like an empty successful token list")
+	require.JSONEq(t, `{"error":"internal server error"}`, rec.Body.String())
+}
+
+func performRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, body)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
+
+func performJSONRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, body)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
 }

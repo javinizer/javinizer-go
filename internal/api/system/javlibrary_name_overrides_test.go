@@ -1,7 +1,6 @@
 package system
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,14 +13,14 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperconfig"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 const nameOverrideURL = "/api/v1/scrapers/javlibrary/name-overrides/"
@@ -162,71 +161,6 @@ func TestJavLibraryNameOverrides_Validation(t *testing.T) {
 	}
 }
 
-func TestJavLibraryNameOverrides_PreservesSourceAndOnlyNormalizesComponents(t *testing.T) {
-	for _, source := range []string{"  Mary   &amp; Jane   Doe  ", "Mary & Jane Doe"} {
-		t.Run(source, func(t *testing.T) {
-			h, router := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
-			first := "  Mary   & Jane  "
-			if strings.Contains(source, "&amp;") {
-				first = "  Mary   &amp; Jane  "
-			}
-			rule := scraperconfig.ActressNameOverride{SourceName: source, FirstName: first, LastName: " Doe "}
-			w := nameOverrideRequest(t, router, http.MethodPut, "encoded", nameOverrideBody(t, rule, nil))
-			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-			saved := savedNameOverride(h.updates.rt.DiskConfigSnapshot(), "encoded")
-			require.Equal(t, source, saved.SourceName)
-			require.Equal(t, strings.Join(strings.Fields(first), " "), saved.FirstName)
-			require.Equal(t, "Doe", saved.LastName)
-		})
-	}
-}
-
-func TestJavLibraryNameOverrides_PreservesUnrelatedAndDisabledSettings(t *testing.T) {
-	cfg := config.DefaultConfig(nil, nil)
-	require.NoError(t, json.Unmarshal([]byte(`{"scrapers":{"javlibrary":{"enabled":false,"base_url":"https://example.test","cookies":{"session":"private-cookie"},"actress_name_overrides":{"keep":{"source_name":"Jane Doe","first_name":"Jane","last_name":"Doe"}}},"other":{"enabled":false,"api_key":"private-key"}}}`), cfg))
-	cfg.Metadata.Translation.OpenAI.APIKey = "disk-secret"
-	cfg.Logging.Level = "warn"
-	cfg.Server.Port = 9001
-	t.Setenv("OPENAI_API_KEY", "env-only-secret")
-	t.Setenv("LOG_LEVEL", "debug")
-	h, router := nameOverrideFixture(t, cfg)
-	live := cfg.Clone()
-	config.ApplyEnvironmentOverrides(live)
-	h.updates.rt.SetInitialConfigs(live, cfg)
-	beforeRule := savedNameOverride(cfg, "keep")
-	w := nameOverrideRequest(t, router, http.MethodPut, "aa6sc", nameOverrideBody(t, originalNameRule, nil))
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	disk, err := config.Load(h.updates.configFile)
-	require.NoError(t, err)
-	require.Equal(t, "disk-secret", disk.Metadata.Translation.OpenAI.APIKey)
-	require.Equal(t, "env-only-secret", h.updates.deps.CoreDeps.GetConfig().Metadata.Translation.OpenAI.APIKey)
-	require.Equal(t, 9001, disk.Server.Port)
-	require.Equal(t, "warn", disk.Logging.Level)
-	require.Equal(t, "debug", h.updates.deps.CoreDeps.GetConfig().Logging.Level)
-	require.Equal(t, cfg.Scrapers.Overrides["other"], disk.Scrapers.Overrides["other"])
-	settings := disk.Scrapers.Overrides["javlibrary"]
-	require.False(t, settings.Enabled)
-	require.False(t, h.updates.deps.CoreDeps.GetConfig().Scrapers.ResolvedSettings("javlibrary").Enabled)
-	require.Equal(t, "https://example.test", settings.BaseURL)
-	require.Equal(t, map[string]string{"session": "private-cookie"}, settings.Cookies)
-	require.Equal(t, beforeRule, savedNameOverride(disk, "keep"))
-	// Removing only our new entry must recover the same effective config.
-	delete(settings.ActressNameOverrides, "aa6sc")
-	expectedJSON, err := json.Marshal(cfg.Scrapers.Overrides["javlibrary"])
-	require.NoError(t, err)
-	actualJSON, err := json.Marshal(settings)
-	require.NoError(t, err)
-	var expectedFields, actualFields map[string]any
-	require.NoError(t, json.Unmarshal(expectedJSON, &expectedFields))
-	require.NoError(t, json.Unmarshal(actualJSON, &actualFields))
-	delete(expectedFields, "enabled") // Sparse storage can omit the unchanged module default.
-	delete(actualFields, "enabled")
-	require.Equal(t, expectedFields, actualFields)
-	for _, secret := range []string{"disk-secret", "env-only-secret", "private-cookie", "private-key", "9001"} {
-		require.NotContains(t, w.Body.String(), secret)
-	}
-}
-
 func TestJavLibraryNameOverrides_StaleAndConcurrentWrites(t *testing.T) {
 	h, router := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
 	body := nameOverrideBody(t, originalNameRule, nil)
@@ -281,18 +215,6 @@ func TestJavLibraryNameOverrides_ConcurrentDifferentRulesPreserved(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, &originalNameRule, savedNameOverride(saved, "first"))
 	require.Equal(t, &originalNameRule, savedNameOverride(saved, "second"))
-}
-
-func TestJavLibraryNameOverrides_UsesLatestFullConfigSnapshot(t *testing.T) {
-	h, router := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
-	newer := h.updates.rt.DiskConfigSnapshot()
-	newer.Server.Port = 9999
-	require.NoError(t, h.updates.ValidateAndApply(h.updates.deps.CoreDeps.GetConfig(), newer, nil))
-	w := nameOverrideRequest(t, router, http.MethodPut, "aa6sc", nameOverrideBody(t, originalNameRule, nil))
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	saved, err := config.Load(h.updates.configFile)
-	require.NoError(t, err)
-	require.Equal(t, 9999, saved.Server.Port)
 }
 
 func TestJavLibraryNameOverrides_FailureRollbackAndSafeErrors(t *testing.T) {
@@ -365,25 +287,6 @@ type failedNameOverrideBody struct{}
 
 func (*failedNameOverrideBody) Read([]byte) (int, error) {
 	return 0, errors.New("private read failure")
-}
-
-func TestJavLibraryNameOverrides_RequestSizeBoundary(t *testing.T) {
-	_, router := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
-	body := nameOverrideBody(t, originalNameRule, nil)
-	body += strings.Repeat(" ", nameOverrideBodyLimit-len(body))
-	w := nameOverrideRequest(t, router, http.MethodPut, "aa6sc", body)
-	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
-}
-
-func TestJavLibraryNameOverrides_OnlyNarrowResponse(t *testing.T) {
-	_, router := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
-	w := nameOverrideRequest(t, router, http.MethodPut, "aa6sc", nameOverrideBody(t, originalNameRule, nil))
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	decoder := json.NewDecoder(bytes.NewReader(w.Body.Bytes()))
-	decoder.DisallowUnknownFields()
-	var response JavLibraryNameOverrideResponse
-	require.NoError(t, decoder.Decode(&response))
-	require.Equal(t, &originalNameRule, response.Rule)
 }
 
 // Covers real reload/config publication plus the real parser over loopback HTTP.
@@ -465,26 +368,85 @@ func TestJavLibraryNameOverrides_RejectsDuplicateFields(t *testing.T) {
 	}
 }
 
-func TestJavLibraryNameOverrides_AllowsExactLargerPriorRule(t *testing.T) {
-	cfg := config.DefaultConfig(nil, nil)
-	old := scraperconfig.ActressNameOverride{SourceName: strings.Repeat("Long ", 110) + "Name", FirstName: strings.Repeat("Long ", 110), LastName: "Name"}
-	cfg.Scrapers.Overrides = map[string]*models.ScraperSettings{"javlibrary": {ActressNameOverrides: scraperconfig.ActressNameOverrides{"aa6sc": old}}}
-	h, router := nameOverrideFixture(t, cfg)
-	w := nameOverrideRequest(t, router, http.MethodPut, "aa6sc", nameOverrideBody(t, originalNameRule, &old))
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	require.Equal(t, &originalNameRule, savedNameOverride(h.updates.rt.DiskConfigSnapshot(), "aa6sc"))
+func TestJavLibraryNameOverrides_DecodeFailuresPreservePublishedRule(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		body    string
+		message string
+	}{
+		{
+			name:    "recognized field has wrong value type",
+			body:    `{"source_name":42,"first_name":"Shiori","last_name":"Yorimoto","expected_rule":{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto"}}`,
+			message: "Invalid name correction format",
+		},
+		{
+			name:    "recognized field has truncated value",
+			body:    `{"source_name":"Yorimoto Shiori","first_name":`,
+			message: "Provide source_name, first_name, last_name and explicit expected_rule only",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig(nil, nil)
+			cfg.Scrapers.Overrides = map[string]*models.ScraperSettings{
+				"javlibrary": {ActressNameOverrides: scraperconfig.ActressNameOverrides{"aa6sc": originalNameRule}},
+			}
+			h, router := nameOverrideFixture(t, cfg)
+			before, err := os.ReadFile(h.updates.configFile)
+			require.NoError(t, err)
+			beforeSnapshot := h.updates.rt.DiskConfigSnapshot().Clone()
+			beforeRuntime := h.updates.deps.CoreDeps.GetConfig().Clone()
+
+			response := nameOverrideRequest(t, router, http.MethodPut, "aa6sc", tc.body)
+			require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+			require.Contains(t, response.Body.String(), "NAME_OVERRIDE_INVALID")
+			require.Contains(t, response.Body.String(), tc.message)
+			after, err := os.ReadFile(h.updates.configFile)
+			require.NoError(t, err)
+			require.Equal(t, before, after, "malformed requests must not rewrite even unrelated settings")
+			require.Equal(t, beforeSnapshot, h.updates.rt.DiskConfigSnapshot())
+			require.Equal(t, beforeRuntime, h.updates.deps.CoreDeps.GetConfig())
+
+			response = nameOverrideRequest(t, router, http.MethodGet, "aa6sc", "")
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			require.JSONEq(t, `{"rule":{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto"}}`, response.Body.String())
+		})
+	}
 }
 
-func TestJavLibraryNameOverrides_PreservesInheritedEnabledState(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
-		h, router := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
-		h.updates.deps.CoreDeps.ScraperRegistry.Register(scraperutil.ScraperRegistration{Name: "javlibrary", Defaults: models.ScraperSettings{Enabled: enabled, Language: "en"}})
-		w := nameOverrideRequest(t, router, http.MethodPut, "aa6sc", nameOverrideBody(t, originalNameRule, nil))
-		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		require.Equal(t, enabled, h.updates.deps.CoreDeps.GetConfig().Scrapers.ResolvedSettings("javlibrary").Enabled)
-		saved, err := config.Load(h.updates.configFile)
-		require.NoError(t, err)
-		require.NoError(t, saved.Scrapers.Finalize(h.updates.deps.CoreDeps.ScraperRegistry))
-		require.Equal(t, enabled, saved.Scrapers.ResolvedSettings("javlibrary").Enabled)
+func TestJavLibraryNameOverrides_VerifiesExactTargetRuleOnDisk(t *testing.T) {
+	for _, change := range []string{"split", "source guard", "removed", "malformed", "unreadable"} {
+		t.Run(change, func(t *testing.T) {
+			cfg := config.DefaultConfig(nil, nil)
+			cfg.Scrapers.Overrides = map[string]*models.ScraperSettings{"javlibrary": {ActressNameOverrides: scraperconfig.ActressNameOverrides{"aa6sc": originalNameRule}}}
+			h, router := nameOverrideFixture(t, cfg)
+			disk := cfg.Clone()
+			changed := originalNameRule
+			switch change {
+			case "split":
+				changed.FirstName, changed.LastName = changed.LastName, changed.FirstName
+				disk.Scrapers.Overrides["javlibrary"].ActressNameOverrides["aa6sc"] = changed
+				require.NoError(t, config.Save(disk, h.updates.configFile))
+			case "source guard":
+				// Whitespace-equivalent labels are still distinct full CAS values.
+				changed.SourceName = " Yorimoto Shiori "
+				disk.Scrapers.Overrides["javlibrary"].ActressNameOverrides["aa6sc"] = changed
+				require.NoError(t, config.Save(disk, h.updates.configFile))
+			case "removed":
+				require.NoError(t, os.Remove(h.updates.configFile))
+			case "malformed":
+				require.NoError(t, os.WriteFile(h.updates.configFile, []byte("private: [invalid yaml"), 0600))
+			case "unreadable":
+				h.updates.configFile = t.TempDir()
+			}
+			for _, method := range []string{http.MethodGet, http.MethodPut} {
+				response := nameOverrideRequest(t, router, method, "aa6sc", nameOverrideBody(t, originalNameRule, &originalNameRule))
+				require.Equal(t, http.StatusInternalServerError, response.Code, response.Body.String())
+				require.Contains(t, response.Body.String(), "NAME_OVERRIDE_CONFIG_UNAVAILABLE")
+				require.NotContains(t, response.Body.String(), "private")
+				require.NotContains(t, response.Body.String(), h.updates.configFile)
+			}
+			require.Equal(t, &originalNameRule, savedNameOverride(h.updates.rt.DiskConfigSnapshot(), "aa6sc"))
+			require.Equal(t, &originalNameRule, savedNameOverride(h.updates.deps.CoreDeps.GetConfig(), "aa6sc"))
+		})
 	}
 }

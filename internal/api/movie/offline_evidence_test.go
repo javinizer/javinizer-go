@@ -2,7 +2,6 @@ package movie
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,12 +10,14 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/scrapeevidence"
 	"github.com/javinizer/javinizer-go/internal/workflow"
-	"github.com/stretchr/testify/require"
 )
 
 func evidenceMovieRouter(deps MovieDeps, rescrape bool) (*gin.Engine, *http.Request) {
@@ -97,31 +98,40 @@ func TestOfflineEvidenceMovieShutdownReachesPosterAndJoins(t *testing.T) {
 	}
 }
 
-func TestOfflineEvidenceMovieAdmissionFailureAndPanicRelease(t *testing.T) {
-	deps := MovieDeps{BeginOfflineEvidence: func(ctx context.Context, _ bool) (context.Context, func(), error) {
-		return ctx, nil, errors.New("admission refused")
-	}}
-	_, release, err := deps.beginEvidence(t.Context(), true)
-	require.Error(t, err)
-	require.Nil(t, release)
-	rt := core.NewAPIRuntime(nil)
-	defer rt.Shutdown()
-	deps = MovieDeps{BeginOfflineEvidence: rt.BeginOfflineScrapeEvidence, WorkflowFn: func() workflow.WorkflowInterface { panic("test workflow panic") }}
-	r, req := evidenceMovieRouter(deps, false)
-	response := httptest.NewRecorder()
-	r.ServeHTTP(response, req)
-	require.Equal(t, http.StatusInternalServerError, response.Code)
-	require.True(t, rt.WaitBackgroundTasks(time.Second))
-	rt.Shutdown()
-	// Default-off does not invoke the read/admission seam, including inherited sessions.
-	pinned, done := (*scrapeevidence.Service)(nil).Begin(t.Context(), true)
-	defer done()
-	deps.BeginOfflineEvidence = func(context.Context, bool) (context.Context, func(), error) {
-		t.Fatal("default-off reader called")
-		return nil, nil, nil
-	}
-	off, done, err := deps.beginEvidence(pinned, false)
-	require.NoError(t, err)
-	defer done()
-	require.Nil(t, scrapeevidence.Resolve(off, nil, false))
+type evidenceAuditDeadlineRepo struct {
+	database.HistoryRepositoryInterface
+	create func(context.Context, *models.History) error
+}
+
+func (r evidenceAuditDeadlineRepo) Create(ctx context.Context, history *models.History) error {
+	return r.create(ctx, history)
+}
+
+func TestOfflineEvidenceMovieTimeoutAuditKeepsOperationDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		deadline := time.Now().Add(time.Second)
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		calls := 0
+		history := evidenceAuditDeadlineRepo{create: func(ctx context.Context, record *models.History) error {
+			calls++
+			got, ok := ctx.Deadline()
+			require.True(t, ok)
+			require.Equal(t, deadline, got, "audit must not get a fresh detached five seconds")
+			require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+			require.Equal(t, models.HistoryStatusFailed, record.Status)
+			require.Equal(t, "scrape timed out", record.ErrorMessage)
+			return ctx.Err()
+		}}
+		wf := auditWorkflow{run: func(ctx context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+			<-ctx.Done()
+			return nil, nil, ctx.Err()
+		}}
+		router, request := evidenceMovieRouter(MovieDeps{HistoryRepo: history, WorkflowFn: func() workflow.WorkflowInterface { return wf }}, false)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request.WithContext(ctx))
+		require.Equal(t, http.StatusGatewayTimeout, response.Code)
+		require.Equal(t, 1, calls)
+		require.NotContains(t, response.Body.String(), "offline_evidence")
+	})
 }

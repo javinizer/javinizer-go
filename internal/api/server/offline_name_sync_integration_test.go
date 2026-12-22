@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/actresscache"
 	"github.com/javinizer/javinizer-go/internal/actresscache/artifactstore"
 	"github.com/javinizer/javinizer-go/internal/actresscache/offline"
@@ -30,7 +32,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/worker"
-	"github.com/stretchr/testify/require"
 )
 
 const offlineSyncAPI = "/api/v1/actress-name-sync"
@@ -525,8 +526,6 @@ func TestOfflineNameSyncExplicitReloadKeepsUnconfirmedConsentForSameDigest(t *te
 	s := f.open(t, nil)
 	actor := s.actor(t, 8123, "旧名")
 	review := s.review(t, f.ownerToken, actor.ID, f.sourceKeys[0])
-	// Saving unrelated runtime configuration must not activate new source or
-	// consent policy, even when the operator explicitly reloads artifact bytes.
 	cfg := s.rt.Snapshot().Config().Clone()
 	cfg.Metadata.ActressDatabase.OfflineNameSync = config.OfflineNameSyncConfig{
 		Enabled: false, ArtifactDirectory: filepath.Join(t.TempDir(), "different"),
@@ -545,8 +544,6 @@ func TestOfflineNameSyncExplicitReloadKeepsUnconfirmedConsentForSameDigest(t *te
 	require.Equal(t, actor, *stored)
 	page := decodeOfflineSync[actressnamesync.SourcePage](t, s.request(t, http.MethodGet, "/sources?artifact_digest="+f.digest, f.ownerToken, ""), http.StatusOK)
 	require.Equal(t, f.digest, page.ArtifactDigest)
-	// The unchanged generation retains explicit review authority; reload itself
-	// neither creates a receipt nor applies metadata.
 	job := decodeOfflineSync[actressnamesync.JobView](t, s.request(t, http.MethodPost, "/jobs", f.ownerToken, offlineSyncConfirmBody(review.ReviewID)), http.StatusAccepted)
 	require.Equal(t, f.digest, job.SnapshotDigest)
 }

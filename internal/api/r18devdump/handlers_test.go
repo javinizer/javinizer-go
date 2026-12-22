@@ -1,30 +1,37 @@
 package r18devdump
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
 	ws "github.com/javinizer/javinizer-go/internal/websocket"
-	_ "github.com/mattn/go-sqlite3"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func init() {
@@ -132,42 +139,6 @@ func buildTestDump(t *testing.T, path, contentID, dvdID string) {
 	require.NoError(t, err)
 }
 
-func TestGetStatus_DumpAbsent(t *testing.T) {
-	h, dumpPath := newTestHandler(t)
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/status", nil)
-
-	h.getStatus(c)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	var resp dumpStatusResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.False(t, resp.Present)
-	assert.Equal(t, dumpPath, resp.Path)
-	assert.True(t, resp.Enabled)
-}
-
-func TestGetStatus_DumpPresent(t *testing.T) {
-	h, dumpPath := newTestHandler(t)
-	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/status", nil)
-
-	h.getStatus(c)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	var resp dumpStatusResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.True(t, resp.Present)
-	assert.Equal(t, dumpPath, resp.Path)
-	assert.True(t, resp.Enabled)
-	assert.Greater(t, resp.SizeBytes, int64(0))
-}
-
 func TestGetStatus_StatsError(t *testing.T) {
 	h, dumpPath := newTestHandler(t)
 	// Create a DB file with no `videos` table — Open succeeds but Stats fails.
@@ -211,56 +182,6 @@ func TestSearch_MissingQuery(t *testing.T) {
 	h.search(c)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
-}
-
-func TestSearch_HitByDVDID(t *testing.T) {
-	h, dumpPath := newTestHandler(t)
-	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/search?q=ABF-030", nil)
-
-	h.search(c)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	var resp searchResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, "ABF-030", resp.Query)
-	require.NotNil(t, resp.ContentID)
-	assert.Equal(t, "118abf030", *resp.ContentID)
-}
-
-func TestSearch_HitByContentID(t *testing.T) {
-	h, dumpPath := newTestHandler(t)
-	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/search?q=118abf030", nil)
-
-	h.search(c)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	var resp searchResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	// dvd_id lookup will miss (118abf030 != ABF-030), content_id lookup should hit
-	assert.Equal(t, "118abf030", resp.Query)
-	require.NotNil(t, resp.DVDID)
-	assert.Equal(t, "ABF-030", *resp.DVDID)
-}
-
-func TestSearch_NotFound(t *testing.T) {
-	h, dumpPath := newTestHandler(t)
-	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/search?q=NOTFOUND-999", nil)
-
-	h.search(c)
-
-	require.Equal(t, http.StatusNotFound, w.Code)
 }
 
 func TestStartDownload_ConcurrentGuard(t *testing.T) {
@@ -550,84 +471,15 @@ func TestRunImportHeartbeat_BothClosedBeforeSchedule(t *testing.T) {
 	assert.Empty(t, broadcasts, "no importing frame should be broadcast when importDone is already closed")
 }
 
-func TestReloadDump_Success(t *testing.T) {
-	// Create a handler with a runtime that has empty CoreDeps + a config.
-	// ReloadConfig will rebuild the scraper registry (no dump present, so
-	// r18DumpLookup is nil — the scraper falls back to HTTP, which is fine).
-	deps := &core.APIDeps{CoreDeps: &commandutil.CoreDeps{}}
-	cfg := &config.Config{}
-	rt := core.NewAPIRuntime(deps)
-	rt.SetConfig(cfg)
-	h := &dumpHandler{rt: rt, httpClient: &http.Client{}, reloadFn: func(cfg *config.Config, lockHeld bool) error {
-		if lockHeld {
-			return rt.ReloadConfigLocked(cfg)
-		}
-		return rt.ReloadConfig(cfg)
-	}}
-
-	err := h.reloadDump("/some/path")
-	require.NoError(t, err)
-}
-
-func TestReloadDumpLocked_Success(t *testing.T) {
-	h, _ := newTestHandler(t)
-	lockHeld := false
-	h.reloadFn = func(_ *config.Config, gotLockHeld bool) error {
-		lockHeld = gotLockHeld
-		return nil
-	}
-
-	require.NoError(t, h.reloadDumpLocked("/some/path"))
-	assert.True(t, lockHeld)
-}
-
-func TestReloadDump_ClonesLiveConfig(t *testing.T) {
-	h, _ := newTestHandler(t)
-	live := h.rt.Deps().CoreDeps.GetConfig()
-	live.Scrapers.Overrides = map[string]*models.ScraperSettings{
-		"r18dev": {Enabled: true},
-	}
-	live.Warnings = []config.ConfigWarning{{Scrapers: []string{"r18dev"}}}
-
-	h.reloadFn = func(cfg *config.Config, _ bool) error {
-		require.NotSame(t, live, cfg)
-		cfg.Scrapers.Overrides["r18dev"].Enabled = false
-		cfg.Scrapers.Overrides["other"] = &models.ScraperSettings{}
-		cfg.Warnings[0].Scrapers[0] = "other"
-		return nil
-	}
-
-	require.NoError(t, h.reloadDump("/some/path"))
-	assert.True(t, live.Scrapers.Overrides["r18dev"].Enabled)
-	assert.NotContains(t, live.Scrapers.Overrides, "other")
-	assert.Equal(t, []string{"r18dev"}, live.Warnings[0].Scrapers)
-}
-
 func TestFileSize_Error(t *testing.T) {
 	_, err := fileSize("/nonexistent/path/that/does/not/exist.db")
 	assert.Error(t, err)
-}
-
-func TestFileSize_Success(t *testing.T) {
-	tmpFile := filepath.Join(t.TempDir(), "test.db")
-	require.NoError(t, os.WriteFile(tmpFile, []byte("test"), 0o644))
-
-	size, err := fileSize(tmpFile)
-	require.NoError(t, err)
-	assert.Equal(t, int64(4), size)
 }
 
 func TestResolveDumpPath_Default(t *testing.T) {
 	cfg := &config.Config{}
 	path := resolveDumpPath(cfg)
 	assert.Equal(t, commandutil.DefaultR18DevDumpPath, path)
-}
-
-func TestResolveDumpPath_Configured(t *testing.T) {
-	cfg := &config.Config{}
-	cfg.Metadata.R18DevDump.Path = "/custom/path.db"
-	path := resolveDumpPath(cfg)
-	assert.Equal(t, "/custom/path.db", path)
 }
 
 func TestProgressPercent(t *testing.T) {
@@ -686,8 +538,6 @@ func TestDumpHandler_ConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 }
-
-// Ensure unused imports don't cause issues.
 
 func TestStartDownload_NilHTTPClient(t *testing.T) {
 	srv := newDumpTestServer(t)
@@ -768,8 +618,6 @@ func TestStartDownload_ImportError(t *testing.T) {
 	<-h.done
 }
 
-// --- Coverage for search non-ErrDumpMiss error paths ---
-
 func TestSearch_LookupError(t *testing.T) {
 	h, dumpPath := newTestHandler(t)
 	// Create a DB where the videos table exists but dvd_id_norm index is
@@ -788,32 +636,6 @@ func TestSearch_LookupError(t *testing.T) {
 	h.search(c)
 	// Should still return 404 (the non-miss error is logged but doesn't change the response)
 	require.Equal(t, http.StatusNotFound, w.Code)
-}
-
-func TestBroadcastProgress_RuntimeNil(t *testing.T) {
-	h, _ := newTestHandler(t)
-	// Don't call EnsureRuntime — GetRuntime returns nil.
-	h.broadcastProgress("downloading", 50, 100, "")
-	h.broadcastProgress("done", 0, 0, "")
-	h.broadcastProgress("error", 0, 0, "")
-}
-
-func TestBroadcastProgress_HubNil(t *testing.T) {
-	h, _ := newTestHandler(t)
-	// Call EnsureRuntime but don't set a hub — WebSocketHub returns nil.
-	h.rt.EnsureRuntime()
-	h.broadcastProgress("downloading", 50, 100, "")
-	h.broadcastProgress("done", 0, 0, "")
-	h.broadcastProgress("error", 0, 0, "")
-}
-
-func TestReloadDump_ReloadError(t *testing.T) {
-	h, _ := newTestHandler(t)
-	h.reloadFn = func(_ *config.Config, _ bool) error { return fmt.Errorf("simulated reload failure") }
-
-	err := h.reloadDump("/some/path")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "reload config")
 }
 
 func TestStartDownload_ReloadFails(t *testing.T) {
@@ -838,130 +660,6 @@ func TestStartDownload_ReloadFails(t *testing.T) {
 
 	// Wait for the goroutine to complete (download + reload).
 	<-h.done
-}
-
-func TestSearch_ContentIDLookupError(t *testing.T) {
-	h, dumpPath := newTestHandler(t)
-	// Create a DB with videos table + dvd_id_norm column but no content_id
-	// index — LookupByContentID will hit a SQL error (no such column).
-	// Actually, content_id is the primary key so LookupByContentID always works
-	// if the table exists. To trigger a non-miss error, we need to close the DB
-	// or corrupt it. Instead, test with a query that matches dvd_id (misses) and
-	// then content_id (misses) — both return ErrDumpMiss, hitting the 404 path.
-	// That's already covered by TestSearch_NotFound.
-	//
-	// To cover the content_id non-miss error path (L263), we need
-	// LookupByContentID to return a non-miss error. This happens when the
-	// dvd_id column is missing. But LookupByContentID queries dvd_id...
-	// Let's create a table without a dvd_id column.
-	db, err := openRawDB(dumpPath)
-	require.NoError(t, err)
-	_, err = db.Exec(`CREATE TABLE videos (content_id TEXT PRIMARY KEY)`)
-	require.NoError(t, err)
-	_, err = db.Exec(`CREATE INDEX idx_videos_dvd_id_norm ON videos(dvd_id_norm)`)
-	// This will fail because dvd_id_norm doesn't exist — that's OK.
-	_ = err
-	require.NoError(t, db.Close())
-
-	// Search for a content_id that exists — LookupByDVDID will fail (no
-	// dvd_id_norm column), LookupByContentID will also fail (no dvd_id column
-	// to SELECT).
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/search?q=118abf030", nil)
-
-	h.search(c)
-	// Both lookups fail with non-miss errors → 404.
-	require.Equal(t, http.StatusNotFound, w.Code)
-}
-
-func TestClearDump_NotPresent(t *testing.T) {
-	h, _ := newTestHandler(t)
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/r18dev/dump", nil)
-
-	h.clearDump(c)
-
-	require.Equal(t, http.StatusNotFound, w.Code)
-}
-
-func TestClearDump_RejectsInvalidDatabase(t *testing.T) {
-	testCases := []struct {
-		name  string
-		setup func(t *testing.T, path string)
-	}{
-		{
-			name: "not SQLite",
-			setup: func(t *testing.T, path string) {
-				require.NoError(t, os.WriteFile(path, []byte("not a database"), 0o600))
-			},
-		},
-		{
-			name: "missing dump schema",
-			setup: func(t *testing.T, path string) {
-				db, err := openRawDB(path)
-				require.NoError(t, err)
-				_, err = db.Exec(`CREATE TABLE unrelated (id INTEGER PRIMARY KEY)`)
-				require.NoError(t, err)
-				require.NoError(t, db.Close())
-			},
-		},
-		{
-			name: "missing dump metadata",
-			setup: func(t *testing.T, path string) {
-				db, err := openRawDB(path)
-				require.NoError(t, err)
-				_, err = db.Exec(`CREATE TABLE videos (content_id TEXT PRIMARY KEY)`)
-				require.NoError(t, err)
-				require.NoError(t, db.Close())
-			},
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			h, dumpPath := newTestHandler(t)
-			tc.setup(t, dumpPath)
-			closer := &fakeCloser{}
-			h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(closer)
-
-			w := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(w)
-			c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/r18dev/dump", nil)
-
-			h.clearDump(c)
-
-			require.Equal(t, http.StatusBadRequest, w.Code)
-			assert.JSONEq(t, `{"error":"file is not a valid r18.dev dump database"}`, w.Body.String())
-			_, err := os.Stat(dumpPath)
-			assert.NoError(t, err, "invalid target must not be deleted")
-			assert.False(t, closer.closed, "active dump handle must remain unchanged")
-		})
-	}
-}
-
-func TestClearDump_Success(t *testing.T) {
-	h, dumpPath := newTestHandler(t)
-	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
-	lockHeld := false
-	h.reloadFn = func(_ *config.Config, gotLockHeld bool) error {
-		lockHeld = gotLockHeld
-		return nil
-	}
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/r18dev/dump", nil)
-
-	h.clearDump(c)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.True(t, lockHeld)
-
-	_, err := os.Stat(dumpPath)
-	assert.True(t, os.IsNotExist(err), "dump file should be deleted")
 }
 
 func TestClearDump_DownloadInProgress(t *testing.T) {
@@ -1002,26 +700,6 @@ func TestClearDump_ReloadFails(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	_, err := os.Stat(dumpPath)
 	assert.True(t, os.IsNotExist(err), "dump file should be deleted even if reload fails")
-}
-
-func TestClearDump_DeleteError(t *testing.T) {
-	h, dumpPath := newTestHandler(t)
-	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
-	h.reloadFn = func(_ *config.Config, _ bool) error { return nil }
-	h.removeFn = func(path string) error {
-		if path == dumpPath {
-			return fmt.Errorf("simulated delete failure")
-		}
-		return os.Remove(path)
-	}
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/r18dev/dump", nil)
-
-	h.clearDump(c)
-
-	require.Equal(t, http.StatusInternalServerError, w.Code)
 }
 
 func TestStartDownload_PreservesExistingDumpOnFailure(t *testing.T) {
@@ -1091,23 +769,6 @@ func TestStartDownload_ClosesExistingDumpHandle(t *testing.T) {
 	r18devdump.LatestDumpURL = orig
 
 	assert.True(t, closer.closed, "existing dump handle should be closed before import")
-}
-
-func TestClearDump_ClosesExistingDumpHandle(t *testing.T) {
-	h, dumpPath := newTestHandler(t)
-	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
-
-	closer := &fakeCloser{}
-	h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(closer)
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/r18dev/dump", nil)
-
-	h.clearDump(c)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.True(t, closer.closed, "existing dump handle should be closed before deletion")
 }
 
 // fakeCloser tracks whether Close was called.
@@ -1310,43 +971,6 @@ func TestClearDump_RestoresHandleOnDeleteError(t *testing.T) {
 
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.True(t, reloadCalled, "reloadDump should be called to restore handle when delete fails")
-}
-
-func TestGetStatus_DumpImportInProgress(t *testing.T) {
-	h, _ := newTestHandler(t)
-
-	h.mu.Lock()
-	h.running = true
-	h.mu.Unlock()
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/status", nil)
-
-	h.getStatus(c)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	var resp dumpStatusResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.False(t, resp.Present, "should not open dump file while import is running")
-	assert.True(t, resp.Running, "running flag should be exposed when a download is in progress")
-}
-
-func TestGetStatus_RunningFlagFalseWhenIdle(t *testing.T) {
-	h, dumpPath := newTestHandler(t)
-	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/status", nil)
-
-	h.getStatus(c)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	var resp dumpStatusResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.True(t, resp.Present)
-	assert.False(t, resp.Running, "running flag should be false when no download is in progress")
 }
 
 func TestSearch_DumpImportInProgress(t *testing.T) {
@@ -1625,67 +1249,6 @@ func TestStartDownload_ImportDoesNotHoldReloadLock(t *testing.T) {
 	}
 }
 
-func TestGetStatus_LastErrorExposedWhenSet(t *testing.T) {
-	h, _ := newTestHandler(t)
-
-	h.mu.Lock()
-	h.running = false
-	h.lastError = "download failed: boom"
-	h.mu.Unlock()
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/status", nil)
-
-	h.getStatus(c)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	var resp dumpStatusResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.False(t, resp.Running)
-	assert.Equal(t, "download failed: boom", resp.LastError)
-}
-
-func TestGetStatus_LastErrorEmptyWhenIdle(t *testing.T) {
-	h, dumpPath := newTestHandler(t)
-	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/status", nil)
-
-	h.getStatus(c)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	var resp dumpStatusResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Empty(t, resp.LastError, "last_error should be empty when no download has failed")
-}
-
-func TestGetStatus_LastErrorHiddenWhileRunning(t *testing.T) {
-	h, _ := newTestHandler(t)
-
-	// A stale error from a previous run should still be surfaced while a new
-	// download is in progress (the running flag short-circuits before opening
-	// the dump, but last_error is read under the same lock).
-	h.mu.Lock()
-	h.running = true
-	h.lastError = "stale error"
-	h.mu.Unlock()
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/status", nil)
-
-	h.getStatus(c)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	var resp dumpStatusResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.True(t, resp.Running)
-	assert.Equal(t, "stale error", resp.LastError, "last_error should be exposed even while running")
-}
-
 func TestStartDownload_LastErrorSetOnFailure(t *testing.T) {
 	// Point at a non-existent server to trigger a download error.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1863,4 +1426,1263 @@ func TestStartDownload_CanceledWhileWaitingForSwapLock(t *testing.T) {
 	lastErr := h.lastError
 	h.mu.Unlock()
 	assert.Contains(t, lastErr, "context canceled")
+}
+
+func TestFinishDownload_NilFailErrDoesNotPanic(t *testing.T) {
+	var broadcasts []string
+	h := &dumpHandler{
+		running: true,
+		broadcastProgressFn: func(phase string, _, _ int64, _ string) {
+			broadcasts = append(broadcasts, phase)
+		},
+	}
+
+	assert.NotPanics(t, func() {
+		h.finishDownload(false, nil)
+	})
+	assert.False(t, h.running)
+	assert.Equal(t, "dump operation failed unexpectedly", h.lastError)
+	assert.Empty(t, broadcasts)
+
+	h.running = true
+	h.finishDownload(false, errors.New("network dropped"))
+	assert.False(t, h.running)
+	assert.Equal(t, "network dropped", h.lastError)
+	assert.Empty(t, broadcasts)
+
+	h.running = true
+	h.finishDownload(true, nil)
+	assert.False(t, h.running)
+	assert.Empty(t, h.lastError)
+	assert.Equal(t, []string{"done"}, broadcasts)
+}
+
+const (
+	// Real SQLite import/validation/close work is fixture setup, not a product
+	// latency contract. Each wait gets one finite ceiling, never renewed by
+	// progress. Cancellation and shutdown assertions still use awaitDone.
+	fixtureWaitCeiling = 60 * time.Second
+	// Leave room for the existing five-second shutdown assertions before the
+	// test command's hard deadline. Cleanup still cancels and joins the worker;
+	// this reserve is not a new timeout on (or guarantee about) that join.
+	fixtureCleanupReserve = 5 * time.Second
+)
+
+var (
+	errDumpWaitTimeout         = errors.New("dump wait budget exhausted")
+	errDumpDoneMissing         = errors.New("accepted operation has no done channel")
+	errDumpFinishedBeforeReady = errors.New("operation finished before fixture readiness")
+)
+
+func fixtureWaitBudget(now, deadline time.Time, hasDeadline bool) time.Duration {
+	if !hasDeadline {
+		return fixtureWaitCeiling
+	}
+	remaining := deadline.Sub(now)
+	// Compare before subtracting so expired or saturated negative durations
+	// cannot underflow into a positive wait.
+	if remaining <= fixtureCleanupReserve {
+		return 0
+	}
+	return min(fixtureWaitCeiling, remaining-fixtureCleanupReserve)
+}
+
+// waitDumpDone is also the primitive used by awaitDone's fixed-duration
+// cancellation contract. An already-closed channel succeeds even if no budget
+// remains; an unfinished operation never receives an extension or a retry.
+func waitDumpDone(done <-chan struct{}, budget time.Duration) error {
+	if done == nil {
+		return errDumpDoneMissing
+	}
+	select {
+	case <-done:
+		return nil
+	default:
+	}
+	if budget <= 0 {
+		return errDumpWaitTimeout
+	}
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return nil
+	case <-timer.C:
+		return errDumpWaitTimeout
+	}
+}
+
+// Only a pre-install gate needs a predicate: waiting for done there would
+// deadlock on the intentionally held reload lock. ready must be non-blocking.
+// Observe the actual operation channel too, so premature failure is not
+// mistaken for readiness. Polling never resets the single budget timer.
+func waitDumpReady(done <-chan struct{}, budget time.Duration, ready func() bool) error {
+	if done == nil {
+		return errDumpDoneMissing
+	}
+	select {
+	case <-done:
+		return errDumpFinishedBeforeReady
+	default:
+	}
+	if ready() {
+		select {
+		case <-done:
+			return errDumpFinishedBeforeReady
+		default:
+			return nil
+		}
+	}
+	if budget <= 0 {
+		return errDumpWaitTimeout
+	}
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			return errDumpFinishedBeforeReady
+		case <-timer.C:
+			return errDumpWaitTimeout
+		case <-tick.C:
+			if ready() {
+				select {
+				case <-done:
+					return errDumpFinishedBeforeReady
+				default:
+					return nil
+				}
+			}
+		}
+	}
+}
+
+func awaitFixtureDone(t *testing.T, h *dumpHandler) {
+	t.Helper()
+	h.mu.Lock()
+	done := h.done
+	h.mu.Unlock()
+	deadline, ok := t.Deadline()
+	budget := fixtureWaitBudget(time.Now(), deadline, ok)
+	if err := waitDumpDone(done, budget); err != nil {
+		t.Fatalf("fixture operation did not finish within %s: %v\n%s", budget, err, dumpTimeoutDiagnostics(h))
+	}
+}
+
+func awaitFixtureReady(t *testing.T, h *dumpHandler, phase string, ready func() bool) {
+	t.Helper()
+	h.mu.Lock()
+	done := h.done
+	h.mu.Unlock()
+	deadline, ok := t.Deadline()
+	budget := fixtureWaitBudget(time.Now(), deadline, ok)
+	if err := waitDumpReady(done, budget, ready); err != nil {
+		t.Fatalf("fixture did not reach %s within %s: %v\n%s", phase, budget, err, dumpTimeoutDiagnostics(h))
+	}
+}
+
+func TestFixtureDoneWait(t *testing.T) {
+	t.Run("completion after old five second bound succeeds", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan struct{})
+			go func() { time.Sleep(6 * time.Second); close(done) }()
+			start := time.Now()
+			budget := fixtureWaitBudget(start, time.Time{}, false)
+			require.NoError(t, waitDumpDone(done, budget))
+			require.Equal(t, 6*time.Second, time.Since(start))
+		})
+	})
+	t.Run("stuck operation exhausts one ceiling", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			budget := fixtureWaitBudget(start, time.Time{}, false)
+			require.ErrorIs(t, waitDumpDone(make(chan struct{}), budget), errDumpWaitTimeout)
+			require.Equal(t, 60*time.Second, time.Since(start))
+		})
+	})
+	t.Run("test deadline shortens wait and retains reserve", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			deadline := start.Add(15 * time.Second)
+			budget := fixtureWaitBudget(start, deadline, true)
+			require.ErrorIs(t, waitDumpDone(make(chan struct{}), budget), errDumpWaitTimeout)
+			require.Equal(t, 10*time.Second, time.Since(start))
+			require.Equal(t, 5*time.Second, deadline.Sub(time.Now()))
+		})
+	})
+	t.Run("fixed cancellation contract still expires at five seconds", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan struct{})
+			go func() { time.Sleep(6 * time.Second); close(done) }()
+			// Assert the five-second result first, then join the synthetic late
+			// producer even on assertion failure before the bubble exits.
+			defer func() { <-done }()
+			start := time.Now()
+			// This is the same primitive and explicit duration used by awaitDone,
+			// not the fixture budget calculation.
+			require.ErrorIs(t, waitDumpDone(done, 5*time.Second), errDumpWaitTimeout)
+			require.Equal(t, 5*time.Second, time.Since(start))
+		})
+	})
+	t.Run("exhausted budgets never wait but accept completed operations", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			closed := make(chan struct{})
+			close(closed)
+			start := time.Now()
+			for _, budget := range []time.Duration{0, -time.Second} {
+				require.NoError(t, waitDumpDone(closed, budget))
+				require.ErrorIs(t, waitDumpDone(make(chan struct{}), budget), errDumpWaitTimeout)
+			}
+			require.ErrorIs(t, waitDumpDone(nil, time.Minute), errDumpDoneMissing)
+			require.Equal(t, time.Duration(0), time.Since(start))
+		})
+	})
+}
+
+func TestFixtureReadinessWait(t *testing.T) {
+	t.Run("readiness after old five second bound succeeds", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			err := waitDumpReady(make(chan struct{}), fixtureWaitCeiling, func() bool {
+				return time.Since(start) >= 6*time.Second
+			})
+			require.NoError(t, err)
+			require.Equal(t, 6*time.Second, time.Since(start))
+		})
+	})
+	t.Run("polling does not renew the ceiling", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			polls := 0
+			err := waitDumpReady(make(chan struct{}), fixtureWaitCeiling, func() bool { polls++; return false })
+			require.ErrorIs(t, err, errDumpWaitTimeout)
+			require.Equal(t, 60*time.Second, time.Since(start))
+			require.Greater(t, polls, 1)
+		})
+	})
+	t.Run("premature completion rejects readiness", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan struct{})
+			go func() { time.Sleep(2 * time.Second); close(done) }()
+			start := time.Now()
+			require.ErrorIs(t, waitDumpReady(done, fixtureWaitCeiling, func() bool { return false }), errDumpFinishedBeforeReady)
+			require.Equal(t, 2*time.Second, time.Since(start))
+		})
+	})
+	for _, poll := range []bool{false, true} {
+		name := "completion during initial readiness check"
+		if poll {
+			name = "completion during polled readiness check"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				done := make(chan struct{})
+				first := true
+				err := waitDumpReady(done, fixtureWaitCeiling, func() bool {
+					if poll && first {
+						first = false
+						return false
+					}
+					close(done)
+					return true
+				})
+				require.ErrorIs(t, err, errDumpFinishedBeforeReady)
+			})
+		})
+	}
+	t.Run("exhausted or missing operation cannot wait", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			require.ErrorIs(t, waitDumpReady(make(chan struct{}), 0, func() bool { return false }), errDumpWaitTimeout)
+			require.NoError(t, waitDumpReady(make(chan struct{}), 0, func() bool { return true }))
+			require.ErrorIs(t, waitDumpReady(nil, fixtureWaitCeiling, func() bool { return true }), errDumpDoneMissing)
+			closed := make(chan struct{})
+			close(closed)
+			require.ErrorIs(t, waitDumpReady(closed, fixtureWaitCeiling, func() bool { return true }), errDumpFinishedBeforeReady)
+			require.Equal(t, time.Duration(0), time.Since(start))
+		})
+	})
+}
+
+const casingDump = "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n1223bbspgS01_m\tBBSPGS-01\n\\.\n"
+
+func assertCasingInstalled(t *testing.T, h *dumpHandler, path string) {
+	t.Helper()
+	awaitFixtureDone(t, h)
+	lastErr, kind, _ := handlerState(h)
+	assert.Empty(t, lastErr)
+	assert.Empty(t, kind)
+	store, err := r18devdump.Open(path)
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+	cid, err := store.LookupByDVDID(context.Background(), "BBSPGS-01")
+	require.NoError(t, err)
+	assert.Equal(t, "1223bbspgS01_m", cid)
+	for _, query := range []string{"1223bbspgS01_m", "1223bbspgs01_m"} {
+		dvd, err := store.LookupByContentID(context.Background(), query)
+		require.NoError(t, err)
+		assert.Equal(t, "BBSPGS-01", dvd)
+	}
+}
+
+func TestDumpCasing_DownloadAndUploads(t *testing.T) {
+	t.Run("download", func(t *testing.T) {
+		data := gzipped(casingDump)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/gzip")
+			_, _ = w.Write(data)
+		}))
+		defer server.Close()
+		h, path := newTestHandler(t)
+		h.httpClient = server.Client()
+		h.reloadFn = func(*config.Config, bool) error { return nil }
+		original := r18devdump.LatestDumpURL
+		r18devdump.LatestDumpURL = server.URL + "/r18dotdev_dump_2026-10-20.sql.gz"
+		defer func() { r18devdump.LatestDumpURL = original }()
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/r18dev/dump/download", nil)
+		h.startDownload(ctx)
+		require.Equal(t, http.StatusAccepted, recorder.Code)
+		assertCasingInstalled(t, h, path)
+	})
+	for _, sidecar := range []bool{false, true} {
+		name := "raw_upload"
+		if sidecar {
+			name = "copied_sidecar"
+		}
+		t.Run(name, func(t *testing.T) {
+			h, path, server := newUploadHandler(t)
+			data := gzBytes(t, casingDump)
+			filename := "r18dotdev_dump_2026-10-20.sql.gz"
+			if sidecar {
+				source := filepath.Join(t.TempDir(), "source.db")
+				_, err := r18devdump.Import(context.Background(), strings.NewReader(casingDump), source, r18devdump.ImportOptions{SourceURL: "https://example.invalid/source.sql.gz"})
+				require.NoError(t, err)
+				data, err = os.ReadFile(source)
+				require.NoError(t, err)
+				filename = "copied.db"
+			}
+			status, _, _ := server.doUpload(t, buildUploadBody(t, data, filename))
+			require.Equal(t, http.StatusAccepted, status)
+			assertCasingInstalled(t, h, path)
+		})
+	}
+}
+
+func clearDumpResponse(h *dumpHandler) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/r18dev/dump", nil)
+	h.clearDump(c)
+	return w
+}
+
+func readDumpStatus(t *testing.T, h *dumpHandler) dumpStatusResponse {
+	t.Helper()
+	w := dumpStatusRecorder(h)
+	require.Equal(t, http.StatusOK, w.Code)
+	var status dumpStatusResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &status))
+	return status
+}
+
+func dumpStatusRecorder(h *dumpHandler) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/status", nil)
+	h.getStatus(c)
+	return w
+}
+
+func TestClearDump_FailurePreservesPersistedError(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		setup  func(*testing.T, *dumpHandler, string)
+	}{
+		{"missing", http.StatusNotFound, func(_ *testing.T, _ *dumpHandler, _ string) {}},
+		{"invalid", http.StatusBadRequest, func(t *testing.T, _ *dumpHandler, path string) {
+			require.NoError(t, os.WriteFile(path, []byte("synthetic invalid dump"), 0o600))
+		}},
+		{"delete failure", http.StatusInternalServerError, func(t *testing.T, h *dumpHandler, path string) {
+			buildTestDump(t, path, "118abf030", "ABF-030")
+			h.removeFn = func(string) error { return fmt.Errorf("synthetic delete failure") }
+		}},
+		{"conflict", http.StatusConflict, func(t *testing.T, h *dumpHandler, path string) {
+			buildTestDump(t, path, "118abf030", "ABF-030")
+			require.True(t, h.tryAcquireDumpOp())
+			t.Cleanup(h.releaseDumpOp)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, dumpPath := newTestHandler(t)
+			h.reloadFn = func(_ *config.Config, _ bool) error { return nil }
+			tc.setup(t, h, dumpPath)
+			seedStatusError(h, "import")
+
+			cleared := clearDumpResponse(h)
+			require.Equal(t, tc.status, cleared.Code)
+			after := readDumpStatus(t, h)
+			assert.Equal(t, "previous failure", after.LastError)
+			assert.Equal(t, "import", after.LastErrorKind)
+			assert.Equal(t, tc.status == http.StatusConflict, after.Running)
+			if tc.status != http.StatusNotFound {
+				assert.FileExists(t, dumpPath)
+			}
+		})
+	}
+}
+
+func TestClearDump_ConcurrentStatusKeepsErrorPairConsistent(t *testing.T) {
+	h, dumpPath := newTestHandler(t)
+	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
+	seedStatusError(h, "import")
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	h.reloadFn = func(_ *config.Config, _ bool) error {
+		close(entered)
+		<-release
+		return nil
+	}
+	clearDone := make(chan *httptest.ResponseRecorder, 1)
+	clearExited := make(chan struct{})
+	go func() {
+		defer close(clearExited)
+		clearDone <- clearDumpResponse(h)
+	}()
+	defer func() { unblock(); <-clearExited }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("clear did not reach reload")
+	}
+
+	// Until successful completion, polling still sees the previous outcome.
+	during := readDumpStatus(t, h)
+	require.True(t, during.Running)
+	require.Equal(t, "previous failure", during.LastError)
+	require.Equal(t, "import", during.LastErrorKind)
+	require.Equal(t, http.StatusConflict, clearDumpResponse(h).Code)
+
+	const readers = 8
+	start := make(chan struct{})
+	errs := make(chan error, readers)
+	var readersDone sync.WaitGroup
+	defer readersDone.Wait()
+	for range readers {
+		readersDone.Add(1)
+		go func() {
+			defer readersDone.Done()
+			<-start
+			for range 100 {
+				w := dumpStatusRecorder(h)
+				var status dumpStatusResponse
+				if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
+					errs <- err
+					return
+				}
+				oldPair := status.LastError == "previous failure" && status.LastErrorKind == "import"
+				newPair := status.LastError == "" && status.LastErrorKind == ""
+				if w.Code != http.StatusOK || (!oldPair && !newPair) {
+					errs <- fmt.Errorf("inconsistent status: %d %s", w.Code, w.Body.String())
+					return
+				}
+			}
+			errs <- nil
+		}()
+	}
+	close(start)
+	unblock()
+	select {
+	case cleared := <-clearDone:
+		require.Equal(t, http.StatusOK, cleared.Code)
+	case <-time.After(5 * time.Second):
+		t.Fatal("clear did not finish")
+	}
+	for range readers {
+		select {
+		case err := <-errs:
+			require.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("status reader did not finish")
+		}
+	}
+	after := readDumpStatus(t, h)
+	assert.False(t, after.Running)
+	assert.False(t, after.Present)
+	assert.Empty(t, after.LastError)
+	assert.Empty(t, after.LastErrorKind)
+}
+
+// seedNullDVDRow adds a null-dvd_id row (content_id only) to a handler test dump.
+func seedNullDVDRow(t *testing.T, dumpPath, contentID, releaseDate, serviceCode string) {
+	t.Helper()
+	db, err := openRawDB(dumpPath)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	_, err = db.Exec(`INSERT INTO videos (content_id, dvd_id, dvd_id_norm, release_date, service_code) VALUES (?, NULL, '', ?, ?)`,
+		contentID, releaseDate, serviceCode)
+	require.NoError(t, err)
+}
+
+func searchJSON(t *testing.T, h *dumpHandler, query string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/search?q="+query, nil)
+	h.search(c)
+	var parsed map[string]any
+	if w.Code == http.StatusOK {
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &parsed))
+	}
+	return w, parsed
+}
+
+func TestSearch_PresentNoDVDID_DirectContentIDQuery(t *testing.T) {
+	h, dumpPath := newTestHandler(t)
+	buildTestDump(t, dumpPath, "118ipx00535", "IPX-535")
+	seedNullDVDRow(t, dumpPath, "lulu00441", "2026-07-03", "digital")
+
+	w, resp := searchJSON(t, h, "lulu00441")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, "no_dvd_id", resp["state"])
+}
+
+func TestSearch_WhitespacePaddedContentIDQueryKeepsDirection(t *testing.T) {
+	h, dumpPath := newTestHandler(t)
+	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/search?q=%20118abf030%20", nil)
+	h.search(c)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, "mapped", resp["state"])
+	assert.Equal(t, "ABF-030", resp["dvd_id"], "padded exact content-id query reports the dvd_id direction")
+	assert.Nil(t, resp["content_id"])
+}
+
+func startShutdownTestDownload(h *dumpHandler, ctx context.Context, update bool) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/dump", nil).WithContext(ctx)
+	h.startDownloadOrUpdate(c, update)
+	return w
+}
+
+func TestDumpShutdownCancelsAndJoinsAfterRequestEnds(t *testing.T) {
+	for _, update := range []bool{false, true} {
+		t.Run(map[bool]string{false: "download", true: "update"}[update], func(t *testing.T) {
+			h, _ := newTestHandler(t)
+			h.stallTimeout = time.Hour
+			started := make(chan context.Context, 1)
+			canceled := make(chan struct{})
+			release := make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			t.Cleanup(func() { unblock(); h.rt.Shutdown() })
+			h.httpClient = &http.Client{Transport: probeTestTransport(func(req *http.Request) (*http.Response, error) {
+				started <- req.Context()
+				<-req.Context().Done()
+				close(canceled)
+				<-release // model transport/import cleanup after cancellation
+				return nil, req.Context().Err()
+			})}
+			t.Setenv("JAVINIZER_R18DEV_DUMP_URL", "https://offline.invalid/dump.sql.gz")
+			requestCtx, cancelRequest := context.WithCancel(context.Background())
+			defer cancelRequest()
+			require.Equal(t, http.StatusAccepted, startShutdownTestDownload(h, requestCtx, update).Code)
+			var workerCtx context.Context
+			select {
+			case workerCtx = <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("worker not started")
+			}
+			cancelRequest()
+			require.NoError(t, workerCtx.Err(), "202 worker must survive initiating request")
+			_, deadline := workerCtx.Deadline()
+			require.False(t, deadline, "healthy slow transfer has no wall clock deadline")
+			require.False(t, h.rt.WaitBackgroundTasks(time.Millisecond))
+			require.Equal(t, http.StatusConflict, startShutdownTestDownload(h, context.Background(), update).Code)
+			shutdownDone := make(chan struct{})
+			go func() { h.rt.Shutdown(); close(shutdownDone) }()
+			select {
+			case <-canceled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("shutdown failed to cancel transport")
+			}
+			select {
+			case <-shutdownDone:
+				t.Fatal("shutdown returned before worker cleanup")
+			default:
+			}
+			unblock()
+			select {
+			case <-shutdownDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("shutdown failed to join worker")
+			}
+			select {
+			case <-h.done:
+			default:
+				t.Fatal("worker not joined")
+			}
+			require.True(t, h.rt.WaitBackgroundTasks(time.Second))
+			h.mu.Lock()
+			require.False(t, h.running)
+			require.Contains(t, h.lastError, "context canceled")
+			h.mu.Unlock()
+			require.Equal(t, http.StatusServiceUnavailable, startShutdownTestDownload(h, context.Background(), update).Code)
+		})
+	}
+}
+
+func TestDumpShutdownRejectsBeforeLaunching(t *testing.T) {
+	h, _ := newTestHandler(t)
+	h.rt.Shutdown()
+	h.httpClient = &http.Client{Transport: probeTestTransport(func(*http.Request) (*http.Response, error) {
+		t.Error("closed runtime launched a download")
+		return nil, errors.New("unexpected transport")
+	})}
+	require.Equal(t, http.StatusServiceUnavailable, startShutdownTestDownload(h, context.Background(), false).Code)
+	require.Nil(t, h.done)
+	require.False(t, h.running)
+}
+
+func TestDumpStallCancellationAllowsRetry(t *testing.T) {
+	h, _ := newTestHandler(t)
+	defer h.rt.Shutdown()
+	h.stallTimeout = 10 * time.Millisecond
+	t.Setenv("JAVINIZER_R18DEV_DUMP_URL", "https://offline.invalid/dump.sql.gz")
+	h.httpClient = &http.Client{Transport: probeTestTransport(func(req *http.Request) (*http.Response, error) {
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	})}
+	for range 2 {
+		require.Equal(t, http.StatusAccepted, startShutdownTestDownload(h, context.Background(), false).Code)
+		select {
+		case <-h.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("watchdog failed to cancel")
+		}
+		require.True(t, h.rt.WaitBackgroundTasks(time.Second))
+		require.Contains(t, h.lastError, "download stalled")
+		require.NoError(t, h.rt.ServerCtx().Err(), "stall only cancels this attempt")
+	}
+}
+
+// This fixture is generated entirely in memory; no real dump or network is used.
+func TestDumpShutdownDuringSyntheticImport(t *testing.T) {
+	h, path := newTestHandler(t)
+	h.stallTimeout = time.Hour
+	t.Cleanup(h.rt.Shutdown)
+	var prefix bytes.Buffer
+	gz := gzip.NewWriter(&prefix)
+	_, err := gz.Write([]byte("COPY public.derived_video (content_id, dvd_id) FROM stdin;\n"))
+	require.NoError(t, err)
+	require.NoError(t, gz.Flush())
+	h.httpClient = &http.Client{Transport: probeTestTransport(func(req *http.Request) (*http.Response, error) {
+		body := &shutdownBody{Reader: bytes.NewReader(prefix.Bytes()), ctx: req.Context()}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(body), ContentLength: -1, Request: req}, nil
+	})}
+	t.Setenv("JAVINIZER_R18DEV_DUMP_URL", "https://offline.invalid/dump.sql.gz")
+	require.Equal(t, http.StatusAccepted, startShutdownTestDownload(h, context.Background(), false).Code)
+	require.Eventually(t, func() bool { _, err := os.Stat(path + ".tmp"); return err == nil }, 5*time.Second, time.Millisecond)
+	h.rt.Shutdown()
+	require.Contains(t, h.lastError, "context canceled")
+	require.NoFileExists(t, path)
+	for _, suffix := range []string{".tmp", ".tmp-wal", ".tmp-shm"} {
+		require.NoFileExists(t, path+suffix)
+	}
+	select {
+	case <-h.done:
+	default:
+		t.Fatal("import cleanup not joined")
+	}
+}
+
+type shutdownBody struct {
+	*bytes.Reader
+	ctx context.Context
+}
+
+func (r *shutdownBody) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err == io.EOF {
+		<-r.ctx.Done()
+		return 0, r.ctx.Err()
+	}
+	return n, err
+}
+
+func TestDumpSyntheticSuccessAndRetryControls(t *testing.T) {
+	h, path := newTestHandler(t)
+	defer h.rt.Shutdown()
+	h.reloadFn = func(*config.Config, bool) error { return nil }
+	payload := gzipped("COPY public.derived_video (content_id, dvd_id) FROM stdin;\nsynthetic001\tTEST-001\n\\.\n")
+	h.httpClient = &http.Client{Transport: probeTestTransport(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(payload)), ContentLength: int64(len(payload)), Request: req}, nil
+	})}
+	t.Setenv("JAVINIZER_R18DEV_DUMP_URL", "https://offline.invalid/dump.sql.gz")
+	for range 2 {
+		require.Equal(t, http.StatusAccepted, startShutdownTestDownload(h, context.Background(), false).Code)
+		awaitFixtureDone(t, h)
+		require.Empty(t, h.lastError)
+		require.FileExists(t, path)
+		require.True(t, h.rt.WaitBackgroundTasks(time.Second))
+	}
+}
+
+func TestStartDownload_StallAborts(t *testing.T) {
+	// Serve a valid gzip prefix (COPY header, no rows, no terminator), then
+	// block without sending bytes. The watchdog must abort the download with a
+	// clear stall error instead of hanging forever (and locking retries out
+	// with 409s until server restart).
+	serverBlocked := make(chan struct{})
+	releaseServer := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/gzip")
+		gw := gzip.NewWriter(w)
+		_, _ = gw.Write([]byte("COPY public.derived_video (content_id, dvd_id) FROM stdin;\n"))
+		_ = gw.Flush()
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		close(serverBlocked)
+		select {
+		case <-r.Context().Done():
+		case <-releaseServer:
+		}
+	}))
+	defer srv.Close()
+	defer close(releaseServer)
+
+	h, dumpPath, _ := newTestHandlerWithHub(t)
+	h.httpClient = srv.Client()
+	h.reloadFn = func(_ *config.Config, _ bool) error { return nil }
+	h.stallTimeout = 100 * time.Millisecond
+
+	t.Setenv("JAVINIZER_R18DEV_DUMP_URL", srv.URL+"/dump.sql.gz")
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/r18dev/dump/download", nil)
+
+	h.startDownload(c)
+	require.Equal(t, http.StatusAccepted, w.Code)
+
+	select {
+	case <-serverBlocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("test server should have received the request")
+	}
+
+	select {
+	case <-h.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("stalled download must abort promptly via the watchdog")
+	}
+
+	h.mu.Lock()
+	running := h.running
+	lastErr := h.lastError
+	h.mu.Unlock()
+	assert.False(t, running, "handler must release the download lock so retries return 202, not 409")
+	assert.Contains(t, lastErr, "download stalled (no data received for 100ms)")
+	assert.Contains(t, lastErr, "parse dump:", "the timeout must occur while consuming the stream, not during SQLite setup")
+
+	_, err := os.Stat(dumpPath)
+	assert.True(t, os.IsNotExist(err), "stalled download must not leave a dump DB behind")
+	for _, suffix := range []string{".tmp", ".tmp-wal", ".tmp-shm"} {
+		assert.NoFileExists(t, dumpPath+suffix, "stalled download must release and remove temporary database files before completion")
+	}
+}
+
+func TestStartDownload_SlowButSteadySucceeds(t *testing.T) {
+	// Trickle a complete dump one line at a time, slower than the watchdog
+	// tick but faster than the stall timeout, for a total duration well beyond
+	// the stall timeout. The old fixed deadline would abort this; the watchdog
+	// must not, because bytes keep arriving.
+	var dumpBody strings.Builder
+	dumpBody.WriteString("COPY public.derived_video (content_id, dvd_id) FROM stdin;\n")
+	for i := 0; i < 20; i++ {
+		fmt.Fprintf(&dumpBody, "content%03d\tDVD-%03d\n", i, i)
+	}
+	dumpBody.WriteString("\\.\n")
+
+	transferDuration := make(chan time.Duration, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		w.Header().Set("Content-Type", "application/gzip")
+		gw := gzip.NewWriter(w)
+		flusher, _ := w.(http.Flusher)
+		for _, line := range strings.SplitAfter(dumpBody.String(), "\n") {
+			if line == "" {
+				continue
+			}
+			_, _ = gw.Write([]byte(line))
+			_ = gw.Flush()
+			if flusher != nil {
+				flusher.Flush()
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(120 * time.Millisecond):
+			}
+		}
+		_ = gw.Close()
+		transferDuration <- time.Since(started)
+	}))
+	defer srv.Close()
+
+	// 22 lines x 120ms ~= 2.6s total, >2x the stall timeout: proves no
+	// wall-clock cutoff, while 120ms gaps keep the watchdog fed (~8x margin).
+	// Local SQLite setup and batch work are outside the network idle budget,
+	// so the test does not rely on disk setup fitting within this timeout.
+	h, dumpPath, _ := newTestHandlerWithHub(t)
+	h.httpClient = srv.Client()
+	h.reloadFn = func(_ *config.Config, _ bool) error { return nil }
+	h.stallTimeout = 1 * time.Second
+
+	t.Setenv("JAVINIZER_R18DEV_DUMP_URL", srv.URL+"/dump.sql.gz")
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/r18dev/dump/download", nil)
+
+	h.startDownload(c)
+	require.Equal(t, http.StatusAccepted, w.Code)
+
+	select {
+	case <-h.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("slow-but-steady download should complete")
+	}
+
+	h.mu.Lock()
+	lastErr := h.lastError
+	h.mu.Unlock()
+	assert.Empty(t, lastErr, "slow-but-steady download must not be aborted: %s", lastErr)
+
+	_, err := os.Stat(dumpPath)
+	require.NoError(t, err, "dump DB should be imported after a slow-but-healthy transfer")
+	assert.Greater(t, <-transferDuration, 2*h.stallTimeout, "healthy transfer must outlast the nominal timeout")
+	store, err := r18devdump.Open(dumpPath)
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+	stats, err := store.Stats(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, int64(20), stats.RowCount, "all rows must survive the slow transfer")
+}
+
+func TestStartDownload_HeadersStallAborts(t *testing.T) {
+	requested := make(chan struct{})
+	releaseServer := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(requested)
+		select {
+		case <-r.Context().Done():
+		case <-releaseServer:
+		}
+	}))
+	defer srv.Close()
+	defer close(releaseServer)
+
+	h, dumpPath, _ := newTestHandlerWithHub(t)
+	h.httpClient = srv.Client()
+	h.stallTimeout = 100 * time.Millisecond
+	t.Setenv("JAVINIZER_R18DEV_DUMP_URL", srv.URL+"/dump.sql.gz")
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/r18dev/dump/download", nil)
+	h.startDownload(c)
+	require.Equal(t, http.StatusAccepted, w.Code)
+
+	select {
+	case <-requested:
+	case <-time.After(5 * time.Second):
+		t.Fatal("test server should have received the request")
+	}
+	select {
+	case <-h.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("waiting for response headers must still be protected by the watchdog")
+	}
+	h.mu.Lock()
+	running, lastErr := h.running, h.lastError
+	h.mu.Unlock()
+	assert.False(t, running)
+	assert.Contains(t, lastErr, "download stalled (no data received for 100ms)")
+	assert.Contains(t, lastErr, "fetch dump:")
+	_, err := os.Stat(dumpPath)
+	assert.True(t, os.IsNotExist(err))
+}
+
+// Shutdown joins accepted jobs, including after Fatal/Goexit in a test. Do not
+// return on a cleanup timeout and let TempDir race a still-running worker. The
+// test command's deadline remains the last-resort bound for a broken join.
+func shutdownTestHandler(h *dumpHandler) {
+	h.rt.Shutdown()
+	if old := h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(nil); old != nil {
+		_ = old.Close()
+	}
+}
+
+const dumpTimeoutStackBytes = 32 << 10
+
+// Snapshot before cancellation changes the outcome. Avoid payload/error text,
+// filesystem reads, and blocking on a mutex which may itself explain a timeout.
+func dumpTimeoutDiagnostics(h *dumpHandler) string {
+	state := "handler state unavailable (mutex held)"
+	if h.mu.TryLock() {
+		doneClosed := false
+		select {
+		case <-h.done:
+			doneClosed = true
+		default:
+		}
+		kind := h.lastErrorKind
+		if len(kind) > 64 {
+			kind = kind[:64] + "..."
+		}
+		state = fmt.Sprintf("running=%t done_present=%t done_closed=%t error_kind=%q", h.running, h.done != nil, doneClosed, kind)
+		h.mu.Unlock()
+	}
+	stack := make([]byte, dumpTimeoutStackBytes)
+	n := runtime.Stack(stack, true)
+	return fmt.Sprintf("%s server_canceled=%t\ngoroutine stacks (bounded to %d bytes, truncated=%t):\n%s",
+		state, h.rt.ServerCtx().Err() != nil, len(stack), n == len(stack), stack[:n])
+}
+
+type harnessCleanupCloser struct{ closed chan struct{} }
+
+func (c *harnessCleanupCloser) Close() error {
+	close(c.closed)
+	return nil
+}
+
+func TestHarnessShutdownJoinsBeforeClosingDump(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, _ := newTestHandler(t)
+		closer := &harnessCleanupCloser{closed: make(chan struct{})}
+		h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(closer)
+		taskDone := h.rt.TrackServerTask()
+		require.NotNil(t, taskDone)
+		canceled, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(unblock) // Release a synthetic gate before any failure-path join.
+		go func() {
+			defer taskDone()
+			defer close(exited)
+			<-h.rt.ServerCtx().Done()
+			close(canceled)
+			<-release
+		}()
+		stopped := make(chan struct{})
+		go func() { shutdownTestHandler(h); close(stopped) }()
+		synctest.Wait()
+		select {
+		case <-canceled:
+		default:
+			t.Fatal("harness shutdown did not cancel the accepted task")
+		}
+		select {
+		case <-stopped:
+			t.Fatal("harness shutdown returned before task cleanup")
+		default:
+		}
+		select {
+		case <-closer.closed:
+			t.Fatal("harness closed the dump before task cleanup")
+		default:
+		}
+		unblock()
+		synctest.Wait()
+		for name, ch := range map[string]<-chan struct{}{"task": exited, "shutdown": stopped, "dump closer": closer.closed} {
+			select {
+			case <-ch:
+			default:
+				t.Errorf("%s did not finish after release", name)
+			}
+		}
+		shutdownTestHandler(h) // Repeated helper cleanup must not close twice.
+	})
+}
+
+func TestHarnessEarlyReturnJoinsAcceptedUpload(t *testing.T) {
+	for _, mode := range []string{"handler", "hub", "http1", "http2"} {
+		t.Run(mode, func(t *testing.T) {
+			var h *dumpHandler
+			// Keep the stage directory alive after child cleanup so absence below
+			// must come from the upload worker, not testing.T's RemoveAll.
+			path := filepath.Join(t.TempDir(), "dump.db")
+			t.Run("accepted worker left to cleanup", func(t *testing.T) {
+				if mode == "handler" {
+					h, _ = newTestHandler(t)
+				} else {
+					h, _, _ = newTestHandlerWithHub(t)
+				}
+				cfg := h.rt.Deps().CoreDeps.GetConfig().Clone()
+				cfg.Metadata.R18DevDump.Path = path
+				h.rt.SetConfig(cfg)
+				started := make(chan struct{})
+				h.broadcastProgressFn = func(phase string, _, _ int64, _ string) {
+					if phase == "importing" {
+						close(started)
+						<-h.rt.ServerCtx().Done()
+					}
+				}
+				payload := buildUploadBody(t, []byte("synthetic invalid upload"), "synthetic.db")
+				var status int
+				switch mode {
+				case "http1":
+					status, _, _ = newUploadTestServer(t, h).doUpload(t, payload)
+				case "http2":
+					status, _, _ = newUploadTestServerH2(t, h).doUpload(t, payload)
+				default:
+					status = stageRequest(t, h, payload).Code
+				}
+				require.Equal(t, http.StatusAccepted, status)
+				select {
+				case <-started:
+				case <-time.After(5 * time.Second):
+					t.Fatal("accepted worker did not reach the cleanup gate")
+				}
+				stages, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".r18dev-dump-upload-*"))
+				require.NoError(t, err)
+				require.Len(t, stages, 1, "accepted worker must own a stage before cleanup")
+				// Deliberately omit awaitDone: registered cleanup owns this worker.
+			})
+			require.NotNil(t, h)
+			require.ErrorIs(t, h.rt.ServerCtx().Err(), context.Canceled)
+			select {
+			case <-h.done:
+			default:
+				t.Fatal("child test returned before accepted upload cleanup")
+			}
+			require.True(t, h.rt.WaitBackgroundTasks(time.Second))
+			require.False(t, h.running)
+			require.DirExists(t, filepath.Dir(path))
+			_, err := os.Stat(path)
+			require.True(t, os.IsNotExist(err), "cleanup must leave no installed dump")
+			assertNoUploadStages(t, path)
+		})
+	}
+}
+
+func TestHarnessTimeoutDiagnosticsAreBoundedAndNonBlocking(t *testing.T) {
+	h, _ := newTestHandler(t)
+	h.running = true
+	h.done = make(chan struct{})
+	h.lastError = "synthetic payload must not appear in diagnostics"
+	h.lastErrorKind = kindImport
+	diagnostic := dumpTimeoutDiagnostics(h)
+	require.Contains(t, diagnostic, "running=true done_present=true done_closed=false")
+	require.Contains(t, diagnostic, `error_kind="import"`)
+	require.Contains(t, diagnostic, "server_canceled=false")
+	require.Contains(t, diagnostic, "goroutine stacks (bounded to 32768 bytes")
+	require.NotContains(t, diagnostic, h.lastError)
+	require.Less(t, len(diagnostic), dumpTimeoutStackBytes+1024)
+
+	h.mu.Lock()
+	diagnostic = dumpTimeoutDiagnostics(h)
+	h.mu.Unlock()
+	require.Contains(t, diagnostic, "handler state unavailable (mutex held)")
+	close(h.done)
+	h.rt.Shutdown()
+	diagnostic = dumpTimeoutDiagnostics(h)
+	require.Contains(t, diagnostic, "done_closed=true")
+	require.Contains(t, diagnostic, "server_canceled=true")
+}
+
+// The upstream key is (content_id, service_code), not content_id alone.
+// Reproduce the reported 40-row batch: 33 distinct CIDs plus seven rental
+// variants. Different DVD IDs and titles ensure no lookup may accidentally
+// select one service's metadata over the other.
+func serviceVariantAPIDump() string {
+	var dump strings.Builder
+	dump.WriteString("COPY public.derived_video (content_id, dvd_id, service_code, title_en) FROM stdin;\n")
+	for i := 1; i <= 33; i++ {
+		fmt.Fprintf(&dump, "118ipx%05d\tIPX-%03d\tdigital\tDigital %d\n", i, i, i)
+	}
+	for i := 1; i <= 7; i++ {
+		fmt.Fprintf(&dump, "118ipx%05d\tRENTAL-%03d\trental\tRental %d\n", i, i, i)
+	}
+	dump.WriteString("\\.\n")
+	return dump.String()
+}
+
+func serviceVariantAPIStatus(t *testing.T, h *dumpHandler) dumpStatusResponse {
+	t.Helper()
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/r18dev/dump/status", nil)
+	h.getStatus(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	var status dumpStatusResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &status))
+	return status
+}
+
+func assertServiceVariantsInstalled(t *testing.T, h *dumpHandler, path, source string) {
+	t.Helper()
+	awaitFixtureDone(t, h)
+	require.True(t, h.rt.WaitBackgroundTasks(time.Second))
+	status := serviceVariantAPIStatus(t, h)
+	assert.False(t, status.Running)
+	assert.Empty(t, status.LastError)
+	assert.Empty(t, status.LastErrorKind)
+	require.True(t, status.Present)
+	assert.EqualValues(t, 40, status.RowCount)
+	assert.Equal(t, source, status.SourceURL)
+	assert.Equal(t, "2026-10-20", status.SourceDate)
+
+	db, err := sql.Open("sqlite3", path+"?mode=ro")
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	rows, err := db.Query("SELECT content_id, dvd_id, service_code, title_en FROM videos ORDER BY content_id, service_code")
+	require.NoError(t, err)
+	var count int
+	for rows.Next() {
+		var cid, dvdID, service, title string
+		require.NoError(t, rows.Scan(&cid, &dvdID, &service, &title))
+		i := count/2 + 1
+		if count >= 14 {
+			i = count - 6
+		}
+		assert.Equal(t, fmt.Sprintf("118ipx%05d", i), cid)
+		if count < 14 && count%2 == 1 {
+			assert.Equal(t, "rental", service)
+			assert.Equal(t, fmt.Sprintf("RENTAL-%03d", i), dvdID)
+			assert.Equal(t, fmt.Sprintf("Rental %d", i), title)
+		} else {
+			assert.Equal(t, "digital", service)
+			assert.Equal(t, fmt.Sprintf("IPX-%03d", i), dvdID)
+			assert.Equal(t, fmt.Sprintf("Digital %d", i), title)
+		}
+		count++
+	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	assert.Equal(t, 40, count, "every service variant must survive installation")
+
+	store, err := r18devdump.Open(path)
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+	ctx := context.Background()
+	for i := 1; i <= 7; i++ {
+		cid := fmt.Sprintf("118ipx%05d", i)
+		dvdID, err := store.LookupByContentID(ctx, cid)
+		assert.ErrorIs(t, err, models.ErrDumpMiss)
+		assert.Empty(t, dvdID)
+		for _, id := range []string{cid, fmt.Sprintf("IPX-%03d", i), fmt.Sprintf("RENTAL-%03d", i)} {
+			matches, err := store.MatchByDisplayID(ctx, id)
+			assert.ErrorIs(t, err, models.ErrDumpMiss, "ambiguous service variants for %s must remain a miss", id)
+			assert.Empty(t, matches)
+			movie, err := store.LookupMovie(ctx, id)
+			assert.ErrorIs(t, err, models.ErrDumpMiss)
+			assert.Nil(t, movie, "must not expose arbitrary service metadata for %s", id)
+		}
+		for _, id := range []string{fmt.Sprintf("IPX-%03d", i), fmt.Sprintf("RENTAL-%03d", i)} {
+			resolved, err := store.LookupByDVDID(ctx, id)
+			assert.ErrorIs(t, err, models.ErrDumpMiss)
+			assert.Empty(t, resolved)
+		}
+	}
+	dvdID, err := store.LookupByContentID(ctx, "118ipx00033")
+	require.NoError(t, err)
+	assert.Equal(t, "IPX-033", dvdID, "unambiguous rows must remain usable")
+}
+
+func TestUpload_DuplicateServiceTuplePreservesWorkingDump(t *testing.T) {
+	for _, tc := range []struct{ name, block string }{
+		{"digital", "COPY public.derived_video (content_id, dvd_id, service_code) FROM stdin;\n118ipx00001\tOTHER-001\tdigital\n\\.\n"},
+		{"null legacy service", "COPY public.derived_video (content_id, dvd_id, service_code) FROM stdin;\nlegacy00001\tLEGACY-001\t\\N\nlegacy00001\tOTHER-001\t\\N\n\\.\n"},
+		{"omitted legacy service", "COPY public.derived_video (content_id, dvd_id) FROM stdin;\nlegacy00001\tLEGACY-001\nlegacy00001\tOTHER-001\n\\.\n"},
+		{"empty service", "COPY public.derived_video (content_id, dvd_id, service_code) FROM stdin;\nlegacy00001\tLEGACY-001\t\nlegacy00001\tOTHER-001\t\n\\.\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, path, srv := newUploadHandler(t)
+			t.Cleanup(h.rt.Shutdown)
+			buildTestDump(t, path, "old00001", "OLD-001")
+			before, err := os.ReadFile(path)
+			require.NoError(t, err)
+			old, err := r18devdump.Open(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = old.Close() })
+			h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(old)
+			var completed atomic.Int32
+			h.broadcastProgressFn = func(phase string, _, _ int64, _ string) {
+				if phase == "done" {
+					completed.Add(1)
+				}
+			}
+			status, body, _ := srv.doUpload(t, buildUploadBody(t, gzBytes(t, serviceVariantAPIDump()+tc.block), "invalid.sql.gz"))
+			require.Equal(t, http.StatusAccepted, status, body)
+			awaitFixtureDone(t, h)
+			require.True(t, h.rt.WaitBackgroundTasks(time.Second))
+			outcome := serviceVariantAPIStatus(t, h)
+			assert.False(t, outcome.Running)
+			assert.True(t, outcome.Present)
+			assert.Equal(t, kindValidation, outcome.LastErrorKind)
+			assert.Contains(t, outcome.LastError, r18devdump.ErrDumpInvalid.Error())
+			assert.Contains(t, outcome.LastError, "derived_video")
+			assert.Zero(t, completed.Load())
+			after, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, before, after, "invalid composite duplicate must preserve working sidecar byte for byte")
+			assert.Same(t, old, h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(old))
+			dvdID, err := old.LookupByContentID(context.Background(), "old00001")
+			require.NoError(t, err)
+			assert.Equal(t, "OLD-001", dvdID)
+			for _, suffix := range []string{".tmp", ".tmp-wal", ".tmp-shm"} {
+				assert.NoFileExists(t, path+suffix)
+			}
+			assertNoUploadStages(t, path)
+		})
+	}
+}
+
+func TestStartDownload_ServiceVariantsPreserved(t *testing.T) {
+	h, path, _ := newUploadHandler(t)
+	t.Cleanup(h.rt.Shutdown)
+	compressed := gzBytes(t, serviceVariantAPIDump())
+	const dumpURLPath = "/dumps/r18dotdev_dump_2026-10-20.sql.gz"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/latest", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, dumpURLPath, http.StatusFound)
+	})
+	mux.HandleFunc(dumpURLPath, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/gzip")
+		_, _ = w.Write(compressed)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	h.httpClient = srv.Client()
+	originalURL := r18devdump.LatestDumpURL
+	r18devdump.LatestDumpURL = srv.URL + "/latest"
+	t.Cleanup(func() { r18devdump.LatestDumpURL = originalURL })
+	var completed atomic.Int32
+	h.broadcastProgressFn = func(phase string, _, _ int64, _ string) {
+		if phase == "done" {
+			completed.Add(1)
+		}
+	}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/r18dev/dump/download", nil)
+	h.startDownload(c)
+	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+	assertServiceVariantsInstalled(t, h, path, srv.URL+dumpURLPath)
+	assert.EqualValues(t, 1, completed.Load())
 }

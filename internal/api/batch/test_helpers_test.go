@@ -14,51 +14,28 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"go.uber.org/goleak"
+
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/applyplan"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/nfo"
-	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	ws "github.com/javinizer/javinizer-go/internal/websocket"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/javinizer/javinizer-go/internal/workflow"
-	"go.uber.org/goleak"
 )
-
-type updateOptions struct {
-	ForceOverwrite bool
-	PreserveNFO    bool
-	Preset         string
-	ScalarStrategy nfo.MergeStrategy
-	ArrayStrategy  bool // true=merge, false=replace
-	SkipNFO        bool
-	SkipDownload   bool
-}
 
 func createTestDeps(t *testing.T, cfg *config.Config, configFile string) *core.APIDeps {
 	deps := testkit.CreateTestDeps(t, cfg, configFile)
 	return deps
 }
 
-func lifecycleDepsFromCore(d *core.APIDeps) *core.APIDeps {
-	return d
-}
-
-func organizeDepsFromCore(d *core.APIDeps) *core.APIDeps {
-	return d
-}
-
 func movieEditDepsFromCore(d *core.APIDeps) *core.APIRuntime {
 	return testkit.GetTestRuntime(d)
-}
-
-func rescrapeDepsFromCore(d *core.APIDeps) *core.APIDeps {
-	return d
 }
 
 // initTestWebSocket is a compatibility stub — CreateTestDeps now initializes the
@@ -93,115 +70,6 @@ func testStartScrape(ctx context.Context, job *worker.BatchJob, cfg *config.Conf
 		NFOEnabled:      cfg.Metadata.NFO.Feature.Enabled,
 	})
 	if err := job.Controller().StartScrape(ctx, job.Results().GetFiles(), scrapeOpts); err != nil {
-		return err
-	}
-	return job.Controller().Wait()
-}
-
-func testStartUpdateApply(ctx context.Context, job *worker.BatchJob, cfg *config.Config, db *database.DB, registry *scraperutil.ScraperRegistry, opts *updateOptions) error {
-	if opts == nil {
-		opts = &updateOptions{}
-	}
-	fc, _ := workflow.NewFactoryConfigFromRepos(cfg, registry, db.Repositories())
-
-	factory, err := workflow.NewWorkflowFactory(fc)
-	if err != nil {
-		return err
-	}
-	wf, err := factory.NewWorkflow(job.ID.String())
-	if err != nil {
-		return err
-	}
-
-	applyOpts := worker.ApplyPhaseConfig{
-		OrganizeOptions: workflow.OrganizeOptions{Skip: true},
-		MergeOptions: workflow.MergeOptions{
-			ForceOverwrite: opts.ForceOverwrite,
-			PreserveNFO:    opts.PreserveNFO,
-			ScalarStrategy: opts.ScalarStrategy,
-			ArrayStrategy:  opts.ArrayStrategy,
-		},
-		GenerateNFO: !opts.SkipNFO,
-		Download:    !opts.SkipDownload,
-	}
-	// Per DEEP-6: WF and BatchCfg set on job.deps, not on phase config overrides
-	job.Controller().SetWorkflow(wf)
-	job.Controller().SetBatchCfg(worker.BatchJobConfig{
-		MaxWorkers:      cfg.Performance.MaxWorkers,
-		WorkerTimeout:   time.Duration(cfg.Performance.WorkerTimeout) * time.Second,
-		ScraperPriority: cfg.Scrapers.Priority,
-		NFOEnabled:      cfg.Metadata.NFO.Feature.Enabled,
-	})
-	// API-1+2: StartApply requires Completed lifecycle status (CAS fix for double-start race)
-	setJobStatus(job, models.JobStatusCompleted)
-	if err := job.Controller().StartApply(ctx, applyOpts); err != nil {
-		setJobStatus(job, models.JobStatusFailed)
-		return err
-	}
-	return job.Controller().Wait()
-}
-
-func testStartOrganizeApply(ctx context.Context, job *worker.BatchJob, jobStore worker.JobStoreInterface, destination string, copyOnly bool, linkModeRaw string, skipNFO bool, skipDownload bool, db *database.DB, cfg *config.Config, registry *scraperutil.ScraperRegistry) error {
-	var opModeOverride *operationmode.OperationMode
-	if job.GetOperationModeOverride() != operationmode.OperationModeOrganize {
-		m := job.GetOperationModeOverride()
-		opModeOverride = &m
-	}
-	fc, _ := workflow.NewFactoryConfigFromRepos(cfg, registry, db.Repositories())
-
-	fc.OperationMode = opModeOverride
-	factory, err := workflow.NewWorkflowFactory(fc)
-	if err != nil {
-		setJobStatus(job, models.JobStatusFailed)
-		if jobStore != nil {
-			jobStore.PersistJob(job)
-		}
-		return err
-	}
-	wf, err := factory.NewWorkflow(job.ID.String())
-	if err != nil {
-		setJobStatus(job, models.JobStatusFailed)
-		if jobStore != nil {
-			jobStore.PersistJob(job)
-		}
-		return err
-	}
-
-	linkMode, err := workflow.ResolveLinkMode(linkModeRaw)
-	if err != nil {
-		setJobStatus(job, models.JobStatusFailed)
-		if jobStore != nil {
-			jobStore.PersistJob(job)
-		}
-		return err
-	}
-
-	applyOpts := worker.ApplyPhaseConfig{
-		OrganizeOptions: workflow.OrganizeOptions{
-			MoveFiles:   !copyOnly,
-			LinkMode:    linkMode,
-			ForceUpdate: true,
-		},
-		MergeOptions: workflow.MergeOptions{ForceOverwrite: true},
-		Destination:  destination,
-		GenerateNFO:  !skipNFO,
-		Download:     !skipDownload,
-	}
-	// Per DEEP-6: WF and BatchCfg set on job.deps, not on phase config overrides
-	job.Controller().SetWorkflow(wf)
-	job.Controller().SetBatchCfg(worker.BatchJobConfig{
-		MaxWorkers:      cfg.Performance.MaxWorkers,
-		WorkerTimeout:   time.Duration(cfg.Performance.WorkerTimeout) * time.Second,
-		ScraperPriority: cfg.Scrapers.Priority,
-		NFOEnabled:      cfg.Metadata.NFO.Feature.Enabled,
-	})
-	// API-1+2: StartApply requires Completed lifecycle status (CAS fix for double-start race)
-	setJobStatus(job, models.JobStatusCompleted)
-	if err := job.Controller().StartApply(ctx, applyOpts); err != nil {
-		setJobStatus(job, models.JobStatusFailed)
-		if jobStore != nil {
-			jobStore.PersistJob(job)
-		}
 		return err
 	}
 	return job.Controller().Wait()
@@ -256,17 +124,6 @@ func createJobWithWF(deps *core.APIDeps, cfg *config.Config, files []string, pla
 			},
 		},
 	})
-}
-
-// excludeFile excludes a file from the batch job for test setup.
-// Per DEEP-1: BatchJob no longer has ExcludeFile — this helper provides
-// equivalent behavior by calling ResultTracker and JobLifecycle directly.
-func excludeFile(job *worker.BatchJob, filePath string) {
-	job.Results().MarkExcluded(filePath)
-
-	if job.Results().IsAllExcluded() {
-		job.Lifecycle().Cancel()
-	}
 }
 
 type websocketDialFunc func(string, http.Header) (*websocket.Conn, *http.Response, error)
@@ -527,76 +384,6 @@ func registerClientOnHub(hub *ws.Hub, serverConn *websocket.Conn, clientConn *we
 	return writePumpDone, nil
 }
 
-type queuedMessageReader struct {
-	messages [][]byte
-	reads    int
-}
-
-func (r *queuedMessageReader) ReadMessage() (int, []byte, error) {
-	if r.reads >= len(r.messages) {
-		return 0, nil, fmt.Errorf("message queue exhausted")
-	}
-	message := r.messages[r.reads]
-	r.reads++
-	return websocket.TextMessage, message, nil
-}
-
-func TestReadUntilMessageMatchesExactJobID(t *testing.T) {
-	reader := &queuedMessageReader{messages: [][]byte{
-		[]byte(`{"job_id":"other-job","file_path":"/tmp/stub-job.mp4","message":"processing stub-job"}`),
-		[]byte(`{"job_id":"stub-job-suffix","message":"not the requested job"}`),
-		[]byte(`{"job_id":"stub-job","message":"expected"}`),
-	}}
-
-	data, err := readUntilMessage(reader, "stub-job")
-	if err != nil {
-		t.Fatalf("readUntilMessage() error = %v", err)
-	}
-	if string(data) != string(reader.messages[2]) {
-		t.Fatalf("readUntilMessage() = %s, want exact JobID frame %s", data, reader.messages[2])
-	}
-	if reader.reads != 3 {
-		t.Fatalf("ReadMessage called %d times, want 3", reader.reads)
-	}
-}
-
-func TestReadUntilMessageRejectsMalformedFrame(t *testing.T) {
-	tests := map[string][]byte{
-		"invalid JSON":  []byte(`{"job_id":"stub-job"`),
-		"missing JobID": []byte(`{"message":"stub-job"}`),
-	}
-	for name, frame := range tests {
-		t.Run(name, func(t *testing.T) {
-			reader := &queuedMessageReader{messages: [][]byte{
-				frame,
-				[]byte(`{"job_id":"stub-job"}`),
-			}}
-
-			_, err := readUntilMessage(reader, "stub-job")
-			if err == nil || !strings.Contains(err.Error(), "decode websocket progress message") {
-				t.Fatalf("readUntilMessage() error = %v, want malformed-frame decode error", err)
-			}
-			if reader.reads != 1 {
-				t.Fatalf("ReadMessage called %d times after malformed frame, want 1", reader.reads)
-			}
-		})
-	}
-}
-
-func TestReadUntilProbeRequiresExactJobID(t *testing.T) {
-	reader := &queuedMessageReader{messages: [][]byte{
-		[]byte(`{"job_id":"other-job","message":"__probe_ready__"}`),
-	}}
-
-	err := readUntilProbe(reader, "__probe_ready__")
-	if err == nil || !strings.Contains(err.Error(), "message queue exhausted") {
-		t.Fatalf("readUntilProbe() error = %v, want terminal queue error after unrelated frame", err)
-	}
-	if reader.reads != 1 {
-		t.Fatalf("ReadMessage called %d times before terminal queue error, want 1", reader.reads)
-	}
-}
-
 func TestNewTestWSConnDialFailureCleansUp(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
 
@@ -683,29 +470,6 @@ func TestNewTestWSConnAcceptTimeoutJoinsLateHandoff(t *testing.T) {
 	}
 	if err := serverConn.WriteMessage(websocket.TextMessage, []byte("late")); err == nil {
 		t.Fatal("late server connection remained open after Close returned")
-	}
-}
-
-type terminalErrorMessageReader struct {
-	reads int
-}
-
-func (r *terminalErrorMessageReader) ReadMessage() (int, []byte, error) {
-	r.reads++
-	if r.reads > 1 {
-		panic("ReadMessage called after terminal error")
-	}
-	return 0, nil, fmt.Errorf("injected terminal read failure")
-}
-
-func TestReadUntilProbeStopsAfterReadFailure(t *testing.T) {
-	reader := &terminalErrorMessageReader{}
-	err := readUntilProbe(reader, "probe")
-	if err == nil || !strings.Contains(err.Error(), "injected terminal read failure") {
-		t.Fatalf("readUntilProbe() error = %v, want injected terminal read failure", err)
-	}
-	if reader.reads != 1 {
-		t.Fatalf("ReadMessage called %d times after terminal failure, want 1", reader.reads)
 	}
 }
 

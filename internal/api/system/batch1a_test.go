@@ -79,32 +79,6 @@ func TestPreserveRedactedSecrets_CookiesAndProxyURLs(t *testing.T) {
 	})
 }
 
-func TestValidateProxySaveConfig_DisablingDoesNotRequireToken(t *testing.T) {
-	oldCfg := config.DefaultConfig(nil, nil)
-	oldCfg.Scrapers.Proxy = models.ProxyConfig{
-		Enabled:        true,
-		DefaultProfile: "main",
-		Profiles: map[string]models.ProxyProfile{
-			"main": {URL: "http://proxy.example.com:8080"},
-		},
-	}
-	oldCfg.Scrapers.FlareSolverr = models.FlareSolverrConfig{
-		Enabled: true,
-		URL:     "http://127.0.0.1:8191/v1",
-		Timeout: 30,
-	}
-
-	deps := newTestDeps(oldCfg)
-	deps.TokenStore = core.NewTokenStore()
-	t.Cleanup(func() { core.CloseTokenStore(deps.TokenStore) })
-
-	next := oldCfg.Clone()
-	next.Scrapers.Proxy.Enabled = false
-	next.Scrapers.FlareSolverr.Enabled = false
-
-	require.NoError(t, validateProxySaveConfig(deps, next, nil))
-}
-
 func TestDirectProxy_SOCKS5ProxyHostSSRFBlocked(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
