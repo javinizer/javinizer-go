@@ -57,9 +57,7 @@ func TestReloadCancellationDuringNativeArtifactRead(t *testing.T) {
 		info, err := s.Reload(ctx)
 		result <- reloadResult{info, err}
 	}()
-	// The lease-break notification proves Reload reached the candidate's native
-	// open. With the verified lease-break timeout longer than the helper's
-	// lifetime, the open stays blocked until lease release or helper termination.
+
 	require.Equal(t, "reader blocked", awaitServiceSignal(t, events))
 	cancel()
 	releaseLease()
@@ -77,8 +75,6 @@ func TestReloadCancellationDuringNativeArtifactRead(t *testing.T) {
 	require.Equal(t, before, reloadDatabaseState(t, f.db))
 	requireServiceCounts(t, f.db, 0, 0)
 
-	// Cancellation releases admission: a fresh request can publish the same
-	// unchanged candidate and invalidate the old review in the usual way.
 	info, err := s.Reload(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, next.Digest(), info.ArtifactDigest)
@@ -92,9 +88,6 @@ func TestReloadCancellationDuringNativeArtifactRead(t *testing.T) {
 	requireServiceCounts(t, f.db, 0, 0)
 }
 
-// startNativeArtifactReadLease runs the signal handler in a separate process.
-// The caller must register its reader cleanup first, so a failure releases this
-// lease before trying to join a reader blocked in a native open.
 func startNativeArtifactReadLease(t *testing.T, path string) (<-chan string, func()) {
 	t.Helper()
 	executable, err := os.Executable()
@@ -166,7 +159,7 @@ func holdReloadArtifactLease(t *testing.T, path string) {
 	_, err = unix.FcntlInt(file.Fd(), unix.F_SETOWN, os.Getpid())
 	require.NoError(t, err)
 	_, err = unix.FcntlInt(file.Fd(), unix.F_SETLEASE, unix.F_WRLCK)
-	// Unsupported leases are a failure, never a silent skip or coverage claim.
+
 	require.NoError(t, err, "native artifact-read cancellation requires Linux file leases")
 	fmt.Println("leased")
 	awaitServiceSignal(t, notifications)

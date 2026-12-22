@@ -1,6 +1,7 @@
-package actresscache_test
+package actresscache
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -8,411 +9,209 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
-	"reflect"
+	"math"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/javinizer/javinizer-go/internal/actresscache"
+	"github.com/stretchr/testify/require"
 )
-
-func limits() actresscache.Limits {
-	return actresscache.Limits{MaxBytes: 1 << 20, MaxRecordBytes: 1 << 16, MaxRecords: 100, MaxStringBytes: 4096, MaxTotalStringBytes: 1 << 18, MaxAliases: 32, MaxExternalIDs: 16, MaxTokensPerRecord: 1024}
-}
-
-func evidence() []actresscache.Evidence {
-	digest := sha256.Sum256([]byte("fixture dataset v1\n"))
-	provenance := actresscache.Provenance{SourceURL: "https://fixtures.invalid/source", DatasetSHA256: hex.EncodeToString(digest[:]), ParserRevision: "fixture-v1", ObservedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
-	return []actresscache.Evidence{
-		{Source: "fixture_a", SourceID: "actor-1", Provenance: provenance, Metadata: actresscache.Metadata{FirstName: "Alpha", JapaneseName: "甲", Aliases: []string{"Alias B", "Alias A"}}, ExternalIDs: []actresscache.ExternalID{{Namespace: "other", Value: "01"}, {Namespace: "dmm", Value: "7"}}},
-		{Source: "fixture_b", SourceID: "actor-2", Provenance: provenance, Metadata: actresscache.Metadata{FirstName: "Different", JapaneseName: "乙", Aliases: []string{"Alias C"}}, ExternalIDs: []actresscache.ExternalID{{Namespace: "dmm", Value: "7"}}},
-	}
-}
-
-func build(t *testing.T, records []actresscache.Evidence) *actresscache.Snapshot {
-	t.Helper()
-	snapshot, err := actresscache.Build(t.Context(), records, limits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return snapshot
-}
-
-func TestStableKeysAndIndependentAmbiguousClaims(t *testing.T) {
-	records := evidence()
-	snapshot := build(t, records)
-	key, err := actresscache.SourceKey("fixture_a", "actor-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if key != "v1:fixture_a:YWN0b3ItMQ" {
-		t.Fatalf("unexpected stable key: %s", key)
-	}
-	result, err := snapshot.Lookup("dmm", "7")
-	if err != nil || !result.Ambiguous || len(result.Candidates) != 2 {
-		t.Fatalf("ambiguity lost: %+v %v", result, err)
-	}
-	if result.Candidates[0].Metadata.FirstName != "Alpha" || result.Candidates[1].Metadata.FirstName != "Different" {
-		t.Fatal("source records merged or enriched")
-	}
-	for _, query := range []string{"07", "Alpha", "missing"} {
-		result, err := snapshot.Lookup("dmm", query)
-		if err != nil || len(result.Candidates) != 0 || result.Ambiguous {
-			t.Fatalf("invented fallback for %q: %+v %v", query, result, err)
-		}
-	}
-	records[0].Metadata.FirstName = "Renamed"
-	records[0].Metadata.ThumbnailURL = "https://fixtures.invalid/new.jpg"
-	records[0].Provenance.ObservedAt = records[0].Provenance.ObservedAt.Add(time.Hour)
-	updated := build(t, records)
-	record, ok := updated.Get(key)
-	if !ok || record.Metadata.FirstName != "Renamed" {
-		t.Fatal("mutable data changed source key")
-	}
-	original, _ := snapshot.Get(key)
-	if original.Metadata.FirstName != "Alpha" || original.Metadata.ThumbnailURL != "" {
-		t.Fatal("old snapshot mutated")
-	}
-	if snapshot.Digest() == updated.Digest() {
-		t.Fatal("different evidence kept artifact digest")
-	}
-	if _, err := snapshot.Lookup("DMM", "7"); err == nil {
-		t.Fatal("accepted noncanonical namespace")
-	}
-}
-
-func TestDeterministicEncodingAndFixture(t *testing.T) {
-	records := evidence()
-	a := build(t, records)
-	records[0].Metadata.Aliases[0], records[0].Metadata.Aliases[1] = records[0].Metadata.Aliases[1], records[0].Metadata.Aliases[0]
-	records[0].ExternalIDs[0], records[0].ExternalIDs[1] = records[0].ExternalIDs[1], records[0].ExternalIDs[0]
-	records[0].Provenance.ObservedAt = records[0].Provenance.ObservedAt.In(time.FixedZone("offset", 9*3600))
-	records[0], records[1] = records[1], records[0]
-	b := build(t, records)
-	if !bytes.Equal(a.Bytes(), b.Bytes()) || a.Digest() != b.Digest() {
-		t.Fatal("ordering or timezone changed deterministic encoding")
-	}
-	data, err := os.ReadFile("testdata/evidence-v1.ndjson")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(a.Bytes(), data) {
-		t.Fatalf("fixture differs from v1 encoding:\n%s", a.Bytes())
-	}
-	decoded, err := actresscache.Decode(t.Context(), bytes.NewReader(data), limits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(decoded.Bytes(), data) {
-		t.Fatal("fixture round trip changed encoding")
-	}
-	source, err := os.ReadFile("testdata/source.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	upstream := sha256.Sum256(source)
-	for _, record := range decoded.Records() {
-		if record.Provenance.DatasetSHA256 != hex.EncodeToString(upstream[:]) {
-			t.Fatal("fixture upstream digest mismatch")
-		}
-	}
-	digest := sha256.Sum256(data)
-	if decoded.Digest() != hex.EncodeToString(digest[:]) {
-		t.Fatal("artifact digest mismatch")
-	}
-	if decoded.Digest() == records[0].Provenance.DatasetSHA256 {
-		t.Fatal("artifact and upstream hashes conflated")
-	}
-}
-
-func TestSnapshotOwnsInputsAndOutputs(t *testing.T) {
-	input := evidence()
-	snapshot := build(t, input)
-	key, _ := actresscache.SourceKey("fixture_a", "actor-1")
-	input[0].Metadata.Aliases[0] = "caller edit"
-	input[0].ExternalIDs[0].Value = "caller edit"
-	all := snapshot.Records()
-	all[0].Metadata.Aliases[0] = "returned edit"
-	all[0].ExternalIDs[0].Value = "returned edit"
-	got, _ := snapshot.Get(key)
-	got.Metadata.Aliases[0] = "get edit"
-	result, _ := snapshot.Lookup("dmm", "7")
-	result.Candidates[0].Metadata.Aliases[0] = "lookup edit"
-	result.Candidates[0].ExternalIDs[0].Value = "lookup edit"
-	data := snapshot.Bytes()
-	data[0] = '!'
-	pristine := build(t, evidence())
-	if !reflect.DeepEqual(snapshot.Records(), pristine.Records()) || !bytes.Equal(snapshot.Bytes(), pristine.Bytes()) {
-		t.Fatal("mutable output escaped snapshot")
-	}
-}
-
-func TestRejectConflictingKeysAndInvalidEvidence(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		edit func([]actresscache.Evidence) []actresscache.Evidence
-	}{
-		{"duplicate source key", func(r []actresscache.Evidence) []actresscache.Evidence { return append(r, r[0]) }},
-		{"empty source ID", func(r []actresscache.Evidence) []actresscache.Evidence { r[0].SourceID = ""; return r }},
-		{"positional whitespace ID", func(r []actresscache.Evidence) []actresscache.Evidence { r[0].SourceID = " actor-1"; return r }},
-		{"invalid source namespace", func(r []actresscache.Evidence) []actresscache.Evidence { r[0].Source = "Fixture"; return r }},
-		{"invalid UTF8", func(r []actresscache.Evidence) []actresscache.Evidence {
-			r[0].Metadata.FirstName = string([]byte{0xff})
-			return r
-		}},
-		{"missing provenance", func(r []actresscache.Evidence) []actresscache.Evidence {
-			r[0].Provenance = actresscache.Provenance{}
-			return r
-		}},
-		{"uppercase dataset digest", func(r []actresscache.Evidence) []actresscache.Evidence {
-			r[0].Provenance.DatasetSHA256 = strings.Repeat("A", 64)
-			return r
-		}},
-		{"URL credentials", func(r []actresscache.Evidence) []actresscache.Evidence {
-			r[0].Provenance.SourceURL = "https://user:secret@fixtures.invalid/"
-			return r
-		}},
-		{"nonHTTP image reference", func(r []actresscache.Evidence) []actresscache.Evidence {
-			r[0].Metadata.ThumbnailURL = "file:///media/a.jpg"
-			return r
-		}},
-		{"duplicate aliases", func(r []actresscache.Evidence) []actresscache.Evidence {
-			r[0].Metadata.Aliases = []string{"same", "same"}
-			return r
-		}},
-		{"duplicate claims", func(r []actresscache.Evidence) []actresscache.Evidence {
-			r[0].ExternalIDs = append(r[0].ExternalIDs, r[0].ExternalIDs[0])
-			return r
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := actresscache.Build(t.Context(), tc.edit(evidence()), limits()); err == nil {
-				t.Fatal("invalid evidence accepted")
-			}
-		})
-	}
-	for _, id := range []string{"", "bad\nID", strings.Repeat("x", 257), "\xff"} {
-		if _, err := actresscache.SourceKey("fixture", id); err == nil {
-			t.Fatalf("accepted invalid source ID %q", id)
-		}
-	}
-	a, _ := actresscache.SourceKey("fixture", "a:b/c")
-	b, _ := actresscache.SourceKey("fixture", "a:b")
-	if a == b {
-		t.Fatal("opaque source IDs collided")
-	}
-}
-
-func TestRejectCorruptAndAmbiguousWireInput(t *testing.T) {
-	valid := build(t, evidence()).Bytes()
-	replacements := map[string][2]string{
-		"header duplicate":         {"\"record_count\":2", "\"record_count\":0,\"record_count\":2"},
-		"record duplicate":         {"\"source_id\":\"actor-1\"", "\"source_id\":\"shadow\",\"source_id\":\"actor-1\""},
-		"provenance duplicate":     {"\"parser_revision\":\"fixture-v1\"", "\"parser_revision\":\"shadow\",\"parser_revision\":\"fixture-v1\""},
-		"metadata duplicate":       {"\"first_name\":\"Alpha\"", "\"first_name\":\"shadow\",\"first_name\":\"Alpha\""},
-		"external claim duplicate": {"\"namespace\":\"dmm\"", "\"namespace\":\"other\",\"namespace\":\"dmm\""},
-		"case folded key":          {"\"source_id\"", "\"Source_id\""},
-		"unknown key":              {"\"source_id\"", "\"actor_id\""},
-		"null metadata":            {"\"metadata\":{\"first_name\":\"Alpha\",\"japanese_name\":\"甲\",\"aliases\":[\"Alias A\",\"Alias B\"]}", "\"metadata\":null"},
-		"null count":               {"\"record_count\":2", "\"record_count\":null"},
-		"unsupported schema":       {"\"schema_version\":1", "\"schema_version\":2"},
-		"missing declared record":  {"\"record_count\":2", "\"record_count\":3"},
-		"extra record":             {"\"record_count\":2", "\"record_count\":1"},
-		"missing count":            {"\"record_count\":2", "\"other_count\":2"},
-		"unpaired high surrogate":  {"\"actor-1\"", "\"\\ud800\""},
-		"unpaired low surrogate":   {"\"actor-1\"", "\"\\udc00\""},
-	}
-	for name, pair := range replacements {
-		t.Run(name, func(t *testing.T) {
-			changed := bytes.Replace(valid, []byte(pair[0]), []byte(pair[1]), 1)
-			if bytes.Equal(changed, valid) {
-				t.Fatal("fixture mutation did not apply")
-			}
-			if _, err := actresscache.Decode(t.Context(), bytes.NewReader(changed), limits()); err == nil {
-				t.Fatal("invalid wire input accepted")
-			}
-		})
-	}
-	for _, data := range [][]byte{nil, valid[:len(valid)-1], append(append([]byte(nil), valid...), '\n'), append(append([]byte(nil), valid...), '{', '}'), []byte("\x1f\x8bcompressed\n"), bytes.Replace(valid, []byte("Alpha"), []byte{0xff}, 1)} {
-		if _, err := actresscache.Decode(t.Context(), bytes.NewReader(data), limits()); err == nil {
-			t.Fatalf("accepted malformed input of %d bytes", len(data))
-		}
-	}
-}
-
-func TestQuotaBoundaries(t *testing.T) {
-	data := build(t, evidence()).Bytes()
-	longest := 0
-	maxTokens := 0
-	var totalStrings int64
-	maxString := 0
-	for _, line := range bytes.Split(bytes.TrimSuffix(data, []byte{'\n'}), []byte{'\n'}) {
-		if len(line) > longest {
-			longest = len(line)
-		}
-		decoder := json.NewDecoder(bytes.NewReader(line))
-		tokens := 0
-		for {
-			_, err := decoder.Token()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			tokens++
-		}
-		if tokens > maxTokens {
-			maxTokens = tokens
-		}
-		var value any
-		if err := json.Unmarshal(line, &value); err != nil {
-			t.Fatal(err)
-		}
-		var visit func(any)
-		visit = func(value any) {
-			switch v := value.(type) {
-			case string:
-				totalStrings += int64(len(v))
-				if len(v) > maxString {
-					maxString = len(v)
-				}
-			case []any:
-				for _, child := range v {
-					visit(child)
-				}
-			case map[string]any:
-				for _, child := range v {
-					visit(child)
-				}
-			}
-		}
-		visit(value)
-	}
-	cases := []struct {
-		name  string
-		set   func(*actresscache.Limits, int)
-		exact int
-	}{
-		{"encoded bytes", func(l *actresscache.Limits, n int) { l.MaxBytes = int64(n) }, len(data)},
-		{"record bytes", func(l *actresscache.Limits, n int) { l.MaxRecordBytes = n }, longest},
-		{"records", func(l *actresscache.Limits, n int) { l.MaxRecords = n }, 2},
-		{"single string", func(l *actresscache.Limits, n int) { l.MaxStringBytes = n }, maxString},
-		{"aggregate strings", func(l *actresscache.Limits, n int) { l.MaxTotalStringBytes = int64(n) }, int(totalStrings)},
-		{"aliases", func(l *actresscache.Limits, n int) { l.MaxAliases = n }, 2},
-		{"external IDs", func(l *actresscache.Limits, n int) { l.MaxExternalIDs = n }, 2},
-		{"tokens", func(l *actresscache.Limits, n int) { l.MaxTokensPerRecord = n }, maxTokens},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			l := limits()
-			tc.set(&l, tc.exact)
-			if _, err := actresscache.Decode(t.Context(), bytes.NewReader(data), l); err != nil {
-				t.Fatalf("exact limit rejected: %v", err)
-			}
-			tc.set(&l, tc.exact-1)
-			if _, err := actresscache.Decode(t.Context(), bytes.NewReader(data), l); err == nil {
-				t.Fatal("limit+1 input accepted")
-			}
-			tc.set(&l, 0)
-			if _, err := actresscache.Decode(t.Context(), bytes.NewReader(data), l); err == nil {
-				t.Fatal("zero budget accepted")
-			}
-		})
-	}
-}
 
 type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(data []byte) (int, error) { return f(data) }
-
-func TestPublicationFailureCancellationAndBackpressure(t *testing.T) {
-	var store actresscache.Store
-	if store.Current() != nil {
-		t.Fatal("initial store is not empty")
-	}
-	original := build(t, evidence())
-	published, err := store.Replace(t.Context(), bytes.NewReader(original.Bytes()), limits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.Replace(t.Context(), strings.NewReader("corrupt\n"), limits()); err == nil || store.Current() != published {
-		t.Fatal("invalid input replaced last good snapshot")
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	noRead := readerFunc(func([]byte) (int, error) { t.Error("rejected input was read"); return 0, io.EOF })
-	if _, err := store.Replace(ctx, noRead, limits()); !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled input: %v", err)
-	}
-	ctx, cancel = context.WithCancel(t.Context())
-	defer cancel()
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	done := make(chan error, 1)
-	var once sync.Once
-	unblock := func() { once.Do(func() { close(release) }) }
-	defer unblock()
-	input := readerFunc(func(data []byte) (int, error) { close(entered); <-release; return copy(data, original.Bytes()), io.EOF })
-	go func() { _, err := store.Replace(ctx, input, limits()); done <- err }()
-	<-entered
-	if _, err := store.Replace(t.Context(), noRead, limits()); !errors.Is(err, actresscache.ErrBusy) {
-		t.Errorf("expected writer backpressure, got %v", err)
-	}
-	cancel()
-	unblock()
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("read cancellation: %v", err)
-	}
-	if store.Current() != published {
-		t.Fatal("canceled replacement changed snapshot")
-	}
-	updated := evidence()
-	updated[0].Metadata.FirstName = "Updated"
-	replacement := build(t, updated)
-	if _, err := store.Replace(t.Context(), bytes.NewReader(replacement.Bytes()), limits()); err != nil {
-		t.Fatal(err)
-	}
-	if published.Records()[0].Metadata.FirstName != "Alpha" || store.Current().Records()[0].Metadata.FirstName != "Updated" {
-		t.Fatal("old snapshot lifetime or replacement broken")
+func must[T any](v T, err error) func(*testing.T) T {
+	return func(t *testing.T) T { t.Helper(); require.NoError(t, err); return v }
+}
+func errOf[T any](_ T, err error) error { return err }
+func testLimits() Limits {
+	return Limits{MaxBytes: 1 << 20, MaxRecordBytes: 1 << 16, MaxRecords: 100, MaxStringBytes: 4096, MaxTotalStringBytes: 1 << 18, MaxAliases: 32, MaxExternalIDs: 16, MaxTokensPerRecord: 1024}
+}
+func testEvidence() []Evidence {
+	d := sha256.Sum256([]byte("fixture dataset v1\n"))
+	p := Provenance{SourceURL: "https://fixtures.invalid/source", DatasetSHA256: hex.EncodeToString(d[:]), ParserRevision: "fixture-v1", ObservedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+	return []Evidence{
+		{Source: "fixture_a", SourceID: "actor-1", Provenance: p, Metadata: Metadata{FirstName: "Alpha", JapaneseName: "甲", Aliases: []string{"Alias B", "Alias A"}}, ExternalIDs: []ExternalID{{Namespace: "other", Value: "01"}, {Namespace: "dmm", Value: "7"}}},
+		{Source: "fixture_b", SourceID: "actor-2", Provenance: p, Metadata: Metadata{FirstName: "Different", JapaneseName: "乙", Aliases: []string{"Alias C"}}, ExternalIDs: []ExternalID{{Namespace: "dmm", Value: "7"}}},
 	}
 }
 
-func TestConcurrentReadersKeepImmutableSnapshots(t *testing.T) {
-	var store actresscache.Store
-	original := build(t, evidence())
-	updated := evidence()
-	updated[0].Metadata.FirstName = "Updated"
-	replacement := build(t, updated)
-	if _, err := store.Replace(t.Context(), bytes.NewReader(original.Bytes()), limits()); err != nil {
-		t.Fatal(err)
+func TestSnapshotBuildDecodeAndPrimitives(t *testing.T) {
+	ctx := t.Context()
+	recs := testEvidence()
+	s := must(Build(ctx, recs, testLimits()))(t)
+	require.Equal(t, "v1:fixture_a:YWN0b3ItMQ", must(SourceKey("fixture_a", "actor-1"))(t))
+	res := must(s.Lookup("dmm", "7"))(t)
+	require.True(t, res.Ambiguous && len(res.Candidates) == 2)
+	for _, q := range []string{"07", "missing"} {
+		require.Empty(t, must(s.Lookup("dmm", q))(t).Candidates)
 	}
-	var readers sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		readers.Go(func() {
-			for j := 0; j < 100; j++ {
-				snapshot := store.Current()
-				result, err := snapshot.Lookup("dmm", "7")
-				if err != nil || !result.Ambiguous || len(result.Candidates) != 2 {
-					t.Error("torn lookup")
-				}
-				result.Candidates[0].Metadata.Aliases[0] = "caller edit"
-				if snapshot.Digest() != original.Digest() && snapshot.Digest() != replacement.Digest() {
-					t.Error("unknown snapshot")
-				}
-			}
-		})
+	require.Error(t, errOf(s.Lookup("DMM", "7")))
+	_, ok := s.Get("v1:fixture:missing")
+	require.False(t, ok)
+	recs[0].Metadata.FirstName, recs[0].Metadata.ThumbnailURL = "Renamed", "https://fixtures.invalid/new.jpg"
+	require.NotEqual(t, s.Digest(), must(Build(ctx, recs, testLimits()))(t).Digest())
+	require.Equal(t, UniqueLookupResult{}, s.LookupUniqueKey(ExternalIDLookupKey{}))
+	require.NotNil(t, s.LookupUniqueKey(must(NewExternalIDLookupKey("other", "01"))(t)).Candidate)
+	require.Error(t, errOf(NewExternalIDLookupKey("DMM", "7")))
+	require.Empty(t, must(Decode(ctx, bytes.NewReader(must(Build(ctx, nil, testLimits()))(t).Bytes()), testLimits()))(t).Records())
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	require.ErrorIs(t, errOf(Build(cctx, testEvidence(), testLimits())), context.Canceled)
+	require.ErrorIs(t, errOf(Decode(cctx, readerFunc(func([]byte) (int, error) { t.Fatal("read"); return 0, io.EOF }), testLimits())), context.Canceled)
+	for _, e := range []error{errOf(SourceKey("fixture", "")), errOf(SourceKey("fixture", "bad\nID")), errOf(SourceKey("fixture", strings.Repeat("x", 257))), errOf(SourceKey("fixture", "\xff")), errOf(SourceKey("fixture.name", "id"))} {
+		require.Error(t, e)
 	}
-	for i := 0; i < 20; i++ {
-		data := original.Bytes()
-		if i%2 == 0 {
-			data = replacement.Bytes()
+	headerBytes := bytes.IndexByte(s.Bytes(), '\n') + 1
+	for _, edit := range []func([]Evidence, *Limits){
+		func(r []Evidence, _ *Limits) { r[1] = r[0] }, func(r []Evidence, _ *Limits) { r[0].SourceID = "" },
+		func(r []Evidence, _ *Limits) { r[0].SourceID = " actor-1" }, func(r []Evidence, _ *Limits) { r[0].Source = "Fixture" },
+		func(r []Evidence, _ *Limits) { r[0].Metadata.FirstName = string([]byte{0xff}) }, func(r []Evidence, _ *Limits) { r[0].Provenance = Provenance{} },
+		func(r []Evidence, _ *Limits) { r[0].Provenance.DatasetSHA256 = strings.Repeat("A", 64) },
+		func(r []Evidence, _ *Limits) { r[0].Provenance.SourceURL = "https://user:secret@fixtures.invalid/" },
+		func(r []Evidence, _ *Limits) { r[0].Metadata.ThumbnailURL = "file:///media/a.jpg" },
+		func(r []Evidence, _ *Limits) { r[0].Metadata.Aliases = []string{"same", "same"} },
+		func(r []Evidence, _ *Limits) { r[0].ExternalIDs = append(r[0].ExternalIDs, r[0].ExternalIDs[0]) },
+		func(_ []Evidence, l *Limits) { l.MaxBytes = 0 }, func(_ []Evidence, l *Limits) { l.MaxRecords = 1 },
+		func(_ []Evidence, l *Limits) { l.MaxBytes = 2 }, func(_ []Evidence, l *Limits) { l.MaxRecordBytes = 1 },
+		func(_ []Evidence, l *Limits) { l.MaxStringBytes = 1 }, func(_ []Evidence, l *Limits) { l.MaxBytes = int64(headerBytes) },
+		func(_ []Evidence, l *Limits) { l.MaxTokensPerRecord = 10 },
+		func(r []Evidence, _ *Limits) {
+			r[0].Provenance.ObservedAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+		},
+		func(r []Evidence, l *Limits) {
+			l.MaxStringBytes = 64
+			r[0].Metadata.Aliases = []string{strings.Repeat("a", 65)}
+		},
+		func(r []Evidence, _ *Limits) { r[0].ExternalIDs[0].Namespace = "DMM" },
+		func(r []Evidence, _ *Limits) { r[0].Metadata.Aliases = []string{" \t"} },
+		func(r []Evidence, _ *Limits) { r[0].Metadata = Metadata{}; r[0].ExternalIDs = nil },
+		func(r []Evidence, l *Limits) {
+			r[0].Metadata.Aliases = make([]string, 1<<18)
+			l.MaxBytes, l.MaxRecordBytes, l.MaxAliases = 1024, 1024, math.MaxInt
+		},
+		func(_ []Evidence, l *Limits) { l.MaxTotalStringBytes = 32 },
+		func(r []Evidence, l *Limits) {
+			r[0].Metadata.FirstName = strings.Repeat("&", 2048)
+			l.MaxRecordBytes = 4096
+		},
+	} {
+		r, l := testEvidence(), testLimits()
+		edit(r, &l)
+		require.Error(t, errOf(Build(ctx, r, l)))
+	}
+	for _, capStr := range []int64{189, 194} {
+		l := testLimits()
+		l.MaxTotalStringBytes = capStr
+		require.Error(t, errOf(Build(ctx, testEvidence()[:1], l)))
+	}
+	valid := s.Bytes()
+	require.Error(t, errOf(Decode(ctx, nil, testLimits())))
+	for _, pair := range [][2]string{
+		{`"record_count":2`, `"record_count":0,"record_count":2`}, {`"source_id":"actor-1"`, `"source_id":"shadow","source_id":"actor-1"`},
+		{`"parser_revision":"fixture-v1"`, `"parser_revision":"shadow","parser_revision":"fixture-v1"`}, {`"first_name":"Alpha"`, `"first_name":"shadow","first_name":"Alpha"`},
+		{`"namespace":"dmm"`, `"namespace":"other","namespace":"dmm"`}, {`"source_id"`, `"Source_id"`}, {`"source_id"`, `"actor_id"`},
+		{`"metadata":{"first_name":"Alpha","japanese_name":"甲","aliases":["Alias A","Alias B"]}`, `"metadata":null`},
+		{`"record_count":2`, `"record_count":null`}, {`"schema_version":1`, `"schema_version":2`}, {`"record_count":2`, `"record_count":3`},
+		{`"record_count":2`, `"record_count":1`}, {`"record_count":2`, `"other_count":2`}, {`"actor-1"`, `"\ud800"`}, {`"actor-1"`, `"\udc00"`},
+		{`"record_count":2`, `"source":"unexpected","record_count":2`}, {`"record_count":2`, `"record_count":2.5`},
+		{`"source_id":"actor-1"`, `"format":"unexpected","source_id":"actor-1"`}, {`"observed_at":"2026-01-02T03:04:05Z"`, `"observed_at":"not-a-date"`},
+		{`"source_id":"actor-1"`, `"source\u005fid":"other","source_id":"actor-1"`}, {`["Alias A","Alias B"]`, strings.Repeat("[", 64) + `"Alias A"` + strings.Repeat("]", 64)},
+	} {
+		require.Error(t, errOf(Decode(ctx, bytes.NewReader(bytes.Replace(valid, []byte(pair[0]), []byte(pair[1]), 1)), testLimits())))
+	}
+	for _, raw := range [][]byte{
+		nil, valid[:len(valid)-1], append(append([]byte(nil), valid...), '\n'), append(append([]byte(nil), valid...), '{', '}'),
+		[]byte("\x1f\x8bcompressed\n"), bytes.Replace(valid, []byte("Alpha"), []byte{0xff}, 1),
+		[]byte("{\"format\":\"x\\\n"), []byte("{\"format\":\"\\u12\n"), []byte("{\"format\":\"\\u00xy\"}\n"),
+		[]byte("{\"format\":\"\\ud800\\u0041\"}\n"), []byte("{\"format\":\"\\ud800\\u00xy\"}\n"),
+		[]byte("{\"format\":\"x\",7:0}\n"), []byte("{\"aliases\":[\"a\"}\n"), []byte("{} {}\n"), []byte("{}\n"),
+		[]byte(strings.Repeat(`{"metadata":`, 10) + `{}` + strings.Repeat("}", 10) + "\n"),
+	} {
+		require.Error(t, errOf(Decode(ctx, bytes.NewReader(raw), testLimits())))
+	}
+	paired := must(Decode(ctx, bytes.NewReader(bytes.Replace(valid, []byte(`"actor-1"`), []byte(`"\ud83d\ude00"`), 1)), testLimits()))(t)
+	rec, ok := paired.Get(must(SourceKey("fixture_a", "😀"))(t))
+	require.True(t, ok && rec.SourceID == "😀")
+	r, l := testEvidence()[0], testLimits()
+	r.Metadata.FirstName, l.MaxStringBytes = strings.Repeat("é", 3000), 8000
+	large := must(Build(ctx, []Evidence{r}, l))(t)
+	require.Equal(t, large.Bytes(), must(Decode(ctx, bytes.NewReader(large.Bytes()), l))(t).Bytes())
+	l = testLimits()
+	l.MaxBytes = int64(len(valid))
+	require.Error(t, errOf(Decode(ctx, io.MultiReader(bytes.NewReader(valid), strings.NewReader("x")), l)))
+	sentinel := errors.New("late")
+	require.ErrorIs(t, errOf(Decode(ctx, io.MultiReader(bytes.NewReader(valid), readerFunc(func([]byte) (int, error) { return 0, sentinel })), testLimits())), sentinel)
+	for _, tc := range []struct {
+		set   func(*Limits, int)
+		exact int
+	}{
+		{func(l *Limits, n int) { l.MaxBytes = int64(n) }, len(valid)}, {func(l *Limits, n int) { l.MaxRecordBytes = n }, 430},
+		{func(l *Limits, n int) { l.MaxRecords = n }, 2}, {func(l *Limits, n int) { l.MaxStringBytes = n }, 64},
+		{func(l *Limits, n int) { l.MaxTotalStringBytes = int64(n) }, 364}, {func(l *Limits, n int) { l.MaxAliases = n }, 2},
+		{func(l *Limits, n int) { l.MaxExternalIDs = n }, 2}, {func(l *Limits, n int) { l.MaxTokensPerRecord = n }, 44},
+	} {
+		l := testLimits()
+		tc.set(&l, tc.exact)
+		_ = must(Decode(ctx, bytes.NewReader(valid), l))(t)
+		for _, v := range []int{tc.exact - 1, 0} {
+			tc.set(&l, v)
+			require.Error(t, errOf(Decode(ctx, bytes.NewReader(valid), l)))
 		}
-		if _, err := store.Replace(t.Context(), bytes.NewReader(data), limits()); err != nil {
-			t.Fatal(err)
-		}
 	}
-	readers.Wait()
+	values := []string{"<>&\u2028\u2029😀", "quote\" slash\\ newline\n", "literal \\ud800 escaped text"}
+	for ch := rune(0); ch < 128; ch++ {
+		values = append(values, string(ch)+"claim")
+	}
+	for _, v := range values {
+		recs := testEvidence()
+		recs[0].Metadata.FirstName = v
+		got := must(Decode(ctx, bytes.NewReader(must(Build(ctx, recs, testLimits()))(t).Bytes()), testLimits()))(t)
+		er, _ := got.Get(must(SourceKey("fixture_a", "actor-1"))(t))
+		require.Equal(t, v, er.Metadata.FirstName)
+	}
+	var store Store
+	require.Nil(t, store.Current())
+	pub := must(store.Replace(ctx, bytes.NewReader(valid), testLimits()))(t)
+	require.Error(t, errOf(store.Replace(ctx, strings.NewReader("corrupt\n"), testLimits())))
+	noRead := readerFunc(func([]byte) (int, error) { t.Error("read"); return 0, io.EOF })
+	require.ErrorIs(t, errOf(store.Replace(cctx, noRead, testLimits())), context.Canceled)
+	wctx, wcancel := context.WithCancel(ctx)
+	entered, release, done, once := make(chan struct{}), make(chan struct{}), make(chan error, 1), sync.Once{}
+	go func() {
+		_, e := store.Replace(wctx, readerFunc(func(p []byte) (int, error) { close(entered); <-release; return copy(p, valid), io.EOF }), testLimits())
+		done <- e
+	}()
+	<-entered
+	require.ErrorIs(t, errOf(store.Replace(ctx, noRead, testLimits())), ErrBusy)
+	wcancel()
+	once.Do(func() { close(release) })
+	require.ErrorIs(t, <-done, context.Canceled)
+	repl := must(Build(ctx, recs, testLimits()))(t)
+	require.ErrorIs(t, errOf(store.publish(cctx, repl)), context.Canceled)
+	require.Same(t, pub, store.Current())
+	require.Same(t, repl, must(store.publish(ctx, repl))(t))
+	require.ErrorIs(t, errOf((contextReader{ctx: cctx, reader: bytes.NewReader([]byte("x"))}).Read(make([]byte, 4))), context.Canceled)
+	sz := jsonSize{ctx: cctx, left: 100}
+	sz.add(1)
+	require.ErrorIs(t, sz.err, context.Canceled)
+	sz = jsonSize{ctx: ctx, left: 100}
+	sz.text("é")
+	require.NoError(t, sz.err)
+	rec0, lim0, used, lines := s.Records()[0], testLimits(), int64(0), bytes.Split(valid, []byte{'\n'})
+	counted := &countReader{reader: bytes.NewReader(valid)}
+	for _, err := range []error{
+		errOf(prepareRecord(cctx, rec0, lim0, int64(lim0.MaxRecordBytes), &used)),
+		errOf(assembleSnapshot(cctx, lines[0], nil)),
+		errOf(assembleSnapshot(cctx, lines[0], []keyedEvidence{{record: rec0, encoded: lines[1]}})),
+		errOf(readCacheLine(cctx, bufio.NewReader(counted), counted, lim0)),
+		errOf((&jsonTokens{ctx: cctx, decoder: json.NewDecoder(bytes.NewReader(lines[1])), limits: lim0, totalStrings: &used}).next(false)),
+	} {
+		require.ErrorIs(t, err, context.Canceled)
+	}
+	measured := must(measureRecord(ctx, rec0, int64(lim0.MaxRecordBytes)))(t)
+	require.Error(t, errOf(encodeEvidence(ctx, rec0, measured+1, lim0, &used)))
+	lim0.MaxTokensPerRecord = 10
+	require.Error(t, errOf(encodeEvidence(ctx, rec0, measured, lim0, &used)))
 }

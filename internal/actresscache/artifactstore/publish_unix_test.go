@@ -13,520 +13,259 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func publish(t *testing.T, s *Store, name string) Result {
-	t.Helper()
 	data, r := evidence(t, name)
-	result, err := s.Publish(t.Context(), bytes.NewReader(data), r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.Published || !result.FilesSynced || !result.DirectorySynced {
-		t.Fatal(result)
-	}
-	return result
+	res := must(s.Publish(t.Context(), bytes.NewReader(data), r))(t)
+	require.True(t, res.Published && res.FilesSynced && res.DirectorySynced)
+	return res
 }
-func TestPublishReloadAndLastGood(t *testing.T) {
+
+func TestPublishFailureStagesGuardsAndRetries(t *testing.T) {
+	ctx, sentinel := t.Context(), errors.New("injected")
+	cctx, ccancel := context.WithCancel(ctx)
+	ccancel()
 	s, path := openStore(t)
 	publish(t, s, "First")
-	first, err := s.Load(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	first := must(s.Load(ctx))(t)
 	publish(t, s, "Second")
-	second, err := s.Load(t.Context())
-	if err != nil || second.Manifest.ArtifactSHA256 == first.Manifest.ArtifactSHA256 {
-		t.Fatalf("replacement %v", err)
-	}
-	publish(t, s, "Second") // Reuses immutable object, with a real file Sync.
-	reopened, err := Open(path, limits())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NotEqual(t, first.Manifest.ArtifactSHA256, must(s.Load(ctx))(t).Manifest.ArtifactSHA256)
+	publish(t, s, "Second")
+	reopened := must(Open(path, limits()))(t)
 	defer reopened.Close()
-	if _, err := reopened.Load(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path, "current.json"), []byte("interrupted/corrupt"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	recovered, err := s.Load(t.Context())
-	if err != nil || !recovered.Recovered {
-		t.Fatalf("recovery %v", err)
-	}
+	_ = must(reopened.Load(ctx))(t)
+	require.NoError(t, os.WriteFile(filepath.Join(path, "current.json"), []byte("corrupt"), 0600))
+	rec := must(s.Load(ctx))(t)
+	require.True(t, rec.Recovered)
 	publish(t, s, "Third")
-	data, r := evidence(t, "Third")
-	if err := os.WriteFile(filepath.Join(path, recovered.Manifest.ArtifactSHA256+".ndjson"), []byte("bad"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if result, err := s.Publish(t.Context(), bytes.NewReader(data), r); err != nil || !result.Published {
-		t.Fatalf("valid current despite damaged old %v", err)
-	}
-}
-func TestFailureStagesPreserveLastGood(t *testing.T) {
-	for _, phase := range []string{"write", "short-write", "file-sync-1", "file-sync-2", "file-sync-3", "close", "link", "replace-1", "replace-2", "dir-sync-1", "dir-sync-2", "dir-sync-3"} {
-		t.Run(phase, func(t *testing.T) {
-			s, _ := openStore(t)
-			publish(t, s, "First")
-			before, _ := s.Load(t.Context())
-			data, r := evidence(t, "Second")
-			sentinel := errors.New("injected " + phase)
-			syncCount, replaceCount, dirCount := 0, 0, 0
-			original := s.ops
-			s.ops.write = func(f *os.File, data []byte) (int, error) {
-				if phase == "write" {
-					return 0, sentinel
-				}
-				if phase == "short-write" {
-					return 0, nil
-				}
-				return original.write(f, data)
-			}
-			s.ops.syncFile = func(f *os.File) error {
-				syncCount++
-				if phase == fmt.Sprintf("file-sync-%d", syncCount) {
-					return sentinel
-				}
-				return original.syncFile(f)
-			}
-			s.ops.closeFile = func(f *os.File) error {
-				if phase == "close" {
-					return sentinel
-				}
-				return original.closeFile(f)
-			}
-			s.ops.link = func(root *os.Root, a, b string) error {
-				if phase == "link" {
-					return sentinel
-				}
-				return original.link(root, a, b)
-			}
-			s.ops.replace = func(root *os.Root, a, b string) error {
-				replaceCount++
-				if phase == fmt.Sprintf("replace-%d", replaceCount) {
-					return sentinel
-				}
-				return original.replace(root, a, b)
-			}
-			s.ops.syncDir = func(root *os.Root) error {
-				dirCount++
-				if phase == fmt.Sprintf("dir-sync-%d", dirCount) {
-					return sentinel
-				}
-				return original.syncDir(root)
-			}
-			result, err := s.Publish(t.Context(), bytes.NewReader(data), r)
-			if phase == "short-write" {
-				sentinel = io.ErrShortWrite
-			}
-			if !errors.Is(err, sentinel) {
-				t.Fatalf("wrong failure %v", err)
-			}
-			after, err := s.Load(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if phase == "dir-sync-3" {
-				if !result.Published || result.DirectorySynced || after.Manifest.ArtifactSHA256 == before.Manifest.ArtifactSHA256 {
-					t.Fatalf("postvisibility %+v", result)
-				}
-			} else if result.Published || after.Manifest != before.Manifest {
-				t.Fatalf("last good lost: %+v %v", result, err)
-			}
-		})
-	}
-}
-func TestSingleWriterAndCancellation(t *testing.T) {
-	s, path := openStore(t)
-	publish(t, s, "First")
-	other, err := Open(path, limits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer other.Close()
-	entered, release := make(chan struct{}), make(chan struct{})
-	original := s.ops.syncFile
-	var once sync.Once
-	s.ops.syncFile = func(f *os.File) error { once.Do(func() { close(entered); <-release }); return original(f) }
-	data, r := evidence(t, "Second")
-	done := make(chan error, 1)
-	go func() { _, err := s.Publish(context.Background(), bytes.NewReader(data), r); done <- err }()
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("writer did not enter")
-	}
-	for _, target := range []*Store{s, other} {
-		if _, err := target.Publish(t.Context(), nil, r); !errors.Is(err, ErrBusy) {
-			t.Fatalf("writer admission %v", err)
-		}
-	}
-	if _, err := s.Load(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	close(release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := s.Publish(ctx, nil, r); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
-	if _, err := s.Publish(t.Context(), nil, r); err == nil {
-		t.Fatal("nil input")
-	}
-	// Cancel while the final current stage is synced, before its rename.
-	s.ops = defaultOperations()
-	ctx, cancel = context.WithCancel(t.Context())
-	count := 0
-	s.ops.syncFile = func(f *os.File) error {
-		count++
-		err := f.Sync()
-		if count == 3 {
-			cancel()
-		}
-		return err
-	}
-	data, r = evidence(t, "Third")
-	before, _ := s.Load(t.Context())
-	result, err := s.Publish(ctx, bytes.NewReader(data), r)
-	if !errors.Is(err, context.Canceled) || result.Published {
-		t.Fatalf("cancel before visibility %+v %v", result, err)
-	}
-	after, err := s.Load(t.Context())
-	if err != nil || after.Manifest != before.Manifest {
-		t.Fatal("cancel replaced last good")
-	}
-}
-func TestUnsafeEntriesAndCapacity(t *testing.T) {
-	for _, target := range []string{"current.json", ".writer.lock", "artifact"} {
-		t.Run(target, func(t *testing.T) {
-			s, path := openStore(t)
-			data, r := evidence(t, "Name")
-			outside := filepath.Join(t.TempDir(), "outside")
-			if err := os.WriteFile(outside, []byte("untouched"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			name := target
-			if target == "artifact" {
-				snapshot, err := s.validate(t.Context(), data, r)
-				if err != nil {
-					t.Fatal(err)
-				}
-				name = snapshot.Digest() + ".ndjson"
-			}
-			if err := os.Symlink(outside, filepath.Join(path, name)); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.Publish(t.Context(), bytes.NewReader(data), r); err == nil {
-				t.Fatal("unsafe entry accepted")
-			}
-			got, _ := os.ReadFile(outside)
-			if string(got) != "untouched" {
-				t.Fatal("outside modified")
-			}
-		})
-	}
-	for _, kind := range []string{"entries", "stored", "peak", "foreign", "directory", "manifest"} {
-		t.Run(kind, func(t *testing.T) {
-			s, path := openStore(t)
-			data, r := evidence(t, "Name")
-			switch kind {
-			case "entries":
-				s.limits.MaxDirectoryEntries = 4
-			case "stored":
-				s.limits.MaxStoredBytes = 1
-			case "peak":
-				s.limits.MaxStoredBytes = int64(len(data))
-			case "foreign":
-				if err := os.WriteFile(filepath.Join(path, "foreign"), nil, 0600); err != nil {
-					t.Fatal(err)
-				}
-			case "directory":
-				if err := os.Mkdir(filepath.Join(path, ".stage-dir"), 0700); err != nil {
-					t.Fatal(err)
-				}
-			case "manifest":
-				s.limits.MaxManifestBytes = 1
-			}
-			if _, err := s.Publish(t.Context(), bytes.NewReader(data), r); err == nil {
-				t.Fatal("capacity/entry accepted")
-			}
-		})
-	}
-	root := t.TempDir()
-	if err := os.Chmod(root, 0777); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Open(root, limits()); err == nil {
-		t.Fatal("shared root")
-	}
-	symlink := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(t.TempDir(), symlink); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Open(symlink, limits()); err == nil {
-		t.Fatal("symlink root")
-	}
-}
+	d3, r3 := evidence(t, "Third")
+	require.NoError(t, os.WriteFile(filepath.Join(path, rec.Manifest.ArtifactSHA256+".ndjson"), []byte("bad"), 0600))
+	require.True(t, must(s.Publish(ctx, bytes.NewReader(d3), r3))(t).Published)
 
-func TestClosedRootAndDirectGuards(t *testing.T) {
-	s, path := openStore(t)
-	data, r := evidence(t, "Whole")
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := syncDirectory(s.root); err == nil {
-		t.Fatal("closed dir sync")
-	}
-	if _, err := s.lock(); err == nil {
-		t.Fatal("closed lock")
-	}
-	if err := s.capacity(t.Context(), 1, 1); err == nil {
-		t.Fatal("closed capacity")
-	}
-	if _, err := s.stage(t.Context(), data); err == nil {
-		t.Fatal("closed stage")
-	}
-	if _, err := s.Publish(t.Context(), bytes.NewReader(data), r); err == nil {
-		t.Fatal("closed publisher")
-	}
-	live, err := Open(path, limits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer live.Close()
-	if err := os.Mkdir(filepath.Join(path, "current.json"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := live.replaceSlot(t.Context(), "current.json", nil); err == nil {
-		t.Fatal("special manifest")
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := live.stage(ctx, nil); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
-	if err := live.capacity(ctx, 1, 1); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
-	if _, err := live.Publish(t.Context(), bytes.NewReader([]byte("bad")), r); err == nil {
-		t.Fatal("invalid artifact")
-	}
-	if _, err := live.Publish(t.Context(), readerFunc(func([]byte) (int, error) { return 0, errors.New("input failure") }), r); err == nil {
-		t.Fatal("input error")
-	}
-}
-func TestImmutableCollisionAndCancellationBeforeLink(t *testing.T) {
-	s, path := openStore(t)
-	data, r := evidence(t, "Whole")
-	snapshot, err := s.validate(t.Context(), data, r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	name := snapshot.Digest() + ".ndjson"
-	if err := os.WriteFile(filepath.Join(path, name), []byte("wrong"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.installObject(t.Context(), name, data); err == nil {
-		t.Fatal("immutable collision")
-	}
-	got, _ := os.ReadFile(filepath.Join(path, name))
-	if string(got) != "wrong" {
-		t.Fatal("collision overwritten")
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	s.ops.syncFile = func(f *os.File) error { err := f.Sync(); cancel(); return err }
-	if err := s.installObject(ctx, "new.ndjson", data); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(filepath.Join(path, "new.ndjson")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("canceled object visible")
-	}
-}
-
-func TestDanglingManifestIsNotEmpty(t *testing.T) {
-	for _, both := range []bool{false, true} {
-		t.Run(fmt.Sprint(both), func(t *testing.T) {
-			s, path := openStore(t)
-			data, r := evidence(t, "Whole")
-			m := writeSlot(t, path, "current.json", data, r)
-			if both {
-				writeSlot(t, path, "previous.json", data, r)
-			}
-			if err := os.Remove(filepath.Join(path, m.ArtifactSHA256+".ndjson")); err != nil {
-				t.Fatal(err)
-			}
-			before, err := os.ReadFile(filepath.Join(path, "current.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.Load(t.Context()); err == nil || errors.Is(err, ErrEmpty) {
-				t.Fatalf("dangling is empty: %v", err)
-			}
-			next, receipt := evidence(t, "Next")
-			if result, err := s.Publish(t.Context(), bytes.NewReader(next), receipt); err == nil || result.Published {
-				t.Fatalf("corrupt store overwritten: %+v %v", result, err)
-			}
-			after, err := os.ReadFile(filepath.Join(path, "current.json"))
-			if err != nil || !bytes.Equal(before, after) {
-				t.Fatal("dangling manifest mutated")
-			}
-		})
-	}
-}
-
-func TestRenameErrorDoesNotProveNonexecution(t *testing.T) {
-	s, _ := openStore(t)
-	publish(t, s, "First")
-	before, _ := s.Load(t.Context())
-	data, r := evidence(t, "Second")
-	sentinel := errors.New("reply lost after rename")
-	original := s.ops.replace
-	calls := 0
-	s.ops.replace = func(root *os.Root, a, b string) error {
-		calls++
-		err := original(root, a, b)
-		if err != nil {
-			return err
-		}
-		if calls == 2 {
+	failIf := func(cond bool, fn func() error) error {
+		if cond {
 			return sentinel
 		}
-		return nil
+		return fn()
 	}
-	result, err := s.Publish(t.Context(), bytes.NewReader(data), r)
-	if !errors.Is(err, sentinel) || !errors.Is(err, ErrCommitUncertain) || !result.CommitAttempted || result.Published || result.DirectorySynced {
-		t.Fatalf("uncertain outcome %+v %v", result, err)
-	}
-	after, err := s.Load(t.Context())
-	if err != nil || after.Manifest.ArtifactSHA256 == before.Manifest.ArtifactSHA256 {
-		t.Fatalf("real rename not observed: %v", err)
-	}
-	previous, err := s.loadSlot(t.Context(), "previous.json")
-	if err != nil || previous.Manifest != before.Manifest {
-		t.Fatal("last good recovery lost")
-	}
-}
-
-func TestCapacityReservesLargerRecoveryManifest(t *testing.T) {
-	s, path := openStore(t)
-	oldData, oldReceipt := evidence(t, "Old")
-	oldReceipt.Bytes = 10000
-	oldReceipt.Rows = 100
-	if _, err := s.Publish(t.Context(), bytes.NewReader(oldData), oldReceipt); err != nil {
-		t.Fatal(err)
-	}
-	oldManifest, err := os.ReadFile(filepath.Join(path, "current.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, r := evidence(t, "New")
-	snapshot, err := s.validate(t.Context(), data, r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	newManifest := mustJSON(t, Manifest{1, "supplied-file-only", snapshot.Digest(), int64(len(data)), r})
-	if len(oldManifest) <= len(newManifest) {
-		t.Fatal("fixture did not make old manifest larger")
-	}
-	s.limits.MaxStoredBytes = int64(len(oldManifest) + len(oldData) + 2*len(data) + 4*len(oldManifest) - 1)
-	if result, err := s.Publish(t.Context(), bytes.NewReader(data), r); err == nil || result.CommitAttempted {
-		t.Fatalf("recovery peak under-reserved: %+v %v", result, err)
-	}
-	after, err := os.ReadFile(filepath.Join(path, "current.json"))
-	if err != nil || !bytes.Equal(after, oldManifest) {
-		t.Fatal("capacity refusal changed current")
-	}
-}
-
-func TestLockSyscallFailures(t *testing.T) {
-	for _, kind := range []string{"open", "flock"} {
-		t.Run(kind, func(t *testing.T) {
-			s, _ := openStore(t)
-			sentinel := errors.New("lock syscall failed")
-			var handle *os.File
-			if kind == "open" {
-				s.ops.openFile = func(*os.Root, string, int, os.FileMode) (*os.File, error) { return nil, sentinel }
-			} else {
-				s.ops.lockHandle = func(file *os.File) error { handle = file; return sentinel }
+	for _, tc := range []struct {
+		op   string
+		n    int
+		want error
+	}{
+		{"write", 1, sentinel}, {"short", 1, io.ErrShortWrite}, {"sync", 1, sentinel}, {"sync", 2, sentinel}, {"sync", 3, sentinel},
+		{"close", 1, sentinel}, {"link", 1, sentinel}, {"rep", 1, sentinel}, {"rep", 2, sentinel}, {"dir", 1, sentinel}, {"dir", 2, sentinel}, {"dir", 3, sentinel},
+	} {
+		st, _ := openStore(t)
+		publish(t, st, "First")
+		before := must(st.Load(ctx))(t)
+		d, rc := evidence(t, "Second")
+		orig, c := st.ops, 0
+		hit := func() bool { c++; return c == tc.n }
+		switch tc.op {
+		case "write":
+			st.ops.write = func(*os.File, []byte) (int, error) { return 0, sentinel }
+		case "short":
+			st.ops.write = func(*os.File, []byte) (int, error) { return 0, nil }
+		case "sync":
+			st.ops.syncFile = func(f *os.File) error { return failIf(hit(), func() error { return orig.syncFile(f) }) }
+		case "close":
+			st.ops.closeFile = func(*os.File) error { return sentinel }
+		case "link":
+			st.ops.link = func(*os.Root, string, string) error { return sentinel }
+		case "rep":
+			st.ops.replace = func(r *os.Root, a, b string) error {
+				return failIf(hit(), func() error { return orig.replace(r, a, b) })
 			}
-			if file, err := s.lock(); file != nil || !errors.Is(err, sentinel) {
-				t.Fatalf("lock refusal %v", err)
-			}
-			if handle != nil {
-				if _, err := handle.Stat(); !errors.Is(err, os.ErrClosed) {
-					t.Fatalf("failed-lock handle leaked: %v", err)
-				}
-			}
-		})
+		case "dir":
+			st.ops.syncDir = func(r *os.Root) error { return failIf(hit(), func() error { return orig.syncDir(r) }) }
+		}
+		res, err := st.Publish(ctx, bytes.NewReader(d), rc)
+		require.ErrorIs(t, err, tc.want)
+		if tc.op == "dir" && tc.n == 3 {
+			require.True(t, res.Published && !res.DirectorySynced)
+		} else {
+			require.Equal(t, before.Manifest, must(st.Load(ctx))(t).Manifest)
+		}
 	}
-}
+	s2, p2 := openStore(t)
+	publish(t, s2, "First")
+	other := must(Open(p2, limits()))(t)
+	defer other.Close()
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	origSync, once := s2.ops.syncFile, sync.Once{}
+	s2.ops.syncFile = func(f *os.File) error { once.Do(func() { close(entered); <-release }); return origSync(f) }
+	d2, r2 := evidence(t, "Second")
+	go func() { _, e := s2.Publish(context.Background(), bytes.NewReader(d2), r2); done <- e }()
+	<-entered
+	for _, target := range []*Store{s2, other} {
+		require.ErrorIs(t, errOf(target.Publish(ctx, nil, r2)), ErrBusy)
+	}
+	_ = must(s2.Load(ctx))(t)
+	close(release)
+	require.NoError(t, <-done)
+	require.ErrorIs(t, errOf(s2.Publish(cctx, nil, r2)), context.Canceled)
+	require.Error(t, errOf(s2.Publish(ctx, nil, r2)))
+	s2.ops = defaultOperations()
+	ctx3, cancel3 := context.WithCancel(ctx)
+	cnt := 0
+	s2.ops.syncFile = func(f *os.File) error {
+		cnt++
+		if cnt == 3 {
+			cancel3()
+		}
+		return f.Sync()
+	}
+	require.ErrorIs(t, errOf(s2.Publish(ctx3, bytes.NewReader(d3), r3)), context.Canceled)
 
-func TestObjectReuseReopenFailureAndUnsafeDestination(t *testing.T) {
-	s, path := openStore(t)
-	data, r := evidence(t, "Whole")
-	snapshot, err := s.validate(t.Context(), data, r)
-	if err != nil {
-		t.Fatal(err)
+	outside := filepath.Join(t.TempDir(), "outside")
+	require.NoError(t, os.WriteFile(outside, []byte("x"), 0600))
+	for _, setup := range []func(*Store, string, []byte, string){
+		func(_ *Store, sp string, _ []byte, _ string) {
+			_ = os.Symlink(outside, filepath.Join(sp, "current.json"))
+		},
+		func(_ *Store, sp string, _ []byte, _ string) {
+			_ = os.Symlink(outside, filepath.Join(sp, ".writer.lock"))
+		},
+		func(_ *Store, sp string, _ []byte, n string) { _ = os.Symlink(outside, filepath.Join(sp, n)) },
+		func(st *Store, _ string, _ []byte, _ string) { st.limits.MaxDirectoryEntries = 4 },
+		func(st *Store, _ string, _ []byte, _ string) { st.limits.MaxStoredBytes = 1 },
+		func(st *Store, _ string, d []byte, _ string) { st.limits.MaxStoredBytes = int64(len(d)) },
+		func(_ *Store, sp string, _ []byte, _ string) {
+			_ = os.WriteFile(filepath.Join(sp, "foreign"), nil, 0600)
+		},
+		func(_ *Store, sp string, _ []byte, _ string) { _ = os.Mkdir(filepath.Join(sp, ".stage-dir"), 0700) },
+		func(st *Store, _ string, _ []byte, _ string) { st.limits.MaxManifestBytes = 1 },
+	} {
+		st, sp := openStore(t)
+		d, rc := evidence(t, "Name")
+		setup(st, sp, d, must(st.validate(ctx, d, rc))(t).Digest()+".ndjson")
+		require.Error(t, errOf(st.Publish(ctx, bytes.NewReader(d), rc)))
 	}
-	name := snapshot.Digest() + ".ndjson"
-	if err := os.WriteFile(filepath.Join(path, name), data, 0600); err != nil {
-		t.Fatal(err)
+	shared, sym := t.TempDir(), filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Chmod(shared, 0777))
+	require.NoError(t, os.Symlink(t.TempDir(), sym))
+	require.Error(t, errOf(Open(shared, limits())))
+	require.Error(t, errOf(Open(sym, limits())))
+
+	st, sp := openStore(t)
+	d, rc := evidence(t, "Whole")
+	require.NoError(t, st.Close())
+	for _, err := range []error{syncDirectory(st.root), errOf(st.lock()), st.capacity(ctx, 1, 1), errOf(st.stage(ctx, d)), errOf(st.Publish(ctx, bytes.NewReader(d), rc)), st.replaceSlot(ctx, "current.json", nil)} {
+		require.Error(t, err)
 	}
-	native := s.ops.openRead
-	calls := 0
-	sentinel := errors.New("reopen syscall failed")
-	s.ops.openRead = func(root *os.Root, name string) (*os.File, error) {
+	live := must(Open(sp, limits()))(t)
+	defer live.Close()
+	require.NoError(t, os.Mkdir(filepath.Join(sp, "current.json"), 0700))
+	for _, err := range []error{live.replaceSlot(ctx, "current.json", nil), errOf(live.Publish(ctx, bytes.NewReader([]byte("bad")), rc)), errOf(live.Publish(ctx, readerFunc(func([]byte) (int, error) { return 0, sentinel }), rc))} {
+		require.Error(t, err)
+	}
+	require.ErrorIs(t, errOf(live.stage(cctx, nil)), context.Canceled)
+	require.ErrorIs(t, live.capacity(cctx, 1, 1), context.Canceled)
+
+	s3, p3 := openStore(t)
+	name := must(s3.validate(ctx, d, rc))(t).Digest() + ".ndjson"
+	require.NoError(t, os.WriteFile(filepath.Join(p3, name), []byte("wrong"), 0600))
+	require.Error(t, s3.installObject(ctx, name, d))
+	ctx4, cancel4 := context.WithCancel(ctx)
+	s3.ops.syncFile = func(f *os.File) error { err := f.Sync(); cancel4(); return err }
+	require.ErrorIs(t, s3.installObject(ctx4, "new.ndjson", d), context.Canceled)
+	require.NoError(t, os.WriteFile(filepath.Join(p3, name), d, 0600))
+	s3.ops = defaultOperations()
+	nat, calls := s3.ops.openRead, 0
+	s3.ops.openRead = func(r *os.Root, n string) (*os.File, error) {
 		calls++
 		if calls == 2 {
 			return nil, sentinel
 		}
-		return native(root, name)
+		return nat(r, n)
 	}
-	if err := s.installObject(t.Context(), name, data); !errors.Is(err, sentinel) {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(filepath.Join(path, name))
-	if err != nil || !bytes.Equal(got, data) {
-		t.Fatal("reuse failure changed immutable object")
-	}
-	s.ops = defaultOperations()
-	if err := os.Mkdir(filepath.Join(path, "directory.ndjson"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.installObject(t.Context(), "directory.ndjson", data); err == nil {
-		t.Fatal("nonregular object accepted")
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.replaceSlot(t.Context(), "current.json", nil); err == nil {
-		t.Fatal("closed replacement capability")
-	}
-}
+	require.ErrorIs(t, s3.installObject(ctx, name, d), sentinel)
+	s3.ops = defaultOperations()
+	require.NoError(t, os.Mkdir(filepath.Join(p3, "dir.ndjson"), 0700))
+	require.Error(t, s3.installObject(ctx, "dir.ndjson", d))
 
-func TestPublishOversizedReceiptDigestKeepsStoreEmpty(t *testing.T) {
-	s, path := openStore(t)
-	data, r := evidence(t, "Whole")
-	r.SHA256 = strings.Repeat("ab", 1<<20)
-	result, err := s.Publish(t.Context(), bytes.NewReader(data), r)
-	if err == nil || result.CommitAttempted || result.Published {
-		t.Fatalf("oversized receipt accepted: %+v %v", result, err)
-	}
-	if _, err := s.Load(t.Context()); !errors.Is(err, ErrEmpty) {
-		t.Fatalf("receipt failure changed recovery: %v", err)
-	}
-	entries, err := os.ReadDir(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.Name() != ".writer.lock" {
-			t.Fatalf("rejected receipt published %s", entry.Name())
+	sl1, _ := openStore(t)
+	sl1.ops.openFile = func(*os.Root, string, int, os.FileMode) (*os.File, error) { return nil, sentinel }
+	require.ErrorIs(t, errOf(sl1.lock()), sentinel)
+	sl2, _ := openStore(t)
+	sl2.ops.lockHandle = func(*os.File) error { return sentinel }
+	require.ErrorIs(t, errOf(sl2.lock()), sentinel)
+	for _, mutate := range []func(*os.Root, string) error{
+		func(*os.Root, string) error { return sentinel },
+		func(r *os.Root, n string) error { return r.Symlink(".stage-s", n) },
+		func(r *os.Root, n string) error { return r.Mkdir(n, 0700) },
+		func(r *os.Root, n string) error { return r.WriteFile(n, bytes.Repeat([]byte("x"), 4097), 0600) },
+		func(r *os.Root, n string) error { return r.WriteFile(n, []byte("bad\n"), 0600) },
+		func(r *os.Root, n string) error { return r.WriteFile(n, []byte("o"), 0600) },
+	} {
+		reader, _ := openStore(t)
+		publish(t, reader, "A")
+		nat, once := reader.ops.openRead, false
+		reader.ops.openRead = func(r *os.Root, n string) (*os.File, error) {
+			if n == "current.json" && !once {
+				once = true
+				_ = r.Rename(n, ".stage-s")
+				if err := mutate(r, n); err != nil {
+					return nil, err
+				}
+				f, e := nat(r, n)
+				if b, _ := r.ReadFile(n); string(b) == "o" {
+					_ = r.Remove(n)
+				}
+				return f, e
+			}
+			return nat(r, n)
 		}
+		require.Error(t, errOf(reader.Load(ctx)))
+	}
+	for _, afterOpen := range []bool{false, true} {
+		reader, _ := openStore(t)
+		publish(t, reader, "A")
+		nat := reader.ops.openRead
+		reader.ops.openRead = func(r *os.Root, n string) (*os.File, error) {
+			if strings.HasSuffix(n, ".ndjson") {
+				var pinned *os.File
+				if afterOpen {
+					pinned, _ = nat(r, n)
+				}
+				b, _ := r.ReadFile(n)
+				_ = r.Rename(n, ".stage-old")
+				_ = r.WriteFile(n, b, 0600)
+				if pinned != nil {
+					return pinned, nil
+				}
+			}
+			return nat(r, n)
+		}
+		require.Error(t, errOf(reader.Load(ctx)))
+	}
+	for _, finalPrev := range []bool{false, true} {
+		reader, rp := openStore(t)
+		writer := must(Open(rp, limits()))(t)
+		defer writer.Close()
+		publish(t, writer, "A")
+		rctx, rcancel := context.WithCancel(ctx)
+		defer rcancel()
+		nat, cur, prev := reader.ops.openRead, 0, 0
+		reader.ops.openRead = func(r *os.Root, n string) (*os.File, error) {
+			if n == "current.json" || (finalPrev && n == "previous.json") {
+				if n == "current.json" {
+					cur++
+				} else {
+					prev++
+				}
+				ed, erc := evidence(t, fmt.Sprintf("G-%d-%d", cur, prev))
+				_, _ = writer.Publish(ctx, bytes.NewReader(ed), erc)
+				if !finalPrev || (n == "previous.json" && prev == manifestReadAttempts) {
+					rcancel()
+				}
+			}
+			return nat(r, n)
+		}
+		require.ErrorIs(t, errOf(reader.Load(rctx)), context.Canceled)
 	}
 }

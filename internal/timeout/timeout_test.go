@@ -3,53 +3,26 @@ package timeout
 import (
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 )
 
-func TestFromConfig_PositiveValue(t *testing.T) {
-	tt := FromConfig("metadata.translation.timeout_seconds", 300, 60*time.Second)
-	if tt.Duration != 300*time.Second {
-		t.Fatalf("Duration = %v, want 300s", tt.Duration)
+func TestTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		key      string
+		secs     int
+		fallback time.Duration
+		wantDur  time.Duration
+		wantSrc  Source
+	}{
+		{"metadata.translation.timeout_seconds", 300, 60 * time.Second, 300 * time.Second, "config:metadata.translation.timeout_seconds"},
+		{"metadata.translation.timeout_seconds", 0, 60 * time.Second, 60 * time.Second, "fallback:default-1m0s"},
+		{"scrapers.timeout_seconds", -1, 30 * time.Second, 30 * time.Second, "fallback:default-30s"},
+	} {
+		got := FromConfig(tc.key, tc.secs, tc.fallback)
+		assert.Equal(t, tc.wantDur, got.Duration)
+		assert.Equal(t, tc.wantSrc, got.Source)
 	}
-	if tt.Source != "config:metadata.translation.timeout_seconds" {
-		t.Fatalf("Source = %q, want config:metadata.translation.timeout_seconds", tt.Source)
-	}
-}
-
-func TestFromConfig_ZeroFallsBack(t *testing.T) {
-	tt := FromConfig("metadata.translation.timeout_seconds", 0, 60*time.Second)
-	if tt.Duration != 60*time.Second {
-		t.Fatalf("Duration = %v, want 60s fallback", tt.Duration)
-	}
-	if tt.Source != "fallback:default-1m0s" {
-		t.Fatalf("Source = %q, want fallback:default-1m0s", tt.Source)
-	}
-}
-
-func TestFromConfig_NegativeFallsBack(t *testing.T) {
-	tt := FromConfig("scrapers.timeout_seconds", -1, 30*time.Second)
-	if tt.Duration != 30*time.Second {
-		t.Fatalf("Duration = %v, want 30s fallback", tt.Duration)
-	}
-	if tt.Source != "fallback:default-30s" {
-		t.Fatalf("Source = %q, want fallback:default-30s", tt.Source)
-	}
-}
-
-func TestFromDuration(t *testing.T) {
-	src := Source("explicit:caller")
-	tt := FromDuration(2*time.Second, src)
-	if tt.Duration != 2*time.Second {
-		t.Fatalf("Duration = %v, want 2s", tt.Duration)
-	}
-	if tt.Source != src {
-		t.Fatalf("Source = %q, want %q", tt.Source, src)
-	}
-}
-
-func TestTimeout_String(t *testing.T) {
-	tt := FromConfig("scrapers.request_timeout_seconds", 120, 60*time.Second)
-	got := tt.String()
-	if got != "2m0s (config:scrapers.request_timeout_seconds)" {
-		t.Fatalf("String() = %q", got)
-	}
+	assert.Equal(t, Timeout{Duration: 2 * time.Second, Source: "explicit:caller"}, FromDuration(2*time.Second, "explicit:caller"))
+	assert.Equal(t, "2m0s (config:scrapers.request_timeout_seconds)", FromConfig("scrapers.request_timeout_seconds", 120, 60*time.Second).String())
 }

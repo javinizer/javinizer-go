@@ -11,9 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Observe the serial worker without changing repository results. A cancelled
-// context would also reject a mistaken write in SQLite, so durable-state checks
-// alone would not catch an attempted corruption report or lease acquisition.
 type historicalReadShutdownRepository struct {
 	Repository
 	claims, problems int // Read only after Run has joined.
@@ -42,9 +39,6 @@ func TestWorkerShutdownDuringHistoricalArtifactReadPreservesPendingJob(t *testin
 	actorBefore, err := f.repo.FindByID(t.Context(), f.actor.ID)
 	require.NoError(t, err)
 
-	// A restarted worker initializes from B, but the durable job only authorizes
-	// A. Lease A before Run starts; the native lease-break event proves the
-	// worker reached its historical read, rather than startup or queue discovery.
 	shutdownRepo := &historicalReadShutdownRepository{Repository: f.repo}
 	worker, cancel := f.service(t, shutdownRepo)
 	var workerDone chan struct{}
@@ -66,8 +60,6 @@ func TestWorkerShutdownDuringHistoricalArtifactReadPreservesPendingJob(t *testin
 	releaseLease()
 	awaitServiceSignal(t, workerDone)
 
-	// Shutdown must neither acquire a lease nor classify a valid historical
-	// artifact as corrupt. Compare every durable table, including diagnostics.
 	require.Zero(t, shutdownRepo.claims)
 	require.Zero(t, shutdownRepo.problems)
 	require.Equal(t, before, reloadDatabaseState(t, f.db))
@@ -80,8 +72,6 @@ func TestWorkerShutdownDuringHistoricalArtifactReadPreservesPendingJob(t *testin
 	require.Zero(t, pending.Tasks[0].ProblemAttempts)
 	require.Empty(t, pending.Tasks[0].ProblemCode)
 
-	// Reopen the real SQLite catalog and start a fresh Run worker. No in-memory
-	// wake, cached historical snapshot, or new confirmation may be needed.
 	f.reopen(t)
 	observer := &observedApplyRepository{Repository: f.repo, applied: make(chan applyResult, 1)}
 	restarted, stopContext := f.service(t, observer)

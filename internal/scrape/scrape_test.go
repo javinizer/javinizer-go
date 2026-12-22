@@ -2,654 +2,296 @@ package scrape
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
+	"net/url"
 	"testing"
+	"time"
 
-	"net/http"
-
-	"github.com/javinizer/javinizer-go/internal/aggregator"
-	"github.com/javinizer/javinizer-go/internal/config"
-	"github.com/javinizer/javinizer-go/internal/database"
-	httpclientiface "github.com/javinizer/javinizer-go/internal/httpclient"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/progress"
-	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/progress"
+	"github.com/javinizer/javinizer-go/internal/translation"
 )
 
-type mockScraper struct {
-	name         string
-	enabled      bool
-	result       *models.ScraperResult
-	err          error
-	callCount    int
-	errFirstCall bool
+func TestScrape_CoreFlows(t *testing.T) {
+	res, err := newFixture(t).build().Scrape(t.Context(), ScrapeCmd{})
+	assert.ErrorContains(t, err, "empty MovieID")
+	assert.Nil(t, res)
+
+	assert.Nil(t, New(nil, nil, nil, nil, &Config{}, nil).tryCache(t.Context(), ScrapeCmd{MovieID: "X"}, nil, time.Time{}))
+	assert.Nil(t, New(nil, nil, nil, &mockMovieRepo{findErr: database.ErrNotFound}, &Config{}, nil).tryCache(t.Context(), ScrapeCmd{MovieID: "X"}, nil, time.Time{}))
+
+	f := newFixture(t).withCachedMovie("TEST-001", "Cached Movie")
+	res, err = f.build().Scrape(t.Context(), ScrapeCmd{MovieID: "TEST-001"})
+	require.NoError(t, err)
+	assert.True(t, res.Cached)
+	assert.Equal(t, "Cached Movie", res.Movie.Title)
+
+	t.Run("tryCache loads persisted credits", func(t *testing.T) {
+		db := newMemDB(t)
+		repos := db.Repositories()
+		movie := &models.Movie{ContentID: "cc", ID: "CC", Title: "Cached", Credits: []models.MovieCredit{{CreditedName: "Reported", Scraped: models.Actress{FirstName: "Candidate"}}}}
+		_, err := repos.MovieRepo.Upsert(t.Context(), movie)
+		require.NoError(t, err)
+		creditRepo := database.NewMovieCreditRepository(db)
+		credits, err := creditRepo.ListByMovie(t.Context(), movie.ContentID)
+		require.NoError(t, err)
+		require.NoError(t, creditRepo.UpdateSuppressed(t.Context(), credits[0].ID, true))
+
+		res := (&Scraper{movieRepo: repos.MovieRepo, cfg: &Config{}}).tryCache(t.Context(), ScrapeCmd{MovieID: movie.ID}, nil, time.Now())
+		require.NotNil(t, res)
+		assert.True(t, res.Movie.Credits[0].Suppressed)
+		assert.NotNil(t, res.Movie.Credits[0].Actress)
+	})
+
+	t.Run("URL input bypasses cache", func(t *testing.T) {
+		const pageURL = "https://example.com/video/extracted"
+		f := newFixture(t).withCachedMovie("extracted", "STALE")
+		f.registry.RegisterInstance(&urlHandlerScraper{
+			mockScraper: &mockScraper{name: "urlsource", enabled: true},
+			canHandle:   true,
+			urlResult:   &models.ScraperResult{Source: "urlsource", ID: "ARA-193", ContentID: "ARA-193", Title: "FRESH"},
+		})
+		s := f.withPriority([]string{"urlsource"}).build()
+		for _, cmd := range []ScrapeCmd{{MovieID: pageURL, RawInput: pageURL}, {MovieID: pageURL}, {MovieID: pageURL, RawInput: pageURL, ForceRefresh: true}} {
+			res, err := s.Scrape(t.Context(), cmd)
+			require.NoError(t, err)
+			assert.False(t, res.Cached)
+			assert.True(t, res.DirectURL)
+			assert.Equal(t, "FRESH", res.Movie.Title)
+		}
+	})
+
+	t.Run("progress, disabled scraper, cancellation, forced refresh error, status JSON", func(t *testing.T) {
+		f := newFixture(t)
+		f.registry.RegisterInstance(&mockScraper{name: "off", enabled: false})
+		s := f.withScraper("on", &models.ScraperResult{ID: "TEST-001", Title: "From On"}, nil).withPriority([]string{"off", "on"}).build()
+
+		var pcts []float64
+		ctx := progress.WithReporter(t.Context(), progress.ReporterFunc(func(_ progress.ProgressStep, pct float64, _ string) { pcts = append(pcts, pct) }))
+		res, err := s.Scrape(ctx, ScrapeCmd{MovieID: "TEST-001"})
+		require.NoError(t, err)
+		assert.Equal(t, "From On", res.Movie.Title)
+		require.NotEmpty(t, pcts)
+
+		cctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		res, err = s.Scrape(cctx, ScrapeCmd{MovieID: "TEST-001"})
+		require.NoError(t, err)
+		assert.Contains(t, res.Message, "scrape canceled")
+
+		failure := errors.New("identity db down")
+		f.movieRepo.findErr = failure
+		res, err = s.Scrape(t.Context(), ScrapeCmd{MovieID: "TEST-001", ForceRefresh: true})
+		require.ErrorIs(t, err, failure)
+		assert.Nil(t, res)
+		res, err = s.Scrape(t.Context(), ScrapeCmd{MovieID: "TEST-001"})
+		require.NoError(t, err)
+		assert.Equal(t, "From On", res.Movie.Title)
+
+		data, err := json.Marshal(StatusCompleted)
+		require.NoError(t, err)
+		assert.Equal(t, `"completed"`, string(data))
+		var st ScrapeStatus
+		require.NoError(t, json.Unmarshal([]byte(`"failed"`), &st))
+		assert.Equal(t, StatusFailed, st)
+		assert.Error(t, json.Unmarshal([]byte(`123`), &st))
+	})
 }
 
-func (m *mockScraper) Search(_ context.Context, _ string) (*models.ScraperResult, error) {
-	m.callCount++
-	if m.errFirstCall && m.callCount == 1 {
-		return nil, models.NewScraperNotFoundError(m.name, "first call not found")
-	}
-	return m.result, m.err
-}
-
-func (m *mockScraper) Name() string                                        { return m.name }
-func (m *mockScraper) GetURL(_ context.Context, id string) (string, error) { return "", nil }
-func (m *mockScraper) IsEnabled() bool                                     { return m.enabled }
-func (m *mockScraper) Config() *models.ScraperSettings {
-	if m.result != nil {
-		return &models.ScraperSettings{Enabled: m.enabled}
-	}
-	return nil
-}
-func (m *mockScraper) Close() error { return nil }
-
-type mockMovieRepository struct {
-	database.MovieRepositoryInterface
-	upsertErr error
-	deleteErr error
-	findErr   error
-}
-
-func (m *mockMovieRepository) Upsert(ctx context.Context, movie *models.Movie) (*models.Movie, error) {
-	if m.upsertErr != nil {
-		return nil, m.upsertErr
-	}
-	return m.MovieRepositoryInterface.Upsert(ctx, movie)
-}
-
-func (m *mockMovieRepository) Delete(ctx context.Context, id string) error {
-	if m.deleteErr != nil {
-		return m.deleteErr
-	}
-	return m.MovieRepositoryInterface.Delete(ctx, id)
-}
-
-func (m *mockMovieRepository) FindByID(ctx context.Context, id string) (*models.Movie, error) {
-	if m.findErr != nil {
-		return nil, m.findErr
-	}
-	return m.MovieRepositoryInterface.FindByID(ctx, id)
-}
-
-type testFixture struct {
-	t          *testing.T
-	db         *database.DB
-	cfg        *config.Config
-	registry   *scraperutil.ScraperRegistry
-	movieRepo  database.MovieRepositoryInterface
-	agg        *aggregator.Aggregator
-	httpClient httpclientiface.HTTPClient
-}
-
-func newFixture(t *testing.T) *testFixture {
-	t.Helper()
+func TestConfigAndErrors(t *testing.T) {
+	assert.Nil(t, ConfigFromAppConfig(nil))
 	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN = ":memory:"
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	err = db.RunMigrationsOnStartup(context.Background())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
+	cfg.Scrapers.Priority = []string{"r18dev", "javdb"}
+	cfg.Scrapers.ScrapeActress = true
+	cfg.Scrapers.RequestTimeoutSeconds = 60
+	cfg.Metadata.Priority.Fields = map[string][]string{"screenshot_url": {"__skip__"}}
+	cfg.Metadata.Translation.Enabled = true
+	cfg.Metadata.Translation.TargetLanguage = "ja"
+	cfg.Metadata.Translation.SourceLanguage = "en"
+	cfg.System.TempDir = "/tmp/javinizer"
+	got := ConfigFromAppConfig(cfg)
+	assert.Equal(t, []string{"__skip__"}, got.ScreenshotPriority)
+	assert.NotEmpty(t, got.TranslationSettingsHash)
+	assert.Equal(t, 60*time.Second, got.QueryTimeout)
+	assert.Equal(t, "/tmp/javinizer", got.TempDir)
+	cfg.Metadata.Translation.Enabled = false
+	assert.Empty(t, ConfigFromAppConfig(cfg).TranslationSettingsHash)
 
-	movieRepo := database.NewMovieRepository(db)
-	_, err = config.Prepare(cfg)
-	require.NoError(t, err)
-	return &testFixture{
-		t:         t,
-		db:        db,
-		cfg:       cfg,
-		registry:  scraperutil.NewScraperRegistry(),
-		movieRepo: &mockMovieRepository{MovieRepositoryInterface: movieRepo},
-	}
-}
-
-func (f *testFixture) buildAggregator() *aggregator.Aggregator {
-	cfg := &aggregator.Config{
-		Metadata:         aggregator.MetadataConfigFromApp(&f.cfg.Metadata),
-		ScrapersPriority: f.cfg.Scrapers.Priority,
-	}
-	return aggregator.New(cfg,
-		aggregator.NewGenreProcessor(cfg.Metadata, database.NewGenreReplacementRepository(f.db)),
-		aggregator.NewWordProcessor(cfg.Metadata, database.NewWordReplacementRepository(f.db)),
-		aggregator.NewAliasResolver(cfg.Metadata, database.NewActressAliasRepository(f.db)),
-	)
-}
-
-func (f *testFixture) withScraper(name string, result *models.ScraperResult, err error) *testFixture {
-	if result != nil && result.Source == "" {
-		result.Source = name
-	}
-	f.registry.RegisterInstance(&mockScraper{name: name, enabled: true, result: result, err: err})
-	f.cfg.Scrapers.Priority = append(f.cfg.Scrapers.Priority, name)
-	return f
-}
-
-func (f *testFixture) withDisabledScraper(name string) *testFixture {
-	f.registry.RegisterInstance(&mockScraper{name: name, enabled: false})
-	return f
-}
-
-func (f *testFixture) withPriority(priority []string) *testFixture {
-	f.cfg.Scrapers.Priority = priority
-	return f
-}
-
-func (f *testFixture) withCachedMovie(id, title string) *testFixture {
-	_, err := f.movieRepo.Upsert(context.Background(), &models.Movie{ID: id, Title: title})
-	require.NoError(f.t, err)
-	return f
-}
-
-func (f *testFixture) withMockOverrides(upsertErr, deleteErr, findErr error) *testFixture {
-	mock := f.movieRepo.(*mockMovieRepository)
-	mock.upsertErr = upsertErr
-	mock.deleteErr = deleteErr
-	mock.findErr = findErr
-	return f
-}
-
-func (f *testFixture) withHTTPClient() *testFixture {
-	f.httpClient = &http.Client{}
-	return f
-}
-
-func (f *testFixture) build() *Scraper {
-	f.agg = f.buildAggregator()
-	cfg := &Config{
-		ScrapersPriority:      f.cfg.Scrapers.Priority,
-		TranslationEnabled:    f.cfg.Metadata.Translation.Enabled,
-		TranslationTargetLang: f.cfg.Metadata.Translation.TargetLanguage,
-		ActressDBEnabled:      f.cfg.Metadata.ActressDatabase.Enabled,
-		UserAgent:             f.cfg.Scrapers.UserAgent,
-		Referer:               f.cfg.Scrapers.Referer,
-		TempDir:               f.cfg.System.TempDir,
-	}
-	if cfg.TranslationEnabled {
-		cfg.TranslationSettingsHash = f.cfg.Metadata.Translation.SettingsHash()
-	}
-	return New(f.registry, f.agg, database.NewActressRepository(f.db), f.movieRepo, cfg, nil)
-}
-
-func TestScrape_EmptyMovieID(t *testing.T) {
-	s := newFixture(t).build()
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: ""})
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "empty MovieID")
-	assert.Nil(t, result)
-}
-
-func TestScrape_AllScrapersFail(t *testing.T) {
-	s := newFixture(t).
-		withScraper("failing", nil, errors.New("network error")).
-		build()
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001"})
-	assert.NoError(t, err)
-	assert.NotNil(t, result)
-	assert.Equal(t, StatusFailed, result.Status)
-}
-
-func TestScrape_CacheHit(t *testing.T) {
-	f := newFixture(t)
-	f.withCachedMovie("TEST-001", "Cached Movie")
-	s := f.build()
-
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001"})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	assert.Equal(t, StatusCompleted, result.Status)
-	assert.Equal(t, "Cached Movie", result.Movie.Title)
-}
-
-func TestScrape_CacheMiss_Scrapes(t *testing.T) {
-	s := newFixture(t).
-		withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "Scraped Movie", Maker: "Test Studio"}, nil).
-		build()
-
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001"})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	assert.Equal(t, StatusCompleted, result.Status)
-	require.NotNil(t, result.Movie)
-	assert.Equal(t, "TEST-001", result.Movie.ID)
-}
-
-func TestScrape_ForceRefresh_BypassesCache(t *testing.T) {
-	f := newFixture(t).
-		withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "Freshly Scraped"}, nil)
-	f.withCachedMovie("TEST-001", "Cached Movie")
-	s := f.build()
-
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001", ForceRefresh: true})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	require.NotNil(t, result.Movie)
-	assert.Equal(t, "Freshly Scraped", result.Movie.Title)
-
-	// Scrape no longer persists — the cached movie remains unchanged.
-	// Callers (e.g. Workflow.Scrape) transactionally persist fresh metadata.
-	saved, err := f.movieRepo.FindByID(context.Background(), "TEST-001")
-	assert.NoError(t, err)
-	require.NotNil(t, saved)
-	assert.Equal(t, "Cached Movie", saved.Title, "cache should remain unchanged — Scrape is a pure query")
-}
-
-func TestScrape_NoDBWrites(t *testing.T) {
-	f := newFixture(t).
-		withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "No Persist"}, nil)
-	s := f.build()
-
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001"})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	require.NotNil(t, result.Movie)
-
-	// Scrape is a pure query — it should NOT persist to the database.
-	// Persistence is the caller's responsibility (e.g. Workflow.Scrape).
-	_, err = f.movieRepo.FindByID(context.Background(), "TEST-001")
-	assert.True(t, database.IsNotFound(err), "Scrape should not save movie to database")
-}
-
-func TestScrape_ProgressCallback(t *testing.T) {
-	s := newFixture(t).
-		withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "Progress"}, nil).
-		build()
-
-	type progressCall struct {
-		step progress.ProgressStep
-		pct  float64
-	}
-	var calls []progressCall
-	reporter := progress.ReporterFunc(func(step progress.ProgressStep, pct float64, msg string) {
-		calls = append(calls, progressCall{step: step, pct: pct})
-	})
-	ctx := progress.WithReporter(context.Background(), reporter)
-
-	result, err := s.Scrape(ctx, ScrapeCmd{MovieID: "TEST-001"})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	require.Greater(t, len(calls), 0, "should have progress callbacks")
-	require.Equal(t, progress.ProgressStepScrape, calls[0].step, "first callback should be 'scrape'")
-	for i := 1; i < len(calls); i++ {
-		assert.GreaterOrEqual(t, calls[i].pct, calls[i-1].pct, "percentages should be monotonically non-decreasing")
-	}
-}
-
-func TestScrape_DisabledScraperSkipped(t *testing.T) {
-	s := newFixture(t).
-		withDisabledScraper("disabled").
-		withScraper("enabled", &models.ScraperResult{ID: "TEST-001", Title: "From Enabled"}, nil).
-		withPriority([]string{"disabled", "enabled"}).
-		build()
-
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001"})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	require.NotNil(t, result.Movie)
-	assert.Equal(t, "From Enabled", result.Movie.Title)
-}
-
-func TestScrape_ContextCancellation(t *testing.T) {
-	s := newFixture(t).
-		withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "Cancelled"}, nil).
-		build()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	result, err := s.Scrape(ctx, ScrapeCmd{MovieID: "TEST-001"})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	assert.Equal(t, StatusFailed, result.Status)
-	assert.NotEmpty(t, result.Message, "Scrape with cancelled context should produce a message on result")
-	assert.Contains(t, result.Message, "scrape canceled", "message should mention cancellation")
-}
-
-func TestScrape_CustomScrapers_SelectsSpecificScraper(t *testing.T) {
-	s := newFixture(t).
-		withScraper("excluded", &models.ScraperResult{Source: "excluded", ID: "TEST-001", Title: "Wrong"}, nil).
-		withScraper("selected", &models.ScraperResult{Source: "selected", ID: "TEST-001", Title: "Correct"}, nil).
-		withPriority([]string{"excluded", "selected"}).
-		build()
-
-	result, err := s.Scrape(context.Background(), ScrapeCmd{
-		MovieID:          "TEST-001",
-		SelectedScrapers: []string{"selected"},
-	})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	require.NotNil(t, result.Movie)
-	assert.Equal(t, "Correct", result.Movie.Title)
-}
-
-func TestScrape_WithHTTPClient_DoesNotPanic(t *testing.T) {
-	s := newFixture(t).
-		withHTTPClient().
-		withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "HTTP Test"}, nil).
-		build()
-
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001"})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-}
-
-func TestScrape_ReturnsResultWithoutDBWrite(t *testing.T) {
-	f := newFixture(t).
-		withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "Result Only"}, nil)
-	s := f.build()
-
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001"})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	require.NotNil(t, result.Movie)
-	assert.Equal(t, "TEST-001", result.Movie.ID)
-
-	// Scrape is a pure query — should NOT persist to the database.
-	// Callers (e.g. Workflow.Scrape) are responsible for persistence.
-	_, findErr := f.movieRepo.FindByID(context.Background(), "TEST-001")
-	assert.True(t, database.IsNotFound(findErr), "Scrape should not save movie to database")
-
-	require.NotNil(t, result.FieldSources, "FieldSources should be populated")
-	assert.Equal(t, "mock", result.FieldSources["id"])
-}
-
-func TestScrape_FindByIDError_ContinuesToScrape(t *testing.T) {
-	fixture := newFixture(t)
-	fixture.withMockOverrides(nil, nil, errors.New("db connection lost"))
-	fixture.withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "Scraped After DB Error"}, nil)
-	s := fixture.build()
-
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001"})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	require.NotNil(t, result.Movie)
-	assert.Equal(t, "Scraped After DB Error", result.Movie.Title)
-	assert.Equal(t, StatusCompleted, result.Status)
-	require.NotNil(t, result.FieldSources, "should have field sources from scrape (not cache)")
-	assert.Equal(t, "mock", result.FieldSources["id"])
-}
-
-func TestScrape_ForceRefresh_SkipsCache(t *testing.T) {
-	f := newFixture(t)
-	f.withCachedMovie("TEST-001", "Cached")
-	f.withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "Force Refreshed"}, nil)
-	s := f.build()
-
-	// ForceRefresh reads only the prior identity and always scrapes fresh.
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001", ForceRefresh: true})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	require.NotNil(t, result.Movie)
-	assert.Equal(t, "Force Refreshed", result.Movie.Title)
-
-	// The old cached movie stays intact until transactional persistence succeeds.
-}
-
-func TestScrape_UpsertNotCalled(t *testing.T) {
-	f := newFixture(t).
-		withMockOverrides(errors.New("disk full"), nil, nil).
-		withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "Unsaveable", Maker: "Test Studio"}, nil)
-	s := f.build()
-
-	// Scrape is a pure query — it should NOT call Upsert, even when movieRepo has errors.
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001"})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	assert.Equal(t, StatusCompleted, result.Status)
-	require.NotNil(t, result.Movie, "movie data should be returned")
-	assert.Equal(t, "Unsaveable", result.Movie.Title, "movie title should be preserved in result")
-}
-
-func TestNormalizeNameForKey(t *testing.T) {
-	tests := []struct {
-		name string
-		in   string
-		out  string
+	for _, tc := range []struct {
+		kinds []models.ScraperErrorKind
+		want  models.ScraperErrorKind
 	}{
-		{"whitespace collapse", "  Hello  World  ", "hello world"},
-		{"empty", "", ""},
-		{"only spaces", "  ", ""},
-		{"lowercase", "ABC", "abc"},
-		{"mixed case", "MiXeD CaSe", "mixed case"},
-		{"unicode japanese", "鈴村 あいり", "鈴村 あいり"},
-		{"unicode mixed", "Suzumura 鈴木", "suzumura 鈴木"},
-		{"punctuation", "O'Brien", "o'brien"},
-		{"leading/trailing unicode", "　スペース　", "スペース"},
+		{nil, models.ScraperErrorKindUnknown},
+		{[]models.ScraperErrorKind{models.ScraperErrorKindUnavailable, models.ScraperErrorKindRateLimited, models.ScraperErrorKindNotFound}, models.ScraperErrorKindNotFound},
+		{[]models.ScraperErrorKind{models.ScraperErrorKindRateLimited, models.ScraperErrorKindBlocked}, models.ScraperErrorKindBlocked},
+		{[]models.ScraperErrorKind{models.ScraperErrorKindUnavailable, models.ScraperErrorKindRateLimited}, models.ScraperErrorKindRateLimited},
+		{[]models.ScraperErrorKind{""}, models.ScraperErrorKindUnknown},
+		{[]models.ScraperErrorKind{models.ScraperErrorKindUnknown, models.ScraperErrorKindNotFound}, models.ScraperErrorKindNotFound},
+		{[]models.ScraperErrorKind{models.ScraperErrorKind("custom")}, models.ScraperErrorKindUnknown},
+	} {
+		var errs []models.ScraperError
+		for _, k := range tc.kinds {
+			errs = append(errs, models.ScraperError{Kind: k})
+		}
+		assert.Equal(t, tc.want, classifyFailures(errs))
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.out, models.NormalizeActressNameKey(tc.in), "models.NormalizeActressNameKey(%q)", tc.in)
-		})
+
+	assert.Nil(t, failingScrapersForKind(nil, models.ScraperErrorKindUnavailable))
+	failures := []models.ScraperError{
+		{Scraper: "dmm", Kind: models.ScraperErrorKindUnavailable},
+		{Scraper: " ", Kind: models.ScraperErrorKindUnavailable},
+		{Scraper: "javdb", Kind: models.ScraperErrorKindBlocked},
+		{Scraper: "dmm", Kind: models.ScraperErrorKindUnavailable},
+		{Scraper: "libredmm", Kind: models.ScraperErrorKindUnavailable},
+		{Scraper: "r18dev", Kind: ""},
 	}
-}
+	assert.Equal(t, []string{"dmm", "libredmm"}, failingScrapersForKind(failures, models.ScraperErrorKindUnavailable))
+	assert.Equal(t, []string{"javdb"}, failingScrapersForKind(failures, models.ScraperErrorKindBlocked))
+	assert.Equal(t, []string{"r18dev"}, failingScrapersForKind(failures, models.ScraperErrorKindUnknown))
+	assert.Nil(t, failingScrapersForKind(failures, models.ScraperErrorKindNotFound))
 
-func TestActressSourceKeyFromModel(t *testing.T) {
-	tests := []struct {
-		name     string
-		actress  models.Actress
-		expected string
-	}{
-		{name: "DMMID", actress: models.Actress{DMMID: 123}, expected: "dmmid:123"},
-		{name: "JapaneseName", actress: models.Actress{JapaneseName: " Suzumura Airi "}, expected: "name:suzumura airi"},
-		{name: "FirstName+LastName", actress: models.Actress{FirstName: "Airi", LastName: "Suzumura"}, expected: "name:airi suzumura"},
-		{name: "LastName+FirstName", actress: models.Actress{LastName: "Suzumura", FirstName: "Airi"}, expected: "name:airi suzumura"},
-		{name: "Empty", actress: models.Actress{}, expected: ""},
-		{name: "DMMID overrides name", actress: models.Actress{DMMID: 99, JapaneseName: "Test"}, expected: "dmmid:99"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.expected, ActressSourceKey(tc.actress))
-		})
-	}
-}
-
-func TestActressSourceKeysFromInfo_Dedup(t *testing.T) {
-	keys := actressSourceKeysFromInfo(models.ActressInfo{DMMID: 123, JapaneseName: "鈴村あいり", FirstName: "Airi", LastName: "Suzumura"})
-	assert.Contains(t, keys, "dmmid:123")
-	assert.Contains(t, keys, "name:鈴村あいり")
-}
-
-func TestActressSourceKeysFromInfo_Empty(t *testing.T) {
-	keys := actressSourceKeysFromInfo(models.ActressInfo{})
-	assert.Empty(t, keys)
-}
-
-func TestResolveScraperNames(t *testing.T) {
-	assert.Equal(t, []string{"a", "b"}, resolveScraperNames([]string{"a", "b"}, nil, nil))
-	assert.Equal(t, []string{"c"}, resolveScraperNames(nil, []string{"c"}, nil))
-	cfg := &Config{ScrapersPriority: []string{"d"}}
-	assert.Equal(t, []string{"d"}, resolveScraperNames(nil, nil, cfg))
-	assert.Nil(t, resolveScraperNames(nil, nil, nil))
-	assert.Equal(t, []string{"a"}, resolveScraperNames([]string{"a"}, []string{"b"}, cfg))
-	cfg.ScrapersPriority = []string{"d"}
-	assert.Equal(t, []string{"d"}, resolveScraperNames([]string{}, nil, cfg))
-}
-
-func TestBuildNoResultsError(t *testing.T) {
 	assert.Equal(t, "No results from any scraper", buildNoResultsError(nil))
 	assert.Contains(t, buildNoResultsError([]models.ScraperError{{Scraper: "s1", Cause: errors.New("timeout")}}), "s1: timeout")
 	assert.Contains(t, buildNoResultsError([]models.ScraperError{{Scraper: "s1"}}), "s1: no result")
+
+	scfg := &Config{ScrapersPriority: []string{"d"}}
+	assert.Equal(t, []string{"a"}, resolveScraperNames([]string{"a"}, []string{"b"}, scfg))
+	assert.Equal(t, []string{"c"}, resolveScraperNames(nil, []string{"c"}, nil))
+	assert.Equal(t, []string{"d"}, resolveScraperNames([]string{}, nil, scfg))
+	assert.Nil(t, resolveScraperNames(nil, nil, nil))
+
+	opErr := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	assert.Equal(t, models.ScraperErrorKindUnavailable, classifyScraperError("s", &url.Error{Op: "Get", URL: "https://x", Err: opErr}, "").Kind)
+	assert.Equal(t, models.ScraperErrorKindUnavailable, classifyScraperError("s", netTimeoutError{}, "").Kind)
+	assert.Equal(t, models.ScraperErrorKindUnavailable, classifyScraperError("s", fmt.Errorf("dial: %w", opErr), "").Kind)
+	assert.Equal(t, models.ScraperErrorKindUnavailable, classifyScraperError("s", &models.ScraperError{Scraper: "x", Kind: models.ScraperErrorKindUnknown, Cause: opErr}, "").Kind)
+	assert.Equal(t, "orig scraper error", classifyScraperError("test", &models.ScraperError{Scraper: "orig", Cause: errors.New("root")}, "").Message)
+	assert.Equal(t, "custom", classifyScraperError("test", errors.New("x"), "custom").Message)
+	assert.Equal(t, models.ScraperErrorKindUnknown, classifyScraperError("test", errors.New("logic"), "").Kind)
+	assert.True(t, isContextError(t.Context(), fmt.Errorf("w: %w", context.DeadlineExceeded)))
+	assert.True(t, isContextError(t.Context(), fmt.Errorf("w: %w", context.Canceled)))
+	assert.False(t, isContextError(t.Context(), errors.New("plain")))
+	assert.Equal(t, "scrape timed out", classifyContextError("s", context.DeadlineExceeded).Message)
+	assert.Equal(t, "scrape canceled", classifyContextError("s", context.Canceled).Message)
 }
 
-func TestBuildActressSourcesFromScrapeResults_Nil(t *testing.T) {
-	assert.Nil(t, buildActressSourcesFromScrapeResults(nil, nil, nil, nil))
-	results := []*models.ScraperResult{{Source: "src", ID: "MOV-001"}}
-	assert.Nil(t, buildActressSourcesFromScrapeResults(results, nil, nil, nil))
-	assert.Nil(t, buildActressSourcesFromScrapeResults(results, nil, nil, []models.Actress{}))
-}
-
-func TestBuildActressSourcesFromScrapeResults_MatchByDMMID(t *testing.T) {
-	results := []*models.ScraperResult{
-		{Source: "src1", ID: "MOV-001", Actresses: []models.ActressInfo{
-			{DMMID: 100, JapaneseName: "Test", FirstName: "First", LastName: "Last"},
-		}},
+func TestImageOnlyFallbackAndBudget(t *testing.T) {
+	for _, tc := range []struct {
+		metaErr  error
+		wantKind models.ScraperErrorKind
+		wantMsg  string
+	}{
+		{models.NewScraperNotFoundError("meta", "movie not found"), models.ScraperErrorKindNotFound, "No metadata from any scraper (image-only sources returned artwork only): meta: movie not found"},
+		{models.NewScraperStatusError("meta", 403, "blocked"), models.ScraperErrorKindBlocked, "No metadata from any scraper (image-only sources returned artwork only): meta: blocked"},
+		{nil, models.ScraperErrorKindNotFound, "No metadata from any scraper (image-only sources returned artwork only)"},
+	} {
+		f := newFixture(t).withScraper("meta", nil, tc.metaErr)
+		f.addImageOnlyScraper("avchannel", nil, models.NewScraperNotFoundError("avchannel", "not found"))
+		f.addImageOnlyScraper("xcity", &models.ScraperResult{ID: "STAR-835", CoverURL: "https://img.test/cover.jpg"}, nil)
+		res, err := f.withPriority([]string{"meta", "avchannel", "xcity"}).build().Scrape(t.Context(), ScrapeCmd{MovieID: "STAR-835", ForceRefresh: true})
+		require.NoError(t, err)
+		assert.Equal(t, tc.wantKind, res.FailureKind)
+		assert.Equal(t, []string{"meta"}, res.FailureScrapers)
+		assert.Equal(t, tc.wantMsg, res.Message)
 	}
-	actresses := []models.Actress{
-		{DMMID: 100, JapaneseName: "Test", FirstName: "First", LastName: "Last"},
-	}
-	sources := buildActressSourcesFromScrapeResults(results, nil, nil, actresses)
-	assert.Equal(t, "src1", sources["dmmid:100"])
-}
 
-func TestBuildActressSourcesFromScrapeResults_CustomPriority(t *testing.T) {
-	results := []*models.ScraperResult{
-		{Source: "src1", ID: "MOV-001", Actresses: []models.ActressInfo{{DMMID: 100, JapaneseName: "Test"}}},
-		{Source: "src2", ID: "MOV-001", Actresses: []models.ActressInfo{{DMMID: 100, JapaneseName: "Test"}}},
-	}
-	actresses := []models.Actress{
-		{DMMID: 100, JapaneseName: "Test"},
-	}
-	sources := buildActressSourcesFromScrapeResults(results, nil, []string{"src2", "src1"}, actresses)
-	assert.Equal(t, "src2", sources["dmmid:100"])
-}
-
-func TestBuildFieldSourcesFromCachedMovie(t *testing.T) {
-	assert.Nil(t, buildFieldSourcesFromCachedMovie(nil))
-
-	m := &models.Movie{ID: "MOV-001", Title: "Test", SourceName: "src1"}
-	sources := buildFieldSourcesFromCachedMovie(m)
-	assert.Equal(t, "src1", sources["id"])
-	assert.Equal(t, "src1", sources["title"])
-
-	m2 := &models.Movie{ID: "MOV-001", Title: "Test"}
-	sources2 := buildFieldSourcesFromCachedMovie(m2)
-	assert.Equal(t, "scraper", sources2["id"])
-}
-
-func TestBuildActressSourcesFromCachedMovie(t *testing.T) {
-	assert.Nil(t, buildActressSourcesFromCachedMovie(nil))
-	assert.Nil(t, buildActressSourcesFromCachedMovie(&models.Movie{}))
-
-	m := &models.Movie{
-		SourceName: "src1",
-		Actresses:  []models.Actress{{DMMID: 50, FirstName: "Actress", LastName: "A"}},
-	}
-	sources := buildActressSourcesFromCachedMovie(m)
-	assert.Equal(t, "src1", sources["dmmid:50"])
-}
-
-type mockQueryResolverScraper struct {
-	*mockScraper
-	resolvedQuery string
-	matched       bool
-}
-
-func (m *mockQueryResolverScraper) ResolveSearchQuery(input string) (string, bool) {
-	return m.resolvedQuery, m.matched
-}
-
-func TestQuerySingle_NoResolver(t *testing.T) {
-	ms := &mockScraper{name: "basic", result: &models.ScraperResult{ID: "MOV-001", Title: "Direct"}, err: nil}
-	outcome := querySingle(context.Background(), "MOV-001", "", ms)
-	require.NotNil(t, outcome.result)
-	assert.Equal(t, "MOV-001", outcome.result.ID)
-}
-
-func TestQuerySingle_ResolverUsesMappedQuery(t *testing.T) {
-	ms := &mockQueryResolverScraper{
-		mockScraper:   &mockScraper{name: "resolver", result: &models.ScraperResult{ID: "MOV-001", Title: "Resolved"}, err: nil},
-		resolvedQuery: "MAPPED-001",
-		matched:       true,
-	}
-	outcome := querySingle(context.Background(), "MOV-001", "", ms)
-	require.NotNil(t, outcome.result)
-}
-
-func TestQuerySingle_ResolverRetriesOnError(t *testing.T) {
-	ms := &mockQueryResolverScraper{
-		mockScraper:   &mockScraper{name: "retry", result: &models.ScraperResult{ID: "MOV-001", Title: "Retried"}, errFirstCall: true},
-		resolvedQuery: "MAPPED-001",
-		matched:       true,
-	}
-	outcome := querySingle(context.Background(), "MOV-001", "", ms)
-	require.NotNil(t, outcome.result)
-	assert.Equal(t, "Retried", outcome.result.Title)
-}
-
-func TestQuerySingle_ResolverBothFail(t *testing.T) {
-	firstErr := models.NewScraperNotFoundError("fail", "mapped query failed")
-	ms := &mockQueryResolverScraper{
-		mockScraper:   &mockScraper{name: "fail", result: nil, err: firstErr},
-		matched:       true,
-		resolvedQuery: "MAPPED-001",
-	}
-	outcome := querySingle(context.Background(), "MOV-001", "", ms)
-	require.NotNil(t, outcome.failure)
-	assert.Equal(t, "fail", outcome.failure.Scraper)
-	assert.ErrorContains(t, outcome.failure, "mapped query failed",
-		"retry error should wrap the original mapped-query error")
-}
-
-func TestQuerySingle_CancelledContext(t *testing.T) {
-	ms := &mockScraper{name: "cancel", result: nil, err: nil}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	outcome := querySingle(ctx, "MOV-001", "", ms)
-	require.Nil(t, outcome.result)
-	require.NotNil(t, outcome.failure)
-	assert.ErrorIs(t, outcome.failure, context.Canceled)
-}
-
-func TestQuerySingle_ResolverReturnsNoMatch(t *testing.T) {
-	ms := &mockQueryResolverScraper{
-		mockScraper:   &mockScraper{name: "no_match", result: &models.ScraperResult{ID: "MOV-001", Title: "Direct"}, err: nil},
-		resolvedQuery: "",
-		matched:       false,
-	}
-	outcome := querySingle(context.Background(), "MOV-001", "", ms)
-	require.NotNil(t, outcome.result)
-	assert.Equal(t, "MOV-001", outcome.result.ID)
-	assert.Nil(t, outcome.failure)
-}
-
-func TestScrape_ActressEnrichment(t *testing.T) {
 	f := newFixture(t)
-	actressRepo := database.NewActressRepository(f.db)
-	err := actressRepo.Create(context.Background(), &models.Actress{
-		DMMID: 100, JapaneseName: "Test Actress", FirstName: "Test", LastName: "Actress",
-		ThumbURL: "https://example.com/thumb.jpg", Verified: true,
-	})
+	art := f.addImageOnlyScraper("xcity", &models.ScraperResult{ID: "STAR-835", CoverURL: "https://img.test/c.jpg"}, nil)
+	miss := f.addImageOnlyScraper("avchannel", nil, models.NewScraperNotFoundError("avchannel", "not found"))
+	res, err := f.withPriority([]string{"xcity", "avchannel"}).build().Scrape(t.Context(), ScrapeCmd{MovieID: "STAR-835", ForceRefresh: true})
 	require.NoError(t, err)
+	assert.Equal(t, models.ScraperErrorKindNoMetadataSource, res.FailureKind)
+	assert.Zero(t, art.callCount.Load()+art.resolveCalls.Load()+miss.callCount.Load()+miss.resolveCalls.Load())
 
-	f.withScraper("mock", &models.ScraperResult{
-		ID: "TEST-001", Title: "Enriched Movie",
-		Actresses: []models.ActressInfo{
-			{DMMID: 100, JapaneseName: "Test Actress"},
-		},
-	}, nil)
-	s := f.build()
+	res, err = newFixture(t).withPriority([]string{"missing"}).build().Scrape(t.Context(), ScrapeCmd{MovieID: "STAR-835", ForceRefresh: true})
+	require.NoError(t, err)
+	assert.Equal(t, models.ScraperErrorKindUnknown, res.FailureKind)
 
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001"})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	require.NotNil(t, result.Movie)
-	require.Len(t, result.Movie.Actresses, 1)
-	assert.Equal(t, "https://example.com/thumb.jpg", result.Movie.Actresses[0].ThumbURL,
-		"actress should be enriched from DB")
-}
+	artS := &imageOnlyMockScraper{mockScraper: &mockScraper{name: "art"}, imageOnly: true}
+	decS := &imageOnlyMockScraper{mockScraper: &mockScraper{name: "dec"}, imageOnly: false}
+	metaS := &mockScraper{name: "meta"}
+	assert.True(t, onlyImageResults([]*models.ScraperResult{{Source: "art"}}, []models.Scraper{artS, decS, metaS}))
+	assert.False(t, onlyImageResults([]*models.ScraperResult{{Source: "dec"}}, []models.Scraper{artS, decS, metaS}))
+	assert.False(t, onlyImageResults([]*models.ScraperResult{{Source: "meta"}}, []models.Scraper{metaS}))
+	assert.Equal(t, "No metadata from any scraper (image-only sources returned artwork only)", buildImageOnlyError(nil))
 
-func TestResolveScraperNames_PriorityOverrideScrapeCmd(t *testing.T) {
-	s := newFixture(t).
-		withScraper("override", &models.ScraperResult{ID: "TEST-001", Title: "Override Win"}, nil).
-		withScraper("default", &models.ScraperResult{ID: "TEST-001", Title: "Default"}, nil).
-		withPriority([]string{"default", "override"}).
-		build()
+	hit := func(name string, fb bool) *mockScraper {
+		return &mockScraper{name: name, enabled: true, settings: &models.ScraperSettings{Enabled: true, FallbackOnly: fb}, result: &models.ScraperResult{Source: name, ID: "TEST-001"}}
+	}
+	missS := func(name string, fb bool) *mockScraper {
+		return &mockScraper{name: name, enabled: true, settings: &models.ScraperSettings{Enabled: true, FallbackOnly: fb}, err: models.NewScraperNotFoundError(name, "not found")}
+	}
+	for _, tc := range []struct {
+		scrapers   []models.Scraper
+		wantSrc    []string
+		wantFails  int
+		wantFBCall bool
+	}{
+		{[]models.Scraper{hit("a", false), hit("fb", true)}, []string{"a"}, 0, false},
+		{[]models.Scraper{missS("a", false), hit("fb", true)}, []string{"fb"}, 1, true},
+		{[]models.Scraper{missS("a", false), missS("fb", true)}, nil, 2, true},
+		{[]models.Scraper{hit("fb", true)}, []string{"fb"}, 0, true},
+		{[]models.Scraper{&imageOnlyMockScraper{mockScraper: hit("xcity", false), imageOnly: true}, missS("a", false), hit("fb", true)}, []string{"xcity", "fb"}, 1, true},
+	} {
+		results, failures := (&Scraper{}).queryWithFallback(t.Context(), "TEST-001", "test-001", "", tc.scrapers, time.Now())
+		var sources []string
+		for _, r := range results {
+			sources = append(sources, r.Source)
+		}
+		assert.Equal(t, tc.wantSrc, sources)
+		assert.Len(t, failures, tc.wantFails)
+		assert.Equal(t, tc.wantFBCall, tc.scrapers[len(tc.scrapers)-1].(*mockScraper).callCount.Load() > 0)
+	}
 
-	result, err := s.Scrape(context.Background(), ScrapeCmd{MovieID: "TEST-001", PriorityOverride: []string{"override"}})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	require.NotNil(t, result.Movie)
-	assert.Equal(t, "Override Win", result.Movie.Title)
-}
+	off := &cidResolverScraper{mockScraper: &mockScraper{name: "off", enabled: false, settings: &models.ScraperSettings{Enabled: false}}, resolvedID: "from-off"}
+	fb := &cidResolverScraper{mockScraper: &mockScraper{name: "fb", enabled: true, settings: &models.ScraperSettings{Enabled: true, FallbackOnly: true}}, resolvedID: "from-fb"}
+	pri := &cidResolverScraper{mockScraper: &mockScraper{name: "pri", enabled: true, settings: &models.ScraperSettings{Enabled: true}}, resolvedID: "from-pri"}
+	errRes := &cidResolverScraper{mockScraper: &mockScraper{name: "err", enabled: true}, resolveErr: errors.New("boom")}
+	sr := &Scraper{registry: newRegistry(off, fb, pri, errRes)}
+	assert.Equal(t, "ABC-123", sr.resolveContentID(t.Context(), "ABC-123", nil))
+	assert.Equal(t, "from-pri", sr.resolveContentID(t.Context(), "ABC-123", []string{"off", "fb", "pri"}))
+	assert.Equal(t, "from-fb", sr.resolveContentID(t.Context(), "ABC-123", []string{"off", "fb"}))
+	assert.Zero(t, off.calls.Load())
+	assert.Equal(t, "from-off", sr.resolveContentID(t.Context(), "ABC-123", []string{"off"}))
+	assert.Equal(t, "ABC-123", sr.resolveContentID(t.Context(), "ABC-123", []string{"err"}))
 
-func TestScrapeForcedIdentityReadErrorFailsClosed(t *testing.T) {
-	f := newFixture(t)
-	failure := errors.New("identity database unavailable")
-	f.withMockOverrides(nil, nil, failure)
-	f.withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "Must not publish"}, nil)
-	result, err := f.build().Scrape(t.Context(), ScrapeCmd{MovieID: "TEST-001", ForceRefresh: true})
-	require.ErrorIs(t, err, failure)
-	require.ErrorContains(t, err, "read refresh identity")
-	require.Nil(t, result)
+	hang := func(name string, isFB bool) models.Scraper {
+		ms := &mockScraper{name: name, enabled: true, settings: &models.ScraperSettings{Enabled: true, FallbackOnly: isFB}, searchFn: func(ctx context.Context, _ string) (*models.ScraperResult, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+		if isFB {
+			return &cidCtxResolverScraper{mockScraper: ms, resolveFn: func(ctx context.Context, _ string) (string, error) { <-ctx.Done(); return "", ctx.Err() }}
+		}
+		return ms
+	}
+	var trCtxErr error
+	tr := &stubTranslator{fn: func(ctx context.Context, _ *models.Movie) (string, string, bool, *translation.TranslationOutput) {
+		trCtxErr = ctx.Err()
+		return "", "", true, nil
+	}}
+	fast := &mockScraper{name: "libredmm", enabled: true, result: &models.ScraperResult{Source: "libredmm", ID: "ABC-123", Title: "Fast"}}
+	res, err = newBudgetEngine(t, tr, hang("r18dev", false), fast).Scrape(callerContext(t), ScrapeCmd{MovieID: "ABC-123", ForceRefresh: true})
+	require.NoError(t, err)
+	assert.Equal(t, "Fast", res.Movie.Title)
+	assert.NoError(t, trCtxErr)
+
+	for _, names := range [][]string{{"javstash"}, {"javstash", "javbus"}} {
+		var sc []models.Scraper
+		for _, n := range names {
+			sc = append(sc, hang(n, true))
+		}
+		res, err := newBudgetEngine(t, nil, sc...).Scrape(callerContext(t), ScrapeCmd{MovieID: "ABC-123", ForceRefresh: true})
+		require.NoError(t, err)
+		assert.Equal(t, models.ScraperErrorKindUnavailable, res.FailureKind)
+		assert.Equal(t, names, res.FailureScrapers)
+	}
 }

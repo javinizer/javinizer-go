@@ -9,9 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A rejected output list must release every file it opened, not merely avoid
-// publishing the new logger. Inspect actual descriptors because Linux permits
-// renaming and unlinking open files.
 func TestRejectedOutputListReleasesAllFileDescriptors(t *testing.T) {
 	if _, err := os.ReadDir("/proc/self/fd"); os.IsNotExist(err) || os.IsPermission(err) {
 		t.Skipf("descriptor inspection requires accessible procfs: %v", err)
@@ -44,7 +41,7 @@ func TestRejectedOutputListReleasesAllFileDescriptors(t *testing.T) {
 					for _, entry := range entries {
 						fdInfo, err := os.Stat(filepath.Join("/proc/self/fd", entry.Name()))
 						if os.IsNotExist(err) {
-							continue // ReadDir's own descriptor is already closed.
+							continue
 						}
 						require.NoError(t, err)
 						require.False(t, os.SameFile(fileInfo, fdInfo), "failed setup leaked %s via descriptor %s", path, entry.Name())

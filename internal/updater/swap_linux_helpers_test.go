@@ -41,8 +41,6 @@ func TestRenderLinuxHelperScript(t *testing.T) {
 				}
 			}
 
-			// The wait loop must be capped, and on timeout must exit (not break
-			// and proceed to swap a still-running app's bundle).
 			if !strings.Contains(script, "150") {
 				t.Errorf("script missing wait-loop iteration cap\n--- script ---\n%s", script)
 			}
@@ -50,7 +48,6 @@ func TestRenderLinuxHelperScript(t *testing.T) {
 				t.Errorf("script must exit on wait-loop timeout (not break and proceed)\n--- script ---\n%s", script)
 			}
 
-			// preserveExtract toggles the APPIMAGE_EXTRACT_AND_RUN export line.
 			hasExport := strings.Contains(script, "APPIMAGE_EXTRACT_AND_RUN")
 			if c.preserveExtract && !hasExport {
 				t.Errorf("preserveExtract=true but script lacks APPIMAGE_EXTRACT_AND_RUN export\n--- script ---\n%s", script)
@@ -59,7 +56,6 @@ func TestRenderLinuxHelperScript(t *testing.T) {
 				t.Errorf("preserveExtract=false but script contains APPIMAGE_EXTRACT_AND_RUN export\n--- script ---\n%s", script)
 			}
 
-			// Ordering: wait -> mv -> chmod -> (optional export) -> nohup relaunch.
 			idxKill := strings.Index(script, "kill -0")
 			idxMv := strings.Index(script, "mv -f")
 			idxChmod := strings.Index(script, "chmod +x")
@@ -68,7 +64,6 @@ func TestRenderLinuxHelperScript(t *testing.T) {
 				t.Errorf("unexpected ordering: kill=%d mv=%d chmod=%d nohup=%d\n--- script ---\n%s", idxKill, idxMv, idxChmod, idxNohup, script)
 			}
 
-			// The relaunch must detach (background) and not block the helper.
 			if !strings.Contains(script, "&\n") && !strings.HasSuffix(strings.TrimSpace(script), "&") {
 				t.Errorf("relaunch is not backgrounded\n--- script ---\n%s", script)
 			}
@@ -87,8 +82,6 @@ func TestResolveAppImageTarget(t *testing.T) {
 		return p
 	}
 
-	// t.TempDir() may live under a symlinked path (e.g. /var -> /private/var),
-	// so compare against the EvalSymlinks-resolved form.
 	resolved := func(t *testing.T, p string) string {
 		t.Helper()
 		r, err := filepath.EvalSymlinks(p)

@@ -58,8 +58,6 @@ func TestRenderWindowsBatScript_UsesArgPassing(t *testing.T) {
 	newPath := `C:\Apps\.javinizer-bundle-upgrade-1.tmp`
 	script := renderWindowsBatScript(1, exe, newPath)
 
-	// Paths flow in as batch args (%~1 PID, %~2 EXE, %~3 NEW), NOT hardcoded —
-	// the .bat is reusable and the literal exe/staged paths never appear in it.
 	required := []string{
 		`set "PID=%~1"`,
 		`set "EXE=%~2"`,
@@ -81,23 +79,6 @@ func TestRenderWindowsBatScript_UsesArgPassing(t *testing.T) {
 	}
 }
 
-// TestNewWindowsHelperCmd_NoVisibleWindow asserts the actual *exec.Cmd that
-// SwapAndRelaunch builds (via newWindowsHelperCmd) carries the
-// process-creation attributes that keep the Windows upgrade helper silent —
-// not just the constant value. It is the regression guard for the stray
-// 'find "<pid>"' Windows Terminal window users saw mid desktop upgrade.
-//
-// The desktop exe is built with -H windowsgui (GUI subsystem, no console).
-// DETACHED_PROCESS (0x8) only detaches cmd.exe from the parent's console; the
-// batch's children (tasklist.exe, ping.exe) then each allocate their OWN
-// visible console -> a #0c0c0c Windows Terminal pops up. CREATE_NO_WINDOW
-// (0x08000000) suppresses console allocation for the helper and the
-// console-subsystem commands it runs. Per MS docs, CREATE_NO_WINDOW is
-// ignored when combined with DETACHED_PROCESS or CREATE_NEW_CONSOLE, so
-// neither may be present alongside it.
-//
-// This test does not spawn a process (cmd.Start is never called), so it is
-// deterministic on Windows CI.
 func TestNewWindowsHelperCmd_NoVisibleWindow(t *testing.T) {
 	const (
 		createNoWindow        = uint32(0x08000000)
