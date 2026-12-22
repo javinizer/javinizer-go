@@ -103,7 +103,8 @@ func g3NewSMBFixture(t *testing.T, unc, local, sourceKind string, move bool, lin
 		wfOSWrite(t, p, body)
 		f.pins[name] = g3Pin(t, osfs, p)
 	}
-	mode, dest, f.targetDir := operationmode.OperationModeOrganize, filepath.Join(f.root, "library"), filepath.Join(f.root, "library", "movie")
+	mode, dest := operationmode.OperationModeOrganize, filepath.Join(f.root, "library")
+	f.targetDir = filepath.Join(f.root, "library", "movie")
 	if sourceKind == "unc_inplace" {
 		mode, dest, f.targetDir = operationmode.OperationModeInPlaceNoRenameFolder, input, input
 	}
