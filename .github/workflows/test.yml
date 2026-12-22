@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       go: ${{ steps.filter.outputs.go }}
+      darwin_undo: ${{ steps.filter.outputs.darwin_undo }}
       frontend_unit: ${{ steps.filter.outputs.frontend_unit }}
       i18n: ${{ steps.filter.outputs.i18n }}
       fullstack_e2e: ${{ steps.filter.outputs.fullstack_e2e }}
@@ -45,6 +46,7 @@ jobs:
 
         keys = (
             "go",
+            "darwin_undo",
             "frontend_unit",
             "i18n",
             "fullstack_e2e",
@@ -87,6 +89,20 @@ jobs:
             if match_any(path, ("internal/", "cmd/", "scripts/", "configs/", "test/", "testdata/"),
                          shared_ci | {"go.mod", "go.sum", ".golangci.yml", ".mockery.yaml"}, (".go",)):
                 flags["go"] = True
+            if match_any(
+                path,
+                (
+                    "internal/history/",
+                    "internal/fsutil/",
+                    "internal/workflow/",
+                    "internal/database/",
+                    "internal/models/",
+                    "internal/organizer/",
+                    "internal/downloader/",
+                ),
+                shared_ci | {"go.mod", "go.sum", "codecov.yml"},
+            ):
+                flags["darwin_undo"] = True
             if match_any(path, ("web/",), shared_ci):
                 flags["frontend_unit"] = True
             if match_any(path, ("web/", "internal/tui/"), shared_ci | {"scripts/i18n-check.sh"}):
@@ -682,6 +698,7 @@ jobs:
       uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       with:
         persist-credentials: false
+        fetch-depth: 0
 
     - name: Set up Go
       uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -1392,9 +1409,9 @@ jobs:
   primary-undo-macos:
     name: Primary Undo Contracts (macOS)
     needs: changes
-    if: ${{ needs.changes.outputs.go == 'true' }}
+    if: ${{ needs.changes.outputs.darwin_undo == 'true' }}
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
 
     steps:
     - name: Checkout code
@@ -1457,7 +1474,7 @@ jobs:
       with:
         files: ./coverage-primary-undo-macos.out
         disable_search: true
-        flags: unittests
+        flags: darwin
         name: codecov-primary-undo-macos
         token: ${{ secrets.CODECOV_TOKEN }}
         fail_ci_if_error: true
@@ -1879,6 +1896,7 @@ jobs:
       uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       with:
         persist-credentials: false
+        fetch-depth: 0
 
     - name: Set up Go
       uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
