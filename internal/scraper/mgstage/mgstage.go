@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
@@ -39,6 +38,10 @@ var (
 	mgstageStarRe        = regexp.MustCompile(`star_(\d+)`)
 	mgstageVotesRe       = regexp.MustCompile(`(\d+)`)
 	mgstageDigitsOnlyRe  = regexp.MustCompile(`^\d+$`)
+	mgstageRuntimeRe     = regexp.MustCompile(`(\d+)\s*(?:min|分)`)
+	mgstagePathIDRe      = regexp.MustCompile(`/product/product_detail/([^/]+)/`)
+	mgstageTitleQuoteRe  = regexp.MustCompile(`「([^」]+)」`)
+	mgstageTrailerIDRe   = regexp.MustCompile(`(?:video|sample)[=/]([a-zA-Z0-9_-]+)`)
 )
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
@@ -49,18 +52,14 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 				httpclient.UserAgentHeader(settings.UserAgent),
 				map[string]string{"Accept-Language": "ja,en-US;q=0.7,en;q=0.3"},
 			)),
-			httpclient.WithCookies(map[string]string{
-				"adc": "1",
-			}),
+			httpclient.WithCookies(map[string]string{"adc": "1"}),
 		)
 	}
 	result := newClient()
-	usingProxy := result.ProxyEnabled && strings.TrimSpace(result.ProxyProfile.URL) != ""
-
 	return &scraper{
 		BaseScraper:   scraperutil.NewBaseScraper("", "", settings, result),
 		productClient: newClient().Client.SetRedirectPolicy(httpclient.KeepRedirectResponse),
-		usingProxy:    usingProxy,
+		usingProxy:    result.ProxyEnabled && strings.TrimSpace(result.ProxyProfile.URL) != "",
 	}
 }
 
@@ -75,58 +74,54 @@ func (s *scraper) CanHandleURL(rawURL string) bool {
 }
 
 func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
-	if m := mgstageURLIDRe.FindStringSubmatch(urlStr); len(m) > 1 {
-		return strings.ToUpper(m[1]), nil
+	if id := scraperutil.FirstRegexGroup(urlStr, mgstageURLIDRe); id != "" {
+		return strings.ToUpper(id), nil
 	}
 	return "", fmt.Errorf("failed to extract ID from MGStage URL")
 }
 
-func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.ScraperResult, error) {
-	if !s.CanHandleURL(rawURL) {
-		return nil, models.NewScraperNotFoundError("MGStage", "URL not handled by MGStage scraper")
-	}
-
-	id, err := s.ExtractIDFromURL(rawURL)
-	if err != nil {
-		return nil, fmt.Errorf("failed to extract ID from URL: %w", err)
-	}
-
+func (s *scraper) fetchAndParseDetail(ctx context.Context, rawURL, expectedID string, mapStatus bool) (*models.ScraperResult, error) {
 	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return nil, err
 	}
 	resp, err := s.Client.R().SetContext(ctx).Get(rawURL)
-
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch data from MGStage: %w", err)
 	}
-	if resp.StatusCode() == 404 {
-		return nil, models.NewScraperNotFoundError("MGStage", "page not found")
-	}
-	if resp.StatusCode() == 429 {
-		return nil, models.NewScraperStatusError("MGStage", http.StatusTooManyRequests, "rate limited")
-	}
-	if resp.StatusCode() == 403 || resp.StatusCode() == 451 {
-		return nil, models.NewScraperStatusError("MGStage", resp.StatusCode(), "access blocked")
-	}
-	if resp.StatusCode() != 200 {
-		return nil, s.httpStatusError("detail", resp.StatusCode())
+	if status := resp.StatusCode(); status != http.StatusOK {
+		if mapStatus {
+			switch status {
+			case http.StatusNotFound, http.StatusTooManyRequests, http.StatusForbidden, http.StatusUnavailableForLegalReasons:
+				return nil, scraperutil.CheckHTTPStatus("MGStage", status)
+			}
+		}
+		return nil, s.httpStatusError("detail", status)
 	}
 
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(resp.String()))
+	doc, err := scraperutil.ParseHTMLDocument(resp.String(), "failed to parse HTML")
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse HTML: %w", err)
+		return nil, err
 	}
 
 	result, err := s.parseHTML(doc, rawURL)
 	if err != nil {
 		return nil, err
 	}
-
-	if !mgstageIDsMatch(id, result.ID) {
-		return nil, models.NewScraperNotFoundError("MGStage", fmt.Sprintf("movie %s not found on MGStage", id))
+	if !mgstageIDsMatch(expectedID, result.ID) {
+		return nil, models.NewScraperNotFoundError("MGStage", fmt.Sprintf("movie %s not found on MGStage", strings.TrimSpace(expectedID)))
 	}
-
 	return result, nil
+}
+
+func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.ScraperResult, error) {
+	if !s.CanHandleURL(rawURL) {
+		return nil, models.NewScraperNotFoundError("MGStage", "URL not handled by MGStage scraper")
+	}
+	id, err := s.ExtractIDFromURL(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to extract ID from URL: %w", err)
+	}
+	return s.fetchAndParseDetail(ctx, rawURL, id, true)
 }
 
 func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
@@ -134,25 +129,18 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 	if input == "" {
 		return "", false
 	}
-
 	if m := mgstageURLIDRe.FindStringSubmatch(input); len(m) > 1 {
 		if normalized, ok := normalizeMGStageIDToken(m[1]); ok {
 			return normalized, true
 		}
 		return strings.ToUpper(strings.TrimSpace(m[1])), true
 	}
-
 	if m := mgstagePrefixedIDRe.FindStringSubmatch(input); len(m) == 3 {
 		if normalized, ok := normalizeMGStageIDToken(m[1] + "-" + m[2]); ok {
 			return normalized, true
 		}
 	}
-
-	if normalized, ok := normalizeMGStageIDToken(input); ok {
-		return normalized, true
-	}
-
-	return "", false
+	return normalizeMGStageIDToken(input)
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
@@ -166,8 +154,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		}
 	}
 
-	letterPrefix, number := splitMGStageID(id)
-	if letterPrefix != "" {
+	if letterPrefix, number := splitMGStageID(id); letterPrefix != "" {
 		for _, prefixedID := range expandMGStagePrefixes(letterPrefix, number) {
 			directURL := fmt.Sprintf(productURL, prefixedID)
 			ok, checkErr := s.checkDirectURLWithErr(ctx, directURL)
@@ -184,20 +171,15 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 }
 
 func (s *scraper) searchByID(ctx context.Context, id string) (string, error) {
-	searchReqURL := fmt.Sprintf(searchURL, url.QueryEscape(id))
-
 	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return "", err
 	}
-
-	resp, err := s.Client.R().SetContext(ctx).Get(searchReqURL)
+	resp, err := s.Client.R().SetContext(ctx).Get(fmt.Sprintf(searchURL, url.QueryEscape(id)))
 	if err != nil {
 		return "", fmt.Errorf("failed to search MGStage: %w", err)
 	}
-
 	if resp.StatusCode() == http.StatusOK {
-		foundURL := s.findProductInSearchResults(resp.String(), id)
-		if foundURL != "" {
+		if foundURL := s.findProductInSearchResults(resp.String(), id); foundURL != "" {
 			return foundURL, nil
 		}
 	} else if resp.StatusCode() != http.StatusNotFound {
@@ -212,36 +194,24 @@ func (s *scraper) searchByID(ctx context.Context, id string) (string, error) {
 	if ok {
 		return directURL, nil
 	}
-
 	return "", models.NewScraperNotFoundError("MGStage", "movie not found on MGStage")
 }
 
-func (s *scraper) findProductInSearchResults(html string, id string) string {
+func (s *scraper) findProductInSearchResults(html, id string) string {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
 		return ""
 	}
-
 	normalizedID := normalizeIDForSearch(id)
 	var foundURL string
-
-	doc.Find("a[href*='/product/product_detail/']").Each(func(i int, sel *goquery.Selection) {
-		if foundURL != "" {
-			return
-		}
-
+	doc.Find("a[href*='/product/product_detail/']").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
 		href, _ := sel.Attr("href")
-
-		hrefID := extractIDFromURL(href)
-		if hrefID != "" && normalizeIDForSearch(hrefID) == normalizedID {
-			if strings.HasPrefix(href, "/") {
-				foundURL = baseURL + href
-			} else {
-				foundURL = href
-			}
+		if hrefID := extractIDFromURL(href); hrefID != "" && normalizeIDForSearch(hrefID) == normalizedID {
+			foundURL = scraperutil.ResolveURL(baseURL, href)
+			return false
 		}
+		return true
 	})
-
 	return foundURL
 }
 
@@ -249,7 +219,6 @@ func (s *scraper) checkDirectURLWithErr(ctx context.Context, directURL string) (
 	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return false, err
 	}
-
 	client := s.productClient
 	if client == nil {
 		client = s.Client
@@ -265,57 +234,25 @@ func (s *scraper) checkDirectURLWithErr(ctx context.Context, directURL string) (
 	if status != http.StatusOK {
 		return false, s.httpStatusError("direct", status)
 	}
-
 	if resp.RawResponse != nil && resp.RawResponse.Request != nil {
-		finalURL := resp.RawResponse.Request.URL.String()
-		if !strings.Contains(finalURL, "/product/product_detail/") {
+		if !strings.Contains(resp.RawResponse.Request.URL.String(), "/product/product_detail/") {
 			return false, nil
 		}
 	}
 
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(resp.String()))
+	doc, err := scraperutil.ParseHTMLDocument(resp.String(), "failed to parse MGStage HTML")
 	if err != nil {
-		return false, fmt.Errorf("failed to parse MGStage HTML: %w", err)
+		return false, err
 	}
-
 	return extractTableValue(doc, "品番：") != "", nil
 }
 
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	url, err := s.GetURL(ctx, id)
+	detailURL, err := s.GetURL(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-
-	if err := s.RateLimiter.Wait(ctx); err != nil {
-		return nil, err
-	}
-
-	resp, err := s.Client.R().SetContext(ctx).Get(url)
-
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch data from MGStage: %w", err)
-	}
-
-	if resp.StatusCode() != 200 {
-		return nil, s.httpStatusError("detail", resp.StatusCode())
-	}
-
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(resp.String()))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse HTML: %w", err)
-	}
-
-	result, err := s.parseHTML(doc, url)
-	if err != nil {
-		return nil, err
-	}
-
-	if !mgstageIDsMatch(id, result.ID) {
-		return nil, models.NewScraperNotFoundError("MGStage", fmt.Sprintf("movie %s not found on MGStage", strings.TrimSpace(id)))
-	}
-
-	return result, nil
+	return s.fetchAndParseDetail(ctx, detailURL, id, false)
 }
 
 func (s *scraper) ParseHTML(doc *goquery.Document, sourceURL string) (*models.ScraperResult, error) {
@@ -336,53 +273,33 @@ func (s *scraper) parseHTML(doc *goquery.Document, sourceURL string) (*models.Sc
 	if tableID != "" {
 		result.ID = tableID
 	}
-
 	result.ContentID = result.ID
 
 	logging.Debugf("MGStage: Extracted ID=%s, ContentID=%s", result.ID, result.ContentID)
 
-	title := doc.Find("title").Text()
-	title = cleanTitle(title)
+	title := cleanTitle(doc.Find("title").Text())
 	result.Title = title
 	result.OriginalTitle = title
-
 	result.Description = extractDescription(doc)
 
-	dateStr := extractTableValue(doc, "配信開始日：")
-	if dateStr != "" {
-		t, err := time.Parse("2006/01/02", dateStr)
-		if err == nil {
-			result.ReleaseDate = &t
-		}
+	if dateStr := extractTableValue(doc, "配信開始日："); dateStr != "" {
+		result.ReleaseDate = scraperutil.ParseDate(dateStr)
 	}
-
-	runtimeStr := extractTableValue(doc, "収録時間：")
-	if runtimeStr != "" {
-		re := regexp.MustCompile(`(\d+)\s*(?:min|分)`)
-		matches := re.FindStringSubmatch(runtimeStr)
-		if len(matches) > 1 {
-			runtime, _ := strconv.Atoi(matches[1])
-			result.Runtime = runtime
+	if runtimeStr := extractTableValue(doc, "収録時間："); runtimeStr != "" {
+		if raw := scraperutil.FirstRegexGroup(runtimeStr, mgstageRuntimeRe); raw != "" {
+			result.Runtime, _ = strconv.Atoi(raw)
 		}
 	}
 
 	result.Maker = extractTableLinkValue(doc, "メーカー：")
-
 	result.Label = extractTableLinkValue(doc, "レーベル：")
-
 	result.Series = extractTableLinkValue(doc, "シリーズ：")
-
 	result.Genres = extractGenres(doc)
-
 	result.Actresses = extractActresses(doc)
-
 	result.Rating = extractRating(doc)
-
 	result.CoverURL = extractCoverURL(doc)
 	result.PosterURL = result.CoverURL
-
 	result.ScreenshotURL = extractScreenshots(doc)
-
 	result.TrailerURL = extractTrailerURL(doc, s.Client)
 
 	if !hasProductSignals(result, tableID) {
@@ -401,7 +318,7 @@ func (s *scraper) parseHTML(doc *goquery.Document, sourceURL string) (*models.Sc
 
 func (s *scraper) httpStatusError(stage string, statusCode int) error {
 	msg := fmt.Sprintf("MGStage %s returned status code %d", stage, statusCode)
-	if statusCode == 403 {
+	if statusCode == http.StatusForbidden {
 		if s.usingProxy {
 			msg += " (proxy likely blocked by MGStage; disable proxy for this scraper or use a different proxy)"
 		} else {
@@ -412,19 +329,12 @@ func (s *scraper) httpStatusError(stage string, statusCode int) error {
 }
 
 func normalizeIDForSearch(id string) string {
-	id = strings.ToLower(id)
-	id = strings.ReplaceAll(id, "-", "")
-	return id
+	return strings.ReplaceAll(strings.ToLower(id), "-", "")
 }
 
 func splitMGStageID(id string) (letter, number string) {
-	m := mgstageIDPartsStrict.FindStringSubmatch(strings.ToUpper(id))
-	if len(m) == 3 {
-		prefix := m[1]
-		num := m[2]
-		if mgstageLettersOnlyRe.MatchString(prefix) {
-			return prefix, num
-		}
+	if m := mgstageIDPartsStrict.FindStringSubmatch(strings.ToUpper(id)); len(m) == 3 && mgstageLettersOnlyRe.MatchString(m[1]) {
+		return m[1], m[2]
 	}
 	return "", ""
 }
@@ -439,211 +349,110 @@ func expandMGStagePrefixes(letter, number string) []string {
 }
 
 func normalizeMGStageIDToken(token string) (string, bool) {
-	token = strings.TrimSpace(token)
+	token = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(token), "_", "-"))
 	if token == "" {
 		return "", false
 	}
-
-	token = strings.ReplaceAll(token, "_", "-")
-	token = strings.ToUpper(token)
-
 	if !strings.Contains(token, "-") {
-		compact := strings.ReplaceAll(token, "-", "")
-		m := mgstageCompactIDRe.FindStringSubmatch(compact)
-		if len(m) == 3 {
+		if m := mgstageCompactIDRe.FindStringSubmatch(token); len(m) == 3 {
 			token = m[1] + "-" + m[2]
 		}
 	}
-
 	if m := mgstageIDPartsStrict.FindStringSubmatch(token); len(m) == 3 {
 		return m[1] + "-" + m[2], true
 	}
-
 	return "", false
 }
 
-func extractIDFromURL(url string) string {
-	re := regexp.MustCompile(`/product/product_detail/([^/]+)/`)
-	matches := re.FindStringSubmatch(url)
-	if len(matches) > 1 {
-		return strings.ToUpper(matches[1])
+func extractIDFromURL(rawURL string) string {
+	return strings.ToUpper(scraperutil.FirstRegexGroup(rawURL, mgstagePathIDRe))
+}
+
+func forEachTableCell(doc *goquery.Document, headerText string, fn func(td *goquery.Selection, detailData bool) bool) {
+	stopped := false
+	doc.Find("tr").EachWithBreak(func(_ int, row *goquery.Selection) bool {
+		if strings.Contains(row.Find("th").First().Text(), headerText) {
+			if !fn(row.Find("td").First(), false) {
+				stopped = true
+				return false
+			}
+		}
+		return true
+	})
+	if stopped {
+		return
 	}
-	return ""
+	doc.Find(".detail_data th").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+		if strings.Contains(sel.Text(), headerText) {
+			if next := sel.Next(); next.Is("td") {
+				return fn(next, true)
+			}
+		}
+		return true
+	})
 }
 
 func extractTableValue(doc *goquery.Document, headerText string) string {
 	var value string
-
-	doc.Find("tr").Each(func(i int, row *goquery.Selection) {
-		if value != "" {
-			return
-		}
-
-		th := row.Find("th").First()
-		if strings.Contains(th.Text(), headerText) {
-			td := row.Find("td").First()
-			value = scraperutil.CleanString(td.Text())
-		}
+	forEachTableCell(doc, headerText, func(td *goquery.Selection, _ bool) bool {
+		value = scraperutil.CleanString(td.Text())
+		return value == ""
 	})
-
-	if value == "" {
-		doc.Find(".detail_data th, .detail_data td").Each(func(i int, sel *goquery.Selection) {
-			if value != "" {
-				return
-			}
-
-			if sel.Is("th") && strings.Contains(sel.Text(), headerText) {
-				next := sel.Next()
-				if next.Is("td") {
-					value = scraperutil.CleanString(next.Text())
-				}
-			}
-		})
-	}
-
 	return value
 }
 
 func extractTableLinkValue(doc *goquery.Document, headerText string) string {
 	var value string
-
-	doc.Find("tr").Each(func(i int, row *goquery.Selection) {
-		if value != "" {
-			return
-		}
-
-		th := row.Find("th").First()
-		if strings.Contains(th.Text(), headerText) {
-			link := row.Find("td a").First()
-			value = scraperutil.CleanString(link.Text())
-		}
+	forEachTableCell(doc, headerText, func(td *goquery.Selection, _ bool) bool {
+		value = scraperutil.CleanString(td.Find("a").First().Text())
+		return value == ""
 	})
-
-	if value == "" {
-		doc.Find(".detail_data th").Each(func(i int, sel *goquery.Selection) {
-			if value != "" {
-				return
-			}
-
-			if strings.Contains(sel.Text(), headerText) {
-				next := sel.Next()
-				if next.Is("td") {
-					link := next.Find("a").First()
-					value = scraperutil.CleanString(link.Text())
-				}
-			}
-		})
-	}
-
 	return value
 }
 
 func extractGenres(doc *goquery.Document) []string {
 	genres := make([]string, 0)
 	seen := make(map[string]bool)
-
-	doc.Find("tr").Each(func(i int, row *goquery.Selection) {
-		th := row.Find("th").First()
-		if strings.Contains(th.Text(), "ジャンル：") {
-			row.Find("td a").Each(func(j int, link *goquery.Selection) {
-				genre := scraperutil.CleanString(link.Text())
-				if genre != "" && !seen[genre] {
-					seen[genre] = true
-					genres = append(genres, genre)
-				}
-			})
+	add := func(v string) {
+		if v = scraperutil.CleanString(v); v != "" && !seen[v] {
+			seen[v] = true
+			genres = append(genres, v)
 		}
-	})
-
-	doc.Find(".detail_data th").Each(func(i int, sel *goquery.Selection) {
-		if strings.Contains(sel.Text(), "ジャンル：") {
-			next := sel.Next()
-			if next.Is("td") {
-				next.Find("a").Each(func(j int, link *goquery.Selection) {
-					genre := scraperutil.CleanString(link.Text())
-					if genre != "" && !seen[genre] {
-						seen[genre] = true
-						genres = append(genres, genre)
-					}
-				})
-				if len(genres) == 0 {
-					text := scraperutil.CleanString(next.Text())
-					if text != "" && !seen[text] {
-						seen[text] = true
-						genres = append(genres, text)
-					}
-				}
-			}
+	}
+	forEachTableCell(doc, "ジャンル：", func(td *goquery.Selection, detailData bool) bool {
+		td.Find("a").Each(func(_ int, link *goquery.Selection) { add(link.Text()) })
+		if detailData && len(genres) == 0 {
+			add(td.Text())
 		}
+		return true
 	})
-
 	return genres
 }
 
 func extractActresses(doc *goquery.Document) []models.ActressInfo {
 	actresses := make([]models.ActressInfo, 0)
 	seen := make(map[string]bool)
-
-	doc.Find("tr").Each(func(i int, row *goquery.Selection) {
-		th := row.Find("th").First()
-		if strings.Contains(th.Text(), "出演：") {
-			row.Find("td a").Each(func(j int, link *goquery.Selection) {
-				name := scraperutil.CleanString(link.Text())
-				if name == "" || seen[name] {
-					return
-				}
+	forEachTableCell(doc, "出演：", func(td *goquery.Selection, _ bool) bool {
+		td.Find("a").Each(func(_ int, link *goquery.Selection) {
+			if name := scraperutil.CleanString(link.Text()); name != "" && !seen[name] {
 				seen[name] = true
 				actresses = append(actresses, createActressInfo(name))
-			})
-		}
-	})
-
-	doc.Find(".detail_data th").Each(func(i int, sel *goquery.Selection) {
-		if strings.Contains(sel.Text(), "出演：") {
-			next := sel.Next()
-			if next.Is("td") {
-				next.Find("a").Each(func(j int, link *goquery.Selection) {
-					name := scraperutil.CleanString(link.Text())
-					if name == "" || seen[name] {
-						return
-					}
-					seen[name] = true
-					actresses = append(actresses, createActressInfo(name))
-				})
 			}
-		}
+		})
+		return true
 	})
-
 	return actresses
 }
 
 func createActressInfo(name string) models.ActressInfo {
-	isJapanese := regexp.MustCompile(`\p{Han}|\p{Hiragana}|\p{Katakana}`).MatchString(name)
-
-	actress := models.ActressInfo{}
-	if isJapanese {
-		actress.JapaneseName = name
-	} else {
-		parts := strings.Fields(name)
-		if len(parts) >= 2 {
-			actress.LastName = parts[0]
-			actress.FirstName = parts[1]
-		} else if len(parts) == 1 {
-			actress.FirstName = parts[0]
-		}
-	}
-
-	return actress
+	return scraperutil.ActressFromNameParts(name, false, true)
 }
 
 func extractRating(doc *goquery.Document) *models.Rating {
 	var rating float64
-
-	doc.Find(".star_, [class*='star']").EachWithBreak(func(i int, sel *goquery.Selection) bool {
-		class, _ := sel.Attr("class")
-		matches := mgstageStarRe.FindStringSubmatch(class)
-		if len(matches) > 1 {
-			if val, err := strconv.ParseFloat(matches[1], 64); err == nil {
+	doc.Find(".star_, [class*='star']").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+		if raw := scraperutil.FirstRegexGroup(sel.AttrOr("class", ""), mgstageStarRe); raw != "" {
+			if val, err := strconv.ParseFloat(raw, 64); err == nil {
 				rating = val / 5.0
 				return false
 			}
@@ -652,106 +461,60 @@ func extractRating(doc *goquery.Document) *models.Rating {
 	})
 
 	var votes int
-	doc.Find(".review_cnt, .evaluator_cnt").EachWithBreak(func(i int, sel *goquery.Selection) bool {
-		text := sel.Text()
-		matches := mgstageVotesRe.FindStringSubmatch(text)
-		if len(matches) > 1 {
-			votes, _ = strconv.Atoi(matches[1])
+	doc.Find(".review_cnt, .evaluator_cnt").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+		if raw := scraperutil.FirstRegexGroup(sel.Text(), mgstageVotesRe); raw != "" {
+			votes, _ = strconv.Atoi(raw)
 			return false
 		}
 		return true
 	})
 
 	if rating > 0 || votes > 0 {
-		return &models.Rating{
-			Score: rating,
-			Votes: votes,
-		}
+		return &models.Rating{Score: rating, Votes: votes}
 	}
-
 	return nil
 }
 
 func extractCoverURL(doc *goquery.Document) string {
 	var coverURL string
-
-	doc.Find("a.link_magnify, a.enlarge, a[href*='jacket']").Each(func(i int, sel *goquery.Selection) {
-		if coverURL != "" {
-			return
-		}
-
-		href, exists := sel.Attr("href")
-		if exists && (strings.Contains(href, ".jpg") || strings.Contains(href, ".png")) {
+	doc.Find("a.link_magnify, a.enlarge, a[href*='jacket']").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+		if href, ok := sel.Attr("href"); ok && scraperutil.ContainsAny(href, ".jpg", ".png") {
 			coverURL = href
 		}
+		return coverURL == ""
 	})
-
 	if coverURL == "" {
-		doc.Find("img[src*='jacket'], img[src*='cover']").Each(func(i int, sel *goquery.Selection) {
-			if coverURL != "" {
-				return
-			}
-
-			src, exists := sel.Attr("src")
-			if exists {
-				src = strings.Replace(src, "ps.", "pl.", 1)
-				coverURL = src
-			}
-		})
+		if src, ok := doc.Find("img[src*='jacket'], img[src*='cover']").First().Attr("src"); ok {
+			coverURL = strings.Replace(src, "ps.", "pl.", 1)
+		}
 	}
-
 	if coverURL != "" {
-		coverURL = scraperutil.ResolveURL(baseURL, coverURL)
+		return scraperutil.ResolveURL(baseURL, coverURL)
 	}
-
-	return coverURL
+	return ""
 }
 
 func extractScreenshots(doc *goquery.Document) []string {
 	screenshots := make([]string, 0)
-
-	doc.Find("a.sample_image, a[href*='sample'], a[href*='screenshot']").Each(func(i int, sel *goquery.Selection) {
-		href, exists := sel.Attr("href")
-		if !exists {
-			return
-		}
-
-		if strings.Contains(href, ".jpg") || strings.Contains(href, ".png") {
+	doc.Find("a.sample_image, a[href*='sample'], a[href*='screenshot']").Each(func(_ int, sel *goquery.Selection) {
+		if href, ok := sel.Attr("href"); ok && scraperutil.ContainsAny(href, ".jpg", ".png") {
 			screenshots = append(screenshots, scraperutil.ResolveURL(baseURL, href))
 		}
 	})
-
 	return screenshots
 }
 
-func extractTrailerURL(doc *goquery.Document, client *resty.Client) string {
-	var trailerID string
-
-	doc.Find("iframe, a[href*='sample'], a[href*='trailer']").Each(func(i int, sel *goquery.Selection) {
-		if trailerID != "" {
-			return
-		}
-
+func extractTrailerURL(doc *goquery.Document, _ *resty.Client) string {
+	doc.Find("iframe, a[href*='sample'], a[href*='trailer']").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
 		src, exists := sel.Attr("src")
 		if !exists {
 			src, exists = sel.Attr("href")
 		}
-
-		if !exists {
-			return
+		if exists && scraperutil.FirstRegexGroup(src, mgstageTrailerIDRe) != "" {
+			return false
 		}
-
-		re := regexp.MustCompile(`(?:video|sample)[=/]([a-zA-Z0-9_-]+)`)
-		matches := re.FindStringSubmatch(src)
-		if len(matches) > 1 {
-			trailerID = matches[1]
-		}
+		return true
 	})
-
-	if trailerID == "" {
-		return ""
-	}
-
 	return ""
 }
 
@@ -759,60 +522,31 @@ func extractDescription(doc *goquery.Document) string {
 	if doc == nil {
 		return ""
 	}
-
-	selectors := []string{
-		"p.txt.introduction",
-		"#introduction .txt.introduction",
-		"#introduction dd",
+	if text := scraperutil.FirstText(doc, "p.txt.introduction", "#introduction .txt.introduction", "#introduction dd"); text != "" {
+		return text
 	}
-
-	for _, selector := range selectors {
-		text := scraperutil.CleanString(doc.Find(selector).First().Text())
-		if text != "" {
-			return text
-		}
-	}
-
 	for _, selector := range []string{"meta[property='og:description']", "meta[name='Description']"} {
-		content, exists := doc.Find(selector).First().Attr("content")
-		if !exists {
-			continue
-		}
-		text := scraperutil.CleanString(content)
-		if text != "" && !isGenericMGStageDescription(text) {
+		if text := scraperutil.CleanString(doc.Find(selector).First().AttrOr("content", "")); text != "" && !isGenericMGStageDescription(text) {
 			return text
 		}
 	}
-
 	return ""
 }
 
 func cleanTitle(title string) string {
-	re := regexp.MustCompile(`「([^」]+)」`)
-	matches := re.FindStringSubmatch(title)
-	if len(matches) > 1 {
-		return scraperutil.CleanString(matches[1])
+	if quoted := scraperutil.FirstRegexGroup(title, mgstageTitleQuoteRe); quoted != "" {
+		return scraperutil.CleanString(quoted)
 	}
-
-	if idx := strings.Index(title, "："); idx > 0 {
-		title = title[:idx]
+	for _, sep := range []string{"：", ":", "|", "｜"} {
+		if idx := strings.Index(title, sep); idx > 0 {
+			title = title[:idx]
+		}
 	}
-
-	if idx := strings.Index(title, ":"); idx > 0 {
-		title = title[:idx]
-	}
-
-	title = strings.Split(title, "|")[0]
-	title = strings.Split(title, "｜")[0]
-
-	title = strings.TrimSuffix(title, " - MGStage")
-	title = strings.TrimSuffix(title, "- MGStage")
-
+	title = strings.TrimSuffix(strings.TrimSuffix(title, " - MGStage"), "- MGStage")
 	cleaned := scraperutil.CleanString(title)
 	if isGenericMGStageTitle(cleaned) {
 		return ""
 	}
-
 	return cleaned
 }
 
@@ -820,25 +554,10 @@ func hasProductSignals(result *models.ScraperResult, tableID string) bool {
 	if result == nil {
 		return false
 	}
-
-	if tableID != "" {
-		return true
-	}
-
-	if result.Runtime > 0 || result.ReleaseDate != nil {
-		return true
-	}
-	if result.Maker != "" || result.Label != "" || result.Series != "" {
-		return true
-	}
-	if len(result.Genres) > 0 || len(result.Actresses) > 0 {
-		return true
-	}
-	if result.CoverURL != "" || result.PosterURL != "" || len(result.ScreenshotURL) > 0 {
-		return true
-	}
-
-	return false
+	return tableID != "" || result.Runtime > 0 || result.ReleaseDate != nil ||
+		result.Maker != "" || result.Label != "" || result.Series != "" ||
+		len(result.Genres) > 0 || len(result.Actresses) > 0 ||
+		result.CoverURL != "" || result.PosterURL != "" || len(result.ScreenshotURL) > 0
 }
 
 func mgstageIDsMatch(requestedID, parsedID string) bool {
@@ -851,33 +570,19 @@ func mgstageIDsMatch(requestedID, parsedID string) bool {
 		return true
 	}
 	if strings.HasSuffix(parsed, requested) {
-		prefix := parsed[:len(parsed)-len(requested)]
-		if mgstageDigitsOnlyRe.MatchString(prefix) {
-			return true
-		}
+		return mgstageDigitsOnlyRe.MatchString(parsed[:len(parsed)-len(requested)])
 	}
 	return false
 }
 
 func isGenericMGStageTitle(title string) bool {
 	title = scraperutil.CleanString(title)
-	if title == "" {
-		return false
-	}
-
-	if title == "エロ動画・アダルトビデオ -MGS動画＜プレステージ グループ＞" {
-		return true
-	}
-
-	return strings.Contains(title, "MGS動画") && strings.Contains(title, "エロ動画・アダルトビデオ")
+	return title != "" && (title == "エロ動画・アダルトビデオ -MGS動画＜プレステージ グループ＞" ||
+		(strings.Contains(title, "MGS動画") && strings.Contains(title, "エロ動画・アダルトビデオ")))
 }
 
 func isGenericMGStageDescription(description string) bool {
 	description = scraperutil.CleanString(description)
-	if description == "" {
-		return false
-	}
-
-	return strings.Contains(description, "MGS動画") &&
-		(strings.Contains(description, "エロ動画") || strings.Contains(description, "アダルトビデオ"))
+	return description != "" && strings.Contains(description, "MGS動画") &&
+		scraperutil.ContainsAny(description, "エロ動画", "アダルトビデオ")
 }

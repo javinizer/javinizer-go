@@ -9,6 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/remasterid"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 func (s *scraper) ResolveContentID(id string) (string, error) {
@@ -39,6 +40,23 @@ func (s *scraper) resolveContentIDWithOrigin(ctx context.Context, id string) (st
 	return cid, false, err
 }
 
+func (s *scraper) fetchDMMSearchDoc(ctx context.Context, query string) (*goquery.Document, error) {
+	if err := s.rateLimiter.Wait(ctx); err != nil {
+		return nil, fmt.Errorf("DMM: rate limit wait failed: %w", err)
+	}
+	resp, err := s.client.R().SetContext(ctx).Get(fmt.Sprintf(searchURL, query))
+	if err != nil {
+		return nil, fmt.Errorf("DMM search unavailable (possible geo-restriction or network error): %w", err)
+	}
+	if resp.StatusCode() == 403 || resp.StatusCode() == 451 {
+		return nil, models.NewScraperStatusError("DMM", resp.StatusCode(), fmt.Sprintf("DMM access blocked (status %d, likely geo-restriction)", resp.StatusCode()))
+	}
+	if resp.StatusCode() != 200 {
+		return nil, models.NewScraperStatusError("DMM", resp.StatusCode(), fmt.Sprintf("DMM search returned status code %d", resp.StatusCode()))
+	}
+	return scraperutil.ParseHTMLDocument(resp.String(), "failed to parse DMM search results")
+}
+
 func (s *scraper) resolveContentIDFresh(ctx context.Context, id, normalizedID, foldedMarker, series, catalogSuffix string, isContentID bool) (string, error) {
 	logging.Debugf("DMM: Content-id not cached for %s, attempting to resolve via search", id)
 
@@ -56,47 +74,14 @@ func (s *scraper) resolveContentIDFresh(ctx context.Context, id, normalizedID, f
 	cleanSearchID := normalizedContentIDWithoutPadding(contentID)
 	strippedSearchQuery := cleanPrefixRegex.ReplaceAllString(searchQuery, "$1")
 	matchIDs := uniqueNonEmptyStrings([]string{searchQuery, strippedSearchQuery, cleanSearchID, contentID})
-	searchQueries := buildResolveContentIDSearchQueries(id, contentID)
-
-	logging.Debugf("DMM: Searching for matches to searchQuery=%s, cleanSearchID=%s or contentID=%s", searchQuery, cleanSearchID, contentID)
 
 	candidates := make([]contentIDCandidate, 0)
-	for _, query := range searchQueries {
-		searchURLFormatted := fmt.Sprintf(searchURL, query)
-		logging.Debugf("DMM: Resolving content-id using search query variation: %s", query)
-
-		if err := s.rateLimiter.Wait(ctx); err != nil {
-			return "", fmt.Errorf("DMM: rate limit wait failed: %w", err)
-		}
-
-		resp, err := s.client.R().SetContext(ctx).Get(searchURLFormatted)
+	for _, query := range buildResolveContentIDSearchQueries(id, contentID) {
+		doc, err := s.fetchDMMSearchDoc(ctx, query)
 		if err != nil {
-			return "", fmt.Errorf("DMM search unavailable (possible geo-restriction or network error): %w", err)
+			return "", err
 		}
-
-		if resp.StatusCode() == 403 || resp.StatusCode() == 451 {
-			return "", models.NewScraperStatusError(
-				"DMM",
-				resp.StatusCode(),
-				fmt.Sprintf("DMM access blocked (status %d, likely geo-restriction)", resp.StatusCode()),
-			)
-		}
-
-		if resp.StatusCode() != 200 {
-			return "", models.NewScraperStatusError(
-				"DMM",
-				resp.StatusCode(),
-				fmt.Sprintf("DMM search returned status code %d", resp.StatusCode()),
-			)
-		}
-
-		doc, err := goquery.NewDocumentFromReader(strings.NewReader(resp.String()))
-		if err != nil {
-			return "", fmt.Errorf("failed to parse DMM search results: %w", err)
-		}
-
-		candidates = append(candidates, extractContentIDCandidates(doc, matchIDs)...)
-		if len(candidates) > 0 {
+		if candidates = append(candidates, extractContentIDCandidates(doc, matchIDs)...); len(candidates) > 0 {
 			break
 		}
 	}
@@ -107,7 +92,6 @@ func (s *scraper) resolveContentIDFresh(ctx context.Context, id, normalizedID, f
 
 	foundContentID := candidates[0].contentID
 	minLength := candidates[0].length
-
 	for _, c := range candidates[1:] {
 		if c.length < minLength {
 			minLength = c.length
@@ -115,19 +99,6 @@ func (s *scraper) resolveContentIDFresh(ctx context.Context, id, normalizedID, f
 		}
 	}
 
-	logging.Debugf("DMM: Selected shortest candidate: %s (length: %d) from %d total candidates", foundContentID, minLength, len(candidates))
-
-	mapping := &models.ContentIDMapping{
-		SearchID:  normalizedID,
-		ContentID: foundContentID,
-		Source:    s.Name(),
-	}
-
-	if err := s.contentIDRepo.Create(ctx, mapping); err != nil {
-		logging.Debugf("DMM: Failed to cache content-id mapping for %s: %v", id, err)
-	} else {
-		logging.Debugf("DMM: Cached content-id mapping: %s -> %s", normalizedID, foundContentID)
-	}
-
+	s.cacheContentID(ctx, normalizedID, foundContentID)
 	return foundContentID, nil
 }

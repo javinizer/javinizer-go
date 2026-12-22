@@ -127,21 +127,12 @@ func extractRemasterContentIDCandidates(doc *goquery.Document, wantSeries, wantF
 	if doc == nil {
 		return out
 	}
-	doc.Find("a").Each(func(i int, sel *goquery.Selection) {
+	doc.Find("a").Each(func(_ int, sel *goquery.Selection) {
 		href, exists := sel.Attr("href")
 		if !exists {
 			return
 		}
-		var rawCID string
-		if strings.Contains(href, "cid=") {
-			if mm := dmmCIDRegex.FindStringSubmatch(href); len(mm) > 1 {
-				rawCID = mm[1]
-			}
-		} else if strings.Contains(href, "video.dmm.co.jp") && strings.Contains(href, "id=") {
-			if mm := dmmIDRegex.FindStringSubmatch(href); len(mm) > 1 {
-				rawCID = mm[1]
-			}
-		}
+		rawCID := extractHrefCID(href)
 		if rawCID == "" {
 			return
 		}
@@ -154,13 +145,7 @@ func extractRemasterContentIDCandidates(doc *goquery.Document, wantSeries, wantF
 		if !ok || !seriesMatches || folded != wantFoldedMarker || suffix != wantSuffix {
 			return
 		}
-		fullURL := ""
-		if strings.HasPrefix(href, "/") {
-			fullURL = "https://www.dmm.co.jp" + href
-		} else if strings.HasPrefix(href, "http") {
-			fullURL = href
-		}
-		out = append(out, remasterCandidate{contentID: norm, cleanID: clean, urls: []string{fullURL}, length: len(clean)})
+		out = append(out, remasterCandidate{contentID: norm, cleanID: clean, urls: []string{resolveDMMHref(href)}, length: len(clean)})
 	})
 	return out
 }
@@ -176,28 +161,11 @@ func (s *scraper) resolveRemasterContentID(ctx context.Context, id, normalizedID
 	byContentID := map[string]*aggCand{}
 
 	for _, query := range queries {
-		searchURLFormatted := fmt.Sprintf(searchURL, query)
-		logging.Debugf("DMM: remaster resolution query variation: %s", query)
-
-		if err := s.rateLimiter.Wait(ctx); err != nil {
-			return "", fmt.Errorf("DMM: rate limit wait failed: %w", err)
-		}
-		resp, err := s.client.R().SetContext(ctx).Get(searchURLFormatted)
+		doc, err := s.fetchDMMSearchDoc(ctx, query)
 		if err != nil {
-			return "", fmt.Errorf("DMM search unavailable (possible geo-restriction or network error): %w", err)
+			return "", err
 		}
-		if resp.StatusCode() == 403 || resp.StatusCode() == 451 {
-			return "", models.NewScraperStatusError("DMM", resp.StatusCode(), fmt.Sprintf("DMM access blocked (status %d, likely geo-restriction)", resp.StatusCode()))
-		}
-		if resp.StatusCode() != 200 {
-			return "", models.NewScraperStatusError("DMM", resp.StatusCode(), fmt.Sprintf("DMM search returned status code %d", resp.StatusCode()))
-		}
-		doc, err := goquery.NewDocumentFromReader(strings.NewReader(resp.String()))
-		var pageCands []remasterCandidate
-		if err == nil {
-			pageCands = extractRemasterContentIDCandidates(doc, series, foldedMarker, catalogSuffix)
-		}
-		for _, c := range pageCands {
+		for _, c := range extractRemasterContentIDCandidates(doc, series, foldedMarker, catalogSuffix) {
 			if existing, ok := byContentID[c.contentID]; ok {
 				for _, u := range c.urls {
 					if !slices.Contains(existing.urls, u) {

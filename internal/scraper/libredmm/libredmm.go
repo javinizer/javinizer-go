@@ -1,6 +1,7 @@
 package libredmm
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,7 +15,6 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/imageutil"
-	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraper/image/placeholder"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
@@ -121,16 +121,7 @@ func (r *apiResponse) errorMessage() string {
 	if r == nil {
 		return ""
 	}
-	if msg := scraperutil.CleanString(r.Err); msg != "" {
-		return msg
-	}
-	if msg := scraperutil.CleanString(r.Detail); msg != "" {
-		return msg
-	}
-	if msg := scraperutil.CleanString(r.Title); msg != "" {
-		return msg
-	}
-	return ""
+	return cmp.Or(scraperutil.CleanString(r.Err), scraperutil.CleanString(r.Detail), scraperutil.CleanString(r.Title))
 }
 
 type scraper struct {
@@ -149,14 +140,9 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		)),
 	)
 
-	var mediaClient *resty.Client
-	if hasDownloadProxy(settings, downloadProxy) {
-		mediaClient = httpclient.NewImageClient(settings, globalProxy, downloadProxy...)
-	}
-
 	return &scraper{
 		BaseScraper:     scraperutil.NewBaseScraper("LibreDMM", defaultBaseURL, settings, result),
-		mediaClient:     mediaClient,
+		mediaClient:     scraperutil.NewOptionalImageClient(settings, globalProxy, downloadProxy...),
 		pollInterval:    defaultPollInterval,
 		maxPollAttempts: defaultPollAttempts,
 	}
@@ -166,13 +152,6 @@ func (s *scraper) Name() string { return "libredmm" }
 
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
 	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "libredmm.com")
-}
-
-func hasDownloadProxy(settings *models.ScraperSettings, downloadProxy []*models.ProxyConfig) bool {
-	if len(downloadProxy) > 0 && downloadProxy[0] != nil {
-		return true
-	}
-	return settings != nil && settings.DownloadProxy != nil
 }
 
 func (s *scraper) mediaHTTPClient() *resty.Client {
@@ -191,25 +170,19 @@ func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-
 	if q := strings.TrimSpace(u.Query().Get("q")); q != "" {
 		return q, nil
 	}
-
-	matches := libreDMPathRegex.FindStringSubmatch(u.Path)
-	if len(matches) > 1 {
+	if matches := libreDMPathRegex.FindStringSubmatch(u.Path); len(matches) > 1 {
 		return strings.TrimSuffix(matches[1], ".json"), nil
 	}
-
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	if len(parts) >= 2 && strings.EqualFold(parts[0], "cid") {
 		id, _ := url.PathUnescape(parts[1])
-		id = strings.TrimSuffix(id, ".json")
-		if id != "" {
+		if id = strings.TrimSuffix(id, ".json"); id != "" {
 			return id, nil
 		}
 	}
-
 	return "", fmt.Errorf("failed to extract ID from LibreDMM URL")
 }
 
@@ -217,7 +190,6 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 	if !s.CanHandleURL(urlStr) {
 		return nil, models.NewScraperNotFoundError("LibreDMM", "URL not handled by LibreDMM scraper")
 	}
-
 	if !s.Enabled {
 		return nil, fmt.Errorf("LibreDMM scraper is disabled")
 	}
@@ -227,25 +199,18 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 		return nil, fmt.Errorf("failed to extract ID from URL: %w", err)
 	}
 
-	var targetURL string
-	if normalized, ok := normalizeMovieURL(urlStr, s.BaseURL); ok {
-		targetURL = normalized
-	} else {
+	targetURL, ok := normalizeMovieURL(urlStr, s.BaseURL)
+	if !ok {
 		targetURL, err = s.GetURL(ctx, id)
 		if err != nil {
 			return nil, fmt.Errorf("failed to normalize URL: %w", err)
 		}
 	}
-
 	return s.pollMovieCtx(ctx, targetURL, id)
 }
 
 func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
-	normalized, ok := normalizeMovieURL(strings.TrimSpace(input), s.BaseURL)
-	if !ok {
-		return "", false
-	}
-	return normalized, true
+	return normalizeMovieURL(strings.TrimSpace(input), s.BaseURL)
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
@@ -253,17 +218,14 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("movie ID cannot be empty")
 	}
-
 	if normalized, ok := normalizeMovieURL(id, s.BaseURL); ok {
 		return normalized, nil
 	}
-
 	if scraperutil.IsHTTPURL(id) {
 		if extracted := extractIDFromURL(id); extracted != "" {
 			return buildSearchURL(s.BaseURL, extracted), nil
 		}
 	}
-
 	return buildSearchURL(s.BaseURL, id), nil
 }
 
@@ -271,21 +233,15 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	if !s.Enabled {
 		return nil, fmt.Errorf("LibreDMM scraper is disabled")
 	}
-
 	targetURL, err := s.GetURL(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-
 	return s.pollMovieCtx(ctx, targetURL, id)
 }
 
 func (s *scraper) pollMovieCtx(ctx context.Context, targetURL, fallbackID string) (*models.ScraperResult, error) {
-	attempts := s.maxPollAttempts
-	if attempts < 1 {
-		attempts = 1
-	}
-
+	attempts := max(s.maxPollAttempts, 1)
 	disambiguated := false
 	for attempt := 1; ; attempt++ {
 		resp, finalURL, status, retryAfter, err := s.fetchMovieJSONCtx(ctx, targetURL)
@@ -308,8 +264,7 @@ func (s *scraper) pollMovieCtx(ctx context.Context, targetURL, fallbackID string
 			}
 			if !disambiguated {
 				if workCode := selectPreferredWorkCode(resp.Works); workCode != "" {
-					nextURL := buildMovieAPIURL(s.BaseURL, workCode)
-					if nextURL != targetURL {
+					if nextURL := buildMovieAPIURL(s.BaseURL, workCode); nextURL != targetURL {
 						targetURL = nextURL
 						disambiguated = true
 						attempt--
@@ -322,15 +277,11 @@ func (s *scraper) pollMovieCtx(ctx context.Context, targetURL, fallbackID string
 			}
 			return nil, models.NewScraperNotFoundError("LibreDMM", fmt.Sprintf("movie %s not found on LibreDMM", fallbackID))
 		case http.StatusAccepted:
-			msg := resp.errorMessage()
-			if msg == "" {
-				msg = "processing"
-			}
+			msg := cmp.Or(resp.errorMessage(), "processing")
 			if attempt == attempts {
 				return nil, fmt.Errorf("LibreDMM is still %s for %s", msg, fallbackID)
 			}
-			wait := s.pollWaitDuration(retryAfter)
-			timer := time.NewTimer(wait)
+			timer := time.NewTimer(s.pollWaitDuration(retryAfter))
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -340,32 +291,17 @@ func (s *scraper) pollMovieCtx(ctx context.Context, targetURL, fallbackID string
 		case http.StatusNotFound:
 			return nil, models.NewScraperNotFoundError("LibreDMM", fmt.Sprintf("movie %s not found on LibreDMM", fallbackID))
 		case http.StatusBadGateway:
-			msg := resp.errorMessage()
-			if msg != "" {
-				return nil, models.NewScraperStatusError(
-					"LibreDMM",
-					http.StatusBadGateway,
-					fmt.Sprintf("LibreDMM is temporarily unavailable (HTTP 502 Bad Gateway; host may be down): %s", msg),
-				)
+			msg := "LibreDMM is temporarily unavailable (HTTP 502 Bad Gateway; host may be down)"
+			if detail := resp.errorMessage(); detail != "" {
+				msg += ": " + detail
 			}
-			return nil, models.NewScraperStatusError(
-				"LibreDMM",
-				http.StatusBadGateway,
-				"LibreDMM is temporarily unavailable (HTTP 502 Bad Gateway; host may be down)",
-			)
+			return nil, models.NewScraperStatusError("LibreDMM", http.StatusBadGateway, msg)
 		default:
-			if msg := resp.errorMessage(); msg != "" {
-				return nil, models.NewScraperStatusError(
-					"LibreDMM",
-					status,
-					fmt.Sprintf("LibreDMM returned status code %d: %s", status, msg),
-				)
+			msg := fmt.Sprintf("LibreDMM returned status code %d", status)
+			if detail := resp.errorMessage(); detail != "" {
+				msg += ": " + detail
 			}
-			return nil, models.NewScraperStatusError(
-				"LibreDMM",
-				status,
-				fmt.Sprintf("LibreDMM returned status code %d", status),
-			)
+			return nil, models.NewScraperStatusError("LibreDMM", status, msg)
 		}
 	}
 }
@@ -375,13 +311,7 @@ func (s *scraper) pollWaitDuration(retryAfter time.Duration) time.Duration {
 		return 0
 	}
 	if retryAfter > 0 {
-		if retryAfter < minRetryAfterDelay {
-			return minRetryAfterDelay
-		}
-		if retryAfter > maxRetryAfterDelay {
-			return maxRetryAfterDelay
-		}
-		return retryAfter
+		return min(max(retryAfter, minRetryAfterDelay), maxRetryAfterDelay)
 	}
 	return s.pollInterval
 }
@@ -406,8 +336,7 @@ func (s *scraper) fetchMovieJSONCtx(ctx context.Context, targetURL string) (*api
 
 	payload := &apiResponse{}
 	if len(body) > 0 {
-		cleanBody := stripANSICodes(string(body))
-		if err := json.Unmarshal([]byte(cleanBody), payload); err != nil && status == http.StatusOK {
+		if err := json.Unmarshal([]byte(stripANSICodes(string(body))), payload); err != nil && status == http.StatusOK {
 			return nil, "", status, retryAfter, fmt.Errorf("failed to parse JSON response: %w", err)
 		}
 	}
@@ -434,79 +363,46 @@ func PayloadToResult(payload *moviePayload, sourceURL, fallbackID string, client
 }
 
 func payloadToResult(payload *moviePayload, sourceURL, fallbackID string, client *http.Client) *models.ScraperResult {
-	result := &models.ScraperResult{
-		Source:   "libredmm",
-		Language: "ja",
-	}
-
 	if payload == nil {
 		payload = &moviePayload{}
 	}
 
-	result.SourceURL = toMovieWebURL(sourceURL, payload.Code)
+	id := cmp.Or(
+		scraperutil.CleanString(payload.BaseCode),
+		scraperutil.CleanString(payload.Code),
+		scraperutil.CleanString(extractIDFromURL(sourceURL)),
+		scraperutil.CleanString(fallbackID),
+	)
+	contentID := cmp.Or(selectPreferredContentID(payload.Products), id)
+	title := cmp.Or(scraperutil.CleanString(payload.Title), id)
 
-	id := scraperutil.CleanString(payload.BaseCode)
-	if id == "" {
-		id = scraperutil.CleanString(payload.Code)
-	}
-	if id == "" {
-		id = scraperutil.CleanString(extractIDFromURL(sourceURL))
-	}
-	if id == "" {
-		id = scraperutil.CleanString(fallbackID)
-	}
-	result.ID = id
-
-	contentID := selectPreferredContentID(payload.Products)
-	if contentID == "" {
-		contentID = id
-	}
-	result.ContentID = contentID
-
-	title := scraperutil.CleanString(payload.Title)
-	if title == "" {
-		title = id
-	}
-	result.Title = title
-	result.OriginalTitle = title
-	result.Description = scraperutil.CleanString(payload.Description)
-
-	if t := parseReleaseDate(payload.ReleaseDate); t != nil {
-		result.ReleaseDate = t
+	result := &models.ScraperResult{
+		Source:        "libredmm",
+		Language:      "ja",
+		SourceURL:     toMovieWebURL(sourceURL, payload.Code),
+		ID:            id,
+		ContentID:     contentID,
+		Title:         title,
+		OriginalTitle: title,
+		Description:   scraperutil.CleanString(payload.Description),
+		ReleaseDate:   parseReleaseDate(payload.ReleaseDate),
+		Director:      firstNamedEntity(payload.Directors),
+		Maker:         firstNamedEntity(payload.Makers),
+		Label:         firstNamedEntity(payload.Labels),
+		Series:        firstNamedEntity(payload.Series),
+		Genres:        dedupeNamedEntities(payload.Genres),
+		Actresses:     parseActresses(payload.Actresses, sourceURL),
 	}
 	if payload.RuntimeMinutes > 0 {
 		result.Runtime = payload.RuntimeMinutes
 	}
 
-	result.Director = firstNamedEntity(payload.Directors)
-	result.Maker = firstNamedEntity(payload.Makers)
-	result.Label = firstNamedEntity(payload.Labels)
-	result.Series = firstNamedEntity(payload.Series)
-	result.Genres = dedupeNamedEntities(payload.Genres)
-	result.Actresses = parseActresses(payload.Actresses, sourceURL)
-
 	coverURL := ""
 	if payload.Cover != nil {
-		coverURL = scraperutil.CleanString(payload.Cover.URL)
-		if coverURL == "" {
-			coverURL = scraperutil.CleanString(payload.Cover.ThumbURL)
-		}
+		coverURL = cmp.Or(scraperutil.CleanString(payload.Cover.URL), scraperutil.CleanString(payload.Cover.ThumbURL))
 	}
-	result.CoverURL = imageutil.NormalizeDMMScreenshotURL(scraperutil.ResolveURL(sourceURL, coverURL))
-	result.CoverURL = imageutil.UpgradeCoverResolution(result.CoverURL)
-	result.CoverURL = imageutil.UpgradeDMMCoverCDN(result.CoverURL)
-	if result.CoverURL != "" {
-		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(result.CoverURL, client)
-		result.ShouldCropPoster = shouldCrop
-		if shouldCrop || posterURL == "" {
-			result.PosterURL = result.CoverURL
-		} else {
-			result.PosterURL = posterURL
-		}
-	}
-	if result.PosterURL == "" {
-		result.PosterURL = result.CoverURL
-	}
+	result.CoverURL = scraperutil.NormalizeDMMCoverURL(scraperutil.ResolveURL(sourceURL, coverURL))
+	scraperutil.ResolveOptimalPoster(result, client)
 
 	sampleImages := payload.SampleImages
 	if len(sampleImages) == 0 {
@@ -560,9 +456,9 @@ func firstNamedEntity(entities []namedEntity) string {
 }
 
 func dedupeNamedEntities(entities []namedEntity) []string {
-	values := make([]string, 0, len(entities))
-	for _, e := range entities {
-		values = append(values, e.Name)
+	values := make([]string, len(entities))
+	for i, e := range entities {
+		values[i] = e.Name
 	}
 	return dedupeStrings(values)
 }
@@ -572,14 +468,7 @@ func parseReleaseDate(raw string) *time.Time {
 	if raw == "" {
 		return nil
 	}
-
-	formats := []string{
-		time.RFC3339Nano,
-		time.RFC3339,
-		"2006-01-02",
-		"2006-01-02 15:04:05",
-	}
-	for _, f := range formats {
+	for _, f := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02", "2006-01-02 15:04:05"} {
 		if t, err := time.Parse(f, raw); err == nil {
 			return &t
 		}
@@ -597,83 +486,43 @@ func parseActresses(entries []actressPayload, base string) []models.ActressInfo 
 			continue
 		}
 		seen[name] = true
-
-		info := models.ActressInfo{
-			ThumbURL: toHTTPS(scraperutil.ResolveURL(base, actress.ImageURL)),
-		}
+		info := scraperutil.ActressFromName(name)
+		info.ThumbURL = toHTTPS(scraperutil.ResolveURL(base, actress.ImageURL))
 		if actress.ID > 0 {
 			info.DMMID = actress.ID
 		}
-		if scraperutil.HasJapanese(name) {
-			info.JapaneseName = name
-		} else {
-			parts := strings.Fields(name)
-			switch len(parts) {
-			case 1:
-				info.FirstName = parts[0]
-			default:
-				info.FirstName = parts[0]
-				info.LastName = strings.Join(parts[1:], " ")
-			}
-		}
-
 		out = append(out, info)
 	}
-
 	return out
 }
 
 func dedupeResolvedURLs(urls []string, base string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(urls))
-
 	for _, raw := range urls {
-		u := imageutil.NormalizeDMMScreenshotURL(scraperutil.ResolveURL(base, raw))
-		if u == "" || seen[u] {
-			continue
+		if u := imageutil.NormalizeDMMScreenshotURL(scraperutil.ResolveURL(base, raw)); u != "" && !seen[u] {
+			seen[u] = true
+			out = append(out, u)
 		}
-		seen[u] = true
-		out = append(out, u)
 	}
-
 	return out
 }
 
 func dedupeStrings(values []string) []string {
-	seen := make(map[string]bool, len(values))
-	out := make([]string, 0, len(values))
-
-	for _, value := range values {
-		v := scraperutil.CleanString(value)
-		if v == "" || seen[v] {
-			continue
-		}
-		seen[v] = true
-		out = append(out, v)
-	}
-
-	return out
+	return scraperutil.DedupeCleanStrings(values)
 }
 
 func normalizeMovieURL(raw, base string) (string, bool) {
 	parsed := scraperutil.ParseHTTPURL(raw)
-	if parsed == nil {
+	if parsed == nil || !scraperutil.MatchesHostSuffix(parsed.Hostname(), "libredmm.com") {
 		return "", false
 	}
-	host := strings.ToLower(parsed.Hostname())
-	if host != "libredmm.com" && !strings.HasSuffix(host, ".libredmm.com") {
-		return "", false
-	}
-
-	queryID := scraperutil.CleanString(parsed.Query().Get("q"))
-	if queryID != "" && strings.Contains(strings.ToLower(parsed.Path), "/search") {
+	if queryID := scraperutil.CleanString(parsed.Query().Get("q")); queryID != "" && strings.Contains(strings.ToLower(parsed.Path), "/search") {
 		return buildMovieAPIURL(base, queryID), true
 	}
-
 	if id := extractPathID(parsed.Path); id != "" {
 		return buildMovieAPIURL(base, id), true
 	}
-
 	return "", false
 }
 
@@ -689,13 +538,11 @@ func extractPathID(rawPath string) string {
 		return ""
 	}
 	id, _ := url.PathUnescape(segment)
-	id = strings.TrimSuffix(id, ".json")
-	return scraperutil.CleanString(id)
+	return scraperutil.CleanString(strings.TrimSuffix(id, ".json"))
 }
 
 func buildMovieAPIURL(baseURL, id string) string {
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	return fmt.Sprintf("%s/api/v1/movies/%s", baseURL, url.PathEscape(strings.TrimSpace(id)))
+	return fmt.Sprintf("%s/api/v1/movies/%s", strings.TrimRight(strings.TrimSpace(baseURL), "/"), url.PathEscape(strings.TrimSpace(id)))
 }
 
 func buildSearchURL(baseURL, query string) string {
@@ -707,19 +554,15 @@ func extractIDFromURL(raw string) string {
 		return ""
 	}
 	if matches := cidRegex.FindStringSubmatch(raw); len(matches) > 2 {
-		decoded, err := url.QueryUnescape(matches[2])
-		if err == nil && strings.TrimSpace(decoded) != "" {
+		if decoded, err := url.QueryUnescape(matches[2]); err == nil && strings.TrimSpace(decoded) != "" {
 			return strings.TrimSpace(decoded)
 		}
 		return strings.TrimSpace(matches[2])
 	}
-
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return ""
+	if parsed, err := url.Parse(raw); err == nil {
+		return extractPathID(parsed.Path)
 	}
-
-	return extractPathID(parsed.Path)
+	return ""
 }
 
 func toMovieWebURL(sourceURL, movieCode string) string {
@@ -733,22 +576,18 @@ func toMovieWebURL(sourceURL, movieCode string) string {
 	isAPIPath := len(parts) >= 4 && strings.EqualFold(parts[0], "api") && strings.EqualFold(parts[1], "v1") && strings.EqualFold(parts[2], "movies")
 	isMoviePath := len(parts) >= 2 && (strings.EqualFold(parts[0], "movies") || strings.EqualFold(parts[0], "cid"))
 
+	targetID := ""
 	if code != "" && (isAPIPath || isMoviePath) {
-		parsed.Path = "/movies/" + code
+		targetID = code
+	} else if isAPIPath {
+		targetID = extractPathID(parsed.Path)
+	}
+	if targetID != "" {
+		parsed.Path = "/movies/" + targetID
 		parsed.RawPath = ""
 		parsed.RawQuery = ""
 		parsed.Fragment = ""
 		return parsed.String()
-	}
-
-	if isAPIPath {
-		if id := extractPathID(parsed.Path); id != "" {
-			parsed.Path = "/movies/" + id
-			parsed.RawPath = ""
-			parsed.RawQuery = ""
-			parsed.Fragment = ""
-			return parsed.String()
-		}
 	}
 
 	return stripJSONSuffix(sourceURL)
@@ -765,8 +604,8 @@ func stripJSONSuffix(raw string) string {
 
 func toHTTPS(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if strings.HasPrefix(raw, "http://") {
-		return "https://" + strings.TrimPrefix(raw, "http://")
+	if rest, ok := strings.CutPrefix(raw, "http://"); ok {
+		return "https://" + rest
 	}
 	return raw
 }
@@ -800,32 +639,13 @@ func isHTMLResponse(contentType string, body []byte) bool {
 }
 
 func stripANSICodes(s string) string {
-	s = ansiEscapeRegex.ReplaceAllString(s, "")
-	s = escCharRegex.ReplaceAllString(s, "")
-	s = controlCharRegex.ReplaceAllString(s, "")
-
-	s = strings.TrimSpace(s)
-	if len(s) > 0 && s[0] != '{' && s[0] != '[' {
-		for i, c := range s {
-			if c == '{' || c == '[' {
-				s = s[i:]
-				break
-			}
-		}
+	s = strings.TrimSpace(controlCharRegex.ReplaceAllString(escCharRegex.ReplaceAllString(ansiEscapeRegex.ReplaceAllString(s, ""), ""), ""))
+	if idx := strings.IndexAny(s, "{["); idx > 0 {
+		s = s[idx:]
 	}
-
 	return s
 }
 
 func (s *scraper) filterPlaceholderScreenshotsCtx(ctx context.Context, result *models.ScraperResult) {
-	if len(result.ScreenshotURL) == 0 {
-		return
-	}
-
-	cfg := placeholder.ConfigFromSettings(&s.Settings, placeholder.DefaultDMMPlaceholderHashes)
-	filtered, count := placeholder.FilterURLs(ctx, s.mediaHTTPClient(), result.ScreenshotURL, cfg)
-	if count > 0 {
-		logging.Debugf("libredmm: Filtered %d placeholder screenshots", count)
-		result.ScreenshotURL = filtered
-	}
+	result.ScreenshotURL = placeholder.FilterDMMURLs(ctx, s.mediaHTTPClient(), &s.Settings, result.ScreenshotURL, "libredmm")
 }

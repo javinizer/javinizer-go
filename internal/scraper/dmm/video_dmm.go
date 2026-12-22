@@ -5,81 +5,42 @@ import (
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/javinizer/javinizer-go/internal/imageutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 func (s *scraper) extractDescriptionNewSite(doc *goquery.Document) string {
-	desc, exists := doc.Find(`meta[property="og:description"]`).Attr("content")
-	if exists && desc != "" {
-		return scraperutil.CleanString(desc)
-	}
-
-	desc, exists = doc.Find(`meta[name="description"]`).Attr("content")
-	if exists && desc != "" {
-		return scraperutil.CleanString(desc)
-	}
-
-	return ""
+	return scraperutil.FirstValue(doc,
+		scraperutil.AttrSelector{Selector: `meta[property="og:description"]`, Attr: "content"},
+		scraperutil.AttrSelector{Selector: `meta[name="description"]`, Attr: "content"},
+	)
 }
 
 func (s *scraper) extractCoverURLNewSite(doc *goquery.Document, contentID string) string {
-	coverURL, exists := doc.Find(`meta[property="og:image"]`).Attr("content")
-	logging.Debugf("DMM Streaming: og:image exists=%v, value=%s", exists, coverURL)
-	if exists && coverURL != "" {
-		coverURL = imageutil.UpgradeDMMCoverCDN(imageutil.UpgradeCoverResolution(imageutil.NormalizeDMMScreenshotURL(coverURL)))
-		logging.Debugf("DMM Streaming: Final cover URL from og:image: %s", coverURL)
-		return coverURL
+	if coverURL := strings.TrimSpace(doc.Find(`meta[property="og:image"]`).AttrOr("content", "")); coverURL != "" {
+		return scraperutil.NormalizeDMMCoverURL(coverURL)
 	}
 
-	logging.Debug("DMM Streaming: og:image not found, trying CSS background-image")
 	var bgImageURL string
-	doc.Find("*[style*='background-image']").Each(func(i int, sel *goquery.Selection) {
-		if bgImageURL != "" {
-			return
-		}
-		style, _ := sel.Attr("style")
-		bgURL := extractBackgroundImageURL(style)
-		if bgURL != "" {
-			logging.Debugf("DMM Streaming: Found background-image URL: %s", bgURL)
+	doc.Find("*[style*='background-image']").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+		if bgURL := extractBackgroundImageURL(sel.AttrOr("style", "")); bgURL != "" {
 			bgImageURL = bgURL
+			return false
 		}
+		return true
 	})
-
 	if bgImageURL != "" {
-		coverURL = imageutil.UpgradeDMMCoverCDN(imageutil.UpgradeCoverResolution(imageutil.NormalizeDMMScreenshotURL(bgImageURL)))
-		logging.Debugf("DMM Streaming: Final cover URL from background-image: %s", coverURL)
-		return coverURL
+		return scraperutil.NormalizeDMMCoverURL(bgImageURL)
 	}
 
-	logging.Debug("DMM Streaming: background-image not found, trying img tag fallback")
-	coverURL, _ = doc.Find(`img[src*="pl.jpg"]`).First().Attr("src")
-	logging.Debugf("DMM Streaming: img[src*='pl.jpg'] found: %s", coverURL)
-	if coverURL != "" {
-		coverURL = imageutil.UpgradeDMMCoverCDN(imageutil.UpgradeCoverResolution(imageutil.NormalizeDMMScreenshotURL(coverURL)))
-		logging.Debugf("DMM Streaming: Final cover URL from img tag: %s", coverURL)
-		return coverURL
+	if coverURL := strings.TrimSpace(doc.Find(`img[src*="pl.jpg"]`).First().AttrOr("src", "")); coverURL != "" {
+		return scraperutil.NormalizeDMMCoverURL(coverURL)
 	}
-
-	imgCount := 0
-	doc.Find("img").Each(func(i int, sel *goquery.Selection) {
-		src, _ := sel.Attr("src")
-		if imgCount < 5 {
-			logging.Debugf("DMM Streaming: Found img[%d]: %s", i, src)
-		}
-		imgCount++
-	})
-	logging.Debugf("DMM Streaming: Total img tags found: %d", imgCount)
 
 	if contentID != "" {
 		normalizedID := strings.ToLower(contentID)
-		coverURL = imageutil.UpgradeDMMCoverCDN(imageutil.UpgradeCoverResolution("https://pics.dmm.co.jp/digital/amateur/" + normalizedID + "/" + normalizedID + "jp.jpg"))
-		logging.Debugf("DMM Streaming: Constructed amateur cover URL from content ID '%s': %s", contentID, coverURL)
-		return coverURL
+		return scraperutil.NormalizeDMMCoverURL("https://pics.dmm.co.jp/digital/amateur/" + normalizedID + "/" + normalizedID + "jp.jpg")
 	}
-
-	logging.Debug("DMM Streaming: No cover URL found")
 	return ""
 }
 
@@ -87,92 +48,61 @@ func (s *scraper) extractScreenshotsNewSite(doc *goquery.Document) []string {
 	screenshots := make([]string, 0)
 	seen := make(map[string]bool)
 
-	doc.Find(`img[src*="awsimgsrc.dmm.co.jp"]`).Each(func(i int, sel *goquery.Selection) {
-		src, _ := sel.Attr("src")
-
-		if idx := strings.Index(src, "?"); idx != -1 {
-			src = src[:idx]
-		}
+	doc.Find(`img[src*="awsimgsrc.dmm.co.jp"]`).Each(func(_ int, sel *goquery.Selection) {
+		src, _, _ := strings.Cut(sel.AttrOr("src", ""), "?")
 		if !strings.Contains(src, "-") || strings.HasSuffix(src, "pl.jpg") {
 			return
 		}
 		src = strings.Replace(src, "awsimgsrc.dmm.co.jp/pics_dig", "pics.dmm.co.jp", 1)
-
 		if !seen[src] {
 			seen[src] = true
 			screenshots = append(screenshots, src)
 		}
 	})
-
-	if len(screenshots) > 0 {
-		logging.Debugf("DMM Streaming: Found %d screenshots from img tags", len(screenshots))
-	} else {
-		logging.Debug("DMM Streaming: No screenshots found")
-	}
-
 	return screenshots
 }
 
-func (s *scraper) extractSeriesNewSite(doc *goquery.Document) string {
-	var series string
-	doc.Find("table tr").Each(func(i int, row *goquery.Selection) {
-		th := row.Find("th").Text()
-		if strings.Contains(th, "シリーズ") {
-			link := row.Find("td a")
-			if link.Length() > 0 {
-				series = strings.TrimSpace(link.Text())
-				return
+func extractTableLinkNewSite(doc *goquery.Document, header string) string {
+	var value string
+	doc.Find("table tr").Each(func(_ int, row *goquery.Selection) {
+		if strings.Contains(row.Find("th").Text(), header) {
+			if link := row.Find("td a"); link.Length() > 0 {
+				value = strings.TrimSpace(link.Text())
 			}
 		}
 	})
-	return scraperutil.CleanString(series)
+	return scraperutil.CleanString(value)
+}
+
+func (s *scraper) extractSeriesNewSite(doc *goquery.Document) string {
+	return extractTableLinkNewSite(doc, "シリーズ")
 }
 
 func (s *scraper) extractMakerNewSite(doc *goquery.Document) string {
-	var maker string
-	doc.Find("table tr").Each(func(i int, row *goquery.Selection) {
-		th := row.Find("th").Text()
-		if strings.Contains(th, "メーカー") {
-			link := row.Find("td a")
-			if link.Length() > 0 {
-				maker = strings.TrimSpace(link.Text())
-				return
-			}
-		}
-	})
-	return scraperutil.CleanString(maker)
+	return extractTableLinkNewSite(doc, "メーカー")
 }
 
 func (s *scraper) extractRatingNewSite(doc *goquery.Document) (float64, int) {
 	var rating float64
 	var votes int
 
-	doc.Find(`script[type="application/ld+json"]`).Each(func(i int, sel *goquery.Selection) {
-		jsonText := sel.Text()
-
-		var data map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(jsonText), &data); err != nil {
+	doc.Find(`script[type="application/ld+json"]`).Each(func(_ int, sel *goquery.Selection) {
+		var data struct {
+			AggregateRating *struct {
+				RatingValue json.RawMessage `json:"ratingValue"`
+				RatingCount json.RawMessage `json:"ratingCount"`
+			} `json:"aggregateRating"`
+		}
+		if err := json.Unmarshal([]byte(sel.Text()), &data); err != nil || data.AggregateRating == nil {
 			return
 		}
-
-		if rawRating, ok := data["aggregateRating"]; ok {
-			var aggRating map[string]json.RawMessage
-			if err := json.Unmarshal(rawRating, &aggRating); err != nil {
-				return
-			}
-
-			if rawVal, ok := aggRating["ratingValue"]; ok {
-				var val float64
-				if err := json.Unmarshal(rawVal, &val); err == nil {
-					rating = val * 2
-				}
-			}
-			if rawCount, ok := aggRating["ratingCount"]; ok {
-				var count int
-				if err := json.Unmarshal(rawCount, &count); err == nil {
-					votes = count
-				}
-			}
+		var val float64
+		if json.Unmarshal(data.AggregateRating.RatingValue, &val) == nil {
+			rating = val * 2
+		}
+		var count int
+		if json.Unmarshal(data.AggregateRating.RatingCount, &count) == nil {
+			votes = count
 		}
 	})
 
@@ -180,130 +110,87 @@ func (s *scraper) extractRatingNewSite(doc *goquery.Document) (float64, int) {
 }
 
 func extractBackgroundImageURL(style string) string {
-	startIdx := strings.Index(style, "background-image:")
-	if startIdx == -1 {
+	_, afterBG, ok := strings.Cut(style, "background-image:")
+	if !ok {
 		return ""
 	}
-
-	urlIdx := strings.Index(style[startIdx:], "url(")
-	if urlIdx == -1 {
+	_, afterURL, ok := strings.Cut(afterBG, "url(")
+	if !ok {
 		return ""
 	}
+	afterURL = strings.TrimLeft(afterURL, `"' `)
+	if end := strings.IndexAny(afterURL, `)"'; `); end >= 0 {
+		afterURL = afterURL[:end]
+	}
+	return strings.TrimSpace(afterURL)
+}
 
-	start := startIdx + urlIdx + 4
-	if start >= len(style) {
+func extractMP4FromSnippet(text, stopChars string) string {
+	idx := strings.Index(text, "http")
+	if idx == -1 {
 		return ""
 	}
-
-	for start < len(style) && (style[start] == '"' || style[start] == '\'' || style[start] == ' ') {
-		start++
-	}
-
-	end := start
-	for end < len(style) {
-		ch := style[end]
-		if ch == ')' || ch == '"' || ch == '\'' || ch == ';' || ch == ' ' {
-			break
-		}
-		end++
-	}
-
-	if end <= start {
+	rem := text[idx:]
+	endIdx := strings.IndexAny(rem, stopChars)
+	if endIdx == -1 {
 		return ""
 	}
-
-	url := style[start:end]
-	return strings.TrimSpace(url)
+	u := strings.ReplaceAll(rem[:endIdx], `\/`, `/`)
+	if strings.Contains(u, ".mp4") {
+		return u
+	}
+	return ""
 }
 
 func (s *scraper) extractTrailerURLNewSite(doc *goquery.Document) string {
 	var trailerURL string
 
-	doc.Find("video source").Each(func(i int, sel *goquery.Selection) {
-		if trailerURL != "" {
-			return
-		}
-		src, exists := sel.Attr("src")
-		if exists && (strings.Contains(src, "litevideo") || strings.Contains(src, "sample") || strings.Contains(src, ".mp4")) {
+	doc.Find("video source").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+		if src, exists := sel.Attr("src"); exists && scraperutil.ContainsAny(src, "litevideo", "sample", ".mp4") {
 			trailerURL = src
-			logging.Debugf("DMM Streaming: Found trailer URL from video source: %s", trailerURL)
 		}
+		return trailerURL == ""
 	})
-
 	if trailerURL != "" {
 		return normalizeTrailerURL(trailerURL)
 	}
 
-	doc.Find("video").Each(func(i int, sel *goquery.Selection) {
-		if trailerURL != "" {
-			return
-		}
+	doc.Find("video").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
 		for _, attr := range []string{"data-src", "data-video-url", "data-sample-url", "src"} {
-			if src, exists := sel.Attr(attr); exists {
-				if strings.Contains(src, ".mp4") {
-					trailerURL = src
-					logging.Debugf("DMM Streaming: Found trailer URL from video[%s]: %s", attr, trailerURL)
-					return
-				}
+			if src, exists := sel.Attr(attr); exists && strings.Contains(src, ".mp4") {
+				trailerURL = src
+				break
 			}
 		}
+		return trailerURL == ""
 	})
-
 	if trailerURL != "" {
 		return normalizeTrailerURL(trailerURL)
 	}
 
-	doc.Find("a[onclick*='video']").Each(func(i int, sel *goquery.Selection) {
-		if trailerURL != "" {
-			return
+	doc.Find("a[onclick*='video']").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+		if u := extractMP4FromSnippet(sel.AttrOr("onclick", ""), `"'&`); u != "" {
+			trailerURL = u
+			return false
 		}
-
-		onclick, _ := sel.Attr("onclick")
-
-		if idx := strings.Index(onclick, "http"); idx != -1 {
-			remaining := onclick[idx:]
-			endIdx := strings.IndexAny(remaining, `"'&`)
-			if endIdx != -1 {
-				url := remaining[:endIdx]
-				url = strings.ReplaceAll(url, `\/`, `/`)
-				if strings.Contains(url, ".mp4") {
-					trailerURL = url
-					logging.Debugf("DMM Streaming: Found trailer URL from onclick: %s", trailerURL)
-				}
-			}
-		}
+		return true
 	})
-
 	if trailerURL != "" {
 		return normalizeTrailerURL(trailerURL)
 	}
 
-	doc.Find("script").Each(func(i int, sel *goquery.Selection) {
-		if trailerURL != "" {
-			return
-		}
-
-		scriptContent := sel.Text()
+	doc.Find("script").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+		content := sel.Text()
 		for _, pattern := range []string{`"sampleUrl"`, `'sampleUrl'`, `"videoUrl"`, `'videoUrl'`} {
-			if idx := strings.Index(scriptContent, pattern); idx != -1 {
-				remaining := scriptContent[idx:]
-				if urlIdx := strings.Index(remaining, "http"); urlIdx != -1 {
-					urlPart := remaining[urlIdx:]
-					endIdx := strings.IndexAny(urlPart, `"',}]`)
-					if endIdx != -1 {
-						url := urlPart[:endIdx]
-						url = strings.ReplaceAll(url, `\/`, `/`)
-						if strings.Contains(url, ".mp4") {
-							trailerURL = url
-							logging.Debugf("DMM Streaming: Found trailer URL from script JSON: %s", trailerURL)
-							return
-						}
-					}
+			if _, after, ok := strings.Cut(content, pattern); ok {
+				if u := extractMP4FromSnippet(after, `"',}]`); u != "" {
+					trailerURL = u
+					return false
 				}
 			}
 		}
+		return true
 	})
-
 	if trailerURL != "" {
 		return normalizeTrailerURL(trailerURL)
 	}
@@ -312,16 +199,11 @@ func (s *scraper) extractTrailerURLNewSite(doc *goquery.Document) string {
 	return ""
 }
 
-func normalizeTrailerURL(url string) string {
-	if strings.HasPrefix(url, "//") {
-		url = "https:" + url
+func normalizeTrailerURL(rawURL string) string {
+	if strings.HasPrefix(rawURL, "//") {
+		rawURL = "https:" + rawURL
 	}
-
-	url = strings.ReplaceAll(url, `\/`, `/`)
-
-	if idx := strings.Index(url, "?"); idx != -1 {
-		url = url[:idx]
-	}
-
-	return url
+	rawURL = strings.ReplaceAll(rawURL, `\/`, `/`)
+	rawURL, _, _ = strings.Cut(rawURL, "?")
+	return rawURL
 }

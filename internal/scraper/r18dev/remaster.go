@@ -7,6 +7,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
 	"github.com/javinizer/javinizer-go/internal/remasterid"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 func cidMatchesRemasterEvidence(contentID, queryID, marker, series, dvdID string) bool {
@@ -59,17 +60,7 @@ func remasterContentIDCandidates(id string) []string {
 	if remasterid.IsRawCIDShape(id) || remasterid.HasSeparator(strings.TrimSpace(id)) {
 		return candidates
 	}
-	seen := make(map[string]bool, len(candidates))
-	for _, candidate := range candidates {
-		seen[candidate] = true
-	}
-	for _, candidate := range r18devdump.ContentIDCandidatesWithMarker(remasterid.CanonicalDisplayID(id)) {
-		if !seen[candidate] {
-			seen[candidate] = true
-			candidates = append(candidates, candidate)
-		}
-	}
-	return candidates
+	return scraperutil.DedupeStrings(append(candidates, r18devdump.ContentIDCandidatesWithMarker(remasterid.CanonicalDisplayID(id))...))
 }
 
 func cidMatchesRemasterQuery(contentID, queryID, marker, series string) bool {

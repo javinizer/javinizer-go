@@ -17,45 +17,34 @@ import (
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
+func (s *scraper) collectActressesFromScope(ctx context.Context, scope *goquery.Selection, selector string, actresses *[]models.ActressInfo, indexByID map[int]int, swapWestern bool) {
+	scope.Find(selector).Each(func(_ int, sel *goquery.Selection) {
+		actress := s.extractActressFromLink(ctx, sel)
+		if actress.DMMID == 0 {
+			return
+		}
+		if swapWestern && actress.JapaneseName == "" && actress.FirstName != "" && actress.LastName != "" {
+			actress.FirstName, actress.LastName = actress.LastName, actress.FirstName
+		}
+		upsertActressInfo(actresses, indexByID, actress)
+	})
+}
+
 func (s *scraper) extractActresses(ctx context.Context, doc *goquery.Document) []models.ActressInfo {
 	actresses := make([]models.ActressInfo, 0)
 	actressIndexByID := make(map[int]int)
 
-	doc.Find("tr").Each(func(i int, row *goquery.Selection) {
+	doc.Find("tr").Each(func(_ int, row *goquery.Selection) {
 		labelCell := row.Find("td").First()
 		if labelCell.Length() == 0 {
 			return
 		}
-
-		labelText := strings.TrimSpace(labelCell.Text())
-
-		isActressRow := strings.Contains(labelText, "Actress") ||
-			strings.Contains(labelText, "actress") ||
-			strings.Contains(labelText, "出演者") ||
-			strings.Contains(labelText, "演者")
-
-		if !isActressRow {
+		if !scraperutil.ContainsAny(strings.TrimSpace(labelCell.Text()), "Actress", "actress", "出演者", "演者") {
 			return
 		}
-
-		contentCell := row.Find("td").Eq(1)
-		if contentCell.Length() == 0 {
-			return
+		if contentCell := row.Find("td").Eq(1); contentCell.Length() > 0 {
+			s.collectActressesFromScope(ctx, contentCell, actressLinkSelector, &actresses, actressIndexByID, true)
 		}
-
-		contentCell.Find(actressLinkSelector).Each(func(j int, sel *goquery.Selection) {
-			actress := s.extractActressFromLink(ctx, sel)
-			if actress.DMMID == 0 {
-				return
-			}
-			if actress.JapaneseName == "" && actress.FirstName != "" && actress.LastName != "" {
-				actress.FirstName, actress.LastName = actress.LastName, actress.FirstName
-			}
-
-			if upsertActressInfo(&actresses, actressIndexByID, actress) {
-				logging.Debugf("DMM: Actress extracted - Name: %s, ThumbURL: %s, ID: %d", actress.FullName(), actress.ThumbURL, actress.DMMID)
-			}
-		})
 	})
 
 	return actresses
@@ -66,78 +55,33 @@ func (s *scraper) extractActressesFromStreamingPage(ctx context.Context, doc *go
 	actressIndexByID := make(map[int]int)
 
 	if castSection := doc.Find(`[data-e2eid='actress-information']`).First(); castSection.Length() > 0 {
-		castSection.Find(actressLinkSelector).Each(func(i int, sel *goquery.Selection) {
-			actress := s.extractActressFromLink(ctx, sel)
-			if actress.DMMID == 0 {
-				return
-			}
-			if upsertActressInfo(&actresses, actressIndexByID, actress) {
-				logging.Debugf("DMM Streaming: Actress extracted from cast section - Name: %s, ID: %d", actress.FullName(), actress.DMMID)
-			}
-		})
-
+		s.collectActressesFromScope(ctx, castSection, actressLinkSelector, &actresses, actressIndexByID, false)
 		if len(actresses) > 0 {
-			logging.Debugf("DMM Streaming: Found %d actresses in data-e2eid cast section", len(actresses))
 			return actresses
 		}
 	}
 
-	doc.Find("h2").Each(func(i int, heading *goquery.Selection) {
-		if len(actresses) > 0 {
-			return
-		}
+	doc.Find("h2").EachWithBreak(func(_ int, heading *goquery.Selection) bool {
 		if !strings.Contains(scraperutil.CleanString(heading.Text()), "この商品に出演しているAV女優") {
-			return
+			return true
 		}
-
-		container := findNearestActressContainer(heading)
-		if container == nil || container.Length() == 0 {
-			return
+		if container := findNearestActressContainer(heading); container != nil && container.Length() > 0 {
+			s.collectActressesFromScope(ctx, container, actressLinkSelector, &actresses, actressIndexByID, false)
 		}
-
-		container.Find(actressLinkSelector).Each(func(j int, sel *goquery.Selection) {
-			actress := s.extractActressFromLink(ctx, sel)
-			if actress.DMMID == 0 {
-				return
-			}
-			if upsertActressInfo(&actresses, actressIndexByID, actress) {
-				logging.Debugf("DMM Streaming: Actress extracted from heading-matched cast section - Name: %s, ID: %d", actress.FullName(), actress.DMMID)
-			}
-		})
+		return len(actresses) == 0
 	})
-
 	if len(actresses) > 0 {
-		logging.Debugf("DMM Streaming: Found %d actresses via heading-matched cast section", len(actresses))
 		return actresses
 	}
 
-	metadataSelectors := []string{
-		buildScopedActressSelector("table"),
-		buildScopedActressSelector("dl"),
-		buildScopedActressSelector(".productData"),
-		buildScopedActressSelector(".cmn-detail"),
-		buildScopedActressSelector(".product-info"),
-	}
-
-	for _, selector := range metadataSelectors {
-		doc.Find(selector).Each(func(i int, sel *goquery.Selection) {
-			actress := s.extractActressFromLink(ctx, sel)
-			if actress.DMMID > 0 {
-				if !upsertActressInfo(&actresses, actressIndexByID, actress) {
-					return
-				}
-				logging.Debugf("DMM Streaming: Actress extracted from metadata - Name: %s, ID: %d", actress.FullName(), actress.DMMID)
-			}
-		})
-
+	for _, scope := range []string{"table", "dl", ".productData", ".cmn-detail", ".product-info"} {
+		s.collectActressesFromScope(ctx, doc.Selection, buildScopedActressSelector(scope), &actresses, actressIndexByID, false)
 		if len(actresses) > 0 {
-			logging.Debugf("DMM Streaming: Found %d actresses using selector: %s", len(actresses), selector)
 			return actresses
 		}
 	}
 
 	logging.Debug("DMM Streaming: No reliable cast section found; skipping global actress-link fallback")
-
 	return actresses
 }
 
@@ -146,42 +90,21 @@ func (s *scraper) extractActressFromLink(ctx context.Context, sel *goquery.Selec
 	if !exists {
 		return models.ActressInfo{}
 	}
-
 	actressID := extractActressID(href)
 	if actressID == 0 {
 		return models.ActressInfo{}
 	}
-
 	actressName := cleanActressName(sel.Text())
 	if shouldSkipActressName(actressName) {
 		return models.ActressInfo{}
 	}
 
-	thumbURL := extractActressThumbURL(sel)
-
-	isJapanese := actressJapaneseCharRe.MatchString(actressName)
-
-	actress := models.ActressInfo{
-		DMMID:    actressID,
-		ThumbURL: thumbURL,
-	}
-
-	if isJapanese {
-		actress.JapaneseName = actressName
-	} else {
-		parts := strings.Fields(actressName)
-		if len(parts) >= 2 {
-			actress.FirstName = parts[0]
-			actress.LastName = parts[1]
-		} else if len(parts) == 1 {
-			actress.FirstName = parts[0]
-		}
-	}
-
+	actress := scraperutil.ActressFromNameParts(actressName, false, false)
+	actress.DMMID = actressID
+	actress.ThumbURL = extractActressThumbURL(sel)
 	if actress.ThumbURL == "" {
 		actress.ThumbURL = s.tryActressThumbURLs(ctx, actress.FirstName, actress.LastName, actress.DMMID)
 	}
-
 	return actress
 }
 
@@ -209,13 +132,8 @@ func findNearestActressContainer(sel *goquery.Selection) *goquery.Selection {
 }
 
 func extractActressID(href string) int {
-	if matches := actressIDRegex.FindStringSubmatch(href); len(matches) > 1 {
-		if actressID, err := strconv.Atoi(matches[1]); err == nil {
-			return actressID
-		}
-	}
-	if matches := actressArticleIDRegex.FindStringSubmatch(href); len(matches) > 1 {
-		if actressID, err := strconv.Atoi(matches[1]); err == nil {
+	if raw := scraperutil.FirstRegexGroup(href, actressIDRegex, actressArticleIDRegex); raw != "" {
+		if actressID, err := strconv.Atoi(raw); err == nil {
 			return actressID
 		}
 	}
@@ -223,16 +141,11 @@ func extractActressID(href string) int {
 }
 
 func cleanActressName(name string) string {
-	name = scraperutil.CleanString(name)
-	name = actressParenRegex.ReplaceAllString(name, "")
-	return strings.TrimSpace(name)
+	return strings.TrimSpace(actressParenRegex.ReplaceAllString(scraperutil.CleanString(name), ""))
 }
 
 func shouldSkipActressName(name string) bool {
-	return name == "" ||
-		strings.Contains(name, "購入前") ||
-		strings.Contains(name, "レビュー") ||
-		strings.Contains(name, "ポイント")
+	return name == "" || scraperutil.ContainsAny(name, "購入前", "レビュー", "ポイント")
 }
 
 func extractActressThumbURL(sel *goquery.Selection) string {

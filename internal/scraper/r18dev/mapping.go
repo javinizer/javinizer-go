@@ -1,6 +1,7 @@
 package r18dev
 
 import (
+	"cmp"
 	"strings"
 	"time"
 
@@ -78,20 +79,12 @@ func applyLocalizedStrings(language string, f localizedMovieFields, result *mode
 	result.Description = scraperutil.CleanString(selectLocalizedString(language, f.DescriptionEn, f.DescriptionJa))
 	result.Director = selectLocalizedString(language, f.DirectorEn, f.DirectorJa)
 
-	result.Maker = scraperutil.CleanString(selectLocalizedString(language, f.MakerEn, f.MakerJa))
-	if result.Maker == "" && f.MakerLegacy != "" {
-		result.Maker = scraperutil.CleanString(f.MakerLegacy)
-	}
-
-	result.Label = scraperutil.CleanString(selectLocalizedString(language, f.LabelEn, f.LabelJa))
-	if result.Label == "" && f.LabelLegacy != "" {
-		result.Label = scraperutil.CleanString(f.LabelLegacy)
-	}
-
+	result.Maker = scraperutil.CleanString(cmp.Or(selectLocalizedString(language, f.MakerEn, f.MakerJa), f.MakerLegacy))
+	result.Label = scraperutil.CleanString(cmp.Or(selectLocalizedString(language, f.LabelEn, f.LabelJa), f.LabelLegacy))
 	if language == "ja" {
-		result.Series = scraperutil.CleanString(getPreferredString(f.SeriesJa, getPreferredString(f.SeriesLegacyObj, getPreferredString(f.SeriesLegacyName, f.SeriesEn))))
+		result.Series = scraperutil.CleanString(cmp.Or(f.SeriesJa, f.SeriesLegacyObj, f.SeriesLegacyName, f.SeriesEn))
 	} else {
-		result.Series = scraperutil.CleanString(getPreferredString(f.SeriesEn, getPreferredString(f.SeriesJa, getPreferredString(f.SeriesLegacyObj, f.SeriesLegacyName))))
+		result.Series = scraperutil.CleanString(cmp.Or(f.SeriesEn, f.SeriesJa, f.SeriesLegacyObj, f.SeriesLegacyName))
 	}
 }
 
@@ -145,7 +138,7 @@ func buildActressInfo(dmmID int, imageURL, nameRomaji, nameKanji string) models.
 
 func selectLocalizedGenre(language, nameEn, nameJa, legacy string) string {
 	if language == "ja" {
-		return scraperutil.CleanString(getPreferredString(nameJa, getPreferredString(nameEn, legacy)))
+		return scraperutil.CleanString(cmp.Or(nameJa, nameEn, legacy))
 	}
-	return scraperutil.CleanString(getPreferredString(nameEn, getPreferredString(nameJa, legacy)))
+	return scraperutil.CleanString(cmp.Or(nameEn, nameJa, legacy))
 }

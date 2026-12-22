@@ -189,3 +189,16 @@ func FilterURLs(ctx context.Context, client *resty.Client, urls []string, cfg Co
 
 	return filtered, filteredCount
 }
+
+// FilterDMMURLs filters DMM placeholder screenshots according to settings and logs when any are removed.
+func FilterDMMURLs(ctx context.Context, client *resty.Client, settings *models.ScraperSettings, urls []string, logPrefix string) []string {
+	if len(urls) == 0 {
+		return urls
+	}
+	cfg := ConfigFromSettings(settings, DefaultDMMPlaceholderHashes)
+	filtered, count := FilterURLs(ctx, client, urls, cfg)
+	if count > 0 && logPrefix != "" {
+		logging.Debugf("%s: Filtered %d placeholder screenshots", logPrefix, count)
+	}
+	return filtered
+}
