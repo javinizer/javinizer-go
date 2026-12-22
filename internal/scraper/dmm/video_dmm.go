@@ -89,17 +89,20 @@ func (s *scraper) extractRatingNewSite(doc *goquery.Document) (float64, int) {
 	doc.Find(`script[type="application/ld+json"]`).Each(func(_ int, sel *goquery.Selection) {
 		var data struct {
 			AggregateRating *struct {
-				RatingValue float64 `json:"ratingValue"`
-				RatingCount int     `json:"ratingCount"`
+				RatingValue json.RawMessage `json:"ratingValue"`
+				RatingCount json.RawMessage `json:"ratingCount"`
 			} `json:"aggregateRating"`
 		}
-		if err := json.Unmarshal([]byte(sel.Text()), &data); err == nil && data.AggregateRating != nil {
-			if data.AggregateRating.RatingValue != 0 {
-				rating = data.AggregateRating.RatingValue * 2
-			}
-			if data.AggregateRating.RatingCount != 0 {
-				votes = data.AggregateRating.RatingCount
-			}
+		if err := json.Unmarshal([]byte(sel.Text()), &data); err != nil || data.AggregateRating == nil {
+			return
+		}
+		var val float64
+		if json.Unmarshal(data.AggregateRating.RatingValue, &val) == nil {
+			rating = val * 2
+		}
+		var count int
+		if json.Unmarshal(data.AggregateRating.RatingCount, &count) == nil {
+			votes = count
 		}
 	})
 
