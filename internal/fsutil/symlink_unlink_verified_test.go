@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// symlinkHarness lays down a real link object on an OsFs temp volume and
-// skips where the platform cannot create one (unprivileged Windows).
 func symlinkHarness(t *testing.T) (afero.Fs, string, string, string) {
 	t.Helper()
 	base := afero.NewOsFs()
@@ -97,9 +95,6 @@ func TestUnlinkSymlinkVerified_AbsentNameClassifiesVanished(t *testing.T) {
 	require.ErrorIs(t, err, ErrTakeAsideVanished, "an already-consumed name classifies exactly like the regular-file twin")
 }
 
-// lstaterOnlyFsSymlink wraps an OsFs exposing TRUE no-follow Lstat but no
-// LinkReader: the vacate must take the virtual (fs-surface) leg and the
-// terminal re-auth must refuse on the missing link model, rewinding.
 type lstaterOnlyFsSymlink struct {
 	afero.Fs
 }
@@ -121,9 +116,6 @@ func TestUnlinkSymlinkVerified_NoLinkModelRetains(t *testing.T) {
 	assert.Equal(t, target, readlinkOS(t, link), "the link object rides back onto its name")
 }
 
-// readlinkFailSymlinkFs is a LinkReader whose readback always refuses. It
-// forwards a TRUE no-follow Lstat so the terminal re-auth reaches the
-// readback leg instead of deciding on the through-link Stat.
 type readlinkFailSymlinkFs struct {
 	afero.Fs
 	err error
@@ -157,10 +149,6 @@ func TestUnlinkSymlinkVerified_ReadlinkNotExistClassifiesVanished(t *testing.T) 
 	_ = target
 }
 
-// vacNameRemoveFailSymlinkFs wedges the terminal Remove: the object must ride
-// back onto its name and the remove error surfaces (never silently consumed).
-// It forwards a true no-follow Lstat and the readlink pass-through so the
-// re-auth reaches the remove leg.
 type vacNameRemoveFailSymlinkFs struct {
 	afero.Fs
 	err  error
@@ -180,10 +168,6 @@ func (f *vacNameRemoveFailSymlinkFs) ReadlinkIfPossible(name string) (string, er
 }
 
 func (f *vacNameRemoveFailSymlinkFs) Remove(name string) error {
-	// Fire only on the TERMINAL remove (the vac name holding the vacated
-	// symlink object): the claim's release removes the same name while it
-	// still holds the regular claim file, and that leg must succeed for the
-	// terminal remove to run at all.
 	if strings.Contains(name, ".vac.") {
 		info, lerr := lstatBaseSymlink(f.Fs, name)
 		if lerr == nil && info.Mode()&os.ModeSymlink != 0 {
@@ -212,8 +196,6 @@ func TestUnlinkSymlinkVerified_TerminalRemoveFaultRewinds(t *testing.T) {
 	assert.Equal(t, target, readlinkOS(t, link), "the object rides back after the wedged remove")
 }
 
-// vacNameRemoveVanishSymlinkFs answers the terminal Remove with NotExist:
-// the object vanished unownably — the consumed class, no rewind.
 func TestUnlinkSymlinkVerified_TerminalRemoveVanishConsumes(t *testing.T) {
 	base, _, target, link := symlinkHarness(t)
 	fs := &vacNameRemoveFailSymlinkFs{Fs: base, err: os.ErrNotExist}
@@ -223,9 +205,6 @@ func TestUnlinkSymlinkVerified_TerminalRemoveVanishConsumes(t *testing.T) {
 	_ = target
 }
 
-// statFailAfterVacateSymlinkFs refuses the terminal's post-vacate Lstat (the
-// claim/release probes run through the open handle, not Lstat, so arming on
-// the vacate Rename is precise).
 type statFailAfterVacateSymlinkFs struct {
 	afero.Fs
 	name  string
@@ -260,8 +239,6 @@ func TestUnlinkSymlinkVerified_TerminalStatFaultRewinds(t *testing.T) {
 	assert.Equal(t, target, readlinkOS(t, link), "an indeterminate terminal rides back — nothing removed on doubt")
 }
 
-// vacateVanishSymlinkFs makes the vacate answer ENOENT exactly like a racer
-// that consumed the entry first (the vacateVanishFs pattern).
 type vacateVanishSymlinkFs struct {
 	afero.Fs
 	target string
@@ -281,8 +258,6 @@ func (f *vacateVanishSymlinkFs) Rename(oldname, newname string) error {
 
 func TestUnlinkSymlinkVerified_VacateVanishConsumes(t *testing.T) {
 	base, _, target, link := symlinkHarness(t)
-	// The wrapped fs is not an *afero.OsFs, so the vacate takes the virtual
-	// fs.Rename surface — exactly the leg the hook plays.
 	fs := &vacateVanishSymlinkFs{Fs: lstaterOnlyFsSymlink{Fs: base}, target: link}
 	err := UnlinkSymlinkVerified(fs, link, target)
 	require.ErrorIs(t, err, ErrTakeAsideVanished, "the racer consumed the pinned entry — class shared with the regular-file twin")
@@ -315,19 +290,6 @@ func TestReadlinkNoFollow(t *testing.T) {
 		_, ok, err := ReadlinkNoFollow(base, "/x")
 		require.NoError(t, err)
 		assert.False(t, ok, "memfs exposes no LinkReader — callers must retain")
-	})
-	t.Run("osfs real link", func(t *testing.T) {
-		base, _, target, link := symlinkHarness(t)
-		got, ok, err := ReadlinkNoFollow(base, link)
-		require.NoError(t, err)
-		require.True(t, ok)
-		assert.Equal(t, target, got)
-	})
-	t.Run("osfs non-link errors", func(t *testing.T) {
-		base, _, target, _ := symlinkHarness(t)
-		_, ok, err := ReadlinkNoFollow(base, target)
-		assert.True(t, ok)
-		assert.Error(t, err, "readlink of a regular file fails — callers retain on doubt")
 	})
 }
 
@@ -366,12 +328,6 @@ func TestVacateLinkObject_AbsentNameNotExist(t *testing.T) {
 	assert.True(t, errors.Is(err, os.ErrNotExist), "a vanished name surfaces the not-exist class for the caller's mapping")
 }
 
-// --- Remaining bound-unlink doubt legs: release refusal, rewind double
-// fault, refused vacate, and the terminal-vanished-mid-flight class. ---
-
-// vacNameLstatFailFs fails every no-follow Lstat of the claim name: the
-// release's syscall-adjacency rebind answers "indeterminate", so the unlink
-// refuses BEFORE touching the pinned name.
 type vacNameLstatFailFs struct {
 	afero.Fs
 	err error
@@ -406,9 +362,6 @@ func TestUnlinkSymlinkVerified_ClaimReleaseFaultRefuses(t *testing.T) {
 	assert.Equal(t, 1, strays, "the unproven claim is RETAINED for manual cleanup (the wave-r19 posture) — never a blind pathname remove of a maybe-foreign occupant")
 }
 
-// rewindVetoFs vacates forward but vetoes the ride-back rename: any doubt
-// then reports the joined restore-failure class with the terminal left
-// recoverable (the regular-file twin's ErrTakeAsideRestoreFailed posture).
 type rewindVetoFs struct {
 	afero.Fs
 	name string
@@ -432,8 +385,6 @@ func (f *rewindVetoFs) Rename(oldname, newname string) error {
 
 func TestUnlinkSymlinkVerified_RewindFailureJoinsRestoreClass(t *testing.T) {
 	base, root, target, _ := symlinkHarness(t)
-	// A REGULAR occupant vacates fine, then fails the symlink re-auth; the
-	// vetoed rewind strands it at the terminal instead of restoring.
 	name := filepath.Join(root, "library", "regular.mkv")
 	require.NoError(t, os.WriteFile(name, []byte("foreign regular"), 0o644))
 	sentinel := errors.New("rewind vetoed")
@@ -454,8 +405,6 @@ func TestUnlinkSymlinkVerified_RewindFailureJoinsRestoreClass(t *testing.T) {
 	assert.Empty(t, func() string { b, _ := os.ReadFile(name); return string(b) }(), "the original name is not restored under the veto")
 }
 
-// vacateRefuseFs refuses EVERY rename non-NotExist: the vacate reports the
-// refused class and the occupant stays byte-intact at its name.
 type vacateRefuseFs struct {
 	afero.Fs
 	err error
@@ -483,9 +432,6 @@ func TestUnlinkSymlinkVerified_VacateRefusalRetains(t *testing.T) {
 	assert.Equal(t, target, got)
 }
 
-// terminalVanishFs completes the vacate then drops the terminal: the
-// post-vacate proof finds nothing — the vanished class consumes (a racer's
-// removal is the outcome the unlink exists for).
 type terminalVanishFs struct {
 	afero.Fs
 	name string

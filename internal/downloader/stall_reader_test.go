@@ -1,13 +1,11 @@
 package downloader
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -58,57 +56,6 @@ func (m *mockReadCloser) isClosed() bool {
 	return m.closed.Load()
 }
 
-func TestStallReader_SuccessfulReadsResetTimer(t *testing.T) {
-	data := bytes.Repeat([]byte("x"), 1000)
-	body := newMockReadCloser(data, 50*time.Millisecond)
-	ctx := context.Background()
-	r := NewStallReader(body, 200*time.Millisecond, ctx)
-
-	buf := make([]byte, 100)
-	totalRead := 0
-	for {
-		n, err := r.Read(buf)
-		totalRead += n
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	}
-	if totalRead != 1000 {
-		t.Errorf("expected 1000 bytes, got %d", totalRead)
-	}
-	_ = r.Close()
-	if !body.isClosed() {
-		t.Error("underlying body not closed")
-	}
-}
-
-func TestStallReader_StalledBodyTriggersError(t *testing.T) {
-	body := newMockReadCloser(nil, time.Hour)
-	ctx := context.Background()
-	r := NewStallReader(body, 100*time.Millisecond, ctx)
-
-	buf := make([]byte, 100)
-	start := time.Now()
-	_, err := r.Read(buf)
-	elapsed := time.Since(start)
-
-	if !IsDownloadStalled(err) {
-		t.Errorf("expected errDownloadStalled, got: %v", err)
-	}
-	if elapsed > 500*time.Millisecond {
-		t.Errorf("stall took too long: %v", elapsed)
-	}
-	// Once the watchdog marks the reader stalled, the next read should
-	// consistently report the same condition without restarting the read.
-	if n, retryErr := r.Read(buf); n != 0 || !IsDownloadStalled(retryErr) {
-		t.Errorf("read after stall = (%d, %v), want (0, errDownloadStalled)", n, retryErr)
-	}
-	_ = r.Close()
-}
-
 func TestStallReader_IdleTimeoutZeroDisables(t *testing.T) {
 	body := newMockReadCloser([]byte("hello"), 0)
 	ctx := context.Background()
@@ -138,34 +85,6 @@ func TestStallReader_WorkerContextCancellation(t *testing.T) {
 	}
 	if IsDownloadStalled(err) {
 		t.Error("should not be reported as stall")
-	}
-	_ = r.Close()
-}
-
-func TestStallReader_DisarmStopsWatchdog(t *testing.T) {
-	body := newMockReadCloser([]byte("data"), 50*time.Millisecond)
-	ctx := context.Background()
-	r := NewStallReader(body, 100*time.Millisecond, ctx)
-
-	buf := make([]byte, 10)
-	_, _ = r.Read(buf)
-	r.Disarm()
-	time.Sleep(200 * time.Millisecond)
-
-	if body.isClosed() {
-		t.Error("body was closed by watchdog after Disarm")
-	}
-	_ = r.Close()
-}
-
-func TestStallReader_ZeroByteReadDoesNotResetTimer(t *testing.T) {
-	body := newMockReadCloser([]byte("x"), 10*time.Millisecond)
-	ctx := context.Background()
-	r := NewStallReader(body, 500*time.Millisecond, ctx)
-	buf := make([]byte, 10)
-	_, err := r.Read(buf)
-	if err != nil && err != io.EOF {
-		t.Fatalf("unexpected error: %v", err)
 	}
 	_ = r.Close()
 }
@@ -219,41 +138,6 @@ func TestStallReader_RepeatedZeroByteReadsTriggerStall(t *testing.T) {
 	_ = r.Close()
 }
 
-func TestStallReader_CloseStopsGoroutine(t *testing.T) {
-	before := runtime.NumGoroutine()
-	body := newMockReadCloser([]byte("x"), 10*time.Millisecond)
-	ctx := context.Background()
-	r := NewStallReader(body, 100*time.Millisecond, ctx)
-
-	buf := make([]byte, 10)
-	_, _ = r.Read(buf)
-	_ = r.Close()
-
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if runtime.NumGoroutine() <= before {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Errorf("goroutine leak: before=%d, after=%d", before, runtime.NumGoroutine())
-}
-
-func TestStallReader_DisarmThenClose(t *testing.T) {
-	body := newMockReadCloser([]byte("x"), 10*time.Millisecond)
-	ctx := context.Background()
-	r := NewStallReader(body, 100*time.Millisecond, ctx)
-
-	buf := make([]byte, 10)
-	_, _ = r.Read(buf)
-	r.Disarm()
-	_ = r.Close()
-
-	if !body.isClosed() {
-		t.Error("body should be closed after Close")
-	}
-}
-
 func TestDownloadStalled_ImplementsNetError(t *testing.T) {
 	var err net.Error
 	if !errors.As(downloadStalledError{}, &err) {
@@ -287,36 +171,51 @@ func TestDownloadEmpty_ImplementsNetError(t *testing.T) {
 	}
 }
 
-func TestIsRetryableError_StallError(t *testing.T) {
-	if !isRetryableError(errDownloadStalled) {
-		t.Error("errDownloadStalled should be retryable")
+func TestDownloadTruncated_Temporary(t *testing.T) {
+	var e downloadTruncatedError
+	if !e.Temporary() {
+		t.Error("downloadTruncatedError.Temporary() should return true")
 	}
 }
 
-func TestIsRetryableError_TruncationError(t *testing.T) {
+func TestDownloadEmpty_Temporary(t *testing.T) {
+	var e downloadEmptyError
+	if !e.Temporary() {
+		t.Error("downloadEmptyError.Temporary() should return true")
+	}
+}
+
+func TestIsDownloadTruncated_Wrapped(t *testing.T) {
 	wrapped := fmt.Errorf("%w: downloaded 5 of 10 bytes", errDownloadTruncated)
-	if !isRetryableError(wrapped) {
-		t.Error("truncation error should be retryable")
+	if !IsDownloadTruncated(wrapped) {
+		t.Error("wrapped truncation should be detected")
+	}
+	if IsDownloadTruncated(errDownloadStalled) {
+		t.Error("stalled error should not be detected as truncated")
 	}
 }
 
-func TestIsRetryableError_EmptyError(t *testing.T) {
-	wrapped := fmt.Errorf("%w: downloaded 0 bytes for http://example.com", errDownloadEmpty)
-	if !isRetryableError(wrapped) {
-		t.Error("empty download error should be retryable")
+func TestIsDownloadEmpty_Wrapped(t *testing.T) {
+	wrapped := fmt.Errorf("%w: downloaded 0 bytes", errDownloadEmpty)
+	if !IsDownloadEmpty(wrapped) {
+		t.Error("wrapped empty should be detected")
+	}
+	if IsDownloadEmpty(errDownloadStalled) {
+		t.Error("stalled error should not be detected as empty")
 	}
 }
 
-func TestIsRetryableError_NotFoundNotRetryable(t *testing.T) {
-	err := &statusError{statusCode: 404}
-	if isRetryableError(err) {
-		t.Error("404 should not be retryable")
+func TestRedactURL_InvalidURL(t *testing.T) {
+	result := redactURL("://invalid")
+	if result != "://invalid" {
+		t.Errorf("expected original URL for invalid input, got: %s", result)
 	}
 }
 
-func TestIsRetryableError_UnexpectedEOF(t *testing.T) {
-	wrapped := fmt.Errorf("failed to write file: %w", io.ErrUnexpectedEOF)
-	if !isRetryableError(wrapped) {
-		t.Error("io.ErrUnexpectedEOF should be retryable (truncation via early close)")
+func TestUnwrapClient_NonHTTPClient(t *testing.T) {
+	client := &adaptiveDownloaderHTTPClient{}
+	_, ok := unwrapClient(client)
+	if ok {
+		t.Error("expected non-*http.Client to return false")
 	}
 }

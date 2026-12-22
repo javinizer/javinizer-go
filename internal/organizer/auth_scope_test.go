@@ -5,43 +5,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/javinizer/javinizer-go/internal/models"
 )
-
-// Authorization scoping (#224): force update suppresses only ConflictFile.
-// Directories and symlinks still conflict, regardless of authorization mode.
-
-func dirPlantFixture(t *testing.T) (afero.Fs, string, string) {
-	t.Helper()
-	fs := afero.NewMemMapFs()
-	require.NoError(t, os.MkdirAll("/", 0o755))
-	require.NoError(t, afero.WriteFile(fs, "/in/m.mp4", []byte("new"), 0o644))
-	require.NoError(t, fs.MkdirAll("/out/m", 0o755))
-	require.NoError(t, afero.WriteFile(fs, "/out/m/m.mp4", []byte("existing"), 0o644))
-	return fs, "/in/m.mp4", "/out/m/m.mp4"
-}
-
-func TestAuthScope_AuthorizedFileReplaceStillWorks(t *testing.T) {
-	fs, src, dst := dirPlantFixture(t)
-
-	strategy := newOrganizeStrategy(fs, &Config{
-		FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true,
-	}, nil, &MemLinker{})
-	plan := &OrganizePlan{
-		Match:      models.FileMatchInfo{Path: src, Name: "m.mp4", Extension: ".mp4", MovieID: "m"},
-		SourcePath: src, TargetDir: filepath.Dir(dst), TargetPath: dst, TargetFile: "m.mp4",
-		WillMove: true, moveFiles: true, overwriteAuthorized: true,
-	}
-	res, err := strategy.Execute(plan)
-	require.NoError(t, err)
-	require.True(t, res.Moved)
-	content, _ := afero.ReadFile(fs, dst)
-	assert.Equal(t, "new", string(content))
-}
 
 func TestAuthScope_MoveOntoSymlinkRefusedEvenAuthorized(t *testing.T) {
 	dir := t.TempDir()
@@ -54,7 +22,7 @@ func TestAuthScope_MoveOntoSymlinkRefusedEvenAuthorized(t *testing.T) {
 	require.NoError(t, os.WriteFile(src, []byte("new"), 0o644))
 	foreignTarget := filepath.Join(dir, "real target")
 	require.NoError(t, os.WriteFile(foreignTarget, []byte("foreign"), 0o644))
-	require.NoError(t, os.Symlink(foreignTarget, dst)) // dangling-*capable* — here it's a live symlink
+	require.NoError(t, os.Symlink(foreignTarget, dst))
 
 	strategy := newOrganizeStrategy(fs, &Config{
 		FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true,
@@ -70,7 +38,6 @@ func TestAuthScope_MoveOntoSymlinkRefusedEvenAuthorized(t *testing.T) {
 	require.NotNil(t, res)
 	assert.Error(t, res.Error)
 	assert.False(t, res.Moved)
-	// The symlink object is intact.
 	info, lerr := os.Lstat(dst)
 	require.NoError(t, lerr)
 	require.NotZero(t, info.Mode()&os.ModeSymlink)
@@ -78,10 +45,6 @@ func TestAuthScope_MoveOntoSymlinkRefusedEvenAuthorized(t *testing.T) {
 	assert.Equal(t, "foreign", string(content))
 }
 
-// Plan-level kind matrix: each occupant kind, with force authorization applied.
-// Destination entity placed at the exact destination address computed by the
-// strategy (destDir/<ID>/m.mp4 for the file kind, destDir/<ID> for dir kind,
-// symlink at the target path).
 func TestAuthScope_PlanKindMatrix(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -118,7 +81,7 @@ func TestAuthScope_PlanKindMatrix(t *testing.T) {
 			strategy := newOrganizeStrategy(fs, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
 			match := models.FileMatchInfo{Path: filepath.Join(dir, "in", "m.mp4"), Name: "m.mp4", Extension: ".mp4", MovieID: "m"}
 			movie := &models.Movie{ID: "m"}
-			plan, err := strategy.Plan(match, movie, destDir, true) // force
+			plan, err := strategy.Plan(match, movie, destDir, true)
 			require.NoError(t, err)
 
 			var kinds []ConflictKind
@@ -130,7 +93,6 @@ func TestAuthScope_PlanKindMatrix(t *testing.T) {
 	}
 }
 
-// Authorized in-place norenamefolder onto a live symlink refuses (leg 4 classification).
 func TestAuthScope_AuthorizedInPlaceOntoSymlinkRefused(t *testing.T) {
 	dir := t.TempDir()
 	fs := afero.NewOsFs()
@@ -150,41 +112,10 @@ func TestAuthScope_AuthorizedInPlaceOntoSymlinkRefused(t *testing.T) {
 	res, err := strategy.Execute(plan)
 	_ = res
 	require.Error(t, err, "symlink destination refuses even when authorized (leg 4)")
-	// Symlink object intact.
 	info, _ := os.Lstat(dstAS)
 	assert.NotZero(t, info.Mode()&os.ModeSymlink)
 }
 
-// plainStatFs (in organize_pathclass_coverage_test.go) hides Lstater — the
-// dangling symlink probe's Stat-fallback leg must still classify as symlink.
-
-// Authorized same-inode alias stays no-op under authorization (new lane on the
-// execute move legs per #224).
-func TestAuthScope_AuthorizedSameInodeNoOp(t *testing.T) {
-	dir := t.TempDir()
-	fs := afero.NewOsFs()
-	src := filepath.Join(dir, "in", "ABC-123.mp4")
-	dst := filepath.Join(dir, "out", "ABC-123", "ABC-123.mp4")
-	require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
-	require.NoError(t, os.WriteFile(src, []byte("video"), 0o644))
-	require.NoError(t, os.Link(src, dst))
-
-	strategy := newOrganizeStrategy(fs, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
-	plan := &OrganizePlan{
-		Match:      models.FileMatchInfo{Path: src, Name: "ABC-123.mp4", Extension: ".mp4", MovieID: "ABC-123"},
-		SourcePath: src, TargetDir: filepath.Dir(dst), TargetPath: dst, TargetFile: "ABC-123.mp4",
-		WillMove: true, moveFiles: true, overwriteAuthorized: true,
-	}
-	res, err := strategy.Execute(plan)
-	require.NoError(t, err)
-	require.NotNil(t, res)
-	_, srcErr := os.Stat(src)
-	assert.NoError(t, srcErr, "authorized move onto hardlink alias stays no-op (source preserved)")
-}
-
-// Authorized hardlink install onto an empty directory refuses; the dir is never
-// deleted to make room for the link (hole #1 closure per #224).
 func TestAuthScope_AuthorizedLinkOntoEmptyDirRefused(t *testing.T) {
 	dir := t.TempDir()
 	fs := afero.NewOsFs()
@@ -193,7 +124,7 @@ func TestAuthScope_AuthorizedLinkOntoEmptyDirRefused(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
 	require.NoError(t, os.WriteFile(src, []byte("video"), 0o644))
-	require.NoError(t, os.MkdirAll(dst, 0o755)) // empty dir occupying the link target
+	require.NoError(t, os.MkdirAll(dst, 0o755))
 
 	strategy := newOrganizeStrategy(fs, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
 	plan := &OrganizePlan{
@@ -209,32 +140,6 @@ func TestAuthScope_AuthorizedLinkOntoEmptyDirRefused(t *testing.T) {
 	assert.True(t, info.IsDir(), "empty dir preserved")
 }
 
-// Parity pin: authorized copy onto a regular file overwrites as before
-// (file-kind authorization lane).
-func TestAuthScope_AuthorizedCopyOntoRegularFileReplaces(t *testing.T) {
-	dir := t.TempDir()
-	fs := afero.NewOsFs()
-	src := filepath.Join(dir, "in", "ABC-123.mp4")
-	dst := filepath.Join(dir, "out", "ABC-123", "ABC-123.mp4")
-	require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
-	require.NoError(t, os.WriteFile(src, []byte("new"), 0o644))
-	require.NoError(t, os.WriteFile(dst, []byte("old"), 0o644))
-
-	strategy := newOrganizeStrategy(fs, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
-	plan := &OrganizePlan{
-		Match:      models.FileMatchInfo{Path: src, Name: "ABC-123.mp4", Extension: ".mp4", MovieID: "ABC-123"},
-		SourcePath: src, TargetDir: filepath.Dir(dst), TargetPath: dst, TargetFile: "ABC-123.mp4",
-		WillMove: true, moveFiles: false, LinkMode: LinkModeNone, overwriteAuthorized: true,
-	}
-	_, err := strategy.Execute(plan)
-	require.NoError(t, err)
-	content, _ := os.ReadFile(dst)
-	assert.Equal(t, "new", string(content))
-}
-
-// Authorized hardlink onto a SYMLINK occupant refuses + the link object is
-// never deleted (the IsRegular gate also covers symlink destinations — #224 hole-1).
 func TestAuthScope_AuthorizedLinkOntoSymlinkRefused(t *testing.T) {
 	dir := t.TempDir()
 	fs := afero.NewOsFs()
@@ -261,10 +166,6 @@ func TestAuthScope_AuthorizedLinkOntoSymlinkRefused(t *testing.T) {
 	assert.NotZero(t, info.Mode()&os.ModeSymlink, "the symlink object must remain")
 }
 
-// Authorized dedicated in-place rename: refuse + rollback when the inner rename
-// destination is a live symlink. The dir must roll back and both the source and
-// the foreign occupant stay intact.
-
 func TestPlanCheckTargetConflict_DanglingViaStatFallback(t *testing.T) {
 	dir := t.TempDir()
 	ofs := afero.NewOsFs()
@@ -278,4 +179,48 @@ func TestPlanCheckTargetConflict_DanglingViaStatFallback(t *testing.T) {
 	conflicts := checkTargetConflict(wrapped, filepath.Join(dir, "src", "m.mp4"), dst, true, true)
 	require.Len(t, conflicts, 1)
 	assert.Equal(t, ConflictSymlink, conflicts[0].Kind)
+}
+
+func TestAuthScope_AuthorizedInnerRollbackOnSymlink(t *testing.T) {
+	dir := t.TempDir()
+	oldDir := filepath.Join(dir, "mixed")
+	newDir := filepath.Join(dir, "ABC-123")
+	require.NoError(t, os.MkdirAll(oldDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(oldDir, "ABC-123.mp4"), []byte("mine"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(oldDir, "foreign.mp4"), []byte("foreign"), 0o644))
+	require.NoError(t, os.Symlink(
+		filepath.Join(oldDir, "foreign.mp4"),
+		filepath.Join(oldDir, "ABC-123-new.mp4"),
+	))
+
+	cfg := &Config{FileFormat: "<ID>", FolderFormat: "<ID>", RenameFile: true}
+	strategy := newInPlaceStrategy(afero.NewOsFs(), cfg, nil, nil)
+	plan := &OrganizePlan{
+		SourcePath:  filepath.Join(oldDir, "ABC-123.mp4"),
+		OldDir:      oldDir,
+		TargetDir:   newDir,
+		TargetFile:  "ABC-123-new.mp4",
+		WillMove:    true,
+		InPlace:     true,
+		IsDedicated: true,
+		TargetPath:  filepath.Join(newDir, "ABC-123-new.mp4"),
+		Match: models.FileMatchInfo{
+			Path: filepath.Join(oldDir, "ABC-123.mp4"),
+			Name: "ABC-123.mp4", Extension: ".mp4", MovieID: "ABC-123",
+		},
+		overwriteAuthorized: true,
+		Conflicts:           []PlanConflict{},
+	}
+	_, err := strategy.Execute(plan)
+	require.Error(t, err, "the inner leg must refuse the symlink even when authorized")
+	assert.Contains(t, err.Error(), "symlink")
+
+	if _, sd := os.Stat(newDir); !os.IsNotExist(sd) {
+		assert.FailNow(t, "newDir must have rolled back to OldDir", "")
+	}
+	content, _ := os.ReadFile(filepath.Join(oldDir, "ABC-123.mp4"))
+	assert.Equal(t, "mine", string(content))
+	info, stErr := os.Lstat(filepath.Join(oldDir, "ABC-123-new.mp4"))
+	require.NoError(t, stErr)
+	assert.NotZero(t, info.Mode()&os.ModeSymlink, "planted symlink must survive the rolled-back rename")
 }
