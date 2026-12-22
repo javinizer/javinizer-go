@@ -14,11 +14,13 @@ import (
 	"io"
 	"math"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const MaxEncodedBytes = 10 << 20
@@ -31,11 +33,10 @@ func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 type decodeBoundaryContext struct {
 	context.Context
-	inputComplete atomic.Bool
-	observations  atomic.Int32
-	pauseAt       int32
-	reached       chan struct{}
-	release       chan struct{}
+	inputComplete    atomic.Bool
+	observations     atomic.Int32
+	pauseAt          int32
+	reached, release chan struct{}
 }
 
 func (ctx *decodeBoundaryContext) Err() error {
@@ -60,17 +61,13 @@ func encodeTestImage(t *testing.T, format string, w, h int) []byte {
 	case "gif":
 		err = gif.Encode(&buf, img, nil)
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return buf.Bytes()
 }
 
-func TestValidate(t *testing.T) {
+func TestValidateAndDimensions(t *testing.T) {
 	webpData, err := os.ReadFile("testdata/gopher.webp")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, tc := range []struct {
 		format       string
 		data         []byte
@@ -81,22 +78,20 @@ func TestValidate(t *testing.T) {
 		{"webp", webpData, 0, 0},
 	} {
 		cfg, got, err := Validate(t.Context(), bytes.NewReader(tc.data), defaultLimits)
-		if err != nil || got != tc.format || cfg.Width < 1 || cfg.Height < 1 ||
-			(tc.wantW > 0 && (cfg.Width != tc.wantW || cfg.Height != tc.wantH)) {
-			t.Fatalf("%s: cfg=%+v format=%q err=%v", tc.format, cfg, got, err)
+		require.NoError(t, err, tc.format)
+		assert.Equal(t, tc.format, got)
+		assert.True(t, cfg.Width >= 1 && cfg.Height >= 1)
+		if tc.wantW > 0 {
+			assert.Equal(t, [2]int{tc.wantW, tc.wantH}, [2]int{cfg.Width, cfg.Height})
 		}
-		if _, _, err := Validate(t.Context(), bytes.NewReader(tc.data[:len(tc.data)/2]), defaultLimits); err == nil {
-			t.Fatalf("accepted truncated %s", tc.format)
-		}
+		_, _, err = Validate(t.Context(), bytes.NewReader(tc.data[:len(tc.data)/2]), defaultLimits)
+		assert.Error(t, err, tc.format)
 	}
 	for _, invalid := range [][]byte{encodeTestImage(t, "gif", 2, 3), nil, []byte("not an image"), make([]byte, MaxEncodedBytes+1)} {
-		if _, _, err := Validate(t.Context(), bytes.NewReader(invalid), defaultLimits); err == nil {
-			t.Fatalf("accepted invalid image of %d bytes", len(invalid))
-		}
+		_, _, err := Validate(t.Context(), bytes.NewReader(invalid), defaultLimits)
+		assert.Error(t, err)
 	}
-}
 
-func TestRejectDimensionsBeforeDecode(t *testing.T) {
 	base := encodeTestImage(t, "png", 1, 1)
 	for _, dims := range [][2]uint32{{8193, 1}, {1, 8193}, {8192, 8192}, {4000, 8001}, {0xffffffff, 0xffffffff}} {
 		data := bytes.Clone(base)
@@ -104,8 +99,24 @@ func TestRejectDimensionsBeforeDecode(t *testing.T) {
 		binary.BigEndian.PutUint32(data[20:24], dims[1])
 		binary.BigEndian.PutUint32(data[29:33], crc32.ChecksumIEEE(data[12:29]))
 		_, _, err := Validate(t.Context(), bytes.NewReader(data), defaultLimits)
-		if err == nil || (!strings.Contains(err.Error(), "dimensions exceed limits") && !strings.Contains(err.Error(), "configuration")) {
-			t.Fatalf("%v: %v", dims, err)
+		require.Error(t, err, dims)
+		assert.True(t, bytes.Contains([]byte(err.Error()), []byte("dimensions exceed limits")) || bytes.Contains([]byte(err.Error()), []byte("configuration")))
+	}
+
+	config := image.Config{ColorModel: color.RGBAModel, Width: 4, Height: 3}
+	for _, tt := range []struct {
+		w, h    int
+		wantErr bool
+	}{{4, 3, false}, {5, 3, true}, {4, 2, true}} {
+		gotCfg, gotFmt, err := confirmDecodedDimensions(config, "png", image.NewRGBA(image.Rect(7, 11, 7+tt.w, 11+tt.h)).Bounds())
+		if tt.wantErr {
+			require.EqualError(t, err, "decoded image differs from configuration")
+			assert.Equal(t, image.Config{}, gotCfg)
+			assert.Empty(t, gotFmt)
+		} else {
+			require.NoError(t, err)
+			assert.Equal(t, config, gotCfg)
+			assert.Equal(t, "png", gotFmt)
 		}
 	}
 }
@@ -122,45 +133,38 @@ func TestValidateLimitsAndReadErrors(t *testing.T) {
 		{Limits{0, 3, 6}, false}, {Limits{100, 0, 6}, false},
 		{Limits{100, 3, 0}, false}, {Limits{math.MaxInt64, 3, 6}, false},
 	} {
-		if _, _, err := Validate(t.Context(), bytes.NewReader(data), tc.limits); (err == nil) != tc.ok {
-			t.Fatalf("limits=%+v err=%v", tc.limits, err)
-		}
+		_, _, err := Validate(t.Context(), bytes.NewReader(data), tc.limits)
+		assert.Equal(t, tc.ok, err == nil, tc.limits)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, err := Validate(ctx, bytes.NewReader(data), Limits{1000, 3, 6}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("pre-cancel: %v", err)
-	}
+	_, _, err := Validate(ctx, bytes.NewReader(data), Limits{1000, 3, 6})
+	require.ErrorIs(t, err, context.Canceled)
 
 	ctx, cancel = context.WithCancel(t.Context())
 	defer cancel()
-	if _, _, err := Validate(ctx, readerFunc(func(p []byte) (int, error) { cancel(); return copy(p, data), io.EOF }), Limits{1000, 3, 6}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("read cancel: %v", err)
-	}
+	_, _, err = Validate(ctx, readerFunc(func(p []byte) (int, error) { cancel(); return copy(p, data), io.EOF }), Limits{1000, 3, 6})
+	require.ErrorIs(t, err, context.Canceled)
 
 	ctx, cancel = context.WithCancel(t.Context())
 	defer cancel()
 	reads := 0
 	cfg, format, err := Validate(ctx, readerFunc(func(p []byte) (int, error) { reads++; cancel(); return copy(p, []byte{0x89}), nil }), Limits{1000, 3, 6})
-	if !errors.Is(err, context.Canceled) || reads != 1 || cfg != (image.Config{}) || format != "" {
-		t.Fatalf("partial cancel: cfg=%+v format=%q err=%v reads=%d", cfg, format, err, reads)
-	}
+	require.ErrorIs(t, err, context.Canceled)
+	assert.True(t, reads == 1 && cfg == (image.Config{}) && format == "")
 
 	cause := errors.New("input reader failed")
 	reads = 0
 	cfg, format, err = Validate(t.Context(), readerFunc(func(p []byte) (int, error) { reads++; return copy(p, []byte("\x89PNG\r\n\x1a\n")), cause }), Limits{1000, 3, 6})
-	if !errors.Is(err, cause) || reads != 1 || cfg != (image.Config{}) || format != "" {
-		t.Fatalf("read failure: cfg=%+v format=%q err=%v reads=%d", cfg, format, err, reads)
-	}
+	require.ErrorIs(t, err, cause)
+	assert.True(t, reads == 1 && cfg == (image.Config{}) && format == "")
 }
 
 func TestValidateCancellationAtDecodeBoundaries(t *testing.T) {
 	pngData := encodeTestImage(t, "png", 2, 3)
 	webpData, err := os.ReadFile("testdata/gopher.webp")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	type outcome struct {
 		config image.Config
 		format string
@@ -180,13 +184,11 @@ func TestValidateCancellationAtDecodeBoundaries(t *testing.T) {
 			original := bytes.Clone(fixture.data)
 			baseline, format, baselineErr := Validate(t.Context(), bytes.NewReader(fixture.data), defaultLimits)
 			if fixture.decodeErr {
-				if baselineErr == nil || !strings.Contains(baselineErr.Error(), "decode image:") {
-					t.Fatalf("expected decode error, got: %v", baselineErr)
-				}
-			} else if baselineErr != nil || baseline.Width < 1 || baseline.Height < 1 || format != fixture.name {
-				t.Fatalf("valid fixture: cfg=%v format=%q err=%v", baseline, format, baselineErr)
+				require.ErrorContains(t, baselineErr, "decode image:")
+			} else {
+				require.NoError(t, baselineErr)
+				assert.True(t, baseline.Width >= 1 && baseline.Height >= 1 && format == fixture.name)
 			}
-
 			for _, boundary := range []struct {
 				name    string
 				pauseAt int32
@@ -222,41 +224,15 @@ func TestValidateCancellationAtDecodeBoundaries(t *testing.T) {
 					release()
 					select {
 					case got := <-result:
-						if !errors.Is(got.err, context.Canceled) || got.config != (image.Config{}) || got.format != "" {
-							t.Fatalf("unexpected cancelled result: %+v", got)
-						}
+						require.ErrorIs(t, got.err, context.Canceled)
+						assert.True(t, got.config == (image.Config{}) && got.format == "")
 					case <-time.After(5 * time.Second):
 						t.Fatal("cancelled validation did not return")
 					}
 					retried, retriedFormat, retriedErr := Validate(t.Context(), bytes.NewReader(fixture.data), defaultLimits)
-					if !bytes.Equal(fixture.data, original) || retried.Width != baseline.Width || retried.Height != baseline.Height || retriedFormat != format || (retriedErr == nil) != (baselineErr == nil) {
-						t.Fatalf("retry mismatch: cfg=%v format=%q err=%v", retried, retriedFormat, retriedErr)
-					}
+					assert.True(t, bytes.Equal(fixture.data, original) && retried.Width == baseline.Width && retried.Height == baseline.Height && retriedFormat == format && (retriedErr == nil) == (baselineErr == nil))
 				})
 			}
 		})
-	}
-}
-
-func TestConfirmDecodedDimensions(t *testing.T) {
-	config := image.Config{ColorModel: color.RGBAModel, Width: 4, Height: 3}
-	for _, tt := range []struct {
-		name      string
-		w, h      int
-		wantError bool
-	}{
-		{"matches at non-zero origin", 4, 3, false},
-		{"width mismatch", 5, 3, true},
-		{"height mismatch", 4, 2, true},
-	} {
-		bounds := image.NewRGBA(image.Rect(7, 11, 7+tt.w, 11+tt.h)).Bounds()
-		gotCfg, gotFmt, err := confirmDecodedDimensions(config, "png", bounds)
-		if tt.wantError {
-			if err == nil || err.Error() != "decoded image differs from configuration" || gotCfg != (image.Config{}) || gotFmt != "" {
-				t.Fatalf("%s: %+v, %q, %v", tt.name, gotCfg, gotFmt, err)
-			}
-		} else if err != nil || gotCfg != config || gotFmt != "png" {
-			t.Fatalf("%s: %+v, %q, %v", tt.name, gotCfg, gotFmt, err)
-		}
 	}
 }

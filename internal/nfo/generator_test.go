@@ -527,3 +527,85 @@ func BenchmarkNFOGenerate(b *testing.B) {
 		}
 	}
 }
+
+func TestParseNFO_FixturesAndHelpers(t *testing.T) {
+	t.Run("complete", func(t *testing.T) {
+		res, err := ParseNFO(afero.NewOsFs(), "../../testdata/nfo/complete.nfo")
+		require.NoError(t, err)
+		require.True(t, res != nil && res.Movie != nil)
+		m := res.Movie
+		assert.Equal(t, []any{
+			"Complete Test Movie", "完全なテスト映画", "Complete Test Movie", "IPX-123", "IPX-123",
+			"This is a complete test movie with all metadata fields populated for comprehensive testing.",
+			120, 2024, 8.5, 1250, "Test Director", "Test Maker", "Test Label", "Test Series",
+			"https://example.com/poster.jpg", "https://example.com/trailer.mp4", "IPX-123-original.mp4",
+		}, []any{
+			m.Title, m.OriginalTitle, res.NFOTitle, m.ID, m.ContentID, m.Description,
+			m.Runtime, m.ReleaseYear, m.RatingScore, m.RatingVotes, m.Director, m.Maker, m.Label, m.Series,
+			m.Poster.CoverURL, m.TrailerURL, m.OriginalFileName,
+		})
+		require.NotNil(t, m.ReleaseDate)
+		assert.Equal(t, time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), m.ReleaseDate.UTC())
+		require.Len(t, m.Actresses, 2)
+		assert.Equal(t, []string{"Yui", "Hatano", "波多野結衣", "https://example.com/actress1.jpg"}, []string{m.Actresses[0].FirstName, m.Actresses[0].LastName, m.Actresses[0].JapaneseName, m.Actresses[0].ThumbURL})
+		assert.Equal(t, []string{"Ai", "Sayama", "佐山愛"}, []string{m.Actresses[1].FirstName, m.Actresses[1].LastName, m.Actresses[1].JapaneseName})
+		require.Len(t, m.Genres, 3)
+		for _, g := range []string{"Drama", "Romance", "Comedy"} {
+			assert.Contains(t, []string{m.Genres[0].Name, m.Genres[1].Name, m.Genres[2].Name}, g)
+		}
+		require.Len(t, m.Screenshots, 3)
+		assert.Contains(t, m.Screenshots, "https://example.com/screenshot1.jpg")
+	})
+
+	_, err := ParseNFO(afero.NewOsFs(), "../../testdata/nfo/nonexistent.nfo")
+	assert.ErrorContains(t, err, "failed to read NFO file")
+
+	res, err := ParseNFO(afero.NewOsFs(), "../../testdata/nfo/empty_fields.nfo")
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Equal(t, []string{"Movie With Empty Fields", "IPX-456", "", "", ""}, []string{res.Movie.Title, res.Movie.ID, res.Movie.Description, res.Movie.Director, res.Movie.Maker})
+	require.NotNil(t, res.Movie.ReleaseDate)
+	assert.Equal(t, []any{2024, time.Month(6)}, []any{res.Movie.ReleaseDate.Year(), res.Movie.ReleaseDate.Month()})
+
+	movie, warnings := nfoToMovie(&Movie{Title: "Test Movie", Ratings: ratings{Rating: []rating{
+		{Name: "imdb", Max: 10, Value: 7.5, Votes: 100}, {Name: "themoviedb", Max: 10, Value: 8.0, Votes: 200},
+	}}})
+	assert.True(t, len(warnings) == 0 && movie.RatingScore == 7.5 && movie.RatingVotes == 100)
+
+	parsed, err := parseDate("2024-01-15T10:30:00Z")
+	require.NoError(t, err)
+	assert.Equal(t, 2024, parsed.Year())
+	_, err = parseDate("")
+	assert.Error(t, err)
+
+	for _, tt := range []struct {
+		name, first, last, japan string
+		in                       actor
+	}{
+		{"jp name with rom alt", "Suzumori", "Remu", "涼森れむ", actor{Name: "涼森れむ", AltName: "Suzumori Remu", Role: "Actress"}},
+		{"rom name with jp role", "Yui", "Hatano", "波多野結衣", actor{Name: "Yui Hatano", Role: "波多野結衣"}},
+		{"rom name and alt with jp role", "Hatano", "Yui", "波多野結衣", actor{Name: "Yui Hatano", AltName: "Hatano Yui", Role: "波多野結衣"}},
+		{"jp name only", "", "", "涼森れむ", actor{Name: "涼森れむ"}},
+		{"rom name only", "Yui", "Hatano", "", actor{Name: "Yui Hatano"}},
+		{"jp name alt rom role jp", "Remu", "Suzumori", "涼森 れむ", actor{Name: "涼森れむ", AltName: "Remu Suzumori", Role: "涼森 れむ"}},
+		{"rom name trailing space", "Yui", "Hatano", "波多野結衣", actor{Name: "Yui Hatano ", Role: "波多野結衣"}},
+		{"single rom name", "Madonna", "", "マドンナ", actor{Name: "Madonna", Role: "マドンナ"}},
+		{"reverse rom name jp alt", "Yui", "Hatano", "波多野結衣", actor{Name: "Yui Hatano", AltName: "波多野結衣"}},
+		{"reverse with jp role priority", "Remu", "Suzumori", "涼森 れむ", actor{Name: "Remu Suzumori", AltName: "涼森れむ", Role: "涼森 れむ"}},
+		{"both jp prefers alt", "", "", "涼森 れむ", actor{Name: "涼森れむ", AltName: "涼森 れむ"}},
+		{"both rom prefers alt", "Hatano", "Yui", "", actor{Name: "Yui Hatano", AltName: "Hatano Yui"}},
+	} {
+		a := parseActorToActress(tt.in)
+		assert.Equal(t, []string{tt.first, tt.last, tt.japan}, []string{a.FirstName, a.LastName, a.JapaneseName}, tt.name)
+	}
+
+	for _, tc := range []struct{ title, movieID, want string }{
+		{"  手書きの題名！  ", "", "手書きの題名！"},
+		{"  [OTHER-002] Imported title!  ", "ABC-001", "[OTHER-002] Imported title!"},
+		{"  A manually edited title.  ", "ABC-001", "A manually edited title."},
+		{"  [abc-001] 題名  ", "ABC-001", "題名"},
+		{"  ABC-001 - Imported title  ", "abc-001", "Imported title"},
+	} {
+		require.Equal(t, tc.want, stripCodePrefix(tc.title, tc.movieID))
+	}
+}

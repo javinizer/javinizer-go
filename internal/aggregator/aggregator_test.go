@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -726,5 +727,139 @@ func TestTranslationPriorityExcludesEachField(t *testing.T) {
 			require.Empty(t, reflect.ValueOf(movie.Translations[0]).FieldByName(field.name).String())
 			require.Empty(t, reflect.ValueOf(*movie).FieldByName(field.name).String())
 		}
+	}
+}
+
+func copyMap(src map[string]string) map[string]string {
+	dst := make(map[string]string, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func newAliasResolverWithCache(cfg *MetadataConfig, repo aliasLookup, cache map[string]string) *aliasResolver {
+	return &aliasResolver{cfg: cfg, repo: repo, cache: copyMap(cache)}
+}
+
+func newGenreProcessorWithCache(cfg *MetadataConfig, repo genreLookup, cache map[string]string) *genreProcessor {
+	gp := &genreProcessor{cfg: cfg, repo: repo, cache: copyMap(cache)}
+	gp.mu.Lock()
+	gp.compileRegexes()
+	gp.mu.Unlock()
+	return gp
+}
+
+func newWordProcessorWithCache(cfg *MetadataConfig, repo wordLookup, cache map[string]string) *wordProcessor {
+	copied := copyMap(cache)
+	entries := make([]wordReplacementEntry, 0, len(copied))
+	for orig, repl := range copied {
+		entries = append(entries, wordReplacementEntry{orig: orig, repl: repl})
+	}
+	return &wordProcessor{cfg: cfg, repo: repo, cache: copied, sorted: buildWordReplacementSorted(entries)}
+}
+
+func newWordProcessorWithEntries(cfg *MetadataConfig, entries []wordReplacementEntry) *wordProcessor {
+	cache := make(map[string]string, len(entries))
+	for _, e := range entries {
+		cache[e.orig] = e.repl
+	}
+	return &wordProcessor{cfg: cfg, sorted: buildWordReplacementSorted(entries), cache: cache}
+}
+
+func testConfigFromAppConfig(cfg *config.Config) *Config {
+	return &Config{Metadata: MetadataConfigFromApp(&cfg.Metadata), ScrapersPriority: append([]string(nil), cfg.Scrapers.Priority...)}
+}
+
+func newAggregatorNoDB(cfg *Config) *Aggregator {
+	return New(cfg, NewGenreProcessor(cfg.Metadata, nil), NewWordProcessor(cfg.Metadata, nil), NewAliasResolver(cfg.Metadata, nil))
+}
+
+func newSimpleAggregator(priority ...string) *Aggregator {
+	return newAggregatorNoDB(&Config{Metadata: &MetadataConfig{Priority: config.PriorityConfig{Priority: priority}}, ScrapersPriority: priority})
+}
+
+func openAggregatorTestDB(t *testing.T) *database.DB {
+	t.Helper()
+	db, err := database.New(&database.Config{Type: "sqlite", DSN: filepath.Join(t.TempDir(), "test.db")})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	return db
+}
+
+type modeFakeLookup struct{ rows []struct{ o, r, m string } }
+
+func (f *modeFakeLookup) GetReplacementMap(context.Context) (map[string]string, error) {
+	return nil, nil
+}
+func (f *modeFakeLookup) GetReplacementEntries(context.Context) ([]models.WordReplacement, error) {
+	rows := make([]models.WordReplacement, 0, len(f.rows))
+	for _, r := range f.rows {
+		rows = append(rows, models.WordReplacement{Original: r.o, Replacement: r.r, MatchMode: r.m})
+	}
+	return rows, nil
+}
+
+func TestWordProcessor_WildcardsLiteralsAndBoundaries(t *testing.T) {
+	cfg := MetadataConfigFromApp(&config.MetadataConfig{WordReplacement: config.WordReplacementConfig{Enabled: true}})
+	oneWild := func(pattern, repl string) *wordProcessor {
+		return newWordProcessorWithEntries(cfg, []wordReplacementEntry{{orig: pattern, repl: repl, wildcardRe: compileWildcardPattern(pattern)}})
+	}
+	for _, in := range []string{"チ○ポ", "チ◯ポ", "チ〇ポ", "チ●ポ", "チ*ポ", "チ＊ポ", "チ×ポ", "チ✕ポ", "チ✖ポ"} {
+		assert.Equal(t, "チンポ", oneWild("チ?ポ", "チンポ").Apply(in), in)
+	}
+	for _, tc := range []struct{ name, pattern, repl, in, want string }{
+		{"multi glyph run", "チ?ポ", "チンポ", "チ●●ポを咥える人妻", "チンポを咥える人妻"},
+		{"embedded cjk", "ま?こ[1]", "まんこ", "彼女のま●こ[1]の話", "彼女のまんこの話"},
+		{"sentinel collapse", "チ??ポ", "ダブル", "チ●ポ", "ダブル"},
+		{"fullwidth sentinel", "チ？ポ", "全角", "チ○ポ", "全角"},
+		{"literal suffix present", "ま?こ[1]", "まんこ", "ま○こ[1]", "まんこ"},
+		{"literal suffix absent", "ま?こ[1]", "まんこ", "ま○こ2", "ま○こ2"},
+		{"no backtrack cjk", "チ?", "X", "チ○●x", "チ○●x"},
+		{"no backtrack latin tail", "F?", "Fuck", "F***○d", "F***○d"},
+		{"latin over-extension", "F?", "Fuck", "F****d", "F****d"},
+		{"standalone latin run", "F?", "Fuck", "F***", "Fuck"},
+		{"spaced latin run", "F?", "Fuck", "彼は F*** が好き", "彼は Fuck が好き"},
+		{"cjk seam replaces", "F?", "Fuck", "F●●ま", "Fuckま"},
+		{"latin seam blocks", "F?", "Fuck", "F●●x", "F●●x"},
+		{"no sentinel literal", "ワイルド", "W", "ワイルド", "W"},
+		{"no sentinel blocked by latin", "ワイルド", "W", "ワイルドx", "ワイルドx"},
+		{"no sentinel bounded in cjk", "ワイルド", "W", "彼女のワイルド時代", "彼女のW時代"},
+		{"leading latin blocks", "?ポ", "Y", "x●ポ", "x●ポ"},
+		{"leading cjk boundary passes", "?ポ", "Y", "彼●ポ", "彼Y"},
+	} {
+		assert.Equal(t, tc.want, oneWild(tc.pattern, tc.repl).Apply(tc.in), tc.name)
+	}
+	assert.True(t, compileWildcardPattern("") == nil && compileWildcardPattern("?") != nil && compileWildcardPattern("チ?ポ") != nil)
+	assert.Equal(t, "hello", NewWordProcessor(cfg, nil).Apply("hello"))
+
+	wpLit := newWordProcessorWithCache(cfg, nil, map[string]string{"foo": "bar", "baz": "qux", "F***": "Fuck", "F***e": "Force", "F*****g": "Forcing"})
+	assert.Equal(t, "bar qux", wpLit.Apply("foo baz"))
+	assert.Equal(t, "hello", wpLit.Apply("hello"))
+	movie := &models.Movie{Title: "F****d Entry"}
+	wpLit.applyToMovie(movie)
+	assert.Equal(t, "F****d Entry", movie.Title)
+
+	wp := NewWordProcessor(cfg, &modeFakeLookup{rows: []struct{ o, r, m string }{{"", "BOOM", "wildcard"}, {"old", "new", ""}, {"ok", "fine", "literal"}, {"チ?ポ", "チンポ", "wildcard"}}})
+	done := make(chan string, 1)
+	go func() { done <- wp.Apply("anything at all") }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Apply hung on empty-original wildcard entry")
+	}
+	assert.True(t, wp.Apply("old") == "new" && wp.Apply("ok") == "fine" && wp.Apply("チ●ポ") == "チンポ" && wp.Apply("unchanged") == "unchanged")
+
+	const text = "日é*界"
+	for _, tc := range []struct {
+		text          string
+		offset        int
+		before, after rune
+	}{
+		{"", 0, -1, -1}, {text, -1, -1, -1}, {text, 0, -1, '日'}, {text, len("日"), '日', 'é'},
+		{text, len("日é"), 'é', '*'}, {text, len("日é*"), '*', '界'}, {text, len(text), '界', -1}, {text, len(text) + 1, -1, -1},
+	} {
+		require.Equal(t, [2]rune{tc.before, tc.after}, [2]rune{boundaryRuneBefore(tc.text, tc.offset), boundaryRuneAfter(tc.text, tc.offset)})
 	}
 }

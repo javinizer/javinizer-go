@@ -1,10 +1,13 @@
 package coverage
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -180,4 +183,12 @@ func TestAnalyzeReportFilesAndGlobs(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, re.MatchString(tc.path), "%s vs %s", tc.pattern, tc.path)
 	}
+}
+
+func TestReadMergedBlocks_ScannerErrors(t *testing.T) {
+	sentinel := errors.New("boom")
+	_, err := readMergedBlocks(iotest.ErrReader(sentinel))
+	require.ErrorIs(t, err, sentinel)
+	_, err = readMergedBlocks(io.MultiReader(strings.NewReader("mode: atomic\n"), iotest.ErrReader(sentinel)))
+	require.ErrorIs(t, err, sentinel)
 }

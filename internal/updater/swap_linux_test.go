@@ -8,348 +8,219 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var _ Swapper = NewLinuxSwapper()
 
-func TestNewLinuxSwapper_NonNil(t *testing.T) {
+func writeExecFixture(t *testing.T, name, content string, mode os.FileMode) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(p, []byte(content), mode))
+	return p
+}
+
+func withOSExecutable(t *testing.T, fn func() (string, error)) {
+	t.Helper()
+	orig := osExecutable
+	osExecutable = fn
+	t.Cleanup(func() { osExecutable = orig })
+}
+
+func TestLinuxSwapper_StageAndHelpers(t *testing.T) {
 	s := NewLinuxSwapper()
-	if s == nil {
-		t.Fatal("NewLinuxSwapper returned nil")
-	}
-	if _, ok := s.(*linuxSwapper); !ok {
-		t.Fatalf("NewLinuxSwapper returned %T, want *linuxSwapper", s)
-	}
-}
+	require.IsType(t, &linuxSwapper{}, s)
 
-func TestLinuxSwapper_Stage_PassthroughAndChmod(t *testing.T) {
-	s := &linuxSwapper{}
-	dir := t.TempDir()
-	p := filepath.Join(dir, "staged.AppImage")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o600); err != nil {
-		t.Fatalf("write staged file: %v", err)
-	}
-
+	p := writeExecFixture(t, "staged.AppImage", "#!/bin/sh\n", 0o600)
 	got, err := s.Stage(context.Background(), p, "Javinizer-linux-x86_64.AppImage")
-	if err != nil {
-		t.Fatalf("Stage: %v", err)
-	}
-	if got != p {
-		t.Errorf("Stage returned %q, want %q (pass-through)", got, p)
-	}
-
+	require.NoError(t, err)
+	assert.Equal(t, p, got)
 	info, err := os.Stat(p)
-	if err != nil {
-		t.Fatalf("stat staged file: %v", err)
-	}
-	if info.Mode().Perm() != 0o755 {
-		t.Errorf("staged file mode = %o, want 0o755", info.Mode().Perm())
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+
+	_, err = s.Stage(context.Background(), filepath.Join(t.TempDir(), "no-such-staged-AppImage"), "x.AppImage")
+	assert.Error(t, err)
+
+	const pid = 12345
+	const target = "/home/user/Applications/Javinizer-linux-x86_64.AppImage"
+	const staged = "/home/user/Applications/.javinizer-bundle-upgrade-42.tmp"
+	for _, preserve := range []bool{true, false} {
+		script := renderLinuxHelperScript(pid, target, staged, preserve)
+		for _, want := range []string{strconv.Itoa(pid), target, staged, "kill -0", "mv -f", "chmod +x", "nohup", "150", "exit 1"} {
+			assert.Contains(t, script, want)
+		}
+		assert.Equal(t, preserve, strings.Contains(script, "APPIMAGE_EXTRACT_AND_RUN"))
+		idxKill, idxMv := strings.Index(script, "kill -0"), strings.Index(script, "mv -f")
+		idxChmod, idxNohup := strings.Index(script, "chmod +x"), strings.Index(script, "nohup")
+		assert.True(t, idxKill < idxMv && idxMv < idxChmod && idxChmod < idxNohup)
+		assert.True(t, strings.Contains(script, "&\n") || strings.HasSuffix(strings.TrimSpace(script), "&"))
 	}
 }
 
-func TestLinuxSwapper_Target_APPIMAGEEnv(t *testing.T) {
-	dir := t.TempDir()
-	bundle := filepath.Join(dir, "Javinizer.AppImage")
-	if err := os.WriteFile(bundle, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatalf("write bundle: %v", err)
-	}
-
-	t.Setenv("APPIMAGE", bundle)
+func TestLinuxSwapper_Target(t *testing.T) {
 	s := &linuxSwapper{}
-	got, err := s.Target()
-	if err != nil {
-		t.Fatalf("Target: %v", err)
-	}
-	if got != bundle {
-		t.Errorf("Target = %q, want %q", got, bundle)
+	bundle := writeExecFixture(t, "Javinizer.AppImage", "#!/bin/sh\n", 0o755)
+	nonExec := writeExecFixture(t, "Javinizer.AppImage", "not executable", 0o600)
+
+	for _, tc := range []struct {
+		name    string
+		env     string
+		setup   func(*testing.T)
+		want    string
+		wantErr bool
+	}{
+		{name: "appimage_env", env: bundle, want: bundle},
+		{name: "fallback_to_exe", env: ""},
+		{name: "non_exec_fallback", env: nonExec},
+		{name: "executable_error", setup: func(t *testing.T) {
+			withOSExecutable(t, func() (string, error) { return "", errors.New("osExecutable seam failed") })
+		}, wantErr: true},
+		{name: "eval_symlinks_error", env: "", setup: func(t *testing.T) {
+			orig := evalSymlinks
+			evalSymlinks = func(string) (string, error) { return "", errors.New("evalSymlinks seam failed") }
+			t.Cleanup(func() { evalSymlinks = orig })
+		}, wantErr: true},
+		{name: "fallback_not_executable", env: "", setup: func(t *testing.T) {
+			orig := evalSymlinks
+			evalSymlinks = func(string) (string, error) { return nonExec, nil }
+			t.Cleanup(func() { evalSymlinks = orig })
+		}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("APPIMAGE", tc.env)
+			if tc.setup != nil {
+				tc.setup(t)
+			}
+			got, err := s.Target()
+			if tc.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			if tc.want != "" {
+				assert.Equal(t, tc.want, got)
+			} else {
+				assert.NotEmpty(t, got)
+				assert.NotEqual(t, nonExec, got)
+				assert.True(t, fileExistsAndExecutable(got))
+			}
+		})
 	}
 }
 
-func TestLinuxSwapper_Target_FallbackToExecutable(t *testing.T) {
+func TestResolveAppImageTarget(t *testing.T) {
+	envFile := writeExecFixture(t, "env.AppImage", "#!/bin/sh\n", 0o755)
+	exeFile := writeExecFixture(t, "exe", "#!/bin/sh\n", 0o755)
+	resolvedExe, err := filepath.EvalSymlinks(exeFile)
+	require.NoError(t, err)
 
-	t.Setenv("APPIMAGE", "")
+	for _, tc := range []struct {
+		name, env, exe, want string
+		wantErr              bool
+	}{
+		{"env_valid", envFile, "/nonexistent/exe", envFile, false},
+		{"env_empty", "", exeFile, resolvedExe, false},
+		{"env_missing", filepath.Join(t.TempDir(), "missing.AppImage"), exeFile, resolvedExe, false},
+		{"both_missing", "/nonexistent/env.AppImage", "/nonexistent/exe", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveAppImageTarget(tc.env, tc.exe)
+			if tc.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestLinuxSwapper_CanSwap(t *testing.T) {
 	s := &linuxSwapper{}
-	got, err := s.Target()
-	if err != nil {
-		t.Fatalf("Target: %v", err)
-	}
-	if got == "" {
-		t.Error("Target returned empty path")
-	}
-	if !fileExistsAndExecutable(got) {
-		t.Errorf("Target %q is not an executable file", got)
+	bundle := writeExecFixture(t, "Javinizer.AppImage", "#!/bin/sh\n", 0o755)
+	t.Setenv("APPIMAGE", bundle)
+	assert.NoError(t, s.CanSwap())
+
+	for _, tc := range []struct {
+		name       string
+		setup      func(*testing.T)
+		wantSub    string
+		notWantSub string
+		skipRoot   bool
+	}{
+		{name: "read_only_dir", skipRoot: true, setup: func(t *testing.T) {
+			dir := filepath.Dir(writeExecFixture(t, "ro.AppImage", "#!/bin/sh\n", 0o755))
+			t.Setenv("APPIMAGE", filepath.Join(dir, "ro.AppImage"))
+			require.NoError(t, os.Chmod(dir, 0o500))
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+		}},
+		{name: "target_error", setup: func(t *testing.T) {
+			withOSExecutable(t, func() (string, error) { return "", errors.New("osExecutable seam failed") })
+		}},
+		{name: "create_temp_non_perm", notWantSub: "no write permission", setup: func(t *testing.T) {
+			orig := osCreateTemp
+			osCreateTemp = func(string, string) (*os.File, error) { return nil, errors.New("ENOSPC") }
+			t.Cleanup(func() { osCreateTemp = orig })
+		}},
+		{name: "create_temp_perm", wantSub: "no write permission", setup: func(t *testing.T) {
+			orig := osCreateTemp
+			osCreateTemp = func(string, string) (*os.File, error) { return nil, syscall.EACCES }
+			t.Cleanup(func() { osCreateTemp = orig })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.skipRoot && os.Geteuid() == 0 {
+				t.Skip("root bypasses permission check")
+			}
+			t.Setenv("APPIMAGE", bundle)
+			tc.setup(t)
+			err := s.CanSwap()
+			require.Error(t, err)
+			if tc.wantSub != "" {
+				assert.Contains(t, err.Error(), tc.wantSub)
+			}
+			if tc.notWantSub != "" {
+				assert.NotContains(t, err.Error(), tc.notWantSub)
+			}
+		})
 	}
 }
 
-func TestLinuxSwapper_CanSwap_WritableDir(t *testing.T) {
-	dir := t.TempDir()
-	bundle := filepath.Join(dir, "Javinizer.AppImage")
-	if err := os.WriteFile(bundle, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatalf("write bundle: %v", err)
-	}
-	t.Setenv("APPIMAGE", bundle)
-
+func TestLinuxSwapper_SwapAndRelaunch(t *testing.T) {
 	s := &linuxSwapper{}
-	if err := s.CanSwap(); err != nil {
-		t.Errorf("CanSwap on user-writable dir: %v", err)
-	}
-}
+	target := writeExecFixture(t, "Javinizer.AppImage", "#!/bin/sh\nexit 0\n", 0o755)
+	t.Setenv("APPIMAGE", target)
 
-func TestLinuxSwapper_CanSwap_ReadOnlyDir(t *testing.T) {
-
-	if os.Geteuid() == 0 {
-		t.Skip("CanSwap permission check is bypassed by root")
-	}
-	dir := t.TempDir()
-	bundle := filepath.Join(dir, "Javinizer.AppImage")
-	if err := os.WriteFile(bundle, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatalf("write bundle: %v", err)
-	}
-	t.Setenv("APPIMAGE", bundle)
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatalf("chmod dir read-only: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-
-	s := &linuxSwapper{}
-	if err := s.CanSwap(); err == nil {
-		t.Fatal("CanSwap on read-only dir should fail")
-	}
-}
-
-func TestLinuxSwapper_Target_NotExecutableFallback(t *testing.T) {
-
-	dir := t.TempDir()
-	bundle := filepath.Join(dir, "Javinizer.AppImage")
-	if err := os.WriteFile(bundle, []byte("not executable"), 0o600); err != nil {
-		t.Fatalf("write bundle: %v", err)
-	}
-	t.Setenv("APPIMAGE", bundle)
-
-	s := &linuxSwapper{}
-	got, err := s.Target()
-	if err != nil {
-		t.Fatalf("Target should fall back to executable, not error: %v", err)
-	}
-	if got == bundle {
-		t.Error("Target should not return the non-executable APPIMAGE; should fall back to exe")
-	}
-	if !fileExistsAndExecutable(got) {
-		t.Errorf("fallback target %q is not executable", got)
-	}
-}
-
-func TestLinuxSwapper_SwapAndRelaunch_CancelledContext(t *testing.T) {
-	dir := t.TempDir()
-	bundle := filepath.Join(dir, "Javinizer.AppImage")
-	if err := os.WriteFile(bundle, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatalf("write bundle: %v", err)
-	}
-	t.Setenv("APPIMAGE", bundle)
-
-	ctx, cancel := context.WithCancel(context.Background())
+	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
+	assert.Error(t, s.SwapAndRelaunch(canceled, target, 1))
 
-	s := &linuxSwapper{}
-	if err := s.SwapAndRelaunch(ctx, bundle, 1); err == nil {
-		t.Fatal("SwapAndRelaunch with cancelled context should fail")
-	}
-}
-
-func TestLinuxSwapper_SwapAndRelaunch_SpawnSuccess(t *testing.T) {
-
-	dir := t.TempDir()
-	target := filepath.Join(dir, "Javinizer.AppImage")
-	if err := os.WriteFile(target, []byte("#!/bin/sh\nexit 0\n"), 0o600); err != nil {
-		t.Fatalf("write dummy target: %v", err)
-	}
-	if err := os.Chmod(target, 0o755); err != nil {
-		t.Fatalf("chmod dummy target: %v", err)
-	}
-	t.Setenv("APPIMAGE", target)
-
-	deadPID := func(t *testing.T) int {
-		t.Helper()
-		r, w, err := os.Pipe()
-		if err != nil {
-			t.Fatalf("pipe: %v", err)
-		}
-		cmd := exec.Command("sh", "-c", "exit 0")
-		if err := cmd.Start(); err != nil {
-			t.Fatalf("start throwaway child: %v", err)
-		}
-		pid := cmd.Process.Pid
-		if err := cmd.Wait(); err != nil {
-			t.Fatalf("wait throwaway child: %v", err)
-		}
-		_ = r.Close()
-		_ = w.Close()
-		return pid
-	}(t)
-
-	staged := filepath.Join(dir, "no-such-staged-AppImage")
-
-	s := &linuxSwapper{}
-	if err := s.SwapAndRelaunch(context.Background(), staged, deadPID); err != nil {
-		t.Fatalf("SwapAndRelaunch success path: %v", err)
-	}
-
+	cmd := exec.Command("sh", "-c", "exit 0")
+	require.NoError(t, cmd.Start())
+	deadPID := cmd.Process.Pid
+	require.NoError(t, cmd.Wait())
+	require.NoError(t, s.SwapAndRelaunch(context.Background(), filepath.Join(filepath.Dir(target), "no-such-staged-AppImage"), deadPID))
 	info, err := os.Stat(target)
-	if err != nil {
-		t.Fatalf("target disappeared after spawn: %v", err)
-	}
-	if info.Mode().Perm()&0o111 == 0 {
-		t.Errorf("target lost executable bit; perm=%o", info.Mode().Perm())
-	}
-}
+	require.NoError(t, err)
+	assert.NotZero(t, info.Mode().Perm()&0o111)
 
-func TestLinuxSwapper_Target_ExecutableError(t *testing.T) {
-	orig := osExecutable
-	osExecutable = func() (string, error) {
-		return "", errors.New("osExecutable seam failed")
-	}
-	t.Cleanup(func() { osExecutable = orig })
-
-	s := &linuxSwapper{}
-	if _, err := s.Target(); err == nil {
-		t.Fatal("expected Target to fail when osExecutable errors")
-	}
-}
-
-func TestLinuxSwapper_Target_ResolveSymlinkError(t *testing.T) {
-	t.Setenv("APPIMAGE", "")
-	orig := evalSymlinks
-	evalSymlinks = func(string) (string, error) {
-		return "", errors.New("evalSymlinks seam failed")
-	}
-	t.Cleanup(func() { evalSymlinks = orig })
-
-	s := &linuxSwapper{}
-	if _, err := s.Target(); err == nil {
-		t.Fatal("expected Target to fail when evalSymlinks errors")
-	}
-}
-
-func TestLinuxSwapper_Target_NotExecutableAfterFallback(t *testing.T) {
-	t.Setenv("APPIMAGE", "")
-	dir := t.TempDir()
-	nonExec := filepath.Join(dir, "not-executable")
-	if err := os.WriteFile(nonExec, []byte("no exec bit"), 0o600); err != nil {
-		t.Fatalf("write non-exec file: %v", err)
-	}
-	orig := evalSymlinks
-	evalSymlinks = func(string) (string, error) { return nonExec, nil }
-	t.Cleanup(func() { evalSymlinks = orig })
-
-	s := &linuxSwapper{}
-	if _, err := s.Target(); err == nil {
-		t.Fatal("expected Target to fail when fallback target is not executable")
-	}
-}
-
-func TestLinuxSwapper_CanSwap_TargetError(t *testing.T) {
-	orig := osExecutable
-	osExecutable = func() (string, error) {
-		return "", errors.New("osExecutable seam failed")
-	}
-	t.Cleanup(func() { osExecutable = orig })
-
-	s := &linuxSwapper{}
-	if err := s.CanSwap(); err == nil {
-		t.Fatal("expected CanSwap to fail when Target fails")
-	}
-}
-
-func TestLinuxSwapper_CanSwap_CreateTempNonPermissionError(t *testing.T) {
-	dir := t.TempDir()
-	bundle := filepath.Join(dir, "Javinizer.AppImage")
-	if err := os.WriteFile(bundle, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatalf("write bundle: %v", err)
-	}
-	t.Setenv("APPIMAGE", bundle)
-
-	orig := osCreateTemp
-	osCreateTemp = func(string, string) (*os.File, error) {
-		return nil, errors.New("CreateTemp seam failed: ENOSPC")
-	}
-	t.Cleanup(func() { osCreateTemp = orig })
-
-	s := &linuxSwapper{}
-	err := s.CanSwap()
-	if err == nil {
-		t.Fatal("expected CanSwap to fail when CreateTemp errors")
-	}
-
-	if strings.Contains(err.Error(), "no write permission") {
-		t.Fatalf("CreateTemp non-permission error must not surface the permission hint: %v", err)
-	}
-}
-
-func TestLinuxSwapper_CanSwap_CreateTempPermissionError(t *testing.T) {
-	dir := t.TempDir()
-	bundle := filepath.Join(dir, "Javinizer.AppImage")
-	if err := os.WriteFile(bundle, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatalf("write bundle: %v", err)
-	}
-	t.Setenv("APPIMAGE", bundle)
-
-	orig := osCreateTemp
-	osCreateTemp = func(string, string) (*os.File, error) {
-		return nil, syscall.EACCES
-	}
-	t.Cleanup(func() { osCreateTemp = orig })
-
-	s := &linuxSwapper{}
-	err := s.CanSwap()
-	if err == nil {
-		t.Fatal("expected CanSwap to fail with a permission error")
-	}
-	if !strings.Contains(err.Error(), "no write permission") {
-		t.Fatalf("expected permission hint in error, got: %v", err)
-	}
-}
-
-func TestLinuxSwapper_Stage_ChmodError(t *testing.T) {
-	s := &linuxSwapper{}
-	missing := filepath.Join(t.TempDir(), "no-such-staged-AppImage")
-	if _, err := s.Stage(context.Background(), missing, "x.AppImage"); err == nil {
-		t.Fatal("expected Stage to fail when Chmod errors on a missing file")
-	}
-}
-
-func TestLinuxSwapper_SwapAndRelaunch_TargetError(t *testing.T) {
-	orig := osExecutable
-	osExecutable = func() (string, error) {
-		return "", errors.New("osExecutable seam failed")
-	}
-	t.Cleanup(func() { osExecutable = orig })
-
-	s := &linuxSwapper{}
-	if err := s.SwapAndRelaunch(context.Background(), "/tmp/staged", 1); err == nil {
-		t.Fatal("expected SwapAndRelaunch to fail when Target errors")
-	}
-}
-
-func TestLinuxSwapper_SwapAndRelaunch_StartError(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "Javinizer.AppImage")
-	if err := os.WriteFile(target, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatalf("write bundle: %v", err)
-	}
-	t.Setenv("APPIMAGE", target)
-
-	orig := newSwapHelperCmd
-	newSwapHelperCmd = func(ctx context.Context, script string) *exec.Cmd {
-
-		return exec.CommandContext(ctx, "/this/interpreter/does/not/exist", "-c", script)
-	}
-	t.Cleanup(func() { newSwapHelperCmd = orig })
-
-	s := &linuxSwapper{}
-	if err := s.SwapAndRelaunch(context.Background(), "/tmp/staged", 1); err == nil {
-		t.Fatal("expected cmd.Start error to be returned")
-	}
+	t.Run("target_error", func(t *testing.T) {
+		withOSExecutable(t, func() (string, error) { return "", errors.New("osExecutable seam failed") })
+		assert.Error(t, s.SwapAndRelaunch(context.Background(), "/tmp/staged", 1))
+	})
+	t.Run("start_error", func(t *testing.T) {
+		orig := newSwapHelperCmd
+		newSwapHelperCmd = func(ctx context.Context, script string) *exec.Cmd {
+			return exec.CommandContext(ctx, "/this/interpreter/does/not/exist", "-c", script)
+		}
+		t.Cleanup(func() { newSwapHelperCmd = orig })
+		assert.Error(t, s.SwapAndRelaunch(context.Background(), "/tmp/staged", 1))
+	})
 }
