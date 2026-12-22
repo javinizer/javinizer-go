@@ -5,12 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync/atomic"
-	"syscall"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/fsutil"
-	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/template"
@@ -19,252 +16,165 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestInPlaceStrategy_isDedicatedFolder_NoVideos(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{}
-	m, err := matcher.NewMatcher(&matcher.Config{})
-	require.NoError(t, err)
-	strategy := newInPlaceStrategy(fs, cfg, m, nil)
-
-	_ = fs.MkdirAll("/source/empty", 0777)
-	_ = afero.WriteFile(fs, "/source/empty/readme.txt", []byte("text"), 0644)
-
-	dedicated, err := strategy.isDedicatedFolder("/source/empty", "ABC-123", m)
-	require.NoError(t, err)
-	assert.False(t, dedicated, "Folder with no videos should not be dedicated")
-}
-
-func TestInPlaceStrategy_Execute_NoRenameNeeded(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{}
-	m, _ := matcher.NewMatcher(&matcher.Config{})
-	strategy := newInPlaceStrategy(fs, cfg, m, nil)
-
-	_ = fs.MkdirAll("/source/old-folder", 0777)
-	_ = afero.WriteFile(fs, "/source/old-folder/ABC-123.mp4", []byte("video"), 0644)
-
-	plan := &OrganizePlan{
-		SourcePath: "/source/old-folder/ABC-123.mp4",
-		TargetDir:  "/source/new-folder",
-		TargetFile: "ABC-123.mp4",
-		TargetPath: "/source/new-folder/ABC-123.mp4",
-		WillMove:   true,
-		InPlace:    true,
-		OldDir:     "/source/old-folder",
-		Conflicts:  []PlanConflict{},
+func TestInPlaceStrategy_IsDedicatedFolder(t *testing.T) {
+	cases := []struct {
+		name  string
+		files map[string]string
+		dirs  []string
+		dir   string
+		want  bool
+	}{
+		{"no videos", map[string]string{"/source/empty/readme.txt": "text"}, nil, "/source/empty", false},
+		{"subdirs ignored", map[string]string{"/source/subdir/ABC-123.mp4": "video"}, []string{"/source/subdir/nested"}, "/source/subdir", true},
 	}
-
-	result, err := strategy.Execute(plan)
-	require.NoError(t, err)
-	assert.True(t, result.Moved)
-	assert.True(t, result.InPlaceRenamed)
-}
-
-func TestInPlaceStrategy_Plan_ForceUpdate(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{
-		FolderFormat: "<ID>",
-		FileFormat:   "<ID>",
-		RenameFile:   true,
-	}
-	m, _ := matcher.NewMatcher(&matcher.Config{})
-	strategy := newInPlaceStrategy(fs, cfg, m, nil)
-
-	_ = fs.MkdirAll("/source/ABC-123", 0777)
-	_ = afero.WriteFile(fs, "/source/ABC-123/ABC-123.mp4", []byte("video"), 0644)
-
-	match := models.FileMatchInfo{
-		MovieID: "ABC-123",
-		Path:    "/source/ABC-123/ABC-123.mp4", Name: "ABC-123.mp4", Extension: ".mp4",
-	}
-	movie := &models.Movie{
-		ID: "ABC-123",
-	}
-
-	planForce, err := strategy.Plan(match, movie, "/dest", true)
-	require.NoError(t, err)
-	assert.Empty(t, planForce.Conflicts, "With ForceUpdate, should skip conflict detection")
-}
-
-func TestInPlaceStrategy_Execute_DirRenameError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{}
-	m, _ := matcher.NewMatcher(&matcher.Config{})
-	strategy := newInPlaceStrategy(fs, cfg, m, nil)
-
-	plan := &OrganizePlan{
-		SourcePath: "/source/nonexistent-dir/ABC-123.mp4",
-		TargetDir:  "/source/new-folder",
-		TargetFile: "ABC-123.mp4",
-		TargetPath: "/source/new-folder/ABC-123.mp4",
-		WillMove:   true,
-		InPlace:    true,
-		OldDir:     "/source/nonexistent-dir",
-		Conflicts:  []PlanConflict{},
-	}
-
-	result, err := strategy.Execute(plan)
-	assert.Error(t, err, "Should fail when directory rename source doesn't exist")
-	assert.Contains(t, err.Error(), "failed to stat old directory")
-	assert.False(t, result.Moved)
-}
-
-func TestInPlaceStrategy_Execute_OldDirNotADir(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FileFormat: "<ID>", RenameFile: true}
-	m, _ := matcher.NewMatcher(&matcher.Config{})
-	strategy := newInPlaceStrategy(fs, cfg, m, nil)
-
-	_ = afero.WriteFile(fs, "/old", []byte("not a dir"), 0644)
-
-	plan := &OrganizePlan{
-		SourcePath: "/old/ABC-123.mp4",
-		TargetDir:  "/new/ABC-123",
-		TargetFile: "ABC-123.mp4",
-		TargetPath: "/new/ABC-123/ABC-123.mp4",
-		InPlace:    true,
-		OldDir:     "/old",
-		Match:      models.FileMatchInfo{Path: "/old/ABC-123.mp4", Name: "ABC-123.mp4", Extension: ".mp4"},
-	}
-
-	result, err := strategy.Execute(plan)
-	assert.Error(t, err)
-	require.NotNil(t, result)
-	assert.Contains(t, result.Error.Error(), "not a directory")
-}
-
-func TestFinishInPlaceInnerRename_Completed_PublishesNoRollback(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	require.NoError(t, fs.MkdirAll(filepath.FromSlash("/new"), 0o755))
-	require.NoError(t, afero.WriteFile(fs, filepath.FromSlash("/new/x.mp4"), []byte("v"), 0o644))
-
-	strategy := &inPlaceStrategy{fs: fs}
-	plan := &OrganizePlan{TargetDir: "/new", OldDir: "/old", TargetPath: "/new/x.mp4"}
-	result := &OrganizeResult{
-		NewPath:          "/new/x.mp4",
-		InPlaceRenamed:   true,
-		OldDirectoryPath: "/old",
-		NewDirectoryPath: "/new",
-	}
-
-	refusal := fmt.Errorf("publish link worked, cleanup refused: %w", fsutil.ErrPublishCompleted)
-	err := strategy.finishInPlaceInnerRename(plan, result, refusal)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "directory left at /new")
-	assert.Contains(t, err.Error(), "ambiguous")
-
-	exists, _ := afero.Exists(fs, filepath.FromSlash("/new/x.mp4"))
-	assert.True(t, exists)
-	assert.True(t, result.InPlaceRenamed)
-	assert.Equal(t, "/new", filepath.ToSlash(result.NewDirectoryPath))
-}
-
-func newRollbackRefusedFS(base afero.Fs, oldPath, newPath string) (*hookFS, *atomic.Bool) {
-	var fired atomic.Bool
-	return &hookFS{
-		Fs: base,
-		rename: func(b afero.Fs, oldname, newname string) error {
-			if filepath.Clean(oldname) == filepath.Clean(oldPath) && filepath.Clean(newname) == filepath.Clean(newPath) && fired.CompareAndSwap(false, true) {
-				return &os.PathError{Op: "rename", Path: oldname, Err: syscall.EACCES}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := afero.NewMemMapFs()
+			seedMem(t, fs, tc.files)
+			for _, d := range tc.dirs {
+				require.NoError(t, fs.MkdirAll(d, 0o777))
 			}
-			return b.Rename(oldname, newname)
-		},
-	}, &fired
+			m := mustMatcher(t)
+			dedicated, err := newInPlaceStrategy(fs, &Config{}, m, nil).isDedicatedFolder(tc.dir, "ABC-123", m)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, dedicated)
+		})
+	}
 }
 
-func TestFinishInPlaceInnerRename_RollbackRefused_EmptyMatchName_UsesSourceBase(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, base.MkdirAll(filepath.FromSlash("/new"), 0o755))
-	require.NoError(t, afero.WriteFile(base, filepath.FromSlash("/new/original.mkv"), []byte("v"), 0o644))
-	poison, fired := newRollbackRefusedFS(base, "/new", "/old")
-
-	strategy := &inPlaceStrategy{fs: poison}
-	src := filepath.FromSlash("/old/original.mkv")
-	plan := &OrganizePlan{
-		SourcePath: src,
-		TargetDir:  filepath.FromSlash("/new"),
-		OldDir:     filepath.FromSlash("/old"),
-		TargetPath: filepath.FromSlash("/new/x.mp4"),
-		TargetFile: "x.mp4",
-	}
-	result := &OrganizeResult{
-		NewPath:          filepath.FromSlash("/new/x.mp4"),
-		FileName:         "x.mp4",
-		InPlaceRenamed:   true,
-		OldDirectoryPath: filepath.FromSlash("/old"),
-		NewDirectoryPath: filepath.FromSlash("/new"),
-	}
-
-	collision := fmt.Errorf("%w", fsutil.ErrPublishCollision)
-	err := strategy.finishInPlaceInnerRename(plan, result, collision)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "survived")
-	assert.True(t, fired.Load(), "the rollback rename was attempted and refused")
-
-	assert.Equal(t, "/new/original.mkv", filepath.ToSlash(result.NewPath))
-	assert.Equal(t, "original.mkv", result.FileName)
-	assert.True(t, result.InPlaceRenamed, "the surviving rename marker stands")
-
-	exists, _ := afero.Exists(base, filepath.FromSlash("/new/original.mkv"))
-	assert.True(t, exists)
-}
-
-var _ = errors.New
-
-func TestInPlaceMiss2_Plan_ExecuteWithMaxBytesError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeInPlace,
-		MaxPathLength: 80,
-	}
-	m, _ := matcher.NewMatcher(&matcher.Config{})
-	strategy := newInPlaceStrategy(fs, cfg, m, &hookEngine{
-		execFn:         func(string, *template.Context) (string, error) { return "FOLDER", nil },
-		execMaxBytesFn: func(string, *template.Context, int) (string, error) { return "", errors.New("max bytes error") },
+func TestInPlaceStrategy_ExecuteCases(t *testing.T) {
+	t.Run("no rename needed", func(t *testing.T) {
+		fs := afero.NewMemMapFs()
+		seedMem(t, fs, map[string]string{"/source/old-folder/ABC-123.mp4": "video"})
+		plan := &OrganizePlan{
+			SourcePath: "/source/old-folder/ABC-123.mp4", TargetDir: "/source/new-folder",
+			TargetFile: "ABC-123.mp4", TargetPath: "/source/new-folder/ABC-123.mp4",
+			WillMove: true, InPlace: true, OldDir: "/source/old-folder", Conflicts: []PlanConflict{},
+		}
+		res, err := newInPlaceStrategy(fs, &Config{}, mustMatcher(t), nil).Execute(plan)
+		require.NoError(t, err)
+		assert.True(t, res.Moved)
+		assert.True(t, res.InPlaceRenamed)
 	})
 
-	_ = fs.MkdirAll("/source/ABC-123", 0777)
-	_ = afero.WriteFile(fs, "/source/ABC-123/ABC-123.mp4", []byte("video"), 0644)
+	t.Run("dir rename stat error", func(t *testing.T) {
+		plan := &OrganizePlan{
+			SourcePath: "/source/nonexistent-dir/ABC-123.mp4", TargetDir: "/source/new-folder",
+			TargetFile: "ABC-123.mp4", TargetPath: "/source/new-folder/ABC-123.mp4",
+			WillMove: true, InPlace: true, OldDir: "/source/nonexistent-dir", Conflicts: []PlanConflict{},
+		}
+		res, err := newInPlaceStrategy(afero.NewMemMapFs(), &Config{}, mustMatcher(t), nil).Execute(plan)
+		require.ErrorContains(t, err, "failed to stat old directory")
+		assert.False(t, res.Moved)
+	})
 
-	match := models.FileMatchInfo{
-		MovieID: "ABC-123",
-		Path:    "/source/ABC-123/ABC-123.mp4", Name: "ABC-123.mp4", Extension: ".mp4",
-	}
-	movie := &models.Movie{ID: "ABC-123", Title: "Some Title"}
+	t.Run("old dir not a dir", func(t *testing.T) {
+		fs := afero.NewMemMapFs()
+		seedMem(t, fs, map[string]string{"/old": "not a dir"})
+		plan := &OrganizePlan{
+			SourcePath: "/old/ABC-123.mp4", TargetDir: "/new/ABC-123", TargetFile: "ABC-123.mp4",
+			TargetPath: "/new/ABC-123/ABC-123.mp4", InPlace: true, OldDir: "/old",
+			Match: newMatch("", "/old/ABC-123.mp4"),
+		}
+		res, err := newInPlaceStrategy(fs, &Config{FileFormat: "<ID>", RenameFile: true}, mustMatcher(t), nil).Execute(plan)
+		require.Error(t, err)
+		require.NotNil(t, res)
+		assert.Contains(t, res.Error.Error(), "not a directory")
+	})
 
-	_, err := strategy.Plan(match, movie, "/dest", false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to generate folder name")
+	t.Run("dir rename read-only error", func(t *testing.T) {
+		fs := afero.NewMemMapFs()
+		seedMem(t, fs, map[string]string{"/source/old-dir/ABC-123.mp4": "video"})
+		plan := &OrganizePlan{
+			SourcePath: "/source/old-dir/ABC-123.mp4", TargetDir: "/source/new-dir",
+			TargetFile: "ABC-123.mp4", TargetPath: "/source/new-dir/ABC-123.mp4",
+			WillMove: true, InPlace: true, OldDir: "/source/old-dir",
+			Match: newMatch("", "/source/old-dir/ABC-123.mp4"),
+		}
+		res, err := newInPlaceStrategy(afero.NewReadOnlyFs(fs), &Config{}, mustMatcher(t), nil).Execute(plan)
+		require.ErrorContains(t, err, "failed to rename directory")
+		assert.False(t, res.Moved)
+	})
+
+	t.Run("non-in-place same path no move", func(t *testing.T) {
+		fs := afero.NewMemMapFs()
+		seedMem(t, fs, map[string]string{"/source/dir/ABC-123.mp4": "video"})
+		plan := &OrganizePlan{
+			SourcePath: "/source/dir/ABC-123.mp4", TargetDir: "/source/dir",
+			TargetFile: "ABC-123.mp4", TargetPath: "/source/dir/ABC-123.mp4",
+			Match: newMatch("", "/source/dir/ABC-123.mp4"),
+		}
+		res, err := newInPlaceStrategy(fs, &Config{}, mustMatcher(t), nil).Execute(plan)
+		require.NoError(t, err)
+		assert.True(t, res.Moved)
+	})
 }
 
-func TestInPlaceMiss_Execute_DirRenameError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	roFs := afero.NewReadOnlyFs(fs)
-	cfg := &Config{}
-	m, _ := matcher.NewMatcher(&matcher.Config{})
-	strategy := newInPlaceStrategy(roFs, cfg, m, nil)
+func TestInPlaceStrategy_PlanCases(t *testing.T) {
+	t.Run("force update skips conflicts", func(t *testing.T) {
+		fs := afero.NewMemMapFs()
+		seedMem(t, fs, map[string]string{"/source/ABC-123/ABC-123.mp4": "video"})
+		plan, err := newInPlaceStrategy(fs, stdCfg(operationmode.OperationModeInPlace), mustMatcher(t), nil).
+			Plan(newMatch("ABC-123", "/source/ABC-123/ABC-123.mp4"), &models.Movie{ID: "ABC-123"}, "/dest", true)
+		require.NoError(t, err)
+		assert.Empty(t, plan.Conflicts)
+	})
 
-	_ = fs.MkdirAll("/source/old-dir", 0777)
-	_ = afero.WriteFile(fs, "/source/old-dir/ABC-123.mp4", []byte("video"), 0644)
+	t.Run("ExecuteWithMaxBytes error", func(t *testing.T) {
+		fs := afero.NewMemMapFs()
+		seedMem(t, fs, map[string]string{"/source/ABC-123/ABC-123.mp4": "video"})
+		cfg := stdCfg(operationmode.OperationModeInPlace)
+		cfg.MaxPathLength = 80
+		engine := &hookEngine{
+			execFn:         func(string, *template.Context) (string, error) { return "FOLDER", nil },
+			execMaxBytesFn: func(string, *template.Context, int) (string, error) { return "", errors.New("max bytes error") },
+		}
+		_, err := newInPlaceStrategy(fs, cfg, mustMatcher(t), engine).
+			Plan(newMatch("ABC-123", "/source/ABC-123/ABC-123.mp4"), &models.Movie{ID: "ABC-123", Title: "Some Title"}, "/dest", false)
+		require.ErrorContains(t, err, "failed to generate folder name")
+	})
+}
 
-	plan := &OrganizePlan{
-		SourcePath: "/source/old-dir/ABC-123.mp4",
-		TargetDir:  "/source/new-dir",
-		TargetFile: "ABC-123.mp4",
-		TargetPath: "/source/new-dir/ABC-123.mp4",
-		WillMove:   true,
-		InPlace:    true,
-		OldDir:     "/source/old-dir",
-		Match:      models.FileMatchInfo{Path: "/source/old-dir/ABC-123.mp4", Name: "ABC-123.mp4"},
-	}
+func TestFinishInPlaceInnerRename_EdgeCases(t *testing.T) {
+	t.Run("completed publishes without rollback", func(t *testing.T) {
+		fs := afero.NewMemMapFs()
+		seedMem(t, fs, map[string]string{filepath.FromSlash("/new/x.mp4"): "v"})
+		result := &OrganizeResult{NewPath: "/new/x.mp4", InPlaceRenamed: true, OldDirectoryPath: "/old", NewDirectoryPath: "/new"}
+		err := (&inPlaceStrategy{fs: fs}).finishInPlaceInnerRename(
+			&OrganizePlan{TargetDir: "/new", OldDir: "/old", TargetPath: "/new/x.mp4"},
+			result,
+			fmt.Errorf("publish link worked, cleanup refused: %w", fsutil.ErrPublishCompleted),
+		)
+		require.ErrorContains(t, err, "directory left at /new")
+		assert.Contains(t, err.Error(), "ambiguous")
+		assertExists(t, fs, "/new/x.mp4", true)
+		assert.True(t, result.InPlaceRenamed)
+		assert.Equal(t, "/new", filepath.ToSlash(result.NewDirectoryPath))
+	})
 
-	result, err := strategy.Execute(plan)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to rename directory")
-	assert.False(t, result.Moved)
+	t.Run("rollback refused empty match name uses source base", func(t *testing.T) {
+		base := afero.NewMemMapFs()
+		seedMem(t, base, map[string]string{filepath.FromSlash("/new/original.mkv"): "v"})
+		poison, fired := newRollbackRefusedFS(base, "/new", "/old")
+		result := &OrganizeResult{
+			NewPath: filepath.FromSlash("/new/x.mp4"), FileName: "x.mp4",
+			InPlaceRenamed: true, OldDirectoryPath: filepath.FromSlash("/old"), NewDirectoryPath: filepath.FromSlash("/new"),
+		}
+		err := (&inPlaceStrategy{fs: poison}).finishInPlaceInnerRename(
+			&OrganizePlan{
+				SourcePath: filepath.FromSlash("/old/original.mkv"), TargetDir: filepath.FromSlash("/new"),
+				OldDir: filepath.FromSlash("/old"), TargetPath: filepath.FromSlash("/new/x.mp4"), TargetFile: "x.mp4",
+			},
+			result,
+			fmt.Errorf("%w", fsutil.ErrPublishCollision),
+		)
+		require.ErrorContains(t, err, "survived")
+		assert.True(t, fired.Load())
+		assert.Equal(t, "/new/original.mkv", filepath.ToSlash(result.NewPath))
+		assert.Equal(t, "original.mkv", result.FileName)
+		assert.True(t, result.InPlaceRenamed)
+		assertExists(t, base, "/new/original.mkv", true)
+	})
 }
 
 func TestResidentPrimaryExecutionProof(t *testing.T) {
@@ -274,11 +184,11 @@ func TestResidentPrimaryExecutionProof(t *testing.T) {
 				base := afero.NewOsFs()
 				root := t.TempDir()
 				source, target := filepath.Join(root, "source.mp4"), filepath.Join(root, "target.mp4")
-				require.NoError(t, afero.WriteFile(base, source, []byte("video"), 0600))
+				require.NoError(t, afero.WriteFile(base, source, []byte("video"), 0o600))
 				if kind == "directory" {
-					require.NoError(t, base.Mkdir(target, 0700))
+					require.NoError(t, base.Mkdir(target, 0o700))
 				} else if kind != "missing" {
-					require.NoError(t, afero.WriteFile(base, target, []byte("video"), 0600))
+					require.NoError(t, afero.WriteFile(base, target, []byte("video"), 0o600))
 				}
 				var fs afero.Fs = base
 				if kind == "no lstat" {
@@ -292,18 +202,17 @@ func TestResidentPrimaryExecutionProof(t *testing.T) {
 						},
 					})
 				}
-				org := &Organizer{fs: fs, config: &Config{}}
 				plan := &OrganizePlan{SourcePath: source, TargetPath: target, TargetDir: root, WillMove: willMove, strategy: strategyOrganize}
 				calls := 0
 				refused := errors.New("admission changed")
-				plan.BindResidentSource(fsutil.VerifiedSourceProof(func(path string, info os.FileInfo) error {
+				plan.BindResidentSource(fsutil.VerifiedSourceProof(func(string, os.FileInfo) error {
 					calls++
 					if kind == "proof refusal" {
 						return refused
 					}
 					return nil
 				}))
-				result, err := org.execute(plan)
+				result, err := (&Organizer{fs: fs, config: &Config{}}).execute(plan)
 				if kind == "resident" {
 					require.NoError(t, err)
 					require.Equal(t, 2, calls)
@@ -314,49 +223,8 @@ func TestResidentPrimaryExecutionProof(t *testing.T) {
 				} else {
 					require.Error(t, err)
 				}
-				body, err := afero.ReadFile(base, source)
-				require.NoError(t, err)
-				require.Equal(t, "video", string(body))
+				assertFileContent(t, base, source, "video")
 			})
 		}
 	}
-}
-
-func TestInPlaceStrategy_isDedicatedFolder_SubdirectoriesIgnored(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{}
-	m, _ := matcher.NewMatcher(&matcher.Config{})
-	strategy := newInPlaceStrategy(fs, cfg, m, nil)
-
-	_ = fs.MkdirAll("/source/subdir", 0777)
-	_ = fs.MkdirAll("/source/subdir/nested", 0777)
-	_ = afero.WriteFile(fs, "/source/subdir/ABC-123.mp4", []byte("video"), 0644)
-
-	dedicated, err := strategy.isDedicatedFolder("/source/subdir", "ABC-123", m)
-	require.NoError(t, err)
-	assert.True(t, dedicated, "Should ignore subdirectories and count only video files")
-}
-
-func TestInPlaceStrategy_Execute_NonInPlaceSamePathNoMove(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{}
-	m, _ := matcher.NewMatcher(&matcher.Config{})
-	strategy := newInPlaceStrategy(fs, cfg, m, nil)
-
-	_ = fs.MkdirAll("/source/dir", 0777)
-	_ = afero.WriteFile(fs, "/source/dir/ABC-123.mp4", []byte("video"), 0644)
-
-	plan := &OrganizePlan{
-		SourcePath: "/source/dir/ABC-123.mp4",
-		TargetDir:  "/source/dir",
-		TargetFile: "ABC-123.mp4",
-		TargetPath: "/source/dir/ABC-123.mp4",
-		WillMove:   false,
-		InPlace:    false,
-		Match:      models.FileMatchInfo{Path: "/source/dir/ABC-123.mp4", Name: "ABC-123.mp4"},
-	}
-
-	result, err := strategy.Execute(plan)
-	require.NoError(t, err)
-	assert.True(t, result.Moved)
 }

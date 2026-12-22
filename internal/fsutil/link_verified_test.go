@@ -13,21 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type syslessInfo struct{ os.FileInfo }
-
-func (syslessInfo) Sys() any { return nil }
-
-func faithfulLink(t *testing.T, fs afero.Fs, src, dst string) error {
-	t.Helper()
-	info, err := fs.Stat(src)
-	require.NoError(t, err)
-	data, err := afero.ReadFile(fs, src)
-	require.NoError(t, err)
-	require.NoError(t, afero.WriteFile(fs, dst, data, 0o644))
-	require.NoError(t, fs.Chtimes(dst, info.ModTime(), info.ModTime()))
-	return nil
-}
-
 func linkFixture(t *testing.T) (afero.Fs, string, string) {
 	t.Helper()
 	fs, src, dst, _ := verifyFixture(t)
@@ -35,18 +20,22 @@ func linkFixture(t *testing.T) (afero.Fs, string, string) {
 	return fs, src, dst
 }
 
+func faithfulLink(t *testing.T, fs afero.Fs, src, dst string) error {
+	t.Helper()
+	info, err := fs.Stat(src)
+	require.NoError(t, err)
+	require.NoError(t, afero.WriteFile(fs, dst, mustReadBytes(t, fs, src), 0o644))
+	return fs.Chtimes(dst, info.ModTime(), info.ModTime())
+}
+
 func TestLinkFileNoReplaceVerifiedNilProofKeepsLegacyShape(t *testing.T) {
 	fs, src, dst := linkFixture(t)
-	var got struct{ old, new string }
-	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(oldname, newname string) error {
-		got.old, got.new = oldname, newname
-		return nil
-	}, nil)
+	var gotOld, gotNew string
+	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(o, n string) error { gotOld, gotNew = o, n; return nil }, nil)
 	require.NoError(t, err)
-	assert.Equal(t, src, got.old)
-	assert.Equal(t, dst, got.new)
+	assert.Equal(t, [2]string{src, dst}, [2]string{gotOld, gotNew})
 	exists, _ := afero.Exists(fs, dst)
-	assert.False(t, exists, "the unbound leg never post-proves — the verb's answer stands")
+	assert.False(t, exists)
 }
 
 func TestLinkFileNoReplaceVerifiedDestinationCollision(t *testing.T) {
@@ -54,82 +43,59 @@ func TestLinkFileNoReplaceVerifiedDestinationCollision(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, dst, []byte("foreign occupant"), 0o644))
 	proof, _ := verifyProofOf(t, fs, src)
 	called := false
-	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(_, _ string) error {
-		called = true
-		return nil
-	}, proof)
+	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(_, _ string) error { called = true; return nil }, proof)
 	require.ErrorIs(t, err, ErrPublishCollision)
 	assert.True(t, PublishRefusal(err))
 	assert.False(t, called)
-	got, _ := afero.ReadFile(fs, dst)
-	assert.Equal(t, "foreign occupant", string(got), "the occupied entry is never touched")
+	assert.Equal(t, []byte("foreign occupant"), mustReadBytes(t, fs, dst))
 }
 
-func TestLinkFileNoReplaceVerifiedMkdirFailure(t *testing.T) {
-	base, src, dst, _ := verifyFixture(t)
-	fs := &verifyHookFS{Fs: base, mkdirAll: func(string, os.FileMode) error {
-		return errors.New("mkdir denied")
-	}}
-	proof, _ := verifyProofOf(t, base, src)
-	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(_, _ string) error { return nil }, proof)
-	require.ErrorContains(t, err, "verified link: create destination directory")
-}
-
-func TestLinkFileNoReplaceVerifiedSourceOpenFault(t *testing.T) {
-	base, src, dst := linkFixture(t)
-	fs := &verifyHookFS{Fs: base, open: func(string) (afero.File, error) {
-		return nil, errors.New("open denied")
-	}}
-	proof, _ := verifyProofOf(t, base, src)
-	called := false
-	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(_, _ string) error {
-		called = true
-		return nil
-	}, proof)
-	require.ErrorContains(t, err, "verified link: open source")
-	assert.False(t, called, "no link without a proven source")
-}
-
-func TestLinkFileNoReplaceVerifiedHandleStatFault(t *testing.T) {
-	base, src, dst := linkFixture(t)
-	fs := &verifyHookFS{Fs: base, open: func(name string) (afero.File, error) {
-		file, err := base.Open(name)
-		if err != nil {
-			return nil, err
-		}
-		return &hookFile{
-			File: file,
-			stat: func() (os.FileInfo, error) { return nil, errors.New("describe denied") },
-		}, nil
-	}}
-	proof, _ := verifyProofOf(t, base, src)
-	called := false
-	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(_, _ string) error {
-		called = true
-		return nil
-	}, proof)
-	require.ErrorContains(t, err, "verified link: inspect the open source handle")
-	assert.False(t, called)
+func TestLinkFileNoReplaceVerified_PrePublishFaults(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wrap    func(afero.Fs) afero.Fs
+		wantSub string
+	}{
+		{"mkdir", func(b afero.Fs) afero.Fs {
+			return &hookLstaterFS{hookFS: hookFS{Fs: b, mkdirAll: func(string, os.FileMode) error { return errors.New("mkdir denied") }}}
+		}, "verified link: create destination directory"},
+		{"open", func(b afero.Fs) afero.Fs {
+			return &hookLstaterFS{hookFS: hookFS{Fs: b, open: func(string) (afero.File, error) { return nil, errors.New("open denied") }}}
+		}, "verified link: open source"},
+		{"stat", func(b afero.Fs) afero.Fs {
+			return &hookLstaterFS{hookFS: hookFS{Fs: b, open: func(n string) (afero.File, error) {
+				f, err := b.Open(n)
+				if err != nil {
+					return nil, err
+				}
+				return newStatFailFile(f, errors.New("describe denied")), nil
+			}}}
+		}, "verified link: inspect the open source handle"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, src, dst := linkFixture(t)
+			proof, _ := verifyProofOf(t, base, src)
+			called := false
+			_, err := LinkFileNoReplaceVerifiedInstall(tc.wrap(base), src, dst, func(_, _ string) error { called = true; return nil }, proof)
+			require.ErrorContains(t, err, tc.wantSub)
+			assert.False(t, called)
+		})
+	}
 }
 
 func TestLinkFileNoReplaceVerifiedRefusesSwappedSourceBeforeLink(t *testing.T) {
 	base, src, dst := linkFixture(t)
 	proof, _ := verifyProofOf(t, base, src)
 	renameSwap(t, base, src, filepath.Join(filepath.Dir(src), "aside.bin"), []byte("replacement video — different size"))
-	fs := &verifyHookFS{Fs: base}
 	called := false
-	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(_, _ string) error {
-		called = true
-		return nil
-	}, proof)
+	_, err := LinkFileNoReplaceVerifiedInstall(&hookLstaterFS{hookFS: hookFS{Fs: base}}, src, dst, func(_, _ string) error { called = true; return nil }, proof)
 	require.ErrorIs(t, err, ErrTakeAsideForeign)
-	assert.False(t, PublishRefusal(err), "a pre-publish admission refusal never classifies as a publish refusal")
-	assert.False(t, PublishCompleted(err), "nothing reached the destination")
-	assert.False(t, called, "the link verb must never run for an unadmitted source")
+	assert.False(t, PublishRefusal(err))
+	assert.False(t, PublishCompleted(err))
+	assert.False(t, called)
 	exists, _ := afero.Exists(base, dst)
 	assert.False(t, exists)
-	got, _ := afero.ReadFile(base, src)
-	assert.Equal(t, "replacement video — different size", string(got), "the foreign replacement is never consumed or displaced")
+	assert.Equal(t, []byte("replacement video — different size"), mustReadBytes(t, base, src))
 }
 
 func TestLinkFileNoReplaceVerifiedLinkErrorPassthrough(t *testing.T) {
@@ -145,28 +111,26 @@ func TestLinkFileNoReplaceVerifiedInstalledEntryVanished(t *testing.T) {
 	proof, _ := verifyProofOf(t, fs, src)
 	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(_, _ string) error { return nil }, proof)
 	require.ErrorContains(t, err, "vanished before its identity proof")
-	assert.False(t, PublishCompleted(err), "nothing provably stands at the destination")
-	assert.False(t, errors.Is(err, ErrTakeAsideForeign), "no foreign object was ever installed")
-	assert.False(t, PublishSuccessorUnproven(err), "nothing stands — there is no successor to classify")
-	got, _ := afero.ReadFile(fs, src)
-	assert.Equal(t, "admitted video bytes", string(got), "the source is never consumed by a link install")
+	assert.False(t, PublishCompleted(err))
+	assert.False(t, errors.Is(err, ErrTakeAsideForeign))
+	assert.False(t, PublishSuccessorUnproven(err))
+	assert.Equal(t, []byte("admitted video bytes"), mustReadBytes(t, fs, src))
 }
 
 func TestLinkFileNoReplaceVerifiedIndeterminateReproofKeepsCompleted(t *testing.T) {
 	base, src, dst := linkFixture(t)
 	proof, _ := verifyProofOf(t, base, src)
 	linked := false
-	fs := &verifyHookFS{Fs: base}
-	fs.lstat = func(name string) (os.FileInfo, bool, error) {
-		if linked && filepath.Clean(name) == filepath.Clean(dst) {
+	fs := &hookLstaterFS{hookFS: hookFS{Fs: base}, lstat: func(n string) (os.FileInfo, bool, error) {
+		if linked && filepath.Clean(n) == filepath.Clean(dst) {
 			return nil, false, errors.New("lookup wedged")
 		}
 		if l, ok := base.(afero.Lstater); ok {
-			return l.LstatIfPossible(name)
+			return l.LstatIfPossible(n)
 		}
-		info, err := base.Stat(name)
+		info, err := base.Stat(n)
 		return info, false, err
-	}
+	}}
 	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(_, _ string) error {
 		require.NoError(t, faithfulLink(t, base, src, dst))
 		linked = true
@@ -174,9 +138,9 @@ func TestLinkFileNoReplaceVerifiedIndeterminateReproofKeepsCompleted(t *testing.
 	}, proof)
 	require.ErrorIs(t, err, ErrPublishCompleted)
 	assert.False(t, errors.Is(err, ErrTakeAsideForeign))
-	assert.False(t, PublishSuccessorUnproven(err), "an indeterminate re-proof proves no affirmative divergence — doubt class only, the observe/rollback classification is unchanged")
+	assert.False(t, PublishSuccessorUnproven(err))
 	exists, _ := afero.Exists(base, dst)
-	assert.True(t, exists, "an unproven entry is never unlinked by pathname")
+	assert.True(t, exists)
 }
 
 func TestLinkFileNoReplaceVerifiedPostLinkSwapRetainedUnproven(t *testing.T) {
@@ -186,107 +150,88 @@ func TestLinkFileNoReplaceVerifiedPostLinkSwapRetainedUnproven(t *testing.T) {
 		return afero.WriteFile(fs, dst, []byte("foreign replacement — a different size"), 0o644)
 	}, proof)
 	require.ErrorIs(t, err, ErrTakeAsideForeign)
-	require.ErrorIs(t, err, ErrPublishCompleted, "the rejected entry may stand at the destination — the doubt class stays observable")
-	require.ErrorIs(t, err, ErrPublishSuccessorUnproven, "the divergent occupant is explicitly unproven — the caller retains it, never adopts it as installed output (codex P1, PRRT_kwDORn9KaM6nsX9a)")
-	got, readErr := afero.ReadFile(fs, dst)
-	require.NoError(t, readErr, "the unproven entry is retained byte-intact — never an unlink authenticated against its own current identity")
-	assert.Equal(t, "foreign replacement — a different size", string(got))
-	got, _ = afero.ReadFile(fs, src)
-	assert.Equal(t, "admitted video bytes", string(got))
+	require.ErrorIs(t, err, ErrPublishCompleted)
+	require.ErrorIs(t, err, ErrPublishSuccessorUnproven)
+	assert.Equal(t, []byte("foreign replacement — a different size"), mustReadBytes(t, fs, dst))
+	assert.Equal(t, []byte("admitted video bytes"), mustReadBytes(t, fs, src))
 	assertNoBoundResidue(t, fs, filepath.Dir(dst))
 }
 
 func TestLinkFileNoReplaceVerifiedWedgedBoundUnlinkKeepsRejectedInstall(t *testing.T) {
-	base := afero.NewOsFs()
-	root := t.TempDir()
-	src := filepath.Join(root, "in", "movie.mp4")
-	dst := filepath.Join(root, "lib", "movie.mp4")
+	base, root := afero.NewOsFs(), t.TempDir()
+	src, dst := filepath.Join(root, "in", "movie.mp4"), filepath.Join(root, "lib", "movie.mp4")
 	require.NoError(t, base.MkdirAll(filepath.Dir(src), 0o755))
 	require.NoError(t, base.MkdirAll(filepath.Dir(dst), 0o755))
 	require.NoError(t, afero.WriteFile(base, src, []byte("admitted video bytes"), 0o644))
 	info, err := base.Stat(src)
 	require.NoError(t, err)
 	if _, _, strong := BoundObjectIdentity(base, src, info); !strong {
-		t.Skip("this target exposes no kernel identity — the weak-probe leg has nothing to refuse")
+		t.Skip("no kernel identity")
 	}
 	admission, _ := verifyProofOf(t, base, src)
-	proof := func(path string, info os.FileInfo) error {
-		if path == dst {
+	proof := func(p string, i os.FileInfo) error {
+		if p == dst {
 			return errors.New("post-link admission rejected")
 		}
-		return admission(path, info)
+		return admission(p, i)
 	}
-	fs := &verifyHookFS{Fs: base}
-	fs.openFile = func(name string, flag int, perm os.FileMode) (afero.File, error) {
-		if flag&os.O_EXCL != 0 && strings.Contains(name, ".vac.") {
+	fs := &hookLstaterFS{hookFS: hookFS{Fs: base, openFile: func(n string, flag int, perm os.FileMode) (afero.File, error) {
+		if flag&os.O_EXCL != 0 && strings.Contains(n, ".vac.") {
 			return nil, errors.New("terminal claim denied")
 		}
-		return base.OpenFile(name, flag, perm)
-	}
+		return base.OpenFile(n, flag, perm)
+	}}}
 	_, err = LinkFileNoReplaceVerifiedInstall(fs, src, dst, os.Link, proof)
 	require.ErrorIs(t, err, ErrTakeAsideForeign)
-	require.ErrorIs(t, err, ErrPublishCompleted, "the wedged bound-unlink leaves the rejected install standing — the caller's rollback reaps it")
-	require.NotErrorIs(t, err, ErrPublishSuccessorUnproven, "the entry still provably aliases the admitted object: a PROVEN install is adopted for rollback reaping — never classified as an unproven successor")
+	require.ErrorIs(t, err, ErrPublishCompleted)
+	require.NotErrorIs(t, err, ErrPublishSuccessorUnproven)
 	require.ErrorContains(t, err, "could not be bound-unlinked")
-	srcInfo, sErr := os.Stat(src)
-	require.NoError(t, sErr)
-	dstInfo, dErr := os.Stat(dst)
-	require.NoError(t, dErr, "the rejected install stays recoverable at the destination")
-	assert.True(t, os.SameFile(srcInfo, dstInfo), "the retained entry still provably aliases the admitted object")
-	got, _ := afero.ReadFile(base, dst)
-	assert.Equal(t, "admitted video bytes", string(got))
+	assert.True(t, os.SameFile(stubOSStat(t, src), stubOSStat(t, dst)))
+	assert.Equal(t, []byte("admitted video bytes"), mustReadBytes(t, base, dst))
 	assertNoBoundResidue(t, base, root)
 }
 
 func TestLinkFileNoReplaceVerifiedOsFsMidWindowSwapRetainedUnproven(t *testing.T) {
-	fs := afero.NewOsFs()
-	root := t.TempDir()
-	src := filepath.Join(root, "in", "movie.mp4")
-	dst := filepath.Join(root, "lib", "movie.mp4")
-	aside := filepath.Join(root, "in", "swapped-aside.bin")
+	fs, root := afero.NewOsFs(), t.TempDir()
+	src, dst, aside := filepath.Join(root, "in", "movie.mp4"), filepath.Join(root, "lib", "movie.mp4"), filepath.Join(root, "in", "swapped-aside.bin")
 	require.NoError(t, fs.MkdirAll(filepath.Dir(src), 0o755))
 	require.NoError(t, fs.MkdirAll(filepath.Dir(dst), 0o755))
 	require.NoError(t, afero.WriteFile(fs, src, []byte("admitted video bytes"), 0o644))
 	proof, _ := verifyProofOf(t, fs, src)
 	swapped := false
-	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(oldname, newname string) error {
+	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(o, n string) error {
 		swapped = true
 		require.NoError(t, fs.Rename(src, aside))
 		require.NoError(t, afero.WriteFile(fs, src, []byte("replacement video — different bytes"), 0o644))
-		return os.Link(oldname, newname)
+		return os.Link(o, n)
 	}, proof)
-	require.True(t, swapped, "the swap actually landed inside the open→link window")
+	require.True(t, swapped)
 	require.ErrorIs(t, err, ErrTakeAsideForeign)
-	require.ErrorIs(t, err, ErrPublishCompleted, "the retained entry stays caller-visible for the rollback machinery")
-	require.ErrorIs(t, err, ErrPublishSuccessorUnproven, "the divergent occupant is explicitly unproven — retained, never adopted")
-	got, readErr := afero.ReadFile(fs, dst)
-	require.NoError(t, readErr, "an entry diverging from the link operation's identity is never unlinked")
-	assert.Equal(t, "replacement video — different bytes", string(got), "the entry stands as the swap's own bytes, retained byte-intact")
-	got, _ = afero.ReadFile(fs, src)
-	assert.Equal(t, "replacement video — different bytes", string(got), "the replacement stays byte-intact at the source name")
-	got, _ = afero.ReadFile(fs, aside)
-	assert.Equal(t, "admitted video bytes", string(got), "the admitted object was never consumed")
+	require.ErrorIs(t, err, ErrPublishCompleted)
+	require.ErrorIs(t, err, ErrPublishSuccessorUnproven)
+	assert.Equal(t, "replacement video — different bytes", mustReadOS(t, dst))
+	assert.Equal(t, "replacement video — different bytes", mustReadOS(t, src))
+	assert.Equal(t, "admitted video bytes", mustReadOS(t, aside))
 	assertNoBoundResidue(t, fs, root)
 }
 
 func TestRejectedNativeHardLinkUnlinksOnlyAdmittedObject(t *testing.T) {
-	fs := afero.NewOsFs()
-	root := t.TempDir()
+	fs, root := afero.NewOsFs(), t.TempDir()
 	src, dst := filepath.Join(root, "source.mp4"), filepath.Join(root, "installed.mp4")
 	require.NoError(t, afero.WriteFile(fs, src, []byte("owned bytes"), 0o600))
-	file, err := fs.Open(src)
+	f, err := fs.Open(src)
 	require.NoError(t, err)
-	info, err := file.Stat()
+	info, err := f.Stat()
 	require.NoError(t, err)
-	dev, ino, strong := streamedHandleIdentity(file, info)
+	dev, ino, strong := streamedHandleIdentity(f, info)
 	require.True(t, strong)
-	require.NoError(t, file.Close())
+	require.NoError(t, f.Close())
 	admission := VerifiedSourceProofFromBoundInstallIdentity(fs, newBoundInstallIdentity(info, dev, ino, strong))
-	proof := func(path string, info os.FileInfo) error {
-		if path == dst {
+	proof := func(p string, i os.FileInfo) error {
+		if p == dst {
 			return errors.New("post-link admission rejected")
 		}
-		return admission(path, info)
+		return admission(p, i)
 	}
 	installed, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, os.Link, proof)
 	require.ErrorIs(t, err, ErrTakeAsideForeign)
@@ -295,7 +240,5 @@ func TestRejectedNativeHardLinkUnlinksOnlyAdmittedObject(t *testing.T) {
 	assert.Nil(t, installed)
 	_, err = fs.Stat(dst)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	body, err := afero.ReadFile(fs, src)
-	require.NoError(t, err)
-	assert.Equal(t, "owned bytes", string(body))
+	assert.Equal(t, []byte("owned bytes"), mustReadBytes(t, fs, src))
 }

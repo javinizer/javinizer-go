@@ -26,30 +26,28 @@ func TestOrganizeCarriedWaiterPreservesPromotedWinner(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				root := t.TempDir()
-				input := filepath.Join(root, "input")
-				dest := filepath.Join(root, "library")
-				require.NoError(t, os.Mkdir(input, 0700))
+				input, dest := filepath.Join(root, "input"), filepath.Join(root, "library")
+				require.NoError(t, os.Mkdir(input, 0o700))
 				sources := []string{filepath.Join(input, "A.mkv"), filepath.Join(input, "B.mkv"), filepath.Join(input, "C.mkv")}
-				before := make(map[string]os.FileInfo)
-				bytes := make(map[string]string)
 				foreign := filepath.Join(root, "foreign.txt")
-				for _, path := range append(append([]string{}, sources...), foreign) {
-					bytes[path] = "original bytes for " + filepath.Base(path)
-					require.NoError(t, os.WriteFile(path, []byte(bytes[path]), 0600))
-					handle, err := os.Open(path)
+				before := make(map[string]os.FileInfo, 4)
+				bytes := make(map[string]string, 4)
+				for _, p := range append(append([]string{}, sources...), foreign) {
+					bytes[p] = "original bytes for " + filepath.Base(p)
+					require.NoError(t, os.WriteFile(p, []byte(bytes[p]), 0o600))
+					h, err := os.Open(p)
 					require.NoError(t, err)
-					info, statErr := handle.Stat()
-					closeErr := handle.Close()
+					info, statErr := h.Stat()
+					require.NoError(t, h.Close())
 					require.NoError(t, statErr)
-					require.NoError(t, closeErr)
-					before[path] = info
+					before[p] = info
 				}
 				org := organizer.NewOrganizer(afero.NewOsFs(), &organizer.Config{
 					FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true,
 					OperationMode: operationmode.OperationModeOrganize,
 				}, nil, nil)
 				tracker := organizer.NewDuplicateTracker(false)
-				command := func(source string) organizer.OrganizeCmd {
+				cmd := func(source string) organizer.OrganizeCmd {
 					return organizer.OrganizeCmd{
 						Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mkv", MovieID: "ABC-123"},
 						Movie: &models.Movie{ID: "ABC-123"}, DestDir: dest, MoveFiles: true,
@@ -58,8 +56,8 @@ func TestOrganizeCarriedWaiterPreservesPromotedWinner(t *testing.T) {
 				}
 				var primings []organizer.DuplicatePriming
 				var target string
-				for _, source := range sources {
-					plan, err := org.PlanOrganize(context.Background(), command(source))
+				for _, s := range sources {
+					plan, err := org.PlanOrganize(context.Background(), cmd(s))
 					require.NoError(t, err)
 					require.True(t, plan.WillMove)
 					if target == "" {
@@ -69,7 +67,7 @@ func TestOrganizeCarriedWaiterPreservesPromotedWinner(t *testing.T) {
 					rel, err := filepath.Rel(dest, plan.TargetPath)
 					require.NoError(t, err)
 					require.False(t, filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)))
-					primings = append(primings, organizer.DuplicatePriming{SourcePath: source, TargetPath: plan.TargetPath, WillMove: plan.WillMove})
+					primings = append(primings, organizer.DuplicatePriming{SourcePath: s, TargetPath: plan.TargetPath, WillMove: plan.WillMove})
 				}
 				tracker.PrimeBatch(primings[:2])
 				waiterCtx, cancelWaiter := context.WithCancel(context.Background())
@@ -77,48 +75,39 @@ func TestOrganizeCarriedWaiterPreservesPromotedWinner(t *testing.T) {
 				var loser *organizer.OrganizeResult
 				var loserErr error
 				go func() {
-					loser, loserErr = org.Organize(waiterCtx, command(sources[2]))
+					loser, loserErr = org.Organize(waiterCtx, cmd(sources[2]))
 					close(done)
 				}()
 				defer func() { cancelWaiter(); <-done }()
-				synctest.Wait()
-				select {
-				case <-done:
-					t.Fatal("late claimant finished while original owner was pending")
-				default:
+				assertPending := func(msg string) {
+					t.Helper()
+					synctest.Wait()
+					select {
+					case <-done:
+						t.Fatal(msg)
+					default:
+					}
+					require.NoFileExists(t, target)
 				}
-				require.NoFileExists(t, target)
+				assertPending("late claimant finished while original owner was pending")
 
 				cancelled, cancelOwner := context.WithCancel(context.Background())
 				cancelOwner()
-				abandoned, err := org.Organize(cancelled, command(sources[0]))
+				abandoned, err := org.Organize(cancelled, cmd(sources[0]))
 				require.ErrorIs(t, err, context.Canceled)
 				require.Nil(t, abandoned)
 				tracker.ReleaseAbandonedBy(sources[0])
-				synctest.Wait()
-				select {
-				case <-done:
-					t.Fatal("carried waiter overtook reserved standby after promotion")
-				default:
-				}
-				require.NoFileExists(t, target)
+				assertPending("carried waiter overtook reserved standby after promotion")
 				tracker.ReleaseAbandonedBy(sources[0])
-				synctest.Wait()
-				select {
-				case <-done:
-					t.Fatal("repeated abandonment released another source's claim")
-				default:
-				}
+				assertPending("repeated abandonment released another source's claim")
 
-				winner, err := org.Organize(context.Background(), command(sources[1]))
+				winner, err := org.Organize(context.Background(), cmd(sources[1]))
 				require.NoError(t, err)
-				require.NotNil(t, winner)
 				require.True(t, winner.Moved)
 				require.Equal(t, target, winner.NewPath)
 				<-done
 				if force {
 					require.NoError(t, loserErr)
-					require.NotNil(t, loser)
 					require.False(t, loser.Moved)
 					require.True(t, loser.DuplicateSkipped)
 					require.Len(t, loser.Warnings, 1)
@@ -129,97 +118,81 @@ func TestOrganizeCarriedWaiterPreservesPromotedWinner(t *testing.T) {
 				}
 				installed, err := os.Stat(target)
 				require.NoError(t, err)
-				require.True(t, os.SameFile(before[sources[1]], installed), "only B's admitted inode may become the winner")
+				require.True(t, os.SameFile(before[sources[1]], installed))
 				got, err := os.ReadFile(target)
 				require.NoError(t, err)
 				require.Equal(t, bytes[sources[1]], string(got))
 				require.NoFileExists(t, sources[1])
-				for _, path := range []string{sources[0], sources[2], foreign} {
-					info, err := os.Stat(path)
+				for _, p := range []string{sources[0], sources[2], foreign} {
+					info, err := os.Stat(p)
 					require.NoError(t, err)
-					require.True(t, os.SameFile(before[path], info))
-					got, err := os.ReadFile(path)
+					require.True(t, os.SameFile(before[p], info))
+					got, err := os.ReadFile(p)
 					require.NoError(t, err)
-					require.Equal(t, bytes[path], string(got))
+					require.Equal(t, bytes[p], string(got))
 				}
 				var published []string
-				require.NoError(t, filepath.WalkDir(dest, func(path string, entry os.DirEntry, err error) error {
-					if err != nil {
-						return err
+				require.NoError(t, filepath.WalkDir(dest, func(p string, e os.DirEntry, err error) error {
+					if err == nil && !e.IsDir() {
+						published = append(published, p)
 					}
-					if !entry.IsDir() {
-						published = append(published, path)
-					}
-					return nil
+					return err
 				}))
-				require.Equal(t, []string{target}, published, "promotion publishes one winner without residual stages or competing copies")
+				require.Equal(t, []string{target}, published)
 			})
 		})
 	}
 }
 
 func TestOrganizePostSanitizePathBudgetPreservesSourceAndAllowsExactFit(t *testing.T) {
-	for _, tc := range []struct {
-		name, format, title, folder string
-	}{
+	for _, tc := range []struct{ name, format, title, folder string }{
 		{"missing studio uses whole movie ID", "<STUDIO>", "Title", "ABC-001"},
 		{"sanitization expands colon", "<TITLE>", "A:B", "A -B"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			source := filepath.Join(root, "a.mp4")
-			dest := filepath.Join(root, "output")
+			source, dest := filepath.Join(root, "a.mp4"), filepath.Join(root, "output")
 			payload := []byte("owned video bytes must survive path-budget refusal")
-			require.NoError(t, os.WriteFile(source, payload, 0600))
+			require.NoError(t, os.WriteFile(source, payload, 0o600))
 			before, err := os.Stat(source)
 			require.NoError(t, err)
 
-			overhead := len(filepath.Join(dest, "X", "a.mp4")) - 1
-			limit := overhead + 3
+			limit := len(filepath.Join(dest, "X", "a.mp4")) - 1 + 3
 			finalPath := filepath.Join(dest, tc.folder, "a.mp4")
 			require.Greater(t, len(finalPath), limit)
-			cfg := organizer.Config{
-				FolderFormat:  tc.format,
-				MaxPathLength: limit,
-				OperationMode: operationmode.OperationModeOrganize,
-			}
+			cfg := organizer.Config{FolderFormat: tc.format, MaxPathLength: limit, OperationMode: operationmode.OperationModeOrganize}
 			cmd := organizer.OrganizeCmd{
-				Match:     models.FileMatchInfo{Path: source, Name: "a.mp4", MovieID: "ABC-001"},
-				Movie:     &models.Movie{ID: "ABC-001", Title: tc.title},
-				DestDir:   dest,
-				MoveFiles: false,
+				Match: models.FileMatchInfo{Path: source, Name: "a.mp4", MovieID: "ABC-001"},
+				Movie: &models.Movie{ID: "ABC-001", Title: tc.title}, DestDir: dest,
 			}
-			result, err := organizer.NewOrganizer(afero.NewOsFs(), &cfg, nil, nil).Organize(context.Background(), cmd)
-			require.Nil(t, result)
+			res, err := organizer.NewOrganizer(afero.NewOsFs(), &cfg, nil, nil).Organize(context.Background(), cmd)
+			require.Nil(t, res)
 			require.EqualError(t, err, fmt.Sprintf("path validation failed: path length %d exceeds limit %d", len(finalPath), limit))
-			after, err := os.Stat(source)
-			require.NoError(t, err)
-			require.True(t, os.SameFile(before, after))
-			require.Equal(t, before.Mode(), after.Mode())
-			require.Equal(t, before.ModTime(), after.ModTime())
-			got, err := os.ReadFile(source)
-			require.NoError(t, err)
-			require.Equal(t, payload, got)
+			assertSame := func() {
+				after, statErr := os.Stat(source)
+				require.NoError(t, statErr)
+				require.True(t, os.SameFile(before, after))
+				require.Equal(t, before.Mode(), after.Mode())
+				require.Equal(t, before.ModTime(), after.ModTime())
+				got, readErr := os.ReadFile(source)
+				require.NoError(t, readErr)
+				require.Equal(t, payload, got)
+			}
+			assertSame()
 			entries, err := os.ReadDir(root)
 			require.NoError(t, err)
-			require.Len(t, entries, 1, "refused planning must not create output or staging artifacts")
+			require.Len(t, entries, 1)
 			require.Equal(t, "a.mp4", entries[0].Name())
 
 			cfg.MaxPathLength = len(finalPath)
-			result, err = organizer.NewOrganizer(afero.NewOsFs(), &cfg, nil, nil).Organize(context.Background(), cmd)
+			res, err = organizer.NewOrganizer(afero.NewOsFs(), &cfg, nil, nil).Organize(context.Background(), cmd)
 			require.NoError(t, err)
-			require.NotNil(t, result)
-			require.Equal(t, finalPath, result.NewPath)
-			require.Equal(t, filepath.Dir(finalPath), result.FolderPath)
-			got, err = os.ReadFile(finalPath)
-			require.NoError(t, err)
-			require.Equal(t, payload, got)
-			got, err = os.ReadFile(source)
+			require.Equal(t, finalPath, res.NewPath)
+			require.Equal(t, filepath.Dir(finalPath), res.FolderPath)
+			got, err := os.ReadFile(finalPath)
 			require.NoError(t, err)
 			require.Equal(t, payload, got)
-			after, err = os.Stat(source)
-			require.NoError(t, err)
-			require.True(t, os.SameFile(before, after), "successful copy must preserve its source")
+			assertSame()
 		})
 	}
 }
@@ -229,44 +202,42 @@ func TestPlanOrganizeSubfolderTemplateContract(t *testing.T) {
 		name, subfolder string
 		invalid         bool
 	}{
-		{name: "unmatched closing conditional", subfolder: "</IF>", invalid: true},
-		{name: "valid ID subfolder", subfolder: "<ID>"},
+		{"unmatched closing conditional", "</IF>", true},
+		{"valid ID subfolder", "<ID>", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := afero.NewMemMapFs()
 			root := t.TempDir()
 			source := filepath.Join(root, "source", "FIX-001.mp4")
-			destination := filepath.Join(root, "destination")
+			dest := filepath.Join(root, "destination")
 			original := []byte("owned source video bytes")
-			require.NoError(t, fs.MkdirAll(filepath.Dir(source), 0755))
-			require.NoError(t, afero.WriteFile(fs, source, original, 0644))
+			require.NoError(t, fs.MkdirAll(filepath.Dir(source), 0o755))
+			require.NoError(t, afero.WriteFile(fs, source, original, 0o644))
 			cfg := &organizer.Config{
 				OperationMode: operationmode.OperationModeOrganize,
 				RenameFile:    true, FileFormat: "<ID>", FolderFormat: "<ID>",
 				SubfolderFormat: []string{tc.subfolder},
 			}
-			org := organizer.NewOrganizer(fs, cfg, template.NewEngine(), nil)
-			plan, err := org.PlanOrganize(context.Background(), organizer.OrganizeCmd{
+			plan, err := organizer.NewOrganizer(fs, cfg, template.NewEngine(), nil).PlanOrganize(context.Background(), organizer.OrganizeCmd{
 				Match: models.FileMatchInfo{Path: source, Name: "FIX-001.mp4", Extension: ".mp4", MovieID: "FIX-001"},
-				Movie: &models.Movie{ID: "FIX-001", Title: "Fixture"}, DestDir: destination,
+				Movie: &models.Movie{ID: "FIX-001", Title: "Fixture"}, DestDir: dest,
 			})
 			if tc.invalid {
 				require.Nil(t, plan)
 				require.EqualError(t, err, "failed to generate subfolder from template '</IF>': invalid template conditionals: unexpected closing </IF>")
 			} else {
 				require.NoError(t, err)
-				require.NotNil(t, plan)
 				require.Equal(t, source, plan.SourcePath)
-				require.Equal(t, filepath.Join(destination, "FIX-001", "FIX-001"), plan.TargetDir)
+				require.Equal(t, filepath.Join(dest, "FIX-001", "FIX-001"), plan.TargetDir)
 				require.Equal(t, filepath.Join(plan.TargetDir, "FIX-001.mp4"), plan.TargetPath)
 				require.True(t, plan.WillMove)
 				require.Empty(t, plan.Conflicts)
 			}
 			after, readErr := afero.ReadFile(fs, source)
 			require.NoError(t, readErr)
-			require.Equal(t, original, after, "planning must not alter the source")
-			_, statErr := fs.Stat(destination)
-			require.True(t, os.IsNotExist(statErr), "planning must not create output: %v", statErr)
+			require.Equal(t, original, after)
+			_, statErr := fs.Stat(dest)
+			require.True(t, os.IsNotExist(statErr))
 		})
 	}
 }

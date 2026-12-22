@@ -3,10 +3,18 @@ package organizer
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/javinizer/javinizer-go/internal/fsutil"
+	"github.com/javinizer/javinizer-go/internal/matcher"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/template"
 	"github.com/spf13/afero"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,7 +29,7 @@ func newOrganizeFixture(t *testing.T, opts ...func(*organizeFixture)) *organizeF
 	t.Helper()
 	f := &organizeFixture{
 		fs:     afero.NewMemMapFs(),
-		cfg:    &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true},
+		cfg:    stdCfg(operationmode.OperationModeOrganize),
 		linker: &mockLinker{},
 	}
 	for _, opt := range opts {
@@ -31,12 +39,31 @@ func newOrganizeFixture(t *testing.T, opts ...func(*organizeFixture)) *organizeF
 	return f
 }
 
-func (f *organizeFixture) seedFile(t *testing.T, path string, data ...byte) {
-	t.Helper()
-	if len(data) == 0 {
-		data = []byte("video")
+func stdCfg(mode operationmode.OperationMode) *Config {
+	return &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: mode}
+}
+
+func newOrg(fs afero.Fs, mode operationmode.OperationMode, m matcher.MatcherInterface) *Organizer {
+	return NewOrganizer(fs, stdCfg(mode), nil, m)
+}
+
+func newMatch(movieID, path string) models.FileMatchInfo {
+	return models.FileMatchInfo{
+		MovieID:   movieID,
+		Path:      path,
+		Name:      filepath.Base(path),
+		Extension: filepath.Ext(path),
 	}
-	require.NoError(t, afero.WriteFile(f.fs, path, data, 0o644))
+}
+
+func newCmd(movieID, src, dest string, move bool) OrganizeCmd {
+	return OrganizeCmd{
+		Match:     newMatch(movieID, src),
+		Movie:     &models.Movie{ID: movieID},
+		DestDir:   dest,
+		MoveFiles: move,
+		LinkMode:  LinkModeNone,
+	}
 }
 
 func defaultOrganizePlan(linkMode LinkMode, moveFiles bool) *OrganizePlan {
@@ -50,6 +77,97 @@ func defaultOrganizePlan(linkMode LinkMode, moveFiles bool) *OrganizePlan {
 		LinkMode:   linkMode,
 		Conflicts:  []PlanConflict{},
 	}
+}
+
+func seedMem(t *testing.T, fs afero.Fs, files map[string]string) {
+	t.Helper()
+	for p, body := range files {
+		require.NoError(t, fs.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, afero.WriteFile(fs, p, []byte(body), 0o644))
+	}
+}
+
+func seedOS(t *testing.T, files map[string]string) {
+	t.Helper()
+	for p, body := range files {
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o644))
+	}
+}
+
+func assertFileContent(t *testing.T, fs afero.Fs, path, want string) {
+	t.Helper()
+	got, err := afero.ReadFile(fs, filepath.FromSlash(path))
+	require.NoError(t, err)
+	assert.Equal(t, want, string(got))
+}
+
+func assertExists(t *testing.T, fs afero.Fs, path string, want bool) {
+	t.Helper()
+	ok, err := afero.Exists(fs, filepath.FromSlash(path))
+	require.NoError(t, err)
+	assert.Equal(t, want, ok, "exists(%s)", path)
+}
+
+func assertSymlink(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Lstat(path)
+	require.NoError(t, err)
+	assert.NotZero(t, info.Mode()&os.ModeSymlink, "expected symlink at %s", path)
+}
+
+func mustMatcher(t *testing.T) matcher.MatcherInterface {
+	t.Helper()
+	m, err := matcher.NewMatcher(&matcher.Config{})
+	require.NoError(t, err)
+	return m
+}
+
+func forceCasePosture(t *testing.T, sensitive bool) {
+	t.Helper()
+	prev := fsutil.CaseSensitiveProbe
+	fsutil.CaseSensitiveProbe = func(string) (bool, error) { return sensitive, nil }
+	fsutil.ResetCaseSensitivityCache()
+	t.Cleanup(func() {
+		fsutil.CaseSensitiveProbe = prev
+		fsutil.ResetCaseSensitivityCache()
+	})
+}
+
+type applyOutcome struct {
+	res *OrganizeResult
+	err error
+}
+
+type observeOutcome struct {
+	src   string
+	prior duplicateClaim
+	dup   bool
+}
+
+type mockLinker struct {
+	hardlinkErr    error
+	symlinkErr     error
+	copyErr        error
+	hardlinkCalled bool
+	symlinkCalled  bool
+	copyCalled     bool
+	copyReplaced   bool
+}
+
+func (m *mockLinker) symlink(_, _ string) error {
+	m.symlinkCalled = true
+	return m.symlinkErr
+}
+
+func (m *mockLinker) hardlink(_, _ string) error {
+	m.hardlinkCalled = true
+	return m.hardlinkErr
+}
+
+func (m *mockLinker) copyFile(_ afero.Fs, _, _ string) (bool, error) {
+	m.copyCalled = true
+	return m.copyReplaced, m.copyErr
 }
 
 type hookEngine struct {
@@ -86,4 +204,19 @@ func newErrEngine(msg string) *hookEngine {
 		execFn:         func(string, *template.Context) (string, error) { return "", err },
 		execMaxBytesFn: func(string, *template.Context, int) (string, error) { return "", err },
 	}
+}
+
+func waitUntil(t *testing.T, msg string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal(msg)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func normKey(p string) string {
+	return filepath.ToSlash(filepath.Clean(p))
 }

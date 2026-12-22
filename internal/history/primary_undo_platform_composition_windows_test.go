@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-// These exercise native primitives directly. The complete cross-volume Undo
-// protocol remains unsupported on Windows and its admission gate stays closed.
 func TestPrimaryUndoWindowsNativeIdentityAndMutationWitness(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "synthetic-identity")
 	require.NoError(t, os.WriteFile(path, []byte("initial!"), 0600))
@@ -52,7 +50,7 @@ func TestPrimaryUndoWindowsNativePublicationCollisionAndSyncRefusal(t *testing.T
 	got, err = os.ReadFile(source)
 	require.NoError(t, err)
 	require.Equal(t, "synthetic-owned", string(got))
-	require.NoError(t, os.Remove(dest)) // only this test's synthetic occupant
+	require.NoError(t, os.Remove(dest))
 	require.NoError(t, primaryUndoPublishNoReplace(fs, source, dest))
 	require.NoFileExists(t, source)
 	got, err = os.ReadFile(dest)

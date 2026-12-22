@@ -1,13 +1,12 @@
 package downloader
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,341 +16,190 @@ import (
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/fsutil"
-	"github.com/javinizer/javinizer-go/internal/logging"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestDownloadW62_FailedInstallPreservesForeignStagedOccupant(t *testing.T) {
-	payload := []byte("w62-image bytes")
-	server := w41MediaServer(t, payload)
-	defer server.Close()
-
-	base := afero.NewMemMapFs()
-	destDir := "/output/W62-FAIL"
-	dest := destDir + "/poster.jpg"
+	srv, _ := serveBytes(t, "application/octet-stream", []byte("w62-image bytes"))
+	base, destDir, dest := afero.NewMemMapFs(), "/output/W62-FAIL", "/output/W62-FAIL/poster.jpg"
 	require.NoError(t, base.MkdirAll(destDir, 0o755))
-
 	ctx, cancel := context.WithCancel(context.Background())
-	plant := []byte("w62 foreign occupant at tempPath")
-	var canceled, planted bool
+	plant, canceled, planted := []byte("w62 foreign occupant at tempPath"), false, false
 	fs := &hookLstaterFS{
-		hookFS: hookFS{
-			Fs: base,
-			openFile: func(name string, flags int, perm os.FileMode) (afero.File, error) {
-				if !canceled && strings.HasPrefix(name, dest+".dlbusy") && flags&os.O_CREATE != 0 {
-					cancel()
-					canceled = true
-				}
-				return base.OpenFile(name, flags, perm)
-			},
-		},
-		lstat: func(name string) (os.FileInfo, bool, error) {
-			if canceled && !planted && strings.HasSuffix(name, ".tmp") {
-				if err := afero.WriteFile(base, name, plant, 0o600); err != nil {
+		hookFS: hookFS{Fs: base, openFile: func(n string, f int, p os.FileMode) (afero.File, error) {
+			if !canceled && strings.HasPrefix(n, dest+".dlbusy") && f&os.O_CREATE != 0 {
+				cancel()
+				canceled = true
+			}
+			return base.OpenFile(n, f, p)
+		}},
+		lstat: func(n string) (os.FileInfo, bool, error) {
+			if canceled && !planted && strings.HasSuffix(n, ".tmp") {
+				if err := afero.WriteFile(base, n, plant, 0o600); err != nil {
 					return nil, false, err
 				}
 				planted = true
 			}
-			if ls, ok := base.(afero.Lstater); ok {
-				return ls.LstatIfPossible(name)
-			}
-			info, err := base.Stat(name)
-			return info, false, err
+			return baseLstat(base, n)
 		},
 	}
-
-	var logs bytes.Buffer
-	restore := logging.SetOutput(&logs)
-	defer restore()
-
-	d := NewDownloader(server.Client(), fs, &Config{}, nil)
-	result, err := d.download(ctx, server.URL+"/poster.jpg", dest, MediaTypePoster, true)
+	logs := captureLogs(t)
+	_, err := NewDownloader(srv.Client(), fs, &Config{}, nil).download(ctx, srv.URL+"/poster.jpg", dest, MediaTypePoster, true)
 	require.Error(t, err)
-	require.True(t, canceled, "the cancel fired inside the busy-marker acquisition")
-	_ = result
-
-	entries, rerr := afero.ReadDir(base, destDir)
-	require.NoError(t, rerr)
+	require.True(t, canceled)
+	entries, _ := afero.ReadDir(base, destDir)
 	found := false
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".tmp") {
-			got, gerr := afero.ReadFile(base, destDir+"/"+e.Name())
-			require.NoError(t, gerr)
-			if string(got) == string(plant) {
-				found = true
-			}
+		if strings.HasSuffix(e.Name(), ".tmp") && string(mustRead(t, base, destDir+"/"+e.Name())) == string(plant) {
+			found = true
 		}
 	}
-	require.True(t, found, "the foreign occupant at the staged name survived the failed install's cleanup")
-	require.Contains(t, logs.String(), "no longer provably names the validated download",
-		"the wave-62 preserve-dynamic log confirms foreign bytes are untouched")
-}
-
-func TestValidateURLScheme_UnsupportedFTP(t *testing.T) {
-	err := validateURLScheme("ftp://files.example.com/video.mp4")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported URL scheme")
-}
-
-func TestDownload_ConnectionRefused(t *testing.T) {
-	memFS := afero.NewMemMapFs()
-	cfg := &Config{DownloadTimeout: 5}
-	client := &http.Client{}
-	downloader := NewDownloader(client, memFS, cfg, nil)
-
-	result, err := downloader.download(context.Background(), "http://127.0.0.1:1/file.jpg", "/tmp/file.jpg", MediaTypeCover)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to download")
-	assert.NotNil(t, result)
-	assert.False(t, result.Downloaded)
-}
-
-func TestDownload_MkdirAllFailure(t *testing.T) {
-	mockHTTP := mocks.NewMockHTTPClient(t)
-	memFS := afero.NewMemMapFs()
-	readOnlyFS := afero.NewReadOnlyFs(memFS)
-	cfg := &Config{DownloadTimeout: 60, UserAgent: "test"}
-	downloader := NewDownloader(mockHTTP, readOnlyFS, cfg, nil)
-
-	result, err := downloader.download(context.Background(), "https://example.com/file.jpg", "/nested/path/file.jpg", MediaTypeCover)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to create directory")
-	assert.NotNil(t, result)
-	assert.False(t, result.Downloaded)
-}
-
-func TestPrimeDownloadOwnersGuardsAndPreservesExistingClaim(t *testing.T) {
-	var nilDedup *sync.Map
-	PrimeDownloadOwners(nilDedup, map[string]string{"movie": "owner"})
-
-	dedup := &sync.Map{}
-	existing := &downloadOwnerClaim{logicalKey: "taken", ownerKey: "old", done: make(chan struct{})}
-	dedup.Store(ownerClaimKey("taken"), existing)
-	PrimeDownloadOwners(dedup, map[string]string{
-		"":        "owner",
-		"blank":   " ",
-		"taken":   "new",
-		" fresh ": " owner ",
-	})
-
-	value, ok := dedup.Load(ownerClaimKey("taken"))
-	require.True(t, ok)
-	assert.Same(t, existing, value)
-	value, ok = dedup.Load(ownerClaimKey("fresh"))
-	require.True(t, ok)
-	claim, ok := value.(*downloadOwnerClaim)
-	require.True(t, ok)
-	assert.Equal(t, "fresh", claim.logicalKey)
-	assert.Equal(t, "owner", claim.ownerKey)
-}
-
-func TestDownloadOwnerClaimDestinationAndOutcome(t *testing.T) {
-	claim := &downloadOwnerClaim{done: make(chan struct{})}
-	assert.True(t, claim.bindDestination("/dest"))
-	assert.True(t, claim.bindDestination("/dest"))
-	assert.False(t, claim.bindDestination("/other"))
-	claim.complete(true)
-	dest, success := claim.outcome()
-	assert.Equal(t, "/dest", dest)
-	assert.True(t, success)
-}
-
-func TestAcquireDownloadReservationOwnerClaimBranches(t *testing.T) {
-	t.Run("completed owner with same destination skips", func(t *testing.T) {
-		dedup := &sync.Map{}
-		claim := &downloadOwnerClaim{logicalKey: "movie", ownerKey: "first", destPath: "/dest", success: true, done: make(chan struct{})}
-		dedup.Store(ownerClaimKey("movie"), claim)
-		close(claim.done)
-
-		reservation, skipped, err := acquireDownloadReservation(context.Background(), dedup, "/dest", "movie", "second")
-		require.NoError(t, err)
-		assert.True(t, skipped)
-		assert.Nil(t, reservation)
-	})
-
-	t.Run("waiting on another owner honors cancellation", func(t *testing.T) {
-		dedup := &sync.Map{}
-		claim := &downloadOwnerClaim{logicalKey: "movie", ownerKey: "first", done: make(chan struct{})}
-		dedup.Store(ownerClaimKey("movie"), claim)
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-
-		reservation, skipped, err := acquireDownloadReservation(ctx, dedup, "/dest", "movie", "second")
-		assert.ErrorIs(t, err, context.Canceled)
-		assert.False(t, skipped)
-		assert.Nil(t, reservation)
-		claim.complete(false)
-	})
-
-	t.Run("already-bound claim yields a fresh destination reservation", func(t *testing.T) {
-		dedup := &sync.Map{}
-		claim := &downloadOwnerClaim{logicalKey: "movie", ownerKey: "same", destPath: "/other", done: make(chan struct{})}
-		dedup.Store(ownerClaimKey("movie"), claim)
-
-		reservation, skipped, err := acquireDownloadReservation(context.Background(), dedup, "/dest", "movie", "same")
-		require.NoError(t, err)
-		assert.False(t, skipped)
-		require.NotNil(t, reservation)
-		finishDownloadReservation(dedup, "/dest", reservation, false)
-		dedup.Delete(ownerClaimKey("movie"))
-	})
-
-}
-
-func TestAcquireDownloadReservationRetriesAfterFailedOwnerClaim(t *testing.T) {
-	dedup := &sync.Map{}
-	claim := &downloadOwnerClaim{logicalKey: "movie", ownerKey: "first", done: make(chan struct{}, 1)}
-	claim.done <- struct{}{}
-	dedup.Store(ownerClaimKey("movie"), claim)
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-
-	_, skipped, err := acquireDownloadReservation(ctx, dedup, "/dest", "movie", "second")
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.False(t, skipped)
-}
-
-func TestFinishDownloadReservationRemovesCompletedOwnerClaim(t *testing.T) {
-	dedup := &sync.Map{}
-	claim := &downloadOwnerClaim{logicalKey: "movie", ownerKey: "owner", done: make(chan struct{})}
-	reservation := &downloadReservation{done: make(chan struct{}), claim: claim}
-	dest := "/dest"
-	dedup.Store(dest, reservation)
-	dedup.Store(ownerClaimKey("movie"), claim)
-
-	finishDownloadReservation(dedup, dest, reservation, true)
-
-	select {
-	case <-reservation.done:
-	default:
-		t.Fatal("reservation completion was not published")
-	}
-	select {
-	case <-claim.done:
-	default:
-		t.Fatal("owner completion was not published")
-	}
-	_, ok := dedup.Load(ownerClaimKey("movie"))
-	assert.False(t, ok)
-}
-
-func newW41PublishCompletedRenameFs(base afero.Fs, dest string, err error, occupant []byte) (*hookFS, *string) {
-	var staged string
-	return &hookFS{
-		Fs: base,
-		rename: func(oldname, newname string) error {
-			if filepath.Clean(newname) == filepath.Clean(dest) {
-				staged = oldname
-				if rerr := base.Rename(oldname, newname); rerr != nil {
-					return rerr
-				}
-				if occupant != nil {
-					if werr := afero.WriteFile(base, oldname, occupant, 0o644); werr != nil {
-						return werr
-					}
-				}
-				return err
-			}
-			return base.Rename(oldname, newname)
-		},
-	}, &staged
-}
-
-func w41MediaServer(t *testing.T, payload []byte) *httptest.Server {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write(payload)
-	}))
-	t.Cleanup(server.Close)
-	return server
-}
-
-func TestDownloadW41_PublishCompletedBenignRefused(t *testing.T) {
-	payload := []byte("w41-cover-bytes")
-	server := w41MediaServer(t, payload)
-
-	base := afero.NewMemMapFs()
-	dest := "/output/W41-BENIGN/cover.jpg"
-	completedErr := fmt.Errorf("no-replace publish %s -> %s: staged cleanup failed AND publish rollback failed: %w",
-		dest+".staged", dest, fsutil.ErrPublishCompleted)
-	fsW, _ := newW41PublishCompletedRenameFs(base, dest, completedErr, nil)
-	d := NewDownloader(server.Client(), fsW, &Config{}, nil)
-
-	result, err := d.download(context.Background(), server.URL+"/cover.jpg", dest, MediaTypeCover, true)
-	require.Error(t, err, "an unproven completed publish is refused")
-	require.ErrorIs(t, err, fsutil.ErrPublishCompleted)
-	require.False(t, result.Downloaded, "replaced=false → dest never enters CreatedPaths for an unproven publish")
-	require.False(t, result.producerIdentity.known)
-	require.Equal(t, payload, mustReadDownloaderW7(t, base, dest), "the destination was published — the refusal certifies nothing")
-}
-
-func TestDownloadW59_SkipCleanupPreservesForeignOccupantAtTempPath(t *testing.T) {
-	payload := []byte("w59-genuine-media-bytes")
-	server := w41MediaServer(t, payload)
-
-	base := afero.NewMemMapFs()
-	destDir := "/output/W59-SKIP"
-	dest := destDir + "/poster.jpg"
-	require.NoError(t, base.MkdirAll(destDir, 0o755))
-	require.NoError(t, afero.WriteFile(base, dest, []byte("existing artwork"), 0o644))
-
-	plant := []byte("foreign-plant-occupant")
-	var fired atomic.Bool
-	fs := &hookLstaterFS{
-		hookFS: hookFS{Fs: base},
-		lstat: func(name string) (os.FileInfo, bool, error) {
-			if strings.HasSuffix(name, ".tmp") && fired.CompareAndSwap(false, true) {
-				if err := afero.WriteFile(base, name, plant, 0o600); err != nil {
-					return nil, false, err
-				}
-			}
-			if ls, ok := base.(afero.Lstater); ok {
-				return ls.LstatIfPossible(name)
-			}
-			info, err := base.Stat(name)
-			return info, false, err
-		},
-	}
-
-	var logs bytes.Buffer
-	restoreLog := logging.SetOutput(&logs)
-	defer restoreLog()
-
-	d := NewDownloader(server.Client(), fs, &Config{}, nil)
-	result, err := d.download(context.Background(), server.URL+"/poster.jpg", dest, MediaTypePoster, true)
-	require.NoError(t, err)
-	require.True(t, result.Skipped, "the unarmed-ledger install skipped")
-	require.False(t, result.Downloaded)
-	require.Equal(t, dest, result.LocalPath)
-	require.True(t, fired.Load(), "the skip-cleanup SameFile gate must have Lstat'd the staged name")
-
-	entries, rerr := afero.ReadDir(base, destDir)
-	require.NoError(t, rerr)
-	foundPlant := false
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".tmp") {
-			foundPlant = true
-			got, gerr := afero.ReadFile(base, destDir+"/"+e.Name())
-			require.NoError(t, gerr)
-			require.Equal(t, plant, got, "the foreign plant at the staged tempPath was preserved byte-intact")
-		}
-	}
-	require.True(t, foundPlant, "the staged tempPath (with the foreign plant) was NOT removed")
+	require.True(t, found)
 	require.Contains(t, logs.String(), "no longer provably names the validated download")
 }
 
-type stagingIOHTTPClient struct {
-	body  io.ReadCloser
-	calls int
+func TestDownloadHTTPAndDirFailures(t *testing.T) {
+	t.Run("unsupported scheme", func(t *testing.T) {
+		assert.ErrorContains(t, validateURLScheme("ftp://files.example.com/video.mp4"), "unsupported URL scheme")
+	})
+	t.Run("connection refused", func(t *testing.T) {
+		res, err := NewDownloader(&http.Client{}, afero.NewMemMapFs(), &Config{DownloadTimeout: 5}, nil).download(context.Background(), "http://127.0.0.1:1/file.jpg", "/tmp/file.jpg", MediaTypeCover)
+		assert.ErrorContains(t, err, "failed to download")
+		assert.False(t, res.Downloaded)
+	})
+	t.Run("mkdir failure", func(t *testing.T) {
+		client := stubHTTPClient{fn: func(*http.Request) (*http.Response, error) { t.Fatal("unexpected HTTP"); return nil, nil }}
+		res, err := NewDownloader(client, afero.NewReadOnlyFs(afero.NewMemMapFs()), &Config{DownloadTimeout: 60, UserAgent: "test"}, nil).download(context.Background(), "https://example.com/file.jpg", "/nested/path/file.jpg", MediaTypeCover)
+		assert.ErrorContains(t, err, "failed to create directory")
+		assert.False(t, res.Downloaded)
+	})
+	t.Run("invalid media response rejected and cleaned up", func(t *testing.T) {
+		srv, _ := serveBytes(t, "text/html; charset=utf-8", []byte("<html>blocked</html>"))
+		fs, dest := afero.NewMemMapFs(), "/out/blocked.jpg"
+		res, err := NewDownloader(srv.Client(), fs, &Config{}, nil).download(context.Background(), srv.URL+"/blocked.jpg", dest, MediaTypeCover)
+		require.Error(t, err)
+		require.Same(t, err, res.Error)
+		assert.False(t, res.Downloaded)
+		requireMissing(t, fs, dest)
+		assertNoUniqueTemps(t, fs, "/out")
+	})
 }
 
-func (c *stagingIOHTTPClient) Do(*http.Request) (*http.Response, error) {
-	c.calls++
-	return &http.Response{StatusCode: http.StatusOK, Body: c.body, Header: make(http.Header)}, nil
+func TestPrimeDownloadOwnersGuardsAndPreservesExistingClaim(t *testing.T) {
+	PrimeDownloadOwners(nil, map[string]string{"movie": "owner"})
+	dedup := &sync.Map{}
+	existing := &downloadOwnerClaim{logicalKey: "taken", ownerKey: "old", done: make(chan struct{})}
+	dedup.Store(ownerClaimKey("taken"), existing)
+	PrimeDownloadOwners(dedup, map[string]string{"": "owner", "blank": " ", "taken": "new", " fresh ": " owner "})
+	val, ok := dedup.Load(ownerClaimKey("taken"))
+	require.True(t, ok)
+	assert.Same(t, existing, val)
+	val, ok = dedup.Load(ownerClaimKey("fresh"))
+	require.True(t, ok)
+	c := val.(*downloadOwnerClaim)
+	assert.True(t, c.logicalKey == "fresh" && c.ownerKey == "owner")
+}
+
+func TestDownloadOwnerClaimAndReservationBranches(t *testing.T) {
+	t.Run("bind and outcome", func(t *testing.T) {
+		c := &downloadOwnerClaim{done: make(chan struct{})}
+		assert.True(t, c.bindDestination("/dest") && c.bindDestination("/dest") && !c.bindDestination("/other"))
+		c.complete(true)
+		dest, ok := c.outcome()
+		assert.True(t, dest == "/dest" && ok)
+	})
+	t.Run("completed owner skips", func(t *testing.T) {
+		dedup := &sync.Map{}
+		c := &downloadOwnerClaim{logicalKey: "movie", ownerKey: "first", destPath: "/dest", success: true, done: make(chan struct{})}
+		close(c.done)
+		dedup.Store(ownerClaimKey("movie"), c)
+		res, skipped, err := acquireDownloadReservation(context.Background(), dedup, "/dest", "movie", "second")
+		require.NoError(t, err)
+		assert.True(t, skipped && res == nil)
+	})
+	t.Run("waiting honors cancellation", func(t *testing.T) {
+		dedup := &sync.Map{}
+		c := &downloadOwnerClaim{logicalKey: "movie", ownerKey: "first", done: make(chan struct{})}
+		dedup.Store(ownerClaimKey("movie"), c)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		res, skipped, err := acquireDownloadReservation(ctx, dedup, "/dest", "movie", "second")
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.True(t, !skipped && res == nil)
+		c.complete(false)
+	})
+	t.Run("already-bound yields fresh reservation", func(t *testing.T) {
+		dedup := &sync.Map{}
+		dedup.Store(ownerClaimKey("movie"), &downloadOwnerClaim{logicalKey: "movie", ownerKey: "same", destPath: "/other", done: make(chan struct{})})
+		res, skipped, err := acquireDownloadReservation(context.Background(), dedup, "/dest", "movie", "same")
+		require.NoError(t, err)
+		assert.True(t, !skipped && res != nil)
+		finishDownloadReservation(dedup, "/dest", res, false)
+	})
+	t.Run("retries after failed owner claim", func(t *testing.T) {
+		dedup := &sync.Map{}
+		c := &downloadOwnerClaim{logicalKey: "movie", ownerKey: "first", done: make(chan struct{}, 1)}
+		c.done <- struct{}{}
+		dedup.Store(ownerClaimKey("movie"), c)
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		_, skipped, err := acquireDownloadReservation(ctx, dedup, "/dest", "movie", "second")
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.False(t, skipped)
+	})
+	t.Run("finish removes completed owner claim", func(t *testing.T) {
+		dedup := &sync.Map{}
+		c := &downloadOwnerClaim{logicalKey: "movie", ownerKey: "owner", done: make(chan struct{})}
+		res := &downloadReservation{done: make(chan struct{}), claim: c}
+		dedup.Store("/dest", res)
+		dedup.Store(ownerClaimKey("movie"), c)
+		finishDownloadReservation(dedup, "/dest", res, true)
+		<-res.done
+		<-c.done
+		_, ok := dedup.Load(ownerClaimKey("movie"))
+		assert.False(t, ok)
+	})
+}
+
+func TestDownloadW41_PublishCompletedBenignRefused(t *testing.T) {
+	srv, _ := serveBytes(t, "application/octet-stream", []byte("w41-cover-bytes"))
+	base, dest := afero.NewMemMapFs(), "/output/W41-BENIGN/cover.jpg"
+	res, err := NewDownloader(srv.Client(), newPublishCompletedRenameFS(base, dest, fmt.Errorf("publish: %w", fsutil.ErrPublishCompleted)), &Config{}, nil).download(context.Background(), srv.URL+"/cover.jpg", dest, MediaTypeCover, true)
+	require.ErrorIs(t, err, fsutil.ErrPublishCompleted)
+	require.False(t, res.Downloaded || res.producerIdentity.known)
+	requireBody(t, base, dest, "w41-cover-bytes")
+}
+
+func TestDownloadW59_SkipCleanupPreservesForeignOccupantAtTempPath(t *testing.T) {
+	srv, _ := serveBytes(t, "application/octet-stream", []byte("w59-genuine-media-bytes"))
+	base, destDir, dest := afero.NewMemMapFs(), "/output/W59-SKIP", "/output/W59-SKIP/poster.jpg"
+	require.NoError(t, base.MkdirAll(destDir, 0o755))
+	mustWrite(t, base, dest, "existing artwork")
+	var fired atomic.Bool
+	fs := newLstatFS(base, func(n string) (os.FileInfo, bool, error) {
+		if strings.HasSuffix(n, ".tmp") && fired.CompareAndSwap(false, true) {
+			if err := afero.WriteFile(base, n, []byte("foreign-plant-occupant"), 0o600); err != nil {
+				return nil, false, err
+			}
+		}
+		return baseLstat(base, n)
+	})
+	logs := captureLogs(t)
+	res, err := NewDownloader(srv.Client(), fs, &Config{}, nil).download(context.Background(), srv.URL+"/poster.jpg", dest, MediaTypePoster, true)
+	require.NoError(t, err)
+	require.True(t, res.Skipped && !res.Downloaded && res.LocalPath == dest && fired.Load())
+	entries, _ := afero.ReadDir(base, destDir)
+	found := false
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			found = true
+			requireBody(t, base, destDir+"/"+e.Name(), "foreign-plant-occupant")
+		}
+	}
+	require.True(t, found)
+	require.Contains(t, logs.String(), "no longer provably names the validated download")
 }
 
 type stagingIOBody struct {
@@ -359,14 +207,11 @@ type stagingIOBody struct {
 	closes int
 }
 
-func (b *stagingIOBody) Close() error {
-	b.closes++
-	return nil
-}
+func (b *stagingIOBody) Close() error { b.closes++; return nil }
 
-type stagingIOErrorReader struct{ err error }
+type errReader struct{ err error }
 
-func (r stagingIOErrorReader) Read([]byte) (int, error) { return 0, r.err }
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }
 
 func TestDownloadStagedIOFailuresPreserveExistingMedia(t *testing.T) {
 	for _, tc := range []struct {
@@ -376,49 +221,47 @@ func TestDownloadStagedIOFailuresPreserveExistingMedia(t *testing.T) {
 		wantPrefix                   string
 		retryable                    bool
 	}{
-		{name: "create", createErr: os.ErrPermission, wantErr: os.ErrPermission, wantPrefix: "failed to create file"},
-		{name: "body read", readErr: io.ErrUnexpectedEOF, wantErr: io.ErrUnexpectedEOF, wantPrefix: "failed to write file", retryable: true},
-		{name: "staging write", writeErr: io.ErrShortWrite, wantErr: io.ErrShortWrite, wantPrefix: "failed to write file"},
-		{name: "staging close", closeErr: os.ErrPermission, wantErr: os.ErrPermission, wantPrefix: "failed to write file"},
-		{name: "read error takes precedence over close", readErr: io.ErrUnexpectedEOF, closeErr: os.ErrPermission, wantErr: io.ErrUnexpectedEOF, wantPrefix: "failed to write file", retryable: true},
+		{"create", os.ErrPermission, nil, nil, nil, os.ErrPermission, "failed to create file", false},
+		{"body read", nil, io.ErrUnexpectedEOF, nil, nil, io.ErrUnexpectedEOF, "failed to write file", true},
+		{"staging write", nil, nil, io.ErrShortWrite, nil, io.ErrShortWrite, "failed to write file", false},
+		{"staging close", nil, nil, nil, os.ErrPermission, os.ErrPermission, "failed to write file", false},
+		{"read error takes precedence over close", nil, io.ErrUnexpectedEOF, nil, os.ErrPermission, io.ErrUnexpectedEOF, "failed to write file", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			base := afero.NewMemMapFs()
-			dir := filepath.Join(t.TempDir(), "output")
-			dest := filepath.Join(dir, "cover.jpg")
-			foreign := dest + ".foreign.tmp"
+			base, dir := afero.NewMemMapFs(), filepath.Join(t.TempDir(), "output")
+			dest, foreign := filepath.Join(dir, "cover.jpg"), filepath.Join(dir, "cover.jpg.foreign.tmp")
 			require.NoError(t, base.MkdirAll(dir, 0o755))
-			require.NoError(t, afero.WriteFile(base, dest, []byte("existing canonical bytes"), 0o600))
-			require.NoError(t, afero.WriteFile(base, foreign, []byte("unowned staging bytes"), 0o600))
+			mustWrite(t, base, dest, "existing canonical bytes")
+			mustWrite(t, base, foreign, "unowned staging bytes")
 			var claims, writes, closes int
 			var temp *hookFile
 			var removed []string
 			fs := &hookFS{
 				Fs: base,
-				openFile: func(name string, flags int, perm os.FileMode) (afero.File, error) {
-					if flags&os.O_EXCL == 0 || !strings.HasSuffix(name, ".tmp") {
-						return base.OpenFile(name, flags, perm)
+				openFile: func(n string, f int, p os.FileMode) (afero.File, error) {
+					if f&os.O_EXCL == 0 || !strings.HasSuffix(n, ".tmp") {
+						return base.OpenFile(n, f, p)
 					}
 					claims++
 					if tc.createErr != nil {
 						return nil, tc.createErr
 					}
-					file, err := base.OpenFile(name, flags, perm)
+					file, err := base.OpenFile(n, f, p)
 					if err != nil {
 						return nil, err
 					}
 					temp = &hookFile{
 						File: file,
-						write: func(p []byte) (int, error) {
+						write: func(b []byte) (int, error) {
 							writes++
 							if tc.writeErr != nil {
-								n, werr := file.Write(p[:1])
+								n, werr := file.Write(b[:1])
 								if werr != nil {
 									return n, werr
 								}
 								return n, tc.writeErr
 							}
-							return file.Write(p)
+							return file.Write(b)
 						},
 						close: func() error {
 							closes++
@@ -430,139 +273,67 @@ func TestDownloadStagedIOFailuresPreserveExistingMedia(t *testing.T) {
 					}
 					return temp, nil
 				},
-				remove: func(name string) error {
-					removed = append(removed, name)
-					return base.Remove(name)
-				},
+				remove: func(n string) error { removed = append(removed, n); return base.Remove(n) },
 			}
-			var reader io.Reader = strings.NewReader("synthetic download bytes")
+			var r io.Reader = strings.NewReader("synthetic download bytes")
 			if tc.readErr != nil {
-				reader = io.MultiReader(reader, stagingIOErrorReader{err: tc.readErr})
+				r = io.MultiReader(r, errReader{err: tc.readErr})
 			}
-			body := &stagingIOBody{Reader: reader}
-			client := &stagingIOHTTPClient{body: body}
-			d := NewDownloader(client, fs, &Config{}, nil)
-			result, err := d.download(t.Context(), "https://media.invalid/cover.jpg", dest, MediaTypeCover, true)
+			body, calls := &stagingIOBody{Reader: r}, 0
+			client := stubHTTPClient{fn: func(*http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: http.StatusOK, Body: body, Header: make(http.Header)}, nil
+			}}
+			res, err := NewDownloader(client, fs, &Config{}, nil).download(t.Context(), "https://media.invalid/cover.jpg", dest, MediaTypeCover, true)
 			require.EqualError(t, err, tc.wantPrefix+": "+tc.wantErr.Error())
 			require.ErrorIs(t, err, tc.wantErr)
-			require.Equal(t, tc.retryable, isRetryableError(err))
-			require.NotNil(t, result)
-			require.Same(t, err, result.Error)
-			require.False(t, result.Downloaded)
-			require.False(t, result.Replaced)
-			require.False(t, result.Skipped)
-			require.Equal(t, dest, result.LocalPath)
-			require.Equal(t, 1, client.calls)
-			require.Equal(t, 1, body.closes)
-			require.Equal(t, 1, claims)
+			require.True(t, isRetryableError(err) == tc.retryable && res.Error == err && !res.Downloaded && !res.Replaced && !res.Skipped && res.LocalPath == dest && calls == 1 && body.closes == 1 && claims == 1)
 			if tc.createErr != nil {
-				require.Nil(t, temp)
-				require.Empty(t, removed, "a failed claim owns no file to remove")
+				require.True(t, temp == nil && len(removed) == 0)
 			} else {
-				require.NotNil(t, temp)
-				require.Positive(t, writes, "the copy must actually write before the injected failure")
-				require.Equal(t, 1, closes)
-				require.Equal(t, []string{temp.Name()}, removed, "only the owned staging file may be removed")
-				_, statErr := base.Stat(temp.Name())
-				require.ErrorIs(t, statErr, os.ErrNotExist)
+				require.True(t, temp != nil && writes > 0 && closes == 1)
+				require.Equal(t, []string{temp.Name()}, removed)
+				requireMissing(t, base, temp.Name())
 			}
-			for path, want := range map[string]string{dest: "existing canonical bytes", foreign: "unowned staging bytes"} {
-				got, readErr := afero.ReadFile(base, path)
-				require.NoError(t, readErr)
-				require.Equal(t, want, string(got))
-			}
-			entries, readErr := afero.ReadDir(base, dir)
-			require.NoError(t, readErr)
-			require.Len(t, entries, 2, "no owned staging, backup, or busy marker should survive")
+			requireBody(t, base, dest, "existing canonical bytes")
+			requireBody(t, base, foreign, "unowned staging bytes")
+			entries, _ := afero.ReadDir(base, dir)
+			require.Len(t, entries, 2)
 		})
 	}
 }
 
-func newW47TempExistOnceFs(base afero.Fs, plant []byte, once bool) (*hookFS, *atomic.Int32) {
-	var fired atomic.Bool
-	var claims atomic.Int32
-	return &hookFS{
-		Fs: base,
-		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
-			if flag&os.O_EXCL != 0 && strings.HasSuffix(name, ".tmp") {
-				claims.Add(1)
-				if !once || fired.CompareAndSwap(false, true) {
-					if plant != nil {
-						if err := afero.WriteFile(base, name, plant, 0o600); err != nil {
-							return nil, err
-						}
-					}
-					return nil, os.ErrExist
-				}
-			}
-			return base.OpenFile(name, flag, perm)
-		},
-	}, &claims
-}
-
-func w47MediaServer(t *testing.T) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte("genuine downloaded bytes"))
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
-
 func TestDownloadTempClaimW47_ExhaustionFailsWithoutTouchingOccupants(t *testing.T) {
-	srv := w47MediaServer(t)
-	base := afero.NewOsFs()
-	dir := t.TempDir()
-	dest := filepath.Join(dir, "cover.jpg")
-
-	plant := []byte("occupant at every drawn temp name")
-	fs, _ := newW47TempExistOnceFs(base, plant, false)
-	d := NewDownloader(srv.Client(), fs, &Config{}, nil)
-
-	result, err := d.download(context.Background(), srv.URL+"/cover.jpg", dest, MediaTypeCover)
-	require.Error(t, err)
+	srv, _ := serveBytes(t, "application/octet-stream", []byte("genuine downloaded bytes"))
+	base, dir := afero.NewOsFs(), t.TempDir()
+	fs := newOpenFileFS(base, func(n string, f int, p os.FileMode) (afero.File, error) {
+		if f&os.O_EXCL != 0 && strings.HasSuffix(n, ".tmp") {
+			if err := afero.WriteFile(base, n, []byte("occupant"), 0o600); err != nil {
+				return nil, err
+			}
+			return nil, os.ErrExist
+		}
+		return base.OpenFile(n, f, p)
+	})
+	res, err := NewDownloader(srv.Client(), fs, &Config{}, nil).download(context.Background(), srv.URL+"/cover.jpg", filepath.Join(dir, "cover.jpg"), MediaTypeCover)
 	require.ErrorContains(t, err, "download temp names exhausted")
-	require.NotNil(t, result.Error)
-	require.False(t, result.Downloaded)
-
-	entries, rerr := os.ReadDir(dir)
-	require.NoError(t, rerr)
-	tmpCount := 0
+	require.True(t, res.Error != nil && !res.Downloaded)
+	entries, _ := os.ReadDir(dir)
+	cnt := 0
 	for _, e := range entries {
 		if strings.HasSuffix(e.Name(), ".tmp") {
-			tmpCount++
-			got, gerr := os.ReadFile(filepath.Join(dir, e.Name()))
-			require.NoError(t, gerr)
-			require.Equal(t, plant, got)
+			cnt++
+			requireBodyOS(t, filepath.Join(dir, e.Name()), "occupant")
 		}
 	}
-	require.Equal(t, downloadTempClaimTries, tmpCount, "one planted occupant per refused draw, all preserved")
-}
-
-func mustBaseFile(fs afero.Fs, name string) afero.File {
-	f, err := fs.Open(name)
-	if err != nil {
-		panic(err)
-	}
-	return f
+	require.Equal(t, downloadTempClaimTries, cnt)
 }
 
 func TestValidateDownloadedMedia(t *testing.T) {
 	t.Parallel()
-
-	writeTmp := func(fs afero.Fs, body string) string {
-		t.Helper()
-		require.NoError(t, afero.WriteFile(fs, "/tmp-dl", []byte(body), 0o644))
-		return "/tmp-dl"
-	}
-
-	cases := []struct {
-		name        string
-		contentType string
-		body        string
-		dest        string
-		wantErr     bool
+	for _, tc := range []struct {
+		name, ct, body, dest string
+		wantErr              bool
 	}{
 		{"declared text/html", "text/html; charset=utf-8", "image-ish", "/out/cover.jpg", true},
 		{"declared text/plain prose", "text/plain", "rate limit exceeded", "/out/cover.jpg", true},
@@ -579,51 +350,93 @@ func TestValidateDownloadedMedia(t *testing.T) {
 		{"json object body", "", `{"error":"nope"}`, "/out/cover.jpg", true},
 		{"opaque binary passes", "", "\xff\xd8\xff\xe0jpeg-bytes", "/out/cover.jpg", false},
 		{"unknown extension passes", "", "rate limit exceeded", "/out/payload.dat", false},
-	}
-	for _, tc := range cases {
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			fs := afero.NewMemMapFs()
-			tmp := writeTmp(fs, tc.body)
-			info, handle, err := validateDownloadedMedia(fs, tmp, tc.contentType, tc.dest)
-			if handle != nil {
-				defer func() { _ = handle.Close() }()
+			mustWrite(t, fs, "/tmp-dl", tc.body)
+			info, h, err := validateDownloadedMedia(fs, "/tmp-dl", tc.ct, tc.dest)
+			if h != nil {
+				defer func() { _ = h.Close() }()
 			}
-			if tc.wantErr {
-				require.Error(t, err)
-				require.Nil(t, handle, "every refusal closes and returns no handle (wave-48)")
-				require.Nil(t, info)
-			} else {
-				require.NoError(t, err)
-				require.NotNil(t, handle, "acceptance hands the validated object's handle back OPEN (wave-48)")
-				require.NotNil(t, info)
-			}
+			require.True(t, (err != nil) == tc.wantErr && (h == nil) == tc.wantErr && (info == nil) == tc.wantErr)
 		})
 	}
-
-	t.Run("open failure surfaces as error", func(t *testing.T) {
+	t.Run("open and read failure", func(t *testing.T) {
 		t.Parallel()
-		base := afero.NewMemMapFs()
-		_, _, err := validateDownloadedMedia(&hookFS{
-			Fs:   base,
-			open: func(string) (afero.File, error) { return nil, errors.New("boom") },
-		}, "/gone", "", "/out/cover.jpg")
+		_, _, err := validateDownloadedMedia(&hookFS{Fs: afero.NewMemMapFs(), open: func(string) (afero.File, error) { return nil, errors.New("boom") }}, "/gone", "", "/out/cover.jpg")
+		require.Error(t, err)
+		fs := afero.NewMemMapFs()
+		mustWrite(t, fs, "/tmp-dl", "opaque")
+		_, _, err = validateDownloadedMedia(&hookFS{Fs: fs, open: func(n string) (afero.File, error) {
+			f, oerr := fs.Open(n)
+			require.NoError(t, oerr)
+			return &hookFile{File: f, read: func([]byte) (int, error) { return 0, errors.New("read fail") }}, nil
+		}}, "/tmp-dl", "", "/out/cover.jpg")
 		require.Error(t, err)
 	})
+}
 
-	t.Run("read failure surfaces as error", func(t *testing.T) {
-		t.Parallel()
-		fs := afero.NewMemMapFs()
-		tmp := writeTmp(fs, "opaque")
-		_, _, err := validateDownloadedMedia(&hookFS{
-			Fs: fs,
-			open: func(name string) (afero.File, error) {
-				return &hookFile{
-					File: mustBaseFile(fs, name),
-					read: func([]byte) (int, error) { return 0, errors.New("simulated read failure") },
-				}, nil
-			},
-		}, tmp, "", "/out/cover.jpg")
-		require.Error(t, err)
+type zeroByteReadCloser struct {
+	closed atomic.Bool
+	done   chan struct{}
+}
+
+func (z *zeroByteReadCloser) Read([]byte) (int, error) {
+	if z.closed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+	select {
+	case <-time.After(time.Millisecond):
+		return 0, nil
+	case <-z.done:
+		return 0, io.ErrClosedPipe
+	}
+}
+
+func (z *zeroByteReadCloser) Close() error {
+	if z.closed.CompareAndSwap(false, true) {
+		close(z.done)
+	}
+	return nil
+}
+
+func TestStallReaderAndErrorHelpers(t *testing.T) {
+	t.Run("idle timeout zero disables", func(t *testing.T) {
+		r := NewStallReader(newMockReadCloser([]byte("hello"), 0), 0, context.Background())
+		n, err := r.Read(make([]byte, 10))
+		require.True(t, (err == nil || err == io.EOF) && n == 5)
+		_ = r.Close()
+	})
+	t.Run("worker context cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		r := NewStallReader(newMockReadCloser(nil, time.Hour), 10*time.Second, ctx)
+		cancel()
+		_, err := r.Read(make([]byte, 16))
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.False(t, IsDownloadStalled(err))
+		_ = r.Close()
+	})
+	t.Run("repeated zero-byte reads trigger stall", func(t *testing.T) {
+		r := NewStallReader(&zeroByteReadCloser{done: make(chan struct{})}, 100*time.Millisecond, context.Background())
+		buf, start := make([]byte, 10), time.Now()
+		var err error
+		for err == nil {
+			_, err = r.Read(buf)
+		}
+		assert.True(t, IsDownloadStalled(err) && time.Since(start) <= 500*time.Millisecond)
+		_ = r.Close()
+	})
+	t.Run("net.Error implementations", func(t *testing.T) {
+		for _, err := range []error{downloadStalledError{}, downloadTruncatedError{}, downloadEmptyError{}} {
+			var ne net.Error
+			assert.ErrorAs(t, err, &ne)
+			assert.True(t, ne.Timeout() && ne.Temporary())
+		}
+		assert.True(t, IsDownloadTruncated(fmt.Errorf("%w: 5 of 10", errDownloadTruncated)) && !IsDownloadTruncated(errDownloadStalled))
+		assert.True(t, IsDownloadEmpty(fmt.Errorf("%w: 0", errDownloadEmpty)) && !IsDownloadEmpty(errDownloadStalled))
+		assert.Equal(t, "://invalid", redactURL("://invalid"))
+		_, ok := unwrapClient(&adaptiveDownloaderHTTPClient{})
+		assert.False(t, ok)
 	})
 }
