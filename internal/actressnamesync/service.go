@@ -26,7 +26,6 @@ type indexedSource struct {
 	search string
 }
 
-// generation is immutable after construction; every read pins the whole bundle.
 type generation struct {
 	options  Options
 	snapshot *actresscache.Snapshot
@@ -36,7 +35,6 @@ type generation struct {
 }
 
 // Service owns bounded ephemeral review authority and one durable worker.
-// A restart drops unconfirmed reviews; committed request keys remain replayable.
 type Service struct {
 	ctx         context.Context
 	repo        Repository
@@ -85,7 +83,6 @@ func New(lifetime context.Context, repo Repository, opts Options) (*Service, err
 
 func randomID() string {
 	var b [32]byte
-	// On Go 1.27+, crypto/rand.Read fills the buffer or irrecoverably terminates.
 	rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }

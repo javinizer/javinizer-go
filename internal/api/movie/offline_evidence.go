@@ -8,8 +8,6 @@ import (
 
 const scrapeCancelledMessage = "scrape cancelled or timed out"
 
-// beginEvidence admits an offline-evidence read before workflow access.
-// Default-off callers strip inherited sessions and never reach the admission seam.
 func (d MovieDeps) beginEvidence(ctx context.Context, requested bool) (context.Context, func(), error) {
 	if requested && d.BeginOfflineEvidence != nil {
 		return d.BeginOfflineEvidence(ctx, true)

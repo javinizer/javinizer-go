@@ -10,8 +10,6 @@ import (
 	"strings"
 )
 
-// actorRenderState adapts presentation-only actors to the common credit
-// renderers without putting them in Movie.Credits or an identity repository.
 type actorRenderState struct {
 	source     *Movie
 	credits    []MovieCredit
@@ -22,9 +20,7 @@ func cloneRenderCredits(credits []MovieCredit) []MovieCredit {
 	return (&Movie{Credits: credits}).Clone().Credits
 }
 
-// SetRenderCredits installs a detached, transient cast projection. Imported
-// rows must carry no identity IDs or verification status. An empty projection
-// intentionally renders no cast; it is distinct from having no projection.
+// SetRenderCredits installs a detached, transient cast projection.
 func (m *Movie) SetRenderCredits(credits []MovieCredit) {
 	m.actorRenderState = &actorRenderState{
 		source:     (&Movie{ID: m.ID, ContentID: m.ContentID, Credits: m.Credits, Actresses: m.Actresses}).Clone(),

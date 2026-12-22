@@ -16,8 +16,6 @@ const workerInterval = time.Second
 const workerLease = 2 * time.Minute
 
 // Run owns initialization and one serial recovery worker until server shutdown.
-// Concurrent calls do not create additional workers. The runtime must join Run
-// before closing its repository; request handlers must also join that lifecycle.
 func (s *Service) Run() {
 	s.once.Do(func() {
 		s.initialize()
@@ -47,8 +45,6 @@ func (s *Service) workPass(ctx context.Context, cursor string, historical *actre
 	jobs, err := s.repo.DueOfflineNameSyncJobs(ctx, s.now(), cursor, database.DefaultActressSyncDueJobs)
 	s.mu.Lock()
 	if err != nil {
-		// Preserve a safe operational signal without logging SQL or paths on
-		// every poll. A later successful discovery clears the current problem.
 		s.info.WorkerProblemCode = "queue_unavailable"
 	} else {
 		s.info.WorkerProblemCode = ""
@@ -116,6 +112,5 @@ func (s *Service) snapshotForJob(ctx context.Context, digest string, historical 
 		return nil, err
 	}
 	defer func() { _ = store.Close() }()
-	// digest is read exclusively from an admitted durable job, never an HTTP query.
 	return store.LoadReferencedSnapshot(ctx, digest)
 }

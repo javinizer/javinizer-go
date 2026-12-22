@@ -181,9 +181,6 @@ func (m *AuthManager) writePersistentSessionsLocked() error {
 	return writeAuthFile(m.fs, m.sessionPath, sessionFilename, "session", payload)
 }
 
-// writeAuthFile keeps credential and session persistence on the same path:
-// marshal before touching disk, check both temporary and destination file
-// permissions, and always clean up the temporary file. Payloads stay typed.
 func writeAuthFile[T credentialFile | sessionFile](fs afero.Fs, path, filename, kind string, payload T) error {
 	return writeAuthFileWithMarshal(fs, path, filename, kind, payload, json.MarshalIndent)
 }

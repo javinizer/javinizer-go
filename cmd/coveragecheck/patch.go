@@ -15,14 +15,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// gitAddedLines returns the set of added/modified line numbers per repo-relative
-// file in the diff from baseRef...HEAD. It mirrors codecov's patch detection:
-// only lines introduced by the current change count, not pre-existing context.
-//
-// The baseRef is typically "main" (or "origin/main"). It is resolved via
-// `git merge-base` so a feature branch that has fallen behind main still diffs
-// against the fork point (not the tip of main, which would miss lines added on
-// main since the branch diverged — those aren't part of this PR).
 type gitDiffFunc func(baseRef string) ([]byte, error)
 
 var gitDiff gitDiffFunc = runGitDiff
@@ -48,10 +40,6 @@ func runGitDiff(baseRef string) ([]byte, error) {
 	return out, nil
 }
 
-// profileFileSet reads a coverage profile and returns the set of repo-relative
-// file paths that have at least one coverage block. Used to filter patch lines
-// so files in packages excluded from `go test -coverpkg` don't show as false
-// misses (they have no profile entries).
 func profileFileSet(profilePath, modulePrefix string) (map[string]bool, error) {
 	data, err := os.ReadFile(profilePath)
 	if err != nil {
@@ -78,9 +66,6 @@ func profileFileSet(profilePath, modulePrefix string) (map[string]bool, error) {
 	return files, nil
 }
 
-// parseGitDiff parses `git diff --unified=0` output and returns the added-line
-// set per file. Renames/deletes are skipped; only added or modified lines count.
-// Paths are normalized to forward slashes (repo-relative).
 func parseGitDiff(diff []byte) coverage.PatchLineSet {
 	patch := coverage.PatchLineSet{}
 	scanner := bufio.NewScanner(bytes.NewReader(diff))
@@ -96,12 +81,6 @@ func parseGitDiff(diff []byte) coverage.PatchLineSet {
 			if rest := strings.TrimPrefix(line, "+++ "); strings.HasPrefix(rest, "b/") {
 				currentFile = strings.TrimPrefix(rest, "b/")
 				currentFile = strings.ReplaceAll(currentFile, "\\", "/")
-				// Only Go source files have coverage profile entries; non-Go
-				// changes (YAML, Markdown, Makefile) would otherwise be seeded
-				// as misses and skew the patch coverage toward 0%%. Test files
-				// (_test.go) are also excluded — `go test -cover` does not emit
-				// coverage blocks for test files themselves, and codecov's patch
-				// coverage likewise excludes them.
 				if !strings.HasSuffix(currentFile, ".go") || strings.HasSuffix(currentFile, "_test.go") {
 					currentFile = ""
 				}
@@ -128,7 +107,6 @@ func parseGitDiff(diff []byte) coverage.PatchLineSet {
 			patch[currentFile][currentLine] = true
 			currentLine++
 		case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
-			// removal: new-file line counter does not advance
 		default:
 			currentLine++
 		}
@@ -137,9 +115,6 @@ func parseGitDiff(diff []byte) coverage.PatchLineSet {
 	return patch
 }
 
-// parseHunkStart extracts the new-file start line number from a unified diff
-// hunk header: "@@ -a,b +c,d @@". Returns c (the start line in the new file),
-// or 0 if the header cannot be parsed.
 func parseHunkStart(line string) int {
 	idx := strings.Index(line, "+")
 	if idx == -1 {
@@ -161,15 +136,10 @@ func parseHunkStart(line string) int {
 	return n
 }
 
-// codecovYAML is the subset of codecov.yml we read. Only the ignore list
-// affects patch coverage; the rest (status targets, comment layout) is
-// codecov-server-side config irrelevant to the local check.
 type codecovYAML struct {
 	Ignore []string `yaml:"ignore"`
 }
 
-// loadCodecovIgnore reads the ignore list from codecov.yml at repoRoot. Returns
-// an empty slice (not an error) if the file is absent — no ignores configured.
 func loadCodecovIgnore(repoRoot string) ([]string, error) {
 	path := repoRoot + "/codecov.yml"
 	data, err := os.ReadFile(path)
@@ -187,14 +157,10 @@ func loadCodecovIgnore(repoRoot string) ([]string, error) {
 	return cfg.Ignore, nil
 }
 
-// modulePrefix reads the Go module path from go.mod at repoRoot (the first
-// `module` directive). Coverage-profile file paths are prefixed with it.
 type modulePrefixFunc func(repoRoot string) (string, error)
 
 var modulePrefix modulePrefixFunc = readModulePrefix
 
-// osGetwd is a seam for os.Getwd so tests can inject a temp repoRoot without
-// chdir-ing the running process.
 var osGetwd = os.Getwd
 
 func readModulePrefix(repoRoot string) (string, error) {
@@ -215,10 +181,6 @@ func readModulePrefix(repoRoot string) (string, error) {
 	return "", fmt.Errorf("no module directive in go.mod")
 }
 
-// runPatchCheck computes and enforces patch coverage. It mirrors codecov/patch:
-// only lines added/modified in the diff against baseRef count, paths in
-// codecov.yml's ignore list are excluded, and the result must meet minCoverage
-// (default 80, matching codecov.yml's patch target).
 func runPatchCheck(profilePath, baseRef string, minCoverage float64, stdout, stderr io.Writer) int {
 	repoRoot, err := osGetwd()
 	if err != nil {
@@ -256,13 +218,6 @@ func runPatchCheck(profilePath, baseRef string, minCoverage float64, stdout, std
 		return 2
 	}
 
-	// Filter patchLines to files that appear in the coverage profile. Files in
-	// packages excluded from `go test -coverpkg` (e.g. this repo excludes
-	// cmd/coveragecheck + internal/coverage as test utilities) have no profile
-	// entries; without this filter, the library would seed every line of an
-	// excluded package as a miss and skew patch coverage toward 0%%. Codecov
-	// achieves the same effect via its ignore list + the packages it actually
-	// instruments.
 	profileFiles, err := profileFileSet(profilePath, modPrefix)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)

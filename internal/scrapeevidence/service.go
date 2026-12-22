@@ -1,5 +1,4 @@
-// Package scrapeevidence presents bounded immutable source evidence. It has no
-// HTTP, database, canonical-name, image, alias, or apply capability.
+// Package scrapeevidence presents bounded immutable source evidence.
 package scrapeevidence
 
 import (
@@ -134,14 +133,12 @@ type session struct {
 	closed      bool
 }
 
-// Begin is the single-result adapter for BeginBatch. A nil service is unavailable.
+// Begin is the single-result adapter for BeginBatch.
 func (s *Service) Begin(ctx context.Context, requested bool) (context.Context, func()) {
 	return s.BeginBatch(ctx, requested, 1)
 }
 
-// BeginBatch pins one generation before fanout. Oversize declarations fail as a
-// whole before I/O, rather than choosing files by concurrent scheduling order.
-// Every returned release must run after all users of the operation have joined.
+// BeginBatch pins one generation before fanout.
 func (s *Service) BeginBatch(ctx context.Context, requested bool, count int) (context.Context, func()) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -192,7 +189,6 @@ func (s *Service) BeginBatch(ctx context.Context, requested bool, count int) (co
 		state.base.Outcome = Busy
 		return resultCtx, release
 	}
-	// A failed load, cancellation or panic cannot leak an admission slot.
 	defer func() {
 		if !held {
 			<-s.slots
@@ -216,7 +212,6 @@ func (s *Service) BeginBatch(ctx context.Context, requested bool, count int) (co
 }
 
 // Carry transfers only an existing private operation to a destination context.
-// Destination cancellation replaces the source request's lifetime intentionally.
 func Carry(dst, src context.Context) context.Context {
 	if dst == nil {
 		dst = context.Background()
@@ -234,9 +229,7 @@ func failed(report *Report, outcome Outcome) *Report {
 	return report
 }
 
-// Resolve is called only after a successful movie scrape. It never changes raw
-// results, canonical metadata, or the movie scrape's outcome. Cached/decoded
-// views cannot recover authority by supplying legacy IDs or public JSON claims.
+// Resolve is called only after a successful movie scrape.
 func Resolve(ctx context.Context, raw []*models.ScraperResult, cached bool) *Report {
 	if ctx == nil {
 		return nil

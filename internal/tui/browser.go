@@ -8,16 +8,15 @@ import (
 	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
-// browser component
 type browser struct {
 	items       []fileItem
 	cursor      int
 	width       int
 	height      int
 	selected    map[string]bool
-	sourcePath  string // Current scan path
-	destPath    string // Destination path for organized files
-	pathDisplay string // Formatted path display for the view
+	sourcePath  string
+	destPath    string
+	pathDisplay string
 	localizer   *localization.Localizer
 }
 
@@ -86,7 +85,6 @@ func (b *browser) CursorDown() {
 }
 
 func (b *browser) ToggleSelection(path string) {
-	// Find the item
 	var targetItem *fileItem
 	for i := range b.items {
 		if b.items[i].Path == path {
@@ -99,28 +97,20 @@ func (b *browser) ToggleSelection(path string) {
 		return
 	}
 
-	// If it's a directory, toggle all files within it
 	if targetItem.IsDir {
 		isCurrentlySelected := b.selected[path]
 		newState := !isCurrentlySelected
 
-		// Normalize the directory path so that child matching is consistent
-		// cross-platform. filepath.Dir returns OS-native separators
-		// (backslash on Windows); the input path must be normalized the same
-		// way for the equality to succeed when callers pass forward-slash paths.
 		normPath := filepath.Clean(path)
 
-		// Toggle all files in this directory
 		for i := range b.items {
 			if !b.items[i].IsDir && filepath.Dir(b.items[i].Path) == normPath {
 				b.selected[b.items[i].Path] = newState
 			}
 		}
 
-		// Toggle the folder marker itself
 		b.selected[path] = newState
 	} else {
-		// Regular file toggle
 		b.selected[path] = !b.selected[path]
 	}
 }
@@ -144,7 +134,6 @@ func (b *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (b *browser) View() string {
-	// title
 	view := title(b.loc("TUIBrowserFilesTitle")) + " " + dimmed(b.loc("TUIBrowserFilesHint")) + "\n"
 
 	sourceDisplay := b.sourcePath
@@ -165,7 +154,6 @@ func (b *browser) View() string {
 		return view + dimmed(b.loc("TUIEmptyBrowser"))
 	}
 
-	// Show items around cursor
 	start := b.cursor - 5
 	if start < 0 {
 		start = 0
@@ -182,13 +170,10 @@ func (b *browser) View() string {
 			cursor = "> "
 		}
 
-		// Tree indentation based on depth
 		indent := strings.Repeat("  ", item.Depth)
 
-		// Determine checkbox state
 		checkbox := "☐ "
 		if item.IsDir {
-			// For folders, check if all children are selected
 			allChildrenSelected := true
 			hasChildren := false
 			normPath := filepath.Clean(item.Path)
@@ -205,13 +190,11 @@ func (b *browser) View() string {
 				checkbox = success("☑ ")
 			}
 		} else {
-			// For files, check direct selection
 			if b.selected[item.Path] {
 				checkbox = success("☑ ")
 			}
 		}
 
-		// Add folder icon for directories
 		icon := ""
 		if item.IsDir {
 			icon = "📁 "
@@ -219,7 +202,6 @@ func (b *browser) View() string {
 
 		name := truncateEndRunes(item.Name, 30)
 
-		// Show matched status for files
 		matchIndicator := ""
 		if !item.IsDir && item.Matched {
 			matchIndicator = " " + dimmed("["+item.ID+"]")

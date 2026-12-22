@@ -36,23 +36,13 @@ type AuthProvider interface {
 	GetEnv(key string) string
 }
 
-// CoreDepsReader is the read-only interface for CoreDeps. API handlers and
-// other consumers that only need to read config, registry, and logger
-// should accept this interface instead of *CoreDeps. The concrete *CoreDeps
-// satisfies the interface implicitly.
+// CoreDepsReader is the read-only interface for CoreDeps.
 type CoreDepsReader interface {
 	GetConfig() *config.Config
 	GetRegistry() *scraperutil.ScraperRegistry
 	GetLogger() logging.Logger
 	HasConfig() bool
-	// InstallEnvironment reports how javinizer is running (docker/desktop/cli)
-	// so handlers can surface environment-specific upgrade guidance. Set once
-	// at bootstrap via SetInstallEnvironment; defaults to CLI.
 	InstallEnvironment() system.Environment
-	// BundleUpdater returns the desktop bundle self-upgrade engine, or nil on
-	// non-desktop builds. Set once at bootstrap (internal/desktop StartServer)
-	// via SetBundleUpdater; nil on CLI/docker builds, so the desktop upgrade
-	// API handler returns 404.
 	BundleUpdater() updater.BundleUpdater
 }
 
@@ -61,12 +51,8 @@ type CoreDeps struct {
 	DB              *database.DB
 	ScraperRegistry *scraperutil.ScraperRegistry
 
-	// Logger is the structured logger seam. Defaults to GlobalLogger() when nil.
-	// Inject a mock/spy in tests; production code leaves this nil for the global default.
 	Logger logging.Logger
 
-	// r18DumpCloser holds the local r18.dev dump sidecar handle (when opened)
-	// so it can be released in Close().
 	r18DumpLookup      models.R18DevDumpLookup
 	r18DumpCloser      io.Closer
 	retiredRegistries  []*scraperutil.ScraperRegistry
@@ -75,39 +61,23 @@ type CoreDeps struct {
 	closeErr           error
 	closed             bool
 
-	// installEnvironment classifies the running build (docker/desktop/cli) for
-	// environment-aware upgrade UX. It is a process-level constant set once at
-	// bootstrap (cmd/javinizer) via SetInstallEnvironment, where
-	// desktop.IsDesktopBuild() is reachable without the import cycle the API
-	// layer would hit. Defaults to CLI until set.
 	installEnvironment system.Environment
 
-	// bundleUpdater drives the desktop bundle self-upgrade (download + swap +
-	// relaunch). Set once at bootstrap on desktop builds via SetBundleUpdater;
-	// nil on CLI/docker builds. Guarded by mu so the API handler can read it
-	// concurrently.
 	bundleUpdater updater.BundleUpdater
 
-	// config is the single source of truth for the application config.
-	// Both CLI (set once at construction) and API (hot-reloaded via
-	// SetConfig/ReplaceReloadable) use this atomic pointer — there is
-	// no separate Config field fallback.
 	mu     sync.RWMutex
 	config atomic.Pointer[config.Config]
 }
 
 // DependenciesOptions allows optional dependency injection for testing.
-// Fields left nil will be initialized with real implementations.
 type DependenciesOptions struct {
-	DB              *database.DB                 // Optional: injected database (for tests)
-	ScraperRegistry *scraperutil.ScraperRegistry // Optional: injected registry (for tests)
-	Ctx             context.Context              // Optional: context for startup operations (migrations); nil uses Background
-	Logger          logging.Logger               // Optional: injected logger (for tests); nil uses GlobalLogger()
+	DB              *database.DB
+	ScraperRegistry *scraperutil.ScraperRegistry
+	Ctx             context.Context
+	Logger          logging.Logger
 }
 
 // NewDependencies creates a new CoreDeps instance from a config.
-// It initializes the database connection and scraper registry.
-// This is the production constructor - for testable constructor see NewDependenciesWithOptions.
 func NewDependencies(cfg *config.Config) (*CoreDeps, error) {
 	return NewDependenciesWithOptions(cfg, nil)
 }
@@ -131,9 +101,7 @@ func ApplyE2EScraperConfigIfEnabled(cfg *config.Config) {
 	}
 }
 
-// NewRegisteredScraperRegistry creates a scraper registry populated with either
-// the offline E2E mock scrapers or all production scrapers. When cfg is non-nil
-// and E2E scrapers are enabled, E2E scraper defaults are applied to cfg.
+// NewRegisteredScraperRegistry creates a scraper registry populated with either the offline E2E mock scrapers or all production scrapers.
 func NewRegisteredScraperRegistry(cfg *config.Config) *scraperutil.ScraperRegistry {
 	reg := scraperutil.NewScraperRegistry()
 	if UseE2EScrapers() {
@@ -147,8 +115,7 @@ func NewRegisteredScraperRegistry(cfg *config.Config) *scraperutil.ScraperRegist
 	return reg
 }
 
-// FinalizeAndValidateScrapers binds resolver to cfg.Scrapers, recomputes
-// configuration warnings, and validates per-scraper overrides.
+// FinalizeAndValidateScrapers binds resolver to cfg.Scrapers, recomputes configuration warnings, and validates per-scraper overrides.
 func FinalizeAndValidateScrapers(cfg *config.Config, resolver models.ScraperConfigResolverInterface) error {
 	if err := finalizeScrapersConfig(&cfg.Scrapers, resolver); err != nil {
 		return fmt.Errorf("failed to finalize scraper config: %w", err)
@@ -192,8 +159,6 @@ func NewQueryOnlyDependencies(cfg *config.Config) (*CoreDeps, error) {
 }
 
 // NewDependenciesWithOptions creates a new CoreDeps instance with optional dependency injection.
-// If opts is nil or opts fields are nil, real implementations are created.
-// If opts fields are non-nil, injected dependencies are used (for testing).
 func NewDependenciesWithOptions(cfg *config.Config, opts *DependenciesOptions) (*CoreDeps, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("config cannot be nil")
@@ -202,7 +167,6 @@ func NewDependenciesWithOptions(cfg *config.Config, opts *DependenciesOptions) (
 	deps := &CoreDeps{}
 	deps.config.Store(cfg)
 
-	// Use injected DB or create real one
 	ownsDB := false
 	if opts != nil && opts.DB != nil {
 		deps.DB = opts.DB
@@ -219,7 +183,6 @@ func NewDependenciesWithOptions(cfg *config.Config, opts *DependenciesOptions) (
 		ownsDB = true
 	}
 
-	// Use injected registry or create real one
 	if opts != nil && opts.ScraperRegistry != nil {
 		deps.ScraperRegistry = opts.ScraperRegistry
 		if err := FinalizeAndValidateScrapers(cfg, opts.ScraperRegistry); err != nil {
@@ -240,22 +203,14 @@ func NewDependenciesWithOptions(cfg *config.Config, opts *DependenciesOptions) (
 
 		r18DumpLookup, r18DumpCloser, dumpErr := OpenR18DevDumpLookup(cfg)
 		if dumpErr != nil {
-			// A broken dump setup (permission denied, corrupt file) is surfaced
-			// here rather than silently downgraded to "absent". The app keeps
-			// working via HTTP fallback, but the failure is logged so it is
-			// diagnosable instead of looking like the dump was never downloaded.
 			logging.Warnf("%v", dumpErr)
 		}
-		// Population is total: individual scraper constructor failures are logged
-		// and skipped by InitInstances. Keep validation errors above fallible,
-		// and transfer the registry and dump lifetime to CoreDeps on success.
 		registry := scraper.PopulateScraperRegistry(reg, scraper.ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults()), database.NewContentIDMappingRepository(deps.DB), r18DumpLookup, database.NewActressDMMIDLookup(database.NewActressRepository(deps.DB)))
 		deps.ScraperRegistry = registry
 		deps.r18DumpLookup = r18DumpLookup
 		deps.r18DumpCloser = r18DumpCloser
 	}
 
-	// Use injected logger or default to GlobalLogger
 	if opts != nil && opts.Logger != nil {
 		deps.Logger = opts.Logger
 	} else {
@@ -274,10 +229,6 @@ func (d *CoreDeps) GetLogger() logging.Logger {
 }
 
 // GetConfig returns the current config (thread-safe).
-// Reads from the atomic pointer — the single source of truth for both
-// CLI (set once at construction) and API (hot-reloaded) paths.
-// Panics if no config has been set — this indicates a construction bug
-// (NewDependenciesWithOptions already validates cfg != nil).
 func (d *CoreDeps) GetConfig() *config.Config {
 	if d == nil {
 		panic("commandutil: GetConfig() called with nil CoreDeps — this is a construction bug")
@@ -290,14 +241,11 @@ func (d *CoreDeps) GetConfig() *config.Config {
 }
 
 // HasConfig reports whether a config has been set.
-// Use this for early initialization checks where the absence of config
-// is expected (e.g., APIRuntime.InitAPIConfig) rather than a bug.
 func (d *CoreDeps) HasConfig() bool {
 	return d.config.Load() != nil
 }
 
 // InstallEnvironment returns the detected install environment (docker/desktop/cli).
-// Defaults to CLI until SetInstallEnvironment is called at bootstrap.
 func (d *CoreDeps) InstallEnvironment() system.Environment {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -309,26 +257,20 @@ func (d *CoreDeps) InstallEnvironment() system.Environment {
 }
 
 // SetInstallEnvironment records the running build's environment (docker/desktop/cli).
-// Called once at process bootstrap (cmd/javinizer) where desktop.IsDesktopBuild()
-// is reachable without the import cycle the API layer would otherwise hit.
 func (d *CoreDeps) SetInstallEnvironment(env system.Environment) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.installEnvironment = env
 }
 
-// BundleUpdater returns the desktop bundle self-upgrade engine, or nil on
-// non-desktop builds (CLI/docker). The desktop upgrade API handler checks this
-// to return 404 when self-upgrade is unavailable.
+// BundleUpdater returns the desktop bundle self-upgrade engine, or nil on non-desktop builds (CLI/docker).
 func (d *CoreDeps) BundleUpdater() updater.BundleUpdater {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.bundleUpdater
 }
 
-// SetBundleUpdater records the desktop bundle self-upgrade engine. Called once
-// at bootstrap on desktop builds (internal/desktop StartServer, which can import
-// internal/updater without the cycle the API layer would hit). Nil on CLI/docker.
+// SetBundleUpdater records the desktop bundle self-upgrade engine.
 func (d *CoreDeps) SetBundleUpdater(u updater.BundleUpdater) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -336,7 +278,6 @@ func (d *CoreDeps) SetBundleUpdater(u updater.BundleUpdater) {
 }
 
 // SetConfig atomically sets the configuration (thread-safe).
-// Panics if cfg is nil — this indicates a programming error.
 func (d *CoreDeps) SetConfig(cfg *config.Config) {
 	if cfg == nil {
 		panic("commandutil: SetConfig() called with nil config — this is a programming error")
@@ -356,8 +297,6 @@ func (d *CoreDeps) GetRegistryOptional() *scraperutil.ScraperRegistry {
 }
 
 // GetRegistry returns the current scraper registry (thread-safe).
-// Panics if ScraperRegistry is nil — this indicates a construction bug
-// (NewDependenciesWithOptions always initializes the registry).
 func (d *CoreDeps) GetRegistry() *scraperutil.ScraperRegistry {
 	if d == nil {
 		panic("commandutil: GetRegistry() called with nil CoreDeps — this is a construction bug")
@@ -373,11 +312,6 @@ func (d *CoreDeps) GetRegistry() *scraperutil.ScraperRegistry {
 }
 
 // ReplaceReloadable swaps config and registry atomically.
-// Config is stored via atomic.Pointer INSIDE the write lock so that
-// GetConfig (which reads the same atomic pointer) cannot see new config
-// while GetRegistry (mutex-protected) still returns old values.
-// This prevents a split-brain window during hot-reload.
-// Panics if cfg is nil — this indicates a programming error.
 func (d *CoreDeps) ReplaceReloadable(cfg *config.Config, registry *scraperutil.ScraperRegistry) {
 	if cfg == nil {
 		panic("commandutil: ReplaceReloadable() called with nil config — this is a programming error")
@@ -391,8 +325,6 @@ func (d *CoreDeps) ReplaceReloadable(cfg *config.Config, registry *scraperutil.S
 		_ = registry.Close()
 		return
 	}
-	// Existing workflows may still hold the old registry. Retain it until all
-	// consumers have joined at shutdown rather than closing active clients.
 	if d.ScraperRegistry != nil && d.ScraperRegistry != registry {
 		d.retiredRegistries = append(d.retiredRegistries, d.ScraperRegistry)
 	}
@@ -430,7 +362,6 @@ func (d *CoreDeps) RetireRegistry(registry *scraperutil.ScraperRegistry) {
 }
 
 // Close closes all resources held by the CoreDeps.
-// Call only after all requests and background consumers have stopped.
 func (d *CoreDeps) Close() error {
 	if d == nil {
 		return nil
@@ -463,8 +394,7 @@ func (d *CoreDeps) Close() error {
 	return d.closeErr
 }
 
-// RetireR18DevDumpCloser keeps the previous handle alive for workflows holding
-// old registry snapshots. It is released by Close after consumers have stopped.
+// RetireR18DevDumpCloser keeps the previous handle alive for workflows holding old registry snapshots.
 func (d *CoreDeps) RetireR18DevDumpCloser(newCloser io.Closer) {
 	lookup, _ := newCloser.(models.R18DevDumpLookup)
 	d.RetireR18DevDump(lookup, newCloser)
@@ -487,9 +417,7 @@ func (d *CoreDeps) RetireR18DevDump(lookup models.R18DevDumpLookup, newCloser io
 	d.r18DumpCloser = newCloser
 }
 
-// ReplaceR18DevDumpCloser swaps the local r18.dev dump sidecar handle, returning
-// the previous closer (if any) for the caller to close. The caller must ensure
-// no consumer retains the old handle; API reload uses RetireR18DevDumpCloser.
+// ReplaceR18DevDumpCloser swaps the local r18.dev dump sidecar handle, returning the previous closer (if any) for the caller to close.
 func (d *CoreDeps) ReplaceR18DevDumpCloser(newCloser io.Closer) io.Closer {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -503,22 +431,12 @@ func (d *CoreDeps) ReplaceR18DevDumpCloser(newCloser io.Closer) io.Closer {
 	return old
 }
 
-// bootstrapResult holds the fully initialized dependency stack:
-// CoreDeps (DB, registry) plus workflow components (Workflow, Matcher, Scanner).
 type bootstrapResult struct {
 	*CoreDeps
 	*workflow.WorkflowComponents
-	// workflowFactory is the cached factory all Workflow accessors mint from.
-	// Held so batch commands can build a per-job workflow whose apply-phase
-	// revert ledger is bound to a concrete batch job ID (Workflow above is the
-	// bootstrap-time "" instance used for scan/match).
 	workflowFactory *workflow.WorkflowFactory
 }
 
-// NewJobWorkflow constructs a full Workflow whose apply-phase revert ledger is
-// bound to jobID, so batch_file_operations rows land under the caller's batch
-// job rather than the bootstrap-time "" placeholder. The factory's cached
-// sub-graph is shared with Workflow; only the per-job revert log differs.
 func (b *bootstrapResult) NewJobWorkflow(jobID string) (workflow.WorkflowInterface, error) {
 	if b.workflowFactory == nil {
 		return nil, fmt.Errorf("commandutil: workflow factory unavailable — cannot construct per-job workflow for %q", jobID)
@@ -526,18 +444,13 @@ func (b *bootstrapResult) NewJobWorkflow(jobID string) (workflow.WorkflowInterfa
 	return b.workflowFactory.NewWorkflow(jobID)
 }
 
-// bootstrapMode selects which workflow construction path the factory uses.
 type bootstrapMode int
 
 const (
-	bootstrapModeFull       bootstrapMode = iota // calls factory.NewWorkflow("")
-	bootstrapModeScrapeOnly                      // uses the repo-backed scrape-only constructor
+	bootstrapModeFull bootstrapMode = iota
+	bootstrapModeScrapeOnly
 )
 
-// bootstrapWorkflow runs the shared dependency bootstrap + factory construction
-// preamble used by both Bootstrap (full) and BootstrapScrapeOnly (scrape-only).
-// Returns a bootstrapResult with all WorkflowComponents fields populated from
-// the factory accessors — the cached sub-graph is identical regardless of mode.
 func bootstrapWorkflow(cfg *config.Config, mode bootstrapMode) (*bootstrapResult, error) {
 	deps, err := NewDependencies(cfg)
 	if err != nil {
@@ -561,8 +474,6 @@ func bootstrapWorkflow(cfg *config.Config, mode bootstrapMode) (*bootstrapResult
 	}, nil
 }
 
-// buildBootstrapWorkflow selects the requested mode without taking ownership
-// of deps. The caller closes deps if any workflow construction step fails.
 func buildBootstrapWorkflow(cfg *config.Config, deps *CoreDeps, mode bootstrapMode) (*workflow.WorkflowFactory, workflow.WorkflowInterface, error) {
 	if mode == bootstrapModeScrapeOnly {
 		return workflow.NewScrapeOnlyWorkflowFromRepos(cfg, deps.ScraperRegistry, deps.DB.Repositories())
@@ -575,15 +486,12 @@ func buildBootstrapWorkflow(cfg *config.Config, deps *CoreDeps, mode bootstrapMo
 	return factory, wf, err
 }
 
-// Bootstrap initializes the full dependency stack from a config:
-// CoreDeps (database, scraper registry) → WorkflowComponents (workflow, matcher, scanner).
-// Callers should defer result.Close() to release resources.
+// Bootstrap initializes the full dependency stack from a config: CoreDeps (database, scraper registry) → WorkflowComponents (workflow, matcher, scanner).
 func Bootstrap(cfg *config.Config) (*bootstrapResult, error) {
 	return bootstrapWorkflow(cfg, bootstrapModeFull)
 }
 
 // BootstrapScrapeOnly initializes the dependency stack with a scrape-only workflow.
-// Use this for commands that only need metadata scraping (no organization/downloads).
 func BootstrapScrapeOnly(cfg *config.Config) (*bootstrapResult, error) {
 	return bootstrapWorkflow(cfg, bootstrapModeScrapeOnly)
 }

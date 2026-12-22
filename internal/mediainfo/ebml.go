@@ -96,7 +96,6 @@ func readVintSize(r io.Reader) (int64, int, error) {
 		}
 	}
 
-	// RFC 8794 section 6.2 reserves all-one VINT_DATA for unknown size.
 	if value == (int64(1)<<uint(7*length))-1 {
 		return -1, length, nil
 	}

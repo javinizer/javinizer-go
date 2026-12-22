@@ -21,18 +21,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case sortEventMsg:
-		// Delegate to handler for business logic
 		m.UpdateProgress(msg.Event)
-		// Continue waiting for more sort events
 		if m.taskTracker.eventSub != nil {
 			cmds = append(cmds, waitForSortEvent(m.taskTracker.eventSub))
 		}
 		return m, tea.Batch(cmds...)
 
 	case tickMsg:
-		// Update elapsed time and stats
 		m.UpdateStats(calculateStats(m.taskTracker.tasks))
-		// Schedule next tick
 		cmds = append(cmds, tickCmd())
 		return m, tea.Batch(cmds...)
 
@@ -53,7 +49,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 
 	case rescanMsg:
-		// Update source path and rescan
 		m.SetSourcePath(msg.Path)
 		m.Rescan(msg.Path)
 		return m, nil
@@ -69,14 +64,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Update active view component
-	// Note: Components handle their own updates internally
-	// We don't need to reassign since they're pointers
-
 	return m, tea.Batch(cmds...)
 }
 
-// handleKeyPress handles keyboard input
 func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
@@ -104,7 +94,6 @@ func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 
-	// Global keybindings
 	switch msg.String() {
 	case "ctrl+c", "q":
 		m.quitting = true
@@ -114,12 +103,10 @@ func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 
 	case "?":
-		// Toggle help view
 		m.viewMgr.toggleHelp()
 		return m, nil
 
 	case "1", "b":
-		// 'b' for browser (also works as dismiss for completion banner)
 		m.viewMgr.switchTo(viewBrowser)
 		return m, nil
 
@@ -136,19 +123,16 @@ func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "d":
-		// 'd' to dismiss completion banner (stay on current view)
 		if m.taskTracker.processingComplete.Load() {
 			m.taskTracker.processingComplete.Store(false)
 		}
 		return m, nil
 
 	case "tab":
-		// Cycle through views (browser -> dashboard -> Logs -> Settings -> browser)
 		m.viewMgr.cycle()
 		return m, nil
 	}
 
-	// View-specific keybindings
 	switch m.viewMgr.currentView() {
 	case viewBrowser:
 		return m.handleBrowserKeys(msg)
@@ -166,15 +150,11 @@ func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// handleBrowserKeys handles browser view keybindings.
-// Each case is delegated to a named method; this function acts as a dispatch table.
 func (m *Model) handleBrowserKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	// If editing path, handle text input
 	if m.state.EditingPath {
 		return m.handlePathEditing(msg)
 	}
 
-	// Dispatch table for browser keybindings
 	switch msg.String() {
 	case "m":
 		return m.handleManualSearchOpen()
@@ -205,7 +185,6 @@ func (m *Model) handleBrowserKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handlePathEditing handles key input while the path text input is active.
 func (m *Model) handlePathEditing(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch msg.String() {
@@ -231,14 +210,12 @@ func (m *Model) handlePathEditing(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
-// handleManualSearchOpen opens the manual search modal.
 func (m *Model) handleManualSearchOpen() (tea.Model, tea.Cmd) {
 	m.manualSearch.showing = true
 	m.manualSearch.focusOnInput = true
 	m.manualSearch.input.Focus()
 	m.manualSearch.input.SetValue("")
 
-	// Build stable sorted list of scrapers (cache to prevent reshuffling)
 	m.manualSearch.scraperList = make([]string, 0)
 	m.manualSearch.scraperCheckboxes = make(map[string]bool)
 	if m.eventSub.sortSvc != nil && m.eventSub.sortSvc.Registry() != nil {
@@ -246,7 +223,6 @@ func (m *Model) handleManualSearchOpen() (tea.Model, tea.Cmd) {
 			m.manualSearch.scraperList = append(m.manualSearch.scraperList, name)
 			m.manualSearch.scraperCheckboxes[name] = false
 		}
-		// Sort for stable ordering
 		sort.Strings(m.manualSearch.scraperList)
 	}
 	m.manualSearch.cursor = 0
@@ -272,7 +248,6 @@ func (m *Model) handleDestFolderPicker() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleBrowserCursorUp moves the cursor up in the file browser.
 func (m *Model) handleBrowserCursorUp() (tea.Model, tea.Cmd) {
 	if m.state.Cursor > 0 {
 		m.state.Cursor--
@@ -283,7 +258,6 @@ func (m *Model) handleBrowserCursorUp() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleBrowserCursorDown moves the cursor down in the file browser.
 func (m *Model) handleBrowserCursorDown() (tea.Model, tea.Cmd) {
 	if m.state.Cursor < len(m.browserState.files)-1 {
 		m.state.Cursor++
@@ -294,7 +268,6 @@ func (m *Model) handleBrowserCursorDown() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleToggleCurrentFile toggles selection of the file at the cursor.
 func (m *Model) handleToggleCurrentFile() (tea.Model, tea.Cmd) {
 	if m.state.Cursor < len(m.browserState.files) {
 		m.ToggleFileSelection(m.browserState.files[m.state.Cursor].Path)
@@ -302,7 +275,6 @@ func (m *Model) handleToggleCurrentFile() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleSelectAll selects all files in the browser.
 func (m *Model) handleSelectAll() (tea.Model, tea.Cmd) {
 	m.browserState.selectAll()
 	if m.browser != nil {
@@ -311,7 +283,6 @@ func (m *Model) handleSelectAll() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleDeselectAll deselects all files in the browser.
 func (m *Model) handleDeselectAll() (tea.Model, tea.Cmd) {
 	m.browserState.deselectAll()
 	if m.browser != nil {
@@ -320,7 +291,6 @@ func (m *Model) handleDeselectAll() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleStartProcessing begins processing selected files.
 func (m *Model) handleStartProcessing() (tea.Model, tea.Cmd) {
 	if m.browserState.selectedCount() == 0 {
 		m.AddLog("warn", m.loc("TUILogNoFilesSelected"))
@@ -328,7 +298,6 @@ func (m *Model) handleStartProcessing() (tea.Model, tea.Cmd) {
 		m.AddLog("warn", m.loc("TUILogAlreadyProcessing"))
 	} else {
 		m.AddLog("info", m.loc("TUILogStartingProcessing"))
-		// context.Background() is appropriate: TUI has no request-scoped context.
 		ctx := context.Background()
 		if err := m.StartProcessing(ctx); err != nil {
 			m.AddLog("error", m.loc("TUILogStartProcessingFailed", map[string]any{"Error": err.Error()}))
@@ -337,7 +306,6 @@ func (m *Model) handleStartProcessing() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handlePauseResume toggles pause/resume of processing.
 func (m *Model) handlePauseResume() (tea.Model, tea.Cmd) {
 	if m.taskTracker.isProcessing.Load() {
 		m.state.IsPaused = !m.state.IsPaused
@@ -350,7 +318,6 @@ func (m *Model) handlePauseResume() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleBrowserRefresh rescans the current source path.
 func (m *Model) handleBrowserRefresh() (tea.Model, tea.Cmd) {
 	if m.browserState.sourcePath != "" {
 		m.AddLog("info", m.loc("TUILogRefreshing"))
@@ -361,18 +328,15 @@ func (m *Model) handleBrowserRefresh() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleDashboardKeys handles dashboard view keybindings
 func (m *Model) handleDashboardKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "r":
-		// Refresh/reset stats
 		m.startTime = time.Now()
 	}
 
 	return m, nil
 }
 
-// handleLogsKeys handles logs view keybindings
 func (m *Model) handleLogsKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
@@ -382,22 +346,18 @@ func (m *Model) handleLogsKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.logState.scrollDown()
 
 	case "g":
-		// Go to top
 		m.logState.scrollToTop()
 
 	case "G":
-		// Go to bottom
 		m.logState.scrollToBottom()
 
 	case "a":
-		// Toggle auto-scroll
 		m.logState.toggleAutoScroll()
 	}
 
 	return m, nil
 }
 
-// handleSettingsKeys handles settings view keybindings
 func (m *Model) handleSettingsKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
@@ -420,14 +380,12 @@ func (m *Model) handleSettingsKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.settingsMgr.cursor == settingLanguageRow {
 			return m, m.applyLanguageCycle(1)
 		}
-		// Guard: refuse to enable move mode while link mode is active (issue #36)
 		if m.settingsMgr.cursor == 3 && !m.settingsMgr.snapshot.MoveFiles && !m.canEnableMoveMode() {
 			m.AddLog("warn", m.loc("TUILogMoveModeBlocked"))
 			return m, nil
 		}
 		desc := m.settingsMgr.toggle()
 		m.AddLog("info", desc)
-		// Persist Move Files setting to config when it's toggled (issue #36)
 		if m.settingsMgr.cursor == 3 {
 			m.saveConfig()
 		}
@@ -436,7 +394,6 @@ func (m *Model) handleSettingsKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// reorderWithPriority moves the priority scraper to the front of the list
 func reorderWithPriority(scrapers []string, priority string) []string {
 	result := []string{priority}
 	for _, s := range scrapers {

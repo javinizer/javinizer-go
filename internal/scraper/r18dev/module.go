@@ -45,7 +45,7 @@ func Register(reg scraperutil.ScraperRegistrar) {
 			Enabled:           true,
 			Language:          "en",
 			UserAgent:         config.DefaultUserAgent,
-			Proxy:             &models.ProxyConfig{Enabled: false}, // r18.dev doesn't need a proxy (cd591290)
+			Proxy:             &models.ProxyConfig{Enabled: false},
 		},
 		Priority: 100,
 		Constructor: func(deps scraperutil.ScraperDeps) (models.Scraper, error) {

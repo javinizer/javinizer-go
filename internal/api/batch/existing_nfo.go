@@ -12,7 +12,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-// getExistingNFO godoc
 // @Summary Get existing NFO comparison for a batch result
 // @Description Lazy-load the existing NFO at the source file's directory, parse it, and return per-field differences against the scraped movie. Returns an empty response (no error) when no NFO is found or parsing fails.
 // @Tags web

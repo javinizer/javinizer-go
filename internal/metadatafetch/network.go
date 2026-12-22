@@ -61,7 +61,6 @@ func (c *Client) roundTrip(parent context.Context, target *url.URL) (*http.Respo
 	if err != nil {
 		return nil, nil, err
 	}
-	// Keep a single budget for target DNS, proxy DNS and all candidate connects.
 	connectCtx, cancel := context.WithTimeout(ctx, c.options.Limits.ConnectTimeout)
 	defer cancel()
 	ips, err := c.publicIPs(connectCtx, strings.ToLower(target.Hostname()))
@@ -74,8 +73,6 @@ func (c *Client) roundTrip(parent context.Context, target *url.URL) (*http.Respo
 		if err != nil {
 			return nil, nil, err
 		}
-		// Proxy DNS is independently validated and pinned. A configured proxy
-		// endpoint never makes a private target valid.
 		forward := contextDialer{dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return dialCandidates(ctx, network, c.proxy.Port(), proxyIPs, c.dial)
 		}}
@@ -96,8 +93,6 @@ func (c *Client) roundTrip(parent context.Context, target *url.URL) (*http.Respo
 	}
 	_, port, _ := net.SplitHostPort(address)
 	transport = &http.Transport{
-		// A fresh transport per hop and no keepalives rule out reuse that could
-		// bypass the next hop's complete DNS validation. Proxy=nil ignores env.
 		DisableKeepAlives: true, DisableCompression: true,
 		MaxConnsPerHost: 1, MaxResponseHeaderBytes: c.options.Limits.MaxHeaderBytes,
 		ResponseHeaderTimeout: c.options.Limits.HeaderTimeout,
@@ -115,14 +110,8 @@ func (c *Client) roundTrip(parent context.Context, target *url.URL) (*http.Respo
 	if err != nil {
 		return nil, nil, ErrURL
 	}
-	// Request.Close is required in addition to DisableKeepAlives: Go 1.27
-	// may otherwise drain an early-closed response body in the background even
-	// when the transport will not reuse the connection. Do not trust the peer
-	// to honor the outbound Connection header.
 	req.Close = true
 	req.Header.Set("Accept-Encoding", "identity")
-	// RoundTrip performs no automatic redirect processing, cookie handling,
-	// referer forwarding or retries through another routing mechanism.
 	response, err = transport.RoundTrip(req)
 	if err != nil {
 		return nil, nil, err
@@ -156,9 +145,6 @@ func (c *Client) publicIPs(ctx context.Context, host string) ([]net.IP, error) {
 	}
 	owned := make([]net.IP, 0, len(ips))
 	for _, ip := range ips {
-		// Reuse the shared SSRF policy on literal-only URLs: LookupIP on a
-		// literal never queries DNS. Reject non-unicast and shared-carrier space
-		// additionally, without changing any legacy scraper's network policy.
 		if ip.To16() == nil || !ip.IsGlobalUnicast() || carrierShared(ip) || ssrf.CheckURL("http://"+net.JoinHostPort(ip.String(), "80")) != nil {
 			return nil, ErrTarget
 		}
@@ -173,8 +159,6 @@ func carrierShared(ip net.IP) bool {
 }
 
 func dialCandidates(ctx context.Context, network, port string, ips []net.IP, dial dialer) (net.Conn, error) {
-	// Reuse shared validated literal pinning at the actual direct/SOCKS dial
-	// boundary as well. It receives only a literal, never the original hostname.
 	transport := ssrf.WrapTransportWithSSRFCheck(&http.Transport{DialContext: dial})
 	var lastErr error
 	for i, ip := range ips {
@@ -196,8 +180,6 @@ func dialCandidates(ctx context.Context, network, port string, ips []net.IP, dia
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	// A socket deadline (notably during SOCKS negotiation) can fire just
-	// before the context timer. Preserve its safe timeout category as well.
 	var timeout net.Error
 	if errors.Is(lastErr, context.DeadlineExceeded) || errors.As(lastErr, &timeout) && timeout.Timeout() {
 		return nil, context.DeadlineExceeded
@@ -205,8 +187,6 @@ func dialCandidates(ctx context.Context, network, port string, ips []net.IP, dia
 	return nil, ErrConnect
 }
 
-// contextDialer ensures SOCKS uses the context-aware path, not a goroutine
-// around a legacy Dial which could escape the request's cancellation budget.
 type contextDialer struct{ dial dialer }
 
 func (d contextDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {

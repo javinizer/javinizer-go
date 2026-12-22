@@ -31,7 +31,6 @@ var (
 	stripTagsRegex   = regexp.MustCompile(`(?s)<[^>]*>`)
 )
 
-// scraper implements the DLgetchu scraper.
 type scraper struct {
 	scraperutil.BaseScraper
 }
@@ -131,8 +130,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", ctxErr
 	}
-	// The section pages (/, /gcosin/, /gcosl/) ignore search_keyword and
-	// list new arrivals, so only search_list.php searches.
 	searchURL := fmt.Sprintf("%s/search/search_list.php?search_keyword=%s&action=search", s.BaseURL, url.QueryEscape(id))
 	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, searchURL, "DLgetchu", true)
 	if err != nil || status != http.StatusOK {
@@ -158,7 +155,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	)
 }
 
-// Search scrapes metadata from DLgetchu.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("DLgetchu scraper is disabled")
@@ -185,10 +181,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	return parseDetailPage(doc, html, detailURL, id), nil
 }
 
-// ParseHTML parses a DL.Getchu detail page from a goquery.Document and the
-// original raw HTML string. The raw HTML is needed because some extraction
-// functions use regex on the source string rather than DOM queries.
-// This is the documented parsing seam for testing.
+// ParseHTML parses a DL.Getchu detail page from a goquery.Document and the original raw HTML string.
 func ParseHTML(doc *goquery.Document, html, sourceURL string) *models.ScraperResult {
 	return parseDetailPage(doc, html, sourceURL, "")
 }
@@ -289,9 +282,6 @@ func extractScreenshots(html, base string) []string {
 	return out
 }
 
-// pickSearchResult returns the item ID of the search result that names id,
-// by its item ID or by an ID in its title. Only the 検索結果 box is read: the
-// page also links rankings and pickups for other titles.
 func pickSearchResult(doc *goquery.Document, id string) (string, bool) {
 	picker := scraperutil.NewMovieIDPicker(id)
 	doc.Find("td.waku_title_pro").FilterFunction(func(_ int, title *goquery.Selection) bool {

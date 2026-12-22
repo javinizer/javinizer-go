@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 )
 
-// Snapshot owns immutable evidence and lookup indexes. Accessors return copies.
+// Snapshot owns immutable evidence and lookup indexes.
 type Snapshot struct {
 	records      []Evidence
 	byKey        map[string]int
@@ -80,7 +80,6 @@ func (s *Snapshot) Lookup(namespace, value string) (LookupResult, error) {
 var ErrBusy = errors.New("cache snapshot replacement is busy")
 
 // Store publishes fully constructed immutable snapshots with one admitted writer.
-// Its zero value is empty and ready for use; old snapshots remain valid after refresh.
 type Store struct {
 	writer  sync.Mutex
 	current atomic.Pointer[Snapshot]
@@ -89,8 +88,7 @@ type Store struct {
 // Current returns the immutable snapshot, or nil before the first publication.
 func (s *Store) Current() *Snapshot { return s.current.Load() }
 
-// Replace validates all input before one atomic publication. Failure retains the old
-// snapshot; after publication it returns success even if cancellation follows.
+// Replace validates all input before one atomic publication.
 func (s *Store) Replace(ctx context.Context, input io.Reader, limits Limits) (*Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -115,15 +113,12 @@ func (s *Store) publish(ctx context.Context, snapshot *Snapshot) (*Snapshot, err
 }
 
 // UniqueLookupResult avoids materializing an unbounded list of competing claims.
-// Ambiguous results deliberately contain no candidate, including identical metadata.
 type UniqueLookupResult struct {
 	Candidate *Evidence
 	Ambiguous bool
 }
 
-// ExternalIDLookupKey carries a checked, exact external claim for a snapshot
-// lookup. It is not evidence that the claim is true or belongs to a local actor.
-// The zero value matches no record.
+// ExternalIDLookupKey carries a checked, exact external claim for a snapshot lookup.
 type ExternalIDLookupKey struct{ claim ExternalID }
 
 // NewExternalIDLookupKey checks claim syntax without accessing any snapshot.
@@ -134,8 +129,7 @@ func NewExternalIDLookupKey(namespace, value string) (ExternalIDLookupKey, error
 	return ExternalIDLookupKey{claim: ExternalID{namespace, value}}, nil
 }
 
-// LookupUniqueKey applies ambiguity and ownership rules to a previously
-// checked claim. Callers that already checked input need not validate it again.
+// LookupUniqueKey applies ambiguity and ownership rules to a previously checked claim.
 func (s *Snapshot) LookupUniqueKey(key ExternalIDLookupKey) UniqueLookupResult {
 	return s.lookupUnique(key.claim)
 }

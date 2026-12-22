@@ -1,18 +1,4 @@
-// Package scraperutil provides the scraper registry infrastructure and module system used
-// by both individual scraper plugin implementations and the scrape engine.
-//
-// The ScraperRegistry (defined in scraper_registry.go) is the central type — it holds both
-// constructor registrations (populated by plugins at init time) and initialized scraper
-// instances (populated at startup). It is the single source of truth for which scrapers
-// exist, their priorities, defaults, and runtime instances.
-//
-// Scraper plugins (in scraper/) self-register via the module pattern (module.go) during init().
-// The scrape engine (in scrape/) queries the registry at runtime to discover available scrapers.
-//
-// Key types:
-//   - ScraperRegistry — dual-purpose registry (registrations + instances) with thread-safe access
-//   - ScraperRegistration — metadata for one scraper: constructor, defaults, priority, name
-//   - ScraperModule — interface for scraper plugin packages to implement
+// Package scraperutil provides the scraper registry infrastructure and module system used by both individual scraper plugin implementations and the scrape engine.
 package scraperutil
 
 import (
@@ -44,12 +30,9 @@ var (
 )
 
 // ScraperDeps holds typed dependencies for scraper construction.
-// Passed to ScraperConstructor instead of separate any-typed parameters.
 type ScraperDeps struct {
-	Settings    models.ScraperSettings
-	GlobalProxy *models.ProxyConfig
-	// DownloadProxy is the global download proxy, set only when it routes
-	// every download; scrapers that check media URLs use it.
+	Settings             models.ScraperSettings
+	GlobalProxy          *models.ProxyConfig
 	DownloadProxy        *models.ProxyConfig
 	FlareSolverr         models.FlareSolverrConfig
 	ContentIDRepo        models.ContentIDMappingRepositoryInterface
@@ -57,8 +40,7 @@ type ScraperDeps struct {
 	R18DevDumpStrategy   string
 	R18DevDumpMaxAgeDays int
 	RequiredFields       []string
-	// ActressLookup reads stored actresses; nil when no database is open.
-	ActressLookup models.ActressDMMIDLookup
+	ActressLookup        models.ActressDMMIDLookup
 
 	ScrapeActress bool
 	Browser       models.BrowserConfig
@@ -76,28 +58,10 @@ type ScraperRegistration struct {
 	Priority    int
 	Options     []models.ScraperOption
 
-	// ValidateFn performs scraper-specific validation on the settings.
-	// The framework calls ScraperSettings.Validate(name) as a base check first,
-	// so ValidateFn closures do NOT need to call ss.Validate(name) themselves.
 	ValidateFn func(*models.ScraperSettings) error
 }
 
-// ScraperRegistry is the central registry for scraper registration metadata and
-// runtime instances. It is the single source of truth for which scrapers exist,
-// their priorities, defaults, and runtime instances.
-//
-// It provides two logical method groups:
-//   - Registration/Catalog: Get, GetAll, Names, Priorities, IsRegistered, GetOptions,
-//     GetScraperConstructor, GetScraperConstructors, GetAllDefaults, GetDefaults, GetValidateFn
-//   - Instance queries: GetInstance, GetAllInstances, GetEnabledInstances,
-//     GetInstancesByPriority, GetInstancesByPriorityForInput
-//
-// Per Go convention, callers that need a narrow surface should define their own
-// interface at the call site rather than depending on the full ScraperRegistry.
-//
-// Internally it composes two sub-structs:
-//   - catalog: write-once registration metadata (populated by plugins at init time)
-//   - store: runtime scraper instances (populated at startup)
+// ScraperRegistry is the central registry for scraper registration metadata and runtime instances.
 type ScraperRegistry struct {
 	catalog   *registrationCatalog
 	store     *instanceStore
@@ -114,8 +78,6 @@ func NewScraperRegistry() *ScraperRegistry {
 	}
 }
 
-// --- Registration concern (delegates to catalog) ---
-
 // Register adds a scraper registration to the registry.
 func (r *ScraperRegistry) Register(reg ScraperRegistration) {
 	r.catalog.Register(reg)
@@ -127,7 +89,6 @@ func (r *ScraperRegistry) Get(name string) (ScraperRegistration, bool) {
 }
 
 // GetAll returns a copy of the registry map.
-// Options and Defaults are cloned to prevent mutations from affecting the original.
 func (r *ScraperRegistry) GetAll() map[string]ScraperRegistration {
 	return r.catalog.GetAll()
 }
@@ -162,52 +123,37 @@ func (r *ScraperRegistry) GetScraperConstructor(name string) (ScraperConstructor
 	return r.catalog.GetScraperConstructor(name)
 }
 
-// --- Instance concern (delegates to store) ---
-
 // RegisterInstance adds a scraper instance to the registry.
-// Passing nil is a safe no-op.
 func (r *ScraperRegistry) RegisterInstance(scraper models.Scraper) {
 	r.store.RegisterInstance(scraper)
 }
 
 // GetInstance retrieves a scraper instance by name.
-// Returns (nil, false) if the name is not found.
 func (r *ScraperRegistry) GetInstance(name string) (models.Scraper, bool) {
 	return r.store.GetInstance(name)
 }
 
-// GetAllInstances returns all registered scraper instances in sorted key order
-// for deterministic iteration. Nil entries are skipped.
+// GetAllInstances returns all registered scraper instances in sorted key order for deterministic iteration.
 func (r *ScraperRegistry) GetAllInstances() []models.Scraper {
 	return r.store.GetAllInstances()
 }
 
-// GetEnabledInstances returns all enabled scraper instances in sorted key order
-// for deterministic iteration.
+// GetEnabledInstances returns all enabled scraper instances in sorted key order for deterministic iteration.
 func (r *ScraperRegistry) GetEnabledInstances() []models.Scraper {
 	return r.store.GetEnabledInstances()
 }
 
 // GetInstancesByPriority returns enabled scraper instances in the specified priority order.
-// If the priority list is empty or nil, returns all enabled instances in sorted key order.
-// Only returns instances that are both in the priority list AND enabled.
 func (r *ScraperRegistry) GetInstancesByPriority(priority []string) []models.Scraper {
 	return r.store.GetInstancesByPriority(priority)
 }
 
-// GetInstancesByPriorityForInput returns enabled instances in priority order, but moves
-// instances with matching query resolvers to the front for the provided input.
-//
-// If no instance resolver matches, the original GetInstancesByPriority ordering is
-// returned unchanged.
+// GetInstancesByPriorityForInput returns enabled instances in priority order, but moves instances with matching query resolvers to the front for the provided input.
 func (r *ScraperRegistry) GetInstancesByPriorityForInput(priority []string, input string) []models.Scraper {
 	return r.store.GetInstancesByPriorityForInput(priority, input)
 }
 
-// --- Config concern (operates on catalog directly) ---
-
 // GetAllDefaults returns a map of default scraper settings from this registry.
-// Values are models.ScraperSettings (satisfying models.ScraperConfigResolverInterface).
 func (r *ScraperRegistry) GetAllDefaults() map[string]models.ScraperSettings {
 	result := make(map[string]models.ScraperSettings)
 	for name, reg := range r.catalog.GetAll() {
@@ -217,7 +163,6 @@ func (r *ScraperRegistry) GetAllDefaults() map[string]models.ScraperSettings {
 }
 
 // GetValidateFn returns a scraper-specific validation function for the named scraper.
-// Returns nil if no ValidateFn is registered for the scraper.
 func (r *ScraperRegistry) GetValidateFn(name string) func(*models.ScraperSettings) error {
 	reg, ok := r.catalog.Get(name)
 	if !ok {
@@ -238,20 +183,7 @@ func (r *ScraperRegistry) GetDefaults() map[string]DefaultSettings {
 	return result
 }
 
-// --- Facade-level methods ---
-
 // InitInstances populates the instances map from the registration metadata.
-// Iterates over registered scrapers (constructor metadata), calls each constructor
-// with the corresponding ScraperDeps, and stores the resulting Scraper instances.
-//
-// Lock ordering: catalog before store. InitInstances acquires catalog first
-// (via GetAll), then store (via RegisterInstance). Never acquire in reverse order.
-//
-// depsMap maps scraper name to its typed dependencies. It must not be nil.
-//
-// InitInstances must be called before any concurrent registry access.
-// It populates the instances map from the registration metadata and is
-// safe only during single-threaded bootstrap.
 func (r *ScraperRegistry) InitInstances(depsMap map[string]ScraperDeps) error {
 	if depsMap == nil {
 		return fmt.Errorf("depsMap cannot be nil")
@@ -283,10 +215,7 @@ func (r *ScraperRegistry) InitInstances(depsMap map[string]ScraperDeps) error {
 	return nil
 }
 
-// CollectDownloadProxyResolvers collects scrapers from the registry that implement
-// the DownloadProxyResolver interface, ordered by scraper priority.
-// Uses type assertion to find resolvers — scrapers that don't implement
-// DownloadProxyResolver are skipped.
+// CollectDownloadProxyResolvers collects scrapers from the registry that implement the DownloadProxyResolver interface, ordered by scraper priority.
 func (r *ScraperRegistry) CollectDownloadProxyResolvers(priority []string) []models.DownloadProxyResolver {
 	if r == nil {
 		return nil
@@ -294,8 +223,6 @@ func (r *ScraperRegistry) CollectDownloadProxyResolvers(priority []string) []mod
 
 	resolvers := make([]models.DownloadProxyResolver, 0)
 	seen := make(map[string]struct{})
-	// Successful instance lookups cannot return a nil interface: the store
-	// rejects nil interfaces before registration.
 	add := func(scraper models.Scraper) {
 		name := scraper.Name()
 		if _, ok := seen[name]; ok {
@@ -316,7 +243,6 @@ func (r *ScraperRegistry) CollectDownloadProxyResolvers(priority []string) []mod
 	}
 
 	remaining := make([]string, 0)
-	// GetAllInstances already excludes nil interfaces.
 	for _, scraper := range r.GetAllInstances() {
 		if _, ok := seen[scraper.Name()]; ok {
 			continue
@@ -334,8 +260,7 @@ func (r *ScraperRegistry) CollectDownloadProxyResolvers(priority []string) []mod
 	return resolvers
 }
 
-// Close releases all scraper resources exactly once. Call only after consumers
-// have stopped; snapshots may retain scraper instances outside the registry.
+// Close releases all scraper resources exactly once.
 func (r *ScraperRegistry) Close() error {
 	if r == nil {
 		return nil

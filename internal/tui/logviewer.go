@@ -9,10 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
-// logViewer component — stateless renderer for data. Log entries and scroll state
-// are owned by Model and pushed via SetLogs before each render.
 type logViewer struct {
-	// Render snapshot — set by Model before each View call.
 	logs       []logEntry
 	scroll     int
 	autoScroll bool
@@ -41,8 +38,6 @@ func (l *logViewer) loc(id string, template ...map[string]any) string {
 	return l.localizer.Localize(id, template...)
 }
 
-// SetLogs replaces the log data snapshot used for rendering.
-// The Model owns the canonical log state and pushes it before each View call.
 func (l *logViewer) SetLogs(logs []logEntry, scroll int, autoScroll bool) {
 	l.logs = logs
 	l.scroll = scroll
@@ -64,7 +59,6 @@ func (l *logViewer) View() string {
 		return view + dimmed(l.loc("TUILogsEmpty"))
 	}
 
-	// Show logs around scroll position
 	start := l.scroll - l.height + 4
 	if start < 0 {
 		start = 0
@@ -94,8 +88,6 @@ func (l *logViewer) View() string {
 
 		level := levelStyle.Render(fmt.Sprintf("[%-5s]", log.Level))
 
-		// Wrap long messages to fit width
-		// Account for timestamp (8) + level (7) + spacing (2) = 17 chars
 		maxMessageWidth := l.width - 17
 		if maxMessageWidth < 40 {
 			maxMessageWidth = 40
@@ -103,7 +95,6 @@ func (l *logViewer) View() string {
 
 		message := log.Message
 		if len(message) > maxMessageWidth {
-			// Word wrap the message
 			words := strings.Fields(message)
 			var lines []string
 			currentLine := ""
@@ -126,10 +117,8 @@ func (l *logViewer) View() string {
 				lines = append(lines, currentLine)
 			}
 
-			// Render first line with timestamp and level
 			if len(lines) > 0 {
 				view += fmt.Sprintf("%s %s %s\n", dimmed(timestamp), level, lines[0])
-				// Continuation lines with indentation
 				for j := 1; j < len(lines); j++ {
 					view += fmt.Sprintf("%s %s %s\n", strings.Repeat(" ", 8), strings.Repeat(" ", 7), lines[j])
 				}

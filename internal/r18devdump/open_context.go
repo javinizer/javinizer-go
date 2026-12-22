@@ -6,10 +6,7 @@ import (
 	"fmt"
 )
 
-// OpenContext opens a read-only dump sidecar and uses ctx for its initial
-// readiness check. Cancellation is cooperative with the database driver; it
-// cannot interrupt a filesystem operation that does not honor context.
-// Once opened, the Store remains usable until Close, independently of ctx.
+// OpenContext opens a read-only dump sidecar and uses ctx for its initial readiness check.
 func OpenContext(ctx context.Context, path string) (*Store, error) {
 	return openContextWithOpenDB(ctx, path, sql.Open)
 }
@@ -22,7 +19,6 @@ func openContextWithOpenDB(ctx context.Context, path string, openDB func(string,
 	}
 	err = db.PingContext(ctx)
 	if err == nil {
-		// Some drivers return success even if cancellation happened during open.
 		err = ctx.Err()
 	}
 	if err != nil {

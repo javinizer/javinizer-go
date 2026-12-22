@@ -1,17 +1,4 @@
 // Package updater implements bundle-level self-upgrade for desktop builds.
-//
-// Unlike internal/update (which swaps the CLI binary in place), this package
-// swaps the whole native bundle (.app / .exe / .AppImage) and relaunches the
-// app. It is a leaf package: it imports internal/update (for the reusable
-// download/checksum/checker primitives) and internal/system, but NEVER
-// internal/desktop — the desktop app injects a platform Swapper + a
-// Relauncher so this package stays cycle-free and testable in normal CI.
-//
-// The Engine is generic (OS-agnostic); platform specifics live behind the
-// Swapper interface, implemented per-OS in swap_darwin.go / swap_windows.go /
-// swap_linux.go (build-tagged). The OS selection happens in internal/desktop
-// (//go:build desktop), which constructs the right Swapper and injects it via
-// NewEngine.
 package updater
 
 import (
@@ -30,15 +17,10 @@ import (
 	"github.com/javinizer/javinizer-go/internal/update"
 )
 
-// State is the lifecycle state of a bundle upgrade. The API surfaces this via
-// GET /api/v1/desktop/upgrade/status so the UI can show progress during the
-// (synchronous) download/verify/stage phase. Once SwapAndRelaunch fires, the
-// process is about to exit and the new app window opens fresh — there is no
-// long-poll across the restart.
+// State is the lifecycle state of a bundle upgrade.
 type State string
 
-// State values track the upgrade state machine, from idle through a
-// completed swap or a terminal failure.
+// State values track the upgrade state machine, from idle through a completed swap or a terminal failure.
 const (
 	StateIdle        State = "idle"
 	StateDownloading State = "downloading"
@@ -56,20 +38,7 @@ type Status struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// Swapper abstracts the per-OS bundle swap. Each platform implements it in a
-// build-tagged file (swap_<os>.go); the Engine is OS-agnostic and drives it
-// through these four steps.
-//
-//   - Target:     resolve the on-disk bundle path to replace
-//     (.app walk-up on macOS, APPIMAGE env on Linux, os.Executable on Windows).
-//   - CanSwap:    permission check (write access on the target's parent dir).
-//   - Stage:      transform the downloaded asset into final bundle form at a
-//     path adjacent to the target on the SAME filesystem (unzip
-//     the .app on macOS; pass-through on Windows/Linux).
-//   - SwapAndRelaunch: spawn a DETACHED helper process that (1) waits for the
-//     current process to exit, (2) swaps staged -> target, (3)
-//     relaunches the new bundle, (4) exits. Returns immediately
-//     after spawning; the helper runs independently.
+// Swapper abstracts the per-OS bundle swap.
 type Swapper interface {
 	Target() (string, error)
 	CanSwap() error
@@ -77,33 +46,14 @@ type Swapper interface {
 	SwapAndRelaunch(ctx context.Context, stagedPath string, oldPID int) error
 }
 
-// BundleUpdater is the seam the API layer (internal/api/desktop) and the
-// desktop app (internal/desktop) use to drive a bundle self-upgrade without
-// importing internal/updater's concrete Engine (which would pull the download
-// machinery into the API layer). The concrete *Engine satisfies this.
-//
-// It is defined here (a leaf package) so internal/commandutil can hold a field
-// of this type and internal/api/desktop can consume it — both without an
-// import cycle. internal/desktop constructs the *Engine and injects it via
-// CoreDeps.SetBundleUpdater at StartServer.
+// BundleUpdater is the seam the API layer (internal/api/desktop) and the desktop app (internal/desktop) use to drive a bundle self-upgrade without importing internal/updater's concrete Engine (which would pull the download machinery into the API layer).
 type BundleUpdater interface {
-	// Upgrade checks for, downloads, verifies, stages, and spawns the swap
-	// helper for the latest desktop bundle. Returns once the helper is
-	// spawned (StateRelaunching); the caller must then Relaunch.
 	Upgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResult, error)
-	// Status returns a snapshot of the current upgrade state (thread-safe).
 	Status() Status
-	// Relaunch shuts the app down so the detached swap helper can complete.
-	// The API handler calls this AFTER writing its HTTP response.
 	Relaunch(ctx context.Context) error
 }
 
-// Relauncher shuts down the running app so the detached helper can complete
-// the swap. In the desktop build this calls runtime.Quit on the captured
-// Wails ctx (internal/desktop wires it). The Engine does not call it
-// directly; the API handler calls Relaunch after writing its HTTP response
-// and after the Engine's Upgrade has spawned the helper, so the response
-// flushes before the window closes.
+// Relauncher shuts down the running app so the detached helper can complete the swap.
 type Relauncher interface {
 	Relaunch(ctx context.Context) error
 }
@@ -111,8 +61,7 @@ type Relauncher interface {
 // Option configures an Engine at construction.
 type Option func(*Engine)
 
-// WithChecker injects a release checker (tests pass a stub; production uses
-// update.NewChecker).
+// WithChecker injects a release checker (tests pass a stub; production uses update.NewChecker).
 func WithChecker(c update.Checker) Option {
 	return func(e *Engine) { e.checker = c }
 }
@@ -127,39 +76,25 @@ func WithDownloadBase(url string) Option {
 	return func(e *Engine) { e.downloadBase = url }
 }
 
-// WithRelauncher injects the app-shutdown hook (the desktop build's Wails
-// Quit wrapper). If nil, Upgrade still performs download+verify+stage+spawn
-// but the caller must arrange shutdown itself.
+// WithRelauncher injects the app-shutdown hook (the desktop build's Wails Quit wrapper).
 func WithRelauncher(r Relauncher) Option {
 	return func(e *Engine) { e.relauncher = r }
 }
 
 var (
-	// syncTempFile flushes the downloaded temp file. It is a package-level
-	// seam so tests can inject a Sync failure to cover the engine's flush
-	// error branch without a custom filesystem (real host fs does not fail
-	// fsync under CI conditions). The default is (*os.File).Sync.
 	syncTempFile = func(f *os.File) error { return f.Sync() }
 
-	// closeTempFile closes the downloaded temp file. It is a package-level
-	// seam so tests can inject a Close failure to cover the engine's close
-	// error branch. The default is (*os.File).Close.
 	closeTempFile = func(f *os.File) error { return f.Close() }
 )
 
 const (
-	// defaultDownloadBase is the host serving release assets (github.com). The
-	// API base (api.github.com) lives inside the checker.
 	defaultDownloadBase = "https://github.com"
 	defaultRepo         = "javinizer/javinizer-go"
-	// maxBundleSize caps a downloaded bundle (the macOS universal zip is the
-	// largest at ~40-60MB; leave headroom).
-	maxBundleSize    = 512 * 1024 * 1024 // 512MB
-	maxChecksumsSize = 1 * 1024 * 1024   // 1MB
+	maxBundleSize       = 512 * 1024 * 1024
+	maxChecksumsSize    = 1 * 1024 * 1024
 )
 
-// Engine orchestrates a desktop bundle upgrade. It is safe for concurrent
-// Status reads; Upgrade is serialized via mu (only one upgrade at a time).
+// Engine orchestrates a desktop bundle upgrade.
 type Engine struct {
 	swapper      Swapper
 	relauncher   Relauncher
@@ -168,18 +103,12 @@ type Engine struct {
 	downloadBase string
 	current      string
 
-	// mu serializes Upgrade runs (only one upgrade at a time).
-	mu sync.Mutex
-	// statusMu guards the status snapshot so GET /status can read progress
-	// concurrently while an Upgrade is mid-flight (Upgrade holds mu but NOT
-	// statusMu except for the brief setState/fail writes).
+	mu       sync.Mutex
 	statusMu sync.RWMutex
 	status   Status
 }
 
-// NewEngine constructs an Engine over the given Swapper. The current version
-// is the running build's version.Short(). Pass Options to inject a checker,
-// HTTP client, download base, and/or relauncher.
+// NewEngine constructs an Engine over the given Swapper.
 func NewEngine(s Swapper, currentVersion string, opts ...Option) *Engine {
 	e := &Engine{
 		swapper:      s,
@@ -197,10 +126,7 @@ func NewEngine(s Swapper, currentVersion string, opts ...Option) *Engine {
 	return e
 }
 
-// Status returns a snapshot of the current upgrade state (thread-safe). Safe
-// to call concurrently with Upgrade — it takes only the read lock, so a
-// GET /upgrade/status poll reports live progress instead of blocking until
-// the upgrade finishes.
+// Status returns a snapshot of the current upgrade state (thread-safe).
 func (e *Engine) Status() Status {
 	e.statusMu.RLock()
 	defer e.statusMu.RUnlock()
@@ -216,8 +142,7 @@ type UpgradeOptions struct {
 	PreRelease bool
 }
 
-// UpgradeResult is the outcome of a successful Upgrade (the swap helper has
-// been spawned; the caller should now shut the app down via Relaunch).
+// UpgradeResult is the outcome of a successful Upgrade (the swap helper has been spawned; the caller should now shut the app down via Relaunch).
 type UpgradeResult struct {
 	CurrentVersion string
 	LatestVersion  string
@@ -226,14 +151,7 @@ type UpgradeResult struct {
 	UpToDate       bool
 }
 
-// Upgrade checks for, downloads, verifies, and stages the latest desktop
-// bundle, then spawns the detached swap+relaunch helper. It returns once the
-// helper is spawned (StateRelaunching); the caller MUST then shut down the app
-// so the helper can complete the file swap (the running bundle is locked on
-// Windows and holds the FUSE mount on Linux).
-//
-// Errors at any step set StateFailed and return. A concurrent Upgrade call
-// returns ErrAlreadyInProgress without touching state.
+// Upgrade checks for, downloads, verifies, and stages the latest desktop bundle, then spawns the detached swap+relaunch helper.
 func (e *Engine) Upgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResult, error) {
 	if err := e.begin(); err != nil {
 		return nil, err
@@ -366,8 +284,6 @@ func (e *Engine) Upgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResu
 }
 
 // Relaunch shuts the app down so the detached helper can complete the swap.
-// The API handler calls this AFTER writing its HTTP response. No-op if no
-// Relauncher was injected.
 func (e *Engine) Relaunch(ctx context.Context) error {
 	if e.relauncher == nil {
 		return nil
@@ -375,7 +291,6 @@ func (e *Engine) Relaunch(ctx context.Context) error {
 	return e.relauncher.Relaunch(ctx)
 }
 
-// begin acquires the upgrade lock. Returns ErrAlreadyInProgress if busy.
 func (e *Engine) begin() error {
 	e.mu.Lock()
 	if e.Status().State != StateIdle && e.Status().State != StateFailed {
@@ -386,20 +301,15 @@ func (e *Engine) begin() error {
 	return nil
 }
 
-// setState updates the status under the status lock (Upgrade holds the
-// serialization mu, but statusMu is only held briefly here so /status reads
-// are not blocked for the upgrade's duration).
 func (e *Engine) setState(s State, version string) {
 	e.setStatus(Status{State: s, Version: version})
 }
 
-// fail records a failure state under the status lock.
 func (e *Engine) fail(msg string) {
 	logging.Errorf("updater: %s", msg)
 	e.setStatus(Status{State: StateFailed, Error: msg})
 }
 
-// setStatus is the single writer for the status snapshot.
 func (e *Engine) setStatus(s Status) {
 	e.statusMu.Lock()
 	e.status = s

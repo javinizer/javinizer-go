@@ -1,5 +1,4 @@
-// Package offline defines the finite resource contract shared by offline cache
-// provisioning and its runtime readers. It does not fetch or mutate a database.
+// Package offline defines the finite resource contract shared by offline cache provisioning and its runtime readers.
 package offline
 
 import (
@@ -12,15 +11,12 @@ import (
 )
 
 // Limits bounds source conversion, immutable artifacts and publication storage.
-// Source.Output and Store.Artifact deliberately use the same format budgets.
-// Callers also need bounded concurrent work and retained-snapshot counts.
 type Limits struct {
 	Store  artifactstore.Limits
 	Source r18dump.Limits
 }
 
 // DefaultLimits returns owned finite budgets, not mutable global configuration.
-// These are capacity limits, not a claim that the supplied source is complete.
 func DefaultLimits() Limits {
 	artifact := actresscache.Limits{
 		MaxBytes: 32 << 20, MaxRecordBytes: 16 << 10, MaxRecords: 100_000,
@@ -42,8 +38,7 @@ func DefaultLimits() Limits {
 	}
 }
 
-// LoadView opens the artifact store at directory with DefaultLimits().Store,
-// loads the current validated snapshot view, and closes the store handle.
+// LoadView opens the artifact store at directory with DefaultLimits().Store, loads the current validated snapshot view, and closes the store handle.
 func LoadView(ctx context.Context, directory string) (artifactstore.View, error) {
 	store, err := artifactstore.Open(directory, DefaultLimits().Store)
 	if err != nil {
@@ -53,9 +48,7 @@ func LoadView(ctx context.Context, directory string) (artifactstore.View, error)
 	return store.Load(ctx)
 }
 
-// PresentationURL sanitizes a raw provenance URL for safe display, allowing
-// only http/https URLs with a hostname and stripping credentials, query, and
-// fragment components.
+// PresentationURL sanitizes a raw provenance URL for safe display, allowing only http/https URLs with a hostname and stripping credentials, query, and fragment components.
 func PresentationURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {

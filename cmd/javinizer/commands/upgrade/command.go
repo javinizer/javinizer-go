@@ -12,22 +12,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// runUpgrade is the upgrade implementation. It is a package-level variable so
-// tests can swap it for a stub, covering the command's RunE branches without
-// touching the network. Production calls the real update.Upgrade.
 var runUpgrade = update.Upgrade
 
-// SetRunUpgrade swaps the upgrade implementation and returns the previous one,
-// so callers can restore it with `defer restore := SetRunUpgrade(stub); defer SetRunUpgrade(restore)`.
-// Intended for tests; production code should not call it.
+// SetRunUpgrade swaps the upgrade implementation and returns the previous one, so callers can restore it with `defer restore := SetRunUpgrade(stub); defer SetRunUpgrade(restore)`.
 func SetRunUpgrade(fn func(context.Context, update.UpgradeOptions) (*update.UpgradeResult, error)) func(context.Context, update.UpgradeOptions) (*update.UpgradeResult, error) {
 	prev := runUpgrade
 	runUpgrade = fn
 	return prev
 }
 
-// NewCommand creates the upgrade subcommand that self-updates the javinizer
-// binary to the latest GitHub release.
+// NewCommand creates the upgrade subcommand that self-updates the javinizer binary to the latest GitHub release.
 func NewCommand() *cobra.Command {
 	var check bool
 	var force bool
@@ -57,11 +51,7 @@ metadata for your existing files. They are different commands.`,
 				Force:          force,
 				PreRelease:     prerelease,
 				Out:            cmd.OutOrStdout(),
-				// Detect once at the command layer (where internal/desktop is
-				// reachable without the import cycle the update library would
-				// hit) so Upgrade() can hand off docker/desktop builds instead of
-				// attempting a self-swap that would silently fail.
-				Environment: system.DetectEnvironment(afero.NewOsFs(), desktop.IsDesktopBuild()),
+				Environment:    system.DetectEnvironment(afero.NewOsFs(), desktop.IsDesktopBuild()),
 			})
 			if err != nil {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Upgrade failed: %v\n", err)

@@ -28,7 +28,6 @@ func writeActressMergeError(c *gin.Context, err error) {
 	}
 }
 
-// previewActressMerge handles POST /api/v1/actresses/merge/preview.
 // @Summary Preview actress merge
 // @Description Build a merge preview and field conflict set for target/source actress IDs.
 // @Tags actress
@@ -77,7 +76,6 @@ func previewActressMerge(deps ActressDeps) gin.HandlerFunc {
 	}
 }
 
-// mergeActresses handles POST /api/v1/actresses/merge.
 // @Summary Merge duplicated actresses
 // @Description Merge a source actress into a target actress with field-level target/source resolutions.
 // @Tags actress

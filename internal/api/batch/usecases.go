@@ -28,7 +28,6 @@ type ListJobsOutput struct {
 }
 
 // ListJobsUseCase retrieves a paginated list of batch jobs with operation counts.
-// It handles pagination, batch-fetching of operation/revert counts, and response assembly.
 func ListJobsUseCase(ctx context.Context, deps *core.APIDeps, input ListJobsInput) (*ListJobsOutput, error) {
 	jobs, err := deps.GetJobRepo().List(ctx)
 	if err != nil {
@@ -37,8 +36,6 @@ func ListJobsUseCase(ctx context.Context, deps *core.APIDeps, input ListJobsInpu
 
 	total := len(jobs)
 
-	// Apply pagination — normalize Offset/Limit to non-negative values before
-	// indexing to avoid panics on bad input, then clamp the upper bound to total.
 	if input.Offset < 0 {
 		input.Offset = 0
 	}
@@ -56,7 +53,6 @@ func ListJobsUseCase(ctx context.Context, deps *core.APIDeps, input ListJobsInpu
 	}
 	pagedJobs := jobs[input.Offset:end]
 
-	// Batch-fetch operation counts for paged jobs — avoids N+1 queries.
 	jobIDs := make([]string, 0, len(pagedJobs))
 	for _, job := range pagedJobs {
 		jobIDs = append(jobIDs, job.ID)
@@ -115,15 +111,6 @@ func ListJobsUseCase(ctx context.Context, deps *core.APIDeps, input ListJobsInpu
 	}
 
 	for _, job := range pagedJobs {
-		// Parse persisted results inline so the /jobs list view can render
-		// thumbnail previews from r.movie.poster_url / cropped_poster_url
-		// without an extra GET /batch/{id} round trip per job. This restores
-		// the behavior of main's listBatchJobs, which unmarshaled job.Results
-		// into BatchFileResult (including movie+poster data) on every list call.
-		// The previous refactor deferred this to GET /batch/{id}?include_data=true,
-		// which broke /jobs page thumbnails (frontend getFirstPoster reads
-		// job.results inline). parseAndConvertJobResults also handles the legacy
-		// "data" JSON field via jobpersist.ParseResultsJSON.
 		results := parseAndConvertJobResults(&job, deps.GetFs())
 		persisted, decodeErrs := jobpersist.Decode(&job)
 		for _, decodeErr := range decodeErrs {
@@ -149,10 +136,10 @@ func ListJobsUseCase(ctx context.Context, deps *core.APIDeps, input ListJobsInpu
 			OperationCount:        opCounts[job.ID],
 			RevertedCount:         revertedCounts[job.ID],
 			NoopCount:             noopCounts[job.ID],
-			Excluded:              nil, // Deferred — use GET /batch/{id} for excluded details
+			Excluded:              nil,
 			Progress:              job.Progress,
 			Destination:           job.Destination,
-			Files:                 nil, // Deferred — file paths fall back to Object.keys(results) on the client
+			Files:                 nil,
 			Results:               results,
 			StartedAt:             contracts.FormatTime(job.StartedAt),
 			CompletedAt:           contracts.FormatTimePtr(job.CompletedAt),
@@ -192,10 +179,6 @@ type StartScrapeInput struct {
 	validatedSnapshot   *core.RuntimeSnapshot
 }
 
-// launchJobScrape starts the scrape phase and logs a launch failure. The
-// error arm is unreachable from StartScrapeUseCase's launch context (fresh
-// Pending job, factory-built workflow), so it lives behind a helper that
-// tests can call with a job in the wrong state.
 func launchJobScrape(pc worker.PhaseController, ctx context.Context, files []string, cfg worker.ScrapePhaseConfig) error {
 	err := pc.StartScrape(ctx, files, cfg)
 	if err != nil {
@@ -209,10 +192,6 @@ type StartScrapeOutput struct {
 	JobID string
 }
 
-// offlineEvidenceScrapeAdmissionErr checks the authoritative server lifetime,
-// not just its descendants: root cancellation closes Done before propagating to
-// child contexts, and the request link uses an asynchronous AfterFunc callback.
-// Default-off callers retain the legacy lifecycle and cancellation behavior.
 func offlineEvidenceScrapeAdmissionErr(rt *core.APIRuntime, requested bool, contexts ...context.Context) error {
 	if !requested {
 		return nil
@@ -228,8 +207,7 @@ func offlineEvidenceScrapeAdmissionErr(rt *core.APIRuntime, requested bool, cont
 	return nil
 }
 
-// StartScrapeUseCase discovers sibling files, resolves seam strings, creates a workflow,
-// and starts a batch scrape job. Returns the job ID on success.
+// StartScrapeUseCase discovers sibling files, resolves seam strings, creates a workflow, and starts a batch scrape job.
 func StartScrapeUseCase(
 	ctx context.Context,
 	rt *core.APIRuntime,
@@ -238,15 +216,12 @@ func StartScrapeUseCase(
 	return startScrapeUseCase(ctx, rt, input, rt.BeginOfflineScrapeEvidenceForFiles)
 }
 
-// startScrapeUseCase keeps generation admission request-local so lifecycle races
-// can be synchronized around the real admission operation.
 func startScrapeUseCase(
 	ctx context.Context,
 	rt *core.APIRuntime,
 	input StartScrapeInput,
 	beginEvidence func(context.Context, bool, int) (context.Context, func(), error),
 ) (*StartScrapeOutput, error) {
-	// Admission precedes all dependency/DB work even for direct callers.
 	admitted, err := rt.AdmitOfflineEvidenceOperation(input.ShowOfflineEvidence)
 	if err != nil {
 		return nil, err
@@ -270,7 +245,6 @@ func startScrapeUseCase(
 		}
 	}
 
-	// Auto-discover sibling multi-part files
 	allFiles, fileMatchInfoMap := discoverSiblingPartsWithMetadata(ctx, input.Files, snap, snap.APIConfig().SecurityConfig(), snap.APIConfig().ScannerConfig())
 
 	if len(allFiles) > len(input.Files) {
@@ -278,10 +252,6 @@ func startScrapeUseCase(
 			len(allFiles)-len(input.Files), len(input.Files), len(allFiles))
 	}
 
-	// Resolve manual inputs: propagate each submitter's input to discovered
-	// siblings sharing the matcher MovieID. Files with explicit manual inputs
-	// override the matcher-derived grouping key so they split into separate
-	// movies in the UI queue.
 	resolvedManualInput := resolveManualInputOverride(input.Files, input.ManualInputs, fileMatchInfoMap, allFiles)
 	propagatedManualInputs := resolvedManualInput.overrides
 	allFiles = resolvedManualInput.allFiles
@@ -313,8 +283,6 @@ func startScrapeUseCase(
 		return nil, fmt.Errorf("invalid seam parameters: %w", err)
 	}
 
-	// Pre-generate job ID so we can create the workflow before the job,
-	// ensuring RevertLog records are associated with the correct job for revert support.
 	jobID := uuid.New().String()
 
 	wf, err := snap.BatchWorkflow(jobID)
@@ -324,14 +292,8 @@ func startScrapeUseCase(
 
 	matchInfo := fileMatchInfoMap
 
-	// BatchWorkflow above already returns an error when the workflow factory is
-	// unavailable, and buildPosterGenerator always returns a non-nil generator on
-	// a built factory — so BatchJobFactory cannot be nil here. Guarding it would
-	// be dead code (unreachable: BatchWorkflow errors first on a broken factory).
 	factory := snap.BatchJobFactory()
 
-	// Async work must outlive the initiating HTTP request. Pin exactly one
-	// generation on the server context after multipart discovery, before fanout.
 	if err := offlineEvidenceScrapeAdmissionErr(rt, input.ShowOfflineEvidence, ctx); err != nil {
 		return nil, err
 	}
@@ -358,10 +320,6 @@ func startScrapeUseCase(
 		WF:                    wf,
 	})
 
-	// A shutdown racing admitted persistence must join this path, cancel the
-	// committed row, and never launch a source worker or return HTTP success.
-	// This root-lifetime check is the acceptance point; work accepted before
-	// cancellation remains owned by the admitted task until its worker joins.
 	if err := offlineEvidenceScrapeAdmissionErr(rt, input.ShowOfflineEvidence, ctx, batchCtx); err != nil {
 		job.Cancel()
 		if persistErr := rt.Deps().GetJobStore().PersistJobByID(job.GetID()); persistErr != nil {
@@ -375,24 +333,12 @@ func startScrapeUseCase(
 		Strict:           input.Strict,
 		Force:            input.Force,
 	}
-	// Propagate the discovered file match metadata into the scrape phase so it
-	// is available during scraping (mirrors BatchJobOptions.FileMatchInfo above);
-	// otherwise metadata collected earlier in the usecase never reaches the
-	// scrape config.
 	scrapeOpts.FileMatchInfo = matchInfo
 	scrapeOpts.RawInputOverride = propagatedManualInputs
-	// Wire per-file scrape progress hooks so the frontend's messagesByFile
-	// populates during scrape and ProgressModal shows live per-file status.
-	// Restores main's realtime.ProgressAdapter behavior (deleted in this
-	// refactor) via the ScrapePhaseConfig hook seam.
 	scrapeSink := newOrganizeBroadcastSink(rt)
 	scrapeOpts.OnFileScraped = makeScrapeFileScrapedBroadcaster(job, scrapeSink)
 	scrapeOpts.OnFileScrapeFailed = makeScrapeFileFailedBroadcaster(job, scrapeSink)
 	scrapeOpts.OnScrapeStepProgress = makeScrapeStepProgressBroadcaster(job, scrapeSink)
-	// Track before launching so teardown can join the scrape end-to-end:
-	// StartScrape itself returns after launching the inner phase goroutine,
-	// so the tracked goroutine must additionally Wait() — which joins the
-	// phase's full return, including its deferred persistence (phaseDone).
 	done := admitted
 	if !input.ShowOfflineEvidence {
 		done = rt.TrackBackgroundTask()

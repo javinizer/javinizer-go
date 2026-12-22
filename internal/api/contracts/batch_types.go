@@ -94,7 +94,6 @@ type BatchScrapeResponse struct {
 }
 
 // BatchFileResult represents a per-file result in a batch job response.
-// Flattened from FileMatchInfo to match the frontend FileResult contract.
 type BatchFileResult struct {
 	OfflineEvidence *scrapeevidence.Report        `json:"offline_evidence,omitempty"`
 	VideoCollision  *videocollision.ConflictError `json:"video_collision,omitempty"`
@@ -128,28 +127,25 @@ type BatchFileResult struct {
 
 // BatchFileResultSlim is a lightweight per-file result without movie data.
 type BatchFileResultSlim struct {
-	OfflineEvidence *scrapeevidence.Report        `json:"offline_evidence,omitempty"`
-	VideoCollision  *videocollision.ConflictError `json:"video_collision,omitempty"`
-	RecoveryWarning string                        `json:"recovery_warning,omitempty"`
-	VideoOutcome    string                        `json:"video_outcome,omitempty"`
-	ResultID        string                        `json:"result_id"` // Stable UUID — survives movie_id changes
-	FilePath        string                        `json:"file_path"`
-	MovieID         string                        `json:"movie_id"`
-	IsMultiPart     bool                          `json:"is_multi_part"`
-	PartNumber      int                           `json:"part_number"`
-	PartSuffix      string                        `json:"part_suffix"`
-	Status          models.JobStatus              `json:"status"`
-	Error           string                        `json:"error,omitempty"`
-	ErrorCode       string                        `json:"error_code,omitempty"`
-	ErrorScrapers   []string                      `json:"error_scrapers,omitempty"`
-	// TranslationWarningCode is exposed on the slim payload (without the raw
-	// warning string) so the UI can badge mid-run with localized copy; the full
-	// BatchFileResult carries both fields.
-	TranslationWarningCode string            `json:"translation_warning_code,omitempty"`
-	FieldSources           map[string]string `json:"field_sources,omitempty"`
-	ActressSources         map[string]string `json:"actress_sources,omitempty"`
-	StartedAt              string            `json:"started_at"`
-	EndedAt                *string           `json:"ended_at,omitempty"`
+	OfflineEvidence        *scrapeevidence.Report        `json:"offline_evidence,omitempty"`
+	VideoCollision         *videocollision.ConflictError `json:"video_collision,omitempty"`
+	RecoveryWarning        string                        `json:"recovery_warning,omitempty"`
+	VideoOutcome           string                        `json:"video_outcome,omitempty"`
+	ResultID               string                        `json:"result_id"`
+	FilePath               string                        `json:"file_path"`
+	MovieID                string                        `json:"movie_id"`
+	IsMultiPart            bool                          `json:"is_multi_part"`
+	PartNumber             int                           `json:"part_number"`
+	PartSuffix             string                        `json:"part_suffix"`
+	Status                 models.JobStatus              `json:"status"`
+	Error                  string                        `json:"error,omitempty"`
+	ErrorCode              string                        `json:"error_code,omitempty"`
+	ErrorScrapers          []string                      `json:"error_scrapers,omitempty"`
+	TranslationWarningCode string                        `json:"translation_warning_code,omitempty"`
+	FieldSources           map[string]string             `json:"field_sources,omitempty"`
+	ActressSources         map[string]string             `json:"actress_sources,omitempty"`
+	StartedAt              string                        `json:"started_at"`
+	EndedAt                *string                       `json:"ended_at,omitempty"`
 }
 
 // BatchJobResponse represents a batch job status
@@ -295,13 +291,11 @@ type BulkRescrapeRequest struct {
 
 // BulkRescrapeMovieResult represents the per-movie result of a bulk rescrape operation
 type BulkRescrapeMovieResult struct {
-	MovieID string                `json:"movie_id" example:"IPX-535"`
-	Status  models.RescrapeStatus `json:"status" example:"success"`
-	Error   string                `json:"error,omitempty" example:"Movie not found in job"`
-	Movie   *MovieView            `json:"movie,omitempty"`
-	// TranslationWarningCode is the machine-readable classification when
-	// metadata translation partially failed during this movie's rescrape.
-	TranslationWarningCode string `json:"translation_warning_code,omitempty"`
+	MovieID                string                `json:"movie_id" example:"IPX-535"`
+	Status                 models.RescrapeStatus `json:"status" example:"success"`
+	Error                  string                `json:"error,omitempty" example:"Movie not found in job"`
+	Movie                  *MovieView            `json:"movie,omitempty"`
+	TranslationWarningCode string                `json:"translation_warning_code,omitempty"`
 }
 
 // BulkRescrapeResponse represents the result of a bulk rescrape operation
@@ -312,9 +306,7 @@ type BulkRescrapeResponse struct {
 	Job       *BatchJobResponse         `json:"job"`
 }
 
-// ExistingNFOResponse is the lazy-loaded existing-NFO comparison for a single
-// batch result. Both fields are omitted when no NFO is found or parsing fails,
-// so the review page renders no diff badges (non-blocking).
+// ExistingNFOResponse is the lazy-loaded existing-NFO comparison for a single batch result.
 type ExistingNFOResponse struct {
 	ExistingNFO    *MovieView        `json:"existing_nfo,omitempty"`
 	NFODifferences []FieldDifference `json:"nfo_differences,omitempty"`
@@ -438,9 +430,7 @@ type OrganizePreviewResponse struct {
 	EffectiveApply  *EffectiveApplyPlan         `json:"effective_apply,omitempty"`
 }
 
-// DisplayTitlePreviewRequest carries the edited movie used to render a live
-// display_title preview. The movie is rendered as-is by the shared workflow
-// template engine; no persisted state is mutated.
+// DisplayTitlePreviewRequest carries the edited movie used to render a live display_title preview.
 type DisplayTitlePreviewRequest struct {
 	Movie *MovieView `json:"movie"`
 }

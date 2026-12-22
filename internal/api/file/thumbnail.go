@@ -56,15 +56,12 @@ var (
 		".avi": "avi", ".wmv": "asf", ".flv": "flv",
 		".mpg": "mpeg", ".mpeg": "mpeg", ".m2ts": "mpegts", ".ts": "mpegts",
 	}
-	// ffmpegFormatWhitelist keeps ffmpeg off demuxers such as hls, concat and dash,
-	// which open further files that the allowed-directory check never saw.
 	ffmpegFormatWhitelist = strings.Join(slices.Compact(slices.Sorted(maps.Values(thumbnailVideoDemuxers))), ",")
 
 	errThumbnailUnavailable = errors.New("thumbnail unavailable")
 	errFFmpegNotFound       = errors.New("ffmpeg not found")
 
 	ffmpegFallbackPaths = []string{"/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"}
-	// Windows has no /dev/stdin, so ffmpeg reopens the validated path there.
 	videoInputFromStdin = runtime.GOOS != "windows"
 )
 
@@ -87,8 +84,6 @@ func newThumbnailer() *thumbnailer {
 	}
 }
 
-// lookupFFmpeg resolves ffmpeg once. GUI launches (desktop app) often have a
-// minimal PATH, so common install locations are checked as a fallback.
 func lookupFFmpeg(fallbacks []string) func() (string, error) {
 	return sync.OnceValues(func() (string, error) {
 		if p, err := exec.LookPath("ffmpeg"); err == nil {
@@ -312,9 +307,6 @@ func (t *thumbnailer) videoThumbnail(ctx context.Context, src *os.File, fullPath
 func ffmpegFrameArgs(input string, seek float64, size int) []string {
 	return []string{
 		"-hide_banner", "-loglevel", "error", "-nostdin",
-		// ffmpeg picks the demuxer from file contents, so a playlist disguised as a
-		// video could otherwise make the server fetch URLs or read files outside the
-		// allowed directories.
 		"-protocol_whitelist", "file,pipe",
 		"-format_whitelist", ffmpegFormatWhitelist,
 		"-ss", strconv.FormatFloat(seek, 'f', 2, 64),

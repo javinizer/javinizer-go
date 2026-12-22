@@ -45,19 +45,11 @@ type VersionStatusResponse struct {
 	Error           string                  `json:"error,omitempty"` // Error message if any
 }
 
-// Test seams: os.Executable's failure mode is unreachable without them, and
-// EvalSymlinks' error fallback likewise — leaving those branches uncovered
-// costs codecov/patch points on every version-handler change.
 var (
 	osExecutable = os.Executable
 	evalSymlinks = filepath.EvalSymlinks
 )
 
-// detectInstallMethod resolves HOW this binary was installed (the resolved
-// executable path lands inside Homebrew's Cellar / Scoop's apps dir for
-// package-managed installs). The prerelease hand-off to brew/scoop cannot
-// deliver prereleases, so command generation needs the method, not just the
-// OS.
 func detectInstallMethod() string {
 	exe, err := osExecutable()
 	if err != nil {
@@ -69,20 +61,12 @@ func detectInstallMethod() string {
 	return update.DetectInstallMethod(exe).String()
 }
 
-// applyEnvironment stamps the response with the detected install environment
-// and its upgrade instructions. Called on every response path so the UI always
-// knows whether to offer `docker pull`, a releases link, or `javinizer upgrade`.
-// The environment is computed once at bootstrap (where desktop.IsDesktopBuild()
-// is reachable without an import cycle) and injected via CoreDeps.
 func applyEnvironment(response *VersionStatusResponse, env system.Environment) {
 	response.InstallEnvironment = string(env)
 	response.UpgradeInstructions = system.UpgradeInstructions(env)
-	// Baseline command set (stable release); handlers whose state path learns
-	// the announced release re-stamp this with the real prerelease flag.
 	response.UpgradeCommands = system.UpgradeCommands(env, runtime.GOOS, false, "", detectInstallMethod())
 }
 
-// versionStatus godoc
 // @Summary Get version status
 // @Description Get the current version and check if an update is available. Returns cached status unless explicitly refreshed.
 // @Tags system
@@ -91,7 +75,6 @@ func applyEnvironment(response *VersionStatusResponse, env system.Environment) {
 // @Router /api/v1/version [get]
 func versionStatus(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Create update service from narrow config.
 		cfg := deps.GetConfig()
 		service := update.NewService(update.UpdateConfig{
 			Enabled:                   cfg.System.VersionCheckEnabled,
@@ -99,14 +82,10 @@ func versionStatus(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 			StableOnly:                cfg.System.VersionCheckStableOnly,
 		})
 
-		// Get current version info
 		currentVer := version.Short()
 		commit := version.Commit
 		buildDate := version.BuildDate
 
-		// Load cached state using service
-		// The concrete service always returns usable state and a nil Go error;
-		// cache failures are represented by the state's Source/Error fields.
 		state, _ := service.GetStatus(c.Request.Context())
 
 		env := deps.InstallEnvironment()
@@ -118,7 +97,6 @@ func versionStatus(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 		}
 		applyEnvironment(response, env)
 
-		// Handle disabled state
 		if state.Source == update.UpdateSourceDisabled {
 			response.Latest = ""
 			response.UpdateAvailable = false
@@ -128,7 +106,6 @@ func versionStatus(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 			return
 		}
 
-		// Handle none/empty state
 		if state.Source == update.UpdateSourceNone || state.CheckedAt == "" {
 			response.Latest = ""
 			response.UpdateAvailable = false
@@ -138,16 +115,12 @@ func versionStatus(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 			return
 		}
 
-		// Fill in state data
 		response.Latest = state.Version
 		response.UpdateAvailable = state.Available
 		response.Prerelease = state.Prerelease
 		response.CheckedAt = state.CheckedAt
 		response.Source = string(state.Source)
 
-		// Regenerate commands once the announced release is known: a
-		// prerelease swaps the CLI row to `javinizer upgrade --prerelease`
-		// and drops the stable-only package-manager rows.
 		response.UpgradeCommands = system.UpgradeCommands(env, runtime.GOOS, response.Prerelease, response.Latest, detectInstallMethod())
 
 		if state.Error != "" {
@@ -158,7 +131,6 @@ func versionStatus(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 	}
 }
 
-// versionCheck godoc
 // @Summary Force version check
 // @Description Force a check for the latest version and update the cache.
 // @Tags system
@@ -167,7 +139,6 @@ func versionStatus(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 // @Router /api/v1/version/check [post]
 func versionCheck(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Create update service from narrow config.
 		cfg := deps.GetConfig()
 		service := update.NewService(update.UpdateConfig{
 			Enabled:                   cfg.System.VersionCheckEnabled,
@@ -175,12 +146,9 @@ func versionCheck(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 			StableOnly:                cfg.System.VersionCheckStableOnly,
 		})
 
-		// Perform the check (sync)
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 		defer cancel()
 
-		// ForceCheck preserves its error result for API compatibility, but the
-		// concrete service returns nonnil state with failures in Source/Error.
 		state, _ := service.ForceCheck(ctx)
 
 		env := deps.InstallEnvironment()

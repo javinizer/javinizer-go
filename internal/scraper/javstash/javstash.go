@@ -19,7 +19,6 @@ const (
 	defaultBaseURL = "https://javstash.org/graphql"
 )
 
-// scraper implements the JAVStash scraper.
 type scraper struct {
 	scraperutil.BaseScraper
 	apiKey   string
@@ -86,7 +85,6 @@ type urlEntry struct {
 	URL string `json:"url"`
 }
 
-// newScraper creates a new JAVStash scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
 	apiKey := strings.TrimSpace(settings.APIKey)
 
@@ -240,8 +238,6 @@ func selectMatchingScene(scenes []scene, searchTerm string) *scene {
 }
 
 func (s *scraper) parseScene(scene *scene, searchID string) (*models.ScraperResult, error) {
-	// Page-first ID extraction: scene.Code is the API's canonical product code.
-	// searchID is only a fallback when scene.Code is empty.
 	movieID := scene.Code
 	if movieID == "" {
 		movieID = searchID
@@ -259,7 +255,6 @@ func (s *scraper) parseScene(scene *scene, searchID string) (*models.ScraperResu
 		Director:    scraperutil.CleanString(scene.Director),
 	}
 
-	// Fallback to searchID when scene.Code is absent (both ID and ContentID).
 	if result.ID == "" {
 		result.ID = searchID
 		result.ContentID = searchID
@@ -310,8 +305,6 @@ func (s *scraper) parseScene(scene *scene, searchID string) (*models.ScraperResu
 		for _, u := range scene.URLs {
 			if strings.Contains(u.URL, "dmm.co.jp") && strings.Contains(u.URL, "cid=") {
 				if extractDMMContentID(u.URL) != "" {
-					// SourceURL points to the DMM detail page (provenance);
-					// ContentID is NOT overwritten — it stays == result.ID (Decision 4).
 					result.SourceURL = u.URL
 					break
 				}

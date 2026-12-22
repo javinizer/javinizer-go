@@ -12,7 +12,6 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// browseDirectory godoc
 // @Summary Browse directory
 // @Description Browse a directory and list its contents
 // @Tags web
@@ -26,8 +25,6 @@ func browseDirectory(rt *core.APIRuntime) gin.HandlerFunc {
 	return browseDirectoryWithReadDir(rt, (*os.File).ReadDir)
 }
 
-// browseDirectoryWithReadDir keeps directory enumeration tied to the validated
-// open handle. The per-handler operation also makes filesystem races testable.
 func browseDirectoryWithReadDir(rt *core.APIRuntime, readDir func(*os.File, int) ([]os.DirEntry, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req contracts.BrowseRequest
@@ -66,14 +63,12 @@ func browseDirectoryWithReadDir(rt *core.APIRuntime, readDir func(*os.File, int)
 		}
 		defer func() { _ = dirFile.Close() }()
 
-		// Read directory contents using the open file handle (TOCTOU-safe)
 		entries, err := readDir(dirFile, -1)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
 			return
 		}
 
-		// Build response
 		items := make([]contracts.FileInfo, 0, len(entries))
 		for _, entry := range entries {
 			fullPath := filepath.Join(validPath, entry.Name())
@@ -91,12 +86,9 @@ func browseDirectoryWithReadDir(rt *core.APIRuntime, readDir func(*os.File, int)
 			})
 		}
 
-		// Get parent path. Derive it from validPath (the directory actually
-		// opened) rather than the raw req.Path so current/parent/item paths in
-		// the response are all consistent and never mix resolved with stale inputs.
 		parentPath := filepath.Dir(validPath)
 		if parentPath == validPath {
-			parentPath = "" // Root directory
+			parentPath = ""
 		}
 
 		c.JSON(http.StatusOK, contracts.BrowseResponse{

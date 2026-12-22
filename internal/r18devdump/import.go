@@ -24,11 +24,6 @@ type ImportOptions struct {
 	BeforeSwap func() error
 	AfterSwap  func()
 
-	// RequireAllRows rejects batches that drop rows for duplicate or NULL
-	// required keys. It applies only to stored tables; unknown tables remain
-	// ignored. Uploads enable this to prevent silent partial replacement.
-	// The default preserves download/CLI first-duplicate-wins behavior for an
-	// identical logical key. Distinct video services are distinct source rows.
 	RequireAllRows bool
 }
 
@@ -38,42 +33,25 @@ type ImportResult struct {
 	Path string
 }
 
-// ErrDumpTypedValue marks a value whose storage class violates the column's
-// declared type (e.g. text in an INTEGER column). Import rejects such input
-// before swap instead of producing a sidecar whose lookups fail on scan.
+// ErrDumpTypedValue marks a value whose storage class violates the column's declared type (e.g. text in an INTEGER column).
 var ErrDumpTypedValue = errors.New("invalid typed value in dump")
 
-// ErrDumpNonCanonicalID marks a NULL, blank, padded, or control-containing
-// content_id. Source casing is preserved: folded lookup is an alias, not identity.
+// ErrDumpNonCanonicalID marks a NULL, blank, padded, or control-containing content_id.
 var ErrDumpNonCanonicalID = errors.New("non-canonical content_id casing")
 
-// ErrDumpSwap marks failures at the commit+swap boundary (checkpoint, close,
-// rename onto the destination). Upload handlers map them to the 'staging'
-// error kind (filesystem/install failures), not 'import'.
+// ErrDumpSwap marks failures at the commit+swap boundary (checkpoint, close, rename onto the destination).
 var ErrDumpSwap = errors.New("dump swap failed")
 
-// ErrDumpNoRows marks import input that produced zero recognized dump rows —
-// fed garbage (e.g. compressed bytes or an error page) rather than a
-// decompressed pg_dump, import must fail instead of installing an empty DB.
+// ErrDumpNoRows marks import input that produced zero recognized dump rows — fed garbage (e.g. compressed bytes or an error page) rather than a decompressed pg_dump, import must fail instead of installing an empty DB.
 var ErrDumpNoRows = errors.New("dump import yielded no recognized rows")
 
-// importBatchSize is the number of rows per multi-row INSERT. The widest table
-// (derived_video) has 21 columns, so 40 rows = 840 bound parameters — safely
-// under SQLite's default SQLITE_MAX_VARIABLE_NUMBER (999 on older builds; the
-// modern default is far higher).
 const importBatchSize = 40
 
-// tableSchema maps each dump table to its CREATE TABLE statement + the column
-// order its INSERTs use. The importer dispatches incoming DumpRows by table
-// name; only tables present here are stored.
 var tableSchema = map[string]struct {
 	create  string
 	columns []string
 }{
 	derivedVideoTable: {
-		// r18.dev's source identity is (content_id, service_code). Keep a NULL
-		// service for older/minimal COPY inputs; the partial unique index below
-		// prevents SQLite's nullable composite PK from admitting duplicates.
 		create: `CREATE TABLE videos (
 			content_id        TEXT NOT NULL,
 			dvd_id            TEXT,
@@ -187,7 +165,6 @@ var tableSchema = map[string]struct {
 	},
 }
 
-// SQLite-side table names shared by import and validation.
 const (
 	videosTable          = "videos"
 	dvdIDNormColumn      = "dvd_id_norm"
@@ -197,7 +174,6 @@ const (
 	videoDirectorsTable  = "video_directors"
 )
 
-// sqliteTableName maps a dump table name to its SQLite destination.
 func sqliteTableName(dumpName string) string {
 	switch dumpName {
 	case derivedVideoTable:
@@ -227,13 +203,7 @@ func sqliteTableName(dumpName string) string {
 	}
 }
 
-// Import streams a pg_dump from r, builds a fresh sidecar database at path
-// (via a .tmp file + atomic rename), and returns the number of video rows
-// imported. All dump tables are stored. The database is written under a
-// single transaction for speed.
-//
-// If an error occurs, any partial .tmp file is removed and path is left
-// untouched, so a failed import never corrupts a previously good dump.
+// Import streams a pg_dump from r, builds a fresh sidecar database at path (via a .tmp file + atomic rename), and returns the number of video rows imported.
 func Import(ctx context.Context, r io.Reader, path string, opts ImportOptions) (ImportResult, error) {
 	return importWithOpenDB(ctx, r, path, opts, sql.Open)
 }
@@ -284,12 +254,6 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		return ImportResult{}, fmt.Errorf("create schema: %w", err)
 	}
 
-	// Own rollback synchronously. BeginTx(ctx) would let database/sql race us
-	// with its asynchronous cancellation rollback: our Rollback could return
-	// ErrTxDone while the driver still holds the file open. DB.Close does not
-	// wait for that active connection, so Windows cleanup/retry would fail.
-	// SQL operations retain ctx below, and cancellation is checked before
-	// beginning and committing. This database is private to this import.
 	if err := ctx.Err(); err != nil {
 		return ImportResult{}, fmt.Errorf("begin tx: %w", err)
 	}
@@ -298,13 +262,11 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		return ImportResult{}, fmt.Errorf("begin tx: %w", err)
 	}
 
-	// Finish rollback before the database/file cleanup defer.
 	defer func() { _ = tx.Rollback() }()
 	if err := ctx.Err(); err != nil {
 		return ImportResult{}, fmt.Errorf("begin tx: %w", err)
 	}
 
-	// Per-table batch accumulators.
 	batches := make(map[string][]DumpRow)
 	tableCounts := make(map[string]int64)
 	var totalVideos int64
@@ -329,8 +291,6 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		return nil
 	}
 	flushAll := func() error {
-		// Sort table names so the final residual-batch flush is deterministic,
-		// aiding reproducible debugging.
 		tables := make([]string, 0, len(batches))
 		for table := range batches {
 			tables = append(tables, table)
@@ -344,11 +304,6 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		return nil
 	}
 
-	// Per emitted row, INTEGER-typed columns prove storage class (else the built
-	// sidecar fails NullInt64 scans at lookup time) and every content_id column
-	// proves a usable raw key. Casing remains source identity; aliases are resolved
-	// unambiguously at lookup time rather than rewriting keys. Indices
-	// resolve once per schema, up front.
 	type colCheck struct {
 		idx  int
 		name string
@@ -378,20 +333,16 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 	}
 
 	emit := func(row DumpRow) error {
-		// Honor cancellation between batch flushes so a large network-streamed
-		// dump can be aborted without waiting for the next tx.ExecContext.
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		schema, ok := tableSchema[row.Table]
 		if !ok {
-			return nil // skip tables we don't store
+			return nil
 		}
 		if len(row.Values) != len(row.Columns) {
 			return fmt.Errorf("%w: %s COPY row has %d values for %d columns", ErrDumpInvalid, row.Table, len(row.Values), len(row.Columns))
 		}
-		// Map dump column positions to our stored column order, then enforce
-		// INTEGER storage where scans will demand it.
 		mapped := mapDumpRow(row, schema.columns)
 		for _, tc := range typedCols[row.Table] {
 			if tc.idx < len(mapped) {
@@ -404,9 +355,6 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		for _, cc := range casingCols[row.Table] {
 			if cc.idx < len(mapped) {
 				v := mapped[cc.idx]
-				// Usable raw identity = non-NULL, nonempty, trimmed, no controls.
-				// Reject missing/NULL keys before INSERT OR IGNORE silently
-				// drops them, even when other valid videos would allow a swap.
 				trimmed := strings.TrimSpace(v)
 				if v == nullSentinel || trimmed == "" || trimmed != v || strings.ContainsAny(v, " \t\n\v\f\r") || strings.ContainsFunc(v, unicode.IsControl) {
 					return fmt.Errorf("%w: %s.%s = %q", ErrDumpNonCanonicalID, sqliteTableName(row.Table), cc.name, v)
@@ -420,9 +368,6 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		return nil
 	}
 
-	// At production scale, completeness == every expected COPY block seen
-	// (headers included, even zero-row blocks — those are legal). Codex on the
-	// upload PR: the trailer-only rule let "videos + trailer" partials through.
 	seenBlocks := make(map[string]bool)
 	onBlock := func(table string) { seenBlocks[table] = true }
 	if err := ParseDumpWithBlocks(r, onBlock, emit); err != nil {
@@ -433,16 +378,10 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		_ = tx.Rollback()
 		return ImportResult{}, fmt.Errorf("insert rows: %w", err)
 	}
-	// Count stored videos after the final flush, not merely recognized rows:
-	// empty or non-video-only input must never replace a working sidecar.
 	if totalVideos == 0 {
 		_ = tx.Rollback()
 		return ImportResult{}, fmt.Errorf("%w: no derived_video rows were stored (input missing them or every row was rejected)", ErrDumpNoRows)
 	}
-	// Production dumps always carry trailer rows last; a production-scale
-	// video set with none means the stream was truncated after its final
-	// completed COPY block. Tiny dumps are synthetic fixtures/mirrors and
-	// allowed (the rule only bites at production scale).
 	if totalVideos >= 1000 {
 		var missing []string
 		for table := range tableSchema {
@@ -473,12 +412,6 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		return ImportResult{}, fmt.Errorf("wal checkpoint: %w", err)
 	}
 
-	// Close the write connection before the rename. On POSIX the open handle
-	// would follow the inode across rename, but Windows refuses to rename a
-	// file that still has an open handle ("The process cannot access the file
-	// because it is being used by another process"). Closing here also
-	// ensures the WAL is fully checkpointed and the -wal/-shm sidecars are
-	// cleaned up before the rename on every platform.
 	if err := db.Close(); err != nil {
 		return ImportResult{}, fmt.Errorf("close temp dump db: %w", err)
 	}
@@ -498,14 +431,7 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 	return ImportResult{Rows: totalVideos, Path: path}, nil
 }
 
-// mapDumpRow reorders/transforms a DumpRow's values to match the stored column
-// order for its table. For derived_video, it computes dvd_id_norm and converts
-// NULLs. For other tables, it maps by column name.
 func mapDumpRow(row DumpRow, storedCols []string) []string {
-	// Build a column->value map from the dump row, and track which columns are
-	// present in the COPY header. A column absent from the header is a genuine
-	// NULL (bind \N so nullableValue emits SQL nil); a column present but
-	// empty is a real empty string and must stay "" (distinct from NULL).
 	colMap := make(map[string]string, len(row.Columns))
 	present := make(map[string]bool, len(row.Columns))
 	for i, col := range row.Columns {
@@ -518,23 +444,12 @@ func mapDumpRow(row DumpRow, storedCols []string) []string {
 	mapped := make([]string, len(storedCols))
 	for i, col := range storedCols {
 		if present[col] {
-			// The dump's NULL marker has already been converted to nullSentinel
-			// by ParseDump; carry it through so nullableValue binds SQL nil. A
-			// genuine empty string stays "" (distinct from NULL).
 			mapped[i] = colMap[col]
 		} else {
-			// Column absent from this COPY block's header — there is no value
-			// to store, so bind NULL (not an empty string).
 			mapped[i] = nullSentinel
 		}
 	}
 
-	// derived_video carries one computed column (dvd_id_norm) that is not
-	// present in the dump's COPY block, so it is filled here. The general loop
-	// above already NULL-normalizes every real column (\N -> ""), including
-	// runtime_mins; do NOT re-read colMap["runtime_mins"] here — colMap holds
-	// the RAW value (still \N for NULLs) and would re-inject the literal into
-	// an INTEGER column, breaking later NullInt64 scans.
 	if row.Table == derivedVideoTable {
 		for i, col := range storedCols {
 			if col == dvdIDNormColumn {
@@ -595,12 +510,6 @@ func insertBatch(ctx context.Context, tx *sql.Tx, dumpTable string, batch []Dump
 	return n, nil
 }
 
-// nullableValue converts a dump value to its SQLite binding. ParseDump has
-// already converted the dump's NULL marker to nullSentinel, which binds as SQL
-// nil so INTEGER columns (runtime_mins, ordinality) stay clean and TEXT
-// columns round-trip as NULL on read (letting lookups scan them with sql.Null*
-// without error). A genuine empty string is preserved as "" — it is distinct
-// from NULL in the source dump and must not be coerced.
 func nullableValue(val string) any {
 	if val == nullSentinel {
 		return nil

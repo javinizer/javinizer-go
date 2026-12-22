@@ -6,9 +6,7 @@ import (
 )
 
 // SanitizeFilename removes or replaces characters that are invalid in filenames
-// This is a standalone function for use by callers
 func SanitizeFilename(s string) string {
-	// Replace invalid characters with safe alternatives
 	replacements := map[rune]string{
 		'/':  "-",
 		'\\': "-",
@@ -30,10 +28,8 @@ func SanitizeFilename(s string) string {
 		}
 	}
 
-	// Trim spaces and dots from ends (Windows doesn't like these)
 	trimmed := strings.Trim(result.String(), " .")
 
-	// Collapse multiple spaces
 	for strings.Contains(trimmed, "  ") {
 		trimmed = strings.ReplaceAll(trimmed, "  ", " ")
 	}

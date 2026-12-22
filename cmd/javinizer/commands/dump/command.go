@@ -17,8 +17,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// NewCommand creates the `javinizer dump` command group for managing the local
-// r18.dev database dump used to accelerate content_id resolution.
+// NewCommand creates the `javinizer dump` command group for managing the local r18.dev database dump used to accelerate content_id resolution.
 func NewCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "dump",
@@ -49,8 +48,6 @@ Subcommands:
 	return cmd
 }
 
-// resolveDumpPath returns the configured dump sidecar path, applying the
-// default when the config leaves it empty.
 func resolveDumpPath(cfg *config.Config) string {
 	path := cfg.Metadata.R18DevDump.Path
 	if path == "" {
@@ -123,7 +120,7 @@ func runDownload(ctx context.Context, w io.Writer, configFile string, updateOnly
 		}
 	}
 
-	client := &http.Client{Timeout: 0} // stream; rely on context cancellation
+	client := &http.Client{Timeout: 0}
 
 	fmt.Fprintf(w, "Fetching r18.dev dump from %s\n", r18devdump.DumpURLOverride())
 	if updateOnly && currentSourceURL != "" {

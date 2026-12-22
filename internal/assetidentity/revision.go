@@ -1,7 +1,4 @@
-// Package assetidentity computes stable identities for bytes served by the
-// review pipeline. The fingerprint is the authoritative content identity;
-// Revision is a compact, deterministic token derived from the same digest so
-// clients can cheaply detect that the measured asset changed.
+// Package assetidentity computes stable identities for bytes served by the review pipeline.
 package assetidentity
 
 import (
@@ -27,9 +24,6 @@ const (
 )
 
 // AssetRevision identifies the exact bytes measured for a poster asset.
-// Fingerprint is a lower-case SHA-256 hex digest. Revision is derived from
-// that digest and is therefore stable for identical bytes and different for
-// overwhelmingly likely content changes.
 type AssetRevision struct {
 	Revision    uint64
 	Fingerprint string
@@ -77,15 +71,11 @@ func MeasureReader(r io.Reader) (AssetRevision, error) {
 	}, nil
 }
 
-// safeRevision keeps the compact token within JavaScript's exact integer
-// range because the browser carries it as a JSON number. The fingerprint
-// remains the authoritative full-width identity.
 func safeRevision(digest []byte) uint64 {
 	return binary.BigEndian.Uint64(digest[:8]) & ((uint64(1) << 53) - 1)
 }
 
 // ValidFingerprint accepts only the canonical 64-character SHA-256 form.
-// Empty is intentionally treated as absent for legacy envelopes.
 func ValidFingerprint(value string) bool {
 	if value == "" {
 		return true
@@ -106,8 +96,7 @@ func NormalizeFingerprint(value string) (string, error) {
 	return value, nil
 }
 
-// SetHeaders writes the identity headers used by both browser image requests
-// and the crop controller's HEAD probe.
+// SetHeaders writes the identity headers used by both browser image requests and the crop controller's HEAD probe.
 func SetHeaders(w http.ResponseWriter, identity AssetRevision) {
 	if w == nil || identity.Fingerprint == "" {
 		return
@@ -117,8 +106,6 @@ func SetHeaders(w http.ResponseWriter, identity AssetRevision) {
 }
 
 // Matches reports whether an expected identity describes the measured bytes.
-// A zero expected revision is allowed because the digest-derived token may
-// legitimately be zero; callers decide whether the field was present.
 func Matches(actual AssetRevision, expectedRevision uint64, expectedFingerprint string) bool {
 	return actual.Revision == expectedRevision &&
 		strings.EqualFold(actual.Fingerprint, strings.TrimSpace(expectedFingerprint))

@@ -96,8 +96,7 @@ func buildActressSourcesFromScrapeResults(
 	return sourcesByActressKey
 }
 
-// ActressSourceKey returns a stable provenance key for an actress, preferring
-// DMMID, then normalized Japanese name, then normalized first/last name combos.
+// ActressSourceKey returns a stable provenance key for an actress, preferring DMMID, then normalized Japanese name, then normalized first/last name combos.
 func ActressSourceKey(actress models.Actress) string {
 	if actress.DMMID > 0 {
 		return "dmmid:" + strconv.Itoa(actress.DMMID)
@@ -211,15 +210,7 @@ func buildActressSourcesFromCachedMovie(movie *models.Movie) map[string]string {
 	return sourcesByActressKey
 }
 
-// ScraperResultFromCachedMovie rebuilds a single synthetic ScraperResult from
-// a persisted Movie, so the review-page source viewer has per-field values to
-// display when the raw per-scraper results are absent. This is a fallback for
-// legacy envelopes persisted before ScraperResults were persisted, or when
-// provenance was never set (e.g. cache-hit scrapes that pre-date this
-// feature). Mirrors buildFieldSourcesFromCachedMovie: the source label is the
-// movie's SourceName (or "scraper"), and every non-empty field is attributed
-// to it. It does not restore the original multi-scraper breakdown, which
-// requires a fresh (force) re-scrape.
+// ScraperResultFromCachedMovie rebuilds a single synthetic ScraperResult from a persisted Movie, so the review-page source viewer has per-field values to display when the raw per-scraper results are absent.
 func ScraperResultFromCachedMovie(movie *models.Movie) *models.ScraperResult {
 	if movie == nil {
 		return nil

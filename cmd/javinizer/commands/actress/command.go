@@ -169,7 +169,6 @@ func promptMergeResolutions(cmd *cobra.Command, preview *database.ActressMergePr
 		choice := strings.ToLower(strings.TrimSpace(line))
 		switch choice {
 		case "":
-			// Omitted decisions remain policy-driven at execution time.
 			if len(preview.Fields) == 0 {
 				resolutions[conflict.Field] = database.MergeResolutionTarget
 			}

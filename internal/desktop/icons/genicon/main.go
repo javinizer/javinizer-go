@@ -1,17 +1,3 @@
-// genicon generates a Windows .syso COFF resource from a .ico file, embedding
-// the icon as RT_GROUP_ICON at resource ID 3 — the ID Wails' window manager
-// loads via AppIconID (see wails v2 .../windows/winc/app.go: AppIconID = 3).
-//
-// The `rsrc -ico` CLI assigns resource ID 1, which makes the .exe/taskbar icon
-// render (Explorer picks the lowest-ID icon) but leaves the in-app window
-// title-bar icon generic, because Wails requests ID 3 and finds nothing. This
-// tool mirrors the Wails CLI's own packager (which uses tc-hib/winres's
-// SetIcon(RT_ICON, ...), reusing RT_ICON's value 3 as the group-icon ID) so
-// both the executable icon and the window icon resolve.
-//
-// Pure Go: runs anywhere via `go run`, so the Makefile (macOS cross-compile)
-// and the release workflow (windows-latest) share one mechanism with no system
-// binary dependency.
 package main
 
 import (
@@ -37,7 +23,7 @@ func main() {
 
 	f, err := os.Open(*icoPath)
 	exitOnError("open ico", err)
-	defer func() { _ = f.Close() }() // genicon exits on any read error; close result is immaterial
+	defer func() { _ = f.Close() }()
 
 	icon, err := winres.LoadICO(f)
 	exitOnError("load ico", err)
@@ -58,7 +44,7 @@ func main() {
 
 	out, err := os.Create(*outPath)
 	exitOnError("create output", err)
-	defer func() { _ = out.Close() }() // best-effort: WriteObject already flushed
+	defer func() { _ = out.Close() }()
 
 	exitOnError("write syso", rs.WriteObject(out, targetArch))
 }

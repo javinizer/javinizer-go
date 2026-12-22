@@ -25,8 +25,7 @@ type Profile struct {
 	UpdatedAt        time.Time        `json:"updated_at" yaml:"-"`
 }
 
-// ResolveSelectedScrapers returns a copy of the requested scraper list. A nil
-// request inherits the profile selection; an empty list clears it.
+// ResolveSelectedScrapers returns a copy of the requested scraper list.
 func (p *Profile) ResolveSelectedScrapers(requested []string) []string {
 	if requested == nil && p != nil {
 		requested = p.SelectedScrapers

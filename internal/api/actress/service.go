@@ -8,12 +8,6 @@ import (
 )
 
 // ActressDeps holds the repositories that actress handlers need.
-// Replaces the removed ActressService — handlers take this directly,
-// matching the Deps pattern used in the genre and movie packages.
-//
-// ActressDeps composes ContentRepos (for ActressRepo) and
-// TranslationRepos (for ActressTranslationRepo), giving handlers
-// exactly the repos they need without the full Repositories bag.
 type ActressDeps struct {
 	database.ContentRepos
 	database.TranslationRepos
@@ -27,8 +21,6 @@ func NewActressDeps(content database.ContentRepos, translation database.Translat
 	}
 }
 
-// safeFindTranslationsByIDs returns translations for a batch of actresses,
-// returning nil if the translation repo is not configured.
 func (d ActressDeps) safeFindTranslationsByIDs(ctx context.Context, actressIDs []uint, lang string) (map[uint][]models.ActressTranslation, error) {
 	if d.ActressTranslationRepo == nil {
 		return nil, nil
@@ -36,8 +28,6 @@ func (d ActressDeps) safeFindTranslationsByIDs(ctx context.Context, actressIDs [
 	return d.ActressTranslationRepo.FindByActressIDsAndLanguage(ctx, actressIDs, lang)
 }
 
-// safeFindTranslationByActress returns a translation for a single actress,
-// returning nil if the translation repo is not configured.
 func (d ActressDeps) safeFindTranslationByActress(ctx context.Context, actressID uint, lang string) (*models.ActressTranslation, error) {
 	if d.ActressTranslationRepo == nil {
 		return nil, nil

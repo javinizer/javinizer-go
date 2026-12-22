@@ -8,11 +8,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// ReplaceFile swaps src onto dst via MoveFileEx with MOVEFILE_REPLACE_EXISTING:
-// os.Rename on Windows refuses to overwrite an existing destination, and the
-// remove-then-rename fallback would destroy the installed dump when the
-// replacement cannot proceed. MoveFileEx replaces the destination only when
-// the move can complete.
+// ReplaceFile swaps src onto dst via MoveFileEx with MOVEFILE_REPLACE_EXISTING: os.Rename on Windows refuses to overwrite an existing destination, and the remove-then-rename fallback would destroy the installed dump when the replacement cannot proceed.
 func ReplaceFile(src, dst string) error {
 	s, err := windows.UTF16PtrFromString(src)
 	if err != nil {

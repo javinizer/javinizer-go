@@ -43,7 +43,6 @@ func failedScrapeStatus(result *scrape.ScrapeResult) int {
 	return http.StatusNotFound
 }
 
-// scrapeMovie godoc
 // @Summary Scrape movie metadata
 // @Description Scrape metadata from configured sources and cache in database
 // @Tags movies
@@ -64,8 +63,6 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Admit before workflow/dependency access. The scraper query budget
-		// bounds the scrape; artifact loading runs under the request context.
 		scrapeCtx, releaseEvidence, admissionErr := deps.beginEvidence(c.Request.Context(), req.ShowOfflineEvidence)
 		if admissionErr != nil {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: admissionErr.Error()})
@@ -83,7 +80,6 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Check if request was cancelled before starting expensive operations
 		select {
 		case <-c.Request.Context().Done():
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: "Request cancelled by client"})
@@ -91,16 +87,12 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 		default:
 		}
 
-		// Build ScrapeCmd with RawInput — the seam resolves URL/manual input
-		// internally via matcher.ParseInput and CalculateOptimalScrapers.
-		// Selected scrapers are passed as-is; the seam handles URL filtering.
 		cmd := scrape.ScrapeCmd{
 			RawInput:         req.ID,
 			ForceRefresh:     req.Force,
 			SelectedScrapers: req.SelectedScrapers,
 		}
 
-		// Execute scrape via the canonical Workflow seam (ADR-0001)
 		wf := deps.getWorkflow()
 		if wf == nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "workflow not available"})
@@ -179,9 +171,6 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 			})
 		}
 
-		// Generate temp poster for the scraped movie.
-		// Poster generation was moved out of the scrape orchestrator;
-		// API endpoints that call wf.Scrape() directly must do it explicitly.
 		if pg := deps.getPosterGen(); pg != nil && result.Movie != nil {
 			_ = pg.GeneratePoster(evidencePosterContext(c.Request.Context(), scrapeCtx, req.ShowOfflineEvidence), models.SentinelJobID().String(), result.Movie)
 		}
@@ -191,13 +180,7 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Cached if the scrape seam served from the movie DB cache. Read the
-		// explicit flag rather than inferring from ScraperResults length, since
-		// cache hits now populate ScraperResults (synthesized) for the source viewer.
 		cached := result.Cached
-		// SourcesUsed reports live scrapers consulted. On a cache hit the
-		// single ScraperResults entry is synthesized from the cached movie, not
-		// a real scraper, so report 0.
 		sourcesUsed := len(result.ScraperResults)
 		if cached {
 			sourcesUsed = 0
@@ -217,7 +200,6 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 	}
 }
 
-// getMovie godoc
 // @Summary Get movie by ID
 // @Description Retrieve movie metadata from cache by ID, optionally with provenance information
 // @Tags movies
@@ -246,7 +228,6 @@ func getMovie(deps MovieDeps) gin.HandlerFunc {
 	}
 }
 
-// listMovies godoc
 // @Summary List cached movies
 // @Description Get a paginated list of all movies cached in the database. Supports pagination via limit and offset query parameters. Returns movie count and basic metadata.
 // @Tags movies

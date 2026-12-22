@@ -9,7 +9,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// revertCheck godoc
 // @Summary Check for overlapping batches before revert
 // @Description Returns advisory information about later batches that share file paths with the target batch. This does NOT block the revert — it provides warnings only (D-07).
 // @Tags jobs
@@ -24,13 +23,11 @@ func revertCheck(deps JobDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		jobID := c.Param("id")
 
-		// Guard: revert must be explicitly enabled in config
 		if !deps.allowRevert() {
 			c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Revert is disabled. Enable it in Settings > File Operations."})
 			return
 		}
 
-		// Load target job — 404 if not found
 		job, err := deps.JobRepo.FindByID(c.Request.Context(), jobID)
 		if err != nil {
 			if database.IsNotFound(err) {
@@ -41,14 +38,12 @@ func revertCheck(deps JobDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Load all operations for the target job
 		targetOps, err := deps.BatchFileOpRepo.FindByBatchJobID(c.Request.Context(), jobID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to retrieve operations"})
 			return
 		}
 
-		// Build a set of paths from the target job's applied operations
 		targetPaths := make(map[string]bool)
 		for _, op := range targetOps {
 			if op.RevertStatus != models.RevertStatusApplied {
@@ -58,7 +53,6 @@ func revertCheck(deps JobDeps) gin.HandlerFunc {
 			targetPaths[op.NewPath] = true
 		}
 
-		// No applied operations — no overlaps possible
 		if len(targetPaths) == 0 {
 			c.JSON(http.StatusOK, contracts.RevertCheckResponse{
 				JobID:              jobID,
@@ -67,7 +61,6 @@ func revertCheck(deps JobDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Find later batches that have path overlaps
 		allJobs, err := deps.JobRepo.List(c.Request.Context())
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to retrieve job list"})
@@ -78,13 +71,10 @@ func revertCheck(deps JobDeps) gin.HandlerFunc {
 		for i := range allJobs {
 			laterJob := &allJobs[i]
 
-			// Skip the target job itself and already-reverted jobs
 			if laterJob.ID == jobID || laterJob.Status == models.JobStatusReverted {
 				continue
 			}
 
-			// Only check later batches (created at or after the target job)
-			// Use After with ID tiebreaker to avoid false negatives for equal timestamps
 			if laterJob.StartedAt.Before(job.StartedAt) {
 				continue
 			}
@@ -94,9 +84,6 @@ func revertCheck(deps JobDeps) gin.HandlerFunc {
 
 			laterOps, err := deps.BatchFileOpRepo.FindByBatchJobID(c.Request.Context(), laterJob.ID)
 			if err != nil {
-				// Fail closed: this check protects destructive revert work, so a
-				// read failure must not produce an incomplete overlapping-batches
-				// list that could falsely mark the revert safe.
 				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to evaluate overlapping batches"})
 				return
 			}
@@ -106,7 +93,6 @@ func revertCheck(deps JobDeps) gin.HandlerFunc {
 				if laterOp.RevertStatus != models.RevertStatusApplied {
 					continue
 				}
-				// Check if any of the later batch's paths overlap with the target batch's paths
 				if targetPaths[laterOp.OriginalPath] || targetPaths[laterOp.NewPath] {
 					overlapCount++
 				}
@@ -125,7 +111,6 @@ func revertCheck(deps JobDeps) gin.HandlerFunc {
 			}
 		}
 
-		// Ensure we return an empty array (not nil) when no overlaps found
 		if overlappingBatches == nil {
 			overlappingBatches = []contracts.OverlapInfo{}
 		}

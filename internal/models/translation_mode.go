@@ -1,12 +1,6 @@
 package models
 
 // DeepLMode represents the API mode for DeepL translation.
-//
-// Note: This type remains in models because moving it to internal/translation
-// would create a circular dependency (translation → models → translation).
-// The scraperconfig extraction pattern (where models aliases scraperconfig types)
-// cannot be applied here because translation imports models, preventing models
-// from importing translation.
 type DeepLMode string
 
 const (
@@ -17,9 +11,6 @@ const (
 )
 
 // GoogleMode represents the API mode for Google Translate.
-//
-// Note: This type remains in models for the same circular-dependency reason
-// as DeepLMode above.
 type GoogleMode string
 
 const (

@@ -6,16 +6,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// Collection view DTOs decouple MovieView's nested relationships from the
-// persistence-layer models.* types. Per ADR-0007 ("one representation per
-// layer, not one representation total"), schema/tag changes in
-// internal/models must not leak into the public API contract.
-//
-// The JSON tags below are the API contract and intentionally mirror the
-// current models json tags so the wire format is preserved — the
-// decoupling is structural, not a rename. DTOs carry no gorm/persistence
-// tags.
-
 // ActressView is the API-layer projection of models.Actress.
 type ActressView struct {
 	ID           uint   `json:"id"`
@@ -37,8 +27,6 @@ type ActressView struct {
 }
 
 // MovieCreditView is the read-only API projection of a per-movie actress credit.
-// Credit mutations use dedicated endpoints; review PATCH payloads must not map
-// these rows back into models.Movie.
 type MovieCreditView struct {
 	ID                   uint   `json:"id"`
 	ActressID            uint   `json:"actress_id"`
@@ -109,9 +97,7 @@ type GenreTranslationView struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-// ActressViewFromModel maps a persistence-layer Actress to an API-layer
-// ActressView. Returns nil for nil input. Nested translations are copied
-// into fresh slices so the view does not alias the model.
+// ActressViewFromModel maps a persistence-layer Actress to an API-layer ActressView.
 func ActressViewFromModel(a *models.Actress) *ActressView {
 	if a == nil {
 		return nil
@@ -133,8 +119,7 @@ func ActressViewFromModel(a *models.Actress) *ActressView {
 	}
 }
 
-// ActressViewToModel maps an API-layer ActressView back to a persistence-layer
-// Actress. Returns nil for nil input. Inverse of ActressViewFromModel.
+// ActressViewToModel maps an API-layer ActressView back to a persistence-layer Actress.
 func ActressViewToModel(v *ActressView) *models.Actress {
 	if v == nil {
 		return nil
@@ -154,8 +139,7 @@ func ActressViewToModel(v *ActressView) *models.Actress {
 	}
 }
 
-// MovieCreditViewFromModel maps the read-only fields of a persistence-layer
-// MovieCredit to its API projection.
+// MovieCreditViewFromModel maps the read-only fields of a persistence-layer MovieCredit to its API projection.
 func MovieCreditViewFromModel(c *models.MovieCredit) *MovieCreditView {
 	if c == nil {
 		return nil
@@ -182,7 +166,6 @@ func MovieCreditViewFromModel(c *models.MovieCredit) *MovieCreditView {
 }
 
 // GenreViewFromModel maps a persistence-layer Genre to an API-layer GenreView.
-// Returns nil for nil input.
 func GenreViewFromModel(g *models.Genre) *GenreView {
 	if g == nil {
 		return nil
@@ -194,8 +177,7 @@ func GenreViewFromModel(g *models.Genre) *GenreView {
 	}
 }
 
-// GenreViewToModel maps an API-layer GenreView back to a persistence-layer
-// Genre. Returns nil for nil input. Inverse of GenreViewFromModel.
+// GenreViewToModel maps an API-layer GenreView back to a persistence-layer Genre.
 func GenreViewToModel(v *GenreView) *models.Genre {
 	if v == nil {
 		return nil
@@ -207,8 +189,7 @@ func GenreViewToModel(v *GenreView) *models.Genre {
 	}
 }
 
-// MovieTranslationViewFromModel maps a persistence-layer MovieTranslation to
-// an API-layer MovieTranslationView. Returns nil for nil input.
+// MovieTranslationViewFromModel maps a persistence-layer MovieTranslation to an API-layer MovieTranslationView.
 func MovieTranslationViewFromModel(t *models.MovieTranslation) *MovieTranslationView {
 	if t == nil {
 		return nil
@@ -231,9 +212,7 @@ func MovieTranslationViewFromModel(t *models.MovieTranslation) *MovieTranslation
 	}
 }
 
-// MovieTranslationViewToModel maps an API-layer MovieTranslationView back to a
-// persistence-layer MovieTranslation. Returns nil for nil input. Inverse of
-// MovieTranslationViewFromModel.
+// MovieTranslationViewToModel maps an API-layer MovieTranslationView back to a persistence-layer MovieTranslation.
 func MovieTranslationViewToModel(v *MovieTranslationView) *models.MovieTranslation {
 	if v == nil {
 		return nil
@@ -256,8 +235,7 @@ func MovieTranslationViewToModel(v *MovieTranslationView) *models.MovieTranslati
 	}
 }
 
-// ActressTranslationViewFromModel maps a persistence-layer ActressTranslation
-// to an API-layer ActressTranslationView. Returns nil for nil input.
+// ActressTranslationViewFromModel maps a persistence-layer ActressTranslation to an API-layer ActressTranslationView.
 func ActressTranslationViewFromModel(t *models.ActressTranslation) *ActressTranslationView {
 	if t == nil {
 		return nil
@@ -276,8 +254,7 @@ func ActressTranslationViewFromModel(t *models.ActressTranslation) *ActressTrans
 	}
 }
 
-// ActressTranslationViewToModel maps an API-layer ActressTranslationView back
-// to a persistence-layer ActressTranslation. Returns nil for nil input.
+// ActressTranslationViewToModel maps an API-layer ActressTranslationView back to a persistence-layer ActressTranslation.
 func ActressTranslationViewToModel(v *ActressTranslationView) *models.ActressTranslation {
 	if v == nil {
 		return nil
@@ -296,8 +273,7 @@ func ActressTranslationViewToModel(v *ActressTranslationView) *models.ActressTra
 	}
 }
 
-// GenreTranslationViewFromModel maps a persistence-layer GenreTranslation to
-// an API-layer GenreTranslationView. Returns nil for nil input.
+// GenreTranslationViewFromModel maps a persistence-layer GenreTranslation to an API-layer GenreTranslationView.
 func GenreTranslationViewFromModel(t *models.GenreTranslation) *GenreTranslationView {
 	if t == nil {
 		return nil
@@ -313,8 +289,7 @@ func GenreTranslationViewFromModel(t *models.GenreTranslation) *GenreTranslation
 	}
 }
 
-// GenreTranslationViewToModel maps an API-layer GenreTranslationView back to a
-// persistence-layer GenreTranslation. Returns nil for nil input.
+// GenreTranslationViewToModel maps an API-layer GenreTranslationView back to a persistence-layer GenreTranslation.
 func GenreTranslationViewToModel(v *GenreTranslationView) *models.GenreTranslation {
 	if v == nil {
 		return nil
@@ -330,10 +305,6 @@ func GenreTranslationViewToModel(v *GenreTranslationView) *models.GenreTranslati
 	}
 }
 
-// sliceFromModels maps a slice of persistence models to contract views via
-// conv. A nil input yields a nil result so the JSON shape (null vs []) is
-// preserved. It is the shared implementation behind every *SliceFromModels
-// helper, keeping nil-handling and value-semantics identical across DTOs.
 func sliceFromModels[M any, V any](ms []M, conv func(*M) *V) []V {
 	if ms == nil {
 		return nil
@@ -345,9 +316,6 @@ func sliceFromModels[M any, V any](ms []M, conv func(*M) *V) []V {
 	return vs
 }
 
-// sliceToModels is the inverse of sliceFromModels, mapping contract views back
-// to persistence models. A nil input yields a nil result so the JSON shape
-// (null vs []) is preserved.
 func sliceToModels[V any, M any](vs []V, conv func(*V) *M) []M {
 	if vs == nil {
 		return nil
@@ -360,7 +328,6 @@ func sliceToModels[V any, M any](vs []V, conv func(*V) *M) []M {
 }
 
 // ActressViewSliceFromModels maps a slice of Actresses to ActressViews.
-// A nil input yields a nil result so the JSON shape (null vs []) is preserved.
 func ActressViewSliceFromModels(ms []models.Actress) []ActressView {
 	return sliceFromModels(ms, ActressViewFromModel)
 }
@@ -371,61 +338,46 @@ func MovieCreditViewSliceFromModels(ms []models.MovieCredit) []MovieCreditView {
 }
 
 // ActressViewSliceToModels maps a slice of ActressViews to Actresses.
-// A nil input yields a nil result so the JSON shape (null vs []) is preserved.
 func ActressViewSliceToModels(vs []ActressView) []models.Actress {
 	return sliceToModels(vs, ActressViewToModel)
 }
 
 // GenreViewSliceFromModels maps a slice of Genres to GenreViews.
-// A nil input yields a nil result so the JSON shape (null vs []) is preserved.
 func GenreViewSliceFromModels(ms []models.Genre) []GenreView {
 	return sliceFromModels(ms, GenreViewFromModel)
 }
 
 // GenreViewSliceToModels maps a slice of GenreViews to Genres.
-// A nil input yields a nil result so the JSON shape (null vs []) is preserved.
 func GenreViewSliceToModels(vs []GenreView) []models.Genre {
 	return sliceToModels(vs, GenreViewToModel)
 }
 
-// MovieTranslationViewSliceFromModels maps a slice of MovieTranslations to
-// MovieTranslationViews. A nil input yields a nil result so the JSON shape
-// (null vs []) is preserved.
+// MovieTranslationViewSliceFromModels maps a slice of MovieTranslations to MovieTranslationViews.
 func MovieTranslationViewSliceFromModels(ms []models.MovieTranslation) []MovieTranslationView {
 	return sliceFromModels(ms, MovieTranslationViewFromModel)
 }
 
-// MovieTranslationViewSliceToModels maps a slice of MovieTranslationViews to
-// MovieTranslations. A nil input yields a nil result so the JSON shape
-// (null vs []) is preserved.
+// MovieTranslationViewSliceToModels maps a slice of MovieTranslationViews to MovieTranslations.
 func MovieTranslationViewSliceToModels(vs []MovieTranslationView) []models.MovieTranslation {
 	return sliceToModels(vs, MovieTranslationViewToModel)
 }
 
-// ActressTranslationViewSliceFromModels maps a slice of ActressTranslations to
-// ActressTranslationViews. A nil input yields a nil result so the JSON shape
-// (null vs []) is preserved.
+// ActressTranslationViewSliceFromModels maps a slice of ActressTranslations to ActressTranslationViews.
 func ActressTranslationViewSliceFromModels(ms []models.ActressTranslation) []ActressTranslationView {
 	return sliceFromModels(ms, ActressTranslationViewFromModel)
 }
 
-// ActressTranslationViewSliceToModels maps a slice of ActressTranslationViews
-// to ActressTranslations. A nil input yields a nil result so the JSON shape
-// (null vs []) is preserved.
+// ActressTranslationViewSliceToModels maps a slice of ActressTranslationViews to ActressTranslations.
 func ActressTranslationViewSliceToModels(vs []ActressTranslationView) []models.ActressTranslation {
 	return sliceToModels(vs, ActressTranslationViewToModel)
 }
 
-// GenreTranslationViewSliceFromModels maps a slice of GenreTranslations to
-// GenreTranslationViews. A nil input yields a nil result so the JSON shape
-// (null vs []) is preserved.
+// GenreTranslationViewSliceFromModels maps a slice of GenreTranslations to GenreTranslationViews.
 func GenreTranslationViewSliceFromModels(ms []models.GenreTranslation) []GenreTranslationView {
 	return sliceFromModels(ms, GenreTranslationViewFromModel)
 }
 
-// GenreTranslationViewSliceToModels maps a slice of GenreTranslationViews to
-// GenreTranslations. A nil input yields a nil result so the JSON shape
-// (null vs []) is preserved.
+// GenreTranslationViewSliceToModels maps a slice of GenreTranslationViews to GenreTranslations.
 func GenreTranslationViewSliceToModels(vs []GenreTranslationView) []models.GenreTranslation {
 	return sliceToModels(vs, GenreTranslationViewToModel)
 }

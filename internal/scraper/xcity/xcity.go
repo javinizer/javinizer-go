@@ -1,7 +1,4 @@
-// Package xcity implements an image-only scraper that finds high-resolution
-// package scans on xcity.jp. It returns a result only when the scans are large
-// enough to improve on the usual sources, so callers can rank it first for
-// cover_url and poster_url and fall through to the next source otherwise.
+// Package xcity implements an image-only scraper that finds high-resolution package scans on xcity.jp.
 package xcity
 
 import (
@@ -23,18 +20,13 @@ import (
 )
 
 const (
-	scraperName     = "XCITY"
-	defaultBaseURL  = "https://xcity.jp"
-	defaultImageURL = "https://fs.xcity.jp/imgsrc/"
-	// defaultPackageURL hosts the page's own renditions of package scans.
+	scraperName       = "XCITY"
+	defaultBaseURL    = "https://xcity.jp"
+	defaultImageURL   = "https://fs.xcity.jp/imgsrc/"
 	defaultPackageURL = "https://faws.xcity.jp/"
 
-	// minCoverWidth is the smallest spread scan width accepted as a cover.
-	// Legacy DMM covers are 800 px wide, so only real upgrades qualify.
 	minCoverWidth = 1000
 
-	// maxDetailPages bounds the detail pages fetched per search; an exact
-	// product-code query lists the title within the first few results.
 	maxDetailPages = 3
 )
 
@@ -47,15 +39,13 @@ var (
 	spreadRegex       = regexp.MustCompile(`//faws\.xcity\.jp/package-b/[a-z]+/(image/[^"'\s]+)`)
 )
 
-// scraper implements the XCITY image scraper.
 type scraper struct {
 	scraperutil.BaseScraper
-	imageClient *resty.Client // image probes, routed like downloads
+	imageClient *resty.Client
 	imageURL    string
 	packageURL  string
 }
 
-// newScraper creates a new XCITY scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, downloadProxy ...*models.ProxyConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithHeaders(httpclient.CombineHeaders(
@@ -79,16 +69,13 @@ func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig,
 	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "xcity.jp")
 }
 
-// ImageOnly marks this scraper as an artwork-only source (models.ImageOnlyScraper).
 func (s *scraper) ImageOnly() bool { return true }
 
-// GetURL returns the detail page URL for an ID.
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	detailURL, _, _, err := s.findDetail(ctx, id)
 	return detailURL, err
 }
 
-// Search returns the high-resolution cover and poster for an ID.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("XCITY scraper is disabled")
@@ -99,8 +86,6 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	}
 
 	result := &models.ScraperResult{Source: "xcity", SourceURL: detailURL, ID: movieID}
-	// Probe both scans concurrently; they live on the image host, not the
-	// page host the rate limiter protects.
 	var wg sync.WaitGroup
 	if m := spreadRegex.FindStringSubmatch(page); m != nil {
 		wg.Go(func() {
@@ -132,11 +117,6 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	return result, nil
 }
 
-// imageSource returns the URL to fetch for a package scan path. Full-size
-// originals come from imgsrc, but older titles name their files without an
-// image extension (b_1424419721_1.100), which imgsrc serves as text/plain and
-// the downloader rightly refuses; for those, use the large rendition on the
-// package host (kind "package" or "package-b"), served as image/jpeg.
 func (s *scraper) imageSource(kind, imagePath string) string {
 	switch strings.ToLower(path.Ext(imagePath)) {
 	case ".jpg", ".jpeg", ".png", ".webp":
@@ -145,7 +125,6 @@ func (s *scraper) imageSource(kind, imagePath string) string {
 	return s.packageURL + kind + "/large/" + imagePath
 }
 
-// dimensions reports an image's size; ok is false when it cannot be read.
 func (s *scraper) dimensions(ctx context.Context, imageURL string) (width, height int, ok bool) {
 	width, height, _, err := httpclient.ProbeImageSize(ctx, s.imageClient, imageURL)
 	if err != nil {
@@ -155,9 +134,6 @@ func (s *scraper) dimensions(ctx context.Context, imageURL string) (width, heigh
 	return width, height, true
 }
 
-// findDetail searches for id and returns the matching detail page URL, its
-// HTML and the canonical movie ID (for example "STAR-835"). id may also be a
-// DMM content ID such as "1star00835".
 func (s *scraper) findDetail(ctx context.Context, id string) (detailURL, page, movieID string, err error) {
 	label, number, ok := scraperutil.ParseLabelNumber(id)
 	if !ok {
@@ -171,7 +147,6 @@ func (s *scraper) findDetail(ctx context.Context, id string) (detailURL, page, m
 		return "", "", "", err
 	}
 
-	// Only the result list: other page areas may link unrelated titles.
 	var listing string
 	if m := searchResultRegex.FindStringSubmatch(results); m != nil {
 		listing = m[1]
@@ -207,15 +182,12 @@ func (s *scraper) findDetail(ctx context.Context, id string) (detailURL, page, m
 	return "", "", "", models.NewScraperNotFoundError(scraperName, fmt.Sprintf("movie %s not found on XCITY", movieID))
 }
 
-// sameProduct reports whether an XCITY product code names label+number,
-// ignoring case, a hyphen and zero padding.
 func sameProduct(hinban, label, number string) bool {
 	m := idRegex.FindStringSubmatch(hinban)
 	return m != nil && strings.EqualFold(m[1], label) &&
 		strings.TrimLeft(m[2], "0") == strings.TrimLeft(number, "0")
 }
 
-// get fetches a page after waiting for the rate limiter.
 func (s *scraper) get(ctx context.Context, pageURL, referer string) (string, error) {
 	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return "", err

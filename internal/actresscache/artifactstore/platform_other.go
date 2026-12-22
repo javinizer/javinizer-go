@@ -7,8 +7,6 @@ import (
 	"os"
 )
 
-// Writing fails closed until native lock/replacement/directory-sync contracts
-// have been verified for this platform. Reading remains bounded and validated.
 func privateDirectory(os.FileInfo) error { return nil }
 func syncDirectory(*os.Root) error {
 	return fmt.Errorf("directory durability unsupported on this platform")

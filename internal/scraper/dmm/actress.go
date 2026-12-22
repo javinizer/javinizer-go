@@ -292,10 +292,6 @@ func normalizeActressThumbURL(rawURL string) string {
 	}
 
 	rawURL = strings.TrimSpace(rawURL)
-	// Validate scheme/host after prefix handling and query stripping: scraped
-	// HTML can carry file://, loopback, or metadata-host URLs that must not be
-	// passed downstream as actress thumbnails. Reject anything that is not an
-	// HTTP(S) URL on a DMM/FANZA host (parity with imageutil.IsDMMHost).
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || !imageutil.IsDMMHost(parsed.Hostname()) {
 		return ""
@@ -330,20 +326,12 @@ func upsertActressInfo(actresses *[]models.ActressInfo, indexByID map[int]int, a
 	return true
 }
 
-// actressThumbKey identifies one thumbnail lookup: the guessed URLs come from
-// the DMM ID (via the actress page) and the romanized names.
 type actressThumbKey struct {
 	dmmID               int
 	firstName, lastName string
 }
 
-// tryActressThumbURLs finds an actress thumbnail when the page has none. With
-// a DMM actress ID the result is cached for the scraper's lifetime, so an
-// actress appearing in many titles is looked up once; with
-// actress_thumb_from_db a thumbnail already stored for the actress is reused.
 func (s *scraper) tryActressThumbURLs(ctx context.Context, firstName, lastName string, dmmID int) string {
-	// The guesses depend on the names as well as the ID, so the cache is keyed
-	// on all three: a miss without names does not hide name-based guesses.
 	key := actressThumbKey{dmmID: dmmID, firstName: strings.ToLower(firstName), lastName: strings.ToLower(lastName)}
 	cachedMiss := false
 	if dmmID > 0 {
@@ -354,8 +342,6 @@ func (s *scraper) tryActressThumbURLs(ctx context.Context, firstName, lastName s
 			cachedMiss = true
 		}
 	}
-	// A cached miss only skips the probes: a thumbnail stored in the database
-	// later in the run still wins.
 	stored, storedOK := s.storedActressThumb(ctx, dmmID)
 	if stored != "" {
 		s.actressThumbs.Store(key, stored)
@@ -369,15 +355,8 @@ func (s *scraper) tryActressThumbURLs(ctx context.Context, firstName, lastName s
 		thumbURL, _ := s.probeActressThumb(ctx, firstName, lastName, dmmID)
 		return thumbURL
 	}
-	// Batch workers share this scraper: concurrent lookups of the same
-	// actress share one actress-page fetch and probe round. The round is not
-	// cancelled with any one caller, since others may still wait on it; its
-	// requests are bounded by the client timeouts. Each caller stops waiting
-	// when its own context ends.
 	ch := s.actressThumbFlight.DoChan(fmt.Sprint(key), func() (any, error) {
 		thumbURL, definitive := s.probeActressThumb(context.WithoutCancel(ctx), firstName, lastName, dmmID)
-		// A miss is cached only when every lookup got an answer, so a
-		// transient failure does not hide the thumbnail for the rest of the run.
 		if thumbURL != "" || definitive && storedOK {
 			s.actressThumbs.Store(key, thumbURL)
 		}
@@ -391,9 +370,6 @@ func (s *scraper) tryActressThumbURLs(ctx context.Context, firstName, lastName s
 	}
 }
 
-// storedActressThumb returns the thumbnail stored for the actress in the local
-// database, or "" when the lookup is disabled or has none. ok is false when
-// the lookup failed, so the caller does not cache a miss.
 func (s *scraper) storedActressThumb(ctx context.Context, dmmID int) (thumbURL string, ok bool) {
 	if s.actressLookup == nil || dmmID <= 0 {
 		return "", true
@@ -412,10 +388,6 @@ func (s *scraper) storedActressThumb(ctx context.Context, dmmID int) (thumbURL s
 	return actress.ThumbURL, true
 }
 
-// probeActressThumb guesses thumbnail URLs from the actress's names and probes
-// them concurrently, returning the first candidate (in guess order) that
-// exists. definitive is false when some
-// lookup failed without an answer.
 func (s *scraper) probeActressThumb(ctx context.Context, firstName, lastName string, dmmID int) (thumbURL string, definitive bool) {
 	candidates := make([]string, 0)
 	definitive = true
@@ -467,12 +439,8 @@ func (s *scraper) probeActressThumb(ctx context.Context, firstName, lastName str
 		}
 	}
 
-	// Probes start in guess order, at most maxThumbProbes at a time. The
-	// earliest candidate that exists wins, so a hit is returned as soon as
-	// every candidate before it has settled; the rest are cancelled.
 	settled := make([]*probeResult, len(candidates))
 	launched, inFlight, next := 0, 0, 0
-	// earliestHit bounds the launches: guesses after a known hit cannot win.
 	earliestHit := len(candidates)
 	for next < len(candidates) {
 		if launched < earliestHit && inFlight < maxThumbProbes {
@@ -503,14 +471,8 @@ func (s *scraper) probeActressThumb(ctx context.Context, firstName, lastName str
 	return "", definitive
 }
 
-// maxThumbProbes bounds the concurrent thumbnail probes for one actress, so
-// batch workers do not burst requests at the image host.
 const maxThumbProbes = 4
 
-// isThumbAnswer reports whether a thumbnail probe settles that candidate: a
-// hit, a redirect to DMM's now_printing placeholder, or a definite absence.
-// Other redirects (a proxy or geo-block), rate limits (429), refusals and
-// server errors leave it open to a retry.
 func isThumbAnswer(status int, location string) bool {
 	if status >= http.StatusMultipleChoices && status < http.StatusBadRequest {
 		return strings.Contains(location, "now_printing")
@@ -518,9 +480,6 @@ func isThumbAnswer(status int, location string) bool {
 	return status < http.StatusBadRequest || status == http.StatusNotFound || status == http.StatusGone
 }
 
-// extractRomajiVariantsFromActressPageCtx reads the actress's hiragana reading
-// from her DMM page and returns romaji spellings of it for thumbnail guesses.
-// ok is false when the page could not be fetched or parsed.
 func (s *scraper) extractRomajiVariantsFromActressPageCtx(ctx context.Context, dmmID int) (variants []string, ok bool) {
 	url := fmt.Sprintf("https://www.dmm.co.jp/mono/dvd/-/list/=/article=actress/id=%d/", dmmID)
 

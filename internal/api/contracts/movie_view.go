@@ -6,16 +6,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// MovieView is the API-layer projection of a Movie. It carries explicit
-// JSON tags that are the API contract — independent of *models.Movie's
-// persistence-layer json tags. Per ADR-0007: "one representation per layer,
-// not one representation total."
-//
-// The only rename from the persistence format is content_id → code.
-// All other field names are preserved to minimize frontend churn.
-// PosterState fields are flattened as explicit top-level fields — no custom
-// MarshalJSON is needed on MovieView (standard json.Marshal produces the
-// flat shape that the frontend expects).
+// MovieView is the API-layer projection of a Movie.
 type MovieView struct {
 	// Canonical JAV code (e.g., "IPX-535"). Renamed from content_id.
 	Code string `json:"code" example:"IPX-535"`
@@ -78,11 +69,6 @@ type MovieView struct {
 }
 
 // MovieViewFromModel maps a persistence-layer Movie to an API-layer MovieView.
-// The single rename (content_id → code) is the only wire-format change.
-// PosterState fields are lifted to top-level MovieView fields. Relationship
-// collections (Actresses/Credits/Genres/Translations) are projected through
-// contract DTOs and copied into fresh slices, so the view does not alias the model.
-// Screenshots remains a shared string slice — treat it as read-only.
 func MovieViewFromModel(m *models.Movie) *MovieView {
 	if m == nil {
 		return nil
@@ -131,11 +117,6 @@ func MovieViewFromModel(m *models.Movie) *MovieView {
 }
 
 // MovieViewToModel maps editable API fields back to a persistence-layer Movie.
-// This mapping is intentionally asymmetric: Credits is read-only response data
-// and is ignored here. Review PATCHes remain actresses-based so identity edits
-// keep their existing semantics; credit overrides use their dedicated endpoints.
-// The mapping is used for requests such as UpdateMovieRequest and
-// OrganizePreviewRequest.
 func MovieViewToModel(v *MovieView) *models.Movie {
 	if v == nil {
 		return nil
@@ -169,7 +150,6 @@ func MovieViewToModel(v *MovieView) *models.Movie {
 		CreatedAt:        v.CreatedAt,
 		UpdatedAt:        v.UpdatedAt,
 	}
-	// Rebuild PosterState from the flattened MovieView fields.
 	m.Poster = models.PosterState{
 		PosterCropBounds:         v.PosterCropBounds,
 		PosterCropSourceFull:     v.PosterCropSourceFull,

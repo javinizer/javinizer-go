@@ -17,15 +17,11 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// lookupResultByResultID resolves a resultID to the corresponding MovieResult
-// and all file paths for the same movie ID (handles multi-part files).
-// Returns (result, filePaths, found).
 func lookupResultByResultID(job worker.BatchJobInterface, resultID string) (*resultstore.MovieResult, []string, bool) {
 	result, filePath, found := job.GetFileResultByResultID(resultID)
 	if !found {
 		return nil, nil, false
 	}
-	// Collect ALL file paths for the same movie ID (handles multi-part files)
 	filePaths := job.FindFilePathsForMovieID(result.FileMatchInfo.MovieID)
 	if len(filePaths) == 0 {
 		filePaths = []string{filePath}
@@ -33,7 +29,6 @@ func lookupResultByResultID(job worker.BatchJobInterface, resultID string) (*res
 	return result, filePaths, true
 }
 
-// updateBatchMovie godoc
 // @Summary Update movie in batch job
 // @Description Update a movie's metadata within a batch job's results
 // @Tags web
@@ -61,11 +56,6 @@ func shouldPreserveCachedActresses(payload, baseline *models.Movie) bool {
 	}
 	for i := range payload.Actresses {
 		a, b := payload.Actresses[i], baseline.Actresses[i]
-		// ThumbEdited marks explicit client intent even when the value matches the
-		// stale baseline, so it must take the guarded path or a concurrent write
-		// would be overwritten instead of conflicting.
-		// NameKey is response-only authority stripped by the DTO mapper, not
-		// writable intent. Comparing it would reject unchanged candidate echoes.
 		if a.ThumbEdited || a.ID != b.ID || a.DMMID != b.DMMID || a.FirstName != b.FirstName || a.LastName != b.LastName || a.JapaneseName != b.JapaneseName || a.ThumbURL != b.ThumbURL || a.Aliases != b.Aliases {
 			return false
 		}
@@ -84,9 +74,6 @@ func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// POSTER-WRITE-HARDENING D16: admission gate (410 gone / 404 unknown /
-		// 409 while Pending or scrape-Running) + shared lease held through the
-		// whole op so delete can never reclaim state mid-save.
 		job, release, admitted := admitOrWriteError(c, deps.GetJobStore().AcquireEditAccess)
 		if !admitted {
 			return
@@ -101,9 +88,6 @@ func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 		movieID := result.FileMatchInfo.MovieID
 
-		// P4 write-time validation: a malformed persisted source fingerprint is
-		// not a harmless legacy omission. Reject it before the family transaction
-		// so the client can correct its crop payload.
 		if req.Movie != nil && req.Movie.PosterCropBounds != nil {
 			fingerprint := strings.ToLower(strings.TrimSpace(req.Movie.PosterCropBounds.SourceFingerprint))
 			if fingerprint != "" && !assetidentity.ValidFingerprint(fingerprint) {
@@ -113,9 +97,6 @@ func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 			req.Movie.PosterCropBounds.SourceFingerprint = fingerprint
 		}
 
-		// Echoed credits remain read-only. Derive display_title inside the family
-		// save after authoritative credit hydration and accepted cast edits.
-		// Without a workflow factory, the title remains the no-template fallback.
 		movie := contracts.MovieViewToModel(req.Movie)
 		movie.DisplayTitle = movie.Title
 		preserveCachedActresses := shouldPreserveReviewCast(req.Movie, result.Movie)
@@ -128,12 +109,6 @@ func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 			actressEditGuard = &worker.ActressEditGuard{ExpectedCastVersion: req.Movie.CastVersion, ExpectedOrderVersion: req.Movie.ActressOrderVersion}
 		}
 
-		// poster_crop_bounds PATCH semantics: an omitted key preserves the
-		// stored geometry (legacy clients and unrelated edits must not silently
-		// lose a manual crop); an explicit null clears it. The carry is
-		// resolved INSIDE the family key (below) so a concurrent crop commit
-		// between admission and lock-order can never be silently reverted
-		// by a stale pre-lock read.
 		var renderDisplayTitle database.DisplayTitleRenderer
 		if snap, sErr := snapshotForJob(c.Request.Context(), rt, job); sErr != nil {
 			logging.Warnf("Failed to resolve profile snapshot for display-title re-derive on save: %v", sErr)
@@ -145,14 +120,6 @@ func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 		}
 
-		// ONE family-scoped transactional save (POSTER-WRITE-HARDENING D1/D4):
-		// movie row + actress renames + envelope upsert commit in a single
-		// composite transaction; any leg failing rolls ALL back (5xx) and the
-		// in-memory state is never published. No post-save persist call — the
-		// envelope is part of the tx.
-		// Dual-key-locked family commit (D1): identity-changing PATCHes hold
-		// old+new keys atomically; the omitted-bounds carry re-reads stored
-		// geometry INSIDE the keys (never the handler's pre-lock read).
 		opRev, opFam, opErr := job.UpdateMovieFamilyWithEcho(c.Request.Context(), movieID, resultID, movie, worker.FamilySaveOptions{CarryCropGeometry: !req.PosterCropBoundsFieldPresent, ExpectedResultRevision: req.ExpectedResultRevision, ExpectedResultRevisions: req.ExpectedResultRevisions, PreserveCachedActresses: preserveCachedActresses, ActressEditGuard: actressEditGuard, RenderDisplayTitle: renderDisplayTitle})
 		if opErr != nil {
 			logging.Errorf("Failed to update movie family %s: %v", movieID, opErr)
@@ -160,13 +127,10 @@ func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// audit F-R15-1: the echo comes from the OP's own keyed section —
-		// revision content the client adopts always matches OUR saved state.
 		c.JSON(http.StatusOK, contracts.MovieResponse{Movie: contracts.MovieViewFromModel(movie), Revision: opRev, Revisions: opFam})
 	}
 }
 
-// previewDisplayTitle godoc
 // @Summary Preview the rendered display_title template
 // @Description Render the configured display_title template for the provided movie using the shared workflow template engine, without mutating persisted state. Used by the review page to show a live NFO title preview as the user edits the base title.
 // @Tags web
@@ -212,7 +176,6 @@ func previewDisplayTitle(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// excludeBatchMovie godoc
 // @Summary Exclude movie from batch organization
 // @Description Mark a movie in a batch job as excluded from file organization
 // @Tags web
@@ -230,8 +193,6 @@ func excludeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 		jobID := c.Param("id")
 		resultID := c.Param("resultId")
 
-		// Exclusion is an admitted editor operation (D16): 409 while any phase
-		// is Running; the lease spans commit through response.
 		job, release, admitted := admitOrWriteError(c, deps.GetJobStore().AcquireExclusionAccess)
 		if !admitted {
 			return
@@ -262,7 +223,6 @@ func excludeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 
 const bulkExcludeMaxMovies = 100
 
-// batchExcludeMovies godoc
 // @Summary Bulk exclude movies from batch organization
 // @Description Exclude multiple movies from a batch job in a single request. Best-effort: excludes as many as possible and returns per-result failures.
 // @Tags web
@@ -297,7 +257,6 @@ func batchExcludeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// One admission lease spans the whole bulk-op loop (D16 gate at the top).
 		job, release, admitted := admitOrWriteError(c, deps.GetJobStore().AcquireExclusionAccess)
 		if !admitted {
 			return

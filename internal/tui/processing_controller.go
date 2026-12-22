@@ -37,10 +37,6 @@ func (pc *processingController) setSortService(svc SortService) {
 	pc.sortSvc = svc
 }
 
-// StartProcessing begins processing selected files.
-// The flow is: validate → expand selected files → delegate to sortSvc.ProcessFiles.
-// ProcessFiles is non-blocking (it submits work via runner.Go internally),
-// so a thin goroutine handles the blocking Wait() call.
 func (pc *processingController) StartProcessing(ctx context.Context) error {
 	if pc.sortSvc == nil {
 		pc.deps.addLog("error", pc.deps.loc("TUISortServiceNotInitialized"))
@@ -62,13 +58,11 @@ func (pc *processingController) StartProcessing(ctx context.Context) error {
 	pc.taskTracker.startProcessing(selectedCount)
 	pc.deps.setStartTime(time.Now())
 
-	// Expand directory selections into their child files (pure transformation)
 	selectedItems := expandSelectedFiles(bs.files)
 
 	pc.deps.addLog("info", pc.deps.plural("TUILogStartingProcessingFiles", len(selectedItems)))
 	logging.Debugf("Selected %d items (including children of directories) out of %d files", len(selectedItems), len(bs.files))
 
-	// ProcessFiles is non-blocking (submits via runner.Go), so call it directly.
 	if err := pc.sortSvc.ProcessFiles(ctx, selectedItems, bs.matchResults, pc.sortSvc.LoadOptions()); err != nil {
 		pc.deps.addLog("error", pc.deps.loc("TUILogProcessingError", map[string]any{"Error": err.Error()}))
 		pc.taskTracker.finishProcessing()
@@ -76,8 +70,6 @@ func (pc *processingController) StartProcessing(ctx context.Context) error {
 	}
 	pc.deps.addLog("info", pc.deps.loc("TUIAllTasksSubmitted"))
 
-	// Wait blocks until all runner tasks complete; run in a goroutine
-	// so it doesn't freeze the UI. finishProcessing fires when done.
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {

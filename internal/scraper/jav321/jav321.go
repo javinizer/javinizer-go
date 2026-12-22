@@ -32,10 +32,8 @@ var (
 	linkRegex        = regexp.MustCompile(`(?is)<a[^>]*>(.*?)</a>`)
 )
 
-// idLabels name the ID field of a detail page.
 var idLabels = []string{"品番", "識別碼", "识别码", "ID"}
 
-// scraper implements the Jav321 scraper.
 type scraper struct {
 	scraperutil.BaseScraper
 }
@@ -60,7 +58,6 @@ func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig,
 	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "jav321.com")
 }
 
-// GetURL returns the detail page URL for an ID.
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -89,8 +86,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	if raw := resp.RawResponse; raw != nil && raw.Request != nil && raw.Request.URL != nil {
 		finalURL := raw.Request.URL.String()
 		if strings.Contains(finalURL, "/video/") {
-			// The search jumps straight to the nearest title; it must be
-			// the requested one.
 			if pathID := videoIDFromPath(raw.Request.URL.Path); scraperutil.MovieIDsConflict(pathID, id) {
 				return "", models.NewScraperNotFoundError("Jav321", fmt.Sprintf("Jav321 search for %s redirected to %s", id, pathID))
 			}
@@ -125,8 +120,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	if found, ok := picker.Pick(); ok {
 		return found, nil
 	}
-	// A lone result that does not carry the requested ID is another title:
-	// searches are fuzzy, so it is not taken on trust.
 	return "", models.NewScraperNotFoundError("Jav321", fmt.Sprintf("movie %s not found on Jav321", id))
 }
 
@@ -142,16 +135,12 @@ func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 	if id := videoIDFromPath(u.Path); id != "" {
 		return id, nil
 	}
-	// Search URL: /search?sn=IPX-123 — extract the sn value as the ID so
-	// ParseInput/resolveScrapeInput sets MovieID correctly for the Search
-	// fallback path.
 	if sn := u.Query().Get("sn"); sn != "" {
 		return strings.ToUpper(sn), nil
 	}
 	return "", fmt.Errorf("failed to extract ID from URL")
 }
 
-// videoIDFromPath reads the ID from an already-decoded URL path.
 func videoIDFromPath(path string) string {
 	id, ok := strings.CutPrefix(strings.Trim(path, "/"), "video/")
 	if !ok {
@@ -187,9 +176,6 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("Jav321", "URL not handled by Jav321 scraper")
 	}
 
-	// Only /video/ paths are direct detail pages. Search URLs (e.g.
-	// /search?sn=IPX-123) are not directly scrapable; return NotFound so the
-	// caller falls back to keyword Search with the extracted ID.
 	var id string
 	if u, err := url.Parse(rawURL); err == nil {
 		id = videoIDFromPath(u.Path)
@@ -206,7 +192,6 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	return parseDetailPage(doc, rawURL, id), nil
 }
 
-// Search searches and extracts metadata with context support.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("Jav321 scraper is disabled")
@@ -231,17 +216,12 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	}
 
 	result := parseDetailPage(doc, detailURL, id)
-	// The search can redirect straight to a detail page, so check that the
-	// page is the requested title.
 	if pageID := detailPageID(doc, result); !scraperutil.IsHTTPURL(id) && scraperutil.MovieIDsConflict(pageID, id) {
 		return nil, models.NewScraperNotFoundError("Jav321", fmt.Sprintf("Jav321 page is %s, not %s", pageID, id))
 	}
 	return result, nil
 }
 
-// detailPageID is the ID a detail page states: the labeled ID in full
-// (extractID cuts T28-623 to T28 and IPX-535HD to IPX-535H), else the
-// parsed one.
 func detailPageID(doc *goquery.Document, result *models.ScraperResult) string {
 	htmlText, _ := doc.Html()
 	if fields := strings.Fields(extractLabeledValue(htmlText, idLabels)); len(fields) > 0 {
@@ -251,7 +231,6 @@ func detailPageID(doc *goquery.Document, result *models.ScraperResult) string {
 }
 
 // ParseHTML parses a JAV321 detail page from a goquery.Document.
-// This is the documented parsing seam for testing.
 func ParseHTML(doc *goquery.Document, sourceURL string) *models.ScraperResult {
 	return parseDetailPage(doc, sourceURL, "")
 }
@@ -337,7 +316,6 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 
 func extractLabeledValue(html string, labels []string) string {
 	for _, label := range labels {
-		// Dynamic pattern: label is a runtime parameter, cannot pre-compile
 		re := regexp.MustCompile(`(?is)<b>\s*` + regexp.QuoteMeta(label) + `\s*</b>\s*:\s*(.*?)<br`)
 		if m := re.FindStringSubmatch(html); len(m) > 1 {
 			return scraperutil.CleanString(stripTags(m[1]))
@@ -442,7 +420,6 @@ func extractActresses(htmlText string) []models.ActressInfo {
 			name = strings.ReplaceAll(name, "（", "(")
 			info.JapaneseName = strings.ReplaceAll(name, "）", ")")
 		} else {
-			// CleanString and the empty-name guard guarantee at least one field.
 			parts := strings.Fields(name)
 			info.FirstName = parts[0]
 			info.LastName = strings.Join(parts[1:], " ")
@@ -458,7 +435,6 @@ func extractLabeledAnchorValues(htmlText string, labels []string) []string {
 	values := make([]string, 0)
 
 	for _, label := range labels {
-		// Dynamic pattern: label is a runtime parameter, cannot pre-compile
 		re := regexp.MustCompile(`(?is)<b>\s*` + regexp.QuoteMeta(label) + `\s*</b>\s*:\s*(.*?)<br`)
 		m := re.FindStringSubmatch(htmlText)
 		if len(m) <= 1 {
@@ -468,8 +444,6 @@ func extractLabeledAnchorValues(htmlText string, labels []string) []string {
 		section := m[1]
 		matches := linkRegex.FindAllStringSubmatch(section, -1)
 		for _, match := range matches {
-			// linkRegex has one capture, including for empty anchor text.
-			// Decode after stripping markup so escaped literal tags remain name text.
 			v := scraperutil.CleanString(html.UnescapeString(stripTags(match[1])))
 			if v == "" || seen[v] {
 				continue
@@ -479,7 +453,6 @@ func extractLabeledAnchorValues(htmlText string, labels []string) []string {
 		}
 
 		if len(values) == 0 {
-			// Split decoded text, not entity spellings such as "&amp;".
 			for _, v := range splitValues(html.UnescapeString(stripTags(section))) {
 				v = scraperutil.CleanString(v)
 				if v == "" || seen[v] {

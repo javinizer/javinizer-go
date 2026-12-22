@@ -9,7 +9,6 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// getJob godoc
 // @Summary Get a single batch job
 // @Description Get details for a specific batch job by ID
 // @Tags jobs

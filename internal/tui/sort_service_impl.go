@@ -9,8 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-// NewSortService creates a SortService backed by a processingCoordinator and
-// returns the SortEvent channel for the Model to consume.
+// NewSortService creates a SortService backed by a processingCoordinator and returns the SortEvent channel for the Model to consume.
 func NewSortService(
 	runner backgroundRunner,
 	newJob BatchJobBuilder,
@@ -85,7 +84,6 @@ func NewWorkflowScanService(wf workflow.WorkflowInterface) ScanService {
 	return &workflowScanService{wf: wf}
 }
 
-// ScanAndMatch scans a directory for video files and matches JAV IDs.
 func (s *workflowScanService) ScanAndMatch(ctx context.Context, directory string, recursive bool) (*ScanResult, error) {
 	result, err := s.wf.ScanAndMatch(ctx, workflow.ScanAndMatchCmd{
 		Directory: directory,

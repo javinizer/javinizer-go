@@ -28,9 +28,6 @@ func parseCIDRList(raw string) []*net.IPNet {
 	return cidrs
 }
 
-// computeTrustedCIDRs returns the merged list of default and env-configured
-// CIDRs. The envLookup function is used to read JAVINIZER_SETUP_TRUSTED_CIDRS;
-// when nil, os.Getenv is used.
 func computeTrustedCIDRs(envLookup func(key string) string) []*net.IPNet {
 	if envLookup == nil {
 		envLookup = os.Getenv
@@ -45,8 +42,6 @@ func computeTrustedCIDRs(envLookup func(key string) string) []*net.IPNet {
 	return cidrs
 }
 
-// appendTrustedCIDR admits only valid networks. Configured input reports
-// invalid entries; invalid built-in entries are skipped silently.
 func appendTrustedCIDR(cidrs []*net.IPNet, value string, warnIfInvalid bool) []*net.IPNet {
 	_, network, err := net.ParseCIDR(value)
 	if err != nil {
@@ -58,9 +53,6 @@ func appendTrustedCIDR(cidrs []*net.IPNet, value string, warnIfInvalid bool) []*
 	return append(cidrs, network)
 }
 
-// isTrustedClient checks whether ipStr belongs to a trusted CIDR.
-// The envLookup function is used to resolve environment-configured CIDRs;
-// when nil, os.Getenv is used.
 func isTrustedClient(ipStr string, envLookup func(key string) string) bool {
 	ipStr = strings.TrimPrefix(strings.TrimSuffix(ipStr, "]"), "[")
 	ip := net.ParseIP(ipStr)

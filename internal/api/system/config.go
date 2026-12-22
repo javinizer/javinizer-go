@@ -24,7 +24,6 @@ type UpdateConfigRequest struct {
 	ProxyVerificationTokens map[string]string `json:"proxy_verification_tokens,omitempty"`
 }
 
-// getConfig godoc
 // @Summary Get configuration
 // @Description Retrieve the current server configuration including all settings for scrapers, output, database, and API. Returns the active configuration with runtime file path.
 // @Tags system
@@ -44,7 +43,6 @@ func getConfig(deps *core.APIDeps) gin.HandlerFunc {
 	}
 }
 
-// updateConfig godoc
 // @Summary Update configuration
 // @Description Update and save the server configuration. The server will reload scrapers and aggregator with the new settings.
 // @Tags system
@@ -55,11 +53,6 @@ func getConfig(deps *core.APIDeps) gin.HandlerFunc {
 // @Failure 400 {object} contracts.ErrorResponse
 // @Failure 500 {object} contracts.ErrorResponse
 // @Router /api/v1/config [put]
-// updateConfig handles PUT /api/v1/config. This is the only API handler that
-// reads and writes the full *config.Config directly, bypassing the narrow
-// APIConfig pattern used by all other handlers. This exception is necessary
-// because the config endpoint must serialize/deserialize the complete config.
-// Do not copy this pattern into other handlers.
 func updateConfig(rt *core.APIRuntime) gin.HandlerFunc {
 	deps := rt.Deps()
 	svc := NewConfigUpdateService(rt, deps.ConfigFile)
@@ -93,20 +86,9 @@ func updateConfig(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// reloadComponents reinitializes components that depend on configuration
-// This is called after config is updated to ensure all components use the new settings
-// The new config is passed as a parameter and is NOT published until all components are ready
-// This prevents split-brain state where handlers see new config but old components
 func reloadComponents(rt *core.APIRuntime, deps *core.APIDeps, newCfg *config.Config) error {
 	logging.Info("Reloading components with new configuration...")
 
-	// Rebuild scraper registry and swap config atomically via APIRuntime.ReloadConfig.
-	// The workflow factory creates aggregator/matcher from config on each request,
-	// so ReloadConfig does not need to construct them.
-	//
-	// Reuse the existing APIRuntime so that its WebSocket hub and serverCtx
-	// are preserved. Only fall back to NewAPIRuntime if the
-	// runtime hasn't been initialized yet (should not happen in production).
 	if rt == nil {
 		logging.Warn("No existing APIRuntime found, creating a new one")
 		rt = core.NewAPIRuntime(deps)
@@ -117,7 +99,6 @@ func reloadComponents(rt *core.APIRuntime, deps *core.APIDeps, newCfg *config.Co
 
 	logging.Info("✓ All components reloaded successfully")
 
-	// Reload logging configuration (non-fatal - keep current logger if reload fails)
 	logging.Debug("Reinitializing logging configuration...")
 	loggingCfg := &logging.Config{
 		Level:      newCfg.Logging.Level,
@@ -129,7 +110,6 @@ func reloadComponents(rt *core.APIRuntime, deps *core.APIDeps, newCfg *config.Co
 		Compress:   newCfg.Logging.Compress,
 	}
 	if err := logging.InitLogger(loggingCfg); err != nil {
-		// Log warning but don't fail the entire reload - keep using current logger
 		logging.Warnf("Failed to reload logging configuration, keeping current logger: %v", err)
 	} else {
 		logging.Info("Logging configuration reloaded successfully")
@@ -138,11 +118,6 @@ func reloadComponents(rt *core.APIRuntime, deps *core.APIDeps, newCfg *config.Co
 	return nil
 }
 
-// configErrorResponse maps a config-update HTTP status + message to a
-// contracts.ErrorResponse, stamping the stable CONFIG_INVALID code on
-// client-side validation failures (HTTP 400). Server-side persist/reload
-// failures keep the English detail only — they are not user-actionable
-// validation errors and are addressed in a later migration tier.
 func configErrorResponse(status int, msg string) contracts.ErrorResponse {
 	resp := contracts.ErrorResponse{Error: msg}
 	if status == http.StatusBadRequest {
@@ -151,21 +126,13 @@ func configErrorResponse(status int, msg string) contracts.ErrorResponse {
 	return resp
 }
 
-// validateProxySaveConfig validates that proxy settings were tested before saving
-// Returns error if proxy config changed but no valid verification token provided
 func validateProxySaveConfig(deps *core.APIDeps, newCfg *config.Config, tokens map[string]string) error {
 	if deps.TokenStore == nil {
-		// Token store not initialized, skip verification (for testing or legacy mode)
 		return nil
 	}
 
 	oldCfg := deps.CoreDeps.GetConfig()
 
-	// Check if global proxy settings changed
-	// Normalize Profile → DefaultProfile to match the normalization applied by
-	// the proxy test endpoint (proxy.go). Without this, the hash computed here
-	// would differ from the hash embedded in the test verification token when the
-	// frontend sends the default profile name in the Profile field.
 	normalizedProxy := newCfg.Scrapers.Proxy
 	oldProxy := oldCfg.Scrapers.Proxy
 	normalizeDefaultProfile := func(proxy *models.ProxyConfig) {
@@ -177,11 +144,6 @@ func validateProxySaveConfig(deps *core.APIDeps, newCfg *config.Config, tokens m
 	normalizeDefaultProfile(&normalizedProxy)
 	normalizeDefaultProfile(&oldProxy)
 
-	// Check if global proxy enabled status or URL changed (meaningful changes).
-	// Compare normalized-to-normalized so a save that only shifts the effective
-	// default via Profile (normalized to DefaultProfile) is still detected as a
-	// change and triggers token re-validation — otherwise the change could skip
-	// verification entirely.
 	globalChanged := oldProxy.Enabled != normalizedProxy.Enabled ||
 		oldProxy.DefaultProfile != normalizedProxy.DefaultProfile ||
 		!proxyProfilesEqual(oldProxy.Profiles, normalizedProxy.Profiles)
@@ -203,8 +165,6 @@ func validateProxySaveConfig(deps *core.APIDeps, newCfg *config.Config, tokens m
 	return nil
 }
 
-// verifyChangedProxySettings requires a token bound to both the scope and the
-// current settings. A hash failure must fail closed before token validation.
 func verifyChangedProxySettings(store core.TokenStoreInterface, tokens map[string]string, scope, settingName string, settings any) error {
 	hash, err := core.HashProxyConfig(settings)
 	if err != nil {
@@ -220,7 +180,6 @@ func verifyChangedProxySettings(store core.TokenStoreInterface, tokens map[strin
 	return nil
 }
 
-// proxyProfilesEqual compares two proxy profile maps for equality
 func proxyProfilesEqual(a, b map[string]models.ProxyProfile) bool {
 	if len(a) != len(b) {
 		return false

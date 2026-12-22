@@ -31,8 +31,6 @@ var nameOverrideSourceID = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
 var errNameOverrideConfigDiverged = errors.New("saved name correction differs from the last successfully applied configuration")
 
 // JavLibraryNameOverrideRequest edits only one source-specific name split.
-// ExpectedRule must be explicitly null for a new rule, or the exact rule most
-// recently read. It includes the original source label, not just its field split.
 type JavLibraryNameOverrideRequest struct {
 	SourceName   string                             `json:"source_name" binding:"required"`
 	FirstName    string                             `json:"first_name" binding:"required"`
@@ -53,13 +51,6 @@ func newJavLibraryNameOverrides(rt *core.APIRuntime) *javLibraryNameOverrides {
 	return &javLibraryNameOverrides{updates: NewConfigUpdateService(rt, rt.Deps().ConfigFile)}
 }
 
-// diskConfig verifies saved rules against disk before returning an isolated
-// pre-environment snapshot. A failed rollback can leave disk newer than the last
-// successfully applied snapshot. Neither GET nor a retry may claim success from
-// that stale snapshot. GET checks its target only; PUT checks the whole correction
-// map so saving B cannot erase a disk-only A after a failed rollback. This does not
-// reconcile other settings or publish unverified disk changes to the runtime.
-// Callers hold ConfigUpdateMu across reading, comparing, saving and reloading.
 func (h *javLibraryNameOverrides) diskConfig(sourceID string, verifyAllRules bool) (*config.Config, error) {
 	disk, err := config.Load(h.updates.configFile)
 	if err != nil {
@@ -68,7 +59,6 @@ func (h *javLibraryNameOverrides) diskConfig(sourceID string, verifyAllRules boo
 	if cfg := h.updates.rt.DiskConfigSnapshot(); cfg != nil {
 		matches := sameNameOverride(savedNameOverride(cfg, sourceID), savedNameOverride(disk, sourceID))
 		if verifyAllRules {
-			// maps.Equal intentionally treats absent and empty maps alike.
 			matches = maps.Equal(savedNameOverrides(cfg), savedNameOverrides(disk))
 		}
 		if !matches {
@@ -114,7 +104,6 @@ func validNameOverrideSourceID(c *gin.Context) bool {
 	return false
 }
 
-// get godoc
 // @Summary Get a saved JavLibrary name correction
 // @Description Get the durable name-split rule for one JavLibrary performer ID, or null if none exists. Requires authentication. Does not return unrelated settings or update historical credits.
 // @Tags system
@@ -173,8 +162,6 @@ func decodeNameOverrideRequest(c *gin.Context) (*JavLibraryNameOverrideRequest, 
 	return &req, true
 }
 
-// Require exact field names and reject duplicate keys, including in the prior
-// rule. Last-key-wins decoding would make the compare-and-swap ambiguous.
 func nameOverrideObjectFields(body []byte, required ...string) (map[string]json.RawMessage, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	token, err := decoder.Token()
@@ -218,7 +205,6 @@ func validNameOverrideFields(rule scraperconfig.ActressNameOverride) bool {
 	return rule.Valid()
 }
 
-// put godoc
 // @Summary Save a JavLibrary name correction
 // @Description Save one guarded name split for future scrapes, preserving all other settings and historical credits. The source label must reconstruct from the two nonempty fields in either order; native-script and single-stage labels are not eligible. expected_rule is required: null means no prior rule, otherwise provide the complete rule returned by GET. A stale prior rule returns 409. Saving does not enable a disabled scraper. Maximum body size is 4 KiB; each new-rule field is limited to 512 bytes. The decoded source label is preserved verbatim; only component whitespace is normalized.
 // @Tags system
@@ -241,8 +227,6 @@ func (h *javLibraryNameOverrides) put(c *gin.Context) {
 	if !ok {
 		return
 	}
-	// Labels have already been decoded by the scraper. Do not HTML-unescape
-	// again, case-fold, transliterate, or change the semantic source guard.
 	normalize := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	rule := scraperconfig.ActressNameOverride{
 		SourceName: req.SourceName, FirstName: req.FirstName, LastName: req.LastName,
@@ -286,8 +270,6 @@ func (h *javLibraryNameOverrides) put(c *gin.Context) {
 	})
 }
 
-// Never expose general config errors here: they can contain unrelated settings,
-// filesystem paths or credentials. The service records diagnostic details.
 func (h *javLibraryNameOverrides) writeSaveError(c *gin.Context, err error) {
 	var invalid *validationError
 	var reloaded *reloadError

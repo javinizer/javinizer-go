@@ -9,49 +9,19 @@ import (
 	"github.com/spf13/afero"
 )
 
-// evalSymlinksFunc resolves symlinks and canonicalizes a path. It is a
-// package-level seam over filepath.EvalSymlinks so tests can simulate
-// platform-specific reparse-point behavior (e.g. NTFS volume mount points on
-// Windows, where EvalSymlinks returns a non-NotExist error) without needing a
-// real mount point on disk. Mirrors the executableFunc seam in
-// internal/updater/swap_darwin.go.
 var evalSymlinksFunc = filepath.EvalSymlinks
 
 var filepathAbs = filepath.Abs
 
 // PathValidator provides a unified, testable path validation pipeline.
-// It consolidates the allowlist/denylist/symlink-resolution logic previously
-// duplicated across batch/paths.go, core/path_validation.go, and
-// movie/compare_validate.go.
-//
-// The validation pipeline:
-//  1. Expand home directory (~)
-//  2. Clean the path (remove ../, ./, etc.)
-//  3. Windows: strip trailing dots/spaces, check reserved device names
-//  4. Convert to absolute path
-//  5. Windows: normalize extended-path prefixes, block/validate UNC paths
-//  6. Canonicalize path (resolve symlinks)
-//  7. Check against allowlist (deny by default when empty)
-//  8. Check against denylist (built-in + config)
-//  9. Verify path exists and is the expected type (dir or file)
 type PathValidator struct {
 	fs    afero.Fs
 	allow []string
 	deny  []string
 
-	// Windows UNC settings
 	allowUNC          bool
 	allowedUNCServers []string
 
-	// enforceAllowlist gates the allowlist checks (step 1 empty-allowlist gate
-	// and step 11 isAllowed). It is true for file-operation validators (scan,
-	// organize, movie compare) where the allowlist is a safety guard, and false
-	// for the browse/autocomplete validator, which lists directories so the
-	// admin can configure the allowlist — restricting listing to the allowlist
-	// would be a catch-22 (you can't browse to add the first directory). The
-	// denylist (built-in /proc, /sys, /dev + config) always applies, and all
-	// other validation (home expansion, cleaning, reserved names, UNC,
-	// canonicalize, exists + type) runs unchanged regardless of this flag.
 	enforceAllowlist bool
 }
 
@@ -67,12 +37,7 @@ func NewPathValidatorWithUNC(fs afero.Fs, allow, deny []string, allowUNC bool, a
 	}
 }
 
-// NewPathValidatorBrowse creates a PathValidator for directory listing
-// (browse/autocomplete): the allowlist is not enforced, so any directory can
-// be listed. The denylist still applies. The allowlist is a safety guard for
-// file operations (scan/organize), not a restriction on browsing to
-// configure it — enforcing it on browse would be a catch-22 (you can't browse
-// to add the first allowed directory, or to add a directory on another drive).
+// NewPathValidatorBrowse creates a PathValidator for directory listing (browse/autocomplete): the allowlist is not enforced, so any directory can be listed.
 func NewPathValidatorBrowse(fs afero.Fs, deny []string, allowUNC bool, allowedUNCServers []string) *PathValidator {
 	return &PathValidator{
 		fs:                fs,
@@ -85,18 +50,15 @@ func NewPathValidatorBrowse(fs afero.Fs, deny []string, allowUNC bool, allowedUN
 }
 
 // ValidateDir validates and sanitizes a user-provided directory path.
-// Returns the cleaned absolute path or a typed apperrors.PathError.
 func (v *PathValidator) ValidateDir(userPath string) (string, error) {
 	return v.validate(userPath, validateDir)
 }
 
 // ValidateFile validates and sanitizes a user-provided file path.
-// Returns the cleaned absolute path or a typed apperrors.PathError.
 func (v *PathValidator) ValidateFile(userPath string) (string, error) {
 	return v.validate(userPath, validateFile)
 }
 
-// validateTarget indicates whether we expect a directory or a file.
 type validateTarget int
 
 const (
@@ -104,7 +66,6 @@ const (
 	validateFile
 )
 
-// validate runs the shared pipeline and then checks the path type.
 func (v *PathValidator) validate(userPath string, target validateTarget) (string, error) {
 	canonicalPath, err := v.validatePolicy(userPath, v.enforceAllowlist)
 	if err != nil {
@@ -207,8 +168,6 @@ func (v *PathValidator) validatePolicy(userPath string, enforceAllowlist bool) (
 	return canonicalPath, nil
 }
 
-// isFilesystemRoot reports whether path is a filesystem root:
-// "/" on Unix or a Windows drive root like "C:\\" / "C:/".
 func isFilesystemRoot(path string) bool {
 	normalized := normalizeWindowsPath(path)
 	if normalized == "/" || normalized == string(filepath.Separator) {
@@ -220,11 +179,6 @@ func isFilesystemRoot(path string) bool {
 	return false
 }
 
-// effectiveAllowedBase resolves a raw allowlist entry to its canonical
-// absolute form. Returns usable=false when the entry is blank or resolves to
-// a filesystem root (e.g. "." under CWD "/", or an explicit "/" or "C:\\").
-// Root-resolving entries are treated as unusable so they fail closed
-// (deny-by-default) rather than granting access to the entire filesystem.
 func (v *PathValidator) effectiveAllowedBase(rawBase string) (canonicalBase string, usable bool) {
 	if strings.TrimSpace(rawBase) == "" {
 		return "", false
@@ -245,7 +199,6 @@ func (v *PathValidator) effectiveAllowedBase(rawBase string) (canonicalBase stri
 	return canonicalBase, true
 }
 
-// isAllowed checks if the canonical path falls within at least one allowed directory.
 func (v *PathValidator) isAllowed(canonicalPath string) bool {
 	for _, baseDir := range v.allow {
 		canonicalBase, usable := v.effectiveAllowedBase(baseDir)
@@ -259,8 +212,6 @@ func (v *PathValidator) isAllowed(canonicalPath string) bool {
 	return false
 }
 
-// isDenied checks if the canonical path falls within any denied directory
-// (built-in system directories + config-provided deny list).
 func (v *PathValidator) isDenied(canonicalPath string) bool {
 	for _, blocked := range getDeniedDirectories() {
 		cleanBlocked := filepath.Clean(blocked)
@@ -298,17 +249,12 @@ func (v *PathValidator) isDenied(canonicalPath string) bool {
 }
 
 // IsDirAllowed checks if a directory is allowed based on API security settings.
-// This is the boolean counterpart used by batch handlers that need a simple
-// allow/deny answer without detailed error information.
 func (v *PathValidator) IsDirAllowed(dir string) bool {
 	_, err := v.validatePolicy(dir, true)
 	return err == nil
 }
 
-// IsUNCAllowed reports whether dir is permitted under the validator's Windows
-// UNC policy. Non-UNC paths are always allowed; UNC paths require allowUNC and
-// a matching allowedUNCServers entry (mirroring the UNC gate in ValidateDir so
-// callers that only use IsDirAllowed still enforce the UNC restriction).
+// IsUNCAllowed reports whether dir is permitted under the validator's Windows UNC policy.
 func (v *PathValidator) IsUNCAllowed(dir string) bool {
 	if !isUNCPath(dir) {
 		return true
@@ -322,66 +268,26 @@ func (v *PathValidator) IsUNCAllowed(dir string) bool {
 	return true
 }
 
-// canonicalizePath resolves symlinks and canonicalizes non-existent child paths by
-// resolving the nearest existing ancestor. This keeps path checks consistent across
-// platforms where temp paths may include symlinked segments (e.g., /var -> /private/var on macOS).
-//
-// On Windows, filepath.EvalSymlinks cannot resolve paths that cross an NTFS volume
-// mount point (reparse tag IO_REPARSE_TAG_MOUNT_POINT) and returns a non-NotExist
-// error. Because a mount point is an admin-created filesystem mount (not a
-// user-controllable symlink), the cleaned absolute path is a safe canonical form,
-// so canonicalizePath falls back to filepath.Clean(absPath) whenever Stat confirms
-// the path genuinely exists. This fallback is gated on runtime.GOOS == "windows"
-// because NTFS mount points are a Windows-only concern; on other platforms an
-// unresolvable path is not an admin-controlled mount, so the original
-// ErrPathUnresolvable behavior is preserved to avoid bypassing canonicalization.
-// Broken symlinks and symlink loops still fail Stat, so they are NOT rescued by
-// the fallback and remain ErrPathUnresolvable.
-//
-// Known limitation: evalSymlinksFunc (filepath.EvalSymlinks by default) operates on
-// the host OS filesystem and cannot be routed through the injected v.fs
-// abstraction — afero does not provide an equivalent symlink-resolution API.
-// The Stat/Lstat calls in the parent-walk loop below DO use v.fs (via the Lstater
-// type assertion), so in-memory test filesystems (MemMapFs, which has no symlink
-// concept) are handled correctly. The evalSymlinksFunc seam is overridable in
-// tests to simulate the mount-point case without a real Windows mount point.
 func (v *PathValidator) canonicalizePath(absPath string) (string, error) {
 	realPath, err := evalSymlinksFunc(absPath)
 	if err == nil {
 		return realPath, nil
 	}
 	if !os.IsNotExist(err) {
-		// EvalSymlinks failed for a reason other than "does not exist". On
-		// Windows this happens when the path crosses an NTFS volume mount point
-		// (reparse tag IO_REPARSE_TAG_MOUNT_POINT): the path is a real,
-		// admin-created filesystem mount that is not a user-controllable symlink,
-		// so the cleaned absolute path is a safe canonical form when Stat confirms
-		// the path genuinely exists. The platform-tagged resolveReparseFallback
-		// helper encapsulates the full decision (Stat check + return value): on
-		// Windows it returns the cleaned path on success or ErrPathUnresolvable
-		// on Stat failure; on other platforms it always returns
-		// ErrPathUnresolvable so canonicalization is never bypassed. Moving the
-		// success return into the helper keeps the windows-only branch out of
-		// this file so it does not count against the ubuntu/darwin codecov/patch
-		// measurement.
 		return resolveReparseFallback(absPath, v.fs)
 	}
 
-	// For non-existent paths, resolve the nearest existing parent and append missing segments.
 	current := absPath
 	missingSegments := make([]string, 0, 4)
 	for {
 		parent := filepath.Dir(current)
 		if parent == current {
-			// Root should exist, but fail open to absolute path fallback.
 			return absPath, nil
 		}
 
 		missingSegments = append(missingSegments, filepath.Base(current))
 		current = parent
 
-		// Use LstatIfPossible when the filesystem supports it (e.g. OsFs),
-		// otherwise fall back to Stat (e.g. MemMapFs has no symlink concept).
 		var statErr error
 		if lstater, ok := v.fs.(afero.Lstater); ok {
 			_, _, statErr = lstater.LstatIfPossible(current)
@@ -391,15 +297,6 @@ func (v *PathValidator) canonicalizePath(absPath string) (string, error) {
 		if statErr == nil {
 			resolvedParent, resolveErr := evalSymlinksFunc(current)
 			if resolveErr != nil {
-				// Same Stat-fallback as the top-level branch: an existing
-				// parent whose only problem is an unresolvable reparse point
-				// (e.g. NTFS mount point) is accepted as its cleaned path on
-				// Windows. The platform-tagged resolveReparseParentFallback
-				// helper encapsulates the full decision (Stat check + return
-				// value) so the windows-only success assignment lives in the
-				// windows file and does not count against the ubuntu/darwin
-				// codecov/patch measurement; on other platforms it always
-				// returns ErrPathUnresolvable.
 				resolvedParent, resolveErr = resolveReparseParentFallback(current, v.fs)
 				if resolveErr != nil {
 					return "", resolveErr
@@ -415,19 +312,6 @@ func (v *PathValidator) canonicalizePath(absPath string) (string, error) {
 	}
 }
 
-// isPathWithinCanonical checks whether path is within or equal to base.
-// Both path and base must be canonical (symlink-resolved) absolute paths.
-//
-// This is the unified implementation that fixes the behavioral divergence
-// between the three previous copies:
-//   - batch/paths.go used: rel != ".." && !strings.HasPrefix(rel, ".."+sep)
-//   - core/dir_allow.go used: !strings.HasPrefix(rel, "..") && rel != ".."
-//   - movie/compare_validate.go used: !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)
-//
-// The batch version was the most precise: it correctly allowed filenames starting
-// with ".." (like "..hidden") while blocking actual parent traversal (".." and "../").
-// We add !filepath.IsAbs(rel) from the movie version to prevent bypass on Windows
-// when paths are on different drives (e.g. C:\ vs D:\).
 func isPathWithinCanonical(path, base string) bool {
 	if path == base {
 		return true
@@ -438,14 +322,10 @@ func isPathWithinCanonical(path, base string) bool {
 		return false
 	}
 
-	// Block parent traversal (".." and "../foo"), cross-drive references,
-	// but allow filenames starting with ".." (like "..hidden" or "..dotfile")
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
-// IsFilesystemRoot is the exported version of isFilesystemRoot for use by
-// packages that need to validate allowlist entries (e.g. the security config
-// PUT handler rejecting root-resolving entries).
+// IsFilesystemRoot is the exported version of isFilesystemRoot for use by packages that need to validate allowlist entries (e.g. the security config PUT handler rejecting root-resolving entries).
 func IsFilesystemRoot(path string) bool {
 	return isFilesystemRoot(path)
 }

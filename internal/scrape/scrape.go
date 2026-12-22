@@ -1,19 +1,4 @@
-// Package scrape implements the core scraping engine: a Scraper struct that orchestrates the
-// full metadata scrape pipeline for a single MovieID.
-//
-// A single Scrape() call runs: cache check → multi-source scraper query → result aggregation.
-// Scrape is a pure query — it performs no DB writes and no poster generation by default.
-// Persistence and poster generation are the caller's responsibility (typically Workflow.Scrape).
-// The engine discovers available scrapers by querying a ScraperInstanceResolver at runtime.
-//
-// This package does NOT implement individual website scrapers — those live in the scraper
-// package and its sub-packages (one per website).
-//
-// Key types:
-//   - Scraper — the engine struct (holds registry, aggregator, DB for cache reads, HTTP client)
-//   - ScraperInstanceResolver — narrow interface for the scraper registry dependency
-//   - ScrapeCmd — parameters for a single scrape operation (MovieID, force refresh, etc.)
-//   - ScrapeResult — the output (movie, results, sources, timing, message)
+// Package scrape implements the core scraping engine: a Scraper struct that orchestrates the full metadata scrape pipeline for a single MovieID.
 package scrape
 
 import (
@@ -37,8 +22,6 @@ import (
 type ScrapeStatus string
 
 // Status constants for ScrapeResult.Status.
-// Use these instead of raw string literals to prevent silent breakage
-// if the status values ever change.
 const (
 	StatusCompleted ScrapeStatus = "completed"
 	StatusFailed    ScrapeStatus = "failed"
@@ -65,34 +48,19 @@ type ScrapeCmd struct {
 	ForceRefresh     bool
 	SelectedScrapers []string
 	PriorityOverride []string
-	RawInput         string // Raw URL/manual string — seam resolves via matcher.ParseInput internally
-	ParseWarning     string // Set when RawInput could not be parsed; used as-is for MovieID
+	RawInput         string
+	ParseWarning     string
 
-	// SkipPersist opts out of the scrape orchestrator's synchronous DB persist
-	// (the final step of scrapeOrchestrator.Execute). Callers that set this MUST persist
-	// the returned movie themselves — typically the batch scrape phase, which
-	// offloads persistence to a dedicated goroutine pool so the errgroup-gated
-	// scrape workers never block on SQLite's single-writer lock (the root cause
-	// of the 5→1 worker degradation).
-	// Single-scrape paths (CLI scrape, API scrape/rescrape, workflow tests) leave
-	// this false so Workflow.Scrape continues to persist inline before returning.
 	SkipPersist bool
 }
 
 // ScrapeResult holds the output of a scrape operation: the aggregated movie, per-scraper results, field sources, and timing.
 type ScrapeResult struct {
-	// OfflineEvidence is an owned read-only sidecar, never part of Movie persistence.
-	OfflineEvidence *scrapeevidence.Report `json:"offline_evidence,omitempty"`
-	// RequestedMovieID is the parsed input key, never a scraper-returned
-	// identity. The workflow uses it to constrain a forced refresh transaction.
-	RequestedMovieID string `json:"-"`
-	// ExpectedContentID captures a known request's owner before source queries.
-	ExpectedContentID string `json:"-"`
-	DirectURL         bool   `json:"-"`
+	OfflineEvidence   *scrapeevidence.Report `json:"offline_evidence,omitempty"`
+	RequestedMovieID  string                 `json:"-"`
+	ExpectedContentID string                 `json:"-"`
+	DirectURL         bool                   `json:"-"`
 
-	// Movie is the aggregated result from scraping.
-	// API handlers should use this field instead of calling conversion functions.
-	// Nil when Status != StatusSuccess.
 	Movie           *models.Movie `json:"movie,omitempty"`
 	ScraperResults  []*models.ScraperResult
 	FieldSources    map[string]string
@@ -102,37 +70,23 @@ type ScrapeResult struct {
 	FailureKind     models.ScraperErrorKind
 	FailureScrapers []string
 
-	// Cached indicates this result was served from the movie DB cache
-	// (tryCache) rather than a live scrape. Set so downstream consumers can
-	// distinguish a cache hit from a live scrape without inferring it from
-	// ScraperResults length (which is now populated on cache hits too, via
-	// ScraperResultFromCachedMovie, for the review source viewer).
 	Cached bool `json:"cached,omitempty"`
 
-	// Internal enrichment signals — read by the workflow orchestrator and propagated
-	// to OrchestrationMeta. Downstream consumers (MovieResult, API) should read from
-	// OrchestrationMeta, not from these fields directly.
-	TranslationWarning     string                         `json:"translation_warning,omitempty"`      // set by applyTranslation when partial translation occurs
-	TranslationWarningCode string                         `json:"translation_warning_code,omitempty"` // machine-readable classification of TranslationWarning
-	TranslationOutput      *translation.TranslationOutput `json:"-"`                                  // genre/actress translation data for persistence
-	NeedsPersistence       bool                           `json:"needs_persistence,omitempty"`        // set by tryCache when cached result needs re-persistence
+	TranslationWarning     string                         `json:"translation_warning,omitempty"`
+	TranslationWarningCode string                         `json:"translation_warning_code,omitempty"`
+	TranslationOutput      *translation.TranslationOutput `json:"-"`
+	NeedsPersistence       bool                           `json:"needs_persistence,omitempty"`
 
 	StartedAt time.Time
 	EndedAt   time.Time
 }
 
-// ScraperInstanceResolver is the narrow interface the scrape engine requires
-// from the scraper registry. It defines only the instance-query methods needed
-// to resolve and order scrapers for a given input. Defined here per Go
-// convention: consume interfaces, produce structs.
+// ScraperInstanceResolver is the narrow interface the scrape engine requires from the scraper registry.
 type ScraperInstanceResolver interface {
 	GetInstance(name string) (models.Scraper, bool)
 	GetInstancesByPriorityForInput(priority []string, input string) []models.Scraper
 	GetAllInstances() []models.Scraper
 
-	// Names returns the sorted list of registered scraper names.
-	// Included because consumers (TUI, API) need to enumerate available
-	// scrapers without constructing full instances.
 	Names() []string
 }
 
@@ -154,11 +108,7 @@ type ScraperInterface interface {
 
 var _ ScraperInterface = (*Scraper)(nil)
 
-// QueryRaw queries a single scraper by name and returns the unmerged result
-// without calling Aggregate() or postProcessScraped(). It is the exported seam
-// for machine-readable CLI output (--output json). The movieID is resolved via
-// resolveScrapeInput before querying. The returned ScraperError preserves typed
-// fields (Kind, StatusCode, Retryable, Temporary) via the querySingle() fix.
+// QueryRaw queries a single scraper by name and returns the unmerged result without calling Aggregate() or postProcessScraped().
 func (s *Scraper) QueryRaw(ctx context.Context, movieID, scraperName string) (*models.ScraperResult, *models.ScraperError) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -178,16 +128,11 @@ func (s *Scraper) QueryRaw(ctx context.Context, movieID, scraperName string) (*m
 			Message: fmt.Sprintf("scraper %q is not enabled", scraperName),
 		}
 	}
-	// Skip content-ID resolution in raw mode — it reads/writes the DB cache,
-	// which contradicts the no-persistence contract.
-	// Check context before any work to handle pre-cancelled/expired contexts.
 	select {
 	case <-ctx.Done():
 		return nil, classifyContextError(scraperName, ctx.Err())
 	default:
 	}
-	// Resolve URL-shaped inputs to their extracted ID so the Search fallback
-	// receives the product code, not the raw URL.
 	resolvedID := movieID
 	rawInput := strings.TrimSpace(movieID)
 	if parsed, parseErr := matcher.ParseInput(rawInput, s.registry); parseErr == nil && parsed.IsURL {
@@ -200,9 +145,7 @@ func (s *Scraper) QueryRaw(ctx context.Context, movieID, scraperName string) (*m
 	return outcome.result, nil
 }
 
-// NewQueryOnly constructs a Scraper engine with only the registry populated,
-// suitable for QueryRaw() calls that bypass aggregation, cache, and persistence.
-// All other dependencies are nil — QueryRaw only needs the registry.
+// NewQueryOnly constructs a Scraper engine with only the registry populated, suitable for QueryRaw() calls that bypass aggregation, cache, and persistence.
 func NewQueryOnly(registry ScraperInstanceResolver) *Scraper {
 	return &Scraper{
 		registry: registry,
@@ -236,15 +179,7 @@ func New(
 	}
 }
 
-// resolveScrapeInput resolves RawInput if provided, parsing URL/manual input
-// to extract MovieID and determine optimal scrapers. Returns the resolved
-// ScrapeCmd, whether the input was a scraper-recognised URL, or an error if
-// MovieID is empty after resolution.
 func resolveScrapeInput(ctx context.Context, cmd ScrapeCmd, registry ScraperInstanceResolver, cfg *Config) (ScrapeCmd, bool, error) {
-	// Prefer RawInput (batch/manual seam); fall back to URL-shaped MovieIDs so
-	// plain CLI calls like `scrape <url>` (which pass the URL as MovieID with
-	// no RawInput) get the same resolution: MovieID becomes the derived ID and
-	// RawInput carries the URL for the direct-page seam.
 	source := cmd.RawInput
 	if source == "" {
 		source = cmd.MovieID
@@ -255,19 +190,12 @@ func resolveScrapeInput(ctx context.Context, cmd ScrapeCmd, registry ScraperInst
 		parsed, parseErr := matcher.ParseInput(source, registry)
 		if parseErr != nil {
 			logging.Warnf("[scrape] input parse failed for %q: %v (using as-is for MovieID)", RedactURLQuery(source), parseErr)
-			// MovieID stays query-redacted for a stable/secret-free identity, but
-			// the full URL is kept in RawInput so URL-aware scrapers (via the
-			// ScrapeURL seam) still receive required query parameters, e.g.
-			// jp.jav321.com/search?sn=IPX-123.
 			cmd.MovieID = RedactURLQuery(source)
 			cmd.RawInput = source
 			cmd.ParseWarning = fmt.Sprintf("input could not be parsed: %v", parseErr)
 		} else {
 			cmd.MovieID = parsed.ID
 			isURL = parsed.IsURL
-			// Keep the trimmed URL in RawInput so the direct-page URL seam
-			// (querySingle -> ScrapeURL) receives a clean URL even when the
-			// caller supplied surrounding whitespace.
 			if parsed.IsURL {
 				cmd.RawInput = source
 			}
@@ -286,8 +214,6 @@ func resolveScrapeInput(ctx context.Context, cmd ScrapeCmd, registry ScraperInst
 	return cmd, isURL, nil
 }
 
-// postProcessScraped enriches the aggregated movie with actress DB data,
-// translation, and assembles the final ScrapeResult.
 func postProcessScraped(ctx context.Context, scraped *models.Movie, results []*models.ScraperResult, aggResult *aggregator.AggregateResult, cfg *Config, translator Translator, actressRepo database.ActressRepositoryInterface, cmd ScrapeCmd, startTime time.Time) *ScrapeResult {
 	var fieldSources map[string]string
 	var resolvedPriorities map[string][]string
@@ -302,8 +228,6 @@ func postProcessScraped(ctx context.Context, scraped *models.Movie, results []*m
 		BuildCreditsFromScrape(scraped, actressSources, results)
 	}
 	if scraped.Credits == nil {
-		// Adapters may allocate empty cast slices for absent or unparsed data.
-		// No usable cast is not evidence that the user removed every credit.
 		scraped.Credits = []models.MovieCredit{}
 		scraped.SkipCreditReconcile = true
 	}
@@ -311,12 +235,6 @@ func postProcessScraped(ctx context.Context, scraped *models.Movie, results []*m
 		AttachCreditPolicy(scraped, cfg)
 	}
 
-	// Build and compact credits from the aggregate's source evidence before
-	// adding catalog display fields. A derived romanization can belong to
-	// another actress: it must neither merge distinct credits nor become fresh
-	// identity evidence in credit.Scraped. BuildCreditsFromScrape copies the
-	// actress values, so enriching the display projection below leaves those
-	// resolution inputs (and their authoritative source IDs) unchanged.
 	if actressRepo != nil {
 		if enriched := enrichActressesFromDB(ctx, scraped, actressRepo, cfg); enriched > 0 {
 			logging.Debugf("[scrape] Enriched %d actresses from database", enriched)
@@ -354,12 +272,9 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// Scrape is a pure query — no DB writes, no poster generation.
-	// Persistence and poster generation are handled by the caller (typically Workflow.Scrape).
 	startTime := time.Now()
 	progress.FromContext(ctx).Report(progress.ProgressStepScrape, 0, "Starting...")
 
-	// Phase 1: Resolve input
 	cmd, isURL, err := resolveScrapeInput(ctx, cmd, s.registry, s.cfg)
 	if err != nil {
 		return nil, err
@@ -379,8 +294,6 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 		actressRepo = s.actressRepo
 	}
 
-	// A pasted URL names the page the user wants, typically to replace a bad
-	// earlier scrape, so the row cached under its extracted ID must not answer.
 	skipCache := cmd.ForceRefresh || len(cmd.SelectedScrapers) > 0 || isURL
 
 	if !skipCache {
@@ -393,7 +306,6 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 
 	progress.FromContext(ctx).Report(progress.ProgressStepScrape, 0.2, "Querying scrapers...")
 
-	// Phase 2: Query + aggregate
 	scraperNames := resolveScraperNames(cmd.SelectedScrapers, cmd.PriorityOverride, s.cfg)
 	if candidates := s.registry.GetInstancesByPriorityForInput(scraperNames, cmd.MovieID); allImageOnly(candidates) {
 		return noMetadataSourceResult(cmd.MovieID, candidates, startTime), nil
@@ -434,7 +346,6 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 		logging.Debugf("[scrape] Using resolved ContentID %q as fallback (aggregator produced empty ContentID)", resolvedID)
 	}
 
-	// Phase 3: Post-process
 	result := postProcessScraped(ctx, scraped, results, aggResult, s.cfg, s.translator, actressRepo, cmd, startTime)
 	result.ExpectedContentID = expectedContentID
 	result.DirectURL = isURL

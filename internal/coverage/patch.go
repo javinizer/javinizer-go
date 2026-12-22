@@ -9,9 +9,7 @@ import (
 	"strings"
 )
 
-// PatchSummary models Codecov-style patch coverage: hit/miss/partial counts
-// restricted to the lines added or modified in the current change (the diff
-// against the base ref), excluding ignored paths.
+// PatchSummary models Codecov-style patch coverage: hit/miss/partial counts restricted to the lines added or modified in the current change (the diff against the base ref), excluding ignored paths.
 type PatchSummary struct {
 	Total   int
 	Hit     int
@@ -21,24 +19,17 @@ type PatchSummary struct {
 	Files   []string
 }
 
-// PatchLineSet maps a repo-relative file path to the set of line numbers that
-// were added or modified in the diff. Callers build this from `git diff`.
+// PatchLineSet maps a repo-relative file path to the set of line numbers that were added or modified in the diff.
 type PatchLineSet map[string]map[int]bool
 
 // PatchOptions configures patch-coverage analysis.
 type PatchOptions struct {
-	// PatchLines is the added/modified line set (repo-relative paths).
-	PatchLines PatchLineSet
-	// IgnoreGlobs are codecov.yml-style path patterns to exclude from both
-	// the patch line set and the coverage blocks (e.g. "test/e2e/**").
-	IgnoreGlobs []string
-	// ModulePrefix is the Go module path prefix stripped from coverage-profile
-	// file paths to make them repo-relative (e.g. "github.com/javinizer/javinizer-go/").
+	PatchLines   PatchLineSet
+	IgnoreGlobs  []string
 	ModulePrefix string
 }
 
-// AnalyzeProfilePatch reads a Go cover profile and returns Codecov-style patch
-// coverage for the lines in opts.PatchLines, excluding ignored paths.
+// AnalyzeProfilePatch reads a Go cover profile and returns Codecov-style patch coverage for the lines in opts.PatchLines, excluding ignored paths.
 func AnalyzeProfilePatch(profilePath string, opts PatchOptions) (PatchSummary, error) {
 	file, err := os.Open(profilePath)
 	if err != nil {
@@ -49,7 +40,6 @@ func AnalyzeProfilePatch(profilePath string, opts PatchOptions) (PatchSummary, e
 	return analyzePatch(file, opts)
 }
 
-// analyzePatch parses a Go cover profile from r and computes patch coverage.
 func analyzePatch(r io.Reader, opts PatchOptions) (PatchSummary, error) {
 	ignoreRes := make([]*regexp.Regexp, 0, len(opts.IgnoreGlobs))
 	for _, g := range opts.IgnoreGlobs {
@@ -117,15 +107,6 @@ func analyzePatch(r io.Reader, opts PatchOptions) (PatchSummary, error) {
 	fileLines := make(map[string]map[int]*lineState)
 	changedFiles := make(map[string]bool)
 
-	// Determine which changed files appear in the profile, then seed patch
-	// lines as misses ONLY for changed files with NO profile entries at all:
-	// a wholly untested changed file must not vanish from the denominator
-	// (the CodeRabbit-flagged 100%-on-empty bug). For files present in the
-	// profile the block walk below decides every line individually, matching
-	// Codecov's mapping: comment/doc/blank lines added by a diff never
-	// intersect a coverage block and are excluded from the ratio, rather than
-	// counting as misses. Without this distinction the local gate fails on
-	// any diff that adds doc comments — diverging from what Codecov reports.
 	profileFiles := make(map[string]bool)
 	for _, entry := range merged {
 		repoPath := toRepoPath(entry.file)
@@ -192,12 +173,6 @@ func analyzePatch(r io.Reader, opts PatchOptions) (PatchSummary, error) {
 			summary.Total++
 			switch {
 			case state.hasCovered && state.hasUncovered:
-				// Partial: the line sits on a boundary between a covered and
-				// an uncovered Go cover block (Go emits per-clause blocks, so
-				// e.g. an "} else if" line ends one block and starts another).
-				// Codecov's patch ratio counts partial lines in the
-				// denominator but NOT the numerator — they read as not-hit.
-				// Mirror that so the local gate predicts Codecov exactly.
 				summary.Partial++
 			case state.hasCovered:
 				summary.Hit++
@@ -215,14 +190,6 @@ func analyzePatch(r io.Reader, opts PatchOptions) (PatchSummary, error) {
 	return summary, nil
 }
 
-// compileIgnoreGlob converts a codecov.yml-style path glob into a compiled
-// regexp. Supported syntax:
-//   - ** : matches any sequence of characters including path separators
-//   - *  : matches a single path segment (no /)
-//   - ?  : matches a single non-separator character
-//
-// All other characters are treated as literals (regex special chars escaped).
-// Trailing /** is handled so "foo/**" matches "foo/bar" but not "foo" itself.
 func compileIgnoreGlob(pattern string) (*regexp.Regexp, error) {
 	pattern = strings.TrimPrefix(pattern, "./")
 	var b strings.Builder

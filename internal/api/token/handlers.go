@@ -37,7 +37,6 @@ type tokenListItem struct {
 	LastUsedAt  *time.Time `json:"last_used_at"`
 }
 
-// createToken godoc
 // @Summary Create API token
 // @Description Create a new API token with an optional name
 // @Tags tokens
@@ -72,7 +71,6 @@ func createToken(svc *TokenService) gin.HandlerFunc {
 	}
 }
 
-// listTokens godoc
 // @Summary List API tokens
 // @Description List all active (non-revoked) API tokens
 // @Tags tokens
@@ -106,7 +104,6 @@ func listTokens(svc *TokenService) gin.HandlerFunc {
 	}
 }
 
-// revokeToken godoc
 // @Summary Revoke API token
 // @Description Revoke an API token by ID, making it immediately invalid
 // @Tags tokens
@@ -133,7 +130,6 @@ func revokeToken(svc *TokenService) gin.HandlerFunc {
 	}
 }
 
-// regenerateToken godoc
 // @Summary Regenerate API token
 // @Description Regenerate an API token by ID, returning a new token value and invalidating the old one
 // @Tags tokens

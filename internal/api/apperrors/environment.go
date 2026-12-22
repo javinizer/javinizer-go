@@ -11,28 +11,18 @@ type envContextKey struct{}
 
 var installEnvironmentKey = envContextKey{}
 
-// WithInstallEnvironment returns a copy of ctx carrying the install environment
-// so downstream error handlers can surface environment-aware operator guidance
-// without the error site itself needing to know how javinizer was installed.
-// The middleware layer (which has the CoreDeps reader) stamps this once per
-// request; path-validation errors are re-stamped at the write seam.
+// WithInstallEnvironment returns a copy of ctx carrying the install environment so downstream error handlers can surface environment-aware operator guidance without the error site itself needing to know how javinizer was installed.
 func WithInstallEnvironment(ctx context.Context, env system.Environment) context.Context {
 	return context.WithValue(ctx, installEnvironmentKey, env)
 }
 
-// InstallEnvironmentFromContext extracts the install environment stamped by
-// WithInstallEnvironment. Returns ok=false when unset (callers fall back to
-// the sentinel's default OperatorMessage).
+// InstallEnvironmentFromContext extracts the install environment stamped by WithInstallEnvironment.
 func InstallEnvironmentFromContext(ctx context.Context) (system.Environment, bool) {
 	env, ok := ctx.Value(installEnvironmentKey).(system.Environment)
 	return env, ok
 }
 
-// AllowedDirsEmptyOperatorMessage returns install-environment-aware guidance for
-// the "no allowed directories configured" failure. Desktop users can fix this
-// from the UI (Settings → Security), CLI users edit config.yaml, and Docker
-// users must mount a directory and reference it. The default CLI guidance is
-// kept on the ErrAllowedDirsEmpty sentinel for callers without an environment.
+// AllowedDirsEmptyOperatorMessage returns install-environment-aware guidance for the "no allowed directories configured" failure.
 func AllowedDirsEmptyOperatorMessage(env system.Environment) string {
 	switch env {
 	case system.EnvironmentDesktop:
@@ -44,10 +34,6 @@ func AllowedDirsEmptyOperatorMessage(env system.Environment) string {
 	}
 }
 
-// operatorMessageFor returns the operator-facing guidance for a path error,
-// substituting environment-aware text when the request carried an install
-// environment and the error is the allowlist-empty failure. For all other
-// errors the sentinel's OperatorMessage is returned unchanged.
 func operatorMessageFor(err *PathError, ctx context.Context) string {
 	if ctx == nil {
 		return err.OperatorMessage
@@ -60,9 +46,6 @@ func operatorMessageFor(err *PathError, ctx context.Context) string {
 	return err.OperatorMessage
 }
 
-// requestContext safely extracts the request context from a gin.Context,
-// returning nil when the request is unset (e.g. unit tests that build a
-// context via gin.CreateTestContext without assigning c.Request).
 func requestContext(c *gin.Context) context.Context {
 	if c == nil || c.Request == nil {
 		return nil

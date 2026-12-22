@@ -9,13 +9,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// A strict attribute-token subset keeps quoted contents together and rejects
-// malformed/unrecognized syntax instead of letting an HTML parser repair it.
 var castAttributeToken = regexp.MustCompile("^[ \t\r\n\f]+([A-Za-z_:][A-Za-z0-9_.:-]*)(?:[ \t\r\n\f]*=[ \t\r\n\f]*(?:\"([^\"]*)\"|'([^']*)'|([^ \t\r\n\f\"'`<>]+)))?")
 
-// castNameOverride only consumes metadata already present on the detail page.
-// The name argument is already HTML-decoded by the extraction boundary.
-// No profile fetch, catalog lookup, or name/nationality inference is performed.
 func (s *scraper) castNameOverride(anchorAttributes, name string) (models.ActressInfo, bool) {
 	if len(s.Settings.ActressNameOverrides) == 0 {
 		return models.ActressInfo{}, false
@@ -34,10 +29,7 @@ func (s *scraper) castNameOverride(anchorAttributes, name string) (models.Actres
 	}, true
 }
 
-// castSourceID fails closed on malformed or ambiguous source links.
 func castSourceID(anchorAttributes string) string {
-	// HTML parsers (including the current tokenizer) discard duplicate
-	// attributes. Inspect raw tokens before trusting a performer identity.
 	var href string
 	hrefs := 0
 	for strings.TrimSpace(anchorAttributes) != "" {
@@ -58,7 +50,6 @@ func castSourceID(anchorAttributes string) string {
 	if err != nil || u.Host != "" || u.Scheme != "" || u.Fragment != "" || u.User != nil {
 		return ""
 	}
-	// Accept the source's relative performer link, plus its localized root form.
 	path := strings.TrimPrefix(u.Path, "/")
 	if path != "vl_star.php" {
 		parts := strings.Split(path, "/")

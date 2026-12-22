@@ -5,11 +5,7 @@ import (
 	"strings"
 )
 
-// PrimaryUndo is the durable copy-first inverse of a cross-volume primary
-// move. Every path is fixed before use. A digest authenticates content only;
-// the strong object identities are required separately for ownership.
-// Absent on legacy rows. Retained after completion so a failed status write
-// can resume without the already-consumed library anchor.
+// PrimaryUndo is the durable copy-first inverse of a cross-volume primary move.
 type PrimaryUndo struct {
 	Token            string              `json:"token"`
 	State            string              `json:"state"`
@@ -24,10 +20,7 @@ type PrimaryUndo struct {
 	SHA256           string              `json:"sha256,omitempty"`
 }
 
-// PrimaryUndoIdentity never falls back to size, time, or equal bytes when a
-// native object identity is unavailable. Device/Inode are POSIX device/inode.
-// On Windows Device and FileID128 carry the full FILE_ID_INFO volume serial
-// and 128-bit file ID. Strong is explicit because zero kernel IDs are valid.
+// PrimaryUndoIdentity never falls back to size, time, or equal bytes when a native object identity is unavailable.
 type PrimaryUndoIdentity struct {
 	Strong    bool   `json:"strong"`
 	Device    uint64 `json:"device"`
@@ -38,8 +31,7 @@ type PrimaryUndoIdentity struct {
 	Mode      uint32 `json:"mode"`
 }
 
-// PrimaryUndoStage retains an admitted, superseded copy generation until its
-// own journaled no-replace cleanup finishes. No retry opens it for writing.
+// PrimaryUndoStage retains an admitted, superseded copy generation until its own journaled no-replace cleanup finishes.
 type PrimaryUndoStage struct {
 	Path        string              `json:"path"`
 	Identity    PrimaryUndoIdentity `json:"identity"`
@@ -47,8 +39,7 @@ type PrimaryUndoStage struct {
 	Cleanup     string              `json:"cleanup,omitempty"`
 }
 
-// PrimaryUndoNeedsRetention is deliberately conservative: retention must never
-// erase incomplete or malformed recovery ownership, even without a sweep hook.
+// PrimaryUndoNeedsRetention is deliberately conservative: retention must never erase incomplete or malformed recovery ownership, even without a sweep hook.
 func PrimaryUndoNeedsRetention(op BatchFileOperation) bool {
 	ledger, err := ParseGeneratedFiles(op.GeneratedFiles)
 	if err != nil || ledger.PublicationPending {

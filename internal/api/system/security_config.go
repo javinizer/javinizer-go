@@ -20,12 +20,7 @@ const maxSecurityConfigBodySize = 1 << 20
 
 var filepathAbs = filepath.Abs
 
-// SecurityUpdateRequest carries the operator-editable subset of the api.security
-// block. The frontend Security settings section PUTs this narrow payload (rather
-// than the whole config) so a single-section save never risks clobbering
-// unrelated fields with a stale GET snapshot. All other security fields
-// (rate_limit, trusted_proxies, force_secure_cookies, allowed_origins,
-// max_files_per_scan, scan_timeout_seconds) are preserved from the running config.
+// SecurityUpdateRequest carries the operator-editable subset of the api.security block.
 type SecurityUpdateRequest struct {
 	AllowedDirectories []string `json:"allowed_directories"`
 	DeniedDirectories  []string `json:"denied_directories"`
@@ -33,13 +28,10 @@ type SecurityUpdateRequest struct {
 	AllowedUNCServers  []string `json:"allowed_unc_servers"`
 }
 
-// securityResponse echoes the persisted security block so the frontend can
-// confirm what landed on disk after Prepare/normalization runs.
 type securityResponse struct {
 	Security config.SecurityConfig `json:"security"`
 }
 
-// updateSecurityConfig godoc
 // @Summary Update security settings
 // @Description Update the operator-editable api.security block (allowed_directories, denied_directories, allow_unc, allowed_unc_servers) and hot-reload the server. Other security fields are preserved. Requires an authenticated operator session.
 // @Tags system

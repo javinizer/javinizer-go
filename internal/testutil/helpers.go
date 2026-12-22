@@ -13,13 +13,6 @@ import (
 )
 
 // CaptureOutput captures stdout and stderr from a function execution.
-// This is useful for testing CLI commands that write to console.
-//
-// Example:
-//
-//	stdout, stderr := testutil.CaptureOutput(t, func() {
-//	    cmd.Execute()
-//	})
 func CaptureOutput(t *testing.T, fn func()) (stdout, stderr string) {
 	t.Helper()
 
@@ -59,13 +52,6 @@ func CaptureOutput(t *testing.T, fn func()) (stdout, stderr string) {
 }
 
 // CreateTestConfig creates a test configuration file with optional customizations.
-// Returns the config path and the config object.
-//
-// Example:
-//
-//	configPath, cfg := testutil.CreateTestConfig(t, func(cfg *config.Config) {
-//	    cfg.Scrapers.Priority = []string{"dmm", "r18dev"}
-//	})
 func CreateTestConfig(t *testing.T, customizeFn func(*config.Config)) (configPath string, cfg *config.Config) {
 	t.Helper()
 	tmpDir := t.TempDir()
@@ -84,11 +70,6 @@ func CreateTestConfig(t *testing.T, customizeFn func(*config.Config)) (configPat
 }
 
 // CreateTestVideoFile creates a test video file with dummy content.
-// Returns the full path to the created file.
-//
-// Example:
-//
-//	videoPath := testutil.CreateTestVideoFile(t, tmpDir, "IPX-535.mp4")
 func CreateTestVideoFile(t *testing.T, dir string, filename string) string {
 	t.Helper()
 
@@ -100,10 +81,6 @@ func CreateTestVideoFile(t *testing.T, dir string, filename string) string {
 }
 
 // InvalidConfigPath returns a path to a config file with invalid YAML content.
-// The file exists (so LoadOrCreate calls Load instead of createFromEmbedded),
-// but Load will fail with a parse error. This works reliably on all platforms,
-// including Windows where directory-permission or blocker-file patterns
-// do not prevent file creation.
 func InvalidConfigPath(t *testing.T) string {
 	t.Helper()
 	tmpDir := t.TempDir()
@@ -113,9 +90,6 @@ func InvalidConfigPath(t *testing.T) string {
 }
 
 // UnreachableConfigPath is a deprecated alias for InvalidConfigPath.
-// The name is misleading — the path is reachable (the file exists), but the
-// YAML content is invalid. Use InvalidConfigPath in new code; existing callers
-// are forwarded automatically.
 func UnreachableConfigPath(t *testing.T) string {
 	return InvalidConfigPath(t)
 }

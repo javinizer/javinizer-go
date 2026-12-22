@@ -14,14 +14,11 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-// osGetwd is a seam over os.Getwd so the root-CWD branch in defaultPath can
-// be exercised without actually chdir-ing the test process into "/".
 var (
 	osGetwd       = os.Getwd
 	osUserHomeDir = os.UserHomeDir
 )
 
-// scanDirectory godoc
 // @Summary Scan directory for video files
 // @Description Scan a directory for video files and match JAV IDs
 // @Tags web
@@ -65,7 +62,6 @@ func scanDirectory(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Execute scan + match via the seam
 		scanResult, err := wf.ScanAndMatch(c.Request.Context(), workflow.ScanAndMatchCmd{
 			Directory:      validPath,
 			Recursive:      req.Recursive,
@@ -78,13 +74,11 @@ func scanDirectory(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Check if scan was limited or timed out
 		if scanResult.TimedOut {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: "scan operation timed out"})
 			return
 		}
 
-		// Build response from seam result
 		files := make([]contracts.FileInfo, 0, len(scanResult.Files))
 		for _, fmi := range scanResult.Files {
 			apiFileInfo := contracts.FileInfo{
@@ -95,10 +89,6 @@ func scanDirectory(rt *core.APIRuntime) gin.HandlerFunc {
 				ModTime: fmi.ModTime.Format("2006-01-02T15:04:05Z07:00"),
 				Matched: fmi.MovieID != "",
 			}
-			// Multipart metadata describes the file itself, not whether it matched
-			// a movie — preserve IsMultiPart/PartNumber/PartSuffix for unmatched
-			// files too, so scan-result metadata stays accurate. MovieID is gated
-			// since it only applies when a match exists.
 			apiFileInfo.IsMultiPart = fmi.IsMultiPart
 			apiFileInfo.PartNumber = fmi.PartNumber
 			apiFileInfo.PartSuffix = fmi.PartSuffix
@@ -127,12 +117,6 @@ func getCurrentWorkingDirectory(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// defaultPath resolves a sensible absolute default path for the UI to
-// pre-fill browse/scan inputs with. It prefers the first configured allowed
-// directory; otherwise it uses the process working directory. When the CWD
-// is root-like ("/" or a Windows drive root) — as it is for the desktop app
-// launched from Finder/Explorer — it returns an empty string so the UI does
-// not pre-fill a useless "/".
 func defaultPath(rt *core.APIRuntime) (string, error) {
 	apiCfg := rt.GetAPIConfig()
 	scanCfg := apiCfg.ScannerConfig()
@@ -154,8 +138,6 @@ func defaultPath(rt *core.APIRuntime) (string, error) {
 	return cwd, nil
 }
 
-// isRootPath reports whether path is a filesystem root ("/" on Unix, "C:\"
-// style drive roots on Windows). Such paths are useless as a library default.
 func isRootPath(path string) bool {
 	if path == "/" || path == string(filepath.Separator) {
 		return true
@@ -166,9 +148,6 @@ func isRootPath(path string) bool {
 	return false
 }
 
-// isHomeDirectory reports whether path equals the user's home directory.
-// Prefilling the home directory grants file-operation scope over the entire
-// profile, so it is treated as unusable (same fail-closed behavior as root).
 func isHomeDirectory(path string) bool {
 	home, err := osUserHomeDir()
 	if err != nil || home == "" {

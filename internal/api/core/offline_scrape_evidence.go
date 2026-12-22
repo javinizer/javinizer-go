@@ -10,7 +10,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/scrapeevidence"
 )
 
-// This reader owns no mutation service, confirmation ticket, or background worker.
 type offlineScrapeEvidenceState struct {
 	offlineEvidenceOnce   sync.Once
 	offlineEvidenceReader *scrapeevidence.Service
@@ -20,7 +19,6 @@ type offlineScrapeEvidenceState struct {
 var ErrOfflineEvidenceShuttingDown = errors.New("offline evidence operation unavailable during shutdown")
 
 // OfflineScrapeEvidence pins startup settings without artifact or database I/O.
-// Bootstrap calls it before serving; minimally wired test runtimes initialize lazily.
 func (r *APIRuntime) OfflineScrapeEvidence() *scrapeevidence.Service {
 	if r == nil {
 		return nil
@@ -43,7 +41,6 @@ func (r *APIRuntime) OfflineScrapeEvidence() *scrapeevidence.Service {
 }
 
 // AdmitOfflineEvidenceOperation must precede opted-in dependency or job access.
-// Default-off callers preserve the existing lifecycle. Release is idempotent.
 func (r *APIRuntime) AdmitOfflineEvidenceOperation(requested bool) (func(), error) {
 	if !requested {
 		return func() {}, nil
@@ -59,8 +56,7 @@ func (r *APIRuntime) AdmitOfflineEvidenceOperation(requested bool) (func(), erro
 	return func() { once.Do(done) }, nil
 }
 
-// LinkOfflineEvidenceOperationContext is used after early admission, including
-// discovery before a batch's final multipart count is known. It never loads data.
+// LinkOfflineEvidenceOperationContext is used after early admission, including discovery before a batch's final multipart count is known.
 func (r *APIRuntime) LinkOfflineEvidenceOperationContext(ctx context.Context, requested bool) (context.Context, func()) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -82,15 +78,12 @@ func (r *APIRuntime) BeginOfflineScrapeEvidence(ctx context.Context, requested b
 }
 
 // BeginOfflineScrapeEvidenceForFiles pins one generation before any fanout.
-// The caller releases only after every admitted reader/worker has joined.
 func (r *APIRuntime) BeginOfflineScrapeEvidenceForFiles(ctx context.Context, requested bool, count int) (context.Context, func(), error) {
 	return r.beginOfflineScrapeEvidenceForFiles(ctx, requested, count, func(linked context.Context, count int) (context.Context, func()) {
 		return r.OfflineScrapeEvidence().BeginBatch(linked, true, count)
 	})
 }
 
-// beginOfflineScrapeEvidenceForFiles owns admission and cancellation until pin
-// returns. The per-call boundary keeps lazy reader access inside that lifetime.
 func (r *APIRuntime) beginOfflineScrapeEvidenceForFiles(ctx context.Context, requested bool, count int, pin func(context.Context, int) (context.Context, func())) (context.Context, func(), error) {
 	if !requested {
 		var disabled *scrapeevidence.Service

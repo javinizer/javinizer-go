@@ -87,7 +87,6 @@ func parseActressID(c *gin.Context) (uint, bool) {
 	return uint(id), true
 }
 
-// listActresses godoc
 // @Summary List actresses
 // @Description Get a paginated list of actresses with optional search query and sorting
 // @Tags actress
@@ -147,7 +146,6 @@ func listActresses(deps ActressDeps) gin.HandlerFunc {
 			}
 			transMap, err := deps.safeFindTranslationsByIDs(c.Request.Context(), actressIDs, includeLang)
 			if err != nil {
-				// Translation lookup is best-effort; log and continue
 			} else if transMap != nil {
 				for i := range actresses {
 					actresses[i].Translations = transMap[actresses[i].ID]
@@ -165,7 +163,6 @@ func listActresses(deps ActressDeps) gin.HandlerFunc {
 	}
 }
 
-// getActress godoc
 // @Summary Get actress by ID
 // @Description Retrieve a single actress by their database ID
 // @Tags actress
@@ -198,7 +195,6 @@ func getActress(deps ActressDeps) gin.HandlerFunc {
 		if includeLang != "" {
 			t, findErr := deps.safeFindTranslationByActress(c.Request.Context(), actress.ID, includeLang)
 			if findErr != nil {
-				// best-effort translation lookup
 			} else if t != nil {
 				actress.Translations = append(actress.Translations, *t)
 			}
@@ -208,7 +204,6 @@ func getActress(deps ActressDeps) gin.HandlerFunc {
 	}
 }
 
-// createActress godoc
 // @Summary Create actress
 // @Description Create a new actress record with the provided details
 // @Tags actress
@@ -251,7 +246,6 @@ func createActress(deps ActressDeps) gin.HandlerFunc {
 	}
 }
 
-// updateActress godoc
 // @Summary Update actress
 // @Description Update an existing actress record by ID
 // @Tags actress
@@ -323,7 +317,6 @@ func updateActress(deps ActressDeps) gin.HandlerFunc {
 	}
 }
 
-// deleteActress godoc
 // @Summary Delete actress
 // @Description Delete an actress record by ID
 // @Tags actress
@@ -442,7 +435,6 @@ func importActresses(deps ActressDeps) gin.HandlerFunc {
 			thumbURL := strings.TrimSpace(item.ThumbURL)
 			aliases := strings.TrimSpace(item.Aliases)
 
-			// Preserve legacy default validation; sparse identity references are opt-in.
 			if firstName == "" && japaneseName == "" && (!req.OverwriteNames || (item.ID == 0 && item.DMMID == 0)) {
 				summary.Errors++
 				continue
@@ -461,7 +453,6 @@ func importActresses(deps ActressDeps) gin.HandlerFunc {
 				ThumbURL:     thumbURL,
 				Aliases:      aliases,
 			}
-			// The legacy API ignored local IDs. Honor them only for the new opt-in mode.
 			if req.OverwriteNames {
 				incoming.ID = item.ID
 			}

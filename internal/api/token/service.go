@@ -9,8 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// TokenService issues, revokes, lists, and regenerates API tokens using the
-// backing token repository.
+// TokenService issues, revokes, lists, and regenerates API tokens using the backing token repository.
 type TokenService struct {
 	repo database.ApiTokenRepositoryInterface
 }
@@ -20,8 +19,7 @@ func NewTokenService(repo database.ApiTokenRepositoryInterface) *TokenService {
 	return &TokenService{repo: repo}
 }
 
-// Create issues a new API token for the given name, persists its hash and
-// prefix, and returns the token record plus the plaintext value.
+// Create issues a new API token for the given name, persists its hash and prefix, and returns the token record plus the plaintext value.
 func (s *TokenService) Create(ctx context.Context, name string) (*models.ApiToken, string, error) {
 	return issueToken(func(hash, prefix string) (*models.ApiToken, error) {
 		token := &models.ApiToken{
@@ -47,16 +45,13 @@ func (s *TokenService) List(ctx context.Context) ([]models.ApiToken, error) {
 	return s.repo.ListActive(ctx)
 }
 
-// Regenerate issues a new plaintext value for the token with the given id and
-// returns the updated record.
+// Regenerate issues a new plaintext value for the token with the given id and returns the updated record.
 func (s *TokenService) Regenerate(ctx context.Context, id string) (*models.ApiToken, string, error) {
 	return issueToken(func(hash, prefix string) (*models.ApiToken, error) {
 		return s.repo.Regenerate(ctx, id, hash, prefix)
 	})
 }
 
-// issueToken sends only the hash and display prefix to storage and returns
-// the plaintext token only after storage succeeds.
 func issueToken(persist func(hash, prefix string) (*models.ApiToken, error)) (*models.ApiToken, string, error) {
 	fullToken, prefix := generateTokenMaterial()
 
@@ -69,7 +64,6 @@ func issueToken(persist func(hash, prefix string) (*models.ApiToken, error)) (*m
 
 func generateUUID() string {
 	bytes := make([]byte, 16)
-	// On Go 1.27+, crypto/rand.Read fills the buffer or irrecoverably terminates.
 	rand.Read(bytes)
 	bytes[6] = (bytes[6] & 0x0f) | 0x40
 	bytes[8] = (bytes[8] & 0x3f) | 0x80

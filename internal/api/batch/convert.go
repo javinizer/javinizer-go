@@ -9,9 +9,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// batchJobBaseResponse holds the fields shared between full and slim batch job
-// API responses. Extracted as a named struct to avoid the 13-unnamed-return
-// pattern from the previous batchJobBaseFields function.
 type batchJobBaseResponse struct {
 	ID                    string
 	Status                models.JobStatus
@@ -32,9 +29,6 @@ type batchJobBaseResponse struct {
 	ProfileID             string
 }
 
-// toBaseResponse extracts the fields shared between full and slim batch job
-// responses into a named struct, eliminating the previous 13-unnamed-return
-// pattern and keeping mapping local to the data.
 func toBaseResponse(job *worker.BatchJobStatus) batchJobBaseResponse {
 	return batchJobBaseResponse{
 		ID:                    job.ID.String(),
@@ -64,7 +58,6 @@ func cloneStringSlice(values []string) []string {
 	return append([]string(nil), values...)
 }
 
-// movieResultToResponse converts a MovieResult into a full API response with provenance.
 func movieResultToResponse(mr *resultstore.MovieResult, prov *resultstore.ProvenanceData) *contracts.BatchFileResult {
 	if mr == nil {
 		return nil
@@ -100,8 +93,6 @@ func movieResultToResponse(mr *resultstore.MovieResult, prov *resultstore.Proven
 	return result
 }
 
-// movieResultToSlimResponse converts a MovieResult into a lightweight API response
-// without movie data.
 func movieResultToSlimResponse(mr *resultstore.MovieResult, prov *resultstore.ProvenanceData) *contracts.BatchFileResultSlim {
 	if mr == nil {
 		return nil
@@ -144,8 +135,6 @@ func convertJobResults[T any](job *worker.BatchJobStatus, convert func(*resultst
 	return results
 }
 
-// buildBatchJobResponse converts a BatchJobStatus into a full API response with
-// movie data, provenance, and all metadata fields.
 func buildBatchJobResponse(job *worker.BatchJobStatus) *contracts.BatchJobResponse {
 	results := convertJobResults(job, movieResultToResponse)
 
@@ -174,8 +163,6 @@ func buildBatchJobResponse(job *worker.BatchJobStatus) *contracts.BatchJobRespon
 	}
 }
 
-// buildBatchJobSlimResponse converts a BatchJobStatus into a slim API response
-// without full movie data, suitable for polling/progress endpoints.
 func buildBatchJobSlimResponse(job *worker.BatchJobStatus) *contracts.BatchJobResponseSlim {
 	results := convertJobResults(job, movieResultToSlimResponse)
 

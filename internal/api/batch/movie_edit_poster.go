@@ -28,7 +28,6 @@ func resolveJobTempDir(job worker.BatchJobInterface, snap *core.RuntimeSnapshot)
 	return snap.APIConfig().TempDir
 }
 
-// updateBatchMoviePosterCrop godoc
 // @Summary Update manual poster crop in batch job
 // @Description Re-crop a temp poster for the review page using fixed-size crop coordinates
 // @Tags web
@@ -56,7 +55,6 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Admission gate + lease (D1/D3/D16), held through measure+commit+response.
 		job, release, admitted := admitOrWriteError(c, deps.GetJobStore().AcquireEditAccess)
 		if !admitted {
 			return
@@ -82,11 +80,6 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 			maxPosterHeight = *req.MaxPosterHeight
 		}
 
-		// Measure + commit under ONE family key (POSTER-WRITE-HARDENING D1):
-		// a concurrent PATCH/crop to the same movie can no longer straddle the
-		// measure-commit pair, and the geometry commit lands in the same
-		// composite envelope tx. The preview write is backed up first so a
-		// failed commit restores the previous bytes (codex P4-B).
 		var bounds *models.CropBounds
 		var croppedURL string
 		var cropErr error
@@ -96,29 +89,16 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 		var posterRevision *uint64
 		var posterFingerprint string
 		opErr := job.WithMovieEditLock(movieID, func(m *worker.LockedMovieOps) error {
-			// Re-resolve the result family INSIDE the key (codex r38): if a
-			// rekey moved the result to another movie between the handler's
-			// pre-lock read and this lock acquisition, refusing guards against
-			// cropping a stale sibling.
 			if cur, _, rfound := job.GetFileResultByResultID(resultID); rfound && cur != nil && cur.FileMatchInfo.MovieID != "" &&
 				!strings.EqualFold(strings.TrimSpace(cur.FileMatchInfo.MovieID), strings.TrimSpace(movieID)) {
 				return &worker.EditAdmissionConflictError{Message: fmt.Sprintf("result %s moved to family %s during crop; retry", resultID, cur.FileMatchInfo.MovieID)}
 			}
-			// Re-resolve the poster ID inside the key (codex r26): a concurrent
-			// rekey-PATCH may have moved the preview files to a NEW ID — the
-			// pre-lock read would then crop stale-or-missing bytes.
 			posterID, err := resolvePosterID(job, movieID)
 			if err != nil {
 				cropErr = err
 				return nil //nolint:nilerr // captured to cropErr; mapped to 400 after lock release
 			}
 
-			// codex r51 P2/durability: the crop writes to a STAGED name and promotes
-			// over the canonical pair only AFTER the state commit lands — a crash
-			// mid-op leaves the canonical untouched (pre-commit) or a staged pair
-			// plus a witness the startup reconciler completes. The crop manager
-			// resolves its source by the handed name, so stage BOTH source legs
-			// first; canonical <posterID>.jpg is never rewritten pre-commit.
 			fs := rt.Deps().GetFs()
 			tmpDir := resolveJobTempDir(job, snap)
 			dir := poster.TempPosterDir(tmpDir, jobID)
@@ -197,9 +177,6 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 					logging.Warnf("crop staged-full sweep %s: %v", stageID+"-full.jpg", rmErr)
 				}
 			}
-			// audit F-R7-2: capture the CAS echo INSIDE the family key — reading
-			// revisions after release would race a concurrent commit, healing
-			// the client's baseline past content it never adopted.
 			echoRev = currentResultRevision(job, resultID)
 			echoFam = familyRevisions(job, resultID)
 			return nil
@@ -213,16 +190,11 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 			writeEditOpError(c, opErr)
 			return
 		}
-		// No PersistJobByID here — the crop commit IS the envelope write (D4).
 		if promoteErr != nil {
-			// local codex review P1: never answer 200 with the fresh URL while the
-			// canonical bytes are still stale — report the deferred reconcile.
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("poster crop committed but canonical byte promotion failed after retries: %v — the stored image reconciles on next startup and further crop attempts are fenced until then", promoteErr)})
 			return
 		}
 
-		// Echo the server-side baseline snapshot so the client Reset flow
-		// restores exactly what the server would (no client-side guessing).
 		resp := contracts.PosterCropResponse{CroppedPosterURL: croppedURL, PosterCropBounds: bounds, ShouldCropPoster: false, PosterCropSourceFull: bounds != nil, Revision: echoRev, Revisions: echoFam, PosterRevision: posterRevision, PosterFingerprint: posterFingerprint}
 		if stored, _, found2 := lookupResultByResultID(job, resultID); found2 && stored.Movie != nil {
 			resp.OriginalPosterURL = stored.Movie.Poster.OriginalPosterURL
@@ -233,7 +205,6 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// updateBatchMoviePosterFromURL godoc
 // @Summary Download poster from URL
 // @Description Download a poster image from a URL and set it as the movie's poster in the batch job
 // @Tags web
@@ -261,9 +232,6 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Admission gate + lease (D1/D3/D16). The lease spans the unlocked
-		// network stage, the locked commit, and the response, so DeleteJob can
-		// never reclaim the job's temp dir mid-op.
 		job, release, admitted := admitOrWriteError(c, deps.GetJobStore().AcquireEditAccess)
 		if !admitted {
 			return
@@ -293,12 +261,6 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 		batchCfg := snap.APIConfig().BatchConfig()
 		tmpDir := resolveJobTempDir(job, snap)
 
-		// Stage → promote → commit (codex r18 / D6-lite): the network download
-		// lands on a unique staged ID OUTSIDE the family key, so a slow remote
-		// server never holds the lock window. Under the key we promote staged
-		// bytes into the canonical names with a backup restore on failure.
-		// Revision captured BEFORE the download — a stale revision on the
-		// retry would compare against the post-download source.
 		scalarRev := result.Revision
 		stageID := poster.NextStageID(posterID, "stage")
 		var dlErr error

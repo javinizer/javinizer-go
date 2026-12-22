@@ -19,9 +19,7 @@ func NewLimiter(delay time.Duration) *Limiter {
 	return &Limiter{delay: delay}
 }
 
-// Cooldown pushes the next allowed slot forward by at least wait and raises
-// the spacing floor to at least stagger so concurrent callers resume in
-// staggered slots instead of stampeding after a rate limit.
+// Cooldown pushes the next allowed slot forward by at least wait and raises the spacing floor to at least stagger so concurrent callers resume in staggered slots instead of stampeding after a rate limit.
 func (l *Limiter) Cooldown(wait, stagger time.Duration) {
 	if l == nil || wait <= 0 {
 		return
@@ -41,9 +39,6 @@ func (l *Limiter) Cooldown(wait, stagger time.Duration) {
 }
 
 // Wait blocks until the next allowed slot, respecting ctx cancellation.
-// Cancellation observed before reservation leaves the schedule unchanged. A
-// cancelled pending waiter releases only a tail reservation, preserving later
-// callers' slots. Cancellation racing a successful grant may consume that slot.
 func (l *Limiter) Wait(ctx context.Context) error {
 	if l == nil {
 		return nil
@@ -67,7 +62,7 @@ func (l *Limiter) Wait(ctx context.Context) error {
 		}
 
 		waitDuration := l.nextAllowedTime.Sub(now)
-		mySlot := l.nextAllowedTime // Save the slot we reserved (our wake-up time)
+		mySlot := l.nextAllowedTime
 		slotDelay := l.delay
 		l.nextAllowedTime = l.nextAllowedTime.Add(slotDelay)
 		l.mu.Unlock()
@@ -85,20 +80,14 @@ func (l *Limiter) Wait(ctx context.Context) error {
 	}
 }
 
-// waitForReservedSlot waits using the duration captured at reservation time.
-// Scheduling can delay entry until after mySlot; cancellation must still avoid
-// rolling the schedule back into the past.
 func (l *Limiter) waitForReservedSlot(ctx context.Context, mySlot time.Time, slotDelay, waitDuration time.Duration) error {
 	select {
 	case <-time.After(waitDuration):
 		return nil
 	case <-ctx.Done():
 		l.mu.Lock()
-		// Only rollback if nextAllowedTime hasn't been advanced past our slot's end.
-		// This prevents erasing slots reserved by other waiters who came after us.
 		if !l.nextAllowedTime.After(mySlot.Add(slotDelay)) {
 			newTime := l.nextAllowedTime.Add(-slotDelay)
-			// Clamp to not go before now - we can't give away slots in the past
 			if now := time.Now(); newTime.Before(now) {
 				newTime = now
 			}

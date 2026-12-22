@@ -10,7 +10,6 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// eventStatsResponse is the response shape for GET /events/stats
 type eventStatsResponse struct {
 	Total      int64            `json:"total"`
 	ByType     map[string]int64 `json:"by_type"`
@@ -18,7 +17,6 @@ type eventStatsResponse struct {
 	BySource   map[string]int64 `json:"by_source"`
 }
 
-// eventStats godoc
 // @Summary Get event statistics
 // @Description Get event counts grouped by type, severity, and source
 // @Tags events

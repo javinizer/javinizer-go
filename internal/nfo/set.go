@@ -5,20 +5,10 @@ import (
 	"strings"
 )
 
-// SetString is the movie series/collection name. It marshals in the tiered
-// Kodi 19+ format expected by Jellyfin, Plex, and Emby:
-//
-//	<set>
-//	  <name>Collection Name</name>
-//	</set>
-//
-// Unmarshaling accepts both the tiered form above and the legacy flat form
-// <set>Collection Name</set> produced by older javinizer versions, so existing
-// NFOs on disk continue to round-trip correctly.
+// SetString is the movie series/collection name.
 type SetString string
 
-// MarshalXML emits the tiered <set><name>...</name></set> structure. Empty
-// values are omitted via the struct tag's omitempty.
+// MarshalXML emits the tiered <set><name>...</name></set> structure.
 func (s SetString) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
 	if s == "" {
 		return nil
@@ -28,13 +18,7 @@ func (s SetString) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
 	}{Name: string(s)}, start)
 }
 
-// UnmarshalXML accepts both the tiered <set><name>...</name></set> form and
-// the legacy flat <set>Name</set> form. When a <set> element contains both a
-// <name> child and bare character data, the <name> child value wins regardless
-// of document order. Other child elements (e.g. <overview>) are skipped.
-// All direct character data is accumulated (so a legacy flat value split
-// across multiple CharData tokens, e.g. via CDATA or comments, is preserved)
-// and trimmed of surrounding whitespace only at the closing element.
+// UnmarshalXML accepts both the tiered <set><name>...</name></set> form and the legacy flat <set>Name</set> form.
 func (s *SetString) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 	var flat strings.Builder
 	var name string

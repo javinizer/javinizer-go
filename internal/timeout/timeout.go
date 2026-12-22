@@ -20,8 +20,6 @@ type Timeout struct {
 }
 
 // FromConfig resolves a Timeout from a config field name and its seconds value.
-// When seconds is positive, the source identifies the config field. When zero or
-// negative, the fallback duration is used and the source identifies it as a fallback.
 func FromConfig(name string, seconds int, fallback time.Duration) Timeout {
 	if seconds > 0 {
 		return Timeout{

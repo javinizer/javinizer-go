@@ -106,7 +106,6 @@ func runWordAdd(cmd *cobra.Command, args []string, configFile string) error {
 
 	mode, flagErr := cmd.Flags().GetString("mode")
 	if flagErr != nil || mode == "" {
-		// Direct (non-cobra) callers have no flag registered; default literal.
 		mode = models.MatchModeLiteral
 	}
 	if !models.IsValidMatchMode(mode) {
@@ -159,8 +158,6 @@ func runWordImport(cmd *cobra.Command, args []string, configFile string) error {
 		return err
 	}
 
-	// Hard-fail up front: an unknown match_mode aborts the import with
-	// nothing stored; a missing mode normalizes to literal. (#228)
 	for i := range replacements {
 		if strings.TrimSpace(replacements[i].Original) == "" {
 			return fmt.Errorf("empty original at index %d in import file", i)

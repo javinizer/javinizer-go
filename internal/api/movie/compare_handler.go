@@ -13,7 +13,6 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// compareNFO godoc
 // @Summary Compare NFO with scraped data
 // @Description Compare existing NFO file with freshly scraped metadata, showing differences and merge preview
 // @Tags movies
@@ -32,10 +31,6 @@ func compareNFO(deps MovieDeps) gin.HandlerFunc {
 
 		var req contracts.NFOComparisonRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			// Only a truly empty body (io.EOF) may fall back to defaults. Any other
-			// bind error (malformed JSON, type mismatch) is a real client error and
-			// must not be silently turned into the later "nfo_path is required"
-			// response, which would hide the actual cause from the caller.
 			if !errors.Is(err, io.EOF) {
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "invalid request body: " + err.Error()})
 				return
@@ -43,7 +38,6 @@ func compareNFO(deps MovieDeps) gin.HandlerFunc {
 			req = contracts.NFOComparisonRequest{}
 		}
 
-		// Step 1: Validate and sanitize NFO path (HTTP-layer security concern)
 		if req.NFOPath == "" {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "nfo_path is required for comparison"})
 			return
@@ -61,15 +55,12 @@ func compareNFO(deps MovieDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Step 2: Call Compare seam — handles scrape-aggregate-merge pipeline internally
 		wf := deps.getWorkflow()
 		if wf == nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "workflow not available"})
 			return
 		}
 
-		// resolve strategy seam strings at the boundary through
-		// the shared workflow.ResolveSeamStrings — same path as batch and TUI handlers.
 		resolved, resolveErr := workflow.ResolveSeamStrings(workflow.SeamStringsInput{
 			Preset:         req.Preset,
 			ScalarStrategy: req.ScalarStrategy,
@@ -93,9 +84,6 @@ func compareNFO(deps MovieDeps) gin.HandlerFunc {
 			return
 		}
 		if err != nil {
-			// Map typed seam errors to appropriate HTTP status codes.
-			// Per GL2-3: use errors.Is() instead of strings.Contains()
-			// so the API layer is decoupled from error message text.
 			switch {
 			case errors.Is(err, workflow.ErrInvalidPreset):
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
@@ -113,7 +101,6 @@ func compareNFO(deps MovieDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Step 3: Map CompareResult to API response
 		response := contracts.NFOComparisonResponse{
 			MovieID:     movieID,
 			NFOExists:   result.NFOExists,
@@ -123,9 +110,6 @@ func compareNFO(deps MovieDeps) gin.HandlerFunc {
 			MergedData:  contracts.MovieViewFromModel(result.Movie),
 		}
 
-		// Derive provenance from Differences — the merged value tells us which source won.
-		// MergeProvenance zombie removed; field-level source is derived from
-		// Differences (NFOValue/ScrapedValue vs MergedValue).
 		if len(result.Differences) > 0 {
 			apiProvenance := make(map[string]contracts.DataSource, len(result.Differences))
 			for _, d := range result.Differences {
@@ -135,7 +119,6 @@ func compareNFO(deps MovieDeps) gin.HandlerFunc {
 			response.Provenance = apiProvenance
 		}
 
-		// Convert merge stats to API format
 		if result.MergeStats != nil {
 			response.MergeStats = &contracts.MergeStatistics{
 				TotalFields:       result.MergeStats.TotalFields,
@@ -147,9 +130,6 @@ func compareNFO(deps MovieDeps) gin.HandlerFunc {
 			}
 		}
 
-		// Step 4: Map differences from the Compare seam result.
-		// Domain logic (identifyDifferences) lives behind the seam;
-		// the API layer maps contracts.FieldDifference → contracts.FieldDifference.
 		if len(result.Differences) > 0 {
 			response.Differences = make([]contracts.FieldDifference, len(result.Differences))
 			for i, d := range result.Differences {
@@ -166,8 +146,6 @@ func compareNFO(deps MovieDeps) gin.HandlerFunc {
 	}
 }
 
-// deriveProvenanceSource determines which source "won" for a given field difference.
-// It compares the MergedValue against NFOValue and ScrapedValue to classify the source.
 func deriveProvenanceSource(d workflow.FieldDifference) contracts.DataSource {
 	source := "merged"
 	switch {

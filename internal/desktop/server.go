@@ -28,8 +28,6 @@ var (
 )
 
 // ServerInstance is a running API server bound to a free localhost port.
-// It serves the REST API and the embedded Web UI (web/dist) — the same surface
-// the `javinizer web` command exposes — so the desktop webview can load it.
 type ServerInstance struct {
 	baseURL     string
 	srv         *http.Server
@@ -42,12 +40,6 @@ type ServerInstance struct {
 }
 
 // StartServer bootstraps and starts the API server on a free 127.0.0.1 port.
-// It mirrors cmd/javinizer/commands/api.run but (a) binds to an OS-assigned
-// free port so it never collides with a running `javinizer web`, (b) returns
-// immediately so the caller (the Wails window) can open at the returned URL,
-// and (c) exposes a Shutdown that drains in-flight requests.
-//
-// The server runs until ctx is cancelled or Shutdown is called.
 func StartServer(ctx context.Context, configFile string) (*ServerInstance, error) {
 	cfg, err := loadConfigFn(configFile)
 	if err != nil {
@@ -55,9 +47,6 @@ func StartServer(ctx context.Context, configFile string) (*ServerInstance, error
 	}
 	config.ApplyEnvironmentOverrides(cfg)
 
-	// Try to reuse the port from config for stable restarts (firewall rules,
-	// bookmarks, etc.). If the configured port is unavailable or zero, fall
-	// back to an OS-assigned free port.
 	cfg.Server.Host = "127.0.0.1"
 	ln, err := listenFn(ctx, cfg.Server.Port)
 	if err != nil && cfg.Server.Port != 0 {
@@ -97,18 +86,10 @@ func StartServer(ctx context.Context, configFile string) (*ServerInstance, error
 	}
 	authManager.SetApiTokenRepo(deps.Repos.ApiTokenRepo)
 
-	// This binary is a desktop build (the file is compiled with the desktop
-	// build tag), so the upgrade UX must point users at a new bundle rather
-	// than an in-place self-swap. Recorded once at bootstrap so the /version
-	// handler can surface it without importing internal/desktop (import cycle).
 	deps.CoreDeps.SetInstallEnvironment(system.EnvironmentDesktop)
 
 	router := apiserver.NewServer(rt)
 
-	// The desktop webview connects to /ws/progress directly at 127.0.0.1:PORT
-	// (the Wails AssetServer returns 501 for WS upgrades, so the reverse proxy
-	// cannot carry them). That connection is cross-origin, so override the
-	// upgrader to accept the desktop webview origins. See ws_origin.go.
 	rt.EnsureRuntime().SetWebSocketUpgrader(desktopWSUpgrader())
 
 	apiserver.LogServerInfo(cfg)
@@ -135,7 +116,6 @@ func StartServer(ctx context.Context, configFile string) (*ServerInstance, error
 		}
 	}()
 
-	// Bind server lifetime to the caller's context (e.g. the Wails app ctx).
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -153,15 +133,10 @@ func (s *ServerInstance) BaseURL() string { return s.baseURL }
 // Done is closed when the server has stopped.
 func (s *ServerInstance) Done() <-chan struct{} { return s.done }
 
-// Deps returns the API dependencies so the desktop bootstrap can wire
-// build-specific services (e.g. the bundle updater) into CoreDeps. Returns
-// nil after Shutdown has released them.
+// Deps returns the API dependencies so the desktop bootstrap can wire build-specific services (e.g. the bundle updater) into CoreDeps.
 func (s *ServerInstance) Deps() *apicore.APIDeps { return s.deps }
 
-// Shutdown gracefully stops the HTTP server, drains in-flight requests, and
-// releases API runtime + database resources. Safe to call multiple times;
-// the first call performs the work and subsequent calls are no-ops returning
-// the first result.
+// Shutdown gracefully stops the HTTP server, drains in-flight requests, and releases API runtime + database resources.
 func (s *ServerInstance) Shutdown() error {
 	s.once.Do(func() {
 		if s.srv == nil {
@@ -179,8 +154,6 @@ func (s *ServerInstance) Shutdown() error {
 			}
 			s.rt = nil
 		}
-		// Retain dependencies on failed HTTP/background drain: active work can
-		// still hold scraper snapshots. Only release after verified quiescence.
 		if s.deps != nil && s.shutdownErr == nil {
 			_ = s.deps.CoreDeps.Close()
 			s.deps = nil

@@ -20,7 +20,6 @@ type FlareSolverrResolver interface {
 }
 
 // CookieStore holds session cookies keyed by cookie name for concurrent reuse.
-// The zero value is ready to use.
 type CookieStore struct {
 	mu      sync.Mutex
 	cookies map[string]http.Cookie
@@ -76,9 +75,7 @@ type SessionFetchOptions struct {
 	DirectOnly         bool
 }
 
-// FetchSessionPage performs a rate-limited direct HTTP GET with stored session cookies,
-// escalating to FlareSolverr when a challenge or non-200 response is returned and a solver
-// is configured.
+// FetchSessionPage performs a rate-limited direct HTTP GET with stored session cookies, escalating to FlareSolverr when a challenge or non-200 response is returned and a solver is configured.
 func FetchSessionPage(ctx context.Context, targetURL string, opts SessionFetchOptions) (string, error) {
 	if opts.ValidateURL != nil {
 		if err := opts.ValidateURL(targetURL); err != nil {
@@ -150,8 +147,7 @@ func FetchSessionPage(ctx context.Context, targetURL string, opts SessionFetchOp
 	return ClassifySessionResponse(resp, err, opts)
 }
 
-// ClassifySessionResponse translates a direct HTTP response or transport error into
-// HTML or a structured scraper error.
+// ClassifySessionResponse translates a direct HTTP response or transport error into HTML or a structured scraper error.
 func ClassifySessionResponse(resp *resty.Response, err error, opts SessionFetchOptions) (string, error) {
 	if err != nil {
 		if opts.WrapDirectError != nil {

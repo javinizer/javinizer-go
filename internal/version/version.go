@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Build information. Values are injected at build time via ldflags.
+// Build information.
 var (
 	Version   = "dev"
 	Commit    = unknown
@@ -18,18 +18,12 @@ var (
 const unknown = "unknown"
 
 func init() {
-	// applyBuildInfo must run before applyDevVersion.
-	// applyDevVersion only acts when Version == "dev", and applyBuildInfo
-	// may set Version from module info. Reversing the order would cause
-	// isPseudoVersion() to reject the v0.0.0-* format that applyDevVersion produces.
 	if info, ok := debug.ReadBuildInfo(); ok {
 		applyBuildInfo(info)
 	}
 	applyDevVersion()
 }
 
-// applyBuildInfo populates version metadata from Go build info when ldflags
-// were not provided (e.g. `go install module@version` or local `go build`).
 func applyBuildInfo(info *debug.BuildInfo) {
 	if info == nil {
 		return

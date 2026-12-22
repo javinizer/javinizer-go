@@ -16,7 +16,6 @@ type wordReplacementCreateRequest struct {
 	MatchMode   string `json:"match_mode"`
 }
 
-// validateMatchModeParam rejects unknown modes; empty means "not provided". (#228)
 func validateMatchModeParam(mode string) bool {
 	return mode == "" || models.IsValidMatchMode(mode)
 }

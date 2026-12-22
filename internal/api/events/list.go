@@ -13,7 +13,6 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// validEventTypes and validSeverities for input validation (T-07-01)
 var validEventTypes = map[models.EventCategory]bool{
 	models.EventCategoryScraper:  true,
 	models.EventCategoryOrganize: true,
@@ -27,13 +26,11 @@ var validSeverities = map[models.EventSeverity]bool{
 	models.SeverityError: true,
 }
 
-// eventListResponse is the response shape for GET /events
 type eventListResponse struct {
 	Events []models.Event `json:"events"`
 	Total  int64          `json:"total"`
 }
 
-// listEvents godoc
 // @Summary List events
 // @Description Get a paginated list of structured events with composable type, severity, source, and date range filters
 // @Tags events

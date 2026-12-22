@@ -22,11 +22,10 @@ import (
 )
 
 const (
-	defaultUploadMaxBytes  int64 = 2 << 30  // 2 GiB
-	defaultUploadMaxMemory int64 = 32 << 20 // 32 MiB multipart memory; larger parts disk-spool
+	defaultUploadMaxBytes  int64 = 2 << 30
+	defaultUploadMaxMemory int64 = 32 << 20
 )
 
-// Asynchronous upload failure kinds, surfaced via last_error_kind.
 const (
 	kindValidation = "validation"
 	kindImport     = "import"
@@ -34,7 +33,6 @@ const (
 	kindReload     = "reload"
 )
 
-// startUpload godoc
 // @Summary Upload the r18.dev dump manually
 // @Description Accepts one uploaded file: a pre-built dump sidecar (.db, validated then swapped in) or the raw upstream gzipped pg_dump (.sql.gz, gunzipped and imported through the standard pipeline). The body is received and staged synchronously (deterministic 400/408/409/413/500 failures), then validation/import/install runs asynchronously with progress over the dump WebSocket channel. Returns 409 while any dump operation (download/update/upload/clear) is running.
 // @Tags r18dev
@@ -54,7 +52,7 @@ func (h *dumpHandler) startUpload(c *gin.Context) {
 		return
 	}
 	path := resolveDumpPath(h.rt.Deps().CoreDeps.GetConfig())
-	staged := "" // set only after this request exclusively creates its stage
+	staged := ""
 	handedOff := false
 	defer func() {
 		if handedOff {
@@ -99,9 +97,6 @@ func (h *dumpHandler) startUpload(c *gin.Context) {
 
 	watchdog := newStallWatchdog(h.receiveStallTimeout())
 	var bodyBytes atomic.Int64
-	// The stall watchdog pings on every read, but WebSocket broadcasts are
-	// throttled: a fast LAN upload produces thousands of body reads per second,
-	// and the hub disconnects clients whose bounded send queue overflows.
 	throttledBroadcast := newThrottledProgress(500*time.Millisecond, func(bytes, total int64) {
 		h.broadcastProgress("downloading", bytes, total, "")
 	})
@@ -183,16 +178,11 @@ func (h *dumpHandler) startUpload(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{errorResponseKey: fmt.Sprintf("stage upload: %v", err)})
 		return
 	}
-	// The dump's parent dir may not exist on a fresh install (nothing else
-	// creates it before the first upload).
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		_ = src.Close()
 		c.JSON(http.StatusInternalServerError, gin.H{errorResponseKey: fmt.Sprintf("stage upload: %v", err)})
 		return
 	}
-	// CreateTemp uses O_EXCL and mode 0600. Keep the stage on the dump's
-	// filesystem for atomic install, without opening or removing an existing
-	// .upload path (which could alias the working dump).
 	dst, err := os.CreateTemp(filepath.Dir(path), ".r18dev-dump-upload-*")
 	if err != nil {
 		_ = src.Close()
@@ -238,13 +228,8 @@ func (h *dumpHandler) receiveStallTimeout() time.Duration {
 	return dumpStallTimeout
 }
 
-// classifyImportError attributes an Import failure to exactly one layer:
-// staged filesystem (staging), gzip-layer problems incl. truncation and the
-// zero/skipped-row invariants (validation), or genuine parser/SQLite errors (import).
 func classifyImportError(importErr error, fsFault, gzFault bool) string {
 	switch {
-	// Staging wins first: staged-fs faults and update/swap (filesystem)
-	// failures are staging errors per the error-kind mapping.
 	case fsFault || errors.Is(importErr, r18devdump.ErrDumpSwap):
 		return kindStaging
 	case errors.Is(importErr, r18devdump.ErrDumpInvalid) ||
@@ -277,9 +262,6 @@ func rawFilenameParam(fh *multipart.FileHeader) string {
 	return params["filename"]
 }
 
-// fsTagReader records non-EOF read failures of the staged file so job error
-// classification can attribute them to the 'staging' (filesystem) layer even
-// when they propagate through gzip untouched.
 type fsTagReader struct {
 	inner  io.Reader
 	failed *atomic.Bool
@@ -297,10 +279,6 @@ const sniffSize = 16
 
 var sqliteMagic = []byte("SQLite format 3\x00")
 
-// runUploadJob performs async payload detection, validation/import, swap, and
-// hot-reload for an accepted (202) upload. It owns the staged file and the
-// done channel; both are released on every exit path, under a detached
-// context that outlives the 202 response.
 func (h *dumpHandler) runUploadJob(ctx context.Context, path, staged string, prov provenanceCapture, done chan struct{}) {
 	failKind := ""
 	failErr := error(nil)
@@ -337,17 +315,12 @@ func (h *dumpHandler) runUploadJob(ctx context.Context, path, staged string, pro
 	isGzip := len(head) >= 2 && head[0] == 0x1f && head[1] == 0x8b
 	isSQLite := len(head) >= sniffSize && string(head) == string(sqliteMagic)
 	if !isGzip {
-		// Sidecar renaming happens outside this function; Windows refuses to
-		// rename a file with an open handle, so the sniff handle must be closed
-		// before dispatching to the sidecar job.
 		_ = stagedFile.Close()
 	}
 
 	switch {
 	case isGzip:
 		h.runRawDumpJob(ctx, br, path, prov, &fsFault, &failKind, &failErr, &succeeded)
-		// Raw path: Import consumes the reader; the sniff handle closes only
-		// after the job returns (raw imports never rename the staged file).
 		_ = stagedFile.Close()
 	case isSQLite:
 		h.runSidecarJob(ctx, staged, path, &failKind, &failErr, &succeeded)
@@ -418,8 +391,6 @@ func (h *dumpHandler) runRawDumpJob(ctx context.Context, br *bufio.Reader, path 
 			*failErr = importErr
 		}
 		h.broadcastProgress(errorResponseKey, 0, 0, (*failErr).Error())
-		// A cancelled pre-swap worker has not detached the working handle.
-		// Keep it attached instead of rebuilding dependencies during shutdown.
 		if swapStarted || ctx.Err() == nil {
 			if reloadErr := h.reloadDump(path); reloadErr != nil {
 				logging.Warnf("r18dev dump upload: failed to restore handle after failed import: %v", reloadErr)
@@ -428,7 +399,6 @@ func (h *dumpHandler) runRawDumpJob(ctx context.Context, br *bufio.Reader, path 
 		return
 	}
 	if *failErr != nil {
-		// reload-after-rename failure: installed file kept, reported 'reload'.
 		return
 	}
 	*succeeded = true
@@ -442,9 +412,6 @@ func (h *dumpHandler) runSidecarJob(ctx context.Context, staged, path string, fa
 		h.broadcastProgress(errorResponseKey, 0, 0, err.Error())
 		return
 	}
-	// The validator store MUST be closed before the swap (Windows rename).
-	// Validator handle MUST be closed before the swap (Windows rename); close
-	// error semantics elsewhere in the codebase are best-effort too.
 	_ = store.Close()
 
 	releaseSwap, err := h.acquireDumpSwapLock(ctx)

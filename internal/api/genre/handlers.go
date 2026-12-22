@@ -19,7 +19,6 @@ type genreListResponse struct {
 	Count  int            `json:"count"`
 }
 
-// listGenres godoc
 // @Summary List genres
 // @Description Get a list of all genres, optionally including translations
 // @Tags genres
@@ -44,7 +43,6 @@ func listGenres(deps GenreDeps) gin.HandlerFunc {
 			}
 			transMap, err := deps.safeFindTranslationsByIDsAndLanguage(c.Request.Context(), genreIDs, includeLang)
 			if err != nil {
-				// Translation lookup is best-effort; continue without translations
 			} else if transMap != nil {
 				for i := range genres {
 					genres[i].Translations = transMap[genres[i].ID]
@@ -59,7 +57,6 @@ func listGenres(deps GenreDeps) gin.HandlerFunc {
 	}
 }
 
-// listGenreReplacements godoc
 // @Summary List genre replacements
 // @Description Get a paginated list of genre replacement rules
 // @Tags genres
@@ -90,7 +87,6 @@ func updateGenreReplacement(deps GenreDeps, invalidate invalidateCaches) gin.Han
 	}, invalidate)
 }
 
-// createGenreReplacement godoc
 // @Summary Create genre replacement
 // @Description Create a new genre replacement rule mapping an original genre to a replacement
 // @Tags genres
@@ -174,7 +170,6 @@ func deleteReplacementByIDOrOriginal[T any](
 	}
 }
 
-// deleteGenreReplacement godoc
 // @Summary Delete genre replacement
 // @Description Delete a genre replacement rule by original genre name
 // @Tags genres

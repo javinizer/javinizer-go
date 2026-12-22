@@ -21,8 +21,7 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// ProxyTestResult holds the outcome of a proxy connectivity test,
-// decoupled from the HTTP response layer so it can be tested independently.
+// ProxyTestResult holds the outcome of a proxy connectivity test, decoupled from the HTTP response layer so it can be tested independently.
 type ProxyTestResult struct {
 	Success           bool
 	StatusCode        int
@@ -49,7 +48,6 @@ func proxyTrustedCIDRs() []*net.IPNet {
 	return cidrs
 }
 
-// testProxy godoc
 // @Summary Test proxy connectivity
 // @Description Test direct proxy or FlareSolverr access to a target URL using provided proxy settings
 // @Tags system
@@ -102,18 +100,12 @@ func testProxy(rt *core.APIRuntime) gin.HandlerFunc {
 			result = TestFlareSolverrCtx(c.Request.Context(), targetURL, req.FlareSolverr, proxyProfile)
 		}
 
-		// Issue verification token for successful tests
 		if result.Success {
 			deps := rt.Deps()
 			if deps.TokenStore != nil {
 				var configHash string
 				var hashErr error
 				if req.Mode == "direct" {
-					// Normalize: the frontend sends the default profile name in the
-					// Profile field of the test request, but the saved config stores
-					// it in DefaultProfile. Copy Profile → DefaultProfile (and clear
-					// Profile) so the hash matches what validateProxySaveConfig
-					// computes from newCfg.Scrapers.Proxy.
 					normalized := req.Proxy
 					if normalized.DefaultProfile == "" && normalized.Profile != "" {
 						normalized.DefaultProfile = normalized.Profile
@@ -126,9 +118,6 @@ func testProxy(rt *core.APIRuntime) gin.HandlerFunc {
 				if hashErr != nil {
 					logging.Warnf("failed to hash %s config: %v", req.Mode, hashErr)
 				} else {
-					// Direct proxy tests validate the global proxy configuration, so the
-					// token is issued with scope "global" to match what config-save
-					// validation expects (config.go validates "global" and "flaresolverr").
 					tokenScope := req.Mode
 					if req.Mode == "direct" {
 						tokenScope = "global"
@@ -144,7 +133,6 @@ func testProxy(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 		}
 
-		// Map domain result to HTTP response
 		c.JSON(http.StatusOK, contracts.ProxyTestResponse{
 			Success:           result.Success,
 			Mode:              req.Mode,
@@ -175,8 +163,6 @@ func resolveProxyTestProfile(persisted, requested models.ProxyConfig) *models.Pr
 }
 
 // TestDirectProxy tests direct proxy connectivity to a target URL.
-// It creates a transport, sends an HTTP GET, and returns a ProxyTestResult
-// with the outcome. This function is side-effect-free and testable in isolation.
 func TestDirectProxy(ctx context.Context, targetURL string, proxyProfile *models.ProxyProfile, userAgent string) ProxyTestResult {
 	start := time.Now()
 	result := ProxyTestResult{
@@ -223,8 +209,6 @@ func TestDirectProxy(ctx context.Context, targetURL string, proxyProfile *models
 }
 
 // TestFlareSolverr tests FlareSolverr connectivity to a target URL.
-// It creates a FlareSolverr client, resolves the URL, and returns a ProxyTestResult
-// with the outcome. This function is side-effect-free and testable in isolation.
 func TestFlareSolverr(targetURL string, flareCfg models.FlareSolverrConfig, proxyProfile *models.ProxyProfile) ProxyTestResult {
 	return TestFlareSolverrCtx(context.Background(), targetURL, flareCfg, proxyProfile)
 }

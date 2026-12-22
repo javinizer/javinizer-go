@@ -17,12 +17,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-// simpleRunner implements backgroundRunner using a single background goroutine
-// with WaitGroup and error collection. This replaces the former worker.Pool
-// for TUI use, which only ever submitted a single batch task.
-//
-// When multiple Go() tasks fail, all errors are collected and joined via
-// errors.Join so no error is silently dropped.
 type simpleRunner struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -31,8 +25,7 @@ type simpleRunner struct {
 	errs   []error
 }
 
-// NewSimpleRunner constructs a single-goroutine background runner derived
-// from the given context.
+// NewSimpleRunner constructs a single-goroutine background runner derived from the given context.
 func NewSimpleRunner(ctx context.Context) *simpleRunner {
 	ctx, cancel := context.WithCancel(ctx)
 	return &simpleRunner{
@@ -78,26 +71,17 @@ func (r *simpleRunner) Stop() {
 	r.wg.Wait()
 }
 
-// Context returns the runner's cancellable context, so callers can derive child
-// contexts whose cancellation propagates when Stop() is called.
 func (r *simpleRunner) Context() context.Context {
 	return r.ctx
 }
 
-// TUIProcessorConfig carries the narrow set of config fields the processingCoordinator
-// reads from the application config. Swapped atomically on hot-reload via atomic.Value.
-// Embeds worker.BatchJobConfig for the shared 4-field mapping
-// (MaxWorkers, WorkerTimeout, ScraperPriority, NFOEnabled), adding only the
-// TUI-specific DownloadExtrafanart field.
+// TUIProcessorConfig carries the narrow set of config fields the processingCoordinator reads from the application config.
 type TUIProcessorConfig struct {
 	worker.BatchJobConfig
 	DownloadExtrafanart bool
 }
 
-// ProcessorOptions holds all mutable processing options as a single struct,
-// swapped atomically so readers always see a consistent snapshot.
-// Adding a new toggle only requires adding a field here and updating
-// runBatchJob — no new atomic field or Set* method needed.
+// ProcessorOptions holds all mutable processing options as a single struct, swapped atomically so readers always see a consistent snapshot.
 type ProcessorOptions struct {
 	DestPath                    string
 	MoveFiles                   bool
@@ -114,10 +98,9 @@ type ProcessorOptions struct {
 	ScalarStrategy              string
 	ArrayStrategy               string
 	CustomScraperPriority       []string
-	// Runtime config from TUIProcessorConfig
-	MaxWorkers      int
-	WorkerTimeout   time.Duration
-	ScraperPriority []string
+	MaxWorkers                  int
+	WorkerTimeout               time.Duration
+	ScraperPriority             []string
 }
 
 // BatchJobBuilder creates the persisted batch job for one processing run.
@@ -159,8 +142,6 @@ func NewProcessingCoordinator(
 		registry:  registry,
 	}
 
-	// Deep-copy slice fields so the stored snapshot owns its backing arrays and
-	// cannot race with caller mutations (e.g. in-place config updates).
 	scraperPriorityCopy := append([]string(nil), processorCfg.ScraperPriority...)
 
 	pc.opts.Store(ProcessorOptions{
@@ -181,8 +162,6 @@ func NewProcessingCoordinator(
 	return pc, nil
 }
 
-// loadOptions returns the current ProcessorOptions snapshot.
-// The returned struct is a value copy — callers can read fields without races.
 func (pc *processingCoordinator) loadOptions() ProcessorOptions {
 	if v := pc.opts.Load(); v != nil {
 		return v.(ProcessorOptions)
@@ -190,57 +169,42 @@ func (pc *processingCoordinator) loadOptions() ProcessorOptions {
 	return ProcessorOptions{}
 }
 
-// applyOptions loads the current ProcessorOptions, applies the mutator, and stores
-// the updated struct atomically. Safe for single-writer (TUI update loop) +
-// concurrent readers (background goroutines).
 func (pc *processingCoordinator) applyOptions(fn func(*ProcessorOptions)) {
 	opts := pc.loadOptions()
 	fn(&opts)
 	pc.opts.Store(opts)
 }
 
-// Registry returns the underlying scraper registry used by the workflow.
 func (pc *processingCoordinator) Registry() scrape.ScraperInstanceResolver {
 	return pc.registry
 }
 
-// SetOptions atomically replaces all processing options with the given snapshot.
-// For partial updates, use LoadOptions → mutate → SetOptions.
 func (pc *processingCoordinator) SetOptions(opts ProcessorOptions) {
-	// Deep-copy slice fields so the stored snapshot owns its backing arrays and
-	// cannot be mutated by the caller after the swap.
 	opts.ScraperPriority = append([]string(nil), opts.ScraperPriority...)
 	opts.CustomScraperPriority = append([]string(nil), opts.CustomScraperPriority...)
 	pc.opts.Store(opts)
 }
 
-// LoadOptions returns the current ProcessorOptions snapshot.
-// The returned struct is a value copy — callers can read fields without races.
 func (pc *processingCoordinator) LoadOptions() ProcessorOptions {
 	return pc.loadOptions()
 }
 
-// SetConfig provides runtime config for template-aware NFO merge path resolution.
 func (pc *processingCoordinator) SetConfig(cfg TUIProcessorConfig) {
 	pc.applyOptions(func(o *ProcessorOptions) {
 		o.NFOEnabled = cfg.NFOEnabled
 		o.DownloadExtrafanartOverride = cfg.DownloadExtrafanart
 		o.MaxWorkers = cfg.MaxWorkers
 		o.WorkerTimeout = cfg.WorkerTimeout
-		// Defensive copy so later mutations of cfg.ScraperPriority cannot race
-		// with readers of the stored snapshot.
 		o.ScraperPriority = append([]string(nil), cfg.ScraperPriority...)
 	})
 }
 
-// ProcessFiles processes the selected files with matched JAV IDs using opts.
 func (pc *processingCoordinator) ProcessFiles(
 	ctx context.Context,
 	files []fileItem,
 	matches map[string]models.FileMatchInfo,
 	opts ProcessorOptions,
 ) error {
-	// Validate critical dependencies to prevent deep panics in worker package
 	if pc.runner == nil {
 		return fmt.Errorf("background runner is nil")
 	}
@@ -289,12 +253,10 @@ func (pc *processingCoordinator) ProcessFiles(
 	return nil
 }
 
-// Wait waits for all tasks to complete
 func (pc *processingCoordinator) Wait() error {
 	return pc.runner.Wait()
 }
 
-// Stop stops the background runner and closes the forward event channel once.
 func (pc *processingCoordinator) Stop() {
 	pc.runner.Stop()
 	pc.closeOnce.Do(func() {
@@ -304,14 +266,7 @@ func (pc *processingCoordinator) Stop() {
 	})
 }
 
-// runBatchJob creates a BatchJob for the given files, subscribes to events,
-// and forwards per-movie progress to the JobEvent channel.
 func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []string, fileMatches map[string]models.FileMatchInfo, opts ProcessorOptions) error {
-
-	// Derive the job context from the runner's cancellable context so that
-	// Stop() (which cancels the runner) propagates into job execution and the
-	// event-forwarding goroutine, rather than only the caller's ctx. The
-	// caller's ctx is still honored: if it is canceled the derived ctx cancels too.
 	runnerCtx := pc.runner.Context()
 	jobCtx, cancel := context.WithCancel(runnerCtx)
 	defer cancel()
@@ -338,15 +293,10 @@ func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []st
 		scrapersCopy = make([]string, len(opts.CustomScraperPriority))
 		copy(scrapersCopy, opts.CustomScraperPriority)
 	} else if opts.ScraperPriority != nil {
-		// Honor the configured scraper priority as the default when no custom
-		// override is set, so normal runs preserve the configured ordering.
 		scrapersCopy = make([]string, len(opts.ScraperPriority))
 		copy(scrapersCopy, opts.ScraperPriority)
 	}
 
-	// Resolve all seam strings through the shared function.
-	// Resolution happens at the boundary — downstream code receives
-	// fully-resolved typed values.
 	resolved, resolveErr := workflow.ResolveSeamStrings(workflow.SeamStringsInput{
 		LinkMode:       opts.LinkMode,
 		ScalarStrategy: opts.ScalarStrategy,

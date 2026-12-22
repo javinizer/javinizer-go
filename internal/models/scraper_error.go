@@ -19,8 +19,7 @@ const (
 	ScraperErrorKindNoMetadataSource ScraperErrorKind = "no_metadata_source"
 )
 
-// ScraperError is a typed scraper failure that worker/UI layers can classify
-// without brittle string parsing.
+// ScraperError is a typed scraper failure that worker/UI layers can classify without brittle string parsing.
 type ScraperError struct {
 	Scraper    string
 	Kind       ScraperErrorKind
@@ -93,8 +92,7 @@ func NewScraperStatusError(scraper string, statusCode int, message string) *Scra
 	}
 }
 
-// NewScraperChallengeError builds a typed blocked error for anti-bot challenge pages
-// (for example Cloudflare challenge interstitials served with HTTP 200).
+// NewScraperChallengeError builds a typed blocked error for anti-bot challenge pages (for example Cloudflare challenge interstitials served with HTTP 200).
 func NewScraperChallengeError(scraper, message string) *ScraperError {
 	message = strings.TrimSpace(message)
 	if message == "" {

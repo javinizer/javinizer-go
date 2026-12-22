@@ -9,16 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/actresscache"
 )
 
-// LoadReferencedSnapshot reads exactly one immutable object referenced by an
-// already admitted durable job. Callers must obtain digest from that job, never
-// an arbitrary request, directory scan, timestamp or guessed latest generation.
-// Unlike Load, this does not establish a committed current/previous manifest or
-// reconstruct a source receipt. It revalidates exact bytes, canonical encoding
-// and the r18dev-only source contract independently of manifest rotation.
-//
-// The caller must retain all objects referenced by active durable jobs. Missing,
-// replaced, corrupt or noncanonical objects fail closed without a fallback or
-// retry; the current generation must not be substituted for the requested one.
+// LoadReferencedSnapshot reads exactly one immutable object referenced by an already admitted durable job.
 func (s *Store) LoadReferencedSnapshot(ctx context.Context, digest string) (*actresscache.Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

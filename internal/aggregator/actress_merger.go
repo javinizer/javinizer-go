@@ -4,17 +4,11 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// actressSource represents actress data from a single scraper source.
-// The Aggregator maps ScraperResult → actressSource at the call boundary,
-// decoupling actressMerger from the full scraper result shape.
 type actressSource struct {
 	Source    string
 	Actresses []models.ActressInfo
 }
 
-// actressMergeOptions carries the narrow configuration needed for a single
-// Merge call. The Aggregator populates these from its *Config and injected
-// aliasResolver — actressMerger never accesses *config.Config directly.
 type actressMergeOptions struct {
 	Priority      []string
 	SkipUnknown   bool
@@ -24,29 +18,15 @@ type actressMergeOptions struct {
 
 type actressMerger struct{}
 
-// newActressMerger creates a new actressMerger.
 func newActressMerger() *actressMerger {
 	return &actressMerger{}
 }
 
-// Merge combines actresses from multiple sources according to priority,
-// deduplicates by DMMID then by name key, fills empty fields from lower
-// priority sources, applies alias resolution, and adds unknown actress
-// fallback if configured.
-//
-// The method has 3 phases:
-//  1. Collect + Dedup: iterate sources in priority order, deduplicate actresses
-//     by DMMID then by name key, merge empty fields from lower priority sources.
-//  2. Resolve: apply alias resolution to each actress if a resolver is provided.
-//  3. Fallback: if no actresses were found and fallback mode is enabled, add
-//     unknown actress text as a placeholder.
 func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions) []models.Actress {
 	actressByDMMID := make(map[int]*models.Actress)
 	actressByName := make(map[string]*models.Actress)
 	ordered := make([]*models.Actress, 0)
 
-	// Pre-process unknownText for case-insensitive comparison.
-	// The original text is preserved for the fallback actress placeholder.
 	unknownTextLower := ""
 	if opts.UnknownText != "" {
 		unknownTextLower = models.NormalizeActressNameKey(opts.UnknownText)
@@ -93,12 +73,10 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 				}
 			}
 
-			// If actress exists, merge fields
 			if existing != nil {
 				if existing.DMMID <= 0 && info.DMMID != 0 {
 					oldDMMID := existing.DMMID
 					existing.DMMID = info.DMMID
-					// Move from placeholder/non-DMMID entries to real DMMID key.
 					if foundInDMMIDMap && oldDMMID != info.DMMID {
 						delete(actressByDMMID, oldDMMID)
 					}
@@ -107,10 +85,6 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 					}
 					actressByDMMID[info.DMMID] = existing
 				}
-				// When two sources disagree on a non-zero DMMID for the same
-				// actress (matched by name), the first DMMID wins. Re-indexing the
-				// same pointer under the second DMMID here caused Phase 2 to emit
-				// the actress twice (duplicate <actor> in NFO / DB rows).
 				if existing.FirstName == "" && info.FirstName != "" {
 					existing.FirstName = info.FirstName
 				}
@@ -124,7 +98,6 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 					existing.ThumbURL = info.ThumbURL
 				}
 			} else {
-				// New actress - add to appropriate map
 				actress := &models.Actress{
 					DMMID:        info.DMMID,
 					FirstName:    info.FirstName,
@@ -142,7 +115,6 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 					actressByName[nameKey] = actress
 					ordered = append(ordered, actress)
 				}
-				// Skip actresses with no DMMID and no name
 			}
 		}
 	}
@@ -173,7 +145,6 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 		return actresses
 	}
 
-	// Phase 3: Fallback
 	if !hadAnyActressFromScrapers && !opts.SkipUnknown && opts.UnknownText != "" {
 		return []models.Actress{
 			{
@@ -185,5 +156,3 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 
 	return []models.Actress{}
 }
-
-// Compile-time interface check

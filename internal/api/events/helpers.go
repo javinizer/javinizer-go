@@ -12,13 +12,11 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// deleteEventsResponse is the response shape for DELETE /events
 type deleteEventsResponse struct {
 	Deleted int64  `json:"deleted"`
 	Message string `json:"message"`
 }
 
-// deleteEvents godoc
 // @Summary Delete old events
 // @Description Delete events older than a specified number of days
 // @Tags events
@@ -32,7 +30,6 @@ func deleteEvents(eventRepo database.EventRepositoryInterface) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		olderThanDaysStr := c.Query("older_than_days")
 
-		// Validate required parameter (T-07-02)
 		if olderThanDaysStr == "" {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "older_than_days query parameter is required"})
 			return
@@ -44,10 +41,8 @@ func deleteEvents(eventRepo database.EventRepositoryInterface) gin.HandlerFunc {
 			return
 		}
 
-		// Calculate cutoff date
 		cutoff := time.Now().AddDate(0, 0, -olderThanDays)
 
-		// Delete events older than cutoff
 		deleted, err := eventRepo.DeleteOlderThan(c.Request.Context(), cutoff)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to delete events"})

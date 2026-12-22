@@ -21,11 +21,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-// prepareAndLaunchApply handles the common workflow for organize and update handlers:
-// get batch workflow → set WF on job → launch StartApply and track its phase.
-// StartApply is invoked before the response so pre-phase launch failures are
-// definitive; the long-running phase is still joined in a tracked goroutine.
-// Per S-8: extracted to eliminate the 60% code duplication between organizeJob and updateBatchJob.
 func prepareAndLaunchApply(
 	c *gin.Context,
 	rt *core.APIRuntime,
@@ -44,9 +39,6 @@ func prepareAndLaunchApply(
 	batchCfg := snap.WorkerBatchConfig()
 	applyOpts.BatchCfg = &batchCfg
 
-	// Track before launching so teardown can join the apply phase (including
-	// its deferred persistence). StartApply itself runs only the admission and
-	// phase-goroutine setup, then returns; the long-running work is joined below.
 	done := rt.TrackBackgroundTask()
 	if err := job.StartApply(rt.ServerCtx(), applyOpts); err != nil {
 		if errors.Is(err, worker.ErrApplyGenerationMismatch) {
@@ -84,9 +76,6 @@ func prepareAndLaunchApply(
 	}()
 
 	response := contracts.ApplyStartResponse{Message: successMessage}
-	// StartApply stamps this request's admission receipt before starting work.
-	// A later job snapshot could already belong to another apply generation.
-	// Nil/zero refs (including canceled admissions) cannot prove a launch.
 	if applyOpts.ApplyGenerationRef != nil {
 		if generation := atomic.LoadUint64(applyOpts.ApplyGenerationRef); generation != 0 {
 			response.ApplyGeneration = generation
@@ -95,7 +84,6 @@ func prepareAndLaunchApply(
 	c.JSON(http.StatusOK, response)
 }
 
-// organizeJob godoc
 // @Summary Organize batch job files
 // @Description Organize files from a completed scrape job (move files, download artwork, create NFO)
 // @Tags web
@@ -166,7 +154,6 @@ func organizeJob(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// updateBatchJob godoc
 // @Summary Update batch job files
 // @Description Generate NFOs and download media files in place without moving video files
 // @Tags web
@@ -245,7 +232,6 @@ func updateBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// previewOrganize godoc
 // @Summary Preview organize output
 // @Description Generate a preview of the expected output structure for a movie
 // @Tags web
@@ -325,7 +311,6 @@ func previewOrganize(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Generate preview for all file results (multi-part support)
 		wf, wfErr := snap.BatchWorkflow(jobID)
 		if wfErr != nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("Failed to create workflow for preview: %v", wfErr)})
@@ -363,8 +348,6 @@ func previewOrganize(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// previewResolveError is a structured error that knows how to write itself
-// as an HTTP response, decoupling the resolution logic from gin.Context.
 type previewResolveError struct {
 	Status int
 	Err    string
@@ -372,23 +355,17 @@ type previewResolveError struct {
 
 func (e *previewResolveError) Error() string { return e.Err }
 
-// Write sends the error as a JSON response on the given gin.Context.
 func (e *previewResolveError) Write(c *gin.Context) {
 	c.JSON(e.Status, contracts.ErrorResponse{Error: e.Err})
 }
 
-// ResolvePreviewData resolves the movie data and file match infos needed for
-// a preview request. It looks up the job, finds the result by resultID,
-// resolves the movie (including multi-part), and returns sorted file match
-// infos. Returns a previewResolveError for HTTP-layer errors so the caller
-// can write the response.
+// ResolvePreviewData resolves the movie data and file match infos needed for a preview request.
 func ResolvePreviewData(ctx context.Context, deps *core.APIDeps, jobID string, resultID string, req contracts.OrganizePreviewRequest) (*models.Movie, []models.FileMatchInfo, *previewResolveError) {
 	job, ok := deps.GetJobStore().GetBatchJob(jobID)
 	if !ok {
 		return nil, nil, &previewResolveError{Status: http.StatusNotFound, Err: jobNotFoundMessage}
 	}
 
-	// Resolve the result by resultID to get the movieID for multi-part lookup
 	result, _, found := lookupResultByResultID(job, resultID)
 	if !found {
 		return nil, nil, &previewResolveError{Status: http.StatusNotFound, Err: fmt.Sprintf("Result %s not found in job", resultID)}
@@ -406,13 +383,10 @@ func ResolvePreviewData(ctx context.Context, deps *core.APIDeps, jobID string, r
 		return nil, nil, authorityErr
 	}
 
-	// Sort fileResults by PartNumber to ensure deterministic order
-	// (map iteration order is random in Go, so fileResults[0] might not be part 1)
 	sort.Slice(fileResults, func(i, j int) bool {
 		return fileResults[i].FileMatchInfo.PartNumber < fileResults[j].FileMatchInfo.PartNumber
 	})
 
-	// Extract FileMatchInfos from the sorted results to preserve PartNumber order
 	fileMatchInfos := make([]models.FileMatchInfo, 0, len(fileResults))
 	for _, result := range fileResults {
 		fileMatchInfos = append(fileMatchInfos, result.FileMatchInfo)

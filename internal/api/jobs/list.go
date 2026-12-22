@@ -11,7 +11,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
 )
 
-// listJobs godoc
 // @Summary List batch jobs
 // @Description Get a list of batch jobs with operation counts and optional status filter
 // @Tags jobs
@@ -33,12 +32,6 @@ func listJobs(deps JobDeps) gin.HandlerFunc {
 			}
 		}
 
-		// Route both filters down to SQL — restore probes hit
-		// /api/v1/jobs?status=running&phase=scrape&limit=1 on every
-		// authenticated page load; filtering in memory made each probe read
-		// the full job history (codex P2, PR #253), and a row cap applied
-		// before the phase predicate could hide older scrape jobs behind
-		// newer apply-phase rows (codex P2, PR #255).
 		results, err := deps.ListJobsWithStatsByStatusAndPhase(c.Request.Context(), statusFilter, phaseFilter, limit)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to retrieve jobs"})
@@ -47,17 +40,11 @@ func listJobs(deps JobDeps) gin.HandlerFunc {
 
 		items := make([]contracts.JobListItem, 0)
 
-		// Reapply the same status filter defensively at the response boundary.
 		visitMatchingJobStatus(results, models.JobStatus(statusFilter), func(result *JobWithStats) models.JobStatus {
 			return result.Job.Status
 		}, func(result *JobWithStats) {
 			item := jobWithStatsToListItem(result)
 
-			// For running jobs, decode the results envelope for the durable phase
-			// marker: status alone cannot distinguish an in-flight scrape from an
-			// apply (organize) phase, which transitions the job back to running
-			// with JobPhaseApply (codex P2, PR #253). Envelope decode failure leaves
-			// the phase empty — callers treat that as non-scrape.
 			if result.Job.Status == models.JobStatusRunning {
 				job := result.Job
 				snapshot, _ := jobpersist.Decode(&job)

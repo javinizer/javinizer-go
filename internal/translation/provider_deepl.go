@@ -73,14 +73,11 @@ func (p *DeepLProvider) Translate(ctx context.Context, sourceLang, targetLang st
 		Text:       texts,
 		TargetLang: strings.ToUpper(targetLang),
 	}
-	// Normalize before comparing the auto sentinel so "AUTO" / " auto " / padded
-	// variants are treated as auto-detect and not sent as source_lang.
 	normalizedSourceLang := strings.ToLower(strings.TrimSpace(sourceLang))
 	if normalizedSourceLang != "" && normalizedSourceLang != sourceLangAuto {
 		reqBody.SourceLang = strings.ToUpper(normalizedSourceLang)
 	}
 
-	// This local request contains only strings and []string, with no custom marshalers.
 	jsonBody, _ := json.Marshal(reqBody)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v2/translate", bytes.NewReader(jsonBody))

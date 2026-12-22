@@ -26,7 +26,6 @@ var (
 	runtimeRegex = regexp.MustCompile(`(\d+)`)
 )
 
-// scraper implements the JavBus scraper.
 type scraper struct {
 	scraperutil.BaseScraper
 	language string
@@ -176,8 +175,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	return "", models.NewScraperNotFoundError("JavBus", fmt.Sprintf("movie %s not found on JavBus", id))
 }
 
-// Search searches JavBus for a movie and extracts metadata.
-// Search searches JavBus for a movie and extracts metadata with context support.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("JavBus scraper is disabled")
@@ -208,9 +205,6 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	return result, err
 }
 
-// ParseHTML parses a JavBus detail page from a goquery.Document.
-// This is the documented parsing seam for testing; it delegates to the
-// internal parseDetailPage method.
 func (s *scraper) ParseHTML(doc *goquery.Document, sourceURL string) (*models.ScraperResult, error) {
 	return s.parseDetailPage(doc, sourceURL, "")
 }
@@ -325,8 +319,6 @@ func (s *scraper) findDetailURL(html, base, id string) string {
 		return ""
 	}
 
-	// Search results are fuzzy (BF-342 lists ABF-342 first; LUXU-593 lists
-	// LUXU-1593), so a card is taken only when its ID names the same title.
 	picker := scraperutil.NewMovieIDPicker(id)
 	doc.Find("a.movie-box[href]").Each(func(_ int, sel *goquery.Selection) {
 		href, ok := sel.Attr("href")
@@ -426,7 +418,6 @@ func extractActresses(doc *goquery.Document, base string) []models.ActressInfo {
 		if scraperutil.HasJapanese(name) {
 			info.JapaneseName = name
 		} else {
-			// CleanString and the empty-name guard guarantee at least one field.
 			parts := strings.Fields(name)
 			info.FirstName = parts[0]
 			info.LastName = strings.Join(parts[1:], " ")
@@ -464,7 +455,6 @@ func isInvalidActressName(name string) bool {
 		return true
 	}
 
-	// JavBus occasionally emits placeholder/malformed star names for some pages.
 	if strings.Contains(name, "画像を拡大") ||
 		strings.Contains(name, "点击放大") ||
 		strings.Contains(name, "點擊放大") ||
@@ -555,8 +545,6 @@ func extractScreenshotURLs(doc *goquery.Document, base string) []string {
 		list = append(list, u)
 	}
 
-	// Primary: use canonical sample links from <a class="sample-box" href="...">.
-	// These are usually full-size screenshot URLs.
 	doc.Find("a.sample-box[href]").Each(func(_ int, a *goquery.Selection) {
 		add(a.AttrOr("href", ""))
 	})
@@ -564,7 +552,6 @@ func extractScreenshotURLs(doc *goquery.Document, base string) []string {
 		add(a.AttrOr("href", ""))
 	})
 
-	// Fallback: if href extraction yields nothing, use preview image URLs.
 	if len(list) == 0 {
 		doc.Find("a.sample-box img[src], #sample-waterfall img[src], .photo-frame img[src]").Each(func(_ int, img *goquery.Selection) {
 			add(img.AttrOr("src", ""))

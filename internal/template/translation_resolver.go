@@ -5,16 +5,11 @@ import (
 	"strings"
 )
 
-// translationResolver handles translation-aware tag resolution.
-// It encapsulates language modifier parsing, language candidate ordering,
-// and translated field lookup, keeping this concern separate from the
-// core Engine tag registry and modifier pipeline.
 type translationResolver struct {
 	defaultLanguage   string
 	fallbackLanguages []string
 }
 
-// newTranslationResolver creates a translation resolver from engine options.
 func newTranslationResolver(opts engineOptions) *translationResolver {
 	return &translationResolver{
 		defaultLanguage:   opts.DefaultLanguage,
@@ -22,16 +17,11 @@ func newTranslationResolver(opts engineOptions) *translationResolver {
 	}
 }
 
-// parseModifier parses a tag modifier into language spec and legacy modifier components.
-// Parsing is STRICT: invalid language specs fall back to treating the modifier as legacy.
-// For TITLE tag: numeric modifiers are preserved for truncation behavior.
-// Language specs are normalized to lowercase 2-letter codes.
 func (r *translationResolver) parseModifier(tagName, modifier string) parsedModifier {
 	if modifier == "" {
 		return parsedModifier{}
 	}
 
-	// Try to normalize as language spec
 	normalized := normalizeLanguageCode(modifier)
 	if normalized != "" {
 		return parsedModifier{
@@ -40,9 +30,7 @@ func (r *translationResolver) parseModifier(tagName, modifier string) parsedModi
 		}
 	}
 
-	// Check for fallback chain (e.g., "ja|en")
 	if strings.Contains(modifier, "|") {
-		// Validate all parts are valid language codes
 		parts := strings.Split(modifier, "|")
 		valid := true
 		for _, part := range parts {
@@ -59,26 +47,21 @@ func (r *translationResolver) parseModifier(tagName, modifier string) parsedModi
 		}
 	}
 
-	// TITLE is special: numeric modifiers preserved for truncation
 	if tagName == "TITLE" && r.isNumericModifier(modifier) {
 		return parsedModifier{
 			truncationModifier: modifier,
 		}
 	}
 
-	// For translatable tags, detect if modifier looks like a language spec
-	// If it does but is invalid, reject it to preserve base-field fallback behavior
 	if r.isTranslatableTag(tagName) && r.looksLikeLanguageSpec(modifier) {
 		return parsedModifier{rejectedLanguage: true}
 	}
 
-	// For all other cases, treat as truncation modifier
 	return parsedModifier{
 		truncationModifier: modifier,
 	}
 }
 
-// isNumericModifier checks if a modifier string represents a positive integer.
 func (r *translationResolver) isNumericModifier(modifier string) bool {
 	if modifier == "" {
 		return false
@@ -132,9 +115,6 @@ func (r *translationResolver) isTranslatableTag(tagName string) bool {
 	}
 }
 
-// languageCandidates builds the language resolution precedence list.
-// Explicit lang > Context default > Engine default > Engine fallbacks.
-// All languages are normalized to ensure consistent map lookups.
 func (r *translationResolver) languageCandidates(explicitLang string, ctx *Context) []string {
 	var candidates []string
 	seen := map[string]struct{}{}
@@ -151,25 +131,20 @@ func (r *translationResolver) languageCandidates(explicitLang string, ctx *Conte
 		candidates = append(candidates, lang)
 	}
 
-	// 1. Explicit language spec takes highest priority
 	if explicitLang != "" {
-		// Normalize each language in fallback chain
 		for _, lang := range strings.Split(explicitLang, "|") {
 			addCandidate(lang)
 		}
 	}
 
-	// 2. Context-level default language override (normalize)
 	if ctx.DefaultLanguage != "" {
 		addCandidate(ctx.DefaultLanguage)
 	}
 
-	// 3. Engine-level default language (already normalized at construction)
 	if r.defaultLanguage != "" {
 		addCandidate(r.defaultLanguage)
 	}
 
-	// 4. Engine fallback languages (already normalized at construction)
 	for _, lang := range r.fallbackLanguages {
 		addCandidate(lang)
 	}
@@ -177,8 +152,6 @@ func (r *translationResolver) languageCandidates(explicitLang string, ctx *Conte
 	return candidates
 }
 
-// resolveTranslatedTag resolves a translatable tag using the translation system.
-// Returns the translated value if found, or falls back to base field.
 func (r *translationResolver) resolveTranslatedTag(tagName, explicitLang string, ctx *Context) string {
 	candidates := r.languageCandidates(explicitLang, ctx)
 
@@ -189,11 +162,9 @@ func (r *translationResolver) resolveTranslatedTag(tagName, explicitLang string,
 		}
 	}
 
-	// Fallback to base field (no translation)
 	return r.resolveBaseTag(tagName, ctx)
 }
 
-// resolveBaseTag resolves a tag from the base Context fields (no translation).
 func (r *translationResolver) resolveBaseTag(tagName string, ctx *Context) string {
 	switch tagName {
 	case "TITLE":
@@ -215,7 +186,6 @@ func (r *translationResolver) resolveBaseTag(tagName string, ctx *Context) strin
 	}
 }
 
-// translationFieldValue extracts a field value from a specific translation.
 func (r *translationResolver) translationFieldValue(tagName, lang string, ctx *Context) string {
 	if ctx.Translations == nil {
 		return ""
@@ -246,7 +216,6 @@ func (r *translationResolver) translationFieldValue(tagName, lang string, ctx *C
 	}
 }
 
-// normalizeLanguageList deduplicates and normalizes a list of language codes.
 func normalizeLanguageList(langs []string) []string {
 	if len(langs) == 0 {
 		return nil

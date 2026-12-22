@@ -16,8 +16,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
-// newActressMergeModal constructs the actress merge modal with the provided deps.
-// Accepts only the narrow deps interface instead of *Model.
 func newActressMergeModal(deps actressMergeDeps) actressMergeModal {
 	mergeTargetInput := textinput.New()
 	mergeTargetInput.Placeholder = "Target actress ID"
@@ -51,8 +49,6 @@ func (m *Model) SetActressRepo(repo database.ActressRepositoryInterface) {
 	m.actressRepo = repo
 }
 
-// --- actressMergeModal methods ---
-
 func (am *actressMergeModal) setFocus(focus int) {
 	if focus < 0 || focus > 1 {
 		focus = 0
@@ -69,8 +65,8 @@ func (am *actressMergeModal) setFocus(focus int) {
 
 func (am *actressMergeModal) reset() {
 	am.busy = false
-	am.policy = ""     // Empty is the shared legacy fill_empty default.
-	am.mergeReqToken++ // Invalidate replies from a dismissed dialog.
+	am.policy = ""
+	am.mergeReqToken++
 	am.step = actressMergeStepInput
 	am.preview = nil
 	am.result = nil
@@ -98,22 +94,14 @@ func (am *actressMergeModal) close() {
 	am.sourceInput.Blur()
 }
 
-// actressMergeOpTimeout bounds the blocking DB work performed by the merge
-// modal so a slow/hung repository cannot stall the TUI indefinitely.
 const actressMergeOpTimeout = 30 * time.Second
 
-// actressPreviewResultMsg carries the outcome of an async PreviewMerge lookup.
-// token ties the result to the request that produced it so stale replies can
-// be ignored.
 type actressPreviewResultMsg struct {
 	preview *database.ActressMergePreview
 	err     error
 	token   uint64
 }
 
-// actressMergeResultMsg carries the outcome of an async Merge operation.
-// token ties the result to the request that produced it so stale replies can
-// be ignored.
 type actressMergeResultMsg struct {
 	result *database.ActressMergeResult
 	err    error
@@ -121,11 +109,7 @@ type actressMergeResultMsg struct {
 }
 
 func (am *actressMergeModal) loadPreviewCmd() tea.Cmd {
-	// A failed refresh must never leave old outcomes actionable under new options.
 	am.preview = nil
-	// Snapshot the live modal inputs BEFORE returning the cmd so a later edit
-	// (or a second Enter press) cannot race with the background read. The token
-	// lets handlePreviewResult ignore stale/out-of-order replies.
 	targetVal := am.targetInput.Value()
 	sourceVal := am.sourceInput.Value()
 	policy := am.policy
@@ -155,9 +139,6 @@ func (am *actressMergeModal) loadPreviewCmd() tea.Cmd {
 }
 
 func (am *actressMergeModal) applyCmd() tea.Cmd {
-	// Snapshot the live modal inputs and clone resolutions BEFORE returning the
-	// cmd so later edits cannot race with the background write. The token lets
-	// handleMergeResult ignore stale/out-of-order replies.
 	targetVal := am.targetInput.Value()
 	sourceVal := am.sourceInput.Value()
 	resolutionsCopy := make(map[string]string, len(am.resolutions))
@@ -189,16 +170,12 @@ func (am *actressMergeModal) applyCmd() tea.Cmd {
 	}
 }
 
-// nextMergeToken returns the next in-flight request token and records it as the
-// current one, so only the most-recently-launched request's reply is applied.
 func (am *actressMergeModal) nextMergeToken() uint64 {
 	am.mergeReqToken++
 	am.busy = true
 	return am.mergeReqToken
 }
 
-// handlePreviewResult applies the async PreviewMerge outcome to modal state.
-// Stale/out-of-order replies (token mismatch) are ignored.
 func (am *actressMergeModal) handlePreviewResult(m actressPreviewResultMsg) (tea.Model, tea.Cmd) {
 	if m.token != am.mergeReqToken {
 		return am, nil
@@ -218,8 +195,6 @@ func (am *actressMergeModal) handlePreviewResult(m actressPreviewResultMsg) (tea
 	return am, nil
 }
 
-// handleMergeResult applies the async Merge outcome to modal state.
-// Stale/out-of-order replies (token mismatch) are ignored.
 func (am *actressMergeModal) handleMergeResult(m actressMergeResultMsg) (tea.Model, tea.Cmd) {
 	if m.token != am.mergeReqToken {
 		return am, nil
@@ -250,10 +225,8 @@ func (am *actressMergeModal) currentConflict() *database.ActressMergeConflict {
 	return &am.previewFields()[am.conflictCursor]
 }
 
-// Init is a no-op; actress merge modals do not issue commands on init.
 func (am *actressMergeModal) Init() tea.Cmd { return nil }
 
-// Update processes Bubble Tea messages for the actress merge modal.
 func (am *actressMergeModal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
 	case actressPreviewResultMsg:
@@ -301,8 +274,6 @@ func (am *actressMergeModal) updateInputStep(msg tea.KeyMsg) (tea.Model, tea.Cmd
 			am.setFocus(1)
 			return am, nil
 		}
-		// Run the blocking preview lookup off the event loop via tea.Cmd with a
-		// bounded context, so the TUI stays responsive while the DB I/O runs.
 		am.err = ""
 		return am, am.loadPreviewCmd()
 	}
@@ -374,8 +345,6 @@ func (am *actressMergeModal) updateConflictStep(msg tea.KeyMsg) (tea.Model, tea.
 		if am.preview == nil {
 			return am, nil
 		}
-		// Run the blocking merge off the event loop via tea.Cmd with a bounded
-		// context, so the TUI stays responsive while the DB I/O runs.
 		am.err = ""
 		return am, am.applyCmd()
 	}
@@ -397,13 +366,10 @@ func (am *actressMergeModal) updateResultStep(msg tea.KeyMsg) (tea.Model, tea.Cm
 	return am, nil
 }
 
-// View renders the actress merge modal overlay.
 func (am *actressMergeModal) View() string {
 	return am.ViewLocalized(nil)
 }
 
-// ViewLocalized renders the actress merge modal using the provided localizer.
-// A nil localizer falls back to the raw English message ids.
 func (am *actressMergeModal) ViewLocalized(loc *localization.Localizer) string {
 	l := func(id string, template ...map[string]any) string {
 		if loc == nil {
@@ -547,8 +513,6 @@ func (am *actressMergeModal) previewFields() []database.ActressMergeConflict {
 	}
 	return fields
 }
-
-// --- package-level helpers ---
 
 func parseActressMergeID(raw string) (uint, error) {
 	value := strings.TrimSpace(raw)

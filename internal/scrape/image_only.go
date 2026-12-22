@@ -31,8 +31,6 @@ func noMetadataSourceResult(movieID string, scrapers []models.Scraper, startTime
 	return failedResult(movieID, msg, models.ScraperErrorKindNoMetadataSource, names, startTime)
 }
 
-// onlyImageResults reports whether every successful result came from an
-// image-only scraper, i.e. the scrape produced artwork but no metadata.
 func onlyImageResults(results []*models.ScraperResult, scrapers []models.Scraper) bool {
 	imageOnly := make(map[string]bool)
 	for _, s := range scrapers {
@@ -75,8 +73,6 @@ func imageOnlyFailedResult(movieID string, failures []models.ScraperError, scrap
 	return failedResult(movieID, msg, kind, failingScrapersForKind(metadataFailures, kind), startTime)
 }
 
-// buildImageOnlyError explains a scrape where only image-only scrapers
-// succeeded, listing the metadata scrapers' failures when there are any.
 func buildImageOnlyError(failures []models.ScraperError) string {
 	msg := "No metadata from any scraper (image-only sources returned artwork only)"
 	if len(failures) == 0 {

@@ -2,10 +2,6 @@ package models
 
 import "github.com/javinizer/javinizer-go/internal/enumutil"
 
-// String enum helpers — delegate to enumutil so all packages (including those
-// that cannot import models due to circular dependencies) can use the same
-// implementation via the enumutil leaf package.
-
 // ScanStringEnum scans a SQL value into a string enum pointer.
 var ScanStringEnum = enumutil.ScanStringEnum
 

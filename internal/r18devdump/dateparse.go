@@ -5,17 +5,7 @@ import (
 	"time"
 )
 
-// ParseFilenameSourceDate extracts the dump date from a filename token using
-// the strict "_dump_YYYY-MM-DD" grammar: the marker is case-sensitive, the
-// date must be a valid calendar date, and it must be immediately followed by
-// '.' or end-of-token (any other following character disqualifies the match).
-// Returns "" when no strict date is present. Malformed dates are empty, never
-// errors — a missing date is not a reason to reject an upload.
-//
-//	r18dotdev_dump_2026-09-20.sql.gz → 2026-09-20
-//	r18dotdev_dump_2026-13-99.sql.gz → ""
-//	r18dotdev_dump_2026-09-20abc     → ""
-//	r18dotdev_dump_2026-09-20.foo    → 2026-09-20
+// ParseFilenameSourceDate extracts the dump date from a filename token using the strict "_dump_YYYY-MM-DD" grammar: the marker is case-sensitive, the date must be a valid calendar date, and it must be immediately followed by '.'
 func ParseFilenameSourceDate(name string) string {
 	const marker = "_dump_"
 	i := strings.Index(name, marker)

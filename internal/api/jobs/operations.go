@@ -10,7 +10,6 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// listOperations godoc
 // @Summary List operations for a batch job
 // @Description Get all file operations for a specific batch job with before/after paths
 // @Tags jobs
@@ -24,7 +23,6 @@ func listOperations(deps JobDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		jobID := c.Param("id")
 
-		// Validate job exists
 		job, err := deps.JobRepo.FindByID(c.Request.Context(), jobID)
 		if err != nil {
 			if database.IsNotFound(err) {
@@ -35,14 +33,12 @@ func listOperations(deps JobDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Get operations for the job
 		ops, err := deps.BatchFileOpRepo.FindByBatchJobID(c.Request.Context(), jobID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to retrieve operations"})
 			return
 		}
 
-		// Map operations to response items (omit NFOSnapshot — internal revert data, per T-04-03)
 		items := make([]contracts.OperationItem, 0, len(ops))
 		for _, op := range ops {
 			item := contracts.OperationItem{

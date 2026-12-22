@@ -10,10 +10,10 @@ type RescrapeStatus string
 
 // RescrapeStatus values classify the final outcome of a rescrape operation.
 const (
-	RescrapeStatusSuccess  RescrapeStatus = "success"  // Scrape succeeded, result committed
-	RescrapeStatusFailed   RescrapeStatus = "failed"   // Scrape failed or produced no result
-	RescrapeStatusGone     RescrapeStatus = "gone"     // Job was deleted or reached terminal state
-	RescrapeStatusConflict RescrapeStatus = "conflict" // Revision conflict — concurrent modification detected
+	RescrapeStatusSuccess  RescrapeStatus = "success"
+	RescrapeStatusFailed   RescrapeStatus = "failed"
+	RescrapeStatusGone     RescrapeStatus = "gone"
+	RescrapeStatusConflict RescrapeStatus = "conflict"
 )
 
 // String implements fmt.Stringer.

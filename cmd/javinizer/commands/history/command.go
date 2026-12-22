@@ -69,7 +69,6 @@ func NewCommand() *cobra.Command {
 }
 
 func runHistoryList(cmd *cobra.Command, args []string, configFile string) error {
-	// Check for --batch flag (batch-centric view)
 	batchID, _ := cmd.Flags().GetString("batch")
 	if batchID != "" {
 		return runHistoryListBatch(cmd, batchID, configFile)
@@ -271,27 +270,22 @@ func runHistoryClean(cmd *cobra.Command, args []string, configFile string) error
 	})
 }
 
-// runHistoryListBatch shows batch-centric view when --batch flag is provided (D-06, HIST-01, HIST-02).
 func runHistoryListBatch(cmd *cobra.Command, batchID string, configFile string) error {
 	ctx := commandutil.CommandContext(cmd.Context())
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
 		jobRepo := database.NewJobRepository(db)
 		batchFileOpRepo := database.NewBatchFileOperationRepository(db)
 
-		// Load job
 		job, err := jobRepo.FindByID(ctx, batchID)
 		if err != nil {
 			return fmt.Errorf("batch job not found: %s", batchID)
 		}
 
-		// Load operations
 		ops, err := batchFileOpRepo.FindByBatchJobID(ctx, batchID)
 		if err != nil {
 			return fmt.Errorf("failed to load operations: %w", err)
 		}
 
-		// Compute counts. Count failures must not be silently discarded — otherwise
-		// the CLI prints stale/zero revert stats for a batch whose counts failed to load.
 		opCount := int64(len(ops))
 		revertedCount, err := batchFileOpRepo.CountByBatchJobIDAndRevertStatus(ctx, batchID, models.RevertStatusReverted)
 		if err != nil {
@@ -302,7 +296,6 @@ func runHistoryListBatch(cmd *cobra.Command, batchID string, configFile string) 
 			return fmt.Errorf("failed to count pending operations: %w", err)
 		}
 
-		// Print batch header
 		fmt.Printf("=== Batch Job: %s ===\n", batchID)
 
 		statusIcon := "✅"
@@ -330,7 +323,6 @@ func runHistoryListBatch(cmd *cobra.Command, batchID string, configFile string) 
 			return nil
 		}
 
-		// Print operations table
 		fmt.Println()
 		fmt.Printf("%-5s %-10s %-6s %-14s %-50s %-50s\n",
 			"ID", "Movie ID", "Type", "Revert Status", "Original Path", "New Path")
@@ -356,7 +348,6 @@ func runHistoryListBatch(cmd *cobra.Command, batchID string, configFile string) 
 	})
 }
 
-// truncatePath truncates a path for readability, prefixing with "..." if too long.
 func truncatePath(path string, maxLen int) string {
 	if len(path) <= maxLen {
 		return path

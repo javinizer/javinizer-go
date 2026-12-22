@@ -18,12 +18,7 @@ import (
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-// Run starts the embedded API server (REST + Web UI) on a free localhost port
-// and opens a native desktop window that loads it.
-//
-// This file is compiled only with the `desktop` build tag
-// (`go build -tags desktop`) so the wails dependency — which needs per-platform
-// webview headers — never enters the normal CLI/test build.
+// Run starts the embedded API server (REST + Web UI) on a free localhost port and opens a native desktop window that loads it.
 func Run(opts Options) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -34,8 +29,6 @@ func Run(opts Options) error {
 	}
 	logging.Infof("desktop: API server ready at %s", srv.BaseURL())
 
-	// Guard: shut the server down even if wails.Run returns without firing
-	// OnShutdown (e.g. on early error). Shutdown is idempotent.
 	defer func() { _ = srv.Shutdown() }()
 
 	relauncher := &wailsRelauncher{}
@@ -98,12 +91,7 @@ func Run(opts Options) error {
 			Theme: windows.SystemDefault,
 		},
 		Linux: &linux.Options{
-			// ProgramName helps window managers group the app when the .desktop
-			// Name differs from the executable filename.
 			ProgramName: "Javinizer",
 		},
 	})
 }
-
-// newReverseProxyHandler lives in proxy.go (no build tag) so it can be
-// unit-tested in normal CI without the wails dependency.

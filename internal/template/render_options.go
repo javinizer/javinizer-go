@@ -3,8 +3,6 @@ package template
 import "github.com/javinizer/javinizer-go/internal/models"
 
 // RenderOptions is the shared actress/name policy for output templates.
-// Construction options select the names; the remaining options format them.
-// Output-specific titles, multipart data, and fallbacks stay with the caller.
 type RenderOptions struct {
 	ContextOptions
 	GroupActress            bool
@@ -24,7 +22,6 @@ func (opts RenderOptions) NewContext(movie *models.Movie) *Context {
 }
 
 // ApplyTo sets rendering policy without rebuilding constructor-selected names.
-// RenderCredits and UseCreditedName apply only during context construction.
 func (opts RenderOptions) ApplyTo(ctx *Context) {
 	ctx.GroupActress = opts.GroupActress
 	ctx.GroupActressMin = opts.GroupActressMin

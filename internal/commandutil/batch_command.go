@@ -21,19 +21,14 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-// noAuditIDLine is printed whenever a run has no persisted jobs row (dry runs
-// and live scan early-exits).
 const noAuditIDLine = "Preview (not persisted; no audit ID)"
 
-// ErrJobPersistenceFailed indicates the initial jobs-row persist failed during
-// one-shot CLI batch startup (match with errors.Is).
+// ErrJobPersistenceFailed indicates the initial jobs-row persist failed during one-shot CLI batch startup (match with errors.Is).
 var ErrJobPersistenceFailed = errors.New("batch job audit persistence failed")
 
 // BatchCommandPresenter abstracts CLI output for batch commands.
 type BatchCommandPresenter interface {
-	// OnHeader prints the command header without an audit ID (persistence is not yet known).
 	OnHeader(w io.Writer, opts BatchCommandOptions)
-	// OnAuditID prints the batch ID once persisted, or noAuditIDLine when unpersisted.
 	OnAuditID(w io.Writer, opts BatchCommandOptions, persisted bool)
 	OnScanStart(w io.Writer)
 	OnNoFiles(w io.Writer)
@@ -41,7 +36,6 @@ type BatchCommandPresenter interface {
 	OnSummary(w io.Writer, opts BatchCommandOptions, result BatchCommandResult)
 }
 
-// defaultBatchCommandPresenter prints CLI output to the given writer.
 type defaultBatchCommandPresenter struct{}
 
 func (p *defaultBatchCommandPresenter) OnHeader(w io.Writer, opts BatchCommandOptions) {
@@ -64,7 +58,6 @@ func (p *defaultBatchCommandPresenter) OnHeader(w io.Writer, opts BatchCommandOp
 	fmt.Fprintf(w, "Destination: %s\n", opts.Destination)
 	fmt.Fprintf(w, "Mode: %s\n", map[bool]string{true: "DRY RUN", false: "LIVE"}[opts.DryRun])
 	if opts.BatchJobID != "" && opts.DryRun {
-		// Dry runs never persist a jobs row; live runs defer identity to OnAuditID post-persist.
 		fmt.Fprintln(w, noAuditIDLine)
 	}
 	if opts.OperationLabel != "" {
@@ -100,8 +93,7 @@ func (p *defaultBatchCommandPresenter) OnSummary(w io.Writer, opts BatchCommandO
 	defaultSummaryPrinter(w, opts, result)
 }
 
-// SilentBatchCommandPresenter is a no-op presenter for tests that don't
-// want CLI output.
+// SilentBatchCommandPresenter is a no-op presenter for tests that don't want CLI output.
 type SilentBatchCommandPresenter struct{}
 
 // OnHeader implements BatchCommandPresenter.OnHeader as a no-op.
@@ -124,11 +116,7 @@ func (p *SilentBatchCommandPresenter) OnSummary(_ io.Writer, _ BatchCommandOptio
 }
 
 // BatchCommandOptions holds all options for the shared batch command scaffold.
-// Both sort and update commands construct this from their flags and pass it to
-// RunBatchCommand, eliminating the duplicated config → bootstrap → scan →
-// BatchJob → events → summary pipeline.
 type BatchCommandOptions struct {
-	// Config file path (empty string triggers default config creation)
 	ConfigFile string
 
 	Profile              string
@@ -137,12 +125,10 @@ type BatchCommandOptions struct {
 	ProfileLabel         string
 	OrganizeProfileLabel string
 
-	// Source and destination
 	SourcePath  string
-	Destination string // Empty = same as source (sort resolves; update ignores)
+	Destination string
 	Recursive   bool
 
-	// Operation modes
 	DryRun                      bool
 	DownloadMedia               bool
 	DownloadExtrafanart         bool
@@ -151,47 +137,31 @@ type BatchCommandOptions struct {
 	DownloadMediaOverride       *bool
 	DownloadExtrafanartOverride *bool
 
-	// Sort-specific
 	MoveFiles   bool
 	GenerateNFO bool
 	ForceUpdate bool
 
-	// Scrape options
 	ScraperPriority []string
 	ForceRefresh    bool
 
-	// Update-specific merge options
 	SkipOrganize           bool
 	ForceOverwrite         bool
 	PreserveNFO            bool
 	OverwriteExistingMedia bool
 
-	// Resolved seam strings (caller must resolve before calling)
 	Resolved *workflow.ResolvedSeamStrings
 
-	// BatchJobID is populated by RunBatchCommand; callers must leave it empty.
 	BatchJobID string
 
-	// Header label printed at the start (e.g., "Javinizer Sort" or "Javinizer Update")
-	CommandLabel string
-	// Operation label for the header (e.g., "COPY", "MOVE", "HARDLINK")
-	OperationLabel string
-	// Action verb for progress message (e.g., "Processing files" or "Updating metadata")
-	ActionVerb string
-	// Completion message suffix (e.g., "Sort complete!" or "Update complete!")
+	CommandLabel      string
+	OperationLabel    string
+	ActionVerb        string
 	CompletionMessage string
-	// Mode line printed in summary (e.g., "Update (metadata & artwork, files remain in place)")
-	ModeLine string
+	ModeLine          string
 
-	// Optional: custom event handler. If nil, the default handler that prints
-	// ❌ for failures and ✅ for completions is used.
-	EventHandler func(w io.Writer, event worker.JobEvent)
-	// Optional: custom summary printer. If nil, the default summary is printed.
-	// Deprecated: use Presenter instead. Kept for backward compatibility; if both
-	// are set, SummaryPrinter takes precedence for OnSummary.
+	EventHandler   func(w io.Writer, event worker.JobEvent)
 	SummaryPrinter func(w io.Writer, opts BatchCommandOptions, result BatchCommandResult)
-	// Presenter handles CLI output; defaults to stdout presenter when nil.
-	Presenter BatchCommandPresenter
+	Presenter      BatchCommandPresenter
 }
 
 // BatchCommandResult holds the results from a batch command run.
@@ -259,7 +229,6 @@ func resolveBatchProfiles(ctx context.Context, baseCfg *config.Config, profileKe
 
 // RunBatchCommand executes the batch scrape/sort command with the given options.
 func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions) error {
-	// Resolve presenter: use injected or default.
 	presenter := opts.Presenter
 	if presenter == nil {
 		presenter = &defaultBatchCommandPresenter{}
@@ -373,7 +342,6 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		opts.OrganizeProfileLabel = formatProfileLabel(organizeProfile)
 	}
 
-	// One job ID binds the revert ledger, jobs row, and audit entries.
 	opts.BatchJobID = models.NewJobID().String()
 
 	bs, err := Bootstrap(cfg)
@@ -382,10 +350,8 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 	}
 	defer func() { _ = bs.Close() }()
 
-	// Print header via presenter
 	presenter.OnHeader(w, opts)
 
-	// Step 1 & 2: Scan and match via Workflow seam
 	presenter.OnScanStart(w)
 	scanResult, err := bs.Workflow.ScanAndMatch(ctx, workflow.ScanAndMatchCmd{
 		Directory: opts.SourcePath,
@@ -397,14 +363,12 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 
 	if len(scanResult.Files) == 0 {
 		presenter.OnNoFiles(w)
-		// Dry runs already printed noAuditIDLine in the header.
 		if !opts.DryRun {
 			presenter.OnAuditID(w, opts, false)
 		}
 		return nil
 	}
 
-	// Preserve FileMatchInfo so multipart targets keep their part suffixes.
 	filePaths := make([]string, 0)
 	uniqueIDs := make(map[string]bool)
 	matchInfo := make(map[string]models.FileMatchInfo, len(scanResult.Files))
@@ -447,18 +411,14 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		job.SetApplyPhaseRuntime(applyWF, BatchJobConfigFromAppConfig(applyAppCfg))
 	}
 
-	// Print the queryable batch ID only after the jobs row has been persisted.
 	if !opts.DryRun {
 		presenter.OnAuditID(w, opts, true)
 	}
 
-	// Validate the resolved seam strings before dereferencing them below; a
-	// missing resolution step would otherwise panic when building applyOpts.
 	if opts.Resolved == nil {
 		return fmt.Errorf("batch command requires resolved seam strings: opts.Resolved is nil")
 	}
 
-	// Set run options using the shared CLIApplyOptions helper
 	applyOpts := CLIApplyOptions{
 		DryRun:                      opts.DryRun,
 		MoveFiles:                   opts.MoveFiles,
@@ -493,11 +453,9 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 	applyCfg.PostApplyFunc = cliBatchPostApply(w, skipCount, printMu)
 	job.SetRunOptions(scrapeCfg, applyCfg)
 
-	// Subscribe to events for progress printing
 	subscriber := job.Subscribe()
 	defer subscriber.Close()
 
-	// Start event reader goroutine
 	doneReading := make(chan struct{})
 	eventHandler := opts.EventHandler
 	if eventHandler == nil {
@@ -507,8 +465,6 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		defer close(doneReading)
 		for event := range subscriber.Events() {
 			if event.Message != "" {
-				// Serialize with PostApplyFunc warning prints (worker goroutines)
-				// so console lines never interleave mid-line.
 				printMu.Lock()
 				eventHandler(w, event)
 				printMu.Unlock()
@@ -516,18 +472,14 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		}
 	}()
 
-	// Run the batch job
 	runErr := job.Run(ctx)
 
-	// Wait for event reader to drain
 	<-doneReading
 
 	if runErr != nil {
 		return runErr
 	}
 
-	// Tally each file result once: movies are keyed by ID, but several files
-	// can share one movie ID.
 	movies := make(map[string]*models.Movie, len(uniqueIDs))
 	successCount, failedCount := 0, 0
 	for _, r := range job.GetResults() {
@@ -555,8 +507,6 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		SkippedDuplicates: int(skipCount.Load()),
 	}
 
-	// Print summary — backward-compatible: if SummaryPrinter is set, use it;
-	// otherwise delegate to the presenter.
 	if opts.SummaryPrinter != nil {
 		opts.SummaryPrinter(w, opts, batchResult)
 	} else {
@@ -589,7 +539,6 @@ func newCLIBatchJob(bs *bootstrapResult, cfg *config.Config, opts BatchCommandOp
 	})
 }
 
-// cliBatchPostApply returns the apply-phase per-file hook for CLI batches.
 func cliBatchPostApply(w io.Writer, skipCount *atomic.Int64, printMu *sync.Mutex) func(context.Context, *worker.ApplyFileContext, *worker.ApplyFileResult) {
 	return func(_ context.Context, afc *worker.ApplyFileContext, afr *worker.ApplyFileResult) {
 		if afr.Err == nil && afr.Result != nil && afr.Result.OrganizeResult != nil && afr.Result.OrganizeResult.DuplicateSkipped {
@@ -597,8 +546,6 @@ func cliBatchPostApply(w io.Writer, skipCount *atomic.Int64, printMu *sync.Mutex
 		}
 		warnings := afr.Warnings()
 		if len(warnings) > 0 {
-			// Serialize with the event-handler prints (worker goroutines) so
-			// console lines never interleave mid-line.
 			printMu.Lock()
 			for _, warning := range warnings {
 				fmt.Fprintf(w, "   ⚠️  %s: %s\n", filepath.Base(afc.FilePath), warning)
@@ -608,7 +555,6 @@ func cliBatchPostApply(w io.Writer, skipCount *atomic.Int64, printMu *sync.Mutex
 	}
 }
 
-// defaultEventHandler prints ❌ for failures and ✅ for completions.
 func defaultEventHandler(w io.Writer, event worker.JobEvent) {
 	if event.Step == worker.StepFailed {
 		fmt.Fprintf(w, "   ❌ %s\n", event.Message)
@@ -619,21 +565,16 @@ func defaultEventHandler(w io.Writer, event worker.JobEvent) {
 	}
 }
 
-// defaultSummaryPrinter prints the standard summary for a batch command.
 func defaultSummaryPrinter(w io.Writer, opts BatchCommandOptions, result BatchCommandResult) {
 	successCount := result.SuccessCount
-	// Exclude authorized duplicate skips from organized/NFO totals while keeping
-	// them in "Metadata found".
 	organizedCount := successCount - result.SkippedDuplicates
 	if organizedCount < 0 {
 		organizedCount = 0
 	}
 
 	if opts.SkipOrganize {
-		// Update-style summary
 		fmt.Fprintf(w, "   Updated: %d, Failed: %d\n", len(result.Movies), result.FailedCount)
 	} else {
-		// Sort-style summary
 		if opts.DryRun {
 			fmt.Fprintf(w, "\n   Would organize %d file(s)\n", organizedCount)
 		} else {
@@ -641,7 +582,6 @@ func defaultSummaryPrinter(w io.Writer, opts BatchCommandOptions, result BatchCo
 		}
 	}
 
-	// Summary
 	fmt.Fprintln(w, "\n=== Summary ===")
 	fmt.Fprintf(w, "Files scanned: %d\n", len(result.ScanResult.Files))
 	fmt.Fprintf(w, "IDs matched: %d\n", result.MatchedCount)
@@ -672,8 +612,7 @@ func defaultSummaryPrinter(w io.Writer, opts BatchCommandOptions, result BatchCo
 	}
 }
 
-// UpdateEventHandler prints events with update-specific formatting
-// (shows "(scraped)" for scrape-phase completions).
+// UpdateEventHandler prints events with update-specific formatting (shows "(scraped)" for scrape-phase completions).
 func UpdateEventHandler(w io.Writer, event worker.JobEvent) {
 	if event.Step == worker.StepFailed {
 		fmt.Fprintf(w, "   ❌ %s\n", event.Message)

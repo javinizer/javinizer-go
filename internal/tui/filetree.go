@@ -9,8 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// BuildMatchMapFromScanResult converts ScanResult into the matchMap and fileRefs
-// that the TUI uses internally.
+// BuildMatchMapFromScanResult converts ScanResult into the matchMap and fileRefs that the TUI uses internally.
 func BuildMatchMapFromScanResult(result *ScanResult) (map[string]models.FileMatchInfo, []models.FileMatchInfo) {
 	matchMap := make(map[string]models.FileMatchInfo, len(result.Files))
 	fileRefs := make([]models.FileMatchInfo, len(result.Files))
@@ -26,8 +25,6 @@ func BuildMatchMapFromScanResult(result *ScanResult) (map[string]models.FileMatc
 }
 
 // BuildFileTree constructs a tree structure of files and directories.
-// It groups files by their parent directory, builds the directory hierarchy,
-// and returns a sorted slice of FileItems suitable for tree display.
 func BuildFileTree(basePath string, files []models.FileMatchInfo, matchMap map[string]models.FileMatchInfo) []fileItem {
 	absBasePath, err := filepath.Abs(filepath.FromSlash(basePath))
 	if err != nil {
@@ -40,8 +37,6 @@ func BuildFileTree(basePath string, files []models.FileMatchInfo, matchMap map[s
 	return buildFileItems(absBasePath, dirFiles, allDirs, matchMap)
 }
 
-// groupFilesByDir groups files by their parent directory, normalizing paths
-// to absolute form relative to absBasePath.
 func groupFilesByDir(files []models.FileMatchInfo) map[string][]models.FileMatchInfo {
 	dirFiles := make(map[string][]models.FileMatchInfo)
 	for _, file := range files {
@@ -56,8 +51,6 @@ func groupFilesByDir(files []models.FileMatchInfo) map[string][]models.FileMatch
 	return dirFiles
 }
 
-// enumerateAncestorDirs walks up from each directory to the base path,
-// collecting all ancestor directories that should appear in the tree.
 func enumerateAncestorDirs(dirFiles map[string][]models.FileMatchInfo, absBasePath string) []string {
 	allDirs := make(map[string]bool)
 	for dir := range dirFiles {
@@ -80,11 +73,7 @@ func enumerateAncestorDirs(dirFiles map[string][]models.FileMatchInfo, absBasePa
 	return dirs
 }
 
-// buildFileItems constructs the ordered list of fileItem entries from grouped
-// directory data. It processes subdirectories first (sorted), then the base
-// directory files, applying depth calculation and match lookup.
 func buildFileItems(absBasePath string, dirFiles map[string][]models.FileMatchInfo, dirs []string, matchMap map[string]models.FileMatchInfo) []fileItem {
-	// Calculate relative depth from the base path
 	getDepth := func(path string) int {
 		rel, err := filepath.Rel(absBasePath, path)
 		if err != nil || rel == "." {
@@ -95,11 +84,9 @@ func buildFileItems(absBasePath string, dirFiles map[string][]models.FileMatchIn
 
 	result := []fileItem{}
 
-	// Process each subdirectory
 	for _, dir := range dirs {
 		depth := max(getDepth(dir)-1, 0)
 
-		// Add directory item
 		result = append(result, fileItem{
 			Path:     dir,
 			Name:     filepath.Base(dir),
@@ -111,13 +98,11 @@ func buildFileItems(absBasePath string, dirFiles map[string][]models.FileMatchIn
 			Parent:   filepath.Dir(dir),
 		})
 
-		// Add files in this directory
 		if fileList, ok := dirFiles[dir]; ok {
 			result = appendDirFiles(result, fileList, dir, depth+1, matchMap)
 		}
 	}
 
-	// Add files in the base directory itself
 	if baseFiles, ok := dirFiles[absBasePath]; ok {
 		result = appendDirFiles(result, baseFiles, absBasePath, 0, matchMap)
 	}

@@ -8,7 +8,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
-// dashboard component
 type dashboard struct {
 	stats       jobStats
 	elapsedTime time.Duration

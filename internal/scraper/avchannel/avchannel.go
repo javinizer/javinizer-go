@@ -1,5 +1,4 @@
 // Package avchannel looks up high-resolution landscape covers on av-channel.com.
-// It is an image-only source: results carry only cover/poster URLs.
 package avchannel
 
 import (
@@ -21,7 +20,6 @@ const (
 	defaultImageURL = "https://img2.av-channel.com"
 	sourceName      = "AVChannel"
 
-	// minCoverWidth is the smallest pac_a width worth returning; legacy DMM covers are 800px wide.
 	minCoverWidth = 1000
 )
 
@@ -29,7 +27,7 @@ var linkRegex = regexp.MustCompile(`href="/c/([A-Za-z0-9-]+)/"`)
 
 type scraper struct {
 	scraperutil.BaseScraper
-	imageClient *resty.Client // image probes, routed like downloads
+	imageClient *resty.Client
 	imageURL    string
 }
 
@@ -53,10 +51,8 @@ func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig,
 	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "av-channel.com")
 }
 
-// ImageOnly marks this scraper as an artwork-only source (models.ImageOnlyScraper).
 func (s *scraper) ImageOnly() bool { return true }
 
-// GetURL returns the AV Channel detail page URL for an ID.
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	_, siteID, err := s.findSiteID(ctx, id)
 	if err != nil {
@@ -65,7 +61,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	return s.detailURL(siteID), nil
 }
 
-// Search returns the pac_a landscape cover when it is larger than legacy DMM covers.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("AVChannel scraper is disabled")
@@ -98,8 +93,6 @@ func (s *scraper) detailURL(siteID string) string {
 	return s.BaseURL + "/c/" + siteID + "/"
 }
 
-// findSiteID searches AV Channel and returns the normalized requested ID and
-// the site's spelling of it. id may also be a DMM content ID ("1stars00138").
 func (s *scraper) findSiteID(ctx context.Context, id string) (displayID, siteID string, err error) {
 	label, number, ok := scraperutil.ParseLabelNumber(id)
 	if !ok {
@@ -107,8 +100,6 @@ func (s *scraper) findSiteID(ctx context.Context, id string) (displayID, siteID 
 	}
 	displayID = strings.ToUpper(label) + "-" + number
 
-	// The site search matches the keyword exactly, and some titles are listed
-	// zero-padded to five digits (KMDS-00078), so try that spelling next.
 	keywords := []string{displayID}
 	if len(number) < 5 {
 		keywords = append(keywords, strings.ToUpper(label)+"-"+strings.Repeat("0", 5-len(number))+number)
@@ -141,9 +132,6 @@ func (s *scraper) get(ctx context.Context, rawURL string) (string, error) {
 	return resp.String(), nil
 }
 
-// imageWidth probes an image's width. A 404 (served with a placeholder body)
-// is reported as not found. The image host is not the page host the rate
-// limiter protects, so the probe does not wait for it.
 func (s *scraper) imageWidth(ctx context.Context, rawURL string) (int, error) {
 	width, _, status, err := httpclient.ProbeImageSize(ctx, s.imageClient, rawURL)
 	switch {

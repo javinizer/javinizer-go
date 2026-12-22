@@ -18,9 +18,6 @@ import (
 const bulkRescrapeWorkers = 5
 const bulkRescrapeMaxMovies = 100
 
-// bulkRescrapePool runs the bulk rescrape worker pool. It accepts a job,
-// movie IDs, request parameters, a batch job factory, and a progress
-// broadcast function, and returns per-movie results.
 func bulkRescrapePool(
 	ctx context.Context,
 	batchID string,

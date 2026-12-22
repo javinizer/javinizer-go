@@ -24,9 +24,6 @@ import (
 const offlineEvidenceMovieID = "EVIDENCE-001"
 const offlineEvidenceContentID = "evidence00001"
 
-// Both synthetic supplied files use exact derived_actress keys, but disagree on
-// names so the genuine-source browser test detects accidental canonical writes.
-// Source romaji is NULL because the real adapter otherwise derives image URLs.
 const offlineEvidenceMovieDump = "COPY public.derived_video (content_id, dvd_id, title_en) FROM stdin;\n" +
 	"evidence00001\tEVIDENCE-001\tOffline evidence fixture movie\n\\.\n" +
 	"COPY public.derived_actress (id, name_romaji, name_kanji) FROM stdin;\n" +
@@ -38,9 +35,6 @@ const offlineEvidenceActorDump = "COPY public.derived_actress (id, name_romaji, 
 	"7\tSupplemental whole alias\tSupplemental evidence name\n" +
 	"007\tSupplemental leading-zero alias\tSupplemental leading-zero name\n\\.\n"
 
-// prepareOfflineEvidenceFixture is only for the dedicated opt-in E2E harness.
-// It uses the actual importer, adapter, converter and publisher, never a private
-// raw-reference setter. Call before Finalize and clean up after runtime shutdown.
 func prepareOfflineEvidenceFixture(ctx context.Context, directory string, cfg *config.Config, reg *scraperutil.ScraperRegistry) (models.R18DevDumpLookup, func(), error) {
 	if ctx == nil || cfg == nil || reg == nil || !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
 		return nil, nil, fmt.Errorf("invalid offline evidence fixture arguments")
@@ -119,7 +113,6 @@ func publishOfflineEvidenceFixture(ctx context.Context, directory string) error 
 	}
 	defer func() { _ = store.Close() }()
 	if _, err := store.Publish(ctx, bytes.NewReader(snapshot.Bytes()), receipt); err != nil {
-		// Unsupported platforms fail closed rather than fabricating a manifest.
 		return fmt.Errorf("publish offline evidence fixture: %w", err)
 	}
 	return nil
@@ -149,7 +142,6 @@ func (r offlineEvidenceFixtureRegistrar) Register(registration scraperutil.Scrap
 	r.reg.Register(registration)
 }
 
-// Only the base interface is exposed, not optional live URL-resolution seams.
 type offlineEvidenceFixtureScraper struct {
 	models.Scraper
 	state *offlineEvidenceFixtureState
@@ -185,8 +177,6 @@ type offlineEvidenceFailClosedLookup struct {
 func (l offlineEvidenceFailClosedLookup) LookupMovie(ctx context.Context, id string) (*models.DumpMovie, error) {
 	movie, err := l.R18DevDumpLookup.LookupMovie(ctx, id)
 	if err != nil || movie == nil {
-		// The real scraper checks cancellation before any HTTP fallback. Even an
-		// unexpected SQLite failure must remain local in this test-only mode.
 		if cancel, ok := ctx.Value(offlineEvidenceCancelKey{}).(context.CancelFunc); ok {
 			cancel()
 		}

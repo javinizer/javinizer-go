@@ -10,13 +10,8 @@ import (
 
 const osWindows = "windows"
 
-// currentOS allows tests to override the OS check for Windows-specific logic.
-// In production, it mirrors runtime.GOOS. Tests can set it to "windows" to
-// exercise the Windows code paths on non-Windows platforms.
 var currentOS = runtime.GOOS
 
-// resolveShortPathNameFunc is a test seam for Windows GetLongPathName, which
-// accesses the host filesystem even when a PathValidator uses an in-memory fs.
 var resolveShortPathNameFunc = resolveShortPathName
 
 var windowsReservedNames = []string{
@@ -36,7 +31,6 @@ func isReservedDeviceName(component string) bool {
 
 	upper := strings.ToUpper(component)
 
-	// Strip drive letter prefix (e.g., "C:CON" -> "CON") to prevent device access bypass
 	if len(upper) >= 2 && upper[1] == ':' && ((upper[0] >= 'A' && upper[0] <= 'Z') || (upper[0] >= '0' && upper[0] <= '9')) {
 		upper = upper[2:]
 	}
@@ -69,13 +63,10 @@ func stripTrailingChars(path string) string {
 }
 
 func isUNCPath(path string) bool {
-	// A double backslash covers standard UNC paths and the Win32 and
-	// device namespace forms, regardless of the rest of the path.
 	if strings.HasPrefix(path, `\\`) {
 		return true
 	}
 
-	// The NT namespace UNC form begins with one backslash instead.
 	return len(path) >= 7 && strings.ToLower(path[:7]) == `\??\unc`
 }
 
@@ -116,45 +107,33 @@ func normalizeUNCPath(path string, allowUNC bool, allowedUNCServers []string) (s
 	return normalized, nil
 }
 
-// normalizeWindowsPath removes Windows extended-path prefixes (\\?\, \\?\UNC\, \??\, \??\UNC\, \\.\, \\.\UNC\)
-// to prevent denylist bypass via extended-length path syntax.
-// Uses case-insensitive comparison to handle mixed-case prefixes (e.g., \\?\Unc\).
-// Handles Win32 namespace (\\?\), NT namespace (\??\), and device namespace (\\.\) aliases.
 func normalizeWindowsPath(path string) string {
 	if currentOS != osWindows {
 		return path
 	}
 
-	// Use case-insensitive check for extended path prefixes
 	lowerPath := strings.ToLower(path)
 
-	// Remove \\?\UNC\ prefix (UNC paths: \\?\UNC\server\share -> \\server\share)
-	// Check case-insensitively to prevent \\?\Unc\ or \\?\uNc\ bypass
 	if strings.HasPrefix(lowerPath, `\\?\unc\`) {
-		return `\\` + path[8:] // Keep the \\ prefix for UNC paths
+		return `\\` + path[8:]
 	}
 
-	// Remove \??\UNC\ prefix (NT namespace UNC: \??\UNC\server\share -> \\server\share)
 	if strings.HasPrefix(lowerPath, `\??\unc\`) {
-		return `\\` + path[8:] // Keep the \\ prefix for UNC paths
+		return `\\` + path[8:]
 	}
 
-	// Remove \\.\UNC\ prefix (device namespace UNC: \\.\UNC\server\share -> \\server\share)
 	if strings.HasPrefix(lowerPath, `\\.\unc\`) {
-		return `\\` + path[8:] // Keep the \\ prefix for UNC paths
+		return `\\` + path[8:]
 	}
 
-	// Remove \\?\ prefix (extended paths: \\?\C:\Windows -> C:\Windows)
 	if strings.HasPrefix(lowerPath, `\\?\`) {
 		return path[4:]
 	}
 
-	// Remove \??\ prefix (NT namespace: \??\C:\Windows -> C:\Windows)
 	if strings.HasPrefix(lowerPath, `\??\`) {
 		return path[4:]
 	}
 
-	// Remove \\.\ prefix (device namespace: \\.\C:\Windows -> C:\Windows)
 	if strings.HasPrefix(lowerPath, `\\.\`) {
 		return path[4:]
 	}

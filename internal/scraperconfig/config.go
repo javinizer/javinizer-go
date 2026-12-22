@@ -1,7 +1,4 @@
-// Package scraperconfig holds configuration-infrastructure types that describe
-// how scrapers are configured, how proxies are resolved, and how browser/FlareSolverr
-// automation is set up. These types were extracted from internal/models so that
-// models remains a pure domain-model package.
+// Package scraperconfig holds configuration-infrastructure types that describe how scrapers are configured, how proxies are resolved, and how browser/FlareSolverr automation is set up.
 package scraperconfig
 
 import (
@@ -311,19 +308,7 @@ const (
 	ScraperProxyModeSpecific ScraperProxyMode = "specific"
 )
 
-// ResolveScraperProxy returns the effective proxy profile for a scraper based on
-// the three proxy modes: direct (no proxy), inherit (use global default), or
-// specific (use named profile with optional credential inheritance).
-//
-// Mode resolution follows this priority:
-// 1. If global proxy is disabled → direct mode for all scrapers
-// 2. If scraper override is disabled → direct mode for this scraper
-// 3. If scraper override enabled with profile → specific mode (profile + inherit missing creds)
-// 4. If scraper override enabled without profile → inherit mode (use global default)
-// 5. If no scraper override → inherit mode (use global default)
-//
-// Note: FlareSolverr is handled separately via ScraperSettings.FlareSolverr and
-// ScrapersConfig.FlareSolverr (global), not via ProxyConfig.
+// ResolveScraperProxy returns the effective proxy profile for a scraper based on the three proxy modes: direct (no proxy), inherit (use global default), or specific (use named profile with optional credential inheritance).
 func ResolveScraperProxy(global ProxyConfig, scraperOverride *ProxyConfig) *ProxyProfile {
 	mode := ResolveScraperProxyMode(global, scraperOverride)
 
@@ -331,11 +316,9 @@ func ResolveScraperProxy(global ProxyConfig, scraperOverride *ProxyConfig) *Prox
 	case ScraperProxyModeInherit:
 		return ResolveGlobalProxy(global)
 	case ScraperProxyModeSpecific:
-		// Look up the profile
 		if scraperOverride != nil && scraperOverride.Profile != "" {
 			if profile, ok := global.Profiles[scraperOverride.Profile]; ok {
 				resolved := profile
-				// Inherit credentials from global if omitted
 				globalProfile := ResolveGlobalProxy(global)
 				if resolved.URL == "" {
 					resolved.URL = globalProfile.URL
@@ -349,16 +332,13 @@ func ResolveScraperProxy(global ProxyConfig, scraperOverride *ProxyConfig) *Prox
 				return &resolved
 			}
 		}
-		// Profile not found → fallback to inherit
 		return ResolveGlobalProxy(global)
 	default:
-		// Direct and unrecognized modes must not select any proxy.
 		return &ProxyProfile{}
 	}
 }
 
-// ResolveGlobalProxy returns the effective global proxy profile, including the
-// selected default profile when configured. Returns empty profile if proxy is disabled.
+// ResolveGlobalProxy returns the effective global proxy profile, including the selected default profile when configured.
 func ResolveGlobalProxy(global ProxyConfig) *ProxyProfile {
 	if !global.Enabled {
 		return &ProxyProfile{}
@@ -372,55 +352,39 @@ func ResolveGlobalProxy(global ProxyConfig) *ProxyProfile {
 }
 
 // ResolveScraperProxyMode determines the effective proxy mode for a scraper.
-//
-// Logic:
-//   - If global proxy disabled → Direct (circuit breaker)
-//   - If global proxy enabled + scraper override missing → Inherit
-//   - If global proxy enabled + scraper override disabled → Direct (user opted out)
-//   - If global proxy enabled + scraper override enabled + profile → Specific
-//   - If global proxy enabled + scraper override enabled + no profile → Inherit
 func ResolveScraperProxyMode(global ProxyConfig, scraperOverride *ProxyConfig) ScraperProxyMode {
-	// Circuit breaker: global proxy disabled means all scrapers use Direct
 	if !global.Enabled {
 		return ScraperProxyModeDirect
 	}
 
-	// No scraper-specific config → Inherit global
 	if scraperOverride == nil {
 		return ScraperProxyModeInherit
 	}
 
-	// Scraper explicitly disabled → Direct (user wants no proxy for this scraper)
 	if !scraperOverride.Enabled {
 		return ScraperProxyModeDirect
 	}
 
-	// Scraper enabled with profile → Specific
 	if strings.TrimSpace(scraperOverride.Profile) != "" {
 		return ScraperProxyModeSpecific
 	}
 
-	// Scraper enabled without profile → Inherit global default
 	return ScraperProxyModeInherit
 }
 
 // ScraperSettings holds unified scraper configuration fields used by the Scraper interface.
 type ScraperSettings struct {
-	Enabled         bool         `yaml:"enabled" json:"enabled"`
-	Language        string       `yaml:"language" json:"language"`
-	Timeout         int          `yaml:"timeout" json:"timeout"`
-	RateLimit       int          `yaml:"rate_limit" json:"rate_limit"`
-	RetryCount      int          `yaml:"retry_count" json:"retry_count"`
-	UserAgent       string       `yaml:"user_agent" json:"user_agent"`
-	Proxy           *ProxyConfig `yaml:"proxy,omitempty" json:"proxy,omitempty"`
-	DownloadProxy   *ProxyConfig `yaml:"download_proxy,omitempty" json:"download_proxy,omitempty"`
-	BaseURL         string       `yaml:"base_url,omitempty" json:"base_url,omitempty"`
-	UseFlareSolverr bool         `yaml:"use_flaresolverr" json:"use_flaresolverr"`
-	UseBrowser      bool         `yaml:"use_browser" json:"use_browser"`
-	// *bool fields (ScrapeActress, RespectRetryAfter) represent tri-state semantics:
-	// nil = inherit from global default (resolved via Should* helpers),
-	// non-nil = explicit override. Plain bool fields (UseFlareSolverr, UseBrowser,
-	// ScrapeBonusScreens) have no inheritance — their zero value IS the default.
+	Enabled                bool              `yaml:"enabled" json:"enabled"`
+	Language               string            `yaml:"language" json:"language"`
+	Timeout                int               `yaml:"timeout" json:"timeout"`
+	RateLimit              int               `yaml:"rate_limit" json:"rate_limit"`
+	RetryCount             int               `yaml:"retry_count" json:"retry_count"`
+	UserAgent              string            `yaml:"user_agent" json:"user_agent"`
+	Proxy                  *ProxyConfig      `yaml:"proxy,omitempty" json:"proxy,omitempty"`
+	DownloadProxy          *ProxyConfig      `yaml:"download_proxy,omitempty" json:"download_proxy,omitempty"`
+	BaseURL                string            `yaml:"base_url,omitempty" json:"base_url,omitempty"`
+	UseFlareSolverr        bool              `yaml:"use_flaresolverr" json:"use_flaresolverr"`
+	UseBrowser             bool              `yaml:"use_browser" json:"use_browser"`
 	ScrapeActress          *bool             `yaml:"scrape_actress,omitempty" json:"scrape_actress,omitempty"`
 	Cookies                map[string]string `yaml:"cookies,omitempty" json:"cookies,omitempty"`
 	PlaceholderThresholdKB int               `yaml:"placeholder_threshold,omitempty" json:"placeholder_threshold,omitempty"`
@@ -428,13 +392,9 @@ type ScraperSettings struct {
 	ScrapeBonusScreens     bool              `yaml:"scrape_bonus_screens,omitempty" json:"scrape_bonus_screens,omitempty"`
 	APIKey                 string            `yaml:"api_key,omitempty" json:"api_key,omitempty"`
 	RespectRetryAfter      *bool             `yaml:"respect_retry_after,omitempty" json:"respect_retry_after,omitempty"`
-	// FallbackOnly queries this scraper only when no other scraper returned a result.
-	FallbackOnly bool `yaml:"fallback_only,omitempty" json:"fallback_only,omitempty"`
-	// ActressThumbFromDB (DMM) reuses a thumbnail already stored for the actress
-	// in the local database before probing DMM for one.
-	ActressThumbFromDB bool `yaml:"actress_thumb_from_db,omitempty" json:"actress_thumb_from_db,omitempty"`
+	FallbackOnly           bool              `yaml:"fallback_only,omitempty" json:"fallback_only,omitempty"`
+	ActressThumbFromDB     bool              `yaml:"actress_thumb_from_db,omitempty" json:"actress_thumb_from_db,omitempty"`
 
-	// Optional JavLibrary-only, user-supplied performer name splits.
 	ActressNameOverrides ActressNameOverrides `yaml:"actress_name_overrides,omitempty" json:"actress_name_overrides,omitempty"`
 
 	rateLimitExplicit  bool `yaml:"-" json:"-"`
@@ -446,15 +406,10 @@ type ScraperSettings struct {
 }
 
 // MarshalYAML preserves scraper-specific data and explicit numeric zeros.
-// Unset numeric zeros are omitted so a round trip cannot disable defaults.
-// A value receiver also preserves these semantics in maps of settings values.
-// Nil pointers must be passed to yaml.Marshal/json.Marshal (which emit null),
-// rather than invoking these value-receiver methods directly.
 func (s ScraperSettings) MarshalYAML() (interface{}, error) {
 	return s.marshalSettingsMap(), nil
 }
 
-// marshalSettingsMap is the common presence-preserving wire shape.
 func (s ScraperSettings) marshalSettingsMap() map[string]any {
 	result := make(map[string]any)
 
@@ -521,7 +476,6 @@ func (s ScraperSettings) MarshalJSON() ([]byte, error) {
 }
 
 // Clone returns a deep copy of the ScraperSettings.
-// Pointer, map, and slice fields are cloned so mutations to the copy do not affect the original.
 func (s *ScraperSettings) Clone() ScraperSettings {
 	cp := *s
 	if cp.Proxy != nil {
@@ -552,20 +506,7 @@ func (s *ScraperSettings) Clone() ScraperSettings {
 	return cp
 }
 
-// MergeDefaultsFrom copies non-zero-value fields from defaults into s,
-// but only where s has the Go zero value and no explicit numeric override. This is used by
-// Finalize/Normalize to merge module defaults (e.g. r18dev's
-// UserAgent, caribbeancom's BaseURL) into existing user overrides
-// that have those fields empty.
-//
-// Enabled is intentionally excluded — the user's explicit
-// enabled/disabled choice must always be preserved.
-// Proxy and DownloadProxy are excluded because they are complex
-// structs where "nil means inherit global" is the desired behavior.
-// ActressNameOverrides, Cookies, ExtraPlaceholderHashes, and boolean fields
-// with zero-value semantics (UseFlareSolverr, UseBrowser, ScrapeBonusScreens,
-// FallbackOnly, ActressThumbFromDB) are
-// also excluded because their zero values are meaningful.
+// MergeDefaultsFrom copies non-zero-value fields from defaults into s, but only where s has the Go zero value and no explicit numeric override.
 func (s *ScraperSettings) MergeDefaultsFrom(defaults ScraperSettings) {
 	if defaults.Language != "" && s.Language == "" {
 		s.Language = defaults.Language
@@ -601,9 +542,7 @@ func (s *ScraperSettings) MergeDefaultsFrom(defaults ScraperSettings) {
 	}
 }
 
-// SetEnabledPresence records whether the `enabled` key was present when
-// decoding a scraper entry. explicit=true means present (true or false);
-// explicit=false means omitted. Programmatic literals must not call it.
+// SetEnabledPresence records whether the `enabled` key was present when decoding a scraper entry.
 func (s *ScraperSettings) SetEnabledPresence(explicit bool) {
 	s.enabledDecoded = true
 	s.enabledExplicit = explicit
@@ -615,19 +554,14 @@ func (s *ScraperSettings) SetRateLimit(ms int) {
 	s.rateLimitExplicit = true
 }
 
-// MergeEnabledDefault inherits defaults.Enabled when s was decoded with an
-// omitted `enabled` key. Programmatic literals and explicit enabled values
-// are preserved.
+// MergeEnabledDefault inherits defaults.Enabled when s was decoded with an omitted `enabled` key.
 func (s *ScraperSettings) MergeEnabledDefault(defaults ScraperSettings) {
 	if s.enabledDecoded && !s.enabledExplicit {
 		s.Enabled = defaults.Enabled
 	}
 }
 
-// EffectiveEnabled returns the resolved enabled state for validation when the
-// registered default's Enabled is known. A decoded omitted `enabled` inherits
-// defaultEnabled; programmatic literals and explicit enabled values are
-// preserved. Callers must guard against a nil receiver.
+// EffectiveEnabled returns the resolved enabled state for validation when the registered default's Enabled is known.
 func (s *ScraperSettings) EffectiveEnabled(defaultEnabled bool) bool {
 	if s.enabledDecoded && !s.enabledExplicit {
 		return defaultEnabled
@@ -636,7 +570,6 @@ func (s *ScraperSettings) EffectiveEnabled(defaultEnabled bool) bool {
 }
 
 // ShouldScrapeActress returns whether actress scraping is enabled for this scraper.
-// Per-scraper override wins; otherwise falls back to the global default.
 func (s *ScraperSettings) ShouldScrapeActress(globalDefault bool) bool {
 	if s == nil {
 		return globalDefault
@@ -648,7 +581,6 @@ func (s *ScraperSettings) ShouldScrapeActress(globalDefault bool) bool {
 }
 
 // ShouldRespectRetryAfter resolves the tri-state RespectRetryAfter field.
-// If explicitly set, returns the set value. Otherwise returns globalDefault.
 func (s *ScraperSettings) ShouldRespectRetryAfter(globalDefault bool) bool {
 	if s == nil {
 		return globalDefault
@@ -660,7 +592,6 @@ func (s *ScraperSettings) ShouldRespectRetryAfter(globalDefault bool) bool {
 }
 
 // ShouldUseBrowser returns whether browser automation is enabled for this scraper.
-// Checks global enabled first, then per-scraper toggle.
 func (s *ScraperSettings) ShouldUseBrowser(globalEnabled bool) bool {
 	if s == nil {
 		return false
@@ -672,9 +603,6 @@ func (s *ScraperSettings) ShouldUseBrowser(globalEnabled bool) bool {
 }
 
 // Validate checks that common scraper settings are valid.
-// Returns an error if the settings are nil, or if any enabled scraper
-// has negative values for rate_limit or retry_count, or a negative timeout.
-// A timeout of 0 is valid — it means "use the global timeout setting".
 func (s *ScraperSettings) Validate(scraperName string) error {
 	if s == nil {
 		return fmt.Errorf("%s: config is nil", scraperName)
@@ -684,7 +612,6 @@ func (s *ScraperSettings) Validate(scraperName string) error {
 		return err
 	}
 
-	// Normalize language: trim whitespace and lowercase.
 	s.Language = strings.ToLower(strings.TrimSpace(s.Language))
 
 	if !s.Enabled {
@@ -751,7 +678,7 @@ type BrowserConfig struct {
 // Validate validates Browser configuration fields.
 func (c *BrowserConfig) Validate(path string) error {
 	if !c.Enabled {
-		return nil // Disabled is valid
+		return nil
 	}
 
 	if c.Timeout < 1 || c.Timeout > 300 {
@@ -774,7 +701,6 @@ func (c *BrowserConfig) Validate(path string) error {
 		return fmt.Errorf("%s.slow_mo must be between 0 and 5000", path)
 	}
 
-	// If binary_path is set, validate it exists
 	if c.BinaryPath != "" {
 		if _, err := os.Stat(c.BinaryPath); err != nil {
 			return fmt.Errorf("%s.binary_path does not exist: %s", path, c.BinaryPath)

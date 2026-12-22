@@ -12,10 +12,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// snapshotRoot captures eager handle-based identity. Windows path Lstat metadata
-// can defer file-ID lookup until SameFile, after the path has been substituted.
-// Share-delete permits legitimate rename while snapshots remain comparable;
-// the handle is closed before the caller opens its directory capability.
 func snapshotRoot(path string) (os.FileInfo, error) {
 	name, err := windows.UTF16PtrFromString(handleRootPath(path))
 	if err != nil {
@@ -42,9 +38,6 @@ func snapshotRoot(path string) (os.FileInfo, error) {
 	return info, nil
 }
 
-// Open has already required an absolute clean path. Preserve Go's short-path
-// semantics and device/extended namespaces, while avoiding the legacy MAX_PATH
-// limit for ordinary long drive and UNC roots without changing system settings.
 func handleRootPath(path string) string {
 	if len(path) < 248 || strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\??\`) || strings.HasPrefix(path, `\\.\`) {
 		return path

@@ -19,7 +19,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
-// viewMode represents the current view
 type viewMode int
 
 const (
@@ -29,7 +28,6 @@ const (
 	viewSettings
 	viewHelp
 
-	// viewModeCount is the total number of view modes (including help).
 	viewModeCount = iota
 )
 
@@ -42,10 +40,6 @@ type TUIModelConfig struct {
 	NFOEnabled          *bool
 }
 
-// settingsSnapshot holds all mutable processing options as a single struct.
-// This replaces individual bool fields on Model (dryRun, forceUpdate, etc.)
-// so that adding a new toggle only requires adding a field here and updating
-// handleSettingsKeys — no new field or Set* method needed on Model.
 type settingsSnapshot struct {
 	DryRun              bool
 	ForceUpdate         bool
@@ -59,13 +53,9 @@ type settingsSnapshot struct {
 	UpdateMode          bool
 }
 
-// manualSearchDeps holds the narrow interface the manual search modal needs
-// from the parent Model, replacing a full *Model back-reference.
-// References the SortService directly for pipeline operations
-// and the settingsManager for reading current toggle state.
 type manualSearchDeps struct {
 	AddLog          func(level, message string)
-	SortSvc         SortService // Direct reference — no *Model back-ref needed
+	SortSvc         SortService
 	OrganizeEnabled func() bool
 	NFOEnabled      func() bool
 	SetCurrentView  func(view viewMode)
@@ -73,19 +63,16 @@ type manualSearchDeps struct {
 	Height          func() int
 }
 
-// manualSearchModal holds all state for the manual search modal.
 type manualSearchModal struct {
 	showing           bool
 	input             textinput.Model
 	scraperCheckboxes map[string]bool
-	scraperList       []string // Cached sorted list of scraper names for stable ordering
+	scraperList       []string
 	cursor            int
 	focusOnInput      bool
 	deps              manualSearchDeps
 }
 
-// actressMergeDeps holds the narrow interface the actress merge modal needs
-// from the parent Model, replacing a full *Model back-reference.
 type actressMergeDeps struct {
 	AddLog      func(level, message string)
 	ActressRepo func() database.ActressRepositoryInterface
@@ -93,29 +80,23 @@ type actressMergeDeps struct {
 	Height      func() int
 }
 
-// actressMergeModal holds all state for the actress merge modal.
 type actressMergeModal struct {
 	policy         string
 	busy           bool
 	showing        bool
 	targetInput    textinput.Model
 	sourceInput    textinput.Model
-	focus          int // 0: target, 1: source
+	focus          int
 	step           string
 	preview        *database.ActressMergePreview
 	resolutions    map[string]string
 	conflictCursor int
 	result         *database.ActressMergeResult
 	err            string
-	// mergeReqToken identifies the in-flight async merge/preview request so
-	// out-of-order or stale responses (e.g. from a second Enter press) can be
-	// ignored. The counter is monotonic across dialogs; busy tracks in-flight work.
-	mergeReqToken uint64
-	deps          actressMergeDeps //nolint:all
+	mergeReqToken  uint64
+	deps           actressMergeDeps //nolint:all
 }
 
-// folderPickerDeps holds the narrow interface the folder picker modal needs
-// from the parent Model, replacing a full *Model back-reference.
 type folderPickerDeps struct {
 	AddLog        func(level, message string)
 	SetDestPath   func(path string)
@@ -124,29 +105,24 @@ type folderPickerDeps struct {
 	Height        func() int
 }
 
-// folderPickerModal holds all state for the folder picker modal.
 type folderPickerModal struct {
 	showing bool
 	items   []folderItem
 	cursor  int
 	path    string
-	mode    string // "source" or "dest"
+	mode    string
 	deps    folderPickerDeps
 }
 
-// browserState holds all file browser state: the file list, selection set,
-// match results, source/destination paths, and the path text-input.
-// Extracted from Model to reduce field count and group related concerns.
 type browserState struct {
 	files         []fileItem
 	selectedFiles map[string]bool
 	matchResults  map[string]models.FileMatchInfo
 	sourcePath    string
-	destPath      string // Destination path for organized files
+	destPath      string
 	pathInput     textinput.Model
 }
 
-// newBrowserState creates a browserState with sensible defaults.
 func newBrowserState() browserState {
 	ti := textinput.New()
 	ti.Placeholder = "Enter folder path..."
@@ -160,23 +136,19 @@ func newBrowserState() browserState {
 	}
 }
 
-// setSourcePath updates the source path and the path text-input.
 func (bs *browserState) setSourcePath(path string) {
 	bs.sourcePath = path
 	bs.pathInput.SetValue(path)
 }
 
-// setDestPath updates the destination path.
 func (bs *browserState) setDestPath(path string) {
 	bs.destPath = path
 }
 
-// selectedCount returns the number of selected files.
 func (bs *browserState) selectedCount() int {
 	return len(bs.selectedFiles)
 }
 
-// toggleFileSelection toggles selection of a file path.
 func (bs *browserState) toggleFileSelection(path string) {
 	if bs.selectedFiles[path] {
 		delete(bs.selectedFiles, path)
@@ -191,7 +163,6 @@ func (bs *browserState) toggleFileSelection(path string) {
 	}
 }
 
-// selectAll marks every file item as selected.
 func (bs *browserState) selectAll() {
 	for i := range bs.files {
 		bs.files[i].Selected = true
@@ -199,7 +170,6 @@ func (bs *browserState) selectAll() {
 	}
 }
 
-// deselectAll clears all file selections.
 func (bs *browserState) deselectAll() {
 	for i := range bs.files {
 		bs.files[i].Selected = false
@@ -207,9 +177,6 @@ func (bs *browserState) deselectAll() {
 	bs.selectedFiles = make(map[string]bool)
 }
 
-// taskTracker holds all task-tracking state: the task map, insertion order,
-// event subscriber, and processing/completion flags.
-// Extracted from Model to reduce field count and group related concerns.
 type taskTracker struct {
 	tasks              map[string]*taskState
 	taskOrder          []string
@@ -220,7 +187,6 @@ type taskTracker struct {
 	totalFilesCount    int
 }
 
-// newTaskTracker creates a taskTracker with sensible defaults.
 func newTaskTracker() taskTracker {
 	return taskTracker{
 		tasks:     make(map[string]*taskState),
@@ -228,23 +194,19 @@ func newTaskTracker() taskTracker {
 	}
 }
 
-// updateProgress updates task progress from a JobEvent.
 func (tt *taskTracker) updateProgress(event SortEvent) {
 	taskID := event.MovieID
 	if taskID == "" {
 		return
 	}
 
-	// Track new tasks for ordering
 	if _, exists := tt.tasks[taskID]; !exists {
 		tt.taskOrder = append(tt.taskOrder, taskID)
 	}
 
-	// Delegate to handler for business logic (immutable task map update)
 	tt.tasks = handleSortEvent(tt.tasks, event)
 }
 
-// startProcessing marks processing as active and resets completion state.
 func (tt *taskTracker) startProcessing(totalFiles int) {
 	tt.isProcessing.Store(true)
 	tt.processingComplete.Store(false)
@@ -348,28 +310,19 @@ func (ls *logState) toggleAutoScroll() {
 
 // Model represents the TUI application state
 type Model struct {
-	// Configuration
 	modelCfg TUIModelConfig
 
-	// Business state (extracted - see state.go for testable functions)
-	// NOTE: This field represents the MVP pattern separation (Story 9.2)
-	// Pure state management functions are in state.go for unit testing
 	state *state
 
-	// View management (extracted - see view_manager.go)
 	viewMgr viewManager
 
-	// Settings management (extracted - see settings_manager.go)
 	settingsMgr settingsManager
 
-	// Link mode (set once at startup from CLI flags, not a toggleable setting)
 	linkMode organizer.LinkMode
 
-	// View state (Bubble Tea specific - remains here)
 	width  int
 	height int
 
-	// File browser state (extracted sub-struct)
 	browserState browserState
 
 	processingCtl processingController
@@ -384,20 +337,16 @@ type Model struct {
 	actressMerge actressMergeModal
 	folderPicker folderPickerModal
 
-	// Task state (extracted sub-struct)
 	taskTracker taskTracker
 
-	// Statistics
 	startTime time.Time
 
 	logState *logState
 
-	// UI state
 	ready    bool
 	quitting bool
 	err      error
 
-	// Components (will be initialized with actual components)
 	header       *header
 	browser      *browser
 	taskList     *taskList
@@ -407,12 +356,11 @@ type Model struct {
 	settingsView *settingsView
 	helpView     *helpView
 
-	configPath string // path to config.yaml for persisting TUI settings
+	configPath string
 
 	localizer atomic.Pointer[localization.Localizer]
 }
 
-// fileItem represents a file in the browser
 type fileItem struct {
 	Path     string
 	Name     string
@@ -420,38 +368,32 @@ type fileItem struct {
 	IsDir    bool
 	Selected bool
 	Matched  bool
-	ID       string // JAV ID if matched
-	Depth    int    // Indentation depth for tree display
-	Parent   string // Parent directory path
+	ID       string
+	Depth    int
+	Parent   string
 }
 
-// folderItem represents a folder in the folder picker
 type folderItem struct {
 	Path  string
 	Name  string
 	IsDir bool
 }
 
-// logEntry represents a log message
 type logEntry struct {
 	Level     string
 	Message   string
 	Timestamp time.Time
 }
 
-// taskState represents the progress state of a single task in the TUI.
-// Derived from SortEvent.
 type taskState struct {
 	ID        string
 	Phase     SortEventPhase
 	Step      SortEventStep
-	Progress  float64 // 0.0 to 1.0
+	Progress  float64
 	Message   string
 	UpdatedAt time.Time
 }
 
-// jobStats holds aggregate statistics about all tracked tasks.
-// Computed locally from taskState map.
 type jobStats struct {
 	Total           int
 	Pending         int
@@ -465,7 +407,7 @@ type jobStats struct {
 func New(cfg TUIModelConfig) *Model {
 	m := &Model{
 		modelCfg:     cfg,
-		state:        newState(), // Initialize business state (Story 9.2)
+		state:        newState(),
 		viewMgr:      newViewManager(),
 		settingsMgr:  newSettingsManager(settingsManagerDeps{}, cfg.DownloadExtrafanart, cfg.MoveFiles),
 		browserState: newBrowserState(),
@@ -488,8 +430,7 @@ func New(cfg TUIModelConfig) *Model {
 	return m
 }
 
-// RuntimeOptions holds the startup dependencies, initial scan results, and
-// mode flags applied to a Model before launching Bubble Tea.
+// RuntimeOptions holds the startup dependencies, initial scan results, and mode flags applied to a Model before launching Bubble Tea.
 type RuntimeOptions struct {
 	ConfigPath      string
 	SourcePath      string
@@ -506,8 +447,7 @@ type RuntimeOptions struct {
 	UpdateMode      bool
 }
 
-// Configure wires startup dependencies and mode settings onto the Model in the
-// order required for settings propagation.
+// Configure wires startup dependencies and mode settings onto the Model in the order required for settings propagation.
 func (m *Model) Configure(opts RuntimeOptions) {
 	if opts.ConfigPath != "" {
 		m.SetConfigPath(opts.ConfigPath)
@@ -547,7 +487,6 @@ func (m *Model) Configure(opts RuntimeOptions) {
 }
 
 // Localizer returns the TUI's localizer for translating user-facing strings.
-// Returns nil only if construction failed at startup (English fallback).
 func (m *Model) Localizer() *localization.Localizer { return m.localizer.Load() }
 
 // Init initializes the TUI
@@ -565,9 +504,7 @@ func (m *Model) SetSize(width, height int) {
 	m.height = height
 	m.ready = true
 
-	// Update component sizes
-	// browser view layout: browser (left) | tasks (right-top) + console (right-bottom)
-	rightPanelHeight := (height - 6) / 2 // Split right side vertically
+	rightPanelHeight := (height - 6) / 2
 
 	if m.header != nil {
 		m.header.SetWidth(width)
@@ -627,7 +564,6 @@ func (m *Model) AddLog(level, message string) {
 
 	m.logState.add(entry)
 
-	// Also write to the actual log file
 	switch level {
 	case "debug":
 		logging.Debug(message)
@@ -657,8 +593,7 @@ func (m *Model) ToggleFileSelection(path string) {
 	m.browserCtl.ToggleFileSelection(path)
 }
 
-// SetSortService sets the sort service and wires the settingsManager
-// deps to push settings changes to the sort service.
+// SetSortService sets the sort service and wires the settingsManager deps to push settings changes to the sort service.
 func (m *Model) SetSortService(svc SortService) {
 	m.eventSub.SetSortService(svc)
 	m.processingCtl.setSortService(svc)
@@ -679,23 +614,16 @@ func (m *Model) SetMoveFiles(moveFiles bool) {
 	m.settingsMgr.setMoveFiles(moveFiles)
 }
 
-// SetLinkMode records the link mode so the runtime move-files toggle can guard
-// against the move+link combination rejected at startup (ValidateMoveLinkMode).
-// Link mode is set at startup via --link-mode and is not toggled at runtime.
+// SetLinkMode records the link mode so the runtime move-files toggle can guard against the move+link combination rejected at startup (ValidateMoveLinkMode).
 func (m *Model) SetLinkMode(mode organizer.LinkMode) {
 	m.linkMode = mode
 }
 
-// canEnableMoveMode reports whether move mode can be enabled at runtime. Move and
-// link modes are mutually exclusive (ValidateMoveLinkMode); if link mode is active,
-// enabling move is refused to preserve the startup invariant.
 func (m *Model) canEnableMoveMode() bool {
 	return m.linkMode == organizer.LinkModeNone
 }
 
-// ResolveMoveMode determines the effective move mode for the TUI: an explicit
-// --move flag overrides config.yaml's move_files; otherwise the config value
-// is used (issue #36).
+// ResolveMoveMode determines the effective move mode for the TUI: an explicit --move flag overrides config.yaml's move_files; otherwise the config value is used (issue #36).
 func ResolveMoveMode(configMoveFiles, moveFlagSet, moveFlagValue bool) bool {
 	if moveFlagSet {
 		return moveFlagValue
@@ -703,9 +631,7 @@ func ResolveMoveMode(configMoveFiles, moveFlagSet, moveFlagValue bool) bool {
 	return configMoveFiles
 }
 
-// ValidateMoveLinkMode returns an error if move mode and link mode are both
-// enabled, since they are mutually exclusive. effectiveMove may originate from
-// config's move_files or the --move flag.
+// ValidateMoveLinkMode returns an error if move mode and link mode are both enabled, since they are mutually exclusive.
 func ValidateMoveLinkMode(effectiveMove bool, linkMode organizer.LinkMode) error {
 	if effectiveMove && linkMode != organizer.LinkModeNone {
 		return fmt.Errorf("--link-mode can only be used when move mode is disabled (move_files is false and --move is not set)")
@@ -718,12 +644,6 @@ func (m *Model) SetConfigPath(path string) {
 	m.configPath = path
 }
 
-// saveConfig persists the Move Files setting to config.yaml. It uses config.Update
-// (atomic read-modify-write under the file lock) so only move_files is written and
-// session-only CLI/env overrides applied to the in-memory cfg (e.g. --extrafanart,
-// the TUI-mode logging.output rewrite, --scraper-priority, LOG_LEVEL) are NOT
-// leaked to disk, and a concurrent writer's changes cannot be silently reverted
-// (issue #36).
 func (m *Model) saveConfig() {
 	if m.configPath == "" {
 		return
@@ -743,12 +663,6 @@ func (m *Model) SetUpdateMode(updateMode bool) {
 	m.settingsMgr.setUpdateMode(updateMode)
 }
 
-// applyLanguageChange persists the new ui.language via config.Update, rebuilds
-// the localizer from the resolved preference list, and propagates the fresh
-// localizer to every component so labels/placeholders re-render in the new
-// locale on the next View() pass. A redraw is implicit because Update callers
-// return a command that Bubble Tea re-renders on. Construction failures never
-// panic: the existing localizer is retained so the TUI keeps working.
 func (m *Model) applyLanguageChange(lang string) tea.Cmd {
 	m.settingsMgr.setLanguage(lang)
 	m.modelCfg.Language = lang
@@ -797,8 +711,6 @@ func (m *Model) refreshLocalizers() {
 	}
 }
 
-// applyLanguageCycle cycles the language choice row by delta, logs the change,
-// and rebuilds the localizer via applyLanguageChange when the selection moves.
 func (m *Model) applyLanguageCycle(delta int) tea.Cmd {
 	next, changed, desc := m.settingsMgr.cycleLanguage(delta)
 	if !changed {
@@ -808,9 +720,6 @@ func (m *Model) applyLanguageCycle(delta int) tea.Cmd {
 	return m.applyLanguageChange(next)
 }
 
-// resolveLanguagePreferences mirrors New()'s resolution: an explicit non-auto
-// tag becomes a single-element preference list; "auto"/empty resolves the OS
-// locale preference list so the localizer can fall back through it.
 func resolveLanguagePreferences(lang string) []string {
 	if pref := strings.TrimSpace(lang); pref != "" && !strings.EqualFold(pref, autoSettingValue) {
 		return []string{pref}
@@ -823,9 +732,6 @@ func (m *Model) SetMatchResults(matches map[string]models.FileMatchInfo) {
 	m.browserCtl.SetMatchResults(matches)
 }
 
-// expandSelectedFiles returns the expanded list of file items to process.
-// If a directory is selected, all its child files are included.
-// This is a pure data transformation with no side effects.
 func expandSelectedFiles(files []fileItem) []fileItem {
 	selectedDirs := make(map[string]bool)
 	for i := range files {
@@ -851,10 +757,6 @@ func expandSelectedFiles(files []fileItem) []fileItem {
 }
 
 // StartProcessing begins processing selected files.
-// The flow is: validate → expand selected files → delegate to sortSvc.ProcessFiles.
-// ProcessFiles is non-blocking (it submits work via runner.Go internally),
-// so a thin goroutine handles the blocking Wait() call.
-// Delegates to processingController which owns the processing lifecycle.
 func (m *Model) StartProcessing(ctx context.Context) error {
 	return m.processingCtl.StartProcessing(ctx)
 }
@@ -863,8 +765,6 @@ func (m *Model) StartProcessing(ctx context.Context) error {
 func (m *Model) Error() error {
 	return m.err
 }
-
-// Helper commands
 
 func tickCmd() tea.Cmd {
 	return tea.Tick(time.Millisecond*100, func(t time.Time) tea.Msg {
@@ -901,8 +801,6 @@ func (m *Model) SetScanService(svc ScanService, recursive bool) {
 }
 
 // Rescan performs a rescan of the source path and updates the file list.
-// The rescanController owns the scan→parse pipeline; this method is a thin
-// handler that calls the controller and applies results to UI state.
 func (m *Model) Rescan(path string) {
 	ctrl := newRescanController(m.scanSvc, m.recursive)
 
@@ -938,7 +836,6 @@ func (m *Model) Rescan(path string) {
 		m.browser.DeselectAll()
 	}
 
-	// Log results
 	if result.Skipped > 0 {
 		m.AddLog("warn", fmt.Sprintf("Skipped %d files", result.Skipped))
 		m.AddConsoleOutput(fmt.Sprintf("⚠️  Skipped %d files", result.Skipped))

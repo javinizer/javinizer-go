@@ -44,45 +44,31 @@ var (
 	dmmIDRegex              = regexp.MustCompile(`[?&]id=([^/?&]+)`)
 )
 
-// scraper implements the DMM scraper.
 type scraper struct {
-	client        *resty.Client
-	enabled       bool
-	scrapeActress bool
-	useBrowser    bool
-	browserConfig models.BrowserConfig
-	contentIDRepo models.ContentIDMappingRepositoryInterface
-	proxyProfile  *models.ProxyProfile
-	rateLimiter   *ratelimit.Limiter
-	// videoSearchLimiter paces the video.dmm.co.jp search API separately:
-	// it is a different host from the pages rateLimiter protects.
+	client             *resty.Client
+	enabled            bool
+	scrapeActress      bool
+	useBrowser         bool
+	browserConfig      models.BrowserConfig
+	contentIDRepo      models.ContentIDMappingRepositoryInterface
+	proxyProfile       *models.ProxyProfile
+	rateLimiter        *ratelimit.Limiter
 	videoSearchLimiter *ratelimit.Limiter
 	settings           models.ScraperSettings
 	envLookup          func(string) string
 	fs                 afero.Fs
-	// Optional per-instance I/O dependencies; nil preserves the production defaults.
-	browserFetch    func(context.Context, string) (pageSnapshot, error)
-	thumbnailClient *resty.Client // actress thumbnail probes (no redirects); nil uses client
-	mediaClient     *resty.Client // screenshot placeholder checks; nil uses client
+	browserFetch       func(context.Context, string) (pageSnapshot, error)
+	thumbnailClient    *resty.Client
+	mediaClient        *resty.Client
 
-	// actressLookup, when set, supplies stored actress thumbnails
-	// (actress_thumb_from_db).
-	actressLookup models.ActressDMMIDLookup
-	// actressThumbs caches thumbnail lookups (actressThumbKey) for the
-	// scraper's lifetime, including "" for lookups that found none.
-	actressThumbs sync.Map
-	// actressThumbFlight coalesces concurrent lookups of the same key.
-	actressThumbFlight singleflight.Group
-	// videoSearchEndpoint overrides videoSearchAPIURL in tests.
+	actressLookup       models.ActressDMMIDLookup
+	actressThumbs       sync.Map
+	actressThumbFlight  singleflight.Group
 	videoSearchEndpoint string
 }
 
-// actressThumbProbeTimeout bounds each actress thumbnail probe.
 const actressThumbProbeTimeout = 5 * time.Second
 
-// newMediaClient builds a client for DMM image hosts, routed like downloads:
-// the global download proxy when it routes every download, else the
-// scraper's download_proxy when set, otherwise its proxy.
 func newMediaClient(settings *models.ScraperSettings, globalProxy, downloadProxy *models.ProxyConfig) *resty.Client {
 	mediaSettings := settings.Clone()
 	switch {
@@ -96,8 +82,6 @@ func newMediaClient(settings *models.ScraperSettings, globalProxy, downloadProxy
 	).Client
 }
 
-// imageClient returns c, or the page client when c is unset (scrapers built
-// without newScraper).
 func (s *scraper) imageClient(c *resty.Client) *resty.Client {
 	if c != nil {
 		return c
@@ -105,8 +89,6 @@ func (s *scraper) imageClient(c *resty.Client) *resty.Client {
 	return s.client
 }
 
-// dmmOptions holds DMM-specific construction parameters that differ from
-// the standard (settings, proxy, flaresolverr) pattern used by other scrapers.
 type dmmOptions struct {
 	ScrapeActress bool
 	Browser       models.BrowserConfig
@@ -115,7 +97,6 @@ type dmmOptions struct {
 	DownloadProxy *models.ProxyConfig
 }
 
-// newScraper creates a new DMM scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, opts dmmOptions) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithHeaders(httpclient.CombineHeaders(
@@ -139,10 +120,6 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		settings:           *settings,
 		envLookup:          os.Getenv,
 		fs:                 afero.NewOsFs(),
-		// Media probes fetch the files the downloader fetches next, so they
-		// follow its routing and can go direct while pages use the proxy.
-		// A missing thumbnail redirects to a placeholder: keep the 302 as the
-		// answer, and do not retry a guess.
 		thumbnailClient: newMediaClient(settings, globalProxy, opts.DownloadProxy).
 			SetTimeout(actressThumbProbeTimeout).
 			SetRetryCount(0).
@@ -159,7 +136,6 @@ func (s *scraper) Name() string {
 	return "dmm"
 }
 
-// getEnvLookup returns the injected env lookup function or os.Getenv as fallback.
 func (s *scraper) getEnvLookup() func(string) string {
 	if s.envLookup != nil {
 		return s.envLookup
@@ -167,7 +143,6 @@ func (s *scraper) getEnvLookup() func(string) string {
 	return os.Getenv
 }
 
-// getFs returns the injected filesystem or afero.NewOsFs() as fallback.
 func (s *scraper) getFs() afero.Fs {
 	if s.fs != nil {
 		return s.fs

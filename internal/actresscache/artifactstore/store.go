@@ -1,5 +1,4 @@
-// Package artifactstore publishes validated offline evidence in a private local
-// directory. Its publisher and readers grant no network or identity authority.
+// Package artifactstore publishes validated offline evidence in a private local directory.
 package artifactstore
 
 import (
@@ -27,8 +26,7 @@ var ErrBusy = errors.New("artifact writer busy")
 // ErrEmpty means neither recovery slot contains a committed manifest.
 var ErrEmpty = errors.New("no committed artifact")
 
-// ErrReadContention means a manifest kept changing through the finite read
-// budget. It does not classify the committed generations as corrupt or empty.
+// ErrReadContention means a manifest kept changing through the finite read budget.
 var ErrReadContention = errors.New("manifest read retry budget exhausted")
 
 const (
@@ -42,14 +40,10 @@ var errManifestChanged = errors.New("regular manifest replaced during open")
 var errMissingManifest = errors.New("manifest leaf absent")
 var errReplaceAttempted = errors.New("replacement syscall attempted")
 
-// ErrCommitUncertain means current replacement returned an error after being
-// attempted. An error is not proof of nonexecution; inspect validated recovery
-// slots before choosing a subsequent action. No automatic rollback occurs.
+// ErrCommitUncertain means current replacement returned an error after being attempted.
 var ErrCommitUncertain = errors.New("current manifest visibility uncertain")
 
-// Limits bounds canonical manifest bytes, upstream receipt claims and the
-// artifact decoder. Every budget must be positive. Directory accounting is
-// bounded by MaxDirectoryEntries and conservatively counts hard links twice.
+// Limits bounds canonical manifest bytes, upstream receipt claims and the artifact decoder.
 type Limits struct {
 	MaxDirectoryEntries int
 	MaxStoredBytes      int64
@@ -59,8 +53,7 @@ type Limits struct {
 	MaxSourceRows       int
 }
 
-// Manifest binds exact canonical artifact bytes to an asserted supplied-file
-// receipt. Scope is always supplied-file-only: no pruning authority is expressed.
+// Manifest binds exact canonical artifact bytes to an asserted supplied-file receipt.
 type Manifest struct {
 	Version        int             `json:"version"`
 	Scope          string          `json:"scope"`
@@ -69,19 +62,14 @@ type Manifest struct {
 	Source         r18dump.Receipt `json:"source"`
 }
 
-// View owns a validated snapshot and its manifest. Recovered identifies fallback
-// to previous.json; callers must not silently interpret recovery as a new refresh.
+// View owns a validated snapshot and its manifest.
 type View struct {
 	Snapshot  *actresscache.Snapshot
 	Manifest  Manifest
 	Recovered bool
 }
 
-// Result distinguishes visibility from durability. Published means the current
-// manifest replacement succeeded, even if a subsequent directory sync failed.
-// CommitAttempted also identifies failed replacement attempts of uncertain
-// visibility. FilesSynced records successful file Sync calls; DirectorySynced records the
-// final directory Sync, not a universal power-loss guarantee.
+// Result distinguishes visibility from durability.
 type Result struct {
 	CommitAttempted bool
 	Published       bool
@@ -89,9 +77,7 @@ type Result struct {
 	DirectorySynced bool
 }
 
-// Store pins an existing private directory with os.Root. Cooperating instances
-// use a retained lock-file inode; callers must exclude untrusted directory writers.
-// Close must not race operations; a Store must not be copied.
+// Store pins an existing private directory with os.Root.
 type Store struct {
 	root   *os.Root
 	limits Limits
@@ -113,8 +99,7 @@ type operations struct {
 	replace    func(*os.Root, string, string) error
 }
 
-// Open opens an existing absolute clean non-symlink directory. It does not create
-// directories or edit permissions. Root-relative access cannot escape that root.
+// Open opens an existing absolute clean non-symlink directory.
 func Open(path string, limits Limits) (*Store, error) {
 	return openWithRoot(path, limits, os.OpenRoot)
 }
@@ -157,11 +142,10 @@ func defaultOperations() operations {
 	}
 }
 
-// Close closes the directory capability. Callers must finish operations first.
+// Close closes the directory capability.
 func (s *Store) Close() error { return s.root.Close() }
 
-// Load validates current.json and its exact artifact; on any invalid current
-// slot, it tries previous.json. It never selects orphan artifacts or staging files.
+// Load validates current.json and its exact artifact; on any invalid current slot, it tries previous.json.
 func (s *Store) Load(ctx context.Context) (View, error) {
 	if err := ctx.Err(); err != nil {
 		return View{}, err
@@ -215,8 +199,6 @@ func (s *Store) loadSlot(ctx context.Context, name string) (View, error) {
 	return View{Snapshot: snapshot, Manifest: m}, nil
 }
 
-// Only a verified regular-manifest inode replacement is retryable. Parsing,
-// digest/object errors, unsafe entries and arbitrary I/O failures are terminal.
 func (s *Store) readManifest(ctx context.Context, name string) ([]byte, error) {
 	for attempt := 0; attempt < manifestReadAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -256,10 +238,7 @@ func (s *Store) validate(ctx context.Context, data []byte, receipt r18dump.Recei
 	return snapshot, nil
 }
 
-// Publish validates a bounded canonical artifact and asserted r18 dump receipt,
-// installs immutable bytes, then replaces current.json with previous.json kept.
-// Cancellation is checked immediately before every visibility-changing operation.
-// After current replacement succeeds, cancellation cannot undo publication.
+// Publish validates a bounded canonical artifact and asserted r18 dump receipt, installs immutable bytes, then replaces current.json with previous.json kept.
 func (s *Store) Publish(ctx context.Context, input io.Reader, receipt r18dump.Receipt) (Result, error) {
 	if !s.writer.TryLock() {
 		return Result{}, ErrBusy
@@ -356,8 +335,6 @@ func (s *Store) capacity(ctx context.Context, artifactBytes, manifestBytes int64
 		}
 		remaining -= info.Size()
 	}
-	// Reserve conservative peak occupancy, including stage+linked data and both
-	// manifest stages. Never prune files to make room for a publication.
 	for _, cost := range []int64{artifactBytes, artifactBytes, manifestBytes, manifestBytes, manifestBytes, manifestBytes} {
 		if cost > remaining {
 			return fmt.Errorf("publication peak byte budget exceeded")
@@ -394,13 +371,10 @@ func (s *Store) installObject(ctx context.Context, name string, data []byte) err
 	if err := s.ops.link(s.root, staged, name); err != nil {
 		return err
 	}
-	// The hard-link is no-replace; never remove or overwrite an occupied object.
 	return s.ops.syncDir(s.root)
 }
 
 func (s *Store) replaceSlot(ctx context.Context, name string, data []byte) error {
-	// Reject an existing symlink/special entry before replacement. Rename itself
-	// replaces the leaf, never follows it. No remove-destination fallback exists.
 	if info, err := s.root.Lstat(name); err == nil {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("unsafe manifest entry")
@@ -476,8 +450,6 @@ func (s *Store) readRegular(ctx context.Context, name string, limit int64) ([]by
 	if !after.Mode().IsRegular() {
 		return nil, fmt.Errorf("opened store entry is not regular")
 	}
-	// Check the leaf without following it even when the descriptor still pins
-	// the original inode: a symlink back to that inode is not a safe store entry.
 	observed, err := s.root.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -491,8 +463,6 @@ func (s *Store) readRegular(ctx context.Context, name string, limit int64) ([]by
 		}
 		return nil, fmt.Errorf("entry identity changed")
 	}
-	// Immutable objects cannot change identity even after their descriptor opens.
-	// A pinned manifest may remain a valid older committed generation instead.
 	if name != currentManifest && name != previousManifest && !os.SameFile(after, observed) {
 		return nil, fmt.Errorf("immutable object replaced after open")
 	}
@@ -527,7 +497,6 @@ func (r *contextReader) Read(p []byte) (int, error) {
 	return r.reader.Read(p)
 }
 func validDigest(value string) bool {
-	// Receipt strings are caller supplied: bound decoding before allocating.
 	if len(value) != 64 {
 		return false
 	}

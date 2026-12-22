@@ -15,16 +15,10 @@ import (
 
 const castPreviewTimeout = 2 * time.Second
 
-// previewCastUnchanged compares writable cast fields only. Response-only identity
-// provenance is stripped on both sides, just as it is for the proposed DTO.
 func previewCastUnchanged(proposed, baseline *models.Movie) bool {
 	return shouldPreserveCachedActresses(proposed, contracts.MovieViewToModel(contracts.MovieViewFromModel(baseline)))
 }
 
-// previewProposedCast uses the same DB-only rename and reconciliation legs as
-// Save, on detached inputs in a rollback-only transaction. Plain title edits and
-// unchanged stale echoes need no write transaction. No job/envelope/filesystem
-// publication is involved; a result is usable only after checked rollback.
 func previewProposedCast(ctx context.Context, db *database.DB, authority, baseline, proposed *models.Movie, view *contracts.MovieView, knownPersisted bool) (*models.Movie, *previewResolveError) {
 	if previewCastUnchanged(proposed, authority) {
 		return authority, nil
@@ -43,7 +37,7 @@ func previewProposedCast(ctx context.Context, db *database.DB, authority, baseli
 	ctx, cancel := context.WithTimeout(ctx, castPreviewTimeout)
 	defer cancel()
 	candidate := proposed.Clone()
-	candidate.Credits = nil // echoed credits never participate in reconciliation
+	candidate.Credits = nil
 	var projected *models.Movie
 	err := db.WithPreviewTx(ctx, func(u database.EditUnit) error {
 		current, err := u.Movies.FindByContentID(ctx, authority.ContentID)

@@ -65,8 +65,7 @@ func (s *RuntimeSnapshot) PosterManager() poster.PosterManagerInterface {
 	return rs.GetPosterManager(buildFromSnap)
 }
 
-// PosterManagerForTempDir returns a poster manager targeting tempDir, reusing
-// the cached snapshot poster manager when tempDir matches the snapshot config.
+// PosterManagerForTempDir returns a poster manager targeting tempDir, reusing the cached snapshot poster manager when tempDir matches the snapshot config.
 func (s *RuntimeSnapshot) PosterManagerForTempDir(tempDir string) poster.PosterManagerInterface {
 	if tempDir == "" || filepath.Clean(tempDir) == filepath.Clean(s.apiCfg.TempDir) {
 		return s.PosterManager()
@@ -115,8 +114,7 @@ func (s *RuntimeSnapshot) WorkerBatchConfig() worker.BatchJobConfig {
 	return workerBatchConfigFromAPIConfig(s.apiCfg)
 }
 
-// ResolveSelectedScrapers uses the profile version captured by this snapshot,
-// even if the profile has changed since the request was validated.
+// ResolveSelectedScrapers uses the profile version captured by this snapshot, even if the profile has changed since the request was validated.
 func (s *RuntimeSnapshot) ResolveSelectedScrapers(requested []string) []string {
 	return s.runProfile.ResolveSelectedScrapers(requested)
 }
@@ -145,8 +143,7 @@ func (s *RuntimeSnapshot) ProfileDestinationDir() string {
 	return s.runProfile.DestinationDir
 }
 
-// EffectiveProfileConfig computes the Effective Config for a profile against
-// the live base config.
+// EffectiveProfileConfig computes the Effective Config for a profile against the live base config.
 func (r *APIRuntime) EffectiveProfileConfig(p *profile.Profile) (*config.Config, error) {
 	if r == nil || r.deps == nil || r.deps.CoreDeps == nil || !r.deps.CoreDeps.HasConfig() {
 		return nil, fmt.Errorf("base config is not initialized")

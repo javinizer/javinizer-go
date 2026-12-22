@@ -44,10 +44,8 @@ func (e *PathError) Is(target error) bool {
 
 // Sentinel errors returned by path validation and file identity checks.
 var (
-	// ErrInodeExtraction is returned when file identity cannot be extracted
 	ErrInodeExtraction = errors.New("cannot extract file identity")
 
-	// ErrInodeMismatch is returned when inode verification fails (possible symlink swap)
 	ErrInodeMismatch = &PathError{
 		Code:            errorCode("INODE_MISMATCH"),
 		Message:         "security violation: file identity changed",
@@ -150,8 +148,6 @@ func NewPathError(base *PathError, path string) *PathError {
 }
 
 // IsPathError checks whether err is a PathError with the given code.
-// This enables callers to match specific path error types without
-// depending on the internal PathError pointer identity.
 func IsPathError(err error, target *PathError) bool {
 	if err == nil || target == nil {
 		return false

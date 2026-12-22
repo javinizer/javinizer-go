@@ -11,7 +11,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/template"
 )
 
-// nfoRating captures a resolved rating for NFO generation.
 type nfoRating struct {
 	source string
 	max    int
@@ -19,10 +18,6 @@ type nfoRating struct {
 	votes  int
 }
 
-// nfoInput captures the fully-resolved data for NFO generation.
-// All data transformation (actress dedup, stream details, tag merging,
-// config-based filtering) is complete before this struct is created.
-// buildNFO maps nfoInput to *Movie with no further decision logic.
 type nfoInput struct {
 	id            string
 	contentID     string
@@ -33,25 +28,22 @@ type nfoInput struct {
 	maker         string
 	label         string
 	series        string
-	releaseDate   string // formatted "2006-01-02" or empty
+	releaseDate   string
 	year          int
 	runtime       int
-	rating        *nfoRating // nil if no rating
-	actors        []actor    // deduplicated, role-assigned
+	rating        *nfoRating
+	actors        []actor
 	genres        []string
 	tags          []string
-	thumbs        []Thumb // poster thumbs
-	fanart        *fanart // nil if no fanart
+	thumbs        []Thumb
+	fanart        *fanart
 	trailerURL    string
-	fileInfo      *fileInfo // nil if no stream details
+	fileInfo      *fileInfo
 	originalPath  string
 	tagline       string
 	credits       string
 }
 
-// transformMovieForNFO handles all data transformation: actress formatting and deduplication,
-// stream details extraction, date normalization, rating resolution, and tag merging.
-// The returned nfoInput is fully resolved — buildNFO maps it to *Movie with no further decisions.
 func (g *Generator) transformMovieForNFO(ctx context.Context, movie *models.Movie, videoFilePath, partSuffix string, partNumber int, isMultiPart bool, tags []string) (nfoInput, error) {
 	title := g.resolveTitle(movie)
 	genres := g.resolveGenres(movie)
@@ -105,7 +97,6 @@ func (g *Generator) transformMovieForNFO(ctx context.Context, movie *models.Movi
 	}, nil
 }
 
-// resolveTitle returns the display title, falling back to the base title.
 func (g *Generator) resolveTitle(movie *models.Movie) string {
 	if movie.DisplayTitle != "" {
 		return movie.DisplayTitle
@@ -113,7 +104,6 @@ func (g *Generator) resolveTitle(movie *models.Movie) string {
 	return movie.Title
 }
 
-// resolveGenres extracts genre names from the movie's genre list.
 func (g *Generator) resolveGenres(movie *models.Movie) []string {
 	genres := make([]string, 0, len(movie.Genres))
 	for _, genre := range movie.Genres {
@@ -122,7 +112,6 @@ func (g *Generator) resolveGenres(movie *models.Movie) []string {
 	return genres
 }
 
-// resolveReleaseDate normalizes the release date and year from the movie.
 func (g *Generator) resolveReleaseDate(movie *models.Movie) (date string, year int) {
 	if movie.ReleaseDate != nil {
 		return movie.ReleaseDate.Format("2006-01-02"), movie.ReleaseDate.Year()
@@ -133,7 +122,6 @@ func (g *Generator) resolveReleaseDate(movie *models.Movie) (date string, year i
 	return "", 0
 }
 
-// resolveRating builds an nfoRating if the movie has a score.
 func (g *Generator) resolveRating(movie *models.Movie) *nfoRating {
 	if movie.RatingScore <= 0 {
 		return nil
@@ -146,7 +134,6 @@ func (g *Generator) resolveRating(movie *models.Movie) *nfoRating {
 	}
 }
 
-// resolvePosterThumbs builds poster thumbs from the movie's cover URL.
 func (g *Generator) resolvePosterThumbs(movie *models.Movie) []Thumb {
 	if movie.Poster.CoverURL == "" {
 		return nil
@@ -154,7 +141,6 @@ func (g *Generator) resolvePosterThumbs(movie *models.Movie) []Thumb {
 	return []Thumb{{Aspect: "poster", Value: movie.Poster.CoverURL}}
 }
 
-// resolveFanart builds fanart thumbs from screenshots when IncludeFanart is enabled.
 func (g *Generator) resolveFanart(movie *models.Movie) *fanart {
 	if !g.config.IncludeFanart || len(movie.Screenshots) == 0 {
 		return nil
@@ -166,7 +152,6 @@ func (g *Generator) resolveFanart(movie *models.Movie) *fanart {
 	return &fanart{Thumbs: thumbs}
 }
 
-// resolveTrailer returns the trailer URL when IncludeTrailer is enabled.
 func (g *Generator) resolveTrailer(movie *models.Movie) string {
 	if g.config.IncludeTrailer && movie.TrailerURL != "" {
 		return movie.TrailerURL
@@ -174,7 +159,6 @@ func (g *Generator) resolveTrailer(movie *models.Movie) string {
 	return ""
 }
 
-// resolveOriginalPath returns the original file name when IncludeOriginalPath is enabled.
 func (g *Generator) resolveOriginalPath(movie *models.Movie) string {
 	if g.config.IncludeOriginalPath && movie.OriginalFileName != "" {
 		return movie.OriginalFileName
@@ -182,20 +166,10 @@ func (g *Generator) resolveOriginalPath(movie *models.Movie) string {
 	return ""
 }
 
-// resolveTagline renders the configured tagline against the movie. The docs
-// and Web UI have always advertised template-tag support (custom tagline
-// template), but until now the string was written verbatim — reported as #184.
-// Static text (no '<') and literal '<' sequences the tag pattern cannot match
-// pass through unchanged; template errors drop the tagline with a warning
-// rather than fail the whole NFO for an optional field.
 func (g *Generator) resolveTagline(ctx context.Context, tmplCtx *template.Context) (string, error) {
 	return g.renderConfiguredText(ctx, tmplCtx, "tagline", g.config.Tagline)
 }
 
-// movieTemplateContext builds the template context for configured text fields
-// (tagline, custom tags), threading the actress-rendering options so that
-// <ACTORS>/<ACTRESSES> resolve identically to folder/file/display-title
-// templates.
 func (g *Generator) movieTemplateContext(applyCtx context.Context, movie *models.Movie, videoFilePath, partSuffix string, partNumber int, isMultiPart bool) *template.Context {
 	ctx := g.config.ToNFONameConfig(false, "", 0).TemplateRenderOptions().NewContext(movie)
 	ctx.SetExecCtx(applyCtx)
@@ -206,9 +180,6 @@ func (g *Generator) movieTemplateContext(applyCtx context.Context, movie *models
 	return ctx
 }
 
-// renderConfiguredText expands a configured text field when it references
-// template tags; static text is returned byte-identical without touching the
-// engine. Returns "" (caller omits the value) on template error.
 func (g *Generator) renderConfiguredText(ctx context.Context, tmplCtx *template.Context, label, tmpl string) (string, error) {
 	if tmpl == "" || !strings.Contains(tmpl, "<") || tmplCtx == nil {
 		return tmpl, nil
@@ -231,7 +202,6 @@ func (g *Generator) renderConfiguredText(ctx context.Context, tmplCtx *template.
 	return rendered, nil
 }
 
-// resolveCredits returns the configured credits as a comma-separated string.
 func (g *Generator) resolveCredits() string {
 	if len(g.config.Credits) == 0 {
 		return ""
@@ -253,9 +223,6 @@ func (g *Generator) creditAwareActors() bool {
 	return g.config != nil
 }
 
-// resolveCreditDisplayName resolves the D8 precedence chain:
-// override_name > credited_name (when use_credited_name and not forced-canonical) > identity canonical.
-// An absent canonical name permits credited fallback before unknown substitution.
 func (g *Generator) resolveCreditDisplayName(credit models.MovieCredit) string {
 	canonical := ""
 	if credit.Actress != nil {
@@ -263,7 +230,6 @@ func (g *Generator) resolveCreditDisplayName(credit models.MovieCredit) string {
 	}
 	name := credit.RenderName(g.config.UseCreditedName, canonical)
 	if name == "" && credit.Actress != nil {
-		// Apply the configured unknown placeholder only after credit fallback.
 		return g.formatActressName(*credit.Actress)
 	}
 	return name
@@ -331,7 +297,6 @@ func (g *Generator) buildActorsFromCreditsForMovie(credits []models.MovieCredit,
 	return actors
 }
 
-// buildActors formats actresses and deduplicates by DMMID or name.
 func (g *Generator) buildActors(movieActresses []models.Actress) []actor {
 	if len(movieActresses) == 0 {
 		return nil
@@ -349,8 +314,6 @@ func (g *Generator) buildActors(movieActresses []models.Actress) []actor {
 			if _, exists := seenDMMID[a.DMMID]; exists {
 				continue
 			}
-			// Also dedupe by normalized name so the same actress isn't emitted twice
-			// when one entry has a DMMID and another does not.
 			if nameKey != "" {
 				if _, exists := seenNames[nameKey]; exists {
 					continue
@@ -390,8 +353,6 @@ func (g *Generator) buildActors(movieActresses []models.Actress) []actor {
 	return actors
 }
 
-// mergeTags combines actress-as-tag entries, caller-provided tags, and config tags,
-// deduplicating by name.
 func (g *Generator) mergeTags(ctx context.Context, tmplCtx *template.Context, actors []actor, callerTags []string) ([]string, error) {
 	var tags []string
 	tagSet := make(map[string]bool)
@@ -403,7 +364,6 @@ func (g *Generator) mergeTags(ctx context.Context, tmplCtx *template.Context, ac
 		}
 	}
 
-	// Actress-as-tag (config-gated)
 	if g.config.ActressAsTag {
 		for _, act := range actors {
 			skipUnknownTag := g.config.UnknownActressMode != models.UnknownActressModeFallback && act.Name == g.config.UnknownActressText
@@ -413,13 +373,10 @@ func (g *Generator) mergeTags(ctx context.Context, tmplCtx *template.Context, ac
 		}
 	}
 
-	// Caller-provided tags are pre-resolved database values written verbatim;
-	// only g.config.Tag is advertised as template-aware.
 	for _, tag := range callerTags {
 		addTag(tag)
 	}
 
-	// Config tags (template-expanded — the Web UI advertises them as templates)
 	for _, tag := range g.config.Tag {
 		rendered, err := g.renderConfiguredText(ctx, tmplCtx, "tag", tag)
 		if err != nil {
@@ -431,9 +388,6 @@ func (g *Generator) mergeTags(ctx context.Context, tmplCtx *template.Context, ac
 	return tags, nil
 }
 
-// buildNFO maps a fully-resolved nfoInput to a *Movie XML struct.
-// All data transformation is handled by transformMovieForNFO;
-// this function performs no decision logic — pure field mapping.
 func (g *Generator) buildNFO(input nfoInput) *Movie {
 	nfo := &Movie{
 		ID:            input.id,
@@ -525,7 +479,6 @@ func (g *Generator) buildNFO(input nfoInput) *Movie {
 	return nfo
 }
 
-// normalizeActressNameForDedup normalizes an actress name for deduplication.
 func normalizeActressNameForDedup(name string) string {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
@@ -534,7 +487,6 @@ func normalizeActressNameForDedup(name string) string {
 	return strings.ToLower(strings.Join(strings.Fields(trimmed), " "))
 }
 
-// formatActressName formats an actress name according to config
 func (g *Generator) formatActressName(actress models.Actress) string {
 	return models.FormatActressName(actress, models.FormatActressNameOptions{
 		JapaneseNames:      g.config.ActressLanguageJA,
@@ -544,8 +496,6 @@ func (g *Generator) formatActressName(actress models.Actress) string {
 	})
 }
 
-// formatCreditCanonicalName preserves an absent identity name for credit selection.
-// Unknown placeholders are presentation output, not canonical identity names.
 func (g *Generator) formatCreditCanonicalName(actress models.Actress) string {
 	return models.FormatActressName(actress, models.FormatActressNameOptions{
 		JapaneseNames:      g.config.ActressLanguageJA,

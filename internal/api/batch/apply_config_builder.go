@@ -31,9 +31,6 @@ func resolveOutputMode(output applyplan.Projection, defaultMode, linkMode string
 	return workflow.ResolveSeamStrings(workflow.SeamStringsInput{OperationMode: mode, LinkMode: linkMode})
 }
 
-// resolveOrganizeApplyConfig takes a parsed OrganizeRequest and returns
-// the fully-validated ApplyPhaseConfig. Handlers become thin:
-// parse request → call builder → launch. Builder is testable without gin.
 func resolveOrganizeApplyConfig(
 	snap *core.RuntimeSnapshot,
 	job worker.BatchJobInterface,
@@ -164,9 +161,6 @@ func resolveOrganizeApplyConfig(
 	return applyOpts, nil
 }
 
-// resolveUpdateApplyConfig takes a parsed UpdateRequest and returns
-// the fully-validated ApplyPhaseConfig. Handlers become thin:
-// parse request → call builder → launch. Builder is testable without gin.
 func resolveUpdateApplyConfig(
 	snap *core.RuntimeSnapshot,
 	job worker.BatchJobInterface,
@@ -258,7 +252,7 @@ func resolveUpdateApplyConfig(
 	}
 	applyOpts.RetryFilePaths = append([]string(nil), req.RetryFilePaths...)
 	applyOpts.ExpectedApplyGeneration = req.ExpectedApplyGeneration
-	wireApplyProgressCallbacks(&applyOpts, job, true /* isUpdate */, newOrganizeBroadcastSink(snap.RT()))
+	wireApplyProgressCallbacks(&applyOpts, job, true, newOrganizeBroadcastSink(snap.RT()))
 
 	return applyOpts, nil
 }

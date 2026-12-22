@@ -9,8 +9,7 @@ import (
 // TokenPrefix is the prefix prepended to every generated API token.
 const TokenPrefix = "jv_"
 
-// GenerateToken creates a new random API token, returning the full token and its
-// 8-char display prefix. The error result is retained for API compatibility.
+// GenerateToken creates a new random API token, returning the full token and its 8-char display prefix.
 func GenerateToken() (fullToken string, tokenPrefix string, err error) {
 	fullToken, tokenPrefix = generateTokenMaterial()
 	return fullToken, tokenPrefix, nil
@@ -18,7 +17,6 @@ func GenerateToken() (fullToken string, tokenPrefix string, err error) {
 
 func generateTokenMaterial() (fullToken string, tokenPrefix string) {
 	bytes := make([]byte, 16)
-	// On Go 1.27+, crypto/rand.Read fills the buffer or irrecoverably terminates.
 	rand.Read(bytes)
 	hexStr := hex.EncodeToString(bytes)
 	return TokenPrefix + hexStr, hexStr[:8]

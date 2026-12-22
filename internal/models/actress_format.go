@@ -15,7 +15,6 @@ type FormatActressNameOptions struct {
 }
 
 // FormatActressName formats an actress name according to the given options.
-// Supports Japanese name preference, configurable first-name order, and unknown actress handling.
 func FormatActressName(actress Actress, opts FormatActressNameOptions) string {
 	mode := opts.UnknownActressMode
 	unknownActress := opts.UnknownActress
@@ -57,8 +56,6 @@ func FormatActressName(actress Actress, opts FormatActressNameOptions) string {
 }
 
 // SplitFullName splits a full name into (firstName, lastName).
-// For single-word names, firstName is the word and lastName is empty.
-// For multi-word names, the first word is firstName and the rest is lastName.
 func SplitFullName(fullName string) (firstName, lastName string) {
 	fullName = strings.TrimSpace(fullName)
 	if fullName == "" {
@@ -66,7 +63,6 @@ func SplitFullName(fullName string) (firstName, lastName string) {
 	}
 
 	parts := strings.Fields(fullName)
-	// Nonempty TrimSpace output contains at least one non-space field.
 	if len(parts) == 1 {
 		return parts[0], ""
 	} else if len(parts) == 2 {
@@ -77,17 +73,11 @@ func SplitFullName(fullName string) (firstName, lastName string) {
 }
 
 // NormalizeActressNameKey returns the stable identity key used for actress names.
-// NFKC makes canonically-equivalent Japanese text and compatibility-width forms
-// compare alike before case folding and Unicode whitespace collapsing.
 func NormalizeActressNameKey(name string) string {
 	name = norm.NFKC.String(name)
 	return strings.Join(strings.Fields(strings.ToLower(name)), " ")
 }
 
-// formatActressNameSimple builds a display name from actress name components.
-// This is the legacy simple format used by FullName() methods.
-// Unlike FormatActressName, this function does not handle UnknownActressMode:
-// it returns an empty string when all inputs are empty (no "Unknown" fallback).
 func formatActressNameSimple(lastName, firstName, japaneseName string) string {
 	if lastName != "" && firstName != "" {
 		return lastName + " " + firstName

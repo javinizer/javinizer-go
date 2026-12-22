@@ -10,11 +10,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/translation"
 )
 
-// tryCache checks the movie database for a previously scraped result.
-// On cache hit, returns a ScrapeResult with the cached movie data.
-// Poster generation is intentionally NOT triggered for cache hits — the poster
-// already exists on disk from the original scrape, and re-generating it would
-// be redundant (posters are keyed by movie ID + format, not translation hash).
 func (s *Scraper) tryCache(ctx context.Context, cmd ScrapeCmd, actressRepo database.ActressRepositoryInterface, startTime time.Time) *ScrapeResult {
 	if s.movieRepo == nil {
 		return nil

@@ -5,9 +5,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/core"
 )
 
-// RegisterRoutes registers the r18.dev dump management routes. Read endpoints
-// (status, search) use the protected group; mutating endpoints (download,
-// update, clear) use the write-protected group which applies rate limiting.
+// RegisterRoutes registers the r18.dev dump management routes.
 func RegisterRoutes(protected *gin.RouterGroup, writeProtected *gin.RouterGroup, rt *core.APIRuntime) {
 	dump := newDumpHandler(rt)
 	protected.GET("/r18dev/dump/status", dump.getStatus)

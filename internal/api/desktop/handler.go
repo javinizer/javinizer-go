@@ -21,7 +21,6 @@ type upgradeResponse struct {
 	Version string `json:"version,omitempty"`
 }
 
-// upgrade godoc
 // @Summary Upgrade the desktop bundle
 // @Description Download, verify, and stage the latest desktop bundle, then relaunch the app. Desktop builds only.
 // @Tags desktop
@@ -84,7 +83,6 @@ func upgrade(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 	}
 }
 
-// upgradeStatus godoc
 // @Summary Get desktop upgrade status
 // @Description Return the current desktop bundle upgrade state (idle/downloading/verifying/staging/swapping/relaunching/failed). Desktop builds only.
 // @Tags desktop

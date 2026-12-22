@@ -14,7 +14,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
 
-// rescrapeBatchMovie godoc
 // @Summary Rescrape movie in batch job
 // @Description Rescrape a specific movie within a batch job using selected scrapers or manual search input
 // @Tags web
@@ -133,8 +132,6 @@ func rescrapeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 		logging.Infof("[Rescrape] Verified update for job %s, result %s (movieID=%s): status=%s",
 			ctrlJob.GetID(), resultID, movieID, rr.Status)
 
-		// audit F-R15-1: the outcome carries the post-commit revision landed
-		// inside the keyed section — no re-acquisition needed, no racer echo.
 		rev := rr.Revision
 		c.JSON(http.StatusOK, contracts.BatchRescrapeResponse{
 			Movie:                  contracts.MovieViewFromModel(rr.Movie),
@@ -149,9 +146,6 @@ func rescrapeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// writeRescrapeOpError maps rescrape failures: audit F-R14-2 typed
-// admission-conflict errors must reach the client as 409, not flattened into
-// a generic 500 — the frontend's conflict handling keys off status.
 func writeRescrapeOpError(c *gin.Context, err error) {
 	var cfe *worker.EditAdmissionConflictError
 	if errors.As(err, &cfe) {
@@ -161,8 +155,6 @@ func writeRescrapeOpError(c *gin.Context, err error) {
 	c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("Rescrape failed: %v", err)})
 }
 
-// writeRescrapeUnavailable keeps admission and the later status check on the
-// same response contract for deleted and conflicting jobs.
 func acquireRescrapeJob(c *gin.Context, jobStore worker.JobStoreInterface, jobID string, notFoundSkipped bool) (worker.ControlledJob, func(), bool) {
 	ctrlJob, lease, err := jobStore.AcquireRescrapeAccess(jobID)
 	if err == nil {

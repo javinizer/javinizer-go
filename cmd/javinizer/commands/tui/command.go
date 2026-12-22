@@ -110,19 +110,11 @@ func run(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Resolve effective move mode: an explicit --move flag overrides config.yaml (issue #36).
-	// Without --move, the TUI loads move_files from config so the setting persists across restarts.
 	effectiveMove := tui.ResolveMoveMode(cfg.Output.Operation.MoveFiles, cmd.Flags().Changed("move"), moveFiles)
-	// --link-mode is incompatible with move mode, whether move mode came from the
-	// --move flag or from move_files in config (issue #36).
 	if err := tui.ValidateMoveLinkMode(effectiveMove, linkMode); err != nil {
 		return err
 	}
 
-	// For TUI mode, log to file only — strip stdout/stderr targets so logs don't
-	// leak into the terminal and corrupt the TUI display. The default config uses
-	// "stdout,data/logs/javinizer.log" (dual output); the previous check only
-	// handled the pure "stdout" case, so dual-output leaked into the TUI.
 	logCfg := configureTUILogging(cfg, verboseFlag)
 	if err := logging.InitLogger(logCfg); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "Failed to initialize logger: %v\n", err)
@@ -132,7 +124,6 @@ func run(cmd *cobra.Command, args []string) error {
 
 	logging.Infof("Starting TUI mode for path: %s", sourcePath)
 
-	// Tie command cancellation and process signals to one bounded context.
 	ctx, stopSignals := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 
@@ -215,7 +206,6 @@ func run(cmd *cobra.Command, args []string) error {
 		UpdateMode:      updateMode,
 	})
 
-	// Start TUI
 	p := tea.NewProgram(
 		model,
 		tea.WithAltScreen(),
@@ -225,14 +215,12 @@ func run(cmd *cobra.Command, args []string) error {
 		tea.WithContext(ctx),
 	)
 
-	// Run TUI
 	finalModel, err := p.Run()
 	if err != nil {
 		logging.Errorf("TUI error: %v", err)
 		return fmt.Errorf("TUI error: %w", err)
 	}
 
-	// Check for errors in final model
 	if m, ok := finalModel.(*tui.Model); ok {
 		if m.Error() != nil {
 			logging.Errorf("TUI exited with error: %v", m.Error())
@@ -244,10 +232,6 @@ func run(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// resolveConfigPath returns the config file path to load and persist, honoring
-// the JAVINIZER_CONFIG env override so the TUI uses the same path the rest of the
-// app (root.go initConfig) does. Without this, LoadOrCreate would load from the
-// env path while SetConfigPath persisted to the --config flag path.
 func configureTUILogging(cfg *config.Config, verbose bool) *logging.Config {
 	defaultTUILog := "data/logs/javinizer-tui.log"
 	if envLogDir := os.Getenv("JAVINIZER_LOG_DIR"); envLogDir != "" {

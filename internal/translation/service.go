@@ -16,17 +16,15 @@ import (
 
 const maxTranslationResponseSize = 10 * 1024 * 1024
 
-// Service translates movie metadata fields via configured translator
-// providers, retrying transient failures with exponential backoff.
+// Service translates movie metadata fields via configured translator providers, retrying transient failures with exponential backoff.
 type Service struct {
 	cfg       Config
 	providers map[string]TranslatorProvider
 	randMu    sync.Mutex
-	rand      *rand.Rand // per-instance random source for retry jitter; protected by randMu
+	rand      *rand.Rand
 }
 
-// New constructs a translation Service from the given config and providers,
-// keyed by provider name.
+// New constructs a translation Service from the given config and providers, keyed by provider name.
 func New(cfg Config, providers ...TranslatorProvider) *Service {
 	m := make(map[string]TranslatorProvider, len(providers))
 	for _, p := range providers {
@@ -40,38 +38,31 @@ func New(cfg Config, providers ...TranslatorProvider) *Service {
 }
 
 // TranslationOutput holds all translation data produced by TranslateMovie.
-// It carries genre/actress translation data as return values rather than
-// mutating *models.Movie, making the translation seam explicit.
 type TranslationOutput struct {
 	Movie               *models.MovieTranslation
 	GenreTranslations   []models.GenreTranslationData
 	ActressTranslations []models.ActressTranslationData
 }
 
-// TranslationPlan captures the fields to translate as data (no closures), enabling
-// inspection, batching, and deterministic application. It replaces the previous
-// closure-based pendingField approach so that plan → execute is a two-phase seam.
+// TranslationPlan captures the fields to translate as data (no closures), enabling inspection, batching, and deterministic application.
 type TranslationPlan struct {
 	TargetLang     string
 	SourceLang     string
 	SourceLabel    string
-	ApplyToPrimary bool // when true, translated values are also written back to scraped movie
+	ApplyToPrimary bool
 	Fields         []TranslationField
 }
 
-// TranslationField describes a single field to translate, identified by name
-// and index. The result is applied via ApplyPlan rather than closures.
+// TranslationField describes a single field to translate, identified by name and index.
 type TranslationField struct {
 	FieldName string
-	Index     int // -1 for scalar fields; >=0 for array elements (genres, actresses)
+	Index     int
 	Text      string
 }
 
-// TranslationResultMap maps each field key (FieldName or FieldName[idx]) to
-// its translated text, enabling deterministic ApplyPlan without closures.
+// TranslationResultMap maps each field key (FieldName or FieldName[idx]) to its translated text, enabling deterministic ApplyPlan without closures.
 type TranslationResultMap map[string]string
 
-// fieldKey returns the map key for a translation field.
 func fieldKey(f TranslationField) string {
 	if f.Index >= 0 {
 		return fmt.Sprintf("%s[%d]", f.FieldName, f.Index)
@@ -80,7 +71,6 @@ func fieldKey(f TranslationField) string {
 }
 
 // BuildTranslationPlan creates a TranslationPlan from the movie based on config.
-// Fields are captured as data, not closures, making the plan inspectable and testable.
 func (s *Service) BuildTranslationPlan(scraped *models.Movie, targetLang, sourceLang, sourceLabel string) TranslationPlan {
 	fields := s.cfg.Fields
 	var planFields []TranslationField
@@ -143,8 +133,6 @@ func (s *Service) BuildTranslationPlan(scraped *models.Movie, targetLang, source
 }
 
 // ApplyPlan applies translated results back to the movie and builds translation records.
-// It uses the plan's field descriptors (no closures) to route each result to the
-// correct movie field and translation record.
 func ApplyPlan(scraped *models.Movie, plan TranslationPlan, results TranslationResultMap, translatedRecord *models.MovieTranslation, state *translationState) string {
 	var warnings []string
 	for _, field := range plan.Fields {
@@ -156,7 +144,6 @@ func ApplyPlan(scraped *models.Movie, plan TranslationPlan, results TranslationR
 			translated = field.Text
 		}
 
-		// Route to the correct field on scraped movie and translation record
 		applyTranslatedField(scraped, field, translated, translatedRecord, state, plan)
 	}
 
@@ -166,8 +153,6 @@ func ApplyPlan(scraped *models.Movie, plan TranslationPlan, results TranslationR
 	return ""
 }
 
-// applyTranslatedField routes a translated value to the correct movie field and
-// translation record based on the field descriptor.
 func applyTranslatedField(scraped *models.Movie, field TranslationField, translated string, translatedRecord *models.MovieTranslation, state *translationState, plan TranslationPlan) {
 	if plan.SourceLabel != "" {
 		translatedRecord.SourceName = plan.SourceLabel
@@ -242,17 +227,12 @@ func applyTranslatedField(scraped *models.Movie, field TranslationField, transla
 	}
 }
 
-// translationState holds mutable state shared between field collection and result application.
 type translationState struct {
 	genreTranslations   []models.GenreTranslationData
 	actressTranslations []models.ActressTranslationData
 }
 
 // TranslateMovie translates selected movie metadata fields from source to target language.
-// It returns a TranslationOutput carrying the translated record and genre/actress
-// translation data, rather than mutating *models.Movie in-place. Alongside the
-// free-form warning string it returns the machine-readable warning code
-// (empty when translation fully succeeded or the request context was canceled).
 func (s *Service) TranslateMovie(ctx context.Context, scraped *models.Movie, settingsHash string) (*TranslationOutput, string, TranslationWarningCode, error) {
 	if s == nil {
 		return nil, "", "", fmt.Errorf("translation: TranslateMovie called on nil Service")
@@ -281,14 +261,12 @@ func (s *Service) TranslateMovie(ctx context.Context, scraped *models.Movie, set
 		SettingsHash: settingsHash,
 	}
 
-	// Build translation plan (data-only, no closures)
 	plan := s.BuildTranslationPlan(scraped, targetLang, sourceLang, sourceLabel)
 
 	if len(plan.Fields) == 0 {
 		return &TranslationOutput{}, "", "", nil
 	}
 
-	// Dispatch batch translation
 	texts := make([]string, 0, len(plan.Fields))
 	for _, f := range plan.Fields {
 		texts = append(texts, f.Text)
@@ -302,12 +280,10 @@ func (s *Service) TranslateMovie(ctx context.Context, scraped *models.Movie, set
 		logging.Debugf("Translation: translateTexts failed (provider=%s, texts=%d)", provider, len(texts))
 		code, message := classifyTranslationWarning(ctx, provider, mode, err)
 		if code == "" {
-			// Suppressed: user-initiated cancellation attaches no per-file warning.
 			return nil, "", "", err
 		}
 		return nil, message, code, err
 	}
-	// Build result map and apply
 	results := make(TranslationResultMap, len(plan.Fields))
 	for i, f := range plan.Fields {
 		results[fieldKey(f)] = translatedTexts[i]
@@ -330,11 +306,7 @@ func (s *Service) TranslateMovie(ctx context.Context, scraped *models.Movie, set
 	}, warning, warningCode, nil
 }
 
-// ProviderMode returns the effective sub-mode of the configured provider, used
-// to label warning messages and structured log fields. It replicates the
-// provider's own defaulting rule so labeling never misreports an unset mode;
-// currently only Google has a mode (free/paid), so it returns "" for every
-// other provider.
+// ProviderMode returns the effective sub-mode of the configured provider, used to label warning messages and structured log fields.
 func (s *Service) ProviderMode() string {
 	if s == nil || normalizeProvider(s.cfg.Provider) != "google" {
 		return ""
@@ -357,18 +329,6 @@ func actressDisplayTitle(actress models.Actress) string {
 	return strings.TrimSpace(strings.TrimSpace(actress.LastName) + " " + strings.TrimSpace(actress.FirstName))
 }
 
-// replaceActressName updates an actress's name fields with the translated string.
-// The behavior depends on the current name state:
-//   - If the actress has a non-empty JapaneseName, or both FirstName and LastName
-//     are empty (single-token name), the translated string overwrites JapaneseName
-//     and clears FirstName/LastName. This preserves the convention that Japanese-name
-//     actresses store their display name in JapaneseName.
-//   - Otherwise, the translated string is assigned to FirstName and LastName is cleared.
-//     Multi-token names should be pre-split by the caller using models.SplitFullName.
-//
-// Note: When a name with a space is assigned to FirstName, it may confuse downstream
-// display name construction that concatenates "LastName FirstName". Callers should
-// pre-split using models.SplitFullName for multi-token translated names.
 func replaceActressName(actress *models.Actress, translated string) {
 	translated = strings.TrimSpace(translated)
 	if actress == nil || translated == "" {
@@ -388,7 +348,6 @@ func replaceActressName(actress *models.Actress, translated string) {
 
 const maxTranslationRetries = 3
 
-// translationResult holds translated texts and optional raw LLM output returned by a TranslatorProvider.
 type translationResult struct {
 	Texts  []string
 	RawLLM string
@@ -452,8 +411,6 @@ func (s *Service) translateWithProvider(ctx context.Context, provider Translator
 		logging.Debugf("Translation: all %d attempts failed (last LLM output length=%d)", maxTranslationRetries, len(lastResult.RawLLM))
 	}
 
-	// The positive retry limit guarantees an attempt. Every unsuccessful
-	// attempt assigns a non-nil error; successful attempts return above.
 	return nil, lastErr
 }
 

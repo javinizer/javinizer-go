@@ -1,9 +1,4 @@
-// Package challengedetect provides utilities for detecting Cloudflare
-// anti-bot challenge pages from HTTP response bodies.
-//
-// Extracted as a leaf package (zero internal dependencies) so that both
-// models (for backward-compatible re-export) and scraper packages can
-// import it without creating circular dependencies.
+// Package challengedetect provides utilities for detecting Cloudflare anti-bot challenge pages from HTTP response bodies.
 package challengedetect
 
 import "strings"
@@ -48,8 +43,7 @@ var (
 	}
 )
 
-// IsCloudflareChallengePage detects Cloudflare anti-bot/interstitial challenge pages
-// from HTML content. These pages are often returned with HTTP 200.
+// IsCloudflareChallengePage detects Cloudflare anti-bot/interstitial challenge pages from HTML content.
 func IsCloudflareChallengePage(body string) bool {
 	lower := strings.ToLower(strings.TrimSpace(body))
 	if lower == "" {

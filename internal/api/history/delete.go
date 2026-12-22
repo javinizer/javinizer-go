@@ -11,7 +11,6 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// deleteHistory godoc
 // @Summary Delete a history record
 // @Description Delete a single history record by ID
 // @Tags history
@@ -50,7 +49,6 @@ func deleteHistory(repo database.HistoryRepositoryInterface) gin.HandlerFunc {
 	}
 }
 
-// deleteHistoryBulk godoc
 // @Summary Delete history records in bulk
 // @Description Delete multiple history records based on criteria
 // @Tags history

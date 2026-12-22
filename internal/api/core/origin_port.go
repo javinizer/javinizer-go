@@ -2,9 +2,7 @@ package core
 
 import "net/url"
 
-// EffectiveOriginPort returns an explicit port, the default for HTTP or HTTPS,
-// or an empty string if the URL's scheme has no default in this API. The
-// caller remains responsible for parsing and checking the origin itself.
+// EffectiveOriginPort returns an explicit port, the default for HTTP or HTTPS, or an empty string if the URL's scheme has no default in this API.
 func EffectiveOriginPort(u *url.URL) string {
 	if port := u.Port(); port != "" {
 		return port

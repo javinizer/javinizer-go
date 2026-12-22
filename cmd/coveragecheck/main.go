@@ -44,11 +44,6 @@ func runWithAnalyze(args []string, stdout, stderr io.Writer, analyze analyzeProf
 		return runPatchCheck(profilePath, baseRef, minCoverage, stdout, stderr)
 	}
 
-	// Codecov applies codecov.yml's ignore list to PROJECT coverage too —
-	// load it here as well (patch mode below already does) so the local
-	// project percentage reports the same number Codecov will upload.
-	// Warn loudly on partial setup failure: silently skipping ignores makes
-	// the local number diverge from Codecov with no explanation.
 	reportOpts := coverage.ReportOptions{}
 	if repoRoot, werr := osGetwd(); werr != nil {
 		_, _ = fmt.Fprintf(stderr, "Warning: cannot determine repo root (%v) — Codecov ignore rules skipped; project percentage may diverge from Codecov\n", werr)

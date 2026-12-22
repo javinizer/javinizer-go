@@ -18,12 +18,6 @@ const (
 
 var spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
-// progressBar renders download progress to w. When w is a terminal, it uses a
-// single carriage-return-overwritten line (a filled bar with percentage when
-// the total is known, or an animated spinner when unknown). When w is not a
-// terminal (piped, redirected, or CI), each draw is emitted on its own line so
-// logs remain readable without \r artifacts. Redraws are throttled to
-// refreshRate so high-frequency Read callbacks don't flood the output.
 type progressBar struct {
 	w         io.Writer
 	tty       bool

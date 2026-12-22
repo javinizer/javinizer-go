@@ -33,8 +33,7 @@ func isSecretQueryKey(key string) bool {
 	return false
 }
 
-// RedactSourceURL strips userinfo, fragment, and secret query parameters from
-// input while retaining non-secret identifiers (v=, id=, sn=, keyword=).
+// RedactSourceURL strips userinfo, fragment, and secret query parameters from input while retaining non-secret identifiers (v=, id=, sn=, keyword=).
 func RedactSourceURL(input string) string {
 	u, err := url.Parse(input)
 	if err != nil {

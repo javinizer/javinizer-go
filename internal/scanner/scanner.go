@@ -14,8 +14,7 @@ import (
 )
 
 const (
-	// MaxSkippedFiles is the maximum number of skipped file paths to store
-	// to prevent unbounded memory growth when scanning directories with millions of non-video files
+	// MaxSkippedFiles is the maximum number of skipped file paths to store to prevent unbounded memory growth when scanning directories with millions of non-video files
 	MaxSkippedFiles = 1000
 )
 
@@ -39,7 +38,6 @@ func NewScanner(fs afero.Fs, cfg *Config) *Scanner {
 	}
 }
 
-// lstatInfo returns file info without following symlinks when the filesystem supports it.
 func (s *Scanner) lstatInfo(path string) (os.FileInfo, error) {
 	if lstater, ok := s.fs.(afero.Lstater); ok {
 		info, _, err := lstater.LstatIfPossible(path)
@@ -48,7 +46,6 @@ func (s *Scanner) lstatInfo(path string) (os.FileInfo, error) {
 	return s.fs.Stat(path)
 }
 
-// trackSkipped records a skipped path while capping stored paths to MaxSkippedFiles.
 func trackSkipped(result *ScanResult, path string) {
 	result.SkippedCount++
 	if len(result.Skipped) < MaxSkippedFiles {
@@ -56,35 +53,28 @@ func trackSkipped(result *ScanResult, path string) {
 	}
 }
 
-// FileInfo was eliminated — ScanResult.Files is now []models.FileMatchInfo.
-// The scanner populates FileMatchInfo directly, removing the need for ToFileMatchInfo().
-
 // ScanResult contains the results of a directory scan
 type ScanResult struct {
-	Files        []models.FileMatchInfo // Matched video files
-	Skipped      []string               // Sample of skipped files (capped at MaxSkippedFiles)
-	SkippedCount int                    // Total count of skipped files
-	Errors       []error                // Errors encountered during scan
-	LimitReached bool                   // Whether max file limit was reached
-	TimedOut     bool                   // Whether scan timed out
-	TotalScanned int                    // Total number of files scanned before limit/timeout
+	Files        []models.FileMatchInfo
+	Skipped      []string
+	SkippedCount int
+	Errors       []error
+	LimitReached bool
+	TimedOut     bool
+	TotalScanned int
 }
 
 // Scan recursively scans a directory for video files (no limits)
 func (s *Scanner) Scan(rootPath string) (*ScanResult, error) {
-	// Call ScanWithLimits with no limits (context.Background(), maxFiles = 0)
 	return s.ScanWithLimits(context.Background(), rootPath, 0)
 }
 
 // ScanWithLimits recursively scans a directory for video files with timeout and file count limits
-// maxFiles = 0 means no limit
 func (s *Scanner) ScanWithLimits(ctx context.Context, rootPath string, maxFiles int) (*ScanResult, error) {
 	return s.ScanWithFilter(ctx, rootPath, maxFiles, "")
 }
 
 // ScanWithFilter recursively scans a directory for video files with timeout, file count limits, and optional name filter
-// maxFiles = 0 means no limit
-// filter = "" means no filter; otherwise, only directories/files containing the filter string (case-insensitive) are processed
 func (s *Scanner) ScanWithFilter(ctx context.Context, rootPath string, maxFiles int, filter string) (*ScanResult, error) {
 	result := &ScanResult{
 		Files:   make([]models.FileMatchInfo, 0),
@@ -92,18 +82,15 @@ func (s *Scanner) ScanWithFilter(ctx context.Context, rootPath string, maxFiles 
 		Errors:  make([]error, 0),
 	}
 
-	// Ensure path is absolute
 	absPath, err := filepath.Abs(rootPath)
 	if err != nil {
 		return nil, err
 	}
 
-	// Verify path exists
 	if _, err := s.fs.Stat(absPath); err != nil {
 		return nil, err
 	}
 
-	// Skip symlink roots entirely to avoid following links outside the scan boundary.
 	rootInfo, err := s.lstatInfo(absPath)
 	if err != nil {
 		return nil, err
@@ -209,11 +196,6 @@ func (s *Scanner) walkDirEntry(path string, info os.FileInfo, fn func(path strin
 }
 
 // ScanSingle scans a single file or directory (non-recursive)
-//
-// WARNING: This method has a TOCTOU vulnerability. Between path validation and
-// the internal Stat/ReadDir calls, the path could be replaced with a symlink.
-// For TOCTOU-safe scanning, use ScanSingleFromHandle with a pre-validated
-// directory handle from ValidateAndOpenPath.
 func (s *Scanner) ScanSingle(path string) (*ScanResult, error) {
 	result := &ScanResult{
 		Files:   make([]models.FileMatchInfo, 0),
@@ -221,13 +203,11 @@ func (s *Scanner) ScanSingle(path string) (*ScanResult, error) {
 		Errors:  make([]error, 0),
 	}
 
-	// Get absolute path
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
 
-	// Detect and skip symlinks without following their targets.
 	lstatInfo, err := s.lstatInfo(absPath)
 	if err != nil {
 		return nil, err
@@ -237,14 +217,12 @@ func (s *Scanner) ScanSingle(path string) (*ScanResult, error) {
 		return result, nil
 	}
 
-	// Check if it's a file or directory
 	info, err := s.fs.Stat(absPath)
 	if err != nil {
 		return nil, err
 	}
 
 	if info.IsDir() {
-		// Scan directory (non-recursive)
 		entries, err := afero.ReadDir(s.fs, absPath)
 		if err != nil {
 			return nil, err
@@ -283,7 +261,6 @@ func (s *Scanner) ScanSingle(path string) (*ScanResult, error) {
 			}
 		}
 	} else {
-		// Single file
 		if s.shouldIncludeFile(absPath, nil) {
 			fmi := models.FileMatchInfo{
 				Path:      absPath,
@@ -303,17 +280,6 @@ func (s *Scanner) ScanSingle(path string) (*ScanResult, error) {
 }
 
 // ScanSingleFromHandle scans an open directory handle (non-recursive, TOCTOU-safe).
-//
-// This is the TOCTOU-safe version of ScanSingle. It reads directory entries
-// directly from the provided file handle, preventing symlink swap attacks
-// between validation and scanning.
-//
-// The canonicalPath is used for recording paths in the returned FileMatchInfo
-// structures. It should be the absolute, symlink-resolved path that was
-// validated before opening the handle.
-//
-// The caller retains ownership of the file handle and must close it after
-// this call returns.
 func (s *Scanner) ScanSingleFromHandle(dir *os.File, canonicalPath string) (*ScanResult, error) {
 	result := &ScanResult{
 		Files:   make([]models.FileMatchInfo, 0),
@@ -321,12 +287,10 @@ func (s *Scanner) ScanSingleFromHandle(dir *os.File, canonicalPath string) (*Sca
 		Errors:  make([]error, 0),
 	}
 
-	// Guard against nil directory handle
 	if dir == nil {
 		return nil, errors.New("ScanSingleFromHandle: nil directory handle")
 	}
 
-	// Read directory entries directly from the open handle (TOCTOU-safe)
 	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return nil, err
@@ -335,19 +299,16 @@ func (s *Scanner) ScanSingleFromHandle(dir *os.File, canonicalPath string) (*Sca
 	for _, entry := range entries {
 		fullPath := filepath.Join(canonicalPath, entry.Name())
 
-		// Get file info without following symlinks
 		info, err := entry.Info()
 		if err != nil {
 			result.Errors = append(result.Errors, err)
 			continue
 		}
 
-		// Skip directories (non-recursive scan)
 		if info.IsDir() {
 			continue
 		}
 
-		// Skip symlinks (security policy)
 		if info.Mode()&os.ModeSymlink != 0 {
 			trackSkipped(result, fullPath)
 			continue
@@ -370,16 +331,13 @@ func (s *Scanner) ScanSingleFromHandle(dir *os.File, canonicalPath string) (*Sca
 	return result, nil
 }
 
-// shouldIncludeFile checks if a file should be included based on configuration
 func (s *Scanner) shouldIncludeFile(path string, entry os.DirEntry) bool {
-	// Check extension
 	ext := strings.ToLower(filepath.Ext(path))
 	_, hasValidExt := s.extSet[ext]
 	if !hasValidExt {
 		return false
 	}
 
-	// Check exclude patterns (glob patterns)
 	basename := filepath.Base(path)
 	for _, pattern := range s.config.ExcludePatterns {
 		matched, err := filepath.Match(pattern, basename)
@@ -388,7 +346,6 @@ func (s *Scanner) shouldIncludeFile(path string, entry os.DirEntry) bool {
 		}
 	}
 
-	// Check minimum file size
 	if s.config.MinSizeMB > 0 {
 		var size int64
 		if entry != nil {

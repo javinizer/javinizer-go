@@ -27,28 +27,17 @@ const (
 	UpdateSourceError UpdateSource = "error"
 )
 
-// updateState represents the cached update information.
 type updateState struct {
-	Version    string       `json:"version"`         // Latest version found
-	CheckedAt  string       `json:"checked_at"`      // ISO8601 timestamp
-	Available  bool         `json:"available"`       // Whether update is available
-	Prerelease bool         `json:"prerelease"`      // Whether latest is prerelease
-	Source     UpdateSource `json:"source"`          // Update source status
-	Error      string       `json:"error,omitempty"` // Last error message
-	// ETag from the last successful GitHub API response. Sent back as
-	// If-None-Match on the next check so GitHub returns 304 (which does NOT
-	// count against the rate limit) when the releases haven't changed.
-	ETag string `json:"etag,omitempty"`
-	// NoStableLatest is true once /releases/latest has 404'd (the repo has no
-	// stable latest release — true for the Go rewrite, which ships only
-	// prereleases). When true, the next check skips the 404-throwing
-	// /releases/latest call and goes straight to the /releases list, halving
-	// API calls. The list endpoint surfaces stable releases too once one
-	// becomes newest, so this never misses a stable release.
-	NoStableLatest bool `json:"no_stable_latest,omitempty"`
+	Version        string       `json:"version"`
+	CheckedAt      string       `json:"checked_at"`
+	Available      bool         `json:"available"`
+	Prerelease     bool         `json:"prerelease"`
+	Source         UpdateSource `json:"source"`
+	Error          string       `json:"error,omitempty"`
+	ETag           string       `json:"etag,omitempty"`
+	NoStableLatest bool         `json:"no_stable_latest,omitempty"`
 }
 
-// stateStore handles loading and saving update state.
 type stateStore struct {
 	mu       sync.RWMutex
 	state    *updateState
@@ -57,12 +46,10 @@ type stateStore struct {
 	fs       afero.Fs
 }
 
-// newStateStore creates a new state store with the given path and check interval.
 func newStateStore(path string, interval time.Duration) *stateStore {
 	return newStateStoreWithFs(path, interval, afero.NewOsFs())
 }
 
-// newStateStoreWithFs creates a new state store with the given filesystem.
 func newStateStoreWithFs(path string, interval time.Duration, fs afero.Fs) *stateStore {
 	return &stateStore{
 		path:     path,
@@ -71,20 +58,15 @@ func newStateStoreWithFs(path string, interval time.Duration, fs afero.Fs) *stat
 	}
 }
 
-// LoadState loads the update state from file.
-// Returns a copy of the state to prevent race conditions.
 func (s *stateStore) LoadState() (*updateState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// Return cached copy if already loaded
 	if s.state != nil {
-		// Return a copy to prevent mutation of internal state
 		copy := *s.state
 		return &copy, nil
 	}
 
-	// Ensure data directory exists
 	dir := filepath.Dir(s.path)
 	if err := s.fs.MkdirAll(dir, config.DirPerm); err != nil {
 		return nil, err
@@ -96,18 +78,14 @@ func (s *stateStore) LoadState() (*updateState, error) {
 	}
 
 	s.state = state
-	// Return a copy to prevent mutation of internal state
 	copy := *state
 	return &copy, nil
 }
 
-// SaveState saves the update state to file atomically.
 func (s *stateStore) SaveState(state *updateState) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// Keep the store and file-only paths on the same persistence contract.
-	// Update the in-memory cache only after publication succeeds.
 	if err := saveStateToFile(s.fs, s.path, state); err != nil {
 		return err
 	}
@@ -117,14 +95,11 @@ func (s *stateStore) SaveState(state *updateState) error {
 		s.state = nil
 		return nil
 	}
-	// Cache a defensive copy so caller-owned *updateState values cannot mutate
-	// store state outside the lock (matches LoadState copy semantics).
 	cached := *state
 	s.state = &cached
 	return nil
 }
 
-// ShouldCheck returns true if enough time has passed since last check.
 func (s *stateStore) ShouldCheck() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -141,7 +116,6 @@ func (s *stateStore) ShouldCheck() bool {
 	return time.Since(checkedAt) >= s.interval
 }
 
-// loadStateFromFile loads state from file using the provided filesystem.
 func loadStateFromFile(fs afero.Fs, path string) (*updateState, error) {
 	data, err := afero.ReadFile(fs, path)
 	if err != nil {
@@ -159,15 +133,12 @@ func loadStateFromFile(fs afero.Fs, path string) (*updateState, error) {
 	return &state, nil
 }
 
-// saveStateToFile saves state to file using the provided filesystem.
 func saveStateToFile(fs afero.Fs, path string, state *updateState) error {
 	dir := filepath.Dir(path)
 	if err := fs.MkdirAll(dir, config.DirPerm); err != nil {
 		return err
 	}
 
-	// Stage the encoded state before publication. Neither an encoding nor
-	// a staging write failure may attempt to replace the current file.
 	tmpPath := path + ".tmp"
 	data, err := json.Marshal(state)
 	if err == nil {
@@ -185,10 +156,8 @@ func saveStateToFile(fs afero.Fs, path string, state *updateState) error {
 	return nil
 }
 
-// defaultCheckInterval is the default interval between update checks.
 const defaultCheckInterval = 24 * time.Hour
 
-// nowISO8601 returns the current time in ISO8601 format.
 func nowISO8601() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }

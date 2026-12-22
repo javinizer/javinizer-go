@@ -24,8 +24,6 @@ func broadcastProgress(runtime *core.RuntimeState, msg *websocket.ProgressMessag
 	}
 }
 
-// wireApplyProgressCallbacks gives each config its own generation reference and
-// shares it with every progress callback.
 func wireApplyProgressCallbacks(applyOpts *worker.ApplyPhaseConfig, job worker.BatchJobInterface, isUpdate bool, sink progressSink) *uint64 {
 	generationRef := new(uint64)
 	applyOpts.ApplyGenerationRef = generationRef
@@ -56,7 +54,6 @@ func stampJobCountsForApply(msg *websocket.ProgressMessage, job worker.BatchJobI
 	return msg
 }
 
-// stampJobCounts copies authoritative job-level counts onto msg (nil-safe).
 func stampJobCounts(msg *websocket.ProgressMessage, job worker.BatchJobInterface) *websocket.ProgressMessage {
 	if msg == nil || job == nil {
 		return msg
@@ -69,8 +66,6 @@ func stampJobCounts(msg *websocket.ProgressMessage, job worker.BatchJobInterface
 	return msg
 }
 
-// makeOrganizeCompleteBroadcaster returns an OnPhaseComplete hook emitting the
-// terminal organization_completed or update_completed message.
 func makeOrganizeCompleteBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef ...*uint64) func(organized, failed int) {
 	return func(organized, failed int) {
 		status := websocket.ProgressStatusOrganizeCompleted
@@ -90,8 +85,6 @@ func makeOrganizeCompleteBroadcaster(job worker.BatchJobInterface, isUpdate bool
 	}
 }
 
-// makeOrganizeFileOrganizedBroadcaster returns an OnFileOrganized hook emitting
-// per-file organized, updated, or replaced status.
 func makeOrganizeFileOrganizedBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef ...*uint64) func(filePath string) {
 	status := websocket.ProgressStatus("organized")
 	if isUpdate {
@@ -116,8 +109,6 @@ func makeOrganizeFileOrganizedBroadcaster(job worker.BatchJobInterface, isUpdate
 	}
 }
 
-// makeOrganizeFileStartBroadcaster returns an OnFileOrganizeStart hook emitting
-// a non-terminal pending message (Progress must stay 0, never 100, until terminal overwrite).
 func makeOrganizeFileStartBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef ...*uint64) func(filePath string) {
 	action := "Organizing"
 	if isUpdate {
@@ -134,7 +125,6 @@ func makeOrganizeFileStartBroadcaster(job worker.BatchJobInterface, isUpdate boo
 	}
 }
 
-// makeOrganizeFileFailedBroadcaster returns an OnFileFailed hook emitting per-file failure status.
 func makeOrganizeFileFailedBroadcaster(job worker.BatchJobInterface, _ bool, sink progressSink, generationRef ...*uint64) func(filePath, errMsg string) {
 	return func(filePath, errMsg string) {
 		sink(stampJobCountsForApply(&websocket.ProgressMessage{
@@ -147,7 +137,6 @@ func makeOrganizeFileFailedBroadcaster(job worker.BatchJobInterface, _ bool, sin
 	}
 }
 
-// makeScrapeFileScrapedBroadcaster returns an OnFileScraped hook emitting per-file success.
 func makeScrapeFileScrapedBroadcaster(job worker.BatchJobInterface, sink progressSink) func(filePath, movieID, message string) {
 	return func(filePath, movieID, message string) {
 		args := map[string]any{}
@@ -166,7 +155,6 @@ func makeScrapeFileScrapedBroadcaster(job worker.BatchJobInterface, sink progres
 	}
 }
 
-// makeScrapeFileFailedBroadcaster returns an OnFileScrapeFailed hook emitting per-file errors.
 func makeScrapeFileFailedBroadcaster(job worker.BatchJobInterface, sink progressSink) func(filePath, movieID, errMsg string) {
 	return func(filePath, movieID, errMsg string) {
 		args := map[string]any{errorResponseKey: errMsg}
@@ -185,8 +173,6 @@ func makeScrapeFileFailedBroadcaster(job worker.BatchJobInterface, sink progress
 	}
 }
 
-// makeScrapeStepProgressBroadcaster returns an OnScrapeStepProgress hook,
-// scaling the scrape reporter's 0-1 pct to the 0-100 WebSocket scale.
 func makeScrapeStepProgressBroadcaster(job worker.BatchJobInterface, sink progressSink) func(filePath, step string, pct float64, msg string) {
 	return func(filePath, step string, pct float64, msg string) {
 		sink(stampJobCounts(&websocket.ProgressMessage{
@@ -205,13 +191,8 @@ func newOrganizeBroadcastSink(rt *core.APIRuntime) progressSink {
 	}
 }
 
-// progressSink receives emitted WebSocket progress messages. It MUST be
-// non-blocking because callers may hold a mutex across the send.
 type progressSink func(m *websocket.ProgressMessage)
 
-// makeOrganizeProgressBroadcaster returns an OnFileProgress hook emitting
-// strictly increasing ProgressStatusPending updates under a mutex so concurrent
-// workers cannot regress the progress bar.
 func makeOrganizeProgressBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef ...*uint64) func(processed, total int) {
 	var mu sync.Mutex
 	maxSent := 0
@@ -220,7 +201,6 @@ func makeOrganizeProgressBroadcaster(job worker.BatchJobInterface, isUpdate bool
 		if !ok {
 			return
 		}
-		// Hold mu across the check and send so emits stay strictly monotonic.
 		mu.Lock()
 		if processed <= maxSent {
 			mu.Unlock()
@@ -249,7 +229,6 @@ func buildOrganizeProgressMessage(jobID string, isUpdate bool, processed, total 
 	}, true
 }
 
-// organizeProgressPercent maps processed/total to [0, 100], or -1 when total <= 0.
 func organizeProgressPercent(processed, total int) float64 {
 	if total <= 0 {
 		return -1

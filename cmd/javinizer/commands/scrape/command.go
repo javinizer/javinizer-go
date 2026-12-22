@@ -134,7 +134,7 @@ func argsRequestJSONOutput(args []string) bool {
 	return false
 }
 
-// ApplyFlagOverrides applies CLI flag overrides to the config. Exported for testability.
+// ApplyFlagOverrides applies CLI flag overrides to the config.
 func ApplyFlagOverrides(cmd *cobra.Command, cfg *config.Config) {
 	cfg.Scrapers.Normalize()
 	var dmmOpts []models.ScraperOverride
@@ -197,7 +197,6 @@ type BatchItemResult struct {
 }
 
 // Run executes the scrape command business logic and returns the scraped movie and results.
-// Exported for testing — allows testing business logic without console output.
 func Run(ctx context.Context, cmd *cobra.Command, args []string, configFile string, deps *commandutil.CoreDeps) (movie *models.Movie, results []*models.ScraperResult, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -217,8 +216,7 @@ func Run(ctx context.Context, cmd *cobra.Command, args []string, configFile stri
 	return scrapeSingleID(ctx, wf, id, forceRefresh, scrapersFlag)
 }
 
-// RunBatch executes the scrape command for multiple movie IDs sharing a single
-// configuration load and dependency lifecycle. Exported for testing.
+// RunBatch executes the scrape command for multiple movie IDs sharing a single configuration load and dependency lifecycle.
 func RunBatch(ctx context.Context, cmd *cobra.Command, ids []string, configFile string, deps *commandutil.CoreDeps) ([]BatchItemResult, error) {
 	return runScrapeBatch(ctx, cmd, ids, configFile, deps, nil)
 }
@@ -412,9 +410,6 @@ func runScrapeJSON(cmd *cobra.Command, args []string, configFile string) error {
 
 	configFile = commandutil.ResolveConfigFile(cmd, configFile)
 
-	// B1: Initialize logger to stderr-only before any code that might log,
-	// preventing stdout contamination of the JSON output.
-	// Honor the --verbose flag like initConfig() does.
 	logLevel := "warn"
 	if verbose, _ := cmd.Flags().GetBool("verbose"); verbose {
 		logLevel = "debug"
@@ -433,16 +428,12 @@ func runScrapeJSON(cmd *cobra.Command, args []string, configFile string) error {
 		return ErrJSONExit
 	}
 
-	// Apply configured umask (normally done by initConfig, which JSON mode skips)
 	if cfg.System.Umask != "" {
 		if mask, err := strconv.ParseUint(cfg.System.Umask, 8, 32); err == nil {
 			applyUmask(int(mask))
 		}
 	}
 
-	// Re-init logger with the user's config, but remove any stdout target
-	// to keep stdout clean for JSON output. Append stderr so diagnostics are
-	// still visible. Preserve format and rotation settings.
 	logOutput := removeStdoutFromLogOutput(cfg.Logging.Output)
 	if logOutput == "" {
 		logOutput = "stderr"
@@ -495,7 +486,6 @@ func runScrapeJSON(cmd *cobra.Command, args []string, configFile string) error {
 		return ErrJSONExit
 	}
 
-	// F1: Handle nil result (scraper returned nil, nil)
 	if result == nil {
 		writeJSONError(cmd, unknownErrorEnvelope("scraper returned no result"))
 		return ErrJSONExit
@@ -525,9 +515,6 @@ func contextErrorForJSON(err error) *models.ScraperError {
 	}
 }
 
-// hasOutputToken checks if a comma-separated output string contains an exact
-// token match (e.g. "stderr"), avoiding false positives on substrings like
-// "/var/log/javinizer-stderr.log".
 func hasOutputToken(output, token string) bool {
 	for _, part := range strings.Split(output, ",") {
 		if strings.TrimSpace(part) == token {
@@ -537,8 +524,6 @@ func hasOutputToken(output, token string) bool {
 	return false
 }
 
-// removeStdoutFromLogOutput parses a comma-separated log output string and
-// removes any "stdout" entries, returning the remaining outputs joined.
 func removeStdoutFromLogOutput(output string) string {
 	if output == "" {
 		return ""
@@ -567,15 +552,9 @@ func validateJSONMode(scrapersFlag []string, forceRefresh bool) error {
 	return nil
 }
 
-// ErrJSONExit is a sentinel error that signals the JSON path already wrote
-// its error envelope to stdout; the caller should exit 1 without printing
-// anything else.
-// ErrJSONExit is a sentinel error that signals the JSON path already wrote
-// its error envelope to stdout; the caller should exit 1 without printing
-// anything else.
+// ErrJSONExit is a sentinel error that signals the JSON path already wrote its error envelope to stdout; the caller should exit 1 without printing anything else.
 var ErrJSONExit = fmt.Errorf("json error already emitted")
 
-// writeJSONError marshals and writes a JSON error envelope to the command's stdout.
 func writeJSONError(cmd *cobra.Command, wrap jsonErrorWrapper) {
 	data, _ := json.Marshal(wrap)
 	_, _ = fmt.Fprintln(cmd.OutOrStdout(), string(data))

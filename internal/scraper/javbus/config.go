@@ -6,10 +6,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
-// validateScraperSettings performs scraper-specific validation for javbus.
-// The framework calls ScraperSettings.Validate(name) as a base check first
-// (which trims and lowercases Language), so this function only checks
-// scraper-specific constraints.
 func validateScraperSettings(ss *models.ScraperSettings) error {
 	if err := scraperutil.ValidateLanguage("javbus", ss.Language, "en", "ja", "zh"); err != nil {
 		return err

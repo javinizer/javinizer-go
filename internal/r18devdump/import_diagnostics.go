@@ -5,10 +5,7 @@ import (
 	"strings"
 )
 
-// ImportBatchError describes rows rejected by the sidecar's required-key
-// constraints. Its diagnostic contains only schema names, counts and source
-// table row positions, never key values or other uploaded row contents.
-// Import still rejects the entire upload and preserves the previous sidecar.
+// ImportBatchError describes rows rejected by the sidecar's required-key constraints.
 type ImportBatchError struct {
 	table      string
 	keyColumns []string
@@ -38,15 +35,13 @@ func newImportBatchError(table string, batch []DumpRow, stored, firstRow int64) 
 		}
 	}
 	if table == derivedVideoTable {
-		// The upstream key is composite. A missing service remains supported
-		// for legacy small dumps; its uniqueness is enforced separately.
 		e.keyColumns = []string{contentIDColumn, serviceCodeColumn}
 	}
 	var keyIndexes []int
 	for i, column := range tableSchema[table].columns {
 		for _, key := range e.keyColumns {
 			if table == derivedVideoTable && key == serviceCodeColumn {
-				continue // Nullable legacy service is not a rejected NULL key.
+				continue
 			}
 			if column == key {
 				keyIndexes = append(keyIndexes, i)
@@ -57,14 +52,9 @@ func newImportBatchError(table string, batch []DumpRow, stored, firstRow int64) 
 		for _, i := range keyIndexes {
 			if row.Values[i] == nullSentinel {
 				e.nullRows++
-				break // A row with multiple NULL key components is rejected once.
+				break
 			}
 		}
 	}
-	// Import creates these tables itself: NOT NULL and the BINARY primary key
-	// are their only rejecting constraints. All NULL-key rows are ignored;
-	// the other ignored rows therefore collided with an already stored key,
-	// including keys from earlier batches. Do not infer anything about which
-	// source row should win, or whether the upstream logical key differs.
 	return e
 }

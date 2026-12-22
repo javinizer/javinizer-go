@@ -16,50 +16,25 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// executableFunc returns the running binary path. It is a package-level seam
-// so tests can point the swapper at a synthetic .app layout under t.TempDir
-// without monkeypatching os.Executable globally.
 var executableFunc = os.Executable
 
-// newSwapHelperCmd builds the detached sh helper command for SwapAndRelaunch.
-// It is a package-level seam so tests can inject a failing exec (e.g. a
-// nonexistent interpreter) to cover the cmd.Start error branch without
-// spawning a real helper that outlives the test.
 var newSwapHelperCmd = func(ctx context.Context, script string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "sh", "-c", script) //nolint:gosec // script is generated from shellQuote-escaped paths derived from os.Executable, not user input
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd
 }
 
-// closeZipEntry closes a just-written zip entry file. It is a package-level
-// seam (mirroring closeTempFile in engine.go) so tests can inject a failing
-// close to cover the defensive out.Close() error branch in extractZipRegular.
 var closeZipEntry = func(f *os.File) error { return f.Close() }
 
-// chmodZipEntry applies the entry's mode to the extracted file. It is a
-// package-level seam so tests can inject a failing chmod to cover the
-// defensive os.Chmod error branch in extractZipRegular.
 var chmodZipEntry = os.Chmod
 
-// macAppBundleName is the bundle directory produced by unzipping the macOS
-// release asset (CI runs `ditto -c -k --keepParent Javinizer.app`).
 const macAppBundleName = "Javinizer.app"
 
-// darwinSwapper implements Swapper for the macOS .app bundle. The running
-// binary lives at <Bundle>.app/Contents/MacOS/<exec>; Target walks up to the
-// .app, Stage unzips a ditto-style asset into a sibling temp dir on the same
-// volume (so the swap rename never hits EXDEV), and SwapAndRelaunch spawns a
-// detached sh helper that waits for the running PID to exit, swaps the
-// bundles, strips com.apple.quarantine, and relaunches via `open -n`.
 type darwinSwapper struct{}
 
 // NewDarwinSwapper returns a macOS Swapper backed by the running .app bundle.
 func NewDarwinSwapper() Swapper { return &darwinSwapper{} }
 
-// Target resolves the .app bundle containing the running binary. The canonical
-// layout is <Bundle>.app/Contents/MacOS/<exec>, reached by three filepath.Dir
-// calls; a robust fallback walks parents to the nearest *.app directory for
-// non-standard layouts.
 func (s *darwinSwapper) Target() (string, error) {
 	exe, err := executableFunc()
 	if err != nil {
@@ -68,9 +43,6 @@ func (s *darwinSwapper) Target() (string, error) {
 	return appBundlePath(exe)
 }
 
-// CanSwap reports whether the bundle's parent directory is writable, which is
-// the requirement for the rename-based swap. /Applications is admin-writable;
-// non-admin users must install to ~/Applications or re-run with sudo.
 func (s *darwinSwapper) CanSwap() error {
 	app, err := s.Target()
 	if err != nil {
@@ -83,10 +55,6 @@ func (s *darwinSwapper) CanSwap() error {
 	return nil
 }
 
-// Stage unzips the downloaded macOS asset into a temp directory adjacent to
-// the target .app (same volume, so the swap rename never hits EXDEV) and
-// returns the path to the staged Javinizer.app bundle. The asset is a
-// `ditto -c -k --keepParent` zip whose top-level entry is Javinizer.app.
 func (s *darwinSwapper) Stage(ctx context.Context, downloadedPath, assetName string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -113,13 +81,6 @@ func (s *darwinSwapper) Stage(ctx context.Context, downloadedPath, assetName str
 	return staged, nil
 }
 
-// SwapAndRelaunch spawns a detached sh helper that completes the bundle swap
-// after the current process exits. The helper waits for oldPID to disappear
-// (capped), renames target -> target.old, moves staged -> target, strips
-// com.apple.quarantine, relaunches the new bundle with `open -n`, and removes
-// the old bundle best-effort. The helper is placed in its own process group
-// (Setpgid) so it survives the parent exit and is reaped by launchd; this
-// returns immediately after Start without waiting.
 func (s *darwinSwapper) SwapAndRelaunch(ctx context.Context, stagedPath string, oldPID int) error {
 	if oldPID <= 0 {
 		return fmt.Errorf("invalid oldPID: %d", oldPID)
@@ -136,10 +97,6 @@ func (s *darwinSwapper) SwapAndRelaunch(ctx context.Context, stagedPath string, 
 	return nil
 }
 
-// appBundlePath walks from an executable inside an .app bundle
-// (.../Foo.app/Contents/MacOS/<exec>) up to the .app directory. It tries the
-// canonical three-level walk-up first, then falls back to the nearest *.app
-// ancestor for non-standard layouts.
 func appBundlePath(execPath string) (string, error) {
 	if candidate := filepath.Dir(filepath.Dir(filepath.Dir(execPath))); isAppBundle(candidate) {
 		return candidate, nil
@@ -164,10 +121,6 @@ func isAppBundle(path string) bool {
 	return strings.HasSuffix(filepath.Base(path), ".app")
 }
 
-// darwinSwapScript builds the detached helper script. Each post-wait step is
-// best-effort: the caller has already arranged to exit, so the helper cannot
-// report failures back. The wait loop is capped so a stuck PID does not leave
-// the helper running indefinitely. Paths are single-quoted to survive spaces.
 func darwinSwapScript(app, staged string, oldPID int) string {
 	appOld := app + ".old"
 	return strings.Join([]string{
@@ -190,10 +143,6 @@ func darwinSwapScript(app, staged string, oldPID int) string {
 	}, "\n")
 }
 
-// unzipTo extracts the zip at zipPath into destDir, preserving modes and
-// symlinks (the latter matter for signed .app bundles with Frameworks). The
-// top-level entry is preserved: a ditto zip of Javinizer.app yields
-// destDir/Javinizer.app.
 func unzipTo(zipPath, destDir string) error {
 	r, err := zip.OpenReader(zipPath)
 	if err != nil {
@@ -329,8 +278,6 @@ func extractZipSymlink(f *zip.File, name, destDir string) error {
 	return nil
 }
 
-// isWithinDir reports whether path is inside dir after cleaning, guarding
-// against zip-slip (entries containing .. that escape the dest dir).
 func isWithinDir(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	if err != nil {

@@ -21,8 +21,6 @@ import (
 )
 
 // LocalScraperFixture serves synthetic metadata and optional generated artwork.
-// Calls are recorded so command tests can prove they reached the scrape/download
-// phases instead of passing after an empty scan or a swallowed scrape error.
 type LocalScraperFixture struct {
 	ImageData []byte
 	mu        sync.Mutex
@@ -44,12 +42,7 @@ func (f *LocalScraperFixture) ImageRequests() int {
 	return f.images
 }
 
-// ConfigureLocalScraper enables only LibreDMM against a numeric-loopback JSON
-// fixture. It keeps real bootstrap/scan/scrape/apply code and all production
-// defaults unchanged. No cover/poster URLs are emitted: poster generation can
-// otherwise fetch artwork even when the apply-phase download flags are false.
-// Tests using this helper must not call t.Parallel because config environment
-// overrides and the per-user artifact sealing key are isolated with t.Setenv.
+// ConfigureLocalScraper enables only LibreDMM against a numeric-loopback JSON fixture.
 func ConfigureLocalScraper(t *testing.T, cfg *config.Config, withMedia bool) *LocalScraperFixture {
 	t.Helper()
 	t.Setenv("JAVINIZER_E2E_SCRAPERS", "false")
@@ -96,9 +89,6 @@ func ConfigureLocalScraper(t *testing.T, cfg *config.Config, withMedia bool) *Lo
 	return fixture
 }
 
-// serveHTTP accepts an assertion reporter so fixture rejection behavior can be
-// tested without deliberately failing its caller. ConfigureLocalScraper always
-// supplies the real *testing.T, so unexpected requests still fail command tests.
 func (f *LocalScraperFixture) serveHTTP(t assert.TestingT, withMedia bool, baseURL string, w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/api/v1/movies/"):

@@ -15,8 +15,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
 
-// buildRevertResponse constructs a contracts.RevertResultResponse from the revert result,
-// populating error details for any outcomes that are not fully reverted.
 func buildRevertResponse(jobID string, jobStatus models.JobStatus, result *history.RevertBatchResult) contracts.RevertResultResponse {
 	resp := contracts.RevertResultResponse{
 		JobID:     jobID,
@@ -44,8 +42,6 @@ func buildRevertResponse(jobID string, jobStatus models.JobStatus, result *histo
 	return resp
 }
 
-// syncLiveEnvelopeGeneration updates a concrete live JobStore when a
-// repository-level metadata mutation advances the durable generation.
 func syncLiveEnvelopeGeneration(store worker.JobStoreInterface, jobID string, generation uint64) {
 	syncer, ok := store.(interface {
 		SyncEnvelopeGeneration(string, uint64) bool
@@ -55,8 +51,6 @@ func syncLiveEnvelopeGeneration(store worker.JobStoreInterface, jobID string, ge
 	}
 }
 
-// emitRevertEvent emits a best-effort revert event via the event emitter.
-// Failures are non-critical and already logged by the emitter.
 func emitRevertEvent(ctx context.Context, emitter eventlog.EventEmitter, message string, jobID string, result *history.RevertBatchResult, extraFields map[string]any) {
 	if emitter == nil {
 		return
@@ -74,8 +68,6 @@ func emitRevertEvent(ctx context.Context, emitter eventlog.EventEmitter, message
 	_ = emitter.EmitOrganizeEvent(ctx, "revert", message, sev, fields)
 }
 
-// writeRevertError classifies reverter errors identically for batch and movie
-// endpoints while keeping their public messages distinct.
 func writeRevertError(c *gin.Context, err error, conflict, notFound, failure string) {
 	switch {
 	case errors.Is(err, history.ErrBatchAlreadyReverted):
@@ -87,7 +79,6 @@ func writeRevertError(c *gin.Context, err error, conflict, notFound, failure str
 	}
 }
 
-// revertBatch godoc
 // @Summary Revert a batch job
 // @Description Revert all file organization operations for a batch job, moving files back to original paths
 // @Tags jobs
@@ -104,13 +95,11 @@ func revertBatch(deps JobDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		jobID := c.Param("id")
 
-		// Guard: revert must be explicitly enabled in config
 		if !deps.allowRevert() {
 			c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Revert is disabled. Enable it in Settings > File Operations."})
 			return
 		}
 
-		// Load job from DB — 404 if not found
 		job, err := deps.JobRepo.FindByID(c.Request.Context(), jobID)
 		if err != nil {
 			if database.IsNotFound(err) {
@@ -161,7 +150,6 @@ func revertBatch(deps JobDeps) gin.HandlerFunc {
 	}
 }
 
-// revertOperation godoc
 // @Summary Revert a specific movie within a batch job
 // @Description Revert file operations for a specific movie within a batch job
 // @Tags jobs
@@ -180,13 +168,11 @@ func revertOperation(deps JobDeps) gin.HandlerFunc {
 		jobID := c.Param("id")
 		movieID := c.Param("movieId")
 
-		// Guard: revert must be explicitly enabled in config
 		if !deps.allowRevert() {
 			c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Revert is disabled. Enable it in Settings > File Operations."})
 			return
 		}
 
-		// Load job from DB — 404 if not found
 		job, err := deps.JobRepo.FindByID(c.Request.Context(), jobID)
 		if err != nil {
 			if database.IsNotFound(err) {
@@ -202,7 +188,6 @@ func revertOperation(deps JobDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Call Reverter for individual movie
 		result, err := deps.Reverter.RevertScrape(c.Request.Context(), jobID, movieID)
 		if err != nil {
 			writeRevertError(c, err,

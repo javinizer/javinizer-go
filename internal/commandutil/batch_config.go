@@ -11,7 +11,6 @@ import (
 )
 
 // BatchJobConfigFromAppConfig creates a worker.BatchJobConfig from the application config.
-// This is the single source of truth for mapping *config.Config → BatchJobConfig fields.
 func BatchJobConfigFromAppConfig(cfg *config.Config) worker.BatchJobConfig {
 	return worker.BatchJobConfig{
 		MaxWorkers:      cfg.Performance.MaxWorkers,
@@ -23,7 +22,6 @@ func BatchJobConfigFromAppConfig(cfg *config.Config) worker.BatchJobConfig {
 }
 
 // CLIApplyOptions holds the resolved CLI flags for the apply phase.
-// Extracted from sort/update commands to centralize the mapping.
 type CLIApplyOptions struct {
 	DryRun                      bool
 	MoveFiles                   bool
@@ -39,21 +37,6 @@ type CLIApplyOptions struct {
 	MergeOptions                workflow.MergeOptions
 }
 
-// persistedJobMode maps the CLI's update/organize toggle onto the persisted
-// job identity fields, mirroring the API job-creation mapping in
-// StartScrapeUseCase (internal/api/batch/usecases.go): the update flow's
-// leave-in-place operation projects to update=true + operation_mode=
-// metadata-artwork (applyplan.Project and the frontend's projectLegacyPlan
-// agree on that pairing, and resolveUpdateApplyConfig runs with
-// OrganizeOptions.Skip=true). Without this the CLI persisted update batches
-// as update=false + empty mode, and API/history consumers read them as
-// organize (#248 codex P2, F1).
-//
-// Organize runs (skipOrganize=false) keep an EMPTY mode override: the CLI
-// resolves seam strings without an operation-mode input, so stamping the
-// default ("organize") would additionally feed the organizer's per-command
-// strategy override and rewrite the user's configured operation mode — while
-// every consumer already infers organize from update=false + empty mode.
 func persistedJobMode(skipOrganize bool) (update *bool, mode operationmode.OperationMode) {
 	u := skipOrganize
 	if skipOrganize {
@@ -64,11 +47,6 @@ func persistedJobMode(skipOrganize bool) (update *bool, mode operationmode.Opera
 
 // ToApplyPhaseConfig converts CLIApplyOptions to a worker.ApplyPhaseConfig.
 func (o CLIApplyOptions) ToApplyPhaseConfig() worker.ApplyPhaseConfig {
-	// The --extrafanart flag is a force-enable: only emit a non-nil override
-	// when it is explicitly set. A non-nil &false would override the config
-	// default (download_extrafanart) and silently disable extrafanart downloads
-	// for `sort`/`update` runs that simply omit the flag (issue #79). nil lets
-	// the downloader fall back to the resolved config value.
 	var downloadExtrafanart *bool
 	if o.DownloadExtrafanartOverride != nil {
 		v := *o.DownloadExtrafanartOverride
@@ -77,9 +55,6 @@ func (o CLIApplyOptions) ToApplyPhaseConfig() worker.ApplyPhaseConfig {
 		t := true
 		downloadExtrafanart = &t
 	}
-	// Persisted job identity (#248 codex P2, F1): committed onto the job by
-	// jobController.StartApply and mirrored at job creation (newCLIBatchRuntime)
-	// so a CLI update batch's jobs row classifies as update, not organize.
 	updateMode, modeOverride := persistedJobMode(o.SkipOrganize)
 	return worker.ApplyPhaseConfig{
 		OrganizeOptions: workflow.OrganizeOptions{

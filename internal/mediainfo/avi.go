@@ -7,22 +7,17 @@ import (
 	"io"
 )
 
-// aviProber implements the prober interface for AVI containers
 type aviProber struct{}
 
-// newAVIProber creates a new AVI prober
 func newAVIProber() *aviProber {
 	return &aviProber{}
 }
 
-// Name returns the prober identifier
 func (p *aviProber) Name() string {
 	return "avi"
 }
 
-// canProbe checks if this prober can handle the file based on header
 func (p *aviProber) canProbe(header []byte) bool {
-	// AVI: starts with "RIFF" and contains "AVI " at offset 8
 	if len(header) >= 12 {
 		return header[0] == 'R' && header[1] == 'I' && header[2] == 'F' && header[3] == 'F' &&
 			header[8] == 'A' && header[9] == 'V' && header[10] == 'I'
@@ -30,18 +25,15 @@ func (p *aviProber) canProbe(header []byte) bool {
 	return false
 }
 
-// Probe extracts metadata from the AVI file
 func (p *aviProber) Probe(_ context.Context, f FileReader) (*VideoInfo, error) {
 	return analyzeAVI(f)
 }
 
-// RIFF chunk header
 type riffChunk struct {
 	FourCC [4]byte
 	Size   uint32
 }
 
-// AVI Main Header (avih chunk)
 type aviMainHeader struct {
 	MicroSecPerFrame    uint32
 	MaxBytesPerSec      uint32
@@ -56,7 +48,6 @@ type aviMainHeader struct {
 	Reserved            [4]uint32
 }
 
-// AVI Stream Header (strh chunk)
 type aviStreamHeader struct {
 	Type                [4]byte
 	Handler             [4]byte
@@ -74,8 +65,6 @@ type aviStreamHeader struct {
 	Frame               [4]uint16
 }
 
-// analyzeAVI parses AVI/RIFF container using direct file seeking for compatibility with
-// AVI files that have mismatched chunk size declarations.
 func analyzeAVI(f FileReader) (*VideoInfo, error) {
 	_, err := f.Seek(0, io.SeekStart)
 	if err != nil {
@@ -86,7 +75,6 @@ func analyzeAVI(f FileReader) (*VideoInfo, error) {
 		Container: "avi",
 	}
 
-	// Read RIFF header
 	var riffHeader riffChunk
 	if err := binary.Read(f, binary.LittleEndian, &riffHeader); err != nil {
 		return nil, fmt.Errorf("failed to read RIFF header: %w", err)
@@ -120,8 +108,6 @@ func analyzeAVI(f FileReader) (*VideoInfo, error) {
 
 		switch fourCC {
 		case "LIST":
-			// Validate the LIST chunk size before subtracting the 4-byte list type;
-			// a malformed size < 4 would underflow chunk.Size-4 and desync parsing.
 			if chunk.Size < 4 {
 				return nil, fmt.Errorf("invalid LIST chunk size %d", chunk.Size)
 			}
@@ -200,7 +186,6 @@ func analyzeAVI(f FileReader) (*VideoInfo, error) {
 	return info, nil
 }
 
-// streamInfo holds parsed stream information
 type streamInfo struct {
 	isVideo         bool
 	isAudio         bool
@@ -213,7 +198,6 @@ type streamInfo struct {
 	audioBitrate    int
 }
 
-// parseHdrlList parses the hdrl LIST chunk
 func parseHdrlList(f io.ReadSeeker, info *VideoInfo, startPos int64, size uint32, videoStreamFound, audioStreamFound *bool) error {
 	endPos := startPos + int64(size)
 
@@ -288,7 +272,6 @@ func parseHdrlList(f io.ReadSeeker, info *VideoInfo, startPos int64, size uint32
 			_, _ = f.Seek(chunkDataPos+int64(chunk.Size), io.SeekStart)
 		}
 
-		// Word alignment
 		if chunk.Size%2 != 0 {
 			_, _ = f.Seek(1, io.SeekCurrent)
 		}
@@ -297,7 +280,6 @@ func parseHdrlList(f io.ReadSeeker, info *VideoInfo, startPos int64, size uint32
 	return nil
 }
 
-// parseStrlList parses a stream list (strl)
 func parseStrlList(f io.ReadSeeker, startPos int64, size uint32) (*streamInfo, error) {
 	endPos := startPos + int64(size)
 	stream := &streamInfo{}
@@ -332,7 +314,6 @@ func parseStrlList(f io.ReadSeeker, startPos int64, size uint32) (*streamInfo, e
 				stream.isVideo = true
 				stream.codec = mapAVIVideoCodec(string(streamHeader.Handler[:]))
 
-				// Calculate frame rate from rate/scale
 				if streamHeader.Scale > 0 {
 					stream.frameRate = float64(streamHeader.Rate) / float64(streamHeader.Scale)
 				}
@@ -347,7 +328,6 @@ func parseStrlList(f io.ReadSeeker, startPos int64, size uint32) (*streamInfo, e
 
 		case "strf":
 			if stream.isVideo {
-				// BITMAPINFOHEADER for video
 				var bitmapHeader struct {
 					Size          uint32
 					Width         int32
@@ -367,21 +347,18 @@ func parseStrlList(f io.ReadSeeker, startPos int64, size uint32) (*streamInfo, e
 				}
 
 				stream.width = int(bitmapHeader.Width)
-				// Height can be negative for top-down frames, take absolute value
 				if bitmapHeader.Height < 0 {
 					stream.height = int(-bitmapHeader.Height)
 				} else {
 					stream.height = int(bitmapHeader.Height)
 				}
 
-				// Update codec from compression field if available
 				compressionCodec := mapAVIVideoCodec(string(bitmapHeader.Compression[:]))
 				if compressionCodec != codecUnknown {
 					stream.codec = compressionCodec
 				}
 
 			} else if stream.isAudio {
-				// WAVEFORMATEX for audio
 				var waveFormat struct {
 					FormatTag      uint16
 					Channels       uint16
@@ -397,7 +374,7 @@ func parseStrlList(f io.ReadSeeker, startPos int64, size uint32) (*streamInfo, e
 
 				stream.audioChannels = int(waveFormat.Channels)
 				stream.audioSampleRate = int(waveFormat.SamplesPerSec)
-				stream.audioBitrate = int(waveFormat.AvgBytesPerSec * 8 / 1000) // kbps
+				stream.audioBitrate = int(waveFormat.AvgBytesPerSec * 8 / 1000)
 				stream.codec = mapAVIAudioCodec(waveFormat.FormatTag)
 			}
 
@@ -409,7 +386,6 @@ func parseStrlList(f io.ReadSeeker, startPos int64, size uint32) (*streamInfo, e
 			_, _ = f.Seek(chunkDataPos+int64(chunk.Size), io.SeekStart)
 		}
 
-		// Word alignment
 		if chunk.Size%2 != 0 {
 			_, _ = f.Seek(1, io.SeekCurrent)
 		}
@@ -418,9 +394,7 @@ func parseStrlList(f io.ReadSeeker, startPos int64, size uint32) (*streamInfo, e
 	return stream, nil
 }
 
-// mapAVIVideoCodec maps AVI video FourCC to friendly codec name
 func mapAVIVideoCodec(fourCC string) string {
-	// Clean up FourCC (remove null bytes and trim)
 	codec := ""
 	for i := 0; i < len(fourCC) && fourCC[i] != 0; i++ {
 		codec += string(fourCC[i])
@@ -459,11 +433,10 @@ func mapAVIVideoCodec(fourCC string) string {
 		if codec == "" {
 			return codecUnknown
 		}
-		return codec // Return as-is if no mapping
+		return codec
 	}
 }
 
-// mapAVIAudioCodec maps WAVE format tag to friendly codec name
 func mapAVIAudioCodec(formatTag uint16) string {
 	switch formatTag {
 	case 0x0001:

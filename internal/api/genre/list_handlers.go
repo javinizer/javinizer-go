@@ -144,7 +144,6 @@ func deleteGenreListItem(deps GenreDeps, spec genreListSpec) gin.HandlerFunc {
 	}
 }
 
-// listIgnoredGenres godoc
 // @Summary List ignored genres
 // @Description Get the configured ignore_genres list (genres excluded from scraping/processing)
 // @Tags genres
@@ -157,7 +156,6 @@ func listIgnoredGenres(deps GenreDeps) gin.HandlerFunc {
 	return listGenreList(deps, ignoredGenreListSpec)
 }
 
-// replaceIgnoredGenres godoc
 // @Summary Replace ignored genres
 // @Description Replace the entire ignore_genres list in one bulk save. Use for the Save/Apply affordance on the Genres page.
 // @Tags genres
@@ -173,7 +171,6 @@ func replaceIgnoredGenres(deps GenreDeps) gin.HandlerFunc {
 	return replaceGenreList(deps, ignoredGenreListSpec)
 }
 
-// addIgnoredGenre godoc
 // @Summary Add ignored genre
 // @Description Add a single genre to the ignore_genres list. Idempotent — adding an existing genre returns 200.
 // @Tags genres
@@ -190,7 +187,6 @@ func addIgnoredGenre(deps GenreDeps) gin.HandlerFunc {
 	return addGenreListItem(deps, ignoredGenreListSpec)
 }
 
-// deleteIgnoredGenre godoc
 // @Summary Remove ignored genre
 // @Description Remove a single genre from the ignore_genres list by name
 // @Tags genres
@@ -206,7 +202,6 @@ func deleteIgnoredGenre(deps GenreDeps) gin.HandlerFunc {
 	return deleteGenreListItem(deps, ignoredGenreListSpec)
 }
 
-// listFavoriteGenres godoc
 // @Summary List favorite genres
 // @Description Get the user's favorite genres (quick-apply list) configured on the Genres page
 // @Tags genres
@@ -219,7 +214,6 @@ func listFavoriteGenres(deps GenreDeps) gin.HandlerFunc {
 	return listGenreList(deps, favoriteGenreListSpec)
 }
 
-// replaceFavoriteGenres godoc
 // @Summary Replace favorite genres
 // @Description Replace the entire favorite genres list in one bulk save (the Save/Apply affordance on the Genres page)
 // @Tags genres
@@ -235,7 +229,6 @@ func replaceFavoriteGenres(deps GenreDeps) gin.HandlerFunc {
 	return replaceGenreList(deps, favoriteGenreListSpec)
 }
 
-// addFavoriteGenre godoc
 // @Summary Add favorite genre
 // @Description Add a single genre to the favorites list. Idempotent — adding an existing favorite returns 200.
 // @Tags genres
@@ -252,7 +245,6 @@ func addFavoriteGenre(deps GenreDeps) gin.HandlerFunc {
 	return addGenreListItem(deps, favoriteGenreListSpec)
 }
 
-// deleteFavoriteGenre godoc
 // @Summary Remove favorite genre
 // @Description Remove a single genre from the favorites list by name
 // @Tags genres

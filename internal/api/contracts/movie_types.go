@@ -94,10 +94,7 @@ type UpdateMovieRequest struct {
 	ExpectedResultRevisions map[string]uint64 `json:"expected_result_revisions,omitempty"`
 }
 
-// UnmarshalJSON decodes the request while tracking presence of the
-// poster_crop_bounds key on the nested movie object — required to
-// distinguish an omitted field (preserve stored geometry) from an explicit
-// null (clear geometry).
+// UnmarshalJSON decodes the request while tracking presence of the poster_crop_bounds key on the nested movie object — required to distinguish an omitted field (preserve stored geometry) from an explicit null (clear geometry).
 func (r *UpdateMovieRequest) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		Movie                   json.RawMessage   `json:"movie"`
@@ -111,7 +108,7 @@ func (r *UpdateMovieRequest) UnmarshalJSON(data []byte) error {
 	r.ExpectedResultRevisions = raw.ExpectedResultRevisions
 	r.PosterCropBoundsFieldPresent = false
 	if string(raw.Movie) == "null" || len(raw.Movie) == 0 {
-		r.Movie = nil // binding:"required" reports this downstream
+		r.Movie = nil
 		return nil
 	}
 	var mv MovieView
@@ -120,9 +117,6 @@ func (r *UpdateMovieRequest) UnmarshalJSON(data []byte) error {
 	}
 	r.Movie = &mv
 	var keys map[string]json.RawMessage
-	// raw.Movie decoded into a struct above, so it is a JSON object and the
-	// map decode cannot fail; on the impossible failure the key reads absent
-	// (the safe default: preserve stored geometry).
 	_ = json.Unmarshal(raw.Movie, &keys)
 	_, r.PosterCropBoundsFieldPresent = keys["poster_crop_bounds"]
 	return nil
@@ -145,10 +139,7 @@ type PosterCropRequest struct {
 	ExpectedPosterFingerprint string  `json:"expected_poster_fingerprint,omitempty"`
 }
 
-// PosterCropResponse returns the updated temp cropped poster URL plus the
-// effective normalized crop geometry (fractions of the full-size source),
-// or null when the crop was measured against a legacy already-cropped
-// preview and no applyable geometry exists.
+// PosterCropResponse returns the updated temp cropped poster URL plus the effective normalized crop geometry (fractions of the full-size source), or null when the crop was measured against a legacy already-cropped preview and no applyable geometry exists.
 type PosterCropResponse struct {
 	CroppedPosterURL string             `json:"cropped_poster_url"`
 	PosterCropBounds *models.CropBounds `json:"poster_crop_bounds"`

@@ -11,7 +11,6 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// rescrapeMovie godoc
 // @Summary Rescrape movie with specific scrapers
 // @Description Rescrape movie metadata using selected scrapers only
 // @Tags movies
@@ -34,8 +33,6 @@ func rescrapeMovie(deps MovieDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Admit before workflow/dependency access. The scraper query budget
-		// bounds the scrape; artifact loading runs under the request context.
 		scrapeCtx, releaseEvidence, admissionErr := deps.beginEvidence(c.Request.Context(), req.ShowOfflineEvidence)
 		if admissionErr != nil {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: admissionErr.Error()})
@@ -60,7 +57,6 @@ func rescrapeMovie(deps MovieDeps) gin.HandlerFunc {
 			SelectedScrapers: req.SelectedScrapers,
 		}
 
-		// Execute rescrape via the canonical Workflow seam (ADR-0001)
 		wf := deps.getWorkflow()
 		if wf == nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "workflow not available"})
@@ -85,9 +81,6 @@ func rescrapeMovie(deps MovieDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Generate temp poster for the rescraped movie.
-		// Poster generation was moved out of the scrape orchestrator;
-		// API endpoints that call wf.Scrape() directly must do it explicitly.
 		if pg := deps.getPosterGen(); pg != nil && result.Movie != nil {
 			_ = pg.GeneratePoster(evidencePosterContext(c.Request.Context(), scrapeCtx, req.ShowOfflineEvidence), models.SentinelJobID().String(), result.Movie)
 		}

@@ -9,7 +9,6 @@ import (
 	ws "github.com/javinizer/javinizer-go/internal/websocket"
 )
 
-// handleWebSocket handles WebSocket connections for real-time progress updates
 // @Router /ws/progress [get]
 // @Summary WebSocket progress updates
 // @Description WebSocket endpoint for real-time progress updates during batch operations. Connect to receive streaming updates for batch scrape jobs, file organization, and downloads. Message format: JSON with job_id, type (progress/complete/error/cancelled), file, progress (0.0-1.0), message, and bytes_processed fields.
@@ -37,12 +36,10 @@ func handleWebSocket(rt *core.APIRuntime) gin.HandlerFunc {
 
 		upgrader := runtime.WebSocketUpgrader()
 		if upgrader.Error == nil {
-			// Keep the route's previous error response without changing Gorilla's validation.
 			const upgradeHeader = "Upgrade"
 			previousUpgrade, hadUpgrade := c.Writer.Header()[upgradeHeader]
 			upgrader.Error = func(w http.ResponseWriter, _ *http.Request, status int, _ error) {
 				if status == http.StatusUpgradeRequired {
-					// Gorilla adds this header for a missing WebSocket Upgrade token.
 					if hadUpgrade {
 						w.Header()[upgradeHeader] = previousUpgrade
 					} else {
