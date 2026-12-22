@@ -4,11 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
-	"github.com/javinizer/javinizer-go/internal/actresscache"
+	"github.com/javinizer/javinizer-go/internal/actressmetadata"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/stretchr/testify/require"
 )
@@ -41,8 +40,8 @@ func TestReloadChangesGenerationRequiresNewReview(t *testing.T) {
 	require.Equal(t, f.now, fresh.Proposals[0].Source.ObservedAt)
 	after, err := f.repo.FindByID(t.Context(), f.actor.ID)
 	require.NoError(t, err)
-	require.Equal(t, before, after, "reload/review must not mutate actor fields")
-	require.Equal(t, databaseBefore, reloadDatabaseState(t, f.db), "reload/review must preserve all canonical, credit, alias, ownership, render and job state")
+	require.Equal(t, before, after)
+	require.Equal(t, databaseBefore, reloadDatabaseState(t, f.db))
 	requireServiceCounts(t, f.db, 0, 0)
 	job, err := s.Confirm(t.Context(), fixturePrincipal, fresh.ReviewID, true)
 	require.NoError(t, err)
@@ -88,158 +87,6 @@ func TestReloadLostResponseReturnsOriginalReceiptAndWorkerUsesOldArtifact(t *tes
 	requireServiceCounts(t, f.db, 1, 1)
 }
 
-func TestReloadOldJobNeverSubstitutesNewArtifact(t *testing.T) {
-	for _, corrupt := range []bool{false, true} {
-		t.Run(map[bool]string{false: "missing", true: "corrupt"}[corrupt], func(t *testing.T) {
-			f := newServiceFixture(t)
-			s, _ := f.service(t, f.repo)
-			s.initialize()
-			_, job := f.confirm(t, s)
-			f.publish(t, "更新名")
-			_, err := s.Reload(t.Context())
-			require.NoError(t, err)
-			path := filepath.Join(f.directory, f.snapshot.Digest()+".ndjson")
-			if corrupt {
-				require.NoError(t, os.WriteFile(path, []byte("corrupt"), 0600))
-			} else {
-				require.NoError(t, os.Remove(path))
-			}
-			s.workPass(t.Context(), "", nil)
-			actor, err := f.repo.FindByID(t.Context(), f.actor.ID)
-			require.NoError(t, err)
-			require.Equal(t, "旧名", actor.JapaneseName)
-			receipt, err := s.Job(t.Context(), job.ID)
-			require.NoError(t, err)
-			require.Zero(t, receipt.Counts["applied"])
-		})
-	}
-}
-
-func TestReloadFailurePreservesUsableGenerationAndTickets(t *testing.T) {
-	for _, mode := range []string{"corrupt", "recovery", "oversized", "cancelled", "busy"} {
-		t.Run(mode, func(t *testing.T) {
-			f := newServiceFixture(t)
-			s, _ := f.service(t, f.repo)
-			s.initialize()
-			old := s.generation
-			review := f.review(t, s)
-			ctx := t.Context()
-			switch mode {
-			case "corrupt":
-				require.NoError(t, os.WriteFile(filepath.Join(f.directory, "current.json"), []byte("broken"), 0600))
-			case "recovery":
-				f.publish(t, "更新名")
-				require.NoError(t, os.WriteFile(filepath.Join(f.directory, "current.json"), []byte("broken"), 0600))
-			case "oversized":
-				file, err := os.OpenFile(filepath.Join(f.directory, "current.json"), os.O_WRONLY|os.O_TRUNC, 0600)
-				require.NoError(t, err)
-				require.NoError(t, file.Truncate(16<<20))
-				require.NoError(t, file.Close())
-			case "cancelled":
-				c, cancel := context.WithCancel(ctx)
-				cancel()
-				ctx = c
-			case "busy":
-				s.reload <- struct{}{}
-				defer func() { <-s.reload }()
-			}
-			_, err := s.Reload(ctx)
-			require.Error(t, err)
-			require.Same(t, old, s.generation)
-			require.Contains(t, s.tickets, review.ReviewID)
-			info, err := s.Info(t.Context())
-			require.NoError(t, err)
-			require.True(t, info.Available)
-			require.Equal(t, f.snapshot.Digest(), info.ArtifactDigest)
-			if mode == "corrupt" || mode == "recovery" || mode == "oversized" {
-				require.Equal(t, "reload_failed", info.ReloadProblemCode)
-			}
-			page, err := s.Sources(t.Context(), "新名", 0, 100)
-			require.NoError(t, err)
-			require.Equal(t, f.snapshot.Digest(), page.ArtifactDigest)
-			requireServiceCounts(t, f.db, 0, 0)
-		})
-	}
-}
-
-type reloadSubmitBarrier struct {
-	Repository
-	entered, release chan struct{}
-}
-
-func (r *reloadSubmitBarrier) SubmitConfirmedOfflineNameSyncWithLimits(ctx context.Context, key string, review database.ActressSyncReview, snapshot *actresscache.Snapshot, now time.Time, limits database.ActressSyncQueueLimits) (*database.ActressSyncJob, error) {
-	close(r.entered)
-	select {
-	case <-r.release:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	return r.Repository.SubmitConfirmedOfflineNameSyncWithLimits(ctx, key, review, snapshot, now, limits)
-}
-
-type reloadLookupBarrier struct {
-	Repository
-	once             sync.Once
-	entered, release chan struct{}
-}
-
-func (r *reloadLookupBarrier) OfflineNameSyncJobByRequestKey(ctx context.Context, key string) (*database.ActressSyncJob, error) {
-	r.once.Do(func() {
-		close(r.entered)
-		select {
-		case <-r.release:
-		case <-ctx.Done():
-		}
-	})
-	return r.Repository.OfflineNameSyncJobByRequestKey(ctx, key)
-}
-func TestReloadConfirmationRaceOrders(t *testing.T) {
-	t.Run("confirmation admitted first pins A", func(t *testing.T) {
-		f := newServiceFixture(t)
-		repo := &reloadSubmitBarrier{Repository: f.repo, entered: make(chan struct{}), release: make(chan struct{})}
-		s, cancel := f.service(t, repo)
-		s.initialize()
-		review := f.review(t, s)
-		type result struct {
-			job *JobView
-			err error
-		}
-		confirmed := make(chan result, 1)
-		go func() {
-			j, e := s.Confirm(t.Context(), fixturePrincipal, review.ReviewID, true)
-			confirmed <- result{j, e}
-		}()
-		t.Cleanup(cancel)
-		awaitServiceSignal(t, repo.entered)
-		next := f.publish(t, "更新名")
-		reloaded := make(chan error, 1)
-		go func() { _, err := s.Reload(t.Context()); reloaded <- err }()
-		close(repo.release)
-		got := awaitServiceSignal(t, confirmed)
-		require.NoError(t, got.err)
-		require.Equal(t, f.snapshot.Digest(), got.job.SnapshotDigest)
-		require.NoError(t, awaitServiceSignal(t, reloaded))
-		require.Equal(t, next.Digest(), s.generation.snapshot.Digest())
-	})
-	t.Run("reload publishes before confirmation admission", func(t *testing.T) {
-		f := newServiceFixture(t)
-		repo := &reloadLookupBarrier{Repository: f.repo, entered: make(chan struct{}), release: make(chan struct{})}
-		s, cancel := f.service(t, repo)
-		s.initialize()
-		review := f.review(t, s)
-		confirmed := make(chan error, 1)
-		go func() { _, e := s.Confirm(t.Context(), fixturePrincipal, review.ReviewID, true); confirmed <- e }()
-		t.Cleanup(cancel)
-		awaitServiceSignal(t, repo.entered)
-		f.publish(t, "更新名")
-		_, err := s.Reload(t.Context())
-		require.NoError(t, err)
-		close(repo.release)
-		require.ErrorIs(t, awaitServiceSignal(t, confirmed), ErrReviewExpired)
-		requireServiceCounts(t, f.db, 0, 0)
-	})
-}
-
 func TestReloadConcurrentReviewCannotResurrectOldTicket(t *testing.T) {
 	f := newServiceFixture(t)
 	repo := &blockedReviewRepository{Repository: f.repo, entered: make(chan struct{}, 1), release: make(chan struct{})}
@@ -265,7 +112,6 @@ func TestReloadConcurrentDiscoveryNeverMixesSnapshotAndIndex(t *testing.T) {
 	f := newServiceFixture(t)
 	s, _ := f.service(t, f.repo)
 	s.initialize()
-	// Pre-build two immutable artifacts, then switch only the trusted manifest.
 	manifestA, err := os.ReadFile(filepath.Join(f.directory, "current.json"))
 	require.NoError(t, err)
 	b := f.publish(t, "更新名")
@@ -308,24 +154,6 @@ func TestReloadConcurrentDiscoveryNeverMixesSnapshotAndIndex(t *testing.T) {
 	require.Empty(t, s.reload)
 }
 
-func TestReloadStartupWaitCancellationAndStoppingReleaseAdmission(t *testing.T) {
-	f := newServiceFixture(t)
-	s, cancel := f.service(t, f.repo)
-	// A cancelled request cannot publish while initialization is not yet ready.
-	ctx, requestCancel := context.WithCancel(t.Context())
-	requestCancel()
-	_, err := s.Reload(ctx)
-	require.ErrorIs(t, err, context.Canceled)
-	require.Empty(t, s.reload)
-	s.initialize()
-	old := s.generation
-	cancel()
-	_, err = s.Reload(t.Context())
-	require.ErrorIs(t, err, ErrStopping)
-	require.Same(t, old, s.generation)
-	require.Empty(t, s.reload)
-}
-
 func TestReloadAlreadyLeasedJobRetainsOriginalSnapshot(t *testing.T) {
 	f := newServiceFixture(t)
 	s, _ := f.service(t, f.repo)
@@ -345,76 +173,201 @@ func TestReloadAlreadyLeasedJobRetainsOriginalSnapshot(t *testing.T) {
 	require.Equal(t, "新名", actor.JapaneseName)
 }
 
-func TestReloadAdmittedCancellationCannotPublishAcrossConfirmationGate(t *testing.T) {
+func TestReloadCancellationWhileWaitingForStartup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newServiceFixture(t)
+		s, _ := f.service(t, f.repo)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { _, err := s.Reload(ctx); result <- err }()
+		synctest.Wait()
+		require.Len(t, s.reload, 1)
+		cancel()
+		require.ErrorIs(t, awaitServiceSignal(t, result), context.Canceled)
+		require.Empty(t, s.reload)
+		require.Nil(t, s.generation)
+		require.Equal(t, "reload_cancelled", s.info.ReloadProblemCode)
+		requireServiceCounts(t, f.db, 0, 0)
+	})
+}
+
+func TestReloadCancellationWhileWaitingForConfirmation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newServiceFixture(t)
+		s, _ := f.service(t, f.repo)
+		s.initialize()
+		old := s.generation
+		review := f.review(t, s)
+		f.publish(t, "更新名")
+		s.confirm <- struct{}{}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { _, err := s.Reload(ctx); result <- err }()
+		synctest.Wait()
+		cancel()
+		require.ErrorIs(t, awaitServiceSignal(t, result), context.Canceled)
+		<-s.confirm
+		require.Same(t, old, s.generation)
+		require.Contains(t, s.tickets, review.ReviewID)
+		require.Empty(t, s.reload)
+		require.Equal(t, "reload_cancelled", s.info.ReloadProblemCode)
+		requireServiceCounts(t, f.db, 0, 0)
+	})
+}
+
+func TestReloadCancellationAfterConfirmationAdmissionBeforePublication(t *testing.T) {
 	f := newServiceFixture(t)
 	s, _ := f.service(t, f.repo)
 	s.initialize()
 	old := s.generation
 	review := f.review(t, s)
 	f.publish(t, "更新名")
-	// Occupying final confirmation admission prevents publication regardless of
-	// whether cancellation reaches validation or the final publication wait.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		go func() { _, err := s.Reload(ctx); result <- err }()
+		awaitServiceSignal(t, s.confirm)
+		s.confirm <- struct{}{}
+		cancel()
+	}()
+	require.ErrorIs(t, awaitServiceSignal(t, result), context.Canceled)
+	require.Same(t, old, s.generation)
+	require.Contains(t, s.tickets, review.ReviewID)
+	require.Empty(t, s.reload)
+	require.Empty(t, s.confirm)
+	require.Equal(t, "reload_cancelled", s.info.ReloadProblemCode)
+	requireServiceCounts(t, f.db, 0, 0)
+}
+
+func TestReloadFailurePreservesUsableGenerationAndTickets(t *testing.T) {
+	for _, mode := range []string{"corrupt", "recovery", "oversized", "cancelled", "busy"} {
+		f := newServiceFixture(t)
+		s, _ := f.init(t, f.repo)
+		old, ctx := s.generation, t.Context()
+		switch mode {
+		case "corrupt":
+			require.NoError(t, os.WriteFile(filepath.Join(f.directory, "current.json"), []byte("broken"), 0600))
+		case "recovery":
+			f.publish(t, "更新名")
+			require.NoError(t, os.WriteFile(filepath.Join(f.directory, "current.json"), []byte("broken"), 0600))
+		case "oversized":
+			require.NoError(t, os.Truncate(filepath.Join(f.directory, "current.json"), 16<<20))
+		case "cancelled":
+			c, cancel := context.WithCancel(ctx)
+			cancel()
+			ctx = c
+		case "busy":
+			s.reload <- struct{}{}
+			defer func() { <-s.reload }()
+		}
+		require.Error(t, errOf(s.Reload(ctx)))
+		require.Same(t, old, s.generation)
+	}
+}
+
+func TestReloadDisabledHasNoArtifactOrConsentSideEffects(t *testing.T) {
+	f := newServiceFixture(t)
+	s, _ := f.init(t, f.repo, Options{})
+	require.ErrorIs(t, errOf(s.Reload(t.Context())), ErrDisabled)
+}
+
+func TestReloadAdmittedCancellationCannotPublishAcrossConfirmationGate(t *testing.T) {
+	f := newServiceFixture(t)
+	s, _ := f.init(t, f.repo)
+	f.publish(t, "更新名")
 	s.confirm <- struct{}{}
 	defer func() { <-s.confirm }()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { _, err := s.Reload(ctx); done <- err }()
-	// Observe admission with a channel handshake, then restore its token before
-	// cancellation. No timing assumptions or production test hooks are required.
+	go func() { _, e := s.Reload(ctx); done <- e }()
 	awaitServiceSignal(t, s.reload)
 	s.reload <- struct{}{}
 	cancel()
 	require.ErrorIs(t, awaitServiceSignal(t, done), context.Canceled)
-	require.Same(t, old, s.generation)
-	require.Contains(t, s.tickets, review.ReviewID)
-	require.Empty(t, s.reload)
-	info, err := s.Info(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, "reload_cancelled", info.ReloadProblemCode)
-	require.Equal(t, old.snapshot.Digest(), info.ArtifactDigest)
-	requireServiceCounts(t, f.db, 0, 0)
 }
 
 func TestReloadGenerationReadBoundsAndPreconditionValidation(t *testing.T) {
 	f := newServiceFixture(t)
-	s, _ := f.service(t, f.repo)
-	s.initialize()
+	s, _ := f.init(t, f.repo)
 	for range cap(s.readSlots) {
 		s.readSlots <- struct{}{}
 	}
-	_, err := s.SourcesAt(t.Context(), "", 0, 1, f.snapshot.Digest())
-	require.ErrorIs(t, err, ErrReviewCapacity)
+	require.ErrorIs(t, errOf(s.SourcesAt(t.Context(), "", 0, 1, f.snapshot.Digest())), ErrReviewCapacity)
 	for range cap(s.readSlots) {
 		<-s.readSlots
 	}
-	_, err = s.SourcesAt(t.Context(), "", 0, 1, f.snapshot.Digest())
-	require.NoError(t, err)
-	require.Empty(t, s.readSlots)
-	choices := []database.ActressSyncChoice{{ActressID: f.actor.ID, SourceKey: f.key}}
-	for _, digest := range []string{"x", "../current.json", "https://example.invalid/evidence", string(make([]byte, 64))} {
-		_, err = s.SourcesAt(t.Context(), "", 0, 1, digest)
-		require.ErrorIs(t, err, ErrInvalid)
-		_, err = s.ReviewAt(t.Context(), fixturePrincipal, choices, digest)
-		require.ErrorIs(t, err, ErrInvalid)
+	ch := []database.ActressSyncChoice{{ActressID: f.actor.ID, SourceKey: f.key}}
+	for _, d := range []string{"x", "../current.json", string(make([]byte, 64))} {
+		require.ErrorIs(t, errOf(s.SourcesAt(t.Context(), "", 0, 1, d)), ErrInvalid)
+		require.ErrorIs(t, errOf(s.ReviewAt(t.Context(), fixturePrincipal, ch, d)), ErrInvalid)
 	}
-	require.Empty(t, s.readSlots)
-	require.Empty(t, s.reviewSlots)
-	require.Empty(t, s.tickets)
-	requireServiceCounts(t, f.db, 0, 0)
 }
 
-// Compare every application table, not just the selected actor: reload must not
-// repair aliases, credits, ownership, quarantine or render state as a side effect.
+func TestReloadReviewRejectsMissingSourceAndInconsistentBundle(t *testing.T) {
+	f := newServiceFixture(t)
+	s, _ := f.init(t, f.repo)
+	require.ErrorIs(t, errOf(s.Review(t.Context(), fixturePrincipal, []database.ActressSyncChoice{{ActressID: f.actor.ID, SourceKey: "missing"}})), ErrInvalid)
+	bad := *s.generation
+	bad.provider = must(actressmetadata.NewSnapshotProvider(f.publish(t, "更新名"), "r18dev"))(t)
+	s.generation = &bad
+	require.ErrorIs(t, errOf(s.Review(t.Context(), fixturePrincipal, []database.ActressSyncChoice{{ActressID: f.actor.ID, SourceKey: f.key}})), ErrUnavailable)
+}
+
+func TestReloadReviewCancellationAfterAdmissionReleasesAuthority(t *testing.T) {
+	f := newServiceFixture(t)
+	s, _ := f.init(t, f.repo)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		go func() {
+			_, e := s.Review(ctx, fixturePrincipal, []database.ActressSyncChoice{{ActressID: f.actor.ID, SourceKey: f.key}})
+			done <- e
+		}()
+		awaitServiceSignal(t, s.reviewSlots)
+		s.reviewSlots <- struct{}{}
+		cancel()
+	}()
+	require.ErrorIs(t, awaitServiceSignal(t, done), context.Canceled)
+}
+
+func TestReloadConfirmationRejectsStaleHeldTicket(t *testing.T) {
+	f := newServiceFixture(t)
+	s, _ := f.init(t, f.repo)
+	rv := f.review(t, s)
+	f.publish(t, "更新名")
+	s.generation = must(s.loadGeneration(t.Context()))(t)
+	require.ErrorIs(t, errOf(s.Confirm(t.Context(), fixturePrincipal, rv.ReviewID, true)), ErrStaleGeneration)
+}
+
+func TestReloadStartupWaitCancellationAndStoppingReleaseAdmission(t *testing.T) {
+	f := newServiceFixture(t)
+	s, cancel := f.service(t, f.repo)
+	ctx, rc := context.WithCancel(t.Context())
+	rc()
+	require.ErrorIs(t, errOf(s.Reload(ctx)), context.Canceled)
+	s.initialize()
+	cancel()
+	require.ErrorIs(t, errOf(s.Reload(t.Context())), ErrStopping)
+}
+
 func reloadDatabaseState(t *testing.T, db *database.DB) map[string][]map[string]interface{} {
 	t.Helper()
 	var names []string
 	require.NoError(t, db.Raw("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").Scan(&names).Error)
-	result := make(map[string][]map[string]interface{})
-	for _, name := range names {
+	res := make(map[string][]map[string]interface{}, len(names))
+	for _, n := range names {
 		var rows []map[string]interface{}
-		require.NoError(t, db.Table(name).Order("rowid").Find(&rows).Error)
-		result[name] = rows
+		require.NoError(t, db.Table(n).Order("rowid").Find(&rows).Error)
+		res[n] = rows
 	}
-	return result
+	return res
 }

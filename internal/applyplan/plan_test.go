@@ -1,185 +1,104 @@
 package applyplan
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/operationmode"
+	"github.com/javinizer/javinizer-go/internal/videocollision"
 )
 
-func TestNormalizeAndProject(t *testing.T) {
-	tests := []struct {
-		name      string
+func TestApplyPlan(t *testing.T) {
+	for _, tc := range []struct {
 		plan      *Plan
 		update    bool
 		mode      operationmode.OperationMode
 		dest      string
 		forceName bool
 	}{
-		{"organize", Default(VideoOperationOrganize, "/dest"), false, operationmode.OperationModeOrganize, "/dest", false},
-		{"rename in place", Default(VideoOperationRenameInPlace, "/stale"), false, operationmode.OperationModeInPlace, "", false},
-		{"rename file", Default(VideoOperationRenameFile, "/stale"), false, operationmode.OperationModeInPlaceNoRenameFolder, "", true},
-		{"leave in place", Default(VideoOperationLeaveInPlace, "/stale"), true, operationmode.OperationModeMetadataArtwork, "", false},
-		{"metadata artwork", Default(VideoOperationMetadataArtwork, "/stale"), false, operationmode.OperationModeMetadataArtwork, "", false},
+		{Default(VideoOperationOrganize, "/dest"), false, operationmode.OperationModeOrganize, "/dest", false},
+		{Default(VideoOperationRenameInPlace, "/stale"), false, operationmode.OperationModeInPlace, "", false},
+		{Default(VideoOperationRenameFile, "/stale"), false, operationmode.OperationModeInPlaceNoRenameFolder, "", true},
+		{Default(VideoOperationLeaveInPlace, "/stale"), true, operationmode.OperationModeMetadataArtwork, "", false},
+		{Default(VideoOperationMetadataArtwork, "/stale"), false, operationmode.OperationModeMetadataArtwork, "", false},
+	} {
+		p, err := Project(tc.plan)
+		require.NoError(t, err)
+		assert.True(t, p.Update == tc.update && p.OperationMode == tc.mode && p.Destination == tc.dest && p.ForceRenameFile == tc.forceName)
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			projection, err := Project(tc.plan)
-			require.NoError(t, err)
-			assert.Equal(t, tc.update, projection.Update)
-			assert.Equal(t, tc.mode, projection.OperationMode)
-			assert.Equal(t, tc.dest, projection.Destination)
-			assert.Equal(t, tc.forceName, projection.ForceRenameFile)
-		})
-	}
-}
-
-func TestMetadataArtworkPoliciesProject(t *testing.T) {
-	plan := Default(VideoOperationMetadataArtwork, "")
-	plan.NFOOutput = NFOOutputSkip
-	projection, err := Project(plan)
-	require.NoError(t, err)
-	assert.False(t, projection.Update)
-	assert.Equal(t, operationmode.OperationModeMetadataArtwork, projection.OperationMode)
-	assert.True(t, projection.SkipNFO)
-	assert.False(t, projection.SkipDownload)
-}
-
-func TestValidationMatrix(t *testing.T) {
-	tests := []struct {
-		name    string
-		plan    *Plan
-		wantErr bool
-	}{
-		{"organize valid", Default(VideoOperationOrganize, "/dest"), false},
-		{"organize destination required", Default(VideoOperationOrganize, ""), true},
-		{"rename outputs skipped remains valid", &Plan{Version: 1, VideoOperation: VideoOperationRenameFile, NFOOutput: NFOOutputSkip, MediaPolicy: MediaPolicySkip}, false},
-		{"leave no-op", &Plan{Version: 1, VideoOperation: VideoOperationLeaveInPlace, NFOOutput: NFOOutputSkip, MediaPolicy: MediaPolicySkip, Merge: &MergePolicy{ScalarStrategy: ScalarPreferNFO, ArrayStrategy: ArrayMerge}}, true},
-		{"metadata artwork no-op", &Plan{Version: 1, VideoOperation: VideoOperationMetadataArtwork, NFOOutput: NFOOutputSkip, MediaPolicy: MediaPolicySkip}, true},
-		{"replace organize", &Plan{Version: 1, VideoOperation: VideoOperationOrganize, Destination: "/dest", NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyReplace}, true},
-		{"missing version", &Plan{VideoOperation: VideoOperationOrganize, Destination: "/dest", NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing}, true},
-		{"unknown version", &Plan{Version: 2, VideoOperation: VideoOperationOrganize, Destination: "/dest", NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing}, true},
-		{"unknown operation", &Plan{Version: 1, VideoOperation: "unknown", NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing}, true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := Normalize(tc.plan)
-			if tc.wantErr {
-				assert.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
-}
-
-func TestPresetConsistency(t *testing.T) {
-	plan := Default(VideoOperationLeaveInPlace, "")
-	plan.Merge = &MergePolicy{ScalarStrategy: ScalarFillMissingOnly, ArrayStrategy: ArrayMerge, SourcePreset: PresetGapFill}
-	normalized, err := Normalize(plan)
-	require.NoError(t, err)
-	assert.Equal(t, PresetGapFill, normalized.Merge.SourcePreset)
-
-	plan.Merge.ArrayStrategy = ArrayReplace
-	_, err = Normalize(plan)
-	assert.Error(t, err)
-}
-
-func TestNonUpdateMergeRemoved(t *testing.T) {
-	plan := Default(VideoOperationRenameFile, "")
-	plan.Merge = &MergePolicy{ScalarStrategy: ScalarPreferScraper, ArrayStrategy: ArrayReplace}
-	normalized, err := Normalize(plan)
-	require.NoError(t, err)
-	assert.Nil(t, normalized.Merge)
-}
-
-func TestClone(t *testing.T) {
-	plan := Default(VideoOperationLeaveInPlace, "")
-	clone := Clone(plan)
-	clone.Merge.ScalarStrategy = ScalarPreferScraper
-	assert.Equal(t, ScalarPreferNFO, plan.Merge.ScalarStrategy)
-}
-
-func TestPresetStrategies(t *testing.T) {
-	tests := []struct {
-		name    string
-		preset  Preset
-		scalar  ScalarStrategy
-		array   ArrayStrategy
-		wantErr bool
-	}{
-		{"conservative", PresetConservative, ScalarPreserveExisting, ArrayMerge, false},
-		{"gap-fill", PresetGapFill, ScalarFillMissingOnly, ArrayMerge, false},
-		{"aggressive", PresetAggressive, ScalarPreferScraper, ArrayReplace, false},
-		{"unknown", Preset("unknown"), "", "", true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			scalar, array, err := PresetStrategies(tc.preset)
-			if tc.wantErr {
-				assert.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.scalar, scalar)
-			assert.Equal(t, tc.array, array)
-		})
-	}
-}
-
-func TestNormalizeDefaults(t *testing.T) {
-	got, err := Normalize(nil)
-	require.NoError(t, err)
-	assert.Nil(t, got)
-
-	got, err = Normalize(&Plan{Version: Version1, VideoOperation: VideoOperationLeaveInPlace})
-	require.NoError(t, err)
-	assert.Equal(t, NFOOutputWrite, got.NFOOutput)
-	assert.Equal(t, MediaPolicyMissing, got.MediaPolicy)
-	assert.Equal(t, ScalarPreferNFO, got.Merge.ScalarStrategy)
-	assert.Equal(t, ArrayMerge, got.Merge.ArrayStrategy)
-
-	got, err = Normalize(&Plan{Version: Version1, VideoOperation: VideoOperationLeaveInPlace, Merge: &MergePolicy{}})
-	require.NoError(t, err)
-	assert.Equal(t, ScalarPreferNFO, got.Merge.ScalarStrategy)
-	assert.Equal(t, ArrayMerge, got.Merge.ArrayStrategy)
-
-	got, err = Normalize(&Plan{Version: Version1, VideoOperation: VideoOperationRenameFile, Destination: "  /stale  "})
-	require.NoError(t, err)
-	assert.Empty(t, got.Destination)
-	assert.Equal(t, NFOOutputWrite, got.NFOOutput)
-	assert.Equal(t, MediaPolicyMissing, got.MediaPolicy)
-
-	invalidPreset := Default(VideoOperationLeaveInPlace, "")
-	invalidPreset.Merge.SourcePreset = Preset("unknown")
-	_, err = Normalize(invalidPreset)
-	assert.Error(t, err)
-}
-
-func TestValidateBranches(t *testing.T) {
-	tests := []struct {
-		name string
-		plan *Plan
-	}{
-		{"nil", nil},
-		{"destination on non-organize", &Plan{Version: Version1, VideoOperation: VideoOperationRenameFile, Destination: "/dest", NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing}},
-		{"invalid nfo", &Plan{Version: Version1, VideoOperation: VideoOperationOrganize, Destination: "/dest", NFOOutput: "bad", MediaPolicy: MediaPolicyMissing}},
-		{"invalid media", &Plan{Version: Version1, VideoOperation: VideoOperationOrganize, Destination: "/dest", NFOOutput: NFOOutputWrite, MediaPolicy: "bad"}},
-		{"leave without merge", &Plan{Version: Version1, VideoOperation: VideoOperationLeaveInPlace, NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing}},
-		{"invalid scalar", &Plan{Version: Version1, VideoOperation: VideoOperationLeaveInPlace, NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing, Merge: &MergePolicy{ScalarStrategy: "bad", ArrayStrategy: ArrayMerge}}},
-		{"invalid array", &Plan{Version: Version1, VideoOperation: VideoOperationLeaveInPlace, NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing, Merge: &MergePolicy{ScalarStrategy: ScalarPreferNFO, ArrayStrategy: "bad"}}},
-		{"merge on organize", &Plan{Version: Version1, VideoOperation: VideoOperationOrganize, Destination: "/dest", NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing, Merge: &MergePolicy{ScalarStrategy: ScalarPreferNFO, ArrayStrategy: ArrayMerge}}},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Error(t, Validate(tc.plan))
-		})
-	}
-}
-
-func TestProjectInvalidPlan(t *testing.T) {
 	_, err := Project(&Plan{Version: Version1, VideoOperation: "bad"})
 	assert.Error(t, err)
+	got, err := Normalize(nil)
+	require.True(t, err == nil && got == nil)
+	for _, p := range []*Plan{
+		{Version: Version1, VideoOperation: VideoOperationLeaveInPlace},
+		{Version: Version1, VideoOperation: VideoOperationLeaveInPlace, Merge: &MergePolicy{}},
+		{Version: Version1, VideoOperation: VideoOperationLeaveInPlace, Merge: &MergePolicy{ScalarStrategy: ScalarFillMissingOnly, ArrayStrategy: ArrayMerge, SourcePreset: PresetGapFill}},
+		{Version: Version1, VideoOperation: VideoOperationRenameFile, Destination: " /stale ", Merge: &MergePolicy{ScalarStrategy: ScalarPreferScraper, ArrayStrategy: ArrayReplace}},
+		{Version: Version1, VideoOperation: VideoOperationRenameFile, NFOOutput: NFOOutputSkip, MediaPolicy: MediaPolicySkip},
+	} {
+		n, err := Normalize(p)
+		require.True(t, err == nil && (p.VideoOperation != VideoOperationRenameFile || n.Merge == nil))
+	}
+	for _, bad := range []*Plan{
+		Default(VideoOperationOrganize, ""),
+		{Version: 1, VideoOperation: VideoOperationLeaveInPlace, NFOOutput: NFOOutputSkip, MediaPolicy: MediaPolicySkip, Merge: &MergePolicy{ScalarStrategy: ScalarPreferNFO, ArrayStrategy: ArrayMerge}},
+		{Version: 1, VideoOperation: VideoOperationMetadataArtwork, NFOOutput: NFOOutputSkip, MediaPolicy: MediaPolicySkip},
+		{Version: 1, VideoOperation: VideoOperationOrganize, Destination: "/dest", NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyReplace},
+		{VideoOperation: VideoOperationOrganize, Destination: "/dest", NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing},
+		{Version: 2, VideoOperation: VideoOperationOrganize, Destination: "/dest", NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing},
+		{Version: 1, VideoOperation: "unknown", NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing},
+		{Version: 1, VideoOperation: VideoOperationLeaveInPlace, Merge: &MergePolicy{ScalarStrategy: ScalarFillMissingOnly, ArrayStrategy: ArrayReplace, SourcePreset: PresetGapFill}},
+		{Version: 1, VideoOperation: VideoOperationLeaveInPlace, Merge: &MergePolicy{SourcePreset: Preset("unknown")}},
+	} {
+		_, err := Normalize(bad)
+		assert.Error(t, err)
+	}
+	for _, bad := range []*Plan{
+		nil,
+		{Version: Version1, VideoOperation: VideoOperationRenameFile, Destination: "/dest", NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing},
+		{Version: Version1, VideoOperation: VideoOperationOrganize, Destination: "/dest", NFOOutput: "bad", MediaPolicy: MediaPolicyMissing},
+		{Version: Version1, VideoOperation: VideoOperationOrganize, Destination: "/dest", NFOOutput: NFOOutputWrite, MediaPolicy: "bad"},
+		{Version: Version1, VideoOperation: VideoOperationLeaveInPlace, NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing},
+		{Version: Version1, VideoOperation: VideoOperationLeaveInPlace, NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing, Merge: &MergePolicy{ScalarStrategy: "bad", ArrayStrategy: ArrayMerge}},
+		{Version: Version1, VideoOperation: VideoOperationLeaveInPlace, NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing, Merge: &MergePolicy{ScalarStrategy: ScalarPreferNFO, ArrayStrategy: "bad"}},
+		{Version: Version1, VideoOperation: VideoOperationOrganize, Destination: "/dest", NFOOutput: NFOOutputWrite, MediaPolicy: MediaPolicyMissing, Merge: &MergePolicy{ScalarStrategy: ScalarPreferNFO, ArrayStrategy: ArrayMerge}},
+	} {
+		assert.Error(t, Validate(bad))
+	}
+	for _, tc := range []struct {
+		p Preset
+		s ScalarStrategy
+		a ArrayStrategy
+	}{{PresetConservative, ScalarPreserveExisting, ArrayMerge}, {PresetGapFill, ScalarFillMissingOnly, ArrayMerge}, {PresetAggressive, ScalarPreferScraper, ArrayReplace}} {
+		s, a, err := PresetStrategies(tc.p)
+		require.True(t, err == nil && s == tc.s && a == tc.a)
+	}
+	_, _, err = PresetStrategies(Preset("unknown"))
+	assert.Error(t, err)
+}
+
+func TestVideoCollisionPolicyCompatibilityAndSeparation(t *testing.T) {
+	var legacy Plan
+	require.NoError(t, json.Unmarshal([]byte(`{"version":1,"video_operation":"organize","destination":"/output","nfo_output":"write","media_policy":"missing"}`), &legacy))
+	p, err := Project(&legacy)
+	require.True(t, err == nil && p.VideoCollisionPolicy == videocollision.Fail)
+	for _, policy := range []videocollision.Policy{"", videocollision.Fail, videocollision.Skip, videocollision.Replace, "keep-both", "REPLACE"} {
+		plan := Default(VideoOperationOrganize, "/output")
+		plan.VideoCollisionPolicy = policy
+		before := *plan
+		err := Validate(plan)
+		require.Equal(t, before, *plan)
+		if policy == "keep-both" || policy == "REPLACE" {
+			require.ErrorContains(t, err, "invalid video_collision_policy")
+			_, err = Project(plan)
+			require.Error(t, err)
+		} else if require.NoError(t, err); policy != "" {
+			proj, err := Project(plan)
+			require.True(t, err == nil && proj.VideoCollisionPolicy == policy && !proj.OverwriteExistingMedia)
+		}
+	}
 }

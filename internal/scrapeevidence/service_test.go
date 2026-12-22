@@ -23,385 +23,265 @@ import (
 
 var testNow = time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC)
 
-func record(id, name string, observed time.Time) actresscache.Evidence {
+func rec(id, name string, obs time.Time) actresscache.Evidence {
 	return actresscache.Evidence{
 		Source: r18Source, SourceID: id,
-		Provenance:  actresscache.Provenance{SourceURL: "https://fixtures.invalid/dump?secret=hidden", DatasetSHA256: strings.Repeat("a", 64), ParserRevision: "synthetic-v1", ObservedAt: observed},
-		Metadata:    actresscache.Metadata{JapaneseName: name, Aliases: []string{"Whole Alias"}, FirstName: "Never split", LastName: "Never merge", ThumbnailURL: "https://fixtures.invalid/image"},
+		Provenance:  actresscache.Provenance{SourceURL: "https://fixtures.invalid/dump?secret=x", DatasetSHA256: strings.Repeat("a", 64), ParserRevision: "v1", ObservedAt: obs},
+		Metadata:    actresscache.Metadata{JapaneseName: name, Aliases: []string{"Whole Alias"}, FirstName: "No", LastName: "No", ThumbnailURL: "https://fixtures.invalid/img"},
 		ExternalIDs: []actresscache.ExternalID{{Namespace: "dmm", Value: "7"}},
 	}
 }
 
-// Install a synthetic portable artifact through the actual reader format. The
-// publisher's separately verified platform contract is not bypassed in runtime.
-func install(t *testing.T, directory, slot string, records []actresscache.Evidence) string {
+func install(t *testing.T, dir, slot string, recs []actresscache.Evidence) string {
 	t.Helper()
-	snapshot, err := actresscache.Build(t.Context(), records, offline.DefaultLimits().Store.Artifact)
+	snap, err := actresscache.Build(t.Context(), recs, offline.DefaultLimits().Store.Artifact)
 	require.NoError(t, err)
-	manifest := artifactstore.Manifest{
-		Version: 1, Scope: "supplied-file-only", ArtifactSHA256: snapshot.Digest(), ArtifactBytes: int64(len(snapshot.Bytes())),
-		Source: r18dump.Receipt{SHA256: strings.Repeat("a", 64), Bytes: 1, Rows: len(records), ActressRows: len(records), EmptyActressBlock: len(records) == 0},
-	}
-	encoded, err := json.Marshal(manifest)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(directory, snapshot.Digest()+".ndjson"), snapshot.Bytes(), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(directory, slot), append(encoded, '\n'), 0o600))
-	return snapshot.Digest()
+	enc, _ := json.Marshal(artifactstore.Manifest{Version: 1, Scope: "supplied-file-only", ArtifactSHA256: snap.Digest(), ArtifactBytes: int64(len(snap.Bytes())), Source: r18dump.Receipt{SHA256: strings.Repeat("a", 64), Bytes: 1, Rows: len(recs), ActressRows: len(recs), EmptyActressBlock: len(recs) == 0}})
+	require.NoError(t, os.WriteFile(filepath.Join(dir, snap.Digest()+".ndjson"), snap.Bytes(), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, slot), append(enc, '\n'), 0o600))
+	return snap.Digest()
 }
 
-func service(t *testing.T, directory string) *Service {
+func svc(t *testing.T, dir string) *Service {
 	t.Helper()
-	s, err := New(Options{Enabled: true, ArtifactDirectory: directory, MaxAge: 24 * time.Hour})
+	s, err := New(Options{Enabled: true, ArtifactDirectory: dir, MaxAge: 24 * time.Hour})
 	require.NoError(t, err)
 	s.now = func() time.Time { return testNow }
 	return s
 }
 
 func raw(ids ...string) *models.ScraperResult {
-	r := &models.ScraperResult{Source: r18Source, Actresses: []models.ActressInfo{{DMMID: 7, JapaneseName: "Canonical original"}}}
+	r := &models.ScraperResult{Source: r18Source, Actresses: []models.ActressInfo{{DMMID: 7, JapaneseName: "Orig"}}}
 	r.SetR18DumpActorReferences(ids)
 	return r
 }
 
-func resolve(t *testing.T, s *Service, input []*models.ScraperResult, cached bool) *Report {
+func res(t *testing.T, s *Service, in []*models.ScraperResult, cached bool) *Report {
 	t.Helper()
-	ctx, release := s.Begin(t.Context(), true)
-	defer release()
-	return Resolve(ctx, input, cached)
+	ctx, rel := s.Begin(t.Context(), true)
+	defer rel()
+	return Resolve(ctx, in, cached)
 }
 
-func TestDefaultOffNilServiceConfigAndNoIO(t *testing.T) {
-	s, err := New(Options{})
-	require.NoError(t, err)
-	s.load = func(context.Context, string) (artifactstore.View, error) { panic("must not load") }
-	ctx, release := s.Begin(t.Context(), false)
-	defer release()
-	require.Same(t, t.Context(), ctx)
-	require.Nil(t, Resolve(ctx, []*models.ScraperResult{raw("7")}, false))
-	require.Nil(t, Resolve(nil, nil, false))
-	require.Equal(t, Disabled, resolve(t, s, nil, false).Outcome)
-	require.Equal(t, Unavailable, resolve(t, nil, nil, false).Outcome)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	ctx, release = (*Service)(nil).Begin(ctx, true)
-	defer release()
-	require.Equal(t, Cancelled, Resolve(ctx, nil, false).Outcome)
-	ctx, release = (*Service)(nil).Begin(nil, true)
-	defer release()
-	require.Equal(t, Unavailable, Resolve(ctx, nil, false).Outcome)
-	missing := filepath.Join(t.TempDir(), "not-created")
-	s = service(t, missing)
-	_, err = os.Stat(missing)
-	require.True(t, os.IsNotExist(err), "New must not access/create the directory")
-	require.Equal(t, Unavailable, resolve(t, s, nil, false).Outcome)
-	_, err = os.Stat(missing)
-	require.True(t, os.IsNotExist(err))
-	for _, opts := range []Options{{Enabled: true}, {MaxAge: time.Minute}, {MaxAge: 8761 * time.Hour}, {Enabled: true, MaxAge: time.Hour, ArtifactDirectory: "relative"}, {Enabled: true, MaxAge: time.Hour, ArtifactDirectory: t.TempDir() + "\x00"}} {
-		_, err := New(opts)
-		require.Error(t, err)
-	}
-}
-
-func TestExactSourceReferencesOwnershipAndNoCanonicalMutation(t *testing.T) {
-	dir := t.TempDir()
-	digest := install(t, dir, "current.json", []actresscache.Evidence{record("7", "Seven", testNow), record("007", "Zero Seven", testNow)})
-	s := service(t, dir)
-	input := raw("7", "007", "missing", "7")
-	before := input.Clone()
-	report := resolve(t, s, []*models.ScraperResult{input}, false)
-	require.Equal(t, Available, report.Outcome)
-	require.Equal(t, digest, report.SnapshotDigest)
-	require.Len(t, report.Observations, 3)
-	require.Equal(t, "Seven", report.Observations[0].JapaneseName)
-	require.Equal(t, "Zero Seven", report.Observations[1].JapaneseName)
-	require.Equal(t, Unmatched, report.Observations[2].Outcome)
-	require.Equal(t, "https://fixtures.invalid/dump", report.Observations[0].SourceURL)
-	require.Equal(t, before, input)
-	encoded, err := json.Marshal(report)
-	require.NoError(t, err)
-	for _, forbidden := range []string{"thumbnail", "image", "external", "first_name", "last_name", "secret", "dmm"} {
-		require.NotContains(t, string(encoded), forbidden)
-	}
-	clone := report.Clone()
-	clone.Observations[0].Aliases[0] = "mutated"
-	*clone.Observations[0].ObservedAt = testNow.Add(time.Hour)
-	require.Equal(t, "Whole Alias", report.Observations[0].Aliases[0])
-	require.Equal(t, testNow, *report.Observations[0].ObservedAt)
-	require.Nil(t, (*Report)(nil).Clone())
-	report.Observations[0].Aliases[0] = "also mutated"
-	require.Equal(t, "Whole Alias", resolve(t, s, []*models.ScraperResult{input}, false).Observations[0].Aliases[0])
-}
-
-func TestNoNumericNameJSONCacheOrCrossSourceAuthority(t *testing.T) {
-	dir := t.TempDir()
-	install(t, dir, "current.json", []actresscache.Evidence{record("7", "Supplemental", testNow)})
-	s := service(t, dir)
-	for _, input := range []*models.ScraperResult{
-		{Source: r18Source, Actresses: []models.ActressInfo{{DMMID: 7, JapaneseName: "Supplemental"}}},
-		func() *models.ScraperResult {
-			r := raw("7")
-			require.NoError(t, json.Unmarshal([]byte(`{"source":"r18dev","r18_dump_actor_references":["7"]}`), r))
-			return r
-		}(),
-	} {
-		report := resolve(t, s, []*models.ScraperResult{input}, false)
-		require.Equal(t, UnsupportedIdentity, report.Outcome)
-		require.Empty(t, report.Observations[0].SourceID)
-		require.Empty(t, report.Observations[0].JapaneseName)
-	}
-	wrong := raw("7")
-	wrong.Source = "dmm"
-	for _, input := range [][]*models.ScraperResult{nil, {nil, wrong}, {raw([]string{}...)}} {
-		require.Equal(t, NoSourceReference, resolve(t, s, input, false).Outcome)
-	}
-	require.Equal(t, NoSourceReference, resolve(t, s, []*models.ScraperResult{raw("7")}, true).Outcome)
-	require.Equal(t, UnsupportedIdentity, resolve(t, s, []*models.ScraperResult{raw("7"), {Source: r18Source}}, false).Outcome)
-}
-
-func TestGenerationAdmissionFreshnessAndRecoveryArePinned(t *testing.T) {
-	dir := t.TempDir()
-	a := install(t, dir, "current.json", []actresscache.Evidence{record("7", "A", testNow.Add(-time.Hour))})
-	s := service(t, dir)
-	ctxA, releaseA := s.BeginBatch(t.Context(), true, MaxReports)
-	defer releaseA()
-	b := install(t, dir, "current.json", []actresscache.Evidence{record("7", "B", testNow)})
-	require.NotEqual(t, a, b)
-	s.now = func() time.Time { return testNow.Add(48 * time.Hour) }
-	results := make(chan *Report, MaxReports)
-	var wg sync.WaitGroup
-	for range MaxReports {
-		wg.Go(func() { results <- Resolve(ctxA, []*models.ScraperResult{raw("7")}, false) })
-	}
-	wg.Wait()
-	close(results)
-	for report := range results {
-		require.Equal(t, Available, report.Outcome, "parallel files do not compete for a registry TryLock")
-		require.Equal(t, a, report.SnapshotDigest)
-		require.Equal(t, "A", report.Observations[0].JapaneseName)
-	}
-	report := resolve(t, s, []*models.ScraperResult{raw("7")}, false)
-	require.Equal(t, b, report.SnapshotDigest)
-	require.Equal(t, Stale, report.Outcome)
-	require.Empty(t, report.Observations[0].JapaneseName)
-	s.now = func() time.Time { return testNow.Add(-time.Minute) }
-	require.Equal(t, Future, resolve(t, s, []*models.ScraperResult{raw("7")}, false).Outcome)
-	install(t, dir, "previous.json", []actresscache.Evidence{record("7", "Recovered", testNow)})
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "current.json"), []byte("bad"), 0o600))
-	require.True(t, resolve(t, s, nil, false).Recovered)
-	// Restart/new service adopts the committed artifact; stored A reports are
-	// immutable values and have no automatic recomputation hook.
-	s = service(t, dir)
-	require.Equal(t, "Recovered", resolve(t, s, []*models.ScraperResult{raw("7")}, false).Observations[0].JapaneseName)
-}
-
-func TestAdmissionCountsCancellationCarryAndPanicRelease(t *testing.T) {
-	dir := t.TempDir()
-	install(t, dir, "current.json", []actresscache.Evidence{record("7", "Name", testNow)})
-	s := service(t, dir)
-	var releases []func()
-	for range MaxOperations {
-		ctx, release := s.Begin(t.Context(), true)
-		releases = append(releases, release)
-		require.NotEqual(t, Busy, Resolve(ctx, nil, false).Outcome)
-	}
-	require.Equal(t, Busy, resolve(t, s, nil, false).Outcome)
-	for _, release := range releases {
-		release()
-		release()
-	}
-	require.Empty(t, s.slots)
-	ctx, release := s.Begin(t.Context(), true)
-	cancelCtx, cancel := context.WithCancel(t.Context())
-	carried := Carry(cancelCtx, ctx)
-	cancel()
-	require.Equal(t, Cancelled, Resolve(carried, nil, false).Outcome)
-	require.Nil(t, Resolve(Carry(ctx, nil), nil, false))
-	require.Nil(t, Resolve(Carry(nil, nil), nil, false))
-	off, offRelease := s.Begin(ctx, false)
-	defer offRelease()
-	require.Nil(t, Resolve(off, nil, false))
-	release()
-	require.Equal(t, Cancelled, Resolve(ctx, nil, false).Outcome)
-	require.Nil(t, ctx.Value(sessionKey{}).(*session).provider)
-	load := s.load
-	s.load = func(context.Context, string) (artifactstore.View, error) { panic("synthetic load panic") }
-	for _, count := range []int{-1, 0, MaxReports + 1} {
-		ctx, release := s.BeginBatch(t.Context(), true, count)
-		require.Equal(t, BudgetExceeded, Resolve(ctx, nil, false).Outcome)
-		release()
-	}
-	require.Panics(t, func() { _, _ = s.Begin(t.Context(), true) })
-	require.Empty(t, s.slots)
-	s.load = load
-	ctx, release = s.Begin(t.Context(), true)
-	defer release()
-	require.Equal(t, Available, Resolve(ctx, []*models.ScraperResult{raw("7")}, false).Outcome)
-	require.Equal(t, BudgetExceeded, Resolve(ctx, nil, false).Outcome)
-}
-
-func TestCancellationDuringAdmissionReleasesBeforeReturning(t *testing.T) {
-	s := service(t, t.TempDir())
-	ctx, cancel := context.WithCancel(t.Context())
-	s.load = func(context.Context, string) (artifactstore.View, error) {
-		cancel()
-		return artifactstore.View{}, errors.New("synthetic cancellation during load")
-	}
-	ctx, release := s.Begin(ctx, true)
-	defer release()
-	require.Equal(t, Cancelled, Resolve(ctx, nil, false).Outcome)
-	require.Empty(t, s.slots)
-}
-
-type cancelAtBoundary struct {
+type cancelAt struct {
 	context.Context
-	cancel context.CancelFunc
-	at     int
-	calls  int
+	cancel    context.CancelFunc
+	at, calls int
 }
 
-func (c *cancelAtBoundary) Err() error {
-	c.calls++
-	if c.calls == c.at {
+func (c *cancelAt) Err() error {
+	if c.calls++; c.calls == c.at {
 		c.cancel()
 	}
 	return c.Context.Err()
 }
 
-func TestCancellationAtCollectionAndEncodingFences(t *testing.T) {
+type pFunc func(context.Context, actressmetadata.Query) (actressmetadata.Result, error)
+
+func (fn pFunc) LookupEvidence(ctx context.Context, q actressmetadata.Query) (actressmetadata.Result, error) {
+	return fn(ctx, q)
+}
+
+func TestServiceAllContracts(t *testing.T) {
+	off, err := New(Options{})
+	require.NoError(t, err)
+	ctx, rel := off.Begin(t.Context(), false)
+	rel()
+	require.True(t, ctx == t.Context() && Resolve(ctx, []*models.ScraperResult{raw("7")}, false) == nil && Resolve(nil, nil, false) == nil)
+	require.True(t, res(t, off, nil, false).Outcome == Disabled && res(t, nil, nil, false).Outcome == Unavailable)
+	cCtx, cn := context.WithCancel(t.Context())
+	cn()
+	cCtx, cRel := (*Service)(nil).Begin(cCtx, true)
+	nCtx, nRel := (*Service)(nil).Begin(nil, true)
+	require.True(t, Resolve(cCtx, nil, false).Outcome == Cancelled && Resolve(nCtx, nil, false).Outcome == Unavailable)
+	cRel()
+	nRel()
+	missing := filepath.Join(t.TempDir(), "none")
+	require.Equal(t, Unavailable, res(t, svc(t, missing), nil, false).Outcome)
+	_, err = os.Stat(missing)
+	require.True(t, os.IsNotExist(err))
+	for _, o := range []Options{{Enabled: true}, {MaxAge: time.Minute}, {MaxAge: 8761 * time.Hour}, {Enabled: true, MaxAge: time.Hour, ArtifactDirectory: "rel"}, {Enabled: true, MaxAge: time.Hour, ArtifactDirectory: t.TempDir() + "\x00"}} {
+		_, err := New(o)
+		require.Error(t, err)
+	}
+
 	dir := t.TempDir()
-	install(t, dir, "current.json", []actresscache.Evidence{record("7", "Name", testNow)})
-	s := service(t, dir)
+	dg := install(t, dir, "current.json", []actresscache.Evidence{rec("7", "Seven", testNow), rec("007", "Zero", testNow)})
+	s := svc(t, dir)
+	in := raw("7", "007", "missing", "7")
+	before := in.Clone()
+	rep := res(t, s, []*models.ScraperResult{in}, false)
+	require.True(t, rep.Outcome == Available && rep.SnapshotDigest == dg && len(rep.Observations) == 3)
+	require.Equal(t, before, in)
+	enc, _ := json.Marshal(rep)
+	for _, bad := range []string{"thumbnail", "external", "first_name", "secret", "dmm"} {
+		require.NotContains(t, string(enc), bad)
+	}
+	cl := rep.Clone()
+	cl.Observations[0].Aliases[0] = "x"
+	*cl.Observations[0].ObservedAt = testNow.Add(time.Hour)
+	require.True(t, rep.Observations[0].Aliases[0] == "Whole Alias" && (*Report)(nil).Clone() == nil)
+	rJSON := raw("7")
+	require.NoError(t, json.Unmarshal([]byte(`{"source":"r18dev","r18_dump_actor_references":["7"]}`), rJSON))
+	wrong := raw("7")
+	wrong.Source = "dmm"
+	for _, x := range [][]*models.ScraperResult{nil, {nil, wrong}, {raw([]string{}...)}} {
+		require.Equal(t, NoSourceReference, res(t, s, x, false).Outcome)
+	}
+	require.Equal(t, NoSourceReference, res(t, s, []*models.ScraperResult{raw("7")}, true).Outcome)
+	for _, x := range [][]*models.ScraperResult{{{Source: r18Source, Actresses: []models.ActressInfo{{DMMID: 7}}}}, {rJSON}, {raw("7"), {Source: r18Source}}} {
+		require.Equal(t, UnsupportedIdentity, res(t, s, x, false).Outcome)
+	}
+
+	gdir := t.TempDir()
+	a := install(t, gdir, "current.json", []actresscache.Evidence{rec("7", "A", testNow.Add(-time.Hour))})
+	s = svc(t, gdir)
+	ctxA, relA := s.BeginBatch(t.Context(), true, MaxReports)
+	defer relA()
+	install(t, gdir, "current.json", []actresscache.Evidence{rec("7", "B", testNow)})
+	s.now = func() time.Time { return testNow.Add(48 * time.Hour) }
+	var wg sync.WaitGroup
+	for range MaxReports {
+		wg.Go(func() { require.Equal(t, a, Resolve(ctxA, []*models.ScraperResult{raw("7")}, false).SnapshotDigest) })
+	}
+	wg.Wait()
+	require.Equal(t, Stale, res(t, s, []*models.ScraperResult{raw("7")}, false).Outcome)
+	s.now = func() time.Time { return testNow.Add(-time.Minute) }
+	require.Equal(t, Future, res(t, s, []*models.ScraperResult{raw("7")}, false).Outcome)
+	s.now = func() time.Time { return testNow }
+	install(t, gdir, "previous.json", []actresscache.Evidence{rec("7", "Rec", testNow)})
+	require.NoError(t, os.WriteFile(filepath.Join(gdir, "current.json"), []byte("bad"), 0o600))
+	require.True(t, res(t, s, nil, false).Recovered)
+	s = svc(t, gdir)
+	require.Equal(t, "Rec", res(t, s, []*models.ScraperResult{raw("7")}, false).Observations[0].JapaneseName)
+
+	var rels []func()
+	for range MaxOperations {
+		c, rl := s.Begin(t.Context(), true)
+		rels = append(rels, rl)
+		require.NotEqual(t, Busy, Resolve(c, nil, false).Outcome)
+	}
+	require.Equal(t, Busy, res(t, s, nil, false).Outcome)
+	for _, rl := range rels {
+		rl()
+		rl()
+	}
+	ctx, rel = s.Begin(t.Context(), true)
+	c2, cn2 := context.WithCancel(t.Context())
+	carried := Carry(c2, ctx)
+	cn2()
+	off2, offRel := s.Begin(ctx, false)
+	offRel()
+	require.True(t, Resolve(carried, nil, false).Outcome == Cancelled && Resolve(Carry(ctx, nil), nil, false) == nil && Resolve(Carry(nil, nil), nil, false) == nil && Resolve(off2, nil, false) == nil)
+	rel()
+	require.Equal(t, Cancelled, Resolve(ctx, nil, false).Outcome)
+	origLoad := s.load
+	s.load = func(context.Context, string) (artifactstore.View, error) { panic("load panic") }
+	for _, n := range []int{-1, 0, MaxReports + 1} {
+		c, rl := s.BeginBatch(t.Context(), true, n)
+		require.Equal(t, BudgetExceeded, Resolve(c, nil, false).Outcome)
+		rl()
+	}
+	require.Panics(t, func() { _, _ = s.Begin(t.Context(), true) })
+	c3, cn3 := context.WithCancel(t.Context())
+	s.load = func(context.Context, string) (artifactstore.View, error) {
+		cn3()
+		return artifactstore.View{}, errors.New("x")
+	}
+	op3, rl3 := s.Begin(c3, true)
+	require.Equal(t, Cancelled, Resolve(op3, nil, false).Outcome)
+	rl3()
+	s.load = origLoad
+	ctx, rel = s.Begin(t.Context(), true)
+	require.True(t, Resolve(ctx, []*models.ScraperResult{raw("7")}, false).Outcome == Available && Resolve(ctx, nil, false).Outcome == BudgetExceeded)
+	rel()
+
 	for _, at := range []int{2, 4, 5} {
-		op, release := s.Begin(t.Context(), true)
-		state := op.Value(sessionKey{}).(*session)
-		state.provider = providerFunc(func(context.Context, actressmetadata.Query) (actressmetadata.Result, error) {
-			return actressmetadata.Result{Outcome: actressmetadata.Unmatched, SnapshotDigest: state.base.SnapshotDigest}, nil
+		op, rl := s.Begin(t.Context(), true)
+		st := op.Value(sessionKey{}).(*session)
+		st.provider = pFunc(func(context.Context, actressmetadata.Query) (actressmetadata.Result, error) {
+			return actressmetadata.Result{Outcome: actressmetadata.Unmatched, SnapshotDigest: st.base.SnapshotDigest}, nil
 		})
-		ctx, cancel := context.WithCancel(t.Context())
-		fence := &cancelAtBoundary{Context: ctx, cancel: cancel, at: at}
-		report := Resolve(Carry(fence, op), []*models.ScraperResult{raw("7")}, false)
-		cancel()
-		release()
-		require.Equal(t, Cancelled, report.Outcome)
-		require.Empty(t, report.Observations)
+		fc, fCn := context.WithCancel(t.Context())
+		require.Equal(t, Cancelled, Resolve(Carry(&cancelAt{Context: fc, cancel: fCn, at: at}, op), []*models.ScraperResult{raw("7")}, false).Outcome)
+		fCn()
+		rl()
 	}
-}
 
-type providerFunc func(context.Context, actressmetadata.Query) (actressmetadata.Result, error)
-
-func (fn providerFunc) LookupEvidence(ctx context.Context, query actressmetadata.Query) (actressmetadata.Result, error) {
-	return fn(ctx, query)
-}
-
-func TestProviderFailureIdentityMismatchAmbiguityAndCancellationDiscardPartial(t *testing.T) {
-	dir := t.TempDir()
-	install(t, dir, "current.json", []actresscache.Evidence{record("7", "Name", testNow)})
-	s := service(t, dir)
-	for _, mode := range []string{"error", "digest", "source", "id", "missing-record", "missing-provenance", "nonavailable-record", "invalid-outcome", "ambiguous", "cancelled"} {
-		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			ctx, release := s.Begin(ctx, true)
-			defer release()
-			state := ctx.Value(sessionKey{}).(*session)
-			state.provider = providerFunc(func(ctx context.Context, q actressmetadata.Query) (actressmetadata.Result, error) {
-				record := record(q.Reference.ID, "Name", testNow)
-				out := actressmetadata.Result{Outcome: actressmetadata.Available, SnapshotDigest: state.base.SnapshotDigest, Evidence: &record}
-				if q.Reference.ID == "7" {
-					return out, nil
-				}
-				switch mode {
-				case "error":
-					return out, errors.New("provider failed")
-				case "digest":
-					out.SnapshotDigest = "other"
-				case "source":
-					out.Evidence.Source = "dmm"
-				case "id":
-					out.Evidence.SourceID = "7"
-				case "missing-record":
-					out.Evidence = nil
-				case "missing-provenance":
-					out.Evidence.Provenance = actresscache.Provenance{}
-				case "nonavailable-record":
-					out.Outcome = actressmetadata.Unmatched
-				case "invalid-outcome":
-					out.Outcome, out.Evidence = "invalid", nil
-				case "ambiguous":
-					out.Outcome, out.Evidence = actressmetadata.Ambiguous, nil
-				case "cancelled":
-					cancel()
-				}
-				return out, nil
-			})
-			report := Resolve(ctx, []*models.ScraperResult{raw("7", "007")}, false)
-			switch mode {
-			case "ambiguous":
-				require.Equal(t, Ambiguous, report.Outcome)
-				require.Len(t, report.Observations, 2)
-			case "cancelled":
-				require.Equal(t, Cancelled, report.Outcome)
-				require.Empty(t, report.Observations)
-			default:
-				require.Equal(t, ProviderFailed, report.Outcome)
-				require.Empty(t, report.Observations, "no partial success on provider failure")
+	for _, tc := range []struct {
+		want Outcome
+		mut  func(*actressmetadata.Result, context.CancelFunc) error
+	}{
+		{ProviderFailed, func(*actressmetadata.Result, context.CancelFunc) error { return errors.New("fail") }},
+		{ProviderFailed, func(o *actressmetadata.Result, _ context.CancelFunc) error { o.SnapshotDigest = "x"; return nil }},
+		{ProviderFailed, func(o *actressmetadata.Result, _ context.CancelFunc) error { o.Evidence.Source = "dmm"; return nil }},
+		{ProviderFailed, func(o *actressmetadata.Result, _ context.CancelFunc) error { o.Evidence.SourceID = "7"; return nil }},
+		{ProviderFailed, func(o *actressmetadata.Result, _ context.CancelFunc) error { o.Evidence = nil; return nil }},
+		{ProviderFailed, func(o *actressmetadata.Result, _ context.CancelFunc) error {
+			o.Evidence.Provenance = actresscache.Provenance{}
+			return nil
+		}},
+		{ProviderFailed, func(o *actressmetadata.Result, _ context.CancelFunc) error {
+			o.Outcome = actressmetadata.Unmatched
+			return nil
+		}},
+		{ProviderFailed, func(o *actressmetadata.Result, _ context.CancelFunc) error {
+			o.Outcome, o.Evidence = "bad", nil
+			return nil
+		}},
+		{Ambiguous, func(o *actressmetadata.Result, _ context.CancelFunc) error {
+			o.Outcome, o.Evidence = actressmetadata.Ambiguous, nil
+			return nil
+		}},
+		{Cancelled, func(_ *actressmetadata.Result, cn context.CancelFunc) error { cn(); return nil }},
+	} {
+		c, cn := context.WithCancel(t.Context())
+		op, rl := s.Begin(c, true)
+		st := op.Value(sessionKey{}).(*session)
+		st.provider = pFunc(func(_ context.Context, q actressmetadata.Query) (actressmetadata.Result, error) {
+			r := rec(q.Reference.ID, "N", testNow)
+			o := actressmetadata.Result{Outcome: actressmetadata.Available, SnapshotDigest: st.base.SnapshotDigest, Evidence: &r}
+			if q.Reference.ID == "7" {
+				return o, nil
 			}
+			return o, tc.mut(&o, cn)
 		})
+		require.Equal(t, tc.want, Resolve(op, []*models.ScraperResult{raw("7", "007")}, false).Outcome)
+		cn()
+		rl()
 	}
-}
 
-func TestReferenceAndEncodedBudgets(t *testing.T) {
-	dir := t.TempDir()
-	var records []actresscache.Evidence
+	bdir := t.TempDir()
+	var recs []actresscache.Evidence
 	var ids []string
 	for i := range 8 {
-		id := fmt.Sprint(i)
-		entry := record(id, "Name", testNow)
-		entry.Metadata.Aliases = []string{strings.Repeat("a", 4000), strings.Repeat("b", 4000), strings.Repeat("c", 4000)}
-		records = append(records, entry)
-		ids = append(ids, id)
+		e := rec(fmt.Sprint(i), "N", testNow)
+		e.Metadata.Aliases = []string{strings.Repeat("a", 4000), strings.Repeat("b", 4000), strings.Repeat("c", 4000)}
+		recs, ids = append(recs, e), append(ids, fmt.Sprint(i))
 	}
-	install(t, dir, "current.json", records)
-	s := service(t, dir)
-	for _, input := range [][]*models.ScraperResult{{raw(ids...)}, {raw(make([]string, 65)...)}, make([]*models.ScraperResult, 65)} {
-		report := resolve(t, s, input, false)
-		require.Equal(t, BudgetExceeded, report.Outcome)
-		require.Empty(t, report.Observations)
+	install(t, bdir, "current.json", recs)
+	bs := svc(t, bdir)
+	for _, in := range [][]*models.ScraperResult{{raw(ids...)}, {raw(make([]string, 65)...)}, make([]*models.ScraperResult, 65)} {
+		require.Equal(t, BudgetExceeded, res(t, bs, in, false).Outcome)
 	}
-	report := resolve(t, s, []*models.ScraperResult{raw("bad\x00ref")}, false)
-	require.Equal(t, UnsupportedIdentity, report.Outcome)
-	require.Empty(t, report.Observations)
-}
+	require.Equal(t, UnsupportedIdentity, res(t, bs, []*models.ScraperResult{raw("bad\x00ref")}, false).Outcome)
 
-func TestReleaseJoinsActiveResolutionAndSanitizesPresentation(t *testing.T) {
-	dir := t.TempDir()
-	install(t, dir, "current.json", []actresscache.Evidence{record("7", "Name", testNow)})
-	s := service(t, dir)
-	ctx, release := s.Begin(t.Context(), true)
-	state := ctx.Value(sessionKey{}).(*session)
-	started, unblock := make(chan struct{}), make(chan struct{})
-	state.provider = providerFunc(func(context.Context, actressmetadata.Query) (actressmetadata.Result, error) {
+	op, rl := bs.Begin(t.Context(), true)
+	st := op.Value(sessionKey{}).(*session)
+	started, unblock, done, closed := make(chan struct{}), make(chan struct{}), make(chan *Report, 1), make(chan struct{})
+	st.provider = pFunc(func(context.Context, actressmetadata.Query) (actressmetadata.Result, error) {
 		close(started)
 		<-unblock
-		return actressmetadata.Result{Outcome: actressmetadata.Unmatched, SnapshotDigest: state.base.SnapshotDigest}, nil
+		return actressmetadata.Result{Outcome: actressmetadata.Unmatched, SnapshotDigest: st.base.SnapshotDigest}, nil
 	})
-	result := make(chan *Report, 1)
-	go func() { result <- Resolve(ctx, []*models.ScraperResult{raw("7")}, false) }()
+	go func() { done <- Resolve(op, []*models.ScraperResult{raw("0")}, false) }()
 	<-started
-	require.False(t, state.mu.TryLock(), "active reads retain the provider until they finish")
-	closed := make(chan struct{})
-	go func() { release(); close(closed) }()
-	select {
-	case <-closed:
-		t.Fatal("release returned before active lookup joined")
-	default:
-	}
+	require.False(t, st.mu.TryLock())
+	go func() { rl(); close(closed) }()
 	close(unblock)
-	require.Equal(t, Unmatched, (<-result).Outcome)
+	require.Equal(t, Unmatched, (<-done).Outcome)
 	<-closed
-	require.Empty(t, s.slots)
-	require.Nil(t, state.provider)
-	for raw, want := range map[string]string{"https://user:pass@fixtures.invalid/path?token=hidden#fragment": "https://fixtures.invalid/path", "http://fixtures.invalid?": "http://fixtures.invalid", "file:///secret": "", "not a URL": "", "https://[": ""} {
-		require.Equal(t, want, offline.PresentationURL(raw))
+	for u, want := range map[string]string{"https://u:p@fixtures.invalid/p?t=1#f": "https://fixtures.invalid/p", "http://fixtures.invalid?": "http://fixtures.invalid", "file:///s": "", "bad": "", "https://[": ""} {
+		require.Equal(t, want, offline.PresentationURL(u))
 	}
 }

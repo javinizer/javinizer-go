@@ -3,145 +3,88 @@ package actressmetadata
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/actresscache"
+	"github.com/stretchr/testify/require"
 )
 
-func limits() actresscache.Limits {
-	return actresscache.Limits{MaxBytes: 100000, MaxRecordBytes: 10000, MaxRecords: 100, MaxStringBytes: 1000, MaxTotalStringBytes: 100000, MaxAliases: 10, MaxExternalIDs: 10, MaxTokensPerRecord: 200}
+func must[T any](v T, err error) func(*testing.T) T {
+	return func(t *testing.T) T { t.Helper(); require.NoError(t, err); return v }
+}
+func errOf[T any](_ T, err error) error { return err }
+func claim(v string) Query              { return Query{Claim: &actresscache.ExternalID{Namespace: "dmm", Value: v}} }
+func ref(source, id string) Query       { return Query{Reference: &Reference{Source: source, ID: id}} }
+
+type boundaryCtx struct {
+	context.Context
+	calls            atomic.Int32
+	reached, release chan struct{}
 }
 
-func fixture(t *testing.T) *actresscache.Snapshot {
-	t.Helper()
-	data, err := os.ReadFile("../actresscache/testdata/evidence-v1.ndjson")
-	if err != nil {
-		t.Fatal(err)
+func (c *boundaryCtx) Err() error {
+	if c.calls.Add(1) == 2 {
+		close(c.reached)
+		<-c.release
 	}
-	s, err := actresscache.Decode(context.Background(), bytes.NewReader(data), limits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
+	return c.Context.Err()
 }
 
-func provider(t *testing.T, s *actresscache.Snapshot, source string) *SnapshotProvider {
-	t.Helper()
-	p, err := NewSnapshotProvider(s, source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
-func claim(value string) Query {
-	return Query{Claim: &actresscache.ExternalID{Namespace: "dmm", Value: value}}
-}
-
-func ref(source, id string) Query { return Query{Reference: &Reference{Source: source, ID: id}} }
-
-func TestPinnedSnapshotAndCopies(t *testing.T) {
-	ctx := context.Background()
-	old := fixture(t)
+func TestSnapshotProvider(t *testing.T) {
+	ctx := t.Context()
+	lim := actresscache.Limits{MaxBytes: 100000, MaxRecordBytes: 10000, MaxRecords: 100, MaxStringBytes: 1000, MaxTotalStringBytes: 100000, MaxAliases: 10, MaxExternalIDs: 10, MaxTokensPerRecord: 200}
+	old := must(actresscache.Decode(ctx, bytes.NewReader(must(os.ReadFile("../actresscache/testdata/evidence-v1.ndjson"))(t)), lim))(t)
 	var store actresscache.Store
-	if _, err := store.Replace(ctx, bytes.NewReader(old.Bytes()), limits()); err != nil {
-		t.Fatal(err)
-	}
-	p := provider(t, store.Current(), "fixture_a")
-	empty, err := actresscache.Build(ctx, nil, limits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = store.Replace(ctx, bytes.NewReader(empty.Bytes()), limits()); err != nil {
-		t.Fatal(err)
-	}
-	result, err := p.LookupEvidence(ctx, ref("fixture_a", "actor-1"))
-	if err != nil || result.Outcome != Available || result.SnapshotDigest != old.Digest() {
-		t.Fatalf("%+v %v", result, err)
-	}
-	result.Evidence.Metadata.Aliases[0] = "changed"
-	again, _ := p.LookupEvidence(ctx, ref("fixture_a", "actor-1"))
-	if again.Evidence.Metadata.Aliases[0] == "changed" {
-		t.Fatal("mutable snapshot")
-	}
-	refreshed, _ := provider(t, store.Current(), "fixture_a").LookupEvidence(ctx, ref("fixture_a", "actor-1"))
-	if refreshed.Outcome != Unmatched || refreshed.SnapshotDigest == old.Digest() {
-		t.Fatal(refreshed)
-	}
-	missing, _ := provider(t, nil, "fixture_a").LookupEvidence(ctx, claim("7"))
-	if missing.Outcome != NoSnapshot || missing.SnapshotDigest != "" {
-		t.Fatal(missing)
-	}
-}
-
-func TestAmbiguousClaimAndR18DevProvider(t *testing.T) {
-	s := fixture(t)
-	res, err := provider(t, s, "fixture_a").LookupEvidence(context.Background(), claim("7"))
-	if err != nil || res.Outcome != Ambiguous || res.Evidence != nil {
-		t.Fatalf("%+v %v", res, err)
-	}
-	r18 := NewR18DevSnapshotProvider(s)
-	if r18.source != R18DevSource {
-		t.Fatalf("unexpected source: %s", r18.source)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
+	_ = must(store.Replace(ctx, bytes.NewReader(old.Bytes()), lim))(t)
+	p := must(NewSnapshotProvider(store.Current(), "fixture_a"))(t)
+	_ = must(store.Replace(ctx, bytes.NewReader(must(actresscache.Build(ctx, nil, lim))(t).Bytes()), lim))(t)
+	res := must(p.LookupEvidence(ctx, ref("fixture_a", "actor-1")))(t)
+	require.Equal(t, Available, res.Outcome)
+	require.Equal(t, old.Digest(), res.SnapshotDigest)
+	res.Evidence.Metadata.Aliases[0] = "changed"
+	require.NotEqual(t, "changed", must(p.LookupEvidence(ctx, ref("fixture_a", "actor-1")))(t).Evidence.Metadata.Aliases[0])
+	require.Equal(t, Unmatched, must(must(NewSnapshotProvider(store.Current(), "fixture_a"))(t).LookupEvidence(ctx, ref("fixture_a", "actor-1")))(t).Outcome)
+	require.Equal(t, NoSnapshot, must(must(NewSnapshotProvider(nil, "fixture_a"))(t).LookupEvidence(ctx, claim("7")))(t).Outcome)
+	require.Equal(t, Ambiguous, must(must(NewSnapshotProvider(old, "fixture_a"))(t).LookupEvidence(ctx, claim("7")))(t).Outcome)
+	r18 := NewR18DevSnapshotProvider(old)
+	require.Equal(t, R18DevSource, r18.source)
+	cctx, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := r18.LookupEvidence(ctx, claim("7")); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
+	require.ErrorIs(t, errOf(r18.LookupEvidence(cctx, claim("7"))), context.Canceled)
+	recs := old.Records()[:1]
+	recs[0].Source, recs[0].SourceID, recs[0].ExternalIDs = "r18dev", "7", nil
+	rp := must(NewSnapshotProvider(must(actresscache.Build(ctx, recs, lim))(t), "r18dev"))(t)
+	for _, q := range []Query{claim("7"), ref("dmm", "7"), ref("r18dev", recs[0].Metadata.JapaneseName)} {
+		require.Equal(t, Unmatched, must(rp.LookupEvidence(ctx, q))(t).Outcome)
 	}
-}
-
-func TestDigitsAndNamesAreNotAuthority(t *testing.T) {
-	records := fixture(t).Records()[:1]
-	records[0].Source = "r18dev"
-	records[0].SourceID = "7"
-	records[0].ExternalIDs = nil
-	s, err := actresscache.Build(context.Background(), records, limits())
-	if err != nil {
-		t.Fatal(err)
+	require.Equal(t, Available, must(rp.LookupEvidence(ctx, ref("r18dev", "7")))(t).Outcome)
+	recs[0].ExternalIDs = []actresscache.ExternalID{{Namespace: "dmm", Value: "07"}}
+	rp = must(NewSnapshotProvider(must(actresscache.Build(ctx, recs, lim))(t), "r18dev"))(t)
+	for v, want := range map[string]Outcome{"7": Unmatched, "07": Available} {
+		require.Equal(t, want, must(rp.LookupEvidence(ctx, claim(v)))(t).Outcome)
 	}
-	p := provider(t, s, "r18dev")
-	for _, q := range []Query{claim("7"), ref("dmm", "7"), ref("r18dev", records[0].Metadata.JapaneseName)} {
-		result, err := p.LookupEvidence(context.Background(), q)
-		if err != nil || result.Outcome != Unmatched {
-			t.Fatalf("%+v %v", result, err)
-		}
+	ap := must(NewSnapshotProvider(nil, "a"))(t)
+	for _, q := range []Query{{}, {Reference: &Reference{Source: "a", ID: "7"}, Claim: claim("7").Claim}, ref("a", ""), claim(""), {Claim: &actresscache.ExternalID{Namespace: "DMM", Value: "7"}}} {
+		require.Error(t, errOf(ap.LookupEvidence(ctx, q)))
 	}
-	exact, _ := p.LookupEvidence(context.Background(), ref("r18dev", "7"))
-	if exact.Outcome != Available {
-		t.Fatal(exact)
+	require.Error(t, errOf((*SnapshotProvider)(nil).LookupEvidence(ctx, claim(""))))
+	require.Error(t, errOf(NewSnapshotProvider(nil, "__skip__")))
+	for i := range reflect.TypeOf((*SnapshotProvider)(nil)).NumMethod() {
+		require.NotContains(t, strings.ToLower(reflect.TypeOf((*SnapshotProvider)(nil)).Method(i).Name), "scrape")
 	}
-	records[0].ExternalIDs = []actresscache.ExternalID{{Namespace: "dmm", Value: "07"}}
-	s, err = actresscache.Build(context.Background(), records, limits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	p = provider(t, s, "r18dev")
-	for value, want := range map[string]Outcome{"7": Unmatched, "07": Available} {
-		got, _ := p.LookupEvidence(context.Background(), claim(value))
-		if got.Outcome != want {
-			t.Fatal(got)
-		}
-	}
-}
-
-func TestValidationAndNoMovieCapability(t *testing.T) {
-	for _, q := range []Query{{}, {Reference: &Reference{Source: "a", ID: "7"}, Claim: &actresscache.ExternalID{Namespace: "dmm", Value: "7"}}, {Reference: &Reference{Source: "a", ID: ""}}, {Claim: &actresscache.ExternalID{Namespace: "DMM", Value: "7"}}} {
-		if _, err := provider(t, nil, "a").LookupEvidence(context.Background(), q); err == nil {
-			t.Fatal("invalid query")
-		}
-	}
-	if _, err := NewSnapshotProvider(nil, "__skip__"); err == nil {
-		t.Fatal("invalid source")
-	}
-	typ := reflect.TypeOf((*SnapshotProvider)(nil))
-	for i := 0; i < typ.NumMethod(); i++ {
-		if strings.Contains(strings.ToLower(typ.Method(i).Name), "scrape") {
-			t.Fatal("movie capability leaked")
-		}
+	p = must(NewSnapshotProvider(must(actresscache.Build(ctx, old.Records()[:1], lim))(t), "fixture_a"))(t)
+	for _, q := range []Query{ref("fixture_a", "actor-1"), ref("fixture_a", "missing"), claim("7"), claim("99")} {
+		parent, cancel := context.WithCancel(ctx)
+		bctx := &boundaryCtx{Context: parent, reached: make(chan struct{}), release: make(chan struct{})}
+		done := make(chan error, 1)
+		go func() { _, e := p.LookupEvidence(bctx, q); done <- e }()
+		<-bctx.reached
+		cancel()
+		close(bctx.release)
+		require.ErrorIs(t, <-done, context.Canceled)
 	}
 }
