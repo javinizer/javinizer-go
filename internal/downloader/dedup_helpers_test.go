@@ -18,4 +18,6 @@ func TestDedupHelpers_ReleaseDownloadOwnerClaim(t *testing.T) {
 	ReleaseDownloadOwnerClaim(&dedup, "movie-1", "owner-a")
 	_, afterRelease := dedup.Load(ownerClaimKey("movie-1"))
 	assert.False(t, afterRelease)
+
+	finishDownloadReservation(&dedup, "unused", nil, false)
 }
