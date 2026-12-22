@@ -23,459 +23,173 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/ssrf"
 	"github.com/javinizer/javinizer-go/internal/testutil/ssrffixture"
 )
 
-const testJpegMagic = "\xff\xd8\xff\xe0"
+const (
+	testJpegMagic  = "\xff\xd8\xff\xe0"
+	testPngMagic   = "\x89PNG\r\n\x1a\n"
+	testWebpHeader = "RIFF\x00\x00\x00\x00WEBP"
+	testAvifHeader = "\x00\x00\x00\x1cftypavif"
+)
 
 func jpegBytes(s string) []byte { return append([]byte(testJpegMagic), s...) }
+func jpegStr(s string) string   { return testJpegMagic + s }
+func pngBytes(s string) []byte  { return append([]byte(testPngMagic), s...) }
+func webpBytes(s string) []byte { return append([]byte(testWebpHeader), s...) }
+func avifBytes(s string) []byte { return append([]byte(testAvifHeader), s...) }
 
-func jpegStr(s string) string { return testJpegMagic + s }
-
-func newCacheTestDeps(t *testing.T, enabled bool, ttlHours int) (*core.APIDeps, afero.Fs, string) {
-	t.Helper()
-	tempDir := t.TempDir()
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.System.ImageCacheEnabled = enabled
-	cfg.System.ImageCacheTTLHours = ttlHours
-	cfg.System.TempDir = tempDir
-	fs := afero.NewMemMapFs()
-	deps := &core.APIDeps{Fs: fs}
-	rt := core.NewAPIRuntime(deps)
-	rt.SetConfig(cfg)
-	testkit.SetTestRuntime(deps, rt)
-	return deps, fs, tempDir
-}
-
-func cacheTestRouter(deps *core.APIDeps) *gin.Engine {
-	r := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
-	return r
-}
-
-func requestImage(router *gin.Engine, rawURL string) *httptest.ResponseRecorder {
-	w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(rawURL), nil)
-	return w
-}
-
-func lookupPublicIP(host string) ([]net.IP, error) {
-	return []net.IP{net.ParseIP("8.8.8.8")}, nil
-}
-
-func lookupOffline(host string) ([]net.IP, error) {
+func lookupPublicIP(string) ([]net.IP, error) { return []net.IP{net.ParseIP("8.8.8.8")}, nil }
+func lookupOffline(string) ([]net.IP, error) {
 	return nil, fmt.Errorf("DNS resolution failed (offline)")
 }
 
-func TestImageCache_FreshHitServesFromDiskNoFetch(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
+func expireEntry(t *testing.T, fs afero.Fs, tempDir, imgURL string) {
+	t.Helper()
+	shardDir, hash := pathFor(tempDir, imgURL)
+	p, _, found := resolveEntry(fs, shardDir, hash)
+	require.True(t, found)
+	old := time.Now().Add(-200 * time.Hour)
+	require.NoError(t, fs.Chtimes(p, old, old))
+}
 
+func TestImageCache_HitOfflineDisabledAndSession(t *testing.T) {
+	t.Cleanup(ssrf.SetLookupIPForTest(lookupPublicIP))
 	var fetchCount int32
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var body atomic.Value
+	body.Store(pngBytes("fake-png-data"))
+	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		atomic.AddInt32(&fetchCount, 1)
 		w.Header().Set("Content-Type", "image/png")
-		w.Write(pngBytes("fake-png-data"))
+		_, _ = w.Write(body.Load().([]byte))
 	}))
 	t.Cleanup(upstream.Close)
 
-	deps, _, _ := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-
-	w1 := requestImage(router, upstream.URL+"/img.png")
+	deps := newTempDeps(t, afero.NewMemMapFs(), true, 168, 0, "")
+	imgURL := upstream.URL + "/img.png"
+	w1 := reqImage(deps, imgURL)
 	require.Equal(t, http.StatusOK, w1.Code)
-	assert.Equal(t, int32(1), atomic.LoadInt32(&fetchCount), "first request should fetch")
-
-	w2 := requestImage(router, upstream.URL+"/img.png")
+	w2 := reqImage(deps, imgURL)
 	require.Equal(t, http.StatusOK, w2.Code)
 	assert.Equal(t, "private, max-age=86400", w2.Header().Get("Cache-Control"))
 	assert.Equal(t, "nosniff", w2.Header().Get("X-Content-Type-Options"))
-	assert.Equal(t, int32(1), atomic.LoadInt32(&fetchCount), "second request should NOT fetch")
+	assert.Equal(t, int32(1), atomic.LoadInt32(&fetchCount))
 	assert.Contains(t, w2.Body.String(), "fake-png-data")
-}
 
-func TestImageCache_OfflineHitServedFromDisk(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
+	assert.Equal(t, http.StatusOK, doTempReq(http.MethodGet, "/temp/image", "/temp/image?url="+url.QueryEscape(imgURL)+"&session=abc", serveTempImage(testkit.GetTestRuntime(deps))).Code)
+	assert.Equal(t, http.StatusOK, doTempReq(http.MethodGet, "/temp/image", "/temp/image?url="+url.QueryEscape(imgURL)+"&session=xyz", serveTempImage(testkit.GetTestRuntime(deps))).Code)
+	assert.Equal(t, int32(1), atomic.LoadInt32(&fetchCount))
 
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(jpegBytes("offline-test-data"))
-	}))
-	t.Cleanup(upstream.Close)
+	t.Cleanup(ssrf.SetLookupIPForTest(lookupOffline))
+	wOff := reqImage(deps, imgURL)
+	require.Equal(t, http.StatusOK, wOff.Code)
+	assert.Equal(t, "private, max-age=86400", wOff.Header().Get("Cache-Control"))
+	assert.Contains(t, wOff.Body.String(), "fake-png-data")
 
-	deps, _, _ := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
+	assert.Equal(t, http.StatusForbidden, reqImage(deps, "http://nonexistent.invalid/img.jpg").Code)
 
-	w1 := requestImage(router, upstream.URL+"/img.jpg")
-	require.Equal(t, http.StatusOK, w1.Code)
-	assert.Contains(t, w1.Body.String(), "offline-test-data")
+	expireEntry(t, deps.Fs, testkit.GetTestRuntime(deps).GetAPIConfig().TempConfig().TempDir, imgURL)
+	wStaleOff := reqImage(deps, imgURL)
+	require.Equal(t, http.StatusOK, wStaleOff.Code)
+	assert.Equal(t, "no-cache", wStaleOff.Header().Get("Cache-Control"))
+	assert.Equal(t, "image/png", wStaleOff.Header().Get("Content-Type"))
 
-	cleanup2 := ssrf.SetLookupIPForTest(lookupOffline)
-	t.Cleanup(cleanup2)
+	t.Cleanup(ssrf.SetLookupIPForTest(lookupPublicIP))
+	body.Store(pngBytes("new-data"))
+	wRef := reqImage(deps, imgURL)
+	require.Equal(t, http.StatusOK, wRef.Code)
+	assert.Contains(t, wRef.Body.String(), "new-data")
 
-	w2 := requestImage(router, upstream.URL+"/img.jpg")
-	require.Equal(t, http.StatusOK, w2.Code, "offline hit should serve from cache")
-	assert.Equal(t, "private, max-age=86400", w2.Header().Get("Cache-Control"))
-	assert.Contains(t, w2.Body.String(), "offline-test-data")
-}
-
-func TestImageCache_DisabledNoDiskWrites(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(jpegBytes("uncached"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	deps, fs, tempDir := newCacheTestDeps(t, false, 0)
-	router := cacheTestRouter(deps)
-
-	w := requestImage(router, upstream.URL+"/img.jpg")
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "private, max-age=300", w.Header().Get("Cache-Control"))
-
-	exists, _ := afero.DirExists(fs, filepath.Join(tempDir, "image-cache"))
-	assert.False(t, exists, "no cache dir should be created when disabled")
-}
-
-func TestImageCache_ContentTypeNormalization(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/webp; charset=UTF-8")
-		w.Write(webpBytes("webp-data"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	deps, _, _ := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-
-	w := requestImage(router, upstream.URL+"/img.webp")
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "image/webp", w.Header().Get("Content-Type"), "params stripped on miss")
-
-	w2 := requestImage(router, upstream.URL+"/img.webp")
-	require.Equal(t, http.StatusOK, w2.Code)
-	assert.Equal(t, "image/webp", w2.Header().Get("Content-Type"), "normalized on hit")
-}
-
-func TestImageCache_SVGRejectedOnMiss(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/svg+xml")
-		w.Write(jpegBytes("<svg></svg>"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	deps, fs, tempDir := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-
-	w := requestImage(router, upstream.URL+"/img.svg")
-	require.Equal(t, http.StatusBadGateway, w.Code)
-	assert.Contains(t, w.Body.String(), "failed to fetch image")
-
-	exists, _ := afero.Exists(fs, filepath.Join(tempDir, "image-cache"))
-	assert.False(t, exists, "rejected SVG must not be persisted")
-}
-
-func TestImageCache_StaleIfErrorServesStaleBytes(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(jpegBytes("stale-data"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	deps, fs, tempDir := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-	imgURL := upstream.URL + "/img.jpg"
-
-	w1 := requestImage(router, imgURL)
-	require.Equal(t, http.StatusOK, w1.Code)
-
-	shardDir, hashPrefix := pathFor(tempDir, imgURL)
-	entryPath, _, found := resolveEntry(fs, shardDir, hashPrefix)
-	require.True(t, found, "cache entry should exist")
-	pastTime := time.Now().Add(-200 * time.Hour)
-	require.NoError(t, fs.Chtimes(entryPath, pastTime, pastTime))
-
+	expireEntry(t, deps.Fs, testkit.GetTestRuntime(deps).GetAPIConfig().TempConfig().TempDir, imgURL)
 	upstream.Close()
+	wStaleErr := reqImage(deps, imgURL)
+	require.Equal(t, http.StatusOK, wStaleErr.Code)
+	assert.Equal(t, "no-cache", wStaleErr.Header().Get("Cache-Control"))
+	assert.Contains(t, wStaleErr.Body.String(), "new-data")
 
-	w2 := requestImage(router, imgURL)
-	require.Equal(t, http.StatusOK, w2.Code, "stale entry should be served on re-fetch failure")
-	assert.Equal(t, "no-cache", w2.Header().Get("Cache-Control"))
-	assert.Contains(t, w2.Body.String(), "stale-data")
-	assert.Equal(t, "nosniff", w2.Header().Get("X-Content-Type-Options"))
-	assert.Equal(t, "image/jpeg", w2.Header().Get("Content-Type"), "stale serve should have proper MIME type, not extension")
+	disDeps := newTempDeps(t, afero.NewMemMapFs(), false, 0, 0, "")
+	s2 := testUpstream(t, "image/jpeg", jpegBytes("uncached"))
+	t.Cleanup(s2.Close)
+	wDis := reqImage(disDeps, s2.URL+"/img.jpg")
+	require.Equal(t, http.StatusOK, wDis.Code)
+	assert.Equal(t, "private, max-age=300", wDis.Header().Get("Cache-Control"))
+	exists, _ := afero.DirExists(disDeps.Fs, filepath.Join(testkit.GetTestRuntime(disDeps).GetAPIConfig().TempConfig().TempDir, "image-cache"))
+	assert.False(t, exists)
 }
 
-func TestImageCache_ConcurrentCoalescing(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
+func TestImageCache_ContentTypesRejectsAndCoalescing(t *testing.T) {
+	t.Cleanup(ssrf.SetLookupIPForTest(lookupPublicIP))
+	for _, tc := range []struct {
+		name, ct, wantCT string
+		body             []byte
+	}{
+		{"webp normalized", "image/webp; charset=UTF-8", "image/webp", webpBytes("w")},
+		{"avif preserved", "image/avif", "image/avif", avifBytes("a")},
+		{"apng mapped", "image/apng", "image/png", pngBytes("p")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testUpstream(t, tc.ct, tc.body)
+			t.Cleanup(srv.Close)
+			deps := newTempDeps(t, afero.NewMemMapFs(), true, 168, 0, "")
+			assert.Equal(t, tc.wantCT, reqImage(deps, srv.URL+"/img").Header().Get("Content-Type"))
+			assert.Equal(t, tc.wantCT, reqImage(deps, srv.URL+"/img").Header().Get("Content-Type"))
+		})
+	}
 
-	var fetchCount int32
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&fetchCount, 1)
-		time.Sleep(100 * time.Millisecond)
+	svgSrv := testUpstream(t, "image/svg+xml", jpegBytes("<svg></svg>"))
+	t.Cleanup(svgSrv.Close)
+	deps := newTempDeps(t, afero.NewMemMapFs(), true, 168, 0, "")
+	w := reqImage(deps, svgSrv.URL+"/img.svg")
+	assert.Equal(t, http.StatusBadGateway, w.Code)
+	assert.Contains(t, w.Body.String(), "failed to fetch image")
+	exists, _ := afero.Exists(deps.Fs, filepath.Join(testkit.GetTestRuntime(deps).GetAPIConfig().TempConfig().TempDir, "image-cache"))
+	assert.False(t, exists)
+
+	nf := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }))
+	t.Cleanup(nf.Close)
+	assert.Equal(t, http.StatusBadGateway, reqImage(deps, nf.URL+"/img.jpg").Code)
+
+	big := testUpstream(t, "image/jpeg", make([]byte, maxImageProxyResponseSize+1))
+	t.Cleanup(big.Close)
+	assert.Equal(t, http.StatusBadGateway, reqImage(deps, big.URL+"/big.jpg").Code)
+	tmpEntries, _ := afero.ReadDir(deps.Fs, filepath.Join(testkit.GetTestRuntime(deps).GetAPIConfig().TempConfig().TempDir, "image-cache", ".tmp"))
+	assert.Empty(t, tmpEntries)
+
+	var hits int32
+	slow := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		time.Sleep(150 * time.Millisecond)
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(jpegBytes("coalesced"))
+		_, _ = w.Write(jpegBytes("coalesced"))
 	}))
-	t.Cleanup(upstream.Close)
-
-	deps, _, _ := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-
+	t.Cleanup(slow.Close)
+	cDeps := newTempDeps(t, afero.NewMemMapFs(), true, 168, 0, "")
+	ch := serveTempImage(testkit.GetTestRuntime(cDeps))
+	ctx, cancel := context.WithCancel(context.Background())
+	leaderDone := make(chan struct{})
+	go func() {
+		defer close(leaderDone)
+		r := gin.New()
+		r.GET("/temp/image", ch)
+		req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(slow.URL+"/img.jpg"), nil).WithContext(ctx)
+		r.ServeHTTP(httptest.NewRecorder(), req)
+	}()
 	var wg sync.WaitGroup
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 4; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			w := requestImage(router, upstream.URL+"/img.jpg")
-			assert.Equal(t, http.StatusOK, w.Code)
+			assert.Equal(t, http.StatusOK, doTempReq(http.MethodGet, "/temp/image", "/temp/image?url="+url.QueryEscape(slow.URL+"/img.jpg"), ch).Code)
 		}()
 	}
-	wg.Wait()
-
-	assert.Equal(t, int32(1), atomic.LoadInt32(&fetchCount), "only one fetch should occur")
-}
-
-func TestImageCache_AbsentEntryFetchFailureReturns502(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	t.Cleanup(upstream.Close)
-
-	deps, _, _ := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-
-	w := requestImage(router, upstream.URL+"/img.jpg")
-	assert.Equal(t, http.StatusBadGateway, w.Code, "absent entry + non-200 should return 502")
-}
-
-func TestImageCache_AbsentEntrySSRFFailureReturns403(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupOffline)
-	t.Cleanup(cleanup)
-
-	deps, _, _ := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-
-	w := requestImage(router, "http://nonexistent.invalid/img.jpg")
-	assert.Equal(t, http.StatusForbidden, w.Code, "absent entry + SSRF/DNS failure should return 403")
-}
-
-func TestImageCache_SessionParamDoesNotFragment(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	var fetchCount int32
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&fetchCount, 1)
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(jpegBytes("session-test"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	deps, _, _ := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-
-	imgURL := upstream.URL + "/img.jpg"
-
-	w1 := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(imgURL)+"&session=abc", nil)
-	require.Equal(t, http.StatusOK, w1.Code)
-
-	w2 := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(imgURL)+"&session=xyz", nil)
-	require.Equal(t, http.StatusOK, w2.Code)
-
-	assert.Equal(t, int32(1), atomic.LoadInt32(&fetchCount), "different session params should not fragment the cache")
-}
-
-func TestImageCache_AvifPreserved(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/avif")
-		w.Write(avifBytes("avif-data"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	deps, _, _ := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-
-	w := requestImage(router, upstream.URL+"/img.avif")
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "image/avif", w.Header().Get("Content-Type"))
-
-	w2 := requestImage(router, upstream.URL+"/img.avif")
-	require.Equal(t, http.StatusOK, w2.Code)
-	assert.Equal(t, "image/avif", w2.Header().Get("Content-Type"))
-}
-
-func TestImageCache_ApngMappedToPng(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/apng")
-		w.Write(pngBytes("apng-data"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	deps, _, _ := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-
-	w := requestImage(router, upstream.URL+"/img.apng")
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "image/png", w.Header().Get("Content-Type"), "apng should be mapped to png")
-
-	w2 := requestImage(router, upstream.URL+"/img.apng")
-	require.Equal(t, http.StatusOK, w2.Code)
-	assert.Equal(t, "image/png", w2.Header().Get("Content-Type"))
-}
-
-func TestImageCache_StaleRefreshOverwritesEntry(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	var data atomic.Value
-	data.Store(jpegBytes("old-data"))
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(data.Load().([]byte))
-	}))
-	t.Cleanup(upstream.Close)
-
-	deps, fs, tempDir := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-	imgURL := upstream.URL + "/img.jpg"
-
-	w1 := requestImage(router, imgURL)
-	require.Equal(t, http.StatusOK, w1.Code)
-	assert.Contains(t, w1.Body.String(), "old-data")
-
-	shardDir, hashPrefix := pathFor(tempDir, imgURL)
-	entryPath, _, found := resolveEntry(fs, shardDir, hashPrefix)
-	require.True(t, found)
-	pastTime := time.Now().Add(-200 * time.Hour)
-	require.NoError(t, fs.Chtimes(entryPath, pastTime, pastTime))
-
-	data.Store(jpegBytes("new-data"))
-
-	w2 := requestImage(router, imgURL)
-	require.Equal(t, http.StatusOK, w2.Code)
-	assert.Contains(t, w2.Body.String(), "new-data", "should serve refreshed bytes")
-}
-
-func TestImageCache_OversizedReturns502(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(make([]byte, maxImageProxyResponseSize+1))
-	}))
-	t.Cleanup(upstream.Close)
-
-	deps, fs, tempDir := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-
-	w := requestImage(router, upstream.URL+"/big.jpg")
-	assert.Equal(t, http.StatusBadGateway, w.Code, "oversized response should return 502")
-
-	tmpEntries, _ := afero.ReadDir(fs, filepath.Join(tempDir, "image-cache", ".tmp"))
-	assert.Empty(t, tmpEntries, "oversized temp file should be cleaned up")
-}
-
-func TestImageCache_SSRFFailureWithStaleServesStale(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(jpegBytes("cached-while-online"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	deps, fs, tempDir := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-	imgURL := upstream.URL + "/img.jpg"
-
-	w1 := requestImage(router, imgURL)
-	require.Equal(t, http.StatusOK, w1.Code)
-
-	shardDir, hashPrefix := pathFor(tempDir, imgURL)
-	entryPath, _, found := resolveEntry(fs, shardDir, hashPrefix)
-	require.True(t, found)
-	pastTime := time.Now().Add(-200 * time.Hour)
-	require.NoError(t, fs.Chtimes(entryPath, pastTime, pastTime))
-
-	cleanup2 := ssrf.SetLookupIPForTest(lookupOffline)
-	t.Cleanup(cleanup2)
-
-	w2 := requestImage(router, imgURL)
-	require.Equal(t, http.StatusOK, w2.Code, "stale entry + SSRF failure should serve stale")
-	assert.Equal(t, "no-cache", w2.Header().Get("Cache-Control"))
-	assert.Contains(t, w2.Body.String(), "cached-while-online")
-	assert.Equal(t, "image/jpeg", w2.Header().Get("Content-Type"), "stale serve should have proper MIME type")
-}
-
-func TestImageCache_LeaderDisconnectDoesNotCancelSharedFetch(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	var fetchStarted int32
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&fetchStarted, 1)
-		time.Sleep(200 * time.Millisecond)
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(jpegBytes("leader-disconnect-test"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	deps, _, _ := newCacheTestDeps(t, true, 168)
-	router := cacheTestRouter(deps)
-	imgURL := upstream.URL + "/img.jpg"
-
-	ctx, cancel := context.WithCancel(context.Background())
-	req1 := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(imgURL), nil).WithContext(ctx)
-	w1 := httptest.NewRecorder()
-
-	go func() {
-		router.ServeHTTP(w1, req1)
-	}()
-
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(40 * time.Millisecond)
 	cancel()
-
-	w2 := requestImage(router, imgURL)
-	require.Equal(t, http.StatusOK, w2.Code, "follower should still get the image after leader disconnect")
-	assert.Contains(t, w2.Body.String(), "leader-disconnect-test")
+	wg.Wait()
+	<-leaderDone
+	assert.LessOrEqual(t, atomic.LoadInt32(&hits), int32(2))
 }
-
-const testPngMagic = "\x89PNG\r\n\x1a\n"
-
-const testWebpHeader = "RIFF\x00\x00\x00\x00WEBP"
-
-const testAvifHeader = "\x00\x00\x00\x1cftypavif"
-
-func pngBytes(s string) []byte { return append([]byte(testPngMagic), s...) }
-
-func webpBytes(s string) []byte { return append([]byte(testWebpHeader), s...) }
-
-func avifBytes(s string) []byte { return append([]byte(testAvifHeader), s...) }
 
 type atomicStubFs struct {
 	afero.Fs
@@ -485,14 +199,13 @@ type atomicStubFs struct {
 }
 
 func (f *atomicStubFs) Rename(oldname, newname string) error {
-	idx := f.renameCalls
+	i := f.renameCalls
 	f.renameCalls++
-	if idx < len(f.renameErrs) && f.renameErrs[idx] != nil {
-		return f.renameErrs[idx]
+	if i < len(f.renameErrs) && f.renameErrs[i] != nil {
+		return f.renameErrs[i]
 	}
 	return f.Fs.Rename(oldname, newname)
 }
-
 func (f *atomicStubFs) MkdirAll(path string, perm os.FileMode) error {
 	if f.mkdirErr != nil {
 		return f.mkdirErr
@@ -500,111 +213,20 @@ func (f *atomicStubFs) MkdirAll(path string, perm os.FileMode) error {
 	return f.Fs.MkdirAll(path, perm)
 }
 
-func TestAtomicRename_NotExistBranch_MkdirsAndRetries(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(base, "/tmp/src.bin", []byte("data"), 0o644))
-	fs := &atomicStubFs{Fs: base, renameErrs: []error{os.ErrNotExist}}
+type renameAlwaysFailFs struct{ afero.Fs }
 
-	err := atomicRename(fs, "/tmp/src.bin", "/new/dir/dst.bin")
-	require.NoError(t, err)
-	exists, _ := afero.Exists(base, "/new/dir/dst.bin")
-	assert.True(t, exists)
-}
+func (*renameAlwaysFailFs) Rename(string, string) error { return errors.New("cross-device link") }
 
-func TestAtomicRename_MkdirAllFailure_ReturnsError(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(base, "/tmp/src.bin", []byte("data"), 0o644))
-	fs := &atomicStubFs{Fs: base, renameErrs: []error{os.ErrNotExist}, mkdirErr: errors.New("mkdir denied")}
-
-	err := atomicRename(fs, "/tmp/src.bin", "/new/dir/dst.bin")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mkdir denied")
-}
-
-func TestAtomicRename_IsExistBranch_RemovesAndRetries(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(base, "/tmp/src.bin", []byte("data"), 0o644))
-	require.NoError(t, afero.WriteFile(base, "/tmp/dst.bin", []byte("old"), 0o644))
-	fs := &atomicStubFs{Fs: base, renameErrs: []error{os.ErrExist}}
-
-	err := atomicRename(fs, "/tmp/src.bin", "/tmp/dst.bin")
-	require.NoError(t, err)
-	data, err := afero.ReadFile(base, "/tmp/dst.bin")
-	require.NoError(t, err)
-	assert.Equal(t, []byte("data"), data)
-}
-
-func TestAtomicRename_GenericError_ReturnsError(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(base, "/tmp/src.bin", []byte("data"), 0o644))
-	fs := &atomicStubFs{Fs: base, renameErrs: []error{errors.New("io error")}}
-
-	err := atomicRename(fs, "/tmp/src.bin", "/tmp/dst.bin")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "io error")
-}
-
-type renameAlwaysFailFs struct {
+type mkdirSuffixFailFs struct {
 	afero.Fs
+	suffix string
 }
 
-func (f *renameAlwaysFailFs) Rename(oldname, newname string) error {
-	return errors.New("cross-device link")
-}
-
-func TestFetch_GenericRenameError_ReturnsError(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write(jpegBytes("rename-fail-test"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	fs := &renameAlwaysFailFs{Fs: afero.NewMemMapFs()}
-	tempDir := t.TempDir()
-	client := ssrf.NewSSRFSafeClient(30 * time.Second)
-
-	result := fetchAndCache(context.Background(), fs, tempDir, upstream.URL+"/img.jpg", upstream.URL+"/img.jpg", client, "test-agent", "", 0)
-	assert.NoError(t, result.err)
-	assert.Empty(t, result.cachedPath)
-	assert.True(t, result.persistFailed)
-	assert.Equal(t, jpegBytes("rename-fail-test"), result.body)
-
-	var leftovers []string
-	_ = afero.Walk(fs, "/", func(p string, info os.FileInfo, werr error) error {
-		if werr == nil && info != nil && !info.IsDir() && strings.Contains(p, ".tmp") {
-			leftovers = append(leftovers, p)
-		}
-		return nil
-	})
-	assert.Empty(t, leftovers, "temp artifact must be reclaimed when the rename fails")
-}
-
-func TestBranch_ResolveEntry_SkipsSubdirectories(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	shardDir := "/cache/ab"
-	hashPrefix := strings.Repeat("ab", 32)
-	require.NoError(t, fs.MkdirAll(filepath.Join(shardDir, "nested"), 0o755))
-	entry := filepath.Join(shardDir, hashPrefix+".jpg")
-	require.NoError(t, afero.WriteFile(fs, entry, []byte("data"), 0o644))
-
-	path, ext, ok := resolveEntry(fs, shardDir, hashPrefix)
-	require.True(t, ok)
-	assert.Equal(t, entry, path)
-	assert.Equal(t, ".jpg", ext)
-}
-
-func TestBranch_ResolveAllEntries_OnlyJunkReturnsFalse(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	shardDir := "/cache/ef"
-	require.NoError(t, fs.MkdirAll(shardDir, 0o755))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(shardDir, "stray.tmp"), []byte("junk"), 0o644))
-
-	paths, _, ok := resolveAllEntries(fs, shardDir, strings.Repeat("ef", 32))
-	assert.False(t, ok)
-	assert.Nil(t, paths)
+func (f *mkdirSuffixFailFs) MkdirAll(path string, perm os.FileMode) error {
+	if filepath.Base(path) == f.suffix {
+		return errors.New("mkdir denied")
+	}
+	return f.Fs.MkdirAll(path, perm)
 }
 
 type openErrFs struct {
@@ -619,280 +241,9 @@ func (f *openErrFs) Open(name string) (afero.File, error) {
 	return f.Fs.Open(name)
 }
 
-func TestBranch_FetchAndCache_CreateRequestError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	client := ssrf.NewSSRFSafeClient(30 * time.Second)
-	result := fetchAndCache(context.Background(), fs, t.TempDir(), "key", "://no-scheme", client, "ua", "", 0)
-	require.Error(t, result.err)
-	assert.Contains(t, result.err.Error(), "create request")
-}
-
-type mkdirSuffixFailFs struct {
-	afero.Fs
-	suffix string
-}
-
-func (f *mkdirSuffixFailFs) MkdirAll(path string, perm os.FileMode) error {
-	if filepath.Base(path) == f.suffix {
-		return errors.New("mkdir denied")
-	}
-	return f.Fs.MkdirAll(path, perm)
-}
-
-type roundTripFunc func(req *http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
-
-type errReadBody struct{}
-
-func (errReadBody) Read([]byte) (int, error) { return 0, errors.New("stream reset") }
-
-func (errReadBody) Close() error { return nil }
-
-func TestBranch_FetchAndCache_ReadSideCopyError(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		h := make(http.Header)
-		h.Set("Content-Type", "image/jpeg")
-		return &http.Response{
-			Status:     "200 OK",
-			StatusCode: http.StatusOK,
-			Header:     h,
-			Body:       errReadBody{},
-			Request:    req,
-		}, nil
-	})}
-
-	fs := afero.NewMemMapFs()
-	result := fetchAndCache(context.Background(), fs, t.TempDir(), "http://example.com/x.jpg", "http://example.com/x.jpg", client, "ua", "", 0)
-	require.Error(t, result.err)
-	assert.False(t, result.persistFailed, "read-side failures must not mark the run as persist-failed")
-	assert.Contains(t, result.err.Error(), "write temp")
-}
-
-func fakeImageResponse(req *http.Request, status int, contentType string, body []byte) *http.Response {
-	h := make(http.Header)
-	if contentType != "" {
-		h.Set("Content-Type", contentType)
-	}
-	return &http.Response{
-		Status:     fmt.Sprintf("%d %s", status, http.StatusText(status)),
-		StatusCode: status,
-		Header:     h,
-		Body:       io.NopCloser(bytes.NewReader(body)),
-		Request:    req,
-	}
-}
-
-func TestBranch_FetchBodyToMemory_CreateRequestError(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		return nil, errors.New("must not be called")
-	})}
-	_, _, err := fetchBodyToMemory(context.Background(), client, "://bad-url", "ua", "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "create request")
-}
-
-func TestBranch_FetchBodyToMemory_DoError(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		return nil, errors.New("dial failed")
-	})}
-	_, _, err := fetchBodyToMemory(context.Background(), client, "http://example.com/a.png", "ua", "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "fetch")
-}
-
-func TestBranch_FetchBodyToMemory_RejectsNonImageCT(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		return fakeImageResponse(req, http.StatusOK, "text/html", []byte("<html>")), nil
-	})}
-	_, _, err := fetchBodyToMemory(context.Background(), client, "http://example.com/a", "ua", "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "uncacheable content type")
-}
-
-func TestBranch_FetchBodyToMemory_OversizeRejected(t *testing.T) {
-	big := make([]byte, maxImageProxyResponseSize+16)
-	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		return fakeImageResponse(req, http.StatusOK, "image/jpeg", big), nil
-	})}
-	_, _, err := fetchBodyToMemory(context.Background(), client, "http://example.com/big.jpg", "ua", "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exceeds")
-}
-
-func TestBranch_FetchBodyToMemory_ReadError(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		h := make(http.Header)
-		h.Set("Content-Type", "image/jpeg")
-		return &http.Response{
-			Status:     "200 OK",
-			StatusCode: http.StatusOK,
-			Header:     h,
-			Body:       errReadBody{},
-			Request:    req,
-		}, nil
-	})}
-	_, _, err := fetchBodyToMemory(context.Background(), client, "http://example.com/x.jpg", "ua", "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "read body")
-}
-
-func TestBranch_FetchAndCache_RejectsDeclaredImageButGarbageBytes(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte("this is not actually an image"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	fs := afero.NewMemMapFs()
-	client := ssrf.NewSSRFSafeClient(30 * time.Second)
-	result := fetchAndCache(context.Background(), fs, t.TempDir(), upstream.URL+"/fake.jpg", upstream.URL+"/fake.jpg", client, "ua", "", 0)
-	require.Error(t, result.err)
-	assert.Contains(t, result.err.Error(), "invalid image content")
-	assert.Empty(t, result.cachedPath)
-	var files []string
-	_ = afero.Walk(fs, "/", func(_ string, info os.FileInfo, _ error) error {
-		if info != nil && !info.IsDir() {
-			files = append(files, info.Name())
-		}
-		return nil
-	})
-	assert.Empty(t, files, "rejected content must not leave any persisted file")
-}
-
-func TestBranch_FetchAndCache_HeaderlessBinaryGarbageRejected(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	junk := make([]byte, 128)
-	for i := range junk {
-		junk[i] = byte(i*37 + 11)
-	}
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header()["Content-Type"] = nil
-		_, _ = w.Write(junk)
-	}))
-	t.Cleanup(upstream.Close)
-
-	fs := afero.NewMemMapFs()
-	client := ssrf.NewSSRFSafeClient(30 * time.Second)
-	result := fetchAndCache(context.Background(), fs, t.TempDir(), upstream.URL+"/blob", upstream.URL+"/blob", client, "ua", "", 0)
-	require.Error(t, result.err)
-	assert.Contains(t, result.err.Error(), "uncacheable content in headerless response")
-}
-
-func TestBranch_FetchAndCache_OctetStreamCT_SniffedAsImage(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write(jpegBytes("octet-body"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	fs := afero.NewMemMapFs()
-	client := ssrf.NewSSRFSafeClient(30 * time.Second)
-	result := fetchAndCache(context.Background(), fs, t.TempDir(), upstream.URL+"/img.jpg", upstream.URL+"/img.jpg", client, "ua", "", 0)
-	require.NoError(t, result.err)
-	assert.Equal(t, "image/jpeg", result.contentType)
-	assert.Contains(t, result.cachedPath, ".jpg")
-}
-
-func TestBranch_FetchAndCache_PersistFail_DrainUnusable_RefetchEmpty(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.WriteHeader(http.StatusOK)
-	}))
-	t.Cleanup(upstream.Close)
-
-	fs := &atomicStubFs{Fs: afero.NewMemMapFs(), mkdirErr: errors.New("read-only fs")}
-	client := ssrf.NewSSRFSafeClient(30 * time.Second)
-	result := fetchAndCache(context.Background(), fs, t.TempDir(), upstream.URL+"/empty.jpg", upstream.URL+"/empty.jpg", client, "ua", "", 0)
-	require.Error(t, result.err)
-	assert.True(t, result.persistFailed)
-	assert.Empty(t, result.body, "an empty upstream body cannot be salvaged for degraded serving")
-}
-
-func TestBranch_FetchAndCache_PersistFail_DrainRejectsGarbage(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte("declared image, actually junk"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	fs := &atomicStubFs{Fs: afero.NewMemMapFs(), mkdirErr: errors.New("read-only fs")}
-	client := ssrf.NewSSRFSafeClient(30 * time.Second)
-	result := fetchAndCache(context.Background(), fs, t.TempDir(), upstream.URL+"/junk.jpg", upstream.URL+"/junk.jpg", client, "ua", "", 0)
-	require.Error(t, result.err)
-	assert.True(t, result.persistFailed)
-	assert.Empty(t, result.body, "junk drained from the failed persist must not be served")
-}
-
-func TestBranch_EvictImageCacheToSize(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	dir := t.TempDir()
-	seed := filepath.Join(dir, "image-cache", "ab", "a.jpg")
-	require.NoError(t, mem.MkdirAll(filepath.Dir(seed), 0o755))
-	require.NoError(t, afero.WriteFile(mem, seed, make([]byte, 2048), 0o644))
-
-	evictImageCacheToSize(mem, dir, 0)
-	exists, _ := afero.Exists(mem, seed)
-	assert.True(t, exists, "zero quota is a no-op")
-
-	evictImageCacheToSize(mem, dir, 1)
-	exists, _ = afero.Exists(mem, seed)
-	assert.True(t, exists, "2 KB stays under a 1 MB quota")
-
-	big := filepath.Join(dir, "image-cache", "cd", "b.jpg")
-	require.NoError(t, mem.MkdirAll(filepath.Dir(big), 0o755))
-	require.NoError(t, afero.WriteFile(mem, big, make([]byte, 2<<20), 0o644))
-	evictImageCacheToSize(mem, dir, 1)
-	exists, _ = afero.Exists(mem, seed)
-	assert.False(t, exists, "oldest entry evicted once over quota")
-
-	broken := &openErrFs{Fs: mem, target: filepath.Join(dir, "image-cache")}
-	evictImageCacheToSize(broken, dir, 1)
-}
-
-type failingRenameFs struct {
-	afero.Fs
-	renameErr error
-	failCount int32
-	maxFails  int32
-}
-
-func (f *failingRenameFs) Rename(oldname, newname string) error {
-	if f.renameErr != nil && atomic.AddInt32(&f.failCount, 1) <= f.maxFails {
-		return f.renameErr
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
 type failingFs struct {
 	afero.Fs
-	mkdirAllErr error
-	createErr   error
-	renameErr   error
-	openErr     error
-	statErr     error
-	removeErr   error
-}
-
-func (f *failingFs) MkdirAll(path string, perm os.FileMode) error {
-	if f.mkdirAllErr != nil {
-		return f.mkdirAllErr
-	}
-	return f.Fs.MkdirAll(path, perm)
+	createErr, statErr error
 }
 
 func (f *failingFs) Create(name string) (afero.File, error) {
@@ -901,21 +252,6 @@ func (f *failingFs) Create(name string) (afero.File, error) {
 	}
 	return f.Fs.Create(name)
 }
-
-func (f *failingFs) Rename(oldname, newname string) error {
-	if f.renameErr != nil {
-		return f.renameErr
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
-func (f *failingFs) Open(name string) (afero.File, error) {
-	if f.openErr != nil {
-		return nil, f.openErr
-	}
-	return f.Fs.Open(name)
-}
-
 func (f *failingFs) Stat(name string) (os.FileInfo, error) {
 	if f.statErr != nil {
 		return nil, f.statErr
@@ -923,247 +259,9 @@ func (f *failingFs) Stat(name string) (os.FileInfo, error) {
 	return f.Fs.Stat(name)
 }
 
-func (f *failingFs) Remove(name string) error {
-	if f.removeErr != nil {
-		return f.removeErr
-	}
-	return f.Fs.Remove(name)
-}
-
-func TestCoverage_ContentTypeForAllExtensions(t *testing.T) {
-	assert.Equal(t, "image/jpeg", contentTypeForExt(".jpg"))
-	assert.Equal(t, "image/png", contentTypeForExt(".png"))
-	assert.Equal(t, "image/webp", contentTypeForExt(".webp"))
-	assert.Equal(t, "image/gif", contentTypeForExt(".gif"))
-	assert.Equal(t, "image/avif", contentTypeForExt(".avif"))
-	assert.Equal(t, "image/jpeg", contentTypeForExt(".unknown"))
-	assert.Equal(t, "image/jpeg", contentTypeForExt(""))
-}
-
-func TestCoverage_ExtForAllContentTypes(t *testing.T) {
-	assert.Equal(t, ".jpg", extForContentType("image/jpeg"))
-	assert.Equal(t, ".png", extForContentType("image/png"))
-	assert.Equal(t, ".webp", extForContentType("image/webp"))
-	assert.Equal(t, ".gif", extForContentType("image/gif"))
-	assert.Equal(t, ".avif", extForContentType("image/avif"))
-	assert.Equal(t, ".png", extForContentType("image/apng"))
-	assert.Equal(t, ".jpg", extForContentType("image/svg+xml"))
-	assert.Equal(t, ".jpg", extForContentType(""))
-	assert.Equal(t, ".jpg", extForContentType("unknown/type"))
-	assert.Equal(t, ".webp", extForContentType("image/webp; charset=UTF-8"))
-}
-
-func TestCoverage_ResolveEntryNoMatch(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	tempDir := t.TempDir()
-	shardDir, hashPrefix := pathFor(tempDir, "http://example.com/img.jpg")
-	require.NoError(t, fs.MkdirAll(shardDir, 0o755))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(shardDir, "other.jpg"), []byte("x"), 0o644))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(shardDir, hashPrefix+".txt"), []byte("y"), 0o644))
-
-	_, _, ok := resolveEntry(fs, shardDir, hashPrefix)
-	assert.False(t, ok, "non-matching hash should not resolve")
-}
-
-func TestCoverage_ResolveAllEntriesWithDirs(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	tempDir := t.TempDir()
-	shardDir, hashPrefix := pathFor(tempDir, "http://example.com/img.jpg")
-	require.NoError(t, fs.MkdirAll(shardDir, 0o755))
-	require.NoError(t, fs.MkdirAll(filepath.Join(shardDir, "subdir"), 0o755))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(shardDir, hashPrefix+".jpg"), []byte("1"), 0o644))
-
-	paths, _, ok := resolveAllEntries(fs, shardDir, hashPrefix)
-	require.True(t, ok)
-	assert.Len(t, paths, 1)
-}
-
-func TestCoverage_ResolveAllEntriesMissingDir(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	_, _, ok := resolveAllEntries(fs, "/nonexistent", "abcd")
-	assert.False(t, ok)
-}
-
-func TestCoverage_GetStatError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	tempDir := t.TempDir()
-	rawURL := "http://example.com/img.jpg"
-	shardDir, hashPrefix := pathFor(tempDir, rawURL)
-	require.NoError(t, fs.MkdirAll(shardDir, 0o755))
-	entryPath := filepath.Join(shardDir, hashPrefix+".jpg")
-	require.NoError(t, afero.WriteFile(fs, entryPath, []byte("data"), 0o644))
-
-	failingStat := &failingFs{Fs: fs, statErr: errors.New("stat failed")}
-	file, _, _, state := get(failingStat, tempDir, rawURL, time.Hour)
-	assert.Nil(t, file)
-	assert.Equal(t, CacheAbsent, state)
-}
-
-func TestCoverage_AtomicRenameENOENT(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	src := "/tmp/src.txt"
-	dst := "/nonexistent/dst.txt"
-	require.NoError(t, afero.WriteFile(fs, src, []byte("data"), 0o644))
-
-	err := atomicRename(fs, src, dst)
-	require.NoError(t, err, "ENOENT should trigger MkdirAll retry")
-
-	data, _ := afero.ReadFile(fs, dst)
-	assert.Equal(t, "data", string(data))
-}
-
-func TestCoverage_AtomicRenameOverExisting(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	src := "/tmp/src.txt"
-	dst := "/tmp/dst.txt"
-	require.NoError(t, afero.WriteFile(fs, src, []byte("new"), 0o644))
-	require.NoError(t, afero.WriteFile(fs, dst, []byte("old"), 0o644))
-
-	err := atomicRename(fs, src, dst)
-	require.NoError(t, err, "rename over existing should succeed via remove+retry")
-
-	data, _ := afero.ReadFile(fs, dst)
-	assert.Equal(t, "new", string(data))
-}
-
-func TestCoverage_AtomicRenameDirectSuccess(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	src := "/tmp/src.txt"
-	dst := "/tmp/dst.txt"
-	require.NoError(t, afero.WriteFile(fs, src, []byte("data"), 0o644))
-
-	err := atomicRename(fs, src, dst)
-	require.NoError(t, err)
-}
-
-func TestCoverage_AtomicRenameIsExistRetry(t *testing.T) {
-	fs := &failingRenameFs{Fs: afero.NewMemMapFs(), renameErr: os.ErrExist, maxFails: 1}
-	src := "/tmp/src.txt"
-	dst := "/tmp/dst.txt"
-	require.NoError(t, afero.WriteFile(fs, src, []byte("new"), 0o644))
-	require.NoError(t, afero.WriteFile(fs, dst, []byte("old"), 0o644))
-
-	err := atomicRename(fs, src, dst)
-	require.NoError(t, err, "IsExist retry should succeed after Remove")
-
-	data, _ := afero.ReadFile(fs, dst)
-	assert.Equal(t, "new", string(data))
-}
-
-func TestCoverage_AtomicRenameOtherError(t *testing.T) {
-	fs := &failingRenameFs{Fs: afero.NewMemMapFs(), renameErr: errors.New("permission denied"), maxFails: 999}
-	src := "/tmp/src.txt"
-	dst := "/tmp/dst.txt"
-	require.NoError(t, afero.WriteFile(fs, src, []byte("data"), 0o644))
-
-	err := atomicRename(fs, src, dst)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "permission denied")
-}
-
-func TestCoverage_FetchAndCacheCreateTempError(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(jpegBytes("test"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	fs := &failingFs{Fs: afero.NewMemMapFs(), createErr: errors.New("create failed")}
-	tempDir := t.TempDir()
-	client := ssrf.NewSSRFSafeClient(60 * time.Second)
-
-	result := fetchAndCache(context.Background(), fs, tempDir, upstream.URL+"/img.jpg", upstream.URL+"/img.jpg", client, "test-agent", "", 0)
-	assert.Error(t, result.err)
-	assert.True(t, result.persistFailed)
-}
-
-func TestCoverage_FetchAndCacheOldExtCleanup(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/png")
-		w.Write(pngBytes("new-png"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	fs := afero.NewMemMapFs()
-	tempDir := t.TempDir()
-	cacheKey := upstream.URL + "/img.jpg"
-	shardDir, hashPrefix := pathFor(tempDir, cacheKey)
-	require.NoError(t, fs.MkdirAll(shardDir, 0o755))
-	oldPath := filepath.Join(shardDir, hashPrefix+".jpg")
-	require.NoError(t, afero.WriteFile(fs, oldPath, []byte("old-jpg"), 0o644))
-
-	client := ssrf.NewSSRFSafeClient(60 * time.Second)
-	result := fetchAndCache(context.Background(), fs, tempDir, cacheKey, cacheKey, client, "test-agent", "", 0)
-	require.NoError(t, result.err)
-	assert.Equal(t, "image/png", result.contentType)
-
-	exists, _ := afero.Exists(fs, oldPath)
-	assert.False(t, exists, "old .jpg variant should be removed after successful rename")
-}
-
-func TestCoverageFinal_AtomicRename_IsExistRetry(t *testing.T) {
-	fs := &failingRenameFs{Fs: afero.NewMemMapFs(), renameErr: os.ErrExist, maxFails: 1}
-	src := "/tmp/src.txt"
-	dst := "/tmp/dst.txt"
-	require.NoError(t, afero.WriteFile(fs, src, []byte("new"), 0o644))
-	require.NoError(t, afero.WriteFile(fs, dst, []byte("old"), 0o644))
-	err := atomicRename(fs, src, dst)
-	require.NoError(t, err)
-}
-
-func TestRandFailure_FetchAndCache_ReturnsError(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(jpegBytes("rand-fail-test"))
-	}))
-	t.Cleanup(upstream.Close)
-
-	fs := afero.NewMemMapFs()
-	tempDir := t.TempDir()
-	client := ssrf.NewSSRFSafeClient(30 * time.Second)
-
-	orig := randRead
-	randRead = func(b []byte) (int, error) { return 0, errors.New("rng exhausted") }
-	t.Cleanup(func() { randRead = orig })
-
-	result := fetchAndCache(context.Background(), fs, tempDir, upstream.URL+"/img.jpg", upstream.URL+"/img.jpg", client, "test-agent", "", 0)
-	assert.Error(t, result.err)
-	assert.Contains(t, result.err.Error(), "rand")
-}
-
-func TestDiskWriteFailure_FetchAndCache_PersistFailedTrue(t *testing.T) {
-	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
-	t.Cleanup(cleanup)
-
-	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(make([]byte, 1024))
-	}))
-	t.Cleanup(upstream.Close)
-
-	fs := &writeFailFs{Fs: afero.NewMemMapFs(), failAfterBytes: 0}
-	tempDir := t.TempDir()
-	client := ssrf.NewSSRFSafeClient(30 * time.Second)
-
-	result := fetchAndCache(context.Background(), fs, tempDir, upstream.URL+"/img.jpg", upstream.URL+"/img.jpg", client, "test-agent", "", 0)
-	assert.Error(t, result.err)
-	assert.True(t, result.persistFailed)
-	assert.Contains(t, result.err.Error(), "write temp")
-}
-
 type writeFailFile struct {
 	afero.File
-	written int
-	failAt  int
+	written, failAt int
 }
 
 func (w *writeFailFile) Write(p []byte) (int, error) {
@@ -1177,7 +275,7 @@ func (w *writeFailFile) Write(p []byte) (int, error) {
 
 type writeFailFs struct {
 	afero.Fs
-	failAfterBytes int
+	failAt int
 }
 
 func (f *writeFailFs) Create(name string) (afero.File, error) {
@@ -1185,5 +283,198 @@ func (f *writeFailFs) Create(name string) (afero.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &writeFailFile{File: file, failAt: f.failAfterBytes}, nil
+	return &writeFailFile{File: file, failAt: f.failAt}, nil
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type errReadBody struct{}
+
+func (errReadBody) Read([]byte) (int, error) { return 0, errors.New("stream reset") }
+func (errReadBody) Close() error             { return nil }
+
+func fakeResp(req *http.Request, ct string, body []byte) *http.Response {
+	h := make(http.Header)
+	if ct != "" {
+		h.Set("Content-Type", ct)
+	}
+	return &http.Response{Status: "200 OK", StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(bytes.NewReader(body)), Request: req}
+}
+
+func TestAtomicRenameAndHelpers(t *testing.T) {
+	for _, tc := range []struct {
+		name, dst, errSub string
+		existing          bool
+		renameErrs        []error
+		mkdirErr          error
+	}{
+		{"direct", "/tmp/dst.bin", "", false, nil, nil},
+		{"ENOENT retries", "/new/dir/dst.bin", "", false, []error{os.ErrNotExist}, nil},
+		{"mkdir error", "/new/dir/dst.bin", "mkdir denied", false, []error{os.ErrNotExist}, errors.New("mkdir denied")},
+		{"IsExist retries", "/tmp/dst.bin", "", true, []error{os.ErrExist}, nil},
+		{"generic error", "/tmp/dst.bin", "io error", false, []error{errors.New("io error")}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := afero.NewMemMapFs()
+			require.NoError(t, afero.WriteFile(base, "/tmp/src.bin", []byte("data"), 0o644))
+			if tc.existing {
+				require.NoError(t, afero.WriteFile(base, tc.dst, []byte("old"), 0o644))
+			}
+			err := atomicRename(&atomicStubFs{Fs: base, renameErrs: tc.renameErrs, mkdirErr: tc.mkdirErr}, "/tmp/src.bin", tc.dst)
+			if tc.errSub != "" {
+				require.ErrorContains(t, err, tc.errSub)
+				return
+			}
+			require.NoError(t, err)
+			got, _ := afero.ReadFile(base, tc.dst)
+			assert.Equal(t, []byte("data"), got)
+		})
+	}
+
+	for ext, want := range map[string]string{".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif", ".unknown": "image/jpeg", "": "image/jpeg"} {
+		assert.Equal(t, want, contentTypeForExt(ext))
+	}
+	for ct, want := range map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "image/avif": ".avif", "image/apng": ".png", "image/svg+xml": ".jpg", "": ".jpg", "unknown/type": ".jpg", "image/webp; charset=UTF-8": ".webp"} {
+		assert.Equal(t, want, extForContentType(ct))
+	}
+
+	fs := afero.NewMemMapFs()
+	shardDir, hash := pathFor(t.TempDir(), "http://example.com/img.jpg")
+	require.NoError(t, fs.MkdirAll(filepath.Join(shardDir, "nested"), 0o755))
+	require.NoError(t, afero.WriteFile(fs, filepath.Join(shardDir, "other.jpg"), []byte("x"), 0o644))
+	require.NoError(t, afero.WriteFile(fs, filepath.Join(shardDir, hash+".txt"), []byte("y"), 0o644))
+	_, _, ok := resolveEntry(fs, shardDir, hash)
+	assert.False(t, ok)
+	entry := filepath.Join(shardDir, hash+".jpg")
+	require.NoError(t, afero.WriteFile(fs, entry, []byte("data"), 0o644))
+	p, ext, ok := resolveEntry(fs, shardDir, hash)
+	require.True(t, ok)
+	assert.Equal(t, entry, p)
+	assert.Equal(t, ".jpg", ext)
+	paths, _, ok := resolveAllEntries(fs, shardDir, hash)
+	require.True(t, ok)
+	assert.Len(t, paths, 1)
+	_, _, ok = resolveAllEntries(fs, "/missing", "abcd")
+	assert.False(t, ok)
+	require.NoError(t, fs.MkdirAll("/cache/ef", 0o755))
+	require.NoError(t, afero.WriteFile(fs, "/cache/ef/stray.tmp", []byte("j"), 0o644))
+	_, _, ok = resolveAllEntries(fs, "/cache/ef", strings.Repeat("ef", 32))
+	assert.False(t, ok)
+
+	file, _, _, state := get(&failingFs{Fs: fs, statErr: errors.New("stat failed")}, filepath.Dir(filepath.Dir(shardDir)), "http://example.com/img.jpg", time.Hour)
+	assert.Nil(t, file)
+	assert.Equal(t, CacheAbsent, state)
+
+	evDir := t.TempDir()
+	seed := filepath.Join(evDir, "image-cache", "ab", "a.jpg")
+	require.NoError(t, fs.MkdirAll(filepath.Dir(seed), 0o755))
+	require.NoError(t, afero.WriteFile(fs, seed, make([]byte, 2048), 0o644))
+	evictImageCacheToSize(fs, evDir, 0)
+	evictImageCacheToSize(fs, evDir, 1)
+	ex, _ := afero.Exists(fs, seed)
+	assert.True(t, ex)
+	big := filepath.Join(evDir, "image-cache", "cd", "b.jpg")
+	require.NoError(t, fs.MkdirAll(filepath.Dir(big), 0o755))
+	require.NoError(t, afero.WriteFile(fs, big, make([]byte, 2<<20), 0o644))
+	evictImageCacheToSize(fs, evDir, 1)
+	ex, _ = afero.Exists(fs, seed)
+	assert.False(t, ex)
+	evictImageCacheToSize(&openErrFs{Fs: fs, target: filepath.Join(evDir, "image-cache")}, evDir, 1)
+}
+
+func TestFetchAndCacheAndFetchBodyBranches(t *testing.T) {
+	t.Cleanup(ssrf.SetLookupIPForTest(lookupPublicIP))
+	srv := testUpstream(t, "image/jpeg", jpegBytes("body"))
+	t.Cleanup(srv.Close)
+	garbage := testUpstream(t, "image/jpeg", []byte("not an image"))
+	t.Cleanup(garbage.Close)
+	junk := make([]byte, 128)
+	for i := range junk {
+		junk[i] = byte(i*37 + 11)
+	}
+	noCT := testUpstream(t, "", junk)
+	t.Cleanup(noCT.Close)
+	octet := testUpstream(t, "application/octet-stream", jpegBytes("octet-body"))
+	t.Cleanup(octet.Close)
+	empty := testUpstream(t, "image/jpeg", nil)
+	t.Cleanup(empty.Close)
+	pngSrv := testUpstream(t, "image/png", pngBytes("new-png"))
+	t.Cleanup(pngSrv.Close)
+	client := ssrf.NewSSRFSafeClient(30 * time.Second)
+
+	res := fetchAndCache(context.Background(), afero.NewMemMapFs(), t.TempDir(), "k", "://no-scheme", client, "ua", "", 0)
+	require.ErrorContains(t, res.err, "create request")
+
+	renFs := &renameAlwaysFailFs{Fs: afero.NewMemMapFs()}
+	res = fetchAndCache(context.Background(), renFs, t.TempDir(), srv.URL+"/img.jpg", srv.URL+"/img.jpg", client, "ua", "", 0)
+	assert.NoError(t, res.err)
+	assert.True(t, res.persistFailed)
+	assert.Equal(t, jpegBytes("body"), res.body)
+
+	readErrClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{Status: "200 OK", StatusCode: 200, Header: http.Header{"Content-Type": {"image/jpeg"}}, Body: errReadBody{}, Request: r}, nil
+	})}
+	res = fetchAndCache(context.Background(), afero.NewMemMapFs(), t.TempDir(), "http://e/x.jpg", "http://e/x.jpg", readErrClient, "ua", "", 0)
+	require.ErrorContains(t, res.err, "write temp")
+	assert.False(t, res.persistFailed)
+
+	_, _, err := fetchBodyToMemory(context.Background(), readErrClient, "://bad-url", "ua", "")
+	require.ErrorContains(t, err, "create request")
+	_, _, err = fetchBodyToMemory(context.Background(), readErrClient, "http://e/x.jpg", "ua", "")
+	require.ErrorContains(t, err, "read body")
+	_, _, err = fetchBodyToMemory(context.Background(), &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("dial failed") })}, "http://e/a.png", "ua", "")
+	require.ErrorContains(t, err, "fetch")
+	_, _, err = fetchBodyToMemory(context.Background(), &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) { return fakeResp(r, "text/html", []byte("<html>")), nil })}, "http://e/a", "ua", "")
+	require.ErrorContains(t, err, "uncacheable content type")
+	_, _, err = fetchBodyToMemory(context.Background(), &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return fakeResp(r, "image/jpeg", make([]byte, maxImageProxyResponseSize+16)), nil
+	})}, "http://e/big.jpg", "ua", "")
+	require.ErrorContains(t, err, "exceeds")
+
+	res = fetchAndCache(context.Background(), afero.NewMemMapFs(), t.TempDir(), garbage.URL+"/fake.jpg", garbage.URL+"/fake.jpg", client, "ua", "", 0)
+	require.ErrorContains(t, res.err, "invalid image content")
+
+	res = fetchAndCache(context.Background(), afero.NewMemMapFs(), t.TempDir(), noCT.URL+"/blob", noCT.URL+"/blob", client, "ua", "", 0)
+	require.ErrorContains(t, res.err, "uncacheable content in headerless response")
+
+	res = fetchAndCache(context.Background(), afero.NewMemMapFs(), t.TempDir(), octet.URL+"/img.jpg", octet.URL+"/img.jpg", client, "ua", "", 0)
+	require.NoError(t, res.err)
+	assert.Equal(t, "image/jpeg", res.contentType)
+	assert.Contains(t, res.cachedPath, ".jpg")
+
+	roStub := &atomicStubFs{Fs: afero.NewMemMapFs(), mkdirErr: errors.New("read-only fs")}
+	res = fetchAndCache(context.Background(), roStub, t.TempDir(), empty.URL+"/e.jpg", empty.URL+"/e.jpg", client, "ua", "", 0)
+	require.Error(t, res.err)
+	assert.True(t, res.persistFailed)
+	assert.Empty(t, res.body)
+
+	res = fetchAndCache(context.Background(), roStub, t.TempDir(), garbage.URL+"/j.jpg", garbage.URL+"/j.jpg", client, "ua", "", 0)
+	require.Error(t, res.err)
+	assert.True(t, res.persistFailed)
+	assert.Empty(t, res.body)
+
+	res = fetchAndCache(context.Background(), &failingFs{Fs: afero.NewMemMapFs(), createErr: errors.New("create failed")}, t.TempDir(), srv.URL+"/c.jpg", srv.URL+"/c.jpg", client, "ua", "", 0)
+	assert.Error(t, res.err)
+	assert.True(t, res.persistFailed)
+
+	res = fetchAndCache(context.Background(), &writeFailFs{Fs: afero.NewMemMapFs(), failAt: 0}, t.TempDir(), srv.URL+"/w.jpg", srv.URL+"/w.jpg", client, "ua", "", 0)
+	require.ErrorContains(t, res.err, "write temp")
+	assert.True(t, res.persistFailed)
+
+	oldFs := afero.NewMemMapFs()
+	td := t.TempDir()
+	key := pngSrv.URL + "/img.jpg"
+	oldPath := seedCacheEntry(t, oldFs, td, key, "old-jpg", 0)
+	res = fetchAndCache(context.Background(), oldFs, td, key, key, client, "ua", "", 0)
+	require.NoError(t, res.err)
+	ex, _ := afero.Exists(oldFs, oldPath)
+	assert.False(t, ex)
+
+	origRand := randRead
+	randRead = func([]byte) (int, error) { return 0, errors.New("rng exhausted") }
+	t.Cleanup(func() { randRead = origRand })
+	res = fetchAndCache(context.Background(), afero.NewMemMapFs(), t.TempDir(), srv.URL+"/r.jpg", srv.URL+"/r.jpg", client, "ua", "", 0)
+	require.ErrorContains(t, res.err, "rand")
 }

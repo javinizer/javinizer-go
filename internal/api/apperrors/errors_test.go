@@ -14,184 +14,95 @@ import (
 	"github.com/javinizer/javinizer-go/internal/system"
 )
 
-func TestPathError_ErrorInterface(t *testing.T) {
-	err := ErrPathOutsideAllowed
-	assert.Equal(t, err.Message, err.Error())
-}
-
-func TestPathError_Is_Method(t *testing.T) {
-	tests := []struct {
-		name     string
-		err      *PathError
-		target   error
-		expected bool
+func TestPathError_ErrorAndIs(t *testing.T) {
+	assert.Equal(t, ErrPathOutsideAllowed.Message, ErrPathOutsideAllowed.Error())
+	for _, tc := range []struct {
+		name   string
+		err    *PathError
+		target error
+		want   bool
 	}{
-		{
-			name:     "same error code matches",
-			err:      ErrPathOutsideAllowed,
-			target:   ErrPathOutsideAllowed,
-			expected: true,
-		},
-		{
-			name:     "different error code does not match",
-			err:      ErrPathOutsideAllowed,
-			target:   ErrPathNotExist,
-			expected: false,
-		},
-		{
-			name:     "non-PathError target does not match",
-			err:      ErrPathOutsideAllowed,
-			target:   errors.New("generic error"),
-			expected: false,
-		},
-		{
-			name:     "NewPathError matches base error",
-			err:      NewPathError(ErrPathNotExist, "/missing"),
-			target:   ErrPathNotExist,
-			expected: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, errors.Is(tt.err, tt.target))
-		})
+		{"same code", ErrPathOutsideAllowed, ErrPathOutsideAllowed, true},
+		{"different code", ErrPathOutsideAllowed, ErrPathNotExist, false},
+		{"non-PathError", ErrPathOutsideAllowed, errors.New("generic"), false},
+		{"wrapped base", NewPathError(ErrPathNotExist, "/missing"), ErrPathNotExist, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, errors.Is(tc.err, tc.target)) })
 	}
 }
 
 func TestAllowedDirsEmptyOperatorMessage(t *testing.T) {
-	tests := []struct {
-		name     string
+	for _, tc := range []struct {
 		env      system.Environment
 		contains string
 	}{
-		{
-			name:     "desktop points to Settings UI",
-			env:      system.EnvironmentDesktop,
-			contains: "Settings → Security",
-		},
-		{
-			name:     "docker mentions mounting a directory",
-			env:      system.EnvironmentDocker,
-			contains: "Mount a directory",
-		},
-		{
-			name:     "cli falls back to config.yaml editing",
-			env:      system.EnvironmentCLI,
-			contains: "configuration file",
-		},
+		{system.EnvironmentDesktop, "Settings → Security"},
+		{system.EnvironmentDocker, "Mount a directory"},
+		{system.EnvironmentCLI, "configuration file"},
+	} {
+		t.Run(string(tc.env), func(t *testing.T) { assert.Contains(t, AllowedDirsEmptyOperatorMessage(tc.env), tc.contains) })
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			msg := AllowedDirsEmptyOperatorMessage(tt.env)
-			assert.Contains(t, msg, tt.contains)
-		})
-	}
+	assert.Equal(t, ErrAllowedDirsEmpty.OperatorMessage, AllowedDirsEmptyOperatorMessage(system.EnvironmentCLI))
 }
 
-func TestAllowedDirsEmptyOperatorMessage_DefaultMatchesSentinel(t *testing.T) {
-	assert.Equal(
-		t,
-		ErrAllowedDirsEmpty.OperatorMessage,
-		AllowedDirsEmptyOperatorMessage(system.EnvironmentCLI),
-	)
-}
-
-func TestInstallEnvironmentFromContext_RoundTrip(t *testing.T) {
+func TestInstallEnvironmentContextAndGuidance(t *testing.T) {
 	ctx := context.Background()
 	_, ok := InstallEnvironmentFromContext(ctx)
-	require.False(t, ok, "unset environment should report ok=false")
+	require.False(t, ok)
+	assert.Equal(t, ErrAllowedDirsEmpty.OperatorMessage, operatorMessageFor(ErrAllowedDirsEmpty, ctx))
 
 	ctx = WithInstallEnvironment(ctx, system.EnvironmentDesktop)
 	got, ok := InstallEnvironmentFromContext(ctx)
 	require.True(t, ok)
 	assert.Equal(t, system.EnvironmentDesktop, got)
-}
 
-func TestOperatorMessageFor_AllowedDirsEmptyFallsBackWithoutEnv(t *testing.T) {
-	got := operatorMessageFor(ErrAllowedDirsEmpty, context.Background())
-	assert.Equal(t, ErrAllowedDirsEmpty.OperatorMessage, got)
-}
-
-func TestWriteAPIError_EnvironmentAwareOperatorGuidance(t *testing.T) {
-	// The response body never includes OperatorMessage (it's operator-only),
-	// so this test asserts the environment-aware path is exercised end-to-end
-	// without leaking guidance to the API consumer. A real gin.Context is used
-	// because logOperatorGuidance reads c.Request.Context().
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/browse", nil)
-	c.Request = c.Request.WithContext(WithInstallEnvironment(c.Request.Context(), system.EnvironmentDesktop))
-
-	// Capture the logged guidance by redirecting logging output is fragile;
-	// instead assert the helper logOperatorGuidance calls returns without
-	// panic and the selected message (via operatorMessageFor) is desktop-aware.
-	c.Request = c.Request.WithContext(WithInstallEnvironment(c.Request.Context(), system.EnvironmentDesktop))
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/browse", nil).WithContext(ctx)
 	assert.NotPanics(t, func() { logOperatorGuidance(c, ErrAllowedDirsEmpty) })
-
-	selected := operatorMessageFor(ErrAllowedDirsEmpty, c.Request.Context())
-	assert.Contains(t, selected, "Settings → Security")
+	assert.Contains(t, operatorMessageFor(ErrAllowedDirsEmpty, c.Request.Context()), "Settings → Security")
 }
 
-func init() {
+func TestWriteAPIError(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		err      error
+		wantCode int
+		contains []string
+		excludes string
+	}{
+		{"generic", errors.New("some generic error"), http.StatusBadRequest, []string{"some generic error"}, "code"},
+		{"new path error", NewPathError(ErrPathNotExist, "/missing/path"), http.StatusBadRequest, []string{"does not exist", "PATH_NOT_EXIST"}, ""},
+		{"denylist", ErrPathInDenylist, http.StatusForbidden, []string{"system directory", "PATH_IN_DENYLIST"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			WriteAPIError(c, tc.err)
+			assert.Equal(t, tc.wantCode, w.Code)
+			for _, sub := range tc.contains {
+				assert.Contains(t, w.Body.String(), sub)
+			}
+			if tc.excludes != "" {
+				assert.NotContains(t, w.Body.String(), tc.excludes)
+			}
+		})
+	}
 }
 
-func TestWriteAPIError_GenericError(t *testing.T) {
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-
-	WriteAPIError(c, errors.New("some generic error"))
-
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "some generic error")
-	assert.NotContains(t, w.Body.String(), "code")
-}
-
-func TestWriteAPIError_NewPathError(t *testing.T) {
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-
-	err := NewPathError(ErrPathNotExist, "/missing/path")
-	WriteAPIError(c, err)
-
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "does not exist")
-	assert.Contains(t, w.Body.String(), "PATH_NOT_EXIST")
-}
-
-func TestWriteAPIError_Denylist(t *testing.T) {
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-
-	WriteAPIError(c, ErrPathInDenylist)
-
-	assert.Equal(t, http.StatusForbidden, w.Code)
-	assert.Contains(t, w.Body.String(), "system directory")
-	assert.Contains(t, w.Body.String(), "PATH_IN_DENYLIST")
-}
-
-func TestIsPathErrorV4(t *testing.T) {
-	t.Run("nil error returns false", func(t *testing.T) {
-		assert.False(t, IsPathError(nil, &PathError{Code: "test"}))
-	})
-
-	t.Run("nil target returns false", func(t *testing.T) {
-		err := &PathError{Code: "test"}
-		assert.False(t, IsPathError(err, nil))
-	})
-
-	t.Run("matching code returns true", func(t *testing.T) {
-		err := &PathError{Code: "not_found"}
-		assert.True(t, IsPathError(err, &PathError{Code: "not_found"}))
-	})
-
-	t.Run("non-matching code returns false", func(t *testing.T) {
-		err := &PathError{Code: "not_found"}
-		assert.False(t, IsPathError(err, &PathError{Code: "permission"}))
-	})
-
-	t.Run("non-PathError returns false", func(t *testing.T) {
-		assert.False(t, IsPathError(assert.AnError, &PathError{Code: "test"}))
-	})
+func TestIsPathError(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		target *PathError
+		want   bool
+	}{
+		{"nil err", nil, &PathError{Code: "test"}, false},
+		{"nil target", &PathError{Code: "test"}, nil, false},
+		{"matching code", &PathError{Code: "not_found"}, &PathError{Code: "not_found"}, true},
+		{"different code", &PathError{Code: "not_found"}, &PathError{Code: "permission"}, false},
+		{"non-PathError", assert.AnError, &PathError{Code: "test"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, IsPathError(tc.err, tc.target)) })
+	}
 }

@@ -14,101 +14,67 @@ import (
 	"github.com/javinizer/javinizer-go/internal/system"
 )
 
-func TestInstallEnvironmentInjector_StampsContext(t *testing.T) {
-	tests := []struct {
-		name   string
-		env    system.Environment
-		wantOK bool
-		want   system.Environment
-	}{
-		{"desktop", system.EnvironmentDesktop, true, system.EnvironmentDesktop},
-		{"docker", system.EnvironmentDocker, true, system.EnvironmentDocker},
-		{"cli", system.EnvironmentCLI, true, system.EnvironmentCLI},
+func doMiddlewareGet(router http.Handler, path, remoteAddr string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	if remoteAddr != "" {
+		req.RemoteAddr = remoteAddr
 	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			deps := &commandutil.CoreDeps{}
-			deps.SetInstallEnvironment(tt.env)
-
-			router := gin.New()
-			router.Use(InstallEnvironmentInjector(deps))
-			router.GET("/test", func(c *gin.Context) {
+func TestInstallEnvironmentInjector(t *testing.T) {
+	var typedNil *commandutil.CoreDeps
+	newDeps := func(env system.Environment) *commandutil.CoreDeps {
+		d := &commandutil.CoreDeps{}
+		d.SetInstallEnvironment(env)
+		return d
+	}
+	for _, tc := range []struct {
+		name string
+		deps *commandutil.CoreDeps
+		want system.Environment
+	}{
+		{"desktop", newDeps(system.EnvironmentDesktop), system.EnvironmentDesktop},
+		{"docker", newDeps(system.EnvironmentDocker), system.EnvironmentDocker},
+		{"cli", newDeps(system.EnvironmentCLI), system.EnvironmentCLI},
+		{"nil deps defaults to cli", nil, system.EnvironmentCLI},
+		{"typed nil deps defaults to cli", typedNil, system.EnvironmentCLI},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gin.New()
+			r.Use(InstallEnvironmentInjector(tc.deps))
+			r.GET("/test", func(c *gin.Context) {
 				got, ok := apperrors.InstallEnvironmentFromContext(c.Request.Context())
-				require.Equal(t, tt.wantOK, ok)
-				assert.Equal(t, tt.want, got)
+				require.True(t, ok)
+				assert.Equal(t, tc.want, got)
 				c.Status(http.StatusOK)
 			})
-
-			req := httptest.NewRequest(http.MethodGet, "/test", nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
-			assert.Equal(t, http.StatusOK, w.Code)
+			assert.Equal(t, http.StatusOK, doMiddlewareGet(r, "/test", "").Code)
 		})
 	}
 }
 
-func TestInstallEnvironmentInjector_NilDepsDefaultsToCLI(t *testing.T) {
-	router := gin.New()
-	router.Use(InstallEnvironmentInjector(nil))
-	router.GET("/test", func(c *gin.Context) {
-		got, ok := apperrors.InstallEnvironmentFromContext(c.Request.Context())
-		require.True(t, ok)
-		assert.Equal(t, system.EnvironmentCLI, got)
-		c.Status(http.StatusOK)
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/test", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusOK, w.Code)
-}
-
-// TestInstallEnvironmentInjector_TypedNilDepsDefaultsToCLI guards against the
-// typed-nil interface pitfall: a (*commandutil.CoreDeps)(nil) stored in an
-// interface satisfies != nil, so a plain `deps != nil` guard would call
-// deps.InstallEnvironment() on a nil pointer and panic. The injector accepts
-// the concrete pointer directly so the nil check works.
-func TestInstallEnvironmentInjector_TypedNilDepsDefaultsToCLI(t *testing.T) {
-	var typedNil *commandutil.CoreDeps
-	router := gin.New()
-	router.Use(InstallEnvironmentInjector(typedNil))
-	router.GET("/test", func(c *gin.Context) {
-		got, ok := apperrors.InstallEnvironmentFromContext(c.Request.Context())
-		require.True(t, ok)
-		assert.Equal(t, system.EnvironmentCLI, got)
-		c.Status(http.StatusOK)
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/test", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusOK, w.Code)
-}
-
-func TestValidateJobIDRejectsUnsafeIDsBeforeHandler(t *testing.T) {
+func TestValidateJobID(t *testing.T) {
 	for _, path := range []string{"/jobs/.", "/jobs/..", "/jobs/a%5Cb", "/missing-id"} {
 		t.Run(path, func(t *testing.T) {
 			called := false
-			router := gin.New()
-			handler := func(c *gin.Context) { called = true; c.Status(http.StatusNoContent) }
-			router.GET("/jobs/:id", ValidateJobID(), handler)
-			router.GET("/missing-id", ValidateJobID(), handler)
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			r := gin.New()
+			h := func(c *gin.Context) { called = true; c.Status(http.StatusNoContent) }
+			r.GET("/jobs/:id", ValidateJobID(), h)
+			r.GET("/missing-id", ValidateJobID(), h)
+			rec := doMiddlewareGet(r, path, "")
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 			require.Contains(t, rec.Body.String(), `"error":`)
-			require.False(t, called, "unsafe job identifiers must never reach filesystem handlers")
+			require.False(t, called)
 		})
 	}
-}
 
-func TestValidateJobIDPassesSafeIDUnchanged(t *testing.T) {
-	router := gin.New()
+	r := gin.New()
 	observed := ""
-	router.GET("/jobs/:id", ValidateJobID(), func(c *gin.Context) { observed = c.Param("id"); c.Status(http.StatusNoContent) })
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/jobs/job-123_abc", nil))
+	r.GET("/jobs/:id", ValidateJobID(), func(c *gin.Context) { observed = c.Param("id"); c.Status(http.StatusNoContent) })
+	rec := doMiddlewareGet(r, "/jobs/job-123_abc", "")
 	require.Equal(t, http.StatusNoContent, rec.Code)
 	require.Equal(t, "job-123_abc", observed)
 }

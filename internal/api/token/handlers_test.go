@@ -18,279 +18,153 @@ import (
 	"github.com/javinizer/javinizer-go/internal/database"
 )
 
-func TestRegisterRoutes(t *testing.T) {
-	repo, _ := setupHandlerTestDB(t)
-	svc := NewTokenService(repo)
-
-	router := gin.New()
-	protected := router.Group("/api/v1")
-	writeProtected := router.Group("/api/v1")
-
-	RegisterRoutes(protected, writeProtected, svc)
-
-	routes := router.Routes()
-	routeMap := make(map[string]bool)
-	for _, r := range routes {
-		routeMap[r.Method+":"+r.Path] = true
-	}
-
-	assert.True(t, routeMap["GET:/api/v1/tokens"], "GET /api/v1/tokens route should be registered")
-	assert.True(t, routeMap["POST:/api/v1/tokens"], "POST /api/v1/tokens route should be registered")
-	assert.True(t, routeMap["DELETE:/api/v1/tokens/:id"], "DELETE /api/v1/tokens/:id route should be registered")
-	assert.True(t, routeMap["POST:/api/v1/tokens/:id/regenerate"], "POST /api/v1/tokens/:id/regenerate route should be registered")
-}
-
 func setupHandlerTestDB(t *testing.T) (*database.ApiTokenRepository, *gorm.DB) {
 	t.Helper()
 	gormDB, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	db := &database.DB{DB: gormDB}
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	repo := database.NewApiTokenRepository(db)
-	return repo, gormDB
+	return database.NewApiTokenRepository(db), gormDB
 }
 
 func setupHandlerRouter(repo *database.ApiTokenRepository) *gin.Engine {
-	svc := NewTokenService(repo)
-
-	router := gin.New()
-	api := router.Group("/api/v1")
-
-	api.POST("/tokens", createToken(svc))
-	api.GET("/tokens", listTokens(svc))
-	api.DELETE("/tokens/:id", revokeToken(svc))
-	api.POST("/tokens/:id/regenerate", regenerateToken(svc))
-
-	return router
+	r := gin.New()
+	api := r.Group("/api/v1")
+	RegisterRoutes(api, api, NewTokenService(repo))
+	return r
 }
 
-func Test_createToken(t *testing.T) {
+func doTokenReq(router http.Handler, method, target string, body io.Reader, jsonCT bool) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, body)
+	if jsonCT {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
+
+func TestRegisterRoutes(t *testing.T) {
 	repo, _ := setupHandlerTestDB(t)
-	router := setupHandlerRouter(repo)
-
-	t.Run("returns token in response", func(t *testing.T) {
-		body, _ := json.Marshal(createTokenRequest{Name: "handler-test"})
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/tokens", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusCreated, w.Code)
-
-		var resp tokenResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, "handler-test", resp.Name)
-		assert.True(t, len(resp.Token) > 0)
-		assert.True(t, len(resp.ID) > 0)
-		assert.Equal(t, "jv_", resp.Token[:3])
-	})
-
-	t.Run("name stored correctly", func(t *testing.T) {
-		body, _ := json.Marshal(createTokenRequest{Name: "named-token"})
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/tokens", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusCreated, w.Code)
-
-		var resp tokenResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, "named-token", resp.Name)
-	})
-
-	t.Run("bad request on invalid json", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/tokens", bytes.NewReader([]byte("not json")))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-		assert.Equal(t, http.StatusBadRequest, w.Code)
-	})
-
-	t.Run("create with empty name", func(t *testing.T) {
-		body, _ := json.Marshal(createTokenRequest{Name: ""})
-		w := performJSONRequest(router, http.MethodPost, "/api/v1/tokens", bytes.NewReader(body))
-		assert.Equal(t, http.StatusCreated, w.Code)
-	})
+	routes := map[string]bool{}
+	for _, r := range setupHandlerRouter(repo).Routes() {
+		routes[r.Method+":"+r.Path] = true
+	}
+	for _, want := range []string{"GET:/api/v1/tokens", "POST:/api/v1/tokens", "DELETE:/api/v1/tokens/:id", "POST:/api/v1/tokens/:id/regenerate"} {
+		assert.True(t, routes[want], want)
+	}
 }
 
-func Test_listTokens(t *testing.T) {
-	t.Run("returns list of active tokens", func(t *testing.T) {
+func TestTokenCRUD(t *testing.T) {
+	t.Run("create", func(t *testing.T) {
 		repo, _ := setupHandlerTestDB(t)
-		svc := NewTokenService(repo)
-		svc.Create(context.Background(), "list-a")
-		svc.Create(context.Background(), "list-b")
 		router := setupHandlerRouter(repo)
+		for _, tc := range []struct {
+			name, body, wantName string
+			wantCode             int
+		}{
+			{"returns token", `{"name":"handler-test"}`, "handler-test", http.StatusCreated},
+			{"empty name", `{"name":""}`, "", http.StatusCreated},
+			{"invalid json", "not json", "", http.StatusBadRequest},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				w := doTokenReq(router, http.MethodPost, "/api/v1/tokens", bytes.NewBufferString(tc.body), true)
+				assert.Equal(t, tc.wantCode, w.Code)
+				if tc.wantCode == http.StatusCreated {
+					var resp tokenResponse
+					require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+					assert.Equal(t, tc.wantName, resp.Name)
+					assert.NotEmpty(t, resp.ID)
+					assert.True(t, len(resp.Token) > 3 && resp.Token[:3] == "jv_")
+				}
+			})
+		}
+	})
 
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/tokens", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+	t.Run("list", func(t *testing.T) {
+		repo, _ := setupHandlerTestDB(t)
+		router := setupHandlerRouter(repo)
+		w := doTokenReq(router, http.MethodGet, "/api/v1/tokens", nil, false)
+		require.Equal(t, http.StatusOK, w.Code)
+		var empty tokenListResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &empty))
+		assert.Equal(t, 0, empty.Count)
+		assert.Empty(t, empty.Tokens)
 
-		assert.Equal(t, http.StatusOK, w.Code)
-
+		svc := NewTokenService(repo)
+		_, _, err := svc.Create(context.Background(), "list-a")
+		require.NoError(t, err)
+		_, _, err = svc.Create(context.Background(), "list-b")
+		require.NoError(t, err)
+		w = doTokenReq(router, http.MethodGet, "/api/v1/tokens", nil, false)
+		require.Equal(t, http.StatusOK, w.Code)
 		var resp tokenListResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 		assert.Equal(t, 2, resp.Count)
 		assert.Len(t, resp.Tokens, 2)
 	})
 
-	t.Run("list empty returns empty array", func(t *testing.T) {
+	t.Run("revoke and regenerate", func(t *testing.T) {
 		repo, _ := setupHandlerTestDB(t)
+		svc := NewTokenService(repo)
+		tok, oldFull, err := svc.Create(context.Background(), "regen-revoke")
+		require.NoError(t, err)
 		router := setupHandlerRouter(repo)
 
-		w := performRequest(router, http.MethodGet, "/api/v1/tokens", nil)
+		assert.Equal(t, http.StatusNotFound, doTokenReq(router, http.MethodDelete, "/api/v1/tokens/nonexistent", nil, false).Code)
+		assert.Equal(t, http.StatusNotFound, doTokenReq(router, http.MethodPost, "/api/v1/tokens/nonexistent/regenerate", nil, false).Code)
 
-		assert.Equal(t, http.StatusOK, w.Code)
+		w := doTokenReq(router, http.MethodPost, "/api/v1/tokens/"+tok.ID+"/regenerate", nil, false)
+		require.Equal(t, http.StatusOK, w.Code)
+		var regen tokenResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &regen))
+		assert.Equal(t, tok.ID, regen.ID)
+		assert.NotEmpty(t, regen.Token)
+		assert.NotEqual(t, oldFull, regen.Token)
+		_, err = repo.FindByTokenHash(context.Background(), HashToken(oldFull))
+		assert.Error(t, err)
 
-		var resp tokenListResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, 0, resp.Count)
-		assert.Empty(t, resp.Tokens)
-	})
-}
-
-func Test_revokeToken(t *testing.T) {
-	repo, _ := setupHandlerTestDB(t)
-	svc := NewTokenService(repo)
-	apiToken, _, err := svc.Create(context.Background(), "revoke-handler")
-	require.NoError(t, err)
-
-	router := setupHandlerRouter(repo)
-
-	t.Run("returns 200 and token revoked", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodDelete, "/api/v1/tokens/"+apiToken.ID, nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-
-		var resp map[string]interface{}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, "token revoked", resp["message"])
-
-		found, err := repo.FindByID(context.Background(), apiToken.ID)
+		w = doTokenReq(router, http.MethodDelete, "/api/v1/tokens/"+tok.ID, nil, false)
+		require.Equal(t, http.StatusOK, w.Code)
+		var msg map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &msg))
+		assert.Equal(t, "token revoked", msg["message"])
+		found, err := repo.FindByID(context.Background(), tok.ID)
 		require.NoError(t, err)
 		assert.NotNil(t, found.RevokedAt)
 	})
-
-	t.Run("not found for nonexistent id", func(t *testing.T) {
-		w := performRequest(router, http.MethodDelete, "/api/v1/tokens/nonexistent", nil)
-		assert.Equal(t, http.StatusNotFound, w.Code)
-	})
 }
 
-func Test_regenerateToken(t *testing.T) {
-	repo, _ := setupHandlerTestDB(t)
-	svc := NewTokenService(repo)
-	apiToken, oldFullToken, err := svc.Create(context.Background(), "regen-handler")
+func TestTokenHandlers_ClosedDatabase(t *testing.T) {
+	repo, db := setupHandlerTestDB(t)
+	sqlDB, err := db.DB()
 	require.NoError(t, err)
-
+	require.NoError(t, sqlDB.Close())
 	router := setupHandlerRouter(repo)
 
-	t.Run("returns new token and old invalid", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/tokens/"+apiToken.ID+"/regenerate", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-
-		var resp tokenResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, apiToken.ID, resp.ID)
-		assert.NotEqual(t, oldFullToken, resp.Token)
-		assert.True(t, len(resp.Token) > 0)
-
-		_, err := repo.FindByTokenHash(context.Background(), HashToken(oldFullToken))
-		assert.Error(t, err, "old token hash should not be found after regenerate")
-	})
-
-	t.Run("not found for nonexistent id", func(t *testing.T) {
-		w := performRequest(router, http.MethodPost, "/api/v1/tokens/nonexistent/regenerate", nil)
-		assert.Equal(t, http.StatusNotFound, w.Code)
-	})
-}
-
-func Test_createToken_InternalError(t *testing.T) {
-	gormDB, _ := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
-	db := &database.DB{DB: gormDB}
-	_ = db.Close()
-
-	svc := NewTokenService(database.NewApiTokenRepository(db))
-
-	router := gin.New()
-	api := router.Group("/api/v1")
-	api.POST("/tokens", createToken(svc))
-
-	body, _ := json.Marshal(createTokenRequest{Name: "fail-test"})
-	w := performJSONRequest(router, http.MethodPost, "/api/v1/tokens", bytes.NewReader(body))
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
-func Test_revokeToken_InternalError(t *testing.T) {
-	gormDB, _ := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
-	db := &database.DB{DB: gormDB}
-	_ = db.Close()
-
-	svc := NewTokenService(database.NewApiTokenRepository(db))
-
-	router := gin.New()
-	api := router.Group("/api/v1")
-	api.DELETE("/tokens/:id", revokeToken(svc))
-
-	w := performRequest(router, http.MethodDelete, "/api/v1/tokens/some-id", nil)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
-func Test_regenerateToken_InternalError(t *testing.T) {
-	gormDB, _ := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
-	db := &database.DB{DB: gormDB}
-	_ = db.Close()
-
-	svc := NewTokenService(database.NewApiTokenRepository(db))
-
-	router := gin.New()
-	api := router.Group("/api/v1")
-	api.POST("/tokens/:id/regenerate", regenerateToken(svc))
-
-	w := performRequest(router, http.MethodPost, "/api/v1/tokens/some-id/regenerate", nil)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	for _, tc := range []struct {
+		name, method, path, body string
+		jsonCT                   bool
+	}{
+		{"create", http.MethodPost, "/api/v1/tokens", `{"name":"fail"}`, true},
+		{"revoke", http.MethodDelete, "/api/v1/tokens/some-id", "", false},
+		{"regenerate", http.MethodPost, "/api/v1/tokens/some-id/regenerate", "", false},
+		{"list", http.MethodGet, "/api/v1/tokens", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := doTokenReq(router, tc.method, tc.path, bytes.NewBufferString(tc.body), tc.jsonCT)
+			require.Equal(t, http.StatusInternalServerError, rec.Code)
+			if tc.name == "list" {
+				require.NotContains(t, rec.Body.String(), "database is closed")
+				require.NotContains(t, rec.Body.String(), `"tokens":`)
+				require.JSONEq(t, `{"error":"internal server error"}`, rec.Body.String())
+			}
+		})
+	}
 }
 
 func TestGenerateToken_PrefixMatchesHexSubstring(t *testing.T) {
 	fullToken, prefix, err := GenerateToken()
 	require.NoError(t, err)
-
-	hexPart := fullToken[len(TokenPrefix):]
-	assert.Equal(t, hexPart[:8], prefix, "prefix should equal the first 8 hex chars after jv_")
-}
-
-func TestListTokensClosedDatabaseFailsWithoutPartialResponse(t *testing.T) {
-	repo, db := setupHandlerTestDB(t)
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	require.NoError(t, sqlDB.Close())
-	rec := httptest.NewRecorder()
-	setupHandlerRouter(repo).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tokens", nil))
-	require.Equal(t, http.StatusInternalServerError, rec.Code)
-	require.NotContains(t, rec.Body.String(), "database is closed")
-	require.NotContains(t, rec.Body.String(), `"tokens":`, "repository failure must not look like an empty successful token list")
-	require.JSONEq(t, `{"error":"internal server error"}`, rec.Body.String())
-}
-
-func performRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, target, body)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	return w
-}
-
-func performJSONRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, target, body)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	return w
+	assert.Equal(t, fullToken[len(TokenPrefix):][:8], prefix)
 }

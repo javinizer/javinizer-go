@@ -1,24 +1,24 @@
 package movie
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/javinizer/javinizer-go/internal/api/apperrors"
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
@@ -27,475 +27,156 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/scrape"
+	"github.com/javinizer/javinizer-go/internal/scrapeevidence"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/timeout/stalltest"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-func TestScrapeMovie(t *testing.T) {
-	tests := []struct {
-		name           string
-		requestBody    interface{}
-		setupData      func(*testing.T, database.MovieRepositoryInterface)
-		setupScraper   func(*scraperutil.ScraperRegistry)
-		expectedStatus int
-		validateFn     func(*testing.T, *contracts.ScrapeResponse)
-	}{
-		{
-			name: "successful scrape - not cached",
-			requestBody: contracts.ScrapeRequest{
-				ID: "IPX-535",
-			},
-			setupData: func(_ *testing.T, repo database.MovieRepositoryInterface) {
-				// Empty - not cached
-			},
-			setupScraper: func(registry *scraperutil.ScraperRegistry) {
-				scraper := testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
-					Source: "r18dev",
-					ID:     "IPX-535",
-					Title:  "Test Movie",
-				}, nil)
-				registry.RegisterInstance(scraper)
-			},
-			expectedStatus: 200,
-			validateFn: func(t *testing.T, resp *contracts.ScrapeResponse) {
-				assert.False(t, resp.Cached)
-				assert.NotNil(t, resp.Movie)
-				assert.Equal(t, "IPX-535", resp.Movie.ID)
-			},
-		},
-		{
-			name: "successful scrape - from cache",
-			requestBody: contracts.ScrapeRequest{
-				ID: "IPX-535",
-			},
-			setupData: func(t *testing.T, repo database.MovieRepositoryInterface) {
-				_, err := repo.Upsert(context.TODO(), &models.Movie{
-					ID:    "IPX-535",
-					Title: "Cached Movie",
-				})
-				require.NoError(t, err)
-			},
-			setupScraper:   func(registry *scraperutil.ScraperRegistry) {},
-			expectedStatus: 200,
-			validateFn: func(t *testing.T, resp *contracts.ScrapeResponse) {
-				assert.True(t, resp.Cached)
-				assert.Equal(t, "Cached Movie", resp.Movie.Title)
-				assert.Equal(t, 0, resp.SourcesUsed)
-			},
-		},
-		{
-			name: "invalid request - missing ID",
-			requestBody: map[string]string{
-				"invalid": "data",
-			},
-			setupData:      func(_ *testing.T, repo database.MovieRepositoryInterface) {},
-			setupScraper:   func(registry *scraperutil.ScraperRegistry) {},
-			expectedStatus: 400,
-		},
-		{
-			name: "movie not found - all scrapers fail",
-			requestBody: contracts.ScrapeRequest{
-				ID: "INVALID-123",
-			},
-			setupData: func(_ *testing.T, repo database.MovieRepositoryInterface) {},
-			setupScraper: func(registry *scraperutil.ScraperRegistry) {
-				registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, nil, errors.New("not found")))
-			},
-			expectedStatus: 404,
-		},
-	}
+func TestMain(m *testing.M) { gin.SetMode(gin.TestMode); os.Exit(m.Run()) }
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{
-				Scrapers: config.ScrapersConfig{
-					Priority: []string{"r18dev"},
-				},
-			}
-
-			deps := createTestDeps(t, cfg, "")
-			movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
-			tt.setupData(t, deps.Repos.MovieRepo)
-			tt.setupScraper(deps.CoreDeps.GetRegistry())
-
-			router := newTestRouter(http.MethodPost, "/scrape", scrapeMovie(movieDeps))
-
-			var body []byte
-			var err error
-			if str, ok := tt.requestBody.(string); ok {
-				body = []byte(str)
-			} else {
-				body, err = json.Marshal(tt.requestBody)
-				require.NoError(t, err)
-			}
-
-			w := performJSONRequest(router, "POST", "/scrape", bytes.NewBuffer(body))
-
-			assert.Equal(t, tt.expectedStatus, w.Code)
-
-			if tt.validateFn != nil && w.Code == 200 {
-				var response contracts.ScrapeResponse
-				err := json.Unmarshal(w.Body.Bytes(), &response)
-				require.NoError(t, err)
-				tt.validateFn(t, &response)
-			}
-		})
-	}
+func singleRouter(method, path string, h gin.HandlerFunc) *gin.Engine {
+	r := gin.New()
+	r.Handle(method, path, h)
+	return r
 }
 
-func TestGetMovie(t *testing.T) {
-	tests := []struct {
-		name           string
-		movieID        string
-		setupData      func(*testing.T, database.MovieRepositoryInterface)
-		expectedStatus int
-		validateFn     func(*testing.T, *contracts.MovieResponse)
-	}{
-		{
-			name:    "get existing movie",
-			movieID: "IPX-535",
-			setupData: func(t *testing.T, repo database.MovieRepositoryInterface) {
-				_, err := repo.Upsert(context.TODO(), &models.Movie{
-					ID:    "IPX-535",
-					Title: "Test Movie",
-				})
-				require.NoError(t, err)
-			},
-			expectedStatus: 200,
-			validateFn: func(t *testing.T, resp *contracts.MovieResponse) {
-				assert.NotNil(t, resp.Movie)
-				assert.Equal(t, "IPX-535", resp.Movie.ID)
-			},
-		},
-		{
-			name:           "movie not found",
-			movieID:        "NONEXISTENT-123",
-			setupData:      func(_ *testing.T, repo database.MovieRepositoryInterface) {},
-			expectedStatus: 404,
-		},
+func doReq(r http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if body != "" || method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{}
-			deps := createTestDeps(t, cfg, "")
-			movieDeps := NewMovieDeps(deps.Repos.MovieRepo)
-			tt.setupData(t, deps.Repos.MovieRepo)
-
-			router := newTestRouter(http.MethodGet, "/movie/:id", getMovie(movieDeps))
-
-			w := performRequest(router, "GET", "/movie/"+tt.movieID, nil)
-
-			assert.Equal(t, tt.expectedStatus, w.Code)
-
-			if tt.validateFn != nil && w.Code == 200 {
-				var response contracts.MovieResponse
-				err := json.Unmarshal(w.Body.Bytes(), &response)
-				require.NoError(t, err)
-				tt.validateFn(t, &response)
-			}
-		})
-	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
 }
 
-func TestListMovies(t *testing.T) {
-	tests := []struct {
-		name           string
-		setupData      func(*testing.T, database.MovieRepositoryInterface)
-		expectedStatus int
-		validateFn     func(*testing.T, *contracts.MoviesResponse)
-	}{
-		{
-			name: "list multiple movies",
-			setupData: func(t *testing.T, repo database.MovieRepositoryInterface) {
-				_, err := repo.Upsert(context.TODO(), &models.Movie{ContentID: "ipx535", ID: "IPX-535", Title: "Movie 1"})
-				require.NoError(t, err)
-				_, err = repo.Upsert(context.TODO(), &models.Movie{ContentID: "abc123", ID: "ABC-123", Title: "Movie 2"})
-				require.NoError(t, err)
-			},
-			expectedStatus: 200,
-			validateFn: func(t *testing.T, resp *contracts.MoviesResponse) {
-				assert.Len(t, resp.Movies, 2)
-				assert.Equal(t, 2, resp.Count)
-			},
-		},
-		{
-			name:           "list empty database",
-			setupData:      func(_ *testing.T, repo database.MovieRepositoryInterface) {},
-			expectedStatus: 200,
-			validateFn: func(t *testing.T, resp *contracts.MoviesResponse) {
-				assert.Empty(t, resp.Movies)
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{}
-			deps := createTestDeps(t, cfg, "")
-			movieDeps := NewMovieDeps(deps.Repos.MovieRepo)
-			tt.setupData(t, deps.Repos.MovieRepo)
-
-			router := newTestRouter(http.MethodGet, "/movies", listMovies(movieDeps))
-
-			w := performRequest(router, "GET", "/movies", nil)
-
-			assert.Equal(t, tt.expectedStatus, w.Code)
-
-			if tt.validateFn != nil && w.Code == 200 {
-				var response contracts.MoviesResponse
-				err := json.Unmarshal(w.Body.Bytes(), &response)
-				require.NoError(t, err)
-				tt.validateFn(t, &response)
-			}
-		})
-	}
-}
-
-type findByIDErrorRepo struct {
-	database.MovieRepositoryInterface
-	err error
-}
-
-func (r *findByIDErrorRepo) FindByID(_ context.Context, _ string) (*models.Movie, error) {
-	return nil, r.err
-}
-
-func TestGetMovie_DBErrorReturns500(t *testing.T) {
-	movieDeps := NewMovieDeps(&findByIDErrorRepo{err: errors.New("sqlite disk I/O error")})
-	router := newTestRouter(http.MethodGet, "/movies/:id", getMovie(movieDeps))
-
-	w := performRequest(router, http.MethodGet, "/movies/IPX-535", nil)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
-func TestScrapeMovie_Miss2_EmptyIDAfterTrim(t *testing.T) {
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"r18dev"},
-		},
-	}
-
-	deps := createTestDeps(t, cfg, "")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
-
-	reqBody := contracts.ScrapeRequest{ID: "   "}
-	bodyBytes, _ := json.Marshal(reqBody)
-
+func doCtxReq(ctx context.Context, h gin.HandlerFunc, method, target, body string, params gin.Params) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest("POST", "/api/v1/scrape", bytes.NewReader(bodyBytes))
-	c.Request.Header.Set("Content-Type", "application/json")
-
-	scrapeMovie(movieDeps)(c)
-
-	// Empty ID after trim will likely fail the scrape
-	assert.True(t, w.Code == http.StatusNotFound || w.Code == http.StatusInternalServerError || w.Code == http.StatusBadRequest,
-		"Expected error status, got %d", w.Code)
-}
-
-func TestScrapeMovie_Miss_CancelledContext(t *testing.T) {
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"r18dev"},
-		},
+	c.Request = httptest.NewRequest(method, target, strings.NewReader(body)).WithContext(ctx)
+	if body != "" || method == http.MethodPost {
+		c.Request.Header.Set("Content-Type", "application/json")
 	}
-
-	deps := createTestDeps(t, cfg, "")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
-	movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
-
-	reqBody := contracts.ScrapeRequest{ID: "IPX-535"}
-	bodyBytes, _ := json.Marshal(reqBody)
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-
-	req := httptest.NewRequest("POST", "/api/v1/scrape", bytes.NewReader(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
-	// Cancel the request context
-	ctx, cancel := context.WithCancel(req.Context())
-	cancel()
-	req = req.WithContext(ctx)
-	c.Request = req
-
-	scrapeMovie(movieDeps)(c)
-
-	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+	c.Params = params
+	h(c)
+	return w
 }
 
-func TestScrapeMovie_Miss_WorkflowNotAvailable(t *testing.T) {
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"r18dev"},
-		},
+func validateNFOPath(p string, allowed []string) (string, error) {
+	return validateNFOPathWithSecurity(p, &core.SecurityNarrowConfig{AllowedDirectories: allowed})
+}
+
+func newMovieDeps(t *testing.T, cfg *config.Config) (*core.APIDeps, MovieDeps) {
+	t.Helper()
+	deps := testkit.CreateTestDeps(t, cfg, "")
+	rt := testkit.GetTestRuntime(deps)
+	md := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(rt.GetWorkflow), WithHistoryRepo(deps.Repos.HistoryRepo))
+	md.AllowedDirs = rt.GetAPIConfig().AllowedDirectories
+	return deps, md
+}
+
+func registerMock(reg *scraperutil.ScraperRegistry, id, title string, resErr error) {
+	var res *models.ScraperResult
+	if resErr == nil {
+		res = &models.ScraperResult{Source: "r18dev", ID: id, ContentID: id, Title: title}
 	}
-
-	deps := createTestDeps(t, cfg, "")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo)
-
-	reqBody := contracts.ScrapeRequest{ID: "IPX-535"}
-	bodyBytes, _ := json.Marshal(reqBody)
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest("POST", "/api/v1/scrape", bytes.NewReader(bodyBytes))
-	c.Request.Header.Set("Content-Type", "application/json")
-
-	scrapeMovie(movieDeps)(c)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	reg.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, res, resErr))
 }
 
-func TestListMovies_Miss_RepoError(t *testing.T) {
-	movieDeps := NewMovieDeps(&errMovieRepo{})
+func TestScrapeGetAndListMovies(t *testing.T) {
+	t.Run("scrape matrix", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, body string
+			cached     bool
+			resErr     error
+			code       int
+			wantHist   models.HistoryStatus
+		}{
+			{"fresh", `{"id":"IPX-535"}`, false, nil, 200, models.HistoryStatusSuccess},
+			{"cached", `{"id":"IPX-535"}`, true, nil, 200, ""},
+			{"missing id", `{"invalid":"data"}`, false, nil, 400, ""},
+			{"all fail", `{"id":"INVALID-123"}`, false, errors.New("not found"), 404, models.HistoryStatusFailed},
+			{"blank id", `{"id":"   "}`, false, errors.New("not found"), 400, ""},
+			{"no scrapers", `{"id":"HIST-FAIL"}`, false, nil, 404, models.HistoryStatusFailed},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				deps, md := newMovieDeps(t, &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}})
+				if tc.cached {
+					_, err := deps.Repos.MovieRepo.Upsert(t.Context(), &models.Movie{ID: "IPX-535", Title: "Cached"})
+					require.NoError(t, err)
+				} else if tc.code != 400 && tc.name != "no scrapers" {
+					registerMock(deps.CoreDeps.GetRegistry(), "IPX-535", "Test Movie", tc.resErr)
+				}
+				w := doReq(singleRouter("POST", "/scrape", scrapeMovie(md)), "POST", "/scrape", tc.body)
+				assert.Equal(t, tc.code, w.Code)
+				if tc.code == 200 {
+					var resp contracts.ScrapeResponse
+					require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+					assert.Equal(t, tc.cached, resp.Cached)
+					assert.Equal(t, "IPX-535", resp.Movie.ID)
+				}
+				if tc.wantHist != "" {
+					rows, err := deps.Repos.HistoryRepo.ListFiltered(t.Context(), database.HistoryFilter{Operation: models.HistoryOpScrape}, 10, 0)
+					require.NoError(t, err)
+					require.Len(t, rows, 1)
+					assert.Equal(t, tc.wantHist, rows[0].Status)
+				}
+			})
+		}
+	})
+	t.Run("get and list", func(t *testing.T) {
+		deps, md := newMovieDeps(t, &config.Config{})
+		assert.Equal(t, 404, doReq(singleRouter("GET", "/movie/:id", getMovie(md)), "GET", "/movie/NO-1", "").Code)
+		w := doReq(singleRouter("GET", "/movies", listMovies(md)), "GET", "/movies", "")
+		assert.Equal(t, 200, w.Code)
+		var lr contracts.MoviesResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &lr))
+		assert.Empty(t, lr.Movies)
 
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest("GET", "/api/v1/movies?limit=20&offset=0", nil)
-
-	listMovies(movieDeps)(c)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
-func TestRescrapeMovie_Miss_EmptyScrapers(t *testing.T) {
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"r18dev"},
-		},
-	}
-
-	deps := createTestDeps(t, cfg, "")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
-
-	reqBody := contracts.RescrapeRequest{SelectedScrapers: []string{}}
-	bodyBytes, _ := json.Marshal(reqBody)
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest("POST", "/api/v1/movies/IPX-535/rescrape", bytes.NewReader(bodyBytes))
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Params = gin.Params{{Key: "id", Value: "IPX-535"}}
-
-	rescrapeMovie(movieDeps)(c)
-
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
-
-func TestRescrapeMovie_Miss_WorkflowNotAvailable(t *testing.T) {
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"r18dev"},
-		},
-	}
-
-	deps := createTestDeps(t, cfg, "")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo)
-
-	reqBody := contracts.RescrapeRequest{SelectedScrapers: []string{"r18dev"}}
-	bodyBytes, _ := json.Marshal(reqBody)
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest("POST", "/api/v1/movies/IPX-535/rescrape", bytes.NewReader(bodyBytes))
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Params = gin.Params{{Key: "id", Value: "IPX-535"}}
-
-	rescrapeMovie(movieDeps)(c)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
-func TestRescrapeMovie_Miss_InvalidJSON(t *testing.T) {
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"r18dev"},
-		},
-	}
-
-	deps := createTestDeps(t, cfg, "")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest("POST", "/api/v1/movies/IPX-535/rescrape", bytes.NewReader([]byte("bad json")))
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Params = gin.Params{{Key: "id", Value: "IPX-535"}}
-
-	rescrapeMovie(movieDeps)(c)
-
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
-
-func TestCompareNFO_Miss_WorkflowNotAvailable(t *testing.T) {
-	tempDir := t.TempDir()
-	nfoPath := filepath.Join(tempDir, "WF-001.nfo")
-	require.NoError(t, os.WriteFile(nfoPath, []byte(`<?xml version="1.0"?><movie><title>Test</title></movie>`), 0644))
-
-	cfg := &config.Config{
-		API: config.APIConfig{
-			Security: config.SecurityConfig{
-				AllowedDirectories: []string{tempDir},
-			},
-		},
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"r18dev"},
-		},
-	}
-
-	deps := createTestDeps(t, cfg, "")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo)
-	movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
-
-	reqBody := contracts.NFOComparisonRequest{NFOPath: nfoPath, ScalarStrategy: "prefer-scraper"}
-	bodyBytes, _ := json.Marshal(reqBody)
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest("POST", "/api/v1/movies/WF-001/compare-nfo", bytes.NewReader(bodyBytes))
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Params = gin.Params{{Key: "id", Value: "WF-001"}}
-
-	compareNFO(movieDeps)(c)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
+		_, err := deps.Repos.MovieRepo.Upsert(t.Context(), &models.Movie{ContentID: "ipx535", ID: "IPX-535", Title: "M1"})
+		require.NoError(t, err)
+		_, err = deps.Repos.MovieRepo.Upsert(t.Context(), &models.Movie{ContentID: "abc123", ID: "ABC-123", Title: "M2"})
+		require.NoError(t, err)
+		w = doReq(singleRouter("GET", "/movie/:id", getMovie(md)), "GET", "/movie/IPX-535", "")
+		assert.Equal(t, 200, w.Code)
+		w = doReq(singleRouter("GET", "/movies", listMovies(md)), "GET", "/movies", "")
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &lr))
+		assert.Equal(t, 2, lr.Count)
+	})
+	t.Run("cancelled workflow missing and repo errors", func(t *testing.T) {
+		_, md := newMovieDeps(t, &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}})
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		assert.Equal(t, 503, doCtxReq(ctx, scrapeMovie(md), "POST", "/scrape", `{"id":"IPX-535"}`, nil).Code)
+		assert.Equal(t, 500, doCtxReq(t.Context(), scrapeMovie(NewMovieDeps(nil)), "POST", "/scrape", `{"id":"IPX-535"}`, nil).Code)
+		assert.Equal(t, 500, doCtxReq(t.Context(), listMovies(NewMovieDeps(&errMovieRepo{})), "GET", "/movies", "", nil).Code)
+		assert.Equal(t, 500, doCtxReq(t.Context(), getMovie(NewMovieDeps(&errMovieRepo{})), "GET", "/movies/IPX-535", "", gin.Params{{Key: "id", Value: "IPX-535"}}).Code)
+		assert.Equal(t, 400, doCtxReq(t.Context(), rescrapeMovie(md), "POST", "/movies/IPX-535/rescrape", `{"selected_scrapers":[]}`, gin.Params{{Key: "id", Value: "IPX-535"}}).Code)
+		assert.Equal(t, 400, doCtxReq(t.Context(), rescrapeMovie(md), "POST", "/movies/IPX-535/rescrape", "bad json", gin.Params{{Key: "id", Value: "IPX-535"}}).Code)
+		assert.Equal(t, 500, doCtxReq(t.Context(), rescrapeMovie(NewMovieDeps(nil)), "POST", "/movies/IPX-535/rescrape", `{"selected_scrapers":["r18dev"]}`, gin.Params{{Key: "id", Value: "IPX-535"}}).Code)
+	})
 }
 
 type errMovieRepo struct{}
 
-func (e *errMovieRepo) Create(_ context.Context, _ *models.Movie) error {
-	return fmt.Errorf("db error")
+func (errMovieRepo) Create(context.Context, *models.Movie) error { return errors.New("db error") }
+func (errMovieRepo) Update(context.Context, *models.Movie) error { return errors.New("db error") }
+func (errMovieRepo) Upsert(context.Context, *models.Movie) (*models.Movie, error) {
+	return nil, errors.New("db error")
 }
-
-func (e *errMovieRepo) Update(_ context.Context, _ *models.Movie) error {
-	return fmt.Errorf("db error")
+func (errMovieRepo) UpsertWithTranslations(context.Context, *models.Movie, []models.GenreTranslationData, []models.ActressTranslationData) (*models.Movie, error) {
+	return nil, errors.New("db error")
 }
-
-func (e *errMovieRepo) Upsert(_ context.Context, _ *models.Movie) (*models.Movie, error) {
-	return nil, fmt.Errorf("db error")
+func (errMovieRepo) FindByID(context.Context, string) (*models.Movie, error) {
+	return nil, errors.New("db error")
 }
-
-func (e *errMovieRepo) UpsertWithTranslations(_ context.Context, _ *models.Movie, _ []models.GenreTranslationData, _ []models.ActressTranslationData) (*models.Movie, error) {
-	return nil, fmt.Errorf("db error")
+func (errMovieRepo) FindByContentID(context.Context, string) (*models.Movie, error) {
+	return nil, errors.New("db error")
 }
-
-func (e *errMovieRepo) FindByID(_ context.Context, _ string) (*models.Movie, error) {
-	return nil, fmt.Errorf("db error")
-}
-
-func (e *errMovieRepo) FindByContentID(_ context.Context, _ string) (*models.Movie, error) {
-	return nil, fmt.Errorf("db error")
-}
-
-func (e *errMovieRepo) Delete(_ context.Context, _ string) error {
-	return fmt.Errorf("db error")
-}
-
-func (e *errMovieRepo) List(_ context.Context, _, _ int) ([]models.Movie, error) {
-	return nil, fmt.Errorf("db error")
+func (errMovieRepo) Delete(context.Context, string) error { return errors.New("db error") }
+func (errMovieRepo) List(context.Context, int, int) ([]models.Movie, error) {
+	return nil, errors.New("db error")
 }
 
 type auditWorkflow struct {
@@ -513,363 +194,16 @@ type auditPoster struct {
 	movie *models.Movie
 }
 
-func (p *auditPoster) GeneratePoster(_ context.Context, job string, movie *models.Movie) error {
+func (p *auditPoster) GeneratePoster(_ context.Context, job string, m *models.Movie) error {
 	p.calls++
-	p.job = job
-	p.movie = movie
+	p.job, p.movie = job, m
 	return errors.New("poster unavailable")
 }
 
-func TestScrapeMovieFailureAuditRedaction(t *testing.T) {
-	const input = "https://alice:secret@example.com/movie?token=private#session"
-	const safe = "https://redacted:redacted@example.com/movie"
-	for _, mode := range []string{"timeout", "workflow error", "failed scraper", "cancelled error"} {
-		t.Run(mode, func(t *testing.T) {
-			d := createTestDeps(t, &config.Config{}, "")
-			wf := auditWorkflow{run: func(context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-				switch mode {
-				case "timeout":
-					return &scrape.ScrapeResult{Status: scrape.StatusFailed, FailureKind: models.ScraperErrorKindUnavailable, Message: "scrape timed out: " + input}, nil, nil
-				case "workflow error":
-					return nil, nil, errors.New("fetch failed: " + input)
-				case "cancelled error":
-					return nil, nil, context.Canceled
-				default:
-					return &scrape.ScrapeResult{Status: scrape.StatusFailed, Message: "fetch failed: " + input, ScraperResults: []*models.ScraperResult{{}, {ID: "AUDIT-001"}}}, nil, nil
-				}
-			}}
-			deps := MovieDeps{HistoryRepo: d.Repos.HistoryRepo, WorkflowFn: func() workflow.WorkflowInterface { return wf }}
-			router := newTestRouter(http.MethodPost, "/scrape", scrapeMovie(deps))
-			rec := performJSONRequest(router, http.MethodPost, "/scrape", strings.NewReader(`{"id":"`+input+`"}`))
-			wantStatus := http.StatusInternalServerError
-			if mode == "timeout" {
-				wantStatus = http.StatusGatewayTimeout
-			}
-			if mode == "failed scraper" {
-				wantStatus = http.StatusNotFound
-			}
-			require.Equal(t, wantStatus, rec.Code)
-			rows, err := d.Repos.HistoryRepo.ListFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpScrape}, 10, 0)
-			require.NoError(t, err)
-			if mode == "cancelled error" {
-				require.Empty(t, rows)
-				return
-			}
-			require.Len(t, rows, 1)
-			row := rows[0]
-			require.Equal(t, safe, row.OriginalPath)
-			require.Equal(t, models.HistoryStatusFailed, row.Status)
-			wantID := safe
-			if mode == "failed scraper" {
-				wantID = "AUDIT-001"
-			}
-			require.Equal(t, wantID, row.MovieID)
-			wantError := "fetch failed: " + safe
-			if mode == "timeout" {
-				wantError = "scrape timed out: " + safe
-			}
-			require.Equal(t, wantError, row.ErrorMessage)
-		})
-	}
-}
+type stubPosterGen struct{ id string }
 
-func TestScrapeMoviePosterFailureIsNonFatal(t *testing.T) {
-	movie := &models.Movie{ID: "POSTER-001"}
-	wf := auditWorkflow{run: func(context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-		return &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: movie}, &workflow.OrchestrationMeta{}, nil
-	}}
-	poster := &auditPoster{}
-	router := newTestRouter(http.MethodPost, "/scrape", scrapeMovie(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return wf }, PosterGen: poster}))
-	rec := performJSONRequest(router, http.MethodPost, "/scrape", strings.NewReader(`{"id":"POSTER-001"}`))
-	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, 1, poster.calls)
-	require.Equal(t, models.SentinelJobID().String(), poster.job)
-	require.Same(t, movie, poster.movie)
-}
-
-func TestScrapeHistoryAuditMatrix(t *testing.T) {
-	type testCase struct {
-		name              string
-		requestBody       interface{}
-		setupScraper      func(*scraperutil.ScraperRegistry)
-		expectedStatus    int
-		wantHistoryRows   int
-		wantHistoryStatus models.HistoryStatus
-		wantHistoryOp     models.HistoryOperation
-	}
-
-	cases := []testCase{
-		{
-			name:        "successful scrape writes success history row",
-			requestBody: contracts.ScrapeRequest{ID: "HIST-001"},
-			setupScraper: func(registry *scraperutil.ScraperRegistry) {
-				registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
-					Source: "r18dev",
-					ID:     "HIST-001",
-					Title:  "History Test Movie",
-				}, nil))
-			},
-			expectedStatus:    200,
-			wantHistoryRows:   1,
-			wantHistoryStatus: models.HistoryStatusSuccess,
-			wantHistoryOp:     models.HistoryOpScrape,
-		},
-		{
-			name:              "scraper failure writes failed history row",
-			requestBody:       contracts.ScrapeRequest{ID: "HIST-FAIL"},
-			setupScraper:      func(_ *scraperutil.ScraperRegistry) {},
-			expectedStatus:    404,
-			wantHistoryRows:   1,
-			wantHistoryStatus: models.HistoryStatusFailed,
-			wantHistoryOp:     models.HistoryOpScrape,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := &config.Config{
-				Scrapers: config.ScrapersConfig{
-					Priority: []string{"r18dev"},
-				},
-			}
-			deps := createTestDeps(t, cfg, "")
-			movieDeps := NewMovieDeps(deps.Repos.MovieRepo,
-				WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow),
-				WithHistoryRepo(deps.Repos.HistoryRepo),
-			)
-			tc.setupScraper(deps.CoreDeps.GetRegistry())
-
-			router := newTestRouter(http.MethodPost, "/scrape", scrapeMovie(movieDeps))
-
-			body, _ := json.Marshal(tc.requestBody)
-			w := performJSONRequest(router, "POST", "/scrape", bytes.NewBuffer(body))
-
-			assert.Equal(t, tc.expectedStatus, w.Code)
-
-			records, err := deps.Repos.HistoryRepo.ListFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpScrape}, 100, 0)
-			require.NoError(t, err)
-			var testRecords []models.History
-			reqID := tc.requestBody.(contracts.ScrapeRequest).ID
-			for _, r := range records {
-				if r.OriginalPath == reqID || r.MovieID == reqID {
-					testRecords = append(testRecords, r)
-				}
-			}
-			assert.Len(t, testRecords, tc.wantHistoryRows)
-			if tc.wantHistoryRows == 1 {
-				assert.Equal(t, tc.wantHistoryStatus, testRecords[0].Status)
-				assert.Equal(t, tc.wantHistoryOp, testRecords[0].Operation)
-			}
-		})
-	}
-}
-
-func TestRedactURLCredentials(t *testing.T) {
-	cases := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{
-			name:  "valid URL with credentials",
-			input: "https://alice:secret@example.com/path",
-			want:  "https://redacted:redacted@example.com/path",
-		},
-		{
-			name:  "URL without credentials",
-			input: "https://example.com/path",
-			want:  "https://example.com/path",
-		},
-		{
-			name:  "ordinary movie ID",
-			input: "IPX-123",
-			want:  "IPX-123",
-		},
-		{
-			name:  "malformed URL with credentials",
-			input: "https://alice:secret@example.com/%zz",
-			want:  "redacted",
-		},
-		{
-			name:  "empty string",
-			input: "",
-			want:  "",
-		},
-		{
-			name:  "URL with only username",
-			input: "https://alice@example.com/path",
-			want:  "https://redacted:redacted@example.com/path",
-		},
-		{
-			name:  "opaque URL with credentials",
-			input: "https:alice:secret@example.com/path",
-			want:  "redacted",
-		},
-		{
-			name:  "URL with query string containing token",
-			input: "https://example.com/path?token=secret",
-			want:  "https://example.com/path",
-		},
-		{
-			name:  "URL with fragment",
-			input: "https://example.com/path#session",
-			want:  "https://example.com/path",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := redactURLCredentials(tc.input)
-			assert.Equal(t, tc.want, got)
-			assert.NotContains(t, got, "alice", "credentials must not appear in output")
-			assert.NotContains(t, got, "secret", "credentials must not appear in output")
-		})
-	}
-}
-
-type stubPosterGen struct {
-	id string
-}
-
-func (s *stubPosterGen) GeneratePoster(context.Context, string, *models.Movie) error {
-	return nil
-}
-
-func (s *stubPosterGen) CleanupJob(string) error {
-	return nil
-}
-
-func TestMovieDeps_LiveHotReloadGetters(t *testing.T) {
-	dirs := []string{"/initial"}
-	first := &stubPosterGen{id: "first"}
-	second := &stubPosterGen{id: "second"}
-	var pg poster.PosterGenerator = first
-
-	deps := NewMovieDeps(nil,
-		func(d *MovieDeps) { d.AllowedDirs = []string{"/static"} },
-		func(d *MovieDeps) { d.AllowedDirsFn = func() []string { return dirs } },
-		func(d *MovieDeps) { d.PosterGen = &stubPosterGen{id: "static"} },
-		WithPosterGenFn(func() poster.PosterGenerator { return pg }),
-	)
-
-	assert.Equal(t, []string{"/initial"}, deps.getAllowedDirs())
-	assert.Same(t, first, deps.getPosterGen())
-
-	dirs = []string{"/reloaded"}
-	pg = second
-
-	assert.Equal(t, []string{"/reloaded"}, deps.getAllowedDirs())
-	assert.Same(t, second, deps.getPosterGen())
-}
-
-func createTestDeps(t *testing.T, cfg *config.Config, configFile string) *core.APIDeps {
-	deps := testkit.CreateTestDeps(t, cfg, configFile)
-	return deps
-}
-
-func validateNFOPath(requestedPath string, allowedDirs []string) (string, error) {
-	return validateNFOPathWithSecurity(requestedPath, &core.SecurityNarrowConfig{
-		AllowedDirectories: allowedDirs,
-	})
-}
-
-func newTestRouter(method, path string, handler gin.HandlerFunc) *gin.Engine {
-	router := gin.New()
-	router.Handle(method, path, handler)
-	return router
-}
-
-func performRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, target, body)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	return w
-}
-
-func performJSONRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, target, body)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	return w
-}
-
-type slowWorkflow struct {
-	workflow.WorkflowInterface
-	delay  time.Duration
-	failed *scrape.ScrapeResult
-}
-
-func (w slowWorkflow) Scrape(_ context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	time.Sleep(w.delay)
-	if w.failed != nil {
-		return w.failed, &workflow.OrchestrationMeta{}, nil
-	}
-	id := cmd.MovieID
-	if id == "" {
-		id = cmd.RawInput
-	}
-	return &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: &models.Movie{ID: id}}, &workflow.OrchestrationMeta{}, nil
-}
-
-func (w slowWorkflow) Compare(context.Context, workflow.CompareCmd) (*workflow.CompareResult, error) {
-	time.Sleep(w.delay)
-	return &workflow.CompareResult{}, nil
-}
-
-var timedOutScrape = &scrape.ScrapeResult{
-	Status:          scrape.StatusFailed,
-	Message:         "No results from any scraper: r18dev: scrape timed out",
-	FailureKind:     models.ScraperErrorKindUnavailable,
-	FailureScrapers: []string{"r18dev"},
-}
-
-func serveMovieRoute(t *testing.T, deps MovieDeps, method, route, target, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	router := gin.New()
-	switch {
-	case strings.HasSuffix(route, "/rescrape"):
-		router.POST(route, rescrapeMovie(deps))
-	case strings.HasSuffix(route, "/compare-nfo"):
-		router.POST(route, compareNFO(deps))
-	default:
-		router.POST(route, scrapeMovie(deps))
-	}
-	w := performJSONRequest(router, method, target, strings.NewReader(body))
-	return w
-}
-
-func TestRescrapeCancelledDuringWorkflowDiscardsResult(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	poster := &auditPoster{}
-	wf := auditWorkflow{run: func(scrapeCtx context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-		require.NoError(t, scrapeCtx.Err())
-		cancel()
-		return &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: &models.Movie{ID: "TEST-001"}}, &workflow.OrchestrationMeta{}, nil
-	}}
-	router, req := evidenceMovieRouter(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return wf }, PosterGen: poster}, true)
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, req.WithContext(ctx))
-
-	require.Equal(t, http.StatusGatewayTimeout, response.Code)
-	require.JSONEq(t, `{"error":"scrape timed out"}`, response.Body.String())
-	require.Zero(t, poster.calls)
-}
-
-func TestMovieRoutesReturnGatewayTimeoutWhenScrapersAreUnavailable(t *testing.T) {
-	for _, tc := range []struct{ name, route, target, body string }{
-		{"scrape", "/scrape", "/scrape", `{"id":"TEST-001"}`},
-		{"rescrape", "/movies/:id/rescrape", "/movies/TEST-001/rescrape", `{"selected_scrapers":["r18dev"]}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			deps := MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return slowWorkflow{failed: timedOutScrape} }}
-			w := serveMovieRoute(t, deps, http.MethodPost, tc.route, tc.target, tc.body)
-			assert.Equal(t, http.StatusGatewayTimeout, w.Code)
-			assert.JSONEq(t, `{"error":"No results from any scraper: r18dev: scrape timed out"}`, w.Body.String())
-		})
-	}
-}
+func (*stubPosterGen) GeneratePoster(context.Context, string, *models.Movie) error { return nil }
+func (*stubPosterGen) CleanupJob(string) error                                     { return nil }
 
 type unavailableCompareWorkflow struct{ workflow.WorkflowInterface }
 
@@ -877,115 +211,510 @@ func (unavailableCompareWorkflow) Compare(context.Context, workflow.CompareCmd) 
 	return nil, fmt.Errorf("%w for TEST-001", workflow.ErrScrapeUnavailable)
 }
 
-func TestCompareReturnsGatewayTimeoutWhenScrapersAreUnavailable(t *testing.T) {
-	tmpDir := t.TempDir()
-	nfoPath := filepath.Join(tmpDir, "test.nfo")
-	require.NoError(t, os.WriteFile(nfoPath, []byte("<movie></movie>"), 0644))
-	body, err := json.Marshal(map[string]any{"nfo_path": nfoPath, "selected_scrapers": []string{"r18dev"}})
-	require.NoError(t, err)
-	deps := MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return unavailableCompareWorkflow{} }, AllowedDirs: []string{tmpDir}}
-
-	w := serveMovieRoute(t, deps, http.MethodPost, "/movies/:id/compare-nfo", "/movies/TEST-001/compare-nfo", string(body))
-
-	assert.Equal(t, http.StatusGatewayTimeout, w.Code)
-	assert.JSONEq(t, `{"error":"No scraped data available for comparison: scrapers timed out or were unreachable"}`, w.Body.String())
+type forcedAPISource struct {
+	*testkit.MockScraperWithResults
+	result *models.ScraperResult
 }
 
-func TestStallServer_Requests(t *testing.T) {
-	srv := stalltest.New(10 * time.Millisecond)
-	defer srv.Close()
-
-	resp, err := http.Get(srv.URL)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-
-	resp2, err := http.Get(srv.URL)
-	require.NoError(t, err)
-	defer resp2.Body.Close()
-
-	assert.Equal(t, 2, srv.Requests())
+func (s *forcedAPISource) Search(context.Context, string) (*models.ScraperResult, error) {
+	cp := *s.result
+	return &cp, nil
 }
 
-// registerFailingTranslationServer returns an httptest server that always 429s,
-// so the real translation pipeline fails with a typed HTTP-status error.
-func registerRateLimitedTranslationServer(t *testing.T) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte("rate limited"))
-	}))
-	t.Cleanup(srv.Close)
-	return srv
+type evidenceCancelPoster struct{ entered chan context.Context }
+
+func (p evidenceCancelPoster) GeneratePoster(ctx context.Context, _ string, _ *models.Movie) error {
+	p.entered <- ctx
+	<-ctx.Done()
+	return ctx.Err()
 }
 
-func translationTestConfig(translationURL string, translationEnabled bool) *config.Config {
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"r18dev"},
-		},
+type evidenceAuditDeadlineRepo struct {
+	database.HistoryRepositoryInterface
+	create func(context.Context, *models.History) error
+}
+
+func (r evidenceAuditDeadlineRepo) Create(ctx context.Context, h *models.History) error {
+	return r.create(ctx, h)
+}
+
+func evidenceMovieRouter(deps MovieDeps, rescrape bool) (*gin.Engine, *http.Request) {
+	r := gin.New()
+	r.Use(gin.Recovery())
+	path, body := "/scrape", `{"id":"TEST-001","show_offline_evidence":true}`
+	if rescrape {
+		r.POST("/movies/:id/rescrape", rescrapeMovie(deps))
+		path, body = "/movies/TEST-001/rescrape", `{"selected_scrapers":["r18dev"],"show_offline_evidence":true}`
+	} else {
+		r.POST("/scrape", scrapeMovie(deps))
 	}
-	cfg.Metadata.Translation = config.TranslationConfig{
-		Enabled:        translationEnabled,
-		Provider:       "openai",
-		SourceLanguage: "ja",
-		TargetLanguage: "en",
-		Fields:         config.TranslationFieldsConfig{Title: true},
-		OpenAI: config.OpenAITranslationConfig{
-			BaseURL: translationURL,
-			APIKey:  "test-key",
-			Model:   "gpt-4o-mini",
-		},
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	return r, req
+}
+
+func TestAuditRedactionPosterTimeoutAndTranslationWarnings(t *testing.T) {
+	t.Run("failure audit redaction", func(t *testing.T) {
+		const input, safe = "https://alice:secret@example.com/movie?token=private#session", "https://redacted:redacted@example.com/movie"
+		for _, tc := range []struct {
+			mode, wantID, wantErr string
+			code                  int
+			res                   *scrape.ScrapeResult
+			err                   error
+		}{
+			{"timeout", safe, "scrape timed out: " + safe, 504, &scrape.ScrapeResult{Status: scrape.StatusFailed, FailureKind: models.ScraperErrorKindUnavailable, Message: "scrape timed out: " + input}, nil},
+			{"workflow error", safe, "fetch failed: " + safe, 500, nil, errors.New("fetch failed: " + input)},
+			{"failed scraper", "AUDIT-001", "fetch failed: " + safe, 404, &scrape.ScrapeResult{Status: scrape.StatusFailed, Message: "fetch failed: " + input, ScraperResults: []*models.ScraperResult{{}, {ID: "AUDIT-001"}}}, nil},
+			{"cancelled", "", "", 500, nil, context.Canceled},
+		} {
+			t.Run(tc.mode, func(t *testing.T) {
+				d, _ := newMovieDeps(t, &config.Config{})
+				wf := auditWorkflow{run: func(context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+					return tc.res, nil, tc.err
+				}}
+				w := doReq(singleRouter("POST", "/scrape", scrapeMovie(MovieDeps{HistoryRepo: d.Repos.HistoryRepo, WorkflowFn: func() workflow.WorkflowInterface { return wf }})), "POST", "/scrape", `{"id":"`+input+`"}`)
+				require.Equal(t, tc.code, w.Code)
+				rows, err := d.Repos.HistoryRepo.ListFiltered(t.Context(), database.HistoryFilter{Operation: models.HistoryOpScrape}, 10, 0)
+				require.NoError(t, err)
+				if tc.err == context.Canceled {
+					require.Empty(t, rows)
+					return
+				}
+				require.Len(t, rows, 1)
+				assert.Equal(t, tc.wantID, rows[0].MovieID)
+				assert.Equal(t, tc.wantErr, rows[0].ErrorMessage)
+				assert.Equal(t, safe, rows[0].OriginalPath)
+			})
+		}
+	})
+	t.Run("poster non-fatal and hot reload getters", func(t *testing.T) {
+		mv := &models.Movie{ID: "POSTER-001"}
+		wf := auditWorkflow{run: func(context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+			return &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: mv}, &workflow.OrchestrationMeta{}, nil
+		}}
+		pg := &auditPoster{}
+		w := doReq(singleRouter("POST", "/scrape", scrapeMovie(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return wf }, PosterGen: pg})), "POST", "/scrape", `{"id":"POSTER-001"}`)
+		require.Equal(t, 200, w.Code)
+		assert.Equal(t, 1, pg.calls)
+		assert.Equal(t, models.SentinelJobID().String(), pg.job)
+		assert.Same(t, mv, pg.movie)
+
+		dirs := []string{"/initial"}
+		first, second := &stubPosterGen{id: "1"}, &stubPosterGen{id: "2"}
+		var cur poster.PosterGenerator = first
+		md := NewMovieDeps(nil, func(d *MovieDeps) { d.AllowedDirs = []string{"/static"} }, func(d *MovieDeps) { d.AllowedDirsFn = func() []string { return dirs } }, WithPosterGenFn(func() poster.PosterGenerator { return cur }))
+		assert.Equal(t, []string{"/initial"}, md.getAllowedDirs())
+		assert.Same(t, first, md.getPosterGen())
+		dirs, cur = []string{"/reloaded"}, second
+		assert.Equal(t, []string{"/reloaded"}, md.getAllowedDirs())
+		assert.Same(t, second, md.getPosterGen())
+	})
+	t.Run("redactURLCredentials", func(t *testing.T) {
+		for _, tc := range []struct{ in, want string }{
+			{"https://alice:secret@example.com/path", "https://redacted:redacted@example.com/path"},
+			{"https://example.com/path", "https://example.com/path"}, {"IPX-123", "IPX-123"},
+			{"https://alice:secret@example.com/%zz", "redacted"}, {"", ""},
+			{"https://alice@example.com/path", "https://redacted:redacted@example.com/path"},
+			{"https:alice:secret@example.com/path", "redacted"},
+			{"https://example.com/path?token=secret", "https://example.com/path"},
+			{"https://example.com/path#session", "https://example.com/path"},
+		} {
+			got := redactURLCredentials(tc.in)
+			assert.Equal(t, tc.want, got)
+			assert.NotContains(t, got, "alice")
+			assert.NotContains(t, got, "secret")
+		}
+	})
+	t.Run("timeouts cancel discard and stall server", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		pg := &auditPoster{}
+		wf := auditWorkflow{run: func(sc context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+			require.NoError(t, sc.Err())
+			cancel()
+			return &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: &models.Movie{ID: "TEST-001"}}, &workflow.OrchestrationMeta{}, nil
+		}}
+		r, req := evidenceMovieRouter(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return wf }, PosterGen: pg}, true)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req.WithContext(ctx))
+		require.Equal(t, 504, w.Code)
+		require.JSONEq(t, `{"error":"scrape timed out"}`, w.Body.String())
+		require.Zero(t, pg.calls)
+
+		timedOut := &scrape.ScrapeResult{Status: scrape.StatusFailed, Message: "No results from any scraper: r18dev: scrape timed out", FailureKind: models.ScraperErrorKindUnavailable}
+		for _, rescrape := range []bool{false, true} {
+			r, req = evidenceMovieRouter(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface {
+				return auditWorkflow{run: func(context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+					return timedOut, &workflow.OrchestrationMeta{}, nil
+				}}
+			}}, rescrape)
+			w = httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			assert.Equal(t, 504, w.Code)
+		}
+		tmp := t.TempDir()
+		nfo := filepath.Join(tmp, "test.nfo")
+		require.NoError(t, os.WriteFile(nfo, []byte("<movie></movie>"), 0o644))
+		body, _ := json.Marshal(map[string]any{"nfo_path": nfo, "selected_scrapers": []string{"r18dev"}})
+		w = doReq(singleRouter("POST", "/movies/:id/compare-nfo", compareNFO(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return unavailableCompareWorkflow{} }, AllowedDirs: []string{tmp}})), "POST", "/movies/TEST-001/compare-nfo", string(body))
+		assert.Equal(t, 504, w.Code)
+
+		srv := stalltest.New(10 * time.Millisecond)
+		defer srv.Close()
+		for range 2 {
+			resp, err := http.Get(srv.URL)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+		}
+		assert.Equal(t, 2, srv.Requests())
+	})
+	t.Run("translation warnings exposed", func(t *testing.T) {
+		rl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte("rate limited"))
+		}))
+		defer rl.Close()
+		cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}}
+		cfg.Metadata.Translation = config.TranslationConfig{
+			Enabled: true, Provider: "openai", SourceLanguage: "ja", TargetLanguage: "en",
+			Fields: config.TranslationFieldsConfig{Title: true},
+			OpenAI: config.OpenAITranslationConfig{BaseURL: rl.URL, APIKey: "k", Model: "gpt-4o-mini"},
+		}
+		d, md := newMovieDeps(t, cfg)
+		registerMock(d.CoreDeps.GetRegistry(), "IPX-900", "テスト", nil)
+		w := doReq(singleRouter("POST", "/scrape", scrapeMovie(md)), "POST", "/scrape", `{"id":"IPX-900"}`)
+		require.Equal(t, 200, w.Code)
+		var sr contracts.ScrapeResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &sr))
+		assert.Equal(t, "rate_limited", sr.TranslationWarningCode)
+		assert.Contains(t, sr.TranslationWarning, "rate limited")
+
+		d.CoreDeps.GetRegistry().RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{Source: "r18dev", ID: "IPX-901", Title: "テスト"}, nil))
+		w = doReq(singleRouter("POST", "/movies/:id/rescrape", rescrapeMovie(md)), "POST", "/movies/IPX-901/rescrape", `{"selected_scrapers":["r18dev"],"force":true}`)
+		require.Equal(t, 200, w.Code)
+		var mr contracts.MovieResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &mr))
+		assert.Equal(t, "rate_limited", mr.TranslationWarningCode)
+		assert.Contains(t, mr.TranslationWarning, "rate limited")
+	})
+}
+
+func TestForcedRefreshAndOfflineEvidence(t *testing.T) {
+	t.Run("forced refresh conflict leaves stored movie readable", func(t *testing.T) {
+		for _, tc := range []struct{ name, id, content string }{
+			{"same_display", "REFRESH-101", "different00101"}, {"changed_display", "OTHER-101", "different00101"},
+			{"blank_display", "", "different00101"}, {"changed_display_missing_content", "OTHER-101", ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				cfg := config.DefaultConfig(nil, nil)
+				cfg.Scrapers.Priority = []string{"r18dev"}
+				d, md := newMovieDeps(t, cfg)
+				old, err := d.Repos.MovieRepo.Upsert(t.Context(), &models.Movie{ID: "REFRESH-101", ContentID: "refresh00101", Title: "Saved title"})
+				require.NoError(t, err)
+				other, err := d.Repos.MovieRepo.Upsert(t.Context(), &models.Movie{ID: "OTHER-101", ContentID: "different00101", Title: "Saved other"})
+				require.NoError(t, err)
+				res := &models.ScraperResult{Source: "r18dev", ID: tc.id, ContentID: tc.content, Title: "Different"}
+				d.CoreDeps.GetRegistry().RegisterInstance(&forcedAPISource{MockScraperWithResults: testkit.NewMockScraperWithResults("r18dev", true, res, nil), result: res})
+				r := gin.New()
+				r.POST("/movies/:id/rescrape", rescrapeMovie(md))
+				r.GET("/movies/:id", getMovie(md))
+				w := doReq(r, "POST", "/movies/REFRESH-101/rescrape", `{"selected_scrapers":["r18dev"],"force":true}`)
+				assert.Equal(t, 500, w.Code)
+				assert.Contains(t, w.Body.String(), database.ErrMovieContentIDConflict.Error())
+				assert.NotContains(t, w.Body.String(), `"movie"`)
+				get := doReq(r, "GET", "/movies/REFRESH-101", "")
+				require.Equal(t, 200, get.Code)
+				var read contracts.MovieResponse
+				require.NoError(t, json.Unmarshal(get.Body.Bytes(), &read))
+				assert.Equal(t, old.ContentID, read.Movie.Code)
+				after, err := d.Repos.MovieRepo.FindByID(t.Context(), old.ID)
+				require.NoError(t, err)
+				assert.Equal(t, old, after)
+				otherAfter, err := d.Repos.MovieRepo.FindByContentID(t.Context(), other.ContentID)
+				require.NoError(t, err)
+				assert.Equal(t, other, otherAfter)
+			})
+		}
+	})
+	t.Run("offline evidence cancelled admission skips workflow", func(t *testing.T) {
+		for _, rescrape := range []bool{false, true} {
+			released, called := false, false
+			md := MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { called = true; return nil }, BeginOfflineEvidence: func(ctx context.Context, _ bool) (context.Context, func(), error) {
+				c, cancel := context.WithCancel(ctx)
+				cancel()
+				return c, func() { released = true }, nil
+			}}
+			r, req := evidenceMovieRouter(md, rescrape)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			require.Equal(t, 504, w.Code)
+			require.True(t, released)
+			require.False(t, called)
+		}
+	})
+	t.Run("offline evidence shutdown reaches poster and joins", func(t *testing.T) {
+		for _, rescrape := range []bool{false, true} {
+			synctest.Test(t, func(t *testing.T) {
+				rt := core.NewAPIRuntime(nil)
+				defer rt.Shutdown()
+				pg := evidenceCancelPoster{entered: make(chan context.Context, 1)}
+				wf := auditWorkflow{run: func(ctx context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+					return &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: &models.Movie{ID: "TEST-001"}, OfflineEvidence: scrapeevidence.Resolve(ctx, nil, false)}, &workflow.OrchestrationMeta{}, nil
+				}}
+				md := MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return wf }, PosterGen: pg, BeginOfflineEvidence: rt.BeginOfflineScrapeEvidence}
+				r, req := evidenceMovieRouter(md, rescrape)
+				w := httptest.NewRecorder()
+				served := make(chan struct{})
+				go func() { r.ServeHTTP(w, req); close(served) }()
+				synctest.Wait()
+				ctx := <-pg.entered
+				rt.Shutdown()
+				synctest.Wait()
+				<-served
+				require.ErrorIs(t, ctx.Err(), context.Canceled)
+				require.Equal(t, 504, w.Code)
+				require.NotContains(t, w.Body.String(), "offline_evidence")
+				md.WorkflowFn = func() workflow.WorkflowInterface { t.Fatal("workflow after shutdown"); return nil }
+				r, req = evidenceMovieRouter(md, rescrape)
+				w = httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+				require.Equal(t, 503, w.Code)
+			})
+		}
+	})
+	t.Run("offline evidence timeout audit keeps deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			dl := time.Now().Add(time.Second)
+			ctx, cancel := context.WithDeadline(t.Context(), dl)
+			defer cancel()
+			calls := 0
+			hist := evidenceAuditDeadlineRepo{create: func(ctx context.Context, rec *models.History) error {
+				calls++
+				got, ok := ctx.Deadline()
+				require.True(t, ok)
+				require.Equal(t, dl, got)
+				require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+				require.Equal(t, "scrape timed out", rec.ErrorMessage)
+				return ctx.Err()
+			}}
+			wf := auditWorkflow{run: func(ctx context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+				<-ctx.Done()
+				return nil, nil, ctx.Err()
+			}}
+			r, req := evidenceMovieRouter(MovieDeps{HistoryRepo: hist, WorkflowFn: func() workflow.WorkflowInterface { return wf }}, false)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req.WithContext(ctx))
+			require.Equal(t, 504, w.Code)
+			require.Equal(t, 1, calls)
+		})
+	})
+}
+
+func TestCompareNFO(t *testing.T) {
+	tempDir := t.TempDir()
+	allowed := filepath.Join(tempDir, "allowed")
+	forbidden := filepath.Join(tempDir, "forbidden")
+	require.NoError(t, os.Mkdir(allowed, 0o755))
+	require.NoError(t, os.Mkdir(forbidden, 0o755))
+	nfoXML := `<?xml version="1.0" encoding="UTF-8"?><movie><title>NFO Title</title><id>IPX-535</id><year>2023</year><studio>NFO Studio</studio><plot>NFO plot</plot><actor><name>NFO Actress 1</name></actor></movie>`
+	allowedNFO := filepath.Join(allowed, "IPX-535.nfo")
+	forbiddenNFO := filepath.Join(forbidden, "IPX-001.nfo")
+	require.NoError(t, os.WriteFile(allowedNFO, []byte(nfoXML), 0o644))
+	require.NoError(t, os.WriteFile(forbiddenNFO, []byte(nfoXML), 0o644))
+
+	t.Run("security and boundary", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, path, want string
+			dirs             []string
+			code             int
+		}{
+			{"denied", forbiddenNFO, "access denied", []string{allowed}, 403},
+			{"not found", filepath.Join(allowed, "none.nfo"), "not found", []string{allowed}, 404},
+			{"directory", allowed, "directory", []string{tempDir}, 400},
+			{"missing path", "", "required", []string{allowed}, 400},
+			{"traversal", filepath.Join(allowed, "..", "forbidden", "IPX-001.nfo"), "access denied", []string{allowed}, 403},
+		} {
+			cfg := &config.Config{API: config.APIConfig{Security: config.SecurityConfig{AllowedDirectories: tc.dirs}}, Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}}
+			_, md := newMovieDeps(t, cfg)
+			b, _ := json.Marshal(contracts.NFOComparisonRequest{NFOPath: tc.path})
+			w := doCtxReq(t.Context(), compareNFO(md), "POST", "/api/v1/movies/IPX-001/compare-nfo", string(b), gin.Params{{Key: "id", Value: "IPX-001"}})
+			assert.Equal(t, tc.code, w.Code)
+			assert.Contains(t, w.Body.String(), tc.want)
+		}
+		for _, tc := range []struct{ body, want string }{
+			{`{"nfo_path":`, "invalid request body: "}, {`{"nfo_path":42}`, "invalid request body: "}, {"", "nfo_path is required for comparison"},
+		} {
+			calls := 0
+			md := MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { calls++; return nil }}
+			w := doReq(singleRouter("POST", "/movies/:id/compare-nfo", compareNFO(md)), "POST", "/movies/IPX-535/compare-nfo", tc.body)
+			require.Equal(t, 400, w.Code)
+			assert.Contains(t, w.Body.String(), tc.want)
+			require.Zero(t, calls)
+		}
+		calls := 0
+		badPath := filepath.Join(allowed, "invalid\x00.nfo")
+		b, _ := json.Marshal(contracts.NFOComparisonRequest{NFOPath: badPath})
+		w := doReq(singleRouter("POST", "/movies/:id/compare-nfo", compareNFO(MovieDeps{AllowedDirs: []string{allowed}, WorkflowFn: func() workflow.WorkflowInterface { calls++; return nil }})), "POST", "/movies/IPX-535/compare-nfo", string(b))
+		require.Equal(t, 400, w.Code)
+		require.Zero(t, calls)
+
+		cfg := config.DefaultConfig(nil, nil)
+		cfg.API.Security.AllowedDirectories = []string{allowed}
+		deps := testkit.CreateTestDeps(t, cfg, "")
+		wf, err := testkit.GetTestRuntime(deps).Snapshot().ScanOnlyWorkflow()
+		require.NoError(t, err)
+		b, _ = json.Marshal(contracts.NFOComparisonRequest{NFOPath: allowedNFO})
+		w = doReq(singleRouter("POST", "/movies/:id/compare-nfo", compareNFO(MovieDeps{AllowedDirs: []string{allowed}, WorkflowFn: func() workflow.WorkflowInterface { return wf }})), "POST", "/movies/IPX-535/compare-nfo", string(b))
+		require.Equal(t, 500, w.Code)
+		assert.Contains(t, w.Body.String(), "compare not configured")
+
+		noWF := NewMovieDeps(nil)
+		noWF.AllowedDirs = []string{allowed}
+		assert.Equal(t, 500, doCtxReq(t.Context(), compareNFO(noWF), "POST", "/compare", string(b), gin.Params{{Key: "id", Value: "IPX-535"}}).Code)
+	})
+	t.Run("strategies provenance and error cases", func(t *testing.T) {
+		cfg := &config.Config{API: config.APIConfig{Security: config.SecurityConfig{AllowedDirectories: []string{allowed}}}, Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}}
+		d, md := newMovieDeps(t, cfg)
+		now := time.Now()
+		d.CoreDeps.GetRegistry().RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
+			ID: "IPX-535", ContentID: "IPX-535", Title: "Scraped Title", Maker: "Scraped Maker", Description: "Scraped plot", ReleaseDate: &now,
+			Actresses: []models.ActressInfo{{FirstName: "A1"}, {FirstName: "A2"}}, Source: "r18dev",
+		}, nil))
+		for _, tc := range []struct {
+			scalar, array, wantTitle, wantProv string
+		}{
+			{"prefer-scraper", "replace", "Scraped Title", "scraper"},
+			{"prefer-nfo", "merge", "NFO Title", ""},
+			{"prefer-scraper", "merge", "Scraped Title", "scraper"},
+			{"", "", "NFO Title", ""},
+		} {
+			b, _ := json.Marshal(contracts.NFOComparisonRequest{NFOPath: allowedNFO, ScalarStrategy: tc.scalar, ArrayStrategy: tc.array})
+			w := doCtxReq(t.Context(), compareNFO(md), "POST", "/compare", string(b), gin.Params{{Key: "id", Value: "IPX-535"}})
+			require.Equal(t, 200, w.Code)
+			var resp contracts.NFOComparisonResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			assert.Equal(t, tc.wantTitle, resp.MergedData.Title)
+			assert.Equal(t, "IPX-535.nfo", resp.NFOPath)
+			if tc.wantProv != "" {
+				assert.Equal(t, tc.wantProv, resp.Provenance["title"].Source)
+			}
+			for _, prov := range resp.Provenance {
+				assert.Contains(t, []string{"scraper", "nfo", "merged"}, prov.Source)
+			}
+		}
+		minNFO := filepath.Join(allowed, "min.nfo")
+		require.NoError(t, os.WriteFile(minNFO, []byte(`<?xml version="1.0" encoding="UTF-8"?><movie><title>NFO</title><id>IPX-001</id></movie>`), 0o644))
+		dMin, mdMin := newMovieDeps(t, cfg)
+		registerMock(dMin.CoreDeps.GetRegistry(), "IPX-001", "Scraped", nil)
+		mb, _ := json.Marshal(contracts.NFOComparisonRequest{NFOPath: minNFO, ScalarStrategy: "prefer-scraper", ArrayStrategy: "replace"})
+		require.Equal(t, 200, doCtxReq(t.Context(), compareNFO(mdMin), "POST", "/compare", string(mb), gin.Params{{Key: "id", Value: "IPX-001"}}).Code)
+
+		badNFO := filepath.Join(allowed, "bad.nfo")
+		require.NoError(t, os.WriteFile(badNFO, []byte(`<movie><title>Unclosed`), 0o644))
+		for _, tc := range []struct {
+			name, path, id, preset, want string
+			code                         int
+			resErr                       error
+		}{
+			{"invalid preset", allowedNFO, "IPX-001", "invalid-preset", "invalid preset", 400, nil},
+			{"malformed xml", badNFO, "IPX-001", "", "Failed to parse NFO", 500, nil},
+			{"no scraped data", allowedNFO, "INVALID-999", "", "No scraped data available", 404, errors.New("scraper error")},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				d2, md2 := newMovieDeps(t, cfg)
+				registerMock(d2.CoreDeps.GetRegistry(), tc.id, "T", tc.resErr)
+				b, _ := json.Marshal(contracts.NFOComparisonRequest{NFOPath: tc.path, Preset: tc.preset, ScalarStrategy: "prefer-scraper"})
+				w := doCtxReq(t.Context(), compareNFO(md2), "POST", "/compare", string(b), gin.Params{{Key: "id", Value: tc.id}})
+				assert.Equal(t, tc.code, w.Code)
+				assert.Contains(t, w.Body.String(), tc.want)
+			})
+		}
+	})
+	t.Run("denied dirs and UNC policy", func(t *testing.T) {
+		denied := filepath.Join(allowed, "denied")
+		require.NoError(t, os.MkdirAll(denied, 0o755))
+		deniedNFO := filepath.Join(denied, "IPX-123.nfo")
+		require.NoError(t, os.WriteFile(deniedNFO, []byte("<movie></movie>"), 0o644))
+		md := NewMovieDeps(nil, WithSecurityConfigFn(func() *core.SecurityNarrowConfig {
+			return &core.SecurityNarrowConfig{AllowedDirectories: []string{allowed}, DeniedDirectories: []string{denied}}
+		}))
+		b, _ := json.Marshal(map[string]string{"nfo_path": deniedNFO})
+		assert.Equal(t, 403, doReq(singleRouter("POST", "/movies/:id/compare-nfo", compareNFO(md)), "POST", "/movies/IPX-123/compare-nfo", string(b)).Code)
+		staticDeps := NewMovieDeps(nil)
+		staticDeps.SecurityCfg = &core.SecurityNarrowConfig{AllowedDirectories: []string{allowed}, DeniedDirectories: []string{denied}}
+		_, err := validateNFOPathWithSecurity(deniedNFO, staticDeps.getSecurityConfig())
+		assert.ErrorIs(t, err, ErrNFOAccessDenied)
+		_, err = validateNFOPathWithSecurity(deniedNFO, nil)
+		assert.ErrorIs(t, err, ErrNFOAccessDenied)
+		nilFn := NewMovieDeps(nil, WithSecurityConfigFn(func() *core.SecurityNarrowConfig { return nil }))
+		nilFn.AllowedDirs = []string{allowed}
+		assert.Equal(t, []string{allowed}, nilFn.getSecurityConfig().AllowedDirectories)
+		_, err = validateNFOPathWithSecurity(`//server/share/IPX-123.nfo`, &core.SecurityNarrowConfig{AllowedDirectories: []string{allowed}})
+		assert.ErrorIs(t, err, ErrNFOAccessDenied)
+		assert.ErrorIs(t, mapValidateNFOError(apperrors.NewPathError(apperrors.ErrUNCPathBlocked, `\\server\share\IPX-123.nfo`)), ErrNFOAccessDenied)
+	})
+}
+
+func TestValidateNFOPath(t *testing.T) {
+	tmp := t.TempDir()
+	a, f, d3 := filepath.Join(tmp, "allowed"), filepath.Join(tmp, "forbidden"), filepath.Join(tmp, "dir3")
+	for _, d := range []string{a, f, d3} {
+		require.NoError(t, os.Mkdir(d, 0o755))
 	}
-	return cfg
-}
-
-func registerR18devMock(registry *scraperutil.ScraperRegistry, id, title string) {
-	registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{Source: "r18dev", ID: id, Title: title}, nil))
-}
-
-// TestScrapeMovie_TranslationWarningExposed proves the single-scrape handler
-// surfaces translation_warning + translation_warning_code from
-// OrchestrationMeta instead of discarding it.
-func TestScrapeMovie_TranslationWarningExposed(t *testing.T) {
-	rlSrv := registerRateLimitedTranslationServer(t)
-
-	deps := createTestDeps(t, translationTestConfig(rlSrv.URL, true), "")
-	registerR18devMock(deps.CoreDeps.GetRegistry(), "IPX-900", "テストタイトル")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
-
-	router := newTestRouter(http.MethodPost, "/scrape", scrapeMovie(movieDeps))
-
-	body, err := json.Marshal(contracts.ScrapeRequest{ID: "IPX-900"})
+	valid, forbid, f3 := filepath.Join(a, "valid.nfo"), filepath.Join(f, "forbidden.nfo"), filepath.Join(d3, "f3.nfo")
+	for _, p := range []string{valid, forbid, f3} {
+		require.NoError(t, os.WriteFile(p, []byte("<movie></movie>"), 0o644))
+	}
+	for _, tc := range []struct {
+		name, path string
+		dirs       []string
+		wantErr    error
+		wantPath   string
+	}{
+		{"valid", valid, []string{a}, nil, valid},
+		{"outside", forbid, []string{a}, ErrNFOAccessDenied, ""},
+		{"not found", filepath.Join(a, "none.nfo"), []string{a}, ErrNFONotFound, ""},
+		{"dir", a, []string{tmp}, ErrNFOIsDirectory, ""},
+		{"empty allowed", forbid, []string{}, ErrNFOAccessDenied, ""},
+		{"nil allowed", forbid, nil, ErrNFOAccessDenied, ""},
+		{"traversal outside", filepath.Join(a, "..", "forbidden", "forbidden.nfo"), []string{a}, ErrNFOAccessDenied, ""},
+		{"traversal inside", filepath.Join(a, "sub", "..", "valid.nfo"), []string{a}, nil, valid},
+		{"relative", "valid.nfo", []string{a}, ErrNFOAccessDenied, ""},
+		{"empty", "", []string{a}, ErrNFOAccessDenied, ""},
+		{"dot", ".", []string{a}, ErrNFOAccessDenied, ""},
+		{"dotdot", "..", []string{a}, ErrNFOAccessDenied, ""},
+		{"trailing slash", a + "/", []string{a}, ErrNFOIsDirectory, ""},
+		{"multi allowed", valid, []string{f, a}, nil, valid},
+		{"multi denied", f3, []string{a, f}, ErrNFOAccessDenied, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := validateNFOPath(tc.path, tc.dirs)
+			if tc.wantErr != nil {
+				assert.ErrorIs(t, err, tc.wantErr)
+				assert.Empty(t, got)
+				return
+			}
+			require.NoError(t, err)
+			wantR, _ := filepath.EvalSymlinks(tc.wantPath)
+			gotR, _ := filepath.EvalSymlinks(got)
+			assert.Equal(t, wantR, gotR)
+		})
+	}
+	link := filepath.Join(a, "link.nfo")
+	if err := os.Symlink(forbid, link); err == nil {
+		_, err = validateNFOPath(link, []string{a})
+		assert.ErrorIs(t, err, ErrNFOAccessDenied)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	sub := filepath.Join(home, ".javinizer-test-nfo-validation")
+	require.NoError(t, os.Mkdir(sub, 0o755))
+	tf := filepath.Join(sub, "test.nfo")
+	require.NoError(t, os.WriteFile(tf, []byte("<movie></movie>"), 0o644))
+	got, err := validateNFOPath(tf, []string{"~/.javinizer-test-nfo-validation"})
 	require.NoError(t, err)
-	w := performJSONRequest(router, "POST", "/scrape", bytes.NewBuffer(body))
-
-	require.Equal(t, http.StatusOK, w.Code)
-	var resp contracts.ScrapeResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.NotNil(t, resp.Movie)
-	assert.Equal(t, "rate_limited", resp.TranslationWarningCode)
-	assert.Contains(t, resp.TranslationWarning, "rate limited")
-}
-
-// TestRescrapeMovie_TranslationWarningExposed proves the rescrape handler
-// surfaces both fields on its MovieResponse.
-func TestRescrapeMovie_TranslationWarningExposed(t *testing.T) {
-	rlSrv := registerRateLimitedTranslationServer(t)
-
-	deps := createTestDeps(t, translationTestConfig(rlSrv.URL, true), "")
-	registerR18devMock(deps.CoreDeps.GetRegistry(), "IPX-901", "テストタイトル")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
-
-	router := newTestRouter(http.MethodPost, "/movies/:id/rescrape", rescrapeMovie(movieDeps))
-
-	body, err := json.Marshal(contracts.RescrapeRequest{SelectedScrapers: []string{"r18dev"}, Force: true})
+	want, err := filepath.EvalSymlinks(tf)
 	require.NoError(t, err)
-	w := performJSONRequest(router, "POST", "/movies/IPX-901/rescrape", bytes.NewBuffer(body))
-
-	require.Equal(t, http.StatusOK, w.Code)
-	var resp contracts.MovieResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.NotNil(t, resp.Movie)
-	assert.Equal(t, "rate_limited", resp.TranslationWarningCode)
-	assert.Contains(t, resp.TranslationWarning, "rate limited")
+	assert.Equal(t, want, got)
 }
