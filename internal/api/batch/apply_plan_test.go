@@ -9,13 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -28,209 +28,225 @@ import (
 	workermocks "github.com/javinizer/javinizer-go/internal/mocks/worker"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
+	"github.com/javinizer/javinizer-go/internal/organizer"
 	"github.com/javinizer/javinizer-go/internal/websocket"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-func stringPtr(value string) *string { return &value }
+type errorReader struct{}
 
-func boolPtr(value bool) *bool { return &value }
+func (e *errorReader) Read([]byte) (int, error) { return 0, fmt.Errorf("read error") }
+func (e *errorReader) Close() error             { return nil }
 
-func statusWithPlan(t *testing.T, plan *applyplan.Plan) *worker.BatchJobStatus {
-	t.Helper()
-	payload, err := json.Marshal(map[string]any{"apply_plan": plan})
+func TestNormalizeScrapePlanAndMirrors(t *testing.T) {
+	assert.Equal(t, string(applyplan.ArrayMerge), arrayName(true))
+	assert.Equal(t, string(applyplan.ArrayReplace), arrayName(false))
+	assert.Empty(t, legacyMergeOptions(nil))
+	assert.Empty(t, legacyMergeOptions(applyplan.Default(applyplan.VideoOperationRenameFile, "")))
+
+	leave := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
+	got, proj, err := normalizeScrapePlan(StartScrapeInput{ApplyPlan: leave})
 	require.NoError(t, err)
-	var status worker.BatchJobStatus
-	require.NoError(t, json.Unmarshal(payload, &status))
-	return &status
+	assert.Equal(t, leave, got)
+	assert.True(t, proj.Update)
+
+	preferScraper := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
+	preferScraper.Merge.ScalarStrategy, preferScraper.Merge.ArrayStrategy = applyplan.ScalarPreferScraper, applyplan.ArrayReplace
+	presetPlan := applyplan.Clone(preferScraper)
+	presetPlan.Merge.SourcePreset = applyplan.PresetAggressive
+
+	cases := []struct {
+		name    string
+		in      StartScrapeInput
+		wantErr string
+	}{
+		{"update contradicts", StartScrapeInput{ApplyPlan: leave, Update: boolPtr(false), MirrorPresence: planMirrors{updatePresent: true}}, "update contradicts"},
+		{"scalar matches", StartScrapeInput{ApplyPlan: preferScraper, ScalarStrategy: "prefer-scraper", MirrorPresence: planMirrors{scalarPresent: true}}, ""},
+		{"array matches", StartScrapeInput{ApplyPlan: preferScraper, ArrayStrategy: "replace", MirrorPresence: planMirrors{arrayPresent: true}}, ""},
+		{"scalar contradicts", StartScrapeInput{ApplyPlan: preferScraper, ScalarStrategy: "prefer-nfo", MirrorPresence: planMirrors{scalarPresent: true}}, "scalar_strategy contradicts"},
+		{"preset overrides strategies", StartScrapeInput{ApplyPlan: presetPlan, Preset: "aggressive", ScalarStrategy: "prefer-nfo", ArrayStrategy: "merge", MirrorPresence: planMirrors{presetPresent: true, scalarPresent: true, arrayPresent: true}}, ""},
+		{"mode contradicts", StartScrapeInput{ApplyPlan: applyplan.Default(applyplan.VideoOperationRenameFile, ""), OperationMode: "in-place", MirrorPresence: planMirrors{operationPresent: true}}, "operation_mode contradicts"},
+		{"invalid version", StartScrapeInput{ApplyPlan: &applyplan.Plan{Version: 2}}, "version"},
+		{"dest contradicts", StartScrapeInput{ApplyPlan: applyplan.Default(applyplan.VideoOperationOrganize, "/dest"), Destination: "/other", MirrorPresence: planMirrors{destinationPresent: true}}, "destination contradicts"},
+		{"bad operation", StartScrapeInput{ApplyPlan: leave, OperationMode: "bad", MirrorPresence: planMirrors{operationPresent: true}}, "operation"},
+		{"bad preset", StartScrapeInput{ApplyPlan: leave, Preset: "bad", MirrorPresence: planMirrors{presetPresent: true}}, "preset"},
+		{"preset mismatch", StartScrapeInput{ApplyPlan: leave, Preset: "aggressive", MirrorPresence: planMirrors{presetPresent: true}}, "contradicts"},
+		{"bad scalar", StartScrapeInput{ApplyPlan: leave, ScalarStrategy: "bad", MirrorPresence: planMirrors{scalarPresent: true}}, "scalar"},
+		{"bad array", StartScrapeInput{ApplyPlan: leave, ArrayStrategy: "bad", MirrorPresence: planMirrors{arrayPresent: true}}, "array"},
+		{"array mismatch", StartScrapeInput{ApplyPlan: leave, ArrayStrategy: "replace", MirrorPresence: planMirrors{arrayPresent: true}}, "contradicts"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := normalizeScrapePlan(tc.in)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				assert.ErrorContains(t, err, tc.wantErr)
+			}
+		})
+	}
 }
 
-func TestNormalizeScrapePlanMirrors(t *testing.T) {
-	plan := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-	update := false
-	_, _, err := normalizeScrapePlan(StartScrapeInput{
-		ApplyPlan:      plan,
-		Update:         &update,
-		MirrorPresence: planMirrors{updatePresent: true},
-	})
-	assert.ErrorContains(t, err, "update contradicts")
+func TestReviewFieldPresenceAndEffectiveOverrides(t *testing.T) {
+	var omitted, nullVal, empty contracts.OrganizeRequest
+	require.NoError(t, json.Unmarshal([]byte(`{}`), &omitted))
+	require.NoError(t, json.Unmarshal([]byte(`{"destination":null,"operation_mode":null}`), &nullVal))
+	require.NoError(t, json.Unmarshal([]byte(`{"destination":"","operation_mode":""}`), &empty))
+	assert.False(t, omitted.Has("destination"))
+	assert.False(t, nullVal.Has("destination"))
+	assert.False(t, nullVal.Has("operation_mode"))
+	assert.True(t, empty.Has("destination"))
+	assert.True(t, empty.Has("operation_mode"))
 
-	plan.Merge.ScalarStrategy = applyplan.ScalarPreferScraper
-	plan.Merge.ArrayStrategy = applyplan.ArrayReplace
-	_, _, err = normalizeScrapePlan(StartScrapeInput{
-		ApplyPlan:      plan,
-		ScalarStrategy: "prefer-scraper",
-		MirrorPresence: planMirrors{scalarPresent: true},
-	})
-	require.NoError(t, err)
-}
-
-func TestReviewLegacyFieldsMergeByPresence(t *testing.T) {
 	var req contracts.UpdateRequest
 	require.NoError(t, json.Unmarshal([]byte(`{"skip_download":false,"overwrite_existing_media":false,"preset":""}`), &req))
-	overrides, err := reviewOverridesForUpdate(req)
+	ov, err := reviewOverridesForUpdate(req)
 	require.NoError(t, err)
-	require.NotNil(t, overrides.SkipDownload)
-	assert.False(t, *overrides.SkipDownload)
-	require.NotNil(t, overrides.Preset)
-
+	require.NotNil(t, ov.SkipDownload)
+	assert.False(t, *ov.SkipDownload)
+	require.NotNil(t, ov.Preset)
 	base := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-	base.MediaPolicy = applyplan.MediaPolicyReplace
-	base.Merge.ScalarStrategy = applyplan.ScalarPreferScraper
-	base.Merge.ArrayStrategy = applyplan.ArrayReplace
-	effective, err := effectiveFromOverrides(base, overrides)
+	base.MediaPolicy, base.Merge.ScalarStrategy, base.Merge.ArrayStrategy = applyplan.MediaPolicyReplace, applyplan.ScalarPreferScraper, applyplan.ArrayReplace
+	eff, err := effectiveFromOverrides(base, ov)
 	require.NoError(t, err)
-	assert.Equal(t, applyplan.MediaPolicyMissing, effective.Plan.MediaPolicy)
-	assert.Equal(t, applyplan.ScalarPreferNFO, effective.Plan.Merge.ScalarStrategy)
-	assert.Equal(t, applyplan.ArrayMerge, effective.Plan.Merge.ArrayStrategy)
-	assert.Empty(t, effective.Plan.Merge.SourcePreset)
+	assert.Equal(t, applyplan.MediaPolicyMissing, eff.Plan.MediaPolicy)
+	assert.Equal(t, applyplan.ScalarPreferNFO, eff.Plan.Merge.ScalarStrategy)
+	assert.Equal(t, applyplan.ArrayMerge, eff.Plan.Merge.ArrayStrategy)
+	assert.Empty(t, eff.Plan.Merge.SourcePreset)
+
+	eff, err = effectiveFromOverrides(nil, nil)
+	require.NoError(t, err)
+	assert.Nil(t, eff)
+
+	leave := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
+	eff, err = effectiveFromOverrides(leave, nil)
+	require.NoError(t, err)
+	assert.Equal(t, leave, eff.Plan)
+
+	eff, err = effectiveFromOverrides(leave, &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true)})
+	require.NoError(t, err)
+	assert.Equal(t, applyplan.MergeOverrideForceOverwrite, eff.MergeOverride)
+
+	eff, err = effectiveFromOverrides(applyplan.Default(applyplan.VideoOperationRenameFile, ""), &contracts.ReviewApplyOverrides{Destination: strPtr("/ignored")})
+	require.NoError(t, err)
+	assert.Empty(t, eff.Plan.Destination)
+
+	eff, err = effectiveFromOverrides(leave, &contracts.ReviewApplyOverrides{SkipDownload: boolPtr(true)})
+	require.NoError(t, err)
+	assert.Equal(t, applyplan.MediaPolicySkip, eff.Plan.MediaPolicy)
+
+	eff, err = effectiveFromOverrides(leave, &contracts.ReviewApplyOverrides{OverwriteExistingMedia: boolPtr(true)})
+	require.NoError(t, err)
+	assert.Equal(t, applyplan.MediaPolicyReplace, eff.Plan.MediaPolicy)
+
+	eff, err = effectiveFromOverrides(leave, &contracts.ReviewApplyOverrides{Preset: strPtr("aggressive")})
+	require.NoError(t, err)
+	assert.Equal(t, applyplan.ScalarPreferScraper, eff.Plan.Merge.ScalarStrategy)
+	assert.Equal(t, applyplan.ArrayReplace, eff.Plan.Merge.ArrayStrategy)
+
+	eff, err = effectiveFromOverrides(leave, &contracts.ReviewApplyOverrides{ScalarStrategy: strPtr("prefer-scraper"), ArrayStrategy: strPtr("replace")})
+	require.NoError(t, err)
+	assert.Equal(t, applyplan.ScalarPreferScraper, eff.Plan.Merge.ScalarStrategy)
+	assert.Equal(t, applyplan.ArrayReplace, eff.Plan.Merge.ArrayStrategy)
+
+	restore := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
+	restore.NFOOutput, restore.MediaPolicy = applyplan.NFOOutputSkip, applyplan.MediaPolicyReplace
+	eff, err = effectiveFromOverrides(restore, &contracts.ReviewApplyOverrides{SkipNFO: boolPtr(false), SkipDownload: boolPtr(false), OverwriteExistingMedia: boolPtr(false)})
+	require.NoError(t, err)
+	assert.Equal(t, applyplan.NFOOutputWrite, eff.Plan.NFOOutput)
+	assert.Equal(t, applyplan.MediaPolicyMissing, eff.Plan.MediaPolicy)
+
+	for _, tc := range []struct {
+		name string
+		plan *applyplan.Plan
+		ov   *contracts.ReviewApplyOverrides
+		want string
+	}{
+		{"bad mode", leave, &contracts.ReviewApplyOverrides{OperationMode: strPtr("bad")}, "invalid"},
+		{"bad preset", leave, &contracts.ReviewApplyOverrides{Preset: strPtr("bad")}, "preset"},
+		{"bad version", &applyplan.Plan{Version: 2}, &contracts.ReviewApplyOverrides{}, "version"},
+		{"media conflict", leave, &contracts.ReviewApplyOverrides{SkipDownload: boolPtr(true), OverwriteExistingMedia: boolPtr(true)}, "cannot both be true"},
+		{"force and preserve", leave, &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true), PreserveNFO: boolPtr(true)}, "cannot both be true"},
+		{"preset vs scalar", leave, &contracts.ReviewApplyOverrides{Preset: strPtr("aggressive"), ScalarStrategy: strPtr("prefer-nfo")}, "preset contradicts scalar_strategy"},
+		{"preset vs array", leave, &contracts.ReviewApplyOverrides{Preset: strPtr("aggressive"), ArrayStrategy: strPtr("merge")}, "preset contradicts"},
+		{"op conflict", leave, &contracts.ReviewApplyOverrides{OperationMode: strPtr("organize")}, "contradicts"},
+		{"no output", leave, &contracts.ReviewApplyOverrides{SkipNFO: boolPtr(true), SkipDownload: boolPtr(true)}, "no output"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := effectiveFromOverrides(tc.plan, tc.ov)
+			assert.ErrorContains(t, err, tc.want)
+		})
+	}
 }
 
-func TestEffectiveMergeOverridePrecedence(t *testing.T) {
-	base := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-	effective, err := effectiveFromOverrides(base, &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true)})
-	require.NoError(t, err)
-	assert.Equal(t, applyplan.MergeOverrideForceOverwrite, effective.MergeOverride)
-
-	_, err = effectiveFromOverrides(base, &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true), PreserveNFO: boolPtr(true)})
-	assert.Error(t, err)
-}
-
-func TestResolveUpdateApplyConfig_LegacyJobUsesNestedReviewOverrides(t *testing.T) {
-	cfg, err := resolveUpdateApplyConfig(
-		core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{}),
-		&stubControlledJob{},
-		contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{
-			SkipNFO: boolPtr(true), SkipDownload: boolPtr(true),
-			OverwriteExistingMedia: boolPtr(false),
-			ScalarStrategy:         stringPtr("prefer-scraper"), ArrayStrategy: stringPtr("replace"),
-			ForceOverwrite: boolPtr(false), PreserveNFO: boolPtr(false),
-		}},
-	)
+func TestResolveApplyConfig_OverridesAndErrors(t *testing.T) {
+	snap := core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{})
+	cfg, err := resolveUpdateApplyConfig(snap, &stubControlledJob{}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{
+		SkipNFO: boolPtr(true), SkipDownload: boolPtr(true), OverwriteExistingMedia: boolPtr(false),
+		ScalarStrategy: strPtr("prefer-scraper"), ArrayStrategy: strPtr("replace"),
+		ForceOverwrite: boolPtr(false), PreserveNFO: boolPtr(false),
+	}})
 	require.NoError(t, err)
 	assert.False(t, cfg.GenerateNFO)
 	assert.False(t, cfg.Download)
 	assert.False(t, cfg.OverwriteExistingMedia)
 	assert.Equal(t, "prefer-scraper", string(cfg.MergeOptions.ScalarStrategy))
 	assert.False(t, cfg.MergeOptions.ArrayStrategy)
-}
 
-func TestNormalizeScrapePlanErrorBranches(t *testing.T) {
-	assert.Equal(t, string(applyplan.ArrayMerge), arrayName(true))
-	assert.Equal(t, string(applyplan.ArrayReplace), arrayName(false))
-	assert.Empty(t, legacyMergeOptions(nil))
-	assert.Empty(t, legacyMergeOptions(applyplan.Default(applyplan.VideoOperationRenameFile, "")))
+	var orgConflict contracts.OrganizeRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"destination":"/top","overrides":{"destination":"/nested"}}`), &orgConflict))
+	var updConflict contracts.UpdateRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"preset":"aggressive","overrides":{"preset":"gap-fill"}}`), &updConflict))
 
-	_, _, err := normalizeScrapePlan(StartScrapeInput{ApplyPlan: &applyplan.Plan{Version: 2}})
-	assert.Error(t, err)
-
-	organize := applyplan.Default(applyplan.VideoOperationOrganize, "/dest")
-	_, _, err = normalizeScrapePlan(StartScrapeInput{
-		ApplyPlan: organize, Destination: "/other",
-		MirrorPresence: planMirrors{destinationPresent: true},
-	})
-	assert.ErrorContains(t, err, "destination contradicts")
-
-	leave := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-	cases := []struct {
-		name  string
-		input StartScrapeInput
+	for _, tc := range []struct {
+		name string
+		run  func() error
 	}{
-		{"operation", StartScrapeInput{ApplyPlan: leave, OperationMode: "bad", MirrorPresence: planMirrors{operationPresent: true}}},
-		{"preset", StartScrapeInput{ApplyPlan: leave, Preset: "bad", MirrorPresence: planMirrors{presetPresent: true}}},
-		{"preset mismatch", StartScrapeInput{ApplyPlan: leave, Preset: "aggressive", MirrorPresence: planMirrors{presetPresent: true}}},
-		{"scalar", StartScrapeInput{ApplyPlan: leave, ScalarStrategy: "bad", MirrorPresence: planMirrors{scalarPresent: true}}},
-		{"array", StartScrapeInput{ApplyPlan: leave, ArrayStrategy: "bad", MirrorPresence: planMirrors{arrayPresent: true}}},
-		{"array mismatch", StartScrapeInput{ApplyPlan: leave, ArrayStrategy: "replace", MirrorPresence: planMirrors{arrayPresent: true}}},
+		{"organize conflict", func() error {
+			_, err := resolveOrganizeApplyConfig(snap, &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationOrganize, "/dest"))}, orgConflict)
+			return err
+		}},
+		{"organize missing dest", func() error {
+			_, err := resolveOrganizeApplyConfig(snap, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.OrganizeRequest{OperationMode: "organize"})
+			return err
+		}},
+		{"organize bad version", func() error {
+			_, err := resolveOrganizeApplyConfig(snap, &stubControlledJob{status: statusWithPlan(t, &applyplan.Plan{Version: 2, VideoOperation: applyplan.VideoOperationOrganize, Destination: "/dest"})}, contracts.OrganizeRequest{})
+			return err
+		}},
+		{"organize invalid override", func() error {
+			_, err := resolveOrganizeApplyConfig(snap, &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationRenameFile, ""))}, contracts.OrganizeRequest{Overrides: &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true)}})
+			return err
+		}},
+		{"update legacy conflict", func() error {
+			_, err := resolveUpdateApplyConfig(snap, &stubControlledJob{status: &worker.BatchJobStatus{}}, updConflict)
+			return err
+		}},
+		{"update plan conflict", func() error {
+			_, err := resolveUpdateApplyConfig(snap, &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationLeaveInPlace, ""))}, updConflict)
+			return err
+		}},
+		{"update bad version", func() error {
+			_, err := resolveUpdateApplyConfig(snap, &stubControlledJob{status: statusWithPlan(t, &applyplan.Plan{Version: 2, VideoOperation: applyplan.VideoOperationLeaveInPlace})}, contracts.UpdateRequest{})
+			return err
+		}},
+		{"update bad scalar", func() error {
+			_, err := resolveUpdateApplyConfig(snap, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{ScalarStrategy: strPtr("bad")}})
+			return err
+		}},
+		{"update force and preserve", func() error {
+			_, err := resolveUpdateApplyConfig(snap, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true), PreserveNFO: boolPtr(true)}})
+			return err
+		}},
+		{"update media conflict", func() error {
+			_, err := resolveUpdateApplyConfig(snap, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{SkipDownload: boolPtr(true), OverwriteExistingMedia: boolPtr(true)}})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assert.Error(t, tc.run()) })
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := normalizeScrapePlan(tc.input)
-			assert.Error(t, err)
-		})
-	}
-}
-
-func TestEffectiveFromOverridesAdditionalBranches(t *testing.T) {
-	effective, err := effectiveFromOverrides(nil, nil)
-	require.NoError(t, err)
-	assert.Nil(t, effective)
-
-	base := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-	effective, err = effectiveFromOverrides(base, nil)
-	require.NoError(t, err)
-	assert.Equal(t, base, effective.Plan)
-
-	rename := applyplan.Default(applyplan.VideoOperationRenameFile, "")
-	effective, err = effectiveFromOverrides(rename, &contracts.ReviewApplyOverrides{Destination: stringPtr("/ignored")})
-	require.NoError(t, err)
-	assert.Empty(t, effective.Plan.Destination)
-
-	_, err = effectiveFromOverrides(base, &contracts.ReviewApplyOverrides{OperationMode: stringPtr("bad")})
-	assert.Error(t, err)
-
-	effective, err = effectiveFromOverrides(base, &contracts.ReviewApplyOverrides{SkipDownload: boolPtr(true)})
-	require.NoError(t, err)
-	assert.Equal(t, applyplan.MediaPolicySkip, effective.Plan.MediaPolicy)
-
-	effective, err = effectiveFromOverrides(base, &contracts.ReviewApplyOverrides{OverwriteExistingMedia: boolPtr(true)})
-	require.NoError(t, err)
-	assert.Equal(t, applyplan.MediaPolicyReplace, effective.Plan.MediaPolicy)
-
-	_, err = effectiveFromOverrides(base, &contracts.ReviewApplyOverrides{Preset: stringPtr("bad")})
-	assert.Error(t, err)
-
-	effective, err = effectiveFromOverrides(base, &contracts.ReviewApplyOverrides{Preset: stringPtr("aggressive")})
-	require.NoError(t, err)
-	assert.Equal(t, applyplan.ScalarPreferScraper, effective.Plan.Merge.ScalarStrategy)
-	assert.Equal(t, applyplan.ArrayReplace, effective.Plan.Merge.ArrayStrategy)
-
-	effective, err = effectiveFromOverrides(base, &contracts.ReviewApplyOverrides{ScalarStrategy: stringPtr("prefer-scraper"), ArrayStrategy: stringPtr("replace")})
-	require.NoError(t, err)
-	assert.Equal(t, applyplan.ScalarPreferScraper, effective.Plan.Merge.ScalarStrategy)
-	assert.Equal(t, applyplan.ArrayReplace, effective.Plan.Merge.ArrayStrategy)
-
-	_, err = effectiveFromOverrides(&applyplan.Plan{Version: 2}, &contracts.ReviewApplyOverrides{})
-	assert.Error(t, err)
-}
-
-func TestResolveApplyConfigPlanAwareErrors(t *testing.T) {
-	snapshot := core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{})
-
-	var organizeConflict contracts.OrganizeRequest
-	require.NoError(t, json.Unmarshal([]byte(`{"destination":"/top","overrides":{"destination":"/nested"}}`), &organizeConflict))
-	_, err := resolveOrganizeApplyConfig(snapshot, &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationOrganize, "/dest"))}, organizeConflict)
-	assert.Error(t, err)
-
-	_, err = resolveOrganizeApplyConfig(snapshot, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.OrganizeRequest{OperationMode: "organize"})
-	assert.ErrorContains(t, err, "destination is required")
-
-	_, err = resolveOrganizeApplyConfig(snapshot, &stubControlledJob{status: statusWithPlan(t, &applyplan.Plan{Version: 2, VideoOperation: applyplan.VideoOperationOrganize, Destination: "/dest"})}, contracts.OrganizeRequest{})
-	assert.Error(t, err)
-
-	_, err = resolveOrganizeApplyConfig(snapshot, &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationRenameFile, ""))}, contracts.OrganizeRequest{Overrides: &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true)}})
-	assert.Error(t, err)
-
-	var updateConflict contracts.UpdateRequest
-	require.NoError(t, json.Unmarshal([]byte(`{"preset":"aggressive","overrides":{"preset":"gap-fill"}}`), &updateConflict))
-	_, err = resolveUpdateApplyConfig(snapshot, &stubControlledJob{status: &worker.BatchJobStatus{}}, updateConflict)
-	assert.Error(t, err)
-	_, err = resolveUpdateApplyConfig(snapshot, &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationLeaveInPlace, ""))}, updateConflict)
-	assert.Error(t, err)
-
-	_, err = resolveUpdateApplyConfig(snapshot, &stubControlledJob{status: statusWithPlan(t, &applyplan.Plan{Version: 2, VideoOperation: applyplan.VideoOperationLeaveInPlace})}, contracts.UpdateRequest{})
-	assert.Error(t, err)
-
-	_, err = resolveUpdateApplyConfig(snapshot, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{ScalarStrategy: stringPtr("bad")}})
-	assert.Error(t, err)
-
-	_, err = resolveUpdateApplyConfig(snapshot, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true), PreserveNFO: boolPtr(true)}})
-	assert.Error(t, err)
-
-	_, err = resolveUpdateApplyConfig(snapshot, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{SkipDownload: boolPtr(true), OverwriteExistingMedia: boolPtr(true)}})
-	assert.Error(t, err)
 }
 
 func TestResolveApplyConfig_CallbackWiring(t *testing.T) {
@@ -243,58 +259,27 @@ func TestResolveApplyConfig_CallbackWiring(t *testing.T) {
 		{"update", "Updating", "Updated", "updated", websocket.ProgressStatusUpdateCompleted, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rt := core.NewAPIRuntime(&core.APIDeps{})
-			rt.Runtime = core.NewRuntimeState()
-			hub := rt.Runtime.ResetWebSocketHub()
-			connections, err := newTestWSConn()
-			require.NoError(t, err)
-			t.Cleanup(connections.Close)
-			var writePumpDone <-chan struct{}
-			t.Cleanup(func() {
-				rt.Runtime.Shutdown()
-				if writePumpDone != nil {
-					select {
-					case <-writePumpDone:
-					case <-time.After(2 * time.Second):
-						t.Error("timeout waiting for websocket WritePump shutdown")
-					}
-				}
-			})
-			writePumpDone, err = registerClientOnHub(hub, connections.serverConn, connections.clientConn)
-			require.NoError(t, err)
-			snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-			job := &stubControlledJob{status: &worker.BatchJobStatus{}}
-			job.status.TotalFiles = 5
-			job.status.Completed = 2
-			job.status.Failed = 1
-			job.status.ApplyGeneration = 99
+			rt, conns := setupWSHub(t)
+			snap := core.NewSnapshotForTesting(rt, core.APIConfig{})
+			job := &stubControlledJob{status: &worker.BatchJobStatus{TotalFiles: 5, Completed: 2, Failed: 1, ApplyGeneration: 99}}
 			resolve := func() worker.ApplyPhaseConfig {
-				var cfg worker.ApplyPhaseConfig
+				var c worker.ApplyPhaseConfig
 				var err error
 				if tc.update {
-					cfg, err = resolveUpdateApplyConfig(snapshot, job, contracts.UpdateRequest{})
+					c, err = resolveUpdateApplyConfig(snap, job, contracts.UpdateRequest{})
 				} else {
-					cfg, err = resolveOrganizeApplyConfig(snapshot, job, contracts.OrganizeRequest{OperationMode: string(operationmode.OperationModeInPlace)})
+					c, err = resolveOrganizeApplyConfig(snap, job, contracts.OrganizeRequest{OperationMode: string(operationmode.OperationModeInPlace)})
 				}
 				require.NoError(t, err)
-				return cfg
+				return c
 			}
 			first, second := resolve(), resolve()
-			require.NotNil(t, first.ApplyGenerationRef)
-			require.NotNil(t, second.ApplyGenerationRef)
 			require.NotSame(t, first.ApplyGenerationRef, second.ApplyGenerationRef)
 			assert.Zero(t, atomic.LoadUint64(first.ApplyGenerationRef))
-			assert.Zero(t, atomic.LoadUint64(second.ApplyGenerationRef))
 			atomic.StoreUint64(first.ApplyGenerationRef, 7)
 			atomic.StoreUint64(second.ApplyGenerationRef, 11)
-
 			for i, cfg := range []worker.ApplyPhaseConfig{first, second} {
-				generation := []uint64{7, 11}[i]
-				require.NotNil(t, cfg.OnFileOrganizeStart)
-				require.NotNil(t, cfg.OnFileProgress)
-				require.NotNil(t, cfg.OnFileOrganized)
-				require.NotNil(t, cfg.OnFileFailed)
-				require.NotNil(t, cfg.OnPhaseComplete)
+				gen := []uint64{7, 11}[i]
 				cfg.OnFileOrganizeStart("/source/movie.mp4")
 				cfg.OnFileProgress(3, 5)
 				cfg.OnFileOrganized("/source/movie.mp4")
@@ -311,8 +296,8 @@ func TestResolveApplyConfig_CallbackWiring(t *testing.T) {
 					{websocket.ProgressStatus("failed"), 100, "/source/bad.mp4", "", "failed"},
 					{tc.complete, 100, "", tc.done + " 2 files, 1 failed", ""},
 				} {
-					require.NoError(t, connections.clientConn.SetReadDeadline(time.Now().Add(2*time.Second)))
-					data, err := readUntilMessage(connections.clientConn, "stub-job")
+					require.NoError(t, conns.clientConn.SetReadDeadline(time.Now().Add(2*time.Second)))
+					data, err := readUntilMessage(conns.clientConn, "stub-job")
 					require.NoError(t, err)
 					var msg websocket.ProgressMessage
 					require.NoError(t, json.Unmarshal(data, &msg))
@@ -321,7 +306,7 @@ func TestResolveApplyConfig_CallbackWiring(t *testing.T) {
 					assert.Equal(t, want.file, msg.FilePath)
 					assert.Equal(t, want.message, msg.Message)
 					assert.Equal(t, want.err, msg.Error)
-					assert.Equal(t, generation, msg.ApplyGeneration)
+					assert.Equal(t, gen, msg.ApplyGeneration)
 					assert.Equal(t, 5, msg.TotalFiles)
 					assert.Equal(t, 2, msg.Completed)
 					assert.Equal(t, 1, msg.Failed)
@@ -332,125 +317,15 @@ func TestResolveApplyConfig_CallbackWiring(t *testing.T) {
 }
 
 func TestApplyProgressHelpers_NilAndGenerationPaths(t *testing.T) {
-	assert.Equal(t, uint64(0), loadApplyGeneration(nil))
+	assert.Zero(t, loadApplyGeneration(nil))
 	assert.Nil(t, stampJobCountsForApply(nil, nil))
-
 	var got *websocket.ProgressMessage
-	generation := uint64(13)
-	bcast := makeOrganizeFileFailedBroadcaster(&stubControlledJob{}, false, func(msg *websocket.ProgressMessage) {
-		got = msg
-	}, &generation)
-	bcast("/source/movie.mp4", "organize failed")
-
+	gen := uint64(13)
+	makeOrganizeFileFailedBroadcaster(&stubControlledJob{}, false, func(m *websocket.ProgressMessage) { got = m }, &gen)("/source/movie.mp4", "organize failed")
 	require.NotNil(t, got)
 	assert.Equal(t, "failed", string(got.Status))
 	assert.Equal(t, "organize failed", got.Error)
 	assert.Equal(t, uint64(13), got.ApplyGeneration)
-}
-
-func TestApplyPlanAPIMatrix(t *testing.T) {
-	t.Run("plan-only leave-in-place", func(t *testing.T) {
-		plan := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-		got, projection, err := normalizeScrapePlan(StartScrapeInput{ApplyPlan: plan})
-		require.NoError(t, err)
-		assert.Equal(t, plan, got)
-		assert.True(t, projection.Update)
-	})
-
-	t.Run("omitted null and empty review fields", func(t *testing.T) {
-		var omitted, nullValue, empty contracts.OrganizeRequest
-		require.NoError(t, json.Unmarshal([]byte(`{}`), &omitted))
-		require.NoError(t, json.Unmarshal([]byte(`{"destination":null,"operation_mode":null}`), &nullValue))
-		require.NoError(t, json.Unmarshal([]byte(`{"destination":"","operation_mode":""}`), &empty))
-		assert.False(t, omitted.Has("destination"))
-		assert.False(t, nullValue.Has("destination"))
-		assert.False(t, nullValue.Has("operation_mode"))
-		assert.True(t, empty.Has("destination"))
-		assert.True(t, empty.Has("operation_mode"))
-	})
-
-	t.Run("dimension-only mirrors", func(t *testing.T) {
-		plan := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-		plan.Merge.ScalarStrategy = applyplan.ScalarPreferScraper
-		plan.Merge.ArrayStrategy = applyplan.ArrayReplace
-		_, _, err := normalizeScrapePlan(StartScrapeInput{
-			ApplyPlan: plan, ScalarStrategy: "prefer-scraper",
-			MirrorPresence: planMirrors{scalarPresent: true},
-		})
-		require.NoError(t, err)
-		_, _, err = normalizeScrapePlan(StartScrapeInput{
-			ApplyPlan: plan, ArrayStrategy: "replace",
-			MirrorPresence: planMirrors{arrayPresent: true},
-		})
-		require.NoError(t, err)
-		_, _, err = normalizeScrapePlan(StartScrapeInput{
-			ApplyPlan: plan, ScalarStrategy: "prefer-nfo",
-			MirrorPresence: planMirrors{scalarPresent: true},
-		})
-		assert.ErrorContains(t, err, "scalar_strategy contradicts")
-	})
-
-	t.Run("preset mirror takes precedence over strategy mirrors", func(t *testing.T) {
-		plan := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-		plan.Merge.ScalarStrategy = applyplan.ScalarPreferScraper
-		plan.Merge.ArrayStrategy = applyplan.ArrayReplace
-		plan.Merge.SourcePreset = applyplan.PresetAggressive
-		_, _, err := normalizeScrapePlan(StartScrapeInput{
-			ApplyPlan: plan, Preset: "aggressive", ScalarStrategy: "prefer-nfo", ArrayStrategy: "merge",
-			MirrorPresence: planMirrors{presetPresent: true, scalarPresent: true, arrayPresent: true},
-		})
-		require.NoError(t, err)
-	})
-
-	t.Run("mode contradiction", func(t *testing.T) {
-		plan := applyplan.Default(applyplan.VideoOperationRenameFile, "")
-		_, _, err := normalizeScrapePlan(StartScrapeInput{
-			ApplyPlan: plan, OperationMode: "in-place",
-			MirrorPresence: planMirrors{operationPresent: true},
-		})
-		assert.ErrorContains(t, err, "operation_mode contradicts")
-	})
-
-	t.Run("true policies restore to false", func(t *testing.T) {
-		plan := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-		plan.NFOOutput = applyplan.NFOOutputSkip
-		plan.MediaPolicy = applyplan.MediaPolicyReplace
-		effective, err := effectiveFromOverrides(plan, &contracts.ReviewApplyOverrides{
-			SkipNFO: boolPtr(false), SkipDownload: boolPtr(false), OverwriteExistingMedia: boolPtr(false),
-		})
-		require.NoError(t, err)
-		assert.Equal(t, applyplan.NFOOutputWrite, effective.Plan.NFOOutput)
-		assert.Equal(t, applyplan.MediaPolicyMissing, effective.Plan.MediaPolicy)
-	})
-
-	t.Run("legacy update media contradiction", func(t *testing.T) {
-		_, err := resolveUpdateApplyConfig(core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{}), &stubControlledJob{}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{SkipDownload: boolPtr(true), OverwriteExistingMedia: boolPtr(true)}})
-		assert.ErrorContains(t, err, "cannot both be true")
-	})
-
-	t.Run("media contradiction", func(t *testing.T) {
-		plan := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-		_, err := effectiveFromOverrides(plan, &contracts.ReviewApplyOverrides{
-			SkipDownload: boolPtr(true), OverwriteExistingMedia: boolPtr(true),
-		})
-		assert.ErrorContains(t, err, "cannot both be true")
-	})
-
-	t.Run("preset strategy contradiction", func(t *testing.T) {
-		plan := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-		_, err := effectiveFromOverrides(plan, &contracts.ReviewApplyOverrides{
-			Preset: stringPtr("aggressive"), ScalarStrategy: stringPtr("prefer-nfo"),
-		})
-		assert.ErrorContains(t, err, "preset contradicts scalar_strategy")
-	})
-
-	t.Run("leave-in-place no-op is revalidated", func(t *testing.T) {
-		plan := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-		_, err := effectiveFromOverrides(plan, &contracts.ReviewApplyOverrides{
-			SkipNFO: boolPtr(true), SkipDownload: boolPtr(true),
-		})
-		assert.ErrorContains(t, err, "no output")
-	})
 }
 
 func TestPreviewHTTPApplyParity(t *testing.T) {
@@ -459,243 +334,156 @@ func TestPreviewHTTPApplyParity(t *testing.T) {
 	require.NoError(t, os.MkdirAll(outputDir, 0o755))
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedDirectories = []string{root}
-	cfg.Output.Template.FolderFormat = "<ID>"
-	cfg.Output.Template.FileFormat = "<ID>"
+	cfg.Output.Template.FolderFormat, cfg.Output.Template.FileFormat = "<ID>", "<ID>"
 	deps := createTestDeps(t, cfg, "")
 	rt := testkit.GetTestRuntime(deps)
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(rt))
-	router.POST("/batch/:id/update", updateBatchJob(rt))
-	router.POST("/batch/:id/organize", organizeJob(rt))
+	r := gin.New()
+	r.POST("/batch/:id/results/:resultId/preview", previewOrganize(rt))
+	r.POST("/batch/:id/update", updateBatchJob(rt))
+	r.POST("/batch/:id/organize", organizeJob(rt))
 
 	tests := []struct {
 		name        string
-		operation   applyplan.VideoOperation
+		op          applyplan.VideoOperation
 		destination string
-		overrides   *contracts.ReviewApplyOverrides
+		ov          *contracts.ReviewApplyOverrides
 	}{
-		{"organize", applyplan.VideoOperationOrganize, outputDir, &contracts.ReviewApplyOverrides{Destination: stringPtr(outputDir), SkipNFO: boolPtr(true), SkipDownload: boolPtr(true)}},
+		{"organize", applyplan.VideoOperationOrganize, outputDir, &contracts.ReviewApplyOverrides{Destination: strPtr(outputDir), SkipNFO: boolPtr(true), SkipDownload: boolPtr(true)}},
 		{"rename in place", applyplan.VideoOperationRenameInPlace, "", &contracts.ReviewApplyOverrides{SkipNFO: boolPtr(true), SkipDownload: boolPtr(true)}},
 		{"rename file", applyplan.VideoOperationRenameFile, "", &contracts.ReviewApplyOverrides{SkipNFO: boolPtr(true), SkipDownload: boolPtr(true)}},
 		{"leave in place", applyplan.VideoOperationLeaveInPlace, "", &contracts.ReviewApplyOverrides{SkipNFO: boolPtr(false), SkipDownload: boolPtr(true), PreserveNFO: boolPtr(true)}},
 		{"metadata and artwork", applyplan.VideoOperationMetadataArtwork, "", &contracts.ReviewApplyOverrides{SkipNFO: boolPtr(false), SkipDownload: boolPtr(true)}},
 	}
-	for index, tc := range tests {
+	for i, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			movieID := fmt.Sprintf("TEST-%03d", index+1)
-			inputDir := filepath.Join(root, fmt.Sprintf("input-%d", index+1))
-			require.NoError(t, os.MkdirAll(inputDir, 0o755))
-			source := filepath.Join(inputDir, "raw.mp4")
-			require.NoError(t, os.WriteFile(source, []byte("video"), 0o644))
-			plan := applyplan.Default(tc.operation, tc.destination)
-			job := createJobWithWF(deps, cfg, []string{source}, plan)
-			setJobResult(job, source, &resultstore.MovieResult{ResultID: movieID + "-result", FileMatchInfo: models.FileMatchInfo{Path: source, MovieID: movieID}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: movieID, Title: "Test"}, StartedAt: time.Now()})
-			controlled, ok := deps.JobStore.GetBatchJob(job.GetID())
+			id := fmt.Sprintf("TEST-%03d", i+1)
+			inDir := filepath.Join(root, fmt.Sprintf("input-%d", i+1))
+			require.NoError(t, os.MkdirAll(inDir, 0o755))
+			src := filepath.Join(inDir, "raw.mp4")
+			require.NoError(t, os.WriteFile(src, []byte("video"), 0o644))
+			plan := applyplan.Default(tc.op, tc.destination)
+			job := createJobWithWF(deps, cfg, []string{src}, plan)
+			setJobResult(job, src, &resultstore.MovieResult{ResultID: id + "-result", FileMatchInfo: models.FileMatchInfo{Path: src, MovieID: id}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: id, Title: "Test"}, StartedAt: time.Now()})
+			ctrl, ok := deps.JobStore.GetBatchJob(job.GetID())
 			require.True(t, ok)
 
-			previewRequest := contracts.OrganizePreviewRequest{Destination: tc.destination, Overrides: tc.overrides}
-			if tc.overrides.SkipNFO != nil {
-				previewRequest.SkipNFO = *tc.overrides.SkipNFO
-			}
-			if tc.overrides.SkipDownload != nil {
-				previewRequest.SkipDownload = *tc.overrides.SkipDownload
-			}
-			payload, err := json.Marshal(previewRequest)
-			require.NoError(t, err)
-			req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/"+movieID+"-result/preview", bytes.NewReader(payload))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/"+id+"-result/preview", contracts.OrganizePreviewRequest{Destination: tc.destination, Overrides: tc.ov, SkipNFO: *tc.ov.SkipNFO, SkipDownload: *tc.ov.SkipDownload})
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-			var preview contracts.OrganizePreviewResponse
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &preview))
-			require.NotNil(t, preview.EffectiveApply)
+			prev := mustUnmarshal[contracts.OrganizePreviewResponse](t, w)
+			require.NotNil(t, prev.EffectiveApply)
 
 			want := applyplan.Clone(plan)
 			want.MediaPolicy = applyplan.MediaPolicySkip
-			writeNFO := !*tc.overrides.SkipNFO
+			writeNFO := !*tc.ov.SkipNFO
 			if !writeNFO {
 				want.NFOOutput = applyplan.NFOOutputSkip
 			}
-			assert.Equal(t, want, preview.EffectiveApply.Plan)
+			assert.Equal(t, want, prev.EffectiveApply.Plan)
 			merge := applyplan.MergeOverrideNone
-			if tc.operation == applyplan.VideoOperationLeaveInPlace {
+			if tc.op == applyplan.VideoOperationLeaveInPlace {
 				merge = applyplan.MergeOverridePreserveNFO
 			}
-			assert.Equal(t, merge, preview.EffectiveApply.MergeOverride)
+			assert.Equal(t, merge, prev.EffectiveApply.MergeOverride)
+
 			var applyPath string
-			var applyRequest any
-			if tc.operation == applyplan.VideoOperationLeaveInPlace {
-				assert.Contains(t, preview.VideoFiles, source)
-				request := parityUpdateRequest(tc.overrides)
-				applyCfg, applyErr := resolveUpdateApplyConfig(rt.Snapshot(), controlled, request)
-				require.NoError(t, applyErr)
-				assert.True(t, applyCfg.MergeOptions.PreserveNFO)
-				assert.True(t, applyCfg.GenerateNFO)
-				assert.True(t, applyCfg.ForceNFO)
-				assert.False(t, applyCfg.Download)
-				applyPath = "/batch/" + job.GetID() + "/update"
-				applyRequest = request
+			var applyReq any
+			if tc.op == applyplan.VideoOperationLeaveInPlace {
+				assert.Contains(t, prev.VideoFiles, src)
+				ur := parityUpdateRequest(tc.ov)
+				ac, err := resolveUpdateApplyConfig(rt.Snapshot(), ctrl, ur)
+				require.NoError(t, err)
+				assert.True(t, ac.MergeOptions.PreserveNFO && ac.GenerateNFO && ac.ForceNFO && !ac.Download)
+				applyPath, applyReq = "/batch/"+job.GetID()+"/update", ur
 			} else {
-				request := parityOrganizeRequest(tc.destination, tc.overrides)
-				applyCfg, applyErr := resolveOrganizeApplyConfig(rt.Snapshot(), controlled, request)
-				require.NoError(t, applyErr)
-				assert.Equal(t, writeNFO, applyCfg.GenerateNFO)
-				assert.Equal(t, writeNFO, applyCfg.ForceNFO)
-				assert.False(t, applyCfg.Download)
-				assert.True(t, applyCfg.MergeOptions.ForceOverwrite)
-				applyPath = "/batch/" + job.GetID() + "/organize"
-				applyRequest = request
+				or := parityOrganizeRequest(tc.destination, tc.ov)
+				ac, err := resolveOrganizeApplyConfig(rt.Snapshot(), ctrl, or)
+				require.NoError(t, err)
+				assert.Equal(t, writeNFO, ac.GenerateNFO)
+				assert.Equal(t, writeNFO, ac.ForceNFO)
+				assert.True(t, !ac.Download && ac.MergeOptions.ForceOverwrite)
+				applyPath, applyReq = "/batch/"+job.GetID()+"/organize", or
 			}
 			setJobStatus(job, models.JobStatusCompleted)
-			applyPayload, err := json.Marshal(applyRequest)
-			require.NoError(t, err)
-			applyW := performJSONRequest(router, http.MethodPost, applyPath, bytes.NewReader(applyPayload))
+			applyW := doJSON(t, r, http.MethodPost, applyPath, applyReq)
 			require.Equal(t, http.StatusOK, applyW.Code, applyW.Body.String())
-			require.NotEmpty(t, preview.VideoFiles)
-			expectedPath := preview.VideoFiles[0]
-			if tc.operation == applyplan.VideoOperationLeaveInPlace {
-				expectedPath = source
+			require.NotEmpty(t, prev.VideoFiles)
+			wantPath := prev.VideoFiles[0]
+			if tc.op == applyplan.VideoOperationLeaveInPlace {
+				wantPath = src
 			}
 			require.Eventually(t, func() bool {
-				if _, statErr := os.Stat(expectedPath); statErr != nil {
+				if _, err := os.Stat(wantPath); err != nil {
 					return false
 				}
 				if !writeNFO {
 					return true
 				}
-				nfos, _ := filepath.Glob(filepath.Join(inputDir, "*.nfo"))
+				nfos, _ := filepath.Glob(filepath.Join(inDir, "*.nfo"))
 				return len(nfos) > 0
 			}, 5*time.Second, 10*time.Millisecond)
 			require.Eventually(t, func() bool {
-				status := job.GetStatus().Status
-				return status == models.JobStatusCompleted || status == models.JobStatusOrganized || status == models.JobStatusFailed
+				s := job.GetStatus().Status
+				return s == models.JobStatusCompleted || s == models.JobStatusOrganized || s == models.JobStatusFailed
 			}, 5*time.Second, 10*time.Millisecond)
 			require.NotEqual(t, models.JobStatusFailed, job.GetStatus().Status)
 		})
 	}
 
-	invalidPlan := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-	invalidPath := filepath.Join(root, "INVALID.mp4")
-	invalidJob := createJobWithWF(deps, cfg, []string{invalidPath}, invalidPlan)
-	setJobResult(invalidJob, invalidPath, &resultstore.MovieResult{ResultID: "invalid-result", FileMatchInfo: models.FileMatchInfo{Path: invalidPath, MovieID: "INVALID"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "INVALID"}, StartedAt: time.Now()})
-	invalidControlled, ok := deps.JobStore.GetBatchJob(invalidJob.GetID())
+	invPath := filepath.Join(root, "INVALID.mp4")
+	invJob := createJobWithWF(deps, cfg, []string{invPath}, applyplan.Default(applyplan.VideoOperationLeaveInPlace, ""))
+	setJobResult(invJob, invPath, &resultstore.MovieResult{ResultID: "invalid-result", FileMatchInfo: models.FileMatchInfo{Path: invPath, MovieID: "INVALID"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "INVALID"}, StartedAt: time.Now()})
+	invCtrl, ok := deps.JobStore.GetBatchJob(invJob.GetID())
 	require.True(t, ok)
-	invalid := []*contracts.ReviewApplyOverrides{
+	for _, ov := range []*contracts.ReviewApplyOverrides{
 		{SkipDownload: boolPtr(true), OverwriteExistingMedia: boolPtr(true)},
 		{SkipNFO: boolPtr(true), SkipDownload: boolPtr(true)},
 		{ForceOverwrite: boolPtr(true), PreserveNFO: boolPtr(true)},
-		{OperationMode: stringPtr("organize")},
-	}
-	for _, overrides := range invalid {
-		payload, err := json.Marshal(contracts.OrganizePreviewRequest{Overrides: overrides})
-		require.NoError(t, err)
-		w := performJSONRequest(router, http.MethodPost, "/batch/"+invalidJob.GetID()+"/results/invalid-result/preview", bytes.NewReader(payload))
+		{OperationMode: strPtr("organize")},
+	} {
+		w := doJSON(t, r, http.MethodPost, "/batch/"+invJob.GetID()+"/results/invalid-result/preview", contracts.OrganizePreviewRequest{Overrides: ov})
 		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
-		updateRequest := parityUpdateRequest(overrides)
-		_, applyErr := resolveUpdateApplyConfig(rt.Snapshot(), invalidControlled, updateRequest)
-		assert.Error(t, applyErr)
-		applyPayload, err := json.Marshal(updateRequest)
-		require.NoError(t, err)
-		applyW := performJSONRequest(router, http.MethodPost, "/batch/"+invalidJob.GetID()+"/update", bytes.NewReader(applyPayload))
-		assert.Equal(t, http.StatusBadRequest, applyW.Code, applyW.Body.String())
+		ur := parityUpdateRequest(ov)
+		_, err := resolveUpdateApplyConfig(rt.Snapshot(), invCtrl, ur)
+		assert.Error(t, err)
+		assert.Equal(t, http.StatusBadRequest, doJSON(t, r, http.MethodPost, "/batch/"+invJob.GetID()+"/update", ur).Code)
 	}
 }
 
-func parityUpdateRequest(overrides *contracts.ReviewApplyOverrides) contracts.UpdateRequest {
-	request := contracts.UpdateRequest{Overrides: overrides}
-	if overrides == nil {
-		return request
+func parityUpdateRequest(ov *contracts.ReviewApplyOverrides) contracts.UpdateRequest {
+	if ov == nil {
+		return contracts.UpdateRequest{}
 	}
-	if overrides.ForceOverwrite != nil {
-		request.ForceOverwrite = *overrides.ForceOverwrite
+	return contracts.UpdateRequest{
+		Overrides: ov, ForceOverwrite: deref(ov.ForceOverwrite), OverwriteExistingMedia: deref(ov.OverwriteExistingMedia),
+		PreserveNFO: deref(ov.PreserveNFO), Preset: deref(ov.Preset), ScalarStrategy: deref(ov.ScalarStrategy),
+		ArrayStrategy: deref(ov.ArrayStrategy), SkipNFO: deref(ov.SkipNFO), SkipDownload: deref(ov.SkipDownload),
 	}
-	if overrides.OverwriteExistingMedia != nil {
-		request.OverwriteExistingMedia = *overrides.OverwriteExistingMedia
-	}
-	if overrides.PreserveNFO != nil {
-		request.PreserveNFO = *overrides.PreserveNFO
-	}
-	if overrides.Preset != nil {
-		request.Preset = *overrides.Preset
-	}
-	if overrides.ScalarStrategy != nil {
-		request.ScalarStrategy = *overrides.ScalarStrategy
-	}
-	if overrides.ArrayStrategy != nil {
-		request.ArrayStrategy = *overrides.ArrayStrategy
-	}
-	if overrides.SkipNFO != nil {
-		request.SkipNFO = *overrides.SkipNFO
-	}
-	if overrides.SkipDownload != nil {
-		request.SkipDownload = *overrides.SkipDownload
-	}
-	return request
 }
 
-func parityOrganizeRequest(destination string, overrides *contracts.ReviewApplyOverrides) contracts.OrganizeRequest {
-	request := contracts.OrganizeRequest{Destination: destination, Overrides: overrides}
-	if overrides == nil {
-		return request
+func parityOrganizeRequest(dest string, ov *contracts.ReviewApplyOverrides) contracts.OrganizeRequest {
+	if ov == nil {
+		return contracts.OrganizeRequest{Destination: dest}
 	}
-	if overrides.Destination != nil {
-		request.Destination = *overrides.Destination
+	if ov.Destination != nil {
+		dest = *ov.Destination
 	}
-	if overrides.OperationMode != nil {
-		request.OperationMode = *overrides.OperationMode
-	}
-	if overrides.SkipNFO != nil {
-		request.SkipNFO = *overrides.SkipNFO
-	}
-	if overrides.SkipDownload != nil {
-		request.SkipDownload = *overrides.SkipDownload
-	}
-	return request
-}
-
-func TestPreviewApplyParity_InvalidOverrides(t *testing.T) {
-	base := applyplan.Default(applyplan.VideoOperationLeaveInPlace, "")
-	tests := []struct {
-		name      string
-		overrides *contracts.ReviewApplyOverrides
-	}{
-		{"media contradiction", &contracts.ReviewApplyOverrides{SkipDownload: boolPtr(true), OverwriteExistingMedia: boolPtr(true)}},
-		{"advanced override contradiction", &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true), PreserveNFO: boolPtr(true)}},
-		{"preset contradiction", &contracts.ReviewApplyOverrides{Preset: stringPtr("aggressive"), ArrayStrategy: stringPtr("merge")}},
-		{"operation contradiction", &contracts.ReviewApplyOverrides{OperationMode: stringPtr("organize")}},
-		{"no output", &contracts.ReviewApplyOverrides{SkipNFO: boolPtr(true), SkipDownload: boolPtr(true)}},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := effectiveFromOverrides(base, tc.overrides)
-			assert.Error(t, err)
-		})
-	}
+	return contracts.OrganizeRequest{Destination: dest, Overrides: ov, OperationMode: deref(ov.OperationMode), SkipNFO: deref(ov.SkipNFO), SkipDownload: deref(ov.SkipDownload)}
 }
 
 func TestStartScrapeUseCase_InvalidPlanAndDeniedDestination(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
-	root := t.TempDir()
-	cfg.API.Security.AllowedDirectories = []string{root}
-	deps := createTestDeps(t, cfg, "")
-	rt := testkit.GetTestRuntime(deps)
-
-	_, err := StartScrapeUseCase(context.Background(), rt, StartScrapeInput{
-		ApplyPlan: &applyplan.Plan{Version: 2},
-	})
+	cfg.API.Security.AllowedDirectories = []string{t.TempDir()}
+	rt := testkit.GetTestRuntime(createTestDeps(t, cfg, ""))
+	_, err := StartScrapeUseCase(context.Background(), rt, StartScrapeInput{ApplyPlan: &applyplan.Plan{Version: 2}})
 	assert.ErrorContains(t, err, "invalid apply plan")
-
-	_, err = StartScrapeUseCase(context.Background(), rt, StartScrapeInput{
-		ApplyPlan: applyplan.Default(applyplan.VideoOperationOrganize, "/outside"),
-	})
+	_, err = StartScrapeUseCase(context.Background(), rt, StartScrapeInput{ApplyPlan: applyplan.Default(applyplan.VideoOperationOrganize, "/outside")})
 	assert.ErrorContains(t, err, "access denied")
 }
 
 func TestApplyPlanTrace_RequestPersistenceAndEffectiveConfig(t *testing.T) {
-	tests := []struct {
+	for _, tc := range []struct {
 		name          string
-		operation     applyplan.VideoOperation
+		op            applyplan.VideoOperation
 		wantUpdate    bool
 		wantMode      operationmode.OperationMode
 		wantApplySkip bool
@@ -706,41 +494,28 @@ func TestApplyPlanTrace_RequestPersistenceAndEffectiveConfig(t *testing.T) {
 		{"rename file", applyplan.VideoOperationRenameFile, false, operationmode.OperationModeInPlaceNoRenameFolder, false, true},
 		{"leave in place", applyplan.VideoOperationLeaveInPlace, true, operationmode.OperationModeMetadataArtwork, true, false},
 		{"metadata and artwork", applyplan.VideoOperationMetadataArtwork, false, operationmode.OperationModeMetadataArtwork, true, false},
-	}
-
-	for _, tc := range tests {
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			inputDir := filepath.Join(root, "input")
-			outputDir := filepath.Join(root, "output")
-			require.NoError(t, os.MkdirAll(inputDir, 0o755))
-			require.NoError(t, os.MkdirAll(outputDir, 0o755))
-			filePath := filepath.Join(inputDir, "IPX-123.mp4")
-			require.NoError(t, os.WriteFile(filePath, []byte("video"), 0o644))
-
+			inDir, outDir := filepath.Join(root, "input"), filepath.Join(root, "output")
+			require.NoError(t, os.MkdirAll(inDir, 0o755))
+			require.NoError(t, os.MkdirAll(outDir, 0o755))
+			fp := filepath.Join(inDir, "IPX-123.mp4")
+			require.NoError(t, os.WriteFile(fp, []byte("video"), 0o644))
 			cfg := config.DefaultConfig(nil, nil)
 			cfg.API.Security.AllowedDirectories = []string{root}
-			cfg.Output.Download.DownloadCover = false
-			cfg.Output.Download.DownloadPoster = false
-			cfg.Output.Download.DownloadTrailer = false
-			cfg.Output.Download.DownloadExtrafanart = false
+			cfg.Output.Download.DownloadCover, cfg.Output.Download.DownloadPoster = false, false
+			cfg.Output.Download.DownloadTrailer, cfg.Output.Download.DownloadExtrafanart = false, false
 			deps := createTestDeps(t, cfg, "")
 			rt := testkit.GetTestRuntime(deps)
-
-			destination := ""
-			if tc.operation == applyplan.VideoOperationOrganize {
-				destination = outputDir
+			dest := ""
+			if tc.op == applyplan.VideoOperationOrganize {
+				dest = outDir
 			}
-			plan := applyplan.Default(tc.operation, destination)
-			out, err := StartScrapeUseCase(context.Background(), rt, StartScrapeInput{
-				Files: []string{filePath}, ApplyPlan: plan,
-			})
+			plan := applyplan.Default(tc.op, dest)
+			out, err := StartScrapeUseCase(context.Background(), rt, StartScrapeInput{Files: []string{fp}, ApplyPlan: plan})
 			require.NoError(t, err)
 			require.NotEmpty(t, out.JobID)
-
-			// Wait for the job to reach a terminal status so async worker
-			// goroutines finish before t.TempDir cleanup runs (otherwise
-			// RemoveAll fails with "directory not empty").
 			t.Cleanup(func() {
 				for i := 0; i < 100; i++ {
 					job, ok := deps.JobStore.GetBatchJob(out.JobID)
@@ -754,30 +529,27 @@ func TestApplyPlanTrace_RequestPersistenceAndEffectiveConfig(t *testing.T) {
 				}
 				rt.Shutdown()
 			})
-
 			row, err := deps.Repos.JobRepo.FindByID(context.Background(), out.JobID)
 			require.NoError(t, err)
 			persisted, decodeErrs := jobpersist.Decode(row)
 			require.Empty(t, decodeErrs)
-			require.NotNil(t, persisted.ApplyPlan)
 			assert.Equal(t, plan, persisted.ApplyPlan)
 			assert.Equal(t, tc.wantUpdate, persisted.Update)
 			assert.Equal(t, tc.wantMode, persisted.OperationModeOverride)
-
 			job := &stubControlledJob{status: statusWithPlan(t, persisted.ApplyPlan)}
-			if tc.operation == applyplan.VideoOperationLeaveInPlace {
-				applyCfg, applyErr := resolveUpdateApplyConfig(rt.Snapshot(), job, contracts.UpdateRequest{})
-				require.NoError(t, applyErr)
-				assert.True(t, applyCfg.OrganizeOptions.Skip)
-				assert.Empty(t, applyCfg.Destination)
+			if tc.op == applyplan.VideoOperationLeaveInPlace {
+				ac, err := resolveUpdateApplyConfig(rt.Snapshot(), job, contracts.UpdateRequest{})
+				require.NoError(t, err)
+				assert.True(t, ac.OrganizeOptions.Skip)
+				assert.Empty(t, ac.Destination)
 				return
 			}
-			applyCfg, applyErr := resolveOrganizeApplyConfig(rt.Snapshot(), job, contracts.OrganizeRequest{})
-			require.NoError(t, applyErr)
-			assert.Equal(t, tc.wantApplySkip, applyCfg.OrganizeOptions.Skip)
-			assert.Equal(t, tc.wantForceName, applyCfg.OrganizeOptions.ForceRenameFile)
-			assert.Equal(t, tc.wantMode, applyCfg.OperationModeOverride)
-			assert.Equal(t, destination, applyCfg.Destination)
+			ac, err := resolveOrganizeApplyConfig(rt.Snapshot(), job, contracts.OrganizeRequest{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantApplySkip, ac.OrganizeOptions.Skip)
+			assert.Equal(t, tc.wantForceName, ac.OrganizeOptions.ForceRenameFile)
+			assert.Equal(t, tc.wantMode, ac.OperationModeOverride)
+			assert.Equal(t, dest, ac.Destination)
 		})
 	}
 }
@@ -788,9 +560,8 @@ func TestRecoveryWarningProgressSurvivesRefusedPersistence(t *testing.T) {
 		job := &stubControlledJob{status: &worker.BatchJobStatus{Results: map[string]*resultstore.MovieResult{"/f.mp4": {Status: models.JobStatusFailed, Error: "old failure"}}}}
 		var got *websocket.ProgressMessage
 		var cfg worker.ApplyPhaseConfig
-		ref := wireApplyProgressCallbacks(&cfg, job, update, func(msg *websocket.ProgressMessage) { got = msg })
+		ref := wireApplyProgressCallbacks(&cfg, job, update, func(m *websocket.ProgressMessage) { got = m })
 		*ref = 23
-		require.NotNil(t, cfg.OnFileRecoveryWarning)
 		cfg.OnFileRecoveryWarning("/f.mp4", warning)
 		require.NotNil(t, got)
 		require.Equal(t, warning, got.RecoveryWarning)
@@ -800,92 +571,72 @@ func TestRecoveryWarningProgressSurvivesRefusedPersistence(t *testing.T) {
 	}
 }
 
-// Handler level: an outstanding crop witness for the same poster fences the
-// crop endpoint with a 409 until the witness is reconciled.
-func TestPosterCrop_FencedByOutstandingCropWitness(t *testing.T) {
-	_, job, router := cropJobFixture(t, "FENCE-001")
-	witnessDir := filepath.Join("data/temp/posters", job.GetID())
-	require.NoError(t, os.MkdirAll(witnessDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(witnessDir, ".crop-FENCE-001.crop-old.json"),
-		[]byte(`{"poster_id":"FENCE-001","result_id":"res","stage_id":"FENCE-001.crop-old","cropped_url":"x","prev_revision":0}`), 0o644))
-
-	w := postCrop(t, router, job, "FENCE-001", contracts.PosterCropRequest{X: 10, Y: 10, Width: 200, Height: 200})
-	require.Equal(t, 409, w.Code, "body: %s", w.Body.String())
-	assert.Contains(t, w.Body.String(), "crop witness")
-}
-
-// codex P2: a NON-absence read error on the canonical full-size source must
-// abort the crop (409) rather than silently falling back to the cropped leg
-// while the UI measured coordinates against full size.
-func TestPosterCrop_StagingSourceReadError(t *testing.T) {
-	deps, job, router := cropJobFixture(t, "RDERR-1")
-	deps.Fs = &brokenFS{Fs: deps.GetFs(), failOpen: func(n string) bool {
-		return strings.HasSuffix(n, "-full.jpg")
-	}}
-	w := postCrop(t, router, job, "RDERR-1", contracts.PosterCropRequest{X: 0, Y: 0, Width: 100, Height: 100})
-	require.Equal(t, 409, w.Code, "body: %s", w.Body.String())
-	assert.Contains(t, w.Body.String(), "staging source")
+func TestPosterCropWitnessAndStagingErrors(t *testing.T) {
+	t.Run("fenced by crop witness", func(t *testing.T) {
+		_, job, r := cropJobFixture(t, "FENCE-001")
+		dir := filepath.Join("data/temp/posters", job.GetID())
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".crop-FENCE-001.crop-old.json"), []byte(`{"poster_id":"FENCE-001","result_id":"res","stage_id":"FENCE-001.crop-old","cropped_url":"x","prev_revision":0}`), 0o644))
+		w := postCrop(t, r, job, "FENCE-001", contracts.PosterCropRequest{X: 10, Y: 10, Width: 200, Height: 200})
+		require.Equal(t, 409, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), "crop witness")
+	})
+	t.Run("staging source read error", func(t *testing.T) {
+		deps, job, r := cropJobFixture(t, "RDERR-1")
+		deps.Fs = &brokenFS{Fs: deps.GetFs(), failOpen: func(n string) bool { return filepath.Base(n) == "RDERR-1-full.jpg" }}
+		w := postCrop(t, r, job, "RDERR-1", contracts.PosterCropRequest{X: 0, Y: 0, Width: 100, Height: 100})
+		require.Equal(t, 409, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), "staging source")
+	})
 }
 
 func TestApplyStartResponse_WaitsForAdmissionNotCompletion(t *testing.T) {
-	deps := createTestDeps(t, &config.Config{}, "")
-	rt := testkit.GetTestRuntime(deps)
+	rt := testkit.GetTestRuntime(createTestDeps(t, &config.Config{}, ""))
 	job := workermocks.NewMockBatchJobInterface(t)
 	job.EXPECT().GetID().Return("receipt-timing-job")
-	admissionEntered := make(chan struct{})
-	allowAdmission := make(chan struct{})
-	phaseWaiting := make(chan struct{})
-	finishPhase := make(chan struct{})
-	var releaseAdmission, releasePhase sync.Once
-	t.Cleanup(func() {
-		releaseAdmission.Do(func() { close(allowAdmission) })
-		releasePhase.Do(func() { close(finishPhase) })
-	})
-	var generation uint64
-	c, response := newGinCtx(t)
+	entered, allow, waiting, finish := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var relAllow, relFinish sync.Once
+	t.Cleanup(func() { relAllow.Do(func() { close(allow) }); relFinish.Do(func() { close(finish) }) })
+	var gen uint64
+	c, resp := newGinCtx(t)
 	job.EXPECT().StartApply(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, cfg worker.ApplyPhaseConfig) error {
-		assert.Same(t, &generation, cfg.ApplyGenerationRef)
-		close(admissionEntered)
-		<-allowAdmission
-		assert.False(t, c.Writer.Written(), "no response before admission finishes")
+		assert.Same(t, &gen, cfg.ApplyGenerationRef)
+		close(entered)
+		<-allow
+		assert.False(t, c.Writer.Written())
 		atomic.StoreUint64(cfg.ApplyGenerationRef, 73)
 		return nil
 	}).Once()
-	job.EXPECT().Wait().RunAndReturn(func() error {
-		close(phaseWaiting)
-		<-finishPhase
-		return nil
-	}).Once()
-	handlerDone := make(chan struct{})
+	job.EXPECT().Wait().RunAndReturn(func() error { close(waiting); <-finish; return nil }).Once()
+	done := make(chan struct{})
 	go func() {
-		defer close(handlerDone)
-		prepareAndLaunchApply(c, rt, rt.Snapshot(), job, worker.ApplyPhaseConfig{ApplyGenerationRef: &generation}, "started")
+		defer close(done)
+		prepareAndLaunchApply(c, rt, rt.Snapshot(), job, worker.ApplyPhaseConfig{ApplyGenerationRef: &gen}, "started")
 	}()
-
 	select {
-	case <-admissionEntered:
+	case <-entered:
 	case <-time.After(3 * time.Second):
 		t.Fatal("StartApply did not reach admission")
 	}
 	select {
-	case <-handlerDone:
+	case <-done:
 		t.Fatal("HTTP response returned before admission finished")
 	default:
 	}
-	releaseAdmission.Do(func() { close(allowAdmission) })
+	relAllow.Do(func() { close(allow) })
 	select {
-	case <-handlerDone:
+	case <-done:
 	case <-time.After(3 * time.Second):
-		t.Fatal("HTTP response waited for long-running apply completion")
+		t.Fatal("HTTP response waited for apply completion")
 	}
-	require.Equal(t, http.StatusOK, response.Code)
-	assert.JSONEq(t, `{"message":"started","apply_generation":73}`, response.Body.String())
+	require.Equal(t, http.StatusOK, resp.Code)
+	assert.JSONEq(t, `{"message":"started","apply_generation":73}`, resp.Body.String())
 	select {
-	case <-phaseWaiting:
+	case <-waiting:
 	case <-time.After(3 * time.Second):
-		t.Fatal("apply phase was not joined in the background")
+		t.Fatal("apply phase not joined in background")
 	}
-	releasePhase.Do(func() { close(finishPhase) })
+	relFinish.Do(func() { close(finish) })
 	require.True(t, rt.WaitBackgroundTasks(time.Second))
 }
 
@@ -894,26 +645,12 @@ func TestOrganizeAndUpdateEndpointPlanConflicts(t *testing.T) {
 	cfg.API.Security.AllowedDirectories = []string{"/output"}
 	deps := createTestDeps(t, cfg, "")
 	rt := testkit.GetTestRuntime(deps)
-
-	organizeBatch := createJobWithWF(deps, cfg, []string{"/source/organize.mp4"}, applyplan.Default(applyplan.VideoOperationLeaveInPlace, ""))
-	setJobStatus(organizeBatch, models.JobStatusCompleted)
-	organizeRouter := newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(rt))
-	body, err := json.Marshal(contracts.OrganizeRequest{Destination: "/output"})
-	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+organizeBatch.GetID()+"/organize", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	organizeRouter.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusConflict, w.Code)
-
-	updateJob := createJobWithWF(deps, cfg, []string{"/source/update.mp4"}, applyplan.Default(applyplan.VideoOperationRenameFile, ""))
-	setJobStatus(updateJob, models.JobStatusCompleted)
-	updateRouter := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(rt))
-	req = httptest.NewRequest(http.MethodPost, "/batch/"+updateJob.GetID()+"/update", bytes.NewReader([]byte(`{}`)))
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	updateRouter.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusConflict, w.Code)
+	orgJob := createJobWithWF(deps, cfg, []string{"/source/organize.mp4"}, applyplan.Default(applyplan.VideoOperationLeaveInPlace, ""))
+	setJobStatus(orgJob, models.JobStatusCompleted)
+	assert.Equal(t, http.StatusConflict, doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(rt)), http.MethodPost, "/batch/"+orgJob.GetID()+"/organize", contracts.OrganizeRequest{Destination: "/output"}).Code)
+	updJob := createJobWithWF(deps, cfg, []string{"/source/update.mp4"}, applyplan.Default(applyplan.VideoOperationRenameFile, ""))
+	setJobStatus(updJob, models.JobStatusCompleted)
+	assert.Equal(t, http.StatusConflict, doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(rt)), http.MethodPost, "/batch/"+updJob.GetID()+"/update", `{}`).Code)
 }
 
 func TestPreviewOrganizeErrorPaths(t *testing.T) {
@@ -923,57 +660,141 @@ func TestPreviewOrganizeErrorPaths(t *testing.T) {
 		deps := createTestDeps(t, cfg, "")
 		job := deps.JobStore.CreateJobBatch([]string{"/source/preview.mp4"})
 		setJobStatus(job, models.JobStatusCompleted)
-		router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
-		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/preview/preview", bytes.NewBufferString(`{}`))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps))), http.MethodPost, "/batch/"+job.GetID()+"/results/preview/preview", `{}`)
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 		assert.Contains(t, w.Body.String(), "destination is required")
 	})
-
 	t.Run("workflow creation failure", func(t *testing.T) {
 		cfg := badRegexConfig()
 		cfg.Output.Operation.OperationMode = "in-place"
 		deps := createTestDeps(t, cfg, "")
 		job := deps.JobStore.CreateJobBatch([]string{"/source/failure.mp4"})
-		setJobResult(job, "/source/failure.mp4", &resultstore.MovieResult{
-			ResultID:      "failure",
-			FileMatchInfo: models.FileMatchInfo{Path: "/source/failure.mp4", MovieID: "FAIL-001"},
-			Status:        models.JobStatusCompleted,
-			Movie:         &models.Movie{ID: "FAIL-001", Title: "Failure"},
-			StartedAt:     time.Now(),
-		})
-		router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
-		body := []byte(`{"operation_mode":"in-place"}`)
-		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/failure/preview", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		setJobResult(job, "/source/failure.mp4", &resultstore.MovieResult{ResultID: "failure", FileMatchInfo: models.FileMatchInfo{Path: "/source/failure.mp4", MovieID: "FAIL-001"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "FAIL-001", Title: "Failure"}, StartedAt: time.Now()})
+		w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps))), http.MethodPost, "/batch/"+job.GetID()+"/results/failure/preview", `{"operation_mode":"in-place"}`)
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 		assert.Contains(t, w.Body.String(), "Failed to create workflow for preview")
 	})
-
 	t.Run("preview execution failure", func(t *testing.T) {
 		cfg := config.DefaultConfig(nil, nil)
 		cfg.Output.Operation.OperationMode = "in-place"
 		deps := createTestDeps(t, cfg, "")
 		job := createJobWithWF(deps, cfg, []string{"/source/cancelled.mp4"})
-		setJobResult(job, "/source/cancelled.mp4", &resultstore.MovieResult{
-			ResultID:      "cancelled",
-			FileMatchInfo: models.FileMatchInfo{Path: "/source/cancelled.mp4", MovieID: "CANCEL-001"},
-			Status:        models.JobStatusCompleted,
-			Movie:         &models.Movie{ID: "CANCEL-001", Title: "Cancelled"},
-			StartedAt:     time.Now(),
-		})
-		router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+		setJobResult(job, "/source/cancelled.mp4", &resultstore.MovieResult{ResultID: "cancelled", FileMatchInfo: models.FileMatchInfo{Path: "/source/cancelled.mp4", MovieID: "CANCEL-001"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "CANCEL-001", Title: "Cancelled"}, StartedAt: time.Now()})
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/cancelled/preview", bytes.NewBufferString(`{"operation_mode":"in-place"}`)).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps))).ServeHTTP(w, req)
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 		assert.Contains(t, w.Body.String(), "context canceled")
 	})
+	t.Run("default template studio year and canceled plan", func(t *testing.T) {
+		root := t.TempDir()
+		src := filepath.Join(root, "IPX-111.mp4")
+		require.NoError(t, os.WriteFile(src, []byte("v"), 0o600))
+		cfg := config.DefaultConfig(nil, nil)
+		cfg.API.Security.AllowedDirectories = []string{root}
+		cfg.Output.Operation.OperationMode = "organize"
+		deps := createTestDeps(t, cfg, "")
+		job := createJobWithWF(deps, cfg, []string{src})
+		setJobResult(job, src, &resultstore.MovieResult{ResultID: "r1", FileMatchInfo: models.FileMatchInfo{Path: src, Name: "IPX-111.mp4", Extension: ".mp4", MovieID: "IPX-111"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "IPX-111", Title: "T", Maker: "M"}})
+		w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps))), http.MethodPost, "/batch/"+job.GetID()+"/results/r1/preview", contracts.OrganizePreviewRequest{Destination: root})
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := organizer.NewOrganizer(afero.NewMemMapFs(), &organizer.Config{}, nil, nil).PlanOrganize(ctx, organizer.OrganizeCmd{})
+		assert.ErrorIs(t, err, context.Canceled)
+
+		require.NoError(t, deps.Repos.DB.Exec("CREATE TRIGGER fail_revert_begin BEFORE INSERT ON batch_file_operations BEGIN SELECT RAISE(ABORT, 'revert begin unavailable'); END").Error)
+		defer func() { _ = deps.Repos.DB.Exec("DROP TRIGGER IF EXISTS fail_revert_begin").Error }()
+		setJobStatus(job, models.JobStatusCompleted)
+		out := t.TempDir()
+		cfg.API.Security.AllowedDirectories = []string{root, out}
+		cfg.Output.Operation.AllowRevert = true
+		testkit.GetTestRuntime(deps).SetConfig(cfg)
+		ow := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps))), http.MethodPost, "/batch/"+job.GetID()+"/organize", contracts.OrganizeRequest{Destination: out, SkipNFO: true, SkipDownload: true})
+		require.Equal(t, http.StatusOK, ow.Code, ow.Body.String())
+		_ = job.Wait()
+		require.True(t, testkit.GetTestRuntime(deps).WaitBackgroundTasks(5*time.Second))
+		assert.Contains(t, job.GetStatus().Results[src].Error, "revert")
+	})
+}
+
+func TestOrganizeConsolidated(t *testing.T) {
+	t.Run("invalid body", func(t *testing.T) {
+		deps := createTestDeps(t, &config.Config{}, "")
+		w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps))), http.MethodPost, "/batch/some-job/organize", "{bad json")
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+	t.Run("symlink mode", func(t *testing.T) {
+		cfg := &config.Config{
+			Output: config.OutputConfig{Operation: config.OutputOperationConfig{OperationMode: config.GetOperationMode("organize")}},
+			API:    config.APIConfig{Security: config.SecurityConfig{AllowedDirectories: []string{"/output"}}},
+		}
+		deps := createTestDeps(t, cfg, "")
+		job := createJobWithWF(deps, cfg, []string{"/path/to/TEST-001.mp4"})
+		addMovieResult(job, "/path/to/TEST-001.mp4", "TEST-001", "Test")
+		setJobStatus(job, models.JobStatusCompleted)
+		w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps))), http.MethodPost, "/batch/"+job.GetID()+"/organize", contracts.OrganizeRequest{Destination: "/output", LinkMode: "soft"})
+		require.Equal(t, http.StatusOK, w.Code)
+	})
+}
+
+func TestUpdateBatchJobConsolidated(t *testing.T) {
+	t.Run("with preset", func(t *testing.T) {
+		cfg := &config.Config{
+			Output:   config.OutputConfig{Operation: config.OutputOperationConfig{OperationMode: config.GetOperationMode("in-place")}},
+			Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}},
+		}
+		rt := testkit.GetTestRuntime(createTestDeps(t, cfg, ""))
+		job := rt.Deps().GetJobStore().CreateJobBatch([]string{})
+		setJobStatus(job, models.JobStatusCompleted)
+		w := doJSON(t, newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(rt)), http.MethodPost, "/api/v1/batch/"+job.GetID()+"/update", `{"preset":"conservative","skip_nfo":false}`)
+		assert.True(t, w.Code == http.StatusOK || w.Code == http.StatusInternalServerError, "got %d", w.Code)
+	})
+	cases := []struct {
+		name, id, body, contains string
+		status                   models.JobStatus
+		want                     int
+		errReader                bool
+	}{
+		{"invalid json", "", `{invalid json`, "Invalid request body", models.JobStatusCompleted, http.StatusBadRequest, false},
+		{"job not found", "nonexistent-id", "", "Job not found", models.JobStatusCompleted, http.StatusNotFound, false},
+		{"read error", "", "", "Failed to read request body", models.JobStatusCompleted, http.StatusBadRequest, true},
+		{"mutually exclusive flags", "", `{"force_overwrite":true,"preserve_nfo":true}`, "mutually exclusive", models.JobStatusCompleted, http.StatusBadRequest, false},
+		{"running job rejected", "", "", "already running", models.JobStatusRunning, http.StatusConflict, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig(nil, nil)
+			deps := createTestDeps(t, cfg, "")
+			job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-001.mp4"})
+			addMovieResult(job, "/tmp/IPX-001.mp4", "TEST-001", "Test")
+			setJobStatus(job, tc.status)
+			if tc.status == models.JobStatusRunning {
+				defer setJobStatus(job, models.JobStatusCompleted)
+			}
+			id := job.GetID()
+			if tc.id != "" {
+				id = tc.id
+			}
+			r := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+			var w *httptest.ResponseRecorder
+			if tc.errReader {
+				req := httptest.NewRequest(http.MethodPost, "/batch/"+id+"/update", &errorReader{})
+				req.Header.Set("Content-Type", "application/json")
+				req.ContentLength = 100
+				w = httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+			} else if tc.body == "" {
+				w = performRequest(r, http.MethodPost, "/batch/"+id+"/update", nil)
+			} else {
+				w = doJSON(t, r, http.MethodPost, "/batch/"+id+"/update", tc.body)
+			}
+			assert.Equal(t, tc.want, w.Code)
+			assert.Contains(t, w.Body.String(), tc.contains)
+		})
+	}
 }

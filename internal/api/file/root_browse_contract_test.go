@@ -10,16 +10,14 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	fileapi "github.com/javinizer/javinizer-go/internal/api/file"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
-	"github.com/stretchr/testify/require"
 )
 
-// Configure browsing intentionally supports filesystem-root navigation without
-// granting operational scan access. Only root directory metadata is listed;
-// no descendant file contents are opened and no root entries are modified.
 func TestConfigureBrowseRootHasNoParentWithoutBroadeningScanAccess(t *testing.T) {
 	owned := t.TempDir()
 	denied := filepath.Join(owned, "denied")
@@ -35,8 +33,7 @@ func TestConfigureBrowseRootHasNoParentWithoutBroadeningScanAccess(t *testing.T)
 	cfg.System.TempDir = filepath.Join(owned, "work")
 	cfg.API.Security.AllowedDirectories = []string{owned}
 	cfg.API.Security.DeniedDirectories = []string{denied}
-	deps := testkit.CreateTestDeps(t, cfg, "")
-	rt := testkit.GetTestRuntime(deps)
+	rt := testkit.GetTestRuntime(testkit.CreateTestDeps(t, cfg, ""))
 	beforeConfig, err := json.Marshal(rt.Deps().CoreDeps.GetConfig())
 	require.NoError(t, err)
 	router := gin.New()
@@ -45,16 +42,14 @@ func TestConfigureBrowseRootHasNoParentWithoutBroadeningScanAccess(t *testing.T)
 		t.Helper()
 		body, err := json.Marshal(contracts.BrowseRequest{Path: path, Scope: scope})
 		require.NoError(t, err)
-		request := httptest.NewRequest(http.MethodPost, "/api/v1/browse", bytes.NewReader(body))
-		request.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, request)
-		return response
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/browse", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
 	}
-	operational := browse(root, "")
-	require.Equal(t, http.StatusForbidden, operational.Code)
+	require.Equal(t, http.StatusForbidden, browse(root, "").Code)
 	configured := browse(root, "configure")
-	// Do not log or make assumptions about native root item names/count/order.
 	require.Equal(t, http.StatusOK, configured.Code)
 	var result contracts.BrowseResponse
 	require.NoError(t, json.Unmarshal(configured.Body.Bytes(), &result))
@@ -63,13 +58,12 @@ func TestConfigureBrowseRootHasNoParentWithoutBroadeningScanAccess(t *testing.T)
 	require.Equal(t, result.CurrentPath, filepath.Dir(result.CurrentPath))
 	actualRoot, err := os.Stat(result.CurrentPath)
 	require.NoError(t, err)
-	require.True(t, os.SameFile(rootInfo, actualRoot), "canonical response identifies the same native root")
+	require.True(t, os.SameFile(rootInfo, actualRoot))
 	var envelope map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(configured.Body.Bytes(), &envelope))
 	require.NotContains(t, envelope, "parent_path")
-	require.Equal(t, http.StatusForbidden, browse(denied, "configure").Code, "configure scope retains configured deny rules")
+	require.Equal(t, http.StatusForbidden, browse(denied, "configure").Code)
 	if os.PathSeparator == '/' {
-		// Built-in Unix system deny rules reject this before any directory listing.
 		require.Equal(t, http.StatusForbidden, browse("/dev", "configure").Code)
 	}
 	afterConfig, err := json.Marshal(rt.Deps().CoreDeps.GetConfig())

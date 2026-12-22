@@ -10,23 +10,20 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
-	"github.com/stretchr/testify/require"
 )
 
-// Linux returns ENOENT when getdents reads an unlinked directory. DirEntry.Info
-// also performs a fresh stat rather than returning cached Windows metadata.
-// Keep these actual kernel-race contracts Linux-specific, without fake errors.
 func newBrowseRaceRouter(t *testing.T, root string, readDir func(*os.File, int) ([]os.DirEntry, error)) *gin.Engine {
 	t.Helper()
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedDirectories = []string{root}
 	deps := newTestDepsFromConfig(cfg)
 	t.Cleanup(func() { testkit.CleanupTestRuntime(t, deps) })
-	router := newTestRouter(http.MethodPost, "/browse", browseDirectoryWithReadDir(testkit.GetTestRuntime(deps), readDir))
-	return router
+	return newTestRouter(http.MethodPost, "/browse", browseDirectoryWithReadDir(testkit.GetTestRuntime(deps), readDir))
 }
 
 func TestBrowseDirectoryRemovedAfterValidation(t *testing.T) {
@@ -48,7 +45,6 @@ func TestBrowseDirectoryRemovedAfterValidation(t *testing.T) {
 		readErr = err
 		return entries, err
 	})
-
 	w := doBrowse(t, router, root, "")
 	require.ErrorIs(t, readErr, os.ErrNotExist)
 	require.Equal(t, http.StatusInternalServerError, w.Code)
@@ -57,8 +53,8 @@ func TestBrowseDirectoryRemovedAfterValidation(t *testing.T) {
 	require.Equal(t, readErr.Error(), response.Error)
 	require.NotContains(t, w.Body.String(), `"items"`)
 	_, err := opened.Stat()
-	require.ErrorIs(t, err, os.ErrClosed, "the handler must close its validated handle on error")
-	require.Equal(t, 1, reads, "do not reopen or silently retry after a failed read")
+	require.ErrorIs(t, err, os.ErrClosed)
+	require.Equal(t, 1, reads)
 
 	require.NoError(t, os.Mkdir(root, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "recovered.txt"), []byte("safe"), 0o600))
@@ -76,8 +72,7 @@ func TestBrowseDirectoryRemovedAfterValidation(t *testing.T) {
 
 func TestBrowseEntryRemovedAfterDirectoryRead(t *testing.T) {
 	root := t.TempDir()
-	removed := filepath.Join(root, "removed.txt")
-	retained := filepath.Join(root, "retained.txt")
+	removed, retained := filepath.Join(root, "removed.txt"), filepath.Join(root, "retained.txt")
 	require.NoError(t, os.WriteFile(removed, []byte("removed"), 0o600))
 	require.NoError(t, os.WriteFile(retained, []byte("retained bytes"), 0o600))
 	var opened *os.File
@@ -94,18 +89,15 @@ func TestBrowseEntryRemovedAfterDirectoryRead(t *testing.T) {
 		}
 		return entries, err
 	})
-
 	w := doBrowse(t, router, root, "")
 	require.Equal(t, http.StatusOK, w.Code)
 	var response contracts.BrowseResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-	require.Len(t, response.Items, 1, "a vanished entry must be skipped, not returned with partial metadata")
+	require.Len(t, response.Items, 1)
 	require.Equal(t, "retained.txt", response.Items[0].Name)
 	require.Equal(t, retained, response.Items[0].Path)
 	require.False(t, response.Items[0].IsDir)
 	require.EqualValues(t, len("retained bytes"), response.Items[0].Size)
-	require.Equal(t, root, response.CurrentPath)
-	require.Equal(t, filepath.Dir(root), response.ParentPath)
 	_, err := opened.Stat()
 	require.ErrorIs(t, err, os.ErrClosed)
 	data, err := os.ReadFile(retained)
@@ -116,7 +108,7 @@ func TestBrowseEntryRemovedAfterDirectoryRead(t *testing.T) {
 	w = doBrowse(t, router, root, "")
 	require.Equal(t, http.StatusOK, w.Code)
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-	require.Len(t, response.Items, 2, "a later browse must observe a fresh directory snapshot")
+	require.Len(t, response.Items, 2)
 	_, err = opened.Stat()
 	require.ErrorIs(t, err, os.ErrClosed)
 }

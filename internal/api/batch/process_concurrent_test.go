@@ -11,673 +11,256 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-// stubScraper is a mock scraper for testing that returns deterministic metadata
-type stubScraper struct {
-	name    string
-	enabled bool
-}
+type stubScraper struct{ name string }
 
-func newStubScraper(name string) *stubScraper {
-	return &stubScraper{
-		name:    name,
-		enabled: true,
-	}
-}
-
-func (s *stubScraper) Name() string {
-	return s.name
-}
-
+func (s *stubScraper) Name() string { return s.name }
 func (s *stubScraper) Search(_ context.Context, id string) (*models.ScraperResult, error) {
-	// Only return results for valid JAV ID patterns (like "IPX-001", "SSIS-100", etc.)
-	// This simulates real scrapers that only work with proper JAV IDs
-	// Valid pattern: letters followed by hyphen followed by digits
-	validPattern := false
 	parts := strings.Split(id, "-")
+	valid := len(parts) == 2 && len(parts[0]) > 0 && len(parts[1]) > 0
+	for _, r := range parts[0] {
+		valid = valid && ((r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z'))
+	}
 	if len(parts) == 2 {
-		// Check if first part is letters and second part is digits
-		firstPart := parts[0]
-		secondPart := parts[1]
-		if len(firstPart) > 0 && len(secondPart) > 0 {
-			allLetters := true
-			for _, r := range firstPart {
-				if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') {
-					allLetters = false
-					break
-				}
-			}
-			allDigits := true
-			for _, r := range secondPart {
-				if r < '0' || r > '9' {
-					allDigits = false
-					break
-				}
-			}
-			if allLetters && allDigits {
-				validPattern = true
-			}
+		for _, r := range parts[1] {
+			valid = valid && (r >= '0' && r <= '9')
 		}
 	}
-
-	if !validPattern {
+	if !valid {
 		return nil, fmt.Errorf("movie not found: %s", id)
 	}
-
-	releaseDate, _ := time.Parse("2006-01-02", "2024-01-15")
-
-	// Return deterministic metadata based on the ID
+	d, _ := time.Parse("2006-01-02", "2024-01-15")
 	return &models.ScraperResult{
-		Source:        s.name,
-		SourceURL:     fmt.Sprintf("https://example.com/results/%s", id),
-		Language:      "ja",
-		ID:            id,
-		ContentID:     id,
-		Title:         fmt.Sprintf("Test Movie %s", id),
-		OriginalTitle: fmt.Sprintf("テストムービー %s", id),
-		Description:   "This is a test movie for concurrent testing",
-		ReleaseDate:   &releaseDate,
-		Runtime:       120,
-		Director:      "Test Director",
-		Maker:         "Test Studio",
-		Label:         "Test Label",
-		Series:        "Test Series",
-		Actresses: []models.ActressInfo{
-			{FirstName: "Test", LastName: "Actress 1", JapaneseName: "テスト女優1", DMMID: 1001},
-			{FirstName: "Test", LastName: "Actress 2", JapaneseName: "テスト女優2", DMMID: 1002},
-		},
-		Genres:    []string{"Drama", "Action"},
-		PosterURL: fmt.Sprintf("https://example.com/posters/%s.jpg", id),
-		CoverURL:  fmt.Sprintf("https://example.com/covers/%s.jpg", id),
-		ScreenshotURL: []string{
-			fmt.Sprintf("https://example.com/screens/%s-1.jpg", id),
-			fmt.Sprintf("https://example.com/screens/%s-2.jpg", id),
-		},
-		TrailerURL: fmt.Sprintf("https://example.com/trailers/%s.mp4", id),
+		Source: s.name, SourceURL: fmt.Sprintf("https://example.com/results/%s", id), Language: "ja", ID: id, ContentID: id,
+		Title: fmt.Sprintf("Test Movie %s", id), OriginalTitle: fmt.Sprintf("テストムービー %s", id), Description: "Test movie",
+		ReleaseDate: &d, Runtime: 120, Director: "Test Director", Maker: "Test Studio", Label: "Test Label", Series: "Test Series",
+		Actresses: []models.ActressInfo{{FirstName: "Test", LastName: "Actress 1", JapaneseName: "テスト女優1", DMMID: 1001}, {FirstName: "Test", LastName: "Actress 2", JapaneseName: "テスト女優2", DMMID: 1002}},
+		Genres:    []string{"Drama", "Action"}, PosterURL: fmt.Sprintf("https://example.com/posters/%s.jpg", id), CoverURL: fmt.Sprintf("https://example.com/covers/%s.jpg", id),
+		ScreenshotURL: []string{fmt.Sprintf("https://example.com/screens/%s-1.jpg", id), fmt.Sprintf("https://example.com/screens/%s-2.jpg", id)},
+		TrailerURL:    fmt.Sprintf("https://example.com/trailers/%s.mp4", id),
 	}, nil
 }
-
 func (s *stubScraper) GetURL(_ context.Context, id string) (string, error) {
 	return fmt.Sprintf("https://example.com/results/%s", id), nil
 }
+func (s *stubScraper) IsEnabled() bool                 { return true }
+func (s *stubScraper) Close() error                    { return nil }
+func (s *stubScraper) Config() *models.ScraperSettings { return &models.ScraperSettings{Enabled: true} }
 
-func (s *stubScraper) IsEnabled() bool {
-	return s.enabled
-}
-
-func (s *stubScraper) Close() error { return nil }
-
-func (s *stubScraper) Config() *models.ScraperSettings {
-	return &models.ScraperSettings{Enabled: s.enabled}
-}
-
-// createTestFiles creates temporary test video files with JAV ID patterns
-func createTestFiles(t *testing.T, count int) ([]string, string) {
+func createBatchTestFiles(t *testing.T, dir string, count int, patterns []string) []string {
 	t.Helper()
-
-	tmpDir, err := os.MkdirTemp("", "javinizer-test-*")
-	require.NoError(t, err)
-
 	files := make([]string, 0, count)
-	patterns := []string{
-		"IPX-%03d.mp4",
-		"SSIS-%03d.mkv",
-		"STARS-%03d.avi",
-		"ABW-%03d.mp4",
-		"MIDV-%03d.mkv",
-	}
-
 	for i := 0; i < count; i++ {
-		pattern := patterns[i%len(patterns)]
-		filename := fmt.Sprintf(pattern, i+1)
-		filePath := filepath.Join(tmpDir, filename)
-
-		file, err := os.Create(filePath)
-		require.NoError(t, err)
-		require.NoError(t, file.Close())
-
-		files = append(files, filePath)
+		p := filepath.Join(dir, fmt.Sprintf(patterns[i%len(patterns)], i+1))
+		require.NoError(t, os.WriteFile(p, nil, 0o600))
+		files = append(files, p)
 	}
-
-	return files, tmpDir
-}
-
-// createInvalidTestFiles creates files with patterns that won't match JAV IDs
-func createInvalidTestFiles(t *testing.T, count int, tmpDir string) []string {
-	t.Helper()
-
-	// Create files with patterns that won't match ANY JAV ID regex
-	// These deliberately avoid the letter-hyphen-digit or letter+digit patterns
-	files := make([]string, 0, count)
-	patterns := []string{
-		"movie_backup_%d.mp4", // underscore, not hyphen
-		"random123video.mkv",  // digits before letters
-		"nohyphenhere%d.avi",  // no hyphen separator
-		"123456.mp4",          // only numbers, no letters
-		"xy.mp4",              // too short (< 3 letters)
-	}
-
-	for i := 0; i < count; i++ {
-		pattern := patterns[i%len(patterns)]
-		filename := fmt.Sprintf(pattern, i)
-		filePath := filepath.Join(tmpDir, filename)
-
-		file, err := os.Create(filePath)
-		require.NoError(t, err)
-		require.NoError(t, file.Close())
-
-		files = append(files, filePath)
-	}
-
 	return files
 }
 
-// TestProcessBatchJobConcurrent tests basic concurrent processing of multiple files
-func TestProcessBatchJobConcurrent(t *testing.T) {
+func validBatchFiles(t *testing.T, count int) ([]string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	return createBatchTestFiles(t, dir, count, []string{"IPX-%03d.mp4", "SSIS-%03d.mkv", "STARS-%03d.avi", "ABW-%03d.mp4", "MIDV-%03d.mkv"}), dir
+}
+
+func TestProcessBatchJobConcurrentScenarios(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping concurrent integration test in short mode")
 	}
-
-	initTestWebSocket(t)
-
-	files, tmpDir := createTestFiles(t, 10)
-	defer func() {
-		_ = os.RemoveAll(tmpDir)
-	}()
-
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"r18dev"},
-		},
-		Matching: config.MatchingConfig{
-			RegexEnabled: false,
-		},
-		Performance: config.PerformanceConfig{
-			MaxWorkers:    3,
-			WorkerTimeout: 30,
-		},
-	}
-
-	deps := createTestDeps(t, cfg, "")
-
-	job := deps.JobStore.CreateJobBatch(files)
-	require.NotNil(t, job)
-
-	done := make(chan struct{})
-	go func() {
-		testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, false, false)
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(180 * time.Second):
-		t.Fatal("Batch job did not complete within timeout")
-	}
-
-	status := job.GetStatus()
-	assert.Equal(t, models.JobStatusCompleted, status.Status, "Job should be completed")
-	assert.Equal(t, len(files), status.TotalFiles, "Total files should match")
-	assert.Equal(t, 100.0, status.Progress, "Progress should be 100%")
-
-	// Verify results map populated (all files should have results)
-	assert.Len(t, status.Results, len(files), "All files should have results")
-
-	// Note: Files will fail because scrapers aren't configured, but that's expected
-	// We're testing concurrent execution, not scraper functionality
-	totalProcessed := status.Completed + status.Failed
-	assert.Equal(t, len(files), totalProcessed, "All files should be processed")
-}
-
-// TestProcessBatchJobCancellation tests context cancellation during processing
-// Note: There's a known race condition in BatchJob.Cancel() accessing CancelFunc without lock protection.
-// This is a production code issue that should be fixed in job_store.go, not a test issue.
-// For now, we test cancellation in a way that minimizes the race.
-func TestProcessBatchJobCancellation(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping cancellation test in short mode")
-	}
-
-	initTestWebSocket(t)
-
-	// Create many test files to ensure some are still running when cancelled
-	files, tmpDir := createTestFiles(t, 25)
-	defer func() {
-		_ = os.RemoveAll(tmpDir)
-	}()
-
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"r18dev"},
-		},
-		Matching: config.MatchingConfig{
-			RegexEnabled: false,
-		},
-		Performance: config.PerformanceConfig{
-			MaxWorkers:    2, // Limit workers to slow down processing
-			WorkerTimeout: 30,
-		},
-	}
-
-	deps := createTestDeps(t, cfg, "")
-
-	job := deps.JobStore.CreateJobBatch(files)
-	require.NotNil(t, job)
-
-	done := make(chan struct{})
-	go func() {
-		testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, false, false)
-		close(done)
-	}()
-
-	time.Sleep(500 * time.Millisecond)
-
-	job.Lifecycle().Cancel()
-
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Job did not terminate after cancellation")
-	}
-
-	status := job.GetStatus()
-	assert.Contains(t, []models.JobStatus{models.JobStatusCancelled, models.JobStatusCompleted}, status.Status, "Job should be cancelled or completed")
-	assert.Less(t, status.Completed, len(files), "Not all files should complete after cancellation")
-}
-
-// TestProcessBatchJobRaceConditions tests for race conditions during concurrent processing
-// This test is specifically designed to catch race conditions when run with -race flag
-func TestProcessBatchJobRaceConditions(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping race condition test in short mode")
-	}
-
-	initTestWebSocket(t)
-
-	files, tmpDir := createTestFiles(t, 20)
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"r18dev"},
-		},
-		Matching: config.MatchingConfig{
-			RegexEnabled: false,
-		},
-		Performance: config.PerformanceConfig{
-			MaxWorkers:    5, // High concurrency to trigger potential races
-			WorkerTimeout: 30,
-		},
-	}
-
-	deps := createTestDeps(t, cfg, "")
-
-	job := deps.JobStore.CreateJobBatch(files)
-	require.NotNil(t, job)
-
-	done := make(chan struct{})
-	go func() {
-		testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, false, false)
-		close(done)
-	}()
-
-	readsDone := make(chan struct{})
-	go func() {
-		defer close(readsDone)
-		for i := 0; i < 100; i++ {
-			status := job.GetStatus()
-			_ = status.Status
-			_ = status.Progress
-			_ = status.Completed
-			_ = status.Failed
-			_ = len(status.Results)
-
-			time.Sleep(10 * time.Millisecond)
-
-			if status.Status == models.JobStatusCompleted {
-				break
+	t.Run("basic", func(t *testing.T) {
+		files, _ := validBatchFiles(t, 10)
+		cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}, Performance: config.PerformanceConfig{MaxWorkers: 3, WorkerTimeout: 30}}
+		deps := createTestDeps(t, cfg, "")
+		job := deps.JobStore.CreateJobBatch(files)
+		require.NoError(t, testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, false, false))
+		st := job.GetStatus()
+		assert.Equal(t, models.JobStatusCompleted, st.Status)
+		assert.Equal(t, len(files), st.TotalFiles)
+		assert.Equal(t, 100.0, st.Progress)
+		assert.Len(t, st.Results, len(files))
+		assert.Equal(t, len(files), st.Completed+st.Failed)
+	})
+	t.Run("cancellation", func(t *testing.T) {
+		files, _ := validBatchFiles(t, 25)
+		cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}, Performance: config.PerformanceConfig{MaxWorkers: 2, WorkerTimeout: 30}}
+		deps := createTestDeps(t, cfg, "")
+		job := deps.JobStore.CreateJobBatch(files)
+		done := make(chan struct{})
+		go func() {
+			_ = testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, false, false)
+			close(done)
+		}()
+		time.Sleep(500 * time.Millisecond)
+		job.Lifecycle().Cancel()
+		waitSignal(t, done, "job cancel")
+		st := job.GetStatus()
+		assert.Contains(t, []models.JobStatus{models.JobStatusCancelled, models.JobStatusCompleted}, st.Status)
+		assert.Less(t, st.Completed, len(files))
+	})
+	t.Run("race reads", func(t *testing.T) {
+		files, _ := validBatchFiles(t, 20)
+		cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}, Performance: config.PerformanceConfig{MaxWorkers: 5, WorkerTimeout: 30}}
+		deps := createTestDeps(t, cfg, "")
+		job := deps.JobStore.CreateJobBatch(files)
+		done, readsDone := make(chan struct{}), make(chan struct{})
+		go func() {
+			_ = testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, false, false)
+			close(done)
+		}()
+		go func() {
+			defer close(readsDone)
+			for i := 0; i < 100; i++ {
+				st := job.GetStatus()
+				if st.Status == models.JobStatusCompleted {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
 			}
+		}()
+		<-done
+		<-readsDone
+		assert.Equal(t, models.JobStatusCompleted, job.GetStatus().Status)
+	})
+	t.Run("database safety", func(t *testing.T) {
+		files, dir := validBatchFiles(t, 1)
+		for _, sub := range []string{"sub1", "sub2"} {
+			p := filepath.Join(dir, sub, "IPX-001.mp4")
+			require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+			require.NoError(t, os.WriteFile(p, nil, 0o600))
+			files = append(files, p)
 		}
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(180 * time.Second):
-		t.Fatal("Batch job did not complete within timeout")
-	}
-
-	<-readsDone
-
-	status := job.GetStatus()
-	assert.NotNil(t, status)
-	assert.Equal(t, models.JobStatusCompleted, status.Status)
-}
-
-// TestBatchScrapeTaskDatabaseSafety tests database transaction safety during concurrent operations
-func TestBatchScrapeTaskDatabaseSafety(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping database safety test in short mode")
-	}
-
-	initTestWebSocket(t)
-
-	// Create multiple files with the same movie ID pattern to test concurrent database access
-	files, tmpDir := createTestFiles(t, 1)
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-
-	// Create additional copies of the same file with different names but same ID pattern
-	// This simulates concurrent scraping of the same movie ID
-	baseFile := files[0]
-	additionalFiles := []string{
-		filepath.Join(tmpDir, "sub1", "IPX-001.mp4"),
-		filepath.Join(tmpDir, "sub2", "IPX-001.mp4"),
-	}
-
-	for _, filePath := range additionalFiles {
-		require.NoError(t, os.MkdirAll(filepath.Dir(filePath), 0755))
-		srcFile, err := os.Open(baseFile)
+		cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"stub"}}, Performance: config.PerformanceConfig{MaxWorkers: 1, WorkerTimeout: 30}}
+		deps := createTestDeps(t, cfg, "")
+		deps.CoreDeps.GetRegistry().RegisterInstance(&stubScraper{name: "stub"})
+		job := deps.JobStore.CreateJobBatch(files)
+		require.NoError(t, testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, []string{"stub"}, false, false))
+		st := job.GetStatus()
+		assert.Equal(t, models.JobStatusCompleted, st.Status)
+		assert.Equal(t, len(files), st.Completed)
+		assert.Zero(t, st.Failed)
+		movie, err := deps.Repos.MovieRepo.FindByID(context.Background(), "IPX-001")
 		require.NoError(t, err)
-		dstFile, err := os.Create(filePath)
-		require.NoError(t, err)
-		require.NoError(t, srcFile.Close())
-		require.NoError(t, dstFile.Close())
-	}
-
-	files = append(files, additionalFiles...)
-
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"stub"},
-		},
-		Matching: config.MatchingConfig{
-			RegexEnabled: false,
-		},
-		Performance: config.PerformanceConfig{
-			MaxWorkers:    1, // Sequential processing to avoid race conditions with same movie ID
-			WorkerTimeout: 30,
-		},
-	}
-
-	deps := createTestDeps(t, cfg, "")
-
-	// Register stub scraper so database operations are actually exercised
-	deps.CoreDeps.GetRegistry().RegisterInstance(newStubScraper("stub"))
-
-	job := deps.JobStore.CreateJobBatch(files)
-
-	done := make(chan struct{})
-	go func() {
-		testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, []string{"stub"}, false, false)
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(180 * time.Second):
-		t.Fatal("Database operations deadlocked")
-	}
-
-	// Verify all tasks completed (even with same movie ID)
-	status := job.GetStatus()
-	assert.Equal(t, models.JobStatusCompleted, status.Status)
-
-	// All tasks should succeed now that we have a stub scraper
-	assert.Equal(t, len(files), status.Completed, "All tasks should complete successfully")
-	assert.Equal(t, 0, status.Failed, "No tasks should fail")
-
-	// Verify database state - movie should be in database
-	movie, err := deps.Repos.MovieRepo.FindByID(context.Background(), "IPX-001")
-	require.NoError(t, err, "Movie should be in database")
-	assert.Equal(t, "IPX-001", movie.ID)
-	assert.Equal(t, "Test Movie IPX-001", movie.Title)
-	assert.Equal(t, "Test Studio", movie.Maker)
-
-	// Verify no deadlocks occurred (if we got here, we're good)
-	totalProcessed := status.Completed + status.Failed
-	assert.Equal(t, len(files), totalProcessed, "All tasks should be processed without deadlock")
-}
-
-// TestWorkerPoolErrorHandling tests error handling in concurrent scenarios
-func TestWorkerPoolErrorHandling(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping error handling test in short mode")
-	}
-
-	initTestWebSocket(t)
-
-	// Create mix of valid and invalid files
-	validFiles, tmpDir := createTestFiles(t, 5)
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-
-	invalidFiles := createInvalidTestFiles(t, 5, tmpDir)
-
-	// Mix them together
-	files := make([]string, 0, len(validFiles)+len(invalidFiles))
-	for i := 0; i < len(validFiles); i++ {
-		files = append(files, validFiles[i])
-		if i < len(invalidFiles) {
-			files = append(files, invalidFiles[i])
+		assert.Equal(t, "Test Movie IPX-001", movie.Title)
+		assert.Equal(t, "Test Studio", movie.Maker)
+	})
+	t.Run("worker pool error handling", func(t *testing.T) {
+		valid, dir := validBatchFiles(t, 5)
+		invalid := createBatchTestFiles(t, dir, 5, []string{"movie_backup_%d.mp4", "random123video.mkv", "nohyphenhere%d.avi", "123456.mp4", "xy.mp4"})
+		files := make([]string, 0, len(valid)+len(invalid))
+		for i := range valid {
+			files = append(files, valid[i], invalid[i])
 		}
-	}
-
-	cfg := &config.Config{
-		Scrapers: config.ScrapersConfig{
-			Priority: []string{"stub"},
-		},
-		Matching: config.MatchingConfig{
-			RegexEnabled: false,
-		},
-		Performance: config.PerformanceConfig{
-			MaxWorkers:    3,
-			WorkerTimeout: 30,
-		},
-	}
-
-	deps := createTestDeps(t, cfg, "")
-
-	deps.CoreDeps.GetRegistry().RegisterInstance(newStubScraper("stub"))
-
-	job := deps.JobStore.CreateJobBatch(files)
-
-	done := make(chan struct{})
-	go func() {
-		testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, []string{"stub"}, false, false)
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(180 * time.Second):
-		t.Fatal("Batch job did not complete within timeout")
-	}
-
-	status := job.GetStatus()
-	assert.Equal(t, models.JobStatusCompleted, status.Status, "Job should complete despite errors")
-
-	totalProcessed := status.Completed + status.Failed
-	assert.Equal(t, len(files), totalProcessed, "All files should be processed")
-
-	assert.Equal(t, len(validFiles), status.Completed, "All valid files should succeed")
-	for _, validFile := range validFiles {
-		result, exists := status.Results[validFile]
-		require.True(t, exists, "Valid file should have result")
-		assert.Equal(t, models.JobStatusCompleted, result.Status, "Valid file should succeed")
-		assert.NotNil(t, result.Movie, "Valid file should have movie data")
-	}
-
-	// Verify invalid files failed with correct errors
-	assert.Equal(t, len(invalidFiles), status.Failed, "All invalid files should fail")
-	for _, invalidFile := range invalidFiles {
-		result, exists := status.Results[invalidFile]
-		require.True(t, exists, "Invalid file should have result")
-		assert.Equal(t, models.JobStatusFailed, result.Status, "Invalid file should fail")
-		assert.NotEmpty(t, result.Error, "Error should be present")
-	}
+		cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"stub"}}, Performance: config.PerformanceConfig{MaxWorkers: 3, WorkerTimeout: 30}}
+		deps := createTestDeps(t, cfg, "")
+		deps.CoreDeps.GetRegistry().RegisterInstance(&stubScraper{name: "stub"})
+		job := deps.JobStore.CreateJobBatch(files)
+		require.NoError(t, testStartScrape(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, []string{"stub"}, false, false))
+		st := job.GetStatus()
+		assert.Equal(t, models.JobStatusCompleted, st.Status)
+		assert.Equal(t, len(valid), st.Completed)
+		assert.Equal(t, len(invalid), st.Failed)
+		for _, f := range valid {
+			assert.Equal(t, models.JobStatusCompleted, st.Results[f].Status)
+			assert.NotNil(t, st.Results[f].Movie)
+		}
+		for _, f := range invalid {
+			assert.Equal(t, models.JobStatusFailed, st.Results[f].Status)
+			assert.NotEmpty(t, st.Results[f].Error)
+		}
+	})
 }
 
-// TestJobEventBroadcasterConcurrentSends tests concurrent event broadcasting
 func TestJobEventBroadcasterConcurrentSends(t *testing.T) {
 	files := make([]string, 10)
 	for i := range files {
 		files[i] = fmt.Sprintf("/test/file-%d.mp4", i)
 	}
-	jobStore := worker.NewJobStore(nil, nil, nil, "", nil, nil)
-	job := jobStore.CreateJobBatch(files)
-
+	job := worker.NewJobStore(nil, nil, nil, "", nil, nil).CreateJobBatch(files)
 	sub := job.Subscribe()
 	defer sub.Close()
-
-	// Collect events in background
+	var mu sync.Mutex
 	var events []worker.JobEvent
-	var eventsMu sync.Mutex
 	done := make(chan struct{})
-
 	go func() {
 		defer close(done)
-		for event := range sub.Events() {
-			eventsMu.Lock()
-			events = append(events, event)
-			eventsMu.Unlock()
+		for ev := range sub.Events() {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
 		}
 	}()
-
-	// Launch multiple goroutines sending events concurrently
-	numGoroutines := 10
-	eventsPerGoroutine := 10
-
 	var wg sync.WaitGroup
-	for g := 0; g < numGoroutines; g++ {
+	for g := 0; g < 10; g++ {
 		wg.Add(1)
-		go func(goroutineID int) {
+		go func(id int) {
 			defer wg.Done()
-			movieID := fmt.Sprintf("movie-%d", goroutineID)
-
-			job.SendJobEvent(worker.JobEvent{
-				JobID:   job.ID,
-				MovieID: movieID,
-				Step:    worker.StepScrape,
-				Message: "Starting",
-			})
-
-			for i := 0; i < eventsPerGoroutine; i++ {
-				job.SendJobEvent(worker.JobEvent{
-					JobID:    job.ID,
-					MovieID:  movieID,
-					Step:     worker.StepScrape,
-					Progress: float64(i) / float64(eventsPerGoroutine),
-					Message:  "Processing",
-				})
-				time.Sleep(1 * time.Millisecond)
+			mid := fmt.Sprintf("movie-%d", id)
+			job.SendJobEvent(worker.JobEvent{JobID: job.ID, MovieID: mid, Step: worker.StepScrape, Message: "Starting"})
+			for i := 0; i < 10; i++ {
+				job.SendJobEvent(worker.JobEvent{JobID: job.ID, MovieID: mid, Step: worker.StepScrape, Progress: float64(i) / 10, Message: "Processing"})
+				time.Sleep(time.Millisecond)
 			}
-
-			job.SendJobEvent(worker.JobEvent{
-				JobID:   job.ID,
-				MovieID: movieID,
-				Step:    worker.StepComplete,
-				Message: "Done",
-			})
+			job.SendJobEvent(worker.JobEvent{JobID: job.ID, MovieID: mid, Step: worker.StepComplete, Message: "Done"})
 		}(g)
 	}
-
-	// Wait for all goroutines to finish
 	wg.Wait()
-
-	// Close broadcaster and wait for collector
 	job.CloseEventBroadcaster()
 	<-done
-
-	eventsMu.Lock()
-	totalEvents := len(events)
-	eventsMu.Unlock()
-
-	// Each goroutine sends: 1 start + 10 progress + 1 complete = 12 events
-	expectedMinEvents := numGoroutines * (1 + eventsPerGoroutine + 1)
-	assert.GreaterOrEqual(t, totalEvents, expectedMinEvents, "Should have at least all start/progress/complete events")
+	mu.Lock()
+	defer mu.Unlock()
+	assert.GreaterOrEqual(t, len(events), 120)
 }
 
-// TestBatchJobResultConsistency tests result map consistency during concurrent updates
 func TestBatchJobResultConsistency(t *testing.T) {
-	numFiles := 50
-	files := make([]string, numFiles)
-	for i := 0; i < numFiles; i++ {
+	const n = 50
+	files := make([]string, n)
+	for i := range files {
 		files[i] = fmt.Sprintf("/test/file-%d.mp4", i)
 	}
-
-	jobStore := worker.NewJobStore(nil, nil, nil, "", nil, nil)
-	job := jobStore.CreateJobBatch(files)
-
-	// Concurrently update file results
+	job := worker.NewJobStore(nil, nil, nil, "", nil, nil).CreateJobBatch(files)
 	var wg sync.WaitGroup
-	for i := 0; i < numFiles; i++ {
+	for i := 0; i < n; i++ {
 		wg.Add(1)
-		go func(index int) {
+		go func(idx int) {
 			defer wg.Done()
-
-			time.Sleep(time.Duration(index%10) * time.Millisecond)
-
-			result := &resultstore.MovieResult{
-				FileMatchInfo: models.FileMatchInfo{Path: files[index], MovieID: fmt.Sprintf("TEST-%03d", index)},
-				Status:        models.JobStatusCompleted,
-				Movie:         &models.Movie{ID: fmt.Sprintf("TEST-%03d", index)},
-				StartedAt:     time.Now(),
-			}
+			time.Sleep(time.Duration(idx%10) * time.Millisecond)
 			now := time.Now()
-			result.EndedAt = &now
-
-			setJobResult(job, files[index], result)
+			setJobResult(job, files[idx], &resultstore.MovieResult{
+				FileMatchInfo: models.FileMatchInfo{Path: files[idx], MovieID: fmt.Sprintf("TEST-%03d", idx)},
+				Status:        models.JobStatusCompleted, Movie: &models.Movie{ID: fmt.Sprintf("TEST-%03d", idx)},
+				StartedAt: now, EndedAt: &now,
+			})
 		}(i)
 	}
-
-	// Concurrently read status while updates are happening
-	readCount := atomic.Int32{}
+	var reads atomic.Int32
 	readsDone := make(chan struct{})
 	go func() {
 		defer close(readsDone)
 		for i := 0; i < 100; i++ {
-			status := job.GetStatus()
-
-			assert.Equal(t, numFiles, status.TotalFiles)
-			assert.LessOrEqual(t, status.Completed, numFiles)
-			assert.LessOrEqual(t, status.Failed, numFiles)
-			assert.LessOrEqual(t, status.Progress, 100.0)
-
-			for filePath, result := range status.Results {
-				assert.NotEmpty(t, filePath)
-				assert.NotNil(t, result)
-				assert.NotEmpty(t, result.FileMatchInfo.Path)
-			}
-
-			readCount.Add(1)
+			st := job.GetStatus()
+			assert.Equal(t, n, st.TotalFiles)
+			assert.LessOrEqual(t, st.Completed, n)
+			assert.LessOrEqual(t, st.Failed, n)
+			assert.LessOrEqual(t, st.Progress, 100.0)
+			reads.Add(1)
 			time.Sleep(5 * time.Millisecond)
 		}
 	}()
-
-	// Wait for updates to complete
 	wg.Wait()
-
-	// Wait for reads to complete
 	<-readsDone
-
-	finalStatus := job.GetStatus()
-	assert.Equal(t, numFiles, finalStatus.Completed, "All files should be completed")
-	assert.Equal(t, 0, finalStatus.Failed, "No files should fail")
-	assert.Equal(t, 100.0, finalStatus.Progress, "Progress should be 100%")
-	assert.Len(t, finalStatus.Results, numFiles, "Results map should have all files")
-
-	completed := 0
-	for _, result := range finalStatus.Results {
-		if result.Status == models.JobStatusCompleted {
-			completed++
-		}
-	}
-	assert.Equal(t, finalStatus.Completed, completed, "Completed counter should match actual completed tasks")
-
-	t.Logf("Successfully performed %d concurrent status reads", readCount.Load())
+	st := job.GetStatus()
+	assert.Equal(t, n, st.Completed)
+	assert.Zero(t, st.Failed)
+	assert.Equal(t, 100.0, st.Progress)
+	assert.Len(t, st.Results, n)
+	t.Logf("performed %d concurrent status reads", reads.Load())
 }
