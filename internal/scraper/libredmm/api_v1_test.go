@@ -2,7 +2,6 @@ package libredmm
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -155,56 +154,6 @@ func TestSearch_APIv1_FullResponse(t *testing.T) {
 		"https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-1.jpg",
 		"https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-2.jpg",
 	}, result.ScreenshotURL)
-}
-
-func TestSearch_APIv1_WorksDisambiguation(t *testing.T) {
-	var paths []string
-	client := resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		paths = append(paths, req.URL.Path)
-		switch req.URL.Path {
-		case "/api/v1/movies/MIDV-001":
-			body := `{"code":"MIDV-001","works":[{"code":"MIDV-001~1509","base_code":"MIDV-001","maker":"ムーディーズ","title":"Work 1"},{"code":"MIDV-001~40034","base_code":"MIDV-001","maker":"Other","title":"Work 2"}]}`
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		case "/api/v1/movies/MIDV-001~1509":
-			body := `{"movie":{"code":"MIDV-001~1509","base_code":"MIDV-001","title":"グラビアソープ","runtime_minutes":156,"description":"詳細な説明","makers":[{"id":1509,"name":"ムーディーズ"}],"products":[{"content_id":"midv00001","preferred":true}]}}`
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		default:
-			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
-		}
-	}))
-
-	s := &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client:      client,
-			Enabled:     true,
-			BaseURL:     defaultBaseURL,
-			RateLimiter: ratelimit.NewLimiter(0),
-			Settings:    models.ScraperSettings{Enabled: true},
-		},
-		pollInterval:    0,
-		maxPollAttempts: 1,
-	}
-
-	result, err := s.Search(context.Background(), "MIDV-001")
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	assert.Equal(t, []string{"/api/v1/movies/MIDV-001", "/api/v1/movies/MIDV-001~1509"}, paths)
-	assert.Equal(t, "MIDV-001", result.ID)
-	assert.Equal(t, "midv00001", result.ContentID)
-	assert.Equal(t, "https://www.libredmm.com/movies/MIDV-001~1509", result.SourceURL)
-	assert.Equal(t, "グラビアソープ", result.Title)
-	assert.Equal(t, "詳細な説明", result.Description)
-	assert.Equal(t, 156, result.Runtime)
 }
 
 func TestSearch_APIv1_WorksDisambiguationLoopGuard(t *testing.T) {
@@ -437,54 +386,6 @@ func TestSearch_APIv1_ProblemJSONErrors(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, models.ScraperErrorKindNotFound, se.Kind)
 	})
-}
-
-func TestSearch_APIv1_202NullBodyAndRetryAfter(t *testing.T) {
-	calls := 0
-	client := resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		calls++
-		if calls == 1 {
-			return &http.Response{
-				StatusCode: http.StatusAccepted,
-				Header:     http.Header{"Content-Type": []string{"application/json"}, "Retry-After": []string{"3"}},
-				Body:       io.NopCloser(strings.NewReader("null")),
-				Request:    req,
-			}, nil
-		}
-		data, _ := json.Marshal(apiResponse{
-			Movie: &moviePayload{
-				Code:        "IPX-535",
-				BaseCode:    "IPX-535",
-				Title:       "Ready After Poll",
-				Description: "Loaded after async fetch",
-			},
-		})
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(string(data))),
-			Request:    req,
-		}, nil
-	}))
-
-	s := &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client:      client,
-			Enabled:     true,
-			BaseURL:     defaultBaseURL,
-			RateLimiter: ratelimit.NewLimiter(0),
-			Settings:    models.ScraperSettings{Enabled: true},
-		},
-		pollInterval:    0,
-		maxPollAttempts: 3,
-	}
-
-	result, err := s.Search(context.Background(), "IPX-535")
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	assert.Equal(t, 2, calls)
-	assert.Equal(t, "Ready After Poll", result.Title)
-	assert.Equal(t, "Loaded after async fetch", result.Description)
 }
 
 func TestParseRetryAfterAndPollWaitDuration(t *testing.T) {

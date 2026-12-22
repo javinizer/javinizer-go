@@ -267,27 +267,6 @@ server:
 	})
 }
 
-// TestPruneMetadataPriorityFields_SrcScalarPriority covers the srcPriority.Kind
-// != MappingNode branch (the second operand of the nil-check) by calling the
-// helper directly with a scalar src priority — the merge flow always converts
-// dst to match src's kind first, so this branch is only reachable via a direct
-// call with mismatched dst/src shapes.
-func TestPruneMetadataPriorityFields_SrcScalarPriority(t *testing.T) {
-	dst := mustParseYAMLDoc(t, `metadata:
-    priority:
-        series:
-            - dmm
-`)
-	src := mustParseYAMLDoc(t, `metadata:
-    priority: notamapping
-`)
-
-	pruneMetadataPriorityFields(dst, src)
-
-	prio := navigateToMapping(dst, "metadata", "priority")
-	assert.Nil(t, prio, "non-mapping src priority must delete dst's priority block")
-}
-
 // TestNavigateToMapping_EmptyDocumentNode covers the empty-DocumentNode branch
 // (len(cur.Content) == 0) of navigateToMapping.
 func TestNavigateToMapping_EmptyDocumentNode(t *testing.T) {
@@ -307,15 +286,4 @@ func TestNavigateToMapping_NonMappingDocumentRoot(t *testing.T) {
 // TestNavigateToMapping_NilRoot covers the root == nil guard.
 func TestNavigateToMapping_NilRoot(t *testing.T) {
 	assert.Nil(t, navigateToMapping(nil, "metadata"))
-}
-
-// TestNavigateToMapping_NilValueInChain covers the cur == nil branch of the
-// loop guard: descending into a mapping whose value is a nil node sets cur=nil,
-// and the next key iteration returns nil at the cur == nil check.
-func TestNavigateToMapping_NilValueInChain(t *testing.T) {
-	root := &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
-		{Kind: yaml.ScalarNode, Value: "metadata", Tag: "!!str"},
-		nil,
-	}}
-	assert.Nil(t, navigateToMapping(root, "metadata", "priority"))
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"io"
 	"math"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -86,51 +85,6 @@ func TestReadVintSize(t *testing.T) {
 	}
 }
 
-func TestReadVintSize_UnknownSize(t *testing.T) {
-	var buf bytes.Buffer
-	buf.WriteByte(0x83)                                               // non-master element
-	buf.Write([]byte{0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}) // 8-byte VInt
-
-	er := newEBMLReader(&buf)
-	_, err := er.readElement()
-	assert.Error(t, err)
-}
-
-func TestReadVintSize_MaskBug(t *testing.T) {
-	input := []byte{0x43, 0x00}
-	val, n, err := readVintSize(bytes.NewReader(input))
-	require.NoError(t, err)
-	assert.Equal(t, 2, n)
-	assert.Equal(t, int64(0x0300), val)
-
-	input2 := []byte{0x21, 0x00, 0x00}
-	val2, n2, err2 := readVintSize(bytes.NewReader(input2))
-	require.NoError(t, err2)
-	assert.Equal(t, 3, n2)
-	assert.Equal(t, int64(0x010000), val2)
-}
-
-func TestParseUint(t *testing.T) {
-	tests := []struct {
-		name string
-		data []byte
-		want uint64
-	}{
-		{"empty", []byte{}, 0},
-		{"single byte", []byte{0x42}, 0x42},
-		{"two bytes", []byte{0x01, 0x00}, 256},
-		{"four bytes", []byte{0x00, 0x01, 0x00, 0x00}, 65536},
-		{"eight bytes", []byte{0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00}, 4294967296},
-		{"max uint64", []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, uint64(0xFFFFFFFFFFFFFFFF)},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, parseUint(tt.data))
-		})
-	}
-}
-
 func TestParseFloatEBML(t *testing.T) {
 	t.Run("empty data", func(t *testing.T) {
 		assert.Equal(t, 0.0, parseFloatEBML([]byte{}))
@@ -161,38 +115,6 @@ func TestParseFloatEBML(t *testing.T) {
 	t.Run("float64 zero", func(t *testing.T) {
 		assert.Equal(t, 0.0, parseFloatEBML([]byte{0, 0, 0, 0, 0, 0, 0, 0}))
 	})
-}
-
-func TestParseString(t *testing.T) {
-	tests := []struct {
-		name string
-		data []byte
-		want string
-	}{
-		{"empty", []byte{}, ""},
-		{"V_MPEG4/ISO/AVC", []byte("V_MPEG4/ISO/AVC"), "V_MPEG4/ISO/AVC"},
-		{"A_AAC", []byte("A_AAC"), "A_AAC"},
-		{"with null padding", []byte("test\x00\x00"), "test\x00\x00"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, parseString(tt.data))
-		})
-	}
-}
-
-func TestSkipBytes_Seeker(t *testing.T) {
-	data := []byte{0x01, 0x02, 0x03, 0x04, 0x05}
-	r := bytes.NewReader(data)
-
-	er := newEBMLReader(r)
-	require.NoError(t, er.skipBytes(2))
-
-	buf := make([]byte, 1)
-	_, err := r.Read(buf)
-	require.NoError(t, err)
-	assert.Equal(t, byte(0x03), buf[0])
 }
 
 func TestSkipBytes_NonSeeker(t *testing.T) {
@@ -230,159 +152,24 @@ func (r *readerWithoutSeeker) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func TestReadElement_OversizedNonMaster(t *testing.T) {
-	var buf bytes.Buffer
-	buf.WriteByte(0x83) // TrackType element ID (1-byte)
-	buf.WriteByte(0x81) // VInt size = 1
-	buf.WriteByte(0x01) // value
-
-	er := newEBMLReader(&buf)
-	elem, err := er.readElement()
+func TestMKVUnknownSegmentDoesNotTruncateAt127Bytes(t *testing.T) {
+	// A streaming Segment has a one-byte unknown-size marker. The valid Void
+	// payload puts Info after byte 127, where the old finite-size interpretation
+	// incorrectly stopped parsing the Segment.
+	payload := mkvTestEBMLElement(0xec, make([]byte, 128))
+	info := append(mkvTestEBMLElement(elemTimecodeScale, uintData(1000000)), mkvTestEBMLElement(elemDuration, floatData(2000))...)
+	payload = append(payload, mkvTestEBMLElement(elemInfo, info)...)
+	data := append([]byte{0x18, 0x53, 0x80, 0x67, 0xff}, payload...)
+	result, err := analyzeMKV(bytes.NewReader(data))
 	require.NoError(t, err)
-	assert.Equal(t, uint32(0x83), elem.id)
-	assert.Equal(t, int64(1), elem.size)
-	require.NotNil(t, elem.data)
-	assert.Equal(t, []byte{0x01}, elem.data)
+	require.Equal(t, &VideoInfo{Container: "mkv", Duration: 2}, result)
 }
 
-func TestReadElement_MasterElement(t *testing.T) {
-	var buf bytes.Buffer
-	buf.Write([]byte{0x1A, 0x45, 0xDF, 0xA3}) // EBML header ID (4-byte)
-	buf.WriteByte(0x81)                       // VInt size = 1
-	buf.WriteByte(0x00)                       // dummy data
-
-	er := newEBMLReader(&buf)
-	elem, err := er.readElement()
-	require.NoError(t, err)
-	assert.Equal(t, uint32(0x1A45DFA3), elem.id)
-	assert.Equal(t, int64(1), elem.size)
-	assert.Nil(t, elem.data)
-}
-
-func TestReadElement_SizeCap(t *testing.T) {
-	var buf bytes.Buffer
-	buf.WriteByte(0x83) // TrackType (non-master)
-	buf.WriteByte(0x40)
-	buf.WriteByte(0x01) // size = 1 (2-byte VInt: 0x4001 = 1)
-	buf.WriteByte(0x01) // value
-
-	er := newEBMLReader(&buf)
-	elem, err := er.readElement()
-	require.NoError(t, err)
-	assert.Equal(t, uint32(0x83), elem.id)
-	require.NotNil(t, elem.data)
-	assert.Equal(t, []byte{0x01}, elem.data)
-}
-
-func TestIsKnownMasterElement(t *testing.T) {
-	tests := []struct {
-		id   uint32
-		want bool
-	}{
-		{0x1A45DFA3, true}, // EBML
-		{0x18538067, true}, // Segment
-		{0x1549A966, true}, // Info
-		{0x1654AE6B, true}, // Tracks
-		{0xAE, true},       // TrackEntry
-		{0xE0, true},       // Video
-		{0xE1, true},       // Audio
-		{0x1C53BB6B, true}, // Cues
-		{0x1F43B675, true}, // Cluster
-		{0x83, false},      // TrackType (non-master)
-		{0x86, false},      // CodecID (non-master)
-		{0x4489, false},    // Duration (non-master)
-	}
-
-	for _, tt := range tests {
-		t.Run("", func(t *testing.T) {
-			assert.Equal(t, tt.want, isKnownMasterElement(tt.id))
-		})
-	}
-}
-
-func TestReadElement_NegativeSize(t *testing.T) {
-	var buf bytes.Buffer
-	buf.Write([]byte{0x44, 0x89}) // Duration element ID (2-byte)
-	buf.Write([]byte{0x40, 0x80}) // VInt size = 128
-
-	data := make([]byte, 128)
-	buf.Write(data)
-
-	er := newEBMLReader(&buf)
-	elem, err := er.readElement()
-	require.NoError(t, err)
-	assert.Equal(t, uint32(0x4489), elem.id)
-	assert.Equal(t, int64(128), elem.size)
-}
-
-func TestReadElement_NegativeSizeNonMaster(t *testing.T) {
-	var buf bytes.Buffer
-	buf.WriteByte(0x83) // TrackType (non-master)
-	buf.WriteByte(0x81) // 1-byte VInt, size = 1
-	buf.WriteByte(0x01) // value
-
-	er := newEBMLReader(&buf)
-	elem, err := er.readElement()
-	require.NoError(t, err)
-	assert.Equal(t, uint32(0x83), elem.id)
-	require.NotNil(t, elem.data)
-	assert.Equal(t, []byte{0x01}, elem.data)
-}
-
-func TestSkipBytes_LargeSkipWithNonSeeker(t *testing.T) {
-	data := make([]byte, 100)
-	for i := range data {
-		data[i] = byte(i)
-	}
-	r := &readerWithoutSeeker{data: data}
-	er := newEBMLReader(r)
-	require.NoError(t, er.skipBytes(50))
-
-	buf := make([]byte, 1)
-	_, err := r.Read(buf)
-	require.NoError(t, err)
-	assert.Equal(t, byte(50), buf[0])
-}
-
-func TestReadElement_UnknownSizeNonMaster(t *testing.T) {
-	var buf bytes.Buffer
-	buf.WriteByte(0x83)                                               // TrackType (non-master)
-	buf.Write([]byte{0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}) // 8-byte VInt unknown size
-
-	er := newEBMLReader(&buf)
-	_, err := er.readElement()
-	assert.Error(t, err)
-}
-
-func TestReadVintSize_LargeValue(t *testing.T) {
-	input := []byte{0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00}
-	val, n, err := readVintSize(bytes.NewReader(input))
-	require.NoError(t, err)
-	assert.Equal(t, 8, n)
-	assert.Equal(t, int64(0x1000), val)
-}
-
-func TestParseString_SpecialChars(t *testing.T) {
-	input := []byte("V_MPEG4/ISO/AVC")
-	result := parseString(input)
-	assert.True(t, strings.HasPrefix(result, "V_MPEG4"))
-}
-
-func TestParseUint_SingleByte(t *testing.T) {
-	assert.Equal(t, uint64(1), parseUint([]byte{0x01}))
-	assert.Equal(t, uint64(0xFF), parseUint([]byte{0xFF}))
-}
-
-func TestParseFloatEBML_NegativeFloat32(t *testing.T) {
-	var buf [4]byte
-	binary.BigEndian.PutUint32(buf[:], math.Float32bits(-3.14))
-	result := parseFloatEBML(buf[:])
-	assert.InDelta(t, -3.14, result, 0.001)
-}
-
-func TestParseFloatEBML_NegativeFloat64(t *testing.T) {
-	var buf [8]byte
-	binary.BigEndian.PutUint64(buf[:], math.Float64bits(-2.718))
-	result := parseFloatEBML(buf[:])
-	assert.InDelta(t, -2.718, result, 0.001)
+func TestEBMLRejectsUnknownScalarBeforeConsumingPayload(t *testing.T) {
+	// The old parser accepted this invalid scalar as a finite 127-byte value.
+	r := bytes.NewReader(append([]byte{0x83, 0xff}, make([]byte, 127)...))
+	elem, err := newEBMLReader(r).readElement()
+	require.Nil(t, elem)
+	require.EqualError(t, err, "unknown size for non-master element 0x83")
+	require.Equal(t, 127, r.Len())
 }

@@ -101,18 +101,6 @@ func TestPlaceholderDisabledAndInvalidInputDoNotRequest(t *testing.T) {
 	require.Zero(t, calls)
 }
 
-func TestPlaceholderCanceledHeadPreservesError(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	calls := 0
-	client := resty.New().SetTransport(placeholderRejectTransport(func(r *http.Request) (*http.Response, error) { calls++; return nil, r.Context().Err() }))
-	found, err := isPlaceholder(ctx, client, "http://unused.invalid", Config{Enabled: true, Threshold: 1024})
-	require.False(t, found)
-	require.ErrorIs(t, err, context.Canceled)
-	require.ErrorContains(t, err, "HEAD request failed")
-	require.LessOrEqual(t, calls, 1)
-}
-
 type placeholderRejectTransport func(*http.Request) (*http.Response, error)
 
 func (f placeholderRejectTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

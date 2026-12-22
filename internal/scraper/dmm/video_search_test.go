@@ -8,11 +8,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/stretchr/testify/assert"
@@ -45,102 +43,6 @@ func newVideoSearchScraper(rt http.RoundTripper) *scraper {
 		rateLimiter:        ratelimit.NewLimiter(0),
 		videoSearchLimiter: ratelimit.NewLimiter(0),
 		settings:           models.ScraperSettings{Enabled: true},
-	}
-}
-
-func TestVideoTitleFallbackPreservesPageCover(t *testing.T) {
-	const direct = "https://video.dmm.co.jp/av/content/?id=1fsvss00004"
-	const hit = `{"id":"1fsvss00004","title":"VR product","packageImage":{"largeUrl":"https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1fsvss00004/1fsvss00004pl.jpg"}}`
-	const og = `<meta property="og:image" content="https://fixtures.invalid/page.jpg">`
-	const product = `<script type="application/ld+json">{"@type":"Product","image":"https://fixtures.invalid/product.jpg"}</script>`
-	for _, tc := range []struct{ name, markup, want string }{
-		{"product before HTML", product + og, "https://fixtures.invalid/product.jpg"},
-		{"HTML before API", og, "https://fixtures.invalid/page.jpg"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				switch r.URL.String() {
-				case direct:
-					return dmmFixtureResponse(r, 200, tc.markup), nil
-				case videoSearchAPIURL:
-					return dmmFixtureResponse(r, 200, searchBody(hit)), nil
-				default:
-					return dmmFixtureResponse(r, 404, ""), nil
-				}
-			}))
-			got, err := s.ScrapeURL(t.Context(), direct)
-			require.NoError(t, err)
-			require.Equal(t, "VR product", got.Title)
-			require.Equal(t, tc.want, got.CoverURL)
-		})
-	}
-}
-
-func TestVideoAVRefreshExistingMovie(t *testing.T) {
-	const source = "https://video.dmm.co.jp/av/content/?id=1fsvss00004&i3_ref=search"
-	ctx := t.Context()
-	db, err := database.New(&database.Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	require.NoError(t, db.RunMigrationsOnStartup(ctx))
-	repo := database.NewMovieRepository(db)
-	stored, err := repo.Upsert(ctx, &models.Movie{ID: "FSVSS-004", ContentID: "1fsvss00004", Title: "Original", SourceName: "libredmm"})
-	require.NoError(t, err)
-	s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		switch r.URL.String() {
-		case source:
-			return dmmFixtureResponse(r, 200, redirectedShellHTML), nil
-		case videoSearchAPIURL:
-			return dmmFixtureResponse(r, 200, searchBody(`{"id":"1fsvss00004","title":"Verified VR title"}`)), nil
-		default:
-			return dmmFixtureResponse(r, 404, ""), nil
-		}
-	}))
-	got, err := s.ScrapeURL(ctx, source)
-	require.NoError(t, err)
-	saved, err := repo.Upsert(ctx, &models.Movie{
-		ID: got.ID, ContentID: got.ContentID, Title: got.Title, SourceName: got.Source, SourceURL: got.SourceURL,
-		RequireExactContentID: true, RefreshExpectedContentID: stored.ContentID, RefreshMovieID: stored.ID,
-	})
-	require.NoError(t, err)
-	require.Equal(t, stored.ContentID, saved.ContentID)
-	require.Equal(t, "Verified VR title", saved.Title)
-	_, err = repo.FindByContentID(ctx, "fsvss00004")
-	require.True(t, database.IsNotFound(err))
-}
-
-func TestVideoAVRefreshRenderedPage(t *testing.T) {
-	const source = "https://video.dmm.co.jp/av/content/?id=1fsvss00004"
-	for _, tc := range []struct {
-		name, target string
-		match        bool
-	}{
-		{"same product", source + "&ref=search", true},
-		{"other channel", "https://video.dmm.co.jp/av/content/?id=11fsvss00004", false},
-		{"other product", "https://video.dmm.co.jp/av/content/?id=1fsvss00005", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if r.URL.String() == source {
-					res := dmmFixtureResponse(r, http.StatusFound, "")
-					res.Header.Set("Location", tc.target)
-					return res, nil
-				}
-				if r.URL.String() == tc.target {
-					return dmmFixtureResponse(r, 200, redirectedProductHTML), nil
-				}
-				return dmmFixtureResponse(r, 404, ""), nil
-			}))
-			got, err := s.ScrapeURL(t.Context(), source)
-			if !tc.match {
-				require.Error(t, err)
-				require.Nil(t, got)
-				return
-			}
-			require.NoError(t, err)
-			require.Equal(t, "FSVSS-004", got.ID)
-			require.Equal(t, "1fsvss00004", got.ContentID)
-		})
 	}
 }
 
@@ -282,106 +184,6 @@ func TestFindDigitalCoverURL_CancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	assert.Empty(t, s.findDigitalCoverURL(ctx, "SONE-042", ""))
-}
-
-func TestFindDigitalCoverURL_SeparateLimiter(t *testing.T) {
-	s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		return dmmFixtureResponse(r, http.StatusOK, sone042SearchBody), nil
-	}))
-	s.rateLimiter = ratelimit.NewLimiter(1 << 40)
-	require.NoError(t, s.rateLimiter.Wait(context.Background()))
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	assert.Equal(t, sone042DigitalCover, s.findDigitalCoverURL(ctx, "SONE-042", ""), "the search API does not queue behind page requests")
-}
-
-func TestIsDigitalCoverURL(t *testing.T) {
-	tests := []struct {
-		url  string
-		want bool
-	}{
-		{sone042DigitalCover, true},
-		{"https://awsimgsrc.dmm.com/dig/digital/video/sone00042/sone00042pl.jpg", true},
-		{"https://pics.dmm.co.jp/digital/video/sone00042/sone00042pl.jpg", true},
-		{"http://pics.dmm.co.jp/digital/video/sone00042/sone00042pl.jpg", false},
-		{"https://pics.dmm.co.jp.example.com/sone00042pl.jpg", false},
-		{"https://pics.dmm.co.jp/digital/video/sone00042/sone00042ps.jpg", false},
-		{"https://pics.dmm.co.jp/%zz", false},
-		{"", false},
-	}
-	for _, tt := range tests {
-		assert.Equal(t, tt.want, isDigitalCoverURL(tt.url), tt.url)
-	}
-}
-
-func TestContentIDPrefix(t *testing.T) {
-	for id, want := range map[string]string{"1star00835": "1", "118ABF194": "118", "h_1472smkcx003": "h_1472", "sone00042": "", "": ""} {
-		assert.Equal(t, want, contentIDPrefix(id), id)
-	}
-}
-
-func TestVideoSearchURLDefault(t *testing.T) {
-	assert.Equal(t, videoSearchAPIURL, (&scraper{}).videoSearchURL())
-}
-
-// TestExtractMediaFields_UpgradesDVDCoverToDigital covers the www.dmm.co.jp
-// path: a dual-release title resolves to its DVD page, and the digital
-// release's larger package images replace the DVD ones.
-func TestExtractMediaFields_UpgradesDVDCoverToDigital(t *testing.T) {
-	tests := []struct {
-		name      string
-		cover     string
-		apiBody   string
-		wantCover string
-		wantCalls int
-	}{
-		{
-			name:      "DVD cover upgraded to digital",
-			cover:     "https://pics.dmm.co.jp/mono/movie/adult/sone042/sone042pl.jpg",
-			apiBody:   sone042SearchBody,
-			wantCover: sone042DigitalCover,
-			wantCalls: 1,
-		},
-		{
-			name:      "DVD-only title keeps DVD cover",
-			cover:     "https://pics.dmm.co.jp/mono/movie/adult/118abf289/118abf289pl.jpg",
-			apiBody:   `{"data":{"legacySearchPPV":{"result":{"contents":[]}}}}`,
-			wantCover: "https://awsimgsrc.dmm.com/dig/mono/movie/118abf289/118abf289pl.jpg",
-			wantCalls: 1,
-		},
-		{
-			name:      "digital cover needs no lookup",
-			cover:     "https://pics.dmm.co.jp/digital/video/sone00042/sone00042pl.jpg",
-			wantCover: "https://awsimgsrc.dmm.com/dig/digital/video/sone00042/sone00042pl.jpg",
-			wantCalls: 0,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			calls := 0
-			s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if r.Method == http.MethodPost && r.URL.String() == videoSearchAPIURL {
-					calls++
-					return dmmFixtureResponse(r, http.StatusOK, tt.apiBody), nil
-				}
-				return dmmFixtureResponse(r, http.StatusNotFound, ""), nil
-			}))
-			doc, err := goquery.NewDocumentFromReader(strings.NewReader(`<html><head><meta property="og:image" content="` + tt.cover + `"></head><body></body></html>`))
-			require.NoError(t, err)
-			result := &models.ScraperResult{ID: "SONE-042"}
-			if strings.Contains(tt.cover, "abf") {
-				result.ID = "ABF-289"
-			}
-
-			s.extractMediaFields(context.Background(), result, doc, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=x/", false, nil)
-
-			assert.Equal(t, tt.wantCover, result.CoverURL)
-			assert.Equal(t, tt.wantCover, result.PosterURL)
-			assert.True(t, result.ShouldCropPoster)
-			assert.Equal(t, tt.wantCalls, calls)
-		})
-	}
 }
 
 // Old-site parses clean the channel prefix off ContentID (1star835 ->

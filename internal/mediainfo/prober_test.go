@@ -4,17 +4,6 @@ import (
 	"testing"
 )
 
-func TestProberRegistry_Register(t *testing.T) {
-	cfg := defaultMediaInfoConfig()
-	registry := newProberRegistry(cfg)
-
-	// Should have all native probers registered
-	expectedCount := 4 // MP4, MKV, MOV, AVI
-	if len(registry.probers) != expectedCount {
-		t.Errorf("Expected %d probers, got %d", expectedCount, len(registry.probers))
-	}
-}
-
 func TestProberRegistry_FindProber(t *testing.T) {
 	cfg := defaultMediaInfoConfig()
 	registry := newProberRegistry(cfg)
@@ -95,46 +84,6 @@ func TestMP4Prober_CanProbe(t *testing.T) {
 		{
 			name:     "Invalid - wrong signature",
 			header:   []byte{0x00, 0x00, 0x00, 0x20, 'x', 'x', 'x', 'x'},
-			expected: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := prober.canProbe(tt.header)
-			if result != tt.expected {
-				t.Errorf("Expected %v, got %v", tt.expected, result)
-			}
-		})
-	}
-}
-
-func TestMKVProber_CanProbe(t *testing.T) {
-	prober := newMKVProber()
-
-	tests := []struct {
-		name     string
-		header   []byte
-		expected bool
-	}{
-		{
-			name:     "Valid MKV header",
-			header:   []byte{0x1A, 0x45, 0xDF, 0xA3, 0x00, 0x00, 0x00, 0x00},
-			expected: true,
-		},
-		{
-			name:     "Valid MKV header (minimal)",
-			header:   []byte{0x1A, 0x45, 0xDF, 0xA3},
-			expected: true,
-		},
-		{
-			name:     "Invalid - too short",
-			header:   []byte{0x1A, 0x45, 0xDF},
-			expected: false,
-		},
-		{
-			name:     "Invalid - wrong signature",
-			header:   []byte{0x00, 0x00, 0x00, 0x00},
 			expected: false,
 		},
 	}

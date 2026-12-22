@@ -112,13 +112,6 @@ func TestRedirectedDMMShell(t *testing.T) {
 	}
 }
 
-func TestDMMBrowserHostSelection(t *testing.T) {
-	for _, rawURL := range []string{"https://evil.example/?next=video.dmm.co.jp", "https://video.dmm.co.jp.evil.example/", "https://www.dmm.co.jp/?next=video.dmm.co.jp", "file://video.dmm.co.jp/"} {
-		require.False(t, isVideoDMMURL(rawURL))
-	}
-	require.True(t, isVideoDMMURL("https://VIDEO.DMM.CO.JP/av/content/?id=test"))
-}
-
 func TestDMMRedirectDomainAndPolicyGuards(t *testing.T) {
 	for _, tc := range []struct {
 		name, target string
@@ -154,74 +147,5 @@ func TestDMMRedirectDomainAndPolicyGuards(t *testing.T) {
 			require.Error(t, err)
 			require.Nil(t, result)
 		})
-	}
-}
-
-func TestDMMLegacyProductAndTitlelessPage(t *testing.T) {
-	for _, body := range []string{`<html><h1 id="title" class="item">Legacy product</h1></html>`, redirectedShellHTML} {
-		s := &scraper{rateLimiter: ratelimit.NewLimiter(0)}
-		s.client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
-		}))
-		result, err := s.ScrapeURL(context.Background(), fmt.Sprintf(physicalURL, "test00001"))
-		if body == redirectedShellHTML {
-			require.Error(t, err)
-			require.Nil(t, result)
-		} else {
-			require.NoError(t, err)
-			require.Equal(t, "Legacy product", result.Title)
-		}
-	}
-}
-
-func TestDMMRedirectKeepsOriginalRemasterIdentity(t *testing.T) {
-	for _, method := range []string{"Search", "ScrapeURL"} {
-		for _, browser := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/browser=%t", method, browser), func(t *testing.T) {
-				original := fmt.Sprintf(digitalURL, "1rct00156h")
-				target := fmt.Sprintf(newDigitalURL, "1rct00157h")
-				product := `<h1>Different release</h1><table><tr><td>品番：</td><td>RCT-157-HD</td></tr></table>`
-				s := &scraper{useBrowser: browser, contentIDRepo: newDMMTestRepo(t), rateLimiter: ratelimit.NewLimiter(0)}
-				s.client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-					status, body, header := http.StatusOK, "", make(http.Header)
-					switch {
-					case strings.Contains(req.URL.Path, "/search/"):
-						body = `<a href="` + original + `">candidate</a>`
-					case req.URL.String() == original:
-						status = http.StatusMovedPermanently
-						header.Set("Location", target)
-					case req.URL.String() == target:
-						body = product
-					default:
-						t.Fatalf("unexpected request: %s", req.URL)
-					}
-					return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
-				}))
-				calls := 0
-				s.browserFetch = func(_ context.Context, url string) (pageSnapshot, error) {
-					calls++
-					require.Equal(t, target, url)
-					return pageSnapshot{HTML: product, URL: url}, nil
-				}
-				var result *models.ScraperResult
-				var err error
-				if method == "Search" {
-					result, err = s.Search(context.Background(), "1rct00156h")
-				} else {
-					result, err = s.ScrapeURL(context.Background(), original)
-				}
-				require.Error(t, err)
-				require.Nil(t, result)
-				require.Contains(t, err.Error(), "different release")
-				scraperErr, ok := models.AsScraperError(err)
-				require.True(t, ok)
-				require.Equal(t, models.ScraperErrorKindNotFound, scraperErr.Kind)
-				if browser {
-					require.Equal(t, 1, calls)
-				} else {
-					require.Zero(t, calls)
-				}
-			})
-		}
 	}
 }

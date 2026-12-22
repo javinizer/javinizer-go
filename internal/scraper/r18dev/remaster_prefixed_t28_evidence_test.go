@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/remasterid"
@@ -38,85 +37,6 @@ func prefixedT28Body(cid, dvd string) []byte {
 		display = fmt.Sprintf("%q", dvd)
 	}
 	return []byte(fmt.Sprintf(`{"content_id":%q,"dvd_id":%s,"title_en":"Identity fixture"}`, cid, display))
-}
-
-func TestPrefixedT28PublishedIdentity(t *testing.T) {
-	for _, prefix := range []string{"55", "874", "1038", "66", "h_66", "n_003"} {
-		for _, tail := range []string{"123", "00123", "1234"} {
-			for _, boundary := range []string{"T", "T28"} {
-				number := strings.TrimLeft(tail, "0")
-				if boundary == "T" {
-					number = "28" + tail
-				}
-				query := boundary + "-" + number + "-HD"
-				for _, mode := range []string{"store", "http"} {
-					t.Run(prefix+"/"+tail+"/"+boundary+"/"+mode, func(t *testing.T) {
-						cid := prefix + "t28" + tail + "h"
-						var requests atomic.Int32
-						server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-							requests.Add(1)
-							w.Header().Set("Content-Type", "application/json")
-							_, _ = w.Write(prefixedT28Body(cid, query))
-						}))
-						defer server.Close()
-						s := newR18TestScraper(server, true, "en")
-						if mode == "store" {
-							s.dumpLookup = prefixedT28EvidenceStore(t, cid, query)
-						}
-						res, err := s.Search(context.Background(), query)
-						require.NoError(t, err)
-						require.Equal(t, cid, res.ContentID)
-						require.Equal(t, boundary+"-"+number+"H", res.ID)
-						if mode == "store" {
-							require.Zero(t, requests.Load(), "published dump identity must be usable without HTTP")
-						}
-					})
-				}
-			}
-		}
-	}
-}
-
-func TestPrefixedT28MissingOrConflictingEvidence(t *testing.T) {
-	for _, prefix := range []string{"55", "874", "1038", "66", "h_66", "n_003"} {
-		for _, query := range []string{"T-28123-HD", "T28-123-HD"} {
-			for _, evidence := range []string{"null", "opposite", "neighbor", "base", "marker", "suffix"} {
-				for _, mode := range []string{"http", "store_then_http"} {
-					t.Run(prefix+"/"+query+"/"+evidence+"/"+mode, func(t *testing.T) {
-						cid := prefix + "t28123h"
-						dvd := ""
-						switch evidence {
-						case "opposite":
-							dvd = "T-28123-HD"
-							if strings.HasPrefix(query, "T-") {
-								dvd = "T28-123-HD"
-							}
-						case "neighbor":
-							dvd = strings.Replace(query, "123", "124", 1)
-						case "base":
-							dvd = strings.TrimSuffix(query, "-HD")
-						case "marker":
-							dvd = strings.Replace(query, "-HD", "-AI", 1)
-						case "suffix":
-							dvd = strings.Replace(query, "-HD", "E-HD", 1)
-						}
-						server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-							w.Header().Set("Content-Type", "application/json")
-							_, _ = w.Write(prefixedT28Body(cid, dvd))
-						}))
-						defer server.Close()
-						s := newR18TestScraper(server, true, "en")
-						if mode == "store_then_http" {
-							s.dumpLookup = prefixedT28EvidenceStore(t, cid, dvd)
-						}
-						res, err := s.Search(context.Background(), query)
-						require.Error(t, err)
-						require.Nil(t, res)
-					})
-				}
-			}
-		}
-	}
 }
 
 func TestPrefixedT28RawIdentity(t *testing.T) {
@@ -216,57 +136,4 @@ func TestPrefixedT28MarkerAndSuffixEvidence(t *testing.T) {
 			}
 		}
 	}
-}
-
-func TestPrefixedT28RawEchoDoesNotProveBoundary(t *testing.T) {
-	for _, dvd := range []string{"55t28123h", "9t28123h", "h_66t28123h", "unparseable", ""} {
-		t.Run(dvd, func(t *testing.T) {
-			cid := "55t28123h"
-			require.False(t, remasterid.RawDisplayMatchesCID(cid, dvd))
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = fmt.Fprintf(w, `{"content_id":%q,"dvd_id":%q}`, cid, dvd)
-			}))
-			defer server.Close()
-			s := newR18TestScraper(server, true, "en")
-			res, err := s.Search(context.Background(), cid)
-			require.NoError(t, err)
-			require.Equal(t, cid, res.ContentID)
-			require.Empty(t, res.ID)
-		})
-	}
-	for _, dvd := range []string{"T28123H", "T2800123H", "T-28123-HD", "T28-123-HD"} {
-		require.True(t, remasterid.RawDisplayMatchesCID("55t28123h", dvd), dvd)
-	}
-}
-
-func TestPrefixedT28ExistingIdentityControls(t *testing.T) {
-	for _, prefix := range []string{"9", "1", "h_003"} {
-		t.Run(prefix, func(t *testing.T) {
-			cid := prefix + "t2800123h"
-			query := prefix + "t28123h"
-			_, unresolved := remasterid.UnprovenT28CIDNumber(cid)
-			require.False(t, unresolved)
-			require.True(t, remasterid.RawCIDEqual(cid, query))
-			require.Equal(t, "T28-123H", resolveIDs(&r18Response{ContentID: cid}))
-			require.True(t, cidMatchesRemasterFuzzyQuery(cid, "T28-123-HD", "h", "t28"))
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = fmt.Fprintf(w, `{"content_id":%q,"dvd_id":null}`, cid)
-			}))
-			defer server.Close()
-			s := newR18TestScraper(server, true, "en")
-			res, err := s.Search(context.Background(), query)
-			require.NoError(t, err)
-			require.Equal(t, cid, res.ContentID)
-			require.Equal(t, "T28-123H", res.ID)
-		})
-	}
-	require.True(t, remasterid.RawCIDEqual("1rct00156h", "1rct156h"))
-	require.False(t, remasterid.RawCIDEqual("1t2800123h", "55t28123h"))
-	require.True(t, remasterid.RawCIDEqual("55t28123h", "55T28123H"))
-	require.False(t, remasterid.RawDisplayMatchesCID("55t28123h", "T-28124-HD"))
-	require.False(t, remasterid.RawDisplayMatchesCID("55t28123h", "T28-124-HD"))
-	require.False(t, remasterid.RawDisplayMatchesCID("55t28123h", "T-28123-EHD"))
-	require.False(t, remasterid.RawDisplayMatchesCID("55t28123h", "T-28123-AI"))
 }

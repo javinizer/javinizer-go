@@ -1,10 +1,8 @@
 package mgstage
 
 import (
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -17,15 +15,6 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func htmlResponse(req *http.Request, statusCode int, body string) *http.Response {
-	return &http.Response{
-		StatusCode: statusCode,
-		Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-		Body:       io.NopCloser(strings.NewReader(body)),
-		Request:    req,
-	}
-}
-
 func newRewriteTransport(server *httptest.Server) http.RoundTripper {
 	return roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		proxyReq := req.Clone(req.Context())
@@ -33,34 +22,6 @@ func newRewriteTransport(server *httptest.Server) http.RoundTripper {
 		proxyReq.URL.Host = server.Listener.Addr().String()
 		proxyReq.Host = server.Listener.Addr().String()
 		return http.DefaultTransport.RoundTrip(proxyReq)
-	})
-}
-
-func newStaticHTMLTransport(responses map[string]string, statuses map[string]int) http.RoundTripper {
-	return roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		key := req.URL.String()
-		if body, ok := responses[key]; ok {
-			status := http.StatusOK
-			if s, ok := statuses[key]; ok {
-				status = s
-			}
-			return htmlResponse(req, status, body), nil
-		}
-		for u, body := range responses {
-			if strings.Contains(u, req.URL.Path) || strings.HasSuffix(u, req.URL.RawQuery) {
-				status := http.StatusOK
-				if s, ok := statuses[u]; ok {
-					status = s
-				}
-				return htmlResponse(req, status, body), nil
-			}
-		}
-		return &http.Response{
-			StatusCode: http.StatusNotFound,
-			Header:     make(http.Header),
-			Body:       io.NopCloser(strings.NewReader("not found")),
-			Request:    req,
-		}, nil
 	})
 }
 

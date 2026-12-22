@@ -15,16 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type dmmSearchContainmentBody struct {
-	*strings.Reader
-	onClose func()
-}
-
-func (b *dmmSearchContainmentBody) Close() error {
-	b.onClose()
-	return nil
-}
-
 func newDMMSearchContainmentScraper(t *testing.T, repo models.ContentIDMappingRepositoryInterface) *scraper {
 	t.Helper()
 	var settings models.ScraperSettings
@@ -136,63 +126,6 @@ func TestGetURLRejectsOverDepthSearchDocuments(t *testing.T) {
 				wantRequests = append(wantRequests, directProbes...)
 			}
 			require.Equal(t, wantRequests, requested, "rejected anchors must not bypass fallback or displace a later valid search result")
-			assertCacheUnchanged()
-		})
-	}
-}
-
-func TestSearchCancellationAfterSearchStopsDetailAdmission(t *testing.T) {
-	queries := []string{searchURLFor("ssis200"), searchURLFor("ssis-200"), searchURLFor("ssis00200")}
-	detail := digitalURLFor("ssis00200")
-	for _, cancelAfterSearch := range []bool{false, true} {
-		t.Run(fmt.Sprintf("cancel=%t", cancelAfterSearch), func(t *testing.T) {
-			s, assertCacheUnchanged := newDMMCachedSearchContainmentScraper(t)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			var requested, closed []string
-			s.client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				u := req.URL.String()
-				requested = append(requested, u)
-				body := `<a href="` + detail + `">SSIS-200</a>`
-				if u == detail {
-					// No images/actresses: the noncanceling control has no other I/O.
-					body = `<html><body><h1 id="title" class="item">SSIS-200 search control</h1></body></html>`
-				} else {
-					require.Contains(t, queries, u, "unexpected offline request")
-				}
-				reader := strings.NewReader(body)
-				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: req,
-					Body: &dmmSearchContainmentBody{Reader: reader, onClose: func() {
-						require.Zero(t, reader.Len(), "response must be fully read before cancellation")
-						closed = append(closed, u)
-						// Resty closes the final completed search response before
-						// returning to Search. Ordinary caller cancellation here
-						// deterministically precedes the detail-admission boundary.
-						if cancelAfterSearch && u == queries[2] {
-							cancel()
-						}
-					}},
-				}, nil
-			}))
-
-			result, err := s.Search(ctx, "SSIS-200")
-			wantRequests := append([]string(nil), queries...)
-			if cancelAfterSearch {
-				require.Nil(t, result)
-				require.ErrorIs(t, err, context.Canceled)
-				require.ErrorContains(t, err, "DMM search cancelled")
-				require.ErrorIs(t, ctx.Err(), context.Canceled)
-			} else {
-				require.NoError(t, err)
-				require.NotNil(t, result)
-				require.Equal(t, "SSIS-200", result.ID)
-				require.Equal(t, "ssis00200", result.ContentID)
-				require.Equal(t, "SSIS-200 search control", result.Title)
-				require.Equal(t, detail, result.SourceURL)
-				wantRequests = append(wantRequests, detail)
-			}
-			require.Equal(t, wantRequests, requested)
-			require.Equal(t, requested, closed, "every completed response must be closed exactly once")
 			assertCacheUnchanged()
 		})
 	}

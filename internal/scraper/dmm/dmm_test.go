@@ -4,19 +4,23 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/scraperutil"
+	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
+	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -48,422 +52,6 @@ var testGlobalProxy = &models.ProxyConfig{}
 var testGlobalFlareSolverr = models.FlareSolverrConfig{}
 
 func ptrBool(b bool) *bool { return &b }
-
-// TestNew verifies the scraper constructor
-func TestNew(t *testing.T) {
-	tests := []struct {
-		name                string
-		settings            models.ScraperSettings
-		globalScrapeActress bool
-		globalUseBrowser    bool
-		expectEnabled       bool
-		expectActress       bool
-		expectBrowser       bool
-		description         string
-	}{
-		{
-			name: "basic config",
-			settings: func() models.ScraperSettings {
-				s := createTestSettings(true, nil)
-				s.UserAgent = "Test Agent"
-				return s
-			}(),
-			globalScrapeActress: true,
-			globalUseBrowser:    false,
-			expectEnabled:       true,
-			expectActress:       true,
-			expectBrowser:       false,
-			description:         "should create scraper with basic config",
-		},
-		{
-			name: "with proxy",
-			settings: func() models.ScraperSettings {
-				s := createTestSettings(true, nil)
-				s.UserAgent = "Test Agent"
-				s.Proxy = &models.ProxyConfig{
-					Enabled: true,
-					Profile: "main",
-				}
-				return s
-			}(),
-			globalScrapeActress: false,
-			globalUseBrowser:    false,
-			expectEnabled:       true,
-			expectActress:       false,
-			expectBrowser:       false,
-			description:         "should create scraper with proxy config",
-		},
-		{
-			name: "browser enabled",
-			settings: func() models.ScraperSettings {
-				s := createTestSettings(true, nil)
-				s.UserAgent = "Test Agent"
-				s.UseBrowser = true
-				return s
-			}(),
-			globalScrapeActress: true,
-			globalUseBrowser:    true,
-			expectEnabled:       true,
-			expectActress:       true,
-			expectBrowser:       true,
-			description:         "should create scraper with browser automation enabled",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			scraper := newScraper(&tt.settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(tt.globalScrapeActress, tt.globalUseBrowser))
-
-			require.NotNil(t, scraper)
-			assert.NotNil(t, scraper.client)
-			assert.Equal(t, tt.expectEnabled, scraper.enabled)
-			assert.Equal(t, tt.expectActress, scraper.scrapeActress)
-			assert.Equal(t, tt.expectBrowser, scraper.useBrowser)
-		})
-	}
-}
-
-// TestName verifies the scraper name
-func TestName(t *testing.T) {
-	settings := createTestSettings(true, nil)
-	scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-	assert.Equal(t, "dmm", scraper.Name())
-}
-
-// TestIsEnabled verifies the enabled status
-func TestIsEnabled(t *testing.T) {
-	tests := []struct {
-		name    string
-		enabled bool
-	}{
-		{"enabled", true},
-		{"disabled", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(tt.enabled, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-			assert.Equal(t, tt.enabled, scraper.IsEnabled())
-		})
-	}
-}
-
-// TestNormalizeContentID verifies content ID normalization
-func TestNormalizeContentID(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		// Standard JAV IDs (with hyphen in original, always get padding)
-		{"standard ID with hyphen", "ABP-420", "abp00420"},
-		{"with hyphen", "IPX-535", "ipx00535"},
-		{"already lowercase", "ipx-535", "ipx00535"},
-		{"with suffix", "IPX-535Z", "ipx00535z"},
-		{"T28 format", "T28-123", "t28123"}, // T28-123 → t28123 (28123 is already 5 digits, no padding needed)
-		{"leading zeros", "MDB-087", "mdb00087"},
-		{"3 digit number", "ABC-001", "abc00001"},
-
-		// IDs without hyphen - conservative heuristic applies
-		// Heuristic: NO hyphen + 4-6 letter prefix + 3-4 digit number = no padding (likely amateur)
-		// 3-letter prefixes now GET padding (conservative: most standard studios are 2-3 letters)
-		{"no hyphen 3 letter prefix gets padding", "ABP420", "abp00420"}, // 3 letters, gets padding (standard studio)
-		{"amateur oreco", "oreco183", "oreco183"},                        // 5 letters + 3 digits, no hyphen = no padding
-		{"amateur ORECO uppercase", "ORECO183", "oreco183"},              // 5 letters + 3 digits, no hyphen = no padding
-		{"amateur luxu", "luxu456", "luxu456"},                           // 4 letters + 3 digits, no hyphen = no padding
-		{"amateur siro", "siro789", "siro789"},                           // 4 letters + 3 digits, no hyphen = no padding
-		{"amateur maan", "maan321", "maan321"},                           // 4 letters + 3 digits, no hyphen = no padding
-		{"3 letter cap gets padding", "cap123", "cap00123"},              // 3 letters, gets padding (conservative)
-		{"3 letter CAP uppercase gets padding", "CAP123", "cap00123"},    // 3 letters, gets padding (conservative)
-		{"3 letter ntk gets padding", "ntk456", "ntk00456"},              // 3 letters, gets padding (conservative)
-		{"3 letter ara gets padding", "ara789", "ara00789"},              // 3 letters, gets padding (conservative)
-		{"4 digit amateur", "oreco1234", "oreco1234"},                    // 5 letters + 4 digits, no hyphen = no padding
-
-		// Edge cases
-		{"6 letter prefix no hyphen", "abcdef123", "abcdef123"},        // 6 letters + 3 digits, no hyphen = no padding
-		{"short number gets padding", "abc12", "abc00012"},             // 3 letters + 2 digits (< 3 digits) = padding
-		{"7 letter prefix gets padding", "abcdefg123", "abcdefg00123"}, // 7 letters (> 6) = padding
-		{"5 digit number gets padding", "abc12345", "abc12345"},        // 5 digits, already padded length
-
-		// DMM prefix formats (generalized cleaning: leading digits OR h_<digits>)
-		{"h_ prefix lowercase", "h_1472smkcx003", "smkcx003"},       // h_1472 stripped, 5+3 letters = no padding (amateur)
-		{"h_ prefix uppercase", "H_1472SMKCX003", "smkcx003"},       // h_1472 stripped, 5+3 letters = no padding (amateur)
-		{"h_ prefix san", "h_796san167", "san00167"},                // h_796 stripped, 3+3 letters = padding (standard)
-		{"h_ prefix with hyphen", "h_1472-smkcx-003", "smkcx00003"}, // h_1472 + hyphens stripped = padding (standard)
-		{"numeric prefix", "9ipx535", "ipx00535"},                   // Leading digit stripped, 3+3 = padding (standard)
-		{"channel prefix", "61mdb087", "mdb00087"},                  // Channel ID stripped, 3+3 = padding (standard)
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := normalizeContentID(tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestBuildResolveContentIDSearchQueries(t *testing.T) {
-	queries := buildResolveContentIDSearchQueries("CLT-069", normalizeContentID("CLT-069"))
-	assert.Equal(t, []string{"clt069", "clt00069", "clt69", "clt-069"}, queries)
-}
-
-// TestNormalizeID verifies ID normalization (reverse of normalizeContentID)
-func TestNormalizeID(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		// Standard content IDs - all get hyphens with 3-digit padding
-		{"content ID with 5 digits", "abp00420", "ABP-420"},
-		{"with leading zeros", "ipx00535", "IPX-535"},
-		{"with suffix", "ipx00535z", "IPX-535Z"},
-		{"T28 format with many digits", "t28123", "T-28123"}, // t + 28123 (5 digits), keeps all digits
-		{"short number", "mdb00087", "MDB-087"},
-		{"SONE series", "sone860", "SONE-860"},       // Major studio series
-		{"SONE with zeros", "sone00860", "SONE-860"}, // Leading zeros removed
-
-		// Amateur IDs - now also get hyphens for consistency
-		{"amateur oreco", "oreco183", "ORECO-183"},           // Amateur prefix + 3 digits
-		{"amateur ORECO uppercase", "ORECO183", "ORECO-183"}, // Input already uppercase
-		{"amateur luxu", "luxu456", "LUXU-456"},              // Amateur prefix + 3 digits
-		{"amateur siro", "siro789", "SIRO-789"},              // Amateur prefix + 3 digits
-		{"amateur maan", "maan321", "MAAN-321"},              // Amateur prefix + 3 digits
-		{"3 letter cap", "cap00123", "CAP-123"},              // Standard 3-letter prefix
-		{"3 letter CAP uppercase", "CAP00123", "CAP-123"},    // Input already uppercase
-		{"3 letter ntk", "ntk00456", "NTK-456"},              // Standard 3-letter prefix
-		{"3 letter ara", "ara00789", "ARA-789"},              // Standard 3-letter prefix
-		{"4 digit amateur", "oreco1234", "ORECO-1234"},       // Amateur + 4 digits (keeps all)
-		{"6 letter prefix", "abcdef123", "ABCDEF-123"},       // Long prefix + 3 digits
-
-		// Edge cases
-		{"5 digit number", "abc12345", "ABC-12345"},        // 5 digits kept as-is
-		{"2 digit number padded", "abc00012", "ABC-012"},   // 12 padded to 012
-		{"7 letter prefix", "abcdefg00123", "ABCDEFG-123"}, // Very long prefix
-
-		// DMM h_<digits> prefix stripped by normalizeContentID, then normalized
-		{"from h_ prefix", "smkcx003", "SMKCX-003"},   // After h_1472 stripped by normalizeContentID
-		{"from h_ prefix san", "san00167", "SAN-167"}, // After h_796 stripped by normalizeContentID
-
-		// Generalized prefix stripping in normalizeID (leading digits OR h_<digits>)
-		{"h_ prefix in normalizeID", "h_1472smkcx003", "SMKCX-003"}, // h_1472 stripped → SMKCX-003
-		{"h_ prefix san in normalizeID", "h_796san167", "SAN-167"},  // h_796 stripped → SAN-167
-		{"numeric prefix in normalizeID", "9ipx535", "IPX-535"},     // Leading 9 stripped → IPX-535
-		{"channel prefix in normalizeID", "61mdb087", "MDB-087"},    // Leading 61 stripped → MDB-087
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := normalizeID(tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestStripRentalSuffix(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{"standard rental ID", "1mdb087r", "1mdb087"},
-		{"r after letter not stripped", "abcr", "abcr"},
-		{"single char r", "r", "r"},
-		{"empty string", "", ""},
-		{"already stripped", "mdb087", "mdb087"},
-		{"multiple trailing r", "1mdb087rr", "1mdb087rr"},
-		{"uppercase R", "1MDB087R", "1MDB087"},
-		{"r after zero", "1mdb080r", "1mdb080"},
-		{"two char ID ending in r", "0r", "0"},
-		{"just digit then r", "5r", "5"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, stripRentalSuffix(tt.input))
-		})
-	}
-}
-
-// TestExtractContentIDFromURL verifies content ID extraction from URLs
-func TestExtractContentIDFromURL(t *testing.T) {
-	tests := []struct {
-		name     string
-		url      string
-		expected string
-	}{
-		{
-			name:     "www.dmm.co.jp digital video",
-			url:      "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/",
-			expected: "ipx00535",
-		},
-		{
-			name:     "www.dmm.co.jp physical DVD",
-			url:      "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abp00420/",
-			expected: "abp00420",
-		},
-		{
-			name:     "video.dmm.co.jp",
-			url:      "https://video.dmm.co.jp/av/content/?id=ipx00535",
-			expected: "ipx00535",
-		},
-		{
-			name:     "with query parameters",
-			url:      "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/?ref=search",
-			expected: "ipx00535",
-		},
-		{
-			name:     "amateur video",
-			url:      "https://video.dmm.co.jp/amateur/content/?id=oreco183",
-			expected: "oreco183",
-		},
-		{
-			name:     "no content ID",
-			url:      "https://www.dmm.co.jp/",
-			expected: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractContentIDFromURL(tt.url)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestCleanString verifies string cleaning
-func TestCleanString(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{"with newlines", "Hello\nWorld", "Hello World"},
-		{"with tabs", "Hello\tWorld", "Hello World"},
-		{"with carriage returns", "Hello\rWorld", "Hello World"},
-		{"multiple spaces", "Hello    World", "Hello World"},
-		{"leading/trailing spaces", "  Hello World  ", "Hello World"},
-		{"mixed whitespace", "  Hello\n\tWorld  \r", "Hello World"},
-		{"already clean", "Hello World", "Hello World"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := scraperutil.CleanString(tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestSearch_NetworkErrors verifies error handling for network issues
-// Note: These tests verify that Search() returns errors when contentIDRepo is not available
-// or when the repository/network operations fail. Full integration testing with mock servers
-// would require more complex setup.
-func TestSearch_NetworkErrors(t *testing.T) {
-	t.Run("no content ID repository", func(t *testing.T) {
-		settings := createTestSettings(true, nil)
-		scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false)) // nil repository
-
-		_, err := scraper.Search(context.Background(), "IPX-535")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "not available")
-	})
-}
-
-// TestParseHTML_OldSite verifies parsing of www.dmm.co.jp HTML
-func TestParseHTML_OldSite(t *testing.T) {
-	htmlContent := `
-<!DOCTYPE html>
-<html>
-<head>
-	<meta property="og:title" content="Test Title">
-</head>
-<body>
-	<h1 id="title" class="item">Test Japanese Title テスト</h1>
-	<div class="mg-b20 lh4">
-		<p class="mg-b20">This is the description of the movie.</p>
-	</div>
-
-	<!-- Release Date -->
-	<table>
-		<tr>
-			<td>Release: 2024/01/15</td>
-		</tr>
-		<tr>
-			<td>Runtime: 120 minutes</td>
-		</tr>
-	</table>
-
-	<!-- Director -->
-	<a href="?director=123">Test Director</a>
-
-	<!-- Maker -->
-	<a href="?maker=456">Test Studio</a>
-
-	<!-- Label -->
-	<a href="?label=789">Test Label</a>
-
-	<!-- Actresses and Genres in table -->
-	<table>
-		<tr>
-			<td>Actress:</td>
-			<td>
-				<a href="?actress=111">Test Actress</a>
-				<a href="?actress=222">Another Actress</a>
-			</td>
-		</tr>
-		<tr>
-			<td>Genre:</td>
-			<td>
-				<a href="/genre/1">Drama</a>
-				<a href="/genre/2">Romance</a>
-			</td>
-		</tr>
-	</table>
-
-	<!-- Cover Image -->
-	<img src="https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535ps.jpg" />
-
-	<!-- Screenshots -->
-	<a name="sample-image"><img data-lazy="https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535-1.jpg" /></a>
-	<a name="sample-image"><img data-lazy="https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535-2.jpg" /></a>
-
-	<!-- Rating -->
-	<strong>4.5 points</strong>
-	<p class="d-review__evaluates"><strong>100</strong> reviews</p>
-</body>
-</html>
-`
-
-	settings := createTestSettings(true, nil)
-	settings.ScrapeActress = ptrBool(true)
-	scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(true, false))
-	doc, err := parseHTMLString(htmlContent)
-	require.NoError(t, err)
-
-	stubDMMMetadataRequests(t, scraper)
-	result, err := scraper.parseHTML(context.Background(), doc, "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/")
-	require.NoError(t, err)
-
-	assert.Equal(t, "dmm", result.Source)
-	assert.Equal(t, "Test Japanese Title テスト", result.Title)
-	assert.Equal(t, "This is the description of the movie.", result.Description)
-	assert.Equal(t, "Test Director", result.Director)
-	assert.Equal(t, "Test Studio", result.Maker)
-	assert.Equal(t, "Test Label", result.Label)
-	assert.Equal(t, 120, result.Runtime)
-	assert.NotNil(t, result.ReleaseDate)
-	assert.Equal(t, 2024, result.ReleaseDate.Year())
-	assert.Equal(t, time.January, result.ReleaseDate.Month())
-	assert.Equal(t, 15, result.ReleaseDate.Day())
-	assert.Len(t, result.Genres, 2)
-	assert.Contains(t, result.Genres, "Drama")
-	assert.Contains(t, result.Genres, "Romance")
-	assert.Len(t, result.Actresses, 2)
-	assert.Equal(t, "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg", result.CoverURL)
-	assert.Len(t, result.ScreenshotURL, 2)
-}
 
 // TestParseHTML_NewSite verifies parsing of video.dmm.co.jp HTML
 func TestParseHTML_NewSite(t *testing.T) {
@@ -535,292 +123,6 @@ func TestParseHTML_NewSite(t *testing.T) {
 	assert.Len(t, result.ScreenshotURL, 2)        // Should not include pl.jpg cover
 }
 
-// TestExtractActresses verifies actress extraction with filtering
-// Note: extractActresses always extracts actresses from HTML - the scrapeActress flag
-// is only checked in parseHTML() to decide whether to call extractActresses
-func TestExtractActresses(t *testing.T) {
-	tests := []struct {
-		name          string
-		html          string
-		expectedCount int
-		checkNames    []string
-	}{
-		{
-			name: "Japanese names",
-			html: `<table><tr><td>出演者:</td><td>
-				<a href="?actress=111">山田 花子</a>
-				<a href="?actress=222">田中 美咲</a>
-			</td></tr></table>`,
-			expectedCount: 2,
-			checkNames:    []string{"山田 花子", "田中 美咲"},
-		},
-		{
-			name: "English names",
-			html: `<table><tr><td>Actress:</td><td>
-				<a href="?actress=111">Jane Doe</a>
-				<a href="?actress=222">Mary Smith</a>
-			</td></tr></table>`,
-			expectedCount: 2,
-			checkNames:    []string{"Doe", "Smith"}, // Check first names are extracted (note: FirstName field gets second part)
-		},
-		{
-			name: "Actress ID in non-leading query parameter",
-			html: `<table><tr><td>出演者:</td><td>
-				<a href="/av/list/?foo=bar&actress=333">高橋 あい</a>
-			</td></tr></table>`,
-			expectedCount: 1,
-			checkNames:    []string{"高橋 あい"},
-		},
-		{
-			name: "Filter out UI elements",
-			html: `<table><tr><td>actress:</td><td>
-				<a href="?actress=111">Test Actress</a>
-				<a href="?actress=222">購入前</a>
-				<a href="?actress=333">レビュー</a>
-			</td></tr></table>`,
-			expectedCount: 1,
-			checkNames:    []string{"Actress"}, // Only real actress retained (FirstName="Actress"), UI elements filtered
-		},
-		{
-			name: "With thumbnail images",
-			html: `<table><tr><td>演者:</td><td>
-				<a href="?actress=111"><img src="https://pics.dmm.co.jp/actress/111/thumb.jpg">山田 花子</a>
-				<a href="?actress=222"><img src="https://pics.dmm.co.jp/actress/222/thumb.jpg">田中 美咲</a>
-			</td></tr></table>`,
-			expectedCount: 2,
-			checkNames:    []string{"山田 花子", "田中 美咲"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-			doc, err := parseHTMLString(fmt.Sprintf("<html><body>%s</body></html>", tt.html))
-			require.NoError(t, err)
-
-			stubDMMMetadataRequests(t, scraper)
-			actresses := scraper.extractActresses(context.Background(), doc)
-			assert.Len(t, actresses, tt.expectedCount)
-
-			for _, name := range tt.checkNames {
-				found := false
-				for _, actress := range actresses {
-					// Check Japanese name or first name for matches
-					if actress.JapaneseName == name || actress.FirstName == name {
-						found = true
-						break
-					}
-				}
-				assert.True(t, found, "Expected to find actress with name containing: %s", name)
-			}
-		})
-	}
-}
-
-func TestExtractActressesFromStreamingPage_CastSectionPriority(t *testing.T) {
-	settings := createTestSettings(true, nil)
-	scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-	html := `<html><body>
-		<div class="recommend">
-			<a href="/av/list/?actress=1044099&i3_ref=recommend">美園和花</a>
-			<a href="/av/list/?actress=1099472&i3_ref=recommend">瀬戸環奈</a>
-		</div>
-		<div data-e2eid="actress-information">
-			<h2>この商品に出演しているAV女優</h2>
-			<a href="/av/list/?actress=1056227">広瀬結香</a>
-			<a href="/av/list/?actress=1056227">
-				<picture>
-					<source srcset="https://awsimgsrc.dmm.co.jp/pics_dig/mono/actjpgs/hirose_yuuka.jpg?w=125&amp;h=125&amp;f=webp&amp;t=margin">
-					<img src="https://awsimgsrc.dmm.co.jp/pics_dig/mono/actjpgs/hirose_yuuka.jpg?w=125&h=125&t=margin">
-				</picture>
-				広瀬結香
-			</a>
-			<a href="/av/content/?id=1sdmm00132&dmmref=actress_video_detail">
-				<img src="https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1sdmm00132/1sdmm00132ps.jpg?w=90&h=122&t=margin">
-			</a>
-		</div>
-	</body></html>`
-
-	doc, err := parseHTMLString(html)
-	require.NoError(t, err)
-
-	stubDMMMetadataRequests(t, scraper)
-	actresses := scraper.extractActressesFromStreamingPage(context.Background(), doc)
-	require.Len(t, actresses, 1)
-	assert.Equal(t, 1056227, actresses[0].DMMID)
-	assert.Equal(t, "広瀬結香", actresses[0].JapaneseName)
-	assert.Equal(t, "https://pics.dmm.co.jp/mono/actjpgs/hirose_yuuka.jpg", actresses[0].ThumbURL)
-}
-
-func TestExtractActressesFromStreamingPage_HeadingFallback(t *testing.T) {
-	settings := createTestSettings(true, nil)
-	scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-	html := `<html><body>
-		<div class="recommend">
-			<a href="/av/list/?actress=999999&i3_ref=recommend">おすすめ女優</a>
-		</div>
-		<section class="cast-area">
-			<div>
-				<h2>この商品に出演しているAV女優</h2>
-			</div>
-			<div>
-				<a href="/av/list/?foo=1&actress=2001">
-					<img src="https://awsimgsrc.dmm.co.jp/pics_dig/mono/actjpgs/test_cast.jpg?w=40&h=40&t=margin">
-					主演女優
-				</a>
-			</div>
-		</section>
-	</body></html>`
-
-	doc, err := parseHTMLString(html)
-	require.NoError(t, err)
-
-	stubDMMMetadataRequests(t, scraper)
-	actresses := scraper.extractActressesFromStreamingPage(context.Background(), doc)
-	require.Len(t, actresses, 1)
-	assert.Equal(t, 2001, actresses[0].DMMID)
-	assert.Equal(t, "主演女優", actresses[0].JapaneseName)
-	assert.Equal(t, "https://pics.dmm.co.jp/mono/actjpgs/test_cast.jpg", actresses[0].ThumbURL)
-}
-
-func TestExtractActressesFromStreamingPage_SkipsRecommendationOnlyLinks(t *testing.T) {
-	settings := createTestSettings(true, nil)
-	scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-	html := `<html><body>
-		<div class="recommend-list">
-			<a href="/av/list/?actress=1044099&i3_ref=recommend">美園和花</a>
-			<a href="/av/list/?actress=1099472&i3_ref=recommend">瀬戸環奈</a>
-			<a href="/av/list/?actress=1054998&i3_ref=recommend">松本いちか</a>
-		</div>
-	</body></html>`
-
-	doc, err := parseHTMLString(html)
-	require.NoError(t, err)
-
-	stubDMMMetadataRequests(t, scraper)
-	actresses := scraper.extractActressesFromStreamingPage(context.Background(), doc)
-	assert.Len(t, actresses, 0)
-}
-
-// TestExtractGenres verifies genre extraction
-func TestExtractGenres(t *testing.T) {
-	tests := []struct {
-		name           string
-		html           string
-		expectedCount  int
-		expectedGenres []string
-	}{
-		{
-			name:           "English genre label",
-			html:           `Genre:<a href="/genre/1">Drama</a><a href="/genre/2">Romance</a></tr>`,
-			expectedCount:  2,
-			expectedGenres: []string{"Drama", "Romance"},
-		},
-		{
-			name:           "Japanese genre label",
-			html:           `ジャンル：<a href="/genre/1">ドラマ</a><a href="/genre/2">ロマンス</a></tr>`,
-			expectedCount:  2,
-			expectedGenres: []string{"ドラマ", "ロマンス"},
-		},
-		{
-			name:           "No genres",
-			html:           `<html><body>No genres here</body></html>`,
-			expectedCount:  0,
-			expectedGenres: []string{},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-			doc, err := parseHTMLString(fmt.Sprintf("<html><body>%s</body></html>", tt.html))
-			require.NoError(t, err)
-
-			genres := scraper.extractGenres(doc)
-			assert.Len(t, genres, tt.expectedCount)
-
-			for _, genre := range tt.expectedGenres {
-				assert.Contains(t, genres, genre)
-			}
-		})
-	}
-}
-
-// TestExtractReleaseDate verifies release date extraction
-func TestExtractReleaseDate(t *testing.T) {
-	tests := []struct {
-		name         string
-		html         string
-		expectNil    bool
-		expectedDate string
-	}{
-		{
-			name:         "valid date",
-			html:         "<html><body>Release: 2024/01/15</body></html>",
-			expectNil:    false,
-			expectedDate: "2024-01-15",
-		},
-		{
-			name:      "no date",
-			html:      "<html><body>No date here</body></html>",
-			expectNil: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-			doc, err := parseHTMLString(tt.html)
-			require.NoError(t, err)
-
-			releaseDate := scraper.extractReleaseDate(doc)
-
-			if tt.expectNil {
-				assert.Nil(t, releaseDate)
-			} else {
-				require.NotNil(t, releaseDate)
-				assert.Equal(t, tt.expectedDate, releaseDate.Format("2006-01-02"))
-			}
-		})
-	}
-}
-
-// TestExtractRuntime verifies runtime extraction
-func TestExtractRuntime(t *testing.T) {
-	tests := []struct {
-		name     string
-		html     string
-		expected int
-	}{
-		{"minutes in English", "<html><body>120 minutes</body></html>", 120},
-		{"minutes in Japanese", "<html><body>120分</body></html>", 120},
-		{"no runtime", "<html><body>No runtime</body></html>", 0},
-		{"two-digit runtime", "<html><body>90 minutes</body></html>", 90},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-			doc, err := parseHTMLString(tt.html)
-			require.NoError(t, err)
-
-			runtime := scraper.extractRuntime(doc)
-			assert.Equal(t, tt.expected, runtime)
-		})
-	}
-}
-
 // TestExtractRating_OldSite verifies rating extraction from old site
 func TestExtractRating_OldSite(t *testing.T) {
 	tests := []struct {
@@ -890,706 +192,6 @@ func TestExtractRating_OldSite(t *testing.T) {
 func parseHTMLString(html string) (*goquery.Document, error) {
 	reader := strings.NewReader(html)
 	return goquery.NewDocumentFromReader(reader)
-}
-
-// TestExtractDescription_EdgeCases verifies description extraction with various HTML structures
-func TestExtractDescription_EdgeCases(t *testing.T) {
-	tests := []struct {
-		name        string
-		html        string
-		isNewSite   bool
-		expected    string
-		description string
-	}{
-		{
-			name: "Multiple paragraphs",
-			html: `<html><body>
-				<div class="mg-b20 lh4">
-					<p class="mg-b20">First paragraph.</p>
-					<p class="mg-b20">Second paragraph.</p>
-				</div>
-			</body></html>`,
-			isNewSite:   false,
-			expected:    "First paragraph.Second paragraph.",
-			description: "Should extract all paragraphs from description div",
-		},
-		{
-			name: "Description without p tag",
-			html: `<html><body>
-				<div class="mg-b20 lh4">Direct description text</div>
-			</body></html>`,
-			isNewSite:   false,
-			expected:    "Direct description text",
-			description: "Should extract description from div directly",
-		},
-		{
-			name: "Empty description",
-			html: `<html><body>
-				<div class="mg-b20 lh4"></div>
-			</body></html>`,
-			isNewSite:   false,
-			expected:    "",
-			description: "Should handle empty description",
-		},
-		{
-			name: "Description with extra whitespace",
-			html: `<html><body>
-				<div class="mg-b20 lh4">
-					<p class="mg-b20">
-						Description   with
-						extra   whitespace
-					</p>
-				</div>
-			</body></html>`,
-			isNewSite:   false,
-			expected:    "Description with extra whitespace",
-			description: "Should clean whitespace",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-			doc, err := parseHTMLString(tt.html)
-			require.NoError(t, err)
-
-			result := scraper.extractDescription(doc, tt.isNewSite)
-			assert.Equal(t, tt.expected, result, tt.description)
-		})
-	}
-}
-
-// TestExtractDirector_EdgeCases verifies director extraction with various patterns
-func TestExtractDirector_EdgeCases(t *testing.T) {
-	tests := []struct {
-		name        string
-		html        string
-		expected    string
-		description string
-	}{
-		{
-			name:        "Director with special characters",
-			html:        `<a href="?director=123">山田 太郎</a>`,
-			expected:    "山田 太郎",
-			description: "Should handle Japanese director name",
-		},
-		{
-			name:        "Multiple directors",
-			html:        `<a href="?director=123">Director One</a><a href="?director=456">Director Two</a>`,
-			expected:    "Director One",
-			description: "Should extract first director only",
-		},
-		{
-			name:        "Director with extra whitespace",
-			html:        `<a href="?director=123">  Director Name  </a>`,
-			expected:    "Director Name",
-			description: "Should clean whitespace from director name",
-		},
-		{
-			name:        "Director with new path-based href",
-			html:        `<a href="/mono/dvd/-/list/=/article=director/id=102296/">マサルパンサー</a>`,
-			expected:    "マサルパンサー",
-			description: "Should extract director from new DMM path-based href (article=director/id=)",
-		},
-		{
-			name:        "Director in new table-row format with 監督 label",
-			html:        `<table><tr><td>監督：</td><td><a href="/mono/dvd/-/list/=/article=director/id=102296/">マサルパンサー</a></td></tr></table>`,
-			expected:    "マサルパンサー",
-			description: "Should extract director from new DMM table format with 監督 label",
-		},
-		{
-			name:        "breadcrumb article=directory does not false-match director",
-			html:        `<a href="/mono/dvd/-/list/=/article=directory/id=5/">メーカー</a>`,
-			expected:    "",
-			description: "article=directory/id= (breadcrumb) must not match the article=director/id= selector",
-		},
-		{
-			name:        "mixed old and new director links — first in DOM wins",
-			html:        `<a href="?director=123">Old Director</a><a href="/mono/dvd/-/list/=/article=director/id=456/">New Director</a>`,
-			expected:    "Old Director",
-			description: "goquery returns combined-selector matches in document order; first match wins",
-		},
-		{
-			name:        "No director",
-			html:        `<html><body>No director info</body></html>`,
-			expected:    "",
-			description: "Should return empty when no director found",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-			doc, err := parseHTMLString(fmt.Sprintf("<html><body>%s</body></html>", tt.html))
-			require.NoError(t, err)
-
-			result := scraper.extractDirector(doc)
-			assert.Equal(t, tt.expected, result, tt.description)
-		})
-	}
-}
-
-// TestExtractMaker_Formats verifies maker extraction with different URL formats
-func TestExtractMaker_Formats(t *testing.T) {
-	tests := []struct {
-		name        string
-		html        string
-		isNewSite   bool
-		expected    string
-		description string
-	}{
-		{
-			name:        "Maker with ?maker= format",
-			html:        `<a href="?maker=123">Studio Name</a>`,
-			isNewSite:   false,
-			expected:    "Studio Name",
-			description: "Should extract maker from ?maker= link",
-		},
-		{
-			name:        "Maker with /article=maker/ format",
-			html:        `<a href="/article=maker/id=123">Studio Name</a>`,
-			isNewSite:   false,
-			expected:    "Studio Name",
-			description: "Should extract maker from /article=maker/ link",
-		},
-		{
-			name:        "Maker with Japanese characters",
-			html:        `<a href="?maker=123">アイデアポケット</a>`,
-			isNewSite:   false,
-			expected:    "アイデアポケット",
-			description: "Should handle Japanese maker name",
-		},
-		{
-			name:        "No maker",
-			html:        `<html><body>No maker info</body></html>`,
-			isNewSite:   false,
-			expected:    "",
-			description: "Should return empty when no maker found",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-			doc, err := parseHTMLString(fmt.Sprintf("<html><body>%s</body></html>", tt.html))
-			require.NoError(t, err)
-
-			result := scraper.extractMaker(doc, tt.isNewSite)
-			assert.Equal(t, tt.expected, result, tt.description)
-		})
-	}
-}
-
-// TestExtractLabel_Formats verifies label extraction with different URL formats
-func TestExtractLabel_Formats(t *testing.T) {
-	tests := []struct {
-		name        string
-		html        string
-		expected    string
-		description string
-	}{
-		{
-			name:        "Label with ?label= format",
-			html:        `<a href="?label=123">Label Name</a>`,
-			expected:    "Label Name",
-			description: "Should extract label from ?label= link",
-		},
-		{
-			name:        "Label with /article=label/ format",
-			html:        `<a href="/article=label/id=123">Label Name</a>`,
-			expected:    "Label Name",
-			description: "Should extract label from /article=label/ link",
-		},
-		{
-			name:        "Label with special characters",
-			html:        `<a href="?label=123">Label &amp; Co.</a>`,
-			expected:    "Label & Co.",
-			description: "Should decode HTML entities in label (&amp; becomes &)",
-		},
-		{
-			name:        "No label",
-			html:        `<html><body>No label info</body></html>`,
-			expected:    "",
-			description: "Should return empty when no label found",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-			doc, err := parseHTMLString(fmt.Sprintf("<html><body>%s</body></html>", tt.html))
-			require.NoError(t, err)
-
-			result := scraper.extractLabel(doc)
-			assert.Equal(t, tt.expected, result, tt.description)
-		})
-	}
-}
-
-// TestExtractSeries_EdgeCases verifies series extraction handles empty cases
-func TestExtractSeries_EdgeCases(t *testing.T) {
-	tests := []struct {
-		name        string
-		html        string
-		isNewSite   bool
-		expected    string
-		description string
-	}{
-		{
-			name:        "No series",
-			html:        `<html><body>No series info</body></html>`,
-			isNewSite:   false,
-			expected:    "",
-			description: "Should return empty when no series found",
-		},
-		{
-			name:        "Empty series tag",
-			html:        `<html><body><a href="/digital/videoa/-/list/=/article=series/id=123/"></a></td></body></html>`,
-			isNewSite:   false,
-			expected:    "",
-			description: "Should handle empty series name",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-			doc, err := parseHTMLString(tt.html)
-			require.NoError(t, err)
-
-			result := scraper.extractSeries(doc, tt.isNewSite)
-			assert.Equal(t, tt.expected, result, tt.description)
-		})
-	}
-}
-
-// TestExtractCoverURL_EdgeCases verifies cover URL extraction with various patterns
-func TestExtractCoverURL_EdgeCases(t *testing.T) {
-	tests := []struct {
-		name        string
-		html        string
-		isNewSite   bool
-		expected    string
-		description string
-	}{
-		{
-			name:        "Digital video cover",
-			html:        `<img src="https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535ps.jpg" />`,
-			isNewSite:   false,
-			expected:    "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg",
-			description: "Should replace ps.jpg with pl.jpg and upgrade to awsimgsrc CDN",
-		},
-		{
-			name:        "Physical DVD cover",
-			html:        `<img src="https://pics.dmm.co.jp/mono/movie/adult/abp420/abp420ps.jpg" />`,
-			isNewSite:   false,
-			expected:    "https://awsimgsrc.dmm.com/dig/mono/movie/abp420/abp420pl.jpg",
-			description: "Should replace ps.jpg with pl.jpg and upgrade to awsimgsrc CDN for DVD",
-		},
-		{
-			name:        "Amateur cover",
-			html:        `<img src="https://pics.dmm.co.jp/digital/amateur/xyz123/xyz123ps.jpg" />`,
-			isNewSite:   false,
-			expected:    "https://awsimgsrc.dmm.com/dig/digital/amateur/xyz123/xyz123pl.jpg",
-			description: "Should handle amateur category covers and upgrade to awsimgsrc CDN",
-		},
-		{
-			name:        "No cover image",
-			html:        `<html><body>No images</body></html>`,
-			isNewSite:   false,
-			expected:    "",
-			description: "Should return empty when no cover found",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-			doc, err := parseHTMLString(fmt.Sprintf("<html><body>%s</body></html>", tt.html))
-			require.NoError(t, err)
-
-			result := scraper.extractCoverURL(doc, tt.isNewSite, "")
-			assert.Equal(t, tt.expected, result, tt.description)
-		})
-	}
-}
-
-// TestExtractScreenshots_EdgeCases verifies screenshot extraction with various patterns
-func TestExtractScreenshots_EdgeCases(t *testing.T) {
-	tests := []struct {
-		name          string
-		html          string
-		isNewSite     bool
-		expectedCount int
-		description   string
-	}{
-		{
-			name: "Multiple screenshots",
-			html: `<html><body>
-				<a name="sample-image"><img data-lazy="https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535-1.jpg" /></a>
-				<a name="sample-image"><img data-lazy="https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535-2.jpg" /></a>
-				<a name="sample-image"><img data-lazy="https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535-3.jpg" /></a>
-			</body></html>`,
-			isNewSite:     false,
-			expectedCount: 3,
-			description:   "Should extract all screenshot URLs",
-		},
-		{
-			name: "Screenshots with jp- prefix added",
-			html: `<html><body>
-				<a name="sample-image"><img data-lazy="https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535-1.jpg" /></a>
-			</body></html>`,
-			isNewSite:     false,
-			expectedCount: 1,
-			description:   "Should add jp- prefix to screenshots",
-		},
-		{
-			name:          "No screenshots",
-			html:          `<html><body>No screenshots</body></html>`,
-			isNewSite:     false,
-			expectedCount: 0,
-			description:   "Should return empty array when no screenshots found",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-			doc, err := parseHTMLString(tt.html)
-			require.NoError(t, err)
-
-			result := scraper.extractScreenshots(doc, tt.isNewSite)
-			assert.Len(t, result, tt.expectedCount, tt.description)
-
-			if tt.expectedCount > 0 {
-				for _, url := range result {
-					assert.Contains(t, url, "jp-", "Screenshot URL should contain jp- prefix")
-				}
-			}
-		})
-	}
-}
-
-// TestParseHTML_ScrapeActressFlag verifies actress extraction respects scrape_actress flag
-func TestParseHTML_ScrapeActressFlag(t *testing.T) {
-	htmlContent := `
-<!DOCTYPE html>
-<html>
-<body>
-	<h1 id="title" class="item">Test Movie</h1>
-	<table>
-		<tr>
-			<td>Actress:</td>
-			<td>
-				<a href="?actress=111">Test Actress</a>
-			</td>
-		</tr>
-	</table>
-</body>
-</html>
-`
-
-	tests := []struct {
-		name               string
-		scrapeActress      bool
-		expectedActressLen int
-	}{
-		{
-			name:               "Scrape actress enabled",
-			scrapeActress:      true,
-			expectedActressLen: 1,
-		},
-		{
-			name:               "Scrape actress disabled",
-			scrapeActress:      false,
-			expectedActressLen: 0,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			settings.ScrapeActress = ptrBool(tt.scrapeActress)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(tt.scrapeActress, false))
-
-			doc, err := parseHTMLString(htmlContent)
-			require.NoError(t, err)
-
-			stubDMMMetadataRequests(t, scraper)
-			result, err := scraper.parseHTML(context.Background(), doc, "https://www.dmm.co.jp/test")
-			require.NoError(t, err)
-
-			assert.Len(t, result.Actresses, tt.expectedActressLen)
-		})
-	}
-}
-
-// TestNormalizeContentID_EdgeCases verifies content ID normalization with edge cases
-func TestNormalizeContentID_EdgeCases(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{"Empty string", "", ""},
-		{"Only letters", "ABC", "abc"},
-		{"Only numbers", "123", "123"},
-		{"Single character prefix with hyphen", "A-1", "a00001"},      // Had hyphen = padding
-		{"Long prefix with hyphen", "ABCDEF-123", "abcdef00123"},      // Had hyphen = padding
-		{"Multiple hyphens", "A-B-C-123", "abc00123"},                 // Had hyphen = padding
-		{"Special suffix with hyphen", "IPX-535-HD", "ipx00535hd"},    // Had hyphen = padding
-		{"Uppercase with suffix and hyphen", "ABC-001Z", "abc00001z"}, // Had hyphen = padding
-		{"Long prefix no hyphen", "ABCDEF123", "abcdef123"},           // No hyphen, 6+3 = no padding (amateur)
-		{"Short prefix no hyphen", "ABC123", "abc00123"},              // No hyphen, 3+3 = padding (standard, conservative)
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := normalizeContentID(tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestNormalizeID_EdgeCases verifies ID normalization with edge cases
-func TestNormalizeID_EdgeCases(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{"Empty string", "", ""},
-		{"Only letters lowercase", "abc", "ABC"},
-		{"Only letters uppercase", "ABC", "ABC"},
-		{"Only numbers", "12345", "12345"},
-		{"Mixed case 6 letters + 5 digits", "AbCdEf00123", "ABCDEF-123"}, // 6 letters + 5 digits (>4) = hyphen
-		{"Leading digit prefix", "1abc00123", "ABC-123"},                 // 3 letters + 5 digits (>4) = hyphen
-		{"Multiple leading digits", "999xyz00456", "XYZ-456"},            // 3 letters + 5 digits (>4) = hyphen
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := normalizeID(tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestNormalizeID_MalformedInputs tests handling of malformed and edge case inputs
-func TestNormalizeID_MalformedInputs(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		// Whitespace handling
-		{"Leading whitespace", " sone860", " SONE860"},   // Whitespace preserved (not stripped in current implementation)
-		{"Trailing whitespace", "sone860 ", "SONE-860 "}, // Normalizes ID, preserves trailing space
-		{"Internal whitespace", "sone 860", "SONE 860"},  // No match - returns uppercase as-is
-
-		// Special characters (no match - returns uppercase as-is)
-		{"Special chars in ID", "IPX-535!@#", "IPX-535!@#"},
-		{"Asterisk in ID", "SONE*860", "SONE*860"},
-
-		// Very long numbers (no integer overflow with string-based approach)
-		// Leading zeros are stripped, then padded to minimum 3 digits
-		{"Very long number", "ipx" + strings.Repeat("0", 100) + "1", "IPX-001"},
-		{"Extremely long number", "abc" + strings.Repeat("9", 200), "ABC-" + strings.Repeat("9", 200)},
-
-		// All zeros
-		{"All zero digits", "ipx00000", "IPX-000"},
-		{"Single zero", "abc0", "ABC-000"},
-
-		// Very short numbers
-		{"Single digit", "abc1", "ABC-001"},
-		{"Two digits", "abc12", "ABC-012"},
-
-		// Only components (no match patterns)
-		{"Only prefix", "sone", "SONE"},
-		{"Only numbers", "860", "860"},
-
-		// Mixed case already handled in main tests
-		{"MixedCase input", "AbC123", "ABC-123"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := normalizeID(tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestExtractCandidateURLs_Priorities verifies URL priority assignment
-func TestExtractCandidateURLs_Priorities(t *testing.T) {
-	tests := []struct {
-		name             string
-		html             string
-		contentID        string
-		expectedPriority int
-		expectedURL      string
-		description      string
-	}{
-		{
-			name: "Physical DVD has highest priority",
-			html: `
-				<a href="https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=sone860/">Physical DVD</a>
-				<a href="https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/">Monthly Standard</a>
-			`,
-			contentID:        "sone860",
-			expectedPriority: 350,
-			expectedURL:      "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=sone860/",
-			description:      "/mono/dvd/ should have priority 350 (highest - full metadata)",
-		},
-		{
-			name: "Digital video has second priority",
-			html: `
-				<a href="https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=mdb087/">Digital Video</a>
-				<a href="https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/">Monthly Standard</a>
-			`,
-			contentID:        "mdb087",
-			expectedPriority: 300,
-			expectedURL:      "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=mdb087/",
-			description:      "/digital/videoa/ should have priority 300 (full metadata)",
-		},
-		{
-			name: "Streaming video has third priority",
-			html: `
-				<a href="https://video.dmm.co.jp/av/content/?id=61mdb087">Streaming</a>
-				<a href="https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/">Monthly Standard</a>
-			`,
-			contentID:        "61mdb087",
-			expectedPriority: 200,
-			expectedURL:      "https://video.dmm.co.jp/av/content/?id=61mdb087",
-			description:      "video.dmm.co.jp/av/ should have priority 200",
-		},
-		{
-			name: "Monthly premium has fourth priority",
-			html: `
-				<a href="https://www.dmm.co.jp/monthly/premium/-/detail/=/cid=61mdb087/">Monthly Premium</a>
-				<a href="https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=mdb087/">Monthly Standard</a>
-			`,
-			contentID:        "61mdb087",
-			expectedPriority: 150,
-			expectedURL:      "https://www.dmm.co.jp/monthly/premium/-/detail/=/cid=61mdb087/",
-			description:      "/monthly/premium/ should have priority 150 (limited metadata)",
-		},
-		{
-			name: "Monthly standard has lowest priority",
-			html: `
-				<a href="https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/">Monthly Standard</a>
-			`,
-			contentID:        "61mdb087",
-			expectedPriority: 100,
-			expectedURL:      "https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/",
-			description:      "/monthly/standard/ should have priority 100 (limited metadata)",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			settings.UseBrowser = true
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, true))
-
-			doc, err := parseHTMLString(fmt.Sprintf("<html><body>%s</body></html>", tt.html))
-			require.NoError(t, err)
-
-			candidates := scraper.extractCandidateURLs(doc, tt.contentID)
-			require.NotEmpty(t, candidates, "Should extract at least one candidate")
-
-			// Find the candidate with highest priority
-			var best urlCandidate
-			for _, c := range candidates {
-				if c.priority > best.priority {
-					best = c
-				}
-			}
-
-			assert.Equal(t, tt.expectedPriority, best.priority, tt.description)
-			assert.Equal(t, tt.expectedURL, best.url)
-		})
-	}
-}
-
-// TestExtractCandidateURLs_BaseIDMatching verifies base ID extraction and matching
-func TestExtractCandidateURLs_BaseIDMatching(t *testing.T) {
-	tests := []struct {
-		name        string
-		html        string
-		contentID   string
-		shouldMatch bool
-		description string
-	}{
-		{
-			name: "Matches base ID without prefix",
-			html: `
-				<a href="https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=sone860/">Product</a>
-			`,
-			contentID:   "4sone860",
-			shouldMatch: true,
-			description: "Should match base ID 'sone860' from content ID '4sone860'",
-		},
-		{
-			name: "Matches content ID with prefix",
-			html: `
-				<a href="https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/">Product</a>
-			`,
-			contentID:   "61mdb087",
-			shouldMatch: true,
-			description: "Should match content ID '61mdb087'",
-		},
-		{
-			name: "Does not match unrelated ID",
-			html: `
-				<a href="https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=xyz123/">Product</a>
-			`,
-			contentID:   "abc456",
-			shouldMatch: false,
-			description: "Should not match unrelated IDs",
-		},
-		{
-			name: "Matches base ID when URL uses base format",
-			html: `
-				<a href="https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/">Product</a>
-			`,
-			contentID:   "ipx00535",
-			shouldMatch: true,
-			description: "Should match exact content ID 'ipx00535'",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(true, nil)
-			scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-			doc, err := parseHTMLString(fmt.Sprintf("<html><body>%s</body></html>", tt.html))
-			require.NoError(t, err)
-
-			candidates := scraper.extractCandidateURLs(doc, tt.contentID)
-
-			if tt.shouldMatch {
-				assert.NotEmpty(t, candidates, tt.description)
-			} else {
-				assert.Empty(t, candidates, tt.description)
-			}
-		})
-	}
 }
 
 // TestExtractCandidateURLs_ExcludePatterns verifies excluded URL patterns
@@ -1674,98 +276,6 @@ func TestExtractCandidateURLs_ExcludePatterns(t *testing.T) {
 	}
 }
 
-// TestExtractCandidateURLs_PriorityOrder verifies correct priority ordering
-func TestExtractCandidateURLs_PriorityOrder(t *testing.T) {
-	html := `
-		<a href="https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=mdb087/">Physical DVD (Priority 6 - full metadata)</a>
-		<a href="https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=mdb087/">Digital Video (Priority 5 - full metadata)</a>
-		<a href="https://video.dmm.co.jp/av/content/?id=61mdb087">Streaming (Priority 3)</a>
-		<a href="https://www.dmm.co.jp/monthly/premium/-/detail/=/cid=61mdb087/">Monthly Premium (Priority 2 - limited metadata)</a>
-		<a href="https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/">Monthly Standard (Priority 1 - limited metadata)</a>
-		<a href="https://www.dmm.co.jp/rental/ppr/-/detail/=/cid=1mdb087r/">Rental (Priority 0 - last resort)</a>
-	`
-
-	settings := createTestSettings(true, nil)
-	settings.UseBrowser = true
-	scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, true))
-
-	doc, err := parseHTMLString(fmt.Sprintf("<html><body>%s</body></html>", html))
-	require.NoError(t, err)
-
-	candidates := scraper.extractCandidateURLs(doc, "61mdb087")
-	require.Len(t, candidates, 6, "Should extract all 6 URL types")
-
-	priorityMap := make(map[int]string)
-	for _, c := range candidates {
-		priorityMap[c.priority] = c.url
-	}
-
-	assert.Contains(t, priorityMap[350], "/mono/dvd/", "Priority 350 should be physical DVD (highest - full metadata)")
-	assert.Contains(t, priorityMap[300], "/digital/videoa/", "Priority 300 should be digital video (full metadata)")
-	assert.Contains(t, priorityMap[200], "video.dmm.co.jp", "Priority 200 should be streaming")
-	assert.Contains(t, priorityMap[150], "/monthly/premium/", "Priority 150 should be monthly premium (limited metadata)")
-	assert.Contains(t, priorityMap[100], "/monthly/standard/", "Priority 100 should be monthly standard (limited metadata)")
-	assert.Contains(t, priorityMap[0], "/rental/", "Priority 0 should be rental (last resort)")
-
-	for _, c := range candidates {
-		if c.priority == 0 {
-			assert.NotContains(t, c.contentID, "r", "Rental candidate contentID should have 'r' suffix stripped")
-		}
-	}
-}
-
-// TestResolveContentID_NoRepository verifies error when repository is nil
-func TestResolveContentID_NoRepository(t *testing.T) {
-	settings := createTestSettings(true, nil)
-
-	// Create scraper with nil repository
-	scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false))
-
-	_, err := scraper.ResolveContentID("ipx-535")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "content ID repository not available")
-}
-
-func TestResolveContentID_UsesSearchQueryVariations(t *testing.T) {
-	dbCfg := &config.Config{
-		Database: config.DatabaseConfig{
-			Type: "sqlite",
-			DSN:  ":memory:",
-		},
-		Logging: config.LoggingConfig{
-			Level: "error",
-		},
-	}
-
-	db, err := database.New(&database.Config{Type: dbCfg.Database.Type, DSN: dbCfg.Database.DSN, LogLevel: dbCfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-
-	repo := database.NewContentIDMappingRepository(db)
-	settings := createTestSettings(true, nil)
-	scraper := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, dmmOptions{ScrapeActress: false, Browser: models.BrowserConfig{Enabled: false, Timeout: 30}, ContentIDRepo: repo})
-
-	transport := &searchVariationRoundTripper{
-		responseByQuery: map[string]string{
-			"clt069": `<html><body><p>No matching anchors</p></body></html>`,
-			"clt00069": `<html><body>
-				<a href="/digital/videoa/-/detail/=/cid=clt00069/">CLT-069 result</a>
-			</body></html>`,
-		},
-	}
-	scraper.client.SetTransport(transport)
-
-	contentID, err := scraper.ResolveContentID("CLT-069")
-	require.NoError(t, err)
-	assert.Equal(t, "clt00069", contentID)
-	assert.Equal(t, []string{"clt069", "clt00069"}, transport.requestedQueries)
-
-	cached, err := repo.FindBySearchID(context.TODO(), "CLT-069")
-	require.NoError(t, err)
-	assert.Equal(t, "clt00069", cached.ContentID)
-}
-
 // TestGetURL_NoRepository verifies error when repository is nil
 func TestGetURL_NoRepository(t *testing.T) {
 	settings := createTestSettings(true, nil)
@@ -1776,154 +286,6 @@ func TestGetURL_NoRepository(t *testing.T) {
 	_, err := scraper.GetURL(context.Background(), "ipx-535")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "movie not found on DMM")
-}
-
-type searchVariationRoundTripper struct {
-	responseByQuery  map[string]string
-	requestedQueries []string
-}
-
-func (rt *searchVariationRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	query := extractSearchQueryFromPath(req.URL.Path)
-	rt.requestedQueries = append(rt.requestedQueries, query)
-
-	body, ok := rt.responseByQuery[query]
-	if !ok {
-		body = "<html><body></body></html>"
-	}
-
-	return &http.Response{
-		StatusCode: 200,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader(body)),
-		Request:    req,
-	}, nil
-}
-
-func extractSearchQueryFromPath(path string) string {
-	marker := "searchstr="
-	idx := strings.Index(path, marker)
-	if idx == -1 {
-		return ""
-	}
-
-	remaining := path[idx+len(marker):]
-	if slashIdx := strings.Index(remaining, "/"); slashIdx != -1 {
-		return remaining[:slashIdx]
-	}
-	return remaining
-}
-
-// TestMatchesWithVariantSuffix verifies matching with single-letter variant suffixes
-func TestMatchesWithVariantSuffix(t *testing.T) {
-	tests := []struct {
-		name      string
-		urlCID    string
-		searchIDs []string
-		want      bool
-	}{
-		// Exact matches
-		{
-			name:      "exact match single ID",
-			urlCID:    "akdl229",
-			searchIDs: []string{"akdl229"},
-			want:      true,
-		},
-		{
-			name:      "exact match multiple IDs",
-			urlCID:    "ipx535",
-			searchIDs: []string{"akdl229", "ipx535", "sone860"},
-			want:      true,
-		},
-		// Variant suffix matches (the main feature)
-		{
-			name:      "variant suffix a - real case AKDL-229",
-			urlCID:    "akdl229a",
-			searchIDs: []string{"akdl229"},
-			want:      true,
-		},
-		{
-			name:      "variant suffix b",
-			urlCID:    "ipx535b",
-			searchIDs: []string{"ipx535"},
-			want:      true,
-		},
-		{
-			name:      "variant suffix z",
-			urlCID:    "sone860z",
-			searchIDs: []string{"sone860"},
-			want:      true,
-		},
-		{
-			name:      "variant match in multiple search IDs",
-			urlCID:    "akdl229a",
-			searchIDs: []string{"akdl229", "akdl00229", "notmatch"},
-			want:      true,
-		},
-		// Should NOT match
-		{
-			name:      "no match different IDs",
-			urlCID:    "xyz123",
-			searchIDs: []string{"akdl229", "ipx535"},
-			want:      false,
-		},
-		{
-			name:      "no match uppercase suffix",
-			urlCID:    "akdl229A",
-			searchIDs: []string{"akdl229"},
-			want:      false, // Only lowercase suffixes allowed
-		},
-		{
-			name:      "no match multi-character suffix",
-			urlCID:    "akdl229ab",
-			searchIDs: []string{"akdl229"},
-			want:      false, // Only single character suffix
-		},
-		{
-			name:      "no match numeric suffix",
-			urlCID:    "akdl2291",
-			searchIDs: []string{"akdl229"},
-			want:      false, // Only letters, not numbers
-		},
-		{
-			name:      "no match partial prefix",
-			urlCID:    "akdl22",
-			searchIDs: []string{"akdl229"},
-			want:      false,
-		},
-		{
-			name:      "no match longer base",
-			urlCID:    "akdl229",
-			searchIDs: []string{"akdl2290"},
-			want:      false,
-		},
-		// Edge cases
-		{
-			name:      "empty urlCID",
-			urlCID:    "",
-			searchIDs: []string{"akdl229"},
-			want:      false,
-		},
-		{
-			name:      "empty search IDs",
-			urlCID:    "akdl229a",
-			searchIDs: []string{},
-			want:      false,
-		},
-		{
-			name:      "single character urlCID with suffix",
-			urlCID:    "ab",
-			searchIDs: []string{"a"},
-			want:      true, // "b" is a valid single lowercase letter suffix
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := matchesWithVariantSuffix(tt.urlCID, tt.searchIDs...)
-			assert.Equal(t, tt.want, got)
-		})
-	}
 }
 
 func TestFilterPlaceholderScreenshots(t *testing.T) {
@@ -2087,60 +449,685 @@ func TestFilterPlaceholderScreenshots(t *testing.T) {
 	}
 }
 
-func TestExtractActressID(t *testing.T) {
-	t.Run("extracts from actress query param", func(t *testing.T) {
-		id := extractActressID("/list/?actress=12345")
-		assert.Equal(t, 12345, id)
+func TestStreamingAttributeSelectorsIgnoreMissingAndEmptyAttributes(t *testing.T) {
+	s := &scraper{}
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(`<html><body>
+ <div></div><div style=""></div><div style="background-image: url(https://example.com/cover.jpg)"></div>
+ <img><img src=""><img src="https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/abc/abc-1.jpg?size=large">
+ <a>Trailer</a><a onclick="">Trailer</a><a onclick="video('https://example.com/trailer.mp4')">Trailer</a>
+ </body></html>`))
+	require.NoError(t, err)
+	require.Equal(t, "https://example.com/cover.jpg", s.extractCoverURLNewSite(doc, "abc"))
+	require.Equal(t, []string{"https://pics.dmm.co.jp/digital/video/abc/abc-1.jpg"}, s.extractScreenshotsNewSite(doc))
+	require.Equal(t, "https://example.com/trailer.mp4", s.extractTrailerURLNewSite(doc))
+}
+
+func (s *scraper) tryDirectURLs(ctx context.Context, contentID string) []urlCandidate {
+	candidates, _ := s.tryDirectURLsWithErr(ctx, contentID)
+	return candidates
+}
+
+func fetchWithBrowser(parentCtx context.Context, targetURL string, timeout int, proxyProfile *models.ProxyProfile, envLookup func(string) string, fs afero.Fs) (string, error) {
+	page, err := fetchWithBrowserConfig(parentCtx, targetURL, models.BrowserConfig{Timeout: timeout}, proxyProfile, envLookup, fs)
+	return page.HTML, err
+}
+
+func TestBatch6_GetURLCtxWithResolutionAbortsOn403AndCtxCancel(t *testing.T) {
+	t.Run("search 403 aborts immediately", func(t *testing.T) {
+		repo := newDMMTestRepo(t)
+		require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{
+			SearchID: "IPX-535", ContentID: "ipx00535", Source: "dmm",
+		}))
+
+		var hits atomic.Int32
+		s := &scraper{
+			enabled:       true,
+			contentIDRepo: repo,
+			rateLimiter:   ratelimit.NewLimiter(0),
+			client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				hits.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Body:       io.NopCloser(strings.NewReader("geo blocked")),
+					Request:    r,
+				}, nil
+			})),
+		}
+
+		_, _, err := s.getURLCtxWithResolution(context.Background(), "IPX-535")
+		require.Error(t, err)
+		se, ok := models.AsScraperError(err)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusForbidden, se.StatusCode)
+		assert.Equal(t, int32(1), hits.Load())
 	})
 
-	t.Run("extracts from article URL", func(t *testing.T) {
-		id := extractActressID("/article=actress/id=67890/")
-		assert.Equal(t, 67890, id)
+	t.Run("search request returning context.Canceled aborts immediately", func(t *testing.T) {
+		repo := newDMMTestRepo(t)
+		require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{
+			SearchID: "IPX-535", ContentID: "ipx00535", Source: "dmm",
+		}))
+
+		var hits atomic.Int32
+		s := &scraper{
+			enabled:       true,
+			contentIDRepo: repo,
+			rateLimiter:   ratelimit.NewLimiter(0),
+			client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				hits.Add(1)
+				return nil, context.Canceled
+			})),
+		}
+
+		_, _, err := s.getURLCtxWithResolution(context.Background(), "IPX-535")
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, int32(1), hits.Load())
 	})
 
-	t.Run("returns 0 for no match", func(t *testing.T) {
-		id := extractActressID("/some/other/path/")
-		assert.Equal(t, 0, id)
-	})
+	t.Run("direct URL probe 403 aborts immediately", func(t *testing.T) {
+		repo := newDMMTestRepo(t)
+		require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{
+			SearchID: "IPX-535", ContentID: "ipx00535", Source: "dmm",
+		}))
 
-	t.Run("returns 0 for empty string", func(t *testing.T) {
-		id := extractActressID("")
-		assert.Equal(t, 0, id)
+		var directHits atomic.Int32
+		s := &scraper{
+			enabled:       true,
+			contentIDRepo: repo,
+			rateLimiter:   ratelimit.NewLimiter(0),
+			client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if strings.HasPrefix(r.URL.Path, "/search/") {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader("<html></html>")),
+						Request:    r,
+					}, nil
+				}
+				directHits.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Body:       io.NopCloser(strings.NewReader("blocked")),
+					Request:    r,
+				}, nil
+			})),
+		}
+
+		_, _, err := s.getURLCtxWithResolution(context.Background(), "IPX-535")
+		require.Error(t, err)
+		se, ok := models.AsScraperError(err)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusForbidden, se.StatusCode)
+		assert.Equal(t, int32(1), directHits.Load())
 	})
 }
 
-func TestCleanActressName(t *testing.T) {
-	t.Run("trims whitespace", func(t *testing.T) {
-		assert.Equal(t, "Test Actress", cleanActressName("  Test Actress  "))
+func TestBatch6_BrowserConfigBinaryPathAndProxyURL(t *testing.T) {
+	env := func(k string) string {
+		if k == "CHROME_BIN" {
+			return "/env/chrome-bin"
+		}
+		return "/env/chrome-path"
+	}
+	assert.Equal(t, "/custom/chrome", resolveBrowserBinaryPath(" /custom/chrome ", env))
+	assert.Equal(t, "/env/chrome-bin", resolveBrowserBinaryPath("", env))
+	assert.Equal(t, "/env/chrome-path", resolveBrowserBinaryPath("", func(k string) string {
+		if k == "CHROME_PATH" {
+			return "/env/chrome-path"
+		}
+		return ""
+	}))
+
+	emptyURL, err := buildBrowserProxyURL(nil)
+	require.NoError(t, err)
+	assert.Empty(t, emptyURL)
+
+	encoded, err := buildBrowserProxyURL(&models.ProxyProfile{
+		URL:      "proxy.example.com:8080",
+		Username: "u@name",
+		Password: "p:w/d#1",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "http://u%40name:p%3Aw%2Fd%231@proxy.example.com:8080", encoded)
+
+	_, err = buildBrowserProxyURL(&models.ProxyProfile{URL: "http://proxy.invalid/%zz"})
+	require.Error(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = fetchWithBrowserConfig(
+		ctx,
+		"https://video.dmm.co.jp/av/content/?id=ipx00535",
+		models.BrowserConfig{BinaryPath: "/nonexistent/chrome-bin", Timeout: 1},
+		&models.ProxyProfile{URL: "http://proxy.invalid/%zz"},
+		func(string) string { return "" },
+		afero.NewMemMapFs(),
+	)
+	require.Error(t, err)
+}
+
+func TestGetURLResolvesBlankCachedContentID(t *testing.T) {
+	const (
+		searchID  = "TST-123"
+		contentID = "tst00123"
+		related   = "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=tst00123/"
+		unrelated = "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=alt00042/"
+	)
+	for _, tc := range []struct {
+		name     string
+		value    string
+		hasMatch bool
+	}{
+		{name: "empty mapping", hasMatch: true},
+		{name: "whitespace mapping", value: " \t ", hasMatch: true},
+		{name: "no matching listing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := newDMMTestRepo(t)
+			require.NoError(t, repo.Create(ctx, &models.ContentIDMapping{
+				SearchID: searchID, ContentID: tc.value, Source: "dmm",
+			}))
+			s := newDMMSearchContainmentScraper(t, repo)
+			// A different product of the same URL priority comes first.
+			body := `<a href="` + unrelated + `">Another product</a>`
+			if tc.hasMatch {
+				body += `<a href="` + related + `">Requested product</a>`
+			}
+			s.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
+				require.Contains(t, []string{searchURLFor("tst123"), searchURLFor("tst-123"), searchURLFor(contentID)}, u)
+				return http.StatusOK, body
+			}})
+
+			got, err := s.GetURL(ctx, searchID)
+			mapping, lookupErr := repo.FindBySearchID(ctx, searchID)
+			require.NoError(t, lookupErr)
+			if !tc.hasMatch {
+				require.ErrorContains(t, err, "no matching content-id")
+				require.Empty(t, got)
+				require.Equal(t, tc.value, mapping.ContentID, "a failed lookup must not cache the unrelated ID")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, related, got)
+			require.Equal(t, contentID, mapping.ContentID)
+		})
+	}
+}
+
+func TestCleanupDirectProbeQueuedCancellationStopsHTTP(t *testing.T) {
+	limiter := ratelimit.NewLimiter(time.Hour)
+	require.NoError(t, limiter.Wait(context.Background())) // Reserve the immediate slot.
+	ctx, cancel := context.WithCancel(context.Background())
+	observed := &dmmObservedWaitContext{Context: ctx, waiting: make(chan struct{})}
+	var requests atomic.Int32
+	s := &scraper{
+		rateLimiter: limiter,
+		client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			requests.Add(1)
+			return dmmCancellationResponse(req, http.StatusOK), nil
+		})),
+	}
+	result := make(chan []urlCandidate, 1)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		result <- s.tryDirectURLs(observed, "ssis00200")
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-finished
+	})
+	select {
+	case <-observed.waiting:
+		// This caller has not reached HTTP: its real limiter is selecting on
+		// the embedded context's Done channel behind the reserved slot.
+	case <-time.After(2 * time.Second):
+		t.Fatal("direct probe did not queue behind the reserved limiter slot")
+	}
+	cancel()
+	select {
+	case got := <-result:
+		require.Nil(t, got)
+		require.Zero(t, requests.Load())
+		require.ErrorIs(t, observed.Err(), context.Canceled)
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued limiter cancellation did not terminate the probe")
+	}
+}
+
+func TestExtractContentIDCandidatesDeep_NilDoc(t *testing.T) {
+	candidates := extractContentIDCandidates(nil, []string{"test"})
+	assert.Empty(t, candidates)
+}
+
+func TestNormalizeIDDeep_AllZeros(t *testing.T) {
+	assert.Equal(t, "ABP-000", normalizeID("abp00000"))
+}
+
+// The compacted forms of T-28123-HD and T28-123-HD are identical, so display
+// verification must compare separator-pinned identities: a candidate page
+// whose 品番 collides with the query under compaction is rejected instead of
+// accepting and caching metadata for the wrong release.
+func TestVerifyCandidateDisplayIDT28SeparatorCollision(t *testing.T) {
+	pageDisplay := func(display string) func(u string) (int, string) {
+		return func(u string) (int, string) {
+			return 200, `<html><body><table><tr><th>品番</th><td>` + display + `</td></tr></table></body></html>`
+		}
+	}
+
+	for _, tc := range []struct {
+		name, query, pageDisplay, cid string
+		want                          displayStatus
+	}{
+		{"t28 query vs T-series page", "T28-123-HD", "T-28123-HD", "1t28123h", displayRejected},
+		{"t query vs T28 page", "T-28123-HD", "T28-123-HD", "t28123h", displayRejected},
+		{"t28 query matching page", "T28-123-HD", "T28-123-HD", "1t28123h", displayVerified},
+		{"t query matching page", "T-28123-HD", "T-28123-HD", "t28123h", displayVerified},
+		{"separator variants of one identity", "T28.123.HD", "t28-123-HD", "1t28123h", displayVerified},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newRemasterTestScraper(t)
+			s.client.SetTransport(&remasterRoundTripper{serve: pageDisplay(tc.pageDisplay)})
+			st, err := s.verifyCandidateDisplayID(context.Background(), tc.query, []string{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=" + tc.cid + "/"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, st)
+		})
+	}
+}
+
+// TestCloseV2 tests Close method
+func TestCloseV2(t *testing.T) {
+	scraper := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{}, dmmOptions{})
+	err := scraper.Close()
+	require.NoError(t, err)
+}
+
+// TestScrapeURLV2_Disabled tests ScrapeURL when URL is not handled
+func TestScrapeURLV2_Disabled(t *testing.T) {
+	scraper := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{}, dmmOptions{})
+
+	_, err := scraper.ScrapeURL(context.Background(), "https://example.com/not-handled")
+	require.Error(t, err)
+}
+
+// Benchmark_ErrorHandling measures performance of error path
+func Benchmark_ErrorHandling(b *testing.B) {
+	settings := models.ScraperSettings{
+		Enabled: true,
+	}
+	scraper := newScraper(&settings, &models.ProxyConfig{}, models.FlareSolverrConfig{}, createTestDMMOptions(false, false))
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _ = scraper.ResolveContentID(fmt.Sprintf("TEST-%d", i))
+	}
+}
+
+// fillMarkerIDFromURL derives a direct URL scrape's canonical display spelling
+// from the URL cid when the page publishes no 品番 row — but only for H/HD
+// marker cids, whose number matches the display number. AI marker cids do not
+// encode the display number, so they never derive. These direct unit tests
+// pin every guard of the fill (ScrapeURL-flow coverage lives in
+// parse_html_scrapeurl_fill_test.go).
+func TestFillMarkerIDFromURL(t *testing.T) {
+	t.Run("h marker cid fills the canonical display id", func(t *testing.T) {
+		res := &models.ScraperResult{}
+		fillMarkerIDFromURL(res, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/")
+		assert.Equal(t, "RCT-00156H", res.ID, "the empty page id is filled from the URL cid's canonical spelling")
 	})
 
-	t.Run("removes parenthetical content", func(t *testing.T) {
-		assert.Equal(t, "Actress", cleanActressName("Actress(ABC)"))
+	t.Run("ai marker cid leaves the id empty", func(t *testing.T) {
+		res := &models.ScraperResult{}
+		fillMarkerIDFromURL(res, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=dv00899ai/")
+		assert.Empty(t, res.ID, "AI cid numbers are unrelated to display numbers (dv00899ai maps to DV-818AI), so only the page 品番 may publish the id")
 	})
 
-	t.Run("handles empty string", func(t *testing.T) {
-		assert.Equal(t, "", cleanActressName(""))
+	t.Run("non-marker cid leaves the id empty", func(t *testing.T) {
+		res := &models.ScraperResult{}
+		fillMarkerIDFromURL(res, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abp1234/")
+		assert.Empty(t, res.ID, "a cid without a remaster marker must not fabricate a display id")
+	})
+
+	t.Run("url without an extractable cid leaves the id empty", func(t *testing.T) {
+		res := &models.ScraperResult{}
+		fillMarkerIDFromURL(res, "https://www.dmm.co.jp/digital/videoa/-/list/=/sort=rank/")
+		assert.Empty(t, res.ID, "no cid in the URL means nothing to derive the id from")
+	})
+
+	t.Run("existing id wins over the fill", func(t *testing.T) {
+		res := &models.ScraperResult{ID: "DV-818AI"}
+		fillMarkerIDFromURL(res, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/")
+		assert.Equal(t, "DV-818AI", res.ID, "a page-parsed id is never overwritten by the URL-derived spelling")
+	})
+
+	t.Run("nil result is a no-op", func(t *testing.T) {
+		fillMarkerIDFromURL(nil, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/")
 	})
 }
 
-func TestShouldSkipActressName(t *testing.T) {
-	t.Run("empty name is skipped", func(t *testing.T) {
-		assert.True(t, shouldSkipActressName(""))
-	})
+type staticSearchTransport struct{}
 
-	t.Run("purchase warning is skipped", func(t *testing.T) {
-		assert.True(t, shouldSkipActressName("購入前"))
-	})
+func (t *staticSearchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	body := `<a href="https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abc/">candidate</a>`
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Request:    req,
+	}, nil
+}
 
-	t.Run("review text is skipped", func(t *testing.T) {
-		assert.True(t, shouldSkipActressName("レビュー"))
-	})
+func TestSearch_RateLimitWaitCanceledReturnsError(t *testing.T) {
+	s, repo := newRemasterTestScraper(t)
+	s.useBrowser = false
+	s.rateLimiter = ratelimit.NewLimiter(time.Hour)
+	require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{
+		SearchID: "ABC", ContentID: "abc", Source: s.Name(),
+	}))
+	s.client.SetTransport(&staticSearchTransport{})
 
-	t.Run("points text is skipped", func(t *testing.T) {
-		assert.True(t, shouldSkipActressName("ポイント"))
-	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
 
-	t.Run("normal name is not skipped", func(t *testing.T) {
-		assert.False(t, shouldSkipActressName("波多野結衣"))
-	})
+	result, err := s.Search(ctx, "abc")
+	require.Error(t, err)
+	require.Nil(t, result)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Contains(t, err.Error(), "rate limit wait failed")
+}
+
+func TestNormalizeContentIDDeep2_Amateur(t *testing.T) {
+	// Amateur IDs with 4+ letter prefix don't get zero-padding
+	result := normalizeContentID("oreco183")
+	assert.Equal(t, "oreco183", result)
+}
+
+func TestHiraganaToRomajiDeep2_NonHiragana(t *testing.T) {
+	// Non-hiragana characters should pass through
+	assert.Equal(t, "abc", hiraganaToRomaji("abc"))
+	assert.Equal(t, "", hiraganaToRomaji(""))
+}
+
+// Prefix membership alone does not prove whether compact t28 spells T-28N
+// or T28-N. Keep the raw CID and require a page identity that agrees with the
+// possible number, marker and catalog suffix. AI numbers remain unbound.
+func TestScrapeURLUnprovenT28PrefixRequiresVerifiedPage(t *testing.T) {
+	type pageCase struct {
+		name, display, wantID string
+		wantError             bool
+	}
+	for _, source := range []struct{ prefix, tail, suffix string }{
+		{"55", "123", ""},
+		{"55", "00123", ""},
+		{"874", "123", ""},
+		{"1038", "123", ""},
+		{"n_1137", "123", ""},
+		{"77", "123", ""},
+		{"h_999", "123", ""},
+		{"n_600", "123", ""},
+		{"55", "1234", "e"},
+		{"n_1137", "00123", "z"},
+		{"77", "00123456789012345678901234567890", ""},
+	} {
+		for _, marker := range []string{"h", "hd", "ai"} {
+			cid := source.prefix + "t28" + source.tail + source.suffix + marker
+			assert.Empty(t, t28CidDisplayID(cid), "unproven prefix cannot derive a display ID")
+			folded, wrongMarker := "H", "AI"
+			tNumber, t28Number := "28"+source.tail, remasterid.TrimNumberZeros(source.tail)
+			if marker == "ai" {
+				folded, wrongMarker = "AI", "H"
+				tNumber, t28Number = "28999", "456"
+			}
+			suffix := strings.ToUpper(source.suffix)
+			wrongSuffix := "Z"
+			if suffix == "Z" {
+				wrongSuffix = "E"
+			}
+			tID, t28ID := "T-"+tNumber+suffix+folded, "T28-"+t28Number+suffix+folded
+			pages := []pageCase{
+				{"missing row", "", "", false},
+				{"unparseable row", "unknown", "", false},
+				{"verified T boundary", tID, tID, false},
+				{"verified T28 boundary", t28ID, t28ID, false},
+				{"foreign series", "ABC-" + t28Number + suffix + folded, "", true},
+				{"wrong marker", "T-" + tNumber + suffix + wrongMarker, "", true},
+				{"wrong suffix", "T28-" + t28Number + wrongSuffix + folded, "", true},
+				{"markerless T", "T-" + tNumber + suffix, "", true},
+				{"markerless T28", "T28-" + t28Number + suffix, "", true},
+			}
+			if marker != "ai" {
+				pages = append(pages,
+					pageCase{"wrong T number", "T-" + tNumber + "1" + suffix + folded, "", true},
+					pageCase{"wrong T28 number", "T28-" + t28Number + "1" + suffix + folded, "", true})
+			}
+			for _, page := range pages {
+				t.Run(cid+"/"+page.name, func(t *testing.T) {
+					s, _ := newRemasterTestScraper(t)
+					s.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
+						body := `<html><body><h1 id='title' class='item'>Fixture product</h1><table>`
+						if page.display != "" {
+							body += `<tr><td>品番：</td><td>` + page.display + `</td></tr>`
+						}
+						return 200, body + `</table></body></html>`
+					}})
+					result, err := s.ScrapeURL(context.Background(), "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid="+cid+"/")
+					if page.wantError {
+						require.Error(t, err)
+						assert.Nil(t, result)
+						assert.Contains(t, err.Error(), "different release")
+						return
+					}
+					require.NoError(t, err)
+					require.NotNil(t, result)
+					assert.Equal(t, cid, result.ContentID, "literal CID must remain unchanged")
+					assert.Equal(t, page.wantID, result.ID)
+				})
+			}
+		}
+	}
+}
+
+func TestT28CIDDisplayIDPreservesOtherInputs(t *testing.T) {
+	assert.Equal(t, "T-28123H", canonicalRemasterDisplayID("T-28123-HD"))
+	for _, tc := range []struct{ cid, wantID string }{
+		{"t28123h", "T-28123H"},
+		{"t281234hd", "T-281234H"},
+		{"dv00899ai", "DV-00899AI"},
+		{"unparseable", "UNPARSEABLE"},
+	} {
+		t.Run(tc.cid, func(t *testing.T) {
+			assert.Equal(t, tc.wantID, t28CidDisplayID(tc.cid))
+		})
+	}
+}
+
+func TestResolveContentIDCtx_NoMatchPreservesCacheAndRecovers(t *testing.T) {
+	ctx := context.Background()
+	repo := newDMMTestRepo(t)
+	require.NoError(t, repo.Create(ctx, &models.ContentIDMapping{
+		SearchID: "ABP-420", ContentID: "abp00420", Source: "dmm",
+	}))
+	before, err := repo.GetAll(ctx)
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	require.Equal(t, "ABP-420", before[0].SearchID)
+	require.Equal(t, "abp00420", before[0].ContentID)
+	require.Equal(t, "dmm", before[0].Source)
+	_, err = repo.FindBySearchID(ctx, "IPX-535")
+	require.True(t, database.IsNotFound(err), "target must start uncached: %v", err)
+
+	var settings models.ScraperSettings
+	// Decode explicit zeros through the normal configuration path, rather than
+	// mutating the prepared client or limiter to suppress retries and delays.
+	require.NoError(t, json.Unmarshal([]byte(`{"enabled":true,"rate_limit":0,"timeout":5,"retry_count":0,"use_browser":false,"scrape_actress":false}`), &settings))
+	s := newScraper(&settings, nil, models.FlareSolverrConfig{}, dmmOptions{ContentIDRepo: repo})
+	require.Zero(t, s.Config().RateLimit)
+	require.Zero(t, s.client.RetryCount)
+	require.False(t, s.useBrowser)
+	require.False(t, s.scrapeActress)
+
+	// Literal URLs keep the expected query order independent of the resolver's
+	// query builder. Every accepted request is served by this owned transport.
+	queries := []string{
+		"https://www.dmm.co.jp/search/=/searchstr=ipx535/",
+		"https://www.dmm.co.jp/search/=/searchstr=ipx00535/",
+		"https://www.dmm.co.jp/search/=/searchstr=ipx-535/",
+	}
+	const nonProductAnchors = `
+		<a href="/help/">Help</a>
+		<a href="/search/=/searchstr=ipx535/">IPX-535</a>
+		<a href="/mono/dvd/-/detail/=/cid=abp00420/">Other product</a>`
+	responses := map[string]string{
+		queries[0]: "<html><body>" + nonProductAnchors + "</body></html>",
+		queries[1]: "<html><body>" + nonProductAnchors + "</body></html>",
+		queries[2]: "<html><body>" + nonProductAnchors + "</body></html>",
+	}
+	var requested []string
+	s.client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		requested = append(requested, req.Method+" "+req.URL.String())
+		require.Equal(t, http.MethodGet, req.Method)
+		body, ok := responses[req.URL.String()]
+		require.True(t, ok, "unexpected offline request: %s", req.URL)
+		return dmmFixtureResponse(req, http.StatusOK, body), nil
+	}))
+
+	// A successful search response is not evidence of a matching product.
+	// Navigation text and an unrelated product must not create any cache row.
+	got, err := s.ResolveContentIDCtx(ctx, "IPX-535")
+	require.Empty(t, got)
+	require.Error(t, err)
+	scraperErr, ok := models.AsScraperError(err)
+	require.True(t, ok)
+	require.Equal(t, "DMM", scraperErr.Scraper)
+	require.Equal(t, models.ScraperErrorKindNotFound, scraperErr.Kind)
+	require.False(t, scraperErr.Retryable)
+	require.False(t, scraperErr.Temporary)
+	require.Zero(t, scraperErr.StatusCode)
+	require.Contains(t, scraperErr.Message, "no matching content-id")
+	wantRequests := []string{"GET " + queries[0], "GET " + queries[1], "GET " + queries[2]}
+	require.Equal(t, wantRequests, requested)
+	_, err = repo.FindBySearchID(ctx, "IPX-535")
+	require.True(t, database.IsNotFound(err), "a miss must remain uncached: %v", err)
+	afterMiss, err := repo.GetAll(ctx)
+	require.NoError(t, err)
+	require.Equal(t, before, afterMiss, "a miss must preserve every persisted field of unrelated mappings")
+
+	// Only the upstream page changes. The same scraper and real repository must
+	// recover on the first query, without a cached miss preventing fresh work.
+	responses[queries[0]] = "<html><body>" + nonProductAnchors + `
+		<a href="/mono/dvd/-/detail/=/cid=ipx00535/">IPX-535 result</a>
+		</body></html>`
+	got, err = s.ResolveContentIDCtx(ctx, "IPX-535")
+	require.NoError(t, err)
+	require.Equal(t, "ipx00535", got)
+	wantRequests = append(wantRequests, "GET "+queries[0])
+	require.Equal(t, wantRequests, requested, "a genuine match must stop query fallback")
+	cached, err := repo.FindBySearchID(ctx, "IPX-535")
+	require.NoError(t, err)
+	require.Equal(t, "IPX-535", cached.SearchID)
+	require.Equal(t, "ipx00535", cached.ContentID)
+	require.Equal(t, "dmm", cached.Source)
+	require.NotZero(t, cached.ID)
+	require.False(t, cached.CreatedAt.IsZero())
+	afterRecovery, err := repo.GetAll(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []models.ContentIDMapping{before[0], *cached}, afterRecovery,
+		"recovery must add only the verified target, preserving the unrelated row")
+
+	got, err = s.ResolveContentIDCtx(ctx, "IPX-535")
+	require.NoError(t, err)
+	require.Equal(t, "ipx00535", got)
+	require.Equal(t, wantRequests, requested, "a cache hit must perform no HTTP requests")
+	afterCacheHit, err := repo.GetAll(ctx)
+	require.NoError(t, err)
+	require.Equal(t, afterRecovery, afterCacheHit, "a cache hit must not rewrite persisted mappings")
+}
+
+// TestNewScraperDisabledConfig verifies that newScraper() respects the enabled configuration.
+func TestNewScraperDisabledConfig(t *testing.T) {
+	settings := models.ScraperSettings{
+		Enabled: false,
+		// Note: DMM-specific fields moved to ScraperSettings
+	}
+
+	scraper := newScraper(&settings, &models.ProxyConfig{}, models.FlareSolverrConfig{}, createTestDMMOptions(false, false))
+
+	assert.NotNil(t, scraper, "New should return a non-nil scraper")
+	assert.False(t, scraper.IsEnabled(), "Scraper should be disabled when config.Enabled=false")
+}
+
+func TestScrapeURLStreamingMetadataContract(t *testing.T) {
+	const sourceURL = "https://video.dmm.co.jp/av/content/?id=abc00123"
+	for _, tc := range []struct {
+		name, metadata, title, description, maker string
+		structured                                bool
+	}{
+		{"structured metadata wins", `<script type="application/ld+json">{"@type":"Product","name":"Structured title","description":"Structured description","brand":{"name":"Structured maker"},"image":"https://fixtures.invalid/structured.jpg","subjectOf":{"uploadDate":"2025-02-03","genre":["Drama","Documentary"],"contentUrl":"https://fixtures.invalid/trailer.mp4"},"aggregateRating":{"ratingValue":4.25,"ratingCount":17}}</script>`, "Structured title", "Structured description", "Structured maker", true},
+		{"HTML fallback without product metadata", ``, "HTML title", "HTML description", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestDMMScraper(t)
+			body := `<html><head><meta property="og:title" content="Meta title"><meta property="og:description" content="HTML description"><meta property="og:image" content="https://fixtures.invalid/html.jpg">` + tc.metadata + `</head><body><h1>HTML title</h1></body></html>`
+			var requests []string
+			s.client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				requests = append(requests, r.Method+" "+r.URL.String())
+				if r.Method != http.MethodGet || r.URL.String() != sourceURL {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+					return nil, fmt.Errorf("unexpected request")
+				}
+				return dmmFixtureResponse(r, http.StatusOK, body), nil
+			}))
+			result, err := s.ScrapeURL(context.Background(), sourceURL)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Equal(t, []string{"GET " + sourceURL}, requests)
+			require.Equal(t, "ABC-123", result.ID)
+			require.Equal(t, "abc00123", result.ContentID)
+			require.Equal(t, sourceURL, result.SourceURL)
+			require.Equal(t, "dmm", result.Source)
+			require.Equal(t, "ja", result.Language)
+			require.Equal(t, tc.title, result.Title)
+			require.Equal(t, tc.title, result.OriginalTitle)
+			require.Equal(t, tc.description, result.Description)
+			require.Equal(t, tc.maker, result.Maker)
+			require.Empty(t, result.Actresses)
+			require.Empty(t, result.ScreenshotURL)
+			if tc.structured {
+				require.Equal(t, "https://fixtures.invalid/structured.jpg", result.CoverURL)
+				require.Equal(t, "https://fixtures.invalid/trailer.mp4", result.TrailerURL)
+				require.NotNil(t, result.ReleaseDate)
+				require.True(t, result.ReleaseDate.Equal(time.Date(2025, 2, 3, 0, 0, 0, 0, time.UTC)))
+				require.Equal(t, []string{"Drama", "Documentary"}, result.Genres)
+				require.NotNil(t, result.Rating)
+				require.Equal(t, 8.5, result.Rating.Score)
+				require.Equal(t, 17, result.Rating.Votes)
+			} else {
+				require.Equal(t, "https://fixtures.invalid/html.jpg", result.CoverURL)
+				require.Empty(t, result.TrailerURL)
+				require.Nil(t, result.ReleaseDate)
+				require.Empty(t, result.Genres)
+				require.Nil(t, result.Rating)
+			}
+			require.Equal(t, result.CoverURL, result.PosterURL)
+			require.True(t, result.ShouldCropPoster)
+		})
+	}
+}
+
+func TestExtractTrailerURLUsesSourceSiteMarkup(t *testing.T) {
+	// Both page generations can contain promotional video markup. Select the
+	// relevant extractor using the detail page's source, not DOM order.
+	doc := boundaryDocument(t, `<a class="fn-sampleVideoBtn" onclick="video_url: 'https://media.example/legacy.mp4'"></a><video><source src="https://media.example/streaming.mp4"></video>`)
+	for _, tc := range []struct {
+		name, sourceURL, want string
+	}{
+		{"legacy", "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abc001/", "https://media.example/legacy.mp4"},
+		{"streaming", "https://video.dmm.co.jp/av/content/?id=abc001", "https://media.example/streaming.mp4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, (&scraper{}).extractTrailerURL(doc, tc.sourceURL))
+		})
+	}
+
+	require.Empty(t, (&scraper{}).extractTrailerURL(boundaryDocument(t, `<p>No trailer</p>`), "https://video.dmm.co.jp/av/content/?id=abc001"))
 }

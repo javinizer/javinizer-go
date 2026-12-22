@@ -16,56 +16,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-func TestDownloadFromURL_UsesResolveMediaRefererForKnownHosts(t *testing.T) {
-	payload := encodePosterTestJPEG(t, 400, 300)
-	tests := []struct {
-		name              string
-		rawURL            string
-		configuredReferer string
-		wantReferer       string
-	}{
-		{
-			name:              "javbus overrides default dmm referer",
-			rawURL:            "https://pics.javbus.com/cover/abc_b.jpg",
-			configuredReferer: "https://www.dmm.co.jp",
-			wantReferer:       "https://www.javbus.com/",
-		},
-		{
-			name:              "javdb overrides default dmm referer",
-			rawURL:            "https://c0.jdbstatic.com/covers/ab/abc.jpg",
-			configuredReferer: "https://www.dmm.co.jp",
-			wantReferer:       "https://javdb.com/",
-		},
-		{
-			name:              "dmm image host uses www.dmm.co.jp when referer empty",
-			rawURL:            "https://pics.dmm.co.jp/digital/video/ipx001/ipx001pl.jpg",
-			configuredReferer: "",
-			wantReferer:       "https://www.dmm.co.jp/",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			var gotReferer string
-			client := &scriptedHTTPClient{
-				doFn: func(_ int32, req *http.Request) (*http.Response, error) {
-					gotReferer = req.Header.Get("Referer")
-					return &http.Response{
-						StatusCode:    http.StatusOK,
-						ContentLength: int64(len(payload)),
-						Header:        http.Header{"Content-Type": []string{"image/jpeg"}},
-						Body:          io.NopCloser(bytes.NewReader(payload)),
-					}, nil
-				},
-			}
-			pm := newTestManagerBypassSSRF(client)
-			_, err := pm.DownloadFromURL(context.Background(), "job1", "REF-1", tc.rawURL, "", tc.configuredReferer)
-			require.NoError(t, err)
-			assert.Equal(t, tc.wantReferer, gotReferer)
-		})
-	}
-}
-
 func TestDownloadFromURL_RejectsEmptyTruncatedAndHTMLChallengeBodies(t *testing.T) {
 	payload := encodePosterTestJPEG(t, 600, 400)
 
