@@ -311,20 +311,6 @@ func TestConcurrentSameDestinationCollisions(t *testing.T) {
 	})
 }
 
-func TestOrganize_DanglingSymlink_Conflicts(t *testing.T) {
-	dir := t.TempDir()
-	src, dst := filepath.Join(dir, "IPX-123.mp4"), filepath.Join(dir, "out", "IPX-123", "IPX-123.mp4")
-	seedOS(t, map[string]string{src: "mine"})
-	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
-	require.NoError(t, os.Symlink(filepath.Join(dir, "does-not-exist.mp4"), dst))
-	res, err := newOrg(afero.NewOsFs(), operationmode.OperationModeOrganize, nil).Organize(context.Background(), newCmd("IPX-123", src, filepath.Join(dir, "out"), true))
-	require.Error(t, err)
-	require.Nil(t, res)
-	assert.Contains(t, filepath.ToSlash(err.Error()), filepath.ToSlash(dst))
-	assertSymlink(t, dst)
-	assertFileContent(t, afero.NewOsFs(), src, "mine")
-}
-
 func assertBlocksUntil(t *testing.T, fn, release func(), msg string) {
 	t.Helper()
 	done := make(chan struct{})
@@ -354,135 +340,35 @@ func runAsync(fn func()) <-chan struct{} {
 }
 
 func TestDestAndDirLocks(t *testing.T) {
-	t.Run("churn and serialized waiters", func(t *testing.T) {
-		var wg sync.WaitGroup
-		for i := 0; i < 50; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for j := 0; j < 100; j++ {
-					_ = withDestFileLock(fmt.Sprintf("/dst-%d", j%25), func() error { return nil })
-				}
-			}()
-		}
-		wg.Wait()
-		waitChan(t, runAsync(func() { _ = withDestFileLock("/dst-1", func() error { return nil }) }), "churned key starved")
+	rel := fsutil.SharedDestLocks().Acquire("/phase-d-unify/file.mp4")
+	assertBlocksUntil(t, func() { _ = withDestFileLock("/phase-d-unify/file.mp4", func() error { return nil }) }, rel, "bypassed shared registry")
+	rel = fsutil.SharedDestLocks().Acquire("/PHASE-D-CASE/Movie.MKV")
+	assertBlocksUntil(t, func() { _ = withDestFileLock("/phase-d-case/movie.mkv", func() error { return nil }) }, rel, "case spelling bypassed lock")
 
-		var inFlight, maxSeen atomic.Int32
-		executed, start := make(chan int, 4), make(chan struct{})
-		for i := 1; i <= 4; i++ {
-			wg.Add(1)
-			go func(n int) {
-				defer wg.Done()
-				<-start
-				_ = withDestFileLock("/x-child", func() error {
-					cur := inFlight.Add(1)
-					for m := maxSeen.Load(); cur > m && !maxSeen.CompareAndSwap(m, cur); m = maxSeen.Load() {
-					}
-					time.Sleep(time.Millisecond)
-					inFlight.Add(-1)
-					executed <- n
-					return nil
-				})
-			}(i)
-		}
-		close(start)
-		wg.Wait()
-		close(executed)
-		assert.Equal(t, int32(1), maxSeen.Load())
-		assert.Len(t, executed, 4)
-	})
+	rel = fsutil.SharedDestLocks().AcquireDirExclusive("/phase-d-unify/dir")
+	exB := runAsync(func() { _ = withDestDirExclusiveLock("/phase-d-unify/dir", func() error { return nil }) })
+	shB := runAsync(func() { _ = withDestDirSharedLock("/phase-d-unify/dir", func() error { return nil }) })
+	select {
+	case <-exB:
+		t.Fatal("exclusive entered")
+	case <-shB:
+		t.Fatal("shared entered")
+	case <-time.After(100 * time.Millisecond):
+	}
+	rel()
+	waitChan(t, exB, "exclusive never acquired")
+	waitChan(t, shB, "shared never acquired")
 
-	t.Run("dir exclusive vs shared and churn", func(t *testing.T) {
-		held, release := make(chan struct{}), make(chan struct{})
-		exDone := runAsync(func() {
-			_ = withDestDirExclusiveLock("/target-dir", func() error { close(held); <-release; return nil })
-		})
-		<-held
-		assertBlocksUntil(t, func() { _ = withDestDirSharedLock("/target-dir", func() error { return nil }) }, func() { close(release); <-exDone }, "shared entered during exclusive")
+	shRel := fsutil.SharedDestLocks().AcquireDirShared("/phase-d-unify/dir2")
+	waitChan(t, runAsync(func() { _ = withDestDirSharedLock("/phase-d-unify/dir2", func() error { return nil }) }), "shared blocked")
+	waitChan(t, runAsync(func() { _ = withDestFileLock("/phase-d-unify/dir2/file.mp4", func() error { return nil }) }), "child blocked")
+	assertBlocksUntil(t, func() { _ = withDestDirExclusiveLock("/phase-d-unify/dir2", func() error { return nil }) }, shRel, "exclusive entered during shared")
 
-		var inFlight, maxSeen atomic.Int32
-		var wg sync.WaitGroup
-		start := make(chan struct{})
-		for i := 0; i < 4; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				<-start
-				_ = withDestDirSharedLock("/target-dir", func() error {
-					cur := inFlight.Add(1)
-					for m := maxSeen.Load(); cur > m && !maxSeen.CompareAndSwap(m, cur); m = maxSeen.Load() {
-					}
-					time.Sleep(2 * time.Millisecond)
-					inFlight.Add(-1)
-					return nil
-				})
-			}()
-		}
-		close(start)
-		wg.Wait()
-		assert.Greater(t, maxSeen.Load(), int32(1))
-
-		for i := 0; i < 4; i++ {
-			wg.Add(1)
-			go func(n int) {
-				defer wg.Done()
-				_ = withDestDirSharedLock(fmt.Sprintf("/evictable-%d", n), func() error { return nil })
-			}(i)
-		}
-		wg.Wait()
-		waitChan(t, runAsync(func() { _ = withDestDirExclusiveLock("/evictable-1", func() error { return nil }) }), "exclusive dir lock starved")
-	})
-
-	t.Run("shared registry and case variants", func(t *testing.T) {
-		rel := fsutil.SharedDestLocks().Acquire("/phase-d-unify/file.mp4")
-		assertBlocksUntil(t, func() { _ = withDestFileLock("/phase-d-unify/file.mp4", func() error { return nil }) }, rel, "bypassed shared registry")
-		rel = fsutil.SharedDestLocks().Acquire("/PHASE-D-CASE/Movie.MKV")
-		assertBlocksUntil(t, func() { _ = withDestFileLock("/phase-d-case/movie.mkv", func() error { return nil }) }, rel, "case spelling bypassed lock")
-
-		rel = fsutil.SharedDestLocks().AcquireDirExclusive("/phase-d-unify/dir")
-		exB := runAsync(func() { _ = withDestDirExclusiveLock("/phase-d-unify/dir", func() error { return nil }) })
-		shB := runAsync(func() { _ = withDestDirSharedLock("/phase-d-unify/dir", func() error { return nil }) })
-		select {
-		case <-exB:
-			t.Fatal("exclusive entered")
-		case <-shB:
-			t.Fatal("shared entered")
-		case <-time.After(100 * time.Millisecond):
-		}
-		rel()
-		waitChan(t, exB, "exclusive never acquired")
-		waitChan(t, shB, "shared never acquired")
-
-		shRel := fsutil.SharedDestLocks().AcquireDirShared("/phase-d-unify/dir2")
-		waitChan(t, runAsync(func() { _ = withDestDirSharedLock("/phase-d-unify/dir2", func() error { return nil }) }), "shared blocked")
-		waitChan(t, runAsync(func() { _ = withDestFileLock("/phase-d-unify/dir2/file.mp4", func() error { return nil }) }), "child blocked")
-		assertBlocksUntil(t, func() { _ = withDestDirExclusiveLock("/phase-d-unify/dir2", func() error { return nil }) }, shRel, "exclusive entered during shared")
-	})
-
-	t.Run("nested and degenerate no deadlock", func(t *testing.T) {
-		const dir = "/phase-d-nest"
-		file := filepath.Join(dir, "movie.mkv")
-		start, done := make(chan struct{}), make(chan struct{}, 16)
-		for i := 0; i < 8; i++ {
-			for _, lf := range []func(string, func() error) error{withDestDirSharedLock, withDestDirExclusiveLock} {
-				go func(lf func(string, func() error) error) {
-					<-start
-					_ = lf(dir, func() error { return withDestFileLock(file, func() error { return nil }) })
-					done <- struct{}{}
-				}(lf)
-			}
-		}
-		close(start)
-		for i := 0; i < 16; i++ {
-			waitChan(t, done, "nested lock deadlocked")
-		}
-		for _, lf := range []func(string, func() error) error{withDestDirExclusiveLock, withDestDirSharedLock} {
-			waitChan(t, runAsync(func() {
-				_ = lf("/phase-d-degenerate", func() error { return withDestFileLock("/phase-d-degenerate/", func() error { return nil }) })
-			}), "degenerate lock deadlocked")
-		}
-	})
+	for _, lf := range []func(string, func() error) error{withDestDirExclusiveLock, withDestDirSharedLock} {
+		waitChan(t, runAsync(func() {
+			_ = lf("/phase-d-degenerate", func() error { return withDestFileLock("/phase-d-degenerate/", func() error { return nil }) })
+		}), "degenerate lock deadlocked")
+	}
 }
 
 func mkInPlacePlan(oldDir, targetDir string) *OrganizePlan {

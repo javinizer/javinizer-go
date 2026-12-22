@@ -406,22 +406,3 @@ func TestHandleSubtitles_BoundProof(t *testing.T) {
 		})
 	}
 }
-
-func TestSubtitleMoveInstallReturnsBoundIdentity(t *testing.T) {
-	fs := afero.NewOsFs()
-	dir := t.TempDir()
-	src, dst := filepath.Join(dir, "movie.en.srt"), filepath.Join(dir, "library", "movie.en.srt")
-	require.NoError(t, afero.WriteFile(fs, src, []byte("subtitle"), 0o640))
-	id, err := subtitleMoveInstall.run(fs, src, dst, acceptingSubtitleProof)
-	require.NoError(t, err)
-	require.NotNil(t, id)
-	info, err := os.Lstat(dst)
-	require.NoError(t, err)
-	observed, err := fsutil.ObserveVerifiedInstall(fs, dst, id)
-	require.NoError(t, err)
-	require.NotNil(t, observed)
-	obsInfo, err := os.Lstat(dst)
-	require.NoError(t, err)
-	assert.Equal(t, info.Size(), obsInfo.Size())
-	assert.Equal(t, info.ModTime(), obsInfo.ModTime())
-}

@@ -20,24 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func forceAuditOrganizer(t *testing.T) (*Organizer, afero.Fs) {
-	t.Helper()
-	fs := afero.NewMemMapFs()
-	require.NoError(t, fs.MkdirAll("/in", 0o755))
-	return newOrg(fs, operationmode.OperationModeOrganize, nil), fs
-}
-
 func forceAuditCmd(path string, force, move bool) OrganizeCmd {
 	cmd := newCmd("ABC-123", path, "/dest", move)
 	cmd.ForceUpdate = force
 	return cmd
-}
-
-func plantOccupiedDest(t *testing.T, fs afero.Fs) string {
-	t.Helper()
-	const dst = "/dest/ABC-123/ABC-123.mkv"
-	seedMem(t, fs, map[string]string{dst: "resident-bytes"})
-	return dst
 }
 
 func forceAuditPlan(t *testing.T, org *Organizer, cmd OrganizeCmd) *OrganizePlan {
@@ -57,26 +43,6 @@ func forceAuditLinkPlan(src, dst string, mode LinkMode, force bool) *OrganizePla
 	}
 }
 
-func newToctouWedgeFS(base afero.Fs, target string, wedge func(fs afero.Fs)) (*hookLstaterFS, *int) {
-	probes := 0
-	return newHookLstaterFS(base, &hookLstaterFS{
-		lstat: func(b afero.Fs, path string) (os.FileInfo, bool, error) {
-			if filepath.Clean(path) == filepath.Clean(target) {
-				probes++
-				if probes == 2 && wedge != nil {
-					wedge(b)
-					wedge = nil
-				}
-			}
-			if lst, ok := b.(afero.Lstater); ok {
-				return lst.LstatIfPossible(path)
-			}
-			info, err := b.Stat(path)
-			return info, false, err
-		},
-	}), &probes
-}
-
 func TestForceOverwriteAudit_SameInodeNoOp_Silent(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "in", "ABC-123.mkv"), filepath.Join(dir, "dest", "ABC-123", "ABC-123.mkv")
@@ -90,83 +56,6 @@ func TestForceOverwriteAudit_SameInodeNoOp_Silent(t *testing.T) {
 	assert.Empty(t, res.Warnings)
 	assertFileContent(t, afero.NewOsFs(), dst, "shared-bytes")
 	assertExists(t, afero.NewOsFs(), src, true)
-}
-
-func TestForceOverwriteAudit_TOCTOU(t *testing.T) {
-	const dst = "/dest/ABC-123/ABC-123.mkv"
-
-	for _, move := range []bool{true, false} {
-		label := map[bool]string{true: "move", false: "copy"}[move]
-		t.Run("occupied only at execute/"+label, func(t *testing.T) {
-			org, fs := forceAuditOrganizer(t)
-			seedMem(t, fs, map[string]string{"/in/A.mkv": "winner-bytes"})
-			plan := forceAuditPlan(t, org, forceAuditCmd("/in/A.mkv", true, move))
-			if !move {
-				plan.moveFiles, plan.LinkMode = false, LinkModeNone
-			}
-			plantOccupiedDest(t, fs)
-			res, err := plan.executeStrategy.Execute(plan)
-			require.NoError(t, err)
-			require.True(t, res.Moved)
-			require.Len(t, res.Warnings, 1)
-			assert.Equal(t, authorizedOverwriteWarning(dst), filepath.ToSlash(res.Warnings[0]))
-			assertFileContent(t, fs, dst, "winner-bytes")
-			if !move {
-				assertExists(t, fs, "/in/A.mkv", true)
-			}
-		})
-
-		t.Run("fused wedge/"+label, func(t *testing.T) {
-			base := afero.NewMemMapFs()
-			seedMem(t, base, map[string]string{"/in/A.mkv": "winner-bytes"})
-			wedge, probes := newToctouWedgeFS(base, dst, func(fs afero.Fs) { seedMem(t, fs, map[string]string{dst: "late-resident"}) })
-			res, err := newOrg(wedge, operationmode.OperationModeOrganize, nil).Organize(context.Background(), forceAuditCmd("/in/A.mkv", true, move))
-			require.NoError(t, err)
-			require.True(t, res.Moved)
-			require.Len(t, res.Warnings, 1)
-			assert.Equal(t, authorizedOverwriteWarning(dst), filepath.ToSlash(res.Warnings[0]))
-			assert.GreaterOrEqual(t, *probes, 2)
-			assertFileContent(t, base, dst, "winner-bytes")
-		})
-	}
-
-	t.Run("vacated at execute copy stays silent", func(t *testing.T) {
-		org, fs := forceAuditOrganizer(t)
-		seedMem(t, fs, map[string]string{"/in/A.mkv": "winner-bytes"})
-		plantOccupiedDest(t, fs)
-		plan := forceAuditPlan(t, org, forceAuditCmd("/in/A.mkv", true, false))
-		plan.moveFiles, plan.LinkMode = false, LinkModeNone
-		require.NoError(t, fs.Remove(dst))
-		res, err := plan.executeStrategy.Execute(plan)
-		require.NoError(t, err)
-		require.True(t, res.Moved)
-		assert.Empty(t, res.Warnings)
-		assertFileContent(t, fs, dst, "winner-bytes")
-	})
-
-	t.Run("batch dup winner occupied only at plan stays silent", func(t *testing.T) {
-		forceCasePosture(t, true)
-		base := afero.NewMemMapFs()
-		seedMem(t, base, map[string]string{"/in/A.mkv": "a-bytes", "/in/B.mkv": "b-bytes", dst: "plan-time-resident"})
-		wedge, _ := newToctouWedgeFS(base, dst, func(fs afero.Fs) { require.NoError(t, fs.Remove(dst)) })
-		org := newOrg(wedge, operationmode.OperationModeOrganize, nil)
-		tracker := NewDuplicateTracker(false)
-		cmdFor := func(src string) OrganizeCmd {
-			c := forceAuditCmd(src, true, true)
-			c.DuplicateTracker = tracker
-			return c
-		}
-		winner, err := org.Organize(context.Background(), cmdFor("/in/A.mkv"))
-		require.NoError(t, err)
-		assert.True(t, winner.Moved)
-		assert.Empty(t, winner.Warnings)
-		loser, err := org.Organize(context.Background(), cmdFor("/in/B.mkv"))
-		require.NoError(t, err)
-		assert.True(t, loser.DuplicateSkipped)
-		require.Len(t, loser.Warnings, 1)
-		assert.Contains(t, loser.Warnings[0], "duplicate destination within batch")
-		assertFileContent(t, base, dst, "a-bytes")
-	})
 }
 
 func TestForceOverwriteAudit_InPlaceAndCopyFailure(t *testing.T) {

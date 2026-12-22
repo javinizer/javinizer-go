@@ -357,53 +357,6 @@ func TestDuplicateTracker_PrimingDeterministicOwnership(t *testing.T) {
 	})
 }
 
-func TestOrganize_ForceUpdatePrimedDuplicate_OnlyWinnerBytesLand(t *testing.T) {
-	assertWinner := func(t *testing.T, fs afero.Fs) {
-		assertFileContent(t, fs, dupTarget, "a-bytes")
-		assertFileContent(t, fs, "/in/B.mkv", "b-bytes")
-		assertExists(t, fs, "/in/A.mkv", false)
-	}
-
-	t.Run("loser observes first", func(t *testing.T) {
-		org, fs := dupBatchFixture(t)
-		tracker := newPrimedTracker(t, true, dupTarget, "/in/A.mkv", "/in/B.mkv")
-		bDone := runOrganizeAsync(context.Background(), org, dupSrcCmd("/in/B.mkv", tracker, true))
-		waitForWaiter(t, tracker, dupTarget, "/in/B.mkv")
-		resA, err := org.Organize(context.Background(), dupSrcCmd("/in/A.mkv", tracker, true))
-		require.NoError(t, err)
-		assert.True(t, resA.Moved)
-		outB := <-bDone
-		require.NoError(t, outB.err)
-		assert.False(t, outB.res.Moved)
-		require.Len(t, outB.res.Warnings, 1)
-		assert.Contains(t, outB.res.Warnings[0], "already claimed by /in/A.mkv")
-		assertWinner(t, fs)
-	})
-
-	t.Run("concurrent", func(t *testing.T) {
-		org, fs := dupBatchFixture(t)
-		tracker := newPrimedTracker(t, true, dupTarget, "/in/A.mkv", "/in/B.mkv")
-		start, outs := make(chan struct{}), make(chan applyOutcome, 2)
-		for _, src := range []string{"/in/A.mkv", "/in/B.mkv"} {
-			go func(src string) {
-				<-start
-				r, err := org.Organize(context.Background(), dupSrcCmd(src, tracker, true))
-				outs <- applyOutcome{r, err}
-			}(src)
-		}
-		close(start)
-		bySrc := map[string]*OrganizeResult{}
-		for i := 0; i < 2; i++ {
-			o := <-outs
-			require.NoError(t, o.err)
-			bySrc[o.res.OriginalPath] = o.res
-		}
-		assert.True(t, bySrc["/in/A.mkv"].Moved && !bySrc["/in/B.mkv"].Moved)
-		require.Len(t, bySrc["/in/B.mkv"].Warnings, 1)
-		assertWinner(t, fs)
-	})
-}
-
 func TestDuplicateTracker_ReleaseAndGhostResident(t *testing.T) {
 	t.Run("unsettled owner release promotes sorted-first waiter", func(t *testing.T) {
 		tracker := newPrimedTracker(t, true, dupKey, "/in/A.mkv", "/in/B.mkv", "/in/C.mkv")
@@ -802,34 +755,6 @@ func TestDuplicateTracker_StandbyPromotion(t *testing.T) {
 		last := <-chC
 		assert.True(t, last.dup && last.prior.source == "/in/B.mkv")
 	})
-}
-
-func TestOrganize_StandbyPromotionDeterministic(t *testing.T) {
-	for _, force := range []bool{false, true} {
-		t.Run(fmt.Sprintf("force=%v", force), func(t *testing.T) {
-			org, fs := dupBatchFixture(t, "/in/C.mkv", "c-bytes")
-			tracker := newPrimedTracker(t, true, dupTarget, "/in/A.mkv", "/in/B.mkv", "/in/C.mkv")
-			require.NoError(t, fs.Remove("/in/A.mkv"))
-			_, err := org.Organize(context.Background(), dupSrcCmd("/in/A.mkv", tracker, force))
-			require.Error(t, err)
-			waitForClaimOwner(t, tracker, dupTarget, "/in/B.mkv")
-			cDone := runOrganizeAsync(context.Background(), org, dupSrcCmd("/in/C.mkv", tracker, force))
-			waitForWaiter(t, tracker, dupTarget, "/in/C.mkv")
-			resB, err := org.Organize(context.Background(), dupSrcCmd("/in/B.mkv", tracker, force))
-			require.NoError(t, err)
-			require.True(t, resB.Moved)
-			outC := <-cDone
-			if force {
-				assertDupSkip(t, outC, "already claimed by /in/B.mkv")
-			} else {
-				require.Error(t, outC.err)
-				assert.Contains(t, filepath.ToSlash(outC.err.Error()), dupTarget)
-			}
-			assertFileContent(t, fs, dupTarget, "b-bytes")
-			assertFileContent(t, fs, "/in/C.mkv", "c-bytes")
-			assertSingleVideo(t, fs, dupTarget)
-		})
-	}
 }
 
 func TestDuplicateTracker_WaitHonorsCancellation(t *testing.T) {

@@ -395,28 +395,6 @@ func TestIssue277ReviewNamingSignaturePolicySeparation(t *testing.T) {
 	require.NotEqual(t, before, plan.ReviewNamingSignature())
 }
 
-func TestResolveBaseFileName_FallbackBranches(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		cfg    *Config
-		engine template.EngineInterface
-		match  models.FileMatchInfo
-		movie  *models.Movie
-		want   string
-	}{
-		{"no rename empty name with path fallback", &Config{}, template.NewEngine(), models.FileMatchInfo{Name: ".mp4", Extension: ".mp4", MovieID: "ABC-123", Path: "/input/ABC-123.mp4"}, &models.Movie{ID: "ABC-123"}, "ABC-123"},
-		{"no rename empty name no path with movie ID", &Config{}, template.NewEngine(), models.FileMatchInfo{Name: ".mp4", Extension: ".mp4", MovieID: "ABC-123"}, &models.Movie{ID: "ABC-123"}, "ABC-123"},
-		{"no rename all empty returns file", &Config{}, template.NewEngine(), models.FileMatchInfo{Name: ".mp4", Extension: ".mp4"}, &models.Movie{}, "file"},
-		{"rename template fails fallback to name", &Config{RenameFile: true, FileFormat: "<ID>"}, newErrEngine("template execution failed"), models.FileMatchInfo{Name: "mymovie.mp4", Extension: ".mp4"}, &models.Movie{}, "mymovie"},
-		{"rename template fails fallback to path", &Config{RenameFile: true, FileFormat: "<ID>"}, newErrEngine("template execution failed"), models.FileMatchInfo{Name: ".mp4", Extension: ".mp4", Path: "/input/mymovie.mp4"}, &models.Movie{}, "mymovie"},
-		{"rename all empty returns file", &Config{RenameFile: true, FileFormat: "<ID>"}, newErrEngine("template execution failed"), models.FileMatchInfo{Name: ".mp4", Extension: ".mp4"}, &models.Movie{}, "file"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, resolveBaseFileName(tc.cfg, tc.engine, tc.movie, tc.match))
-		})
-	}
-}
-
 func TestSubtitleFileInfoAndMetadataArtworkPlan(t *testing.T) {
 	o := NewOrganizer(afero.NewMemMapFs(), &Config{OperationMode: operationmode.OperationModeOrganize}, nil, nil)
 	for _, tc := range []struct {

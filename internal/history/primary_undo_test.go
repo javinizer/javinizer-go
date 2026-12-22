@@ -114,6 +114,48 @@ func requireFiles(t *testing.T, exist, absent []string) {
 		require.NoFileExists(t, p)
 	}
 }
+func swapForeignFile(t *testing.T, path string, data []byte, keepMeta bool) string {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	saved := path + ".owner"
+	require.NoError(t, os.Rename(path, saved))
+	mode := os.FileMode(0600)
+	if keepMeta {
+		mode = info.Mode().Perm()
+	}
+	require.NoError(t, os.WriteFile(path, data, mode))
+	if keepMeta {
+		require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+	}
+	return saved
+}
+func restampFile(t *testing.T, path string, data []byte, info os.FileInfo) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(path, data, info.Mode().Perm()))
+	require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+}
+func hookPrimaryUndoClose(t *testing.T, match func(string, int) bool, onClose func() error) {
+	t.Helper()
+	open, counts := restoreOpenReplacementSource, map[string]int{}
+	restoreOpenReplacementSource = func(fs afero.Fs, p string) (afero.File, error) {
+		file, err := open(fs, p)
+		if err != nil {
+			return nil, err
+		}
+		counts[p]++
+		at := counts[p]
+		if !match(p, at) {
+			return file, nil
+		}
+		return &primaryUndoFaultFile{File: file, fail: func(op string, _ int) error {
+			if op == "close" {
+				return onClose()
+			}
+			return nil
+		}}, nil
+	}
+}
 func (f *primaryUndoFixture) setLedger(fn func(*models.GeneratedFilesJSON)) {
 	f.t.Helper()
 	g, err := models.ParseGeneratedFiles(f.op.GeneratedFiles)
@@ -314,12 +356,7 @@ func TestPrimaryUndoRefusesSameBytesForeignSuccessors(t *testing.T) {
 			}
 			j := f.journal()
 			path := map[string]string{"source": j.Source, "stage": j.Stage, "destination": j.Destination, "cleanup": j.Cleanup}[where]
-			info, err := os.Stat(path)
-			require.NoError(t, err)
-			saved := path + ".owner"
-			require.NoError(t, os.Rename(path, saved))
-			require.NoError(t, os.WriteFile(path, []byte("synthetic primary video"), info.Mode().Perm()))
-			require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+			saved := swapForeignFile(t, path, []byte("synthetic primary video"), true)
 			f.reopen()
 			require.Error(t, f.resume())
 			require.Equal(t, "synthetic primary video", mustReadOSFile(t, path))
@@ -342,8 +379,7 @@ func TestPrimaryUndoPublishSubstitutionRetainsLibraryAndForeign(t *testing.T) {
 				if !strings.Contains(dst, ".undo-remove.") {
 					foreign = dst
 					if kind == "stage" {
-						require.NoError(t, os.Rename(src, src+".owner"))
-						require.NoError(t, os.WriteFile(src, []byte("foreign payload"), 0600))
+						swapForeignFile(t, src, []byte("foreign payload"), false)
 					} else {
 						require.NoError(t, os.WriteFile(dst, []byte("foreign payload"), 0600))
 					}
@@ -454,10 +490,7 @@ func TestPrimaryUndoPostProofDestinationSwapRetainsLibrary(t *testing.T) {
 		t.Run(when, func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
 			savePrimaryUndoHooks(t)
-			swap := func() {
-				require.NoError(t, os.Rename(f.op.OriginalPath, f.op.OriginalPath+".owner"))
-				require.NoError(t, os.WriteFile(f.op.OriginalPath, []byte("foreign new destination"), 0600))
-			}
+			swap := func() { swapForeignFile(t, f.op.OriginalPath, []byte("foreign new destination"), false) }
 			var repo database.BatchFileOperationRepositoryInterface = f.repo
 			pub := primaryUndoPublish
 			if when == "journal" {
@@ -1180,8 +1213,7 @@ func TestPrimaryUndoSupersededCleanupProofFailuresKeepClaims(t *testing.T) {
 					err := pub(fs, src, dst)
 					if err == nil {
 						time.Sleep(time.Millisecond)
-						require.NoError(t, os.WriteFile(j.Destination, []byte("new media bytes!!!!!!!!"), info.Mode().Perm()))
-						require.NoError(t, os.Chtimes(j.Destination, info.ModTime(), info.ModTime()))
+						restampFile(t, j.Destination, []byte("new media bytes!!!!!!!!"), info)
 					}
 					return err
 				}
@@ -1673,11 +1705,10 @@ func TestPrimaryUndoFinalTakeRefusesForeignMutations(t *testing.T) {
 			j := f.pause("published")
 			savePrimaryUndoHooks(t)
 			var repo database.BatchFileOperationRepositoryInterface = f.repo
-			pub, open := primaryUndoPublish, restoreOpenReplacementSource
+			pub := primaryUndoPublish
 			if kind == "destination-after-journal" {
 				repo = &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: "unlinking", onlyHook: true, hook: func(*models.PrimaryUndo) {
-					require.NoError(t, os.Rename(j.Destination, j.Destination+".owner"))
-					require.NoError(t, os.WriteFile(j.Destination, []byte("foreign"), 0600))
+					swapForeignFile(t, j.Destination, []byte("foreign"), false)
 				}}
 			}
 			if kind == "terminal-substitute" || kind == "source-reoccupied" {
@@ -1686,8 +1717,7 @@ func TestPrimaryUndoFinalTakeRefusesForeignMutations(t *testing.T) {
 						return err
 					}
 					if kind == "terminal-substitute" {
-						require.NoError(t, os.Rename(dst, dst+".owner"))
-						require.NoError(t, os.WriteFile(dst, []byte("foreign"), 0600))
+						swapForeignFile(t, dst, []byte("foreign"), false)
 					} else {
 						require.NoError(t, os.WriteFile(src, []byte("foreign"), 0600))
 					}
@@ -1695,25 +1725,9 @@ func TestPrimaryUndoFinalTakeRefusesForeignMutations(t *testing.T) {
 				}
 			}
 			if kind == "terminal-close" || kind == "destination-close" {
-				destOpens := 0
-				restoreOpenReplacementSource = func(fs afero.Fs, path string) (afero.File, error) {
-					file, err := open(fs, path)
-					if err != nil {
-						return nil, err
-					}
-					if path == j.Destination {
-						destOpens++
-					}
-					if (kind == "terminal-close" && strings.Contains(path, ".undo-remove.")) || (kind == "destination-close" && path == j.Destination && destOpens == 5) {
-						return &primaryUndoFaultFile{File: file, fail: func(op string, _ int) error {
-							if op == "close" {
-								return errPrimaryUndoFault
-							}
-							return nil
-						}}, nil
-					}
-					return file, nil
-				}
+				hookPrimaryUndoClose(t, func(p string, at int) bool {
+					return (kind == "terminal-close" && strings.Contains(p, ".undo-remove.")) || (kind == "destination-close" && p == j.Destination && at == 5)
+				}, func() error { return errPrimaryUndoFault })
 			}
 			require.Error(t, cleanupPrimaryUndo(context.Background(), f.fs, repo, f.op, j))
 			if kind == "destination-after-journal" {
@@ -1750,10 +1764,7 @@ func TestPrimaryUndoSupersededClaimCrashCutsRetainOwnership(t *testing.T) {
 				fault.after, repo = cut == "after-claim", fault
 			case "destination-after-claim":
 				fault.onlyHook, repo = true, fault
-				fault.hook = func(*models.PrimaryUndo) {
-					require.NoError(t, os.Rename(j.Destination, j.Destination+".owner"))
-					require.NoError(t, os.WriteFile(j.Destination, []byte("foreign"), 0600))
-				}
+				fault.hook = func(*models.PrimaryUndo) { swapForeignFile(t, j.Destination, []byte("foreign"), false) }
 			case "before-take", "after-take":
 				primaryUndoPublish = func(fs afero.Fs, src, dst string) error {
 					if cut == "before-take" {
@@ -2022,8 +2033,7 @@ func TestReviewPrimaryUndoRestampedSourceChangeAfterHash(t *testing.T) {
 	require.NoError(t, err)
 	replacement := []byte("new media bytes!!!!!!!!")
 	repo := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: "unlinking", onlyHook: true, hook: func(*models.PrimaryUndo) {
-		require.NoError(t, os.WriteFile(j.Source, replacement, info.Mode().Perm()))
-		require.NoError(t, os.Chtimes(j.Source, info.ModTime(), info.ModTime()))
+		restampFile(t, j.Source, replacement, info)
 	}}
 	require.Error(t, cleanupPrimaryUndo(context.Background(), f.fs, repo, f.op, j))
 	require.Equal(t, string(replacement), mustReadOSFile(t, j.Source))
@@ -2112,8 +2122,7 @@ func TestReviewPrimaryUndoDestinationRestampedDuringFinalSourceHash(t *testing.T
 		return &primaryUndoFaultFile{File: file, fail: func(op string, _ int) error {
 			if op == "read" && !changed {
 				changed = true
-				require.NoError(t, os.WriteFile(j.Destination, foreign, info.Mode().Perm()))
-				require.NoError(t, os.Chtimes(j.Destination, info.ModTime(), info.ModTime()))
+				restampFile(t, j.Destination, foreign, info)
 			}
 			return nil
 		}}, nil

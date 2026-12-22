@@ -147,70 +147,56 @@ func TestPublishNoReplaceW15_VirtualClassifyWedgeFailsClosed(t *testing.T) {
 	require.Equal(t, []byte("old"), mustReadBytes(t, base, "/out/W15-VW/poster.jpg"))
 }
 
-func TestPublishStagedBoundW30_HappyPathNoReplace(t *testing.T) {
-	fs, dest := afero.NewOsFs(), filepath.Join(t.TempDir(), "poster.jpg")
-	staged, fh := w30Stage(t, fs, dest, ".rstr", 0o640)
-	require.NoError(t, PublishStagedBound(StagedPublish{
-		FS: fs, Publish: PublishNoReplace, NoReplace: true,
-		Staged: staged, Handle: fh, Dest: dest, Suffix: ".rstr", NextOrdinal: w30Ordinal(4),
-	}))
-	require.Equal(t, "genuine staged bytes", mustReadOS(t, dest))
-	_, lerr := os.Lstat(staged)
-	require.ErrorIs(t, lerr, os.ErrNotExist)
-}
-
-func TestPublishStagedBoundW30_HappyPathReplaceOverOccupied(t *testing.T) {
-	fs, dest := afero.NewOsFs(), filepath.Join(t.TempDir(), "poster.jpg")
-	writeFileOS(t, dest, "current bytes", 0o644)
-	staged, fh := w30Stage(t, fs, dest, ".dlrstr", 0o600)
-	require.NoError(t, PublishStagedBound(StagedPublish{
-		FS: fs, Publish: ReplaceFile,
-		Staged: staged, Handle: fh, Dest: dest, Suffix: ".dlrstr", NextOrdinal: w30Ordinal(4),
-	}))
-	require.Equal(t, "genuine staged bytes", mustReadOS(t, dest))
-}
-
-func TestPublishStagedBoundW30_HappyPathTimesLand(t *testing.T) {
-	fs, dest := afero.NewOsFs(), filepath.Join(t.TempDir(), "poster.jpg")
-	staged, fh := w30Stage(t, fs, dest, ".rstr", 0o640)
-	at, mt := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC), time.Date(2002, 3, 4, 5, 6, 7, 0, time.UTC)
-	require.NoError(t, PublishStagedBound(StagedPublish{
-		FS: fs, Publish: PublishNoReplace, NoReplace: true,
-		Staged: staged, Handle: fh, Dest: dest, Atime: at, Mtime: mt, ApplyTimes: true, Suffix: ".rstr", NextOrdinal: w30Ordinal(4),
-	}))
-	require.WithinDuration(t, mt, stubOSStat(t, dest).ModTime(), 2*time.Second)
-}
-
-func TestPublishStagedBoundW30_VirtualFsPassthrough(t *testing.T) {
-	fs, dest := afero.NewMemMapFs(), "/out/W30/poster.jpg"
-	require.NoError(t, fs.MkdirAll("/out/W30", 0o755))
-	staged, fh := w30Stage(t, fs, dest, ".rstr", 0o640)
-	at := time.Date(2003, 4, 5, 6, 7, 8, 0, time.UTC)
-	require.NoError(t, PublishStagedBound(StagedPublish{
-		FS: fs, Publish: PublishNoReplace, NoReplace: true,
-		Staged: staged, Handle: fh, Dest: dest, Atime: at, Mtime: at, ApplyTimes: true, Suffix: ".rstr", NextOrdinal: w30Ordinal(4),
-	}))
-	require.Equal(t, []byte("genuine staged bytes"), mustReadBytes(t, fs, dest))
-	info, err := fs.Stat(dest)
-	require.NoError(t, err)
-	require.WithinDuration(t, at, info.ModTime(), 2*time.Second)
-	_, err = fs.Stat(staged)
-	require.ErrorIs(t, err, os.ErrNotExist)
-}
-
-func TestPublishStagedBoundW30_PublishErrorPassthrough(t *testing.T) {
-	fs, dest := afero.NewMemMapFs(), "/out/W30P/poster.jpg"
-	require.NoError(t, fs.MkdirAll("/out/W30P", 0o755))
-	staged, fh := w30Stage(t, fs, dest, ".rstr", 0o640)
-	err := PublishStagedBound(StagedPublish{
-		FS: fs, NoReplace: true,
-		Publish: func(afero.Fs, string, string) error { return os.ErrPermission },
-		Staged:  staged, Handle: fh, Dest: dest, Suffix: ".rstr", NextOrdinal: w30Ordinal(4),
-	})
-	require.ErrorIs(t, err, os.ErrPermission)
-	require.NotErrorIs(t, err, ErrPublishStagedIdentityBreak)
-	_, lerr := fs.Stat(staged)
-	require.NoError(t, lerr)
+func TestPublishStagedBoundW30_Matrix(t *testing.T) {
+	for _, tc := range []struct {
+		name, suffix      string
+		mem, occupied     bool
+		noReplace, times  bool
+		pubErr, wantErrIs error
+		wantNotErrIs      error
+		mode              os.FileMode
+		publish           func(afero.Fs, string, string) error
+	}{
+		{name: "noreplace", suffix: ".rstr", noReplace: true, mode: 0o640, publish: PublishNoReplace},
+		{name: "replace-occupied", suffix: ".dlrstr", occupied: true, mode: 0o600, publish: ReplaceFile},
+		{name: "times-land", suffix: ".rstr", noReplace: true, times: true, mode: 0o640, publish: PublishNoReplace},
+		{name: "mem-passthrough", suffix: ".rstr", mem: true, noReplace: true, times: true, mode: 0o640, publish: PublishNoReplace},
+		{name: "error-passthrough", suffix: ".rstr", mem: true, noReplace: true, mode: 0o640, publish: func(afero.Fs, string, string) error { return os.ErrPermission }, wantErrIs: os.ErrPermission, wantNotErrIs: ErrPublishStagedIdentityBreak},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var fs afero.Fs = afero.NewOsFs()
+			dest := filepath.Join(t.TempDir(), "poster.jpg")
+			if tc.mem {
+				fs, dest = afero.NewMemMapFs(), "/out/"+tc.name+"/poster.jpg"
+				require.NoError(t, fs.MkdirAll(filepath.Dir(dest), 0o755))
+			}
+			if tc.occupied {
+				writeFileOS(t, dest, "current bytes", 0o644)
+			}
+			staged, fh := w30Stage(t, fs, dest, tc.suffix, tc.mode)
+			at, mt := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC), time.Date(2002, 3, 4, 5, 6, 7, 0, time.UTC)
+			err := PublishStagedBound(StagedPublish{
+				FS: fs, Publish: tc.publish, NoReplace: tc.noReplace,
+				Staged: staged, Handle: fh, Dest: dest, Atime: at, Mtime: mt, ApplyTimes: tc.times, Suffix: tc.suffix, NextOrdinal: w30Ordinal(4),
+			})
+			if tc.wantErrIs != nil {
+				require.ErrorIs(t, err, tc.wantErrIs)
+				require.NotErrorIs(t, err, tc.wantNotErrIs)
+				_, lerr := fs.Stat(staged)
+				require.NoError(t, lerr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []byte("genuine staged bytes"), mustReadBytes(t, fs, dest))
+			_, err = fs.Stat(staged)
+			require.ErrorIs(t, err, os.ErrNotExist)
+			if tc.times {
+				info, serr := fs.Stat(dest)
+				require.NoError(t, serr)
+				require.WithinDuration(t, mt, info.ModTime(), 2*time.Second)
+			}
+		})
+	}
 }
 
 func TestReplaceFileW13_VirtualFallbackKeepsBothErrorsUnwrappable(t *testing.T) {
@@ -232,66 +218,59 @@ func TestReplaceFileW13_VirtualFallbackSuccessReplacesDestination(t *testing.T) 
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-func TestStagingIdentity_DefensiveLegs(t *testing.T) {
+func TestDiscardBound_PreservesStagedAndSubstitute(t *testing.T) {
 	assert.Nil(t, stagingIdentity(nil))
 	assert.Nil(t, stagingIdentity(newStatFailFile(nil, errors.New("simulated stat failure"))))
-}
+	const staged = "/out/a.mp4.nrstg.9"
+	seed := func(t *testing.T) (afero.Fs, os.FileInfo) {
+		fs := afero.NewMemMapFs()
+		require.NoError(t, fs.MkdirAll("/out", 0o777))
+		require.NoError(t, afero.WriteFile(fs, staged, []byte("staged"), 0o644))
+		info, err := fs.Stat(staged)
+		require.NoError(t, err)
+		return fs, info
+	}
+	fs, _ := seed(t)
+	discardStagedAfterFailedPublish(fs, staged, nil, errors.New("boom"))
+	assert.Equal(t, []byte("staged"), mustReadBytes(t, fs, staged))
 
-func TestDiscardBound_NilIdentityKeepsBoth(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(fs, "/out/a.mp4.nrstg.9", []byte("staged"), 0o644))
-	discardStagedAfterFailedPublish(fs, "/out/a.mp4.nrstg.9", nil, errors.New("boom"))
-	assert.Equal(t, []byte("staged"), mustReadBytes(t, fs, "/out/a.mp4.nrstg.9"))
-}
-
-func TestDiscardBound_VacateSwapPreservesSubstitution(t *testing.T) {
-	base := afero.NewMemMapFs()
-	fs := &hookFS{Fs: base, rename: func(o, n string) error {
-		if filepath.Clean(o) == filepath.Clean("/out/a.mp4.nrstg.9") {
+	base, info := seed(t)
+	discardStagedAfterFailedPublish(&hookFS{Fs: base, rename: func(o, n string) error {
+		if filepath.Clean(o) == filepath.Clean(staged) {
 			_ = base.Remove(o)
 			_ = afero.WriteFile(base, o, []byte("substitute"), 0o644)
 		}
 		return base.Rename(o, n)
-	}}
-	require.NoError(t, base.MkdirAll("/out", 0o777))
-	require.NoError(t, afero.WriteFile(base, "/out/a.mp4.nrstg.9", []byte("staged"), 0o644))
-	info, err := fs.Stat("/out/a.mp4.nrstg.9")
-	require.NoError(t, err)
-	discardStagedAfterFailedPublish(fs, "/out/a.mp4.nrstg.9", info, errors.New("publish failed"))
-	assert.Equal(t, []byte("substitute"), mustReadBytes(t, base, "/out/a.mp4.nrstg.9"))
+	}}, staged, info, errors.New("publish failed"))
+	assert.Equal(t, []byte("substitute"), mustReadBytes(t, base, staged))
 	entries, err := afero.ReadDir(base, "/out")
 	require.NoError(t, err)
 	for _, e := range entries {
 		assert.NotContains(t, e.Name(), ".vac.")
 	}
-}
 
-func TestDiscardBound_AbortLegsKeepStaged(t *testing.T) {
-	t.Run("claim-fail", func(t *testing.T) {
-		fs := afero.NewMemMapFs()
-		require.NoError(t, afero.WriteFile(fs, "/out/a.mp4.nrstg.9", []byte("staged"), 0o644))
-		info, err := fs.Stat("/out/a.mp4.nrstg.9")
-		require.NoError(t, err)
-		prev := takeAsideVacRandReader
-		takeAsideVacRandReader = errReader{err: errors.New("rand reader disabled")}
-		t.Cleanup(func() { takeAsideVacRandReader = prev })
-		discardStagedAfterFailedPublish(fs, "/out/a.mp4.nrstg.9", info, errors.New("pub failed"))
-		assert.Equal(t, []byte("staged"), mustReadBytes(t, fs, "/out/a.mp4.nrstg.9"))
-	})
-	t.Run("release-refuses-remove-vac-fails", func(t *testing.T) {
-		fs := afero.NewMemMapFs()
-		require.NoError(t, afero.WriteFile(fs, "/out/a.mp4.nrstg.9", []byte("staged"), 0o644))
-		info, err := fs.Stat("/out/a.mp4.nrstg.9")
-		require.NoError(t, err)
-		wrap := &hookFS{Fs: fs, remove: func(n string) error {
-			if strings.Contains(n, ".vac.") {
-				return errors.New("simulated release refusal")
-			}
-			return fs.Remove(n)
-		}}
-		discardStagedAfterFailedPublish(wrap, "/out/a.mp4.nrstg.9", info, errors.New("pub failed"))
-		assert.Equal(t, []byte("staged"), mustReadBytes(t, fs, "/out/a.mp4.nrstg.9"))
-	})
+	fs, info = seed(t)
+	prev := takeAsideVacRandReader
+	takeAsideVacRandReader = errReader{err: errors.New("rand reader disabled")}
+	t.Cleanup(func() { takeAsideVacRandReader = prev })
+	discardStagedAfterFailedPublish(fs, staged, info, errors.New("pub failed"))
+	takeAsideVacRandReader = prev
+	assert.Equal(t, []byte("staged"), mustReadBytes(t, fs, staged))
+
+	fs, info = seed(t)
+	discardStagedAfterFailedPublish(&hookFS{Fs: fs, remove: func(n string) error {
+		if strings.Contains(n, ".vac.") {
+			return errors.New("simulated release refusal")
+		}
+		return fs.Remove(n)
+	}}, staged, info, errors.New("pub failed"))
+	assert.Equal(t, []byte("staged"), mustReadBytes(t, fs, staged))
+
+	fs, info = seed(t)
+	discardStagedAfterFailedPublish(&hookFS{Fs: fs, rename: func(string, string) error {
+		return errors.New("simulated rename refusal")
+	}}, staged, info, errors.New("pub failed"))
+	assert.Equal(t, []byte("staged"), mustReadBytes(t, fs, staged))
 }
 
 func TestKeyedLockAndReplacementBusy_CoverageEdges(t *testing.T) {
@@ -369,11 +348,17 @@ func TestBackupQuarantine_CoverageEdges(t *testing.T) {
 		require.NoError(t, afero.WriteFile(base, "/d/q1", nil, 0o600))
 		claim, err := base.Stat("/d/q1")
 		require.NoError(t, err)
-		for _, retErr := range []error{os.ErrNotExist, boom} {
+		require.NoError(t, afero.WriteFile(base, "/d/q1-sub", []byte("foreign"), 0o600))
+		subInfo, err := base.Stat("/d/q1-sub")
+		require.NoError(t, err)
+		for _, tc := range []struct {
+			info os.FileInfo
+			err  error
+		}{{nil, os.ErrNotExist}, {nil, boom}, {subInfo, nil}} {
 			calls := 0
 			h := &hookLstaterFS{hookFS: hookFS{Fs: base}, lstat: func(n string) (os.FileInfo, bool, error) {
 				if calls++; calls == 2 {
-					return nil, false, retErr
+					return tc.info, false, tc.err
 				}
 				fi, serr := base.Stat(n)
 				return fi, false, serr

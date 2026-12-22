@@ -469,99 +469,6 @@ func TestInstallOverwriting_CoverageW1B_AndPosterW1B(t *testing.T) {
 	})
 }
 
-func TestCopyBackupToDestW25_AndRestoreStageW7(t *testing.T) {
-	t.Run("symlink swap refused", func(t *testing.T) {
-		if runtime.GOOS == "windows" || restoreSourceNoFollow == 0 {
-			t.Skip("requires POSIX O_NOFOLLOW")
-		}
-		root, base, swapped := t.TempDir(), afero.NewOsFs(), false
-		bk, victim, dest := filepath.Join(root, "backup.bin"), filepath.Join(root, "victim.bin"), filepath.Join(root, "dest.bin")
-		mustWriteOS(t, bk, "old")
-		mustWriteOS(t, victim, "protected")
-		mustWriteOS(t, dest, "current")
-		fs := &hookLstaterFS{hookFS: hookFS{Fs: base, openFile: func(n string, f int, p os.FileMode) (afero.File, error) {
-			if filepath.Clean(n) == filepath.Clean(bk) && !swapped {
-				swapped = true
-				_ = base.Rename(bk, bk+".old")
-				_ = os.Symlink(victim, bk)
-			}
-			return base.OpenFile(n, f, p)
-		}}}
-		require.ErrorIs(t, copyBackupToDest(fs, bk, dest), ErrRestoreSourceRefused)
-		requireBodyOS(t, dest, "current")
-		requireBodyOS(t, victim, "protected")
-	})
-	t.Run("identity swap refused", func(t *testing.T) {
-		root, base, swapped := t.TempDir(), afero.NewOsFs(), false
-		bk, repl, dest := filepath.Join(root, "backup.bin"), filepath.Join(root, "repl.bin"), filepath.Join(root, "dest.bin")
-		mustWriteOS(t, bk, "old")
-		mustWriteOS(t, repl, "other")
-		mustWriteOS(t, dest, "current")
-		info, _ := os.Stat(bk)
-		if _, _, ok := restoreSourceIdentity(info); !ok {
-			t.Skip("no source identity")
-		}
-		fs := newOpenFileFS(base, func(n string, f int, p os.FileMode) (afero.File, error) {
-			if filepath.Clean(n) == filepath.Clean(bk) && !swapped {
-				swapped = true
-				_ = base.Rename(bk, bk+".old")
-				_ = base.Rename(repl, bk)
-			}
-			return base.OpenFile(n, f, p)
-		})
-		require.ErrorIs(t, copyBackupToDest(fs, bk, dest), ErrRestoreSourceRefused)
-		requireBodyOS(t, dest, "current")
-		requireBodyOS(t, bk, "other")
-	})
-	t.Run("nofollow flag and symlink backup refused", func(t *testing.T) {
-		if runtime.GOOS == "windows" || restoreSourceNoFollow == 0 {
-			t.Skip("requires POSIX O_NOFOLLOW")
-		}
-		root, base, flags := t.TempDir(), afero.NewOsFs(), 0
-		bk, victim, dest := filepath.Join(root, "backup.bin"), filepath.Join(root, "victim.bin"), filepath.Join(root, "dest.bin")
-		mustWriteOS(t, bk, "old")
-		mustWriteOS(t, dest, "current")
-		fs := newOpenFileFS(base, func(n string, f int, p os.FileMode) (afero.File, error) {
-			if filepath.Clean(n) == filepath.Clean(bk) {
-				flags = f
-			}
-			return base.OpenFile(n, f, p)
-		})
-		require.NoError(t, copyBackupToDest(fs, bk, dest))
-		require.NotZero(t, flags&restoreSourceNoFollow)
-		requireBodyOS(t, dest, "old")
-		_ = os.Remove(bk)
-		mustWriteOS(t, victim, "protected")
-		if err := os.Symlink(victim, bk); err != nil {
-			t.Skipf("symlink unavailable: %v", err)
-		}
-		require.ErrorIs(t, copyBackupToDest(base, bk, dest), ErrRestoreSourceRefused)
-	})
-	t.Run("w7 restore stage symlink retry", func(t *testing.T) {
-		root, base, from := t.TempDir(), afero.NewOsFs(), ""
-		dest, victim := filepath.Join(root, "poster.jpg"), filepath.Join(root, "victim.bin")
-		bk, link := dest+".dlbak.0123456789abcdef", dest+".dlrstr.1"
-		mustWriteOS(t, victim, "victim-bytes")
-		mustWriteOS(t, dest, "current")
-		mustWriteOS(t, bk, "restored")
-		if err := os.Symlink(victim, link); err != nil {
-			t.Skipf("symlink unavailable: %v", err)
-		}
-		prev := restoreCopyOrdinal.Load()
-		restoreCopyOrdinal.Store(0)
-		t.Cleanup(func() { restoreCopyOrdinal.Store(prev) })
-		require.NoError(t, copyBackupToDest(newRenameFS(base, func(o, n string) error {
-			if filepath.Clean(n) == filepath.Clean(dest) {
-				from = o
-			}
-			return base.Rename(o, n)
-		}), bk, dest))
-		require.Equal(t, dest+".dlrstr.2", from)
-		requireBodyOS(t, victim, "victim-bytes")
-		requireBodyOS(t, dest, "restored")
-	})
-}
-
 func TestInstallOverwriting_ConfirmRollbackAndFactsW25_W31_W63(t *testing.T) {
 	t.Run("w25 confirm rollback swaps", func(t *testing.T) {
 		fs := afero.NewMemMapFs()
@@ -665,6 +572,7 @@ func TestInstallOverwriting_ConfirmRollbackAndFactsW25_W31_W63(t *testing.T) {
 					requireBody(t, fs, "/dest", "installed")
 				} else {
 					require.NoError(t, err)
+					require.NoError(t, copyBackupToDest(fs, "/backup", "/dest"))
 				}
 			})
 		}

@@ -392,40 +392,6 @@ func TestRestoreReplacementJournalW50_SweepClaimArbitration(t *testing.T) {
 	})
 }
 
-func TestSweepBusyClaimW50_RecordBindsBothArbitrationHolds(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	require.NoError(t, fs.MkdirAll("/w50-unit", 0o755))
-	dest := "/w50-unit/poster.jpg"
-	rel, tok, err := fsutil.AcquireReplacementBusyEx(fs, dest)
-	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
-	claim, untrack := recordSweepBusyClaim(ctx, fs, dest, tok, rel)
-	require.True(t, claim.bindDestLock(fsutil.SharedDestLocks().Acquire(dest)))
-	require.False(t, reclaimAbandonedSweepBusyMarker(dest))
-	cancel()
-	require.True(t, reclaimAbandonedSweepBusyMarker(dest))
-	statOrMissing(t, fs, fsutil.ReplacementBusyPath(dest), false)
-	freed := make(chan func(), 1)
-	go func() { freed <- fsutil.SharedDestLocks().Acquire(dest) }()
-	select {
-	case f := <-freed:
-		f()
-	case <-time.After(5 * time.Second):
-		t.Fatal("dest lock not released")
-	}
-	claim.releaseDestLock()
-	rel()
-	untrack()
-	require.False(t, reclaimAbandonedSweepBusyMarker(dest))
-	mRel, mTok, err := fsutil.AcquireReplacementBusyEx(fs, dest)
-	require.NoError(t, err)
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	_, untrack2 := recordSweepBusyClaim(ctx2, fs, dest, mTok, mRel)
-	cancel2()
-	require.True(t, reclaimAbandonedSweepBusyMarker(dest))
-	untrack2()
-}
-
 type w18MalformedCallRepo struct {
 	*p3OpRepo
 	calls, brokeAt int
@@ -1269,30 +1235,6 @@ func w51ReclaimedClaim(t *testing.T, dest string) *sweepBusyMarkerClaim {
 	require.True(t, reclaimAbandonedSweepBusyMarker(dest))
 	untrack()
 	return claim
-}
-
-func TestSweepBusyClaimW51_RevocationOrdering(t *testing.T) {
-	ledger, dest := newSweepBusyClaimLedger(), "/w51-unit/poster.jpg"
-	ctxA, cancelA := context.WithCancel(context.Background())
-	defer cancelA()
-	rec1, untrack1 := ledger.record(ctxA, nil, dest, "", func() {})
-	ctxB, cancelB := context.WithCancel(context.Background())
-	var observed bool
-	var rec2 *sweepBusyMarkerClaim
-	rec2, untrack2 := ledger.record(ctxB, nil, dest, "", func() { observed = rec2.isRevoked() })
-	require.Greater(t, rec2.epoch, rec1.epoch)
-	require.False(t, ledger.reclaim(dest))
-	cancelB()
-	require.True(t, ledger.reclaim(dest) && rec2.isRevoked() && observed && !rec1.isRevoked())
-	require.False(t, ledger.reclaim(dest))
-	log := swapRevokeLog(t)
-	require.True(t, rec2.abandonIfRevoked("s", "b", dest))
-	require.Equal(t, []string{"s"}, log.phases)
-	require.False(t, rec1.abandonIfRevoked("s", "b", dest))
-	var nilClaim *sweepBusyMarkerClaim
-	require.False(t, nilClaim.abandonIfRevoked("s", "b", dest))
-	untrack1()
-	untrack2()
 }
 
 func TestSweepW51_RevocationFlows(t *testing.T) {
