@@ -26,7 +26,6 @@ func TestScraper_Config_Uncovered(t *testing.T) {
 	require.NotNil(t, cfg)
 	assert.True(t, cfg.Enabled)
 	assert.Equal(t, 30, cfg.Timeout)
-	// Verify it's a clone
 	cfg.Enabled = false
 	assert.True(t, s.Config().Enabled)
 }

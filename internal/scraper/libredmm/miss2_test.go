@@ -12,12 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- ScrapeURL: disabled scraper ---
-
-// --- ScrapeURL: unhandled URL ---
-
-// --- ScrapeURL: 202 processing status (then succeed) ---
-
 func TestMiss2_ScrapeURL_Status202_Then200(t *testing.T) {
 	callCount := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,8 +36,6 @@ func TestMiss2_ScrapeURL_Status202_Then200(t *testing.T) {
 	assert.Equal(t, "libredmm", result.Source)
 }
 
-// --- ScrapeURL: 202 processing status then max attempts ---
-
 func TestMiss2_ScrapeURL_Status202_MaxAttempts(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
@@ -62,8 +54,6 @@ func TestMiss2_ScrapeURL_Status202_MaxAttempts(t *testing.T) {
 	assert.Contains(t, err.Error(), "still processing")
 }
 
-// --- ScrapeURL: 502 status ---
-
 func TestMiss2_ScrapeURL_Status502(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
@@ -81,8 +71,6 @@ func TestMiss2_ScrapeURL_Status502(t *testing.T) {
 	require.True(t, ok)
 	assert.Contains(t, scraperErr.Message, "502")
 }
-
-// --- ScrapeURL: 502 with error message ---
 
 func TestMiss2_ScrapeURL_Status502_WithMsg(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -119,8 +107,6 @@ func TestMiss2_ScrapeURL_OtherStatus(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- ScrapeURL: error in payload ---
-
 func TestMiss2_ScrapeURL_PayloadError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -145,8 +131,6 @@ func TestMiss2_NormalizeMovieURL_NonHTTP(t *testing.T) {
 	assert.Empty(t, url)
 }
 
-// --- normalizeMovieURL: search URL ---
-
 func TestMiss2_NormalizeMovieURL_SearchURL(t *testing.T) {
 	url, ok := normalizeMovieURL("https://libredmm.com/search?q=IPX-535", "https://libredmm.com")
 	assert.True(t, ok)
@@ -161,8 +145,6 @@ func TestMiss2_NormalizeMovieURL_WrongHost(t *testing.T) {
 	assert.Empty(t, url)
 }
 
-// --- extractIDFromURL ---
-
 func TestMiss2_ExtractIDFromURL(t *testing.T) {
 	assert.Equal(t, "IPX-535", extractIDFromURL("https://libredmm.com/movies/IPX-535"))
 	assert.Equal(t, "IPX-535", extractIDFromURL("https://libredmm.com/movies/IPX-535.json"))
@@ -170,21 +152,15 @@ func TestMiss2_ExtractIDFromURL(t *testing.T) {
 	assert.Equal(t, "", extractIDFromURL("https://example.com/"))
 }
 
-// --- stripJSONSuffix ---
-
 func TestMiss2_StripJSONSuffix(t *testing.T) {
 	assert.Equal(t, "https://libredmm.com/movies/IPX-535", stripJSONSuffix("https://libredmm.com/movies/IPX-535.json"))
 	assert.Equal(t, "plain", stripJSONSuffix("plain"))
 }
 
-// --- toHTTPS ---
-
 func TestMiss2_ToHTTPS(t *testing.T) {
 	assert.Equal(t, "https://example.com", toHTTPS("http://example.com"))
 	assert.Equal(t, "https://example.com", toHTTPS("https://example.com"))
 }
-
-// --- stripANSICodes ---
 
 func TestMiss2_StripANSICodes(t *testing.T) {
 	// Strip ANSI escape sequences
@@ -192,14 +168,10 @@ func TestMiss2_StripANSICodes(t *testing.T) {
 	assert.Equal(t, `{"key":"val"}`, stripANSICodes(`{"key":"val"}`))
 }
 
-// --- buildSearchURL ---
-
 func TestMiss2_BuildSearchURL(t *testing.T) {
 	url := buildSearchURL("https://libredmm.com", "IPX-535")
 	assert.Equal(t, "https://libredmm.com/api/v1/movies/IPX-535", url)
 }
-
-// --- ScrapeURL: 202 with context cancellation during poll ---
 
 func TestMiss2_ScrapeURL_Status202_ContextCancelled(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -221,8 +193,6 @@ func TestMiss2_ScrapeURL_Status202_ContextCancelled(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- ScrapeURL: other status with error message ---
-
 func TestMiss2_ScrapeURL_OtherStatus_WithMsg(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -240,8 +210,6 @@ func TestMiss2_ScrapeURL_OtherStatus_WithMsg(t *testing.T) {
 	require.True(t, ok)
 	assert.Contains(t, scraperErr.Message, "maintenance mode")
 }
-
-// --- fetchMovieJSONCtx: network error ---
 
 func TestMiss2_FetchMovieJSONCtx_NetworkError(t *testing.T) {
 	settings := testSettings("http://127.0.0.1:1") // Port 1 is unreachable

@@ -21,13 +21,11 @@ func TestOrganizerWithAfero_MoveFile(t *testing.T) {
 	// Use in-memory filesystem (Architecture Decision 7)
 	fs := afero.NewMemMapFs()
 
-	// Create source file
 	sourcePath := "/source/IPX-123.mp4"
 	sourceContent := []byte("test video content")
 	err := afero.WriteFile(fs, sourcePath, sourceContent, 0644)
 	require.NoError(t, err)
 
-	// Create organizer with afero
 	cfg := &Config{
 		FolderFormat:  "<ID>",
 		FileFormat:    "<ID>",
@@ -56,16 +54,13 @@ func TestOrganizerWithAfero_MoveFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, result.Moved)
 
-	// Verify source is gone
 	_, err = fs.Stat(sourcePath)
 	assert.True(t, os.IsNotExist(err), "Source should be deleted after move")
 
-	// Verify destination exists
 	exists, err := afero.Exists(fs, result.NewPath)
 	require.NoError(t, err)
 	assert.True(t, exists)
 
-	// Verify content preserved
 	destContent, err := afero.ReadFile(fs, result.NewPath)
 	require.NoError(t, err)
 	assert.Equal(t, sourceContent, destContent)
@@ -148,17 +143,14 @@ func TestOrganizerWithAfero_CopyPreservesOriginal(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, result.Moved, "Copy should mark as 'moved' (success)")
 
-	// Verify source still exists
 	sourceExists, err := afero.Exists(fs, sourcePath)
 	require.NoError(t, err)
 	assert.True(t, sourceExists, "Source should still exist after copy")
 
-	// Verify destination exists
 	destExists, err := afero.Exists(fs, result.NewPath)
 	require.NoError(t, err)
 	assert.True(t, destExists)
 
-	// Verify identical content
 	destContent, err := afero.ReadFile(fs, result.NewPath)
 	require.NoError(t, err)
 	assert.Equal(t, sourceContent, destContent)
@@ -168,7 +160,6 @@ func TestOrganizerWithAfero_CopyPreservesOriginal(t *testing.T) {
 func TestOrganizerWithAfero_MoveCollision(t *testing.T) {
 	fs := afero.NewMemMapFs()
 
-	// Create source and destination files
 	sourcePath := "/source/IPX-123.mp4"
 	destDir := "/movies/IPX-123"
 	destPath := filepath.Join(destDir, "IPX-123.mp4")
@@ -203,7 +194,6 @@ func TestOrganizerWithAfero_MoveCollision(t *testing.T) {
 	// Should detect conflict
 	assert.NotEmpty(t, plan.Conflicts, "Should detect conflict")
 
-	// Execute should fail
 	_, err = org.execute(plan)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "conflicts detected")
@@ -258,7 +248,6 @@ func TestOrganizerWithAfero_ValidatePlan(t *testing.T) {
 	org := NewOrganizer(fs, cfg, nil, nil)
 
 	t.Run("double slashes in path", func(t *testing.T) {
-		// Create source file so validation can proceed
 		sourcePath := "/source/file.mp4"
 		err := afero.WriteFile(fs, sourcePath, []byte("content"), 0644)
 		require.NoError(t, err)
@@ -301,7 +290,6 @@ func TestOrganizerWithAfero_ValidatePlan(t *testing.T) {
 	})
 
 	t.Run("empty target directory", func(t *testing.T) {
-		// Create source file
 		sourcePath := "/source/file2.mp4"
 		err := afero.WriteFile(fs, sourcePath, []byte("content"), 0644)
 		require.NoError(t, err)
@@ -341,7 +329,6 @@ func TestOrganizerWithAfero_DryRun(t *testing.T) {
 		MovieID: "IPX-123",
 	}
 
-	// Execute in dry run mode via Organize seam
 	result, err := org.Organize(context.Background(), OrganizeCmd{
 		Match:     match,
 		Movie:     movie,

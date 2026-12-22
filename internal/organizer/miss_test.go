@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Organizer.Organize: context cancelled ---
-
 func TestOrganizer_Organize_ContextCancelled_Miss(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -38,8 +36,6 @@ func TestOrganizer_Organize_ContextCancelled_Miss(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
-// --- Organizer.Organize: dry run does not move files ---
-
 func TestOrganizer_Organize_DryRunNoMove_Miss(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -52,7 +48,6 @@ func TestOrganizer_Organize_DryRunNoMove_Miss(t *testing.T) {
 	m := &stubMatcherForOrgMiss{result: "ABC-001"}
 	o := NewOrganizer(fs, cfg, nil, m)
 
-	// Create source file
 	fs.Create("/source/ABC-001.mp4")
 
 	result, err := o.Organize(context.Background(), OrganizeCmd{
@@ -72,8 +67,6 @@ func TestOrganizer_Organize_DryRunNoMove_Miss(t *testing.T) {
 	exists, _ := afero.Exists(fs, "/source/ABC-001.mp4")
 	assert.True(t, exists)
 }
-
-// --- Organizer.Organize: validation failure ---
 
 func TestOrganizer_Organize_ValidationFails_Miss(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -140,7 +133,6 @@ func TestInPlaceStrategy_Execute_NonInPlaceMove_Miss(t *testing.T) {
 	m := &stubMatcherForOrgMiss{result: "ABC-001"}
 	strategy := newInPlaceStrategy(fs, cfg, m, nil)
 
-	// Create source file
 	fs.Create("/source/ABC-001.mp4")
 
 	plan := &OrganizePlan{
@@ -160,8 +152,6 @@ func TestInPlaceStrategy_Execute_NonInPlaceMove_Miss(t *testing.T) {
 	assert.True(t, exists)
 }
 
-// --- InPlaceStrategy.Execute: directory rename + file rename within ---
-
 func TestInPlaceStrategy_Execute_DirRenameAndFileRename_Miss(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -173,7 +163,6 @@ func TestInPlaceStrategy_Execute_DirRenameAndFileRename_Miss(t *testing.T) {
 	m := &stubMatcherForOrgMiss{result: "ABC-001"}
 	strategy := newInPlaceStrategy(fs, cfg, m, nil)
 
-	// Create old directory with a file whose name differs from target
 	fs.MkdirAll("/source/old-dir", 0755)
 	afero.WriteFile(fs, "/source/old-dir/old-name.mp4", []byte("video data"), 0644)
 
@@ -194,12 +183,9 @@ func TestInPlaceStrategy_Execute_DirRenameAndFileRename_Miss(t *testing.T) {
 	assert.Equal(t, "/source/old-dir", result.OldDirectoryPath)
 	assert.Equal(t, "/source/new-dir", result.NewDirectoryPath)
 
-	// Verify file was moved
 	exists, _ := afero.Exists(fs, "/source/new-dir/ABC-001.mp4")
 	assert.True(t, exists)
 }
-
-// --- InPlaceStrategy.Execute: same file after dir rename (no file rename needed) ---
 
 func TestInPlaceStrategy_Execute_DirRenameSameFileName_Miss(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -212,7 +198,6 @@ func TestInPlaceStrategy_Execute_DirRenameSameFileName_Miss(t *testing.T) {
 	m := &stubMatcherForOrgMiss{result: "ABC-001"}
 	strategy := newInPlaceStrategy(fs, cfg, m, nil)
 
-	// Create old directory with a file whose name matches the target
 	fs.MkdirAll("/source/old-dir", 0755)
 	afero.WriteFile(fs, "/source/old-dir/ABC-001.mp4", []byte("video data"), 0644)
 
@@ -231,7 +216,6 @@ func TestInPlaceStrategy_Execute_DirRenameSameFileName_Miss(t *testing.T) {
 	assert.True(t, result.Moved)
 	assert.True(t, result.InPlaceRenamed)
 
-	// Verify file was moved
 	exists, _ := afero.Exists(fs, "/source/new-dir/ABC-001.mp4")
 	assert.True(t, exists)
 }
@@ -279,7 +263,6 @@ func TestOrganizer_Organize_CopyModeWithSubtitles_Miss(t *testing.T) {
 	m := &stubMatcherForOrgMiss{result: "ABC-001"}
 	o := NewOrganizer(fs, cfg, nil, m)
 
-	// Create source file and subtitle
 	fs.Create("/source/ABC-001.mp4")
 	fs.Create("/source/ABC-001.srt")
 
@@ -294,8 +277,6 @@ func TestOrganizer_Organize_CopyModeWithSubtitles_Miss(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, result)
 }
-
-// --- Stub matcher for organizer miss tests ---
 
 type stubMatcherForOrgMiss struct {
 	result string

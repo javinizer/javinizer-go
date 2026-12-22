@@ -12,5 +12,3 @@ func TestMiss6_IsDescendant_VariousPaths(t *testing.T) {
 	assert.False(t, isDescendant("/other", "/root"))
 	assert.False(t, isDescendant("/root2/file", "/root"))
 }
-
-// --- RevertScrape: no operations found for movie ---

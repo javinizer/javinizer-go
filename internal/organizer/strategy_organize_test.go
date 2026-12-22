@@ -137,7 +137,6 @@ func TestOrganizeStrategy_Plan_ConflictDetection(t *testing.T) {
 	}
 	strategy := newOrganizeStrategy(fs, cfg, nil, &MemLinker{})
 
-	// Create existing target file
 	_ = fs.MkdirAll("/dest/ABC-123", 0777)
 	_ = afero.WriteFile(fs, "/dest/ABC-123/ABC-123.mp4", []byte("existing"), 0644)
 
@@ -169,7 +168,6 @@ func TestOrganizeStrategy_Execute(t *testing.T) {
 	}
 	strategy := newOrganizeStrategy(fs, cfg, nil, &MemLinker{})
 
-	// Create source file
 	_ = fs.MkdirAll("/source", 0777)
 	_ = afero.WriteFile(fs, "/source/ABC-123.mp4", []byte("video"), 0644)
 
@@ -189,7 +187,6 @@ func TestOrganizeStrategy_Execute(t *testing.T) {
 	assert.Equal(t, filepath.ToSlash("/source/ABC-123.mp4"), filepath.ToSlash(result.OriginalPath))
 	assert.Equal(t, filepath.ToSlash("/dest/ABC-123/ABC-123.mp4"), filepath.ToSlash(result.NewPath))
 
-	// Verify file moved
 	exists, _ := afero.Exists(fs, "/dest/ABC-123/ABC-123.mp4")
 	assert.True(t, exists, "Target file should exist")
 	exists, _ = afero.Exists(fs, "/source/ABC-123.mp4")

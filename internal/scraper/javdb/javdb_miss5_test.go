@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- parseDetailPage: male actor row (should not be merged into actresses) ---
-
 func TestMiss5_ParseDetailPage_MaleActorRow(t *testing.T) {
 	html := `<!DOCTYPE html><html><body>
 	<h2 class="title is-4"><strong>ABP-500</strong> Test Movie</h2>
@@ -44,8 +42,6 @@ func TestMiss5_ParseDetailPage_MaleActorRow(t *testing.T) {
 	assert.Equal(t, "FemaleActress1", result.Actresses[0].JapaneseName)
 }
 
-// --- parseDetailPage: generic cast row as fallback when no female row ---
-
 func TestMiss5_ParseDetailPage_GenericCastFallback(t *testing.T) {
 	html := `<!DOCTYPE html><html><body>
 	<h2 class="title is-4"><strong>ABP-501</strong> Test Movie</h2>
@@ -71,8 +67,6 @@ func TestMiss5_ParseDetailPage_GenericCastFallback(t *testing.T) {
 	assert.Len(t, result.Actresses, 1)
 	assert.Equal(t, "GenericActor1", result.Actresses[0].JapaneseName)
 }
-
-// --- parseDetailPage: generic cast row skipped when female row exists ---
 
 func TestMiss5_ParseDetailPage_GenericCastSkippedWhenFemaleExists(t *testing.T) {
 	html := `<!DOCTYPE html><html><body>
@@ -100,8 +94,6 @@ func TestMiss5_ParseDetailPage_GenericCastSkippedWhenFemaleExists(t *testing.T) 
 	assert.Len(t, result.Actresses, 1)
 	assert.Equal(t, "Female1", result.Actresses[0].JapaneseName)
 }
-
-// --- hasDetailMetadata: various metadata combinations ---
 
 func TestMiss5_HasDetailMetadata_VariousCases(t *testing.T) {
 	// nil result
@@ -148,8 +140,6 @@ func TestMiss5_HasDetailMetadata_VariousCases(t *testing.T) {
 	assert.True(t, hasDetailMetadata(&models.ScraperResult{Title: "Real Title"}, "ABP-500"))
 }
 
-// --- parseDetailPage: title with og:title fallback ---
-
 func TestMiss5_ParseDetailPage_OGTitleFallback(t *testing.T) {
 	html := `<!DOCTYPE html><html><head>
 		<meta property="og:title" content="OG Title Movie"/>
@@ -173,8 +163,6 @@ func TestMiss5_ParseDetailPage_OGTitleFallback(t *testing.T) {
 	result := s.parseDetailPage(doc, "https://javdb.com/v/abc123", "ABP-503")
 	assert.Equal(t, "OG Title Movie", result.Title)
 }
-
-// --- parseDetailPage: description from itemprop ---
 
 func TestMiss5_ParseDetailPage_DescriptionItemprop(t *testing.T) {
 	html := `<!DOCTYPE html><html><body>
@@ -227,8 +215,6 @@ func TestMiss5_ParseDetailPage_DescriptionFromClass(t *testing.T) {
 	assert.Equal(t, "Class description text", result.Description)
 }
 
-// --- Close: with flaresolverr ---
-
 func TestMiss5_Close_WithFlaresolverr(t *testing.T) {
 	// Close with a real flaresolverr is hard to test without a running instance,
 	// so we just test the nil case more thoroughly and verify Close() is safe
@@ -239,8 +225,6 @@ func TestMiss5_Close_WithFlaresolverr(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// --- Close: without flaresolverr ---
-
 func TestMiss5_Close_WithoutFlaresolverr(t *testing.T) {
 	s := &scraper{
 		flaresolverr: nil,
@@ -249,8 +233,6 @@ func TestMiss5_Close_WithoutFlaresolverr(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// --- isJavDBVideoCode: various inputs ---
-
 func TestMiss5_IsJavDBVideoCode(t *testing.T) {
 	assert.True(t, isJavDBVideoCode("AbJEe"))
 	assert.True(t, isJavDBVideoCode("5aB3d"))
@@ -258,8 +240,6 @@ func TestMiss5_IsJavDBVideoCode(t *testing.T) {
 	assert.False(t, isJavDBVideoCode("abc-def"))       // Contains dash
 	assert.False(t, isJavDBVideoCode("abcdefghijklm")) // Too long
 }
-
-// --- ScrapeURL: disabled scraper ---
 
 func TestMiss5_ScrapeURL_DisabledScraper(t *testing.T) {
 	s := &scraper{
@@ -276,8 +256,6 @@ func TestMiss5_ScrapeURL_DisabledScraper(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, result)
 }
-
-// --- fetchPageDirectCtx: cancelled request ---
 
 func TestMiss5_FetchPageDirectCtx_CancelledContext(t *testing.T) {
 	s := &scraper{
@@ -296,8 +274,6 @@ func TestMiss5_FetchPageDirectCtx_CancelledContext(t *testing.T) {
 	requireCancelledScraperError(t, err)
 }
 
-// --- ExtractIDFromURL: valid and invalid URLs ---
-
 func TestMiss5_ExtractIDFromURL(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 
@@ -312,8 +288,6 @@ func TestMiss5_ExtractIDFromURL(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- CanHandleURL: various inputs ---
-
 func TestMiss5_CanHandleURL(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 
@@ -321,8 +295,6 @@ func TestMiss5_CanHandleURL(t *testing.T) {
 	assert.False(t, s.CanHandleURL("https://www.dmm.co.jp/digital/"))
 	assert.False(t, s.CanHandleURL("://invalid"))
 }
-
-// --- idMatchRank: various match types ---
 
 func TestMiss5_IdMatchRank(t *testing.T) {
 	assert.Equal(t, idMatchExact, idMatchRank("ABP-420", "ABP-420"))
@@ -333,16 +305,12 @@ func TestMiss5_IdMatchRank(t *testing.T) {
 	assert.Equal(t, idMatchNone, idMatchRank("ABC-123", ""))
 }
 
-// --- trimVariantSuffix ---
-
 func TestMiss5_TrimVariantSuffix(t *testing.T) {
 	assert.Equal(t, "ABP420", trimVariantSuffix("ABP420A"))
 	assert.Equal(t, "AB", trimVariantSuffix("AB")) // Too short, no change
 	assert.Equal(t, "ABC123", trimVariantSuffix("ABC123X"))
 	assert.Equal(t, "ABC123", trimVariantSuffix("ABC123")) // No variant suffix
 }
-
-// --- extractActresses: with symbol gender markers ---
 
 func TestMiss5_ExtractActresses_SymbolGenderMarkers(t *testing.T) {
 	// The scanSymbolSibling walks siblings of the anchor element.
@@ -366,8 +334,6 @@ func TestMiss5_ExtractActresses_SymbolGenderMarkers(t *testing.T) {
 	}
 }
 
-// --- extractActresses: fallback to plain text when no links ---
-
 func TestMiss5_ExtractActresses_PlainTextFallback(t *testing.T) {
 	html := `<!DOCTYPE html><html><body>
 	<div class="value">Actress1, Actress2</div>
@@ -380,8 +346,6 @@ func TestMiss5_ExtractActresses_PlainTextFallback(t *testing.T) {
 	actresses := extractActresses(sel)
 	assert.Len(t, actresses, 2)
 }
-
-// --- extractStringList: with n/a values ---
 
 func TestMiss5_ExtractStringList_NAValues(t *testing.T) {
 	html := `<!DOCTYPE html><html><body>
@@ -404,8 +368,6 @@ func TestMiss5_ExtractStringList_NAValues(t *testing.T) {
 	assert.True(t, found, "Expected ValidGenre in result")
 }
 
-// --- isNotAvailableValue: comprehensive coverage ---
-
 func TestMiss5_IsNotAvailableValue(t *testing.T) {
 	assert.True(t, isNotAvailableValue("n/a"))
 	assert.True(t, isNotAvailableValue("N/A"))
@@ -420,8 +382,6 @@ func TestMiss5_IsNotAvailableValue(t *testing.T) {
 	assert.False(t, isNotAvailableValue("ValidValue"))
 	assert.False(t, isNotAvailableValue("action"))
 }
-
-// --- parseRating: various formats ---
 
 func TestMiss5_ParseRating(t *testing.T) {
 	// Empty string
@@ -441,8 +401,6 @@ func TestMiss5_ParseRating(t *testing.T) {
 	// Zero values
 	assert.Nil(t, parseRating("0"))
 }
-
-// --- newScraper: with proxy settings ---
 
 func TestMiss5_NewScraper_WithProxy(t *testing.T) {
 	settings := &models.ScraperSettings{

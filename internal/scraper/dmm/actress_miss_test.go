@@ -16,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- extractActresses: additional row label variants ---
-
 func TestExtractActresses_JapaneseLabelVariants(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -85,8 +83,6 @@ func TestExtractActresses_NameSwapWhenJapaneseEmpty(t *testing.T) {
 	assert.Equal(t, "Hatano", actresses[0].LastName)
 }
 
-// --- extractActressesFromStreamingPage: additional paths ---
-
 func TestExtractActressesFromStreamingPage_DataE2eidWithNoValidActress(t *testing.T) {
 	html := `<div data-e2eid="actress-information"><a href="/no-actress-id">No ID</a></div>`
 	doc := docFromHTMLDMM(t, html)
@@ -134,8 +130,6 @@ func TestExtractActressFromLink_SingleWordName(t *testing.T) {
 	assert.Empty(t, actress.LastName)
 }
 
-// --- extractActressThumbURL: parent source element ---
-
 func TestExtractActressThumbURL_ParentSourceElement(t *testing.T) {
 	html := `<div><source srcset="https://pics.dmm.co.jp/mono/actjpgs/source_test.jpg" /><a href="?actress=1">Name</a></div>`
 	doc := docFromHTMLDMM(t, html)
@@ -143,8 +137,6 @@ func TestExtractActressThumbURL_ParentSourceElement(t *testing.T) {
 	thumbURL := extractActressThumbURL(sel)
 	assert.Contains(t, thumbURL, "source_test.jpg")
 }
-
-// --- normalizeActressThumbURL: additional edge cases ---
 
 func TestNormalizeActressThumbURL_SrcsetWithWhitespace(t *testing.T) {
 	result := normalizeActressThumbURL("https://pics.dmm.co.jp/test.jpg\t2x")
@@ -205,7 +197,6 @@ func TestExtractRomajiVariantsFromActressPageCtx_Success(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Create scraper with the test server as client
 	client := resty.New()
 	client.SetTransport(&dmmTestTransport{server: server})
 
@@ -303,8 +294,6 @@ func TestExtractRomajiVariantsFromActressPageCtx_WithHiragana(t *testing.T) {
 	_ = variants
 }
 
-// --- buildScopedActressSelector tests ---
-
 func TestBuildScopedActressSelector(t *testing.T) {
 	tests := []struct {
 		scope  string
@@ -322,8 +311,6 @@ func TestBuildScopedActressSelector(t *testing.T) {
 		})
 	}
 }
-
-// --- extractActressFromLink: thumb from parent element ---
 
 func TestExtractActressFromLink_ThumbFromParentImg(t *testing.T) {
 	html := `<td><img src="https://pics.dmm.co.jp/mono/actjpgs/parent_img.jpg" /><a href="?actress=333">Name</a></td>`
@@ -357,8 +344,6 @@ func TestExtractActresses_ArticleFormat(t *testing.T) {
 	assert.Equal(t, 5567, actresses[0].DMMID)
 }
 
-// --- extractActressesFromStreamingPage: heading found but no container with actress links ---
-
 func TestExtractActressesFromStreamingPage_HeadingNoContainer(t *testing.T) {
 	html := `<h2>この商品に出演しているAV女優</h2><p>No links here</p>`
 	doc := docFromHTMLDMM(t, html)
@@ -366,8 +351,6 @@ func TestExtractActressesFromStreamingPage_HeadingNoContainer(t *testing.T) {
 	actresses := s.extractActressesFromStreamingPage(context.Background(), doc)
 	assert.Len(t, actresses, 0)
 }
-
-// --- extractActressesFromStreamingPage: heading match stops after first match ---
 
 func TestExtractActressesFromStreamingPage_HeadingStopsOnFirstMatch(t *testing.T) {
 	// The function iterates all h2 headings and returns all found actresses
@@ -401,8 +384,6 @@ func TestExtractActressesFromStreamingPage_TableMetadataActressParam(t *testing.
 	_ = actresses
 }
 
-// --- findNearestActressContainer: depth limit ---
-
 func TestFindNearestActressContainer_DepthLimit(t *testing.T) {
 	// Create deeply nested structure with no actress links - should hit depth limit and return nil
 	html := strings.Repeat("<div>", 10) + "<h2>Heading</h2>" + strings.Repeat("</div>", 10)
@@ -412,8 +393,6 @@ func TestFindNearestActressContainer_DepthLimit(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// --- extractActressThumbURL: empty selection ---
-
 func TestExtractActressThumbURL_EmptySelection(t *testing.T) {
 	// Create an empty document and select something that doesn't exist
 	doc := docFromHTMLDMM(t, `<html><body></body></html>`)
@@ -421,8 +400,6 @@ func TestExtractActressThumbURL_EmptySelection(t *testing.T) {
 	thumbURL := extractActressThumbURL(sel)
 	assert.Empty(t, thumbURL)
 }
-
-// --- extractActressFromLink: thumb URL from link's own img with srcset ---
 
 func TestExtractActressFromLink_ImgSrcsetWithDescriptor(t *testing.T) {
 	html := `<a href="?actress=444"><img srcset="https://pics.dmm.co.jp/mono/actjpgs/srcset_desc.jpg 2x" />Name</a>`

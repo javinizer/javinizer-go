@@ -20,7 +20,6 @@ import (
 func TestBatchFileResult_UnmarshalJSON_LegacyDataField(t *testing.T) {
 	t.Parallel()
 
-	// Simulate a persisted result from the old format using "data"
 	legacyJSON := `{
 		"result_id": "test-uuid-123",
 		"file_path": "/videos/ABCD-123.mp4",
@@ -254,7 +253,6 @@ func TestRequestUnmarshalValidForms(t *testing.T) {
 func TestBatchFileResult_LegacyDataField_PosterURLRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	// Simulate a persisted result from the old format with poster URLs
 	legacyJSON := `{
 		"result_id": "poster-test-uuid",
 		"file_path": "/videos/ABCD-123.mp4",
@@ -275,7 +273,6 @@ func TestBatchFileResult_LegacyDataField_PosterURLRoundTrip(t *testing.T) {
 	err := json.Unmarshal([]byte(legacyJSON), &result)
 	require.NoError(t, err)
 
-	// Verify Movie is populated with poster data
 	require.NotNil(t, result.Movie, "Movie should be populated from legacy 'data' field")
 	assert.Equal(t, "https://r18.dev/images/poster.jpg", result.Movie.PosterURL,
 		"poster_url should be preserved through data→movie mapping")

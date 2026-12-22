@@ -23,7 +23,6 @@ import (
 )
 
 func TestCompareNFO_Security(t *testing.T) {
-	// Setup test directories
 	tempDir := t.TempDir()
 	allowedDir := filepath.Join(tempDir, "allowed")
 	forbiddenDir := filepath.Join(tempDir, "forbidden")
@@ -31,7 +30,6 @@ func TestCompareNFO_Security(t *testing.T) {
 	require.NoError(t, os.Mkdir(allowedDir, 0755))
 	require.NoError(t, os.Mkdir(forbiddenDir, 0755))
 
-	// Create NFO files
 	allowedNFO := filepath.Join(allowedDir, "IPX-001.nfo")
 	forbiddenNFO := filepath.Join(forbiddenDir, "IPX-001.nfo")
 	nfoContent := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -106,7 +104,6 @@ func TestCompareNFO_Security(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Setup test dependencies
 			cfg := &config.Config{
 				API: config.APIConfig{
 					Security: config.SecurityConfig{
@@ -122,7 +119,6 @@ func TestCompareNFO_Security(t *testing.T) {
 			movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
 			movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
 
-			// Create request
 			reqBody := contracts.NFOComparisonRequest{
 				NFOPath: tt.nfoPath,
 			}
@@ -134,10 +130,8 @@ func TestCompareNFO_Security(t *testing.T) {
 			c.Request.Header.Set("Content-Type", "application/json")
 			c.Params = gin.Params{{Key: "id", Value: tt.movieID}}
 
-			// Execute
 			compareNFO(movieDeps)(c)
 
-			// Verify
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
 			if tt.checkError != nil {
@@ -151,7 +145,6 @@ func TestCompareNFO_Security(t *testing.T) {
 }
 
 func TestCompareNFO_ValidComparison(t *testing.T) {
-	// Setup test directory and NFO file
 	tempDir := t.TempDir()
 	nfoPath := filepath.Join(tempDir, "IPX-535.nfo")
 	nfoContent := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -168,7 +161,6 @@ func TestCompareNFO_ValidComparison(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(nfoPath, []byte(nfoContent), 0644))
 
-	// Setup test dependencies
 	cfg := &config.Config{
 		API: config.APIConfig{
 			Security: config.SecurityConfig{
@@ -184,7 +176,6 @@ func TestCompareNFO_ValidComparison(t *testing.T) {
 	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
 	movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
 
-	// Mock scraper result
 	now := time.Now()
 	mockScraper := testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
 		ID:          "IPX-535",
@@ -242,7 +233,6 @@ func TestCompareNFO_ValidComparison(t *testing.T) {
 				assert.NotNil(t, resp.ScrapedData)
 				assert.NotNil(t, resp.MergedData)
 
-				// Verify merge happened
 				assert.NotNil(t, resp.MergeStats)
 				assert.Greater(t, resp.MergeStats.TotalFields, 0)
 			},
@@ -256,7 +246,6 @@ func TestCompareNFO_ValidComparison(t *testing.T) {
 				// Actresses should include both NFO and scraped
 				assert.GreaterOrEqual(t, len(resp.MergedData.Actresses), 1)
 
-				// Check merge stats
 				assert.NotNil(t, resp.MergeStats)
 				assert.Greater(t, resp.MergeStats.TotalFields, 0)
 			},
@@ -278,7 +267,6 @@ func TestCompareNFO_ValidComparison(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Create request
 			reqBody := contracts.NFOComparisonRequest{
 				NFOPath:        nfoPath,
 				ScalarStrategy: tt.scalarStrategy,
@@ -292,10 +280,8 @@ func TestCompareNFO_ValidComparison(t *testing.T) {
 			c.Request.Header.Set("Content-Type", "application/json")
 			c.Params = gin.Params{{Key: "id", Value: "IPX-535"}}
 
-			// Execute
 			compareNFO(movieDeps)(c)
 
-			// Verify
 			assert.Equal(t, 200, w.Code)
 
 			var resp contracts.NFOComparisonResponse
@@ -373,7 +359,6 @@ func TestCompareNFO_ErrorCases(t *testing.T) {
 			movieID:        "INVALID-999",
 			scalarStrategy: "prefer-scraper",
 			setupScraper: func(registry *scraperutil.ScraperRegistry) {
-				// Register a scraper that will fail
 				mockScraper := testkit.NewMockScraperWithResults("r18dev", true, nil, fmt.Errorf("scraper error"))
 				registry.RegisterInstance(mockScraper)
 			},
@@ -386,7 +371,6 @@ func TestCompareNFO_ErrorCases(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Setup
 			cfg := &config.Config{
 				API: config.APIConfig{
 					Security: config.SecurityConfig{
@@ -408,7 +392,6 @@ func TestCompareNFO_ErrorCases(t *testing.T) {
 
 			nfoPath := tt.setupNFO()
 
-			// Create request
 			reqBody := contracts.NFOComparisonRequest{
 				NFOPath:        nfoPath,
 				Preset:         tt.preset,
@@ -423,10 +406,8 @@ func TestCompareNFO_ErrorCases(t *testing.T) {
 			c.Request.Header.Set("Content-Type", "application/json")
 			c.Params = gin.Params{{Key: "id", Value: tt.movieID}}
 
-			// Execute
 			compareNFO(movieDeps)(c)
 
-			// Verify
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
 			var errResp contracts.ErrorResponse
@@ -454,7 +435,6 @@ func TestCompareNFO_ProvenanceTracking(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(nfoPath, []byte(nfoContent), 0644))
 
-	// Setup
 	cfg := &config.Config{
 		API: config.APIConfig{
 			Security: config.SecurityConfig{
@@ -470,7 +450,6 @@ func TestCompareNFO_ProvenanceTracking(t *testing.T) {
 	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
 	movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
 
-	// Mock scraper
 	now := time.Now()
 	mockScraper := testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
 		ID:          "IPX-001",
@@ -496,10 +475,8 @@ func TestCompareNFO_ProvenanceTracking(t *testing.T) {
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Params = gin.Params{{Key: "id", Value: "IPX-001"}}
 
-	// Execute
 	compareNFO(movieDeps)(c)
 
-	// Verify
 	assert.Equal(t, 200, w.Code)
 
 	var resp contracts.NFOComparisonResponse

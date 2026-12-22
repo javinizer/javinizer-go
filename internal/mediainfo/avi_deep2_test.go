@@ -117,7 +117,6 @@ func TestAnalyzeAVIDeep2_Minimal(t *testing.T) {
 }
 
 func TestAVIMainHeaderSizeDeep2(t *testing.T) {
-	// Verify the struct sizes match expected binary layout
 	assert.Equal(t, 56, binary.Size(aviMainHeader{}))
 	assert.Equal(t, 56, binary.Size(aviStreamHeader{}))
 }

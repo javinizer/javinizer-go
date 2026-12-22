@@ -17,10 +17,8 @@ func TestSubtitleHandler_FindSubtitles(t *testing.T) {
 
 	handler := newSubtitleHandler(afero.NewOsFs(), cfg.SubtitleExtensions)
 
-	// Create temporary directory structure
 	tmpDir := t.TempDir()
 
-	// Create video file
 	videoPath := filepath.Join(tmpDir, "IPX-535.mp4")
 	if err := os.WriteFile(videoPath, []byte("fake video"), 0644); err != nil {
 		t.Fatalf("Failed to create video file: %v", err)
@@ -33,7 +31,6 @@ func TestSubtitleHandler_FindSubtitles(t *testing.T) {
 		Size:      1000,
 	}
 
-	// Create subtitle files
 	subtitleFiles := []string{
 		"IPX-535.srt",          // Exact match
 		"IPX-535.eng.srt",      // English language code
@@ -50,7 +47,6 @@ func TestSubtitleHandler_FindSubtitles(t *testing.T) {
 		}
 	}
 
-	// Test subtitle detection
 	matches := handler.FindSubtitles(videoFile)
 
 	// Should find 4 matching subtitle files for IPX-535
@@ -61,7 +57,6 @@ func TestSubtitleHandler_FindSubtitles(t *testing.T) {
 		}
 	}
 
-	// Verify language detection
 	languages := make(map[string]string)
 	for _, match := range matches {
 		filename := filepath.Base(match.OriginalPath)
@@ -91,10 +86,8 @@ func TestSubtitleHandler_FindSubtitles_CaseInsensitive(t *testing.T) {
 
 	handler := newSubtitleHandler(afero.NewOsFs(), cfg.SubtitleExtensions)
 
-	// Create temporary directory structure
 	tmpDir := t.TempDir()
 
-	// Create video file with uppercase name
 	videoPath := filepath.Join(tmpDir, "IPX-535.mp4")
 	if err := os.WriteFile(videoPath, []byte("fake video"), 0644); err != nil {
 		t.Fatalf("Failed to create video file: %v", err)
@@ -133,7 +126,6 @@ func TestSubtitleHandler_FindSubtitles_CaseInsensitive(t *testing.T) {
 		}
 	}
 
-	// Verify all files were found and language codes were detected
 	foundFiles := make(map[string]string) // filename -> detected language
 	for _, match := range matches {
 		filename := filepath.Base(match.OriginalPath)
@@ -321,7 +313,6 @@ func TestSubtitleHandler_FindSubtitles_EmptyExtensions(t *testing.T) {
 		t.Fatalf("Failed to create video file: %v", err)
 	}
 
-	// Create subtitle file
 	subtitlePath := filepath.Join(tmpDir, "IPX-535.srt")
 	if err := os.WriteFile(subtitlePath, []byte("subtitle"), 0644); err != nil {
 		t.Fatalf("Failed to create subtitle file: %v", err)

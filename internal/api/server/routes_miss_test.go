@@ -58,8 +58,6 @@ func TestRegisterNoRouteHandler_WithUI_HTMLAccept(t *testing.T) {
 	assert.Contains(t, w.Header().Get("Content-Type"), "text/html")
 }
 
-// --- registerNoRouteHandler with UI and HEAD method (line 198) ---
-
 func TestRegisterNoRouteHandler_PersonalizedHTMLIsPrivate(t *testing.T) {
 	assets := loadWebUIAssets()
 	if !assets.uiAvailable {
@@ -97,8 +95,6 @@ func TestRegisterNoRouteHandler_WithUI_HeadMethod(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, w.Code)
 }
 
-// --- registerNoRouteHandler with UI and POST method (should return 404 JSON) ---
-
 func TestRegisterNoRouteHandler_WithUI_PostMethod(t *testing.T) {
 	assets := loadWebUIAssets()
 	if !assets.uiAvailable {
@@ -132,8 +128,6 @@ func TestRegisterNoRouteHandler_NoUI_NonHTMLAccept(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "Not Found")
 }
 
-// --- loadWebUIAssets branches (index.html not found, read error) ---
-
 func TestLoadWebUIAssets_DoesNotPanic(t *testing.T) {
 	// loadWebUIAssets should never panic regardless of build configuration
 	assert.NotPanics(t, func() {
@@ -148,7 +142,6 @@ func TestRegisterCORSMiddleware_SameOrigin(t *testing.T) {
 	// This test verifies the CORS middleware doesn't panic with various origins
 	router := gin.New()
 
-	// Register a simple handler to test middleware
 	router.GET("/test", func(c *gin.Context) {
 		c.String(http.StatusOK, "ok")
 	})
@@ -159,8 +152,6 @@ func TestRegisterCORSMiddleware_SameOrigin(t *testing.T) {
 	router.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
 }
-
-// --- registerCORSMiddleware with OPTIONS method (line 85) ---
 
 func TestRegisterCORSMiddleware_OptionsMethod(t *testing.T) {
 	router := gin.New()

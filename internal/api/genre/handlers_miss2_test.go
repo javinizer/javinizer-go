@@ -16,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- listGenres: repo.List error ---
-
 func TestListGenres_Miss2_RepoListError(t *testing.T) {
 	mockRepo := mocks.NewMockGenreRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db offline"))
@@ -35,8 +33,6 @@ func TestListGenres_Miss2_RepoListError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
 }
-
-// --- listGenres: with translations ---
 
 func TestListGenres_Miss2_WithTranslations(t *testing.T) {
 	mockRepo := mocks.NewMockGenreRepositoryInterface(t)
@@ -85,8 +81,6 @@ func TestListGenres_Miss2_TranslationNilSkipped(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-// --- updateGenreReplacement: not found returns 404 ---
-
 func TestUpdateGenreReplacement_Miss2_NotFound(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(nil, database.ErrNotFound)
@@ -99,8 +93,6 @@ func TestUpdateGenreReplacement_Miss2_NotFound(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
-
-// --- updateGenreReplacement: empty original returns 400 ---
 
 func TestUpdateGenreReplacement_Miss2_EmptyOriginal(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
@@ -115,8 +107,6 @@ func TestUpdateGenreReplacement_Miss2_EmptyOriginal(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "original is required")
 }
 
-// --- deleteGenreReplacement: no id or original returns 400 ---
-
 func TestDeleteGenreReplacement_Miss2_NoParams(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
@@ -128,8 +118,6 @@ func TestDeleteGenreReplacement_Miss2_NoParams(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "id or original")
 }
-
-// --- deleteGenreReplacement: by ID, not found ---
 
 func TestDeleteGenreReplacement_Miss2_NotFoundByID(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
@@ -143,8 +131,6 @@ func TestDeleteGenreReplacement_Miss2_NotFoundByID(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-// --- deleteGenreReplacement: by original, not found ---
-
 func TestDeleteGenreReplacement_Miss2_NotFoundByOriginal(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "NONEXISTENT").Return(nil, database.ErrNotFound)
@@ -156,8 +142,6 @@ func TestDeleteGenreReplacement_Miss2_NotFoundByOriginal(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
-
-// --- createGenreReplacement: already exists returns 200 ---
 
 func TestCreateGenreReplacement_Miss2_AlreadyExists(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
@@ -173,8 +157,6 @@ func TestCreateGenreReplacement_Miss2_AlreadyExists(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-// --- exportGenreReplacements: repo error ---
-
 func TestExportGenreReplacements_Miss2_RepoError(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db offline"))
@@ -186,8 +168,6 @@ func TestExportGenreReplacements_Miss2_RepoError(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
-
-// --- importGenreReplacements: skipped (existing same replacement) ---
 
 func TestImportGenreReplacements_Miss2_SkippedExisting(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)

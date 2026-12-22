@@ -206,7 +206,6 @@ func TestRevertDisabled(t *testing.T) {
 		router.POST("/api/v1/jobs/:id/operations/:movieId/revert", revertOperation(newTestJobDeps(deps)))
 		router.GET("/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
 
-		// Test revertBatch
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/some-id/revert", nil)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
@@ -215,13 +214,11 @@ func TestRevertDisabled(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &errResp))
 		assert.Equal(t, "Revert is disabled. Enable it in Settings > File Operations.", errResp.Error)
 
-		// Test revertOperation
 		req = httptest.NewRequest(http.MethodPost, "/api/v1/jobs/some-id/operations/ABC-001/revert", nil)
 		w = httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		assert.Equal(t, http.StatusForbidden, w.Code)
 
-		// Test revertCheck
 		req = httptest.NewRequest(http.MethodGet, "/api/v1/jobs/some-id/revert-check", nil)
 		w = httptest.NewRecorder()
 		router.ServeHTTP(w, req)
@@ -281,7 +278,6 @@ func TestRevertBatch(t *testing.T) {
 			setupFn: func(t *testing.T, deps *core.APIDeps, fs afero.Fs) string {
 				jobID := seedRevertableJob(t, deps, fs, []string{"DEF-001", "DEF-002"})
 
-				// Perform the revert first
 				router := newTestRouter(http.MethodPost, "/api/v1/jobs/:id/revert", revertBatch(newTestJobDeps(deps)))
 				req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/"+jobID+"/revert", nil)
 				w := httptest.NewRecorder()
@@ -385,7 +381,6 @@ func TestRevertOperation(t *testing.T) {
 				}
 				require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), job))
 
-				// Create a failed operation that can be retried
 				dstPath := "/dest/RETRY-001/RETRY-001.mp4"
 				require.NoError(t, fs.MkdirAll("/dest/RETRY-001", 0777))
 				require.NoError(t, afero.WriteFile(fs, dstPath, []byte("content"), 0666))

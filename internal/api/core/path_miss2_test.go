@@ -150,8 +150,6 @@ func TestPathValidator_Miss2_Validate_StatPermissionError(t *testing.T) {
 	assert.True(t, errors.Is(err, apperrors.ErrPathInvalid))
 }
 
-// --- PathValidator.validate: path does not exist (ErrPathNotExist) via allStatErrorFs ---
-
 func TestPathValidator_Miss2_Validate_StatNotExistError(t *testing.T) {
 	tempDir := t.TempDir()
 

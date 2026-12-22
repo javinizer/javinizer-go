@@ -373,7 +373,6 @@ func TestExtractRating(t *testing.T) {
 	}
 	s := newScraper(&settings, &models.ProxyConfig{}, models.FlareSolverrConfig{})
 
-	// Test standard rating format
 	html := `<div id="video_rating"><span class="num">4.5</span> / 5.0</div>`
 	if got := s.extractRating(html, mustParseDoc(t, html)); got == nil || got.Score != 4.5 {
 		t.Fatalf("extractRating = %v, want 4.5", got)
@@ -501,7 +500,6 @@ func TestExtractScreenshotURLs(t *testing.T) {
 		t.Fatalf("extractScreenshotURLs count = %d, want 2", len(got))
 	}
 
-	// Test with sample movie images
 	html = `<img src="https://example.com/sample_movie.jpg">`
 	got = s.extractScreenshotURLs(html)
 	if len(got) != 1 || got[0] != "https://example.com/sample_movie.jpg" {
@@ -594,7 +592,6 @@ func TestExtractTrailerURL(t *testing.T) {
 	}
 	s := newScraper(&settings, &models.ProxyConfig{}, models.FlareSolverrConfig{})
 
-	// Test mp4 URL
 	html := `<a href="https://example.com/sample_movie.mp4">sample</a>`
 	if got := s.extractTrailerURL(html); got != "https://example.com/sample_movie.mp4" {
 		t.Fatalf("extractTrailerURL = %q", got)
@@ -638,7 +635,6 @@ func TestParseDetailPage_FullData(t *testing.T) {
 		t.Fatalf("parseDetailPage returned error: %v", err)
 	}
 
-	// Verify new fields
 	if result.Description != "This is a great movie review!" {
 		t.Fatalf("Description = %q, want 'This is a great movie review!'", result.Description)
 	}
@@ -806,7 +802,6 @@ func TestSearch_FlareSolverrChallenge(t *testing.T) {
 		if r.Method == "POST" {
 			_, _ = fmt.Fprint(w, fmt.Sprintf(`{"status":"ok","solution":{"response":%q}}`, detailHTML))
 		} else {
-			// Return 200 with a Cloudflare challenge page body
 			_, _ = fmt.Fprint(w, challengeHTML)
 		}
 	}))

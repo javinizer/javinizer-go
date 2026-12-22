@@ -7,8 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// --- DetectPathEncodingInfo ---
-
 func TestDetectPathEncodingInfo_EmptySource(t *testing.T) {
 	info := DetectPathEncodingInfo("", "")
 	assert.Equal(t, PathEncodingPOSIX, info.Encoding)
@@ -37,8 +35,6 @@ func TestDetectPathEncodingInfo_ShortPathNotWindows(t *testing.T) {
 	assert.Equal(t, PathEncodingPOSIX, info.Encoding)
 }
 
-// --- PathEncodingInfo.PrepareMatchPath ---
-
 func TestPrepareMatchPath_UNC(t *testing.T) {
 	info := PathEncodingInfo{Encoding: PathEncodingUNC}
 	result := info.PrepareMatchPath(`\\server\share\file.mp4`)
@@ -58,8 +54,6 @@ func TestPrepareMatchPath_Windows(t *testing.T) {
 	assert.Equal(t, `C:\Users\file.mp4`, result)
 }
 
-// --- PathEncodingInfo.PrepareDestination ---
-
 func TestPrepareDestination_UNC(t *testing.T) {
 	info := PathEncodingInfo{Encoding: PathEncodingUNC}
 	result := info.PrepareDestination(`\\server\share\dest`)
@@ -77,8 +71,6 @@ func TestPrepareDestination_Windows(t *testing.T) {
 	result := info.PrepareDestination(`D:\output`)
 	assert.Equal(t, `D:\output`, result)
 }
-
-// --- OrganizePlan.EncodePaths ---
 
 func TestEncodePaths_POSIX(t *testing.T) {
 	plan := &OrganizePlan{
@@ -133,8 +125,6 @@ func TestEncodePaths_UNC(t *testing.T) {
 	assert.Contains(t, encoded.TargetPath, `\\server`)
 }
 
-// --- toPosixPath ---
-
 func TestToPosixPath_WindowsPath(t *testing.T) {
 	result := toPosixPath(`C:\Users\file.mp4`)
 	assert.Equal(t, "C:/Users/file.mp4", result)
@@ -155,8 +145,6 @@ func TestToPosixPath_MixedSlashes(t *testing.T) {
 	assert.Equal(t, "/home/user/file.mp4", result)
 }
 
-// --- toBackslashPath ---
-
 func TestToBackslashPath_POSIXPath(t *testing.T) {
 	result := toBackslashPath("/home/user/file.mp4")
 	assert.Equal(t, `\home\user\file.mp4`, result)
@@ -171,8 +159,6 @@ func TestToBackslashPath_NoSlashes(t *testing.T) {
 	result := toBackslashPath("file.mp4")
 	assert.Equal(t, "file.mp4", result)
 }
-
-// --- IsWindowsPathLike ---
 
 func TestIsWindowsPathLike_DriveLetter(t *testing.T) {
 	assert.True(t, IsWindowsPathLike(`C:\path`))
@@ -193,8 +179,6 @@ func TestIsWindowsPathLike_Empty(t *testing.T) {
 func TestIsWindowsPathLike_Short(t *testing.T) {
 	assert.False(t, IsWindowsPathLike("A"))
 }
-
-// --- JoinPath (exported) ---
 
 func TestJoinPath_POSIXBase(t *testing.T) {
 	result := JoinPath("/base", "sub", "file.mp4")
@@ -226,8 +210,6 @@ func TestJoinPath_TrailingSeparator(t *testing.T) {
 	assert.Equal(t, `C:\base\sub\file.mp4`, result)
 }
 
-// --- joinPathUNC internal ---
-
 func TestJoinPathUNC_WindowsBase(t *testing.T) {
 	result := joinPathUNC(`C:\base`, `sub`)
 	assert.Equal(t, `C:\base\sub`, result)
@@ -237,8 +219,6 @@ func TestJoinPathUNC_POSIXBase(t *testing.T) {
 	result := joinPathUNC("/base", "sub")
 	assert.Equal(t, filepath.FromSlash("/base/sub"), result)
 }
-
-// --- pathDir ---
 
 func TestPathDir_POSIXPath(t *testing.T) {
 	assert.Equal(t, "/home/user", pathDir("/home/user/file.mp4"))
@@ -283,8 +263,6 @@ func TestPathDir_WindowsDeepPath(t *testing.T) {
 	assert.Equal(t, `C:\Users\test`, pathDir(`C:\Users\test\file.mp4`))
 }
 
-// --- isUNCPath ---
-
 func TestIsUNCPath_Backslash(t *testing.T) {
 	assert.True(t, isUNCPath(`\\server\share`))
 }
@@ -300,8 +278,6 @@ func TestIsUNCPath_POSIX(t *testing.T) {
 func TestIsUNCPath_Empty(t *testing.T) {
 	assert.False(t, isUNCPath(""))
 }
-
-// --- uncShareRoot ---
 
 func TestUncShareRoot_UNCPath(t *testing.T) {
 	result := uncShareRoot(`\\server\share\folder\file.mp4`)
@@ -328,13 +304,9 @@ func TestUncShareRoot_ForwardSlashUNC(t *testing.T) {
 	assert.Equal(t, "//server/share", result)
 }
 
-// --- trimTrailingSeparator (internal) ---
-
 func TestTrimTrailingSeparator_Basic(t *testing.T) {
 	assert.Equal(t, "path", trimTrailingSeparator("path/"))
 }
-
-// --- rebuildUNCPath (tested via EncodePaths, but direct test for completeness) ---
 
 func TestRebuildUNCPath_Basic(t *testing.T) {
 	plan := &OrganizePlan{
@@ -360,8 +332,6 @@ func TestRebuildUNCPath_PreserveSourcePath(t *testing.T) {
 	assert.Contains(t, result, `\\server\share`)
 	assert.Contains(t, result, "ABC-123.mp4")
 }
-
-// --- rebuildUNCTargetDir ---
 
 func TestRebuildUNCTargetDir_PreserveSourcePath(t *testing.T) {
 	plan := &OrganizePlan{PreserveSourcePath: true}

@@ -81,26 +81,21 @@ func TestParseHTMLWithGoldenFiles(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Load golden HTML file from local testdata directory
 			htmlContent, err := os.ReadFile(filepath.Join("testdata", tt.goldenFile))
 			require.NoError(t, err, "Failed to load golden file")
 
-			// Parse HTML into goquery document
 			doc, err := goquery.NewDocumentFromReader(strings.NewReader(string(htmlContent)))
 			require.NoError(t, err, "Failed to parse HTML")
 
-			// Create scraper instance with proper initialization
 			settings := models.ScraperSettings{
 				Enabled:       true,
 				ScrapeActress: ptrBool(true),
 			}
 			scraper := newScraper(&settings, &models.ProxyConfig{}, models.FlareSolverrConfig{}, createTestDMMOptions(true, false))
 
-			// Call parseHTML
 			stubDMMMetadataRequests(t, scraper)
 			result, err := scraper.parseHTML(context.Background(), doc, tt.sourceURL)
 
-			// Check error expectations
 			if tt.wantError {
 				assert.Error(t, err)
 				if tt.errorContains != "" {
@@ -112,28 +107,23 @@ func TestParseHTMLWithGoldenFiles(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, result)
 
-			// Verify basic fields
 			assert.Equal(t, "dmm", result.Source)
 			assert.Equal(t, tt.sourceURL, result.SourceURL)
 			assert.Equal(t, "ja", result.Language)
 
-			// Verify content ID extraction
 			if tt.wantContentID != "" {
 				assert.Equal(t, tt.wantContentID, result.ContentID)
 			}
 
-			// Verify title extraction
 			if tt.wantTitle != "" {
 				assert.Equal(t, tt.wantTitle, result.Title)
 			}
 
-			// Verify actress count
 			if tt.wantActressCount > 0 {
 				require.NotNil(t, result.Actresses)
 				assert.Len(t, result.Actresses, tt.wantActressCount)
 			}
 
-			// Verify genre count
 			if tt.wantGenreCount > 0 {
 				require.NotNil(t, result.Genres)
 				assert.Len(t, result.Genres, tt.wantGenreCount)
@@ -162,7 +152,6 @@ func TestParseHTMLFieldExtraction(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
-	// Test specific field extractions based on golden file content
 	t.Run("title extracted", func(t *testing.T) {
 		assert.NotEmpty(t, result.Title)
 		assert.Equal(t, result.Title, result.OriginalTitle)
@@ -191,7 +180,6 @@ func TestParseHTMLFieldExtraction(t *testing.T) {
 	t.Run("genres extracted", func(t *testing.T) {
 		require.NotNil(t, result.Genres)
 		assert.Greater(t, len(result.Genres), 0)
-		// Verify no empty genre strings
 		for _, genre := range result.Genres {
 			assert.NotEmpty(t, genre, "Genre should not be empty string")
 		}
@@ -219,7 +207,6 @@ func TestParseHTMLActressDisabled(t *testing.T) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(string(htmlContent)))
 	require.NoError(t, err)
 
-	// Create scraper with actress scraping DISABLED
 	settings := models.ScraperSettings{
 		Enabled: true,
 	}
@@ -255,7 +242,6 @@ func TestParseHTMLMultipleActresses(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
-	// Verify we extracted all 7 actresses
 	require.NotNil(t, result.Actresses)
 	assert.Len(t, result.Actresses, 7, "Should extract all 7 actresses from multi-actress movie")
 

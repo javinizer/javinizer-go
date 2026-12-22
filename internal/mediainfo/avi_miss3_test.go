@@ -9,8 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- analyzeAVI: full AVI with hdrl containing avih and strl ---
-
 func TestMiss3_AnalyzeAVI_FullWithHdrlAndStrl(t *testing.T) {
 	f, err := os.CreateTemp("", "avi_full_*.avi")
 	require.NoError(t, err)
@@ -75,8 +73,6 @@ func TestMiss3_AnalyzeAVI_TopLevelAvih(t *testing.T) {
 	assert.Equal(t, 720, info.Height)
 }
 
-// --- analyzeAVI: AVI with LIST strl at top level ---
-
 func TestMiss3_AnalyzeAVI_TopLevelStrlList(t *testing.T) {
 	f, err := os.CreateTemp("", "avi_strl_*.avi")
 	require.NoError(t, err)
@@ -102,8 +98,6 @@ func TestMiss3_AnalyzeAVI_TopLevelStrlList(t *testing.T) {
 	assert.Equal(t, 1920, info.Width)
 	assert.Equal(t, 1080, info.Height)
 }
-
-// --- analyzeAVI: AVI with unknown LIST type (should be skipped) ---
 
 func TestMiss3_AnalyzeAVI_UnknownListType(t *testing.T) {
 	f, err := os.CreateTemp("", "avi_unknown_list_*.avi")
@@ -175,8 +169,6 @@ func TestMiss3_AnalyzeAVI_OddSizeChunkAlignment(t *testing.T) {
 	assert.Equal(t, 640, info.Width)
 }
 
-// --- parseStrlList: video with negative bitmap height ---
-
 func TestMiss3_ParseStrlList_NegativeBitmapHeight(t *testing.T) {
 	f, err := os.CreateTemp("", "avi_neg_height_*.avi")
 	require.NoError(t, err)
@@ -203,8 +195,6 @@ func TestMiss3_ParseStrlList_NegativeBitmapHeight(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 480, info.Height) // Should be positive despite negative in file
 }
-
-// --- mapAVIVideoCodec: various fourCC values ---
 
 func TestMiss3_MapAVIVideoCodec_AllMappings(t *testing.T) {
 	tests := []struct {
@@ -239,8 +229,6 @@ func TestMiss3_MapAVIVideoCodec_AllMappings(t *testing.T) {
 	}
 }
 
-// --- mapAVIAudioCodec: various format tags ---
-
 func TestMiss3_MapAVIAudioCodec_AllMappings(t *testing.T) {
 	tests := []struct {
 		tag  uint16
@@ -269,8 +257,6 @@ func TestMiss3_MapAVIAudioCodec_AllMappings(t *testing.T) {
 	}
 }
 
-// --- aviProber: canProbe ---
-
 func TestMiss3_AVIProber_CanProbe(t *testing.T) {
 	p := newAVIProber()
 	assert.True(t, p.canProbe([]byte{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'A', 'V', 'I', ' '}))
@@ -278,8 +264,6 @@ func TestMiss3_AVIProber_CanProbe(t *testing.T) {
 	assert.False(t, p.canProbe([]byte{}))
 	assert.Equal(t, "avi", p.Name())
 }
-
-// --- AVI helper types for building binary data ---
 
 type aviWriter struct {
 	buf []byte

@@ -57,8 +57,6 @@ func TestBeginPhaseCancelMidWaitDrainsPendingPhase(t *testing.T) {
 	rel()
 }
 
-// --- EditPhaseBusyError / Is ---
-
 func TestEditPhaseBusyErrorShapes(t *testing.T) {
 	withPhase := &EditPhaseBusyError{JobID: "J1", Status: models.JobStatusRunning, Phase: "scrape"}
 	assert.Contains(t, withPhase.Error(), "scrape phase in progress")
@@ -68,8 +66,6 @@ func TestEditPhaseBusyErrorShapes(t *testing.T) {
 	require.ErrorIs(t, withPhase, ErrEditNotAdmitted)
 	require.NotErrorIs(t, withPhase, ErrJobGone)
 }
-
-// --- admissionBarrier: shared/exclusive/phase choreography ---
 
 func TestAdmissionSharedRejectsGoneBarrier(t *testing.T) {
 	b := newAdmissionBarrier()
@@ -204,8 +200,6 @@ func TestPhaseEntryFailReleasesLease(t *testing.T) {
 	rel()
 }
 
-// --- tombstoneRegistry ---
-
 func TestTombstoneRegistryLifecycleAndExpiry(t *testing.T) {
 	tr := newTombstoneRegistry(40 * time.Millisecond)
 	tr.Mark("JOB-X")
@@ -222,8 +216,6 @@ func TestNewTombstoneRegistryDefaultTTL(t *testing.T) {
 	tr := newTombstoneRegistry(0)
 	assert.Equal(t, defaultTombstoneTTL, tr.ttl)
 }
-
-// --- keyedMutexRegistry ---
 
 func TestKeyedMutexCaseFolding(t *testing.T) {
 	rg := newKeyedMutexRegistry()

@@ -151,7 +151,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		var listResp map[string]any
 		parseJSON(w, &listResp)
 
-		// Create movie via repo
 		movieID = "E2E-001"
 		movie := &models.Movie{
 			ContentID:    movieID,
@@ -165,7 +164,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		_, err := deps.Repos.MovieRepo.Upsert(context.Background(), movie)
 		require.NoError(t, err)
 
-		// Get single movie
 		w = doReq("GET", "/api/v1/movies/"+movieID, nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 		var movieResp map[string]any
@@ -185,11 +183,9 @@ func TestComprehensiveE2E(t *testing.T) {
 		w = doReq("GET", "/api/v1/movies?limit=1&offset=0", nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 
-		// Get nonexistent movie
 		w = doReq("GET", "/api/v1/movies/NOEXIST-999", nil)
 		assert.Equal(t, http.StatusNotFound, w.Code)
 
-		// Delete movie
 		require.NoError(t, deps.Repos.MovieRepo.Delete(context.Background(), movieID))
 		w = doReq("GET", "/api/v1/movies/"+movieID, nil)
 		assert.Equal(t, http.StatusNotFound, w.Code)
@@ -204,7 +200,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		w := doReq("GET", "/api/v1/actresses", nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 
-		// Create actress
 		w = doReq("POST", "/api/v1/actresses", map[string]any{
 			"first_name":    "Hanako",
 			"last_name":     "Yamada",
@@ -219,7 +214,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		assert.Equal(t, "Yamada", created["last_name"])
 		assert.Equal(t, "山田花子", created["japanese_name"])
 
-		// Get actress by ID
 		idStr := fmt.Sprintf("%.0f", actressID)
 		w = doReq("GET", "/api/v1/actresses/"+idStr, nil)
 		assert.Equal(t, http.StatusOK, w.Code)
@@ -234,7 +228,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		parseJSON(w, &searchResults)
 		assert.NotEmpty(t, searchResults)
 
-		// Update actress
 		w = doReq("PUT", "/api/v1/actresses/"+idStr, map[string]any{
 			"first_name":    "Hanako",
 			"last_name":     "Suzuki",
@@ -246,17 +239,14 @@ func TestComprehensiveE2E(t *testing.T) {
 		parseJSON(w, &updated)
 		assert.Equal(t, "Suzuki", updated["last_name"])
 
-		// Verify update
 		w = doReq("GET", "/api/v1/actresses/"+idStr, nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 		parseJSON(w, &fetched)
 		assert.Equal(t, "Suzuki", fetched["last_name"])
 
-		// Delete actress
 		w = doReq("DELETE", "/api/v1/actresses/"+idStr, nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 
-		// Verify deletion
 		w = doReq("GET", "/api/v1/actresses/"+idStr, nil)
 		assert.Equal(t, http.StatusNotFound, w.Code)
 	})
@@ -274,7 +264,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		w = doReq("GET", "/api/v1/genres/replacements", nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 
-		// Create genre replacement
 		w = doReq("POST", "/api/v1/genres/replacements", map[string]any{
 			"original":    "Blow",
 			"replacement": "Blowjob",
@@ -286,7 +275,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		assert.Equal(t, "Blow", created["original"])
 		assert.Equal(t, "Blowjob", created["replacement"])
 
-		// Update genre replacement
 		w = doReq("PUT", "/api/v1/genres/replacements", map[string]any{
 			"original":    "Blow",
 			"replacement": "Oral",
@@ -308,11 +296,9 @@ func TestComprehensiveE2E(t *testing.T) {
 		parseJSON(w, &importResp)
 		assert.Equal(t, 1.0, importResp["imported"])
 
-		// Delete genre replacement by ID
 		w = doReq("DELETE", fmt.Sprintf("/api/v1/genres/replacements?id=%.0f", genreReplacementID), nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 
-		// Delete genre replacement by original name
 		w = doReq("DELETE", "/api/v1/genres/replacements?original=ActionRepl", nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 	})
@@ -326,7 +312,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		w := doReq("GET", "/api/v1/words/replacements", nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 
-		// Create word replacement
 		w = doReq("POST", "/api/v1/words/replacements", map[string]any{
 			"original":    "censored",
 			"replacement": "uncensored",
@@ -337,7 +322,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		wordReplacementID = created["id"].(float64)
 		assert.Equal(t, "censored", created["original"])
 
-		// Update word replacement
 		w = doReq("PUT", "/api/v1/words/replacements", map[string]any{
 			"original":    "censored",
 			"replacement": "redacted",
@@ -359,11 +343,9 @@ func TestComprehensiveE2E(t *testing.T) {
 		parseJSON(w, &importResp)
 		assert.Equal(t, 1.0, importResp["imported"])
 
-		// Delete word replacement by ID
 		w = doReq("DELETE", fmt.Sprintf("/api/v1/words/replacements?id=%.0f", wordReplacementID), nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 
-		// Delete the imported one by original
 		w = doReq("DELETE", "/api/v1/words/replacements?original=blur", nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 	})
@@ -376,7 +358,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		w := doReq("GET", "/api/v1/jobs", nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 
-		// Get nonexistent job
 		w = doReq("GET", "/api/v1/jobs/nonexistent-job-id", nil)
 		assert.Equal(t, http.StatusNotFound, w.Code)
 
@@ -468,7 +449,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		parseJSON(w, &statsResp)
 		assert.GreaterOrEqual(t, statsResp["total"], 1.0)
 
-		// Delete single history record
 		records, ok := histResp["records"].([]any)
 		if ok && len(records) > 0 {
 			first, ok := records[0].(map[string]any)
@@ -485,7 +465,6 @@ func TestComprehensiveE2E(t *testing.T) {
 	// 10. CONFIG: Get config, Update
 	// ══════════════════════════════════════════════════════════════════════
 	t.Run("Config_Lifecycle", func(t *testing.T) {
-		// Get config
 		w := doReq("GET", "/api/v1/config", nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 		var cfgResp map[string]any
@@ -674,7 +653,6 @@ func TestComprehensiveE2E(t *testing.T) {
 			w = doReq("GET", "/api/v1/batch/"+batchJobID, nil)
 			assert.Equal(t, http.StatusOK, w.Code)
 
-			// Get batch job with data
 			w = doReq("GET", "/api/v1/batch/"+batchJobID+"?include_data=true", nil)
 			assert.Equal(t, http.StatusOK, w.Code)
 
@@ -682,7 +660,6 @@ func TestComprehensiveE2E(t *testing.T) {
 			w = doReq("POST", "/api/v1/batch/"+batchJobID+"/cancel", nil)
 			assert.Contains(t, []int{http.StatusOK, http.StatusBadRequest}, w.Code)
 
-			// Delete batch job
 			w = doReq("DELETE", "/api/v1/batch/"+batchJobID, nil)
 			assert.Contains(t, []int{http.StatusOK, http.StatusBadRequest}, w.Code)
 		} else {
@@ -691,7 +668,6 @@ func TestComprehensiveE2E(t *testing.T) {
 			t.Log("Batch scrape rejected (path validation), skipping batch lifecycle tests")
 		}
 
-		// Test nonexistent batch job
 		w = doReq("GET", "/api/v1/batch/nonexistent-job-id", nil)
 		assert.Equal(t, http.StatusNotFound, w.Code)
 
@@ -699,7 +675,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		w = doReq("POST", "/api/v1/batch/nonexistent-job-id/cancel", nil)
 		assert.Equal(t, http.StatusNotFound, w.Code)
 
-		// Delete nonexistent batch job
 		w = doReq("DELETE", "/api/v1/batch/nonexistent-job-id", nil)
 		assert.Equal(t, http.StatusNotFound, w.Code)
 	})
@@ -791,7 +766,6 @@ func TestComprehensiveE2E(t *testing.T) {
 		})
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 
-		// Delete genre replacement without id or original
 		w = doReq("DELETE", "/api/v1/genres/replacements", nil)
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 

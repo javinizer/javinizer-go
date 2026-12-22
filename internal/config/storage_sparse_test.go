@@ -133,7 +133,6 @@ func TestSaveSparse_Method_UnchangedBytesIsNoOp(t *testing.T) {
 	dataBefore, err := afero.ReadFile(cs.fs, path)
 	require.NoError(t, err)
 
-	// Save again with no changes.
 	require.NoError(t, cs.SaveSparse(cfg, path, ctx))
 
 	dataAfter, err := afero.ReadFile(cs.fs, path)

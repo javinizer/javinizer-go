@@ -10,16 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- CanHandleURL ---
-
 func TestMiss2_CanHandleURL(t *testing.T) {
 	s := newScraper(testSettings("https://jp.jav321.com"), nil, models.FlareSolverrConfig{})
 	assert.True(t, s.CanHandleURL("https://jp.jav321.com/video/abc123"))
 	assert.False(t, s.CanHandleURL("https://example.com/test"))
 	assert.False(t, s.CanHandleURL("://bad-url"))
 }
-
-// --- ScrapeURL: unhandled URL ---
 
 func TestMiss2_ScrapeURL_UnhandledURL(t *testing.T) {
 	s := newScraper(testSettings("https://jp.jav321.com"), nil, models.FlareSolverrConfig{})
@@ -31,10 +27,6 @@ func TestMiss2_ScrapeURL_UnhandledURL(t *testing.T) {
 // --- ScrapeURL: various statuses tested via Search instead ---
 // (CanHandleURL checks hostname, so httptest server URLs won't pass)
 
-// --- Search: disabled ---
-
-// --- Search: cancelled context ---
-
 func TestMiss2_Search_CancelledContext(t *testing.T) {
 	s := newScraper(testSettings("https://jp.jav321.com"), nil, models.FlareSolverrConfig{})
 	s.Client = newCancelledFixtureClient(t, map[string]int{"POST https://jp.jav321.com/search": 1})
@@ -44,8 +36,6 @@ func TestMiss2_Search_CancelledContext(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// --- getURLCtx: empty ID ---
-
 func TestMiss2_GetURLCtx_EmptyID(t *testing.T) {
 	s := newScraper(testSettings("https://jp.jav321.com"), nil, models.FlareSolverrConfig{})
 	_, err := s.GetURL(context.Background(), "")
@@ -53,16 +43,12 @@ func TestMiss2_GetURLCtx_EmptyID(t *testing.T) {
 	assert.Contains(t, err.Error(), "cannot be empty")
 }
 
-// --- getURLCtx: URL input ---
-
 func TestMiss2_GetURLCtx_URLInput(t *testing.T) {
 	s := newScraper(testSettings("https://jp.jav321.com"), nil, models.FlareSolverrConfig{})
 	url, err := s.GetURL(context.Background(), "https://jp.jav321.com/video/abc123")
 	require.NoError(t, err)
 	assert.Equal(t, "https://jp.jav321.com/video/abc123", url)
 }
-
-// --- fetchPageCtx: cancelled context ---
 
 func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s := newScraper(testSettings("https://jp.jav321.com"), nil, models.FlareSolverrConfig{})
@@ -72,8 +58,6 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	_, _, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, "https://jp.jav321.com/video/abc123", "Jav321", true)
 	require.ErrorIs(t, err, context.Canceled)
 }
-
-// --- ResolveDownloadProxyForHost ---
 
 func TestMiss2_ResolveDownloadProxyForHost(t *testing.T) {
 	s := newScraper(testSettings("https://jp.jav321.com"), nil, models.FlareSolverrConfig{})

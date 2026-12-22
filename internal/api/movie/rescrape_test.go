@@ -146,9 +146,7 @@ func TestRescrapeMovie(t *testing.T) {
 			},
 			setupData: func(_ *testing.T, deps *core.APIDeps) {},
 			setupScraper: func(registry *scraperutil.ScraperRegistry) {
-				// First scraper fails
 				registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, nil, assert.AnError))
-				// Second scraper succeeds
 				registry.RegisterInstance(testkit.NewMockScraperWithResults("dmm", true, &models.ScraperResult{
 					Source: "dmm",
 					ID:     "IPX-111",

@@ -13,16 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- scrapeResultToMovieResult: nil result (line 75) ---
-
 func TestScrapeResultToMovieResult_NilResult_Partial(t *testing.T) {
 	fmi := models.FileMatchInfo{Path: "test.mp4", MovieID: "TEST-001"}
 	mr, prov := scrapeResultToMovieResult(fmi, nil, nil, false)
 	assert.Nil(t, mr)
 	assert.Nil(t, prov)
 }
-
-// --- scrapeResultToMovieResult: with OrchestrationMeta (line 91) ---
 
 func TestScrapeResultToMovieResult_WithMeta_Partial(t *testing.T) {
 	fmi := models.FileMatchInfo{Path: "test.mp4", MovieID: "TEST-001"}
@@ -37,8 +33,6 @@ func TestScrapeResultToMovieResult_WithMeta_Partial(t *testing.T) {
 	assert.True(t, mr.DisplayTitleApplied)
 	assert.Nil(t, prov) // no field/actress sources
 }
-
-// --- scrapeResultToMovieResult: with provenance (line 91+) ---
 
 func TestScrapeResultToMovieResult_WithProvenance_Partial(t *testing.T) {
 	fmi := models.FileMatchInfo{Path: "test.mp4", MovieID: "TEST-001"}
@@ -106,15 +100,11 @@ func TestScrapeResultToMovieResult_FilenameTemplateEndToEnd(t *testing.T) {
 	assert.Equal(t, "IPX-535.mp4", gotExt) // <FILENAME_EXT> keeps the extension
 }
 
-// --- Clone: nil resultstore.MovieResult (line 146) ---
-
 func TestMovieResult_Clone_Nil_Partial(t *testing.T) {
 	var mr *resultstore.MovieResult
 	cloned := mr.Clone()
 	assert.Nil(t, cloned)
 }
-
-// --- Clone: with EndedAt ---
 
 func TestMovieResult_Clone_WithEndedAt_Partial(t *testing.T) {
 	now := time.Now()
@@ -129,8 +119,6 @@ func TestMovieResult_Clone_WithEndedAt_Partial(t *testing.T) {
 	assert.Equal(t, now, *cloned.EndedAt)
 }
 
-// --- Clone: with Movie ---
-
 func TestMovieResult_Clone_WithMovie_Partial(t *testing.T) {
 	mr := &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "test.mp4"},
@@ -142,5 +130,3 @@ func TestMovieResult_Clone_WithMovie_Partial(t *testing.T) {
 	require.NotNil(t, cloned.Movie)
 	assert.Equal(t, "TEST-001", cloned.Movie.ID)
 }
-
-// --- FSCaseCache: isCaseInsensitiveFS with afero mem ---

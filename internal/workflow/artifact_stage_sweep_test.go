@@ -445,7 +445,6 @@ func TestWriteArtifactStageProofSilentLegs(t *testing.T) {
 	fsy := newFailWriteFileFS(fs)
 	assert.NotPanics(t, func() { writeArtifactStageProof(fsy, root) })
 
-	// marshal denial also logs without failing
 	old := artifactSweepMarshal
 	artifactSweepMarshal = func(any) ([]byte, error) { return nil, errors.New("encode denied") }
 	t.Cleanup(func() { artifactSweepMarshal = old })

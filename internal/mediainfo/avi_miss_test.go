@@ -16,7 +16,6 @@ import (
 // 165-172, 178-180, 193-195, 200-202, 243, 251-253, 265-267, 270-272,
 // 279-284, 286-288, 320, 329-331, 364-366, 393-395
 
-// Lines 81-83: analyzeAVI — read RIFF header failure
 func TestMiss_AnalyzeAVI_RIFFHeaderReadFailure(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "truncated.avi")
@@ -33,7 +32,6 @@ func TestMiss_AnalyzeAVI_RIFFHeaderReadFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "RIFF header")
 }
 
-// Lines 102-104: analyzeAVI — read form type failure
 func TestMiss_AnalyzeAVI_FormTypeReadFailure(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "truncated2.avi")
@@ -54,7 +52,6 @@ func TestMiss_AnalyzeAVI_FormTypeReadFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "form type")
 }
 
-// Lines 120, 129-131: analyzeAVI — read chunk failure (not EOF)
 func TestMiss_AnalyzeAVI_ChunkReadFailure(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "partial.avi")
@@ -78,7 +75,6 @@ func TestMiss_AnalyzeAVI_ChunkReadFailure(t *testing.T) {
 	require.Error(t, err)
 }
 
-// Lines 137-139: analyzeAVI — LIST chunk, read list type failure
 func TestMiss_AnalyzeAVI_ListTypeReadFailure(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "badlist.avi")
@@ -131,7 +127,6 @@ func TestMiss_AnalyzeAVI_StrlListParseError(t *testing.T) {
 	require.Error(t, err)
 }
 
-// Lines 165-172: analyzeAVI — top-level avih chunk, then strl LIST
 func TestMiss_AnalyzeAVI_TopLevelAvihChunk(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "top_avih.avi")
@@ -165,7 +160,6 @@ func TestMiss_AnalyzeAVI_TopLevelAvihChunk(t *testing.T) {
 	assert.InDelta(t, 30.0, info.FrameRate, 0.1)
 }
 
-// Lines 178-180: analyzeAVI — unknown chunk seek failure
 func TestMiss_AnalyzeAVI_UnknownChunkSeekFailure(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "badchunk.avi")
@@ -194,7 +188,6 @@ func TestMiss_AnalyzeAVI_UnknownChunkSeekFailure(t *testing.T) {
 	}
 }
 
-// Lines 193-195: analyzeAVI — bitrate calculation when Duration > 0 and Stat succeeds
 func TestMiss_AnalyzeAVI_BitrateCalculation(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := createTestAVI(t, tmpDir, "H264", 0x0055)
@@ -214,7 +207,6 @@ func TestMiss_AnalyzeAVI_BitrateCalculation(t *testing.T) {
 	assert.GreaterOrEqual(t, info.Bitrate, 0)
 }
 
-// Lines 200-202: analyzeAVI — word alignment for odd-sized chunks
 func TestMiss_AnalyzeAVI_WordAlignment(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "odd_chunk.avi")
@@ -224,14 +216,12 @@ func TestMiss_AnalyzeAVI_WordAlignment(t *testing.T) {
 
 	writeAVIRIFFHeader(t, f, 1000)
 
-	// Write a chunk with odd size to test word alignment
 	writeBytes(t, f, []byte("JUNK"))
 	writeUint32LE(t, f, 5) // odd size
 	writeBytes(t, f, []byte("ABCDE"))
 	// Padding byte for word alignment
 	writeBytes(t, f, []byte{0})
 
-	// Now write another valid chunk to verify alignment worked
 	writeAVIHdrChunk(t, f, 33333, 1000000, 100, 1, 640, 480)
 
 	_ = f.Close()
@@ -246,7 +236,6 @@ func TestMiss_AnalyzeAVI_WordAlignment(t *testing.T) {
 	assert.Equal(t, 640, info.Width) // confirms avih was read after alignment
 }
 
-// Line 243: parseHdrlList — avih within hdrl
 func TestMiss_ParseHdrlList_AvihWithinHdrl(t *testing.T) {
 	// Already tested in TestParseHdrlList, but ensure the avih path within hdrl
 	// is fully covered — specifically the FrameRate > 0 and Duration computation
@@ -281,7 +270,6 @@ func TestMiss_ParseHdrlList_AvihWithinHdrl(t *testing.T) {
 	assert.InDelta(t, 25.0, info.FrameRate, 0.1)
 }
 
-// Lines 251-253: parseHdrlList — strl list type read failure
 func TestMiss_ParseHdrlList_ListTypeReadFailure(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "bad_hdrl_strl.avi")
@@ -313,7 +301,6 @@ func TestMiss_ParseHdrlList_ListTypeReadFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "strl list type")
 }
 
-// Lines 265-267: parseHdrlList — strl within hdrl, parse error
 func TestMiss_ParseHdrlList_StrlParseError(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "bad_strl_in_hdrl.avi")
@@ -350,7 +337,6 @@ func TestMiss_ParseHdrlList_StrlParseError(t *testing.T) {
 // This is hard to trigger because f.Seek doesn't fail on regular files
 // when seeking past EOF — it just moves the cursor. Let's test what we can.
 
-// Lines 279-284: parseStrlList — strh read failure
 func TestMiss_ParseStrlList_StrhReadFailure(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "bad_strh.avi")
@@ -379,7 +365,6 @@ func TestMiss_ParseStrlList_StrhReadFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "strh")
 }
 
-// Lines 286-288: parseStrlList — strf read failure for video (BITMAPINFOHEADER)
 func TestMiss_ParseStrlList_StrfVideoReadFailure(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "bad_strf_video.avi")
@@ -411,7 +396,6 @@ func TestMiss_ParseStrlList_StrfVideoReadFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "BITMAPINFOHEADER")
 }
 
-// Line 320: parseStrlList — audio stream with strf read failure
 func TestMiss_ParseStrlList_StrfAudioReadFailure(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "bad_strf_audio.avi")
@@ -447,7 +431,6 @@ func TestMiss_ParseStrlList_StrfAudioReadFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "WAVEFORMATEX")
 }
 
-// Lines 329-331: parseStrlList — unknown chunk skip
 func TestMiss_ParseStrlList_UnknownChunkSkip(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "strl_unknown.avi")
@@ -512,7 +495,6 @@ func TestMiss_ParseStrlList_CompressionCodecOverride(t *testing.T) {
 	assert.Equal(t, "h264", stream.codec)
 }
 
-// Lines 393-395: parseStrlList — audio stream parsed successfully
 func TestMiss_ParseStrlList_AudioStreamFullParse(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "audio_full.avi")

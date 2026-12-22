@@ -38,12 +38,10 @@ func TestScrapeURLV4_Success(t *testing.T) {
 		language: "ja",
 	}
 
-	// Fetch page via test server then parse
 	html, status, err := s.fetchPageCtx(context.Background(), ts.URL+"/ABC-123")
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)
 
-	// Parse the detail page directly
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	require.NoError(t, err)
 
@@ -152,11 +150,9 @@ func TestSearchV4_WithSearchAndDetail(t *testing.T) {
 		language: "ja",
 	}
 
-	// Test the findDetailURL method with the search HTML
 	detailURL := s.findDetailURL(searchHTML, ts.URL, "ABC-123")
 	assert.NotEmpty(t, detailURL, "should find detail URL from search results")
 
-	// Fetch the detail page and parse
 	html, status, err := s.fetchPageCtx(context.Background(), ts.URL+"/ABC-123")
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)

@@ -119,8 +119,6 @@ func newRejectStagedRenameFS(base afero.Fs) *hookFS {
 	}
 }
 
-// --- P3 named contract tests (discipline landing) ---
-
 // Destructive overwrite without an armed ledger (no opID, no recorder, or
 // op-name-only) is ALWAYS refused: destination bytes preserved, the result is
 // a skip, and the download's staged temp is cleaned.

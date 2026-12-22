@@ -17,8 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- DownloadFromURL: close error on temp file ---
-
 func TestDownloadFromURL_CloseErrorOnTempFile(t *testing.T) {
 	// This tests the path where temp file close returns an error.
 	// With afero MemMapFs, Close() generally doesn't error, so this
@@ -38,8 +36,6 @@ func TestDownloadFromURL_CloseErrorOnTempFile(t *testing.T) {
 	assert.NotEmpty(t, result.FullPath)
 	assert.NotEmpty(t, result.CroppedPath)
 }
-
-// --- DownloadFromURL: rename failure ---
 
 func TestDownloadFromURL_RenameFailure(t *testing.T) {
 	// Use a read-only filesystem to trigger rename failure
@@ -62,8 +58,6 @@ func TestDownloadFromURL_RenameFailure(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- CropWithBounds: crop fails (image too small for bounds) ---
-
 func TestCropWithBounds_CropFailure(t *testing.T) {
 	pm := newTestManager(http.DefaultClient)
 
@@ -80,8 +74,6 @@ func TestCropWithBounds_CropFailure(t *testing.T) {
 	// imageutil.CropPosterWithBounds should fail for out-of-bounds crop
 	assert.Error(t, err)
 }
-
-// --- DownloadFromURL: crop failure falls back to copy ---
 
 func TestDownloadFromURL_CropFailsFallsBackToCopy(t *testing.T) {
 	// Create a server that returns a very narrow image (1x1 pixel)
@@ -102,8 +94,6 @@ func TestDownloadFromURL_CropFailsFallsBackToCopy(t *testing.T) {
 	assert.NotEmpty(t, result.FullPath)
 	assert.NotEmpty(t, result.CroppedPath)
 }
-
-// --- DownloadFromURL: both crop and copy fail ---
 
 func TestDownloadFromURL_CropAndCopyBothFail(t *testing.T) {
 	// Create a server that returns valid image data, but use a
@@ -131,8 +121,6 @@ func TestDownloadFromURL_CropAndCopyBothFail(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- DownloadFromURL: cleans up on panic (defer cleanup) ---
-
 func TestDownloadFromURL_CleanupOnFailure(t *testing.T) {
 	// Test that temp files are cleaned up when download fails at various stages
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -154,16 +142,12 @@ func TestDownloadFromURL_CleanupOnFailure(t *testing.T) {
 	assert.False(t, exists, "cropped image should be cleaned up on error")
 }
 
-// --- copyFile: source open failure ---
-
 func TestCopyFile_SourceOpenFails(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	err := copyFile(fs, "/nonexistent/source.txt", "/dst.txt")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to open source file")
 }
-
-// --- copyFile: destination close error (implicit) ---
 
 func TestCopyFile_SuccessfulCopy(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -177,8 +161,6 @@ func TestCopyFile_SuccessfulCopy(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, content, got)
 }
-
-// --- CropWithBounds: path validation for cropped path ---
 
 func TestCropWithBounds_ValidPathValidation(t *testing.T) {
 	pm := newTestManager(http.DefaultClient)
@@ -219,8 +201,6 @@ func TestDownloadFromURL_AutoRefererFromURL(t *testing.T) {
 	assert.Contains(t, receivedReferer, srv.URL)
 }
 
-// --- DownloadFromURL: temp file creation failure ---
-
 func TestDownloadFromURL_TempFileCreationFails(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		img := image.NewRGBA(image.Rect(0, 0, 200, 300))
@@ -237,8 +217,6 @@ func TestDownloadFromURL_TempFileCreationFails(t *testing.T) {
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "ABC-123", srv.URL+"/img.jpg", "", "")
 	assert.Error(t, err)
 }
-
-// --- CropPosterFromCover (via imageutil) with real poster dimensions ---
 
 func TestDownloadFromURL_WideImageCrop(t *testing.T) {
 	// Test that a wide image (like a cover) gets properly cropped
@@ -257,7 +235,6 @@ func TestDownloadFromURL_WideImageCrop(t *testing.T) {
 	assert.NotEmpty(t, result.FullPath)
 	assert.NotEmpty(t, result.CroppedPath)
 
-	// Verify files exist
 	exists, err := afero.Exists(fs, result.FullPath)
 	assert.True(t, exists)
 	assert.NoError(t, err)
@@ -266,8 +243,6 @@ func TestDownloadFromURL_WideImageCrop(t *testing.T) {
 	assert.True(t, exists)
 	assert.NoError(t, err)
 }
-
-// --- DownloadFromURL: previous full image removed before rename ---
 
 func TestDownloadFromURL_RemovesPreviousFullImage(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -280,7 +255,6 @@ func TestDownloadFromURL_RemovesPreviousFullImage(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	pm := NewPosterManager(fs, "/tmp", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 
-	// First download creates the full image
 	result1, err := pm.DownloadFromURL(context.Background(), "job1", "ABC-123", srv.URL+"/img.jpg", "", "")
 	require.NoError(t, err)
 

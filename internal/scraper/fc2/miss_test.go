@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Helper: build mock detail page ---
 func buildFC2DetailHTMLFull(articleID, title, description, releaseDate, runtime, maker string, genres []string, coverURL string, ratingJSON string) string {
 	genreHTML := ""
 	for _, g := range genres {
@@ -56,10 +55,6 @@ func buildFC2DetailHTMLFull(articleID, title, description, releaseDate, runtime,
 </body>
 </html>`, articleID, title, coverURL, description, ldJSON, coverURL, runtime, maker, releaseDate, genreHTML)
 }
-
-// ============================================================
-// Search tests
-// ============================================================
 
 func TestMiss_Search_Disabled(t *testing.T) {
 	s := &scraper{
@@ -185,10 +180,6 @@ func TestMiss_Search_IDMismatch(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ============================================================
-// ScrapeURL tests
-// ============================================================
-
 func TestMiss_ScrapeURL_WrongHost(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("should not make request for non-FC2 URL")
@@ -294,10 +285,6 @@ func TestMiss_ScrapeURL_InvalidHTML(t *testing.T) {
 	assert.Contains(t, result.ID, "1234567")
 }
 
-// ============================================================
-// GetURL tests
-// ============================================================
-
 func TestMiss_GetURL_EmptyID(t *testing.T) {
 	s := newFC2HTTPTScraper(httptest.NewServer(nil), true)
 	_, err := s.GetURL(context.Background(), "")
@@ -324,10 +311,6 @@ func TestMiss_GetURL_InvalidID(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ============================================================
-// CanHandleURL tests
-// ============================================================
-
 func TestMiss_CanHandleURL(t *testing.T) {
 	s := newFC2HTTPTScraper(httptest.NewServer(nil), true)
 
@@ -348,10 +331,6 @@ func TestMiss_CanHandleURL(t *testing.T) {
 		})
 	}
 }
-
-// ============================================================
-// ExtractIDFromURL tests
-// ============================================================
 
 func TestMiss_ExtractIDFromURL(t *testing.T) {
 	s := newFC2HTTPTScraper(httptest.NewServer(nil), true)
@@ -379,10 +358,6 @@ func TestMiss_ExtractIDFromURL(t *testing.T) {
 	}
 }
 
-// ============================================================
-// ResolveSearchQuery tests
-// ============================================================
-
 func TestMiss_ResolveSearchQuery(t *testing.T) {
 	s := newFC2HTTPTScraper(httptest.NewServer(nil), true)
 
@@ -409,10 +384,6 @@ func TestMiss_ResolveSearchQuery(t *testing.T) {
 		})
 	}
 }
-
-// ============================================================
-// ResolveDownloadProxyForHost tests
-// ============================================================
 
 func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	dlProxy := &models.ProxyConfig{Enabled: true, Profile: "dl"}
@@ -447,10 +418,6 @@ func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	}
 }
 
-// ============================================================
-// IsEnabled / Name / Config / Close tests
-// ============================================================
-
 func TestMiss_IsEnabled(t *testing.T) {
 	s1 := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	assert.True(t, s1.IsEnabled())
@@ -478,10 +445,6 @@ func TestMiss_Close(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	assert.NoError(t, s.Close())
 }
-
-// ============================================================
-// parseDetailPage unit tests
-// ============================================================
 
 func TestMiss_ParseDetailPage_FullDetail(t *testing.T) {
 	html := buildFC2DetailHTMLFull("1234567", "Full Movie Title", "Great movie description", "2024/03/15", "60", "TestMaker", []string{"Amateur", "Creampie"}, "https://pics.fc2.com/cover.jpg", "")
@@ -521,10 +484,6 @@ func TestMiss_ParseDetailPage_NoArticleID(t *testing.T) {
 	result := parseDetailPage(doc, html, "https://adult.contents.fc2.com/other/", "")
 	assert.Nil(t, result)
 }
-
-// ============================================================
-// Helper function unit tests
-// ============================================================
 
 func TestMiss_ExtractArticleID(t *testing.T) {
 	tests := []struct {

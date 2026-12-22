@@ -91,7 +91,6 @@ func TestMOVProber_Probe(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = f.Close() }()
 
-	// Write a minimal MOV file structure with QuickTime brand
 	ftypSize := uint32(24)
 	ftyp := make([]byte, ftypSize)
 	ftyp[0] = byte(ftypSize >> 24)

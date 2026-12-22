@@ -122,7 +122,6 @@ func TestBuildSearchURL(t *testing.T) {
 	encoded := url.QueryEscape("IPX-123")
 	assert.Equal(t, "IPX-123", encoded)
 
-	// Verify URL parsing works
 	u, err := url.Parse("https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00123/")
 	require.NoError(t, err)
 	assert.True(t, strings.Contains(u.Hostname(), "dmm"))

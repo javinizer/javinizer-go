@@ -87,7 +87,6 @@ func TestAnalyzeMP4Fallback_FieldBasedFrameRate(t *testing.T) {
 
 	writeMP4Box(&file, "moov", moovData.Bytes())
 
-	// Now parse with analyzeMP4Fallback
 	f := bytes.NewReader(file.Bytes())
 	info, err := analyzeMP4Fallback(f)
 	require.NoError(t, err)
@@ -98,8 +97,6 @@ func TestAnalyzeMP4Fallback_FieldBasedFrameRate(t *testing.T) {
 	// Frame rate should be halved if field-based detected
 	assert.Greater(t, info.FrameRate, 0.0)
 }
-
-// --- MP4 fallback: audio with zero channels defaults to 2 ---
 
 func TestAnalyzeMP4Fallback_AudioZeroChannelsDefaultTwo(t *testing.T) {
 	var file bytes.Buffer
@@ -163,8 +160,6 @@ func TestAnalyzeMP4Fallback_AudioZeroChannelsDefaultTwo(t *testing.T) {
 	assert.Equal(t, 2, info.AudioChannels)
 }
 
-// --- MP4 fallback: skipBox with positive dataSize ---
-
 func TestSkipBox_PositiveDataSize(t *testing.T) {
 	var file bytes.Buffer
 
@@ -207,8 +202,6 @@ func TestSkipBox_ZeroDataSize(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// --- MP4 fallback: moov box too large (over 64MB limit) ---
-
 func TestAnalyzeMP4Fallback_MoovBoxTooLarge(t *testing.T) {
 	var file bytes.Buffer
 
@@ -239,8 +232,6 @@ func TestAnalyzeMP4Fallback_MoovBoxTooLarge(t *testing.T) {
 		assert.Equal(t, "mp4", info.Container)
 	}
 }
-
-// --- Helper functions ---
 
 // writeMP4Box writes an MP4 box (size + type + data) to the buffer.
 func writeMP4Box(buf *bytes.Buffer, boxType string, data []byte) {

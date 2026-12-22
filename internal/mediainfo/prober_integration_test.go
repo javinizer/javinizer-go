@@ -14,7 +14,6 @@ func TestProberRegistry_ProbeWithFallback_UnsupportedFormat(t *testing.T) {
 	tmpDir := t.TempDir()
 	unknownPath := filepath.Join(tmpDir, "unknown.bin")
 
-	// Create a file with unknown format
 	err := os.WriteFile(unknownPath, []byte("UNKNOWN_FORMAT_HEADER_DATA"), 0644)
 	require.NoError(t, err)
 
@@ -34,7 +33,6 @@ func TestProberRegistry_ProbeWithFallback_SmallFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	smallPath := filepath.Join(tmpDir, "small.bin")
 
-	// Create a file smaller than 16 bytes
 	err := os.WriteFile(smallPath, []byte("TOO_SMALL"), 0644)
 	require.NoError(t, err)
 

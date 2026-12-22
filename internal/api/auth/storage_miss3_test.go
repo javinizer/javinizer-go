@@ -86,7 +86,6 @@ func TestStorageMiss3_WriteCredentials_CreateTempError(t *testing.T) {
 	manager, err := NewAuthManager(configFile, time.Hour)
 	require.NoError(t, err)
 
-	// Make the directory read-only after creating the manager
 	require.NoError(t, os.Chmod(tmpDir, 0555))
 	defer os.Chmod(tmpDir, 0755)
 
@@ -167,7 +166,6 @@ func TestStorageMiss3_WriteSessions_MkdirAllError(t *testing.T) {
 	// Override the session path to point inside the blocked path
 	manager.sessionPath = filepath.Join(blockFile, "sub", sessionFilename)
 
-	// Add a session so there's something to write
 	manager.mu.Lock()
 	manager.sessions = map[string]sessionRecord{
 		"session1": {
@@ -198,7 +196,6 @@ func TestStorageMiss3_WriteSessions_CreateTempError(t *testing.T) {
 	manager, err := NewAuthManager(configFile, time.Hour)
 	require.NoError(t, err)
 
-	// Add a session and make the directory read-only
 	manager.mu.Lock()
 	manager.sessions = map[string]sessionRecord{
 		"session1": {
@@ -249,7 +246,6 @@ func TestStorageMiss3_WriteSessions_SuccessfulWrite(t *testing.T) {
 	manager.mu.Unlock()
 	require.NoError(t, err)
 
-	// Verify session file was created
 	data, err := os.ReadFile(filepath.Join(tmpDir, sessionFilename))
 	require.NoError(t, err)
 	var payload sessionFile
@@ -267,7 +263,6 @@ func TestStorageMiss3_LoadCredentials_MissingArgon2Params(t *testing.T) {
 	manager, err := NewAuthManager(configFile, time.Hour)
 	require.NoError(t, err)
 
-	// Write a credential file with missing argon2 params
 	credPath := filepath.Join(tmpDir, credentialFilename)
 	payload := credentialFile{
 		Version:  1,
@@ -312,8 +307,6 @@ func TestStorageMiss3_LoadCredentials_InvalidSalt(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid salt")
 }
 
-// --- loadCredentialsFromDisk: invalid base64 hash ---
-
 func TestStorageMiss3_LoadCredentials_InvalidHash(t *testing.T) {
 	tmpDir := t.TempDir()
 	configFile := filepath.Join(tmpDir, "config.yaml")
@@ -339,8 +332,6 @@ func TestStorageMiss3_LoadCredentials_InvalidHash(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid hash")
 }
 
-// --- loadCredentialsFromDisk: missing username ---
-
 func TestStorageMiss3_LoadCredentials_MissingUsername(t *testing.T) {
 	tmpDir := t.TempDir()
 	configFile := filepath.Join(tmpDir, "config.yaml")
@@ -365,8 +356,6 @@ func TestStorageMiss3_LoadCredentials_MissingUsername(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "username is required")
 }
-
-// --- loadCredentialsFromDisk: malformed JSON ---
 
 func TestStorageMiss3_LoadCredentials_MalformedJSON(t *testing.T) {
 	tmpDir := t.TempDir()

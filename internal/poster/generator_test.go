@@ -152,7 +152,6 @@ func TestScrapePosterGenerator_RefererPassthrough(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	pm := NewPosterManager(fs, "/tmp", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 
-	// Test with explicit referer.
 	gen := NewScrapePosterGenerator(pm, "", "https://custom.referer.com/")
 	movie := &models.Movie{ID: "TEST-REF", Poster: models.PosterState{PosterURL: srv.URL + "/poster.jpg"}}
 	err := gen.GeneratePoster(context.Background(), "test-job", movie)

@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- pruneExpiredSessionsLocked ---
-
 func TestPruneExpiredSessionsLocked_RemovesExpired(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	manager, err := NewAuthManager(configFile, time.Hour)
@@ -62,8 +60,6 @@ func TestPruneExpiredSessionsLocked_EmptyMap(t *testing.T) {
 	assert.Equal(t, 0, count)
 }
 
-// --- newSessionID ---
-
 func TestNewSessionID_Success(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	manager, err := NewAuthManager(configFile, time.Hour)
@@ -99,8 +95,6 @@ func TestNewSessionID_ReaderError(t *testing.T) {
 	assert.Empty(t, id)
 }
 
-// --- randomBytes ---
-
 func TestRandomBytes_Success(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	manager, err := NewAuthManager(configFile, time.Hour)
@@ -131,8 +125,6 @@ func TestRandomBytes_ZeroSize(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, buf, 0)
 }
-
-// --- writeCredentialsToDisk error paths ---
 
 func TestWriteCredentialsToDisk_NilCredentials(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -187,22 +179,18 @@ func TestWriteCredentialsToDisk_CreatedAtPopulated(t *testing.T) {
 	assert.NotEmpty(t, payload.CreatedAt)
 }
 
-// --- writePersistentSessionsLocked ---
-
 func TestWritePersistentSessionsLocked_EmptySessionsRemovesFile(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	manager, err := NewAuthManager(configFile, time.Hour)
 	require.NoError(t, err)
 	require.NoError(t, manager.Setup("admin", "password123"))
 
-	// Create a persistent session first
 	sid, err := manager.Login("admin", "password123", true)
 	require.NoError(t, err)
 	sessionPath := sessionPathForConfig(configFile)
 	_, err = os.Stat(sessionPath)
 	require.NoError(t, err)
 
-	// Remove session from memory and write
 	manager.mu.Lock()
 	delete(manager.sessions, sid)
 	err = manager.writePersistentSessionsLocked()
@@ -319,8 +307,6 @@ func TestWritePersistentSessionsLocked_FilePermissions(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
 
-// --- enforceCredentialFilePermissions via full auth flow ---
-
 func TestEnforceCredentialFilePermissions_RepairsOnLoad(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("windows permission bits are ACL-managed")
@@ -331,7 +317,6 @@ func TestEnforceCredentialFilePermissions_RepairsOnLoad(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, manager.Setup("admin", "password123"))
 
-	// Make the file world-readable
 	credPath := credentialPathForConfig(configFile)
 	require.NoError(t, os.Chmod(credPath, 0o644))
 
@@ -376,15 +361,11 @@ func TestEnforceCredentialFilePermissions_NonexistentFails(t *testing.T) {
 	assert.True(t, os.IsNotExist(err))
 }
 
-// --- errorReader helper ---
-
 type errorReader struct {
 	err error
 }
 
 func (r *errorReader) Read(_ []byte) (int, error) { return 0, r.err }
-
-// --- randomBytes with partial read ---
 
 func TestRandomBytes_PartialRead(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -411,8 +392,6 @@ func (r *partialReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// --- Setup randomBytes failure ---
-
 func TestSetup_RandomBytesFailure(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	manager, err := NewAuthManager(configFile, time.Hour)
@@ -423,8 +402,6 @@ func TestSetup_RandomBytesFailure(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "salt")
 }
-
-// --- Login newSessionID failure ---
 
 func TestLogin_SessionIDGenerationFailure(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -437,8 +414,6 @@ func TestLogin_SessionIDGenerationFailure(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create session")
 }
-
-// --- AuthenticateSession expired persistent session triggers disk write ---
 
 func TestAuthenticateSession_ExpiredPersistentSessionCleansUp(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -460,8 +435,6 @@ func TestAuthenticateSession_ExpiredPersistentSessionCleansUp(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidSession)
 }
 
-// --- Logout persistent session triggers writePersistentSessionsLocked ---
-
 func TestLogout_PersistentSessionWritesDisk(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	manager, err := NewAuthManager(configFile, time.Hour)
@@ -479,8 +452,6 @@ func TestLogout_PersistentSessionWritesDisk(t *testing.T) {
 	_, err = os.Stat(sessionPath)
 	assert.True(t, os.IsNotExist(err), "session file should be removed after logout of only persistent session")
 }
-
-// --- writeCredentialsToDisk: credential path is a directory (rename fails) ---
 
 func TestWriteCredentialsToDisk_FinalPathIsDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -507,8 +478,6 @@ func TestWriteCredentialsToDisk_FinalPathIsDirectory(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to persist auth credential file")
 }
 
-// --- writePersistentSessionsLocked: credential path is directory (enforce fails on temp file) ---
-
 func TestWritePersistentSessionsLocked_SessionPathIsDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("windows file permissions work differently")
@@ -519,7 +488,6 @@ func TestWritePersistentSessionsLocked_SessionPathIsDirectory(t *testing.T) {
 	manager, err := NewAuthManager(configFile, time.Hour)
 	require.NoError(t, err)
 
-	// Set up credentials manually
 	creds := &storedCredentials{
 		Username: "admin", Salt: []byte("salt123456789012"),
 		Hash:   []byte("hash12345678901234567890123456789"),
@@ -545,8 +513,6 @@ func TestWritePersistentSessionsLocked_SessionPathIsDirectory(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- enforceCredentialFilePermissions: chmod repair succeeds ---
-
 func TestEnforceCredentialFilePermissions_RepairsWrongPermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("windows uses ACLs, not POSIX permissions")
@@ -562,8 +528,6 @@ func TestEnforceCredentialFilePermissions_RepairsWrongPermissions(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
-
-// --- enforceCredentialFilePermissions: symlink is rejected ---
 
 func TestEnforceCredentialFilePermissions_SymlinkRejected(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -581,8 +545,6 @@ func TestEnforceCredentialFilePermissions_SymlinkRejected(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must not be a symlink")
 }
-
-// --- writePersistentSessionsLocked: creates parent directories ---
 
 func TestWritePersistentSessionsLocked_CreatesParentDir(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -609,8 +571,6 @@ func TestWritePersistentSessionsLocked_CreatesParentDir(t *testing.T) {
 	_, err = os.Stat(sessionPath)
 	require.NoError(t, err)
 }
-
-// --- writeCredentialsToDisk: creates parent directories ---
 
 func TestWriteCredentialsToDisk_CreatesParentDir(t *testing.T) {
 	tmpDir := t.TempDir()

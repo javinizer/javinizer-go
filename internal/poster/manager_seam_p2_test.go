@@ -156,8 +156,6 @@ func TestScrapePosterGeneratorStageSplit(t *testing.T) {
 	_ = entries
 }
 
-// --- coverage wedge matrix for the seam's failure arms ---
-
 func TestStagePosterDownload_ValidationAndDownloadErrors(t *testing.T) {
 	srv := stageImageServer(t)
 	pm := NewPosterManager(afero.NewMemMapFs(), "/tmp/p2", srv.Client(), 0).WithSSRFCheck(func(string) error { return nil })
@@ -309,8 +307,6 @@ func TestStagedPoster_DiscardRemoveFailureWarns(t *testing.T) {
 	pm := NewPosterManager(removeFailFS(base, func(string) bool { return true }), "/tmp/p2", nil, 0)
 	pm.DiscardStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P10.stage-x", "ST-P10", "")) // warn-only, must not panic
 }
-
-// --- generator coverage via a fake manager ---
 
 type fakePosterManager struct {
 	stageErr   error

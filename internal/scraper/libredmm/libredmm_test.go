@@ -1024,8 +1024,6 @@ func TestHasJapanese_FullNames(t *testing.T) {
 	}
 }
 
-// ========== Helper types and functions for testing ==========
-
 // testSettings creates test scraper settings for LibreDMM
 func testSettings(baseURL string) models.ScraperSettings {
 	return models.ScraperSettings{

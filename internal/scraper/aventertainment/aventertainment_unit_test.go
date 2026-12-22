@@ -1152,7 +1152,6 @@ func TestExtractDetailLinks(t *testing.T) {
 
 // TestApplyLanguage tests language application to URLs
 func TestApplyLanguage(t *testing.T) {
-	// Test language normalization
 	enSettings := models.ScraperSettings{
 		Enabled:   true,
 		Language:  "en",
@@ -1169,7 +1168,6 @@ func TestApplyLanguage(t *testing.T) {
 	jaScraper := newScraper(&jaSettings, nil, models.FlareSolverrConfig{})
 	assert.Equal(t, "ja", jaScraper.language)
 
-	// Test normalizeLanguage helper
 	assert.Equal(t, "ja", scraperutil.NormalizeLanguage("ja"))
 	assert.Equal(t, "ja", scraperutil.NormalizeLanguage("JA"))
 	assert.Equal(t, "en", scraperutil.NormalizeLanguage("en"))

@@ -13,10 +13,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ---------------------------------------------------------------------------
-// getFirstScraperPriorityStatic (defaults.go:14)
-// ---------------------------------------------------------------------------
-
 func TestGetFirstScraperPriorityStatic_Default(t *testing.T) {
 	// With the default priority list populated, it should return "r18dev"
 	// (aligned with configs/config.yaml.example, which lists r18dev first).
@@ -52,10 +48,6 @@ func TestGetFirstScraperPriorityStatic_MultipleItems(t *testing.T) {
 	assert.Equal(t, "first", result, "should return the first element")
 }
 
-// ---------------------------------------------------------------------------
-// configToYAMLDocument (storage.go:138)
-// ---------------------------------------------------------------------------
-
 func TestConfigToYAMLDocument_FullConfig(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
 	doc, err := configToYAMLDocument(cfg)
@@ -89,10 +81,6 @@ func TestConfigToYAMLDocument_MinimalConfig(t *testing.T) {
 	require.NotNil(t, doc)
 	assert.Equal(t, yaml.DocumentNode, doc.Kind)
 }
-
-// ---------------------------------------------------------------------------
-// encodeYAMLDocument (storage.go:167)
-// ---------------------------------------------------------------------------
 
 func TestEncodeYAMLDocument_RoundTrip(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
@@ -130,10 +118,6 @@ func TestEncodeYAMLDocument_EmptyDocument(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "null")
 }
-
-// ---------------------------------------------------------------------------
-// acquireConfigFileLock (storage.go:275)
-// ---------------------------------------------------------------------------
 
 func TestAcquireConfigFileLock_Success(t *testing.T) {
 	dir := t.TempDir()
@@ -252,10 +236,6 @@ func TestAcquireConfigFileLock_InvalidDir(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// ---------------------------------------------------------------------------
-// syncDir (storage.go:338)
-// ---------------------------------------------------------------------------
-
 func TestSyncDir_NonexistentDir(t *testing.T) {
 	err := syncDir("/nonexistent/path/that/does/not/exist")
 	assert.Error(t, err)
@@ -269,10 +249,6 @@ func TestSyncDir_CurrentWorkingDir(t *testing.T) {
 	err = syncDir(dir)
 	assert.NoError(t, err)
 }
-
-// ---------------------------------------------------------------------------
-// atomicReplaceFile (storage.go:356)
-// ---------------------------------------------------------------------------
 
 func TestAtomicReplaceFile_CreateNewFile(t *testing.T) {
 	for _, filename := range []string{"newfile.yaml", "valid.yaml"} {
@@ -293,7 +269,6 @@ func TestAtomicReplaceFile_ReplaceExistingFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "existing.yaml")
 
-	// Write initial content.
 	require.NoError(t, os.WriteFile(path, []byte("old content"), 0644))
 
 	err := defaultStorage().atomicReplace(path, []byte("new content"))
@@ -315,7 +290,6 @@ func TestAtomicReplaceFile_LargeContent(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "large.yaml")
 
-	// Write a reasonably large file to exercise Write/Sync paths.
 	content := make([]byte, 64*1024) // 64KB
 	for i := range content {
 		content[i] = 'A' + byte(i%26)

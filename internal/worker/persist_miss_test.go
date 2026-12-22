@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- snapshotForPersist: deleted job returns (nil, false) ---
-
 func TestSnapshotForPersist_DeletedJob_Persist(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
@@ -26,8 +24,6 @@ func TestSnapshotForPersist_DeletedJob_Persist(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Nil(t, dbJob)
 }
-
-// --- snapshotForPersist: successful snapshot with all fields ---
 
 func TestSnapshotForPersist_AllFieldsPopulated(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -65,8 +61,6 @@ func TestSnapshotForPersist_AllFieldsPopulated(t *testing.T) {
 	assert.Contains(t, envelope.Domain, "file2.mp4")
 }
 
-// --- reconstructBatchJob: legacy format with data_type key ---
-
 func TestReconstructBatchJob_LegacyFormat(t *testing.T) {
 	jq := &JobStore{jobs: make(map[models.JobID]*BatchJob), fs: afero.NewMemMapFs()}
 
@@ -102,8 +96,6 @@ func TestReconstructBatchJob_LegacyFormat(t *testing.T) {
 	assert.Equal(t, "LEG-001", mr.Movie.ID)
 	assert.Equal(t, uint64(2), mr.Revision)
 }
-
-// --- reconstructBatchJob: old format (flat map, no domain/data_type key) ---
 
 func TestReconstructBatchJob_OldFormat(t *testing.T) {
 	jq := &JobStore{jobs: make(map[models.JobID]*BatchJob), fs: afero.NewMemMapFs()}
@@ -152,8 +144,6 @@ func TestReconstructBatchJob_OldFormat(t *testing.T) {
 	assert.Equal(t, "r18dev", result.snap().Provenance["file1.mp4"].FieldSources["title"])
 }
 
-// --- reconstructBatchJob: old format with nil entry ---
-
 func TestReconstructBatchJob_OldFormat_NilEntry(t *testing.T) {
 	jq := &JobStore{jobs: make(map[models.JobID]*BatchJob), fs: afero.NewMemMapFs()}
 
@@ -181,8 +171,6 @@ func TestReconstructBatchJob_OldFormat_NilEntry(t *testing.T) {
 	assert.False(t, exists, "nil entry should be skipped")
 }
 
-// --- reconstructBatchJob: temp poster cleanup ---
-
 func TestReconstructBatchJob_TempPosterCleanup(t *testing.T) {
 	memFS := afero.NewMemMapFs()
 	jq := &JobStore{jobs: make(map[models.JobID]*BatchJob), fs: memFS}
@@ -204,8 +192,6 @@ func TestReconstructBatchJob_TempPosterCleanup(t *testing.T) {
 	assert.Equal(t, "", mr.Movie.Poster.CroppedPosterURL, "missing temp poster should be cleared")
 }
 
-// --- reconstructBatchJob: invalid Files JSON ---
-
 func TestReconstructBatchJob_InvalidFilesJSON(t *testing.T) {
 	jq := &JobStore{jobs: make(map[models.JobID]*BatchJob), fs: afero.NewMemMapFs()}
 
@@ -219,8 +205,6 @@ func TestReconstructBatchJob_InvalidFilesJSON(t *testing.T) {
 	require.NotNil(t, result)
 	assert.Empty(t, result.snap().Files, "invalid Files JSON should result in empty files slice")
 }
-
-// --- reconstructBatchJob: invalid Results JSON ---
 
 func TestReconstructBatchJob_InvalidResultsJSON(t *testing.T) {
 	jq := &JobStore{jobs: make(map[models.JobID]*BatchJob), fs: afero.NewMemMapFs()}
@@ -236,8 +220,6 @@ func TestReconstructBatchJob_InvalidResultsJSON(t *testing.T) {
 	assert.Empty(t, result.snap().Results, "invalid Results JSON should result in empty results map")
 }
 
-// --- reconstructBatchJob: Done channel already closed ---
-
 func TestReconstructBatchJob_DoneChannelAlreadyClosed(t *testing.T) {
 	jq := &JobStore{jobs: make(map[models.JobID]*BatchJob), fs: afero.NewMemMapFs()}
 
@@ -246,7 +228,6 @@ func TestReconstructBatchJob_DoneChannelAlreadyClosed(t *testing.T) {
 		Status: models.JobStatusCompleted,
 	}
 
-	// First reconstruct closes the Done channel
 	result1 := jq.reconstructBatchJob(dbJob)
 	require.NotNil(t, result1)
 
@@ -254,8 +235,6 @@ func TestReconstructBatchJob_DoneChannelAlreadyClosed(t *testing.T) {
 	result2 := jq.reconstructBatchJob(dbJob)
 	require.NotNil(t, result2)
 }
-
-// --- reconstructBatchJob: with valid Excluded JSON ---
 
 func TestReconstructBatchJob_ValidExcluded(t *testing.T) {
 	jq := &JobStore{jobs: make(map[models.JobID]*BatchJob), fs: afero.NewMemMapFs()}
@@ -282,8 +261,6 @@ func TestPersistToDatabase_NilJobRepo(t *testing.T) {
 	// Should not panic
 	jq.persistence.PersistJob(job)
 }
-
-// --- persistToDatabase: upsert error sets PersistError ---
 
 func TestPersistToDatabase_UpsertError(t *testing.T) {
 	mockRepo := &errorJobRepo{err: fmt.Errorf("disk full")}

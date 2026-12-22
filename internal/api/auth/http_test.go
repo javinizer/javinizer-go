@@ -191,7 +191,6 @@ func TestAuth_SetupAfterInitializationReturnsConflictBeforePayloadValidation(t *
 func TestAuth_LoginLogoutFlow(t *testing.T) {
 	router, _ := setupAuthenticatedTestServer(t)
 
-	// Initialize credentials.
 	setupReq := newJSONRequest(t, http.MethodPost, "/api/v1/auth/setup", map[string]string{
 		"username": "admin",
 		"password": "password123",
@@ -310,7 +309,6 @@ func TestAuth_LoginWithoutRememberMeUsesEphemeralSession(t *testing.T) {
 func TestAuth_WebSocketRequiresAuthentication(t *testing.T) {
 	router, _ := setupAuthenticatedTestServer(t)
 
-	// Initialize authentication.
 	setupReq := newJSONRequest(t, http.MethodPost, "/api/v1/auth/setup", map[string]string{
 		"username": "admin",
 		"password": "password123",

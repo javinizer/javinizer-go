@@ -150,8 +150,6 @@ func TestRefuseExistingDestination_DanglingSymlinkProbe_StatFallbackLegs(t *test
 	}
 }
 
-// --- pathExistsBestEffort: every leg -------------------------------------------------
-
 func TestPathExistsBestEffort_Legs(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "real.txt"), []byte("x"), 0644))
@@ -393,8 +391,6 @@ func TestInPlaceStrategy_InnerRenameFails_WithAndWithoutRollbackFailure(t *testi
 	t.Run("rollback fails too", func(t *testing.T) { run(t, true) })
 }
 
-// --- copy/link execution legs ----------------------------------------------------------
-
 func TestOrganizeStrategy_LinkMode_AuthorizedRemoveFailure(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize}
@@ -535,8 +531,6 @@ func TestOrganizeStrategy_LinkMode_SoftRelativeSourceResolutionFailure(t *testin
 	}
 	assert.Contains(t, err.Error(), "failed to resolve source path for symlink")
 }
-
-// --- subtitle destination check failure ------------------------------------------------
 
 func TestOrganize_SubtitleStatFailure_Surfaced(t *testing.T) {
 	mem := afero.NewMemMapFs()

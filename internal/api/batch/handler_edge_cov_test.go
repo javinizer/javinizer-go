@@ -31,8 +31,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// --- admission plumbing units ---
-
 func newGinCtx(t *testing.T) (*gin.Context, *httptest.ResponseRecorder) {
 	t.Helper()
 	w := httptest.NewRecorder()
@@ -86,8 +84,6 @@ func TestRevisionEchoHelpersNotFoundArms(t *testing.T) {
 	job2.EXPECT().GetMovieResult("/f/a.mp4").Return(nil, errors.New("read wedged"))
 	assert.Empty(t, familyRevisions(job2, "res-x"))
 }
-
-// --- crop handler branches ---
 
 func TestPosterCrop_FamilyMovedInsideKeyIsConflict(t *testing.T) {
 	deps, job, router := cropJobFixture(t, "CROPE-9")

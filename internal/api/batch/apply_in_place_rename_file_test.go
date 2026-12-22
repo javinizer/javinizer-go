@@ -68,7 +68,6 @@ func TestApplyPlan_RenameInPlace_HonorsRenameFileFalse_FolderOnlyRename(t *testi
 	require.False(t, applyCfg.OrganizeOptions.ForceRenameFile, "rename-in-place must not force file rename (#226)")
 	require.Equal(t, operationmode.OperationModeInPlace, applyCfg.OperationModeOverride)
 
-	// Run the apply phase with the projection-resolved config.
 	fc, _ := workflow.NewFactoryConfigFromRepos(cfg, deps.CoreDeps.ScraperRegistry, deps.CoreDeps.DB.Repositories())
 	wfFactory, err := workflow.NewWorkflowFactory(fc)
 	require.NoError(t, err)

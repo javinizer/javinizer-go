@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- MoveFileNoReplace ---
-
 func TestMoveFileNoReplace_HappyPath(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(fs, "/in/movie.mp4", []byte("content"), 0644))
@@ -102,8 +100,6 @@ func TestMoveFileNoReplace_ForeignPlantInWindow(t *testing.T) {
 	content, _ = os.ReadFile(inPath)
 	assert.Equal(t, "ours", string(content), "our source is preserved")
 }
-
-// --- CopyFileNoReplace ---
 
 func TestCopyFileNoReplace_HappyPath(t *testing.T) {
 	fs := afero.NewMemMapFs()

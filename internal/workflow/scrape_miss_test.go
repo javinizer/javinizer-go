@@ -17,8 +17,6 @@ const (
 	testStatusFailed    = scrape.StatusFailed
 )
 
-// --- scrapeOrchImpl: nil ctx defaults to Background ---
-
 func TestScrapeOrchImpl_Miss_NilCtx(t *testing.T) {
 	mockScraper := &mockScraperScrape{
 		result: &scrape.ScrapeResult{Movie: &models.Movie{ID: "NILCTX-001"}, Status: testStatusCompleted},
@@ -30,8 +28,6 @@ func TestScrapeOrchImpl_Miss_NilCtx(t *testing.T) {
 	require.NotNil(t, result)
 	assert.NotNil(t, meta)
 }
-
-// --- scrapeOrchImpl: ForceRefresh with movie repo ---
 
 func TestScrapeOrchImpl_Miss_ForceRefresh(t *testing.T) {
 	mockScraper := &mockScraperScrape{
@@ -51,8 +47,6 @@ func TestScrapeOrchImpl_Miss_ForceRefresh(t *testing.T) {
 	assert.False(t, mockRepo.deleteCalled, "force is a cache bypass, not a movie deletion")
 }
 
-// --- scrapeOrchImpl: nil scraper returns error ---
-
 func TestScrapeOrchImpl_Miss_NilScraper(t *testing.T) {
 	orch := newScrapeOrchestrator(nil, nil, "", nil, nfo.NFONameConfig{}, nil)
 
@@ -60,8 +54,6 @@ func TestScrapeOrchImpl_Miss_NilScraper(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "scraper not configured")
 }
-
-// --- scrapeOrchImpl: scrape returns error with nil result ---
 
 func TestScrapeOrchImpl_Miss_ScrapeErrorNilResult(t *testing.T) {
 	mockScraper := &mockScraperScrape{
@@ -74,8 +66,6 @@ func TestScrapeOrchImpl_Miss_ScrapeErrorNilResult(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, result)
 }
-
-// --- scrapeOrchImpl: scrape returns error but has movie (partial success) ---
 
 func TestScrapeOrchImpl_Miss_ScrapeErrorWithMovie(t *testing.T) {
 	mockScraper := &mockScraperScrape{
@@ -92,8 +82,6 @@ func TestScrapeOrchImpl_Miss_ScrapeErrorWithMovie(t *testing.T) {
 	assert.True(t, meta.DisplayTitleApplied)
 }
 
-// --- scrapeOrchImpl: persist upsert failure ---
-
 func TestScrapeOrchImpl_Miss_PersistUpsertFailure(t *testing.T) {
 	mockScraper := &mockScraperScrape{
 		result: &scrape.ScrapeResult{Movie: &models.Movie{ID: "UPSERT-001"}, Status: testStatusCompleted},
@@ -107,8 +95,6 @@ func TestScrapeOrchImpl_Miss_PersistUpsertFailure(t *testing.T) {
 	_, _, err := orch.Execute(context.Background(), scrape.ScrapeCmd{})
 	require.Error(t, err)
 }
-
-// --- scrapeOrchImpl: poster generation has moved to worker phase ---
 
 func TestScrapeOrchImpl_Miss_PosterGenMovedToPhase(t *testing.T) {
 	// Poster generation is no longer in the scrape orchestrator.
@@ -149,8 +135,6 @@ func TestScrapeOrchImpl_Miss_TranslationWarning(t *testing.T) {
 	assert.Equal(t, "degraded", meta.TranslationWarningCode)
 }
 
-// --- scrapeOrchImpl: NeedsPersistence propagated and cleared ---
-
 func TestScrapeOrchImpl_Miss_NeedsPersistence(t *testing.T) {
 	mockScraper := &mockScraperScrape{
 		result: &scrape.ScrapeResult{
@@ -170,8 +154,6 @@ func TestScrapeOrchImpl_Miss_NeedsPersistence(t *testing.T) {
 	// NeedsPersistence should be cleared after persistence
 	assert.False(t, meta.NeedsPersistence)
 }
-
-// --- mock types for scrape orchestrator tests ---
 
 type mockScraperScrape struct {
 	result *scrape.ScrapeResult

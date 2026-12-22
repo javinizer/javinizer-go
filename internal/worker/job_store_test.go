@@ -24,7 +24,6 @@ func TestJobStore_CreateGetDeleteList(t *testing.T) {
 
 		job := jq.CreateJobBatch(files)
 
-		// Verify job creation
 		assert.NotEmpty(t, job.ID)
 		assert.Equal(t, models.JobStatusPending, job.lifecycle.Status)
 		assert.Equal(t, 3, job.prog().TotalFiles)
@@ -59,14 +58,11 @@ func TestJobStore_CreateGetDeleteList(t *testing.T) {
 		job := jq.CreateJobBatch(files)
 		jobID := job.ID
 
-		// Verify job exists
 		_, ok := jq.GetJob(jobID.String())
 		require.True(t, ok, "Job should exist before deletion")
 
-		// Delete job
 		jq.DeleteJob(jobID.String())
 
-		// Verify job is deleted
 		_, ok = jq.GetJob(jobID.String())
 		assert.False(t, ok, "Job should not exist after deletion")
 	})
@@ -78,7 +74,6 @@ func TestJobStore_CreateGetDeleteList(t *testing.T) {
 		jobs := jq.ListJobs()
 		assert.Empty(t, jobs)
 
-		// Create multiple jobs
 		job1 := jq.CreateJobBatch([]string{"file1.mp4"})
 		job2 := jq.CreateJobBatch([]string{"file2.mkv", "file3.avi"})
 		job3 := jq.CreateJobBatch([]string{"file4.mp4"})
@@ -87,7 +82,6 @@ func TestJobStore_CreateGetDeleteList(t *testing.T) {
 		jobs = jq.ListJobs()
 		assert.Len(t, jobs, 3)
 
-		// Verify all job IDs are present
 		jobIDs := make(map[string]bool)
 		for _, job := range jobs {
 			jobIDs[job.ID.String()] = true
@@ -96,7 +90,6 @@ func TestJobStore_CreateGetDeleteList(t *testing.T) {
 		assert.True(t, jobIDs[job2.ID.String()], "Job2 should be in list")
 		assert.True(t, jobIDs[job3.ID.String()], "Job3 should be in list")
 
-		// Delete one job
 		jq.DeleteJob(job2.ID.String())
 
 		// List should have 2 jobs
@@ -129,11 +122,9 @@ func TestBatchJob_UpdateFileResult(t *testing.T) {
 
 		job.results.UpdateFileResult("file1.mp4", result)
 
-		// Verify result is stored
 		assert.Len(t, job.snap().Results, 1)
 		assert.Equal(t, result, job.snap().Results["file1.mp4"])
 
-		// Verify counters
 		assert.Equal(t, 1, job.prog().Completed)
 		assert.Equal(t, 0, job.prog().Failed)
 		assert.InDelta(t, 33.33, job.prog().Progress, 0.1) // 1/3 * 100
@@ -205,7 +196,6 @@ func TestBatchJob_UpdateFileResult(t *testing.T) {
 		assert.Equal(t, 0, job.prog().Failed)
 		assert.Equal(t, 0.0, job.prog().Progress)
 
-		// Then completed
 		job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{
 			FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "IPX-123"},
 			Status:        models.JobStatusCompleted,
@@ -215,7 +205,6 @@ func TestBatchJob_UpdateFileResult(t *testing.T) {
 		assert.Equal(t, 0, job.prog().Failed)
 		assert.Equal(t, 100.0, job.prog().Progress)
 
-		// Verify only one result exists
 		assert.Len(t, job.snap().Results, 1)
 	})
 
@@ -325,7 +314,6 @@ func TestBatchJob_StatusTransitions(t *testing.T) {
 		files := []string{"file1.mp4", "file2.mkv"}
 		job := jq.CreateJobBatch(files)
 
-		// Start as pending
 		assert.Equal(t, models.JobStatusPending, job.lifecycle.Status)
 
 		// Mark as running
@@ -391,7 +379,6 @@ func TestBatchJob_GetStatus(t *testing.T) {
 
 		status := job.GetStatus()
 
-		// Verify all fields are copied
 		assert.Equal(t, job.ID, status.ID)
 		assert.Equal(t, job.lifecycle.Status, status.Status)
 		assert.Equal(t, job.prog().TotalFiles, status.TotalFiles)
@@ -416,7 +403,6 @@ func TestBatchJob_GetStatus(t *testing.T) {
 		}
 		job.results.UpdateFileResult("file1.mp4", result1)
 
-		// Get status copy
 		status := job.GetStatus()
 
 		// Verify resultstore.MovieResult objects are NOT shared (deep copy)
@@ -424,7 +410,6 @@ func TestBatchJob_GetStatus(t *testing.T) {
 		assert.NotSame(t, job.snap().Results["file1.mp4"], status.Results["file1.mp4"],
 			"resultstore.MovieResult pointers should be different (deep copy)")
 
-		// Verify fields are equal but independent
 		assert.Equal(t, job.snap().Results["file1.mp4"].FileMatchInfo.MovieID, status.Results["file1.mp4"].FileMatchInfo.MovieID,
 			"resultstore.MovieResult fields should be equal")
 
@@ -466,7 +451,6 @@ func TestBatchJob_GetStatus(t *testing.T) {
 		require.NotNil(t, status.CompletedAt)
 		assert.Equal(t, *job.lifecycle.CompletedAt, *status.CompletedAt)
 
-		// Verify they're separate pointers
 		assert.NotSame(t, job.lifecycle.CompletedAt, status.CompletedAt, "CompletedAt should be copied, not shared")
 	})
 
@@ -488,14 +472,12 @@ func TestConcurrent_GetStatusAndUpdateFileResult(t *testing.T) {
 	job := jq.CreateJobBatch([]string{"file1.mp4", "file2.mkv", "file3.avi"})
 
 	now := time.Now()
-	// Initialize with a file result
 	job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "IPX-100"},
 		Status:        models.JobStatusRunning,
 		StartedAt:     now,
 	})
 
-	// Simulate worker updating job results concurrently
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 1000; i++ {
@@ -521,7 +503,6 @@ func TestConcurrent_GetStatusAndUpdateFileResult(t *testing.T) {
 
 		// Iterate over results (safe because it's a copy)
 		for filePath, result := range status.Results {
-			// Verify basic invariants
 			assert.NotEmpty(t, filePath)
 			if result != nil {
 				assert.NotEmpty(t, result.FileMatchInfo.Path)
@@ -577,7 +558,6 @@ func TestBatchJob_PointerFieldIndependence(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
 
-	// Create resultstore.MovieResult with pointer fields
 	originalTime := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
 	originalError := "poster download failed"
 	job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{
@@ -590,10 +570,8 @@ func TestBatchJob_PointerFieldIndependence(t *testing.T) {
 		},
 	})
 
-	// Get snapshot
 	snapshot := job.GetStatus()
 
-	// Verify initial values in snapshot
 	assert.NotNil(t, snapshot.Results["file1.mp4"])
 	assert.NotNil(t, snapshot.Results["file1.mp4"].EndedAt)
 	assert.NotNil(t, snapshot.Results["file1.mp4"].PosterError)
@@ -606,7 +584,6 @@ func TestBatchJob_PointerFieldIndependence(t *testing.T) {
 	snapshot.Results["file1.mp4"].EndedAt = &newTime
 	snapshot.Results["file1.mp4"].PosterError = &newError
 
-	// Get fresh snapshot to verify original is unchanged
 	freshSnapshot := job.GetStatus()
 	assert.NotNil(t, freshSnapshot.Results["file1.mp4"])
 	assert.NotNil(t, freshSnapshot.Results["file1.mp4"].EndedAt)
@@ -616,7 +593,6 @@ func TestBatchJob_PointerFieldIndependence(t *testing.T) {
 	assert.Equal(t, originalTime, *freshSnapshot.Results["file1.mp4"].EndedAt, "EndedAt should not be affected by snapshot modification")
 	assert.Equal(t, originalError, *freshSnapshot.Results["file1.mp4"].PosterError, "PosterError should not be affected by snapshot modification")
 
-	// Verify modified snapshot has new values
 	assert.Equal(t, newTime, *snapshot.Results["file1.mp4"].EndedAt)
 	assert.Equal(t, newError, *snapshot.Results["file1.mp4"].PosterError)
 }
@@ -664,7 +640,6 @@ func TestBatchJob_AtomicUpdateFileResult(t *testing.T) {
 
 		// Atomic update function
 		err := job.results.AtomicUpdateFileResult("file1.mp4", func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
-			// Create updated result
 			updated := *current
 			updated.FileMatchInfo.MovieID = "IPX-200"
 			updated.Status = models.JobStatusCompleted
@@ -729,7 +704,6 @@ func TestBatchJob_SetCancelFunc(t *testing.T) {
 		// Set cancel function
 		job.lifecycle.CancelFunc = cancelFunc
 
-		// Trigger cancellation
 		job.lifecycle.Cancel()
 
 		// Verify cancel function was called
@@ -805,7 +779,6 @@ func TestBatchJob_ExcludeFile(t *testing.T) {
 		// Exclude file
 		excludeFile(job, "file1.mp4")
 
-		// Verify exclusion
 		assert.True(t, job.snap().Excluded["file1.mp4"])
 		assert.False(t, job.snap().Excluded["file2.mkv"])
 		assert.False(t, job.snap().Excluded["file3.avi"])
@@ -820,7 +793,6 @@ func TestBatchJob_ExcludeFile(t *testing.T) {
 		excludeFile(job, "file1.mp4")
 		excludeFile(job, "file3.avi")
 
-		// Verify exclusions
 		assert.True(t, job.snap().Excluded["file1.mp4"])
 		assert.False(t, job.snap().Excluded["file2.mkv"])
 		assert.True(t, job.snap().Excluded["file3.avi"])
@@ -1077,9 +1049,7 @@ func TestJobStore_PersistToDatabase_AtomicSnapshot(t *testing.T) {
 			results: resultstore.NewFromSnapshot(5, []string{"f1.mp4", "f2.mp4", "f3.mp4", "f4.mp4", "f5.mp4"}, make(map[string]*resultstore.MovieResult), nil, make(map[string]models.FileMatchInfo), make(map[string]bool), 3, 0, 60.0),
 		}
 		job.controller = newJobController(job)
-		// use consolidated attachLifecycleCallback
 		job.attachLifecycleCallback()
-		// Populate 3 completed + 2 pending results
 		for i := 1; i <= 3; i++ {
 			key := fmt.Sprintf("f%d.mp4", i)
 			job.results.ReplaceResultRaw(key, &resultstore.MovieResult{

@@ -18,8 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- CanHandleURL ---
-
 func TestMiss2_CanHandleURL(t *testing.T) {
 	s := newCaribHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	assert.True(t, s.CanHandleURL("https://www.caribbeancom.com/moviepages/012425-001/"))
@@ -27,16 +25,12 @@ func TestMiss2_CanHandleURL(t *testing.T) {
 	assert.False(t, s.CanHandleURL("://bad-url"))
 }
 
-// --- ScrapeURL: unhandled URL ---
-
 func TestMiss2_ScrapeURL_UnhandledURL(t *testing.T) {
 	s := newCaribHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	_, err := s.ScrapeURL(context.Background(), "https://example.com/test")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not handled")
 }
-
-// --- ScrapeURL: 404 ---
 
 func TestMiss2_ScrapeURL_Status404(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -52,8 +46,6 @@ func TestMiss2_ScrapeURL_Status404(t *testing.T) {
 	assert.Equal(t, models.ScraperErrorKindNotFound, scraperErr.Kind)
 }
 
-// --- ScrapeURL: 429 ---
-
 func TestMiss2_ScrapeURL_Status429(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -67,8 +59,6 @@ func TestMiss2_ScrapeURL_Status429(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, http.StatusTooManyRequests, scraperErr.StatusCode)
 }
-
-// --- ScrapeURL: 403 ---
 
 func TestMiss2_ScrapeURL_Status403(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -84,8 +74,6 @@ func TestMiss2_ScrapeURL_Status403(t *testing.T) {
 	assert.Contains(t, scraperErr.Message, "access blocked")
 }
 
-// --- Search: cancelled context ---
-
 func TestMiss2_Search_CancelledContext(t *testing.T) {
 	s := newCaribHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -94,8 +82,6 @@ func TestMiss2_Search_CancelledContext(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- fetchPageCtx: cancelled context ---
-
 func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s := newCaribHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -103,8 +89,6 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	_, _, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, "https://www.caribbeancom.com/moviepages/012425-001/", "Caribbeancom", true)
 	require.Error(t, err)
 }
-
-// --- fetchPageCtx: network error ---
 
 func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	client := resty.New()
@@ -127,8 +111,6 @@ func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- normalizeMovieID ---
-
 func TestMiss2_NormalizeMovieID(t *testing.T) {
 	// With hyphen stays
 	result := normalizeMovieID("012425-001")
@@ -137,8 +119,6 @@ func TestMiss2_NormalizeMovieID(t *testing.T) {
 	result2 := normalizeMovieID("012425001")
 	assert.NotEmpty(t, result2)
 }
-
-// --- parseReleaseDateFromID ---
 
 func TestMiss2_ParseReleaseDateFromID(t *testing.T) {
 	dt := parseReleaseDateFromID("012425-001")
@@ -150,16 +130,12 @@ func TestMiss2_ParseReleaseDateFromID(t *testing.T) {
 // --- decodeBody ---
 // (tested indirectly through fetchPageCtx)
 
-// --- extractCoverURL: various selectors ---
-
 func TestMiss2_ExtractCoverURL_OgImage(t *testing.T) {
 	html := `<html><head><meta property="og:image" content="https://www.caribbeancom.com/moviepages/012425-001/images/l_l.jpg"/></head><body></body></html>`
 	doc := docFromHTMLCarib(t, html)
 	url := extractCoverURL(doc, html, "https://www.caribbeancom.com/moviepages/012425-001/", "012425-001")
 	assert.Contains(t, url, "012425-001")
 }
-
-// --- applyLanguage ---
 
 func TestMiss2_ApplyLanguage(t *testing.T) {
 	s := &scraper{language: "en"}
@@ -168,8 +144,6 @@ func TestMiss2_ApplyLanguage(t *testing.T) {
 	s2 := &scraper{language: "ja"}
 	assert.Equal(t, "ja", s2.language)
 }
-
-// --- ResolveSearchQuery ---
 
 func TestMiss2_ResolveSearchQuery(t *testing.T) {
 	s := newCaribHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
@@ -188,8 +162,6 @@ func docFromHTMLCarib(t *testing.T, html string) *goquery.Document {
 	return doc
 }
 
-// --- ScrapeURL: success with detail page ---
-
 func TestMiss2_ScrapeURL_Success(t *testing.T) {
 	detailHTML := buildCaribDetailHTML("012425-001", "Test Movie", "A test movie", "2024/01/15", "60", []string{"Genre1"}, []string{"Actress1"})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -204,8 +176,6 @@ func TestMiss2_ScrapeURL_Success(t *testing.T) {
 	assert.Equal(t, "caribbeancom", result.Source)
 }
 
-// --- extractSpecValue: various spec types ---
-
 func TestMiss2_ExtractSpecValue(t *testing.T) {
 	html := `<html><body>
 		<ul class="movie-spec">
@@ -218,8 +188,6 @@ func TestMiss2_ExtractSpecValue(t *testing.T) {
 	assert.Equal(t, "2024/01/15", extractSpecValue(doc, []string{"配信日"}))
 	assert.Equal(t, "60 分", extractSpecValue(doc, []string{"再生時間"}))
 }
-
-// --- extractScreenshots: gallery items ---
 
 func TestMiss2_ExtractScreenshots_Gallery(t *testing.T) {
 	html := `<html><body>
@@ -242,8 +210,6 @@ func TestMiss2_ExtractScreenshots_NonSampleExcluded(t *testing.T) {
 	assert.Empty(t, urls)
 }
 
-// --- extractCoverURL: movie ID fallback ---
-
 func TestMiss2_ExtractCoverURL_MovieIDFallback(t *testing.T) {
 	html := `<html><body><p>No og:image</p></body></html>`
 	doc := docFromHTMLCarib(t, html)
@@ -252,8 +218,6 @@ func TestMiss2_ExtractCoverURL_MovieIDFallback(t *testing.T) {
 	assert.Contains(t, url, "l_l.jpg")
 }
 
-// --- extractCoverURL: empty when no data ---
-
 func TestMiss2_ExtractCoverURL_Empty(t *testing.T) {
 	html := `<html><body><p>Nothing</p></body></html>`
 	doc := docFromHTMLCarib(t, html)
@@ -261,23 +225,17 @@ func TestMiss2_ExtractCoverURL_Empty(t *testing.T) {
 	assert.Equal(t, "", url)
 }
 
-// --- applyLanguage: ja ---
-
 func TestMiss2_ApplyLanguage_JA(t *testing.T) {
 	s := &scraper{language: "ja"}
 	result := s.applyLanguage("https://www.caribbeancom.com/moviepages/012425-001/")
 	assert.Contains(t, result, "caribbeancom.com")
 }
 
-// --- applyLanguage: en ---
-
 func TestMiss2_ApplyLanguage_EN(t *testing.T) {
 	s := &scraper{language: "en"}
 	result := s.applyLanguage("https://www.caribbeancom.com/moviepages/012425-001/")
 	assert.Contains(t, result, "en.caribbeancom.com")
 }
-
-// --- Search: success ---
 
 func TestMiss2_Search_Success(t *testing.T) {
 	detailHTML := buildCaribDetailHTML("012425-001", "Test Movie", "A test movie", "2024/01/15", "60", []string{"Genre1"}, []string{"Actress1"})

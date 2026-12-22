@@ -17,8 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- ScrapeURL: success with full JSON response ---
-
 func TestScrapeURL_Miss2_SuccessFullJSON(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -65,8 +63,6 @@ func TestScrapeURL_Miss2_SuccessFullJSON(t *testing.T) {
 	assert.Equal(t, "2021-06-15", result.ReleaseDate.Format("2006-01-02"))
 }
 
-// --- ScrapeURL: success with Japanese language ---
-
 func TestScrapeURL_Miss2_JapaneseLanguage(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -91,8 +87,6 @@ func TestScrapeURL_Miss2_JapaneseLanguage(t *testing.T) {
 	assert.Equal(t, "日本語メーカー", result.Maker)
 }
 
-// --- ScrapeURL: context cancelled ---
-
 func TestScrapeURL_Miss2_CancelledContext(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -107,8 +101,6 @@ func TestScrapeURL_Miss2_CancelledContext(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- Search: dvd_id lookup returns mismatched dvd_id ---
-
 func TestSearch_Miss2_MismatchedDVDID(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -116,7 +108,6 @@ func TestSearch_Miss2_MismatchedDVDID(t *testing.T) {
 
 		if strings.Contains(path, "dvd_id=") {
 			w.WriteHeader(http.StatusOK)
-			// Return a different dvd_id than what was searched
 			_, _ = w.Write([]byte(`{
 				"content_id": "1other00100",
 				"dvd_id": "other100"
@@ -145,8 +136,6 @@ func TestSearch_Miss2_MismatchedDVDID(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 }
-
-// --- Search: dvd_id lookup returns empty dvd_id but matching content_id ---
 
 func TestSearch_Miss2_EmptyDVDIDMatchingContentID(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -190,8 +179,6 @@ func TestSearch_Miss2_EmptyDVDIDMatchingContentID(t *testing.T) {
 	assert.Equal(t, "EMT-001", result.ID)
 }
 
-// --- Search: html response on dvd_id lookup ---
-
 func TestSearch_Miss2_HTMLOnDVDLookup(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
@@ -227,8 +214,6 @@ func TestSearch_Miss2_HTMLOnDVDLookup(t *testing.T) {
 	assert.Equal(t, "HTML Fallback", result.Title)
 }
 
-// --- Search: context cancelled ---
-
 func TestSearch_Miss2_CancelledContext(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -243,8 +228,6 @@ func TestSearch_Miss2_CancelledContext(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- validateScraperSettings tests ---
-
 func TestValidateScraperSettings_Miss2_InvalidLanguage(t *testing.T) {
 	err := validateScraperSettings(&models.ScraperSettings{Enabled: true, Language: "fr"})
 	require.Error(t, err)
@@ -256,8 +239,6 @@ func TestValidateScraperSettings_Miss2_ValidLanguage(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// --- contentIDCoreMatch: more edge cases ---
-
 func TestContentIDMatchesExpected_Miss2_EmptyContentID(t *testing.T) {
 	assert.False(t, contentIDCoreMatch("", "ipx535"))
 }
@@ -265,8 +246,6 @@ func TestContentIDMatchesExpected_Miss2_EmptyContentID(t *testing.T) {
 func TestContentIDMatchesExpected_Miss2_ShortIDs(t *testing.T) {
 	assert.False(t, contentIDCoreMatch("ipx", "ipx535"))
 }
-
-// --- generateContentIDVariations edge cases ---
 
 func TestGenerateAlternateContentIDs_Miss2_ShortID(t *testing.T) {
 	// ID that doesn't match the regex
@@ -288,8 +267,6 @@ func TestGenerateAlternateContentIDs_Miss2_ValidID(t *testing.T) {
 	assert.True(t, found, "expected prefixed alternate IDs")
 }
 
-// --- contentIDToID edge cases ---
-
 func TestContentIDToID_Miss2_ShortInput(t *testing.T) {
 	result := contentIDToID("ab")
 	assert.Equal(t, "AB", result)
@@ -299,8 +276,6 @@ func TestContentIDToID_Miss2_WithSuffix(t *testing.T) {
 	result := contentIDToID("118abw00001")
 	assert.Equal(t, "ABW-001", result)
 }
-
-// --- normalizeIDWithoutStripping edge cases ---
 
 func TestNormalizeIDWithoutStripping_Miss2_PreservesPrefix(t *testing.T) {
 	result := normalizeIDWithoutStripping("4sone860")
@@ -312,8 +287,6 @@ func TestNormalizeIDWithoutStripping_Miss2_UnicodeWhitespace(t *testing.T) {
 	assert.Equal(t, "ipx535", result)
 }
 
-// --- normalizeID edge cases ---
-
 func TestNormalizeID_Miss2_StripsDMMToPrefix(t *testing.T) {
 	result := normalizeID("4sone860")
 	assert.Equal(t, "sone860", result)
@@ -323,8 +296,6 @@ func TestNormalizeID_Miss2_NoPrefix(t *testing.T) {
 	result := normalizeID("ipx535")
 	assert.Equal(t, "ipx535", result)
 }
-
-// --- stripDMMPrefix edge cases ---
 
 func TestStripDMMPrefix_Miss2_NoDigits(t *testing.T) {
 	result := stripDMMPrefix("sone860")
@@ -340,8 +311,6 @@ func TestStripDMMPrefix_Miss2_MultipleDigits(t *testing.T) {
 	result := stripDMMPrefix("118abw001")
 	assert.Equal(t, "abw001", result)
 }
-
-// --- ResolveDownloadProxyForHost edge cases ---
 
 func TestResolveDownloadProxyForHost_Miss2_EmptyHost(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
@@ -369,14 +338,10 @@ func TestResolveDownloadProxyForHost_Miss2_UnknownHost(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// --- Close returns nil ---
-
 func TestClose_Miss2(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
 	assert.NoError(t, s.Close())
 }
-
-// --- doRequestWithRetryCtx: success on first try ---
 
 func TestDoRequestWithRetryCtx_Miss2_SuccessFirstTry(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -402,8 +367,6 @@ func TestDoRequestWithRetryCtx_Miss2_SuccessFirstTry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode())
 }
-
-// --- doRequestWithRetryCtx: request error (no retry) ---
 
 func TestDoRequestWithRetryCtx_Miss2_RequestError(t *testing.T) {
 	s := &scraper{
@@ -485,8 +448,6 @@ func TestParseResponse_Miss2_ActressSingleName(t *testing.T) {
 	assert.Empty(t, result.Actresses[0].LastName)
 }
 
-// --- parseResponse: actress with relative image_url ---
-
 func TestParseResponse_Miss2_ActressRelativeImageURL(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
 
@@ -513,8 +474,6 @@ func TestParseResponse_Miss2_ActressRelativeImageURL(t *testing.T) {
 	require.Len(t, result.Actresses, 1)
 	assert.Contains(t, result.Actresses[0].ThumbURL, "pics.dmm.co.jp")
 }
-
-// --- parseResponse: legacy cover image (large only, no large2) ---
 
 func TestParseResponse_Miss2_LegacyCoverLarge(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
@@ -548,8 +507,6 @@ func TestParseResponse_Miss2_LegacyCoverLarge(t *testing.T) {
 	assert.Contains(t, result.CoverURL, "lc00001pl.jpg")
 }
 
-// --- parseResponse: legacy trailer (low quality only) ---
-
 func TestParseResponse_Miss2_LegacyTrailerLow(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
 
@@ -574,8 +531,6 @@ func TestParseResponse_Miss2_LegacyTrailerLow(t *testing.T) {
 	assert.Equal(t, "https://example.com/trailer_low.mp4", result.TrailerURL)
 }
 
-// --- parseResponse: series fallback to nested and flat fields ---
-
 func TestParseResponse_Miss2_SeriesFallback(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
 
@@ -598,8 +553,6 @@ func TestParseResponse_Miss2_SeriesFallback(t *testing.T) {
 	assert.Equal(t, "Nested Series", result.Series)
 }
 
-// --- parseResponse: no cover image ---
-
 func TestParseResponse_Miss2_NoCoverImage(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
 
@@ -618,16 +571,12 @@ func TestParseResponse_Miss2_NoCoverImage(t *testing.T) {
 	assert.Empty(t, result.CoverURL)
 }
 
-// --- ExtractIDFromURL: combined parameter ---
-
 func TestExtractIDFromURL_Miss2_CombinedParam(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
 	id, err := s.ExtractIDFromURL("https://r18.dev/videos/vod/movies/detail/-/combined=ipx00535")
 	require.NoError(t, err)
 	assert.Equal(t, "ipx00535", id)
 }
-
-// --- getURLCtx: normalizes ID ---
 
 func TestGetURLCtx_Miss2_NormalizesID(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
@@ -636,8 +585,6 @@ func TestGetURLCtx_Miss2_NormalizesID(t *testing.T) {
 	assert.Contains(t, url, "ipx535")
 }
 
-// --- getURLCtx: handles whitespace in ID ---
-
 func TestGetURLCtx_Miss2_WhitespaceInID(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
 	url, err := s.GetURL(context.Background(), "IPX\u00a0-535") // non-breaking space
@@ -645,16 +592,12 @@ func TestGetURLCtx_Miss2_WhitespaceInID(t *testing.T) {
 	assert.Contains(t, url, "ipx535")
 }
 
-// --- selectLocalizedString edge cases ---
-
 func TestSelectLocalizedString_Miss2(t *testing.T) {
 	assert.Equal(t, "English", selectLocalizedString("en", "English", "日本語"))
 	assert.Equal(t, "日本語", selectLocalizedString("ja", "English", "日本語"))
 	assert.Equal(t, "日本語", selectLocalizedString("en", "", "日本語"))         // fallback to Japanese when English empty
 	assert.Equal(t, "English", selectLocalizedString("ja", "English", "")) // fallback to English when Japanese empty
 }
-
-// --- getPreferredString edge cases ---
 
 func TestGetPreferredString_Miss2(t *testing.T) {
 	assert.Equal(t, "preferred", getPreferredString("preferred", "fallback"))

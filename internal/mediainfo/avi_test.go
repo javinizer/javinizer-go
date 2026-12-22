@@ -124,7 +124,6 @@ func TestAVIProber_Probe_NotAVI(t *testing.T) {
 	tmpDir := t.TempDir()
 	notAVIPath := filepath.Join(tmpDir, "notavi.avi")
 
-	// Create file with RIFF but not AVI
 	err := os.WriteFile(notAVIPath, []byte("RIFF\x00\x00\x00\x00WAVE"), 0644)
 	require.NoError(t, err)
 
@@ -249,7 +248,6 @@ func TestParseHdrlList(t *testing.T) {
 	f, err := os.Create(testPath)
 	require.NoError(t, err)
 
-	// Write a valid hdrl list with avih chunk
 	writeAVILISTHeader(t, f, "hdrl", 80)
 	writeAVIHdrChunk(t, f, 33333, 1000000, 300, 2, 1920, 1080)
 
@@ -309,7 +307,6 @@ func TestParseStrlList(t *testing.T) {
 	f, err := os.Create(testPath)
 	require.NoError(t, err)
 
-	// Write a valid strl list with strh and strf chunks
 	writeAVILISTHeader(t, f, "strl", 110)
 	writeAVIVideoStream(t, f, "XVID", "XVID", 1, 30, 300, 1920, 1080)
 
@@ -340,7 +337,6 @@ func TestParseStrlList_Audio(t *testing.T) {
 	f, err := os.Create(testPath)
 	require.NoError(t, err)
 
-	// Write an audio strl list
 	writeAVILISTHeader(t, f, "strl", 70)
 	writeAVIAudioStream(t, f, 1, 44100, 441000, 0x0055, 2, 44100, 176400, 4, 16, true)
 
@@ -400,7 +396,6 @@ func TestParseStrlList_NegativeHeight(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := createTestAVIWithNegativeHeight(t, tmpDir)
 
-	// Verify the file was created
 	_, err := os.Stat(aviPath)
 	require.NoError(t, err)
 }

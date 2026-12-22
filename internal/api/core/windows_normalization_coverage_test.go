@@ -21,10 +21,6 @@ func setWindowsOSForTest(t *testing.T) {
 	t.Cleanup(func() { currentOS = orig })
 }
 
-// ---------------------------------------------------------------------------
-// isReservedDeviceName - comprehensive branch coverage via simulated Windows
-// ---------------------------------------------------------------------------
-
 func TestIsReservedDeviceName_SimWin_BasicReserved(t *testing.T) {
 	setWindowsOSForTest(t)
 	reservedBasic := []string{"CON", "PRN", "AUX", "NUL"}
@@ -117,10 +113,6 @@ func TestIsReservedDeviceName_SimWin_DriveLetterEdgeCases(t *testing.T) {
 	// Drive letter with extension after reserved name
 	assert.True(t, isReservedDeviceName("C:CON.txt"))
 }
-
-// ---------------------------------------------------------------------------
-// stripTrailingChars - comprehensive branch coverage via simulated Windows
-// ---------------------------------------------------------------------------
 
 func TestStripTrailingChars_SimWin_BasicStripping(t *testing.T) {
 	setWindowsOSForTest(t)
@@ -362,10 +354,6 @@ func TestNormalizeWindowsPath_SimWin_UNCPrefixPrecedence(t *testing.T) {
 	assert.Equal(t, "\\\\server\\share", normalizeWindowsPath("\\??\\UNC\\server\\share"))
 }
 
-// ---------------------------------------------------------------------------
-// normalizeUNCPath - comprehensive branch coverage via simulated Windows
-// ---------------------------------------------------------------------------
-
 func TestNormalizeUNCPath_SimWin_NonUNCPath(t *testing.T) {
 	setWindowsOSForTest(t)
 	result, err := normalizeUNCPath("C:\\Videos", true, nil)
@@ -451,10 +439,6 @@ func TestNormalizeUNCPath_SimWin_StandardPathAllowed(t *testing.T) {
 	assert.Equal(t, "\\\\server\\share", result)
 }
 
-// ---------------------------------------------------------------------------
-// normalizePathForPlatform - comprehensive branch coverage via simulated Windows
-// ---------------------------------------------------------------------------
-
 func TestNormalizePathForPlatform_SimWin_Windows(t *testing.T) {
 	setWindowsOSForTest(t)
 	// stripTrailingChars uses string(filepath.Separator) which is "/" on macOS
@@ -469,10 +453,6 @@ func TestNormalizePathForPlatform_SimWin_ExtendedPrefix(t *testing.T) {
 	// normalizeWindowsPath strips the prefix, stripTrailingChars is no-op on clean paths
 	assert.Equal(t, "C:\\Windows", normalizePathForPlatform("\\\\?\\C:\\Windows"))
 }
-
-// ---------------------------------------------------------------------------
-// ValidateAndOpenPath - additional branch coverage
-// ---------------------------------------------------------------------------
 
 func TestValidateAndOpenPath_SimWin_SuccessPath(t *testing.T) {
 	setWindowsOSForTest(t)
@@ -521,10 +501,6 @@ func TestValidateAndOpenPath_SimWin_Subdirectory(t *testing.T) {
 	assert.True(t, filepath.IsAbs(path))
 	assert.Contains(t, path, "subdir")
 }
-
-// ---------------------------------------------------------------------------
-// Integration: currentOS variable affects end-to-end path validation
-// ---------------------------------------------------------------------------
 
 func TestPathValidation_SimWin_ReservedNameViaPathValidator(t *testing.T) {
 	setWindowsOSForTest(t)

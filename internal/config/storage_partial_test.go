@@ -14,8 +14,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// --- configToYAMLDocument: Unmarshal error (line 145) ---
-
 func TestConfigToYAMLDocument_UnmarshalError_Partial(t *testing.T) {
 	// Create a config that would produce valid Marshal but test the error path
 	// by mocking yaml.Unmarshal failure indirectly. Since we can't easily force
@@ -50,8 +48,6 @@ func TestConfigToYAMLDocument_InvalidDocumentNode_Partial(t *testing.T) {
 	assert.Equal(t, yaml.DocumentNode, doc.Kind)
 }
 
-// --- encodeYAMLDocument: Close error (line 175) ---
-
 func TestEncodeYAMLDocument_CloseError_Partial(t *testing.T) {
 	// Normal path: encodeYAMLDocument should succeed with a valid document
 	doc, err := configToYAMLDocument(DefaultConfig(nil, nil))
@@ -60,8 +56,6 @@ func TestEncodeYAMLDocument_CloseError_Partial(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, len(data) > 0)
 }
-
-// --- parseConfigLockMetadata: empty part (line 205) ---
 
 func TestParseConfigLockMetadata_EmptyParts_Partial(t *testing.T) {
 	// Test with extra separators that produce empty parts
@@ -74,8 +68,6 @@ func TestParseConfigLockMetadata_EmptyParts_Partial(t *testing.T) {
 	_, _, ok = parseConfigLockMetadata("   ")
 	assert.False(t, ok)
 }
-
-// --- isProcessAlive: FindProcess error / Signal error (lines 241) ---
 
 func TestIsProcessAlive_InvalidPID_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -102,8 +94,6 @@ func TestIsProcessAlive_CurrentProcess_Partial(t *testing.T) {
 	// Current process should be alive
 	assert.True(t, isProcessAlive(os.Getpid()))
 }
-
-// --- shouldReapConfigLock: Windows path (line 266) ---
 
 func TestShouldReapConfigLock_CorruptLockStale_Partial(t *testing.T) {
 	// Corrupt lock (no parseable metadata) should be reaped if stale by mtime
@@ -142,8 +132,6 @@ func TestShouldReapConfigLock_ValidLockFresh_Partial(t *testing.T) {
 	assert.False(t, result)
 }
 
-// --- acquireConfigFileLock: error paths (lines 283, 288, 293, 314, 322, 326) ---
-
 func TestAcquireConfigFileLock_WriteError_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file permission tests unreliable on windows")
@@ -162,7 +150,6 @@ func TestAcquireConfigFileLock_WriteError_Partial(t *testing.T) {
 	// Make the lock file read-only so writing fails
 	require.NoError(t, os.Chmod(lockPath, 0o444))
 
-	// Clean up
 	t.Cleanup(func() { _ = os.Chmod(lockPath, 0o600) })
 
 	// This should fail because the lock file already exists (os.IsExist path)
@@ -207,7 +194,6 @@ func TestAcquireConfigFileLock_StaleLockReaped_Partial(t *testing.T) {
 	staleContent := fmt.Sprintf("pid=999999999,time=%d", staleTime)
 	require.NoError(t, os.WriteFile(lockPath, []byte(staleContent), 0600))
 
-	// Set the mtime to be old too
 	staleModTime := time.Now().Add(-3 * time.Minute)
 	require.NoError(t, os.Chtimes(lockPath, staleModTime, staleModTime))
 
@@ -236,8 +222,6 @@ func TestAcquireConfigFileLock_NonExistErr_Partial(t *testing.T) {
 	assert.False(t, os.IsExist(err))
 }
 
-// --- syncDir: Sync error (line 345) ---
-
 func TestSyncDir_NonExistentDir_Partial(t *testing.T) {
 	err := syncDir("/nonexistent/directory/that/does/not/exist")
 	require.Error(t, err)
@@ -253,8 +237,6 @@ func TestSyncDir_Success_Partial(t *testing.T) {
 		assert.NoError(t, err)
 	}
 }
-
-// --- atomicReplaceFile: error paths (lines 365, 370, 374, 378, 382, 391) ---
 
 func TestAtomicReplaceFile_Success_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -272,7 +254,6 @@ func TestAtomicReplaceFile_OverwriteExisting_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	targetPath := filepath.Join(tmpDir, "testfile.yaml")
 
-	// Create existing file
 	require.NoError(t, os.WriteFile(targetPath, []byte("old content"), 0644))
 
 	err := defaultStorage().atomicReplace(targetPath, []byte("new content"))
@@ -298,8 +279,6 @@ func TestAtomicReplaceFile_WriteToReadOnlyDir_Partial(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- replaceFile: stat error, backup, rollback (lines 404, 414) ---
-
 func TestReplaceFile_MissingSource_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("testing non-windows code path")
@@ -324,7 +303,6 @@ func TestReplaceFile_PreservesDestination_Partial(t *testing.T) {
 	path := filepath.Join(tmpDir, "target.yaml")
 	tmpPath := filepath.Join(tmpDir, "tmp.yaml")
 
-	// Create the target file
 	require.NoError(t, os.WriteFile(path, []byte("original"), 0644))
 	// Do NOT create tmp file - this will cause Rename(tmpPath, path) to fail
 	// without disturbing the existing destination
@@ -347,7 +325,6 @@ func TestReplaceFile_Success_Partial(t *testing.T) {
 	path := filepath.Join(tmpDir, "target.yaml")
 	tmpPath := filepath.Join(tmpDir, "tmp.yaml")
 
-	// Create both files
 	require.NoError(t, os.WriteFile(path, []byte("original"), 0644))
 	require.NoError(t, os.WriteFile(tmpPath, []byte("replacement"), 0644))
 
@@ -358,8 +335,6 @@ func TestReplaceFile_Success_Partial(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "replacement", string(data))
 }
-
-// --- Save: error paths (lines 445, 458, 464, 470, 477, 486) ---
 
 func TestSave_ReadErrorNotPermission_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -396,7 +371,6 @@ func TestSave_MalformedExistingYAML_Partial(t *testing.T) {
 	err := Save(cfg, configPath)
 	require.NoError(t, err)
 
-	// Verify the file was written
 	data, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 	assert.True(t, len(data) > 0)
@@ -412,7 +386,6 @@ func TestSave_NoChangesSkipsWrite_Partial(t *testing.T) {
 	err := Save(cfg, configPath)
 	require.NoError(t, err)
 
-	// Get the file mod time before second save
 	info1, err := os.Stat(configPath)
 	require.NoError(t, err)
 
@@ -428,8 +401,6 @@ func TestSave_NoChangesSkipsWrite_Partial(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, info1.ModTime(), info2.ModTime(), "file should not be rewritten when content is identical")
 }
-
-// --- LoadOrCreate: stat error (line 512) ---
 
 func TestLoadOrCreate_StatError_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -447,8 +418,6 @@ func TestLoadOrCreate_StatError_Partial(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- LoadOrCreate: migration save error (line 545) ---
-
 func TestLoadOrCreate_CurrentVersionPrepareChanged_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.yaml")
@@ -462,8 +431,6 @@ func TestLoadOrCreate_CurrentVersionPrepareChanged_Partial(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, loaded)
 }
-
-// --- applyInitDefaultsFromEnv (lines 587, 597) ---
 
 func TestApplyInitDefaultsFromEnv_HostEnv_Partial(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "0.0.0.0")
@@ -502,8 +469,6 @@ func TestApplyInitDefaultsFromEnv_NilConfig_Partial(t *testing.T) {
 	assert.False(t, result)
 }
 
-// --- releaseConfigFileLock: token mismatch / read error ---
-
 func TestReleaseConfigFileLock_TokenMismatch_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	lockPath := filepath.Join(tmpDir, "test.lock")
@@ -536,8 +501,6 @@ func TestReleaseConfigFileLock_Success_Partial(t *testing.T) {
 	_, err := os.Stat(lockPath)
 	assert.True(t, os.IsNotExist(err), "lock file should be removed when tokens match")
 }
-
-// --- parseConfigLockMetadata: additional edge cases ---
 
 func TestParseConfigLockMetadata_InvalidPID_Partial(t *testing.T) {
 	_, _, ok := parseConfigLockMetadata("pid=notanumber,time=123")
@@ -590,8 +553,6 @@ func TestShouldReapConfigLock_WindowsOtherPID_Partial(t *testing.T) {
 	assert.True(t, result)
 }
 
-// --- acquireConfigFileLock: readErr is IsNotExist (line 322) ---
-
 func TestAcquireConfigFileLock_ReadErrIsNotExist_Partial(t *testing.T) {
 	// This tests the case where reading the lock file fails with IsNotExist
 	// This happens when another process removes the lock between our OpenFile failure and ReadFile
@@ -603,8 +564,6 @@ func TestAcquireConfigFileLock_ReadErrIsNotExist_Partial(t *testing.T) {
 	require.NoError(t, err)
 	unlock()
 }
-
-// --- acquireConfigFileLock: timeout (line 326 stat check + deadline) ---
 
 func TestAcquireConfigFileLock_ExistingLockNotStale_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -628,8 +587,6 @@ func TestAcquireConfigFileLock_ExistingLockNotStale_Partial(t *testing.T) {
 	assert.False(t, shouldReapConfigLock([]byte(freshContent), lockInfo.ModTime(), now))
 }
 
-// --- Load: read error that is NOT IsNotExist ---
-
 func TestLoad_ReadErrorNotNotExist_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file permission tests unreliable on windows")
@@ -645,8 +602,6 @@ func TestLoad_ReadErrorNotNotExist_Partial(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to read config file")
 }
 
-// --- Save: existing file with readErr that is NOT IsNotExist (line 470, 477) ---
-
 func TestSave_ExistingFileReadError_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file permission tests unreliable on windows")
@@ -655,7 +610,6 @@ func TestSave_ExistingFileReadError_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.yaml")
 
-	// Save a valid config first
 	cfg := DefaultConfig(nil, nil)
 	require.NoError(t, Save(cfg, configPath))
 
@@ -668,8 +622,6 @@ func TestSave_ExistingFileReadError_Partial(t *testing.T) {
 	// May succeed or fail depending on OS; test the branch coverage
 	_ = err
 }
-
-// --- mergeYAMLNode: DocumentNode with empty dst content ---
 
 func TestMergeYAMLNode_DocumentEmptyDstContent_Partial(t *testing.T) {
 	// Test the case where dst is a DocumentNode with empty Content
@@ -685,8 +637,6 @@ func TestMergeYAMLNode_DocumentEmptyDstContent_Partial(t *testing.T) {
 	assert.True(t, len(dstDoc.Content) > 0)
 }
 
-// --- mergeYAMLNode: DocumentNode with empty src content ---
-
 func TestMergeYAMLNode_DocumentEmptySrcContent_Partial(t *testing.T) {
 	var dstDoc yaml.Node
 	require.NoError(t, yaml.Unmarshal([]byte("key: value"), &dstDoc))
@@ -700,8 +650,6 @@ func TestMergeYAMLNode_DocumentEmptySrcContent_Partial(t *testing.T) {
 	assert.Equal(t, yaml.DocumentNode, dstDoc.Kind)
 }
 
-// --- atomicReplaceFile: syncDir error ---
-
 func TestAtomicReplaceFile_SyncDirError_Partial(t *testing.T) {
 	// syncDir on a normal directory should succeed, so this is hard to force.
 	// Just verify the normal path works end-to-end.
@@ -712,18 +660,13 @@ func TestAtomicReplaceFile_SyncDirError_Partial(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- encodeYAMLDocument: Close error ---
-
 func TestEncodeYAMLDocument_CloseErr_Partial(t *testing.T) {
-	// Create a document that will encode successfully
 	doc, err := configToYAMLDocument(DefaultConfig(nil, nil))
 	require.NoError(t, err)
 	data, err := encodeYAMLDocument(doc)
 	require.NoError(t, err)
 	assert.True(t, len(data) > 0)
 }
-
-// --- cloneYAMLNode: nil node ---
 
 func TestCloneYAMLNode_Nil_Partial(t *testing.T) {
 	result := cloneYAMLNode(nil)
@@ -751,8 +694,6 @@ func TestFindMappingValueIndex_KeyNotFound_Partial(t *testing.T) {
 	assert.Equal(t, -1, idx)
 }
 
-// --- applyNodeMetadataPreservingComments ---
-
 func TestApplyNodeMetadataPreservingComments_Partial(t *testing.T) {
 	dst := &yaml.Node{HeadComment: "dst_head", LineComment: "dst_line", FootComment: "dst_foot", Style: yaml.DoubleQuotedStyle}
 	src := &yaml.Node{} // all empty
@@ -763,8 +704,6 @@ func TestApplyNodeMetadataPreservingComments_Partial(t *testing.T) {
 	assert.Equal(t, "dst_foot", src.FootComment)
 	assert.Equal(t, yaml.DoubleQuotedStyle, src.Style)
 }
-
-// --- LoadOrCreate: save migrated config error (line 561) ---
 
 func TestLoadOrCreate_SaveMigratedConfigError_Partial(t *testing.T) {
 	// This path is very hard to trigger because migration requires a config_version < CurrentConfigVersion
@@ -780,8 +719,6 @@ func TestLoadOrCreate_SaveMigratedConfigError_Partial(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, loaded)
 }
-
-// --- acquireConfigFileLock: Stat shows lock still exists (line 326) ---
 
 func TestAcquireConfigFileLock_StatShowsLockExists_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -804,8 +741,6 @@ func TestAcquireConfigFileLock_StatShowsLockExists_Partial(t *testing.T) {
 	assert.False(t, shouldReapConfigLock([]byte(freshContent), lockInfo.ModTime(), time.Now()))
 }
 
-// --- atomicReplaceFile: cleanup on error ---
-
 func TestAtomicReplaceFile_CleanupOnError_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file permission tests unreliable on windows")
@@ -827,8 +762,6 @@ func TestAtomicReplaceFile_CleanupOnError_Partial(t *testing.T) {
 	}
 }
 
-// --- isProcessAlive: EPERM case ---
-
 func TestIsProcessAlive_EPERM_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("isProcessAlive uses syscall.Signal(0) which is not supported on Windows")
@@ -838,8 +771,6 @@ func TestIsProcessAlive_EPERM_Partial(t *testing.T) {
 	assert.True(t, isProcessAlive(os.Getpid()))
 	assert.False(t, isProcessAlive(999999999))
 }
-
-// --- loadConfig error: yaml unmarshal error ---
 
 func TestDecodeConfig_InvalidYAML_Partial(t *testing.T) {
 	_, err := decodeConfig([]byte(":\n  - invalid: ["))
@@ -896,8 +827,6 @@ func TestAcquireConfigFileLock_LockFileWriteError_Partial(t *testing.T) {
 	require.NoError(t, err)
 	unlock()
 }
-
-// --- loadOrCreate: existing config that needs migration save fails ---
 
 func TestLoadOrCreate_MigrationSaveFails_Partial(t *testing.T) {
 	// This is hard to test directly because migration changes the config

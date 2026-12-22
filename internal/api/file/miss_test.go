@@ -18,8 +18,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 )
 
-// --- RegisterRoutes: verifies route registration ---
-
 func TestRegisterRoutes_Miss_RouteRegistration(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDepsFromConfig(cfg)
@@ -29,11 +27,9 @@ func TestRegisterRoutes_Miss_RouteRegistration(t *testing.T) {
 
 	RegisterRoutes(protected, testkit.GetTestRuntime(deps))
 
-	// Verify routes are registered by making requests to each
 	routes := router.Routes()
 	assert.True(t, len(routes) >= 4, "expected at least 4 routes, got %d", len(routes))
 
-	// Check route paths exist
 	foundPaths := make(map[string]bool)
 	for _, route := range routes {
 		foundPaths[route.Path] = true
@@ -43,8 +39,6 @@ func TestRegisterRoutes_Miss_RouteRegistration(t *testing.T) {
 	assert.True(t, foundPaths["/api/v1/browse"], "expected /api/v1/browse route")
 	assert.True(t, foundPaths["/api/v1/browse/autocomplete"], "expected /api/v1/browse/autocomplete route")
 }
-
-// --- scanDirectory: workflow error ---
 
 func TestScanDirectory_Miss_WorkflowError(t *testing.T) {
 	tempDir := t.TempDir()
@@ -76,8 +70,6 @@ func TestScanDirectory_Miss_WorkflowError(t *testing.T) {
 	assert.True(t, w.Code == 200 || w.Code == 500, "expected 200 or 500, got %d", w.Code)
 }
 
-// --- browseDirectory: entry.Info error ---
-
 func TestBrowseDirectory_Miss_EntryInfoError(t *testing.T) {
 	tempDir := t.TempDir()
 	// Create a file (not directory) that might cause issues
@@ -104,8 +96,6 @@ func TestBrowseDirectory_Miss_EntryInfoError(t *testing.T) {
 	assert.NotNil(t, response.Items)
 }
 
-// --- autocompletePath: empty path ---
-
 func TestAutocompletePath_Miss_EmptyPath(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedDirectories = []string{"/"}
@@ -122,8 +112,6 @@ func TestAutocompletePath_Miss_EmptyPath(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- scanDirectory: invalid JSON body ---
-
 func TestScanDirectory_Miss_InvalidJSON(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDepsFromConfig(cfg)
@@ -134,8 +122,6 @@ func TestScanDirectory_Miss_InvalidJSON(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
-
-// --- browseDirectory: invalid JSON body ---
 
 func TestBrowseDirectory_Miss_InvalidJSON(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -148,8 +134,6 @@ func TestBrowseDirectory_Miss_InvalidJSON(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- autocompletePath: invalid JSON body ---
-
 func TestAutocompletePath_Miss_InvalidJSON(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDepsFromConfig(cfg)
@@ -160,8 +144,6 @@ func TestAutocompletePath_Miss_InvalidJSON(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
-
-// --- getCurrentWorkingDirectory: error path ---
 
 func TestGetCurrentWorkingDirectory_Miss_WithAllowedDirs(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -180,15 +162,11 @@ func TestGetCurrentWorkingDirectory_Miss_WithAllowedDirs(t *testing.T) {
 	assert.Equal(t, "/media/videos", response["path"])
 }
 
-// --- resolveAutocompleteBasePath: empty path ---
-
 func TestResolveAutocompleteBasePath_Miss_EmptyPath(t *testing.T) {
 	_, _, err := resolveAutocompleteBasePath("", nil, "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "path is required")
 }
-
-// --- hasTrailingPathSeparator ---
 
 func TestHasTrailingPathSeparator_Miss(t *testing.T) {
 	assert.True(t, hasTrailingPathSeparator("/path/"))

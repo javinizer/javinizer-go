@@ -20,10 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ============================================================================
-// computeRevertPrimaryPaths tests
-// ============================================================================
-
 func TestComputeRevertPrimaryPaths_StandardMove(t *testing.T) {
 	op := &models.BatchFileOperation{
 		OriginalPath:   filepath.FromSlash("/src/ABC-123/ABC-123.mp4"),
@@ -65,10 +61,6 @@ func TestComputeRevertPrimaryPaths_InPlaceRenamedNoOriginalDirPath(t *testing.T)
 	assert.Equal(t, filepath.FromSlash("/src/ABC-123-renamed/ABC-123.mp4"), paths.SourcePath)
 	assert.Equal(t, filepath.FromSlash("/src/ABC-123"), paths.TargetDir)
 }
-
-// ============================================================================
-// cleanupEmptyDirFS tests
-// ============================================================================
 
 func TestCleanupEmptyDirFS_RemovesEmptyDir(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -133,10 +125,6 @@ func TestCleanupEmptyDirFS_EmptyStopAt(t *testing.T) {
 	}
 }
 
-// ============================================================================
-// cleanupEmptyDirDownwardFS tests
-// ============================================================================
-
 func TestCleanupEmptyDirDownwardFS_RemovesEmptyDir(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/out/ABC-123/sub", 0777))
@@ -176,10 +164,6 @@ func TestCleanupEmptyDirDownwardFS_NonExistentDir(t *testing.T) {
 	// Should not panic
 	cleanupEmptyDirDownwardFS(fs, "/nonexistent", "/out")
 }
-
-// ============================================================================
-// cleanupGeneratedFilesFS tests
-// ============================================================================
 
 func TestCleanupGeneratedFilesFS_DeletesFiles(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -331,10 +315,6 @@ func TestCleanupGeneratedFilesFS_LogsRemoveAndMoveBackErrors(t *testing.T) {
 	require.Error(t, err, "rename failure should not create the move-back destination")
 }
 
-// ============================================================================
-// restoreNFOFS tests
-// ============================================================================
-
 func TestRestoreNFOFS_NoSnapshot(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
@@ -360,7 +340,6 @@ func TestRestoreNFOFS_WithNFOPath_SoftFailure(t *testing.T) {
 	assert.Empty(t, warning)
 	assert.Nil(t, result)
 
-	// Verify NFO was written
 	content, err := afero.ReadFile(fs, "/src/ABC-123.nfo")
 	require.NoError(t, err)
 	assert.Equal(t, "<nfo>data</nfo>", string(content))
@@ -467,10 +446,6 @@ func TestRestoreNFOFS_HardFailure_WriteError(t *testing.T) {
 	assert.Equal(t, models.RevertReasonNFORestoreFailed, result.Reason)
 	mockRepo.AssertExpectations(t)
 }
-
-// ============================================================================
-// revertPrimaryFileFS tests
-// ============================================================================
 
 func TestRevertPrimaryFileFS_StandardMove(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -675,10 +650,6 @@ func newRenameErrorFS(base afero.Fs) afero.Fs {
 	}
 }
 
-// ============================================================================
-// summarizeOutcomes tests
-// ============================================================================
-
 func TestSummarizeOutcomes_AllSucceeded(t *testing.T) {
 	outcomes := []RevertFileResult{
 		{Outcome: models.RevertOutcomeReverted},
@@ -710,10 +681,6 @@ func TestSummarizeOutcomes_Empty(t *testing.T) {
 	assert.Equal(t, 0, f)
 }
 
-// ============================================================================
-// collectDestRoots tests
-// ============================================================================
-
 func TestCollectDestRoots(t *testing.T) {
 	ops := []models.BatchFileOperation{
 		{NewPath: filepath.FromSlash("/out/ABC-123/ABC-123.mp4"), InPlaceRenamed: false},
@@ -729,10 +696,6 @@ func TestCollectDestRoots_Empty(t *testing.T) {
 	roots := collectDestRoots(nil)
 	assert.Empty(t, roots)
 }
-
-// ============================================================================
-// RevertBatch tests
-// ============================================================================
 
 func TestRevertBatch_DBError(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -851,10 +814,6 @@ func TestRevertBatch_MixedStatuses(t *testing.T) {
 	mockRepo.AssertExpectations(t)
 }
 
-// ============================================================================
-// RevertScrape tests
-// ============================================================================
-
 func TestRevertScrape_DBError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
@@ -946,10 +905,6 @@ func TestRevertScrape_Success(t *testing.T) {
 	mockRepo.AssertExpectations(t)
 }
 
-// ============================================================================
-// revertOperations tests (via RevertBatch)
-// ============================================================================
-
 func TestRevertOperations_SystemError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
@@ -988,10 +943,6 @@ func TestRevertOperations_SystemError(t *testing.T) {
 	assert.Contains(t, result.Outcomes[0].Error, "db persist failed")
 	mockRepo.AssertExpectations(t)
 }
-
-// ============================================================================
-// guardDoubleRevert tests
-// ============================================================================
 
 func TestGuardDoubleRevert_AlreadyReverted(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -1112,10 +1063,6 @@ func TestGuardDoubleRevert_Ok(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// ============================================================================
-// checkAnchor tests
-// ============================================================================
-
 func TestCheckAnchor_FileExists(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
@@ -1172,10 +1119,6 @@ func TestCheckAnchor_UpdateOperation(t *testing.T) {
 	assert.Nil(t, result)
 	assert.NoError(t, err)
 }
-
-// ============================================================================
-// revertFile tests (full integration)
-// ============================================================================
 
 func TestRevertFile_UpdateOperation(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -1332,10 +1275,6 @@ func TestRevertFile_WithNFOWarning(t *testing.T) {
 	mockRepo.AssertExpectations(t)
 }
 
-// ============================================================================
-// failRevert tests
-// ============================================================================
-
 func TestFailRevert_DBUpdateFails(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	mockRepo.On("UpdateRevertStatus", mock.Anything, uint(900), models.RevertStatusFailed).Return(errors.New("db error"))
@@ -1352,10 +1291,6 @@ func TestFailRevert_DBUpdateFails(t *testing.T) {
 	assert.Equal(t, "test error", result.Error)
 	mockRepo.AssertExpectations(t)
 }
-
-// ============================================================================
-// InPlaceRenamed move with cleanupEmptyDir called
-// ============================================================================
 
 func TestRevertPrimaryFileFS_CallsCleanupDirFn(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -1384,10 +1319,6 @@ func TestRevertPrimaryFileFS_CallsCleanupDirFn(t *testing.T) {
 	assert.Nil(t, result)
 	assert.True(t, cleanupCalled, "cleanupDirFn should be called for standard move")
 }
-
-// ============================================================================
-// InPlaceRenamed with file rename MkdirAll error
-// ============================================================================
 
 func TestRevertPrimaryFileFS_InPlaceRenamed_FileRenameMkdirAllError(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -1425,10 +1356,6 @@ func TestRevertPrimaryFileFS_InPlaceRenamed_FileRenameMkdirAllError(t *testing.T
 	assert.Contains(t, result.Error, "failed to create directory for file rename")
 	mockRepo.AssertExpectations(t)
 }
-
-// ============================================================================
-// InPlaceRenamed with inner file rename error
-// ============================================================================
 
 func TestRevertPrimaryFileFS_InPlaceRenamed_InnerRenameError(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -1468,10 +1395,6 @@ func TestRevertPrimaryFileFS_InPlaceRenamed_InnerRenameError(t *testing.T) {
 	mockRepo.AssertExpectations(t)
 }
 
-// ============================================================================
-// RevertBatch with no processable ops (all unexpected status)
-// ============================================================================
-
 func TestRevertBatch_NoProcessableOps_UnexpectedStatus(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
@@ -1488,10 +1411,6 @@ func TestRevertBatch_NoProcessableOps_UnexpectedStatus(t *testing.T) {
 	assert.Equal(t, ErrNoOperationsFound, err)
 	mockRepo.AssertExpectations(t)
 }
-
-// ============================================================================
-// RevertScrape with already-reverted movie
-// ============================================================================
 
 func TestRevertScrape_MovieAlreadyReverted(t *testing.T) {
 	fs := afero.NewMemMapFs()

@@ -130,8 +130,6 @@ func makeDeps(repo *failingActressRepo) ActressDeps {
 	return ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
 }
 
-// --- createActress ---
-
 func TestCreateActress_MalformedJSON(t *testing.T) {
 	repo := &failingActressRepo{}
 	router := newTestRouter(http.MethodPost, "/actresses", createActress(makeDeps(repo)))
@@ -168,8 +166,6 @@ func TestCreateActress_CreateRepoError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "db write failed")
 }
-
-// --- updateActress ---
 
 func TestUpdateActress_InvalidID(t *testing.T) {
 	repo := &failingActressRepo{}
@@ -224,8 +220,6 @@ func TestUpdateActress_UpdateRepoError(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "update failed")
 }
 
-// --- deleteActress ---
-
 func TestDeleteActress_FindByIDInternalError(t *testing.T) {
 	repo := &failingActressRepo{findByIDErr: errors.New("db error")}
 	router := newTestRouter(http.MethodDelete, "/actresses/:id", deleteActress(makeDeps(repo)))
@@ -245,8 +239,6 @@ func TestDeleteActress_DeleteRepoError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "delete constraint")
 }
-
-// --- listActresses ---
 
 func TestListActresses_CountError(t *testing.T) {
 	repo := &failingActressRepo{countErr: errors.New("count fail")}
@@ -318,8 +310,6 @@ func (r *failingTransRepo) FindByActressIDsAndLanguage(_ context.Context, _ []ui
 	return nil, r.err
 }
 
-// --- searchActresses ---
-
 func TestSearchActresses_RepoError(t *testing.T) {
 	repo := &failingActressRepo{searchErr: errors.New("search fail")}
 	router := newTestRouter(http.MethodGet, "/actresses/search", searchActresses(makeDeps(repo)))
@@ -338,8 +328,6 @@ func TestSearchActresses_EmptyQuery(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
-
-// --- previewActressMerge ---
 
 func TestPreviewActressMerge_InvalidJSON(t *testing.T) {
 	repo := &failingActressRepo{}
@@ -379,8 +367,6 @@ func TestPreviewActressMerge_InternalError(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
-
-// --- mergeActresses ---
 
 func TestMergeActresses_InvalidJSON(t *testing.T) {
 	repo := &failingActressRepo{}

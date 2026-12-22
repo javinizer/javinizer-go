@@ -266,7 +266,6 @@ func TestSearch_NotFound(t *testing.T) {
 func TestStartDownload_ConcurrentGuard(t *testing.T) {
 	h, _ := newTestHandler(t)
 
-	// Simulate an in-progress download.
 	h.mu.Lock()
 	h.running = true
 	h.mu.Unlock()
@@ -295,8 +294,6 @@ func TestStartUpdate_ConcurrentGuard(t *testing.T) {
 
 	require.Equal(t, http.StatusConflict, w.Code)
 }
-
-// --- newDumpHandler + RegisterRoutes coverage ---
 
 func TestNewDumpHandler(t *testing.T) {
 	cfg := &config.Config{}
@@ -338,8 +335,6 @@ func TestRegisterRoutes(t *testing.T) {
 	assert.True(t, pathSet["POST /api/v1/r18dev/dump/update"])
 	assert.True(t, pathSet["GET /api/v1/r18dev/dump/search"])
 }
-
-// --- Download goroutine coverage ---
 
 // gzipped compresses a string into a gzip byte slice.
 func gzipped(body string) []byte {
@@ -465,8 +460,6 @@ func TestStartDownload_DownloadError(t *testing.T) {
 	_ = hub
 }
 
-// --- broadcastProgress coverage ---
-
 func TestBroadcastProgress_NilHub(t *testing.T) {
 	h, _ := newTestHandler(t)
 	// No hub set — broadcastProgress should be a no-op.
@@ -557,8 +550,6 @@ func TestRunImportHeartbeat_BothClosedBeforeSchedule(t *testing.T) {
 	assert.Empty(t, broadcasts, "no importing frame should be broadcast when importDone is already closed")
 }
 
-// --- reloadDump coverage ---
-
 func TestReloadDump_Success(t *testing.T) {
 	// Create a handler with a runtime that has empty CoreDeps + a config.
 	// ReloadConfig will rebuild the scraper registry (no dump present, so
@@ -612,8 +603,6 @@ func TestReloadDump_ClonesLiveConfig(t *testing.T) {
 	assert.Equal(t, []string{"r18dev"}, live.Warnings[0].Scrapers)
 }
 
-// --- fileSize coverage ---
-
 func TestFileSize_Error(t *testing.T) {
 	_, err := fileSize("/nonexistent/path/that/does/not/exist.db")
 	assert.Error(t, err)
@@ -627,8 +616,6 @@ func TestFileSize_Success(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(4), size)
 }
-
-// --- resolveDumpPath + progressPercent ---
 
 func TestResolveDumpPath_Default(t *testing.T) {
 	cfg := &config.Config{}
@@ -650,8 +637,6 @@ func TestProgressPercent(t *testing.T) {
 	assert.Equal(t, float64(100), progressPercent(100, 100))
 	assert.Equal(t, float64(100), progressPercent(200, 100))
 }
-
-// --- Concurrent download flag reset ---
 
 func TestStartDownload_FlagResetAfterCompletion(t *testing.T) {
 	srv := newDumpTestServer(t)
@@ -682,8 +667,6 @@ func TestStartDownload_FlagResetAfterCompletion(t *testing.T) {
 	<-h.done
 }
 
-// --- Thread safety smoke test ---
-
 func TestDumpHandler_ConcurrentAccess(t *testing.T) {
 	h, _ := newTestHandler(t)
 
@@ -705,8 +688,6 @@ func TestDumpHandler_ConcurrentAccess(t *testing.T) {
 }
 
 // Ensure unused imports don't cause issues.
-
-// --- Coverage for remaining branches ---
 
 func TestStartDownload_NilHTTPClient(t *testing.T) {
 	srv := newDumpTestServer(t)
@@ -787,8 +768,6 @@ func TestStartDownload_ImportError(t *testing.T) {
 	<-h.done
 }
 
-// --- Coverage for reloadDump error path ---
-
 // --- Coverage for search non-ErrDumpMiss error paths ---
 
 func TestSearch_LookupError(t *testing.T) {
@@ -811,8 +790,6 @@ func TestSearch_LookupError(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, w.Code)
 }
 
-// --- Coverage for broadcastProgress with nil hub ---
-
 func TestBroadcastProgress_RuntimeNil(t *testing.T) {
 	h, _ := newTestHandler(t)
 	// Don't call EnsureRuntime — GetRuntime returns nil.
@@ -829,8 +806,6 @@ func TestBroadcastProgress_HubNil(t *testing.T) {
 	h.broadcastProgress("done", 0, 0, "")
 	h.broadcastProgress("error", 0, 0, "")
 }
-
-// --- Coverage for reloadDump error + download goroutine reload error ---
 
 func TestReloadDump_ReloadError(t *testing.T) {
 	h, _ := newTestHandler(t)
@@ -864,8 +839,6 @@ func TestStartDownload_ReloadFails(t *testing.T) {
 	// Wait for the goroutine to complete (download + reload).
 	<-h.done
 }
-
-// --- Coverage for search content_id lookup error ---
 
 func TestSearch_ContentIDLookupError(t *testing.T) {
 	h, dumpPath := newTestHandler(t)
@@ -901,8 +874,6 @@ func TestSearch_ContentIDLookupError(t *testing.T) {
 	// Both lookups fail with non-miss errors → 404.
 	require.Equal(t, http.StatusNotFound, w.Code)
 }
-
-// --- clearDump tests ---
 
 func TestClearDump_NotPresent(t *testing.T) {
 	h, _ := newTestHandler(t)
@@ -989,7 +960,6 @@ func TestClearDump_Success(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.True(t, lockHeld)
 
-	// Verify the dump file was deleted.
 	_, err := os.Stat(dumpPath)
 	assert.True(t, os.IsNotExist(err), "dump file should be deleted")
 }
@@ -998,7 +968,6 @@ func TestClearDump_DownloadInProgress(t *testing.T) {
 	h, dumpPath := newTestHandler(t)
 	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
 
-	// Simulate an in-progress download.
 	h.mu.Lock()
 	h.running = true
 	h.done = make(chan struct{})
@@ -1013,7 +982,6 @@ func TestClearDump_DownloadInProgress(t *testing.T) {
 
 	require.Equal(t, http.StatusConflict, w.Code)
 
-	// Verify the dump file was NOT deleted.
 	_, err := os.Stat(dumpPath)
 	assert.NoError(t, err, "dump file should still exist when download is in progress")
 }
@@ -1035,8 +1003,6 @@ func TestClearDump_ReloadFails(t *testing.T) {
 	_, err := os.Stat(dumpPath)
 	assert.True(t, os.IsNotExist(err), "dump file should be deleted even if reload fails")
 }
-
-// --- Codex review fix coverage ---
 
 func TestClearDump_DeleteError(t *testing.T) {
 	h, dumpPath := newTestHandler(t)
@@ -1099,8 +1065,6 @@ func TestStartDownload_PreservesExistingDumpOnFailure(t *testing.T) {
 	assert.NoError(t, err, "original dump should be preserved after failed download")
 }
 
-// --- Coverage for ReplaceR18DevDumpCloser paths ---
-
 func TestStartDownload_ClosesExistingDumpHandle(t *testing.T) {
 	srv := newDumpTestServer(t)
 	defer srv.Close()
@@ -1133,7 +1097,6 @@ func TestClearDump_ClosesExistingDumpHandle(t *testing.T) {
 	h, dumpPath := newTestHandler(t)
 	buildTestDump(t, dumpPath, "118abf030", "ABF-030")
 
-	// Simulate an existing open dump handle.
 	closer := &fakeCloser{}
 	h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(closer)
 
@@ -1352,7 +1315,6 @@ func TestClearDump_RestoresHandleOnDeleteError(t *testing.T) {
 func TestGetStatus_DumpImportInProgress(t *testing.T) {
 	h, _ := newTestHandler(t)
 
-	// Simulate an in-progress import.
 	h.mu.Lock()
 	h.running = true
 	h.mu.Unlock()
@@ -1390,7 +1352,6 @@ func TestGetStatus_RunningFlagFalseWhenIdle(t *testing.T) {
 func TestSearch_DumpImportInProgress(t *testing.T) {
 	h, _ := newTestHandler(t)
 
-	// Simulate an in-progress import.
 	h.mu.Lock()
 	h.running = true
 	h.mu.Unlock()
@@ -1521,8 +1482,6 @@ func TestClearDump_WaitsForInFlightReader(t *testing.T) {
 	_, err = os.Stat(dumpPath)
 	assert.True(t, os.IsNotExist(err))
 }
-
-// --- Reload serialization coverage (Codex P2 fix) ---
 
 // TestStartDownload_ImportDoesNotHoldReloadLock proves the import stream does
 // not hold reloadMu. Import takes it only at the final swap boundary.
@@ -1665,8 +1624,6 @@ func TestStartDownload_ImportDoesNotHoldReloadLock(t *testing.T) {
 		_ = old.Close()
 	}
 }
-
-// --- last_error coverage (Codex P2: surface failed downloads) ---
 
 func TestGetStatus_LastErrorExposedWhenSet(t *testing.T) {
 	h, _ := newTestHandler(t)

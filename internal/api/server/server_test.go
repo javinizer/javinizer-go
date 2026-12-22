@@ -23,7 +23,6 @@ import (
 )
 
 func TestNewServer(t *testing.T) {
-	// Test that NewServer properly initializes all routes
 	cfg := &config.Config{
 		Server: config.ServerConfig{
 			Host: "localhost",
@@ -62,14 +61,12 @@ func TestNewServer(t *testing.T) {
 	defer cleanupServerHub(t, deps)
 	require.NotNil(t, router)
 
-	// Test that routes are registered
 	routes := router.Routes()
 	routePaths := make(map[string]bool)
 	for _, route := range routes {
 		routePaths[route.Path] = true
 	}
 
-	// Verify critical endpoints exist
 	expectedRoutes := []string{
 		"/health",
 		"/ws/progress",
@@ -461,7 +458,6 @@ func TestNewServer_StaticFiles(t *testing.T) {
 	router := NewServer(testkit.GetTestRuntime(deps))
 	defer cleanupServerHub(t, deps)
 
-	// Test that docs endpoint is registered
 	req := httptest.NewRequest("GET", "/docs", nil)
 	w := httptest.NewRecorder()
 
@@ -644,7 +640,6 @@ func TestNewServer_AllEndpointsAccessible(t *testing.T) {
 	router := NewServer(testkit.GetTestRuntime(deps))
 	defer cleanupServerHub(t, deps)
 
-	// Test GET endpoints
 	getEndpoints := []string{
 		"/health",
 		"/api/v1/movies",
@@ -718,7 +713,6 @@ func TestNewServer_SecurityHeaders(t *testing.T) {
 	})
 
 	t.Run("Large request body handling", func(t *testing.T) {
-		// Test that server can handle large request bodies without crashing
 		largeBody := strings.Repeat("x", 1024*1024) // 1MB
 		req := httptest.NewRequest("POST", "/api/v1/scrape", strings.NewReader(largeBody))
 		req.Header.Set("Content-Type", "application/json")
@@ -910,7 +904,6 @@ func TestServerDependencies_Shutdown(t *testing.T) {
 	t.Cleanup(func() { cleanupServerHub(t, deps) })
 	testkit.GetTestRuntime(deps).SetConfig(cfg)
 
-	// Create server to initialize wsCancel
 	_ = NewServer(testkit.GetTestRuntime(deps))
 
 	// Test that Shutdown doesn't panic
@@ -957,10 +950,8 @@ func TestServerDependencies_GetSetConfig(t *testing.T) {
 		},
 	}
 
-	// Test SetConfig
 	testkit.GetTestRuntime(deps).SetConfig(cfg)
 
-	// Test GetConfig
 	got := deps.CoreDeps.GetConfig()
 	assert.Equal(t, cfg.Server.Host, got.Server.Host)
 	assert.Equal(t, cfg.Server.Port, got.Server.Port)

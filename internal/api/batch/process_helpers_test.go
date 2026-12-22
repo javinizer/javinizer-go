@@ -171,7 +171,6 @@ func TestProcessUpdateMode_SuccessfulResults(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	job := deps.JobStore.CreateJobBatch([]string{"/tmp/test.mp4"})
 
-	// Simulate a successful scrape with movie data
 	movie := &models.Movie{
 		ID:     "IPX-123",
 		Title:  "Test Movie IPX-123",
@@ -200,7 +199,6 @@ func TestProcessUpdateMode_MixedResults(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	job := deps.JobStore.CreateJobBatch([]string{"/tmp/success.mp4", "/tmp/fail.mp4"})
 
-	// First file successful
 	movie := &models.Movie{
 		ID:     "IPX-123",
 		Title:  "Test Movie IPX-123",
@@ -212,7 +210,6 @@ func TestProcessUpdateMode_MixedResults(t *testing.T) {
 		Movie:         movie,
 	})
 
-	// Second file failed
 	setJobResult(job, "/tmp/fail.mp4", &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/tmp/fail.mp4"},
 		Status:        models.JobStatusFailed,

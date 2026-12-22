@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- UpdatePosterCrop: no matching files returns nil ---
-
 func TestBatchJob_UpdatePosterCrop_NoMatchingFiles_Partial(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
 		BatchJobDeps: BatchJobDeps{
@@ -24,8 +22,6 @@ func TestBatchJob_UpdatePosterCrop_NoMatchingFiles_Partial(t *testing.T) {
 	err := job.posterEditor.UpdatePosterCrop("NONEXISTENT-001", "cropped.jpg", nil, false)
 	require.ErrorIs(t, err, ErrMovieFamilyEmpty) // typed empty-family (D1/D10)
 }
-
-// --- UpdatePosterCrop: nil movie skips file ---
 
 func TestBatchJob_UpdatePosterCrop_NilMovie_Partial(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
@@ -43,8 +39,6 @@ func TestBatchJob_UpdatePosterCrop_NilMovie_Partial(t *testing.T) {
 	err := job.posterEditor.UpdatePosterCrop("ABC-001", "cropped.jpg", nil, false)
 	require.ErrorIs(t, err, ErrMovieFamilyEmpty)
 }
-
-// --- UpdatePosterCrop: multiple files for same movieID ---
 
 func TestBatchJob_UpdatePosterCrop_MultipleFiles_Miss(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4", "file2.mp4"}, &JobConfig{
@@ -88,8 +82,6 @@ func TestBatchJob_UpdatePosterCrop_MultipleFiles_Miss(t *testing.T) {
 	assert.False(t, r2.Movie.Poster.ShouldCropPoster)
 }
 
-// --- UpdatePosterFromURL: no matching files returns nil ---
-
 func TestBatchJob_UpdatePosterFromURL_NoMatchingFiles_Partial(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
 		BatchJobDeps: BatchJobDeps{
@@ -100,8 +92,6 @@ func TestBatchJob_UpdatePosterFromURL_NoMatchingFiles_Partial(t *testing.T) {
 	err := job.posterEditor.UpdatePosterFromURL(context.TODO(), "NONEXISTENT-001", "poster.jpg", "crop.jpg")
 	require.ErrorIs(t, err, ErrMovieFamilyEmpty)
 }
-
-// --- UpdatePosterFromURL: nil movie skips file ---
 
 func TestBatchJob_UpdatePosterFromURL_NilMovie_Partial(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
@@ -119,8 +109,6 @@ func TestBatchJob_UpdatePosterFromURL_NilMovie_Partial(t *testing.T) {
 	err := job.posterEditor.UpdatePosterFromURL(context.TODO(), "ABC-001", "poster.jpg", "crop.jpg")
 	require.ErrorIs(t, err, ErrMovieFamilyEmpty)
 }
-
-// --- UpdatePosterFromURL: multiple files for same movieID ---
 
 func TestBatchJob_UpdatePosterFromURL_MultipleFiles_Miss(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4", "file2.mp4"}, &JobConfig{
@@ -164,8 +152,6 @@ func TestBatchJob_UpdatePosterFromURL_MultipleFiles_Miss(t *testing.T) {
 	assert.Equal(t, "new-cropped.jpg", r2.Movie.Poster.CroppedPosterURL)
 }
 
-// --- ExcludeFile: all excluded cancels job ---
-
 func TestBatchJob_ExcludeFile_CancelsWhenAllExcluded_Partial(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4", "file2.mp4"})
 	job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{
@@ -201,8 +187,6 @@ func TestBatchJob_ExcludeFile_AlreadyTransitioned_Partial(t *testing.T) {
 	assert.Equal(t, models.JobStatusCompleted, job.lifecycle.GetJobStatus())
 }
 
-// --- ExcludeFile: cancelFunc is called when all excluded ---
-
 func TestBatchJob_ExcludeFile_CancelFuncCalled(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"})
 	job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{
@@ -217,8 +201,6 @@ func TestBatchJob_ExcludeFile_CancelFuncCalled(t *testing.T) {
 	assert.Equal(t, models.JobStatusCancelled, job.lifecycle.GetJobStatus())
 	assert.True(t, cancelCalled, "cancelFunc should be called when all files excluded")
 }
-
-// --- Run: scrape + apply lifecycle with stored configs ---
 
 func TestBatchJob_Run_WithStoredConfigs_Partial(t *testing.T) {
 	wf := &stubWorkflow{scrapeResult: makeScrapeResult("TEST-001")}
@@ -252,8 +234,6 @@ func TestBatchJob_Run_WithStoredConfigs_Partial(t *testing.T) {
 		t.Fatal("Run did not complete within timeout")
 	}
 }
-
-// --- Run: context cancellation ---
 
 func TestBatchJob_Run_ContextCancelled_Partial(t *testing.T) {
 	wf := &stubWorkflow{scrapeResult: makeScrapeResult("TEST-001")}

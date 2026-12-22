@@ -18,16 +18,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- ScrapeURL: unhandled URL ---
-
 func TestMiss2_ScrapeURL_UnhandledURL(t *testing.T) {
 	s := newScraper(testSettings("https://www.tokyo-hot.com"), nil, models.FlareSolverrConfig{})
 	_, err := s.ScrapeURL(context.Background(), "https://example.com/test")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not handled")
 }
-
-// --- ScrapeURL: 404 ---
 
 func TestMiss2_ScrapeURL_Status404(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,8 +39,6 @@ func TestMiss2_ScrapeURL_Status404(t *testing.T) {
 	assert.Equal(t, models.ScraperErrorKindNotFound, scraperErr.Kind)
 }
 
-// --- ScrapeURL: 429 ---
-
 func TestMiss2_ScrapeURL_Status429(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -59,8 +53,6 @@ func TestMiss2_ScrapeURL_Status429(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, scraperErr.StatusCode)
 }
 
-// --- ScrapeURL: 403 ---
-
 func TestMiss2_ScrapeURL_Status403(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
@@ -74,8 +66,6 @@ func TestMiss2_ScrapeURL_Status403(t *testing.T) {
 	require.True(t, ok)
 	assert.Contains(t, scraperErr.Message, "access blocked")
 }
-
-// --- ScrapeURL: 451 ---
 
 func TestMiss2_ScrapeURL_Status451(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -107,8 +97,6 @@ func TestMiss2_ScrapeURL_OtherStatus(t *testing.T) {
 	assert.Contains(t, scraperErr.Message, "status code 500")
 }
 
-// --- Search: cancelled context ---
-
 func TestMiss2_Search_CancelledContext(t *testing.T) {
 	s := newTHHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -117,16 +105,12 @@ func TestMiss2_Search_CancelledContext(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- getURLCtx: empty ID ---
-
 func TestMiss2_GetURLCtx_EmptyID(t *testing.T) {
 	s := newTHHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	_, err := s.GetURL(context.Background(), "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot be empty")
 }
-
-// --- getURLCtx: URL input ---
 
 func TestMiss2_GetURLCtx_URLInput(t *testing.T) {
 	s := newTHHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
@@ -135,8 +119,6 @@ func TestMiss2_GetURLCtx_URLInput(t *testing.T) {
 	assert.Contains(t, url, "tokyo-hot.com")
 }
 
-// --- fetchPageCtx: cancelled context ---
-
 func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s := newTHHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -144,8 +126,6 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	_, _, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, "https://www.tokyo-hot.com/product/N1234/", "TokyoHot", true)
 	require.Error(t, err)
 }
-
-// --- fetchPageCtx: network error ---
 
 func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	client := resty.New()
@@ -168,8 +148,6 @@ func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- applyLanguage ---
-
 func TestMiss2_ApplyLanguage(t *testing.T) {
 	s := &scraper{language: "en"}
 	assert.Contains(t, s.applyLanguage("https://www.tokyo-hot.com/product/N1234/"), "lang=en")
@@ -181,15 +159,11 @@ func TestMiss2_ApplyLanguage(t *testing.T) {
 	assert.Contains(t, s3.applyLanguage("https://www.tokyo-hot.com/product/N1234/"), "lang=zh-TW")
 }
 
-// --- splitNames ---
-
 func TestMiss2_SplitNames(t *testing.T) {
 	assert.Equal(t, []string{"A", "B"}, splitNames("A, B"))
 	assert.Equal(t, []string{"A", "B"}, splitNames("A、B"))
 	assert.Nil(t, splitNames(""))
 }
-
-// --- extractScreenshotURLs ---
 
 func TestMiss2_ExtractScreenshotURLs(t *testing.T) {
 	html := `<html><body><div class="scap"><a href="https://www.tokyo-hot.com/img/cap1.jpg">1</a></div></body></html>`
@@ -199,8 +173,6 @@ func TestMiss2_ExtractScreenshotURLs(t *testing.T) {
 	assert.GreaterOrEqual(t, len(urls), 0)
 }
 
-// --- extractTrailerURL ---
-
 func TestMiss2_ExtractTrailerURL(t *testing.T) {
 	html := `<html><body><video><source src="https://www.tokyo-hot.com/sample.mp4"/></video></body></html>`
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
@@ -209,16 +181,12 @@ func TestMiss2_ExtractTrailerURL(t *testing.T) {
 	assert.Contains(t, url, "sample.mp4")
 }
 
-// --- extractTrailerURL: no trailer ---
-
 func TestMiss2_ExtractTrailerURL_None(t *testing.T) {
 	html := `<html><body><p>no trailer</p></body></html>`
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	require.NoError(t, err)
 	assert.Equal(t, "", extractTrailerURL(doc, "https://www.tokyo-hot.com"))
 }
-
-// --- ResolveDownloadProxyForHost ---
 
 func TestMiss2_ResolveDownloadProxyForHost(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}

@@ -10,7 +10,6 @@ import (
 )
 
 func TestScrapersConfigYAMLRoundTrip(t *testing.T) {
-	// Create a ScrapersConfig with scraper settings
 	scrapersCfg := &ScrapersConfig{
 		UserAgent:      "test-agent",
 		TimeoutSeconds: 30,
@@ -32,7 +31,6 @@ func TestScrapersConfigYAMLRoundTrip(t *testing.T) {
 	tmpDir := t.TempDir()
 	cfgPath := filepath.Join(tmpDir, "test.yaml")
 
-	// Save using config.Save
 	cfg := &Config{
 		Scrapers: *scrapersCfg,
 	}
@@ -45,7 +43,6 @@ func TestScrapersConfigYAMLRoundTrip(t *testing.T) {
 	data, _ := os.ReadFile(cfgPath)
 	t.Logf("Saved YAML:\n%s", string(data))
 
-	// Load it back
 	loaded, err := Load(cfgPath)
 	if err != nil {
 		t.Fatalf("Load failed: %v", err)
@@ -54,7 +51,6 @@ func TestScrapersConfigYAMLRoundTrip(t *testing.T) {
 	// Check scraper configs - access private field via reflection or just check Overrides
 	t.Logf("Loaded Overrides: %+v", loaded.Scrapers.Overrides)
 
-	// Verify dmm.enabled is preserved
 	if dmmCfg, ok := loaded.Scrapers.Overrides["dmm"]; ok && dmmCfg != nil {
 		if dmmCfg.Enabled != true {
 			t.Errorf("dmm.Enabled should be true, got %v", dmmCfg.Enabled)
@@ -69,13 +65,11 @@ func TestScrapersConfigYAMLRoundTrip(t *testing.T) {
 // and scraper-specific flaresolverr settings are preserved in YAML round-trip.
 // Uses golden file for input validation.
 func TestScrapersConfigYAMLRoundTripWithFlaresolverr(t *testing.T) {
-	// Load golden file with flaresolverr config
 	goldenContent, err := os.ReadFile(filepath.Join("testdata", "config-with-flaresolverr.yaml.golden"))
 	if err != nil {
 		t.Fatalf("Failed to load golden file: %v", err)
 	}
 
-	// Create a temporary config file
 	tmpDir := t.TempDir()
 	tmpFile := filepath.Join(tmpDir, "config.yaml")
 
@@ -84,13 +78,11 @@ func TestScrapersConfigYAMLRoundTripWithFlaresolverr(t *testing.T) {
 		t.Fatalf("Failed to write temp config file: %v", err)
 	}
 
-	// Load the config
 	loaded, err := Load(tmpFile)
 	if err != nil {
 		t.Fatalf("Load failed: %v", err)
 	}
 
-	// Verify global flaresolverr settings are preserved
 	if !loaded.Scrapers.FlareSolverr.Enabled {
 		t.Errorf("Global flaresolverr.Enabled should be true")
 	}
@@ -107,7 +99,6 @@ func TestScrapersConfigYAMLRoundTripWithFlaresolverr(t *testing.T) {
 		t.Errorf("Global flaresolverr.SessionTTL should be 300, got %d", loaded.Scrapers.FlareSolverr.SessionTTL)
 	}
 
-	// Verify r18dev scraper-specific settings are preserved
 	r18Cfg, ok := loaded.Scrapers.Overrides["r18dev"]
 	if !ok || r18Cfg == nil {
 		t.Fatalf("r18dev not found in loaded Overrides")
@@ -118,12 +109,10 @@ func TestScrapersConfigYAMLRoundTripWithFlaresolverr(t *testing.T) {
 	if r18Cfg.Language != "en" {
 		t.Errorf("r18dev.Language should be 'en', got %q", r18Cfg.Language)
 	}
-	// Check r18dev has use_flaresolverr enabled
 	if !r18Cfg.UseFlareSolverr {
 		t.Errorf("r18dev.UseFlareSolverr should be true")
 	}
 
-	// Save and reload to verify round-trip
 	err = Save(loaded, tmpFile)
 	if err != nil {
 		t.Fatalf("Save failed: %v", err)
@@ -134,7 +123,6 @@ func TestScrapersConfigYAMLRoundTripWithFlaresolverr(t *testing.T) {
 		t.Fatalf("Reload failed: %v", err)
 	}
 
-	// Verify flaresolverr preserved after round-trip
 	if !reloaded.Scrapers.FlareSolverr.Enabled {
 		t.Errorf("After round-trip: Global flaresolverr.Enabled should be true")
 	}
@@ -142,7 +130,6 @@ func TestScrapersConfigYAMLRoundTripWithFlaresolverr(t *testing.T) {
 		t.Errorf("After round-trip: Global flaresolverr.URL should be 'http://localhost:8191/v1', got %q", reloaded.Scrapers.FlareSolverr.URL)
 	}
 
-	// Verify r18dev flaresolverr still preserved
 	r18Reloaded, ok := reloaded.Scrapers.Overrides["r18dev"]
 	if !ok || r18Reloaded == nil {
 		t.Fatalf("After round-trip: r18dev not found in loaded Overrides")
@@ -156,13 +143,11 @@ func TestScrapersConfigYAMLRoundTripWithFlaresolverr(t *testing.T) {
 // fields (dmm.browser_timeout, r18dev.respect_retry_after, javlibrary.base_url)
 // are preserved in YAML round-trip using golden file.
 func TestScrapersConfigYAMLRoundTripScraperSpecific(t *testing.T) {
-	// Load golden file with scraper-specific configs
 	goldenContent, err := os.ReadFile(filepath.Join("testdata", "config-scraper-specific.yaml.golden"))
 	if err != nil {
 		t.Fatalf("Failed to load golden file: %v", err)
 	}
 
-	// Create a temporary config file
 	tmpDir := t.TempDir()
 	tmpFile := filepath.Join(tmpDir, "config.yaml")
 
@@ -171,7 +156,6 @@ func TestScrapersConfigYAMLRoundTripScraperSpecific(t *testing.T) {
 		t.Fatalf("Failed to write temp config file: %v", err)
 	}
 
-	// Load the config
 	loaded, err := Load(tmpFile)
 	if err != nil {
 		t.Fatalf("Load failed: %v", err)
@@ -182,7 +166,6 @@ func TestScrapersConfigYAMLRoundTripScraperSpecific(t *testing.T) {
 		t.Errorf("Scrapers.Priority should have 3 entries, got %d", len(loaded.Scrapers.Priority))
 	}
 
-	// Verify dmm scraper-specific fields
 	dmmCfg, ok := loaded.Scrapers.Overrides["dmm"]
 	if !ok || dmmCfg == nil {
 		t.Fatalf("dmm not found in loaded Overrides")
@@ -196,7 +179,6 @@ func TestScrapersConfigYAMLRoundTripScraperSpecific(t *testing.T) {
 	}
 	// Note: DMM-specific fields were previously in Extra, now in ScraperSettings
 
-	// Verify r18dev scraper-specific fields
 	r18Cfg, ok := loaded.Scrapers.Overrides["r18dev"]
 	if !ok || r18Cfg == nil {
 		t.Fatalf("r18dev not found in loaded Overrides")
@@ -206,7 +188,6 @@ func TestScrapersConfigYAMLRoundTripScraperSpecific(t *testing.T) {
 	}
 	// Note: respect_retry_after was previously in Extra, now in ScraperSettings
 
-	// Verify javlibrary scraper-specific fields
 	javlibCfg, ok := loaded.Scrapers.Overrides["javlibrary"]
 	if !ok || javlibCfg == nil {
 		t.Fatalf("javlibrary not found in loaded Overrides")
@@ -219,7 +200,6 @@ func TestScrapersConfigYAMLRoundTripScraperSpecific(t *testing.T) {
 		t.Errorf("javlibrary.BaseURL should be 'https://javlibrary.com', got %q", javlibCfg.BaseURL)
 	}
 
-	// Save and reload to verify round-trip
 	err = Save(loaded, tmpFile)
 	if err != nil {
 		t.Fatalf("Save failed: %v", err)
@@ -240,7 +220,6 @@ func TestScrapersConfigYAMLRoundTripScraperSpecific(t *testing.T) {
 	}
 	// Note: respect_retry_after was previously in Extra, now in ScraperSettings
 
-	// Verify javlibrary base_url preserved after round-trip
 	javlibReloaded, ok := reloaded.Scrapers.Overrides["javlibrary"]
 	if !ok || javlibReloaded == nil {
 		t.Fatalf("After round-trip: javlibrary not found in loaded Overrides")

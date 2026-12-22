@@ -19,8 +19,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 )
 
-// --- requireTokenOrSession: nil deps fails closed (503) ---
-
 func TestRequireTokenOrSession_Miss2_NilDeps(t *testing.T) {
 	called := false
 	router := gin.New()
@@ -33,8 +31,6 @@ func TestRequireTokenOrSession_Miss2_NilDeps(t *testing.T) {
 	assert.False(t, called, "handler must not run when auth is unavailable")
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
-
-// --- requireTokenOrSession: Bearer token without jv_ prefix ---
 
 func TestRequireTokenOrSession_Miss2_BearerWithoutPrefix(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
@@ -58,8 +54,6 @@ func TestRequireTokenOrSession_Miss2_BearerWithoutPrefix(t *testing.T) {
 	assert.False(t, called)
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
-
-// --- requireTokenOrSession: valid session sets auth_method and auth_username ---
 
 func TestRequireTokenOrSession_Miss2_ValidSessionSetsContext(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
@@ -96,8 +90,6 @@ func TestRequireTokenOrSession_Miss2_ValidSessionSetsContext(t *testing.T) {
 	assert.Equal(t, "admin", authUsername)
 }
 
-// --- requireTokenOrSession: auth not initialized returns 503 ---
-
 func TestRequireTokenOrSession_Miss2_AuthNotInitialized(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
@@ -120,8 +112,6 @@ func TestRequireTokenOrSession_Miss2_AuthNotInitialized(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
 
-// --- requireTokenOrSession: no cookie and no bearer returns 401 ---
-
 func TestRequireTokenOrSession_Miss2_NoCookieNoBearer(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
@@ -143,8 +133,6 @@ func TestRequireTokenOrSession_Miss2_NoCookieNoBearer(t *testing.T) {
 	assert.False(t, called)
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
-
-// --- requireTokenOrSession: empty cookie value returns 401 ---
 
 func TestRequireTokenOrSession_Miss2_EmptyCookieValue(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
@@ -169,8 +157,6 @@ func TestRequireTokenOrSession_Miss2_EmptyCookieValue(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-// --- requireTokenOrSession: session with ErrAuthNotInitialized returns 503 ---
-
 func TestRequireTokenOrSession_Miss2_SessionAuthNotInitialized(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
@@ -178,7 +164,6 @@ func TestRequireTokenOrSession_Miss2_SessionAuthNotInitialized(t *testing.T) {
 	deps := createTestDeps(t, cfg, configFile)
 	manager, err := NewAuthManager(configFile, time.Hour)
 	require.NoError(t, err)
-	// Setup then destroy session store to trigger ErrAuthNotInitialized
 	require.NoError(t, manager.Setup("admin", "password123"))
 	deps.Auth = manager
 
@@ -200,8 +185,6 @@ func TestRequireTokenOrSession_Miss2_SessionAuthNotInitialized(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-// --- requireTokenOrSession: nil deps with Bearer token still fails closed (503) ---
-
 func TestRequireTokenOrSession_Miss2_NilDepsWithBearer(t *testing.T) {
 	called := false
 	router := gin.New()
@@ -215,8 +198,6 @@ func TestRequireTokenOrSession_Miss2_NilDepsWithBearer(t *testing.T) {
 	assert.False(t, called, "handler must not run when auth is unavailable")
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
-
-// --- setupAuth: remote setup with valid bootstrap secret ---
 
 func TestSetupAuth_Miss2_RemoteSetupWithSecret(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "my-secret-123")
@@ -245,8 +226,6 @@ func TestSetupAuth_Miss2_RemoteSetupWithSecret(t *testing.T) {
 	assert.True(t, resp.Authenticated)
 }
 
-// --- setupAuth: remote setup with wrong secret ---
-
 func TestSetupAuth_Miss2_RemoteSetupWrongSecret(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "my-secret-123")
 	cfg := config.DefaultConfig(nil, nil)
@@ -268,8 +247,6 @@ func TestSetupAuth_Miss2_RemoteSetupWrongSecret(t *testing.T) {
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
-
-// --- setupAuth: already initialized returns 409 ---
 
 func TestSetupAuth_Miss2_AlreadyInitialized(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
@@ -294,8 +271,6 @@ func TestSetupAuth_Miss2_AlreadyInitialized(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, w.Code)
 }
 
-// --- setupAuth: weak password returns 400 ---
-
 func TestSetupAuth_Miss2_WeakPassword(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
@@ -317,8 +292,6 @@ func TestSetupAuth_Miss2_WeakPassword(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
-
-// --- setupAuth: remote access without bootstrap secret ---
 
 func TestSetupAuth_Miss2_RemoteNoSecret(t *testing.T) {
 	// No JAVINIZER_SETUP_SECRET set
@@ -342,8 +315,6 @@ func TestSetupAuth_Miss2_RemoteNoSecret(t *testing.T) {
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
-
-// --- getAuthStatus: invalid session cookie clears cookie ---
 
 func TestGetAuthStatus_Miss2_InvalidSessionClearsCookie(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
@@ -378,21 +349,15 @@ func TestGetAuthStatus_Miss2_InvalidSessionClearsCookie(t *testing.T) {
 	assert.Equal(t, -1, clearedCookie.MaxAge)
 }
 
-// --- parseCIDRList: valid and invalid entries ---
-
 func TestParseCIDRList_Miss2(t *testing.T) {
 	result := parseCIDRList("10.0.0.0/8, invalid-cidr, 172.16.0.0/12")
 	assert.Len(t, result, 2)
 }
 
-// --- parseCIDRList: empty string ---
-
 func TestParseCIDRList_Miss2_Empty(t *testing.T) {
 	result := parseCIDRList("")
 	assert.Nil(t, result)
 }
-
-// --- isTrustedClient: various IPs ---
 
 func TestIsTrustedClient_Miss2(t *testing.T) {
 	assert.True(t, isTrustedClient("127.0.0.1", nil))
@@ -401,19 +366,13 @@ func TestIsTrustedClient_Miss2(t *testing.T) {
 	assert.False(t, isTrustedClient("invalid-ip", nil))
 }
 
-// --- peerIP: with port ---
-
 func TestPeerIP_Miss2_WithPort(t *testing.T) {
 	assert.Equal(t, "192.168.1.1", peerIP("192.168.1.1:8080"))
 }
 
-// --- peerIP: without port ---
-
 func TestPeerIP_Miss2_WithoutPort(t *testing.T) {
 	assert.Equal(t, "invalid", peerIP("invalid"))
 }
-
-// --- loginAuth: successful login returns session cookie ---
 
 func TestLoginAuth_Miss2_SuccessWithCookie(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
@@ -453,8 +412,6 @@ func TestLoginAuth_Miss2_SuccessWithCookie(t *testing.T) {
 	require.NotNil(t, sessionCookie)
 	assert.NotEmpty(t, sessionCookie.Value)
 }
-
-// --- logoutAuth: with valid session logs out ---
 
 func TestLogoutAuth_Miss2_WithValidSession(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")

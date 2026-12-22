@@ -24,8 +24,6 @@ func newGetRequest(url string) *http.Request {
 	return req
 }
 
-// --- resolveScraperDownloadProxy coverage ---
-
 func TestResolveScraperDownloadProxy_GlobalDisabled(t *testing.T) {
 	c := &adaptiveDownloaderHTTPClient{
 		httpCfg: HTTPClientConfig{
@@ -124,8 +122,6 @@ func TestResolveScraperDownloadProxy_NoOverridesReturnsGlobal(t *testing.T) {
 	assert.Equal(t, "http://global:8080", result.URL)
 }
 
-// --- resolveProfile coverage ---
-
 func TestResolveProfile_UnknownProfileFallsBackToGlobal(t *testing.T) {
 	c := &adaptiveDownloaderHTTPClient{
 		httpCfg: HTTPClientConfig{
@@ -161,8 +157,6 @@ func TestResolveProfile_InheritsCredentialsFromGlobal(t *testing.T) {
 	assert.Equal(t, "localuser", result.Username, "kept local username")
 	assert.Equal(t, "globalpass", result.Password, "inherited password from global")
 }
-
-// --- selectProxyForRequest coverage ---
 
 func TestSelectProxyForRequest_NilRequest(t *testing.T) {
 	c := &adaptiveDownloaderHTTPClient{}
@@ -206,8 +200,6 @@ func TestSelectProxyForRequest_NoResolverMatch_GlobalProxyFallback(t *testing.T)
 	require.NotNil(t, result)
 	assert.Equal(t, "http://global:8080", result.URL)
 }
-
-// --- Do coverage ---
 
 func TestDo_ForceClientUsed(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -263,8 +255,6 @@ func TestDo_ProxyClientCreationFails_FallsBackToDirect(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
-
-// --- NewHTTPClient coverage ---
 
 func TestNewHTTPClient_DownloadProxyEmptyURL(t *testing.T) {
 	client := NewHTTPClient(HTTPClientConfig{
@@ -354,8 +344,6 @@ func assertDownloadClientCanRequest(t *testing.T, client httpclient.HTTPClient) 
 	require.Nil(t, resp)
 }
 
-// --- generateActressFilename coverage ---
-
 func TestGenerateActressFilename_EmptyTemplate(t *testing.T) {
 	cfg := &Config{}
 	d := NewDownloader(nil, nil, cfg, nil)
@@ -374,8 +362,6 @@ type errorEngine struct{ template.EngineInterface }
 func (e *errorEngine) Execute(_ string, _ *template.Context) (string, error) {
 	return "", fmt.Errorf("template error")
 }
-
-// --- getOrCreateProxyClient coverage ---
 
 func TestGetOrCreateProxyClient_CachesClient(t *testing.T) {
 	c := &adaptiveDownloaderHTTPClient{

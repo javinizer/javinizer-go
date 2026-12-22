@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- extractActressesFromStreamingPage: DL metadata selector ---
-
 func TestExtractActressesFromStreamingPage_Miss2_DLMetadata(t *testing.T) {
 	html := `<dl><a href="?actress=650">DL Actress</a></dl>`
 	doc := docFromHTMLDMM(t, html)
@@ -25,8 +23,6 @@ func TestExtractActressesFromStreamingPage_Miss2_DLMetadata(t *testing.T) {
 	assert.Len(t, actresses, 1)
 	assert.Equal(t, 650, actresses[0].DMMID)
 }
-
-// --- extractActressesFromStreamingPage: heading with nested container ---
 
 func TestExtractActressesFromStreamingPage_Miss2_HeadingWithContainer(t *testing.T) {
 	html := `
@@ -42,8 +38,6 @@ func TestExtractActressesFromStreamingPage_Miss2_HeadingWithContainer(t *testing
 	assert.GreaterOrEqual(t, len(actresses), 1)
 }
 
-// --- extractActressFromLink: no href attribute ---
-
 func TestExtractActressFromLink_Miss2_NoHref(t *testing.T) {
 	html := `<a>No href</a>`
 	doc := docFromHTMLDMM(t, html)
@@ -52,8 +46,6 @@ func TestExtractActressFromLink_Miss2_NoHref(t *testing.T) {
 	actress := s.extractActressFromLink(context.Background(), sel)
 	assert.Equal(t, 0, actress.DMMID)
 }
-
-// --- extractActressFromLink: no actress ID in href ---
 
 func TestExtractActressFromLink_Miss2_NoActressID(t *testing.T) {
 	html := `<a href="/some/other/page">No ID</a>`
@@ -89,8 +81,6 @@ func TestExtractActressFromLink_Miss2_SkipName(t *testing.T) {
 	}
 }
 
-// --- extractActressFromLink: Japanese name detection ---
-
 func TestExtractActressFromLink_Miss2_JapaneseName(t *testing.T) {
 	html := `<a href="?actress=777">波多野結衣</a>`
 	doc := docFromHTMLDMM(t, html)
@@ -103,13 +93,10 @@ func TestExtractActressFromLink_Miss2_JapaneseName(t *testing.T) {
 	assert.Empty(t, actress.LastName)
 }
 
-// --- upsertActressInfo: update existing actress with missing fields ---
-
 func TestUpsertActressInfo_Miss2_UpdateExisting(t *testing.T) {
 	actresses := make([]models.ActressInfo, 0)
 	indexByID := make(map[int]int)
 
-	// Add initial actress
 	upsertActressInfo(&actresses, indexByID, models.ActressInfo{
 		DMMID:    100,
 		ThumbURL: "",
@@ -117,7 +104,6 @@ func TestUpsertActressInfo_Miss2_UpdateExisting(t *testing.T) {
 
 	require.Len(t, actresses, 1)
 
-	// Update with thumb URL
 	result := upsertActressInfo(&actresses, indexByID, models.ActressInfo{
 		DMMID:        100,
 		ThumbURL:     "https://example.com/thumb.jpg",
@@ -133,13 +119,10 @@ func TestUpsertActressInfo_Miss2_UpdateExisting(t *testing.T) {
 	assert.Equal(t, "Last", actresses[0].LastName)
 }
 
-// --- upsertActressInfo: do not overwrite existing fields ---
-
 func TestUpsertActressInfo_Miss2_DoNotOverwriteExistingFields(t *testing.T) {
 	actresses := make([]models.ActressInfo, 0)
 	indexByID := make(map[int]int)
 
-	// Add initial actress with all fields
 	upsertActressInfo(&actresses, indexByID, models.ActressInfo{
 		DMMID:        200,
 		ThumbURL:     "https://example.com/original.jpg",
@@ -158,8 +141,6 @@ func TestUpsertActressInfo_Miss2_DoNotOverwriteExistingFields(t *testing.T) {
 	assert.Equal(t, "オリジナル", actresses[0].JapaneseName)
 }
 
-// --- upsertActressInfo: zero DMMID returns false ---
-
 func TestUpsertActressInfo_Miss2_ZeroDMMID(t *testing.T) {
 	actresses := make([]models.ActressInfo, 0)
 	indexByID := make(map[int]int)
@@ -168,8 +149,6 @@ func TestUpsertActressInfo_Miss2_ZeroDMMID(t *testing.T) {
 	assert.False(t, result)
 	assert.Empty(t, actresses)
 }
-
-// --- shouldSkipActressName: comprehensive coverage ---
 
 func TestShouldSkipActressName_Miss2_AllPatterns(t *testing.T) {
 	tests := []struct {
@@ -198,13 +177,9 @@ func TestExtractActressID_Miss2_ArticleFormat(t *testing.T) {
 	assert.Equal(t, 5567, extractActressID("/mono/dvd/-/list/=/article=actress/id=5567/"))
 }
 
-// --- extractActressID: no match ---
-
 func TestExtractActressID_Miss2_NoMatch(t *testing.T) {
 	assert.Equal(t, 0, extractActressID("/some/other/path/"))
 }
-
-// --- cleanActressName: parenthesized content removed ---
 
 func TestCleanActressName_Miss2_ParenRemoval(t *testing.T) {
 	assert.Equal(t, "TestName", cleanActressName("TestName(alias)"))
@@ -228,14 +203,10 @@ func TestNormalizeActressThumbURL_Miss2_AmpDecoded(t *testing.T) {
 	assert.NotContains(t, result, "&amp;")
 }
 
-// --- normalizeActressThumbURL: relative URL with leading slash ---
-
 func TestNormalizeActressThumbURL_Miss2_RelativePath(t *testing.T) {
 	result := normalizeActressThumbURL("/mono/actjpgs/test.jpg")
 	assert.Contains(t, result, "https://video.dmm.co.jp/mono/actjpgs/test.jpg")
 }
-
-// --- tryActressThumbURLs: with first and last name ---
 
 func TestTryActressThumbURLs_Miss2_WithNames(t *testing.T) {
 	s := newTestDMMScraper(t)
@@ -279,8 +250,6 @@ func TestTryActressThumbURLs_Miss2_WithDMMIDNoNames(t *testing.T) {
 	assert.EqualValues(t, 2, imageCalls.Load())
 }
 
-// --- extractRomajiVariantsFromActressPageCtx: with actual hiragana variants ---
-
 func TestExtractRomajiVariantsFromActressPageCtx_Miss2_WithVariants(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -316,8 +285,6 @@ func TestExtractActressThumbURL_Miss2_DataSrcAttr(t *testing.T) {
 	assert.Contains(t, thumbURL, "datasrc_test.jpg")
 }
 
-// --- extractActressThumbURL: data:image prefix is skipped ---
-
 func TestExtractActressThumbURL_Miss2_DataImageSkipped(t *testing.T) {
 	html := `<a href="?actress=1"><img src="data:image/png;base64,abc" />Name</a>`
 	doc := docFromHTMLDMM(t, html)
@@ -326,14 +293,10 @@ func TestExtractActressThumbURL_Miss2_DataImageSkipped(t *testing.T) {
 	assert.Empty(t, thumbURL)
 }
 
-// --- findNearestActressContainer: nil input ---
-
 func TestFindNearestActressContainer_Miss2_NilInput(t *testing.T) {
 	result := findNearestActressContainer(nil)
 	assert.Nil(t, result)
 }
-
-// --- findNearestActressContainer: empty selection ---
 
 func TestFindNearestActressContainer_Miss2_EmptySelection(t *testing.T) {
 	doc := docFromHTMLDMM(t, `<html><body></body></html>`)

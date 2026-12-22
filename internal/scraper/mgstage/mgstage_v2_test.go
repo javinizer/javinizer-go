@@ -198,12 +198,10 @@ func TestResolveSearchQueryV2(t *testing.T) {
 		},
 	}
 
-	// Test with MGStage-style ID
 	id, ok := scraper.ResolveSearchQuery("LUXU-1806")
 	assert.True(t, ok)
 	assert.Equal(t, "LUXU-1806", id)
 
-	// Test with empty input
 	_, ok = scraper.ResolveSearchQuery("")
 	assert.False(t, ok)
 }

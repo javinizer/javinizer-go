@@ -647,7 +647,6 @@ func TestSecurity_ErrorMessageLeakage(t *testing.T) {
 	router := NewServer(testkit.GetTestRuntime(deps))
 	defer cleanupServerHub(t, deps)
 
-	// Test scrape endpoint with error
 	req := httptest.NewRequest("POST", "/api/v1/scrape", bytes.NewBufferString(`{"id":"IPX-001"}`))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

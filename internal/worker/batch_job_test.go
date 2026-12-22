@@ -74,7 +74,6 @@ func TestNewBatchJobDeps(t *testing.T) {
 		assert.Nil(t, deps.PersistFn)
 		assert.Nil(t, deps.Logger)
 
-		// Verify optional fields can be set after construction
 		persistCalled := false
 		deps.PersistFn = func() error { persistCalled = true; return nil }
 		deps.PersistFn()
@@ -769,7 +768,6 @@ func TestBatchJobInterface_ViaCreateJob(t *testing.T) {
 	store := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := store.CreateJob([]string{"file1.mp4", "file2.mp4"})
 
-	// Verify the interface methods are accessible
 	assert.NotEmpty(t, job.GetID())
 	assert.Equal(t, models.JobStatusPending, job.GetJobStatus())
 
@@ -780,7 +778,6 @@ func TestBatchJobInterface_ViaCreateJob(t *testing.T) {
 	results := job.GetResults()
 	assert.Empty(t, results)
 
-	// Verify lookup methods
 	paths := job.FindFilePathsForMovieID("nonexistent")
 	assert.Empty(t, paths)
 
@@ -803,7 +800,6 @@ func TestBatchJobInterface_ViaGetBatchJob(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, jobID, retrieved.GetID())
 
-	// Verify edit methods are accessible on the same interface
 	status := retrieved.GetStatus()
 	assert.NotNil(t, status)
 

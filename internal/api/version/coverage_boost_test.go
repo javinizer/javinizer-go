@@ -15,8 +15,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 )
 
-// --- versionCheck: enabled with a deterministic successful release response ---
-
 func TestVersionCheck_EnabledReleaseFixture(t *testing.T) {
 	mockVersionRelease(t, http.StatusOK, `{"tag_name":"v9.9.9","prerelease":false}`)
 

@@ -60,10 +60,6 @@ func TestBatchExcludeMovies_Miss2_InvalidBody(t *testing.T) {
 	assert.Equal(t, 400, w.Code)
 }
 
-// ---------------------------------------------------------------------------
-// batchExcludeMovies: successful full path with existing movie
-// ---------------------------------------------------------------------------
-
 func TestBatchExcludeMovies_Miss2_Success(t *testing.T) {
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
@@ -118,15 +114,10 @@ func TestBatchExcludeMovies_PartialSuccess(t *testing.T) {
 	assert.Equal(t, "NONEXISTENT", resp.Failed[0].ResultID)
 }
 
-// ---------------------------------------------------------------------------
-// Additional updateBatchMoviePosterCrop: dot/dot-dot movieID
-// ---------------------------------------------------------------------------
-
 func TestBatchExcludeMovies_TooManyMovieIDs(t *testing.T) {
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
-	// Create more than bulkExcludeMaxMovies IDs
 	ids := make([]string, bulkExcludeMaxMovies+1)
 	for i := range ids {
 		ids[i] = "MOV-001"
@@ -210,8 +201,6 @@ func TestBatchRescrapeMovies_RunningJobRejected(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, w.Code)
 }
 
-// --- updateBatchMoviePosterFromURL coverage (movie_edit.go:155) ---
-
 func TestPosterCrop_CropWithBoundsError(t *testing.T) {
 	cfg := &config.Config{
 		System: config.SystemConfig{
@@ -238,14 +227,6 @@ func TestPosterCrop_CropWithBoundsError(t *testing.T) {
 	// Should get 400 (CropWithBounds error) — no poster exists to crop
 	assert.Equal(t, 400, w.Code)
 }
-
-// ---------------------------------------------------------------------------
-// updateBatchMovie: 76.9% → uncovered branches:
-// - Job not found for edit (404)
-// - Movie not found in job (404)
-// - MovieRepo.Upsert failure
-// - job.UpdateMovie failure
-// ---------------------------------------------------------------------------
 
 func TestPosterCrop_DotDotMovieID(t *testing.T) {
 	cfg := &config.Config{}
@@ -319,10 +300,6 @@ func TestPosterCrop_Miss2_UpdatePosterCropError(t *testing.T) {
 	// Either 400 (CropWithBounds error) since no poster exists
 	assert.True(t, w.Code == 400 || w.Code == 500, "Expected 400 or 500, got %d: %s", w.Code, w.Body.String())
 }
-
-// ---------------------------------------------------------------------------
-// updateBatchMoviePosterCrop: empty movieID and dot movieID
-// ---------------------------------------------------------------------------
 
 func TestPosterCrop_ResolvePosterIDError(t *testing.T) {
 	cfg := &config.Config{}
@@ -398,13 +375,6 @@ func TestPosterFromURL_DatabaseFindError(t *testing.T) {
 	assert.True(t, w.Code == 200 || w.Code == 400, "Expected 200 or 400, got %d: %s", w.Code, w.Body.String())
 }
 
-// ---------------------------------------------------------------------------
-// updateBatchMoviePosterCrop: 84.4% → uncovered branches:
-// - resolvePosterID error
-// - PosterManager.CropWithBounds error
-// - UpdatePosterCrop error
-// ---------------------------------------------------------------------------
-
 func TestPosterFromURL_DatabasePersistencePath(t *testing.T) {
 	// Test that the database persistence path (FindByID + Upsert) is exercised
 	// when a movie exists in the database.
@@ -459,7 +429,6 @@ func TestPosterFromURL_DatabasePersistencePath(t *testing.T) {
 	assert.True(t, w.Code == 200 || w.Code == 400, "Expected 200 or 400, got %d: %s", w.Code, w.Body.String())
 
 	if w.Code == 200 {
-		// Verify the movie was updated in the database with poster info
 		updated, findErr := deps.Repos.MovieRepo.FindByID(nil, "IPX-535")
 		if findErr == nil && updated != nil {
 			assert.Equal(t, ts.URL+"/poster.jpg", updated.Poster.PosterURL)
@@ -468,7 +437,6 @@ func TestPosterFromURL_DatabasePersistencePath(t *testing.T) {
 }
 
 func TestPosterFromURL_DownloadError_502(t *testing.T) {
-	// Create a server that returns 500 to trigger "status" error branch
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -543,12 +511,7 @@ func TestPosterFromURL_DownloadError_Generic500(t *testing.T) {
 	assert.Equal(t, 400, w.Code, "Response body: %s", w.Body.String())
 }
 
-// ---------------------------------------------------------------------------
-// batchExcludeMovies: lines 307-310 — invalid body
-// ---------------------------------------------------------------------------
-
 func TestPosterFromURL_Miss2_DownloadStatusError(t *testing.T) {
-	// Create a server that returns 500 to trigger "status" error
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
@@ -703,7 +666,6 @@ func TestPosterFromURL_UpdatePosterFromURLFailure(t *testing.T) {
 	// This is hard to test directly without mocking the poster manager.
 	// Instead, test the database persistence path after a successful poster download.
 
-	// Use a test server that serves a valid JPEG
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		img := image.NewRGBA(image.Rect(0, 0, 200, 300))
 		for y := 0; y < 300; y++ {
@@ -826,8 +788,6 @@ func TestUpdateBatchMoviePosterFromURL_Miss3_InvalidJSON(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- updateBatchMoviePosterFromURL: job not found returns 404 ---
-
 func TestUpdateBatchMoviePosterFromURL_Miss3_InvalidMovieID(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -850,8 +810,6 @@ func TestUpdateBatchMoviePosterFromURL_Miss3_InvalidMovieID(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-// --- updateBatchMoviePosterFromURL: invalid JSON returns 400 ---
-
 func TestUpdateBatchMoviePosterFromURL_Miss3_JobNotFound(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -873,8 +831,6 @@ func TestUpdateBatchMoviePosterFromURL_Miss3_JobNotFound(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
-
-// --- updateBatchMoviePosterFromURL: empty movieId returns 404 ---
 
 func TestUpdateBatchMoviePosterFromURL_MissingURL(t *testing.T) {
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
@@ -932,7 +888,6 @@ func TestUpdateBatchMovie_Miss2_UpdateMovieError(t *testing.T) {
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
-	// Create a job and set a result
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/TEST-001.mp4"})
 	job.Controller().SetJobStatus(models.JobStatusCompleted) // D16 admission: completed job accepts edits
 	setJobResult(job, "/path/to/TEST-001.mp4", &resultstore.MovieResult{
@@ -953,10 +908,6 @@ func TestUpdateBatchMovie_Miss2_UpdateMovieError(t *testing.T) {
 	// Should succeed — 200
 	assert.Equal(t, 200, w.Code, "Expected 200, body: %s", w.Body.String())
 }
-
-// ---------------------------------------------------------------------------
-// updateBatchMoviePosterCrop: lines 94-97 — UpdatePosterCrop error
-// ---------------------------------------------------------------------------
 
 func TestUpdateBatchMovie_Miss2_UpsertError(t *testing.T) {
 	cfg := &config.Config{}
@@ -1006,8 +957,6 @@ func TestUpdateBatchMovie_Miss3_InvalidJSON(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- updateBatchMoviePosterFromURL: invalid movie ID returns 404 ---
-
 func TestUpdateBatchMovie_Miss3_JobNotFound(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -1029,8 +978,6 @@ func TestUpdateBatchMovie_Miss3_JobNotFound(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
-
-// --- updateBatchMovie: invalid JSON returns 400 ---
 
 func TestUpdateBatchMovie_MovieNotFoundInJob(t *testing.T) {
 	cfg := &config.Config{}
@@ -1076,15 +1023,8 @@ func TestUpdateBatchMovie_UpsertSuccess(t *testing.T) {
 	assert.Equal(t, "Updated Title", resp.Movie.Title)
 	assert.Equal(t, "NewStudio", resp.Movie.Maker)
 
-	// Verify the movie was persisted in the database
 	dbMovie, findErr := deps.Repos.MovieRepo.FindByID(nil, "IPX-535")
 	if findErr == nil && dbMovie != nil {
 		assert.Equal(t, "Updated Title", dbMovie.Title)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// batchExcludeMovies: 88.2% → uncovered branches:
-// - Empty movie_ids (400)
-// - Too many movie_ids (400)
-// ---------------------------------------------------------------------------

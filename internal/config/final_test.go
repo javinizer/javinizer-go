@@ -13,7 +13,6 @@ func TestSaveFinal_WithExistingFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 
-	// Create initial config
 	cfg := DefaultConfig(nil, nil)
 	cfg.Server.Host = "0.0.0.0"
 	cfg.Server.Port = 9999
@@ -21,7 +20,6 @@ func TestSaveFinal_WithExistingFile(t *testing.T) {
 		t.Fatalf("Save failed: %v", err)
 	}
 
-	// Load and modify
 	loaded, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load failed: %v", err)
@@ -33,13 +31,11 @@ func TestSaveFinal_WithExistingFile(t *testing.T) {
 		t.Errorf("expected port 9999, got %d", loaded.Server.Port)
 	}
 
-	// Save again with modifications
 	loaded.Server.Port = 8080
 	if err := Save(loaded, path); err != nil {
 		t.Fatalf("Second Save failed: %v", err)
 	}
 
-	// Verify
 	loaded2, err := Load(path)
 	if err != nil {
 		t.Fatalf("Second Load failed: %v", err)
@@ -99,7 +95,6 @@ func TestLoadOrCreateFinal_ExistingFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "existing_config.yaml")
 
-	// Create initial config
 	cfg := DefaultConfig(nil, nil)
 	cfg.Server.Port = 7777
 	if err := Save(cfg, path); err != nil {
@@ -120,7 +115,6 @@ func TestAtomicReplaceFileFinal(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test_file.yaml")
 
-	// Write initial content
 	if err := defaultStorage().atomicReplace(path, []byte("initial content")); err != nil {
 		t.Fatalf("atomicReplaceFile failed: %v", err)
 	}

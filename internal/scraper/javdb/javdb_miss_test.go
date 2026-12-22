@@ -17,8 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- ScrapeURL tests (69.4% → higher) ---
-
 func TestScrapeURL_Disabled(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: false}}
 	_, err := s.ScrapeURL(context.Background(), "https://javdb.com/v/abc123")
@@ -114,8 +112,6 @@ func TestScrapeURL_NonDetailPage(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- fetchPageCtx tests (43.5% → higher) ---
-
 func TestFetchPageCtx_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -179,8 +175,6 @@ func TestFetchPageCtx_ContextCancelled(t *testing.T) {
 	requireCancelledScraperError(t, err)
 }
 
-// --- fetchPageDirectCtx tests (75.0% → higher) ---
-
 func TestFetchPageDirectCtx_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -204,8 +198,6 @@ func TestFetchPageDirectCtx_Success(t *testing.T) {
 	assert.Contains(t, html, "direct success")
 }
 
-// --- Close with flaresolverr (50% → higher) ---
-
 func TestClose_WithFlareSolverr(t *testing.T) {
 	// newScraper with use_flaresolverr but nil flaresolverr client
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
@@ -215,8 +207,6 @@ func TestClose_WithFlareSolverr(t *testing.T) {
 	s2 := &scraper{flaresolverr: nil}
 	assert.NoError(t, s2.Close())
 }
-
-// --- CanHandleURL with custom baseURL (90% → 100%) ---
 
 func TestCanHandleURL_CustomBaseURL(t *testing.T) {
 	s := &scraper{
@@ -242,8 +232,6 @@ func TestCanHandleURL_EmptyBaseURL(t *testing.T) {
 
 	assert.True(t, s.CanHandleURL("https://javdb.com/v/abc123"))
 }
-
-// --- newScraper edge cases (78.3% → higher) ---
 
 func TestNewScraper_WithBaseURL(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: "https://custom.javdb.test"}, nil, models.FlareSolverrConfig{})
@@ -281,8 +269,6 @@ func TestNewScraper_ClientBuildError(t *testing.T) {
 	}, &models.ProxyConfig{Enabled: true}, models.FlareSolverrConfig{})
 	require.NotNil(t, s)
 }
-
-// --- parseDetailPage edge cases (96.4% → higher) ---
 
 func TestParseDetailPage_FallbackTitle(t *testing.T) {
 	html := `<html><head><meta property="og:title" content="OG Title Fallback" /></head><body></body></html>`
@@ -426,8 +412,6 @@ func TestParseDetailPage_Trailer(t *testing.T) {
 	assert.Equal(t, "https://video.example.com/trailer.mp4", result.TrailerURL)
 }
 
-// --- Search with direct URL path (83.3% → higher) ---
-
 func TestSearch_VideoCodeDirectURL(t *testing.T) {
 	detailHTML := `
 <html><body>
@@ -519,8 +503,6 @@ func TestSearch_DirectURLFails_FallbackToSearch(t *testing.T) {
 	assert.Equal(t, "Fallback Movie", result.Title)
 }
 
-// --- findDetailSelectionCtx edge cases (88.2% → higher) ---
-
 func TestFindDetailURLCtx_EmptySearchResults(t *testing.T) {
 	searchHTML := `<html><body><div class="movie-list"></div></body></html>`
 
@@ -581,8 +563,6 @@ func TestFindDetailURLCtx_VariantMatch(t *testing.T) {
 	assert.Equal(t, "https://javdb.test/v/var123", url)
 }
 
-// --- extractActresses edge cases (93.9% → higher) ---
-
 func TestExtractActresses_MaleActorExcluded(t *testing.T) {
 	html := `
 <html><body>
@@ -635,8 +615,6 @@ func TestExtractActresses_Empty(t *testing.T) {
 	assert.Nil(t, actresses)
 }
 
-// --- scanSymbolSibling edge cases (76.2% → higher) ---
-
 func TestScanSymbolSibling_NoSymbolClass(t *testing.T) {
 	html := `<span><a href="/a/1">Actress</a><strong class="other">text</strong></span>`
 	doc := docFromHTMLMiss(t, html)
@@ -678,13 +656,9 @@ func TestScanSymbolSibling_MaleSymbolText(t *testing.T) {
 	assert.Equal(t, "male", result)
 }
 
-// --- nodeText edge case (92.3% → higher) ---
-
 func TestNodeText_Nil(t *testing.T) {
 	assert.Equal(t, "", nodeText(nil))
 }
-
-// --- isLikelyMaleActorLink edge cases (86.7% → higher) ---
 
 func TestIsLikelyMaleActorLink_MaleClass(t *testing.T) {
 	html := `<a class="gender-male" href="/a/1">Male</a>`
@@ -740,8 +714,6 @@ func TestIsLikelyMaleActorLink_NoIndicators(t *testing.T) {
 	assert.False(t, isLikelyMaleActorLink(sel))
 }
 
-// --- extractStringList edge cases (91.7% → higher) ---
-
 func TestExtractStringList_NAValue(t *testing.T) {
 	html := `<span>N/A</span>`
 	doc := docFromHTMLMiss(t, html)
@@ -765,8 +737,6 @@ func TestExtractStringList_JapaneseComma(t *testing.T) {
 	result := extractStringList(sel)
 	assert.Len(t, result, 2)
 }
-
-// --- extractScreenshotURLs edge cases (95.5% → higher) ---
 
 func TestExtractScreenshotURLs_LoginLink(t *testing.T) {
 	html := `
@@ -806,8 +776,6 @@ func TestExtractScreenshotURLs_ImgFallback(t *testing.T) {
 	assert.Contains(t, urls[0], "lazy1.jpg")
 }
 
-// --- extractFirstURL edge cases ---
-
 func TestExtractFirstURL_DataOriginal(t *testing.T) {
 	html := `<div class="video-cover" data-original="https://img.example.com/lazy_cover.jpg"></div>`
 	doc := docFromHTMLMiss(t, html)
@@ -823,8 +791,6 @@ func TestExtractFirstURL_NoMatch(t *testing.T) {
 	url := extractFirstURL(doc, []string{".nonexistent"}, "https://javdb.com")
 	assert.Equal(t, "", url)
 }
-
-// --- parseRating edge cases ---
 
 func TestParseRating_Empty(t *testing.T) {
 	assert.Nil(t, parseRating(""))
@@ -849,16 +815,12 @@ func TestParseRating_ZeroValues(t *testing.T) {
 	assert.Nil(t, r) // both score and votes are 0
 }
 
-// --- Module Register (50% → higher) ---
-
 func TestRegister_JavDB(t *testing.T) {
 	reg := scraperutil.NewScraperRegistry()
 	assert.NotPanics(t, func() {
 		Register(reg)
 	})
 }
-
-// --- Helper types ---
 
 type javdbTestTransport struct {
 	server *httptest.Server

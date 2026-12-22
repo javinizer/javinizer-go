@@ -238,7 +238,6 @@ func TestIdentifyDifferencesExtended_Genres(t *testing.T) {
 	for _, d := range diffs {
 		if d.Field == "genres" {
 			found = true
-			// Check that formatted output includes names, not just count
 			assert.Contains(t, d.NFOValue.(string), "Drama")
 			assert.Contains(t, d.ScrapedValue.(string), "Romance")
 			break

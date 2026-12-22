@@ -52,8 +52,6 @@ func TestCompareOrchestrator_UnavailableScrapeIsDistinctFromNoResult(t *testing.
 	}
 }
 
-// --- Compare orchestrator preset integration tests ---
-
 func TestCompareOrchestrator_PresetConservative(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	nfoData := &models.Movie{ID: "TEST-001", Title: "NFO Title"}
@@ -116,8 +114,6 @@ func TestCompareOrchestrator_Strategies(t *testing.T) {
 	}
 }
 
-// --- noOpCompareOrchestrator tests ---
-
 func TestNoOpCompareOrchestrator_Execute_ReturnsError(t *testing.T) {
 	orch := noOpCompareOrchestrator{}
 	result, err := orch.Execute(context.Background(), CompareCmd{})
@@ -125,8 +121,6 @@ func TestNoOpCompareOrchestrator_Execute_ReturnsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "compare not configured")
 	assert.Nil(t, result)
 }
-
-// --- identifyDifferences tests ---
 
 func TestIdentifyDifferences_NoDifferences(t *testing.T) {
 	nfoMovie := &models.Movie{ID: "TEST-001", Title: "Same Title", Maker: "Same Maker"}

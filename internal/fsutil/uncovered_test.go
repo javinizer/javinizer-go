@@ -102,7 +102,6 @@ func TestCopyFileFs_BasicOsFsUncovered(t *testing.T) {
 }
 
 func TestAferoRemoveAll_WalkErrorUncovered(t *testing.T) {
-	// Test that AferoRemoveAll handles walk errors properly
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/tmp/dir", 0755))
 	// Create a regular file — AferoRemoveAll should handle this

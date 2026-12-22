@@ -195,7 +195,6 @@ func TestScraperRegistryConfigFromApp(t *testing.T) {
 		"test-scraper": {Enabled: true, Language: "en"},
 	})
 
-	// Verify the config was constructed correctly
 	assert.Contains(t, cfg.Overrides, "test-scraper")
 	assert.True(t, cfg.Overrides["test-scraper"].Enabled)
 	assert.Equal(t, "en", cfg.Overrides["test-scraper"].Language)

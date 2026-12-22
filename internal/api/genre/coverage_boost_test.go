@@ -13,8 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// --- exportGenreReplacements: repo.List error branch ---
-
 func TestExportGenreReplacements_RepoError(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db down"))
@@ -43,8 +41,6 @@ func TestUpdateWordReplacement_FindByOriginalError(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "internal server error")
 }
 
-// --- updateWordReplacement: Upsert error ---
-
 func TestUpdateWordReplacement_UpsertError(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "word").Return(
@@ -59,8 +55,6 @@ func TestUpdateWordReplacement_UpsertError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
 }
-
-// --- exportWordReplacements: repo.List error branch ---
 
 func TestExportWordReplacements_RepoError(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)

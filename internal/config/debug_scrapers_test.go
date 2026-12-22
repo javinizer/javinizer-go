@@ -20,7 +20,6 @@ func TestDebugScrapersInOverrides(t *testing.T) {
 
 	t.Logf("Proxy.Profiles: %+v", cfg.Scrapers.Proxy.Profiles)
 
-	// Check javlibrary
 	if javCfg, ok := cfg.Scrapers.Overrides["javlibrary"]; ok {
 		t.Logf("javlibrary.Proxy: %+v", javCfg.Proxy)
 	} else {

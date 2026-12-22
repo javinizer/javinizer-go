@@ -84,8 +84,6 @@ func setupDBAndServer(t *testing.T) (*gin.Engine, *ServerDependencies) {
 	return router, deps
 }
 
-// ---- Genre Replacement E2E ----
-
 func TestE2E_GenreReplacementCRUD(t *testing.T) {
 	router, _ := setupDBAndServer(t)
 
@@ -204,8 +202,6 @@ func TestE2E_GenreReplacementImportInvalidJSON(t *testing.T) {
 	assert.Equal(t, 400, w.Code)
 }
 
-// ---- Word Replacement E2E ----
-
 func TestE2E_WordReplacementCRUD(t *testing.T) {
 	router, _ := setupDBAndServer(t)
 
@@ -274,8 +270,6 @@ func TestE2E_WordReplacementImportInvalidJSON(t *testing.T) {
 	router.ServeHTTP(w, req)
 	assert.Equal(t, 400, w.Code)
 }
-
-// ---- Actress E2E ----
 
 func TestE2E_ActressExportEmpty(t *testing.T) {
 	router, _ := setupDBAndServer(t)

@@ -212,7 +212,6 @@ func seedRevertableJob(t *testing.T, deps *core.APIDeps, fs afero.Fs, movieIDs [
 	now := time.Now()
 	oneHourAgo := now.Add(-1 * time.Hour)
 
-	// Create the organized job
 	job := &models.Job{
 		ID:          jobID,
 		Status:      models.JobStatusOrganized,

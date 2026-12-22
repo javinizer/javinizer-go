@@ -37,7 +37,6 @@ func TestConfigUpdateService_ValidateAndApply_PreserveRedactedSecrets(t *testing
 	err := svc.ValidateAndApply(oldCfg, newCfg, nil)
 	require.NoError(t, err)
 
-	// Verify redacted values were preserved from old config
 	savedCfg := deps.CoreDeps.GetConfig()
 	assert.Equal(t, "real-dsn-value", savedCfg.Database.DSN)
 	assert.Equal(t, "real-openai-key", savedCfg.Metadata.Translation.OpenAI.APIKey)
@@ -101,7 +100,6 @@ func TestConfigUpdateService_ValidateAndApply_Success(t *testing.T) {
 	err := svc.ValidateAndApply(oldCfg, newCfg, nil)
 	require.NoError(t, err)
 
-	// Verify the new config was applied
 	savedCfg := deps.CoreDeps.GetConfig()
 	assert.Equal(t, "0.0.0.0", savedCfg.Server.Host)
 	assert.Equal(t, 9090, savedCfg.Server.Port)

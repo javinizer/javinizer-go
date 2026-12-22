@@ -16,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Close: with flaresolverr that has error ---
-
 func TestClose_Miss3_FlareSolverrError(t *testing.T) {
 	s := &scraper{
 		flaresolverr: nil,
@@ -25,8 +23,6 @@ func TestClose_Miss3_FlareSolverrError(t *testing.T) {
 	err := s.Close()
 	assert.NoError(t, err) // Close always returns nil even if flaresolverr.Close() errors
 }
-
-// --- ScrapeURL: disabled scraper ---
 
 func TestScrapeURL_Miss3_DisabledScraper(t *testing.T) {
 	s := &scraper{
@@ -44,8 +40,6 @@ func TestScrapeURL_Miss3_DisabledScraper(t *testing.T) {
 	assert.Contains(t, err.Error(), "disabled")
 }
 
-// --- ScrapeURL: not handled URL ---
-
 func TestScrapeURL_Miss3_NotHandledURL(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -60,8 +54,6 @@ func TestScrapeURL_Miss3_NotHandledURL(t *testing.T) {
 	_, err := s.ScrapeURL(context.Background(), "https://example.com/v/abc123")
 	require.Error(t, err)
 }
-
-// --- ScrapeURL: Cloudflare challenge detected on sparse page ---
 
 func TestScrapeURL_Miss3_CloudflareChallengeOnSparsePage(t *testing.T) {
 	cfHTML := `<html><body><title>Just a moment...</title><div class="cloudflare"><p>Attention Required! Checking your browser before accessing. DDoS protection by Cloudflare. Ray ID: abc123.</p></div></body></html>`
@@ -117,8 +109,6 @@ func TestScrapeURL_Miss3_FetchReturnsScraperError(t *testing.T) {
 	requireCancelledScraperError(t, err)
 }
 
-// --- Search: disabled scraper ---
-
 func TestSearch_Miss3_DisabledScraper(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -134,8 +124,6 @@ func TestSearch_Miss3_DisabledScraper(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "disabled")
 }
-
-// --- Search: direct URL lookup succeeds for JavDB video code ---
 
 func TestSearch_Miss3_DirectURLVideoCode(t *testing.T) {
 	detailHTML := `
@@ -176,8 +164,6 @@ func TestSearch_Miss3_DirectURLVideoCode(t *testing.T) {
 	require.NotNil(t, result)
 	assert.Equal(t, "Direct Maker", result.Maker)
 }
-
-// --- Search: direct URL lookup fails, falls back to search ---
 
 func TestSearch_Miss3_DirectURLFailsFallsBackToSearch(t *testing.T) {
 	searchHTML := `
@@ -265,8 +251,6 @@ func TestFetchPageCtx_Miss3_DirectNon200(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- fetchPageCtx: Cloudflare challenge page triggers FlareSolverr fallback ---
-
 func TestFetchPageCtx_Miss3_CloudflarePageNoFlareSolverr(t *testing.T) {
 	cfHTML := `<html><body><title>Just a moment...</title><p>Cloudflare attention required. Checking your browser before accessing. DDoS protection by Cloudflare. Ray ID: abc123. cf-ray: xyz. /cdn-cgi/ path.</p></body></html>`
 
@@ -298,8 +282,6 @@ func TestFetchPageCtx_Miss3_CloudflarePageNoFlareSolverr(t *testing.T) {
 	}
 }
 
-// --- fetchPageCtx: cancelled request ---
-
 func TestFetchPageCtx_Miss3_CancelledRequest(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -316,8 +298,6 @@ func TestFetchPageCtx_Miss3_CancelledRequest(t *testing.T) {
 	_, err := s.fetchPageCtx(ctx, "https://javdb.com/v/test")
 	requireCancelledScraperError(t, err)
 }
-
-// --- findDetailSelectionCtx: cancelled context ---
 
 func TestFindDetailURLCtx_Miss3_CancelledContext(t *testing.T) {
 	s := &scraper{
@@ -337,8 +317,6 @@ func TestFindDetailURLCtx_Miss3_CancelledContext(t *testing.T) {
 	requireCancelledScraperError(t, err)
 }
 
-// --- GetURL: empty ID ---
-
 func TestGetURL_Miss3_EmptyID(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	_, err := s.GetURL(context.Background(), "")
@@ -354,8 +332,6 @@ func TestGetURL_Miss3_WhitespaceID(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot be empty")
 }
-
-// --- fetchPageDirectCtx: Cloudflare challenge page ---
 
 func TestFetchPageDirectCtx_Miss3_CloudflarePage(t *testing.T) {
 	cfHTML := `<html><body><title>Just a moment...</title><p>Cloudflare attention required. Checking your browser before accessing. DDoS protection by Cloudflare. Ray ID: abc123. cf-ray: xyz. /cdn-cgi/ path.</p></body></html>`
@@ -384,8 +360,6 @@ func TestFetchPageDirectCtx_Miss3_CloudflarePage(t *testing.T) {
 		assert.Equal(t, models.ScraperErrorKindBlocked, scraperErr.Kind)
 	}
 }
-
-// --- Search: retry path where retry also sparse ---
 
 func TestSearch_Miss3_SparseDetailRetryAlsoSparse(t *testing.T) {
 	searchHTML := `
@@ -431,8 +405,6 @@ func TestSearch_Miss3_SparseDetailRetryAlsoSparse(t *testing.T) {
 	_, err := s.Search(context.Background(), "SPA3-001")
 	require.Error(t, err)
 }
-
-// --- findDetailSelectionCtx: single fallback link ---
 
 func TestFindDetailURLCtx_Miss3_SingleFallbackLink(t *testing.T) {
 	searchHTML := `
@@ -488,22 +460,16 @@ func TestFindDetailURLCtx_Miss3_SingleFallbackLink(t *testing.T) {
 	require.NotNil(t, result)
 }
 
-// --- CanHandleURL: with custom base URL ---
-
 func TestCanHandleURL_Miss3_CustomBaseURL(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.test.com"}}
 	assert.True(t, s.CanHandleURL("https://javdb.test.com/v/abc123"))
 	assert.False(t, s.CanHandleURL("https://javdb.com/v/abc123"))
 }
 
-// --- CanHandleURL: invalid URL ---
-
 func TestCanHandleURL_Miss3_InvalidURL(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	assert.False(t, s.CanHandleURL("://not-a-url"))
 }
-
-// --- ResolveDownloadProxyForHost: various hosts ---
 
 func TestResolveDownloadProxyForHost_Miss3(t *testing.T) {
 	s := &scraper{

@@ -13,11 +13,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ---------------------------------------------------------------------------
-// configToYAMLDocument: 66.7% → target error paths (marshal error, unmarshal
-// error, invalid document kind). The happy path is already covered extensively.
-// ---------------------------------------------------------------------------
-
 func TestConfigToYAMLDocument_MarshalError(t *testing.T) {
 	// Verify the error message format by testing that
 	// a nil config either succeeds or returns the right error.
@@ -56,16 +51,6 @@ func TestEncodeYAMLDocument_EncodeThenCloseSuccess(t *testing.T) {
 	assert.Contains(t, string(data), "0.0.0.0")
 	assert.Contains(t, string(data), "8080")
 }
-
-// ---------------------------------------------------------------------------
-// acquireConfigFileLock: 66.7% → uncovered error paths:
-// - write failure after creating lock file
-// - sync failure after writing lock file
-// - close failure after writing/syncing lock file
-// - timeout waiting for lock (deadline exceeded)
-// - non-IsExist error from OpenFile
-// - readErr is nil but shouldReap returns false (lock not stale)
-// ---------------------------------------------------------------------------
 
 func TestAcquireConfigFileLock_WriteFailureAfterCreate(t *testing.T) {
 	// This branch is extremely hard to trigger because WriteString succeeds
@@ -156,7 +141,6 @@ func TestAcquireConfigFileLock_LockStatDisappearsBetweenReadAndStat(t *testing.T
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")
 
-	// First, acquire and release to verify basic functionality
 	unlock, err := acquireConfigFileLock(configPath)
 	require.NoError(t, err)
 	unlock()
@@ -177,13 +161,6 @@ func TestAcquireConfigFileLock_LockStatDisappearsBetweenReadAndStat(t *testing.T
 	unlock()
 }
 
-// ---------------------------------------------------------------------------
-// syncDir: 70.0% → uncovered: the Sync() error path on non-Windows.
-// On macOS/Linux, f.Sync() on a directory typically succeeds, so the error
-// branch is hard to hit with real filesystems. We cover it by testing the
-// successful path thoroughly and verifying the error return for nonexistent dirs.
-// ---------------------------------------------------------------------------
-
 func TestSyncDir_FileAsDir(t *testing.T) {
 	// Try syncing a file path instead of a directory — should fail
 	dir := t.TempDir()
@@ -196,16 +173,6 @@ func TestSyncDir_FileAsDir(t *testing.T) {
 	// but generally this succeeds. Just ensure no panic.
 	_ = err
 }
-
-// ---------------------------------------------------------------------------
-// atomicReplaceFile: 57.7% → uncovered branches:
-// - Write error
-// - Sync error on temp file
-// - Close error on temp file
-// - Rename error on non-Windows (already covered for nonexistent dir)
-// - The cleanup=false path (success, already covered)
-// - The syncDir failure path after rename
-// ---------------------------------------------------------------------------
 
 func TestAtomicReplaceFile_WriteFailure(t *testing.T) {
 	// It's very hard to make Write fail on a fresh file with write permission.
@@ -248,11 +215,6 @@ func TestAtomicReplaceFile_RenameErrorOnNonWindows(t *testing.T) {
 	// The existing test for invalid path covers this branch sufficiently.
 }
 
-// ---------------------------------------------------------------------------
-// mergeYAMLNode: 87.0% → uncovered: DocumentNode merge with empty dst.Content,
-// and DocumentNode merge with empty src.Content.
-// ---------------------------------------------------------------------------
-
 func TestMergeYAMLNode_DocumentNodeEmptyDst(t *testing.T) {
 	// Empty dst Content with DocumentNode — should clone src's first content node
 	dst := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{}}
@@ -292,11 +254,6 @@ func TestMergeYAMLNode_NonMappingNonDocument(t *testing.T) {
 	assert.Equal(t, "keep-me", dst.HeadComment, "metadata should be preserved from dst")
 }
 
-// ---------------------------------------------------------------------------
-// parseYAMLDocument: 83.3% → the "invalid YAML document" kind check
-// (non-DocumentNode after successful unmarshal).
-// ---------------------------------------------------------------------------
-
 func TestParseYAMLDocument_ScalarNotDocument(t *testing.T) {
 	// yaml.v3 always produces a DocumentNode for any valid YAML input,
 	// so the "invalid YAML document" branch (doc.Kind != DocumentNode) is
@@ -306,13 +263,6 @@ func TestParseYAMLDocument_ScalarNotDocument(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, yaml.DocumentNode, doc.Kind)
 }
-
-// ---------------------------------------------------------------------------
-// Save: 80.0% → uncovered branches:
-// - MkdirAll failure (covered in existing test via readonly dir)
-// - readErr != nil && !os.IsNotExist(readErr) (permission denied on read)
-// - readErr == nil but parseErr != nil (malformed YAML) — covered in existing test
-// ---------------------------------------------------------------------------
 
 func TestSave_ReadPermissionDenied(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -337,11 +287,6 @@ func TestSave_ReadPermissionDenied(t *testing.T) {
 	// can replace a no-permission file. Either way, the read-error branch is covered.
 	_ = err
 }
-
-// ---------------------------------------------------------------------------
-// replaceFile: 81.2% → uncovered: stat error that is NOT IsNotExist
-// (e.g., permission denied on stat).
-// ---------------------------------------------------------------------------
 
 func TestReplaceFile_PermissionError(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -371,12 +316,6 @@ func TestReplaceFile_PermissionError(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrPermission)
 }
 
-// ---------------------------------------------------------------------------
-// shouldReapConfigLock: 88.9% → uncovered: Windows branch where pid == os.Getpid()
-// (stale lock from own process on Windows should NOT be reaped).
-// We test the non-Windows live-process branch and the Windows-specific branch.
-// ---------------------------------------------------------------------------
-
 func TestShouldReapConfigLock_WindowsOwnPIDStale(t *testing.T) {
 	// This tests the Windows branch: stale lock from our own PID should NOT be reaped.
 	// On non-Windows, the isProcessAlive check handles this.
@@ -394,11 +333,6 @@ func TestShouldReapConfigLock_WindowsOwnPIDStale(t *testing.T) {
 		assert.False(t, result, "stale lock from live process should not be reaped")
 	}
 }
-
-// ---------------------------------------------------------------------------
-// isProcessAlive: 88.9% → uncovered: EPERM case (process exists but we lack
-// permission to signal it). This is hard to trigger without root privileges.
-// ---------------------------------------------------------------------------
 
 func TestIsProcessAlive_EPERM(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -421,11 +355,6 @@ func TestIsProcessAlive_EPERM(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// LoadOrCreate: 91.2% → uncovered: the "changed" path in Prepare that triggers
-// a save. And the statErr that is neither nil nor IsNotExist.
-// ---------------------------------------------------------------------------
-
 func TestLoadOrCreate_StatErrorNotPermission(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows doesn't enforce Unix-style directory permissions")
@@ -446,13 +375,6 @@ func TestLoadOrCreate_StatErrorNotPermission(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to stat config file")
 }
 
-// ---------------------------------------------------------------------------
-// createConfigFromEmbedded: 85.7% → uncovered: applyInitDefaultsFromEnv
-// returning true (already covered by existing test), and the Load failure
-// path after writing the embedded config (extremely unlikely to fail).
-// We can't easily make Load fail on a valid YAML file.
-// ---------------------------------------------------------------------------
-
 func TestCreateConfigFromEmbedded_Success(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.yaml")
 	cfg, err := defaultStorage().createFromEmbedded(p)
@@ -460,11 +382,6 @@ func TestCreateConfigFromEmbedded_Success(t *testing.T) {
 	require.NotNil(t, cfg)
 	assert.Equal(t, CurrentConfigVersion, cfg.ConfigVersion)
 }
-
-// ---------------------------------------------------------------------------
-// Additional coverage for the mergeYAMLNode DocumentNode → MappingNode
-// branch where dst has content but src also has content (the common path).
-// ---------------------------------------------------------------------------
 
 func TestMergeYAMLNode_DocumentNodeBothHaveContent(t *testing.T) {
 	dst := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{
@@ -486,11 +403,6 @@ func TestMergeYAMLNode_DocumentNodeBothHaveContent(t *testing.T) {
 	require.Equal(t, yaml.MappingNode, mapping.Kind)
 	assert.Len(t, mapping.Content, 4) // a=1, b=2
 }
-
-// ---------------------------------------------------------------------------
-// parseConfigLockMetadata: 95.8% → uncovered: the empty-part branch
-// (part == "" after splitting) and the len(kv) != 2 branch.
-// ---------------------------------------------------------------------------
 
 func TestParseConfigLockMetadata_EdgeCases(t *testing.T) {
 	t.Run("trailing separator produces empty part", func(t *testing.T) {
@@ -515,12 +427,6 @@ func TestParseConfigLockMetadata_EdgeCases(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// Save: readErr == nil, existingData == data (no-op write) — already covered
-// by TestSave_V5_IdempotentNoWrite. The branch where readErr != nil &&
-// !os.IsNotExist(readErr) falls back to canonical YAML — test below.
-// ---------------------------------------------------------------------------
-
 func TestSave_UnreadableExistingFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows doesn't enforce Unix-style file permissions")
@@ -543,11 +449,6 @@ func TestSave_UnreadableExistingFile(t *testing.T) {
 	_ = err
 }
 
-// ---------------------------------------------------------------------------
-// Additional coverage for mergeYAMLNode with different kind combinations
-// (src is mapping but dst is scalar, etc.)
-// ---------------------------------------------------------------------------
-
 func TestMergeYAMLNode_ScalarDstMappingSrc(t *testing.T) {
 	// dst is scalar, src is mapping → replacement path
 	dst := &yaml.Node{Kind: yaml.ScalarNode, Value: "scalar", HeadComment: "comment"}
@@ -559,11 +460,6 @@ func TestMergeYAMLNode_ScalarDstMappingSrc(t *testing.T) {
 	assert.Equal(t, yaml.MappingNode, dst.Kind)
 	assert.Equal(t, "comment", dst.HeadComment)
 }
-
-// ---------------------------------------------------------------------------
-// Helper functions for integer-to-string conversion without importing strconv
-// in test files (strconv.Itoa is already available via the tested package).
-// ---------------------------------------------------------------------------
 
 func itoa(v int) string {
 	return strconv.Itoa(v)

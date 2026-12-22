@@ -117,7 +117,6 @@ func TestScraper_GetURL_IDValidation(t *testing.T) {
 
 // TestScraper_GetURL_HTTP tests GetURL with a mock HTTP server
 func TestScraper_GetURL_HTTP(t *testing.T) {
-	// Create mock HTML responses
 	mockedSearchHTML := `
 		<html>
 		<body>
@@ -303,11 +302,9 @@ func TestResolveDownloadProxyForHost(t *testing.T) {
 	_, _, ok := scraper.ResolveDownloadProxyForHost("www.aventertainments.com")
 	assert.True(t, ok, "Should return true for aventertainments.com host")
 
-	// Test with non-aventertainment host
 	_, _, ok = scraper.ResolveDownloadProxyForHost("example.com")
 	assert.False(t, ok, "Should return false for non-aventertainment host")
 
-	// Test with empty host
 	_, _, ok = scraper.ResolveDownloadProxyForHost("")
 	assert.False(t, ok, "Should return false for empty host")
 }

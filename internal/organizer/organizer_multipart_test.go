@@ -112,7 +112,6 @@ func TestOrganizeBatch_GroupsAndSortsParts(t *testing.T) {
 		Title: "Test Movie",
 	}
 
-	// Create matches in non-sorted order
 	matches := []models.FileMatchInfo{
 		{
 			MovieID:     "IPX-535",
@@ -130,7 +129,6 @@ func TestOrganizeBatch_GroupsAndSortsParts(t *testing.T) {
 		},
 	}
 
-	// Create the source files
 	for _, match := range matches {
 		if err := os.WriteFile(match.Path, []byte("fake video"), 0644); err != nil {
 			t.Fatalf("Failed to create test file: %v", err)
@@ -143,7 +141,6 @@ func TestOrganizeBatch_GroupsAndSortsParts(t *testing.T) {
 
 	destDir := filepath.Join(tmpDir, "dest")
 
-	// Run OrganizeBatch in dry-run mode
 	results, err := organizeBatchViaOrganizeSimple(o, matches, movies, destDir, true, false, false)
 	if err != nil {
 		t.Fatalf("organizeBatchViaOrganizeSimple failed: %v", err)

@@ -108,7 +108,6 @@ func TestListActresses_WithTranslations(t *testing.T) {
 	actress := &models.Actress{DMMID: 1, FirstName: "Yui", LastName: "Hatano", JapaneseName: "波多野結衣"}
 	require.NoError(t, repo.Create(context.Background(), actress))
 
-	// Add translation using Upsert
 	require.NoError(t, transRepo.Upsert(context.Background(), &models.ActressTranslation{
 		ActressID: actress.ID,
 		Language:  "en",
@@ -332,7 +331,6 @@ func TestDeleteActress_Handler(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	// Verify gone
 	_, err := repo.FindByID(context.Background(), existing.ID)
 	assert.Error(t, err, "models.Actress should be deleted")
 }
@@ -356,7 +354,6 @@ func TestListActresses_Empty(t *testing.T) {
 func TestListActresses_PaginationWithSearch(t *testing.T) {
 	_, repo, _ := setupActressTestDB(t)
 
-	// Create 5 actresses with similar names
 	for i := 0; i < 5; i++ {
 		require.NoError(t, repo.Create(context.Background(), &models.Actress{
 			DMMID:     600 + i,

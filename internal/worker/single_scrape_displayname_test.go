@@ -90,7 +90,6 @@ func TestDisplayTitleRegenerationWithMergeStrategies(t *testing.T) {
 			tmpDir := t.TempDir()
 			nfoPath := filepath.Join(tmpDir, "ABP-960.nfo")
 
-			// Create test NFO file with the template-applied title
 			testNFO := &nfo.Movie{
 				ID:    "ABP-960",
 				Title: tt.nfoTitle,
@@ -118,7 +117,6 @@ func TestDisplayTitleRegenerationWithMergeStrategies(t *testing.T) {
 			mergeResult, err := nfo.MergeMovieMetadataWithOptions(scrapedMovie, parseResult.Movie, scalar, mergeArrays)
 			require.NoError(t, err, "Merge should succeed")
 
-			// Check which title was chosen by the merge
 			mergedMovie := mergeResult.Merged
 			t.Logf("Merged title: %q (from NFO: %q, from scraper: %q)", mergedMovie.Title, tt.nfoTitle, tt.scraperTitle)
 
@@ -153,7 +151,6 @@ func TestDisplayTitleRegenerationWithMergeStrategies(t *testing.T) {
 				t.Logf("Kept existing title as DisplayTitle (no regeneration): %q", finalDisplayTitle)
 			}
 
-			// Verify the final DisplayTitle matches expected
 			assert.Equal(t, tt.expectedDisplayTitle, finalDisplayTitle,
 				"DisplayTitle should match expected value: %s", tt.description)
 
@@ -185,7 +182,6 @@ func TestDisplayTitleWithEmptyNFOTitle(t *testing.T) {
 	tmpDir := t.TempDir()
 	nfoPath := filepath.Join(tmpDir, "TEST-001.nfo")
 
-	// Create NFO with empty title
 	testNFO := &nfo.Movie{
 		ID:    "TEST-001",
 		Title: "", // Empty title
@@ -310,7 +306,6 @@ func TestDisplayTitleWithCachedMovie(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Create temporary NFO file
 			tmpDir := t.TempDir()
 			nfoPath := filepath.Join(tmpDir, "TEST-001.nfo")
 

@@ -1404,8 +1404,6 @@ func TestRescrapePanicInHeldSectionReleasesFamilyKey(t *testing.T) {
 	// re-homes it (witness-analogous). That is by design.
 }
 
-// --- guard/backup matrix for poster_cleanup.go + predicate edges ---
-
 // codex cloud P2: an un-writable in-flight sentinel must refuse generation —
 // otherwise crop/download admission sees neither marker nor parked leg
 // between key release and CAS commit.

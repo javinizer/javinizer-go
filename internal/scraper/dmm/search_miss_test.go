@@ -17,8 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- sortCandidates tests ---
-
 func TestSortCandidates_ByPriority(t *testing.T) {
 	candidates := []urlCandidate{
 		{url: "https://www.dmm.co.jp/rental/ppr/-/detail/=/cid=a/", priority: 0, idLength: 5},
@@ -43,8 +41,6 @@ func TestSortCandidates_SamePriorityByLength(t *testing.T) {
 	assert.Equal(t, 10, candidates[2].idLength)
 }
 
-// --- maxPriority tests ---
-
 func TestMaxPriority_Empty(t *testing.T) {
 	assert.Equal(t, 0, maxPriority(nil))
 	assert.Equal(t, 0, maxPriority([]urlCandidate{}))
@@ -58,8 +54,6 @@ func TestMaxPriority_WithCandidates(t *testing.T) {
 	}
 	assert.Equal(t, 350, maxPriority(candidates))
 }
-
-// --- getURLCtx: context cancellation ---
 
 func TestGetURLCtx_CancelledContext(t *testing.T) {
 	repo := newDMMTestRepo(t)
@@ -80,8 +74,6 @@ func TestGetURLCtx_CancelledContext(t *testing.T) {
 	_, err := scraper.GetURL(ctx, "IPX-535")
 	require.ErrorContains(t, err, context.Canceled.Error())
 }
-
-// --- getURLCtx: search fails for all queries, tries direct URLs ---
 
 func TestGetURLCtx_AllSearchQueriesFail(t *testing.T) {
 	repo := newDMMTestRepo(t)
@@ -114,8 +106,6 @@ func TestGetURLCtx_AllSearchQueriesFail(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, http.StatusInternalServerError, se.StatusCode)
 }
-
-// --- getURLCtx: no candidates from search or direct URLs ---
 
 func TestGetURLCtx_NoCandidatesAnywhere(t *testing.T) {
 	repo := newDMMTestRepo(t)
@@ -186,8 +176,6 @@ func TestGetURLCtx_LowPrioritySearchSupplementedByDirect(t *testing.T) {
 	assert.Contains(t, url, "digital/videoa")
 }
 
-// --- tryDirectURLs: cancelled context ---
-
 func TestTryDirectURLs_CancelledContext(t *testing.T) {
 	// Deterministic transport (codex): no request may touch the network, so
 	// the outcome cannot depend on DMM's reachability. Every candidate URL
@@ -208,8 +196,6 @@ func TestTryDirectURLs_CancelledContext(t *testing.T) {
 	candidates := s.tryDirectURLs(ctx, "test001")
 	assert.Empty(t, candidates, "no direct URL may qualify when every request 404s")
 }
-
-// --- tryDirectURLs: nil response ---
 
 func TestTryDirectURLs_NilResponseHandling(t *testing.T) {
 	// Test that direct URL probing handles various non-200 responses gracefully.
@@ -232,8 +218,6 @@ func TestTryDirectURLs_NilResponseHandling(t *testing.T) {
 	// All URLs return 404, so no candidates should be found
 	assert.Empty(t, candidates)
 }
-
-// --- tryDirectURLs: 302 redirect is accepted ---
 
 func TestTryDirectURLs_302RedirectAccepted(t *testing.T) {
 	transport := &dmmSearchSuccessRoundTripper{
@@ -259,8 +243,6 @@ func TestTryDirectURLs_302RedirectAccepted(t *testing.T) {
 	require.NotEmpty(t, candidates)
 	assert.Equal(t, physicalURLFor("test001"), candidates[0].url)
 }
-
-// --- Search: browser mode path ---
 
 func TestSearch_BrowserModeForVideoDmm(t *testing.T) {
 
@@ -296,8 +278,6 @@ func TestSearch_BrowserModeForVideoDmm(t *testing.T) {
 	require.ErrorContains(t, err, "browser fetch failed")
 }
 
-// --- Search: cancelled context ---
-
 func TestSearch_CancelledContextBeforeRateLimiter(t *testing.T) {
 	repo := newDMMTestRepo(t)
 	require.NoError(t, repo.Create(context.TODO(), &models.ContentIDMapping{
@@ -310,7 +290,6 @@ func TestSearch_CancelledContextBeforeRateLimiter(t *testing.T) {
 	scraper := newScraper(&settings, &models.ProxyConfig{}, models.FlareSolverrConfig{},
 		dmmOptions{ScrapeActress: false, Browser: models.BrowserConfig{Enabled: false, Timeout: 30}, ContentIDRepo: repo})
 
-	// Set up transport with a digital URL that would succeed
 	transport := &dmmSearchSuccessRoundTripper{
 		responses: map[string]struct {
 			status int
@@ -423,8 +402,6 @@ func (rt *detailFetchErrorRoundTripper) RoundTrip(req *http.Request) (*http.Resp
 	}, nil
 }
 
-// --- ScrapeURL: browser mode path for video.dmm.co.jp ---
-
 func TestScrapeURL_BrowserModeVideoDMM(t *testing.T) {
 	s := &scraper{
 		enabled:       true,
@@ -444,8 +421,6 @@ func TestScrapeURL_BrowserModeVideoDMM(t *testing.T) {
 	require.ErrorContains(t, err, context.Canceled.Error())
 }
 
-// --- ScrapeURL: rate limit error ---
-
 func TestScrapeURL_RateLimitError(t *testing.T) {
 	s := &scraper{
 		enabled:     true,
@@ -461,8 +436,6 @@ func TestScrapeURL_RateLimitError(t *testing.T) {
 	_, err := s.ScrapeURL(ctx, "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=test001/")
 	require.ErrorContains(t, err, context.Canceled.Error())
 }
-
-// --- ScrapeURL: HTML parse error ---
 
 func TestScrapeURL_HTMLParseError(t *testing.T) {
 	// This is hard to trigger because goquery is very lenient, but we test the normal parse path
@@ -490,8 +463,6 @@ func TestScrapeURL_HTMLParseError(t *testing.T) {
 	// Should succeed or fail gracefully
 	_ = err
 }
-
-// --- ScrapeURL: success ---
 
 func TestScrapeURL_SuccessNonVideoDMM(t *testing.T) {
 	detailHTML := `
@@ -532,8 +503,6 @@ func TestScrapeURL_SuccessNonVideoDMM(t *testing.T) {
 	require.NotNil(t, result)
 	assert.Equal(t, "dmm", result.Source)
 }
-
-// --- extractCandidateURLs: browser mode includes video.dmm.co.jp ---
 
 func TestExtractCandidateURLs_BrowserModeIncludesVideoDMM(t *testing.T) {
 	html := `<html><body>
@@ -576,8 +545,6 @@ func TestExtractCandidateURLs_NoBrowserExcludesVideoDMM(t *testing.T) {
 		assert.NotContains(t, c.url, "video.dmm.co.jp")
 	}
 }
-
-// --- extractCandidateURLs: excluded patterns ---
 
 func TestExtractCandidateURLs_ExcludedSearchPatterns(t *testing.T) {
 	html := `<html><body>
@@ -643,8 +610,6 @@ func TestExtractCandidateURLs_ListPageExcluded(t *testing.T) {
 	}
 }
 
-// --- extractCandidateURLs: relative URL handling ---
-
 func TestExtractCandidateURLs_RelativeURL(t *testing.T) {
 	html := `<html><body>
 		<a href="/digital/videoa/-/detail/=/cid=test001/">Relative Link</a>
@@ -685,8 +650,6 @@ func TestExtractCandidateURLs_NonHTTPURLSkipped(t *testing.T) {
 	assert.Empty(t, candidates)
 }
 
-// --- GetURL: wraps getURLCtx ---
-
 func TestGetURL_WrapsGetURLCtx(t *testing.T) {
 	repo := newDMMTestRepo(t)
 	require.NoError(t, repo.Create(context.TODO(), &models.ContentIDMapping{
@@ -717,13 +680,9 @@ func TestGetURL_WrapsGetURLCtx(t *testing.T) {
 	assert.NotEmpty(t, url)
 }
 
-// --- Helper: goquery doc from string (without panicking) ---
-
 func goqueryDoc(html string) (*goquery.Document, error) {
 	return goquery.NewDocumentFromReader(strings.NewReader(html))
 }
-
-// --- Shared test helpers (previously in original search_miss_test.go) ---
 
 func docFromHTMLDMM(t *testing.T, raw string) *goquery.Document {
 	t.Helper()

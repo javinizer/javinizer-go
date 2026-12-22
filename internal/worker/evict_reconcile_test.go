@@ -87,7 +87,6 @@ func TestPendingEvictWitnessCore(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, hit3)
 
-	// read-wedge on a DB containing one witness fails closed
 	fs2 := newOpenFailSuffixFS(fs, ".evict-pe-1.json", "open wedged")
 	_, err2 := poster.HasPendingEvictWitness(fs2, dir, "PE-1")
 	require.Error(t, err2)

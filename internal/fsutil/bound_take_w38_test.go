@@ -410,8 +410,6 @@ func TestAsideSameObjectW38_ShapeTable(t *testing.T) {
 	require.True(t, asideSameObject(memInfo, memInfo), "no dev/ino on either side — shape match answers")
 }
 
-// --- wedge doubles ---------------------------------------------------------
-
 func newW38StatFailFs(base afero.Fs, victim string, err error) *hookFS {
 	return &hookFS{
 		Fs: base,

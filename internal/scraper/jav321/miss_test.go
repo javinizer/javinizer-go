@@ -69,8 +69,6 @@ func TestSearch_MissTest_Non200Status(t *testing.T) {
 	assert.Contains(t, err.Error(), "status code 500")
 }
 
-// --- getURLCtx: search page with redirect ---
-
 func TestGetURL_MissTest_SearchRedirectToVideo(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -95,8 +93,6 @@ func TestGetURL_MissTest_SearchRedirectToVideo(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, url, "/video/")
 }
-
-// --- getURLCtx: search with no results ---
 
 func TestGetURL_MissTest_SearchNoResults(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -129,8 +125,6 @@ func TestGetURL_MissTest_SearchNon200(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- fetchPageCtx: Cloudflare challenge ---
-
 func TestSearch_MissTest_CloudflareChallenge(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -152,8 +146,6 @@ func TestSearch_MissTest_CloudflareChallenge(t *testing.T) {
 	assert.Contains(t, err.Error(), "Cloudflare")
 }
 
-// --- Search: disabled ---
-
 func TestSearch_MissTest_Disabled(t *testing.T) {
 	settings := testSettings("https://jp.jav321.com")
 	settings.Enabled = false
@@ -163,15 +155,11 @@ func TestSearch_MissTest_Disabled(t *testing.T) {
 	assert.Contains(t, err.Error(), "disabled")
 }
 
-// --- CanHandleURL edge cases ---
-
 func TestCanHandleURL_MissTest_Malformed(t *testing.T) {
 	settings := testSettings("https://jp.jav321.com")
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	assert.False(t, s.CanHandleURL("://bad-url"))
 }
-
-// --- ExtractIDFromURL: invalid URL ---
 
 func TestExtractIDFromURL_MissTest_InvalidURL(t *testing.T) {
 	settings := testSettings("https://jp.jav321.com")
@@ -179,8 +167,6 @@ func TestExtractIDFromURL_MissTest_InvalidURL(t *testing.T) {
 	_, err := s.ExtractIDFromURL("://bad-url")
 	require.Error(t, err)
 }
-
-// --- Search: successful full parse ---
 
 func TestSearch_MissTest_SuccessWithFullHTML(t *testing.T) {
 	var server *httptest.Server

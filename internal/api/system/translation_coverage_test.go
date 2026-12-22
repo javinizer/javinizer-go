@@ -18,8 +18,6 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// --- fetchOpenAICompatibleModels: success path ---
-
 func TestTransCov_FetchOpenAIModels_Success(t *testing.T) {
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,8 +34,6 @@ func TestTransCov_FetchOpenAIModels_Success(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"gpt-3.5-turbo", "gpt-4"}, models, "should be deduplicated and sorted")
 }
-
-// --- fetchOpenAICompatibleModels: context cancellation ---
 
 func TestTransCov_FetchOpenAIModels_ContextCancelled(t *testing.T) {
 	var requests atomic.Int64
@@ -70,8 +66,6 @@ func TestTransCov_FetchOpenAIModels_Non200Status(t *testing.T) {
 	assert.Contains(t, err.Error(), "upstream returned status 401")
 }
 
-// --- fetchAnthropicModels: success path ---
-
 func TestTransCov_FetchAnthropicModels_Success(t *testing.T) {
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -88,8 +82,6 @@ func TestTransCov_FetchAnthropicModels_Success(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"claude-3-opus", "claude-3-sonnet"}, models)
 }
-
-// --- fetchAnthropicModels: context cancellation ---
 
 func TestTransCov_FetchAnthropicModels_ContextCancelled(t *testing.T) {
 	var requests atomic.Int64
@@ -121,8 +113,6 @@ func TestTransCov_FetchAnthropicModels_Non200Status(t *testing.T) {
 	assert.Contains(t, err.Error(), "upstream returned status 403")
 }
 
-// --- fetchAnthropicModels: invalid payload ---
-
 func TestTransCov_FetchAnthropicModels_InvalidPayload(t *testing.T) {
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -136,8 +126,6 @@ func TestTransCov_FetchAnthropicModels_InvalidPayload(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid upstream response payload")
 }
 
-// --- fetchAnthropicModels: empty models ---
-
 func TestTransCov_FetchAnthropicModels_EmptyModels(t *testing.T) {
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -150,8 +138,6 @@ func TestTransCov_FetchAnthropicModels_EmptyModels(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no models found")
 }
-
-// --- fetchDeepLUsage: success path ---
 
 func TestTransCov_FetchDeepLUsage_Success(t *testing.T) {
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
@@ -185,8 +171,6 @@ func TestTransCov_FetchDeepLUsage_Non200Status(t *testing.T) {
 	assert.Contains(t, err.Error(), "deepl returned status 403")
 }
 
-// --- fetchDeepLUsage: context cancellation ---
-
 func TestTransCov_FetchDeepLUsage_ContextCancelled(t *testing.T) {
 	var requests atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -202,8 +186,6 @@ func TestTransCov_FetchDeepLUsage_ContextCancelled(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Zero(t, requests.Load())
 }
-
-// --- fetchDeepLUsage: invalid response body ---
 
 func TestTransCov_FetchDeepLUsage_InvalidBody(t *testing.T) {
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
@@ -243,8 +225,6 @@ func TestTransCov_GetTranslationModels_OpenAICompatible(t *testing.T) {
 	assert.Contains(t, response.Models, "local-model-1")
 }
 
-// --- getTranslationModels: anthropic provider with valid response ---
-
 func TestTransCov_GetTranslationModels_AnthropicSuccess(t *testing.T) {
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -268,8 +248,6 @@ func TestTransCov_GetTranslationModels_AnthropicSuccess(t *testing.T) {
 	assert.Contains(t, response.Models, "claude-3-opus")
 }
 
-// --- getTranslationModels: anthropic with missing API key ---
-
 func TestTransCov_GetTranslationModels_AnthropicMissingKey(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
@@ -283,8 +261,6 @@ func TestTransCov_GetTranslationModels_AnthropicMissingKey(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "api_key is required for model discovery")
 }
 
-// --- getTranslationModels: anthropic with invalid URL ---
-
 func TestTransCov_GetTranslationModels_AnthropicInvalidURL(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
@@ -297,8 +273,6 @@ func TestTransCov_GetTranslationModels_AnthropicInvalidURL(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "base_url must be a valid http(s) URL")
 }
-
-// --- getDeepLUsage: pro mode with default base URL ---
 
 // These tests replace the transport itself, so the default production URL is
 // asserted in memory without ever reaching DNS, a proxy, or a socket.
@@ -341,8 +315,6 @@ func TestTransCov_GetDeepLUsage_FreeDefaultURL(t *testing.T) {
 	testDeepLDefaultURL(t, "free", "https://api-free.deepl.com/v2/usage")
 }
 
-// --- fetchOpenAICompatibleModels: whitespace trimming in model IDs ---
-
 func TestTransCov_FetchOpenAIModels_WhitespaceTrimming(t *testing.T) {
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -357,8 +329,6 @@ func TestTransCov_FetchOpenAIModels_WhitespaceTrimming(t *testing.T) {
 	assert.Contains(t, models, "model-b")
 }
 
-// --- fetchOpenAICompatibleModels: empty model IDs are skipped ---
-
 func TestTransCov_FetchOpenAIModels_EmptyIDSkipped(t *testing.T) {
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -371,8 +341,6 @@ func TestTransCov_FetchOpenAIModels_EmptyIDSkipped(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"valid-model"}, models)
 }
-
-// --- fetchDeepLUsage: with optional fields ---
 
 func TestTransCov_FetchDeepLUsage_WithOptionalFields(t *testing.T) {
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")

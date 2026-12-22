@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- PosterEditor.UpdatePosterFromURL: DB persistence path ---
-
 // TestUpdatePosterFromURL_DBSuccess verifies that when movieRepo is set,
 // UpdatePosterFromURL persists the poster change via FindByID + Upsert.
 func TestUpdatePosterFromURL_DBSuccess(t *testing.T) {
@@ -48,13 +46,11 @@ func TestUpdatePosterFromURL_DBSuccess(t *testing.T) {
 	err := job.posterEditor.UpdatePosterFromURL(context.TODO(), "ABC-001", "https://example.com/new.jpg", "https://example.com/new-crop.jpg")
 	require.NoError(t, err)
 
-	// Verify in-memory state was updated
 	result, err := job.results.GetMovieResult("/test/file.mp4")
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.com/new.jpg", result.Movie.Poster.PosterURL)
 	assert.Equal(t, "https://example.com/new-crop.jpg", result.Movie.Poster.CroppedPosterURL)
 
-	// Verify DB movie was updated before Upsert
 	assert.Equal(t, "https://example.com/new.jpg", existingMovie.Poster.PosterURL)
 	assert.Equal(t, "https://example.com/new-crop.jpg", existingMovie.Poster.CroppedPosterURL)
 }

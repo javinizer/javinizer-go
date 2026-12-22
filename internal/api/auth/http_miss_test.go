@@ -20,8 +20,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 )
 
-// --- loginAuth: nil deps returns 503 ---
-
 func TestLoginAuth_Miss_NilDeps(t *testing.T) {
 	router := gin.New()
 	router.POST("/login", loginAuth(nil))
@@ -34,8 +32,6 @@ func TestLoginAuth_Miss_NilDeps(t *testing.T) {
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
-
-// --- loginAuth: nil auth returns 503 ---
 
 func TestLoginAuth_Miss_NilAuth(t *testing.T) {
 	deps := &core.APIDeps{}
@@ -52,8 +48,6 @@ func TestLoginAuth_Miss_NilAuth(t *testing.T) {
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
-
-// --- loginAuth: invalid JSON body ---
 
 func TestLoginAuth_Miss_InvalidJSON(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
@@ -75,8 +69,6 @@ func TestLoginAuth_Miss_InvalidJSON(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
-
-// --- loginAuth: not initialized returns 503 ---
 
 func TestLoginAuth_Miss_NotInitialized(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
@@ -100,8 +92,6 @@ func TestLoginAuth_Miss_NotInitialized(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
 
-// --- loginAuth: wrong credentials returns 401 ---
-
 func TestLoginAuth_Miss_WrongCredentials(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
@@ -123,8 +113,6 @@ func TestLoginAuth_Miss_WrongCredentials(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
-
-// --- loginAuth: rate limited returns 429 ---
 
 func TestLoginAuth_Miss_RateLimited(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
@@ -159,8 +147,6 @@ func TestLoginAuth_Miss_RateLimited(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, w.Code)
 }
 
-// --- getAuthStatus: nil deps returns initialized+authenticated (no auth configured) ---
-
 func TestGetAuthStatus_Miss_NilDeps(t *testing.T) {
 	router := gin.New()
 	router.GET("/status", getAuthStatus(nil))
@@ -172,8 +158,6 @@ func TestGetAuthStatus_Miss_NilDeps(t *testing.T) {
 	// Fail closed: a missing runtime must not be reported as a logged-in session.
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
-
-// --- getAuthStatus: nil auth fails closed (503) ---
 
 func TestGetAuthStatus_Miss_NilAuth(t *testing.T) {
 	deps := &core.APIDeps{}
@@ -256,7 +240,6 @@ func TestGetAuthStatus_Miss_ValidCookieAuthenticated(t *testing.T) {
 	require.NoError(t, manager.Setup("admin", "password123"))
 	deps.Auth = manager
 
-	// Create a valid session
 	sessionID, err := manager.Login("admin", "password123", false)
 	require.NoError(t, err)
 
@@ -277,8 +260,6 @@ func TestGetAuthStatus_Miss_ValidCookieAuthenticated(t *testing.T) {
 	assert.Equal(t, "admin", resp.Username)
 }
 
-// --- setupAuth: nil deps returns 503 ---
-
 func TestSetupAuth_Miss_NilDeps(t *testing.T) {
 	router := gin.New()
 	router.POST("/setup", setupAuth(nil))
@@ -291,8 +272,6 @@ func TestSetupAuth_Miss_NilDeps(t *testing.T) {
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
-
-// --- setupAuth: nil auth returns 503 ---
 
 func TestSetupAuth_Miss_NilAuth(t *testing.T) {
 	deps := &core.APIDeps{}
@@ -309,8 +288,6 @@ func TestSetupAuth_Miss_NilAuth(t *testing.T) {
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
-
-// --- setupAuth: invalid JSON body ---
 
 func TestSetupAuth_Miss_InvalidJSON(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
@@ -333,8 +310,6 @@ func TestSetupAuth_Miss_InvalidJSON(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- logoutAuth: nil deps does not panic ---
-
 func TestLogoutAuth_Miss_NilDeps(t *testing.T) {
 	router := gin.New()
 	router.POST("/logout", logoutAuth(nil))
@@ -345,8 +320,6 @@ func TestLogoutAuth_Miss_NilDeps(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
-
-// --- logoutAuth: nil auth does not panic ---
 
 func TestLogoutAuth_Miss_NilAuth(t *testing.T) {
 	deps := &core.APIDeps{}
@@ -361,8 +334,6 @@ func TestLogoutAuth_Miss_NilAuth(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
-
-// --- requireTokenOrSession: nil auth with cookie still fails closed (503) ---
 
 func TestRequireTokenOrSession_Miss_NilAuthWithCookie(t *testing.T) {
 	deps := &core.APIDeps{}
@@ -408,14 +379,10 @@ func TestRequireTokenOrSession_Miss_SessionNonInvalidError(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-// --- isSecureRequest: nil request returns false ---
-
 func TestIsSecureRequest_Miss_NilRequest(t *testing.T) {
 	result := isSecureRequest(nil, nil)
 	assert.False(t, result)
 }
-
-// --- isSecureRequest: ForceSecureCookies ---
 
 func TestIsSecureRequest_Miss_ForceSecureCookies(t *testing.T) {
 	req := httptest.NewRequest("GET", "/test", nil)
@@ -423,8 +390,6 @@ func TestIsSecureRequest_Miss_ForceSecureCookies(t *testing.T) {
 	result := isSecureRequest(req, cfg)
 	assert.True(t, result)
 }
-
-// --- isSecureRequest: trusted proxy with forwarded proto https ---
 
 func TestIsSecureRequest_Miss_TrustedProxyForwardedHTTPS(t *testing.T) {
 	req := httptest.NewRequest("GET", "/test", nil)
@@ -435,8 +400,6 @@ func TestIsSecureRequest_Miss_TrustedProxyForwardedHTTPS(t *testing.T) {
 	assert.True(t, result)
 }
 
-// --- isSecureRequest: untrusted proxy with forwarded proto https ---
-
 func TestIsSecureRequest_Miss_UntrustedProxyForwardedHTTPS(t *testing.T) {
 	req := httptest.NewRequest("GET", "/test", nil)
 	req.Header.Set("X-Forwarded-Proto", "https")
@@ -445,8 +408,6 @@ func TestIsSecureRequest_Miss_UntrustedProxyForwardedHTTPS(t *testing.T) {
 	result := isSecureRequest(req, cfg)
 	assert.False(t, result)
 }
-
-// --- isSecureRequest: forwarded proto not https ---
 
 func TestIsSecureRequest_Miss_ForwardedProtoHTTP(t *testing.T) {
 	req := httptest.NewRequest("GET", "/test", nil)
@@ -482,8 +443,6 @@ func TestSetSessionCookie_Miss_NonPersistent(t *testing.T) {
 	assert.Equal(t, 0, cookie.MaxAge)
 }
 
-// --- setSessionCookie: persistent session has MaxAge ---
-
 func TestSetSessionCookie_Miss_Persistent(t *testing.T) {
 	router := gin.New()
 	router.GET("/test", func(c *gin.Context) {
@@ -507,8 +466,6 @@ func TestSetSessionCookie_Miss_Persistent(t *testing.T) {
 	assert.Greater(t, cookie.MaxAge, 0)
 }
 
-// --- clearSessionCookie: sets negative MaxAge ---
-
 func TestClearSessionCookie_Miss_SetsNegativeMaxAge(t *testing.T) {
 	router := gin.New()
 	router.GET("/test", func(c *gin.Context) {
@@ -531,8 +488,6 @@ func TestClearSessionCookie_Miss_SetsNegativeMaxAge(t *testing.T) {
 	require.NotNil(t, cookie)
 	assert.Equal(t, -1, cookie.MaxAge)
 }
-
-// --- setupAuth: login failure after successful setup ---
 
 func TestSetupAuth_Miss_LoginFailsAfterSetup(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")

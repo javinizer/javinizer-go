@@ -15,8 +15,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 )
 
-// --- mapConfigErrorToHTTP: covers all error type branches ---
-
 func TestMapConfigErrorToHTTP_Nil(t *testing.T) {
 	status, msg := mapConfigErrorToHTTP(nil)
 	assert.Equal(t, 0, status)
@@ -62,8 +60,6 @@ func TestMapConfigErrorToHTTP_UnknownError(t *testing.T) {
 	assert.Equal(t, "unknown", msg)
 }
 
-// --- ValidateAndApply: validation error branch (Prepare fails) ---
-
 func TestValidateAndApply_ValidationError(t *testing.T) {
 	deps := &core.APIDeps{}
 	rt := core.NewAPIRuntime(deps)
@@ -83,8 +79,6 @@ func TestValidateAndApply_ValidationError(t *testing.T) {
 	var valErr *validationError
 	assert.True(t, errors.As(err, &valErr), "Expected validationError, got %T: %v", err, err)
 }
-
-// --- ValidateAndApply: persist error branch (configFile is unwritable) ---
 
 func TestValidateAndApply_PersistError(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -114,8 +108,6 @@ func TestValidateAndApply_PersistError(t *testing.T) {
 	var persistErr *persistError
 	assert.True(t, errors.As(err, &persistErr), "Expected persistError, got %T: %v", err, err)
 }
-
-// --- ValidateAndApply: success path ---
 
 func TestValidateAndApply_Success(t *testing.T) {
 	tempDir := t.TempDir()

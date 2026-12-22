@@ -170,7 +170,6 @@ func TestArtifactStageSealed_NegativeLegs(t *testing.T) {
 	assert.False(t, artifactStageSealed(manifest))
 	artifactSweepSecretKey = oldKey
 
-	// marshal failure of the recomputed canonical form -> false
 	require.NoError(t, sealArtifactStageManifest(manifest), "seal with the pinned test key")
 	artifactSweepMarshal = func(any) ([]byte, error) { return nil, errors.New("encode denied") }
 	assert.False(t, artifactStageSealed(manifest))

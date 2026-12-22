@@ -16,10 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- mockExecRunner.output: test the mockExecRunner's output method (cli.go:33) ---
-
 func TestMockExecRunner_Output(t *testing.T) {
-	// Test that mockExecRunner correctly delegates to outputFn
 	called := false
 	ctx := context.Background()
 	mock := &mockExecRunner{
@@ -49,8 +46,6 @@ func TestMockExecRunner_OutputError(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, "command not found", err.Error())
 }
-
-// --- MKV: parseSegment with zero size (uses er.r directly) ---
 
 func TestParseSegment_ZeroSize(t *testing.T) {
 	// Build a segment with Info and Tracks but parse it via parseSegment with size=0
@@ -91,7 +86,6 @@ func TestParseSegment_ZeroSize(t *testing.T) {
 		}
 	}
 
-	// Read the segment element
 	elem, err := er.readElement()
 	require.NoError(t, err)
 	assert.Equal(t, elemSegment, elem.id)
@@ -104,8 +98,6 @@ func TestParseSegment_ZeroSize(t *testing.T) {
 	// Since size=0 uses er.r directly, it will read until EOF
 	assert.Equal(t, "mkv", info.Container)
 }
-
-// --- MKV: parseSegment with unknown element that needs skipping ---
 
 func TestParseSegment_UnknownElementWithSkip(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -143,8 +135,6 @@ func TestParseSegment_UnknownElementWithSkip(t *testing.T) {
 	}
 }
 
-// --- MKV: analyzeMKV with element at top level that needs skipping ---
-
 func TestAnalyzeMKV_TopLevelUnknownElement(t *testing.T) {
 	tmpDir := t.TempDir()
 	mkvPath := filepath.Join(tmpDir, "toplevel_unknown.mkv")
@@ -158,7 +148,6 @@ func TestAnalyzeMKV_TopLevelUnknownElement(t *testing.T) {
 	// Element ID 0x1B (unknown), size=2, data=0x00FF
 	buf = append(buf, 0x1B, 0x82, 0x00, 0xFF)
 
-	// Add the segment
 	segmentData := buildMKVSegmentData()
 	buf = appendEBMLMasterElement(buf, elemSegment, segmentData)
 
@@ -176,8 +165,6 @@ func TestAnalyzeMKV_TopLevelUnknownElement(t *testing.T) {
 	}
 }
 
-// --- MKV: analyzeMKV with Cluster at top level (skip) ---
-
 func TestAnalyzeMKV_TopLevelClusterSkip(t *testing.T) {
 	tmpDir := t.TempDir()
 	mkvPath := filepath.Join(tmpDir, "toplevel_cluster.mkv")
@@ -187,17 +174,14 @@ func TestAnalyzeMKV_TopLevelClusterSkip(t *testing.T) {
 	var buf []byte
 	buf = appendEBMLHeader(buf)
 
-	// Add Segment with Info + Cluster + Tracks
 	segmentData := buildMKVSegmentInfoData()
 
-	// Add a Cluster element inside the segment
 	clusterData := make([]byte, 16)
 	for i := range clusterData {
 		clusterData[i] = byte(i)
 	}
 	segmentData = appendEBMLMasterElement(segmentData, elemCluster, clusterData)
 
-	// Add Cues element inside the segment
 	cuesData := make([]byte, 8)
 	segmentData = appendEBMLMasterElement(segmentData, elemCues, cuesData)
 
@@ -218,8 +202,6 @@ func TestAnalyzeMKV_TopLevelClusterSkip(t *testing.T) {
 	assert.Equal(t, "mkv", info.Container)
 }
 
-// --- MKV: parseSegmentInfo with zero/negative size (early return) ---
-
 func TestParseSegmentInfo_ZeroSize(t *testing.T) {
 	info := &VideoInfo{}
 	er := newEBMLReader(bytes.NewReader(nil))
@@ -231,8 +213,6 @@ func TestParseSegmentInfo_ZeroSize(t *testing.T) {
 	assert.Equal(t, 0.0, info.Duration)
 }
 
-// --- MKV: SegmentInfo with Duration ---
-
 func TestParseSegmentInfo_DurationParsed(t *testing.T) {
 	tmpDir := t.TempDir()
 	mkvPath := filepath.Join(tmpDir, "segmentinfo_duration.mkv")
@@ -242,7 +222,6 @@ func TestParseSegmentInfo_DurationParsed(t *testing.T) {
 	var buf []byte
 	buf = appendEBMLHeader(buf)
 
-	// Use the existing helper which creates Info + Tracks
 	segmentData := buildMKVSegmentData()
 	buf = appendEBMLMasterElement(buf, elemSegment, segmentData)
 
@@ -264,8 +243,6 @@ func TestParseSegmentInfo_DurationParsed(t *testing.T) {
 	}
 }
 
-// --- MKV: parseTracks with zero size (early return) ---
-
 func TestParseTracks_ZeroSize(t *testing.T) {
 	info := &VideoInfo{}
 	er := newEBMLReader(bytes.NewReader(nil))
@@ -275,8 +252,6 @@ func TestParseTracks_ZeroSize(t *testing.T) {
 	parseTracks(er, -1, info)
 	assert.Equal(t, "", info.VideoCodec)
 }
-
-// --- MKV: parseTrackEntry with zero size (early return) ---
 
 func TestParseTrackEntry_ZeroSize(t *testing.T) {
 	info := &VideoInfo{}
@@ -288,8 +263,6 @@ func TestParseTrackEntry_ZeroSize(t *testing.T) {
 	parseTrackEntry(er, -1, info)
 	assert.Equal(t, "", info.VideoCodec)
 }
-
-// --- MKV: parseVideoElement with zero size (early return) ---
 
 func TestParseVideoElement_ZeroSize(t *testing.T) {
 	var pw, ph uint64
@@ -303,8 +276,6 @@ func TestParseVideoElement_ZeroSize(t *testing.T) {
 	assert.Equal(t, uint64(0), ph)
 }
 
-// --- MKV: parseAudioElement with zero size (early return) ---
-
 func TestParseAudioElement_ZeroSize(t *testing.T) {
 	var sf float64
 	var ch uint64
@@ -313,8 +284,6 @@ func TestParseAudioElement_ZeroSize(t *testing.T) {
 	assert.Equal(t, float64(0), sf)
 	assert.Equal(t, uint64(0), ch)
 }
-
-// --- MKV: analyzeMKV with no metadata (returns error) ---
 
 func TestAnalyzeMKV_NoMetadataError(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -342,8 +311,6 @@ func TestAnalyzeMKV_NoMetadataError(t *testing.T) {
 	assert.Contains(t, err.Error(), "no usable data found")
 }
 
-// --- MKV: parseEBMLHeader with negative size (early return) ---
-
 func TestParseEBMLHeader_NegativeSize(t *testing.T) {
 	er := newEBMLReader(bytes.NewReader(nil))
 	// Should return immediately without panic
@@ -369,8 +336,6 @@ func TestReadElement_ZeroSizeNonMasterElement(t *testing.T) {
 		assert.Nil(t, elem.data)
 	}
 }
-
-// --- EBML: readElement with oversized element (skipped) ---
 
 func TestReadElement_OversizedElementSkipped(t *testing.T) {
 	// Build an EBML element with size > 16MB (should be skipped)
@@ -424,8 +389,6 @@ func TestReadVintSize_LongSizes(t *testing.T) {
 	}
 }
 
-// --- EBML: readElementID with unsupported leading byte ---
-
 func TestReadElementID_UnsupportedLength(t *testing.T) {
 	// Leading byte with no VINT marker bits set
 	_, _, err := readElementID(bytes.NewReader([]byte{0x00}))
@@ -433,33 +396,24 @@ func TestReadElementID_UnsupportedLength(t *testing.T) {
 	assert.Contains(t, err.Error(), "unsupported element ID length")
 }
 
-// --- EBML: readVintSize with zero leading byte ---
-
 func TestReadVintSize_ZeroLeadingByte(t *testing.T) {
 	_, _, err := readVintSize(bytes.NewReader([]byte{0x00}))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid vint size")
 }
 
-// --- EBML: parseFloatEBML with invalid length ---
-
 func TestParseFloatEBML_InvalidLength(t *testing.T) {
 	result := parseFloatEBML([]byte{0x01, 0x02, 0x03}) // 3 bytes — not 4 or 8
 	assert.Equal(t, float64(0), result)
 }
-
-// --- EBML: parseUint with empty data ---
 
 func TestParseUint_EmptyDataBuffer(t *testing.T) {
 	result := parseUint([]byte{})
 	assert.Equal(t, uint64(0), result)
 }
 
-// --- MP4: extractMP4VideoInfo with missing stsd (error path) ---
-
 func TestExtractMP4VideoInfo_MissingStsdBox(t *testing.T) {
 	info := &VideoInfo{}
-	// Create a minimal MP4 file with a trak that has no stsd
 	tmpDir := t.TempDir()
 	mp4Path := filepath.Join(tmpDir, "no_stsd.mp4")
 
@@ -486,8 +440,6 @@ func TestExtractMP4VideoInfo_MissingStsdBox(t *testing.T) {
 		}
 	}
 }
-
-// --- MP4: extractMP4AudioInfo with missing stsd (error path) ---
 
 func TestExtractMP4AudioInfo_MissingStsdBox(t *testing.T) {
 	info := &VideoInfo{}
@@ -518,8 +470,6 @@ func TestExtractMP4AudioInfo_MissingStsdBox(t *testing.T) {
 	}
 }
 
-// --- MOV: Probe with valid QuickTime ftyp ---
-
 func TestMOVProber_Probe_QuickTime(t *testing.T) {
 	tmpDir := t.TempDir()
 	movPath := filepath.Join(tmpDir, "quicktime.mov")
@@ -542,8 +492,6 @@ func TestMOVProber_Probe_QuickTime(t *testing.T) {
 		assert.Equal(t, "mov", info.Container)
 	}
 }
-
-// --- MOV: canProbe with various QuickTime brands ---
 
 func TestMOVProber_CanProbe_QuickTimeBrands(t *testing.T) {
 	prober := newMOVProber()
@@ -618,8 +566,6 @@ func TestMOVProber_CanProbe_QuickTimeBrands(t *testing.T) {
 	}
 }
 
-// --- CLI: Probe with FileReader that has no Name (no fileReaderStat) ---
-
 func TestCLIProber_Probe_NoFileName(t *testing.T) {
 	cfg := &mediaInfoConfig{
 		CLIEnabled: true,
@@ -635,8 +581,6 @@ func TestCLIProber_Probe_NoFileName(t *testing.T) {
 	assert.Contains(t, err.Error(), "does not expose Name")
 }
 
-// --- prober: probeWithFallback with ReadAt failure ---
-
 func TestProbeWithFallback_ReadAtFailure(t *testing.T) {
 	cfg := defaultMediaInfoConfig()
 	registry := newProberRegistry(cfg)
@@ -646,8 +590,6 @@ func TestProbeWithFallback_ReadAtFailure(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read file header")
 }
-
-// --- MP4 fallback: analyzeMP4Fallback with no usable data ---
 
 func TestAnalyzeMP4Fallback_NoUsableData(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -676,8 +618,6 @@ func TestAnalyzeMP4Fallback_NoUsableData(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "no usable data found")
 }
-
-// --- MP4 fallback: readBox with extended size ---
 
 func TestReadBox_ExtendedSizeBox(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -763,7 +703,6 @@ func TestSkipBox_WithNilBoxData(t *testing.T) {
 	header = append(header, "mdat"...)
 	_, err = f.Write(header)
 	require.NoError(t, err)
-	// Write enough bytes to simulate the data
 	_, err = f.Write(make([]byte, dataSize))
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
@@ -778,12 +717,9 @@ func TestSkipBox_WithNilBoxData(t *testing.T) {
 	assert.Equal(t, "mdat", box.boxType)
 	assert.Nil(t, box.data) // Too large to read into memory
 
-	// Now skip the box
 	err = mr.skipBox(box)
 	assert.NoError(t, err)
 }
-
-// --- AVI: analyzeAVI with invalid RIFF signature ---
 
 func TestAnalyzeAVI_InvalidRIFF(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -829,8 +765,6 @@ func TestAnalyzeAVI_NonAVIFormType(t *testing.T) {
 	assert.Contains(t, err.Error(), "not an AVI file")
 }
 
-// --- Helper types ---
-
 // namelessFileReader implements FileReader but not fileReaderStat.
 type namelessFileReader struct{}
 
@@ -846,8 +780,6 @@ func (f *failingReadAtReader) ReadAt(_ []byte, _ int64) (int, error) {
 	return 0, fmt.Errorf("read error")
 }
 func (f *failingReadAtReader) Seek(_ int64, _ int) (int64, error) { return 0, nil }
-
-// --- MP4 helper functions ---
 
 func mp4DecodeFile(f *os.File) (*mp4.File, error) {
 	_, _ = f.Seek(0, io.SeekStart)

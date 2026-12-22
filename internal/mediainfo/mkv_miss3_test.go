@@ -8,8 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- analyzeMKV: full MKV with Segment containing Info and Tracks ---
-
 func TestMiss3_AnalyzeMKV_FullSegmentWithInfoAndTracks(t *testing.T) {
 	buf := buildMKVBuffer(t, func(w *mkvWriter) {
 		w.writeEBMLHeader()
@@ -37,8 +35,6 @@ func TestMiss3_AnalyzeMKV_FullSegmentWithInfoAndTracks(t *testing.T) {
 	_ = info.Duration
 }
 
-// --- analyzeMKV: Segment with Cluster and Cues (should be skipped) ---
-
 func TestMiss3_AnalyzeMKV_SegmentWithClusterAndCues(t *testing.T) {
 	buf := buildMKVBuffer(t, func(w *mkvWriter) {
 		w.writeEBMLHeader()
@@ -56,8 +52,6 @@ func TestMiss3_AnalyzeMKV_SegmentWithClusterAndCues(t *testing.T) {
 	assert.Greater(t, info.Duration, 0.0)
 }
 
-// --- analyzeMKV: no usable data returns error ---
-
 func TestMiss3_AnalyzeMKV_NoUsableData(t *testing.T) {
 	buf := buildMKVBuffer(t, func(w *mkvWriter) {
 		w.writeEBMLHeader()
@@ -68,8 +62,6 @@ func TestMiss3_AnalyzeMKV_NoUsableData(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "no usable data found")
 }
-
-// --- analyzeMKV: Segment with unknown element that should be skipped ---
 
 func TestMiss3_AnalyzeMKV_UnknownElementSkipped(t *testing.T) {
 	buf := buildMKVBuffer(t, func(w *mkvWriter) {
@@ -86,8 +78,6 @@ func TestMiss3_AnalyzeMKV_UnknownElementSkipped(t *testing.T) {
 	assert.Greater(t, info.Duration, 0.0)
 }
 
-// --- parseSegmentInfo: different timecode scales ---
-
 func TestMiss3_ParseSegmentInfo_DifferentTimecodeScale(t *testing.T) {
 	buf := buildMKVBuffer(t, func(w *mkvWriter) {
 		w.writeEBMLHeader()
@@ -101,8 +91,6 @@ func TestMiss3_ParseSegmentInfo_DifferentTimecodeScale(t *testing.T) {
 	require.NoError(t, err)
 	assert.Greater(t, info.Duration, 0.0)
 }
-
-// --- mapMKVVideoCodec: various codec IDs ---
 
 func TestMiss3_MapMKVVideoCodec_AllMappings(t *testing.T) {
 	tests := []struct {
@@ -123,8 +111,6 @@ func TestMiss3_MapMKVVideoCodec_AllMappings(t *testing.T) {
 		assert.Equal(t, tc.want, mapMKVVideoCodec(tc.codecID), "mapMKVVideoCodec(%s)", tc.codecID)
 	}
 }
-
-// --- mapMKVAudioCodec: various codec IDs ---
 
 func TestMiss3_MapMKVAudioCodec_AllMappings(t *testing.T) {
 	tests := []struct {
@@ -150,8 +136,6 @@ func TestMiss3_MapMKVAudioCodec_AllMappings(t *testing.T) {
 	}
 }
 
-// --- mkvProber: canProbe ---
-
 func TestMiss3_MKVProber_CanProbe(t *testing.T) {
 	p := newMKVProber()
 	assert.True(t, p.canProbe([]byte{0x1A, 0x45, 0xDF, 0xA3}))
@@ -159,8 +143,6 @@ func TestMiss3_MKVProber_CanProbe(t *testing.T) {
 	assert.False(t, p.canProbe([]byte{0x1A, 0x45}))
 	assert.Equal(t, "mkv", p.Name())
 }
-
-// --- Helper types for building MKV binary data ---
 
 type mkvWriter struct {
 	buf []byte

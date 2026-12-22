@@ -16,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- listWordReplacements: repo.List error ---
-
 func TestListWordReplacements_Miss_RepoListError(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db offline"))
@@ -46,8 +44,6 @@ func TestCreateWordReplacement_Miss_FindByOriginalError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
 }
-
-// --- createWordReplacement: Create error ---
 
 func TestCreateWordReplacement_Miss_CreateError(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
@@ -79,8 +75,6 @@ func TestDeleteWordReplacement_Miss_FindByIDError(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "internal server error")
 }
 
-// --- deleteWordReplacement: by ID, DeleteByID error ---
-
 func TestDeleteWordReplacement_Miss_DeleteByIDError(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByID(context.Background(), uint(1)).Return(
@@ -111,8 +105,6 @@ func TestDeleteWordReplacement_Miss_FindByOriginalError(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "internal server error")
 }
 
-// --- deleteWordReplacement: by original, Delete error ---
-
 func TestDeleteWordReplacement_Miss_DeleteError(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "F***").Return(
@@ -128,8 +120,6 @@ func TestDeleteWordReplacement_Miss_DeleteError(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "internal server error")
 }
 
-// --- deleteWordReplacement: invalid id format ---
-
 func TestDeleteWordReplacement_Miss_InvalidID(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
@@ -142,8 +132,6 @@ func TestDeleteWordReplacement_Miss_InvalidID(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "id must be a number")
 }
 
-// --- importWordReplacements: invalid JSON ---
-
 func TestImportWordReplacements_Miss_InvalidJSON(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
@@ -154,8 +142,6 @@ func TestImportWordReplacements_Miss_InvalidJSON(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
-
-// --- importWordReplacements: FindByOriginal error during import ---
 
 func TestImportWordReplacements_Miss_FindByOriginalError(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
@@ -181,8 +167,6 @@ func TestImportWordReplacements_Miss_FindByOriginalError(t *testing.T) {
 	assert.Equal(t, 0, summary.Imported)
 }
 
-// --- importWordReplacements: Create error during import ---
-
 func TestImportWordReplacements_Miss_CreateError(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "CENSORED").Return(nil, database.ErrNotFound)
@@ -207,8 +191,6 @@ func TestImportWordReplacements_Miss_CreateError(t *testing.T) {
 	assert.Equal(t, 1, summary.Errors)
 	assert.Equal(t, 0, summary.Imported)
 }
-
-// --- importWordReplacements: Upsert error during import ---
 
 func TestImportWordReplacements_Miss_UpsertError(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
@@ -236,8 +218,6 @@ func TestImportWordReplacements_Miss_UpsertError(t *testing.T) {
 	assert.Equal(t, 0, summary.Imported)
 }
 
-// --- importWordReplacements: empty original counts as error ---
-
 func TestImportWordReplacements_Miss_EmptyOriginal(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
@@ -260,8 +240,6 @@ func TestImportWordReplacements_Miss_EmptyOriginal(t *testing.T) {
 	assert.Equal(t, 1, summary.Errors)
 }
 
-// --- createWordReplacement: bad JSON body ---
-
 func TestCreateWordReplacement_Miss_InvalidJSON(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
@@ -273,8 +251,6 @@ func TestCreateWordReplacement_Miss_InvalidJSON(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- updateWordReplacement: bad JSON body ---
-
 func TestUpdateWordReplacement_Miss_InvalidJSON(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
@@ -285,8 +261,6 @@ func TestUpdateWordReplacement_Miss_InvalidJSON(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
-
-// --- listWordReplacements: offset beyond list length ---
 
 func TestListWordReplacements_Miss_OffsetBeyondLength(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
@@ -306,8 +280,6 @@ func TestListWordReplacements_Miss_OffsetBeyondLength(t *testing.T) {
 	assert.Equal(t, int64(1), resp.Total)
 	assert.Empty(t, resp.Replacements)
 }
-
-// --- importWordReplacements: default word skipped when includeDefaults is false ---
 
 func TestImportWordReplacements_Miss_DefaultWordSkipped(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)

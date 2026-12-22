@@ -23,7 +23,6 @@ import (
 )
 
 func TestUpdateBatchMoviePosterFromURL_SuccessWithRealServer(t *testing.T) {
-	// Create a test server that serves a valid JPEG poster
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		img := image.NewRGBA(image.Rect(0, 0, 200, 300))
 		for y := 0; y < 300; y++ {

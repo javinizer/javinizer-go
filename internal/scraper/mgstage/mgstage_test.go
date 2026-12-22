@@ -581,7 +581,6 @@ func TestGetURLErrorPaths(t *testing.T) {
 				routes: make(map[string]mockHTTPResponse),
 			}
 
-			// Setup search response
 			searchURI := "/search/cSearch.php?search_word=mide123&type=top&page=1&list_cnt=120"
 			if tt.search403 {
 				rt.routes[searchURI] = mockHTTPResponse{statusCode: http.StatusForbidden}
@@ -595,7 +594,6 @@ func TestGetURLErrorPaths(t *testing.T) {
 				}
 			}
 
-			// Setup direct URL response
 			directURI := "/product/product_detail/MIDE-123/"
 			if tt.direct404 {
 				rt.routes[directURI] = mockHTTPResponse{statusCode: http.StatusNotFound}
@@ -936,7 +934,6 @@ func TestCleanTitle_JapaneseBrackets(t *testing.T) {
 
 // TestExtractTableValue_TwoPatterns tests both HTML table patterns
 func TestExtractTableValue_TwoPatterns(t *testing.T) {
-	// Test <tr><th>...</th><td>...</td></tr> pattern
 	htmlTR := `<html><body>
 <table>
 <tr><th>品番：</th><td>MIDE-TR</td></tr>
@@ -967,7 +964,6 @@ func TestExtractTableValue_TwoPatterns(t *testing.T) {
 
 // TestExtractTableLinkValue_TwoPatterns tests link extraction from both patterns
 func TestExtractTableLinkValue_TwoPatterns(t *testing.T) {
-	// Test <tr><th>...</th><td><a>...</a></td></tr> pattern
 	htmlTR := `<html><body>
 <table>
 <tr><th>メーカー：</th><td><a href="/maker/1">MOODYZ TR</a></td></tr>
@@ -996,7 +992,6 @@ func TestExtractTableLinkValue_TwoPatterns(t *testing.T) {
 
 // TestExtractActresses_TwoPatterns tests actress extraction from both patterns
 func TestExtractActresses_TwoPatterns(t *testing.T) {
-	// Test <tr> pattern
 	htmlTR := `<html><body>
 <table>
 <tr><th>出演：</th><td><a href="/actress/1">女優 TR</a></td></tr>
@@ -1026,7 +1021,6 @@ func TestExtractActresses_TwoPatterns(t *testing.T) {
 
 // TestExtractGenres_TwoPatterns tests genre extraction from both patterns
 func TestExtractGenres_TwoPatterns(t *testing.T) {
-	// Test <tr> pattern
 	htmlTR := `<html><body>
 <table>
 <tr><th>ジャンル：</th><td><a href="/genre/1">ジャンル TR</a></td></tr>
@@ -1416,7 +1410,6 @@ func TestSearchIntegration(t *testing.T) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(productHTML))
 	require.NoError(t, err)
 
-	// Test parseHTML directly
 	result, err := scraper.parseHTML(doc, "https://www.mgstage.com/product/product_detail/MIDE-999/")
 
 	assert.NoError(t, err)
@@ -1629,8 +1622,6 @@ func TestResolveSearchQuery_PlainID(t *testing.T) {
 		})
 	}
 }
-
-// ========== Helper types and functions for testing ==========
 
 type mockHTTPResponse struct {
 	statusCode int

@@ -66,8 +66,6 @@ func TestMiss4_ParseSegment_ZeroSizeSegment(t *testing.T) {
 	assert.Equal(t, 0, info.AudioChannels)
 }
 
-// --- parseAudioElement: with unknown child element (default case) ---
-
 func TestMiss4_ParseAudioElement_UnknownChildElement(t *testing.T) {
 	// Build MKV with audio track that has an unknown child element in Audio
 	// This exercises the default skipBytes path in parseAudioElement
@@ -90,8 +88,6 @@ func TestMiss4_ParseAudioElement_UnknownChildElement(t *testing.T) {
 	assert.Equal(t, 2, info.AudioChannels)
 }
 
-// --- parseVideoElement: with unknown child element (default case) ---
-
 func TestMiss4_ParseVideoElement_UnknownChildElement(t *testing.T) {
 	// Similar test for video element
 	buf := buildMKVBuffer(t, func(w *mkvWriter) {
@@ -111,8 +107,6 @@ func TestMiss4_ParseVideoElement_UnknownChildElement(t *testing.T) {
 	assert.Equal(t, 1920, info.Width)
 	assert.Equal(t, 1080, info.Height)
 }
-
-// --- parseTrackEntry: audio track with zero channels defaults to 2 (via direct call) ---
 
 func TestMiss4_ParseTrackEntry_AudioZeroChannels(t *testing.T) {
 	// Build MKV with an audio track that has no Channels element
@@ -143,8 +137,6 @@ func TestMiss4_ParseTrackEntry_AudioZeroChannels(t *testing.T) {
 	assert.Equal(t, "aac", info.AudioCodec)
 	assert.Equal(t, 44100, info.SampleRate)
 }
-
-// --- parseTrackEntry: subtitle track type is ignored ---
 
 func TestMiss4_ParseTrackEntry_SubtitleTrackIgnored(t *testing.T) {
 	buf := buildMKVBuffer(t, func(w *mkvWriter) {
@@ -184,19 +176,13 @@ func TestMiss4_MapMKVAudioCodec_EAC3WithHyphen(t *testing.T) {
 	assert.Equal(t, "eac3", mapMKVAudioCodec("A_E-AC-3"))
 }
 
-// --- mapMKVAudioCodec: WMAPI variant ---
-
 func TestMiss4_MapMKVAudioCodec_WMAPI(t *testing.T) {
 	assert.Equal(t, "wma", mapMKVAudioCodec("A_WMAPI"))
 }
 
-// --- mapMKVAudioCodec: unknown with A_ prefix ---
-
 func TestMiss4_MapMKVAudioCodec_UnknownWithAPrefix(t *testing.T) {
 	assert.Equal(t, "REAL/14_4", mapMKVAudioCodec("A_REAL/14_4"))
 }
-
-// --- parseSegment: with unknown element in segment (default skipBytes path) ---
 
 func TestMiss4_ParseSegment_UnknownElementInSegment(t *testing.T) {
 	// Build MKV where Info and Tracks are in the segment, with a gap between them
@@ -219,8 +205,6 @@ func TestMiss4_ParseSegment_UnknownElementInSegment(t *testing.T) {
 	assert.Equal(t, 480, info.Height)
 }
 
-// --- parseSegmentInfo: with unknown child element (default skipBytes path) ---
-
 func TestMiss4_ParseSegmentInfo_UnknownChildElement(t *testing.T) {
 	// Build a custom Info element with an unknown child before Duration
 	buf := buildMKVBuffer(t, func(w *mkvWriter) {
@@ -241,8 +225,6 @@ func TestMiss4_ParseSegmentInfo_UnknownChildElement(t *testing.T) {
 	require.NoError(t, err)
 	assert.Greater(t, info.Duration, 0.0)
 }
-
-// --- parseTracks: with unknown child element (default skipBytes path) ---
 
 func TestMiss4_ParseTracks_UnknownChildElement(t *testing.T) {
 	buf := buildMKVBuffer(t, func(w *mkvWriter) {
@@ -273,8 +255,6 @@ func TestMiss4_ParseTracks_UnknownChildElement(t *testing.T) {
 	assert.Equal(t, 1280, info.Width)
 	assert.Equal(t, 720, info.Height)
 }
-
-// --- analyzeMKV: bitrate and aspect ratio calculation ---
 
 func TestMiss4_AnalyzeMKV_BitrateAndAspectRatio(t *testing.T) {
 	buf := buildMKVBuffer(t, func(w *mkvWriter) {

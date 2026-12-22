@@ -109,8 +109,6 @@ func TestDeleteBatchJob_NotFoundTypedIs404(t *testing.T) {
 	assert.Equal(t, 404, w.Code, w.Body.String())
 }
 
-// --- writeEditOpError classification coverage ---
-
 func TestWriteEditOpErrorClassification(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -129,8 +127,6 @@ func TestWriteEditOpErrorClassification(t *testing.T) {
 		})
 	}
 }
-
-// --- field override classification arm ---
 
 func TestApplyBatchFieldOverrideValidationErrIs400(t *testing.T) {
 	mockJob := workermocks.NewMockBatchJobInterface(t)

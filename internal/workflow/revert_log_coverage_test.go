@@ -19,10 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---------------------------------------------------------------------------
-// readNFOSnapshot — additional edge cases beyond coverage_uncovered_test.go
-// ---------------------------------------------------------------------------
-
 func TestReadNFOSnapshot_DirectoryAsPath(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/source", 0755))
@@ -57,10 +53,6 @@ func TestReadNFOSnapshot_FirstCandidateFound(t *testing.T) {
 	assert.Equal(t, "<first/>", result.Content)
 	assert.Equal(t, "/first.nfo", result.FoundPath)
 }
-
-// ---------------------------------------------------------------------------
-// buildGeneratedFilesJSON — additional edge cases
-// ---------------------------------------------------------------------------
 
 func TestBuildGeneratedFilesJSON_NFOPathAndDownloads(t *testing.T) {
 	result := buildGeneratedFilesJSON(logging.GlobalLogger(), "/dest/ABC-001.nfo", nil, []string{"/dest/poster.jpg"})
@@ -131,10 +123,6 @@ func TestBuildGeneratedFilesJSON_AllComponentsPresent(t *testing.T) {
 	assert.Len(t, gf.Delete, 2)
 	assert.Len(t, gf.MoveBack, 1)
 }
-
-// ---------------------------------------------------------------------------
-// dbRevertLog.Begin — covers the Begin method
-// ---------------------------------------------------------------------------
 
 func newTestDBRevertLog(t *testing.T) (RevertLog, *database.DB) {
 	t.Helper()
@@ -223,10 +211,6 @@ func TestDBRevertLog_Begin_CopyMode(t *testing.T) {
 	assert.NotEmpty(t, opID)
 }
 
-// ---------------------------------------------------------------------------
-// dbRevertLog.Complete — covers the Complete method
-// ---------------------------------------------------------------------------
-
 func TestDBRevertLog_Complete_EmptyOpID(t *testing.T) {
 	rl, _ := newTestDBRevertLog(t)
 	err := rl.Complete(context.Background(), "", nil)
@@ -248,7 +232,6 @@ func TestDBRevertLog_Complete_ZeroOpID(t *testing.T) {
 func TestDBRevertLog_Complete_NilResult_MarksFailed(t *testing.T) {
 	rl, _ := newTestDBRevertLog(t)
 
-	// First, Begin to create a record
 	cmd := ApplyCmd{
 		Movie:    &models.Movie{ID: "FAIL-001", Title: "Test"},
 		Match:    models.FileMatchInfo{Path: "/src/FAIL-001.mp4", MovieID: "FAIL-001"},
@@ -427,10 +410,6 @@ func TestDBRevertLog_Complete_OrganizeResultFolderPathEmptySourceDir(t *testing.
 	assert.NoError(t, err)
 }
 
-// ---------------------------------------------------------------------------
-// dbRevertLog.CaptureSnapshot — additional coverage
-// ---------------------------------------------------------------------------
-
 func TestDBRevertLog_CaptureSnapshot_MultipartFile(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Database.DSN = ":memory:"
@@ -580,10 +559,6 @@ func TestDBRevertLog_CaptureSnapshot_UpdatesOriginalDirPath(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// NewRevertLogFromConfig — additional coverage
-// ---------------------------------------------------------------------------
-
 func TestNewRevertLogFromConfig_NilConfig(t *testing.T) {
 	rl := NewRevertLogFromConfig(nil, nil, "job", nil, nil, nil)
 	assert.IsType(t, noOpRevertLog{}, rl, "nil config should return noOpRevertLog")
@@ -618,18 +593,10 @@ func TestNewRevertLogFromConfig_AllowRevertTrue(t *testing.T) {
 	assert.False(t, isNoOp, "AllowRevert=true should return dbRevertLog, not noOpRevertLog")
 }
 
-// ---------------------------------------------------------------------------
-// NewDBRevertLog — constructor coverage
-// ---------------------------------------------------------------------------
-
 func TestNewDBRevertLog(t *testing.T) {
 	rl := NewDBRevertLog(nil, nil, "test-job", nil, nil, nil)
 	assert.NotNil(t, rl)
 }
-
-// ---------------------------------------------------------------------------
-// determineOperationType — additional coverage
-// ---------------------------------------------------------------------------
 
 func TestDetermineOperationType_UpdateOverridesHardlink(t *testing.T) {
 	assert.Equal(t, models.OperationTypeUpdate, determineOperationType(false, organizer.LinkModeHard, true))
@@ -638,10 +605,6 @@ func TestDetermineOperationType_UpdateOverridesHardlink(t *testing.T) {
 func TestDetermineOperationType_UpdateOverridesSymlink(t *testing.T) {
 	assert.Equal(t, models.OperationTypeUpdate, determineOperationType(false, organizer.LinkModeSoft, true))
 }
-
-// ---------------------------------------------------------------------------
-// newPreOrganizeRecord — edge cases
-// ---------------------------------------------------------------------------
 
 func TestNewPreOrganizeRecord_EmptySnapshot(t *testing.T) {
 	rec := newPreOrganizeRecord("job1", "ABC-001", "/src/file.mp4", "", "", "/src", models.OperationTypeMove, false)

@@ -344,7 +344,6 @@ func TestGetHistoryStats_AllFailurePaths(t *testing.T) {
 		_ = db.Close()
 	}()
 
-	// Create some history data
 	seedHistoryData(t, repo)
 
 	router := newTestRouter(http.MethodGet, "/api/v1/history/stats", getHistoryStats(repo))
@@ -357,7 +356,6 @@ func TestGetHistoryStats_AllFailurePaths(t *testing.T) {
 	err := json.Unmarshal(w.Body.Bytes(), &resp)
 	require.NoError(t, err)
 
-	// Verify all stats are calculated correctly
 	assert.Equal(t, int64(6), resp.Total)
 	assert.Equal(t, int64(4), resp.Success)
 	assert.Equal(t, int64(1), resp.Failed)
@@ -573,7 +571,6 @@ func TestHistoryRecordFields(t *testing.T) {
 		_ = db.Close()
 	}()
 
-	// Create a record with all fields populated
 	record := &models.History{
 		MovieID:      "TEST-001",
 		Operation:    models.HistoryOpScrape,
@@ -615,7 +612,6 @@ func TestHistoryPaginationEdgeCases(t *testing.T) {
 		_ = db.Close()
 	}()
 
-	// Create exactly 5 records
 	for i := 0; i < 5; i++ {
 		require.NoError(t, repo.Create(context.Background(), &models.History{
 			MovieID:   "TEST",

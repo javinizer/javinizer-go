@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- analyzeMP4: build a real MP4 with moov/traks to exercise the mp4ff path ---
-
 func TestAnalyzeMP4_WithFullMoov(t *testing.T) {
 	tmpDir := t.TempDir()
 	mp4Path := filepath.Join(tmpDir, "full_moov.mp4")
@@ -308,8 +306,6 @@ func TestAnalyzeMP4_AudioOnlyTrack(t *testing.T) {
 	assert.Equal(t, 2, info.AudioChannels)
 }
 
-// --- parseSegment: build a valid MKV binary with Segment → Info + Tracks ---
-
 func TestParseSegment_WithInfoAndTracks_Full(t *testing.T) {
 	tmpDir := t.TempDir()
 	mkvPath := filepath.Join(tmpDir, "segment_full.mkv")
@@ -360,7 +356,6 @@ func TestParseSegment_WithClusterSkipped(t *testing.T) {
 	// Segment containing Info + Cluster (should be skipped) + Tracks
 	segmentData := buildMKVSegmentInfoData()
 
-	// Add a Cluster element that should be skipped
 	clusterData := make([]byte, 32)
 	for i := range clusterData {
 		clusterData[i] = 0xFF
@@ -419,8 +414,6 @@ func TestParseSegment_WithCuesSkipped(t *testing.T) {
 	assert.Equal(t, "mkv", info.Container)
 }
 
-// --- analyzeWithConfig: additional paths ---
-
 func TestAnalyzeWithConfig_NilConfigUsesDefault(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := createTestAVI(t, tmpDir, "H264", 0x0055)
@@ -433,7 +426,6 @@ func TestAnalyzeWithConfig_NilConfigUsesDefault(t *testing.T) {
 
 func TestAnalyzeWithConfig_CLIEnabledButNoBinary(t *testing.T) {
 	tmpDir := t.TempDir()
-	// Create a file with unknown format so native probers fail
 	binPath := filepath.Join(tmpDir, "unknown.bin")
 	unknownHeader := make([]byte, 32)
 	for i := range unknownHeader {
@@ -460,8 +452,6 @@ func TestAnalyzeWithConfig_AspectRatioComputed(t *testing.T) {
 	assert.Greater(t, info.AspectRatio, 0.0)
 }
 
-// --- probeWithFallback: native prober error → CLI fallback ---
-
 func TestProbeWithFallback_NativeProberFails_CLIEnabled(t *testing.T) {
 	tmpDir := t.TempDir()
 	// Create a valid AVI file — native prober should succeed
@@ -483,15 +473,11 @@ func TestProbeWithFallback_NativeProberFails_CLIEnabled(t *testing.T) {
 	assert.Equal(t, "avi", info.Container)
 }
 
-// --- parseEBMLHeader: zero size ---
-
 func TestParseEBMLHeader_ZeroSize(t *testing.T) {
 	er := newEBMLReader(bytes.NewReader(nil))
 	// Zero size should return immediately
 	parseEBMLHeader(er, 0)
 }
-
-// --- MKV: audio track with zero channels defaults to 2 ---
 
 func TestAnalyzeMKV_AudioZeroChannelsDefaultsToTwo(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -520,8 +506,6 @@ func TestAnalyzeMKV_AudioZeroChannelsDefaultsToTwo(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, info.AudioChannels, "zero channels should default to 2")
 }
-
-// --- MP4 fallback: parseStsdAudio with short data ---
 
 func TestParseStsdAudio_ShortData(t *testing.T) {
 	// Provide enough for codec but not for channels/sampleRate
@@ -596,8 +580,6 @@ func TestAnalyzeAVI_TopLevelAvihChunk(t *testing.T) {
 	assert.InDelta(t, 25.0, info.FrameRate, 0.1)
 }
 
-// --- AVI: parseStrlList with video stream and negative height ---
-
 func TestParseStrlList_NegativeBitmapHeight(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "neg_height.avi")
@@ -657,8 +639,6 @@ func TestParseHdrlList_WithStrlSubList(t *testing.T) {
 	assert.Equal(t, 1080, info.Height)
 	assert.Equal(t, "h264", info.VideoCodec)
 }
-
-// --- AVI: parseHdrlList with unknown chunk (default case) ---
 
 func TestParseHdrlList_UnknownChunkDefault(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -722,8 +702,6 @@ func TestParseHdrlList_OddSizeChunkAlignment(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// --- parseStrlList: video stream with compression codec override ---
-
 func TestParseStrlList_CompressionOverridesHandler(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "compression_override.avi")
@@ -783,8 +761,6 @@ func TestParseStrlList_OddSizeStrfAlignment(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, stream.isAudio)
 }
-
-// --- MKV helper functions for building binary MKV data ---
 
 // appendEBMLHeader appends a minimal EBML header element to buf.
 func appendEBMLHeader(buf []byte) []byte {

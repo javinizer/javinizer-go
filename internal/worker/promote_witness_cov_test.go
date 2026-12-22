@@ -17,8 +17,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// --- staged promotion witnesses (codex r48/r49 P2) ---
-
 func witnessJobRowPosterRev(t *testing.T, posterURL string, rev uint64) *models.Job {
 	t.Helper()
 	res := map[string]*resultstore.MovieResult{

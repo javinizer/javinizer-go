@@ -89,7 +89,6 @@ func TestRevertBatch_Success(t *testing.T) {
 	assert.Equal(t, 0, resp.Failed)
 	assert.Empty(t, resp.Errors)
 
-	// Verify file was moved back
 	_, err := afero.Exists(fs, "/src/ABC-001.mp4")
 	assert.NoError(t, err)
 }
@@ -233,7 +232,6 @@ func TestRevertOperation_AlreadyReverted(t *testing.T) {
 	v1 := router.Group("/api/v1")
 	RegisterRoutes(v1, v1, newTestJobDeps(deps))
 
-	// First revert succeeds
 	w := performRequest(router, http.MethodPost, "/api/v1/jobs/"+jobID+"/operations/ABC-001/revert", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 
@@ -379,7 +377,6 @@ func TestRevertBatch_AllRevertedUpdatesJobStatus(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, models.JobStatusReverted, resp.Status)
 
-	// Verify the job was updated in the DB
 	updatedJob, err := deps.Repos.JobRepo.FindByID(context.Background(), jobID)
 	require.NoError(t, err)
 	assert.Equal(t, models.JobStatusReverted, updatedJob.Status)

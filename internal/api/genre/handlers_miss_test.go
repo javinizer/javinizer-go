@@ -16,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- listGenreReplacements: repo.List error ---
-
 func TestListGenreReplacements_Miss_RepoListError(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db offline"))
@@ -46,8 +44,6 @@ func TestCreateGenreReplacement_Miss_FindByOriginalError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
 }
-
-// --- createGenreReplacement: Create error ---
 
 func TestCreateGenreReplacement_Miss_CreateError(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
@@ -80,8 +76,6 @@ func TestUpdateGenreReplacement_Miss_FindByOriginalError(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "internal server error")
 }
 
-// --- updateGenreReplacement: Upsert error ---
-
 func TestUpdateGenreReplacement_Miss_UpsertError(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(
@@ -113,8 +107,6 @@ func TestDeleteGenreReplacement_Miss_FindByIDError(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "internal server error")
 }
 
-// --- deleteGenreReplacement: by ID, DeleteByID error ---
-
 func TestDeleteGenreReplacement_Miss_DeleteByIDError(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByID(context.Background(), uint(1)).Return(
@@ -145,8 +137,6 @@ func TestDeleteGenreReplacement_Miss_FindByOriginalError(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "internal server error")
 }
 
-// --- deleteGenreReplacement: by original, Delete error ---
-
 func TestDeleteGenreReplacement_Miss_DeleteError(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(
@@ -162,8 +152,6 @@ func TestDeleteGenreReplacement_Miss_DeleteError(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "internal server error")
 }
 
-// --- deleteGenreReplacement: invalid id format ---
-
 func TestDeleteGenreReplacement_Miss_InvalidID(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
@@ -176,8 +164,6 @@ func TestDeleteGenreReplacement_Miss_InvalidID(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "id must be a number")
 }
 
-// --- importGenreReplacements: invalid JSON ---
-
 func TestImportGenreReplacements_Miss_InvalidJSON(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
@@ -188,8 +174,6 @@ func TestImportGenreReplacements_Miss_InvalidJSON(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
-
-// --- importGenreReplacements: FindByOriginal error during import ---
 
 func TestImportGenreReplacements_Miss_FindByOriginalError(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
@@ -214,8 +198,6 @@ func TestImportGenreReplacements_Miss_FindByOriginalError(t *testing.T) {
 	assert.Equal(t, 0, summary.Imported)
 }
 
-// --- importGenreReplacements: Create error during import ---
-
 func TestImportGenreReplacements_Miss_CreateError(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(nil, database.ErrNotFound)
@@ -239,8 +221,6 @@ func TestImportGenreReplacements_Miss_CreateError(t *testing.T) {
 	assert.Equal(t, 1, summary.Errors)
 	assert.Equal(t, 0, summary.Imported)
 }
-
-// --- importGenreReplacements: Upsert error during import (existing with changed replacement) ---
 
 func TestImportGenreReplacements_Miss_UpsertError(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
@@ -267,8 +247,6 @@ func TestImportGenreReplacements_Miss_UpsertError(t *testing.T) {
 	assert.Equal(t, 0, summary.Imported)
 }
 
-// --- importGenreReplacements: empty original counts as error ---
-
 func TestImportGenreReplacements_Miss_EmptyOriginal(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
@@ -290,8 +268,6 @@ func TestImportGenreReplacements_Miss_EmptyOriginal(t *testing.T) {
 	assert.Equal(t, 1, summary.Errors)
 }
 
-// --- createGenreReplacement: bad JSON body ---
-
 func TestCreateGenreReplacement_Miss_InvalidJSON(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
@@ -303,8 +279,6 @@ func TestCreateGenreReplacement_Miss_InvalidJSON(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- updateGenreReplacement: bad JSON body ---
-
 func TestUpdateGenreReplacement_Miss_InvalidJSON(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
@@ -315,8 +289,6 @@ func TestUpdateGenreReplacement_Miss_InvalidJSON(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
-
-// --- listGenreReplacements: offset beyond list length ---
 
 func TestListGenreReplacements_Miss_OffsetBeyondLength(t *testing.T) {
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)

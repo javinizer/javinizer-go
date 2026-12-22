@@ -47,8 +47,6 @@ func TestWriteCredentialsToDisk_Miss_ReadOnlyDirPreventsWrite(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- writeCredentialsToDisk: MkdirAll error ---
-
 func TestWriteCredentialsToDisk_Miss_MkdirAllError(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("windows file permissions work differently")
@@ -78,8 +76,6 @@ func TestWriteCredentialsToDisk_Miss_MkdirAllError(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- writeCredentialsToDisk: rename error (target is a directory) ---
-
 func TestWriteCredentialsToDisk_Miss_RenameError(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("windows file permissions work differently")
@@ -106,8 +102,6 @@ func TestWriteCredentialsToDisk_Miss_RenameError(t *testing.T) {
 	err = manager.writeCredentialsToDisk(creds)
 	require.Error(t, err)
 }
-
-// --- writePersistentSessionsLocked: MkdirAll error ---
 
 func TestWritePersistentSessionsLocked_Miss_MkdirAllError(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -144,8 +138,6 @@ func TestWritePersistentSessionsLocked_Miss_MkdirAllError(t *testing.T) {
 
 	require.Error(t, err)
 }
-
-// --- writePersistentSessionsLocked: rename error (session file is directory) ---
 
 func TestWritePersistentSessionsLocked_Miss_RenameError(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -208,8 +200,6 @@ func TestLoadSessionsFromDisk_Miss_InvalidJSONRemovesFile(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "Malformed session file should be removed")
 }
 
-// --- loadSessionsFromDisk: permission enforcement error (skips loading) ---
-
 func TestLoadSessionsFromDisk_Miss_PermissionEnforcementError(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("windows file permissions work differently")
@@ -249,8 +239,6 @@ func TestLoadSessionsFromDisk_Miss_PermissionEnforcementError(t *testing.T) {
 	assert.False(t, exists, "Session should not be loaded when permission enforcement fails")
 }
 
-// --- loadCredentialsFromDisk: stat error (permission denied) ---
-
 func TestLoadCredentialsFromDisk_Miss_StatError(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("windows file permissions work differently")
@@ -259,7 +247,6 @@ func TestLoadCredentialsFromDisk_Miss_StatError(t *testing.T) {
 	tmpDir := t.TempDir()
 	configFile := filepath.Join(tmpDir, "config.yaml")
 
-	// Write credentials
 	manager, err := NewAuthManager(configFile, time.Hour)
 	require.NoError(t, err)
 	require.NoError(t, manager.Setup("admin", "password123"))
@@ -290,8 +277,6 @@ func TestLoadCredentialsFromDisk_Miss_InvalidJSONParseError(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "username is required")
 }
-
-// --- writePersistentSessionsLocked: CreateTemp error ---
 
 func TestWritePersistentSessionsLocked_Miss_CreateTempError(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -351,7 +336,6 @@ func TestWriteCredentialsToDisk_Miss_RoundTripVerification(t *testing.T) {
 
 	require.NoError(t, manager.writeCredentialsToDisk(creds))
 
-	// Verify file exists and is readable
 	credPath := credentialPathForConfig(configFile)
 	data, err := os.ReadFile(credPath)
 	require.NoError(t, err)
@@ -360,8 +344,6 @@ func TestWriteCredentialsToDisk_Miss_RoundTripVerification(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &payload))
 	assert.Equal(t, "admin", payload.Username)
 }
-
-// --- enforceCredentialFilePermissions: unsupported filesystem (EOPNOTSUPP/EROFS) ---
 
 func TestEnforceCredentialFilePermissions_Miss_EROFS(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -372,8 +354,6 @@ func TestEnforceCredentialFilePermissions_Miss_EROFS(t *testing.T) {
 	assert.True(t, isUnsupportedPermissionMutation(syscall.EROFS))
 	assert.True(t, isUnsupportedPermissionMutation(errors.Join(errors.New("context"), syscall.EROFS)))
 }
-
-// --- loadSessionsFromDisk: empty session username is skipped ---
 
 func TestLoadSessionsFromDisk_Miss_EmptyUsernameSkipped(t *testing.T) {
 	tmpDir := t.TempDir()

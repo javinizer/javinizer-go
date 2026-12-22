@@ -453,7 +453,6 @@ func TestScraper_GetURLNumeric(t *testing.T) {
 
 // TestScraper_GetURL_Search tests GetURL with search fallback
 func TestScraper_GetURL_Search(t *testing.T) {
-	// Create server that returns search results
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		query := r.URL.RawQuery
@@ -806,7 +805,6 @@ func TestSearchDisabled(t *testing.T) {
 
 // TestSearchWithHTTPError tests Search behavior when HTTP fails
 func TestSearchWithHTTPError(t *testing.T) {
-	// Create server that returns 404
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	}))

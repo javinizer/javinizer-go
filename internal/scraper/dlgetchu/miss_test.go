@@ -92,8 +92,6 @@ func TestGetURL_MissTest_NumericIDWithPrefix(t *testing.T) {
 	assert.Contains(t, url, "/i/item12345")
 }
 
-// --- getURLCtx: search fallback when direct check fails ---
-
 func TestGetURL_MissTest_SearchFallback(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Direct item check fails
@@ -117,8 +115,6 @@ func TestGetURL_MissTest_SearchFallback(t *testing.T) {
 	assert.Contains(t, url, "/i/item54321")
 }
 
-// --- getURLCtx: all searches fail ---
-
 func TestGetURL_MissTest_AllSearchesFail(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Direct check fails
@@ -138,8 +134,6 @@ func TestGetURL_MissTest_AllSearchesFail(t *testing.T) {
 	assert.Contains(t, err.Error(), "not found on DLgetchu")
 }
 
-// --- fetchPageCtx: Cloudflare challenge ---
-
 func TestFetchPageCtx_MissTest_CloudflareChallenge(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -155,15 +149,11 @@ func TestFetchPageCtx_MissTest_CloudflareChallenge(t *testing.T) {
 	assert.Contains(t, err.Error(), "Cloudflare")
 }
 
-// --- CanHandleURL edge cases ---
-
 func TestCanHandleURL_MissTest_Malformed(t *testing.T) {
 	settings := testSettings("http://dl.getchu.com")
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	assert.False(t, s.CanHandleURL("://bad-url"))
 }
-
-// --- Search: disabled ---
 
 func TestSearch_MissTest_Disabled(t *testing.T) {
 	settings := testSettings("http://dl.getchu.com")
@@ -174,8 +164,6 @@ func TestSearch_MissTest_Disabled(t *testing.T) {
 	assert.Contains(t, err.Error(), "disabled")
 }
 
-// --- ExtractIDFromURL edge cases ---
-
 func TestExtractIDFromURL_MissTest_URLPath(t *testing.T) {
 	settings := testSettings("http://dl.getchu.com")
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
@@ -184,8 +172,6 @@ func TestExtractIDFromURL_MissTest_URLPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "12345", id)
 }
-
-// --- Search with full detail page parse ---
 
 func TestSearch_MissTest_SuccessWithFullDetail(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

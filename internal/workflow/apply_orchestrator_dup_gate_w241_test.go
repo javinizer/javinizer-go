@@ -22,10 +22,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/organizer"
 )
 
-// ---------------------------------------------------------------------------
-// Spies for the duplicate-ownership gate (codex P1, PR #241)
-// ---------------------------------------------------------------------------
-
 // dupGateCountingDownloader counts media-download invocations.
 type dupGateCountingDownloader struct {
 	stubDownloader
@@ -228,11 +224,6 @@ func TestApplyOrchImpl_Execute_NonDuplicateFlow_Unchanged(t *testing.T) {
 	assert.Equal(t, "/dest/ABC-100/ABC-100.nfo", rl.completed[0].NFOPath, "the winner still journals its generated artifacts")
 	assert.Equal(t, []string{"/dest/ABC-100/poster.jpg"}, rl.completed[0].DownloadPaths)
 }
-
-// ---------------------------------------------------------------------------
-// E2E: real organizer + real NFO generator + sqlite revert log over a
-// write-counting filesystem (codex P1, PR #241)
-// ---------------------------------------------------------------------------
 
 // countingWritesFs wraps a base afero.Fs and counts CONTENTFUL writes
 // (Write calls delivering bytes) per slash-normalized path — the precise

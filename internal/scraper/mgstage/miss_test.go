@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Helper: build mock search result page ---
 func buildMGStageSearchHTML(productIDs ...string) string {
 	links := ""
 	for _, id := range productIDs {
@@ -24,7 +23,6 @@ func buildMGStageSearchHTML(productIDs ...string) string {
 	return fmt.Sprintf(`<html><body>%s</body></html>`, links)
 }
 
-// --- Helper: build mock detail page ---
 func buildMGStageMissDetailHTML(id, title, date, runtime, maker, label, series, description string, genres, actresses []string) string {
 	genreLinks := ""
 	for _, g := range genres {
@@ -60,10 +58,6 @@ func buildMGStageMissDetailHTML(id, title, date, runtime, maker, label, series, 
 </body>
 </html>`, title, id, date, runtime, maker, label, series, genreLinks, actressLinks, description, id)
 }
-
-// ============================================================
-// Search tests
-// ============================================================
 
 // Search is callable independently of registry enablement; its missing-product
 // result must come from the fixture, not an unreachable production endpoint.
@@ -114,10 +108,6 @@ func TestMiss_Search_HTTPError(t *testing.T) {
 	_, err := s.Search(context.Background(), "GANA-2850")
 	require.Error(t, err)
 }
-
-// ============================================================
-// ScrapeURL tests
-// ============================================================
 
 func TestMiss_ScrapeURL_WrongHost(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -207,10 +197,6 @@ func TestMiss_ScrapeURL_IDMismatch(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ============================================================
-// GetURL tests
-// ============================================================
-
 func TestMiss_GetURL_SearchFound(t *testing.T) {
 	detailHTML := buildMGStageMissDetailHTML("GANA-2850", "Test", "2024/01/01", "60", "M", "L", "S", "D", nil, nil)
 
@@ -248,10 +234,6 @@ func TestMiss_GetURL_NotFound(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ============================================================
-// CanHandleURL tests
-// ============================================================
-
 func TestMiss_CanHandleURL(t *testing.T) {
 	s := newMGStageHTTPTScraper(httptest.NewServer(nil), true)
 
@@ -272,10 +254,6 @@ func TestMiss_CanHandleURL(t *testing.T) {
 		})
 	}
 }
-
-// ============================================================
-// ExtractIDFromURL tests
-// ============================================================
 
 func TestMiss_ExtractIDFromURL(t *testing.T) {
 	s := newMGStageHTTPTScraper(httptest.NewServer(nil), true)
@@ -303,10 +281,6 @@ func TestMiss_ExtractIDFromURL(t *testing.T) {
 	}
 }
 
-// ============================================================
-// ResolveSearchQuery tests
-// ============================================================
-
 func TestMiss_ResolveSearchQuery(t *testing.T) {
 	s := newMGStageHTTPTScraper(httptest.NewServer(nil), true)
 
@@ -332,10 +306,6 @@ func TestMiss_ResolveSearchQuery(t *testing.T) {
 		})
 	}
 }
-
-// ============================================================
-// ResolveDownloadProxyForHost tests
-// ============================================================
 
 func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	dlProxy := &models.ProxyConfig{Enabled: true, Profile: "dl"}
@@ -370,10 +340,6 @@ func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	}
 }
 
-// ============================================================
-// IsEnabled / Name / Config / Close tests
-// ============================================================
-
 func TestMiss_IsEnabled(t *testing.T) {
 	s1 := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	assert.True(t, s1.IsEnabled())
@@ -401,10 +367,6 @@ func TestMiss_Close(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	assert.NoError(t, s.Close())
 }
-
-// ============================================================
-// parseHTML unit tests
-// ============================================================
 
 func TestMiss_ParseHTML_FullDetail(t *testing.T) {
 	html := buildMGStageMissDetailHTML("GANA-2850", "Full Movie Title", "2024/03/15", "90", "StudioA", "LabelA", "SeriesA", "Great movie description", []string{"Amateur", "Nampa"}, []string{"田中ゆき"})
@@ -437,10 +399,6 @@ func TestMiss_ParseHTML_NoProductSignals(t *testing.T) {
 	_, err = s.parseHTML(doc, "https://www.mgstage.com/product/product_detail/NOMATCH/")
 	require.Error(t, err)
 }
-
-// ============================================================
-// Helper function unit tests
-// ============================================================
 
 func TestMiss_CleanTitle(t *testing.T) {
 	tests := []struct {

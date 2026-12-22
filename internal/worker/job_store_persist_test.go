@@ -131,7 +131,6 @@ func TestReconstructBatchJob_PersistJobByIDPersistsResults(t *testing.T) {
 	mockRepo := &mockJobRepoForPersist{}
 	jq := NewJobStore(mockRepo, nil, nil, t.TempDir(), nil, nil)
 
-	// Create a job with results so we can reconstruct it
 	jobCfg := &JobConfig{
 		ID: "test-persist-managed-job",
 		BatchJobDeps: BatchJobDeps{
@@ -175,6 +174,5 @@ func TestReconstructBatchJob_PersistJobByIDPersistsResults(t *testing.T) {
 	// Simulate what the API handler does after Rescrape: call PersistJobByID
 	jq.PersistJobByID(reconstructed.ID.String())
 
-	// Verify the underlying DB repo was called
 	assert.Equal(t, int32(1), mockRepo.upsertCalled.Load(), "PersistJobByID on reconstructed job should trigger DB upsert")
 }

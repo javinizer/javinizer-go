@@ -24,16 +24,12 @@ func (r *validateFnTestResolver) GetValidateFn(name string) func(*models.Scraper
 	return nil
 }
 
-// --- validateHTTPBaseURL -----------------------------------------------------
-
 func TestValidateHTTPBaseURL_URLParseError(t *testing.T) {
 	// url.Parse returns an error for an unbalanced IPv6 literal host.
 	err := validateHTTPBaseURL("some.path", "http://[::1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must be a valid http(s) URL")
 }
-
-// --- ValidateScraperOverrides ------------------------------------------------
 
 func TestValidateScraperOverrides_NilConfig(t *testing.T) {
 	assert.NoError(t, ValidateScraperOverrides(nil))
@@ -136,8 +132,6 @@ func assertError(msg string) error {
 type validationGapError struct{ msg string }
 
 func (e *validationGapError) Error() string { return e.msg }
-
-// --- UnmarshalJSON error paths ----------------------------------------------
 
 func TestScrapersConfigUnmarshalJSON_InvalidJSON(t *testing.T) {
 	var sc ScrapersConfig

@@ -22,12 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---------------------------------------------------------------------------
-// job_store.go: CreateJob, PersistJob, CleanupStaleTempDirs,
-// isPastActiveStatus, latestInactiveTime, StartStaleTempCleanup,
-// setDepsFromConfig, loadFromDatabase, DeleteJob
-// ---------------------------------------------------------------------------
-
 func TestJobStore_CreateJob(t *testing.T) {
 	t.Run("returns BatchJobInterface composite", func(t *testing.T) {
 		jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -265,7 +259,6 @@ func TestJobStore_CleanupStaleTempDirs(t *testing.T) {
 		fs := afero.NewMemMapFs()
 		fs.MkdirAll("/tmp/posters/old-dir", 0755)
 		afero.WriteFile(fs, "/tmp/posters/old-dir/poster.jpg", []byte("data"), 0644)
-		// Set mod time to > 24h ago
 		fs.Chtimes("/tmp/posters/old-dir", time.Now().Add(-48*time.Hour), time.Now().Add(-48*time.Hour))
 
 		jq := &JobStore{
@@ -360,7 +353,6 @@ func TestJobStore_loadFromDatabase(t *testing.T) {
 
 		jq := NewJobStore(mockRepo, nil, nil, "", nil, nil)
 
-		// Verify the loaded job is accessible
 		status, ok := jq.GetJob("loaded-job-1")
 		require.True(t, ok)
 		assert.Equal(t, models.JobStatusCompleted, status.Status)
@@ -447,15 +439,6 @@ func TestJobStore_DeleteJob_ErrorPaths(t *testing.T) {
 		mockRepo.AssertExpectations(t)
 	})
 }
-
-// ---------------------------------------------------------------------------
-// batch_job.go: GetTempDir, IsDeleted, GetProvenance, SetJobStatus,
-// GetResultsMap, SetFileMatchInfo, SetDeleted, SetFileResultRevision,
-// TemplateEngine, GetResults, Subscribe, SendJobEvent,
-// CloseEventBroadcaster, UpdateMovie, FindMovieResultForMovieID,
-// GetMovieResultsForMovieID, GetFileMatchInfosForMovieID, findFileForRescrape,
-// SetRunOptions, SetRunOptions, Run, Wait
-// ---------------------------------------------------------------------------
 
 func TestBatchJob_GetTempDir(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "/custom/temp", nil, nil)
@@ -995,7 +978,6 @@ func TestResultTracker_MarkExcluded(t *testing.T) {
 		assert.Equal(t, models.JobStatusCancelled, job.snap().Results["file1.mp4"].Status,
 			"BUG-1: excluded Running file must have status set to Cancelled, not left as Running")
 
-		// Verify snapshot also reports Cancelled, not Running
 		snap := job.results.SnapshotData()
 		assert.Equal(t, models.JobStatusCancelled, snap.Results["file1.mp4"].Status,
 			"snapshot must show excluded Running file as Cancelled")
@@ -1017,10 +999,6 @@ func TestResultTracker_MarkExcluded(t *testing.T) {
 func TestResultTracker_cloneResults(t *testing.T) {
 	// Moved to resultstore package (constructs resultTrackerState directly).
 }
-
-// ---------------------------------------------------------------------------
-// phase_interfaces.go: GetRevision, GetCurrentMovieID
-// ---------------------------------------------------------------------------
 
 func TestBatchJob_GetRevision(t *testing.T) {
 	t.Run("returns revision for existing result", func(t *testing.T) {
@@ -1062,11 +1040,6 @@ func TestBatchJob_GetCurrentMovieID(t *testing.T) {
 		assert.Equal(t, "", job.results.GetCurrentMovieID("nonexistent.mp4"))
 	})
 }
-
-// ---------------------------------------------------------------------------
-// job_event.go: Send with full buffer (drop-oldest), Close idempotent,
-// unsubscribe with closed broadcaster
-// ---------------------------------------------------------------------------
 
 func TestJobEventBroadcaster_SendWithFullBuffer(t *testing.T) {
 	t.Run("drops oldest event when buffer is full", func(t *testing.T) {
@@ -1120,10 +1093,6 @@ func TestJobEventBroadcaster_UnsubscribeAfterBroadcasterClose(t *testing.T) {
 	result := b.unsubscribe(ch)
 	assert.False(t, result, "unsubscribe should return false after broadcaster is closed")
 }
-
-// ---------------------------------------------------------------------------
-// job_store_persist.go: snapshotForPersist, reconstructBatchJob
-// ---------------------------------------------------------------------------
 
 func TestJobStore_SnapshotForPersist_DeletedJob(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -1237,13 +1206,6 @@ func TestJobStore_PersistJobByID_NotFound(t *testing.T) {
 	jq.PersistJobByID("nonexistent-id")
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// BatchJob Run method
-// ---------------------------------------------------------------------------
-
 func TestBatchJob_Run_MissingWorkflow(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"})
 	err := newStandaloneJobFromBatchJob(job).Run(context.Background())
@@ -1261,10 +1223,6 @@ func TestBatchJob_Run_MissingBatchConfig(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "batch config not configured")
 }
-
-// ---------------------------------------------------------------------------
-// createJob with JobConfig.ID
-// ---------------------------------------------------------------------------
 
 func TestJobStore_CreateJob_WithPreGeneratedID(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -1337,10 +1295,6 @@ func TestUpdateFileResult_SkipsExcluded(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// concurrent MarkExcluded
-// ---------------------------------------------------------------------------
-
 func TestResultTracker_ConcurrentMarkExcluded(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	files := make([]string, 100)
@@ -1349,7 +1303,6 @@ func TestResultTracker_ConcurrentMarkExcluded(t *testing.T) {
 	}
 	job := jq.CreateJobBatch(files)
 
-	// Set all results as completed
 	for _, f := range files {
 		job.results.UpdateFileResult(f, &resultstore.MovieResult{
 			FileMatchInfo: models.FileMatchInfo{Path: f},
@@ -1373,10 +1326,6 @@ func TestResultTracker_ConcurrentMarkExcluded(t *testing.T) {
 		assert.True(t, job.snap().Excluded[f], "file %s should be excluded", f)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// NewJobStore with custom filesystem
-// ---------------------------------------------------------------------------
 
 func TestNewJobStore_WithCustomFilesystem(t *testing.T) {
 	fs := afero.NewMemMapFs()

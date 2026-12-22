@@ -120,7 +120,6 @@ func TestMiss5_AtomicReplaceFile_WriteToReadOnlyDir(t *testing.T) {
 	tmpDir := t.TempDir()
 	targetPath := filepath.Join(tmpDir, "target.yaml")
 
-	// Create a read-only subdirectory
 	roDir := filepath.Join(tmpDir, "readonly")
 	require.NoError(t, os.MkdirAll(roDir, 0555))
 	defer os.Chmod(roDir, 0755) // restore for cleanup
@@ -141,7 +140,6 @@ func TestMiss5_Save_ReadErrorPermissionDenied(t *testing.T) {
 	err := Save(cfg, cfgPath)
 	require.NoError(t, err) // Creates sub/ dir and writes successfully
 
-	// Now make the file unreadable
 	require.NoError(t, os.Chmod(cfgPath, 0000))
 	defer os.Chmod(cfgPath, 0644) // restore for cleanup
 
@@ -163,7 +161,6 @@ func TestMiss5_Save_NoChangesSkipsWrite(t *testing.T) {
 	err := Save(cfg, cfgPath)
 	require.NoError(t, err)
 
-	// Get file mod time before second save
 	info1, err := os.Stat(cfgPath)
 	require.NoError(t, err)
 
@@ -199,8 +196,6 @@ func TestMiss5_LoadOrCreate_StatError(t *testing.T) {
 // --- createConfigFromEmbedded: Save error ---
 // Lines 470-472: Save fails after creating from embedded
 
-// Lines 477-479: Load fails after saving embedded config
-
 // --- LoadOrCreate: migration needed ---
 // Lines 486-488: ConfigVersion < CurrentConfigVersion triggers migration
 
@@ -228,7 +223,6 @@ func TestMiss5_LoadOrCreate_CurrentVersionConfig(t *testing.T) {
 	tmpDir := t.TempDir()
 	cfgPath := filepath.Join(tmpDir, "config.yaml")
 
-	// First create a valid config
 	cfg := DefaultConfig(nil, nil)
 	require.NoError(t, Save(cfg, cfgPath))
 

@@ -51,8 +51,6 @@ func TestSearch_Miss3_NonBrowserURL_Success(t *testing.T) {
 	assert.Equal(t, "dmm", result.Source)
 }
 
-// --- Search: video.dmm.co.jp URL without browser mode (else branch) ---
-
 func TestSearch_Miss3_VideoDMMWithoutBrowser(t *testing.T) {
 	repo := newDMMTestRepo(t)
 	require.NoError(t, repo.Create(context.TODO(), &models.ContentIDMapping{
@@ -61,7 +59,6 @@ func TestSearch_Miss3_VideoDMMWithoutBrowser(t *testing.T) {
 		Source:    "dmm",
 	}))
 
-	// Return a new-site URL in search results
 	searchHTML := `<html><body><a href="https://video.dmm.co.jp/av/content/?id=vidb00001">VIDB-001</a></body></html>`
 	detailHTML := `<!DOCTYPE html><html><body><h1 id="title" class="item">VIDB-001 Video DMM</h1></body></html>`
 
@@ -90,8 +87,6 @@ func TestSearch_Miss3_VideoDMMWithoutBrowser(t *testing.T) {
 	require.NotNil(t, result)
 	assert.Equal(t, "dmm", result.Source)
 }
-
-// --- Search: rate limiter wait failure ---
 
 func TestSearch_Miss3_RateLimitWaitFailed(t *testing.T) {
 	repo := newDMMTestRepo(t)
@@ -163,8 +158,6 @@ func TestScrapeURL_Miss3_SuccessfulParse(t *testing.T) {
 	assert.Equal(t, "dmm", result.Source)
 }
 
-// --- ScrapeURL: request error returns status error ---
-
 func TestScrapeURL_Miss3_RequestError_StatusError(t *testing.T) {
 	client := resty.New()
 	client.SetTransport(newErrorTransport(&dmmTestError{msg: "connection refused"}))
@@ -185,8 +178,6 @@ func TestScrapeURL_Miss3_RequestError_StatusError(t *testing.T) {
 	assert.NotEmpty(t, scraperErr.Kind)
 }
 
-// --- ScrapeURL: rate limit wait failure ---
-
 func TestScrapeURL_Miss3_RateLimitWaitFailed(t *testing.T) {
 	s := &scraper{
 		enabled:     true,
@@ -203,8 +194,6 @@ func TestScrapeURL_Miss3_RateLimitWaitFailed(t *testing.T) {
 	_, err := s.ScrapeURL(ctx, "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=rl001/")
 	require.ErrorContains(t, err, context.Canceled.Error())
 }
-
-// --- ScrapeURL: disabled scraper ---
 
 func TestScrapeURL_Miss3_DisabledScraper(t *testing.T) {
 	s := &scraper{
@@ -232,8 +221,6 @@ func TestScrapeURL_Miss3_DisabledScraper(t *testing.T) {
 	require.NotNil(t, result)
 }
 
-// --- getURLCtx: context cancelled during rate limiter wait ---
-
 func TestGetURLCtx_Miss3_ContextCancelledDuringWait(t *testing.T) {
 	repo := newDMMTestRepo(t)
 	require.NoError(t, repo.Create(context.TODO(), &models.ContentIDMapping{
@@ -256,8 +243,6 @@ func TestGetURLCtx_Miss3_ContextCancelledDuringWait(t *testing.T) {
 	assert.Contains(t, err.Error(), "movie not found")
 }
 
-// --- getURLCtx: search with all queries failing, falls through to tryDirectURLs ---
-
 func TestGetURLCtx_Miss3_SearchFailsFallsThroughToDirectURLs(t *testing.T) {
 	repo := newDMMTestRepo(t)
 	require.NoError(t, repo.Create(context.TODO(), &models.ContentIDMapping{
@@ -273,7 +258,6 @@ func TestGetURLCtx_Miss3_SearchFailsFallsThroughToDirectURLs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		if strings.Contains(path, "/search/") {
-			// Return search page with no matching links
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(searchHTML))
 		} else {
@@ -300,8 +284,6 @@ func TestGetURLCtx_Miss3_SearchFailsFallsThroughToDirectURLs(t *testing.T) {
 		assert.NotEmpty(t, url)
 	}
 }
-
-// --- tryDirectURLs: direct URL returns 302 ---
 
 func TestTryDirectURLs_Miss3_302Status(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -340,8 +322,6 @@ func TestTryDirectURLs_Miss3_302Status(t *testing.T) {
 	assert.True(t, foundPhysical, "expected physical URL candidate")
 }
 
-// --- tryDirectURLs: HTTP request error ---
-
 func TestTryDirectURLs_Miss3_RequestError(t *testing.T) {
 	client := resty.New()
 	client.SetTransport(newErrorTransport(&dmmTestError{msg: "connection refused"}))
@@ -356,8 +336,6 @@ func TestTryDirectURLs_Miss3_RequestError(t *testing.T) {
 	candidates := s.tryDirectURLs(context.Background(), "err001")
 	assert.Empty(t, candidates)
 }
-
-// --- tryDirectURLs: nil response ---
 
 func TestTryDirectURLs_Miss3_NilResponse(t *testing.T) {
 	// Use a transport that returns nil-like responses via httptest
@@ -380,8 +358,6 @@ func TestTryDirectURLs_Miss3_NilResponse(t *testing.T) {
 	candidates := s.tryDirectURLs(context.Background(), "nil001")
 	assert.NotEmpty(t, candidates)
 }
-
-// --- sortCandidates: verifies correct sorting ---
 
 func TestSortCandidates_Miss3(t *testing.T) {
 	candidates := []urlCandidate{
@@ -407,8 +383,6 @@ func TestMaxPriority_Miss3(t *testing.T) {
 	assert.Equal(t, 300, maxPriority([]urlCandidate{{priority: 300}, {priority: 100}}))
 	assert.Equal(t, 350, maxPriority([]urlCandidate{{priority: 100}, {priority: 350}}))
 }
-
-// --- ScrapeURL: browser fetch error propagation with a deterministic fetcher ---
 
 func TestScrapeURL_Miss3_VideoDMMWithBrowserFetchFails(t *testing.T) {
 	s := &scraper{

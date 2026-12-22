@@ -98,8 +98,6 @@ func TestPosterManager_CropWithBounds_InstallWritesFinalPathOnlyViaRename(t *tes
 	assert.NotEqual(t, "old-preview-bytes", string(got), "new preview installed")
 }
 
-// --- wedge FS wrappers for the machinery arms ---
-
 func removeFailFS(base afero.Fs, fail func(name string) bool) afero.Fs {
 	return &hookFS{
 		Fs: base,

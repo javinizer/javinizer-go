@@ -249,7 +249,6 @@ func TestPosterCrop_ContainmentViolationRejected(t *testing.T) {
 // and the response reports poster_crop_bounds: null.
 func TestPosterCrop_LegacyFallbackStoresNothing(t *testing.T) {
 	deps, job, router := cropJobFixture(t, "CROPGEO-003")
-	// Remove the full source, keep only the already-cropped preview.
 	require.NoError(t, os.Remove(filepath.Join("data/temp/posters", job.GetID(), "CROPGEO-003-full.jpg")))
 	writeTestPoster(t, filepath.Join("data/temp/posters", job.GetID(), "CROPGEO-003.jpg"), 400, 600)
 

@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- CopyFileFs coverage ---
-
 func TestCopyFileFs_MkdirAllFails(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(fs, "/src.txt", []byte("data"), 0644))
@@ -30,8 +28,6 @@ func TestCopyFileFs_DestOpenFails(t *testing.T) {
 	err := CopyFileFs(roFs, "/src.txt", "/dst.txt")
 	assert.Error(t, err, "OpenFile for write should fail on readonly fs")
 }
-
-// --- MoveFileFs coverage ---
 
 func TestMoveFileFs_MkdirAllFails(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -55,8 +51,6 @@ func TestMoveFileFs_SourceNotFoundMemMap(t *testing.T) {
 	_, err := MoveFileFsDestReplaced(fs, "/no-such-file.txt", "/dst.txt")
 	assert.Error(t, err)
 }
-
-// --- crossDeviceMoveFs coverage ---
 
 func TestCrossDeviceMoveFs_SourceRemoveFailure_KeepsBoth(t *testing.T) {
 	// Use a filesystem where copy succeeds but Remove fails.
@@ -112,8 +106,6 @@ func TestCrossDeviceMoveFs_CopyFailureKeepsForeignDest(t *testing.T) {
 	assert.Equal(t, "foreign", string(dstContent), "foreign destination must survive a failed move")
 }
 
-// --- AferoRemoveAll coverage ---
-
 func TestAferoRemoveAll_SingleFile(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(fs, "/file.txt", []byte("hello"), 0644))
@@ -133,8 +125,6 @@ func TestAferoRemoveAll_StatErrorNonNotExist(t *testing.T) {
 	// This at least exercises the Stat error branch.
 	_ = err
 }
-
-// --- CanonicalizePath coverage ---
 
 func TestCanonicalizePath_EmptyString(t *testing.T) {
 	result, err := CanonicalizePath("")

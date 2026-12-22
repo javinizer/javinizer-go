@@ -102,7 +102,6 @@ func TestScrapeURLV3_SuccessWithMockServer(t *testing.T) {
 		maxPollAttempts: 1,
 	}
 
-	// Use a libredmm.com URL so CanHandleURL passes
 	result, err := scraper.ScrapeURL(context.Background(), "https://www.libredmm.com/movies/CD-456")
 	require.NoError(t, err)
 	require.NotNil(t, result)

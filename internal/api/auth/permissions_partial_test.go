@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- enforceCredentialFilePermissions: symlink error (line 33) ---
-
 func TestEnforceCredentialFilePermissions_Symlink_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	targetFile := filepath.Join(tmpDir, "target")
@@ -27,8 +25,6 @@ func TestEnforceCredentialFilePermissions_Symlink_Partial(t *testing.T) {
 	assert.Contains(t, err.Error(), "must not be a symlink")
 }
 
-// --- enforceCredentialFilePermissions: directory error (line 36) ---
-
 func TestEnforceCredentialFilePermissions_Directory_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	dirPath := filepath.Join(tmpDir, "adir")
@@ -38,8 +34,6 @@ func TestEnforceCredentialFilePermissions_Directory_Partial(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is a directory")
 }
-
-// --- enforceCredentialFilePermissions: not regular file error (line 39) ---
 
 func TestEnforceCredentialFilePermissions_NotRegular_Partial(t *testing.T) {
 	// Hard to create a non-regular, non-symlink, non-directory file in tests.
@@ -52,8 +46,6 @@ func TestEnforceCredentialFilePermissions_NotRegular_Partial(t *testing.T) {
 	err := enforceCredentialFilePermissions(afero.NewOsFs(), filePath)
 	require.NoError(t, err)
 }
-
-// --- enforceCredentialFilePermissions: chmod needed (line 46) ---
 
 func TestEnforceCredentialFilePermissions_ChmodNeeded_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -69,8 +61,6 @@ func TestEnforceCredentialFilePermissions_ChmodNeeded_Partial(t *testing.T) {
 	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
 }
 
-// --- enforceCredentialFilePermissions: already correct (line 44) ---
-
 func TestEnforceCredentialFilePermissions_AlreadyCorrect_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "file")
@@ -80,14 +70,10 @@ func TestEnforceCredentialFilePermissions_AlreadyCorrect_Partial(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- enforceCredentialFilePermissions: stat error after chmod (line 49+) ---
-
 func TestEnforceCredentialFilePermissions_NonExistent_Partial(t *testing.T) {
 	err := enforceCredentialFilePermissions(afero.NewOsFs(), "/nonexistent/path/file")
 	require.Error(t, err)
 }
-
-// --- enforceCredentialFilePermissions: chmod error on readonly fs ---
 
 func TestEnforceCredentialFilePermissions_SymlinkAfterChmod_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -98,8 +84,6 @@ func TestEnforceCredentialFilePermissions_SymlinkAfterChmod_Partial(t *testing.T
 	err := enforceCredentialFilePermissions(afero.NewOsFs(), filePath)
 	require.NoError(t, err)
 }
-
-// --- isUnsupportedPermissionMutation ---
 
 func TestIsUnsupportedPermissionMutation_Partial(t *testing.T) {
 	// Just verify the function exists and doesn't panic

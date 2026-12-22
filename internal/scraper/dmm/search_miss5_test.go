@@ -13,8 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- CanHandleURL: edge cases ---
-
 func TestMiss5_CanHandleURL(t *testing.T) {
 	s := &scraper{settings: models.ScraperSettings{Enabled: true}}
 	assert.True(t, s.CanHandleURL("https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=test001/"))
@@ -25,8 +23,6 @@ func TestMiss5_CanHandleURL(t *testing.T) {
 	assert.False(t, s.CanHandleURL("https://example.com/test"))
 	assert.False(t, s.CanHandleURL("://bad-url"))
 }
-
-// --- ExtractIDFromURL ---
 
 func TestMiss5_ExtractIDFromURL(t *testing.T) {
 	s := &scraper{settings: models.ScraperSettings{Enabled: true}}
@@ -42,8 +38,6 @@ func TestMiss5_ExtractIDFromURL(t *testing.T) {
 	_, err = s.ExtractIDFromURL("https://example.com/no-cid-here")
 	require.Error(t, err)
 }
-
-// --- ResolveDownloadProxyForHost ---
 
 func TestMiss5_ResolveDownloadProxyForHost(t *testing.T) {
 	s := &scraper{settings: models.ScraperSettings{Enabled: true}}
@@ -64,16 +58,12 @@ func TestMiss5_ResolveDownloadProxyForHost(t *testing.T) {
 	_ = sp
 }
 
-// --- extractBackgroundImageURL ---
-
 func TestMiss5_ExtractBackgroundImageURL(t *testing.T) {
 	assert.Equal(t, "https://pics.dmm.co.jp/test.jpg", extractBackgroundImageURL(`background-image: url("https://pics.dmm.co.jp/test.jpg");`))
 	assert.Equal(t, "//pics.dmm.co.jp/test.jpg", extractBackgroundImageURL(`background-image: url(//pics.dmm.co.jp/test.jpg);`))
 	assert.Equal(t, "", extractBackgroundImageURL("no background-image here"))
 	assert.Equal(t, "", extractBackgroundImageURL(""))
 }
-
-// --- hiraganaToRomaji ---
 
 func TestMiss5_HiraganaToRomaji(t *testing.T) {
 	assert.Equal(t, "a", hiraganaToRomaji("あ"))
@@ -93,8 +83,6 @@ func TestMiss5_HiraganaToRomaji(t *testing.T) {
 	assert.Equal(t, "", hiraganaToRomaji("っ")) // Small tsu alone
 }
 
-// --- hiraganaToRomaji: combined characters ---
-
 func TestMiss5_HiraganaToRomaji_Combined(t *testing.T) {
 	assert.Equal(t, "kya", hiraganaToRomaji("きゃ"))
 	assert.Equal(t, "syu", hiraganaToRomaji("しゅ"))
@@ -105,13 +93,9 @@ func TestMiss5_HiraganaToRomaji_Combined(t *testing.T) {
 	assert.Equal(t, "ryu", hiraganaToRomaji("りゅ"))
 }
 
-// --- hiraganaToRomaji: gemination (small tsu) ---
-
 func TestMiss5_HiraganaToRomaji_Gemination(t *testing.T) {
 	assert.Equal(t, "tte", hiraganaToRomaji("って"))
 }
-
-// --- normalizeContentID ---
 
 func TestMiss5_NormalizeContentID(t *testing.T) {
 	assert.Equal(t, "ipx00535", normalizeContentID("IPX-535"))
@@ -121,8 +105,6 @@ func TestMiss5_NormalizeContentID(t *testing.T) {
 	assert.Contains(t, result, "oreco")
 }
 
-// --- normalizeID ---
-
 func TestMiss5_NormalizeID(t *testing.T) {
 	assert.Equal(t, "IPX-535", normalizeID("ipx00535"))
 	assert.Equal(t, "SONE-860", normalizeID("sone860"))
@@ -130,15 +112,11 @@ func TestMiss5_NormalizeID(t *testing.T) {
 	assert.Equal(t, "T-28123", normalizeID("t28123"))
 }
 
-// --- extractContentIDFromURL ---
-
 func TestMiss5_ExtractContentIDFromURL(t *testing.T) {
 	assert.Equal(t, "test001", extractContentIDFromURL("https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=test001/"))
 	assert.Equal(t, "test001", extractContentIDFromURL("https://video.dmm.co.jp/av/content/?id=test001"))
 	assert.Equal(t, "", extractContentIDFromURL("https://example.com/test"))
 }
-
-// --- matchesWithVariantSuffix ---
 
 func TestMiss5_MatchesWithVariantSuffix(t *testing.T) {
 	assert.True(t, matchesWithVariantSuffix("ipx535", "ipx535"))
@@ -146,8 +124,6 @@ func TestMiss5_MatchesWithVariantSuffix(t *testing.T) {
 	assert.False(t, matchesWithVariantSuffix("ipx535ab", "ipx535"))
 	assert.False(t, matchesWithVariantSuffix("ipx535", "sone860"))
 }
-
-// --- stripRentalSuffix ---
 
 func TestMiss5_StripRentalSuffix(t *testing.T) {
 	assert.Equal(t, "ipx535", stripRentalSuffix("ipx535r"))
@@ -159,17 +135,11 @@ func TestMiss5_StripRentalSuffix(t *testing.T) {
 	assert.Equal(t, "abcr", stripRentalSuffix("abcr"))
 }
 
-// --- uniqueNonEmptyStrings ---
-
 func TestMiss5_UniqueNonEmptyStrings(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, uniqueNonEmptyStrings([]string{"a", "b", "a", ""}))
 	assert.Equal(t, []string{}, uniqueNonEmptyStrings([]string{"", ""}))
 	assert.Equal(t, []string{"x"}, uniqueNonEmptyStrings([]string{"x"}))
 }
-
-// --- normalizedContentIDWithoutPadding ---
-
-// --- buildResolveContentIDSearchQueries ---
 
 func TestMiss5_BuildResolveContentIDSearchQueries(t *testing.T) {
 	queries := buildResolveContentIDSearchQueries("IPX-535", "ipx00535")
@@ -183,8 +153,6 @@ func TestMiss5_BuildResolveContentIDSearchQueries(t *testing.T) {
 	}
 }
 
-// --- extractCoverURL: fallback to ps.jpg regex ---
-
 func TestMiss5_ExtractCoverURL_FallbackRegex(t *testing.T) {
 	html := `<html><body><div>some content</div></body></html>`
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
@@ -196,8 +164,6 @@ func TestMiss5_ExtractCoverURL_FallbackRegex(t *testing.T) {
 	assert.Equal(t, "", result)
 }
 
-// --- extractScreenshots: old site with no sample images ---
-
 func TestMiss5_ExtractScreenshots_OldSiteEmpty(t *testing.T) {
 	html := `<html><body><p>No screenshots</p></body></html>`
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
@@ -208,8 +174,6 @@ func TestMiss5_ExtractScreenshots_OldSiteEmpty(t *testing.T) {
 	assert.Empty(t, result)
 }
 
-// --- filterPlaceholderScreenshots: empty input ---
-
 func TestMiss5_FilterPlaceholderScreenshots_EmptyInput(t *testing.T) {
 	s := &scraper{settings: models.ScraperSettings{Enabled: true}}
 	result := s.filterPlaceholderScreenshots(context.Background(), nil)
@@ -218,8 +182,6 @@ func TestMiss5_FilterPlaceholderScreenshots_EmptyInput(t *testing.T) {
 	result = s.filterPlaceholderScreenshots(context.Background(), []string{})
 	assert.Empty(t, result)
 }
-
-// --- extractTrailerURL: old site with no trailer ---
 
 func TestMiss5_ExtractTrailerURL_OldSiteEmpty(t *testing.T) {
 	html := `<html><body><p>No trailer</p></body></html>`
@@ -230,8 +192,6 @@ func TestMiss5_ExtractTrailerURL_OldSiteEmpty(t *testing.T) {
 	result := s.extractTrailerURL(doc, "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=test001/")
 	assert.Equal(t, "", result)
 }
-
-// --- parseHTML: old site minimal ---
 
 func TestMiss5_ParseHTML_OldSiteMinimal(t *testing.T) {
 	html := `<html><body>
@@ -256,8 +216,6 @@ func TestMiss5_ParseHTML_OldSiteMinimal(t *testing.T) {
 // Skipped: parseHTML with isNewSite requires full JSON-LD and client setup
 // which causes nil pointer issues in minimal test fixtures.
 
-// --- extractDescription: old site ---
-
 func TestMiss5_ExtractDescription_OldSite(t *testing.T) {
 	html := `<html><body><div class="mg-b20 lh4"><p class="mg-b20">A great movie</p></div></body></html>`
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
@@ -268,8 +226,6 @@ func TestMiss5_ExtractDescription_OldSite(t *testing.T) {
 	assert.Equal(t, "A great movie", desc)
 }
 
-// --- extractDescription: new site with og:description ---
-
 func TestMiss5_ExtractDescription_NewSite(t *testing.T) {
 	html := `<html><head><meta property="og:description" content="OG description"/></head><body></body></html>`
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
@@ -279,8 +235,6 @@ func TestMiss5_ExtractDescription_NewSite(t *testing.T) {
 	desc := s.extractDescription(doc, true)
 	assert.Equal(t, "OG description", desc)
 }
-
-// --- extractReleaseDate ---
 
 func TestMiss5_ExtractReleaseDate(t *testing.T) {
 	html := `<html><body><td>2024/03/15</td></body></html>`
@@ -294,8 +248,6 @@ func TestMiss5_ExtractReleaseDate(t *testing.T) {
 	}
 }
 
-// --- extractRuntime ---
-
 func TestMiss5_ExtractRuntime(t *testing.T) {
 	html := `<html><body><td>120 minutes</td></body></html>`
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
@@ -304,8 +256,6 @@ func TestMiss5_ExtractRuntime(t *testing.T) {
 	s := &scraper{settings: models.ScraperSettings{Enabled: true}}
 	assert.Equal(t, 120, s.extractRuntime(doc))
 }
-
-// --- extractDirector ---
 
 func TestMiss5_ExtractDirector(t *testing.T) {
 	html := `<html><body><a href="?director=123">Director Name</a></body></html>`
@@ -316,8 +266,6 @@ func TestMiss5_ExtractDirector(t *testing.T) {
 	dir := s.extractDirector(doc)
 	assert.NotEmpty(t, dir)
 }
-
-// --- extractGenres: old site ---
 
 func TestMiss5_ExtractGenres_OldSite(t *testing.T) {
 	html := `<html><body><table><tr><td>Genre:</td><td><a href="/genre/1">Action</a><a href="/genre/2">Drama</a></td></tr></table></body></html>`
@@ -330,8 +278,6 @@ func TestMiss5_ExtractGenres_OldSite(t *testing.T) {
 	assert.Contains(t, genres, "Drama")
 }
 
-// --- extractGenres: no genres ---
-
 func TestMiss5_ExtractGenres_None(t *testing.T) {
 	html := `<html><body><p>No genres</p></body></html>`
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
@@ -341,8 +287,6 @@ func TestMiss5_ExtractGenres_None(t *testing.T) {
 	genres := s.extractGenres(doc)
 	assert.Empty(t, genres)
 }
-
-// --- resolveContentIDCtx: nil repo ---
 
 func TestMiss5_ResolveContentIDCtx_NilRepo(t *testing.T) {
 	s := &scraper{
@@ -356,14 +300,10 @@ func TestMiss5_ResolveContentIDCtx_NilRepo(t *testing.T) {
 	assert.Contains(t, err.Error(), "not available")
 }
 
-// --- extractContentIDCandidates: nil doc ---
-
 func TestMiss5_ExtractContentIDCandidates_NilDoc(t *testing.T) {
 	result := extractContentIDCandidates(nil, []string{"ipx535"})
 	assert.Empty(t, result)
 }
-
-// --- extractContentIDCandidates: empty search IDs ---
 
 func TestMiss5_ExtractContentIDCandidates_EmptySearchIDs(t *testing.T) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader("<html></html>"))
@@ -371,8 +311,6 @@ func TestMiss5_ExtractContentIDCandidates_EmptySearchIDs(t *testing.T) {
 	result := extractContentIDCandidates(doc, []string{})
 	assert.Empty(t, result)
 }
-
-// --- extractContentIDCandidates: with cid link ---
 
 func TestMiss5_ExtractContentIDCandidates_WithCIDLink(t *testing.T) {
 	html := `<html><body><a href="/digital/videoa/-/detail/=/cid=ipx00535/">Link</a></body></html>`
@@ -384,8 +322,6 @@ func TestMiss5_ExtractContentIDCandidates_WithCIDLink(t *testing.T) {
 	_ = result
 }
 
-// --- extractContentIDCandidates: with video.dmm.co.jp id link ---
-
 func TestMiss5_ExtractContentIDCandidates_WithVideoDMMIDLink(t *testing.T) {
 	html := `<html><body><a href="https://video.dmm.co.jp/av/content/?id=oreco183">Link</a></body></html>`
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
@@ -393,8 +329,6 @@ func TestMiss5_ExtractContentIDCandidates_WithVideoDMMIDLink(t *testing.T) {
 	result := extractContentIDCandidates(doc, []string{"oreco183"})
 	require.NotEmpty(t, result)
 }
-
-// --- extractActressFromLink: no href ---
 
 func TestMiss5_ExtractActressFromLink_NoHref(t *testing.T) {
 	html := `<a>No href</a>`
@@ -407,8 +341,6 @@ func TestMiss5_ExtractActressFromLink_NoHref(t *testing.T) {
 	assert.Equal(t, 0, actress.DMMID)
 }
 
-// --- shouldSkipActressName ---
-
 func TestMiss5_ShouldSkipActressName(t *testing.T) {
 	assert.True(t, shouldSkipActressName(""))
 	assert.True(t, shouldSkipActressName("購入前チェック"))
@@ -418,20 +350,15 @@ func TestMiss5_ShouldSkipActressName(t *testing.T) {
 	assert.False(t, shouldSkipActressName("Jane Doe"))
 }
 
-// --- cleanActressName ---
-
 func TestMiss5_CleanActressName(t *testing.T) {
 	assert.Equal(t, "田中麻美", cleanActressName("田中麻美"))
 	assert.Equal(t, "Test", cleanActressName("Test(备注)"))
 }
 
-// --- upsertActressInfo ---
-
 func TestMiss5_UpsertActressInfo(t *testing.T) {
 	actresses := make([]models.ActressInfo, 0)
 	indexByID := make(map[int]int)
 
-	// Insert new
 	result := upsertActressInfo(&actresses, indexByID, models.ActressInfo{DMMID: 1, JapaneseName: "テスト"})
 	assert.True(t, result)
 	require.Len(t, actresses, 1)
@@ -445,8 +372,6 @@ func TestMiss5_UpsertActressInfo(t *testing.T) {
 	result = upsertActressInfo(&actresses, indexByID, models.ActressInfo{DMMID: 0})
 	assert.False(t, result)
 }
-
-// --- ScrapeURL: fetch error ---
 
 func TestMiss5_ScrapeURL_FetchError(t *testing.T) {
 	client := resty.New()

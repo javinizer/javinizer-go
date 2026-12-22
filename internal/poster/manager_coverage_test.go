@@ -16,7 +16,6 @@ import (
 )
 
 func TestDownloadFromURL_MkdirFailure(t *testing.T) {
-	// Use a read-only fs so MkdirAll fails
 	fs := afero.NewMemMapFs()
 	fs = afero.NewReadOnlyFs(fs)
 	pm := NewPosterManager(fs, "/tmp", http.DefaultClient, 0).WithSSRFCheck(func(_ string) error { return nil })
@@ -154,7 +153,6 @@ func TestDownloadFromURL_RenamesTempFile(t *testing.T) {
 	result, err := pm.DownloadFromURL(context.Background(), "job1", "ABC-123", srv.URL+"/img.jpg", "", "")
 	require.NoError(t, err)
 
-	// Verify no .tmp files remain
 	entries, err := afero.ReadDir(fs, "/tmp/posters/job1")
 	require.NoError(t, err)
 	for _, e := range entries {

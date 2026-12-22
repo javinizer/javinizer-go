@@ -323,7 +323,6 @@ func TestScraper_GetURL_ResolveURL(t *testing.T) {
 	settings := testSettings("https://www.tokyo-hot.com")
 	scraper := newScraper(settings, nil, models.FlareSolverrConfig{})
 
-	// Test that we can resolve a URL when input is already a full URL
 	url, err := scraper.GetURL(context.Background(), "https://www.tokyo-hot.com/product/N1234/")
 	assert.NoError(t, err)
 	assert.Equal(t, "https://www.tokyo-hot.com/product/N1234/?lang=en", url)
@@ -648,7 +647,6 @@ func TestSearchDisabled(t *testing.T) {
 
 // TestSearchWithHTTPError tests Search behavior when HTTP fails
 func TestSearchWithHTTPError(t *testing.T) {
-	// Create server that returns 404
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte("Not Found"))
@@ -706,7 +704,6 @@ func TestExtractActressesEdgeCases(t *testing.T) {
 	assert.Equal(t, "Jane", actresses[0].FirstName)
 	assert.Equal(t, "Doe", actresses[1].FirstName)
 
-	// Third is Japanese name
 	assert.Equal(t, "花子", actresses[2].JapaneseName)
 
 	// Last two are "Mary" and "Smith" (both first names only)

@@ -21,8 +21,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 )
 
-// --- testProxy: direct mode success with verification token ---
-
 func TestProxyCov_DirectSuccessWithToken(t *testing.T) {
 	cleanup := ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("8.8.8.8")}, nil
@@ -72,8 +70,6 @@ func TestProxyCov_DirectSuccessWithToken(t *testing.T) {
 	assert.Greater(t, response.TokenExpiresAt, int64(0))
 }
 
-// --- testProxy: direct mode success without token store ---
-
 func TestProxyCov_DirectSuccessNoTokenStore(t *testing.T) {
 	cleanup := ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("8.8.8.8")}, nil
@@ -120,8 +116,6 @@ func TestProxyCov_DirectSuccessNoTokenStore(t *testing.T) {
 	assert.Empty(t, response.VerificationToken, "no token when TokenStore is nil")
 }
 
-// --- testProxy: default target URL when empty ---
-
 func TestProxyCov_DefaultTargetURL(t *testing.T) {
 	cleanup := ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("8.8.8.8")}, nil
@@ -155,8 +149,6 @@ func TestProxyCov_SSRFBlock(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, w.Code)
 }
 
-// --- testProxy: invalid mode (binding validation catches it) ---
-
 func TestProxyCov_InvalidMode(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
@@ -169,8 +161,6 @@ func TestProxyCov_InvalidMode(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "Invalid proxy test request")
 }
-
-// --- testProxy: flaresolverr mode with proxy resolution ---
 
 func TestProxyCov_FlareSolverrWithProxy(t *testing.T) {
 	cleanup := ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
@@ -212,8 +202,6 @@ func TestProxyCov_FlareSolverrWithProxy(t *testing.T) {
 	assert.NotEmpty(t, response.FlareSolverrURL)
 }
 
-// --- testProxy: flaresolverr success with token ---
-
 func TestProxyCov_FlareSolverrSuccessWithToken(t *testing.T) {
 	cleanup := ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("8.8.8.8")}, nil
@@ -244,8 +232,6 @@ func TestProxyCov_FlareSolverrSuccessWithToken(t *testing.T) {
 	assert.True(t, response.Success)
 	assert.NotEmpty(t, response.VerificationToken, "should have a verification token")
 }
-
-// --- testProxy: direct proxy with custom user agent ---
 
 func TestProxyCov_DirectWithCustomUserAgent(t *testing.T) {
 	cleanup := ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
@@ -290,15 +276,11 @@ func TestProxyCov_DirectWithCustomUserAgent(t *testing.T) {
 	assert.Equal(t, "TestAgent/1.0", receivedUA)
 }
 
-// --- formatDirectProxyError: proxyconnect keyword ---
-
 func TestProxyCov_FormatDirectProxyError_ProxyConnect(t *testing.T) {
 	err := errors.New("proxyconnect tcp: method not allowed")
 	result := formatDirectProxyError(err)
 	assert.Contains(t, result, "not a forward proxy")
 }
-
-// --- formatDirectProxyError: regular error ---
 
 func TestProxyCov_FormatDirectProxyError_RegularError(t *testing.T) {
 	err := errors.New("connection refused")
@@ -306,8 +288,6 @@ func TestProxyCov_FormatDirectProxyError_RegularError(t *testing.T) {
 	assert.NotContains(t, result, "not a forward proxy")
 	assert.Contains(t, result, "direct proxy request failed")
 }
-
-// --- isValidHTTPURL: edge cases ---
 
 func TestProxyCov_IsValidHTTPURL_EdgeCases(t *testing.T) {
 	assert.True(t, isValidHTTPURL("http://localhost"))

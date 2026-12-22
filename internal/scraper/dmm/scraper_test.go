@@ -12,7 +12,6 @@ import (
 // TestScraperImplementsInterface verifies that DMM Scraper implements the models.Scraper interface.
 // This test ensures compile-time interface compliance.
 func TestScraperImplementsInterface(t *testing.T) {
-	// Create a minimal scraper instance
 	scraper := &scraper{}
 
 	// Compile-time assertion: if this compiles, the interface is satisfied
@@ -157,7 +156,6 @@ func TestScraperFieldInitialization(t *testing.T) {
 
 	scraper := newScraper(&settings, &globalProxy, models.FlareSolverrConfig{}, createTestDMMOptions(false, false))
 
-	// Verify all fields are properly initialized
 	assert.NotNil(t, scraper.client, "HTTP client should be initialized")
 	assert.True(t, scraper.enabled, "enabled field should match config")
 	// Note: DMM-specific fields (scrapeActress, useBrowser) use global config

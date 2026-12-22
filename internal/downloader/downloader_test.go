@@ -89,7 +89,6 @@ func createTestMovie() *models.Movie {
 }
 
 func TestDownloader_DownloadCover(t *testing.T) {
-	// Create test server
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.WriteHeader(http.StatusOK)
@@ -128,12 +127,10 @@ func TestDownloader_DownloadCover(t *testing.T) {
 		t.Errorf("Expected path %s, got %s", expectedPath, result.LocalPath)
 	}
 
-	// Verify file exists
 	if _, err := os.Stat(result.LocalPath); os.IsNotExist(err) {
 		t.Error("Downloaded file does not exist")
 	}
 
-	// Verify file content
 	content, err := os.ReadFile(result.LocalPath)
 	if err != nil {
 		t.Fatalf("Failed to read downloaded file: %v", err)
@@ -176,7 +173,6 @@ func TestDownloader_DownloadCover_AlreadyExists(t *testing.T) {
 
 	downloader := NewDownloader(http.DefaultClient, afero.NewOsFs(), cfg, nil)
 
-	// Create existing file
 	existingPath := filepath.Join(tmpDir, "IPX-535-fanart.jpg")
 	if err := os.WriteFile(existingPath, []byte("existing"), 0644); err != nil {
 		t.Fatalf("Failed to create existing file: %v", err)
@@ -235,7 +231,6 @@ func TestDownloader_DownloadExtrafanart(t *testing.T) {
 		t.Errorf("Expected 3 results, got %d", len(results))
 	}
 
-	// Verify all were downloaded
 	for i, result := range results {
 		if !result.Downloaded {
 			t.Errorf("Screenshot %d was not downloaded", i+1)
@@ -245,7 +240,6 @@ func TestDownloader_DownloadExtrafanart(t *testing.T) {
 			t.Errorf("Expected type %s, got %s", MediaTypeExtrafanart, result.Type)
 		}
 
-		// Verify file exists in extrafanart subdirectory
 		if _, err := os.Stat(result.LocalPath); os.IsNotExist(err) {
 			t.Errorf("Screenshot file %d does not exist at %s", i+1, result.LocalPath)
 		}
@@ -288,7 +282,6 @@ func TestDownloader_DownloadTrailer(t *testing.T) {
 		t.Errorf("Expected path %s, got %s", expectedPath, result.LocalPath)
 	}
 
-	// Verify file exists and has content
 	content, err := os.ReadFile(result.LocalPath)
 	if err != nil {
 		t.Fatalf("Failed to read trailer file: %v", err)
@@ -326,7 +319,6 @@ func TestDownloader_DownloadActressImages(t *testing.T) {
 		t.Errorf("Expected 2 results, got %d", len(results))
 	}
 
-	// Verify actress images
 	for _, result := range results {
 		if !result.Downloaded {
 			t.Error("Expected Downloaded to be true")
@@ -336,7 +328,6 @@ func TestDownloader_DownloadActressImages(t *testing.T) {
 			t.Errorf("Expected type %s, got %s", MediaTypeActress, result.Type)
 		}
 
-		// Verify file exists
 		if _, err := os.Stat(result.LocalPath); os.IsNotExist(err) {
 			t.Errorf("Actress image does not exist: %s", result.LocalPath)
 		}
@@ -374,7 +365,6 @@ func TestDownloader_Download_BadStatusCode(t *testing.T) {
 }
 
 func TestDownloader_DownloadAll_MultiPartFilenames(t *testing.T) {
-	// Test that multipart templates produce correct filenames
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.WriteHeader(http.StatusOK)
@@ -382,7 +372,6 @@ func TestDownloader_DownloadAll_MultiPartFilenames(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Use multipart conditional templates
 	cfg := &Config{
 		DownloadCover:       true,
 		DownloadPoster:      false, // Skip poster to simplify test
@@ -417,7 +406,6 @@ func TestDownloader_DownloadAll_MultiPartFilenames(t *testing.T) {
 		t.Errorf("Single file: expected %s, got %s", expectedSingle, results1[0].LocalPath)
 	}
 
-	// Test multipart file
 	tmpDir2 := t.TempDir()
 	multipart := &MultipartInfo{IsMultiPart: true, PartNumber: 1, PartSuffix: "-pt1"}
 	results2, err := dl.downloadAllWithExtrafanart(context.Background(), movie, tmpDir2, multipart, true)
@@ -583,7 +571,6 @@ func TestDownloader_DownloadAll(t *testing.T) {
 	}, requests)
 	mu.Unlock()
 
-	// Count by type
 	typeCounts := make(map[MediaType]int)
 	for _, result := range results {
 		typeCounts[result.Type]++
@@ -694,7 +681,6 @@ func TestResolveDownloadReferer(t *testing.T) {
 func TestDownloader_DownloadPoster_WithPosterURL(t *testing.T) {
 	// Create a real JPEG image for testing
 	img := image.NewRGBA(image.Rect(0, 0, 800, 538))
-	// Fill with a simple pattern
 	for y := 0; y < 538; y++ {
 		for x := 0; x < 800; x++ {
 			img.Set(x, y, color.RGBA{uint8(x % 256), uint8(y % 256), 128, 255})
@@ -704,7 +690,6 @@ func TestDownloader_DownloadPoster_WithPosterURL(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.WriteHeader(http.StatusOK)
-		// Encode as JPEG
 		require.NoError(t, jpeg.Encode(w, img, &jpeg.Options{Quality: 85}))
 	}))
 	defer server.Close()
@@ -740,7 +725,6 @@ func TestDownloader_DownloadPoster_WithPosterURL(t *testing.T) {
 		t.Errorf("Expected path %s, got %s", expectedPath, result.LocalPath)
 	}
 
-	// Verify file exists and has content
 	info, err := os.Stat(result.LocalPath)
 	if err != nil {
 		t.Fatalf("Poster file does not exist: %v", err)
@@ -857,7 +841,6 @@ func TestDownloader_DownloadExtrafanart_PartialFailure(t *testing.T) {
 		t.Errorf("Expected 3 results (including failures), got %d", len(results))
 	}
 
-	// Count successful vs failed downloads
 	successCount := 0
 	failureCount := 0
 	for _, result := range results {
@@ -1994,7 +1977,6 @@ func TestFormatActressName(t *testing.T) {
 func TestDownloader_DownloadPoster_WithCropping(t *testing.T) {
 	// Create a real JPEG image for cropping test
 	img := image.NewRGBA(image.Rect(0, 0, 1500, 1000))
-	// Fill with a pattern
 	for y := 0; y < 1000; y++ {
 		for x := 0; x < 1500; x++ {
 			img.Set(x, y, color.RGBA{uint8(x % 256), uint8(y % 256), 100, 255})
@@ -2036,7 +2018,6 @@ func TestDownloader_DownloadPoster_WithCropping(t *testing.T) {
 		t.Errorf("Expected path %s, got %s", expectedPath, result.LocalPath)
 	}
 
-	// Verify file exists
 	info, err := os.Stat(result.LocalPath)
 	if err != nil {
 		t.Fatalf("Cropped poster file does not exist: %v", err)
@@ -2120,7 +2101,6 @@ func TestDownloader_DownloadActressImages_WithNFOConfig(t *testing.T) {
 				t.Error("Expected actress image to be downloaded")
 			}
 
-			// Verify filename contains expected actress name format
 			filename := filepath.Base(results[0].LocalPath)
 			if filename != tt.expectedFilename {
 				t.Errorf("Expected filename %q, got %q", tt.expectedFilename, filename)
@@ -2157,7 +2137,6 @@ func BenchmarkDownload(b *testing.B) {
 	movie.Poster.CoverURL = server.URL + "/cover.jpg"
 	destDir := "/tmp/benchmark"
 
-	// Reset timer to exclude setup time
 	b.ResetTimer()
 
 	// Benchmark loop
@@ -2208,7 +2187,6 @@ func TestDownloader_Do_ErrorPaths(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			// Create test server with specified status code
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(tt.statusCode)
 				// Don't write body for error cases

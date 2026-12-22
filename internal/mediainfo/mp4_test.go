@@ -99,7 +99,6 @@ func TestMP4Prober_Probe(t *testing.T) {
 	err = f.Close()
 	require.NoError(t, err)
 
-	// Open and probe
 	f, err = os.Open(mp4Path)
 	require.NoError(t, err)
 	defer func() { _ = f.Close() }()
@@ -141,7 +140,6 @@ func TestMP4Prober_Probe_SmallFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	smallPath := filepath.Join(tmpDir, "small.mp4")
 
-	// Create file smaller than ftyp box
 	err := os.WriteFile(smallPath, []byte("ftyp"), 0644)
 	require.NoError(t, err)
 

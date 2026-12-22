@@ -221,7 +221,6 @@ func TestUpdateBatchMovie(t *testing.T) {
 				job := jq.CreateJobBatch([]string{"/path/to/IPX-535.mp4"})
 				job.Controller().SetJobStatus(models.JobStatusCompleted) // D16 admission
 
-				// Simulate a completed scrape with movie data
 				result := &resultstore.MovieResult{
 					FileMatchInfo: models.FileMatchInfo{Path: "/path/to/IPX-535.mp4", MovieID: "IPX-535"},
 					Status:        models.JobStatusCompleted,
@@ -711,7 +710,6 @@ func TestPreviewOrganize(t *testing.T) {
 				}
 				setJobResult(job, "/path/to/STSK-074-pt2.mp4", result2)
 
-				// Add pt1 second
 				result1 := &resultstore.MovieResult{
 					ResultID:      "STSK-074-pt1",
 					FileMatchInfo: models.FileMatchInfo{Path: "/path/to/STSK-074-pt1.mp4", MovieID: "STSK-074", IsMultiPart: true, PartNumber: 1, PartSuffix: "-pt1"},
@@ -1074,7 +1072,6 @@ func TestRescrapeBatchMovie(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Initialize WebSocket hub
 			initTestWebSocket(t)
 
 			cfg := config.DefaultConfig(nil, nil)
@@ -1436,7 +1433,6 @@ func TestOrganizeJobSecurityValidation(t *testing.T) {
 
 			deps := createTestDeps(t, cfg, "")
 
-			// Create completed job
 			job := deps.JobStore.CreateJobBatch([]string{"/path/to/file.mp4"})
 			setJobStatus(job, models.JobStatusCompleted)
 
@@ -1607,13 +1603,10 @@ func TestOrganizeJobRetryWorkflow(t *testing.T) {
 			deps := createTestDeps(t, cfg, "")
 			job := tt.setupJob(deps.JobStore, cfg)
 
-			// Verify job is in Completed state before organization
 			assert.Equal(t, models.JobStatusCompleted, job.Lifecycle().GetJobStatus(), "Job should be Completed before organization")
 
-			// Simulate the organization state transition
 			tt.simulateOrganize(job)
 
-			// Validate final status
 			tt.validateStatus(t, job)
 
 			// Test retry capability through the API
@@ -1651,7 +1644,6 @@ func TestJobStateMachineTransitions(t *testing.T) {
 
 		deps := createTestDeps(t, cfg, "")
 
-		// Start with pending job
 		job := deps.JobStore.CreateJobBatch([]string{"/test/file.mp4"})
 		assert.Equal(t, models.JobStatusPending, job.Lifecycle().GetJobStatus(), "Initial state should be Pending")
 
@@ -1663,7 +1655,6 @@ func TestJobStateMachineTransitions(t *testing.T) {
 		setJobStatus(job, models.JobStatusCompleted)
 		assert.Equal(t, models.JobStatusCompleted, job.Lifecycle().GetJobStatus(), "After MarkCompleted should be Completed")
 
-		// Simulate successful organization
 		setJobStatus(job, models.JobStatusRunning) // Organization starts
 		setJobStatus(job, models.JobStatusOrganized)
 		assert.Equal(t, models.JobStatusOrganized, job.Lifecycle().GetJobStatus(), "After successful organization should be Organized")
@@ -1752,14 +1743,12 @@ func TestJobStateMachineTransitions(t *testing.T) {
 
 		deps := createTestDeps(t, cfg, "")
 
-		// Create and organize a job
 		job := deps.JobStore.CreateJobBatch([]string{"/test/file.mp4"})
 		setJobStatus(job, models.JobStatusRunning)
 		setJobStatus(job, models.JobStatusCompleted)
 		setJobStatus(job, models.JobStatusRunning)
 		setJobStatus(job, models.JobStatusOrganized)
 
-		// Verify OrganizedAt is set
 		snap := job.GetStatus()
 		require.NotNil(t, snap.OrganizedAt, "OrganizedAt should be set after organization")
 
@@ -1768,7 +1757,6 @@ func TestJobStateMachineTransitions(t *testing.T) {
 		// restore terminal status after this subtest (setup-only Running state)
 		defer setJobStatus(job, models.JobStatusCompleted)
 
-		// Verify OrganizedAt is cleared
 		snap2 := job.GetStatus()
 		assert.Nil(t, snap2.OrganizedAt, "OrganizedAt should be cleared on MarkStarted for retry")
 		assert.Equal(t, models.JobStatusRunning, snap2.Status, "Status should be Running after MarkStarted")

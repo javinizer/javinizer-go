@@ -26,10 +26,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---------------------------------------------------------------------------
-// preview_orchestrator.go: executePreview (68.0%)
-// ---------------------------------------------------------------------------
-
 func TestExecutePreview_MultipleFileResults(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	plan1 := &organizer.OrganizePlan{
@@ -353,10 +349,6 @@ func TestExecutePreview_SourcePathFieldForInPlace(t *testing.T) {
 	assert.Equal(t, operationmode.OperationModeInPlace, result.OperationMode)
 }
 
-// ---------------------------------------------------------------------------
-// preview_helpers.go: validatePathLengths (68.4%)
-// ---------------------------------------------------------------------------
-
 func TestValidatePathLengths_VideoPathExceeds(t *testing.T) {
 	engine := template.NewEngine()
 	longPath := "/very/long/path/that/exceeds/the/maximum/allowed/length/for/a/file/path/that/should/be/flagged/by/validation/abcde12345.mp4"
@@ -427,10 +419,6 @@ func TestValidatePathLengths_EmptyVideoPath(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// preview_orchestrator.go: newPreviewOrchestrator (66.7%)
-// ---------------------------------------------------------------------------
-
 func TestNewPreviewOrchestrator_NilTemplateEngine(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	orch := newPreviewOrchestrator(
@@ -443,10 +431,6 @@ func TestNewPreviewOrchestrator_NilTemplateEngine(t *testing.T) {
 	)
 	assert.NotNil(t, orch)
 }
-
-// ---------------------------------------------------------------------------
-// factory.go: buildDownloadHTTPCfg (66.7%)
-// ---------------------------------------------------------------------------
 
 func TestBuildDownloadHTTPCfg_WithDownloadProxy(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -478,10 +462,6 @@ func TestBuildDownloadHTTPCfg_ZeroTimeout(t *testing.T) {
 	assert.Equal(t, 0, int(result.Timeout.Seconds()), "zero timeout should not be clamped to 60s")
 }
 
-// ---------------------------------------------------------------------------
-// factory.go: buildScraper (75.0%)
-// ---------------------------------------------------------------------------
-
 func TestBuildScraper_NilMovieRepo(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	_, err := config.Prepare(cfg)
@@ -499,18 +479,10 @@ func TestBuildScraper_NilMovieRepo(t *testing.T) {
 	assert.Contains(t, err.Error(), "movieRepo must not be nil")
 }
 
-// ---------------------------------------------------------------------------
-// factory.go: buildMatcher (75.0%)
-// ---------------------------------------------------------------------------
-
 func TestBuildMatcher_InvalidConfig(t *testing.T) {
 	_, err := buildMatcher(&matcher.Config{})
 	_ = err
 }
-
-// ---------------------------------------------------------------------------
-// factory.go: buildDownloader (75.0%)
-// ---------------------------------------------------------------------------
 
 func TestBuildDownloader_InvalidProxyFallsBack(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -545,10 +517,6 @@ func TestBuildDownloader_InvalidProxyFallsBack(t *testing.T) {
 	require.Equal(t, "factory fallback fixture", string(body))
 }
 
-// ---------------------------------------------------------------------------
-// factory.go: NewFactoryConfigFromRepos (80.8%)
-// ---------------------------------------------------------------------------
-
 func TestNewFactoryConfigFromRepos_NilConfig(t *testing.T) {
 	_, err := NewFactoryConfigFromRepos(nil, scraperutil.NewScraperRegistry(), database.Repositories{})
 	assert.Error(t, err)
@@ -565,11 +533,6 @@ func TestNewFactoryConfigFromRepos_NilRegistry(t *testing.T) {
 	assert.Contains(t, err.Error(), "cfg and registry must not be nil")
 }
 
-// ---------------------------------------------------------------------------
-// revert_log.go: noOpRevertLog.CaptureSnapshot (0%)
-// Additional coverage with real context
-// ---------------------------------------------------------------------------
-
 func TestNoOpRevertLog_CaptureSnapshot_WithContext(t *testing.T) {
 	op := noOpRevertLog{}
 	assert.NotPanics(t, func() {
@@ -579,10 +542,6 @@ func TestNoOpRevertLog_CaptureSnapshot_WithContext(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// revert_log.go: readNFOSnapshot additional coverage
-// ---------------------------------------------------------------------------
-
 func TestReadNFOSnapshot_NonNotExistError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	// Use a read-only filesystem to trigger a non-IsNotExist error
@@ -591,10 +550,6 @@ func TestReadNFOSnapshot_NonNotExistError(t *testing.T) {
 	assert.Empty(t, result.Content)
 }
 
-// ---------------------------------------------------------------------------
-// revert_log.go: buildGeneratedFilesJSON additional coverage (79.2%)
-// ---------------------------------------------------------------------------
-
 func TestBuildGeneratedFilesJSON_MarshalRecoveryPath(t *testing.T) {
 	subtitles := []models.SubtitleMove{
 		{OriginalPath: "/source/sub1.srt", NewPath: "/dest/sub1.srt", Moved: true},
@@ -602,10 +557,6 @@ func TestBuildGeneratedFilesJSON_MarshalRecoveryPath(t *testing.T) {
 	result := buildGeneratedFilesJSON(logging.GlobalLogger(), "/dest/TEST-001.nfo", subtitles, []string{"/dest/poster.jpg"})
 	assert.NotEmpty(t, result)
 }
-
-// ---------------------------------------------------------------------------
-// resolveMediaPaths additional coverage
-// ---------------------------------------------------------------------------
 
 func TestResolveMediaPaths_SkipToggles(t *testing.T) {
 	cases := []struct {

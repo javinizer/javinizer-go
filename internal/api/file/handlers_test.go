@@ -32,7 +32,6 @@ func TestScanDirectory(t *testing.T) {
 		{
 			name: "scan directory with video files",
 			setupFiles: func(t *testing.T, tempDir string) string {
-				// Create test video files
 				testFile1 := filepath.Join(tempDir, "IPX-535.mp4")
 				testFile2 := filepath.Join(tempDir, "ABC-123.mkv")
 				require.NoError(t, os.WriteFile(testFile1, []byte("test"), 0644))
@@ -107,7 +106,6 @@ func TestScanDirectory(t *testing.T) {
 		{
 			name: "scan directory with non-video files",
 			setupFiles: func(t *testing.T, tempDir string) string {
-				// Create non-video files
 				testFile := filepath.Join(tempDir, "document.txt")
 				require.NoError(t, os.WriteFile(testFile, []byte("test"), 0644))
 				return tempDir
@@ -386,7 +384,6 @@ func TestBrowseDirectory(t *testing.T) {
 		{
 			name: "browse directory successfully",
 			setupFiles: func(t *testing.T, tempDir string) string {
-				// Create test files and subdirectories
 				require.NoError(t, os.WriteFile(filepath.Join(tempDir, "file1.txt"), []byte("test"), 0644))
 				require.NoError(t, os.WriteFile(filepath.Join(tempDir, "file2.mp4"), []byte("test"), 0644))
 				require.NoError(t, os.Mkdir(filepath.Join(tempDir, "subdir"), 0755))
@@ -401,7 +398,6 @@ func TestBrowseDirectory(t *testing.T) {
 				assert.NotEmpty(t, resp.Items)
 				assert.GreaterOrEqual(t, len(resp.Items), 3) // file1, file2, subdir
 
-				// Verify files have proper metadata
 				for _, item := range resp.Items {
 					assert.NotEmpty(t, item.Name)
 					assert.NotEmpty(t, item.Path)
@@ -705,7 +701,6 @@ func TestScanDirectory_LargeDirectory(t *testing.T) {
 
 	tempDir := t.TempDir()
 
-	// Create many files to test performance
 	for i := 0; i < 100; i++ {
 		filename := filepath.Join(tempDir, "IPX-"+string(rune(i+1))+".mp4")
 		_ = os.WriteFile(filename, []byte("test"), 0644)
@@ -751,17 +746,14 @@ func TestScanDirectory_RecursiveFlag(t *testing.T) {
 	//       └── IPX-002.mp4 (nested file)
 	tempDir := t.TempDir()
 
-	// Create root level file
 	rootFile := filepath.Join(tempDir, "IPX-001.mp4")
 	require.NoError(t, os.WriteFile(rootFile, []byte("test"), 0644))
 
-	// Create subdirectory with nested file
 	subDir := filepath.Join(tempDir, "subdir")
 	require.NoError(t, os.MkdirAll(subDir, 0755))
 	nestedFile := filepath.Join(subDir, "IPX-002.mp4")
 	require.NoError(t, os.WriteFile(nestedFile, []byte("test"), 0644))
 
-	// Setup deps
 	cfg := &config.Config{
 		API: config.APIConfig{
 			Security: config.SecurityConfig{
@@ -819,7 +811,6 @@ func TestScanDirectory_RecursiveFlag(t *testing.T) {
 		// Recursive should find both IPX-001.mp4 and IPX-002.mp4
 		assert.Equal(t, 2, response.Count, "Recursive scan should find files in subdirectories")
 
-		// Verify both files are found
 		paths := make([]string, len(response.Files))
 		for i, f := range response.Files {
 			paths[i] = f.Path
@@ -849,11 +840,9 @@ func TestScanDirectory_FilterFlag(t *testing.T) {
 	//       └── IPX-003.mp4 (nested - folder doesn't match filter, skipped)
 	tempDir := t.TempDir()
 
-	// Create root level files
 	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "IPX-001.mp4"), []byte("test"), 0644))
 	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "ABC-001.mp4"), []byte("test"), 0644))
 
-	// Create IPX-folder with nested file
 	ipxDir := filepath.Join(tempDir, "IPX-folder")
 	require.NoError(t, os.MkdirAll(ipxDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(ipxDir, "IPX-002.mp4"), []byte("test"), 0644))
@@ -863,7 +852,6 @@ func TestScanDirectory_FilterFlag(t *testing.T) {
 	require.NoError(t, os.MkdirAll(otherDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(otherDir, "IPX-003.mp4"), []byte("test"), 0644))
 
-	// Setup deps
 	cfg := &config.Config{
 		API: config.APIConfig{
 			Security: config.SecurityConfig{

@@ -21,7 +21,6 @@ func TestGetJob_Uncovered(t *testing.T) {
 
 	svc := newTestJobDeps(deps)
 
-	// Create a job with various timestamps
 	now := time.Now()
 	jobID := uuid.New().String()
 	job := &models.Job{
@@ -69,7 +68,6 @@ func TestListJobs_StatusFilter_Uncovered(t *testing.T) {
 
 	svc := newTestJobDeps(deps)
 
-	// Create jobs with different statuses
 	job1 := &models.Job{
 		ID:        uuid.New().String(),
 		Status:    models.JobStatusCompleted,
@@ -85,7 +83,6 @@ func TestListJobs_StatusFilter_Uncovered(t *testing.T) {
 
 	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(svc))
 
-	// Filter by completed
 	w := performRequest(router, http.MethodGet, "/api/v1/jobs?status=completed", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)

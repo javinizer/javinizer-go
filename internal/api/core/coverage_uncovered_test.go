@@ -24,10 +24,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---------------------------------------------------------------------------
-// BootstrapAPI
-// ---------------------------------------------------------------------------
-
 func TestBootstrapAPI_NilConfig(t *testing.T) {
 	_, _, err := BootstrapAPI(nil, "", nil)
 	require.Error(t, err)
@@ -82,10 +78,6 @@ func TestBootstrapAPI_ValidConfig(t *testing.T) {
 	assert.Equal(t, cfg.Server.Port, apiCfg.Port)
 }
 
-// ---------------------------------------------------------------------------
-// APIRuntime.InitAPIConfig
-// ---------------------------------------------------------------------------
-
 func TestAPIRuntime_InitAPIConfig(t *testing.T) {
 	t.Run("initializes APIConfig from config", func(t *testing.T) {
 		cfg := &config.Config{
@@ -116,10 +108,6 @@ func TestAPIRuntime_InitAPIConfig(t *testing.T) {
 		assert.Equal(t, APIConfig{}, apiCfg)
 	})
 }
-
-// ---------------------------------------------------------------------------
-// APIRuntime.InvalidateWorkflowCachesOnRuntime
-// ---------------------------------------------------------------------------
 
 func TestInvalidateWorkflowCachesOnRuntime(t *testing.T) {
 	t.Run("returns function that calls InvalidateWorkflowCaches", func(t *testing.T) {
@@ -164,10 +152,6 @@ func TestInvalidateWorkflowCachesOnRuntime(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// APIDeps.getWorkflowFactory
-// ---------------------------------------------------------------------------
-
 func TestAPIDeps_GetWorkflowFactory(t *testing.T) {
 	t.Run("creates factory on first call", func(t *testing.T) {
 		cfg := config.DefaultConfig(nil, nil)
@@ -198,16 +182,11 @@ func TestAPIDeps_GetWorkflowFactory(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, factory)
 
-		// Second call returns the cached factory
 		factory2, err := rt.getWorkflowFactory()
 		require.NoError(t, err)
 		assert.Equal(t, factory, factory2, "Should return the same cached factory")
 	})
 }
-
-// ---------------------------------------------------------------------------
-// APIDeps.getWorkflowFactory (single factory, DEEP-8)
-// ---------------------------------------------------------------------------
 
 func TestAPIDeps_GetWorkflowFactory_ScanOnlyWorkflow(t *testing.T) {
 	t.Run("single factory produces scan-only workflow", func(t *testing.T) {
@@ -245,10 +224,6 @@ func TestAPIDeps_GetWorkflowFactory_ScanOnlyWorkflow(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// APIDeps.GetBatchWorkflow (uses getWorkflowFactory)
-// ---------------------------------------------------------------------------
-
 func TestAPIDeps_GetBatchWorkflow(t *testing.T) {
 	t.Run("creates workflow with valid config", func(t *testing.T) {
 		cfg := config.DefaultConfig(nil, nil)
@@ -281,10 +256,6 @@ func TestAPIDeps_GetBatchWorkflow(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// APIDeps.GetWorkflow (scrape-only)
-// ---------------------------------------------------------------------------
-
 func TestAPIDeps_GetWorkflow_WithValidConfig(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Database.DSN = ":memory:"
@@ -314,10 +285,6 @@ func TestAPIDeps_GetWorkflow_WithValidConfig(t *testing.T) {
 	assert.NotNil(t, wf)
 }
 
-// ---------------------------------------------------------------------------
-// APIRuntime.ReplaceReloadable — uncovered nil config path
-// ---------------------------------------------------------------------------
-
 func TestAPIRuntime_ReplaceReloadable_NilConfig(t *testing.T) {
 	deps := &APIDeps{}
 	rt := NewAPIRuntime(deps)
@@ -328,10 +295,6 @@ func TestAPIRuntime_ReplaceReloadable_NilConfig(t *testing.T) {
 	}, "ReplaceReloadable should panic when called with nil config")
 }
 
-// ---------------------------------------------------------------------------
-// APIRuntime.ReloadConfig — uncovered error path
-// ---------------------------------------------------------------------------
-
 func TestAPIRuntime_ReloadConfig_NilCoreDeps(t *testing.T) {
 	deps := &APIDeps{}
 	rt := NewAPIRuntime(deps)
@@ -340,14 +303,9 @@ func TestAPIRuntime_ReloadConfig_NilCoreDeps(t *testing.T) {
 	// ReplaceReloadable initializes CoreDeps if nil
 	rt.ReplaceReloadable(cfg, scraperutil.NewScraperRegistry())
 
-	// Now ReloadConfig should work
 	err := rt.ReloadConfig(cfg)
 	require.NoError(t, err)
 }
-
-// ---------------------------------------------------------------------------
-// APIRuntime.InvalidateWorkflowCaches — uncovered factory paths
-// ---------------------------------------------------------------------------
 
 func TestAPIRuntime_InvalidateWorkflowCaches_WithFactories(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -381,10 +339,6 @@ func TestAPIRuntime_InvalidateWorkflowCaches_WithFactories(t *testing.T) {
 	assert.NotPanics(t, rt.InvalidateWorkflowCaches)
 }
 
-// ---------------------------------------------------------------------------
-// RuntimeState.Shutdown — uncovered timeout path
-// ---------------------------------------------------------------------------
-
 func TestRuntimeState_Shutdown_NilHub(t *testing.T) {
 	rt := NewRuntimeState()
 	// Shutdown with no hub should complete without blocking
@@ -399,10 +353,6 @@ func TestRuntimeState_Shutdown_NilHub(t *testing.T) {
 		t.Fatal("Shutdown with nil hub should complete immediately")
 	}
 }
-
-// ---------------------------------------------------------------------------
-// ValidateAndOpenPath — uncovered error paths
-// ---------------------------------------------------------------------------
 
 func TestValidateAndOpenPath_DeletedBetweenValidationAndStat(t *testing.T) {
 	// This tests the os.Stat error path after validateScanPath succeeds.
@@ -451,17 +401,10 @@ func TestValidateAndOpenPath_SubDirectory(t *testing.T) {
 	assert.True(t, filepath.IsAbs(path))
 	assert.Contains(t, path, "nested")
 
-	// Verify the file handle is usable
 	entries, err := f.ReadDir(0)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 }
-
-// ---------------------------------------------------------------------------
-// Windows normalization — non-Windows code paths (early returns)
-// These cover the runtime.GOOS != "windows" branches which still count
-// as covered lines.
-// ---------------------------------------------------------------------------
 
 func TestNormalizeWindowsPath_NonWindows_EarlyReturn(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -516,10 +459,6 @@ func TestNormalizePathForPlatform_NonWindows_EarlyReturn(t *testing.T) {
 	assert.Equal(t, input, result)
 }
 
-// ---------------------------------------------------------------------------
-// token_store — uncovered error paths
-// ---------------------------------------------------------------------------
-
 func TestTokenStore_CreateValidateAndCleanup(t *testing.T) {
 	ts := NewTokenStore()
 	t.Cleanup(func() { CloseTokenStore(ts) })
@@ -529,7 +468,6 @@ func TestTokenStore_CreateValidateAndCleanup(t *testing.T) {
 	assert.NotEmpty(t, token)
 	assert.True(t, expiresAt.After(time.Now()))
 
-	// Validate with correct params
 	assert.True(t, ts.Validate(token, "global", "hash123"))
 	// Wrong scope
 	assert.False(t, ts.Validate(token, "flaresolverr", "hash123"))
@@ -556,7 +494,6 @@ func TestTokenStore_ExpiredTokenManualExpiry(t *testing.T) {
 
 	assert.False(t, ts.Validate(token, "global", "hash123"), "Expired token should not validate")
 
-	// Cleanup should remove it
 	ts.CleanupExpired()
 	tsImpl.mu.RLock()
 	_, exists := tsImpl.tokens[token]
@@ -576,10 +513,6 @@ func TestHashProxyConfig_UnmarshallableInput(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "hash proxy config")
 }
-
-// ---------------------------------------------------------------------------
-// inode_unix — getFileIdentity error paths (tested via ValidateAndOpenPath)
-// ---------------------------------------------------------------------------
 
 func TestValidateAndOpenPath_InodeVerification(t *testing.T) {
 	tempDir := t.TempDir()
@@ -602,10 +535,6 @@ func TestValidateAndOpenPath_InodeVerification(t *testing.T) {
 	assert.True(t, info.IsDir())
 }
 
-// ---------------------------------------------------------------------------
-// APIRuntime.EnsureRuntime
-// ---------------------------------------------------------------------------
-
 func TestAPIRuntime_EnsureRuntime(t *testing.T) {
 	t.Run("creates runtime when nil", func(t *testing.T) {
 		deps := &APIDeps{}
@@ -625,10 +554,6 @@ func TestAPIRuntime_EnsureRuntime(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// APIDeps.GetFs
-// ---------------------------------------------------------------------------
-
 func TestAPIDeps_GetFs_DefaultOsFs(t *testing.T) {
 	deps := &APIDeps{}
 	fs := deps.GetFs()
@@ -641,10 +566,6 @@ func TestAPIDeps_GetFs_InjectedFs(t *testing.T) {
 	got := deps.GetFs()
 	assert.Equal(t, fs, got)
 }
-
-// ---------------------------------------------------------------------------
-// Concurrent double-check in workflow factory methods
-// ---------------------------------------------------------------------------
 
 func TestAPIDeps_GetWorkflowFactory_ConcurrentDoubleCheck(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -797,10 +718,6 @@ func TestAPIDeps_GetScrapeOnlyWorkflowFactory_ConcurrentDoubleCheck(t *testing.T
 	}
 }
 
-// ---------------------------------------------------------------------------
-// PathValidator — UNC path blocking (non-Windows exercises isUNCPath check)
-// ---------------------------------------------------------------------------
-
 func TestPathValidator_ValidateDir_UNCPathBlocked(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Non-Windows UNC test")
@@ -838,10 +755,6 @@ func TestPathValidator_ValidateDir_UNCPathAllowed(t *testing.T) {
 	_, err := v.ValidateDir(`\\server\\share`)
 	require.Error(t, err, "UNC path doesn't exist locally, should fail existence check")
 }
-
-// ---------------------------------------------------------------------------
-// PathValidator.validate — stat error that's not IsNotExist
-// ---------------------------------------------------------------------------
 
 func TestPathValidator_Validate_StatPermissionError(t *testing.T) {
 	tempDir := t.TempDir()
@@ -914,10 +827,6 @@ func (f *statErrorFs) Chown(name string, uid, gid int) error {
 	return f.delegate.Chown(name, uid, gid)
 }
 
-// ---------------------------------------------------------------------------
-// ValidateAndOpenPath — file replaced with non-dir after validation
-// ---------------------------------------------------------------------------
-
 func TestValidateAndOpenPath_FileReplacedAfterValidation(t *testing.T) {
 	tempDir := t.TempDir()
 
@@ -933,10 +842,6 @@ func TestValidateAndOpenPath_FileReplacedAfterValidation(t *testing.T) {
 	require.NoError(t, f.Close())
 	assert.True(t, filepath.IsAbs(canonicalPath))
 }
-
-// ---------------------------------------------------------------------------
-// BootstrapAPI — emit event error path
-// ---------------------------------------------------------------------------
 
 func TestBootstrapAPI_EmitEventError(t *testing.T) {
 	mockBootstrapRelease(t)
@@ -965,10 +870,6 @@ func TestBootstrapAPI_EmitEventError(t *testing.T) {
 	assert.Equal(t, int64(1), failed, "bootstrap must attempt the startup event and tolerate its write failure")
 }
 
-// ---------------------------------------------------------------------------
-// APIRuntime.ReloadConfig — error path when registry creation fails
-// ---------------------------------------------------------------------------
-
 func TestAPIRuntime_ReloadConfig_WithCoreDeps(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Database.DSN = ":memory:"
@@ -996,10 +897,6 @@ func TestAPIRuntime_ReloadConfig_WithCoreDeps(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// ---------------------------------------------------------------------------
-// RuntimeState.Shutdown — timeout path
-// ---------------------------------------------------------------------------
-
 func TestRuntimeState_Shutdown_WithActiveHub(t *testing.T) {
 	rt := NewRuntimeState()
 	hub := rt.ResetWebSocketHub()
@@ -1019,10 +916,6 @@ func TestRuntimeState_Shutdown_WithActiveHub(t *testing.T) {
 		t.Fatal("Shutdown should complete within 2 seconds")
 	}
 }
-
-// ---------------------------------------------------------------------------
-// token_store — multiple generated tokens remain nonempty and distinct
-// ---------------------------------------------------------------------------
 
 func TestTokenStore_CreateMultipleTokens(t *testing.T) {
 	ts := NewTokenStore()
@@ -1062,10 +955,6 @@ func TestHashProxyConfig_ComplexStruct(t *testing.T) {
 	assert.Equal(t, hash1, hash2, "Same config should produce same hash")
 	assert.NotEqual(t, hash1, hash3, "Different config should produce different hash")
 }
-
-// ---------------------------------------------------------------------------
-// APIRuntime.ReloadConfig — additional uncovered branches
-// ---------------------------------------------------------------------------
 
 // TestAPIRuntime_ReloadConfig_NilCfg covers the cfg == nil guard (line 51-53).
 func TestAPIRuntime_ReloadConfig_NilCfg(t *testing.T) {

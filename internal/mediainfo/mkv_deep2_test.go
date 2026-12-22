@@ -68,7 +68,6 @@ func TestMapMKVAudioCodecDeep2(t *testing.T) {
 }
 
 func TestEBMLElementConstantsDeep2(t *testing.T) {
-	// Verify element IDs are correct
 	assert.Equal(t, uint32(0x1A45DFA3), elemEBML)
 	assert.Equal(t, uint32(0x18538067), elemSegment)
 	assert.Equal(t, uint32(0x1549A966), elemInfo)

@@ -303,7 +303,6 @@ func TestBatchJobBaseFieldsDriftGuard(t *testing.T) {
 		}
 	})
 
-	// Verify that BatchJobResponse contains every mapped field.
 	respType := reflect.TypeOf(contracts.BatchJobResponse{})
 	respFieldNames := fieldNamesOf(t, respType)
 	t.Run("mapped_fields_exist_in_BatchJobResponse", func(t *testing.T) {

@@ -13,8 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- PathValidator.ValidateFile uncovered ---
-
 func TestPathValidator_ValidateFile_Uncovered_ValidFile(t *testing.T) {
 	tempDir := t.TempDir()
 	tempFile := filepath.Join(tempDir, "testfile.txt")
@@ -33,8 +31,6 @@ func TestPathValidator_ValidateFile_Uncovered_EmptyAllowlist(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrAllowedDirsEmpty))
 }
-
-// --- PathValidator.IsDirAllowed uncovered ---
 
 func TestPathValidator_IsDirAllowed_Uncovered_EmptyAllowlist(t *testing.T) {
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{}, nil, false, nil)
@@ -76,8 +72,6 @@ func TestPathValidator_IsDirAllowed_Uncovered_SystemDeniedPath(t *testing.T) {
 	assert.False(t, v.IsDirAllowed("/proc"))
 }
 
-// --- PathValidator.isAllowed uncovered ---
-
 func TestPathValidator_IsAllowed_Uncovered_BlankAllowEntry(t *testing.T) {
 	tempDir := t.TempDir()
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"", "  ", tempDir}, nil, false, nil)
@@ -94,8 +88,6 @@ func TestPathValidator_IsAllowed_Uncovered_AllBlankEntries(t *testing.T) {
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"", "  "}, nil, false, nil)
 	assert.False(t, v.isAllowed("/any/path"))
 }
-
-// --- PathValidator.isDenied uncovered ---
 
 func TestPathValidator_IsDenied_Uncovered_CustomDenyList(t *testing.T) {
 	tempDir := t.TempDir()
@@ -116,8 +108,6 @@ func TestPathValidator_IsDenied_Uncovered_NotDenied(t *testing.T) {
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, []string{}, false, nil)
 	assert.False(t, v.isDenied(allowedDir))
 }
-
-// --- PathValidator.validate uncovered ---
 
 func TestPathValidator_Validate_Uncovered_OnlyBlankAllowEntries(t *testing.T) {
 	tempDir := t.TempDir()
@@ -146,8 +136,6 @@ func TestPathValidator_Validate_Uncovered_PathOutsideAllowed(t *testing.T) {
 	assert.True(t, errors.Is(err, apperrors.ErrPathOutsideAllowed))
 }
 
-// --- isPathWithinCanonical uncovered edge cases ---
-
 func TestIsPathWithinCanonical_Uncovered_DotDotPrefix(t *testing.T) {
 	assert.False(t, isPathWithinCanonical("../etc", "/home/user"))
 }
@@ -156,14 +144,10 @@ func TestIsPathWithinCanonical_Uncovered_ChildPath(t *testing.T) {
 	assert.True(t, isPathWithinCanonical("/home/user/docs", "/home/user"))
 }
 
-// --- NewPathValidatorWithUNC uncovered ---
-
 func TestNewPathValidatorWithUNC_Uncovered(t *testing.T) {
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/tmp"}, []string{}, true, []string{"server1"})
 	assert.NotNil(t, v)
 }
-
-// --- isUNCPath uncovered edge cases ---
 
 func TestIsUNCPath_Uncovered_ShortPath(t *testing.T) {
 	assert.False(t, isUNCPath(""))
@@ -177,8 +161,6 @@ func TestIsUNCPath_Uncovered_ExtendedUNC(t *testing.T) {
 	// Extended UNC like \\?\UNC\server\share starts with \\ so isUNCPath returns true
 	assert.True(t, isUNCPath(`\\?\UNC\server\share`), "Extended UNC starts with \\\\ so should be detected as UNC")
 }
-
-// --- ExpandHomeDir uncovered ---
 
 func TestExpandHomeDir_Uncovered_TildeAlone(t *testing.T) {
 	result := ExpandHomeDir("~")
@@ -196,8 +178,6 @@ func TestExpandHomeDir_Uncovered_EmptyString(t *testing.T) {
 	result := ExpandHomeDir("")
 	assert.Equal(t, "", result)
 }
-
-// --- PathValidator.canonicalizePath uncovered ---
 
 func TestPathValidator_CanonicalizePath_Uncovered_ExistingPath(t *testing.T) {
 	tempDir := t.TempDir()
@@ -218,16 +198,12 @@ func TestPathValidator_CanonicalizePath_Uncovered_NonExistentUnderExisting(t *te
 	assert.Contains(t, result, "child")
 }
 
-// --- GetDeniedDirectories uncovered ---
-
 func TestGetDeniedDirectories_Uncovered_ReturnsExpected(t *testing.T) {
 	denied := getDeniedDirectories()
 	assert.Contains(t, denied, "/proc")
 	assert.Contains(t, denied, "/sys")
 	assert.Contains(t, denied, "/dev")
 }
-
-// --- IsPathWithin uncovered ---
 
 func TestIsPathWithin_Uncovered_WithinParent(t *testing.T) {
 	assert.True(t, isPathWithinCanonical("/home/user/file.txt", "/home/user"))
@@ -241,8 +217,6 @@ func TestIsPathWithin_Uncovered_SamePath(t *testing.T) {
 	assert.True(t, isPathWithinCanonical("/home/user", "/home/user"))
 }
 
-// --- PathValidator.ValidateDir uncovered: valid directory ---
-
 func TestPathValidator_ValidateDir_Uncovered_ValidDir(t *testing.T) {
 	tempDir := t.TempDir()
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
@@ -250,8 +224,6 @@ func TestPathValidator_ValidateDir_Uncovered_ValidDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, filepath.IsAbs(validPath))
 }
-
-// --- PathValidator.ValidateDir uncovered: file instead of dir ---
 
 // --- PathValidator.isDenied uncovered: built-in denied directories ---
 
@@ -279,20 +251,14 @@ func TestPathValidator_CanonicalizePath_Uncovered_NonExistentRoot(t *testing.T) 
 	}
 }
 
-// --- isPathWithinCanonical uncovered: dotdot file name ---
-
 func TestIsPathWithinCanonical_Uncovered_DotDotFileName(t *testing.T) {
 	// Filenames starting with ".." like "..hidden" should be allowed
 	assert.True(t, isPathWithinCanonical("/home/user/..hidden", "/home/user"))
 }
 
-// --- isPathWithinCanonical uncovered: sibling path ---
-
 func TestIsPathWithinCanonical_Uncovered_SiblingPath(t *testing.T) {
 	assert.False(t, isPathWithinCanonical("/home/otheruser", "/home/user"))
 }
-
-// --- PathValidator.IsDirAllowed uncovered: path inside allowed ---
 
 func TestPathValidator_IsDirAllowed_Uncovered_SubPathOfAllowed(t *testing.T) {
 	tempDir := t.TempDir()
@@ -303,8 +269,6 @@ func TestPathValidator_IsDirAllowed_Uncovered_SubPathOfAllowed(t *testing.T) {
 	assert.True(t, v.IsDirAllowed(subDir))
 }
 
-// --- PathValidator.IsDirAllowed uncovered: path outside allowed ---
-
 func TestPathValidator_IsDirAllowed_Uncovered_OutsideAllowed(t *testing.T) {
 	tempDir := t.TempDir()
 	otherDir := t.TempDir()
@@ -313,8 +277,6 @@ func TestPathValidator_IsDirAllowed_Uncovered_OutsideAllowed(t *testing.T) {
 	assert.False(t, v.IsDirAllowed(otherDir))
 }
 
-// --- ExpandHomeDir uncovered: tilde with backslash ---
-
 func TestExpandHomeDir_Uncovered_TildeWithBackslash(t *testing.T) {
 	result := ExpandHomeDir("~\\path")
 	// Backslash after tilde shouldn't expand on non-Windows
@@ -322,8 +284,6 @@ func TestExpandHomeDir_Uncovered_TildeWithBackslash(t *testing.T) {
 		assert.Equal(t, "~\\path", result)
 	}
 }
-
-// --- PathValidator.validate uncovered: reserved device name ---
 
 func TestPathValidator_Validate_Uncovered_ReservedDeviceName(t *testing.T) {
 	if runtime.GOOS != "windows" {

@@ -97,7 +97,6 @@ func TestRegression_CredentialInheritanceInSpecificMode(t *testing.T) {
 		},
 	}
 
-	// Test specific mode with profile that has no credentials
 	scraperOverride := &models.ProxyConfig{Enabled: true, Profile: "specific"}
 	resolved := models.ResolveScraperProxy(global, scraperOverride)
 

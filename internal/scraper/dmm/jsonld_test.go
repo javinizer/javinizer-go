@@ -206,7 +206,6 @@ func TestGetImagesFromJSONLD(t *testing.T) {
 			result := getImagesFromJSONLD(tt.imageField)
 			assert.Len(t, result, tt.expectedCount, tt.description)
 
-			// Verify all results are non-empty strings
 			for _, img := range result {
 				assert.NotEmpty(t, img)
 				assert.Contains(t, img, "http")
@@ -406,12 +405,10 @@ func TestExtractMetadataFromJSONLD(t *testing.T) {
 
 			metadata := extractMetadataFromJSONLD(doc)
 
-			// Check expected keys are present
 			for _, key := range tt.expectedKeys {
 				assert.Contains(t, metadata, key, "Should contain key: "+key)
 			}
 
-			// Check specific values
 			for key, expectedValue := range tt.checkValues {
 				actualValue := metadata[key]
 				switch expected := expectedValue.(type) {
