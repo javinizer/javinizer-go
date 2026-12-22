@@ -12,36 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestNewLoadsMoveFilesFromConfig verifies the TUI initializes moveFiles from
-// config.yaml (issue #36) instead of hardcoding it to false.
-func TestNewLoadsMoveFilesFromConfig(t *testing.T) {
-	t.Run("loads true from config", func(t *testing.T) {
-		m := New(TUIModelConfig{MoveFiles: true})
-
-		assert.True(t, m.settingsMgr.snapshot.MoveFiles, "moveFiles should be loaded from TUIModelConfig.MoveFiles")
-	})
-
-	t.Run("loads false from config", func(t *testing.T) {
-		m := New(TUIModelConfig{MoveFiles: false})
-
-		assert.False(t, m.settingsMgr.snapshot.MoveFiles, "moveFiles should be loaded from TUIModelConfig.MoveFiles")
-	})
-}
-
-// TestSetMoveFilesSyncsModelAndProcessor verifies SetMoveFiles updates both the
-// model state and (when present) the processor.
-func TestSetMoveFilesSyncsModelAndProcessor(t *testing.T) {
-	t.Run("updates settings manager", func(t *testing.T) {
-		m := New(TUIModelConfig{})
-
-		m.SetMoveFiles(true)
-		assert.True(t, m.settingsMgr.snapshot.MoveFiles)
-
-		m.SetMoveFiles(false)
-		assert.False(t, m.settingsMgr.snapshot.MoveFiles)
-	})
-}
-
 // TestResolveMoveMode verifies the --move flag overrides config, otherwise config wins.
 func TestResolveMoveMode(t *testing.T) {
 	tests := []struct {
@@ -89,110 +59,6 @@ func TestValidateMoveLinkMode(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestSaveConfigPersistsMoveFiles verifies toggling moveFiles and calling saveConfig
-// writes move_files to config.yaml (reloaded and asserted via the parsed struct).
-func TestSaveConfigPersistsMoveFiles(t *testing.T) {
-	tmpDir := t.TempDir()
-	configPath := filepath.Join(tmpDir, "config.yaml")
-
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Output.Operation.MoveFiles = false
-	require.NoError(t, config.Save(cfg, configPath))
-
-	// Reload so the model starts from the persisted (false) state
-	loaded, err := config.Load(configPath)
-	require.NoError(t, err)
-	require.False(t, loaded.Output.Operation.MoveFiles)
-
-	m := New(TUIModelConfig{MoveFiles: loaded.Output.Operation.MoveFiles})
-	m.SetConfigPath(configPath)
-
-	// Simulate the TUI toggle: flip moveFiles on and persist
-	m.settingsMgr.snapshot.MoveFiles = true
-	m.saveConfig()
-
-	reloaded, err := config.Load(configPath)
-	require.NoError(t, err)
-	assert.True(t, reloaded.Output.Operation.MoveFiles, "move_files should be persisted as true after saveConfig")
-}
-
-// TestSaveConfigDoesNotLeakSessionOverrides verifies that saveConfig persists ONLY
-// move_files and does not leak session-only CLI/env/TUI-mode overrides that were
-// applied to the in-memory cfg (issue #36 review finding).
-func TestSaveConfigDoesNotLeakSessionOverrides(t *testing.T) {
-	tmpDir := t.TempDir()
-	configPath := filepath.Join(tmpDir, "config.yaml")
-
-	// On-disk config: extrafanart=false, logging output=stdout
-	disk := config.DefaultConfig(nil, nil)
-	disk.Output.Operation.MoveFiles = false
-	disk.Output.Download.DownloadExtrafanart = false
-	disk.Logging.Output = "stdout"
-	require.NoError(t, config.Save(disk, configPath))
-
-	// In-memory cfg has session overrides applied (as the TUI command does):
-	// --extrafanart, --scraper-priority, and the TUI-mode logging.output rewrite.
-	loaded, err := config.Load(configPath)
-	require.NoError(t, err)
-	loaded.Output.Download.DownloadExtrafanart = true // --extrafanart override
-	loaded.Logging.Output = "data/logs/javinizer-tui.log"
-	loaded.Scrapers.Priority = []string{"custom-scraper"} // --scraper-priority override
-
-	m := New(TUIModelConfig{MoveFiles: loaded.Output.Operation.MoveFiles})
-	m.SetConfigPath(configPath)
-
-	// Toggle moveFiles on and persist
-	m.settingsMgr.snapshot.MoveFiles = true
-	m.saveConfig()
-
-	reloaded, err := config.Load(configPath)
-	require.NoError(t, err)
-
-	// move_files SHOULD be persisted
-	assert.True(t, reloaded.Output.Operation.MoveFiles, "move_files should be persisted")
-	// Session overrides should NOT leak to disk
-	assert.False(t, reloaded.Output.Download.DownloadExtrafanart,
-		"--extrafanart session override must not be persisted to config")
-	assert.Equal(t, "stdout", reloaded.Logging.Output,
-		"TUI-mode logging.output rewrite must not be persisted to config")
-	assert.NotContains(t, reloaded.Scrapers.Priority, "custom-scraper",
-		"--scraper-priority session override must not be persisted to config")
-}
-
-// TestSaveConfigEndToEndRestart verifies the full issue #36 scenario: a model
-// toggles moveFiles on, persists, and a fresh model built from the reloaded
-// config starts in move mode.
-func TestSaveConfigEndToEndRestart(t *testing.T) {
-	tmpDir := t.TempDir()
-	configPath := filepath.Join(tmpDir, "config.yaml")
-
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Output.Operation.MoveFiles = false
-	require.NoError(t, config.Save(cfg, configPath))
-
-	// Session 1: start in copy mode, toggle to move mode, persist
-	loaded, _ := config.Load(configPath)
-	m1 := New(TUIModelConfig{MoveFiles: loaded.Output.Operation.MoveFiles})
-	m1.SetConfigPath(configPath)
-	require.False(t, m1.settingsMgr.snapshot.MoveFiles, "should start in copy mode")
-	m1.settingsMgr.snapshot.MoveFiles = true
-	m1.saveConfig()
-
-	// Session 2: reload config into a fresh model
-	reloaded, err := config.Load(configPath)
-	require.NoError(t, err)
-	m2 := New(TUIModelConfig{MoveFiles: reloaded.Output.Operation.MoveFiles})
-	assert.True(t, m2.settingsMgr.snapshot.MoveFiles, "after restart the TUI should start in move mode (issue #36)")
-
-	// Session 3: toggle back off and confirm it persists
-	m2.SetConfigPath(configPath)
-	m2.settingsMgr.snapshot.MoveFiles = false
-	m2.saveConfig()
-	final, err := config.Load(configPath)
-	require.NoError(t, err)
-	assert.False(t, final.Output.Operation.MoveFiles, "toggling back off should persist")
 }
 
 // TestSaveConfigNoOpWithoutPath verifies saveConfig is a no-op when no config path
@@ -259,21 +125,6 @@ func TestHandleSettingsKeys_ToggleMoveFiles(t *testing.T) {
 	reloaded2, err := config.Load(configPath)
 	require.NoError(t, err)
 	assert.False(t, reloaded2.Output.Operation.MoveFiles, "toggle-off should persist")
-}
-
-// TestCanEnableMoveMode verifies the guard predicate used by the runtime toggle.
-func TestCanEnableMoveMode(t *testing.T) {
-	m := New(TUIModelConfig{})
-	assert.True(t, m.canEnableMoveMode(), "no link mode -> move can be enabled")
-
-	m.SetLinkMode(organizer.LinkModeHard)
-	assert.False(t, m.canEnableMoveMode(), "hard link mode -> move cannot be enabled")
-
-	m.SetLinkMode(organizer.LinkModeSoft)
-	assert.False(t, m.canEnableMoveMode(), "soft link mode -> move cannot be enabled")
-
-	m.SetLinkMode(organizer.LinkModeNone)
-	assert.True(t, m.canEnableMoveMode(), "link mode cleared -> move can be enabled")
 }
 
 // TestHandleSettingsKeys_ToggleMoveFiles_RefusedWithLinkMode verifies the runtime

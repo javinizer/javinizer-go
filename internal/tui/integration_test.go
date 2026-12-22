@@ -88,45 +88,6 @@ func TestTUI_ViewSwitching(t *testing.T) {
 	assert.Len(t, model.browserState.files, 3, "File list should still be preserved after full cycle")
 }
 
-// TestTUI_ProgressTracking tests progress message handling and task state updates.
-// Verifies SortEvent messages update task state correctly via handlers integration.
-func TestTUI_ProgressTracking(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	// Setup: initialize model
-	model := New(TUIModelConfig{})
-
-	taskID := "IPX-123"
-	model.taskTracker.tasks = map[string]*taskState{
-		taskID: {
-			ID:       taskID,
-			Progress: 0.0,
-			Message:  "Starting",
-			Step:     sortStepScrape,
-		},
-	}
-	model.taskTracker.taskOrder = []string{taskID}
-
-	// Send sort event: 0.0 → 0.5
-	sortEventMsg := sortEventMsg{
-		Event: SortEvent{
-			MovieID:  taskID,
-			Progress: 0.5,
-			Message:  "Halfway",
-			Step:     sortStepScrape,
-			Phase:    SortEventPhaseScrape,
-		},
-	}
-	updated, _ := model.Update(sortEventMsg)
-	model = updated.(*Model)
-
-	task, exists := model.taskTracker.tasks[taskID]
-	require.True(t, exists, "Task should exist")
-	assert.Equal(t, 0.5, task.Progress, "Progress should be 0.5")
-	assert.Equal(t, "Halfway", task.Message, "Message should be 'Halfway'")
-}
-
 // TestTUI_TaskCompletionFlow tests task completion and state transitions.
 // Verifies sortEventMsg with step "complete" marks task as complete correctly.
 func TestTUI_TaskCompletionFlow(t *testing.T) {

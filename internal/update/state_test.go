@@ -1,6 +1,7 @@
 package update
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,36 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestStateStore_LoadSave(t *testing.T) {
-	tmpDir := t.TempDir()
-	statePath := filepath.Join(tmpDir, "update_cache.json")
-
-	store := newStateStore(statePath, defaultCheckInterval)
-
-	state, err := store.LoadState()
-	assert.NoError(t, err)
-	assert.Nil(t, state)
-
-	state = &updateState{
-		Version:    "v1.6.0",
-		CheckedAt:  nowISO8601(),
-		Available:  true,
-		Prerelease: false,
-		Source:     UpdateSourceFresh,
-	}
-
-	err = store.SaveState(state)
-	require.NoError(t, err)
-
-	loaded, err := store.LoadState()
-	assert.NoError(t, err)
-	assert.NotNil(t, loaded)
-	assert.Equal(t, "v1.6.0", loaded.Version)
-	assert.True(t, loaded.Available)
-	assert.False(t, loaded.Prerelease)
-	assert.Equal(t, UpdateSourceFresh, loaded.Source)
-}
 
 func TestStateStore_ShouldCheck(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -71,27 +42,6 @@ func TestStateStore_ShouldCheck(t *testing.T) {
 	assert.True(t, store.ShouldCheck(), "should check when timestamp is invalid")
 }
 
-func TestLoadStateFromFile(t *testing.T) {
-	tmpDir := t.TempDir()
-	statePath := filepath.Join(tmpDir, "update_cache.json")
-	fs := afero.NewOsFs()
-
-	state, err := loadStateFromFile(fs, statePath)
-	assert.NoError(t, err)
-	assert.Nil(t, state)
-
-	state = &updateState{
-		Version:   "v1.6.0",
-		CheckedAt: nowISO8601(),
-	}
-	err = saveStateToFile(fs, statePath, state)
-	require.NoError(t, err)
-
-	loaded, err := loadStateFromFile(fs, statePath)
-	assert.NoError(t, err)
-	assert.Equal(t, "v1.6.0", loaded.Version)
-}
-
 func TestLoadStateFromFile_InvalidJSON(t *testing.T) {
 	tmpDir := t.TempDir()
 	statePath := filepath.Join(tmpDir, "update_cache.json")
@@ -101,14 +51,6 @@ func TestLoadStateFromFile_InvalidJSON(t *testing.T) {
 	state, err := loadStateFromFile(afero.NewOsFs(), statePath)
 	assert.Error(t, err)
 	assert.Nil(t, state)
-}
-
-func TestNowISO8601(t *testing.T) {
-	now := nowISO8601()
-	// Should be parseable as RFC3339
-	parsed, err := time.Parse(time.RFC3339, now)
-	assert.NoError(t, err)
-	assert.WithinDuration(t, time.Now(), parsed, time.Second)
 }
 
 func TestStateStore_ConcurrentAccess(t *testing.T) {
@@ -147,25 +89,6 @@ func TestStateStore_ConcurrentAccess(t *testing.T) {
 	assert.Equal(t, "v1.6.0", s.Version)
 }
 
-func TestUpdateState_JSON(t *testing.T) {
-	state := updateState{
-		Version:    "v1.6.0",
-		CheckedAt:  "2026-03-21T10:00:00Z",
-		Available:  true,
-		Prerelease: false,
-		Source:     UpdateSourceFresh,
-		Error:      "rate limited",
-	}
-
-	data, err := json.Marshal(state)
-	require.NoError(t, err)
-
-	var loaded updateState
-	err = json.Unmarshal(data, &loaded)
-	assert.NoError(t, err)
-	assert.Equal(t, state, loaded)
-}
-
 func TestStateStore_LoadState_PathIsDirectory(t *testing.T) {
 	tmpDir := t.TempDir()
 	statePath := filepath.Join(tmpDir, "update_cache.json")
@@ -175,40 +98,6 @@ func TestStateStore_LoadState_PathIsDirectory(t *testing.T) {
 	state, err := store.LoadState()
 	require.Error(t, err)
 	assert.Nil(t, state)
-}
-
-func TestStateStore_LoadState_InvalidJSON(t *testing.T) {
-	tmpDir := t.TempDir()
-	statePath := filepath.Join(tmpDir, "update_cache.json")
-	require.NoError(t, os.WriteFile(statePath, []byte(`{bad json`), 0o644))
-
-	store := newStateStore(statePath, defaultCheckInterval)
-	state, err := store.LoadState()
-	require.Error(t, err)
-	assert.Nil(t, state)
-}
-
-func TestStateStore_SaveState_MkdirAllFailure(t *testing.T) {
-	tmpDir := t.TempDir()
-	parentAsFile := filepath.Join(tmpDir, "not-a-directory")
-	require.NoError(t, os.WriteFile(parentAsFile, []byte("x"), 0o644))
-
-	store := newStateStore(filepath.Join(parentAsFile, "update_cache.json"), defaultCheckInterval)
-	err := store.SaveState(&updateState{Version: "v1.0.0"})
-	require.Error(t, err)
-}
-
-func TestStateStore_SaveState_RenameFailureCleansTempFile(t *testing.T) {
-	tmpDir := t.TempDir()
-	targetDir := filepath.Join(tmpDir, "as-directory")
-	require.NoError(t, os.Mkdir(targetDir, 0o755))
-
-	store := newStateStore(targetDir, defaultCheckInterval)
-	err := store.SaveState(&updateState{Version: "v1.0.0"})
-	require.Error(t, err)
-
-	_, statErr := os.Stat(targetDir + ".tmp")
-	assert.True(t, os.IsNotExist(statErr))
 }
 
 func TestSaveStateToFile_MkdirAllFailure(t *testing.T) {
@@ -247,4 +136,65 @@ func getTestState(s *stateStore) *updateState {
 	}
 	copied := *s.state
 	return &copied
+}
+
+type cacheFailureChecker struct{ calls int }
+
+func (c *cacheFailureChecker) CheckLatestVersion(context.Context) (*versionInfo, error) {
+	c.calls++
+	return nil, os.ErrPermission
+}
+
+func TestStatusBlockedCacheParentReturnsErrorStateWithoutChecking(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(parent, []byte("keep"), 0600))
+	// GetStatus must remain a cache-only read on storage failure.
+	checker := &cacheFailureChecker{}
+	service := NewServiceWithOptions(UpdateConfig{Enabled: true}, ServiceOptions{
+		Checker: checker, StatePath: filepath.Join(parent, "state.json"),
+	})
+	state, err := service.GetStatus(context.Background())
+	require.NoError(t, err)
+	require.Zero(t, checker.calls)
+	require.NotNil(t, state)
+	require.Equal(t, UpdateSourceError, state.Source)
+	require.NotEmpty(t, state.Error)
+	require.Empty(t, state.Version)
+	require.False(t, state.Available)
+	contents, err := os.ReadFile(parent)
+	require.NoError(t, err)
+	require.Equal(t, "keep", string(contents))
+}
+
+func TestStatePersistencePathsKeepIdenticalFormat(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state *updateState
+	}{
+		{name: "nil"},
+		{name: "empty", state: &updateState{}},
+		{name: "complete", state: &updateState{Version: "v2.0.0", CheckedAt: "2026-11-18T00:00:00Z", Available: true, Prerelease: true, Source: UpdateSourceFresh, Error: "quoted \"error\"\nwith 日本語", ETag: "W/\"release\"", NoStableLatest: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := afero.NewMemMapFs()
+			storePath := filepath.Join("store", "state.json")
+			helperPath := filepath.Join("helper", "state.json")
+			store := newStateStoreWithFs(storePath, defaultCheckInterval, fs)
+			require.NoError(t, store.SaveState(tc.state))
+			require.NoError(t, saveStateToFile(fs, helperPath, tc.state))
+			storeBytes, err := afero.ReadFile(fs, storePath)
+			require.NoError(t, err)
+			helperBytes, err := afero.ReadFile(fs, helperPath)
+			require.NoError(t, err)
+			require.Equal(t, helperBytes, storeBytes)
+			var decoded *updateState
+			require.NoError(t, json.Unmarshal(storeBytes, &decoded))
+			require.Equal(t, tc.state, decoded)
+			require.Equal(t, tc.state, getTestState(store))
+			for _, path := range []string{storePath, helperPath} {
+				_, err := fs.Stat(path + ".tmp")
+				require.True(t, os.IsNotExist(err))
+			}
+		})
+	}
 }

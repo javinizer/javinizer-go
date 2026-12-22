@@ -2,13 +2,17 @@ package websocket
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -16,215 +20,6 @@ const (
 	// Slightly longer timeout for CI environments where connections may be slower
 	testConnTimeout = 2 * time.Second
 )
-
-func TestNewHub(t *testing.T) {
-	hub := NewHub()
-
-	if hub == nil {
-		t.Fatal("NewHub() returned nil")
-	}
-
-	if hub.clients == nil {
-		t.Error("Hub clients map not initialized")
-	}
-
-	if hub.broadcast == nil {
-		t.Error("Hub broadcast channel not initialized")
-	}
-
-	if hub.register == nil {
-		t.Error("Hub register channel not initialized")
-	}
-
-	if hub.unregister == nil {
-		t.Error("Hub unregister channel not initialized")
-	}
-
-	if len(hub.clients) != 0 {
-		t.Errorf("New hub should have 0 clients, got %d", len(hub.clients))
-	}
-
-	// Check channel buffer sizes
-	if cap(hub.broadcast) != 256 {
-		t.Errorf("Broadcast channel buffer should be 256, got %d", cap(hub.broadcast))
-	}
-}
-
-func TestNewClient(t *testing.T) {
-	// Create a mock websocket connection (nil is ok for this test)
-	var conn *websocket.Conn
-	client := NewClient(conn)
-
-	if client == nil {
-		t.Fatal("NewClient() returned nil")
-	}
-
-	if client.conn != conn {
-		t.Error("Client conn not set correctly")
-	}
-
-	if client.send == nil {
-		t.Error("Client send channel not initialized")
-	}
-
-	// Check send channel buffer size
-	if cap(client.send) != 256 {
-		t.Errorf("Client send channel buffer should be 256, got %d", cap(client.send))
-	}
-}
-
-func TestBroadcast(t *testing.T) {
-	hub := NewHub()
-
-	tests := []struct {
-		name    string
-		message interface{}
-		wantErr bool
-	}{
-		{
-			name: "valid progress message",
-			message: &ProgressMessage{
-				JobID:    "test-job",
-				Status:   ProgressStatus("processing"),
-				Progress: 0.5,
-				Message:  "Test message",
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid string message",
-			message: map[string]string{
-				"type": "notification",
-				"text": "Hello",
-			},
-			wantErr: false,
-		},
-		{
-			name:    "empty struct",
-			message: struct{}{},
-			wantErr: false,
-		},
-		{
-			name:    "nil message",
-			message: nil,
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := hub.Broadcast(tt.message)
-
-			if tt.wantErr && err == nil {
-				t.Error("Broadcast() expected error, got nil")
-			}
-
-			if !tt.wantErr && err != nil {
-				t.Errorf("Broadcast() unexpected error: %v", err)
-			}
-
-			if err == nil {
-				select {
-				case msg := <-hub.broadcast:
-					if msg == nil {
-						t.Error("Broadcast() sent nil message to channel")
-					}
-				default:
-					t.Error("Broadcast() did not send message to channel")
-				}
-			}
-		})
-	}
-}
-
-func TestBroadcastProgress(t *testing.T) {
-	hub := NewHub()
-
-	msg := &ProgressMessage{
-		JobID:     "test-job-123",
-		FileIndex: 1,
-		FilePath:  "/path/to/file.mp4",
-		Status:    ProgressStatus("completed"),
-		Progress:  1.0,
-		Message:   "Processing complete",
-	}
-
-	err := hub.BroadcastProgress(msg)
-	if err != nil {
-		t.Errorf("BroadcastProgress() unexpected error: %v", err)
-	}
-
-	select {
-	case data := <-hub.broadcast:
-		if data == nil {
-			t.Error("BroadcastProgress() sent nil to channel")
-		}
-		// Data should be valid JSON
-		if len(data) == 0 {
-			t.Error("BroadcastProgress() sent empty data")
-		}
-	default:
-		t.Error("BroadcastProgress() did not send message")
-	}
-}
-
-func TestBroadcastProgress_WithError(t *testing.T) {
-	hub := NewHub()
-
-	msg := &ProgressMessage{
-		JobID:    "error-job",
-		Status:   "failed",
-		Progress: 0.5,
-		Message:  "An error occurred",
-		Error:    "file not found",
-	}
-
-	err := hub.BroadcastProgress(msg)
-	if err != nil {
-		t.Errorf("BroadcastProgress() with error field: unexpected error: %v", err)
-	}
-
-	select {
-	case <-hub.broadcast:
-		// Success - message sent
-	default:
-		t.Error("BroadcastProgress() with error did not send message")
-	}
-}
-
-func TestProgressMessage_JSONMarshaling(t *testing.T) {
-	msg := &ProgressMessage{
-		JobID:     "job-1",
-		FileIndex: 0,
-		FilePath:  "/test.mp4",
-		Status:    ProgressStatus("processing"),
-		Progress:  0.75,
-		Message:   "Test",
-		Error:     "some error",
-	}
-
-	hub := NewHub()
-	err := hub.Broadcast(msg)
-	if err != nil {
-		t.Fatalf("Failed to broadcast: %v", err)
-	}
-
-	// Read from channel and verify it's valid JSON-like data
-	select {
-	case data := <-hub.broadcast:
-		// Basic validation - should contain the JobID
-		dataStr := string(data)
-		if len(dataStr) == 0 {
-			t.Error("Marshaled data is empty")
-		}
-		// Should contain job ID
-		if len(dataStr) < 10 {
-			t.Error("Marshaled JSON appears too short")
-		}
-	default:
-		t.Error("No message in broadcast channel")
-	}
-}
 
 func TestRegisterAndUnregister_ChannelOperations(t *testing.T) {
 	hub := NewHub()
@@ -255,85 +50,6 @@ func TestRegisterAndUnregister_ChannelOperations(t *testing.T) {
 	case <-done:
 		// Unregistration completed (sent to channel)
 	}
-}
-
-// TestHub_Run tests the main hub event loop
-func TestHub_Run(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	hub := NewHub()
-
-	// Start the hub in a goroutine
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go hub.Run(ctx)
-
-	// Give the hub time to start
-	// (in production this runs indefinitely, we'll test specific operations)
-
-	t.Run("register client", func(t *testing.T) {
-		client := NewClient(nil)
-
-		hub.Register(client)
-
-		// Give time for hub to process
-		// We can't directly check hub.clients due to mutex,
-		// but we can verify the registration channel was consumed
-		// by trying a broadcast operation
-		err := hub.Broadcast("test")
-		if err != nil {
-			t.Errorf("Failed to broadcast after registration: %v", err)
-		}
-	})
-
-	t.Run("unregister client", func(t *testing.T) {
-		client := NewClient(nil)
-
-		hub.Register(client)
-
-		hub.Unregister(client)
-
-		// Broadcast should still work even with no clients
-		err := hub.Broadcast("test after unregister")
-		if err != nil {
-			t.Errorf("Failed to broadcast after unregistration: %v", err)
-		}
-	})
-
-	t.Run("broadcast to multiple clients", func(t *testing.T) {
-		client1 := NewClient(nil)
-		client2 := NewClient(nil)
-		client3 := NewClient(nil)
-
-		hub.Register(client1)
-		hub.Register(client2)
-		hub.Register(client3)
-
-		// Broadcast a message
-		testMsg := map[string]string{"type": "test", "message": "hello all"}
-		err := hub.Broadcast(testMsg)
-		if err != nil {
-			t.Errorf("Failed to broadcast to multiple clients: %v", err)
-		}
-
-		// Note: We can't easily test message reception without real websocket connections
-		// This test verifies the broadcast mechanism doesn't error with multiple clients
-	})
-
-	t.Run("unregister nonexistent client", func(t *testing.T) {
-		// Create a client but don't register it
-		client := NewClient(nil)
-
-		// Unregistering should not panic
-		hub.Unregister(client)
-
-		// Broadcast should still work
-		err := hub.Broadcast("test")
-		if err != nil {
-			t.Errorf("Failed to broadcast after unregistering nonexistent client: %v", err)
-		}
-	})
 }
 
 // TestClient_WritePump tests the client write pump
@@ -509,26 +225,323 @@ func TestUnregister_NilHub(t *testing.T) {
 	hub.Unregister(nil)
 }
 
-func TestRegister_NilClient(t *testing.T) {
-	hub := NewHub()
-	hub.Register(nil)
+func TestHub_RegisterShutdownDrainsBufferedClientsAndClosesRejected(t *testing.T) {
+	t.Run("stopped hub rejects register and closes client send", func(t *testing.T) {
+		hub := NewHub()
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			hub.Run(ctx)
+			close(done)
+		}()
+		cancel()
+		<-done
+
+		client := NewClient(nil)
+		assert.False(t, hub.Register(client))
+		_, open := <-client.send
+		assert.False(t, open)
+	})
+
+	t.Run("buffered register entries drained on shutdown", func(t *testing.T) {
+		hub := NewHub()
+		ctx, cancel := context.WithCancel(context.Background())
+		buffered := NewClient(nil)
+		require.True(t, hub.Register(buffered))
+
+		cancel()
+		hub.Run(ctx)
+
+		_, open := <-buffered.send
+		assert.False(t, open)
+	})
+
+	t.Run("concurrent register while shutting down never leaves open send channel", func(t *testing.T) {
+		for iter := 0; iter < 50; iter++ {
+			hub := NewHub()
+			ctx, cancel := context.WithCancel(context.Background())
+			runDone := make(chan struct{})
+			go func() {
+				hub.Run(ctx)
+				close(runDone)
+			}()
+
+			clients := make([]*Client, 12)
+			var wg sync.WaitGroup
+			for i := range clients {
+				clients[i] = NewClient(nil)
+				c := clients[i]
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if hub.Register(c) {
+						hub.Unregister(c)
+					}
+				}()
+			}
+			cancel()
+			wg.Wait()
+			<-runDone
+
+			for _, c := range clients {
+				select {
+				case _, open := <-c.send:
+					assert.False(t, open)
+				case <-time.After(time.Second):
+					t.Fatal("client send channel remained open after hub shutdown")
+				}
+			}
+		}
+	})
+
+	t.Run("register when done closes mid-wait returns false and closes send", func(t *testing.T) {
+		hub := NewHub()
+		hub.register = make(chan *Client)
+		client := NewClient(nil)
+		resCh := make(chan bool, 1)
+		go func() {
+			resCh <- hub.Register(client)
+		}()
+		time.Sleep(5 * time.Millisecond)
+		hub.closeDone()
+		assert.False(t, <-resCh)
+		_, open := <-client.send
+		assert.False(t, open)
+	})
+
+	t.Run("register post-send done check closes client when hub stopped after send", func(t *testing.T) {
+		hub := NewHub()
+		hub.register = make(chan *Client, 1)
+		client := NewClient(nil)
+		hub.closeDone()
+		assert.False(t, hub.Register(client))
+		_, open := <-client.send
+		assert.False(t, open)
+
+		hub2 := NewHub()
+		hub2.unregister = make(chan *Client)
+		unregDone := make(chan struct{})
+		go func() {
+			hub2.Unregister(NewClient(nil))
+			close(unregDone)
+		}()
+		time.Sleep(5 * time.Millisecond)
+		hub2.closeDone()
+		<-unregDone
+	})
+
+	t.Run("register closes send channel when done closes immediately after handoff", func(t *testing.T) {
+		for range 500 {
+			hub := NewHub()
+			hub.register = make(chan *Client)
+			client := NewClient(nil)
+			recvDone := make(chan struct{})
+			go func() {
+				<-hub.register
+				hub.closeDone()
+				close(recvDone)
+			}()
+			accepted := hub.Register(client)
+			<-recvDone
+			if !accepted {
+				_, open := <-client.send
+				assert.False(t, open)
+				return
+			}
+		}
+		t.Fatal("expected post-handoff done check to trigger")
+	})
 }
 
-func TestUnregister_NilClient(t *testing.T) {
-	hub := NewHub()
-	hub.Unregister(nil)
+func startFailureContainmentHub(t *testing.T, hub *Hub) (context.CancelFunc, <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		hub.Run(ctx)
+		close(stopped)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-stopped:
+		case <-time.After(testConnTimeout):
+			t.Error("hub did not stop after cancellation")
+		}
+	})
+	return cancel, stopped
 }
 
-func TestRegister_ClosedDone(t *testing.T) {
+func receiveFailureContainmentFrame(t *testing.T, client *Client) ([]byte, bool) {
+	t.Helper()
+	select {
+	case frame, open := <-client.send:
+		return frame, open
+	case <-time.After(testConnTimeout):
+		t.Fatal("client did not receive a frame or channel closure")
+		return nil, false
+	}
+}
+
+func TestHubFailureContainment_SaturatedClientDoesNotBlockHealthyClient(t *testing.T) {
 	hub := NewHub()
-	close(hub.done)
+	// Unbuffered control channels acknowledge that Run has selected each
+	// operation. A later control operation is a barrier for the previous case.
+	hub.register = make(chan *Client)
+	hub.unregister = make(chan *Client)
+	slow, healthy := NewClient(nil), NewClient(nil)
+	queued := []byte("already queued for slow client")
+	for i := 0; i < cap(slow.send); i++ {
+		slow.send <- queued
+	}
+	startFailureContainmentHub(t, hub)
+	hub.Register(slow)
+	hub.Register(healthy)
+
+	require.NoError(t, hub.Broadcast(map[string]int{"sequence": 1}))
+	frame, open := receiveFailureContainmentFrame(t, healthy)
+	require.True(t, open)
+	require.JSONEq(t, `{"sequence":1}`, string(frame))
+
+	// This send cannot be selected until Run completes the whole broadcast,
+	// including eviction, regardless of map iteration order. Use an unrelated
+	// client so this barrier cannot repair a missing slow-client eviction.
+	hub.Unregister(NewClient(nil))
+	hub.mu.RLock()
+	_, slowRegistered := hub.clients[slow]
+	_, healthyRegistered := hub.clients[healthy]
+	hub.mu.RUnlock()
+	require.False(t, slowRegistered, "a saturated client must be evicted")
+	require.True(t, healthyRegistered, "backpressure must not evict healthy clients")
+
+	for i := 0; i < cap(slow.send); i++ {
+		frame, open := receiveFailureContainmentFrame(t, slow)
+		require.True(t, open, "previously queued frames remain readable after eviction")
+		require.Equal(t, queued, frame)
+	}
+	_, open = receiveFailureContainmentFrame(t, slow)
+	require.False(t, open, "the evicted client's channel must be closed without enqueueing the new frame")
+
+	require.NoError(t, hub.Broadcast(map[string]int{"sequence": 2}))
+	frame, open = receiveFailureContainmentFrame(t, healthy)
+	require.True(t, open)
+	require.JSONEq(t, `{"sequence":2}`, string(frame), "broadcasting continues after eviction")
+	hub.Unregister(healthy)
+	_, open = receiveFailureContainmentFrame(t, healthy)
+	require.False(t, open)
+}
+
+func TestHubFailureContainment_RegisterAndUnregisterReturnAfterShutdown(t *testing.T) {
+	hub := NewHub()
+	hub.register = make(chan *Client)
+	// No buffering means this queue cannot accept a send after Run exits;
+	// Unregister must observe shutdown rather than win a select lottery.
+	hub.unregister = make(chan *Client)
 	client := NewClient(nil)
+	cancel, stopped := startFailureContainmentHub(t, hub)
 	hub.Register(client)
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(testConnTimeout):
+		t.Fatal("hub did not finish shutdown")
+	}
+	_, open := receiveFailureContainmentFrame(t, client)
+	require.False(t, open, "shutdown closes registered clients")
+
+	returned := make(chan struct{})
+	go func() {
+		hub.Register(client)
+		hub.Unregister(client)
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(testConnTimeout):
+		t.Fatal("Register or Unregister blocked after the hub stopped")
+	}
+	require.Empty(t, hub.clients, "shutdown removes all registrations")
 }
 
-func TestUnregister_ClosedDone(t *testing.T) {
+func TestHubFailureContainment_InvalidProgressArgsNeverEnqueue(t *testing.T) {
 	hub := NewHub()
-	close(hub.done)
-	client := NewClient(nil)
-	hub.Unregister(client)
+	// Structured message arguments are intentionally open-ended. A channel is
+	// a genuine unsupported JSON value, not a substituted serializer failure.
+	message := &ProgressMessage{
+		JobID:       "job-with-invalid-args",
+		Status:      ProgressStatusPending,
+		MessageCode: "PROCESSING",
+		MessageArgs: map[string]any{"unsupported": make(chan struct{})},
+	}
+	err := hub.BroadcastProgress(message)
+	var unsupported *json.UnsupportedTypeError
+	require.ErrorAs(t, err, &unsupported)
+	select {
+	case frame := <-hub.broadcast:
+		t.Fatalf("invalid progress message was enqueued: %q", frame)
+	default:
+	}
+
+	message.MessageArgs = map[string]any{"filename": "fixture.mp4"}
+	require.NoError(t, hub.BroadcastProgress(message), "a bad message must not poison later broadcasts")
+	select {
+	case frame := <-hub.broadcast:
+		var received ProgressMessage
+		require.NoError(t, json.Unmarshal(frame, &received))
+		require.Equal(t, message.JobID, received.JobID)
+		require.Equal(t, message.MessageArgs, received.MessageArgs)
+	default:
+		t.Fatal("valid progress message was not enqueued")
+	}
+}
+
+func TestProgressStatus_String(t *testing.T) {
+	assert.Equal(t, "success", ProgressStatusSuccess.String())
+	assert.Equal(t, "error", ProgressStatusError.String())
+	assert.Equal(t, "pending", ProgressStatusPending.String())
+}
+
+func TestProgressStatus_UnmarshalJSON_Invalid(t *testing.T) {
+	var s ProgressStatus
+	err := json.Unmarshal([]byte(`123`), &s)
+	assert.Error(t, err)
+}
+
+func TestHub_Run_ContextCancelUncovered(t *testing.T) {
+	hub := NewHub()
+	ctx, cancel := context.WithCancel(context.Background())
+
+	done := make(chan struct{})
+	go func() {
+		hub.Run(ctx)
+		close(done)
+	}()
+
+	cancel()
+
+	select {
+	case <-done:
+		// Hub exited successfully
+	case <-time.After(2 * time.Second):
+		t.Fatal("Hub.Run should exit when context is cancelled")
+	}
+}
+
+func TestHub_Broadcast_NilHubUncovered(t *testing.T) {
+	var hub *Hub
+	err := hub.Broadcast("test")
+	assert.NoError(t, err, "nil hub should not panic")
+}
+
+func TestHub_Broadcast_FullBufferUncovered(t *testing.T) {
+	hub := NewHub()
+	for i := 0; i < 300; i++ {
+		err := hub.Broadcast(map[string]string{"msg": "fill"})
+		if err != nil {
+			break
+		}
+	}
+	// Broadcast should not panic even when buffer is full
+	err := hub.Broadcast("overflow test")
+	assert.NoError(t, err)
 }

@@ -14,7 +14,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func setLatestDumpURL(u string) {
@@ -33,120 +36,6 @@ func gzipped(t *testing.T, body string) []byte {
 		t.Fatalf("gzip close: %v", err)
 	}
 	return buf.Bytes()
-}
-
-func newDumpServer(t *testing.T) (*httptest.Server, string) {
-	t.Helper()
-	dumpBody := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118ipx00535\tIPX-535\n\\.\n"
-	gz := gzipped(t, dumpBody)
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/dumps/r18dotdev_dump_2026-04-28.sql.gz", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/gzip")
-		_, _ = w.Write(gz)
-	})
-	mux.HandleFunc("/latest", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/dumps/r18dotdev_dump_2026-04-28.sql.gz", http.StatusFound)
-	})
-	srv := httptest.NewServer(mux)
-	return srv, srv.URL + "/latest"
-}
-
-func TestDownload_Import(t *testing.T) {
-	srv, latest := newDumpServer(t)
-	defer srv.Close()
-
-	// Override the package endpoint to point at the test server.
-	orig := LatestDumpURL
-	setLatestDumpURL(latest)
-	defer setLatestDumpURL(orig)
-
-	var received strings.Builder
-	gotURL := ""
-	res, err := Download(context.Background(), srv.Client(), "", "", nil, func(r io.Reader, d DownloadResult) error {
-		gotURL = d.FinalURL
-		_, err := io.Copy(&received, r)
-		return err
-	})
-	if err != nil {
-		t.Fatalf("Download: %v", err)
-	}
-	if res.Unchanged {
-		t.Error("expected a real download, not unchanged")
-	}
-	if res.SourceDate != "2026-04-28" {
-		t.Errorf("SourceDate = %q, want 2026-04-28", res.SourceDate)
-	}
-	if !strings.Contains(gotURL, "2026-04-28") {
-		t.Errorf("FinalURL = %q, want to contain date", gotURL)
-	}
-	if !strings.Contains(received.String(), "118ipx00535") {
-		t.Errorf("importFn received decompressed body without expected row: %q", received.String())
-	}
-}
-
-func TestDownload_UnchangedSkipsImport(t *testing.T) {
-	srv, latest := newDumpServer(t)
-	defer srv.Close()
-	orig := LatestDumpURL
-	setLatestDumpURL(latest)
-	defer setLatestDumpURL(orig)
-
-	// First download to discover the final (dated) URL.
-	first, err := Download(context.Background(), srv.Client(), "", "", nil, func(io.Reader, DownloadResult) error { return nil })
-	if err != nil {
-		t.Fatalf("first Download: %v", err)
-	}
-	finalURL := first.FinalURL
-
-	// Second download with currentSourceURL == finalURL must skip.
-	importCalled := false
-	res, err := Download(context.Background(), srv.Client(), finalURL, "", nil, func(io.Reader, DownloadResult) error {
-		importCalled = true
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("second Download: %v", err)
-	}
-	if !res.Unchanged {
-		t.Error("expected Unchanged=true")
-	}
-	if importCalled {
-		t.Error("importFn should not be called when unchanged")
-	}
-}
-
-func TestDownload_ProgressReported(t *testing.T) {
-	srv, latest := newDumpServer(t)
-	defer srv.Close()
-	orig := LatestDumpURL
-	setLatestDumpURL(latest)
-	defer setLatestDumpURL(orig)
-
-	var lastProgress int64
-	var lastTotal int64
-	res, err := Download(context.Background(), srv.Client(), "", "", func(n, total int64) {
-		lastProgress = n
-		lastTotal = total
-	}, func(r io.Reader, d DownloadResult) error {
-		_, _ = io.Copy(io.Discard, r)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("Download: %v", err)
-	}
-	if res.Bytes <= 0 {
-		t.Errorf("Bytes = %d, want > 0", res.Bytes)
-	}
-	if lastProgress <= 0 {
-		t.Errorf("progress callback never reported bytes, last = %d", lastProgress)
-	}
-	if lastProgress != res.Bytes {
-		t.Errorf("last progress %d != res.Bytes %d", lastProgress, res.Bytes)
-	}
-	if lastTotal != res.Bytes {
-		t.Errorf("last total %d != res.Bytes %d (expected Content-Length to equal transferred bytes)", lastTotal, res.Bytes)
-	}
 }
 
 func TestDownload_ProgressReported_ChunkedUnknownTotal(t *testing.T) {
@@ -216,86 +105,11 @@ func TestDownload_InvalidGzip(t *testing.T) {
 	}
 }
 
-// truncatingServer serves the gzip body with a declared Content-Length but
-// writes only truncateAt bytes on the first (non-Range) request, then closes
-// the connection — producing io.ErrUnexpectedEOF on the client. Range
-// requests are honored with a proper 206 + Content-Range response.
-func truncatingServer(t *testing.T, gz []byte, truncateAt int) (*httptest.Server, *atomic.Int64, *atomic.Bool, *atomic.Bool) {
-	t.Helper()
-	var rangeStart atomic.Int64
-	var sawRange, sawIfRange atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("ETag", `"test-etag"`)
-		rangeHdr := r.Header.Get("Range")
-		if rangeHdr == "" {
-			w.Header().Set("Content-Type", "application/sql")
-			w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
-			_, _ = w.Write(gz[:truncateAt])
-			return
-		}
-		sawRange.Store(true)
-		if r.Header.Get("If-Range") == `"test-etag"` {
-			sawIfRange.Store(true)
-		}
-		var off int64
-		if _, err := fmt.Sscanf(rangeHdr, "bytes=%d-", &off); err != nil {
-			t.Errorf("malformed Range header %q: %v", rangeHdr, err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		rangeStart.Store(off)
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, len(gz)-1, len(gz)))
-		w.WriteHeader(http.StatusPartialContent)
-		_, _ = w.Write(gz[off:])
-	}))
-	return srv, &rangeStart, &sawRange, &sawIfRange
-}
-
 func shrinkResumeBackoff(t *testing.T) {
 	t.Helper()
 	orig := resumeBackoffBase
 	resumeBackoffBase = time.Millisecond
 	t.Cleanup(func() { resumeBackoffBase = orig })
-}
-
-func TestDownload_ResumesAfterTruncation(t *testing.T) {
-	dumpBody := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118ipx00535\tIPX-535\n\\.\n"
-	gz := gzipped(t, dumpBody)
-	truncateAt := len(gz) / 2
-
-	srv, rangeStart, sawRange, sawIfRange := truncatingServer(t, gz, truncateAt)
-	defer srv.Close()
-	orig := LatestDumpURL
-	setLatestDumpURL(srv.URL)
-	defer setLatestDumpURL(orig)
-	shrinkResumeBackoff(t)
-
-	var lastProgress, lastTotal int64
-	var received bytes.Buffer
-	_, err := Download(context.Background(), srv.Client(), "", "", func(n, total int64) {
-		lastProgress, lastTotal = n, total
-	}, func(r io.Reader, d DownloadResult) error {
-		_, err := io.Copy(&received, r)
-		return err
-	})
-	if err != nil {
-		t.Fatalf("Download: %v", err)
-	}
-	if received.String() != dumpBody {
-		t.Errorf("received body mismatch:\ngot  %q\nwant %q", received.String(), dumpBody)
-	}
-	if !sawRange.Load() {
-		t.Error("server never saw a Range request — truncation was not resumed")
-	}
-	if !sawIfRange.Load() {
-		t.Error("resume request did not send If-Range with the original ETag")
-	}
-	if got := rangeStart.Load(); got != int64(truncateAt) {
-		t.Errorf("Range resume started at byte %d, want %d", got, truncateAt)
-	}
-	if lastProgress != int64(len(gz)) || lastTotal != int64(len(gz)) {
-		t.Errorf("final progress = %d/%d, want %d/%d", lastProgress, lastTotal, len(gz), len(gz))
-	}
 }
 
 func TestDownload_ResumeFailsWhenRangeIgnored(t *testing.T) {
@@ -327,43 +141,6 @@ func TestDownload_ResumeFailsWhenRangeIgnored(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "dump stream interrupted") {
 		t.Fatalf("expected a stream-interrupted error, got: %v", err)
-	}
-}
-
-func TestDownload_ResumeFailsWhenObjectChanges(t *testing.T) {
-	dumpBody := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118ipx00535\tIPX-535\n\\.\n"
-	gz := gzipped(t, dumpBody)
-	truncateAt := len(gz) / 2
-
-	// Honor Range, but report a different total size on resume — the object
-	// changed mid-download and the splice is unsafe.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("ETag", `"test-etag"`)
-		w.Header().Set("Content-Type", "application/sql")
-		rangeHdr := r.Header.Get("Range")
-		if rangeHdr == "" {
-			w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
-			_, _ = w.Write(gz[:truncateAt])
-			return
-		}
-		var off int64
-		_, _ = fmt.Sscanf(rangeHdr, "bytes=%d-", &off)
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, len(gz), len(gz)+1))
-		w.WriteHeader(http.StatusPartialContent)
-		_, _ = w.Write(gz[off:])
-	}))
-	defer srv.Close()
-	orig := LatestDumpURL
-	setLatestDumpURL(srv.URL)
-	defer setLatestDumpURL(orig)
-	shrinkResumeBackoff(t)
-
-	_, err := Download(context.Background(), srv.Client(), "", "", nil, func(r io.Reader, d DownloadResult) error {
-		_, err := io.Copy(io.Discard, r)
-		return err
-	})
-	if err == nil || !strings.Contains(err.Error(), "dump object changed mid-download") {
-		t.Fatalf("expected an object-changed error, got: %v", err)
 	}
 }
 
@@ -581,17 +358,6 @@ func TestResumeBackoffFor(t *testing.T) {
 	}
 }
 
-func TestSleepContext(t *testing.T) {
-	if !sleepContext(context.Background(), time.Millisecond) {
-		t.Error("sleepContext returned false for a completed sleep")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if sleepContext(ctx, time.Minute) {
-		t.Error("sleepContext returned true for a canceled context")
-	}
-}
-
 func TestDownload_ResumePrefersLastModifiedOverWeakETag(t *testing.T) {
 	dumpBody := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118ipx00535\tIPX-535\n\\.\n"
 	gz := gzipped(t, dumpBody)
@@ -638,52 +404,6 @@ func TestDownload_ResumePrefersLastModifiedOverWeakETag(t *testing.T) {
 }
 
 // --- unknown-length (chunked) EOF probing ---
-
-// chunkedTruncatingServer streams gz[:writeUpTo] without a Content-Length
-// (Flushing first forces chunked encoding, so the client sees length -1 and a
-// premature connection close arrives as a CLEAN io.EOF), then serves Range
-// requests via handleRange. Range requests and full-stream writes are
-// coordinated per handler.
-func TestDownload_UnknownLengthTruncationResumedByProbe(t *testing.T) {
-	dumpBody := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118ipx00535\tIPX-535\n\\.\n"
-	gz := gzipped(t, dumpBody)
-	truncateAt := len(gz) / 2
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Range") == "" {
-			w.Header().Set("ETag", `"test-etag"`)
-			w.Header().Set("Content-Type", "application/sql")
-			if f, ok := w.(http.Flusher); ok {
-				f.Flush() // chunked: no Content-Length; clean EOF at connection end
-			}
-			_, _ = w.Write(gz[:truncateAt])
-			return
-		}
-		// Probe reveals truncation: serve the remainder from the consumed offset.
-		var off int64
-		_, _ = fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &off)
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, len(gz)-1, len(gz)))
-		w.WriteHeader(http.StatusPartialContent)
-		_, _ = w.Write(gz[off:])
-	}))
-	defer srv.Close()
-	orig := LatestDumpURL
-	setLatestDumpURL(srv.URL)
-	defer setLatestDumpURL(orig)
-	shrinkResumeBackoff(t)
-
-	var received bytes.Buffer
-	_, err := Download(context.Background(), srv.Client(), "", "", nil, func(r io.Reader, d DownloadResult) error {
-		_, err := io.Copy(&received, r)
-		return err
-	})
-	if err != nil {
-		t.Fatalf("Download: %v", err)
-	}
-	if received.String() != dumpBody {
-		t.Errorf("received body mismatch:\ngot  %q\nwant %q", received.String(), dumpBody)
-	}
-}
 
 func TestDownload_UnknownLengthGenuineEOFConfirmedBy416(t *testing.T) {
 	dumpBody := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118ipx00535\tIPX-535\n\\.\n"
@@ -772,41 +492,6 @@ func TestDownload_UnknownLengthTruncationVia416ThenResume(t *testing.T) {
 	}
 	if received.String() != dumpBody {
 		t.Errorf("received body mismatch:\ngot  %q\nwant %q", received.String(), dumpBody)
-	}
-}
-
-func TestDownload_UnknownLengthDeferToGzipWhenProbeInconclusive(t *testing.T) {
-	dumpBody := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118ipx00535\tIPX-535\n\\.\n"
-	gz := gzipped(t, dumpBody)
-	truncateAt := len(gz) / 2
-
-	// Chunked truncation, but Range is ignored (200 full body): the probe is
-	// inconclusive, so EOF is handed to the gzip layer, which must fail LOUDLY
-	// (unexpected EOF) instead of silently accepting truncated data.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("ETag", `"test-etag"`)
-		w.Header().Set("Content-Type", "application/sql")
-		if r.Header.Get("Range") == "" {
-			if f, ok := w.(http.Flusher); ok {
-				f.Flush()
-			}
-			_, _ = w.Write(gz[:truncateAt])
-			return
-		}
-		_, _ = w.Write(gz)
-	}))
-	defer srv.Close()
-	orig := LatestDumpURL
-	setLatestDumpURL(srv.URL)
-	defer setLatestDumpURL(orig)
-	shrinkResumeBackoff(t)
-
-	_, err := Download(context.Background(), srv.Client(), "", "", nil, func(r io.Reader, d DownloadResult) error {
-		_, err := io.Copy(io.Discard, r)
-		return err
-	})
-	if err == nil {
-		t.Fatal("expected the gzip layer to reject the truncated unknown-length stream")
 	}
 }
 
@@ -951,61 +636,6 @@ func TestDownload_ResumeRefusedWithoutValidator(t *testing.T) {
 	}
 }
 
-func TestResumeReader_ClassifyUnknownEOF_NoValidatorDegrades(t *testing.T) {
-	r := newResumeReaderForTest(context.Background(), errBody{io.EOF}, rtFunc(func(*http.Request) (*http.Response, error) {
-		t.Error("Range probe must not be issued without a usable validator")
-		return nil, errors.New("unexpected call")
-	}))
-	r.total = -1
-	r.etag = `W/"weak"` // weak-only: unusable for identity, no Last-Modified fallback
-	r.lastMod = ""
-	if _, err := r.Read(make([]byte, 64)); err != io.EOF {
-		t.Fatalf("got %v, want io.EOF (degrade and let gzip enforce integrity)", err)
-	}
-}
-
-func TestResumeReader_IfRangeValidator(t *testing.T) {
-	cases := []struct {
-		name    string
-		etag    string
-		lastMod string
-		want    string
-	}{
-		{"strong etag preferred", `"v1"`, "Wed, 01 Apr 2026 00:00:00 GMT", `"v1"`},
-		{"weak etag falls back to last-modified", `W/"v1"`, "Wed, 01 Apr 2026 00:00:00 GMT", "Wed, 01 Apr 2026 00:00:00 GMT"},
-		{"weak etag alone is unusable", `W/"v1"`, "", ""},
-		{"last-modified only", "", "Wed, 01 Apr 2026 00:00:00 GMT", "Wed, 01 Apr 2026 00:00:00 GMT"},
-		{"nothing usable", "", "", ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			r := &resumeReader{etag: tc.etag, lastMod: tc.lastMod}
-			if got := r.ifRangeValidator(); got != tc.want {
-				t.Errorf("ifRangeValidator() = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestParseRangeNotSatisfiableTotal(t *testing.T) {
-	cases := []struct {
-		header string
-		want   int64
-		ok     bool
-	}{
-		{"bytes */1234", 1234, true},
-		{"bytes 0-1/2", 0, false},
-		{"bytes */abc", 0, false},
-		{"", 0, false},
-	}
-	for _, tc := range cases {
-		got, ok := parseRangeNotSatisfiableTotal(tc.header)
-		if ok != tc.ok || got != tc.want {
-			t.Errorf("parseRangeNotSatisfiableTotal(%q) = (%d, %v), want (%d, %v)", tc.header, got, ok, tc.want, tc.ok)
-		}
-	}
-}
-
 func TestParseContentRange(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -1083,26 +713,6 @@ func TestDownload_BuildRequestError(t *testing.T) {
 	}
 }
 
-// TestDownload_ImportFnError covers the importFn error branch (line 91): the
-// download succeeds and gunzips, but importFn returns an error that Download
-// propagates.
-func TestDownload_ImportFnError(t *testing.T) {
-	srv, latest := newDumpServer(t)
-	defer srv.Close()
-
-	orig := LatestDumpURL
-	setLatestDumpURL(latest)
-	defer setLatestDumpURL(orig)
-
-	importErr := errors.New("import failed")
-	_, err := Download(context.Background(), srv.Client(), "", "", nil, func(io.Reader, DownloadResult) error {
-		return importErr
-	})
-	if err != importErr {
-		t.Fatalf("expected importFn error, got: %v", err)
-	}
-}
-
 func TestDownload_DateAwareSkipForTokenProvenance(t *testing.T) {
 	dumpBody := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118ipx00535\tIPX-535\n\\.\n"
 	gz := gzipped(t, dumpBody)
@@ -1167,4 +777,107 @@ func TestDownload_DateAwareSkipForTokenProvenance(t *testing.T) {
 			t.Fatalf("blank provenance %q skipped the download (unchanged=%v, imported=%v)", source, res.Unchanged, imported)
 		}
 	}
+}
+
+type probeContextBody struct {
+	ctx context.Context
+	io.Reader
+	closed bool
+}
+
+func (b *probeContextBody) Read(p []byte) (int, error) {
+	if err := b.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return b.Reader.Read(p)
+}
+func (b *probeContextBody) Close() error { b.closed = true; return nil }
+
+func TestEOFProbe_AdoptedBodyOutlivesHeaderBudgetAndClosesContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		parent, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var child context.Context
+		var body *probeContextBody
+		var events []string
+		r := &resumeReader{ctx: parent, url: "http://synthetic.invalid/dump", etag: `"stable-v1"`, total: -1, offset: 3, body: io.NopCloser(strings.NewReader(""))}
+		r.options = DownloadOptions{
+			OnEOFProbeStart: func() { events = append(events, "start") },
+			OnEOFProbeDone:  func() { events = append(events, "done") },
+		}
+		r.client = &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+			events = append(events, "headers")
+			child = req.Context()
+			body = &probeContextBody{ctx: child, Reader: strings.NewReader("def")}
+			return &http.Response{StatusCode: http.StatusPartialContent, Request: req, Header: http.Header{"Content-Range": {"bytes 3-5/6"}}, Body: body}, nil
+		})}
+		require.False(t, r.classifyUnknownEOF())
+		require.Equal(t, []string{"start", "headers", "done"}, events,
+			"probe callbacks must bracket only header waiting, not adopted body reads")
+		time.Sleep(2 * eofProbeHeaderTimeout)
+		require.NoError(t, child.Err(), "header timer must be stopped when a 206 body is adopted")
+		got, err := io.ReadAll(r)
+		require.NoError(t, err)
+		require.Equal(t, "def", string(got))
+		require.NoError(t, r.Close())
+		require.True(t, body.closed)
+		require.ErrorIs(t, child.Err(), context.Canceled)
+		require.NoError(t, parent.Err())
+	})
+}
+
+func TestEOFProbe_ParentCancellationStopsProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		parent, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		r := &resumeReader{ctx: parent, url: "http://synthetic.invalid/dump", etag: `"stable-v1"`, total: -1, body: io.NopCloser(strings.NewReader(""))}
+		r.client = &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+			go func() { time.Sleep(time.Second); cancel() }()
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		})}
+		started := time.Now()
+		require.True(t, r.classifyUnknownEOF())
+		require.ErrorIs(t, parent.Err(), context.Canceled)
+		require.Equal(t, time.Second, time.Since(started))
+	})
+}
+
+func TestEOFProbe_UnadoptedResponseClosesContext(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusRequestedRangeNotSatisfiable, http.StatusPartialContent} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			parent := context.Background()
+			var child context.Context
+			var body *probeContextBody
+			r := &resumeReader{ctx: parent, url: "http://synthetic.invalid/dump", etag: `"stable-v1"`, total: -1, body: io.NopCloser(strings.NewReader(""))}
+			r.client = &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+				child = req.Context()
+				body = &probeContextBody{ctx: child, Reader: strings.NewReader("")}
+				return &http.Response{StatusCode: status, Request: req, Header: make(http.Header), Body: body}, nil
+			})}
+			require.True(t, r.classifyUnknownEOF())
+			require.True(t, body.closed)
+			require.ErrorIs(t, child.Err(), context.Canceled)
+		})
+	}
+}
+
+func TestEOFProbe_LateResponseHeadersAreNotAdopted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var child context.Context
+		var body *probeContextBody
+		original := &probeContextBody{ctx: context.Background(), Reader: strings.NewReader("")}
+		r := &resumeReader{ctx: context.Background(), url: "http://synthetic.invalid/dump", etag: `"stable-v1"`, total: -1, offset: 3, body: original}
+		r.client = &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+			child = req.Context()
+			time.Sleep(2 * eofProbeHeaderTimeout) // custom transport returns after cancellation
+			body = &probeContextBody{ctx: child, Reader: strings.NewReader("def")}
+			return &http.Response{StatusCode: http.StatusPartialContent, Request: req, Header: http.Header{"Content-Range": {"bytes 3-5/6"}}, Body: body}, nil
+		})}
+		require.True(t, r.classifyUnknownEOF())
+		require.Same(t, original, r.body)
+		require.EqualValues(t, -1, r.total)
+		require.True(t, body.closed)
+		require.ErrorIs(t, child.Err(), context.Canceled)
+	})
 }

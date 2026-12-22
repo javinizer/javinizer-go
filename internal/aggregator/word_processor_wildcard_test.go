@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
-
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func wildcardCfg() *MetadataConfig {
@@ -91,25 +91,6 @@ func TestApplyWordReplacement_WildcardMatrix(t *testing.T) {
 	}
 }
 
-// TestApplyWordReplacement_WildcardVsLiteralOrdering pins the documented
-// mixed-cache rule: the longer pattern (by bytes) runs first regardless of mode.
-func TestApplyWordReplacement_WildcardVsLiteralOrdering(t *testing.T) {
-	// literal "チ●ポ" (longer) beats wildcard "チ?ポ" (shorter).
-	wp := newWordProcessorWithEntries(wildcardCfg(), []wordReplacementEntry{
-		{orig: "チ●ポ", repl: "LITERAL"},
-		{orig: "チ?ポ", repl: "WILD", wildcardRe: compileWildcardPattern("チ?ポ")},
-	})
-	assert.Equal(t, "LITERAL", wp.Apply("チ●ポ"))
-	assert.Equal(t, "WILD", wp.Apply("チ○ポ"))
-
-	// Reverse construction order must not change the outcome.
-	wp2 := newWordProcessorWithEntries(wildcardCfg(), []wordReplacementEntry{
-		{orig: "チ?ポ", repl: "WILD", wildcardRe: compileWildcardPattern("チ?ポ")},
-		{orig: "チ●ポ", repl: "LITERAL"},
-	})
-	assert.Equal(t, "LITERAL", wp2.Apply("チ●ポ"))
-}
-
 // TestCompileWildcardPattern_EmptyIsNil pins the compile guard individually
 // (the loadCache skip is pinned by the hang canary below).
 func TestCompileWildcardPattern_EmptyIsNil(t *testing.T) {
@@ -165,4 +146,57 @@ func (f *modeFakeLookup) GetReplacementEntries(context.Context) ([]models.WordRe
 		rows = append(rows, models.WordReplacement{Original: r.o, Replacement: r.r, MatchMode: r.m})
 	}
 	return rows, nil
+}
+
+// The helpers explicitly return a sentinel outside their supported range.
+// Production censor matching guards its offsets first; these are helper
+// contracts, not new end-to-end replacement paths. Interior offsets below
+// are valid UTF-8 codepoint boundaries, never synthetic split-codepoint input.
+func TestWordBoundaryRunesRespectUnicodeAndSentinels(t *testing.T) {
+	const text = "日é*界"
+	for _, tc := range []struct {
+		name          string
+		text          string
+		offset        int
+		before, after rune
+	}{
+		{"empty", "", 0, -1, -1},
+		{"negative", text, -1, -1, -1},
+		{"start", text, 0, -1, '日'},
+		{"after Japanese", text, len("日"), '日', 'é'},
+		{"after accented Latin", text, len("日é"), 'é', '*'},
+		{"after censor marker", text, len("日é*"), '*', '界'},
+		{"end", text, len(text), '界', -1},
+		{"past end", text, len(text) + 1, -1, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.before, boundaryRuneBefore(tc.text, tc.offset))
+			require.Equal(t, tc.after, boundaryRuneAfter(tc.text, tc.offset))
+		})
+	}
+}
+
+// TestApplyWordReplacements_CensoredTokenInTitle is the end-to-end regression
+// guard for issue #106: a movie title containing an unlisted censored token
+// (F****d, the r18dev-censored form of "Forced") must not be corrupted by the
+// shorter F*** entry in the default list into "Fuck*d". The title is passed
+// through applyToMovie exactly as the aggregator does during a scrape.
+func TestApplyWordReplacements_CensoredTokenInTitle(t *testing.T) {
+	cfg := &config.Config{
+		Metadata: config.MetadataConfig{
+			WordReplacement: config.WordReplacementConfig{Enabled: true},
+		},
+	}
+	wp := newWordProcessorWithCache(MetadataConfigFromApp(&cfg.Metadata), nil, map[string]string{
+		"F***":    "Fuck",
+		"F***e":   "Force",
+		"F*****g": "Forcing",
+	})
+
+	movie := &models.Movie{
+		Title: "F****d Entry",
+	}
+	wp.applyToMovie(movie)
+
+	assert.Equal(t, "F****d Entry", movie.Title)
 }

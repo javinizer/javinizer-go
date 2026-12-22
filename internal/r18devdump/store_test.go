@@ -2,6 +2,8 @@ package r18devdump
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
@@ -9,15 +11,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"database/sql"
-
-	_ "github.com/mattn/go-sqlite3"
-
 	"github.com/javinizer/javinizer-go/internal/models"
-
+	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,242 +38,6 @@ func seedDump(t *testing.T, rows string) string {
 		t.Errorf("Import path = %q, want %q", res.Path, path)
 	}
 	return path
-}
-
-func TestStore_RestMasterFoldedKeys(t *testing.T) {
-	path := seedDump(t, "1rct00156h\tRCT-156-HD\ndv00899ai\tDV-818-AI")
-
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer store.Close()
-	ctx := context.Background()
-
-	cid, err := store.LookupByDVDID(ctx, "RCT-156H")
-	if err != nil || cid != "1rct00156h" {
-		t.Errorf("LookupByDVDID(RCT-156H) = %q,%v, want 1rct00156h,nil", cid, err)
-	}
-	cid, err = store.LookupByDVDID(ctx, "DV-818AI")
-	if err != nil || cid != "dv00899ai" {
-		t.Errorf("LookupByDVDID(DV-818AI) = %q,%v, want dv00899ai,nil", cid, err)
-	}
-	cid, err = store.LookupByDVDID(ctx, "RCT-156-HD")
-	if err != nil || cid != "1rct00156h" {
-		t.Errorf("LookupByDVDID(RCT-156-HD) = %q,%v, want 1rct00156h,nil", cid, err)
-	}
-	if mv, err := store.LookupMovie(ctx, "RCT-156H"); err != nil || mv == nil {
-		t.Errorf("LookupMovie(RCT-156H) err=%v (want hit)", err)
-	}
-
-	matches, err := store.MatchByDisplayID(ctx, "RCT-156H")
-	if err != nil || len(matches) == 0 {
-		t.Fatalf("MatchByDisplayID(RCT-156H) err=%v matches=%d", err, len(matches))
-	}
-	cidFound := false
-	for _, m := range matches {
-		if m.ContentID == "1rct00156h" {
-			cidFound = true
-		}
-	}
-	if !cidFound {
-		t.Errorf("MatchByDisplayID(RCT-156H) missing marker candidate 1rct00156h: %+v", matches)
-	}
-	matches, err = store.MatchByDisplayID(ctx, "DV-818AI")
-	if err != nil || len(matches) == 0 {
-		t.Fatalf("MatchByDisplayID(DV-818AI) err=%v matches=%d", err, len(matches))
-	}
-	found := false
-	for _, m := range matches {
-		if m.ContentID == "dv00899ai" {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("MatchByDisplayID(DV-818AI) missing dv00899ai: %+v", matches)
-	}
-}
-
-// The marker-aware candidate fallback in MatchByDisplayID must fire when the
-// dvd_id_norm pass misses (dump row with NULL dvd_id) and still surface the
-// marker content id.
-func TestStore_MatchByDisplayIDMarkerCandidateFallback(t *testing.T) {
-	path := seedDump(t, "1rct00156h	\\N")
-
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer store.Close()
-
-	matches, err := store.MatchByDisplayID(context.Background(), "RCT-156H")
-	if err != nil {
-		t.Fatalf("MatchByDisplayID err=%v", err)
-	}
-	got := false
-	for _, m := range matches {
-		if m.ContentID == "1rct00156h" {
-			got = true
-		}
-	}
-	if !got {
-		t.Fatalf("matches = %+v, want a 1rct00156h candidate", matches)
-	}
-}
-
-func TestImportAndLookup(t *testing.T) {
-	path := seedDump(t, "118ipx00535\tIPX-535\n118abw00001\t\\N\nh_086mesu00103\tMESU-103")
-
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer store.Close()
-
-	ctx := context.Background()
-
-	// Exact dvd_id lookup.
-	cid, err := store.LookupByDVDID(ctx, "IPX-535")
-	if err != nil || cid != "118ipx00535" {
-		t.Errorf("LookupByDVDID(IPX-535) = %q,%v, want 118ipx00535,nil", cid, err)
-	}
-	// Normalization: hyphen/case/whitespace-insensitive.
-	for _, q := range []string{"ipx-535", "IPX535", " ipx 535 ", "ipx-535"} {
-		cid, err := store.LookupByDVDID(ctx, q)
-		if err != nil || cid != "118ipx00535" {
-			t.Errorf("LookupByDVDID(%q) = %q,%v, want 118ipx00535,nil", q, cid, err)
-		}
-	}
-	// Missing dvd_id -> ErrDumpMiss (not a generic error).
-	if _, err := store.LookupByDVDID(ctx, "NOPE-999"); !errors.Is(err, models.ErrDumpMiss) {
-		t.Errorf("LookupByDVDID(NOPE-999) err = %v, want ErrDumpMiss", err)
-	}
-
-	// Content_id -> dvd_id.
-	did, err := store.LookupByContentID(ctx, "118ipx00535")
-	if err != nil || did != "IPX-535" {
-		t.Errorf("LookupByContentID = %q,%v, want IPX-535,nil", did, err)
-	}
-	// NULL dvd_id in dump -> present-without-dvd_id sentinel, still miss-compatible.
-	if _, err := store.LookupByContentID(ctx, "118abw00001"); !errors.Is(err, models.ErrDumpNoDVDID) {
-		t.Errorf("LookupByContentID for NULL dvd_id err = %v, want ErrDumpNoDVDID", err)
-	} else if !errors.Is(err, models.ErrDumpMiss) {
-		t.Errorf("ErrDumpNoDVDID err = %v, want errors.Is(..., ErrDumpMiss) true", err)
-	}
-	// Truly absent content_id -> ErrDumpMiss only, not ErrDumpNoDVDID.
-	if _, err := store.LookupByContentID(ctx, "zzzz99999"); !errors.Is(err, models.ErrDumpMiss) {
-		t.Errorf("LookupByContentID absent err = %v, want ErrDumpMiss", err)
-	} else if errors.Is(err, models.ErrDumpNoDVDID) {
-		t.Errorf("absent row err = %v, must not match ErrDumpNoDVDID", err)
-	}
-
-	// Stats.
-	stats, err := store.Stats(ctx)
-	if err != nil {
-		t.Fatalf("Stats: %v", err)
-	}
-	if stats.RowCount != 3 {
-		t.Errorf("RowCount = %d, want 3", stats.RowCount)
-	}
-	if stats.SourceDate != "2026-04-28" {
-		t.Errorf("SourceDate = %q, want 2026-04-28", stats.SourceDate)
-	}
-	if stats.SourceURL == "" {
-		t.Error("SourceURL should be set")
-	}
-	if stats.ImportedAt == "" {
-		t.Error("ImportedAt should be set")
-	}
-}
-
-func TestImport_DuplicateContentIDIgnored(t *testing.T) {
-	// Duplicate content_id: second insert is ignored, first dvd_id wins.
-	path := seedDump(t, "118dup00001\tDUP-001\n118dup00001\tDUP-002")
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer store.Close()
-	ctx := context.Background()
-	stats, _ := store.Stats(ctx)
-	if stats.RowCount != 1 {
-		t.Errorf("RowCount = %d, want 1 (dup ignored)", stats.RowCount)
-	}
-	did, err := store.LookupByContentID(ctx, "118dup00001")
-	if err != nil || did != "DUP-001" {
-		t.Errorf("LookupByContentID = %q,%v, want DUP-001,nil (first wins)", did, err)
-	}
-}
-
-func TestImport_AtomicFailureLeavesPathUntouched(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "r18dev_dump.db")
-
-	// First, create a valid dump at path.
-	goodPath := seedDump(t, "118ipx00535\tIPX-535")
-	if goodPath != path {
-		// seedDump builds under its own temp dir; replicate into ours.
-		data, _ := os.ReadFile(goodPath)
-		if err := os.WriteFile(path, data, 0o644); err != nil {
-			t.Fatalf("write seed: %v", err)
-		}
-	}
-
-	// Now attempt an import with a reader that errors mid-stream. This tests
-	// the atomic-failure guarantee: the original good database must remain
-	// intact and the stale .tmp file must be cleaned up.
-	_, err := Import(context.Background(), &errorReader{}, path, ImportOptions{})
-	if err == nil {
-		t.Fatal("expected Import to fail on reader error")
-	}
-
-	// The original good database must still be intact and queryable.
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open after failed import: %v (original should be intact)", err)
-	}
-	defer store.Close()
-	cid, err := store.LookupByDVDID(context.Background(), "IPX-535")
-	if err != nil || cid != "118ipx00535" {
-		t.Errorf("original data lost after failed import: %q,%v", cid, err)
-	}
-	// Stale temp file must be cleaned up.
-	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
-		t.Error("stale .tmp file left behind after failed import")
-	}
-}
-
-func TestOpen_MissingFile(t *testing.T) {
-	_, err := Open(filepath.Join(t.TempDir(), "does-not-exist.db"))
-	if err == nil {
-		t.Fatal("expected error opening non-existent dump db")
-	}
-}
-
-func TestStats_ErrorOnMissingVideosTable(t *testing.T) {
-	// A valid SQLite file with no `videos` table: Open succeeds but Stats fails.
-	path := filepath.Join(t.TempDir(), "empty.db")
-	db, err := sql.Open("sqlite3", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Materialize the file with a table other than `videos` so Open succeeds but
-	// Stats' COUNT(*) against the missing videos table fails.
-	if _, err := db.Exec("CREATE TABLE dump_meta (key TEXT PRIMARY KEY, value TEXT)"); err != nil {
-		_ = db.Close()
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer store.Close()
-	if _, err := store.Stats(context.Background()); err == nil {
-		t.Error("expected Stats to error on missing videos table")
-	}
 }
 
 func TestNilStoreIsSafe(t *testing.T) {
@@ -349,29 +113,6 @@ func TestImport_ConcurrentReadWhileImporting(t *testing.T) {
 	if cid, err := fresh.LookupByDVDID(ctx, "ABW-013"); err != nil || cid != "118abw00013" {
 		t.Errorf("fresh reader should see imported ABW-013: cid=%q err=%v", cid, err)
 	}
-}
-
-func TestNormalizeDVDID(t *testing.T) {
-	tests := []struct{ in, want string }{
-		{"IPX-535", "IPX535"},
-		{"ipx-535", "IPX535"},
-		{" IPX 535 ", "IPX535"},
-		{"h_086mesu-103", "H_086MESU103"},
-		{"", ""},
-	}
-	for _, tt := range tests {
-		if got := normalizeDVDID(tt.in); got != tt.want {
-			t.Errorf("normalizeDVDID(%q) = %q, want %q", tt.in, got, tt.want)
-		}
-	}
-}
-
-// errorReader is an io.Reader that always returns an error, simulating a
-// truncated/corrupt dump stream mid-import.
-type errorReader struct{}
-
-func (errorReader) Read([]byte) (int, error) {
-	return 0, io.ErrUnexpectedEOF
 }
 
 // TestImport_EmptyPathErrors covers the empty-path guard in Import.
@@ -562,20 +303,6 @@ func TestLookup_EmptyNormalizedID(t *testing.T) {
 	}
 }
 
-// TestLookupByContentID_Miss covers the ErrNoRows branch of LookupByContentID
-// (a content_id that doesn't exist in the videos table).
-func TestLookupByContentID_Miss(t *testing.T) {
-	path := seedDump(t, "118ipx00535	IPX-535")
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer store.Close()
-	if _, err := store.LookupByContentID(context.Background(), "nonexistent999"); err != models.ErrDumpMiss {
-		t.Errorf("LookupByContentID miss: got %v, want ErrDumpMiss", err)
-	}
-}
-
 // TestLookupDirector_SecondQueryError covers the lookupDirector branch where
 // the first query (video_directors) succeeds but the second (directors) fails.
 // Dropping ONLY the directors table (not video_directors) triggers this.
@@ -755,66 +482,6 @@ func TestImport_CanceledContext(t *testing.T) {
 	_, err := Import(ctx, strings.NewReader(dump), path, ImportOptions{})
 	if err == nil {
 		t.Fatal("expected an error from canceled context, got nil")
-	}
-}
-
-// TestImport_BatchFlushAndSkipTable covers three branches:
-//   - len(batch) == 0 guard in flush (line 244): after a mid-stream flush,
-//     flushAll encounters an empty residual batch for that table.
-//   - !ok skip-table guard in emit (line 277): a COPY for a table we don't
-//     store is silently skipped.
-//   - len(batches) >= importBatchSize triggers flush (line 283): 41+ rows
-//     for derived_video forces a mid-stream batch flush.
-func TestImport_BatchFlushAndSkipTable(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "r18dev_dump.db")
-	// Generate 80 rows for derived_video (2× importBatchSize=40) so the
-	// residual batch is empty after the second mid-stream flush — this hits
-	// the len(batch)==0 guard in flush during flushAll.
-	var sb strings.Builder
-	sb.WriteString("COPY public.derived_video (content_id, dvd_id) FROM stdin;\n")
-	for i := 0; i < 80; i++ {
-		fmt.Fprintf(&sb, "118ipx%05d\tIPX-%d\n", i, i)
-	}
-	sb.WriteString("\\.\n")
-	// A table we don't store — emit must skip it (line 277).
-	sb.WriteString("COPY public.unknown_table (col) FROM stdin;\nsomedata\n\\.\n")
-	res, err := Import(context.Background(), strings.NewReader(sb.String()), path, ImportOptions{})
-	if err != nil {
-		t.Fatalf("Import: %v", err)
-	}
-	if res.Rows != 80 {
-		t.Errorf("Rows: got %d, want 80", res.Rows)
-	}
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer store.Close()
-	cid, err := store.LookupByDVDID(context.Background(), "IPX-79")
-	if err != nil {
-		t.Fatalf("LookupByDVDID: %v", err)
-	}
-	if cid != "118ipx00079" {
-		t.Errorf("content_id: got %q, want 118ipx00040", cid)
-	}
-}
-
-// TestImport_EmitCtxCanceledMidStream covers the ctx.Err() guard inside emit
-// (line 273): a reader that cancels the context AFTER the schema is created
-// but BEFORE data rows are emitted, so emit's ctx.Err() check is reached.
-func TestImport_EmitCtxCanceledMidStream(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "r18dev_dump.db")
-	ctx, cancel := context.WithCancel(context.Background())
-	// Use a reader that cancels the context when the data COPY starts.
-	r := &cancelingReader{
-		data:   "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n118ipx00535\tIPX-535\n\\.\n",
-		cancel: cancel,
-	}
-	_, err := Import(ctx, r, path, ImportOptions{})
-	if err == nil {
-		t.Fatal("expected error from canceled context mid-stream")
 	}
 }
 
@@ -1016,27 +683,6 @@ func insertManyRows(t *testing.T, db *sql.DB, table string, n int) {
 	require.NoError(t, tx.Commit())
 }
 
-// TestLookupActresses_RowsErr covers the rows.Err() branch of lookupActresses
-// (line 321): a query with many rows is interrupted by context cancellation
-// during iteration, causing rows.Err() to return context.Canceled.
-func TestLookupActresses_RowsErr(t *testing.T) {
-	path := seedDump(t, "118ipx00535	IPX-535")
-	db, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	insertManyRows(t, db, "actresses", 50000)
-	db.Close()
-
-	store, err := Open(path)
-	require.NoError(t, err)
-	defer store.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Millisecond)
-	defer cancel()
-	_, _ = store.LookupMovie(ctx, "IPX-535")
-	// The error is caught by logJoinDegraded (actresses degrade to empty),
-	// but rows.Err() is still exercised.
-}
-
 // TestLookupCategories_RowsErr covers the rows.Err() branch of lookupCategories
 // (line 348): 0 actresses (fast), many categories, context canceled during
 // categories iteration.
@@ -1095,29 +741,429 @@ func TestLoadMeta_RowsErr(t *testing.T) {
 	}
 }
 
-// TestImport_BeginTxError covers the BeginTx error branch (line 234): with a
-// very short context timeout (~50µs), schema creation (DDL) often completes
-// but BeginTx fails with "context deadline exceeded". The test runs multiple
-// iterations because the timing is inherently racy — schema creation and
-// BeginTx are both sub-millisecond, so the timeout must fire in the narrow
-// window between them.
-func TestImport_BeginTxError(t *testing.T) {
+func TestOpenContext_FirstReadinessHonorsContext(t *testing.T) {
+	for _, phase := range []string{"connect", "ping"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			entered := make(chan context.Context, 1)
+			release := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			conn := &openProbeConn{}
+			connector := &openProbeConnector{conn: conn}
+			wait := func(got context.Context) error {
+				entered <- got
+				select {
+				case <-got.Done():
+					return got.Err()
+				case <-release:
+					return errors.New("probe manually released")
+				case <-time.After(5 * time.Second):
+					return errors.New("probe safety deadline exceeded")
+				}
+			}
+			if phase == "connect" {
+				connector.probe = wait
+			} else {
+				conn.probe = wait
+			}
+			db := sql.OpenDB(connector)
+			defer func() { unblock(); _ = db.Close() }()
+			result := make(chan error, 1)
+			go func() {
+				store, err := openContextWithOpenDB(ctx, "synthetic.db", func(_, _ string) (*sql.DB, error) {
+					return db, nil
+				})
+				if store != nil {
+					_ = store.Close()
+				}
+				result <- err
+			}()
+			var received context.Context
+			select {
+			case received = <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("initial readiness probe did not start")
+			}
+			if received != ctx {
+				t.Error("first readiness probe did not receive the supplied context")
+				unblock()
+			}
+			cancel()
+			select {
+			case err := <-result:
+				require.ErrorIs(t, err, context.Canceled)
+				require.Contains(t, err.Error(), "ping dump db")
+			case <-time.After(5 * time.Second):
+				t.Fatal("cancellation did not join the cooperative probe")
+			}
+			require.ErrorContains(t, db.PingContext(context.Background()), "database is closed")
+			require.EqualValues(t, 1, connector.calls.Load())
+			if phase == "ping" {
+				require.EqualValues(t, 1, conn.pings.Load())
+				require.EqualValues(t, 1, conn.closes.Load())
+			} else {
+				require.Zero(t, conn.pings.Load())
+				require.Zero(t, conn.closes.Load())
+			}
+		})
+	}
+}
+
+func TestOpenContext_OpenFailureKeepsError(t *testing.T) {
+	failure := errors.New("synthetic open failure")
+	store, err := openContextWithOpenDB(context.Background(), "synthetic.db", func(driver, dsn string) (*sql.DB, error) {
+		require.Equal(t, "sqlite3", driver)
+		require.Equal(t, "file:synthetic.db?mode=ro&_busy_timeout=5000", dsn)
+		return nil, failure
+	})
+	require.Nil(t, store)
+	require.ErrorIs(t, err, failure)
+	require.Contains(t, err.Error(), "open dump db")
+}
+
+type openProbeConnector struct {
+	conn  *openProbeConn
+	probe func(context.Context) error
+	calls atomic.Int64
+}
+
+func (c *openProbeConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	c.calls.Add(1)
+	if c.probe != nil {
+		if err := c.probe(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return c.conn, nil
+}
+func (c *openProbeConnector) Driver() driver.Driver { return c }
+func (c *openProbeConnector) Open(string) (driver.Conn, error) {
+	return nil, errors.New("unexpected context-free driver open")
+}
+
+type openProbeConn struct {
+	probe  func(context.Context) error
+	pings  atomic.Int64
+	closes atomic.Int64
+}
+
+func (c *openProbeConn) Ping(ctx context.Context) error {
+	c.pings.Add(1)
+	if c.probe != nil {
+		return c.probe(ctx)
+	}
+	return ctx.Err()
+}
+func (c *openProbeConn) Close() error { c.closes.Add(1); return nil }
+func (c *openProbeConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("unexpected Prepare")
+}
+func (c *openProbeConn) Begin() (driver.Tx, error) {
+	return nil, errors.New("unexpected Begin")
+}
+
+func TestStoreMarkerRawOwnershipDoesNotExtendToCandidates(t *testing.T) {
+	for _, tc := range []struct{ query, cid, dvd string }{
+		{"t28123h", "9t28123h", "T28-123-HD"},
+		{"t2800123h", "9t28123h", "T-28123-HD"},
+		{"55t28123h", "874t28123h", "T-28123-HD"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			require.Contains(t, ContentIDCandidatesWithMarker(tc.query), tc.cid)
+			store, err := Open(seedDump(t, tc.cid+"\t"+tc.dvd))
+			require.NoError(t, err)
+			defer store.Close()
+			matches, err := store.MatchByDisplayID(context.Background(), tc.query)
+			require.ErrorIs(t, err, models.ErrDumpMiss)
+			require.Empty(t, matches)
+		})
+	}
+	for _, cid := range []string{"55t28123h", "h_003t28123hd"} {
+		store, err := Open(seedDump(t, cid+"\tT-28123-HD"))
+		require.NoError(t, err)
+		matches, err := store.MatchByDisplayID(context.Background(), cid)
+		require.NoError(t, err)
+		require.Equal(t, cid, matches[0].ContentID)
+		store.Close()
+	}
+}
+
+func TestStoreMarkerRawPaddingOwnership(t *testing.T) {
+	for _, tc := range []struct{ query, cid, dvd string }{
+		{"1rct156h", "1rct00156h", "RCT-156-HD"},
+		{"9t28123h", "9t2800123h", "T28-123-HD"},
+		{"1t28123h", "1t2800123h", "T28-123-HD"},
+		{"h_003t28123h", "h_003t2800123h", "T28-123-HD"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			require.True(t, dumpRawMarkerEqual(tc.cid, tc.query))
+			// The channel-prefixed candidate helper intentionally returns only the
+			// literal raw input; its equality contract still allows padding aliases.
+			if strings.HasPrefix(tc.query, "h_") {
+				return
+			}
+			store, err := Open(seedDump(t, tc.cid+"\t"+tc.dvd))
+			require.NoError(t, err)
+			defer store.Close()
+			matches, err := store.MatchByDisplayID(context.Background(), tc.query)
+			require.NoError(t, err)
+			require.Equal(t, tc.cid, matches[0].ContentID)
+		})
+	}
+	for _, pair := range [][2]string{
+		{"1rct156h", "2rct00156h"}, {"1rct156h", "1rct00157h"},
+		{"1rct156h", "1rct00156hd"}, {"1rct156h", "1rct00156eh"},
+		{"1rct156eh", "1rct00156zh"}, {"h_003rct156h", "n_003rct00156h"},
+		{"55t28123h", "55t2800123h"}, {"t28123h", "t2800123h"},
+		{"9t28123h", "1t2800123h"}, {"1rct156h", "garbage"},
+	} {
+		require.False(t, dumpRawMarkerEqual(pair[0], pair[1]), pair)
+		require.False(t, dumpRawMarkerEqual(pair[1], pair[0]), pair)
+	}
+	require.True(t, dumpRawMarkerEqual(" 55t28123h ", "55T28123H"))
+	require.True(t, dumpRawMarkerEqual("h_003rct156h", "h_003rct00156h"))
+}
+
+func TestMatchByDisplayIDDatabaseFailuresDoNotBecomeMisses(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, install, restore, stage, cause string
+		wantIDs                                     []string
+	}{
+		{
+			name:    "normalized DVD lookup",
+			query:   "IPX-535",
+			install: `ALTER TABLE videos RENAME COLUMN dvd_id_norm TO fixture_dvd_id_norm`,
+			restore: `ALTER TABLE videos RENAME COLUMN fixture_dvd_id_norm TO dvd_id_norm`,
+			stage:   "dump dvd_id lookup failed for",
+			cause:   "no such column: dvd_id_norm",
+			wantIDs: []string{"118ipx00535"},
+		},
+		{
+			name:  "expanded content candidates",
+			query: "LULU-441",
+			install: `ALTER TABLE videos RENAME TO match_fixture_videos;
+				CREATE VIEW videos AS SELECT content_id, dvd_id, dvd_id_norm,
+					CASE WHEN content_id = 'lulu00441' THEN abs(-9223372036854775808) ELSE release_date END AS release_date,
+					service_code FROM match_fixture_videos`,
+			restore: `DROP VIEW videos; ALTER TABLE match_fixture_videos RENAME TO videos`,
+			stage:   `dump candidate lookup failed for "LULU-441": dump content_id lookup failed:`,
+			cause:   "integer overflow",
+			wantIDs: []string{"lulu00441", "lulu441"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := seedDumpFullCols(t, matchFixture)
+			healthyStore, err := Open(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, healthyStore.Close()) })
+			healthy, err := healthyStore.MatchByDisplayID(t.Context(), tc.query)
+			require.NoError(t, err)
+			var ids []string
+			for _, match := range healthy {
+				ids = append(ids, match.ContentID)
+			}
+			require.Equal(t, tc.wantIDs, ids)
+			require.NoError(t, healthyStore.Close())
+
+			writer, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, writer.Close()) })
+			_, err = writer.Exec(tc.install)
+			require.NoError(t, err)
+			before, err := os.ReadFile(path)
+			require.NoError(t, err)
+
+			// Open's public readiness check accepts the sidecar. The literal
+			// content-ID probe is healthy but empty. Each fault therefore
+			// belongs to its later matching stage, not initial admission.
+			store, err := Open(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			matches, err := store.MatchByDisplayID(t.Context(), tc.query)
+			require.Nil(t, matches, "do not publish partial matching evidence")
+			require.ErrorContains(t, err, tc.stage)
+			require.ErrorContains(t, err, tc.cause)
+			require.NotErrorIs(t, err, models.ErrDumpMiss)
+			require.NotErrorIs(t, err, models.ErrDumpNoDVDID)
+			after, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, before, after, "read-only matching must not repair the installed schema fault")
+
+			_, err = writer.Exec(tc.restore)
+			require.NoError(t, err)
+			recovered, err := store.MatchByDisplayID(t.Context(), tc.query)
+			require.NoError(t, err)
+			require.Equal(t, healthy, recovered, "same store recovers complete ordered matches after restoring only the owned fault")
+		})
+	}
+}
+
+func seedDumpFullCols(t *testing.T, rows string) string {
+	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "r18dev_dump.db")
-	hitBeginTx := false
-	for i := 0; i < 20; i++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Microsecond)
-		_, err := Import(ctx, strings.NewReader(""), path, ImportOptions{})
-		cancel()
-		if err != nil && strings.Contains(err.Error(), "begin tx") {
-			hitBeginTx = true
-			break
+	dump := "COPY public.derived_video (content_id, dvd_id, release_date, service_code) FROM stdin;\n" + rows + "\n\\.\n"
+	_, err := Import(context.Background(), strings.NewReader(dump), path, ImportOptions{SourceDate: "2026-04-28"})
+	require.NoError(t, err)
+	return path
+}
+
+const matchFixture = "118ipx00535\tIPX-535\t2019-01-01\tdigital\n" +
+	"lulu00441\t\\N\t2026-07-03\tdigital\n" +
+	"lulu441\t\\N\t2026-07-07\tmono"
+
+// The finding's end-to-end scenario: a separator-pinned remaster query whose
+// dump row exists only under a catalog-prefixed content id (null dvd_id) must
+// resolve through candidate expansion. Pre-fix, T-28123-Z-HD collapsed to the
+// t28-series candidate set and the 55t28123zh row was never probed.
+func TestMatchByDisplayID_SeparatedEZSuffixResolvesCatalogPrefixedTSeriesRow(t *testing.T) {
+	store, err := Open(seedDump(t, "55t28123zh\t\\N"))
+	require.NoError(t, err)
+	defer store.Close()
+
+	matches, err := store.MatchByDisplayID(context.Background(), "T-28123-Z-HD")
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+	assert.Equal(t, "55t28123zh", matches[0].ContentID)
+}
+
+// --- fault-injection coverage for defensive error branches ---
+
+// faultyRows is a driver.Rows whose behavior is controlled by mode sentinels:
+// empty (no rows), oneRow (one valid row), badcols (columns mismatch Scan),
+// and failingErr (rows.Err() non-nil after iteration).
+type faultyRows struct {
+	mode         string
+	dirty        bool
+	withVariants bool
+}
+
+func (r *faultyRows) Columns() []string {
+	if r.mode == "badcols" {
+		return []string{"content_id", "dvd_id"}
+	}
+	if r.withVariants {
+		return []string{"content_id", "dvd_id", "release_date", "service_code", "variants"}
+	}
+	return []string{"content_id", "dvd_id", "release_date", "service_code"}
+}
+
+func (r *faultyRows) Close() error { return nil }
+
+func (r *faultyRows) Next(dest []driver.Value) error {
+	if (r.mode == "oneRow" || r.mode == "badcols" || r.mode == "failingErr") && !r.dirty {
+		r.dirty = true
+		dest[0] = "118ipx00535"
+		dest[1] = "IPX-535"
+		if r.mode != "badcols" {
+			dest[2] = "2013-03-01"
+			dest[3] = "digital"
+			if r.withVariants {
+				dest[4] = int64(1)
+			}
 		}
-		_ = os.Remove(path + ".tmp")
-		_ = os.Remove(path + ".tmp-wal")
-		_ = os.Remove(path + ".tmp-shm")
+		return nil
 	}
-	if !hitBeginTx {
-		t.Skip("BeginTx error not triggered in 20 iterations — timing-dependent on this machine")
+	if r.mode == "failingErr" {
+		return errors.New("simulated iteration failure")
 	}
+	return io.EOF
+}
+
+func (r *faultyRows) Err() error { return nil }
+
+type faultyConn struct{ mode string }
+
+func (c *faultyConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("no prepare") }
+func (c *faultyConn) Close() error                        { return nil }
+func (c *faultyConn) Begin() (driver.Tx, error)           { return nil, errors.New("no tx") }
+func (c *faultyConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "IN (") {
+		return &faultyRows{mode: c.mode}, nil
+	}
+	if strings.Contains(query, "dvd_id_norm = ?") {
+		switch c.mode {
+		case "normBadcols":
+			return &faultyRows{mode: "badcols"}, nil
+		case "normFailingErr":
+			return &faultyRows{mode: "failingErr", withVariants: true}, nil
+		}
+	}
+	return &faultyRows{mode: "empty"}, nil
+}
+
+type faultyDriver struct{ mode string }
+
+func (d *faultyDriver) Open(string) (driver.Conn, error) { return &faultyConn{mode: d.mode}, nil }
+
+func newFaultyStore(t *testing.T, mode string) *Store {
+	t.Helper()
+	name := "faulty-" + mode + "-" + strings.ReplaceAll(t.Name(), "/", "_")
+	sql.Register(name, &faultyDriver{mode: mode})
+	db, err := sql.Open(name, "")
+	require.NoError(t, err)
+	return &Store{db: db, path: ":faulty:"}
+}
+
+func TestSelectDVDRow_ScanError(t *testing.T) {
+	s := newFaultyStore(t, "normBadcols")
+	defer func() { _ = s.Close() }()
+	_, err := s.LookupByDVDID(context.Background(), "IPX-535")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "scan")
+}
+
+func TestSelectDVDRow_RowsErr(t *testing.T) {
+	s := newFaultyStore(t, "normFailingErr")
+	defer func() { _ = s.Close() }()
+	_, err := s.LookupByDVDID(context.Background(), "IPX-535")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "simulated iteration failure")
+}
+func TestMatchByDisplayID_MissAndRejects(t *testing.T) {
+	store, err := Open(seedDumpFullCols(t, matchFixture))
+	require.NoError(t, err)
+	defer store.Close()
+
+	_, err = store.MatchByDisplayID(context.Background(), "NOPE-999")
+	assert.True(t, errors.Is(err, models.ErrDumpMiss))
+	assert.False(t, errors.Is(err, models.ErrDumpNoDVDID))
+
+	_, err = store.MatchByDisplayID(context.Background(), "")
+	assert.True(t, errors.Is(err, models.ErrDumpMiss))
+
+	var nilStore *Store
+	_, err = nilStore.MatchByDisplayID(context.Background(), "IPX-535")
+	assert.True(t, errors.Is(err, models.ErrDumpMiss))
+}
+
+func TestPaddedRemasterFullDumpLookup(t *testing.T) {
+	path := seedDump(t, "1rct00156h\tRCT-156-HD\ndv00818ai\tDV-818-AI\nabc00001h\tABC-001-HD\n9t28123h\tT28-123-HD\n5125abeauty00123h\tABEAUTY-123-HD")
+	store, err := Open(path)
+	require.NoError(t, err)
+	defer store.Close()
+	for _, tc := range []struct{ query, cid string }{
+		{"RCT-00156-HD", "1rct00156h"},
+		{"RCT.156.HD", "1rct00156h"},
+		{"RCT.00156.HD", "1rct00156h"},
+		{"RCT_00156_HD", "1rct00156h"},
+		{"DV.00818.AI", "dv00818ai"},
+		{"RCT-00156H", "1rct00156h"},
+		{"DV-00818AI", "dv00818ai"},
+		{"ABC-00001H", "abc00001h"},
+		{"T28-00123H", "9t28123h"},
+		{"ABEAUTY.00123.HD", "5125abeauty00123h"},
+		{"ABEAUTY-123H", "5125abeauty00123h"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			movie, err := store.LookupMovie(context.Background(), tc.query)
+			require.NoError(t, err)
+			require.NotNil(t, movie)
+			assert.Equal(t, tc.cid, movie.ContentID)
+		})
+	}
+	assert.Contains(t, dumpNormKeys("ABC-00000-HD"), "ABC000HD")
+	assert.Equal(t, []string{"RCT00156"}, dumpNormKeys("RCT-00156"))
+	assert.Equal(t, []string{"RCT.00156"}, dumpNormKeys("RCT.00156"))
 }

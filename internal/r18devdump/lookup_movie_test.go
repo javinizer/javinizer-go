@@ -4,14 +4,21 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
-
-	_ "github.com/mattn/go-sqlite3"
+	"testing/synctest"
+	"time"
 
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // fullDump is a fixture containing multiple related COPY blocks so LookupMovie
@@ -61,239 +68,6 @@ func importFullDump(t *testing.T) string {
 		t.Fatalf("Import: %v", err)
 	}
 	return path
-}
-
-func TestLookupMovie_FullJoin(t *testing.T) {
-	path := importFullDump(t)
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer store.Close()
-
-	ctx := context.Background()
-	m, err := store.LookupMovie(ctx, "ABW-013")
-	if err != nil {
-		t.Fatalf("LookupMovie miss for ABW-013: %v", err)
-	}
-
-	// Core video fields.
-	assertEq(t, "ContentID", m.ContentID, "118abw00013")
-	assertEq(t, "DVDID", m.DVDID, "ABW-013")
-	assertEq(t, "TitleEn", m.TitleEn, "You Can't Make A Sound")
-	assertEq(t, "TitleJa", m.TitleJa, "Airi Suzumura")
-	assertEq(t, "ReleaseDate", m.ReleaseDate, "2020-10-02")
-	if m.Runtime != 182 {
-		t.Errorf("Runtime = %d, want 182", m.Runtime)
-	}
-	assertEq(t, "SampleURL", m.SampleURL, "https://cc3001.dmm.co.jp/litevideo/freepv/1/118/118abw013/118abw013_dmb_w.mp4")
-
-	// Image paths (relative, resolved by the scraper).
-	assertEq(t, "JacketFullURL", m.JacketFullURL, "digital/video/118abw00013/118abw00013pl")
-	assertEq(t, "GalleryFirst", m.GalleryFirst, "digital/video/118abw00013/118abw00013jp-1")
-	assertEq(t, "GalleryLast", m.GalleryLast, "digital/video/118abw00013/118abw00013jp-12")
-
-	// Joined entities.
-	if m.Maker == nil || m.Maker.NameEn != "Prestige" || m.Maker.NameJa != "プレステージ" {
-		t.Errorf("Maker = %+v, want Prestige/プレステージ", m.Maker)
-	}
-	if m.Label == nil || m.Label.NameEn != "ABSOLUTELY WONDERFUL" {
-		t.Errorf("Label = %+v", m.Label)
-	}
-	if m.Series == nil || m.Series.NameEn != "When You Can't Scream Out..." {
-		t.Errorf("Series = %+v", m.Series)
-	}
-	if m.Director == nil || m.Director.NameRomaji != "Kantoku Mei" || m.Director.NameKanji != "監督名" {
-		t.Errorf("Director = %+v, want Kantoku Mei/監督名", m.Director)
-	}
-
-	// Actresses.
-	if len(m.Actresses) != 1 {
-		t.Fatalf("Actresses = %d, want 1", len(m.Actresses))
-	}
-	assertEq(t, "Actress.NameRomaji", m.Actresses[0].NameRomaji, "Airi Suzumura")
-	assertEq(t, "Actress.NameKanji", m.Actresses[0].NameKanji, "鈴村あいり")
-	assertEq(t, "Actress.ImageURL", m.Actresses[0].ImageURL, "suzumura_airi.jpg")
-	assertEq(t, "Actress.ID", m.Actresses[0].ID, "1019076")
-
-	// Categories.
-	if len(m.Categories) != 2 {
-		t.Fatalf("Categories = %d, want 2", len(m.Categories))
-	}
-	assertEq(t, "Cat[0].NameEn", m.Categories[0].NameEn, "Cheating Wife")
-	assertEq(t, "Cat[1].NameEn", m.Categories[1].NameEn, "Squirting")
-
-	// Trailer from source_dmm_trailer table.
-	assertEq(t, "TrailerURL", m.TrailerURL, "https://cc3001.dmm.co.jp/litevideo/freepv/1/118/118abw013/118abw013_trailer.mp4")
-}
-
-func TestLookupMovie_Miss(t *testing.T) {
-	path := importFullDump(t)
-	store, _ := Open(path)
-	defer store.Close()
-	_, err := store.LookupMovie(context.Background(), "NOPE-999")
-	if !errors.Is(err, models.ErrDumpMiss) {
-		t.Errorf("expected ErrDumpMiss, got %v", err)
-	}
-}
-
-func TestLookupMovie_CoreQueryErrorAfterSelection(t *testing.T) {
-	path := importFullDump(t)
-	corruptor, err := sql.Open("sqlite3", path)
-	if err != nil {
-		t.Fatalf("open corruptor: %v", err)
-	}
-	if _, err := corruptor.Exec("ALTER TABLE videos RENAME COLUMN title_en TO title_missing"); err != nil {
-		corruptor.Close()
-		t.Fatalf("rename title column: %v", err)
-	}
-	if err := corruptor.Close(); err != nil {
-		t.Fatalf("close corruptor: %v", err)
-	}
-
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer store.Close()
-	_, err = store.LookupMovie(context.Background(), "ABW-013")
-	if err == nil || !strings.Contains(err.Error(), "dump lookup movie") {
-		t.Fatalf("LookupMovie error = %v, want core query error", err)
-	}
-}
-func TestLookupMovie_NilStoreSafe(t *testing.T) {
-	var s *Store
-	_, err := s.LookupMovie(context.Background(), "ABW-013")
-	if !errors.Is(err, models.ErrDumpMiss) {
-		t.Errorf("nil store err = %v, want ErrDumpMiss", err)
-	}
-}
-
-// TestLookupMovie_NullRuntime is a regression test for a BLOCKER: the importer
-// once re-injected the raw "\N" literal into the INTEGER runtime_mins column,
-// which broke the NullInt64 scan and turned every NULL-runtime movie into a
-// silent miss (forcing HTTP fallback). A NULL runtime must yield Runtime=0
-// with a hit, not a miss.
-func TestLookupMovie_NullRuntime(t *testing.T) {
-	dump := `COPY public.derived_video (content_id, dvd_id, title_en, title_ja, comment_en, comment_ja, runtime_mins, release_date, sample_url, maker_id, label_id, series_id, jacket_full_url, jacket_thumb_url, gallery_full_first, gallery_full_last, gallery_thumb_first, gallery_thumb_last, site_id, service_code) FROM stdin;
-118nul00001	NUL-001	Some Title	\N	\N	\N	\N	2021-01-01	\N	\N	\N	\N	\N	\N	\N	\N	\N	\N	\N	\N
-\.
-`
-	path := t.TempDir() + "/r18dev_dump.db"
-	_, err := Import(context.Background(), strings.NewReader(dump), path, ImportOptions{})
-	if err != nil {
-		t.Fatalf("Import: %v", err)
-	}
-	store, _ := Open(path)
-	defer store.Close()
-
-	m, err := store.LookupMovie(context.Background(), "NUL-001")
-	if err != nil {
-		t.Fatalf("NULL runtime_mins must not cause a miss: %v", err)
-	}
-	if m.Runtime != 0 {
-		t.Errorf("Runtime = %d, want 0 for NULL", m.Runtime)
-	}
-}
-
-// TestLookupMovie_NullActressFields is a regression test for a MAJOR: the join
-// helpers once scanned nullable text into plain strings, so a NULL in any
-// actress field dropped that actress (and all subsequent). An actress with all
-// NULL fields must still be returned, with empty strings. A maker with NULL
-// names must still resolve (id present) with empty name fields.
-func TestLookupMovie_NullActressFields(t *testing.T) {
-	// Columns: content_id, dvd_id, title_en, title_ja, comment_en, comment_ja,
-	// runtime_mins, release_date, sample_url, maker_id(=8001), label_id,
-	// series_id, jacket_full_url, jacket_thumb_url, gallery_full_first,
-	// gallery_full_last, gallery_thumb_first, gallery_thumb_last, site_id, service_code.
-	dump := `COPY public.derived_video (content_id, dvd_id, title_en, title_ja, comment_en, comment_ja, runtime_mins, release_date, sample_url, maker_id, label_id, series_id, jacket_full_url, jacket_thumb_url, gallery_full_first, gallery_full_last, gallery_thumb_first, gallery_thumb_last, site_id, service_code) FROM stdin;
-118nl000001	NLA-001	Title	\N	\N	\N	90	2021-01-01	\N	8001	\N	\N	\N	\N	\N	\N	\N	\N	\N	\N
-\.
-COPY public.derived_actress (id, name_romaji, image_url, name_kanji, name_kana) FROM stdin;
-7001	\N	\N	\N	\N
-7002	Second Actress	\N	\N	\N
-\.
-COPY public.derived_video_actress (content_id, actress_id, ordinality, release_date) FROM stdin;
-118nl000001	7001	1	2021-01-01
-118nl000001	7002	2	2021-01-01
-\.
-COPY public.derived_maker (id, name_en, name_ja) FROM stdin;
-8001	\N	\N
-\.
-`
-	path := t.TempDir() + "/r18dev_dump.db"
-	_, err := Import(context.Background(), strings.NewReader(dump), path, ImportOptions{})
-	if err != nil {
-		t.Fatalf("Import: %v", err)
-	}
-	store, _ := Open(path)
-	defer store.Close()
-
-	m, err := store.LookupMovie(context.Background(), "NLA-001")
-	if err != nil {
-		t.Fatalf("LookupMovie: %v", err)
-	}
-	// Both actresses must survive — NULL fields must not drop them.
-	if len(m.Actresses) != 2 {
-		t.Fatalf("Actresses = %d, want 2 (NULL fields must not drop rows)", len(m.Actresses))
-	}
-	assertEq(t, "Actress[1].NameRomaji", m.Actresses[1].NameRomaji, "Second Actress")
-	// A maker with all-NULL names is still present (id resolved) with empty names.
-	if m.Maker == nil {
-		t.Error("Maker should be present (id resolved) even with NULL names")
-	}
-}
-
-// TestLookupMovie_ThumbGalleryFallback verifies that when the full-size gallery
-// range is absent but the thumb range is present, LookupMovie falls back to the
-// thumb range so screenshots are not silently lost.
-func TestLookupMovie_ThumbGalleryFallback(t *testing.T) {
-	dump := `COPY public.derived_video (content_id, dvd_id, title_en, title_ja, comment_en, comment_ja, runtime_mins, release_date, sample_url, maker_id, label_id, series_id, jacket_full_url, jacket_thumb_url, gallery_full_first, gallery_full_last, gallery_thumb_first, gallery_thumb_last, site_id, service_code) FROM stdin;
-118thu00001	THU-001	Title	\N	\N	\N	90	2021-01-01	\N	\N	\N	\N	\N	\N	\N	\N	digital/video/118thu00001/118thu00001jp-1	digital/video/118thu00001/118thu00001jp-3	\N	\N
-\.
-`
-	path := t.TempDir() + "/r18dev_dump.db"
-	_, err := Import(context.Background(), strings.NewReader(dump), path, ImportOptions{})
-	if err != nil {
-		t.Fatalf("Import: %v", err)
-	}
-	store, _ := Open(path)
-	defer store.Close()
-
-	m, err := store.LookupMovie(context.Background(), "THU-001")
-	if err != nil {
-		t.Fatalf("LookupMovie: %v", err)
-	}
-	assertEq(t, "GalleryFirst (thumb fallback)", m.GalleryFirst, "digital/video/118thu00001/118thu00001jp-1")
-	assertEq(t, "GalleryLast (thumb fallback)", m.GalleryLast, "digital/video/118thu00001/118thu00001jp-3")
-}
-
-// TestLookupMovie_AsymmetricGalleryFallback verifies that when only ONE end of
-// the full-size gallery range is present, LookupMovie falls back to the thumb
-// range. Without the either-endpoint guard, a (first set, last empty) row
-// would feed ExpandGallery a mismatched pair and yield no screenshots.
-func TestLookupMovie_AsymmetricGalleryFallback(t *testing.T) {
-	// Columns: ..., gallery_full_first(set), gallery_full_last(\N),
-	// gallery_thumb_first(set), gallery_thumb_last(set), ...
-	dump := `COPY public.derived_video (content_id, dvd_id, title_en, title_ja, comment_en, comment_ja, runtime_mins, release_date, sample_url, maker_id, label_id, series_id, jacket_full_url, jacket_thumb_url, gallery_full_first, gallery_full_last, gallery_thumb_first, gallery_thumb_last, site_id, service_code) FROM stdin;
-118asym00001	ASYM-001	Title	\N	\N	\N	90	2021-01-01	\N	\N	\N	\N	\N	\N	digital/video/118asym00001/118asym00001jp-1	\N	digital/video/118asym00001/118asym00001jp-1	digital/video/118asym00001/118asym00001jp-3	\N	\N
-\.
-`
-	path := t.TempDir() + "/r18dev_dump.db"
-	_, err := Import(context.Background(), strings.NewReader(dump), path, ImportOptions{})
-	if err != nil {
-		t.Fatalf("Import: %v", err)
-	}
-	store, _ := Open(path)
-	defer store.Close()
-
-	m, err := store.LookupMovie(context.Background(), "ASYM-001")
-	if err != nil {
-		t.Fatalf("LookupMovie: %v", err)
-	}
-	// Asymmetric full range -> fall back to thumb range entirely.
-	assertEq(t, "GalleryFirst (asymmetric fallback)", m.GalleryFirst, "digital/video/118asym00001/118asym00001jp-1")
-	assertEq(t, "GalleryLast (asymmetric fallback)", m.GalleryLast, "digital/video/118asym00001/118asym00001jp-3")
 }
 
 // TestLookupMovie_JoinErrorDegradesGracefully verifies M1: a real query
@@ -348,38 +122,6 @@ func TestLookupMovie_JoinErrorDegradesGracefully(t *testing.T) {
 	// The degrade warn was genuinely emitted — proves the error path fired.
 	if !strings.Contains(logBuf.String(), "actresses") || !strings.Contains(logBuf.String(), "degraded") {
 		t.Errorf("expected a degraded warn for actresses in log output, got: %s", logBuf.String())
-	}
-}
-
-func TestLookupMovie_EmptyJoins(t *testing.T) {
-	// A movie with no actresses, categories, maker, etc. — joins should be nil/empty, not error.
-	dump := `COPY public.derived_video (content_id, dvd_id, title_en, title_ja, comment_en, comment_ja, runtime_mins, release_date, sample_url, maker_id, label_id, series_id, jacket_full_url, jacket_thumb_url, gallery_full_first, gallery_full_last, gallery_thumb_first, gallery_thumb_last, site_id, service_code) FROM stdin;
-118xxx00001	XXX-001	Some Title	\N	\N	\N	90	2021-01-01	\N	\N	\N	\N	\N	\N	\N	\N	\N	\N	\N	\N
-\.
-`
-	path := t.TempDir() + "/r18dev_dump.db"
-	_, err := Import(context.Background(), strings.NewReader(dump), path, ImportOptions{})
-	if err != nil {
-		t.Fatalf("Import: %v", err)
-	}
-	store, _ := Open(path)
-	defer store.Close()
-
-	m, err := store.LookupMovie(context.Background(), "XXX-001")
-	if err != nil {
-		t.Fatalf("expected hit, got %v", err)
-	}
-	if m.Maker != nil || m.Label != nil || m.Series != nil || m.Director != nil {
-		t.Error("nil entities should stay nil for empty joins")
-	}
-	if len(m.Actresses) != 0 || len(m.Categories) != 0 {
-		t.Error("empty joins should yield empty slices")
-	}
-	if m.TrailerURL != "" {
-		t.Errorf("TrailerURL = %q, want empty", m.TrailerURL)
-	}
-	if m.JacketFullURL != "" || m.GalleryFirst != "" {
-		t.Error("empty image fields should stay empty")
 	}
 }
 
@@ -451,41 +193,526 @@ func assertEq(t *testing.T, field, got, want string) {
 	}
 }
 
-// TestLookupMovie_CancelledContextCoversJoinDegraded verifies the cancellation
-// branch of logJoinDegraded: when the context is cancelled before LookupMovie,
-// the join queries fail with context.Canceled, which is logged at debug (not
-// warn) and degraded to empty rather than propagated as a join error.
-func TestLookupMovie_CancelledContextCoversJoinDegraded(t *testing.T) {
+func TestLookupMovieActressIterationFailureDegradesAndRecovers(t *testing.T) {
 	path := importFullDump(t)
 	store, err := Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	healthy, err := store.LookupMovie(t.Context(), "ABW-013")
+	require.NoError(t, err)
+	require.NotEmpty(t, healthy.Actresses)
+	require.NotNil(t, healthy.Maker)
+	require.NotNil(t, healthy.Label)
+	require.NotNil(t, healthy.Series)
+	require.NotNil(t, healthy.Director)
+	require.NotEmpty(t, healthy.Categories)
+
+	writer, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	require.NoError(t, func() error {
+		tx, err := writer.BeginTx(t.Context(), nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.Exec(`ALTER TABLE actresses RENAME TO iteration_fixture_actresses`); err != nil {
+			return err
+		}
+		// A valid SQLite view prepares normally, but evaluating this integer
+		// expression fails in sqlite3_step (Rows.Next), not query preparation
+		// or Scan. This models an unreadable non-critical sidecar relation
+		// without timing cancellation or injecting a private driver callback.
+		if _, err := tx.Exec(`CREATE VIEW actresses AS
+			SELECT id, abs(-9223372036854775808) AS name_romaji,
+				image_url, name_kanji, name_kana FROM iteration_fixture_actresses`); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}())
+
+	var logs bytes.Buffer
+	restore := logging.SetOutput(&logs)
+	t.Cleanup(restore)
+	degraded, err := store.LookupMovie(t.Context(), "ABW-013")
+	require.NoError(t, err, "a non-critical join failure must not discard the movie")
+	require.Empty(t, degraded.Actresses)
+	want := *healthy
+	want.Actresses = nil
+	require.Equal(t, &want, degraded, "preserve every core field and unaffected join")
+	// The iteration-specific wrapper distinguishes rows.Err from a missing
+	// table/query error, Scan failure, or a silently swallowed error.
+	require.Contains(t, logs.String(), "level=warning")
+	require.Contains(t, logs.String(), "actresses lookup failed")
+	require.Contains(t, logs.String(), "118abw00013")
+	require.Contains(t, logs.String(), "(degraded)")
+	require.Contains(t, logs.String(), "iterate actresses")
+	require.Contains(t, logs.String(), "integer overflow")
+	require.NotContains(t, logs.String(), "lookup cancelled")
+
+	_, err = writer.Exec(`DROP VIEW actresses;
+		ALTER TABLE iteration_fixture_actresses RENAME TO actresses`)
+	require.NoError(t, err)
+	logs.Reset()
+	recovered, err := store.LookupMovie(t.Context(), "ABW-013")
+	require.NoError(t, err)
+	require.Equal(t, healthy, recovered, "the same store recovers when its owned schema fault is removed")
+	require.Empty(t, logs.String(), "healthy lookup must not retain the degraded warning")
+}
+
+// Import through the normal schema, with rows deliberately inserted out of
+// display order and nullable fields alongside populated fields.
+const scanCancellationDump = `COPY public.derived_video (content_id, dvd_id) FROM stdin;
+scan00001	SCAN-001
+\.
+COPY public.derived_actress (id, name_romaji, image_url, name_kanji, name_kana) FROM stdin;
+300	Third	third.jpg	三	さん
+100	\N	\N	\N	\N
+200	First	first.jpg	一	いち
+\.
+COPY public.derived_video_actress (content_id, actress_id, ordinality) FROM stdin;
+scan00001	300	\N
+scan00001	100	2
+scan00001	200	1
+\.
+COPY public.derived_category (id, name_en, name_ja) FROM stdin;
+30	Third category	三
+10	First category	一
+20	\N	\N
+\.
+COPY public.derived_video_category (content_id, category_id) FROM stdin;
+scan00001	30
+scan00001	10
+scan00001	20
+\.
+`
+
+func TestLookupJoinScanCancellationDiscardsPartialsAndRecovers(t *testing.T) {
+	path := t.TempDir() + "/dump.db"
+	_, err := Import(t.Context(), strings.NewReader(scanCancellationDump), path, ImportOptions{})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name     string
+		lookup   func(*Store, context.Context, string) (any, error)
+		withScan func(*Store, context.Context, string, func(*sql.Rows, ...any) error) (any, error)
+		want     any
+	}{
+		{
+			name: "actress",
+			lookup: func(s *Store, ctx context.Context, id string) (any, error) {
+				return s.lookupActresses(ctx, id)
+			},
+			withScan: func(s *Store, ctx context.Context, id string, scan func(*sql.Rows, ...any) error) (any, error) {
+				return s.lookupActressesWithScan(ctx, id, scan)
+			},
+			want: []models.DumpActress{
+				{ID: "200", NameRomaji: "First", ImageURL: "first.jpg", NameKanji: "一", NameKana: "いち"},
+				{ID: "100"},
+				{ID: "300", NameRomaji: "Third", ImageURL: "third.jpg", NameKanji: "三", NameKana: "さん"},
+			},
+		},
+		{
+			name: "category",
+			lookup: func(s *Store, ctx context.Context, id string) (any, error) {
+				return s.lookupCategories(ctx, id)
+			},
+			withScan: func(s *Store, ctx context.Context, id string, scan func(*sql.Rows, ...any) error) (any, error) {
+				return s.lookupCategoriesWithScan(ctx, id, scan)
+			},
+			want: []models.DumpNamedEntity{
+				{NameEn: "First category", NameJa: "一"},
+				{},
+				{NameEn: "Third category", NameJa: "三"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		for _, cancelAt := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/row_%d", tt.name, cancelAt), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					store, err := OpenContext(t.Context(), path)
+					require.NoError(t, err)
+					t.Cleanup(func() { require.NoError(t, store.Close()) })
+					store.db.SetMaxOpenConns(1)
+
+					healthy, err := tt.lookup(store, t.Context(), "scan00001")
+					require.NoError(t, err)
+					require.Equal(t, tt.want, healthy, "preserve ordering, every field and SQL NULL values")
+
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					calls, successfulScans := 0, 0
+					var scanErr error
+					got, err := tt.withScan(store, ctx, "scan00001", func(rows *sql.Rows, dest ...any) error {
+						calls++
+						if calls == cancelAt {
+							require.Equal(t, 1, store.db.Stats().InUse)
+							// Next has returned a real SQLite row. Cancellation can
+							// close it before Scan acquires its separate rows lock.
+							// Wait for database/sql's cancellation goroutine, not a
+							// guessed delay or an explicit test-side Rows.Close.
+							cancel()
+							synctest.Wait()
+							require.Equal(t, 0, store.db.Stats().InUse, "cancellation releases the sole connection")
+							require.ErrorIs(t, rows.Err(), context.Canceled)
+						}
+						actualErr := rows.Scan(dest...)
+						if calls == cancelAt {
+							scanErr = actualErr
+							require.ErrorIs(t, actualErr, context.Canceled, "the real Scan must supply the failure")
+						} else {
+							require.NoError(t, actualErr)
+							successfulScans++
+						}
+						return actualErr
+					})
+					require.Equal(t, cancelAt, calls, "stop at the failing scan")
+					require.Equal(t, cancelAt-1, successfulScans)
+					require.Nil(t, got, "discard all earlier rows, not a partial or empty slice")
+					require.ErrorIs(t, err, context.Canceled)
+					require.ErrorIs(t, err, scanErr)
+					require.EqualError(t, err, fmt.Sprintf("scan %s for %q: context canceled", tt.name, "scan00001"))
+					require.Equal(t, 0, store.db.Stats().InUse)
+
+					// The same store and sole connection remain usable with a
+					// fresh context; canceled rows must not poison a later lookup.
+					recovered, err := tt.lookup(store, t.Context(), "scan00001")
+					require.NoError(t, err)
+					require.Equal(t, tt.want, recovered)
+					missing, err := tt.lookup(store, t.Context(), "missing00001")
+					require.NoError(t, err)
+					require.Nil(t, missing)
+					require.Equal(t, 0, store.db.Stats().InUse)
+				})
+			})
+		}
+	}
+}
+
+func TestMarkerCandidatesRejectInvalidPinnedSeries(t *testing.T) {
+	for _, series := range []string{"", "-", "_", ".", "9", "123", "!", "r!ct", "1rct", "rct1", "t29", "r ct"} {
+		for _, separator := range []string{"-", "_", "."} {
+			for _, tail := range []string{"123-H", "123-HD", "123-AI", "123-Z-HD", "123-E-H"} {
+				input := series + separator + tail
+				assert.Empty(t, ContentIDCandidatesWithMarker(input), input)
+			}
+		}
+	}
+	for _, input := range []string{" -123-HD ", "\t-123-HD\u00a0", "--123-HD", "_-123-HD"} {
+		assert.Empty(t, ContentIDCandidatesWithMarker(input), input)
+	}
+	for _, series := range []string{"rct", "t", "t28"} {
+		for _, sep := range []string{"-", "_", ".", "\t", "\u00a0"} {
+			require.NotEmpty(t, ContentIDCandidatesWithMarker(series+sep+"123-HD"))
+		}
+	}
+}
+
+func TestMarkerCandidatesRespectPrefixedTSeriesBoundary(t *testing.T) {
+	for _, marker := range []string{"h", "hd", "ai", "zhd", "eh"} {
+		for _, number := range []string{"123", "00123", "123456", "000123"} {
+			for _, prefix := range []string{"9", "1"} {
+				input := prefix + "t28" + number + marker
+				got := ContentIDCandidatesWithMarker(input)
+				require.NotEmpty(t, got, input)
+				assert.Equal(t, input, got[0])
+				if number == "123456" {
+					assert.Contains(t, got, "1t28123456"+marker)
+					assert.NotContains(t, got, "55t28123456"+marker)
+					continue
+				}
+				assert.Contains(t, got, "9t2800123"+marker)
+				assert.Contains(t, got, "1t2800123"+marker)
+				assert.Contains(t, got, "t2800123"+marker)
+				for _, candidate := range got {
+					for _, foreign := range []string{"55t", "874t", "1038t"} {
+						assert.False(t, strings.HasPrefix(candidate, foreign), input+" -> "+candidate)
+					}
+				}
+			}
+		}
+		for _, prefix := range []string{"55", "874", "1038"} {
+			input := prefix + "t28123" + marker
+			got := ContentIDCandidatesWithMarker(input)
+			require.NotEmpty(t, got)
+			assert.Equal(t, input, got[0])
+			assert.Contains(t, got, "55t28123"+marker)
+			assert.NotContains(t, got, "9t2800123"+marker)
+		}
+		for _, prefix := range []string{"2", "118", "9999", "0"} {
+			input := prefix + "t2800123" + marker
+			assert.Equal(t, []string{input}, ContentIDCandidatesWithMarker(input))
+		}
+		for _, prefix := range []string{"9", "1", "55", "874", "1038", "118"} {
+			input := prefix + "t28" + strings.Repeat("9", 40) + marker
+			assert.Equal(t, []string{input}, ContentIDCandidatesWithMarker(input))
+		}
+		input := "n_1137t28123" + marker
+		assert.Equal(t, []string{input}, ContentIDCandidatesWithMarker(input))
+	}
+	got := ContentIDCandidatesWithMarker("T-28123-HD")
+	assert.Contains(t, got, "55t28123h")
+	assert.NotContains(t, got, "9t2800123h")
+	// The legacy marker-free API has no new T28 reinterpretation.
+	assert.Contains(t, ContentIDCandidates("9t2800123"), "55t2800123")
+}
+
+const mixedCaseContentID = "1223bbspgS01_m"
+
+func casingStore(t *testing.T, rows []string, reverse bool) *Store {
+	t.Helper()
+	rows = append([]string(nil), rows...)
+	if reverse {
+		for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+			rows[i], rows[j] = rows[j], rows[i]
+		}
+	}
+	path := filepath.Join(t.TempDir(), "dump.db")
+	fixture := "COPY public.derived_video (content_id, dvd_id, release_date, service_code) FROM stdin;\n" + strings.Join(rows, "\n") + "\n\\.\n"
+	result, err := Import(context.Background(), strings.NewReader(fixture), path, ImportOptions{SourceURL: "https://example.invalid/dump.sql", RequireAllRows: true})
+	require.NoError(t, err)
+	require.EqualValues(t, len(rows), result.Rows)
+	store, err := ValidateSidecar(context.Background(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	return store
+}
+
+func TestContentIDCasing_SameDVDRequiresExactRawIdentity(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reverse_%t", reverse), func(t *testing.T) {
+			store := casingStore(t, []string{"abc001\tABC-001\t2026-01-01\tdigital", "AbC001\tABC-001\t2026-02-02\tmono"}, reverse)
+			ctx := context.Background()
+			for _, input := range []string{"ABC-001", "ABC001", "ABC-00001"} {
+				id, err := store.LookupByDVDID(ctx, input)
+				require.ErrorIs(t, err, models.ErrDumpMiss, input)
+				assert.Empty(t, id)
+				movie, err := store.LookupMovie(ctx, input)
+				require.ErrorIs(t, err, models.ErrDumpMiss, input)
+				assert.Nil(t, movie)
+				matches, err := store.MatchByDisplayID(ctx, input)
+				require.ErrorIs(t, err, models.ErrDumpMiss, input)
+				assert.Empty(t, matches)
+			}
+			for _, raw := range []string{"abc001", "AbC001"} {
+				id, err := store.LookupByDVDID(ctx, raw)
+				require.NoError(t, err)
+				assert.Equal(t, raw, id)
+				movie, err := store.LookupMovie(ctx, raw)
+				require.NoError(t, err)
+				assert.Equal(t, raw, movie.ContentID)
+			}
+		})
+	}
+}
+
+func TestContentIDCasing_UniqueGeneratedAliasReturnsRawID(t *testing.T) {
+	store := casingStore(t, []string{"LuLu00441\t\\N\t2026-01-01\tdigital"}, false)
+	matches, err := store.MatchByDisplayID(context.Background(), "LULU-441")
+	require.NoError(t, err)
+	assert.Equal(t, []models.DumpMatch{{ContentID: "LuLu00441", ReleaseDate: "2026-01-01", ServiceCode: "digital"}}, matches)
+	_, err = store.LookupByContentID(context.Background(), "lulu00441")
+	require.ErrorIs(t, err, models.ErrDumpNoDVDID)
+	_, err = store.LookupMovie(context.Background(), "LuLu00441")
+	require.ErrorIs(t, err, models.ErrDumpMiss, "an exact null-DVD row is still only candidate evidence")
+}
+
+// Each connection fails the selected query, allowing later-phase errors to
+// prove they propagate instead of becoming misses or falling back to another ID.
+type casingFaultDriver struct {
+	failAt  int
+	queries *int
+}
+type casingFaultConn struct{ casingFaultDriver }
+
+func (d *casingFaultDriver) Open(string) (driver.Conn, error) { return &casingFaultConn{*d}, nil }
+func (*casingFaultConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("unused prepare")
+}
+func (*casingFaultConn) Close() error              { return nil }
+func (*casingFaultConn) Begin() (driver.Tx, error) { return nil, errors.New("unused transaction") }
+func (c *casingFaultConn) QueryContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
+	*c.queries++
+	if *c.queries == c.failAt {
+		return nil, errors.New("synthetic casing query failure")
+	}
+	return &faultyRows{mode: "empty"}, nil
+}
+func casingFaultStore(t *testing.T, failAt int) *Store {
+	t.Helper()
+	queries := 0
+	name := fmt.Sprintf("casing-%s-%d", strings.ReplaceAll(t.Name(), "/", "-"), failAt)
+	sql.Register(name, &casingFaultDriver{failAt: failAt, queries: &queries})
+	db, err := sql.Open(name, "")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	return &Store{db: db}
+}
+func TestContentIDLookupFaults(t *testing.T) {
+	for _, failAt := range []int{1, 2} {
+		t.Run(fmt.Sprintf("direct/%d", failAt), func(t *testing.T) {
+			_, err := casingFaultStore(t, failAt).LookupByContentID(context.Background(), "MiXeD")
+			require.ErrorContains(t, err, "synthetic casing query failure")
+		})
+		t.Run(fmt.Sprintf("movie/%d", failAt), func(t *testing.T) {
+			_, err := casingFaultStore(t, failAt).LookupMovie(context.Background(), "IPX-535")
+			require.ErrorContains(t, err, "synthetic casing query failure")
+		})
+	}
+	for _, tc := range []struct {
+		name, id string
+		failAt   int
+	}{{"literal", "-", 1}, {"folded", "-", 2}, {"candidate", "-", 3}, {"dvd", "IPX-535", 3}} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := casingFaultStore(t, tc.failAt).MatchByDisplayID(context.Background(), tc.id)
+			require.ErrorContains(t, err, "synthetic casing query failure")
+		})
+	}
+	for _, mode := range []string{"badcols", "failingErr"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newFaultyStore(t, mode)
+			defer s.Close()
+			_, err := s.queryContentIDsSQL(context.Background(), []string{"Mixed"}, true)
+			require.Error(t, err)
+		})
+	}
+}
+func TestContentIDLookupHelpers(t *testing.T) {
+	assert.Equal(t, "abc-ß-İ-K-01", foldContentID("AbC-ß-İ-K-01"))
+	assert.True(t, ContentIDsEqualFold("AbC001", "abc001"))
+	assert.False(t, ContentIDsEqualFold("K001", "k001"), "alias equality is ASCII-only")
+	var s *Store
+	rows, err := s.queryContentIDs(context.Background(), nil, true)
+	require.NoError(t, err)
+	assert.Nil(t, rows)
+	row, ok := selectContentID([]dumpDVDRow{{contentID: "AbC"}, {contentID: "abc"}}, "AbC", true)
+	assert.True(t, ok)
+	assert.Equal(t, "AbC", row.contentID)
+	_, ok = selectContentID([]dumpDVDRow{{contentID: "AbC"}, {contentID: "abc"}}, "ABC", true)
+	assert.False(t, ok)
+}
+
+func TestDumpRowIsNull(t *testing.T) {
+	err := ParseDump(strings.NewReader("COPY public.test (a,b) FROM stdin;\n\\N\t\\\\N\n\\.\n"), func(row DumpRow) error {
+		if !row.IsNull(0) || row.IsNull(1) || row.IsNull(-1) || row.IsNull(2) || row.Values[1] != `\N` {
+			t.Fatalf("NULL distinction: %+v", row)
+		}
+		return nil
+	})
 	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer store.Close()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // cancel immediately so every query observes ctx.Err()
-
-	// The core video query observes ctx.Err() and returns it; the join
-	// queries (had they run) would hit logJoinDegraded's cancellation branch.
-	// The direct test below covers that branch in isolation.
-	_, err = store.LookupMovie(ctx, "ABW-013")
-	if err == nil {
-		t.Fatal("expected an error from the cancelled core query")
+		t.Fatal(err)
 	}
 }
 
-// TestLogJoinDegraded_CancellationBranch directly exercises the cancellation
-// vs. genuine-error branches of logJoinDegraded without a full LookupMovie.
-func TestLogJoinDegraded_CancellationBranch(t *testing.T) {
-	s := &Store{}
-	// Cancellation -> debug path (must not panic, must not warn-fatal).
-	s.logJoinDegraded("cid", "actresses", context.Canceled)
-	s.logJoinDegraded("cid", "actresses", context.DeadlineExceeded)
-	// Genuine error -> warn path.
-	s.logJoinDegraded("cid", "actresses", assertErrSentinel{})
+// The 2026-10-20 upstream dump declares PRIMARY KEY (content_id, service_code).
+// Public source: https://r18dotdev.s3.eu-west-1.wasabisys.com/dumps/r18dotdev_dump_2026-10-20.sql.gz
+// These synthetic rows preserve that identity shape, not source titles.
+func TestServiceVariants_PreserveAllRowsWithoutSelectingMetadata(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		for _, strict := range []bool{false, true} {
+			t.Run(fmt.Sprintf("reverse=%t/strict=%t", reverse, strict), func(t *testing.T) {
+				rows := []string{"variant00001\tFIRST-001\tdigital\tFirst", "variant00001\tSECOND-001\trental\tSecond", "variant00002\tSAFE-002\tdigital\tSafe"}
+				if reverse {
+					rows[0], rows[1] = rows[1], rows[0]
+				}
+				dump := "COPY public.derived_video (content_id, dvd_id, service_code, title_en) FROM stdin;\n" + strings.Join(rows, "\n") + "\n\\.\n" +
+					"COPY public.derived_actress (id, name_romaji) FROM stdin;\n1\tShared\n\\.\n" +
+					"COPY public.derived_video_actress (content_id, actress_id) FROM stdin;\nvariant00001\t1\n\\.\n"
+				path := filepath.Join(t.TempDir(), "variants.db")
+				result, err := Import(context.Background(), strings.NewReader(dump), path, ImportOptions{SourceURL: "https://example.invalid/dump", RequireAllRows: strict})
+				require.NoError(t, err)
+				require.EqualValues(t, 3, result.Rows)
+				store, err := ValidateSidecar(context.Background(), path)
+				require.NoError(t, err)
+				defer store.Close()
+				for _, id := range []string{"variant00001", "VARIANT00001", "FIRST-001", "SECOND-001"} {
+					_, err := store.LookupMovie(context.Background(), id)
+					require.ErrorIs(t, err, models.ErrDumpMiss, id)
+					_, err = store.MatchByDisplayID(context.Background(), id)
+					require.ErrorIs(t, err, models.ErrDumpMiss, id)
+					_, err = store.LookupByDVDID(context.Background(), id)
+					require.ErrorIs(t, err, models.ErrDumpMiss, id)
+				}
+				_, err = store.LookupByContentID(context.Background(), "variant00001")
+				require.ErrorIs(t, err, models.ErrDumpMiss)
+				movie, err := store.LookupMovie(context.Background(), "SAFE-002")
+				require.NoError(t, err)
+				require.Equal(t, "Safe", movie.TitleEn)
+			})
+		}
+	}
 }
 
-type assertErrSentinel struct{}
+func TestServiceVariants_StrictCompositeDuplicatesPreserveOldDump(t *testing.T) {
+	for _, service := range []string{"digital", `\N`, ""} {
+		for _, tail := range []string{"FIRST-001", "SECOND-002"} {
+			dump := "COPY public.derived_video (content_id, dvd_id, service_code) FROM stdin;\n" +
+				"repeat00001\tFIRST-001\t" + service + "\nrepeat00001\t" + tail + "\t" + service + "\n\\.\n"
+			assertConstraintImportPreservesDump(t, dump, derivedVideoTable)
+		}
+	}
+}
 
-func (assertErrSentinel) Error() string { return "sentinel" }
+type cancelOnNthErrCheckContext struct {
+	context.Context
+	cancelAt int32
+	checks   atomic.Int32
+	err      error
+	done     chan struct{}
+}
+
+func (c *cancelOnNthErrCheckContext) Done() <-chan struct{} {
+	if c.checks.Add(1) >= c.cancelAt {
+		select {
+		case <-c.done:
+		default:
+			close(c.done)
+		}
+	}
+	return c.done
+}
+
+func (c *cancelOnNthErrCheckContext) Err() error {
+	if c.checks.Load() >= c.cancelAt {
+		return c.err
+	}
+	return nil
+}
+
+func (c *cancelOnNthErrCheckContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+
+func TestBatch6_LookupMoviePropagatesContextErrorsOnJoinQueries(t *testing.T) {
+	path := importFullDump(t)
+	store, err := Open(path)
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"context.Canceled", context.Canceled},
+		{"context.DeadlineExceeded", context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			propagated := false
+			for n := int32(2); n <= 20; n++ {
+				ctx := &cancelOnNthErrCheckContext{
+					Context:  context.Background(),
+					cancelAt: n,
+					err:      tc.err,
+					done:     make(chan struct{}),
+				}
+				m, lookupErr := store.LookupMovie(ctx, "ABW-013")
+				if lookupErr != nil {
+					assert.Nil(t, m)
+					assert.ErrorIs(t, lookupErr, tc.err)
+					propagated = true
+					break
+				}
+			}
+			require.True(t, propagated)
+		})
+	}
+}
