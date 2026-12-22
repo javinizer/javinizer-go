@@ -73,7 +73,7 @@ for (const cfg of [
 		route: '/actresses',
 		importTitle: 'import via UI file upload creates actress',
 		fixture: 'actresses-import.json',
-		importChecks: ['Import complete', 'E2E TestActress'],
+		importChecks: ['Import complete', 'TestActress E2E'],
 		exportRe: /actresses/,
 		cleanup: async (page: Page) => {
 			await page.goto('/actresses');
