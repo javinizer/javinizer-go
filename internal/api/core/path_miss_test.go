@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- PathValidator.IsDirAllowed: denied directory returns false ---
-
 func TestPathValidator_IsDirAllowed_Miss_DeniedDir(t *testing.T) {
 	tempDir := t.TempDir()
 	allowedDir := filepath.Join(tempDir, "allowed")
@@ -23,8 +21,6 @@ func TestPathValidator_IsDirAllowed_Miss_DeniedDir(t *testing.T) {
 	assert.False(t, v.IsDirAllowed(deniedDir))
 }
 
-// --- PathValidator.IsDirAllowed: empty allow list returns false ---
-
 func TestPathValidator_IsDirAllowed_Miss_EmptyAllowList(t *testing.T) {
 	tempDir := t.TempDir()
 	subDir := filepath.Join(tempDir, "sub")
@@ -33,8 +29,6 @@ func TestPathValidator_IsDirAllowed_Miss_EmptyAllowList(t *testing.T) {
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), nil, nil, false, nil)
 	assert.False(t, v.IsDirAllowed(subDir))
 }
-
-// --- PathValidator.IsDirAllowed: path outside allow list returns false ---
 
 func TestPathValidator_IsDirAllowed_Miss_OutsideAllowed(t *testing.T) {
 	tempDir := t.TempDir()
@@ -46,8 +40,6 @@ func TestPathValidator_IsDirAllowed_Miss_OutsideAllowed(t *testing.T) {
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{allowedDir}, nil, false, nil)
 	assert.False(t, v.IsDirAllowed(otherDir))
 }
-
-// --- PathValidator.IsDirAllowed: allowed directory returns true ---
 
 func TestPathValidator_IsDirAllowed_Miss_Allowed(t *testing.T) {
 	tempDir := t.TempDir()
@@ -70,8 +62,6 @@ func TestPathValidator_IsDirAllowed_Miss_BuiltInDenied(t *testing.T) {
 	_ = v.IsDirAllowed("/dev") // just ensure no panic
 }
 
-// --- PathValidator.IsDirAllowed: unresolvable allow entry is skipped ---
-
 func TestPathValidator_IsDirAllowed_Miss_UnresolvableAllowEntry(t *testing.T) {
 	tempDir := t.TempDir()
 	subDir := filepath.Join(tempDir, "sub")
@@ -80,8 +70,6 @@ func TestPathValidator_IsDirAllowed_Miss_UnresolvableAllowEntry(t *testing.T) {
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/nonexistent/allow/path", tempDir}, nil, false, nil)
 	assert.True(t, v.IsDirAllowed(subDir))
 }
-
-// --- PathValidator.IsDirAllowed: unresolvable deny entry is skipped ---
 
 func TestPathValidator_IsDirAllowed_Miss_UnresolvableDenyEntry(t *testing.T) {
 	tempDir := t.TempDir()
@@ -92,15 +80,11 @@ func TestPathValidator_IsDirAllowed_Miss_UnresolvableDenyEntry(t *testing.T) {
 	assert.True(t, v.IsDirAllowed(subDir))
 }
 
-// --- PathValidator.isAllowed: canonicalizePath error on allow entry skips it ---
-
 func TestPathValidator_IsAllowed_Miss_CanonicalizeError(t *testing.T) {
 	t.Skip("requires statErrorFs which is in same package")
 }
 
 // --- PathValidator.canonicalizePath: non-NotExist error returns ErrPathUnresolvable ---
-
-// --- NewPathValidatorWithUNC: creates validator with UNC settings ---
 
 func TestNewPathValidatorWithUNC_Miss_CreatesValidator(t *testing.T) {
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), nil, nil, true, []string{"server1"})
@@ -108,8 +92,6 @@ func TestNewPathValidatorWithUNC_Miss_CreatesValidator(t *testing.T) {
 	assert.True(t, v.allowUNC)
 	assert.Equal(t, []string{"server1"}, v.allowedUNCServers)
 }
-
-// --- IsPathWithin: various cases ---
 
 func TestIsPathWithin_Miss_EdgeCases(t *testing.T) {
 	// Same path
@@ -128,8 +110,6 @@ func TestIsPathWithin_Miss_EdgeCases(t *testing.T) {
 	// On Unix, this is just a different path
 	assert.False(t, isPathWithinCanonical("/x/y", "/a/b"))
 }
-
-// --- PathValidator.validate: allow list with all empty entries ---
 
 func TestPathValidator_Validate_Miss_AllEmptyEntriesInAllowList(t *testing.T) {
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"", "  ", ""}, nil, false, nil)

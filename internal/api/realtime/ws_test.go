@@ -45,7 +45,6 @@ func runHubWithCleanup(t *testing.T, hub *ws.Hub) func() {
 
 // TestWebSocketHandler tests the WebSocket handler setup
 func TestWebSocketHandler(t *testing.T) {
-	// Initialize test WebSocket hub
 	initTestWebSocket(t)
 
 	tests := []struct {
@@ -121,7 +120,6 @@ func TestWebSocketHandler(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Setup router with WebSocket handler
 			router := gin.New()
 			router.Use(gin.Recovery()) // Add recovery middleware to catch panics
 			router.Use(func(c *gin.Context) {
@@ -132,7 +130,6 @@ func TestWebSocketHandler(t *testing.T) {
 			})
 			router.GET("/ws", handleWebSocket(testkit.GetTestRuntime(testRuntimeDeps)))
 
-			// Create request with headers
 			req := httptest.NewRequest("GET", "/ws", nil)
 			for key, value := range tt.headers {
 				req.Header.Set(key, value)
@@ -195,14 +192,12 @@ func TestWebSocketHub(t *testing.T) {
 	hub := ws.NewHub()
 	require.NotNil(t, hub)
 
-	// Start hub in background with proper cleanup
 	cleanup := runHubWithCleanup(t, hub)
 	defer cleanup()
 
 	// Give hub time to start
 	time.Sleep(10 * time.Millisecond)
 
-	// Test broadcast functionality
 	msg := &ws.ProgressMessage{
 		JobID:    "test-job-123",
 		FilePath: "/test/file.mp4",
@@ -237,7 +232,6 @@ func TestWebSocketBroadcastMessage(t *testing.T) {
 	hub := ws.NewHub()
 	require.NotNil(t, hub)
 
-	// Start hub with proper cleanup
 	cleanup := runHubWithCleanup(t, hub)
 	defer cleanup()
 
@@ -302,7 +296,6 @@ func TestWebSocketConnectionHandling(t *testing.T) {
 	hub := ws.NewHub()
 	require.NotNil(t, hub)
 
-	// Start hub with proper cleanup
 	cleanup := runHubWithCleanup(t, hub)
 	defer cleanup()
 
@@ -310,7 +303,6 @@ func TestWebSocketConnectionHandling(t *testing.T) {
 	// In a real scenario, clients would be added via Register(client)
 	// but we can't easily test that without actual WebSocket connections
 
-	// Verify hub is running by broadcasting a message
 	msg := &ws.ProgressMessage{
 		JobID:   "test-connection",
 		Status:  ws.ProgressStatus("testing"),
@@ -381,11 +373,9 @@ func TestWebSocketErrorCases(t *testing.T) {
 
 // TestWebSocketHubInitialization tests hub initialization
 func TestWebSocketHubInitialization(t *testing.T) {
-	// Create new hub
 	hub := ws.NewHub()
 	assert.NotNil(t, hub, "Hub should be initialized")
 
-	// Start hub with proper cleanup
 	cleanup := runHubWithCleanup(t, hub)
 	defer cleanup()
 
@@ -541,23 +531,19 @@ func BenchmarkWebSocketHandler(b *testing.B) {
 
 // TestWebSocketIntegration tests integration between handler and hub
 func TestWebSocketIntegration(t *testing.T) {
-	// Initialize hub
 	hub := ws.NewHub()
 	cleanup := runHubWithCleanup(t, hub)
 	defer cleanup()
 
-	// Create router with handler
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.GET("/ws", handleWebSocket(testkit.GetTestRuntime(newTestRuntimeDeps(hub))))
 
-	// Test that handler is properly connected to hub
 	w := performRequest(router, "GET", "/ws", nil)
 
 	// Should return 400 for missing WebSocket headers
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 
-	// Test broadcast still works
 	_ = hub.BroadcastProgress(&ws.ProgressMessage{
 		JobID:   "integration-test",
 		Status:  ws.ProgressStatus("testing"),
@@ -647,10 +633,6 @@ func TestWebSocketOriginChecking(t *testing.T) {
 	}
 }
 
-// =============================================================================
-// Real WebSocket Connection Tests (AC-3.2.1, AC-3.2.2, AC-3.2.3)
-// =============================================================================
-
 // newTestRuntimeDeps creates *APIDeps wrapping a local hub for tests.
 func newTestRuntimeDeps(hub *ws.Hub) *core.APIDeps {
 	rs := core.NewRuntimeState()
@@ -704,7 +686,6 @@ func TestWebSocketRealClientConnection(t *testing.T) {
 	// AC-3.2.2: Verify no goroutine leaks (ignore database background goroutines)
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction("database/sql.(*DB).connectionOpener"))
 
-	// Setup hub and server
 	hub := ws.NewHub()
 	cleanup := runHubWithCleanup(t, hub)
 	defer cleanup()
@@ -760,7 +741,6 @@ func TestWebSocketMultipleClients(t *testing.T) {
 
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction("database/sql.(*DB).connectionOpener"))
 
-	// Setup hub and server
 	hub := ws.NewHub()
 	cleanup := runHubWithCleanup(t, hub)
 	defer cleanup()
@@ -843,7 +823,6 @@ func TestWebSocketMessageOrdering(t *testing.T) {
 
 	time.Sleep(50 * time.Millisecond)
 
-	// Send multiple messages in order
 	numMessages := 10
 	for i := 0; i < numMessages; i++ {
 		msg := &ws.ProgressMessage{
@@ -966,7 +945,6 @@ func TestWebSocketConcurrentConnections(t *testing.T) {
 	// Give time for all messages to be processed
 	time.Sleep(500 * time.Millisecond)
 
-	// Cleanup
 	for _, client := range clients {
 		require.NoError(t, client.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "")))
 	}
@@ -1056,7 +1034,6 @@ func TestWebSocketMessageSchemaValidation(t *testing.T) {
 	received := readMessage(t, client, 2*time.Second)
 	require.NotNil(t, received)
 
-	// Validate all fields present and correct type
 	assert.Equal(t, "schema-test-001", received.JobID)
 	assert.Equal(t, 5, received.FileIndex)
 	assert.Equal(t, "/path/to/video.mp4", received.FilePath)
@@ -1065,7 +1042,6 @@ func TestWebSocketMessageSchemaValidation(t *testing.T) {
 	assert.Equal(t, "All fields present", received.Message)
 	assert.Equal(t, "", received.Error)
 
-	// Test message with error field
 	errorMsg := &ws.ProgressMessage{
 		JobID:    "schema-test-002",
 		Status:   ws.ProgressStatus("failed"),
@@ -1116,6 +1092,5 @@ func TestWebSocketGracefulShutdown(t *testing.T) {
 	// AC-3.2.3: Trigger graceful shutdown
 	cleanup()
 
-	// Cleanup server
 	server.Close()
 }

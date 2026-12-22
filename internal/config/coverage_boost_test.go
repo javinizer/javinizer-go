@@ -28,10 +28,6 @@ func unreachableConfigPath(t *testing.T) string {
 func init() {
 }
 
-// ---------------------------------------------------------------------------
-// getFirstScraperPriorityStatic (66.7% → target: 100%)
-// ---------------------------------------------------------------------------
-
 func TestGetFirstScraperPriorityStatic(t *testing.T) {
 	t.Run("returns first element from default list", func(t *testing.T) {
 		result := getFirstScraperPriorityStatic()
@@ -39,20 +35,12 @@ func TestGetFirstScraperPriorityStatic(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// Migration.Description (0% → target: 100%)
-// ---------------------------------------------------------------------------
-
 func TestLegacyMigration_Description(t *testing.T) {
 	m := NewLegacyMigration()
 	desc := m.Description()
 	assert.Contains(t, desc, "v0/v1/v2")
 	assert.Contains(t, desc, "v3")
 }
-
-// ---------------------------------------------------------------------------
-// ApplyEnvironmentOverrides (65.4% → target: 90%+)
-// ---------------------------------------------------------------------------
 
 func TestApplyEnvironmentOverrides_TempDir(t *testing.T) {
 	t.Setenv("JAVINIZER_TEMP_DIR", "/tmp/custom")
@@ -250,10 +238,6 @@ func TestApplyEnvironmentOverrides_EmptyEnvNoChange(t *testing.T) {
 	assert.Equal(t, originalLevel, cfg.Logging.Level)
 }
 
-// ---------------------------------------------------------------------------
-// normalizeTranslationMode (55.6% → target: 90%+)
-// ---------------------------------------------------------------------------
-
 func TestNormalizeTranslationMode_DeepLMode(t *testing.T) {
 	t.Run("nil value returns false", func(t *testing.T) {
 		var mode *models.DeepLMode
@@ -312,10 +296,6 @@ func TestNormalizeTranslationMode_GoogleMode(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// Prepare (75.0% → target: 95%+)
-// ---------------------------------------------------------------------------
-
 func TestPrepare_NilConfig(t *testing.T) {
 	changed, err := Prepare(nil)
 	assert.NoError(t, err)
@@ -348,7 +328,6 @@ func TestPrepare_ValidConfig_NoChanges(t *testing.T) {
 	// Run prepare once to normalize
 	_, _ = Prepare(cfg)
 
-	// Second run should detect no changes
 	changed, err := Prepare(cfg)
 	assert.NoError(t, err)
 	assert.False(t, changed)
@@ -363,10 +342,6 @@ func TestPrepare_ValidConfig_WithNormalization(t *testing.T) {
 	assert.True(t, changed)
 	assert.Equal(t, "sqlite", cfg.Database.Type)
 }
-
-// ---------------------------------------------------------------------------
-// validateProxyProfileConfig (60.0% → target: 90%+)
-// ---------------------------------------------------------------------------
 
 func TestValidateProxyProfileConfig_NilConfig(t *testing.T) {
 	err := validateProxyProfileConfig(nil)
@@ -452,10 +427,6 @@ func TestValidateProxyProfileConfig_NilOverridesNormalized(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// ---------------------------------------------------------------------------
-// validateScraperProxyProfiles (70.0% → target: 90%+)
-// ---------------------------------------------------------------------------
-
 func TestValidateScraperProxyProfiles_Valid(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -490,10 +461,6 @@ func TestValidateScraperProxyProfiles_Valid(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// validateHTTPBaseURL (83.3% → target: 100%)
-// ---------------------------------------------------------------------------
-
 func TestValidateHTTPBaseURL(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -522,18 +489,10 @@ func TestValidateHTTPBaseURL(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// normalizeField (90.9% → target: 100%)
-// ---------------------------------------------------------------------------
-
 func TestNormalizeField_NilValue(t *testing.T) {
 	changed := normalizeField(nil, "default", true)
 	assert.False(t, changed)
 }
-
-// ---------------------------------------------------------------------------
-// TranslationConfig JSON/YAML round-trip (UnmarshalJSON 75%, UnmarshalYAML 66.7%, decodeFromMap 75.9%)
-// ---------------------------------------------------------------------------
 
 func TestPriorityConfig_UnmarshalJSON_InvalidJSON(t *testing.T) {
 	var p PriorityConfig
@@ -594,10 +553,6 @@ func TestPriorityConfig_UnmarshalYAML_KindZero(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// ---------------------------------------------------------------------------
-// SettingsHash (84.6% → target: 95%+)
-// ---------------------------------------------------------------------------
-
 func TestSettingsHash_DifferentProviders(t *testing.T) {
 	cfg1 := DefaultConfig(nil, nil)
 	cfg1.Metadata.Translation.Provider = "openai"
@@ -628,10 +583,6 @@ func TestSettingsHash_DeterministicLength(t *testing.T) {
 	hash := cfg.Metadata.Translation.SettingsHash()
 	assert.Len(t, hash, 16, "hash should be 16 hex characters")
 }
-
-// ---------------------------------------------------------------------------
-// ScrapersConfig UnmarshalJSON (75% → target: 95%+)
-// ---------------------------------------------------------------------------
 
 func TestScrapersConfig_UnmarshalJSON(t *testing.T) {
 	t.Run("valid JSON", func(t *testing.T) {
@@ -723,11 +674,6 @@ func TestScrapersConfig_UnmarshalJSON(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// configToYAMLDocument (66.7%) & encodeYAMLDocument (66.7%)
-// Test via Save with actual file I/O
-// ---------------------------------------------------------------------------
-
 func TestSave_NewFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	path := filepath.Join(tmpDir, "config.yaml")
@@ -736,7 +682,6 @@ func TestSave_NewFile(t *testing.T) {
 	err := Save(cfg, path)
 	require.NoError(t, err)
 
-	// Verify file exists and can be loaded
 	loaded, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, cfg.Server.Host, loaded.Server.Host)
@@ -749,15 +694,12 @@ func TestSave_ExistingFileUnchanged(t *testing.T) {
 
 	cfg := DefaultConfig(nil, nil)
 
-	// First save
 	err := Save(cfg, path)
 	require.NoError(t, err)
 
-	// Get file mod time
 	info1, err := os.Stat(path)
 	require.NoError(t, err)
 
-	// Second save with same content should be a no-op
 	err = Save(cfg, path)
 	require.NoError(t, err)
 
@@ -784,10 +726,6 @@ func TestSave_MalformedExistingFallsBackToCanonical(t *testing.T) {
 	assert.Equal(t, cfg.Server.Port, loaded.Server.Port)
 }
 
-// ---------------------------------------------------------------------------
-// Config MarshalYAML / UnmarshalYAML (83.3% each)
-// ---------------------------------------------------------------------------
-
 func TestConfig_MarshalYAML_ScraperError(t *testing.T) {
 	// This tests the error path in MarshalYAML when scrapers fail to marshal
 	// Hard to trigger directly; just verify normal case works
@@ -808,10 +746,6 @@ func TestConfig_UnmarshalYAML_KindZero(t *testing.T) {
 	err := cfg.UnmarshalYAML(&yaml.Node{Kind: 0})
 	assert.NoError(t, err)
 }
-
-// ---------------------------------------------------------------------------
-// normalizeTranslationConfig (92.9% → slight boost)
-// ---------------------------------------------------------------------------
 
 func TestNormalizeTranslationConfig_NilConfig(t *testing.T) {
 	changed := normalizeTranslationConfig(nil)
@@ -846,18 +780,10 @@ func TestNormalizeTranslationConfig_AlreadyNormalized(t *testing.T) {
 	assert.False(t, changed)
 }
 
-// ---------------------------------------------------------------------------
-// normalize (94.4% → target: 100%)
-// ---------------------------------------------------------------------------
-
 func TestNormalize_NilConfig(t *testing.T) {
 	changed := normalize(nil)
 	assert.False(t, changed)
 }
-
-// ---------------------------------------------------------------------------
-// MigrateToCurrent edge cases
-// ---------------------------------------------------------------------------
 
 func TestMigrateToCurrent_NilConfig(t *testing.T) {
 	err := MigrateToCurrent(nil)
@@ -947,10 +873,6 @@ func TestLegacyMigration_Migrate_ConfigPathNotExist(t *testing.T) {
 	assert.Empty(t, ctx.BackupPath)
 }
 
-// ---------------------------------------------------------------------------
-// LoadOrCreate edge cases
-// ---------------------------------------------------------------------------
-
 func TestLoadOrCreate_NewFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	path := filepath.Join(tmpDir, "newconfig.yaml")
@@ -976,10 +898,6 @@ func TestLoadOrCreate_StatError(t *testing.T) {
 	assert.NotNil(t, cfg)
 }
 
-// ---------------------------------------------------------------------------
-// Config Validate — WebUI default_review_view
-// ---------------------------------------------------------------------------
-
 func TestValidate_WebUIInvalidReviewView(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
 	cfg.WebUI.DefaultReviewView = "invalid"
@@ -1001,10 +919,6 @@ func TestValidate_WebUIValidReviewViews(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Config Validate — version check interval
-// ---------------------------------------------------------------------------
-
 func TestValidate_VersionCheckIntervalTooHigh(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
 	cfg.System.VersionCheckIntervalHours = 200
@@ -1022,10 +936,6 @@ func TestValidate_VersionCheckIntervalZeroAllowed(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// ---------------------------------------------------------------------------
-// Config Validate — empty database type normalized
-// ---------------------------------------------------------------------------
-
 func TestValidate_EmptyDatabaseType(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
 	cfg.Database.Type = ""
@@ -1033,10 +943,6 @@ func TestValidate_EmptyDatabaseType(t *testing.T) {
 	err := cfg.Validate()
 	assert.NoError(t, err)
 }
-
-// ---------------------------------------------------------------------------
-// DeepL translation validation — valid base_url
-// ---------------------------------------------------------------------------
 
 func TestValidateTranslationConfig_DeepLValidBaseURL(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
@@ -1061,10 +967,6 @@ func TestValidateTranslationConfig_DeepLInvalidBaseURL(t *testing.T) {
 	assert.Contains(t, err.Error(), "base_url")
 }
 
-// ---------------------------------------------------------------------------
-// Google translation validation — valid/paid base_url
-// ---------------------------------------------------------------------------
-
 func TestValidateTranslationConfig_GoogleValidBaseURL(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
 	cfg.Metadata.Translation.Enabled = true
@@ -1087,10 +989,6 @@ func TestValidateTranslationConfig_GoogleInvalidBaseURL(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "base_url")
 }
-
-// ---------------------------------------------------------------------------
-// OpenAI-compatible backend_type validation
-// ---------------------------------------------------------------------------
 
 func TestNormalizedBackendType(t *testing.T) {
 	tests := []struct {
@@ -1137,10 +1035,6 @@ func TestEffectiveEnableThinking(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// Config Validate — translation disabled bypasses all checks
-// ---------------------------------------------------------------------------
-
 func TestValidateTranslationConfig_DisabledBypassesAll(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
 	cfg.Metadata.Translation.Enabled = false
@@ -1150,10 +1044,6 @@ func TestValidateTranslationConfig_DisabledBypassesAll(t *testing.T) {
 	err := ValidateTranslationProvider(cfg)
 	assert.NoError(t, err, "disabled translation should not validate provider/timeout")
 }
-
-// ---------------------------------------------------------------------------
-// applyInitDefaultsFromEnv
-// ---------------------------------------------------------------------------
 
 func TestApplyInitDefaultsFromEnv_InitServerHost(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "0.0.0.0")
@@ -1197,10 +1087,6 @@ func TestApplyInitDefaultsFromEnv_InitAllowedOrigins(t *testing.T) {
 
 // parseConfigLockMetadata already tested in config_compatibility_test.go
 
-// ---------------------------------------------------------------------------
-// isProcessAlive
-// ---------------------------------------------------------------------------
-
 func TestIsProcessAlive_NonexistentProcess(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("isProcessAlive uses syscall.Signal(0) which is not supported on Windows")
@@ -1208,10 +1094,6 @@ func TestIsProcessAlive_NonexistentProcess(t *testing.T) {
 	// Very high PID is unlikely to exist
 	assert.False(t, isProcessAlive(999999999))
 }
-
-// ---------------------------------------------------------------------------
-// shouldReapConfigLock
-// ---------------------------------------------------------------------------
 
 func TestShouldReapConfigLock_InvalidMetadata(t *testing.T) {
 	now := time.Now()
@@ -1226,10 +1108,6 @@ func TestShouldReapConfigLock_RecentMetadata(t *testing.T) {
 	token := makeConfigLockToken()
 	assert.False(t, shouldReapConfigLock([]byte(token), now, now))
 }
-
-// ---------------------------------------------------------------------------
-// ScrapersConfig YAML unmarshal edge cases
-// ---------------------------------------------------------------------------
 
 func TestScrapersConfig_UnmarshalYAML_NilNode(t *testing.T) {
 	var sc ScrapersConfig

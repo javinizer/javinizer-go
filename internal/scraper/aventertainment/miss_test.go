@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Helper: build mock search result page ---
 func buildAVESearchHTML(detailURLs ...string) string {
 	links := ""
 	for _, u := range detailURLs {
@@ -24,7 +23,6 @@ func buildAVESearchHTML(detailURLs ...string) string {
 	return fmt.Sprintf(`<html><body>%s</body></html>`, links)
 }
 
-// --- Helper: build mock detail page ---
 func buildAVEDetailHTML(productID, title, releaseDate, runtime, studio, description string, genres, actresses []string) string {
 	genreHTML := ""
 	for _, g := range genres {
@@ -79,10 +77,6 @@ func buildAVEDetailHTML(productID, title, releaseDate, runtime, studio, descript
 </html>`, title, title, title, productID, productID, studio, releaseDate, runtime, actressHTML, categoriesBlock, description)
 }
 
-// ============================================================
-// Search tests
-// ============================================================
-
 func TestMiss_Search_Disabled(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("should not make request when disabled")
@@ -122,7 +116,6 @@ func TestMiss_Search_Success(t *testing.T) {
 func TestMiss_Search_NotFound(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=UTF-8")
-		// Return search page with no matching links
 		fmt.Fprint(w, buildAVESearchHTML())
 	}))
 	defer ts.Close()
@@ -142,10 +135,6 @@ func TestMiss_Search_HTTPError(t *testing.T) {
 	_, err := s.Search(context.Background(), "1PON-012345-001")
 	require.Error(t, err)
 }
-
-// ============================================================
-// ScrapeURL tests
-// ============================================================
 
 func TestMiss_ScrapeURL_WrongHost(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -235,10 +224,6 @@ func TestMiss_ScrapeURL_InvalidHTML(t *testing.T) {
 	assert.Equal(t, "aventertainment", result.Source)
 }
 
-// ============================================================
-// GetURL tests
-// ============================================================
-
 func TestMiss_GetURL_EmptyID(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer ts.Close()
@@ -290,10 +275,6 @@ func TestMiss_GetURL_NotFound(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ============================================================
-// CanHandleURL tests
-// ============================================================
-
 func TestMiss_CanHandleURL(t *testing.T) {
 	s := newAVEHTTPTScraper(httptest.NewServer(nil), true)
 
@@ -314,10 +295,6 @@ func TestMiss_CanHandleURL(t *testing.T) {
 		})
 	}
 }
-
-// ============================================================
-// ExtractIDFromURL tests
-// ============================================================
 
 func TestMiss_ExtractIDFromURL(t *testing.T) {
 	s := newAVEHTTPTScraper(httptest.NewServer(nil), true)
@@ -348,10 +325,6 @@ func TestMiss_ExtractIDFromURL(t *testing.T) {
 	}
 }
 
-// ============================================================
-// ResolveSearchQuery tests
-// ============================================================
-
 func TestMiss_ResolveSearchQuery(t *testing.T) {
 	s := newAVEHTTPTScraper(httptest.NewServer(nil), true)
 
@@ -379,10 +352,6 @@ func TestMiss_ResolveSearchQuery(t *testing.T) {
 		})
 	}
 }
-
-// ============================================================
-// ResolveDownloadProxyForHost tests
-// ============================================================
 
 func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	dlProxy := &models.ProxyConfig{Enabled: true, Profile: "dl"}
@@ -418,10 +387,6 @@ func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	}
 }
 
-// ============================================================
-// IsEnabled / Name / Config / Close tests
-// ============================================================
-
 func TestMiss_IsEnabled(t *testing.T) {
 	s1 := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	assert.True(t, s1.IsEnabled())
@@ -441,7 +406,6 @@ func TestMiss_Config(t *testing.T) {
 	cfg := s.Config()
 	require.NotNil(t, cfg)
 	assert.True(t, cfg.Enabled)
-	// Verify it's a clone
 	cfg.Enabled = false
 	assert.True(t, s.Config().Enabled)
 }
@@ -450,10 +414,6 @@ func TestMiss_Close(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	assert.NoError(t, s.Close())
 }
-
-// ============================================================
-// parseDetailPage unit tests (no HTTP)
-// ============================================================
 
 func TestMiss_ParseDetailPage_FullDetail(t *testing.T) {
 	html := buildAVEDetailHTML("1PON-012345-001", "Full Movie Title", "03/15/2024", "90 min", "TestStudio", "An exciting film", []string{"Action", "Comedy"}, []string{"Yuki Tanaka"})
@@ -500,10 +460,6 @@ func TestMiss_ParseDetailPage_WithBonusScreens(t *testing.T) {
 	require.NotNil(t, result)
 	assert.NotEmpty(t, result.ScreenshotURL)
 }
-
-// ============================================================
-// Helper function unit tests
-// ============================================================
 
 func TestMiss_ExtractDetailLinks(t *testing.T) {
 	html := `<html><body>

@@ -537,7 +537,6 @@ func TestAPIDeps_ReloadConfig_RebuildsAPIConfig(t *testing.T) {
 	rt.SetConfig(cfg1)
 	rt.InitAPIConfig()
 
-	// Verify initial state
 	apiCfg := rt.GetAPIConfig()
 	assert.Equal(t, "0.0.0.0", apiCfg.Host)
 	assert.Equal(t, 8080, apiCfg.Port)
@@ -547,7 +546,6 @@ func TestAPIDeps_ReloadConfig_RebuildsAPIConfig(t *testing.T) {
 	err := rt.ReloadConfig(cfg2)
 	require.NoError(t, err)
 
-	// Verify APIConfig was rebuilt
 	apiCfg = rt.GetAPIConfig()
 	assert.Equal(t, "127.0.0.1", apiCfg.Host)
 	assert.Equal(t, 9090, apiCfg.Port)
@@ -570,14 +568,12 @@ func TestAPIDeps_ReplaceReloadable_RebuildsAPIConfig(t *testing.T) {
 	rt.SetConfig(cfg1)
 	rt.InitAPIConfig()
 
-	// Verify initial state
 	apiCfg := rt.GetAPIConfig()
 	assert.Equal(t, "0.0.0.0", apiCfg.Host)
 
 	// Replace with new config
 	rt.ReplaceReloadable(cfg2, registry)
 
-	// Verify APIConfig was rebuilt
 	apiCfg = rt.GetAPIConfig()
 	assert.Equal(t, "192.168.1.1", apiCfg.Host)
 	assert.Equal(t, 7070, apiCfg.Port)

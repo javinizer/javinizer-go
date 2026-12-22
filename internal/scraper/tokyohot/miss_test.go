@@ -108,8 +108,6 @@ func TestSearch_InternalServerError(t *testing.T) {
 	assert.Contains(t, err.Error(), "status code 500")
 }
 
-// --- getURLCtx: search page with single candidate ---
-
 func TestGetURL_LoneOtherProductIsNotTaken(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("q") != "N1234" {
@@ -126,8 +124,6 @@ func TestGetURL_LoneOtherProductIsNotTaken(t *testing.T) {
 	require.Error(t, err, "a lone result for another title is not taken")
 	assert.Empty(t, url)
 }
-
-// --- getURLCtx: search page with no results ---
 
 func TestGetURL_SearchNotFound(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -156,8 +152,6 @@ func TestGetURL_SearchNon200(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- fetchPageCtx: Cloudflare challenge ---
-
 func TestSearch_CloudflareChallenge(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("q") != "" {
@@ -177,16 +171,12 @@ func TestSearch_CloudflareChallenge(t *testing.T) {
 	assert.Contains(t, err.Error(), "Cloudflare")
 }
 
-// --- ExtractIDFromURL edge cases ---
-
 func TestExtractIDFromURL_InvalidURL(t *testing.T) {
 	settings := testSettings("https://www.tokyo-hot.com")
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	_, err := s.ExtractIDFromURL("://bad-url")
 	require.Error(t, err)
 }
-
-// --- Search: disabled ---
 
 func TestSearch_Disabled_MissTest(t *testing.T) {
 	settings := testSettings("https://www.tokyo-hot.com")

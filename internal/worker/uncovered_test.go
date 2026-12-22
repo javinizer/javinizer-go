@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- job_store.go uncovered ---
-
 func TestJobStore_CreateJobBatch_ReturnsConcreteTypeUncovered(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
@@ -35,8 +33,6 @@ func TestJobStore_PersistJobByID_ExistingJobUncovered(t *testing.T) {
 	jq.PersistJobByID(job.ID.String())
 	assert.Equal(t, 1, int(mockRepo.upsertCalled))
 }
-
-// --- batch_job.go uncovered ---
 
 func TestBatchJob_Run_WithScrapeAndApplyConfigUncovered(t *testing.T) {
 	wf := &stubWorkflow{scrapeResult: makeScrapeResult("TEST-001")}
@@ -172,8 +168,6 @@ func TestBatchJob_FindFileForMovieID_NotFoundUncovered(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- result_tracker.go uncovered ---
-
 func TestResultTracker_MovieIDIndexUncovered(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"})
 	job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{
@@ -204,8 +198,6 @@ func TestResultTracker_GetFilesReturnsCopyUncovered(t *testing.T) {
 // package (they construct resultTrackerState directly and assert on internal
 // state fields).
 
-// --- job_event.go uncovered ---
-
 func TestJobEventBroadcaster_SubscribeAfterCloseUncovered(t *testing.T) {
 	b := newJobEventBroadcaster()
 	b.Close()
@@ -229,23 +221,15 @@ func TestChannelSubscriber_CloseIdempotentUncovered(t *testing.T) {
 	sub.Close() // second close should not panic
 }
 
-// --- scrape_phase.go uncovered ---
-
 func TestNewScrapePhaseUncovered(t *testing.T) {
 	p := NewScrapePhase()
 	require.NotNil(t, p)
 }
 
-// --- apply_phase.go uncovered ---
-
 func TestNewApplyPhaseUncovered(t *testing.T) {
 	p := NewApplyPhase()
 	require.NotNil(t, p)
 }
-
-// --- fs_case.go uncovered (internals moved to fscase package) ---
-
-// --- phase_interfaces.go uncovered ---
 
 func TestPersistFunc_NilUncovered(t *testing.T) {
 	var p persistFunc
@@ -273,8 +257,6 @@ func TestNewConcurrencyConfigUncovered(t *testing.T) {
 
 // --- result_parse.go uncovered ---
 // (ParseJobResultsJSON tests moved to internal/worker/jobpersist)
-
-// --- job_lifecycle.go uncovered ---
 
 func TestJobLifecycle_SetCancelFuncUncovered(t *testing.T) {
 	lc := &JobLifecycle{Status: models.JobStatusPending, done: make(chan struct{})}
@@ -304,8 +286,6 @@ func TestJobLifecycle_CloseDoneLocked_DoubleCloseSafeUncovered(t *testing.T) {
 	lc.closeDoneIfOpen()
 	assert.NotPanics(t, func() { lc.closeDoneIfOpen() })
 }
-
-// --- mock job repo for uncovered tests ---
 
 type mockJobRepoForUncoveredTests struct {
 	upsertCalled int32

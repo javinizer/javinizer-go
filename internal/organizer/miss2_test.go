@@ -16,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- strategy_inplace.Execute: file rename rollback after directory rename ---
-
 func TestInPlaceStrategy_Execute_FileRenameRollback(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -91,8 +89,6 @@ func TestInPlaceStrategy_Execute_InPlaceTargetDirAlreadyExists(t *testing.T) {
 	assert.Contains(t, err.Error(), "target directory already exists")
 }
 
-// --- strategy_inplace.Execute: directory rename failure ---
-
 func TestInPlaceStrategy_Execute_DirRenameFails(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -156,8 +152,6 @@ func TestOrganizeStrategy_Execute_LinkAndCopyErrors(t *testing.T) {
 	}
 }
 
-// --- strategy_organize.Execute: remove target before link fails ---
-
 func TestOrganizeStrategy_Execute_RemoveTargetFails(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
@@ -185,8 +179,6 @@ func TestOrganizeStrategy_Execute_RemoveTargetFails(t *testing.T) {
 	_, _ = strategy.Execute(plan)
 }
 
-// --- strategy_organize.Execute: mkdir fails in copy/link path ---
-
 func TestOrganizeStrategy_Execute_CopyPathMkdirFails(t *testing.T) {
 	fs := afero.NewReadOnlyFs(afero.NewMemMapFs())
 	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
@@ -210,8 +202,6 @@ func TestOrganizeStrategy_Execute_CopyPathMkdirFails(t *testing.T) {
 	_ = result
 }
 
-// --- strategy_organize.Execute: mkdir fails in move path ---
-
 func TestOrganizeStrategy_Execute_MovePathMkdirFails(t *testing.T) {
 	fs := afero.NewReadOnlyFs(afero.NewMemMapFs())
 	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
@@ -234,8 +224,6 @@ func TestOrganizeStrategy_Execute_MovePathMkdirFails(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to create directory")
 	_ = result
 }
-
-// --- strategy_organize.Plan: MaxPathLength with folder name truncation ---
 
 func TestOrganizeStrategy_Plan_MaxPathLengthTruncation(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -263,8 +251,6 @@ func TestOrganizeStrategy_Plan_MaxPathLengthTruncation(t *testing.T) {
 	}
 }
 
-// --- strategy_organize.Plan: subfolder template error ---
-
 func TestOrganizeStrategy_Plan_SubfolderTemplateError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -287,8 +273,6 @@ func TestOrganizeStrategy_Plan_SubfolderTemplateError(t *testing.T) {
 	// The key coverage is the error branch in subfolder template execution
 	_ = err
 }
-
-// --- strategy_organize.Plan: empty subfolder template result ---
 
 func TestOrganizeStrategy_Plan_EmptySubfolderResult(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -313,8 +297,6 @@ func TestOrganizeStrategy_Plan_EmptySubfolderResult(t *testing.T) {
 	assert.Empty(t, plan.SubfolderPath)
 }
 
-// --- Organize: validation failure path ---
-
 func TestOrganizer_Organize_ValidationFailure(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -338,8 +320,6 @@ func TestOrganizer_Organize_ValidationFailure(t *testing.T) {
 	})
 	assert.Error(t, err)
 }
-
-// --- Organize: DryRun path ---
 
 func TestOrganizer_Organize_DryRun_Miss2(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -368,7 +348,6 @@ func TestOrganizer_Organize_DryRun_Miss2(t *testing.T) {
 	assert.False(t, result.Moved)
 	assert.True(t, result.ShouldGenerateMetadata)
 
-	// Verify no files were moved
 	exists, _ := afero.Exists(fs, "/source/ABC-123.mp4")
 	assert.True(t, exists)
 }
@@ -438,8 +417,6 @@ func TestOrganizer_Organize_CopyWithSubtitles(t *testing.T) {
 	assert.NotNil(t, result)
 }
 
-// --- Organize: ForceUpdate skips validation ---
-
 func TestOrganizer_Organize_ForceUpdateSkipsValidation(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -467,14 +444,10 @@ func TestOrganizer_Organize_ForceUpdateSkipsValidation(t *testing.T) {
 	_ = err
 }
 
-// --- Verify fsutil.MoveFileFs and CopyFileFs are used correctly ---
-
 func TestFsutilMoveAndCopyFuncs(t *testing.T) {
 	assert.NotNil(t, fsutil.MoveFileFsDestReplaced)
 	assert.NotNil(t, fsutil.CopyFileFs)
 }
-
-// --- strategy_inplace_norenamefolder Plan: MaxPathLength success path ---
 
 func TestInPlaceNoRenameFolder_Plan_MaxPathLengthSuccess(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -498,8 +471,6 @@ func TestInPlaceNoRenameFolder_Plan_MaxPathLengthSuccess(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, plan)
 }
-
-// --- strategy_inplace_norenamefolder Plan: MaxPathLength validation error ---
 
 func TestInPlaceNoRenameFolder_Plan_MaxPathLengthValidationError(t *testing.T) {
 	fs := afero.NewMemMapFs()

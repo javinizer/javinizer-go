@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- buildPlanContext: fileName empty with Path set (rename off) ---
-
 func TestBuildPlanContext_NoRenameEmptyNameWithPath(t *testing.T) {
 	cfg := &Config{RenameFile: false, FolderFormat: "<ID>"}
 	engine := template.NewEngine()
@@ -32,8 +30,6 @@ func TestBuildPlanContext_NoRenameEmptyNameWithPath(t *testing.T) {
 	assert.NoError(t, pc.Err)
 	assert.Equal(t, "ABC-123.mp4", pc.FileName)
 }
-
-// --- Organize: conflicts detected path ---
 
 func TestOrganizer_Organize_ConflictsDetected(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -65,8 +61,6 @@ func TestOrganizer_Organize_ConflictsDetected(t *testing.T) {
 	_ = result
 }
 
-// --- strategy_organize.Plan: subfolder template path ---
-
 func TestOrganizeStrategy_Plan_SubfolderTemplateExec_Miss3(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -97,8 +91,6 @@ func TestOrganizeStrategy_Plan_SubfolderTemplateExec_Miss3(t *testing.T) {
 	}
 }
 
-// --- strategy_organize.Plan: ExecuteWithMaxBytes error ---
-
 func TestOrganizeStrategy_Plan_MaxPathLengthExecuteWithMaxBytesError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -125,8 +117,6 @@ func TestOrganizeStrategy_Plan_MaxPathLengthExecuteWithMaxBytesError(t *testing.
 	assert.Contains(t, err.Error(), "failed to generate folder name")
 }
 
-// --- strategy_organize.Plan: empty folder name after truncation with MovieID fallback ---
-
 func TestOrganizeStrategy_Plan_EmptyFolderNameAfterTruncation(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -152,8 +142,6 @@ func TestOrganizeStrategy_Plan_EmptyFolderNameAfterTruncation(t *testing.T) {
 	assert.Equal(t, "ABC-123", plan.FolderName)
 }
 
-// --- strategy_organize.Plan: empty folder name AND empty MovieID ---
-
 func TestOrganizeStrategy_Plan_EmptyFolderAndMovieID(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -178,8 +166,6 @@ func TestOrganizeStrategy_Plan_EmptyFolderAndMovieID(t *testing.T) {
 	// Both empty → fallback to "unknown"
 	assert.Equal(t, "unknown", plan.FolderName)
 }
-
-// --- strategy_inplace.Plan: oldDir stat fails during conflict check ---
 
 func TestInPlaceStrategy_Plan_OldDirStatFailsConflict(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -213,8 +199,6 @@ func TestInPlaceStrategy_Plan_OldDirStatFailsConflict(t *testing.T) {
 	assert.NotNil(t, plan)
 }
 
-// --- strategy_inplace_norenamefolder.Plan: buildPlanContext error ---
-
 func TestInPlaceNoRenameFolder_Plan_BuildPlanContextError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -234,8 +218,6 @@ func TestInPlaceNoRenameFolder_Plan_BuildPlanContextError(t *testing.T) {
 	_, err := strategy.Plan(match, movie, "/dest", false)
 	assert.Error(t, err)
 }
-
-// --- strategy_organize.Execute: relative source path for symlink ---
 
 func TestOrganizeStrategy_Execute_SoftLinkRelativeSource(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -258,8 +240,6 @@ func TestOrganizeStrategy_Execute_SoftLinkRelativeSource(t *testing.T) {
 
 	_, _ = strategy.Execute(plan)
 }
-
-// --- strategy_organize.Execute: soft link success path ---
 
 func TestOrganizeStrategy_Execute_SoftLinkSuccess(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -286,8 +266,6 @@ func TestOrganizeStrategy_Execute_SoftLinkSuccess(t *testing.T) {
 	assert.True(t, ml.symlinkCalled)
 }
 
-// --- strategy_organize.Execute: hard link success path ---
-
 func TestOrganizeStrategy_Execute_HardLinkSuccess(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
@@ -313,8 +291,6 @@ func TestOrganizeStrategy_Execute_HardLinkSuccess(t *testing.T) {
 	assert.True(t, ml.hardlinkCalled)
 }
 
-// --- strategy_organize.Execute: Remove target for link that doesn't exist ---
-
 func TestOrganizeStrategy_Execute_LinkModeTargetNotExist(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
@@ -339,8 +315,6 @@ func TestOrganizeStrategy_Execute_LinkModeTargetNotExist(t *testing.T) {
 	assert.True(t, result.Moved)
 }
 
-// --- subtitles: FindSubtitles with directory entries ---
-
 func TestSubtitleHandler_FindSubtitles_SkipsDirectories(t *testing.T) {
 	tmpDir := t.TempDir()
 	fs := afero.NewOsFs()
@@ -348,7 +322,6 @@ func TestSubtitleHandler_FindSubtitles_SkipsDirectories(t *testing.T) {
 	sourceDir := filepath.Join(tmpDir, "src")
 	require.NoError(t, fs.MkdirAll(sourceDir, 0755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(sourceDir, "ABC-123.srt"), []byte("sub"), 0644))
-	// Create a directory that looks like a subtitle file
 	require.NoError(t, fs.MkdirAll(filepath.Join(sourceDir, "ABC-123.eng.srt"), 0755))
 
 	sh := newSubtitleHandler(fs, []string{".srt", ".ass"})
@@ -386,7 +359,6 @@ func TestInPlaceStrategy_Plan_MixedIDFolder(t *testing.T) {
 	engine := template.NewEngine()
 	strategy := newInPlaceStrategy(fs, cfg, m, engine)
 
-	// Create a folder with mixed video IDs
 	require.NoError(t, fs.MkdirAll("/source/mixed", 0755))
 	require.NoError(t, afero.WriteFile(fs, "/source/mixed/ABC-123.mp4", []byte("video1"), 0644))
 	require.NoError(t, afero.WriteFile(fs, "/source/mixed/DEF-456.mp4", []byte("video2"), 0644))
@@ -403,8 +375,6 @@ func TestInPlaceStrategy_Plan_MixedIDFolder(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, plan)
 }
-
-// --- strategy_inplace.Plan: matcher not set ---
 
 func TestInPlaceStrategy_Plan_NoMatcherSet(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -434,8 +404,6 @@ func TestInPlaceStrategy_Plan_NoMatcherSet(t *testing.T) {
 	assert.Contains(t, plan.SkipInPlaceReason, "matcher not set")
 }
 
-// --- strategy_inplace.Plan: folder already has correct name ---
-
 func TestInPlaceStrategy_Plan_FolderAlreadyCorrectName(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -448,7 +416,6 @@ func TestInPlaceStrategy_Plan_FolderAlreadyCorrectName(t *testing.T) {
 	engine := template.NewEngine()
 	strategy := newInPlaceStrategy(fs, cfg, m, engine)
 
-	// Create a dedicated folder with correct name
 	require.NoError(t, fs.MkdirAll("/source/ABC-123", 0755))
 	require.NoError(t, afero.WriteFile(fs, "/source/ABC-123/ABC-123.mp4", []byte("video"), 0644))
 
@@ -465,8 +432,6 @@ func TestInPlaceStrategy_Plan_FolderAlreadyCorrectName(t *testing.T) {
 	assert.False(t, plan.InPlace)
 	assert.Contains(t, plan.SkipInPlaceReason, "already has correct name")
 }
-
-// --- strategy_inplace.Plan: MaxPathLength validation failure ---
 
 func TestInPlaceStrategy_Plan_MaxPathLengthValidationError(t *testing.T) {
 	fs := afero.NewMemMapFs()

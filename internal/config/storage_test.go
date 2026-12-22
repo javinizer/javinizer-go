@@ -26,12 +26,10 @@ func TestLoadOrCreateUsesEmbeddedConfig(t *testing.T) {
 	require.NoError(t, err, "LoadOrCreate should succeed")
 	require.NotNil(t, cfg, "config should not be nil")
 
-	// Verify file was created
 	content, err := os.ReadFile(configPath)
 	require.NoError(t, err, "should be able to read created config file")
 	require.NotEmpty(t, content, "created config file should not be empty")
 
-	// Verify config has expected values
 	assert.Equal(t, CurrentConfigVersion, cfg.ConfigVersion, "config_version should match current")
 	assert.NotEmpty(t, cfg.Server.Host, "server.host should be set")
 	assert.Greater(t, cfg.Server.Port, 0, "server.port should be positive")
@@ -48,7 +46,6 @@ func TestLoadOrCreatePreservesExistingConfig(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.yaml")
 
-	// Create a custom config file with specific values
 	customContent := `config_version: 3
 server:
     host: custom-host
@@ -62,11 +59,9 @@ metadata:
 	err := os.WriteFile(configPath, []byte(customContent), 0644)
 	require.NoError(t, err, "should be able to write test config")
 
-	// Call LoadOrCreate
 	cfg, err := LoadOrCreate(configPath)
 	require.NoError(t, err, "LoadOrCreate should succeed")
 
-	// Verify custom values are preserved
 	assert.Equal(t, "custom-host", cfg.Server.Host, "custom host should be preserved")
 	assert.Equal(t, 9999, cfg.Server.Port, "custom port should be preserved")
 	assert.Equal(t, "CustomAgent", cfg.Scrapers.UserAgent, "custom user_agent should be preserved")
@@ -82,7 +77,6 @@ func TestCreateConfigFromEmbedded(t *testing.T) {
 	require.NoError(t, err, "createConfigFromEmbedded should succeed")
 	require.NotNil(t, cfg, "config should not be nil")
 
-	// Verify file was created
 	_, err = os.Stat(configPath)
 	assert.NoError(t, err, "config file should exist after creation")
 
@@ -120,7 +114,6 @@ func TestMoveFilesRoundTrip(t *testing.T) {
 	cfg, err := LoadOrCreate(configPath)
 	require.NoError(t, err)
 
-	// Enable move mode and persist
 	cfg.Output.Operation.MoveFiles = true
 	require.NoError(t, Save(cfg, configPath))
 

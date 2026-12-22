@@ -68,7 +68,6 @@ func TestCreateTestDeps(t *testing.T) {
 	assert.NotNil(t, deps.Repos)
 	assert.NotNil(t, deps.JobStore)
 
-	// Verify we can get config
 	retrievedCfg := deps.CoreDeps.GetConfig()
 	assert.NotNil(t, retrievedCfg)
 }

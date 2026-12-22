@@ -122,7 +122,6 @@ func TestIntegration_ScrapePhase_ThroughBatchJob(t *testing.T) {
 	assert.Equal(t, "INT-001", result.FileMatchInfo.MovieID, "MovieID should match scraped result")
 	assert.Equal(t, models.JobStatusCompleted, result.Status, "Result should be completed")
 
-	// Verify the job was marked as completed
 	assert.Equal(t, models.JobStatusCompleted, job.lifecycle.GetJobStatus(), "Job status should be Completed")
 
 	// Verify the WF was actually called
@@ -169,7 +168,6 @@ func TestIntegration_ApplyPhase_ThroughBatchJob(t *testing.T) {
 	err = job.Controller().Wait()
 	require.NoError(t, err, "Wait should not return an error for successful apply")
 
-	// Verify the result was updated via the Updater callback
 	result, err := job.results.GetMovieResult("/source/INT-002.mp4")
 	require.NoError(t, err, "Should find result for applied file")
 	assert.Equal(t, models.JobStatusCompleted, result.Status, "Result should still be completed after apply")
@@ -205,7 +203,6 @@ func TestIntegration_RescrapePhase_ThroughBatchJob(t *testing.T) {
 		Movie:         &models.Movie{ID: "INT-003"},
 	})
 
-	// Get the current revision before rescrape
 	currentResult, err := job.results.GetMovieResult("/source/INT-003.mp4")
 	require.NoError(t, err)
 	capturedRevision := currentResult.Revision
@@ -228,7 +225,6 @@ func TestIntegration_RescrapePhase_ThroughBatchJob(t *testing.T) {
 	assert.Equal(t, models.RescrapeStatusSuccess, outcome.Status, "Status should be success")
 	assert.Empty(t, outcome.OrphanedMovieIDs, "No orphaned IDs when movie ID unchanged")
 
-	// Verify the result was committed to the BatchJob
 	committedResult, err := job.results.GetMovieResult("/source/INT-003.mp4")
 	require.NoError(t, err)
 	assert.Equal(t, capturedRevision+1, committedResult.Revision, "Revision should be incremented after commit")
@@ -403,7 +399,6 @@ func TestIntegration_BatchJobConfig_SetOnDeps_ThroughStartScrape(t *testing.T) {
 		},
 	}
 
-	// Create job with minimal batch config
 	job := newBatchJob([]string{"/source/CFG-001.mp4"}, &JobConfig{
 		BatchJobDeps: BatchJobDeps{
 			WF: wf,
@@ -465,17 +460,14 @@ func TestIntegration_CompleteRescrape_Conflict(t *testing.T) {
 		Movie:         &models.Movie{ID: "INT-004"},
 	})
 
-	// Simulate capturing revision before scrape
 	result, _ := job.results.GetMovieResult("/source/INT-004.mp4")
 	capturedRevision := result.Revision // Should be 1
 
-	// Simulate a concurrent modification that increments the revision
 	job.results.UpdateFileResult("/source/INT-004.mp4", &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/source/INT-004.mp4", MovieID: "INT-004"},
 		Status:        models.JobStatusCompleted,
 		Movie:         &models.Movie{ID: "INT-004"},
 	})
-	// Now revision is 2, but we captured 1
 
 	newResult := &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/source/INT-004.mp4", MovieID: "INT-005"},
@@ -653,7 +645,6 @@ func TestIntegration_MultipartMetadata_AppliedOnRescrape(t *testing.T) {
 	require.NotNil(t, outcome)
 	assert.Empty(t, outcome.OrphanedMovieIDs)
 
-	// Verify multipart metadata was applied
 	committed, err := job.results.GetMovieResult("/source/INT-009-pt1.mp4")
 	require.NoError(t, err)
 	assert.True(t, committed.FileMatchInfo.IsMultiPart, "IsMultiPart should be set from models.FileMatchInfo")

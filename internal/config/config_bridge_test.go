@@ -67,7 +67,6 @@ func TestOrganizerConfigFromAppConfig_RoundTrip(t *testing.T) {
 	_, err := config.Prepare(cfg)
 	require.NoError(t, err)
 
-	// Set recognizable values in the source config
 	cfg.Output.Template.FolderFormat = "<MAKER>/<ID>"
 	cfg.Output.Template.FileFormat = "<ID>-<TITLE>"
 	cfg.Output.Operation.AllowRevert = true

@@ -48,8 +48,6 @@ func newR18TestScraper(server *httptest.Server, enabled bool, language string) *
 	}
 }
 
-// --- ScrapeURL tests ---
-
 func TestScrapeURL_Disabled(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("should not make request when disabled")
@@ -160,8 +158,6 @@ func TestScrapeURL_Success(t *testing.T) {
 	assert.Equal(t, "Test Title", result.Title)
 	assert.Equal(t, "Test Maker", result.Maker)
 }
-
-// --- Search with httptest ---
 
 func TestSearch_WithTestServer_DVDLookupReturnsContentID(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -317,8 +313,6 @@ func TestSearch_WithTestServer_NilResponse(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- doRequestWithRetryCtx tests ---
-
 func TestDoRequestWithRetryCtx_RateLimited429(t *testing.T) {
 	attempt := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -438,8 +432,6 @@ func TestDoRequestWithRetryCtx_ContextCancelled(t *testing.T) {
 	_, err := s.doRequestWithRetryCtx(ctx, "https://r18.dev/test")
 	require.Error(t, err)
 }
-
-// --- parseResponse edge cases ---
 
 func TestParseResponse_JapaneseLanguage(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "ja")
@@ -799,14 +791,10 @@ func TestParseResponse_InvalidReleaseDate(t *testing.T) {
 	assert.Nil(t, result.ReleaseDate)
 }
 
-// --- CanHandleURL edge case ---
-
 func TestCanHandleURL_InvalidURL(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
 	assert.False(t, s.CanHandleURL("://not-a-valid-url"))
 }
-
-// --- contentIDCoreMatch edge cases ---
 
 func TestContentIDMatchesExpected_MatchingIDs(t *testing.T) {
 	assert.True(t, contentIDCoreMatch("ipx00535", "ipx535"))
@@ -820,16 +808,12 @@ func TestContentIDMatchesExpected_NonMatchingNumbers(t *testing.T) {
 	assert.False(t, contentIDCoreMatch("ipx00535", "ipx99999"))
 }
 
-// --- Module Register ---
-
 func TestRegister(t *testing.T) {
 	reg := scraperutil.NewScraperRegistry()
 	assert.NotPanics(t, func() {
 		Register(reg)
 	})
 }
-
-// --- New scraper edge cases ---
 
 func TestNewScraper_JapaneseLanguage(t *testing.T) {
 	cfg := models.ScraperSettings{
@@ -850,8 +834,6 @@ func TestNewScraper_WithRateLimit(t *testing.T) {
 	scraper := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
 	require.NotNil(t, scraper)
 }
-
-// --- buildTranslations edge cases ---
 
 func TestBuildTranslations_JapaneseWithDirectors(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{Enabled: true}}, language: "ja"}
@@ -882,8 +864,6 @@ func TestBuildTranslations_JapaneseWithDirectors(t *testing.T) {
 	enTrans := translations[0]
 	assert.Equal(t, "Kantoku Mei", enTrans.Director)
 }
-
-// --- missRoundTripper helper test ---
 
 func TestMissRoundTripper(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

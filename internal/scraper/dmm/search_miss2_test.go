@@ -50,8 +50,6 @@ func TestScrapeURL_Miss2_Status404(t *testing.T) {
 	assert.Equal(t, models.ScraperErrorKindNotFound, scraperErr.Kind)
 }
 
-// --- ScrapeURL: 429 rate limit returns status error ---
-
 func TestScrapeURL_Miss2_Status429(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -125,8 +123,6 @@ func TestScrapeURL_Miss2_Status451(t *testing.T) {
 	assert.Equal(t, http.StatusUnavailableForLegalReasons, scraperErr.StatusCode)
 }
 
-// --- ScrapeURL: 500 server error returns status error ---
-
 func TestScrapeURL_Miss2_Status500(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -172,11 +168,8 @@ func TestScrapeURL_Miss2_StatusGeneric(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- ScrapeURL: HTTP request error ---
-
 func TestScrapeURL_Miss2_RequestError(t *testing.T) {
 	client := resty.New()
-	// Use a transport that always errors
 	client.SetTransport(newErrorTransport(&dmmTestError{msg: "connection refused"}))
 
 	s := &scraper{
@@ -226,8 +219,6 @@ func TestSearch_Miss2_Non200Status(t *testing.T) {
 	assert.Equal(t, http.StatusBadGateway, scraperErr.StatusCode)
 }
 
-// --- Search: HTTP fetch error ---
-
 func TestSearch_Miss2_FetchError(t *testing.T) {
 	repo := newDMMTestRepo(t)
 	require.NoError(t, repo.Create(context.TODO(), &models.ContentIDMapping{
@@ -258,8 +249,6 @@ func TestSearch_Miss2_FetchError(t *testing.T) {
 	_, err := scraper.Search(context.Background(), "FETCH-001")
 	require.Error(t, err)
 }
-
-// --- getURLCtx: content ID resolution failure ---
 
 func TestGetURLCtx_Miss2_ContentIDResolutionFailure(t *testing.T) {
 	repo := newDMMTestRepo(t)
@@ -305,8 +294,6 @@ func TestTryDirectURLs_Miss2_AllNonSuccess(t *testing.T) {
 	assert.Empty(t, candidates)
 }
 
-// --- tryDirectURLs: verify rental URLs are generated ---
-
 func TestTryDirectURLs_Miss2_RentalURLsPresent(t *testing.T) {
 	var requestedPaths []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -327,7 +314,6 @@ func TestTryDirectURLs_Miss2_RentalURLsPresent(t *testing.T) {
 
 	_ = s.tryDirectURLs(context.Background(), "rent001")
 
-	// Verify rental URL patterns were requested
 	hasRental := false
 	for _, p := range requestedPaths {
 		if strings.Contains(p, "/rental/") {
@@ -337,8 +323,6 @@ func TestTryDirectURLs_Miss2_RentalURLsPresent(t *testing.T) {
 	}
 	assert.True(t, hasRental, "expected rental URLs to be probed, got paths: %v", requestedPaths)
 }
-
-// --- urlPriority tests ---
 
 func TestUrlPriority_Miss2_AllPaths(t *testing.T) {
 	tests := []struct {
@@ -362,8 +346,6 @@ func TestUrlPriority_Miss2_AllPaths(t *testing.T) {
 		})
 	}
 }
-
-// --- ScrapeURL: parse HTML error path (via httptest server returning malformed data) ---
 
 func TestScrapeURL_Miss2_ParseHTMLSuccess(t *testing.T) {
 	detailHTML := `

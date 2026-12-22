@@ -9,7 +9,6 @@ import (
 )
 
 func TestLoadNewConfigFormat(t *testing.T) {
-	// Test with new config format
 	newConfig := `
 metadata:
   actress_database:
@@ -20,19 +19,16 @@ metadata:
     auto_add: true
 `
 
-	// Write test config
 	tmpFile := filepath.Join(t.TempDir(), "test_new_config.yaml")
 	if err := os.WriteFile(tmpFile, []byte(newConfig), 0644); err != nil {
 		t.Fatalf("Failed to write config: %v", err)
 	}
 
-	// Load config
 	cfg, err := Load(tmpFile)
 	if err != nil {
 		t.Fatalf("Failed to load config: %v", err)
 	}
 
-	// Verify actress_database loaded correctly
 	if !cfg.Metadata.ActressDatabase.Enabled {
 		t.Error("ActressDatabase.Enabled should be true")
 	}
@@ -40,7 +36,6 @@ metadata:
 		t.Error("ActressDatabase.AutoAdd should be false")
 	}
 
-	// Verify genre_replacement loaded correctly
 	if !cfg.Metadata.GenreReplacement.Enabled {
 		t.Error("GenreReplacement.Enabled should be true")
 	}
@@ -61,7 +56,6 @@ metadata:
     auto_add: true
 `
 
-	// Write test config
 	tmpFile := filepath.Join(t.TempDir(), "test_old_config_fails.yaml")
 	if err := os.WriteFile(tmpFile, []byte(oldConfig), 0644); err != nil {
 		t.Fatalf("Failed to write config: %v", err)
@@ -113,7 +107,6 @@ func TestLoadEmptyConfig(t *testing.T) {
 				t.Fatalf("Expected no error, got: %v", err)
 			}
 
-			// Verify defaults were applied
 			defaultCfg := DefaultConfig(nil, nil)
 			if cfg.Scrapers.UserAgent != defaultCfg.Scrapers.UserAgent {
 				t.Errorf("Expected default user agent %q, got %q", defaultCfg.Scrapers.UserAgent, cfg.Scrapers.UserAgent)
@@ -147,7 +140,6 @@ scrapers:
 		t.Fatalf("Expected no error, got: %v", err)
 	}
 
-	// Verify specified fields
 	if len(cfg.Scrapers.Priority) != 1 || cfg.Scrapers.Priority[0] != "dmm" {
 		t.Errorf("Expected priority ['dmm'], got %v", cfg.Scrapers.Priority)
 	}
@@ -155,7 +147,6 @@ scrapers:
 		t.Error("Expected DMM enabled")
 	}
 
-	// Verify unspecified fields use defaults
 	defaultCfg := DefaultConfig(nil, nil)
 	if cfg.Scrapers.UserAgent != defaultCfg.Scrapers.UserAgent {
 		t.Error("Expected default user agent for unspecified field")

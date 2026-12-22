@@ -64,8 +64,6 @@ func TestMiss6_PreviewOrganize_MovieNotFound(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-// --- previewOrganize: invalid JSON body ---
-
 func TestMiss7_PreviewOrganize_DeniedDirectory(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -92,8 +90,6 @@ func TestMiss7_PreviewOrganize_DeniedDirectory(t *testing.T) {
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
-
-// --- previewOrganize: preview mode with denied directory ---
 
 func TestMiss7_PreviewOrganize_InvalidOperationMode(t *testing.T) {
 	initTestWebSocket(t)
@@ -144,8 +140,6 @@ func TestMiss7_PreviewOrganize_PreviewModeDeniedDir(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
-// --- previewOrganize: invalid operation mode ---
-
 func TestPreviewOrganize_InPlaceModeAllowedDir(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -187,10 +181,6 @@ func TestPreviewOrganize_InPlaceModeAllowedDir(t *testing.T) {
 	// in-place mode doesn't require directory access check (only organize/preview do)
 	assert.Equal(t, 200, w.Code)
 }
-
-// ---------------------------------------------------------------------------
-// updateBatchJob: body read failure path
-// ---------------------------------------------------------------------------
 
 func TestPreviewOrganize_InvalidJSON(t *testing.T) {
 	initTestWebSocket(t)
@@ -275,10 +265,6 @@ func TestPreviewOrganize_Miss2_MovieFromResults(t *testing.T) {
 	assert.Equal(t, 200, w.Code)
 }
 
-// ---------------------------------------------------------------------------
-// organizeJob: copy_only with skip_nfo and skip_download
-// ---------------------------------------------------------------------------
-
 func TestPreviewOrganize_Miss2_MultipartSort(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -325,10 +311,6 @@ func TestPreviewOrganize_Miss2_MultipartSort(t *testing.T) {
 	assert.Equal(t, 200, w.Code)
 }
 
-// ---------------------------------------------------------------------------
-// previewOrganize: movie data from results (no override)
-// ---------------------------------------------------------------------------
-
 func TestPreviewOrganize_Miss2_NilMovieFromResultsNoOverride(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -370,10 +352,6 @@ func TestPreviewOrganize_Miss2_NilMovieFromResultsNoOverride(t *testing.T) {
 	assert.Equal(t, 404, w.Code)
 	assert.Contains(t, w.Body.String(), "not found in job")
 }
-
-// ---------------------------------------------------------------------------
-// previewOrganize: multipart files sorted by PartNumber
-// ---------------------------------------------------------------------------
 
 func TestPreviewOrganize_Miss2_OrganizeModeDeniedDir(t *testing.T) {
 	initTestWebSocket(t)
@@ -449,10 +427,6 @@ func TestPreviewOrganize_Miss2_PreviewModeDeniedDir(t *testing.T) {
 
 	assert.Equal(t, 403, w.Code)
 }
-
-// ---------------------------------------------------------------------------
-// previewOrganize: nil movieData from results (no req.Movie override)
-// ---------------------------------------------------------------------------
 
 func TestPreviewOrganize_MovieNotFoundInJob(t *testing.T) {
 	initTestWebSocket(t)

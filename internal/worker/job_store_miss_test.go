@@ -115,7 +115,6 @@ func TestJobStore_CleanupStaleTempDirs_OrphanedDirectory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, removed)
 
-	// Verify directory was removed
 	exists, _ := afero.Exists(memFS, filepath.Join(postersDir, "orphan-job"))
 	assert.False(t, exists)
 }
@@ -126,7 +125,6 @@ func TestJobStore_CleanupStaleTempDirs_TerminalJobOldEnough(t *testing.T) {
 	postersDir := filepath.Join(tmpDir, "posters")
 	require.NoError(t, memFS.MkdirAll(filepath.Join(postersDir, "old-organized-job"), 0755))
 
-	// Create a job that was organized more than 24 hours ago
 	oldTime := time.Now().UTC().Add(-48 * time.Hour)
 	oldJob := &models.Job{
 		ID:          "old-organized-job",
@@ -153,7 +151,6 @@ func TestJobStore_CleanupStaleTempDirs_TerminalJobTooRecent(t *testing.T) {
 	postersDir := filepath.Join(tmpDir, "posters")
 	require.NoError(t, memFS.MkdirAll(filepath.Join(postersDir, "recent-organized-job"), 0755))
 
-	// Create a job that was organized less than 24 hours ago
 	recentTime := time.Now().UTC().Add(-1 * time.Hour)
 	recentJob := &models.Job{
 		ID:          "recent-organized-job",
@@ -220,7 +217,6 @@ func TestJobStore_CleanupStaleTempDirs_NoJobRepo_OldHeuristic(t *testing.T) {
 	tmpDir := t.TempDir()
 	postersDir := filepath.Join(tmpDir, "posters")
 
-	// Create a directory
 	oldDir := filepath.Join(postersDir, "heuristic-old")
 	require.NoError(t, memFS.MkdirAll(oldDir, 0755))
 
@@ -234,8 +230,6 @@ func TestJobStore_CleanupStaleTempDirs_NoJobRepo_OldHeuristic(t *testing.T) {
 	assert.Equal(t, 0, removed)
 }
 
-// --- isPastActiveStatus (line 418) ---
-
 func TestIsTerminalStatus_AllTerminalStates(t *testing.T) {
 	assert.True(t, isPastActiveStatus(models.JobStatusOrganized))
 	assert.True(t, isPastActiveStatus(models.JobStatusFailed))
@@ -248,8 +242,6 @@ func TestIsTerminalStatus_NonTerminalStates(t *testing.T) {
 	assert.False(t, isPastActiveStatus(models.JobStatusPending))
 	assert.False(t, isPastActiveStatus(models.JobStatusRunning))
 }
-
-// --- latestInactiveTime (line 425) ---
 
 func TestLatestTerminalTime_AllNil(t *testing.T) {
 	job := &models.Job{}
@@ -323,13 +315,10 @@ func TestJobStore_DeleteJob_AlreadyDeleted_Miss(t *testing.T) {
 	assert.Contains(t, err.Error(), "job was deleted")
 }
 
-// --- DeleteJob running job (line 292) ---
-
 func TestJobStore_DeleteJob_RunningJob_Miss(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
 
-	// Set status to Running
 	job.lifecycle.mu.Lock()
 	job.lifecycle.Status = models.JobStatusRunning
 	job.lifecycle.mu.Unlock()
@@ -338,8 +327,6 @@ func TestJobStore_DeleteJob_RunningJob_Miss(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot delete running job")
 }
-
-// --- DeleteJob pending job cancels first (line 296) ---
 
 func TestJobStore_DeleteJob_PendingJobCancels_Miss(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -352,8 +339,6 @@ func TestJobStore_DeleteJob_PendingJobCancels_Miss(t *testing.T) {
 	_, ok := jq.GetJob(job.ID.String())
 	assert.False(t, ok)
 }
-
-// --- PersistJobByID not found (line 315) ---
 
 func TestJobStore_PersistJobByID_NotFound_Miss(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)

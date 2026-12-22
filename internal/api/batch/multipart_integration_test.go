@@ -24,10 +24,8 @@ import (
 )
 
 func TestMultipartPreviewEndToEnd(t *testing.T) {
-	// Initialize WebSocket hub
 	initTestWebSocket(t)
 
-	// Create config with multipart templates
 	cfg := &config.Config{
 		Output: config.OutputConfig{
 			Template: config.OutputTemplateConfig{
@@ -57,7 +55,6 @@ func TestMultipartPreviewEndToEnd(t *testing.T) {
 
 	deps := createTestDeps(t, cfg, "")
 
-	// Create job with multipart files
 	job := deps.JobStore.CreateJobBatch([]string{
 		"/path/to/STSK-074-pt1.mp4",
 		"/path/to/STSK-074-pt2.mp4",
@@ -87,7 +84,6 @@ func TestMultipartPreviewEndToEnd(t *testing.T) {
 	}
 	setJobResult(job, "/path/to/STSK-074-pt2.mp4", result2)
 
-	// Verify what's in the job
 	status := job.GetStatus()
 	t.Logf("Job has %d results", len(status.Results))
 	for path, res := range status.Results {
@@ -95,7 +91,6 @@ func TestMultipartPreviewEndToEnd(t *testing.T) {
 			path, res.FileMatchInfo.IsMultiPart, res.FileMatchInfo.PartNumber, res.FileMatchInfo.PartSuffix)
 	}
 
-	// Now call the preview endpoint
 	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	reqBody := contracts.OrganizePreviewRequest{
@@ -165,16 +160,13 @@ func TestMultipartPreviewLetterPatternDiscoveryFlow(t *testing.T) {
 
 	deps := createTestDeps(t, cfg, "")
 
-	// Create real test files with letter-pattern suffixes
 	partA := filepath.Join(mediaDir, "cemd-349-a.mp4")
 	partB := filepath.Join(mediaDir, "cemd-349-b.mp4")
 	require.NoError(t, os.WriteFile(partA, []byte("a"), 0o644))
 	require.NoError(t, os.WriteFile(partB, []byte("b"), 0o644))
 
-	// Test files with letter-pattern suffixes
 	files := []string{partA, partB}
 
-	// Run discovery to get metadata
 	apiCfg := core.ConfigFromAppConfig(cfg)
 	allFiles, fileMatchInfo := discoverSiblingPartsWithMetadata(context.Background(), files, testkit.GetTestRuntime(deps).Snapshot(), apiCfg.SecurityConfig(), apiCfg.ScannerConfig())
 
@@ -184,11 +176,9 @@ func TestMultipartPreviewLetterPatternDiscoveryFlow(t *testing.T) {
 			path, info.MovieID, info.IsMultiPart, info.PartNumber, info.PartSuffix)
 	}
 
-	// Verify discovery correctly identified multipart
 	require.Len(t, allFiles, 2, "should have 2 files")
 	require.Len(t, fileMatchInfo, 2, "should have metadata for 2 files")
 
-	// Verify letter-pattern files are marked as multipart
 	for _, path := range files {
 		info, ok := fileMatchInfo[path]
 		require.True(t, ok, "should have metadata for %s", path)
@@ -200,7 +190,6 @@ func TestMultipartPreviewLetterPatternDiscoveryFlow(t *testing.T) {
 	job := deps.JobStore.CreateJobBatch(allFiles)
 	job.Results().SetFileMatchInfoMap(fileMatchInfo)
 
-	// Register a mock scraper that returns test data
 	mockResult := &models.ScraperResult{
 		Source: "mock",
 		ID:     "CEMD-349",
@@ -246,14 +235,12 @@ func TestMultipartPreviewLetterPatternDiscoveryFlow(t *testing.T) {
 		}
 	}
 
-	// Verify multipart metadata was applied
 	for path, res := range job.Results().CloneResults() {
 		t.Logf("After metadata apply - %s: IsMultiPart=%v, PartNumber=%d",
 			path, res.FileMatchInfo.IsMultiPart, res.FileMatchInfo.PartNumber)
 		assert.True(t, res.FileMatchInfo.IsMultiPart, "%s should have IsMultiPart=true", path)
 	}
 
-	// Test preview endpoint
 	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	reqBody := contracts.OrganizePreviewRequest{Destination: outputDir}
@@ -270,7 +257,6 @@ func TestMultipartPreviewLetterPatternDiscoveryFlow(t *testing.T) {
 	err := json.Unmarshal(w.Body.Bytes(), &response)
 	require.NoError(t, err)
 
-	// Verify preview shows correct multipart output
 	assert.Contains(t, response.PosterPath, "CEMD-349-pt1-poster", "poster should have pt1 suffix")
 	assert.Len(t, response.VideoFiles, 2, "should have 2 video files")
 	assert.Contains(t, response.VideoFiles[0], "CEMD-349-pt1.mp4", "first video should be pt1")
@@ -311,7 +297,6 @@ func TestMultipartPreviewLetterPatternFiles(t *testing.T) {
 
 	deps := createTestDeps(t, cfg, "")
 
-	// Create job with letter-pattern multipart files
 	job := deps.JobStore.CreateJobBatch([]string{
 		"/path/to/cemd-349-a.mp4",
 		"/path/to/cemd-349-b.mp4",
@@ -341,7 +326,6 @@ func TestMultipartPreviewLetterPatternFiles(t *testing.T) {
 	}
 	setJobResult(job, "/path/to/cemd-349-b.mp4", result2)
 
-	// Verify job has the correct multipart metadata
 	status := job.GetStatus()
 	for path, res := range status.Results {
 		t.Logf("  %s: IsMultiPart=%v, PartNumber=%d, PartSuffix=%q",
@@ -410,7 +394,6 @@ func TestMultipartPreviewSingleFile(t *testing.T) {
 
 	deps := createTestDeps(t, cfg, "")
 
-	// Create job with ONLY ONE multipart file
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/STSK-074-pt1.mp4"})
 
 	movie := &models.Movie{

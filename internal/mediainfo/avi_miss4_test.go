@@ -60,8 +60,6 @@ func TestMiss4_AnalyzeAVI_OddSizeChunkAlignment(t *testing.T) {
 	assert.Equal(t, "avi", info.Container)
 }
 
-// --- analyzeAVI: default LIST type (not hdrl or strl) is skipped ---
-
 func TestMiss4_AnalyzeAVI_DefaultListType(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := tmpDir + "/default_list.avi"
@@ -92,8 +90,6 @@ func TestMiss4_AnalyzeAVI_DefaultListType(t *testing.T) {
 	assert.Equal(t, "avi", info.Container)
 	assert.Equal(t, 640, info.Width)
 }
-
-// --- parseStrlList: audio stream with WAVEFORMATEX data ---
 
 func TestMiss4_ParseStrlList_AudioStreamWithWaveFormat(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -127,8 +123,6 @@ func TestMiss4_ParseStrlList_AudioStreamWithWaveFormat(t *testing.T) {
 	assert.Equal(t, 48000, stream.audioSampleRate)
 	assert.Equal(t, 1536, stream.audioBitrate) // 192000 * 8 / 1000
 }
-
-// --- parseStrlList: unknown chunk inside strl (default skip path) ---
 
 func TestMiss4_ParseStrlList_UnknownChunk(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -275,8 +269,6 @@ func TestMiss4_ParseHdrlList_NonStrlListInHdrl(t *testing.T) {
 	assert.Equal(t, 640, info.Width)
 }
 
-// --- mapAVIAudioCodec: additional format tags ---
-
 func TestMiss4_MapAVIAudioCodec_AdditionalTags(t *testing.T) {
 	assert.Equal(t, "adpcm", mapAVIAudioCodec(0x0002))
 	assert.Equal(t, "pcm_float", mapAVIAudioCodec(0x0003))
@@ -292,8 +284,6 @@ func TestMiss4_MapAVIAudioCodec_AdditionalTags(t *testing.T) {
 	assert.Equal(t, "opus", mapAVIAudioCodec(0x6750))
 	assert.Equal(t, "flac", mapAVIAudioCodec(0xF1AC))
 }
-
-// --- mapAVIVideoCodec: additional FourCC codes ---
 
 func TestMiss4_MapAVIVideoCodec_AdditionalCodes(t *testing.T) {
 	assert.Equal(t, "h264", mapAVIVideoCodec("h264"))
@@ -321,10 +311,7 @@ func TestMiss4_MapAVIVideoCodec_AdditionalCodes(t *testing.T) {
 	assert.Equal(t, "CUSTOM", mapAVIVideoCodec("CUSTOM"))
 }
 
-// --- analyzeAVI: complete file with hdrl + strl for full coverage ---
-
 func TestMiss4_AnalyzeAVI_HdrlPlusTopLevelStrl(t *testing.T) {
-	// Use the standard createTestAVI which is known to work
 	tmpDir := t.TempDir()
 	aviPath := createTestAVI(t, tmpDir, "H264", 0x0055)
 

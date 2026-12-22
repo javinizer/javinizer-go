@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- urlPriority deep tests ---
-
 func TestURLPriorityDeep_AllBranches(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -38,8 +36,6 @@ func TestURLPriorityDeep_AllBranches(t *testing.T) {
 	}
 }
 
-// --- maxPriority tests ---
-
 func TestMaxPriorityDeepUncovered(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -59,8 +55,6 @@ func TestMaxPriorityDeepUncovered(t *testing.T) {
 	}
 }
 
-// --- sortCandidates deep tests ---
-
 func TestSortCandidatesDeepUncovered(t *testing.T) {
 	candidates := []urlCandidate{
 		{url: "a", priority: 100, idLength: 10},
@@ -77,8 +71,6 @@ func TestSortCandidatesDeepUncovered(t *testing.T) {
 	assert.Equal(t, 200, candidates[2].priority)
 	assert.Equal(t, 100, candidates[3].priority)
 }
-
-// --- extractContentIDCandidates deep tests ---
 
 func TestExtractContentIDCandidatesDeep_CidPattern(t *testing.T) {
 	html := `<html><body>
@@ -119,8 +111,6 @@ func TestExtractContentIDCandidatesDeep_VariantSuffixMatch(t *testing.T) {
 	assert.NotEmpty(t, candidates)
 }
 
-// --- normalizeContentID more edge cases ---
-
 func TestNormalizeContentIDDeep_AmateurDetection(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -143,8 +133,6 @@ func TestNormalizeContentIDDeep_AmateurDetection(t *testing.T) {
 	}
 }
 
-// --- normalizeID more edge cases ---
-
 func TestNormalizeIDDeep_FiveDigitNumber(t *testing.T) {
 	// t28123 -> T-28123 (5-digit number preserved)
 	assert.Equal(t, "T-28123", normalizeID("t28123"))
@@ -158,8 +146,6 @@ func TestNormalizeIDDeep_PrefixStripping(t *testing.T) {
 	assert.Equal(t, "SMKCX-003", normalizeID("h_1472smkcx003"))
 	assert.Equal(t, "MDB-087", normalizeID("61mdb087"))
 }
-
-// --- stripRentalSuffix more edge cases ---
 
 func TestStripRentalSuffixDeep_Uncovered(t *testing.T) {
 	tests := []struct {
@@ -183,8 +169,6 @@ func TestStripRentalSuffixDeep_Uncovered(t *testing.T) {
 	}
 }
 
-// --- uniqueNonEmptyStrings more tests ---
-
 func TestUniqueNonEmptyStringsDeep(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -205,8 +189,6 @@ func TestUniqueNonEmptyStringsDeep(t *testing.T) {
 	}
 }
 
-// --- buildResolveContentIDSearchQueries ---
-
 func TestBuildResolveContentIDSearchQueriesDeep(t *testing.T) {
 	queries := buildResolveContentIDSearchQueries("ABP-420", "abp00420")
 	assert.NotEmpty(t, queries)
@@ -219,8 +201,6 @@ func TestBuildResolveContentIDSearchQueriesDeep(t *testing.T) {
 	}
 	assert.True(t, found)
 }
-
-// --- extractContentIDFromURL more tests ---
 
 func TestExtractContentIDFromURLDeep(t *testing.T) {
 	tests := []struct {
@@ -240,8 +220,6 @@ func TestExtractContentIDFromURLDeep(t *testing.T) {
 		})
 	}
 }
-
-// --- matchesWithVariantSuffix more tests ---
 
 func TestMatchesWithVariantSuffixDeep(t *testing.T) {
 	tests := []struct {
@@ -267,8 +245,6 @@ func TestMatchesWithVariantSuffixDeep(t *testing.T) {
 	}
 }
 
-// --- hiraganaToRomaji deep tests ---
-
 func TestHiraganaToRomajiDeep_CombinedChars(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -291,8 +267,6 @@ func TestHiraganaToRomajiDeep_CombinedChars(t *testing.T) {
 	}
 }
 
-// --- normalizedContentIDWithoutPadding ---
-
 func TestNormalizedContentIDWithoutPaddingDeep(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -311,8 +285,6 @@ func TestNormalizedContentIDWithoutPaddingDeep(t *testing.T) {
 		})
 	}
 }
-
-// --- extractActressID ---
 
 func TestExtractActressIDDeep(t *testing.T) {
 	tests := []struct {
@@ -335,8 +307,6 @@ func TestExtractActressIDDeep(t *testing.T) {
 	}
 }
 
-// --- cleanActressName ---
-
 func TestCleanActressNameDeep(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -355,8 +325,6 @@ func TestCleanActressNameDeep(t *testing.T) {
 		})
 	}
 }
-
-// --- shouldSkipActressName ---
 
 func TestShouldSkipActressNameDeep(t *testing.T) {
 	tests := []struct {
@@ -377,8 +345,6 @@ func TestShouldSkipActressNameDeep(t *testing.T) {
 		})
 	}
 }
-
-// --- upsertActressInfo deep tests ---
 
 func TestUpsertActressInfoDeep(t *testing.T) {
 	t.Run("merge existing actress", func(t *testing.T) {
@@ -441,8 +407,6 @@ func TestUpsertActressInfoDeep(t *testing.T) {
 	})
 }
 
-// --- normalizeActressThumbURL deep tests ---
-
 func TestNormalizeActressThumbURLDeep(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -470,8 +434,6 @@ func TestNormalizeActressThumbURLDeep(t *testing.T) {
 	}
 }
 
-// --- extractBackgroundImageURL deep tests ---
-
 func TestExtractBackgroundImageURLDeep(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -494,8 +456,6 @@ func TestExtractBackgroundImageURLDeep(t *testing.T) {
 	}
 }
 
-// --- normalizeTrailerURL deep tests ---
-
 func TestNormalizeTrailerURLDeep(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -515,16 +475,12 @@ func TestNormalizeTrailerURLDeep(t *testing.T) {
 	}
 }
 
-// --- buildScopedActressSelector ---
-
 func TestBuildScopedActressSelectorDeep(t *testing.T) {
 	result := buildScopedActressSelector("table")
 	assert.Contains(t, result, "table a[href*='?actress=']")
 	assert.Contains(t, result, "table a[href*='&actress=']")
 	assert.Contains(t, result, "table a[href*='/article=actress/id=']")
 }
-
-// --- findNearestActressContainer ---
 
 func TestFindNearestActressContainerDeep(t *testing.T) {
 	html := `<div><h2>test</h2><p><a href="?actress=1">Actress</a></p></div>`
@@ -539,8 +495,6 @@ func TestFindNearestActressContainerDeep(t *testing.T) {
 	result := findNearestActressContainer(nil)
 	assert.Nil(t, result)
 }
-
-// --- parseHTML extraction from structured HTML ---
 
 func TestParseHTMLDeep_MonthlyPageSkipsActress(t *testing.T) {
 	html := `<html><body>

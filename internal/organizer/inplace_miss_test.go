@@ -20,7 +20,6 @@ import (
 // Line 231-234: Execute with newErr stat error (new stat fails but old stat succeeds)
 // Line 246-251: Execute with currentFilePath == plan.TargetPath (no file rename needed)
 
-// Lines 73-75: buildPlanContext returns error when file template fails
 func TestInPlaceMiss_Plan_BuildPlanContextError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -100,7 +99,6 @@ func TestInPlaceMiss_Plan_FolderMaxBytesEmptyFolderName(t *testing.T) {
 	assert.Equal(t, "ABC-123", plan.FolderName)
 }
 
-// Lines 159-161: inPlace && !forceUpdate with oldDir stat error (targetDir exists but oldDir doesn't)
 func TestInPlaceMiss_Plan_InPlaceConflictWithMissingOldDir(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -111,7 +109,6 @@ func TestInPlaceMiss_Plan_InPlaceConflictWithMissingOldDir(t *testing.T) {
 	m, _ := matcher.NewMatcher(&matcher.Config{})
 	strategy := newInPlaceStrategy(fs, cfg, m, nil)
 
-	// Create a dedicated folder with the "wrong" name
 	_ = fs.MkdirAll("/source/old-name", 0777)
 	_ = afero.WriteFile(fs, "/source/old-name/ABC-123.mp4", []byte("video"), 0644)
 	// Also create the target directory (which should be detected as conflict)

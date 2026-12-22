@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- UpdatePosterCrop: with movie result having movie ---
-
 func TestUpdatePosterCrop_Miss2_WithMovieResult(t *testing.T) {
 	job := newBatchJob([]string{"/test/file.mp4"})
 	job.results.UpdateFileResult("/test/file.mp4", &resultstore.MovieResult{
@@ -37,8 +35,6 @@ func TestUpdatePosterCrop_Miss2_WithMovieResult(t *testing.T) {
 	assert.Equal(t, "https://example.com/cropped.jpg", result.Movie.Poster.CroppedPosterURL)
 	assert.False(t, result.Movie.Poster.ShouldCropPoster)
 }
-
-// --- UpdatePosterFromURL: with movie result ---
 
 func TestUpdatePosterFromURL_Miss2_WithMovieResult(t *testing.T) {
 	job := newBatchJob([]string{"/test/file2.mp4"})
@@ -68,8 +64,6 @@ func TestUpdatePosterFromURL_Miss2_WithMovieResult(t *testing.T) {
 	assert.False(t, result.Movie.Poster.ShouldCropPoster)
 }
 
-// --- backupPosterOriginals: already backed up ---
-
 func TestBackupPosterOriginals_Miss2_AlreadyBacked(t *testing.T) {
 	movie := &models.Movie{
 		Poster: models.PosterState{
@@ -81,8 +75,6 @@ func TestBackupPosterOriginals_Miss2_AlreadyBacked(t *testing.T) {
 	// Should NOT overwrite original since it's already set
 	assert.Equal(t, "https://example.com/original.jpg", movie.Poster.OriginalPosterURL)
 }
-
-// --- FindFileForMovieID: multiple verified files with different part numbers ---
 
 func TestFindFileForMovieID_Miss2_MultipleFilesWithParts(t *testing.T) {
 	job := newBatchJob([]string{"/test/partA.mp4", "/test/partB.mp4"})
@@ -113,15 +105,11 @@ func TestFindFileForMovieID_Miss2_MultipleFilesWithParts(t *testing.T) {
 	assert.NotEmpty(t, result.OldMovieID)
 }
 
-// --- FindMovieResultForMovieID: movie not found ---
-
 func TestFindMovieResultForMovieID_Miss2_NotFound(t *testing.T) {
 	job := newBatchJob([]string{"/test/file.mp4"})
 	_, err := job.results.FindMovieResultForMovieID("NONEXISTENT-001")
 	require.Error(t, err)
 }
-
-// --- FindMovieResultForMovieID: found with movie ---
 
 func TestFindMovieResultForMovieID_Miss2_Found(t *testing.T) {
 	job := newBatchJob([]string{"/test/file.mp4"})
@@ -140,8 +128,6 @@ func TestFindMovieResultForMovieID_Miss2_Found(t *testing.T) {
 	assert.Equal(t, "FOUND-001", result.Movie.ID)
 }
 
-// --- GetMovieResultsForMovieID ---
-
 func TestGetMovieResultsForMovieID_Miss2(t *testing.T) {
 	job := newBatchJob([]string{"/test/file.mp4"})
 	job.results.UpdateFileResult("/test/file.mp4", &resultstore.MovieResult{
@@ -156,8 +142,6 @@ func TestGetMovieResultsForMovieID_Miss2(t *testing.T) {
 	results := job.results.GetMovieResultsForMovieID("MRES-001")
 	assert.Len(t, results, 1)
 }
-
-// --- GetFileMatchInfosForMovieID ---
 
 func TestGetFileMatchInfosForMovieID_Miss2(t *testing.T) {
 	job := newBatchJob([]string{"/test/file.mp4"})
@@ -175,15 +159,11 @@ func TestGetFileMatchInfosForMovieID_Miss2(t *testing.T) {
 	assert.Equal(t, "FMI-001", infos[0].MovieID)
 }
 
-// --- FindFilePathsForMovieID: no paths found ---
-
 func TestFindFilePathsForMovieID_Miss2_NoPaths(t *testing.T) {
 	job := newBatchJob([]string{})
 	result := job.results.FindFilePathsForMovieID("NONEXISTENT-001")
 	assert.Nil(t, result)
 }
-
-// --- FindFilePathsForMovieID: paths found ---
 
 func TestFindFilePathsForMovieID_Miss2_PathsFound(t *testing.T) {
 	job := newBatchJob([]string{"/test/file.mp4"})
@@ -201,16 +181,12 @@ func TestFindFilePathsForMovieID_Miss2_PathsFound(t *testing.T) {
 	assert.Equal(t, "/test/file.mp4", result[0])
 }
 
-// --- SetOperationModeOverride: invalid mode ---
-
 func TestSetOperationModeOverride_Miss2_InvalidMode(t *testing.T) {
 	job := newBatchJob([]string{})
 	err := job.controller.SetOperationModeOverride("invalid-mode")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid operation mode")
 }
-
-// --- SetOperationModeOverride: empty mode defaults to organize ---
 
 func TestSetOperationModeOverride_Miss2_EmptyMode(t *testing.T) {
 	job := newBatchJob([]string{})
@@ -226,8 +202,6 @@ func TestSetOperationModeFromDB_Miss2_InvalidMode(t *testing.T) {
 	job.controller.SetOperationModeOverride("invalid-db-mode")
 }
 
-// --- Run: no workflow configured ---
-
 func TestRun_Miss2_NoWorkflow(t *testing.T) {
 	job := newBatchJob([]string{"/test/file.mp4"})
 	err := newStandaloneJobFromBatchJob(job).Run(context.Background())
@@ -236,8 +210,6 @@ func TestRun_Miss2_NoWorkflow(t *testing.T) {
 	// When both WF and BatchCfg are missing, BatchCfg validation fires first.
 	assert.Contains(t, err.Error(), "cannot run")
 }
-
-// --- Run: no batch config configured ---
 
 func TestRun_Miss2_NoBatchConfig(t *testing.T) {
 	job := newBatchJob([]string{"/test/file.mp4"}, &JobConfig{
@@ -250,8 +222,6 @@ func TestRun_Miss2_NoBatchConfig(t *testing.T) {
 	assert.Contains(t, err.Error(), "batch config not configured")
 }
 
-// --- StartApply: no workflow configured ---
-
 func TestStartApply_Miss2_NoWorkflow(t *testing.T) {
 	job := newBatchJob([]string{"/test/file.mp4"})
 	err := job.Controller().StartApply(context.Background(), ApplyPhaseConfig{})
@@ -259,16 +229,12 @@ func TestStartApply_Miss2_NoWorkflow(t *testing.T) {
 	assert.Contains(t, err.Error(), "workflow not configured")
 }
 
-// --- StartScrape: no workflow configured ---
-
 func TestStartScrape_Miss2_NoWorkflow(t *testing.T) {
 	job := newBatchJob([]string{"/test/file.mp4"})
 	err := job.Controller().StartScrape(context.Background(), []string{"/test/file.mp4"}, ScrapePhaseConfig{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "workflow not configured")
 }
-
-// --- Wait: failed job returns error ---
 
 func TestWait_Miss2_FailedJob(t *testing.T) {
 	job := newBatchJob([]string{})
@@ -278,8 +244,6 @@ func TestWait_Miss2_FailedJob(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed")
 }
 
-// --- Wait: cancelled job returns error ---
-
 func TestWait_Miss2_CancelledJob(t *testing.T) {
 	job := newBatchJob([]string{})
 	job.lifecycle.MarkCancelled()
@@ -288,8 +252,6 @@ func TestWait_Miss2_CancelledJob(t *testing.T) {
 	assert.Contains(t, err.Error(), "cancelled")
 }
 
-// --- Wait: completed job returns nil ---
-
 func TestWait_Miss2_CompletedJob(t *testing.T) {
 	job := newBatchJob([]string{})
 	job.lifecycle.MarkCompleted()
@@ -297,15 +259,11 @@ func TestWait_Miss2_CompletedJob(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- ExcludeFile: all excluded triggers cancel ---
-
 func TestExcludeFile_Miss2_AllExcluded(t *testing.T) {
 	job := newBatchJob([]string{"/test/file.mp4"})
 	excludeFile(job, "/test/file.mp4")
 	assert.Equal(t, models.JobStatusCancelled, job.lifecycle.GetJobStatus())
 }
-
-// --- TemplateEngine: lazy initialization ---
 
 func TestTemplateEngine_Miss2_LazyInit(t *testing.T) {
 	job := newBatchJob([]string{})

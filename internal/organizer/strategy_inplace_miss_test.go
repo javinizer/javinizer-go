@@ -184,7 +184,6 @@ func TestInPlaceStrategy_Execute_RollbackOnFileRenameFailure(t *testing.T) {
 	m, _ := matcher.NewMatcher(&matcher.Config{})
 	strategy := newInPlaceStrategy(fs, cfg, m, nil)
 
-	// Create old directory with a file
 	_ = fs.MkdirAll("/source/old-folder", 0777)
 	_ = afero.WriteFile(fs, "/source/old-folder/old-name.mp4", []byte("video"), 0644)
 
@@ -219,7 +218,6 @@ func TestInPlaceStrategy_Execute_RollbackOnFileRenameFailure(t *testing.T) {
 }
 
 func TestInPlaceStrategy_Execute_MkdirAllFails(t *testing.T) {
-	// Use a read-only filesystem to make MkdirAll fail
 	fs := afero.NewReadOnlyFs(afero.NewMemMapFs())
 	cfg := &Config{}
 	m, _ := matcher.NewMatcher(&matcher.Config{})

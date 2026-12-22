@@ -88,7 +88,6 @@ func TestAnalyze_InvalidFile(t *testing.T) {
 }
 
 func TestAnalyze_TooSmallFile(t *testing.T) {
-	// Create a temporary file that's too small to be a valid video
 	tmpDir := t.TempDir()
 	tmpFile := filepath.Join(tmpDir, "small.mp4")
 

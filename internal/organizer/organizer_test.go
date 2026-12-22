@@ -50,7 +50,6 @@ func TestOrganizer_Plan(t *testing.T) {
 		t.Fatalf("Plan failed: %v", err)
 	}
 
-	// Verify plan
 	if filepath.ToSlash(plan.SourcePath) != filepath.ToSlash("/source/ipx-535.mp4") {
 		t.Errorf("Expected source path /source/ipx-535.mp4, got %s", plan.SourcePath)
 	}
@@ -77,7 +76,6 @@ func TestOrganizer_Plan(t *testing.T) {
 func TestOrganizer_Execute_DryRun(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create source file
 	sourceFile := filepath.Join(tmpDir, "ipx-535.mp4")
 	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
 		t.Fatalf("Failed to create source file: %v", err)
@@ -98,7 +96,6 @@ func TestOrganizer_Execute_DryRun(t *testing.T) {
 		MovieID: "IPX-535",
 	}
 
-	// Execute in dry run mode via Organize seam
 	result, err := org.Organize(context.Background(), OrganizeCmd{
 		Match:     match,
 		Movie:     movie,
@@ -129,7 +126,6 @@ func TestOrganizer_Execute_DryRun(t *testing.T) {
 func TestOrganizer_Execute_ActualMove(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create source file
 	sourceFile := filepath.Join(tmpDir, "source", "ipx-535.mp4")
 	if err := os.MkdirAll(filepath.Dir(sourceFile), 0755); err != nil {
 		t.Fatalf("Failed to create source directory: %v", err)
@@ -159,7 +155,6 @@ func TestOrganizer_Execute_ActualMove(t *testing.T) {
 		t.Fatalf("Plan failed: %v", err)
 	}
 
-	// Execute actual move
 	result, err := org.execute(plan)
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
@@ -180,7 +175,6 @@ func TestOrganizer_Execute_ActualMove(t *testing.T) {
 		t.Error("Target file does not exist after move")
 	}
 
-	// Verify content
 	content, err := os.ReadFile(result.NewPath)
 	if err != nil {
 		t.Fatalf("Failed to read target file: %v", err)
@@ -193,7 +187,6 @@ func TestOrganizer_Execute_ActualMove(t *testing.T) {
 func TestOrganizer_Execute_Conflict(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create source file
 	sourceFile := filepath.Join(tmpDir, "ipx-535.mp4")
 	if err := os.WriteFile(sourceFile, []byte("source"), 0644); err != nil {
 		t.Fatalf("Failed to create source file: %v", err)
@@ -219,7 +212,6 @@ func TestOrganizer_Execute_Conflict(t *testing.T) {
 		t.Fatalf("Plan failed: %v", err)
 	}
 
-	// Create conflicting target file
 	if err := os.MkdirAll(plan.TargetDir, 0755); err != nil {
 		t.Fatalf("Failed to create target dir: %v", err)
 	}
@@ -238,7 +230,6 @@ func TestOrganizer_Execute_Conflict(t *testing.T) {
 		t.Error("Expected conflicts, got none")
 	}
 
-	// Execute should fail
 	result, err := org.execute(plan)
 	if err == nil {
 		t.Error("Expected error due to conflict, got nil")
@@ -252,7 +243,6 @@ func TestOrganizer_Execute_Conflict(t *testing.T) {
 func TestOrganizer_Organize_CopyMode(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create source file
 	sourceFile := filepath.Join(tmpDir, "source", "ipx-535.mp4")
 	if err := os.MkdirAll(filepath.Dir(sourceFile), 0755); err != nil {
 		t.Fatalf("Failed to create source directory: %v", err)
@@ -300,7 +290,6 @@ func TestOrganizer_Organize_CopyMode(t *testing.T) {
 		t.Error("Target file does not exist after copy")
 	}
 
-	// Verify both files have same content
 	sourceContent, _ := os.ReadFile(sourceFile)
 	targetContent, _ := os.ReadFile(result.NewPath)
 	if string(sourceContent) != string(targetContent) {
@@ -695,7 +684,6 @@ func TestValidatePlan(t *testing.T) {
 	cfg := &Config{}
 	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
 
-	// Create a valid source file
 	sourceFile := filepath.Join(tmpDir, "source.mp4")
 	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
 		t.Fatalf("Failed to create source file: %v", err)
@@ -801,7 +789,6 @@ func TestValidatePlan(t *testing.T) {
 func TestOrganizer_OrganizeBatch(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create multiple source files
 	sourceDir := filepath.Join(tmpDir, "source")
 	if err := os.MkdirAll(sourceDir, 0755); err != nil {
 		t.Fatalf("Failed to create source directory: %v", err)
@@ -824,7 +811,6 @@ func TestOrganizer_OrganizeBatch(t *testing.T) {
 
 	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
 
-	// Create matches
 	matches := []models.FileMatchInfo{
 		{
 			Path: filepath.Join(sourceDir, "ipx-535.mp4"), Name: "ipx-535.mp4", Extension: ".mp4",
@@ -836,7 +822,6 @@ func TestOrganizer_OrganizeBatch(t *testing.T) {
 		},
 	}
 
-	// Create movie data
 	releaseDate := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	movies := map[string]*models.Movie{
 		"IPX-535": {ID: "IPX-535", Title: "Movie1", ReleaseDate: &releaseDate},
@@ -855,7 +840,6 @@ func TestOrganizer_OrganizeBatch(t *testing.T) {
 		t.Errorf("Expected 2 results, got %d", len(results))
 	}
 
-	// Verify all files were moved
 	for _, result := range results {
 		if result.Error != nil {
 			t.Errorf("Organize error: %v", result.Error)
@@ -878,7 +862,6 @@ func TestOrganizer_Organize_CopyMode_SourceDoesNotExist(t *testing.T) {
 
 	movie := createTestMovie()
 
-	// Create plan with nonexistent source
 	plan := &OrganizePlan{
 		SourcePath: filepath.Join(tmpDir, "nonexistent.mp4"),
 		TargetDir:  filepath.Join(tmpDir, "target"),
@@ -941,7 +924,6 @@ func TestOrganizer_Plan_WithSubfolderFormat(t *testing.T) {
 func TestOrganizer_Execute_InPlaceRename_DirectoryAlreadyExists(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create source directory with file
 	sourceDir := filepath.Join(tmpDir, "old-folder")
 	if err := os.MkdirAll(sourceDir, 0755); err != nil {
 		t.Fatalf("Failed to create source directory: %v", err)
@@ -994,7 +976,6 @@ func TestOrganizer_Execute_InPlaceRename_DirectoryAlreadyExists(t *testing.T) {
 func TestOrganizer_OrganizeBatch_PartialFailure(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create source directory
 	sourceDir := filepath.Join(tmpDir, "source")
 	if err := os.MkdirAll(sourceDir, 0755); err != nil {
 		t.Fatalf("Failed to create source directory: %v", err)
@@ -1061,7 +1042,6 @@ func TestOrganizer_OrganizeBatch_PartialFailure(t *testing.T) {
 func TestOrganizer_OrganizeBatch_MissingMovieData(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create source file
 	sourceFile := filepath.Join(tmpDir, "ipx-535.mp4")
 	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
 		t.Fatalf("Failed to create source file: %v", err)

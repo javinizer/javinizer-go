@@ -142,8 +142,6 @@ func TestSubtitleFileInfo_Branches(t *testing.T) {
 	}
 }
 
-// --- metadataArtworkStrategy.Plan: empty Name with Path set ---
-
 func TestMetadataArtworkStrategy_Plan_EmptyNameWithPath(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{RenameFile: false}
@@ -162,8 +160,6 @@ func TestMetadataArtworkStrategy_Plan_EmptyNameWithPath(t *testing.T) {
 	assert.Equal(t, "ABC-123.mp4", plan.TargetFile)
 	assert.Equal(t, filepath.ToSlash("/source"), filepath.ToSlash(plan.TargetDir))
 }
-
-// --- strategy_organize: newOrganizeStrategy with nil engine/linker ---
 
 func TestNewOrganizeStrategy_NilEngineAndLinker(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -254,15 +250,12 @@ func TestOrganizeStrategy_Execute_CopyPathWithConflicts(t *testing.T) {
 	_ = result
 }
 
-// --- strategy_inplace.Execute: error branches (unique test names) ---
-
 func TestInPlaceStrategy_Execute_OldDirIsFileNotDir(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{OperationMode: operationmode.OperationModeInPlace, FileFormat: "<ID>", FolderFormat: "<ID>", RenameFile: true}
 	m := &stubMatcherForOrgMiss{result: "ABC-123"}
 	strategy := newInPlaceStrategy(fs, cfg, m, nil)
 
-	// Create a file where a directory is expected
 	require.NoError(t, afero.WriteFile(fs, "/source/notadir", []byte("data"), 0644))
 
 	plan := &OrganizePlan{
@@ -290,7 +283,6 @@ func TestInPlaceStrategy_Execute_SuccessfulInPlaceRename(t *testing.T) {
 	m := &stubMatcherForOrgMiss{result: "ABC-123"}
 	strategy := newInPlaceStrategy(fs, cfg, m, nil)
 
-	// Create old directory with a file
 	require.NoError(t, fs.MkdirAll("/source/OldDir", 0755))
 	require.NoError(t, afero.WriteFile(fs, "/source/OldDir/ABC-123.mp4", []byte("video"), 0644))
 
@@ -321,7 +313,6 @@ func TestInPlaceStrategy_Execute_InPlaceRenameThenFileRename(t *testing.T) {
 	m := &stubMatcherForOrgMiss{result: "ABC-123"}
 	strategy := newInPlaceStrategy(fs, cfg, m, nil)
 
-	// Create old directory with a file that needs renaming
 	require.NoError(t, fs.MkdirAll("/source/OldDir", 0755))
 	require.NoError(t, afero.WriteFile(fs, "/source/OldDir/original.mp4", []byte("video"), 0644))
 
@@ -343,7 +334,6 @@ func TestInPlaceStrategy_Execute_InPlaceRenameThenFileRename(t *testing.T) {
 	assert.True(t, result.Moved)
 	assert.True(t, result.InPlaceRenamed)
 
-	// Verify the file was renamed inside the new directory
 	exists, err := afero.Exists(fs, "/source/NewName/ABC-123.mp4")
 	require.NoError(t, err)
 	assert.True(t, exists)
@@ -403,8 +393,6 @@ func TestInPlaceStrategy_Execute_NonInPlaceMove(t *testing.T) {
 	assert.True(t, result.Moved)
 }
 
-// --- strategy_inplace_norenamefolder Plan: max path length truncation ---
-
 func TestInPlaceNoRenameFolder_Plan_MaxPathLengthTruncation(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -435,8 +423,6 @@ func TestInPlaceNoRenameFolder_Plan_MaxPathLengthTruncation(t *testing.T) {
 		assert.NotNil(t, plan)
 	}
 }
-
-// --- Organize: copy/link path for subtitles ---
 
 func TestOrganizer_Organize_CopyPath_WithSubtitles(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -469,8 +455,6 @@ func TestOrganizer_Organize_CopyPath_WithSubtitles(t *testing.T) {
 	assert.NotNil(t, result)
 }
 
-// --- joinPathUNC: backslash path with trailing separator on elem ---
-
 func TestJoinPathUNC_WindowsTrailingSeparatorOnElem(t *testing.T) {
 	result := joinPathUNC(`C:\base`, `sub\`)
 	assert.Equal(t, `C:\base\sub`, result)
@@ -481,15 +465,11 @@ func TestJoinPathUNC_WindowsEmptyElem(t *testing.T) {
 	assert.Equal(t, `C:\base\sub`, result)
 }
 
-// --- pathDir: UNC path where dir would be shorter than share root ---
-
 func TestPathDir_UNCShareRootProtection(t *testing.T) {
 	// UNC path where trimming would go below share root
 	result := pathDir(`\\server\share`)
 	assert.Equal(t, `\\server\share`, result)
 }
-
-// --- strategy_organize.Plan: subfolder format ---
 
 func TestOrganizeStrategy_Plan_WithSubfolderFormat(t *testing.T) {
 	fs := afero.NewMemMapFs()

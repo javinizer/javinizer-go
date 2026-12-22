@@ -41,10 +41,8 @@ func TestRescrapeBatchMovie_MultiPartPosterCleanup_DataNilSibling(t *testing.T) 
 	deps := createTestDeps(t, cfg, "")
 	deps.CoreDeps.GetRegistry().RegisterInstance(&noPosterStubScraper{})
 
-	// Create job with two multi-part files
 	job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-001-A.mp4", "/tmp/IPX-001-B.mp4"})
 
-	// First file has valid Data
 	setJobResult(job, "/tmp/IPX-001-A.mp4", &resultstore.MovieResult{
 		ResultID:      "IPX-001-A",
 		FileMatchInfo: models.FileMatchInfo{Path: "/tmp/IPX-001-A.mp4", MovieID: "IPX-001"},
@@ -75,7 +73,6 @@ func TestRescrapeBatchMovie_MultiPartPosterCleanup_DataNilSibling(t *testing.T) 
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	// Verify both files still exist in results
 	status := job.GetStatus()
 	require.Len(t, status.Results, 2, "Both files should still exist")
 
@@ -316,7 +313,6 @@ func TestRescrapeBatchMovie_CASRevisionConflict(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	deps.CoreDeps.GetRegistry().RegisterInstance(&noPosterStubScraper{})
 
-	// Create job with a file
 	job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-200-A.mp4"})
 	setJobResult(job, "/tmp/IPX-200-A.mp4", &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/tmp/IPX-200-A.mp4", MovieID: "IPX-200"},
@@ -329,7 +325,6 @@ func TestRescrapeBatchMovie_CASRevisionConflict(t *testing.T) {
 
 	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
-	// Make a rescrape request
 	body, _ := json.Marshal(contracts.BatchRescrapeRequest{
 		SelectedScrapers:  []string{"stub-no-poster"},
 		ManualSearchInput: "IPX-200",
@@ -341,7 +336,6 @@ func TestRescrapeBatchMovie_CASRevisionConflict(t *testing.T) {
 	// (before any modification in this test), and the CAS check should pass
 	assert.Equal(t, http.StatusOK, rec.Code, "Rescrape should succeed when revision matches")
 
-	// Verify the revision was incremented
 	status := job.GetStatus()
 	result := status.Results["/tmp/IPX-200-A.mp4"]
 	require.NotNil(t, result)
@@ -360,7 +354,6 @@ func TestRescrapeBatchMovie_ConcurrentRescrapeDetected(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	deps.CoreDeps.GetRegistry().RegisterInstance(&blockedRescrapeScraper{started: started, release: release})
 
-	// Create job
 	job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-300.mp4"})
 	setJobResult(job, "/tmp/IPX-300.mp4", &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/tmp/IPX-300.mp4", MovieID: "IPX-300"},
@@ -446,7 +439,6 @@ func TestRescrapeBatchMovie_ConcurrentJobStateMutation(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	deps.CoreDeps.GetRegistry().RegisterInstance(&noPosterStubScraper{})
 
-	// Create job with single file
 	job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-300.mp4"})
 	setJobResult(job, "/tmp/IPX-300.mp4", &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/tmp/IPX-300.mp4", MovieID: "IPX-300"},
@@ -487,7 +479,6 @@ func TestRescrapeBatchMovie_ConcurrentJobStateMutation(t *testing.T) {
 
 	wg.Wait()
 
-	// Verify job state is consistent
 	status := job.GetStatus()
 	result := status.Results["/tmp/IPX-300.mp4"]
 	require.NotNil(t, result)
@@ -561,7 +552,6 @@ func TestRescrapeBatchMovie_ScraperCompatibility_Validation(t *testing.T) {
 
 	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
-	// Send URL that no scraper can handle
 	body, err := json.Marshal(contracts.BatchRescrapeRequest{
 		ManualSearchInput: "https://unsupported-site.com/video/12345",
 	})
@@ -642,7 +632,6 @@ func TestRescrapeBatchMovie_PosterCleanup(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	deps.CoreDeps.GetRegistry().RegisterInstance(&noPosterStubScraper{})
 
-	// Create job with single file
 	job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-900.mp4"})
 	setJobResult(job, "/tmp/IPX-900.mp4", &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/tmp/IPX-900.mp4", MovieID: "IPX-900"},
@@ -650,7 +639,6 @@ func TestRescrapeBatchMovie_PosterCleanup(t *testing.T) {
 		Movie:         &models.Movie{ID: "IPX-900", Title: "Original"},
 	})
 
-	// Create old poster file
 	posterDir := filepath.Join(cfg.System.TempDir, "posters", job.GetID())
 	require.NoError(t, os.MkdirAll(posterDir, 0o755))
 	oldPosterPath := filepath.Join(posterDir, "IPX-900.jpg")
@@ -673,7 +661,6 @@ func TestRescrapeBatchMovie_PosterCleanup(t *testing.T) {
 	_, err = os.Stat(oldPosterPath)
 	assert.True(t, os.IsNotExist(err), "Old poster should be removed when ID changes and no siblings exist")
 
-	// Verify movie ID changed
 	status := job.GetStatus()
 	result := status.Results["/tmp/IPX-900.mp4"]
 	require.NotNil(t, result)
@@ -697,7 +684,6 @@ func TestRescrapeBatchMovie_OverlappingRescrape_CaseInsensitiveFS(t *testing.T) 
 	deps := createTestDeps(t, cfg, "")
 	deps.CoreDeps.GetRegistry().RegisterInstance(&noPosterStubScraper{})
 
-	// Create job with single file
 	job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-800.mp4"})
 
 	// Initial state: movie with lowercase ID
@@ -752,7 +738,6 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteCleanup(t *testing.T) {
 	}
 	deps.CoreDeps.GetRegistry().RegisterInstance(posterGenScraper)
 
-	// Create job with single file having MovieID "ABC-001"
 	job := createJobWithWF(deps, cfg, []string{"/tmp/test-video.mp4"})
 	setJobResult(job, "/tmp/test-video.mp4", &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/tmp/test-video.mp4", MovieID: "ABC-001"},
@@ -904,7 +889,6 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteCleanup(t *testing.T) {
 		t.Fatalf("Unexpected final movie ID: %s", finalMovieID)
 	}
 
-	// Verify poster cleanup
 	_, errA := os.Stat(posterA)
 
 	// Original poster (ABC-001) should be deleted - cleaned up by the winner
@@ -915,7 +899,6 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteCleanup(t *testing.T) {
 	// and the poster directory state may differ from the idealized CAS/sequential model.
 	// The critical invariant is: no data corruption occurs (verified by the status checks above).
 
-	// Verify no orphaned posters beyond what we pre-created
 	entries, err := os.ReadDir(posterDir)
 	require.NoError(t, err)
 	var posterFiles []string
@@ -949,7 +932,6 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteResolvesToOriginal(t *testing.T) 
 	}
 	deps.CoreDeps.GetRegistry().RegisterInstance(posterGenScraper)
 
-	// Create job with single file having MovieID "ABC-001"
 	job := createJobWithWF(deps, cfg, []string{"/tmp/test-video.mp4"})
 	setJobResult(job, "/tmp/test-video.mp4", &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/tmp/test-video.mp4", MovieID: "ABC-001"},
@@ -1014,10 +996,8 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteResolvesToOriginal(t *testing.T) 
 
 	wg.Wait()
 
-	// Verify request 2 succeeded
 	require.Equal(t, http.StatusOK, int(req2Status.Load()), "Rescrape 2 should succeed")
 
-	// Verify final state
 	status := job.GetStatus()
 	result := status.Results["/tmp/test-video.mp4"]
 	require.NotNil(t, result, "Result should exist")
@@ -1026,7 +1006,6 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteResolvesToOriginal(t *testing.T) 
 	require.Equal(t, "ABC-001", result.FileMatchInfo.MovieID, "Final MovieID should be ABC-001 (resolves to original)")
 	t.Log("Final MovieID: ABC-001 (resolves to original)")
 
-	// Verify poster cleanup
 	_, errA := os.Stat(posterA)
 	_, errB := os.Stat(posterB)
 
@@ -1039,7 +1018,6 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteResolvesToOriginal(t *testing.T) 
 	// the intermediate poster ABC-002 was still cleaned up via the overwrite cleanup branch
 	assert.True(t, os.IsNotExist(errB), "Intermediate poster ABC-002.jpg should be deleted (not orphaned)")
 
-	// Verify no orphaned posters
 	entries, _ := os.ReadDir(posterDir)
 	var posterFiles []string
 	for _, entry := range entries {
@@ -1063,11 +1041,9 @@ func TestRescrapeBatchMovie_SequentialStaleOverwriteSucceeds(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
 
-	// Register both scrapers
 	fastScraper := &noPosterStubScraper{}
 	deps.CoreDeps.GetRegistry().RegisterInstance(fastScraper)
 
-	// Create job with single file having MovieID "ABC-001"
 	job := createJobWithWF(deps, cfg, []string{"/tmp/test-video.mp4"})
 	setJobResult(job, "/tmp/test-video.mp4", &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/tmp/test-video.mp4", MovieID: "ABC-001"},

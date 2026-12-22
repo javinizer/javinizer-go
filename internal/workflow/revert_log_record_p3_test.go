@@ -452,7 +452,6 @@ func TestRevertLog_RepoFailureLegs(t *testing.T) {
 	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil)
 	opIDStr := opID
 
-	// update-failure legs on all three mutators against a VALID row.
 	require.Error(t, broken.RecordReplacement(ctx, opIDStr, dest, dest+".c"))
 	require.Error(t, broken.ReleaseReplacement(ctx, opIDStr, dest, dest+".b"))
 	require.Error(t, broken.ConfirmReplacement(ctx, opIDStr, dest, dest+".b"))

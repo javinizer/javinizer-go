@@ -135,8 +135,6 @@ func TestEditCommitterPublishFailureAfterCommitSurfaces(t *testing.T) {
 	require.ErrorContains(t, err, "publish committed edit")
 }
 
-// --- editAdmissionError matrix ---
-
 func TestEditAdmissionErrorMatrix(t *testing.T) {
 	assert.Error(t, editAdmissionError("J", models.JobStatusPending, ""), "pending jobs reject edits")
 	assert.Error(t, editAdmissionError("J", models.JobStatusRunning, string(JobPhaseScrape)), "running scrape-phase rejects")
@@ -148,8 +146,6 @@ func TestEditAdmissionErrorMatrix(t *testing.T) {
 	assert.NoError(t, editAdmissionError("J", models.JobStatusFailed, ""))
 	assert.NoError(t, editAdmissionError("J", models.JobStatusCancelled, ""))
 }
-
-// --- BatchJob reader / editor direct coverage ---
 
 func TestJobReaderGetCurrentPhase(t *testing.T) {
 	job := newBatchJob([]string{"/f/a.mp4"})

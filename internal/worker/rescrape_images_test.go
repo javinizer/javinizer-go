@@ -104,8 +104,6 @@ func TestRescrapeImage_SameID_PreferNFO_ExistingEmptyFillsFromScraper(t *testing
 	assert.Equal(t, "https://new.invalid/cover.jpg", merged.Poster.CoverURL)
 }
 
-// === CroppedPosterURL always follows the scraper ===
-
 func TestRescrapeImage_CroppedPosterURL_AlwaysScraped(t *testing.T) {
 	existing := existingMovie()
 	existing.Poster.CroppedPosterURL = "https://old.invalid/cropped.jpg"

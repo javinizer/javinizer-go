@@ -35,11 +35,9 @@ func TestServeTempPoster(t *testing.T) {
 	posterDir := filepath.Join(tempDir, "posters", jobID)
 	require.NoError(t, os.MkdirAll(posterDir, 0755))
 
-	// Create a test poster file
 	posterPath := filepath.Join(posterDir, "test-poster.jpg")
 	require.NoError(t, os.WriteFile(posterPath, []byte("fake jpeg data"), 0644))
 
-	// Create deps with config that has TempDir set to tempDir
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.ImageCacheEnabled = false
 	cfg.System.TempDir = tempDir
@@ -119,7 +117,6 @@ func TestServeTempPoster_PathTraversalDefenseInDepth(t *testing.T) {
 	sensitiveFile := filepath.Join(tempDir, "sensitive.jpg")
 	require.NoError(t, os.WriteFile(sensitiveFile, []byte("sensitive data"), 0644))
 
-	// Create deps with config that has TempDir set to tempDir
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.ImageCacheEnabled = false
 	cfg.System.TempDir = tempDir
@@ -142,11 +139,9 @@ func TestServeCroppedPoster(t *testing.T) {
 	require.NoError(t, os.Chdir(tempDir))
 	defer func() { _ = os.Chdir(originalWd) }()
 
-	// Create data/posters directory
 	posterDir := filepath.Join("data", "posters")
 	require.NoError(t, os.MkdirAll(posterDir, 0755))
 
-	// Create a test poster file
 	posterPath := filepath.Join(posterDir, "test-cropped.jpg")
 	require.NoError(t, os.WriteFile(posterPath, []byte("fake jpeg data"), 0644))
 
@@ -212,11 +207,9 @@ func TestServeCroppedPoster_PathTraversalDefenseInDepth(t *testing.T) {
 	require.NoError(t, os.Chdir(tempDir))
 	defer func() { _ = os.Chdir(originalWd) }()
 
-	// Create data/posters directory
 	posterDir := filepath.Join("data", "posters")
 	require.NoError(t, os.MkdirAll(posterDir, 0755))
 
-	// Create a sensitive file outside the poster directory
 	sensitiveFile := filepath.Join("data", "sensitive.jpg")
 	require.NoError(t, os.WriteFile(sensitiveFile, []byte("sensitive data"), 0644))
 
@@ -237,12 +230,10 @@ func TestServeTempPoster_ValidJpgExtensions(t *testing.T) {
 	posterDir := filepath.Join(tempDir, "posters", jobID)
 	require.NoError(t, os.MkdirAll(posterDir, 0755))
 
-	// Create test files with different extensions
 	require.NoError(t, os.WriteFile(filepath.Join(posterDir, "test.jpg"), []byte("jpeg"), 0644))
 	require.NoError(t, os.WriteFile(filepath.Join(posterDir, "test.JPG"), []byte("jpeg"), 0644))
 	require.NoError(t, os.WriteFile(filepath.Join(posterDir, "test.Jpg"), []byte("jpeg"), 0644))
 
-	// Create deps with config that has TempDir set to tempDir
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.ImageCacheEnabled = false
 	cfg.System.TempDir = tempDir

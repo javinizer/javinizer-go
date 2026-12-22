@@ -17,8 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- downloadPoster error paths ---
-
 func TestDownloadPoster_Disabled(t *testing.T) {
 	memFS := afero.NewMemMapFs()
 	cfg := &Config{DownloadPoster: false}
@@ -213,8 +211,6 @@ func TestDownloadPoster_CropFailure(t *testing.T) {
 	}
 }
 
-// --- downloadCover error paths ---
-
 func TestDownloadCover_Disabled(t *testing.T) {
 	memFS := afero.NewMemMapFs()
 	cfg := &Config{DownloadCover: false}
@@ -247,8 +243,6 @@ func TestDownloadCover_NoCoverURL(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, result.Downloaded)
 }
-
-// --- downloadTrailer error paths ---
 
 func TestDownloadTrailer_Disabled(t *testing.T) {
 	memFS := afero.NewMemMapFs()
@@ -298,8 +292,6 @@ func TestDownloadTrailer_DefaultExtensionWhenNoExt(t *testing.T) {
 	// Should default to .mp4 extension
 	assert.Contains(t, result.LocalPath, ".mp4")
 }
-
-// --- downloadExtrafanart error paths ---
 
 func TestDownloadExtrafanart_Disabled(t *testing.T) {
 	memFS := afero.NewMemMapFs()
@@ -351,8 +343,6 @@ func TestDownloadExtrafanart_ContextCancellation(t *testing.T) {
 		assert.Error(t, err)
 	}
 }
-
-// --- downloadActressImages error paths ---
 
 func TestDownloadActressImages_Disabled(t *testing.T) {
 	memFS := afero.NewMemMapFs()
@@ -419,8 +409,6 @@ func TestDownloadActressImages_SkipsNoThumbURL(t *testing.T) {
 	assert.Empty(t, results) // Skipped because no thumb URL
 }
 
-// --- downloadAllWithExtrafanart: partial error sentinel ---
-
 func TestDownloadAllWithExtrafanart_PartialError(t *testing.T) {
 	// Both cover and poster fail → DownloadPartialError
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -453,8 +441,6 @@ func TestDownloadAllWithExtrafanart_PartialError(t *testing.T) {
 	assert.ErrorAs(t, err, &partialErr)
 	assert.Greater(t, len(results), 0)
 }
-
-// --- Download (public seam) ---
 
 func TestDownload_ExtrafanartOverride(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -599,8 +585,6 @@ func TestDownload_UsesConfigExtrafanartWhenNil(t *testing.T) {
 	assert.NotNil(t, outcome)
 }
 
-// --- Fallback filename generation when template is empty ---
-
 func TestDownloadCover_FallbackFilename(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		img := image.NewRGBA(image.Rect(0, 0, 200, 300))
@@ -685,8 +669,6 @@ func TestDownloadTrailer_FallbackFilename(t *testing.T) {
 	assert.Contains(t, result.LocalPath, "TEST-072-trailer.mp4")
 }
 
-// --- Extrafanart screenshot fallback filename ---
-
 func TestDownloadExtrafanart_FallbackFilename(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		img := image.NewRGBA(image.Rect(0, 0, 200, 300))
@@ -744,8 +726,6 @@ func TestDownloadExtrafanart_NoPadding(t *testing.T) {
 	require.Len(t, results, 1)
 	assert.Contains(t, results[0].LocalPath, "fanart1.jpg")
 }
-
-// --- downloadAllWithExtrafanart: multipart actress download ---
 
 func TestDownloadAllWithExtrafanart_SecondPartSkipsActress(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -70,8 +70,6 @@ func TestParseResultsJSON_FalsePositiveDataTypeInTitle(t *testing.T) {
 	assert.Equal(t, "ABC-002", mr.Movie.ID)
 }
 
-// --- ParseResultsJSON: legacy format with provenance ---
-
 func TestParseResultsJSON_LegacyWithProvenance(t *testing.T) {
 	legacyResults := map[string]any{
 		"file1.mp4": map[string]any{
@@ -96,8 +94,6 @@ func TestParseResultsJSON_LegacyWithProvenance(t *testing.T) {
 	assert.Equal(t, "r18dev", parsed.Provenance["file1.mp4"].FieldSources["title"])
 	assert.Equal(t, "javdb", parsed.Provenance["file1.mp4"].ActressSources["actress_0"])
 }
-
-// --- ParseResultsJSON: legacy format no provenance ---
 
 func TestParseResultsJSON_LegacyNoProvenance(t *testing.T) {
 	legacyResults := map[string]any{

@@ -64,7 +64,6 @@ func TestMovieResultClone_PointerFields_Independent(t *testing.T) {
 	*clone.PosterError = "new error"
 	*clone.TranslationWarning = "new warning"
 
-	// Verify originals unchanged
 	if !orig.EndedAt.Equal(now) {
 		t.Errorf("original EndedAt changed: got %v, want %v", *orig.EndedAt, now)
 	}
@@ -146,7 +145,6 @@ func TestProvenanceData_Clone_Independent(t *testing.T) {
 	clone.FieldSources["newkey"] = "newvalue"
 	clone.ActressSources["actress_1"] = "dmm"
 
-	// Verify originals unchanged
 	if orig.FieldSources["title"] != "r18dev" {
 		t.Errorf("original FieldSources[\"title\"] changed: got %q, want %q", orig.FieldSources["title"], "r18dev")
 	}

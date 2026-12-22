@@ -19,8 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---- Helpers ----
-
 // createTestJPEG writes a small valid JPEG into the given filesystem path.
 func createTestJPEG(fs afero.Fs, path string, width, height int) error {
 	if err := fs.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -50,8 +48,6 @@ func newTestManagerBypassSSRF(httpClient httpclientiface.HTTPClient) *PosterMana
 	return pm.WithSSRFCheck(func(_ string) error { return nil })
 }
 
-// ---- validatePosterID ----
-
 func TestValidatePosterID(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -78,8 +74,6 @@ func TestValidatePosterID(t *testing.T) {
 	}
 }
 
-// ---- validateJobID ----
-
 func TestValidateJobID(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -104,8 +98,6 @@ func TestValidateJobID(t *testing.T) {
 		})
 	}
 }
-
-// ---- validatePathsWithinDir ----
 
 func TestValidatePathWithinDir(t *testing.T) {
 	dir := "/tmp/posters/job1"
@@ -143,8 +135,6 @@ func TestValidatePathsWithinDirChecksInOrder(t *testing.T) {
 	require.EqualError(t, validatePathsWithinDir(dir, first, second), fmt.Sprintf("path %q escapes directory %q", first, dir))
 	require.EqualError(t, validatePathsWithinDir(dir, valid, second), fmt.Sprintf("path %q escapes directory %q", second, dir))
 }
-
-// ---- CropWithBounds ----
 
 func TestCropWithBounds_InvalidPosterID(t *testing.T) {
 	pm := newTestManager(http.DefaultClient)
@@ -205,7 +195,6 @@ func TestCropWithBounds_CorruptFullSourceDoesNotReplacePreview(t *testing.T) {
 func TestCropWithBounds_FallbackToNonFullPath(t *testing.T) {
 	pm := newTestManager(http.DefaultClient)
 
-	// Create only the non-"-full" variant.
 	posterID := "ABC-123"
 	posterDir := filepath.Join(pm.tempDir, "posters", "job1")
 	sourcePath := filepath.Join(posterDir, posterID+".jpg")
@@ -247,13 +236,10 @@ func TestCropWithBounds_Success(t *testing.T) {
 	assert.NotEmpty(t, result.CroppedURL)
 	assert.Contains(t, result.CroppedURL, "/api/v1/temp/posters/job1/ABC-123.jpg")
 
-	// Verify cropped file exists.
 	exists, err := afero.Exists(pm.fs, result.CroppedPath)
 	assert.True(t, exists)
 	assert.NoError(t, err)
 }
-
-// ---- DownloadFromURL ----
 
 func TestDownloadFromURL_InvalidPosterID(t *testing.T) {
 	pm := newTestManager(http.DefaultClient)
@@ -295,7 +281,6 @@ func TestDownloadFromURL_InvalidScheme(t *testing.T) {
 func TestDownloadFromURL_Success(t *testing.T) {
 	var serverURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Verify headers.
 		assert.Equal(t, "TestAgent", r.Header.Get("User-Agent"))
 		assert.Contains(t, r.Header.Get("Accept"), "image/")
 		// Auto-referer is generated from the URL since no custom referer was provided.
@@ -319,12 +304,10 @@ func TestDownloadFromURL_Success(t *testing.T) {
 	assert.NotEmpty(t, result.FullPath)
 	assert.Contains(t, result.CroppedURL, "/api/v1/temp/posters/job1/ABC-123.jpg")
 
-	// Verify the full image file exists.
 	exists, err := afero.Exists(pm.fs, result.FullPath)
 	assert.True(t, exists)
 	assert.NoError(t, err)
 
-	// Verify the cropped image file exists.
 	exists, err = afero.Exists(pm.fs, result.CroppedPath)
 	assert.True(t, exists)
 	assert.NoError(t, err)
@@ -367,9 +350,7 @@ func TestDownloadFromURL_NonOKStatus(t *testing.T) {
 
 func TestDownloadFromURL_TooLarge(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		// Write more than maxPosterSize+1 bytes.
 		w.Header().Set("Content-Type", "image/jpeg")
-		// Send maxPosterSize + 2 bytes of zeros.
 		_, _ = io.CopyN(w, zeroReader{}, maxPosterSize+2)
 	}))
 	defer srv.Close()
@@ -413,7 +394,6 @@ func TestDownloadFromURL_CropFallbackToCopy(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, result.CroppedPath)
 
-	// Verify the cropped file exists.
 	exists, err := afero.Exists(pm.fs, result.CroppedPath)
 	assert.True(t, exists)
 }
@@ -436,8 +416,6 @@ type failingHTTPClient struct{}
 func (f *failingHTTPClient) Do(_ *http.Request) (*http.Response, error) {
 	return nil, errors.New("network failure")
 }
-
-// ---- copyFile ----
 
 func TestCopyFile(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -498,8 +476,6 @@ func TestPosterManagerInterface_Satisfied(t *testing.T) {
 	pm := NewPosterManager(afero.NewMemMapFs(), "/tmp", http.DefaultClient, 0)
 	assert.NotNil(t, pm)
 }
-
-// ---- Context cancellation ----
 
 func TestDownloadFromURL_CancelledContext(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -565,13 +541,9 @@ func TestDownloadFromURL_AutoReferer(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// ---- MaxPosterSize constant ----
-
 func TestMaxPosterSize(t *testing.T) {
 	assert.Equal(t, 50<<20, maxPosterSize, "maxPosterSize should be 50 MB")
 }
-
-// ---- DownloadFromURL creates temp dir ----
 
 func TestDownloadFromURL_CreatesTempDir(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -592,13 +564,10 @@ func TestDownloadFromURL_CreatesTempDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, result.FullPath)
 
-	// Verify directory was created.
 	exists, err := afero.DirExists(fs, "/fresh-tmp/posters/job1")
 	assert.True(t, exists)
 	assert.NoError(t, err)
 }
-
-// ---- DownloadFromURL temp file cleanup on error ----
 
 func TestDownloadFromURL_CleansUpTempOnError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

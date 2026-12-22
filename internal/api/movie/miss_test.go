@@ -22,8 +22,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 )
 
-// --- scrapeMovie: cancelled request context ---
-
 func TestScrapeMovie_Miss_CancelledContext(t *testing.T) {
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
@@ -54,8 +52,6 @@ func TestScrapeMovie_Miss_CancelledContext(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
 
-// --- scrapeMovie: workflow not available ---
-
 func TestScrapeMovie_Miss_WorkflowNotAvailable(t *testing.T) {
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
@@ -79,8 +75,6 @@ func TestScrapeMovie_Miss_WorkflowNotAvailable(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
 
-// --- scrapeMovie: invalid JSON body ---
-
 func TestScrapeMovie_Miss_InvalidJSON(t *testing.T) {
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
@@ -100,8 +94,6 @@ func TestScrapeMovie_Miss_InvalidJSON(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
-
-// --- getMovie: not found ---
 
 func TestGetMovie_Miss_NotFound(t *testing.T) {
 	cfg := &config.Config{
@@ -123,8 +115,6 @@ func TestGetMovie_Miss_NotFound(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-// --- listMovies: repo error ---
-
 func TestListMovies_Miss_RepoError(t *testing.T) {
 	movieDeps := NewMovieDeps(&errMovieRepo{})
 
@@ -136,8 +126,6 @@ func TestListMovies_Miss_RepoError(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
-
-// --- rescrapeMovie: empty selected scrapers ---
 
 func TestRescrapeMovie_Miss_EmptyScrapers(t *testing.T) {
 	cfg := &config.Config{
@@ -163,8 +151,6 @@ func TestRescrapeMovie_Miss_EmptyScrapers(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- rescrapeMovie: workflow not available ---
-
 func TestRescrapeMovie_Miss_WorkflowNotAvailable(t *testing.T) {
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
@@ -189,8 +175,6 @@ func TestRescrapeMovie_Miss_WorkflowNotAvailable(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
 
-// --- rescrapeMovie: invalid JSON body ---
-
 func TestRescrapeMovie_Miss_InvalidJSON(t *testing.T) {
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
@@ -212,8 +196,6 @@ func TestRescrapeMovie_Miss_InvalidJSON(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- compareNFO: workflow not available ---
-
 func TestCompareNFO_Miss_WorkflowNotAvailable(t *testing.T) {
 	tempDir := t.TempDir()
 	nfoPath := filepath.Join(tempDir, "WF-001.nfo")
@@ -231,7 +213,6 @@ func TestCompareNFO_Miss_WorkflowNotAvailable(t *testing.T) {
 	}
 
 	deps := createTestDeps(t, cfg, "")
-	// Remove workflow
 	movieDeps := NewMovieDeps(deps.Repos.MovieRepo)
 	movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
 
@@ -248,8 +229,6 @@ func TestCompareNFO_Miss_WorkflowNotAvailable(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
-
-// --- compareNFO: invalid preset ---
 
 func TestCompareNFO_Miss_InvalidPreset(t *testing.T) {
 	tempDir := t.TempDir()
@@ -285,22 +264,16 @@ func TestCompareNFO_Miss_InvalidPreset(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- validateNFOPath: invalid path ---
-
 func TestValidateNFOPath_Miss_InvalidPath(t *testing.T) {
 	_, err := validateNFOPath("/nonexistent/path/file.nfo", []string{"/some/dir"})
 	require.Error(t, err)
 }
-
-// --- validateNFOPath: empty allowed dirs ---
 
 func TestValidateNFOPath_Miss_EmptyAllowedDirs(t *testing.T) {
 	_, err := validateNFOPath("/some/path/file.nfo", []string{})
 	require.Error(t, err)
 	assert.Equal(t, ErrNFOAccessDenied, err)
 }
-
-// --- errMovieRepo: a repo that always returns errors ---
 
 type errMovieRepo struct{}
 

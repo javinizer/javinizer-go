@@ -13,17 +13,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// --- configToYAMLDocument: 66.7% ---
-
-// --- parseYAMLDocument: 83.3% ---
-
 func TestMiss3_ParseYAMLDocument_ValidYAML(t *testing.T) {
 	doc, err := parseYAMLDocument([]byte("key: value"))
 	require.NoError(t, err)
 	assert.Equal(t, yaml.DocumentNode, doc.Kind)
 }
-
-// --- encodeYAMLDocument: 88.9% ---
 
 func TestMiss3_EncodeYAMLDocument_ValidDoc(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
@@ -33,8 +27,6 @@ func TestMiss3_EncodeYAMLDocument_ValidDoc(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, data)
 }
-
-// --- isProcessAlive: 88.9% ---
 
 func TestMiss3_IsProcessAlive_ZeroPID(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -49,8 +41,6 @@ func TestMiss3_IsProcessAlive_NegativePID(t *testing.T) {
 	}
 	assert.False(t, isProcessAlive(-1))
 }
-
-// --- shouldReapConfigLock: 88.9% ---
 
 func TestMiss3_ShouldReapConfigLock_StaleOwnPID(t *testing.T) {
 	now := time.Now()
@@ -82,8 +72,6 @@ func TestMiss3_ShouldReapConfigLock_FreshLiveProcess(t *testing.T) {
 	result := shouldReapConfigLock(content, now.Add(-10*time.Second), now)
 	assert.False(t, result)
 }
-
-// --- acquireConfigFileLock: 71.8% ---
 
 func TestMiss3_AcquireConfigFileLock_ReadonlyDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -125,8 +113,6 @@ func TestMiss3_AcquireConfigFileLock_ConcurrentSecondRelease(t *testing.T) {
 	unlock()
 }
 
-// --- syncDir: 70.0% ---
-
 func TestMiss3_SyncDir_NonExistentDir(t *testing.T) {
 	err := syncDir(filepath.Join(t.TempDir(), "no-such-dir"))
 	require.Error(t, err)
@@ -136,14 +122,10 @@ func TestMiss3_SyncDir_ExistingDir(t *testing.T) {
 	require.NoError(t, syncDir(t.TempDir()))
 }
 
-// --- atomicReplaceFile: 57.7% ---
-
 func TestMiss3_AtomicReplaceFile_MissingDir(t *testing.T) {
 	err := defaultStorage().atomicReplace(filepath.Join(t.TempDir(), "missing", "config.yaml"), []byte("x"))
 	require.Error(t, err)
 }
-
-// --- replaceFile: 87.5% ---
 
 func TestMiss3_ReplaceFile_PermissionDenied(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -177,8 +159,6 @@ func TestMiss3_ReplaceFile_PreservesDestinationAfterFailedRename(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "original", string(data))
 }
-
-// --- Save: 82.9% ---
 
 func TestMiss3_Save_MalformedYAMLFallback(t *testing.T) {
 	dir := t.TempDir()
@@ -238,8 +218,6 @@ func TestMiss3_Save_NewFile(t *testing.T) {
 	assert.Contains(t, string(data), "port: 9090")
 }
 
-// --- LoadOrCreate: 91.2% ---
-
 func TestMiss3_LoadOrCreate_StatPermissionDenied(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows doesn't enforce Unix-style directory permissions")
@@ -276,16 +254,12 @@ func TestMiss3_LoadOrCreate_PrepareChangedSave(t *testing.T) {
 	require.NotNil(t, loaded)
 }
 
-// --- createConfigFromEmbedded: 85.7% ---
-
 func TestMiss3_CreateConfigFromEmbedded_NoEnv(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	cfg, err := defaultStorage().createFromEmbedded(path)
 	require.NoError(t, err)
 	assert.Equal(t, CurrentConfigVersion, cfg.ConfigVersion)
 }
-
-// --- mergeYAMLNode: sequence node ---
 
 func TestMiss3_MergeYAMLNode_SequenceReplaced(t *testing.T) {
 	dst := &yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{
@@ -299,8 +273,6 @@ func TestMiss3_MergeYAMLNode_SequenceReplaced(t *testing.T) {
 	assert.Equal(t, "hc", dst.HeadComment)
 	assert.Equal(t, "new", dst.Content[0].Value)
 }
-
-// --- Load: read error ---
 
 func TestMiss3_Load_ReadError(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -323,8 +295,6 @@ func TestMiss3_Load_FileNotFound(t *testing.T) {
 	require.NotNil(t, cfg)
 }
 
-// --- releaseConfigFileLock ---
-
 func TestMiss3_ReleaseConfigFileLock_TokenMismatch(t *testing.T) {
 	dir := t.TempDir()
 	lockPath := filepath.Join(dir, "config.yaml.lock")
@@ -339,8 +309,6 @@ func TestMiss3_ReleaseConfigFileLock_AlreadyGone(t *testing.T) {
 	releaseConfigFileLock(filepath.Join(t.TempDir(), "config.yaml.lock"), "any")
 }
 
-// --- applyInitDefaultsFromEnv ---
-
 func TestMiss3_ApplyInitDefaultsFromEnv_Whitespace(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "  ")
 	t.Setenv("JAVINIZER_INIT_ALLOWED_DIRECTORIES", "  ,  ")
@@ -349,17 +317,11 @@ func TestMiss3_ApplyInitDefaultsFromEnv_Whitespace(t *testing.T) {
 	assert.False(t, applyInitDefaultsFromEnv(cfg))
 }
 
-// --- decodeConfig ---
-
 func TestMiss3_DecodeConfig_VersionZero(t *testing.T) {
 	cfg, err := decodeConfig([]byte("server:\n  port: 8080\n"))
 	require.NoError(t, err)
 	assert.Equal(t, 0, cfg.ConfigVersion)
 }
-
-// --- cloneYAMLNode ---
-
-// --- findMappingValueIndex ---
 
 func TestMiss3_FindMappingValueIndex_NilNode(t *testing.T) {
 	assert.Equal(t, -1, findMappingValueIndex(nil, "key"))

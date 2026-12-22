@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Search: browser mode for video.dmm.co.jp URL ---
-
 func TestSearch_Miss4_BrowserMode_VideoDMM(t *testing.T) {
 	repo := newDMMTestRepo(t)
 	require.NoError(t, repo.Create(context.TODO(), &models.ContentIDMapping{
@@ -48,8 +46,6 @@ func TestSearch_Miss4_BrowserMode_VideoDMM(t *testing.T) {
 	_, err := scraper.Search(context.Background(), "BROW-001")
 	require.ErrorIs(t, err, wantErr)
 }
-
-// --- Search: rate limiter wait failure in else branch ---
 
 func TestSearch_Miss4_NonBrowserRateLimiterFails(t *testing.T) {
 	repo := newDMMTestRepo(t)
@@ -122,8 +118,6 @@ func TestSearch_Miss4_NonBrowserNon200Status(t *testing.T) {
 	_ = scraperErr
 }
 
-// --- ScrapeURL: browser mode for video.dmm.co.jp ---
-
 func TestScrapeURL_Miss4_BrowserModeVideoDMM(t *testing.T) {
 	s := &scraper{
 		enabled:       true,
@@ -138,8 +132,6 @@ func TestScrapeURL_Miss4_BrowserModeVideoDMM(t *testing.T) {
 	_, err := s.ScrapeURL(context.Background(), "https://video.dmm.co.jp/av/content/?id=test001/")
 	require.Error(t, err)
 }
-
-// --- ScrapeURL: 404 status returns NotFoundError ---
 
 func TestScrapeURL_Miss4_Status404(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -191,8 +183,6 @@ func TestScrapeURL_Miss4_Status429(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, scraperErr.StatusCode)
 }
 
-// --- ScrapeURL: 403 status returns access blocked error ---
-
 func TestScrapeURL_Miss4_Status403(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
@@ -218,8 +208,6 @@ func TestScrapeURL_Miss4_Status403(t *testing.T) {
 	assert.Contains(t, scraperErr.Message, "geo-restriction")
 }
 
-// --- ScrapeURL: 451 status returns access blocked error ---
-
 func TestScrapeURL_Miss4_Status451(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(451) // Unavailable For Legal Reasons
@@ -244,8 +232,6 @@ func TestScrapeURL_Miss4_Status451(t *testing.T) {
 	require.True(t, ok)
 	assert.Contains(t, scraperErr.Message, "geo-restriction")
 }
-
-// --- ScrapeURL: 500 status returns server error ---
 
 func TestScrapeURL_Miss4_Status500(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -299,10 +285,6 @@ func TestScrapeURL_Miss4_Status302(t *testing.T) {
 	assert.Contains(t, scraperErr.Message, "status code")
 }
 
-// --- ScrapeURL: rate limit wait failure ---
-
-// --- ScrapeURL: request error ---
-
 func TestScrapeURL_Miss4_RequestError(t *testing.T) {
 	client := resty.New()
 	client.SetTransport(newErrorTransport(&dmmTestError{msg: "connection refused"}))
@@ -318,8 +300,6 @@ func TestScrapeURL_Miss4_RequestError(t *testing.T) {
 	_, err := s.ScrapeURL(context.Background(), "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=err001/")
 	require.Error(t, err)
 }
-
-// --- getURLCtx: rate limit wait fails for a search query (not context cancelled) ---
 
 func TestGetURLCtx_Miss4_RateLimitWaitFailsForQuery(t *testing.T) {
 	repo := newDMMTestRepo(t)
@@ -341,8 +321,6 @@ func TestGetURLCtx_Miss4_RateLimitWaitFailsForQuery(t *testing.T) {
 	_, err := scraper.GetURL(ctx, "RLQ-001")
 	require.ErrorContains(t, err, context.Canceled.Error())
 }
-
-// --- tryDirectURLs: context cancelled during rate limiter wait ---
 
 func TestTryDirectURLs_Miss4_ContextCancelledDuringWait(t *testing.T) {
 	repo := newDMMTestRepo(t)
@@ -374,8 +352,6 @@ func TestTryDirectURLs_Miss4_ContextCancelledDuringWait(t *testing.T) {
 	assert.ErrorIs(t, ctx.Err(), context.Canceled)
 }
 
-// --- tryDirectURLs: nil response from direct URL ---
-
 func TestTryDirectURLs_Miss4_NilResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Return nothing - this simulates edge cases
@@ -402,8 +378,6 @@ func TestTryDirectURLs_Miss4_NilResponse(t *testing.T) {
 	_ = result
 }
 
-// --- getURLCtx: search with context cancelled during search loop ---
-
 func TestGetURLCtx_Miss4_ContextCancelledMidSearch(t *testing.T) {
 	repo := newDMMTestRepo(t)
 	require.NoError(t, repo.Create(context.TODO(), &models.ContentIDMapping{
@@ -424,8 +398,6 @@ func TestGetURLCtx_Miss4_ContextCancelledMidSearch(t *testing.T) {
 	_, err := scraper.GetURL(ctx, "MID-001")
 	require.ErrorContains(t, err, context.Canceled.Error())
 }
-
-// --- getURLCtx: search request fails for a query ---
 
 func TestGetURLCtx_Miss4_SearchRequestFails(t *testing.T) {
 	repo := newDMMTestRepo(t)
@@ -450,8 +422,6 @@ func TestGetURLCtx_Miss4_SearchRequestFails(t *testing.T) {
 
 // --- Search: failed to parse HTML from browser mode ---
 // Already covered by TestSearch_Miss4_BrowserMode_VideoDMM above.
-
-// --- ScrapeURL: video.dmm.co.jp URL with browser mode, browser fetch fails ---
 
 func TestScrapeURL_Miss4_BrowserFetchFails(t *testing.T) {
 	s := &scraper{
@@ -487,8 +457,6 @@ func TestScrapeURL_Miss4_UnhandledURL(t *testing.T) {
 	assert.Contains(t, err.Error(), "not handled")
 }
 
-// --- urlPriority: test all URL priority levels ---
-
 func TestURLPriority_Miss4_AllLevels(t *testing.T) {
 	tests := []struct {
 		url      string
@@ -512,8 +480,6 @@ func TestURLPriority_Miss4_AllLevels(t *testing.T) {
 	}
 }
 
-// --- maxPriority and sortCandidates ---
-
 func TestMaxPriority_Miss4(t *testing.T) {
 	assert.Equal(t, 0, maxPriority(nil))
 	assert.Equal(t, 0, maxPriority([]urlCandidate{}))
@@ -534,8 +500,6 @@ func TestSortCandidates_Miss4(t *testing.T) {
 	assert.Equal(t, "a", candidates[2].url) // priority 100
 	assert.Equal(t, "d", candidates[3].url) // priority 50
 }
-
-// --- getURLCtx: low priority candidates trigger tryDirectURLs ---
 
 func TestGetURLCtx_Miss4_LowPriorityTriggersDirectURLs(t *testing.T) {
 	repo := newDMMTestRepo(t)

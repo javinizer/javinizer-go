@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- loadCredentialsFromDisk: stat error not IsNotExist (line 29) ---
-
 func TestLoadCredentialsFromDisk_StatErrorNotIsNotExist_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file permission tests unreliable on windows")
@@ -33,8 +31,6 @@ func TestLoadCredentialsFromDisk_StatErrorNotIsNotExist_Partial(t *testing.T) {
 	// Should fail because Lstat returns an error for a directory-not-file situation
 	require.Error(t, err)
 }
-
-// --- writeCredentialsToDisk: write error (line 106) ---
 
 func TestWriteCredentialsToDisk_WriteError_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -61,8 +57,6 @@ func TestWriteCredentialsToDisk_WriteError_Partial(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- writeCredentialsToDisk: close error (line 110) ---
-
 func TestWriteCredentialsToDisk_CloseError_Partial(t *testing.T) {
 	// Close errors on regular files are very rare on modern OSes.
 	// We test the success path to ensure the line is hit.
@@ -82,8 +76,6 @@ func TestWriteCredentialsToDisk_CloseError_Partial(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- writeCredentialsToDisk: enforce permissions on tmp file error (line 114) ---
-
 func TestWriteCredentialsToDisk_EnforceTempPermError_Partial(t *testing.T) {
 	// This is hard to trigger because enforceCredentialFilePermissions
 	// generally succeeds on regular files. Test the normal path.
@@ -102,13 +94,10 @@ func TestWriteCredentialsToDisk_EnforceTempPermError_Partial(t *testing.T) {
 	err = m.writeCredentialsToDisk(creds)
 	require.NoError(t, err)
 
-	// Verify the file was created
 	credPath := credentialPathForConfig(configFile)
 	_, err = os.Stat(credPath)
 	require.NoError(t, err)
 }
-
-// --- writeCredentialsToDisk: rename error (line 122) ---
 
 func TestWriteCredentialsToDisk_RenameError_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -133,8 +122,6 @@ func TestWriteCredentialsToDisk_RenameError_Partial(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- loadCredentialsFromDisk: read error (line 143) ---
-
 func TestLoadCredentialsFromDisk_ReadError_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file permission tests unreliable on windows")
@@ -153,8 +140,6 @@ func TestLoadCredentialsFromDisk_ReadError_Partial(t *testing.T) {
 	_ = err
 }
 
-// --- loadCredentialsFromDisk: invalid JSON (line 143+) ---
-
 func TestLoadCredentialsFromDisk_InvalidJSON_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	credPath := filepath.Join(tmpDir, credentialFilename)
@@ -167,8 +152,6 @@ func TestLoadCredentialsFromDisk_InvalidJSON_Partial(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "parse auth credential file")
 }
-
-// --- loadCredentialsFromDisk: missing username ---
 
 func TestLoadCredentialsFromDisk_MissingUsername_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -189,8 +172,6 @@ func TestLoadCredentialsFromDisk_MissingUsername_Partial(t *testing.T) {
 	assert.Contains(t, err.Error(), "username is required")
 }
 
-// --- loadCredentialsFromDisk: missing argon2 params ---
-
 func TestLoadCredentialsFromDisk_MissingArgon2Params_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	credPath := filepath.Join(tmpDir, credentialFilename)
@@ -209,8 +190,6 @@ func TestLoadCredentialsFromDisk_MissingArgon2Params_Partial(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "argon2 parameters are required")
 }
-
-// --- loadCredentialsFromDisk: invalid salt ---
 
 func TestLoadCredentialsFromDisk_InvalidSalt_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -232,8 +211,6 @@ func TestLoadCredentialsFromDisk_InvalidSalt_Partial(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid salt")
 }
 
-// --- loadCredentialsFromDisk: invalid hash ---
-
 func TestLoadCredentialsFromDisk_InvalidHash_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	credPath := filepath.Join(tmpDir, credentialFilename)
@@ -254,8 +231,6 @@ func TestLoadCredentialsFromDisk_InvalidHash_Partial(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid hash")
 }
 
-// --- writePersistentSessionsLocked: write error (line 217) ---
-
 func TestWritePersistentSessionsLocked_WriteError_Partial(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file permission tests unreliable on windows")
@@ -269,7 +244,6 @@ func TestWritePersistentSessionsLocked_WriteError_Partial(t *testing.T) {
 	// Set up credentials first (in writable dir)
 	require.NoError(t, m.Setup("admin", "password123"))
 
-	// Create a persistent session via Login
 	sessionID, err := m.Login("admin", "password123", true)
 	require.NoError(t, err)
 	assert.NotEmpty(t, sessionID)
@@ -282,8 +256,6 @@ func TestWritePersistentSessionsLocked_WriteError_Partial(t *testing.T) {
 	err = m.writePersistentSessionsLocked()
 	_ = err
 }
-
-// --- writePersistentSessionsLocked: Close error (line 237) ---
 
 func TestWritePersistentSessionsLocked_CloseError_Partial(t *testing.T) {
 	// Close errors are rare; test the success path
@@ -298,8 +270,6 @@ func TestWritePersistentSessionsLocked_CloseError_Partial(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- writePersistentSessionsLocked: enforce temp perm error (line 241) ---
-
 func TestWritePersistentSessionsLocked_EnforceTempPermError_Partial(t *testing.T) {
 	// Hard to trigger; test success path
 	tmpDir := t.TempDir()
@@ -313,8 +283,6 @@ func TestWritePersistentSessionsLocked_EnforceTempPermError_Partial(t *testing.T
 	require.NoError(t, err)
 }
 
-// --- writePersistentSessionsLocked: rename error (line 249) ---
-
 func TestWritePersistentSessionsLocked_RenameError_Partial(t *testing.T) {
 	// Hard to trigger; test success path
 	tmpDir := t.TempDir()
@@ -324,7 +292,6 @@ func TestWritePersistentSessionsLocked_RenameError_Partial(t *testing.T) {
 
 	require.NoError(t, m.Setup("admin", "password123"))
 
-	// Create a persistent session via Login
 	sessionID, err := m.Login("admin", "password123", true)
 	require.NoError(t, err)
 	assert.NotEmpty(t, sessionID)
@@ -332,8 +299,6 @@ func TestWritePersistentSessionsLocked_RenameError_Partial(t *testing.T) {
 	err = m.writePersistentSessionsLocked()
 	require.NoError(t, err)
 }
-
-// --- loadSessionsFromDisk: no credentials ---
 
 func TestLoadSessionsFromDisk_NoCredentials_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -345,8 +310,6 @@ func TestLoadSessionsFromDisk_NoCredentials_Partial(t *testing.T) {
 	m.loadSessionsFromDisk()
 	// No panic, no error
 }
-
-// --- loadSessionsFromDisk: malformed session file gets removed ---
 
 func TestLoadSessionsFromDisk_MalformedSessionFile_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -369,8 +332,6 @@ func TestLoadSessionsFromDisk_MalformedSessionFile_Partial(t *testing.T) {
 	assert.True(t, os.IsNotExist(err), "malformed session file should be removed")
 }
 
-// --- loadSessionsFromDisk: session with empty ID skipped ---
-
 func TestLoadSessionsFromDisk_EmptySessionID_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	configFile := filepath.Join(tmpDir, "config.yaml")
@@ -380,7 +341,6 @@ func TestLoadSessionsFromDisk_EmptySessionID_Partial(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, m.Setup("admin", "password123"))
 
-	// Write a session file with an empty session ID
 	sessionPath := sessionPathForConfig(configFile)
 	payload := sessionFile{
 		Version: 1,
@@ -400,8 +360,6 @@ func TestLoadSessionsFromDisk_EmptySessionID_Partial(t *testing.T) {
 	m.mu.RUnlock()
 	assert.Empty(t, sessions)
 }
-
-// --- loadSessionsFromDisk: expired session skipped ---
 
 func TestLoadSessionsFromDisk_ExpiredSession_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -430,8 +388,6 @@ func TestLoadSessionsFromDisk_ExpiredSession_Partial(t *testing.T) {
 	assert.False(t, exists, "expired session should be skipped")
 }
 
-// --- loadSessionsFromDisk: wrong username skipped ---
-
 func TestLoadSessionsFromDisk_WrongUsername_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	configFile := filepath.Join(tmpDir, "config.yaml")
@@ -459,8 +415,6 @@ func TestLoadSessionsFromDisk_WrongUsername_Partial(t *testing.T) {
 	assert.False(t, exists, "session with wrong username should be skipped")
 }
 
-// --- writePersistentSessionsLocked: no persistent sessions removes file ---
-
 func TestWritePersistentSessionsLocked_NoPersistentSessions_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	configFile := filepath.Join(tmpDir, "config.yaml")
@@ -469,7 +423,6 @@ func TestWritePersistentSessionsLocked_NoPersistentSessions_Partial(t *testing.T
 	require.NoError(t, err)
 	require.NoError(t, m.Setup("admin", "password123"))
 
-	// Create a non-persistent session via Login
 	sessionID, err := m.Login("admin", "password123", false)
 	require.NoError(t, err)
 	assert.NotEmpty(t, sessionID)

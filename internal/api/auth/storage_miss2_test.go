@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- writeCredentialsToDisk: nil creds returns error ---
-
 func TestWriteCredentialsToDisk_Miss3_NilCreds(t *testing.T) {
 	tmpDir := t.TempDir()
 	configFile := filepath.Join(tmpDir, "config.yaml")
@@ -23,8 +21,6 @@ func TestWriteCredentialsToDisk_Miss3_NilCreds(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "credentials are required")
 }
-
-// --- writeCredentialsToDisk: successful write with temp file cleanup ---
 
 func TestWriteCredentialsToDisk_Miss3_SuccessfulWrite(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -43,15 +39,12 @@ func TestWriteCredentialsToDisk_Miss3_SuccessfulWrite(t *testing.T) {
 
 	require.NoError(t, manager.writeCredentialsToDisk(creds))
 
-	// Verify no .tmp files left behind
 	entries, err := os.ReadDir(tmpDir)
 	require.NoError(t, err)
 	for _, e := range entries {
 		assert.False(t, filepath.Ext(e.Name()) == ".tmp", "temp file should be cleaned up: %s", e.Name())
 	}
 }
-
-// --- writePersistentSessionsLocked: no persistent sessions removes file ---
 
 func TestWritePersistentSessionsLocked_Miss3_NoPersistentSessions(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -75,8 +68,6 @@ func TestWritePersistentSessionsLocked_Miss3_NoPersistentSessions(t *testing.T) 
 
 	require.NoError(t, err)
 }
-
-// --- writePersistentSessionsLocked: successful write with sessions ---
 
 func TestWritePersistentSessionsLocked_Miss3_SuccessfulWrite(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -109,8 +100,6 @@ func TestWritePersistentSessionsLocked_Miss3_SuccessfulWrite(t *testing.T) {
 	_, statErr := os.Stat(sessionPath)
 	assert.NoError(t, statErr, "session file should exist")
 }
-
-// --- writePersistentSessionsLocked: expired sessions are excluded ---
 
 func TestWritePersistentSessionsLocked_Miss3_ExpiredSessionsExcluded(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -170,8 +159,6 @@ func TestWritePersistentSessionsLocked_Miss3_NonPersistentExcluded(t *testing.T)
 	require.NoError(t, err)
 }
 
-// --- loadSessionsFromDisk: session with wrong username is skipped ---
-
 func TestLoadSessionsFromDisk_Miss3_WrongUsernameSkipped(t *testing.T) {
 	tmpDir := t.TempDir()
 	configFile := filepath.Join(tmpDir, "config.yaml")
@@ -199,8 +186,6 @@ func TestLoadSessionsFromDisk_Miss3_WrongUsernameSkipped(t *testing.T) {
 	_, exists := sessions["wrong-user-session"]
 	assert.False(t, exists, "Session with wrong username should be skipped")
 }
-
-// --- loadSessionsFromDisk: expired session is skipped ---
 
 func TestLoadSessionsFromDisk_Miss3_ExpiredSessionSkipped(t *testing.T) {
 	tmpDir := t.TempDir()

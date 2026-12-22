@@ -21,8 +21,6 @@ import (
 // for HTTP-level integration tests. ScrapeURL-specific status code paths
 // (404, 429, 502, etc.) share the same code as Search.
 
-// --- ScrapeURL: not handled URL path ---
-
 func TestScrapeURL_UnhandledURL(t *testing.T) {
 	settings := testSettings("https://libredmm.com")
 	s := newScraper(&settings, nil, models.FlareSolverrConfig{})
@@ -30,8 +28,6 @@ func TestScrapeURL_UnhandledURL(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not handled")
 }
-
-// --- ScrapeURL: disabled scraper ---
 
 func TestScrapeURL_Disabled(t *testing.T) {
 	settings := testSettings("https://libredmm.com")
@@ -41,8 +37,6 @@ func TestScrapeURL_Disabled(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "disabled")
 }
-
-// --- Search with httptest.NewServer: covers all status code paths ---
 
 func TestSearch_MissTest_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -187,8 +181,6 @@ func TestSearch_MissTest_PayloadError(t *testing.T) {
 	assert.Contains(t, err.Error(), "movie not indexed yet")
 }
 
-// --- Search: 202 processing then success ---
-
 func TestSearch_MissTest_ProcessingThenSuccess(t *testing.T) {
 	callCount := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -222,8 +214,6 @@ func TestSearch_MissTest_ProcessingThenSuccess(t *testing.T) {
 	assert.True(t, callCount >= 2)
 }
 
-// --- Search: 202 with empty error message ---
-
 func TestSearch_MissTest_ProcessingEmptyMessage(t *testing.T) {
 	callCount := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -248,8 +238,6 @@ func TestSearch_MissTest_ProcessingEmptyMessage(t *testing.T) {
 	assert.Equal(t, "IPX-535", result.ID)
 }
 
-// --- Search: cancelled context during poll ---
-
 func TestSearch_MissTest_ContextCancelledDuringPoll(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
@@ -267,8 +255,6 @@ func TestSearch_MissTest_ContextCancelledDuringPoll(t *testing.T) {
 	_, err := s.Search(ctx, "IPX-535")
 	require.Error(t, err)
 }
-
-// --- Search: success path with full payload ---
 
 func TestSearch_MissTest_FullPayload(t *testing.T) {
 	poster := posterFixture(t, 600, 800)
@@ -330,8 +316,6 @@ func TestSearch_MissTest_FullPayload(t *testing.T) {
 	assert.Equal(t, int32(1), posterRequests.Load())
 }
 
-// --- getURLCtx: HTTP URL input ---
-
 func TestGetURL_MissTest_HTTPURLInput(t *testing.T) {
 	settings := testSettings("https://libredmm.com")
 	s := newScraper(&settings, nil, models.FlareSolverrConfig{})
@@ -340,8 +324,6 @@ func TestGetURL_MissTest_HTTPURLInput(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, url, "libredmm.com")
 }
-
-// --- getURLCtx: URL with extractable ID ---
 
 func TestGetURL_MissTest_ExtractIDFromURL(t *testing.T) {
 	settings := testSettings("https://libredmm.com")
@@ -352,8 +334,6 @@ func TestGetURL_MissTest_ExtractIDFromURL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, url, "IPX-535")
 }
-
-// --- filterPlaceholderScreenshotsCtx ---
 
 func TestFilterPlaceholderScreenshotsCtx_NoScreenshots(t *testing.T) {
 	settings := testSettings("https://libredmm.com")
@@ -414,8 +394,6 @@ func TestFilterPlaceholderScreenshotsCtx_WithScreenshots(t *testing.T) {
 	assert.Equal(t, int32(1), getRequests.Load())
 }
 
-// --- normalizeMovieURL: edge cases ---
-
 func TestNormalizeMovieURL_CIDPathEmpty(t *testing.T) {
 	base := "https://libredmm.com"
 	_, ok := normalizeMovieURL("https://libredmm.com/cid/", base)
@@ -434,17 +412,12 @@ func TestNormalizeMovieURL_MoviesPathWithEmptyID(t *testing.T) {
 	assert.False(t, ok, "empty movies id should return false")
 }
 
-// --- stripJSONSuffix edge case ---
-
 func TestStripJSONSuffix_MissTest_InvalidURL(t *testing.T) {
 	result := stripJSONSuffix("not-a-url.json")
 	assert.Equal(t, "not-a-url", result)
 }
 
-// --- extractIDFromURL: query parameter variations ---
-
 func TestExtractIDFromURL_MissTest_QueryParam(t *testing.T) {
-	// Test with id= query parameter
 	id := extractIDFromURL("https://example.com/search?id=IPX-535")
 	assert.Equal(t, "IPX-535", id)
 }

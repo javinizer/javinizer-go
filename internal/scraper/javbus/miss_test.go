@@ -174,8 +174,6 @@ func TestScrapeURL_Miss_StatusGeneric(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- ScrapeURL: fetchPageCtx error propagates ---
-
 func TestScrapeURL_Miss_FetchError(t *testing.T) {
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -195,8 +193,6 @@ func TestScrapeURL_Miss_FetchError(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// --- Search: disabled scraper ---
-
 func TestSearch_Miss_Disabled(t *testing.T) {
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -212,8 +208,6 @@ func TestSearch_Miss_Disabled(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "disabled")
 }
-
-// --- fetchPageCtx: challenge page detection ---
 
 func TestFetchPageCtx_Miss_DriverVerifyChallenge(t *testing.T) {
 	challengeHTML := `<html><body>/doc/driver-verify?referer=/IPX-001</body></html>`
@@ -240,8 +234,6 @@ func TestFetchPageCtx_Miss_DriverVerifyChallenge(t *testing.T) {
 	_, _, err := scraper.fetchPageCtx(context.Background(), "https://www.javbus.com/CHL-001")
 	require.Error(t, err)
 }
-
-// --- fetchPageCtx: Cloudflare challenge page ---
 
 func TestFetchPageCtx_Miss_CloudflareChallenge(t *testing.T) {
 	cfHTML := `<html><body><title>Just a moment...</title><p>Cloudflare attention required. Checking your browser before accessing. DDoS protection by Cloudflare. Ray ID: abc123. cf-ray: xyz. /cdn-cgi/ path.</p></body></html>`
@@ -297,8 +289,6 @@ func TestFetchPageCtx_Miss_JavBusChallengeInBody(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- CanHandleURL: edge cases ---
-
 func TestCanHandleURL_Miss_EdgeCases(t *testing.T) {
 	scraper := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com"}}
 
@@ -308,8 +298,6 @@ func TestCanHandleURL_Miss_EdgeCases(t *testing.T) {
 	assert.False(t, scraper.CanHandleURL("https://example.com/IPX-535"))
 	assert.False(t, scraper.CanHandleURL("://invalid"))
 }
-
-// --- ExtractIDFromURL: various URL formats ---
 
 func TestExtractIDFromURL_Miss_VariousFormats(t *testing.T) {
 	scraper := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com"}}
@@ -347,8 +335,6 @@ func TestExtractIDFromURL_Miss_VariousFormats(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- ResolveDownloadProxyForHost: various hosts ---
-
 func TestResolveDownloadProxyForHost_Miss(t *testing.T) {
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -380,8 +366,6 @@ func TestResolveDownloadProxyForHost_Miss(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// --- applyLanguageToURL: various URL formats ---
-
 func TestApplyLanguageToURL_Miss(t *testing.T) {
 	scraper := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com"}, language: "en"}
 	assert.Contains(t, scraper.applyLanguageToURL("https://www.javbus.com/IPX-535"), "/en/")
@@ -399,8 +383,6 @@ func TestApplyLanguageToURL_Miss(t *testing.T) {
 	assert.Equal(t, "://invalid", result)
 }
 
-// --- isLikelyImageURL: edge cases ---
-
 func TestIsLikelyImageURL_Miss_EdgeCases(t *testing.T) {
 	assert.False(t, isLikelyImageURL(""))
 	assert.False(t, isLikelyImageURL("://invalid"))
@@ -415,8 +397,6 @@ func TestIsLikelyImageURL_Miss_EdgeCases(t *testing.T) {
 	assert.False(t, isLikelyImageURL("https://example.com/image.html"))
 }
 
-// --- isJavbusChallengePage: edge cases ---
-
 func TestIsJavbusChallengePage_Miss(t *testing.T) {
 	assert.False(t, isJavbusChallengePage(""))
 	assert.True(t, isJavbusChallengePage(`<html><body>/doc/driver-verify?referer=/test</body></html>`))
@@ -425,8 +405,6 @@ func TestIsJavbusChallengePage_Miss(t *testing.T) {
 	assert.True(t, isJavbusChallengePage(`<html><body>driver-verify?referer=/test</body></html>`))
 	assert.False(t, isJavbusChallengePage(`<html><body>normal page content</body></html>`))
 }
-
-// --- normalizeLanguage: edge cases ---
 
 func TestNormalizeLanguage_Miss(t *testing.T) {
 	assert.Equal(t, "en", normalizeLanguage("en"))
@@ -438,8 +416,6 @@ func TestNormalizeLanguage_Miss(t *testing.T) {
 	assert.Equal(t, "zh", normalizeLanguage(""))      // default
 	assert.Equal(t, "zh", normalizeLanguage("other")) // default
 }
-
-// --- getURLCtx: cancelled context reaches each request candidate ---
 
 func TestGetURLCtx_Miss_CancelledRequests(t *testing.T) {
 	scraper := &scraper{
@@ -460,8 +436,6 @@ func TestGetURLCtx_Miss_CancelledRequests(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// --- findDetailURL: multiple candidates (no match) ---
-
 func TestFindDetailURL_Miss_NoMatchMultiple(t *testing.T) {
 	html := `
 <html><body>
@@ -474,8 +448,6 @@ func TestFindDetailURL_Miss_NoMatchMultiple(t *testing.T) {
 	assert.Empty(t, result, "should not find a match when ID doesn't match any candidate")
 }
 
-// --- findDetailURL: single candidate fallback ---
-
 func TestFindDetailURL_Miss_SingleFallback(t *testing.T) {
 	html := `
 <html><body>
@@ -487,8 +459,6 @@ func TestFindDetailURL_Miss_SingleFallback(t *testing.T) {
 	assert.Contains(t, result, "/ONLY-001")
 }
 
-// --- findDetailURL: empty href ---
-
 func TestFindDetailURL_Miss_EmptyHref(t *testing.T) {
 	html := `
 <html><body>
@@ -499,8 +469,6 @@ func TestFindDetailURL_Miss_EmptyHref(t *testing.T) {
 	result := scraper.findDetailURL(html, "https://www.javbus.com", "EMPTY-001")
 	assert.Empty(t, result)
 }
-
-// --- extractCoverURL: fallback to img src ---
 
 func TestExtractCoverURL_Miss_FallbackImgSrc(t *testing.T) {
 	html := `
@@ -570,8 +538,6 @@ func TestSearch_Miss_Non200DetailStatus(t *testing.T) {
 	assert.Equal(t, []string{searchURL, detailURL}, rt.lastReqs)
 }
 
-// --- extractActresses: invalid actress name with HTML ---
-
 func TestExtractActresses_Miss_InvalidName(t *testing.T) {
 	html := `
 <html><body>
@@ -593,8 +559,6 @@ func TestExtractActresses_Miss_InvalidName(t *testing.T) {
 	}
 	assert.False(t, hasInvalid, "invalid actress names should be filtered")
 }
-
-// --- Helper: statusRoundTripper returns redirect with a specific final path ---
 
 type statusRoundTripper struct {
 	status    int

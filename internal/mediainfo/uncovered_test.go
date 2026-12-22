@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- mapAVIVideoCodec uncovered codec mappings ---
-
 func TestMapAVIVideoCodec_Uncovered_DivxLowercase(t *testing.T) {
 	assert.Equal(t, "divx", mapAVIVideoCodec("divx"))
 }
@@ -82,8 +80,6 @@ func TestMapAVIVideoCodec_Uncovered_SingleChar(t *testing.T) {
 	assert.Equal(t, "X", mapAVIVideoCodec("X"))
 }
 
-// --- mapAVIAudioCodec uncovered format tags ---
-
 func TestMapAVIAudioCodec_Uncovered_Adpcm(t *testing.T) {
 	assert.Equal(t, "adpcm", mapAVIAudioCodec(0x0002))
 }
@@ -128,8 +124,6 @@ func TestMapAVIAudioCodec_Uncovered_AacFFFE(t *testing.T) {
 	assert.Equal(t, "aac", mapAVIAudioCodec(0xFFFE))
 }
 
-// --- AVI canProbe uncovered ---
-
 func TestAVIProber_CanProbe_Uncovered_ShortHeader(t *testing.T) {
 	prober := newAVIProber()
 	assert.False(t, prober.canProbe([]byte{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'A', 'V', 'I'}))
@@ -172,8 +166,6 @@ func TestAnalyzeAVI_Uncovered_ChunkWithOddSize(t *testing.T) {
 	assert.Equal(t, "avi", info.Container)
 }
 
-// --- analyzeAVI: word boundary after avih ---
-
 func TestAnalyzeAVI_Uncovered_AvihWithOddSize(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "odd_avih.avi")
@@ -186,7 +178,6 @@ func TestAnalyzeAVI_Uncovered_AvihWithOddSize(t *testing.T) {
 	// avih with odd size (57 bytes)
 	writeBytes(t, f, []byte("avih"))
 	writeUint32LE(t, f, 57) // Odd size - not standard but tests alignment
-	// Write 57 bytes
 	for i := 0; i < 14; i++ {
 		writeUint32LE(t, f, 0)
 	}
@@ -202,8 +193,6 @@ func TestAnalyzeAVI_Uncovered_AvihWithOddSize(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "avi", info.Container)
 }
-
-// --- MKV canProbe uncovered ---
 
 func TestMKVProber_CanProbe_Uncovered_ValidHeader(t *testing.T) {
 	prober := newMKVProber()
@@ -225,8 +214,6 @@ func TestMKVProber_CanProbe_Uncovered_NilHeader(t *testing.T) {
 	assert.False(t, prober.canProbe(nil))
 }
 
-// --- MKV probe with valid but minimal file ---
-
 func TestMKVProber_Probe_Uncovered_SeekError(t *testing.T) {
 	tmpDir := t.TempDir()
 	emptyPath := filepath.Join(tmpDir, "empty.mkv")
@@ -240,8 +227,6 @@ func TestMKVProber_Probe_Uncovered_SeekError(t *testing.T) {
 	_, err = prober.Probe(context.Background(), f)
 	assert.Error(t, err)
 }
-
-// --- detectContainer uncovered ---
 
 func TestDetectContainer_Uncovered_MKVHeader(t *testing.T) {
 	assert.Equal(t, "mkv", detectContainer([]byte{0x1A, 0x45, 0xDF, 0xA3, 0x00}))
@@ -266,8 +251,6 @@ func TestDetectContainer_Uncovered_ShortHeader(t *testing.T) {
 func TestDetectContainer_Uncovered_NilHeader(t *testing.T) {
 	assert.Equal(t, "unknown", detectContainer(nil))
 }
-
-// --- VideoInfo.GetResolution uncovered ---
 
 func TestVideoInfo_GetResolution_Uncovered_4K(t *testing.T) {
 	v := &VideoInfo{Height: 2160}
@@ -334,8 +317,6 @@ func TestAnalyzeAVI_Uncovered_HdrlWithStrlSubList(t *testing.T) {
 	assert.Equal(t, 720, info.Height)
 }
 
-// --- mapMKVVideoCodec uncovered: WMA ---
-
 func TestMapMKVAudioCodec_Uncovered_WMA(t *testing.T) {
 	assert.Equal(t, "wma", mapMKVAudioCodec("A_MS/ACM"))
 	assert.Equal(t, "wma", mapMKVAudioCodec("A_WMA"))
@@ -372,7 +353,6 @@ func TestAnalyzeAVI_Uncovered_UnknownListType(t *testing.T) {
 
 func TestAnalyzeAVI_Uncovered_TopLevelStrlList(t *testing.T) {
 	tmpDir := t.TempDir()
-	// Use the existing createTestAVI helper which creates a valid AVI
 	aviPath := createTestAVI(t, tmpDir, "H264", 0x2000) // AC3 audio
 
 	f, err := os.Open(aviPath)
@@ -384,8 +364,6 @@ func TestAnalyzeAVI_Uncovered_TopLevelStrlList(t *testing.T) {
 	assert.Equal(t, "avi", info.Container)
 	assert.Equal(t, "ac3", info.AudioCodec)
 }
-
-// --- AVI with bitrate calculation ---
 
 func TestAnalyzeAVI_Uncovered_BitrateCalculation(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -403,8 +381,6 @@ func TestAnalyzeAVI_Uncovered_BitrateCalculation(t *testing.T) {
 	assert.Equal(t, "h264", info.VideoCodec)
 }
 
-// --- mapAVIVideoCodec uncovered: more lowercase variants ---
-
 func TestMapAVIVideoCodec_Uncovered_Avc1Lowercase(t *testing.T) {
 	assert.Equal(t, "h264", mapAVIVideoCodec("avc1"))
 }
@@ -421,8 +397,6 @@ func TestMapAVIVideoCodec_Uncovered_Dx50Lowercase(t *testing.T) {
 	assert.Equal(t, "dx50", mapAVIVideoCodec("dx50")) // lowercase not in map, returned as-is
 }
 
-// --- mapMKVVideoCodec uncovered: more mappings ---
-
 func TestMapMKVVideoCodec_Uncovered_VP9Lowercase(t *testing.T) {
 	assert.Equal(t, "vp9", mapMKVVideoCodec("V_VP9"))
 }
@@ -438,8 +412,6 @@ func TestMapMKVVideoCodec_Uncovered_AV1Lowercase(t *testing.T) {
 func TestMapMKVVideoCodec_Uncovered_EmptyCodecID(t *testing.T) {
 	assert.Equal(t, "", mapMKVVideoCodec(""))
 }
-
-// --- mapMKVAudioCodec uncovered: more mappings ---
 
 func TestMapMKVAudioCodec_Uncovered_EAC3NotAC3(t *testing.T) {
 	// A_EAC3 should NOT match A_AC3
@@ -460,8 +432,6 @@ func TestMapMKVAudioCodec_Uncovered_EmptyCodecID(t *testing.T) {
 	assert.Equal(t, "", mapMKVAudioCodec(""))
 }
 
-// --- VideoInfo.GetResolution uncovered: edge values ---
-
 func TestVideoInfo_GetResolution_Uncovered_1440p(t *testing.T) {
 	v := &VideoInfo{Height: 1440}
 	assert.Equal(t, "1080p", v.GetResolution()) // 1440 >= 1080 threshold but < 2160
@@ -472,15 +442,12 @@ func TestVideoInfo_GetResolution_Uncovered_576p(t *testing.T) {
 	assert.Equal(t, "480p", v.GetResolution()) // 576 >= 480 threshold
 }
 
-// --- parseStrlList uncovered: unknown chunk type ---
-
 func TestParseStrlList_Uncovered_UnknownChunk(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "unknown_strl_chunk.avi")
 	f, err := os.Create(aviPath)
 	require.NoError(t, err)
 
-	// Write strl list with unknown chunk
 	writeBytes(t, f, []byte("LIST"))
 	writeUint32LE(t, f, 20)
 	writeBytes(t, f, []byte("strl"))
@@ -502,8 +469,6 @@ func TestParseStrlList_Uncovered_UnknownChunk(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, stream)
 }
-
-// --- parseStrlList uncovered: audio with codec mapping ---
 
 func TestParseStrlList_Uncovered_AudioCodecFromFormatTag(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -530,8 +495,6 @@ func TestParseStrlList_Uncovered_AudioCodecFromFormatTag(t *testing.T) {
 	assert.Equal(t, 6, stream.audioChannels)
 	assert.Equal(t, 48000, stream.audioSampleRate)
 }
-
-// --- analyzeMKV uncovered: minimal EBML with Segment and Info ---
 
 func TestAnalyzeMKV_Uncovered_MinimalEBML(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -563,8 +526,6 @@ func TestAnalyzeMKV_Uncovered_MinimalEBML(t *testing.T) {
 		assert.Equal(t, "mkv", info.Container)
 	}
 }
-
-// --- parseEBMLHeader uncovered: zero size ---
 
 func TestParseEBMLHeader_Uncovered_ZeroSize(t *testing.T) {
 	tmpDir := t.TempDir()

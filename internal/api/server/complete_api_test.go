@@ -66,7 +66,6 @@ func seedTestData(t *testing.T, deps *core.APIDeps) {
 	t.Helper()
 	ctx := context.Background()
 
-	// Create movies
 	for i := 0; i < 3; i++ {
 		movie := &models.Movie{
 			ContentID:    fmt.Sprintf("SEED-%03d", i),
@@ -80,7 +79,6 @@ func seedTestData(t *testing.T, deps *core.APIDeps) {
 		require.NoError(t, err)
 	}
 
-	// Create actresses
 	for i := 0; i < 3; i++ {
 		actress := &models.Actress{
 			LastName:  fmt.Sprintf("Actress%d", i),
@@ -90,7 +88,6 @@ func seedTestData(t *testing.T, deps *core.APIDeps) {
 		require.NoError(t, err)
 	}
 
-	// Create history
 	history := &models.History{
 		MovieID:   "SEED-000",
 		Operation: models.HistoryOpScrape,
@@ -98,7 +95,6 @@ func seedTestData(t *testing.T, deps *core.APIDeps) {
 	}
 	require.NoError(t, deps.Repos.HistoryRepo.Create(ctx, history))
 
-	// Create event
 	event := &models.Event{
 		Source:    "test",
 		EventType: models.EventCategoryScraper,
@@ -107,15 +103,12 @@ func seedTestData(t *testing.T, deps *core.APIDeps) {
 	}
 	require.NoError(t, deps.Repos.EventRepo.Create(ctx, event))
 
-	// Create word replacement
 	wr := &models.WordReplacement{Original: "testfrom", Replacement: "testto"}
 	require.NoError(t, deps.Repos.WordReplacementRepo.Create(ctx, wr))
 
-	// Create genre replacement
 	gr := &models.GenreReplacement{Original: "oldgenre", Replacement: "newgenre"}
 	require.NoError(t, deps.Repos.GenreReplacementRepo.Create(ctx, gr))
 
-	// Add tags
 	require.NoError(t, deps.Repos.MovieTagRepo.AddTag(ctx, "SEED-000", "test-tag"))
 }
 
@@ -157,7 +150,6 @@ func TestCompleteAPI_MovieLifecycle(t *testing.T) {
 	router, deps := setupCompleteServer(t)
 	ctx := context.Background()
 
-	// Create via DB
 	movie := &models.Movie{
 		ContentID:    "LIFE-001",
 		ID:           "LIFE-001",
@@ -170,7 +162,6 @@ func TestCompleteAPI_MovieLifecycle(t *testing.T) {
 	_, err := deps.Repos.MovieRepo.Upsert(ctx, movie)
 	require.NoError(t, err)
 
-	// Read via API
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("GET", "/api/v1/movies/LIFE-001", nil)
 	router.ServeHTTP(w, req)
@@ -185,7 +176,6 @@ func TestCompleteAPI_MovieLifecycle(t *testing.T) {
 	router.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	// Delete via DB
 	require.NoError(t, deps.Repos.MovieRepo.Delete(ctx, "LIFE-001"))
 }
 
@@ -236,7 +226,6 @@ func TestCompleteAPI_HistoryOperations(t *testing.T) {
 	router, deps := setupCompleteServer(t)
 	ctx := context.Background()
 
-	// Create history entries
 	for i := 0; i < 5; i++ {
 		h := &models.History{
 			MovieID:   fmt.Sprintf("HIST-%03d", i),
@@ -270,7 +259,6 @@ func TestCompleteAPI_EventOperations(t *testing.T) {
 	router, deps := setupCompleteServer(t)
 	ctx := context.Background()
 
-	// Create events
 	for i := 0; i < 5; i++ {
 		event := &models.Event{
 			EventType: models.EventCategoryScraper,
@@ -331,7 +319,6 @@ func TestCompleteAPI_VersionCheck(t *testing.T) {
 func TestCompleteAPI_ConfigEndpoints(t *testing.T) {
 	router, _ := setupCompleteServer(t)
 
-	// Get config
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("GET", "/api/v1/config", nil)
 	router.ServeHTTP(w, req)
@@ -340,7 +327,6 @@ func TestCompleteAPI_ConfigEndpoints(t *testing.T) {
 	var cfgResp map[string]interface{}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &cfgResp))
 
-	// Update config
 	configBody := `{"logging":{"level":"debug"}}`
 	w = httptest.NewRecorder()
 	req, _ = http.NewRequest("PUT", "/api/v1/config", strings.NewReader(configBody))
@@ -364,7 +350,6 @@ func TestCompleteAPI_ActressSearch(t *testing.T) {
 	router, deps := setupCompleteServer(t)
 	ctx := context.Background()
 
-	// Create actress with Japanese name
 	actress := &models.Actress{
 		LastName:     "Yamada",
 		FirstName:    "Hanako",

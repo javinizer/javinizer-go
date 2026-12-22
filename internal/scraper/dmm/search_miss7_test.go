@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Search: browser mode with video.dmm.co.jp URL ---
-
 func TestMiss7_Search_BrowserModeVideoDMM(t *testing.T) {
 	// This tests the browser mode path in Search() when URL contains "video.dmm.co.jp"
 	// Since we can't easily mock fetchWithBrowser, we test the non-browser path
@@ -61,8 +59,6 @@ func TestMiss7_Search_HTTPNon200Status(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// --- ScrapeURL: 404 returns ScraperNotFoundError ---
-
 func TestMiss7_ScrapeURL_404NotFound(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404)
@@ -87,8 +83,6 @@ func TestMiss7_ScrapeURL_404NotFound(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, models.ScraperErrorKindNotFound, scraperErr.Kind)
 }
-
-// --- ScrapeURL: 429 returns rate limited error ---
 
 func TestMiss7_ScrapeURL_429RateLimited(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -160,8 +154,6 @@ func TestMiss7_ScrapeURL_451GeoRestricted(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// --- ScrapeURL: 500 returns server error ---
-
 func TestMiss7_ScrapeURL_500ServerError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(500)
@@ -208,8 +200,6 @@ func TestMiss7_ScrapeURL_OtherNon200Status(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// --- ScrapeURL: rate limit wait failure ---
-
 func TestMiss7_ScrapeURL_RateLimitWaitFailure(t *testing.T) {
 	s := &scraper{
 		client:      resty.New(),
@@ -227,8 +217,6 @@ func TestMiss7_ScrapeURL_RateLimitWaitFailure(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// --- ScrapeURL: HTTP request error ---
-
 func TestMiss7_ScrapeURL_HTTPRequestError(t *testing.T) {
 	client := resty.New()
 
@@ -245,10 +233,6 @@ func TestMiss7_ScrapeURL_HTTPRequestError(t *testing.T) {
 	require.ErrorContains(t, err, "failed to fetch URL")
 	assert.Nil(t, result)
 }
-
-// --- getURLCtx: context cancelled during rate limit wait ---
-
-// --- getURLCtx: search returns candidates with low priority triggers direct URLs ---
 
 func TestMiss7_GetURLCtx_LowPriorityTriggersDirectURLs(t *testing.T) {
 	// Server returns search results with low-priority candidates
@@ -279,8 +263,6 @@ func TestMiss7_GetURLCtx_LowPriorityTriggersDirectURLs(t *testing.T) {
 	_ = err
 }
 
-// --- tryDirectURLs: cancelled context returns early ---
-
 func TestMiss7_TryDirectURLs_CancelledContext(t *testing.T) {
 	// Deterministic transport (codex): no request may touch the network, so
 	// the outcome cannot depend on DMM's reachability. Every candidate URL
@@ -301,8 +283,6 @@ func TestMiss7_TryDirectURLs_CancelledContext(t *testing.T) {
 	candidates := s.tryDirectURLs(ctx, "ipx00535")
 	assert.Empty(t, candidates, "no direct URL may qualify when every request 404s")
 }
-
-// --- tryDirectURLs: 200/302 status returns candidate ---
 
 func TestMiss7_TryDirectURLs_SuccessfulDirectURL(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -326,8 +306,6 @@ func TestMiss7_TryDirectURLs_SuccessfulDirectURL(t *testing.T) {
 	assert.NotEmpty(t, candidates)
 }
 
-// --- urlPriority: coverage of all URL type branches ---
-
 func TestMiss7_UrlPriority_AllTypes(t *testing.T) {
 	tests := []struct {
 		url      string
@@ -348,8 +326,6 @@ func TestMiss7_UrlPriority_AllTypes(t *testing.T) {
 		assert.Equal(t, tc.expected, urlPriority(tc.url), "urlPriority(%s)", tc.url)
 	}
 }
-
-// --- maxPriority and sortCandidates ---
 
 func TestMiss7_MaxPriority_WithCandidates(t *testing.T) {
 	candidates := []urlCandidate{
@@ -373,8 +349,6 @@ func TestMiss7_SortCandidates_PriorityThenIDLength(t *testing.T) {
 	assert.Equal(t, 7, candidates[1].idLength)
 	assert.Equal(t, 100, candidates[2].priority)
 }
-
-// --- ScrapeURL: successful 200 response with valid HTML ---
 
 func TestMiss7_ScrapeURL_SuccessfulResponse(t *testing.T) {
 	html := `<!DOCTYPE html><html><body><h1 id='title' class='item'>Test product</h1>
@@ -402,8 +376,6 @@ func TestMiss7_ScrapeURL_SuccessfulResponse(t *testing.T) {
 	assert.NotNil(t, result)
 }
 
-// --- ScrapeURL: URL not handled by DMM ---
-
 func TestMiss7_ScrapeURL_URLNotHandled(t *testing.T) {
 	s := newTestDMMScraper(t)
 
@@ -411,8 +383,6 @@ func TestMiss7_ScrapeURL_URLNotHandled(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, result)
 }
-
-// --- ScrapeURL: HTML parse error after successful fetch ---
 
 func TestMiss7_ScrapeURL_HTMLParseAfterFetch(t *testing.T) {
 	// Test with valid server response but malformed HTML that goquery can still parse
@@ -468,8 +438,6 @@ func TestMiss7_Search_NonBrowserSuccessPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, result)
 }
-
-// --- parseHTML: covered via ScrapeURL but let's verify doc parsing ---
 
 func TestMiss7_ParseHTML_BasicDocument(t *testing.T) {
 	html := `<html><body><h1 id='title' class='item'>Test product</h1>

@@ -135,7 +135,6 @@ func TestReplaceFile_V5_PreservesDestinationOnFailure(t *testing.T) {
 	path := filepath.Join(dir, "target.yaml")
 	tmpPath := filepath.Join(dir, "nonexistent_tmp.yaml")
 
-	// Create existing target
 	if err := os.WriteFile(path, []byte("old\n"), 0644); err != nil {
 		t.Fatalf("failed to write target file: %v", err)
 	}
@@ -247,7 +246,6 @@ func TestSave_V5_IdempotentNoWrite(t *testing.T) {
 
 	cfg := DefaultConfig(nil, nil)
 
-	// First save
 	if err := Save(cfg, path); err != nil {
 		t.Fatalf("first Save failed: %v", err)
 	}
@@ -257,7 +255,6 @@ func TestSave_V5_IdempotentNoWrite(t *testing.T) {
 		t.Fatalf("failed to stat after first save: %v", err)
 	}
 
-	// Second save with same config should be no-op
 	if err := Save(cfg, path); err != nil {
 		t.Fatalf("second Save failed: %v", err)
 	}

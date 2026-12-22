@@ -12,7 +12,6 @@ import (
 )
 
 func TestVersionStatusResponse_Fields_Uncovered(t *testing.T) {
-	// Verify the response struct has all expected fields
 	resp := VersionStatusResponse{
 		Current:         "1.0.0",
 		Commit:          "abc123",

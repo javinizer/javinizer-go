@@ -16,17 +16,14 @@ func init() {
 // TestDefaultConfigMatchesExample verifies that DefaultConfig(nil, nil) produces
 // values that match configs/config.yaml.example. This test prevents drift.
 func TestDefaultConfigMatchesExample(t *testing.T) {
-	// Find the example config file relative to this test file
 	_, testFile, _, _ := runtime.Caller(0)
 	testDir := filepath.Dir(testFile)
 	repoRoot := filepath.Join(testDir, "..", "..")
 	examplePath := filepath.Join(repoRoot, "configs", "config.yaml.example")
 
-	// Verify the example file exists
 	_, err := os.Stat(examplePath)
 	require.NoError(t, err, "config.yaml.example should exist at %s", examplePath)
 
-	// Load the example config file
 	exampleCfg, err := Load(examplePath)
 	require.NoError(t, err, "failed to load config.yaml.example")
 

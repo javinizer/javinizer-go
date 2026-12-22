@@ -306,7 +306,6 @@ func TestScrapeMovie_SQLInjectionPrevention(t *testing.T) {
 			finalMovies, err := deps.Repos.MovieRepo.List(context.TODO(), 100, 0)
 			require.NoError(t, err)
 
-			// Verify no movies with malicious IDs were stored
 			for _, movie := range finalMovies {
 				assert.NotContains(t, movie.ID, "'", "Stored movie IDs should not contain SQL injection characters")
 				assert.NotContains(t, movie.ID, ";", "Stored movie IDs should not contain SQL injection characters")

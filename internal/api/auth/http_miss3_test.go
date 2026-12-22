@@ -18,8 +18,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 )
 
-// --- requireTokenOrSession: invalid session clears cookie ---
-
 func TestRequireTokenOrSession_Miss3_InvalidSessionClearsCookie(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -53,8 +51,6 @@ func TestRequireTokenOrSession_Miss3_InvalidSessionClearsCookie(t *testing.T) {
 	assert.Equal(t, -1, clearedCookie.MaxAge)
 }
 
-// --- requireTokenOrSession: session ErrAuthNotInitialized returns 503 ---
-
 func TestRequireTokenOrSession_Miss3_SessionErrAuthNotInit(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -83,20 +79,12 @@ func TestRequireTokenOrSession_Miss3_SessionErrAuthNotInit(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
 
-// --- computeTrustedCIDRs: extra env CIDRs ---
-
 func TestComputeTrustedCIDRs_Miss3_WithExtraEnvCIDRs(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_TRUSTED_CIDRS", "10.0.0.0/8, bad-cidr")
 
 	cidrs := computeTrustedCIDRs(nil)
 	require.Len(t, cidrs, 3) // 2 default + 1 valid extra
 }
-
-// --- setupAuth: nil deps returns 503 ---
-
-// --- setupAuth: invalid JSON body returns 400 ---
-
-// --- setupAuth: ErrInvalidUsername returns 400 ---
 
 func TestSetupAuth_Miss3_InvalidUsername(t *testing.T) {
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
@@ -120,8 +108,6 @@ func TestSetupAuth_Miss3_InvalidUsername(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- loginAuth: not initialized returns 503 ---
-
 func TestLoginAuth_Miss3_NotInitialized(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -141,8 +127,6 @@ func TestLoginAuth_Miss3_NotInitialized(t *testing.T) {
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
-
-// --- loginAuth: invalid credentials returns 401 ---
 
 func TestLoginAuth_Miss3_InvalidCredentials(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -164,8 +148,6 @@ func TestLoginAuth_Miss3_InvalidCredentials(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
-
-// --- loginAuth: rate limited returns 429 ---
 
 func TestLoginAuth_Miss3_RateLimited(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -196,8 +178,6 @@ func TestLoginAuth_Miss3_RateLimited(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, w.Code)
 }
 
-// --- loginAuth: invalid JSON returns 400 ---
-
 func TestLoginAuth_Miss3_InvalidJSON(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -218,15 +198,9 @@ func TestLoginAuth_Miss3_InvalidJSON(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- loginAuth: nil deps returns 503 ---
-
-// --- isSecureRequest: nil request returns false ---
-
 func TestIsSecureRequest_Miss3_NilRequest(t *testing.T) {
 	assert.False(t, isSecureRequest(nil, nil))
 }
-
-// --- isSecureRequest: ForceSecureCookies ---
 
 func TestIsSecureRequest_Miss3_ForceSecureCookies(t *testing.T) {
 	r := httptest.NewRequest("GET", "/test", nil)

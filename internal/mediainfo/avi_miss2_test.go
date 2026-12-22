@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- analyzeAVI: full AVI with hdrl containing avih + strl ---
-
 func TestMiss2_AnalyzeAVI_FullStructure(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "test.avi")
@@ -27,10 +25,8 @@ func TestMiss2_AnalyzeAVI_FullStructure(t *testing.T) {
 
 	// Build hdrl LIST content
 	hdrlContent := buildAVIHdrlContent(t)
-	// Write hdrl LIST
 	writeBytes(t, f, buildRIFFListChunk("hdrl", hdrlContent))
 
-	// Fill in RIFF size
 	totalSize, _ := f.Seek(0, 1)
 	f.Seek(sizePos, 0)
 	writeUint32LE(t, f, uint32(totalSize-8))
@@ -150,8 +146,6 @@ func buildRIFFListChunk(listType string, content []byte) []byte {
 	return buf
 }
 
-// --- analyzeAVI: with strl stream directly at top level ---
-
 func TestMiss2_AnalyzeAVI_TopLevelStrl(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "strl.avi")
@@ -185,8 +179,6 @@ func TestMiss2_AnalyzeAVI_TopLevelStrl(t *testing.T) {
 	assert.Equal(t, 1080, info.Height)
 }
 
-// --- analyzeAVI: with hdrl containing nested strl ---
-
 func TestMiss2_AnalyzeAVI_HdrlWithStrl(t *testing.T) {
 	tmpDir := t.TempDir()
 	aviPath := filepath.Join(tmpDir, "hdrl.avi")
@@ -217,8 +209,6 @@ func TestMiss2_AnalyzeAVI_HdrlWithStrl(t *testing.T) {
 	assert.Equal(t, 1920, info.Width)
 }
 
-// --- mapAVIVideoCodec: more codec mappings ---
-
 func TestMiss2_MapAVIVideoCodec(t *testing.T) {
 	assert.Equal(t, "xvid", mapAVIVideoCodec("XVID"))
 	assert.Equal(t, "divx", mapAVIVideoCodec("DIVX"))
@@ -239,8 +229,6 @@ func TestMiss2_MapAVIVideoCodec(t *testing.T) {
 	assert.Equal(t, "custom", mapAVIVideoCodec("custom"))
 }
 
-// --- mapAVIAudioCodec: more codec mappings ---
-
 func TestMiss2_MapAVIAudioCodec(t *testing.T) {
 	assert.Equal(t, "pcm", mapAVIAudioCodec(0x0001))
 	assert.Equal(t, "adpcm", mapAVIAudioCodec(0x0002))
@@ -260,16 +248,12 @@ func TestMiss2_MapAVIAudioCodec(t *testing.T) {
 	assert.Equal(t, codecUnknown, mapAVIAudioCodec(0x9999))
 }
 
-// --- canProbe ---
-
 func TestMiss2_AVI_CanProbe(t *testing.T) {
 	p := newAVIProber()
 	assert.True(t, p.canProbe([]byte{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'A', 'V', 'I', ' '}))
 	assert.False(t, p.canProbe([]byte{'R', 'I', 'F'}))
 	assert.False(t, p.canProbe([]byte{0, 0, 0, 0, 0, 0, 0, 0, 'A', 'V', 'I', ' '}))
 }
-
-// --- Probe method ---
 
 func TestMiss2_AVI_Probe(t *testing.T) {
 	p := newAVIProber()

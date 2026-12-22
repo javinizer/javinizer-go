@@ -152,7 +152,6 @@ func TestApplyEnvironmentOverrides_Multiple(t *testing.T) {
 	cfg.Logging.Output = "data/logs/app.log"
 	ApplyEnvironmentOverrides(cfg)
 
-	// Verify all overrides applied
 	if cfg.Logging.Level != "debug" {
 		t.Errorf("Expected log level 'debug', got %q", cfg.Logging.Level)
 	}
@@ -169,7 +168,6 @@ func TestApplyEnvironmentOverrides_Multiple(t *testing.T) {
 
 // TestDockerAutoDetection tests Docker auto-detection of /media directory
 func TestDockerAutoDetection(t *testing.T) {
-	// Create a temporary directory to simulate /media
 	tmpDir := t.TempDir()
 	mediaDir := filepath.Join(tmpDir, "media")
 	if err := os.MkdirAll(mediaDir, 0755); err != nil {

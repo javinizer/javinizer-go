@@ -67,7 +67,6 @@ func TestSaveV5_NewFile(t *testing.T) {
 	err := Save(cfg, cfgPath)
 	require.NoError(t, err)
 
-	// Verify file was created
 	_, statErr := os.Stat(cfgPath)
 	assert.NoError(t, statErr)
 }
@@ -130,7 +129,6 @@ func TestSaveV5_Idempotent(t *testing.T) {
 	data1, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
 
-	// Save again without changes
 	err = Save(cfg, cfgPath)
 	require.NoError(t, err)
 
@@ -172,7 +170,6 @@ func TestMakeConfigLockTokenV5(t *testing.T) {
 	assert.Contains(t, token, "pid=")
 	assert.Contains(t, token, "time=")
 
-	// Verify the pid portion is correct
 	assert.Contains(t, token, fmt.Sprintf("pid=%d", os.Getpid()))
 
 	// Verify the time portion is a valid nanosecond timestamp
@@ -213,7 +210,6 @@ func TestAtomicReplaceFileV5(t *testing.T) {
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "test.txt")
 
-	// Create initial file
 	err := os.WriteFile(filePath, []byte("original"), 0644)
 	require.NoError(t, err)
 
@@ -336,7 +332,6 @@ func TestMergeYAMLNodeV5_NilNodes(t *testing.T) {
 func TestApplyInitDefaultsFromEnvV5(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
 
-	// Set environment variables
 	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "192.168.1.1")
 	t.Setenv("JAVINIZER_INIT_ALLOWED_DIRECTORIES", "/dir1,/dir2")
 	t.Setenv("JAVINIZER_INIT_ALLOWED_ORIGINS", "http://localhost:3000,http://example.com")
@@ -420,12 +415,10 @@ func TestLoadOrCreateV5_LoadExisting(t *testing.T) {
 	tmpDir := t.TempDir()
 	cfgPath := filepath.Join(tmpDir, "existing_config.yaml")
 
-	// Create initial config
 	cfg := DefaultConfig(nil, nil)
 	err := Save(cfg, cfgPath)
 	require.NoError(t, err)
 
-	// Load it back
 	loaded, err := LoadOrCreate(cfgPath)
 	require.NoError(t, err)
 	require.NotNil(t, loaded)

@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// --- eventStats: error branch when GetStats fails ---
-
 func TestEventStats_RepoError(t *testing.T) {
 	mockRepo := mocks.NewMockEventRepositoryInterface(t)
 	// eventlog.GetStats calls repo.Count first

@@ -9,8 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// --- applyOrchImpl: nil filesystem returns error ---
-
 func TestApplyOrchImpl_Miss_NilFS(t *testing.T) {
 	orch := newApplyOrchestrator(
 		nil, // nil filesystem
@@ -30,8 +28,6 @@ func TestApplyOrchImpl_Miss_NilFS(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "filesystem is nil")
 }
-
-// --- applyOrchImpl: nil movie returns error ---
 
 func TestApplyOrchImpl_Miss_NilMovie(t *testing.T) {
 	fs := afero.NewMemMapFs()

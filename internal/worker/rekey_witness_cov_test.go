@@ -18,8 +18,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// --- rekey relocation witnesses (codex r40 P2) ---
-
 // witnessJobRow encodes a durable job row whose single result carries the
 // given movie ID — the arbiter the reconciler reads to decide commit-landed
 // vs pre-commit-crash.

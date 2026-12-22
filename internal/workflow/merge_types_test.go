@@ -8,8 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- ApplyPreset (typed version) tests ---
-
 func TestApplyPreset_Typed(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -108,8 +106,6 @@ func TestApplyPreset_Typed(t *testing.T) {
 	}
 }
 
-// --- ApplyPresetString tests ---
-
 func TestApplyPreset_String(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -191,8 +187,6 @@ func TestApplyPreset_String(t *testing.T) {
 	}
 }
 
-// --- ResolveScalarStrategy tests ---
-
 func TestParseScalarStrategy(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -257,8 +251,6 @@ func TestParseScalarStrategy(t *testing.T) {
 	}
 }
 
-// --- ResolveArrayStrategy tests ---
-
 func TestParseArrayStrategy(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -313,8 +305,6 @@ func TestParseArrayStrategy(t *testing.T) {
 	}
 }
 
-// --- ValidateScalarStrategy tests ---
-
 func TestValidateScalarStrategy_Valid(t *testing.T) {
 	validStrategies := []string{
 		"preserve-existing",
@@ -342,8 +332,6 @@ func TestValidateScalarStrategy_Invalid(t *testing.T) {
 	}
 }
 
-// --- ValidateArrayStrategy tests ---
-
 func TestValidateArrayStrategy_Valid(t *testing.T) {
 	validStrategies := []string{"merge", "replace"}
 	for _, tc := range validStrategies {
@@ -364,8 +352,6 @@ func TestValidateArrayStrategy_Invalid(t *testing.T) {
 		})
 	}
 }
-
-// --- Type alias verification tests ---
 
 func TestMergeStrategyTypeAlias(t *testing.T) {
 	// Verify the type alias compiles and works: nfo.MergeStrategy should be assignable from nfo.MergeStrategy.

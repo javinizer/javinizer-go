@@ -29,8 +29,6 @@ func TestStartApplyGoneEntryRejects(t *testing.T) {
 	require.ErrorIs(t, err, ErrJobGone)
 }
 
-// --- Controller.Rescrape tails ---
-
 func TestControllerRescrapeWithoutWorkflow(t *testing.T) {
 	job := newBatchJob([]string{"/f/a.mp4"})
 	outcome, err := job.Controller().Rescrape(context.Background(), RescrapeCmd{FilePath: "/f/a.mp4"})
@@ -115,8 +113,6 @@ func TestAdmissionsOnGoneBarrier(t *testing.T) {
 	require.ErrorIs(t, err, ErrJobGone)
 }
 
-// --- Orphan recovery: persist warn on repo failure ---
-
 func TestRecoverOrphanedJobsWarnsOnPersistFailure(t *testing.T) {
 	jobRepo := mocks.NewMockJobRepositoryInterface(t)
 	jobRepo.EXPECT().List(mock.Anything).Return([]models.Job{}, nil).Maybe()
@@ -125,8 +121,6 @@ func TestRecoverOrphanedJobsWarnsOnPersistFailure(t *testing.T) {
 	seedJobLifecycle(t, s, models.JobStatusRunning, "")
 	s.recoverOrphanedJobs()
 }
-
-// --- DeleteJob lcSnapshot arms ---
 
 func TestDeleteJobLcSnapshotFlips(t *testing.T) {
 	t.Run("running-flip rejected", func(t *testing.T) {
@@ -153,8 +147,6 @@ func TestDeleteJobLcSnapshotFlips(t *testing.T) {
 		assert.True(t, s.IsTombstoned(job.ID.String()))
 	})
 }
-
-// --- s_candidateEnvelope projection arms (FMI present) ---
 
 func TestCandidateEnvelopeFMIAndExcludedArms(t *testing.T) {
 	job := newBatchJob([]string{"/f/a.mp4", "/f/b.mp4"})

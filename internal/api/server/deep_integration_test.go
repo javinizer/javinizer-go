@@ -90,7 +90,6 @@ func TestDeepIntegration_MovieEndpoints(t *testing.T) {
 	router.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	// Get movie by ID
 	w = httptest.NewRecorder()
 	req, _ = http.NewRequest("GET", "/api/v1/movies/INT-001", nil)
 	router.ServeHTTP(w, req)
@@ -176,7 +175,6 @@ func TestDeepIntegration_MovieCreateAndGet(t *testing.T) {
 
 	_, deps := setupFullTestServer(t)
 
-	// Create movie via the wired-up repo
 	movie := &models.Movie{
 		ContentID:    "CREAT-001",
 		ID:           "CREAT-001",
@@ -187,7 +185,6 @@ func TestDeepIntegration_MovieCreateAndGet(t *testing.T) {
 	_, err := deps.Repos.MovieRepo.Upsert(context.Background(), movie)
 	require.NoError(t, err)
 
-	// Verify it can be retrieved
 	found, err := deps.Repos.MovieRepo.FindByID(context.Background(), "CREAT-001")
 	require.NoError(t, err)
 	assert.Equal(t, "Created Movie", found.Title)
@@ -201,7 +198,6 @@ func TestDeepIntegration_MovieSearch(t *testing.T) {
 
 	router, deps := setupFullTestServer(t)
 
-	// Create some movies
 	for i := 0; i < 5; i++ {
 		movie := &models.Movie{
 			ContentID:    fmt.Sprintf("SEARCH-%03d", i),

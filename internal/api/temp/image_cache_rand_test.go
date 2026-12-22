@@ -46,7 +46,6 @@ func TestDiskWriteFailure_FetchAndCache_PersistFailedTrue(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 
-	// Make every Write fail after the first 10 bytes
 	fs := &writeFailFs{Fs: afero.NewMemMapFs(), failAfterBytes: 0}
 	tempDir := t.TempDir()
 	client := ssrf.NewSSRFSafeClient(30 * time.Second)

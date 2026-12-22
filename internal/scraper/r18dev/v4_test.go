@@ -30,7 +30,6 @@ func TestContentIDMatchesExpectedV4(t *testing.T) {
 }
 
 func TestNormalizeIDV4(t *testing.T) {
-	// Test ID normalization
 	result := normalizeID("61MDB087")
 	assert.NotEmpty(t, result)
 }

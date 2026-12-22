@@ -10,10 +10,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ---------------------------------------------------------------------------
-// Finalize / Normalize deep tests
-// ---------------------------------------------------------------------------
-
 func TestFinalize_NilResolver(t *testing.T) {
 	sc := &ScrapersConfig{}
 	err := sc.Finalize(nil)
@@ -82,10 +78,6 @@ func TestFinalize_ValidatorDispatch(t *testing.T) {
 	assert.True(t, validateCalled)
 }
 
-// ---------------------------------------------------------------------------
-// UnmarshalYAML deep tests
-// ---------------------------------------------------------------------------
-
 func TestUnmarshalYAML_Deep_NilNode(t *testing.T) {
 	sc := &ScrapersConfig{}
 	require.NoError(t, sc.UnmarshalYAML(nil))
@@ -150,10 +142,6 @@ r18dev:
 	assert.Equal(t, 3, sc.Overrides["r18dev"].RetryCount)
 }
 
-// ---------------------------------------------------------------------------
-// UnmarshalJSON deep tests
-// ---------------------------------------------------------------------------
-
 func TestUnmarshalJSON_Deep_BasicFields(t *testing.T) {
 	input := `{"user_agent":"TestAgent","timeout_seconds":60,"priority":["r18dev"]}`
 	var sc ScrapersConfig
@@ -186,10 +174,6 @@ func TestUnmarshalJSON_Deep_Aliases(t *testing.T) {
 	assert.Equal(t, 1500, sc.Overrides["r18dev"].RateLimit)
 	assert.Equal(t, 3, sc.Overrides["r18dev"].RetryCount)
 }
-
-// ---------------------------------------------------------------------------
-// MarshalJSON/YAML deep tests
-// ---------------------------------------------------------------------------
 
 func TestMarshalJSON_Deep_Roundtrip(t *testing.T) {
 	sc := ScrapersConfig{
@@ -226,10 +210,6 @@ func TestMarshalYAML_Deep_Roundtrip(t *testing.T) {
 	assert.Equal(t, sc.UserAgent, sc2.UserAgent)
 	assert.Equal(t, sc.TimeoutSeconds, sc2.TimeoutSeconds)
 }
-
-// ---------------------------------------------------------------------------
-// validatorTestResolver
-// ---------------------------------------------------------------------------
 
 type validatorTestResolver struct {
 	registered map[string]bool

@@ -631,7 +631,6 @@ func TestBatchJob_Rescrape_SetWorkflowUpdatesDeps(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Equal(t, models.RescrapeStatusSuccess, result.Status)
-	// Verify the SetWorkflow WF was used
 	assert.Same(t, newWF, capturedInputs.WF, "SetWorkflow WF should be passed to ScrapeSingle")
 }
 
@@ -648,7 +647,6 @@ func TestBatchJob_ScrapeSingle_BackwardCompatibility(t *testing.T) {
 		},
 	}, nil, nil)
 
-	// Simulate a freshly-created job with job.deps.WF set
 	jobWF := &noopWorkflow{}
 	job.mu.Lock()
 	job.deps.WF = jobWF

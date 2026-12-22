@@ -28,10 +28,6 @@ func newMockRepo(t *testing.T) *mocks.MockHistoryRepositoryInterface {
 	return mocks.NewMockHistoryRepositoryInterface(t)
 }
 
-// ---------------------------------------------------------------------------
-// getHistory error paths
-// ---------------------------------------------------------------------------
-
 func TestGetHistory_MovieIDCountError(t *testing.T) {
 	repo := newMockRepo(t)
 
@@ -287,10 +283,6 @@ func TestGetHistory_OperationAndStatusCompose(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-// ---------------------------------------------------------------------------
-// getHistoryStats error paths
-// ---------------------------------------------------------------------------
-
 func TestGetHistoryStats_Error(t *testing.T) {
 	repo := newMockRepo(t)
 
@@ -338,10 +330,6 @@ func TestGetHistoryStats_Success(t *testing.T) {
 	assert.Equal(t, int64(2), resp.ByOperation[string(models.HistoryOpDownload)])
 	assert.Equal(t, int64(1), resp.ByOperation[string(models.HistoryOpNFO)])
 }
-
-// ---------------------------------------------------------------------------
-// deleteHistory error paths
-// ---------------------------------------------------------------------------
 
 func TestDeleteHistory_InvalidID(t *testing.T) {
 	repo := newMockRepo(t)
@@ -429,10 +417,6 @@ func TestDeleteHistory_ZeroID(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
-
-// ---------------------------------------------------------------------------
-// deleteHistoryBulk error paths
-// ---------------------------------------------------------------------------
 
 func TestDeleteHistoryBulk_MissingParams(t *testing.T) {
 	repo := newMockRepo(t)
@@ -619,10 +603,6 @@ func TestDeleteHistoryBulk_OlderThanDaysDeletesNone(t *testing.T) {
 	assert.Equal(t, int64(0), resp.Deleted)
 }
 
-// ---------------------------------------------------------------------------
-// Integration-style tests with real DB (confirming end-to-end paths)
-// ---------------------------------------------------------------------------
-
 func TestGetHistory_MovieIDEmptyString(t *testing.T) {
 	repo := newMockRepo(t)
 
@@ -711,10 +691,6 @@ func TestGetHistory_MovieIDWithOffsetBeyondResults(t *testing.T) {
 	assert.Empty(t, resp.Records) // offset beyond total
 }
 
-// ---------------------------------------------------------------------------
-// Verify all fields populated in history record API response
-// ---------------------------------------------------------------------------
-
 func TestGetHistory_RecordWithAllFields(t *testing.T) {
 	repo := newMockRepo(t)
 
@@ -759,10 +735,6 @@ func TestGetHistory_RecordWithAllFields(t *testing.T) {
 	assert.Equal(t, ts.Format(time.RFC3339), r.CreatedAt)
 }
 
-// ---------------------------------------------------------------------------
-// deleteHistory: overflow ID test
-// ---------------------------------------------------------------------------
-
 func TestDeleteHistory_OverflowID(t *testing.T) {
 	repo := newMockRepo(t)
 
@@ -777,10 +749,6 @@ func TestDeleteHistory_OverflowID(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, "Invalid history ID", resp.Error)
 }
-
-// ---------------------------------------------------------------------------
-// deleteHistoryBulk: movie_id takes precedence over older_than_days
-// ---------------------------------------------------------------------------
 
 func TestDeleteHistoryBulk_RejectsBothMovieIDAndOlderThanDays(t *testing.T) {
 	repo := newMockRepo(t)

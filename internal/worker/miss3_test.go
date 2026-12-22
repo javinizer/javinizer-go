@@ -13,11 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---------------------------------------------------------------------------
-// BatchJob accessors: Results(), ResultsWriter(), Lifecycle(), GetID()
-// (batch_job.go lines 338-363 — 0% coverage)
-// ---------------------------------------------------------------------------
-
 func TestBatchJob_Results(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"})
 	accessor := job.Results()
@@ -59,12 +54,6 @@ func TestBatchJob_GetID(t *testing.T) {
 	assert.NotEmpty(t, id)
 	assert.Equal(t, job.ID.String(), id)
 }
-
-// ---------------------------------------------------------------------------
-// BatchJobFactory: NewBatchJobFactory, CreateJob, CreateStandaloneJob,
-// NewScrapeConfig, NewApplyConfig, NewRescrapeCmd, buildJobConfig
-// (batch_job_factory.go — 0% coverage)
-// ---------------------------------------------------------------------------
 
 func TestNewBatchJobFactory(t *testing.T) {
 	wf := &funcWorkflow{}
@@ -151,14 +140,6 @@ func TestBatchJobFactory_BuildJobConfig_DefaultWF(t *testing.T) {
 	job := factory.CreateJob([]string{"file1.mp4"}, BatchJobOptions{})
 	require.NotNil(t, job)
 }
-
-// ---------------------------------------------------------------------------
-// StandaloneJob adapter methods: GetMovieResult, Subscribe, UpdateMovie,
-// ExcludeFile, UpdatePosterCrop, UpdatePosterFromURL, Rescrape,
-// SetWorkflow, SetBatchCfg, SetJobStatus, SetOperationModeOverride,
-// SetPersistError
-// (batch_job_interface.go — 0% coverage adapter methods)
-// ---------------------------------------------------------------------------
 
 func TestStandaloneJob_GetMovieResult(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -355,11 +336,6 @@ func TestBatchJobInterface_SetPersistError(t *testing.T) {
 	assert.Equal(t, "test error", job.GetPersistError())
 }
 
-// ---------------------------------------------------------------------------
-// JobLifecycle: Done() and StatusSnapshot()
-// (job_lifecycle.go lines 94, 198 — 0% coverage)
-// ---------------------------------------------------------------------------
-
 func TestJobLifecycle_Done_ChannelClosedOnCompleted(t *testing.T) {
 	lc := &JobLifecycle{
 		Status: models.JobStatusPending,
@@ -453,11 +429,6 @@ func TestJobLifecycle_StatusSnapshot_ClonesTimestamps(t *testing.T) {
 	assert.Equal(t, originalTime, *lc.OrganizedAt, "snapshot should not share pointer with lifecycle")
 }
 
-// ---------------------------------------------------------------------------
-// NoopJobPersistence: all methods
-// (job_persistencer.go lines 51-76 — 0% coverage)
-// ---------------------------------------------------------------------------
-
 func TestNewNoopJobPersistence(t *testing.T) {
 	p := NewNoopJobPersistence()
 	require.NotNil(t, p)
@@ -488,20 +459,11 @@ func TestNoopJobPersistence_UpsertJob(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// ---------------------------------------------------------------------------
-// dbJobPersistence.UpsertJob (nil repo)
-// ---------------------------------------------------------------------------
-
 func TestDBJobPersistence_UpsertJob_NilRepo(t *testing.T) {
 	p := &dbJobPersistence{jobRepo: nil}
 	err := p.UpsertJob(&models.Job{ID: "test"})
 	assert.NoError(t, err)
 }
-
-// ---------------------------------------------------------------------------
-// WithPersistence, NewInMemoryJobStore
-// (job_store.go lines 46, 62 — 0% coverage)
-// ---------------------------------------------------------------------------
 
 func TestWithPersistence(t *testing.T) {
 	custom := NewNoopJobPersistence()
@@ -533,11 +495,6 @@ func TestNewInMemoryJobStore_CreateJob(t *testing.T) {
 	assert.NotEmpty(t, job.ID.String())
 }
 
-// ---------------------------------------------------------------------------
-// jobController.SetBatchCfg
-// (job_controller.go line 375 — 0% coverage)
-// ---------------------------------------------------------------------------
-
 func TestJobController_SetBatchCfg(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"})
 	newCfg := BatchJobConfig{MaxWorkers: 8, WorkerTimeout: 15 * time.Second}
@@ -547,20 +504,11 @@ func TestJobController_SetBatchCfg(t *testing.T) {
 	assert.Equal(t, 15*time.Second, job.deps.BatchCfg.WorkerTimeout)
 }
 
-// ---------------------------------------------------------------------------
-// scrape_phase: trackScrapeResults (0% coverage — no-op seam)
-// ---------------------------------------------------------------------------
-
 func TestTrackScrapeResults(t *testing.T) {
 	assert.NotPanics(t, func() {
 		trackScrapeResults(scrapePhaseInputs{}, nil, nil)
 	})
 }
-
-// ---------------------------------------------------------------------------
-// rescrape_phase: withRescrapeStatus, replaceRescrapeResult, Rescrape
-// (rescrape_phase.go lines 121, 152, 165 — 0% coverage)
-// ---------------------------------------------------------------------------
 
 func TestRescrapePhase_Rescrape_NoFilePath(t *testing.T) {
 	phase := NewRescrapePhase()
@@ -690,11 +638,6 @@ func TestTempDirCleaner_StartStaleTempCleanup(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 }
 
-// ---------------------------------------------------------------------------
-// snapshotForPersist: coverage of field-missing branches
-// (job_store_persist.go:204 — 63.6% coverage)
-// ---------------------------------------------------------------------------
-
 func TestSnapshotForPersist_MinimalJob(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{})
@@ -705,11 +648,6 @@ func TestSnapshotForPersist_MinimalJob(t *testing.T) {
 	assert.NotNil(t, dbJob.Files) // empty JSON array, not nil
 	assert.NotEmpty(t, dbJob.Results)
 }
-
-// ---------------------------------------------------------------------------
-// BatchJob: newBatchJob with partial JobConfig
-// (batch_job.go:143 — 78.6% coverage)
-// ---------------------------------------------------------------------------
 
 func TestNewBatchJob_WithPartialConfig(t *testing.T) {
 	update := true
@@ -730,11 +668,6 @@ func TestNewBatchJob_WithPreGeneratedID(t *testing.T) {
 	assert.Equal(t, models.JobID("pre-gen-id"), job.ID)
 }
 
-// ---------------------------------------------------------------------------
-// jobRunner.Run: context cancellation during run
-// (job_runner.go:75 — 84.8% coverage)
-// ---------------------------------------------------------------------------
-
 func TestJobRunner_Run_ContextCancelled(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"})
 	sj := newStandaloneJobFromBatchJob(job)
@@ -745,10 +678,6 @@ func TestJobRunner_Run_ContextCancelled(t *testing.T) {
 	err := sj.Run(ctx)
 	assert.Error(t, err)
 }
-
-// ---------------------------------------------------------------------------
-// StandaloneJob phase controller access
-// ---------------------------------------------------------------------------
 
 func TestStandaloneJob_PhaseController_SetWorkflow(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -761,10 +690,6 @@ func TestStandaloneJob_PhaseController_SetWorkflow(t *testing.T) {
 	controlled.SetWorkflow(wf)
 	assert.Equal(t, wf, job.deps.WF)
 }
-
-// ---------------------------------------------------------------------------
-// Stubs for miss3 tests
-// ---------------------------------------------------------------------------
 
 type miss3StubMatcher struct{}
 

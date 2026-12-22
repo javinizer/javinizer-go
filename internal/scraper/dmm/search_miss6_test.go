@@ -36,15 +36,12 @@ func TestMiss6_Search_HTTPFetchPath(t *testing.T) {
 	}
 	s.client.SetTransport(&dmmTestTransport{server: server})
 
-	// Test Search via getURLCtx returning server URL then fetching
 	result, err := s.Search(context.Background(), "IPX-535")
 	// The search will likely fail because getURLCtx can't find candidates on the server,
 	// but the HTTP fetch path within Search itself is exercised
 	_ = result
 	_ = err
 }
-
-// --- Search: rate limit wait failure ---
 
 func TestMiss6_Search_RateLimitWaitFailure(t *testing.T) {
 	s := &scraper{
@@ -61,8 +58,6 @@ func TestMiss6_Search_RateLimitWaitFailure(t *testing.T) {
 	_, err := s.Search(ctx, "IPX-535")
 	require.Error(t, err)
 }
-
-// --- ScrapeURL: various HTTP status codes ---
 
 func TestMiss6_ScrapeURL_Status404(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -188,8 +183,6 @@ func TestMiss6_ScrapeURL_StatusOther(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- ScrapeURL: rate limit wait failure ---
-
 func TestMiss6_ScrapeURL_RateLimitWaitFailure(t *testing.T) {
 	s := &scraper{
 		client:      resty.New(),
@@ -205,8 +198,6 @@ func TestMiss6_ScrapeURL_RateLimitWaitFailure(t *testing.T) {
 	_, err := s.ScrapeURL(ctx, "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/")
 	require.ErrorContains(t, err, context.Canceled.Error())
 }
-
-// --- ScrapeURL: successful parse ---
 
 func TestMiss6_ScrapeURL_SuccessfulParse(t *testing.T) {
 	html := `<!DOCTYPE html><html><head></head><body>
@@ -235,8 +226,6 @@ func TestMiss6_ScrapeURL_SuccessfulParse(t *testing.T) {
 	assert.Equal(t, "dmm", result.Source)
 }
 
-// --- parseHTML: new site (video.dmm.co.jp) path ---
-
 func TestMiss6_ParseHTML_NewSite(t *testing.T) {
 	html := `<!DOCTYPE html><html><head></head><body>
 	<h1>テスト動画タイトル</h1>
@@ -257,8 +246,6 @@ func TestMiss6_ParseHTML_NewSite(t *testing.T) {
 	assert.Equal(t, "dmm", result.Source)
 	assert.Equal(t, "ja", result.Language)
 }
-
-// --- parseHTML: old site path ---
 
 func TestMiss6_ParseHTML_OldSite(t *testing.T) {
 	html := `<!DOCTYPE html><html><head></head><body>
@@ -281,8 +268,6 @@ func TestMiss6_ParseHTML_OldSite(t *testing.T) {
 	assert.Equal(t, "IPX-535", result.ID)
 }
 
-// --- parseHTML: monthly page skips actress extraction ---
-
 func TestMiss6_ParseHTML_MonthlyPageSkipsActress(t *testing.T) {
 	html := `<!DOCTYPE html><html><head></head><body>
 	<h1 id="title" class="item">Test</h1>
@@ -303,8 +288,6 @@ func TestMiss6_ParseHTML_MonthlyPageSkipsActress(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, result.Actresses)
 }
-
-// --- tryDirectURLs: successful direct URL (200) ---
 
 func TestMiss6_TryDirectURLs_SuccessfulDirectURL(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -331,10 +314,6 @@ func TestMiss6_TryDirectURLs_SuccessfulDirectURL(t *testing.T) {
 	_ = candidates
 }
 
-// --- getURLCtx: context cancellation ---
-
-// --- GetURL: delegates to getURLCtx ---
-
 func TestMiss6_GetURL_DelegatesToGetURLCtx(t *testing.T) {
 	s := &scraper{
 		client:      resty.New(),
@@ -349,8 +328,6 @@ func TestMiss6_GetURL_DelegatesToGetURLCtx(t *testing.T) {
 	_, err := s.GetURL(ctx, "IPX-535")
 	require.Error(t, err)
 }
-
-// --- ScrapeURL: not handled URL ---
 
 func TestMiss6_ScrapeURL_NotHandledURL(t *testing.T) {
 	s := &scraper{

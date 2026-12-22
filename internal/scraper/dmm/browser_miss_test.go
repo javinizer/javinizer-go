@@ -13,8 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- validateBrowserURL: additional edge cases not in browser_test.go ---
-
 func TestValidateBrowserURL_ZeroPort(t *testing.T) {
 	err := validateBrowserURL("http://localhost:0/path")
 	require.Error(t, err)
@@ -58,8 +56,6 @@ func TestValidateBrowserURL_IPv4WithPort(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// --- system.IsRunningInContainer: env var combinations ---
-
 func TestIsRunningInContainer_ChromeEnvsAreNotAContainerSignal(t *testing.T) {
 	// CHROME_BIN/CHROME_PATH point at the Chrome binary location and are set
 	// by users on normal hosts too; they must NOT be treated as a container
@@ -86,8 +82,6 @@ func TestIsRunningInContainer_ChromeEnvsAreNotAContainerSignal(t *testing.T) {
 	result := system.IsRunningInContainer(afero.NewMemMapFs())
 	assert.False(t, result, "CHROME_BIN/CHROME_PATH must not imply a container")
 }
-
-// --- fetchWithBrowser: proxy profile code paths ---
 
 func TestFetchWithBrowser_WithProxyProfileWithCredentials(t *testing.T) {
 	proxyProfile := &models.ProxyProfile{
@@ -129,8 +123,6 @@ func TestFetchWithBrowser_NilProxyProfile(t *testing.T) {
 	require.ErrorContains(t, err, "offline-chrome-does-not-exist")
 }
 
-// --- fetchWithBrowser: context cancellation ---
-
 func TestFetchWithBrowser_CancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -139,16 +131,12 @@ func TestFetchWithBrowser_CancelledContext(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- fetchWithBrowser: timeout defaults ---
-
 func TestFetchWithBrowser_ZeroTimeoutUsesDefault(t *testing.T) {
 	// Zero timeout should default to 30s, but validation of URL happens first
 	_, err := fetchWithBrowser(context.Background(), "", 0, nil, missingChromeEnv(t, "CHROME_BIN"), afero.NewMemMapFs())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "required")
 }
-
-// --- fetchWithBrowser: container detection affects Chrome flags ---
 
 func TestFetchWithBrowser_ExplicitChromeBin(t *testing.T) {
 	_, err := fetchWithBrowser(context.Background(), "https://www.dmm.co.jp/", 1, nil, missingChromeEnv(t, "CHROME_BIN"), afero.NewMemMapFs())

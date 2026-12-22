@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- analyzeMKV: full MKV with EBML header + Segment + Info + Tracks ---
-
 func TestMiss2_AnalyzeMKV_FullStructure(t *testing.T) {
 	tmpDir := t.TempDir()
 	mkvPath := filepath.Join(tmpDir, "test.mkv")
@@ -74,8 +72,6 @@ func buildTestMKVData() []byte {
 	return append(ebmlHeader, segment...)
 }
 
-// --- analyzeMKV: no usable data returns error ---
-
 func TestMiss2_AnalyzeMKV_NoUsableData(t *testing.T) {
 	tmpDir := t.TempDir()
 	mkvPath := filepath.Join(tmpDir, "empty.mkv")
@@ -91,8 +87,6 @@ func TestMiss2_AnalyzeMKV_NoUsableData(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no usable data")
 }
-
-// --- analyzeMKV: with cluster element that gets skipped ---
 
 func TestMiss2_AnalyzeMKV_WithCluster(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -117,8 +111,6 @@ func TestMiss2_AnalyzeMKV_WithCluster(t *testing.T) {
 	assert.Greater(t, info.Duration, 0.0)
 }
 
-// --- mapMKVVideoCodec: various codecs ---
-
 func TestMiss2_MapMKVVideoCodec(t *testing.T) {
 	assert.Equal(t, "h264", mapMKVVideoCodec("V_MPEG4/ISO/AVC"))
 	assert.Equal(t, "hevc", mapMKVVideoCodec("V_MPEGH/ISO/HEVC"))
@@ -129,8 +121,6 @@ func TestMiss2_MapMKVVideoCodec(t *testing.T) {
 	assert.Equal(t, "theora", mapMKVVideoCodec("V_THEORA"))
 	assert.Equal(t, "CUSTOM", mapMKVVideoCodec("V_CUSTOM"))
 }
-
-// --- mapMKVAudioCodec: various codecs ---
 
 func TestMiss2_MapMKVAudioCodec(t *testing.T) {
 	assert.Equal(t, "aac", mapMKVAudioCodec("A_AAC"))
@@ -147,16 +137,12 @@ func TestMiss2_MapMKVAudioCodec(t *testing.T) {
 	assert.Equal(t, "CUSTOM", mapMKVAudioCodec("A_CUSTOM"))
 }
 
-// --- mkvProber canProbe ---
-
 func TestMiss2_MKVCanProbe(t *testing.T) {
 	p := newMKVProber()
 	assert.True(t, p.canProbe([]byte{0x1A, 0x45, 0xDF, 0xA3}))
 	assert.False(t, p.canProbe([]byte{0x00, 0x00, 0x00, 0x00}))
 	assert.False(t, p.canProbe([]byte{0x1A, 0x45}))
 }
-
-// --- mkvProber Probe ---
 
 func TestMiss2_MKVProbe(t *testing.T) {
 	tmpDir := t.TempDir()

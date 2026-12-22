@@ -61,7 +61,6 @@ func TestRebase_PreviewUsesResultID(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/IPX-535.mp4"})
 
-	// Create a result with a known ResultID
 	result := &resultstore.MovieResult{
 		ResultID:      "stable-result-uuid-001",
 		FileMatchInfo: models.FileMatchInfo{Path: "/path/to/IPX-535.mp4", MovieID: "IPX-535"},
@@ -203,7 +202,6 @@ func TestRebase_ResultIDPopulatedInResponse(t *testing.T) {
 // the envelope format or the nested file_match_info in MovieResult. This meant
 // file_path, movie_id, and Movie were all empty in the API response.
 func TestRebase_ListEndpointHandlesEnvelopeFormat(t *testing.T) {
-	// Construct a models.Job with envelope-format Results
 	movieResultJSON := `{
 		"result_id": "env-test-uuid",
 		"file_match_info": {"path": "/videos/ABCD-123.mp4", "movie_id": "ABCD-123"},

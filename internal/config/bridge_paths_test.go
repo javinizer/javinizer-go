@@ -42,7 +42,6 @@ func TestBridgeDocPathsResolve(t *testing.T) {
 // and that the doc doesn't contain stale entries. This ensures the manually
 // maintained doc stays in sync with the actual bridge functions.
 func TestBridgeDocExhaustive(t *testing.T) {
-	// Extract paths from bridge comments in source code.
 	rootDir := filepath.Join("..", "..")
 	sourcePaths, err := extractAllBridgePaths(rootDir)
 	if err != nil {
@@ -121,7 +120,6 @@ func TestBridgeCommentsMatchCode(t *testing.T) {
 				t.Skipf("bridge takes %s (sub-config struct), path verification skipped", bridge.paramType)
 			}
 
-			// Check that all documented paths resolve on Config.
 			cfgType := reflect.TypeOf(Config{})
 			for _, path := range bridge.documentedPaths {
 				if !pathResolves(cfgType, path) {
@@ -226,8 +224,6 @@ func TestBridgeCommentsMatchActualAccesses(t *testing.T) {
 	}
 }
 
-// --- helpers ---
-
 // pathResolves checks whether a dot-separated path resolves through the struct
 // hierarchy using reflection. Handles method calls like "Output.GetOperationMode()".
 func pathResolves(t reflect.Type, path string) bool {
@@ -238,7 +234,6 @@ func pathResolves(t reflect.Type, path string) bool {
 		// Handle method calls (e.g., "GetOperationMode()")
 		if strings.HasSuffix(part, "()") {
 			methodName := strings.TrimSuffix(part, "()")
-			// Check both value and pointer receivers.
 			_, found := current.MethodByName(methodName)
 			if !found && current.Kind() != reflect.Ptr {
 				_, found = reflect.PtrTo(current).MethodByName(methodName)
@@ -472,7 +467,6 @@ func buildSelectorChain(sel *ast.SelectorExpr, paramName string) string {
 		current = s.X
 	}
 
-	// Check that the root is the expected parameter name.
 	ident, ok := current.(*ast.Ident)
 	if !ok || ident.Name != paramName {
 		return ""

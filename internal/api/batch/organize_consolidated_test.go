@@ -67,8 +67,6 @@ func TestMiss5_OrganizeJob_NotCompleted(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- updateBatchJob: successful update with empty body ---
-
 func TestMiss5_OrganizeJob_SuccessfulInPlace(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -93,8 +91,6 @@ func TestMiss5_OrganizeJob_SuccessfulInPlace(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
-
-// --- organizeJob: not completed returns 400 ---
 
 func TestMiss6_OrganizeJob_DeniedDirectory(t *testing.T) {
 	initTestWebSocket(t)
@@ -126,8 +122,6 @@ func TestMiss6_OrganizeJob_DeniedDirectory(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
-// --- updateBatchJob: with valid body and preserve_nfo ---
-
 func TestMiss6_OrganizeJob_InvalidJSON(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -152,8 +146,6 @@ func TestMiss6_OrganizeJob_InvalidJSON(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- organizeJob: running job returns 409 ---
-
 func TestMiss6_OrganizeJob_JobNotFound(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -175,10 +167,6 @@ func TestMiss6_OrganizeJob_JobNotFound(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
-
-// --- organizeJob: invalid JSON body returns 400 ---
-
-// --- organizeJob: organize mode with denied directory ---
 
 func TestMiss6_OrganizeJob_RunningJob(t *testing.T) {
 	initTestWebSocket(t)
@@ -206,8 +194,6 @@ func TestMiss6_OrganizeJob_RunningJob(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, w.Code)
 }
 
-// --- organizeJob: preview mode rejected ---
-
 func TestMiss7_OrganizeJob_InPlaceMode(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -233,8 +219,6 @@ func TestMiss7_OrganizeJob_InPlaceMode(t *testing.T) {
 
 	assert.True(t, w.Code == http.StatusOK || w.Code == http.StatusInternalServerError, "Expected 200 or 500, got %d", w.Code)
 }
-
-// --- updateBatchJob: empty body (no content) returns 200 ---
 
 func TestMiss7_OrganizeJob_SuccessfulStart(t *testing.T) {
 	initTestWebSocket(t)
@@ -298,8 +282,6 @@ func TestMiss7_OrganizeJob_WorkflowError(t *testing.T) {
 	// Either 200 (workflow created) or 500 (workflow creation failed)
 	assert.True(t, w.Code == http.StatusOK || w.Code == http.StatusInternalServerError, "Expected 200 or 500, got %d", w.Code)
 }
-
-// --- organizeJob: successful organize start returns 200 ---
 
 func TestOrganizeJob_CopyOnlySuccess(t *testing.T) {
 	initTestWebSocket(t)
@@ -387,16 +369,6 @@ func TestOrganizeJob_InvalidBody(t *testing.T) {
 
 	assert.Equal(t, 400, w.Code)
 }
-
-// ---------------------------------------------------------------------------
-// updateBatchJob: 72.0% → uncovered branches:
-// - Running job rejected (409)
-// - Job not completed (400)
-// - force_overwrite + preserve_nfo mutually exclusive (400)
-// - Invalid seam string in body (400)
-// - Empty body (no request payload)
-// - Invalid JSON body
-// ---------------------------------------------------------------------------
 
 func TestOrganizeJob_InvalidLinkMode(t *testing.T) {
 	initTestWebSocket(t)
@@ -568,10 +540,6 @@ func TestOrganizeJob_Miss2_HardlinkMode(t *testing.T) {
 	require.Equal(t, 200, w.Code)
 }
 
-// ---------------------------------------------------------------------------
-// updateBatchJob: Content-Length 0 with non-nil Body (early return path)
-// ---------------------------------------------------------------------------
-
 func TestOrganizeJob_Miss2_InPlaceModeAllowedDir(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -609,10 +577,6 @@ func TestOrganizeJob_Miss2_InPlaceModeAllowedDir(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "Organization started")
 }
 
-// ---------------------------------------------------------------------------
-// organizeJob: organize mode with allowed directory (pass dir check)
-// ---------------------------------------------------------------------------
-
 func TestOrganizeJob_Miss2_OrganizeModeAllowedDir(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -649,10 +613,6 @@ func TestOrganizeJob_Miss2_OrganizeModeAllowedDir(t *testing.T) {
 	assert.Equal(t, 200, w.Code)
 	assert.Contains(t, w.Body.String(), "Organization started")
 }
-
-// ---------------------------------------------------------------------------
-// organizeJob: organize with hardlink link_mode
-// ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss3_GoroutineOrganizePath(t *testing.T) {
 	initTestWebSocket(t)
@@ -708,10 +668,6 @@ func TestOrganizeJob_Miss3_InvalidJSON(t *testing.T) {
 	assert.Equal(t, 400, w.Code)
 }
 
-// ---------------------------------------------------------------------------
-// updateBatchJob: force_overwrite and preserve_nfo mutually exclusive
-// ---------------------------------------------------------------------------
-
 func TestOrganizeJob_Miss3_JobAlreadyRunning(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -744,10 +700,6 @@ func TestOrganizeJob_Miss3_JobAlreadyRunning(t *testing.T) {
 	assert.Equal(t, 409, w.Code)
 }
 
-// ---------------------------------------------------------------------------
-// organizeJob: job not completed yet
-// ---------------------------------------------------------------------------
-
 func TestOrganizeJob_Miss3_JobNotCompleted(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -774,10 +726,6 @@ func TestOrganizeJob_Miss3_JobNotCompleted(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "must be completed")
 }
 
-// ---------------------------------------------------------------------------
-// organizeJob: preview mode rejected
-// ---------------------------------------------------------------------------
-
 func TestOrganizeJob_Miss3_JobNotFound(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -793,10 +741,6 @@ func TestOrganizeJob_Miss3_JobNotFound(t *testing.T) {
 
 	assert.Equal(t, 404, w.Code)
 }
-
-// ---------------------------------------------------------------------------
-// organizeJob: job is already running
-// ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss3_OrganizeModeDeniedDir(t *testing.T) {
 	initTestWebSocket(t)
@@ -834,10 +778,6 @@ func TestOrganizeJob_Miss3_OrganizeModeDeniedDir(t *testing.T) {
 
 	assert.Equal(t, 403, w.Code)
 }
-
-// ---------------------------------------------------------------------------
-// organizeJob: invalid JSON body
-// ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss3_PostApplyErrorPath(t *testing.T) {
 	initTestWebSocket(t)
@@ -877,10 +817,6 @@ func TestOrganizeJob_Miss3_PostApplyErrorPath(t *testing.T) {
 	assert.Equal(t, 200, w.Code)
 }
 
-// ---------------------------------------------------------------------------
-// organizeJob: symlink link_mode
-// ---------------------------------------------------------------------------
-
 func TestOrganizeJob_Miss3_PreviewModeRejected(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -913,10 +849,6 @@ func TestOrganizeJob_Miss3_PreviewModeRejected(t *testing.T) {
 	assert.Equal(t, 400, w.Code)
 	assert.Contains(t, w.Body.String(), "Preview mode")
 }
-
-// ---------------------------------------------------------------------------
-// organizeJob: organize mode with denied directory
-// ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss3_SymlinkMode(t *testing.T) {
 	initTestWebSocket(t)
@@ -955,10 +887,6 @@ func TestOrganizeJob_Miss3_SymlinkMode(t *testing.T) {
 	require.Equal(t, 200, w.Code)
 }
 
-// ---------------------------------------------------------------------------
-// organizeJob: job not found
-// ---------------------------------------------------------------------------
-
 func TestOrganizeJob_Miss4_DeniedDestination(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -985,8 +913,6 @@ func TestOrganizeJob_Miss4_DeniedDestination(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
-// --- organizeJob: running job returns 409 ---
-
 func TestOrganizeJob_Miss4_InvalidJSON(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -1007,8 +933,6 @@ func TestOrganizeJob_Miss4_InvalidJSON(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
-
-// --- organizeJob: job not found returns 404 ---
 
 func TestOrganizeJob_Miss4_JobNotFound(t *testing.T) {
 	initTestWebSocket(t)
@@ -1031,8 +955,6 @@ func TestOrganizeJob_Miss4_JobNotFound(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
-
-// --- updateBatchJob: job not found returns 404 ---
 
 func TestOrganizeJob_Miss4_PreviewMode(t *testing.T) {
 	initTestWebSocket(t)
@@ -1058,7 +980,3 @@ func TestOrganizeJob_Miss4_PreviewMode(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
-
-// --- organizeJob: organize mode with denied destination returns 403 ---
-
-// --- updateBatchJob: running job returns 409 ---

@@ -48,7 +48,6 @@ func TestDeleteBatchJob_InternalError(t *testing.T) {
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
-	// Create a job, complete it, then try to delete
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/DEL-001.mp4"})
 	setJobStatus(job, models.JobStatusCompleted)
 

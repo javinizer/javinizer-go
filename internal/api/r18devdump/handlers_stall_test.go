@@ -171,7 +171,6 @@ func TestStartDownload_HeadersStallAborts(t *testing.T) {
 	releaseServer := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(requested)
-		// Send neither headers nor a body. Release on failure as well.
 		select {
 		case <-r.Context().Done():
 		case <-releaseServer:

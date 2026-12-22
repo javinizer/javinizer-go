@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Do: proxy profile with empty URL falls back to direct ---
-
 func TestDo_ProxyProfileEmptyURL_FallsBackToDirect(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -35,8 +33,6 @@ func TestDo_ProxyProfileEmptyURL_FallsBackToDirect(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
-
-// --- Do: select proxy for request with matching resolver ---
 
 func TestDo_WithProxyResolverMatch(t *testing.T) {
 	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -84,8 +80,6 @@ func TestDo_WithProxyResolverMatch(t *testing.T) {
 	require.NotNil(t, profile)
 }
 
-// --- resolveScraperDownloadProxy: nil global proxy config ---
-
 func TestResolveScraperDownloadProxy_NilGlobalProxyConfig(t *testing.T) {
 	c := &adaptiveDownloaderHTTPClient{
 		httpCfg: HTTPClientConfig{
@@ -95,8 +89,6 @@ func TestResolveScraperDownloadProxy_NilGlobalProxyConfig(t *testing.T) {
 	result := c.resolveScraperDownloadProxy(nil, nil)
 	assert.Nil(t, result, "nil global proxy config → nil")
 }
-
-// --- resolveProfile: nil GlobalProxy in httpCfg ---
 
 func TestResolveProfile_NilGlobalProxy_Miss(t *testing.T) {
 	c := &adaptiveDownloaderHTTPClient{
@@ -135,8 +127,6 @@ func TestResolveProfile_InheritsURLFromGlobal(t *testing.T) {
 	assert.Equal(t, "globalpass", result.Password, "should inherit password from global")
 }
 
-// --- NewHTTPClient: direct client creation fails ---
-
 func TestNewHTTPClient_DirectClientCreationFails(t *testing.T) {
 	client := NewHTTPClient(HTTPClientConfig{
 		Timeout: 10 * time.Second,
@@ -145,14 +135,11 @@ func TestNewHTTPClient_DirectClientCreationFails(t *testing.T) {
 	assert.NotNil(t, adaptive.directClient)
 }
 
-// --- download: file already exists ---
-
 func TestDownload_FileAlreadyExists(t *testing.T) {
 	memFS := afero.NewMemMapFs()
 	cfg := &Config{DownloadTimeout: 60}
 	downloader := NewDownloader(http.DefaultClient, memFS, cfg, nil)
 
-	// Create the destination file first
 	destPath := "/tmp/existing-file.jpg"
 	memFS.MkdirAll("/tmp", 0755)
 	afero.WriteFile(memFS, destPath, []byte("existing content"), 0644)
@@ -162,8 +149,6 @@ func TestDownload_FileAlreadyExists(t *testing.T) {
 	assert.False(t, result.Downloaded, "should not re-download existing file")
 	assert.Equal(t, int64(len("existing content")), result.Size)
 }
-
-// --- download: request creation failure ---
 
 func TestDownload_RequestCreationFailure(t *testing.T) {
 	memFS := afero.NewMemMapFs()
@@ -176,8 +161,6 @@ func TestDownload_RequestCreationFailure(t *testing.T) {
 	assert.NotNil(t, result)
 	assert.False(t, result.Downloaded)
 }
-
-// --- download: file close error after write ---
 
 func TestDownload_WriteAndCloseSuccess(t *testing.T) {
 	content := []byte("downloaded content")
@@ -197,13 +180,10 @@ func TestDownload_WriteAndCloseSuccess(t *testing.T) {
 	assert.True(t, result.Downloaded)
 	assert.Equal(t, int64(len(content)), result.Size)
 
-	// Verify file content
 	readContent, err := afero.ReadFile(memFS, "/tmp/file.jpg")
 	require.NoError(t, err)
 	assert.Equal(t, content, readContent)
 }
-
-// --- download: temp file creation failure ---
 
 func TestDownload_CreateFileFailure_Miss(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

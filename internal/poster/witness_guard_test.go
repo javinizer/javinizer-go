@@ -379,7 +379,6 @@ func TestWriteCropWitnessGuardedFencesParkedBackup(t *testing.T) {
 	_, err = WriteCropWitnessGuarded(fs, "/tmp", "JG-PK", CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.NoError(t, err, "park cleared ⇒ crop admits")
 
-	// scan wedge fails closed
 	fs2 := &brokenFS{Fs: fs, failOpen: func(n string) bool { return filepath.ToSlash(n) == filepath.ToSlash(dir) }}
 	_, err = WriteCropWitnessGuarded(fs2, "/tmp", "JG-PK", CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.Error(t, err)

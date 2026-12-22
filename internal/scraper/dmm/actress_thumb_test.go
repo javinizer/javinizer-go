@@ -261,7 +261,6 @@ func TestTryActressThumbURLs_VariantGeneration(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Simulate URL generation logic from tryActressThumbURLs
 			candidates := make([]string, 0)
 
 			if tt.firstName != "" && tt.lastName != "" {

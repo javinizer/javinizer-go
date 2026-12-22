@@ -17,7 +17,6 @@ import (
 func TestPlan_InPlaceDetection(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create matcher
 	matcherCfg := &matcher.Config{
 		RegexEnabled: false,
 	}
@@ -292,7 +291,6 @@ func TestPlan_InPlaceFallbackToOrganize(t *testing.T) {
 func TestExecute_InPlaceRename(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create matcher
 	matcherCfg := &matcher.Config{
 		RegexEnabled: false,
 	}
@@ -308,7 +306,6 @@ func TestExecute_InPlaceRename(t *testing.T) {
 	}
 	o := NewOrganizer(afero.NewOsFs(), orgCfg, nil, m)
 
-	// Create source directory and file
 	sourceFolder := "old_folder_name"
 	sourceDir := filepath.Join(tmpDir, sourceFolder)
 	if err := os.MkdirAll(sourceDir, 0755); err != nil {
@@ -321,13 +318,11 @@ func TestExecute_InPlaceRename(t *testing.T) {
 		t.Fatalf("Failed to create source file: %v", err)
 	}
 
-	// Create match result
 	match := models.FileMatchInfo{
 		MovieID: "IPX-535",
 		Path:    sourcePath, Name: sourceFile, Extension: ".mp4",
 	}
 
-	// Create movie metadata
 	movie := &models.Movie{
 		ID:    "IPX-535",
 		Maker: "IdeaPocket",
@@ -345,7 +340,6 @@ func TestExecute_InPlaceRename(t *testing.T) {
 		t.Fatal("Expected in-place rename to be enabled")
 	}
 
-	// Execute the plan
 	result, err := o.execute(plan)
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
@@ -355,24 +349,20 @@ func TestExecute_InPlaceRename(t *testing.T) {
 		t.Error("Expected file to be moved")
 	}
 
-	// Verify old directory no longer exists
 	if _, err := os.Stat(sourceDir); !os.IsNotExist(err) {
 		t.Error("Old directory should not exist after in-place rename")
 	}
 
-	// Verify new directory exists
 	expectedDir := filepath.Join(tmpDir, "IPX-535 [IdeaPocket] - Beautiful Day")
 	if _, err := os.Stat(expectedDir); os.IsNotExist(err) {
 		t.Error("New directory should exist after in-place rename")
 	}
 
-	// Verify file was renamed
 	expectedFile := filepath.Join(expectedDir, "IPX-535.mp4")
 	if _, err := os.Stat(expectedFile); os.IsNotExist(err) {
 		t.Error("File should exist at new location")
 	}
 
-	// Verify file content
 	content, err := os.ReadFile(expectedFile)
 	if err != nil {
 		t.Fatalf("Failed to read file: %v", err)
@@ -385,7 +375,6 @@ func TestExecute_InPlaceRename(t *testing.T) {
 func TestExecute_InPlaceMultiPart(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create matcher
 	matcherCfg := &matcher.Config{
 		RegexEnabled: false,
 	}
@@ -401,20 +390,17 @@ func TestExecute_InPlaceMultiPart(t *testing.T) {
 	}
 	o := NewOrganizer(afero.NewOsFs(), orgCfg, nil, m)
 
-	// Create source directory with multi-part files
 	sourceFolder := "old_folder"
 	sourceDir := filepath.Join(tmpDir, sourceFolder)
 	if err := os.MkdirAll(sourceDir, 0755); err != nil {
 		t.Fatalf("Failed to create source directory: %v", err)
 	}
 
-	// Create part 1
 	part1Path := filepath.Join(sourceDir, "IPX-535-pt1.mp4")
 	if err := os.WriteFile(part1Path, []byte("part1"), 0644); err != nil {
 		t.Fatalf("Failed to create part1: %v", err)
 	}
 
-	// Create part 2
 	part2Path := filepath.Join(sourceDir, "IPX-535-pt2.mp4")
 	if err := os.WriteFile(part2Path, []byte("part2"), 0644); err != nil {
 		t.Fatalf("Failed to create part2: %v", err)
@@ -493,7 +479,6 @@ func TestExecute_InPlaceMultiPart(t *testing.T) {
 		}
 	}
 
-	// Verify both parts are in the renamed directory
 	expectedDir := filepath.Join(tmpDir, "IPX-535")
 	expectedPart1 := filepath.Join(expectedDir, "IPX-535-pt1.mp4")
 	expectedPart2 := filepath.Join(expectedDir, "IPX-535-pt2.mp4")
@@ -510,7 +495,6 @@ func TestExecute_InPlaceMultiPart(t *testing.T) {
 func TestExecute_InPlaceWithSubtitles(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create matcher
 	matcherCfg := &matcher.Config{
 		RegexEnabled: false,
 	}
@@ -528,20 +512,17 @@ func TestExecute_InPlaceWithSubtitles(t *testing.T) {
 	}
 	o := NewOrganizer(afero.NewOsFs(), orgCfg, nil, m)
 
-	// Create source directory with video and subtitle files
 	sourceFolder := "old_folder"
 	sourceDir := filepath.Join(tmpDir, sourceFolder)
 	if err := os.MkdirAll(sourceDir, 0755); err != nil {
 		t.Fatalf("Failed to create source directory: %v", err)
 	}
 
-	// Create video file
 	videoPath := filepath.Join(sourceDir, "IPX-535.mp4")
 	if err := os.WriteFile(videoPath, []byte("video"), 0644); err != nil {
 		t.Fatalf("Failed to create video file: %v", err)
 	}
 
-	// Create subtitle files
 	subtitlePath1 := filepath.Join(sourceDir, "IPX-535.srt")
 	if err := os.WriteFile(subtitlePath1, []byte("subtitle1"), 0644); err != nil {
 		t.Fatalf("Failed to create subtitle1: %v", err)
@@ -581,12 +562,10 @@ func TestExecute_InPlaceWithSubtitles(t *testing.T) {
 		t.Error("Expected file to be moved")
 	}
 
-	// Verify subtitles were moved
 	if len(result.Subtitles) != 2 {
 		t.Errorf("Expected 2 subtitles, got %d", len(result.Subtitles))
 	}
 
-	// Verify subtitle files exist in new location
 	expectedDir := filepath.Join(tmpDir, "IPX-535")
 	expectedSub1 := filepath.Join(expectedDir, "IPX-535.srt")
 	expectedSub2 := filepath.Join(expectedDir, "IPX-535.eng.ass")
@@ -599,7 +578,6 @@ func TestExecute_InPlaceWithSubtitles(t *testing.T) {
 		t.Error("Subtitle 2 should exist at new location")
 	}
 
-	// Verify subtitle content
 	content1, _ := os.ReadFile(expectedSub1)
 	if string(content1) != "subtitle1" {
 		t.Errorf("Subtitle 1 content mismatch: got %q", string(content1))
@@ -614,7 +592,6 @@ func TestExecute_InPlaceWithSubtitles(t *testing.T) {
 func TestExecute_InPlaceDryRun(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create matcher
 	matcherCfg := &matcher.Config{
 		RegexEnabled: false,
 	}
@@ -630,7 +607,6 @@ func TestExecute_InPlaceDryRun(t *testing.T) {
 	}
 	o := NewOrganizer(afero.NewOsFs(), orgCfg, nil, m)
 
-	// Create source directory and file
 	sourceFolder := "old_folder"
 	sourceDir := filepath.Join(tmpDir, sourceFolder)
 	if err := os.MkdirAll(sourceDir, 0755); err != nil {
@@ -652,7 +628,6 @@ func TestExecute_InPlaceDryRun(t *testing.T) {
 		Title: "Test",
 	}
 
-	// Execute in dry-run mode via Organize seam
 	result, err := o.Organize(context.Background(), OrganizeCmd{
 		Match:       match,
 		Movie:       movie,
@@ -669,12 +644,10 @@ func TestExecute_InPlaceDryRun(t *testing.T) {
 		t.Error("File should not be marked as moved in dry-run")
 	}
 
-	// Verify original directory still exists
 	if _, err := os.Stat(sourceDir); os.IsNotExist(err) {
 		t.Error("Original directory should still exist in dry-run")
 	}
 
-	// Verify new directory does not exist
 	expectedDir := filepath.Join(tmpDir, "IPX-535")
 	if _, err := os.Stat(expectedDir); !os.IsNotExist(err) {
 		t.Error("New directory should not exist in dry-run")

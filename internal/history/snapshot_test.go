@@ -70,8 +70,6 @@ func buildGeneratedFilesJSON(nfoPath string, subtitleMoves []models.SubtitleMove
 	return string(data)
 }
 
-// --- determineOperationType tests ---
-
 func TestDetermineOperationType_Move(t *testing.T) {
 	assert.Equal(t, models.OperationTypeMove, determineOperationType(true, "", false))
 	assert.Equal(t, models.OperationTypeCopy, determineOperationType(false, "", false))
@@ -80,8 +78,6 @@ func TestDetermineOperationType_Move(t *testing.T) {
 	assert.Equal(t, models.OperationTypeUpdate, determineOperationType(false, "", true))
 	assert.Equal(t, models.OperationTypeUpdate, determineOperationType(true, "", true))
 }
-
-// --- buildGeneratedFilesJSON tests ---
 
 func TestBuildGeneratedFilesJSON_WithNFOAndDownloadsAndSubtitles(t *testing.T) {
 	nfoPath := "/dst/ABC-123.nfo"

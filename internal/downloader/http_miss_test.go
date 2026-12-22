@@ -18,8 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- validateURLScheme uncovered branches ---
-
 func TestValidateURLScheme_UnsupportedFTP(t *testing.T) {
 	err := validateURLScheme("ftp://files.example.com/video.mp4")
 	assert.Error(t, err)
@@ -48,8 +46,6 @@ func TestValidateURLScheme_ValidHTTPS(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// --- download: context cancelled before request ---
-
 func TestDownload_ContextAlreadyCancelled(t *testing.T) {
 	mockHTTP := mocks.NewMockHTTPClient(t)
 	memFS := afero.NewMemMapFs()
@@ -67,8 +63,6 @@ func TestDownload_ContextAlreadyCancelled(t *testing.T) {
 	assert.False(t, result.Downloaded)
 }
 
-// --- download: invalid URL scheme ---
-
 func TestDownload_InvalidURLScheme(t *testing.T) {
 	mockHTTP := mocks.NewMockHTTPClient(t)
 	memFS := afero.NewMemMapFs()
@@ -81,8 +75,6 @@ func TestDownload_InvalidURLScheme(t *testing.T) {
 	assert.NotNil(t, result)
 	assert.False(t, result.Downloaded)
 }
-
-// --- download: HTTP error status codes ---
 
 func TestDownload_HTTPErrorStatusCodes(t *testing.T) {
 	tests := []struct {
@@ -125,8 +117,6 @@ func TestDownload_HTTPErrorStatusCodes(t *testing.T) {
 	}
 }
 
-// --- download: connection refused (network error) ---
-
 func TestDownload_ConnectionRefused(t *testing.T) {
 	// Use a real HTTP client against a port that's not listening
 	memFS := afero.NewMemMapFs()
@@ -141,8 +131,6 @@ func TestDownload_ConnectionRefused(t *testing.T) {
 	assert.NotNil(t, result)
 	assert.False(t, result.Downloaded)
 }
-
-// --- download: redirect handling ---
 
 func TestDownload_FollowsRedirects(t *testing.T) {
 	finalContent := []byte("redirected content")
@@ -197,12 +185,9 @@ func TestDownload_DefaultUserAgentWhenNotConfigured(t *testing.T) {
 	assert.NotEqual(t, "test-agent", receivedUA) // Should NOT be our configured agent
 }
 
-// --- download: MkdirAll failure ---
-
 func TestDownload_MkdirAllFailure(t *testing.T) {
 	mockHTTP := mocks.NewMockHTTPClient(t)
 	memFS := afero.NewMemMapFs()
-	// Make the filesystem read-only so MkdirAll fails
 	readOnlyFS := afero.NewReadOnlyFs(memFS)
 	cfg := &Config{DownloadTimeout: 60, UserAgent: "test"}
 	downloader := NewDownloader(mockHTTP, readOnlyFS, cfg, nil)
@@ -213,8 +198,6 @@ func TestDownload_MkdirAllFailure(t *testing.T) {
 	assert.NotNil(t, result)
 	assert.False(t, result.Downloaded)
 }
-
-// --- isRetryableError uncovered branches ---
 
 func TestIsRetryableError_Nil(t *testing.T) {
 	assert.False(t, isRetryableError(nil))
@@ -268,8 +251,6 @@ func TestIsRetryableError_GenericError(t *testing.T) {
 	assert.False(t, isRetryableError(err))
 }
 
-// --- resolveMediaReferer / resolveDownloadReferer ---
-
 func TestResolveDownloadReferer_KnownHosts(t *testing.T) {
 	tests := []struct {
 		url      string
@@ -288,8 +269,6 @@ func TestResolveDownloadReferer_KnownHosts(t *testing.T) {
 		})
 	}
 }
-
-// --- statusError.Error ---
 
 func TestStatusError_Error(t *testing.T) {
 	err := &statusError{statusCode: 404}

@@ -9,8 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// --- parseUint uncovered branches ---
-
 func TestParseUint_EmptyData(t *testing.T) {
 	assert.Equal(t, uint64(0), parseUint(nil))
 	assert.Equal(t, uint64(0), parseUint([]byte{}))
@@ -25,8 +23,6 @@ func TestParseUint_MultiByte(t *testing.T) {
 	assert.Equal(t, uint64(0x010203), parseUint([]byte{0x01, 0x02, 0x03}))
 	assert.Equal(t, uint64(0x01020304), parseUint([]byte{0x01, 0x02, 0x03, 0x04}))
 }
-
-// --- parseFloatEBML uncovered branches ---
 
 func TestParseFloatEBML_EmptyData(t *testing.T) {
 	assert.Equal(t, float64(0), parseFloatEBML(nil))
@@ -55,15 +51,11 @@ func TestParseFloatEBML_InvalidSize(t *testing.T) {
 	assert.Equal(t, float64(0), parseFloatEBML(make([]byte, 6)))
 }
 
-// --- parseString uncovered branches ---
-
 func TestParseString_Miss(t *testing.T) {
 	assert.Equal(t, "V_MPEG4/ISO/AVC", parseString([]byte("V_MPEG4/ISO/AVC")))
 	assert.Equal(t, "", parseString([]byte{}))
 	assert.Equal(t, "", parseString(nil))
 }
-
-// --- parseSegmentInfo with crafted ebmlReader data ---
 
 func TestParseSegmentInfo_CraftedData(t *testing.T) {
 	// Build raw bytes for a segment info with TimecodeScale and Duration
@@ -91,8 +83,6 @@ func TestParseSegmentInfo_CraftedData(t *testing.T) {
 
 	assert.Greater(t, info.Duration, 0.0)
 }
-
-// --- parseTrackEntry with video track ---
 
 func TestParseTrackEntry_CraftedVideoTrack(t *testing.T) {
 	var buf []byte
@@ -131,8 +121,6 @@ func TestParseTrackEntry_CraftedVideoTrack(t *testing.T) {
 	assert.Equal(t, 1920, info.Width)
 	assert.Equal(t, 1080, info.Height)
 }
-
-// --- parseTrackEntry with audio track ---
 
 func TestParseTrackEntry_CraftedAudioTrack(t *testing.T) {
 	var buf []byte
@@ -175,8 +163,6 @@ func TestParseTrackEntry_CraftedAudioTrack(t *testing.T) {
 	assert.Equal(t, 2, info.AudioChannels)
 }
 
-// --- parseTrackEntry: audio with zero channels defaults to 2 ---
-
 func TestParseTrackEntry_AudioZeroChannels(t *testing.T) {
 	var buf []byte
 
@@ -213,8 +199,6 @@ func TestParseTrackEntry_AudioZeroChannels(t *testing.T) {
 	assert.Equal(t, 2, info.AudioChannels) // Default
 }
 
-// --- parseVideoElement with crafted data ---
-
 func TestParseVideoElement_CraftedData(t *testing.T) {
 	var buf []byte
 
@@ -235,8 +219,6 @@ func TestParseVideoElement_CraftedData(t *testing.T) {
 	assert.Equal(t, uint64(3840), pixelWidth)
 	assert.Equal(t, uint64(2160), pixelHeight)
 }
-
-// --- parseAudioElement with crafted data ---
 
 func TestParseAudioElement_CraftedData(t *testing.T) {
 	var buf []byte
@@ -263,8 +245,6 @@ func TestParseAudioElement_CraftedData(t *testing.T) {
 	assert.Equal(t, uint64(6), channels)
 }
 
-// --- mapMKVVideoCodec: more codec mappings ---
-
 func TestMapMKVVideoCodec_MoreCodecs(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -286,8 +266,6 @@ func TestMapMKVVideoCodec_MoreCodecs(t *testing.T) {
 		assert.Equal(t, tt.expected, result, "input=%q", tt.input)
 	}
 }
-
-// --- mapMKVAudioCodec: more codec mappings ---
 
 func TestMapMKVAudioCodec_MoreCodecs(t *testing.T) {
 	tests := []struct {
@@ -316,8 +294,6 @@ func TestMapMKVAudioCodec_MoreCodecs(t *testing.T) {
 	}
 }
 
-// --- mkvProber canProbe edge cases ---
-
 func TestMKVProber_CanProbe_EdgeCases(t *testing.T) {
 	p := newMKVProber()
 	assert.True(t, p.canProbe([]byte{0x1A, 0x45, 0xDF, 0xA3}))
@@ -326,10 +302,6 @@ func TestMKVProber_CanProbe_EdgeCases(t *testing.T) {
 	assert.False(t, p.canProbe([]byte{}))
 	assert.False(t, p.canProbe([]byte{0x00, 0x00, 0x00, 0x00}))
 }
-
-// --- mkvProber Name ---
-
-// --- parseSegmentInfo with zero timecode scale ---
 
 func TestParseSegmentInfo_ZeroTimecodeScale(t *testing.T) {
 	var buf []byte
@@ -353,8 +325,6 @@ func TestParseSegmentInfo_ZeroTimecodeScale(t *testing.T) {
 	// With timecodeScale=0 (explicitly set to 0), duration = 0 * 0 / 1e9 = 0
 	assert.Equal(t, 0.0, info.Duration)
 }
-
-// --- parseTracks with video track ---
 
 func TestParseTracks_CraftedData(t *testing.T) {
 	var trackBuf []byte
@@ -383,8 +353,6 @@ func TestParseTracks_CraftedData(t *testing.T) {
 	assert.Equal(t, "hevc", info.VideoCodec)
 }
 
-// --- parseEBMLHeader with valid data ---
-
 func TestParseEBMLHeader_ValidData(t *testing.T) {
 	// Just needs to not panic
 	var buf []byte
@@ -401,8 +369,6 @@ func TestParseEBMLHeader_ValidData(t *testing.T) {
 	// Should not panic
 }
 
-// --- analyzeMKV: bitrate and aspect ratio calculation ---
-
 func TestAnalyzeMKV_BitrateAndAspectRatioCalculation(t *testing.T) {
 	// Test that bitrate is computed when Duration > 0 and fileSize > 0
 	// Test that aspect ratio is computed when Width > 0 and Height > 0
@@ -413,7 +379,6 @@ func TestAnalyzeMKV_BitrateAndAspectRatioCalculation(t *testing.T) {
 		Height:    1080,
 	}
 
-	// Simulate the calculation done at the end of analyzeMKV
 	fileSize := int64(100000000) // 100MB
 	if info.Duration > 0 && fileSize > 0 {
 		info.Bitrate = int((float64(fileSize) * 8) / info.Duration / 1000)
@@ -425,8 +390,6 @@ func TestAnalyzeMKV_BitrateAndAspectRatioCalculation(t *testing.T) {
 	assert.Greater(t, info.Bitrate, 0)
 	assert.InDelta(t, 1.7778, info.AspectRatio, 0.01)
 }
-
-// --- Element ID constants ---
 
 func TestMKVElementConstants(t *testing.T) {
 	assert.Equal(t, uint32(0x1A45DFA3), elemEBML)
@@ -449,15 +412,11 @@ func TestMKVElementConstants(t *testing.T) {
 	assert.Equal(t, uint32(0x1C53BB6B), elemCues)
 }
 
-// --- Track type constants ---
-
 func TestMKVTrackTypeConstants(t *testing.T) {
 	assert.Equal(t, 1, trackTypeVideo)
 	assert.Equal(t, 2, trackTypeAudio)
 	assert.Equal(t, 17, trackTypeSubtitle)
 }
-
-// --- Codec string constants ---
 
 func TestMKVCodecConstants(t *testing.T) {
 	assert.Equal(t, "h264", codecH264)

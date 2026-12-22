@@ -18,10 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---------------------------------------------------------------------------
-// Test doubles for applyOrchImpl.Execute coverage
-// ---------------------------------------------------------------------------
-
 type noopPlanOrganizer struct{}
 
 func (noopPlanOrganizer) Organize(_ context.Context, _ organizer.OrganizeCmd) (*organizer.OrganizeResult, error) {
@@ -215,10 +211,6 @@ func (c completeErrorRevertLog) CompleteFailed(_ context.Context, _ OperationID,
 	return c.completeErr
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — nil movie
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_NilMovie(t *testing.T) {
 	impl := &applyOrchImpl{fs: afero.NewMemMapFs()}
 	result, err := impl.Execute(context.Background(), ApplyCmd{Movie: nil})
@@ -226,10 +218,6 @@ func TestApplyOrchImpl_Execute_NilMovie(t *testing.T) {
 	assert.Contains(t, err.Error(), "movie is nil")
 	assert.Nil(t, result)
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — nil context replaced with Background
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_NilContext(t *testing.T) {
 	impl := &applyOrchImpl{
@@ -245,10 +233,6 @@ func TestApplyOrchImpl_Execute_NilContext(t *testing.T) {
 	assert.NotNil(t, result)
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — skip organize (success path with no organizer)
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_SkipOrganize(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:     afero.NewMemMapFs(),
@@ -263,10 +247,6 @@ func TestApplyOrchImpl_Execute_SkipOrganize(t *testing.T) {
 	assert.NotNil(t, result)
 	assert.False(t, result.Steps.Organized)
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — organize success
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_OrganizeSuccess(t *testing.T) {
 	impl := &applyOrchImpl{
@@ -290,10 +270,6 @@ func TestApplyOrchImpl_Execute_OrganizeSuccess(t *testing.T) {
 	assert.True(t, result.Steps.Organized)
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — organize error
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_OrganizeError(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs: afero.NewMemMapFs(),
@@ -314,13 +290,6 @@ func TestApplyOrchImpl_Execute_OrganizeError(t *testing.T) {
 	require.NotNil(t, result)
 	assert.Equal(t, "organize", result.FailedStep)
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — download error (regular)
-// Download failures are non-fatal: the pipeline logs the error and continues to
-// NFO generation, mirroring main's ProcessFileTask.Execute (the project
-// guarantee is that a correct NFO is produced regardless of artwork availability).
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_DownloadError(t *testing.T) {
 	impl := &applyOrchImpl{
@@ -344,10 +313,6 @@ func TestApplyOrchImpl_Execute_DownloadError(t *testing.T) {
 	assert.Empty(t, result.FailedStep, "no step should fail when download error is tolerated")
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — download partial error
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_DownloadPartialError(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs: afero.NewMemMapFs(),
@@ -369,10 +334,6 @@ func TestApplyOrchImpl_Execute_DownloadPartialError(t *testing.T) {
 	assert.False(t, result.Steps.Downloaded, "download step should not be marked complete on partial failure")
 	assert.Empty(t, result.FailedStep, "no step should fail when download partial error is tolerated")
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — download partial error preserves non-critical paths
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_DownloadPartialErrorPreservesPaths(t *testing.T) {
 	// A DownloadPartialError means all CRITICAL media (cover/poster) failed, but
@@ -405,10 +366,6 @@ func TestApplyOrchImpl_Execute_DownloadPartialErrorPreservesPaths(t *testing.T) 
 		"non-critical artifacts produced before the partial error must be preserved for revert cleanup")
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — download success
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_DownloadSuccess(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs: afero.NewMemMapFs(),
@@ -431,10 +388,6 @@ func TestApplyOrchImpl_Execute_DownloadSuccess(t *testing.T) {
 	assert.True(t, result.Steps.Downloaded)
 	assert.Contains(t, result.DownloadPaths, "/dest/poster.jpg")
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — NFO uses the post-organize video path when moved (WF-4)
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_NFOUsesPostOrganizePathWhenMoved(t *testing.T) {
 	nfoGen := &stubNFOGen{resolvedPath: "/dest/TEST-001.nfo"}
@@ -486,10 +439,6 @@ func TestApplyOrchImpl_Execute_NFOUsesOriginalPathWhenOrganizeSkipped(t *testing
 	assert.Equal(t, defaultMatch().Path, nfoGen.lastVideoPath, "stepNFO must fall back to cmd.Match.Path when organize is skipped")
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — download skipped when DryRun=true
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_DownloadSkippedDryRun(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:         afero.NewMemMapFs(),
@@ -508,10 +457,6 @@ func TestApplyOrchImpl_Execute_DownloadSkippedDryRun(t *testing.T) {
 	require.NotNil(t, result)
 	assert.False(t, result.Steps.Downloaded, "Download should be skipped during dry run")
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — NFO generation error
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_NFOGenerationError(t *testing.T) {
 	impl := &applyOrchImpl{
@@ -534,10 +479,6 @@ func TestApplyOrchImpl_Execute_NFOGenerationError(t *testing.T) {
 	assert.Equal(t, "nfo_generation", result.FailedStep)
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — NFO generation success
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_NFOGenerationSuccess(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs: afero.NewMemMapFs(),
@@ -558,10 +499,6 @@ func TestApplyOrchImpl_Execute_NFOGenerationSuccess(t *testing.T) {
 	assert.Equal(t, "/dest/TEST-001.nfo", result.NFOPath)
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — NFO generation skipped when DryRun=true
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_NFOSkippedDryRun(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:     afero.NewMemMapFs(),
@@ -579,10 +516,6 @@ func TestApplyOrchImpl_Execute_NFOSkippedDryRun(t *testing.T) {
 	require.NotNil(t, result)
 	assert.False(t, result.Steps.NFOGenerated, "NFO generation should be skipped during dry run")
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — NFO generation returns empty resolvedPath (skipped)
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_NFOSkippedEmptyResolvedPath(t *testing.T) {
 	impl := &applyOrchImpl{
@@ -603,10 +536,6 @@ func TestApplyOrchImpl_Execute_NFOSkippedEmptyResolvedPath(t *testing.T) {
 	assert.False(t, result.Steps.NFOGenerated, "Empty resolvedPath means NFO generation was skipped")
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — display title applied
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_DisplayTitleApplied(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:             afero.NewMemMapFs(),
@@ -625,10 +554,6 @@ func TestApplyOrchImpl_Execute_DisplayTitleApplied(t *testing.T) {
 	assert.Equal(t, "[TEST-001] Test Movie", result.Movie.DisplayTitle)
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — display title falls back to movie title
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_DisplayTitleFallbackToTitle(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:       afero.NewMemMapFs(),
@@ -646,10 +571,6 @@ func TestApplyOrchImpl_Execute_DisplayTitleFallbackToTitle(t *testing.T) {
 	assert.True(t, result.Steps.DisplayTitle)
 	assert.Equal(t, "Test Movie", result.Movie.DisplayTitle)
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — display title with custom source
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_DisplayTitleWithCustomSource(t *testing.T) {
 	impl := &applyOrchImpl{
@@ -670,10 +591,6 @@ func TestApplyOrchImpl_Execute_DisplayTitleWithCustomSource(t *testing.T) {
 	// DisplayTitleSrc provides Title/OriginalTitle for template rendering, but ID comes from cmd.Movie
 	assert.Equal(t, "[TEST-001] Source Title", result.Movie.DisplayTitle)
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — NFO merge step
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_MergeStep(t *testing.T) {
 	mergedMovie := &models.Movie{ID: "TEST-001", Title: "Merged Title"}
@@ -700,10 +617,6 @@ func TestApplyOrchImpl_Execute_MergeStep(t *testing.T) {
 	assert.Equal(t, "Merged Title", result.Movie.Title)
 	assert.Equal(t, "/found/TEST-001.nfo", result.FoundNFOPath)
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — progress reporter
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_ProgressReporter(t *testing.T) {
 	var progressSteps []progress.ProgressStep
@@ -734,10 +647,6 @@ func TestApplyOrchImpl_Execute_ProgressReporter(t *testing.T) {
 	assert.Contains(t, progressSteps, progress.ProgressStepApply)
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — with recordingRevertLog (success path)
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_WithRevertLog_Success(t *testing.T) {
 	rl := &recordingRevertLog{}
 	impl := &applyOrchImpl{
@@ -756,10 +665,6 @@ func TestApplyOrchImpl_Execute_WithRevertLog_Success(t *testing.T) {
 	assert.Equal(t, 1, rl.completeCalls, "Complete should be called once on success")
 	assert.NotNil(t, rl.lastResult)
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — with recordingRevertLog (failure path)
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_WithRevertLog_Failure(t *testing.T) {
 	rl := &recordingRevertLog{}
@@ -783,10 +688,6 @@ func TestApplyOrchImpl_Execute_WithRevertLog_Failure(t *testing.T) {
 	// Complete should be called with nil result (failure path)
 	assert.Equal(t, 1, rl.completeCalls, "Complete should be called once on failure")
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — multipart download
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_MultipartDownload(t *testing.T) {
 	impl := &applyOrchImpl{
@@ -816,10 +717,6 @@ func TestApplyOrchImpl_Execute_MultipartDownload(t *testing.T) {
 	require.NotNil(t, result)
 	assert.True(t, result.Steps.Downloaded)
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — NFO generation with tag repo
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_NFOGenerationTagRepoCases(t *testing.T) {
 	cases := []struct {
@@ -855,10 +752,6 @@ func TestApplyOrchImpl_Execute_NFOGenerationTagRepoCases(t *testing.T) {
 		})
 	}
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — full success path (all steps)
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_FullSuccessPath(t *testing.T) {
 	rl := &recordingRevertLog{}
@@ -902,10 +795,6 @@ func TestApplyOrchImpl_Execute_FullSuccessPath(t *testing.T) {
 	assert.Equal(t, 1, rl.completeCalls)
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — organize result with folder path changes targetDir
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_OrganizeResultChangesTargetDir(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs: afero.NewMemMapFs(),
@@ -933,14 +822,6 @@ func TestApplyOrchImpl_Execute_OrganizeResultChangesTargetDir(t *testing.T) {
 	require.NotNil(t, result)
 	assert.True(t, result.Steps.Downloaded)
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.withRevertLog — removed (factory creates fresh instances per workflow)
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — revertLog begin error (non-dry-run)
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_RevertLogBeginError(t *testing.T) {
 	rl := &recordingRevertLog{beginErr: errors.New("begin failed")}
@@ -1010,10 +891,6 @@ func TestApplyOrchImpl_Execute_DryRunFailureSkipsCompleteFailed(t *testing.T) {
 	assert.Zero(t, rl.completeCalls, "CompleteFailed must no-op when Begin was skipped")
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — revertLog Complete error on success
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_RevertLogCompleteErrorOnSuccess(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:        afero.NewMemMapFs(),
@@ -1029,10 +906,6 @@ func TestApplyOrchImpl_Execute_RevertLogCompleteErrorOnSuccess(t *testing.T) {
 	assert.NoError(t, err)
 	require.NotNil(t, result)
 }
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — nil organizer (skipped organize)
-// ---------------------------------------------------------------------------
 
 func TestApplyOrchImpl_Execute_NilOrganizer_SkipFalse(t *testing.T) {
 	impl := &applyOrchImpl{
@@ -1052,10 +925,6 @@ func TestApplyOrchImpl_Execute_NilOrganizer_SkipFalse(t *testing.T) {
 	assert.False(t, result.Steps.Organized, "Organize should be skipped when organizer is nil")
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — nil downloader (download skipped)
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_NilDownloader(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:         afero.NewMemMapFs(),
@@ -1073,10 +942,6 @@ func TestApplyOrchImpl_Execute_NilDownloader(t *testing.T) {
 	assert.False(t, result.Steps.Downloaded, "Download should be skipped when downloader is nil")
 }
 
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — nil nfoGen (NFO generation skipped)
-// ---------------------------------------------------------------------------
-
 func TestApplyOrchImpl_Execute_NilNFOGenerator(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:     afero.NewMemMapFs(),
@@ -1092,14 +957,6 @@ func TestApplyOrchImpl_Execute_NilNFOGenerator(t *testing.T) {
 	require.NotNil(t, result)
 	assert.False(t, result.Steps.NFOGenerated, "NFO generation should be skipped when nfoGen is nil")
 }
-
-// ---------------------------------------------------------------------------
-// noOpApplyOrchestrator
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// newApplyOrchestrator — constructor
-// ---------------------------------------------------------------------------
 
 func TestNewApplyOrchestrator(t *testing.T) {
 	orch := newApplyOrchestrator(

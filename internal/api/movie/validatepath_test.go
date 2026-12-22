@@ -18,7 +18,6 @@ func TestValidateNFOPath(t *testing.T) {
 	require.NoError(t, os.Mkdir(allowedDir, 0755))
 	require.NoError(t, os.Mkdir(forbiddenDir, 0755))
 
-	// Create test files
 	validFile := filepath.Join(allowedDir, "valid.nfo")
 	forbiddenFile := filepath.Join(forbiddenDir, "forbidden.nfo")
 
@@ -120,7 +119,6 @@ func TestValidateNFOPath_SymlinkAttack(t *testing.T) {
 	require.NoError(t, os.Mkdir(allowedDir, 0755))
 	require.NoError(t, os.Mkdir(forbiddenDir, 0755))
 
-	// Create file in forbidden directory
 	forbiddenFile := filepath.Join(forbiddenDir, "secret.nfo")
 	require.NoError(t, os.WriteFile(forbiddenFile, []byte("<secret></secret>"), 0644))
 
@@ -146,7 +144,6 @@ func TestValidateNFOPath_TildeExpansion(t *testing.T) {
 	testSubdir := filepath.Join(homeDir, ".javinizer-test-nfo-validation")
 	require.NoError(t, os.Mkdir(testSubdir, 0755))
 
-	// Create a test file in the subdirectory
 	testFile := filepath.Join(testSubdir, "test.nfo")
 	require.NoError(t, os.WriteFile(testFile, []byte("<movie></movie>"), 0644))
 
@@ -178,7 +175,6 @@ func TestValidateNFOPath_MultipleAllowedDirs(t *testing.T) {
 	require.NoError(t, os.WriteFile(file2, []byte("<movie></movie>"), 0644))
 	require.NoError(t, os.WriteFile(file3, []byte("<movie></movie>"), 0644))
 
-	// Test that files in any allowed directory are accepted
 	allowedDirs := []string{dir1, dir2}
 
 	_, err := validateNFOPath(file1, allowedDirs)

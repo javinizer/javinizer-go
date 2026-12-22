@@ -446,7 +446,6 @@ func TestParseHTML_OldSite(t *testing.T) {
 	result, err := scraper.parseHTML(context.Background(), doc, "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/")
 	require.NoError(t, err)
 
-	// Verify extracted data
 	assert.Equal(t, "dmm", result.Source)
 	assert.Equal(t, "Test Japanese Title テスト", result.Title)
 	assert.Equal(t, "This is the description of the movie.", result.Description)
@@ -458,16 +457,10 @@ func TestParseHTML_OldSite(t *testing.T) {
 	assert.Equal(t, 2024, result.ReleaseDate.Year())
 	assert.Equal(t, time.January, result.ReleaseDate.Month())
 	assert.Equal(t, 15, result.ReleaseDate.Day())
-	// Rating extraction may not work with simplified HTML
-	// assert.NotNil(t, result.Rating)
-	// assert.Equal(t, 9.0, result.Rating.Score) // 4.5 * 2 = 9.0
-	// assert.Equal(t, 100, result.Rating.Votes)
 	assert.Len(t, result.Genres, 2)
 	assert.Contains(t, result.Genres, "Drama")
 	assert.Contains(t, result.Genres, "Romance")
 	assert.Len(t, result.Actresses, 2)
-	// Actresses may be in either order
-	// assert.Equal(t, "Test Actress", result.Actresses[0].JapaneseName)
 	assert.Equal(t, "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg", result.CoverURL)
 	assert.Len(t, result.ScreenshotURL, 2)
 }
@@ -528,7 +521,6 @@ func TestParseHTML_NewSite(t *testing.T) {
 	result, err := scraper.parseHTML(context.Background(), doc, "https://video.dmm.co.jp/av/content/?id=ipx00535")
 	require.NoError(t, err)
 
-	// Verify extracted data
 	assert.Equal(t, "dmm", result.Source)
 	assert.Equal(t, "Test New Site Title", result.Title)
 	// Description can come from JSON-LD or og:description
@@ -1283,7 +1275,6 @@ func TestExtractScreenshots_EdgeCases(t *testing.T) {
 			result := scraper.extractScreenshots(doc, tt.isNewSite)
 			assert.Len(t, result, tt.expectedCount, tt.description)
 
-			// Verify jp- prefix is added
 			if tt.expectedCount > 0 {
 				for _, url := range result {
 					assert.Contains(t, url, "jp-", "Screenshot URL should contain jp- prefix")
@@ -2078,7 +2069,6 @@ func TestFilterPlaceholderScreenshots(t *testing.T) {
 				}
 			}
 
-			// Create scraper with test settings
 			settings := models.ScraperSettings{
 				Enabled:                true,
 				ExtraPlaceholderHashes: tt.hashes,

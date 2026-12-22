@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- MP4: extractMP4VideoInfo with HEVC (hvcC) codec config ---
-
 func TestExtractMP4VideoInfo_HEVCCodec(t *testing.T) {
 	tmpDir := t.TempDir()
 	mp4Path := filepath.Join(tmpDir, "hevc.mp4")
@@ -79,8 +77,6 @@ func TestExtractMP4VideoInfo_HEVCCodec(t *testing.T) {
 	assert.Equal(t, 2160, info.Height)
 }
 
-// --- MP4: extractMP4VideoInfo with no visual sample entry ---
-
 func TestExtractMP4VideoInfo_NoVisualEntry(t *testing.T) {
 	tmpDir := t.TempDir()
 	mp4Path := filepath.Join(tmpDir, "no_visual.mp4")
@@ -138,8 +134,6 @@ func TestExtractMP4VideoInfo_NoVisualEntry(t *testing.T) {
 	assert.Equal(t, "", info.VideoCodec)
 }
 
-// --- MP4: extractMP4AudioInfo with no audio sample entry ---
-
 func TestExtractMP4AudioInfo_NoAudioEntry(t *testing.T) {
 	tmpDir := t.TempDir()
 	mp4Path := filepath.Join(tmpDir, "no_audio_entry.mp4")
@@ -196,8 +190,6 @@ func TestExtractMP4AudioInfo_NoAudioEntry(t *testing.T) {
 	assert.Equal(t, "", info.AudioCodec)
 }
 
-// --- MOV: Probe with invalid MP4 content (triggers error path) ---
-
 func TestMOVProber_Probe_InvalidContent(t *testing.T) {
 	tmpDir := t.TempDir()
 	movPath := filepath.Join(tmpDir, "invalid.mov")
@@ -230,8 +222,6 @@ func TestMOVProber_Probe_InvalidContent(t *testing.T) {
 	}
 }
 
-// --- MOV: Probe with valid MP4 that fails analysis (triggers mov error path) ---
-
 func TestMOVProber_Probe_AnalysisError(t *testing.T) {
 	prober := newMOVProber()
 
@@ -258,16 +248,12 @@ func TestMOVProber_Probe_AnalysisError(t *testing.T) {
 	}
 }
 
-// --- AVI: analyzeAVI with seek error ---
-
 func TestAnalyzeAVI_SeekErrorOnRead(t *testing.T) {
 	cr := &seekErrorReader{}
 	_, err := analyzeAVI(cr)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "seek failed")
 }
-
-// --- AVI: analyzeAVI with form type read error ---
 
 func TestAnalyzeAVI_FormTypeReadError(t *testing.T) {
 	// Create a reader that returns valid RIFF header but fails on form type
@@ -285,8 +271,6 @@ func TestAnalyzeAVI_FormTypeReadError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- AVI: analyzeAVI with chunk read error ---
-
 func TestAnalyzeAVI_ChunkReadError(t *testing.T) {
 	cr := &partialAVIReader{
 		data: func() []byte {
@@ -302,8 +286,6 @@ func TestAnalyzeAVI_ChunkReadError(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "avi", info.Container)
 }
-
-// --- AVI: analyzeAVI with hdrl that has read error on strl type ---
 
 func TestAnalyzeAVI_HdrlStrlReadError(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -336,8 +318,6 @@ func TestAnalyzeAVI_HdrlStrlReadError(t *testing.T) {
 	// Should error because strl list type couldn't be read fully
 	assert.Error(t, err)
 }
-
-// --- AVI: analyzeAVI with error seeking to end of hdrl ---
 
 func TestAnalyzeAVI_SeekEndOfHdrlError(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -381,8 +361,6 @@ func TestAnalyzeAVI_SeekEndOfHdrlError(t *testing.T) {
 	}
 }
 
-// --- MKV: parseSegment with skip error in default case ---
-
 func TestParseSegment_SkipErrorInDefault(t *testing.T) {
 	// Build segment with an unknown non-master element that can't be skipped
 	// Use a reader that will fail on skipBytes
@@ -391,8 +369,6 @@ func TestParseSegment_SkipErrorInDefault(t *testing.T) {
 	// This will attempt to parse but should handle errors gracefully
 	parseSegment(er, 100, info)
 }
-
-// --- MKV: parseSegmentInfo with Duration but zero TimecodeScale ---
 
 func TestParseSegmentInfo_ZeroTimecodeScaleValue(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -425,8 +401,6 @@ func TestParseSegmentInfo_ZeroTimecodeScaleValue(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "mkv", info.Container)
 }
-
-// --- MKV: parseSegmentInfo with negative Duration ---
 
 func TestParseSegmentInfo_NegativeDuration(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -462,8 +436,6 @@ func TestParseSegmentInfo_NegativeDuration(t *testing.T) {
 	assert.Equal(t, 0.0, info.Duration)
 }
 
-// --- MKV: analyzeMKV with bitrate calculation ---
-
 func TestAnalyzeMKV_BitrateCalculation(t *testing.T) {
 	tmpDir := t.TempDir()
 	mkvPath := filepath.Join(tmpDir, "bitrate.mkv")
@@ -492,8 +464,6 @@ func TestAnalyzeMKV_BitrateCalculation(t *testing.T) {
 		assert.Greater(t, info.Bitrate, 0)
 	}
 }
-
-// --- Helper types ---
 
 // seekErrorReader always returns errors on Seek and Read.
 type seekErrorReader struct{}
@@ -559,7 +529,6 @@ func (r *partialAVIReader) Seek(offset int64, whence int) (int64, error) {
 type failingSkipReader struct{}
 
 func (f *failingSkipReader) Read(p []byte) (int, error) {
-	// Return a valid element ID first, then fail
 	if len(p) > 0 {
 		p[0] = 0xEC // Void element ID (1-byte)
 	}

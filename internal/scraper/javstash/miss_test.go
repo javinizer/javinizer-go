@@ -16,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Search HTTP 401 Unauthorized ---
-
 func TestScraper_Search_HTTPUnauthorized(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -66,8 +64,6 @@ func TestScraper_Search_HTTPError(t *testing.T) {
 	assert.Contains(t, err.Error(), "status 500")
 }
 
-// --- Search invalid JSON response ---
-
 func TestScraper_Search_InvalidJSON(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -92,8 +88,6 @@ func TestScraper_Search_InvalidJSON(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to parse response")
 }
 
-// --- Search GraphQL error (not "Not authorized") ---
-
 func TestScraper_Search_GraphQLError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -117,8 +111,6 @@ func TestScraper_Search_GraphQLError(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "GraphQL error")
 }
-
-// --- parseScene: no code, no images, no URLs ---
 
 func TestParseScene_NoCode_NoImages_NoURLs(t *testing.T) {
 	s := &scraper{
@@ -162,8 +154,6 @@ func TestParseScene_NoCode_NoImages_NoURLs(t *testing.T) {
 	assert.Contains(t, result.SourceURL, "scene123")
 	assert.NotNil(t, result.ReleaseDate)
 }
-
-// --- parseScene: with poster/cover image and DMM URLs ---
 
 func TestParseScene_WithImagesAndURLs(t *testing.T) {
 	s := &scraper{
@@ -224,8 +214,6 @@ func TestParseScene_EmptyCodeFallback(t *testing.T) {
 	assert.Equal(t, "", result.ContentID, "ContentID should equal ID")
 }
 
-// --- parseScene: images with poster keyword ---
-
 func TestParseScene_ImagesWithPosterKeyword(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -251,8 +239,6 @@ func TestParseScene_ImagesWithPosterKeyword(t *testing.T) {
 	assert.Equal(t, "https://example.com/poster_image.jpg", result.CoverURL)
 }
 
-// --- parseScene: no DMM cid URLs ---
-
 func TestParseScene_NonDMMURLs(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -277,8 +263,6 @@ func TestParseScene_NonDMMURLs(t *testing.T) {
 	assert.Equal(t, "XYZ-999", result.ContentID)                              // code is set
 	assert.Equal(t, "https://javstash.org/scenes/scene000", result.SourceURL) // fallback to first URL
 }
-
-// --- GetURL with valid ID ---
 
 func TestScraper_GetURL_ValidID(t *testing.T) {
 	s := &scraper{
@@ -308,15 +292,11 @@ func TestScraper_GetURL_WhitespaceOnly(t *testing.T) {
 	assert.Contains(t, err.Error(), "cannot be empty")
 }
 
-// --- ResolveDownloadProxyForHost ---
-
 func TestScraper_ResolveDownloadProxyForHost(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(0)}}
 	_, _, ok := s.ResolveDownloadProxyForHost("any-host.com")
 	assert.False(t, ok, "JAVStash should not claim any hosts")
 }
-
-// --- Config method ---
 
 func TestScraper_Config_MissTest(t *testing.T) {
 	settings := models.ScraperSettings{Enabled: true, Timeout: 30}
@@ -330,12 +310,9 @@ func TestScraper_Config_MissTest(t *testing.T) {
 	require.NotNil(t, cfg)
 	assert.True(t, cfg.Enabled)
 	assert.Equal(t, 30, cfg.Timeout)
-	// Verify it's a clone
 	cfg.Enabled = false
 	assert.True(t, s.Config().Enabled)
 }
-
-// --- Close method ---
 
 func TestScraper_Close_MissTest(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(0)}}
@@ -374,8 +351,6 @@ func TestScraper_Search_RateLimitContextCancelled(t *testing.T) {
 	assert.Contains(t, err.Error(), "rate limit wait failed")
 	assert.Zero(t, requests.Load(), "cancelled rate-limit wait must not issue HTTP")
 }
-
-// --- Search with full scene result covering all fields ---
 
 func TestScraper_Search_FullSceneResult(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -30,11 +30,9 @@ func TestSaveFileWriteError(t *testing.T) {
 
 	cfgPath := filepath.Join(dirPath, "config.yaml")
 
-	// Create the file first
 	err = os.WriteFile(cfgPath, []byte("test"), 0644)
 	require.NoError(t, err)
 
-	// Make the directory read-only
 	err = os.Chmod(dirPath, 0444)
 	require.NoError(t, err)
 
@@ -604,7 +602,6 @@ metadata:
 	// Global priority should not be set (not in YAML)
 	assert.Nil(t, cfg.Metadata.Priority.Priority)
 
-	// Save and reload
 	cfgPath2 := filepath.Join(tmpDir, "per_field_priority_saved.yaml")
 	err = Save(cfg, cfgPath2)
 	require.NoError(t, err)

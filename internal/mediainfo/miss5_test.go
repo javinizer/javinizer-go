@@ -9,8 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// --- probeWithFallback: unsupported container, no CLI fallback ---
-
 func TestProbeWithFallback_UnsupportedContainerNoCLI(t *testing.T) {
 	cfg := defaultMediaInfoConfig() // CLI disabled
 	registry := newProberRegistry(cfg)
@@ -22,8 +20,6 @@ func TestProbeWithFallback_UnsupportedContainerNoCLI(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported container format")
 }
-
-// --- probeWithFallback: native prober fails, CLI fallback succeeds ---
 
 func TestProbeWithFallback_NativeFailsCLISucceeds(t *testing.T) {
 	cfg := &mediaInfoConfig{
@@ -58,8 +54,6 @@ func TestProbeWithFallback_NativeFailsCLISucceeds(t *testing.T) {
 	}
 }
 
-// --- Helper types ---
-
 // unsupportedFormatReader implements FileReader with header that no prober matches.
 type unsupportedFormatReader struct{}
 
@@ -68,7 +62,6 @@ func (u *unsupportedFormatReader) Read(_ []byte) (int, error) {
 }
 
 func (u *unsupportedFormatReader) ReadAt(p []byte, _ int64) (int, error) {
-	// Return exactly 16 bytes that no prober matches
 	header := []byte{0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0xBA, 0xBE, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
 	n := copy(p, header)
 	return n, nil

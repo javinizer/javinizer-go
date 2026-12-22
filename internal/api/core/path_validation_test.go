@@ -718,7 +718,6 @@ func TestValidateScanPath_SymlinkResolution(t *testing.T) {
 	allowedDir := filepath.Join(tempDir, "allowed")
 	require.NoError(t, os.Mkdir(allowedDir, 0755))
 
-	// Create a directory outside allowed
 	forbiddenDir := filepath.Join(tempDir, "forbidden")
 	require.NoError(t, os.Mkdir(forbiddenDir, 0755))
 
@@ -1374,7 +1373,6 @@ func TestCanonicalizePath_SymlinkAncestor(t *testing.T) {
 	t.Run("parent symlink with missing leaf resolves symlink correctly", func(t *testing.T) {
 		tempDir := t.TempDir()
 
-		// Create real directory
 		realDir := filepath.Join(tempDir, "real")
 		require.NoError(t, os.Mkdir(realDir, 0755))
 

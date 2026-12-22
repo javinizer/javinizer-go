@@ -49,8 +49,6 @@ func doAutocomplete(t *testing.T, router *gin.Engine, path, scope string) *httpt
 	return w
 }
 
-// --- Configure scope (unrestricted) ---
-
 func TestBrowse_ConfigureScope_EmptyAllowlist(t *testing.T) {
 	router, dir := newBrowseTestRouter(t, nil)
 	canonical, err := filepath.EvalSymlinks(dir)
@@ -154,8 +152,6 @@ func TestAutocomplete_OperationScope_RejectsPathOutsideAllowlist(t *testing.T) {
 		"operation autocomplete must reject a path outside the allowlist; body=%s", w.Body.String())
 }
 
-// --- Denylist applies to both scopes ---
-
 func TestBrowse_Denylist_ConfigureScope(t *testing.T) {
 	if _, err := os.Stat("/proc"); err != nil {
 		t.Skip("/proc not present on this platform")
@@ -177,8 +173,6 @@ func TestBrowse_Denylist_OperationScope(t *testing.T) {
 	assert.NotEqual(t, http.StatusOK, w.Code,
 		"denylist must block /proc in operation scope")
 }
-
-// --- Empty path fallback ---
 
 func TestBrowse_EmptyPath_ConfigureScopeFallsBackToHome(t *testing.T) {
 	router, _ := newBrowseTestRouter(t, nil)

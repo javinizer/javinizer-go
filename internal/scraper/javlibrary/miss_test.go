@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Helper: build mock search result page ---
 func buildJLSearchHTML(vidID, displayID string) string {
 	return fmt.Sprintf(`<html><body>
 <div class="video" id="vid_%s">
@@ -25,7 +24,6 @@ func buildJLSearchHTML(vidID, displayID string) string {
 </body></html>`, vidID, displayID)
 }
 
-// --- Helper: build mock detail page ---
 func buildJLDetailHTML(id, title, date, runtime, director, maker, label, series, description string, genres, actresses []string) string {
 	genreHTML := ""
 	for _, g := range genres {
@@ -68,10 +66,6 @@ func mustAtoi(s string) int {
 	fmt.Sscanf(s, "%d", &n)
 	return n
 }
-
-// ============================================================
-// Search tests
-// ============================================================
 
 func TestMiss_Search_Disabled(t *testing.T) {
 	s := &scraper{
@@ -141,10 +135,6 @@ func TestMiss_Search_NotFound(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ============================================================
-// ScrapeURL tests
-// ============================================================
-
 func TestMiss_ScrapeURL_WrongHost(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("should not make request for non-JavLibrary URL")
@@ -197,10 +187,6 @@ func TestMiss_ScrapeURL_ExtractIDFails(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ============================================================
-// GetURL tests
-// ============================================================
-
 func TestMiss_GetURL(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -216,10 +202,6 @@ func TestMiss_GetURL(t *testing.T) {
 	assert.Contains(t, url, "vl_searchbyid.php")
 	assert.Contains(t, url, "IPX-535")
 }
-
-// ============================================================
-// CanHandleURL tests
-// ============================================================
 
 func TestMiss_CanHandleURL(t *testing.T) {
 	s := newJLHTTPTScraper(httptest.NewServer(nil), true)
@@ -241,10 +223,6 @@ func TestMiss_CanHandleURL(t *testing.T) {
 		})
 	}
 }
-
-// ============================================================
-// ExtractIDFromURL tests
-// ============================================================
 
 func TestMiss_ExtractIDFromURL(t *testing.T) {
 	s := newJLHTTPTScraper(httptest.NewServer(nil), true)
@@ -274,10 +252,6 @@ func TestMiss_ExtractIDFromURL(t *testing.T) {
 		})
 	}
 }
-
-// ============================================================
-// ResolveDownloadProxyForHost tests
-// ============================================================
 
 func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	dlProxy := &models.ProxyConfig{Enabled: true, Profile: "dl"}
@@ -314,10 +288,6 @@ func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	}
 }
 
-// ============================================================
-// IsEnabled / Name / Config / Close tests
-// ============================================================
-
 func TestMiss_IsEnabled(t *testing.T) {
 	s1 := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	assert.True(t, s1.IsEnabled())
@@ -346,10 +316,6 @@ func TestMiss_Close(t *testing.T) {
 	assert.NoError(t, s.Close())
 }
 
-// ============================================================
-// parseDetailPage unit tests
-// ============================================================
-
 func TestMiss_ParseDetailPage_FullDetail(t *testing.T) {
 	html := buildJLDetailHTML("IPX-535", "Full Movie Title", "2024-03-15", "90", "DirA", "MakerA", "LabelA", "SeriesA", "Great movie", []string{"Blow", "Creampie"}, []string{"Actress A"})
 
@@ -377,10 +343,6 @@ func TestMiss_ParseDetailPage_MinimalHTML(t *testing.T) {
 	require.NotNil(t, result)
 	assert.Equal(t, "Minimal", result.Title) // Stripped ID prefix and suffix
 }
-
-// ============================================================
-// Helper function unit tests
-// ============================================================
 
 func TestMiss_ExtractTitle(t *testing.T) {
 	s := newJLHTTPTScraper(httptest.NewServer(nil), true)

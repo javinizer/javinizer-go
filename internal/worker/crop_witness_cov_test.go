@@ -18,8 +18,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// --- staged crop witnesses (codex r51) ---
-
 func cropWitnessJobRow(t *testing.T, posterURL string, rev uint64) *models.Job {
 	t.Helper()
 	res := map[string]*resultstore.MovieResult{

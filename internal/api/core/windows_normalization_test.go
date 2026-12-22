@@ -7,10 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// ---------------------------------------------------------------------------
-// isUNCPath — no runtime.GOOS guard, fully testable on all platforms
-// ---------------------------------------------------------------------------
-
 func TestIsUNCPath_StandardUNC(t *testing.T) {
 	assert.True(t, isUNCPath(`\\server\share`))
 	assert.True(t, isUNCPath(`\\server\share\folder`))
@@ -79,10 +75,6 @@ func TestIsUNCPath_FamilyContract(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// isReservedDeviceName — has runtime.GOOS guard; on non-Windows returns false
-// ---------------------------------------------------------------------------
-
 func TestIsReservedDeviceName_NonWindowsAlwaysFalse(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows-specific behavior tested separately")
@@ -94,10 +86,6 @@ func TestIsReservedDeviceName_NonWindowsAlwaysFalse(t *testing.T) {
 	}
 	assert.False(t, isReservedDeviceName(""))
 }
-
-// ---------------------------------------------------------------------------
-// stripTrailingChars — has runtime.GOOS guard; on non-Windows returns input
-// ---------------------------------------------------------------------------
 
 func TestStripTrailingChars_NonWindowsPassthrough(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -115,11 +103,6 @@ func TestStripTrailingChars_NonWindowsPassthrough(t *testing.T) {
 		assert.Equal(t, input, stripTrailingChars(input), "stripTrailingChars(%q) should be identity on non-Windows", input)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// normalizeWindowsPath — has runtime.GOOS guard; on non-Windows returns input
-// This function had NO tests at all before.
-// ---------------------------------------------------------------------------
 
 func TestNormalizeWindowsPath_NonWindowsPassthrough(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -142,10 +125,6 @@ func TestNormalizeWindowsPath_NonWindowsPassthrough(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// normalizeUNCPath — has runtime.GOOS guard; on non-Windows returns (path, nil)
-// ---------------------------------------------------------------------------
-
 func TestNormalizeUNCPath_NonWindowsPassthrough(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows-specific behavior tested separately")
@@ -158,10 +137,6 @@ func TestNormalizeUNCPath_NonWindowsPassthrough(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, `C:\Videos`, result)
 }
-
-// ---------------------------------------------------------------------------
-// normalizePathForPlatform — has runtime.GOOS guard; on non-Windows returns input
-// ---------------------------------------------------------------------------
 
 func TestNormalizePathForPlatform_NonWindowsPassthrough(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -176,10 +151,6 @@ func TestNormalizePathForPlatform_NonWindowsPassthrough(t *testing.T) {
 		assert.Equal(t, input, normalizePathForPlatform(input), "normalizePathForPlatform(%q) should be identity on non-Windows", input)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// resolveShortPathName — build-tag guarded; on non-Windows returns input
-// ---------------------------------------------------------------------------
 
 func TestResolveShortPathName_NonWindowsPassthrough(t *testing.T) {
 	if runtime.GOOS == "windows" {

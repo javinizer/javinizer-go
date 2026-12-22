@@ -22,8 +22,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// --- coverage fills for temp_dir_cleaner.go ---
-
 // CleanupStaleTempDirs non-IsNotExist ReadDir error is returned.
 func TestCleanupStaleTempDirsReadDirError(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -188,8 +186,6 @@ func TestReconcileCropCommittedStagedAbsent(t *testing.T) {
 	assert.Error(t, wErr, "witness swept")
 }
 
-// --- coverage fills for job_controller.go ---
-
 // markStarted returns context.Canceled when the lifecycle was cancelled
 // before the claim.
 func TestMarkStartedCancelledBeforeClaim(t *testing.T) {
@@ -201,8 +197,6 @@ func TestMarkStartedCancelledBeforeClaim(t *testing.T) {
 	require.NoError(t, err, "cancelled-before-claim returns nil")
 	assert.Equal(t, models.JobStatusPending, job.lifecycle.GetJobStatus(), "claim refused — status unchanged")
 }
-
-// --- coverage fills for poster_editor.go ---
 
 // r53 P2: committed promotion must sweep .bak legs before witness.
 func TestReconcilePromoteCommittedSweepsBakLegs(t *testing.T) {
@@ -244,8 +238,6 @@ func TestUpdateMovieFamilyRekeySourceStatError(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "source stat")
 }
-
-// --- r54 coverage fills ---
 
 func TestRekeyBlockedByPromoteWitness(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
@@ -627,8 +619,6 @@ func TestStartStaleTempCleanupImmediateClose(t *testing.T) {
 	close(stop)
 }
 
-// --- r55 safe coverage fills ---
-
 // promote reconcile: bak sweep failure retains witness
 func TestReconcilePromoteBakSweepFailRetains(t *testing.T) {
 	base, dir := witnessFixture(t)
@@ -799,8 +789,6 @@ func TestReconcilePromoteCommittedSweepsBothBakLegs(t *testing.T) {
 	_, wErr := fs.Stat(filepath.Join(dir, ".promote-PI-1.json"))
 	assert.Error(t, wErr, "witness swept")
 }
-
-// --- r56 grind: targeted coverage for specific branches ---
 
 // admission.go: ctx == nil fallback
 func TestBeginPhaseNilCtx(t *testing.T) {
@@ -1049,8 +1037,6 @@ func TestRekeyCropWitnessReadDirError(t *testing.T) {
 	require.NoError(t, err, "unreadable crop witness is skipped, not blocking")
 }
 
-// --- r56 grind batch 2: poster_editor witness sweep + promote reconcile read/remove ---
-
 // poster_editor: witness sweep failure (failRemoveFS on env.fs)
 func TestRekeyWitnessSweepFailureOnSuccess(t *testing.T) {
 	store, base, dir := familyRelocationSetup(t)
@@ -1178,8 +1164,6 @@ func TestReconcilePromoteNoBakOldSHAEmptyRemoveFail(t *testing.T) {
 	assert.Equal(t, 0, n, "remove fail -> clean=false")
 }
 
-// --- r56 grind batch 3: remaining gaps ---
-
 // temp_dir_cleaner.go: crop witness ReadFile rerr (line 276-277)
 // A crop witness file that can't be read (directory instead of file)
 func TestReconcileRekeyCropWitnessReadFail(t *testing.T) {
@@ -1228,8 +1212,6 @@ func TestStartStaleTempCleanupReconcileSuccess(t *testing.T) {
 	close(stop)
 }
 
-// --- r56 grind batch 4: witness write error + provenance ---
-
 // poster_editor: witness sweep error on failed relocation (failRemoveFS blocks Remove of witness)
 func TestRekeyWitnessSweepErrorOnFailedRelocation(t *testing.T) {
 	store, base, _ := familyRelocationSetup(t)
@@ -1259,7 +1241,6 @@ func TestRekeyCropWitnessContentReadError(t *testing.T) {
 	// Write a crop witness that exists but Open fails for it
 	cropPath := filepath.Join(dir, ".crop-SSNI-R1.crop-x.json")
 	require.NoError(t, afero.WriteFile(base, cropPath, []byte("not-json"), 0o644))
-	// Use failOpenForNameFS to make ReadFile fail on the crop witness
 	fs := newOpenFailSuffixFS(base, ".crop-SSNI-R1.crop-x.json", "open blocked")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
@@ -1271,8 +1252,6 @@ func TestRekeyCropWitnessContentReadError(t *testing.T) {
 	require.Error(t, err, "unreadable crop witness must reject the rekey")
 	assert.Contains(t, err.Error(), "crop witness scan")
 }
-
-// --- r56 grind batch 5: OpenFile override for WriteFile errors ---
 
 // poster_editor: rekey witness write failure (OpenFile for .tmp blocked)
 func TestRekeyWitnessWriteOpenFileFail(t *testing.T) {
@@ -1314,8 +1293,6 @@ func TestRekeyWitnessSweepRemoveErrorOnFailedRelocation(t *testing.T) {
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
 	require.NoError(t, m.UpdateMovieFamily(context.Background(), &models.Movie{ID: "SSNI-N9"}))
 }
-
-// --- r56 grind batch 6 ---
 
 func TestRekeyWitnessSweepErrorInFailedRelocationRollback(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})

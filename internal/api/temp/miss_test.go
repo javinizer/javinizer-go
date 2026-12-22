@@ -48,11 +48,9 @@ func TestServeTempPoster_JobStoreWithTempDir(t *testing.T) {
 	cfg.System.ImageCacheEnabled = false
 	cfg.System.TempDir = defaultTempDir
 
-	// Create a mock JobStore that returns a job with TempDir
 	mockStore := &mockJobStoreForTemp{
 		getJobFn: func(id string) (*worker.BatchJobStatus, bool) {
 			if id == jobID {
-				// Create a BatchJobStatus with TempDir set to jobTempDir
 				status := &worker.BatchJobStatus{}
 				status.TempDir = jobTempDir
 				return status, true

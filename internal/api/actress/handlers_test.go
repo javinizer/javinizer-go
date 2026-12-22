@@ -148,7 +148,6 @@ func TestSearchActresses_SQLInjectionPrevention(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 1, len(allActresses), "Database should be unaffected by SQL injection attempt")
 
-			// Verify response contract based on status code
 			switch w.Code {
 			case 200:
 				// 200 response should be a valid JSON array (empty or matching query)
@@ -223,7 +222,6 @@ func TestSearchActresses_URLEncoding(t *testing.T) {
 
 	router := newTestRouter(http.MethodGet, "/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
-	// Test URL-encoded query
 	w := performRequest(router, "GET", "/actresses/search?q=Test%20Name", nil)
 
 	assert.Equal(t, 200, w.Code)
@@ -288,7 +286,6 @@ func TestActressCRUDHandlers(t *testing.T) {
 	router.PUT("/actresses/:id", updateActress(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 	router.DELETE("/actresses/:id", deleteActress(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
-	// Create
 	createPayload := map[string]interface{}{
 		"dmm_id":        1001,
 		"first_name":    "Yui",
@@ -309,7 +306,6 @@ func TestActressCRUDHandlers(t *testing.T) {
 	require.NotZero(t, created.ID)
 	assert.Equal(t, "Yui", created.FirstName)
 
-	// Get
 	getW := performRequest(router, "GET", "/actresses/"+toString(created.ID), nil)
 	assert.Equal(t, 200, getW.Code)
 
@@ -319,7 +315,6 @@ func TestActressCRUDHandlers(t *testing.T) {
 	assert.Equal(t, created.ID, fetched.ID)
 	assert.Equal(t, "波多野結衣", fetched.JapaneseName)
 
-	// Update
 	updatePayload := map[string]interface{}{
 		"dmm_id":        1001,
 		"first_name":    "Updated",
@@ -361,11 +356,9 @@ func TestActressCRUDHandlers(t *testing.T) {
 	assert.Len(t, searchResp.Actresses, 1)
 	assert.Equal(t, "Updated", searchResp.Actresses[0].FirstName)
 
-	// Delete
 	deleteW := performRequest(router, "DELETE", "/actresses/"+toString(created.ID), nil)
 	assert.Equal(t, 200, deleteW.Code)
 
-	// Verify gone
 	getAfterDeleteW := performRequest(router, "GET", "/actresses/"+toString(created.ID), nil)
 	assert.Equal(t, 404, getAfterDeleteW.Code)
 }

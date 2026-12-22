@@ -71,7 +71,6 @@ func (s *stubScraper) Search(_ context.Context, id string) (*models.ScraperResul
 		return nil, fmt.Errorf("movie not found: %s", id)
 	}
 
-	// Create release date
 	releaseDate, _ := time.Parse("2006-01-02", "2024-01-15")
 
 	// Return deterministic metadata based on the ID
@@ -123,11 +122,9 @@ func (s *stubScraper) Config() *models.ScraperSettings {
 func createTestFiles(t *testing.T, count int) ([]string, string) {
 	t.Helper()
 
-	// Create temporary directory
 	tmpDir, err := os.MkdirTemp("", "javinizer-test-*")
 	require.NoError(t, err)
 
-	// Create test files with realistic JAV ID patterns
 	files := make([]string, 0, count)
 	patterns := []string{
 		"IPX-%03d.mp4",
@@ -142,7 +139,6 @@ func createTestFiles(t *testing.T, count int) ([]string, string) {
 		filename := fmt.Sprintf(pattern, i+1)
 		filePath := filepath.Join(tmpDir, filename)
 
-		// Create empty file
 		file, err := os.Create(filePath)
 		require.NoError(t, err)
 		require.NoError(t, file.Close())
@@ -189,16 +185,13 @@ func TestProcessBatchJobConcurrent(t *testing.T) {
 		t.Skip("Skipping concurrent integration test in short mode")
 	}
 
-	// Initialize WebSocket hub
 	initTestWebSocket(t)
 
-	// Create test files
 	files, tmpDir := createTestFiles(t, 10)
 	defer func() {
 		_ = os.RemoveAll(tmpDir)
 	}()
 
-	// Create test configuration
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
 			Priority: []string{"r18dev"},
@@ -212,10 +205,8 @@ func TestProcessBatchJobConcurrent(t *testing.T) {
 		},
 	}
 
-	// Create test dependencies
 	deps := createTestDeps(t, cfg, "")
 
-	// Create batch job
 	job := deps.JobStore.CreateJobBatch(files)
 	require.NotNil(t, job)
 
@@ -254,7 +245,6 @@ func TestProcessBatchJobCancellation(t *testing.T) {
 		t.Skip("Skipping cancellation test in short mode")
 	}
 
-	// Initialize WebSocket hub
 	initTestWebSocket(t)
 
 	// Create many test files to ensure some are still running when cancelled
@@ -278,7 +268,6 @@ func TestProcessBatchJobCancellation(t *testing.T) {
 
 	deps := createTestDeps(t, cfg, "")
 
-	// Create batch job
 	job := deps.JobStore.CreateJobBatch(files)
 	require.NotNil(t, job)
 
@@ -310,10 +299,8 @@ func TestProcessBatchJobRaceConditions(t *testing.T) {
 		t.Skip("Skipping race condition test in short mode")
 	}
 
-	// Initialize WebSocket hub
 	initTestWebSocket(t)
 
-	// Create test files
 	files, tmpDir := createTestFiles(t, 20)
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
@@ -332,7 +319,6 @@ func TestProcessBatchJobRaceConditions(t *testing.T) {
 
 	deps := createTestDeps(t, cfg, "")
 
-	// Create batch job
 	job := deps.JobStore.CreateJobBatch(files)
 	require.NotNil(t, job)
 
@@ -380,7 +366,6 @@ func TestBatchScrapeTaskDatabaseSafety(t *testing.T) {
 		t.Skip("Skipping database safety test in short mode")
 	}
 
-	// Initialize WebSocket hub
 	initTestWebSocket(t)
 
 	// Create multiple files with the same movie ID pattern to test concurrent database access
@@ -396,7 +381,6 @@ func TestBatchScrapeTaskDatabaseSafety(t *testing.T) {
 	}
 
 	for _, filePath := range additionalFiles {
-		// Create parent directory, then copy the file
 		require.NoError(t, os.MkdirAll(filepath.Dir(filePath), 0755))
 		srcFile, err := os.Open(baseFile)
 		require.NoError(t, err)
@@ -426,7 +410,6 @@ func TestBatchScrapeTaskDatabaseSafety(t *testing.T) {
 	// Register stub scraper so database operations are actually exercised
 	deps.CoreDeps.GetRegistry().RegisterInstance(newStubScraper("stub"))
 
-	// Create batch job
 	job := deps.JobStore.CreateJobBatch(files)
 
 	done := make(chan struct{})
@@ -467,7 +450,6 @@ func TestWorkerPoolErrorHandling(t *testing.T) {
 		t.Skip("Skipping error handling test in short mode")
 	}
 
-	// Initialize WebSocket hub
 	initTestWebSocket(t)
 
 	// Create mix of valid and invalid files
@@ -500,10 +482,8 @@ func TestWorkerPoolErrorHandling(t *testing.T) {
 
 	deps := createTestDeps(t, cfg, "")
 
-	// Register stub scraper so valid files can succeed
 	deps.CoreDeps.GetRegistry().RegisterInstance(newStubScraper("stub"))
 
-	// Create batch job
 	job := deps.JobStore.CreateJobBatch(files)
 
 	done := make(chan struct{})
@@ -518,15 +498,12 @@ func TestWorkerPoolErrorHandling(t *testing.T) {
 		t.Fatal("Batch job did not complete within timeout")
 	}
 
-	// Verify job completed despite errors
 	status := job.GetStatus()
 	assert.Equal(t, models.JobStatusCompleted, status.Status, "Job should complete despite errors")
 
-	// Verify all files were processed
 	totalProcessed := status.Completed + status.Failed
 	assert.Equal(t, len(files), totalProcessed, "All files should be processed")
 
-	// Verify valid files succeeded
 	assert.Equal(t, len(validFiles), status.Completed, "All valid files should succeed")
 	for _, validFile := range validFiles {
 		result, exists := status.Results[validFile]
@@ -547,7 +524,6 @@ func TestWorkerPoolErrorHandling(t *testing.T) {
 
 // TestJobEventBroadcasterConcurrentSends tests concurrent event broadcasting
 func TestJobEventBroadcasterConcurrentSends(t *testing.T) {
-	// Create a job and subscriber
 	files := make([]string, 10)
 	for i := range files {
 		files[i] = fmt.Sprintf("/test/file-%d.mp4", i)
@@ -583,7 +559,6 @@ func TestJobEventBroadcasterConcurrentSends(t *testing.T) {
 			defer wg.Done()
 			movieID := fmt.Sprintf("movie-%d", goroutineID)
 
-			// Send start event
 			job.SendJobEvent(worker.JobEvent{
 				JobID:   job.ID,
 				MovieID: movieID,
@@ -591,7 +566,6 @@ func TestJobEventBroadcasterConcurrentSends(t *testing.T) {
 				Message: "Starting",
 			})
 
-			// Send progress events
 			for i := 0; i < eventsPerGoroutine; i++ {
 				job.SendJobEvent(worker.JobEvent{
 					JobID:    job.ID,
@@ -603,7 +577,6 @@ func TestJobEventBroadcasterConcurrentSends(t *testing.T) {
 				time.Sleep(1 * time.Millisecond)
 			}
 
-			// Send complete event
 			job.SendJobEvent(worker.JobEvent{
 				JobID:   job.ID,
 				MovieID: movieID,
@@ -620,7 +593,6 @@ func TestJobEventBroadcasterConcurrentSends(t *testing.T) {
 	job.CloseEventBroadcaster()
 	<-done
 
-	// Verify events were recorded
 	eventsMu.Lock()
 	totalEvents := len(events)
 	eventsMu.Unlock()
@@ -632,7 +604,6 @@ func TestJobEventBroadcasterConcurrentSends(t *testing.T) {
 
 // TestBatchJobResultConsistency tests result map consistency during concurrent updates
 func TestBatchJobResultConsistency(t *testing.T) {
-	// Create batch job with many files
 	numFiles := 50
 	files := make([]string, numFiles)
 	for i := 0; i < numFiles; i++ {
@@ -649,10 +620,8 @@ func TestBatchJobResultConsistency(t *testing.T) {
 		go func(index int) {
 			defer wg.Done()
 
-			// Simulate processing
 			time.Sleep(time.Duration(index%10) * time.Millisecond)
 
-			// Update result
 			result := &resultstore.MovieResult{
 				FileMatchInfo: models.FileMatchInfo{Path: files[index], MovieID: fmt.Sprintf("TEST-%03d", index)},
 				Status:        models.JobStatusCompleted,
@@ -674,13 +643,11 @@ func TestBatchJobResultConsistency(t *testing.T) {
 		for i := 0; i < 100; i++ {
 			status := job.GetStatus()
 
-			// Verify consistency
 			assert.Equal(t, numFiles, status.TotalFiles)
 			assert.LessOrEqual(t, status.Completed, numFiles)
 			assert.LessOrEqual(t, status.Failed, numFiles)
 			assert.LessOrEqual(t, status.Progress, 100.0)
 
-			// Verify result map is consistent
 			for filePath, result := range status.Results {
 				assert.NotEmpty(t, filePath)
 				assert.NotNil(t, result)
@@ -698,14 +665,12 @@ func TestBatchJobResultConsistency(t *testing.T) {
 	// Wait for reads to complete
 	<-readsDone
 
-	// Verify final state
 	finalStatus := job.GetStatus()
 	assert.Equal(t, numFiles, finalStatus.Completed, "All files should be completed")
 	assert.Equal(t, 0, finalStatus.Failed, "No files should fail")
 	assert.Equal(t, 100.0, finalStatus.Progress, "Progress should be 100%")
 	assert.Len(t, finalStatus.Results, numFiles, "Results map should have all files")
 
-	// Verify counters are accurate
 	completed := 0
 	for _, result := range finalStatus.Results {
 		if result.Status == models.JobStatusCompleted {

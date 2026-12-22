@@ -20,8 +20,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 )
 
-// --- getMovie: found returns 200 ---
-
 func TestGetMovie_Miss2_Found(t *testing.T) {
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
@@ -49,8 +47,6 @@ func TestGetMovie_Miss2_Found(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, "FOUND-001", resp.Movie.ID)
 }
-
-// --- listMovies: successful list returns 200 ---
 
 func TestListMovies_Miss2_Success(t *testing.T) {
 	cfg := &config.Config{
@@ -80,8 +76,6 @@ func TestListMovies_Miss2_Success(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.GreaterOrEqual(t, resp.Count, 3)
 }
-
-// --- scrapeMovie: empty ID after trim returns 404 ---
 
 func TestScrapeMovie_Miss2_EmptyIDAfterTrim(t *testing.T) {
 	cfg := &config.Config{

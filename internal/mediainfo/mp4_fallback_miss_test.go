@@ -98,8 +98,6 @@ func TestAnalyzeMP4Fallback_AudioOnly(t *testing.T) {
 	assert.Equal(t, 2, info.AudioChannels)
 }
 
-// --- analyzeMP4Fallback: empty moov (no mvhd, no traks) ---
-
 func TestAnalyzeMP4Fallback_EmptyMoov(t *testing.T) {
 	tmpDir := t.TempDir()
 	path := filepath.Join(tmpDir, "empty_moov.mp4")
@@ -130,8 +128,6 @@ func TestAnalyzeMP4Fallback_EmptyMoov(t *testing.T) {
 	assert.Contains(t, err.Error(), "no usable data found")
 	assert.Nil(t, info)
 }
-
-// --- analyzeMP4Fallback: trak without mdia ---
 
 func TestAnalyzeMP4Fallback_TrakWithoutMdia(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -178,8 +174,6 @@ func TestAnalyzeMP4Fallback_TrakWithoutMdia(t *testing.T) {
 		assert.Greater(t, info.Duration, 0.0) // Duration from mvhd
 	}
 }
-
-// --- analyzeMP4Fallback: trak with mdia but no hdlr ---
 
 func TestAnalyzeMP4Fallback_TrakWithoutHdlr(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -233,8 +227,6 @@ func TestAnalyzeMP4Fallback_TrakWithoutHdlr(t *testing.T) {
 		assert.Greater(t, info.Duration, 0.0) // Duration from mvhd
 	}
 }
-
-// --- analyzeMP4Fallback: mdat box (skipped) ---
 
 func TestAnalyzeMP4Fallback_MdatSkipped(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -324,8 +316,6 @@ func TestAnalyzeMP4Fallback_MovieLevelDurationFallback(t *testing.T) {
 	assert.Equal(t, 30.0, info.Duration) // 30000 / 1000 = 30s
 }
 
-// --- analyzeMP4Fallback: unknown box type (skipped) ---
-
 func TestAnalyzeMP4Fallback_UnknownBoxTypeSkipped(t *testing.T) {
 	tmpDir := t.TempDir()
 	path := filepath.Join(tmpDir, "unknown_box.mp4")
@@ -366,8 +356,6 @@ func TestAnalyzeMP4Fallback_UnknownBoxTypeSkipped(t *testing.T) {
 	assert.Equal(t, "mp4", info.Container)
 }
 
-// --- parseStsdVideo: entry data too short for codec ---
-
 func TestParseStsdVideo_EntryTooShortForCodec(t *testing.T) {
 	data := make([]byte, 10)                 // Too short for offset+8
 	binary.BigEndian.PutUint32(data[4:8], 1) // entry count
@@ -377,8 +365,6 @@ func TestParseStsdVideo_EntryTooShortForCodec(t *testing.T) {
 	assert.Equal(t, uint16(0), h)
 }
 
-// --- parseStsdAudio: entry data too short for codec ---
-
 func TestParseStsdAudio_EntryTooShortForCodec(t *testing.T) {
 	data := make([]byte, 10)                 // Too short for offset+8
 	binary.BigEndian.PutUint32(data[4:8], 1) // entry count
@@ -387,8 +373,6 @@ func TestParseStsdAudio_EntryTooShortForCodec(t *testing.T) {
 	assert.Equal(t, uint16(0), ch)
 	assert.Equal(t, uint16(0), sr)
 }
-
-// --- parseStsdAudio: entry data too short for channels ---
 
 func TestParseStsdAudio_TooShortForChannels(t *testing.T) {
 	data := make([]byte, 20)                 // Has entry count + some data but not enough for channels
@@ -401,8 +385,6 @@ func TestParseStsdAudio_TooShortForChannels(t *testing.T) {
 	assert.Equal(t, uint16(0), ch)
 	assert.Equal(t, uint16(0), sr)
 }
-
-// --- analyzeMP4Fallback: trak with mdia but no minf ---
 
 func TestAnalyzeMP4Fallback_TrakWithoutMinf(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -458,8 +440,6 @@ func TestAnalyzeMP4Fallback_TrakWithoutMinf(t *testing.T) {
 	}
 }
 
-// --- analyzeMP4Fallback: trak with minf but no stbl ---
-
 func TestAnalyzeMP4Fallback_TrakWithoutStbl(t *testing.T) {
 	tmpDir := t.TempDir()
 	path := filepath.Join(tmpDir, "no_stbl.mp4")
@@ -513,8 +493,6 @@ func TestAnalyzeMP4Fallback_TrakWithoutStbl(t *testing.T) {
 	}
 }
 
-// --- analyzeMP4Fallback: framerate from stts ---
-
 func TestAnalyzeMP4Fallback_FramerateFromStts(t *testing.T) {
 	tmpDir := t.TempDir()
 	path := filepath.Join(tmpDir, "framerate.mp4")
@@ -555,8 +533,6 @@ func TestAnalyzeMP4Fallback_FramerateFromStts(t *testing.T) {
 	assert.Equal(t, "mp4", info.Container)
 	assert.Greater(t, info.FrameRate, 0.0)
 }
-
-// --- analyzeMP4Fallback: video with no stts (framerate stays 0) ---
 
 func TestAnalyzeMP4Fallback_NoStts(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -617,8 +593,6 @@ func TestAnalyzeMP4Fallback_NoStts(t *testing.T) {
 	assert.Equal(t, 0.0, info.FrameRate) // No stts → no framerate
 }
 
-// --- mapMP4VideoCodec uncovered mappings ---
-
 func TestMapMP4VideoCodec_Uncovered(t *testing.T) {
 	assert.Equal(t, "h264", mapMP4VideoCodec("avc1"))
 	assert.Equal(t, "h264", mapMP4VideoCodec("avc3"))
@@ -631,8 +605,6 @@ func TestMapMP4VideoCodec_Uncovered(t *testing.T) {
 	assert.Equal(t, "custom", mapMP4VideoCodec("custom"))
 }
 
-// --- mapMP4AudioCodec uncovered mappings ---
-
 func TestMapMP4AudioCodec_Uncovered(t *testing.T) {
 	assert.Equal(t, "aac", mapMP4AudioCodec("mp4a"))
 	assert.Equal(t, "mp3", mapMP4AudioCodec(".mp3"))
@@ -644,8 +616,6 @@ func TestMapMP4AudioCodec_Uncovered(t *testing.T) {
 	assert.Equal(t, "custom", mapMP4AudioCodec("custom"))
 }
 
-// --- findBox: size < 8 returns nil ---
-
 func TestFindBox_SmallerThan8(t *testing.T) {
 	data := make([]byte, 7)
 	binary.BigEndian.PutUint32(data[0:4], 4) // size < 8
@@ -653,8 +623,6 @@ func TestFindBox_SmallerThan8(t *testing.T) {
 	result := findBox(data, "abc")
 	assert.Nil(t, result)
 }
-
-// --- findBox: size exceeds data length ---
 
 func TestFindBox_SizeExceedsData(t *testing.T) {
 	data := make([]byte, 12)
@@ -664,23 +632,17 @@ func TestFindBox_SizeExceedsData(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// --- findBoxes: truncated box breaks early ---
-
 func TestFindBoxes_TruncatedBreaksEarly(t *testing.T) {
 	data := make([]byte, 7) // Too short for a valid box
 	results := findBoxes(data, "moov")
 	assert.Empty(t, results)
 }
 
-// --- parseStts: empty data ---
-
 func TestParseStts_VeryShortData(t *testing.T) {
 	totalSamples, totalDelta := parseStts([]byte{0x00})
 	assert.Equal(t, uint32(0), totalSamples)
 	assert.Equal(t, uint64(0), totalDelta)
 }
-
-// --- Helper: build video trak with specific stts ---
 
 func buildFallbackTrakWithStts(t *testing.T, handler string, timescale uint32, duration uint64, w, h uint16, vcodec string, sampleCount uint32, sampleDelta uint32) []byte {
 	t.Helper()

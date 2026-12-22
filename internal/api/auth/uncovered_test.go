@@ -16,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- credentialPathForConfig / sessionPathForConfig uncovered ---
-
 func TestCredentialPathForConfig_Uncovered(t *testing.T) {
 	result := credentialPathForConfig("/home/user/.config/javinizer/config.yaml")
 	assert.Equal(t, "/home/user/.config/javinizer/auth.credentials.json", result)
@@ -27,8 +25,6 @@ func TestSessionPathForConfig_Uncovered(t *testing.T) {
 	result := sessionPathForConfig("/home/user/.config/javinizer/config.yaml")
 	assert.Equal(t, "/home/user/.config/javinizer/auth.sessions.json", result)
 }
-
-// --- loadCredentialsFromDisk uncovered error paths ---
 
 func TestLoadCredentialsFromDisk_Uncovered_StatError(t *testing.T) {
 	t.Parallel()
@@ -194,8 +190,6 @@ func TestLoadCredentialsFromDisk_Uncovered_EmptyHashAfterDecode(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid hash")
 }
 
-// --- loadSessionsFromDisk uncovered paths ---
-
 func TestLoadSessionsFromDisk_Uncovered_NoCredentials(t *testing.T) {
 	t.Parallel()
 
@@ -232,7 +226,6 @@ func TestLoadSessionsFromDisk_Uncovered_ExpiredSession(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, manager.Setup("admin", "password123"))
 
-	// Create session file with expired session
 	sessionPath := sessionPathForConfig(configFile)
 	sessionData := sessionFile{
 		Version: 1,
@@ -348,8 +341,6 @@ func TestLoadSessionsFromDisk_Uncovered_MalformedSessionFile(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "Malformed session file should be removed")
 }
 
-// --- AuthManager type methods uncovered ---
-
 func TestAuthManager_SessionTTL_Uncovered(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	manager, err := NewAuthManager(configFile, 2*time.Hour)
@@ -399,8 +390,6 @@ func TestAuthManager_SetDisableRateLimit_Uncovered(t *testing.T) {
 	assert.False(t, disabled)
 }
 
-// --- AuthManager.SetApiTokenRepo uncovered ---
-
 func TestAuthManager_SetApiTokenRepo_Uncovered(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	manager, err := NewAuthManager(configFile, time.Hour)
@@ -409,8 +398,6 @@ func TestAuthManager_SetApiTokenRepo_Uncovered(t *testing.T) {
 	// Setting nil repo should not panic
 	manager.SetApiTokenRepo(nil)
 }
-
-// --- AuthManager.Logout uncovered ---
 
 func TestAuthManager_Logout_Uncovered_EmptySessionID(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -433,8 +420,6 @@ func TestAuthManager_Logout_Uncovered_NonexistentSession(t *testing.T) {
 		manager.Logout("nonexistent-session-id")
 	})
 }
-
-// --- AuthManager.AuthenticateSession uncovered ---
 
 func TestAuthManager_AuthenticateSession_Uncovered_EmptySessionID(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -473,8 +458,6 @@ func TestAuthManager_AuthenticateSession_Uncovered_WrongUsername(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidSession)
 }
 
-// --- AuthManager.Login uncovered ---
-
 func TestAuthManager_Login_Uncovered_NotInitialized(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	manager, err := NewAuthManager(configFile, time.Hour)
@@ -483,8 +466,6 @@ func TestAuthManager_Login_Uncovered_NotInitialized(t *testing.T) {
 	_, err = manager.Login("admin", "password123", false)
 	assert.ErrorIs(t, err, ErrAuthNotInitialized)
 }
-
-// --- loadCredentialsFromDisk: file not exist returns nil ---
 
 func TestLoadCredentialsFromDisk_Uncovered_FileNotExist(t *testing.T) {
 	t.Parallel()
@@ -517,8 +498,6 @@ func TestWriteCredentialsToDisk_Uncovered_RoundTrip(t *testing.T) {
 	assert.Equal(t, "testuser", username)
 }
 
-// --- credentialFile.CreatedAt ---
-
 func TestCredentialFile_CreatedAt_Uncovered(t *testing.T) {
 	t.Parallel()
 
@@ -535,8 +514,6 @@ func TestCredentialFile_CreatedAt_Uncovered(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &payload))
 	assert.NotEmpty(t, payload.CreatedAt, "CreatedAt should be populated")
 }
-
-// --- loadCredentialsFromDisk: permission repair on load ---
 
 func TestLoadCredentialsFromDisk_Uncovered_PermissionRepair(t *testing.T) {
 	t.Parallel()
@@ -561,8 +538,6 @@ func TestLoadCredentialsFromDisk_Uncovered_PermissionRepair(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
 
-// --- ValidateToken uncovered ---
-
 func TestAuthManager_ValidateToken_Uncovered_NoRepo(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	manager, err := NewAuthManager(configFile, time.Hour)
@@ -572,8 +547,6 @@ func TestAuthManager_ValidateToken_Uncovered_NoRepo(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "api token repository not configured")
 }
-
-// --- UpdateTokenLastUsed uncovered ---
 
 func TestAuthManager_UpdateTokenLastUsed_Uncovered_NoRepo(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -585,8 +558,6 @@ func TestAuthManager_UpdateTokenLastUsed_Uncovered_NoRepo(t *testing.T) {
 	assert.Contains(t, err.Error(), "api token repository not configured")
 }
 
-// --- writePersistentSessionsLocked: sort order ---
-
 func TestWritePersistentSessionsLocked_Uncovered_SortedOutput(t *testing.T) {
 	t.Parallel()
 
@@ -595,7 +566,6 @@ func TestWritePersistentSessionsLocked_Uncovered_SortedOutput(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, manager.Setup("admin", "password123"))
 
-	// Create multiple sessions
 	_, err = manager.Login("admin", "password123", true)
 	require.NoError(t, err)
 	_, err = manager.Login("admin", "password123", true)
@@ -609,13 +579,10 @@ func TestWritePersistentSessionsLocked_Uncovered_SortedOutput(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &payload))
 	assert.Equal(t, 2, len(payload.Sessions))
 
-	// Verify sessions are sorted by ID
 	if len(payload.Sessions) == 2 {
 		assert.True(t, payload.Sessions[0].ID <= payload.Sessions[1].ID, "Sessions should be sorted by ID")
 	}
 }
-
-// --- isUnsupportedPermissionMutation uncovered ---
 
 func TestIsUnsupportedPermissionMutation_Uncovered_NilError(t *testing.T) {
 	assert.False(t, isUnsupportedPermissionMutation(nil))
@@ -635,14 +602,12 @@ func TestLoadCredentialsFromDisk_Uncovered_ValidRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, manager.Setup("testadmin", "testpassword123"))
 
-	// Verify credentials are loaded correctly
 	assert.True(t, manager.IsInitialized())
 
 	username, ok := manager.Username()
 	assert.True(t, ok)
 	assert.Equal(t, "testadmin", username)
 
-	// Create a new manager and verify it loads from disk
 	manager2, err := NewAuthManager(configFile, time.Hour)
 	require.NoError(t, err)
 	assert.True(t, manager2.IsInitialized())
@@ -651,8 +616,6 @@ func TestLoadCredentialsFromDisk_Uncovered_ValidRoundTrip(t *testing.T) {
 	assert.True(t, ok2)
 	assert.Equal(t, "testadmin", username2)
 }
-
-// --- loadCredentialsFromDisk uncovered: JSON parse error ---
 
 func TestLoadCredentialsFromDisk_Uncovered_InvalidJSON(t *testing.T) {
 	t.Parallel()
@@ -667,8 +630,6 @@ func TestLoadCredentialsFromDisk_Uncovered_InvalidJSON(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to parse")
 }
 
-// --- writeCredentialsToDisk uncovered: nil credentials ---
-
 func TestWriteCredentialsToDisk_Uncovered_NilCredentials(t *testing.T) {
 	t.Parallel()
 
@@ -681,8 +642,6 @@ func TestWriteCredentialsToDisk_Uncovered_NilCredentials(t *testing.T) {
 	assert.Contains(t, err.Error(), "credentials are required")
 }
 
-// --- Login uncovered: rate limiting ---
-
 func TestAuthManager_Login_Uncovered_RateLimiting(t *testing.T) {
 	t.Parallel()
 
@@ -691,7 +650,6 @@ func TestAuthManager_Login_Uncovered_RateLimiting(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, manager.Setup("admin", "password123"))
 
-	// Make multiple failed login attempts
 	for i := 0; i < maxFailedLoginAttempts; i++ {
 		_, err = manager.Login("admin", "wrongpassword", false)
 		assert.ErrorIs(t, err, ErrInvalidCredentials)
@@ -701,8 +659,6 @@ func TestAuthManager_Login_Uncovered_RateLimiting(t *testing.T) {
 	_, err = manager.Login("admin", "password123", false)
 	assert.ErrorIs(t, err, ErrLoginRateLimited)
 }
-
-// --- Login uncovered: weak password ---
 
 func TestAuthManager_Login_Uncovered_WeakPassword(t *testing.T) {
 	t.Parallel()
@@ -716,8 +672,6 @@ func TestAuthManager_Login_Uncovered_WeakPassword(t *testing.T) {
 	assert.ErrorIs(t, err, ErrWeakPassword)
 }
 
-// --- Login uncovered: empty username ---
-
 func TestAuthManager_Login_Uncovered_EmptyUsername(t *testing.T) {
 	t.Parallel()
 
@@ -730,8 +684,6 @@ func TestAuthManager_Login_Uncovered_EmptyUsername(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidUsername)
 }
 
-// --- Login uncovered: already initialized ---
-
 func TestAuthManager_Login_Uncovered_AlreadyInitialized(t *testing.T) {
 	t.Parallel()
 
@@ -740,12 +692,9 @@ func TestAuthManager_Login_Uncovered_AlreadyInitialized(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, manager.Setup("admin", "password123"))
 
-	// Second setup should fail
 	err = manager.Setup("admin2", "password456")
 	require.ErrorIs(t, err, ErrAuthAlreadySet)
 }
-
-// --- AuthenticateSession uncovered: expired session ---
 
 func TestAuthManager_AuthenticateSession_Uncovered_ExpiredSession(t *testing.T) {
 	t.Parallel()
@@ -770,8 +719,6 @@ func TestAuthManager_AuthenticateSession_Uncovered_ExpiredSession(t *testing.T) 
 	assert.ErrorIs(t, err, ErrInvalidSession)
 }
 
-// --- Login uncovered: successful login with remember me ---
-
 func TestAuthManager_Login_Uncovered_SuccessWithRememberMe(t *testing.T) {
 	t.Parallel()
 
@@ -790,8 +737,6 @@ func TestAuthManager_Login_Uncovered_SuccessWithRememberMe(t *testing.T) {
 	require.NoError(t, err, "Session file should exist after remember-me login")
 }
 
-// --- Login uncovered: wrong credentials ---
-
 func TestAuthManager_Login_Uncovered_WrongCredentials(t *testing.T) {
 	t.Parallel()
 
@@ -807,8 +752,6 @@ func TestAuthManager_Login_Uncovered_WrongCredentials(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidCredentials)
 }
 
-// --- loadSessionsFromDisk uncovered: valid session loaded ---
-
 func TestLoadSessionsFromDisk_Uncovered_ValidSessionLoaded(t *testing.T) {
 	t.Parallel()
 
@@ -821,7 +764,6 @@ func TestLoadSessionsFromDisk_Uncovered_ValidSessionLoaded(t *testing.T) {
 	sessionID, err := manager.Login("admin", "password123", true)
 	require.NoError(t, err)
 
-	// Create a new manager that should load the session
 	manager2, err := NewAuthManager(configFile, time.Hour)
 	require.NoError(t, err)
 
@@ -830,8 +772,6 @@ func TestLoadSessionsFromDisk_Uncovered_ValidSessionLoaded(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "admin", username)
 }
-
-// --- loadSessionsFromDisk uncovered: permission repair ---
 
 func TestLoadSessionsFromDisk_Uncovered_PermissionRepair(t *testing.T) {
 	t.Parallel()
@@ -850,7 +790,6 @@ func TestLoadSessionsFromDisk_Uncovered_PermissionRepair(t *testing.T) {
 	require.NoError(t, err)
 
 	sessionPath := sessionPathForConfig(configFile)
-	// Make the session file world-readable
 	require.NoError(t, os.Chmod(sessionPath, 0o644))
 
 	// Create a new manager — it should fix permissions
@@ -861,8 +800,6 @@ func TestLoadSessionsFromDisk_Uncovered_PermissionRepair(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
-
-// --- writePersistentSessionsLocked uncovered: no persistent sessions ---
 
 func TestWritePersistentSessionsLocked_Uncovered_NoPersistentSessions(t *testing.T) {
 	t.Parallel()
@@ -889,8 +826,6 @@ func TestWritePersistentSessionsLocked_Uncovered_NoPersistentSessions(t *testing
 	_ = sessionID
 }
 
-// --- Logout uncovered: persistent session removes from disk ---
-
 func TestAuthManager_Logout_Uncovered_PersistentSessionRemoved(t *testing.T) {
 	t.Parallel()
 
@@ -910,12 +845,9 @@ func TestAuthManager_Logout_Uncovered_PersistentSessionRemoved(t *testing.T) {
 	// Logout should remove the session
 	manager.Logout(sessionID)
 
-	// Verify session is gone
 	_, err = manager.AuthenticateSession(sessionID)
 	assert.ErrorIs(t, err, ErrInvalidSession)
 }
-
-// --- AuthManager enforceSessionLimitLocked uncovered ---
 
 func TestAuthManager_EnforceSessionLimit_Uncovered(t *testing.T) {
 	t.Parallel()
@@ -932,7 +864,6 @@ func TestAuthManager_EnforceSessionLimit_Uncovered(t *testing.T) {
 		return now
 	}
 
-	// Create maxActiveSessions + 1 sessions
 	sessions := make([]string, 0, maxActiveSessions+1)
 	for i := 0; i < maxActiveSessions+1; i++ {
 		sessionID, err := manager.Login("admin", "password123", false)

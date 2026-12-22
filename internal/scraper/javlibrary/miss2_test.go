@@ -17,8 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- CanHandleURL ---
-
 func TestMiss2_CanHandleURL(t *testing.T) {
 	s := newJLHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	assert.True(t, s.CanHandleURL("http://www.javlibrary.com/en/?v=123"))
@@ -26,8 +24,6 @@ func TestMiss2_CanHandleURL(t *testing.T) {
 	assert.False(t, s.CanHandleURL("https://example.com/test"))
 	assert.False(t, s.CanHandleURL("://bad-url"))
 }
-
-// --- ExtractIDFromURL: keyword query ---
 
 func TestMiss2_ExtractIDFromURL_Keyword(t *testing.T) {
 	s := newJLHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
@@ -45,15 +41,11 @@ func TestMiss2_ExtractIDFromURL_PathBased(t *testing.T) {
 	assert.NotEmpty(t, id)
 }
 
-// --- ExtractIDFromURL: failed ---
-
 func TestMiss2_ExtractIDFromURL_Failed(t *testing.T) {
 	s := newJLHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	_, err := s.ExtractIDFromURL("http://www.javlibrary.com/en/")
 	require.Error(t, err)
 }
-
-// --- ResolveDownloadProxyForHost ---
 
 func TestMiss2_ResolveDownloadProxyForHost(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
@@ -72,16 +64,12 @@ func TestMiss2_ResolveDownloadProxyForHost(t *testing.T) {
 	_ = sp
 }
 
-// --- ScrapeURL: unhandled URL ---
-
 func TestMiss2_ScrapeURL_UnhandledURL(t *testing.T) {
 	s := newJLHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	_, err := s.ScrapeURL(context.Background(), "https://example.com/test")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not handled")
 }
-
-// --- ScrapeURL: page without video_info ---
 
 func TestMiss2_ScrapeURL_NoVideoInfo(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -95,16 +83,12 @@ func TestMiss2_ScrapeURL_NoVideoInfo(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- Search: disabled scraper ---
-
 func TestMiss2_Search_Disabled(t *testing.T) {
 	s := newJLHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), false)
 	_, err := s.Search(context.Background(), "ABC-123")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "disabled")
 }
-
-// --- Search: cancelled context ---
 
 func TestMiss2_Search_CancelledContext(t *testing.T) {
 	s := newJLHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
@@ -114,8 +98,6 @@ func TestMiss2_Search_CancelledContext(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- fetchPageCtx: cancelled context ---
-
 func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s := newJLHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -123,8 +105,6 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	_, err := s.fetchPageCtx(ctx, "http://www.javlibrary.com/en/?v=12345")
 	require.Error(t, err)
 }
-
-// --- fetchPageCtx: network error ---
 
 func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	client := resty.New()
@@ -147,8 +127,6 @@ func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- extractDescription: meta description ---
-
 func TestMiss2_ExtractDescription_MetaDesc(t *testing.T) {
 	s := &scraper{}
 	html := `<meta name="description" content="A great movie description">`
@@ -156,14 +134,10 @@ func TestMiss2_ExtractDescription_MetaDesc(t *testing.T) {
 	assert.Equal(t, "A great movie description", desc)
 }
 
-// --- extractDescription: no description ---
-
 func TestMiss2_ExtractDescription_None(t *testing.T) {
 	s := &scraper{}
 	assert.Equal(t, "", s.extractDescription("<html><body>nothing</body></html>"))
 }
-
-// --- extractSeries ---
 
 func TestMiss2_ExtractSeries(t *testing.T) {
 	s := &scraper{}
@@ -171,8 +145,6 @@ func TestMiss2_ExtractSeries(t *testing.T) {
 	assert.Equal(t, "Test Series", s.extractSeries(mustParseDoc(t, html)))
 	assert.Equal(t, "", s.extractSeries(mustParseDoc(t, "<html></html>")))
 }
-
-// --- extractRating: num span ---
 
 func TestMiss2_ExtractRating_NumSpan(t *testing.T) {
 	s := &scraper{}
@@ -182,8 +154,6 @@ func TestMiss2_ExtractRating_NumSpan(t *testing.T) {
 	assert.InDelta(t, 4.5, rating.Score, 0.01)
 }
 
-// --- extractRating: fallback pattern ---
-
 func TestMiss2_ExtractRating_Fallback(t *testing.T) {
 	s := &scraper{}
 	html := `<div id="video_rating"><span class="num">4.0</span> / 5.0</div>`
@@ -192,14 +162,10 @@ func TestMiss2_ExtractRating_Fallback(t *testing.T) {
 	assert.InDelta(t, 4.0, rating.Score, 0.01)
 }
 
-// --- extractRating: no rating ---
-
 func TestMiss2_ExtractRating_None(t *testing.T) {
 	s := &scraper{}
 	assert.Nil(t, s.extractRating("<html>no rating</html>", mustParseDoc(t, "<html>no rating</html>")))
 }
-
-// --- extractTrailerURL: sample mp4 ---
 
 func TestMiss2_ExtractTrailerURL(t *testing.T) {
 	s := &scraper{}
@@ -209,15 +175,11 @@ func TestMiss2_ExtractTrailerURL(t *testing.T) {
 	_ = result
 }
 
-// --- extractMovieURLFromHTML: no match ---
-
 func TestMiss2_ExtractMovieURLFromHTML_NoMatch(t *testing.T) {
 	s := &scraper{}
 	html := `<html><body><p>No results</p></body></html>`
 	assert.Equal(t, "", s.extractMovieURLFromHTML(html, "ABC-123"))
 }
-
-// --- extractScreenshotURLs: filters pl.jpg and ps.jpg ---
 
 func TestMiss2_ExtractScreenshotURLs_Filters(t *testing.T) {
 	s := &scraper{}
@@ -230,14 +192,10 @@ func TestMiss2_ExtractScreenshotURLs_Filters(t *testing.T) {
 	}
 }
 
-// --- Close: nil flaresolverr ---
-
 func TestMiss2_Close_NilFlareSolverr(t *testing.T) {
 	s := &scraper{flaresolverr: nil}
 	assert.NoError(t, s.Close())
 }
-
-// --- Search: search results redirect to detail ---
 
 func TestMiss2_Search_SearchResultsPage(t *testing.T) {
 	searchHTML := `<html><body>
@@ -269,8 +227,6 @@ func TestMiss2_Search_SearchResultsPage(t *testing.T) {
 	assert.Equal(t, "javlibrary", result.Source)
 }
 
-// --- extractScreenshotURLs: filters various patterns ---
-
 func TestMiss2_ExtractScreenshotURLs_FiltersRedirect(t *testing.T) {
 	s := &scraper{}
 	html := `<a href="https://pics.dmm.co.jp/digital/amateur/test/redirect.php?url=something">redirect</a>`
@@ -279,8 +235,6 @@ func TestMiss2_ExtractScreenshotURLs_FiltersRedirect(t *testing.T) {
 		assert.NotContains(t, u, "redirect.php")
 	}
 }
-
-// --- extractScreenshotURLs: sample links ---
 
 func TestMiss2_ExtractScreenshotURLs_SampleLinks(t *testing.T) {
 	s := &scraper{}
@@ -291,16 +245,12 @@ func TestMiss2_ExtractScreenshotURLs_SampleLinks(t *testing.T) {
 	_ = urls
 }
 
-// --- extractTrailerURL: href mp4 ---
-
 func TestMiss2_ExtractTrailerURL_HrefMp4(t *testing.T) {
 	s := &scraper{}
 	html := `<a href="https://example.com/sample_video/sample.mp4">trailer</a>`
 	result := s.extractTrailerURL(html)
 	assert.Contains(t, result, "sample.mp4")
 }
-
-// --- extractTrailerURL: script JSON ---
 
 func TestMiss2_ExtractTrailerURL_ScriptJSON(t *testing.T) {
 	s := &scraper{}
@@ -310,14 +260,10 @@ func TestMiss2_ExtractTrailerURL_ScriptJSON(t *testing.T) {
 	_ = result
 }
 
-// --- extractTrailerURL: no match ---
-
 func TestMiss2_ExtractTrailerURL_NoMatch(t *testing.T) {
 	s := &scraper{}
 	assert.Equal(t, "", s.extractTrailerURL("<html>no trailer</html>"))
 }
-
-// --- extractMovieURLFromHTML: matching video thumb div ---
 
 func TestMiss2_ExtractMovieURLFromHTML_MatchingVideoThumb(t *testing.T) {
 	s := &scraper{}
@@ -328,8 +274,6 @@ func TestMiss2_ExtractMovieURLFromHTML_MatchingVideoThumb(t *testing.T) {
 	assert.Contains(t, result, "v=javliat76u")
 }
 
-// --- extractMovieURLFromHTML: legacy href format ---
-
 func TestMiss2_ExtractMovieURLFromHTML_LegacyHref(t *testing.T) {
 	s := &scraper{}
 	html := `<html><body>
@@ -339,8 +283,6 @@ func TestMiss2_ExtractMovieURLFromHTML_LegacyHref(t *testing.T) {
 	// May or may not find depending on matching
 	_ = result
 }
-
-// --- parseDetailPage: basic HTML parsing ---
 
 func TestMiss2_ParseDetailPage_BasicHTML(t *testing.T) {
 	html := `<html><body>
@@ -356,8 +298,6 @@ func TestMiss2_ParseDetailPage_BasicHTML(t *testing.T) {
 	assert.Equal(t, "javlibrary", result.Source)
 	assert.Equal(t, "ABC-123", result.ID)
 }
-
-// --- ScrapeURL: with video_info in response ---
 
 func TestMiss2_ScrapeURL_WithVideoInfo(t *testing.T) {
 	detailHTML := `<html><body>
@@ -379,16 +319,12 @@ func TestMiss2_ScrapeURL_WithVideoInfo(t *testing.T) {
 	assert.Equal(t, "javlibrary", result.Source)
 }
 
-// --- extractDescription: video_review with text class ---
-
 func TestMiss2_ExtractDescription_VideoReviewText(t *testing.T) {
 	s := &scraper{}
 	html := `<div id="video_review"><td class="text">This is a detailed review of the movie that has enough content to pass the length check</td></div>`
 	desc := s.extractDescription(html)
 	assert.Contains(t, desc, "detailed review")
 }
-
-// --- extractDescription: video_review fallback with long text ---
 
 func TestMiss2_ExtractDescription_VideoReviewFallback(t *testing.T) {
 	s := &scraper{}
@@ -399,8 +335,6 @@ func TestMiss2_ExtractDescription_VideoReviewFallback(t *testing.T) {
 	_ = desc
 }
 
-// --- extractDescription: video_review with star rating control filtered ---
-
 func TestMiss2_ExtractDescription_StarRatingFiltered(t *testing.T) {
 	s := &scraper{}
 	html := `<div id="video_review"><td class="text">star-rating-control short</td></div>`
@@ -408,15 +342,11 @@ func TestMiss2_ExtractDescription_StarRatingFiltered(t *testing.T) {
 	assert.Equal(t, "", desc) // Filtered out because of star-rating-control
 }
 
-// --- extractSeries: with Series: fallback ---
-
 func TestMiss2_ExtractSeries_NoFallbackBleed(t *testing.T) {
 	s := &scraper{}
 	html := `<div>Series:</div><div id="video_genres"><a href="/genre/1">GenreLink</a></div>`
 	assert.Equal(t, "", s.extractSeries(mustParseDoc(t, html)))
 }
-
-// --- extractRating: num span ---
 
 func TestMiss2_ExtractRating_NonNumericFallback(t *testing.T) {
 	s := &scraper{}
@@ -426,8 +356,6 @@ func TestMiss2_ExtractRating_NonNumericFallback(t *testing.T) {
 	// New implementation reads raw score from span.num — no normalization
 	assert.InDelta(t, 7.5, rating.Score, 0.01)
 }
-
-// --- Close: with flaresolverr (can't actually create one in test, but test nil path) ---
 
 func TestMiss2_Close_NilFlaresolverr_AlreadyCovered(t *testing.T) {
 	// Already tested above

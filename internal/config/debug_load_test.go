@@ -19,7 +19,6 @@ func TestDebugLoadFlow(t *testing.T) {
 	var node yaml.Node
 	yaml.Unmarshal(data, &node)
 
-	// Find scrapers node
 	for i := 0; i < len(node.Content[0].Content); i += 2 {
 		key := node.Content[0].Content[i].Value
 		if key == "scrapers" {
@@ -27,7 +26,6 @@ func TestDebugLoadFlow(t *testing.T) {
 			scrapersNode := node.Content[0].Content[i+1]
 			t.Logf("Scrapers node has %d content items", len(scrapersNode.Content))
 
-			// Count keys
 			keyCount := 0
 			for j := 0; j < len(scrapersNode.Content); j += 2 {
 				keyCount++
@@ -39,7 +37,6 @@ func TestDebugLoadFlow(t *testing.T) {
 		}
 	}
 
-	// Now load and check
 	cfg, err := Load(repoRoot)
 	if err != nil {
 		t.Fatalf("Load error: %v", err)

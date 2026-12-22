@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Helper: build mock detail page ---
 func buildCaribDetailHTML(movieID, title, description, releaseDate, runtime string, genres, actresses []string) string {
 	genreHTML := ""
 	for _, g := range genres {
@@ -61,10 +60,6 @@ func buildCaribDetailHTML(movieID, title, description, releaseDate, runtime stri
 </body>
 </html>`, title, movieID, movieID, movieID, title, description, specHTML, movieID)
 }
-
-// ============================================================
-// Search tests
-// ============================================================
 
 func TestMiss_Search_Disabled(t *testing.T) {
 	s := &scraper{
@@ -142,10 +137,6 @@ func TestMiss_Search_404Error(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, models.ScraperErrorKindNotFound, scraperErr.Kind)
 }
-
-// ============================================================
-// ScrapeURL tests
-// ============================================================
 
 func TestMiss_ScrapeURL_WrongHost(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -238,10 +229,6 @@ func TestMiss_ScrapeURL_CannotExtractID(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ============================================================
-// GetURL tests
-// ============================================================
-
 func TestMiss_GetURL_EmptyID(t *testing.T) {
 	s := newCaribHTTPTScraper(httptest.NewServer(nil), true)
 	_, err := s.GetURL(context.Background(), "")
@@ -269,10 +256,6 @@ func TestMiss_GetURL_InvalidID(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ============================================================
-// CanHandleURL tests
-// ============================================================
-
 func TestMiss_CanHandleURL(t *testing.T) {
 	s := newCaribHTTPTScraper(httptest.NewServer(nil), true)
 
@@ -293,10 +276,6 @@ func TestMiss_CanHandleURL(t *testing.T) {
 		})
 	}
 }
-
-// ============================================================
-// ExtractIDFromURL tests
-// ============================================================
 
 func TestMiss_ExtractIDFromURL(t *testing.T) {
 	s := newCaribHTTPTScraper(httptest.NewServer(nil), true)
@@ -325,10 +304,6 @@ func TestMiss_ExtractIDFromURL(t *testing.T) {
 	}
 }
 
-// ============================================================
-// ResolveSearchQuery tests
-// ============================================================
-
 func TestMiss_ResolveSearchQuery(t *testing.T) {
 	s := newCaribHTTPTScraper(httptest.NewServer(nil), true)
 
@@ -354,10 +329,6 @@ func TestMiss_ResolveSearchQuery(t *testing.T) {
 		})
 	}
 }
-
-// ============================================================
-// ResolveDownloadProxyForHost tests
-// ============================================================
 
 func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	dlProxy := &models.ProxyConfig{Enabled: true, Profile: "dl"}
@@ -393,10 +364,6 @@ func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	}
 }
 
-// ============================================================
-// IsEnabled / Name / Config / Close tests
-// ============================================================
-
 func TestMiss_IsEnabled(t *testing.T) {
 	s1 := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	assert.True(t, s1.IsEnabled())
@@ -424,10 +391,6 @@ func TestMiss_Close(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	assert.NoError(t, s.Close())
 }
-
-// ============================================================
-// parseDetailPage unit tests
-// ============================================================
 
 func TestMiss_ParseDetailPage_FullDetail(t *testing.T) {
 	html := buildCaribDetailHTML("012345-001", "Full Movie Title", "A tropical adventure", "2024/03/15", "PT1H30M", []string{"Amateur", "Creampie"}, []string{"田中ゆき"})
@@ -470,10 +433,6 @@ func TestMiss_ParseDetailPage_NoTitle(t *testing.T) {
 	// Falls back to ID as title
 	assert.NotEmpty(t, result.Title)
 }
-
-// ============================================================
-// Helper function unit tests
-// ============================================================
 
 func TestMiss_IsMovieDetailPage(t *testing.T) {
 	tests := []struct {

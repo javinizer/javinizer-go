@@ -17,8 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- parseDetailPage: full detail page with all metadata ---
-
 func TestMiss4_ParseDetailPage_FullMetadata(t *testing.T) {
 	html := `<!DOCTYPE html><html><body>
 	<h2 class="title is-4"><strong>ABP-420</strong> Test Movie Title</h2>
@@ -63,8 +61,6 @@ func TestMiss4_ParseDetailPage_FullMetadata(t *testing.T) {
 	assert.Len(t, result.Actresses, 2)
 }
 
-// --- parseDetailPage: with og:title fallback ---
-
 func TestMiss4_ParseDetailPage_OGTitleFallback(t *testing.T) {
 	html := `<!DOCTYPE html><html><head>
 		<meta property="og:title" content="ABP-421 OG Title"/>
@@ -87,8 +83,6 @@ func TestMiss4_ParseDetailPage_OGTitleFallback(t *testing.T) {
 	result := s.parseDetailPage(doc, "https://javdb.com/v/abc123", "ABP-421")
 	assert.Equal(t, "ABP-421", result.ID)
 }
-
-// --- parseDetailPage: male actor row should not merge into actresses ---
 
 func TestMiss4_ParseDetailPage_MaleActorRow(t *testing.T) {
 	html := `<!DOCTYPE html><html><body>
@@ -115,8 +109,6 @@ func TestMiss4_ParseDetailPage_MaleActorRow(t *testing.T) {
 	assert.Len(t, result.Actresses, 0)
 }
 
-// --- parseDetailPage: description extraction ---
-
 func TestMiss4_ParseDetailPage_Description(t *testing.T) {
 	html := `<!DOCTYPE html><html><body>
 	<h2 class="title is-4"><strong>ABP-423</strong> Test</h2>
@@ -139,8 +131,6 @@ func TestMiss4_ParseDetailPage_Description(t *testing.T) {
 	result := s.parseDetailPage(doc, "https://javdb.com/v/abc123", "ABP-423")
 	assert.Equal(t, "This is a test description", result.Description)
 }
-
-// --- ScrapeURL: successful scrape with detail page ---
 
 func TestMiss4_ScrapeURL_SuccessfulScrape(t *testing.T) {
 	detailHTML := `<!DOCTYPE html><html><body>
@@ -176,8 +166,6 @@ func TestMiss4_ScrapeURL_SuccessfulScrape(t *testing.T) {
 	assert.Equal(t, "ABP-420", result.ID)
 }
 
-// --- Search: JavDB video code direct URL path ---
-
 func TestMiss4_Search_VideoCodeDirectURL(t *testing.T) {
 	detailHTML := `<!DOCTYPE html><html><body>
 	<h2 class="title is-4"><strong>TEST-001</strong> Test Direct</h2>
@@ -211,80 +199,50 @@ func TestMiss4_Search_VideoCodeDirectURL(t *testing.T) {
 	_ = err
 }
 
-// --- hasDetailMetadata: nil result ---
-
-// --- hasDetailMetadata: empty result ---
-
 func TestMiss4_HasDetailMetadata_EmptyResult(t *testing.T) {
 	result := &models.ScraperResult{}
 	assert.False(t, hasDetailMetadata(result, ""))
 }
-
-// --- hasDetailMetadata: with cover URL ---
-
-// --- hasDetailMetadata: with runtime ---
-
-// --- hasDetailMetadata: with release date ---
-
-// --- hasDetailMetadata: with maker ---
 
 func TestMiss4_HasDetailMetadata_WithMaker(t *testing.T) {
 	result := &models.ScraperResult{Maker: "Test Maker"}
 	assert.True(t, hasDetailMetadata(result, ""))
 }
 
-// --- hasDetailMetadata: with director ---
-
 func TestMiss4_HasDetailMetadata_WithDirector(t *testing.T) {
 	result := &models.ScraperResult{Director: "Test Director"}
 	assert.True(t, hasDetailMetadata(result, ""))
 }
-
-// --- hasDetailMetadata: with label ---
 
 func TestMiss4_HasDetailMetadata_WithLabel(t *testing.T) {
 	result := &models.ScraperResult{Label: "Test Label"}
 	assert.True(t, hasDetailMetadata(result, ""))
 }
 
-// --- hasDetailMetadata: with series ---
-
 func TestMiss4_HasDetailMetadata_WithSeries(t *testing.T) {
 	result := &models.ScraperResult{Series: "Test Series"}
 	assert.True(t, hasDetailMetadata(result, ""))
 }
-
-// --- hasDetailMetadata: with actresses ---
 
 func TestMiss4_HasDetailMetadata_WithActresses(t *testing.T) {
 	result := &models.ScraperResult{Actresses: []models.ActressInfo{{JapaneseName: "Test"}}}
 	assert.True(t, hasDetailMetadata(result, ""))
 }
 
-// --- hasDetailMetadata: with genres ---
-
 func TestMiss4_HasDetailMetadata_WithGenres(t *testing.T) {
 	result := &models.ScraperResult{Genres: []string{"Genre1"}}
 	assert.True(t, hasDetailMetadata(result, ""))
 }
-
-// --- hasDetailMetadata: with screenshots ---
 
 func TestMiss4_HasDetailMetadata_WithScreenshots(t *testing.T) {
 	result := &models.ScraperResult{ScreenshotURL: []string{"https://example.com/ss.jpg"}}
 	assert.True(t, hasDetailMetadata(result, ""))
 }
 
-// --- hasDetailMetadata: with title but title matches ID ---
-
-// --- hasDetailMetadata: with title different from ID ---
-
 func TestMiss4_HasDetailMetadata_TitleDiffersFromID(t *testing.T) {
 	result := &models.ScraperResult{Title: "Real Movie Title"}
 	assert.True(t, hasDetailMetadata(result, "ABC-123"))
 }
-
-// --- isJavDBVideoCode: edge cases ---
 
 func TestMiss4_IsJavDBVideoCode(t *testing.T) {
 	assert.True(t, isJavDBVideoCode("abcde"))
@@ -295,8 +253,6 @@ func TestMiss4_IsJavDBVideoCode(t *testing.T) {
 	assert.False(t, isJavDBVideoCode("abc123-xyz"))     // has hyphen
 	assert.False(t, isJavDBVideoCode("abcdefghijk123")) // too long
 }
-
-// --- parseDetailPage: generic cast row as fallback ---
 
 func TestMiss4_ParseDetailPage_GenericCastFallback(t *testing.T) {
 	html := `<!DOCTYPE html><html><body>
@@ -322,8 +278,6 @@ func TestMiss4_ParseDetailPage_GenericCastFallback(t *testing.T) {
 	result := s.parseDetailPage(doc, "https://javdb.com/v/abc123", "ABP-425")
 	assert.Len(t, result.Actresses, 1)
 }
-
-// --- parseDetailPage: generic cast row when female already found ---
 
 func TestMiss4_ParseDetailPage_GenericCastAfterFemale(t *testing.T) {
 	html := `<!DOCTYPE html><html><body>

@@ -168,7 +168,6 @@ func TestScraper_GetURL(t *testing.T) {
 }
 
 func TestScraper_Search_Success(t *testing.T) {
-	// Create test server that simulates R18.dev API
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Check if this is a dvd_id lookup or full data request
 		if r.URL.Path == "/videos/vod/movies/detail/-/dvd_id=ipx535/json" {
@@ -190,7 +189,6 @@ func TestScraper_Search_Success(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Create scraper with test server URL
 	cfg := createTestSettings(true)
 	scraper := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
 
@@ -207,26 +205,21 @@ func TestScraper_Search_Success(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
-	// Verify basic fields
 	assert.Equal(t, "r18dev", result.Source)
 	assert.Equal(t, "https://r18.dev/test", result.SourceURL)
 	assert.Equal(t, "en", result.Language)
 	assert.Equal(t, "IPX-535", result.ID)
 	assert.Equal(t, "1ipx00535", result.ContentID)
 
-	// Verify English title is preferred
 	assert.Equal(t, "Ultimate Soapland Story Vol.95", result.Title)
 	assert.Equal(t, "極上泡姫物語 Vol.95", result.OriginalTitle)
 
-	// Verify English description is preferred
 	assert.Contains(t, result.Description, "blissful time")
 
-	// Verify date parsing
 	require.NotNil(t, result.ReleaseDate)
 	expectedDate := time.Date(2020, 8, 13, 0, 0, 0, 0, time.UTC)
 	assert.Equal(t, expectedDate, *result.ReleaseDate)
 
-	// Verify runtime
 	assert.Equal(t, 120, result.Runtime)
 
 	// Verify director (English preferred)
@@ -237,13 +230,11 @@ func TestScraper_Search_Success(t *testing.T) {
 	assert.Equal(t, "Tissue", result.Label)
 	assert.Equal(t, "Ultimate Soapland Story", result.Series)
 
-	// Verify genres
 	require.Len(t, result.Genres, 3)
 	assert.Contains(t, result.Genres, "Big Tits")
 	assert.Contains(t, result.Genres, "Soapland")
 	assert.Contains(t, result.Genres, "POV")
 
-	// Verify actresses
 	require.Len(t, result.Actresses, 1)
 	actress := result.Actresses[0]
 	assert.Equal(t, 12345, actress.DMMID)
@@ -258,12 +249,10 @@ func TestScraper_Search_Success(t *testing.T) {
 	assert.Equal(t, expectedCoverURL, result.PosterURL)
 	assert.Equal(t, expectedCoverURL, result.CoverURL)
 
-	// Verify screenshots
 	require.Len(t, result.ScreenshotURL, 2)
 	assert.Contains(t, result.ScreenshotURL[0], "ipx00535jp-1.jpg")
 	assert.Contains(t, result.ScreenshotURL[1], "ipx00535jp-2.jpg")
 
-	// Verify trailer
 	assert.Contains(t, result.TrailerURL, "ipx00535_mhb_w.mp4")
 }
 
@@ -287,13 +276,10 @@ func TestScraper_Search_LegacyFormat(t *testing.T) {
 	assert.Equal(t, "Absolutely Beautiful Women", result.Label)
 	assert.Equal(t, "Legacy Series", result.Series)
 
-	// Verify it uses nested images structure
 	assert.Contains(t, result.CoverURL, "118abw00001pl2.jpg")
 
-	// Verify it uses nested sample structure
 	assert.Contains(t, result.TrailerURL, "118abw00001_mhb_w.mp4")
 
-	// Verify actress without image_url
 	require.Len(t, result.Actresses, 1)
 	actress := result.Actresses[0]
 	assert.Equal(t, "Hanako", actress.FirstName)
@@ -1529,7 +1515,6 @@ func TestParseResponse_EmptyFields(t *testing.T) {
 	assert.Equal(t, "Minimal Test", result.Title)
 	assert.Equal(t, 90, result.Runtime)
 
-	// Verify optional fields are empty but not causing errors
 	assert.Empty(t, result.Director)
 	assert.Empty(t, result.Maker)
 	assert.Empty(t, result.Label)
@@ -1930,23 +1915,18 @@ func TestScraper_Search_ROYD191(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
-	// Verify basic fields
 	assert.Equal(t, "ROYD-191", result.ID)
 	assert.Equal(t, "royd191", result.ContentID)
 
 	// Verify maker is parsed from maker_name_ja when maker_name_en is null
 	assert.Equal(t, "ROYAL", result.Maker, "Maker should be parsed from maker_name_ja when maker_name_en is null")
 
-	// Verify label is parsed correctly
 	assert.Equal(t, "HHH Group", result.Label)
 
-	// Verify series is parsed correctly
 	assert.NotEmpty(t, result.Series)
 
-	// Verify genres/categories are parsed
 	assert.NotEmpty(t, result.Genres, "Categories should be parsed from name_en/name_ja fields")
 
-	// Verify director is parsed from directors array
 	assert.Equal(t, "Kawajiri", result.Director, "Director should be parsed from directors array")
 }
 
@@ -1966,7 +1946,6 @@ func TestScraper_Search_ROYD191_Japanese(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
-	// Verify Japanese values are used
 	assert.Equal(t, "ja", result.Language)
 	assert.Contains(t, result.Title, "兄嫁", "Title should be in Japanese")
 	assert.Equal(t, "ROYAL", result.Maker, "Maker should use maker_name_ja")
@@ -1993,7 +1972,6 @@ func TestScraper_TranslationsPopulated(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
-	// Verify translations are populated
 	assert.NotEmpty(t, result.Translations, "Translations should be populated")
 
 	// Should have both English and Japanese translations
@@ -2010,13 +1988,11 @@ func TestScraper_TranslationsPopulated(t *testing.T) {
 		}
 	}
 
-	// Verify English translation exists and has correct data
 	require.NotNil(t, enTranslation, "English translation should exist")
 	assert.Equal(t, "en", enTranslation.Language)
 	assert.NotEmpty(t, enTranslation.Title, "English title should be populated")
 	assert.Equal(t, "r18dev", enTranslation.SourceName)
 
-	// Verify Japanese translation exists and has correct data
 	require.NotNil(t, jaTranslation, "Japanese translation should exist")
 	assert.Equal(t, "ja", jaTranslation.Language)
 	assert.Contains(t, jaTranslation.Title, "兄嫁", "Japanese title should contain Japanese characters")

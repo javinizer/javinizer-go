@@ -232,8 +232,6 @@ func TestStartApplyGoneBarrierAndMarkerArms(t *testing.T) {
 	})
 }
 
-// --- withFileRecovery panic path under edit lock ---
-
 type panicOutcome struct{ msg string }
 
 func (o *panicOutcome) setPanic(msg string) { o.msg = msg }

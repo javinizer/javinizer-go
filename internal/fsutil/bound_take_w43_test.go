@@ -597,8 +597,6 @@ func vacNameOf(t *testing.T, fs afero.Fs, dir string) string {
 	return dir + "/" + names[0]
 }
 
-// --- wedge doubles ---------------------------------------------------------
-
 func newW43PlantAfterVacReleaseFs(base afero.Fs, plant []byte) *hookFS {
 	var done bool
 	return &hookFS{

@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- FindFileForMovieID: PartNumber sorting (lines 659, 662, 670) ---
-
 func TestBatchJob_FindFileForMovieID_PartNumberSorting_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file_cd1.mp4", "file_cd2.mp4", "file_cd3.mp4"}, &JobConfig{
 		BatchJobDeps: BatchJobDeps{
@@ -22,7 +20,6 @@ func TestBatchJob_FindFileForMovieID_PartNumberSorting_Partial2(t *testing.T) {
 		},
 	})
 
-	// Set results with different part numbers
 	job.SetResultDirect("file_cd1.mp4", &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "file_cd1.mp4", MovieID: "SORT-001", PartNumber: 1, PartSuffix: "cd1"},
 		Status:        models.JobStatusCompleted,
@@ -100,8 +97,6 @@ func TestBatchJob_FindFileForMovieID_SuffixOrderDifference_Partial2(t *testing.T
 	assert.Contains(t, []string{"file_a.mp4", "file_b.mp4"}, result.FilePath)
 }
 
-// --- FindMovieResultForMovieID: nil result (line 722) ---
-
 func TestBatchJob_FindMovieResultForMovieID_NilResult_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
 		BatchJobDeps: BatchJobDeps{
@@ -120,8 +115,6 @@ func TestBatchJob_FindMovieResultForMovieID_NilResult_Partial2(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no movie result found")
 }
-
-// --- findFileForRescrape: result with nil Movie, FileMatchInfo.MovieID used (line 778) ---
 
 func TestBatchJob_FindFileForRescrape_NilMovieUsesFileMatchInfoMovieID_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
@@ -143,8 +136,6 @@ func TestBatchJob_FindFileForRescrape_NilMovieUsesFileMatchInfoMovieID_Partial2(
 	assert.Equal(t, "file1.mp4", result.FilePath)
 	assert.Equal(t, "FMI-001", result.OldMovieID)
 }
-
-// --- StartScrape: FileMatchInfo set (line 928) ---
 
 func TestBatchJob_StartScrape_FileMatchInfoSet_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
@@ -193,8 +184,6 @@ func TestBatchJob_StartScrape_BatchCfgOverride_Partial2(t *testing.T) {
 	_ = job.Controller().Wait()
 }
 
-// --- StartApply: OperationModeOverride (line 979) ---
-
 func TestBatchJob_StartApply_OperationModeOverride_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
 		BatchJobDeps: BatchJobDeps{
@@ -203,7 +192,6 @@ func TestBatchJob_StartApply_OperationModeOverride_Partial2(t *testing.T) {
 		},
 	})
 
-	// Set up a completed scrape result
 	job.SetResultDirect("file1.mp4", &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "APPLY-001"},
 		Status:        models.JobStatusCompleted,
@@ -225,8 +213,6 @@ func TestBatchJob_StartApply_OperationModeOverride_Partial2(t *testing.T) {
 
 	_ = job.Controller().Wait()
 }
-
-// --- StartApply: empty OperationModeOverride does not override (line 979) ---
 
 func TestBatchJob_StartApply_EmptyOperationModeOverride_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
@@ -256,8 +242,6 @@ func TestBatchJob_StartApply_EmptyOperationModeOverride_Partial2(t *testing.T) {
 
 	_ = job.Controller().Wait()
 }
-
-// --- StartApply: Update flag set (line 979+) ---
 
 func TestBatchJob_StartApply_UpdateFlag_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
@@ -290,8 +274,6 @@ func TestBatchJob_StartApply_UpdateFlag_Partial2(t *testing.T) {
 	_ = job.Controller().Wait()
 }
 
-// --- Run: no completed results (line 1061) ---
-
 func TestBatchJob_Run_NoCompletedResults_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
 		BatchJobDeps: BatchJobDeps{
@@ -314,8 +296,6 @@ func TestBatchJob_Run_NoCompletedResults_Partial2(t *testing.T) {
 	assert.NoError(t, err) // Should return nil when no completed results
 }
 
-// --- Run: has completed results, NFO enabled (line 1083) ---
-
 func TestBatchJob_Run_HasCompletedNFOEnabled_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
 		BatchJobDeps: BatchJobDeps{
@@ -331,8 +311,6 @@ func TestBatchJob_Run_HasCompletedNFOEnabled_Partial2(t *testing.T) {
 	// Run will try to scrape and apply; with stub workflow it may succeed or fail
 	_ = err
 }
-
-// --- FindFileForMovieID: single verified file (no sorting needed) ---
 
 func TestBatchJob_FindFileForMovieID_SingleFile_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
@@ -354,8 +332,6 @@ func TestBatchJob_FindFileForMovieID_SingleFile_Partial2(t *testing.T) {
 	assert.Equal(t, "SINGLE-001", result.OldMovieID)
 }
 
-// --- FindFileForMovieID: not found ---
-
 func TestBatchJob_FindFileForMovieID_NotFound_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
 		BatchJobDeps: BatchJobDeps{
@@ -368,8 +344,6 @@ func TestBatchJob_FindFileForMovieID_NotFound_Partial2(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
 }
-
-// --- findFileForRescrape: result with Movie.ID set ---
 
 // FindFileForMovieID moved from BatchJob to resultstore.ResultTracker.
 // Pre-resolved FilePath handling moved to RescrapePhase.Rescrape.
@@ -392,8 +366,6 @@ func TestResultTracker_FindFileForMovieID_WithMovieID_Partial2(t *testing.T) {
 	assert.Equal(t, "file1.mp4", result.FilePath)
 	assert.Equal(t, "WMI-001", result.OldMovieID)
 }
-
-// --- StartApply: Destination set ---
 
 func TestBatchJob_StartApply_DestinationSet_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
@@ -425,8 +397,6 @@ func TestBatchJob_StartApply_DestinationSet_Partial2(t *testing.T) {
 	_ = job.Controller().Wait()
 }
 
-// --- StartApply: TempDir set ---
-
 func TestBatchJob_StartApply_TempDirSet_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
 		BatchJobDeps: BatchJobDeps{
@@ -457,8 +427,6 @@ func TestBatchJob_StartApply_TempDirSet_Partial2(t *testing.T) {
 	_ = job.Controller().Wait()
 }
 
-// --- Run: with stored scrape config (line 1045) ---
-
 func TestBatchJob_Run_WithStoredScrapeCfg_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{
 		BatchJobDeps: BatchJobDeps{
@@ -480,8 +448,6 @@ func TestBatchJob_Run_WithStoredScrapeCfg_Partial2(t *testing.T) {
 	err := sj.Run(ctx)
 	_ = err // may succeed or fail with stub workflow
 }
-
-// --- Run: with stored apply config (line 1061+) ---
 
 func TestBatchJob_Run_WithStoredApplyCfg_Partial2(t *testing.T) {
 	job := newBatchJob([]string{"file1.mp4"}, &JobConfig{

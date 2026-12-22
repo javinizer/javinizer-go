@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// --- ApplyPhase Run: PostApplyFunc with error result ---
-
 func TestMiss2_ApplyPhase_Run_PostApplyFuncWithError(t *testing.T) {
 	wf := &stubApplyWorkflow{
 		applyErr: fmt.Errorf("apply failed"),
@@ -37,8 +35,6 @@ func TestMiss2_ApplyPhase_Run_PostApplyFuncWithError(t *testing.T) {
 
 	assert.True(t, postApplyCalled, "PostApplyFunc should be called even on error")
 }
-
-// --- ApplyPhase Run: PostApplyFunc with success result ---
 
 func TestMiss2_ApplyPhase_Run_PostApplyFuncWithSuccess(t *testing.T) {
 	wf := &stubApplyWorkflow{
@@ -66,8 +62,6 @@ func TestMiss2_ApplyPhase_Run_PostApplyFuncWithSuccess(t *testing.T) {
 	assert.True(t, postApplyCalled)
 }
 
-// --- ApplyPhase Run: OrganizeOptions.Skip → MarkCompleted instead of MarkOrganized ---
-
 func TestMiss2_ApplyPhase_Run_OrganizeSkip(t *testing.T) {
 	wf := &stubApplyWorkflow{
 		applyResult: &workflow.ApplyResult{Movie: &models.Movie{ID: "IPX-777"}},
@@ -91,8 +85,6 @@ func TestMiss2_ApplyPhase_Run_OrganizeSkip(t *testing.T) {
 	assert.False(t, lc.organized, "MarkOrganized should NOT be called when organize is skipped")
 }
 
-// --- ApplyPhase Run: with NFO disabled ---
-
 func TestMiss2_ApplyPhase_Run_NFODisabled(t *testing.T) {
 	wf := &stubApplyWorkflow{
 		applyResult: &workflow.ApplyResult{Movie: &models.Movie{ID: "IPX-777"}},
@@ -115,8 +107,6 @@ func TestMiss2_ApplyPhase_Run_NFODisabled(t *testing.T) {
 	lc := inputs.Lifecycle.(*stubLifecycle)
 	assert.True(t, lc.organized)
 }
-
-// --- ApplyPhase Run: multiple files ---
 
 func TestMiss2_ApplyPhase_Run_MultipleFiles(t *testing.T) {
 	wf := &stubApplyWorkflow{
@@ -145,8 +135,6 @@ func TestMiss2_ApplyPhase_Run_MultipleFiles(t *testing.T) {
 	lc := inputs.Lifecycle.(*stubLifecycle)
 	assert.True(t, lc.organized)
 }
-
-// --- ApplyPhase Run: with persister ---
 
 func TestMiss2_ApplyPhase_Run_WithPersister(t *testing.T) {
 	wf := &stubApplyWorkflow{
@@ -180,8 +168,6 @@ func (s *stubPersister) Persist() error {
 	return nil
 }
 
-// --- ApplyPhase Run: context cancellation before processing ---
-
 func TestMiss2_ApplyPhase_Run_ContextCancellation(t *testing.T) {
 	wf := &stubApplyWorkflow{
 		applyResult: &workflow.ApplyResult{Movie: &models.Movie{ID: "IPX-777"}},
@@ -207,8 +193,6 @@ func TestMiss2_ApplyPhase_Run_ContextCancellation(t *testing.T) {
 	assert.True(t, lc.cancelled, "Lifecycle should be marked as cancelled")
 }
 
-// --- ApplyPhase Run: destination fallback when cfg.Destination is empty and inputs.Destination is set ---
-
 func TestMiss2_ApplyPhase_Run_DestinationFallback(t *testing.T) {
 	wf := &stubApplyWorkflow{
 		applyResult: &workflow.ApplyResult{Movie: &models.Movie{ID: "IPX-777"}},
@@ -229,8 +213,6 @@ func TestMiss2_ApplyPhase_Run_DestinationFallback(t *testing.T) {
 
 	assert.Equal(t, 1, wf.getApplyCalled())
 }
-
-// --- ApplyPhase Run: panic recovery in goroutine ---
 
 func TestMiss2_ApplyPhase_Run_PanicRecovery(t *testing.T) {
 	wf := &funcWorkflow{applyFn: func(context.Context, workflow.ApplyCmd) (*workflow.ApplyResult, error) {

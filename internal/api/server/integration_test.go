@@ -109,10 +109,8 @@ func setupTestServer(t *testing.T) (*gin.Engine, *ServerDependencies) {
 
 	// Set Gin to test mode (disables debug output)
 
-	// Create real database with migrations
 	db := setupTestDB(t)
 
-	// Create test configuration
 	cfg := &config.Config{
 		Server: config.ServerConfig{
 			Host: "localhost",
@@ -134,7 +132,6 @@ func setupTestServer(t *testing.T) (*gin.Engine, *ServerDependencies) {
 		},
 	}
 
-	// Create dependencies
 	registry := scraperutil.NewScraperRegistry()
 
 	deps := &ServerDependencies{
@@ -156,7 +153,6 @@ func setupTestServer(t *testing.T) (*gin.Engine, *ServerDependencies) {
 	// Initialize atomic config pointer
 	testkit.GetTestRuntime(deps).SetConfig(cfg)
 
-	// Create Gin router with all middleware and handlers
 	router := NewServer(testkit.GetTestRuntime(deps))
 
 	// Register cleanup for WebSocket hub goroutine
@@ -182,7 +178,6 @@ func TestIntegrationDatabasePersistence(t *testing.T) {
 
 	db := setupTestDB(t)
 
-	// Insert test movie
 	movie := &models.Movie{
 		ContentID: "IPX-123",
 		Title:     "Test Movie",
@@ -214,7 +209,6 @@ func TestIntegrationServerInitialization(t *testing.T) {
 
 	router, _ := setupTestServer(t)
 
-	// Test health endpoint
 	req := httptest.NewRequest("GET", "/health", nil)
 	w := httptest.NewRecorder()
 
@@ -271,7 +265,6 @@ func TestIntegrationPerformance(t *testing.T) {
 			tt.testFunc(t)
 			duration := time.Since(start)
 
-			// Verify test completes in <5 seconds
 			if duration > 5*time.Second {
 				t.Errorf("Integration test %s took %v (exceeds 5 second budget)", tt.name, duration)
 			}
@@ -340,7 +333,6 @@ func TestIntegrationMovieCRUDOperations(t *testing.T) {
 
 	router, deps := setupTestServer(t)
 
-	// Create test movie in database
 	movie := &models.Movie{
 		ContentID:    "IPX-123",
 		ID:           "IPX-123",
@@ -413,7 +405,6 @@ func TestIntegrationMovieWithRelationships(t *testing.T) {
 
 	_, deps := setupTestServer(t)
 
-	// Create actress
 	actress := &models.Actress{
 		DMMID:        12345,
 		FirstName:    "TestFirst",
@@ -423,14 +414,12 @@ func TestIntegrationMovieWithRelationships(t *testing.T) {
 	err := deps.CoreDeps.DB.Create(actress).Error
 	require.NoError(t, err)
 
-	// Create genre
 	genre := &models.Genre{
 		Name: "Test Genre",
 	}
 	err = deps.CoreDeps.DB.Create(genre).Error
 	require.NoError(t, err)
 
-	// Create movie with relationships
 	movie := &models.Movie{
 		ContentID:    "RELTEST-001",
 		Title:        "Relationship Test Movie",
@@ -446,7 +435,6 @@ func TestIntegrationMovieWithRelationships(t *testing.T) {
 	err = deps.CoreDeps.DB.Preload("Actresses").Preload("Genres").First(&retrieved, "content_id = ?", "RELTEST-001").Error
 	require.NoError(t, err)
 
-	// Verify relationships persisted
 	assert.Equal(t, "RELTEST-001", retrieved.ContentID)
 	assert.Len(t, retrieved.Actresses, 1)
 	assert.Equal(t, "TestFirst", retrieved.Actresses[0].FirstName)
@@ -465,7 +453,6 @@ func TestIntegrationConfigEndpoints(t *testing.T) {
 
 	router, _ := setupTestServer(t)
 
-	// Test GET /api/v1/config
 	t.Run("Get Config", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/api/v1/config", nil)
 		w := httptest.NewRecorder()
@@ -477,7 +464,6 @@ func TestIntegrationConfigEndpoints(t *testing.T) {
 		assert.Contains(t, w.Body.String(), "scrapers")
 	})
 
-	// Test GET /api/v1/scrapers
 	t.Run("Get Scrapers", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/api/v1/scrapers", nil)
 		w := httptest.NewRecorder()

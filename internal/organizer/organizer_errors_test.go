@@ -33,7 +33,6 @@ func TestOrganizer_Copy_ErrorPaths(t *testing.T) {
 	movie := createTestMovie()
 
 	t.Run("Copy with conflicts", func(t *testing.T) {
-		// Create source file
 		sourceFile := filepath.Join(tmpDir, "copy-conflict.mp4")
 		require.NoError(t, os.WriteFile(sourceFile, []byte("source"), 0644))
 
@@ -45,7 +44,6 @@ func TestOrganizer_Copy_ErrorPaths(t *testing.T) {
 		plan, err := org.plan(match, movie, tmpDir, false, "")
 		require.NoError(t, err)
 
-		// Create conflicting target file
 		require.NoError(t, os.MkdirAll(plan.TargetDir, 0755))
 		require.NoError(t, os.WriteFile(plan.TargetPath, []byte("existing"), 0644))
 
@@ -70,12 +68,10 @@ func TestOrganizer_Copy_ErrorPaths(t *testing.T) {
 	})
 
 	t.Run("Copy with no move needed", func(t *testing.T) {
-		// Create source file that's already in target location
 		sourceFile := filepath.Join(tmpDir, "already-there", "ipx-535.mp4")
 		require.NoError(t, os.MkdirAll(filepath.Dir(sourceFile), 0755))
 		require.NoError(t, os.WriteFile(sourceFile, []byte("test"), 0644))
 
-		// Create a plan where source == target
 		plan := &OrganizePlan{
 			SourcePath: sourceFile,
 			TargetPath: sourceFile,
@@ -201,13 +197,11 @@ func TestOrganizer_Execute_InPlaceErrors(t *testing.T) {
 	})
 
 	t.Run("In-place rename with target directory already exists", func(t *testing.T) {
-		// Create old directory
 		oldDir := filepath.Join(tmpDir, "old-dir-conflict")
 		require.NoError(t, os.MkdirAll(oldDir, 0755))
 		sourceFile := filepath.Join(oldDir, "file.mp4")
 		require.NoError(t, os.WriteFile(sourceFile, []byte("test"), 0644))
 
-		// Create conflicting target directory
 		newDir := filepath.Join(tmpDir, "new-dir-conflict")
 		require.NoError(t, os.MkdirAll(newDir, 0755))
 
@@ -270,11 +264,9 @@ func TestOrganizer_Execute_PermissionErrors(t *testing.T) {
 	movie := createTestMovie()
 
 	t.Run("Execute with read-only destination directory", func(t *testing.T) {
-		// Create source file
 		sourceFile := filepath.Join(tmpDir, "readonly-dest.mp4")
 		require.NoError(t, os.WriteFile(sourceFile, []byte("test"), 0644))
 
-		// Create read-only destination directory
 		readonlyDir := filepath.Join(tmpDir, "readonly-dest")
 		require.NoError(t, os.MkdirAll(readonlyDir, 0755))
 		defer func() { _ = os.Chmod(readonlyDir, 0755) }() // Restore permissions for cleanup
@@ -309,11 +301,9 @@ func TestOrganizer_Execute_PermissionErrors(t *testing.T) {
 	})
 
 	t.Run("Execute with unwritable source file", func(t *testing.T) {
-		// Create source file
 		sourceFile := filepath.Join(tmpDir, "unwritable-source.mp4")
 		require.NoError(t, os.WriteFile(sourceFile, []byte("test"), 0644))
 
-		// Make source file read-only
 		require.NoError(t, os.Chmod(sourceFile, 0444))
 		defer func() { _ = os.Chmod(sourceFile, 0644) }() // Restore for cleanup
 
@@ -340,7 +330,6 @@ func TestOrganizer_Execute_PermissionErrors(t *testing.T) {
 	})
 
 	t.Run("Copy with unreadable source file", func(t *testing.T) {
-		// Create source file
 		sourceFile := filepath.Join(tmpDir, "unreadable-source.mp4")
 		require.NoError(t, os.WriteFile(sourceFile, []byte("test"), 0644))
 
@@ -376,11 +365,9 @@ func TestOrganizer_Execute_PermissionErrors(t *testing.T) {
 	})
 
 	t.Run("Organize returns clear permission error message", func(t *testing.T) {
-		// Create source file
 		sourceFile := filepath.Join(tmpDir, "perm-test.mp4")
 		require.NoError(t, os.WriteFile(sourceFile, []byte("test"), 0644))
 
-		// Create read-only destination
 		readonlyDir := filepath.Join(tmpDir, "readonly-organize")
 		require.NoError(t, os.MkdirAll(readonlyDir, 0755))
 		defer func() { _ = os.Chmod(readonlyDir, 0755) }() // Restore permissions
@@ -391,7 +378,6 @@ func TestOrganizer_Execute_PermissionErrors(t *testing.T) {
 			MovieID: "IPX-535",
 		}
 
-		// Call the high-level Organize function
 		result, err := org.Organize(context.Background(), OrganizeCmd{
 			Match:       match,
 			Movie:       movie,
@@ -424,7 +410,6 @@ func TestOrganizer_Plan_EdgeCases(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	t.Run("Plan with subfolder hierarchy", func(t *testing.T) {
-		// Test that subfolder hierarchy is properly constructed
 		cfg := &Config{
 			FolderFormat:    "<ID>",
 			FileFormat:      "<ID>",
@@ -594,11 +579,9 @@ func TestOrganizer_Plan_EdgeCases(t *testing.T) {
 			MovieID: "IPX-535",
 		}
 
-		// First plan
 		plan, err := org.plan(match, movie, tmpDir, false, "")
 		require.NoError(t, err)
 
-		// Create conflicting target
 		require.NoError(t, os.MkdirAll(plan.TargetDir, 0755))
 		require.NoError(t, os.WriteFile(plan.TargetPath, []byte("existing"), 0644))
 

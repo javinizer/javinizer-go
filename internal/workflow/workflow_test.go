@@ -154,8 +154,6 @@ func defaultMatch() models.FileMatchInfo {
 	}
 }
 
-// --- Scrape tests ---
-
 func TestScrape_HappyPath(t *testing.T) {
 	s := newFixture(t).
 		withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "Scraped Movie", Maker: "Test Studio"}, nil).
@@ -388,8 +386,6 @@ func TestScrapeApply_ProgressCallbacks(t *testing.T) {
 	assert.Contains(t, steps, "nfo")
 }
 
-// --- Edge cases ---
-
 func TestScrapeApply_DownloadMedia_WithoutDownloader(t *testing.T) {
 	f := newFixture(t).
 		withScraper("mock", &models.ScraperResult{ID: "TEST-001", Title: "Test Movie", Maker: "Test Studio"}, nil)
@@ -580,8 +576,6 @@ func TestApply_MultiPart(t *testing.T) {
 	assert.Nil(t, result.OrganizeResult)
 	assert.Contains(t, progressCalls, progress.ProgressStepDownload)
 }
-
-// --- Apply unit tests (from prior wave) ---
 
 func TestApply_SkipOrganize(t *testing.T) {
 	f := newFixture(t).withDownloader()
@@ -790,8 +784,6 @@ func TestApply_WithRevertLog(t *testing.T) {
 	assert.Empty(t, result.OperationID) // noOpRevertLog returns empty string
 }
 
-// --- RevertLog lifecycle tests ---
-
 func TestRevertLog_NoOp_BeginComplete(t *testing.T) {
 	log := noOpRevertLog{}
 	opID, err := log.Begin(context.Background(), ApplyCmd{})
@@ -833,7 +825,6 @@ func TestRevertLog_DBAdapter_BeginPersistsBeforeMutation(t *testing.T) {
 	assert.NoError(t, beginErr)
 	assert.NotEmpty(t, opID, "Begin should return a non-empty OperationID when record is persisted")
 
-	// Verify the record exists in DB with "applied" revert_status
 	record, findErr := repo.FindByID(context.TODO(), 1)
 	if findErr == nil && record != nil {
 		assert.Equal(t, models.RevertStatusApplied, record.RevertStatus)
@@ -875,7 +866,6 @@ func TestRevertLog_DBAdapter_CompleteRecordsOutcome(t *testing.T) {
 	})
 	assert.NoError(t, completeErr)
 
-	// Verify the record was updated with post-apply info
 	if opID != "" {
 		var recordID uint
 		if _, err := fmt.Sscanf(opID, "%d", &recordID); err == nil && recordID > 0 {
@@ -1030,8 +1020,6 @@ func TestNewRevertLogFromConfig_EnabledWhenConfigured(t *testing.T) {
 	assert.IsType(t, &dbRevertLog{}, rl, "Should return dbRevertLog when AllowRevert is true")
 }
 
-// --- DisplayTitle consistency tests ---
-
 func TestDisplayTitleConsistency_AcrossPaths(t *testing.T) {
 	t.Run("Scrape path produces DisplayTitle from template", func(t *testing.T) {
 		s := newFixture(t).
@@ -1135,8 +1123,6 @@ func TestDisplayTitleConsistency_AcrossPaths(t *testing.T) {
 			"Apply should use DisplayTitleSrc for template, not the merged movie")
 	})
 }
-
-// --- NewScrapeOnlyWorkflow tests ---
 
 func TestNewScrapeOnlyWorkflow_ReturnsNonNilWorkflow(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -1243,7 +1229,6 @@ func TestScrape_ForceRefreshDeletesCache(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
-	// Verify cached
 	cached, err := f.movieRepo.FindByID(context.TODO(), "TEST-001")
 	require.NoError(t, err)
 	require.NotNil(t, cached)
@@ -1254,8 +1239,6 @@ func TestScrape_ForceRefreshDeletesCache(t *testing.T) {
 	require.NotNil(t, result2)
 	assert.Equal(t, "TEST-001", result2.Movie.ID)
 }
-
-// --- Visibility field tests (Phase 80) ---
 
 func TestScrape_VisibilityFields_SetOnSuccess(t *testing.T) {
 	// When Workflow.Scrape succeeds, DisplayTitleApplied and Persisted should be true.

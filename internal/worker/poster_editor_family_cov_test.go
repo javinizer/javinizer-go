@@ -17,8 +17,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// --- fakes shared by the coverage tests below ---
-
 type failAtomicUpdater struct {
 	resultstore.Store
 	err error
@@ -96,8 +94,6 @@ func TestUpdatePosterCropPreservesMatcherAlias(t *testing.T) {
 	assert.Equal(t, "ALIAS-9", fmi.MovieID, "poster-only commits must not stamp canonical IDs onto aliases")
 }
 
-// --- registry / key plumbing ---
-
 func TestPosterEditorLockRegistryLazyInit(t *testing.T) {
 	pe := &PosterEditor{}
 	reg := pe.lockRegistry()
@@ -159,8 +155,6 @@ func TestUpdateMovieSingleRejectsEmptyID(t *testing.T) {
 	require.ErrorAs(t, pe.UpdateMovieSingle(context.Background(), "/f/a.mp4", &models.Movie{ID: "", Title: "cleared"}), &conflict)
 }
 
-// --- commit pipeline error arms ---
-
 func TestPublishCandidatesPropagatesAtomicUpdateError(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	boom := errors.New("store wedged")
@@ -215,8 +209,6 @@ func TestCommitCandidateLegacyPersistFailureIsWarnedNotReturned(t *testing.T) {
 	require.NoError(t, m.commitCandidate(context.Background(), map[string]*resultstore.MovieResult{}, nil, nil),
 		"post-commit envelope persist failures degrade to a warning (state is committed)")
 }
-
-// --- UpdateMovieFamily guards ---
 
 func TestUpdateMovieFamilyRejectsNilMovie(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
@@ -599,8 +591,6 @@ func TestEvictStalePosterPairNoopWithoutEnv(t *testing.T) {
 	m.evictStalePosterPair("SSNI-R1", "")
 }
 
-// --- field overrides ---
-
 func overrideTestResult(store resultstore.Store) {
 	store.UpdateFileResult("/f/a.mp4", &resultstore.MovieResult{
 		ResultID:      "res-ovr",
@@ -653,8 +643,6 @@ func TestApplyFieldOverrideWrapsCommitFailure(t *testing.T) {
 	_, _, err := m.ApplyFieldOverride(context.Background(), "res-ovr", "maker", "dmm")
 	require.ErrorContains(t, err, "persist field override")
 }
-
-// --- exclusion pipelines ---
 
 func excludedEditor(t *testing.T, env *posterEditEnv) (resultstore.Store, *PosterEditor) {
 	t.Helper()

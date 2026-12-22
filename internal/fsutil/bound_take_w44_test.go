@@ -245,8 +245,6 @@ func TestTakeAsideW44_UnlinkVacatePublishLegs(t *testing.T) {
 	})
 }
 
-// --- wedge doubles ---------------------------------------------------------
-
 func newW44TerminalRemoveFailFs(base afero.Fs, err error, fail int, plantScratchOnFail bool) *hookFS {
 	var armed atomic.Value
 	var fails int

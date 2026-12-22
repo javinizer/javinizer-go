@@ -70,7 +70,6 @@ func TestDownload_Success(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Setup
 			mockHTTP := mocks.NewMockHTTPClient(t)
 			memFS := afero.NewMemMapFs()
 
@@ -98,10 +97,8 @@ func TestDownload_Success(t *testing.T) {
 			}
 			downloader := NewDownloader(mockHTTP, memFS, cfg, nil)
 
-			// Execute
 			result, err := downloader.download(context.Background(), tt.url, tt.destPath, MediaTypePoster)
 
-			// Assert
 			if tt.wantError {
 				assert.Error(t, err)
 				return
@@ -182,11 +179,9 @@ func TestDownload_ErrorHandling(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Setup
 			mockHTTP := mocks.NewMockHTTPClient(t)
 			memFS := afero.NewMemMapFs()
 
-			// Configure mock expectations
 			if tt.mockError != nil {
 				// Network error case
 				mockHTTP.EXPECT().
@@ -214,10 +209,8 @@ func TestDownload_ErrorHandling(t *testing.T) {
 			}
 			downloader := NewDownloader(mockHTTP, memFS, cfg, nil)
 
-			// Execute
 			result, err := downloader.download(context.Background(), tt.url, tt.destPath, MediaTypePoster)
 
-			// Assert
 			assert.Error(t, err)
 			assert.Contains(t, err.Error(), tt.expectedErrMsg)
 			assert.NotNil(t, result)
@@ -265,18 +258,14 @@ func TestDownload_DirectoryCreation(t *testing.T) {
 	}
 	downloader := NewDownloader(mockHTTP, memFS, cfg, nil)
 
-	// Execute
 	result, err := downloader.download(context.Background(), url, destPath, MediaTypePoster)
 
-	// Assert
 	assert.NoError(t, err)
 	assert.True(t, result.Downloaded)
 
-	// Verify directory was created
 	dirExists, _ := afero.DirExists(memFS, "/nested/path/to")
 	assert.True(t, dirExists, "Expected parent directory to be created")
 
-	// Verify file exists
 	fileExists, _ := afero.Exists(memFS, destPath)
 	assert.True(t, fileExists, "Expected file to exist after download")
 }
@@ -313,10 +302,8 @@ func TestDownload_UserAgent(t *testing.T) {
 	}
 	downloader := NewDownloader(mockHTTP, memFS, cfg, nil)
 
-	// Execute
 	result, err := downloader.download(context.Background(), url, destPath, MediaTypePoster)
 
-	// Assert
 	assert.NoError(t, err)
 	assert.True(t, result.Downloaded)
 }
@@ -416,10 +403,8 @@ func TestDownload_ContextUsage(t *testing.T) {
 	}
 	downloader := NewDownloader(mockHTTP, memFS, cfg, nil)
 
-	// Execute
 	result, err := downloader.download(context.Background(), url, destPath, MediaTypePoster)
 
-	// Assert
 	assert.NoError(t, err)
 	assert.True(t, result.Downloaded)
 }

@@ -435,8 +435,6 @@ func TestJobStore_ReconstructBatchJob(t *testing.T) {
 	})
 }
 
-// --- Tests for reconstruction dep restoration (Findings 2 & 3) ---
-
 // stubReconMatcher is a minimal MatcherInterface for reconstruction tests.
 type stubReconMatcher struct{}
 

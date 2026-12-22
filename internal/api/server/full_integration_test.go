@@ -78,7 +78,6 @@ func TestFullDB_MovieCRUD(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Full DB Movie", found.Title)
 
-	// Delete
 	err = deps.Repos.MovieRepo.Delete(ctx, "FULLDB-001")
 	require.NoError(t, err)
 }
@@ -199,7 +198,6 @@ func TestFullAPI_MovieEndpoints(t *testing.T) {
 	router, deps := setupFullServerWithDB(t)
 	ctx := context.Background()
 
-	// Create movie in DB
 	movie := &models.Movie{
 		ContentID:    "API-001",
 		ID:           "API-001",
@@ -209,7 +207,6 @@ func TestFullAPI_MovieEndpoints(t *testing.T) {
 	_, err := deps.Repos.MovieRepo.Upsert(ctx, movie)
 	require.NoError(t, err)
 
-	// Test API endpoints
 	endpoints := []struct {
 		method string
 		path   string

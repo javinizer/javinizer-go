@@ -24,7 +24,6 @@ func TestTryAdmitExclusive_RespectsQueuedPhase(t *testing.T) {
 			phaseDone <- entry
 		}
 	}()
-	// Wait until the queued phase registers pendingPhase.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		b.mu.Lock()

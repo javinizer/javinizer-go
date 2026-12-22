@@ -10,7 +10,6 @@ import (
 )
 
 func TestScrapersConfigMarshalJSON(t *testing.T) {
-	// Create a ScrapersConfig with common fields and scraper settings
 	scrapersCfg := ScrapersConfig{
 		UserAgent:             "test-user-agent",
 		Referer:               "https://example.com",
@@ -48,7 +47,6 @@ func TestScrapersConfigMarshalJSON(t *testing.T) {
 
 	jsonStr := string(jsonData)
 
-	// Verify common fields are present
 	if !strings.Contains(jsonStr, `"user_agent"`) {
 		t.Errorf("JSON output missing 'user_agent' field. Got: %s", jsonStr)
 	}
@@ -107,7 +105,6 @@ func TestScrapersConfigMarshalJSONWithOverrides(t *testing.T) {
 
 	jsonStr := string(jsonData)
 
-	// Verify scraper settings are serialized from Overrides
 	if !strings.Contains(jsonStr, `"dmm"`) {
 		t.Errorf("JSON output missing 'dmm' from Overrides. Got: %s", jsonStr)
 	}
@@ -117,7 +114,6 @@ func TestScrapersConfigMarshalJSONWithOverrides(t *testing.T) {
 }
 
 func TestScrapersConfigRoundTrip(t *testing.T) {
-	// Create original config
 	original := ScrapersConfig{
 		UserAgent:      "round-trip-agent",
 		TimeoutSeconds: 45,
@@ -143,7 +139,6 @@ func TestScrapersConfigRoundTrip(t *testing.T) {
 		t.Fatalf("Failed to unmarshal ScrapersConfig: %v", err)
 	}
 
-	// Verify common fields round-trip correctly
 	if decoded.UserAgent != original.UserAgent {
 		t.Errorf("UserAgent round-trip failed: got %s, want %s", decoded.UserAgent, original.UserAgent)
 	}
@@ -168,7 +163,6 @@ func TestScrapersConfigRoundTrip(t *testing.T) {
 }
 
 func TestDatabaseConfigJSONSerialization(t *testing.T) {
-	// Create a DatabaseConfig with all fields set
 	dbConfig := DatabaseConfig{
 		Type:     "sqlite",
 		DSN:      "data/test.db",
@@ -196,7 +190,6 @@ func TestDatabaseConfigJSONSerialization(t *testing.T) {
 		t.Fatalf("Failed to unmarshal DatabaseConfig: %v", err)
 	}
 
-	// Verify all fields were preserved
 	if decoded.Type != dbConfig.Type {
 		t.Errorf("Type mismatch: got %s, want %s", decoded.Type, dbConfig.Type)
 	}
@@ -209,7 +202,6 @@ func TestDatabaseConfigJSONSerialization(t *testing.T) {
 }
 
 func TestScrapersConfigMarshalYAML(t *testing.T) {
-	// Create a ScrapersConfig with scraper settings
 	scrapersCfg := ScrapersConfig{
 		UserAgent:      "test-user-agent",
 		TimeoutSeconds: 30,
@@ -236,7 +228,6 @@ func TestScrapersConfigMarshalYAML(t *testing.T) {
 
 	yamlStr := string(yamlData)
 
-	// Verify common fields are present
 	if !strings.Contains(yamlStr, "user_agent") {
 		t.Errorf("YAML output missing 'user_agent' field. Got:\n%s", yamlStr)
 	}
@@ -262,7 +253,6 @@ func TestScrapersConfigMarshalYAML(t *testing.T) {
 // TestScrapersConfigJSONRoundTripWithFlaresolverr tests that flaresolverr settings
 // are preserved in JSON round-trip (MarshalJSON -> UnmarshalJSON).
 func TestScrapersConfigJSONRoundTripWithFlaresolverr(t *testing.T) {
-	// Create a ScrapersConfig with flaresolverr settings
 	scrapersCfg := ScrapersConfig{
 		UserAgent:      "test-agent",
 		TimeoutSeconds: 30,
@@ -306,7 +296,6 @@ func TestScrapersConfigJSONRoundTripWithFlaresolverr(t *testing.T) {
 		t.Errorf("JSON output missing flaresolverr url. Got: %s", jsonStr)
 	}
 
-	// Verify r18dev flaresolverr is present
 	if !strings.Contains(jsonStr, `"r18dev"`) {
 		t.Errorf("JSON output missing 'r18dev' field. Got: %s", jsonStr)
 	}
@@ -317,7 +306,6 @@ func TestScrapersConfigJSONRoundTripWithFlaresolverr(t *testing.T) {
 		t.Fatalf("Failed to unmarshal ScrapersConfig: %v", err)
 	}
 
-	// Verify global flaresolverr round-trip
 	if !decoded.FlareSolverr.Enabled {
 		t.Errorf("After round-trip: FlareSolverr.Enabled should be true")
 	}
@@ -334,7 +322,6 @@ func TestScrapersConfigJSONRoundTripWithFlaresolverr(t *testing.T) {
 		t.Errorf("After round-trip: FlareSolverr.SessionTTL should be 300, got %d", decoded.FlareSolverr.SessionTTL)
 	}
 
-	// Verify r18dev flaresolverr round-trip
 	r18Cfg, ok := decoded.Overrides["r18dev"]
 	if !ok {
 		t.Errorf("After round-trip: r18dev should be present in Overrides")
@@ -348,7 +335,6 @@ func TestScrapersConfigJSONRoundTripWithFlaresolverr(t *testing.T) {
 // TestScrapersConfigJSONRoundTripScraperSpecific tests that scraper-specific
 // fields (dmm.browser_timeout, r18dev.respect_retry_after) are preserved in JSON round-trip.
 func TestScrapersConfigJSONRoundTripScraperSpecific(t *testing.T) {
-	// Create a ScrapersConfig with scraper-specific fields
 	scrapersCfg := ScrapersConfig{
 		UserAgent:      "test-agent",
 		TimeoutSeconds: 30,
@@ -376,7 +362,6 @@ func TestScrapersConfigJSONRoundTripScraperSpecific(t *testing.T) {
 	jsonStr := string(jsonData)
 	t.Logf("JSON output:\n%s", jsonStr)
 
-	// Verify scraper keys are present
 	if !strings.Contains(jsonStr, `"r18dev"`) {
 		t.Errorf("JSON output missing 'r18dev' field. Got: %s", jsonStr)
 	}
@@ -399,7 +384,6 @@ func TestScrapersConfigJSONRoundTripScraperSpecific(t *testing.T) {
 		t.Fatalf("Failed to unmarshal ScrapersConfig: %v", err)
 	}
 
-	// Verify r18dev fields round-trip
 	r18Cfg, ok := decoded.Overrides["r18dev"]
 	if !ok {
 		t.Fatalf("After round-trip: r18dev should be present in Overrides")
@@ -409,7 +393,6 @@ func TestScrapersConfigJSONRoundTripScraperSpecific(t *testing.T) {
 	}
 	// Note: respect_retry_after was previously in Extra, now in ScraperSettings
 
-	// Verify dmm fields round-trip
 	dmmCfg, ok := decoded.Overrides["dmm"]
 	if !ok {
 		t.Fatalf("After round-trip: dmm should be present in Overrides")
@@ -420,7 +403,6 @@ func TestScrapersConfigJSONRoundTripScraperSpecific(t *testing.T) {
 	// Note: DMM-specific fields (enable_browser, browser_timeout, scrape_actress)
 	// were previously in Extra, now in ScraperSettings
 
-	// Verify javlibrary base_url at top level
 	javlibCfg, ok := decoded.Overrides["javlibrary"]
 	if !ok {
 		t.Fatalf("After round-trip: javlibrary should be present in Overrides")

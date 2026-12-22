@@ -167,8 +167,6 @@ func TestCommitCandidateCommitterLegPublishErrorSurfaces(t *testing.T) {
 	require.ErrorContains(t, err, "publish wedged")
 }
 
-// --- legacy renames leg with repos wired ---
-
 func TestLegacyRenamesPersistThroughActressRepo(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	seedFamilyResult(store, "/f/a.mp4", "res-1", "RN-1", "")
@@ -182,8 +180,6 @@ func TestLegacyRenamesPersistThroughActressRepo(t *testing.T) {
 	m := &LockedMovieOps{pe: pe, movieID: "RN-1"}
 	require.NoError(t, m.UpdateMovieFamily(context.Background(), &models.Movie{ID: "RN-1", Actresses: []models.Actress{{ID: 7, FirstName: "new", LastName: "name"}}}))
 }
-
-// --- relocation tails ---
 
 func TestUpdateMovieFamilyRelocationSkipsMissingFullSuffix(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})

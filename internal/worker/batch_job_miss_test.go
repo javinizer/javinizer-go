@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- FindFileForMovieID: stale index entry (result nil) ---
-
 func TestFindFileForMovieID_Miss_StaleIndexNilResult(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
@@ -30,8 +28,6 @@ func TestFindFileForMovieID_Miss_StaleIndexNilResult(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
 }
-
-// --- FindFileForMovieID: multiple files with different part numbers ---
 
 func TestFindFileForMovieID_Miss_MultipleFilesPartNumberSorting(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -53,8 +49,6 @@ func TestFindFileForMovieID_Miss_MultipleFilesPartNumberSorting(t *testing.T) {
 	assert.Contains(t, []string{"file1.mp4", "file2.mp4"}, result.FilePath)
 }
 
-// --- FindFileForMovieID: multiple files with zero part number ---
-
 func TestFindFileForMovieID_Miss_ZeroPartNumber(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4", "file2.mp4"})
@@ -74,8 +68,6 @@ func TestFindFileForMovieID_Miss_ZeroPartNumber(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, []string{"file1.mp4", "file2.mp4"}, result.FilePath)
 }
-
-// --- FindFileForMovieID: multiple files with same part number, different suffix ---
 
 func TestFindFileForMovieID_Miss_SuffixOrder(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -98,8 +90,6 @@ func TestFindFileForMovieID_Miss_SuffixOrder(t *testing.T) {
 	assert.Contains(t, []string{"file1.mp4", "file2.mp4"}, result.FilePath)
 }
 
-// --- FindFileForMovieID: captured revision and old movie ID ---
-
 func TestFindFileForMovieID_Miss_CapturedRevisionAndOldMovieID(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
@@ -118,8 +108,6 @@ func TestFindFileForMovieID_Miss_CapturedRevisionAndOldMovieID(t *testing.T) {
 	assert.Equal(t, "CHANGED-001", result.OldMovieID)
 }
 
-// --- FindFileForMovieID: old movie ID from FileMatchInfo when Movie is nil ---
-
 func TestFindFileForMovieID_Miss_OldMovieIDFromFileMatchInfo(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
@@ -137,8 +125,6 @@ func TestFindFileForMovieID_Miss_OldMovieIDFromFileMatchInfo(t *testing.T) {
 	assert.Equal(t, "FMID-001", result.OldMovieID)
 }
 
-// --- FindMovieResultForMovieID: no movie in result ---
-
 func TestFindMovieResultForMovieID_Miss_NoMovie(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
@@ -154,8 +140,6 @@ func TestFindMovieResultForMovieID_Miss_NoMovie(t *testing.T) {
 	assert.Contains(t, err.Error(), "no movie result found")
 }
 
-// --- UpdatePosterFromURL: no file paths for movie ID ---
-
 func TestUpdatePosterFromURL_Miss_NoFilePaths(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{})
@@ -163,8 +147,6 @@ func TestUpdatePosterFromURL_Miss_NoFilePaths(t *testing.T) {
 	err := job.posterEditor.UpdatePosterFromURL(context.TODO(), "NOFILE-001", "https://example.com/poster.jpg", "https://example.com/cropped.jpg")
 	require.ErrorIs(t, err, ErrMovieFamilyEmpty)
 }
-
-// --- UpdatePosterCrop: no file paths for movie ID ---
 
 func TestUpdatePosterCrop_Miss_NoFilePaths(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -174,8 +156,6 @@ func TestUpdatePosterCrop_Miss_NoFilePaths(t *testing.T) {
 	require.ErrorIs(t, err, ErrMovieFamilyEmpty)
 }
 
-// --- FindFileForMovieID: movie not found (moved to resultstore.ResultTracker) ---
-
 func TestFindFileForMovieID_Miss_NoResult(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
@@ -183,8 +163,6 @@ func TestFindFileForMovieID_Miss_NoResult(t *testing.T) {
 	_, err := job.results.FindFileForMovieID("PRERES-001")
 	assert.Error(t, err)
 }
-
-// --- Run: no workflow configured ---
 
 func TestRun_Miss_NoWorkflow(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -196,8 +174,6 @@ func TestRun_Miss_NoWorkflow(t *testing.T) {
 	// When both WF and BatchCfg are missing, BatchCfg validation fires first.
 	assert.Contains(t, err.Error(), "cannot run")
 }
-
-// --- Run: no batch config ---
 
 func TestRun_Miss_NoBatchConfig(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
@@ -216,8 +192,6 @@ func TestRun_Miss_NoBatchConfig(t *testing.T) {
 	assert.Contains(t, err.Error(), "batch config not configured")
 }
 
-// --- StartApply: workflow nil and cfg.WF nil ---
-
 func TestStartApply_Miss_NoWorkflow(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
@@ -231,8 +205,6 @@ func TestStartApply_Miss_NoWorkflow(t *testing.T) {
 	assert.Contains(t, err.Error(), "workflow not configured")
 }
 
-// --- StartScrape: workflow nil and cfg.WF nil ---
-
 func TestStartScrape_Miss_NoWorkflow(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
@@ -241,8 +213,6 @@ func TestStartScrape_Miss_NoWorkflow(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "workflow not configured")
 }
-
-// --- Rescrape: workflow nil ---
 
 func TestRescrape_Miss_NoWorkflow(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)

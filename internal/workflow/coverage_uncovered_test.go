@@ -52,10 +52,6 @@ func newFactoryConfigWithDB(t *testing.T) workflowFactoryConfig {
 	return fc
 }
 
-// ============================================================
-// factory.go: NewWorkflowFactory (scan-only mode)
-// ============================================================
-
 // Per DEEP-8: NewScanOnlyWorkflowFactory and NewScrapeOnlyWorkflowFactory have been
 // collapsed into NewWorkflowFactory. The single factory supports all workflow modes.
 
@@ -65,7 +61,6 @@ func TestNewWorkflowFactory_ScanOnlyMode(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, factory)
 
-	// Scan-only workflow should work
 	wf := factory.NewScanOnlyWorkflow()
 	assert.NotNil(t, wf)
 }
@@ -112,10 +107,6 @@ func TestNewWorkflowFactory_ScanOnlyMode_MinimalDeps(t *testing.T) {
 	assert.NotNil(t, factory)
 }
 
-// ============================================================
-// factory.go: NewWorkflowFactory (scrape-only mode)
-// ============================================================
-
 func TestNewWorkflowFactory_ScrapeOnlyMode(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
 	factory, err := NewWorkflowFactory(fc)
@@ -158,10 +149,6 @@ func TestNewWorkflowFactory_ScrapeOnlyMode_NilScraper(t *testing.T) {
 	assert.Contains(t, err.Error(), "matcher must not be nil")
 }
 
-// ============================================================
-// factory.go: WorkflowFactory.NewWorkflow (0%)
-// ============================================================
-
 func TestWorkflowFactory_NewWorkflow_Success(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
 	factory, err := NewWorkflowFactory(fc)
@@ -184,10 +171,6 @@ func TestWorkflowFactory_NewWorkflow_ReturnsWorkflowInterface(t *testing.T) {
 	var _ WorkflowInterface = wf
 }
 
-// ============================================================
-// factory.go: WorkflowFactory.NewScrapeOnlyWorkflow (0%)
-// ============================================================
-
 func TestWorkflowFactory_NewScrapeOnlyWorkflow_Success(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
 	factory, err := NewWorkflowFactory(fc)
@@ -197,7 +180,6 @@ func TestWorkflowFactory_NewScrapeOnlyWorkflow_Success(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, wf)
 
-	// Verify it's a *Workflow
 	impl, ok := wf.(*Workflow)
 	require.True(t, ok)
 
@@ -207,10 +189,6 @@ func TestWorkflowFactory_NewScrapeOnlyWorkflow_Success(t *testing.T) {
 	assert.Contains(t, err.Error(), "apply not configured")
 }
 
-// ============================================================
-// factory.go: WorkflowFactory.NewScanOnlyWorkflow (0%)
-// ============================================================
-
 func TestWorkflowFactory_NewScanOnlyWorkflow_Success(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
 	factory, err := NewWorkflowFactory(fc)
@@ -219,7 +197,6 @@ func TestWorkflowFactory_NewScanOnlyWorkflow_Success(t *testing.T) {
 	wf := factory.NewScanOnlyWorkflow()
 	assert.NotNil(t, wf)
 
-	// Verify it's a *Workflow
 	impl, ok := wf.(*Workflow)
 	require.True(t, ok)
 
@@ -234,10 +211,6 @@ func TestWorkflowFactory_NewScanOnlyWorkflow_Success(t *testing.T) {
 	assert.Contains(t, err.Error(), "apply not configured")
 }
 
-// ============================================================
-// factory.go: NewWorkflow (30%) — cover the full success path
-// ============================================================
-
 func TestWorkflowFactory_Accessors_Success(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
 	factory, err := NewWorkflowFactory(fc)
@@ -248,10 +221,6 @@ func TestWorkflowFactory_Accessors_Success(t *testing.T) {
 	assert.NotNil(t, factory.PosterGen())
 }
 
-// ============================================================
-// factory.go: NewWorkflowFactory (16.7%) — cover the full success path
-// ============================================================
-
 func TestNewWorkflowFactory_Success(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
 	factory, err := NewWorkflowFactory(fc)
@@ -259,10 +228,6 @@ func TestNewWorkflowFactory_Success(t *testing.T) {
 	assert.NotNil(t, factory)
 	assert.NotNil(t, factory.fc.TemplateEngine)
 }
-
-// ============================================================
-// factory.go: ReloadReplacementCaches (66.7%)
-// ============================================================
 
 func TestWorkflowFactory_ReloadReplacementCaches_WithAggregator(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
@@ -274,10 +239,6 @@ func TestWorkflowFactory_ReloadReplacementCaches_WithAggregator(t *testing.T) {
 		factory.ReloadReplacementCaches(context.Background())
 	})
 }
-
-// ============================================================
-// revert_log.go: dbRevertLog.CaptureSnapshot (0%)
-// ============================================================
 
 func TestDBRevertLog_CaptureSnapshot_Success(t *testing.T) {
 	db := newInMemoryDB(t)
@@ -408,10 +369,6 @@ func TestDBRevertLog_CaptureSnapshot_RecordNotFound(t *testing.T) {
 		Match: models.FileMatchInfo{Path: "/source/TEST-001.mp4", MovieID: "TEST-001"},
 	})
 }
-
-// ============================================================
-// scanmatch_orchestrator.go: Execute (0%)
-// ============================================================
 
 // mockScanner implements scanner.ScannerInterface for testing
 type mockScanner struct {
@@ -797,10 +754,6 @@ func TestScanAndMatch_Execute_MaxFilesFromConfig(t *testing.T) {
 	assert.NotNil(t, result)
 }
 
-// ============================================================
-// apply_orchestrator.go: completeRevertLog (33.3%) — error path
-// ============================================================
-
 type errorRevertLog struct {
 	completeErr error
 }
@@ -891,10 +844,6 @@ func TestCompleteRevertLog_EmptyOpID(t *testing.T) {
 		impl.completeRevertLogWithState(context.Background(), "", &applyPipelineState{}, false)
 	})
 }
-
-// ============================================================
-// compare_orchestrator.go: Execute (65%) — missing branches
-// ============================================================
 
 func TestCompareOrchestrator_NFONotFound(t *testing.T) {
 	nfoData := &models.Movie{ID: "TEST-001", Title: "Scraped Only"}
@@ -1056,9 +1005,6 @@ func TestCompareOrchestrator_NilContext(t *testing.T) {
 	assert.NotNil(t, result)
 }
 
-// ============================================================
-// preview_orchestrator.go: Path encoding (moved to organizer package)
-// ============================================================
 // UNC path reconstruction was deepened into
 // OrganizePlan.EncodePaths(). These tests now exercise the
 // EncodePaths API instead of the removed rebuildUNCTargetDir.
@@ -1112,10 +1058,6 @@ func TestEncodePaths_POSIXEncoding(t *testing.T) {
 	assert.Equal(t, plan.TargetDir, encoded.TargetDir)
 	assert.Equal(t, plan.TargetPath, encoded.TargetPath)
 }
-
-// ============================================================
-// factory.go: workflowFactoryConfig validation
-// ============================================================
 
 func TestWorkflowFactoryConfig_NilScraper(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -1174,10 +1116,6 @@ func TestWorkflowFactoryConfig_NilScraper(t *testing.T) {
 	assert.NotNil(t, wf)
 }
 
-// ============================================================
-// revert_log.go: readNFOSnapshot edge cases
-// ============================================================
-
 func TestReadNFOSnapshot_EmptyPath(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	result := readNFOSnapshot(logging.GlobalLogger(), fs, "")
@@ -1210,10 +1148,6 @@ func TestReadNFOSnapshot_MultipleCandidates(t *testing.T) {
 	assert.Equal(t, "<legacy/>", result.Content)
 	assert.Equal(t, "/source/legacy.nfo", result.FoundPath)
 }
-
-// ============================================================
-// revert_log.go: buildGeneratedFilesJSON edge cases
-// ============================================================
 
 func TestBuildGeneratedFilesJSON_Empty(t *testing.T) {
 	result := buildGeneratedFilesJSON(logging.GlobalLogger(), "", nil, nil)
@@ -1251,10 +1185,6 @@ func TestBuildGeneratedFilesJSON_SubtitleNotMoved(t *testing.T) {
 	assert.Empty(t, result)
 }
 
-// ============================================================
-// revert_log.go: determineOperationType full coverage
-// ============================================================
-
 func TestDetermineOperationType_UpdateOverridesAll(t *testing.T) {
 	// Update mode should return OperationTypeUpdate regardless of move/link settings
 	assert.Equal(t, models.OperationTypeUpdate, determineOperationType(true, organizer.LinkModeNone, true))
@@ -1263,15 +1193,7 @@ func TestDetermineOperationType_UpdateOverridesAll(t *testing.T) {
 	assert.Equal(t, models.OperationTypeUpdate, determineOperationType(false, organizer.LinkModeNone, true))
 }
 
-// ============================================================
-// seam_strings.go: ResolveSeamStrings additional coverage
-// ============================================================
-
 // (Already 85.7% — adding edge cases for the remaining branches)
-
-// ============================================================
-// display_title.go: ApplyDisplayTitleFromSource (80%)
-// ============================================================
 
 func TestApplyDisplayTitleFromSource_NilMovie(t *testing.T) {
 	// Should not panic with nil movie
@@ -1279,10 +1201,6 @@ func TestApplyDisplayTitleFromSource_NilMovie(t *testing.T) {
 		ApplyDisplayTitleFromSource(context.Background(), nil, nil, "", template.NewEngine(), nfo.NFONameConfig{})
 	})
 }
-
-// ============================================================
-// RevertLogConfig: ToNFONameConfig with nil NFOCfg
-// ============================================================
 
 func TestRevertLogConfig_ToNFONameConfig_NilNFOCfg(t *testing.T) {
 	cfg := &RevertLogConfig{AllowRevert: true, NFOCfg: nil}
@@ -1303,19 +1221,11 @@ func TestRevertLogConfig_ToNFONameConfig_WithNFOCfg(t *testing.T) {
 	assert.Equal(t, 2, result.PartNumber)
 }
 
-// ============================================================
-// NewRevertLogConfig
-// ============================================================
-
 func TestNewRevertLogConfig(t *testing.T) {
 	cfg := NewRevertLogConfig(true, nil)
 	assert.True(t, cfg.AllowRevert)
 	assert.Nil(t, cfg.NFOCfg)
 }
-
-// ============================================================
-// WorkflowFactory: NewWorkflow with real DB for full coverage
-// ============================================================
 
 func TestWorkflowFactory_FullLifecycle(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
@@ -1336,10 +1246,6 @@ func TestWorkflowFactory_FullLifecycle(t *testing.T) {
 	assert.NotEqual(t, fmt.Sprintf("%p", wf1), fmt.Sprintf("%p", wf2))
 }
 
-// ============================================================
-// NewScrapeOnlyWorkflow via WorkflowFactory
-// ============================================================
-
 func TestWorkflowFactory_ScrapeOnlyLifecycle(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
 	factory, err := NewWorkflowFactory(fc)
@@ -1357,10 +1263,6 @@ func TestWorkflowFactory_ScrapeOnlyLifecycle(t *testing.T) {
 	assert.Contains(t, err.Error(), "directory is required")
 }
 
-// ============================================================
-// ScanOnly via WorkflowFactory
-// ============================================================
-
 func TestWorkflowFactory_ScanOnlyLifecycle(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
 	factory, err := NewWorkflowFactory(fc)
@@ -1375,10 +1277,6 @@ func TestWorkflowFactory_ScanOnlyLifecycle(t *testing.T) {
 	assert.Contains(t, scrapeErr.Error(), "scrape not configured")
 }
 
-// ============================================================
-// applyOrchImpl: Execute with nil fs
-// ============================================================
-
 func TestApplyOrchImpl_Execute_NilFs(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs: nil,
@@ -1391,10 +1289,6 @@ func TestApplyOrchImpl_Execute_NilFs(t *testing.T) {
 	assert.Contains(t, err.Error(), "filesystem is nil")
 	assert.Nil(t, result)
 }
-
-// ============================================================
-// applyOrchImpl: Execute with organize error + revertLog
-// ============================================================
 
 func TestApplyOrchImpl_Execute_OrganizeError_WithRevertLog(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -1425,13 +1319,6 @@ type failingOrganizer struct {
 func (f *failingOrganizer) Organize(_ context.Context, _ organizer.OrganizeCmd) (*organizer.OrganizeResult, error) {
 	return nil, errors.New("organization failed")
 }
-
-// ============================================================
-// ============================================================
-
-// ============================================================
-// compareOrchImpl: withConfig removed (workflowConfig eliminated)
-// ============================================================
 
 func TestCompareOrchImpl_Construction(t *testing.T) {
 	orch := &compareOrchImpl{

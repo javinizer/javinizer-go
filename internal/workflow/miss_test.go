@@ -19,10 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---------------------------------------------------------------------------
-// preview_orchestrator.go: previewOrchImpl.Execute (0%)
-// ---------------------------------------------------------------------------
-
 // mockStrategyPlan is an organizer.OperationStrategy that returns a fixed plan.
 type mockStrategyPlan struct {
 	plan *organizer.OrganizePlan
@@ -534,10 +530,6 @@ func TestPreviewOrchImpl_Execute_CancelledDuringPlanComputation(t *testing.T) {
 	require.NotNil(t, result)
 }
 
-// ---------------------------------------------------------------------------
-// preview_orchestrator.go: createPreviewStrategy (0%)
-// ---------------------------------------------------------------------------
-
 func TestPreviewOrchImpl_CreatePreviewStrategy_WithResolver(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	expectedPlan := &organizer.OrganizePlan{
@@ -597,10 +589,6 @@ func TestPreviewOrchImpl_CreatePreviewStrategy_NoResolverWithFs(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, strategy)
 }
-
-// ---------------------------------------------------------------------------
-// preview_helpers.go: generateNFOPaths (0%)
-// ---------------------------------------------------------------------------
 
 func TestGenerateNFOPaths_NFODisabled(t *testing.T) {
 	nfoPath, nfoPaths := generateNFOPaths(
@@ -667,10 +655,6 @@ func TestGenerateNFOPaths_PerFileNFOWithEmptyPaths(t *testing.T) {
 	assert.Len(t, nfoPaths, 1, "should only generate NFO for files with non-empty paths")
 }
 
-// ---------------------------------------------------------------------------
-// preview_helpers.go: validatePathLengths (0%)
-// ---------------------------------------------------------------------------
-
 func TestValidatePathLengths_ZeroMaxLength(t *testing.T) {
 	// MaxPathLength=0 should skip validation
 	assert.NotPanics(t, func() {
@@ -716,10 +700,6 @@ func TestValidatePathLengths_WithNFOPaths(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// factory.go: ScraperConstructionError (0%)
-// ---------------------------------------------------------------------------
-
 func TestScraperConstructionError_Error(t *testing.T) {
 	innerErr := errors.New("scraper build failed")
 	sce := NewScraperConstructionError(innerErr)
@@ -737,10 +717,6 @@ func TestScraperConstructionError_ErrorsIs(t *testing.T) {
 	sce := NewScraperConstructionError(innerErr)
 	assert.True(t, errors.Is(sce, innerErr), "ScraperConstructionError should unwrap to inner error")
 }
-
-// ---------------------------------------------------------------------------
-// factory.go: WorkflowFactory.PosterGen (0%)
-// ---------------------------------------------------------------------------
 
 func TestWorkflowFactory_PosterGen(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
@@ -763,10 +739,6 @@ func TestWorkflowFactory_PosterGen_Nil(t *testing.T) {
 	pg := factory.PosterGen()
 	assert.Nil(t, pg, "PosterGen should return nil when not configured")
 }
-
-// ---------------------------------------------------------------------------
-// factory.go: newStrategyResolver (14.3%)
-// ---------------------------------------------------------------------------
 
 func TestNewStrategyResolver_WithOrgCfg(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -801,10 +773,6 @@ func TestNewStrategyResolver_NilOrgCfg(t *testing.T) {
 	strategy := resolver(operationmode.OperationModeOrganize)
 	assert.NotNil(t, strategy)
 }
-
-// ---------------------------------------------------------------------------
-// factory.go: WorkflowFactory.NewWorkflow validation (73.3%)
-// ---------------------------------------------------------------------------
 
 func TestWorkflowFactory_NewWorkflow_NilOrganizer(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
@@ -850,12 +818,6 @@ func TestWorkflowFactory_NewWorkflow_NilBatchFileOpRepo(t *testing.T) {
 	assert.Contains(t, err.Error(), "batchFileOpRepo must not be nil")
 }
 
-// ---------------------------------------------------------------------------
-// factory.go: NewWorkflowFactory nil-validation (already covered by
-// TestWorkflowFactory_NewWorkflow_NilBatchFileOpRepo above +
-// TestNewWorkflow_NilMatcher below)
-// ---------------------------------------------------------------------------
-
 func TestNewWorkflow_NilMatcher(t *testing.T) {
 	fc := newFactoryConfigWithDB(t)
 	fc.Matcher = nil
@@ -863,10 +825,6 @@ func TestNewWorkflow_NilMatcher(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "matcher must not be nil")
 }
-
-// ---------------------------------------------------------------------------
-// display_title.go: ApplyDisplayTitleFromSource additional coverage (80%)
-// ---------------------------------------------------------------------------
 
 func TestApplyDisplayTitleFromSource_TemplateErrorFallsBackToTitle(t *testing.T) {
 	// Use a cancelled context to trigger template execution error
@@ -919,10 +877,6 @@ func TestApplyDisplayTitleFromSource_WithContextCancellation(t *testing.T) {
 
 // noOpRevertLog tests already exist in revert_log_test.go — not duplicated here.
 
-// ---------------------------------------------------------------------------
-// revert_log.go: readNFOSnapshot additional coverage (83.3%)
-// ---------------------------------------------------------------------------
-
 func TestReadNFOSnapshot_CanonicalizeError(t *testing.T) {
 	// Use a path that will cause canonicalize to fail
 	fs := afero.NewMemMapFs()
@@ -930,10 +884,6 @@ func TestReadNFOSnapshot_CanonicalizeError(t *testing.T) {
 	assert.Empty(t, result.Content)
 	assert.Empty(t, result.FoundPath)
 }
-
-// ---------------------------------------------------------------------------
-// revert_log.go: buildGeneratedFilesJSON additional coverage (79.2%)
-// ---------------------------------------------------------------------------
 
 func TestBuildGeneratedFilesJSON_WithBothNFOAndDownloads(t *testing.T) {
 	result := buildGeneratedFilesJSON(logging.GlobalLogger(),
@@ -973,10 +923,6 @@ func TestBuildGeneratedFilesJSON_OnlyNotMovedSubtitles(t *testing.T) {
 	result := buildGeneratedFilesJSON(logging.GlobalLogger(), "", subtitles, nil)
 	assert.Empty(t, result)
 }
-
-// ---------------------------------------------------------------------------
-// Helper functions for tests
-// ---------------------------------------------------------------------------
 
 func configForFactory() *config.Config {
 	cfg := config.DefaultConfig(nil, nil)

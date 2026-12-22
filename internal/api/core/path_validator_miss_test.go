@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- ValidateAndOpenPath: validation fails (empty allow list) ---
-
 func TestValidateAndOpenPath_Miss_EmptyAllowList(t *testing.T) {
 	tempDir := t.TempDir()
 	securityCfg := &SecurityNarrowConfig{
@@ -27,8 +25,6 @@ func TestValidateAndOpenPath_Miss_EmptyAllowList(t *testing.T) {
 	assert.Empty(t, path)
 	assert.True(t, errors.Is(err, apperrors.ErrAllowedDirsEmpty))
 }
-
-// --- ValidateAndOpenPath: path does not exist between validation and stat ---
 
 func TestValidateAndOpenPath_Miss_PathDeletedAfterValidation(t *testing.T) {
 	tempDir := t.TempDir()
@@ -53,8 +49,6 @@ func TestValidateAndOpenPath_Miss_PathDeletedAfterValidation(t *testing.T) {
 	assert.Nil(t, f)
 }
 
-// --- ValidateAndOpenPath: file instead of dir after validation ---
-
 func TestValidateAndOpenPath_Miss_FileInsteadOfDirAfterValidation(t *testing.T) {
 	tempDir := t.TempDir()
 	tempFile := filepath.Join(tempDir, "testfile.txt")
@@ -71,8 +65,6 @@ func TestValidateAndOpenPath_Miss_FileInsteadOfDirAfterValidation(t *testing.T) 
 	assert.Nil(t, f)
 }
 
-// --- PathValidator.validate: stat error that is not IsNotExist ---
-
 func TestPathValidator_Validate_Miss_StatNonNotExistError(t *testing.T) {
 	tempDir := t.TempDir()
 
@@ -86,8 +78,6 @@ func TestPathValidator_Validate_Miss_StatNonNotExistError(t *testing.T) {
 	assert.True(t, errors.Is(err, apperrors.ErrPathInvalid))
 }
 
-// --- PathValidator.validate: file instead of dir ---
-
 func TestPathValidator_Validate_Miss_FileNotDir(t *testing.T) {
 	tempDir := t.TempDir()
 	tempFile := filepath.Join(tempDir, "testfile.txt")
@@ -99,8 +89,6 @@ func TestPathValidator_Validate_Miss_FileNotDir(t *testing.T) {
 	assert.True(t, errors.Is(err, apperrors.ErrPathNotDir))
 }
 
-// --- PathValidator.validate: dir instead of file ---
-
 func TestPathValidator_Validate_Miss_DirNotFile(t *testing.T) {
 	tempDir := t.TempDir()
 	subDir := filepath.Join(tempDir, "subdir")
@@ -111,8 +99,6 @@ func TestPathValidator_Validate_Miss_DirNotFile(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrPathNotFile))
 }
-
-// --- PathValidator.validate: denied path ---
 
 func TestPathValidator_Validate_Miss_DeniedPath(t *testing.T) {
 	tempDir := t.TempDir()
@@ -127,8 +113,6 @@ func TestPathValidator_Validate_Miss_DeniedPath(t *testing.T) {
 	assert.True(t, errors.Is(err, apperrors.ErrPathInDenylist))
 }
 
-// --- PathValidator.validate: path outside allowed directories ---
-
 func TestPathValidator_Validate_Miss_OutsideAllowed(t *testing.T) {
 	tempDir := t.TempDir()
 	allowedDir := filepath.Join(tempDir, "allowed")
@@ -142,8 +126,6 @@ func TestPathValidator_Validate_Miss_OutsideAllowed(t *testing.T) {
 	assert.True(t, errors.Is(err, apperrors.ErrPathOutsideAllowed))
 }
 
-// --- PathValidator.validate: path does not exist ---
-
 func TestPathValidator_Validate_Miss_NotExist(t *testing.T) {
 	tempDir := t.TempDir()
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
@@ -153,8 +135,6 @@ func TestPathValidator_Validate_Miss_NotExist(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrPathNotExist))
 }
-
-// --- PathValidator: allowlist entry that doesn't resolve ---
 
 func TestPathValidator_Miss_AllowEntryUnresolvable(t *testing.T) {
 	tempDir := t.TempDir()
@@ -169,8 +149,6 @@ func TestPathValidator_Miss_AllowEntryUnresolvable(t *testing.T) {
 	assert.True(t, filepath.IsAbs(result))
 }
 
-// --- PathValidator: denylist entry that doesn't resolve ---
-
 func TestPathValidator_Miss_DenyEntryUnresolvable(t *testing.T) {
 	tempDir := t.TempDir()
 	subDir := filepath.Join(tempDir, "subdir")
@@ -182,8 +160,6 @@ func TestPathValidator_Miss_DenyEntryUnresolvable(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, filepath.IsAbs(result))
 }
-
-// --- ValidateScanPath: valid path ---
 
 func TestValidateScanPath_Miss_ValidPath(t *testing.T) {
 	tempDir := t.TempDir()
@@ -199,8 +175,6 @@ func TestValidateScanPath_Miss_ValidPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, filepath.IsAbs(result))
 }
-
-// --- ValidateScanPath: denied path ---
 
 func TestValidateScanPath_Miss_DeniedPath(t *testing.T) {
 	tempDir := t.TempDir()
@@ -218,8 +192,6 @@ func TestValidateScanPath_Miss_DeniedPath(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- PathValidator.canonicalizePath: LstatIfPossible error that is not IsNotExist ---
-
 func TestPathValidator_CanonicalizePath_Miss_LstatError(t *testing.T) {
 	tempDir := t.TempDir()
 	// Use a fs that returns a non-NotExist error on Stat/Lstat
@@ -232,8 +204,6 @@ func TestPathValidator_CanonicalizePath_Miss_LstatError(t *testing.T) {
 	_, err := v.canonicalizePath(nonExistent)
 	require.Error(t, err)
 }
-
-// --- ValidateAndOpenPath: valid subdirectory ---
 
 func TestValidateAndOpenPath_Miss_ValidSubdirectory(t *testing.T) {
 	tempDir := t.TempDir()

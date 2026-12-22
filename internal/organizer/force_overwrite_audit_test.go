@@ -563,13 +563,6 @@ func TestForceOverwriteAudit_BatchDup_TOCTOUInterplay(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// P3 (review round 1): link-install + in-place authorized lanes. Every lane
-// whose execute leg replaces resident bytes under -f carries the same crumb,
-// keyed to execute-time occupancy; lanes that only reshape names without
-// destroying foreign bytes stay silent deliberately.
-// ---------------------------------------------------------------------------
-
 // forceAuditStrategyFixture builds a MemMapFs with a source under /in and an
 // organize-strategy wired to the given linker (MemLinker records installs;
 // nil uses OSLinker for OsFs fixtures).

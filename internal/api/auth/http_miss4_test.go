@@ -17,10 +17,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 )
 
-// --- requireTokenOrSession: nil deps fails closed (503) ---
-
-// --- requireTokenOrSession: nil auth fails closed (503) ---
-
 func TestMiss4_RequireTokenOrSession_NilAuth(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -64,8 +60,6 @@ func TestMiss4_RequireTokenOrSession_NoOpAuthPassesThrough(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-// --- requireTokenOrSession: session with ErrAuthNotInitialized returns 503 ---
-
 func TestMiss4_RequireTokenOrSession_SessionAuthNotInit(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -87,8 +81,6 @@ func TestMiss4_RequireTokenOrSession_SessionAuthNotInit(t *testing.T) {
 	assert.False(t, called)
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
-
-// --- requireTokenOrSession: Bearer token with invalid prefix ---
 
 func TestMiss4_RequireTokenOrSession_BearerInvalidPrefix(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -112,8 +104,6 @@ func TestMiss4_RequireTokenOrSession_BearerInvalidPrefix(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-// --- setupAuth: already initialized returns 409 ---
-
 func TestMiss4_SetupAuth_AlreadyInitialized(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -136,8 +126,6 @@ func TestMiss4_SetupAuth_AlreadyInitialized(t *testing.T) {
 
 	assert.Equal(t, http.StatusConflict, w.Code)
 }
-
-// --- setupAuth: with bootstrap secret, wrong secret ---
 
 func TestMiss4_SetupAuth_WrongBootstrapSecret(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -163,8 +151,6 @@ func TestMiss4_SetupAuth_WrongBootstrapSecret(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
-// --- loginAuth: auth not initialized returns 503 ---
-
 func TestMiss4_LoginAuth_AuthNotInitialized(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -186,8 +172,6 @@ func TestMiss4_LoginAuth_AuthNotInitialized(t *testing.T) {
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
-
-// --- loginAuth: invalid credentials returns 401 ---
 
 func TestMiss4_LoginAuth_InvalidCredentials(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
@@ -211,8 +195,6 @@ func TestMiss4_LoginAuth_InvalidCredentials(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-// --- parseCIDRList tests ---
-
 func TestMiss4_ParseCIDRList(t *testing.T) {
 	assert.Nil(t, parseCIDRList(""))
 	assert.Nil(t, parseCIDRList("   "))
@@ -224,16 +206,12 @@ func TestMiss4_ParseCIDRList(t *testing.T) {
 	assert.Len(t, cidrs, 1)
 }
 
-// --- isTrustedClient ---
-
 func TestMiss4_IsTrustedClient(t *testing.T) {
 	assert.True(t, isTrustedClient("127.0.0.1", nil))
 	assert.True(t, isTrustedClient("[::1]", nil))
 	assert.False(t, isTrustedClient("8.8.8.8", nil))
 	assert.False(t, isTrustedClient("not-an-ip", nil))
 }
-
-// --- peerIP ---
 
 func TestMiss4_PeerIP(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", peerIP("127.0.0.1:12345"))

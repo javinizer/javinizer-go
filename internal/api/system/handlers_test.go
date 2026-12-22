@@ -38,7 +38,6 @@ func init() {
 // and optional instances. Use this for tests that need scraper metadata (options, display titles).
 func newTestRegistry(instances ...models.Scraper) *scraperutil.ScraperRegistry {
 	reg := scraperutil.NewScraperRegistry()
-	// Copy all registrations from base
 	for name, r := range baseTestRegistry.GetAll() {
 		reg.Register(r)
 		_ = name
@@ -207,7 +206,6 @@ func TestGetAvailableScrapers(t *testing.T) {
 				assert.True(t, resp.Scrapers[0].Enabled)
 				assert.NotEmpty(t, resp.Scrapers[0].Options)
 
-				// Verify options exist
 				optionKeys := make(map[string]bool)
 				for _, opt := range resp.Scrapers[0].Options {
 					optionKeys[opt.Key] = true
@@ -905,7 +903,6 @@ func TestUpdateConfig(t *testing.T) {
 }
 
 func TestUpdateConfig_ConcurrentAccess(t *testing.T) {
-	// Test that concurrent config updates are properly serialized
 	cfg := config.DefaultConfig(nil, nil)
 
 	tempConfigFile := t.TempDir() + "/config.yaml"
@@ -1166,7 +1163,6 @@ func TestHealthCheck_MultipleCalls(t *testing.T) {
 
 	router := newTestRouter(http.MethodGet, "/health", healthCheck(deps))
 
-	// Call health check multiple times
 	for i := 0; i < 10; i++ {
 		w := performRequest(router, "GET", "/health", nil)
 

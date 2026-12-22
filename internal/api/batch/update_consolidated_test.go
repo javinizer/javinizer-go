@@ -49,8 +49,6 @@ func TestMiss5_UpdateBatchJob_InvalidPreset(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- organizeJob: copy_only flag ---
-
 func TestMiss5_UpdateBatchJob_InvalidSeamStrings(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -76,8 +74,6 @@ func TestMiss5_UpdateBatchJob_InvalidSeamStrings(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// --- updateBatchJob: valid update with body ---
-
 func TestMiss5_UpdateBatchJob_SuccessfulEmptyBody(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -101,8 +97,6 @@ func TestMiss5_UpdateBatchJob_SuccessfulEmptyBody(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
-
-// --- updateBatchJob: invalid seam strings ---
 
 func TestMiss5_UpdateBatchJob_ValidBody(t *testing.T) {
 	initTestWebSocket(t)
@@ -133,8 +127,6 @@ func TestMiss5_UpdateBatchJob_ValidBody(t *testing.T) {
 	assert.Equal(t, "Update started", resp["message"])
 }
 
-// --- updateBatchJob: preset validation ---
-
 func TestMiss6_UpdateBatchJob_MutuallyExclusiveOptions(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -163,8 +155,6 @@ func TestMiss6_UpdateBatchJob_MutuallyExclusiveOptions(t *testing.T) {
 	assert.Contains(t, resp["error"], "mutually exclusive")
 }
 
-// --- previewOrganize: movie not found in job ---
-
 func TestMiss6_UpdateBatchJob_WithBody(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -189,8 +179,6 @@ func TestMiss6_UpdateBatchJob_WithBody(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
-
-// --- updateBatchJob: force_overwrite and preserve_nfo are mutually exclusive ---
 
 func TestMiss7_UpdateBatchJob_EmptyBody(t *testing.T) {
 	initTestWebSocket(t)
@@ -218,8 +206,6 @@ func TestMiss7_UpdateBatchJob_EmptyBody(t *testing.T) {
 
 // --- updateBatchJob: body with content-length 0 ---
 
-// --- previewOrganize: organize mode with denied directory ---
-
 func TestMiss7_UpdateBatchJob_NotFound(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -240,8 +226,6 @@ func TestMiss7_UpdateBatchJob_NotFound(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
-
-// --- updateBatchJob: not completed status ---
 
 func TestMiss7_UpdateBatchJob_RunningJob(t *testing.T) {
 	initTestWebSocket(t)
@@ -268,8 +252,6 @@ func TestMiss7_UpdateBatchJob_RunningJob(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, w.Code)
 }
 
-// --- updateBatchJob: job not found ---
-
 func TestMiss7_UpdateBatchJob_WithPreset(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -294,8 +276,6 @@ func TestMiss7_UpdateBatchJob_WithPreset(t *testing.T) {
 
 	assert.True(t, w.Code == http.StatusOK || w.Code == http.StatusInternalServerError, "Expected 200 or 500, got %d", w.Code)
 }
-
-// --- updateBatchJob: running job returns 409 ---
 
 func TestMiss7_UpdateBatchJob_ZeroContentLength(t *testing.T) {
 	initTestWebSocket(t)
@@ -324,8 +304,6 @@ func TestMiss7_UpdateBatchJob_ZeroContentLength(t *testing.T) {
 
 	assert.True(t, w.Code == http.StatusOK || w.Code == http.StatusInternalServerError, "Expected 200 or 500, got %d", w.Code)
 }
-
-// --- updateBatchJob: valid body with preset ---
 
 func TestUpdateBatchJob_InvalidJSONBody(t *testing.T) {
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
@@ -397,10 +375,6 @@ func TestUpdateBatchJob_Miss2_ContentLengthZero(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "Update started")
 }
 
-// ---------------------------------------------------------------------------
-// updateBatchJob: io.ReadAll error with errorReader
-// ---------------------------------------------------------------------------
-
 // errorReader always returns an error on Read
 func TestUpdateBatchJob_Miss2_InvalidJSONBody(t *testing.T) {
 	initTestWebSocket(t)
@@ -430,10 +404,6 @@ func TestUpdateBatchJob_Miss2_InvalidJSONBody(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "Invalid request body")
 }
 
-// ---------------------------------------------------------------------------
-// updateBatchJob: PostApplyFunc closure (success path with valid body)
-// ---------------------------------------------------------------------------
-
 func TestUpdateBatchJob_Miss2_ReadAllError(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -451,7 +421,6 @@ func TestUpdateBatchJob_Miss2_ReadAllError(t *testing.T) {
 
 	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	// Use an errorReader to simulate ReadAll failure
 	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", &errorReader{})
 	req.Header.Set("Content-Type", "application/json")
 	req.ContentLength = 100
@@ -461,10 +430,6 @@ func TestUpdateBatchJob_Miss2_ReadAllError(t *testing.T) {
 	assert.Equal(t, 400, w.Code)
 	assert.Contains(t, w.Body.String(), "Failed to read request body")
 }
-
-// ---------------------------------------------------------------------------
-// updateBatchJob: invalid JSON body path (with ContentLength > 0 and body > 0 bytes)
-// ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss2_ValidBodyWithSkipOptions(t *testing.T) {
 	initTestWebSocket(t)
@@ -493,14 +458,6 @@ func TestUpdateBatchJob_Miss2_ValidBodyWithSkipOptions(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "Update started")
 }
 
-// ---------------------------------------------------------------------------
-// previewOrganize: organize/preview mode with denied directory
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// updateBatchJob: job not found
-// ---------------------------------------------------------------------------
-
 func TestUpdateBatchJob_Miss3_InvalidSeamStrings(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -526,10 +483,6 @@ func TestUpdateBatchJob_Miss3_InvalidSeamStrings(t *testing.T) {
 	assert.Equal(t, 400, w.Code)
 }
 
-// ---------------------------------------------------------------------------
-// updateBatchJob: PostApplyFunc success path with organize event emission
-// ---------------------------------------------------------------------------
-
 func TestUpdateBatchJob_Miss3_JobAlreadyRunning(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -552,10 +505,6 @@ func TestUpdateBatchJob_Miss3_JobAlreadyRunning(t *testing.T) {
 
 	assert.Equal(t, 409, w.Code)
 }
-
-// ---------------------------------------------------------------------------
-// updateBatchJob: job not completed
-// ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss3_JobNotCompleted(t *testing.T) {
 	initTestWebSocket(t)
@@ -580,10 +529,6 @@ func TestUpdateBatchJob_Miss3_JobNotCompleted(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "must be completed")
 }
 
-// ---------------------------------------------------------------------------
-// updateBatchJob: invalid seam strings
-// ---------------------------------------------------------------------------
-
 func TestUpdateBatchJob_Miss3_JobNotFound(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -596,10 +541,6 @@ func TestUpdateBatchJob_Miss3_JobNotFound(t *testing.T) {
 
 	assert.Equal(t, 404, w.Code)
 }
-
-// ---------------------------------------------------------------------------
-// updateBatchJob: job already running
-// ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss3_PostApplySuccessPath(t *testing.T) {
 	initTestWebSocket(t)
@@ -629,10 +570,6 @@ func TestUpdateBatchJob_Miss3_PostApplySuccessPath(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "Update started")
 }
 
-// ---------------------------------------------------------------------------
-// organizeJob: goroutine-based organize path (workflow creation succeeds)
-// ---------------------------------------------------------------------------
-
 func TestUpdateBatchJob_Miss4_JobNotFound(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -654,8 +591,6 @@ func TestUpdateBatchJob_Miss4_JobNotFound(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-// --- updateBatchJob: force_overwrite and preserve_nfo are mutually exclusive ---
-
 func TestUpdateBatchJob_Miss4_MutuallyExclusive(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -670,7 +605,6 @@ func TestUpdateBatchJob_Miss4_MutuallyExclusive(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	batchDeps := testkit.GetTestRuntime(deps)
 
-	// Create a completed job through the store
 	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
 	setJobStatus(job, models.JobStatusCompleted)
 
@@ -685,8 +619,6 @@ func TestUpdateBatchJob_Miss4_MutuallyExclusive(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Contains(t, resp.Error, "mutually exclusive")
 }
-
-// --- organizeJob: preview mode returns 400 ---
 
 func TestUpdateBatchJob_Miss4_NotCompleted(t *testing.T) {
 	initTestWebSocket(t)
@@ -737,8 +669,6 @@ func TestUpdateBatchJob_Miss4_RunningJob(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, w.Code)
 }
 
-// --- updateBatchJob: not completed returns 400 ---
-
 func TestUpdateBatchJob_Miss_BodyReadFailure(t *testing.T) {
 	initTestWebSocket(t)
 
@@ -766,10 +696,6 @@ func TestUpdateBatchJob_Miss_BodyReadFailure(t *testing.T) {
 
 	assert.Equal(t, 400, w.Code)
 }
-
-// ---------------------------------------------------------------------------
-// organizeJob: successful organize with copy_only=true
-// ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss_EmptyBody(t *testing.T) {
 	initTestWebSocket(t)
@@ -878,13 +804,6 @@ func TestUpdateBatchJob_Miss_InvalidScalarStrategy(t *testing.T) {
 	// Binding validation should reject invalid scalar strategy
 	assert.Equal(t, 400, w.Code)
 }
-
-// ---------------------------------------------------------------------------
-// previewOrganize: 85.7% → uncovered branches:
-// - Movie override in request (req.Movie != nil)
-// - Job not found (404)
-// - Movie not found in job (404)
-// ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss_JobNotCompleted(t *testing.T) {
 	initTestWebSocket(t)
@@ -1053,10 +972,6 @@ func TestUpdateBatchJob_ValidNoBody(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "Update started")
 }
-
-// --- listBatchJobs coverage (lifecycle.go:244) ---
-
-// --- updateBatchJob: async apply launch is tracked so teardown can join it ---
 
 func TestUpdateAsyncLaunch_TrackedAndJoined(t *testing.T) {
 	initTestWebSocket(t)

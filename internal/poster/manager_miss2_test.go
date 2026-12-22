@@ -157,7 +157,6 @@ func TestMiss2_DownloadFromURL_PathTraversalPosterID(t *testing.T) {
 
 func TestMiss2_CopyFile_DestCreateError(t *testing.T) {
 	fs := afero.NewMemMapFs()
-	// Write source file
 	require.NoError(t, afero.WriteFile(fs, "/src.txt", []byte("content"), 0644))
 
 	// Use a fs that fails on Create for specific paths

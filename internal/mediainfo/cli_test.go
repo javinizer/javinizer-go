@@ -544,7 +544,6 @@ func TestCLIProber_Probe_EmptyOutput(t *testing.T) {
 		t.Skip("Shell scripts cannot be executed directly on Windows")
 	}
 
-	// Create a script that outputs empty string
 	tmpDir := t.TempDir()
 	scriptPath := filepath.Join(tmpDir, "empty_output.sh")
 	err := os.WriteFile(scriptPath, []byte("#!/bin/sh\necho ''"), 0755)

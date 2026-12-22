@@ -122,7 +122,6 @@ func TestProcessUpdateMode_SkipsExcludedAndInvalidResults(t *testing.T) {
 func TestProcessUpdateMode_RespectsNFOEnabledConfig(t *testing.T) {
 	initTestWebSocket(t)
 
-	// Test with NFO disabled
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Output.Download.DownloadCover = false
 	cfg.Output.Download.DownloadPoster = false

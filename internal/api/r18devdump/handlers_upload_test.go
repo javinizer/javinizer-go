@@ -174,8 +174,6 @@ func newUploadHandler(t *testing.T) (*dumpHandler, string, *uploadTestServer) {
 	return h, dumpPath, newUploadTestServer(t, h)
 }
 
-// --- happy paths ---
-
 func TestUpload_RawDump_HappyPath(t *testing.T) {
 	h, dumpPath, srv := newUploadHandler(t)
 	status, _, _ := srv.doUpload(t, buildUploadBody(t, gzBytes(t, uploadOneRowDump), "r18dotdev_dump_2026-09-20.sql.gz"))
@@ -252,8 +250,6 @@ func TestUpload_Sidecar_HappyPath_PreservesEmbeddedProvenance(t *testing.T) {
 	assert.Equal(t, embedded, stats.SourceURL, "sidecar upload must preserve embedded dump_meta provenance, not the multipart filename")
 }
 
-// --- envelope failures ---
-
 func TestUpload_EnvelopeFailures(t *testing.T) {
 	mk := func(mods func(mw *multipart.Writer)) uploadReq {
 		var buf bytes.Buffer
@@ -327,8 +323,6 @@ func TestUpload_EnvelopeFailures(t *testing.T) {
 	})
 }
 
-// --- size cap ---
-
 func TestUpload_DeclaredOversize_Preflight(t *testing.T) {
 	h, _, srv := newUploadHandler(t)
 	h.uploadMaxBytes = 100
@@ -377,8 +371,6 @@ func TestUpload_SuppressedMaxBytesError_Still413(t *testing.T) {
 	status, _, _ := srv.doUpload(t, req)
 	assert.Equal(t, http.StatusRequestEntityTooLarge, status)
 }
-
-// --- stall watchdog ---
 
 func TestUpload_InboundStall_408ThenFreshRetrySucceeds(t *testing.T) {
 	h, _, srv := newUploadHandler(t)
@@ -447,8 +439,6 @@ func TestUpload_SequentialUploadsAfterFailure(t *testing.T) {
 	assert.Empty(t, lastErr, "kind must be cleared by the following success")
 	assert.Empty(t, kind)
 }
-
-// --- payload classification / failure kinds ---
 
 func TestUpload_NeitherMagic_Validation(t *testing.T) {
 	h, dumpPath, srv := newUploadHandler(t)
@@ -594,8 +584,6 @@ func TestUpload_UppercaseContentID_Preserved(t *testing.T) {
 	assert.Equal(t, "118IPX00535", cid)
 }
 
-// --- swap failure paths ---
-
 func TestUpload_Sidecar_RenameFailure_RestoresPrevious(t *testing.T) {
 	h, dumpPath, srv := newUploadHandler(t)
 	buildTestDump(t, dumpPath, "118ipx00535", "IPX-535")
@@ -627,8 +615,6 @@ func TestUpload_Sidecar_ReloadFailureAfterRename_FileKept(t *testing.T) {
 	_, err := os.Stat(dumpPath)
 	require.NoError(t, err, "a reload failure must never delete the installed (valid) dump")
 }
-
-// --- concurrency ---
 
 func TestUpload_DuringOperation_Conflict409_AndStatusUntouched(t *testing.T) {
 	h, _, srv := newUploadHandler(t)
@@ -703,8 +689,6 @@ func TestClear_DuringUploadJob409(t *testing.T) {
 	unblock()
 	awaitFixtureDone(t, h)
 }
-
-// --- status / progress semantics ---
 
 func TestUpload_202ClearsStatusImmediately(t *testing.T) {
 	h, _, srv := newUploadHandler(t)
@@ -782,8 +766,6 @@ func TestUpload_UnsupportedDeadlineWriter_FailsClosed(t *testing.T) {
 	assert.Equal(t, "import", kind)
 	assert.False(t, running, "guard fully released")
 }
-
-// --- desktop deadline lift ---
 
 func TestUpload_DesktopDeadlineServer_SlowBodySucceeds(t *testing.T) {
 	// Mirrors the desktop server policy (30s read/write deadlines, scaled

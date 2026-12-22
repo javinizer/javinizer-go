@@ -404,7 +404,6 @@ func TestRescrapePhase_CompleteRescrape_MultipartMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, outcome)
 
-	// Verify that multipart metadata was applied
 	committed := rm.results["/source/IPX-777-pt1.mp4"]
 	require.NotNil(t, committed)
 	assert.True(t, committed.FileMatchInfo.IsMultiPart, "IsMultiPart should be set from models.FileMatchInfo")

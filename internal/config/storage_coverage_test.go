@@ -26,7 +26,6 @@ func TestAtomicReplaceFile_Overwrite(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "testfile.yaml")
 
-	// Write initial content
 	require.NoError(t, defaultStorage().atomicReplace(path, []byte("initial")))
 
 	// Overwrite
