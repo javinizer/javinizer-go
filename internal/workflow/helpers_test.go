@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -13,10 +14,53 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// seedFailedHistoryStatus exercises Undo against a synthetic history-status
-// variant after fully published filesystem work. It is not failed-Apply or
-// compensation coverage: successful terminal completion cannot be changed by
-// CompleteFailed. Preserve the exact successful journal and ownership proofs.
+func wfWrite(t *testing.T, fs afero.Fs, path, body string) {
+	t.Helper()
+	require.NoError(t, fs.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, afero.WriteFile(fs, path, []byte(body), 0o644))
+}
+
+func wfRead(t *testing.T, fs afero.Fs, path string) string {
+	t.Helper()
+	b, err := afero.ReadFile(fs, path)
+	require.NoError(t, err)
+	return string(b)
+}
+
+func wfExist(t *testing.T, fs afero.Fs, path string) {
+	t.Helper()
+	_, err := fs.Stat(path)
+	require.NoError(t, err)
+}
+
+func wfNoExist(t *testing.T, fs afero.Fs, path string) {
+	t.Helper()
+	_, err := fs.Stat(path)
+	require.True(t, os.IsNotExist(err))
+}
+
+func wfOSWrite(t *testing.T, path, body string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o644))
+}
+
+func wfOSRead(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(b)
+}
+
+func wfMemFS(t *testing.T, files map[string]string) afero.Fs {
+	t.Helper()
+	fs := afero.NewMemMapFs()
+	for p, body := range files {
+		wfWrite(t, fs, p, body)
+	}
+	return fs
+}
+
 func seedFailedHistoryStatus(t *testing.T, repo *database.BatchFileOperationRepository, id OperationID) {
 	t.Helper()
 	recordID, err := strconv.ParseUint(id, 10, 64)

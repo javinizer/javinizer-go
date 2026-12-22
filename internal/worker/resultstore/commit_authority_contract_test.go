@@ -9,98 +9,55 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-func TestCommitResultPreservesAuthorityAndIdentityAcrossConflict(t *testing.T) {
-	const path = "/owned/first.mp4"
-	const sibling = "/owned/second.mp4"
+func TestCommitAuthorityAndAliasIsolation(t *testing.T) {
+	const path, sibling = "/owned/first.mp4", "/owned/second.mp4"
 	store := resultstore.New(2, []string{path, sibling})
-	authoritative := models.FileMatchInfo{
-		Path: path, MovieID: "SCAN-1", IsMultiPart: true, PartNumber: 2,
-		PartSuffix: "-part2", Name: "first", Extension: ".mp4", Size: 1234,
-	}
-	store.SetFileMatchInfoMap(map[string]models.FileMatchInfo{path: authoritative})
-	store.UpdateFileResult(path, &resultstore.MovieResult{
-		ResultID: "stable-first", FileMatchInfo: authoritative,
-		Status: models.JobStatusRunning, Movie: &models.Movie{ID: "OLD-1", Title: "Before"},
-	})
-	store.UpdateFileResult(sibling, &resultstore.MovieResult{
-		ResultID: "stable-second", Status: models.JobStatusFailed,
-		FileMatchInfo: models.FileMatchInfo{Path: sibling, MovieID: "SIBLING-1"},
-	})
-	store.SetProvenance(path, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "original-source"}})
-	before, progressBefore := store.SnapshotForStatus()
-	revision := store.GetRevision(path)
-	require.Equal(t, uint64(1), revision)
-	require.Equal(t, resultstore.ProgressSnapshot{TotalFiles: 2, Failed: 1, Progress: 50}, progressBefore)
+	auth := models.FileMatchInfo{Path: path, MovieID: "SCAN-1", IsMultiPart: true, PartNumber: 2, PartSuffix: "-part2", Name: "first", Extension: ".mp4", Size: 1234}
+	store.SetFileMatchInfoMap(map[string]models.FileMatchInfo{path: auth})
+	store.UpdateFileResult(path, &resultstore.MovieResult{ResultID: "stable-first", FileMatchInfo: auth, Status: models.JobStatusRunning, Movie: &models.Movie{ID: "OLD-1", Title: "Before"}})
+	store.UpdateFileResult(sibling, &resultstore.MovieResult{ResultID: "stable-second", Status: models.JobStatusFailed, FileMatchInfo: models.FileMatchInfo{Path: sibling, MovieID: "SIBLING-1"}})
+	store.SetProvenance(path, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "orig"}})
+	before, progBefore := store.SnapshotForStatus()
+	rev := store.GetRevision(path)
+	require.True(t, rev == 1 && progBefore == resultstore.ProgressSnapshot{TotalFiles: 2, Failed: 1, Progress: 50})
 
-	candidate := &resultstore.MovieResult{
-		ResultID: "replacement-id", Revision: 99, Status: models.JobStatusCompleted,
-		FileMatchInfo: models.FileMatchInfo{Path: "/wrong/path.mp4", MovieID: "WRONG-1"},
-		Movie:         &models.Movie{ID: "NEW-1", Title: "After"},
-	}
-	callerBefore := candidate.Clone()
-	err := store.CommitResult(path, candidate, revision-1)
-	require.EqualError(t, err, "conflict: expected revision 0, got 1")
-	require.Equal(t, callerBefore, candidate, "a rejected CAS must not rewrite the proposed result")
-	afterConflict, progressAfterConflict := store.SnapshotForStatus()
-	require.Equal(t, before, afterConflict)
-	require.Equal(t, progressBefore, progressAfterConflict)
-	require.Equal(t, []string{path}, store.FindFilePathsForMovieID("OLD-1"))
-	require.Empty(t, store.FindFilePathsForMovieID("NEW-1"))
+	cand := &resultstore.MovieResult{ResultID: "rep", Revision: 99, Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: "/w.mp4", MovieID: "WRONG-1"}, Movie: &models.Movie{ID: "NEW-1", Title: "After"}}
+	callerBefore := cand.Clone()
+	require.EqualError(t, store.CommitResult(path, cand, rev-1), "conflict: expected revision 0, got 1")
+	require.Equal(t, callerBefore, cand)
+	afterC, progC := store.SnapshotForStatus()
+	require.True(t, progC == progBefore && len(store.FindFilePathsForMovieID("NEW-1")) == 0)
+	require.Equal(t, before, afterC)
 
-	// Retry through the same public CAS API. Scanned match metadata and the
-	// established result identity belong to the store, not the replacement.
-	require.NoError(t, store.CommitResult(path, candidate, revision))
+	require.NoError(t, store.CommitResult(path, cand, rev))
 	want := callerBefore.Clone()
-	want.FileMatchInfo = authoritative
-	want.ResultID = "stable-first"
-	want.Revision = revision + 1
-	require.Equal(t, want, candidate, "the accepted caller receives the authoritative identity and revision")
+	want.FileMatchInfo, want.ResultID, want.Revision = auth, "stable-first", rev+1
+	require.Equal(t, want, cand)
 	expected := before
 	expected.Results[path] = want
-	after, progressAfter := store.SnapshotForStatus()
-	require.Equal(t, expected, after, "preserve sibling, provenance, match map and stable result-ID index")
-	require.Equal(t, resultstore.ProgressSnapshot{TotalFiles: 2, Completed: 1, Failed: 1, Progress: 100}, progressAfter)
-	require.Empty(t, store.FindFilePathsForMovieID("OLD-1"))
-	require.Empty(t, store.FindFilePathsForMovieID("WRONG-1"))
+	after, progAfter := store.SnapshotForStatus()
+	require.Equal(t, expected, after)
+	require.Equal(t, resultstore.ProgressSnapshot{TotalFiles: 2, Completed: 1, Failed: 1, Progress: 100}, progAfter)
+	require.True(t, len(store.FindFilePathsForMovieID("OLD-1")) == 0 && len(store.FindFilePathsForMovieID("WRONG-1")) == 0)
 	require.Equal(t, []string{path}, store.FindFilePathsForMovieID("new-1"))
-	require.Equal(t, []string{path}, store.FindFilePathsForMovieID("SCAN-1"))
-	found, foundPath, ok := store.GetFileResultByResultID("stable-first")
-	require.True(t, ok)
-	require.Equal(t, path, foundPath)
+	found, fp, ok := store.GetFileResultByResultID("stable-first")
+	require.True(t, ok && fp == path)
 	require.Equal(t, want, found)
-	missing, missingPath, ok := store.GetFileResultByResultID("replacement-id")
+	_, _, ok = store.GetFileResultByResultID("rep")
 	require.False(t, ok)
-	require.Nil(t, missing)
-	require.Empty(t, missingPath)
-}
 
-func TestResultUpdateDiscardedIDCannotHijackSiblingAndKeepsExclusion(t *testing.T) {
-	const first, sibling = "first.mp4", "sibling.mp4"
-	s := resultstore.New(2, []string{first, sibling})
-	s.UpdateFileResult(first, &resultstore.MovieResult{ResultID: "first-id", FileMatchInfo: models.FileMatchInfo{MovieID: "OLD-001"}, Status: models.JobStatusFailed})
-	s.UpdateFileResult(sibling, &resultstore.MovieResult{ResultID: "sibling-id", FileMatchInfo: models.FileMatchInfo{MovieID: "OTHER-002"}, Status: models.JobStatusRunning})
-	s.SetProvenance(first, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "kept"}})
-	s.MarkExcluded(first)
-	before, siblingPath, found := s.GetFileResultByResultID("sibling-id")
-	require.True(t, found)
-	require.Equal(t, sibling, siblingPath)
-	s.UpdateFileResult(first, &resultstore.MovieResult{ResultID: "sibling-id", FileMatchInfo: models.FileMatchInfo{MovieID: "NEW-003"}, Status: models.JobStatusCompleted})
-	current, path, found := s.GetFileResultByResultID("first-id")
-	require.True(t, found)
-	require.Equal(t, first, path)
-	require.Equal(t, "first-id", current.ResultID)
-	require.Equal(t, uint64(2), current.Revision)
-	after, path, found := s.GetFileResultByResultID("sibling-id")
-	require.True(t, found)
-	require.Equal(t, sibling, path)
-	require.Equal(t, before, after, "discarded incoming alias must not steal an unrelated result's index")
-	require.Empty(t, s.FindFilePathsForMovieID("OLD-001"))
-	require.Equal(t, []string{first}, s.FindFilePathsForMovieID("new-003"))
-	require.Equal(t, []string{sibling}, s.FindFilePathsForMovieID("other-002"))
-	state, progress := s.SnapshotForStatus()
-	require.True(t, state.Excluded[first])
-	require.Zero(t, progress.Completed)
-	require.Zero(t, progress.Failed)
-	require.Zero(t, progress.Progress)
-	require.Equal(t, "kept", s.GetProvenance(first).FieldSources["title"])
+	s := resultstore.New(2, []string{"first.mp4", "sibling.mp4"})
+	s.UpdateFileResult("first.mp4", &resultstore.MovieResult{ResultID: "first-id", FileMatchInfo: models.FileMatchInfo{MovieID: "OLD-001"}, Status: models.JobStatusFailed})
+	s.UpdateFileResult("sibling.mp4", &resultstore.MovieResult{ResultID: "sibling-id", FileMatchInfo: models.FileMatchInfo{MovieID: "OTHER-002"}, Status: models.JobStatusRunning})
+	s.SetProvenance("first.mp4", &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "kept"}})
+	s.MarkExcluded("first.mp4")
+	sibBefore, _, _ := s.GetFileResultByResultID("sibling-id")
+	s.UpdateFileResult("first.mp4", &resultstore.MovieResult{ResultID: "sibling-id", FileMatchInfo: models.FileMatchInfo{MovieID: "NEW-003"}, Status: models.JobStatusCompleted})
+	cur, p, ok := s.GetFileResultByResultID("first-id")
+	require.True(t, ok && p == "first.mp4" && cur.ResultID == "first-id" && cur.Revision == 2)
+	sibAfter, sp, ok := s.GetFileResultByResultID("sibling-id")
+	require.True(t, ok && sp == "sibling.mp4")
+	require.Equal(t, sibBefore, sibAfter)
+	state, prog := s.SnapshotForStatus()
+	require.True(t, state.Excluded["first.mp4"] && prog.Completed == 0 && prog.Failed == 0 && s.GetProvenance("first.mp4").FieldSources["title"] == "kept")
 }

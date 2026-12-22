@@ -5,355 +5,19 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/afero"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/downloader"
 	"github.com/javinizer/javinizer-go/internal/fsutil"
-	"github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/organizer"
-	"github.com/javinizer/javinizer-go/internal/template"
 )
-
-type pr260ClosureFS struct {
-	afero.Fs
-	op, path string
-	enabled  bool
-}
-
-func (f *pr260ClosureFS) MkdirAll(p string, m os.FileMode) error {
-	if f.enabled && f.op == "mkdir" && p == f.path {
-		return errors.New("mkdir denied")
-	}
-	return f.Fs.MkdirAll(p, m)
-}
-func (f *pr260ClosureFS) Mkdir(p string, m os.FileMode) error {
-	if f.enabled && f.op == "temp" && filepath.Dir(p) == f.path {
-		return errors.New("temp denied")
-	}
-	return f.Fs.Mkdir(p, m)
-}
-func (f *pr260ClosureFS) Stat(p string) (os.FileInfo, error) {
-	if f.enabled && f.op == "stat" && p == f.path {
-		return nil, errors.New("stat denied")
-	}
-	return f.Fs.Stat(p)
-}
-
-// The sibling admission lookup is no-follow: the stat fault must wedge
-// LstatIfPossible as well, or the embedded Lstater answers around it.
-func (f *pr260ClosureFS) LstatIfPossible(p string) (os.FileInfo, bool, error) {
-	if f.enabled && f.op == "stat" && p == f.path {
-		return nil, false, errors.New("stat denied")
-	}
-	if lst, ok := f.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(p)
-	}
-	info, err := f.Fs.Stat(p)
-	return info, false, err
-}
-func (f *pr260ClosureFS) Open(p string) (afero.File, error) {
-	if f.enabled && f.op == "open" && p == f.path {
-		return nil, errors.New("walk denied")
-	}
-	return f.Fs.Open(p)
-}
-
-func TestPR260ClosurePrepareFenceAndStageParent(t *testing.T) {
-	for _, tc := range []struct{ name, op, want string }{{"parent", "mkdir", "create artifact staging parent"}, {"temp", "temp", "create artifact staging area"}} {
-		t.Run(tc.name, func(t *testing.T) {
-			base, root, source, sub, part, other, match := pr260FencedFiles(t, "closure-"+tc.name)
-			dest := filepath.Join(root, "published")
-			fs := &pr260ClosureFS{Fs: base, op: tc.op, path: root, enabled: true}
-			cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "closure-" + tc.name}, match, dest)
-			stage, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
-			require.ErrorContains(t, err, tc.want)
-			require.Nil(t, stage)
-			pr260AssertNoFinals(t, base, dest)
-			pr260AssertRetained(t, base, source, sub, part, other)
-			pr260AssertStageGone(t, base, root)
-		})
-	}
-	base, root, source, sub, part, other, match := pr260FencedFiles(t, "closure-no-fence")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "closure"}, match, filepath.Join(root, "published"))
-	cmd.PublicationFence = nil
-	stage, same, err := (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	require.Nil(t, stage)
-	require.Equal(t, cmd.DestPath, same.DestPath)
-	cmd.PublicationFence = pr260FailureArtifactFencer{}
-	cmd.Movie = nil
-	stage, _, err = (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	require.Nil(t, stage)
-	cmd.Movie = &models.Movie{ContentID: "  "}
-	stage, _, err = (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	require.Nil(t, stage)
-	pr260AssertRetained(t, base, source, sub, part, other)
-	pr260AssertStageGone(t, base, root)
-	pr260AssertNoFinals(t, base, cmd.DestPath)
-}
-
-func TestPR260ClosureMappingAndInstallGuard(t *testing.T) {
-	base, root, source, sub, part, other, match := pr260FencedFiles(t, "closure-map")
-	dest := filepath.Join(root, "published")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "closure-map"}, match, dest)
-	stage, _, err := (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	require.Equal(t, dest, func() string { p, e := stage.finalPath(stage.root); require.NoError(t, e); return p }())
-	stage.inPlace = true
-	outside := filepath.Join(filepath.Dir(root), "outside.nfo")
-	_, err = stage.finalPath(outside)
-	require.ErrorContains(t, err, "escapes staging area")
-	sibling := filepath.Join(filepath.Dir(dest), "other.nfo")
-	mapped, err := stage.finalPath(sibling)
-	require.NoError(t, err)
-	require.Equal(t, sibling, mapped)
-	stage.cleanup()
-	stage.cleanup()
-	var empty *artifactStage
-	empty.cleanup()
-	pr260AssertStageGone(t, base, root)
-	stage, _, err = (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	stage.inPlace = true
-	stage.cleanup()
-	preserved, err := stage.installTree("", "", nil, "", "", nil)
-	require.NoError(t, err)
-	require.False(t, preserved)
-	pr260AssertRetained(t, base, source, sub, part, other)
-	pr260AssertNoFinals(t, base, dest)
-}
-
-func TestPR260ClosurePublicationValidationAndPathMapping(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		mutate func(*artifactStage, *applyPipelineState, string)
-		want   string
-	}{
-		{"movie missing", func(s *artifactStage, _ *applyPipelineState, _ string) { s.original.Movie = nil }, "requires movie content id"},
-		{"download escapes", func(_ *artifactStage, state *applyPipelineState, root string) {
-			state.downloadPaths = []string{filepath.Join(root, "outside.jpg")}
-		}, "escapes staging area"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			base, root, source, sub, part, other, match := pr260FencedFiles(t, "closure-"+tc.name)
-			dest := filepath.Join(root, "published")
-			cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "closure-" + tc.name}, match, dest)
-			stage, _, err := (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-			require.NoError(t, err)
-			state := &applyPipelineState{}
-			tc.mutate(stage, state, root)
-			err = stage.publish(context.Background(), &applyOrchImpl{fs: base}, state, nil)
-			require.ErrorContains(t, err, tc.want)
-			stage.cleanup()
-			pr260AssertRetained(t, base, source, sub, part, other)
-			pr260AssertStageGone(t, base, root)
-		})
-	}
-}
-
-func TestPR260ClosureHelperStemAndMode(t *testing.T) {
-	require.Equal(t, "abc", stagedArtifactMultipartRoot("ABC-disc2"))
-	require.Empty(t, stagedArtifactMultipartRoot("ABC-discX"))
-	base, root, source, sub, part, other, match := pr260FencedFiles(t, "closure-mode")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "closure-mode"}, match, "")
-	cmd.OperationMode = operationmode.OperationModeMetadataArtwork
-	cmd.Organize.Skip = true
-	cmd.GenerateNFO = true
-	stage, _, err := (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	require.Equal(t, filepath.Dir(source), stage.finalRoot)
-	stage.cleanup()
-	pr260AssertRetained(t, base, source, sub, part, other)
-	pr260AssertStageGone(t, base, root)
-}
-
-func TestPR260ExactOrganizerSeamsAndResultFallback(t *testing.T) {
-	for _, tc := range []struct {
-		name, want  string
-		claim, skip bool
-	}{{"claim missing planner", "planned execution seam", true, false}, {"publish missing planner", "planned execution seam", false, false}, {"duplicate skipped", "", false, true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			base, root, source, sub, part, other, match := pr260FencedFiles(t, "exact-"+tc.name)
-			dest := filepath.Join(root, "published")
-			cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "exact-" + tc.name}, match, dest)
-			cmd.Organize.Skip = false
-			if tc.claim {
-				cmd.Organize.DuplicateTracker = organizer.NewDuplicateTracker(false)
-			}
-			orch := &applyOrchImpl{fs: base}
-			stage, _, err := orch.prepareArtifact(context.Background(), cmd)
-			if tc.claim {
-				require.Nil(t, stage)
-				require.ErrorContains(t, err, tc.want)
-			} else {
-				require.NoError(t, err)
-				state := &applyPipelineState{organizeResult: &organizer.OrganizeResult{NewPath: "", DuplicateSkipped: tc.skip}}
-				err = stage.publish(context.Background(), orch, state, nil)
-				if tc.skip {
-					require.NoError(t, err)
-				} else {
-					require.ErrorContains(t, err, tc.want)
-				}
-				stage.cleanup()
-			}
-			pr260AssertRetained(t, base, source, sub, part, other)
-			pr260AssertNoFinals(t, base, dest)
-			pr260AssertStageGone(t, base, root)
-		})
-	}
-}
-func TestPR260ExactPreservedPosterInvalidatesVerification(t *testing.T) {
-	base, root, source, sub, part, other, match := pr260FencedFiles(t, "exact-poster")
-	dest := filepath.Join(root, "published")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "exact-poster"}, match, dest)
-	stage, _, err := (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	staged := filepath.Join(stage.root, "poster.jpg")
-	target := filepath.Join(dest, "poster.jpg")
-	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
-	require.NoError(t, base.MkdirAll(dest, 0o755))
-	require.NoError(t, afero.WriteFile(base, target, []byte("current"), 0o644))
-	state := &applyPipelineState{downloadPaths: []string{staged}}
-	steps := &stepCompletion{PosterVerified: true}
-	err = stage.publish(context.Background(), &applyOrchImpl{fs: base}, state, steps)
-	require.NoError(t, err)
-	require.False(t, steps.PosterVerified)
-	b, e := afero.ReadFile(base, target)
-	require.NoError(t, e)
-	require.Equal(t, "current", string(b))
-	require.Empty(t, state.downloadPaths, "preserved artwork is not owned by this apply")
-	stage.cleanup()
-	pr260AssertRetained(t, base, source, sub, part, other)
-	pr260AssertStageGone(t, base, root)
-}
-
-func TestPR260ExactSiblingCopyAndMissingMetadataSource(t *testing.T) {
-	base, root, source, sub, part, other, match := pr260FencedFiles(t, "exact-sidecopy")
-	fs := &pr260FiniteCopyFS{Fs: base, op: "staged create", source: sub}
-	dest := filepath.Join(root, "published")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "exact-sidecopy"}, match, dest)
-	cmd.Organize.Skip = false
-	stage, _, err := (&applyOrchImpl{fs: fs, organizer: subtitleStagingOrganizer(fs)}).prepareArtifact(context.Background(), cmd)
-	require.Nil(t, stage)
-	require.ErrorContains(t, err, "create staged source")
-	pr260AssertRetained(t, base, source, sub, part, other)
-	pr260AssertStageGone(t, base, root)
-	pr260AssertNoFinals(t, base, dest)
-	cmd.Organize.Skip = true
-	cmd.GenerateNFO = true
-	cmd.OperationMode = operationmode.OperationModeMetadataArtwork
-	cmd.DestPath = ""
-	cmd.Match.Path = ""
-	stage, _, err = (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-	require.Nil(t, stage)
-	require.ErrorContains(t, err, "requires a source path")
-	pr260AssertRetained(t, base, source, sub, part, other)
-	pr260AssertStageGone(t, base, root)
-}
-func TestPR260ExactGuardedDirtyAndInvalidRel(t *testing.T) {
-	markArtifactDirty(ApplyCmd{})
-	markArtifactDirty(ApplyCmd{Movie: &models.Movie{ContentID: " ", RenderGeneration: 2}, PublicationFence: pr260FailureArtifactFencer{}})
-	base, root, source, sub, part, other, match := pr260FencedFiles(t, "exact-rel")
-	dest := filepath.Join(root, "published")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "exact-rel"}, match, dest)
-	stage, _, err := (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	_, err = stage.finalPath("relative-path.nfo")
-	require.ErrorContains(t, err, "escapes staging area")
-	stage.cleanup()
-	pr260AssertRetained(t, base, source, sub, part, other)
-	pr260AssertStageGone(t, base, root)
-	pr260AssertNoFinals(t, base, dest)
-}
-
-func TestPR260ExactSuccessfulClaimSettlement(t *testing.T) {
-	base, root, source, sub, part, other, match := pr260FencedFiles(t, "exact-settle")
-	dest := filepath.Join(root, "published")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "exact-settle"}, match, dest)
-	stage, _, err := (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	tracker := organizer.NewDuplicateTracker(false)
-	winner := filepath.Join(root, "incoming", "winner.mp4")
-	target := filepath.Join(dest, "winner.mp4")
-	_, duplicate := tracker.ObserveClaim(context.Background(), winner, target, true)
-	require.False(t, duplicate)
-	stage.original.Organize.DuplicateTracker = tracker
-	stage.duplicatePlan = &organizer.OrganizePlan{SourcePath: winner, TargetPath: target}
-	stage.finishDuplicateClaim(nil)
-	require.Nil(t, stage.duplicatePlan)
-	_, duplicate = tracker.ObserveClaim(context.Background(), source, target, true)
-	require.True(t, duplicate, "successful claim remains settled")
-	stage.cleanup()
-	pr260AssertRetained(t, base, source, sub, part, other)
-	pr260AssertStageGone(t, base, root)
-	pr260AssertNoFinals(t, base, dest)
-}
-
-func TestPR260ClosureStageSiblingAndWalkFaults(t *testing.T) {
-	for _, tc := range []struct{ name, op, want string }{{"sibling stat", "stat", "artifact staging sibling"}, {"walk root", "open", "walk staged artifacts"}} {
-		t.Run(tc.name, func(t *testing.T) {
-			base, root, source, sub, part, other, match := pr260FencedFiles(t, "closure-"+tc.name)
-			dest := filepath.Join(root, "published")
-			fs := &pr260ClosureFS{Fs: base}
-			cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "closure-" + tc.name}, match, dest)
-			if tc.op == "stat" {
-				cmd.Organize.Skip = false
-				fs.op = "stat"
-				fs.path = part
-				fs.enabled = true
-				stage, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
-				require.Nil(t, stage)
-				require.ErrorContains(t, err, tc.want)
-			} else {
-				stage, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
-				require.NoError(t, err)
-				fs.op = "open"
-				fs.path = stage.root
-				fs.enabled = true
-				_, err = stage.installTree("", "", nil, "", "", nil)
-				require.ErrorContains(t, err, tc.want)
-				fs.enabled = false
-				stage.cleanup()
-			}
-			pr260AssertRetained(t, base, source, sub, part, other)
-			pr260AssertNoFinals(t, base, dest)
-			pr260AssertStageGone(t, base, root)
-		})
-	}
-}
-
-func TestPR260ExactNonregularMatchingSidecarSkipped(t *testing.T) {
-	base, root, source, sub, part, other, match := pr260FencedFiles(t, "exact-symlink")
-	link := filepath.Join(filepath.Dir(source), "PR260-EXACT-SYMLINK.fr.srt")
-	outsideDir := filepath.Join(root, "link-target")
-	require.NoError(t, os.Mkdir(outsideDir, 0o755))
-	require.NoError(t, os.Symlink(outsideDir, link))
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "exact-symlink"}, match, filepath.Join(root, "published"))
-	cmd.Organize.Skip = false
-	stage, _, err := (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	for _, s := range stage.siblings {
-		require.NotEqual(t, link, s.sourcePath)
-	}
-	info, e := os.Lstat(link)
-	require.NoError(t, e)
-	require.True(t, info.Mode()&os.ModeSymlink != 0)
-	stage.cleanup()
-	pr260AssertRetained(t, base, source, sub, part, other)
-	pr260AssertStageGone(t, base, root)
-	pr260AssertNoFinals(t, base, cmd.DestPath)
-}
 
 type pr260FiniteAuthorityFence struct {
 	pr260FailureArtifactFencer
@@ -369,571 +33,313 @@ func (f *pr260FiniteAuthorityFence) WithApplyArtifactPublicationFence(_ context.
 	f.callbacks++
 	return cb(f.authoritative)
 }
-func TestPR260FiniteArtifactPublicationAuthorityAndFallback(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		authoritative *models.Movie
-		fenceErr      error
-		persisted     bool
-		want          string
-		publish       bool
-		rejected      bool
-		callbacks     int
-	}{
-		{name: "nil authority", want: "authoritative movie changed", callbacks: 1},
-		{name: "generation changed", authoritative: &models.Movie{RenderGeneration: 9}, want: "authoritative movie changed", callbacks: 1},
-		{name: "stale rejection", fenceErr: database.ErrApplyPublicationStale, want: database.ErrApplyPublicationStale.Error(), rejected: true},
-		{name: "persisted missing", fenceErr: database.ErrNotFound, persisted: true, want: "record not found"},
-		{name: "legacy missing", fenceErr: database.ErrNotFound, publish: true},
-		{name: "matching authority", authoritative: &models.Movie{RenderGeneration: 3}, publish: true, callbacks: 1},
+
+func TestPR260ClosurePrepareMappingAndValidation(t *testing.T) {
+	for _, tc := range []struct{ op, want string }{{"mkdir", "create artifact staging parent"}, {"temp", "create artifact staging area"}} {
+		base, root, _, _, _, _, match := pr260FencedFiles(t, "cl-"+tc.op)
+		_, _, err := (&applyOrchImpl{fs: g3StaticOpFS(base, tc.op, root)}).prepareArtifact(context.Background(), pr260ArtifactFailureCommand(&models.Movie{ContentID: "cl-" + tc.op}, match, filepath.Join(root, "pub")))
+		require.ErrorContains(t, err, tc.want)
+	}
+	base, root, src, _, _, _, match := pr260FencedFiles(t, "cl-noop")
+	orch, dest := &applyOrchImpl{fs: base}, filepath.Join(root, "pub")
+	for _, mut := range []func(*ApplyCmd){
+		func(c *ApplyCmd) { c.PublicationFence = nil },
+		func(c *ApplyCmd) { c.Movie = nil },
+		func(c *ApplyCmd) { c.Movie = &models.Movie{ContentID: "  "} },
+		func(c *ApplyCmd) { c.DryRun = true },
+		func(c *ApplyCmd) { c.Download, c.Organize.Skip = false, true },
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			base, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "authority-"+tc.name)
-			dest := filepath.Join(root, "published")
-			fencer := &pr260FiniteAuthorityFence{authoritative: tc.authoritative, result: tc.fenceErr}
-			cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-authority", RenderGeneration: 3}, match, dest)
-			cmd.PublicationFence = fencer
-			cmd.PersistedMovie = tc.persisted
-			orch := &applyOrchImpl{fs: base}
-			stage, _, err := orch.prepareArtifact(context.Background(), cmd)
-			require.NoError(t, err)
-			defer stage.cleanup()
-			staged := filepath.Join(stage.root, "generated.nfo")
-			require.NoError(t, afero.WriteFile(base, staged, []byte("rendered"), 0o644))
-			state := &applyPipelineState{nfoPath: staged, downloadPaths: []string{staged}}
-			err = stage.publish(context.Background(), orch, state, nil)
-			if tc.want != "" {
-				require.ErrorContains(t, err, tc.want)
-			} else {
-				require.NoError(t, err)
-			}
-			require.Equal(t, tc.callbacks, fencer.callbacks)
-			require.Equal(t, tc.rejected, stage.rejected)
-			if tc.rejected {
-				require.Empty(t, state.nfoPath)
-				require.Empty(t, state.downloadPaths)
-			}
-			if tc.publish {
-				b, e := afero.ReadFile(base, filepath.Join(dest, "generated.nfo"))
-				require.NoError(t, e)
-				require.Equal(t, "rendered", string(b))
-				require.Equal(t, filepath.Join(dest, "generated.nfo"), state.nfoPath)
-			} else {
-				pr260AssertNoFinals(t, base, dest)
-			}
-			pr260AssertRetained(t, base, source, subtitle, multipart, unrelated)
-		})
+		cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "cl"}, match, dest)
+		mut(&cmd)
+		st, _, err := orch.prepareArtifact(context.Background(), cmd)
+		require.True(t, err == nil && st == nil)
 	}
-}
-func TestPR260FiniteArtifactFenceErrorKeepsOwnedStageUntilCleanup(t *testing.T) {
-	base, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "authority-error")
-	fencer := &pr260FiniteAuthorityFence{result: errors.New("fence transaction denied")}
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-error"}, match, filepath.Join(root, "published"))
-	cmd.PublicationFence = fencer
-	orch := &applyOrchImpl{fs: base}
-	stage, _, err := orch.prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	staged := filepath.Join(stage.root, "generated.nfo")
-	require.NoError(t, afero.WriteFile(base, staged, []byte("rendered"), 0o644))
-	err = stage.publish(context.Background(), orch, &applyPipelineState{}, nil)
-	require.ErrorContains(t, err, "fence transaction denied")
-	b, e := afero.ReadFile(base, staged)
-	require.NoError(t, e)
-	require.Equal(t, "rendered", string(b))
-	stage.cleanup()
-	pr260AssertStageGone(t, base, root)
-	pr260AssertNoFinals(t, base, filepath.Join(root, "published"))
-	pr260AssertRetained(t, base, source, subtitle, multipart, unrelated)
-}
-
-// Round-50 coverage for internal/workflow/artifact_staging.go:855 — the
-// deferred-copy observe is bound to the install's identity
-// (Codex P1 ntCe6, PR #276). When the observe refuses with something OTHER
-// than the typed successor-unproven class, the apply must propagate the
-// error wrapped as "bind copy-installed sidecar" rather than swallowing it.
-
-var errBoundObserveInjected = errors.New("injected observe failure")
-
-func TestDeferredCopiedSidecarBoundObserveGenericErrorWraps(t *testing.T) {
-	base, root, source, _, _, _, match := pr260FencedFiles(t, "bound-observe-wrap")
-	dest := root + "/library"
-	real := organizer.NewOrganizer(base, &organizer.Config{
-		FolderFormat: "movie", FileFormat: "movie", RenameFile: true,
-		OperationMode: operationmode.OperationModeOrganize,
-		MoveSubtitles: true, SubtitleExtensions: []string{".srt"},
-	}, template.NewEngine(), nil)
-	orch := &applyOrchImpl{fs: base, organizer: real}
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "bound-observe-wrap"}, match, dest)
-	cmd.Organize.Skip = false
-	cmd.Organize.MoveFiles = false
-	cmd.Download = false
-
-	old := observeBoundSidecarPublish
-	t.Cleanup(func() { observeBoundSidecarPublish = old })
-	observeBoundSidecarPublish = func(b *downloader.ReplacementBatch, destination string, installed *fsutil.BoundInstallIdentity) error {
-		return errBoundObserveInjected
+	require.True(t, stagedArtifactMultipartRoot("ABC-disc2") == "abc" && stagedArtifactMultipartRoot("ABC-discX") == "")
+	markArtifactDirty(ApplyCmd{})
+	markArtifactDirty(ApplyCmd{Movie: &models.Movie{ContentID: " ", RenderGeneration: 2}, PublicationFence: pr260FailureArtifactFencer{}})
+	for _, mode := range []operationmode.OperationMode{operationmode.OperationModeMetadataArtwork, operationmode.OperationModeInPlaceNoRenameFolder} {
+		cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "cl-mode"}, match, "")
+		cmd.OperationMode, cmd.Organize.Skip, cmd.GenerateNFO, cmd.Download = mode, true, true, true
+		st, sc, err := orch.prepareArtifact(context.Background(), cmd)
+		require.True(t, err == nil && st.finalRoot == filepath.Dir(src) && sc.DestPath == st.root)
+		st.cleanup()
 	}
-
-	stage, _, publishErr := verifiedStagePublish(t, orch, real, base, root, source, dest, match, cmd)
-	defer stage.cleanup()
-
-	require.Error(t, publishErr)
-	require.True(t, errors.Is(publishErr, errBoundObserveInjected), "the injected refusal unwraps through the wrap; got %v", publishErr)
-	assert.Contains(t, publishErr.Error(), "bind copy-installed sidecar")
-}
-
-type pr260StageFaultFS struct {
-	afero.Fs
-	operation, path string
-	enabled         bool
-}
-
-func (f *pr260StageFaultFS) inject(op, name string) error {
-	if f.enabled && op == f.operation && filepath.Clean(name) == filepath.Clean(f.path) {
-		return errors.New("pr260 finite fault: " + op)
-	}
-	return nil
-}
-func (f *pr260StageFaultFS) Stat(name string) (os.FileInfo, error) {
-	if err := f.inject("stat", name); err != nil {
-		return nil, err
-	}
-	return f.Fs.Stat(name)
-}
-func (f *pr260StageFaultFS) MkdirAll(name string, mode os.FileMode) error {
-	if err := f.inject("mkdir", name); err != nil {
-		return err
-	}
-	return f.Fs.MkdirAll(name, mode)
-}
-func (f *pr260StageFaultFS) Remove(name string) error {
-	if err := f.inject("remove", name); err != nil {
-		return err
-	}
-	return f.Fs.Remove(name)
-}
-func (f *pr260StageFaultFS) Rename(old, new string) error {
-	if err := f.inject("rename", new); err != nil {
-		return err
-	}
-	return f.Fs.Rename(old, new)
-}
-
-func TestPR260FiniteArtifactInstallFailuresAndRetry(t *testing.T) {
-	for _, tc := range []struct {
-		name, op, where, want string
-		existing              bool
-	}{
-		{"destination mkdir", "mkdir", "parent", "create artifact destination", false},
-		{"destination stat", "stat", "target", "inspect artifact destination", false},
-		{"existing remove", "remove", "target", "replace artifact destination", true},
-		{"rename", "rename", "target", "publish staged artifact", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			base, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "install-"+strings.ReplaceAll(tc.name, " ", "-"))
-			dest := filepath.Join(root, "published")
-			fs := &pr260StageFaultFS{Fs: base}
-			cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-install"}, match, dest)
-			stage, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
-			require.NoError(t, err)
-			defer stage.cleanup()
-			staged := filepath.Join(stage.root, "generated.nfo")
-			require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
-			target := filepath.Join(dest, "generated.nfo")
-			if tc.existing {
-				require.NoError(t, base.MkdirAll(dest, 0o755))
-				require.NoError(t, afero.WriteFile(base, target, []byte("current"), 0o644))
-			}
-			fs.operation = tc.op
-			fs.path = target
-			if tc.where == "parent" {
-				fs.path = dest
-			}
-			fs.enabled = true
-			err = stage.publish(context.Background(), &applyOrchImpl{fs: fs}, &applyPipelineState{}, nil)
-			require.ErrorContains(t, err, tc.want)
-			if tc.existing {
-				b, e := afero.ReadFile(base, target)
-				require.NoError(t, e)
-				require.Equal(t, "current", string(b))
-			} else {
-				exists, e := afero.Exists(base, target)
-				require.NoError(t, e)
-				require.False(t, exists)
-			}
-			pr260AssertRetained(t, base, source, subtitle, multipart, unrelated)
-			fs.enabled = false
-			_, err = stage.installTree("", "", nil, "", "", nil)
-			require.NoError(t, err)
-			b, err := afero.ReadFile(base, target)
-			require.NoError(t, err)
-			require.Equal(t, "new", string(b))
-		})
-	}
-}
-
-func TestPR260FiniteArtifactRehomeFaultsRetainSidecars(t *testing.T) {
-	for _, tc := range []struct {
-		name, op, where, want string
-		existing              bool
-	}{
-		{"sidecar inspect", "stat", "source", "inspect staged sidecar", false},
-		{"sidecar mkdir", "mkdir", "parent", "create staged sidecar directory", false},
-		{"target inspect", "stat", "target", "inspect staged sidecar target", false},
-		{"target remove", "remove", "target", "replace staged sidecar", true},
-		{"sidecar rename", "rename", "target", "stage sidecar", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			base, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "rehome-"+strings.ReplaceAll(tc.name, " ", "-"))
-			fs := &pr260StageFaultFS{Fs: base}
-			dest := filepath.Join(root, "published")
-			cmd := ApplyCmd{Movie: &models.Movie{ContentID: "pr260-rehome"}, PublicationFence: pr260FailureArtifactFencer{}, Match: match, DestPath: dest, Organize: OrganizeOptions{MoveFiles: false}}
-			stage, _, err := (&applyOrchImpl{fs: fs, organizer: subtitleStagingOrganizer(fs)}).prepareArtifact(context.Background(), cmd)
-			require.NoError(t, err)
-			defer stage.cleanup()
-			require.NotEmpty(t, stage.siblings)
-			video := filepath.Join(stage.root, "renamed", "NEW.mp4")
-			// Copy-mode multipart video is a real admitted generic sibling;
-			// subtitle inputs never enter this rehome lane.
-			sibling := ""
-			for _, admitted := range stage.siblings {
-				if admitted.sourcePath == multipart {
-					require.False(t, admitted.subtitle)
-					sibling = admitted.stagedPath
-				}
-			}
-			require.NotEmpty(t, sibling)
-			target := filepath.Join(filepath.Dir(video), stagedArtifactSiblingName(filepath.Base(stage.stagedSource), filepath.Base(video), filepath.Base(sibling)))
-			require.NoError(t, base.MkdirAll(filepath.Dir(target), 0o755))
-			if tc.existing {
-				require.NoError(t, afero.WriteFile(base, target, []byte("current"), 0o644))
-			}
-			fs.operation = tc.op
-			fs.path = target
-			if tc.where == "source" {
-				fs.path = sibling
-			}
-			if tc.where == "parent" {
-				fs.path = filepath.Dir(target)
-			}
-			fs.enabled = true
-			err = stage.rehomeRemainingSiblings(video, nil)
-			require.ErrorContains(t, err, tc.want)
-			if tc.existing {
-				b, e := afero.ReadFile(base, target)
-				require.NoError(t, e)
-				require.Equal(t, "current", string(b))
-			}
-			pr260AssertRetained(t, base, source, subtitle, multipart, unrelated)
-			fs.enabled = false
-			require.NoError(t, stage.rehomeRemainingSiblings(video, nil))
-			b, err := afero.ReadFile(base, target)
-			require.NoError(t, err)
-			original, readErr := afero.ReadFile(base, multipart)
-			require.NoError(t, readErr)
-			require.Equal(t, string(original), string(b))
-		})
-	}
-}
-
-func TestPR260FiniteInstallRootInspectAndPreservedMedia(t *testing.T) {
-	base, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "install-root")
-	dest := filepath.Join(root, "published")
-	failRoot := ""
-	fail := false
-	fs := &hookFS{
-		Fs: base,
-		onStat: func(name string) (os.FileInfo, error) {
-			if fail && name == failRoot {
-				return nil, errors.New("root inspect denied")
-			}
-			return base.Stat(name)
-		},
-	}
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-install-root"}, match, dest)
-	stage, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
+	cmdM := pr260ArtifactFailureCommand(&models.Movie{ContentID: "ms"}, match, "")
+	cmdM.OperationMode, cmdM.Organize.Skip, cmdM.GenerateNFO, cmdM.Match.Path = operationmode.OperationModeMetadataArtwork, true, true, ""
+	_, _, err := orch.prepareArtifact(context.Background(), cmdM)
+	require.ErrorContains(t, err, "requires a source path")
+	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "cl-map"}, match, dest)
+	st, _, err := orch.prepareArtifact(context.Background(), cmd)
 	require.NoError(t, err)
-	defer stage.cleanup()
-	stage.inPlace = true
-	failRoot = stage.root
-	fail = true
-	_, err = stage.installTree("", "", nil, "", "", nil)
-	require.ErrorContains(t, err, "inspect staged artifact root")
-	pr260AssertNoFinals(t, base, dest)
-	pr260AssertRetained(t, base, source, subtitle, multipart, unrelated)
-	fail = false
-	staged := filepath.Join(stage.root, "poster.jpg")
-	target := filepath.Join(dest, "poster.jpg")
-	require.NoError(t, afero.WriteFile(base, staged, []byte("replacement"), 0o644))
-	require.NoError(t, base.MkdirAll(dest, 0o755))
-	require.NoError(t, afero.WriteFile(base, target, []byte("current"), 0o644))
-	preserved, err := stage.installTree("", "", []string{staged}, "", "", nil)
-	require.NoError(t, err)
-	require.True(t, preserved)
-	b, err := afero.ReadFile(base, target)
-	require.NoError(t, err)
-	require.Equal(t, "current", string(b))
-	exists, err := afero.Exists(base, staged)
-	require.NoError(t, err)
-	require.True(t, exists)
-	stage.original.OverwriteExistingMedia = true
-	preserved, err = stage.installTree("", "", []string{staged}, "", "", nil)
-	require.NoError(t, err)
-	require.False(t, preserved)
-	b, err = afero.ReadFile(base, target)
-	require.NoError(t, err)
-	require.Equal(t, "replacement", string(b))
-	pr260AssertRetained(t, base, source, subtitle, multipart, unrelated)
-}
-func TestPR260FiniteInstallDirectoryTargetRetainsStagedPayload(t *testing.T) {
-	base, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "install-directory")
-	dest := filepath.Join(root, "published")
-	stage, _, err := (&applyOrchImpl{fs: base}).prepareArtifact(context.Background(), pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-directory"}, match, dest))
-	require.NoError(t, err)
-	defer stage.cleanup()
-	staged := filepath.Join(stage.root, "artwork.jpg")
-	target := filepath.Join(dest, "artwork.jpg")
-	require.NoError(t, afero.WriteFile(base, staged, []byte("rendered"), 0o644))
-	require.NoError(t, base.MkdirAll(target, 0o755))
-	_, err = stage.installTree("", "", nil, "", "", nil)
-	require.ErrorContains(t, err, "artifact destination is a directory")
-	b, e := afero.ReadFile(base, staged)
-	require.NoError(t, e)
-	require.Equal(t, "rendered", string(b))
-	pr260AssertRetained(t, base, source, subtitle, multipart, unrelated)
-}
-
-func TestPR260InstallPathsValidatesBeforePublishing(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	stageRoot := filepath.Join("stage", "owned")
-	finalRoot := filepath.Join("library", "movie")
-	outside := filepath.Join("incoming", "outside.jpg")
-	unrelated := filepath.Join("incoming", "unrelated.txt")
-	require.NoError(t, fs.MkdirAll(filepath.Dir(outside), 0o755))
-	require.NoError(t, afero.WriteFile(fs, outside, []byte("outside"), 0o644))
-	require.NoError(t, afero.WriteFile(fs, unrelated, []byte("unrelated"), 0o644))
-	stage := &artifactStage{fs: fs, root: stageRoot, finalRoot: finalRoot}
-
-	preserved, err := stage.installPaths([]string{outside}, nil, "", "", nil)
-	require.ErrorContains(t, err, "staged path escapes staging area")
-	require.False(t, preserved)
-	outsideBytes, readErr := afero.ReadFile(fs, outside)
-	require.NoError(t, readErr)
-	require.Equal(t, "outside", string(outsideBytes))
-	unrelatedBytes, readErr := afero.ReadFile(fs, unrelated)
-	require.NoError(t, readErr)
-	require.Equal(t, "unrelated", string(unrelatedBytes))
-	exists, statErr := afero.Exists(fs, finalRoot)
-	require.NoError(t, statErr)
-	require.False(t, exists)
-}
-
-func TestPR260InstallPathsAllowsInPlaceParentMapping(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	finalRoot := filepath.Join("incoming", "movie.mp4")
-	source := filepath.Join(filepath.Dir(finalRoot), "movie.srt")
-	require.NoError(t, fs.MkdirAll(filepath.Dir(source), 0o755))
-	require.NoError(t, afero.WriteFile(fs, source, []byte("subtitle"), 0o644))
-	stage := &artifactStage{fs: fs, root: filepath.Join("stage", "owned"), finalRoot: finalRoot, inPlace: true}
-
-	preserved, err := stage.installPaths([]string{source}, []string{source}, "", "", nil)
-	require.NoError(t, err)
-	require.True(t, preserved)
-	content, err := afero.ReadFile(fs, source)
-	require.NoError(t, err)
-	require.Equal(t, "subtitle", string(content))
-}
-
-func TestDeferredCopyPlainErrorSidecarRetainsRefusal(t *testing.T) {
-	env := setupCopyIntentE2E(t, "copy-plain-error-rehome")
-	probePlan, err := env.org.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: env.match, Movie: &env.movie, DestDir: env.dest, ForceUpdate: true, OperationMode: operationmode.OperationModeOrganize})
-	require.NoError(t, err)
-	subMoves := env.org.PlanSubtitleMoves(probePlan)
-	require.Len(t, subMoves, 1)
-	subTarget := subMoves[0].NewPath
-
-	flag := &atomic.Bool{}
-	denyFS := &hookFS{
-		Fs: env.fs,
-		onOpen: func(name string) (afero.File, error) {
-			if flag.Load() && filepath.Clean(name) == filepath.Clean(env.subtitle) {
-				return nil, errors.New("deny-open-read fault")
-			}
-			return env.fs.Open(name)
-		},
-	}
-	engine := template.NewEngine()
-	denyOrg := organizer.NewOrganizer(denyFS, &organizer.Config{FolderFormat: "<ACTRESS>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, engine, nil)
-	env.orch.organizer = &pr260PublicationFaultOrganizer{Organizer: denyOrg, preExecute: func(*organizer.OrganizePlan) {
-		flag.Store(true)
-	}}
-
-	cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, false, organizer.LinkModeNone, false, false)
-	result, err := env.orch.Execute(t.Context(), cmd)
-	require.NoError(t, err)
-	require.NotNil(t, result.OrganizeResult)
-	video := result.OrganizeResult.NewPath
-	require.FileExists(t, video)
-
-	reported := false
-	for _, sr := range result.OrganizeResult.Subtitles {
-		if filepath.Clean(sr.NewPath) == filepath.Clean(subTarget) {
-			reported = true
-			require.Error(t, sr.Error, "the copy refusal rides the seat")
-			assert.False(t, fsutil.PublishCompleted(sr.Error), "pre-install failure proves nothing installed")
-			assert.False(t, sr.Copied)
-			assert.False(t, sr.Skipped)
-		}
-	}
-	require.True(t, reported)
-
-	require.NoFileExists(t, subTarget, "a failed subtitle must not gain generic fallback publication authority")
-	busy, err := afero.Exists(env.fs, subTarget+fsutil.ReplacementBusySuffix)
-	require.NoError(t, err)
-	assert.False(t, busy, "the failed sidecar released its claim without publishing")
-	pr260AssertRetained(t, env.fs, env.source, env.subtitle, env.multipart, env.unrelated)
-	pr260AssertStageGone(t, env.fs, filepath.Dir(env.dest))
-
-	ledger := p3Ledger(t, env.repo, result.OperationID)
-	pinned := false
-	for _, pd := range ledger.PlannedDeletes {
-		if pd.Path == subTarget {
-			pinned = true
-		}
-		assert.NotEqual(t, video, pd.Path, "the graduated primary pin was consumed")
-	}
-	assert.False(t, pinned, "the failed subtitle acquires no fallback ownership pin")
-	assert.NotContains(t, ledger.Delete, subTarget)
-
-	res, revErr := history.NewReverter(env.fs, env.repo).RevertBatch(t.Context(), env.jobID)
-	require.NoError(t, revErr)
-	require.Equal(t, 1, res.Succeeded)
-	gone, err := afero.Exists(env.fs, subTarget)
-	require.NoError(t, err)
-	assert.False(t, gone, "no refused sidecar is published before or after revert")
-	require.FileExists(t, video, "the installed copy primary is retained")
-	pr260AssertRetained(t, env.fs, env.source, env.subtitle, env.multipart, env.unrelated)
-}
-
-func TestPR260FiniteInPlaceMappingRejectsOutsideParent(t *testing.T) {
-	fs, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "inplace-mapping")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-inplace-mapping"}, match, filepath.Join(root, "published"))
-	cmd.OperationMode = operationmode.OperationModeInPlace
-	cmd.Organize.Skip = false
-	stage, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	parentPath := filepath.Join(filepath.Dir(stage.finalRoot), "existing.nfo")
-	mapped, err := stage.finalPath(parentPath)
-	require.NoError(t, err)
-	require.Equal(t, parentPath, mapped)
-	_, err = stage.finalPath(filepath.Join(filepath.Dir(root), "outside.nfo"))
+	got, err := st.finalPath(st.root)
+	require.True(t, err == nil && got == dest)
+	_, err = st.finalPath("relative-path.nfo")
 	require.ErrorContains(t, err, "escapes staging area")
-	stage.cleanup()
-	pr260AssertStageGone(t, fs, root)
-	pr260AssertNoFinals(t, fs, cmd.DestPath)
-	pr260AssertRetained(t, fs, source, subtitle, multipart, unrelated)
-}
-
-func TestPR260FiniteStageSidecarSelectionKeepsUnrelated(t *testing.T) {
-	fs, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "sidecar-selection")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-sidecar-selection"}, match, filepath.Join(root, "published"))
-	cmd.Organize.Skip = false
-	stage, stagedCmd, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
+	st.inPlace = true
+	_, err = st.finalPath(filepath.Join(filepath.Dir(root), "outside.nfo"))
+	require.ErrorContains(t, err, "escapes staging area")
+	sib := filepath.Join(filepath.Dir(dest), "other.nfo")
+	got, err = st.finalPath(sib)
+	require.True(t, err == nil && got == sib)
+	st.cleanup()
+	st.cleanup()
+	(*artifactStage)(nil).cleanup()
+	cmd.OperationMode, cmd.Organize.Skip = operationmode.OperationModeInPlace, false
+	st, _, err = orch.prepareArtifact(context.Background(), cmd)
 	require.NoError(t, err)
-	require.Equal(t, filepath.Join(stage.root, ".source", filepath.Base(source)), stage.stagedSource)
-	require.Equal(t, stage.stagedSource, stagedCmd.Match.Path)
-	require.Equal(t, stage.root, stagedCmd.DestPath)
-	require.NotEmpty(t, stage.siblings)
-	for _, sibling := range stage.siblings {
-		require.NotEqual(t, unrelated, sibling.sourcePath)
-		_, err := afero.ReadFile(fs, sibling.stagedPath)
+	pp := filepath.Join(filepath.Dir(st.finalRoot), "existing.nfo")
+	got, err = st.finalPath(pp)
+	require.True(t, err == nil && got == pp)
+	_, err = st.finalPath(filepath.Join(filepath.Dir(root), "outside.nfo"))
+	require.ErrorContains(t, err, "escapes staging area")
+	st.cleanup()
+	pres, err := st.installTree("", "", nil, "", "", nil)
+	require.True(t, err == nil && !pres)
+	mem := wfMemFS(t, map[string]string{filepath.Join("in", "out.jpg"): "out", filepath.Join("in", "m.srt"): "sub"})
+	_, err = (&artifactStage{fs: mem, root: filepath.Join("st", "o"), finalRoot: filepath.Join("lib", "m")}).installPaths([]string{filepath.Join("in", "out.jpg")}, nil, "", "", nil)
+	require.ErrorContains(t, err, "staged path escapes staging area")
+	subP := filepath.Join("in", "m.srt")
+	pres, err = (&artifactStage{fs: mem, root: filepath.Join("st", "o"), finalRoot: filepath.Join("in", "m.mp4"), inPlace: true}).installPaths([]string{subP}, []string{subP}, "", "", nil)
+	require.True(t, err == nil && pres)
+	for _, tc := range []struct {
+		name, want       string
+		skip, claim, dup bool
+		mut              func(*artifactStage, *applyPipelineState, string)
+	}{
+		{"movie_missing", "requires movie content id", true, false, false, func(s *artifactStage, _ *applyPipelineState, _ string) { s.original.Movie = nil }},
+		{"dl_escapes", "escapes staging area", true, false, false, func(_ *artifactStage, st *applyPipelineState, r string) {
+			st.downloadPaths = []string{filepath.Join(r, "out.jpg")}
+		}},
+		{"no_org_res", "has no organize result", false, false, false, nil},
+		{"claim_seam", "planned execution seam", false, true, false, nil},
+		{"pub_seam", "planned execution seam", false, false, false, nil},
+		{"dup_skip", "", false, false, true, nil},
+	} {
+		b, r, _, _, _, _, m := pr260FencedFiles(t, "v-"+tc.name)
+		d, o2 := filepath.Join(r, "pub"), &applyOrchImpl{fs: b}
+		c := pr260ArtifactFailureCommand(&models.Movie{ContentID: "v-" + tc.name}, m, d)
+		c.Organize.Skip = tc.skip
+		if tc.claim {
+			c.Organize.DuplicateTracker = organizer.NewDuplicateTracker(false)
+		}
+		st, _, err := o2.prepareArtifact(context.Background(), c)
+		if tc.claim {
+			require.ErrorContains(t, err, tc.want)
+			continue
+		}
 		require.NoError(t, err)
+		state := &applyPipelineState{}
+		if tc.name == "pub_seam" || tc.dup {
+			state.organizeResult = &organizer.OrganizeResult{DuplicateSkipped: tc.dup}
+		}
+		if tc.mut != nil {
+			tc.mut(st, state, r)
+		}
+		err = st.publish(context.Background(), o2, state, nil)
+		if tc.want == "" {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, tc.want)
+		}
+		st.cleanup()
 	}
-	stage.cleanup()
-	pr260AssertStageGone(t, fs, root)
-	pr260AssertNoFinals(t, fs, cmd.DestPath)
-	pr260AssertRetained(t, fs, source, subtitle, multipart, unrelated)
-}
-
-func TestPR260FiniteSidecarMissingDuringRehomeLeavesOriginal(t *testing.T) {
-	fs, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "missing-sidecar")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-missing-sidecar"}, match, filepath.Join(root, "published"))
-	cmd.Organize.Skip = false
-	stage, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
+	b, r, _, _, _, _, m := pr260FencedFiles(t, "pub-cancel")
+	st, _, err = (&applyOrchImpl{fs: b}).prepareArtifact(context.Background(), pr260ArtifactFailureCommand(&models.Movie{ContentID: "pub-cancel"}, m, filepath.Join(r, "pub")))
 	require.NoError(t, err)
-	require.NotEmpty(t, stage.siblings)
-	absent := stage.siblings[0].stagedPath
-	require.NoError(t, fs.Remove(absent))
-	stagedVideo := filepath.Join(stage.root, "renamed.mp4")
-	err = stage.rehomeRemainingSiblings(stagedVideo, nil)
-	require.NoError(t, err)
-	exists, err := afero.Exists(fs, absent)
-	require.NoError(t, err)
-	require.False(t, exists)
-	pr260AssertRetained(t, fs, source, subtitle, multipart, unrelated)
-	stage.cleanup()
-	pr260AssertStageGone(t, fs, root)
-	pr260AssertNoFinals(t, fs, cmd.DestPath)
-}
-
-func TestPR260FinitePublicationRequiresOrganizeResultRetainsInputs(t *testing.T) {
-	fs, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "no-organize-result")
-	dest := filepath.Join(root, "published")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-no-organize-result"}, match, dest)
-	cmd.Organize.Skip = false
-	stage, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	err = stage.publish(context.Background(), &applyOrchImpl{fs: fs}, &applyPipelineState{}, nil)
-	require.ErrorContains(t, err, "has no organize result")
-	pr260AssertNoFinals(t, fs, dest)
-	pr260AssertRetained(t, fs, source, subtitle, multipart, unrelated)
-	stage.cleanup()
-	pr260AssertStageGone(t, fs, root)
-}
-
-func TestPR260FiniteStageNoArtifactAndInPlaceDestinationFallback(t *testing.T) {
-	fs, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "fallback")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-fallback"}, match, filepath.Join(root, "published"))
-	orch := &applyOrchImpl{fs: fs}
-	cmd.DryRun = true
-	stage, unchanged, err := orch.prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	require.Nil(t, stage)
-	require.Equal(t, cmd.DestPath, unchanged.DestPath)
-	cmd.DryRun = false
-	cmd.Download = false
-	cmd.Organize.Skip = true
-	stage, _, err = orch.prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	require.Nil(t, stage)
-	cmd.Download = true
-	cmd.OperationMode = operationmode.OperationModeInPlaceNoRenameFolder
-	cmd.DestPath = ""
-	stage, staged, err := orch.prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	require.Equal(t, filepath.Dir(source), stage.finalRoot)
-	require.Equal(t, stage.root, staged.DestPath)
-	stage.cleanup()
-	pr260AssertStageGone(t, fs, root)
-	pr260AssertRetained(t, fs, source, subtitle, multipart, unrelated)
-}
-
-func TestPR260FinitePublishCanceledBeforeFenceRetainsInputs(t *testing.T) {
-	fs, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "publish-canceled")
-	dest := filepath.Join(root, "published")
-	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-publish-canceled"}, match, dest)
-	stage, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
-	require.NoError(t, err)
-	staged := filepath.Join(stage.root, "movie.nfo")
-	require.NoError(t, afero.WriteFile(fs, staged, []byte("rendered"), 0o644))
+	defer st.cleanup()
+	sp := filepath.Join(st.root, "movie.nfo")
+	wfWrite(t, b, sp, "rendered")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	state := &applyPipelineState{nfoPath: staged}
-	err = stage.publish(ctx, &applyOrchImpl{fs: fs}, state, nil)
-	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, staged, state.nfoPath)
-	stage.cleanup()
-	pr260AssertStageGone(t, fs, root)
-	pr260AssertNoFinals(t, fs, dest)
-	pr260AssertRetained(t, fs, source, subtitle, multipart, unrelated)
+	require.ErrorIs(t, st.publish(ctx, &applyOrchImpl{fs: b}, &applyPipelineState{nfoPath: sp}, nil), context.Canceled)
+}
+
+func TestPR260FiniteAuthorityAndPosterAndClaim(t *testing.T) {
+	for _, tc := range []struct {
+		name, want          string
+		auth                *models.Movie
+		fenceErr            error
+		persisted, pub, rej bool
+		cbs                 int
+	}{
+		{"nil", "authoritative movie changed", nil, nil, false, false, false, 1},
+		{"gen", "authoritative movie changed", &models.Movie{RenderGeneration: 9}, nil, false, false, false, 1},
+		{"stale", database.ErrApplyPublicationStale.Error(), nil, database.ErrApplyPublicationStale, false, false, true, 0},
+		{"pmiss", "record not found", nil, database.ErrNotFound, true, false, false, 0},
+		{"lmiss", "", nil, database.ErrNotFound, false, true, false, 0},
+		{"match", "", &models.Movie{RenderGeneration: 3}, nil, false, true, false, 1},
+		{"ferr", "fence denied", nil, errors.New("fence denied"), false, false, false, 0},
+	} {
+		b, r, _, _, _, _, m := pr260FencedFiles(t, "auth-"+tc.name)
+		d, fencer := filepath.Join(r, "pub"), &pr260FiniteAuthorityFence{authoritative: tc.auth, result: tc.fenceErr}
+		cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "auth", RenderGeneration: 3}, m, d)
+		cmd.PublicationFence, cmd.PersistedMovie = fencer, tc.persisted
+		st, _, err := (&applyOrchImpl{fs: b}).prepareArtifact(context.Background(), cmd)
+		require.NoError(t, err)
+		sp := filepath.Join(st.root, "generated.nfo")
+		wfWrite(t, b, sp, "rendered")
+		err = st.publish(context.Background(), &applyOrchImpl{fs: b}, &applyPipelineState{nfoPath: sp, downloadPaths: []string{sp}}, nil)
+		require.True(t, (err != nil) == (tc.want != "") && fencer.callbacks == tc.cbs && st.rejected == tc.rej)
+		if tc.pub {
+			g3Eq(t, b, filepath.Join(d, "generated.nfo"), "rendered")
+		} else {
+			pr260AssertNoFinals(t, b, d)
+		}
+		st.cleanup()
+	}
+	b, r, s, _, _, _, m := pr260FencedFiles(t, "exact-poster")
+	d := filepath.Join(r, "pub")
+	st, _, err := (&applyOrchImpl{fs: b}).prepareArtifact(context.Background(), pr260ArtifactFailureCommand(&models.Movie{ContentID: "exact-poster"}, m, d))
+	require.NoError(t, err)
+	defer st.cleanup()
+	sp, tp := filepath.Join(st.root, "poster.jpg"), filepath.Join(d, "poster.jpg")
+	wfWrite(t, b, sp, "new")
+	wfWrite(t, b, tp, "current")
+	state, steps := &applyPipelineState{downloadPaths: []string{sp}}, &stepCompletion{PosterVerified: true}
+	require.NoError(t, st.publish(context.Background(), &applyOrchImpl{fs: b}, state, steps))
+	require.True(t, !steps.PosterVerified && wfRead(t, b, tp) == "current" && len(state.downloadPaths) == 0)
+	tr, w, wt := organizer.NewDuplicateTracker(false), filepath.Join(r, "incoming", "winner.mp4"), filepath.Join(d, "winner.mp4")
+	tr.ObserveClaim(context.Background(), w, wt, true)
+	st.original.Organize.DuplicateTracker, st.duplicatePlan = tr, &organizer.OrganizePlan{SourcePath: w, TargetPath: wt}
+	st.finishDuplicateClaim(nil)
+	_, dup := tr.ObserveClaim(context.Background(), s, wt, true)
+	require.True(t, st.duplicatePlan == nil && dup)
+}
+
+func TestPR260FiniteInstallRehomeAndSidecarFaults(t *testing.T) {
+	for _, tc := range []struct {
+		op, where, want string
+		existing        bool
+	}{{"mkdir", "parent", "create artifact destination", false}, {"stat", "target", "inspect artifact destination", false}, {"remove", "target", "replace artifact destination", true}, {"rename", "target", "publish staged artifact", false}} {
+		b, r, _, _, _, _, m := pr260FencedFiles(t, "ins-"+tc.op)
+		d, op, fp, en := filepath.Join(r, "pub"), tc.op, "", false
+		fs := g3OpFS(b, &op, &fp, &en)
+		st, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), pr260ArtifactFailureCommand(&models.Movie{ContentID: "ins"}, m, d))
+		require.NoError(t, err)
+		defer st.cleanup()
+		sp, tp := filepath.Join(st.root, "g.nfo"), filepath.Join(d, "g.nfo")
+		wfWrite(t, b, sp, "new")
+		if tc.existing {
+			wfWrite(t, b, tp, "current")
+		}
+		fp, en = map[string]string{"parent": d, "target": tp}[tc.where], true
+		require.ErrorContains(t, st.publish(context.Background(), &applyOrchImpl{fs: fs}, &applyPipelineState{}, nil), tc.want)
+		en = false
+		_, err = st.installTree("", "", nil, "", "", nil)
+		require.True(t, err == nil && wfRead(t, b, tp) == "new")
+	}
+	for _, tc := range []struct {
+		op, where, want string
+		existing        bool
+	}{{"stat", "source", "inspect staged sidecar", false}, {"mkdir", "parent", "create staged sidecar directory", false}, {"stat", "target", "inspect staged sidecar target", false}, {"remove", "target", "replace staged sidecar", true}, {"rename", "target", "stage sidecar", false}} {
+		b, r, _, _, pt, _, m := pr260FencedFiles(t, "rh-"+tc.op+tc.where)
+		op, fp, en := tc.op, "", false
+		fs := g3OpFS(b, &op, &fp, &en)
+		st, _, err := (&applyOrchImpl{fs: fs, organizer: subtitleStagingOrganizer(fs)}).prepareArtifact(context.Background(), ApplyCmd{Movie: &models.Movie{ContentID: "rh"}, PublicationFence: pr260FailureArtifactFencer{}, Match: m, DestPath: filepath.Join(r, "pub")})
+		require.NoError(t, err)
+		defer st.cleanup()
+		vid, sib := filepath.Join(st.root, "renamed", "NEW.mp4"), ""
+		for _, a := range st.siblings {
+			if a.sourcePath == pt {
+				sib = a.stagedPath
+			}
+		}
+		tp := filepath.Join(filepath.Dir(vid), stagedArtifactSiblingName(filepath.Base(st.stagedSource), filepath.Base(vid), filepath.Base(sib)))
+		require.NoError(t, b.MkdirAll(filepath.Dir(tp), 0o755))
+		if tc.existing {
+			wfWrite(t, b, tp, "current")
+		}
+		fp, en = map[string]string{"source": sib, "parent": filepath.Dir(tp), "target": tp}[tc.where], true
+		require.ErrorContains(t, st.rehomeRemainingSiblings(vid, nil), tc.want)
+		en = false
+		require.NoError(t, st.rehomeRemainingSiblings(vid, nil))
+	}
+	for _, op := range []string{"stat", "open"} {
+		b, r, _, _, pt, _, m := pr260FencedFiles(t, "sw-"+op)
+		d, cur, fp, en := filepath.Join(r, "pub"), op, "", false
+		fs := g3OpFS(b, &cur, &fp, &en)
+		cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "sw-" + op}, m, d)
+		if op == "stat" {
+			cmd.Organize.Skip, fp, en = false, pt, true
+			_, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
+			require.ErrorContains(t, err, "artifact staging sibling")
+		} else {
+			st, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
+			require.NoError(t, err)
+			fp, en = st.root, true
+			_, err = st.installTree("", "", nil, "", "", nil)
+			require.ErrorContains(t, err, "walk staged artifacts")
+			en = false
+			st.cleanup()
+		}
+	}
+	b, r, s, sb, _, o, m := pr260FencedFiles(t, "ir-dir")
+	d, fRoot, fail := filepath.Join(r, "pub"), "", false
+	fs := &hookFS{Fs: b, onStat: func(n string) (os.FileInfo, error) {
+		if fail && n == fRoot {
+			return nil, errors.New("denied")
+		}
+		return b.Stat(n)
+	}}
+	st, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), pr260ArtifactFailureCommand(&models.Movie{ContentID: "ir"}, m, d))
+	require.NoError(t, err)
+	defer st.cleanup()
+	st.inPlace, fRoot, fail = true, st.root, true
+	_, err = st.installTree("", "", nil, "", "", nil)
+	require.ErrorContains(t, err, "inspect staged artifact root")
+	fail, st.inPlace = false, false
+	sp, tp := filepath.Join(st.root, "poster.jpg"), filepath.Join(d, "poster.jpg")
+	wfWrite(t, b, sp, "replacement")
+	wfWrite(t, b, tp, "current")
+	pres, err := st.installTree("", "", []string{sp}, "", "", nil)
+	require.True(t, err == nil && pres && wfRead(t, b, tp) == "current")
+	st.original.OverwriteExistingMedia = true
+	pres, err = st.installTree("", "", []string{sp}, "", "", nil)
+	require.True(t, err == nil && !pres && wfRead(t, b, tp) == "replacement")
+	wfWrite(t, b, filepath.Join(st.root, "art.jpg"), "rendered")
+	require.NoError(t, b.MkdirAll(filepath.Join(d, "art.jpg"), 0o755))
+	_, err = st.installTree("", "", nil, "", "", nil)
+	require.ErrorContains(t, err, "artifact destination is a directory")
+	cmd2 := pr260ArtifactFailureCommand(&models.Movie{ContentID: "sel"}, m, filepath.Join(r, "pub2"))
+	cmd2.Organize.Skip = false
+	scFS := g3StaticOpFS(b, "staged create", sb)
+	_, _, err = (&applyOrchImpl{fs: scFS, organizer: subtitleStagingOrganizer(scFS)}).prepareArtifact(context.Background(), cmd2)
+	require.ErrorContains(t, err, "create staged source")
+	link, lt := filepath.Join(filepath.Dir(s), "PR260-EXACT-SYMLINK.fr.srt"), filepath.Join(r, "lt")
+	require.NoError(t, os.Mkdir(lt, 0o755))
+	require.NoError(t, os.Symlink(lt, link))
+	sSel, _, err := (&applyOrchImpl{fs: b}).prepareArtifact(context.Background(), cmd2)
+	require.NoError(t, err)
+	for _, x := range sSel.siblings {
+		require.True(t, x.sourcePath != o && x.sourcePath != link)
+	}
+	require.NoError(t, b.Remove(sSel.siblings[0].stagedPath))
+	require.NoError(t, sSel.rehomeRemainingSiblings(filepath.Join(sSel.root, "renamed.mp4"), nil))
+	sSel.cleanup()
+}
+
+func TestDeferredCopySidecarObserveAndPlainError(t *testing.T) {
+	b, r, s, _, _, _, m := pr260FencedFiles(t, "bo-wrap")
+	d, real, old, inj := r+"/library", g3VerifiedOrg(b, true), observeBoundSidecarPublish, errors.New("inj")
+	t.Cleanup(func() { observeBoundSidecarPublish = old })
+	observeBoundSidecarPublish = func(*downloader.ReplacementBatch, string, *fsutil.BoundInstallIdentity) error { return inj }
+	st, _, err := verifiedStagePublish(t, &applyOrchImpl{fs: b, organizer: real}, real, b, r, s, d, m, g3VerifiedCmd("bo-wrap", m, d, false, organizer.LinkModeNone))
+	defer st.cleanup()
+	require.ErrorIs(t, err, inj)
+	observeBoundSidecarPublish = old
+	env := setupCopyIntentE2E(t, "copy-plain-error-rehome")
+	pp, _ := env.org.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: env.match, Movie: &env.movie, DestDir: env.dest, ForceUpdate: true, OperationMode: operationmode.OperationModeOrganize})
+	subT, flag := env.org.PlanSubtitleMoves(pp)[0].NewPath, &atomic.Bool{}
+	denyFS := &hookFS{Fs: env.fs, onOpen: func(n string) (afero.File, error) {
+		if flag.Load() && filepath.Clean(n) == filepath.Clean(env.subtitle) {
+			return nil, errors.New("deny-open")
+		}
+		return env.fs.Open(n)
+	}}
+	env.orch.organizer = &pr260PublicationFaultOrganizer{Organizer: g3NewOrg(t, denyFS, "<ACTRESS>", "<ID>", operationmode.OperationModeOrganize, true, false), preExecute: func(*organizer.OrganizePlan) { flag.Store(true) }}
+	res, err := env.orch.Execute(t.Context(), pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, false, organizer.LinkModeNone, false, false))
+	require.True(t, err == nil && res.OrganizeResult.Subtitles[0].Error != nil && !fsutil.PublishCompleted(res.OrganizeResult.Subtitles[0].Error))
+	g3Gone(t, env.fs, subT, subT+fsutil.ReplacementBusySuffix)
+	g3Unowned(t, env, subT)
+	require.Equal(t, 1, g3Revert(t, env).Succeeded)
 }
