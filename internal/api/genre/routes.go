@@ -4,14 +4,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// invalidateCaches is called by handlers after successful mutations to refresh
-// the aggregator's replacement caches. This keeps GenreDeps as a pure
-// data-access module — cache orchestration belongs to the handler layer.
 type invalidateCaches func()
 
 // RegisterRoutes registers all genre and word replacement routes.
-// The invalidateCaches callback is called after each successful mutation
-// so the aggregator picks up replacement changes.
 func RegisterRoutes(protected *gin.RouterGroup, deps GenreDeps, invalidate invalidateCaches) {
 	protected.GET("/genres", listGenres(deps))
 

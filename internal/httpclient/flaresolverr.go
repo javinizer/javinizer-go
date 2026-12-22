@@ -15,10 +15,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// ============================================
-// FlareSolverr Integration
-// ============================================
-
 // FlareSolverr represents the FlareSolverr client
 type FlareSolverr struct {
 	client       *resty.Client
@@ -41,7 +37,6 @@ type FlareSolverr struct {
 
 const maxSessionTrackedURLs = 16
 
-// flareSolverrSession represents a FlareSolverr session
 type flareSolverrSession struct {
 	mu      sync.RWMutex
 	Token   string
@@ -80,25 +75,21 @@ func (s *flareSolverrSession) getCookies() []http.Cookie {
 	return cp
 }
 
-// flareSolverrProxy represents a per-request proxy configuration passed to FlareSolverr.
-// This is used for the target URL request made by FlareSolverr, not for calls to FlareSolverr itself.
 type flareSolverrProxy struct {
 	URL      string `json:"url"`
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
 }
 
-// flareSolverrRequest represents a request to FlareSolverr
 type flareSolverrRequest struct {
-	Cmd               string             `json:"cmd"`                           // "request.get" or "sessions.create"
-	URL               string             `json:"url"`                           // Target URL
-	MaxTimeout        int                `json:"maxTimeout"`                    // Timeout in milliseconds (FlareSolverr expects ms)
-	Session           string             `json:"session,omitempty"`             // Optional: reuse existing session
-	SessionTTLMinutes int                `json:"session_ttl_minutes,omitempty"` // Optional: rotate existing session when older than TTL
-	Proxy             *flareSolverrProxy `json:"proxy,omitempty"`               // Optional: proxy for target URL request
+	Cmd               string             `json:"cmd"`
+	URL               string             `json:"url"`
+	MaxTimeout        int                `json:"maxTimeout"`
+	Session           string             `json:"session,omitempty"`
+	SessionTTLMinutes int                `json:"session_ttl_minutes,omitempty"`
+	Proxy             *flareSolverrProxy `json:"proxy,omitempty"`
 }
 
-// flareSolverrResponse represents a FlareSolverr response
 type flareSolverrResponse struct {
 	Status   string `json:"status"`
 	Message  string `json:"message"`
@@ -113,8 +104,6 @@ type flareSolverrResponse struct {
 	Session string `json:"session"`
 }
 
-// flareSolverrHTTPError intentionally excludes the response body: an upstream
-// error may echo target URLs, proxy credentials, or other request data.
 type flareSolverrHTTPError struct {
 	StatusCode int
 }
@@ -125,7 +114,6 @@ func (e *flareSolverrHTTPError) Error() string {
 
 const flareSolverrHTTPTimeoutBuffer = 15 * time.Second
 
-// newFlareSolverr creates a new FlareSolverr client
 func newFlareSolverr(cfg *models.FlareSolverrConfig) (*FlareSolverr, error) {
 	if cfg.URL == "" {
 		return nil, fmt.Errorf("FlareSolverr URL is required")
@@ -197,10 +185,6 @@ func (fs *FlareSolverr) ResolveURLCtx(ctx context.Context, targetURL string) (st
 	if ctx.Err() != nil {
 		return "", nil, ctx.Err()
 	}
-	// FlareSolverr recreates unknown and expired sessions itself, and reports a
-	// session whose browser died as an ordinary failed solve. Drop the session
-	// so the next page starts a fresh browser, but do not resend this page: a
-	// failed solve can take the whole maxTimeout every time it is sent.
 	logging.Warnf("FlareSolverr: request with session %s failed, discarding the session: %v", sessionID, err)
 	fs.resetPersistentSession(sessionID)
 	return "", nil, err
@@ -281,8 +265,6 @@ func (fs *FlareSolverr) resolveURLRequest(ctx context.Context, targetURL, sessio
 		SetResult(&resp).
 		Post(fs.baseURL)
 
-	// Resty may return both an HTTP response and a body read/decode error.
-	// Preserve a received failure status instead of replacing it with that error.
 	if result != nil && result.StatusCode() != 0 && result.StatusCode() != http.StatusOK {
 		return "", nil, &flareSolverrHTTPError{StatusCode: result.StatusCode()}
 	}
@@ -412,9 +394,7 @@ var errFlareSolverrClosed = errors.New("FlareSolverr client is closed")
 
 const flareSolverrCleanupTimeout = 5 * time.Second
 
-// Close waits for admitted requests, then destroys only sessions created by this
-// client. Cleanup has one shared deadline, independent of the caller's canceled
-// request context. Repeated calls return the same result without remote work.
+// Close waits for admitted requests, then destroys only sessions created by this client.
 func (fs *FlareSolverr) Close() error {
 	fs.persistentSessionMu.Lock()
 	if fs.closed {
@@ -467,8 +447,6 @@ func (fs *FlareSolverr) Close() error {
 	return closeErr
 }
 
-// buildFlareSolverrRequestProxy creates a flareSolverrProxy from a ProxyProfile.
-// If the profile is nil or has no URL, returns nil.
 func buildFlareSolverrRequestProxy(proxyProfile *models.ProxyProfile) *flareSolverrProxy {
 	if proxyProfile == nil || proxyProfile.URL == "" {
 		return nil
@@ -478,8 +456,6 @@ func buildFlareSolverrRequestProxy(proxyProfile *models.ProxyProfile) *flareSolv
 	username := proxyProfile.Username
 	password := proxyProfile.Password
 
-	// If credentials are embedded in the URL and explicit credentials are absent,
-	// extract and move them to separate fields.
 	parsed, err := url.Parse(proxyURL)
 	if err == nil {
 		if parsed.User != nil {

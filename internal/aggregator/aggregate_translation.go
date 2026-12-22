@@ -6,19 +6,12 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// translationFields returns fields in the same order as translationPriorityKeys.
 func translationFields(t *models.MovieTranslation) [7]*string {
 	return [7]*string{&t.Title, &t.OriginalTitle, &t.Description, &t.Director, &t.Maker, &t.Label, &t.Series}
 }
 
 var translationPriorityKeys = [7]string{"Title", "OriginalTitle", "Description", "Director", "Maker", "Label", "Series"}
 
-// buildTranslations preserves first-seen language order and explicit translations
-// before legacy fields from the same scraper. Each field independently selects
-// the highest-priority source available for that language. An exclusive override
-// therefore also excludes unlisted sources from translated output. SourceName
-// follows the retained Title, or the first nonempty field in the order above
-// when Title is absent; a single source label cannot describe every field.
 func (a *Aggregator) buildTranslations(results []*models.ScraperResult, scraped *models.Movie, priorityFunc func(string) []string) []models.MovieTranslation {
 	translations := make([]models.MovieTranslation, 0, len(results))
 	indices := make(map[string]int)
@@ -59,16 +52,12 @@ func (a *Aggregator) buildTranslations(results []*models.ScraperResult, scraped 
 	}
 
 	for _, result := range results {
-		// Preserve genuinely alternative languages supplied by a scraper.
 		for _, trans := range result.Translations {
 			merge(trans, result.Source)
 		}
 		if result.Language == "" {
 			continue
 		}
-		// Check if this scraper is a "winner" by comparing ALL its translation fields
-		// to the aggregated movie. A scraper is a winner if ANY of its non-empty
-		// translation fields match the corresponding aggregated movie field.
 		isWinner := false
 		if result.Title != "" && result.Title == scraped.Title {
 			isWinner = true
@@ -92,7 +81,6 @@ func (a *Aggregator) buildTranslations(results []*models.ScraperResult, scraped 
 			isWinner = true
 		}
 
-		// Only include translation if scraper contributed at least one field to merged result
 		if !isWinner {
 			continue
 		}

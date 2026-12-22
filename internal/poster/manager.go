@@ -1,7 +1,4 @@
-// Package poster provides a deep module that encapsulates poster crop,
-// download-from-URL, and SSRF validation logic. Callers interact through
-// PosterManagerInterface so the HTTP client, filesystem, and image-crop
-// details remain hidden behind a stable contract.
+// Package poster provides a deep module that encapsulates poster crop, download-from-URL, and SSRF validation logic.
 package poster
 
 import (
@@ -26,28 +23,17 @@ import (
 	"github.com/spf13/afero"
 )
 
-// maxPosterSize is the maximum allowed poster download size (50 MB).
 const (
 	maxPosterSize              = 50 << 20
 	posterDownloadMaxRetries   = 2
 	posterDownloadInitialDelay = 100 * time.Millisecond
 )
 
-// cropResult holds the paths and URL produced by a crop or download
-// operation.
 type cropResult struct {
-	// CroppedPath is the filesystem path to the cropped poster image.
-	CroppedPath string
-	// FullPath is the filesystem path to the full-size source image.
-	FullPath string
-	// CroppedURL is the URL that serves the cropped poster via the API.
-	CroppedURL string
-	// SourceFull is true when the crop was measured against the full-size
-	// source image (<id>-full.jpg); false means the legacy already-cropped
-	// fallback (<id>.jpg) served as the source.
-	SourceFull bool
-	// SourceWidth/SourceHeight are the pixel dimensions of the image the crop
-	// was measured against; zero when they could not be decoded.
+	CroppedPath       string
+	FullPath          string
+	CroppedURL        string
+	SourceFull        bool
 	SourceWidth       int
 	SourceHeight      int
 	SourceRevision    uint64
@@ -56,27 +42,16 @@ type cropResult struct {
 
 // PosterManagerInterface defines the contract for poster operations.
 type PosterManagerInterface interface {
-	// CropWithBounds re-crops a poster using explicit pixel bounds.
-	// maxPosterHeight caps the output height (0 = no cap, preserve source resolution).
 	CropWithBounds(ctx context.Context, jobID, posterID string, x, y, width, height, maxPosterHeight int) (*cropResult, error)
-	// DownloadFromURL downloads an image from rawURL and creates both a
-	// full-size and a cropped poster file.
 	DownloadFromURL(ctx context.Context, jobID, posterID, rawURL, userAgent, referer string) (*cropResult, error)
-	// StagePosterDownload downloads a poster to a unique staged identity
-	// (network, unlocked — never call under an edit lock).
 	StagePosterDownload(ctx context.Context, req StagePosterRequest) (*StagedPoster, error)
-	// PromoteStagedPoster installs staged bytes under their canonical names
-	// (fs-only — call inside the edit lock, immediately before the commit).
 	PromoteStagedPoster(staged *StagedPoster) (*cropResult, error)
-	// DiscardStagedPoster removes staged residue best-effort.
 	DiscardStagedPoster(staged *StagedPoster)
 }
 
-// ssrfCheckFunc is the function signature for URL SSRF validation.
 type ssrfCheckFunc func(rawURL string) error
 
-// PosterManager implements PosterManagerInterface using an afero filesystem,
-// a temporary directory, and an HTTP client.
+// PosterManager implements PosterManagerInterface using an afero filesystem, a temporary directory, and an HTTP client.
 type PosterManager struct {
 	fs          afero.Fs
 	tempDir     string
@@ -85,8 +60,7 @@ type PosterManager struct {
 	ssrfCheck   ssrfCheckFunc
 }
 
-// NewPosterManager creates a PosterManager backed by the given filesystem,
-// temp directory root, and HTTP client.
+// NewPosterManager creates a PosterManager backed by the given filesystem, temp directory root, and HTTP client.
 func NewPosterManager(fs afero.Fs, tempDir string, httpClient httpclientiface.HTTPClient, idleTimeout time.Duration) *PosterManager {
 	return &PosterManager{
 		fs:          fs,
@@ -97,21 +71,14 @@ func NewPosterManager(fs afero.Fs, tempDir string, httpClient httpclientiface.HT
 	}
 }
 
-// WithSSRFCheck returns a copy of the PosterManager with the provided SSRF
-// check function. Intended for tests that need to bypass SSRF validation
-// (e.g. when using httptest servers on 127.0.0.1).
+// WithSSRFCheck returns a copy of the PosterManager with the provided SSRF check function.
 func (pm *PosterManager) WithSSRFCheck(fn ssrfCheckFunc) *PosterManager {
 	cp := *pm
 	cp.ssrfCheck = fn
 	return &cp
 }
 
-// CropWithBounds re-crops a temp poster for a given job using the supplied
-// pixel bounds. posterID is validated for safety (no path traversal) and
-// must be a single filename component. jobID is validated similarly.
-//
-// NOTE: ctx is currently unused because the image crop operation does not
-// support cancellation; it is accepted for forward compatibility.
+// CropWithBounds re-crops a temp poster for a given job using the supplied pixel bounds.
 func (pm *PosterManager) CropWithBounds(_ context.Context, jobID, posterID string, x, y, width, height, maxPosterHeight int) (*cropResult, error) {
 	source, err := pm.prepareManualCrop(jobID, posterID)
 	if err != nil {
@@ -125,9 +92,6 @@ func (pm *PosterManager) CropWithBounds(_ context.Context, jobID, posterID strin
 	right := x + width
 	bottom := y + height
 
-	// P2: produce under a staged sibling name and install by rename only —
-	// readers-during-replace never see a partial write, and a failed install
-	// restores the previous preview (no .tmp/.bak residue).
 	stagedPath := uniqueStagedSibling(croppedPath, "tmp")
 	if _, err := imageutil.CropPosterWithBounds(pm.fs, sourcePath, stagedPath, left, top, right, bottom, maxPosterHeight); err != nil {
 		if rmErr := pm.fs.Remove(stagedPath); rmErr != nil && !os.IsNotExist(rmErr) {
@@ -150,8 +114,6 @@ func (pm *PosterManager) CropWithBounds(_ context.Context, jobID, posterID strin
 		SourceRevision:    source.identity.Revision,
 		SourceFingerprint: source.identity.Fingerprint,
 	}
-	// Record the source dimensions; a decode failure leaves them zero and the
-	// caller treats the geometry as not applyable (pre-change behavior).
 	if w, h, err := imageutil.ImageDimensions(pm.fs, sourcePath); err == nil {
 		result.SourceWidth = w
 		result.SourceHeight = h
@@ -159,9 +121,7 @@ func (pm *PosterManager) CropWithBounds(_ context.Context, jobID, posterID strin
 	return result, nil
 }
 
-// DownloadFromURL downloads a poster image from rawURL, validates the URL
-// with SSRF checks, writes the full image, and attempts an automatic crop
-// (falling back to a simple copy if cropping fails).
+// DownloadFromURL downloads a poster image from rawURL, validates the URL with SSRF checks, writes the full image, and attempts an automatic crop (falling back to a simple copy if cropping fails).
 func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, rawURL, userAgent, referer string) (*cropResult, error) {
 	target, err := pm.prepareDownloadTarget(jobID, posterID, rawURL)
 	if err != nil {
@@ -175,9 +135,6 @@ func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, r
 		return nil, err
 	}
 
-	// audit F-R3-2b: park PRE-EXISTING canonical legs before overwriting — a
-	// failed download must restore the committed state's bytes, not destroy
-	// them (a 200-but-undecodable body previously deleted a healthy pair).
 	fullParked := uniqueStagedSibling(tempFullPath, "dlbak")
 	hadFull := false
 	if _, stErr := pm.fs.Stat(tempFullPath); stErr == nil {
@@ -187,12 +144,9 @@ func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, r
 		}
 		hadFull = true
 	} else if !os.IsNotExist(stErr) {
-		// local codex review P1: an UNDECIDABLE stat is not absence — refuse the
-		// download before byte damage rather than replace a leg nothing parked.
 		_ = pm.fs.Remove(tempDownloadPath)
 		return nil, fmt.Errorf("failed to inspect previous full poster: %w", stErr)
 	}
-	// Remove any previous full image, then atomically rename.
 	_ = pm.fs.Remove(tempFullPath)
 	if err := pm.fs.Rename(tempDownloadPath, tempFullPath); err != nil {
 		_ = pm.fs.Remove(tempDownloadPath)
@@ -208,8 +162,6 @@ func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, r
 	hadCrop := false
 	if _, stErr := pm.fs.Stat(tempCroppedPath); stErr == nil {
 		if rnErr := pm.fs.Rename(tempCroppedPath, cropParked); rnErr != nil {
-			// audit F-R4-6: the crop leg parks fail-CLOSED like the full leg —
-			// undo the fresh full promote, then refuse the download.
 			_ = pm.fs.Remove(tempFullPath)
 			if hadFull {
 				if rrErr := pm.fs.Rename(fullParked, tempFullPath); rrErr != nil {
@@ -220,8 +172,6 @@ func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, r
 		}
 		hadCrop = true
 	} else if !os.IsNotExist(stErr) {
-		// local codex review P1: same fail-closed posture as the rename-failure
-		// arm — undo the fresh full promote, restore, refuse the download.
 		_ = pm.fs.Remove(tempFullPath)
 		if hadFull {
 			if rrErr := pm.fs.Rename(fullParked, tempFullPath); rrErr != nil {
@@ -231,8 +181,6 @@ func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, r
 		return nil, fmt.Errorf("failed to inspect previous cropped poster: %w", stErr)
 	}
 
-	// After rename, tempFullPath exists and must be cleaned up if we
-	// fail or panic before returning it to the caller.
 	success := false
 	defer func() {
 		if !success {
@@ -259,7 +207,6 @@ func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, r
 		return nil, fmt.Errorf("failed to measure downloaded poster: %w", err)
 	}
 
-	// Attempt automatic crop; fall back to a full-image copy on failure.
 	if _, err := imageutil.CropPosterFromCover(pm.fs, tempFullPath, tempCroppedPath, 0); err != nil {
 		_ = pm.fs.Remove(tempCroppedPath)
 		if copyErr := copyFile(pm.fs, tempFullPath, tempCroppedPath); copyErr != nil {
@@ -380,8 +327,6 @@ type manualCropSource struct {
 	identity          assetidentity.AssetRevision
 }
 
-// prepareManualCrop resolves the full or legacy source and captures its
-// identity before creating or installing a preview.
 func (pm *PosterManager) prepareManualCrop(jobID, posterID string) (manualCropSource, error) {
 	if err := ValidateJobID(jobID); err != nil {
 		return manualCropSource{}, err
@@ -394,7 +339,6 @@ func (pm *PosterManager) prepareManualCrop(jobID, posterID string) (manualCropSo
 	sourcePath := filepath.Join(tempPosterDir, fmt.Sprintf("%s-full.jpg", posterID))
 	sourceIsFull := true
 
-	// Fallback for older jobs where the full image was cleaned up.
 	if _, err := pm.fs.Stat(sourcePath); err != nil {
 		sourcePath = filepath.Join(tempPosterDir, fmt.Sprintf("%s.jpg", posterID))
 		sourceIsFull = false
@@ -410,8 +354,6 @@ func (pm *PosterManager) prepareManualCrop(jobID, posterID string) (manualCropSo
 
 	croppedPath := filepath.Join(tempPosterDir, fmt.Sprintf("%s.jpg", posterID))
 
-	// Defense in depth: ensure the selected source and preview are contained
-	// before creating a staged sibling or installing an image.
 	return manualCropSource{
 		path: sourcePath, croppedPath: croppedPath, isFull: sourceIsFull, identity: identity,
 	}, validatePathsWithinDir(tempPosterDir, sourcePath, croppedPath)
@@ -421,8 +363,6 @@ type posterDownloadTarget struct {
 	dir, fullPath, croppedPath string
 }
 
-// prepareDownloadTarget checks URL admission and prepares the destination,
-// leaving transfer and the two-asset replacement lifecycle to the caller.
 func (pm *PosterManager) prepareDownloadTarget(jobID, posterID, rawURL string) (posterDownloadTarget, error) {
 	if err := ValidateJobID(jobID); err != nil {
 		return posterDownloadTarget{}, err
@@ -431,7 +371,6 @@ func (pm *PosterManager) prepareDownloadTarget(jobID, posterID, rawURL string) (
 		return posterDownloadTarget{}, err
 	}
 
-	// SSRF mitigation: validate URL scheme and reject private/reserved IPs.
 	if err := pm.ssrfCheck(rawURL); err != nil {
 		return posterDownloadTarget{}, fmt.Errorf("SSRF validation failed: %w", err)
 	}
@@ -444,14 +383,11 @@ func (pm *PosterManager) prepareDownloadTarget(jobID, posterID, rawURL string) (
 	tempFullPath := filepath.Join(tempPosterDir, fmt.Sprintf("%s-full.jpg", posterID))
 	tempCroppedPath := filepath.Join(tempPosterDir, fmt.Sprintf("%s.jpg", posterID))
 
-	// Defense in depth: ensure both paths are contained before any transfer.
 	return posterDownloadTarget{
 		dir: tempPosterDir, fullPath: tempFullPath, croppedPath: tempCroppedPath,
 	}, validatePathsWithinDir(tempPosterDir, tempFullPath, tempCroppedPath)
 }
 
-// validatePosterID ensures the posterID is a safe, non-empty filename
-// component with no path traversal.
 func validatePosterID(posterID string) error {
 	if posterID == "" || posterID == "." || posterID == ".." {
 		return fmt.Errorf("invalid poster ID: %q", posterID)
@@ -462,19 +398,12 @@ func validatePosterID(posterID string) error {
 	return nil
 }
 
-// ValidateJobID ensures the jobID is a safe, non-empty path component
-// with no directory traversal. This prevents path traversal attacks when
-// jobID is used in filepath.Join and URL construction.
-// Exported so that API handlers and worker functions can validate jobID
-// before using it in filesystem operations.
+// ValidateJobID ensures the jobID is a safe, non-empty path component with no directory traversal.
 func ValidateJobID(jobID string) error {
 	_, err := models.ParseJobID(jobID)
 	return err
 }
 
-// validatePathsWithinDir checks that each cleaned path starts with the
-// cleaned directory plus a path separator. It reports the first path outside
-// the directory.
 func validatePathsWithinDir(dir string, paths ...string) error {
 	cleanDir := filepath.Clean(dir) + string(os.PathSeparator)
 	for _, path := range paths {
@@ -485,7 +414,6 @@ func validatePathsWithinDir(dir string, paths ...string) error {
 	return nil
 }
 
-// copyFile copies the contents of src to dst using the provided filesystem.
 func copyFile(fs afero.Fs, src, dst string) (retErr error) {
 	in, err := fs.Open(src)
 	if err != nil {
@@ -509,7 +437,6 @@ func copyFile(fs afero.Fs, src, dst string) (retErr error) {
 	return nil
 }
 
-// drainAndClose drains and closes an HTTP response body.
 func drainAndClose(body io.ReadCloser) error {
 	if body == nil {
 		return nil
@@ -518,9 +445,6 @@ func drainAndClose(body io.ReadCloser) error {
 	return body.Close()
 }
 
-// Compile-time interface satisfaction check.
 var _ PosterManagerInterface = (*PosterManager)(nil)
 
-// configDirPermTemp mirrors config.DirPermTemp for directory creation
-// without importing the config package (avoids heavy dependency chain).
 const configDirPermTemp = 0755

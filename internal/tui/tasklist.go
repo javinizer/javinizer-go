@@ -8,12 +8,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
-// taskList component — stateless renderer. Data is owned by Model and
-// pushed via SetTasks before each render.
 type taskList struct {
-	// Render snapshot — set by Model.SetTasks before each View call.
-	// These fields must NOT be read or mutated outside of SetTasks/View;
-	// the Model is the single source of truth.
 	tasks     map[string]*taskState
 	order     []string
 	width     int
@@ -42,8 +37,6 @@ func (t *taskList) loc(id string, template ...map[string]any) string {
 	return t.localizer.Localize(id, template...)
 }
 
-// SetTasks replaces the task data snapshot used for rendering.
-// The Model owns the canonical task state and pushes it before each View call.
 func (t *taskList) SetTasks(tasks map[string]*taskState, order []string) {
 	t.tasks = tasks
 	t.order = order
@@ -64,7 +57,6 @@ func (t *taskList) View() string {
 		return view + dimmed(t.loc("TUIEmptyTasks"))
 	}
 
-	// Show last N tasks
 	start := len(t.order) - (t.height - 4)
 	if start < 0 {
 		start = 0
@@ -73,9 +65,6 @@ func (t *taskList) View() string {
 	for i := start; i < len(t.order); i++ {
 		taskID := t.order[i]
 		task := t.tasks[taskID]
-		// Guard against order/tasks skew (stale order entry, concurrent
-		// reorder) so a missing task skips rendering instead of nil-deref
-		// panicking the whole TUI render loop.
 		if task == nil {
 			continue
 		}
@@ -101,7 +90,6 @@ func (t *taskList) View() string {
 	return view
 }
 
-// renderProgressBar renders a text-based progress bar.
 func renderProgressBar(progress float64, width int) string {
 	filled := int(progress * float64(width))
 	if filled > width {

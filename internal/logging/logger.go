@@ -14,38 +14,30 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
-// loggerState holds the logger instance and associated file closers
 type loggerState struct {
 	logger  *logrus.Logger
-	closers []io.Closer // files to close (excludes stdout/stderr)
+	closers []io.Closer
 }
 
-// globalInit is the package-level loggerInit singleton.
-// Production code uses InitLogger / L via this singleton;
-// test code constructs its own loggerInit for isolation.
 var globalInit = newLoggerInit()
 
-// current is an alias to globalInit.current for backward compatibility
-// with test code that resets logger state directly.
-//
 //nolint:unused // used by same-package tests
 var current = &globalInit.current
 
 // Config represents logging configuration
 type Config struct {
-	Level      string `yaml:"level"`        // debug, info, warn, error
-	Format     string `yaml:"format"`       // text, json
-	Output     string `yaml:"output"`       // stdout, file path, or "stdout,/path/to/file.log"
-	MaxSizeMB  int    `yaml:"max_size_mb"`  // Max size in MB before rotation (0 = no rotation)
-	MaxBackups int    `yaml:"max_backups"`  // Max number of old log files to keep
-	MaxAgeDays int    `yaml:"max_age_days"` // Max age in days to keep log files (0 = no limit)
-	Compress   bool   `yaml:"compress"`     // Compress rotated files
+	Level      string `yaml:"level"`
+	Format     string `yaml:"format"`
+	Output     string `yaml:"output"`
+	MaxSizeMB  int    `yaml:"max_size_mb"`
+	MaxBackups int    `yaml:"max_backups"`
+	MaxAgeDays int    `yaml:"max_age_days"`
+	Compress   bool   `yaml:"compress"`
 }
 
-// loggerInit holds the atomic logger state.
 type loggerInit struct {
 	mu      sync.Mutex
-	current atomic.Value // holds *loggerState
+	current atomic.Value
 }
 
 type closeGuardedWriter struct {
@@ -73,25 +65,15 @@ func (w *closeGuardedWriter) Close() error {
 	return w.wc.Close()
 }
 
-// newLoggerInit creates a loggerInit backed by a fresh atomic.Value.
 func newLoggerInit() *loggerInit {
 	li := &loggerInit{}
 	return li
 }
 
-// resolveLogWriters resolves the output configuration into io.Writer and io.Closer
-// slices. It isolates the lumberjack/plain-file branching and directory creation
-// from the Init orchestrator, making the writer resolution independently testable.
-//
-// The closers slice contains writers that must be closed on logger reload
-// (excludes os.Stdout and os.Stderr). On error, any opened files are closed
-// before returning.
 func resolveLogWriters(cfg *Config) ([]io.Writer, []io.Closer, error) {
 	outputs := strings.Split(cfg.Output, ",")
 	var writers []io.Writer
 	var closers []io.Closer
-	// Retain ownership until every output is ready. All failure paths release
-	// files opened earlier, including failures added here in the future.
 	ready := false
 	defer func() {
 		if !ready {
@@ -113,24 +95,16 @@ func resolveLogWriters(cfg *Config) ([]io.Writer, []io.Closer, error) {
 		case "stderr":
 			writers = append(writers, os.Stderr)
 		default:
-			// It's a file path - create directory if needed
 			dir := filepath.Dir(output)
 			if err := os.MkdirAll(dir, config.DirPerm); err != nil {
 				return nil, nil, fmt.Errorf("failed to create log directory %q: %w", dir, err)
 			}
 
-			// Use lumberjack for rotation if MaxSizeMB > 0, otherwise plain file
 			if cfg.MaxSizeMB > 0 {
-				// Lumberjack defaults to 0600 permissions. Pre-create the file
-				// with umask-aware permissions (config.FilePerm) to match non-rotation behavior.
 				if info, err := os.Stat(output); err != nil {
 					if !os.IsNotExist(err) {
-						// Stat failed for a reason other than "not exists" (e.g. permission);
-						// surface it instead of letting logger setup silently succeed with
-						// an unusable output file.
 						return nil, nil, fmt.Errorf("failed to stat log file %q: %w", output, err)
 					}
-					// File does not exist — create it with the intended permissions.
 					file, err := os.OpenFile(output, os.O_CREATE|os.O_WRONLY, config.FilePerm)
 					if err != nil {
 						return nil, nil, fmt.Errorf("failed to create log file %q: %w", output, err)
@@ -151,7 +125,6 @@ func resolveLogWriters(cfg *Config) ([]io.Writer, []io.Closer, error) {
 				writers = append(writers, guarded)
 				closers = append(closers, guarded)
 			} else {
-				// No rotation - plain file append
 				file, err := os.OpenFile(output, os.O_CREATE|os.O_WRONLY|os.O_APPEND, config.FilePerm)
 				if err != nil {
 					return nil, nil, fmt.Errorf("failed to open log file %q: %w", output, err)
@@ -163,10 +136,6 @@ func resolveLogWriters(cfg *Config) ([]io.Writer, []io.Closer, error) {
 		}
 	}
 
-	// If no valid outputs were configured, return an error rather than silently
-	// falling back to os.Stdout. A silent stdout fallback can corrupt TUI/
-	// AltScreen displays and hides misconfigurations (e.g. an empty output string
-	// produced by FileOnlyOutput with an empty defaultPath).
 	if len(writers) == 0 {
 		return nil, nil, fmt.Errorf("no valid log outputs configured in %q (expected stdout, stderr, or a file path)", cfg.Output)
 	}
@@ -204,19 +173,15 @@ func (w *resilientMultiWriter) Write(p []byte) (int, error) {
 	return 0, firstErr
 }
 
-// buildLogrusLogger constructs a logrus.Logger from config, setting level, format,
-// and output writers. This isolates logger construction from the Init orchestrator.
 func buildLogrusLogger(cfg *Config, writers []io.Writer) (*logrus.Logger, error) {
 	logger := logrus.New()
 
-	// Set log level
 	level, err := logrus.ParseLevel(cfg.Level)
 	if err != nil {
 		return nil, fmt.Errorf("invalid log level %q: %w", cfg.Level, err)
 	}
 	logger.SetLevel(level)
 
-	// Set log format
 	switch strings.ToLower(cfg.Format) {
 	case "json":
 		logger.SetFormatter(&logrus.JSONFormatter{
@@ -231,7 +196,6 @@ func buildLogrusLogger(cfg *Config, writers []io.Writer) (*logrus.Logger, error)
 		return nil, fmt.Errorf("invalid log format %q (must be 'text' or 'json')", cfg.Format)
 	}
 
-	// Set output to multi-writer if multiple outputs
 	if len(writers) == 1 {
 		logger.SetOutput(writers[0])
 	} else {
@@ -241,11 +205,6 @@ func buildLogrusLogger(cfg *Config, writers []io.Writer) (*logrus.Logger, error)
 	return logger, nil
 }
 
-// Init initializes or reloads the logger based on configuration.
-// It atomically swaps in the new logger and closes previous file handles to prevent leaks.
-// This function is safe to call multiple times for config reloading.
-//
-// The three-step orchestrator: resolve writers → build logger → swap + cleanup.
 func closeLoggerClosers(state *loggerState, errFormat string) {
 	for _, c := range state.closers {
 		func(closer io.Closer) {
@@ -276,23 +235,19 @@ func (li *loggerInit) initLocked(cfg *Config) error {
 		}
 	}
 
-	// Step 1: Resolve output writers from config.
 	writers, closers, err := resolveLogWriters(cfg)
 	if err != nil {
 		return err
 	}
 
-	// Step 2: Build the logrus logger with level, format, and output.
 	logger, err := buildLogrusLogger(cfg, writers)
 	if err != nil {
-		// Clean up any opened files since we won't be using them.
 		for _, c := range closers {
 			_ = c.Close()
 		}
 		return err
 	}
 
-	// Step 3: Create new state, atomically swap, and clean up previous.
 	newState := &loggerState{
 		logger:  logger,
 		closers: closers,
@@ -311,8 +266,6 @@ func (li *loggerInit) initLocked(cfg *Config) error {
 }
 
 // InitLogger initializes or reloads the global logger based on configuration.
-// It delegates to the package-level singleton loggerInit.
-// This function is safe to call multiple times for config reloading.
 func InitLogger(cfg *Config) error {
 	return globalInit.Init(cfg)
 }
@@ -332,9 +285,7 @@ func (li *loggerInit) close() {
 	closeLoggerClosers(prevState, "Warning: failed to close log file during shutdown: %v\n")
 }
 
-// CloseLogger synchronously closes the current logger's file handles and resets
-// the global logger state to nil. Used by tests that need to ensure all file
-// handles are released before t.TempDir() cleanup, and by the TUI on shutdown.
+// CloseLogger synchronously closes the current logger's file handles and resets the global logger state to nil.
 func CloseLogger() {
 	globalInit.close()
 }
@@ -344,20 +295,14 @@ func L() Logger {
 	return globalInit.L()
 }
 
-// getLogger returns the current logrus.Logger instance, initializing with defaults if needed.
 func getLogger() *logrus.Logger {
 	return globalInit.getLogrus()
 }
 
-// L returns the current Logger instance, initializing with defaults if needed.
 func (li *loggerInit) L() Logger {
-	// Return an adapter that resolves the active logger on every call so that
-	// callers which store logging.L() keep writing to the current logger after
-	// InitLogger reloads (rather than holding onto a stale *logrus.Logger).
 	return &logrusLoggerAdapter{init: li}
 }
 
-// getLogrus returns the current logrus.Logger, initializing with defaults if needed.
 func (li *loggerInit) getLogrus() *logrus.Logger {
 	v := li.current.Load()
 	if v == nil {
@@ -378,9 +323,6 @@ func (li *loggerInit) getLogrus() *logrus.Logger {
 	return state.logger
 }
 
-// logrusLoggerAdapter adapts a *logrus.Logger to the Logger interface. It holds
-// a reference to the initializer (not a logger pointer) so it stays reload-aware:
-// each call resolves the current logger, picking up InitLogger reinitialization.
 type logrusLoggerAdapter struct {
 	init *loggerInit
 }
@@ -396,12 +338,8 @@ func (a *logrusLoggerAdapter) Warnf(format string, args ...any)  { a.logger().Wa
 func (a *logrusLoggerAdapter) Error(args ...any)                 { a.logger().Error(args...) }
 func (a *logrusLoggerAdapter) Errorf(format string, args ...any) { a.logger().Errorf(format, args...) }
 
-// closeLogger closes current logger's file handles and clears the logger.
-// Call during shutdown to release file descriptors. Safe to call multiple times.
-//
 //nolint:unused // used by same-package tests
 func closeLogger() {
-	// Preserve the zero value for callers that have never initialized logging.
 	if globalInit.current.Load() == nil {
 		return
 	}
@@ -449,21 +387,16 @@ func Errorf(format string, args ...any) {
 }
 
 // WithField returns a logrus.Entry with a single structured field.
-// Use for machine-parseable logging: WithField("job_id", id).Info("Job started")
 func WithField(key string, value any) *logrus.Entry {
 	return getLogger().WithField(key, value)
 }
 
 // WithFields returns a logrus.Entry with multiple structured fields.
-// Use for machine-parseable logging: WithFields(logrus.Fields{"job_id": id, "file": path}).Info("Processing")
 func WithFields(fields logrus.Fields) *logrus.Entry {
 	return getLogger().WithFields(fields)
 }
 
-// FileOnlyOutput returns the comma-separated file targets from output, stripping
-// stdout/stderr. If no file targets remain, defaultPath is returned. Used by
-// the TUI to ensure logs go to file only (not the terminal) so the TUI display
-// isn't corrupted.
+// FileOnlyOutput returns the comma-separated file targets from output, stripping stdout/stderr.
 func FileOnlyOutput(output, defaultPath string) string {
 	files := GetFileOutputs(output)
 	if len(files) == 0 {
@@ -472,43 +405,21 @@ func FileOnlyOutput(output, defaultPath string) string {
 	return strings.Join(files, ",")
 }
 
-// Logger is the seam interface for structured logging. Consumers that need
-// testable logging should depend on this interface rather than calling the
-// package-level logging.Debug/Info/Warn/Error functions directly.
-//
-// The production implementation (GlobalLogger) delegates to the package-level
-// functions. Tests inject mock or spy implementations via DI.
-//
-// Migration strategy: add the Logger field to DI containers (BatchJobDeps,
-// workflowFactoryConfig, CoreDeps/APIDeps) and consume it in new code.
-// Existing package-level calls remain valid — migrate incrementally, not
-// all 483 calls at once.
+// Logger is the seam interface for structured logging.
 type Logger interface {
-	// Debug logs a debug-level message.
 	Debug(args ...any)
-	// Debugf logs a formatted debug-level message.
 	Debugf(format string, args ...any)
-	// Info logs an info-level message.
 	Info(args ...any)
-	// Infof logs a formatted info-level message.
 	Infof(format string, args ...any)
-	// Warn logs a warning-level message.
 	Warn(args ...any)
-	// Warnf logs a formatted warning-level message.
 	Warnf(format string, args ...any)
-	// Error logs an error-level message.
 	Error(args ...any)
-	// Errorf logs a formatted error-level message.
 	Errorf(format string, args ...any)
 }
 
-// globalLogger delegates to the package-level logging functions.
-// It is the default Logger implementation used by production DI containers.
 type globalLogger struct{}
 
-// GlobalLogger returns a Logger that delegates to the package-level
-// logging functions (Debug, Info, Warn, Error, etc.). This is the
-// default implementation for production DI containers.
+// GlobalLogger returns a Logger that delegates to the package-level logging functions (Debug, Info, Warn, Error, etc.).
 func GlobalLogger() Logger {
 	return &globalLogger{}
 }
@@ -531,7 +442,6 @@ func (g *globalLogger) Errorf(format string, args ...any) {
 }
 
 // NoOpLogger returns a Logger that discards all output.
-// Useful in tests that don't assert on log output.
 func NoOpLogger() Logger {
 	return &noOpLogger{}
 }
@@ -568,21 +478,17 @@ func (w *formattedLogWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// OutputWriter returns an io.Writer that routes written lines through the
-// active logger's configured formatter and follows InitLogger reloads.
+// OutputWriter returns an io.Writer that routes written lines through the active logger's configured formatter and follows InitLogger reloads.
 func OutputWriter() io.Writer {
 	return &formattedLogWriter{init: globalInit}
 }
 
-// ErrorOutputWriter returns an io.Writer that routes written lines at error
-// level through the active logger's configured formatter and follows reloads.
+// ErrorOutputWriter returns an io.Writer that routes written lines at error level through the active logger's configured formatter and follows reloads.
 func ErrorOutputWriter() io.Writer {
 	return &formattedLogWriter{init: globalInit, isErr: true}
 }
 
-// SetOutput swaps the global logger's output writer and returns a restoration
-// function. Intended for tests that need to assert on log output. Call the
-// returned function (typically deferred) to restore the previous writer.
+// SetOutput swaps the global logger's output writer and returns a restoration function.
 func SetOutput(w io.Writer) func() {
 	l := getLogger()
 	prev := l.Out
@@ -591,8 +497,6 @@ func SetOutput(w io.Writer) func() {
 }
 
 // GetFileOutputs extracts file paths from a comma-separated output string.
-// Returns only file paths (excludes "stdout" and "stderr").
-// Returns nil if no file outputs are found.
 func GetFileOutputs(output string) []string {
 	outputs := strings.Split(output, ",")
 	var files []string

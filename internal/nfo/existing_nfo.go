@@ -6,8 +6,7 @@ import (
 	"github.com/spf13/afero"
 )
 
-// FindExistingNFO locates and parses the existing NFO for movie in baseDir, reusing
-// findNFOFile + ParseNFO. Returns (nil, "", nil) when no NFO is found.
+// FindExistingNFO locates and parses the existing NFO for movie in baseDir, reusing findNFOFile + ParseNFO.
 func FindExistingNFO(fs afero.Fs, baseDir string, movie *models.Movie, cfg NFONameConfig, videoFilePath string, engine template.EngineInterface) (*ParseResult, string, error) {
 	foundPath := findNFOFile(fs, baseDir, movie, cfg, videoFilePath, engine)
 	if foundPath == "" {

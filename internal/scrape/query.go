@@ -37,11 +37,6 @@ func resolveScraperNames(selectedScrapers, priorityOverride []string, cfg *Confi
 	return nil
 }
 
-// contentIDResolverName picks the first enabled scraper that is not
-// fallback_only, so resolving the ID does not spend a fallback scraper's
-// requests on titles the first round finds. With only fallback scrapers, the
-// first enabled one resolves; a disabled scraper never does unless nothing
-// else is listed.
 func (s *Scraper) contentIDResolverName(scraperNames []string) string {
 	fallback := ""
 	for _, name := range scraperNames {
@@ -73,15 +68,9 @@ func (s *Scraper) resolveContentID(ctx context.Context, movieID string, scraperN
 	if !exists || resolver == nil {
 		return movieID
 	}
-	// ResolveContentIDCtx can issue HTTP (DMM), so a tripped breaker skips it,
-	// half-open included: otherwise every worker would block on a dead host
-	// before Search claims the probe.
 	if s.breaker != nil && s.breaker.isTripped(resolverName) {
 		return movieID
 	}
-	// Prefer the context-aware resolver so cancellation/timeouts reach the
-	// lookup (DMM's ResolveContentID can issue HTTP). Fall back to the
-	// non-context ContentIDResolver for scrapers that only implement that.
 	if r, ok := resolver.(models.ContentIDResolverCtx); ok && r != nil {
 		contentID, err := r.ResolveContentIDCtx(ctx, movieID)
 		if err != nil {
@@ -107,16 +96,8 @@ func (s *Scraper) resolveContentID(ctx context.Context, movieID string, scraperN
 	return movieID
 }
 
-// maxQueryConcurrency limits how many scrapers run in parallel.
-// Scrapers are I/O-bound (HTTP requests), so parallelism helps latency
-// without significantly increasing CPU or memory pressure.
 var maxQueryConcurrency = runtime.NumCPU()
 
-// queryWithFallback queries the scrapers without fallback_only first and the
-// fallback_only ones only when the first round returned no metadata, so a
-// fallback source costs nothing for titles the others already find. Artwork
-// from image-only scrapers does not count as metadata and is kept alongside
-// the fallback results.
 func (s *Scraper) queryWithFallback(ctx context.Context, movieID, resolvedMovieID, rawInput string, scrapers []models.Scraper, startTime time.Time) ([]*models.ScraperResult, []models.ScraperError) {
 	var primary, fallback []models.Scraper
 	for _, sc := range scrapers {
@@ -135,8 +116,6 @@ func (s *Scraper) queryWithFallback(ctx context.Context, movieID, resolvedMovieI
 	return append(results, fallbackResults...), append(failures, fallbackFailures...)
 }
 
-// hasMetadataResult reports whether any result came from a scraper that
-// returns metadata rather than artwork only (one reporting ImageOnly() true).
 func hasMetadataResult(results []*models.ScraperResult, scrapers []models.Scraper) bool {
 	imageOnly := make(map[string]bool)
 	for _, sc := range scrapers {
@@ -157,7 +136,6 @@ func (s *Scraper) queryAll(ctx context.Context, movieID, resolvedMovieID, rawInp
 		ctx = context.Background()
 	}
 	if len(scrapers) <= 1 {
-		// Fast path: single scraper or empty — no goroutine overhead.
 		if len(scrapers) == 0 {
 			return nil, nil
 		}
@@ -173,7 +151,6 @@ func (s *Scraper) queryAll(ctx context.Context, movieID, resolvedMovieID, rawInp
 		return results, failures
 	}
 
-	// Pre-allocate indexed slices to preserve scraper ordering.
 	outcomes := make([]queryOutcome, len(scrapers))
 
 	g, gCtx := errgroup.WithContext(ctx)
@@ -183,15 +160,12 @@ func (s *Scraper) queryAll(ctx context.Context, movieID, resolvedMovieID, rawInp
 		i, scraper := i, scraper
 		g.Go(func() error {
 			outcomes[i] = s.queryWithBreaker(gCtx, resolvedMovieID, rawInput, scraper)
-			return nil // errors are captured in outcomes[i].failure
+			return nil
 		})
 	}
 
-	// Wait for all scrapers to complete. errgroup cancels the group context
-	// if any goroutine returns a non-nil error, but our goroutines always return nil.
 	_ = g.Wait()
 
-	// Collect results in scraper order.
 	results := make([]*models.ScraperResult, 0, len(scrapers))
 	failures := make([]models.ScraperError, 0)
 	for _, outcome := range outcomes {
@@ -218,28 +192,10 @@ func querySingle(ctx context.Context, movieID, rawInput string, scraper models.S
 		}
 	}()
 
-	// A direct page URL is scraped as-is via the scraper's ScrapeURL seam rather
-	// than ID extraction + keyword search. Keeping the raw URL out of MovieID
-	// prevents credential leaks on signed URLs and gives a stable cache/identity
-	// key (the derived ID); URL shape is irrelevant for identity.
 	if rawInput != "" {
 		if uh, ok := scraper.(models.URLHandler); ok && uh.CanHandleURL(rawInput) {
-			// NOTE: The raw URL is passed to ScrapeURL because the handler must
-			// fetch it. Per-scraper log redaction (e.g. JavLibrary redactPageURL
-			// in fetchPageCtx, round 6) is the correct fix for credential leakage
-			// in handler logs; pipeline-level redaction before the call would
-			// break fetching. JavDB/R18.dev/DMM browser log internally and are
-			// pre-existing — out of scope for page-derived-scraper-identity
-			// (OpenSpec Decision 2). The P2 cache-miss (canonical ID != URL slug)
-			// is also an explicitly accepted design decision (Decision 2):
-			// URL scrapes cache-miss by design; the movie is persisted under its
-			// canonical identity so search-by-code hits.
 			result, err := safeScrapeURL(ctx, uh, rawInput)
 			if err == nil && result != nil {
-				// Validate the result has a meaningful identity. A non-detail page
-				// (e.g. DMM home/search/challenge) can return HTTP 200 with a
-				// non-nil but empty result. Treat results without an ID as
-				// NotFound so the ID-based keyword Search fallback fires.
 				if strings.TrimSpace(result.ID) == "" {
 					err = models.NewScraperNotFoundError(scraper.Name(), "direct URL returned result without ID")
 				} else {
@@ -248,18 +204,12 @@ func querySingle(ctx context.Context, movieID, rawInput string, scraper models.S
 				}
 			}
 			if err == nil && result == nil {
-				// A nil result with nil error is a contract violation; treat as
-				// NotFound so the ID-based keyword Search fallback fires.
 				err = models.NewScraperNotFoundError(scraper.Name(), "URL handler returned no result")
 			}
 			if isContextError(ctx, err) {
 				outcome = queryOutcome{failure: classifyContextError(scraper.Name(), err)}
 				return
 			}
-			// Only a "not found"/unsupported URL shape (typed NotFound) falls
-			// through to the ID-based keyword Search. Availability errors (403,
-			// 429, challenges, 5xx) surface as failures instead of triggering a
-			// second request.
 			if se, ok := models.AsScraperError(err); ok {
 				if se.Kind != models.ScraperErrorKindNotFound {
 					outcome = queryOutcome{failure: classifyScraperError(scraper.Name(), err, "")}
@@ -308,11 +258,6 @@ func querySingle(ctx context.Context, movieID, rawInput string, scraper models.S
 	return
 }
 
-// isTransportError reports whether err is a network/transport-level failure
-// (connection refused, DNS failure, TLS reset, or a net/http *url.Error wrapping
-// one). These indicate the scraper host is unreachable and should count toward
-// the circuit breaker's Unavailable trip threshold. Context deadline/canceled
-// errors are handled separately by classifyContextError.
 func isTransportError(err error) bool {
 	if err == nil {
 		return false
@@ -325,10 +270,6 @@ func isTransportError(err error) bool {
 	return errors.As(err, &urlErr)
 }
 
-// isContextError checks if the error is a context cancellation/deadline error,
-// either via errors.Is(err, ctx.Err()) or by checking the sentinel errors directly.
-// This catches cases where the scraper returns context.DeadlineExceeded from its
-// own request context while the parent ctx.Err() is nil.
 func isContextError(ctx context.Context, err error) bool {
 	if errors.Is(err, ctx.Err()) {
 		return true
@@ -342,10 +283,6 @@ func isContextError(ctx context.Context, err error) bool {
 	return false
 }
 
-// classifyContextError constructs a typed ScraperError for context cancellation/deadline
-// errors. AsScraperError() cannot extract typed fields from raw context errors because
-// they are not ScraperError instances, so this function explicitly sets Kind=unavailable,
-// Retryable=true, Temporary=true.
 func classifyContextError(scraperName string, err error) *models.ScraperError {
 	msg := err.Error()
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -363,10 +300,6 @@ func classifyContextError(scraperName string, err error) *models.ScraperError {
 	}
 }
 
-// classifyScraperError wraps a scraper error, preserving typed fields (Kind,
-// StatusCode, Retryable, Temporary) via AsScraperError when available. If the
-// error is not a ScraperError, it falls back to a generic unknown classification.
-// The fallbackMsg is used as the Message when the error has no typed fields.
 func classifyScraperError(scraperName string, err error, fallbackMsg string) *models.ScraperError {
 	if se, ok := models.AsScraperError(err); ok {
 		copied := *se
@@ -374,10 +307,6 @@ func classifyScraperError(scraperName string, err error, fallbackMsg string) *mo
 		if copied.Message == "" {
 			copied.Message = err.Error()
 		}
-		// Some scrapers wrap network errors in a ScraperError with Kind=Unknown
-		// and StatusCode=0 (e.g. JavDB's NewScraperStatusError("JavDB", 0, ...)).
-		// Reclassify these as Unavailable so the circuit breaker can trip on
-		// persistent transport failures, not just on raw unwrapped errors.
 		if copied.Kind == models.ScraperErrorKindUnknown && copied.StatusCode == 0 && isTransportError(copied.Cause) {
 			copied.Kind = models.ScraperErrorKindUnavailable
 			copied.Retryable = true
@@ -389,12 +318,6 @@ func classifyScraperError(scraperName string, err error, fallbackMsg string) *mo
 	if msg == "" {
 		msg = err.Error()
 	}
-	// Transport-level failures (connection refused, DNS failures, TLS resets,
-	// network timeouts that escape the context deadline) indicate the scraper
-	// host is unreachable. Classify them as Unavailable so the circuit breaker
-	// can trip and stop re-attempting a dead host across the batch. A plain
-	// context.DeadlineExceeded/Canceled is handled by classifyContextError
-	// upstream, so here we only catch the raw net/url errors it misses.
 	if isTransportError(err) {
 		return &models.ScraperError{
 			Scraper:   scraperName,
@@ -413,14 +336,6 @@ func classifyScraperError(scraperName string, err error, fallbackMsg string) *mo
 	}
 }
 
-// queryWithBreaker invokes querySingle unless the scraper's circuit breaker
-// is tripped, and records the outcome so a persistent outage (timeouts, 5xx,
-// connection refused) stops re-attempting a dead host. A successful result
-// resets the breaker; a non-breakable failure (e.g. 404 NotFound) is recorded
-// but does not trip it. Outcomes observed while the parent context is already
-// cancelled are not recorded, so a user-initiated batch cancel or a per-file
-// context timeout does not pollute the breaker with false Unavailable counts.
-// The breaker is nil-safe for Scraper instances constructed without New.
 func (s *Scraper) shouldSkipPlaceholderFilter(scraperName string) bool {
 	if s.cfg == nil || len(s.cfg.ScreenshotPriority) == 0 {
 		return false
@@ -429,8 +344,6 @@ func (s *Scraper) shouldSkipPlaceholderFilter(scraperName string) bool {
 }
 
 func (s *Scraper) queryWithBreaker(ctx context.Context, movieID, rawInput string, scraper models.Scraper) queryOutcome {
-	// A dead context must not reach the breaker: skipFailure would spend the
-	// half-open probe on a query that cannot run.
 	if err := ctx.Err(); err != nil {
 		return queryOutcome{failure: classifyContextError(scraper.Name(), err)}
 	}
@@ -472,10 +385,6 @@ func safeSearch(ctx context.Context, scraper models.Scraper, id string) (result 
 	return result, err
 }
 
-// safeScrapeURL invokes a scraper's direct-URL scrape path (ScrapeURL) with
-// urlRedactedError wraps an error with a redacted message while preserving
-// the original error's unwrap chain, so errors.Is(err, context.DeadlineExceeded)
-// and errors.Is(err, context.Canceled) remain detectable after URL scrubbing.
 type urlRedactedError struct {
 	msg   string
 	cause error
@@ -484,11 +393,6 @@ type urlRedactedError struct {
 func (e *urlRedactedError) Error() string { return e.msg }
 func (e *urlRedactedError) Unwrap() error { return e.cause }
 
-// redactErrorURL scrubs any occurrence of rawURL from err's message, replacing
-// it with a redacted copy so signed/credential-bearing URLs never leak into
-// failure messages that batch results and events retain. ScraperError typing is
-// preserved; other errors are re-wrapped as urlRedactedError to preserve the
-// unwrap chain (so context errors remain detectable by errors.Is).
 func redactErrorURL(err error, rawURL string) error {
 	if err == nil || rawURL == "" {
 		return err
@@ -505,20 +409,15 @@ func redactErrorURL(err error, rawURL string) error {
 		}
 		return &clone
 	}
-	// Preserve the unwrap chain so context errors (DeadlineExceeded,
-	// Canceled) remain detectable by errors.Is after URL scrubbing.
 	return &urlRedactedError{
 		msg:   strings.ReplaceAll(err.Error(), rawURL, redacted),
 		cause: err,
 	}
 }
 
-// panic recovery, mirroring safeSearch.
 func safeScrapeURL(ctx context.Context, handler models.URLHandler, url string) (result *models.ScraperResult, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			// Scrub the raw URL from the recovered panic value before
-			// HandleRecover logs it, so signed tokens never reach logs.
 			redacted := strings.ReplaceAll(fmt.Sprint(r), url, RedactSourceURL(url))
 			err = panicutil.HandleRecover(redacted)
 			err = redactErrorURL(err, url)
@@ -532,12 +431,9 @@ func safeScrapeURL(ctx context.Context, handler models.URLHandler, url string) (
 	result, err = handler.ScrapeURL(ctx, url)
 	if result != nil {
 		result.NormalizeMediaURLs()
-		// Credentials/signed tokens must never reach persisted provenance.
 		result.SourceURL = RedactSourceURL(result.SourceURL)
 	}
 	if err != nil {
-		// The raw URL may appear in HTTP/transport error messages; scrub it
-		// before classification or persistence so signed tokens never leak.
 		err = redactErrorURL(err, url)
 	}
 	return result, err

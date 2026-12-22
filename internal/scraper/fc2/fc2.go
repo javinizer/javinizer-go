@@ -30,7 +30,6 @@ var (
 	productIDRegex    = regexp.MustCompile(`(?i)商品ID\s*:\s*FC2\s*PPV\s*(\d{5,10})`)
 )
 
-// scraper implements the FC2 scraper.
 type scraper struct {
 	scraperutil.BaseScraper
 }
@@ -117,7 +116,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	return s.buildArticleURL(articleID), nil
 }
 
-// Search scrapes metadata for a given FC2 ID.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("FC2 scraper is disabled")
@@ -157,8 +155,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	return result, nil
 }
 
-// ParseHTML parses an FC2 detail page from a goquery.Document and the
-// original raw HTML string. This is the documented parsing seam for testing.
+// ParseHTML parses an FC2 detail page from a goquery.Document and the original raw HTML string.
 func ParseHTML(doc *goquery.Document, html, sourceURL string) *models.ScraperResult {
 	return parseDetailPage(doc, html, sourceURL, "")
 }
@@ -183,7 +180,6 @@ func resolveDetailArticleID(html, sourceURL, fallbackArticleID string) string {
 	return articleID
 }
 
-// parseIdentifiedDetailPage builds metadata once the caller has an article ID.
 func parseIdentifiedDetailPage(doc *goquery.Document, sourceURL, articleID string) *models.ScraperResult {
 	id := canonicalFC2ID(articleID)
 	result := &models.ScraperResult{

@@ -1,5 +1,4 @@
-// Package metadatafetch provides an opt-in, bounded fetch boundary. It is not
-// wired to scrapers, cache writes, or any identity/snapshot authority.
+// Package metadatafetch provides an opt-in, bounded fetch boundary.
 package metadatafetch
 
 import (
@@ -21,7 +20,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/imagevalidate"
 )
 
-// Route selects an explicit connection route. The zero value is invalid.
+// Route selects an explicit connection route.
 type Route string
 
 const httpsScheme = "https"
@@ -33,12 +32,7 @@ const (
 	SOCKS5 Route = "socks5"
 )
 
-// Limits contains mandatory positive resource budgets. RequestTimeout bounds
-// caller waits through DNS, connections/redirects and response bodies, and is
-// checked around image validation. It cannot preempt codec CPU or terminate
-// native OS resolver work that outlives a canceled lookup (see the README).
-// ConnectTimeout covers DNS and all address attempts for each hop, including
-// SOCKS negotiation. HeaderTimeout and TLSHandshakeTimeout bound those phases.
+// Limits contains mandatory positive resource budgets.
 type Limits struct {
 	RequestTimeout      time.Duration
 	ConnectTimeout      time.Duration
@@ -49,17 +43,13 @@ type Limits struct {
 	MaxConcurrent       int
 }
 
-// RedirectPolicy bounds redirect hops. Cross-origin redirects require explicit
-// opt-in; HTTPS to HTTP redirects are always rejected. Zero hops disables redirects.
+// RedirectPolicy bounds redirect hops.
 type RedirectPolicy struct {
 	MaxHops          int
 	AllowCrossOrigin bool
 }
 
-// Options must explicitly select a route and finite limits. ProxyURL is required
-// for SOCKS5 and forbidden for Direct. Only socks5:// URLs are supported; targets
-// and proxy endpoints must resolve entirely to public addresses. Environment
-// proxy settings, remote DNS, browser fetchers and direct fallback are not used.
+// Options must explicitly select a route and finite limits.
 type Options struct {
 	Route     Route
 	ProxyURL  string
@@ -88,10 +78,7 @@ var (
 	ErrImage = errors.New("metadata fetch image rejected")
 )
 
-// Result owns the complete unencoded response bytes. SHA256 hashes precisely
-// those bytes, not an identity, image rendering, cache key or metadata snapshot.
-// FinalURL is the final validated URL; callers must not log its potentially
-// sensitive query string. On failure no partial Result is returned.
+// Result owns the complete unencoded response bytes.
 type Result struct {
 	Bytes    []byte
 	FinalURL string
@@ -101,19 +88,17 @@ type Result struct {
 type resolver func(context.Context, string) ([]net.IP, error)
 type dialer func(context.Context, string, string) (net.Conn, error)
 
-// Client is safe for concurrent use. A single instance bounds active requests
-// and image decoding together. Returned bytes are owned by the caller.
+// Client is safe for concurrent use.
 type Client struct {
 	options Options
 	proxy   *url.URL
 	slots   chan struct{}
 	resolve resolver
 	dial    dialer
-	rootCAs *x509.CertPool // Test-only trust roots; New always uses system roots.
+	rootCAs *x509.CertPool
 }
 
-// New validates the complete configuration without network I/O. There is no
-// fallback on invalid routing and no caller-supplied transport or TLS override.
+// New validates the complete configuration without network I/O.
 func New(options Options) (*Client, error) {
 	l := options.Limits
 	if l.RequestTimeout <= 0 || l.ConnectTimeout <= 0 || l.HeaderTimeout <= 0 || l.TLSHandshakeTimeout <= 0 || l.MaxHeaderBytes <= 0 || l.MaxBodyBytes <= 0 || l.MaxBodyBytes == math.MaxInt64 || l.MaxConcurrent <= 0 || l.MaxConcurrent > 1024 || options.Redirects.MaxHops < 0 || options.Redirects.MaxHops > 20 {
@@ -143,15 +128,12 @@ func New(options Options) (*Client, error) {
 	}, nil
 }
 
-// Fetch performs one bounded GET and returns only a complete successful (2xx)
-// response. It sends no caller cookies, credentials, referer or custom headers.
+// Fetch performs one bounded GET and returns only a complete successful (2xx) response.
 func (c *Client) Fetch(ctx context.Context, rawURL string) (Result, error) {
 	return c.fetch(ctx, rawURL, nil)
 }
 
-// FetchImage also validates JPEG/PNG/WebP bytes with imagevalidate while holding
-// the same concurrency slot. Invalid image limits are rejected before any I/O.
-// Codec CPU work cannot be interrupted; cancellation is checked around decoding.
+// FetchImage also validates JPEG/PNG/WebP bytes with imagevalidate while holding the same concurrency slot.
 func (c *Client) FetchImage(ctx context.Context, rawURL string, limits imagevalidate.Limits) (Result, error) {
 	if limits.MaxEncodedBytes <= 0 || limits.MaxEncodedBytes == math.MaxInt64 || limits.MaxDimension <= 0 || limits.MaxPixels == 0 {
 		return Result{}, ErrOptions
@@ -190,8 +172,6 @@ func (c *Client) fetch(parent context.Context, rawURL string, imageLimits *image
 		if err != nil {
 			return Result{}, safeError(ctx, err)
 		}
-		// Never drain an untrusted redirect/error body. Disabling keepalives also
-		// prevents connection reuse from bypassing a later hop's DNS validation.
 		if isRedirect(response.StatusCode) {
 			next, redirectErr := c.redirect(current, response, hop)
 			cleanup()
@@ -218,8 +198,6 @@ func (c *Client) fetch(parent context.Context, rawURL string, imageLimits *image
 	}
 }
 
-// finalizeResult keeps cancellation checks on both sides of hashing so a
-// canceled request never exposes a partially finalized result.
 func finalizeResult(ctx context.Context, data []byte, current *url.URL) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -318,8 +296,6 @@ func (c *Client) redirect(current *url.URL, response *http.Response, hop int) (*
 	return next, nil
 }
 
-// safeError intentionally never returns transport/resolver errors, which can
-// contain complete URLs, proxy credentials or other untrusted response text.
 func safeError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()

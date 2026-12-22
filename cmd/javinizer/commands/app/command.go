@@ -5,13 +5,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// NewCommand creates the `app` subcommand, which launches the desktop GUI
-// (a native window over the embedded API server + Web UI). It is a thin
-// wrapper around desktop.Run; the heavy lifting lives in internal/desktop.
-//
-// In a normal CLI build (without the `desktop` tag), desktop.Run returns an
-// error explaining that desktop mode is not built. In a desktop build
-// (`-tags desktop -X internal/desktop.BuildDesktop=1`), it opens the window.
+// NewCommand creates the `app` subcommand, which launches the desktop GUI (a native window over the embedded API server + Web UI).
 func NewCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "app",

@@ -24,8 +24,6 @@ type catalogNameOutput struct {
 	Decisions []catalogNameDecision `json:"decisions"`
 }
 
-// enrichCatalogNames changes a copy for display/export only. It never changes
-// identity identifiers, native names, source evidence, or persisted credits.
 func enrichCatalogNames(raw *models.ScraperResult, catalog *catalogname.Snapshot) catalogNameOutput {
 	out := catalogNameOutput{Mode: "catalog_names", Raw: raw, Enriched: raw.Clone(), Decisions: make([]catalogNameDecision, 0, len(raw.Actresses))}
 	for i, actor := range raw.Actresses {
@@ -42,7 +40,6 @@ func enrichCatalogNames(raw *models.ScraperResult, catalog *catalogname.Snapshot
 		case actor.JapaneseName != "" || strings.ContainsFunc(evidence.DisplayName, func(r rune) bool { return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana) }):
 			d.Reason = "native_name_preserved"
 		case evidence.SourceID == "" || evidence.DisplayName == "":
-			// Do not turn repaired or absent source metadata into trusted evidence.
 		default:
 			resolved := catalog.Resolve(evidence.DisplayName)
 			d.Confidence, d.Reason = resolved.Confidence, resolved.Reason

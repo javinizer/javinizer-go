@@ -7,29 +7,23 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// registrationCatalog holds write-once scraper registration metadata.
-// It is populated during init() by scraper plugins and read thereafter.
-// All methods are thread-safe via its own sync.RWMutex.
 type registrationCatalog struct {
 	mu       sync.RWMutex
 	scrapers map[string]ScraperRegistration
 }
 
-// newregistrationCatalog creates a new registrationCatalog with an empty registry.
 func newregistrationCatalog() *registrationCatalog {
 	return &registrationCatalog{
 		scrapers: make(map[string]ScraperRegistration),
 	}
 }
 
-// Register adds a scraper registration to the catalog.
 func (c *registrationCatalog) Register(reg ScraperRegistration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.scrapers[reg.Name] = reg
 }
 
-// Get retrieves a scraper registration by name.
 func (c *registrationCatalog) Get(name string) (ScraperRegistration, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -37,8 +31,6 @@ func (c *registrationCatalog) Get(name string) (ScraperRegistration, bool) {
 	return reg, ok
 }
 
-// GetAll returns a copy of the catalog map.
-// Options and Defaults are cloned to prevent mutations from affecting the original.
 func (c *registrationCatalog) GetAll() map[string]ScraperRegistration {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -51,12 +43,6 @@ func (c *registrationCatalog) GetAll() map[string]ScraperRegistration {
 	return result
 }
 
-// cloneScraperOptions returns a deep copy of a scraper-options slice. A plain
-// append([]ScraperOption{}, opts...) copies only the top-level slice header:
-// nested Choices slices and the Min/Max pointers are shared with the source,
-// so a caller mutating a returned choice or a *int would corrupt the
-// registered defaults. This copies Choices element-wise and clones the
-// Min/Max pointers so the returned options are fully independent.
 func cloneScraperOptions(options []models.ScraperOption) []models.ScraperOption {
 	if options == nil {
 		return nil
@@ -79,7 +65,6 @@ func cloneScraperOptions(options []models.ScraperOption) []models.ScraperOption 
 	return cloned
 }
 
-// Names returns all registered scraper names in arbitrary order.
 func (c *registrationCatalog) Names() []string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -90,8 +75,6 @@ func (c *registrationCatalog) Names() []string {
 	return names
 }
 
-// Priorities returns scraper names sorted by priority (highest first),
-// with ties broken alphabetically by name.
 func (c *registrationCatalog) Priorities() []string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -123,13 +106,11 @@ func (c *registrationCatalog) Priorities() []string {
 	return result
 }
 
-// IsRegistered reports whether a scraper with the given name is registered.
 func (c *registrationCatalog) IsRegistered(name string) bool {
 	_, ok := c.Get(name)
 	return ok
 }
 
-// GetOptions returns scraper options for the named scraper.
 func (c *registrationCatalog) GetOptions(name string) (ScraperOptionsProvider, bool) {
 	reg, ok := c.Get(name)
 	if !ok {
@@ -141,7 +122,6 @@ func (c *registrationCatalog) GetOptions(name string) (ScraperOptionsProvider, b
 	}, true
 }
 
-// GetScraperConstructors returns a map of all non-nil scraper constructors.
 func (c *registrationCatalog) GetScraperConstructors() map[string]ScraperConstructor {
 	all := c.GetAll()
 	result := make(map[string]ScraperConstructor, len(all))
@@ -153,7 +133,6 @@ func (c *registrationCatalog) GetScraperConstructors() map[string]ScraperConstru
 	return result
 }
 
-// GetScraperConstructor returns the constructor for the named scraper.
 func (c *registrationCatalog) GetScraperConstructor(name string) (ScraperConstructor, bool) {
 	reg, ok := c.Get(name)
 	if !ok {

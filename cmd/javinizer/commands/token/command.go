@@ -291,7 +291,6 @@ func runList(cmd *cobra.Command, configFile string) error {
 
 func writeTokenListTable(output io.Writer, entries []tokenListEntry) error {
 	w := tabwriter.NewWriter(output, 0, 0, 2, ' ', 0)
-	// Format the header and each entry through the same checked write.
 	for i := 0; i <= len(entries); i++ {
 		row := [5]string{"ID", "PREFIX", "NAME", "CREATED", "LAST USED"}
 		if i > 0 {

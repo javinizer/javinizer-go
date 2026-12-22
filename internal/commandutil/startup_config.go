@@ -9,8 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 )
 
-// ScrapersFlag returns nil when --scrapers is omitted and an empty slice
-// when --scrapers= explicitly clears the profile selection.
+// ScrapersFlag returns nil when --scrapers is omitted and an empty slice when --scrapers= explicitly clears the profile selection.
 func ScrapersFlag(cmd *cobra.Command) []string {
 	if !cmd.Flags().Changed("scrapers") {
 		return nil
@@ -36,8 +35,7 @@ func ResolveConfigFile(cmd *cobra.Command, configFile string) string {
 	return configFile
 }
 
-// LoadCLIConfig loads or creates the persisted config, reapplies runtime
-// environment overrides, and prepares the result after command flags.
+// LoadCLIConfig loads or creates the persisted config, reapplies runtime environment overrides, and prepares the result after command flags.
 func LoadCLIConfig(path, prepareContext string, applyFlags func(*config.Config)) (*config.Config, error) {
 	cfg, err := config.LoadOrCreate(path)
 	if err != nil {

@@ -21,28 +21,7 @@ type PosterGenerator interface {
 	GeneratePoster(ctx context.Context, jobID string, movie *models.Movie) error
 }
 
-// ScrapePosterGenerator is a domain adapter that sits between the scrape pipeline
-// and the low-level PosterManager. It earns its keep through three responsibilities
-// that would not belong in PosterManager (which operates on primitive IDs/URLs,
-// not models.Movie):
-//
-//  1. Poster→Cover URL fallback: resolves the poster URL from the movie's
-//     PosterURL field, falling back to CoverURL when no explicit poster exists.
-//  2. Movie state mutation: after a successful download, sets
-//     CroppedPosterURL on the movie so downstream consumers (API handlers,
-//     persistence) see the updated temp preview poster. It intentionally
-//     does NOT touch ShouldCropPoster: that flag is the aggregator's
-//     source-derived statement about whether the FINAL poster needs
-//     cropping, and the apply-phase downloadPoster relies on it surviving
-//     scrape -> commit -> apply to crop the on-disk poster. Resetting it
-//     here (as an earlier version did) defeated that gate and left the
-//     final folder poster uncropped.
-//  3. Error sanitization: wraps download errors through sanitizedErrorFrom/
-//     stripSensitivePaths so internal filesystem paths never leak to callers.
-//
-// The referer auto-resolution (deriving Referer from the download URL's origin)
-// is intentionally NOT duplicated here — PosterManager.DownloadFromURL already
-// performs that fallback internally when referer is empty.
+// ScrapePosterGenerator is a domain adapter that sits between the scrape pipeline and the low-level PosterManager.
 type ScrapePosterGenerator struct {
 	manager   PosterManagerInterface
 	userAgent string
@@ -50,10 +29,7 @@ type ScrapePosterGenerator struct {
 	ssrfCheck ssrfCheckFunc
 }
 
-// NewScrapePosterGenerator creates a ScrapePosterGenerator backed by the given
-// PosterManager. userAgent and referer are forwarded to DownloadFromURL for
-// HTTP request headers. When referer is empty, DownloadFromURL auto-derives
-// it from the download URL's origin.
+// NewScrapePosterGenerator creates a ScrapePosterGenerator backed by the given PosterManager.
 func NewScrapePosterGenerator(manager PosterManagerInterface, userAgent string, referer string) *ScrapePosterGenerator {
 	return &ScrapePosterGenerator{
 		manager:   manager,
@@ -116,36 +92,18 @@ func (g *ScrapePosterGenerator) GeneratePoster(ctx context.Context, jobID string
 		movie.Poster.ShouldCropPoster = true
 	}
 
-	// CroppedPosterURL points at the temp preview poster (always cropped by
-	// DownloadFromURL). ShouldCropPoster is deliberately left untouched: it is
-	// the aggregator's source-derived flag that the apply-phase downloadPoster
-	// uses to decide whether to crop the FINAL on-disk poster.
 	movie.Poster.CroppedPosterURL = result.CroppedURL
 	return nil
 }
 
-// resolveReferer was removed — PosterManager.DownloadFromURL already performs
-// the same auto-derivation from the download URL when referer is empty.
-// Duplicating it here was redundant and meant both sites had to stay in sync.
-
-// StagingPosterGenerator splits poster generation into an unlocked network
-// stage and an in-lock promote/commit (POSTER-WRITE-HARDENING P2): the edit
-// lock window never covers a network fetch. Generators that lack staging
-// support keep serving GeneratePoster (the legacy in-lock path).
+// StagingPosterGenerator splits poster generation into an unlocked network stage and an in-lock promote/commit (POSTER-WRITE-HARDENING P2): the edit lock window never covers a network fetch.
 type StagingPosterGenerator interface {
-	// StagePoster resolves the poster source (poster→cover fallback) and
-	// downloads it to a unique staged identity. Network/unlocked only.
 	StagePoster(ctx context.Context, jobID string, movie *models.Movie) (*StagedPoster, error)
-	// CommitStagedPoster promotes staged bytes to canonical names (fs-only
-	// — the caller's lock must be held) and updates the movie preview URL.
 	CommitStagedPoster(movie *models.Movie, staged *StagedPoster) error
-	// DiscardStaged removes staged residue after a declined/aborted op.
 	DiscardStaged(staged *StagedPoster)
 }
 
-// StagePoster resolves the poster URL (poster→cover fallback) and stages the
-// download under a unique identity. Errors are path-sanitized like
-// GeneratePoster.
+// StagePoster resolves the poster URL (poster→cover fallback) and stages the download under a unique identity.
 func (g *ScrapePosterGenerator) StagePoster(ctx context.Context, jobID string, movie *models.Movie) (*StagedPoster, error) {
 	if g.manager == nil || movie == nil {
 		return nil, nil
@@ -186,9 +144,7 @@ func (g *ScrapePosterGenerator) StagePoster(ctx context.Context, jobID string, m
 	return staged, nil
 }
 
-// CommitStagedPoster promotes the staged pair under canonical names and sets
-// the movie's preview pointer. Call it with the caller's edit lock held,
-// immediately before the state commit.
+// CommitStagedPoster promotes the staged pair under canonical names and sets the movie's preview pointer.
 func (g *ScrapePosterGenerator) CommitStagedPoster(movie *models.Movie, staged *StagedPoster) error {
 	if g.manager == nil || movie == nil || staged == nil {
 		return nil

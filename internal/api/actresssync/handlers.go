@@ -12,14 +12,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/database"
 )
 
-// execute admits only the actual service operation, after body parsing. A slow
-// client's unfinished body cannot hold the server's database shutdown join.
-// Every DB-bearing request is cancelled by either HTTP or server shutdown and
-// remains tracked until its synchronous service operation has returned.
 func (h *handler) execute(c *gin.Context, status int, operation func(context.Context, syncService) (any, error)) {
 	result, err := h.call(c.Request.Context(), operation)
-	// Service outputs own their values. Release the database join before
-	// serialization or network writes: a stalled reader must not pin shutdown.
 	if err != nil {
 		writeError(c, err)
 		return
@@ -201,7 +195,6 @@ func (h *handler) cancel(c *gin.Context) {
 	h.execute(c, http.StatusOK, func(ctx context.Context, svc syncService) (any, error) { return svc.Cancel(ctx, id) })
 }
 
-// reload accepts no artifact authority; the service uses restart-pinned settings.
 func (h *handler) reload(c *gin.Context) {
 	if _, ok := query(c); !ok {
 		return

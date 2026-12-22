@@ -55,8 +55,7 @@ func (s *Service) loadGeneration(ctx context.Context) (*generation, error) {
 	return &generation{options: s.opts, snapshot: view.Snapshot, sources: index, provider: provider, info: SourceInfo{Enabled: true, Available: true, ArtifactDigest: view.Snapshot.Digest(), RecordCount: len(index), Recovered: view.Recovered, MaxAgeSeconds: int64(s.opts.MaxAge / time.Second), RestartRequiredForConfigChanges: true}}, nil
 }
 
-// Reload reads only the restart-pinned directory. It never submits work or
-// refreshes observation times. Publication shares final confirmation admission.
+// Reload reads only the restart-pinned directory.
 func (s *Service) Reload(ctx context.Context) (SourceInfo, error) {
 	ctx, done, err := s.request(ctx)
 	if err != nil {

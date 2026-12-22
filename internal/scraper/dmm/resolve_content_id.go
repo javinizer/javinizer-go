@@ -11,16 +11,10 @@ import (
 	"github.com/javinizer/javinizer-go/internal/remasterid"
 )
 
-// ResolveContentID resolves a content ID from a search ID using the DMM search.
-// Note: this method is not cancellable — it uses context.Background() internally,
-// so the scraper will continue making HTTP requests even if the caller's context
-// is cancelled. For cancellation support, use ResolveContentIDCtx instead.
 func (s *scraper) ResolveContentID(id string) (string, error) {
 	return s.resolveContentIDCtx(context.Background(), id)
 }
 
-// ResolveContentIDCtx is the context-aware variant of ResolveContentID.
-// It respects the caller's context for cancellation, rate limiting, and HTTP timeouts.
 func (s *scraper) ResolveContentIDCtx(ctx context.Context, id string) (string, error) {
 	return s.resolveContentIDCtx(ctx, id)
 }
@@ -30,13 +24,6 @@ func (s *scraper) resolveContentIDCtx(ctx context.Context, id string) (string, e
 	return cid, err
 }
 
-// resolveContentIDWithOrigin is resolveContentIDCtx plus the resolution
-// origin: fromCache reports whether the content id was served by the
-// persistent cache instead of this call's verified resolver. Search gates its
-// display-id fill on the origin — a cached AI mapping whose page publishes no
-// 品番 cannot be verified in-flow (AI cid numbers diverge from display
-// numbers), while a freshly resolved marker mapping was just verified
-// against a product-page 品番.
 func (s *scraper) resolveContentIDWithOrigin(ctx context.Context, id string) (string, bool, error) {
 	if s.contentIDRepo == nil {
 		return "", false, fmt.Errorf("content ID repository not available")
@@ -52,8 +39,6 @@ func (s *scraper) resolveContentIDWithOrigin(ctx context.Context, id string) (st
 	return cid, false, err
 }
 
-// resolveContentIDFresh is the cache-miss half of resolution: the verified
-// resolver path, kept verbatim from the original resolveContentIDCtx body.
 func (s *scraper) resolveContentIDFresh(ctx context.Context, id, normalizedID, foldedMarker, series, catalogSuffix string, isContentID bool) (string, error) {
 	logging.Debugf("DMM: Content-id not cached for %s, attempting to resolve via search", id)
 
@@ -69,11 +54,6 @@ func (s *scraper) resolveContentIDFresh(ctx context.Context, id, normalizedID, f
 	contentID := normalizeContentID(id)
 	searchQuery := strings.ToLower(strings.ReplaceAll(id, "-", ""))
 	cleanSearchID := normalizedContentIDWithoutPadding(contentID)
-	// Also include the prefix-stripped search query. When the input is a raw
-	// content_id (e.g. "118abf030"), extractContentIDCandidates cleans the URL
-	// cid with cleanPrefixRegex → "abf030", but searchQuery is "118abf030"
-	// (prefix intact) and cleanSearchID is "abf30" (over-stripped zeros).
-	// Without the prefix-stripped form, the cleaned URL cid doesn't match.
 	strippedSearchQuery := cleanPrefixRegex.ReplaceAllString(searchQuery, "$1")
 	matchIDs := uniqueNonEmptyStrings([]string{searchQuery, strippedSearchQuery, cleanSearchID, contentID})
 	searchQueries := buildResolveContentIDSearchQueries(id, contentID)

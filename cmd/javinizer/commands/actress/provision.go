@@ -35,9 +35,7 @@ func newProvisionCommand() *cobra.Command {
 		Long: "Convert an uncompressed regular dump file to immutable evidence in an existing private directory. " +
 			"No network, SQL execution, database/config changes or pruning. Source provenance is caller asserted, not authenticated. " +
 			"Publication is supported only on Linux and macOS; Windows readers can use an already provisioned store.",
-		Args: cobra.NoArgs,
-		// Do not inherit the root's config, logging or desktop bootstrap. This
-		// operation owns only the explicitly chosen artifact directory.
+		Args:              cobra.NoArgs,
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
@@ -107,9 +105,6 @@ func runProvisionCache(ctx context.Context, output io.Writer, options provisionO
 	return reportProvisionResult(output, snapshot.Digest(), receipt, provenance.ObservedAt, result, publishErr)
 }
 
-// Every Publish outcome is emitted before returning its error. In particular,
-// Published=true plus an error is visible publication with failed durability;
-// CommitAttempted=true/Published=false is not proof of nonexecution. No retry.
 func reportProvisionResult(output io.Writer, digest string, receipt r18dump.Receipt, observed time.Time, result artifactstore.Result, publishErr error) error {
 	report := struct {
 		ArtifactSHA256  string    `json:"artifact_sha256"`

@@ -1,5 +1,4 @@
-// Package actressmetadata resolves read-only metadata evidence independently of
-// movie scrapers. Results are not identity verification or mutation authority.
+// Package actressmetadata resolves read-only metadata evidence independently of movie scrapers.
 package actressmetadata
 
 import (

@@ -1,10 +1,4 @@
-// Package enumutil provides generic helpers for implementing string-backed
-// enumeration types that satisfy json.Marshaler, json.Unmarshaler,
-// sql.Scanner, and driver.Valuer.
-//
-// Extracted from internal/models so that packages that cannot import models
-// (due to circular dependencies) can still use the same helpers. Both models
-// and operationmode import this package; it has zero internal dependencies.
+// Package enumutil provides generic helpers for implementing string-backed enumeration types that satisfy json.Marshaler, json.Unmarshaler, sql.Scanner, and driver.Valuer.
 package enumutil
 
 import (

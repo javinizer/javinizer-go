@@ -10,7 +10,6 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// healthCheck godoc
 // @Summary Health check
 // @Description Check API health status and list all enabled scrapers. Returns version information and build metadata.
 // @Tags system
@@ -19,7 +18,6 @@ import (
 // @Router /health [get]
 func healthCheck(deps *core.APIDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Use accessor to get current registry (respects config reloads)
 		registry := deps.GetScraperLister()
 		scrapers := []string{}
 		for _, s := range registry.GetEnabledInstances() {

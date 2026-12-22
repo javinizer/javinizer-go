@@ -39,10 +39,6 @@ func WriteAPIError(c *gin.Context, err error) {
 	})
 }
 
-// pathErrorParams returns the structured arguments clients use to localize a
-// PathError code. Only the offending path is exposed — never credentials,
-// tokens, or sensitive full URLs (design §9.6). Returns nil when no path is
-// attached so the field stays absent (omitempty) on the wire.
 func pathErrorParams(err *PathError) map[string]any {
 	if err == nil || err.Path == "" {
 		return nil

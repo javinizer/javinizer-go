@@ -8,35 +8,23 @@ import (
 )
 
 // AggregateResult carries the byproducts of an aggregation call.
-// Returned explicitly so callers never need to query hidden mutable state.
 type AggregateResult struct {
 	FieldSources       map[string]string
 	ResolvedPriorities map[string][]string
 }
 
 // AggregatorInterface abstracts aggregator operations for dependency injection.
-// Allows CLI commands and API endpoints to accept either real Aggregator or test mocks.
 type AggregatorInterface interface {
 	Aggregate(results []*models.ScraperResult) (*models.Movie, *AggregateResult, error)
 
 	AggregateWithPriority(results []*models.ScraperResult, customPriority []string) (*models.Movie, *AggregateResult, error)
 
-	// ReloadReplacementCaches refreshes the genre, word, and alias replacement
-	// caches from their backing repositories without reconstructing the
-	// aggregator or any of its peers (scraper, matcher, organizer, etc.).
-	// Use this on the hot path when a genre/word/alias mutation must be visible
-	// to the next aggregation call — avoids the cold-start penalty of a full
-	// factory rebuild.
 	ReloadReplacementCaches(ctx context.Context)
 }
 
-// Compile-time verification that Aggregator implements AggregatorInterface
 var _ AggregatorInterface = (*Aggregator)(nil)
 
 // Aggregator combines metadata from multiple scrapers based on priority.
-// It delegates genre replacement, word replacement, actress alias
-// resolution, and actress merging to focused sub-modules, keeping the
-// Aggregator itself as a thin composition root.
 type Aggregator struct {
 	cfg                *Config
 	templateEngine     template.EngineInterface
@@ -47,8 +35,7 @@ type Aggregator struct {
 	resolvedPriorities map[string][]string
 }
 
-// ReloadReplacementCaches refreshes the genre, word, and alias replacement
-// caches from their backing repositories.
+// ReloadReplacementCaches refreshes the genre, word, and alias replacement caches from their backing repositories.
 func (a *Aggregator) ReloadReplacementCaches(ctx context.Context) {
 	if a == nil {
 		return

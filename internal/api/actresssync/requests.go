@@ -17,8 +17,6 @@ import (
 const maxBodyBytes = 512 << 10
 const maxQueryBytes = 4096
 
-// decodeJSON rejects extra documents, invalid UTF-8, duplicate keys, unknown
-// fields (including nested choices), and bodies above a fixed memory budget.
 func decodeJSON(c *gin.Context, destination any) bool {
 	return decodeJSONBody(c, destination, false)
 }
@@ -104,8 +102,6 @@ func uniqueJSONKeys(decoder *json.Decoder, depth int) error {
 	return err
 }
 
-// encoding/json accepts Unicode case-fold aliases for struct tags. An exact
-// allowlist prevents those aliases from becoming hidden confirmation inputs.
 func requestField(name string) bool {
 	switch name {
 	case "choices", "actress_id", "source_key", "review_id", "confirmed", "artifact_digest":

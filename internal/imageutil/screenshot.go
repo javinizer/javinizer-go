@@ -16,32 +16,16 @@ var (
 	dmmImageExtRegex = regexp.MustCompile(`(?i)\.jpe?g$`)
 )
 
-// picsDMMHost is the hostname serving DMM cover/poster/screenshot images
-// at their canonical (lower-resolution) URLs. awsimgsrc.dmm.com serves
-// higher-resolution equivalents.
 const picsDMMHost = "pics.dmm.co.jp"
 
-// IsDMMHost returns true if the hostname belongs to a DMM-owned domain
-// (dmm.co.jp, dmm.com, and their subdomains).
+// IsDMMHost returns true if the hostname belongs to a DMM-owned domain (dmm.co.jp, dmm.com, and their subdomains).
 func IsDMMHost(host string) bool {
 	host = strings.ToLower(strings.TrimSpace(host))
 	return host == "dmm.co.jp" || strings.HasSuffix(host, ".dmm.co.jp") ||
 		host == "dmm.com" || strings.HasSuffix(host, ".dmm.com")
 }
 
-// NormalizeDMMScreenshotURL normalizes a DMM-hosted screenshot URL for
-// consistent deduplication and higher-quality image retrieval.
-//
-// Applies the following transformations when the URL is on a DMM domain:
-//   - Protocol-relative URLs (//...) are upgraded to https
-//   - awsimgsrc.dmm.co.jp CDN paths are rewritten to pics.dmm.co.jp
-//   - Query parameters and fragments are stripped
-//   - Screenshot filenames missing the "jp" suffix get it inserted
-//     (e.g., avsa00432-1.jpg -> avsa00432jp-1.jpg) for the larger
-//     resolution version, while cover/poster URLs (pl.jpg, ps.jpg) are
-//     left unchanged.
-//
-// Non-DMM URLs are returned unchanged.
+// NormalizeDMMScreenshotURL normalizes a DMM-hosted screenshot URL for consistent deduplication and higher-quality image retrieval.
 func NormalizeDMMScreenshotURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -87,21 +71,11 @@ func NormalizeDMMScreenshotURL(raw string) string {
 }
 
 // DiscoverScreenshots probes pics.dmm.co.jp for screenshot URLs based on a cover URL pattern.
-// When the r18.dev API returns an empty gallery, this fallback discovers screenshots by
-// trying the standard DMM screenshot URL pattern: {base}/{content_id}jp-{N}.jpg
-// It stops at the first missing image (or redirect to placeholder) and returns all found URLs.
-//
-// Some DMM titles have content_ids with zero-padded numbers (e.g., 118gets00081) where
-// the screenshots only exist at the depadded variant (e.g., 118gets081). This function
-// tries the original content_id first, then depadded variants if no screenshots are found.
-//
-// Returns nil if the cover URL is not a pics.dmm.co.jp digital/video URL or no screenshots are found.
 func DiscoverScreenshots(coverURL string, client *http.Client) []string {
 	return DiscoverScreenshotsCtx(context.Background(), coverURL, client)
 }
 
-// DiscoverScreenshotsCtx probes pics.dmm.co.jp for screenshot URLs derived from
-// coverURL, stopping early if ctx is cancelled.
+// DiscoverScreenshotsCtx probes pics.dmm.co.jp for screenshot URLs derived from coverURL, stopping early if ctx is cancelled.
 func DiscoverScreenshotsCtx(ctx context.Context, coverURL string, client *http.Client) []string {
 	if coverURL == "" || ctx.Err() != nil {
 		return nil
@@ -158,10 +132,6 @@ func DiscoverScreenshotsCtx(ctx context.Context, coverURL string, client *http.C
 	return nil
 }
 
-// depadContentID removes excess zero-padding from the numeric portion of a content_id.
-// DMM content_ids use 5-digit padded numbers (e.g., 118gets00081) but screenshots
-// typically use 3-digit minimum padding (e.g., 118gets081). This function depads
-// the number and re-pads to 3 digits minimum.
 func depadContentID(contentID string) string {
 	re := regexp.MustCompile(`^(\d+[a-zA-Z]+)(\d+)$`)
 	m := re.FindStringSubmatch(contentID)
@@ -180,8 +150,6 @@ func depadContentID(contentID string) string {
 	return depadded
 }
 
-// probeScreenshots tries jp-{1..50}.jpg for the given content_id and directory.
-// Stops at the first non-200 response or redirect to a placeholder image.
 func probeScreenshots(ctx context.Context, dir, contentID string, client *http.Client) []string {
 	checkClient := &http.Client{
 		Timeout: 10 * time.Second,
@@ -224,14 +192,7 @@ func probeScreenshots(ctx context.Context, dir, contentID string, client *http.C
 	return screenshots
 }
 
-// UpgradeCoverResolution upgrades cover image filenames to their
-// highest-resolution suffix variant:
-//   - ps.jpg → pl.jpg (for all URLs, including amateur)
-//   - jp.jpg → pl.jpg (for non-amateur URLs only)
-//
-// It does NOT change the CDN host — use UpgradeDMMCoverCDN for that.
-// Screenshot-style filenames (e.g., ipx00535jp-1.jpg) are left unchanged
-// because the suffix check uses HasSuffix rather than Contains.
+// UpgradeCoverResolution upgrades cover image filenames to their highest-resolution suffix variant.
 func UpgradeCoverResolution(rawURL string) string {
 	if strings.HasSuffix(rawURL, "ps.jpg") {
 		rawURL = rawURL[:len(rawURL)-len("ps.jpg")] + "pl.jpg"
@@ -242,10 +203,7 @@ func UpgradeCoverResolution(rawURL string) string {
 	return rawURL
 }
 
-// UpgradeDMMCoverCDN rewrites a pics.dmm.co.jp cover URL to its
-// higher-resolution equivalent on the awsimgsrc.dmm.com CDN (e.g.
-// 800×501 → 2184×1368 for SONE-560). Returns the input unchanged for
-// non-pics URLs or URLs that don't match a known DMM cover pattern.
+// UpgradeDMMCoverCDN rewrites a pics.dmm.co.jp cover URL to its higher-resolution equivalent on the awsimgsrc.dmm.com CDN (e.g. 800×501 → 2184×1368 for SONE-560).
 func UpgradeDMMCoverCDN(rawURL string) string {
 	if upgraded := constructAwsimgsrcURL(rawURL, "pl.jpg"); upgraded != "" {
 		return upgraded

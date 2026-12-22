@@ -1,8 +1,4 @@
 // Package testutil provides shared test utilities and helpers for javinizer-go tests.
-//
-// This file contains test data builders for domain models using the builder pattern.
-// Builders provide sensible defaults and fluent API methods to minimize test boilerplate
-// while maintaining flexibility for custom test scenarios.
 package testutil
 
 import (
@@ -12,26 +8,11 @@ import (
 )
 
 // MovieBuilder constructs Movie test entities using the builder pattern with fluent API.
-// It provides sensible defaults and method chaining for easy test data creation.
-//
-// Default values:
-//   - ID: "IPX-123" (canonical test movie ID)
-//   - ContentID: "ipx00123"
-//   - Title: "Test Movie"
-//
-// Example usage:
-//
-//	movie := testutil.NewMovieBuilder().
-//	    WithTitle("Custom Title").
-//	    WithActresses([]string{"Actress 1", "Actress 2"}).
-//	    WithGenres([]string{"Drama"}).
-//	    Build()
 type MovieBuilder struct {
 	movie *models.Movie
 }
 
 // NewMovieBuilder creates a new MovieBuilder with sensible defaults.
-// Default: ID="IPX-123", ContentID="ipx00123", Title="Test Movie"
 func NewMovieBuilder() *MovieBuilder {
 	return &MovieBuilder{
 		movie: &models.Movie{
@@ -61,7 +42,6 @@ func (b *MovieBuilder) WithTitle(title string) *MovieBuilder {
 }
 
 // WithActresses sets the actresses and returns the builder for chaining.
-// The actresses parameter is converted to the models.Actress format.
 func (b *MovieBuilder) WithActresses(actresses []string) *MovieBuilder {
 	if actresses == nil {
 		b.movie.Actresses = nil
@@ -79,7 +59,6 @@ func (b *MovieBuilder) WithActresses(actresses []string) *MovieBuilder {
 }
 
 // WithGenres sets the genres and returns the builder for chaining.
-// The genres parameter is converted to the models.Genre format.
 func (b *MovieBuilder) WithGenres(genres []string) *MovieBuilder {
 	if genres == nil {
 		b.movie.Genres = nil

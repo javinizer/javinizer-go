@@ -10,7 +10,6 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// getHistoryStats godoc
 // @Summary Get history statistics
 // @Description Get aggregated statistics about history records
 // @Tags history

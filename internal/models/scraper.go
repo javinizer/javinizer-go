@@ -18,7 +18,6 @@ type Rating struct {
 }
 
 // CastNameEvidence preserves source display text for explicitly requested enrichment.
-// It is transient, never part of raw JSON or an identity binding.
 type CastNameEvidence struct {
 	SourceID       string
 	DisplayName    string
@@ -26,9 +25,6 @@ type CastNameEvidence struct {
 }
 
 // CastNameProvenance describes source name interpretation, not actor identity.
-// Entries align with ScraperResult.Actresses. Unknown-order FirstName/LastName
-// remain legacy compatibility fields and must not be treated as verified names.
-// DisplayName is the HTML-decoded source label, never reconstructed from a split.
 type CastNameProvenance struct {
 	Source      string `json:"source"`
 	SourceID    string `json:"source_id"`
@@ -78,10 +74,7 @@ type ScraperResult struct {
 	Translations     []MovieTranslation `json:"translations,omitempty"` // Additional language translations (optional)
 }
 
-// Clone returns a deep copy of the ScraperResult, including all slice and
-// pointer fields. Used by ProvenanceData.Clone to isolate the raw per-scraper
-// results retained for the review-page source viewer from the scrape path's
-// in-flight values.
+// Clone returns a deep copy of the ScraperResult, including all slice and pointer fields.
 func (r *ScraperResult) Clone() *ScraperResult {
 	if r == nil {
 		return nil
@@ -124,9 +117,6 @@ func (r *ScraperResult) Clone() *ScraperResult {
 }
 
 // SetR18DumpActorReferences retains exact server-observed derived_actress keys.
-// Only the local dump adapter may establish this authority; HTTP IDs, names,
-// user input and numeric DMMID projections are not interchangeable references.
-// One overflow sentinel lets the reader reject a cast exceeding its 64-key cap.
 func (r *ScraperResult) SetR18DumpActorReferences(ids []string) {
 	if ids == nil {
 		r.r18DumpActorReferences = nil
@@ -143,8 +133,7 @@ func (r *ScraperResult) R18DumpActorReferences() []string {
 	return append([]string{}, r.r18DumpActorReferences...)
 }
 
-// UnmarshalJSON never grants or preserves transient source-reference authority,
-// including when a previously trusted result is reused as the decode target.
+// UnmarshalJSON never grants or preserves transient source-reference authority, including when a previously trusted result is reused as the decode target.
 func (r *ScraperResult) UnmarshalJSON(data []byte) error {
 	r.r18DumpActorReferences = nil
 	type publicResult ScraperResult
@@ -157,15 +146,6 @@ func (r *ScraperResult) UnmarshalJSON(data []byte) error {
 }
 
 // NormalizeMediaURLs applies post-scrape media URL normalization hooks.
-//
-// The cover (landscape jacket) is upgraded to pl.jpg when available, as that
-// is the highest-resolution cover variant.
-//
-// The poster (PortraitURL) is intentionally NOT upgraded: ps.jpg is the
-// portrait poster (e.g. 1032x1467) and pl.jpg is the landscape jacket
-// (e.g. 2184x1467), so upgrading ps.jpg -> pl.jpg would replace the poster
-// with the jacket and downstream code (e.g. sort) would download the jacket
-// as poster.jpg.
 func (r *ScraperResult) NormalizeMediaURLs() {
 	if r == nil {
 		return
@@ -174,7 +154,6 @@ func (r *ScraperResult) NormalizeMediaURLs() {
 	r.CoverURL = normalizeDMMPosterURL(r.CoverURL)
 }
 
-// normalizeDMMPosterURL rewrites known DMM poster URLs from ps.jpg to pl.jpg.
 func normalizeDMMPosterURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -226,10 +205,7 @@ func (a *ActressInfo) FullName() string {
 	return formatActressNameSimple(a.LastName, a.FirstName, a.JapaneseName)
 }
 
-// ScraperConfigResolverInterface provides scraper registry lookups without
-// importing scraperutil. Defined in models so both config and scraperutil
-// can reference it without circular imports. Implementations live in
-// scraperutil (ScraperRegistry) and are injected by callers.
+// ScraperConfigResolverInterface provides scraper registry lookups without importing scraperutil.
 type ScraperConfigResolverInterface interface {
 	IsRegistered(name string) bool
 	GetAllDefaults() map[string]ScraperSettings
@@ -237,117 +213,60 @@ type ScraperConfigResolverInterface interface {
 }
 
 // Scraper defines the core interface that all scrapers must implement.
-//
-// URL handling and download proxy resolution are separate optional interfaces
-// (URLHandler, DownloadProxyResolver). Consumers that need those capabilities
-// should use type assertions, following the same pattern as ScraperQueryResolver
-// and ContentIDResolver.
 type Scraper interface {
-	// Name returns the scraper's identifier (e.g., "r18dev", "dmm")
 	Name() string
 
-	// Search attempts to find and scrape metadata for the given movie ID.
-	// Context enables cancellation and timeout propagation through rate limiters and HTTP requests.
 	Search(ctx context.Context, id string) (*ScraperResult, error)
 
-	// GetURL attempts to find the URL for a given movie ID
 	GetURL(ctx context.Context, id string) (string, error)
 
-	// IsEnabled returns whether this scraper is enabled in configuration
 	IsEnabled() bool
 
-	// Config returns the scraper's configuration
 	Config() *ScraperSettings
 
-	// Close cleans up resources held by the scraper (e.g., HTTP clients, browsers)
-	// Returns nil if no cleanup is needed
 	Close() error
 }
 
-// ImageOnlyScraper is an optional interface for scrapers that contribute only
-// artwork (cover/poster) and no metadata. Their results complement a scrape but
-// never satisfy one on their own, so a scrape where only such scrapers succeed
-// fails instead of persisting a record without metadata.
+// ImageOnlyScraper is an optional interface for scrapers that contribute only artwork (cover/poster) and no metadata.
 type ImageOnlyScraper interface {
 	ImageOnly() bool
 }
 
-// URLHandler is an optional interface for scrapers that support URL-based
-// scraping. Scrapers that implement this interface can handle direct URL input,
-// extract movie IDs from URLs, and scrape metadata from a URL.
-//
-// Consumers should use type assertion: handler, ok := scraper.(URLHandler)
+// URLHandler is an optional interface for scrapers that support URL-based scraping.
 type URLHandler interface {
-	// CanHandleURL returns true if this scraper can handle the given URL.
 	CanHandleURL(url string) bool
 
-	// ExtractIDFromURL extracts the movie ID from a URL this scraper can handle.
-	// Returns (id, nil) on success or ("", error) if extraction fails.
 	ExtractIDFromURL(url string) (string, error)
 
-	// ScrapeURL directly scrapes metadata from a URL.
-	// Returns ScraperResult on success, or error with typed ScraperError on failure.
-	// Context enables cancellation and timeout propagation through rate limiters and HTTP requests.
 	ScrapeURL(ctx context.Context, url string) (*ScraperResult, error)
 }
 
-// DownloadProxyResolver is an optional interface for scrapers that can resolve
-// download proxy configuration for media downloads from scraper-specific CDN hosts.
-//
-// Consumers should use type assertion: resolver, ok := scraper.(DownloadProxyResolver)
+// DownloadProxyResolver is an optional interface for scrapers that can resolve download proxy configuration for media downloads from scraper-specific CDN hosts.
 type DownloadProxyResolver interface {
-	// ResolveDownloadProxyForHost returns proxy configuration for media downloads
-	// from scraper-specific CDN hosts. Implementations should return
-	// (nil, nil, false) for unrelated hosts.
 	ResolveDownloadProxyForHost(host string) (downloadOverride *ProxyConfig, scraperProxy *ProxyConfig, handled bool)
 }
 
-// ScraperQueryResolver is an optional hook for scrapers to declare and normalize
-// identifier formats they can handle (e.g., non-standard filename IDs).
-//
-// Implementations should return (normalizedQuery, true) when input matches a
-// scraper-specific pattern, or ("", false) when it does not apply.
+// ScraperQueryResolver is an optional hook for scrapers to declare and normalize identifier formats they can handle (e.g., non-standard filename IDs).
 type ScraperQueryResolver interface {
 	ResolveSearchQuery(input string) (string, bool)
 }
 
-// ContentIDResolver is an optional interface for scrapers that can resolve
-// a JAV ID to its DMM content-ID format (e.g., "ipx-123" -> "118BDP-00118").
-//
-// This is primarily used by DMM to normalize IDs before querying other scrapers,
-// since many scrapers share the same DMM content-ID format.
-//
-// Implementations should return (resolvedID, nil) on success or ("", error) on failure.
-// If a scraper does not support content-ID resolution, it should return (input, false).
+// ContentIDResolver is an optional interface for scrapers that can resolve a JAV ID to its DMM content-ID format (e.g., "ipx-123" -> "118BDP-00118").
 type ContentIDResolver interface {
 	ResolveContentID(id string) (string, error)
 }
 
 // ContentIDResolverCtx is the context-aware variant of ContentIDResolver.
-// Scrapers that can honor cancellation/timeouts during content-ID resolution
-// (e.g. when the lookup issues HTTP) should implement this in addition to
-// ContentIDResolver. Callers should type-assert this first and fall back to
-// ContentIDResolver.ResolveContentID for scrapers that only implement the
-// non-context interface.
 type ContentIDResolverCtx interface {
 	ResolveContentIDCtx(ctx context.Context, id string) (string, error)
 }
 
-// HTMLParser is an optional interface for scrapers that can parse a pre-fetched
-// HTML document into a ScraperResult. Scrapers implement this so their parsing
-// logic can be tested with a static HTML fixture (goquery.Document) without
-// HTTP mocking.
-//
-// Consumers should use type assertion: parser, ok := scraper.(HTMLParser)
+// HTMLParser is an optional interface for scrapers that can parse a pre-fetched HTML document into a ScraperResult.
 type HTMLParser interface {
-	// ParseHTML parses the given HTML document and returns scraper results.
-	// sourceURL is the URL the document was fetched from, used for resolving
-	// relative links and populating SourceURL on the result.
 	ParseHTML(doc *goquery.Document, sourceURL string) (*ScraperResult, error)
 }
 
-// ResolveSearchQueryForScraper resolves an input query using a scraper's
-// optional ScraperQueryResolver hook.
+// ResolveSearchQueryForScraper resolves an input query using a scraper's optional ScraperQueryResolver hook.
 func ResolveSearchQueryForScraper(scraper Scraper, input string) (string, bool) {
 	resolver, ok := scraper.(ScraperQueryResolver)
 	if !ok {

@@ -6,10 +6,6 @@ import (
 	"sync"
 )
 
-// connectionOwner keeps raw direct/SOCKS socket lifetime inside the fetch slot.
-// Closing a transport's TLS connection can otherwise spend five seconds writing
-// close_notify after Body.Close has returned. Close the raw socket first, and
-// wait for context-aware dial work (including a late successful dial) to finish.
 type connectionOwner struct {
 	mu        sync.Mutex
 	closed    bool
@@ -53,9 +49,6 @@ func (o *connectionOwner) close() {
 		if conn != nil {
 			_ = conn.Close()
 		}
-		// closed is set under the same lock used by connect's Add, so no new
-		// dial can be admitted after this Wait starts. Late sockets are closed
-		// by connect before it calls Done.
 		o.dials.Wait()
 	})
 }

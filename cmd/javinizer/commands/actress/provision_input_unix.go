@@ -12,15 +12,10 @@ import (
 
 func provisionPlatformSupported() error { return nil }
 
-// Refuse symlink/special-file leaves before opening, then use no-follow and
-// nonblocking admission so a substituted FIFO cannot hang the CLI. Pin and
-// verify the same regular inode; the operator must exclude concurrent writers.
 func openProvisionInput(path string, maxBytes int64) (*os.File, error) {
 	return openProvisionInputWithOpenFile(path, maxBytes, os.OpenFile)
 }
 
-// Keep the open boundary local to each call so tests can interleave real leaf
-// changes without replacing the metadata, identity or descriptor checks.
 func openProvisionInputWithOpenFile(path string, maxBytes int64, openFile func(string, int, os.FileMode) (*os.File, error)) (*os.File, error) {
 	before, err := os.Lstat(path)
 	if err != nil {

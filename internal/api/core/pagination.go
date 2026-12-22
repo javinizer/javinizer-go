@@ -7,8 +7,6 @@ import (
 )
 
 // ParsePagination extracts limit and offset query parameters from a gin.Context.
-// defaultLimit is used when the limit query param is missing or invalid.
-// maxLimit caps the maximum allowed limit value.
 func ParsePagination(c *gin.Context, defaultLimit, maxLimit int) (limit, offset int) {
 	limit = defaultLimit
 	offset = 0
@@ -32,8 +30,6 @@ func ParsePagination(c *gin.Context, defaultLimit, maxLimit int) (limit, offset 
 }
 
 // PaginationBounds returns safe slice bounds for nonnegative length, limit, and offset.
-// It clamps the offset first and limits the page to the remaining elements before
-// adding, so even MaxInt pagination values cannot overflow.
 func PaginationBounds(length, limit, offset int) (start, end int) {
 	start = min(offset, length)
 	end = start + min(limit, length-start)

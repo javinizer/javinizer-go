@@ -53,12 +53,6 @@ type normalizedBrowseBootstrap struct {
 	PlanExpanded         bool            `json:"planExpanded"`
 }
 
-// injectSSRState injects a <script>window.__JAVINIZER_SSR__=...</script> tag
-// before </head> in the SPA index.html. This allows the production static SPA
-// (served by Gin without a Node SSR runtime) to read auth and browse-bootstrap
-// state from the injected script, eliminating flash-of-content on full reloads.
-// In dev mode, SvelteKit's SSR provides this via the universal +layout load;
-// this injection is what the adapter-static SPA fallback consumes in production.
 func injectSSRState(html []byte, rt *core.APIRuntime, c *gin.Context) []byte {
 	if rt == nil {
 		return html
@@ -85,12 +79,6 @@ func injectSSRState(html []byte, rt *core.APIRuntime, c *gin.Context) []byte {
 	return result
 }
 
-// decodeBrowseBootstrapCookie parses the browse-bootstrap cookie body. The
-// input must ALREADY be URL-decoded: readCookieValue pulls the value through
-// gin's Context.Cookie(), which runs url.QueryUnescape internally. Unescaping
-// a second time would corrupt legitimate paths — "/media/A+B" would become
-// "/media/A B", and literal percent sequences could mis-decode or
-// invalidate the cookie entirely.
 func decodeBrowseBootstrapCookie(raw string) (json.RawMessage, bool) {
 	var bootstrap browseBootstrapCookiePayload
 	if err := json.Unmarshal([]byte(raw), &bootstrap); err != nil ||

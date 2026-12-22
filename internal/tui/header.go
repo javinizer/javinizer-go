@@ -5,7 +5,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
-// header component
 type header struct {
 	width     int
 	stats     jobStats
@@ -29,7 +28,6 @@ func (h *header) UpdateStats(stats jobStats) {
 }
 
 func (h *header) View() string {
-	// header content is rendered in view.go; this component keeps a minimal fallback.
 	title := "Javinizer TUI"
 	if h.localizer != nil {
 		title = h.localizer.Localize("TUIAppTitle")
@@ -37,7 +35,6 @@ func (h *header) View() string {
 	return headerStyle.Render(title)
 }
 
-// Ensure header satisfies tea.Model at compile time.
 var _ tea.Model = (*header)(nil)
 
 func (h *header) Init() tea.Cmd                           { return nil }

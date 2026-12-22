@@ -6,8 +6,6 @@ import (
 	"golang.org/x/net/html/charset"
 )
 
-// bufferedHTMLResponse is the portion of a buffered response needed to decode
-// HTML and preserve the caller's original string fallback.
 type bufferedHTMLResponse interface {
 	Body() []byte
 	Header() http.Header
@@ -16,8 +14,7 @@ type bufferedHTMLResponse interface {
 
 var determineHTMLEncoding = charset.DetermineEncoding
 
-// DecodeHTMLResponse decodes a buffered HTML response according to its declared
-// or detected charset, preserving Resty's raw-response fallback on decode errors.
+// DecodeHTMLResponse decodes a buffered HTML response according to its declared or detected charset, preserving Resty's raw-response fallback on decode errors.
 func DecodeHTMLResponse(resp bufferedHTMLResponse) string {
 	body := resp.Body()
 	if len(body) == 0 {

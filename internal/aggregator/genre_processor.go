@@ -20,9 +20,6 @@ type genreProcessor struct {
 }
 
 // NewGenreProcessor creates a genreProcessor from config and an optional repository.
-// If cfg is nil, returns nil. If cfg.GenreReplacement.Enabled and repo is non-nil,
-// the cache is loaded from the database. Regex patterns are always compiled from
-// cfg.IgnoreGenres.
 func NewGenreProcessor(cfg *MetadataConfig, repo genreLookup) *genreProcessor {
 	if cfg == nil {
 		return nil
@@ -34,9 +31,6 @@ func NewGenreProcessor(cfg *MetadataConfig, repo genreLookup) *genreProcessor {
 	}
 	gp.mu.Lock()
 	if cfg.GenreReplacement.Enabled && repo != nil {
-		// Constructor context: there is no caller context available yet, so
-		// we use context.Background(). The Reload method accepts a context
-		// for callers that need cancellation support.
 		replacementMap, err := gp.repo.GetReplacementMap(context.Background())
 		if err == nil {
 			gp.cache = replacementMap
@@ -47,13 +41,11 @@ func NewGenreProcessor(cfg *MetadataConfig, repo genreLookup) *genreProcessor {
 	return gp
 }
 
-// applyReplacement applies genre replacement if one exists in the cache.
 func (gp *genreProcessor) applyReplacement(original string) string {
 	if gp == nil || gp.cfg == nil || !gp.cfg.GenreReplacement.Enabled {
 		return original
 	}
 
-	// Check cache first with read lock
 	gp.mu.RLock()
 	replacement, exists := gp.cache[original]
 	gp.mu.RUnlock()
@@ -62,15 +54,12 @@ func (gp *genreProcessor) applyReplacement(original string) string {
 		return replacement
 	}
 
-	// Auto-add genre if enabled and repository is available.
 	if gp.cfg.GenreReplacement.AutoAdd && gp.repo != nil {
 		genreReplacement := &models.GenreReplacement{
 			Original:    original,
 			Replacement: original,
 		}
 
-		// Re-check under write lock to avoid overwriting a concurrent insertion
-		// that occurred between the RLock check above and this Lock.
 		gp.mu.Lock()
 		var shouldCreate bool
 		if _, alreadyExists := gp.cache[original]; !alreadyExists {
@@ -79,10 +68,6 @@ func (gp *genreProcessor) applyReplacement(original string) string {
 		}
 		gp.mu.Unlock()
 
-		// Persist outside the lock — DB I/O must not block concurrent readers.
-		// If Create fails the cache already has the identity mapping; Reload()
-		// will rebuild from the DB and the entry may disappear, which is
-		// acceptable for a best-effort auto-add of an identity mapping.
 		if shouldCreate {
 			if err := gp.repo.Create(context.Background(), genreReplacement); err != nil {
 				if !errors.Is(err, database.ErrDuplicateKey) {
@@ -95,12 +80,10 @@ func (gp *genreProcessor) applyReplacement(original string) string {
 	return original
 }
 
-// isIgnored checks whether a genre should be excluded.
 func (gp *genreProcessor) isIgnored(genre string) bool {
 	if gp == nil {
 		return false
 	}
-	// Read regex slice under RLock to avoid racing with loadCache/compileRegexes.
 	gp.mu.RLock()
 	regexes := gp.ignoreGenreRegexes
 	gp.mu.RUnlock()
@@ -111,7 +94,6 @@ func (gp *genreProcessor) isIgnored(genre string) bool {
 		}
 	}
 
-	// Fall back to exact string matching for non-regex patterns
 	if gp.cfg != nil {
 		for _, ignored := range gp.cfg.IgnoreGenres {
 			if genre == ignored {
@@ -123,7 +105,6 @@ func (gp *genreProcessor) isIgnored(genre string) bool {
 	return false
 }
 
-// Reload refreshes the genre replacement cache from the database.
 func (gp *genreProcessor) Reload(ctx context.Context) {
 	if gp == nil {
 		return
@@ -131,9 +112,6 @@ func (gp *genreProcessor) Reload(ctx context.Context) {
 	gp.loadCache(ctx)
 }
 
-// loadCache loads genre replacements from the repository into memory.
-// Acquires the write lock, so it is safe to call from Reload().
-// The caller context reaches the repository read; errors preserve the cache.
 func (gp *genreProcessor) loadCache(ctx context.Context) {
 	if gp.repo == nil {
 		return
@@ -148,10 +126,6 @@ func (gp *genreProcessor) loadCache(ctx context.Context) {
 	}
 }
 
-// compileRegexes compiles regex patterns from the ignore_genres config.
-// Patterns that look like regex (contain special chars) are compiled;
-// plain strings are left for exact matching in isIgnored.
-// Caller must hold gp.mu (or be in a single-goroutine construction path).
 func (gp *genreProcessor) compileRegexes() {
 	regexes := make([]*regexp.Regexp, 0)
 

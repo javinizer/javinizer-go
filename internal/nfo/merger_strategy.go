@@ -23,8 +23,6 @@ const (
 
 const contentIDField = "ContentID"
 
-// criticalFields defines fields that must never be empty, regardless of merge strategy
-// These fields will always fall back to NFO if scraper returns empty
 var criticalFields = map[string]bool{
 	"ID":           true,
 	contentIDField: true,
@@ -36,7 +34,6 @@ func (s MergeStrategy) String() string {
 }
 
 // ParseScalarStrategy converts scalar strategy string to MergeStrategy.
-// Returns an error for unknown inputs. Empty string returns PreferNFO (default).
 func ParseScalarStrategy(strategy string) (MergeStrategy, error) {
 	switch strings.ToLower(strategy) {
 	case "":
@@ -63,9 +60,6 @@ const ArrayStrategyMerge = "merge"
 const ArrayStrategyReplace = "replace"
 
 // ParseArrayStrategy converts array strategy string to a boolean.
-// Valid values: ArrayStrategyMerge/"merge" (returns true), ArrayStrategyReplace/"replace" (returns false) (case-insensitive).
-// Empty string returns true (merge, the default).
-// Returns an error for unknown inputs.
 func ParseArrayStrategy(strategy string) (bool, error) {
 	switch strings.ToLower(strategy) {
 	case ArrayStrategyMerge, "":
@@ -78,13 +72,6 @@ func ParseArrayStrategy(strategy string) (bool, error) {
 }
 
 // ApplyPreset applies a preset configuration to scalar and array strategy strings.
-// Presets:
-//   - "conservative": preserve-existing + merge (strictest preservation)
-//   - "gap-fill": fill-missing-only + merge (safe gap filling)
-//   - "aggressive": prefer-scraper + replace (trust scrapers completely)
-//
-// Returns the resolved scalar and array strategy strings, or an error if preset is invalid.
-// If preset is empty, returns the original strategy strings unchanged.
 func ApplyPreset(preset string, scalarStrategy string, arrayStrategy string) (string, string, error) {
 	if preset == "" {
 		return scalarStrategy, arrayStrategy, nil
@@ -102,9 +89,7 @@ func ApplyPreset(preset string, scalarStrategy string, arrayStrategy string) (st
 	}
 }
 
-// ApplyPresetTyped applies a preset and returns typed strategy values, eliminating
-// the string round-trip that ApplyPreset requires. Use this when callers already
-// have resolved MergeStrategy and bool values.
+// ApplyPresetTyped applies a preset and returns typed strategy values, eliminating the string round-trip that ApplyPreset requires.
 func ApplyPresetTyped(preset string, scalar MergeStrategy, array bool) (MergeStrategy, bool, error) {
 	if preset == "" {
 		return scalar, array, nil

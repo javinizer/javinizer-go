@@ -56,8 +56,6 @@ func (s *Service) ReviewAt(ctx context.Context, principal string, choices []data
 		return nil, err
 	}
 	snapshot := g.snapshot
-	// Only exact selected r18dev references reach the metadata adapter. No claims,
-	// numeric equivalence, names, aliases or existing bindings expand identity.
 	evidence := make(map[string]actresscache.Evidence, len(choices))
 	for _, c := range choices {
 		e, ok := snapshot.Get(c.SourceKey)
@@ -108,8 +106,7 @@ func (s *Service) ReviewAt(ctx context.Context, principal string, choices []data
 	return response, nil
 }
 
-// Confirm consumes only a server-held review. Durable retries use its principal-
-// bound key even after restart; an absent ticket cannot authorize a new job.
+// Confirm consumes only a server-held review.
 func (s *Service) Confirm(ctx context.Context, principal, reviewID string, confirmed bool) (*JobView, error) {
 	ctx, done, err := s.request(ctx)
 	if err != nil {

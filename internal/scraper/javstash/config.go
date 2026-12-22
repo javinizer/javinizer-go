@@ -8,7 +8,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// validateScraperSettings performs scraper-specific validation for javstash.
 func validateScraperSettings(ss *models.ScraperSettings) error {
 	if !ss.Enabled {
 		return nil

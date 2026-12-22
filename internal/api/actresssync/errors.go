@@ -24,8 +24,6 @@ func unavailable(c *gin.Context) {
 	fail(c, http.StatusServiceUnavailable, "SYNC_UNAVAILABLE", "offline name sync is unavailable")
 }
 
-// Storage and artifact errors can contain SQL, filesystem paths, or internal
-// fencing values. Only enumerated stable categories cross the HTTP boundary.
 func writeError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, actressnamesync.ErrInvalid):

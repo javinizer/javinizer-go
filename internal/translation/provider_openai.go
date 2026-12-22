@@ -59,8 +59,7 @@ func (p *OpenAIProvider) Translate(ctx context.Context, sourceLang, targetLang s
 	return executeLLMChatTranslation(ctx, p.httpClient, adapter, "openai", baseURL, model, systemPrompt, userPrompt, len(texts))
 }
 
-// OpenAICompatibleProvider translates text via an OpenAI-compatible chat API
-// (vLLM, Ollama, llama.cpp, etc.) with automatic thinking-strategy fallback.
+// OpenAICompatibleProvider translates text via an OpenAI-compatible chat API (vLLM, Ollama, llama.cpp, etc.) with automatic thinking-strategy fallback.
 type OpenAICompatibleProvider struct {
 	cfg        Config
 	httpClient httpclient.HTTPClient
@@ -129,13 +128,6 @@ func (p *OpenAICompatibleProvider) Translate(ctx context.Context, sourceLang, ta
 	return lastResult, lastErr
 }
 
-// openAIUsesDefaultTemperature omits sampling overrides for known reasoning-default models.
-// This provider does not set reasoning_effort, and temperature can be rejected at
-// the model's default effort. Models defaulting to none retain explicit zero.
-// See https://developers.openai.com/api/docs/guides/latest-model#update-api-and-model-parameters.
-// Keep this list explicit: custom/compatible models and unknown future families
-// must not acquire capabilities based on a broad prefix. Dated snapshots inherit
-// their known alias's policy; chat-latest and other suffixes do not.
 func openAIUsesDefaultTemperature(model string) bool {
 	if len(model) > 11 && model[len(model)-11] == '-' {
 		if _, err := time.Parse("2006-01-02", model[len(model)-10:]); err == nil {

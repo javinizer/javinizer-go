@@ -10,8 +10,6 @@ func resolveShortPathName(path string) string {
 	return resolveShortPathNameWith(path, windows.GetLongPathName)
 }
 
-// resolveShortPathNameWith keeps each native lookup local to one resolution.
-// The filesystem can change between the sizing call and its retry.
 func resolveShortPathNameWith(path string, getLongPathName func(*uint16, *uint16, uint32) (uint32, error)) string {
 	if path == "" {
 		return path

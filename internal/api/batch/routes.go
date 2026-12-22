@@ -11,8 +11,6 @@ func RegisterRoutes(protected *gin.RouterGroup, rt *core.APIRuntime) {
 	protected.GET("/batch", listBatchJobs(rt))
 	protected.POST("/batch/scrape", batchScrape(rt))
 
-	// All routes with :id param are protected by ValidateJobID middleware
-	// to prevent path traversal when jobID is used in filesystem operations.
 	batch := protected.Group("/batch", middleware.ValidateJobID())
 	{
 		batch.GET("/:id", getBatchJob(rt))

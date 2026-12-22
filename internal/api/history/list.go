@@ -12,7 +12,6 @@ import (
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
-// toHistoryRecord converts a models.History to a HistoryRecord for API responses.
 func toHistoryRecord(h models.History) HistoryRecord {
 	return HistoryRecord{
 		ID:           h.ID,
@@ -28,7 +27,6 @@ func toHistoryRecord(h models.History) HistoryRecord {
 	}
 }
 
-// getHistory godoc
 // @Summary List history records
 // @Description Get a paginated list of history records with optional filtering
 // @Tags history

@@ -2,9 +2,6 @@ package javlibrary
 
 import "github.com/javinizer/javinizer-go/internal/models"
 
-// castNameProvenance adds an honest source-level interpretation without changing
-// compatibility fields or asserting a canonical identity. No catalog inference
-// promotes an unknown source order to user-corrected.
 func castNameProvenance(actors []models.ActressInfo, evidence []models.CastNameEvidence) []models.CastNameProvenance {
 	if len(actors) == 0 || len(actors) != len(evidence) {
 		return nil

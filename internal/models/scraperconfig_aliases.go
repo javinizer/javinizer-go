@@ -1,11 +1,5 @@
 package models
 
-// Package-internal type aliases for scraperconfig types.
-// These aliases allow a gradual migration: existing code referencing
-// models.ScraperSettings etc. continues to compile while callers are
-// updated to import scraperconfig directly.
-// Once all callers have been migrated, these aliases will be removed.
-
 import "github.com/javinizer/javinizer-go/internal/scraperconfig"
 
 // ScraperSettings aliases the scraperconfig.ScraperSettings type for backward compatibility.

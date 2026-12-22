@@ -51,22 +51,11 @@ type lineState struct {
 
 // ReportOptions configures whole-profile (project) analysis.
 type ReportOptions struct {
-	// IgnoreGlobs are codecov.yml-style repo-relative path patterns excluded
-	// from BOTH metrics. Codecov applies its `ignore:` list to project
-	// coverage numbers as well as patch numbers; without this option the
-	// local project percentage counts files Codecov excludes (e2e suites,
-	// generated swagger docs, frontend wrappers) and reads lower than the
-	// uploaded report.
-	IgnoreGlobs []string
-	// ModulePrefix is stripped from profile file paths before IgnoreGlobs
-	// apply — cover profiles carry module-prefixed paths
-	// (github.com/javinizer/javinizer-go/internal/...), globs don't.
+	IgnoreGlobs  []string
 	ModulePrefix string
 }
 
-// AnalyzeProfile reads a Go cover profile and returns both Codecov-style line
-// coverage and statement coverage, deduplicating repeated blocks produced by
-// multi-package aggregators such as go-acc.
+// AnalyzeProfile reads a Go cover profile and returns both Codecov-style line coverage and statement coverage, deduplicating repeated blocks produced by multi-package aggregators such as go-acc.
 func AnalyzeProfile(path string) (Summary, error) {
 	return AnalyzeProfileWithOptions(path, ReportOptions{})
 }
@@ -82,7 +71,6 @@ func AnalyzeProfileWithOptions(path string, opts ReportOptions) (Summary, error)
 	return analyze(file, opts)
 }
 
-// analyze parses a Go cover profile from r.
 func analyze(r io.Reader, opts ReportOptions) (Summary, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)

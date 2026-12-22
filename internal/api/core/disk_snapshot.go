@@ -6,8 +6,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
-// SetInitialConfigs publishes the runtime config and disk-origin snapshot as a
-// single atomic unit under reloadMu.
+// SetInitialConfigs publishes the runtime config and disk-origin snapshot as a single atomic unit under reloadMu.
 func (r *APIRuntime) SetInitialConfigs(runtimeCfg, diskCfg *config.Config) {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
@@ -28,9 +27,7 @@ func (r *APIRuntime) activeRegistryLocked() *scraperutil.ScraperRegistry {
 	return r.deps.CoreDeps.GetRegistryOptional()
 }
 
-// PublishPersistedConfig atomically finalizes and publishes runtimeCfg,
-// invalidates cached factories, and records diskCfg as the latest pre-env disk
-// snapshot.
+// PublishPersistedConfig atomically finalizes and publishes runtimeCfg, invalidates cached factories, and records diskCfg as the latest pre-env disk snapshot.
 func (r *APIRuntime) PublishPersistedConfig(runtimeCfg, diskCfg *config.Config) {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
@@ -43,8 +40,7 @@ func (r *APIRuntime) PublishPersistedConfig(runtimeCfg, diskCfg *config.Config) 
 	r.diskConfigSnapshot = diskCfg.Clone()
 }
 
-// SparseSaveContext builds a sparse YAML save context populated with the active
-// registry's known scraper names and default settings.
+// SparseSaveContext builds a sparse YAML save context populated with the active registry's known scraper names and default settings.
 func (r *APIRuntime) SparseSaveContext() (config.SparseSaveContext, error) {
 	var names []string
 	var defaults map[string]models.ScraperSettings
@@ -58,8 +54,7 @@ func (r *APIRuntime) SparseSaveContext() (config.SparseSaveContext, error) {
 	return config.BuildSparseSaveContextWithScrapers(names, defaults)
 }
 
-// DiskConfigSnapshot returns the cached pre-env disk config, or nil if no
-// snapshot has been published yet.
+// DiskConfigSnapshot returns the cached pre-env disk config, or nil if no snapshot has been published yet.
 func (r *APIRuntime) DiskConfigSnapshot() *config.Config {
 	r.reloadMu.RLock()
 	cfg := r.diskConfigSnapshot

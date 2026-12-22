@@ -17,7 +17,6 @@ func newFolderPickerModal(deps folderPickerDeps) folderPickerModal {
 	return folderPickerModal{deps: deps}
 }
 
-// Init is a no-op; folder picker modals do not issue commands on init.
 func (fp *folderPickerModal) Init() tea.Cmd { return nil }
 
 func (fp *folderPickerModal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -59,8 +58,6 @@ func (fp *folderPickerModal) View() string {
 	return fp.ViewLocalized(nil)
 }
 
-// ViewLocalized renders the folder picker modal using the provided localizer.
-// A nil localizer falls back to the raw English message ids.
 func (fp *folderPickerModal) ViewLocalized(loc *localization.Localizer) string {
 	l := func(id string, template ...map[string]any) string {
 		if loc == nil {

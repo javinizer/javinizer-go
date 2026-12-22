@@ -24,11 +24,8 @@ const (
 	productURL = baseURL + "/product/product_detail/%s/"
 )
 
-// scraper implements the MGStage scraper.
 type scraper struct {
 	scraperutil.BaseScraper
-	// productClient checks product pages without following redirects (a
-	// missing product redirects to the home page); nil uses Client.
 	productClient *resty.Client
 	usingProxy    bool
 }
@@ -44,8 +41,6 @@ var (
 	mgstageDigitsOnlyRe  = regexp.MustCompile(`^\d+$`)
 )
 
-// New creates a new MGStage scraper
-// newScraper creates a new MGStage scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
 	newClient := func() *httpclient.ScraperClientResult {
 		return httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
@@ -140,7 +135,6 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 		return "", false
 	}
 
-	// Prefer explicit MGStage product URLs when provided.
 	if m := mgstageURLIDRe.FindStringSubmatch(input); len(m) > 1 {
 		if normalized, ok := normalizeMGStageIDToken(m[1]); ok {
 			return normalized, true
@@ -148,15 +142,12 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 		return strings.ToUpper(strings.TrimSpace(m[1])), true
 	}
 
-	// Detect prefixed IDs embedded in filenames/text.
 	if m := mgstagePrefixedIDRe.FindStringSubmatch(input); len(m) == 3 {
 		if normalized, ok := normalizeMGStageIDToken(m[1] + "-" + m[2]); ok {
 			return normalized, true
 		}
 	}
 
-	// Accept plain MGStage-style IDs (e.g., "GANA-2850", "SIRO-5615") so the
-	// scraper can handle prefix expansion internally via getURLCtx.
 	if normalized, ok := normalizeMGStageIDToken(input); ok {
 		return normalized, true
 	}
@@ -164,7 +155,6 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 	return "", false
 }
 
-// GetURL attempts to find the URL for a given movie ID using MGStage search
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	foundURL, err := s.searchByID(ctx, id)
 	if err == nil && foundURL != "" {
@@ -176,8 +166,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		}
 	}
 
-	// Guessed prefixes are exact product codes, so the product page alone
-	// settles each one; searching for it as well would double the requests.
 	letterPrefix, number := splitMGStageID(id)
 	if letterPrefix != "" {
 		for _, prefixedID := range expandMGStagePrefixes(letterPrefix, number) {
@@ -195,7 +183,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	return "", models.NewScraperNotFoundError("MGStage", "movie not found on MGStage")
 }
 
-// searchByID tries to find the product URL for a given ID via search and direct URL lookup.
 func (s *scraper) searchByID(ctx context.Context, id string) (string, error) {
 	searchReqURL := fmt.Sprintf(searchURL, url.QueryEscape(id))
 
@@ -229,7 +216,6 @@ func (s *scraper) searchByID(ctx context.Context, id string) (string, error) {
 	return "", models.NewScraperNotFoundError("MGStage", "movie not found on MGStage")
 }
 
-// findProductInSearchResults parses search HTML and returns the first matching product URL.
 func (s *scraper) findProductInSearchResults(html string, id string) string {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
@@ -244,7 +230,7 @@ func (s *scraper) findProductInSearchResults(html string, id string) string {
 			return
 		}
 
-		href, _ := sel.Attr("href") // The selector guarantees attribute presence.
+		href, _ := sel.Attr("href")
 
 		hrefID := extractIDFromURL(href)
 		if hrefID != "" && normalizeIDForSearch(hrefID) == normalizedID {
@@ -259,9 +245,6 @@ func (s *scraper) findProductInSearchResults(html string, id string) string {
 	return foundURL
 }
 
-// checkDirectURL verifies that a direct product URL actually resolves to a product page.
-// MGStage redirects nonexistent IDs to the home page; that redirect is not
-// followed, so a miss costs no page download.
 func (s *scraper) checkDirectURLWithErr(ctx context.Context, directURL string) (bool, error) {
 	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return false, err
@@ -298,7 +281,6 @@ func (s *scraper) checkDirectURLWithErr(ctx context.Context, directURL string) (
 	return extractTableValue(doc, "品番：") != "", nil
 }
 
-// Search searches for and scrapes metadata for a given movie ID with context support
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	url, err := s.GetURL(ctx, id)
 	if err != nil {
@@ -336,10 +318,6 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	return result, nil
 }
 
-// parseHTML extracts metadata from MGStage HTML
-// ParseHTML parses an MGStage detail page from a goquery.Document.
-// This is the documented parsing seam for testing; it delegates to the
-// internal parseHTML method.
 func (s *scraper) ParseHTML(doc *goquery.Document, sourceURL string) (*models.ScraperResult, error) {
 	return s.parseHTML(doc, sourceURL)
 }
@@ -348,11 +326,10 @@ func (s *scraper) parseHTML(doc *goquery.Document, sourceURL string) (*models.Sc
 	result := &models.ScraperResult{
 		Source:           s.Name(),
 		SourceURL:        sourceURL,
-		Language:         "ja", // MGStage provides Japanese metadata
-		ShouldCropPoster: true, // MGStage provides landscape cover images
+		Language:         "ja",
+		ShouldCropPoster: true,
 	}
 
-	// Extract ID from URL or page
 	urlID := extractIDFromURL(sourceURL)
 	result.ID = urlID
 	tableID := extractTableValue(doc, "品番：")
@@ -360,21 +337,17 @@ func (s *scraper) parseHTML(doc *goquery.Document, sourceURL string) (*models.Sc
 		result.ID = tableID
 	}
 
-	// Set ContentID to same as ID for MGStage (they use standard DVD-style IDs)
 	result.ContentID = result.ID
 
 	logging.Debugf("MGStage: Extracted ID=%s, ContentID=%s", result.ID, result.ContentID)
 
-	// Extract title from <title> tag
 	title := doc.Find("title").Text()
 	title = cleanTitle(title)
 	result.Title = title
 	result.OriginalTitle = title
 
-	// Extract description
 	result.Description = extractDescription(doc)
 
-	// Extract release date
 	dateStr := extractTableValue(doc, "配信開始日：")
 	if dateStr != "" {
 		t, err := time.Parse("2006/01/02", dateStr)
@@ -383,7 +356,6 @@ func (s *scraper) parseHTML(doc *goquery.Document, sourceURL string) (*models.Sc
 		}
 	}
 
-	// Extract runtime
 	runtimeStr := extractTableValue(doc, "収録時間：")
 	if runtimeStr != "" {
 		re := regexp.MustCompile(`(\d+)\s*(?:min|分)`)
@@ -394,36 +366,25 @@ func (s *scraper) parseHTML(doc *goquery.Document, sourceURL string) (*models.Sc
 		}
 	}
 
-	// Extract maker
 	result.Maker = extractTableLinkValue(doc, "メーカー：")
 
-	// Extract label
 	result.Label = extractTableLinkValue(doc, "レーベル：")
 
-	// Extract series
 	result.Series = extractTableLinkValue(doc, "シリーズ：")
 
-	// Extract genres
 	result.Genres = extractGenres(doc)
 
-	// Extract actresses
 	result.Actresses = extractActresses(doc)
 
-	// Extract rating
 	result.Rating = extractRating(doc)
 
-	// Extract cover URL
 	result.CoverURL = extractCoverURL(doc)
-	result.PosterURL = result.CoverURL // Will be cropped from cover
+	result.PosterURL = result.CoverURL
 
-	// Extract screenshots
 	result.ScreenshotURL = extractScreenshots(doc)
 
-	// Extract trailer URL
 	result.TrailerURL = extractTrailerURL(doc, s.Client)
 
-	// Guard against generic MGStage landing/search pages that can return 200
-	// with site-wide title/description and no product metadata.
 	if !hasProductSignals(result, tableID) {
 		lookupID := result.ID
 		if lookupID == "" {
@@ -450,15 +411,12 @@ func (s *scraper) httpStatusError(stage string, statusCode int) error {
 	return models.NewScraperStatusError("MGStage", statusCode, msg)
 }
 
-// normalizeIDForSearch normalizes ID for MGStage search
 func normalizeIDForSearch(id string) string {
 	id = strings.ToLower(id)
 	id = strings.ReplaceAll(id, "-", "")
 	return id
 }
 
-// splitMGStageID splits an ID like "GANA-2850" into letter prefix "GANA" and number "2850".
-// Returns empty strings if the ID doesn't match the standard XX-NNN format.
 func splitMGStageID(id string) (letter, number string) {
 	m := mgstageIDPartsStrict.FindStringSubmatch(strings.ToUpper(id))
 	if len(m) == 3 {
@@ -471,10 +429,6 @@ func splitMGStageID(id string) (letter, number string) {
 	return "", ""
 }
 
-// expandMGStagePrefixes generates candidate prefixed IDs for a stripped MGStage ID.
-// MGStage uses numeric prefixes that are part of the product ID (e.g., "200GANA-2850"
-// where "200" is the series prefix). When a user provides just "GANA-2850", we try
-// common prefix numbers to find the correct full ID.
 func expandMGStagePrefixes(letter, number string) []string {
 	commonPrefixes := []string{"200", "259", "300", "326", "100", "400", "500"}
 	candidates := make([]string, 0, len(commonPrefixes))
@@ -508,7 +462,6 @@ func normalizeMGStageIDToken(token string) (string, bool) {
 	return "", false
 }
 
-// extractIDFromURL extracts the ID from MGStage product URL
 func extractIDFromURL(url string) string {
 	re := regexp.MustCompile(`/product/product_detail/([^/]+)/`)
 	matches := re.FindStringSubmatch(url)
@@ -518,12 +471,9 @@ func extractIDFromURL(url string) string {
 	return ""
 }
 
-// extractTableValue extracts a value from table by header text
-// Supports both <tr><th>...</th><td>...</td></tr> and <th>...</th><td>...</td> patterns
 func extractTableValue(doc *goquery.Document, headerText string) string {
 	var value string
 
-	// First try the standard <tr> pattern
 	doc.Find("tr").Each(func(i int, row *goquery.Selection) {
 		if value != "" {
 			return
@@ -536,7 +486,6 @@ func extractTableValue(doc *goquery.Document, headerText string) string {
 		}
 	})
 
-	// If not found, try the MGStage pattern where <th> and <td> are siblings
 	if value == "" {
 		doc.Find(".detail_data th, .detail_data td").Each(func(i int, sel *goquery.Selection) {
 			if value != "" {
@@ -544,7 +493,6 @@ func extractTableValue(doc *goquery.Document, headerText string) string {
 			}
 
 			if sel.Is("th") && strings.Contains(sel.Text(), headerText) {
-				// Get the next sibling which should be the <td>
 				next := sel.Next()
 				if next.Is("td") {
 					value = scraperutil.CleanString(next.Text())
@@ -556,12 +504,9 @@ func extractTableValue(doc *goquery.Document, headerText string) string {
 	return value
 }
 
-// extractTableLinkValue extracts a link text from table by header text
-// Supports both <tr><th>...</th><td><a>...</a></td></tr> and <th>...</th><td><a>...</a></td> patterns
 func extractTableLinkValue(doc *goquery.Document, headerText string) string {
 	var value string
 
-	// First try the standard <tr> pattern
 	doc.Find("tr").Each(func(i int, row *goquery.Selection) {
 		if value != "" {
 			return
@@ -574,7 +519,6 @@ func extractTableLinkValue(doc *goquery.Document, headerText string) string {
 		}
 	})
 
-	// If not found, try the MGStage pattern where <th> and <td> are siblings
 	if value == "" {
 		doc.Find(".detail_data th").Each(func(i int, sel *goquery.Selection) {
 			if value != "" {
@@ -582,7 +526,6 @@ func extractTableLinkValue(doc *goquery.Document, headerText string) string {
 			}
 
 			if strings.Contains(sel.Text(), headerText) {
-				// Get the next sibling which should be the <td>
 				next := sel.Next()
 				if next.Is("td") {
 					link := next.Find("a").First()
@@ -595,12 +538,10 @@ func extractTableLinkValue(doc *goquery.Document, headerText string) string {
 	return value
 }
 
-// extractGenres extracts genre tags from the page
 func extractGenres(doc *goquery.Document) []string {
 	genres := make([]string, 0)
 	seen := make(map[string]bool)
 
-	// Extract from standard <tr> pattern
 	doc.Find("tr").Each(func(i int, row *goquery.Selection) {
 		th := row.Find("th").First()
 		if strings.Contains(th.Text(), "ジャンル：") {
@@ -614,7 +555,6 @@ func extractGenres(doc *goquery.Document) []string {
 		}
 	})
 
-	// Also try MGStage pattern where <th> and <td> are siblings
 	doc.Find(".detail_data th").Each(func(i int, sel *goquery.Selection) {
 		if strings.Contains(sel.Text(), "ジャンル：") {
 			next := sel.Next()
@@ -626,7 +566,6 @@ func extractGenres(doc *goquery.Document) []string {
 						genres = append(genres, genre)
 					}
 				})
-				// Also extract text content if no links (genres might be plain text)
 				if len(genres) == 0 {
 					text := scraperutil.CleanString(next.Text())
 					if text != "" && !seen[text] {
@@ -641,12 +580,10 @@ func extractGenres(doc *goquery.Document) []string {
 	return genres
 }
 
-// extractActresses extracts actress information from the page
 func extractActresses(doc *goquery.Document) []models.ActressInfo {
 	actresses := make([]models.ActressInfo, 0)
 	seen := make(map[string]bool)
 
-	// Extract from standard <tr> pattern
 	doc.Find("tr").Each(func(i int, row *goquery.Selection) {
 		th := row.Find("th").First()
 		if strings.Contains(th.Text(), "出演：") {
@@ -661,7 +598,6 @@ func extractActresses(doc *goquery.Document) []models.ActressInfo {
 		}
 	})
 
-	// Also try MGStage pattern where <th> and <td> are siblings
 	doc.Find(".detail_data th").Each(func(i int, sel *goquery.Selection) {
 		if strings.Contains(sel.Text(), "出演：") {
 			next := sel.Next()
@@ -681,16 +617,13 @@ func extractActresses(doc *goquery.Document) []models.ActressInfo {
 	return actresses
 }
 
-// createActressInfo creates an ActressInfo from a name string
 func createActressInfo(name string) models.ActressInfo {
-	// Check if name is Japanese
 	isJapanese := regexp.MustCompile(`\p{Han}|\p{Hiragana}|\p{Katakana}`).MatchString(name)
 
 	actress := models.ActressInfo{}
 	if isJapanese {
 		actress.JapaneseName = name
 	} else {
-		// Try to split Western names
 		parts := strings.Fields(name)
 		if len(parts) >= 2 {
 			actress.LastName = parts[0]
@@ -703,10 +636,7 @@ func createActressInfo(name string) models.ActressInfo {
 	return actress
 }
 
-// extractRating extracts rating from the page
 func extractRating(doc *goquery.Document) *models.Rating {
-	// MGStage uses star ratings displayed as CSS classes
-	// Look for elements with star_ class
 	var rating float64
 
 	doc.Find(".star_, [class*='star']").EachWithBreak(func(i int, sel *goquery.Selection) bool {
@@ -742,11 +672,9 @@ func extractRating(doc *goquery.Document) *models.Rating {
 	return nil
 }
 
-// extractCoverURL extracts the cover image URL
 func extractCoverURL(doc *goquery.Document) string {
 	var coverURL string
 
-	// Look for enlarge link
 	doc.Find("a.link_magnify, a.enlarge, a[href*='jacket']").Each(func(i int, sel *goquery.Selection) {
 		if coverURL != "" {
 			return
@@ -758,7 +686,6 @@ func extractCoverURL(doc *goquery.Document) string {
 		}
 	})
 
-	// Also check for main image
 	if coverURL == "" {
 		doc.Find("img[src*='jacket'], img[src*='cover']").Each(func(i int, sel *goquery.Selection) {
 			if coverURL != "" {
@@ -767,7 +694,6 @@ func extractCoverURL(doc *goquery.Document) string {
 
 			src, exists := sel.Attr("src")
 			if exists {
-				// Try to get larger version
 				src = strings.Replace(src, "ps.", "pl.", 1)
 				coverURL = src
 			}
@@ -781,11 +707,9 @@ func extractCoverURL(doc *goquery.Document) string {
 	return coverURL
 }
 
-// extractScreenshots extracts screenshot URLs from the page
 func extractScreenshots(doc *goquery.Document) []string {
 	screenshots := make([]string, 0)
 
-	// Look for sample image links
 	doc.Find("a.sample_image, a[href*='sample'], a[href*='screenshot']").Each(func(i int, sel *goquery.Selection) {
 		href, exists := sel.Attr("href")
 		if !exists {
@@ -800,10 +724,7 @@ func extractScreenshots(doc *goquery.Document) []string {
 	return screenshots
 }
 
-// extractTrailerURL extracts the trailer video URL
-// MGStage uses a two-step process: iframe -> .ism manifest -> .mp4 conversion
 func extractTrailerURL(doc *goquery.Document, client *resty.Client) string {
-	// Step 1: Find iframe or trailer link
 	var trailerID string
 
 	doc.Find("iframe, a[href*='sample'], a[href*='trailer']").Each(func(i int, sel *goquery.Selection) {
@@ -811,10 +732,8 @@ func extractTrailerURL(doc *goquery.Document, client *resty.Client) string {
 			return
 		}
 
-		// Check src for iframe
 		src, exists := sel.Attr("src")
 		if !exists {
-			// Check href for links
 			src, exists = sel.Attr("href")
 		}
 
@@ -822,7 +741,6 @@ func extractTrailerURL(doc *goquery.Document, client *resty.Client) string {
 			return
 		}
 
-		// Look for video ID patterns
 		re := regexp.MustCompile(`(?:video|sample)[=/]([a-zA-Z0-9_-]+)`)
 		matches := re.FindStringSubmatch(src)
 		if len(matches) > 1 {
@@ -834,10 +752,6 @@ func extractTrailerURL(doc *goquery.Document, client *resty.Client) string {
 		return ""
 	}
 
-	// Step 2: Try to construct .ism/.mp4 URL
-	// MGStage typically uses: /sample/{id}/{id}.ism or similar patterns
-	// For now, return empty as trailer extraction requires site-specific knowledge
-	// that may change. Users can add trailers manually or use other scrapers.
 	return ""
 }
 
@@ -846,8 +760,6 @@ func extractDescription(doc *goquery.Document) string {
 		return ""
 	}
 
-	// MGStage markup changes frequently; try multiple selectors in order.
-	// Current SIRO pages commonly render synopsis in #introduction dd.
 	selectors := []string{
 		"p.txt.introduction",
 		"#introduction .txt.introduction",
@@ -861,7 +773,6 @@ func extractDescription(doc *goquery.Document) string {
 		}
 	}
 
-	// Fallback to meta description fields.
 	for _, selector := range []string{"meta[property='og:description']", "meta[name='Description']"} {
 		content, exists := doc.Find(selector).First().Attr("content")
 		if !exists {
@@ -876,32 +787,24 @@ func extractDescription(doc *goquery.Document) string {
 	return ""
 }
 
-// cleanTitle extracts the clean title from MGStage page title
-// MGStage format: 「Movie Title」：エロ動画・アダルトビデオ -MGS動画＜プレステージ グループ＞
 func cleanTitle(title string) string {
-	// Try to extract content within Japanese brackets 「」
 	re := regexp.MustCompile(`「([^」]+)」`)
 	matches := re.FindStringSubmatch(title)
 	if len(matches) > 1 {
 		return scraperutil.CleanString(matches[1])
 	}
 
-	// Fallback: Remove site suffix patterns
-	// Split on Japanese colon (：) which separates title from site suffix
 	if idx := strings.Index(title, "："); idx > 0 {
 		title = title[:idx]
 	}
 
-	// Also try regular colon
 	if idx := strings.Index(title, ":"); idx > 0 {
 		title = title[:idx]
 	}
 
-	// Remove pipe separators
 	title = strings.Split(title, "|")[0]
 	title = strings.Split(title, "｜")[0]
 
-	// Remove common prefixes/suffixes
 	title = strings.TrimSuffix(title, " - MGStage")
 	title = strings.TrimSuffix(title, "- MGStage")
 
@@ -947,8 +850,6 @@ func mgstageIDsMatch(requestedID, parsedID string) bool {
 	if requested == parsed {
 		return true
 	}
-	// Handle MGStage prefixed IDs: "gana2850" should match "200gana2850"
-	// by stripping common numeric prefixes from the parsed ID.
 	if strings.HasSuffix(parsed, requested) {
 		prefix := parsed[:len(parsed)-len(requested)]
 		if mgstageDigitsOnlyRe.MatchString(prefix) {

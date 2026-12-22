@@ -16,15 +16,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// preRevertSweepTimeout bounds the CLI's pre-revert replacement sweep
-// (codex P2 review): without a cap, PreRunE's all-roots sweep ran under
-// context.Background(), so one hung network filesystem blocked the revert
-// forever. Package-level (not const) so tests can shrink it.
 var preRevertSweepTimeout = 30 * time.Second
 
-// Pre-revert sweep seams: production wires the real history-package sweeps;
-// tests substitute capture/blocking doubles to observe scoping and force the
-// deadline/fallback legs deterministically.
 var (
 	preRevertScopedSweep = historypkg.SweepRootsOnStartupWithContext
 	preRevertFullSweep   = historypkg.SweepOnStartupWithContext
@@ -33,27 +26,8 @@ var (
 	}
 )
 
-// runPreRevertReplacementSweep heals leftover crash-window replacement backups
-// before the revert reads destination state. The target batch's operations
-// are resolved FIRST and only their unique root set (media columns +
-// generated-files ledger — historypkg.OperationSweepRoots) is swept; an
-// op-resolution failure falls back to all journaled roots (the previous
-// behavior).
-//
-// The deadline is enforced OUTSIDE the sweep call (wave-8 codex P2
-// follow-up): the timeout travelling INTO SweepDirs is only observed between
-// directory scans — a stalled network filesystem blocks forever INSIDE
-// afero.ReadDir where no context check can reach it, so the caller selects on
-// sweepCtx.Done() and stops waiting at the deadline. A sweep that outlives
-// the budget is abandoned mid-flight: its goroutine stays parked on the
-// wedged ReadDir until the filesystem answers forever — an accepted, bounded
-// leak tradeoff (one goroutine per stuck revert) so the revert itself never
-// wedges. The overrun is logged via the existing logger seam and the revert
-// proceeds either way.
 func runPreRevertReplacementSweep(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, batchID string) {
 	sweepCtx, cancel := context.WithTimeout(ctx, preRevertSweepTimeout)
-	// Buffered so an abandoned sweep (deadline leg below) never parks on the
-	// send after the caller has moved on.
 	done := make(chan struct{}, 1)
 	go func() {
 		defer func() { done <- struct{}{} }()
@@ -67,12 +41,9 @@ func runPreRevertReplacementSweep(ctx context.Context, repo database.BatchFileOp
 	}()
 	select {
 	case <-done:
-		// Happy path: the sweep answered inside its budget.
 	case <-sweepCtx.Done():
 		logging.Warnf("pre-revert sweep for batch %s: sweep exceeded %s budget; continuing with revert", batchID, preRevertSweepTimeout)
 	}
-	// Called on EVERY path: the happy path releases the timer immediately; on
-	// the deadline leg the context is already spent and cancel is a no-op.
 	cancel()
 }
 
@@ -95,7 +66,6 @@ func NewRevertCommand() *cobra.Command {
 func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) error {
 	batchID := args[0]
 
-	// Parse --scrape-ids flag if present
 	scrapeIDsStr, _ := cmd.Flags().GetString("scrape-ids")
 	var scrapeIDs []string
 	if scrapeIDsStr != "" {
@@ -108,30 +78,22 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 	}
 
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
-		// Create repositories
 		jobRepo := database.NewJobRepository(db)
 		batchFileOpRepo := database.NewBatchFileOperationRepository(db)
 
 		ctx := commandutil.CommandContext(cmd.Context())
 
-		// Validate job exists
 		job, err := jobRepo.FindByID(ctx, batchID)
 		if err != nil {
 			return fmt.Errorf("batch job not found: %s", batchID)
 		}
 
-		// Validate job status is "organized" — T-04-05: prevents reverting non-organized jobs
 		if job.Status != models.JobStatusOrganized {
 			return fmt.Errorf("job is not in organized status (current: %s). Only organized jobs can be reverted", job.Status)
 		}
 
-		// codex P2 (R18 CLI): sweep for any leftover replacement backups from an
-		// interrupted CLI apply before revert — but BOUNDED: scoped to the target
-		// batch's roots and time-capped, so a hung network root can never block
-		// the revert forever (a deadline logs and the revert proceeds).
 		runPreRevertReplacementSweep(ctx, batchFileOpRepo, batchID)
 
-		// Create Reverter
 		reverter := historypkg.NewReverter(afero.NewOsFs(), batchFileOpRepo)
 
 		var totalSucceeded, totalFailed, totalSkipped int
@@ -139,7 +101,6 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 		var scrapeErrs []error
 
 		if len(scrapeIDs) > 0 {
-			// Revert individual movies by scrape IDs (D-05, HIST-09)
 			for _, movieID := range scrapeIDs {
 				result, err := reverter.RevertScrape(ctx, batchID, movieID)
 				if err != nil {
@@ -169,7 +130,6 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 				}
 			}
 		} else {
-			// Batch revert (D-04, HIST-08)
 			result, err := reverter.RevertBatch(ctx, batchID)
 			if err != nil {
 				if errors.Is(err, historypkg.ErrBatchAlreadyReverted) {
@@ -195,7 +155,6 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 			}
 		}
 
-		// Print summary
 		if totalFailed == 0 && totalSkipped == 0 {
 			fmt.Printf("✅ Reverted batch %s: %d file(s) reverted successfully\n", batchID, totalSucceeded)
 		} else if totalFailed == 0 {

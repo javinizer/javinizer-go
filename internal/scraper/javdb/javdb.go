@@ -36,14 +36,12 @@ var (
 	remasterCompactSplitRegex = regexp.MustCompile(`^(\d*)(T28|[A-Z]+)(\d+)$`)
 )
 
-// scraper implements the JavDB scraper.
 type scraper struct {
 	scraperutil.BaseScraper
 	flaresolverr *httpclient.FlareSolverr
 	cookies      scraperutil.CookieStore
 }
 
-// newScraper creates a new JavDB scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithFlareSolverr(),
@@ -71,7 +69,6 @@ func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig,
 	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "jdbstatic.com", "javdb.com")
 }
 
-// Close cleans up resources held by the scraper (HTTP client, FlareSolverr).
 func (s *scraper) Close() error {
 	if s.flaresolverr != nil {
 		return s.flaresolverr.Close()
@@ -79,7 +76,6 @@ func (s *scraper) Close() error {
 	return nil
 }
 
-// CanHandleURL returns true if this scraper can handle the given URL
 func (s *scraper) CanHandleURL(rawURL string) bool {
 	baseURL := s.BaseURL
 	if baseURL == "" {
@@ -91,7 +87,6 @@ func (s *scraper) CanHandleURL(rawURL string) bool {
 	return scraperutil.URLMatchesHost(rawURL, baseURL)
 }
 
-// ExtractIDFromURL extracts the movie ID from a JavDB URL
 func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 	u, err := url.Parse(urlStr)
 	if err != nil {
@@ -105,8 +100,6 @@ func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 	return "", fmt.Errorf("failed to extract ID from JavDB URL")
 }
 
-// ScrapeURL directly scrapes metadata from a JavDB URL.
-// This provides more accurate results than ID-based search when the exact URL is known.
 func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.ScraperResult, error) {
 	if !s.CanHandleURL(urlStr) {
 		return nil, models.NewScraperNotFoundError("JavDB", "URL not handled by JavDB scraper")
@@ -116,35 +109,28 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 		return nil, fmt.Errorf("JavDB scraper is disabled")
 	}
 
-	// Extract video ID from URL for fallback
 	videoID, err := s.ExtractIDFromURL(urlStr)
 	if err != nil {
 		logging.Debugf("JavDB ScrapeURL: Failed to extract ID from URL: %v", err)
 		videoID = ""
 	}
 
-	// Fetch the page using existing method (handles FlareSolverr, rate limiting, Cloudflare)
 	html, err := s.fetchPageCtx(ctx, urlStr)
 	if err != nil {
-		// Check if it's a scraper error and return as-is
 		if scraperErr, ok := models.AsScraperError(err); ok {
 			return nil, scraperErr
 		}
 		return nil, fmt.Errorf("failed to fetch JavDB page: %w", err)
 	}
 
-	// Parse HTML into document
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse JavDB HTML: %w", err)
 	}
 
-	// Use existing parseDetailPage method
 	result := s.parseDetailPage(doc, urlStr, videoID)
 
-	// Verify we got meaningful metadata
 	if !hasDetailMetadata(result, videoID) {
-		// Retry once with direct HTTP request
 		logging.Warnf("JavDB ScrapeURL: Parsed sparse detail response, retrying via direct request")
 		retryHTML, err := s.fetchPageDirectCtx(ctx, urlStr)
 		if err != nil {
@@ -165,16 +151,13 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	_ = ctx // pure URL formatter — no I/O to cancel, ctx accepted for interface compliance
+	_ = ctx
 	if strings.TrimSpace(id) == "" {
 		return "", fmt.Errorf("movie ID cannot be empty")
 	}
 	return fmt.Sprintf(s.BaseURL+searchPath, url.QueryEscape(strings.TrimSpace(id))), nil
 }
 
-// isJavDBVideoCode checks if an ID looks like a JavDB video code
-// JavDB video codes are alphanumeric (case-insensitive) and typically 4-10 characters
-// Examples: AbJEe, 5aB3d, etc.
 func isJavDBVideoCode(id string) bool {
 	if len(id) < 3 || len(id) > 12 {
 		return false
@@ -187,19 +170,12 @@ func isJavDBVideoCode(id string) bool {
 	return true
 }
 
-// Search looks up a movie by ID and scrapes metadata.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("JavDB scraper is disabled")
 	}
 
-	// If ID looks like a JavDB video code (alphanumeric, short), try direct URL first
-	// JavDB URLs are /v/{code} where code is typically 4-6 alphanumeric characters
 	cleanID := strings.TrimSpace(id)
-	// Every marker-shaped bare input uses the same guarded search boundary,
-	// including forms whose folded key cannot pin a series/number split.
-	// A guessed detail page's fallback ID is not evidence of its identity.
-	// Explicit video URLs remain available through ScrapeURL.
 	if isJavDBVideoCode(cleanID) && remasterMarkerSuffix(cleanID) == "" {
 		directURL := fmt.Sprintf("%s/v/%s", s.BaseURL, cleanID)
 		logging.Debugf("JavDB: ID '%s' looks like video code, trying direct URL: %s", cleanID, directURL)
@@ -236,13 +212,8 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("failed to parse detail page HTML: %w", err)
 	}
 
-	// Missing published IDs inherit the verified selected card identity,
-	// including raw AI queries whose catalog and display numbers differ.
 	result := s.parseDetailPage(doc, detailURL, selectedID)
 
-	// An explicitly conflicting primary identity cannot be repaired by a
-	// sparse retry whose missing ID would inherit the selected card.
-	// Identity-less primary pages already carry selectedID as their fallback.
 	if !detailIdentityMatchesQuery(result, selectedID) {
 		return nil, models.NewScraperNotFoundError("JavDB", fmt.Sprintf("JavDB page for %s publishes a different release", id))
 	}
@@ -250,8 +221,6 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return result, nil
 	}
 
-	// FlareSolverr occasionally returns non-detail pages for JavDB detail URLs.
-	// Retry once with direct HTTP using any cookies already set on the client.
 	logging.Warnf("JavDB: Parsed sparse detail response for %s, retrying via direct request", detailURL)
 	retryHTML, err := s.fetchPageDirectCtx(ctx, detailURL)
 	if err != nil {
@@ -266,15 +235,11 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("JavDB returned non-detail content for %s", detailURL)
 	}
 	if !detailIdentityMatchesQuery(retryResult, selectedID) {
-		// The retried page publishes another release's identity too: the
-		// same post-fetch guard as the primary parse above.
 		return nil, models.NewScraperNotFoundError("JavDB", fmt.Sprintf("JavDB page for %s publishes a different release", id))
 	}
 	return retryResult, nil
 }
 
-// findDetailSelectionCtx carries the selected display identity through to the
-// detail guard: a unique AI bridge must not accept a redirected neighbor.
 func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string, string, error) {
 	searchURL, err := s.GetURL(ctx, id)
 	if err != nil {
@@ -292,11 +257,7 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 	}
 
 	targetID := normalizeIDForCompare(id)
-	// Marker-suffixed queries require matching the remaster itself rather than
-	// falling back to a base release or lone search card.
 	markerQuery := remasterMarkerSuffix(id) != ""
-	// Fold H/HD (keeping AI distinct) and pin series/number boundaries before
-	// stripping punctuation; raw AI CIDs omit the number only for a unique display candidate.
 	var foldedTargetKey remasterFoldKey
 	if markerQuery {
 		foldedTargetKey = foldRemasterMarkerKey(id)
@@ -329,18 +290,12 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 				match = idMatchRank(c, targetID)
 			}
 			if markerQuery && match == idMatchVariant {
-				// The trailing H/HD/AI is a remaster marker, not a variant
-				// suffix: the base release must not stand in for the remaster.
 				match = idMatchNone
 			}
 			if markerQuery && match != idMatchNone && ((foldedTargetKey.rawCID && foldedTargetKey.marker == "AI") || foldedTargetKey.compactDisplaySeries != "") {
 				candidateKey := foldRemasterMarkerKey(c)
 				literalCompact := candidateKey.compactDisplaySeries != "" && candidateKey.compact == foldedTargetKey.compact
 				if !candidateKey.rawCID || (foldedTargetKey.compactDisplaySeries != "" && !literalCompact) {
-					// Neither AI slot/display number equality nor stripping an
-					// ambiguous compact catalog prefix proves a display identity.
-					// Require one interpretation; only a literal compact raw card,
-					// not another stripped catalog/channel prefix, stays exact.
 					match = idMatchNormalized
 					key := candidateKey.series + ":" + remasterid.TrimNumberZeros(candidateKey.number) + ":" + candidateKey.catalogSuffix + ":" + scraperutil.ResolveURL(s.BaseURL, href)
 					bridgedCandidates[key] = true
@@ -364,7 +319,6 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 		return foundURL, selectedID, nil
 	}
 
-	// Fallback: if only one detail link exists, use it.
 	type fallbackDetailLink struct {
 		url string
 		uid string
@@ -379,9 +333,6 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 			})
 		}
 	})
-	// Marker queries skip the fallback too: a lone listed item cannot be
-	// assumed to be the requested remaster (DV-818 must not stand in for
-	// DV-818AI).
 	if len(detailLinks) == 1 && !markerQuery && (detailLinks[0].uid == "" || !scraperutil.MovieIDsConflict(detailLinks[0].uid, id)) {
 		return detailLinks[0].url, id, nil
 	}
@@ -389,8 +340,6 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 	return "", "", models.NewScraperNotFoundError("JavDB", fmt.Sprintf("movie %s not found on JavDB", id))
 }
 
-// validateFetchURL restricts outbound fetches to javdb.com subdomains or the
-// configured BaseURL host, rejecting other hosts and non-http(s) schemes.
 func (s *scraper) validateFetchURL(targetURL string) error {
 	parsed, err := url.Parse(targetURL)
 	if err != nil {
@@ -403,7 +352,6 @@ func (s *scraper) validateFetchURL(targetURL string) error {
 	if host == "" {
 		return models.NewScraperStatusError("JavDB", 0, "empty hostname")
 	}
-	// Allow JavDB-owned hosts and the operator-configured base URL host.
 	if host == "javdb.com" || strings.HasSuffix(host, ".javdb.com") {
 		return nil
 	}
@@ -412,8 +360,6 @@ func (s *scraper) validateFetchURL(targetURL string) error {
 			return nil
 		}
 	}
-	// Arbitrary page-link host: reject private/loopback/link-local IPs and
-	// non-allowed hosts.
 	if err := ssrf.CheckURL(targetURL); err != nil {
 		return models.NewScraperStatusError("JavDB", 0, err.Error())
 	}
@@ -469,10 +415,6 @@ func countryRestrictionError() error {
 	}
 }
 
-// isCountryRestrictionPage recognizes JavDB's explicit copyright-region notice,
-// including HTML formatting/whitespace changes. Script and style text is not a
-// displayed restriction. Do not confuse this non-retryable denial with a
-// solvable anti-bot challenge or a missing movie.
 func isCountryRestrictionPage(page string) bool {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(page))
 	if err != nil {
@@ -504,9 +446,6 @@ func hasDetailMetadata(result *models.ScraperResult, fallbackID string) bool {
 	return strings.TrimSpace(result.Title) != "" && !idsMatch(result.Title, fallbackID)
 }
 
-// detailIdentityMatchesQuery rejects detail pages whose published ID diverges
-// from the query (using folded remaster matching for marker queries).
-// Results without a published ID pass because they inherit the selected ID.
 func detailIdentityMatchesQuery(result *models.ScraperResult, query string) bool {
 	if result == nil || strings.TrimSpace(result.ID) == "" {
 		return true
@@ -518,34 +457,25 @@ func detailIdentityMatchesQuery(result *models.ScraperResult, query string) bool
 	return rank == idMatchExact || rank == idMatchNormalized
 }
 
-// ParseHTML parses a JavDB detail page from a goquery.Document.
-// This is the documented parsing seam for testing; it delegates to the
-// internal parseDetailPage method.
 func (s *scraper) ParseHTML(doc *goquery.Document, sourceURL string) (*models.ScraperResult, error) {
 	return s.parseDetailPage(doc, sourceURL, ""), nil
 }
 
-// labelRoute is a single entry in the labelRouter: it matches a normalized DOM label
-// to a setter closure that populates the appropriate field on the result.
 type labelRoute struct {
-	keys   []string // label substrings to match against
+	keys   []string
 	handle func(label string, valueNode *goquery.Selection, valueText string)
 }
 
-// labelRouter maps normalized DOM labels to field-setter closures.
-// The DOM loop in parseDetailPage becomes: normalize label → lookup in router → call setter.
 type labelRouter struct {
 	routes  []labelRoute
 	result  *models.ScraperResult
 	castCtx *castRouterContext
 }
 
-// castRouterContext tracks actress-parsing state across DOM block iterations.
 type castRouterContext struct {
 	hasFemaleActressRow bool
 }
 
-// newLabelRouter builds a router with all field handlers bound to the given result.
 func newLabelRouter(result *models.ScraperResult) *labelRouter {
 	castCtx := &castRouterContext{}
 	r := &labelRouter{result: result, castCtx: castCtx}
@@ -587,8 +517,6 @@ func newLabelRouter(result *models.ScraperResult) *labelRouter {
 	return r
 }
 
-// dispatch looks up the normalized label in the route table. If a route matches,
-// it calls the setter. Returns true if a route handled the label.
 func (lr *labelRouter) dispatch(label string, valueNode *goquery.Selection, valueText string) bool {
 	for _, route := range lr.routes {
 		if labelContains(label, route.keys...) {
@@ -599,7 +527,6 @@ func (lr *labelRouter) dispatch(label string, valueNode *goquery.Selection, valu
 	return false
 }
 
-// dispatchCast handles actress/cast label classification when no standard route matches.
 func (lr *labelRouter) dispatchCast(label string, valueNode *goquery.Selection) {
 	switch classifyCastLabel(label) {
 	case castLabelFemale:
@@ -608,8 +535,6 @@ func (lr *labelRouter) dispatchCast(label string, valueNode *goquery.Selection) 
 			lr.castCtx.hasFemaleActressRow = true
 		}
 	case castLabelGeneric:
-		// Generic cast rows may include male actors. Use only as fallback
-		// when no female-specific row was found.
 		if lr.castCtx.hasFemaleActressRow || len(lr.result.Actresses) > 0 {
 			return
 		}
@@ -617,11 +542,9 @@ func (lr *labelRouter) dispatchCast(label string, valueNode *goquery.Selection) 
 			lr.result.Actresses = actresses
 		}
 	case castLabelMale:
-		// Explicit male actor rows should not be merged into actresses.
 	}
 }
 
-// parseDetailPage extracts best-effort metadata; callers decide whether it is sufficient.
 func (s *scraper) parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *models.ScraperResult {
 	result := &models.ScraperResult{
 		Source:    s.Name(),
@@ -978,7 +901,7 @@ func extractActresses(sel *goquery.Selection) []models.ActressInfo {
 	type actressCandidate struct {
 		name           string
 		actorID        string
-		genderHint     string // "female", "male", or ""
+		genderHint     string
 		maleHeuristic  bool
 		explicitFemale bool
 		thumbURL       string
@@ -1003,10 +926,6 @@ func extractActresses(sel *goquery.Selection) []models.ActressInfo {
 		})
 	})
 
-	// javdb.com marks every female performer (actor-female, ♀, data-gender) and
-	// leaves male co-stars entirely unmarked. When a panel advertises female
-	// markers, an unmarked row is therefore male. Panels with no gender
-	// information at all keep unmarked rows so mirrors never lose actresses.
 	panelAdvertisesFemale := false
 	for _, c := range candidates {
 		if c.explicitFemale {
@@ -1031,19 +950,13 @@ func extractActresses(sel *goquery.Selection) []models.ActressInfo {
 		}
 		seen[c.name] = true
 		actresses = append(actresses, models.ActressInfo{
-			// JavDB doesn't expose real DMM actress IDs.
-			// Keep unknown as zero and let downstream matching use names.
 			DMMID:        0,
 			JapaneseName: c.name,
 			ThumbURL:     c.thumbURL,
 		})
 	}
 
-	// Fallback to plain text parsing when the panel exposes no links at all.
-	// Once link candidates existed they were already gender-filtered, so using
-	// the unfiltered text list would re-introduce rows that were dropped as male.
 	if len(actresses) == 0 && len(candidates) == 0 {
-		// extractStringList already returns first occurrences in source order.
 		for _, n := range extractStringList(sel) {
 			actresses = append(actresses, models.ActressInfo{
 				DMMID:        0,
@@ -1058,7 +971,6 @@ func extractActresses(sel *goquery.Selection) []models.ActressInfo {
 	return actresses
 }
 
-// javdbActorIDFromLink extracts the actor ID from /actors/<ID>, or "".
 func javdbActorIDFromLink(a *goquery.Selection) string {
 	href, ok := a.Attr("href")
 	if !ok {
@@ -1081,7 +993,6 @@ func javdbActorIDFromLink(a *goquery.Selection) string {
 	return strings.Trim(strings.TrimPrefix(path, prefix), "/")
 }
 
-// javdbActorAvatarURL builds the avatar URL for actorID, or "" if too short.
 func javdbActorAvatarURL(actorID string) string {
 	if len(actorID) < 2 {
 		return ""
@@ -1090,9 +1001,6 @@ func javdbActorAvatarURL(actorID string) string {
 	return fmt.Sprintf("https://c0.jdbstatic.com/avatars/%s/%s.jpg", prefix, actorID)
 }
 
-// javdbActorThumbURL resolves an actress thumbnail. Mirrors often render the
-// avatar directly inside the actor link, so prefer that image when present and
-// fall back to the avatar path derived from the actor ID.
 func javdbActorThumbURL(a *goquery.Selection, actorID string) string {
 	if a != nil && a.Length() > 0 {
 		if img := a.Find("img").First(); img.Length() > 0 {
@@ -1106,8 +1014,6 @@ func javdbActorThumbURL(a *goquery.Selection, actorID string) string {
 	return javdbActorAvatarURL(actorID)
 }
 
-// javdbAbsoluteImageURL normalizes mirrored image attributes into an absolute
-// https URL, rejecting lazy-load placeholders and inline data URIs.
 func javdbAbsoluteImageURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -1147,9 +1053,6 @@ func isLikelyMaleActorLink(sel *goquery.Selection) bool {
 		}
 	}
 
-	// Only the anchor's own text and the text directly touching it count as
-	// gender evidence. Scanning the enclosing panel would label every row male
-	// as soon as one co-star carries a ♂ marker and the ♀ marker is absent.
 	if hasMaleToken(scraperutil.CleanString(sel.Text())) {
 		return true
 	}
@@ -1162,9 +1065,6 @@ func isLikelyMaleActorLink(sel *goquery.Selection) bool {
 	return false
 }
 
-// hasExplicitFemaleMarker reports a female gender signal on the anchor itself:
-// javdb.com renders actresses as <a class="actor-female"> while male co-stars
-// carry no class at all.
 func hasExplicitFemaleMarker(sel *goquery.Selection) bool {
 	if sel == nil || sel.Length() == 0 {
 		return false
@@ -1181,7 +1081,6 @@ func hasExplicitFemaleMarker(sel *goquery.Selection) bool {
 	return false
 }
 
-// hasMaleToken reports male gender words in a single string.
 func hasMaleToken(text string) bool {
 	if text == "" {
 		return false
@@ -1194,8 +1093,6 @@ func hasMaleToken(text string) bool {
 		strings.Contains(lowered, "男演員")
 }
 
-// adjacentTextHasMaleToken inspects the text siblings touching the anchor,
-// stopping at the next element so neighbouring rows cannot leak markers.
 func adjacentTextHasMaleToken(sel *goquery.Selection, forward bool) bool {
 	if sel == nil || len(sel.Nodes) == 0 {
 		return false
@@ -1218,10 +1115,6 @@ func adjacentTextHasMaleToken(sel *goquery.Selection, forward bool) bool {
 	return hasMaleToken(b.String())
 }
 
-// genderHintForAnchor resolves the gender symbol that belongs to this anchor.
-// A marker is attributed to its nearest anchor: markers already claimed by a
-// neighbouring row are skipped so that layouts printing the symbol before the
-// name and layouts printing it after the name both resolve correctly.
 func genderHintForAnchor(sel *goquery.Selection, used map[*html.Node]bool) string {
 	if sel == nil || len(sel.Nodes) == 0 {
 		return ""

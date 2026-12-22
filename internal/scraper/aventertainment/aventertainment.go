@@ -36,7 +36,6 @@ var (
 	dateRegex        = regexp.MustCompile(`(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2}|\d{4}/\d{2}/\d{2})`)
 )
 
-// scraper implements the Aventertainment scraper.
 type scraper struct {
 	scraperutil.BaseScraper
 	language    string
@@ -118,18 +117,14 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 		return "", false
 	}
 
-	// OnePondo style IDs (example: 1pon_020326_001)
 	if m := onePondoRegex.FindStringSubmatch(norm); len(m) == 3 {
 		return "1pon_" + m[1] + "_" + m[2], true
 	}
 
-	// Caribbeancom style IDs (example: carib_020326_001)
 	if m := caribRegex.FindStringSubmatch(norm); len(m) == 3 {
 		return "carib_" + m[1] + "_" + m[2], true
 	}
 
-	// Flexible 1Pondo/Caribbean style date IDs embedded in filenames
-	// (examples: 050419_844-1pon-1080p, 021226_001-carib-720p).
 	if idx := onePondoDateIDRe.FindStringSubmatchIndex(norm); len(idx) == 6 {
 		datePart := norm[idx[2]:idx[3]]
 		seqPart := norm[idx[4]:idx[5]]
@@ -147,7 +142,6 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 	return "", false
 }
 
-// GetURL resolves a detail page URL from movie ID.
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -200,7 +194,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		return "", models.NewScraperNotFoundError("AVEntertainment", fmt.Sprintf("movie %s not found on AVEntertainment", id))
 	}
 
-	// Compare in extractID's spelling so 1pon_020326_001 meets 1PON-020326-001.
 	want := extractID(id)
 	if want == "" {
 		want = id
@@ -246,7 +239,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	return "", models.NewScraperNotFoundError("AVEntertainment", fmt.Sprintf("movie %s not found on AVEntertainment", id))
 }
 
-// Search scrapes metadata for an ID.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("AVEntertainment scraper is disabled")
@@ -273,16 +265,11 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	return parseDetailPage(doc, html, detailURL, id, s.language, s.scrapeBonus), nil
 }
 
-// ParseHTML parses an AV Entertainment detail page from a goquery.Document and the
-// original raw HTML string. This is the documented parsing seam for testing.
+// ParseHTML parses an AV Entertainment detail page from a goquery.Document and the original raw HTML string.
 func ParseHTML(doc *goquery.Document, html, sourceURL, language string, scrapeBonus bool) *models.ScraperResult {
 	return parseDetailPage(doc, html, sourceURL, "", language, scrapeBonus)
 }
 
-// ParseHTML implements the models.HTMLParser interface. It renders the document
-// back to HTML for the internal parser (which uses both DOM and regex-based
-// extraction) and delegates to the package-level ParseHTML with the scraper's
-// configured language and scrapeBonus settings.
 func (s *scraper) ParseHTML(doc *goquery.Document, sourceURL string) (*models.ScraperResult, error) {
 	html, err := doc.Html()
 	if err != nil {
@@ -367,8 +354,6 @@ func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID, languag
 	}
 
 	result.PosterURL = posterURL
-	// AVEntertainment cover/fanart should use the same original source image
-	// used before poster cropping.
 	result.CoverURL = posterURL
 	result.ScreenshotURL = extractScreenshotURLs(doc, html, sourceURL, scrapeBonus)
 	result.ShouldCropPoster = true
@@ -663,7 +648,6 @@ func extractActresses(scope *goquery.Selection) []models.ActressInfo {
 		if scraperutil.HasJapanese(name) {
 			info.JapaneseName = name
 		} else {
-			// CleanString and the empty-name guard guarantee at least one field.
 			parts := strings.Fields(name)
 			info.FirstName = parts[0]
 			info.LastName = strings.Join(parts[1:], " ")
@@ -750,7 +734,6 @@ func extractScreenshotURLs(doc *goquery.Document, html, base string, scrapeBonus
 			}
 		})
 
-		// Some bonus images are injected in page scripts and not present as DOM nodes.
 		re := regexp.MustCompile(`(?is)(?:href|src|data-src|data-original)=['"]([^'"]+/vodimages/gallery/large/[A-Za-z0-9_-]+/\d{2,4}\.(?:jpg|jpeg|png|webp))['"]`)
 		for _, m := range re.FindAllStringSubmatch(html, -1) {
 			if len(m) > 1 && isAVEBonusScreenshotURL(m[1]) {
@@ -774,8 +757,6 @@ func isAVEBonusScreenshotURL(raw string) bool {
 	}
 
 	path = strings.ToLower(path)
-	// Bonus screenshots are gallery "extra file" images with numbered file names:
-	// /vodimages/gallery/large/<content_id>/<nnn>.webp
 	re := regexp.MustCompile(`(?i)/vodimages/gallery/large/[a-z0-9_-]+/\d{2,4}\.(jpg|jpeg|png|webp)$`)
 	return re.MatchString(path)
 }
@@ -904,7 +885,6 @@ func normalizeResolverInput(input string) string {
 		return ""
 	}
 
-	// Allow passing full paths/filenames; resolver operates on basename without extension.
 	input = strings.ReplaceAll(input, "\\", "/")
 	base := path.Base(input)
 	ext := path.Ext(base)

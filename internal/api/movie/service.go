@@ -11,13 +11,9 @@ import (
 )
 
 // WorkflowFunc returns a workflow instance for handling scrape and compare operations.
-// This function type allows handlers to obtain a workflow without depending on
-// *core.APIDeps directly — callers inject the factory at construction time.
 type WorkflowFunc func() workflow.WorkflowInterface
 
 // MovieDeps holds the dependencies that movie handlers need.
-// Replaces the removed MovieService — handlers take this directly,
-// matching the ActressDeps pattern used in the actress package.
 type MovieDeps struct {
 	MovieRepo            database.MovieRepositoryInterface
 	HistoryRepo          database.HistoryRepositoryInterface
@@ -63,7 +59,6 @@ func WithPosterGenFn(fn func() poster.PosterGenerator) MovieDepsOption {
 	return func(d *MovieDeps) { d.PosterGenFn = fn }
 }
 
-// getWorkflow returns a workflow instance or nil if unavailable.
 func (d MovieDeps) getWorkflow() workflow.WorkflowInterface {
 	if d.WorkflowFn == nil {
 		return nil

@@ -1,5 +1,4 @@
 // Package actresssync exposes explicitly reviewed offline Japanese-name jobs.
-// It is separate from actress CRUD and cannot accept client-authored patches.
 package actresssync
 
 import (
@@ -13,7 +12,6 @@ import (
 
 const routePrefix = "/actress-name-sync"
 
-// syncService deliberately excludes repository, worker, artifact and clock access.
 type syncService interface {
 	Info(context.Context) (actressnamesync.SourceInfo, error)
 	Reload(context.Context) (actressnamesync.SourceInfo, error)
@@ -37,8 +35,7 @@ type handler struct {
 	origins  func() []string
 }
 
-// RegisterRoutes attaches reads to the existing authenticated group and writes
-// to its rate-limited child. It does not replace or relax global authentication.
+// RegisterRoutes attaches reads to the existing authenticated group and writes to its rate-limited child.
 func RegisterRoutes(protected, writeProtected *gin.RouterGroup, rt *core.APIRuntime) {
 	h := &handler{}
 	if rt != nil {

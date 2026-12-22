@@ -14,11 +14,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/translation"
 )
 
-// applyTranslation applies metadata translation using the Translator interface.
-// Returns a warning string and its machine-readable code if translation partially
-// failed, or empty strings on success.
-// This is a standalone function — it does not belong to the Aggregator, which is a
-// pure merge operation. Translation is an orthogonal concern invoked after aggregation.
 func applyTranslation(ctx context.Context, scraped *models.Movie, translator Translator) (string, string, *translation.TranslationOutput) {
 	if scraped == nil || translator == nil {
 		return "", "", nil
@@ -27,8 +22,6 @@ func applyTranslation(ctx context.Context, scraped *models.Movie, translator Tra
 	return warning, code, output
 }
 
-// translationService wraps a pre-constructed translation.Service to avoid
-// creating HTTP clients and providers per invocation (WR-07 fix).
 type translationService struct {
 	service           *translation.Service
 	provider          string
@@ -51,13 +44,6 @@ func newTranslationService(provider string, sourceLanguage string, targetLanguag
 	}
 }
 
-// translateWithContext performs the translation using the provided context.
-// This is the context-accepting variant used by the Translator interface.
-// The configured Metadata.Translation.TimeoutSeconds (populated from
-// METADATA_TRANSLATION_TIMEOUT_SECONDS) bounds the whole translation as a
-// context deadline, mirroring main's ApplyConfiguredTranslation which wrapped
-// TranslateMovie in context.WithTimeout(TimeoutSeconds||60). A value <= 0
-// defaults to 60s; the caller's ctx is always respected as the parent.
 func (ts *translationService) translateWithContext(ctx context.Context, scraped *models.Movie) (string, string, *translation.TranslationOutput) {
 	if scraped == nil {
 		return "", "", nil
@@ -95,13 +81,6 @@ func (ts *translationService) translateWithContext(ctx context.Context, scraped 
 	return warning, string(code), output
 }
 
-// logTranslationWarning is the single per-movie warning emission point for
-// translation failures and degradations, covering both the live-scrape and
-// cache-hit paths (both call applyTranslation). It logs via WithFields with a
-// structured field set; status_code is attached only when the classification
-// came from an HTTP status. Context-canceled operations are suppressed per the
-// translation-warning-display spec, while non-translation errors (e.g.
-// misconfiguration) keep the legacy unstructured Warn for visibility.
 func (ts *translationService) logTranslationWarning(ctx context.Context, scraped *models.Movie, code translation.TranslationWarningCode, err error) {
 	id := scraped.ID
 	if id == "" {
@@ -127,7 +106,6 @@ func (ts *translationService) logTranslationWarning(ctx context.Context, scraped
 	logging.WithFields(fields).Warn("Metadata translation warning")
 }
 
-// newTranslationHTTPClient creates the shared HTTP client for translation providers.
 func newTranslationHTTPClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
@@ -139,8 +117,6 @@ func newTranslationHTTPClient() *http.Client {
 	}
 }
 
-// mergeOrAppendTranslation merges or appends an incoming translation to existing translations.
-// Moved from aggregator package — needed by the standalone applyConfiguredTranslation.
 func mergeOrAppendTranslation(
 	existing []models.MovieTranslation,
 	incoming models.MovieTranslation,
@@ -165,7 +141,6 @@ func mergeOrAppendTranslation(
 	return append(existing, incoming)
 }
 
-// mergeTranslationFields merges incoming translation fields into current translation.
 func mergeTranslationFields(current, incoming models.MovieTranslation) models.MovieTranslation {
 	merged := current
 	merged.Language = incoming.Language

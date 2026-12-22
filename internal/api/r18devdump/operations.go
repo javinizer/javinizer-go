@@ -1,8 +1,5 @@
 package r18devdump
 
-// tryAcquireDumpOp atomically claims the shared dump-operation guard. Every
-// mutating dump operation (download, update, upload, clear) holds it for its
-// whole lifetime, giving 409 symmetry in every direction.
 func (h *dumpHandler) tryAcquireDumpOp() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()

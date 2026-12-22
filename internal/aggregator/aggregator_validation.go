@@ -83,7 +83,6 @@ func validateRequiredFieldsScraped(scraped *models.Movie, requiredFields []strin
 				missingFields = append(missingFields, "Genres")
 			}
 		case "rating", "ratingscore", "rating_score":
-			// RatingScore == 0 is a valid value — accept any.
 		default:
 			continue
 		}

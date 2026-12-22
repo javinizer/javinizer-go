@@ -31,7 +31,6 @@ const (
 	apiURL  = baseURL + "/videos/vod/movies/detail/-/combined=%s/json"
 )
 
-// Package-level compiled regex for performance
 var (
 	r18IDRegex            = regexp.MustCompile(`/(id|combined)=([^/?&]+)`)
 	dmmPrefixRegex        = regexp.MustCompile(`^(\d+)([a-zA-Z].*)$`)
@@ -40,7 +39,6 @@ var (
 	specialCharsRegex     = regexp.MustCompile(`[^a-z0-9_]`)
 )
 
-// scraper implements the R18.dev scraper.
 type scraper struct {
 	scraperutil.BaseScraper
 	mediaClient       *resty.Client
@@ -55,7 +53,6 @@ type scraper struct {
 	requiredFields    []string
 }
 
-// newScraper creates a new R18.dev scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, dumpLookup models.R18DevDumpLookup, downloadProxy ...*models.ProxyConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithHeaders(httpclient.R18DevHeaders()),
@@ -66,7 +63,6 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 
 	language := scraperutil.NormalizeLanguage(settings.Language)
 
-	// Add browser-like headers to help bypass protection
 	client.SetHeader("Accept", "application/json, text/html, */*")
 	if language == "ja" {
 		client.SetHeader("Accept-Language", "ja,en-US;q=0.8,en;q=0.6")
@@ -76,13 +72,12 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	client.SetHeader("Accept-Encoding", "gzip")
 	client.SetHeader("Connection", "keep-alive")
 
-	// Set defaults for rate limiting if not configured
 	maxRetries := settings.RetryCount
 	if maxRetries == 0 && !settings.HasExplicitRetryCount() {
-		maxRetries = 3 // Default to 3 retries
+		maxRetries = 3
 	}
 
-	respectRetryAfter := settings.ShouldRespectRetryAfter(true) // Default: respect Cloudflare Retry-After header on 429 responses
+	respectRetryAfter := settings.ShouldRespectRetryAfter(true)
 
 	var mediaClient *resty.Client
 	if hasDownloadProxy(settings, downloadProxy) {
@@ -129,7 +124,6 @@ func (s *scraper) CanHandleURL(rawURL string) bool {
 	return scraperutil.URLMatchesHost(rawURL, "r18.dev", "r18.com")
 }
 
-// ExtractIDFromURL extracts the movie ID from an R18.dev URL
 func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 	matches := r18IDRegex.FindStringSubmatch(urlStr)
 	if len(matches) > 2 {
@@ -160,10 +154,6 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 		return nil, err
 	}
 
-	// A compact ID supplied in the URL has explicit content-ID provenance.
-	// Search's width heuristic cannot discard that evidence; in particular,
-	// rct100000hd must not accept rct100000h or a neighboring catalog row.
-	// Separator-pinned display URLs retain their existing display semantics.
 	id = remasterid.StripRentalSuffix(id)
 	marker, _ := classifyRemaster(id)
 	rawContentIDURL := marker != "" && remasterid.IsCompactOrChannelCID(id)
@@ -222,7 +212,6 @@ func (s *scraper) doRequestWithRetryCtx(ctx context.Context, url string) (*resty
 			SetHeader("Accept-Encoding", "").
 			Get(url)
 
-		// Handle rate limiting
 		if resp != nil && (resp.StatusCode() == 429 || resp.StatusCode() == 503) {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
@@ -236,11 +225,9 @@ func (s *scraper) doRequestWithRetryCtx(ctx context.Context, url string) (*resty
 				continue
 			}
 
-			// Max retries exceeded
 			return nil, models.NewScraperStatusError("R18", resp.StatusCode(), fmt.Sprintf("rate limited after %d retries", s.maxRetries))
 		}
 
-		// Request successful or non-rate-limit error
 		break
 	}
 
@@ -259,8 +246,6 @@ func (r *r18ContentIDResolver) ResolveURL(ctx context.Context, id string) (strin
 func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string) (string, bool, error) {
 	s := r.scraper
 
-	// Only trust an exact dvd_id match immediately; null-dvd_id fuzzy hits wait
-	// behind canonical content-ID prefix variations (some series share duplicate dvd_ids).
 	idVariations := []string{
 		normalizeIDWithoutStripping(id),
 		normalizeID(id),
@@ -270,7 +255,6 @@ func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string)
 		idVariations = append(idVariations, remasterDisplaySpellings(id)...)
 	}
 
-	// Remove duplicates
 	seen := make(map[string]bool)
 	uniqueVariations := []string{}
 	for _, variation := range idVariations {
@@ -305,32 +289,18 @@ func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string)
 					}
 					returnedDVDID := normalizeDVDID(lookupData.DVDID)
 					if foldedMarker != "" && lookupData.DVDID != "" && remasterid.DisplayIDsMatch(lookupData.DVDID, id) {
-						// Marker-carrying display identity match (H/HD-folded) — trust it.
 						contentID := lookupData.ContentID
 						logging.Debugf("R18: ✓ Resolved marker query %s (display %s) to content-id: %s", id, lookupData.DVDID, contentID)
 						return fmt.Sprintf("%s/videos/vod/movies/detail/-/combined=%s/json", baseURL, contentID), true, nil
 					}
 					if returnedDVDID == idVariation {
-						// Exact normalized dvd_id match — trust it immediately, unless
-						// normalization collapsed a pinned T/T28 boundary: a marker query
-						// only trusts a row whose display identity agrees.
 						if foldedMarker != "" && lookupData.DVDID != "" && !remasterid.DisplayIDsMatch(lookupData.DVDID, id) {
-							// claims a conflicting display identity; do not trust it
 							continue
 						}
 						contentID := lookupData.ContentID
 						logging.Debugf("R18: ✓ Resolved %s (tried: %s) to content-id: %s", id, idVariation, contentID)
 						return fmt.Sprintf("%s/videos/vod/movies/detail/-/combined=%s/json", baseURL, contentID), true, nil
 					}
-					// Fuzzy match: null dvd_id, but the content_id core-matches the
-					// query. Record it as a fallback but keep trying variations —
-					// the content-id variation lookup below prefers canonical
-					// prefixes and avoids mislabeled duplicate dvd_id entries.
-					// Marker queries gate on marker identity; H/HD spellings
-					// additionally bind the query's core number, while AI display
-					// queries reject null-dvd_id rows outright — series+marker
-					// alone are not identity for AI (see
-					// cidMatchesRemasterFuzzyQuery).
 					if returnedDVDID == "" && fuzzyContentIDURL == "" {
 						fuzzyOK := contentIDCoreMatch(lookupData.ContentID, idVariation)
 						if foldedMarker != "" {
@@ -351,7 +321,6 @@ func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string)
 		}
 	}
 
-	// Step 2: try canonical DMM prefixes before any fuzzy null-dvd_id match.
 	contentIDURL, err := s.resolveByContentIDVariations(ctx, id)
 	if err != nil {
 		return "", false, err
@@ -361,10 +330,6 @@ func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string)
 		return contentIDURL, true, nil
 	}
 
-	// Step 3: Fall back to the fuzzy dvd_id result (null dvd_id) if variation
-	// lookup found nothing. This handles series whose real content_id uses an
-	// uncommon prefix not in the prefix lookup table — the dvd_id= endpoint
-	// surfaced it via its fuzzy match.
 	if fuzzyContentIDURL != "" && ctx.Err() == nil {
 		logging.Debugf("R18: Falling back to fuzzy dvd_id content-id: %s", fuzzyContentIDURL)
 		return fuzzyContentIDURL, true, nil
@@ -373,15 +338,11 @@ func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string)
 	return "", false, nil
 }
 
-// Search searches for and scrapes metadata for a given movie ID with context support
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("R18.dev scraper is disabled")
 	}
 
-	// DMM rental content ids (e.g. dv00899air, 1rct00156hr) never exist on
-	// r18.dev: normalize to the base identity before the dump lookup,
-	// classification, candidate generation and raw-identity comparisons.
 	id = remasterid.StripRentalSuffixPreserveCase(id)
 
 	result, dumpCandidates := s.searchFromDump(ctx, id)
@@ -421,7 +382,6 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		}
 	}
 
-	// HTTP fallback: resolve URL → fetch → parse
 	resolver := &r18ContentIDResolver{scraper: s}
 
 	var finalURL string
@@ -432,7 +392,6 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	if ok {
 		finalURL = resolvedURL
 	} else {
-		// Fallback: use normalized ID URL (normalization is total; it cannot error)
 		finalURL, _ = s.GetURL(ctx, id)
 		logging.Debugf("R18: Using normalized ID URL (no content-id found): %s", finalURL)
 	}
@@ -441,19 +400,12 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	if err != nil {
 		return nil, err
 	}
-	// The resolver checked identity; the normalized URL is a guess that
-	// r18.dev may answer with another title.
 	if !ok && scraperutil.MovieIDsConflict(res.ID, id) {
 		return nil, models.NewScraperNotFoundError("R18.dev", fmt.Sprintf("movie %s not found on R18.dev", id))
 	}
 	return guardRemasterResult(id, res)
 }
 
-// fetchAndParseCandidate fetches a dump-resolved candidate URL and validates
-// that the response actually describes the requested content_id. r18.dev can
-// answer a stale dump row with a 200 carrying a different movie (or an empty
-// payload); treat those as failures so the next candidate or the HTTP resolver
-// takes over, mirroring the resolver's core-match safeguard.
 func (s *scraper) fetchAndParseCandidate(ctx context.Context, url, wantContentID, queryID string) (*models.ScraperResult, error) {
 	res, err := s.fetchAndParseCombined(ctx, url, queryID)
 	if err != nil {
@@ -500,9 +452,6 @@ func (s *scraper) fetchCombinedJSON(ctx context.Context, url string) (*r18Respon
 	return &data, resp.Body(), nil
 }
 
-// fetchAndParseCombined fetches the combined-detail JSON for url and parses it
-// into a ScraperResult. Non-200 status codes, HTML payloads, and malformed
-// JSON all surface as errors so callers can fail over to the next candidate.
 func (s *scraper) fetchAndParseCombined(ctx context.Context, url, queryID string) (*models.ScraperResult, error) {
 	data, body, err := s.fetchCombinedJSON(ctx, url)
 	if err != nil {
@@ -516,9 +465,6 @@ func (s *scraper) fetchAndParseCombined(ctx context.Context, url, queryID string
 	return s.parseResponse(ctx, data, url)
 }
 
-// parseResponse converts R18 API response to ScraperResult.
-// Decomposed: orchestrates resolveIDs → resolveLocalizedStrings → resolveActresses →
-// resolveGenres → resolveMediaURLs so that each concern is independently testable.
 func (s *scraper) parseResponse(ctx context.Context, data *r18Response, sourceURL string) (*models.ScraperResult, error) {
 	movieID := resolveIDs(data)
 
@@ -542,9 +488,6 @@ func (s *scraper) parseResponse(ctx context.Context, data *r18Response, sourceUR
 	return result, nil
 }
 
-// resolveIDs derives a display ID from dvd_id or content_id.
-// AI and unresolved T/T28 content IDs require an explicit dvd_id because their
-// numeric parts are not reliable display numbers.
 func resolveIDs(data *r18Response) string {
 	return resolveMovieID(data.DVDID, data.ContentID)
 }
@@ -620,9 +563,7 @@ func resolveGenres(language string, data *r18Response, result *models.ScraperRes
 	}
 }
 
-// resolveMediaURLs parses cover, poster, screenshots, and trailer URLs from the API response.
 func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result *models.ScraperResult) {
-	// Parse cover image - R18.dev provides the large version (pl.jpg)
 	var coverImageURL string
 
 	if data.JacketFullURL != "" {
@@ -636,8 +577,6 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 	if coverImageURL != "" {
 		coverImageURL = imageutil.NormalizeDMMScreenshotURL(coverImageURL)
 		coverImageURL = imageutil.UpgradeCoverResolution(coverImageURL)
-		// Keep coverImageURL on pics.dmm.co.jp for now — DiscoverScreenshots
-		// (below) requires it. UpgradeDMMCoverCDN is applied after discovery.
 		result.CoverURL = coverImageURL
 
 		mediaClient := s.mediaHTTPClient()
@@ -657,7 +596,6 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 		}
 	}
 
-	// Parse screenshots - try gallery first (newer API), then Images.SampleImages (older API)
 	if len(data.Gallery) > 0 {
 		result.ScreenshotURL = make([]string, 0, len(data.Gallery))
 		for _, item := range data.Gallery {
@@ -672,7 +610,6 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 		}
 	}
 
-	// Filter placeholder screenshots using DMM default hashes
 	if len(result.ScreenshotURL) > 0 {
 		cfg := placeholder.ConfigFromSettings(&s.Settings, placeholder.DefaultDMMPlaceholderHashes)
 		if cfg.Enabled {
@@ -684,8 +621,6 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 		}
 	}
 
-	// Fallback: discover screenshots by probing pics.dmm.co.jp when the API returns none
-	// or when the placeholder filter removes all screenshots
 	if len(result.ScreenshotURL) == 0 && result.CoverURL != "" && !placeholder.ShouldSkipFilter(ctx) {
 		if discovered := imageutil.DiscoverScreenshotsCtx(ctx, result.CoverURL, s.mediaHTTPClient().GetClient()); len(discovered) > 0 {
 			logging.Debugf("r18dev: Discovered %d screenshots via cover URL probing for %s", len(discovered), result.ID)
@@ -693,11 +628,6 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 		}
 	}
 
-	// Upgrade cover (and any cover-derived poster) to the high-res awsimgsrc
-	// CDN. Applied after DiscoverScreenshots, which requires the pics.dmm.co.jp
-	// host. If the poster was set to the cover for cropping (shouldCrop=true
-	// and resolveAwsimgsrcPoster found nothing), upgrade it too so the crop uses
-	// the high-res source.
 	if result.CoverURL != "" {
 		upgradedCover := imageutil.UpgradeDMMCoverCDN(result.CoverURL)
 		if result.PosterURL == result.CoverURL {
@@ -706,7 +636,6 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 		result.CoverURL = upgradedCover
 	}
 
-	// Parse trailer - try top-level sample_url first (newer API), then nested Sample (older API)
 	if data.SampleURL != "" {
 		result.TrailerURL = data.SampleURL
 	} else if data.Sample.High != "" {
@@ -716,16 +645,13 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 	}
 }
 
-// normalizeIDWithoutStripping normalizes the movie ID without stripping DMM prefix
-// Used as first attempt when searching, to avoid incorrectly stripping valid ID parts
 func normalizeIDWithoutStripping(id string) string {
 	id = strings.ToLower(id)
 	id = strings.ReplaceAll(id, "-", "")
 
-	// Remove ALL Unicode whitespace characters to ensure valid API URLs
 	id = strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {
-			return -1 // Remove the character
+			return -1
 		}
 		return r
 	}, id)
@@ -733,22 +659,15 @@ func normalizeIDWithoutStripping(id string) string {
 	return id
 }
 
-// normalizeID normalizes the movie ID for R18.dev API
 func normalizeID(id string) string {
-	// R18.dev expects IDs in format like "ipx00535" or "ABP00420"
-	// Convert "IPX-535" to "ipx00535" and remove all Unicode whitespace (spaces, tabs, non-breaking spaces, etc.)
-
-	// First, strip DMM content ID prefix if present (e.g., "4sone860" -> "sone860")
 	id = stripDMMPrefix(id)
 
 	id = strings.ToLower(id)
 	id = strings.ReplaceAll(id, "-", "")
 
-	// Remove ALL Unicode whitespace characters to ensure valid API URLs
-	// This handles ASCII spaces, tabs, non-breaking spaces (\u00a0), etc.
 	id = strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {
-			return -1 // Remove the character
+			return -1
 		}
 		return r
 	}, id)
@@ -785,26 +704,15 @@ func contentIDCoreMatch(contentID, expectedDVDID string) bool {
 	return cNum == eNum
 }
 
-// contentIDLookupResponse is the minimal response shape used for dvd_id and
-// combined= endpoint lookups during content-id resolution.
 type contentIDLookupResponse struct {
 	ContentID string `json:"content_id"`
 	DVDID     string `json:"dvd_id"`
 }
 
-// normalizeDVDID lowercases a dvd_id and removes hyphens, matching the
-// normalized form used for comparison against normalized query variations.
 func normalizeDVDID(dvdID string) string {
 	return strings.ToLower(strings.ReplaceAll(dvdID, "-", ""))
 }
 
-// variationCoreMatches parses a combined= response body and reports whether the
-// returned movie core-matches the requested id (same series + number). It
-// accepts on either an exact normalized dvd_id match or a content_id
-// core-match, so a 200 response for a different movie (e.g. a mislabeled
-// duplicate under the same prefix slot) is rejected and the next variation is
-// tried. A body that fails to parse or carries neither field is treated as a
-// non-match so the caller falls through to the fuzzy fallback.
 func variationCoreMatches(body []byte, normalizedQuery string) bool {
 	var data contentIDLookupResponse
 	if err := json.Unmarshal(body, &data); err != nil {
@@ -819,19 +727,14 @@ func variationCoreMatches(body []byte, normalizedQuery string) bool {
 		contentIDCoreMatch(data.ContentID, normalizedQuery)
 }
 
-// stripDMMPrefix removes DMM content ID prefix (leading digits)
-// Example: "4sone860" -> "sone860", "118abw001" -> "abw001", "sone-860" -> "sone-860" (unchanged)
 func stripDMMPrefix(id string) string {
 	matches := dmmPrefixRegex.FindStringSubmatch(id)
 
 	if len(matches) == 3 {
-		// matches[1] = leading digits (DMM prefix)
-		// matches[2] = rest of ID (series + number)
 		logging.Debugf("R18: Stripped DMM prefix '%s' from ID '%s' -> '%s'", matches[1], id, matches[2])
 		return matches[2]
 	}
 
-	// No DMM prefix found, return as-is
 	return id
 }
 
@@ -925,10 +828,6 @@ func (s *scraper) resolveByContentIDVariations(ctx context.Context, id string) (
 	return "", nil
 }
 
-// resolveAwsimgsrcPoster tries multiple awsimgsrc poster URL variations when the
-// standard construction fails. The pics.dmm.co.jp URL path and content_id format
-// don't always match awsimgsrc, so we use the prefix lookup to try variations.
-// Returns the first valid awsimgsrc ps.jpg URL that meets quality requirements.
 func (s *scraper) resolveAwsimgsrcPoster(ctx context.Context, contentID string, client *http.Client) string {
 	series, numStr := r18devdump.SplitSeriesAndNumber(contentIDToID(contentID))
 	if series == "" || numStr == "" {
@@ -943,7 +842,6 @@ func (s *scraper) resolveAwsimgsrcPoster(ctx context.Context, contentID string, 
 
 	padded3 := fmt.Sprintf("%03d", num)
 
-	// Look up known prefixes for this series
 	var prefixes []string
 	if lookup, ok := r18devdump.ContentIDPrefixLookup[series]; ok {
 		prefixes = lookup
@@ -951,7 +849,6 @@ func (s *scraper) resolveAwsimgsrcPoster(ctx context.Context, contentID string, 
 		prefixes = []string{"", "1"}
 	}
 
-	// Try each prefix + 3-digit padded number on awsimgsrc
 	for _, prefix := range prefixes {
 		if ctx.Err() != nil {
 			return ""
@@ -973,8 +870,6 @@ func (s *scraper) resolveAwsimgsrcPoster(ctx context.Context, contentID string, 
 	return ""
 }
 
-// contentIDToID converts content ID to standard ID format
-// Example: "118abw00001" -> "ABW-001", "ipx00535" -> "IPX-535", "h_086mesu00103" -> "MESU-103"
 func contentIDToID(contentID string) string {
 	lowered := strings.ToLower(contentID)
 
@@ -1001,7 +896,6 @@ func contentIDToID(contentID string) string {
 			suffix = strings.ToUpper(matches[4])
 		}
 
-		// Remove leading zeros from number, but format to 3 digits
 		numberInt, err := strconv.Atoi(number)
 		if err == nil {
 			number = fmt.Sprintf("%03d", numberInt)
@@ -1013,7 +907,6 @@ func contentIDToID(contentID string) string {
 	return strings.ToUpper(contentID)
 }
 
-// getPreferredString returns the first non-empty string from the arguments
 func getPreferredString(preferred, fallback string) string {
 	if preferred != "" {
 		return preferred
@@ -1028,72 +921,62 @@ func selectLocalizedString(language, englishValue, japaneseValue string) string 
 	return getPreferredString(englishValue, japaneseValue)
 }
 
-// r18Response represents the JSON response from R18.dev API (current format)
 type r18Response struct {
 	DVDID         string `json:"dvd_id"`
 	ContentID     string `json:"content_id"`
-	TitleJA       string `json:"title_ja"`       // Japanese title
-	TitleEn       string `json:"title_en"`       // English title (may be null)
-	Description   string `json:"description"`    // Legacy field (not used by current API)
-	DescriptionEn string `json:"description_en"` // English description field
+	TitleJA       string `json:"title_ja"`
+	TitleEn       string `json:"title_en"`
+	Description   string `json:"description"`
+	DescriptionEn string `json:"description_en"`
 	ReleaseDate   string `json:"release_date"`
-	Runtime       int    `json:"runtime_mins"` // API uses runtime_mins, not runtime
+	Runtime       int    `json:"runtime_mins"`
 
-	// Top-level jacket URLs
 	JacketFullURL  string `json:"jacket_full_url"`
 	JacketThumbURL string `json:"jacket_thumb_url"`
 
-	// Gallery/screenshots
 	Gallery []struct {
 		ImageFull  string `json:"image_full"`
 		ImageThumb string `json:"image_thumb"`
 	} `json:"gallery"`
 
-	// Sample video URL
 	SampleURL string `json:"sample_url"`
 
-	// Director - support both flat string and directors array
-	Director   string `json:"director"`    // Legacy flat string
-	DirectorEn string `json:"director_en"` // Legacy English director field
+	Director   string `json:"director"`
+	DirectorEn string `json:"director_en"`
 	Directors  []struct {
 		ID         int    `json:"id"`
 		NameKana   string `json:"name_kana"`
 		NameKanji  string `json:"name_kanji"`
 		NameRomaji string `json:"name_romaji"`
-	} `json:"directors"` // New directors array format
+	} `json:"directors"`
 
-	// Maker - support both nested and flat structures
 	Maker struct {
 		Name string `json:"name"`
 	} `json:"maker"`
-	MakerNameEn string `json:"maker_name_en"` // Flat English field
-	MakerNameJa string `json:"maker_name_ja"` // Flat Japanese field
+	MakerNameEn string `json:"maker_name_en"`
+	MakerNameJa string `json:"maker_name_ja"`
 
-	// Label - support both nested and flat structures
 	Label struct {
 		Name string `json:"name"`
 	} `json:"label"`
-	LabelNameEn string `json:"label_name_en"` // Flat English field
-	LabelNameJa string `json:"label_name_ja"` // Flat Japanese field
+	LabelNameEn string `json:"label_name_en"`
+	LabelNameJa string `json:"label_name_ja"`
 
-	// Series can be nested object or string
 	Series struct {
 		Name string `json:"name"`
 	} `json:"series"`
-	SeriesName   string `json:"series_name"`    // Fallback
-	SeriesNameEn string `json:"series_name_en"` // English series field
-	SeriesNameJa string `json:"series_name_ja"` // Japanese series field
+	SeriesName   string `json:"series_name"`
+	SeriesNameEn string `json:"series_name_en"`
+	SeriesNameJa string `json:"series_name_ja"`
 
-	// Categories - support both old name field and new name_en/name_ja fields
 	Categories []struct {
 		ID                         int    `json:"id"`
-		Name                       string `json:"name"`    // Legacy field
-		NameEn                     string `json:"name_en"` // New English field
-		NameJa                     string `json:"name_ja"` // New Japanese field
+		Name                       string `json:"name"`
+		NameEn                     string `json:"name_en"`
+		NameJa                     string `json:"name_ja"`
 		NameEnIsMachineTranslation bool   `json:"name_en_is_machine_translation"`
 	} `json:"categories"`
 
-	// Actresses with detailed fields
 	Actresses []struct {
 		ID         int    `json:"id"`
 		ImageURL   string `json:"image_url"`
@@ -1102,7 +985,6 @@ type r18Response struct {
 		NameRomaji string `json:"name_romaji"`
 	} `json:"actresses"`
 
-	// Images are now nested differently
 	Images struct {
 		JacketImage struct {
 			Large  string `json:"large"`
@@ -1111,7 +993,6 @@ type r18Response struct {
 		SampleImages []string `json:"sample_images"`
 	} `json:"images"`
 
-	// Sample/trailer
 	Sample struct {
 		High string `json:"high"`
 		Low  string `json:"low"`

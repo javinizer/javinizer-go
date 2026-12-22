@@ -32,7 +32,6 @@ var (
 	dateYMDRegex       = regexp.MustCompile(`(\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{4})`)
 )
 
-// scraper implements the Caribbeancom scraper.
 type scraper struct {
 	scraperutil.BaseScraper
 	language string
@@ -102,10 +101,6 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 	if m := movieIDFromPageRe.FindStringSubmatch(input); len(m) > 1 {
 		return normalizeMovieID(m[1]), true
 	}
-	// 1Pondo, 10Musume, Pacopacomama, Caribbeancom Premium and Muramura
-	// number their releases MMDDYY-NNN too, and the same digits name a
-	// different Caribbeancom title, so an input that names one of those
-	// studios is not Caribbeancom's.
 	if otherStudioRegex.MatchString(input) {
 		return "", false
 	}
@@ -134,7 +129,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	)
 }
 
-// Search scrapes metadata from Caribbeancom.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("caribbeancom scraper is disabled")
@@ -168,13 +162,6 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	return parseDetailPage(doc, html, detailURL, id, s.language), nil
 }
 
-// isMovieDetailPage returns false when Caribbeancom serves a soft-404 with HTTP 200.
-// Two distinct blank-page variants exist:
-//   - Japanese: returns HTTP 200 with class="error404-wrap" in the body.
-//   - English: returns HTTP 200 with the full page shell (header, #moviepages, .movie-info,
-//     h1[itemprop='name']) but all content fields empty and var Movie = null in the JS.
-//
-// A real movie page always has a populated var Movie = {...} object with a "movie_id" field.
 func isMovieDetailPage(doc *goquery.Document, html string) bool {
 	if doc.Find(".error404-wrap, .error404-content").Length() > 0 {
 		return false
@@ -193,8 +180,7 @@ func isMovieDetailPage(doc *goquery.Document, html string) bool {
 	return false
 }
 
-// ParseHTML parses a Caribbeancom detail page from a goquery.Document and the
-// original raw HTML string. This is the documented parsing seam for testing.
+// ParseHTML parses a Caribbeancom detail page from a goquery.Document and the original raw HTML string.
 func ParseHTML(doc *goquery.Document, html, sourceURL, language string) *models.ScraperResult {
 	return parseDetailPage(doc, html, sourceURL, "", language)
 }
@@ -488,7 +474,6 @@ func parseReleaseDateFromID(id string) *time.Time {
 		return nil
 	}
 
-	// movieIDTokenRegex captures exactly six ASCII digits for the date.
 	dateToken := m[1]
 
 	month := atoiSafe(dateToken[0:2])
@@ -553,10 +538,6 @@ func normalizeLanguage(v string) string {
 
 func (s *scraper) buildMoviePageURL(movieID string) string {
 	movieID = normalizeMovieID(movieID)
-	// Always build the canonical Japanese path from baseURL, then let applyLanguage
-	// swap the hostname and inject the /eng/ prefix when language == "en".
-	// This fixes the 500 error caused by requesting /eng/moviepages/... on
-	// www.caribbeancom.com, which only serves English content on en.caribbeancom.com.
 	rawURL := strings.TrimRight(s.BaseURL, "/") + "/moviepages/" + movieID + "/index.html"
 	return s.applyLanguage(rawURL)
 }

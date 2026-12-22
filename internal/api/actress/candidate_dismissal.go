@@ -10,8 +10,6 @@ import (
 )
 
 // DismissCandidate hides an unverified identity from the pending review queue.
-// It does not remove credits, resolve collisions, or change the identity.
-//
 // @Summary Dismiss a candidate from review
 // @Description Reversibly hides an unverified candidate from the pending queue without changing actor or movie data.
 // @Tags actresses
@@ -28,7 +26,6 @@ func DismissCandidate(deps ActressDeps) gin.HandlerFunc {
 }
 
 // RestoreCandidate returns a dismissed identity to the pending review queue.
-//
 // @Summary Restore a dismissed candidate
 // @Description Restores an unverified candidate to review without changing actor or movie data.
 // @Tags actresses

@@ -16,13 +16,13 @@ type MergeWithExistingOptions struct {
 	ForceOverwrite  bool
 	UseCreditedName bool
 	PreserveNFO     bool
-	ScalarStrategy  MergeStrategy // resolved at boundary (includes preset application)
-	ArrayStrategy   bool          // true=merge, false=replace. Resolved at boundary
+	ScalarStrategy  MergeStrategy
+	ArrayStrategy   bool
 }
 
 // MergeWithExistingResult is the outcome of merging scraped metadata with an existing NFO.
 type MergeWithExistingResult struct {
-	Err          error // Blocking cast ambiguity; must never be treated as a successful fallback.
+	Err          error
 	Movie        *models.Movie
 	Merged       bool
 	MergeStats   *MergeStats
@@ -69,8 +69,6 @@ func (g *Generator) MergeWithExistingNFO(movie *models.Movie, opts MergeWithExis
 	RemapParsedNFOTitleForMerge(parseResult.Movie, movie.Title)
 	scalarStrategy := opts.ScalarStrategy
 	mergeArrays := opts.ArrayStrategy
-	// preset is resolved at the boundary before constructing
-	// MergeWithExistingOptions. No ApplyPreset call here.
 	if opts.PreserveNFO {
 		scalarStrategy = PreserveExisting
 	}
@@ -86,24 +84,7 @@ func (g *Generator) MergeWithExistingNFO(movie *models.Movie, opts MergeWithExis
 	return result
 }
 
-// RemapParsedNFOTitleForMerge treats a parsed NFO <title> as a display title
-// (javinizer writes DisplayTitle there): when DisplayTitle is empty it moves
-// Title to DisplayTitle and clears Title, so merges never pull a code-prefixed
-// NFO display title into the base Title.
-//
-// The remap only fires when the NFO <title> looks like a javinizer-generated
-// display title — i.e. it is prefixed with the movie's own code (optionally
-// bracketed). Manually-edited or imported NFOs whose <title> is the desired
-// base title are left untouched so preserve_nfo / prefer-nfo strategies keep
-// the existing NFO <title> as the base Title.
-//
-// scrapedTitle is the scraper's base Title for the same movie. When it is empty
-// (sparse scraper result or temporary title-extraction failure), moving the NFO
-// <title> to DisplayTitle would leave both merge inputs without a base Title,
-// and since Title is a critical field the merge would fall back to
-// "[Unknown Title]" despite the NFO carrying a valid <title>. To avoid that,
-// when the scraped title is empty the NFO <title> is kept in Title (with its
-// code prefix stripped) as the base-title fallback instead of being moved.
+// RemapParsedNFOTitleForMerge treats a parsed NFO <title> as a display title (javinizer writes DisplayTitle there): when DisplayTitle is empty it moves Title to DisplayTitle and clears Title, so merges never pull a code-prefixed NFO display title into the base Title.
 func RemapParsedNFOTitleForMerge(movie *models.Movie, scrapedTitle string) {
 	if movie == nil {
 		return
@@ -122,11 +103,6 @@ func RemapParsedNFOTitleForMerge(movie *models.Movie, scrapedTitle string) {
 	movie.Title = ""
 }
 
-// looksLikeJavinizerDisplayTitle reports whether title is prefixed with the
-// movie's own code, optionally wrapped in brackets (e.g. "[MKMP-094] ..." or
-// "MKMP-094 ..."). This is the signature of a javinizer-generated display title
-// written to the NFO <title> field; plain base titles from manual/imported NFOs
-// do not start with the movie code.
 func looksLikeJavinizerDisplayTitle(title, movieID string) bool {
 	title = strings.TrimSpace(title)
 	if movieID == "" || title == "" {
@@ -147,10 +123,6 @@ func looksLikeJavinizerDisplayTitle(title, movieID string) bool {
 	return !isAlnum(rune(rest[0]))
 }
 
-// stripCodePrefix removes a leading "[<id>] " or "<id> " code prefix (case-
-// insensitive) from title, if present, and trims surrounding whitespace. When
-// the prefix is absent the title is returned unchanged so manual/imported base
-// titles are preserved verbatim.
 func stripCodePrefix(title, movieID string) string {
 	title = strings.TrimSpace(title)
 	if movieID == "" {
@@ -167,7 +139,6 @@ func stripCodePrefix(title, movieID string) string {
 		return title
 	}
 	stripped = strings.TrimSpace(stripped)
-	// Remove only an ASCII separator; a non-ASCII title prefix must remain intact.
 	if stripped != "" && stripped[0] < utf8.RuneSelf && !isAlnum(rune(stripped[0])) {
 		stripped = strings.TrimSpace(stripped[1:])
 	}

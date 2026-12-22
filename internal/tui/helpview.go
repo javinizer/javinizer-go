@@ -7,7 +7,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
-// helpView component
 type helpView struct {
 	width     int
 	height    int
@@ -43,7 +42,6 @@ func (h *helpView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return h, nil
 }
 
-// helpLine renders a key/action help line in the form "  key - action".
 func helpLine(key, action string) string {
 	return "  " + key + " - " + action + "\n"
 }

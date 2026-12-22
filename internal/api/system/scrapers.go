@@ -13,7 +13,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// getAvailableScrapers godoc
 // @Summary Get available scrapers
 // @Description Get list of all available scrapers with their display names, enabled status, and configuration options. Scrapers are ordered by priority from config.
 // @Tags system
@@ -49,9 +48,6 @@ func getAvailableScrapers(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 		}
 
-		// Build deterministic order:
-		// 1) config scrapers.priority order
-		// 2) any remaining registered scrapers (sorted by name)
 		orderedNames := make([]string, 0, len(scraperByName))
 		seen := make(map[string]bool, len(scraperByName))
 		for _, name := range batchCfg.ScraperPriority {
@@ -143,17 +139,10 @@ func proxyProfileChoices(apiCfg core.APIConfig) []contracts.ScraperChoice {
 	return proxyProfileChoicesFrom(apiCfg.ProxyConfig)
 }
 
-// downloadProxyProfileChoices returns the selectable profile names for the
-// download proxy (cfg.Output.Download.DownloadProxy). Surfacing these lets the
-// scrapers response assemble download_proxy.profile choices from the
-// download-proxy profiles rather than reusing the scrape-proxy profiles.
 func downloadProxyProfileChoices(apiCfg core.APIConfig) []contracts.ScraperChoice {
 	return proxyProfileChoicesFrom(apiCfg.DownloadProxyConfig)
 }
 
-// proxyProfileChoicesFrom builds the choice list (Inherit Default + sorted
-// profile names) for a single ProxyConfig. Shared by the scrape- and
-// download-proxy choice builders to avoid duplicating the assembly logic.
 func proxyProfileChoicesFrom(sysCfg models.ProxyConfig) []contracts.ScraperChoice {
 	choices := []contracts.ScraperChoice{
 		{Value: "", Label: "Inherit Default"},

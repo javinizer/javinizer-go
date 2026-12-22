@@ -20,7 +20,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/ssrf"
 )
 
-const maxTranslationAPIResponseSize = 10 * 1024 * 1024 // 10MB
+const maxTranslationAPIResponseSize = 10 * 1024 * 1024
 
 // DeepLUsageResponse mirrors the DeepL usage API response (character counts and limits).
 type DeepLUsageResponse struct {
@@ -39,7 +39,6 @@ type DeepLUsageRequest struct {
 	APIKey  string `json:"api_key"`
 }
 
-// getTranslationModels godoc
 // @Summary Get translation models
 // @Description Fetch available models from an OpenAI-compatible base URL
 // @Tags system
@@ -176,7 +175,6 @@ func fetchAnthropicModels(ctx context.Context, baseURL, apiKey string) ([]string
 	return parseTranslationModels(body)
 }
 
-// getDeepLUsage godoc
 // @Summary Get DeepL usage information
 // @Description Fetch current character usage and limits from DeepL API
 // @Tags system

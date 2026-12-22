@@ -8,22 +8,17 @@ import (
 	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
-// settingRowType discriminates the two kinds of settings rows.
 const (
 	settingRowToggle settingRowType = "toggle"
 	settingRowChoice settingRowType = "choice"
 )
 
-// Row index constants. Toggles occupy 0-9; the language choice row is 10.
 const (
 	settingLanguageRow = 10
 )
 
 type settingRowType string
 
-// settingRow describes one rendered settings row. Toggle rows read their
-// enabled state from settingsSnapshot; choice rows read their current value
-// from the separate language field and cycle through Choices.
 type settingRow struct {
 	index   int
 	nameKey string
@@ -32,16 +27,10 @@ type settingRow struct {
 	choices []string
 }
 
-// supportedLanguages returns the locale choices offered in the TUI. Only
-// locales that ship a catalog should appear here; "auto" resolves the OS
-// locale preference list at localizer construction time.
 func supportedLanguages() []string {
 	return []string{autoSettingValue, "en", "ja", "zh-Hans", "zh-Hant"}
 }
 
-// languageDisplayName returns the self-name shown in the selector. Explicit
-// locales use their endonym (e.g. "English") so the picker stays usable when
-// the active locale is wrong; "auto" is localized since it is chrome.
 func (s *settingsView) languageDisplayName(lang string) string {
 	switch strings.ToLower(strings.TrimSpace(lang)) {
 	case "", autoSettingValue:
@@ -59,7 +48,6 @@ func (s *settingsView) languageDisplayName(lang string) string {
 	}
 }
 
-// settingsView component
 type settingsView struct {
 	width     int
 	height    int
@@ -112,9 +100,6 @@ func (s *settingsView) UpdateSettings(cursor int, settings settingsSnapshot, lan
 	s.language = language
 }
 
-// settingRows builds the ordered row list. Toggle rows mirror the legacy
-// 0-9 ordering so existing cursor indices and tests keep working; the
-// language choice row is appended at settingLanguageRow.
 func (s *settingsView) settingRows() []settingRow {
 	return []settingRow{
 		{0, "TUISettingDryRun", "TUISettingDryRunDesc", settingRowToggle, nil},
@@ -163,7 +148,6 @@ func (s *settingsView) View() string {
 	return view
 }
 
-// toggleEnabled reports the boolean state for a toggle row index.
 func (s *settingsView) toggleEnabled(index int) bool {
 	switch index {
 	case 0:

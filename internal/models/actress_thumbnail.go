@@ -6,8 +6,7 @@ import (
 	"strings"
 )
 
-// IsKnownInvalidDMMActressThumbnail recognizes known DMM placeholder or
-// extensionless actress image URLs without making any network requests.
+// IsKnownInvalidDMMActressThumbnail recognizes known DMM placeholder or extensionless actress image URLs without making any network requests.
 func IsKnownInvalidDMMActressThumbnail(raw string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || !isDMMActressImageHost(parsed.Hostname()) {
@@ -26,7 +25,6 @@ func IsKnownInvalidDMMActressThumbnail(raw string) bool {
 	return base != "." && base != "actjpgs" && path.Ext(base) == ""
 }
 
-// isDMMActressImageHost limits classification to DMM image hosts.
 func isDMMActressImageHost(host string) bool {
 	switch strings.ToLower(strings.TrimSpace(host)) {
 	case "pics.dmm.co.jp", "awsimgsrc.dmm.co.jp", "awsimgsrc.dmm.com":

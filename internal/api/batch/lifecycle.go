@@ -24,7 +24,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// batchScrape godoc
 // @Summary Batch scrape movies
 // @Description Scrape metadata for multiple movies in batch. Automatically discovers and includes all parts of multi-part files.
 // @Tags web
@@ -36,8 +35,6 @@ import (
 // @Router /api/v1/batch/scrape [post]
 func batchScrape(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Bound the request body (security F1): a body over 10MB is rejected before
-		// JSON parsing. Mirrors actress/genre handlers; stdlib-enforced.
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
 
 		var req contracts.BatchScrapeRequest
@@ -53,7 +50,6 @@ func batchScrape(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 		defer admitted()
 
-		// Security: Validate all submitted files against directory security settings
 		deps := rt.Deps()
 		snap, snapErr := rt.SnapshotForProfile(c.Request.Context(), req.ProfileID)
 		if snapErr != nil {
@@ -74,8 +70,6 @@ func batchScrape(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 		}
 
-		// Sanitize + validate per-file manual inputs (scheme, CanHandleURL, length,
-		// count) before starting the job; the sanitized map is what reaches the scrape.
 		sanitizedManualInputs, err := validateAndSanitizeManualInputs(req.ManualInputs, req.Files, snap.Registry(), snap.Matcher())
 		if err != nil {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
@@ -125,7 +119,6 @@ func batchScrape(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// getBatchJob godoc
 // @Summary Get batch job status
 // @Description Retrieve the status of a batch scraping job
 // @Tags web
@@ -267,7 +260,6 @@ func getBatchJobSlim(deps *core.APIDeps, c *gin.Context, jobID string) {
 	c.JSON(http.StatusOK, resp)
 }
 
-// cancelBatchJob godoc
 // @Summary Cancel batch job
 // @Description Cancel a running batch scraping job
 // @Tags web
@@ -299,11 +291,6 @@ func cancelBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 			tempDir = snap.APIConfig().BatchConfig().TempDir
 		}
 
-		// Wait for the job to reach a terminal state before cleaning up temp posters.
-		// Cancel() only sets the cancelled flag and cancels the context — the job's
-		// scrape/apply goroutines may still be running and reading/writing poster files.
-		// Deleting the temp poster directory while they're active causes file-not-found
-		// errors or partial writes.
 		go func() {
 			select {
 			case <-job.Done():
@@ -317,7 +304,6 @@ func cancelBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// deleteBatchJob godoc
 // @Summary Delete batch job
 // @Description Delete a completed or cancelled batch job and its temp files. Running jobs must be cancelled first.
 // @Tags web
@@ -339,8 +325,6 @@ func deleteBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 			case errors.Is(err, worker.ErrJobNotFound):
 				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: err.Error(), Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID}})
 			case errors.Is(err, worker.ErrJobGone):
-				// Recently deleted — distinguishable tombstone (410) so clients
-				// stop retrying instead of re-GET-ing a phantom row.
 				c.JSON(http.StatusGone, contracts.ErrorResponse{Error: err.Error(), Code: "JOB_GONE", Params: map[string]any{jobIDKey: jobID}})
 			case strings.Contains(err.Error(), "cannot delete running job"):
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
@@ -354,7 +338,6 @@ func deleteBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// listBatchJobs godoc
 // @Summary List batch jobs
 // @Description Get a paginated list of batch jobs with operation counts. Only job metadata is included; use GET /batch/{id} with include_data=true for full results.
 // @Tags web
@@ -367,7 +350,6 @@ func deleteBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 func listBatchJobs(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		deps := rt.Deps()
-		// Parse pagination parameters with sensible defaults
 		limit := 50
 		offset := 0
 
@@ -398,15 +380,6 @@ func listBatchJobs(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// parseAndConvertJobResults handles the three DB persistence formats for job results
-// and converts them into BatchFileResult for API responses. It delegates the actual
-// format detection and parsing to jobpersist.ParseResultsJSON, then converts
-// MovieResult → BatchFileResult via movieResultToResponse.
-//
-// fs is used to drop cropped_poster_url values whose temp artifact is missing on
-// disk (worker.ClearMissingTempPosters), keeping the list view consistent with the
-// detail view so the frontend falls back to poster_url instead of a broken image.
-// A nil fs falls back to the real filesystem.
 func parseAndConvertJobResults(job *models.Job, fs afero.Fs) map[string]*contracts.BatchFileResult {
 	if job.Results == "" {
 		return make(map[string]*contracts.BatchFileResult)
@@ -422,9 +395,6 @@ func parseAndConvertJobResults(job *models.Job, fs afero.Fs) map[string]*contrac
 	_ = json.Unmarshal([]byte(job.Excluded), &excluded)
 	jobpersist.ProjectApplyRetryFailures(parsed.Results, excluded, parsed.ApplyRetryFailures)
 
-	// Drop cropped_poster_url values pointing at temp posters that no longer
-	// exist on disk (e.g. after upgrade from a version that did not preserve the
-	// temp dir). Mirrors reconstructBatchJob so list and detail views agree.
 	worker.ClearMissingTempPosters(fs, job.TempDir, job.ID, parsed.Results)
 
 	results := make(map[string]*contracts.BatchFileResult, len(parsed.Results))
@@ -435,9 +405,6 @@ func parseAndConvertJobResults(job *models.Job, fs afero.Fs) map[string]*contrac
 		}
 		result := movieResultToResponse(mr, prov)
 		if result.ResultID == "" {
-			// Deterministic UUID for legacy records that lack result_id.
-			// Uses uuid.NewSHA1 so the same file path always gets the same ID
-			// across API calls, preventing UI state thrash on polling.
 			result.ResultID = uuid.NewSHA1(uuid.NameSpaceURL, []byte(filePath)).String()
 		}
 		results[filePath] = result

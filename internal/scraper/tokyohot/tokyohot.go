@@ -30,10 +30,8 @@ var (
 	idCompactRegex      = regexp.MustCompile(`(?i)\b([A-Za-z]+\d+[A-Za-z]*)\b`)
 )
 
-// productIDLabels name the product ID field of a detail page.
 var productIDLabels = []string{"Product ID", "品番", "商品番号"}
 
-// scraper implements the TokyoHot scraper.
 type scraper struct {
 	scraperutil.BaseScraper
 	language string
@@ -154,11 +152,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("failed to parse TokyoHot search page: %w", err)
 	}
 
-	// Only product detail links count: the page also links /product/?...
-	// filters, including a "clear search" chip whose text is the query.
-	// A card names its title by its link (/product/n1234/) and by its
-	// product number ("作品番号: n1234"); its free text is not used, since
-	// titles carry tokens like "part12".
 	picker := scraperutil.NewMovieIDPicker(id)
 	doc.Find("a[href*='/product/']").Each(func(_ int, a *goquery.Selection) {
 		href := strings.TrimSpace(a.AttrOr("href", ""))
@@ -173,8 +166,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		picker.Offer(scraperutil.ResolveURL(s.BaseURL, href), m[1], number)
 	})
 
-	// A lone result that does not carry the requested ID is another title
-	// (BKS-016 used to resolve to an unrelated product), so it is not taken.
 	found, ok := picker.Pick()
 	if !ok {
 		return "", models.NewScraperNotFoundError("TokyoHot", fmt.Sprintf("movie %s not found on TokyoHot", id))
@@ -183,7 +174,6 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	return s.applyLanguage(found), nil
 }
 
-// Search searches TokyoHot and extracts metadata.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("TokyoHot scraper is disabled")
@@ -214,8 +204,6 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	return result, nil
 }
 
-// detailPageID is the ID a detail page states: the labeled ID in full
-// (extractID cuts IPX-535HD to IPX-535H), else the parsed one.
 func detailPageID(doc *goquery.Document, result *models.ScraperResult) string {
 	if fields := strings.Fields(extractInfoDD(doc, productIDLabels)); len(fields) > 0 {
 		return fields[0]
@@ -224,7 +212,6 @@ func detailPageID(doc *goquery.Document, result *models.ScraperResult) string {
 }
 
 // ParseHTML parses a TokyoHot detail page from a goquery.Document.
-// This is the documented parsing seam for testing.
 func ParseHTML(doc *goquery.Document, sourceURL, language string) *models.ScraperResult {
 	return parseDetailPage(doc, sourceURL, "", language)
 }
@@ -378,7 +365,6 @@ func extractActresses(doc *goquery.Document) []models.ActressInfo {
 			if scraperutil.HasJapanese(name) {
 				info.JapaneseName = name
 			} else {
-				// splitNames already separates every Unicode whitespace character.
 				info.FirstName = name
 			}
 			out = append(out, info)
@@ -415,9 +401,6 @@ func extractGenres(doc *goquery.Document) []string {
 }
 
 func extractCoverURL(doc *goquery.Document, base string) string {
-	// The full-size jacket is linked, not shown (an <img> list_image on the
-	// page is a recommended product's thumbnail, so it is never used); the
-	// player poster is this title's own 820x462 frame.
 	patterns := []string{
 		"a[href*='/jacket/']",
 		"img[src*='jacket']",

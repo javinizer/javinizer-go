@@ -7,9 +7,6 @@ import (
 	"fmt"
 )
 
-// Imported sidecars carry a NOCASE index, but older and copied sidecars need
-// not. Cache only a successful capability probe; cancellation must not poison
-// subsequent lookups. The Store is read-only, so its index set cannot change.
 func (s *Store) hasContentFoldIndex(ctx context.Context) (bool, error) {
 	s.contentIndexMu.Lock()
 	known, indexed := s.contentIndexKnown, s.contentFoldIndexed
@@ -17,9 +14,6 @@ func (s *Store) hasContentFoldIndex(ctx context.Context) (bool, error) {
 	if known {
 		return indexed, nil
 	}
-	// Do not hold the cache lock over database I/O: another caller may have
-	// an already-canceled context while this probe waits for a connection.
-	// Concurrent duplicate probes are harmless on the read-only Store.
 	rows, err := s.db.QueryContext(ctx, `SELECT 1
  FROM pragma_index_list('videos') AS il
  JOIN pragma_index_xinfo(il.name) AS ix
@@ -47,11 +41,6 @@ func (s *Store) hasContentFoldIndex(ctx context.Context) (bool, error) {
 	return found, nil
 }
 
-// Bound work linearly in distinct requested aliases, never in their number of
-// possible case permutations. Each candidate gets a small baseline; one shared
-// extra pool handles occasional busy ranges. Wide legitimate expansions (e.g.
-// AVOP) are not forced to scan simply because they contain many candidates.
-// Exhaustion falls back to the original SQL, never a partial identity bucket.
 const contentIDAliasSeeksPerID = 8
 const extraContentIDAliasSeeks = 64
 
@@ -59,11 +48,6 @@ const contentIDAliasSeekSQL = `SELECT content_id FROM videos
  WHERE content_id COLLATE BINARY >= ? AND content_id COLLATE BINARY <= ?
  ORDER BY content_id COLLATE BINARY LIMIT 1`
 
-// queryContentIDAliases uses the existing BINARY primary-key prefix instead of
-// scanning an old sidecar for NOCASE matches. Seek the next existing raw ID,
-// then jump to the least possible ASCII-case alias after it. Absent subtrees
-// of the case-permutation space are skipped in one indexed seek, not enumerated.
-// No lowercase-only assumption, writable migration, or table-size cache is used.
 func (s *Store) queryContentIDAliases(ctx context.Context, ids []string) ([]dumpDVDRow, error) {
 	var rawIDs []string
 	extraSeeks := extraContentIDAliasSeeks
@@ -114,9 +98,6 @@ func (s *Store) queryContentIDAliases(ctx context.Context, ids []string) ([]dump
 	return s.queryContentIDs(ctx, rawIDs, false)
 }
 
-// nextContentIDAlias returns the lexicographically first spelling in the
-// per-byte [low, high] ASCII-case choice set strictly after the supplied key.
-// Non-ASCII bytes are fixed, matching SQLite NOCASE (including invalid UTF-8).
 func nextContentIDAlias(low, high, after string) (string, bool) {
 	next := []byte(low)
 	for i := range next {

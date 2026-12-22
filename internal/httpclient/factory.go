@@ -24,10 +24,9 @@ var socks5Dialer = proxy.SOCKS5
 func SanitizeProxyURL(proxyURL string) string {
 	u, err := url.Parse(normalizeProxyURL(proxyURL))
 	if err != nil {
-		return proxyURL // Return as-is if unparseable
+		return proxyURL
 	}
 	if u.User != nil {
-		// Replace user info with [REDACTED]
 		u.User = url.User("[REDACTED]")
 	}
 	return u.String()
@@ -41,13 +40,9 @@ func normalizeProxyURL(raw string) string {
 	if strings.Contains(trimmed, "://") {
 		return trimmed
 	}
-	// Allow host:port inputs by defaulting to HTTP proxy scheme.
 	return "http://" + trimmed
 }
 
-// newDirectTransport preserves the default transport's safety timeouts while
-// enforcing config-only proxy behavior. Cloning without proxy configuration
-// cannot return a configuration error.
 func newDirectTransport() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
@@ -79,8 +74,6 @@ func NewTransport(proxyProfile *models.ProxyProfile) (*http.Transport, error) {
 }
 
 // NewSSRFSafeTransport creates an SSRF-hardened http.Transport with optional proxy support.
-// Proxy host connections allow public IPs plus allowedProxyCIDRs; target dials over SOCKS5
-// and direct connections remain strictly public.
 func NewSSRFSafeTransport(proxyProfile *models.ProxyProfile, allowedProxyCIDRs []*net.IPNet, dialBudget time.Duration) (*http.Transport, error) {
 	forward := ssrf.NewPinnedDialer(allowedProxyCIDRs, dialBudget)
 	transport, err := newTransport(proxyProfile, forward)
@@ -95,9 +88,7 @@ func NewSSRFSafeTransport(proxyProfile *models.ProxyProfile, allowedProxyCIDRs [
 	return transport, nil
 }
 
-// NewProxyHostSSRFSafeTransport creates an http.Transport for an explicit proxy
-// profile that enforces SSRF checks on the proxy endpoint itself while
-// delegating target hostname DNS resolution to the proxy.
+// NewProxyHostSSRFSafeTransport creates an http.Transport for an explicit proxy profile that enforces SSRF checks on the proxy endpoint itself while delegating target hostname DNS resolution to the proxy.
 func NewProxyHostSSRFSafeTransport(proxyProfile *models.ProxyProfile, allowedProxyCIDRs []*net.IPNet, dialBudget time.Duration) (*http.Transport, error) {
 	if proxyProfile == nil || strings.TrimSpace(proxyProfile.URL) == "" {
 		return NewSSRFSafeTransport(nil, allowedProxyCIDRs, dialBudget)
@@ -196,8 +187,7 @@ func NewRestyClient(proxyProfile *models.ProxyProfile, timeout time.Duration, re
 	return client, nil
 }
 
-// NewRestyClientNoProxy creates a resty.Client that explicitly bypasses
-// environment proxy variables by using a no-proxy transport.
+// NewRestyClientNoProxy creates a resty.Client that explicitly bypasses environment proxy variables by using a no-proxy transport.
 func NewRestyClientNoProxy(timeout time.Duration, retries int) *resty.Client {
 	client := resty.New()
 	client.SetTimeout(timeout)
@@ -209,11 +199,6 @@ func NewRestyClientNoProxy(timeout time.Duration, retries int) *resty.Client {
 	return client
 }
 
-// retryFailedBeforeResponse retries a request whose connection failed before
-// any response arrived, unless it timed out: a timed-out attempt already used
-// the whole timeout, so retrying would multiply the wait. Resty passes a nil
-// response for its own pre-request errors and a response with RawResponse set
-// when response middleware such as SetResult parsing fails; neither is retried.
 func retryFailedBeforeResponse(resp *resty.Response, err error) bool {
 	var netErr net.Error
 	timedOut := errors.As(err, &netErr) && netErr.Timeout()
@@ -221,16 +206,12 @@ func retryFailedBeforeResponse(resp *resty.Response, err error) bool {
 }
 
 // NewRestyClientWithFlareSolverr creates a resty.Client with optional FlareSolverr support
-// Note: FlareSolverr config is passed separately since it's at ScrapersConfig.FlareSolverr (top-level),
-// not inside ProxyConfig (which only holds proxy settings).
-// Per N-8: returns *ScraperClientResult instead of 3-value tuple.
 func NewRestyClientWithFlareSolverr(proxyProfile *models.ProxyProfile, flaresolverrCfg models.FlareSolverrConfig, timeout time.Duration, retries int) (*ScraperClientResult, error) {
 	client, err := NewRestyClient(proxyProfile, timeout, retries)
 	if err != nil {
 		return nil, err
 	}
 
-	// If no flaresolverr config or disabled, return plain client
 	if !flaresolverrCfg.Enabled {
 		return &ScraperClientResult{
 			Client:       client,
@@ -238,7 +219,6 @@ func NewRestyClientWithFlareSolverr(proxyProfile *models.ProxyProfile, flaresolv
 		}, nil
 	}
 
-	// If FlareSolverr is enabled, create a client
 	fs, err := newFlareSolverr(&flaresolverrCfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create FlareSolverr client: %w", err)

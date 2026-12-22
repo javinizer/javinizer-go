@@ -16,8 +16,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
 )
 
-// MatchesHostSuffix reports whether host equals any domain in domains or is a
-// subdomain of it (case-insensitive, trimmed).
+// MatchesHostSuffix reports whether host equals any domain in domains or is a subdomain of it (case-insensitive, trimmed).
 func MatchesHostSuffix(host string, domains ...string) bool {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host == "" {
@@ -35,8 +34,7 @@ func MatchesHostSuffix(host string, domains ...string) bool {
 	return false
 }
 
-// URLMatchesHost reports whether rawURL parses and its hostname matches any
-// domain in domains via MatchesHostSuffix.
+// URLMatchesHost reports whether rawURL parses and its hostname matches any domain in domains via MatchesHostSuffix.
 func URLMatchesHost(rawURL string, domains ...string) bool {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -45,8 +43,7 @@ func URLMatchesHost(rawURL string, domains ...string) bool {
 	return MatchesHostSuffix(u.Hostname(), domains...)
 }
 
-// ResolveDownloadProxyForHost returns the download and scraper proxy overrides
-// from settings when host matches any domain in domains.
+// ResolveDownloadProxyForHost returns the download and scraper proxy overrides from settings when host matches any domain in domains.
 func ResolveDownloadProxyForHost(host string, settings *models.ScraperSettings, domains ...string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
 	if settings == nil || !MatchesHostSuffix(host, domains...) {
 		return nil, nil, false
@@ -54,8 +51,7 @@ func ResolveDownloadProxyForHost(host string, settings *models.ScraperSettings, 
 	return settings.DownloadProxy, settings.Proxy, true
 }
 
-// ResolveBaseURL returns rawURL trimmed of whitespace and trailing slashes,
-// falling back to defaultURL when rawURL is blank.
+// ResolveBaseURL returns rawURL trimmed of whitespace and trailing slashes, falling back to defaultURL when rawURL is blank.
 func ResolveBaseURL(rawURL, defaultURL string) string {
 	base := strings.TrimSpace(rawURL)
 	if base == "" {
@@ -80,8 +76,7 @@ func CheckHTTPStatus(displayName string, status int) error {
 	}
 }
 
-// FetchHTML waits on limiter (when non-nil), performs a GET via client, decodes
-// the HTML response charset, and optionally detects Cloudflare challenge pages.
+// FetchHTML waits on limiter (when non-nil), performs a GET via client, decodes the HTML response charset, and optionally detects Cloudflare challenge pages.
 func FetchHTML(ctx context.Context, limiter *ratelimit.Limiter, client *resty.Client, targetURL, displayName string, checkChallenge bool) (string, int, error) {
 	if limiter != nil {
 		if err := limiter.Wait(ctx); err != nil {

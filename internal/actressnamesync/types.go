@@ -1,5 +1,4 @@
 // Package actressnamesync runs explicitly confirmed offline Japanese-name jobs.
-// It never derives actor identity from names or starts work from a scrape.
 package actressnamesync
 
 import (
@@ -12,8 +11,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/database"
 )
 
-// Service admission errors are safe categories; underlying storage/path errors
-// must not be returned verbatim by an HTTP handler.
+// Service admission errors are safe categories; underlying storage/path errors must not be returned verbatim by an HTTP handler.
 var (
 	ErrReloadBusy      = errors.New("offline evidence reload already running")
 	ErrReloadFailed    = errors.New("offline evidence reload failed")
@@ -42,7 +40,7 @@ type Repository interface {
 	RecordOfflineNameSyncLeaseProblem(context.Context, database.ActressSyncLease, string, time.Time) error
 }
 
-// Options are server-owned and pinned until restart. They are never HTTP inputs.
+// Options are server-owned and pinned until restart.
 type Options struct {
 	Enabled           bool
 	ArtifactDirectory string
@@ -64,7 +62,7 @@ type SourceInfo struct {
 	RestartRequiredForConfigChanges bool   `json:"restart_required_for_config_changes"`
 }
 
-// SourceChoice is bounded discovery metadata. Searching names grants no binding.
+// SourceChoice is bounded discovery metadata.
 type SourceChoice struct {
 	SourceKey    string    `json:"source_key"`
 	SourceID     string    `json:"source_id"`

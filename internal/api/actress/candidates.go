@@ -24,9 +24,7 @@ type candidateListResponse struct {
 	Total      int64            `json:"total"`
 }
 
-// CandidatePromotionRequest is the presence-aware candidate promotion payload:
-// omitted fields keep the candidate's scraped value while present empty fields
-// clear it.
+// CandidatePromotionRequest is the presence-aware candidate promotion payload: omitted fields keep the candidate's scraped value while present empty fields clear it.
 type CandidatePromotionRequest struct {
 	FirstName    *string `json:"first_name,omitempty"`
 	LastName     *string `json:"last_name,omitempty"`
@@ -94,8 +92,7 @@ func ListCandidates(deps ActressDeps) gin.HandlerFunc {
 	}
 }
 
-// PromoteCandidate handles POST /actresses/candidates/:id/promote — user confirms
-// canonical fields; the candidate becomes a verified user-owned identity.
+// PromoteCandidate handles POST /actresses/candidates/:id/promote — user confirms canonical fields; the candidate becomes a verified user-owned identity.
 //
 //	@Summary		Promote a candidate identity
 //	@Description	Confirms canonical fields and marks the candidate verified and user-owned. Omitted fields keep scraped values; present empty fields clear them. The resolved first_name or japanese_name must remain non-empty, and a present non-empty thumb_url must use HTTP or HTTPS.
@@ -170,8 +167,6 @@ type candidateMutationErrorRule struct {
 	status int
 }
 
-// writeCandidateMutationError applies the route's rules in priority order, so
-// the route keeps its original precedence for wrapped or joined errors.
 func writeCandidateMutationError(c *gin.Context, err error, rules ...candidateMutationErrorRule) {
 	status := http.StatusInternalServerError
 	for _, rule := range rules {
@@ -195,8 +190,7 @@ func isHTTPURL(value string) bool {
 	return err == nil && parsed.Host != "" && (parsed.Scheme == "http" || parsed.Scheme == "https")
 }
 
-// ResolveCollision handles POST /actresses/collisions/:id/resolve — user-only
-// collision resolution with the four outcomes, applied atomically.
+// ResolveCollision handles POST /actresses/collisions/:id/resolve — user-only collision resolution with the four outcomes, applied atomically.
 //
 //	@Summary		Resolve a collision
 //	@Description	Applies one of keep_identity, adopt_canonical, adopt_alias, or reassign atomically.

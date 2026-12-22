@@ -10,12 +10,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// ConfigUpdateService encapsulates the business logic for validating, persisting,
-// and applying a configuration update. The HTTP handler becomes a thin wrapper:
-// parse JSON → call ValidateAndApply → map error to HTTP status.
-//
-// Extracting this service decouples validation/preservation/reload/rollback logic
-// from Gin, making it testable without an HTTP stack.
+// ConfigUpdateService encapsulates the business logic for validating, persisting, and applying a configuration update.
 type ConfigUpdateService struct {
 	rt         *core.APIRuntime
 	deps       *core.APIDeps
@@ -60,8 +55,7 @@ func (s *ConfigUpdateService) loadDiskSnapshot() (*config.Config, error) {
 	return loaded, nil
 }
 
-// UpdateFromDiskSnapshot clones the pre-env disk config snapshot when present
-// (falling back to the live config otherwise), applies mutate, and runs ValidateAndApply.
+// UpdateFromDiskSnapshot clones the pre-env disk config snapshot when present (falling back to the live config otherwise), applies mutate, and runs ValidateAndApply.
 func (s *ConfigUpdateService) UpdateFromDiskSnapshot(mutate func(*config.Config)) error {
 	oldCfg := s.deps.CoreDeps.GetConfig()
 	baseCfg := s.rt.DiskConfigSnapshot()
@@ -73,19 +67,7 @@ func (s *ConfigUpdateService) UpdateFromDiskSnapshot(mutate func(*config.Config)
 	return s.ValidateAndApply(oldCfg, newCfg, nil)
 }
 
-// ValidateAndApply runs the full config update pipeline:
-//  1. Load disk-origin snapshot for secret preservation (pre-env)
-//  2. Preserve redacted secrets from disk state, never runtime state
-//  3. Prepare for persistence (structural validation, no credential check)
-//  4. Clone + apply env overrides -> runtimeCfg
-//  5. Prepare runtime (full validation incl. credentials)
-//  6. Validate translation + proxy tokens against runtimeCfg
-//  7. Save persistedCfg sparsely to disk
-//  8. Reload components (publishes runtimeCfg only on success)
-//  9. Roll back sparsely to diskCfg if reload fails
-//
-// The caller is responsible for serialising concurrent access via
-// RuntimeState.WithConfigUpdateLock before calling this method.
+// ValidateAndApply runs the full config update pipeline.
 func (s *ConfigUpdateService) ValidateAndApply(oldCfg *config.Config, newCfg *config.Config, proxyTokens map[string]string) error {
 	diskCfg, err := s.loadDiskSnapshot()
 	if err != nil {
@@ -143,23 +125,18 @@ func (s *ConfigUpdateService) ValidateAndApply(oldCfg *config.Config, newCfg *co
 	return nil
 }
 
-// --- Typed errors for HTTP status mapping ---
-
-// validationError indicates the new config failed validation (maps to 400).
 type validationError struct {
 	message string
 }
 
 func (e *validationError) Error() string { return e.message }
 
-// persistError indicates the config could not be saved to disk (maps to 500).
 type persistError struct {
 	message string
 }
 
 func (e *persistError) Error() string { return e.message }
 
-// reloadError indicates component reload failed but rollback succeeded (maps to 500).
 type reloadError struct {
 	originalErr error
 	message     string
@@ -167,7 +144,6 @@ type reloadError struct {
 
 func (e *reloadError) Error() string { return e.message }
 
-// rollbackError indicates both reload and rollback failed (maps to 500, critical).
 type rollbackError struct {
 	rollbackErr error
 	originalErr error
@@ -176,9 +152,6 @@ type rollbackError struct {
 
 func (e *rollbackError) Error() string { return e.message }
 
-// mapConfigErrorToHTTP returns the appropriate HTTP status code for a ConfigUpdateService error.
-// Returns 0 for nil errors (caller should send 200).
-// Uses errors.As instead of type switch to correctly handle wrapped errors.
 func mapConfigErrorToHTTP(err error) (int, string) {
 	if err == nil {
 		return 0, ""

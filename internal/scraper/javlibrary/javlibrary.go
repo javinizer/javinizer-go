@@ -21,8 +21,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
-// supportedLanguages lists the language codes supported by JavLibrary.
-// en = English, ja = Japanese, cn = Chinese (Simplified), tw = Chinese (Traditional)
 var (
 	supportedLanguages = []string{"en", "ja", "cn", "tw"}
 	videoReviewOpenRe  = regexp.MustCompile(`(?i)<div\b[^>]*\s+id=(?:["']video_review["'][^>]*>|video_review(?:\s[^>]*>|>))`)
@@ -30,7 +28,6 @@ var (
 	scoreSpanRe        = regexp.MustCompile(`(?is)<span\b[^>]*\s+class=(?:["'](?:[^"']*\s)?score(?:\s[^"']*)?["'][^>]*>|score(?:\s[^>]*>|>))([^<]*)</span>`)
 )
 
-// scraper implements the JavLibrary scraper.
 type scraper struct {
 	scraperutil.BaseScraper
 	flaresolverr *httpclient.FlareSolverr
@@ -38,8 +35,6 @@ type scraper struct {
 	cookies      scraperutil.CookieStore
 }
 
-// New creates a new JavLibrary scraper.
-// newScraper creates a new JavLibrary scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithFlareSolverr(),
@@ -71,7 +66,6 @@ func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig,
 	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "javlibrary.com", "c.impact.jp")
 }
 
-// Close cleans up resources held by the scraper (HTTP client, FlareSolverr).
 func (s *scraper) Close() error {
 	if s.flaresolverr != nil {
 		return s.flaresolverr.Close()
@@ -102,14 +96,9 @@ func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 		if seg == "" {
 			continue
 		}
-		// A direct page URL (e.g. "/en/javliay67q.html") opens as-is via the
-		// ScrapeURL seam; here we only derive a stable ID so MovieID/cache
-		// identity never carries the raw URL (which may embed signed query
-		// params or userinfo).
 		if hasHTMLExt(seg) {
 			return pageIDFromURL(urlStr), nil
 		}
-		// Otherwise strip any stray extension and use the bare segment as the ID.
 		if ext := filepath.Ext(seg); ext != "" {
 			seg = strings.TrimSuffix(seg, ext)
 		}
@@ -120,16 +109,11 @@ func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 	return "", fmt.Errorf("failed to extract ID from URL")
 }
 
-// hasHTMLExt reports whether p's trailing segment carries a page extension
-// (.html/.htm), marking a concrete JavLibrary page rather than a bare ID path.
 func hasHTMLExt(p string) bool {
 	lower := strings.ToLower(strings.TrimRight(p, "/"))
 	return strings.HasSuffix(lower, ".html") || strings.HasSuffix(lower, ".htm")
 }
 
-// isDirectPageURL reports whether rawURL points at a concrete JavLibrary page
-// (a ?v= product URL or .html/.htm page) that should be opened directly rather
-// than searched.
 func isDirectPageURL(rawURL string) bool {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -138,10 +122,6 @@ func isDirectPageURL(rawURL string) bool {
 	return u.Query().Get("v") != "" || hasHTMLExt(u.Path)
 }
 
-// languageFromURL returns the language segment of a JavLibrary URL when it is a
-// supported lang code, falling back to the configured language.
-// redactPageURL strips userinfo, query, and fragment from a URL so only the
-// stable scheme+host+path is retained as provenance (SourceURL).
 func redactPageURL(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -175,8 +155,6 @@ func languageFromURL(rawURL string, fallback string) string {
 	return fallback
 }
 
-// pageIDFromURL derives a best-effort display ID from a direct JavLibrary page
-// URL (the ?v= value, else the path basename minus a page extension).
 func pageIDFromURL(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -206,26 +184,18 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("JavLibrary", "URL not handled by JavLibrary scraper")
 	}
 
-	// ScrapeURL is the direct-detail-page seam only. Search-shaped or unclear
-	// URLs are refused with a typed NotFound so the query layer falls back to
-	// the ID-based keyword search (which understands ?keyword= etc.).
 	if !isDirectPageURL(rawURL) {
 		return nil, models.NewScraperNotFoundError("JavLibrary", "URL is not a direct page; use search instead")
 	}
 
 	resultLanguage := languageFromURL(rawURL, s.language)
 
-	// Fetch the raw URL, but only ever surface a redacted copy as provenance
-	// (SourceURL): signed query tokens or userinfo must not be persisted.
 	html, err := s.fetchPageCtx(ctx, rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch JavLibrary page: %w", err)
 	}
 
 	if strings.Contains(html, `id="video_info"`) {
-		// The page slug is passed as fallbackID; parseDetailPage extracts the
-		// canonical product code from <div id="video_id"> and uses it as
-		// result.ID, falling back to the slug only when extraction fails.
 		movieID := pageIDFromURL(rawURL)
 		return s.parseDetailPage(html, movieID, redactPageURL(rawURL), resultLanguage)
 	}
@@ -241,14 +211,11 @@ func (s *scraper) keywordSearchURL(id string) string {
 	return fmt.Sprintf("%s/%s/vl_searchbyid.php?keyword=%s", s.BaseURL, s.language, url.QueryEscape(id))
 }
 
-// Search searches for a movie by ID with context support.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("JavLibrary scraper is disabled")
 	}
 
-	// A direct page URL (e.g. ".../javliay67q.html" or a ?v= product URL) is
-	// opened and parsed as-is — no keyword search, no ID extraction.
 	if s.CanHandleURL(id) && isDirectPageURL(id) {
 		pageID := pageIDFromURL(id)
 		html, err := s.fetchPageCtx(ctx, id)
@@ -258,32 +225,25 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		if !strings.Contains(html, `id="video_info"`) {
 			return nil, models.NewScraperNotFoundError("JavLibrary", "page does not contain video info")
 		}
-		// The search term is passed as fallbackID; parseDetailPage extracts the
-		// canonical product code from <div id="video_id"> and uses it as
-		// result.ID, falling back to the search term only when extraction fails.
 		return s.parseDetailPage(html, pageID, redactPageURL(id), languageFromURL(id, s.language))
 	}
 
 	searchURL := s.keywordSearchURL(id)
-	// Fetch the search page
 	html, err := s.fetchPageCtx(ctx, searchURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch search page: %w", err)
 	}
 
-	// Check if search landed directly on a detail page (contains video_info div)
 	if strings.Contains(html, `id="video_info"`) {
 		logging.Debugf("JavLibrary: Search landed directly on detail page for %s", id)
 		return s.parseSearchedPage(html, id, searchURL)
 	}
 
-	// Otherwise, look for a movie link in search results
 	detailPath := s.extractMovieURLFromHTML(html, id)
 	if detailPath == "" {
 		return nil, models.NewScraperNotFoundError("JavLibrary", fmt.Sprintf("movie %s not found on JavLibrary", id))
 	}
 
-	// Build full detail URL
 	detailURL := detailPath
 	if !strings.HasPrefix(detailPath, "http") {
 		trimmed := strings.TrimPrefix(detailPath, "/")
@@ -303,9 +263,6 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	return s.parseSearchedPage(detailHTML, id, detailURL)
 }
 
-// parseSearchedPage parses a detail page reached by searching for id. A
-// landed page or a legacy link carries no ID until parsed, so a page naming
-// another title means the search did not find id.
 func (s *scraper) parseSearchedPage(html, id, pageURL string) (*models.ScraperResult, error) {
 	result, err := s.parseDetailPage(html, id, pageURL, s.language)
 	if err == nil && scraperutil.MovieIDsConflict(result.ID, id) {
@@ -332,23 +289,15 @@ func (s *scraper) fetchPageCtx(ctx context.Context, url string) (string, error) 
 	})
 }
 
-// parseDetailPage parses a JavLibrary detail page HTML
-// ParseHTMLRaw parses a JavLibrary detail page from raw HTML.
-// This is the legacy parsing seam that takes raw HTML, ID, and language directly.
-// Prefer the ParseHTML method (models.HTMLParser interface) for new code.
 func (s *scraper) ParseHTMLRaw(html, id, sourceURL, language string) (*models.ScraperResult, error) {
 	return s.parseDetailPage(html, id, sourceURL, language)
 }
 
-// ParseHTML implements the models.HTMLParser interface. It renders the
-// goquery.Document back to HTML and delegates to ParseHTMLRaw with the
-// scraper's configured language and an ID extracted from the source URL.
 func (s *scraper) ParseHTML(doc *goquery.Document, sourceURL string) (*models.ScraperResult, error) {
 	html, err := doc.Html()
 	if err != nil {
 		return nil, fmt.Errorf("javlibrary: failed to render document to HTML: %w", err)
 	}
-	// Extract ID from URL path if possible
 	id := ""
 	if u, parseErr := url.Parse(sourceURL); parseErr == nil {
 		id = extractIDFromURL(u)
@@ -367,9 +316,6 @@ func extractIDFromURL(u *url.URL) string {
 }
 
 func (s *scraper) parseDetailPage(html string, id string, sourceURL string, language string) (*models.ScraperResult, error) {
-	// Page-first ID extraction: derive the canonical product code from the
-	// page's <div id="video_id"> div. The `id` parameter (URL slug or search
-	// term) is only a fallback when page extraction fails.
 	canonicalID := s.extractVideoID(html)
 	if canonicalID == "" {
 		canonicalID = id
@@ -383,16 +329,13 @@ func (s *scraper) parseDetailPage(html string, id string, sourceURL string, lang
 		ContentID: canonicalID,
 	}
 
-	// Parse HTML document for goquery-based extraction
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
 		logging.Warnf("javlibrary: failed to parse HTML document: %v", err)
 	}
 
-	// Title: from <title> tag, strip " - JAVLibrary" suffix and ID prefix
 	result.Title = s.extractTitle(html, id)
 
-	// Structured fields from video_info div
 	result.ReleaseDate = s.extractReleaseDate(html)
 	result.Runtime = s.extractRuntime(html)
 	result.Director = s.extractField(doc, "video_director")
@@ -403,13 +346,10 @@ func (s *scraper) parseDetailPage(html string, id string, sourceURL string, lang
 	result.Actresses, result.CastNameEvidence = s.extractActressesWithEvidence(html)
 	result.CastNameProvenance = castNameProvenance(result.Actresses, result.CastNameEvidence)
 
-	// Description from video_review div
 	result.Description = s.extractDescription(html)
 
-	// Rating from video_rating div
 	result.Rating = s.extractRating(html, doc)
 
-	// Media URLs
 	result.CoverURL = imageutil.NormalizeDMMScreenshotURL(s.extractCoverURL(html))
 	result.CoverURL = imageutil.UpgradeCoverResolution(result.CoverURL)
 	result.CoverURL = imageutil.UpgradeDMMCoverCDN(result.CoverURL)
@@ -422,7 +362,6 @@ func (s *scraper) parseDetailPage(html string, id string, sourceURL string, lang
 	result.ScreenshotURL = normalizedScreenshots
 	result.TrailerURL = s.extractTrailerURL(html)
 
-	// Filter out cover URL from screenshots if present
 	if result.CoverURL != "" && len(result.ScreenshotURL) > 0 {
 		filtered := make([]string, 0, len(result.ScreenshotURL))
 		for _, ss := range result.ScreenshotURL {
@@ -451,7 +390,6 @@ func (s *scraper) parseDetailPage(html string, id string, sourceURL string, lang
 	return result, nil
 }
 
-// extractTitle extracts the movie title from HTML
 func (s *scraper) extractTitle(html string, id string) string {
 	re := regexp.MustCompile(`<title>([^<]+)</title>`)
 	matches := re.FindStringSubmatch(html)
@@ -460,15 +398,10 @@ func (s *scraper) extractTitle(html string, id string) string {
 	}
 	title := strings.TrimSpace(matches[1])
 
-	// Strip " - JAVLibrary" suffix
 	if idx := strings.LastIndex(title, " - JAVLibrary"); idx > 0 {
 		title = title[:idx]
 	}
 
-	// Strip the canonical product-code prefix (e.g., "ONED-120 " or
-	// "[ONED-120] "). The code is derived from the page's video_id div,
-	// matching the page-first result ID, with the passed ID as fallback when
-	// extraction fails.
 	code := s.extractVideoID(html)
 	if code == "" {
 		code = id
@@ -480,7 +413,6 @@ func (s *scraper) extractTitle(html string, id string) string {
 	return strings.TrimSpace(title)
 }
 
-// extractCoverURL extracts the cover image URL from the video_jacket_img element
 func (s *scraper) extractCoverURL(html string) string {
 	re := regexp.MustCompile(`id="video_jacket_img"[^>]*src="([^"]+)"`)
 	matches := re.FindStringSubmatch(html)
@@ -488,7 +420,6 @@ func (s *scraper) extractCoverURL(html string) string {
 		return matches[1]
 	}
 
-	// Fallback: look for jacket image in video_jacket link
 	re = regexp.MustCompile(`id="video_jacket"[^>]*href="([^"]+)"`)
 	matches = re.FindStringSubmatch(html)
 	if len(matches) > 1 {
@@ -502,7 +433,6 @@ func (s *scraper) extractCoverURL(html string) string {
 	return ""
 }
 
-// extractReleaseDate extracts release date from video_date div
 func (s *scraper) extractReleaseDate(html string) *time.Time {
 	re := regexp.MustCompile(`id="video_date"[^>]*>[\s\S]*?class="text">(\d{4}-\d{2}-\d{2})<`)
 	matches := re.FindStringSubmatch(html)
@@ -513,7 +443,6 @@ func (s *scraper) extractReleaseDate(html string) *time.Time {
 		}
 	}
 
-	// Fallback: any date near "Release Date:"
 	re = regexp.MustCompile(`Release Date:[\s\S]*?(\d{4}-\d{2}-\d{2})`)
 	matches = re.FindStringSubmatch(html)
 	if len(matches) > 1 {
@@ -525,9 +454,7 @@ func (s *scraper) extractReleaseDate(html string) *time.Time {
 	return nil
 }
 
-// extractRuntime extracts runtime from video_length div
 func (s *scraper) extractRuntime(html string) int {
-	// JavLibrary uses "Length:" with <span class="text">120</span> min(s)
 	re := regexp.MustCompile(`id="video_length"[^>]*>[\s\S]*?class="text">(\d+)<`)
 	matches := re.FindStringSubmatch(html)
 	if len(matches) > 1 {
@@ -537,7 +464,6 @@ func (s *scraper) extractRuntime(html string) int {
 		}
 	}
 
-	// Fallback
 	re = regexp.MustCompile(`(?:Length|Duration):[^0-9]*(\d+)\s*min`)
 	matches = re.FindStringSubmatch(html)
 	if len(matches) > 1 {
@@ -549,9 +475,6 @@ func (s *scraper) extractRuntime(html string) int {
 	return 0
 }
 
-// extractVideoID extracts the canonical product code from a detail page's
-// <div id="video_id">...</div> (e.g. "ONED-120"). Empty if absent. Used as the
-// primary source for result.ID in parseDetailPage and for title prefix stripping.
 func (s *scraper) extractVideoID(html string) string {
 	pattern := `id="video_id"[\s\S]*?</div>`
 	re := regexp.MustCompile(pattern)
@@ -567,8 +490,6 @@ func (s *scraper) extractVideoID(html string) string {
 	return ""
 }
 
-// extractField reads only the requested field's own anchor, never a later
-// sibling section. Empty or absent fields must remain empty.
 func (s *scraper) extractField(doc *goquery.Document, divID string) string {
 	if doc == nil {
 		return ""
@@ -576,9 +497,7 @@ func (s *scraper) extractField(doc *goquery.Document, divID string) string {
 	return strings.TrimSpace(doc.Find("#" + divID).First().Find("a").First().Text())
 }
 
-// extractGenres extracts genres from the video_genres div
 func (s *scraper) extractGenres(html string) []string {
-	// Genres are in: <span class="genre"><a href="..." rel="tag">GenreName</a></span>
 	re := regexp.MustCompile(`class="genre"[^>]*><a[^>]*>([^<]+)</a>`)
 	matches := re.FindAllStringSubmatch(html, -1)
 
@@ -596,9 +515,7 @@ func (s *scraper) extractGenres(html string) []string {
 	return genres
 }
 
-// extractActressesWithEvidence extracts cast names and transient source metadata.
 func (s *scraper) extractActressesWithEvidence(html string) ([]models.ActressInfo, []models.CastNameEvidence) {
-	// Cast is in: <span class="star"><a href="..." rel="tag">ActressName</a></span>
 	re := regexp.MustCompile(`class="star"[^>]*><a([^>]*)>([^<]+)</a>`)
 	matches := re.FindAllStringSubmatch(html, -1)
 
@@ -607,23 +524,15 @@ func (s *scraper) extractActressesWithEvidence(html string) ([]models.ActressInf
 	seen := make(map[string]bool)
 	for _, m := range matches {
 		if len(m) > 2 {
-			// Decode the source label once, before classification, guards and dedup.
-			// A literal entity displayed by the source must not be decoded twice.
 			name := strings.TrimSpace(htmltext.UnescapeString(m[2]))
 			override, overridden := s.castNameOverride(m[1], name)
 			key := name
 			if overridden {
-				// Do not discard a configured performer just because another
-				// source ID has the same displayed name.
 				key += "\x00" + override.FirstName + "\x00" + override.LastName
 			}
 			if name != "" && !seen[key] {
 				seen[key] = true
 				evidence = append(evidence, models.CastNameEvidence{SourceID: castSourceID(m[1]), DisplayName: name, ManualOverride: overridden})
-				// Map the displayed script, not the page language: localized
-				// pages can still contain either native or romanized cast names.
-				// Preserve native text as supplied; do not infer romanization or
-				// convert simplified/traditional Han characters.
 				if strings.ContainsFunc(name, func(r rune) bool {
 					return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana)
 				}) {
@@ -634,8 +543,6 @@ func (s *scraper) extractActressesWithEvidence(html string) ([]models.ActressInf
 					actresses = append(actresses, override)
 					continue
 				}
-				// Preserve the existing romanized token order. The source does
-				// not provide separate given-name and family-name fields.
 				parts := strings.Fields(name)
 				firstName := ""
 				lastName := ""
@@ -655,32 +562,23 @@ func (s *scraper) extractActressesWithEvidence(html string) ([]models.ActressInf
 	return actresses, evidence
 }
 
-// extractDescription extracts the movie description from the page.
-// JavLibrary typically doesn't include movie descriptions on detail pages.
-// We check the meta description tag first, then fall back to any review text.
 func (s *scraper) extractDescription(html string) string {
-	// First check meta description tag
 	re := regexp.MustCompile(`(?i)<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']`)
 	matches := re.FindStringSubmatch(html)
 	if len(matches) > 1 {
 		return strings.TrimSpace(matches[1])
 	}
-	// Fallback 1: look for text in video_review div
 	re = regexp.MustCompile(`id="video_review"[^>]*>[\s\S]*?class="text"[^>]*>([\s\S]*?)</td>`)
 	matches = re.FindStringSubmatch(html)
 	if len(matches) > 1 {
 		desc := strings.TrimSpace(matches[1])
-		// Filter out if it's just rating stars without actual review text
 		if len(desc) >= 20 && !strings.Contains(desc, "star-rating-control") {
 			return desc
 		}
 	}
-	// Fallback 2: look for any text content that looks like a description
-	// (more than 50 chars and not just a rating)
 	re = regexp.MustCompile(`id="video_review"[^>]*>([\s\S]*?)</div>`)
 	matches = re.FindStringSubmatch(html)
 	if len(matches) > 1 {
-		// Extract just the text content, stripping HTML tags
 		text := strings.TrimSpace(matches[1])
 		text = regexp.MustCompile(`<[^>]+>`).ReplaceAllString(text, " ")
 		text = regexp.MustCompile(`\s+`).ReplaceAllString(text, " ")
@@ -695,7 +593,6 @@ func (s *scraper) extractSeries(doc *goquery.Document) string {
 	return s.extractField(doc, "video_series")
 }
 
-// extractRating extracts the movie rating (score) from the JavLibrary page.
 func (s *scraper) extractRating(html string, doc *goquery.Document) *models.Rating {
 	if doc != nil {
 		if sel := doc.Find("#video_review span.score").First(); sel.Length() > 0 {
@@ -749,7 +646,6 @@ func parseRatingScore(raw string) *models.Rating {
 	return &models.Rating{Score: score}
 }
 
-// extractScreenshotURLs extracts screenshot/image gallery URLs from the page
 var screenshotURLPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`data-src="([^"]+\.jpg[^"]*)"`),
 	regexp.MustCompile(`src="([^"]*sample[^"]*\.jpg[^"]*)"`),
@@ -769,23 +665,18 @@ func (s *scraper) extractScreenshotURLs(html string) []string {
 	var screenshotURLs []string
 	seen := make(map[string]bool)
 
-	// Helper to add URL if not seen and not a placeholder
 	addURL := func(url string) {
 		if url == "" || seen[url] {
 			return
 		}
-		// Filter out redirect URLs
 		if strings.Contains(url, "redirect.php") || strings.Contains(url, "redirect%") {
 			return
 		}
-		// Filter out placeholder/loading images
 		if strings.Contains(url, "loading") || strings.Contains(url, "blank") ||
 			strings.Contains(url, "placeholder") || strings.Contains(url, "icon") ||
-			strings.Contains(url, "head2.jpg") { // Non-screenshot URLs on JavLibrary
+			strings.Contains(url, "head2.jpg") {
 			return
 		}
-		// Filter out DMM cover URLs (pl.jpg = cover, ps.jpg = poster)
-		// These should not be included as screenshots
 		if strings.Contains(url, "pl.jpg") || strings.Contains(url, "ps.jpg") {
 			return
 		}
@@ -804,30 +695,25 @@ func (s *scraper) extractScreenshotURLs(html string) []string {
 	return screenshotURLs
 }
 
-// extractTrailerURL extracts the trailer/sample video URL
 func (s *scraper) extractTrailerURL(html string) string {
-	// Look for video source tags with sample/trailer context
 	re := regexp.MustCompile(`src="([^"]*sample[^"]*\.mp4[^"]*)"`)
 	matches := re.FindStringSubmatch(html)
 	if len(matches) > 1 {
 		return matches[1]
 	}
 
-	// Look for video tag with sample context
 	re = regexp.MustCompile(`<video[^>]*src="([^"]+)"[^>]*>[^<]*sample`)
 	matches = re.FindStringSubmatch(html)
 	if len(matches) > 1 {
 		return matches[1]
 	}
 
-	// Look for a href with mp4 in sample_movie or similar
 	re = regexp.MustCompile(`href="([^"]*sample_movie[^"]*\.mp4[^"]*)"`)
 	matches = re.FindStringSubmatch(html)
 	if len(matches) > 1 {
 		return matches[1]
 	}
 
-	// Fallback: any mp4 URL in a sample context
 	re = regexp.MustCompile(`href="([^"]*\.mp4[^"]*)"`)
 	matches = re.FindStringSubmatch(html)
 	if len(matches) > 1 {
@@ -837,23 +723,17 @@ func (s *scraper) extractTrailerURL(html string) string {
 	return ""
 }
 
-// Compiled regexes for extracting video entries from JavLibrary search result pages.
 var reVideoThumbDiv = regexp.MustCompile(`<div[^>]*class="video"[^>]*>[\s\S]*?<div class="id">([^<]+)</div>`)
 var reVideoThumbID = regexp.MustCompile(`id="vid_([a-zA-Z0-9]+)"`)
 var reLegacyHrefLang = regexp.MustCompile(`href="(/?(?:en|ja|cn|tw)/\?v=[a-zA-Z0-9]+)"`)
 var reLegacyHrefQuery = regexp.MustCompile(`href="(\?v=[a-zA-Z0-9]+)"`)
 
-// extractMovieURLFromHTML extracts the movie detail link from search results
 func (s *scraper) extractMovieURLFromHTML(html string, searchID string) string {
-	// Pattern 1: Current JavLibrary format uses relative HTML links
-	// e.g., <div class="video" id="vid_javliat76u"> with <div class="id">ONED-025</div>
 	matches := reVideoThumbDiv.FindAllStringSubmatch(html, -1)
 	picker := scraperutil.NewMovieIDPicker(searchID)
 	offered := false
 	for _, m := range matches {
-		// Extract vid_ ID from the full match (order-independent)
 		if vidMatch := reVideoThumbID.FindStringSubmatch(m[0]); len(vidMatch) > 1 {
-			// reVideoThumbDiv captures the displayed catalog ID in group 1.
 			picker.Offer("?v="+vidMatch[1], m[1])
 			offered = true
 		}
@@ -863,7 +743,6 @@ func (s *scraper) extractMovieURLFromHTML(html string, searchID string) string {
 		return detailPath
 	}
 
-	// Pattern 2: Legacy format with ?v= query parameter
 	matches2 := reLegacyHrefLang.FindStringSubmatch(html)
 	if len(matches2) > 1 {
 		return matches2[1]
@@ -876,7 +755,6 @@ func (s *scraper) extractMovieURLFromHTML(html string, searchID string) string {
 	return ""
 }
 
-// isValidLanguage checks if the language code is supported by JavLibrary
 func isValidLanguage(lang string) bool {
 	for _, l := range supportedLanguages {
 		if l == lang {

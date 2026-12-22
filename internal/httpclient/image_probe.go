@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image"
-	_ "image/jpeg" // register the JPEG decoder for image.DecodeConfig
+	_ "image/jpeg"
 	"io"
 	"net/http"
 
@@ -12,14 +12,9 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// imageProbeBytes is how much of an image ProbeImageSize requests; JPEG
-// dimensions sit in the first few kilobytes.
 const imageProbeBytes = 64 << 10
 
-// NewImageClient builds the client a scraper uses to probe images on its
-// media hosts. Probes fetch the files the downloader fetches next, so they
-// follow the same routing: the scraper's download_proxy when set, otherwise
-// its proxy.
+// NewImageClient builds the client a scraper uses to probe images on its media hosts.
 func NewImageClient(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, downloadProxy ...*models.ProxyConfig) *resty.Client {
 	imageSettings := settings.Clone()
 	var globalDownloadProxy *models.ProxyConfig
@@ -37,11 +32,7 @@ func NewImageClient(settings *models.ScraperSettings, globalProxy *models.ProxyC
 	).Client
 }
 
-// ProbeImageSize reads the start of an image with a Range request and returns
-// its dimensions. status is the HTTP status, or 0 when no response arrived;
-// any status other than 200 or 206 is returned as an error. A server that
-// ignores Range answers 200 with the whole file, of which only the first
-// imageProbeBytes are decoded.
+// ProbeImageSize reads the start of an image with a Range request and returns its dimensions.
 func ProbeImageSize(ctx context.Context, client *resty.Client, imageURL string) (width, height, status int, err error) {
 	resp, err := client.R().SetContext(ctx).SetDoNotParseResponse(true).
 		SetHeader("Range", fmt.Sprintf("bytes=0-%d", imageProbeBytes-1)).

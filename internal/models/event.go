@@ -5,10 +5,6 @@ import (
 	"time"
 )
 
-// ---------------------------------------------------------------------------
-// Typed enums — type X string for GORM compatibility with existing string columns
-// ---------------------------------------------------------------------------
-
 // EventCategory represents the category of a structured event log entry.
 type EventCategory string
 

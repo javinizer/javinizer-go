@@ -21,31 +21,20 @@ import (
 )
 
 const (
-	// defaultDownloadBase is the host that serves release assets
-	// (github.com/.../releases/download/...). It is distinct from the GitHub
-	// API host (api.github.com) used by the checker.
 	defaultDownloadBase = "https://github.com"
-	// maxAssetSize caps how much we will download/write for a release binary,
-	// guarding against a malformed or hostile response streaming forever.
-	maxAssetSize = 256 * 1024 * 1024 // 256MB
-	// maxChecksumSize caps the checksums.txt download.
-	maxChecksumSize = 1 * 1024 * 1024 // 1MB
+	maxAssetSize        = 256 * 1024 * 1024
+	maxChecksumSize     = 1 * 1024 * 1024
 )
 
-// InstallMethod describes how the running binary was installed, so the
-// self-upgrade can defer to the right package manager instead of clobbering a
-// managed install.
+// InstallMethod describes how the running binary was installed, so the self-upgrade can defer to the right package manager instead of clobbering a managed install.
 type InstallMethod int
 
 const (
 	// InstallMethodManual covers a direct binary download or build-from-source.
-	// These are safe to self-replace in place.
 	InstallMethodManual InstallMethod = iota
-	// InstallMethodHomebrew means the binary lives under a Homebrew Cellar;
-	// self-replacing it would diverge from brew's bookkeeping, so we hand off.
+	// InstallMethodHomebrew means the binary lives under a Homebrew Cellar; self-replacing it would diverge from brew's bookkeeping, so we hand off.
 	InstallMethodHomebrew
-	// InstallMethodScoop means the binary lives under a Scoop apps dir;
-	// self-replacing it would diverge from scoop's manifest, so we hand off.
+	// InstallMethodScoop means the binary lives under a Scoop apps dir; self-replacing it would diverge from scoop's manifest, so we hand off.
 	InstallMethodScoop
 )
 
@@ -62,14 +51,9 @@ func (m InstallMethod) String() string {
 }
 
 // AssetName returns the release asset filename for the given GOOS/GOARCH.
-// macOS uses the universal binary (one asset for both arches); linux is
-// arch-specific; windows publishes only amd64 today. This must stay in sync
-// with the asset names produced by .github/workflows/cli-release.yml
-// (javinizer-<os>-<arch>).
 func AssetName(goos, goarch string) (string, error) {
 	switch goos {
 	case "darwin":
-		// A universal binary is published for darwin, so arch is irrelevant.
 		return "javinizer-darwin-universal", nil
 	case "linux":
 		switch goarch {
@@ -77,7 +61,6 @@ func AssetName(goos, goarch string) (string, error) {
 			return "javinizer-linux-" + goarch, nil
 		}
 	case "windows":
-		// Only windows-amd64 is published by CI today; windows-arm64 would 404.
 		if goarch == "amd64" {
 			return "javinizer-windows-amd64.exe", nil
 		}
@@ -85,10 +68,7 @@ func AssetName(goos, goarch string) (string, error) {
 	return "", fmt.Errorf("no release asset for %s/%s", goos, goarch)
 }
 
-// DetectInstallMethod inspects the running executable path to guess how
-// javinizer was installed. It is intentionally conservative: only paths that
-// clearly belong to a package manager are flagged as such, so a manual install
-// that happens to live somewhere unusual still gets the self-replace path.
+// DetectInstallMethod inspects the running executable path to guess how javinizer was installed.
 func DetectInstallMethod(exePath string) InstallMethod {
 	p := strings.ToLower(filepath.ToSlash(exePath))
 	if strings.Contains(p, "/cellar/javinizer") || strings.Contains(p, "/linuxbrew/") && strings.Contains(p, "/cellar/") {
@@ -100,9 +80,7 @@ func DetectInstallMethod(exePath string) InstallMethod {
 	return InstallMethodManual
 }
 
-// ParseChecksums extracts the SHA256 hash for assetName from the contents of a
-// checksums.txt file (sha256sum output: "<hash>  <name>" or "<hash> *<name>").
-// Returns an error if the asset is not listed.
+// ParseChecksums extracts the SHA256 hash for assetName from the contents of a checksums.txt file (sha256sum output: "<hash> <name>" or "<hash> *<name>").
 func ParseChecksums(data []byte, assetName string) (string, error) {
 	for _, line := range strings.Split(string(data), "\n") {
 		fields := strings.Fields(line)
@@ -119,64 +97,36 @@ func ParseChecksums(data []byte, assetName string) (string, error) {
 	return "", fmt.Errorf("checksum for %s not found in checksums.txt", assetName)
 }
 
-// UpgradeOptions configures an Upgrade run. All fields are optional: a
-// zero-value UpgradeOptions (with a non-empty CurrentVersion) performs a real
-// upgrade against the live GitHub release. Tests inject an HTTPClient pointed
-// at an httptest server and/or a stub Checker to avoid the network.
+// UpgradeOptions configures an Upgrade run.
 type UpgradeOptions struct {
-	// CurrentVersion is the running version (e.g. version.Short()). Required.
-	CurrentVersion string
-	// Force upgrades even when already at the latest version.
-	Force bool
-	// CheckOnly reports whether an update is available without downloading.
-	CheckOnly bool
-	// PreRelease, when true, discovers the newest release including
-	// prereleases (via the /releases list) instead of the latest stable
-	// (/releases/latest). Lets a user on stable opt into a newer prerelease.
-	PreRelease bool
-	// Repo overrides the GitHub owner/repo (default defaultRepo).
-	Repo string
-	// APIBaseURL overrides the GitHub API base (tests).
-	APIBaseURL string
-	// DownloadBaseURL overrides the release-asset host (tests).
+	CurrentVersion  string
+	Force           bool
+	CheckOnly       bool
+	PreRelease      bool
+	Repo            string
+	APIBaseURL      string
 	DownloadBaseURL string
-	// HTTPClient overrides the HTTP client used for downloads + API.
-	HTTPClient *http.Client
-	// Checker overrides the release checker (tests). When nil, a real
-	// githubChecker is constructed from Repo/APIBaseURL.
-	Checker Checker
-	// ExePath overrides the running-binary path (default os.Executable()).
-	ExePath string
-	// Out receives progress messages (default os.Stdout).
-	Out io.Writer
-	// Environment classifies how javinizer is running (docker/desktop/cli),
-	// set by the caller (cmd layer) via system.DetectEnvironment. The library
-	// can't import internal/desktop to compute it itself (import cycle), so the
-	// command layer injects it. Docker and desktop builds can't self-swap and
-	// get an environment-specific handoff instead. Zero value ("") behaves as
-	// CLI to keep backward compatibility for callers that don't set it.
-	Environment system.Environment
+	HTTPClient      *http.Client
+	Checker         Checker
+	ExePath         string
+	Out             io.Writer
+	Environment     system.Environment
 }
 
 // UpgradeResult is the outcome of an Upgrade run.
 type UpgradeResult struct {
-	CurrentVersion string
-	LatestVersion  string
-	TagName        string
-	AssetName      string
-	UpToDate       bool
-	Upgraded       bool
-	// Handoff is true when the install is managed by a package manager OR the
-	// running environment can't self-swap (docker image / desktop bundle), and
-	// the caller was told the right upgrade command instead.
+	CurrentVersion     string
+	LatestVersion      string
+	TagName            string
+	AssetName          string
+	UpToDate           bool
+	Upgraded           bool
 	Handoff            bool
 	InstallMethod      InstallMethod
 	InstallEnvironment system.Environment
 }
 
-// Upgrade checks for, downloads, and applies the latest release, replacing the
-// running binary in place. It never touches a Homebrew/Scoop-managed install —
-// for those it prints the correct upgrade command and returns Handoff=true.
+// Upgrade checks for, downloads, and applies the latest release, replacing the running binary in place.
 func Upgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResult, error) {
 	opts = resolveUpgradeDefaults(opts)
 	out := opts.Out
@@ -189,9 +139,6 @@ func Upgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResult, error) {
 	if chk == nil {
 		chk = newGitHubCheckerWithBaseURL(opts.Repo, opts.APIBaseURL)
 	}
-	// Thread the prerelease opt-in into the real checker. Stub checkers in
-	// tests need not implement PreReleaseChecker — the assert fails silently
-	// and the stub returns whatever it is configured to return.
 	if opts.PreRelease {
 		if pc, ok := chk.(PreReleaseChecker); ok {
 			pc.SetPreRelease(true)
@@ -230,17 +177,8 @@ func Upgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResult, error) {
 		return result, nil
 	}
 
-	// Record the running environment on the result so callers (and tests) can
-	// see which path was taken even when no swap happens.
 	result.InstallEnvironment = opts.Environment
 
-	// Environment-aware handoff: docker images are read-only (an in-place
-	// binary replace would be lost on container recreate), and desktop builds
-	// perform a bundle-level self-swap via the in-app "Update & restart" button
-	// rather than via this CLI command. In both cases, defer to the right
-	// upgrade path instead of attempting a CLI swap that would silently fail
-	// or break the install. This runs after the up-to-date check so a no-op
-	// upgrade still reports "already up to date" without a handoff.
 	if opts.Environment == system.EnvironmentDocker || opts.Environment == system.EnvironmentDesktop {
 		result.Handoff = true
 		_, _ = fmt.Fprintf(out, "%s\n", system.UpgradeInstructions(opts.Environment))
@@ -250,15 +188,11 @@ func Upgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResult, error) {
 	return installUpgrade(ctx, opts, result, latest, upgradeTarget{goos: runtime.GOOS, goarch: runtime.GOARCH, locateExecutable: resolveExePath})
 }
 
-// upgradeTarget describes the local runtime used for release asset selection
-// and installed executable discovery.
 type upgradeTarget struct {
 	goos, goarch     string
 	locateExecutable func(override string) (string, error)
 }
 
-// installUpgrade handles the on-disk install after Upgrade has established
-// that the release is eligible and no environment-level handoff applies.
 func installUpgrade(ctx context.Context, opts UpgradeOptions, result *UpgradeResult, latest *versionInfo, target upgradeTarget) (*UpgradeResult, error) {
 	asset, err := AssetName(target.goos, target.goarch)
 	if err != nil {
@@ -303,7 +237,6 @@ func installUpgrade(ctx context.Context, opts UpgradeOptions, result *UpgradeRes
 	return result, nil
 }
 
-// resolveUpgradeDefaults fills in zero-value fields with production defaults.
 func resolveUpgradeDefaults(opts UpgradeOptions) UpgradeOptions {
 	if opts.Repo == "" {
 		opts.Repo = defaultRepo
@@ -323,16 +256,10 @@ func resolveUpgradeDefaults(opts UpgradeOptions) UpgradeOptions {
 	return opts
 }
 
-// resolveExePath returns the absolute path of the running binary, following
-// symlinks so the replacement targets the real file (not a /usr/local/bin
-// symlink whose target lives elsewhere).
 func resolveExePath(override string) (string, error) {
 	return resolveExePathWithExecutable(override, os.Executable)
 }
 
-// resolveExePathWithExecutable isolates discovery of the running executable.
-// An explicit override bypasses discovery; a discovery failure must not become
-// a usable replacement target, even when the resolver also returns a path.
 func resolveExePathWithExecutable(override string, executable func() (string, error)) (string, error) {
 	p := override
 	if p == "" {
@@ -344,25 +271,18 @@ func resolveExePathWithExecutable(override string, executable func() (string, er
 	}
 	resolved, err := filepath.EvalSymlinks(p)
 	if err != nil {
-		// Fall back to the raw path if symlink resolution fails (e.g. the file
-		// was just replaced); the caller still gets a usable target.
 		//nolint:nilerr // intentional fallback: a resolution error is not fatal here.
 		return p, nil
 	}
 	return resolved, nil
 }
 
-// downloadAndReplace fetches the checksums and the asset, verifies the SHA256,
-// and atomically swaps the binary into place.
 func downloadAndReplace(ctx context.Context, opts UpgradeOptions, exePath, tag, asset string) error {
 	return downloadAndReplaceWithStagingFile(ctx, opts, exePath, tag, asset, func(dir, pattern string) (upgradeStagingFile, error) {
 		return os.CreateTemp(dir, pattern)
 	})
 }
 
-// upgradeStagingFile is the open staging resource whose contents must be flushed
-// and closed before verification and publication. The production implementation
-// remains an OS file in the installed binary's directory for atomic replacement.
 type upgradeStagingFile interface {
 	io.Writer
 	Name() string
@@ -387,9 +307,6 @@ func downloadAndReplaceWithStagingFile(ctx context.Context, opts UpgradeOptions,
 		return err
 	}
 
-	// Write the asset to a temp file in the same directory as the running
-	// binary so the final rename is atomic (same filesystem). A cross-device
-	// rename would fail with EXDEV.
 	tmp, err := createTemp(dir, ".javinizer-upgrade-*.tmp")
 	if err != nil {
 		if os.IsPermission(err) {
@@ -398,7 +315,6 @@ func downloadAndReplaceWithStagingFile(ctx context.Context, opts UpgradeOptions,
 		return fmt.Errorf("create temp file in %s: %w", dir, err)
 	}
 	tmpPath := tmp.Name()
-	// Ensure the temp file is removed if anything below fails.
 	defer func() {
 		if err := tmp.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
 			logging.Debugf("closing temp upgrade file: %v", err)
@@ -421,7 +337,6 @@ func downloadAndReplaceWithStagingFile(ctx context.Context, opts UpgradeOptions,
 		return err
 	}
 
-	// The binary must be executable before it takes the target path.
 	//nolint:gosec // G302: the downloaded binary must be executable (0o755) to run.
 	if err := os.Chmod(tmpPath, 0o755); err != nil {
 		return fmt.Errorf("chmod asset: %w", err)
@@ -435,10 +350,6 @@ func downloadAndReplaceWithStagingFile(ctx context.Context, opts UpgradeOptions,
 }
 
 // DownloadTo streams a URL into w, capping the total bytes read at maxSize.
-// It enforces HTTPS end to end: the initial URL and every redirect must be
-// https, because a checksum fetched over the same insecure channel as the
-// binary authenticates nothing (a MITM could swap both). An oversized response
-// fails closed rather than being silently truncated into a partial parse.
 func DownloadTo(ctx context.Context, client *http.Client, url string, w io.Writer, maxSize int64) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -504,20 +415,7 @@ func VerifyFileSHA256(path, expected string) error {
 	return nil
 }
 
-// ReplaceBinary atomically replaces the binary at target with the file at
-// source. source and target must be on the same filesystem.
-//
-// On Unix, os.Rename atomically swaps the file even when target is the running
-// binary (the running process keeps the old inode).
-//
-// On Windows, the running exe is locked and cannot be overwritten in place, so
-// the running binary is renamed to "<target>.old" (Windows permits renaming a
-// running exe) before the new file is moved into place. The .old file is
-// removed best-effort; if it is still locked it is left for a later run.
-//
-// The Windows path is split into replaceBinaryWindows so it can be unit-tested
-// on any OS (it uses only os.Rename/os.Remove, which are cross-platform);
-// ReplaceBinary dispatches on runtime.GOOS at runtime.
+// ReplaceBinary atomically replaces the binary at target with the file at source.
 func ReplaceBinary(target, source string) error {
 	if runtime.GOOS == "windows" {
 		return replaceBinaryWindows(target, source)
@@ -525,7 +423,6 @@ func ReplaceBinary(target, source string) error {
 	return replaceBinaryUnix(target, source)
 }
 
-// replaceBinaryUnix swaps source over target via a single atomic rename.
 func replaceBinaryUnix(target, source string) error {
 	if err := os.Rename(source, target); err != nil {
 		if os.IsPermission(err) {
@@ -536,28 +433,13 @@ func replaceBinaryUnix(target, source string) error {
 	return nil
 }
 
-// replaceBinaryWindows implements the Windows running-exe replacement.
-//
-// It self-heals a prior interrupted upgrade: if target is missing but a .old
-// backup exists, the backup is restored first — otherwise the os.Remove(old)
-// below would delete the only good copy and brick the install permanently.
-//
-// If the new-binary rename fails, the previous binary is rolled back from .old;
-// if the rollback ALSO fails, the error is surfaced (not swallowed) and names
-// the .old path so the user can recover manually.
 func replaceBinaryWindows(target, source string) error {
 	return replaceBinaryWindowsWithRename(target, source, os.Rename)
 }
 
-// replaceBinaryWindowsWithRename keeps rename failures local to one replacement
-// attempt. Stat and Remove always use the real filesystem so backup discovery
-// and cleanup retain the same safety checks as the production path.
 func replaceBinaryWindowsWithRename(target, source string, rename func(string, string) error) error {
 	old := target + ".old"
 
-	// Self-heal from a prior interrupted upgrade: restore .old -> target so the
-	// remove+rename below has a valid binary to work with and doesn't delete the
-	// only good copy.
 	if _, err := os.Stat(target); os.IsNotExist(err) {
 		if _, err := os.Stat(old); err == nil {
 			if err := rename(old, target); err != nil {
@@ -566,19 +448,16 @@ func replaceBinaryWindowsWithRename(target, source string, rename func(string, s
 		}
 	}
 
-	_ = os.Remove(old) // best effort; may be locked from a prior run
+	_ = os.Remove(old)
 	if err := rename(target, old); err != nil {
 		return fmt.Errorf("rename current binary to .old: %w", err)
 	}
 	if err := rename(source, target); err != nil {
-		// Rollback: restore the previous binary. If the rollback ALSO fails,
-		// surface it (don't silently leave no binary at target) and point the
-		// user at the .old file for manual recovery.
 		if rbErr := rename(old, target); rbErr != nil {
 			return fmt.Errorf("install new binary: %w (rollback also failed: %v; previous binary preserved at %s — rename it back manually)", err, rbErr, old)
 		}
 		return fmt.Errorf("install new binary: %w", err)
 	}
-	_ = os.Remove(old) // best effort
+	_ = os.Remove(old)
 	return nil
 }

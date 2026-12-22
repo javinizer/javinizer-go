@@ -7,10 +7,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/system"
 )
 
-// InstallEnvironmentInjector stamps the bootstrap-detected install environment
-// (desktop/docker/cli) into each request's context so error handlers can tailor
-// operator guidance to how javinizer is running. The environment is a
-// process-level constant read from CoreDeps; nil deps fall back to CLI.
+// InstallEnvironmentInjector stamps the bootstrap-detected install environment (desktop/docker/cli) into each request's context so error handlers can tailor operator guidance to how javinizer is running.
 func InstallEnvironmentInjector(deps *commandutil.CoreDeps) gin.HandlerFunc {
 	var env system.Environment
 	if deps != nil {

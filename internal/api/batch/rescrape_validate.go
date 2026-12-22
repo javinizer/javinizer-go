@@ -26,9 +26,6 @@ func validateRescrapeRequest(req *contracts.BatchRescrapeRequest) (int, string) 
 			return http.StatusBadRequest, "Manual search input cannot be empty"
 		}
 
-		// Apply the cleaned value back to the request so downstream consumers
-		// use the sanitized version. This mutation is intentional and
-		// documented — the cleaned value replaces the raw input.
 		req.ManualSearchInput = cleaned
 	}
 
@@ -47,18 +44,6 @@ func validateRescrapeRequest(req *contracts.BatchRescrapeRequest) (int, string) 
 	return 0, ""
 }
 
-// resolveRescrapeMergeOptions resolves the merge-strategy seam strings from a
-// BatchRescrapeRequest into a workflow.MergeOptions (preset is
-// resolved at this boundary and overrides scalar/array). Returns the resolved
-// MergeOptions and a bool indicating whether the caller actually supplied any
-// merge options (preset/scalar/array non-empty), so RescrapeCmd.MergeEnabled
-// can be set accurately. When the caller supplied nothing, the returned
-// MergeOptions is zero and the bool is false — preserving the historical
-// wholesale-replace rescrape behavior.
-//
-// Assumes the request was already validated by validateRescrapeRequest (which
-// rejects invalid preset/scalar/array values); a defensive error return is
-// kept for direct callers that skip validation.
 func resolveRescrapeMergeOptions(req *contracts.BatchRescrapeRequest) (workflow.MergeOptions, bool, error) {
 	supplied := req.Preset != "" || req.ScalarStrategy != "" || req.ArrayStrategy != ""
 	if !supplied {
@@ -89,20 +74,9 @@ func writeErrorResponse(c *gin.Context, status int, isGone bool, errMsg string) 
 	c.JSON(status, contracts.ErrorResponse{Error: errMsg})
 }
 
-// rescrapeNotAllowed reports whether a job's current status prevents rescrape.
-// Rescrape is only allowed when the job is Pending (not yet run) or Completed
-// (finished, safe to re-run). All other states — Running, Cancelled, Failed,
-// etc. — are rejected. The former redundant `snap.Status == JobStatusRunning`
-// clause is subsumed since Running is neither Pending nor Completed.
 func rescrapeNotAllowed(snap *worker.BatchJobStatus) bool {
-	// Logically deleted jobs are never rescrapeable, even if their status is
-	// still Pending or Completed — rescrape must return the 410 deleted path.
 	if snap.IsDeleted {
 		return true
 	}
-	// Rescrape rejects any Running job. The apply-phase rescrape admission
-	// presumes the merged write-back machinery (Phase 2, D5); until then the
-	// apply worker's per-file write-back can clobber a mid-run rescrape
-	// (codex P4-C), so running-jobs reject regardless of current_phase.
 	return snap.Status != models.JobStatusPending && snap.Status != models.JobStatusCompleted
 }

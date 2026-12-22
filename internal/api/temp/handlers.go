@@ -23,8 +23,6 @@ import (
 
 var newTempImageHTTPClient = httpclient.NewAdaptiveMediaProxyHTTPClient
 
-// serveTempPoster serves temporarily cropped posters from the configured temp directory.
-// These are created during batch scraping for preview in the review page.
 // @Router /api/v1/temp/posters/{jobId}/{filename} [get]
 // @Summary Serve temporary poster image
 // @Description Serves temporarily cropped posters from batch jobs. These are ephemeral and preserved when organization fails for retry.
@@ -42,16 +40,11 @@ func serveTempPoster(rt *core.APIRuntime) gin.HandlerFunc {
 		jobID := c.Param("jobId")
 		filename := c.Param("filename")
 
-		// Validate filename has .jpg extension
 		if !strings.HasSuffix(strings.ToLower(filename), ".jpg") {
 			c.JSON(http.StatusNotFound, gin.H{errorResponseKey: notFoundMessage})
 			return
 		}
 
-		// Get the job's stored TempDir for consistent path resolution
-		// This ensures temp posters remain accessible even if system.temp_dir is changed
-		// If job is not in memory (evicted after 24h cleanup), falls back to config TempDir
-		// This is acceptable for ephemeral temp posters since they're cleaned up on organization
 		tempDir := tempCfg.TempDir
 		if deps.JobStore != nil {
 			if job, ok := deps.JobStore.GetJob(jobID); ok && job.TempDir != "" {
@@ -66,9 +59,6 @@ func serveTempPoster(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Read once and serve those exact bytes. Hashing the path and then
-		// reopening it through c.File leaves a replacement window where the
-		// identity headers can describe a different poster than the response body.
 		body, err := os.ReadFile(posterPath)
 		if err != nil {
 			c.JSON(http.StatusNotFound, gin.H{errorResponseKey: notFoundMessage})
@@ -79,8 +69,6 @@ func serveTempPoster(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// serveCroppedPoster serves persistent cropped posters from data/posters/
-// These are stored in the database and persist across scraping sessions
 // @Router /api/v1/posters/{filename} [get]
 // @Summary Serve cropped poster image
 // @Description Serves persistent cropped posters from the database. These persist across scraping sessions.
@@ -104,23 +92,16 @@ func serveCroppedPoster() gin.HandlerFunc {
 			return
 		}
 
-		// Check if file exists and is accessible before serving
 		if _, err := os.Stat(posterPath); err != nil {
 			c.JSON(http.StatusNotFound, gin.H{errorResponseKey: notFoundMessage})
 			return
 		}
 
-		// Set cache headers for better performance
 		c.Header("Cache-Control", "public, max-age=86400")
 		c.File(posterPath)
 	}
 }
 
-// serveTempImage proxies remote images for preview UI.
-// This is used for hotlink-protected sources (e.g., JavBus) where direct browser loads may return 403.
-// When server-side image caching is enabled (system.image_cache_enabled), fetched images are persisted
-// to disk under {temp_dir}/image-cache/ so they remain available when the source is unreachable.
-// Stale-if-error: an expired entry whose re-fetch fails is served from disk rather than erroring.
 // @Router /api/v1/temp/image [get]
 // @Summary Proxy remote images
 // @Description Proxies remote images for preview UI, handling hotlink protection and CORS issues. When image caching is enabled, fetched images are persisted server-side with stale-if-error semantics.
@@ -352,15 +333,10 @@ func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, down
 	writeImageResponse(c, body, contentTypeForExt(extForContentType(sniffed)), "private, max-age=300")
 }
 
-// resolveTempImageReferer selects a compatible Referer for preview image proxy requests.
 func resolveTempImageReferer(downloadURL, configuredReferer string) string {
 	return httpclient.ResolveMediaReferer(downloadURL, configuredReferer)
 }
 
-// isSafePathSegment reports whether s is a single safe path segment: non-empty,
-// not "." or "..", and containing no path separators (os.PathSeparator or '/').
-// filepath.Base alone is insufficient because filepath.Base("..") == "..",
-// which would let a jobID/filename of ".." escape its intended directory.
 func resolvePosterPath(dir string, segments ...string) (string, bool) {
 	for _, segment := range segments {
 		if !isSafePathSegment(segment) {

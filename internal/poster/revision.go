@@ -5,9 +5,7 @@ import (
 	"github.com/spf13/afero"
 )
 
-// AssetRevision is the identity of the exact poster bytes measured by the
-// poster manager. It is aliased from the shared primitive so downloader and
-// API layers compare the same representation without an import cycle.
+// AssetRevision is the identity of the exact poster bytes measured by the poster manager.
 type AssetRevision = assetidentity.AssetRevision
 
 const (
@@ -22,8 +20,7 @@ func MeasureAsset(fs afero.Fs, path string) (AssetRevision, error) {
 	return assetidentity.Measure(fs, path)
 }
 
-// ValidFingerprint reports whether value is absent or a canonical SHA-256
-// digest. Empty remains valid for legacy persisted crop envelopes.
+// ValidFingerprint reports whether value is absent or a canonical SHA-256 digest.
 func ValidFingerprint(value string) bool {
 	return assetidentity.ValidFingerprint(value)
 }

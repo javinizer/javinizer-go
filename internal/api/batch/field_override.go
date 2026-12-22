@@ -14,7 +14,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// getBatchMovieSources godoc
 // @Summary Get per-source raw scraper results for a movie
 // @Description Returns each successful scraper's raw ScraperResult for the movie, used by the review-page source viewer to offer per-field overrides. ScraperResults are persisted in the job envelope and survive server restarts. A synthesized single-source fallback is returned only for legacy envelopes persisted before this feature or when provenance was never set.
 // @Tags web
@@ -47,10 +46,6 @@ func getBatchMovieSources(rt *core.APIRuntime) gin.HandlerFunc {
 		if prov != nil && prov.ScraperResults != nil {
 			results = prov.ScraperResults
 		}
-		// Fallback: synthesize a single-source result from the aggregated movie
-		// when ScraperResults is empty. This covers legacy envelopes persisted
-		// before ScraperResults were persisted, or cases where provenance was
-		// never set (e.g. cache-hit scrapes that pre-date this feature).
 		if len(results) == 0 && result != nil && result.Movie != nil {
 			if synth := scrape.ScraperResultFromCachedMovie(result.Movie); synth != nil {
 				results = []*models.ScraperResult{synth}
@@ -64,7 +59,6 @@ func getBatchMovieSources(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// overrideBatchMovieField godoc
 // @Summary Override a field with a source's value
 // @Description Cherry-pick a single field's value from the named source's raw scraper results, overwriting the aggregated movie field and updating provenance attribution. Mirrors the original Javinizer "Replace" button (javinizergui.ps1:2538).
 // @Tags web
@@ -92,9 +86,6 @@ func overrideBatchMovieField(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Admission gate + lease (D16). The override commits movie row +
-		// provenance + envelope transactionally inside the op (D4) — no
-		// post-op PersistJobByID.
 		job, release, admitted := admitOrWriteError(c, deps.GetJobStore().AcquireEditAccess)
 		if !admitted {
 			return
@@ -107,9 +98,6 @@ func overrideBatchMovieField(rt *core.APIRuntime) gin.HandlerFunc {
 			if mapBatchEditError(c, err) {
 				return
 			}
-			// Domain validation failures keep the historical 400; transactional
-			// commit failures (composite tx leg) are internal — 500 per the
-			// swagger contract, never silently swallowed as 400.
 			if strings.Contains(err.Error(), "unsupported field") ||
 				strings.Contains(err.Error(), "did not contribute") ||
 				strings.Contains(err.Error(), "no provenance available") {
@@ -129,9 +117,6 @@ func overrideBatchMovieField(rt *core.APIRuntime) gin.HandlerFunc {
 			fieldSources = prov.FieldSources
 			actressSources = prov.ActressSources
 		}
-		// audit F-R8-3: the result, provenance, and family revisions were all
-		// captured INSIDE the same keyed operation — no release→lookup gap can
-		// pair response content at revision N with a racer's N+1 baseline.
 		var revEcho *uint64
 		if result != nil {
 			rv := result.Revision

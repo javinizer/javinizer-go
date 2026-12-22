@@ -1,7 +1,4 @@
-// Package operationmode defines the OperationMode type used across the
-// application to classify file-organization strategies.  It is a leaf
-// package with no internal dependencies so that any package can import
-// it without creating cycles.
+// Package operationmode defines the OperationMode type used across the application to classify file-organization strategies.
 package operationmode
 
 import (
@@ -59,10 +56,7 @@ func ParseOperationMode(raw string) (OperationMode, error) {
 	}
 }
 
-// RequiresOrganize reports whether the mode performs file operations
-// (move/copy/link/rename) and so needs the organize step to run.
-// in-place and in-place-norenamefolder rename the file in place and MUST run
-// organize; metadata-artwork does no file ops and preview is non-mutating.
+// RequiresOrganize reports whether the mode performs file operations (move/copy/link/rename) and so needs the organize step to run.
 func (m OperationMode) RequiresOrganize() bool {
 	switch m {
 	case OperationModeOrganize, OperationModeInPlace, OperationModeInPlaceNoRenameFolder:

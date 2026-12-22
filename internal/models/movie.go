@@ -8,10 +8,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// ---------------------------------------------------------------------------
-// History typed enums — type X string for GORM compatibility with existing string columns
-// ---------------------------------------------------------------------------
-
 // HistoryOperation represents the type of operation recorded in history.
 type HistoryOperation string
 
@@ -68,15 +64,15 @@ type Movie struct {
 	ID               string      `json:"id" gorm:"index"`
 	DisplayTitle     string      `json:"display_title"`
 	Title            string      `json:"title"`
-	OriginalTitle    string      `json:"original_title"` // Japanese/original language title
+	OriginalTitle    string      `json:"original_title"`
 	Description      string      `json:"description" gorm:"type:text"`
 	ReleaseDate      *time.Time  `json:"release_date"`
 	ReleaseYear      int         `json:"release_year"`
-	Runtime          int         `json:"runtime"` // in minutes
+	Runtime          int         `json:"runtime"`
 	Director         string      `json:"director"`
-	Maker            string      `json:"maker"`  // Studio/maker
-	Label            string      `json:"label"`  // Sub-label
-	Series           string      `json:"series"` // Series name
+	Maker            string      `json:"maker"`
+	Label            string      `json:"label"`
+	Series           string      `json:"series"`
 	RatingScore      float64     `json:"rating_score" gorm:"column:rating_score"`
 	RatingVotes      int         `json:"rating_votes" gorm:"column:rating_votes"`
 	RatingWarning    string      `json:"rating_warning,omitempty" gorm:"-"`
@@ -84,47 +80,29 @@ type Movie struct {
 	TrailerURL       string      `json:"trailer_url"`
 	OriginalFileName string      `json:"original_filename"`
 
-	// Relationships
 	Actresses    []Actress     `json:"actresses" gorm:"many2many:movie_actresses;foreignKey:ContentID;joinForeignKey:MovieContentID;References:ID;joinReferences:ActressID"`
 	Credits      []MovieCredit `json:"credits" gorm:"-"`
 	ActressOrder string        `json:"-" gorm:"-"`
 
-	// actorRenderState is presentation-only NFO merge state. Keeping it private
-	// prevents JSON round trips and GORM writes from granting identity authority
-	// to imported actor names. Credits remains the authoritative credit ledger.
 	actorRenderState *actorRenderState
 	nfoActorLinks    *nfoActorLinkState
 
 	RenderDirty      bool  `json:"render_dirty" gorm:"default:false"`
 	RenderGeneration int64 `json:"render_generation"`
 
-	// CreditPolicy carries the collision policy (block|auto_keep|auto_alias) for
-	// the persisting scrape job. Not persisted — consumed by the upserter.
-	CreditPolicy string `json:"-" gorm:"-"`
-	// TrustedCollisionSources lists scraper sources eligible for auto_alias.
-	TrustedCollisionSources []string `json:"-" gorm:"-"`
-	// SkipCreditReconcile marks a cache-hit or no-cast scrape re-persist:
-	// existing credits and the stored actress association stay untouched.
-	SkipCreditReconcile bool `json:"-" gorm:"-"`
-	// RequireExactContentID keeps a forced refresh with an explicit content ID
-	// from adopting another movie through the display/search ID fallback.
-	// Transient, and retained by Clone for deferred scrape persistence.
-	RequireExactContentID bool `json:"-" gorm:"-"`
-	// RefreshMovieID binds that constraint to the parsed requested movie key,
-	// even when the source returns a changed or empty display ID.
-	RefreshMovieID string `json:"-" gorm:"-"`
-	// RefreshExpectedContentID prevents request-key ownership changes while a
-	// forced scrape is in flight from redirecting its later save.
-	RefreshExpectedContentID string `json:"-" gorm:"-"`
+	CreditPolicy             string   `json:"-" gorm:"-"`
+	TrustedCollisionSources  []string `json:"-" gorm:"-"`
+	SkipCreditReconcile      bool     `json:"-" gorm:"-"`
+	RequireExactContentID    bool     `json:"-" gorm:"-"`
+	RefreshMovieID           string   `json:"-" gorm:"-"`
+	RefreshExpectedContentID string   `json:"-" gorm:"-"`
 
 	Genres      []Genre  `json:"genres" gorm:"many2many:movie_genres;foreignKey:ContentID;joinForeignKey:MovieContentID;References:ID;joinReferences:GenreID"`
 	Screenshots []string `json:"screenshot_urls" gorm:"serializer:json"`
 
-	// Translations
 	Translations []MovieTranslation `json:"translations" gorm:"foreignKey:MovieID;references:ContentID"`
 
-	// Metadata
-	SourceName string    `json:"source_name"` // Primary source
+	SourceName string    `json:"source_name"`
 	SourceURL  string    `json:"source_url"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
@@ -229,7 +207,7 @@ func (ActressTranslation) TableName() string {
 
 // GenreTranslationData carries genre translation without a genre_id (resolved later by caller).
 type GenreTranslationData struct {
-	GenreIndex int // Index into movie.Genres for ID resolution
+	GenreIndex int
 	Language   string
 	Name       string
 	SourceName string
@@ -237,7 +215,7 @@ type GenreTranslationData struct {
 
 // ActressTranslationData carries actress translation without an actress_id (resolved later by caller).
 type ActressTranslationData struct {
-	ActressIndex int // Index into movie.Actresses for ID resolution
+	ActressIndex int
 	Language     string
 	FirstName    string
 	LastName     string
@@ -267,11 +245,7 @@ type WordReplacement struct {
 
 // Word replacement match modes (issue #228).
 const (
-	// MatchModeLiteral is the default: the original text matches literally
-	// (token-bounded when it contains the censor character '*').
-	MatchModeLiteral = "literal"
-	// MatchModeWildcard enables the censor-glyph wildcard language: '?'
-	// (and fullwidth '？') match a run of one-or-more censor glyphs.
+	MatchModeLiteral  = "literal"
 	MatchModeWildcard = "wildcard"
 )
 
@@ -281,12 +255,11 @@ func IsValidMatchMode(mode string) bool {
 }
 
 // ActressAlias represents an alternate name mapping for an actress
-// This allows users to consolidate multiple actress names into a canonical one
 type ActressAlias struct {
 	ID               uint      `json:"id" gorm:"primaryKey"`
-	AliasName        string    `json:"alias_name" gorm:"uniqueIndex;not null"` // The alternate name (e.g., "Yui Hatano")
+	AliasName        string    `json:"alias_name" gorm:"uniqueIndex;not null"`
 	AliasNameKey     string    `json:"-" gorm:"index;not null;default:''"`
-	CanonicalName    string    `json:"canonical_name" gorm:"index;not null"` // The canonical/preferred name (e.g., "Hatano Yui")
+	CanonicalName    string    `json:"canonical_name" gorm:"index;not null"`
 	CanonicalNameKey string    `json:"-" gorm:"index;not null;default:''"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
@@ -300,29 +273,25 @@ func (a *ActressAlias) BeforeSave(_ *gorm.DB) error {
 }
 
 // MovieTag represents a custom user-defined tag for a specific movie
-// Tags are used for personal organization and appear in NFO files
 type MovieTag struct {
 	ID        uint      `json:"id" gorm:"primaryKey"`
-	MovieID   string    `json:"movie_id" gorm:"index:idx_movie_tag,unique;not null;size:50"` // Foreign key to movies.content_id (CASCADE handled in Delete)
-	Tag       string    `json:"tag" gorm:"index:idx_movie_tag,unique;not null;size:100"`     // Tag name (case-sensitive)
+	MovieID   string    `json:"movie_id" gorm:"index:idx_movie_tag,unique;not null;size:50"`
+	Tag       string    `json:"tag" gorm:"index:idx_movie_tag,unique;not null;size:100"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Clone returns a deep copy of the Movie.
-// Adding a field to Movie requires updating this method in the same change.
 func (m *Movie) Clone() *Movie {
 	if m == nil {
 		return nil
 	}
 	clone := *m
 	clone.Poster = m.Poster.Clone()
-	// Deep-copy pointer fields
 	if m.ReleaseDate != nil {
 		t := *m.ReleaseDate
 		clone.ReleaseDate = &t
 	}
-	// Deep-copy slice fields
 	if m.Actresses != nil {
 		clone.Actresses = make([]Actress, len(m.Actresses))
 		copy(clone.Actresses, m.Actresses)
@@ -371,11 +340,6 @@ func (m *Movie) Clone() *Movie {
 		clone.Screenshots = make([]string, len(m.Screenshots))
 		copy(clone.Screenshots, m.Screenshots)
 	}
-	// NOTE: copy() is a shallow element copy. This is safe as long as the element
-	// types (MovieTranslation, GenreTranslationData, ActressTranslationData)
-	// contain only value types. If pointer or slice fields are added to these
-	// types in the future, deep-copy those fields here like Genres.Translations
-	// above.
 	if m.Translations != nil {
 		clone.Translations = make([]MovieTranslation, len(m.Translations))
 		copy(clone.Translations, m.Translations)
@@ -393,9 +357,7 @@ func (m *Movie) Clone() *Movie {
 	return &clone
 }
 
-// MarshalJSON flattens PosterState fields into Movie JSON output, preserving the
-// pre-extraction flat wire format. Without this, json:"-" on Poster would cause all
-// poster fields to disappear from API responses.
+// MarshalJSON flattens PosterState fields into Movie JSON output, preserving the pre-extraction flat wire format.
 func (m Movie) MarshalJSON() ([]byte, error) {
 	type Alias Movie
 	aux := &struct {
@@ -426,8 +388,7 @@ func (m Movie) MarshalJSON() ([]byte, error) {
 	return json.Marshal(aux)
 }
 
-// UnmarshalJSON populates PosterState from flat JSON fields, preserving the
-// pre-extraction flat wire format. Required inverse of MarshalJSON.
+// UnmarshalJSON populates PosterState from flat JSON fields, preserving the pre-extraction flat wire format.
 func (m *Movie) UnmarshalJSON(data []byte) error {
 	type Alias Movie
 	aux := &struct {
@@ -489,10 +450,6 @@ func (MovieTag) TableName() string {
 }
 
 // History represents a log of file organization operations.
-// History is the canonical operation-audit log read by the dashboard history
-// endpoints (GET /history, GET /history/stats). BatchFileOperation is the
-// file-move revert ledger read by the reverter; both rows are written for a
-// single successful organize through the production full workflow.
 type History struct {
 	ID           uint             `json:"id" gorm:"primaryKey"`
 	MovieID      string           `json:"movie_id" gorm:"index"`

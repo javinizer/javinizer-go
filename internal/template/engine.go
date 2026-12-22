@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// Package-level compiled regexes for performance
 var (
 	cjkRegex                   = regexp.MustCompile(`[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]`)
 	conditionalTokenRegex      = regexp.MustCompile(`(?i)<IF:[A-Z_]+>|</IF>`)
@@ -27,53 +26,35 @@ const (
 	DefaultMaxConditionalDepth = 32
 )
 
-// engineOptions defines validation and execution limits for template rendering.
 type engineOptions struct {
 	MaxTemplateBytes    int
 	MaxOutputBytes      int
 	MaxConditionalDepth int
-	// Template language configuration (OPT-IN behavior change)
-	// Setting DefaultLanguage changes how unqualified tags like <TITLE> behave
-	DefaultLanguage   string
-	FallbackLanguages []string
+	DefaultLanguage     string
+	FallbackLanguages   []string
 }
 
-// parsedModifier represents a parsed tag modifier with language awareness
-// plus optional per-tag overrides (ACTORS tags only).
 type parsedModifier struct {
 	isLanguage         bool
 	languageSpec       string
 	truncationModifier string
-	firstNameOrder     *bool  // nil = use ctx.FirstNameOrder; non-nil = tag-level override
-	delimiter          string // explicit per-tag joiner from <TAG:DELIM=X> (may be empty)
-	delimSet           bool   // true = DELIM= was present (distinguishes empty value from absent)
+	firstNameOrder     *bool
+	delimiter          string
+	delimSet           bool
 	rejectedLanguage   bool
 }
 
-// tagResolver resolves a tag name to its raw string value from the context.
-// Modifier processing is handled separately by applyModifier.
 type tagResolver func(ctx *Context) (string, error)
 
-// listDelimiterSentinel is an internal marker used by list-type tag resolvers
-// (ACTORS, ACTRESSES, GENRES) to mark the boundary between items.
-// applyModifier replaces this sentinel with the actual delimiter.
 const listDelimiterSentinel = "\x00SEP\x00"
 
 // Engine is a template processor for format strings
 type Engine struct {
-	// Tag pattern matches: <TAG>, <TAG:modifier>, <TAG:value>
-	tagPattern *regexp.Regexp
-	// Conditional pattern matches: <IF:TAG>content</IF>
-	conditionalPattern *regexp.Regexp
-	options            engineOptions
-	// tagRegistry maps tag names to their resolver functions.
-	// Adding a new tag = adding a registry entry.
-	tagRegistry map[string]tagResolver
-	// modifierPipeline is the ordered list of modifier transformation steps.
-	// Each step is tried in order; the first that returns handled=true wins.
-	modifierPipeline []modifierStep
-	// translationResolver handles language-modifier parsing and translated
-	// field lookup, keeping this concern separate from the core engine.
+	tagPattern          *regexp.Regexp
+	conditionalPattern  *regexp.Regexp
+	options             engineOptions
+	tagRegistry         map[string]tagResolver
+	modifierPipeline    []modifierStep
 	translationResolver *translationResolver
 }
 
@@ -95,7 +76,6 @@ func NewEngine() *Engine {
 	return newEngineWithOptions(engineOptions{})
 }
 
-// newEngineWithOptions creates a new template engine with custom limits.
 func newEngineWithOptions(opts engineOptions) *Engine {
 	if opts.MaxTemplateBytes <= 0 {
 		opts.MaxTemplateBytes = DefaultMaxTemplateBytes
@@ -111,11 +91,7 @@ func newEngineWithOptions(opts engineOptions) *Engine {
 	opts.FallbackLanguages = normalizeLanguageList(opts.FallbackLanguages)
 
 	eng := &Engine{
-		// Matches: <ID>, <TITLE:50>, <RELEASEDATE:YYYY-MM-DD>, etc.
-		// Case-insensitive to allow <id>, <Id>, <ID>, etc.
-		tagPattern: regexp.MustCompile(`(?i)<([A-Z_]+)(?::([^>]+))?>`),
-		// Matches: <IF:TAG>content</IF> or <IF:TAG>true<ELSE>false</IF>
-		// Case-insensitive to allow <if:tag>, <IF:TAG>, etc.
+		tagPattern:          regexp.MustCompile(`(?i)<([A-Z_]+)(?::([^>]+))?>`),
 		conditionalPattern:  regexp.MustCompile(`(?is)<IF:([A-Z_]+)>(.*?)(?:<ELSE>(.*?))?</IF>`),
 		options:             opts,
 		tagRegistry:         newTagRegistry(),
@@ -153,7 +129,6 @@ func (e *Engine) clampResult(tmpl string, ctx *Context, result string, maxBytes 
 	if result != "" && len(result) <= maxBytes {
 		return result, nil
 	}
-	// renderBudget renders the template with all title fields truncated to the given byte budget.
 	renderBudget := func(budget int) (string, int, error) {
 		truncCtx := ctx.Clone()
 		truncCtx.Title = e.TruncateTitleBytes(ctx.Title, budget)
@@ -173,7 +148,6 @@ func (e *Engine) clampResult(tmpl string, ctx *Context, result string, maxBytes 
 		}
 		return candidate, len(candidate), nil
 	}
-	// Find the maximum byte budget across all title fields.
 	maxBudget := len(ctx.Title)
 	if len(ctx.OriginalTitle) > maxBudget {
 		maxBudget = len(ctx.OriginalTitle)
@@ -190,9 +164,6 @@ func (e *Engine) clampResult(tmpl string, ctx *Context, result string, maxBytes 
 	if shortestLen == 0 {
 		shortestLen = maxBytes + 1
 	}
-	// Binary search for the largest budget that fits.
-	// For monotonic templates (shorter title = shorter output), this finds the optimal
-	// in O(log N). For non-monotonic templates (conditionals), try a few bounded probes.
 	lo, hi := 0, maxBudget
 	bestFit := ""
 	foundFit := false
@@ -217,9 +188,6 @@ func (e *Engine) clampResult(tmpl string, ctx *Context, result string, maxBytes 
 	if foundFit {
 		return bestFit, nil
 	}
-	// Bounded probes for non-monotonic templates where binary search misses valid budgets.
-	// This happens when conditionals switch branches at rune boundaries (e.g. emoji titles
-	// where a single rune is 4 bytes; binary search may skip the 4-byte budget).
 	for _, budget := range []int{0, 1, 2, 3, 4} {
 		candidate, candLen, err := renderBudget(budget)
 		if err == nil {
@@ -251,15 +219,12 @@ func (e *Engine) ExecuteWithContext(execCtx context.Context, template string, ct
 
 	result := template
 
-	// Step 1: Process conditional blocks first
 	var err error
 	result, err = e.processConditionalsWithContext(execCtx, result, ctx)
 	if err != nil {
 		return "", err
 	}
 
-	// Step 2: Process regular tags
-	// Build replacement map to avoid quadratic string operations
 	tagReplacements := make(map[string]string)
 	matches := e.tagPattern.FindAllStringSubmatch(result, -1)
 
@@ -270,25 +235,22 @@ func (e *Engine) ExecuteWithContext(execCtx context.Context, template string, ct
 			}
 		}
 
-		fullTag := match[0]                  // e.g., "<TITLE:50>" or "<title:50>"
-		tagName := strings.ToUpper(match[1]) // Normalize to uppercase: "TITLE"
+		fullTag := match[0]
+		tagName := strings.ToUpper(match[1])
 		modifier := ""
 		if len(match) > 2 {
-			modifier = match[2] // e.g., "50"
+			modifier = match[2]
 		}
 
-		// Get the value for this tag (only once per unique fullTag)
 		if _, seen := tagReplacements[fullTag]; !seen {
 			value, err := e.resolveTag(tagName, modifier, ctx)
 			if err != nil {
-				// If tag cannot be resolved, use empty string
 				value = ""
 			}
 			tagReplacements[fullTag] = value
 		}
 	}
 
-	// Replace all tags at once using single-pass replacement
 	result = e.tagPattern.ReplaceAllStringFunc(result, func(match string) string {
 		return tagReplacements[match]
 	})
@@ -297,24 +259,17 @@ func (e *Engine) ExecuteWithContext(execCtx context.Context, template string, ct
 		return "", err
 	}
 
-	// Note: sanitization is done by caller if needed
-	// We don't sanitize here because templates might be used for folder paths
-	// which need to preserve slashes
-
 	if err := e.checkExecutionContext(execCtx); err != nil {
 		return "", err
 	}
 	return result, nil
 }
 
-// processConditionals processes conditional blocks in the template
 func (e *Engine) processConditionalsWithContext(execCtx context.Context, template string, ctx *Context) (string, error) {
 	result := template
 
-	// Find all conditional blocks
 	matches := e.conditionalPattern.FindAllStringSubmatch(result, -1)
 
-	// Build replacement map to avoid quadratic string operations
 	blockReplacements := make(map[string]string)
 
 	for i, match := range matches {
@@ -323,19 +278,17 @@ func (e *Engine) processConditionalsWithContext(execCtx context.Context, templat
 				return "", err
 			}
 		}
-		fullBlock := match[0]                // e.g., "<IF:SERIES>Series: <SERIES></IF>" or "<if:series>..."
-		tagName := strings.ToUpper(match[1]) // Normalize to uppercase: "SERIES"
-		trueContent := match[2]              // e.g., "Series: <SERIES>"
+		fullBlock := match[0]
+		tagName := strings.ToUpper(match[1])
+		trueContent := match[2]
 		falseContent := ""
 		if len(match) > 3 {
-			falseContent = match[3] // Content after <ELSE>
+			falseContent = match[3]
 		}
 
-		// Check if the tag has a value
 		value, _ := e.resolveTag(tagName, "", ctx)
 		hasValue := value != ""
 
-		// Choose which content to use
 		replacement := ""
 		if hasValue {
 			replacement = trueContent
@@ -346,7 +299,6 @@ func (e *Engine) processConditionalsWithContext(execCtx context.Context, templat
 		blockReplacements[fullBlock] = replacement
 	}
 
-	// Replace all conditional blocks at once using single-pass replacement
 	result = e.conditionalPattern.ReplaceAllStringFunc(result, func(match string) string {
 		return blockReplacements[match]
 	})
@@ -388,8 +340,7 @@ func (e *Engine) Validate(template string) error {
 	return nil
 }
 
-// ValidateTags checks that every tag token resolves to a known tag and that
-// conditionals are well-formed and unnested.
+// ValidateTags checks that every tag token resolves to a known tag and that conditionals are well-formed and unnested.
 func (e *Engine) ValidateTags(template string) error {
 	if err := e.validateConditionalNesting(template); err != nil {
 		return err
@@ -434,8 +385,6 @@ func (e *Engine) ValidateTags(template string) error {
 	return nil
 }
 
-// validateConditionalNesting rejects nested <IF> blocks because the regex-based
-// processor is single-pass and mis-renders them.
 func (e *Engine) validateConditionalNesting(template string) error {
 	depth := 0
 	sawElse := false
@@ -469,9 +418,6 @@ func (e *Engine) validateConditionalNesting(template string) error {
 	return nil
 }
 
-// strictDigitModifier reports whether modifier is a non-empty string of ASCII
-// digits (no sign, no spaces), so <PART:+2> is rejected instead of rendering
-// "+1" via fmt's plus-flag reinterpretation.
 func strictDigitModifier(modifier string) bool {
 	if modifier == "" {
 		return false
@@ -485,9 +431,6 @@ func strictDigitModifier(modifier string) bool {
 	return err == nil && n >= 1 && n <= 9
 }
 
-// isKnownTag reports whether tagName resolves through resolveTag without an
-// "unknown tag" error. It covers the actress-family tags handled in the
-// resolveTag switch and every entry in the tag registry.
 func (e *Engine) isKnownTag(tagName string) bool {
 	switch tagName {
 	case "ACTORS", "ACTRESSES", "ACTRESS", "ACTORNAME", "ACTRESSNAME":
@@ -513,16 +456,7 @@ func (e *Engine) checkExecutionContext(execCtx context.Context) error {
 	return nil
 }
 
-// resolveTag resolves a tag to its value using the three-step pipeline:
-//  1. Lookup tag in registry → resolve raw value
-//  2. If translatable tag with valid language spec, override with translated value
-//  3. Apply modifier transformation (truncation, case, formatting, etc.)
 func (e *Engine) resolveTag(tagName, modifier string, ctx *Context) (string, error) {
-	// Actress-family tags (<ACTORS>, <ACTRESSES>, <ACTRESS>, <ACTORNAME>,
-	// <ACTRESSNAME>) support per-tag modifiers — language (JA), name order
-	// (FIRST/LAST), and delimiter (DELIM=x). These need both the context and
-	// the modifier at resolution time, so they bypass the registry/applyModifier
-	// split (which keeps modifier handling context-free).
 	switch tagName {
 	case "ACTORS", "ACTRESSES":
 		return e.resolveActressListTag(modifier, ctx), nil
@@ -540,7 +474,6 @@ func (e *Engine) resolveTag(tagName, modifier string, ctx *Context) (string, err
 		return "", err
 	}
 
-	// For translatable tags, check if translation should override the base value
 	parsed := e.translationResolver.parseModifier(tagName, modifier)
 	if e.translationResolver.isTranslatableTag(tagName) && !parsed.rejectedLanguage {
 		translated := e.translationResolver.resolveTranslatedTag(tagName, parsed.languageSpec, ctx)
@@ -554,10 +487,8 @@ func (e *Engine) resolveTag(tagName, modifier string, ctx *Context) (string, err
 	return value, nil
 }
 
-// modifierStep is a single transformation step in the modifier pipeline.
 type modifierStep func(value, modifier, tagName string, parsed parsedModifier) (string, bool)
 
-// applyModifier runs modifierPipeline until a step handles the tag.
 func (e *Engine) applyModifier(value, modifier, tagName string, parsed parsedModifier) string {
 	for _, step := range e.modifierPipeline {
 		if result, handled := step(value, modifier, tagName, parsed); handled {
@@ -567,12 +498,8 @@ func (e *Engine) applyModifier(value, modifier, tagName string, parsed parsedMod
 	return value
 }
 
-// newModifierPipeline builds the ordered pipeline of modifier steps.
-// The order matters: list-sentinel resolution must run first (even with empty modifier),
-// then case-modifier tags, then translatable truncation, then date formatting, then padding.
 func newModifierPipeline(e *Engine) []modifierStep {
 	return []modifierStep{
-		// Step 1: List-type tags — sentinel delimiter resolution.
 		func(value, modifier, tagName string, _ parsedModifier) (string, bool) {
 			switch tagName {
 			case "ACTORS", "ACTRESSES", "GENRES":
@@ -587,7 +514,6 @@ func newModifierPipeline(e *Engine) []modifierStep {
 			return value, false
 		},
 
-		// Step 2: Short-circuit when no modifier is present (after list sentinel check).
 		func(value, modifier, _ string, _ parsedModifier) (string, bool) {
 			if modifier == "" {
 				return value, true
@@ -595,7 +521,6 @@ func newModifierPipeline(e *Engine) []modifierStep {
 			return value, false
 		},
 
-		// Step 3: Case-modifier tags (ID, CONTENTID).
 		func(value, modifier, tagName string, _ parsedModifier) (string, bool) {
 			switch tagName {
 			case "ID", "CONTENTID":
@@ -604,7 +529,6 @@ func newModifierPipeline(e *Engine) []modifierStep {
 			return value, false
 		},
 
-		// Step 4: Translatable tags — truncation from the parsed modifier.
 		func(value, _, tagName string, parsed parsedModifier) (string, bool) {
 			if e.translationResolver.isTranslatableTag(tagName) {
 				if parsed.truncationModifier != "" {
@@ -618,7 +542,6 @@ func newModifierPipeline(e *Engine) []modifierStep {
 			return value, false
 		},
 
-		// Step 5: RELEASEDATE format modifier.
 		func(value, modifier, tagName string, _ parsedModifier) (string, bool) {
 			if tagName == "RELEASEDATE" && value != "" {
 				return e.formatDateFromString(value, modifier), true
@@ -664,16 +587,14 @@ func parsePaddingWidth(modifier string) (int, bool) {
 	return int(trimmed[0] - '0'), true
 }
 
-// formatDateFromString formats a date string (expected "2006-01-02") according to a pattern.
 func (e *Engine) formatDateFromString(dateStr, pattern string) string {
 	t, err := time.Parse("2006-01-02", dateStr)
 	if err != nil {
-		return dateStr // Return as-is if parsing fails
+		return dateStr
 	}
 	return e.formatDate(&t, pattern)
 }
 
-// newSimpleTagRegistry returns direct-field and translatable tags.
 func newSimpleTagRegistry() map[string]tagResolver {
 	registry := make(map[string]tagResolver)
 
@@ -692,9 +613,8 @@ func newSimpleTagRegistry() map[string]tagResolver {
 	registry["LASTNAME"] = func(ctx *Context) (string, error) { return ctx.LastName, nil }
 	registry["PARTSUFFIX"] = func(ctx *Context) (string, error) { return ctx.PartSuffix, nil }
 
-	// Translatable tags — resolved via resolveTranslatedTag with parsed language
 	registry["TITLE"] = func(ctx *Context) (string, error) {
-		return ctx.Title, nil // applyModifier handles translation when engine has language config
+		return ctx.Title, nil
 	}
 	registry["ORIGINALTITLE"] = func(ctx *Context) (string, error) { return ctx.OriginalTitle, nil }
 	registry["DIRECTOR"] = func(ctx *Context) (string, error) { return ctx.Director, nil }
@@ -708,7 +628,6 @@ func newSimpleTagRegistry() map[string]tagResolver {
 	return registry
 }
 
-// newComputedTagRegistry returns computed-value tags (YEAR, RELEASEDATE, etc.).
 func newComputedTagRegistry() map[string]tagResolver {
 	registry := make(map[string]tagResolver)
 
@@ -750,7 +669,6 @@ func newComputedTagRegistry() map[string]tagResolver {
 		return "", nil
 	}
 
-	// Numeric tags with padding support
 	registry["INDEX"] = func(ctx *Context) (string, error) {
 		if ctx.Index > 0 {
 			return fmt.Sprintf("%d", ctx.Index), nil
@@ -766,7 +684,6 @@ func newComputedTagRegistry() map[string]tagResolver {
 	}
 	registry["DISC"] = registry["PART"]
 
-	// Media info tags
 	registry["RESOLUTION"] = func(ctx *Context) (string, error) {
 		info := ctx.getMediaInfo()
 		if info != nil {
@@ -778,9 +695,6 @@ func newComputedTagRegistry() map[string]tagResolver {
 	return registry
 }
 
-// newListTagRegistry returns list-type tags (GENRES, etc.). ACTORS/ACTRESSES
-// are handled directly by resolveActressListTag (resolveTag intercepts them
-// before the registry is consulted), so they are intentionally absent here.
 func newListTagRegistry() map[string]tagResolver {
 	registry := make(map[string]tagResolver)
 
@@ -794,8 +708,6 @@ func newListTagRegistry() map[string]tagResolver {
 	return registry
 }
 
-// newTagRegistry builds the map of tag names to resolver functions by merging
-// the three sub-registries. Actress tags are resolved directly by resolveTag.
 func newTagRegistry() map[string]tagResolver {
 	registry := make(map[string]tagResolver)
 	for k, v := range newSimpleTagRegistry() {
@@ -845,9 +757,7 @@ func (e *Engine) TruncateTitle(title string, maxLen int) string {
 }
 
 // TruncateTitleBytes smartly truncates a title to fit within maxBytes (byte length)
-// This is needed because file paths have byte length limits, not rune count limits
 func (e *Engine) TruncateTitleBytes(title string, maxBytes int) string {
-	// Handle edge cases
 	if maxBytes <= 0 {
 		return ""
 	}
@@ -858,10 +768,7 @@ func (e *Engine) TruncateTitleBytes(title string, maxBytes int) string {
 	marker := "..."
 	markerReserve := 3
 
-	// Preserve legacy budget behavior by reserving 3 bytes for truncation marker.
-	// This keeps truncation cut points stable while changing only visible suffix.
 	if maxBytes <= markerReserve {
-		// Return as many bytes as we can fit (no marker)
 		runes := []rune(title)
 		currentBytes := 0
 		endIdx := 0
@@ -876,41 +783,33 @@ func (e *Engine) TruncateTitleBytes(title string, maxBytes int) string {
 		return string(runes[:endIdx])
 	}
 
-	// Reserve space for marker
 	budget := maxBytes - markerReserve
 	runes := []rune(title)
 	currentBytes := 0
 	endIdx := 0
 
-	// Find the cut point within budget
 	for i, r := range runes {
 		runeSize := len(string(r))
 		if currentBytes+runeSize > budget {
 			break
 		}
 		currentBytes += runeSize
-		endIdx = i + 1 // +1 because we want slice [:endIdx]
+		endIdx = i + 1
 	}
 
 	if endIdx == 0 {
-		// Can't fit even one rune in budget
 		return marker
 	}
 
-	// Build the truncated string
 	truncated := string(runes[:endIdx])
 
-	// For non-CJK text, try to break at word boundary
 	if !e.containsCJK(title) {
-		// Find the last space in the truncated string
 		lastSpacePos := strings.LastIndex(truncated, " ")
 		if lastSpacePos > 0 {
-			// Use word boundary
 			truncated = truncated[:lastSpacePos]
 		}
 	}
 
-	// Always trim trailing spaces before adding marker
 	truncated = strings.TrimRight(truncated, " ")
 
 	return truncated + marker
@@ -927,16 +826,11 @@ func (e *Engine) ValidatePathLength(path string, maxLen int) error {
 	return nil
 }
 
-// containsCJK checks if a string contains CJK characters
 func (e *Engine) containsCJK(s string) bool {
-	// Check for CJK characters (Chinese, Japanese, Korean)
-	// Uses package-level cached regex for performance
 	return cjkRegex.MatchString(s)
 }
 
-// formatDate formats a date according to a pattern
 func (e *Engine) formatDate(date *time.Time, pattern string) string {
-	// Map common patterns to Go's time format
 	pattern = strings.ReplaceAll(pattern, "YYYY", "2006")
 	pattern = strings.ReplaceAll(pattern, "YY", "06")
 	pattern = strings.ReplaceAll(pattern, "MM", "01")
@@ -948,7 +842,6 @@ func (e *Engine) formatDate(date *time.Time, pattern string) string {
 	return date.Format(pattern)
 }
 
-// applyCaseModifier applies case conversion modifiers (UPPERCASE, LOWERCASE)
 func (e *Engine) applyCaseModifier(value, modifier string) string {
 	switch strings.ToUpper(modifier) {
 	case "UPPERCASE", "UPPER":
@@ -956,15 +849,10 @@ func (e *Engine) applyCaseModifier(value, modifier string) string {
 	case "LOWERCASE", "LOWER":
 		return strings.ToLower(value)
 	default:
-		// Unknown modifier, return value as-is
 		return value
 	}
 }
 
-// resolveActressListTag resolves <ACTORS>/<ACTRESSES> with modifier-driven
-// behavior: per-tag JA language preference, FIRST/LAST name order, and the
-// DELIM= keyword for the joiner. It also honours GroupActress substitution
-// (multiple -> @Group, empty/unknown -> @Unknown).
 func (e *Engine) resolveActressListTag(modifier string, ctx *Context) string {
 	if len(ctx.Actresses) == 0 && len(ctx.ActressDetails) == 0 {
 		if ctx.GroupActress {
@@ -983,8 +871,6 @@ func (e *Engine) resolveActressListTag(modifier string, ctx *Context) string {
 	}
 	names := ctx.formatActressNamesLang(preferJa, pm.firstNameOrder)
 
-	// Precedence: explicit DELIM= modifier, ctx.ActressDelimiter, then ", ".
-	// Bare non-keyword modifiers are not delimiters for ACTORS.
 	delimiter := ctx.ActressDelimiter
 	if delimiter == "" {
 		delimiter = ", "
@@ -1009,8 +895,6 @@ func (e *Engine) resolveActressListTag(modifier string, ctx *Context) string {
 		}
 	}
 
-	// Omit blank display names only when joining. Keep the original count
-	// above for group and unknown substitution, and never mutate the context.
 	visibleNames := make([]string, 0, len(names))
 	for _, name := range names {
 		if strings.TrimSpace(name) != "" {
@@ -1020,9 +904,6 @@ func (e *Engine) resolveActressListTag(modifier string, ctx *Context) string {
 	return strings.Join(visibleNames, delimiter)
 }
 
-// resolveActressNameTag resolves the single-name actress tags
-// <ACTRESS>, <ACTORNAME>, <ACTRESSNAME> with the same modifier handling as
-// resolveActressListTag (JA / FIRST / LAST) applied to the first actress.
 func (e *Engine) resolveActressNameTag(modifier string, ctx *Context) string {
 	if ctx.ActressName != "" {
 		return ctx.ActressName
@@ -1041,8 +922,6 @@ func (e *Engine) resolveActressNameTag(modifier string, ctx *Context) string {
 	return ""
 }
 
-// parseActressModifier parses DELIM=<value>, language specs, and FIRST/LAST
-// name-order modifiers on actress tags. Unrecognized bare modifiers return empty.
 func (e *Engine) parseActressModifier(modifier string) parsedModifier {
 	if modifier == "" {
 		return parsedModifier{}
@@ -1058,7 +937,6 @@ func (e *Engine) parseActressModifier(modifier string) parsedModifier {
 		prefix = strings.TrimRight(prefix, ",")
 	}
 
-	// Split the prefix on commas into keyword components.
 	var parts []string
 	if prefix != "" {
 		if strings.Contains(prefix, ",") {
@@ -1084,10 +962,8 @@ func (e *Engine) parseActressModifier(modifier string) parsedModifier {
 			continue
 		}
 		if e.translationResolver.looksLikeLanguageSpec(trimmed) {
-			// Accept the component; preserve the original (single code or chain).
 			normalized := normalizeLanguageCode(trimmed)
 			if normalized == "" {
-				// try as fallback chain
 				chainParts := strings.Split(trimmed, "|")
 				valid := true
 				for _, p := range chainParts {
@@ -1125,9 +1001,6 @@ func (e *Engine) parseActressModifier(modifier string) parsedModifier {
 	return pm
 }
 
-// parseActressOrderModifier recognizes name-order keywords for the
-// <ACTORS>/<ACTRESS>/<ACTORNAME> tags. Returns nil if the token is not an
-// order modifier.
 func parseActressOrderModifier(part string) *bool {
 	switch strings.ToLower(strings.TrimSpace(part)) {
 	case "first", "firstnameorder":
@@ -1140,10 +1013,6 @@ func parseActressOrderModifier(part string) *bool {
 	return nil
 }
 
-// languageSpecPrefersJapanese reports whether the given language spec (which
-// may be a single code like "ja" or a fallback chain like "ja|en") includes
-// Japanese. Used by the <ACTORS:JA> / <ACTRESS:JA> tag modifiers to select
-// actress Japanese-name rendering.
 func languageSpecPrefersJapanese(languageSpec string) bool {
 	for _, lang := range strings.Split(languageSpec, "|") {
 		if strings.EqualFold(strings.TrimSpace(lang), "ja") {
@@ -1153,7 +1022,6 @@ func languageSpecPrefersJapanese(languageSpec string) bool {
 	return false
 }
 
-// resolveGroupUnknownName returns configured, or "@Unknown" when empty.
 func resolveGroupUnknownName(configured string) string {
 	if configured == "" {
 		return "@Unknown"
@@ -1161,7 +1029,6 @@ func resolveGroupUnknownName(configured string) string {
 	return configured
 }
 
-// isUnknownActressName reports whether name is empty or contains "unknown" (case-insensitive).
 func isUnknownActressName(name string) bool {
 	if name == "" {
 		return true

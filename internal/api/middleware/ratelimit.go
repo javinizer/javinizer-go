@@ -19,8 +19,7 @@ type ipLimiterEntry struct {
 	lastSeen time.Time
 }
 
-// IPRateLimiter tracks a rate limiter per client IP and enforces a shared
-// rate and burst for each, evicting stale or excess entries to bound memory.
+// IPRateLimiter tracks a rate limiter per client IP and enforces a shared rate and burst for each, evicting stale or excess entries to bound memory.
 type IPRateLimiter struct {
 	mu         sync.Mutex
 	limiters   map[string]*ipLimiterEntry
@@ -32,8 +31,7 @@ type IPRateLimiter struct {
 	lastSweep  time.Time
 }
 
-// NewIPRateLimiter constructs an IPRateLimiter with the given request rate
-// and burst size per client IP.
+// NewIPRateLimiter constructs an IPRateLimiter with the given request rate and burst size per client IP.
 func NewIPRateLimiter(r rate.Limit, burst int) *IPRateLimiter {
 	return &IPRateLimiter{
 		limiters:   make(map[string]*ipLimiterEntry),
@@ -88,8 +86,7 @@ func (l *IPRateLimiter) evictLocked(now time.Time) {
 	}
 }
 
-// RateLimitMiddleware returns a gin middleware that aborts with 429 when the
-// caller's IP exceeds its rate limit.
+// RateLimitMiddleware returns a gin middleware that aborts with 429 when the caller's IP exceeds its rate limit.
 func RateLimitMiddleware(limiter *IPRateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if limiter == nil {

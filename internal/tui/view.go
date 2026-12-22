@@ -20,8 +20,6 @@ func (m *Model) View() string {
 
 	var content string
 
-	// Active modal overlays short-circuit rendering before any sub-view access,
-	// so a nil sub-view cannot panic while a modal is showing.
 	if m.manualSearch.showing {
 		return m.manualSearch.ViewLocalized(m.Localizer())
 	}
@@ -32,7 +30,6 @@ func (m *Model) View() string {
 		return m.folderPicker.ViewLocalized(m.Localizer())
 	}
 
-	// Render current view
 	switch m.viewMgr.currentView() {
 	case viewBrowser:
 		content = m.renderBrowserView()
@@ -46,7 +43,6 @@ func (m *Model) View() string {
 		content = m.renderHelpView()
 	}
 
-	// Build full view with header and footer
 	header := m.renderHeader()
 	footer := m.renderFooter()
 
@@ -60,15 +56,12 @@ func (m *Model) View() string {
 	return mainView
 }
 
-// renderHeader renders the header bar
 func (m *Model) renderHeader() string {
-	// title bar with dry-run indicator and processing status
 	titleText := m.loc("TUIAppTitle")
 	if m.settingsMgr.get().DryRun {
 		titleText += " " + warning(m.loc("TUIHeaderDryRun"))
 	}
 	if m.taskTracker.isProcessing.Load() {
-		// Add spinning indicator - calculate elapsed time directly for smooth animation
 		spinners := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 		elapsed := time.Since(m.startTime)
 		spinner := spinners[int(elapsed.Milliseconds()/100)%len(spinners)]
@@ -95,7 +88,6 @@ func (m *Model) renderHeader() string {
 		strings.Join([]string{workers, progress, success, failed}, " │ "),
 	)
 
-	// Pad to full width
 	padding := m.width - lipgloss.Width(title) - lipgloss.Width(stats)
 	if padding < 0 {
 		padding = 0
@@ -108,13 +100,11 @@ func (m *Model) renderHeader() string {
 		stats,
 	)
 
-	// Tabs
 	tabs := m.renderTabs()
 
 	return lipgloss.JoinVertical(lipgloss.Left, titleBar, tabs)
 }
 
-// renderTabs renders the tab bar
 func (m *Model) renderTabs() string {
 	var tabItems []string
 
@@ -141,7 +131,6 @@ func (m *Model) renderTabs() string {
 	return strings.Join(tabItems, "")
 }
 
-// renderFooter renders the footer with keybindings
 func (m *Model) renderFooter() string {
 	var keys []string
 
@@ -194,22 +183,16 @@ func (m *Model) renderFooter() string {
 	return helpSeparatorStyle.Render(strings.Join(keys, " │ "))
 }
 
-// renderBrowserView renders the file browser view
 func (m *Model) renderBrowserView() string {
 	if m.browser == nil || m.taskList == nil || m.console == nil {
-		// Return a safe diagnostic instead of panicking from the render path;
-		// this indicates incomplete Model construction but must not crash the TUI.
 		return "tui: browser view is unavailable (component not initialized)"
 	}
 
-	// Calculate available content height (total height - header - tabs - footer)
-	contentHeight := m.height - 6 // Approximate space for header, tabs, footer
+	contentHeight := m.height - 6
 
-	// Split vertically: 60% for tasks, 40% for console
 	taskHeight := contentHeight * 6 / 10
 	consoleHeight := contentHeight * 4 / 10
 
-	// Ensure minimum heights
 	if taskHeight < 10 {
 		taskHeight = 10
 	}
@@ -217,7 +200,6 @@ func (m *Model) renderBrowserView() string {
 		consoleHeight = 8
 	}
 
-	// Split screen: browser on left, tasks + console on right
 	loc := m.Localizer()
 	m.browser.SetLocalizer(loc)
 	m.taskList.SetLocalizer(loc)
@@ -225,14 +207,11 @@ func (m *Model) renderBrowserView() string {
 	browserView := m.browser.View()
 	taskView := m.taskList.View()
 	consoleView := m.console.View()
-	// Clamp derived widths so a very narrow terminal cannot produce
-	// non-positive panel widths that break rendering during resize.
 	panelWidth := m.width/2 - 2
 	if panelWidth < 1 {
 		panelWidth = 1
 	}
 
-	// Stack tasks and console vertically on the right with fixed heights
 	rightPanel := lipgloss.JoinVertical(
 		lipgloss.Left,
 		borderStyle.Width(panelWidth).Height(taskHeight).Render(taskView),
@@ -246,7 +225,6 @@ func (m *Model) renderBrowserView() string {
 	)
 }
 
-// renderDashboardView renders the dashboard view
 func (m *Model) renderDashboardView() string {
 	if m.dashboard == nil {
 		return "tui: dashboard view is unavailable (component not initialized)"
@@ -255,7 +233,6 @@ func (m *Model) renderDashboardView() string {
 	m.dashboard.SetLocalizer(m.Localizer())
 	content := m.dashboard.View()
 
-	// Add completion banner if processing just finished
 	if m.taskTracker.processingComplete.Load() && !m.taskTracker.isProcessing.Load() {
 		banner := m.renderCompletionBanner()
 		content = lipgloss.JoinVertical(lipgloss.Left, banner, "", content)
@@ -264,7 +241,6 @@ func (m *Model) renderDashboardView() string {
 	return content
 }
 
-// renderLogsView renders the logs view
 func (m *Model) renderLogsView() string {
 	if m.logViewer == nil {
 		return "tui: logs view is unavailable (component not initialized)"
@@ -275,19 +251,16 @@ func (m *Model) renderLogsView() string {
 	return m.logViewer.View()
 }
 
-// renderSettingsView renders the settings view
 func (m *Model) renderSettingsView() string {
 	if m.settingsView == nil {
 		return "tui: settings view is unavailable (component not initialized)"
 	}
 
 	m.settingsView.SetLocalizer(m.Localizer())
-	// Update settings state before rendering
 	m.settingsView.UpdateSettings(m.settingsMgr.cursorPos(), m.settingsMgr.get(), m.settingsMgr.languageValue())
 	return m.settingsView.View()
 }
 
-// renderHelpView renders the help view
 func (m *Model) renderHelpView() string {
 	if m.helpView == nil {
 		return "tui: help view is unavailable (component not initialized)"
@@ -296,7 +269,6 @@ func (m *Model) renderHelpView() string {
 	return m.helpView.View()
 }
 
-// renderCompletionBanner renders a completion notification banner
 func (m *Model) renderCompletionBanner() string {
 	elapsed := m.taskTracker.completionTime().Sub(m.startTime).Round(time.Second)
 
@@ -321,10 +293,8 @@ func (m *Model) renderCompletionBanner() string {
 		summary.WriteString(")")
 	}
 
-	// Add navigation hints
 	hints := dimmed(m.loc("TUIProcessingHints"))
 
-	// Style the banner
 	bannerWidth := m.width - 4
 	if bannerWidth < 1 {
 		bannerWidth = 1
@@ -339,15 +309,10 @@ func (m *Model) renderCompletionBanner() string {
 	return bannerStyle.Render(content)
 }
 
-// Helper functions
-
 func helpKey(key, desc string) string {
 	return helpKeyStyle.Render(key) + ":" + helpDescStyle.Render(desc)
 }
 
-// loc returns the localized message for id, applying template data when supplied.
-// It is nil-safe so render code cannot panic if the localizer failed to construct
-// at startup; in that case the raw message id is returned as a last resort.
 func (m *Model) loc(id string, template ...map[string]any) string {
 	if m == nil {
 		return id

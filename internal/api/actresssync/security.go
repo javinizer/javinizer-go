@@ -14,8 +14,6 @@ const intentHeader = "X-Requested-With"
 const intentValue = "javinizer-offline-name-sync"
 const sessionCookieName = "javinizer_session"
 
-// principal uses only the context established by RequireTokenOrSession. A
-// client header, cookie, query value, or JSON field never supplies the identity.
 func principal(c *gin.Context) string {
 	switch c.GetString("auth_method") {
 	case "token":
@@ -23,8 +21,6 @@ func principal(c *gin.Context) string {
 			return "token:" + id
 		}
 	case "session":
-		// The global middleware supports ?session= for image tags. This API
-		// never needs it and must not accept URL-only session authority.
 		cookie, _ := c.Cookie(sessionCookieName)
 		if strings.TrimSpace(cookie) == "" && strings.TrimSpace(c.GetHeader("X-Session-ID")) == "" {
 			return ""
@@ -45,9 +41,6 @@ func (h *handler) authenticated(c *gin.Context) {
 	c.Next()
 }
 
-// writeIntent is CSRF protection, not authentication. Browsers cannot send the
-// required non-simple header cross-origin without a successful preflight. Still
-// check the actual Origin here: CORS response headers alone do not stop writes.
 func (h *handler) writeIntent(c *gin.Context) {
 	if values := c.Request.Header.Values(intentHeader); len(values) != 1 || values[0] != intentValue {
 		fail(c, http.StatusForbidden, "SYNC_WRITE_INTENT_REQUIRED", "offline name sync intent header required")
@@ -57,8 +50,6 @@ func (h *handler) writeIntent(c *gin.Context) {
 		fail(c, http.StatusForbidden, "SYNC_ORIGIN_REJECTED", "request origin is not allowed")
 		return
 	}
-	// CLI clients and same-origin fetches may omit Origin. A contradictory
-	// browser fetch-metadata signal is not an origin-less CLI request.
 	if c.GetHeader("Origin") == "" && strings.EqualFold(c.GetHeader("Sec-Fetch-Site"), "cross-site") {
 		fail(c, http.StatusForbidden, "SYNC_ORIGIN_REJECTED", "request origin is not allowed")
 		return
@@ -76,8 +67,6 @@ func (h *handler) allowedOrigin(origin string, r *http.Request) bool {
 	if err != nil || origin == "null" || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || parsed.Opaque != "" || strings.ContainsAny(origin, " #\t\r\n") {
 		return false
 	}
-	// Compare scheme, hostname and effective port. Do not trust forwarded
-	// headers: a TLS-terminating proxy's public origin must be configured.
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"

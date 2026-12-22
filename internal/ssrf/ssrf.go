@@ -51,8 +51,7 @@ var forbiddenConfigMediaCIDRs = []netip.Prefix{
 	netip.MustParsePrefix("::ffff:169.254.0.0/112"),
 }
 
-// ValidateConfigTrustedMediaCIDRs validates user-configured trusted media CIDRs/IPs,
-// rejecting invalid entries and any range overlapping loopback, link-local, or unspecified networks.
+// ValidateConfigTrustedMediaCIDRs validates user-configured trusted media CIDRs/IPs, rejecting invalid entries and any range overlapping loopback, link-local, or unspecified networks.
 func ValidateConfigTrustedMediaCIDRs(entries []string) error {
 	for _, raw := range entries {
 		token := strings.TrimSpace(raw)
@@ -80,8 +79,6 @@ var (
 	lookupIP   func(context.Context, string) ([]net.IP, error)
 )
 
-// setLookupIPForTest overrides the DNS resolver for testing. Returns a cleanup
-// function that restores the original resolver.
 func setLookupIPForTest(fn func(string) ([]net.IP, error)) func() {
 	if fn == nil {
 		return setLookupIPContextForTest(nil)
@@ -151,7 +148,6 @@ func ipInCIDRs(ip net.IP, cidrs []*net.IPNet) bool {
 }
 
 // ParseCIDRs parses a comma-separated list of CIDR ranges or bare IP addresses.
-// Valid entries are returned as IPNet values; invalid entries are returned separately.
 func ParseCIDRs(raw string) ([]*net.IPNet, []string) {
 	var cidrs []*net.IPNet
 	var invalid []string
@@ -210,14 +206,12 @@ func CheckURL(rawURL string) error {
 	return checkURLWithAllowedCIDRs(context.Background(), rawURL, nil)
 }
 
-// CheckURLWithAllowedCIDRs validates that rawURL uses an http(s) scheme and that any resolved
-// private or internal IP addresses fall within allowedCIDRs.
+// CheckURLWithAllowedCIDRs validates that rawURL uses an http(s) scheme and that any resolved private or internal IP addresses fall within allowedCIDRs.
 func CheckURLWithAllowedCIDRs(rawURL string, allowedCIDRs []*net.IPNet) error {
 	return checkURLWithAllowedCIDRs(context.Background(), rawURL, allowedCIDRs)
 }
 
-// CheckProxiedURL validates rawURL statically without local DNS resolution for
-// requests forwarded through an explicit proxy that performs remote DNS.
+// CheckProxiedURL validates rawURL statically without local DNS resolution for requests forwarded through an explicit proxy that performs remote DNS.
 func CheckProxiedURL(rawURL string) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
@@ -298,8 +292,7 @@ func NewSSRFSafeClient(timeout time.Duration) *http.Client {
 	return NewSSRFSafeClientWithTransport(transport, timeout)
 }
 
-// NewSSRFSafeClientWithTransport wraps an already-SSRF-hardened transport with redirect protection
-// and pins target IP addresses when forwarding through HTTP(S) proxies.
+// NewSSRFSafeClientWithTransport wraps an already-SSRF-hardened transport with redirect protection and pins target IP addresses when forwarding through HTTP(S) proxies.
 func NewSSRFSafeClientWithTransport(transport *http.Transport, timeout time.Duration) *http.Client {
 	return NewSSRFSafeClientWithRoundTripper(NewPinnedProxyRoundTripper(transport, nil), timeout)
 }
@@ -340,8 +333,7 @@ type pinnedProxyRoundTripper struct {
 	roundTrip          func(*http.Transport, *http.Request) (*http.Response, error)
 }
 
-// NewPinnedProxyRoundTripper wraps transport so HTTP(S) proxy requests validate
-// and pin destination IP addresses instead of delegating DNS resolution to the proxy.
+// NewPinnedProxyRoundTripper wraps transport so HTTP(S) proxy requests validate and pin destination IP addresses instead of delegating DNS resolution to the proxy.
 func NewPinnedProxyRoundTripper(transport *http.Transport, allowedTargetCIDRs []*net.IPNet) http.RoundTripper {
 	if transport == nil || transport.Proxy == nil {
 		return transport
@@ -659,8 +651,7 @@ func WrapTransportWithSSRFCheck(transport *http.Transport, dialBudget ...time.Du
 	return WrapTransportWithAllowedCIDRs(transport, nil, dialBudget...)
 }
 
-// WrapTransportWithAllowedCIDRs wraps the given transport's dialer with SSRF protection
-// while allowing private or internal IPs that fall within allowedCIDRs.
+// WrapTransportWithAllowedCIDRs wraps the given transport's dialer with SSRF protection while allowing private or internal IPs that fall within allowedCIDRs.
 func WrapTransportWithAllowedCIDRs(transport *http.Transport, allowedCIDRs []*net.IPNet, dialBudget ...time.Duration) *http.Transport {
 	var budget time.Duration
 	if len(dialBudget) > 0 {

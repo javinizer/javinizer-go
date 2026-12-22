@@ -5,10 +5,6 @@ import (
 	"time"
 )
 
-// ---------------------------------------------------------------------------
-// Typed enums — type X string for GORM compatibility with existing string columns
-// ---------------------------------------------------------------------------
-
 // OperationTypeEnum represents the type of file operation performed.
 type OperationTypeEnum string
 

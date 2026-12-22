@@ -16,8 +16,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
-// newManualSearchModal constructs the manual search modal with the provided deps.
-// Accepts only the narrow deps interface instead of *Model.
 func newManualSearchModal(deps manualSearchDeps) manualSearchModal {
 	manualSearchInput := textinput.New()
 	manualSearchInput.Placeholder = "Enter JAV ID or URL"
@@ -34,10 +32,8 @@ func newManualSearchModal(deps manualSearchDeps) manualSearchModal {
 	}
 }
 
-// Init is a no-op; manual search modals do not issue commands on init.
 func (ms *manualSearchModal) Init() tea.Cmd { return nil }
 
-// Update processes Bubble Tea messages for the manual search modal.
 func (ms *manualSearchModal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	keyMsg, ok := msg.(tea.KeyMsg)
 	if !ok {
@@ -142,14 +138,10 @@ func (ms *manualSearchModal) executeManualSearch() *manualSearchModal {
 	return ms
 }
 
-// View renders the manual search modal overlay.
 func (ms *manualSearchModal) View() string {
 	return ms.ViewLocalized(nil)
 }
 
-// ViewLocalized renders the manual search modal overlay using the provided
-// localizer for user-facing strings. A nil localizer falls back to the raw
-// English message ids so rendering never panics.
 func (ms *manualSearchModal) ViewLocalized(loc *localization.Localizer) string {
 	l := func(id string, template ...map[string]any) string {
 		if loc == nil {

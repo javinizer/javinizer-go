@@ -17,7 +17,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-// lazyValue provides double-checked locking for a lazily-initialized value.
 type lazyValue struct {
 	value   any
 	gen     uint64
@@ -26,12 +25,10 @@ type lazyValue struct {
 	isEmpty func(any) bool
 }
 
-// newLazyValue creates a lazyValue with the given build and isEmpty functions.
 func newLazyValue(build func() any, isEmpty func(any) bool) *lazyValue {
 	return &lazyValue{build: build, isEmpty: isEmpty}
 }
 
-// Get returns the cached value, constructing it on first access using double-checked locking.
 func (lv *lazyValue) Get() any {
 	for {
 		lv.mu.RLock()
@@ -57,7 +54,6 @@ func (lv *lazyValue) Get() any {
 	}
 }
 
-// Invalidate clears the cached value so the next Get() rebuilds it.
 func (lv *lazyValue) Invalidate() {
 	lv.mu.Lock()
 	lv.value = nil
@@ -66,26 +62,17 @@ func (lv *lazyValue) Invalidate() {
 }
 
 // APIRuntime owns hot-reload, cache invalidation, and factory lifecycle for APIDeps.
-//
-// Lock ordering: reloadMu -> CoreDeps.mu, lazyValue.mu, apiMu, RuntimeState.mu.
-// apiMu is a leaf lock protecting Runtime. Never acquire reloadMu while holding CoreDeps.mu.
 type APIRuntime struct {
 	deps *APIDeps
 
-	// apiMu protects Runtime separately from reloadMu so reads do not block on reloads.
 	apiMu sync.RWMutex
 
-	// reloadMu publishes CoreDeps, apiCfg, reloadGen, and factory invalidations atomically.
 	reloadMu sync.RWMutex
 
 	apiCfg APIConfig
 
-	// diskConfigSnapshot retains the pre-env-override config last read from disk
-	// so config saves can preserve redacted secrets without re-reading disk.
 	diskConfigSnapshot *config.Config
 
-	// reloadGen increments on every config publication so RuntimeSnapshot can
-	// detect mid-request reloads even when a *config.Config pointer is reused.
 	reloadGen uint64
 
 	workflowFactory *lazyValue
@@ -94,10 +81,8 @@ type APIRuntime struct {
 	profileCacheMu   sync.RWMutex
 	profileSnapshots map[string]*profileSnapshotEntry
 
-	// Runtime holds mutable server runtime components (WebSocket hub, etc.).
 	Runtime *RuntimeState
 
-	// Test-only seams invoked after atomic reloadMu publication; nil in production.
 	reloadPauseAfterRegistry func()
 	reloadPauseAfterAPICfg   func()
 
@@ -105,13 +90,11 @@ type APIRuntime struct {
 	offlineNameSyncState
 	offlineScrapeEvidenceState
 
-	// startupSweepOnce ensures the bootstrap repair sweep runs at most once per runtime.
 	startupSweepOnce sync.Once
 	startupSweep     func()
 }
 
 // NewAPIRuntime creates an APIRuntime owning the built-in TokenStore cleanup worker.
-// Call Shutdown when done; dependencies must not be replaced after use begins.
 func NewAPIRuntime(deps *APIDeps) *APIRuntime {
 	r := &APIRuntime{deps: deps}
 	r.workflowFactory = newLazyValue(r.buildWorkflowFactoryLocked, func(v any) bool { return v == nil })
@@ -145,7 +128,6 @@ func (r *APIRuntime) EnsureRuntime() *RuntimeState {
 }
 
 // GetAPIConfig returns the current APIConfig snapshot.
-// Callers combining APIConfig with other config-coupled state should use Snapshot().
 func (r *APIRuntime) GetAPIConfig() APIConfig {
 	r.reloadMu.RLock()
 	cfg := r.apiCfg
@@ -216,8 +198,6 @@ func (r *APIRuntime) Snapshot() *RuntimeSnapshot {
 }
 
 // WorkflowFactory returns a factory for this snapshot's reload epoch.
-// If a reload landed since Snapshot(), it builds an uncached factory from the
-// snapshot's cfg/registry so callers never observe mixed epochs.
 func (s *RuntimeSnapshot) WorkflowFactory() (*workflow.WorkflowFactory, error) {
 	if s.ProfileID() != "" {
 		if s.profileWorkflowFactory == nil {
@@ -230,7 +210,6 @@ func (s *RuntimeSnapshot) WorkflowFactory() (*workflow.WorkflowFactory, error) {
 	sameEpoch := r.reloadGen == s.gen
 	var cached any
 	if sameEpoch {
-		// Safe under RLock: a reload cannot invalidate the cache concurrently.
 		cached = r.workflowFactory.Get()
 	}
 	r.reloadMu.RUnlock()
@@ -240,8 +219,6 @@ func (s *RuntimeSnapshot) WorkflowFactory() (*workflow.WorkflowFactory, error) {
 	if sameEpoch {
 		return nil, fmt.Errorf("workflow factory not available — check config and registry")
 	}
-	// Reload landed between snapshot and here: build from the snapshot's own
-	// cfg/registry so the factory matches snap.APIConfig(). Not cached.
 	f := buildWorkflowFactoryFrom(s.cfg, s.registry, r.deps.Repos)
 	if f == nil {
 		return nil, fmt.Errorf("workflow factory not available — check config and registry")
@@ -249,8 +226,7 @@ func (s *RuntimeSnapshot) WorkflowFactory() (*workflow.WorkflowFactory, error) {
 	return f.(*workflow.WorkflowFactory), nil
 }
 
-// PosterGen returns the cached PosterGenerator from a factory consistent with
-// this snapshot. Returns nil if the factory is unavailable.
+// PosterGen returns the cached PosterGenerator from a factory consistent with this snapshot.
 func (s *RuntimeSnapshot) PosterGen() poster.PosterGenerator {
 	f, err := s.WorkflowFactory()
 	if err != nil || f.PosterGen() == nil {
@@ -259,8 +235,7 @@ func (s *RuntimeSnapshot) PosterGen() poster.PosterGenerator {
 	return f.PosterGen()
 }
 
-// BatchWorkflow constructs a batch workflow from a factory consistent with this
-// snapshot, so the workflow's cfg/registry match snap.APIConfig().
+// BatchWorkflow constructs a batch workflow from a factory consistent with this snapshot, so the workflow's cfg/registry match snap.APIConfig().
 func (s *RuntimeSnapshot) BatchWorkflow(jobID string) (workflow.WorkflowInterface, error) {
 	factory, err := s.WorkflowFactory()
 	if err != nil {
@@ -269,8 +244,7 @@ func (s *RuntimeSnapshot) BatchWorkflow(jobID string) (workflow.WorkflowInterfac
 	return factory.NewWorkflow(jobID)
 }
 
-// ScanOnlyWorkflow constructs a scan-only workflow from a factory consistent with
-// this snapshot.
+// ScanOnlyWorkflow constructs a scan-only workflow from a factory consistent with this snapshot.
 func (s *RuntimeSnapshot) ScanOnlyWorkflow() (workflow.WorkflowInterface, error) {
 	factory, err := s.WorkflowFactory()
 	if err != nil {
@@ -279,8 +253,7 @@ func (s *RuntimeSnapshot) ScanOnlyWorkflow() (workflow.WorkflowInterface, error)
 	return factory.NewScanOnlyWorkflow(), nil
 }
 
-// Matcher constructs a matcher from the snapshot's APIConfig. Cheap (no shared
-// cache involved), and consistent with snap.APIConfig() by construction.
+// Matcher constructs a matcher from the snapshot's APIConfig.
 func (s *RuntimeSnapshot) Matcher() matcher.MatcherInterface {
 	return newMatcherFromAPIConfig(s.apiCfg)
 }
@@ -299,8 +272,6 @@ func newMatcherFromAPIConfig(apiCfg APIConfig) matcher.MatcherInterface {
 }
 
 // BatchJobFactory returns a BatchJobFactory for this snapshot's reload epoch.
-// Stale-epoch builds skip caching and SetReconstructionDeps so they cannot
-// overwrite newer cached state or roll back reconstructed jobs.
 func (s *RuntimeSnapshot) BatchJobFactory() worker.BatchJobFactoryInterface {
 	if s.ProfileID() != "" {
 		return s.profileBatchJobFactory
@@ -310,8 +281,6 @@ func (s *RuntimeSnapshot) BatchJobFactory() worker.BatchJobFactoryInterface {
 	sameEpoch := r.reloadGen == s.gen
 	var cached any
 	if sameEpoch {
-		// Safe under RLock: a reload cannot invalidate the cache concurrently,
-		// and the cache was populated from this generation if sameEpoch holds.
 		cached = r.batchJobFactory.Get()
 	}
 	r.reloadMu.RUnlock()
@@ -321,7 +290,6 @@ func (s *RuntimeSnapshot) BatchJobFactory() worker.BatchJobFactoryInterface {
 	if sameEpoch {
 		return nil
 	}
-	// Reload landed: build fresh without caching or calling SetReconstructionDeps.
 	posterGen := s.PosterGen()
 	if posterGen == nil {
 		logging.Error("snapshot.BatchJobFactory: workflow factory PosterGen is nil — cannot construct batch job factory without it")
@@ -331,7 +299,7 @@ func (s *RuntimeSnapshot) BatchJobFactory() worker.BatchJobFactoryInterface {
 	workerBatchCfg := workerBatchConfigFromAPIConfig(s.apiCfg)
 	return worker.NewBatchJobFactory(
 		r.deps.JobStore,
-		nil, // WF is per-job (BatchWorkflow), not shared across all jobs
+		nil,
 		matcherIface,
 		posterGen,
 		workerBatchCfg,
@@ -344,12 +312,10 @@ func NewSnapshotForTesting(rt *APIRuntime, apiCfg APIConfig) *RuntimeSnapshot {
 	return &RuntimeSnapshot{rt: rt, apiCfg: apiCfg}
 }
 
-// buildWorkflowFactoryLocked constructs a factory while the caller holds reloadMu.
 func (r *APIRuntime) buildWorkflowFactoryLocked() any {
 	return buildWorkflowFactoryFrom(r.deps.CoreDeps.GetConfig(), r.deps.CoreDeps.GetRegistry(), r.deps.Repos)
 }
 
-// buildWorkflowFactoryFrom constructs a WorkflowFactory from cfg/registry/repos.
 func buildWorkflowFactoryFrom(cfg *config.Config, registry *scraperutil.ScraperRegistry, repos database.Repositories) any {
 	factory, err := workflow.NewWorkflowFactoryFromRepos(cfg, registry, repos)
 	if err != nil {
@@ -362,7 +328,6 @@ func buildWorkflowFactoryFrom(cfg *config.Config, registry *scraperutil.ScraperR
 	return factory
 }
 
-// getWorkflowFactory returns the cached WorkflowFactory, building it on first access.
 func (r *APIRuntime) getWorkflowFactory() (*workflow.WorkflowFactory, error) {
 	r.reloadMu.RLock()
 	defer r.reloadMu.RUnlock()
@@ -374,7 +339,6 @@ func (r *APIRuntime) getWorkflowFactory() (*workflow.WorkflowFactory, error) {
 }
 
 // GetWorkflow constructs a scrape-only Workflow from the cached factory.
-// Returns nil if the workflow cannot be created (e.g., missing DB or registry).
 func (r *APIRuntime) GetWorkflow() workflow.WorkflowInterface {
 	factory, err := r.getWorkflowFactory()
 	if err != nil {
@@ -389,8 +353,6 @@ func (r *APIRuntime) GetWorkflow() workflow.WorkflowInterface {
 	return wf
 }
 
-// buildBatchJobFactoryLocked constructs a BatchJobFactory and hydrates
-// reconstructed jobs while the caller holds reloadMu.
 func (r *APIRuntime) buildBatchJobFactoryLocked() any {
 	var posterGen poster.PosterGenerator
 	if f := r.workflowFactory.Get(); f != nil {
@@ -408,7 +370,7 @@ func (r *APIRuntime) buildBatchJobFactoryLocked() any {
 
 	return worker.NewBatchJobFactory(
 		r.deps.JobStore,
-		nil, // WF is per-job (GetBatchWorkflow), not shared across all jobs
+		nil,
 		matcher,
 		posterGen,
 		workerBatchCfg,
@@ -439,8 +401,6 @@ func (r *APIRuntime) GetPosterGen() poster.PosterGenerator {
 }
 
 // GetPosterManager returns a cached PosterManager using an SSRF-safe HTTP client.
-// The manager is lazily initialized on first access and invalidated on config reload.
-// Returns nil if config is unavailable.
 func (r *APIRuntime) GetPosterManager() poster.PosterManagerInterface {
 	rs := r.GetRuntime()
 	r.reloadMu.RLock()
@@ -461,7 +421,6 @@ func (r *APIRuntime) GetPosterManager() poster.PosterManagerInterface {
 }
 
 // SetConfig updates cfg and invalidates cached factories atomically under reloadMu.
-// Intended for tests; production code should use ReplaceReloadable.
 func (r *APIRuntime) SetConfig(cfg *config.Config) {
 	if r.deps.CoreDeps == nil {
 		r.deps.CoreDeps = &commandutil.CoreDeps{}

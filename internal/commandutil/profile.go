@@ -47,8 +47,7 @@ func OpenProfileDB(ctx context.Context, cfg *config.Config) (*database.DB, error
 	return db, nil
 }
 
-// OpenDB opens the configured database, runs startup migrations, and seeds
-// default word replacements and actress aliases.
+// OpenDB opens the configured database, runs startup migrations, and seeds default word replacements and actress aliases.
 func OpenDB(ctx context.Context, cfg *config.Config) (*database.DB, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -62,8 +61,7 @@ func OpenDB(ctx context.Context, cfg *config.Config) (*database.DB, error) {
 	return db, nil
 }
 
-// OpenCLIDB loads configFile, applies environment overrides, and opens the
-// configured database without initializing scrapers.
+// OpenCLIDB loads configFile, applies environment overrides, and opens the configured database without initializing scrapers.
 func OpenCLIDB(ctx context.Context, configFile string) (*config.Config, *database.DB, error) {
 	cfg, err := config.LoadOrCreate(configFile)
 	if err != nil {
@@ -132,9 +130,7 @@ func LoadProfileByKey(ctx context.Context, cfg *config.Config, key string) (*pro
 	return LoadProfileByKeyWithDB(ctx, db, key)
 }
 
-// ResolveEffectiveConfig turns a base config, an optional profile and optional
-// flag overrides into the config that runs, plus the registry it was
-// finalized against.
+// ResolveEffectiveConfig turns a base config, an optional profile and optional flag overrides into the config that runs, plus the registry it was finalized against.
 func ResolveEffectiveConfig(base *config.Config, p *profile.Profile, applyFlags func(*config.Config), prepareContext string) (*config.Config, *scraperutil.ScraperRegistry, error) {
 	if base == nil {
 		return nil, nil, fmt.Errorf("config cannot be nil")

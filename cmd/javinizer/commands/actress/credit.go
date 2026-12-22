@@ -42,7 +42,6 @@ func newCatalogCommand(search bool) *cobra.Command {
 	return cmd
 }
 
-// runActressCatalog separates database/output work from command bootstrap.
 func runActressCatalog(cmd *cobra.Command, repo *database.ActressRepository, search bool, query string, limit, offset int) error {
 	var actresses []models.Actress
 	var err error
@@ -62,12 +61,9 @@ func runActressCatalog(cmd *cobra.Command, repo *database.ActressRepository, sea
 	}
 	asJSON, _ := cmd.Flags().GetBool("json")
 	if asJSON {
-		// GORM Find initializes an empty slice for a successful empty result.
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(actresses)
 	}
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-	// Every row has four cells, with user text quoted to escape controls.
-	// These writes only buffer cells; underlying output errors occur at Flush.
 	_, _ = fmt.Fprintln(w, "ID\tNAME\tJAPANESE NAME\tDMM ID")
 	for _, a := range actresses {
 		_, _ = fmt.Fprintf(w, "%d\t%q\t%q\t%d\n", a.ID, a.FullName(), a.JapaneseName, a.DMMID)

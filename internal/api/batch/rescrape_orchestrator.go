@@ -17,9 +17,7 @@ import (
 
 var bulkRescrapeBatchSeq atomic.Uint64
 
-// RescrapeOrchestrator owns the resolve→construct→execute pipeline for rescrape
-// operations. Both the single-movie and bulk rescrape handlers delegate to it;
-// handlers only do HTTP request/response mapping.
+// RescrapeOrchestrator owns the resolve→construct→execute pipeline for rescrape operations.
 type RescrapeOrchestrator struct {
 	jobStore  worker.JobStoreInterface
 	wfFactory WorkflowFactory
@@ -48,9 +46,7 @@ func NewRescrapeOrchestrator(deps RescrapeDeps) *RescrapeOrchestrator {
 	}
 }
 
-// JobPersistencer persists a job by ID after rescrape. The error is
-// surfaced (not dropped) so rescrape handlers can log a durability failure
-// instead of silently leaving an un-persisted envelope (D2).
+// JobPersistencer persists a job by ID after rescrape.
 type JobPersistencer interface {
 	PersistJobByID(id string) error
 }
@@ -91,15 +87,9 @@ func (o *RescrapeOrchestrator) Rescrape(ctx context.Context, jobID, movieID, fil
 		return nil, fmt.Errorf("workflow init failed: %v", wfErr)
 	}
 
-	// Per DEEP-6: set WF on the job's deps before calling Rescrape.
 	job.SetWorkflow(wf)
 	syncJobBatchCfg(job, o.wfFactory)
 
-	// propagate the client's merge strategy
-	// (preset/scalar_strategy/array_strategy) into the rescrape command instead
-	// of dropping it. resolveRescrapeMergeOptions resolves the seam strings at
-	// this boundary; MergeEnabled gates whether CompleteRescrape applies the
-	// merge (false preserves the historical wholesale-replace default).
 	mergeOpts, mergeEnabled, mergeErr := resolveRescrapeMergeOptions(req)
 	if mergeErr != nil {
 		return nil, fmt.Errorf("invalid merge options: %w", mergeErr)
@@ -142,9 +132,6 @@ func (o *RescrapeOrchestrator) BulkRescrape(ctx context.Context, jobID string, m
 	logging.Infof("Bulk rescrape request for job %s: %d movies, scrapers=%v, force=%v",
 		jobID, len(movieIDs), req.SelectedScrapers, req.Force)
 
-	// Derive workCtx from both o.serverCtx (so server shutdown cancels bulk
-	// work) and the caller's ctx (so a canceled HTTP request stops expensive
-	// rescrapes instead of running until shutdown).
 	baseCtx := o.serverCtx
 	if baseCtx == nil {
 		baseCtx = context.Background()
@@ -210,9 +197,6 @@ func (o *RescrapeOrchestrator) BulkRescrape(ctx context.Context, jobID string, m
 	}, nil
 }
 
-// apiWorkflowFactory adapts a RuntimeSnapshot to the WorkflowFactory interface,
-// so the orchestrator builds workflows from the snapshot's pinned epoch rather
-// than re-reading CoreDeps (issue #44).
 type apiWorkflowFactory struct {
 	snap *core.RuntimeSnapshot
 }
@@ -231,7 +215,6 @@ func syncJobBatchCfg(job worker.BatchJobInterface, wfFactory WorkflowFactory) {
 	}
 }
 
-// runtimeStateBroadcaster adapts *core.RuntimeState to ProgressBroadcaster.
 type runtimeStateBroadcaster struct {
 	rs *core.RuntimeState
 }
@@ -240,10 +223,6 @@ func (b *runtimeStateBroadcaster) BroadcastProgress(msg *ws.ProgressMessage) {
 	broadcastProgress(b.rs, msg)
 }
 
-// rescrapeProgressCode maps a bulk-rescrape per-movie result to a stable
-// progress MessageCode (with structured args) so clients can localize the
-// outcome. Returns ("", nil) for non-terminal states so no code is stamped
-// and the English Message stays authoritative.
 func rescrapeProgressCode(result *contracts.BulkRescrapeMovieResult, movieID string) (string, map[string]any) {
 	if result == nil {
 		return "", nil

@@ -102,7 +102,6 @@ func runAdd(cmd *cobra.Command, args []string, configFile string) error {
 		addedTags := []string{}
 		for _, tag := range tags {
 			if err := repo.AddTag(ctx, movieID, tag); err != nil {
-				// Check if it's a duplicate error (UNIQUE constraint)
 				if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "unique") {
 					logging.Warnf("Tag '%s' already exists for %s, skipping", tag, movieID)
 					continue
@@ -129,7 +128,6 @@ func runList(cmd *cobra.Command, args []string, configFile string) error {
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
 		repo := database.NewMovieTagRepository(db)
 
-		// List tags for specific movie
 		if len(args) == 1 {
 			movieID := args[0]
 			tags, err := repo.GetTagsForMovie(ctx, movieID)
@@ -150,7 +148,6 @@ func runList(cmd *cobra.Command, args []string, configFile string) error {
 			return nil
 		}
 
-		// List all tag mappings (chunked to avoid loading entire table at once)
 		allTags, err := repo.ListAllChunked(ctx, 1000)
 		if err != nil {
 			return fmt.Errorf("failed to list tags: %w", err)
@@ -182,7 +179,6 @@ func runRemove(cmd *cobra.Command, args []string, configFile string) error {
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
 		repo := database.NewMovieTagRepository(db)
 
-		// Remove specific tag
 		if len(args) == 2 {
 			tag := args[1]
 			if err := repo.RemoveTag(ctx, movieID, tag); err != nil {
@@ -192,7 +188,6 @@ func runRemove(cmd *cobra.Command, args []string, configFile string) error {
 			return nil
 		}
 
-		// Remove all tags
 		if err := repo.RemoveAllTags(ctx, movieID); err != nil {
 			return fmt.Errorf("failed to remove tags: %w", err)
 		}
@@ -245,7 +240,6 @@ func runAllTags(cmd *cobra.Command, args []string, configFile string) error {
 
 		fmt.Println("=== All Tags ===")
 		for _, tag := range tags {
-			// Count movies with this tag
 			movies, err := repo.GetMoviesWithTag(ctx, tag)
 			if err != nil {
 				logging.Warnf("Failed to count movies for tag '%s': %v", tag, err)

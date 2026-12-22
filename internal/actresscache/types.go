@@ -13,7 +13,6 @@ const formatName = "javinizer.actress-evidence"
 const schemaVersion = 1
 
 // Limits bounds encoded input, each line and string, aggregate strings, and collections.
-// Every budget must be positive; byte limits must leave room for overflow detection.
 type Limits struct {
 	MaxBytes            int64
 	MaxRecordBytes      int
@@ -58,7 +57,6 @@ type Evidence struct {
 }
 
 // SourceKey encodes a canonical source namespace and opaque stable source ID.
-// Mutable names, metadata, external-ID claims and input positions do not affect it.
 func SourceKey(source, sourceID string) (string, error) {
 	if !validNamespace(source) || !validID(sourceID) {
 		return "", fmt.Errorf("invalid source namespace or stable source ID")

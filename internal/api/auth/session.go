@@ -64,7 +64,6 @@ func (t *setupAttemptTracker) reset() {
 	t.blockedUntil = time.Time{}
 }
 
-// getAuthStatus godoc
 // @Summary Get authentication status
 // @Description Check if authentication is initialized and if the current session is authenticated
 // @Tags auth
@@ -112,7 +111,6 @@ func getAuthStatus(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// setupAuth godoc
 // @Summary Initialize authentication
 // @Description Set up initial admin credentials. Only available from localhost or with bootstrap secret when auth is not yet initialized.
 // @Tags auth
@@ -208,7 +206,6 @@ func setupAuthWithTracker(rt *core.APIRuntime, tracker *setupAttemptTracker) gin
 	}
 }
 
-// loginAuth godoc
 // @Summary Login
 // @Description Authenticate with username and password to create a session
 // @Tags auth
@@ -268,7 +265,6 @@ func loginAuth(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-// logoutAuth godoc
 // @Summary Logout
 // @Description End the current authenticated session
 // @Tags auth

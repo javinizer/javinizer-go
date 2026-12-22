@@ -11,9 +11,7 @@ import (
 	"golang.org/x/image/draw"
 )
 
-// RenderPosterFromCover generates an automatic fallback, leaving the historical
-// crop unchanged when mode is empty or legacy. Explicit manual crops do not use
-// this entry point.
+// RenderPosterFromCover generates an automatic fallback, leaving the historical crop unchanged when mode is empty or legacy.
 func RenderPosterFromCover(fs afero.Fs, sourcePath, posterPath string, maxHeight int, mode string) (os.FileInfo, error) {
 	if mode == "" || mode == "legacy" {
 		return CropPosterFromCover(fs, sourcePath, posterPath, maxHeight)
@@ -25,8 +23,7 @@ func RenderPosterFromCover(fs afero.Fs, sourcePath, posterPath string, maxHeight
 	return renderPosterFallback(fs, img, posterPath, maxHeight, mode)
 }
 
-// RenderPosterFromCoverReader consumes the caller's verified source snapshot;
-// it never reopens a mutable source path after manual-source verification.
+// RenderPosterFromCoverReader consumes the caller's verified source snapshot; it never reopens a mutable source path after manual-source verification.
 func RenderPosterFromCoverReader(fs afero.Fs, source io.Reader, posterPath string, maxHeight int, mode string) (os.FileInfo, error) {
 	if mode == "" || mode == "legacy" {
 		return CropPosterFromCoverReader(fs, source, posterPath, maxHeight)
@@ -42,8 +39,6 @@ func renderPosterFallback(fs afero.Fs, img image.Image, posterPath string, maxHe
 	if mode != "center" && mode != "fit" {
 		return nil, fmt.Errorf("invalid poster fallback mode: %q", mode)
 	}
-	// Exact integer 2:3 output needs at least 2x3 pixels. Never silently exceed
-	// an explicit height cap or emit a non-portrait image to satisfy a tiny cap.
 	if maxHeight < 0 || maxHeight == 1 || maxHeight == 2 {
 		return nil, fmt.Errorf("poster fallback height must be 0 or at least 3")
 	}
@@ -55,8 +50,6 @@ func renderPosterFallback(fs afero.Fs, img image.Image, posterPath string, maxHe
 	sourceRect := b
 	var units int
 	if mode == "center" {
-		// Use the largest exact 2:3 source rectangle whenever it fits. Tiny
-		// sources are the only case requiring enlargement to the minimum 2x3.
 		units = min(w/2, h/3)
 		if units > 0 {
 			cw, ch := 2*units, 3*units
@@ -67,16 +60,11 @@ func renderPosterFallback(fs afero.Fs, img image.Image, posterPath string, maxHe
 			units = 1
 		}
 	} else {
-		// Ceiling division retains source resolution unless a cap requests a
-		// smaller canvas. Scale below is capped at 1: fit never enlarges content.
 		units = max((w+1)/2, (h+2)/3)
 	}
 	if maxHeight > 0 {
 		units = min(units, maxHeight/3)
 	}
-	// Bound the output before multiplication/allocation. Fit padding can otherwise
-	// amplify a small, very skinny source into a multi-gigabyte canvas. 1672
-	// is floor(sqrt((16*1024*1024)/6)), the largest 2:3 unit count below 16 Mi pixels.
 	if units > 1672 {
 		return nil, fmt.Errorf("poster fallback exceeds 16 Mi pixels; set max_poster_height to 5016 or less")
 	}
@@ -90,7 +78,5 @@ func renderPosterFallback(fs afero.Fs, img image.Image, posterPath string, maxHe
 		target = image.Rect(left, top, left+fw, top+fh)
 	}
 	draw.BiLinear.Scale(canvas, target, img, sourceRect, draw.Src, nil)
-	// Reuse the existing producer-bound writer and its FileInfo identity. The
-	// downloader's overwrite, atomic installation, cleanup and revert stay intact.
 	return cropAndWritePoster(fs, canvas, posterPath, 0, 0, canvas.Bounds().Dx(), canvas.Bounds().Dy(), 0)
 }

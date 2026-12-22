@@ -6,9 +6,6 @@ import (
 	"os"
 )
 
-// The upload owns the unique stage name and SQLite may create its WAL/SHM
-// siblings while validating a read-only sidecar. Close all handles before
-// cleanup; never clean up the old, predictable .upload name.
 func removeUploadStage(path string) {
 	if path == "" {
 		return
@@ -18,10 +15,6 @@ func removeUploadStage(path string) {
 	}
 }
 
-// copyUploadStage checks shutdown between bounded staging reads and writes.
-// Wrapping both ends prevents WriterTo/ReaderFrom from bypassing these checks.
-// Cancellation cannot interrupt a filesystem syscall already in progress;
-// callers must still wait for it before closing handles and removing the stage.
 func copyUploadStage(ctx context.Context, dst io.Writer, src io.Reader) (int64, error) {
 	n, err := io.Copy(uploadStageWriter{ctx, dst}, uploadStageReader{ctx, src})
 	if err != nil {

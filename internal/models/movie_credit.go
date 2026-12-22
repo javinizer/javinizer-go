@@ -17,8 +17,7 @@ type CreditOrigin string
 
 // Credit fields identify the conflicting attribution.
 const (
-	CreditFieldCreditedName = "credited_name"
-	// CreditFieldReportedThumb implements the credit identity lifecycle contract.
+	CreditFieldCreditedName  = "credited_name"
 	CreditFieldReportedThumb = "reported_thumb_url"
 	CreditFieldIdentityLink  = "identity_link"
 )
@@ -32,8 +31,7 @@ const (
 
 // Collision resolutions record how a conflict was settled.
 const (
-	CollisionResolutionKeepIdentity = "keep_identity"
-	// CollisionResolutionAdoptCanonical implements the credit identity lifecycle contract.
+	CollisionResolutionKeepIdentity   = "keep_identity"
 	CollisionResolutionAdoptCanonical = "adopt_canonical"
 	CollisionResolutionAdoptAlias     = "adopt_alias"
 	CollisionResolutionReassign       = "reassign"
@@ -72,10 +70,7 @@ func (MovieCredit) TableName() string {
 	return "movie_credits"
 }
 
-// RenderVisible reports whether the credit contributes names to rendered
-// output (display titles, folder/file names, NFO actors). A credit renders
-// unless it is suppressed, has no resolved actress, or its actress is both
-// unverified and ambiguity-quarantined.
+// RenderVisible reports whether the credit contributes names to rendered output (display titles, folder/file names, NFO actors).
 func (c *MovieCredit) RenderVisible() bool {
 	if c == nil || c.Suppressed || c.Actress == nil {
 		return false
@@ -102,8 +97,7 @@ func (c MovieCredit) RenderName(useCredited bool, canonical string) string {
 	return name
 }
 
-// RenderNameWithSelection reports whether the result came from a credit-level
-// name rather than the canonical fallback.
+// RenderNameWithSelection reports whether the result came from a credit-level name rather than the canonical fallback.
 func (c MovieCredit) RenderNameWithSelection(useCredited bool, canonical string) (string, bool) {
 	if c.UserOverride && strings.TrimSpace(c.OverrideName) != "" {
 		return strings.TrimSpace(c.OverrideName), true

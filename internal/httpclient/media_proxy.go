@@ -83,8 +83,7 @@ func isUsableProxyProfile(profile *models.ProxyProfile) bool {
 	return err == nil
 }
 
-// ApplyTransportHeaderTimeout configures response header, TLS handshake, and
-// dial timeouts on an http.Transport when idleTimeout is positive.
+// ApplyTransportHeaderTimeout configures response header, TLS handshake, and dial timeouts on an http.Transport when idleTimeout is positive.
 func ApplyTransportHeaderTimeout(t *http.Transport, idleTimeout time.Duration) {
 	if t == nil || idleTimeout <= 0 {
 		return
@@ -108,9 +107,7 @@ func ResolveMediaProxyProfile(globalProxy, downloadProxy models.ProxyConfig) *mo
 	return ResolveMediaProxyProfileForHost("", globalProxy, downloadProxy, nil)
 }
 
-// ResolveMediaProxyProfileForHost returns the effective proxy profile for media
-// fetches to host, honoring explicit download_proxy overrides, per-scraper
-// download/scraper proxy overrides, and global proxy fallback.
+// ResolveMediaProxyProfileForHost returns the effective proxy profile for media fetches to host, honoring explicit download_proxy overrides, per-scraper download/scraper proxy overrides, and global proxy fallback.
 func ResolveMediaProxyProfileForHost(host string, globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver) *models.ProxyProfile {
 	if downloadProxy.Enabled {
 		if resolved := nonEmptyProxyProfile(models.ResolveScraperProxy(globalProxy, &downloadProxy)); resolved != nil {
@@ -142,10 +139,7 @@ func ResolveMediaProxyProfileForHost(host string, globalProxy, downloadProxy mod
 	return nonEmptyProxyProfile(models.ResolveGlobalProxy(globalProxy))
 }
 
-// HostUsesScraperMediaProxy returns the resolved proxy profile for host and
-// reports whether target DNS resolution should be delegated to that proxy
-// because host is a public domain claimed by a registered scraper and the
-// selected proxy profile can construct a valid transport.
+// HostUsesScraperMediaProxy returns the resolved proxy profile for host and reports whether target DNS resolution should be delegated to that proxy because host is a public domain claimed by a registered scraper and the selected proxy profile can construct a valid transport.
 func HostUsesScraperMediaProxy(host string, globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver) (*models.ProxyProfile, bool) {
 	profile := ResolveMediaProxyProfileForHost(host, globalProxy, downloadProxy, resolvers)
 	if profile == nil {
@@ -166,10 +160,7 @@ func HostUsesScraperMediaProxy(host string, globalProxy, downloadProxy models.Pr
 	return profile, false
 }
 
-// CheckMediaURL validates rawURL for media fetches. When rawURL targets a
-// scraper-owned public domain routed through a usable explicit proxy, static
-// URL validation is used so remote proxy DNS resolution is not blocked by
-// local DNS sinkholes or fake-IP pools.
+// CheckMediaURL validates rawURL for media fetches.
 func CheckMediaURL(rawURL string, globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver, extraTrustedMediaCIDRs ...string) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
@@ -207,8 +198,7 @@ func newMediaProxyClientForProfile(proxyProfile *models.ProxyProfile, trustedCID
 	return ssrf.NewSSRFSafeClientWithTransport(transport, timeout)
 }
 
-// NewAdaptiveMediaProxyHTTPClient builds an SSRF-hardened HTTP client that routes each request host
-// using download_proxy, per-scraper DownloadProxyResolver overrides, or global proxy fallback.
+// NewAdaptiveMediaProxyHTTPClient builds an SSRF-hardened HTTP client that routes each request host using download_proxy, per-scraper DownloadProxyResolver overrides, or global proxy fallback.
 func NewAdaptiveMediaProxyHTTPClient(globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver, timeout, idleTimeout time.Duration, extraTrustedMediaCIDRs ...string) *http.Client {
 	trustedCIDRs := mediaProxyTrustedCIDRs()
 	if len(resolvers) == 0 {

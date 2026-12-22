@@ -18,15 +18,9 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// dmmCDNBase is the host prefix for DMM image paths stored as relative paths
-// in the dump (e.g. "digital/video/118abw00013/118abw00013pl").
 const dmmCDNBase = "https://pics.dmm.co.jp/"
 
-// Store is a read-only local lookup over a cached r18.dev dump. It implements
-// models.R18DevDumpLookup. The underlying SQLite connection is opened in
-// read-only mode (mode=ro), so concurrent writes from a `javinizer dump
-// download` import (which targets a .tmp file) never conflict with runtime
-// lookups.
+// Store is a read-only local lookup over a cached r18.dev dump.
 type Store struct {
 	db   *sql.DB
 	path string
@@ -36,9 +30,7 @@ type Store struct {
 	contentFoldIndexed bool
 }
 
-// Open opens a read-only connection to the dump sidecar database. Returns an
-// error if the file does not exist or is not a valid dump database; callers
-// should treat that as "dump not available" and fall back to HTTP resolution.
+// Open opens a read-only connection to the dump sidecar database.
 func Open(path string) (*Store, error) {
 	return OpenContext(context.Background(), path)
 }
@@ -52,12 +44,10 @@ func (s *Store) Close() error {
 }
 
 type dumpDVDRow struct {
-	contentID   string
-	dvdID       string
-	releaseDate string
-	serviceCode string
-	// Set by DVD queries before filtering; zero means queryContentIDs already
-	// returned every service variant for ambiguity checks.
+	contentID    string
+	dvdID        string
+	releaseDate  string
+	serviceCode  string
 	variantCount int64
 }
 
@@ -83,14 +73,10 @@ func (s *Store) selectDVDRow(ctx context.Context, key, id string) (dumpDVDRow, b
 		if err := rows.Scan(&row.contentID, &dvdID, &releaseDate, &serviceCode, &variants); err != nil {
 			return dumpDVDRow{}, false, fmt.Errorf("dump dvd_id lookup failed for %q: scan: %w", key, err)
 		}
-		// A DVD predicate can hide a different service's DVD spelling. Never
-		// choose metadata until the complete raw content identity is unique.
 		row.variantCount = variants
 		row.dvdID = dvdID.String
 		row.releaseDate = releaseDate.String
 		row.serviceCode = serviceCode.String
-		// Normalization can erase the T/T28 boundary on both primary and
-		// derived keys. A CID candidate is not proof of a conflicting DVD ID.
 		rawOwned := rawMarker && dumpRawMarkerEqual(row.contentID, id)
 		if !rawOwned && (rawMarker || queryIdentity != "") {
 			if queryIdentity == "" || dumpMarkerDisplayKey(row.dvdID) != queryIdentity {
@@ -126,11 +112,7 @@ func (s *Store) selectDVDRow(ctx context.Context, key, id string) (dumpDVDRow, b
 	return dumpDVDRow{}, false, nil
 }
 
-// LookupByDVDID resolves a display dvd_id (e.g. "IPX-535") to its DMM
-// content_id, provided that raw ID has only one service row. The query is
-// matched against a normalized dvd_id column
-// (uppercase, hyphens and whitespace stripped), so "IPX-535", "ipx535", and
-// " IPX 535 " all resolve identically. Returns models.ErrDumpMiss on a miss.
+// LookupByDVDID resolves a display dvd_id (e.g. "IPX-535") to its DMM content_id, provided that raw ID has only one service row.
 func (s *Store) LookupByDVDID(ctx context.Context, dvdID string) (string, error) {
 	if s == nil || dvdID == "" {
 		return "", models.ErrDumpMiss
@@ -155,10 +137,6 @@ func (s *Store) LookupByDVDID(ctx context.Context, dvdID string) (string, error)
 }
 
 // LookupByContentID resolves a DMM content_id back to its display dvd_id.
-// An exact raw ID with one service row wins; a uniquely matching ASCII-case
-// alias is also accepted. Multiple services never select an arbitrary DVD.
-// Absent or ambiguous aliases return ErrDumpMiss; a matched row without a DVD
-// ID returns ErrDumpNoDVDID.
 func (s *Store) LookupByContentID(ctx context.Context, contentID string) (string, error) {
 	if s == nil || contentID == "" {
 		return "", models.ErrDumpMiss
@@ -183,13 +161,7 @@ func (s *Store) LookupByContentID(ctx context.Context, contentID string) (string
 	return row.dvdID, nil
 }
 
-// MatchByDisplayID resolves a display ID to matching dump rows in candidate
-// priority order. A literal BINARY content ID wins; otherwise an identity-
-// compatible dvd_id_norm hit wins before candidate expansion. Folded aliases
-// must identify exactly one raw ID, never merging case-distinct source keys.
-// Marker display queries preserve their published series boundary. Null-DVD
-// rows remain unverified candidate evidence; scrapers still verify the response.
-// Returns ErrDumpMiss when there is no unambiguous match.
+// MatchByDisplayID resolves a display ID to matching dump rows in candidate priority order.
 func (s *Store) MatchByDisplayID(ctx context.Context, id string) ([]models.DumpMatch, error) {
 	if s == nil {
 		return nil, models.ErrDumpMiss
@@ -223,17 +195,10 @@ func (s *Store) MatchByDisplayID(ctx context.Context, id string) ([]models.DumpM
 			return nil, err
 		}
 	}
-	// Published DVD evidence is independent of a folded content-ID alias.
-	// Without that evidence, an ambiguous literal must not enter expansion.
 	if len(exact) > 1 {
 		return nil, models.ErrDumpMiss
 	}
 
-	// An exact content_id row is honored before candidate expansion so a
-	// literal content_id query always surfaces its own row first, ahead of
-	// canonical zero-padded variants derived from the same display ID. The probe
-	// set is the exact input first, then the expanded candidates, deduped —
-	// order within the result follows probe order.
 	exactID := literal
 	compacted := strings.NewReplacer("_", "", ".", "").Replace(normalizeDVDID(id))
 	candidates := ContentIDCandidates(id)
@@ -270,8 +235,6 @@ func (s *Store) MatchByDisplayID(ctx context.Context, id string) ([]models.DumpM
 		if !ok {
 			continue
 		}
-		// Check ambiguity before published-identity filtering. A conflicting
-		// case-distinct row must never disappear to make an alias look unique.
 		rawOwned := rawMarker && dumpRawMarkerEqual(row.contentID, exactID)
 		if row.dvdID != "" && !rawOwned && (rawMarker || queryIdentity != "") {
 			if queryIdentity == "" || dumpMarkerDisplayKey(row.dvdID) != queryIdentity {
@@ -289,12 +252,7 @@ func (s *Store) MatchByDisplayID(ctx context.Context, id string) ([]models.DumpM
 	return matches, nil
 }
 
-// LookupMovie resolves an exact raw content_id or a display dvd_id to a
-// fully-populated DumpMovie with all related entities joined. Multiple service
-// rows for a raw content ID return a miss rather than choosing metadata. Exact raw IDs
-// win over conflicting normalized DVD spellings, but null-DVD rows remain
-// unverified candidates, not full-movie hits. Returns models.ErrDumpMiss on
-// a miss. Other errors can indicate a degraded dump.
+// LookupMovie resolves an exact raw content_id or a display dvd_id to a fully-populated DumpMovie with all related entities joined.
 func (s *Store) LookupMovie(ctx context.Context, dvdID string) (*models.DumpMovie, error) {
 	if s == nil || dvdID == "" {
 		return nil, models.ErrDumpMiss
@@ -352,7 +310,6 @@ const movieSelect = `SELECT
 		FROM videos`
 
 // LookupMovieByContentID resolves an exact raw content_id even without a dvd_id.
-// Missing IDs and multiple service rows return models.ErrDumpMiss.
 func (s *Store) LookupMovieByContentID(ctx context.Context, contentID string) (*models.DumpMovie, error) {
 	if s == nil || contentID == "" {
 		return nil, models.ErrDumpMiss
@@ -365,10 +322,6 @@ func (s *Store) LookupMovieByContentID(ctx context.Context, contentID string) (*
 func (s *Store) scanMovie(ctx context.Context, key string, row *sql.Row) (*models.DumpMovie, error) {
 	var m models.DumpMovie
 	var makerID, labelID, seriesID, dvdIDCol sql.NullString
-	// All text columns are nullable in the dump (encoded as \N -> NULL on
-	// import), so every column scans into a sql.Null* to avoid Scan panics on
-	// NULL. The thumb gallery columns are retained only as a fallback when the
-	// full-size gallery range is absent (some dump rows populate only thumbs).
 	var titleEn, titleJa, commentEn, commentJa, sampleURL sql.NullString
 	var jacketFull, jacketThumb, galleryFirst, galleryLast sql.NullString
 	var thumbFirst, thumbLast sql.NullString
@@ -402,10 +355,6 @@ func (s *Store) scanMovie(ctx context.Context, key string, row *sql.Row) (*model
 	m.JacketThumbURL = jacketThumb.String
 	m.GalleryFirst = galleryFirst.String
 	m.GalleryLast = galleryLast.String
-	// Fall back to the thumb gallery range when the full-size range is
-	// absent. Either endpoint missing means the full range is unusable, so
-	// guard on both — a half-populated full range would otherwise feed
-	// ExpandGallery a mismatched (first, last) pair and yield no screenshots.
 	if m.GalleryFirst == "" || m.GalleryLast == "" {
 		m.GalleryFirst = thumbFirst.String
 		m.GalleryLast = thumbLast.String
@@ -413,12 +362,6 @@ func (s *Store) scanMovie(ctx context.Context, key string, row *sql.Row) (*model
 	m.SiteID = siteID.String
 	m.ServiceCode = serviceCode.String
 
-	// Joined entities. A missing row on a join is not an error (the movie
-	// simply has no maker/director/etc.). A real query failure on a
-	// non-critical join is logged at warn and the field degrades to nil/empty
-	// so a single corrupt join table does not force the entire movie back to
-	// rate-limit-prone HTTP — the core video data and already-resolved joins
-	// are still returned. Only the core videos-row query (above) hard-fails.
 	joins := []struct {
 		name string
 		fn   func() error
@@ -507,11 +450,6 @@ func (s *Store) scanMovie(ctx context.Context, key string, row *sql.Row) (*model
 	return &m, nil
 }
 
-// logJoinDegraded logs a non-critical join failure. Benign context
-// cancellation is classified at debug (consistent with searchFromDump's
-// quiet-cancel handling); genuine database errors are logged at warn so a
-// degraded dump does not silently revert to rate-limit-prone HTTP with no
-// signal.
 func (s *Store) logJoinDegraded(contentID, join string, err error) {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		logging.Debugf("r18.dev dump: %s lookup cancelled for %q: %v", join, contentID, err)
@@ -520,10 +458,6 @@ func (s *Store) logJoinDegraded(contentID, join string, err error) {
 	logging.Warnf("r18.dev dump: %s lookup failed for %q (degraded): %v", join, contentID, err)
 }
 
-// lookupNamedEntity fetches a maker/label/series by id. table is a trusted
-// internal constant (never user input), so it is interpolated rather than
-// parameterized — SQL cannot bind table names. Returns nil, nil when the id is
-// absent or the row does not exist.
 func (s *Store) lookupNamedEntity(ctx context.Context, table string, id sql.NullString) (*models.DumpNamedEntity, error) {
 	if !id.Valid || id.String == "" {
 		return nil, nil
@@ -684,7 +618,7 @@ func (s *Store) loadMeta(ctx context.Context) (map[string]string, error) {
 	meta := map[string]string{}
 	for rows.Next() {
 		var k string
-		var v sql.NullString // value is schema-nullable; key is PRIMARY KEY NOT NULL
+		var v sql.NullString
 		if err := rows.Scan(&k, &v); err != nil {
 			return nil, fmt.Errorf("scan dump_meta: %w", err)
 		}
@@ -697,15 +631,6 @@ func (s *Store) loadMeta(ctx context.Context) (map[string]string, error) {
 }
 
 // ExpandGallery expands a dump gallery range into individual relative paths.
-// The dump stores the first and last URLs of a numbered screenshot sequence,
-// e.g. first="digital/video/118abw00013/118abw00013jp-1",
-// last=".../118abw00013jp-12". This function generates all 12 paths by
-// splitting on the last hyphen and iterating the numeric suffix.
-//
-// The prefix (everything before the numeric suffix) must match between first
-// and last; a mismatch indicates a malformed range and yields no URLs rather
-// than silently emitting paths with the wrong prefix. A non-numeric suffix
-// also yields no URLs.
 func ExpandGallery(first, last string) []string {
 	if first == "" || last == "" {
 		return nil
@@ -717,7 +642,6 @@ func ExpandGallery(first, last string) []string {
 	}
 	prefix := first[:i+1]
 	lastPrefix := last[:j+1]
-	// Reject mismatched prefixes to avoid emitting paths with the wrong base.
 	if prefix != lastPrefix {
 		return nil
 	}
@@ -728,8 +652,6 @@ func ExpandGallery(first, last string) []string {
 	if err1 != nil || err2 != nil || start > end || start < 0 {
 		return nil
 	}
-	// Cap the expanded count at 1000 to guard against a malformed range
-	// producing a pathological number of URLs.
 	if count := end - start + 1; count > 1000 {
 		return nil
 	}
@@ -740,10 +662,7 @@ func ExpandGallery(first, last string) []string {
 	return urls
 }
 
-// NormalizeDumpURL converts a relative dump image path (e.g.
-// "digital/video/118abw00013/118abw00013pl") into an absolute DMM CDN URL with
-// a .jpg extension. Paths that are already absolute URLs, or that already carry
-// an image extension, are returned unchanged.
+// NormalizeDumpURL converts a relative dump image path (e.g. "digital/video/118abw00013/118abw00013pl") into an absolute DMM CDN URL with a .jpg extension.
 func NormalizeDumpURL(rel string) string {
 	rel = strings.TrimSpace(rel)
 	if rel == "" {
@@ -758,9 +677,6 @@ func NormalizeDumpURL(rel string) string {
 	return dmmCDNBase + rel
 }
 
-// normalizeDVDID normalizes a display dvd_id for index matching: uppercase,
-// strip hyphens and all Unicode whitespace. This mirrors the r18.dev scraper's
-// own dvd_id normalization so lookups align with how IDs are stored on import.
 func normalizeDVDID(id string) string {
 	id = strings.ToUpper(id)
 	id = strings.ReplaceAll(id, "-", "")
@@ -833,8 +749,6 @@ func dumpRawMarkerKey(id string) string {
 	return channel + m[1] + "/" + series + "/" + strings.TrimLeft(number, "0") + "/" + m[4] + "/" + m[5]
 }
 
-// isRawDumpMarkerQuery follows the marker candidate helper's literal-CID
-// contract. Raw ownership is independent of any DVD ID stored on that row.
 func isRawDumpMarkerQuery(id string) bool {
 	raw := strings.ToLower(strings.TrimSpace(id))
 	parts := remasterMarkerTailRgx.FindStringSubmatch(raw)
@@ -850,9 +764,6 @@ func isRawDumpMarkerQuery(id string) bool {
 	return (looksLikeContentID(raw) && contentIDFullRegex.MatchString(raw)) || wideNumericCIDRegex.MatchString(raw)
 }
 
-// dumpNormKeys returns all dvd_id_norm variants to probe for a query id: the
-// direct normalization plus, for canonical remaster ids (…156H), the stored
-// display-spelling form (…156HD) so dump rows recorded as "RCT-156-HD" hit.
 func dumpNormKeys(id string) []string {
 	n := normalizeDVDID(id)
 	compacted := strings.NewReplacer(".", "", "_", "").Replace(n)
@@ -880,8 +791,6 @@ func dumpNormKeys(id string) []string {
 			if m[2] == "H" {
 				keys = append(keys, m[1]+"HD")
 			}
-			// AI is already the stored form in both spellings (DV-818AI /
-			// DV-818-AI normalize to the same key), so nothing to add.
 		}
 	}
 	return keys

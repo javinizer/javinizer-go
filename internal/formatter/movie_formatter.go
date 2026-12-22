@@ -8,8 +8,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// fieldSpec defines a conditional table row: if condition() is true,
-// the row is included with the given label and value from valueFunc().
 type fieldSpec struct {
 	label     string
 	valueFunc func() string
@@ -17,8 +15,6 @@ type fieldSpec struct {
 }
 
 // WriteMovie writes formatted movie metadata to w.
-// It renders a key-value table with sections for metadata, source URLs,
-// media URLs, and description. Accessible to CLI, TUI, and API packages.
 func WriteMovie(w io.Writer, movie *models.Movie, scraperResults []*models.ScraperResult) {
 	if movie == nil {
 		return
@@ -29,9 +25,6 @@ func WriteMovie(w io.Writer, movie *models.Movie, scraperResults []*models.Scrap
 	renderMovieTable(w, rows, movie, scraperResults)
 }
 
-// buildMovieRows produces the data rows for the movie metadata table.
-// It separates data assembly from rendering so that row construction
-// can be tested independently of output formatting.
 func buildMovieRows(movie *models.Movie) [][]string {
 	rows := [][]string{}
 
@@ -42,22 +35,18 @@ func buildMovieRows(movie *models.Movie) [][]string {
 		}
 	}
 
-	// Actresses — multi-row section (not a simple fieldSpec)
 	if len(movie.Actresses) > 0 {
 		rows = appendActressRows(rows, movie.Actresses)
 	}
 
-	// Genres
 	if len(movie.Genres) > 0 {
 		rows = append(rows, []string{"Genres", formatGenres(movie.Genres)})
 	}
 
-	// Translations
 	if len(movie.Translations) > 1 {
 		rows = append(rows, []string{"Translations", formatTranslations(movie.Translations)})
 	}
 
-	// Sources
 	if sources := collectSources(movie); len(sources) > 0 {
 		rows = append(rows, []string{"Sources", strings.Join(sources, ", ")})
 	}
@@ -65,8 +54,6 @@ func buildMovieRows(movie *models.Movie) [][]string {
 	return rows
 }
 
-// movieFieldSpecs returns the ordered list of simple conditional fields
-// for the movie metadata table. Each spec evaluates lazily.
 func movieFieldSpecs(movie *models.Movie) []fieldSpec {
 	return []fieldSpec{
 		{
@@ -122,7 +109,6 @@ func movieFieldSpecs(movie *models.Movie) []fieldSpec {
 	}
 }
 
-// appendActressRows adds actress detail rows to the table.
 func appendActressRows(rows [][]string, actresses []models.Actress) [][]string {
 	actressHeader := fmt.Sprintf("Actresses (%d)", len(actresses))
 	rows = append(rows, []string{actressHeader, ""})
@@ -146,7 +132,6 @@ func appendActressRows(rows [][]string, actresses []models.Actress) [][]string {
 	return rows
 }
 
-// formatGenres formats the genre list, truncating after 8 if there are more than 9.
 func formatGenres(genres []models.Genre) string {
 	genreNames := make([]string, 0, len(genres))
 	for i, genre := range genres {
@@ -160,7 +145,6 @@ func formatGenres(genres []models.Genre) string {
 	return strings.Join(genreNames, ", ")
 }
 
-// formatTranslations formats the translation list with human-readable language names.
 func formatTranslations(translations []models.MovieTranslation) string {
 	langNames := []string{}
 	for _, trans := range translations {
@@ -178,7 +162,6 @@ func formatTranslations(translations []models.MovieTranslation) string {
 	return strings.Join(langNames, ", ")
 }
 
-// formatRating formats the rating display string.
 func formatRating(score float64, votes int) string {
 	if score > 0 && votes > 0 {
 		return fmt.Sprintf("%.1f/10 (%d votes)", score, votes)
@@ -186,8 +169,6 @@ func formatRating(score float64, votes int) string {
 	return fmt.Sprintf("%.1f/10", score)
 }
 
-// collectSources gathers unique source names from translations,
-// falling back to movie.SourceName if no translations exist.
 func collectSources(movie *models.Movie) []string {
 	sourcesMap := make(map[string]bool)
 	var sources []string
@@ -206,11 +187,7 @@ func collectSources(movie *models.Movie) []string {
 	return sources
 }
 
-// renderMovieTable handles all rendering logic for the movie display.
-// It receives pre-built data rows and renders them along with
-// the source URLs, media URLs, and description sections.
 func renderMovieTable(w io.Writer, rows [][]string, movie *models.Movie, scraperResults []*models.ScraperResult) {
-	// Calculate column widths
 	maxLabelWidth := 0
 	for _, row := range rows {
 		if len(row[0]) > maxLabelWidth {
@@ -218,24 +195,19 @@ func renderMovieTable(w io.Writer, rows [][]string, movie *models.Movie, scraper
 		}
 	}
 
-	// Terminal width for wrapping (default 120, can be adjusted)
 	terminalWidth := 120
-	valueWidth := terminalWidth - maxLabelWidth - 5 // Account for label, " : ", and padding
+	valueWidth := terminalWidth - maxLabelWidth - 5
 
-	// Print table header
 	fmt.Fprintln(w, strings.Repeat("-", maxLabelWidth+2)+" "+strings.Repeat("-", 100))
 
-	// Print rows with proper wrapping
 	for _, row := range rows {
 		label := row[0]
 		value := row[1]
 
-		// For multi-line values (description, media URLs), wrap them
 		lines := wrapText(value, valueWidth)
 
 		for i, line := range lines {
 			if i == 0 {
-				// First line: show label
 				paddedLabel := label + strings.Repeat(" ", maxLabelWidth-len(label))
 				fmt.Fprintf(w, "%-*s : %s\n", maxLabelWidth, paddedLabel, line)
 			} else {
@@ -244,7 +216,6 @@ func renderMovieTable(w io.Writer, rows [][]string, movie *models.Movie, scraper
 		}
 	}
 
-	// Print Source URLs section (if we have scraper results from fresh scrape)
 	if len(scraperResults) > 0 {
 		fmt.Fprintln(w, strings.Repeat("-", maxLabelWidth+2)+" "+strings.Repeat("-", 100))
 		fmt.Fprintln(w)
@@ -256,7 +227,6 @@ func renderMovieTable(w io.Writer, rows [][]string, movie *models.Movie, scraper
 		}
 	}
 
-	// Now print expanded media section
 	if movie.Poster.CoverURL != "" || movie.Poster.PosterURL != "" || len(movie.Screenshots) > 0 || movie.TrailerURL != "" {
 		fmt.Fprintln(w, strings.Repeat("-", maxLabelWidth+2)+" "+strings.Repeat("-", 100))
 		fmt.Fprintln(w)
@@ -280,7 +250,6 @@ func renderMovieTable(w io.Writer, rows [][]string, movie *models.Movie, scraper
 		}
 	}
 
-	// Description section (full text, properly wrapped)
 	if movie.Description != "" {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, strings.Repeat("-", maxLabelWidth+2)+" "+strings.Repeat("-", 100))
@@ -288,21 +257,17 @@ func renderMovieTable(w io.Writer, rows [][]string, movie *models.Movie, scraper
 		fmt.Fprintln(w, "Description:")
 		fmt.Fprintln(w)
 
-		// Wrap description to terminal width with some padding
 		descLines := wrapText(movie.Description, terminalWidth-4)
 		for _, line := range descLines {
 			fmt.Fprintf(w, "  %s\n", line)
 		}
 	}
 
-	// Print table footer
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, strings.Repeat("-", maxLabelWidth+2)+" "+strings.Repeat("-", 100))
 	fmt.Fprintln(w)
 }
 
-// wrapText wraps text to the specified width, breaking at word boundaries.
-// Returns a slice of lines. If width <= 0, defaults to 80.
 func wrapText(text string, width int) []string {
 	if width <= 0 {
 		width = 80

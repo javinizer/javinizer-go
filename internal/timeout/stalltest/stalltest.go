@@ -7,10 +7,7 @@ import (
 	"time"
 )
 
-// StallServer is an httptest.Server whose handler holds responses open until
-// the provided stall duration elapses, then returns 200 OK. It is used by
-// regression tests to assert that a configured timeout (not a hard-coded
-// literal) bounds the request.
+// StallServer is an httptest.Server whose handler holds responses open until the provided stall duration elapses, then returns 200 OK.
 type StallServer struct {
 	*httptest.Server
 	mu       sync.Mutex

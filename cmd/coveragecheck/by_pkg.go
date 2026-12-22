@@ -51,7 +51,6 @@ func main() {
 			continue
 		}
 
-		// Format: file:start.line-end.line statements counts
 		parts := strings.Fields(line)
 		if len(parts) != 3 {
 			continue
@@ -61,7 +60,6 @@ func main() {
 		execCount := 0
 		fmt.Sscanf(parts[2], "%d", &execCount)
 
-		// Extract package path (remove filename.go)
 		pkg := extractPackage(location)
 		if stats[pkg] == nil {
 			stats[pkg] = &pkgStats{Name: pkg}
@@ -75,7 +73,6 @@ func main() {
 		}
 	}
 
-	// Convert to slice and sort by coverage percentage
 	var pkgList []*pkgStats
 	for _, s := range stats {
 		pkgList = append(pkgList, s)
@@ -86,11 +83,9 @@ func main() {
 		return pctI < pctJ
 	})
 
-	// Print header
 	fmt.Printf("%8s %-80s (%6s hit, %6s miss, %6s total)\n", "COVERAGE", "PACKAGE", "HIT", "MISS", "TOTAL")
 	fmt.Println(strings.Repeat("=", 110))
 
-	// Print stats
 	for _, s := range pkgList {
 		if s.Total > 0 {
 			percent := float64(s.Hit) / float64(s.Total) * 100
@@ -101,7 +96,6 @@ func main() {
 }
 
 func extractPackage(location string) string {
-	// Remove .go suffix and everything after last /
 	lastSlash := strings.LastIndex(location, "/")
 	if lastSlash == -1 {
 		return location

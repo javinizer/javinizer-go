@@ -16,7 +16,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
-// isSameOrigin checks if the origin matches the request host (same-origin).
 func isSameOrigin(origin string, r *http.Request) bool {
 	if origin == "" {
 		return true
@@ -53,7 +52,6 @@ func isSameOrigin(origin string, r *http.Request) bool {
 		originPort == reqPort
 }
 
-// isOriginAllowed checks if an origin is allowed based on configuration.
 func isOriginAllowed(origin string, allowedOrigins []string) bool {
 	for _, allowed := range allowedOrigins {
 		if allowed == "*" {
@@ -67,7 +65,6 @@ func isOriginAllowed(origin string, allowedOrigins []string) bool {
 	return false
 }
 
-// acceptsHTML checks if the request Accept header includes text/html with q>0.
 func acceptsHTML(c *gin.Context) bool {
 	accept := c.GetHeader("Accept")
 	if accept == "" {
@@ -105,10 +102,6 @@ func acceptsHTML(c *gin.Context) bool {
 }
 
 // NewServer creates and configures the Gin router with all API endpoints.
-// NewServer builds the Gin engine from an APIRuntime. The runtime must be
-// initialized (InitAPIConfig called) — BootstrapAPI handles this. Callers
-// that construct APIDeps directly (e.g. tests) should create the APIRuntime
-// via NewAPIRuntime and call InitAPIConfig before passing it here.
 func NewServer(rt *core.APIRuntime) *gin.Engine {
 	rt.InitAPIConfig()
 
@@ -156,16 +149,12 @@ func NewServer(rt *core.APIRuntime) *gin.Engine {
 	registerNoRouteHandler(router, webAssets, rt)
 	logRegisteredRoutes(router)
 
-	// BootstrapAPI only configured the repair task. Start it at the server
-	// boundary, after bootstrap has returned, so slow/unavailable ledger roots
-	// cannot hold up API availability. It is one-shot and tied to rt.Shutdown.
 	rt.StartStartupSweep()
 	rt.StartOfflineNameSync()
 
 	return router
 }
 
-// serveScalarDocs serves the Scalar API documentation UI.
 func serveScalarDocs(c *gin.Context) {
 	html := `<!doctype html>
 <html>

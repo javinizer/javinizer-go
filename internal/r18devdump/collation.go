@@ -2,9 +2,6 @@ package r18devdump
 
 import "strings"
 
-// ddlToken reads one SQLite DDL token, skipping whitespace and SQL comments.
-// Quoted strings/identifiers stay single tokens so their commas, parentheses
-// and COLLATE text cannot be mistaken for column constraints.
 func ddlToken(s string, pos int) (start, end int, text string, quoted bool) {
 	for pos < len(s) {
 		switch {
@@ -69,7 +66,6 @@ func unquoteIdent(s string) string {
 	return s
 }
 
-// ddlBody extracts the CREATE TABLE body, ignoring quoted/comment delimiters.
 func ddlBody(ddl string) string {
 	open, depth := -1, 0
 	for pos := 0; pos < len(ddl); {
@@ -118,8 +114,6 @@ func splitColumnsDDL(body string) []string {
 	return append(out, body[start:])
 }
 
-// Read only column-level COLLATE clauses. SQLite uses the last such clause;
-// constraints inside expressions/table-level keys are handled independently.
 func segmentColumnAndCollation(seg string) (name, coll string, hasColl bool) {
 	_, pos, name, _ := ddlToken(seg, 0)
 	depth := 0

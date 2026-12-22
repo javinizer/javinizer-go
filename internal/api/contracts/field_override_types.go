@@ -5,10 +5,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/scrapeevidence"
 )
 
-// FieldOverrideRequest is the body for POST
-// /api/v1/batch/{id}/results/{resultId}/field-override. The user cherry-picks a
-// single field's value from the named source's raw scraper results, overwriting
-// the aggregated value (mirrors the original Javinizer "Replace" button).
+// FieldOverrideRequest is the body for POST /api/v1/batch/{id}/results/{resultId}/field-override.
 type FieldOverrideRequest struct {
 	// Field is the canonical field-source key to override (e.g. "maker",
 	// "title", "actresses", "genres"). Must be one of the keys surfaced by the
@@ -20,8 +17,7 @@ type FieldOverrideRequest struct {
 	Source string `json:"source" binding:"required" example:"dmm"`
 }
 
-// FieldOverrideResponse is the updated movie + provenance after a field override
-// is applied and persisted.
+// FieldOverrideResponse is the updated movie + provenance after a field override is applied and persisted.
 type FieldOverrideResponse struct {
 	Movie          *MovieView        `json:"movie"`
 	FieldSources   map[string]string `json:"field_sources,omitempty"`
@@ -32,12 +28,7 @@ type FieldOverrideResponse struct {
 	Revisions map[string]uint64 `json:"revisions,omitempty"`
 }
 
-// SourceResultsResponse is the raw per-scraper results for a movie, used by the
-// review-page source viewer to render each source's fields and offer per-field
-// "Use this" overrides. ScraperResults are persisted in the job envelope and
-// survive server restarts. A synthesized single-source fallback is returned
-// only for legacy envelopes persisted before this feature or when provenance
-// was never set.
+// SourceResultsResponse is the raw per-scraper results for a movie, used by the review-page source viewer to render each source's fields and offer per-field "Use this" overrides.
 type SourceResultsResponse struct {
 	OfflineEvidence *scrapeevidence.Report  `json:"offline_evidence,omitempty"`
 	Results         []*models.ScraperResult `json:"results"`

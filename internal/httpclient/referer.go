@@ -6,10 +6,6 @@ import (
 )
 
 // ResolveMediaReferer selects a compatible Referer header for media requests.
-// Priority:
-// 1) Known host overrides (hotlink-protected hosts)
-// 2) Configured referer fallback (if provided)
-// 3) URL origin fallback
 func ResolveMediaReferer(downloadURL, configuredReferer string) string {
 	parsedURL, err := url.Parse(downloadURL)
 	if err != nil {

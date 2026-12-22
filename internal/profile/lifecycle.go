@@ -77,8 +77,7 @@ func PrepareNew(p *Profile) {
 	p.Version = 1
 }
 
-// PrepareForSave validates p, normalizes its default apply plan, runs
-// validateEffective when provided, and encodes the persistence model.
+// PrepareForSave validates p, normalizes its default apply plan, runs validateEffective when provided, and encodes the persistence model.
 func PrepareForSave(p *Profile, validateEffective func(*Profile) error) (*models.Profile, error) {
 	if err := Validate(p); err != nil {
 		return nil, &ValidationError{Err: err}

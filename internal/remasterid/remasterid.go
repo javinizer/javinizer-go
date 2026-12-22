@@ -70,14 +70,12 @@ func FormatCanonicalDisplayID(series, number, suffix, marker string) string {
 	return strings.ToUpper(series) + "-" + number + strings.ToUpper(suffix) + display
 }
 
-// T28TailDecodesTSeries reports whether a prefix-free compact t28 digit tail
-// decodes as the T series (3-digit -> T-28NNN, 4-digit -> T-28NNNN) rather than T28.
+// T28TailDecodesTSeries reports whether a prefix-free compact t28 digit tail decodes as the T series (3-digit -> T-28NNN, 4-digit -> T-28NNNN) rather than T28.
 func T28TailDecodesTSeries(tail string) bool {
 	return len(tail) == 3 || len(tail) == 4
 }
 
-// IsProvenT28Prefix reports whether a catalog/channel prefix on a t28 CID
-// has an established T28 series boundary.
+// IsProvenT28Prefix reports whether a catalog/channel prefix on a t28 CID has an established T28 series boundary.
 func IsProvenT28Prefix(prefix string) bool {
 	switch prefix {
 	case "9", "1", "h_003":
@@ -140,8 +138,7 @@ func IsUnderscoreCID(lower string) bool {
 	return underscoreCIDRegex.MatchString(lower)
 }
 
-// IsCompactOrChannelCID reports whether a lowercased marker-bearing ID is either
-// a separator-free compact CID or an h_/n_ channel-prefixed CID.
+// IsCompactOrChannelCID reports whether a lowercased marker-bearing ID is either a separator-free compact CID or an h_/n_ channel-prefixed CID.
 func IsCompactOrChannelCID(lower string) bool {
 	return underscoreCIDRegex.MatchString(lower) || anchoredMarkerCIDReg.MatchString(lower)
 }
@@ -166,8 +163,7 @@ func IsRawCIDShape(id string) bool {
 	return rawCIDShapeRegex.MatchString(lower)
 }
 
-// StripRentalSuffix lowercases id and strips a trailing DMM rental 'r' suffix
-// when preceded by a digit or when the remainder is a valid marker-bearing CID.
+// StripRentalSuffix lowercases id and strips a trailing DMM rental 'r' suffix when preceded by a digit or when the remainder is a valid marker-bearing CID.
 func StripRentalSuffix(id string) string {
 	s := strings.ToLower(strings.TrimSpace(id))
 	if len(s) < 2 || !strings.HasSuffix(s, "r") {
@@ -184,8 +180,7 @@ func StripRentalSuffix(id string) string {
 	return s
 }
 
-// StripRentalSuffixPreserveCase removes a trailing DMM rental 'r'/'R' suffix
-// using StripRentalSuffix while preserving original letter casing.
+// StripRentalSuffixPreserveCase removes a trailing DMM rental 'r'/'R' suffix using StripRentalSuffix while preserving original letter casing.
 func StripRentalSuffixPreserveCase(id string) string {
 	raw := strings.TrimSpace(id)
 	if StripRentalSuffix(raw) != strings.ToLower(raw) {
@@ -194,8 +189,7 @@ func StripRentalSuffixPreserveCase(id string) string {
 	return raw
 }
 
-// SplitSeparatorSeriesTail splits a separator-bearing lowercased ID into its
-// first series segment and the joined remainder.
+// SplitSeparatorSeriesTail splits a separator-bearing lowercased ID into its first series segment and the joined remainder.
 func SplitSeparatorSeriesTail(lower string) (series, rest string, ok bool) {
 	if !HasSeparator(lower) {
 		return "", "", false
@@ -207,8 +201,7 @@ func SplitSeparatorSeriesTail(lower string) (series, rest string, ok bool) {
 	return parts[0], strings.Join(parts[1:], ""), true
 }
 
-// Stem lowercases id, strips any rental suffix, and removes an h_/n_ channel prefix
-// while keeping display separators intact.
+// Stem lowercases id, strips any rental suffix, and removes an h_/n_ channel prefix while keeping display separators intact.
 func Stem(id string) string {
 	return StripChannelPrefix(StripRentalSuffix(id))
 }
@@ -233,8 +226,7 @@ func ParseTail(id string) (Tail, bool) {
 	return Tail{Series: series, Number: number, Suffix: m[4], Marker: m[5]}, true
 }
 
-// CanonicalDisplayID renders id in canonical remaster display form when parseable,
-// otherwise returns strings.ToUpper(id).
+// CanonicalDisplayID renders id in canonical remaster display form when parseable, otherwise returns strings.ToUpper(id).
 func CanonicalDisplayID(id string) string {
 	t, ok := ParseTail(id)
 	if !ok {
@@ -243,8 +235,7 @@ func CanonicalDisplayID(id string) string {
 	return t.CanonicalDisplayID()
 }
 
-// AnchoredSeriesMatches reports whether an anchored CID split matches wantSeries,
-// resolving the T vs T28 disambiguation.
+// AnchoredSeriesMatches reports whether an anchored CID split matches wantSeries, resolving the T vs T28 disambiguation.
 func AnchoredSeriesMatches(prefix, cidSeries, number, wantSeries string) bool {
 	switch wantSeries {
 	case "t":
@@ -256,8 +247,7 @@ func AnchoredSeriesMatches(prefix, cidSeries, number, wantSeries string) bool {
 	}
 }
 
-// AnchoredCIDSeriesMatches parses rawCID and checks whether its marker-bearing
-// anchored series matches wantSeries.
+// AnchoredCIDSeriesMatches parses rawCID and checks whether its marker-bearing anchored series matches wantSeries.
 func AnchoredCIDSeriesMatches(rawCID, wantSeries string) bool {
 	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rawCID), "-", ""))
 	norm = underscorePrefixRegex.ReplaceAllString(norm, "")
@@ -268,8 +258,7 @@ func AnchoredCIDSeriesMatches(rawCID, wantSeries string) bool {
 	return AnchoredSeriesMatches(m[1], m[2], m[3], wantSeries)
 }
 
-// UnprovenT28CIDNumber identifies prefixed T/T28 CIDs whose prefix is not in the
-// proven T28 prefix set, returning the trailing digit run and true when ambiguous.
+// UnprovenT28CIDNumber identifies prefixed T/T28 CIDs whose prefix is not in the proven T28 prefix set, returning the trailing digit run and true when ambiguous.
 func UnprovenT28CIDNumber(cid string) (string, bool) {
 	lower := StripRentalSuffix(cid)
 	m := remasterTailRegex.FindStringSubmatch(underscorePrefixRegex.ReplaceAllString(lower, ""))
@@ -286,8 +275,7 @@ func UnprovenT28CIDNumber(cid string) (string, bool) {
 	return m[3], true
 }
 
-// ParseAnchoredMarkerCID parses a prefix-cleaned content ID into its folded marker
-// ("h" or "ai") and optional E/Z catalog suffix.
+// ParseAnchoredMarkerCID parses a prefix-cleaned content ID into its folded marker ("h" or "ai") and optional E/Z catalog suffix.
 func ParseAnchoredMarkerCID(clean string) (folded, suffix string, ok bool) {
 	m := anchoredMarkerCIDReg.FindStringSubmatch(clean)
 	if m == nil {
@@ -310,8 +298,7 @@ func ParseAnchoredMarkerCID(clean string) (folded, suffix string, ok bool) {
 	return folded, suffix, true
 }
 
-// NormalizeCIDPadding canonicalizes a content ID by stripping leading zeros from
-// its number while preserving channel prefix, catalog digits, series, and suffix.
+// NormalizeCIDPadding canonicalizes a content ID by stripping leading zeros from its number while preserving channel prefix, catalog digits, series, and suffix.
 func NormalizeCIDPadding(cid string) string {
 	s := strings.ToLower(strings.TrimSpace(cid))
 	prefix := ""
@@ -331,8 +318,7 @@ func NormalizeCIDPadding(cid string) string {
 	return prefix + m[1] + m[2] + TrimNumberZeros(m[3]) + m[4]
 }
 
-// RawCIDEqual reports whether two raw remaster CIDs identify the same release
-// verbatim or after padding normalization (rejecting padding collapse on unproven T28 CIDs).
+// RawCIDEqual reports whether two raw remaster CIDs identify the same release verbatim or after padding normalization (rejecting padding collapse on unproven T28 CIDs).
 func RawCIDEqual(a, b string) bool {
 	na := StripRentalSuffix(a)
 	nb := StripRentalSuffix(b)
@@ -348,8 +334,7 @@ func RawCIDEqual(a, b string) bool {
 	return NormalizeCIDPadding(na) == NormalizeCIDPadding(nb)
 }
 
-// DisplayIDsMatch compares two display spellings by parsed remaster identity tuple,
-// falling back to folded compact comparison when either side is unparseable.
+// DisplayIDsMatch compares two display spellings by parsed remaster identity tuple, falling back to folded compact comparison when either side is unparseable.
 func DisplayIDsMatch(a, b string) bool {
 	at, aOK := ParseTail(a)
 	bt, bOK := ParseTail(b)
@@ -362,9 +347,7 @@ func DisplayIDsMatch(a, b string) bool {
 	return FoldCompactDisplay(a) == FoldCompactDisplay(b)
 }
 
-// FoldCompactDisplay normalizes a display/stored DVD ID to a compact lowercase
-// form with leading zeros stripped on prefix-free remaster tails and trailing
-// "hd" folded to "h".
+// FoldCompactDisplay normalizes a display/stored DVD ID to a compact lowercase form with leading zeros stripped on prefix-free remaster tails and trailing "hd" folded to "h".
 func FoldCompactDisplay(s string) string {
 	n := CompactAlnum(s)
 	if m := remasterTailRegex.FindStringSubmatch(n); m != nil && m[1] == "" {
@@ -376,8 +359,7 @@ func FoldCompactDisplay(s string) string {
 	return n
 }
 
-// RawDisplayMatchesCID reports whether a display ID agrees with a content ID's
-// series, suffix, folded marker, and (for H/HD) padding-normalized release number.
+// RawDisplayMatchesCID reports whether a display ID agrees with a content ID's series, suffix, folded marker, and (for H/HD) padding-normalized release number.
 func RawDisplayMatchesCID(cid, display string) bool {
 	ct, cOK := ParseTail(cid)
 	dt, dOK := ParseTail(display)
@@ -401,8 +383,7 @@ func RawDisplayMatchesCID(cid, display string) bool {
 	return ct.TrimmedNumber() == dt.TrimmedNumber()
 }
 
-// StripCompactCatalogPrefix removes leading 1..MaxCatalogPrefixDigits catalog
-// prefix digits from a compact split; longer digit runs remain attached to series.
+// StripCompactCatalogPrefix removes leading 1..MaxCatalogPrefixDigits catalog prefix digits from a compact split; longer digit runs remain attached to series.
 func StripCompactCatalogPrefix(digits, series string) string {
 	if len(digits) > 0 && len(digits) <= MaxCatalogPrefixDigits {
 		return series
@@ -410,9 +391,7 @@ func StripCompactCatalogPrefix(digits, series string) string {
 	return digits + series
 }
 
-// SplitMarkerTailUpper splits an uppercase alphanumeric ID into its base, optional
-// E/Z catalog suffix, and leading remaster marker (H, HD, or AI), collapsing repeated
-// trailing markers (e.g. IPX535ZHHD -> IPX535, Z, H, true).
+// SplitMarkerTailUpper splits an uppercase alphanumeric ID into its base, optional E/Z catalog suffix, and leading remaster marker (H, HD, or AI), collapsing repeated trailing markers (e.g. IPX535ZHHD -> IPX535, Z, H, true).
 func SplitMarkerTailUpper(normalized string) (base, catalogSuffix, marker string, ok bool) {
 	runStart := len(normalized)
 	for runStart > 0 && normalized[runStart-1] >= 'A' && normalized[runStart-1] <= 'Z' {

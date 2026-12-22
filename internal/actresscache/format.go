@@ -31,7 +31,6 @@ type keyedEvidence struct {
 }
 
 // Build creates a deterministic, immutable snapshot from offline source evidence.
-// It never fetches URLs, resolves identities or mutates application records.
 func Build(ctx context.Context, records []Evidence, limits Limits) (*Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -181,7 +180,6 @@ func validateRecordTokens(record Evidence, limit int) error {
 }
 
 // Decode reads the bounded v1 NDJSON format and constructs a complete snapshot.
-// Blocking readers must provide their own read deadlines or cancellation behavior.
 func Decode(ctx context.Context, input io.Reader, limits Limits) (*Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

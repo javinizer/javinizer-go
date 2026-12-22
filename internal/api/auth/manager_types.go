@@ -23,7 +23,7 @@ const (
 	saltLength         = 16
 	maxActiveSessions  = 256
 
-	defaultArgon2Memory  uint32 = 64 * 1024 // 64 MB
+	defaultArgon2Memory  uint32 = 64 * 1024
 	defaultArgon2Time    uint32 = 1
 	defaultArgon2Threads uint8  = 4
 	defaultArgon2KeyLen  uint32 = 32
@@ -42,17 +42,10 @@ const (
 	loginLockoutDuration   = 5 * time.Minute
 )
 
-// DefaultSessionTTL is the default authenticated session lifetime for an
-// ephemeral (non-remembered) session — one that lives only for the current
-// browser session and is not persisted across server restarts.
+// DefaultSessionTTL is the default authenticated session lifetime for an ephemeral (non-remembered) session — one that lives only for the current browser session and is not persisted across server restarts.
 const DefaultSessionTTL = 24 * time.Hour
 
-// DefaultPersistentSessionTTL is the session lifetime for a "Remember me"
-// session. It is deliberately longer than the ephemeral TTL so users who
-// select "Remember me" stay logged in across server restarts for weeks,
-// not hours. Before this constant existed, both paths shared the same 24h
-// TTL — so a restart after 24h expired the session and prompted the user
-// to log in again, despite "Remember me" being selected.
+// DefaultPersistentSessionTTL is the session lifetime for a "Remember me" session.
 const DefaultPersistentSessionTTL = 30 * 24 * time.Hour
 
 // Sentinel errors returned by the auth manager.
@@ -175,9 +168,7 @@ func (m *AuthManager) UpdateTokenLastUsed(ctx context.Context, tokenID string) e
 	return repo.UpdateLastUsed(ctx, tokenID)
 }
 
-// GetEnv returns the value of the environment variable identified by key,
-// using the injectable envLookup function. Falls back to os.Getenv when
-// no custom lookup was provided at construction time.
+// GetEnv returns the value of the environment variable identified by key, using the injectable envLookup function.
 func (m *AuthManager) GetEnv(key string) string {
 	if m.envLookup != nil {
 		v, _ := m.envLookup(key)
@@ -187,14 +178,12 @@ func (m *AuthManager) GetEnv(key string) string {
 }
 
 // SetDisableRateLimit enables or disables rate limiting on login attempts.
-// Used for e2e testing where rate limiting would interfere with automated logins.
 func (m *AuthManager) SetDisableRateLimit(disabled bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.disableRateLimit = disabled
 }
 
-// credentialPathForConfig returns the auth credential file path next to config.
 func credentialPathForConfig(configFile string) string {
 	return filepath.Join(filepath.Dir(configFile), credentialFilename)
 }
@@ -204,7 +193,6 @@ func sessionPathForConfig(configFile string) string {
 }
 
 // NewAuthManager creates an auth manager and loads credentials from disk if present.
-// envLookup defaults to os.LookupEnv when nil, enabling test injection.
 func NewAuthManager(configFile string, sessionTTL time.Duration, envLookup ...func(key string) (string, bool)) (*AuthManager, error) {
 	lookup := os.LookupEnv
 	if len(envLookup) > 0 && envLookup[0] != nil {
@@ -260,9 +248,7 @@ func (m *AuthManager) SessionTTL() time.Duration {
 	return m.sessionTTL
 }
 
-// PersistentSessionTTL returns the session lifetime for a "Remember me"
-// session. Used by the HTTP layer to set the cookie's MaxAge/Expires so the
-// cookie lifetime matches the server-side session lifetime.
+// PersistentSessionTTL returns the session lifetime for a "Remember me" session.
 func (m *AuthManager) PersistentSessionTTL() time.Duration {
 	return m.persistentSessionTTL
 }

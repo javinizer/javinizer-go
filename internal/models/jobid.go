@@ -6,14 +6,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// JobID is a domain type for batch job identifiers. It wraps a string UUID
-// and provides validation at construction time, ensuring that only well-formed
-// job IDs circulate through the system. This prevents path traversal attacks
-// (jobID is used in filepath.Join) and eliminates the need for ad-hoc
-// validation scattered across packages.
-//
-// Use NewJobID() to generate a fresh UUID-based JobID, or ParseJobID() to
-// validate and wrap an existing string (e.g. from c.Param("id")).
+// JobID is a domain type for batch job identifiers.
 type JobID string
 
 // NewJobID generates a new JobID backed by a UUID.
@@ -22,7 +15,6 @@ func NewJobID() JobID {
 }
 
 // ParseJobID validates and wraps an existing string as a JobID.
-// Returns an error if the string is empty, ".", "..", or contains path separators.
 func ParseJobID(s string) (JobID, error) {
 	if s == "" || s == "." || s == ".." {
 		return "", fmt.Errorf("invalid job ID: %q", s)
@@ -34,7 +26,6 @@ func ParseJobID(s string) (JobID, error) {
 }
 
 // MustJobID wraps an existing string as a JobID, panicking on invalid input.
-// For use in tests and construction paths where the input is known-good.
 func MustJobID(s string) JobID {
 	id, err := ParseJobID(s)
 	if err != nil {
@@ -55,11 +46,7 @@ func (id JobID) Valid() bool {
 	return err == nil
 }
 
-// SentinelJobID returns a JobID suitable for non-batch scrape operations
-// (single-movie API scrape/rescrape). These operations don't belong to a
-// batch job, but the poster manager requires a jobID for directory naming.
-// The sentinel "scrape" is safe (no path separators) and is only used for
-// poster storage, not for DB persistence.
+// SentinelJobID returns a JobID suitable for non-batch scrape operations (single-movie API scrape/rescrape).
 func SentinelJobID() JobID {
 	return JobID("scrape")
 }

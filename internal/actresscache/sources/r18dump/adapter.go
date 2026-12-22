@@ -1,5 +1,4 @@
-// Package r18dump converts bounded offline PostgreSQL COPY dumps into source
-// evidence. It performs no fetching, persistence or application identity writes.
+// Package r18dump converts bounded offline PostgreSQL COPY dumps into source evidence.
 package r18dump
 
 import (
@@ -22,10 +21,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
 )
 
-// Limits bounds the entire uncompressed input, each LF-terminated line
-// (excluding LF), and all COPY rows, including tables not extracted.
-// MaxLineBytes cannot exceed 1 MiB, below the reused parser's 4 MiB ceiling.
-// Output limits independently bound accumulated evidence and serialized output.
+// Limits bounds the entire uncompressed input, each LF-terminated line (excluding LF), and all COPY rows, including tables not extracted.
 type Limits struct {
 	MaxInputBytes int64
 	MaxLineBytes  int
@@ -33,9 +29,7 @@ type Limits struct {
 	Output        actresscache.Limits
 }
 
-// Receipt describes only the supplied input, never upstream completeness or
-// permission to prune. EmptyActressBlock distinguishes an explicit empty block
-// from a missing block, which is rejected. SHA256 covers every accepted byte.
+// Receipt describes only the supplied input, never upstream completeness or permission to prune.
 type Receipt struct {
 	SHA256            string
 	Bytes             int64
@@ -44,11 +38,7 @@ type Receipt struct {
 	EmptyActressBlock bool
 }
 
-// Convert consumes a caller-owned uncompressed reader through EOF, then builds
-// an immutable snapshot. Provenance.DatasetSHA256 must be empty: it is computed
-// from these exact input bytes. Other provenance is caller asserted. A result is
-// returned only after all parsing, read errors and output validation succeed.
-// Reads and codec work are cooperatively cancellable, not CPU/Read preemptible.
+// Convert consumes a caller-owned uncompressed reader through EOF, then builds an immutable snapshot.
 func Convert(ctx context.Context, input io.Reader, provenance actresscache.Provenance, limits Limits) (*actresscache.Snapshot, Receipt, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, Receipt{}, err
@@ -57,7 +47,6 @@ func Convert(ctx context.Context, input io.Reader, provenance actresscache.Prove
 		return nil, Receipt{}, fmt.Errorf("invalid input limits, reader or supplied digest")
 	}
 	provenance.ObservedAt = provenance.ObservedAt.UTC().Round(0)
-	// An empty artifact validates output limits without charging fictitious rows.
 	empty, err := actresscache.Build(ctx, nil, limits.Output)
 	if err != nil {
 		return nil, Receipt{}, err
@@ -145,8 +134,6 @@ func (c *collector) add(row r18devdump.DumpRow) error {
 	if c.seen[key] {
 		return fmt.Errorf("duplicate source key")
 	}
-	// Each one-record Build reserves the same header strings. Subtract retained
-	// record strings from its budget, and charge only its encoded record line.
 	remaining := c.limits
 	remaining.MaxTotalStringBytes -= c.usedStrings
 	single, err := actresscache.Build(c.ctx, []actresscache.Evidence{record}, remaining)
@@ -160,8 +147,6 @@ func (c *collector) add(row r18devdump.DumpRow) error {
 	if cost > c.limits.MaxBytes-c.usedBytes {
 		return fmt.Errorf("aggregate encoded output budget exceeded")
 	}
-	// Build already checked the remaining decoded-text budget. This mirrors only
-	// the explicit evidence values (fixed JSON keys are excluded by the format).
 	for _, text := range []string{record.Source, record.SourceID, record.Provenance.SourceURL, record.Provenance.DatasetSHA256, record.Provenance.ParserRevision, record.Provenance.ObservedAt.Format(time.RFC3339Nano), record.Metadata.JapaneseName} {
 		c.usedStrings += int64(len(text))
 	}
@@ -170,8 +155,6 @@ func (c *collector) add(row r18devdump.DumpRow) error {
 	}
 	c.usedBytes += cost
 	c.seen[key] = true
-	// Retain the compact owned strings, not parser substrings that could keep
-	// a large ignored image field alive through the shared source-row backing.
 	c.records = append(c.records, single.Records()[0])
 	return nil
 }

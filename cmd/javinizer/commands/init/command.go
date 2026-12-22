@@ -46,21 +46,18 @@ func run(cmd *cobra.Command, configFile string, deps initDeps) error {
 		return err
 	}
 
-	// Create data directory
 	dataDir := filepath.Dir(cfg.Database.DSN)
 	if err := os.MkdirAll(dataDir, config.DirPerm); err != nil {
 		return fmt.Errorf("failed to create data directory: %w", err)
 	}
 	fmt.Printf("✅ Created data directory: %s\n", dataDir)
 
-	// Initialize dependencies (which includes database setup)
 	cmdDeps, err := deps.newDeps(cfg)
 	if err != nil {
 		return fmt.Errorf("failed to initialize dependencies: %w", err)
 	}
 	defer func() { _ = cmdDeps.Close() }()
 
-	// Dependencies initialization already runs startup migrations.
 	fmt.Printf("✅ Initialized database: %s\n", cfg.Database.DSN)
 
 	diskCfg, err := deps.loadDiskConfig(configFile)

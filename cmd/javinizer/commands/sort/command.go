@@ -51,7 +51,6 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 		return fmt.Errorf("source path argument is required unless --profile is provided with a source_dir")
 	}
 
-	// Get flags
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	recursive, _ := cmd.Flags().GetBool("recursive")
 	destPath, _ := cmd.Flags().GetString("dest")
@@ -95,7 +94,6 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 		extrafanartOverride = &v
 	}
 
-	// Determine operation label
 	operationLabel := "COPY"
 	if moveFiles {
 		operationLabel = "MOVE"
@@ -105,7 +103,6 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 		operationLabel = "SOFTLINK"
 	}
 
-	// Resolve context
 	ctx := commandutil.CommandContext(cmd.Context())
 
 	return commandutil.RunBatchCommand(ctx, w, commandutil.BatchCommandOptions{
@@ -125,17 +122,13 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 		DownloadMediaOverride:       downloadOverride,
 		DownloadExtrafanartOverride: extrafanartOverride,
 		ForceUpdate:                 forceUpdate,
-		// Non-update sort must refresh metadata: overwrite any existing NFO with
-		// the fresh scrape rather than merging and preferring the stale NFO.
-		// Mirrors the TUI's ForceOverwrite: !opts.UpdateMode wiring. Update mode
-		// (-f/--force-update) instead merges with the existing NFO.
-		ForceOverwrite:    !forceUpdate,
-		ScraperPriority:   scraperPriority,
-		ForceRefresh:      forceRefresh,
-		Resolved:          resolved,
-		CommandLabel:      "Javinizer Sort",
-		OperationLabel:    operationLabel,
-		ActionVerb:        "Processing files",
-		CompletionMessage: "Sort complete!",
+		ForceOverwrite:              !forceUpdate,
+		ScraperPriority:             scraperPriority,
+		ForceRefresh:                forceRefresh,
+		Resolved:                    resolved,
+		CommandLabel:                "Javinizer Sort",
+		OperationLabel:              operationLabel,
+		ActionVerb:                  "Processing files",
+		CompletionMessage:           "Sort complete!",
 	})
 }

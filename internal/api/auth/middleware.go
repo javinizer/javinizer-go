@@ -15,11 +15,6 @@ import (
 
 const sessionCookieName = "javinizer_session"
 
-// sessionIDFromRequest reads the session ID from the cookie, falling back to
-// the X-Session-ID header and then the ?session= query parameter. macOS
-// WKWebView does not reliably store Set-Cookie responses from the Wails
-// asset server's custom URL scheme handler, so the desktop app sends the
-// session ID via a header (and <img> tags append it as a query param) instead.
 func sessionIDFromRequest(c *gin.Context) string {
 	if sid, err := c.Cookie(sessionCookieName); err == nil && strings.TrimSpace(sid) != "" {
 		return sid
@@ -33,11 +28,6 @@ func sessionIDFromRequest(c *gin.Context) string {
 	return ""
 }
 
-// authDisabler is an optional capability of AuthProvider implementations that
-// explicitly bypasses authentication. Only the test-only testkit.NoOpAuth
-// implements it; the production *AuthManager does not, so this path is
-// unreachable in production. This keeps the test pass-through out of the
-// production AuthProvider contract and free of any config-level bypass flag.
 type authDisabler interface {
 	IsDisabled() bool
 }
@@ -90,8 +80,6 @@ func requireTokenOrSession(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 
 		authHeader := c.GetHeader("Authorization")
-		// Auth schemes are case-insensitive (RFC 7235); accept "bearer"/"BEARER" etc.,
-		// not just "Bearer ", so valid variants don't fall through to session auth.
 		const bearerPrefix = "Bearer "
 		if len(authHeader) >= len(bearerPrefix) && strings.EqualFold(authHeader[:len(bearerPrefix)], bearerPrefix) {
 			rawToken := authHeader[len(bearerPrefix):]

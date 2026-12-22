@@ -8,8 +8,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 )
 
-// openAICompatibleThinkingStrategy represents a strategy for enabling/disabling
-// thinking mode on OpenAI-compatible backends (vLLM, Ollama, llama.cpp).
 type openAICompatibleThinkingStrategy string
 
 const (
@@ -19,8 +17,6 @@ const (
 	openAICompatibleThinkingStrategyNone               openAICompatibleThinkingStrategy = "none"
 )
 
-// buildOpenAICompatibleThinkingStrategies returns the ordered list of thinking
-// strategies to try for the given backend type and configuration.
 func buildOpenAICompatibleThinkingStrategies(baseURL, model string, cfg config.OpenAICompatibleTranslationConfig) []openAICompatibleThinkingStrategy {
 	switch cfg.NormalizedBackendType() {
 	case "vllm":
@@ -78,8 +74,6 @@ func buildOpenAICompatibleThinkingStrategies(baseURL, model string, cfg config.O
 	}
 }
 
-// applyOpenAICompatibleThinkingStrategy applies the given thinking strategy to
-// an OpenAI chat request, returning a modified copy.
 func applyOpenAICompatibleThinkingStrategy(base openAIChatRequest, strategy openAICompatibleThinkingStrategy, enabled bool) openAIChatRequest {
 	req := base
 	req.ChatTemplateKwargs = nil
@@ -105,8 +99,6 @@ func applyOpenAICompatibleThinkingStrategy(base openAIChatRequest, strategy open
 	return req
 }
 
-// isRetryableThinkingStrategyError checks whether a thinking strategy error
-// is worth retrying with the next strategy.
 func isRetryableThinkingStrategyError(err error) bool {
 	var te *translationError
 	if errors.As(err, &te) && te.Kind == TranslationErrorHTTPStatus {
@@ -115,7 +107,6 @@ func isRetryableThinkingStrategyError(err error) bool {
 	return false
 }
 
-// looksLikeOllamaBaseURL heuristically detects an Ollama server from its URL.
 func looksLikeOllamaBaseURL(baseURL string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil {
@@ -126,8 +117,6 @@ func looksLikeOllamaBaseURL(baseURL string) bool {
 	return strings.Contains(host, "ollama") || strings.HasSuffix(host, ":11434")
 }
 
-// looksLikeLlamaCppBackend heuristically detects a llama.cpp server from its
-// URL or model name.
 func looksLikeLlamaCppBackend(baseURL, model string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(baseURL))
 	if err == nil {

@@ -12,39 +12,21 @@ import (
 	"time"
 )
 
-// LatestDumpURL is the r18.dev redirect endpoint that resolves to the most
-// recent dated dump on S3-compatible storage. It is a var (not a const) so
-// tests can point it at an httptest server.
+// LatestDumpURL is the r18.dev redirect endpoint that resolves to the most recent dated dump on S3-compatible storage.
 var LatestDumpURL = "https://r18.dev/dumps/latest"
 
-// downloadUserAgent is sent on dump requests. r18.dev sits behind Cloudflare,
-// which rejects the default Go-http-client User-Agent with a 403.
 const downloadUserAgent = "Mozilla/5.0 (compatible; Javinizer/1.0; +https://github.com/javinizer/javinizer-go)"
 
-// maxResumeAttempts caps consecutive stream-resume retries. The counter
-// resets whenever the stream delivers at least one byte, so a flaky
-// connection that always makes progress can survive arbitrarily many
-// truncations while a genuinely dead endpoint still fails fast.
 const maxResumeAttempts = 8
 
-// An unknown-length stream may already be complete when we probe its EOF.
-// Bound only the optional probe's header wait so an unresponsive Range endpoint
-// cannot indefinitely delay CLI imports or trigger the API's five-minute stall
-// watchdog after the full dump has arrived. A successful 206 body remains a
-// normal, potentially long-running transfer after this timer is stopped.
 const eofProbeHeaderTimeout = 10 * time.Second
 
-// resumeBackoffBase is the initial delay between stream-resume attempts; it
-// doubles per consecutive failure, capped at resumeBackoffMax. Package-level
-// vars so tests can shrink them.
 var (
 	resumeBackoffBase = 500 * time.Millisecond
 	resumeBackoffMax  = 10 * time.Second
 )
 
-// DumpURLOverride returns the dump endpoint to use, honoring the
-// JAVINIZER_R18DEV_DUMP_URL env var when set. This lets users point at a
-// mirror/cache and lets tests point the binary at an httptest server.
+// DumpURLOverride returns the dump endpoint to use, honoring the JAVINIZER_R18DEV_DUMP_URL env var when set.
 func DumpURLOverride() string {
 	if u := os.Getenv("JAVINIZER_R18DEV_DUMP_URL"); u != "" {
 		return u
@@ -54,47 +36,21 @@ func DumpURLOverride() string {
 
 // DownloadResult describes a completed (or skipped) download.
 type DownloadResult struct {
-	FinalURL   string // redirect target (dated dump URL)
-	SourceDate string // date parsed from FinalURL, e.g. "2026-04-28"
-	Bytes      int64  // compressed bytes transferred (0 if skipped)
-	Unchanged  bool   // true when the version matches currentSourceURL
+	FinalURL   string
+	SourceDate string
+	Bytes      int64
+	Unchanged  bool
 }
 
-// DownloadOptions separates optional EOF-probe header waits from a caller's
-// payload-stall accounting. The callbacks run synchronously as a pair around
-// the bounded request for probe headers, never around an adopted 206 body.
+// DownloadOptions separates optional EOF-probe header waits from a caller's payload-stall accounting.
 type DownloadOptions struct {
-	CurrentSourceDate     string // optional date of a manually uploaded dump
+	CurrentSourceDate     string
 	OnEOFProbeStart       func()
 	OnEOFProbeDone        func()
 	EOFProbeHeaderTimeout time.Duration
 }
 
-// Download fetches the latest r18.dev dump, gunzips it, and pipes the
-// decompressed stream to importFn. The response body is streamed through gzip
-// and the parser, so the full decompressed dump (multiple GB) never resides in
-// memory.
-//
-// The import paces the network stream (the HTTP body is only read as fast as
-// SQLite accepts writes), so the transfer can run for several minutes at a
-// server- or NAT-unfriendly trickle. When the server or a middlebox aborts
-// such a stream mid-body, the body reader returns io.ErrUnexpectedEOF, which
-// the gzip layer surfaces as "scanning dump: unexpected EOF". To survive
-// that, the body is wrapped in a resumeReader that re-opens the final URL
-// with an HTTP Range request from the exact byte already consumed, guarded by
-// If-Range so an object swap is detected.
-//
-// When currentSourceURL is non-empty and equals the redirect target, the
-// download is skipped (Unchanged=true) and importFn is not called — this lets
-// `javinizer dump update` no-op when the dump hasn't changed. Manually
-// uploaded dumps carry a filename token (never a URL) plus a parsed
-// source_date: when that's non-empty and the redirect's embedded date is
-// equal, update can also no-op (the multi-GB rebuild would otherwise fire on
-// every Check Updates click for a dump the user already installed manually).
-//
-// progress, if non-nil, receives cumulative compressed byte counts during the
-// transfer. totalBytes is the response Content-Length when known (0 if
-// unknown, e.g. chunked/streamed responses).
+// Download fetches the latest r18.dev dump, gunzips it, and pipes the decompressed stream to importFn.
 func Download(ctx context.Context, client *http.Client, currentSourceURL, currentSourceDate string,
 	progress func(compressedBytes, totalBytes int64), importFn func(io.Reader, DownloadResult) error) (DownloadResult, error) {
 	return DownloadWithOptions(ctx, client, currentSourceURL, progress, importFn, DownloadOptions{CurrentSourceDate: currentSourceDate})
@@ -107,7 +63,6 @@ func DownloadWithOptions(ctx context.Context, client *http.Client, currentSource
 	if err != nil {
 		return DownloadResult{}, fmt.Errorf("build request: %w", err)
 	}
-	// r18.dev frontends with Cloudflare, which 403s the default Go User-Agent.
 	req.Header.Set("User-Agent", downloadUserAgent)
 	req.Header.Set("Accept", "*/*")
 	resp, err := client.Do(req)
@@ -130,8 +85,6 @@ func DownloadWithOptions(ctx context.Context, client *http.Client, currentSource
 		res.Unchanged = true
 		return res, nil
 	}
-	// Upload-token provenance: non-URL source values never equal a redirect
-	// URL, but an equal source date means the uploaded dump is already current.
 	if opts.CurrentSourceDate != "" && strings.TrimSpace(currentSourceURL) != "" &&
 		!strings.Contains(currentSourceURL, "://") && opts.CurrentSourceDate == res.SourceDate {
 		_ = resp.Body.Close()
@@ -176,24 +129,18 @@ func DownloadWithOptions(ctx context.Context, client *http.Client, currentSource
 	return res, nil
 }
 
-// resumeReader wraps a streaming HTTP response body and transparently resumes
-// the transfer with HTTP Range requests when the connection dies mid-body.
-// The gzip decoder sees one continuous byte stream: bytes 0..offset came from
-// earlier connections, bytes offset.. come from the resumed response, and the
-// splice is exact because each resume starts at the number of bytes already
-// delivered.
 type resumeReader struct {
 	ctx     context.Context
 	client  *http.Client
-	url     string // final post-redirect URL, requested directly on resume
-	etag    string // If-Range validator from the original response
+	url     string
+	etag    string
 	lastMod string
-	total   int64 // expected total compressed bytes (-1 when unknown)
-	offset  int64 // compressed bytes delivered so far
+	total   int64
+	offset  int64
 	body    io.ReadCloser
 	options DownloadOptions
 
-	consecFailures int // resume attempts since the stream last made progress
+	consecFailures int
 }
 
 func (r *resumeReader) Read(p []byte) (int, error) {
@@ -209,25 +156,18 @@ func (r *resumeReader) Read(p []byte) (int, error) {
 		}
 		if err == io.EOF {
 			if r.total < 0 {
-				// Unknown length (close-delimited/chunked): EOF may be the
-				// genuine end or a premature close. Probe before concluding.
 				if r.classifyUnknownEOF() {
 					return 0, io.EOF
 				}
-				continue // resumed body installed, or total refined — keep reading
+				continue
 			}
 			if r.offset >= r.total {
 				return 0, io.EOF
 			}
 		}
-		// A canceled context (user abort, stall watchdog) must fail fast —
-		// retrying would just re-arm a doomed request.
 		if r.ctx.Err() != nil {
 			return 0, err
 		}
-		// Truncated stream: io.ErrUnexpectedEOF (clean close before
-		// Content-Length), a reset connection, or an HTTP/2 stream error.
-		// Re-open from the exact consumed offset and keep going.
 		_ = r.body.Close()
 		body, resumeErr := r.resume()
 		if resumeErr != nil {
@@ -240,13 +180,6 @@ func (r *resumeReader) Read(p []byte) (int, error) {
 	}
 }
 
-// ifRangeValidator returns the validator to send in If-Range on resume/probe
-// requests, or "" when the original response carried no usable one. RFC 9110
-// 13.1.4 requires a strong validator for If-Range — a weak entity-tag
-// (W/"...") must not match and makes servers answer 200 — so a weak ETag
-// falls back to Last-Modified. An empty result means the object identity
-// cannot be verified across connections: splicing resumed bytes would risk
-// merging two different objects, so resumes and EOF probes are refused.
 func (r *resumeReader) ifRangeValidator() string {
 	if r.etag != "" && !strings.HasPrefix(r.etag, "W/") {
 		return r.etag
@@ -254,8 +187,6 @@ func (r *resumeReader) ifRangeValidator() string {
 	return r.lastMod
 }
 
-// resume re-opens the dump object with a Range request starting at the
-// consumed offset, retrying with backoff until the consecutive-failure cap.
 func (r *resumeReader) resume() (io.ReadCloser, error) {
 	if r.ifRangeValidator() == "" {
 		return nil, fmt.Errorf("cannot resume safely: the original response has no strong ETag or Last-Modified to verify the object is unchanged")
@@ -275,8 +206,6 @@ func (r *resumeReader) resume() (io.ReadCloser, error) {
 	return nil, fmt.Errorf("resume failed after %d attempts: %w", maxResumeAttempts, lastErr)
 }
 
-// openRange issues one resume request and validates that the server honored
-// the range against the same object.
 func (r *resumeReader) openRange() (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(r.ctx, http.MethodGet, r.url, nil)
 	if err != nil {
@@ -314,26 +243,7 @@ func (r *resumeReader) openRange() (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
-// classifyUnknownEOF runs when the stream reports a clean EOF but the
-// response carried no Content-Length, so a premature connection close is
-// indistinguishable from the end of the object. It PROBES the final URL with
-// a Range request from the consumed offset:
-//
-// HTTP 416 with total == offset → genuine end (returns true).
-// HTTP 206 starting at offset   → truncated; the response body continues the
-// stream and is adopted, with r.total recorded (returns false).
-// HTTP 416 with total > offset  → truncated; r.total is recorded and the
-// caller's standard resume path re-opens the stream (returns false).
-// Anything else (probe error, Range ignored, malformed headers) is
-// indeterminate → return true and hand io.EOF to the gzip layer, which
-// validates stream completeness — a mid-member EOF surfaces there as
-// "unexpected EOF" instead of silently truncating data.
 func (r *resumeReader) classifyUnknownEOF() bool {
-	// A stream that repeatedly stops without progress must not loop probes
-	// forever — treat a run of them as indeterminate and let gzip enforce
-	// integrity, with one bounded budget shared with the resume path.
-	// Without a validator the probe could splice bytes from a different
-	// object — degrade to io.EOF and let the gzip layer enforce integrity.
 	validator := r.ifRangeValidator()
 	if validator == "" {
 		return true
@@ -366,9 +276,6 @@ func (r *resumeReader) classifyUnknownEOF() bool {
 		r.options.OnEOFProbeDone()
 	}
 	if !headerInTime {
-		// The timeout callback has started (or finished). Even if a transport
-		// concurrently returns headers, do not adopt a body whose context is
-		// being canceled. Treat this as the same inconclusive EOF probe.
 		cancelProbe()
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
@@ -379,9 +286,6 @@ func (r *resumeReader) classifyUnknownEOF() bool {
 		cancelProbe()
 		return true
 	}
-	// Do not defer cancellation here: a 206 body is adopted by resumeReader
-	// and must stay readable after classifyUnknownEOF returns. Every response
-	// path either closes this wrapper now or transfers it to r.body.
 	resp.Body = &eofProbeBody{ReadCloser: resp.Body, cancel: cancelProbe}
 	switch resp.StatusCode {
 	case http.StatusPartialContent:
@@ -400,9 +304,9 @@ func (r *resumeReader) classifyUnknownEOF() bool {
 		size, ok := parseRangeNotSatisfiableTotal(resp.Header.Get("Content-Range"))
 		_ = resp.Body.Close()
 		if !ok || size <= r.offset {
-			return true // genuine end (size == offset expected) or unparseable
+			return true
 		}
-		r.total = size // truncated — the standard resume path re-opens the stream
+		r.total = size
 		return false
 	default:
 		_ = resp.Body.Close()
@@ -410,7 +314,6 @@ func (r *resumeReader) classifyUnknownEOF() bool {
 	}
 }
 
-// eofProbeBody owns the child request context after response headers arrive.
 type eofProbeBody struct {
 	io.ReadCloser
 	cancel context.CancelFunc
@@ -421,8 +324,6 @@ func (b *eofProbeBody) Close() error {
 	return b.ReadCloser.Close()
 }
 
-// parseRangeNotSatisfiableTotal parses the total size from a 416 response's
-// "Content-Range: bytes */<total>" header.
 func parseRangeNotSatisfiableTotal(s string) (int64, bool) {
 	const prefix = "bytes */"
 	if !strings.HasPrefix(s, prefix) {
@@ -471,8 +372,6 @@ func sleepContext(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// parseContentRange parses a "Content-Range: bytes <start>-<end>/<total>"
-// header. A total of "*" parses as -1 (unknown).
 func parseContentRange(s string) (start, total int64, err error) {
 	total = -1
 	const prefix = "bytes "
@@ -499,8 +398,6 @@ func parseContentRange(s string) (start, total int64, err error) {
 	return start, total, nil
 }
 
-// extractSourceDate parses the dump date from a URL like
-// https://r18dotdev.s3.../dumps/r18dotdev_dump_2026-04-28.sql.gz
 func extractSourceDate(rawURL string) string {
 	base := rawURL
 	if i := strings.LastIndex(base, "/"); i >= 0 {
@@ -516,8 +413,6 @@ func extractSourceDate(rawURL string) string {
 	return ""
 }
 
-// countingReader wraps an io.Reader and reports cumulative bytes read to a
-// callback. Used for download progress reporting.
 type countingReader struct {
 	r      io.Reader
 	n      int64

@@ -130,7 +130,6 @@ func streamAndHash(r io.Reader, h hash.Hash) (int64, error) {
 		n, readErr := r.Read(buf)
 		if n > 0 {
 			total += int64(n)
-			// hash.Hash guarantees Write consumes all bytes and never returns an error.
 			_, _ = h.Write(buf[:n])
 		}
 		if readErr == io.EOF {
@@ -143,14 +142,9 @@ func streamAndHash(r io.Reader, h hash.Hash) (int64, error) {
 	return total, nil
 }
 
-// maxConcurrentChecks bounds how many URLs one FilterURLs call checks at once.
 const maxConcurrentChecks = 8
 
 // FilterURLs returns retained URLs and the number of confirmed placeholders removed.
-// Checks are best-effort: a per-URL error is logged and that URL is retained.
-// URLs are checked concurrently (at most maxConcurrentChecks at a time); input
-// order and duplicate occurrences are preserved. Empty or disabled input
-// returns the original slice without requests.
 func FilterURLs(ctx context.Context, client *resty.Client, urls []string, cfg Config) ([]string, int) {
 	if len(urls) == 0 || !cfg.Enabled || ShouldSkipFilter(ctx) {
 		return urls, 0
@@ -159,8 +153,6 @@ func FilterURLs(ctx context.Context, client *resty.Client, urls []string, cfg Co
 	placeholders := make([]bool, len(urls))
 	sem := make(chan struct{}, maxConcurrentChecks)
 	var wg sync.WaitGroup
-	// Once cancelled, the remaining URLs are kept unchecked rather than queued
-	// for requests that would fail and log a warning each.
 	for i, url := range urls {
 		select {
 		case sem <- struct{}{}:

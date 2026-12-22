@@ -30,9 +30,6 @@ func NewCommand() *cobra.Command {
 	updateCmd.Flags().Bool("force-overwrite", false, "Ignore existing NFO, use only scraper data (destructive)")
 	updateCmd.Flags().Bool("preserve-nfo", false, "Never overwrite NFO fields, only add missing data (conservative)")
 	updateCmd.Flags().Bool("overwrite-existing-media", false, "Re-download and replace existing media files")
-	// --show-merge-stats is registered for backward compatibility with existing
-	// scripts/aliases but is a no-op (merge stats are not collected per-file).
-	// Mark it hidden so help does not advertise a flag that does nothing.
 	updateCmd.Flags().Bool("show-merge-stats", false, "Display detailed merge statistics for each file")
 	_ = updateCmd.Flags().MarkHidden("show-merge-stats")
 	updateCmd.Flags().String("preset", "", "Merge strategy preset: conservative, gap-fill, or aggressive (overrides scalar/array strategies)")
@@ -55,7 +52,6 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 		return fmt.Errorf("source path argument is required unless --profile is provided with a source_dir")
 	}
 
-	// Get flags
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	downloadMedia, _ := cmd.Flags().GetBool("download")
 	downloadExtrafanart, _ := cmd.Flags().GetBool("extrafanart")
@@ -85,7 +81,6 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 		extrafanartOverride = &v
 	}
 
-	// Apply preset if specified (overrides individual strategy flags)
 	if preset != "" {
 		fmt.Fprintf(w, "Using preset: %s\n", preset)
 	}
@@ -99,35 +94,27 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 		return err
 	}
 
-	// Report the EFFECTIVE strategies after preset expansion (not the raw flag
-	// values), so the summary reflects what was actually applied. A preset
-	// overrides the individual strategy flags, and printing the raw flags would
-	// misrepresent the merge behavior the run used.
 	resolvedScalarStr := string(resolved.ScalarStrategy)
 	resolvedArrayStr := "replace"
 	if resolved.ArrayStrategy {
 		resolvedArrayStr = "merge"
 	}
 
-	// In update mode: always generate NFO, never move files
-	// Context resolution
 	ctx := commandutil.CommandContext(cmd.Context())
 
-	// Leave Destination unset so each file resolves to its own source directory,
-	// rather than writing all recursive results into the scan root.
 	return commandutil.RunBatchCommand(ctx, w, commandutil.BatchCommandOptions{
 		ConfigFile:                  configFile,
 		Profile:                     profileKey,
 		SourcePath:                  sourcePath,
 		Destination:                 "",
-		Recursive:                   true, // Always scan recursively
+		Recursive:                   true,
 		DryRun:                      dryRun,
 		DownloadMedia:               downloadMedia,
 		DownloadExtrafanart:         downloadExtrafanart,
 		DownloadMediaOverride:       downloadOverride,
 		DownloadExtrafanartOverride: extrafanartOverride,
-		GenerateNFO:                 true, // Update always generates NFO
-		SkipOrganize:                true, // Never move files in update mode
+		GenerateNFO:                 true,
+		SkipOrganize:                true,
 		ScraperPriority:             scraperPriority,
 		ForceRefresh:                forceRefresh,
 		ForceOverwrite:              forceOverwrite,
@@ -143,8 +130,6 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 	})
 }
 
-// updateSummaryPrinter returns a custom summary printer for the update command
-// that includes merge-specific output (NFO merge summary, scalar/array strategy info).
 func updateSummaryPrinter(scalarStrategy, arrayStrategy string) func(w io.Writer, opts commandutil.BatchCommandOptions, result commandutil.BatchCommandResult) {
 	return func(w io.Writer, opts commandutil.BatchCommandOptions, result commandutil.BatchCommandResult) {
 		mergedCount := result.SuccessCount
@@ -163,7 +148,6 @@ func updateSummaryPrinter(scalarStrategy, arrayStrategy string) func(w io.Writer
 			return
 		}
 
-		// NFO summary
 		fmt.Fprintln(w)
 		if opts.DryRun {
 			fmt.Fprintf(w, "   Would generate %d NFO file(s)\n", len(result.Movies))
@@ -171,7 +155,6 @@ func updateSummaryPrinter(scalarStrategy, arrayStrategy string) func(w io.Writer
 			fmt.Fprintf(w, "   Generated %d NFO file(s)\n", len(result.Movies))
 		}
 
-		// Standard summary
 		fmt.Fprintln(w, "\n=== Summary ===")
 		fmt.Fprintf(w, "Files scanned: %d\n", len(result.ScanResult.Files))
 		fmt.Fprintf(w, "IDs matched: %d\n", result.MatchedCount)

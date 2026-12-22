@@ -29,27 +29,24 @@ const (
 	dumpJobID = "r18dev-dump-download"
 )
 
-// dumpHandler holds the APIRuntime reference and a mutex guarding concurrent
-// download/update operations. The dump download streams ~250MB over several
-// minutes, so only one may run at a time.
 type dumpHandler struct {
 	rt                    *core.APIRuntime
 	mu                    sync.Mutex
 	dumpMu                sync.RWMutex
 	running               bool
-	lastError             string // last operation outcome; non-empty when the most recent run failed
-	lastErrorKind         string // machine-readable kind (validation|import|staging|reload) for the last async failure
+	lastError             string
+	lastErrorKind         string
 	httpClient            *http.Client
-	stallTimeout          time.Duration // stall watchdog timeout; zero falls back to dumpStallTimeout (tests override)
+	stallTimeout          time.Duration
 	eofProbeHeaderTimeout time.Duration
-	uploadMaxBytes        int64 // upload body cap; zero falls back to defaultUploadMaxBytes (tests inject smaller)
-	uploadMaxMemory       int64 // multipart memory threshold; zero falls back to defaultUploadMaxMemory
+	uploadMaxBytes        int64
+	uploadMaxMemory       int64
 	renameFn              func(oldpath, newpath string) error
 	openPartFn            func(fh *multipart.FileHeader) (multipart.File, error)
 	reloadFn              func(cfg *config.Config, lockHeld bool) error
 	removeFn              func(string) error
 	broadcastProgressFn   func(phase string, bytes, total int64, errText string)
-	done                  chan struct{} // closed when the operation goroutine finishes
+	done                  chan struct{}
 }
 
 func newDumpHandler(rt *core.APIRuntime) *dumpHandler {
@@ -63,7 +60,6 @@ func newDumpHandler(rt *core.APIRuntime) *dumpHandler {
 	return h
 }
 
-// dumpStatusResponse is the JSON shape returned by GET /status.
 type dumpStatusResponse struct {
 	Present       bool   `json:"present"`
 	Running       bool   `json:"running"`
@@ -78,7 +74,6 @@ type dumpStatusResponse struct {
 	Enabled       bool   `json:"enabled"`
 }
 
-// getStatus godoc
 // @Summary Get r18.dev dump status
 // @Description Check whether the local r18.dev dump sidecar is present and return its stats (rows, source date, size).
 // @Tags r18dev
@@ -94,9 +89,6 @@ func (h *dumpHandler) getStatus(c *gin.Context) {
 		Enabled: cfg.Metadata.R18DevDump.Enabled,
 	}
 
-	// Don't open the dump file while an import is in progress — on Windows,
-	// the open handle can block the import's os.Rename. Return the last
-	// known status instead.
 	h.mu.Lock()
 	running := h.running
 	lastErr := h.lastError
@@ -114,7 +106,6 @@ func (h *dumpHandler) getStatus(c *gin.Context) {
 	defer h.dumpMu.RUnlock()
 	store, err := r18devdump.Open(path)
 	if err != nil {
-		// Not present or unreadable — return present:false, not an error.
 		c.JSON(http.StatusOK, resp)
 		return
 	}
@@ -139,7 +130,6 @@ func (h *dumpHandler) getStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
-// startDownload godoc
 // @Summary Download the r18.dev dump
 // @Description Start a full download of the r18.dev database dump and build the local lookup database. Progress is streamed via WebSocket. Returns 409 if a download is already running.
 // @Tags r18dev
@@ -152,7 +142,6 @@ func (h *dumpHandler) startDownload(c *gin.Context) {
 	h.startDownloadOrUpdate(c, false)
 }
 
-// startUpdate godoc
 // @Summary Update the r18.dev dump
 // @Description Re-download the dump only if a newer version is available. Progress is streamed via WebSocket. Returns 409 if a download is already running.
 // @Tags r18dev
@@ -178,12 +167,6 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 
 	cfg := h.rt.Deps().CoreDeps.GetConfig()
 	path := resolveDumpPath(cfg)
-	// Use the server lifetime without a wall-clock deadline so the download
-	// goroutine survives the HTTP response being sent (202) and slow-but-healthy
-	// transfers run to completion. The stall watchdog (below) is the failure
-	// signal during normal operation: it cancels when no bytes arrive for
-	// stallTimeout. A fixed deadline would abort a slow download mid-import and
-	// roll back all progress (single transaction) with an opaque error.
 	ctx, cancel := context.WithCancel(h.rt.ServerCtx())
 
 	stallTimeout := h.stallTimeout
@@ -191,8 +174,6 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 		stallTimeout = dumpStallTimeout
 	}
 
-	// For update-only, check the current source URL so the download skips if
-	// the version is unchanged.
 	var currentSourceURL, currentSourceDate string
 	if updateOnly {
 		h.dumpMu.RLock()
@@ -217,9 +198,6 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 		throttledBroadcast(bytes, total)
 	}
 
-	// Run the download in a background goroutine. The HTTP response is already
-	// sent as 202. The server context keeps it alive if the client
-	// disconnects; the watchdog cancels a stalled network wait.
 	client := h.httpClient
 	if client == nil {
 		client = &http.Client{}
@@ -245,28 +223,12 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 			h.finishDownload(succeeded, failErr)
 		}()
 		res, err := r18devdump.DownloadWithOptions(ctx, client, currentSourceURL, progress, func(r io.Reader, d r18devdump.DownloadResult) error {
-			// Import pulls the stream synchronously. Watch only reads, not its
-			// local SQLite setup or batch flushes: a slow disk is not a stalled
-			// network. Preserve the idle budget across these pauses; byte
-			// progress (above) is the only activity that resets it.
 			r = watchdog.reader(r)
-			// The download streams the response body through gzip into Import,
-			// so the download progress callback and the SQL import run
-			// concurrently: Import pulls compressed bytes through the
-			// countingReader, which fires "downloading" frames. To keep the
-			// progress bar phase monotonic (downloading -> importing -> done)
-			// and avoid bouncing between the two visual states, the import
-			// heartbeat must only start AFTER the decompressed stream has been
-			// fully consumed (io.EOF), never while download progress is still
-			// being reported.
 			importDone := make(chan struct{})
 			streamConsumed := make(chan struct{})
 			helpers.Go(func() { h.runImportHeartbeat(streamConsumed, importDone, importHeartbeatInterval) })
 			defer close(importDone)
 			r = &eofDetectReader{r: r, onEOF: sync.OnceFunc(func() {
-				// Stream fully consumed: only local disk work remains (final
-				// batches, meta, commit, WAL checkpoint), which must never be
-				// aborted by the stall watchdog.
 				watchdog.Stop()
 				close(streamConsumed)
 			})}
@@ -305,10 +267,7 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 			}
 			return nil
 		}, r18devdump.DownloadOptions{
-			CurrentSourceDate: currentSourceDate,
-			// EOF probes have their own finite header budget. Preserve the
-			// remaining payload idle budget while waiting, then resume it
-			// before any adopted 206 body is read. This is not byte progress.
+			CurrentSourceDate:     currentSourceDate,
 			OnEOFProbeStart:       watchdog.Pause,
 			OnEOFProbeDone:        watchdog.Resume,
 			EOFProbeHeaderTimeout: h.eofProbeHeaderTimeout,
@@ -319,17 +278,9 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 			}
 			logging.Warnf("r18dev dump download failed: %v", err)
 			failErr = err
-			// Clean up only temp files — the existing dump (if any) is still
-			// valid and should be preserved so the scraper can keep using it.
-			// Import writes to path+".tmp" and only renames on success, so a
-			// failed import leaves the original dump intact.
 			for _, p := range []string{path + ".tmp", path + ".tmp-wal", path + ".tmp-shm"} {
 				_ = os.Remove(p)
 			}
-			// Re-open the dump handle if we closed it above (restore the
-			// previous dump so the scraper can keep using it). Skip when the
-			// dump file doesn't exist — nothing to restore, and reloading
-			// would log "hot-swapped" for a missing file.
 			if _, statErr := os.Stat(path); statErr == nil {
 				if reloadErr := h.reloadDump(path); reloadErr != nil {
 					logging.Warnf("r18dev dump: failed to restore handle after failed download: %v", reloadErr)
@@ -340,9 +291,6 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 		}
 		if res.Unchanged {
 			logging.Infof("r18dev dump unchanged (%s), no update needed", res.SourceDate)
-			// Reload even when unchanged — the dump file may have been created
-			// externally or a previous hot-swap may have failed. This lets the
-			// API activate an already-present dump without a server restart.
 			if reloadErr := h.reloadDump(path); reloadErr != nil {
 				logging.Warnf("r18dev dump unchanged but hot-swap failed: %v", reloadErr)
 			}
@@ -375,8 +323,6 @@ func (h *dumpHandler) finishDownload(succeeded bool, failErr error) {
 	}
 }
 
-// reloadDump reopens the dump store and triggers a config reload so the scraper
-// registry rebuilds with the new dump lookup wired in.
 func (h *dumpHandler) reloadDump(path string) error {
 	return h.reloadDumpWith(path, false)
 }
@@ -394,7 +340,6 @@ func (h *dumpHandler) reloadDumpWith(path string, lockHeld bool) error {
 	return nil
 }
 
-// searchResponse is the JSON shape returned by GET /search.
 type searchResponse struct {
 	Query     string          `json:"query"`
 	ContentID *string         `json:"content_id"`
@@ -403,9 +348,6 @@ type searchResponse struct {
 	Matches   []dumpMatchView `json:"matches"`
 }
 
-// dumpMatchView is one dump row matched by a search query. Matches are
-// returned in candidate priority order; DVDID is empty when the upstream row
-// has no dvd_id.
 type dumpMatchView struct {
 	ContentID   string `json:"content_id"`
 	DVDID       string `json:"dvd_id,omitempty"`
@@ -413,7 +355,6 @@ type dumpMatchView struct {
 	ServiceCode string `json:"service_code,omitempty"`
 }
 
-// search godoc
 // @Summary Search the r18.dev dump
 // @Description Look up a dvd_id or content_id in the local r18.dev dump. Tries dvd_id first, then content_id.
 // @Tags r18dev
@@ -433,8 +374,6 @@ func (h *dumpHandler) search(c *gin.Context) {
 	cfg := h.rt.Deps().CoreDeps.GetConfig()
 	path := resolveDumpPath(cfg)
 
-	// Don't open the dump file while an import is in progress — on Windows,
-	// the open handle can block the import's os.Rename.
 	h.mu.Lock()
 	running := h.running
 	h.mu.Unlock()
@@ -483,7 +422,6 @@ func (h *dumpHandler) search(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
-// clearDump godoc
 // @Summary Clear the r18.dev dump
 // @Description Delete the local r18.dev dump sidecar database. After clearing, the scraper falls back to HTTP content_id resolution until the dump is re-downloaded.
 // @Tags r18dev
@@ -493,9 +431,6 @@ func (h *dumpHandler) search(c *gin.Context) {
 // @Failure 409 {object} map[string]string
 // @Router /api/v1/r18dev/dump [delete]
 func (h *dumpHandler) clearDump(c *gin.Context) {
-	// Claim the nonblocking operation guard FIRST: swap/reload phases hold
-	// dumpMu, so acquiring dumpMu before the guard could park a clear request
-	// behind a long upload instead of returning the documented 409.
 	if !h.tryAcquireDumpOp() {
 		c.JSON(http.StatusConflict, gin.H{errorResponseKey: "another dump operation is already in progress"})
 		return
@@ -523,13 +458,9 @@ func (h *dumpHandler) clearDump(c *gin.Context) {
 		return
 	}
 
-	// Close the active dump handle before deleting so the SQLite file can
-	// be removed on Windows (which blocks deletion of open files).
 	unlockReload := h.detachActiveDumpLocked()
 	defer unlockReload()
 
-	// Remove the dump DB and its WAL/SHM sidecars. Report failure if the
-	// main DB file can't be deleted (sidecar failures are non-fatal).
 	var removeErr error
 	for _, p := range []string{path, path + "-wal", path + "-shm"} {
 		if err := h.removeFn(p); err != nil && !os.IsNotExist(err) && p == path {
@@ -538,9 +469,6 @@ func (h *dumpHandler) clearDump(c *gin.Context) {
 	}
 	if removeErr != nil {
 		logging.Warnf("r18dev dump clear: failed to delete %s: %v", path, removeErr)
-		// Restore the dump handle since the file still exists and the
-		// closer was closed above. Without this, the scraper registry
-		// points at a closed store and falls back to HTTP unnecessarily.
 		if reloadErr := h.reloadDumpLocked(path); reloadErr != nil {
 			logging.Warnf("r18dev dump clear: failed to restore handle after delete error: %v", reloadErr)
 		}
@@ -548,7 +476,6 @@ func (h *dumpHandler) clearDump(c *gin.Context) {
 		return
 	}
 
-	// Hot-swap: reload config so the scraper registry drops the old dump handle.
 	if reloadErr := h.reloadDumpLocked(path); reloadErr != nil {
 		logging.Warnf("r18dev dump cleared but hot-swap failed: %v", reloadErr)
 	}
@@ -562,9 +489,6 @@ func (h *dumpHandler) clearDump(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "dump cleared"})
 }
 
-// broadcastProgress sends a dump progress message over the WebSocket hub so
-// the WebUI can render a progress bar. Non-blocking — if no WS clients are
-// connected, the message is silently dropped.
 func (h *dumpHandler) broadcastProgress(phase string, bytes, total int64, errText string) {
 	if h.broadcastProgressFn != nil {
 		h.broadcastProgressFn(phase, bytes, total, errText)
@@ -609,11 +533,6 @@ func progressPercent(bytes, total int64) float64 {
 	return pct
 }
 
-// eofDetectReader wraps an io.Reader and invokes onEOF (exactly once) when the
-// underlying reader returns io.EOF. It is used to detect when the dump
-// download stream has been fully consumed by the SQL importer so the
-// "importing" heartbeat can begin without overlapping "downloading" progress
-// frames (which would cause the UI progress bar to bounce between phases).
 type eofDetectReader struct {
 	r     io.Reader
 	onEOF func()
@@ -628,10 +547,6 @@ func (e *eofDetectReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// runImportHeartbeat broadcasts periodic "importing" progress frames while the
-// SQL import runs. It waits until streamConsumed is closed (the download
-// stream hit EOF) before starting, so "importing" frames never overlap with
-// "downloading" frames. It exits when importDone is closed.
 func (h *dumpHandler) runImportHeartbeat(streamConsumed, importDone <-chan struct{}, interval time.Duration) {
 	select {
 	case <-streamConsumed:
@@ -656,8 +571,6 @@ func (h *dumpHandler) runImportHeartbeat(streamConsumed, importDone <-chan struc
 	}
 }
 
-// resolveDumpPath returns the configured dump sidecar path, applying the
-// default when the config leaves it empty.
 func resolveDumpPath(cfg *config.Config) string {
 	path := cfg.Metadata.R18DevDump.Path
 	if path == "" {

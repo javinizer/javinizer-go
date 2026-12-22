@@ -63,7 +63,6 @@ func NewCommand() *cobra.Command {
 }
 
 // Run executes the API command initialization without starting the server.
-// Returns initialized APIDeps for the API server.
 func Run(cmd *cobra.Command, configFile string, hostFlag string, portFlag int) (*apicore.APIDeps, *apicore.APIRuntime, error) {
 	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration", func(cfg *config.Config) {
 		if hostFlag != "" {
@@ -84,7 +83,6 @@ func Run(cmd *cobra.Command, configFile string, hostFlag string, portFlag int) (
 		return nil, nil, fmt.Errorf("failed to initialize authentication: %w", err)
 	}
 
-	// E2E test mode: disable rate limiting for automated login
 	e2eAuth, e2eEnabled := os.LookupEnv("JAVINIZER_E2E_AUTH")
 	if e2eEnabled && e2eAuth == "true" {
 		authManager.SetDisableRateLimit(true)
@@ -97,12 +95,6 @@ func Run(cmd *cobra.Command, configFile string, hostFlag string, portFlag int) (
 
 	authManager.SetApiTokenRepo(apiDeps.Repos.ApiTokenRepo)
 
-	// Classify the running build (docker/cli; desktop is impossible here — the
-	// desktop bundle uses internal/desktop.StartServer, not this command) so
-	// the /version handler can surface environment-specific upgrade guidance
-	// (docker users must `docker pull`; cli users can self-upgrade). Computed
-	// once at bootstrap and injected via CoreDeps because the API layer cannot
-	// import internal/desktop without an import cycle.
 	apiDeps.CoreDeps.SetInstallEnvironment(system.DetectEnvironment(afero.NewOsFs(), desktop.IsDesktopBuild()))
 
 	return apiDeps, rt, nil
@@ -111,8 +103,6 @@ func Run(cmd *cobra.Command, configFile string, hostFlag string, portFlag int) (
 func run(cmd *cobra.Command, configFile string, hostFlag string, portFlag int) error {
 	deps, rt, err := Run(cmd, configFile, hostFlag, portFlag)
 	if err != nil {
-		// Return the error rather than log.Fatalf, which would os.Exit before
-		// the deferred cleanup below can run.
 		return fmt.Errorf("failed to initialize API dependencies: %w", err)
 	}
 	drained := false
@@ -125,10 +115,6 @@ func run(cmd *cobra.Command, configFile string, hostFlag string, portFlag int) e
 	currentCfg := deps.CoreDeps.GetConfig()
 	addr := fmt.Sprintf("%s:%d", currentCfg.Server.Host, currentCfg.Server.Port)
 
-	// Bind the server lifetime to the root command's context so a cancellation
-	// (e.g. SIGINT handled by cobra) triggers a graceful Shutdown instead of
-	// relying on router.Run to return on its own. http.Server.Shutdown lets
-	// in-flight requests drain before the deferred rt.Shutdown/DB close run.
 	baseCtx := cmd.Context()
 	if baseCtx == nil {
 		baseCtx = context.Background()
@@ -154,8 +140,6 @@ func run(cmd *cobra.Command, configFile string, hostFlag string, portFlag int) e
 	case err := <-errCh:
 		serveErr = fmt.Errorf("failed to start server: %w", err)
 	}
-	// Even an Accept error can occur after handlers have started. Both exits
-	// must drain requests before releasing their registry snapshots.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -165,9 +149,6 @@ func run(cmd *cobra.Command, configFile string, hostFlag string, portFlag int) e
 	return serveErr
 }
 
-// closeServerRuntime is the CLI's final teardown step. Only a drained HTTP
-// server permits dependency closure; otherwise shutdown only signals and joins
-// server-owned work, leaving resources available to still-running handlers.
 func closeServerRuntime(rt *apicore.APIRuntime, drained bool) {
 	if !drained {
 		rt.Shutdown()

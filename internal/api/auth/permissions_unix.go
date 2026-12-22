@@ -57,13 +57,6 @@ func enforceCredentialFilePermissions(fs afero.Fs, path string) error {
 	return nil
 }
 
-// lstatOrStat returns file info for path, preferring Lstat (via the optional
-// afero.Lstater interface) so symlinks are detected rather than followed.
-// OsFs.LstatIfPossible delegates to os.Lstat, preserving the prior behavior
-// exactly; filesystems that don't model symlinks fall back to Stat. Routing
-// stat/chmod through the injected filesystem keeps AuthManager compatible with
-// non-Os Afero filesystems instead of bypassing the abstraction with raw
-// os.Lstat/os.Chmod calls.
 func lstatOrStat(fs afero.Fs, path string) (os.FileInfo, error) {
 	if ls, ok := fs.(afero.Lstater); ok {
 		info, _, err := ls.LstatIfPossible(path)

@@ -102,7 +102,6 @@ func run(cmd *cobra.Command, configFile string) error {
 		return err
 	}
 
-	// Show update status
 	if err := printUpdateStatus(cmd, cfg); err != nil {
 		return err
 	}
@@ -124,7 +123,6 @@ func printUpdateStatus(cmd *cobra.Command, cfg *config.Config) error {
 		return err
 	}
 
-	// Use update service to get status
 	service := update.NewService(update.UpdateConfig{
 		Enabled:                   cfg.System.VersionCheckEnabled,
 		VersionCheckIntervalHours: cfg.System.VersionCheckIntervalHours,
@@ -156,7 +154,6 @@ func printUpdateStatus(cmd *cobra.Command, cfg *config.Config) error {
 		return err
 	}
 
-	// Show prerelease warning if applicable
 	if state.Prerelease && !update.IsPrerelease(version.Short()) {
 		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "  - Warning: Latest version is a prerelease"); err != nil {
 			return err

@@ -1,12 +1,6 @@
 package core
 
-// WithReloadLock executes fn while holding reloadMu for writing. This serializes
-// fn with config hot-reloads and dump lookup opening/publication. Callers must
-// not call methods that acquire reloadMu from fn, including ReloadConfig,
-// ReplaceReloadable, Snapshot, GetAPIConfig, GetPosterManager, or workflow/batch
-// factory getters.
-// Use explicitly Locked methods when provided. Lock order is reloadMu →
-// CoreDeps.mu, so calling CoreDeps methods from fn is safe.
+// WithReloadLock executes fn while holding reloadMu for writing.
 func (r *APIRuntime) WithReloadLock(fn func() error) error {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()

@@ -12,11 +12,6 @@ import (
 	"syscall"
 )
 
-// windowsSwapper swaps the desktop .exe bundle on Windows. The running exe is
-// locked (cannot be overwritten in place) but CAN be renamed, so a detached
-// .bat helper waits for the process to exit, renames the old exe to .old,
-// moves the new one into place, relaunches it, and cleans up. See
-// swap_windows_helpers.go for the (OS-agnostic, unit-tested) .bat generation.
 type windowsSwapper struct {
 	exePath string
 }
@@ -82,12 +77,6 @@ func (w *windowsSwapper) SwapAndRelaunch(ctx context.Context, stagedPath string,
 	return nil
 }
 
-// newWindowsHelperCmd builds the detached cmd.exe helper that runs the swap
-// .bat after the current process exits. Extracted from SwapAndRelaunch so the
-// process-creation attributes (CreationFlags, HideWindow, nil stdio) are
-// unit-testable without spawning cmd.exe. The returned Cmd is NOT started;
-// the caller starts it and releases the process handle so the helper
-// outlives the parent.
 func newWindowsHelperCmd(oldPID int, exePath, batchPath, stagedPath string) *exec.Cmd {
 	cmd := exec.Command("cmd.exe", "/c", "call", batchPath, strconv.Itoa(oldPID), exePath, stagedPath)
 	cmd.SysProcAttr = &syscall.SysProcAttr{

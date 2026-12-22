@@ -12,9 +12,7 @@ import (
 	"sync/atomic"
 )
 
-// Receive-phase classification sentinels. They are exported typed errors so
-// they survive the multipart parser's %w wrapping; the handler matches them
-// with errors.Is and never samples wrapper state piecemeal.
+// Receive-phase classification sentinels.
 var (
 	ErrReceiveStalled = errors.New("receive stalled: no data arrived within the stall timeout")
 	ErrReceiveTimeout = errors.New("server receive timeout before the request deadline was lifted")
@@ -29,27 +27,21 @@ const (
 	recvServerTimedOut
 )
 
-// receiveDisposition is the terminal classification of a receive attempt.
 type receiveDisposition int
 
 const (
-	dispStaging       receiveDisposition = iota // parse succeeded; proceed to staging
-	dispEnvelope                                // parse failed for non-timeout envelope reasons → 400
-	dispOversize                                // 413
-	dispStalled                                 // 408 watchdog stall
-	dispServerTimeout                           // 408 server read-timer (pre-lift window)
-	dispSpoolFailure                            // 500 multipart temporary-file I/O
+	dispStaging receiveDisposition = iota
+	dispEnvelope
+	dispOversize
+	dispStalled
+	dispServerTimeout
+	dispSpoolFailure
 )
 
-// receiveWrapper instruments the request body: counts bytes (for progress),
-// pings the stall watchdog, latches oversize when MaxBytesReader trips, and
-// linearizes watchdog-vs-server-timer-vs-completion races through an atomic
-// state machine. All classification decisions are owned here; the handler
-// calls classify() exactly once per ParseMultipartForm return.
 type receiveWrapper struct {
-	inner    io.ReadCloser // MaxBytesReader
+	inner    io.ReadCloser
 	watchdog *stallWatchdog
-	onBytes  func(n int64) // progress hook (request bytes only)
+	onBytes  func(n int64)
 	state    atomic.Int32
 	oversize atomic.Bool
 }
@@ -68,7 +60,6 @@ func (w *receiveWrapper) Read(p []byte) (int, error) {
 		return n, err
 	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		// Linearize inside Read: whoever CASes first owns the classification.
 		if w.state.CompareAndSwap(int32(recvActive), int32(recvServerTimedOut)) {
 			return n, fmt.Errorf("%w: %v", ErrReceiveTimeout, err)
 		}
@@ -90,24 +81,16 @@ func (w *receiveWrapper) Read(p []byte) (int, error) {
 
 func (w *receiveWrapper) Close() error { return w.inner.Close() }
 
-// onStall is the watchdog fire callback: claim watchdogAborted, and only when
-// the claim wins, interrupt blocked reads via an already-expired deadline.
-// A lost claim (completed or server-timed-out already decided) is inert.
 func (w *receiveWrapper) onStall(setDeadline func()) {
 	if w.state.CompareAndSwap(int32(recvActive), int32(recvWatchdogAborted)) {
 		setDeadline()
 	}
 }
 
-// watchdogAbortedNow reports whether the watchdog claim won (used by the
-// handler to keep the expired deadline in place for the 408 teardown).
 func (w *receiveWrapper) terminalState() receiveState {
 	return receiveState(w.state.Load())
 }
 
-// classify is the single completion/classification entry point; it runs for
-// every ParseMultipartForm return, success or error, in exact precedence:
-// oversize (latched or in the error chain) > completed-CAS > terminal state.
 func (w *receiveWrapper) classify(parseErr error) receiveDisposition {
 	var mbe *http.MaxBytesError
 	if w.oversize.Load() || errors.As(parseErr, &mbe) {
@@ -117,8 +100,6 @@ func (w *receiveWrapper) classify(parseErr error) receiveDisposition {
 		if parseErr == nil {
 			return dispStaging
 		}
-		// Multipart may fail while creating, writing, or closing its disk
-		// spool. os.File.Write can also return a bare io.ErrShortWrite.
 		var pathErr *os.PathError
 		if errors.As(parseErr, &pathErr) || errors.Is(parseErr, io.ErrShortWrite) {
 			return dispSpoolFailure
@@ -131,7 +112,6 @@ func (w *receiveWrapper) classify(parseErr error) receiveDisposition {
 	case recvServerTimedOut:
 		return dispServerTimeout
 	}
-	// Unreachable: state is only ever written to a terminal value once.
 	return dispServerTimeout
 }
 
@@ -144,9 +124,6 @@ type provenanceCapture struct {
 	tooLong bool
 }
 
-// captureProvenance stores the raw multipart filename parameter verbatim
-// (bounded; never interpreted). Receive-time handling does not sanitize or
-// reject: the payload kind is unknown until the job sniffs content.
 func captureProvenance(filenameParam string) provenanceCapture {
 	if controlChars.MatchString(filenameParam) {
 		filenameParam = controlChars.ReplaceAllString(filenameParam, ".")
@@ -157,12 +134,8 @@ func captureProvenance(filenameParam string) provenanceCapture {
 	return provenanceCapture{raw: filenameParam}
 }
 
-// errProvenance is returned for unusable raw-form provenance tokens.
 var errProvenance = errors.New("upload provenance rejection")
 
-// token computes a safe provenance display token from the raw captured
-// filename for gzip payloads. URL-shaped values are rejected before basename;
-// degenerate or over-long values are rejected outright.
 func (c provenanceCapture) token() (string, error) {
 	if c.tooLong {
 		return "", fmt.Errorf("%w: filename exceeds %d bytes", errProvenance, maxProvenanceLen)

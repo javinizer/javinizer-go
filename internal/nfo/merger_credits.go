@@ -9,9 +9,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// mergeCreditPresentation keeps the durable credit ledger separate from NFO
-// presentation. The legacy actress merge remains available to review/JSON
-// consumers, but cannot overwrite explicit credit choices during rendering.
 func mergeCreditPresentation(merged, scraped, existing *models.Movie, nfoActors []models.Actress, strategy MergeStrategy, scraperOnly, useCreditedName bool) *CastAmbiguityError {
 	merged.Credits = (&models.Movie{Credits: scraped.Credits}).Clone().Credits
 	if len(nfoActors) == 0 || scraperOnly {
@@ -29,8 +26,7 @@ func mergeCreditPresentation(merged, scraped, existing *models.Movie, nfoActors 
 	return nil
 }
 
-// CastAmbiguityError blocks unsafe legacy cast imports and invalid presentation
-// references. Callers must not turn it into a successful scraper-only fallback.
+// CastAmbiguityError blocks unsafe legacy cast imports and invalid presentation references.
 type CastAmbiguityError struct {
 	Actors []string
 	Reason string
@@ -90,8 +86,6 @@ func buildMergedCreditPresentation(source *models.Movie, nfoActors []models.Actr
 		}
 		if len(candidates) == 1 {
 			for index := range candidates {
-				// Hidden credits still own their known names. An NFO row cannot
-				// revive suppression/quarantine or resolve a missing identity.
 				if projectionIndex[index] < 0 || matched[index] {
 					continue
 				}
@@ -111,8 +105,6 @@ func buildMergedCreditPresentation(source *models.Movie, nfoActors []models.Actr
 		if owned {
 			return nil, castAmbiguity(nfoActor, "unlinked actor may be a previous movie-only name")
 		}
-		// Unmatched NFO actors are presentation only. Never import their IDs,
-		// verification, aliases, ownership, or other identity metadata.
 		actor := models.Actress{FirstName: nfoActor.FirstName, LastName: nfoActor.LastName, JapaneseName: nfoActor.JapaneseName, ThumbURL: nfoActor.ThumbURL}
 		projection = append(projection, models.MovieCredit{Actress: &actor, Source: "nfo", OrderIndex: len(projection)})
 	}
@@ -150,8 +142,6 @@ func normalizedCastKeys(names ...string) []string {
 	return keys
 }
 
-// Components are computed before rendering any row: a later row may connect
-// an otherwise unknown name to a suppressed credit or to multiple owners.
 type nfoCastComponent struct {
 	owners       map[int]struct{}
 	linked       bool
@@ -198,8 +188,6 @@ func nfoCastComponents(actors []models.Actress, sourceKeys map[string]map[int]st
 	return components
 }
 
-// References only select from already supplied same-movie credits. They never
-// create or resolve an identity, including when the linked credit is hidden.
 func bindPresentationLinks(source *models.Movie, actors []models.Actress, links [][]models.ActorPresentationLink, components []*nfoCastComponent) *CastAmbiguityError {
 	for row, rowLinks := range links {
 		if len(rowLinks) == 0 {
@@ -237,10 +225,6 @@ func bindPresentationLinks(source *models.Movie, actors []models.Actress, links 
 	return nil
 }
 
-// A generated row can intentionally have the same display name as another
-// source credit. Do not publish a single-owner link for a multi-owner name
-// component: re-reading our unchanged output must retain source choices rather
-// than reject its own deduplicated presentation as a conflicting claim.
 func stripAmbiguousGeneratedLinks(actors []actor, authority []models.MovieCredit, contentID string) {
 	keys := make(map[string]map[int]struct{})
 	for i, credit := range authority {

@@ -9,8 +9,6 @@ import (
 )
 
 // EventStats holds aggregated counts for events grouped by type, severity, and source.
-// It is the deep module's output — callers (API handlers, CLI commands) adapt this
-// into their presentation shape without re-querying the repository.
 type EventStats struct {
 	Total      int64            `json:"total"`
 	ByType     map[string]int64 `json:"by_type"`
@@ -19,9 +17,6 @@ type EventStats struct {
 }
 
 // GetStats aggregates event counts from the repository into a single EventStats.
-// It performs 8 repository calls (1 total + 3 by-type + 4 by-severity + 1 by-source),
-// concentrating the aggregation logic in one deep module so that all callers
-// (API handlers, CLI commands) share the same implementation.
 func GetStats(ctx context.Context, repo database.EventRepositoryInterface) (*EventStats, error) {
 	total, err := repo.Count(ctx)
 	if err != nil {

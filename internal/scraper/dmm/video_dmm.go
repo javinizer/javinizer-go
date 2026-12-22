@@ -10,30 +10,12 @@ import (
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
-// video_dmm.go contains extraction functions specific to video.dmm.co.jp (new site format).
-//
-// Architecture Pattern:
-// - dmm.go: Main orchestrator that detects site version via isNewSite boolean
-// - video_dmm.go: Specialized extractors for video.dmm.co.jp (*NewSite functions)
-//
-// All functions in this file:
-// 1. Are methods on *scraper for consistency with the main scraper
-// 2. Accept *goquery.Document as the primary parameter
-// 3. Use the *NewSite naming convention to indicate video.dmm.co.jp specificity
-// 4. Are called from dmm.go's main extraction functions when isNewSite is true
-//
-// The isNewSite boolean is determined in parseHTML() by checking if the source URL
-// contains "video.dmm.co.jp" versus "www.dmm.co.jp".
-
-// extractDescriptionNewSite extracts description from video.dmm.co.jp
 func (s *scraper) extractDescriptionNewSite(doc *goquery.Document) string {
-	// Try og:description meta tag
 	desc, exists := doc.Find(`meta[property="og:description"]`).Attr("content")
 	if exists && desc != "" {
 		return scraperutil.CleanString(desc)
 	}
 
-	// Try regular meta description as fallback
 	desc, exists = doc.Find(`meta[name="description"]`).Attr("content")
 	if exists && desc != "" {
 		return scraperutil.CleanString(desc)
@@ -42,9 +24,7 @@ func (s *scraper) extractDescriptionNewSite(doc *goquery.Document) string {
 	return ""
 }
 
-// extractCoverURLNewSite extracts cover image from video.dmm.co.jp
 func (s *scraper) extractCoverURLNewSite(doc *goquery.Document, contentID string) string {
-	// Try og:image meta tag
 	coverURL, exists := doc.Find(`meta[property="og:image"]`).Attr("content")
 	logging.Debugf("DMM Streaming: og:image exists=%v, value=%s", exists, coverURL)
 	if exists && coverURL != "" {
@@ -53,19 +33,13 @@ func (s *scraper) extractCoverURLNewSite(doc *goquery.Document, contentID string
 		return coverURL
 	}
 
-	// Try to extract from CSS background-image style attributes
-	// Some amateur videos use: style="background-image: url(//pics.dmm.co.jp/digital/amateur/oreco183/oreco183jp.jpg);"
 	logging.Debug("DMM Streaming: og:image not found, trying CSS background-image")
 	var bgImageURL string
 	doc.Find("*[style*='background-image']").Each(func(i int, sel *goquery.Selection) {
 		if bgImageURL != "" {
-			return // Already found one
+			return
 		}
-		// The attribute selector guarantees style is present.
 		style, _ := sel.Attr("style")
-		// Extract URL from background-image: url(...)
-		// Handle both url(...) and url("...") and url('...')
-		// Also handle protocol-relative URLs starting with //
 		bgURL := extractBackgroundImageURL(style)
 		if bgURL != "" {
 			logging.Debugf("DMM Streaming: Found background-image URL: %s", bgURL)
@@ -79,7 +53,6 @@ func (s *scraper) extractCoverURLNewSite(doc *goquery.Document, contentID string
 		return coverURL
 	}
 
-	// As fallback, try to extract from img tags
 	logging.Debug("DMM Streaming: background-image not found, trying img tag fallback")
 	coverURL, _ = doc.Find(`img[src*="pl.jpg"]`).First().Attr("src")
 	logging.Debugf("DMM Streaming: img[src*='pl.jpg'] found: %s", coverURL)
@@ -89,21 +62,16 @@ func (s *scraper) extractCoverURLNewSite(doc *goquery.Document, contentID string
 		return coverURL
 	}
 
-	// Debug: List all img tags to see what's available
 	imgCount := 0
 	doc.Find("img").Each(func(i int, sel *goquery.Selection) {
 		src, _ := sel.Attr("src")
-		if imgCount < 5 { // Only log first 5 to avoid spam
+		if imgCount < 5 {
 			logging.Debugf("DMM Streaming: Found img[%d]: %s", i, src)
 		}
 		imgCount++
 	})
 	logging.Debugf("DMM Streaming: Total img tags found: %d", imgCount)
 
-	// Final fallback for amateur videos: construct URL from content ID
-	// Amateur videos use pattern: https://pics.dmm.co.jp/digital/amateur/{contentid}/{contentid}jp.jpg
-	// Note: Amateur videos use 'jp.jpg' suffix, not 'pl.jpg' (pl.jpg doesn't exist for amateur videos)
-	// DMM serves cover assets on lowercase paths, so normalize to lowercase
 	if contentID != "" {
 		normalizedID := strings.ToLower(contentID)
 		coverURL = imageutil.UpgradeDMMCoverCDN(imageutil.UpgradeCoverResolution("https://pics.dmm.co.jp/digital/amateur/" + normalizedID + "/" + normalizedID + "jp.jpg"))
@@ -115,16 +83,11 @@ func (s *scraper) extractCoverURLNewSite(doc *goquery.Document, contentID string
 	return ""
 }
 
-// extractScreenshotsNewSite extracts screenshots from video.dmm.co.jp
-// JSON-LD screenshot extraction is handled by extractMetadataFromJSONLD (called from parseHTML).
-// This function only handles the img-tag fallback path.
 func (s *scraper) extractScreenshotsNewSite(doc *goquery.Document) []string {
 	screenshots := make([]string, 0)
 	seen := make(map[string]bool)
 
-	// Extract from img tags
 	doc.Find(`img[src*="awsimgsrc.dmm.co.jp"]`).Each(func(i int, sel *goquery.Selection) {
-		// The attribute selector guarantees src is present.
 		src, _ := sel.Attr("src")
 
 		if idx := strings.Index(src, "?"); idx != -1 {
@@ -135,7 +98,6 @@ func (s *scraper) extractScreenshotsNewSite(doc *goquery.Document) []string {
 		}
 		src = strings.Replace(src, "awsimgsrc.dmm.co.jp/pics_dig", "pics.dmm.co.jp", 1)
 
-		// Deduplicate
 		if !seen[src] {
 			seen[src] = true
 			screenshots = append(screenshots, src)
@@ -151,15 +113,11 @@ func (s *scraper) extractScreenshotsNewSite(doc *goquery.Document) []string {
 	return screenshots
 }
 
-// extractSeriesNewSite extracts series from video.dmm.co.jp
 func (s *scraper) extractSeriesNewSite(doc *goquery.Document) string {
-	// Look for table rows containing "シリーズ" (Series)
 	var series string
 	doc.Find("table tr").Each(func(i int, row *goquery.Selection) {
-		// Check if the row header contains "シリーズ"
 		th := row.Find("th").Text()
 		if strings.Contains(th, "シリーズ") {
-			// Extract the link text from the td
 			link := row.Find("td a")
 			if link.Length() > 0 {
 				series = strings.TrimSpace(link.Text())
@@ -170,15 +128,11 @@ func (s *scraper) extractSeriesNewSite(doc *goquery.Document) string {
 	return scraperutil.CleanString(series)
 }
 
-// extractMakerNewSite extracts maker from video.dmm.co.jp
 func (s *scraper) extractMakerNewSite(doc *goquery.Document) string {
-	// Look for table rows containing "メーカー" (Maker)
 	var maker string
 	doc.Find("table tr").Each(func(i int, row *goquery.Selection) {
-		// Check if the row header contains "メーカー"
 		th := row.Find("th").Text()
 		if strings.Contains(th, "メーカー") {
-			// Extract the link text from the td
 			link := row.Find("td a")
 			if link.Length() > 0 {
 				maker = strings.TrimSpace(link.Text())
@@ -225,34 +179,26 @@ func (s *scraper) extractRatingNewSite(doc *goquery.Document) (float64, int) {
 	return rating, votes
 }
 
-// extractBackgroundImageURL extracts URL from CSS background-image property
-// Handles formats: url(...), url("..."), url('...')
-// Returns empty string if no URL found
 func extractBackgroundImageURL(style string) string {
-	// Look for background-image: url(...)
 	startIdx := strings.Index(style, "background-image:")
 	if startIdx == -1 {
 		return ""
 	}
 
-	// Find url( part
 	urlIdx := strings.Index(style[startIdx:], "url(")
 	if urlIdx == -1 {
 		return ""
 	}
 
-	// Start after "url("
 	start := startIdx + urlIdx + 4
 	if start >= len(style) {
 		return ""
 	}
 
-	// Skip any leading quotes or whitespace
 	for start < len(style) && (style[start] == '"' || style[start] == '\'' || style[start] == ' ') {
 		start++
 	}
 
-	// Find the end (closing paren, quote, or semicolon)
 	end := start
 	for end < len(style) {
 		ch := style[end]
@@ -270,11 +216,9 @@ func extractBackgroundImageURL(style string) string {
 	return strings.TrimSpace(url)
 }
 
-// extractTrailerURLNewSite extracts trailer video URL from video.dmm.co.jp
 func (s *scraper) extractTrailerURLNewSite(doc *goquery.Document) string {
 	var trailerURL string
 
-	// Strategy 1: Look for video tags or source tags with sample/trailer URLs
 	doc.Find("video source").Each(func(i int, sel *goquery.Selection) {
 		if trailerURL != "" {
 			return
@@ -290,12 +234,10 @@ func (s *scraper) extractTrailerURLNewSite(doc *goquery.Document) string {
 		return normalizeTrailerURL(trailerURL)
 	}
 
-	// Strategy 2: Look for data attributes on video elements
 	doc.Find("video").Each(func(i int, sel *goquery.Selection) {
 		if trailerURL != "" {
 			return
 		}
-		// Check various data attributes that might contain the video URL
 		for _, attr := range []string{"data-src", "data-video-url", "data-sample-url", "src"} {
 			if src, exists := sel.Attr(attr); exists {
 				if strings.Contains(src, ".mp4") {
@@ -311,16 +253,13 @@ func (s *scraper) extractTrailerURLNewSite(doc *goquery.Document) string {
 		return normalizeTrailerURL(trailerURL)
 	}
 
-	// Strategy 3: Look for onclick attributes with video URLs (similar to old site)
 	doc.Find("a[onclick*='video']").Each(func(i int, sel *goquery.Selection) {
 		if trailerURL != "" {
 			return
 		}
 
-		// The attribute selector guarantees onclick is present.
 		onclick, _ := sel.Attr("onclick")
 
-		// Extract URL from onclick
 		if idx := strings.Index(onclick, "http"); idx != -1 {
 			remaining := onclick[idx:]
 			endIdx := strings.IndexAny(remaining, `"'&`)
@@ -339,14 +278,12 @@ func (s *scraper) extractTrailerURLNewSite(doc *goquery.Document) string {
 		return normalizeTrailerURL(trailerURL)
 	}
 
-	// Strategy 4: Look for script tags with video URL in JSON
 	doc.Find("script").Each(func(i int, sel *goquery.Selection) {
 		if trailerURL != "" {
 			return
 		}
 
 		scriptContent := sel.Text()
-		// Look for patterns like "sampleUrl":"https://..." or 'sampleUrl':'https://...'
 		for _, pattern := range []string{`"sampleUrl"`, `'sampleUrl'`, `"videoUrl"`, `'videoUrl'`} {
 			if idx := strings.Index(scriptContent, pattern); idx != -1 {
 				remaining := scriptContent[idx:]
@@ -375,18 +312,13 @@ func (s *scraper) extractTrailerURLNewSite(doc *goquery.Document) string {
 	return ""
 }
 
-// normalizeTrailerURL normalizes trailer URLs from DMM
-// Handles protocol-relative URLs and unescapes slashes
 func normalizeTrailerURL(url string) string {
-	// Handle protocol-relative URLs
 	if strings.HasPrefix(url, "//") {
 		url = "https:" + url
 	}
 
-	// Unescape slashes
 	url = strings.ReplaceAll(url, `\/`, `/`)
 
-	// Remove query parameters if any
 	if idx := strings.Index(url, "?"); idx != -1 {
 		url = url[:idx]
 	}

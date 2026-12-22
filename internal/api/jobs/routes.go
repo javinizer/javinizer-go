@@ -5,8 +5,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/middleware"
 )
 
-// RegisterRoutes registers the jobs API routes on the given router groups,
-// guarding :id routes with ValidateJobID.
+// RegisterRoutes registers the jobs API routes on the given router groups, guarding :id routes with ValidateJobID.
 func RegisterRoutes(protected *gin.RouterGroup, writeProtected *gin.RouterGroup, deps JobDeps) {
 	protected.GET("/jobs", listJobs(deps))
 

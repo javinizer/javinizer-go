@@ -25,26 +25,6 @@ func (a *Aggregator) AggregateWithPriority(results []*models.ScraperResult, cust
 		return nil, nil, fmt.Errorf("AggregateWithPriority called on nil Aggregator")
 	}
 	return a.aggregateWithPriority(results, func(field string) []string {
-		// Pure exclusivity — identical semantics to resolvePriorities, so a
-		// non-empty per-field override is honored consistently in BOTH scrape
-		// paths (Aggregate and AggregateWithPriority). This is the v1 (original
-		// PowerShell Javinizer) behavior (#50): a non-empty per-field list means
-		// "only these scrapers are consulted for this field," with NO fallback.
-		//
-		// Consistency between the paths matters: scrape.go calls
-		// AggregateWithPriority(results, cmd.SelectedScrapers) when the user
-		// selects scrapers (--scrapers / batch UI). customPriority replaces the
-		// GLOBAL priority as the fallback for fields without a per-field override
-		// (the user chose which scrapers to run); but a non-empty per-field
-		// override still wins exclusively — so `series: [dmm]` still routes Series
-		// to dmm even when scraping with `--scrapers r18dev`, and
-		// `series: [tokyohot]` still leaves Series empty (tokyohot didn't run /
-		// lacks it). A present-empty slice (`series: []`) does NOT win exclusively
-		// — it inherits customPriority (commit 9f882f22's documented intent:
-		// "[] still means 'inherit global'"); deliberate suppression uses the
-		// ["__skip__"] sentinel (matches no scraper). PerFieldOverride returns a
-		// non-nil empty slice for a present `[]`, so `len(fp) > 0` skips it here
-		// and falls through to customPriority below.
 		if a.cfg != nil && a.cfg.Metadata != nil {
 			if fp := a.cfg.Metadata.Priority.PerFieldOverride(toSnakeCase(field)); len(fp) > 0 {
 				return fp
@@ -54,15 +34,13 @@ func (a *Aggregator) AggregateWithPriority(results []*models.ScraperResult, cust
 	})
 }
 
-// stringFieldSpec defines a simple string field that can be assigned by priority.
 type stringFieldSpec struct {
-	fieldKey    string                             // key in fieldSources map
-	priorityKey string                             // key for priorityFunc
-	getter      func(*models.ScraperResult) string // value getter from ScraperResult
-	setter      func(*models.Movie, string)        // value setter on Movie
+	fieldKey    string
+	priorityKey string
+	getter      func(*models.ScraperResult) string
+	setter      func(*models.Movie, string)
 }
 
-// stringFieldSpecs lists all simple string fields assigned by priority.
 var stringFieldSpecs = []stringFieldSpec{
 	{"id", "ID", func(r *models.ScraperResult) string { return r.ID }, func(m *models.Movie, v string) { m.ID = foldRemasterDisplayID(v) }},
 	{"content_id", "ContentID", func(r *models.ScraperResult) string { return r.ContentID }, func(m *models.Movie, v string) { m.ContentID = v }},
@@ -77,7 +55,6 @@ var stringFieldSpecs = []stringFieldSpec{
 	{"trailer_url", "TrailerURL", func(r *models.ScraperResult) string { return r.TrailerURL }, func(m *models.Movie, v string) { m.TrailerURL = v }},
 }
 
-// assignStringFields assigns all simple string fields using a spec-driven loop.
 func assignStringFields(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(field string) []string, fieldSources map[string]string) {
 	assignString := func(fieldKey string, priority []string, getter func(*models.ScraperResult) string) string {
 		for _, source := range priority {
@@ -112,7 +89,6 @@ func (a *Aggregator) aggregateWithPriority(results []*models.ScraperResult, prio
 		resultsBySource[result.Source] = result
 	}
 
-	// Assign fields using named methods — each handles its own priority resolution
 	assignStringFields(scraped, resultsBySource, priorityFunc, fieldSources)
 	a.assignTitle(scraped, resultsBySource, priorityFunc, fieldSources)
 	a.assignShouldCropPoster(scraped, resultsBySource, priorityFunc, fieldSources)
@@ -123,7 +99,6 @@ func (a *Aggregator) aggregateWithPriority(results []*models.ScraperResult, prio
 	a.assignGenres(scraped, resultsBySource, priorityFunc, fieldSources)
 	a.assignScreenshots(scraped, resultsBySource, priorityFunc, fieldSources)
 
-	// Derived fields
 	if scraped.ReleaseDate != nil {
 		scraped.ReleaseYear = scraped.ReleaseDate.Year()
 	}
@@ -154,7 +129,6 @@ func (a *Aggregator) aggregateWithPriority(results []*models.ScraperResult, prio
 	return scraped, result, nil
 }
 
-// assignTitle assigns the title field and records both title and display_title sources.
 func (a *Aggregator) assignTitle(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(string) []string, fieldSources map[string]string) {
 	priority := priorityFunc("Title")
 	titleSource := ""
@@ -173,7 +147,6 @@ func (a *Aggregator) assignTitle(movie *models.Movie, resultsBySource map[string
 	}
 }
 
-// assignShouldCropPoster assigns the ShouldCropPoster flag derived from the PosterURL source.
 func (a *Aggregator) assignShouldCropPoster(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(string) []string, fieldSources map[string]string) {
 	priority := priorityFunc("PosterURL")
 	for _, source := range priority {
@@ -187,7 +160,6 @@ func (a *Aggregator) assignShouldCropPoster(movie *models.Movie, resultsBySource
 	}
 }
 
-// assignRuntime assigns the runtime field from the first source with a positive value.
 func (a *Aggregator) assignRuntime(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(string) []string, fieldSources map[string]string) {
 	priority := priorityFunc("Runtime")
 	for _, source := range priority {
@@ -201,7 +173,6 @@ func (a *Aggregator) assignRuntime(movie *models.Movie, resultsBySource map[stri
 	}
 }
 
-// assignReleaseDate assigns the release date from the first source with a non-nil date.
 func (a *Aggregator) assignReleaseDate(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(string) []string, fieldSources map[string]string) {
 	priority := priorityFunc("ReleaseDate")
 	for _, source := range priority {
@@ -215,7 +186,6 @@ func (a *Aggregator) assignReleaseDate(movie *models.Movie, resultsBySource map[
 	}
 }
 
-// assignRating assigns the rating score and votes, with out-of-range validation.
 func (a *Aggregator) assignRating(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(string) []string, fieldSources map[string]string) {
 	priority := priorityFunc("Rating")
 	ratingScore, ratingVotes, ratingSource, ratingWarning := a.getRatingByPriorityWithSource(resultsBySource, priority)
@@ -225,23 +195,16 @@ func (a *Aggregator) assignRating(movie *models.Movie, resultsBySource map[strin
 		fieldSources["rating_score"] = ratingSource
 		fieldSources["rating_votes"] = ratingSource
 	}
-	// ratingWarning names the source(s) whose out-of-range score was skipped.
-	// getRatingByPriorityWithSource skips corrupt scores before returning, so
-	// any stored rating is already in range; the warning is the surviving
-	// diagnostic for the skipped sources (restores the source name that the
-	// old single-rating warning lost — cycle-1 NIT-11).
 	if ratingWarning != "" {
 		movie.RatingWarning = ratingWarning
 	}
 }
 
-// assignActresses assigns the actress list using alias-aware merging.
 func (a *Aggregator) assignActresses(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(string) []string, fieldSources map[string]string) {
 	priority := priorityFunc("Actress")
 	movie.Actresses = a.getActressesByPriorityWithSource(resultsBySource, priority, fieldSources)
 }
 
-// assignGenres assigns genres with replacement and filtering applied.
 func (a *Aggregator) assignGenres(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(string) []string, fieldSources map[string]string) {
 	priority := priorityFunc("Genre")
 	genreNames, genreSource := a.getGenresByPriorityWithSource(resultsBySource, priority)
@@ -274,16 +237,11 @@ func (a *Aggregator) assignGenres(movie *models.Movie, resultsBySource map[strin
 	}
 }
 
-// assignScreenshots assigns screenshot URLs from the highest-priority source.
 func (a *Aggregator) assignScreenshots(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(string) []string, fieldSources map[string]string) {
 	priority := priorityFunc("ScreenshotURL")
 	movie.Screenshots = a.getScreenshotsByPriorityWithSource(resultsBySource, priority, fieldSources)
 }
 
-// assignSourceMetadata sets SourceName and SourceURL from the first available
-// result in title priority. Results without a title are skipped while a titled
-// one exists: image-only sources (xcity, avchannel) return artwork only and
-// are never where the movie's metadata came from.
 func (a *Aggregator) assignSourceMetadata(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, results []*models.ScraperResult, priorityFunc func(string) []string) {
 	candidates := make([]*models.ScraperResult, 0, len(results))
 	for _, source := range priorityFunc("Title") {
@@ -291,7 +249,7 @@ func (a *Aggregator) assignSourceMetadata(movie *models.Movie, resultsBySource m
 			candidates = append(candidates, result)
 		}
 	}
-	candidates = append(candidates, results...) // non-empty: checked by aggregateWithPriority
+	candidates = append(candidates, results...)
 	chosen := candidates[0]
 	for _, result := range candidates {
 		if result.Title != "" {
@@ -310,18 +268,8 @@ func (a *Aggregator) getRatingByPriorityWithSource(
 	var skipped []string
 	for _, source := range priority {
 		if result, exists := results[source]; exists {
-			// A rating is a score. Votes alone (dmm, libredmm and mgstage can
-			// report a count with no average) must not stop the scan before a
-			// source that has a score, and are never paired with another
-			// source's score.
 			if result.Rating != nil && result.Rating.Score > 0 {
 				score := result.Rating.Score
-				// Skip corrupt/out-of-range scores and keep scanning for the
-				// first *valid* priority source. The old getRatingByPriority
-				// did `if !isRatingScoreValid(score) { warn; continue }` —
-				// without this, a scraper returning a 0–100 percentage or
-				// garbage is persisted into movie/DB/NFO instead of being
-				// defensively discarded and replaced by the next source.
 				if score < ratingMinValid || score > ratingMaxValid {
 					skipped = append(skipped, fmt.Sprintf("%s(%.2f)", source, score))
 					continue
@@ -333,10 +281,6 @@ func (a *Aggregator) getRatingByPriorityWithSource(
 	return 0, 0, "", skippedWarning(skipped)
 }
 
-// skippedWarning builds a diagnostic naming the sources whose out-of-range
-// rating was skipped. Empty when nothing was skipped. The source name is
-// included so users can see which scraper returned the corrupt score (the
-// pre-refactor warning named only the stored rating, not the source).
 func skippedWarning(skipped []string) string {
 	if len(skipped) == 0 {
 		return ""
@@ -373,15 +317,6 @@ func resolveNameKey(japaneseName, firstName, lastName string) string {
 	return models.NormalizeActressNameKey(lastName + " " + firstName)
 }
 
-// resolveCanonicalNameKey returns the bucket key used to deduplicate actresses
-// across sources. When an aliasResolver is available and maps the incoming
-// name to a canonical form, the canonical form is normalized and used as the
-// key — so two scrapers crediting the same person under different alias names
-// (e.g. JavDB's 青木桃 vs libredmm's 朝日芹奈) collapse into one entry.
-// Unlike Resolve (which renames the display name and is gated by
-// ConvertAlias), this keying path is gated only by ActressDatabase.Enabled:
-// removing duplicates is always correct. Falls back to resolveNameKey when
-// the resolver is absent, disabled, or has no alias for the name.
 func resolveCanonicalNameKey(resolver *aliasResolver, japaneseName, firstName, lastName string) string {
 	if resolver != nil {
 		if canonical := resolver.CanonicalName(japaneseName, firstName, lastName); canonical != "" {
@@ -398,7 +333,6 @@ func (a *Aggregator) getActressesByPriorityWithSource(
 	priority []string,
 	fieldSources map[string]string,
 ) []models.Actress {
-	// Map ScraperResult → actressSource at the call boundary
 	sources := make([]actressSource, 0, len(priority))
 	for _, src := range priority {
 		if r, ok := results[src]; ok {
@@ -409,7 +343,6 @@ func (a *Aggregator) getActressesByPriorityWithSource(
 		}
 	}
 
-	// Build narrow options from config
 	skipUnknown := false
 	unknownText := ""
 	if a.cfg != nil {
@@ -426,7 +359,6 @@ func (a *Aggregator) getActressesByPriorityWithSource(
 
 	result := a.actressMerger.Merge(sources, opts)
 
-	// Record field source (side-effect belongs to Aggregator, not ActressMerger)
 	if len(result) > 0 && fieldSources != nil {
 		for _, src := range priority {
 			if r, ok := results[src]; ok && len(r.Actresses) > 0 {

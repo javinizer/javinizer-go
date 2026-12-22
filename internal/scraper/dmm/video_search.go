@@ -10,10 +10,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
-// videoSearchAPIURL is the GraphQL endpoint behind video.dmm.co.jp/av/list.
-// It lists digital (streaming) releases, which www.dmm.co.jp search no longer
-// returns, and needs no login: only a JP egress and the age_check_done cookie
-// already sent by the DMM client.
 const videoSearchAPIURL = "https://api.video.dmm.co.jp/graphql"
 
 const videoSearchQuery = `query AvSearch($queryWord: String, $limit: Int!) {
@@ -22,8 +18,6 @@ const videoSearchQuery = `query AvSearch($queryWord: String, $limit: Int!) {
   }
 }`
 
-// videoSearchLimit bounds the fuzzy result list; "<label> <number>" queries
-// rank the exact title within the first few hits.
 const videoSearchLimit = 30
 
 var (
@@ -91,9 +85,7 @@ func (s *scraper) searchVideo(ctx context.Context, displayID string) []videoSear
 		SetBody(map[string]any{
 			"operationName": "AvSearch",
 			"query":         videoSearchQuery,
-			// The search only matches "<label> <number>"; the hyphenated
-			// display ID returns no results.
-			"variables": map[string]any{"queryWord": strings.ToLower(m[1]) + " " + m[2], "limit": videoSearchLimit},
+			"variables":     map[string]any{"queryWord": strings.ToLower(m[1]) + " " + m[2], "limit": videoSearchLimit},
 		}).
 		Post(s.videoSearchURL())
 	if err != nil {
@@ -113,13 +105,6 @@ func (s *scraper) searchVideo(ctx context.Context, displayID string) []videoSear
 	return out.Data.LegacySearchPPV.Result.Contents
 }
 
-// findDigitalCoverURL returns the cover of the digital release matching
-// displayID (e.g. "SONE-042" -> .../sone00042pl.jpg), or "" when the title has
-// no digital release (DVD-only labels such as ABF) or the lookup fails. Only
-// plain LABEL-NUMBER IDs are looked up; remaster and suffixed IDs keep the
-// page's own images. pageContentID is the www page's content ID; when it has a
-// DMM channel prefix (e.g. "1" in "1star835"), releases with another prefix
-// are a different studio's title and are skipped.
 func (s *scraper) findDigitalCoverURL(ctx context.Context, displayID, pageContentID string) string {
 	want := normalizedContentIDWithoutPadding(normalizeContentID(displayID))
 	wantPrefix := contentIDPrefix(pageContentID)
@@ -139,8 +124,6 @@ func (s *scraper) findDigitalCoverURL(ctx context.Context, displayID, pageConten
 	return ""
 }
 
-// contentIDPrefix returns a content ID's DMM channel prefix ("1" in
-// "1star00835", "h_1472" in "h_1472smkcx003"), or "" when it has none.
 func contentIDPrefix(contentID string) string {
 	if m := contentIDPrefixRegex.FindStringSubmatch(strings.ToLower(contentID)); m != nil {
 		return m[1]
@@ -148,8 +131,6 @@ func contentIDPrefix(contentID string) string {
 	return ""
 }
 
-// isDigitalCoverURL accepts only https package images ("...pl.jpg") on DMM
-// image hosts, so an unexpected API value never becomes the cover.
 func isDigitalCoverURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || !strings.HasPrefix(raw, "https://") {
