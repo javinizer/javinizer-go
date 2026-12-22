@@ -53,7 +53,10 @@ func g1NewSkippedFenceFixture(t *testing.T) *g1SkippedFenceFixture {
 	st.SetProvenance(g1SkippedFencePath, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "user"}})
 	before, _ := st.GetMovieResult(g1SkippedFencePath)
 	f := &g1SkippedFenceFixture{store: st, movie: mv, inputs: makeApplyInputs(nil)}
-	f.inputs.Updater, f.inputs.HistoryRepo = st, &stubHistoryRepo{}
+	f.inputs.Updater, f.inputs.HistoryRepo = st, &stubHistoryRepo{createFn: func(_ context.Context, h *models.History) error {
+		t.Errorf("unexpected history write: %+v", h)
+		return nil
+	}}
 	f.afc = &ApplyFileContext{FilePath: g1SkippedFencePath, Movie: mv, MovieResult: before, Match: before.FileMatchInfo, reviewBaseline: mv.Clone()}
 	f.cfg = ApplyPhaseConfig{
 		OnFileSkipped: func(string) { f.skipped++ }, OnFileOrganized: func(string) { f.organized++ },
@@ -77,6 +80,9 @@ func (f *g1SkippedFenceFixture) assertFenced(t *testing.T, out applyFileOutcome,
 	require.Equal(t, before, f.store.CloneResults())
 	require.Equal(t, prov, f.store.GetProvenance(g1SkippedFencePath))
 	require.Empty(t, f.inputs.Broadcaster.(*stubBroadcaster).events)
+	if hr, ok := f.inputs.HistoryRepo.(*stubHistoryRepo); ok {
+		require.Zero(t, hr.createCalls)
+	}
 }
 
 type g1SkippedFenceUpdater struct {
