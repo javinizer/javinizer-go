@@ -5,10 +5,10 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/database"
 
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/database"
 )
 
 func writeActressMergeError(c *gin.Context, err error) {
@@ -18,11 +18,11 @@ func writeActressMergeError(c *gin.Context, err error) {
 		errors.Is(err, database.ErrActressMergeSameID),
 		errors.Is(err, database.ErrActressMergeInvalidField),
 		errors.Is(err, database.ErrActressMergeInvalidDecision):
-		c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		core.WriteError(c, http.StatusBadRequest, err.Error())
 	case database.IsNotFound(err):
-		c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: actressNotFoundMessage})
+		core.WriteError(c, http.StatusNotFound, actressNotFoundMessage)
 	case errors.Is(err, database.ErrActressMergeUniqueConstraint):
-		c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: err.Error()})
+		core.WriteError(c, http.StatusConflict, err.Error())
 	default:
 		core.RespondInternalError(c, err)
 	}
@@ -42,36 +42,24 @@ func writeActressMergeError(c *gin.Context, err error) {
 // @Router /api/v1/actresses/merge/preview [post]
 func previewActressMerge(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req contracts.ActressMergePreviewRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[contracts.ActressMergePreviewRequest](c)
+		if !ok {
 			return
 		}
-
 		preview, err := database.PreviewActressMerge(c.Request.Context(), deps.ActressRepo, req.TargetID, req.SourceID, database.ActressMergeOptions{Policy: req.Policy, Resolutions: req.Resolutions})
 		if err != nil {
 			writeActressMergeError(c, err)
 			return
 		}
-
-		conflicts := make([]contracts.ActressMergeConflict, 0, len(preview.Conflicts))
-		for _, conflict := range preview.Conflicts {
-			conflicts = append(conflicts, contracts.ActressMergeConflict{
-				Field:             conflict.Field,
-				TargetValue:       conflict.TargetValue,
-				SourceValue:       conflict.SourceValue,
-				DefaultResolution: conflict.DefaultResolution,
-			})
-		}
-
+		conflicts := core.MapSlice(preview.Conflicts, func(conflict database.ActressMergeConflict) contracts.ActressMergeConflict {
+			return contracts.ActressMergeConflict{
+				Field: conflict.Field, TargetValue: conflict.TargetValue,
+				SourceValue: conflict.SourceValue, DefaultResolution: conflict.DefaultResolution,
+			}
+		})
 		c.JSON(http.StatusOK, contracts.ActressMergePreviewResponse{
-			Policy:             preview.Policy,
-			Fields:             preview.Fields,
-			Target:             preview.Target,
-			Source:             preview.Source,
-			ProposedMerged:     preview.ProposedMerged,
-			Conflicts:          conflicts,
-			DefaultResolutions: preview.DefaultResolutions,
+			Policy: preview.Policy, Fields: preview.Fields, Target: preview.Target, Source: preview.Source,
+			ProposedMerged: preview.ProposedMerged, Conflicts: conflicts, DefaultResolutions: preview.DefaultResolutions,
 		})
 	}
 }
@@ -90,24 +78,18 @@ func previewActressMerge(deps ActressDeps) gin.HandlerFunc {
 // @Router /api/v1/actresses/merge [post]
 func mergeActresses(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req contracts.ActressMergeRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[contracts.ActressMergeRequest](c)
+		if !ok {
 			return
 		}
-
 		result, err := database.ApplyActressMerge(c.Request.Context(), deps.ActressRepo, req.TargetID, req.SourceID, database.ActressMergeOptions{Policy: req.Policy, Resolutions: req.Resolutions})
 		if err != nil {
 			writeActressMergeError(c, err)
 			return
 		}
-
 		c.JSON(http.StatusOK, contracts.ActressMergeResponse{
-			MergedActress:     result.MergedActress,
-			MergedFromID:      result.MergedFromID,
-			UpdatedMovies:     result.UpdatedMovies,
-			ConflictsResolved: result.ConflictsResolved,
-			AliasesAdded:      result.AliasesAdded,
+			MergedActress: result.MergedActress, MergedFromID: result.MergedFromID,
+			UpdatedMovies: result.UpdatedMovies, ConflictsResolved: result.ConflictsResolved, AliasesAdded: result.AliasesAdded,
 		})
 	}
 }

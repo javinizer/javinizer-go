@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/gin-gonic/gin"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/logging"
@@ -15,8 +16,14 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
 
-const bulkRescrapeWorkers = 5
-const bulkRescrapeMaxMovies = 100
+const (
+	bulkRescrapeWorkers   = 5
+	bulkRescrapeMaxMovies = 100
+)
+
+func bulkRescrapeFailed(movieID, errMsg string) *contracts.BulkRescrapeMovieResult {
+	return &contracts.BulkRescrapeMovieResult{MovieID: movieID, Status: models.RescrapeStatusFailed, Error: errMsg}
+}
 
 func bulkRescrapePool(
 	ctx context.Context,
@@ -34,17 +41,11 @@ func bulkRescrapePool(
 	var mu sync.Mutex
 	var completedCount int
 	results := make([]contracts.BulkRescrapeMovieResult, 0, len(movieIDs))
-
 	movieChan := make(chan string, len(movieIDs))
 	resultChan := make(chan rescrapeMovieResult, len(movieIDs))
 
-	workerCount := bulkRescrapeWorkers
-	if workerCount > len(movieIDs) {
-		workerCount = len(movieIDs)
-	}
-
 	var wg sync.WaitGroup
-	for i := 0; i < workerCount; i++ {
+	for range min(bulkRescrapeWorkers, len(movieIDs)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -53,11 +54,7 @@ func bulkRescrapePool(
 					defer func() {
 						if recovered := recover(); recovered != nil {
 							logging.Errorf("Batch rescrape worker panicked on movie %s: %v", movieID, panicutil.FormatRecover(recovered))
-							result = &contracts.BulkRescrapeMovieResult{
-								MovieID: movieID,
-								Status:  models.RescrapeStatusFailed,
-								Error:   "Rescrape failed unexpectedly",
-							}
+							result = bulkRescrapeFailed(movieID, "Rescrape failed unexpectedly")
 						}
 					}()
 					return processBulkRescrapeMovie(ctx, batchID, movieID, job, req)
@@ -71,7 +68,6 @@ func bulkRescrapePool(
 		movieChan <- movieID
 	}
 	close(movieChan)
-
 	go func() {
 		wg.Wait()
 		close(resultChan)
@@ -86,100 +82,66 @@ func bulkRescrapePool(
 		}
 		mu.Unlock()
 	}
-
 	return results
 }
 
 func batchRescrapeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		jobID := c.Param("id")
-
-		var req contracts.BulkRescrapeRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[contracts.BulkRescrapeRequest](c)
+		if !ok {
 			return
 		}
-
 		admitted, admissionErr := rt.AdmitOfflineEvidenceOperation(req.ShowOfflineEvidence)
-		if admissionErr != nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: admissionErr.Error()})
+		if core.WriteErrorIf(c, http.StatusServiceUnavailable, admissionErr) {
 			return
 		}
 		defer admitted()
 		deps := rt.Deps()
 
 		if len(req.MovieIDs) == 0 {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "movie_ids is required and must not be empty"})
+			core.WriteError(c, http.StatusBadRequest, "movie_ids is required and must not be empty")
 			return
 		}
-
 		if len(req.MovieIDs) > bulkRescrapeMaxMovies {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: fmt.Sprintf("movie_ids must not exceed %d items", bulkRescrapeMaxMovies)})
+			core.WriteError(c, http.StatusBadRequest, fmt.Sprintf("movie_ids must not exceed %d items", bulkRescrapeMaxMovies))
 			return
 		}
 
 		rescrapeReq := &contracts.BatchRescrapeRequest{
-			ShowOfflineEvidence: req.ShowOfflineEvidence,
-			Force:               req.Force,
-			SelectedScrapers:    req.SelectedScrapers,
-			Preset:              req.Preset,
-			ScalarStrategy:      req.ScalarStrategy,
-			ArrayStrategy:       req.ArrayStrategy,
+			ShowOfflineEvidence: req.ShowOfflineEvidence, Force: req.Force, SelectedScrapers: req.SelectedScrapers,
+			Preset: req.Preset, ScalarStrategy: req.ScalarStrategy, ArrayStrategy: req.ArrayStrategy,
 		}
-
 		if httpStatus, errMsg := validateRescrapeRequest(rescrapeReq); errMsg != "" {
 			writeErrorResponse(c, httpStatus, false, errMsg)
 			return
 		}
-
 		ctrlJob, lease, ok := acquireRescrapeJob(c, deps.GetJobStore(), jobID, false)
 		if !ok {
 			return
 		}
 		defer lease()
 
-		scrapeCtx, releaseEvidence, admissionErr := rt.BeginOfflineScrapeEvidenceForFiles(c.Request.Context(), req.ShowOfflineEvidence, len(req.MovieIDs))
-		if admissionErr != nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: admissionErr.Error()})
+		scrapeCtx, releaseEvidence, ok := beginBatchRescrapeEvidence(c, rt, req.ShowOfflineEvidence, len(req.MovieIDs))
+		if !ok {
 			return
 		}
 		defer releaseEvidence()
-		if req.ShowOfflineEvidence && scrapeCtx.Err() != nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: "scrape cancelled"})
-			return
-		}
 
-		rtSnap, snapErr := snapshotForJob(c.Request.Context(), rt, ctrlJob)
-		if snapErr != nil {
-			core.RespondInternalError(c, snapErr)
+		rtSnap, _, ok := requireJobSnapshotWithFactory(c, rt, ctrlJob)
+		if !ok {
 			return
 		}
-		if rtSnap.BatchJobFactory() == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: factoryUnavailableMessage})
-			return
-		}
-		orch := NewRescrapeOrchestrator(RescrapeDeps{
-			JobStore:  deps.GetJobStore(),
-			WfFactory: &apiWorkflowFactory{snap: rtSnap},
-			Persist:   deps.GetJobStore(),
-			Broadcast: &runtimeStateBroadcaster{rs: rt.GetRuntime()},
-			ServerCtx: rt.ServerCtx(),
-		})
-
+		orch := newRescrapeOrchestrator(rt, rtSnap, &runtimeStateBroadcaster{rs: rt.GetRuntime()})
 		result, err := orch.BulkRescrape(scrapeCtx, jobID, req.MovieIDs, rescrapeReq)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, err) {
 			return
 		}
 
 		jobResponse := buildBatchJobResponse(result.JobStatus)
 		enrichBatchJobResponse(c.Request.Context(), deps, jobResponse)
-
 		c.JSON(http.StatusOK, contracts.BulkRescrapeResponse{
-			Results:   result.Results,
-			Succeeded: result.Succeeded,
-			Failed:    result.Failed,
-			Job:       jobResponse,
+			Results: result.Results, Succeeded: result.Succeeded, Failed: result.Failed, Job: jobResponse,
 		})
 	}
 }
@@ -187,57 +149,26 @@ func batchRescrapeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 func processBulkRescrapeMovie(ctx context.Context, batchID, movieID string, job worker.BatchJobInterface, req *contracts.BatchRescrapeRequest) *contracts.BulkRescrapeMovieResult {
 	mergeOpts, mergeEnabled, mergeErr := resolveRescrapeMergeOptions(req)
 	if mergeErr != nil {
-		return &contracts.BulkRescrapeMovieResult{
-			MovieID: movieID,
-			Status:  models.RescrapeStatusFailed,
-			Error:   fmt.Sprintf("invalid merge options: %v", mergeErr),
-		}
+		return bulkRescrapeFailed(movieID, fmt.Sprintf("invalid merge options: %v", mergeErr))
 	}
 	cmd := worker.RescrapeCmd{
-		MovieID:           movieID,
-		ManualSearchInput: req.ManualSearchInput,
-		SelectedScrapers:  req.SelectedScrapers,
-		Force:             req.Force,
-		Merge:             mergeOpts,
-		MergeEnabled:      mergeEnabled,
+		MovieID: movieID, ManualSearchInput: req.ManualSearchInput, SelectedScrapers: req.SelectedScrapers,
+		Force: req.Force, Merge: mergeOpts, MergeEnabled: mergeEnabled,
 	}
 	result, err := job.RescrapeDeferred(ctx, batchID, cmd)
 	if err != nil {
-		return &contracts.BulkRescrapeMovieResult{
-			MovieID: movieID,
-			Status:  models.RescrapeStatusFailed,
-			Error:   fmt.Sprintf("Rescrape failed: %v", err),
-		}
+		return bulkRescrapeFailed(movieID, fmt.Sprintf("Rescrape failed: %v", err))
 	}
-
-	if result.Status == models.RescrapeStatusGone {
-		return &contracts.BulkRescrapeMovieResult{
-			MovieID: movieID,
-			Status:  models.RescrapeStatusFailed,
-			Error:   "Job was deleted during rescrape",
-		}
+	switch result.Status {
+	case models.RescrapeStatusGone:
+		return bulkRescrapeFailed(movieID, "Job was deleted during rescrape")
+	case models.RescrapeStatusConflict:
+		return bulkRescrapeFailed(movieID, "Concurrent rescrape conflict")
+	case models.RescrapeStatusFailed:
+		return bulkRescrapeFailed(movieID, result.Error)
 	}
-
-	if result.Status == models.RescrapeStatusConflict {
-		return &contracts.BulkRescrapeMovieResult{
-			MovieID: movieID,
-			Status:  models.RescrapeStatusFailed,
-			Error:   "Concurrent rescrape conflict",
-		}
-	}
-
-	if result.Status == models.RescrapeStatusFailed {
-		return &contracts.BulkRescrapeMovieResult{
-			MovieID: movieID,
-			Status:  models.RescrapeStatusFailed,
-			Error:   result.Error,
-		}
-	}
-
 	return &contracts.BulkRescrapeMovieResult{
-		MovieID:                movieID,
-		Status:                 models.RescrapeStatusSuccess,
-		Movie:                  contracts.MovieViewFromModel(result.Movie),
-		TranslationWarningCode: result.TranslationWarningCode,
+		MovieID: movieID, Status: models.RescrapeStatusSuccess,
+		Movie: contracts.MovieViewFromModel(result.Movie), TranslationWarningCode: result.TranslationWarningCode,
 	}
 }

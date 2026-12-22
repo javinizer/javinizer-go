@@ -6,9 +6,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/database"
 
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/database"
 )
 
 // @Summary Delete a history record
@@ -23,29 +24,22 @@ import (
 // @Router /api/v1/history/{id} [delete]
 func deleteHistory(repo database.HistoryRepositoryInterface) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		idStr := c.Param("id")
-		id, err := strconv.ParseUint(idStr, 10, 32)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid history ID"})
+		id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+		if core.WriteErrorMsgIf(c, http.StatusBadRequest, err, "Invalid history ID") {
 			return
 		}
-
-		_, err = repo.FindByID(c.Request.Context(), uint(id))
-		if err != nil {
+		if _, err := repo.FindByID(c.Request.Context(), uint(id)); err != nil {
 			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "History record not found"})
+				core.WriteError(c, http.StatusNotFound, "History record not found")
 			} else {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: retrieveHistoryErrorMessage})
+				core.WriteError(c, http.StatusInternalServerError, retrieveHistoryErrorMessage)
 			}
 			return
 		}
-
-		if err := repo.Delete(c.Request.Context(), uint(id)); err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to delete history record"})
+		if core.WriteErrorMsgIf(c, http.StatusInternalServerError, repo.Delete(c.Request.Context(), uint(id)), "Failed to delete history record") {
 			return
 		}
-
-		c.JSON(http.StatusOK, gin.H{"message": "History record deleted"})
+		core.WriteOKMessage(c, "History record deleted")
 	}
 }
 
@@ -65,51 +59,40 @@ func deleteHistoryBulk(repo database.HistoryRepositoryInterface) gin.HandlerFunc
 		movieID := c.Query("movie_id")
 
 		if olderThanDaysStr == "" && movieID == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Must specify either older_than_days or movie_id"})
+			core.WriteError(c, http.StatusBadRequest, "Must specify either older_than_days or movie_id")
 			return
 		}
 		if olderThanDaysStr != "" && movieID != "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Cannot specify both older_than_days and movie_id"})
+			core.WriteError(c, http.StatusBadRequest, "Cannot specify both older_than_days and movie_id")
 			return
 		}
 
+		ctx := c.Request.Context()
 		var deleted int64
-
 		if movieID != "" {
-			count, err := repo.CountFiltered(c.Request.Context(), database.HistoryFilter{MovieID: movieID})
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to delete history"})
+			count, err := repo.CountFiltered(ctx, database.HistoryFilter{MovieID: movieID})
+			if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, "Failed to delete history") {
+				return
+			}
+			if core.WriteErrorMsgIf(c, http.StatusInternalServerError, repo.DeleteByMovieID(ctx, movieID), "Failed to delete history") {
 				return
 			}
 			deleted = count
-
-			if err := repo.DeleteByMovieID(c.Request.Context(), movieID); err != nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to delete history"})
-				return
-			}
-		} else if olderThanDaysStr != "" {
+		} else {
 			days, err := strconv.Atoi(olderThanDaysStr)
 			if err != nil || days < 1 {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid older_than_days value"})
+				core.WriteError(c, http.StatusBadRequest, "Invalid older_than_days value")
 				return
 			}
-
-			cutoffDate := time.Now().AddDate(0, 0, -days)
-
-			countBefore, err := repo.Count(c.Request.Context())
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: countHistoryErrorMessage})
+			countBefore, err := repo.Count(ctx)
+			if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, countHistoryErrorMessage) {
 				return
 			}
-
-			if err := repo.DeleteOlderThan(c.Request.Context(), cutoffDate); err != nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to delete history"})
+			if core.WriteErrorMsgIf(c, http.StatusInternalServerError, repo.DeleteOlderThan(ctx, time.Now().AddDate(0, 0, -days)), "Failed to delete history") {
 				return
 			}
-
-			countAfter, err := repo.Count(c.Request.Context())
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: countHistoryErrorMessage})
+			countAfter, err := repo.Count(ctx)
+			if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, countHistoryErrorMessage) {
 				return
 			}
 			deleted = countBefore - countAfter

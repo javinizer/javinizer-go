@@ -11,7 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 )
@@ -52,29 +52,28 @@ func updateSecurityConfig(rt *core.APIRuntime) gin.HandlerFunc {
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				c.JSON(http.StatusRequestEntityTooLarge, contracts.ErrorResponse{Error: "Security configuration request is too large", Code: configInvalidCode})
+				core.WriteCodedError(c, http.StatusRequestEntityTooLarge, configInvalidCode, "Security configuration request is too large")
 				return
 			}
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid security configuration format", Code: configInvalidCode})
+			core.WriteCodedError(c, http.StatusBadRequest, configInvalidCode, "Invalid security configuration format")
 			return
 		}
 
 		var raw map[string]json.RawMessage
 		if err := json.Unmarshal(body, &raw); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid security configuration format", Code: configInvalidCode})
+			core.WriteCodedError(c, http.StatusBadRequest, configInvalidCode, "Invalid security configuration format")
 			return
 		}
-
 		for _, key := range []string{"allowed_directories", "denied_directories", "allow_unc", "allowed_unc_servers"} {
 			if _, ok := raw[key]; !ok {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Missing required field: " + key, Code: configInvalidCode})
+				core.WriteCodedError(c, http.StatusBadRequest, configInvalidCode, "Missing required field: "+key)
 				return
 			}
 		}
 
 		var req SecurityUpdateRequest
 		if err := json.Unmarshal(body, &req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid security configuration format", Code: configInvalidCode})
+			core.WriteCodedError(c, http.StatusBadRequest, configInvalidCode, "Invalid security configuration format")
 			return
 		}
 
@@ -82,10 +81,9 @@ func updateSecurityConfig(rt *core.APIRuntime) gin.HandlerFunc {
 			if strings.TrimSpace(dir) == "" {
 				continue
 			}
-			expanded := core.ExpandHomeDir(dir)
-			abs, err := filepathAbs(expanded)
+			abs, err := filepathAbs(core.ExpandHomeDir(dir))
 			if err != nil {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: fmt.Sprintf("allowed_directories entry %q could not be resolved to an absolute path", dir), Code: configInvalidCode})
+				core.WriteCodedError(c, http.StatusBadRequest, configInvalidCode, fmt.Sprintf("allowed_directories entry %q could not be resolved to an absolute path", dir))
 				return
 			}
 			resolved, err := filepath.EvalSymlinks(abs)
@@ -93,7 +91,7 @@ func updateSecurityConfig(rt *core.APIRuntime) gin.HandlerFunc {
 				resolved = abs
 			}
 			if core.IsFilesystemRoot(resolved) {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: fmt.Sprintf("allowed_directories entry %q resolves to filesystem root; choose a specific folder", dir), Code: configInvalidCode})
+				core.WriteCodedError(c, http.StatusBadRequest, configInvalidCode, fmt.Sprintf("allowed_directories entry %q resolves to filesystem root; choose a specific folder", dir))
 				return
 			}
 		}
@@ -110,10 +108,7 @@ func updateSecurityConfig(rt *core.APIRuntime) gin.HandlerFunc {
 				c.JSON(status, configErrorResponse(status, msg))
 				return
 			}
-
-			c.JSON(http.StatusOK, securityResponse{
-				Security: deps.CoreDeps.GetConfig().API.Security,
-			})
+			c.JSON(http.StatusOK, securityResponse{Security: deps.CoreDeps.GetConfig().API.Security})
 		})
 	}
 }

@@ -6,29 +6,36 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
-
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
 var validEventTypes = map[models.EventCategory]bool{
-	models.EventCategoryScraper:  true,
-	models.EventCategoryOrganize: true,
-	models.EventCategorySystem:   true,
+	models.EventCategoryScraper: true, models.EventCategoryOrganize: true, models.EventCategorySystem: true,
 }
 
 var validSeverities = map[models.EventSeverity]bool{
-	models.SeverityDebug: true,
-	models.SeverityInfo:  true,
-	models.SeverityWarn:  true,
-	models.SeverityError: true,
+	models.SeverityDebug: true, models.SeverityInfo: true, models.SeverityWarn: true, models.SeverityError: true,
 }
 
 type eventListResponse struct {
 	Events []models.Event `json:"events"`
 	Total  int64          `json:"total"`
+}
+
+func parseOptionalRFC3339(c *gin.Context, param, errMsg string) (*time.Time, bool) {
+	raw := c.Query(param)
+	if raw == "" {
+		return nil, true
+	}
+	parsed, err := time.Parse(time.RFC3339, raw)
+	if core.WriteErrorMsgIf(c, http.StatusBadRequest, err, errMsg) {
+		return nil, false
+	}
+	return &parsed, true
 }
 
 // @Summary List events
@@ -48,79 +55,45 @@ type eventListResponse struct {
 // @Router /api/v1/events [get]
 func listEvents(eventRepo database.EventRepositoryInterface) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		eventTypeStr := c.Query("type")
-		severityStr := c.Query("severity")
+		eventType := models.EventCategory(c.Query("type"))
+		if eventType != "" && !validEventTypes[eventType] {
+			core.WriteError(c, http.StatusBadRequest, "Invalid type filter. Must be one of: scraper, organize, system")
+			return
+		}
+		severity := models.EventSeverity(c.Query("severity"))
+		if severity != "" && !validSeverities[severity] {
+			core.WriteError(c, http.StatusBadRequest, "Invalid severity filter. Must be one of: debug, info, warn, error")
+			return
+		}
 		source := c.Query("source")
-		startStr := c.Query("start")
-		endStr := c.Query("end")
-
-		var eventType models.EventCategory
-		if eventTypeStr != "" {
-			eventType = models.EventCategory(eventTypeStr)
-			if !validEventTypes[eventType] {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid type filter. Must be one of: scraper, organize, system"})
-				return
-			}
-		}
-
-		var severity models.EventSeverity
-		if severityStr != "" {
-			severity = models.EventSeverity(severityStr)
-			if !validSeverities[severity] {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid severity filter. Must be one of: debug, info, warn, error"})
-				return
-			}
-		}
-
 		if source != "" && len(strings.TrimSpace(source)) == 0 {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Source filter must not be empty"})
+			core.WriteError(c, http.StatusBadRequest, "Source filter must not be empty")
+			return
+		}
+
+		start, ok := parseOptionalRFC3339(c, "start", "Invalid start date format. Use ISO 8601 (e.g., 2026-01-01T00:00:00Z)")
+		if !ok {
+			return
+		}
+		end, ok := parseOptionalRFC3339(c, "end", "Invalid end date format. Use ISO 8601 (e.g., 2026-01-31T23:59:59Z)")
+		if !ok {
 			return
 		}
 
 		limit, offset := core.ParsePagination(c, 50, 200)
-
-		filter := EventFilter{
-			EventType: eventType,
-			Severity:  severity,
-			Source:    source,
-		}
-
-		if startStr != "" {
-			start, err := time.Parse(time.RFC3339, startStr)
-			if err != nil {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid start date format. Use ISO 8601 (e.g., 2026-01-01T00:00:00Z)"})
-				return
-			}
-			filter.Start = &start
-		}
-		if endStr != "" {
-			end, err := time.Parse(time.RFC3339, endStr)
-			if err != nil {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid end date format. Use ISO 8601 (e.g., 2026-01-31T23:59:59Z)"})
-				return
-			}
-			filter.End = &end
-		}
+		filter := EventFilter{EventType: eventType, Severity: severity, Source: source, Start: start, End: end}
 
 		events, err := eventRepo.FindFiltered(c.Request.Context(), filter, limit, offset)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to retrieve events"})
+		if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, "Failed to retrieve events") {
 			return
 		}
-
 		total, err := eventRepo.CountFiltered(c.Request.Context(), filter)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to count events"})
+		if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, "Failed to count events") {
 			return
 		}
-
 		if events == nil {
 			events = []models.Event{}
 		}
-
-		c.JSON(http.StatusOK, eventListResponse{
-			Events: events,
-			Total:  total,
-		})
+		c.JSON(http.StatusOK, eventListResponse{Events: events, Total: total})
 	}
 }

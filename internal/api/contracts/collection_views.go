@@ -103,19 +103,9 @@ func ActressViewFromModel(a *models.Actress) *ActressView {
 		return nil
 	}
 	return &ActressView{
-		ID:           a.ID,
-		DMMID:        a.DMMID,
-		FirstName:    a.FirstName,
-		LastName:     a.LastName,
-		JapaneseName: a.JapaneseName,
-		ThumbURL:     a.ThumbURL,
-		Aliases:      a.Aliases,
-		Verified:     a.Verified,
-		Origin:       a.Origin,
-		NameKey:      a.NameKey,
-		Translations: ActressTranslationViewSliceFromModels(a.Translations),
-		CreatedAt:    a.CreatedAt,
-		UpdatedAt:    a.UpdatedAt,
+		ID: a.ID, DMMID: a.DMMID, FirstName: a.FirstName, LastName: a.LastName, JapaneseName: a.JapaneseName,
+		ThumbURL: a.ThumbURL, Aliases: a.Aliases, Verified: a.Verified, Origin: a.Origin, NameKey: a.NameKey,
+		Translations: ActressTranslationViewSliceFromModels(a.Translations), CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 	}
 }
 
@@ -125,17 +115,9 @@ func ActressViewToModel(v *ActressView) *models.Actress {
 		return nil
 	}
 	return &models.Actress{
-		ID:           v.ID,
-		DMMID:        v.DMMID,
-		FirstName:    v.FirstName,
-		LastName:     v.LastName,
-		JapaneseName: v.JapaneseName,
-		ThumbURL:     v.ThumbURL,
-		ThumbEdited:  v.ThumbEdited,
-		Aliases:      v.Aliases,
-		Translations: ActressTranslationViewSliceToModels(v.Translations),
-		CreatedAt:    v.CreatedAt,
-		UpdatedAt:    v.UpdatedAt,
+		ID: v.ID, DMMID: v.DMMID, FirstName: v.FirstName, LastName: v.LastName, JapaneseName: v.JapaneseName,
+		ThumbURL: v.ThumbURL, ThumbEdited: v.ThumbEdited, Aliases: v.Aliases,
+		Translations: ActressTranslationViewSliceToModels(v.Translations), CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }
 
@@ -150,18 +132,10 @@ func MovieCreditViewFromModel(c *models.MovieCredit) *MovieCreditView {
 		manualOrder = &position
 	}
 	return &MovieCreditView{
-		ManualOrder:           manualOrder,
-		ID:                    c.ID,
-		ActressID:             c.ActressID,
-		CreditedName:          c.CreditedName,
-		CreditedJapaneseName:  c.CreditedJapaneseName,
-		ReportedThumbURL:      c.ReportedThumbURL,
-		OverrideName:          c.OverrideName,
-		UserOverride:          c.UserOverride,
-		DisplayForceCanonical: c.DisplayForceCanonical,
-		Suppressed:            c.Suppressed,
-		OrderIndex:            c.OrderIndex,
-		RenderVisible:         c.RenderVisible(),
+		ManualOrder: manualOrder, ID: c.ID, ActressID: c.ActressID,
+		CreditedName: c.CreditedName, CreditedJapaneseName: c.CreditedJapaneseName, ReportedThumbURL: c.ReportedThumbURL,
+		OverrideName: c.OverrideName, UserOverride: c.UserOverride, DisplayForceCanonical: c.DisplayForceCanonical,
+		Suppressed: c.Suppressed, OrderIndex: c.OrderIndex, RenderVisible: c.RenderVisible(),
 	}
 }
 
@@ -170,11 +144,7 @@ func GenreViewFromModel(g *models.Genre) *GenreView {
 	if g == nil {
 		return nil
 	}
-	return &GenreView{
-		ID:           g.ID,
-		Name:         g.Name,
-		Translations: GenreTranslationViewSliceFromModels(g.Translations),
-	}
+	return &GenreView{ID: g.ID, Name: g.Name, Translations: GenreTranslationViewSliceFromModels(g.Translations)}
 }
 
 // GenreViewToModel maps an API-layer GenreView back to a persistence-layer Genre.
@@ -182,11 +152,7 @@ func GenreViewToModel(v *GenreView) *models.Genre {
 	if v == nil {
 		return nil
 	}
-	return &models.Genre{
-		ID:           v.ID,
-		Name:         v.Name,
-		Translations: GenreTranslationViewSliceToModels(v.Translations),
-	}
+	return &models.Genre{ID: v.ID, Name: v.Name, Translations: GenreTranslationViewSliceToModels(v.Translations)}
 }
 
 // MovieTranslationViewFromModel maps a persistence-layer MovieTranslation to an API-layer MovieTranslationView.
@@ -195,20 +161,9 @@ func MovieTranslationViewFromModel(t *models.MovieTranslation) *MovieTranslation
 		return nil
 	}
 	return &MovieTranslationView{
-		ID:            t.ID,
-		MovieID:       t.MovieID,
-		Language:      t.Language,
-		Title:         t.Title,
-		OriginalTitle: t.OriginalTitle,
-		Description:   t.Description,
-		Director:      t.Director,
-		Maker:         t.Maker,
-		Label:         t.Label,
-		Series:        t.Series,
-		SourceName:    t.SourceName,
-		SettingsHash:  t.SettingsHash,
-		CreatedAt:     t.CreatedAt,
-		UpdatedAt:     t.UpdatedAt,
+		ID: t.ID, MovieID: t.MovieID, Language: t.Language, Title: t.Title, OriginalTitle: t.OriginalTitle,
+		Description: t.Description, Director: t.Director, Maker: t.Maker, Label: t.Label, Series: t.Series,
+		SourceName: t.SourceName, SettingsHash: t.SettingsHash, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 	}
 }
 
@@ -218,20 +173,9 @@ func MovieTranslationViewToModel(v *MovieTranslationView) *models.MovieTranslati
 		return nil
 	}
 	return &models.MovieTranslation{
-		ID:            v.ID,
-		MovieID:       v.MovieID,
-		Language:      v.Language,
-		Title:         v.Title,
-		OriginalTitle: v.OriginalTitle,
-		Description:   v.Description,
-		Director:      v.Director,
-		Maker:         v.Maker,
-		Label:         v.Label,
-		Series:        v.Series,
-		SourceName:    v.SourceName,
-		SettingsHash:  v.SettingsHash,
-		CreatedAt:     v.CreatedAt,
-		UpdatedAt:     v.UpdatedAt,
+		ID: v.ID, MovieID: v.MovieID, Language: v.Language, Title: v.Title, OriginalTitle: v.OriginalTitle,
+		Description: v.Description, Director: v.Director, Maker: v.Maker, Label: v.Label, Series: v.Series,
+		SourceName: v.SourceName, SettingsHash: v.SettingsHash, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }
 
@@ -241,16 +185,9 @@ func ActressTranslationViewFromModel(t *models.ActressTranslation) *ActressTrans
 		return nil
 	}
 	return &ActressTranslationView{
-		ID:           t.ID,
-		ActressID:    t.ActressID,
-		Language:     t.Language,
-		FirstName:    t.FirstName,
-		LastName:     t.LastName,
-		JapaneseName: t.JapaneseName,
-		DisplayName:  t.DisplayName,
-		SourceName:   t.SourceName,
-		CreatedAt:    t.CreatedAt,
-		UpdatedAt:    t.UpdatedAt,
+		ID: t.ID, ActressID: t.ActressID, Language: t.Language, FirstName: t.FirstName, LastName: t.LastName,
+		JapaneseName: t.JapaneseName, DisplayName: t.DisplayName, SourceName: t.SourceName,
+		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 	}
 }
 
@@ -260,16 +197,9 @@ func ActressTranslationViewToModel(v *ActressTranslationView) *models.ActressTra
 		return nil
 	}
 	return &models.ActressTranslation{
-		ID:           v.ID,
-		ActressID:    v.ActressID,
-		Language:     v.Language,
-		FirstName:    v.FirstName,
-		LastName:     v.LastName,
-		JapaneseName: v.JapaneseName,
-		DisplayName:  v.DisplayName,
-		SourceName:   v.SourceName,
-		CreatedAt:    v.CreatedAt,
-		UpdatedAt:    v.UpdatedAt,
+		ID: v.ID, ActressID: v.ActressID, Language: v.Language, FirstName: v.FirstName, LastName: v.LastName,
+		JapaneseName: v.JapaneseName, DisplayName: v.DisplayName, SourceName: v.SourceName,
+		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }
 
@@ -279,13 +209,8 @@ func GenreTranslationViewFromModel(t *models.GenreTranslation) *GenreTranslation
 		return nil
 	}
 	return &GenreTranslationView{
-		ID:         t.ID,
-		GenreID:    t.GenreID,
-		Language:   t.Language,
-		Name:       t.Name,
-		SourceName: t.SourceName,
-		CreatedAt:  t.CreatedAt,
-		UpdatedAt:  t.UpdatedAt,
+		ID: t.ID, GenreID: t.GenreID, Language: t.Language, Name: t.Name,
+		SourceName: t.SourceName, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 	}
 }
 
@@ -295,89 +220,73 @@ func GenreTranslationViewToModel(v *GenreTranslationView) *models.GenreTranslati
 		return nil
 	}
 	return &models.GenreTranslation{
-		ID:         v.ID,
-		GenreID:    v.GenreID,
-		Language:   v.Language,
-		Name:       v.Name,
-		SourceName: v.SourceName,
-		CreatedAt:  v.CreatedAt,
-		UpdatedAt:  v.UpdatedAt,
+		ID: v.ID, GenreID: v.GenreID, Language: v.Language, Name: v.Name,
+		SourceName: v.SourceName, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }
 
-func sliceFromModels[M any, V any](ms []M, conv func(*M) *V) []V {
-	if ms == nil {
+func mapViewSlice[In, Out any](in []In, conv func(*In) *Out) []Out {
+	if in == nil {
 		return nil
 	}
-	vs := make([]V, len(ms))
-	for i := range ms {
-		vs[i] = *conv(&ms[i])
+	out := make([]Out, len(in))
+	for i := range in {
+		out[i] = *conv(&in[i])
 	}
-	return vs
-}
-
-func sliceToModels[V any, M any](vs []V, conv func(*V) *M) []M {
-	if vs == nil {
-		return nil
-	}
-	ms := make([]M, len(vs))
-	for i := range vs {
-		ms[i] = *conv(&vs[i])
-	}
-	return ms
+	return out
 }
 
 // ActressViewSliceFromModels maps a slice of Actresses to ActressViews.
 func ActressViewSliceFromModels(ms []models.Actress) []ActressView {
-	return sliceFromModels(ms, ActressViewFromModel)
+	return mapViewSlice(ms, ActressViewFromModel)
 }
 
 // MovieCreditViewSliceFromModels maps movie credits to read-only API views.
 func MovieCreditViewSliceFromModels(ms []models.MovieCredit) []MovieCreditView {
-	return sliceFromModels(ms, MovieCreditViewFromModel)
+	return mapViewSlice(ms, MovieCreditViewFromModel)
 }
 
 // ActressViewSliceToModels maps a slice of ActressViews to Actresses.
 func ActressViewSliceToModels(vs []ActressView) []models.Actress {
-	return sliceToModels(vs, ActressViewToModel)
+	return mapViewSlice(vs, ActressViewToModel)
 }
 
 // GenreViewSliceFromModels maps a slice of Genres to GenreViews.
 func GenreViewSliceFromModels(ms []models.Genre) []GenreView {
-	return sliceFromModels(ms, GenreViewFromModel)
+	return mapViewSlice(ms, GenreViewFromModel)
 }
 
 // GenreViewSliceToModels maps a slice of GenreViews to Genres.
 func GenreViewSliceToModels(vs []GenreView) []models.Genre {
-	return sliceToModels(vs, GenreViewToModel)
+	return mapViewSlice(vs, GenreViewToModel)
 }
 
 // MovieTranslationViewSliceFromModels maps a slice of MovieTranslations to MovieTranslationViews.
 func MovieTranslationViewSliceFromModels(ms []models.MovieTranslation) []MovieTranslationView {
-	return sliceFromModels(ms, MovieTranslationViewFromModel)
+	return mapViewSlice(ms, MovieTranslationViewFromModel)
 }
 
 // MovieTranslationViewSliceToModels maps a slice of MovieTranslationViews to MovieTranslations.
 func MovieTranslationViewSliceToModels(vs []MovieTranslationView) []models.MovieTranslation {
-	return sliceToModels(vs, MovieTranslationViewToModel)
+	return mapViewSlice(vs, MovieTranslationViewToModel)
 }
 
 // ActressTranslationViewSliceFromModels maps a slice of ActressTranslations to ActressTranslationViews.
 func ActressTranslationViewSliceFromModels(ms []models.ActressTranslation) []ActressTranslationView {
-	return sliceFromModels(ms, ActressTranslationViewFromModel)
+	return mapViewSlice(ms, ActressTranslationViewFromModel)
 }
 
 // ActressTranslationViewSliceToModels maps a slice of ActressTranslationViews to ActressTranslations.
 func ActressTranslationViewSliceToModels(vs []ActressTranslationView) []models.ActressTranslation {
-	return sliceToModels(vs, ActressTranslationViewToModel)
+	return mapViewSlice(vs, ActressTranslationViewToModel)
 }
 
 // GenreTranslationViewSliceFromModels maps a slice of GenreTranslations to GenreTranslationViews.
 func GenreTranslationViewSliceFromModels(ms []models.GenreTranslation) []GenreTranslationView {
-	return sliceFromModels(ms, GenreTranslationViewFromModel)
+	return mapViewSlice(ms, GenreTranslationViewFromModel)
 }
 
 // GenreTranslationViewSliceToModels maps a slice of GenreTranslationViews to GenreTranslations.
 func GenreTranslationViewSliceToModels(vs []GenreTranslationView) []models.GenreTranslation {
-	return sliceToModels(vs, GenreTranslationViewToModel)
+	return mapViewSlice(vs, GenreTranslationViewToModel)
 }

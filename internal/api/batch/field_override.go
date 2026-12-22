@@ -5,13 +5,13 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scrape"
-
-	"github.com/gin-gonic/gin"
 )
 
 // @Summary Get per-source raw scraper results for a movie
@@ -25,19 +25,15 @@ import (
 // @Router /api/v1/batch/{id}/results/{resultId}/sources [get]
 func getBatchMovieSources(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		deps := rt.Deps()
-		jobID := c.Param("id")
-		resultID := c.Param("resultId")
-
-		job, ok := deps.GetJobStore().GetBatchJob(jobID)
+		job, ok := rt.Deps().GetJobStore().GetBatchJob(c.Param("id"))
 		if !ok {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage})
+			core.WriteError(c, http.StatusNotFound, jobNotFoundMessage)
 			return
 		}
-
+		resultID := c.Param("resultId")
 		result, filePath, found := job.GetFileResultByResultID(resultID)
 		if !found {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: fmt.Sprintf("Result %s not found in job", resultID)})
+			core.WriteError(c, http.StatusNotFound, fmt.Sprintf("Result %s not found in job", resultID))
 			return
 		}
 
@@ -76,17 +72,12 @@ func getBatchMovieSources(rt *core.APIRuntime) gin.HandlerFunc {
 // @Router /api/v1/batch/{id}/results/{resultId}/field-override [post]
 func overrideBatchMovieField(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		deps := rt.Deps()
-		jobID := c.Param("id")
-		resultID := c.Param("resultId")
-
-		var req contracts.FieldOverrideRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		jobID, resultID := c.Param("id"), c.Param("resultId")
+		req, ok := core.BindJSON[contracts.FieldOverrideRequest](c)
+		if !ok {
 			return
 		}
-
-		job, release, admitted := admitOrWriteError(c, deps.GetJobStore().AcquireEditAccess)
+		job, release, admitted := admitOrWriteError(c, rt.Deps().GetJobStore().AcquireEditAccess)
 		if !admitted {
 			return
 		}
@@ -98,36 +89,27 @@ func overrideBatchMovieField(rt *core.APIRuntime) gin.HandlerFunc {
 			if mapBatchEditError(c, err) {
 				return
 			}
+			status := http.StatusInternalServerError
 			if strings.Contains(err.Error(), "unsupported field") ||
 				strings.Contains(err.Error(), "did not contribute") ||
 				strings.Contains(err.Error(), "no provenance available") {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-				return
+				status = http.StatusBadRequest
 			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+			core.WriteError(c, status, err.Error())
 			return
 		}
 
-		var movieView *contracts.MovieView
-		if result != nil && result.Movie != nil {
-			movieView = contracts.MovieViewFromModel(result.Movie)
-		}
-		var fieldSources, actressSources map[string]string
-		if prov != nil {
-			fieldSources = prov.FieldSources
-			actressSources = prov.ActressSources
-		}
-		var revEcho *uint64
+		resp := contracts.FieldOverrideResponse{Revisions: revisions}
 		if result != nil {
+			if result.Movie != nil {
+				resp.Movie = contracts.MovieViewFromModel(result.Movie)
+			}
 			rv := result.Revision
-			revEcho = &rv
+			resp.Revision = &rv
 		}
-		c.JSON(http.StatusOK, contracts.FieldOverrideResponse{
-			Movie:          movieView,
-			FieldSources:   fieldSources,
-			ActressSources: actressSources,
-			Revision:       revEcho,
-			Revisions:      revisions,
-		})
+		if prov != nil {
+			resp.FieldSources, resp.ActressSources = prov.FieldSources, prov.ActressSources
+		}
+		c.JSON(http.StatusOK, resp)
 	}
 }

@@ -13,20 +13,19 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
-
 	ws "github.com/javinizer/javinizer-go/internal/websocket"
 )
 
-const importHeartbeatInterval = 1500 * time.Millisecond
-
 const (
-	dumpJobID = "r18dev-dump-download"
+	importHeartbeatInterval = 1500 * time.Millisecond
+	dumpJobID               = "r18dev-dump-download"
 )
 
 type dumpHandler struct {
@@ -60,6 +59,21 @@ func newDumpHandler(rt *core.APIRuntime) *dumpHandler {
 	return h
 }
 
+func (h *dumpHandler) resetOpStateLocked() chan struct{} {
+	h.lastError = ""
+	h.lastErrorKind = ""
+	h.done = make(chan struct{})
+	return h.done
+}
+
+func (h *dumpHandler) restoreDumpIfExists(path, msg string) {
+	if _, statErr := os.Stat(path); statErr == nil {
+		if reloadErr := h.reloadDump(path); reloadErr != nil {
+			logging.Warnf("%s: %v", msg, reloadErr)
+		}
+	}
+}
+
 type dumpStatusResponse struct {
 	Present       bool   `json:"present"`
 	Running       bool   `json:"running"`
@@ -83,21 +97,12 @@ type dumpStatusResponse struct {
 func (h *dumpHandler) getStatus(c *gin.Context) {
 	cfg := h.rt.Deps().CoreDeps.GetConfig()
 	path := resolveDumpPath(cfg)
-
-	resp := dumpStatusResponse{
-		Path:    path,
-		Enabled: cfg.Metadata.R18DevDump.Enabled,
-	}
+	resp := dumpStatusResponse{Path: path, Enabled: cfg.Metadata.R18DevDump.Enabled}
 
 	h.mu.Lock()
-	running := h.running
-	lastErr := h.lastError
-	lastKind := h.lastErrorKind
+	resp.Running, resp.LastError, resp.LastErrorKind = h.running, h.lastError, h.lastErrorKind
 	h.mu.Unlock()
-	resp.Running = running
-	resp.LastError = lastErr
-	resp.LastErrorKind = lastKind
-	if running {
+	if resp.Running {
 		c.JSON(http.StatusOK, resp)
 		return
 	}
@@ -117,16 +122,11 @@ func (h *dumpHandler) getStatus(c *gin.Context) {
 		c.JSON(http.StatusOK, resp)
 		return
 	}
-
-	resp.Present = true
-	resp.RowCount = stats.RowCount
-	resp.SourceURL = stats.SourceURL
-	resp.SourceDate = stats.SourceDate
-	resp.ImportedAt = stats.ImportedAt
+	resp.Present, resp.RowCount, resp.SourceURL, resp.SourceDate, resp.ImportedAt =
+		true, stats.RowCount, stats.SourceURL, stats.SourceDate, stats.ImportedAt
 	if size, err := fileSize(path); err == nil {
 		resp.SizeBytes = size
 	}
-
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -138,9 +138,7 @@ func (h *dumpHandler) getStatus(c *gin.Context) {
 // @Success 202 {object} map[string]string
 // @Failure 409 {object} map[string]string
 // @Router /api/v1/r18dev/dump/download [post]
-func (h *dumpHandler) startDownload(c *gin.Context) {
-	h.startDownloadOrUpdate(c, false)
-}
+func (h *dumpHandler) startDownload(c *gin.Context) { h.startDownloadOrUpdate(c, false) }
 
 // @Summary Update the r18.dev dump
 // @Description Re-download the dump only if a newer version is available. Progress is streamed via WebSocket. Returns 409 if a download is already running.
@@ -150,9 +148,7 @@ func (h *dumpHandler) startDownload(c *gin.Context) {
 // @Success 202 {object} map[string]string
 // @Failure 409 {object} map[string]string
 // @Router /api/v1/r18dev/dump/update [post]
-func (h *dumpHandler) startUpdate(c *gin.Context) {
-	h.startDownloadOrUpdate(c, true)
-}
+func (h *dumpHandler) startUpdate(c *gin.Context) { h.startDownloadOrUpdate(c, true) }
 
 func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 	taskDone, ok := h.beginDumpOp(c)
@@ -160,36 +156,26 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 		return
 	}
 	h.mu.Lock()
-	h.lastError = ""
-	h.lastErrorKind = ""
-	h.done = make(chan struct{})
+	done := h.resetOpStateLocked()
 	h.mu.Unlock()
 
-	cfg := h.rt.Deps().CoreDeps.GetConfig()
-	path := resolveDumpPath(cfg)
+	path := resolveDumpPath(h.rt.Deps().CoreDeps.GetConfig())
 	ctx, cancel := context.WithCancel(h.rt.ServerCtx())
-
-	stallTimeout := h.stallTimeout
-	if stallTimeout <= 0 {
-		stallTimeout = dumpStallTimeout
-	}
+	stallTimeout := h.receiveStallTimeout()
 
 	var currentSourceURL, currentSourceDate string
 	if updateOnly {
 		h.dumpMu.RLock()
 		if store, err := r18devdump.Open(path); err == nil {
-			stats, err := store.Stats(ctx)
-			_ = store.Close()
-			if err == nil {
-				currentSourceURL = stats.SourceURL
-				currentSourceDate = stats.SourceDate
+			if stats, err := store.Stats(ctx); err == nil {
+				currentSourceURL, currentSourceDate = stats.SourceURL, stats.SourceDate
 			}
+			_ = store.Close()
 		}
 		h.dumpMu.RUnlock()
 	}
 
 	watchdog := newStallWatchdog(stallTimeout)
-
 	throttledBroadcast := newThrottledProgress(500*time.Millisecond, func(bytes, total int64) {
 		h.broadcastProgress("downloading", bytes, total, "")
 	})
@@ -197,13 +183,11 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 		watchdog.Ping()
 		throttledBroadcast(bytes, total)
 	}
-
 	client := h.httpClient
 	if client == nil {
 		client = &http.Client{}
 	}
 
-	done := h.done
 	go func() {
 		defer taskDone()
 		defer close(done)
@@ -219,13 +203,11 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 		})
 		var succeeded bool
 		var failErr error
-		defer func() {
-			h.finishDownload(succeeded, failErr)
-		}()
+		defer func() { h.finishDownload(succeeded, failErr) }()
+
 		res, err := r18devdump.DownloadWithOptions(ctx, client, currentSourceURL, progress, func(r io.Reader, d r18devdump.DownloadResult) error {
 			r = watchdog.reader(r)
-			importDone := make(chan struct{})
-			streamConsumed := make(chan struct{})
+			importDone, streamConsumed := make(chan struct{}), make(chan struct{})
 			helpers.Go(func() { h.runImportHeartbeat(streamConsumed, importDone, importHeartbeatInterval) })
 			defer close(importDone)
 			r = &eofDetectReader{r: r, onEOF: sync.OnceFunc(func() {
@@ -234,16 +216,14 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 			})}
 			var releaseSwap func()
 			swapStarted := false
-			impRes, importErr := r18devdump.Import(ctx, r, path, r18devdump.ImportOptions{
-				SourceURL:  d.FinalURL,
-				SourceDate: d.SourceDate,
+			_, importErr := r18devdump.Import(ctx, r, path, r18devdump.ImportOptions{
+				SourceURL: d.FinalURL, SourceDate: d.SourceDate,
 				BeforeSwap: func() error {
 					release, err := h.acquireDumpSwapLock(ctx)
 					if err != nil {
 						return err
 					}
-					releaseSwap = release
-					swapStarted = true
+					releaseSwap, swapStarted = release, true
 					return nil
 				},
 				AfterSwap: func() {
@@ -254,14 +234,9 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 					}
 				},
 			})
-			_ = impRes
 			if importErr != nil {
 				if swapStarted || ctx.Err() == nil {
-					if _, statErr := os.Stat(path); statErr == nil {
-						if reloadErr := h.reloadDump(path); reloadErr != nil {
-							logging.Warnf("r18dev dump: failed to restore handle after import error: %v", reloadErr)
-						}
-					}
+					h.restoreDumpIfExists(path, "r18dev dump: failed to restore handle after import error")
 				}
 				return importErr
 			}
@@ -281,11 +256,7 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 			for _, p := range []string{path + ".tmp", path + ".tmp-wal", path + ".tmp-shm"} {
 				_ = os.Remove(p)
 			}
-			if _, statErr := os.Stat(path); statErr == nil {
-				if reloadErr := h.reloadDump(path); reloadErr != nil {
-					logging.Warnf("r18dev dump: failed to restore handle after failed download: %v", reloadErr)
-				}
-			}
+			h.restoreDumpIfExists(path, "r18dev dump: failed to restore handle after failed download")
 			h.broadcastProgress(errorResponseKey, 0, 0, err.Error())
 			return
 		}
@@ -294,8 +265,6 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 			if reloadErr := h.reloadDump(path); reloadErr != nil {
 				logging.Warnf("r18dev dump unchanged but hot-swap failed: %v", reloadErr)
 			}
-			succeeded = true
-			return
 		}
 		succeeded = true
 	}()
@@ -306,16 +275,13 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 func (h *dumpHandler) finishDownload(succeeded bool, failErr error) {
 	h.mu.Lock()
 	h.running = false
-	if !succeeded {
-		if failErr != nil {
-			h.lastError = failErr.Error()
-		} else {
-			h.lastError = "dump operation failed unexpectedly"
-		}
-		h.lastErrorKind = ""
-	} else {
+	h.lastErrorKind = ""
+	if succeeded {
 		h.lastError = ""
-		h.lastErrorKind = ""
+	} else if failErr != nil {
+		h.lastError = failErr.Error()
+	} else {
+		h.lastError = "dump operation failed unexpectedly"
 	}
 	h.mu.Unlock()
 	if succeeded {
@@ -323,13 +289,8 @@ func (h *dumpHandler) finishDownload(succeeded bool, failErr error) {
 	}
 }
 
-func (h *dumpHandler) reloadDump(path string) error {
-	return h.reloadDumpWith(path, false)
-}
-
-func (h *dumpHandler) reloadDumpLocked(path string) error {
-	return h.reloadDumpWith(path, true)
-}
+func (h *dumpHandler) reloadDump(path string) error       { return h.reloadDumpWith(path, false) }
+func (h *dumpHandler) reloadDumpLocked(path string) error { return h.reloadDumpWith(path, true) }
 
 func (h *dumpHandler) reloadDumpWith(path string, lockHeld bool) error {
 	cfg := h.rt.Deps().CoreDeps.GetConfig().Clone()
@@ -370,9 +331,7 @@ func (h *dumpHandler) search(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{errorResponseKey: "query parameter 'q' is required"})
 		return
 	}
-
-	cfg := h.rt.Deps().CoreDeps.GetConfig()
-	path := resolveDumpPath(cfg)
+	path := resolveDumpPath(h.rt.Deps().CoreDeps.GetConfig())
 
 	h.mu.Lock()
 	running := h.running
@@ -391,8 +350,7 @@ func (h *dumpHandler) search(c *gin.Context) {
 	}
 	defer func() { _ = store.Close() }()
 
-	ctx := c.Request.Context()
-	matches, err := store.MatchByDisplayID(ctx, query)
+	matches, err := store.MatchByDisplayID(c.Request.Context(), query)
 	if err != nil {
 		if !errors.Is(err, models.ErrDumpMiss) {
 			logging.Warnf("r18dev dump search: lookup failed for %s: %v", query, err)
@@ -401,23 +359,20 @@ func (h *dumpHandler) search(c *gin.Context) {
 		return
 	}
 
-	resp := searchResponse{Query: query, Matches: make([]dumpMatchView, 0, len(matches))}
 	first := matches[0]
-	resp.State = "mapped"
+	resp := searchResponse{
+		Query: query,
+		State: "mapped",
+		Matches: core.MapSlice(matches, func(m models.DumpMatch) dumpMatchView {
+			return dumpMatchView{ContentID: m.ContentID, DVDID: m.DVDID, ReleaseDate: m.ReleaseDate, ServiceCode: m.ServiceCode}
+		}),
+	}
 	if first.DVDID == "" {
 		resp.State = "no_dvd_id"
 	} else if strings.EqualFold(strings.TrimSpace(query), first.ContentID) {
 		resp.DVDID = &first.DVDID
 	} else {
 		resp.ContentID = &first.ContentID
-	}
-	for _, m := range matches {
-		resp.Matches = append(resp.Matches, dumpMatchView{
-			ContentID:   m.ContentID,
-			DVDID:       m.DVDID,
-			ReleaseDate: m.ReleaseDate,
-			ServiceCode: m.ServiceCode,
-		})
 	}
 	c.JSON(http.StatusOK, resp)
 }
@@ -439,9 +394,7 @@ func (h *dumpHandler) clearDump(c *gin.Context) {
 	h.dumpMu.Lock()
 	defer h.dumpMu.Unlock()
 
-	cfg := h.rt.Deps().CoreDeps.GetConfig()
-	path := resolveDumpPath(cfg)
-
+	path := resolveDumpPath(h.rt.Deps().CoreDeps.GetConfig())
 	if _, err := os.Stat(path); err != nil {
 		c.JSON(http.StatusNotFound, gin.H{errorResponseKey: "dump not present"})
 		return
@@ -475,18 +428,15 @@ func (h *dumpHandler) clearDump(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{errorResponseKey: fmt.Sprintf("failed to delete dump file: %v", removeErr)})
 		return
 	}
-
 	if reloadErr := h.reloadDumpLocked(path); reloadErr != nil {
 		logging.Warnf("r18dev dump cleared but hot-swap failed: %v", reloadErr)
 	}
 
 	h.mu.Lock()
-	h.lastError = ""
-	h.lastErrorKind = ""
+	h.lastError, h.lastErrorKind = "", ""
 	h.mu.Unlock()
-
 	logging.Infof("r18dev dump cleared: %s", path)
-	c.JSON(http.StatusOK, gin.H{"message": "dump cleared"})
+	core.WriteOKMessage(c, "dump cleared")
 }
 
 func (h *dumpHandler) broadcastProgress(phase string, bytes, total int64, errText string) {
@@ -503,16 +453,12 @@ func (h *dumpHandler) broadcastProgress(phase string, bytes, total int64, errTex
 		return
 	}
 	msg := &ws.ProgressMessage{
-		JobID:    dumpJobID,
-		Status:   ws.ProgressStatusPending,
-		Progress: progressPercent(bytes, total),
-		Message:  phase,
+		JobID: dumpJobID, Status: ws.ProgressStatusPending, Progress: progressPercent(bytes, total), Message: phase,
 	}
-	if phase == "done" {
-		msg.Status = ws.ProgressStatusSuccess
-		msg.Progress = 100
-	}
-	if phase == errorResponseKey {
+	switch phase {
+	case "done":
+		msg.Status, msg.Progress = ws.ProgressStatusSuccess, 100
+	case errorResponseKey:
 		msg.Status = ws.ProgressStatusError
 		if errText == "" {
 			errText = "dump operation failed"
@@ -526,11 +472,7 @@ func progressPercent(bytes, total int64) float64 {
 	if total <= 0 {
 		return -1
 	}
-	pct := float64(bytes) / float64(total) * 100
-	if pct > 100 {
-		return 100
-	}
-	return pct
+	return min(float64(bytes)/float64(total)*100, 100)
 }
 
 type eofDetectReader struct {
@@ -572,11 +514,10 @@ func (h *dumpHandler) runImportHeartbeat(streamConsumed, importDone <-chan struc
 }
 
 func resolveDumpPath(cfg *config.Config) string {
-	path := cfg.Metadata.R18DevDump.Path
-	if path == "" {
-		path = commandutil.DefaultR18DevDumpPath
+	if cfg.Metadata.R18DevDump.Path != "" {
+		return cfg.Metadata.R18DevDump.Path
 	}
-	return path
+	return commandutil.DefaultR18DevDumpPath
 }
 
 func fileSize(path string) (int64, error) {

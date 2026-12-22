@@ -160,17 +160,5 @@ func mapConfigErrorToHTTP(err error) (int, string) {
 	if errors.As(err, &valErr) {
 		return 400, err.Error()
 	}
-	var persistErr *persistError
-	if errors.As(err, &persistErr) {
-		return 500, err.Error()
-	}
-	var reloadErr *reloadError
-	if errors.As(err, &reloadErr) {
-		return 500, err.Error()
-	}
-	var rollbackErr *rollbackError
-	if errors.As(err, &rollbackErr) {
-		return 500, err.Error()
-	}
 	return 500, err.Error()
 }

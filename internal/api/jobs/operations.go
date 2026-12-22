@@ -5,9 +5,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/database"
 
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 // @Summary List operations for a batch job
@@ -21,48 +22,24 @@ import (
 // @Router /api/v1/jobs/{id}/operations [get]
 func listOperations(deps JobDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		jobID := c.Param("id")
-
-		job, err := deps.JobRepo.FindByID(c.Request.Context(), jobID)
-		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage, Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID}})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: retrieveJobErrorMessage})
+		job, jobID, ok := findJobForRequest(c, deps)
+		if !ok {
 			return
 		}
-
 		ops, err := deps.BatchFileOpRepo.FindByBatchJobID(c.Request.Context(), jobID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to retrieve operations"})
+		if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, "Failed to retrieve operations") {
 			return
 		}
-
-		items := make([]contracts.OperationItem, 0, len(ops))
-		for _, op := range ops {
-			item := contracts.OperationItem{
-				ID:             op.ID,
-				MovieID:        op.MovieID,
-				OriginalPath:   op.OriginalPath,
-				NewPath:        op.NewPath,
-				OperationType:  op.OperationType,
-				RevertStatus:   op.RevertStatus,
-				InPlaceRenamed: op.InPlaceRenamed,
-				CreatedAt:      op.CreatedAt.Format(time.RFC3339),
+		items := core.MapSlice(ops, func(op models.BatchFileOperation) contracts.OperationItem {
+			return contracts.OperationItem{
+				ID: op.ID, MovieID: op.MovieID, OriginalPath: op.OriginalPath, NewPath: op.NewPath,
+				OperationType: op.OperationType, RevertStatus: op.RevertStatus,
+				RevertedAt: contracts.FormatTimePtr(op.RevertedAt), InPlaceRenamed: op.InPlaceRenamed,
+				CreatedAt: op.CreatedAt.Format(time.RFC3339),
 			}
-			if op.RevertedAt != nil {
-				s := op.RevertedAt.Format(time.RFC3339)
-				item.RevertedAt = &s
-			}
-			items = append(items, item)
-		}
-
+		})
 		c.JSON(http.StatusOK, contracts.OperationListResponse{
-			JobID:      jobID,
-			JobStatus:  job.Status,
-			Operations: items,
-			Total:      int64(len(items)),
+			JobID: jobID, JobStatus: job.Status, Operations: items, Total: int64(len(items)),
 		})
 	}
 }

@@ -45,40 +45,28 @@ func resolveJobTempDir(job worker.BatchJobInterface, snap *core.RuntimeSnapshot)
 // @Router /api/v1/batch/{id}/results/{resultId}/poster-crop [post]
 func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		deps := rt.Deps()
-		jobID := c.Param("id")
-		resultID := c.Param("resultId")
-
-		var req contracts.PosterCropRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		jobID, resultID := c.Param("id"), c.Param("resultId")
+		req, ok := core.BindJSON[contracts.PosterCropRequest](c)
+		if !ok {
 			return
 		}
-
-		job, release, admitted := admitOrWriteError(c, deps.GetJobStore().AcquireEditAccess)
+		job, release, admitted := admitOrWriteError(c, rt.Deps().GetJobStore().AcquireEditAccess)
 		if !admitted {
 			return
 		}
 		defer release()
 
-		result, _, found := lookupResultByResultID(job, resultID)
-
-		if !found {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: fmt.Sprintf("Result %s not found in job", resultID)})
+		result, _, ok := lookupResultOrNotFound(c, job, resultID)
+		if !ok {
 			return
 		}
-
 		movieID := result.FileMatchInfo.MovieID
 
 		snap, snapErr := snapshotForJob(c.Request.Context(), rt, job)
-		if snapErr != nil {
-			core.RespondInternalError(c, snapErr)
+		if core.WriteInternalErrorIf(c, snapErr) {
 			return
 		}
-		maxPosterHeight := snap.APIConfig().BatchConfig().MaxPosterHeight
-		if req.MaxPosterHeight != nil {
-			maxPosterHeight = *req.MaxPosterHeight
-		}
+		maxPosterHeight := overrideOr(snap.APIConfig().BatchConfig().MaxPosterHeight, req.MaxPosterHeight)
 
 		var bounds *models.CropBounds
 		var croppedURL string
@@ -181,8 +169,7 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 			echoFam = familyRevisions(job, resultID)
 			return nil
 		})
-		if cropErr != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: cropErr.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, cropErr) {
 			return
 		}
 		if opErr != nil {
@@ -191,7 +178,7 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 		if promoteErr != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("poster crop committed but canonical byte promotion failed after retries: %v — the stored image reconciles on next startup and further crop attempts are fenced until then", promoteErr)})
+			core.WriteError(c, http.StatusInternalServerError, fmt.Sprintf("poster crop committed but canonical byte promotion failed after retries: %v — the stored image reconciles on next startup and further crop attempts are fenced until then", promoteErr))
 			return
 		}
 
@@ -222,40 +209,29 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 // @Router /api/v1/batch/{id}/results/{resultId}/poster-from-url [post]
 func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		deps := rt.Deps()
-		jobID := c.Param("id")
-		resultID := c.Param("resultId")
-
-		var req contracts.PosterFromURLRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		jobID, resultID := c.Param("id"), c.Param("resultId")
+		req, ok := core.BindJSON[contracts.PosterFromURLRequest](c)
+		if !ok {
 			return
 		}
-
-		job, release, admitted := admitOrWriteError(c, deps.GetJobStore().AcquireEditAccess)
+		job, release, admitted := admitOrWriteError(c, rt.Deps().GetJobStore().AcquireEditAccess)
 		if !admitted {
 			return
 		}
 		defer release()
 
-		result, _, found := lookupResultByResultID(job, resultID)
-
-		if !found {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: fmt.Sprintf("Result %s not found in job", resultID)})
+		result, _, ok := lookupResultOrNotFound(c, job, resultID)
+		if !ok {
 			return
 		}
-
 		movieID := result.FileMatchInfo.MovieID
 
 		posterID, err := resolvePosterID(job, movieID)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, err) {
 			return
 		}
-
 		snap, snapErr := snapshotForJob(c.Request.Context(), rt, job)
-		if snapErr != nil {
-			core.RespondInternalError(c, snapErr)
+		if core.WriteInternalErrorIf(c, snapErr) {
 			return
 		}
 		batchCfg := snap.APIConfig().BatchConfig()
@@ -323,13 +299,7 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 			poster.CleanupStagedPair(rt.Deps().GetFs(), tmpDir, jobID, stageID)
 		}
 		if dlErr != nil {
-			if strings.Contains(dlErr.Error(), "SSRF") || strings.Contains(dlErr.Error(), "invalid URL") {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: dlErr.Error()})
-			} else if strings.Contains(dlErr.Error(), "download") || strings.Contains(dlErr.Error(), "status") {
-				c.JSON(http.StatusBadGateway, contracts.ErrorResponse{Error: dlErr.Error()})
-			} else {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: dlErr.Error()})
-			}
+			writeEditOpError(c, dlErr)
 			return
 		}
 		if opErr != nil {
@@ -337,14 +307,9 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 			writeEditOpError(c, opErr)
 			return
 		}
-
 		c.JSON(http.StatusOK, contracts.PosterFromURLResponse{
-			CroppedPosterURL:  croppedURL,
-			PosterURL:         req.URL,
-			Revision:          echoRev,
-			Revisions:         echoFam,
-			PosterRevision:    posterRevision,
-			PosterFingerprint: posterFingerprint,
+			CroppedPosterURL: croppedURL, PosterURL: req.URL, Revision: echoRev, Revisions: echoFam,
+			PosterRevision: posterRevision, PosterFingerprint: posterFingerprint,
 		})
 	}
 }

@@ -113,7 +113,7 @@ func cloneReviewOverrides(value *contracts.ReviewApplyOverrides) *contracts.Revi
 	return &clone
 }
 
-func mergeStringOverride(field string, target **string, present bool, value string) error {
+func mergeOverride[T comparable](field string, target **T, present bool, value T) error {
 	if !present {
 		return nil
 	}
@@ -125,15 +125,12 @@ func mergeStringOverride(field string, target **string, present bool, value stri
 	return nil
 }
 
-func mergeBoolOverride(field string, target **bool, present bool, value bool) error {
-	if !present {
-		return nil
+func firstNonNilErr(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
 	}
-	if *target != nil && **target != value {
-		return fmt.Errorf("%s conflicts with overrides.%s", field, field)
-	}
-	copyValue := value
-	*target = &copyValue
 	return nil
 }
 
@@ -156,21 +153,18 @@ func validateVideoCollisionOverrides(overrides *contracts.ReviewApplyOverrides) 
 
 func reviewOverridesForUpdate(req contracts.UpdateRequest) (*contracts.ReviewApplyOverrides, error) {
 	result := cloneReviewOverrides(req.Overrides)
-	checks := []error{
+	if err := firstNonNilErr(
 		validateVideoCollisionOverrides(result),
-		mergeBoolOverride("force_overwrite", &result.ForceOverwrite, req.Has("force_overwrite"), req.ForceOverwrite),
-		mergeBoolOverride("overwrite_existing_media", &result.OverwriteExistingMedia, req.Has("overwrite_existing_media"), req.OverwriteExistingMedia),
-		mergeBoolOverride("preserve_nfo", &result.PreserveNFO, req.Has("preserve_nfo"), req.PreserveNFO),
-		mergeStringOverride("preset", &result.Preset, req.Has("preset"), req.Preset),
-		mergeStringOverride("scalar_strategy", &result.ScalarStrategy, req.Has("scalar_strategy"), req.ScalarStrategy),
-		mergeStringOverride("array_strategy", &result.ArrayStrategy, req.Has("array_strategy"), req.ArrayStrategy),
-		mergeBoolOverride("skip_nfo", &result.SkipNFO, req.Has("skip_nfo"), req.SkipNFO),
-		mergeBoolOverride("skip_download", &result.SkipDownload, req.Has("skip_download"), req.SkipDownload),
-	}
-	for _, err := range checks {
-		if err != nil {
-			return nil, err
-		}
+		mergeOverride("force_overwrite", &result.ForceOverwrite, req.Has("force_overwrite"), req.ForceOverwrite),
+		mergeOverride("overwrite_existing_media", &result.OverwriteExistingMedia, req.Has("overwrite_existing_media"), req.OverwriteExistingMedia),
+		mergeOverride("preserve_nfo", &result.PreserveNFO, req.Has("preserve_nfo"), req.PreserveNFO),
+		mergeOverride("preset", &result.Preset, req.Has("preset"), req.Preset),
+		mergeOverride("scalar_strategy", &result.ScalarStrategy, req.Has("scalar_strategy"), req.ScalarStrategy),
+		mergeOverride("array_strategy", &result.ArrayStrategy, req.Has("array_strategy"), req.ArrayStrategy),
+		mergeOverride("skip_nfo", &result.SkipNFO, req.Has("skip_nfo"), req.SkipNFO),
+		mergeOverride("skip_download", &result.SkipDownload, req.Has("skip_download"), req.SkipDownload),
+	); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
@@ -185,17 +179,14 @@ func reviewOverridesForPreview(req contracts.OrganizePreviewRequest) (*contracts
 
 func reviewOutputOverrides(overrides *contracts.ReviewApplyOverrides, has func(string) bool, mode, destination string, skipNFO, skipDownload bool) (*contracts.ReviewApplyOverrides, error) {
 	result := cloneReviewOverrides(overrides)
-	checks := []error{
+	if err := firstNonNilErr(
 		validateVideoCollisionOverrides(result),
-		mergeStringOverride("operation_mode", &result.OperationMode, has("operation_mode"), mode),
-		mergeStringOverride("destination", &result.Destination, has("destination"), destination),
-		mergeBoolOverride("skip_nfo", &result.SkipNFO, has("skip_nfo"), skipNFO),
-		mergeBoolOverride("skip_download", &result.SkipDownload, has("skip_download"), skipDownload),
-	}
-	for _, err := range checks {
-		if err != nil {
-			return nil, err
-		}
+		mergeOverride("operation_mode", &result.OperationMode, has("operation_mode"), mode),
+		mergeOverride("destination", &result.Destination, has("destination"), destination),
+		mergeOverride("skip_nfo", &result.SkipNFO, has("skip_nfo"), skipNFO),
+		mergeOverride("skip_download", &result.SkipDownload, has("skip_download"), skipDownload),
+	); err != nil {
+		return nil, err
 	}
 	return result, nil
 }

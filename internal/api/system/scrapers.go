@@ -1,7 +1,6 @@
 package system
 
 import (
-	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -22,40 +21,30 @@ import (
 // @Router /api/v1/scrapers [get]
 func getAvailableScrapers(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		profileID := strings.TrimSpace(c.Query("profile_id"))
-		snap, err := rt.SnapshotForProfile(c.Request.Context(), profileID)
-		if err != nil {
-			if errors.Is(err, core.ErrProfileNotFound) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "profile not found"})
-				return
-			}
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		snap, ok := core.SnapshotProfileOrError(c, rt, strings.TrimSpace(c.Query("profile_id")))
+		if !ok {
 			return
 		}
 
-		scrapers := []contracts.ScraperInfo{}
 		apiCfg := snap.APIConfig()
-		batchCfg := apiCfg.BatchConfig()
 		profileChoices := proxyProfileChoices(apiCfg)
-		downloadProfileChoices := downloadProxyProfileChoices(apiCfg)
+		downloadProfileChoices := proxyProfileChoicesFrom(apiCfg.DownloadProxyConfig)
 
 		registry := snap.Registry()
-		registered := registry.GetAllInstances()
-		scraperByName := make(map[string]models.Scraper, len(registered))
-		for _, scraper := range registered {
-			if scraper != nil {
-				scraperByName[scraper.Name()] = scraper
+		scraperByName := make(map[string]models.Scraper)
+		for _, s := range registry.GetAllInstances() {
+			if s != nil {
+				scraperByName[s.Name()] = s
 			}
 		}
 
 		orderedNames := make([]string, 0, len(scraperByName))
 		seen := make(map[string]bool, len(scraperByName))
-		for _, name := range batchCfg.ScraperPriority {
-			if _, ok := scraperByName[name]; !ok || seen[name] {
-				continue
+		for _, name := range apiCfg.BatchConfig().ScraperPriority {
+			if _, exists := scraperByName[name]; exists && !seen[name] {
+				orderedNames = append(orderedNames, name)
+				seen[name] = true
 			}
-			orderedNames = append(orderedNames, name)
-			seen[name] = true
 		}
 		remainingNames := make([]string, 0, len(scraperByName))
 		for name := range scraperByName {
@@ -66,39 +55,20 @@ func getAvailableScrapers(rt *core.APIRuntime) gin.HandlerFunc {
 		sort.Strings(remainingNames)
 		orderedNames = append(orderedNames, remainingNames...)
 
-		for _, name := range orderedNames {
-			scraper := scraperByName[name]
+		scrapers := core.MapSlice(orderedNames, func(name string) contracts.ScraperInfo {
 			displayName, options := scraperDisplayTitleAndOptionsFromLister(registry, name, profileChoices, downloadProfileChoices)
-
-			scrapers = append(scrapers, contracts.ScraperInfo{
-				Name:         name,
-				DisplayTitle: displayName,
-				Enabled:      scraper.IsEnabled(),
-				Options:      options,
-			})
-		}
-
-		c.JSON(http.StatusOK, contracts.AvailableScrapersResponse{
-			Scrapers: scrapers,
+			return contracts.ScraperInfo{
+				Name: name, DisplayTitle: displayName, Enabled: scraperByName[name].IsEnabled(), Options: options,
+			}
 		})
+		c.JSON(http.StatusOK, contracts.AvailableScrapersResponse{Scrapers: scrapers})
 	}
 }
 
 func proxyOptions(keyPrefix, enabledLabel, enabledDesc, profileLabel, profileDesc string, profileChoices []contracts.ScraperChoice) []contracts.ScraperOption {
 	return []contracts.ScraperOption{
-		{
-			Key:         keyPrefix + ".enabled",
-			Label:       enabledLabel,
-			Description: enabledDesc,
-			Type:        "boolean",
-		},
-		{
-			Key:         keyPrefix + ".profile",
-			Label:       profileLabel,
-			Description: profileDesc,
-			Type:        "select",
-			Choices:     profileChoices,
-		},
+		{Key: keyPrefix + ".enabled", Label: enabledLabel, Description: enabledDesc, Type: "boolean"},
+		{Key: keyPrefix + ".profile", Label: profileLabel, Description: profileDesc, Type: "select", Choices: profileChoices},
 	}
 }
 
@@ -115,12 +85,7 @@ func scraperProxyOptions(profileChoices []contracts.ScraperChoice) []contracts.S
 
 func scraperUserAgentOptions() []contracts.ScraperOption {
 	return []contracts.ScraperOption{
-		{
-			Key:         "user_agent",
-			Label:       "User-Agent",
-			Description: "Custom User-Agent (uses default browser UA if empty)",
-			Type:        "string",
-		},
+		{Key: "user_agent", Label: "User-Agent", Description: "Custom User-Agent (uses default browser UA if empty)", Type: "string"},
 	}
 }
 
@@ -139,30 +104,18 @@ func proxyProfileChoices(apiCfg core.APIConfig) []contracts.ScraperChoice {
 	return proxyProfileChoicesFrom(apiCfg.ProxyConfig)
 }
 
-func downloadProxyProfileChoices(apiCfg core.APIConfig) []contracts.ScraperChoice {
-	return proxyProfileChoicesFrom(apiCfg.DownloadProxyConfig)
-}
-
 func proxyProfileChoicesFrom(sysCfg models.ProxyConfig) []contracts.ScraperChoice {
-	choices := []contracts.ScraperChoice{
-		{Value: "", Label: "Inherit Default"},
-	}
+	choices := []contracts.ScraperChoice{{Value: "", Label: "Inherit Default"}}
 	if len(sysCfg.Profiles) == 0 {
 		return choices
 	}
-
 	names := make([]string, 0, len(sysCfg.Profiles))
 	for name := range sysCfg.Profiles {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-
 	for _, name := range names {
-		choices = append(choices, contracts.ScraperChoice{
-			Value: name,
-			Label: name,
-		})
+		choices = append(choices, contracts.ScraperChoice{Value: name, Label: name})
 	}
-
 	return choices
 }

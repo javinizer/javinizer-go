@@ -31,19 +31,21 @@ type BatchScrapeRequest struct {
 
 // UnmarshalJSON .
 func (r *BatchScrapeRequest) UnmarshalJSON(data []byte) error {
-	type alias BatchScrapeRequest
-	var decoded alias
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	raw := presentJSONFields(data)
-	*r = BatchScrapeRequest(decoded)
-	r.present = raw
-	return nil
+	return unmarshalWithPresence(data, (*batchScrapeRequestAlias)(r), &r.present)
 }
+
+type batchScrapeRequestAlias BatchScrapeRequest
 
 // Has .
 func (r BatchScrapeRequest) Has(field string) bool { return r.present[field] }
+
+func unmarshalWithPresence[T any](data []byte, dst *T, present *map[string]bool) error {
+	if err := json.Unmarshal(data, dst); err != nil {
+		return err
+	}
+	*present = presentJSONFields(data)
+	return nil
+}
 
 func presentJSONFields(data []byte) map[string]bool {
 	var raw map[string]json.RawMessage
@@ -335,16 +337,11 @@ type UpdateRequest struct {
 	present                map[string]bool       `json:"-"`
 }
 
+type updateRequestAlias UpdateRequest
+
 // UnmarshalJSON .
 func (r *UpdateRequest) UnmarshalJSON(data []byte) error {
-	type alias UpdateRequest
-	var decoded alias
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	*r = UpdateRequest(decoded)
-	r.present = presentJSONFields(data)
-	return nil
+	return unmarshalWithPresence(data, (*updateRequestAlias)(r), &r.present)
 }
 
 // Has .
@@ -367,16 +364,11 @@ type OrganizeRequest struct {
 	present        map[string]bool       `json:"-"`
 }
 
+type organizeRequestAlias OrganizeRequest
+
 // UnmarshalJSON .
 func (r *OrganizeRequest) UnmarshalJSON(data []byte) error {
-	type alias OrganizeRequest
-	var decoded alias
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	*r = OrganizeRequest(decoded)
-	r.present = presentJSONFields(data)
-	return nil
+	return unmarshalWithPresence(data, (*organizeRequestAlias)(r), &r.present)
 }
 
 // Has .
@@ -395,16 +387,11 @@ type OrganizePreviewRequest struct {
 	present       map[string]bool       `json:"-"`
 }
 
+type organizePreviewRequestAlias OrganizePreviewRequest
+
 // UnmarshalJSON .
 func (r *OrganizePreviewRequest) UnmarshalJSON(data []byte) error {
-	type alias OrganizePreviewRequest
-	var decoded alias
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	*r = OrganizePreviewRequest(decoded)
-	r.present = presentJSONFields(data)
-	return nil
+	return unmarshalWithPresence(data, (*organizePreviewRequestAlias)(r), &r.present)
 }
 
 // Has .

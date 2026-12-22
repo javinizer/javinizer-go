@@ -3,6 +3,7 @@ package system
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -63,32 +64,26 @@ func updateConfig(rt *core.APIRuntime) gin.HandlerFunc {
 		if err := c.ShouldBindJSON(&req); err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				c.JSON(http.StatusRequestEntityTooLarge, contracts.ErrorResponse{Error: "Configuration request is too large", Code: configInvalidCode})
+				core.WriteCodedError(c, http.StatusRequestEntityTooLarge, configInvalidCode, "Configuration request is too large")
 				return
 			}
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid configuration format", Code: configInvalidCode})
+			core.WriteCodedError(c, http.StatusBadRequest, configInvalidCode, "Invalid configuration format")
 			return
 		}
 
 		rt.EnsureRuntime().WithConfigUpdateLock(func() {
-			oldCfg := deps.CoreDeps.GetConfig()
-			err := svc.ValidateAndApply(oldCfg, &req.Config, req.ProxyVerificationTokens)
-			if err != nil {
+			if err := svc.ValidateAndApply(deps.CoreDeps.GetConfig(), &req.Config, req.ProxyVerificationTokens); err != nil {
 				status, msg := mapConfigErrorToHTTP(err)
 				c.JSON(status, configErrorResponse(status, msg))
 				return
 			}
-
-			c.JSON(http.StatusOK, gin.H{
-				"message": "Configuration saved and reloaded successfully",
-			})
+			core.WriteOKMessage(c, "Configuration saved and reloaded successfully")
 		})
 	}
 }
 
 func reloadComponents(rt *core.APIRuntime, deps *core.APIDeps, newCfg *config.Config) error {
 	logging.Info("Reloading components with new configuration...")
-
 	if rt == nil {
 		logging.Warn("No existing APIRuntime found, creating a new one")
 		rt = core.NewAPIRuntime(deps)
@@ -96,25 +91,18 @@ func reloadComponents(rt *core.APIRuntime, deps *core.APIDeps, newCfg *config.Co
 	if err := rt.ReloadConfig(newCfg); err != nil {
 		return err
 	}
-
 	logging.Info("✓ All components reloaded successfully")
-
 	logging.Debug("Reinitializing logging configuration...")
 	loggingCfg := &logging.Config{
-		Level:      newCfg.Logging.Level,
-		Format:     newCfg.Logging.Format,
-		Output:     newCfg.Logging.Output,
-		MaxSizeMB:  newCfg.Logging.MaxSizeMB,
-		MaxBackups: newCfg.Logging.MaxBackups,
-		MaxAgeDays: newCfg.Logging.MaxAgeDays,
-		Compress:   newCfg.Logging.Compress,
+		Level: newCfg.Logging.Level, Format: newCfg.Logging.Format, Output: newCfg.Logging.Output,
+		MaxSizeMB: newCfg.Logging.MaxSizeMB, MaxBackups: newCfg.Logging.MaxBackups,
+		MaxAgeDays: newCfg.Logging.MaxAgeDays, Compress: newCfg.Logging.Compress,
 	}
 	if err := logging.InitLogger(loggingCfg); err != nil {
 		logging.Warnf("Failed to reload logging configuration, keeping current logger: %v", err)
 	} else {
 		logging.Info("Logging configuration reloaded successfully")
 	}
-
 	return nil
 }
 
@@ -126,42 +114,35 @@ func configErrorResponse(status int, msg string) contracts.ErrorResponse {
 	return resp
 }
 
+func normalizeProxyDefaultProfile(proxy *models.ProxyConfig) {
+	if proxy.DefaultProfile == "" && proxy.Profile != "" {
+		proxy.DefaultProfile = proxy.Profile
+		proxy.Profile = ""
+	}
+}
+
 func validateProxySaveConfig(deps *core.APIDeps, newCfg *config.Config, tokens map[string]string) error {
 	if deps.TokenStore == nil {
 		return nil
 	}
-
 	oldCfg := deps.CoreDeps.GetConfig()
-
-	normalizedProxy := newCfg.Scrapers.Proxy
-	oldProxy := oldCfg.Scrapers.Proxy
-	normalizeDefaultProfile := func(proxy *models.ProxyConfig) {
-		if proxy.DefaultProfile == "" && proxy.Profile != "" {
-			proxy.DefaultProfile = proxy.Profile
-			proxy.Profile = ""
-		}
-	}
-	normalizeDefaultProfile(&normalizedProxy)
-	normalizeDefaultProfile(&oldProxy)
+	normalizedProxy, oldProxy := newCfg.Scrapers.Proxy, oldCfg.Scrapers.Proxy
+	normalizeProxyDefaultProfile(&normalizedProxy)
+	normalizeProxyDefaultProfile(&oldProxy)
 
 	globalChanged := oldProxy.Enabled != normalizedProxy.Enabled ||
 		oldProxy.DefaultProfile != normalizedProxy.DefaultProfile ||
 		!proxyProfilesEqual(oldProxy.Profiles, normalizedProxy.Profiles)
-
 	if globalChanged && normalizedProxy.Enabled {
 		if err := verifyChangedProxySettings(deps.TokenStore, tokens, "global", "proxy", normalizedProxy); err != nil {
 			return err
 		}
 	}
 
-	flareSolverrChanged := oldCfg.Scrapers.FlareSolverr.Enabled != newCfg.Scrapers.FlareSolverr.Enabled ||
-		oldCfg.Scrapers.FlareSolverr.URL != newCfg.Scrapers.FlareSolverr.URL ||
-		oldCfg.Scrapers.FlareSolverr.Timeout != newCfg.Scrapers.FlareSolverr.Timeout
-
-	if flareSolverrChanged && newCfg.Scrapers.FlareSolverr.Enabled {
-		return verifyChangedProxySettings(deps.TokenStore, tokens, "flaresolverr", "flaresolverr", newCfg.Scrapers.FlareSolverr)
+	oldFS, newFS := oldCfg.Scrapers.FlareSolverr, newCfg.Scrapers.FlareSolverr
+	if newFS.Enabled && (oldFS.Enabled != newFS.Enabled || oldFS.URL != newFS.URL || oldFS.Timeout != newFS.Timeout) {
+		return verifyChangedProxySettings(deps.TokenStore, tokens, "flaresolverr", "flaresolverr", newFS)
 	}
-
 	return nil
 }
 
@@ -181,41 +162,25 @@ func verifyChangedProxySettings(store core.TokenStoreInterface, tokens map[strin
 }
 
 func proxyProfilesEqual(a, b map[string]models.ProxyProfile) bool {
-	if len(a) != len(b) {
-		return false
+	return maps.Equal(a, b)
+}
+
+func restoreIfRedacted(dst *string, oldVal string) {
+	if *dst == models.RedactedValue {
+		*dst = oldVal
 	}
-	for k, v := range a {
-		if other, ok := b[k]; !ok || other != v {
-			return false
-		}
-	}
-	return true
 }
 
 func preserveRedactedSecrets(old, new *config.Config) {
 	if old == nil || new == nil {
 		return
 	}
-
-	if new.Database.DSN == models.RedactedValue {
-		new.Database.DSN = old.Database.DSN
-	}
-
-	if new.Metadata.Translation.OpenAI.APIKey == models.RedactedValue {
-		new.Metadata.Translation.OpenAI.APIKey = old.Metadata.Translation.OpenAI.APIKey
-	}
-	if new.Metadata.Translation.DeepL.APIKey == models.RedactedValue {
-		new.Metadata.Translation.DeepL.APIKey = old.Metadata.Translation.DeepL.APIKey
-	}
-	if new.Metadata.Translation.Google.APIKey == models.RedactedValue {
-		new.Metadata.Translation.Google.APIKey = old.Metadata.Translation.Google.APIKey
-	}
-	if new.Metadata.Translation.OpenAICompatible.APIKey == models.RedactedValue {
-		new.Metadata.Translation.OpenAICompatible.APIKey = old.Metadata.Translation.OpenAICompatible.APIKey
-	}
-	if new.Metadata.Translation.Anthropic.APIKey == models.RedactedValue {
-		new.Metadata.Translation.Anthropic.APIKey = old.Metadata.Translation.Anthropic.APIKey
-	}
+	restoreIfRedacted(&new.Database.DSN, old.Database.DSN)
+	restoreIfRedacted(&new.Metadata.Translation.OpenAI.APIKey, old.Metadata.Translation.OpenAI.APIKey)
+	restoreIfRedacted(&new.Metadata.Translation.DeepL.APIKey, old.Metadata.Translation.DeepL.APIKey)
+	restoreIfRedacted(&new.Metadata.Translation.Google.APIKey, old.Metadata.Translation.Google.APIKey)
+	restoreIfRedacted(&new.Metadata.Translation.OpenAICompatible.APIKey, old.Metadata.Translation.OpenAICompatible.APIKey)
+	restoreIfRedacted(&new.Metadata.Translation.Anthropic.APIKey, old.Metadata.Translation.Anthropic.APIKey)
 
 	preserveRedactedProxyProfiles(old.Scrapers.Proxy.Profiles, new.Scrapers.Proxy.Profiles)
 	preserveRedactedProxyProfiles(old.Output.Download.DownloadProxy.Profiles, new.Output.Download.DownloadProxy.Profiles)
@@ -234,15 +199,11 @@ func preserveRedactedSecrets(old, new *config.Config) {
 		if oldSettings.DownloadProxy != nil && newSettings.DownloadProxy != nil {
 			preserveRedactedProxyProfiles(oldSettings.DownloadProxy.Profiles, newSettings.DownloadProxy.Profiles)
 		}
-		if newSettings.APIKey == models.RedactedValue {
-			newSettings.APIKey = oldSettings.APIKey
-		}
-		if len(oldSettings.Cookies) > 0 && len(newSettings.Cookies) > 0 {
-			for cookieName, cookieVal := range newSettings.Cookies {
-				if cookieVal == models.RedactedValue {
-					if oldVal, exists := oldSettings.Cookies[cookieName]; exists {
-						newSettings.Cookies[cookieName] = oldVal
-					}
+		restoreIfRedacted(&newSettings.APIKey, oldSettings.APIKey)
+		for cookieName, cookieVal := range newSettings.Cookies {
+			if cookieVal == models.RedactedValue {
+				if oldVal, exists := oldSettings.Cookies[cookieName]; exists {
+					newSettings.Cookies[cookieName] = oldVal
 				}
 			}
 		}
@@ -258,12 +219,8 @@ func preserveRedactedProxyProfiles(old, new map[string]models.ProxyProfile) {
 		if !ok {
 			continue
 		}
-		if newProfile.Username == models.RedactedValue {
-			newProfile.Username = oldProfile.Username
-		}
-		if newProfile.Password == models.RedactedValue {
-			newProfile.Password = oldProfile.Password
-		}
+		restoreIfRedacted(&newProfile.Username, oldProfile.Username)
+		restoreIfRedacted(&newProfile.Password, oldProfile.Password)
 		if isRedactedProxyURLMatch(oldProfile, newProfile) {
 			newProfile.URL = oldProfile.URL
 		}
@@ -282,6 +239,5 @@ func isRedactedProxyURLMatch(oldProfile, newProfile models.ProxyProfile) bool {
 	if !strings.Contains(newProfile.URL, models.RedactedValue) {
 		return false
 	}
-	escaped := strings.ReplaceAll(newProfile.URL, models.RedactedValue, url.PathEscape(models.RedactedValue))
-	return escaped == oldRedactedURL
+	return strings.ReplaceAll(newProfile.URL, models.RedactedValue, url.PathEscape(models.RedactedValue)) == oldRedactedURL
 }

@@ -84,11 +84,7 @@ func registerCORSMiddleware(router *gin.Engine, rt *core.APIRuntime) {
 		origin := c.Request.Header.Get("Origin")
 		allowedOrigins := rt.GetAPIConfig().AllowedOrigins
 
-		if origin != "" && isSameOrigin(origin, c.Request) {
-			c.Writer.Header().Set("Access-Control-Allow-Origin", origin)
-			c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
-			c.Writer.Header().Add("Vary", "Origin")
-		} else if len(allowedOrigins) > 0 && isOriginAllowed(origin, allowedOrigins) {
+		if (origin != "" && isSameOrigin(origin, c.Request)) || (len(allowedOrigins) > 0 && isOriginAllowed(origin, allowedOrigins)) {
 			c.Writer.Header().Set("Access-Control-Allow-Origin", origin)
 			c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
 			c.Writer.Header().Add("Vary", "Origin")
@@ -189,16 +185,11 @@ func registerStaticWebRoutes(router *gin.Engine, assets webUIAssets) {
 		logging.Warnf("Web UI _app assets unavailable: %v", err)
 	}
 
-	if _, err := fs.Stat(assets.distFS, "favicon.ico"); err == nil {
-		router.GET("/favicon.ico", func(c *gin.Context) { c.FileFromFS("favicon.ico", assets.staticFS) })
-	}
-
-	if _, err := fs.Stat(assets.distFS, "javinizer.png"); err == nil {
-		router.GET("/javinizer.png", func(c *gin.Context) { c.FileFromFS("javinizer.png", assets.staticFS) })
-	}
-
-	if _, err := fs.Stat(assets.distFS, "robots.txt"); err == nil {
-		router.GET("/robots.txt", func(c *gin.Context) { c.FileFromFS("robots.txt", assets.staticFS) })
+	for _, name := range []string{"favicon.ico", "javinizer.png", "robots.txt"} {
+		if _, err := fs.Stat(assets.distFS, name); err == nil {
+			fileName := name
+			router.GET("/"+fileName, func(c *gin.Context) { c.FileFromFS(fileName, assets.staticFS) })
+		}
 	}
 }
 

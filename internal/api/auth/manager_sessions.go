@@ -157,15 +157,7 @@ func (m *AuthManager) AuthenticateSession(sessionID string) (string, error) {
 	}
 
 	now := m.nowFn()
-	if now.After(session.ExpiresAt) {
-		delete(m.sessions, sessionID)
-		if session.Persistent {
-			_ = m.writePersistentSessionsLocked()
-		}
-		return "", ErrInvalidSession
-	}
-
-	if session.Username != m.credentials.Username {
+	if now.After(session.ExpiresAt) || session.Username != m.credentials.Username {
 		delete(m.sessions, sessionID)
 		if session.Persistent {
 			_ = m.writePersistentSessionsLocked()

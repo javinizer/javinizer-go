@@ -5,9 +5,10 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/models"
 
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
 )
 
@@ -24,34 +25,25 @@ import (
 func listJobs(deps JobDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		statusFilter := c.Query("status")
-		phaseFilter := c.Query("phase")
 		limit := 0
-		if raw := c.Query("limit"); raw != "" {
-			if parsed, parseErr := strconv.Atoi(raw); parseErr == nil && parsed > 0 {
-				limit = parsed
-			}
+		if parsed, err := strconv.Atoi(c.Query("limit")); err == nil && parsed > 0 {
+			limit = parsed
 		}
 
-		results, err := deps.ListJobsWithStatsByStatusAndPhase(c.Request.Context(), statusFilter, phaseFilter, limit)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to retrieve jobs"})
+		results, err := deps.ListJobsWithStatsByStatusAndPhase(c.Request.Context(), statusFilter, c.Query("phase"), limit)
+		if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, "Failed to retrieve jobs") {
 			return
 		}
 
-		items := make([]contracts.JobListItem, 0)
-
-		visitMatchingJobStatus(results, models.JobStatus(statusFilter), func(result *JobWithStats) models.JobStatus {
-			return result.Job.Status
-		}, func(result *JobWithStats) {
-			item := jobWithStatsToListItem(result)
-
-			if result.Job.Status == models.JobStatusRunning {
-				job := result.Job
+		matched := filterMatchingStatus(results, statusFilter, func(r *JobWithStats) models.JobStatus { return r.Job.Status })
+		items := core.MapSlice(matched, func(r JobWithStats) contracts.JobListItem {
+			item := jobWithStatsToListItem(&r)
+			if r.Job.Status == models.JobStatusRunning {
+				job := r.Job
 				snapshot, _ := jobpersist.Decode(&job)
 				item.CurrentPhase = snapshot.CurrentPhase
 			}
-
-			items = append(items, item)
+			return item
 		})
 
 		c.JSON(http.StatusOK, contracts.JobListResponse{Jobs: items})

@@ -14,7 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/api/contracts"
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -93,7 +93,7 @@ func savedNameOverride(cfg *config.Config, sourceID string) *scraperconfig.Actre
 }
 
 func nameOverrideError(c *gin.Context, status int, code, message string) {
-	c.JSON(status, contracts.ErrorResponse{Error: message, Code: code})
+	core.WriteCodedError(c, status, code, message)
 }
 
 func validNameOverrideSourceID(c *gin.Context) bool {

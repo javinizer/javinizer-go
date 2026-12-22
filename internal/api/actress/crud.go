@@ -1,21 +1,19 @@
 package actress
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
-	"encoding/json"
-
 	"github.com/gin-gonic/gin"
+
+	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
 type actressRequest struct {
@@ -33,6 +31,12 @@ type actressesResponse struct {
 	Total     int64            `json:"total"`
 	Limit     int              `json:"limit"`
 	Offset    int              `json:"offset"`
+}
+
+var validActressSortColumns = map[string]bool{
+	"id": true, "dmm_id": true, "japanese_name": true,
+	"first_name": true, "last_name": true,
+	"created_at": true, "updated_at": true, "name": true,
 }
 
 func normalizeActressRequest(req *actressRequest) {
@@ -56,20 +60,13 @@ func validateActressRequest(req *actressRequest) error {
 func parseSort(c *gin.Context) (string, string, error) {
 	sortBy := strings.TrimSpace(strings.ToLower(c.Query("sort_by")))
 	sortOrder := strings.TrimSpace(strings.ToLower(c.Query("sort_order")))
-
 	if sortBy == "" {
 		sortBy = "name"
 	}
 	if sortOrder == "" {
 		sortOrder = "asc"
 	}
-
-	validSortColumns := map[string]bool{
-		"id": true, "dmm_id": true, "japanese_name": true,
-		"first_name": true, "last_name": true,
-		"created_at": true, "updated_at": true, "name": true,
-	}
-	if !validSortColumns[sortBy] {
+	if !validActressSortColumns[sortBy] {
 		return "", "", fmt.Errorf("invalid sort_by value: %q", sortBy)
 	}
 	if sortOrder != "asc" && sortOrder != "desc" {
@@ -79,12 +76,41 @@ func parseSort(c *gin.Context) (string, string, error) {
 }
 
 func parseActressID(c *gin.Context) (uint, bool) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil || id == 0 {
-		c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "invalid actress id"})
-		return 0, false
+	return core.ParsePositiveUintParam(c, "id", "invalid actress id")
+}
+
+func findActressByIDParam(c *gin.Context, deps ActressDeps) (*models.Actress, bool) {
+	id, ok := parseActressID(c)
+	if !ok {
+		return nil, false
 	}
-	return uint(id), true
+	actress, err := deps.ActressRepo.FindByID(c.Request.Context(), id)
+	if err != nil {
+		core.WriteLookupRawError(c, err, actressNotFoundMessage)
+		return nil, false
+	}
+	return actress, true
+}
+
+func bindActressRequest(c *gin.Context) (actressRequest, bool) {
+	req, ok := core.BindJSON[actressRequest](c)
+	if !ok {
+		return req, false
+	}
+	normalizeActressRequest(&req)
+	if core.WriteErrorIf(c, http.StatusBadRequest, validateActressRequest(&req)) {
+		return req, false
+	}
+	return req, true
+}
+
+func applyActressFields(dst *models.Actress, req actressRequest) {
+	dst.DMMID = req.DMMID
+	dst.FirstName = req.FirstName
+	dst.LastName = req.LastName
+	dst.JapaneseName = req.JapaneseName
+	dst.ThumbURL = req.ThumbURL
+	dst.Aliases = req.Aliases
 }
 
 // @Summary List actresses
@@ -108,45 +134,31 @@ func listActresses(deps ActressDeps) gin.HandlerFunc {
 		query := strings.TrimSpace(c.Query("q"))
 		filter := strings.TrimSpace(c.Query("filter"))
 		sortBy, sortOrder, err := parseSort(c)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, err) {
 			return
 		}
 		if filter != "" {
 			if _, ok := database.ValidActressFilter(filter); !ok {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: fmt.Sprintf("unsupported filter: %s", filter)})
+				core.WriteError(c, http.StatusBadRequest, fmt.Sprintf("unsupported filter: %s", filter))
 				return
 			}
 		}
 
 		catalogQuery := database.ActressCatalogQuery{
-			Query:     query,
-			Filter:    filter,
-			Limit:     limit,
-			Offset:    offset,
-			SortBy:    sortBy,
-			SortOrder: sortOrder,
+			Query: query, Filter: filter, Limit: limit, Offset: offset, SortBy: sortBy, SortOrder: sortOrder,
 		}
 		total, err := deps.ActressRepo.CountCatalog(c.Request.Context(), catalogQuery)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, err) {
 			return
 		}
 		actresses, err := deps.ActressRepo.ListCatalog(c.Request.Context(), catalogQuery)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, err) {
 			return
 		}
 
-		includeLang := strings.ToLower(strings.TrimSpace(c.Query("include_translations")))
-		if includeLang != "" {
-			actressIDs := make([]uint, len(actresses))
-			for i, a := range actresses {
-				actressIDs[i] = a.ID
-			}
-			transMap, err := deps.safeFindTranslationsByIDs(c.Request.Context(), actressIDs, includeLang)
-			if err != nil {
-			} else if transMap != nil {
+		if includeLang := strings.ToLower(strings.TrimSpace(c.Query("include_translations"))); includeLang != "" {
+			actressIDs := core.MapSlice(actresses, func(a models.Actress) uint { return a.ID })
+			if transMap, err := deps.safeFindTranslationsByIDs(c.Request.Context(), actressIDs, includeLang); err == nil && transMap != nil {
 				for i := range actresses {
 					actresses[i].Translations = transMap[actresses[i].ID]
 				}
@@ -154,11 +166,7 @@ func listActresses(deps ActressDeps) gin.HandlerFunc {
 		}
 
 		c.JSON(http.StatusOK, actressesResponse{
-			Actresses: actresses,
-			Count:     len(actresses),
-			Total:     total,
-			Limit:     limit,
-			Offset:    offset,
+			Actresses: actresses, Count: len(actresses), Total: total, Limit: limit, Offset: offset,
 		})
 	}
 }
@@ -176,30 +184,15 @@ func listActresses(deps ActressDeps) gin.HandlerFunc {
 // @Router /api/v1/actresses/{id} [get]
 func getActress(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id, ok := parseActressID(c)
+		actress, ok := findActressByIDParam(c, deps)
 		if !ok {
 			return
 		}
-
-		actress, err := deps.ActressRepo.FindByID(c.Request.Context(), id)
-		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: actressNotFoundMessage})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-
-		includeLang := strings.ToLower(strings.TrimSpace(c.Query("include_translations")))
-		if includeLang != "" {
-			t, findErr := deps.safeFindTranslationByActress(c.Request.Context(), actress.ID, includeLang)
-			if findErr != nil {
-			} else if t != nil {
+		if includeLang := strings.ToLower(strings.TrimSpace(c.Query("include_translations"))); includeLang != "" {
+			if t, err := deps.safeFindTranslationByActress(c.Request.Context(), actress.ID, includeLang); err == nil && t != nil {
 				actress.Translations = append(actress.Translations, *t)
 			}
 		}
-
 		c.JSON(http.StatusOK, actress)
 	}
 }
@@ -216,32 +209,15 @@ func getActress(deps ActressDeps) gin.HandlerFunc {
 // @Router /api/v1/actresses [post]
 func createActress(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req actressRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := bindActressRequest(c)
+		if !ok {
 			return
 		}
-
-		normalizeActressRequest(&req)
-		if err := validateActressRequest(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		actress := &models.Actress{}
+		applyActressFields(actress, req)
+		if core.WriteErrorIf(c, http.StatusInternalServerError, deps.ActressRepo.Create(c.Request.Context(), actress)) {
 			return
 		}
-
-		actress := &models.Actress{
-			DMMID:        req.DMMID,
-			FirstName:    req.FirstName,
-			LastName:     req.LastName,
-			JapaneseName: req.JapaneseName,
-			ThumbURL:     req.ThumbURL,
-			Aliases:      req.Aliases,
-		}
-
-		if err := deps.ActressRepo.Create(c.Request.Context(), actress); err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-
 		c.JSON(http.StatusCreated, actress)
 	}
 }
@@ -260,59 +236,31 @@ func createActress(deps ActressDeps) gin.HandlerFunc {
 // @Router /api/v1/actresses/{id} [put]
 func updateActress(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id, ok := parseActressID(c)
+		existing, ok := findActressByIDParam(c, deps)
 		if !ok {
 			return
 		}
-
-		existing, err := deps.ActressRepo.FindByID(c.Request.Context(), id)
-		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: actressNotFoundMessage})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := bindActressRequest(c)
+		if !ok {
 			return
 		}
-
-		var req actressRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-
-		normalizeActressRequest(&req)
-		if err := validateActressRequest(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-
-		existing.DMMID = req.DMMID
-		existing.FirstName = req.FirstName
-		existing.LastName = req.LastName
-		existing.JapaneseName = req.JapaneseName
-		existing.ThumbURL = req.ThumbURL
-		existing.Aliases = req.Aliases
+		applyActressFields(existing, req)
 
 		if req.DMMID > 0 {
 			dup, err := deps.ActressRepo.FindByDMMID(c.Request.Context(), req.DMMID)
 			if err != nil && !database.IsNotFound(err) {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+				core.WriteError(c, http.StatusInternalServerError, err.Error())
 				return
 			}
 			if dup != nil && dup.ID != existing.ID {
-				c.JSON(http.StatusConflict, contracts.ErrorResponse{
-					Error: fmt.Sprintf("DMM ID %d is already used by actress #%d", req.DMMID, dup.ID),
-				})
+				core.WriteError(c, http.StatusConflict, fmt.Sprintf("DMM ID %d is already used by actress #%d", req.DMMID, dup.ID))
 				return
 			}
 		}
 
-		if err := deps.ActressRepo.Update(c.Request.Context(), existing); err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, deps.ActressRepo.Update(c.Request.Context(), existing)) {
 			return
 		}
-
 		c.JSON(http.StatusOK, existing)
 	}
 }
@@ -329,26 +277,13 @@ func updateActress(deps ActressDeps) gin.HandlerFunc {
 // @Router /api/v1/actresses/{id} [delete]
 func deleteActress(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id, ok := parseActressID(c)
+		existing, ok := findActressByIDParam(c, deps)
 		if !ok {
 			return
 		}
-
-		existing, err := deps.ActressRepo.FindByID(c.Request.Context(), id)
-		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: actressNotFoundMessage})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, deps.ActressRepo.Delete(c.Request.Context(), existing.ID)) {
 			return
 		}
-
-		if err := deps.ActressRepo.Delete(c.Request.Context(), id); err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-
 		c.JSON(http.StatusOK, gin.H{"message": "actress deleted", "id": existing.ID})
 	}
 }
@@ -376,8 +311,7 @@ func exportActresses(deps ActressDeps) gin.HandlerFunc {
 		const chunkSize = 1000
 		offset := 0
 		chunk, err := deps.ActressRepo.List(c.Request.Context(), chunkSize, offset)
-		if err != nil {
-			core.RespondInternalError(c, err)
+		if core.WriteInternalErrorIf(c, err) {
 			return
 		}
 		c.Header("Content-Type", "application/json")
@@ -405,61 +339,45 @@ func exportActresses(deps ActressDeps) gin.HandlerFunc {
 				return
 			}
 		}
-		if _, err := c.Writer.Write([]byte("]")); err != nil {
-			return
-		}
+		_, _ = c.Writer.Write([]byte("]"))
 	}
 }
 
 func importActresses(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
-
-		var req actressesImportRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[actressesImportRequest](c)
+		if !ok {
 			return
 		}
-
 		if req.OverwriteLegacyNames && !req.OverwriteNames {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "overwrite_legacy_names requires overwrite_names"})
+			core.WriteError(c, http.StatusBadRequest, "overwrite_legacy_names requires overwrite_names")
 			return
 		}
-		repo := deps.ActressRepo
 		var summary importSummaryResponse
+		opts := database.ActressImportOptions{OverwriteNames: req.OverwriteNames, OverwriteLegacyNames: req.OverwriteLegacyNames}
 
 		for _, item := range req.Actresses {
-			firstName := strings.TrimSpace(item.FirstName)
-			lastName := strings.TrimSpace(item.LastName)
-			japaneseName := strings.TrimSpace(item.JapaneseName)
-			thumbURL := strings.TrimSpace(item.ThumbURL)
-			aliases := strings.TrimSpace(item.Aliases)
-
-			if firstName == "" && japaneseName == "" && (!req.OverwriteNames || (item.ID == 0 && item.DMMID == 0)) {
+			fields := actressRequest{
+				DMMID: item.DMMID, FirstName: item.FirstName, LastName: item.LastName,
+				JapaneseName: item.JapaneseName, ThumbURL: item.ThumbURL, Aliases: item.Aliases,
+			}
+			normalizeActressRequest(&fields)
+			if fields.DMMID < 0 || (fields.FirstName == "" && fields.JapaneseName == "" && (!req.OverwriteNames || (item.ID == 0 && item.DMMID == 0))) {
 				summary.Errors++
 				continue
 			}
-
-			if item.DMMID < 0 {
-				summary.Errors++
-				continue
-			}
-
-			incoming := &models.Actress{
-				DMMID:        item.DMMID,
-				FirstName:    firstName,
-				LastName:     lastName,
-				JapaneseName: japaneseName,
-				ThumbURL:     thumbURL,
-				Aliases:      aliases,
-			}
+			incoming := &models.Actress{}
+			applyActressFields(incoming, fields)
 			if req.OverwriteNames {
 				incoming.ID = item.ID
 			}
-			result, err := repo.ImportUpsertWithOptions(c.Request.Context(), incoming, database.ActressImportOptions{OverwriteNames: req.OverwriteNames, OverwriteLegacyNames: req.OverwriteLegacyNames})
+			result, err := deps.ActressRepo.ImportUpsertWithOptions(c.Request.Context(), incoming, opts)
 			summary.Record(result, err)
 		}
 
 		c.JSON(http.StatusOK, summary)
 	}
 }
+
+var _ = contracts.ErrorResponse{}

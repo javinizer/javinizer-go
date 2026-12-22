@@ -4,9 +4,8 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/database"
 
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
 // @Summary Get a single batch job
@@ -21,17 +20,11 @@ import (
 func getJob(deps JobDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		jobID := c.Param("id")
-
 		result, err := deps.GetJobWithStats(c.Request.Context(), jobID)
 		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage, Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID}})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: retrieveJobErrorMessage})
+			writeJobLookupError(c, jobID, err)
 			return
 		}
-
 		c.JSON(http.StatusOK, jobWithStatsToListItem(result))
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
 )
@@ -24,14 +25,24 @@ import (
 const (
 	defaultUploadMaxBytes  int64 = 2 << 30
 	defaultUploadMaxMemory int64 = 32 << 20
+	sniffSize                    = 16
+	kindValidation               = "validation"
+	kindImport                   = "import"
+	kindStaging                  = "staging"
+	kindReload                   = "reload"
 )
 
-const (
-	kindValidation = "validation"
-	kindImport     = "import"
-	kindStaging    = "staging"
-	kindReload     = "reload"
-)
+var sqliteMagic = []byte("SQLite format 3\x00")
+
+func writeStageErr(c *gin.Context, err error) {
+	c.JSON(http.StatusInternalServerError, gin.H{errorResponseKey: fmt.Sprintf("stage upload: %v", err)})
+}
+
+func (h *dumpHandler) failUpload(failKind *string, failErr *error, kind string, err error) {
+	*failKind = kind
+	*failErr = err
+	h.broadcastProgress(errorResponseKey, 0, 0, err.Error())
+}
 
 // @Summary Upload the r18.dev dump manually
 // @Description Accepts one uploaded file: a pre-built dump sidecar (.db, validated then swapped in) or the raw upstream gzipped pg_dump (.sql.gz, gunzipped and imported through the standard pipeline). The body is received and staged synchronously (deterministic 400/408/409/413/500 failures), then validation/import/install runs asynchronously with progress over the dump WebSocket channel. Returns 409 while any dump operation (download/update/upload/clear) is running.
@@ -52,8 +63,7 @@ func (h *dumpHandler) startUpload(c *gin.Context) {
 		return
 	}
 	path := resolveDumpPath(h.rt.Deps().CoreDeps.GetConfig())
-	staged := ""
-	handedOff := false
+	staged, handedOff := "", false
 	defer func() {
 		if handedOff {
 			return
@@ -71,26 +81,20 @@ func (h *dumpHandler) startUpload(c *gin.Context) {
 		h.releaseDumpOp()
 	}()
 
-	maxBytes := h.uploadMaxBytes
+	maxBytes, maxMemory := h.uploadMaxBytes, h.uploadMaxMemory
 	if maxBytes <= 0 {
 		maxBytes = defaultUploadMaxBytes
 	}
-	maxMemory := h.uploadMaxMemory
 	if maxMemory <= 0 {
 		maxMemory = defaultUploadMaxMemory
 	}
-
 	if c.Request.ContentLength > maxBytes {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{errorResponseKey: fmt.Sprintf("request body exceeds the %d-byte upload limit", maxBytes)})
 		return
 	}
 
 	rc := http.NewResponseController(c.Writer)
-	if err := rc.SetReadDeadline(time.Time{}); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{errorResponseKey: "response writer does not support deadline control"})
-		return
-	}
-	if err := rc.SetWriteDeadline(time.Time{}); err != nil {
+	if rc.SetReadDeadline(time.Time{}) != nil || rc.SetWriteDeadline(time.Time{}) != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{errorResponseKey: "response writer does not support deadline control"})
 		return
 	}
@@ -100,13 +104,9 @@ func (h *dumpHandler) startUpload(c *gin.Context) {
 	throttledBroadcast := newThrottledProgress(500*time.Millisecond, func(bytes, total int64) {
 		h.broadcastProgress("downloading", bytes, total, "")
 	})
-	wrapped := newReceiveWrapper(
-		http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes),
-		watchdog,
-		func(n int64) {
-			throttledBroadcast(bodyBytes.Add(n), c.Request.ContentLength)
-		},
-	)
+	wrapped := newReceiveWrapper(http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes), watchdog, func(n int64) {
+		throttledBroadcast(bodyBytes.Add(n), c.Request.ContentLength)
+	})
 	c.Request.Body = wrapped
 	runCtx, cancelRun := context.WithCancel(h.rt.ServerCtx())
 	var receiveWorkers sync.WaitGroup
@@ -121,9 +121,7 @@ func (h *dumpHandler) startUpload(c *gin.Context) {
 		}
 	})
 	receiveWorkers.Go(func() {
-		watchdog.run(runCtx, func() {
-			wrapped.onStall(func() { _ = rc.SetReadDeadline(time.Now()) })
-		})
+		watchdog.run(runCtx, func() { wrapped.onStall(func() { _ = rc.SetReadDeadline(time.Now()) }) })
 	})
 	defer watchdog.Stop()
 
@@ -151,7 +149,7 @@ func (h *dumpHandler) startUpload(c *gin.Context) {
 		c.JSON(http.StatusRequestTimeout, gin.H{errorResponseKey: ErrReceiveTimeout.Error()})
 		return
 	case dispSpoolFailure:
-		c.JSON(http.StatusInternalServerError, gin.H{errorResponseKey: fmt.Sprintf("stage upload: %v", parseErr)})
+		writeStageErr(c, parseErr)
 		return
 	case dispEnvelope:
 		c.JSON(http.StatusBadRequest, gin.H{errorResponseKey: "malformed multipart body: expected exactly one file part"})
@@ -160,7 +158,6 @@ func (h *dumpHandler) startUpload(c *gin.Context) {
 	}
 
 	watchdog.Stop()
-
 	files := c.Request.MultipartForm.File["file"]
 	if len(files) != 1 {
 		c.JSON(http.StatusBadRequest, gin.H{errorResponseKey: "expected exactly one 'file' part"})
@@ -175,34 +172,29 @@ func (h *dumpHandler) startUpload(c *gin.Context) {
 
 	src, err := h.openPart(fh)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{errorResponseKey: fmt.Sprintf("stage upload: %v", err)})
+		writeStageErr(c, err)
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		_ = src.Close()
-		c.JSON(http.StatusInternalServerError, gin.H{errorResponseKey: fmt.Sprintf("stage upload: %v", err)})
+		writeStageErr(c, err)
 		return
 	}
 	dst, err := os.CreateTemp(filepath.Dir(path), ".r18dev-dump-upload-*")
 	if err != nil {
 		_ = src.Close()
-		c.JSON(http.StatusInternalServerError, gin.H{errorResponseKey: fmt.Sprintf("stage upload: %v", err)})
+		writeStageErr(c, err)
 		return
 	}
 	staged = dst.Name()
 	_, copyErr := copyUploadStage(h.rt.ServerCtx(), dst, src)
-	closeSrcErr := src.Close()
-	closeDstErr := dst.Close()
-	if err := firstErr(copyErr, closeSrcErr, closeDstErr, h.rt.ServerCtx().Err()); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{errorResponseKey: fmt.Sprintf("stage upload: %v", err)})
+	if err := firstErr(copyErr, src.Close(), dst.Close(), h.rt.ServerCtx().Err()); err != nil {
+		writeStageErr(c, err)
 		return
 	}
 
 	h.mu.Lock()
-	h.lastError = ""
-	h.lastErrorKind = ""
-	h.done = make(chan struct{})
-	done := h.done
+	done := h.resetOpStateLocked()
 	h.mu.Unlock()
 	cancelRun()
 	receiveWorkers.Wait()
@@ -232,13 +224,13 @@ func classifyImportError(importErr error, fsFault, gzFault bool) string {
 	switch {
 	case fsFault || errors.Is(importErr, r18devdump.ErrDumpSwap):
 		return kindStaging
-	case errors.Is(importErr, r18devdump.ErrDumpInvalid) ||
+	case gzFault ||
+		errors.Is(importErr, r18devdump.ErrDumpInvalid) ||
 		errors.Is(importErr, r18devdump.ErrDumpNoRows) ||
 		errors.Is(importErr, r18devdump.ErrTruncatedDump) ||
 		errors.Is(importErr, r18devdump.ErrDumpTypedValue) ||
 		errors.Is(importErr, r18devdump.ErrDumpNonCanonicalID) ||
-		errors.Is(importErr, r18devdump.ErrDumpTooLarge) ||
-		gzFault:
+		errors.Is(importErr, r18devdump.ErrDumpTooLarge):
 		return kindValidation
 	default:
 		return kindImport
@@ -275,24 +267,16 @@ func (r *fsTagReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-const sniffSize = 16
-
-var sqliteMagic = []byte("SQLite format 3\x00")
-
 func (h *dumpHandler) runUploadJob(ctx context.Context, path, staged string, prov provenanceCapture, done chan struct{}) {
-	failKind := ""
-	failErr := error(nil)
-	succeeded := false
+	failKind, failErr, succeeded := "", error(nil), false
 	defer func() {
 		removeUploadStage(staged)
 		h.mu.Lock()
 		h.running = false
 		if succeeded {
-			h.lastError = ""
-			h.lastErrorKind = ""
+			h.lastError, h.lastErrorKind = "", ""
 		} else if failErr != nil {
-			h.lastError = failErr.Error()
-			h.lastErrorKind = failKind
+			h.lastError, h.lastErrorKind = failErr.Error(), failKind
 		}
 		h.mu.Unlock()
 		if !succeeded && failErr != nil {
@@ -302,11 +286,9 @@ func (h *dumpHandler) runUploadJob(ctx context.Context, path, staged string, pro
 	}()
 
 	h.broadcastProgress("importing", 0, 0, "")
-
 	stagedFile, err := os.Open(staged)
 	if err != nil {
-		failKind, failErr = kindStaging, fmt.Errorf("open staged upload: %w", err)
-		h.broadcastProgress(errorResponseKey, 0, 0, failErr.Error())
+		h.failUpload(&failKind, &failErr, kindStaging, fmt.Errorf("open staged upload: %w", err))
 		return
 	}
 	var fsFault atomic.Bool
@@ -325,11 +307,8 @@ func (h *dumpHandler) runUploadJob(ctx context.Context, path, staged string, pro
 	case isSQLite:
 		h.runSidecarJob(ctx, staged, path, &failKind, &failErr, &succeeded)
 	default:
-		failKind = kindValidation
-		failErr = errors.New("uploaded file is neither a gzipped r18.dev dump nor a dump sidecar database")
-		h.broadcastProgress(errorResponseKey, 0, 0, failErr.Error())
+		h.failUpload(&failKind, &failErr, kindValidation, errors.New("uploaded file is neither a gzipped r18.dev dump nor a dump sidecar database"))
 	}
-
 	if succeeded {
 		h.broadcastProgress("done", 0, 0, "")
 	}
@@ -339,58 +318,43 @@ func (h *dumpHandler) runRawDumpJob(ctx context.Context, br *bufio.Reader, path 
 	gz, err := gzip.NewReader(br)
 	bounded := r18devdump.EnforceDumpSizeLimit(gz, r18devdump.MaxDecompressedDumpBytes)
 	if err != nil {
-		*failKind = kindValidation
-		*failErr = fmt.Errorf("invalid gzip stream: %w", err)
-		h.broadcastProgress(errorResponseKey, 0, 0, (*failErr).Error())
+		h.failUpload(failKind, failErr, kindValidation, fmt.Errorf("invalid gzip stream: %w", err))
 		return
 	}
-
 	token, err := prov.token()
 	if err != nil {
-		*failKind = kindValidation
-		*failErr = err
-		h.broadcastProgress(errorResponseKey, 0, 0, err.Error())
+		h.failUpload(failKind, failErr, kindValidation, err)
 		return
 	}
-	date := r18devdump.ParseFilenameSourceDate(token)
 
 	gzFault := &atomic.Bool{}
-	taggedGz := &fsTagReader{inner: bounded, failed: gzFault}
 	var releaseSwap func()
 	swapStarted := false
-
-	impRes, importErr := r18devdump.Import(ctx, taggedGz, path, r18devdump.ImportOptions{
-		RequireAllRows: true,
-		SourceURL:      token,
-		SourceDate:     date,
+	_, importErr := r18devdump.Import(ctx, &fsTagReader{inner: bounded, failed: gzFault}, path, r18devdump.ImportOptions{
+		RequireAllRows: true, SourceURL: token, SourceDate: r18devdump.ParseFilenameSourceDate(token),
 		BeforeSwap: func() error {
 			release, err := h.acquireDumpSwapLock(ctx)
 			if err != nil {
 				return err
 			}
-			releaseSwap = release
-			swapStarted = true
+			releaseSwap, swapStarted = release, true
 			return nil
 		},
 		AfterSwap: func() {
 			defer releaseSwap()
 			if reloadErr := h.reloadDumpLocked(path); reloadErr != nil {
 				logging.Warnf("r18dev dump upload: hot-swap failed after install: %v", reloadErr)
-				*failKind = kindReload
-				*failErr = fmt.Errorf("dump installed but registry reload failed: %v", reloadErr)
-				h.broadcastProgress(errorResponseKey, 0, 0, (*failErr).Error())
+				h.failUpload(failKind, failErr, kindReload, fmt.Errorf("dump installed but registry reload failed: %v", reloadErr))
 			}
 		},
 	})
-	_ = impRes
 	if importErr != nil {
-		*failKind = classifyImportError(importErr, fsFault.Load(), gzFault.Load())
-		if *failKind == kindStaging {
-			*failErr = fmt.Errorf("staged file read failed: %w", importErr)
-		} else {
-			*failErr = importErr
+		kind := classifyImportError(importErr, fsFault.Load(), gzFault.Load())
+		errOut := importErr
+		if kind == kindStaging {
+			errOut = fmt.Errorf("staged file read failed: %w", importErr)
 		}
-		h.broadcastProgress(errorResponseKey, 0, 0, (*failErr).Error())
+		h.failUpload(failKind, failErr, kind, errOut)
 		if swapStarted || ctx.Err() == nil {
 			if reloadErr := h.reloadDump(path); reloadErr != nil {
 				logging.Warnf("r18dev dump upload: failed to restore handle after failed import: %v", reloadErr)
@@ -398,50 +362,40 @@ func (h *dumpHandler) runRawDumpJob(ctx context.Context, br *bufio.Reader, path 
 		}
 		return
 	}
-	if *failErr != nil {
-		return
+	if *failErr == nil {
+		*succeeded = true
 	}
-	*succeeded = true
 }
 
 func (h *dumpHandler) runSidecarJob(ctx context.Context, staged, path string, failKind *string, failErr *error, succeeded *bool) {
 	store, err := r18devdump.ValidateSidecar(ctx, staged)
 	if err != nil {
-		*failKind = kindValidation
-		*failErr = err
-		h.broadcastProgress(errorResponseKey, 0, 0, err.Error())
+		h.failUpload(failKind, failErr, kindValidation, err)
 		return
 	}
 	_ = store.Close()
 
 	releaseSwap, err := h.acquireDumpSwapLock(ctx)
 	if err != nil {
-		*failKind = kindStaging
-		*failErr = fmt.Errorf("install upload: %w", err)
-		h.broadcastProgress(errorResponseKey, 0, 0, (*failErr).Error())
+		h.failUpload(failKind, failErr, kindStaging, fmt.Errorf("install upload: %w", err))
 		return
 	}
 	renameFn := h.renameFn
 	if renameFn == nil {
 		renameFn = r18devdump.ReplaceFile
 	}
-	renameErr := renameFn(staged, path)
-	if renameErr != nil {
+	if renameErr := renameFn(staged, path); renameErr != nil {
 		if reloadErr := h.reloadDumpLocked(path); reloadErr != nil {
 			logging.Warnf("r18dev dump upload: failed to restore handle after failed rename: %v", reloadErr)
 		}
 		releaseSwap()
-		*failKind = kindStaging
-		*failErr = fmt.Errorf("install upload: %w", renameErr)
-		h.broadcastProgress(errorResponseKey, 0, 0, (*failErr).Error())
+		h.failUpload(failKind, failErr, kindStaging, fmt.Errorf("install upload: %w", renameErr))
 		return
 	}
 	reloadErr := h.reloadDumpLocked(path)
 	releaseSwap()
 	if reloadErr != nil {
-		*failKind = kindReload
-		*failErr = fmt.Errorf("dump installed but registry reload failed: %v", reloadErr)
-		h.broadcastProgress(errorResponseKey, 0, 0, (*failErr).Error())
+		h.failUpload(failKind, failErr, kindReload, fmt.Errorf("dump installed but registry reload failed: %v", reloadErr))
 		return
 	}
 	*succeeded = true

@@ -295,21 +295,21 @@ func (s *RuntimeSnapshot) BatchJobFactory() worker.BatchJobFactoryInterface {
 		logging.Error("snapshot.BatchJobFactory: workflow factory PosterGen is nil — cannot construct batch job factory without it")
 		return nil
 	}
-	matcherIface := s.Matcher()
-	workerBatchCfg := workerBatchConfigFromAPIConfig(s.apiCfg)
-	return worker.NewBatchJobFactory(
-		r.deps.JobStore,
-		nil,
-		matcherIface,
-		posterGen,
-		workerBatchCfg,
-		r.deps.EventEmitter,
-	)
+	return r.newBatchJobFactory(s.apiCfg, posterGen, false)
 }
 
 // NewSnapshotForTesting builds a RuntimeSnapshot without CoreDeps for unit tests.
 func NewSnapshotForTesting(rt *APIRuntime, apiCfg APIConfig) *RuntimeSnapshot {
 	return &RuntimeSnapshot{rt: rt, apiCfg: apiCfg}
+}
+
+func (r *APIRuntime) newBatchJobFactory(apiCfg APIConfig, posterGen poster.PosterGenerator, updateStore bool) worker.BatchJobFactoryInterface {
+	mat := newMatcherFromAPIConfig(apiCfg)
+	workerBatchCfg := workerBatchConfigFromAPIConfig(apiCfg)
+	if updateStore {
+		r.deps.JobStore.SetReconstructionDeps(mat, posterGen, workerBatchCfg)
+	}
+	return worker.NewBatchJobFactory(r.deps.JobStore, nil, mat, posterGen, workerBatchCfg, r.deps.EventEmitter)
 }
 
 func (r *APIRuntime) buildWorkflowFactoryLocked() any {
@@ -363,19 +363,7 @@ func (r *APIRuntime) buildBatchJobFactoryLocked() any {
 		return nil
 	}
 
-	matcher := newMatcherFromAPIConfig(r.apiCfg)
-	workerBatchCfg := workerBatchConfigFromAPIConfig(r.apiCfg)
-
-	r.deps.JobStore.SetReconstructionDeps(matcher, posterGen, workerBatchCfg)
-
-	return worker.NewBatchJobFactory(
-		r.deps.JobStore,
-		nil,
-		matcher,
-		posterGen,
-		workerBatchCfg,
-		r.deps.EventEmitter,
-	)
+	return r.newBatchJobFactory(r.apiCfg, posterGen, true)
 }
 
 // NewMatcher constructs a MatcherInterface from the current APIConfig snapshot.

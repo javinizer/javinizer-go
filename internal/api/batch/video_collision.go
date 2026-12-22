@@ -174,33 +174,25 @@ func reviewVideoCollisions(ctx context.Context, snap *core.RuntimeSnapshot, job 
 // @Router /api/v1/batch/{id}/video-collisions [post]
 func videoCollisionReview(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req contracts.OrganizeRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[contracts.OrganizeRequest](c)
+		if !ok {
 			return
 		}
 		job, ok := rt.Deps().GetJobStore().GetBatchJob(c.Param("id"))
 		if !ok {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage})
+			core.WriteError(c, http.StatusNotFound, jobNotFoundMessage)
 			return
 		}
-		snap, snapErr := snapshotForJob(c.Request.Context(), rt, job)
-		if snapErr != nil {
-			core.RespondInternalError(c, snapErr)
-			return
-		}
-		if snap.BatchJobFactory() == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: factoryUnavailableMessage})
+		snap, _, ok := requireJobSnapshotWithFactory(c, rt, job)
+		if !ok {
 			return
 		}
 		cfg, err := resolveOrganizeApplyConfig(snap, job, req)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, err) {
 			return
 		}
 		report, err := reviewVideoCollisions(c.Request.Context(), snap, job, cfg)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, err) {
 			return
 		}
 		c.JSON(http.StatusOK, report)

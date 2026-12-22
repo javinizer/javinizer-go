@@ -30,9 +30,7 @@ type setupAttemptTracker struct {
 	nowFn        func() time.Time
 }
 
-func newSetupAttemptTracker() *setupAttemptTracker {
-	return &setupAttemptTracker{nowFn: time.Now}
-}
+func newSetupAttemptTracker() *setupAttemptTracker { return &setupAttemptTracker{nowFn: time.Now} }
 
 func (t *setupAttemptTracker) isBlocked() bool {
 	t.mu.Lock()
@@ -64,6 +62,26 @@ func (t *setupAttemptTracker) reset() {
 	t.blockedUntil = time.Time{}
 }
 
+func requireAuthDeps(c *gin.Context, rt *core.APIRuntime) (*core.APIDeps, bool) {
+	if rt == nil {
+		core.WriteError(c, http.StatusServiceUnavailable, authUnavailableMessage)
+		return nil, false
+	}
+	deps := rt.Deps()
+	if deps == nil || deps.Auth == nil {
+		core.WriteError(c, http.StatusServiceUnavailable, authUnavailableMessage)
+		return nil, false
+	}
+	return deps, true
+}
+
+func writeAuthenticatedSession(c *gin.Context, rt *core.APIRuntime, sessionID, username string, ttl time.Duration, persistent bool) {
+	setSessionCookie(c, sessionID, ttl, persistent, securityConfig(rt))
+	c.JSON(http.StatusOK, contracts.AuthStatusResponse{
+		Initialized: true, Authenticated: true, SessionID: sessionID, Username: strings.TrimSpace(username),
+	})
+}
+
 // @Summary Get authentication status
 // @Description Check if authentication is initialized and if the current session is authenticated
 // @Tags auth
@@ -73,40 +91,23 @@ func (t *setupAttemptTracker) reset() {
 // @Router /api/v1/auth/status [get]
 func getAuthStatus(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if rt == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: authUnavailableMessage})
+		deps, ok := requireAuthDeps(c, rt)
+		if !ok {
 			return
 		}
-		deps := rt.Deps()
-		if deps == nil || deps.Auth == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: authUnavailableMessage})
-			return
-		}
-
 		if !deps.Auth.IsInitialized() {
-			c.JSON(http.StatusOK, contracts.AuthStatusResponse{
-				Initialized:   false,
-				Authenticated: false,
-			})
+			c.JSON(http.StatusOK, contracts.AuthStatusResponse{Initialized: false, Authenticated: false})
 			return
 		}
-
-		resp := contracts.AuthStatusResponse{
-			Initialized:   true,
-			Authenticated: false,
-		}
-
-		sessionID := sessionIDFromRequest(c)
-		if sessionID != "" {
-			username, authErr := deps.Auth.AuthenticateSession(sessionID)
-			if authErr == nil {
+		resp := contracts.AuthStatusResponse{Initialized: true, Authenticated: false}
+		if sessionID := sessionIDFromRequest(c); sessionID != "" {
+			if username, authErr := deps.Auth.AuthenticateSession(sessionID); authErr == nil {
 				resp.Authenticated = true
 				resp.Username = username
 			} else if errors.Is(authErr, ErrInvalidSession) {
 				clearSessionCookie(c, securityConfig(rt))
 			}
 		}
-
 		c.JSON(http.StatusOK, resp)
 	}
 }
@@ -130,16 +131,10 @@ func setupAuth(rt *core.APIRuntime) gin.HandlerFunc {
 
 func setupAuthWithTracker(rt *core.APIRuntime, tracker *setupAttemptTracker) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if rt == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: authUnavailableMessage})
+		deps, ok := requireAuthDeps(c, rt)
+		if !ok {
 			return
 		}
-		deps := rt.Deps()
-		if deps == nil || deps.Auth == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: authUnavailableMessage})
-			return
-		}
-
 		if tracker.isBlocked() {
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, contracts.ErrorResponse{Error: "too many setup attempts, please try again later"})
 			return
@@ -147,62 +142,47 @@ func setupAuthWithTracker(rt *core.APIRuntime, tracker *setupAttemptTracker) gin
 
 		bootstrapSecret := deps.Auth.GetEnv("JAVINIZER_SETUP_SECRET")
 		clientIP := peerIP(c.Request.RemoteAddr)
-
 		if bootstrapSecret != "" {
-			headerSecret := c.GetHeader("X-Setup-Secret")
-			if subtle.ConstantTimeCompare([]byte(headerSecret), []byte(bootstrapSecret)) != 1 {
+			if subtle.ConstantTimeCompare([]byte(c.GetHeader("X-Setup-Secret")), []byte(bootstrapSecret)) != 1 {
 				tracker.recordFailure()
 				logging.Warnf("Setup attempt rejected from %s: invalid bootstrap secret", clientIP)
 				c.AbortWithStatusJSON(http.StatusForbidden, contracts.ErrorResponse{Error: "setup requires a bootstrap secret", Code: authUnauthorizedCode})
 				return
 			}
-			tracker.reset()
-		} else {
-			if !isTrustedClient(clientIP, deps.Auth.GetEnv) {
-				tracker.recordFailure()
-				logging.Warnf("Setup attempt rejected from %s: remote access without bootstrap secret", clientIP)
-				c.AbortWithStatusJSON(http.StatusForbidden, contracts.ErrorResponse{Error: "setup is only available from localhost or trusted networks", Code: authUnauthorizedCode})
-				return
-			}
-			tracker.reset()
-		}
-
-		if deps.Auth.IsInitialized() {
-			c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: "authentication is already initialized", Code: "AUTH_USER_EXISTS"})
+		} else if !isTrustedClient(clientIP, deps.Auth.GetEnv) {
+			tracker.recordFailure()
+			logging.Warnf("Setup attempt rejected from %s: remote access without bootstrap secret", clientIP)
+			c.AbortWithStatusJSON(http.StatusForbidden, contracts.ErrorResponse{Error: "setup is only available from localhost or trusted networks", Code: authUnauthorizedCode})
 			return
 		}
+		tracker.reset()
 
-		var req contracts.AuthCredentialsRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "invalid authentication payload"})
+		if deps.Auth.IsInitialized() {
+			core.WriteCodedError(c, http.StatusConflict, "AUTH_USER_EXISTS", "authentication is already initialized")
+			return
+		}
+		req, ok := core.BindJSONWithError[contracts.AuthCredentialsRequest](c, "invalid authentication payload")
+		if !ok {
 			return
 		}
 
 		if err := deps.Auth.Setup(req.Username, req.Password); err != nil {
 			switch {
 			case errors.Is(err, ErrAuthAlreadySet):
-				c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: "authentication is already initialized", Code: "AUTH_USER_EXISTS"})
+				core.WriteCodedError(c, http.StatusConflict, "AUTH_USER_EXISTS", "authentication is already initialized")
 			case errors.Is(err, ErrInvalidUsername), errors.Is(err, ErrWeakPassword):
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error(), Code: "AUTH_INVALID_CREDENTIALS"})
+				core.WriteCodedError(c, http.StatusBadRequest, "AUTH_INVALID_CREDENTIALS", err.Error())
 			default:
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "failed to initialize authentication"})
+				core.WriteError(c, http.StatusInternalServerError, "failed to initialize authentication")
 			}
 			return
 		}
 
 		sessionID, err := deps.Auth.Login(req.Username, req.Password, true)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "failed to create authenticated session"})
+		if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, "failed to create authenticated session") {
 			return
 		}
-
-		setSessionCookie(c, sessionID, deps.Auth.PersistentSessionTTL(), true, securityConfig(rt))
-		c.JSON(http.StatusOK, contracts.AuthStatusResponse{
-			Initialized:   true,
-			Authenticated: true,
-			SessionID:     sessionID,
-			Username:      strings.TrimSpace(req.Username),
-		})
+		writeAuthenticatedSession(c, rt, sessionID, req.Username, deps.Auth.PersistentSessionTTL(), true)
 	}
 }
 
@@ -220,19 +200,12 @@ func setupAuthWithTracker(rt *core.APIRuntime, tracker *setupAttemptTracker) gin
 // @Router /api/v1/auth/login [post]
 func loginAuth(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if rt == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: authUnavailableMessage})
+		deps, ok := requireAuthDeps(c, rt)
+		if !ok {
 			return
 		}
-		deps := rt.Deps()
-		if deps == nil || deps.Auth == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: authUnavailableMessage})
-			return
-		}
-
-		var req contracts.AuthCredentialsRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "invalid authentication payload"})
+		req, ok := core.BindJSONWithError[contracts.AuthCredentialsRequest](c, "invalid authentication payload")
+		if !ok {
 			return
 		}
 
@@ -240,13 +213,13 @@ func loginAuth(rt *core.APIRuntime) gin.HandlerFunc {
 		if err != nil {
 			switch {
 			case errors.Is(err, ErrAuthNotInitialized):
-				c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: authUninitializedMessage})
+				core.WriteError(c, http.StatusServiceUnavailable, authUninitializedMessage)
 			case errors.Is(err, ErrInvalidCredentials):
-				c.JSON(http.StatusUnauthorized, contracts.ErrorResponse{Error: "invalid username or password", Code: "AUTH_INVALID_CREDENTIALS"})
+				core.WriteCodedError(c, http.StatusUnauthorized, "AUTH_INVALID_CREDENTIALS", "invalid username or password")
 			case errors.Is(err, ErrLoginRateLimited):
-				c.JSON(http.StatusTooManyRequests, contracts.ErrorResponse{Error: "too many login attempts, please try again later"})
+				core.WriteError(c, http.StatusTooManyRequests, "too many login attempts, please try again later")
 			default:
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "authentication failed"})
+				core.WriteError(c, http.StatusInternalServerError, "authentication failed")
 			}
 			return
 		}
@@ -255,13 +228,7 @@ func loginAuth(rt *core.APIRuntime) gin.HandlerFunc {
 		if req.RememberMe {
 			sessionTTL = deps.Auth.PersistentSessionTTL()
 		}
-		setSessionCookie(c, sessionID, sessionTTL, req.RememberMe, securityConfig(rt))
-		c.JSON(http.StatusOK, contracts.AuthStatusResponse{
-			Initialized:   true,
-			Authenticated: true,
-			SessionID:     sessionID,
-			Username:      strings.TrimSpace(req.Username),
-		})
+		writeAuthenticatedSession(c, rt, sessionID, req.Username, sessionTTL, req.RememberMe)
 	}
 }
 
@@ -273,33 +240,27 @@ func loginAuth(rt *core.APIRuntime) gin.HandlerFunc {
 // @Router /api/v1/auth/logout [post]
 func logoutAuth(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if rt == nil {
-			clearSessionCookie(c, securityConfig(rt))
-			c.JSON(http.StatusOK, gin.H{"message": "logged out"})
-			return
-		}
-		deps := rt.Deps()
-		if deps != nil && deps.Auth != nil {
-			sessionID := sessionIDFromRequest(c)
-			if sessionID != "" {
-				deps.Auth.Logout(sessionID)
+		if rt != nil {
+			if deps := rt.Deps(); deps != nil && deps.Auth != nil {
+				if sessionID := sessionIDFromRequest(c); sessionID != "" {
+					deps.Auth.Logout(sessionID)
+				}
 			}
 		}
 		clearSessionCookie(c, securityConfig(rt))
-		c.JSON(http.StatusOK, gin.H{"message": "logged out"})
+		core.WriteOKMessage(c, "logged out")
+	}
+}
+
+func newSessionCookie(c *gin.Context, value string, cfg *core.SecurityNarrowConfig) *http.Cookie {
+	return &http.Cookie{
+		Name: sessionCookieName, Value: value, Path: "/",
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isSecureRequest(c.Request, cfg),
 	}
 }
 
 func setSessionCookie(c *gin.Context, sessionID string, ttl time.Duration, persistent bool, cfg *core.SecurityNarrowConfig) {
-	secure := isSecureRequest(c.Request, cfg)
-	cookie := &http.Cookie{
-		Name:     sessionCookieName,
-		Value:    sessionID,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   secure,
-	}
+	cookie := newSessionCookie(c, sessionID, cfg)
 	if persistent {
 		cookie.MaxAge = int(ttl.Seconds())
 		cookie.Expires = time.Now().Add(ttl).UTC()
@@ -308,17 +269,9 @@ func setSessionCookie(c *gin.Context, sessionID string, ttl time.Duration, persi
 }
 
 func clearSessionCookie(c *gin.Context, cfg *core.SecurityNarrowConfig) {
-	secure := isSecureRequest(c.Request, cfg)
-	cookie := &http.Cookie{
-		Name:     sessionCookieName,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   secure,
-		MaxAge:   -1,
-		Expires:  time.Unix(0, 0).UTC(),
-	}
+	cookie := newSessionCookie(c, "", cfg)
+	cookie.MaxAge = -1
+	cookie.Expires = time.Unix(0, 0).UTC()
 	http.SetCookie(c.Writer, cookie)
 }
 
@@ -326,24 +279,15 @@ func isSecureRequest(r *http.Request, cfg *core.SecurityNarrowConfig) bool {
 	if r == nil {
 		return false
 	}
-	if r.TLS != nil {
+	if r.TLS != nil || (cfg != nil && cfg.ForceSecureCookies) {
 		return true
 	}
-	if cfg != nil && cfg.ForceSecureCookies {
-		return true
-	}
-	if cfg != nil && len(cfg.TrustedProxies) > 0 {
-		forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
-		if strings.EqualFold(forwarded, "https") {
-			clientIP := r.RemoteAddr
-			if host, _, err := net.SplitHostPort(clientIP); err == nil {
-				clientIP = host
-			}
-			parsedClientIP := net.ParseIP(clientIP)
-			for _, trusted := range cfg.TrustedProxies {
-				if isTrustedProxyIP(clientIP, parsedClientIP, trusted) {
-					return true
-				}
+	if cfg != nil && len(cfg.TrustedProxies) > 0 && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+		clientIP := peerIP(r.RemoteAddr)
+		parsedClientIP := net.ParseIP(clientIP)
+		for _, trusted := range cfg.TrustedProxies {
+			if isTrustedProxyIP(clientIP, parsedClientIP, trusted) {
+				return true
 			}
 		}
 	}

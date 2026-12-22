@@ -4,11 +4,11 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/logging"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/scrape"
 
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/scrape"
 )
 
 // @Summary Rescrape movie with specific scrapers
@@ -26,75 +26,52 @@ import (
 func rescrapeMovie(deps MovieDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		movieID := c.Param("id")
-
-		var req contracts.RescrapeRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[contracts.RescrapeRequest](c)
+		if !ok {
 			return
 		}
-
-		scrapeCtx, releaseEvidence, admissionErr := deps.beginEvidence(c.Request.Context(), req.ShowOfflineEvidence)
-		if admissionErr != nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: admissionErr.Error()})
+		scrapeCtx, releaseEvidence, ok := deps.beginEvidenceForRequest(c, req.ShowOfflineEvidence)
+		if !ok {
 			return
 		}
 		defer releaseEvidence()
-		if req.ShowOfflineEvidence && scrapeCtx.Err() != nil {
-			c.JSON(http.StatusGatewayTimeout, contracts.ErrorResponse{Error: scrapeCancelledMessage})
-			return
-		}
 
 		if len(req.SelectedScrapers) == 0 {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "selected_scrapers cannot be empty"})
+			core.WriteError(c, http.StatusBadRequest, "selected_scrapers cannot be empty")
 			return
 		}
-
 		logging.Infof("API rescrape request for %s with scrapers: %v", movieID, req.SelectedScrapers)
 
-		cmd := scrape.ScrapeCmd{
-			MovieID:          movieID,
-			ForceRefresh:     req.Force,
-			SelectedScrapers: req.SelectedScrapers,
-		}
-
-		wf := deps.getWorkflow()
-		if wf == nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "workflow not available"})
+		wf, ok := deps.requireWorkflow(c)
+		if !ok {
 			return
 		}
-		result, meta, err := wf.Scrape(scrapeCtx, cmd)
+		result, meta, err := wf.Scrape(scrapeCtx, scrape.ScrapeCmd{
+			MovieID: movieID, ForceRefresh: req.Force, SelectedScrapers: req.SelectedScrapers,
+		})
 		if scrapeCtx.Err() != nil {
-			c.JSON(http.StatusGatewayTimeout, contracts.ErrorResponse{Error: "scrape timed out"})
+			core.WriteError(c, http.StatusGatewayTimeout, "scrape timed out")
 			return
 		}
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, err) {
 			return
 		}
-
 		if result.Status == scrape.StatusFailed {
 			errMsg := "No results from selected scrapers"
 			if result.Message != "" {
 				errMsg = result.Message
 			}
-			c.JSON(failedScrapeStatus(result), contracts.ErrorResponse{Error: errMsg})
+			core.WriteError(c, failedScrapeStatus(result), errMsg)
 			return
 		}
-
-		if pg := deps.getPosterGen(); pg != nil && result.Movie != nil {
-			_ = pg.GeneratePoster(evidencePosterContext(c.Request.Context(), scrapeCtx, req.ShowOfflineEvidence), models.SentinelJobID().String(), result.Movie)
-		}
-
-		if req.ShowOfflineEvidence && scrapeCtx.Err() != nil {
-			c.JSON(http.StatusGatewayTimeout, contracts.ErrorResponse{Error: scrapeCancelledMessage})
+		if !deps.finalizeScrapePoster(c, scrapeCtx, req.ShowOfflineEvidence, result.Movie) {
 			return
 		}
-
-		resp := contracts.MovieResponse{Movie: contracts.MovieViewFromModel(result.Movie), OfflineEvidence: result.OfflineEvidence.Clone()}
-		if meta.TranslationWarning != nil {
-			resp.TranslationWarning = *meta.TranslationWarning
-		}
-		resp.TranslationWarningCode = meta.TranslationWarningCode
-		c.JSON(http.StatusOK, resp)
+		c.JSON(http.StatusOK, contracts.MovieResponse{
+			Movie:                  contracts.MovieViewFromModel(result.Movie),
+			OfflineEvidence:        result.OfflineEvidence.Clone(),
+			TranslationWarning:     derefTranslationWarning(meta.TranslationWarning),
+			TranslationWarningCode: meta.TranslationWarningCode,
+		})
 	}
 }

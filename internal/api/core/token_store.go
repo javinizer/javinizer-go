@@ -88,29 +88,9 @@ func (s *tokenStore) Create(scope string, configHash string) (string, time.Time,
 
 func (s *tokenStore) Validate(token string, scope string, configHash string) bool {
 	s.mu.RLock()
+	defer s.mu.RUnlock()
 	vt, ok := s.tokens[token]
-	if !ok {
-		s.mu.RUnlock()
-		return false
-	}
-
-	if vt.ExpiresAt.Before(time.Now()) {
-		s.mu.RUnlock()
-		return false
-	}
-
-	if vt.Scope != scope {
-		s.mu.RUnlock()
-		return false
-	}
-
-	if vt.ConfigHash != configHash {
-		s.mu.RUnlock()
-		return false
-	}
-
-	s.mu.RUnlock()
-	return true
+	return ok && !vt.ExpiresAt.Before(time.Now()) && vt.Scope == scope && vt.ConfigHash == configHash
 }
 
 func (s *tokenStore) CleanupExpired() {

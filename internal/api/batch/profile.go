@@ -80,80 +80,53 @@ func resolveJobProfileMeta(ctx context.Context, deps *core.APIDeps, jobID, profi
 }
 
 func enrichBatchJobResponse(ctx context.Context, deps *core.APIDeps, resp *contracts.BatchJobResponse) {
-	if resp == nil {
-		return
+	if resp != nil {
+		resp.ProfileName, resp.ProfileMissing = resolveJobProfileMeta(ctx, deps, resp.ID, resp.ProfileID)
 	}
-	resp.ProfileName, resp.ProfileMissing = resolveJobProfileMeta(ctx, deps, resp.ID, resp.ProfileID)
 }
 
 func enrichBatchJobSlimResponse(ctx context.Context, deps *core.APIDeps, resp *contracts.BatchJobResponseSlim) {
-	if resp == nil {
-		return
+	if resp != nil {
+		resp.ProfileName, resp.ProfileMissing = resolveJobProfileMeta(ctx, deps, resp.ID, resp.ProfileID)
 	}
-	resp.ProfileName, resp.ProfileMissing = resolveJobProfileMeta(ctx, deps, resp.ID, resp.ProfileID)
 }
 
 func updateBatchJobProfile(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		deps := rt.Deps()
 		jobID := c.Param("id")
-
-		job, ok := deps.GetJobStore().GetBatchJob(jobID)
+		job, ok := rt.Deps().GetJobStore().GetBatchJob(jobID)
 		if !ok {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{
-				Error:  jobNotFoundMessage,
-				Code:   jobNotFoundCode,
-				Params: map[string]any{jobIDKey: jobID},
-			})
+			writeJobNotFound(c, jobID)
+			return
+		}
+		if status := job.GetJobStatus(); status == models.JobStatusRunning || status == models.JobStatusOrganized || status == models.JobStatusReverted {
+			core.WriteError(c, http.StatusConflict, fmt.Sprintf("cannot update profile while job is %s", status))
+			return
+		}
+		req, ok := core.BindJSON[contracts.UpdateJobProfileRequest](c)
+		if !ok {
 			return
 		}
 
-		status := job.GetJobStatus()
-		if status == models.JobStatusRunning || status == models.JobStatusOrganized || status == models.JobStatusReverted {
-			c.JSON(http.StatusConflict, contracts.ErrorResponse{
-				Error: fmt.Sprintf("cannot update profile while job is %s", status),
-			})
-			return
-		}
-
-		var req contracts.UpdateJobProfileRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-
-		target := strings.TrimSpace(req.ProfileID)
 		var canonicalProfileID, profileName, destinationDir string
-		if target != "" {
-			ctx := c.Request.Context()
-			snap, err := rt.SnapshotForProfile(ctx, target)
-			if err != nil {
-				if errors.Is(err, core.ErrProfileNotFound) {
-					c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "profile not found"})
-					return
-				}
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		if target := strings.TrimSpace(req.ProfileID); target != "" {
+			snap, ok := core.SnapshotProfileOrError(c, rt, target)
+			if !ok {
 				return
 			}
-			canonicalProfileID = snap.ProfileID()
-			profileName = snap.ProfileName()
-			destinationDir = snap.ProfileDestinationDir()
+			canonicalProfileID, profileName, destinationDir = snap.ProfileID(), snap.ProfileName(), snap.ProfileDestinationDir()
 		}
 
 		if err := job.SetProfileID(canonicalProfileID); err != nil {
 			if errors.Is(err, worker.ErrJobGone) || errors.Is(err, worker.ErrProfileUpdateNotAllowed) {
-				c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: err.Error()})
+				core.WriteError(c, http.StatusConflict, err.Error())
 				return
 			}
 			core.RespondInternalError(c, err)
 			return
 		}
-
 		c.JSON(http.StatusOK, contracts.UpdateJobProfileResponse{
-			JobID:          job.GetID(),
-			ProfileID:      canonicalProfileID,
-			ProfileName:    profileName,
-			DestinationDir: destinationDir,
+			JobID: job.GetID(), ProfileID: canonicalProfileID, ProfileName: profileName, DestinationDir: destinationDir,
 		})
 	}
 }

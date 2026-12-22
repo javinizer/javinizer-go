@@ -70,49 +70,37 @@ const (
 	octetStream = "application/octet-stream"
 )
 
+var (
+	mediaTypeToExt = map[string]string{
+		imageTypeJpeg: ".jpg", imageTypePng: ".png", imageTypeWebp: ".webp",
+		imageTypeGif: ".gif", imageTypeAvif: ".avif", imageTypeApng: ".png",
+	}
+	extToMediaType = map[string]string{
+		".jpg": imageTypeJpeg, ".png": imageTypePng, ".webp": imageTypeWebp,
+		".gif": imageTypeGif, ".avif": imageTypeAvif,
+	}
+)
+
 func extForContentType(contentType string) string {
 	mediaType, _, _ := mime.ParseMediaType(strings.TrimSpace(contentType))
-	switch mediaType {
-	case imageTypeJpeg:
-		return ".jpg"
-	case imageTypePng:
-		return ".png"
-	case imageTypeWebp:
-		return ".webp"
-	case imageTypeGif:
-		return ".gif"
-	case imageTypeAvif:
-		return ".avif"
-	case imageTypeApng:
-		return ".png"
-	default:
-		return ".jpg"
+	if ext, ok := mediaTypeToExt[mediaType]; ok {
+		return ext
 	}
+	return ".jpg"
 }
 
 func contentTypeForExt(ext string) string {
-	switch strings.ToLower(ext) {
-	case ".jpg":
-		return imageTypeJpeg
-	case ".png":
-		return imageTypePng
-	case ".webp":
-		return imageTypeWebp
-	case ".gif":
-		return imageTypeGif
-	case ".avif":
-		return imageTypeAvif
-	default:
-		return defaultContentType
+	if ct, ok := extToMediaType[strings.ToLower(ext)]; ok {
+		return ct
 	}
+	return defaultContentType
 }
 
-func resolveEntry(fs afero.Fs, shardDir, hashPrefix string) (path, ext string, ok bool) {
+func scanShardEntries(fs afero.Fs, shardDir, hashPrefix string) (paths []string, bestPath, bestExt string, ok bool) {
 	entries, err := afero.ReadDir(fs, shardDir)
 	if err != nil {
-		return "", "", false
+		return nil, "", "", false
 	}
-	var best string
 	var bestMtime time.Time
 	for _, e := range entries {
 		if e.IsDir() {
@@ -122,44 +110,25 @@ func resolveEntry(fs afero.Fs, shardDir, hashPrefix string) (path, ext string, o
 		if m == nil || m[1] != hashPrefix {
 			continue
 		}
-		if best == "" || e.ModTime().After(bestMtime) {
-			best = filepath.Join(shardDir, e.Name())
-			bestMtime = e.ModTime()
-			ext = "." + m[2]
-		}
-	}
-	if best == "" {
-		return "", "", false
-	}
-	return best, ext, true
-}
-
-func resolveAllEntries(fs afero.Fs, shardDir, hashPrefix string) ([]string, string, bool) {
-	entries, err := afero.ReadDir(fs, shardDir)
-	if err != nil {
-		return nil, "", false
-	}
-	var paths []string
-	var bestExt string
-	var bestMtime time.Time
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		m := entryExt.FindStringSubmatch(e.Name())
-		if m == nil || m[1] != hashPrefix {
-			continue
-		}
-		paths = append(paths, filepath.Join(shardDir, e.Name()))
-		if bestExt == "" || e.ModTime().After(bestMtime) {
+		fullPath := filepath.Join(shardDir, e.Name())
+		paths = append(paths, fullPath)
+		if bestPath == "" || e.ModTime().After(bestMtime) {
+			bestPath = fullPath
 			bestExt = "." + m[2]
 			bestMtime = e.ModTime()
 		}
 	}
-	if len(paths) == 0 {
-		return nil, "", false
-	}
-	return paths, bestExt, true
+	return paths, bestPath, bestExt, len(paths) > 0
+}
+
+func resolveEntry(fs afero.Fs, shardDir, hashPrefix string) (path, ext string, ok bool) {
+	_, bestPath, bestExt, found := scanShardEntries(fs, shardDir, hashPrefix)
+	return bestPath, bestExt, found
+}
+
+func resolveAllEntries(fs afero.Fs, shardDir, hashPrefix string) ([]string, string, bool) {
+	paths, _, bestExt, found := scanShardEntries(fs, shardDir, hashPrefix)
+	return paths, bestExt, found
 }
 
 func get(fs afero.Fs, cacheDir, rawURL string, ttl time.Duration) (file afero.File, contentType string, remaining time.Duration, state CacheState) {
@@ -207,11 +176,8 @@ func sniffImageType(head []byte) string {
 }
 
 func isCacheableMediaType(mediaType string) bool {
-	switch mediaType {
-	case "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/apng":
-		return true
-	}
-	return false
+	_, ok := mediaTypeToExt[mediaType]
+	return ok
 }
 
 const imageProxyAcceptHeader = imageTypeAvif + "," + imageTypeWebp + "," + imageTypeApng + "," + imageTypeJpeg + "," + imageTypePng + "," + imageTypeGif

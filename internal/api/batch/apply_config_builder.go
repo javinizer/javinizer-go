@@ -189,42 +189,18 @@ func resolveUpdateApplyConfig(
 		}
 		applyOutputPolicy(&applyOpts, *effective)
 	} else {
-		preset := req.Preset
-		scalarStrategy := req.ScalarStrategy
-		arrayStrategy := req.ArrayStrategy
-		forceOverwrite := req.ForceOverwrite
-		preserveNFO := req.PreserveNFO
-		skipNFO := req.SkipNFO
-		skipDownload := req.SkipDownload
-		overwriteExistingMedia := req.OverwriteExistingMedia
 		overrides, mergeErr := reviewOverridesForUpdate(req)
 		if mergeErr != nil {
 			return worker.ApplyPhaseConfig{}, mergeErr
 		}
-		if overrides.Preset != nil {
-			preset = *overrides.Preset
-		}
-		if overrides.ScalarStrategy != nil {
-			scalarStrategy = *overrides.ScalarStrategy
-		}
-		if overrides.ArrayStrategy != nil {
-			arrayStrategy = *overrides.ArrayStrategy
-		}
-		if overrides.ForceOverwrite != nil {
-			forceOverwrite = *overrides.ForceOverwrite
-		}
-		if overrides.PreserveNFO != nil {
-			preserveNFO = *overrides.PreserveNFO
-		}
-		if overrides.SkipNFO != nil {
-			skipNFO = *overrides.SkipNFO
-		}
-		if overrides.SkipDownload != nil {
-			skipDownload = *overrides.SkipDownload
-		}
-		if overrides.OverwriteExistingMedia != nil {
-			overwriteExistingMedia = *overrides.OverwriteExistingMedia
-		}
+		preset := overrideOr(req.Preset, overrides.Preset)
+		scalarStrategy := overrideOr(req.ScalarStrategy, overrides.ScalarStrategy)
+		arrayStrategy := overrideOr(req.ArrayStrategy, overrides.ArrayStrategy)
+		forceOverwrite := overrideOr(req.ForceOverwrite, overrides.ForceOverwrite)
+		preserveNFO := overrideOr(req.PreserveNFO, overrides.PreserveNFO)
+		skipNFO := overrideOr(req.SkipNFO, overrides.SkipNFO)
+		skipDownload := overrideOr(req.SkipDownload, overrides.SkipDownload)
+		overwriteExistingMedia := overrideOr(req.OverwriteExistingMedia, overrides.OverwriteExistingMedia)
 		if forceOverwrite && preserveNFO {
 			return worker.ApplyPhaseConfig{}, fmt.Errorf("force_overwrite and preserve_nfo cannot both be true")
 		}
@@ -245,14 +221,21 @@ func resolveUpdateApplyConfig(
 				ScalarStrategy: resolvedUpdate.ScalarStrategy,
 				ArrayStrategy:  resolvedUpdate.ArrayStrategy,
 			},
+			GenerateNFO:            !skipNFO,
+			Download:               !skipDownload,
+			OverwriteExistingMedia: overwriteExistingMedia,
 		}
-		applyOpts.GenerateNFO = !skipNFO
-		applyOpts.Download = !skipDownload
-		applyOpts.OverwriteExistingMedia = overwriteExistingMedia
 	}
 	applyOpts.RetryFilePaths = append([]string(nil), req.RetryFilePaths...)
 	applyOpts.ExpectedApplyGeneration = req.ExpectedApplyGeneration
 	wireApplyProgressCallbacks(&applyOpts, job, true, newOrganizeBroadcastSink(snap.RT()))
 
 	return applyOpts, nil
+}
+
+func overrideOr[T any](base T, ov *T) T {
+	if ov != nil {
+		return *ov
+	}
+	return base
 }

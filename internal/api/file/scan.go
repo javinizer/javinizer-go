@@ -1,7 +1,6 @@
 package file
 
 import (
-	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/apperrors"
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
@@ -31,19 +31,12 @@ var (
 // @Router /api/v1/scan [post]
 func scanDirectory(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req contracts.ScanRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[contracts.ScanRequest](c)
+		if !ok {
 			return
 		}
-
-		snap, err := rt.SnapshotForProfile(c.Request.Context(), req.ProfileID)
-		if err != nil {
-			if errors.Is(err, core.ErrProfileNotFound) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "profile not found"})
-				return
-			}
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		snap, ok := core.SnapshotProfileOrError(c, rt, req.ProfileID)
+		if !ok {
 			return
 		}
 		apiCfg := snap.APIConfig()
@@ -57,60 +50,37 @@ func scanDirectory(rt *core.APIRuntime) gin.HandlerFunc {
 		defer func() { _ = dirFile.Close() }()
 
 		wf, wfErr := snap.ScanOnlyWorkflow()
-		if wfErr != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: wfErr.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, wfErr) {
 			return
 		}
-
 		scanResult, err := wf.ScanAndMatch(c.Request.Context(), workflow.ScanAndMatchCmd{
-			Directory:      validPath,
-			Recursive:      req.Recursive,
-			TimeoutSeconds: scanCfg.ScanTimeoutSeconds,
-			MaxFiles:       scanCfg.MaxFilesPerScan,
-			Filter:         req.Filter,
+			Directory: validPath, Recursive: req.Recursive,
+			TimeoutSeconds: scanCfg.ScanTimeoutSeconds, MaxFiles: scanCfg.MaxFilesPerScan, Filter: req.Filter,
 		})
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, err) {
 			return
 		}
-
 		if scanResult.TimedOut {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: "scan operation timed out"})
+			core.WriteError(c, http.StatusServiceUnavailable, "scan operation timed out")
 			return
 		}
 
-		files := make([]contracts.FileInfo, 0, len(scanResult.Files))
-		for _, fmi := range scanResult.Files {
-			apiFileInfo := contracts.FileInfo{
-				Name:    fmi.Name,
-				Path:    fmi.Path,
-				IsDir:   false,
-				Size:    fmi.Size,
+		files := core.MapSlice(scanResult.Files, func(fmi models.FileMatchInfo) contracts.FileInfo {
+			return contracts.FileInfo{
+				Name: fmi.Name, Path: fmi.Path, IsDir: false, Size: fmi.Size,
 				ModTime: fmi.ModTime.Format("2006-01-02T15:04:05Z07:00"),
-				Matched: fmi.MovieID != "",
+				Matched: fmi.MovieID != "", MovieID: fmi.MovieID,
+				IsMultiPart: fmi.IsMultiPart, PartNumber: fmi.PartNumber, PartSuffix: fmi.PartSuffix,
 			}
-			apiFileInfo.IsMultiPart = fmi.IsMultiPart
-			apiFileInfo.PartNumber = fmi.PartNumber
-			apiFileInfo.PartSuffix = fmi.PartSuffix
-			if fmi.MovieID != "" {
-				apiFileInfo.MovieID = fmi.MovieID
-			}
-			files = append(files, apiFileInfo)
-		}
-
-		c.JSON(http.StatusOK, contracts.ScanResponse{
-			Files:   files,
-			Count:   len(files),
-			Skipped: scanResult.SkippedPaths,
 		})
+		c.JSON(http.StatusOK, contracts.ScanResponse{Files: files, Count: len(files), Skipped: scanResult.SkippedPaths})
 	}
 }
 
 func getCurrentWorkingDirectory(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path, err := defaultPath(rt)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, err) {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"path": path})
@@ -118,34 +88,22 @@ func getCurrentWorkingDirectory(rt *core.APIRuntime) gin.HandlerFunc {
 }
 
 func defaultPath(rt *core.APIRuntime) (string, error) {
-	apiCfg := rt.GetAPIConfig()
-	scanCfg := apiCfg.ScannerConfig()
-
-	if len(scanCfg.AllowedDirectories) > 0 {
+	if scanCfg := rt.GetAPIConfig().ScannerConfig(); len(scanCfg.AllowedDirectories) > 0 {
 		return scanCfg.AllowedDirectories[0], nil
 	}
-
 	cwd, err := osGetwd()
 	if err != nil {
 		return "", err
 	}
-	if isRootPath(cwd) {
-		return "", nil
-	}
-	if isHomeDirectory(cwd) {
+	if isRootPath(cwd) || isHomeDirectory(cwd) {
 		return "", nil
 	}
 	return cwd, nil
 }
 
 func isRootPath(path string) bool {
-	if path == "/" || path == string(filepath.Separator) {
-		return true
-	}
-	if len(path) == 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/') {
-		return true
-	}
-	return false
+	return path == "/" || path == string(filepath.Separator) ||
+		(len(path) == 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
 }
 
 func isHomeDirectory(path string) bool {

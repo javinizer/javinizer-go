@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/gin-gonic/gin"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/applyplan"
@@ -18,8 +19,21 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/worker"
+	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
+
+func requireJobSnapshotWithFactory(c *gin.Context, rt *core.APIRuntime, job jobProfileReader) (*core.RuntimeSnapshot, string, bool) {
+	snap, profileID, err := snapshotForJobWithProfileID(c.Request.Context(), rt, job)
+	if core.WriteInternalErrorIf(c, err) {
+		return nil, "", false
+	}
+	if snap.BatchJobFactory() == nil {
+		core.WriteError(c, http.StatusServiceUnavailable, factoryUnavailableMessage)
+		return nil, "", false
+	}
+	return snap, profileID, true
+}
 
 func prepareAndLaunchApply(
 	c *gin.Context,
@@ -31,7 +45,7 @@ func prepareAndLaunchApply(
 ) {
 	wf, wfErr := snap.BatchWorkflow(job.GetID())
 	if wfErr != nil {
-		c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("Failed to create workflow: %v", wfErr)})
+		core.WriteError(c, http.StatusInternalServerError, fmt.Sprintf("Failed to create workflow: %v", wfErr))
 		return
 	}
 
@@ -43,18 +57,12 @@ func prepareAndLaunchApply(
 	if err := job.StartApply(rt.ServerCtx(), applyOpts); err != nil {
 		if errors.Is(err, worker.ErrApplyGenerationMismatch) {
 			done()
-			c.AbortWithStatusJSON(http.StatusConflict, contracts.ErrorResponse{
-				Error: err.Error(),
-				Code:  "APPLY_GENERATION_MISMATCH",
-			})
+			c.AbortWithStatusJSON(http.StatusConflict, contracts.ErrorResponse{Error: err.Error(), Code: "APPLY_GENERATION_MISMATCH"})
 			return
 		}
 		if errors.Is(err, worker.ErrApplyProfileMismatch) {
 			done()
-			c.AbortWithStatusJSON(http.StatusConflict, contracts.ErrorResponse{
-				Error: err.Error(),
-				Code:  "APPLY_PROFILE_MISMATCH",
-			})
+			c.AbortWithStatusJSON(http.StatusConflict, contracts.ErrorResponse{Error: err.Error(), Code: "APPLY_PROFILE_MISMATCH"})
 			return
 		}
 		logging.Errorf("BatchJob.StartApply failed: %v", err)
@@ -63,8 +71,7 @@ func prepareAndLaunchApply(
 		}
 		done()
 		c.AbortWithStatusJSON(http.StatusInternalServerError, contracts.ErrorResponse{
-			Error: fmt.Sprintf("Failed to start apply: %v", err),
-			Code:  "APPLY_NOT_STARTED",
+			Error: fmt.Sprintf("Failed to start apply: %v", err), Code: "APPLY_NOT_STARTED",
 		})
 		return
 	}
@@ -99,44 +106,35 @@ func prepareAndLaunchApply(
 func organizeJob(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req contracts.OrganizeRequest
-		if err := bindSingleJSON(c, &req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, bindSingleJSON(c, &req)) {
 			return
 		}
-
 		job, err := prepareBatchRequest(rt.Snapshot(), c, withRequireCompleted("Job must be completed before organizing"))
 		if err != nil {
 			return
 		}
-
-		snap, capturedProfileID, snapErr := snapshotForJobWithProfileID(c.Request.Context(), rt, job)
-		if snapErr != nil {
-			core.RespondInternalError(c, snapErr)
-			return
-		}
-
-		if snap.BatchJobFactory() == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: factoryUnavailableMessage})
+		snap, capturedProfileID, ok := requireJobSnapshotWithFactory(c, rt, job)
+		if !ok {
 			return
 		}
 		applyOpts, resolveErr := resolveOrganizeApplyConfig(snap, job, req)
 		if resolveErr != nil {
-			if errors.Is(resolveErr, ErrApplyEndpointConflict) {
-				c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: resolveErr.Error()})
-			} else if errors.Is(resolveErr, ErrDirectoryAccessDenied) {
-				c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Access denied to requested directory"})
-			} else if errors.Is(resolveErr, ErrPreviewModeNotAllowed) {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Preview mode should use the preview endpoint, not organize"})
-			} else {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: resolveErr.Error()})
+			switch {
+			case errors.Is(resolveErr, ErrApplyEndpointConflict):
+				core.WriteError(c, http.StatusConflict, resolveErr.Error())
+			case errors.Is(resolveErr, ErrDirectoryAccessDenied):
+				core.WriteError(c, http.StatusForbidden, "Access denied to requested directory")
+			case errors.Is(resolveErr, ErrPreviewModeNotAllowed):
+				core.WriteError(c, http.StatusBadRequest, "Preview mode should use the preview endpoint, not organize")
+			default:
+				core.WriteError(c, http.StatusBadRequest, resolveErr.Error())
 			}
 			return
 		}
 		applyOpts.ExpectedProfileID = &capturedProfileID
 
 		review, reviewErr := reviewVideoCollisions(c.Request.Context(), snap, job, applyOpts)
-		if reviewErr != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: reviewErr.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, reviewErr) {
 			return
 		}
 		if review.Unresolved > 0 {
@@ -147,7 +145,9 @@ func organizeJob(rt *core.APIRuntime) gin.HandlerFunc {
 					break
 				}
 			}
-			c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: "Resolve video collisions before Apply", Code: code, VideoCollisionReview: review})
+			c.JSON(http.StatusConflict, contracts.ErrorResponse{
+				Error: "Resolve video collisions before Apply", Code: code, VideoCollisionReview: review,
+			})
 			return
 		}
 		prepareAndLaunchApply(c, rt, snap, job, applyOpts, "Organization started")
@@ -168,53 +168,41 @@ func organizeJob(rt *core.APIRuntime) gin.HandlerFunc {
 // @Router /api/v1/batch/{id}/update [post]
 func updateBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		deps := rt.Deps()
-		jobID := c.Param("id")
-
-		job, ok := deps.GetJobStore().GetBatchJob(jobID)
+		job, ok := rt.Deps().GetJobStore().GetBatchJob(c.Param("id"))
 		if !ok {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage})
+			core.WriteError(c, http.StatusNotFound, jobNotFoundMessage)
 			return
 		}
-
 		if job.GetJobStatus() == models.JobStatusRunning {
 			c.JSON(http.StatusConflict, gin.H{errorResponseKey: "job is already running"})
 			return
 		}
-
-		status := job.GetStatus()
-		if status.Status != models.JobStatusCompleted {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Job must be completed before updating"})
+		if job.GetStatus().Status != models.JobStatusCompleted {
+			core.WriteError(c, http.StatusBadRequest, "Job must be completed before updating")
 			return
 		}
 
 		var req contracts.UpdateRequest
 		if c.Request.Body != nil && c.Request.ContentLength != 0 {
 			bodyBytes, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
-			if err != nil {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Failed to read request body"})
+			if core.WriteErrorMsgIf(c, http.StatusBadRequest, err, "Failed to read request body") {
 				return
 			}
 			if len(bodyBytes) > 0 {
 				c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 				if err := c.ShouldBindJSON(&req); err != nil {
-					c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid request body: " + err.Error()})
+					core.WriteError(c, http.StatusBadRequest, "Invalid request body: "+err.Error())
 					return
 				}
 				if req.ForceOverwrite && req.PreserveNFO {
-					c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "force_overwrite and preserve_nfo are mutually exclusive"})
+					core.WriteError(c, http.StatusBadRequest, "force_overwrite and preserve_nfo are mutually exclusive")
 					return
 				}
 			}
 		}
 
-		snap, capturedProfileID, snapErr := snapshotForJobWithProfileID(c.Request.Context(), rt, job)
-		if snapErr != nil {
-			core.RespondInternalError(c, snapErr)
-			return
-		}
-		if snap.BatchJobFactory() == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: factoryUnavailableMessage})
+		snap, capturedProfileID, ok := requireJobSnapshotWithFactory(c, rt, job)
+		if !ok {
 			return
 		}
 		applyOpts, err := resolveUpdateApplyConfig(snap, job, req)
@@ -223,11 +211,10 @@ func updateBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 			if errors.Is(err, ErrApplyEndpointConflict) {
 				statusCode = http.StatusConflict
 			}
-			c.JSON(statusCode, contracts.ErrorResponse{Error: err.Error()})
+			core.WriteError(c, statusCode, err.Error())
 			return
 		}
 		applyOpts.ExpectedProfileID = &capturedProfileID
-
 		prepareAndLaunchApply(c, rt, snap, job, applyOpts, "Update started")
 	}
 }
@@ -246,61 +233,46 @@ func updateBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 // @Router /api/v1/batch/{id}/results/{resultId}/preview [post]
 func previewOrganize(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		jobID := c.Param("id")
-		resultID := c.Param("resultId")
-
-		var req contracts.OrganizePreviewRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		jobID, resultID := c.Param("id"), c.Param("resultId")
+		req, ok := core.BindJSON[contracts.OrganizePreviewRequest](c)
+		if !ok {
 			return
 		}
-
 		snap, snapErr := snapshotForJobID(c.Request.Context(), rt, jobID)
-		if snapErr != nil {
-			core.RespondInternalError(c, snapErr)
+		if core.WriteInternalErrorIf(c, snapErr) {
 			return
 		}
 		apiCfg := snap.APIConfig()
-		batchCfg := apiCfg.BatchConfig()
-		secCfg := apiCfg.SecurityConfig()
-
 		output := applyplan.Projection{
 			OperationMode: operationmode.OperationMode(req.OperationMode), Destination: req.Destination,
 			SkipNFO: req.SkipNFO, SkipDownload: req.SkipDownload,
 		}
 		var effectiveApply *applyplan.EffectivePlan
 		if previewJob, ok := rt.Deps().GetJobStore().GetBatchJob(jobID); ok {
-			status := previewJob.GetStatus()
-			if status != nil && status.ApplyPlan != nil {
+			if status := previewJob.GetStatus(); status != nil && status.ApplyPlan != nil {
 				overrides, mergeErr := reviewOverridesForPreview(req)
-				if mergeErr != nil {
-					c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: mergeErr.Error()})
+				if core.WriteErrorIf(c, http.StatusBadRequest, mergeErr) {
 					return
 				}
 				reviewed, err := effectiveFromOverrides(status.ApplyPlan, overrides)
-				if err != nil {
-					c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+				if core.WriteErrorIf(c, http.StatusBadRequest, err) {
 					return
 				}
-				effectiveApply = &reviewed.EffectivePlan
-				output = *reviewed
+				effectiveApply, output = &reviewed.EffectivePlan, *reviewed
 			}
 		}
-		resolvedPreview, resolveErr := resolveOutputMode(output, batchCfg.OperationMode, "")
-		if resolveErr != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: resolveErr.Error()})
+		resolvedPreview, resolveErr := resolveOutputMode(output, apiCfg.BatchConfig().OperationMode, "")
+		if core.WriteErrorIf(c, http.StatusBadRequest, resolveErr) {
 			return
 		}
-		effectiveMode := resolvedPreview.OperationMode
 		destination := output.Destination
-		if effectiveMode == operationmode.OperationModeOrganize || effectiveMode == operationmode.OperationModePreview {
-			deps := rt.Deps()
+		if resolvedPreview.OperationMode == operationmode.OperationModeOrganize || resolvedPreview.OperationMode == operationmode.OperationModePreview {
 			if destination == "" {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "destination is required for organize and preview modes"})
+				core.WriteError(c, http.StatusBadRequest, "destination is required for organize and preview modes")
 				return
 			}
-			if !isDirAllowed(deps.GetFs(), destination, secCfg) {
-				c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Access denied to requested directory"})
+			if !isDirAllowed(rt.Deps().GetFs(), destination, apiCfg.SecurityConfig()) {
+				core.WriteError(c, http.StatusForbidden, "Access denied to requested directory")
 				return
 			}
 		}
@@ -310,10 +282,9 @@ func previewOrganize(rt *core.APIRuntime) gin.HandlerFunc {
 			previewResolveErr.Write(c)
 			return
 		}
-
 		wf, wfErr := snap.BatchWorkflow(jobID)
 		if wfErr != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("Failed to create workflow for preview: %v", wfErr)})
+			core.WriteError(c, http.StatusInternalServerError, fmt.Sprintf("Failed to create workflow for preview: %v", wfErr))
 			return
 		}
 		selectedSources := map[string]bool{}
@@ -326,20 +297,13 @@ func previewOrganize(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 		}
 		previewResult, previewErr := wf.Preview(c.Request.Context(), workflow.PreviewCmd{
-			VideoCollisionSelectedSources: selectedSources,
-			VideoCollisionScope:           jobID,
-			VideoCollisionGeneration:      reviewGeneration,
-			Movie:                         movieData,
-			FileResults:                   fileMatchInfos,
-			Destination:                   destination,
-			OperationMode:                 resolvedPreview.OperationMode,
-			SkipNFO:                       output.SkipNFO,
-			SkipDownload:                  output.SkipDownload,
-			ForceNFO:                      output.ForceNFO,
-			ForceRenameFile:               output.ForceRenameFile,
+			VideoCollisionSelectedSources: selectedSources, VideoCollisionScope: jobID, VideoCollisionGeneration: reviewGeneration,
+			Movie: movieData, FileResults: fileMatchInfos, Destination: destination,
+			OperationMode: resolvedPreview.OperationMode, SkipNFO: output.SkipNFO, SkipDownload: output.SkipDownload,
+			ForceNFO: output.ForceNFO, ForceRenameFile: output.ForceRenameFile,
 		})
 		if previewErr != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("Preview failed: %v", previewErr)})
+			core.WriteError(c, http.StatusInternalServerError, fmt.Sprintf("Preview failed: %v", previewErr))
 			return
 		}
 		preview := previewResultToResponse(previewResult)
@@ -353,11 +317,8 @@ type previewResolveError struct {
 	Err    string
 }
 
-func (e *previewResolveError) Error() string { return e.Err }
-
-func (e *previewResolveError) Write(c *gin.Context) {
-	c.JSON(e.Status, contracts.ErrorResponse{Error: e.Err})
-}
+func (e *previewResolveError) Error() string        { return e.Err }
+func (e *previewResolveError) Write(c *gin.Context) { core.WriteError(c, e.Status, e.Err) }
 
 // ResolvePreviewData resolves the movie data and file match infos needed for a preview request.
 func ResolvePreviewData(ctx context.Context, deps *core.APIDeps, jobID string, resultID string, req contracts.OrganizePreviewRequest) (*models.Movie, []models.FileMatchInfo, *previewResolveError) {
@@ -365,32 +326,21 @@ func ResolvePreviewData(ctx context.Context, deps *core.APIDeps, jobID string, r
 	if !ok {
 		return nil, nil, &previewResolveError{Status: http.StatusNotFound, Err: jobNotFoundMessage}
 	}
-
 	result, _, found := lookupResultByResultID(job, resultID)
 	if !found {
 		return nil, nil, &previewResolveError{Status: http.StatusNotFound, Err: fmt.Sprintf("Result %s not found in job", resultID)}
 	}
-
 	movieID := result.FileMatchInfo.MovieID
-
 	fileResults := job.GetMovieResultsForMovieID(movieID)
 	if len(fileResults) == 0 {
 		return nil, nil, &previewResolveError{Status: http.StatusNotFound, Err: fmt.Sprintf("Movie %s not found in job", movieID)}
 	}
-
 	movieData, authorityErr := authoritativePreviewMovie(ctx, deps, jobID, resultID, req.Movie)
 	if authorityErr != nil {
 		return nil, nil, authorityErr
 	}
-
 	sort.Slice(fileResults, func(i, j int) bool {
 		return fileResults[i].FileMatchInfo.PartNumber < fileResults[j].FileMatchInfo.PartNumber
 	})
-
-	fileMatchInfos := make([]models.FileMatchInfo, 0, len(fileResults))
-	for _, result := range fileResults {
-		fileMatchInfos = append(fileMatchInfos, result.FileMatchInfo)
-	}
-
-	return movieData, fileMatchInfos, nil
+	return movieData, core.MapSlice(fileResults, func(r *resultstore.MovieResult) models.FileMatchInfo { return r.FileMatchInfo }), nil
 }

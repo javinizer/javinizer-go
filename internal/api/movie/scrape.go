@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/api/core"
-	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/scrape"
 
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scrape"
+	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
 func redactURLCredentials(input string) string {
@@ -43,6 +43,61 @@ func failedScrapeStatus(result *scrape.ScrapeResult) int {
 	return http.StatusNotFound
 }
 
+func (d MovieDeps) beginEvidenceForRequest(c *gin.Context, showOfflineEvidence bool) (context.Context, func(), bool) {
+	scrapeCtx, releaseEvidence, err := d.beginEvidence(c.Request.Context(), showOfflineEvidence)
+	if core.WriteErrorIf(c, http.StatusServiceUnavailable, err) {
+		return nil, nil, false
+	}
+	if showOfflineEvidence && scrapeCtx.Err() != nil {
+		releaseEvidence()
+		core.WriteError(c, http.StatusGatewayTimeout, scrapeCancelledMessage)
+		return nil, nil, false
+	}
+	return scrapeCtx, releaseEvidence, true
+}
+
+func (d MovieDeps) requireWorkflow(c *gin.Context) (workflow.WorkflowInterface, bool) {
+	wf := d.getWorkflow()
+	if wf == nil {
+		core.WriteError(c, http.StatusInternalServerError, "workflow not available")
+		return nil, false
+	}
+	return wf, true
+}
+
+func (d MovieDeps) recordScrapeHistory(scrapeCtx context.Context, showOfflineEvidence bool, movieID, rawInput string, status models.HistoryStatus, errMsg string) {
+	if d.HistoryRepo == nil {
+		return
+	}
+	auditCtx, auditCancel := context.WithTimeout(evidenceAuditContext(scrapeCtx, showOfflineEvidence), 5*time.Second)
+	defer auditCancel()
+	_ = d.HistoryRepo.Create(auditCtx, &models.History{
+		MovieID:      movieID,
+		Operation:    models.HistoryOpScrape,
+		OriginalPath: redactURLCredentials(rawInput),
+		Status:       status,
+		ErrorMessage: errMsg,
+	})
+}
+
+func (d MovieDeps) finalizeScrapePoster(c *gin.Context, scrapeCtx context.Context, showOfflineEvidence bool, movie *models.Movie) bool {
+	if pg := d.getPosterGen(); pg != nil && movie != nil {
+		_ = pg.GeneratePoster(evidencePosterContext(c.Request.Context(), scrapeCtx, showOfflineEvidence), models.SentinelJobID().String(), movie)
+	}
+	if showOfflineEvidence && scrapeCtx.Err() != nil {
+		core.WriteError(c, http.StatusGatewayTimeout, scrapeCancelledMessage)
+		return false
+	}
+	return true
+}
+
+func derefTranslationWarning(w *string) string {
+	if w == nil {
+		return ""
+	}
+	return *w
+}
+
 // @Summary Scrape movie metadata
 // @Description Scrape metadata from configured sources and cache in database
 // @Tags movies
@@ -56,147 +111,83 @@ func failedScrapeStatus(result *scrape.ScrapeResult) int {
 // @Router /api/v1/scrape [post]
 func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req contracts.ScrapeRequest
-
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[contracts.ScrapeRequest](c)
+		if !ok {
 			return
 		}
-
-		scrapeCtx, releaseEvidence, admissionErr := deps.beginEvidence(c.Request.Context(), req.ShowOfflineEvidence)
-		if admissionErr != nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: admissionErr.Error()})
+		scrapeCtx, releaseEvidence, ok := deps.beginEvidenceForRequest(c, req.ShowOfflineEvidence)
+		if !ok {
 			return
 		}
 		defer releaseEvidence()
-		if req.ShowOfflineEvidence && scrapeCtx.Err() != nil {
-			c.JSON(http.StatusGatewayTimeout, contracts.ErrorResponse{Error: scrapeCancelledMessage})
-			return
-		}
 
 		req.ID = strings.TrimSpace(req.ID)
 		if req.ID == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "id is required"})
+			core.WriteError(c, http.StatusBadRequest, "id is required")
+			return
+		}
+		if c.Request.Context().Err() != nil {
+			core.WriteError(c, http.StatusServiceUnavailable, "Request cancelled by client")
 			return
 		}
 
-		select {
-		case <-c.Request.Context().Done():
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: "Request cancelled by client"})
-			return
-		default:
-		}
-
-		cmd := scrape.ScrapeCmd{
-			RawInput:         req.ID,
-			ForceRefresh:     req.Force,
-			SelectedScrapers: req.SelectedScrapers,
-		}
-
-		wf := deps.getWorkflow()
-		if wf == nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "workflow not available"})
+		wf, ok := deps.requireWorkflow(c)
+		if !ok {
 			return
 		}
+		cmd := scrape.ScrapeCmd{RawInput: req.ID, ForceRefresh: req.Force, SelectedScrapers: req.SelectedScrapers}
 		result, meta, err := wf.Scrape(scrapeCtx, cmd)
+		safeInput := redactURLCredentials(cmd.RawInput)
 		if scrapeCtx.Err() != nil {
-			if deps.HistoryRepo != nil && !errors.Is(scrapeCtx.Err(), context.Canceled) {
-				auditCtx, auditCancel := context.WithTimeout(evidenceAuditContext(scrapeCtx, req.ShowOfflineEvidence), 5*time.Second)
-				defer auditCancel()
-				safeInput := redactURLCredentials(cmd.RawInput)
-				_ = deps.HistoryRepo.Create(auditCtx, &models.History{
-					MovieID:      safeInput,
-					Operation:    models.HistoryOpScrape,
-					OriginalPath: safeInput,
-					Status:       models.HistoryStatusFailed,
-					ErrorMessage: "scrape timed out",
-				})
+			if !errors.Is(scrapeCtx.Err(), context.Canceled) {
+				deps.recordScrapeHistory(scrapeCtx, req.ShowOfflineEvidence, safeInput, cmd.RawInput, models.HistoryStatusFailed, "scrape timed out")
 			}
-			c.JSON(http.StatusGatewayTimeout, contracts.ErrorResponse{Error: "scrape timed out"})
+			core.WriteError(c, http.StatusGatewayTimeout, "scrape timed out")
 			return
 		}
 		if err != nil {
-			if deps.HistoryRepo != nil && !errors.Is(err, context.Canceled) {
-				auditCtx, auditCancel := context.WithTimeout(evidenceAuditContext(scrapeCtx, req.ShowOfflineEvidence), 5*time.Second)
-				defer auditCancel()
-				safeInput := redactURLCredentials(cmd.RawInput)
-				_ = deps.HistoryRepo.Create(auditCtx, &models.History{
-					MovieID:      safeInput,
-					Operation:    models.HistoryOpScrape,
-					OriginalPath: safeInput,
-					Status:       models.HistoryStatusFailed,
-					ErrorMessage: scrape.RedactEmbeddedURLs(err.Error()),
-				})
+			if !errors.Is(err, context.Canceled) {
+				deps.recordScrapeHistory(scrapeCtx, req.ShowOfflineEvidence, safeInput, cmd.RawInput, models.HistoryStatusFailed, scrape.RedactEmbeddedURLs(err.Error()))
 			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+			core.WriteError(c, http.StatusInternalServerError, err.Error())
 			return
 		}
-
 		if result.Status == scrape.StatusFailed {
 			errMsg := "Movie not found"
 			if result.Message != "" {
 				errMsg = scrape.RedactEmbeddedURLs(result.Message)
 			}
-			if deps.HistoryRepo != nil {
-				auditCtx, auditCancel := context.WithTimeout(evidenceAuditContext(scrapeCtx, req.ShowOfflineEvidence), 5*time.Second)
-				defer auditCancel()
-				safeInput := redactURLCredentials(cmd.RawInput)
-				movieID := safeInput
-				for _, sr := range result.ScraperResults {
-					if sr.ID != "" {
-						movieID = sr.ID
-						break
-					}
+			movieID := safeInput
+			for _, sr := range result.ScraperResults {
+				if sr.ID != "" {
+					movieID = sr.ID
+					break
 				}
-				_ = deps.HistoryRepo.Create(auditCtx, &models.History{
-					MovieID:      movieID,
-					Operation:    models.HistoryOpScrape,
-					OriginalPath: safeInput,
-					Status:       models.HistoryStatusFailed,
-					ErrorMessage: errMsg,
-				})
 			}
-			c.JSON(failedScrapeStatus(result), contracts.ErrorResponse{Error: errMsg})
+			deps.recordScrapeHistory(scrapeCtx, req.ShowOfflineEvidence, movieID, cmd.RawInput, models.HistoryStatusFailed, errMsg)
+			core.WriteError(c, failedScrapeStatus(result), errMsg)
 			return
 		}
 
-		if deps.HistoryRepo != nil && result.Movie != nil {
-			auditCtx, auditCancel := context.WithTimeout(evidenceAuditContext(scrapeCtx, req.ShowOfflineEvidence), 5*time.Second)
-			defer auditCancel()
-			_ = deps.HistoryRepo.Create(auditCtx, &models.History{
-				MovieID:      result.Movie.ID,
-				Operation:    models.HistoryOpScrape,
-				OriginalPath: redactURLCredentials(cmd.RawInput),
-				Status:       models.HistoryStatusSuccess,
-			})
+		if result.Movie != nil {
+			deps.recordScrapeHistory(scrapeCtx, req.ShowOfflineEvidence, result.Movie.ID, cmd.RawInput, models.HistoryStatusSuccess, "")
 		}
-
-		if pg := deps.getPosterGen(); pg != nil && result.Movie != nil {
-			_ = pg.GeneratePoster(evidencePosterContext(c.Request.Context(), scrapeCtx, req.ShowOfflineEvidence), models.SentinelJobID().String(), result.Movie)
-		}
-
-		if req.ShowOfflineEvidence && scrapeCtx.Err() != nil {
-			c.JSON(http.StatusGatewayTimeout, contracts.ErrorResponse{Error: scrapeCancelledMessage})
+		if !deps.finalizeScrapePoster(c, scrapeCtx, req.ShowOfflineEvidence, result.Movie) {
 			return
 		}
 
-		cached := result.Cached
 		sourcesUsed := len(result.ScraperResults)
-		if cached {
+		if result.Cached {
 			sourcesUsed = 0
 		}
-
-		resp := contracts.ScrapeResponse{
-			OfflineEvidence: result.OfflineEvidence.Clone(),
-			Cached:          cached,
-			Movie:           contracts.MovieViewFromModel(result.Movie),
-			SourcesUsed:     sourcesUsed,
-		}
-		if meta.TranslationWarning != nil {
-			resp.TranslationWarning = *meta.TranslationWarning
-		}
-		resp.TranslationWarningCode = meta.TranslationWarningCode
-		c.JSON(http.StatusOK, resp)
+		c.JSON(http.StatusOK, contracts.ScrapeResponse{
+			OfflineEvidence:        result.OfflineEvidence.Clone(),
+			Cached:                 result.Cached,
+			Movie:                  contracts.MovieViewFromModel(result.Movie),
+			SourcesUsed:            sourcesUsed,
+			TranslationWarning:     derefTranslationWarning(meta.TranslationWarning),
+			TranslationWarningCode: meta.TranslationWarningCode,
+		})
 	}
 }
 
@@ -210,21 +201,12 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 // @Router /api/v1/movies/{id} [get]
 func getMovie(deps MovieDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id := c.Param("id")
-
-		movie, err := deps.FindByID(c.Request.Context(), id)
+		movie, err := deps.FindByID(c.Request.Context(), c.Param("id"))
 		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "Movie not found"})
-				return
-			}
-			core.RespondInternalError(c, err)
+			core.WriteLookupError(c, err, "Movie not found")
 			return
 		}
-
-		response := contracts.MovieResponse{Movie: contracts.MovieViewFromModel(movie)}
-
-		c.JSON(http.StatusOK, response)
+		c.JSON(http.StatusOK, contracts.MovieResponse{Movie: contracts.MovieViewFromModel(movie)})
 	}
 }
 
@@ -240,16 +222,12 @@ func getMovie(deps MovieDeps) gin.HandlerFunc {
 func listMovies(deps MovieDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		limit, offset := core.ParsePagination(c, 20, 500)
-
 		movies, err := deps.List(c.Request.Context(), limit, offset)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, err) {
 			return
 		}
-
 		c.JSON(http.StatusOK, contracts.MoviesResponse{
-			Movies: contracts.MovieViewSliceFromModels(movies),
-			Count:  len(movies),
+			Movies: contracts.MovieViewSliceFromModels(movies), Count: len(movies),
 		})
 	}
 }

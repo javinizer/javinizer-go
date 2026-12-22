@@ -29,6 +29,15 @@ func lookupResultByResultID(job worker.BatchJobInterface, resultID string) (*res
 	return result, filePaths, true
 }
 
+func lookupResultOrNotFound(c *gin.Context, job worker.BatchJobInterface, resultID string) (*resultstore.MovieResult, []string, bool) {
+	result, filePaths, found := lookupResultByResultID(job, resultID)
+	if !found {
+		core.WriteError(c, http.StatusNotFound, fmt.Sprintf("Result %s not found in job", resultID))
+		return nil, nil, false
+	}
+	return result, filePaths, true
+}
+
 // @Summary Update movie in batch job
 // @Description Update a movie's metadata within a batch job's results
 // @Tags web
@@ -65,25 +74,19 @@ func shouldPreserveCachedActresses(payload, baseline *models.Movie) bool {
 
 func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		deps := rt.Deps()
 		resultID := c.Param("resultId")
-
-		var req contracts.UpdateMovieRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[contracts.UpdateMovieRequest](c)
+		if !ok {
 			return
 		}
-
-		job, release, admitted := admitOrWriteError(c, deps.GetJobStore().AcquireEditAccess)
+		job, release, admitted := admitOrWriteError(c, rt.Deps().GetJobStore().AcquireEditAccess)
 		if !admitted {
 			return
 		}
 		defer release()
 
-		result, _, found := lookupResultByResultID(job, resultID)
-
-		if !found {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: fmt.Sprintf("Result %s not found in job", resultID)})
+		result, _, ok := lookupResultOrNotFound(c, job, resultID)
+		if !ok {
 			return
 		}
 		movieID := result.FileMatchInfo.MovieID
@@ -91,7 +94,7 @@ func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 		if req.Movie != nil && req.Movie.PosterCropBounds != nil {
 			fingerprint := strings.ToLower(strings.TrimSpace(req.Movie.PosterCropBounds.SourceFingerprint))
 			if fingerprint != "" && !assetidentity.ValidFingerprint(fingerprint) {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "poster_crop_bounds.source_fingerprint must be a 64-character SHA-256 hex digest"})
+				core.WriteError(c, http.StatusBadRequest, "poster_crop_bounds.source_fingerprint must be a 64-character SHA-256 hex digest")
 				return
 			}
 			req.Movie.PosterCropBounds.SourceFingerprint = fingerprint
@@ -101,7 +104,7 @@ func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 		movie.DisplayTitle = movie.Title
 		preserveCachedActresses := shouldPreserveReviewCast(req.Movie, result.Movie)
 		if !preserveCachedActresses && (strings.TrimSpace(req.Movie.CastVersion) == "" || (req.ExpectedResultRevision == nil && len(req.ExpectedResultRevisions) == 0)) {
-			c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: "explicit cast changes require an authoritative cast version and result revision; refresh the batch and retry"})
+			core.WriteError(c, http.StatusConflict, "explicit cast changes require an authoritative cast version and result revision; refresh the batch and retry")
 			return
 		}
 		var actressEditGuard *worker.ActressEditGuard
@@ -120,13 +123,16 @@ func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 		}
 
-		opRev, opFam, opErr := job.UpdateMovieFamilyWithEcho(c.Request.Context(), movieID, resultID, movie, worker.FamilySaveOptions{CarryCropGeometry: !req.PosterCropBoundsFieldPresent, ExpectedResultRevision: req.ExpectedResultRevision, ExpectedResultRevisions: req.ExpectedResultRevisions, PreserveCachedActresses: preserveCachedActresses, ActressEditGuard: actressEditGuard, RenderDisplayTitle: renderDisplayTitle})
+		opRev, opFam, opErr := job.UpdateMovieFamilyWithEcho(c.Request.Context(), movieID, resultID, movie, worker.FamilySaveOptions{
+			CarryCropGeometry: !req.PosterCropBoundsFieldPresent, ExpectedResultRevision: req.ExpectedResultRevision,
+			ExpectedResultRevisions: req.ExpectedResultRevisions, PreserveCachedActresses: preserveCachedActresses,
+			ActressEditGuard: actressEditGuard, RenderDisplayTitle: renderDisplayTitle,
+		})
 		if opErr != nil {
 			logging.Errorf("Failed to update movie family %s: %v", movieID, opErr)
 			writeEditOpError(c, fmt.Errorf("failed to update movie: %w", opErr))
 			return
 		}
-
 		c.JSON(http.StatusOK, contracts.MovieResponse{Movie: contracts.MovieViewFromModel(movie), Revision: opRev, Revisions: opFam})
 	}
 }
@@ -145,34 +151,29 @@ func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 // @Router /api/v1/batch/{id}/results/{resultId}/display-title-preview [post]
 func previewDisplayTitle(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req contracts.DisplayTitlePreviewRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[contracts.DisplayTitlePreviewRequest](c)
+		if !ok {
 			return
 		}
 		if req.Movie == nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "movie is required"})
+			core.WriteError(c, http.StatusBadRequest, "movie is required")
 			return
 		}
-
 		snap, snapErr := snapshotForJobID(c.Request.Context(), rt, c.Param("id"))
-		if snapErr != nil {
-			core.RespondInternalError(c, snapErr)
+		if core.WriteInternalErrorIf(c, snapErr) {
 			return
 		}
 		factory, err := snap.WorkflowFactory()
 		if err != nil || factory == nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("Failed to create workflow for display-title preview: %v", err)})
+			core.WriteError(c, http.StatusInternalServerError, fmt.Sprintf("Failed to create workflow for display-title preview: %v", err))
 			return
 		}
-
 		movie, resolveErr := authoritativePreviewMovie(c.Request.Context(), rt.Deps(), c.Param("id"), c.Param("resultId"), req.Movie)
 		if resolveErr != nil {
 			resolveErr.Write(c)
 			return
 		}
-		rendered := factory.RenderDisplayTitle(c.Request.Context(), movie)
-		c.JSON(http.StatusOK, contracts.DisplayTitlePreviewResponse{DisplayTitle: rendered})
+		c.JSON(http.StatusOK, contracts.DisplayTitlePreviewResponse{DisplayTitle: factory.RenderDisplayTitle(c.Request.Context(), movie)})
 	}
 }
 
@@ -189,34 +190,25 @@ func previewDisplayTitle(rt *core.APIRuntime) gin.HandlerFunc {
 // @Router /api/v1/batch/{id}/results/{resultId}/exclude [post]
 func excludeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		deps := rt.Deps()
-		jobID := c.Param("id")
-		resultID := c.Param("resultId")
-
-		job, release, admitted := admitOrWriteError(c, deps.GetJobStore().AcquireExclusionAccess)
+		jobID, resultID := c.Param("id"), c.Param("resultId")
+		job, release, admitted := admitOrWriteError(c, rt.Deps().GetJobStore().AcquireExclusionAccess)
 		if !admitted {
 			return
 		}
 		defer release()
 
-		result, filePaths, found := lookupResultByResultID(job, resultID)
-
-		if !found {
+		result, filePaths, ok := lookupResultOrNotFound(c, job, resultID)
+		if !ok {
 			logging.Debugf("[ExcludeBatchMovie] No matches found for resultID=%s", resultID)
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: fmt.Sprintf("Result %s not found in job", resultID)})
 			return
 		}
-
 		movieID := result.FileMatchInfo.MovieID
-
 		logging.Debugf("[ExcludeBatchMovie] Excluding family for movieID=%s (%d file(s))", movieID, len(filePaths))
 		if err := job.ExcludeMovieFamily(c.Request.Context(), movieID); err != nil {
 			writeEditOpError(c, err)
 			return
 		}
-
 		logging.Infof("Movie %s (%d file(s)) excluded from batch job %s", movieID, len(filePaths), jobID)
-
 		c.JSON(http.StatusOK, gin.H{messageResponseKey: "Movie excluded from organization"})
 	}
 }
@@ -240,20 +232,16 @@ func batchExcludeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		deps := rt.Deps()
 		jobID := c.Param("id")
-
-		var req contracts.BatchExcludeRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[contracts.BatchExcludeRequest](c)
+		if !ok {
 			return
 		}
-
 		if len(req.ResultIDs) == 0 {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "result_ids is required and must not be empty"})
+			core.WriteError(c, http.StatusBadRequest, "result_ids is required and must not be empty")
 			return
 		}
-
 		if len(req.ResultIDs) > bulkExcludeMaxMovies {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: fmt.Sprintf("result_ids must not exceed %d items", bulkExcludeMaxMovies)})
+			core.WriteError(c, http.StatusBadRequest, fmt.Sprintf("result_ids must not exceed %d items", bulkExcludeMaxMovies))
 			return
 		}
 
@@ -263,48 +251,25 @@ func batchExcludeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 		defer release()
 
-		var excluded []string
-		var failed []contracts.BatchExcludeFailed
-
+		excluded := []string{}
+		failed := []contracts.BatchExcludeFailed{}
 		for _, resultID := range req.ResultIDs {
 			result, _, found := lookupResultByResultID(job, resultID)
-
 			if !found {
-				failed = append(failed, contracts.BatchExcludeFailed{
-					ResultID: resultID,
-					Error:    fmt.Sprintf("Result %s not found in job", resultID),
-				})
+				failed = append(failed, contracts.BatchExcludeFailed{ResultID: resultID, Error: fmt.Sprintf("Result %s not found in job", resultID)})
 				continue
 			}
-
 			movieID := result.FileMatchInfo.MovieID
 			if err := job.ExcludeMovieFamily(c.Request.Context(), movieID); err != nil {
-				failed = append(failed, contracts.BatchExcludeFailed{
-					ResultID: resultID,
-					Error:    err.Error(),
-				})
+				failed = append(failed, contracts.BatchExcludeFailed{ResultID: resultID, Error: err.Error()})
 				continue
 			}
 			excluded = append(excluded, movieID)
 		}
 
 		logging.Infof("Batch exclude: %d movie(s) excluded, %d failed from batch job %s", len(excluded), len(failed), jobID)
-
-		updatedStatus := job.GetStatus()
-		jobResponse := buildBatchJobResponse(updatedStatus)
+		jobResponse := buildBatchJobResponse(job.GetStatus())
 		enrichBatchJobResponse(c.Request.Context(), deps, jobResponse)
-
-		if excluded == nil {
-			excluded = []string{}
-		}
-		if failed == nil {
-			failed = []contracts.BatchExcludeFailed{}
-		}
-
-		c.JSON(http.StatusOK, contracts.BatchExcludeResponse{
-			Excluded: excluded,
-			Failed:   failed,
-			Job:      jobResponse,
-		})
+		c.JSON(http.StatusOK, contracts.BatchExcludeResponse{Excluded: excluded, Failed: failed, Job: jobResponse})
 	}
 }

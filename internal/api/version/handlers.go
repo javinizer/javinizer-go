@@ -61,10 +61,55 @@ func detectInstallMethod() string {
 	return update.DetectInstallMethod(exe).String()
 }
 
-func applyEnvironment(response *VersionStatusResponse, env system.Environment) {
-	response.InstallEnvironment = string(env)
-	response.UpgradeInstructions = system.UpgradeInstructions(env)
-	response.UpgradeCommands = system.UpgradeCommands(env, runtime.GOOS, false, "", detectInstallMethod())
+func handleVersion(deps commandutil.CoreDepsReader, force bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		cfg := deps.GetConfig()
+		service := update.NewService(update.UpdateConfig{
+			Enabled:                   cfg.System.VersionCheckEnabled,
+			VersionCheckIntervalHours: cfg.System.VersionCheckIntervalHours,
+			StableOnly:                cfg.System.VersionCheckStableOnly,
+		})
+		ctx := c.Request.Context()
+		var cancel context.CancelFunc
+		if force {
+			ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+		}
+		var stateSource update.UpdateSource
+		var latest, checkedAt, errMsg string
+		var available, prerelease bool
+		if force {
+			state, _ := service.ForceCheck(ctx)
+			stateSource, latest, available, prerelease, checkedAt, errMsg = state.Source, state.Version, state.Available, state.Prerelease, state.CheckedAt, state.Error
+		} else {
+			state, _ := service.GetStatus(ctx)
+			stateSource, latest, available, prerelease, checkedAt, errMsg = state.Source, state.Version, state.Available, state.Prerelease, state.CheckedAt, state.Error
+		}
+
+		env := deps.InstallEnvironment()
+		resp := &VersionStatusResponse{
+			Current:             version.Short(),
+			Commit:              version.Commit,
+			BuildDate:           version.BuildDate,
+			InstallEnvironment:  string(env),
+			UpgradeInstructions: system.UpgradeInstructions(env),
+			UpgradeCommands:     system.UpgradeCommands(env, runtime.GOOS, false, "", detectInstallMethod()),
+		}
+		if !force && stateSource == update.UpdateSourceDisabled {
+			resp.Source = string(update.UpdateSourceDisabled)
+			c.JSON(http.StatusOK, resp)
+			return
+		}
+		if !force && (stateSource == update.UpdateSourceNone || checkedAt == "") {
+			resp.Source = string(update.UpdateSourceNone)
+			c.JSON(http.StatusOK, resp)
+			return
+		}
+		resp.Latest, resp.UpdateAvailable, resp.Prerelease = latest, available, prerelease
+		resp.CheckedAt, resp.Source, resp.Error = checkedAt, string(stateSource), errMsg
+		resp.UpgradeCommands = system.UpgradeCommands(env, runtime.GOOS, resp.Prerelease, resp.Latest, detectInstallMethod())
+		c.JSON(http.StatusOK, resp)
+	}
 }
 
 // @Summary Get version status
@@ -74,61 +119,7 @@ func applyEnvironment(response *VersionStatusResponse, env system.Environment) {
 // @Success 200 {object} VersionStatusResponse
 // @Router /api/v1/version [get]
 func versionStatus(deps commandutil.CoreDepsReader) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		cfg := deps.GetConfig()
-		service := update.NewService(update.UpdateConfig{
-			Enabled:                   cfg.System.VersionCheckEnabled,
-			VersionCheckIntervalHours: cfg.System.VersionCheckIntervalHours,
-			StableOnly:                cfg.System.VersionCheckStableOnly,
-		})
-
-		currentVer := version.Short()
-		commit := version.Commit
-		buildDate := version.BuildDate
-
-		state, _ := service.GetStatus(c.Request.Context())
-
-		env := deps.InstallEnvironment()
-		response := &VersionStatusResponse{
-			Current:   currentVer,
-			Commit:    commit,
-			BuildDate: buildDate,
-			Source:    string(update.UpdateSourceCached),
-		}
-		applyEnvironment(response, env)
-
-		if state.Source == update.UpdateSourceDisabled {
-			response.Latest = ""
-			response.UpdateAvailable = false
-			response.CheckedAt = ""
-			response.Source = string(update.UpdateSourceDisabled)
-			c.JSON(http.StatusOK, response)
-			return
-		}
-
-		if state.Source == update.UpdateSourceNone || state.CheckedAt == "" {
-			response.Latest = ""
-			response.UpdateAvailable = false
-			response.CheckedAt = ""
-			response.Source = string(update.UpdateSourceNone)
-			c.JSON(http.StatusOK, response)
-			return
-		}
-
-		response.Latest = state.Version
-		response.UpdateAvailable = state.Available
-		response.Prerelease = state.Prerelease
-		response.CheckedAt = state.CheckedAt
-		response.Source = string(state.Source)
-
-		response.UpgradeCommands = system.UpgradeCommands(env, runtime.GOOS, response.Prerelease, response.Latest, detectInstallMethod())
-
-		if state.Error != "" {
-			response.Error = state.Error
-		}
-
-		c.JSON(http.StatusOK, response)
-	}
+	return handleVersion(deps, false)
 }
 
 // @Summary Force version check
@@ -138,37 +129,5 @@ func versionStatus(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 // @Success 200 {object} VersionStatusResponse
 // @Router /api/v1/version/check [post]
 func versionCheck(deps commandutil.CoreDepsReader) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		cfg := deps.GetConfig()
-		service := update.NewService(update.UpdateConfig{
-			Enabled:                   cfg.System.VersionCheckEnabled,
-			VersionCheckIntervalHours: cfg.System.VersionCheckIntervalHours,
-			StableOnly:                cfg.System.VersionCheckStableOnly,
-		})
-
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
-		defer cancel()
-
-		state, _ := service.ForceCheck(ctx)
-
-		env := deps.InstallEnvironment()
-		response := &VersionStatusResponse{
-			Current:    version.Short(),
-			Commit:     version.Commit,
-			BuildDate:  version.BuildDate,
-			Latest:     "",
-			Prerelease: false,
-		}
-		applyEnvironment(response, env)
-
-		response.Source = string(state.Source)
-		response.Error = state.Error
-		response.Latest = state.Version
-		response.Prerelease = state.Prerelease
-		response.UpdateAvailable = state.Available
-		response.CheckedAt = state.CheckedAt
-
-		response.UpgradeCommands = system.UpgradeCommands(env, runtime.GOOS, response.Prerelease, response.Latest, detectInstallMethod())
-		c.JSON(http.StatusOK, response)
-	}
+	return handleVersion(deps, true)
 }

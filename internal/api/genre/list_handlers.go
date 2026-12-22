@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
 )
 
 type ignoredGenresResponse struct {
@@ -56,15 +58,21 @@ var favoriteGenreListSpec = genreListSpec{
 	response:    func(genres []string) any { return favoriteGenresResponse{Favorites: genres, Count: len(genres)} },
 }
 
+func requireGenreStore(c *gin.Context, deps GenreDeps) bool {
+	if deps.ConfigStore == nil {
+		core.WriteError(c, http.StatusServiceUnavailable, genreStoreUnavailableMessage)
+		return false
+	}
+	return true
+}
+
 func listGenreList(deps GenreDeps, spec genreListSpec) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if deps.ConfigStore == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
+		if !requireGenreStore(c, deps) {
 			return
 		}
 		genres, err := spec.get(deps.ConfigStore, c.Request.Context())
-		if err != nil {
-			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, storeErrorStatus(err), err) {
 			return
 		}
 		c.JSON(http.StatusOK, spec.response(genres))
@@ -73,18 +81,15 @@ func listGenreList(deps GenreDeps, spec genreListSpec) gin.HandlerFunc {
 
 func replaceGenreList(deps GenreDeps, spec genreListSpec) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if deps.ConfigStore == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
+		if !requireGenreStore(c, deps) {
 			return
 		}
-		var req genreListUpdateRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[genreListUpdateRequest](c)
+		if !ok {
 			return
 		}
 		genres := normalizeGenreList(req.Genres)
-		if err := spec.set(deps.ConfigStore, c.Request.Context(), genres); err != nil {
-			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
+		if err := spec.set(deps.ConfigStore, c.Request.Context(), genres); core.WriteErrorIf(c, storeErrorStatus(err), err) {
 			return
 		}
 		c.JSON(http.StatusOK, spec.response(genres))
@@ -93,23 +98,20 @@ func replaceGenreList(deps GenreDeps, spec genreListSpec) gin.HandlerFunc {
 
 func addGenreListItem(deps GenreDeps, spec genreListSpec) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if deps.ConfigStore == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
+		if !requireGenreStore(c, deps) {
 			return
 		}
-		var req genreAddRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[genreAddRequest](c)
+		if !ok {
 			return
 		}
 		genre := strings.TrimSpace(req.Genre)
 		if genre == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "genre is required"})
+			core.WriteError(c, http.StatusBadRequest, "genre is required")
 			return
 		}
 		result, changed, err := spec.add(deps.ConfigStore, c.Request.Context(), genre)
-		if err != nil {
-			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, storeErrorStatus(err), err) {
 			return
 		}
 		status := http.StatusCreated
@@ -122,22 +124,19 @@ func addGenreListItem(deps GenreDeps, spec genreListSpec) gin.HandlerFunc {
 
 func deleteGenreListItem(deps GenreDeps, spec genreListSpec) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if deps.ConfigStore == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
+		if !requireGenreStore(c, deps) {
 			return
 		}
-		genre := strings.TrimSpace(c.Query("genre"))
-		if genre == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "genre query parameter is required"})
+		genre, ok := core.RequireQuery(c, "genre", "genre query parameter is required")
+		if !ok {
 			return
 		}
 		result, changed, err := spec.remove(deps.ConfigStore, c.Request.Context(), genre)
-		if err != nil {
-			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, storeErrorStatus(err), err) {
 			return
 		}
 		if !changed {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: spec.notFoundMsg})
+			core.WriteError(c, http.StatusNotFound, spec.notFoundMsg)
 			return
 		}
 		c.JSON(http.StatusOK, spec.response(result))
@@ -263,34 +262,17 @@ func deleteFavoriteGenre(deps GenreDeps) gin.HandlerFunc {
 func normalizeGenreList(in []string) []string {
 	out := make([]string, 0, len(in))
 	for _, g := range in {
-		trimmed := strings.TrimSpace(g)
-		if trimmed == "" {
-			continue
-		}
-		if !containsString(out, trimmed) {
+		if trimmed := strings.TrimSpace(g); trimmed != "" && !slices.Contains(out, trimmed) {
 			out = append(out, trimmed)
 		}
 	}
 	return out
 }
 
-func containsString(s []string, v string) bool {
-	for _, item := range s {
-		if item == v {
-			return true
-		}
-	}
-	return false
-}
+func containsString(s []string, v string) bool { return slices.Contains(s, v) }
 
 func removeString(s []string, v string) []string {
-	out := make([]string, 0, len(s))
-	for _, item := range s {
-		if item != v {
-			out = append(out, item)
-		}
-	}
-	return out
+	return slices.DeleteFunc(append([]string{}, s...), func(item string) bool { return item == v })
 }
 
 func storeErrorStatus(err error) int {

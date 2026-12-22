@@ -5,8 +5,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
-	"github.com/javinizer/javinizer-go/internal/logging"
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
@@ -24,15 +24,10 @@ type actressSearchResponse = models.Actress
 // @Router /api/v1/actresses/search [get]
 func searchActresses(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		query := c.Query("q")
-
-		actresses, err := deps.ActressRepo.Search(c.Request.Context(), query)
-		if err != nil {
-			logging.Errorf("actress search failed: %v", err)
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "internal server error"})
+		actresses, err := deps.ActressRepo.Search(c.Request.Context(), c.Query("q"))
+		if core.WriteInternalErrorIf(c, err) {
 			return
 		}
-
 		c.JSON(http.StatusOK, actresses)
 	}
 }
