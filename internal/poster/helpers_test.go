@@ -27,13 +27,12 @@ var errWedge = errWedgeType{}
 
 type hookFS struct {
 	afero.Fs
-	onCreate   func(name string) (afero.File, error)
-	onOpen     func(name string) (afero.File, error)
-	onOpenFile func(name string, flag int, perm os.FileMode) (afero.File, error)
-	onStat     func(name string) (os.FileInfo, error)
-	onRemove   func(name string) error
-	onRename   func(oldname, newname string) error
-	onMkdirAll func(path string, perm os.FileMode) error
+	onCreate   func(string) (afero.File, error)
+	onOpen     func(string) (afero.File, error)
+	onOpenFile func(string, int, os.FileMode) (afero.File, error)
+	onStat     func(string) (os.FileInfo, error)
+	onRemove   func(string) error
+	onRename   func(string, string) error
 }
 
 func (f *hookFS) Create(n string) (afero.File, error) {
@@ -72,32 +71,12 @@ func (f *hookFS) Rename(o, n string) error {
 	}
 	return f.Fs.Rename(o, n)
 }
-func (f *hookFS) MkdirAll(p string, perm os.FileMode) error {
-	if f.onMkdirAll != nil {
-		return f.onMkdirAll(p, perm)
-	}
-	return f.Fs.MkdirAll(p, perm)
-}
 
 type hookFile struct {
 	afero.File
-	onRead  func(p []byte) (int, error)
-	onWrite func(p []byte) (int, error)
 	onClose func() error
 }
 
-func (f *hookFile) Read(p []byte) (int, error) {
-	if f.onRead != nil {
-		return f.onRead(p)
-	}
-	return f.File.Read(p)
-}
-func (f *hookFile) Write(p []byte) (int, error) {
-	if f.onWrite != nil {
-		return f.onWrite(p)
-	}
-	return f.File.Write(p)
-}
 func (f *hookFile) Close() error {
 	if f.onClose != nil {
 		return f.onClose()
@@ -108,8 +87,7 @@ func (f *hookFile) Close() error {
 func renameAtFailFS(base afero.Fs, failAt map[int]bool) (*hookFS, *int) {
 	calls := 0
 	return &hookFS{Fs: base, onRename: func(o, n string) error {
-		calls++
-		if failAt[calls] {
+		if calls++; failAt[calls] {
 			return errors.New("rename wedged")
 		}
 		return base.Rename(o, n)
@@ -152,7 +130,7 @@ func statFailFS(base afero.Fs, path string) afero.Fs {
 	}}
 }
 
-func removeFailFS(base afero.Fs, fail func(name string) bool) afero.Fs {
+func removeFailFS(base afero.Fs, fail func(string) bool) afero.Fs {
 	return &hookFS{Fs: base, onRemove: func(n string) error {
 		if fail(filepath.ToSlash(n)) {
 			return errWedge
@@ -183,7 +161,7 @@ func encodePosterTestJPEG(t *testing.T, w, h int) []byte {
 	return buf.Bytes()
 }
 
-func createTestJPEG(fs afero.Fs, path string, width, height int) error {
+func createTestJPEG(fs afero.Fs, path string, w, h int) error {
 	if err := fs.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -192,7 +170,7 @@ func createTestJPEG(fs afero.Fs, path string, width, height int) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	return jpeg.Encode(f, image.NewRGBA(image.Rect(0, 0, width, height)), &jpeg.Options{Quality: 90})
+	return jpeg.Encode(f, image.NewRGBA(image.Rect(0, 0, w, h)), &jpeg.Options{Quality: 90})
 }
 
 func seedFiles(t *testing.T, fs afero.Fs, dir string, files map[string]string) {
@@ -208,32 +186,32 @@ func seedPosterPair(t *testing.T, fs afero.Fs, dir, id string) {
 	seedFiles(t, fs, dir, map[string]string{id + "-full.jpg": "full-bytes", id + ".jpg": "crop-bytes"})
 }
 
-func newTestManager(httpClient httpclientiface.HTTPClient) *PosterManager {
-	return NewPosterManager(afero.NewMemMapFs(), "/tmp/javinizer-test", httpClient, 0)
+func newTestManager(c httpclientiface.HTTPClient) *PosterManager {
+	return NewPosterManager(afero.NewMemMapFs(), "/tmp/javinizer-test", c, 0)
 }
-
-func newTestManagerBypassSSRF(httpClient httpclientiface.HTTPClient) *PosterManager {
-	return newTestManager(httpClient).WithSSRFCheck(func(string) error { return nil })
+func newTestManagerBypassSSRF(c httpclientiface.HTTPClient) *PosterManager {
+	return newTestManager(c).WithSSRFCheck(allowAllSSRF)
 }
-
 func allowAllSSRF(string) error { return nil }
 
-func newJPEGServer(t *testing.T, body []byte) *httptest.Server {
+func newHandlerServer(t *testing.T, fn http.HandlerFunc) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write(body)
-	}))
+	srv := httptest.NewServer(fn)
 	t.Cleanup(srv.Close)
 	return srv
 }
 
+func newJPEGServer(t *testing.T, body []byte) *httptest.Server {
+	t.Helper()
+	return newHandlerServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(body)
+	})
+}
+
 type zeroReader struct{}
 
-func (zeroReader) Read(p []byte) (int, error) {
-	clear(p)
-	return len(p), nil
-}
+func (zeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 
 type failingHTTPClient struct{}
 
@@ -243,7 +221,7 @@ func (*failingHTTPClient) Do(*http.Request) (*http.Response, error) {
 
 type scriptedHTTPClient struct {
 	attempts atomic.Int32
-	doFn     func(attempt int32, req *http.Request) (*http.Response, error)
+	doFn     func(int32, *http.Request) (*http.Response, error)
 }
 
 func (c *scriptedHTTPClient) Do(req *http.Request) (*http.Response, error) {
@@ -251,17 +229,16 @@ func (c *scriptedHTTPClient) Do(req *http.Request) (*http.Response, error) {
 }
 
 type fakePosterManager struct {
-	stageErr   error
-	promoteErr error
-	discarded  int
-	handle     *StagedPoster
-	cropRes    *cropResult
+	stageErr, promoteErr error
+	discarded            int
+	handle               *StagedPoster
+	cropRes              *cropResult
 }
 
-func (f *fakePosterManager) CropWithBounds(context.Context, string, string, int, int, int, int, int) (*cropResult, error) {
+func (*fakePosterManager) CropWithBounds(context.Context, string, string, int, int, int, int, int) (*cropResult, error) {
 	return &cropResult{}, nil
 }
-func (f *fakePosterManager) DownloadFromURL(context.Context, string, string, string, string, string) (*cropResult, error) {
+func (*fakePosterManager) DownloadFromURL(context.Context, string, string, string, string, string) (*cropResult, error) {
 	return &cropResult{}, nil
 }
 func (f *fakePosterManager) StagePosterDownload(context.Context, StagePosterRequest) (*StagedPoster, error) {

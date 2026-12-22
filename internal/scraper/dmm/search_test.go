@@ -49,16 +49,11 @@ func newDMMCachedSearchContainmentScraper(t *testing.T) (*scraper, func()) {
 
 func dmmDirectProbeURLs() []string {
 	return []string{
-		"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=ssis00200/",
-		"https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ssis00200/",
-		"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=ssis00200/",
-		"https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ssis00200/",
-		"https://video.dmm.co.jp/av/content/?id=ssis00200",
-		"https://video.dmm.co.jp/amateur/content/?id=ssis00200",
-		"https://www.dmm.co.jp/rental/ppr/-/detail/=/cid=1ssis00200r/",
-		"https://www.dmm.co.jp/rental/ppr/-/detail/=/cid=2ssis00200r/",
-		"https://www.dmm.co.jp/rental/ppr/-/detail/=/cid=4ssis00200r/",
-		"https://www.dmm.co.jp/rental/ppr/-/detail/=/cid=5ssis00200r/",
+		"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=ssis00200/", "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ssis00200/",
+		"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=ssis00200/", "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ssis00200/",
+		"https://video.dmm.co.jp/av/content/?id=ssis00200", "https://video.dmm.co.jp/amateur/content/?id=ssis00200",
+		"https://www.dmm.co.jp/rental/ppr/-/detail/=/cid=1ssis00200r/", "https://www.dmm.co.jp/rental/ppr/-/detail/=/cid=2ssis00200r/",
+		"https://www.dmm.co.jp/rental/ppr/-/detail/=/cid=4ssis00200r/", "https://www.dmm.co.jp/rental/ppr/-/detail/=/cid=5ssis00200r/",
 	}
 }
 
@@ -68,11 +63,7 @@ type dmmDirectProbeBody struct {
 	closeErr      error
 }
 
-func (b *dmmDirectProbeBody) Read(p []byte) (int, error) {
-	b.reads.Add(1)
-	return b.ReadCloser.Read(p)
-}
-
+func (b *dmmDirectProbeBody) Read(p []byte) (int, error) { b.reads.Add(1); return b.ReadCloser.Read(p) }
 func (b *dmmDirectProbeBody) Close() error {
 	b.closes.Add(1)
 	err := b.ReadCloser.Close()
@@ -83,24 +74,16 @@ func (b *dmmDirectProbeBody) Close() error {
 }
 
 func TestParseHTMLNewSiteAndRatings(t *testing.T) {
-	html := `<html><head><meta property="og:title" content="Test New Site Title"><meta property="og:description" content="Desc"><meta property="og:image" content="https://awsimgsrc.dmm.co.jp/pics_dig/video/ipx00535/ipx00535pl.jpg"><script type="application/ld+json">{"@type":"VideoObject","name":"Test Video","description":"JSON-LD description","aggregateRating":{"ratingValue":4.5,"ratingCount":200}}</script></head><body><h1>Test New Site Title</h1><table><tr><th>メーカー</th><td><a href="/maker/1">New Studio</a></td></tr><tr><th>シリーズ</th><td><a href="/series/1">New Series</a></td></tr></table><img src="https://awsimgsrc.dmm.co.jp/pics_dig/video/ipx00535/ipx00535-1.jpg"/><img src="https://awsimgsrc.dmm.co.jp/pics_dig/video/ipx00535/ipx00535-2.jpg"/><img src="https://awsimgsrc.dmm.co.jp/pics_dig/video/ipx00535/ipx00535pl.jpg"/></body></html>`
+	const raw = `<html><head><meta property="og:title" content="Test New Site Title"><meta property="og:description" content="Desc"><meta property="og:image" content="https://awsimgsrc.dmm.co.jp/pics_dig/video/ipx00535/ipx00535pl.jpg"><script type="application/ld+json">{"@type":"VideoObject","name":"Test Video","description":"JSON-LD description","aggregateRating":{"ratingValue":4.5,"ratingCount":200}}</script></head><body><h1>Test New Site Title</h1><table><tr><th>メーカー</th><td><a href="/maker/1">New Studio</a></td></tr><tr><th>シリーズ</th><td><a href="/series/1">New Series</a></td></tr></table><img src="https://awsimgsrc.dmm.co.jp/pics_dig/video/ipx00535/ipx00535-1.jpg"/><img src="https://awsimgsrc.dmm.co.jp/pics_dig/video/ipx00535/ipx00535-2.jpg"/><img src="https://awsimgsrc.dmm.co.jp/pics_dig/video/ipx00535/ipx00535pl.jpg"/></body></html>`
 	settings := createTestSettings(true, nil)
 	settings.ScrapeActress = ptrBool(true)
 	sc := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(true, false))
 	stubDMMMetadataRequests(t, sc)
-	res, err := sc.parseHTML(context.Background(), boundaryDocument(t, html), "https://video.dmm.co.jp/av/content/?id=ipx00535")
+	res, err := sc.parseHTML(context.Background(), boundaryDocument(t, raw), "https://video.dmm.co.jp/av/content/?id=ipx00535")
 	require.NoError(t, err)
-	assert.Equal(t, "dmm", res.Source)
-	assert.Equal(t, "Test New Site Title", res.Title)
+	assert.Equal(t, []any{"dmm", "Test New Site Title", "New Studio", "New Series", 9.0, 200, 2}, []any{res.Source, res.Title, res.Maker, res.Series, res.Rating.Score, res.Rating.Votes, len(res.ScreenshotURL)})
 	assert.NotEmpty(t, res.Description)
-	assert.Equal(t, "New Studio", res.Maker)
-	assert.Equal(t, "New Series", res.Series)
-	require.NotNil(t, res.Rating)
-	assert.Equal(t, 9.0, res.Rating.Score)
-	assert.Equal(t, 200, res.Rating.Votes)
 	assert.Contains(t, res.CoverURL, "pl.jpg")
-	assert.Len(t, res.ScreenshotURL, 2)
-
 	for _, tc := range []struct {
 		html      string
 		expectNil bool
@@ -118,8 +101,7 @@ func TestParseHTMLNewSiteAndRatings(t *testing.T) {
 			assert.Nil(t, r)
 		} else {
 			require.NotNil(t, r)
-			assert.Equal(t, tc.score, r.Score)
-			assert.Equal(t, tc.votes, r.Votes)
+			assert.Equal(t, []any{tc.score, tc.votes}, []any{r.Score, r.Votes})
 		}
 	}
 }
@@ -134,52 +116,44 @@ func TestCandidateURLsAndMiscHelpers(t *testing.T) {
 		{"https://video.dmm.co.jp/av/content/?id=mdb087", "mdb087", false, false},
 		{"https://video.dmm.co.jp/av/content/?id=mdb087", "mdb087", true, true},
 		{"https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/", "61mdb087", false, true},
-		{"javascript:void(0)", "test001", false, false},
-		{"mailto:test@example.com", "test001", false, false},
+		{"javascript:void(0)", "test001", false, false}, {"mailto:test@example.com", "test001", false, false},
 	} {
 		settings := createTestSettings(true, nil)
 		settings.UseBrowser = tc.browser
 		sc := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, tc.browser))
-		cands := sc.extractCandidateURLs(boundaryDocument(t, `<a href="`+tc.href+`">x</a>`), tc.cid)
-		assert.Equal(t, tc.want, len(cands) > 0, tc.href)
+		assert.Equal(t, tc.want, len(sc.extractCandidateURLs(boundaryDocument(t, `<a href="`+tc.href+`">x</a>`), tc.cid)) > 0, tc.href)
 	}
-
 	s := &scraper{settings: models.ScraperSettings{Enabled: true}}
 	for _, tc := range []struct {
 		url  string
 		want bool
 	}{
-		{"https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=test001/", true},
-		{"https://video.dmm.co.jp/av/content/?id=test001", true},
-		{"https://www.dmm.com/digital/videoa/-/detail/=/cid=test001/", true},
-		{"https://pics.dmm.co.jp/images/test.jpg", false},
-		{"https://awsimgsrc.dmm.co.jp/images/test.jpg", false},
-		{"https://example.com/test", false},
-		{"://bad-url", false},
+		{"https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=test001/", true}, {"https://video.dmm.co.jp/av/content/?id=test001", true},
+		{"https://www.dmm.com/digital/videoa/-/detail/=/cid=test001/", true}, {"https://pics.dmm.co.jp/images/test.jpg", false},
+		{"https://awsimgsrc.dmm.co.jp/images/test.jpg", false}, {"https://example.com/test", false}, {"://bad-url", false},
 	} {
 		assert.Equal(t, tc.want, s.CanHandleURL(tc.url), tc.url)
 	}
-	id, err := s.ExtractIDFromURL("https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/")
-	require.NoError(t, err)
-	assert.Equal(t, "ipx00535", id)
-	id, err = s.ExtractIDFromURL("https://video.dmm.co.jp/av/content/?id=ipx00535")
-	require.NoError(t, err)
-	assert.Equal(t, "ipx00535", id)
-	_, err = s.ExtractIDFromURL("https://example.com/no-cid-here")
+	for _, u := range []string{"https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/", "https://video.dmm.co.jp/av/content/?id=ipx00535"} {
+		id, err := s.ExtractIDFromURL(u)
+		require.NoError(t, err)
+		assert.Equal(t, "ipx00535", id)
+	}
+	_, err := s.ExtractIDFromURL("https://example.com/no-cid-here")
 	require.Error(t, err)
 	for _, tc := range []struct {
 		host string
 		want bool
-	}{
-		{"dmm.co.jp", true}, {"pics.dmm.co.jp", true}, {"dmm.com", true}, {"libredmm.com", false}, {"", false}, {"example.com", false},
-	} {
+	}{{"dmm.co.jp", true}, {"pics.dmm.co.jp", true}, {"dmm.com", true}, {"libredmm.com", false}, {"", false}, {"example.com", false}} {
 		_, _, ok := s.ResolveDownloadProxyForHost(tc.host)
 		assert.Equal(t, tc.want, ok, tc.host)
 	}
-	assert.Equal(t, "https://pics.dmm.co.jp/test.jpg", extractBackgroundImageURL(`background-image: url("https://pics.dmm.co.jp/test.jpg");`))
-	assert.Equal(t, "//pics.dmm.co.jp/test.jpg", extractBackgroundImageURL(`background-image: url(//pics.dmm.co.jp/test.jpg);`))
-	assert.Equal(t, "", extractBackgroundImageURL("no background-image here"))
-	assert.Equal(t, "", extractBackgroundImageURL(""))
+	for _, tc := range []struct{ in, want string }{
+		{`background-image: url("https://pics.dmm.co.jp/test.jpg");`, "https://pics.dmm.co.jp/test.jpg"},
+		{`background-image: url(//pics.dmm.co.jp/test.jpg);`, "//pics.dmm.co.jp/test.jpg"}, {"no background-image here", ""}, {"", ""},
+	} {
+		assert.Equal(t, tc.want, extractBackgroundImageURL(tc.in))
+	}
 	for _, tc := range []struct{ in, want string }{
 		{"きゃ", "kya"}, {"しゅ", "syu"}, {"ちょ", "tyo"}, {"にゅ", "nyu"}, {"ひょ", "hyo"}, {"みゃ", "mya"}, {"りゅ", "ryu"}, {"って", "tte"}, {"abc", "abc"}, {"", ""},
 	} {
@@ -193,39 +167,30 @@ func TestCandidateURLsAndMiscHelpers(t *testing.T) {
 		url  string
 		want int
 	}{
-		{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abc123/", 350},
-		{"https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=abc123/", 300},
-		{"https://www.dmm.co.jp/digital/videoc/-/detail/=/cid=abc123/", 300},
-		{"https://video.dmm.co.jp/amateur/content/abc123/", 250},
-		{"https://video.dmm.co.jp/av/content/?id=abc123", 200},
-		{"https://www.dmm.co.jp/monthly/premium/-/detail/=/cid=abc123/", 150},
-		{"https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=abc123/", 100},
-		{"https://www.dmm.co.jp/rental/ppr/-/detail/=/cid=abc123/", 0},
-		{"https://www.dmm.co.jp/unknown/path/", 0},
+		{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abc123/", 350}, {"https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=abc123/", 300},
+		{"https://www.dmm.co.jp/digital/videoc/-/detail/=/cid=abc123/", 300}, {"https://video.dmm.co.jp/amateur/content/abc123/", 250},
+		{"https://video.dmm.co.jp/av/content/?id=abc123", 200}, {"https://www.dmm.co.jp/monthly/premium/-/detail/=/cid=abc123/", 150},
+		{"https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=abc123/", 100}, {"https://www.dmm.co.jp/rental/ppr/-/detail/=/cid=abc123/", 0}, {"https://www.dmm.co.jp/unknown/path/", 0},
 	} {
 		assert.Equal(t, tc.want, urlPriority(tc.url), tc.url)
 	}
-	disabled := newScraper(&models.ScraperSettings{Enabled: false}, &models.ProxyConfig{}, models.FlareSolverrConfig{}, createTestDMMOptions(false, false))
-	assert.False(t, disabled.IsEnabled())
-	assert.NoError(t, newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{}, dmmOptions{}).Close())
-	_, err = newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{}, dmmOptions{}).ScrapeURL(context.Background(), "https://example.com/not-handled")
+	assert.False(t, newScraper(&models.ScraperSettings{Enabled: false}, &models.ProxyConfig{}, models.FlareSolverrConfig{}, createTestDMMOptions(false, false)).IsEnabled())
+	en := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{}, dmmOptions{})
+	assert.NoError(t, en.Close())
+	_, err = en.ScrapeURL(context.Background(), "https://example.com/not-handled")
 	require.Error(t, err)
-	_, err = newScraper(&models.ScraperSettings{Enabled: true}, testGlobalProxy, testGlobalFlareSolverr, createTestDMMOptions(false, false)).GetURL(context.Background(), "ipx-535")
+	_, err = en.GetURL(context.Background(), "ipx-535")
 	assert.ErrorContains(t, err, "movie not found on DMM")
-
 	for _, tc := range []struct{ id, url, want string }{
 		{"", "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/", "RCT-00156H"},
-		{"", "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=dv00899ai/", ""},
-		{"", "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abp1234/", ""},
-		{"", "https://www.dmm.co.jp/digital/videoa/-/list/=/sort=rank/", ""},
-		{"DV-818AI", "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/", "DV-818AI"},
+		{"", "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=dv00899ai/", ""}, {"", "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abp1234/", ""},
+		{"", "https://www.dmm.co.jp/digital/videoa/-/list/=/sort=rank/", ""}, {"DV-818AI", "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/", "DV-818AI"},
 	} {
 		res := &models.ScraperResult{ID: tc.id}
 		fillMarkerIDFromURL(res, tc.url)
 		assert.Equal(t, tc.want, res.ID)
 	}
 	fillMarkerIDFromURL(nil, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/")
-
 	doc := boundaryDocument(t, `<a class="fn-sampleVideoBtn" onclick="video_url: 'https://media.example/legacy.mp4'"></a><video><source src="https://media.example/streaming.mp4"></video>`)
 	assert.Equal(t, "https://media.example/legacy.mp4", (&scraper{}).extractTrailerURL(doc, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abc001/"))
 	assert.Equal(t, "https://media.example/streaming.mp4", (&scraper{}).extractTrailerURL(doc, "https://video.dmm.co.jp/av/content/?id=abc001"))
@@ -236,13 +201,7 @@ func TestScrapeURLStatusesAndStreamingContract(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		want   string
-	}{
-		{http.StatusBadGateway, ""},
-		{http.StatusNotFound, "not found"},
-		{http.StatusTooManyRequests, ""},
-		{http.StatusUnavailableForLegalReasons, "geo-restriction"},
-		{http.StatusFound, ""},
-	} {
+	}{{http.StatusBadGateway, ""}, {http.StatusNotFound, "not found"}, {http.StatusTooManyRequests, ""}, {http.StatusUnavailableForLegalReasons, "geo-restriction"}, {http.StatusFound, ""}} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(tc.status) }))
 		s := &scraper{enabled: true, rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(&dmmTestTransport{server: srv}), settings: models.ScraperSettings{Enabled: true}}
 		_, err := s.ScrapeURL(context.Background(), "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/")
@@ -252,12 +211,10 @@ func TestScrapeURLStatusesAndStreamingContract(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.want)
 		}
 	}
-
 	sBrowser := &scraper{enabled: true, rateLimiter: ratelimit.NewLimiter(0), client: resty.New(), settings: models.ScraperSettings{Enabled: true}, useBrowser: true, browserConfig: models.BrowserConfig{Enabled: true, Timeout: 1}}
 	stubDMMBrowser(t, sBrowser, "https://video.dmm.co.jp/av/content/?id=test001/", "", errors.New("fixture browser failed"))
 	_, err := sBrowser.ScrapeURL(context.Background(), "https://video.dmm.co.jp/av/content/?id=test001/")
 	require.Error(t, err)
-
 	const sourceURL = "https://video.dmm.co.jp/av/content/?id=abc00123"
 	for _, tc := range []struct {
 		name, metadata, title, description, maker string
@@ -277,23 +234,11 @@ func TestScrapeURLStatusesAndStreamingContract(t *testing.T) {
 			res, err := s.ScrapeURL(context.Background(), sourceURL)
 			require.NoError(t, err)
 			require.Equal(t, []string{"GET " + sourceURL}, reqs)
-			require.Equal(t, "ABC-123", res.ID)
-			require.Equal(t, tc.title, res.Title)
-			require.Equal(t, tc.description, res.Description)
-			require.Equal(t, tc.maker, res.Maker)
-			require.Equal(t, res.CoverURL, res.PosterURL)
-			require.True(t, res.ShouldCropPoster)
+			require.Equal(t, []any{"ABC-123", tc.title, tc.description, tc.maker, res.CoverURL, true}, []any{res.ID, res.Title, res.Description, res.Maker, res.PosterURL, res.ShouldCropPoster})
 			if tc.structured {
-				require.Equal(t, "https://fixtures.invalid/structured.jpg", res.CoverURL)
-				require.Equal(t, "https://fixtures.invalid/trailer.mp4", res.TrailerURL)
-				require.Equal(t, []string{"Drama", "Documentary"}, res.Genres)
-				require.Equal(t, 8.5, res.Rating.Score)
-				require.Equal(t, 17, res.Rating.Votes)
+				require.Equal(t, []any{"https://fixtures.invalid/structured.jpg", "https://fixtures.invalid/trailer.mp4", []string{"Drama", "Documentary"}, 8.5, 17}, []any{res.CoverURL, res.TrailerURL, res.Genres, res.Rating.Score, res.Rating.Votes})
 			} else {
-				require.Equal(t, "https://fixtures.invalid/html.jpg", res.CoverURL)
-				require.Empty(t, res.TrailerURL)
-				require.Nil(t, res.ReleaseDate)
-				require.Nil(t, res.Rating)
+				require.Equal(t, []any{"https://fixtures.invalid/html.jpg", "", (*time.Time)(nil), (*models.Rating)(nil)}, []any{res.CoverURL, res.TrailerURL, res.ReleaseDate, res.Rating})
 			}
 		})
 	}
@@ -301,88 +246,60 @@ func TestScrapeURLStatusesAndStreamingContract(t *testing.T) {
 
 func TestSearchAndGetURLFlows(t *testing.T) {
 	t.Run("detail status error", func(t *testing.T) {
-		repo := newDMMTestRepo(t)
-		require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: "IPX-777", ContentID: "ipx00777", Source: "dmm"}))
-		sc := newScraper(&models.ScraperSettings{Enabled: true}, &models.ProxyConfig{}, models.FlareSolverrConfig{}, dmmOptions{ContentIDRepo: repo})
-		sc.client.SetTransport(newDMMSearchRT(map[string]dmmMockResp{
-			searchURLFor("ipx777"):    {200, `<a href="/digital/videoa/-/detail/=/cid=ipx00777/">IPX-777</a>`},
-			digitalURLFor("ipx00777"): {502, "bad gateway"},
-		}))
+		sc, _ := newMappedDMM(t, "IPX-777", "ipx00777")
+		sc.client.SetTransport(newDMMSearchRT(map[string]dmmMockResp{searchURLFor("ipx777"): {200, `<a href="/digital/videoa/-/detail/=/cid=ipx00777/">IPX-777</a>`}, digitalURLFor("ipx00777"): {502, "bad gateway"}}))
 		res, err := sc.Search(context.Background(), "IPX-777")
 		require.Error(t, err)
 		assert.Nil(t, res)
 		se, ok := models.AsScraperError(err)
 		require.True(t, ok && se.StatusCode == http.StatusBadGateway)
 	})
-
 	t.Run("prefers search over direct URL", func(t *testing.T) {
-		repo := newDMMTestRepo(t)
-		require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: "MDB-087", ContentID: "61mdb087", Source: "dmm"}))
-		sc := newScraper(&models.ScraperSettings{Enabled: true}, &models.ProxyConfig{}, models.FlareSolverrConfig{}, dmmOptions{ContentIDRepo: repo})
-		searchPage := `<a href="/monthly/standard/-/detail/=/cid=61mdb087/">Monthly</a>`
-		monthlyPage := `<html><body><h1 id="title" class="item">MDB-087 Monthly Result</h1><div class="mg-b20 lh4"><p class="mg-b20">Found through search.</p></div><table><tr><td>Release: 2024/04/05</td></tr><tr><td>Runtime: 140 minutes</td></tr></table><a href="?maker=456">Monthly Maker</a></body></html>`
-		sc.client.SetTransport(newDMMSearchRT(map[string]dmmMockResp{
-			searchURLFor("mdb087"):   {200, searchPage},
-			searchURLFor("61mdb087"): {200, searchPage},
-			"https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/": {200, monthlyPage},
-		}))
+		sc, _ := newMappedDMM(t, "MDB-087", "61mdb087")
+		const (
+			searchPage  = `<a href="/monthly/standard/-/detail/=/cid=61mdb087/">Monthly</a>`
+			monthlyPage = `<html><body><h1 id="title" class="item">MDB-087 Monthly Result</h1><div class="mg-b20 lh4"><p class="mg-b20">Found through search.</p></div><table><tr><td>Release: 2024/04/05</td></tr><tr><td>Runtime: 140 minutes</td></tr></table><a href="?maker=456">Monthly Maker</a></body></html>`
+			monthlyURL  = "https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/"
+		)
+		sc.client.SetTransport(newDMMSearchRT(map[string]dmmMockResp{searchURLFor("mdb087"): {200, searchPage}, searchURLFor("61mdb087"): {200, searchPage}, monthlyURL: {200, monthlyPage}}))
 		u, err := sc.GetURL(context.Background(), "MDB-087")
 		require.NoError(t, err)
-		assert.Equal(t, "https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/", u)
+		assert.Equal(t, monthlyURL, u)
 		res, err := sc.Search(context.Background(), "MDB-087")
 		require.NoError(t, err)
-		assert.Equal(t, "MDB-087 Monthly Result", res.Title)
-		assert.Equal(t, "Monthly Maker", res.Maker)
-		assert.Equal(t, "Found through search.", res.Description)
+		assert.Equal(t, []string{"MDB-087 Monthly Result", "Monthly Maker", "Found through search."}, []string{res.Title, res.Maker, res.Description})
 	})
-
 	t.Run("search errors and browser video fetch error", func(t *testing.T) {
-		repo := newDMMTestRepo(t)
-		require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: "SRF-001", ContentID: "srf00001", Source: "dmm"}))
-		sc := newScraper(&models.ScraperSettings{Enabled: true}, &models.ProxyConfig{}, models.FlareSolverrConfig{}, dmmOptions{ContentIDRepo: repo})
+		sc, repo := newMappedDMM(t, "SRF-001", "srf00001")
 		sc.client.SetTransport(newErrorTransport(errors.New("connection refused")))
 		_, err := sc.GetURL(context.Background(), "SRF-001")
 		require.ErrorContains(t, err, "connection refused")
-
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: "RLNF-001", ContentID: "rlnf00001", Source: "dmm"}))
-		sc.client.SetTransport(newDMMSearchRT(map[string]dmmMockResp{
-			searchURLFor("rlnf00001"): {200, `<a href="/digital/videoa/-/detail/=/cid=rlnf00001/">RLNF-001</a>`},
-			searchURLFor("rlnf-001"):  {200, `<a href="/digital/videoa/-/detail/=/cid=rlnf00001/">RLNF-001</a>`},
-			searchURLFor("rlnf001"):   {200, `<a href="/digital/videoa/-/detail/=/cid=rlnf00001/">RLNF-001</a>`},
-		}))
+		for _, m := range []models.ContentIDMapping{{SearchID: "RLNF-001", ContentID: "rlnf00001", Source: "dmm"}, {SearchID: "IPX-535", ContentID: "ipx00535", Source: "dmm"}, {SearchID: "SSIS-100", ContentID: "ssis00100", Source: "dmm"}} {
+			require.NoError(t, repo.Create(context.Background(), &m))
+		}
+		sc.client.SetTransport(newDMMSearchRT(map[string]dmmMockResp{searchURLFor("rlnf00001"): {200, `<a href="/digital/videoa/-/detail/=/cid=rlnf00001/">RLNF-001</a>`}, searchURLFor("rlnf-001"): {200, `<a href="/digital/videoa/-/detail/=/cid=rlnf00001/">RLNF-001</a>`}, searchURLFor("rlnf001"): {200, `<a href="/digital/videoa/-/detail/=/cid=rlnf00001/">RLNF-001</a>`}}))
 		_, err = sc.Search(ctx, "RLNF-001")
 		require.Error(t, err)
-
-		require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: "IPX-535", ContentID: "ipx00535", Source: "dmm"}))
 		stubDMMCanceledRequest(t, sc, searchURLFor("ipx535"))
 		_, err = sc.GetURL(ctx, "IPX-535")
 		require.ErrorContains(t, err, context.Canceled.Error())
-
-		require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: "SSIS-100", ContentID: "ssis00100", Source: "dmm"}))
-		sc.client.SetTransport(newDMMSearchRT(map[string]dmmMockResp{
-			searchURLFor("ssis100"):    {500, "error"},
-			searchURLFor("ssis-100"):   {500, "error"},
-			searchURLFor("ssis00100"):  {500, "error"},
-			digitalURLFor("ssis00100"): {200, "<html><body>ok</body></html>"},
-		}))
+		sc.client.SetTransport(newDMMSearchRT(map[string]dmmMockResp{searchURLFor("ssis100"): {500, "error"}, searchURLFor("ssis-100"): {500, "error"}, searchURLFor("ssis00100"): {500, "error"}, digitalURLFor("ssis00100"): {200, "<html><body>ok</body></html>"}}))
 		_, err = sc.GetURL(context.Background(), "SSIS-100")
 		se, ok := models.AsScraperError(err)
 		require.True(t, ok && se.StatusCode == http.StatusInternalServerError)
 
-		sb, _ := newRemasterTestScraper(t)
-		sb.useBrowser = true
-		sb.browserFetch = func(context.Context, string) (pageSnapshot, error) {
-			return pageSnapshot{}, errors.New("no local chrome")
-		}
-		sb.cacheContentID(context.Background(), "ABF-030", "118abf030")
-		sb.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
+		sb, _ := newRemasterRT(t, func(u string) (int, string) {
 			if strings.Contains(u, "video.dmm.co.jp/amateur/content/") {
 				return 200, `<h1 id="title" class="item">Amateur</h1>`
 			}
 			return 404, ""
-		}})
+		})
+		sb.useBrowser, sb.browserFetch = true, func(context.Context, string) (pageSnapshot, error) {
+			return pageSnapshot{}, errors.New("no local chrome")
+		}
+		sb.cacheContentID(context.Background(), "ABF-030", "118abf030")
 		_, err = sb.Search(context.Background(), "ABF-030")
 		require.ErrorContains(t, err, "browser fetch failed")
 
@@ -418,28 +335,21 @@ func TestBatch6_GetURLCtxWithResolutionAborts(t *testing.T) {
 		direct    bool
 		cancelErr bool
 		wantCode  int
-	}{
-		{"search 403", false, false, http.StatusForbidden},
-		{"search cancel", false, true, 0},
-		{"direct 403", true, false, http.StatusForbidden},
-	} {
+	}{{"search 403", false, false, http.StatusForbidden}, {"search cancel", false, true, 0}, {"direct 403", true, false, http.StatusForbidden}} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := newDMMTestRepo(t)
 			require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: "IPX-535", ContentID: "ipx00535", Source: "dmm"}))
 			var hits atomic.Int32
-			s := &scraper{
-				enabled: true, contentIDRepo: repo, rateLimiter: ratelimit.NewLimiter(0),
-				client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
-					if tc.direct && strings.HasPrefix(r.URL.Path, "/search/") {
-						return dmmFixtureResponse(r, http.StatusOK, "<html></html>"), nil
-					}
-					hits.Add(1)
-					if tc.cancelErr {
-						return nil, context.Canceled
-					}
-					return dmmFixtureResponse(r, http.StatusForbidden, "blocked"), nil
-				})),
-			}
+			s := &scraper{enabled: true, contentIDRepo: repo, rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if tc.direct && strings.HasPrefix(r.URL.Path, "/search/") {
+					return dmmFixtureResponse(r, http.StatusOK, "<html></html>"), nil
+				}
+				hits.Add(1)
+				if tc.cancelErr {
+					return nil, context.Canceled
+				}
+				return dmmFixtureResponse(r, http.StatusForbidden, "blocked"), nil
+			}))}
 			_, _, err := s.getURLCtxWithResolution(context.Background(), "IPX-535")
 			require.Error(t, err)
 			if tc.cancelErr {
@@ -455,26 +365,18 @@ func TestBatch6_GetURLCtxWithResolutionAborts(t *testing.T) {
 
 func TestSearchContainmentAndBlankCache(t *testing.T) {
 	t.Run("rejects over-depth search docs", func(t *testing.T) {
-		physical := "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=ssis00200/"
-		digital := digitalURLFor("ssis00200")
+		physical, digital := "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=ssis00200/", digitalURLFor("ssis00200")
 		anchor := `<a href="` + physical + `">SSIS-200</a>`
 		malformed := anchor + strings.Repeat("<dl>", 511)
 		_, err := goquery.NewDocumentFromReader(strings.NewReader(anchor + strings.Repeat("<dl>", 510)))
 		require.NoError(t, err)
 		_, err = goquery.NewDocumentFromReader(strings.NewReader(malformed))
 		require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
-		queries := []string{searchURLFor("ssis200"), searchURLFor("ssis-200"), searchURLFor("ssis00200")}
-		probes := dmmDirectProbeURLs()
+		queries, probes := []string{searchURLFor("ssis200"), searchURLFor("ssis-200"), searchURLFor("ssis00200")}, dmmDirectProbeURLs()
 		for _, tc := range []struct {
-			name        string
-			validSearch bool
-			directWorks bool
-			wantURL     string
-		}{
-			{"later valid search", true, false, digital},
-			{"all fail", false, false, ""},
-			{"direct recovers", false, true, digital},
-		} {
+			name, wantURL            string
+			validSearch, directWorks bool
+		}{{"later valid search", digital, true, false}, {"all fail", "", false, false}, {"direct recovers", digital, false, true}} {
 			t.Run(tc.name, func(t *testing.T) {
 				s, assertUnchanged := newDMMCachedSearchContainmentScraper(t)
 				var reqs []string
@@ -519,7 +421,6 @@ func TestSearchContainmentAndBlankCache(t *testing.T) {
 			})
 		}
 	})
-
 	for _, tc := range []struct {
 		name string
 		ctx  func() (context.Context, context.CancelFunc)
@@ -551,18 +452,12 @@ func TestSearchContainmentAndBlankCache(t *testing.T) {
 			require.Zero(t, calls)
 		})
 	}
-
 	for _, tc := range []struct {
 		name, value string
 		hasMatch    bool
-	}{
-		{"empty mapping", "", true},
-		{"whitespace mapping", " \t ", true},
-		{"no match", "", false},
-	} {
+	}{{"empty mapping", "", true}, {"whitespace mapping", " \t ", true}, {"no match", "", false}} {
 		t.Run("blankCache/"+tc.name, func(t *testing.T) {
-			ctx := context.Background()
-			repo := newDMMTestRepo(t)
+			ctx, repo := context.Background(), newDMMTestRepo(t)
 			require.NoError(t, repo.Create(ctx, &models.ContentIDMapping{SearchID: "TST-123", ContentID: tc.value, Source: "dmm"}))
 			s := newDMMSearchContainmentScraper(t, repo)
 			const related = "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=tst00123/"
@@ -580,14 +475,11 @@ func TestSearchContainmentAndBlankCache(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, related, got)
-			require.Equal(t, "tst00123", mapping.ContentID)
+			require.Equal(t, []string{related, "tst00123"}, []string{got, mapping.ContentID})
 		})
 	}
-
 	t.Run("no match preserves cache and recovers", func(t *testing.T) {
-		ctx := context.Background()
-		repo := newDMMTestRepo(t)
+		ctx, repo := context.Background(), newDMMTestRepo(t)
 		require.NoError(t, repo.Create(ctx, &models.ContentIDMapping{SearchID: "ABP-420", ContentID: "abp00420", Source: "dmm"}))
 		before, err := repo.GetAll(ctx)
 		require.NoError(t, err)
@@ -609,7 +501,6 @@ func TestSearchContainmentAndBlankCache(t *testing.T) {
 		afterMiss, err := repo.GetAll(ctx)
 		require.NoError(t, err)
 		require.Equal(t, before, afterMiss)
-
 		responses[queries[0]] = nonProduct + `<a href="/mono/dvd/-/detail/=/cid=ipx00535/">IPX-535</a>`
 		got, err = s.ResolveContentIDCtx(ctx, "IPX-535")
 		require.NoError(t, err)
@@ -641,18 +532,13 @@ type dmmCancelAfterCheckContext struct {
 	cancel context.CancelFunc
 }
 
-func (ctx dmmCancelAfterCheckContext) Err() error {
-	err := ctx.Context.Err()
-	ctx.cancel()
-	return err
-}
+func (ctx dmmCancelAfterCheckContext) Err() error { err := ctx.Context.Err(); ctx.cancel(); return err }
 
 func assertDMMImmediateRateLimitSlot(t *testing.T, limiter *ratelimit.Limiter) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	obs := &dmmObservedWaitContext{Context: ctx, waiting: make(chan struct{})}
-	res := make(chan error, 1)
-	done := make(chan struct{})
+	res, done := make(chan error, 1), make(chan struct{})
 	go func() { defer close(done); res <- limiter.Wait(obs) }()
 	t.Cleanup(func() { cancel(); <-done })
 	select {
@@ -680,14 +566,10 @@ func TestTryDirectURLsCancellation(t *testing.T) {
 			assertDMMImmediateRateLimitSlot(t, s.rateLimiter)
 		})
 	}
-
 	for _, firstStatus := range []int{0, http.StatusOK, http.StatusFound} {
 		t.Run(fmt.Sprintf("inflight/%d", firstStatus), func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
-			started := make(chan context.Context, 1)
-			release := make(chan struct{})
-			done := make(chan struct{})
-			out := make(chan []urlCandidate, 1)
+			started, release, done, out := make(chan context.Context, 1), make(chan struct{}), make(chan struct{}), make(chan []urlCandidate, 1)
 			var reqs atomic.Int32
 			wantReqs := int32(1)
 			if firstStatus != 0 {
@@ -726,7 +608,6 @@ func TestTryDirectURLsCancellation(t *testing.T) {
 			}
 		})
 	}
-
 	t.Run("queued cancellation", func(t *testing.T) {
 		limiter := ratelimit.NewLimiter(time.Hour)
 		require.NoError(t, limiter.Wait(context.Background()))
@@ -737,8 +618,7 @@ func TestTryDirectURLsCancellation(t *testing.T) {
 			reqs.Add(1)
 			return dmmFixtureResponse(req, http.StatusOK, ""), nil
 		}))}
-		out := make(chan []urlCandidate, 1)
-		done := make(chan struct{})
+		out, done := make(chan []urlCandidate, 1), make(chan struct{})
 		go func() { defer close(done); out <- s.tryDirectURLs(obs, "ssis00200") }()
 		t.Cleanup(func() { cancel(); <-done })
 		<-obs.waiting
@@ -749,8 +629,7 @@ func TestTryDirectURLsCancellation(t *testing.T) {
 }
 
 func TestGetURLClosesDirectProbeResponses(t *testing.T) {
-	probes := dmmDirectProbeURLs()
-	queries := []string{searchURLFor("ssis200"), searchURLFor("ssis-200"), searchURLFor("ssis00200")}
+	probes, queries := dmmDirectProbeURLs(), []string{searchURLFor("ssis200"), searchURLFor("ssis-200"), searchURLFor("ssis00200")}
 	for _, tc := range []struct {
 		name, location, wantURL                    string
 		status                                     int
@@ -851,7 +730,6 @@ func TestGetURLClosesDirectProbeResponses(t *testing.T) {
 			assertUnchanged()
 		})
 	}
-
 	t.Run("loopback connections", func(t *testing.T) {
 		s, assertUnchanged := newDMMCachedSearchContainmentScraper(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -944,7 +822,6 @@ func TestRemasterResolutionAndVerification(t *testing.T) {
 		assert.True(t, cachedRemasterIdentityMatches("x", "9t28123h", "h", "t28", "", false))
 		assert.False(t, remasterid.AnchoredCIDSeriesMatches("t28123", "t"))
 	})
-
 	t.Run("candidate extraction forms and spellings", func(t *testing.T) {
 		assert.Nil(t, remasterSearchSpellings("plainword"))
 		assert.Nil(t, remasterSearchSpellings(""))
@@ -952,7 +829,6 @@ func TestRemasterResolutionAndVerification(t *testing.T) {
 		cands := extractRemasterContentIDCandidates(boundaryDocument(t, `<a href="/mono/dvd/-/detail/=/cid=/">e</a><a href="https://video.dmm.co.jp/av/content/?id=">e</a><a href="/digital/videoa/-/detail/=/cid=1rct00156h/">w</a><a>n</a><a href="https://video.dmm.co.jp/av/content/?id=1rct00156h">v</a><a href="https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=1rct00156h/">f</a><a href="/digital/videoa/-/detail/=/cid=1ipx00535h/">s</a><a href="/digital/videoa/-/detail/=/cid=1rct00156/">b</a><a href="/digital/videoa/-/detail/=/cid=ab12zz/">m</a><a href="/digital/videoa/-/detail/=/cid=x/">x</a>`), "rct", "h", "")
 		require.Len(t, cands, 3)
 	})
-
 	t.Run("query error paths", func(t *testing.T) {
 		for _, tc := range []struct {
 			name, id, want string
@@ -960,14 +836,10 @@ func TestRemasterResolutionAndVerification(t *testing.T) {
 			cancel, wait   bool
 		}{
 			{"remaster transport", "RCT-156H", "", newErrorTransport(errors.New("boom")), false, false},
-			{"remaster 403", "RCT-156H", "", newStatusTransport(403), false, false},
-			{"remaster 500", "RCT-156H", "", newStatusTransport(500), false, false},
-			{"remaster canceled", "RCT-156H", "", newStatusTransport(200), true, false},
-			{"remaster wait fail", "RCT-156H", "rate limit wait failed", newStatusTransport(200), true, true},
-			{"markerless wait fail", "IPX-535", "rate limit wait failed", newStatusTransport(200), true, true},
-			{"markerless 403", "IPX-535", "access blocked", newStatusTransport(403), false, false},
-			{"markerless 500", "IPX-535", "status code 500", newStatusTransport(500), false, false},
-			{"raw cid canceled", "118ipx00535", "", newStatusTransport(404), true, true},
+			{"remaster 403", "RCT-156H", "", newStatusTransport(403), false, false}, {"remaster 500", "RCT-156H", "", newStatusTransport(500), false, false},
+			{"remaster canceled", "RCT-156H", "", newStatusTransport(200), true, false}, {"remaster wait fail", "RCT-156H", "rate limit wait failed", newStatusTransport(200), true, true},
+			{"markerless wait fail", "IPX-535", "rate limit wait failed", newStatusTransport(200), true, true}, {"markerless 403", "IPX-535", "access blocked", newStatusTransport(403), false, false},
+			{"markerless 500", "IPX-535", "status code 500", newStatusTransport(500), false, false}, {"raw cid canceled", "118ipx00535", "", newStatusTransport(404), true, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				s, _ := newRemasterTestScraper(t)
@@ -995,13 +867,11 @@ func TestRemasterResolutionAndVerification(t *testing.T) {
 			})
 		}
 	})
-
 	t.Run("verify edge inputs, suffix, browser, and cancellation", func(t *testing.T) {
 		s, _ := newRemasterTestScraper(t)
 		st, err := s.verifyCandidateDisplayID(context.Background(), "rct156h", []string{"", "https://example.com/x"})
 		require.NoError(t, err)
 		assert.Equal(t, displayUnverifiable, st)
-
 		s.rateLimiter = ratelimit.NewLimiter(time.Hour)
 		require.NoError(t, s.rateLimiter.Wait(context.Background()))
 		ctx, cancel := context.WithCancel(context.Background())
@@ -1009,7 +879,6 @@ func TestRemasterResolutionAndVerification(t *testing.T) {
 		st, err = s.verifyCandidateDisplayID(ctx, "rct156h", []string{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/"})
 		assert.ErrorIs(t, err, context.Canceled)
 		assert.Equal(t, displayUnverifiable, st)
-
 		for _, rt := range []http.RoundTripper{newErrorTransport(errors.New("boom")), newStatusTransport(404)} {
 			s2, _ := newRemasterTestScraper(t)
 			s2.client.SetTransport(rt)
@@ -1017,43 +886,27 @@ func TestRemasterResolutionAndVerification(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, displayUnverifiable, st)
 		}
-
-		verifyPage := func(query, cid, row string, want displayStatus) {
-			t.Helper()
-			s2, _ := newRemasterTestScraper(t)
-			s2.client.SetTransport(&remasterRoundTripper{serve: func(string) (int, string) { return 200, `<table><tr>` + row + `</tr></table>` }})
-			got, err := s2.verifyCandidateDisplayID(context.Background(), query, []string{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=" + cid + "/"})
-			require.NoError(t, err)
-			assert.Equal(t, want, got)
-		}
 		for _, tc := range []struct {
 			query, cid, row string
 			want            displayStatus
 		}{
-			{"ipx535zh", "1ipx00535zh", `<td>品番：</td><td>IPX-535Z-HD</td>`, displayVerified},
-			{"ipx535zh", "1ipx00535h", `<td>品番：</td><td>IPX-535-HD</td>`, displayRejected},
-			{"T28-123-HD", "1t28123h", `<th>品番</th><td>T-28123-HD</td>`, displayRejected},
-			{"T-28123-HD", "t28123h", `<th>品番</th><td>T28-123-HD</td>`, displayRejected},
-			{"T28-123-HD", "1t28123h", `<th>品番</th><td>T28-123-HD</td>`, displayVerified},
-			{"T-28123-HD", "t28123h", `<th>品番</th><td>T-28123-HD</td>`, displayVerified},
+			{"ipx535zh", "1ipx00535zh", `<td>品番：</td><td>IPX-535Z-HD</td>`, displayVerified}, {"ipx535zh", "1ipx00535h", `<td>品番：</td><td>IPX-535-HD</td>`, displayRejected},
+			{"T28-123-HD", "1t28123h", `<th>品番</th><td>T-28123-HD</td>`, displayRejected}, {"T-28123-HD", "t28123h", `<th>品番</th><td>T28-123-HD</td>`, displayRejected},
+			{"T28-123-HD", "1t28123h", `<th>品番</th><td>T28-123-HD</td>`, displayVerified}, {"T-28123-HD", "t28123h", `<th>品番</th><td>T-28123-HD</td>`, displayVerified},
 			{"T28.123.HD", "1t28123h", `<th>品番</th><td>t28-123-HD</td>`, displayVerified},
 		} {
-			verifyPage(tc.query, tc.cid, tc.row, tc.want)
+			s2, _ := newRemasterRT(t, func(string) (int, string) { return 200, `<table><tr>` + tc.row + `</tr></table>` })
+			got, err := s2.verifyCandidateDisplayID(context.Background(), tc.query, []string{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=" + tc.cid + "/"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
 		}
-
 		for _, tc := range []struct {
 			display string
 			fail    bool
 			want    displayStatus
-		}{
-			{"RCT-156-HD", false, displayVerified},
-			{"RCT-999-HD", false, displayRejected},
-			{"", false, displayUnverifiable},
-			{"", true, displayUnverifiable},
-		} {
+		}{{"RCT-156-HD", false, displayVerified}, {"RCT-999-HD", false, displayRejected}, {"", false, displayUnverifiable}, {"", true, displayUnverifiable}} {
 			s2, _ := newRemasterTestScraper(t)
-			s2.useBrowser = true
-			s2.browserFetch = func(_ context.Context, u string) (pageSnapshot, error) {
+			s2.useBrowser, s2.browserFetch = true, func(_ context.Context, u string) (pageSnapshot, error) {
 				if tc.fail {
 					return pageSnapshot{}, errors.New("browser unavailable")
 				}
@@ -1063,63 +916,55 @@ func TestRemasterResolutionAndVerification(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, st)
 		}
-
 		sCancel, _ := newRemasterTestScraper(t)
 		stubDMMCanceledRequest(t, sCancel, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/")
 		st, err = sCancel.verifyCandidateDisplayID(ctx, "rct156h", []string{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/"})
 		assert.ErrorIs(t, err, context.Canceled)
 		assert.Equal(t, displayUnverifiable, st)
-
 		ctx2, cancel2 := context.WithCancel(context.Background())
 		s2, _ := newRemasterTestScraper(t)
-		s2.useBrowser = true
-		s2.browserFetch = func(context.Context, string) (pageSnapshot, error) {
+		s2.useBrowser, s2.browserFetch = true, func(context.Context, string) (pageSnapshot, error) {
 			cancel2()
 			return pageSnapshot{}, context.Canceled
 		}
 		st, err = s2.verifyCandidateDisplayID(ctx2, "rct156h", []string{"https://video.dmm.co.jp/av/content/?id=1rct00156h"})
 		assert.ErrorIs(t, err, context.Canceled)
 		assert.Equal(t, displayUnverifiable, st)
-
 		ctx3, cancel3 := context.WithCancel(context.Background())
 		s3, _ := newRemasterTestScraper(t)
 		s3.client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) { cancel3(); return nil, context.Canceled }))
 		st, err = s3.verifyCandidateDisplayID(ctx3, "rct156h", []string{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/"})
 		assert.ErrorIs(t, err, context.Canceled)
 		assert.Equal(t, displayUnverifiable, st)
-
 		ctx4, cancel4 := context.WithCancel(context.Background())
 		s4, _ := newRemasterTestScraper(t)
 		s4.client.SetTransport(&cancelAfterSearchTransport{cancel: cancel4})
 		_, err = s4.ResolveContentIDCtx(ctx4, "RCT-156H")
 		require.ErrorIs(t, err, context.Canceled)
 	})
-
 	t.Run("deduplicates URLs, ambiguity, shortest wins, bindResolvedCID", func(t *testing.T) {
 		for _, browser := range []bool{false, true} {
-			s, _ := newRemasterTestScraper(t)
-			s.useBrowser = browser
 			hits := map[string]int{}
 			urls := []string{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/", "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=1rct00156h/"}
 			if browser {
 				urls = []string{"https://video.dmm.co.jp/av/content/?id=1rct00156h"}
 			}
-			page := `<table><tr><td>品番：</td><td>RCT-156-HD</td></tr></table>`
-			s.browserFetch = func(_ context.Context, u string) (pageSnapshot, error) {
-				hits[u]++
-				return pageSnapshot{HTML: page, URL: u}, nil
-			}
-			s.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
+			const page = `<table><tr><td>品番：</td><td>RCT-156-HD</td></tr></table>`
+			s, _ := newRemasterRT(t, func(u string) (int, string) {
 				if strings.Contains(u, "/search/=") {
 					var b strings.Builder
-					for _, u := range urls {
-						b.WriteString(`<a href="` + u + `">P</a><a href="` + u + `">D</a>`)
+					for _, x := range urls {
+						b.WriteString(`<a href="` + x + `">P</a><a href="` + x + `">D</a>`)
 					}
 					return 200, b.String()
 				}
 				hits[u]++
 				return 200, page
-			}})
+			})
+			s.useBrowser, s.browserFetch = browser, func(_ context.Context, u string) (pageSnapshot, error) {
+				hits[u]++
+				return pageSnapshot{HTML: page, URL: u}, nil
+			}
 			cid, err := s.ResolveContentID("RCT-156H")
 			require.NoError(t, err)
 			assert.Equal(t, "1rct00156h", cid)
@@ -1127,28 +972,23 @@ func TestRemasterResolutionAndVerification(t *testing.T) {
 				assert.Equal(t, 1, hits[u])
 			}
 		}
-
-		sa, _ := newRemasterTestScraper(t)
-		sa.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
+		sa, _ := newRemasterRT(t, func(u string) (int, string) {
 			if strings.Contains(u, "/search/=") {
 				return 200, `<a href="/mono/dvd/-/detail/=/cid=dv00899ai/">A</a><a href="/mono/dvd/-/detail/=/cid=dv00123ai/">B</a>`
 			}
 			return 200, `<table><tr><td>商品番号：</td><td>dv00899ai</td></tr></table>`
-		}})
+		})
 		_, err := sa.ResolveContentIDCtx(context.Background(), "DV-818AI")
 		require.Error(t, err)
-
-		sb, _ := newRemasterTestScraper(t)
-		sb.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
+		sb, _ := newRemasterRT(t, func(u string) (int, string) {
 			if strings.Contains(u, "/search/=") {
 				return 200, `<a href="/digital/videoa/-/detail/=/cid=1rct00156h/">r</a><a href="/digital/videoa/-/detail/=/cid=1rct00156/">b</a>`
 			}
 			return 404, ""
-		}})
+		})
 		cid, err := sb.ResolveContentIDCtx(context.Background(), "RCT-156")
 		require.NoError(t, err)
 		assert.Equal(t, "rct00156", cid)
-
 		for _, tc := range []struct {
 			u, r string
 			want bool
@@ -1163,8 +1003,7 @@ func TestRemasterResolutionAndVerification(t *testing.T) {
 
 func TestRemasterPageIdentityGuards(t *testing.T) {
 	t.Run("fresh conflicting page rejected", func(t *testing.T) {
-		s, _ := newRemasterTestScraper(t)
-		s.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
+		s, _ := newRemasterRT(t, func(u string) (int, string) {
 			switch {
 			case strings.Contains(u, "searchstr=rct00156h/"):
 				return 200, `<a href="/monthly/premium/-/detail/=/cid=9rct00156h/">r</a>`
@@ -1178,72 +1017,79 @@ func TestRemasterPageIdentityGuards(t *testing.T) {
 				return 200, ""
 			}
 			return 404, ""
-		}})
+		})
 		res, err := s.Search(context.Background(), "RCT-156H")
 		require.ErrorContains(t, err, "different release")
 		assert.Nil(t, res)
 	})
-
 	t.Run("cached AI and H self-heal and invalidate failures", func(t *testing.T) {
-		s1, _ := newRemasterTestScraper(t)
-		s1.contentIDRepo = &deleteFailingCIDRepo{cached: &models.ContentIDMapping{SearchID: "DV-818AI", ContentID: "dv00999ai", Source: "dmm"}}
-		s1.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
-			if strings.Contains(u, "searchstr=dv00999ai/") {
-				return 200, `<a href="/digital/videoa/-/detail/=/cid=dv00999ai/">s</a>`
+		for _, tc := range []struct {
+			query, cachedID, wantErr string
+			deleteFail               bool
+			serve                    func(u string) (int, string)
+		}{
+			{"DV-818AI", "dv00999ai", "no identity", true, func(u string) (int, string) {
+				if strings.Contains(u, "searchstr=dv00999ai/") {
+					return 200, `<a href="/digital/videoa/-/detail/=/cid=dv00999ai/">s</a>`
+				}
+				if strings.Contains(u, "cid=dv00999ai") {
+					return 200, `<h1 id="title" class="item">W</h1>`
+				}
+				return 404, ""
+			}},
+			{"RCT-156H", "1rct00156h", "different release", true, func(u string) (int, string) {
+				if strings.Contains(u, "/search/=") {
+					return 200, `<a href="/digital/videoa/-/detail/=/cid=1rct00156h/">s</a>`
+				}
+				if strings.Contains(u, "cid=1rct00156h") {
+					return 200, `<h1 id="title" class="item">W</h1><table><tr><td>品番：</td><td>RCT-157-HD</td></tr></table>`
+				}
+				return 404, ""
+			}},
+			{"RCT-156H", "1rct00156h", "movie not found", false, func(u string) (int, string) {
+				if strings.Contains(u, "cid=1rct00156h") {
+					return 200, `<h1 id="title" class="item">Base</h1><table><tr><td>品番：</td><td>RCT-157</td></tr></table>`
+				}
+				if strings.Contains(u, "/search/=") {
+					return 200, ""
+				}
+				return 404, ""
+			}},
+			{"1rct156ai", "", "different release", false, func(u string) (int, string) {
+				if strings.Contains(u, "/search/=") {
+					return 200, `<a href="/digital/videoa/-/detail/=/cid=1rct00156ai/">r</a>`
+				}
+				if strings.Contains(u, "cid=1rct00156ai") {
+					return 200, `<h1 id="title" class="item">R</h1><table><tr><td>品番：</td><td>RCT-157</td></tr></table>`
+				}
+				return 404, ""
+			}},
+		} {
+			s, _ := newRemasterRT(t, tc.serve)
+			if tc.deleteFail {
+				s.contentIDRepo = &deleteFailingCIDRepo{cached: &models.ContentIDMapping{SearchID: tc.query, ContentID: tc.cachedID, Source: "dmm"}}
+			} else if tc.cachedID != "" {
+				s.cacheContentID(context.Background(), tc.query, tc.cachedID)
 			}
-			if strings.Contains(u, "cid=dv00999ai") {
-				return 200, `<h1 id="title" class="item">W</h1>`
+			_, err := s.Search(context.Background(), tc.query)
+			require.ErrorContains(t, err, tc.wantErr)
+			if !tc.deleteFail && tc.cachedID != "" {
+				_, lerr := s.contentIDRepo.FindBySearchID(context.Background(), tc.query)
+				assert.Error(t, lerr)
 			}
-			return 404, ""
-		}})
-		_, err := s1.Search(context.Background(), "DV-818AI")
-		require.ErrorContains(t, err, "no identity")
-
-		s2, _ := newRemasterTestScraper(t)
-		s2.contentIDRepo = &deleteFailingCIDRepo{cached: &models.ContentIDMapping{SearchID: "RCT-156H", ContentID: "1rct00156h", Source: "dmm"}}
-		s2.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
-			if strings.Contains(u, "/search/=") {
-				return 200, `<a href="/digital/videoa/-/detail/=/cid=1rct00156h/">s</a>`
-			}
-			if strings.Contains(u, "cid=1rct00156h") {
-				return 200, `<h1 id="title" class="item">W</h1><table><tr><td>品番：</td><td>RCT-157-HD</td></tr></table>`
-			}
-			return 404, ""
-		}})
-		_, err = s2.Search(context.Background(), "RCT-156H")
-		require.ErrorContains(t, err, "different release")
-
-		s3, repo3 := newRemasterTestScraper(t)
-		s3.cacheContentID(context.Background(), "RCT-156H", "1rct00156h")
-		s3.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
-			if strings.Contains(u, "cid=1rct00156h") {
-				return 200, `<h1 id="title" class="item">Base</h1><table><tr><td>品番：</td><td>RCT-157</td></tr></table>`
-			}
-			if strings.Contains(u, "/search/=") {
-				return 200, ""
-			}
-			return 404, ""
-		}})
-		_, err = s3.Search(context.Background(), "RCT-156H")
-		require.ErrorContains(t, err, "movie not found")
-		_, lerr := repo3.FindBySearchID(context.Background(), "RCT-156H")
-		assert.Error(t, lerr)
-
-		s4, _ := newRemasterTestScraper(t)
-		s4.cacheContentID(context.Background(), "DV-818AI", "dv00899ai")
-		rt4 := &remasterRoundTripper{serve: func(u string) (int, string) {
+		}
+		s4, rt4 := newRemasterRT(t, func(u string) (int, string) {
 			if strings.Contains(u, "cid=dv00899ai") {
 				return 200, `<h1 id="title" class="item">AI Remaster</h1>`
 			}
 			return 404, ""
-		}}
-		s4.client.SetTransport(rt4)
-		_, err = s4.Search(context.Background(), "DV-818AI")
+		})
+		s4.cacheContentID(context.Background(), "DV-818AI", "dv00899ai")
+		_, err := s4.Search(context.Background(), "DV-818AI")
 		require.Error(t, err)
 		assert.Positive(t, rt4.searchN)
 
-		s5, _ := newRemasterTestScraper(t)
-		s5.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
+		s5, _ := newRemasterRT(t, func(u string) (int, string) {
 			switch {
 			case strings.Contains(u, "searchstr=dv00818ai/"):
 				return 200, `<a href="/monthly/premium/-/detail/=/cid=dv00899ai/">r</a>`
@@ -1257,26 +1103,11 @@ func TestRemasterPageIdentityGuards(t *testing.T) {
 				return 200, ""
 			}
 			return 404, ""
-		}})
+		})
 		res, err := s5.Search(context.Background(), "DV-818AI")
 		require.NoError(t, err)
-		assert.Equal(t, "DV-818AI", res.ID)
-		assert.Equal(t, "AI (digital)", res.Title)
-
-		s6, _ := newRemasterTestScraper(t)
-		s6.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
-			if strings.Contains(u, "/search/=") {
-				return 200, `<a href="/digital/videoa/-/detail/=/cid=1rct00156ai/">r</a>`
-			}
-			if strings.Contains(u, "cid=1rct00156ai") {
-				return 200, `<h1 id="title" class="item">R</h1><table><tr><td>品番：</td><td>RCT-157</td></tr></table>`
-			}
-			return 404, ""
-		}})
-		_, err = s6.Search(context.Background(), "1rct156ai")
-		require.ErrorContains(t, err, "different release")
+		assert.Equal(t, []string{"DV-818AI", "AI (digital)"}, []string{res.ID, res.Title})
 	})
-
 	t.Run("page and raw CID conflict helpers", func(t *testing.T) {
 		page := func(d string) *goquery.Document {
 			return boundaryDocument(t, "<table><tr><td>品番：</td><td>"+d+"</td></tr></table>")
@@ -1286,25 +1117,23 @@ func TestRemasterPageIdentityGuards(t *testing.T) {
 			query string
 			want  bool
 		}{
-			{nil, "DV-818AI", true}, {page("???"), "DV-818AI", true}, {page("12345"), "DV-818AI", true},
-			{page("DV-818-AI"), "remastered", true}, {page("RCT-157"), "RCT-156H", false},
-			{page("RCT157"), "RCT-156H", false}, {page("RCT-157E"), "RCT-156H", false},
-			{page("RCT-157Z"), "RCT-156H", false}, {page("RCT-157"), "remastered", true},
-			{page("DV-819-AI"), "DV-818AI", false}, {page("DV-818-AI"), "DV-818AI", true},
+			{nil, "DV-818AI", true}, {page("???"), "DV-818AI", true}, {page("12345"), "DV-818AI", true}, {page("DV-818-AI"), "remastered", true},
+			{page("RCT-157"), "RCT-156H", false}, {page("RCT157"), "RCT-156H", false}, {page("RCT-157E"), "RCT-156H", false}, {page("RCT-157Z"), "RCT-156H", false},
+			{page("RCT-157"), "remastered", true}, {page("DV-819-AI"), "DV-818AI", false}, {page("DV-818-AI"), "DV-818AI", true},
 		} {
 			assert.Equal(t, tc.want, pageDisplayIdentityMatchesQuery(tc.doc, tc.query))
 		}
-		rctURL := "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=1rct00156h/"
-		dvURL := "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=dv00899ai/"
+		const (
+			rctURL = "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=1rct00156h/"
+			dvURL  = "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=dv00899ai/"
+		)
 		for _, tc := range []struct {
 			doc  *goquery.Document
 			url  string
 			want bool
 		}{
-			{page("RCT-157-HD"), rctURL, true}, {page("RCT-156-HD"), rctURL, false},
-			{page("RCT-157"), rctURL, true}, {page("ABC-156-HD"), rctURL, true},
-			{page("???"), rctURL, false}, {nil, rctURL, false},
-			{page("DV-819-AI"), dvURL, false}, {page("ABC-999-AI"), dvURL, true},
+			{page("RCT-157-HD"), rctURL, true}, {page("RCT-156-HD"), rctURL, false}, {page("RCT-157"), rctURL, true}, {page("ABC-156-HD"), rctURL, true},
+			{page("???"), rctURL, false}, {nil, rctURL, false}, {page("DV-819-AI"), dvURL, false}, {page("ABC-999-AI"), dvURL, true},
 			{page("RCT-157"), dvURL, true}, {page("RCT-157-HD"), dvURL, true},
 			{page("RCT-157-HD"), "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=1rct00156/", false},
 			{page("RCT-157-HD"), "https://www.dmm.co.jp/digital/videoa/-/list/=/article=keyword/", false},
@@ -1312,19 +1141,13 @@ func TestRemasterPageIdentityGuards(t *testing.T) {
 			assert.Equal(t, tc.want, rawRemasterCIDPageConflict(tc.doc, tc.url))
 		}
 		s, _ := newRemasterTestScraper(t)
-		for _, tc := range []struct{ cid, want string }{
-			{"1rct00156hd", "RCT-156H"}, {"1ipx00535zhd", "IPX-535ZH"}, {"1dv00818ai", ""},
-			{"1ipx00535", "IPX-535"}, {"1t28000123hd", "T28-123H"},
-		} {
+		for _, tc := range []struct{ cid, want string }{{"1rct00156hd", "RCT-156H"}, {"1ipx00535zhd", "IPX-535ZH"}, {"1dv00818ai", ""}, {"1ipx00535", "IPX-535"}, {"1t28000123hd", "T28-123H"}} {
 			res := &models.ScraperResult{}
 			s.extractIdentifiers(res, nil, "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid="+tc.cid+"/", true)
-			assert.Equal(t, tc.cid, res.ContentID)
-			assert.Equal(t, tc.want, res.ID)
+			assert.Equal(t, []string{tc.cid, tc.want}, []string{res.ContentID, res.ID})
 		}
 		assert.Equal(t, "T-28123H", canonicalRemasterDisplayID("T-28123-HD"))
-		for _, tc := range []struct{ cid, want string }{
-			{"t28123h", "T-28123H"}, {"t281234hd", "T-281234H"}, {"dv00899ai", "DV-00899AI"}, {"unparseable", "UNPARSEABLE"},
-		} {
+		for _, tc := range []struct{ cid, want string }{{"t28123h", "T-28123H"}, {"t281234hd", "T-281234H"}, {"dv00899ai", "DV-00899AI"}, {"unparseable", "UNPARSEABLE"}} {
 			assert.Equal(t, tc.want, t28CidDisplayID(tc.cid))
 		}
 	})
@@ -1336,13 +1159,9 @@ func TestUnprovenT28PrefixBoundaries(t *testing.T) {
 		if strings.HasSuffix(cid, "ai") {
 			tID, t28ID = "T-28999AI", "T28-456AI"
 		}
-		for _, page := range []struct{ display, wantID string }{
-			{tID, tID}, {t28ID, t28ID}, {"", ""}, {"unknown", ""},
-		} {
+		for _, page := range []struct{ display, wantID string }{{tID, tID}, {t28ID, t28ID}, {"", ""}, {"unknown", ""}} {
 			t.Run("search/"+cid+"/"+page.display, func(t *testing.T) {
-				s, repo := newRemasterTestScraper(t)
-				require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: cid, ContentID: cid, Source: s.Name()}))
-				s.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
+				s, _ := newRemasterRT(t, func(u string) (int, string) {
 					if strings.Contains(u, "/search/=") {
 						return 200, `<a href="/mono/dvd/-/detail/=/cid=` + cid + `/">c</a>`
 					}
@@ -1350,15 +1169,14 @@ func TestUnprovenT28PrefixBoundaries(t *testing.T) {
 						return 200, `<h1 id='title' class='item'>P</h1><table><tr><td>品番：</td><td>` + page.display + `</td></tr></table>`
 					}
 					return 404, ""
-				}})
+				})
+				require.NoError(t, s.contentIDRepo.Create(context.Background(), &models.ContentIDMapping{SearchID: cid, ContentID: cid, Source: s.Name()}))
 				res, err := s.Search(context.Background(), cid)
 				require.NoError(t, err)
-				assert.Equal(t, cid, res.ContentID)
-				assert.Equal(t, page.wantID, res.ID)
+				assert.Equal(t, []string{cid, page.wantID}, []string{res.ContentID, res.ID})
 			})
 		}
 	}
-
 	type pageCase struct {
 		name, display, wantID string
 		wantError             bool
@@ -1371,40 +1189,32 @@ func TestUnprovenT28PrefixBoundaries(t *testing.T) {
 		for _, marker := range []string{"h", "hd", "ai"} {
 			cid := src.prefix + "t28" + src.tail + src.suffix + marker
 			assert.Empty(t, t28CidDisplayID(cid))
-			folded, wrongMarker := "H", "AI"
-			tNum, t28Num := "28"+src.tail, remasterid.TrimNumberZeros(src.tail)
+			folded, wrongMarker, tNum, t28Num := "H", "AI", "28"+src.tail, remasterid.TrimNumberZeros(src.tail)
 			if marker == "ai" {
-				folded, wrongMarker = "AI", "H"
-				tNum, t28Num = "28999", "456"
+				folded, wrongMarker, tNum, t28Num = "AI", "H", "28999", "456"
 			}
-			suf := strings.ToUpper(src.suffix)
-			wrongSuf := "Z"
+			suf, wrongSuf := strings.ToUpper(src.suffix), "Z"
 			if suf == "Z" {
 				wrongSuf = "E"
 			}
 			tID, t28ID := "T-"+tNum+suf+folded, "T28-"+t28Num+suf+folded
 			pages := []pageCase{
-				{"missing", "", "", false}, {"unparseable", "unknown", "", false},
-				{"T", tID, tID, false}, {"T28", t28ID, t28ID, false},
-				{"foreign", "ABC-" + t28Num + suf + folded, "", true},
-				{"wrongMarker", "T-" + tNum + suf + wrongMarker, "", true},
-				{"wrongSuffix", "T28-" + t28Num + wrongSuf + folded, "", true},
-				{"markerlessT", "T-" + tNum + suf, "", true},
-				{"markerlessT28", "T28-" + t28Num + suf, "", true},
+				{"missing", "", "", false}, {"unparseable", "unknown", "", false}, {"T", tID, tID, false}, {"T28", t28ID, t28ID, false},
+				{"foreign", "ABC-" + t28Num + suf + folded, "", true}, {"wrongMarker", "T-" + tNum + suf + wrongMarker, "", true},
+				{"wrongSuffix", "T28-" + t28Num + wrongSuf + folded, "", true}, {"markerlessT", "T-" + tNum + suf, "", true}, {"markerlessT28", "T28-" + t28Num + suf, "", true},
 			}
 			if marker != "ai" {
 				pages = append(pages, pageCase{"wrongT", "T-" + tNum + "1" + suf + folded, "", true}, pageCase{"wrongT28", "T28-" + t28Num + "1" + suf + folded, "", true})
 			}
 			for _, page := range pages {
 				t.Run("url/"+cid+"/"+page.name, func(t *testing.T) {
-					s, _ := newRemasterTestScraper(t)
-					s.client.SetTransport(&remasterRoundTripper{serve: func(string) (int, string) {
+					s, _ := newRemasterRT(t, func(string) (int, string) {
 						body := `<h1 id='title' class='item'>P</h1><table>`
 						if page.display != "" {
 							body += `<tr><td>品番：</td><td>` + page.display + `</td></tr>`
 						}
 						return 200, body + `</table>`
-					}})
+					})
 					res, err := s.ScrapeURL(context.Background(), "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid="+cid+"/")
 					if page.wantError {
 						require.ErrorContains(t, err, "different release")
@@ -1412,8 +1222,7 @@ func TestUnprovenT28PrefixBoundaries(t *testing.T) {
 						return
 					}
 					require.NoError(t, err)
-					assert.Equal(t, cid, res.ContentID)
-					assert.Equal(t, page.wantID, res.ID)
+					assert.Equal(t, []string{cid, page.wantID}, []string{res.ContentID, res.ID})
 				})
 			}
 		}

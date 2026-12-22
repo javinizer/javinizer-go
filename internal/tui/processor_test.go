@@ -38,11 +38,8 @@ func testJobBuilder(t *testing.T, cfg *config.Config, registry *scraperutil.Scra
 }
 
 type mockRunner struct {
-	goCalled   int
-	goErr      error
-	waitCalled int
-	waitErr    error
-	stopCalled int
+	goCalled, waitCalled, stopCalled int
+	goErr, waitErr                   error
 }
 
 func (m *mockRunner) Go(func() error) error    { m.goCalled++; return m.goErr }
@@ -52,29 +49,25 @@ func (m *mockRunner) Context() context.Context { return context.Background() }
 
 func createMinimalCoordinator(t *testing.T, r backgroundRunner) *processingCoordinator {
 	t.Helper()
-	cfg := &config.Config{}
-	cfg.Database.DSN = ":memory:"
+	cfg := &config.Config{Database: config.DatabaseConfig{DSN: ":memory:"}}
 	db, err := database.New(database.ConfigFromAppConfig(cfg))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
-	registry := scraperutil.NewScraperRegistry()
-	pc, err := NewProcessingCoordinator(r, nil, testJobBuilder(t, cfg, registry, db.Repositories()), registry, TUIProcessorConfig{}, "/dest", true)
+	reg := scraperutil.NewScraperRegistry()
+	pc, err := NewProcessingCoordinator(r, nil, testJobBuilder(t, cfg, reg, db.Repositories()), reg, TUIProcessorConfig{}, "/dest", true)
 	require.NoError(t, err)
 	return pc
 }
 
 func TestProcessingCoordinator_OptionsAndProcessFiles(t *testing.T) {
 	t.Parallel()
-
 	pc := createMinimalCoordinator(t, NewSimpleRunner(context.Background()))
 	opts := pc.LoadOptions()
 	opts.ScrapeEnabled, opts.DownloadEnabled, opts.OrganizeEnabled, opts.NFOEnabled, opts.DownloadExtrafanartOverride = true, true, true, false, false
 	pc.SetOptions(opts)
 	pc.SetConfig(TUIProcessorConfig{})
-	assert.True(t, pc.loadOptions().ScrapeEnabled)
-	assert.True(t, pc.loadOptions().DownloadEnabled)
-	assert.True(t, pc.loadOptions().OrganizeEnabled)
-	assert.False(t, pc.loadOptions().NFOEnabled)
+	got := pc.loadOptions()
+	assert.True(t, got.ScrapeEnabled && got.DownloadEnabled && got.OrganizeEnabled && !got.NFOEnabled)
 
 	for _, tc := range []struct {
 		name      string
@@ -109,23 +102,18 @@ func TestProcessFiles_NilDependenciesAndBuilderError(t *testing.T) {
 	files := []fileItem{{Path: "/video1.mp4", Matched: true}}
 	matches := map[string]models.FileMatchInfo{"/video1.mp4": {MovieID: "IPX-123"}}
 	for _, tc := range []struct {
-		name    string
-		pc      *processingCoordinator
-		wantErr string
+		name, want string
+		pc         *processingCoordinator
 	}{
-		{"nil runner", &processingCoordinator{}, "background runner is nil"},
-		{"nil registry", &processingCoordinator{runner: &mockRunner{}}, "scraper registry is nil"},
-		{"nil builder", &processingCoordinator{runner: &mockRunner{}, registry: scraperutil.NewScraperRegistry()}, "batch job builder is nil"},
+		{"nil runner", "background runner is nil", &processingCoordinator{}},
+		{"nil registry", "scraper registry is nil", &processingCoordinator{runner: &mockRunner{}}},
+		{"nil builder", "batch job builder is nil", &processingCoordinator{runner: &mockRunner{}, registry: scraperutil.NewScraperRegistry()}},
 	} {
-		assert.ErrorContains(t, tc.pc.ProcessFiles(context.Background(), files, matches, tc.pc.loadOptions()), tc.wantErr, tc.name)
+		assert.ErrorContains(t, tc.pc.ProcessFiles(context.Background(), files, matches, tc.pc.loadOptions()), tc.want, tc.name)
 	}
-
 	buildErr := errors.New("persist jobs row failed")
-	pc := &processingCoordinator{
-		runner:   &mockRunner{},
-		newJob:   func([]string, commandutil.BatchJobSpec) (worker.StandaloneJob, error) { return nil, buildErr },
-		registry: scraperutil.NewScraperRegistry(),
-	}
+	pc := &processingCoordinator{runner: &mockRunner{}, registry: scraperutil.NewScraperRegistry(),
+		newJob: func([]string, commandutil.BatchJobSpec) (worker.StandaloneJob, error) { return nil, buildErr }}
 	pc.opts.Store(ProcessorOptions{DestPath: "/dest", OrganizeEnabled: true})
 	require.ErrorIs(t, pc.runBatchJob(context.Background(), []string{"/in/IPX-123.mp4"}, nil, pc.loadOptions()), buildErr)
 }
@@ -135,36 +123,30 @@ func TestFinalLanguagePresentationAndPreference(t *testing.T) {
 	require.True(t, len(choices) == 5 && choices[0] == autoSettingValue && choices[2] == "ja")
 	view := newSettingsView()
 	require.Equal(t, autoSettingValue, view.language)
-	for _, tc := range []struct{ in, want string }{
-		{"en", "English"}, {"ja", "日本語"}, {"zh-Hans", "简体中文"}, {"zh-Hant", "繁體中文"}, {"xx", "xx"},
-	} {
-		assert.Equal(t, tc.want, view.languageDisplayName(tc.in))
+	for _, tc := range [][2]string{{"en", "English"}, {"ja", "日本語"}, {"zh-Hans", "简体中文"}, {"zh-Hant", "繁體中文"}, {"xx", "xx"}} {
+		assert.Equal(t, tc[1], view.languageDisplayName(tc[0]))
 	}
 	sm := newSettingsManager(settingsManagerDeps{}, false, false)
 	sm.setLanguage(" ja ")
 	assert.Equal(t, "ja", sm.languageValue())
 	assert.Equal(t, []string{"ja"}, resolveLanguagePreferences(" ja "))
-	sm.setLanguage(" AUTO ")
-	assert.Equal(t, autoSettingValue, sm.languageValue())
-	sm.setLanguage("   ")
-	assert.Equal(t, autoSettingValue, sm.languageValue())
+	for _, raw := range []string{" AUTO ", "   "} {
+		sm.setLanguage(raw)
+		assert.Equal(t, autoSettingValue, sm.languageValue())
+	}
 	assert.Equal(t, view.loc("TUISettingsLanguageAuto"), view.languageDisplayName(" auto "))
 	assert.NotEmpty(t, resolveLanguagePreferences(autoSettingValue))
-	model := New(TUIModelConfig{Language: autoSettingValue})
-	require.NotNil(t, model.Localizer())
-	assert.NotEmpty(t, resolveLanguagePreferences(model.settingsMgr.languageValue()))
+	m := New(TUIModelConfig{Language: autoSettingValue})
+	require.NotNil(t, m.Localizer())
+	assert.NotEmpty(t, resolveLanguagePreferences(m.settingsMgr.languageValue()))
 }
 
 func TestComponents_InitViewAndHelpers(t *testing.T) {
 	assert.NotEmpty(t, renderProgressBar(50.0, 80))
-
 	cs := NewChannelSortEventSubscriber(make(chan SortEvent, 10))
-	require.NotNil(t, cs)
-	assert.NotNil(t, cs.Events())
+	require.True(t, cs != nil && cs.Events() != nil)
 	cs.Close()
-
-	assert.Nil(t, newBrowser().Init())
-	assert.Nil(t, newSettingsView().Init())
+	assert.True(t, newBrowser().Init() == nil && newSettingsView().Init() == nil)
 	for _, c := range []interface {
 		Init() tea.Cmd
 		SetSize(int, int)
@@ -177,25 +159,17 @@ func TestComponents_InitViewAndHelpers(t *testing.T) {
 	newConsole().Clear()
 
 	for _, dims := range [][2]int{{0, 0}, {10, 5}, {20, 10}, {32, 18}, {33, 19}} {
-		fp := newFolderPickerModal(folderPickerDeps{
-			Width:  func() int { return dims[0] },
-			Height: func() int { return dims[1] },
-			AddLog: func(string, string) {},
-		})
-		fp.showing = true
-		fp.path = "/日本語のとても長いディレクトリパス/さらに深いフォルダ/映画コレクション"
+		fp := newFolderPickerModal(folderPickerDeps{Width: func() int { return dims[0] }, Height: func() int { return dims[1] }, AddLog: func(string, string) {}})
+		fp.showing, fp.path = true, "/日本語のとても長いディレクトリパス/さらに深いフォルダ/映画コレクション"
 		fp.items = []folderItem{{Name: "..", Path: "/", IsDir: true}, {Name: "日本語のとても長いフォルダ名テスト動画集", Path: "/日本語", IsDir: true}}
 		var out string
 		assert.NotPanics(t, func() { out = fp.ViewLocalized(nil) })
 		assert.True(t, utf8.ValidString(out))
 	}
-
 	jp := "あいうえおかきくけこさしすせそ"
-	for _, maxRunes := range []int{1, 3, 5, 10, 50} {
-		s1, s2 := truncateStartRunes(jp, maxRunes), truncateEndRunes(jp, maxRunes)
-		assert.True(t, utf8.ValidString(s1) && utf8.ValidString(s2))
-		assert.LessOrEqual(t, len([]rune(s1)), maxRunes)
-		assert.LessOrEqual(t, len([]rune(s2)), maxRunes)
+	for _, n := range []int{1, 3, 5, 10, 50} {
+		s1, s2 := truncateStartRunes(jp, n), truncateEndRunes(jp, n)
+		assert.True(t, utf8.ValidString(s1) && utf8.ValidString(s2) && len([]rune(s1)) <= n && len([]rune(s2)) <= n)
 	}
 }
 
@@ -214,30 +188,19 @@ func TestBrowser_UTF8TruncationAndRescanReset(t *testing.T) {
 	b.ToggleSelection("/a/1.mp4")
 	b.ToggleSelection("/a/3.mp4")
 	assert.True(t, utf8.ValidString(b.View()))
-
 	b.SetItems([]fileItem{items[0]})
-	assert.Equal(t, 0, b.cursor)
-	assert.True(t, b.selected["/a/1.mp4"])
-	assert.False(t, b.selected["/a/3.mp4"])
+	assert.True(t, b.cursor == 0 && b.selected["/a/1.mp4"] && !b.selected["/a/3.mp4"])
 	b.SetItems(nil)
-	assert.Equal(t, 0, b.cursor)
-	assert.Empty(t, b.selected)
+	assert.True(t, b.cursor == 0 && len(b.selected) == 0)
 
 	m := New(TUIModelConfig{})
-	m.SetFiles([]fileItem{
-		{Path: "/dir/a.mp4", Name: "a.mp4", Matched: true, ID: "IPX-001"},
-		{Path: "/dir/b.mp4", Name: "b.mp4", Matched: true, ID: "IPX-002"},
-		{Path: "/dir/c.mp4", Name: "c.mp4", Matched: true, ID: "IPX-003"},
-	})
+	m.SetFiles([]fileItem{{Path: "/dir/a.mp4", Name: "a.mp4", Matched: true, ID: "IPX-001"}, {Path: "/dir/b.mp4", Name: "b.mp4", Matched: true, ID: "IPX-002"}, {Path: "/dir/c.mp4", Name: "c.mp4", Matched: true, ID: "IPX-003"}})
 	m.browser.cursor, m.state.Cursor = 2, 2
 	m.browser.ToggleSelection("/dir/b.mp4")
 	m.browserState.selectedFiles["/dir/b.mp4"] = true
 	m.SetScanService(&fakeScanSvc{res: &ScanResult{Files: []models.FileMatchInfo{{Path: "/dir/new.mp4", Name: "new.mp4", MovieID: "IPX-999"}}}}, false)
 	m.Rescan("/dir")
-	assert.Equal(t, 0, m.browser.cursor)
-	assert.Empty(t, m.browser.selected)
-	assert.Equal(t, 0, m.state.Cursor)
-	assert.Empty(t, m.browserState.selectedFiles)
+	assert.True(t, m.browser.cursor == 0 && len(m.browser.selected) == 0 && m.state.Cursor == 0 && len(m.browserState.selectedFiles) == 0)
 }
 
 type fakeScanSvc struct {
@@ -250,48 +213,37 @@ func (f *fakeScanSvc) ScanAndMatch(context.Context, string, bool) (*ScanResult, 
 }
 
 func TestManualSearch_PreservesPerRunOptionsAndFileMatchInfo(t *testing.T) {
-	registry := scraperutil.NewScraperRegistry()
 	runner := NewSimpleRunner(context.Background())
 	job := &fakeStandaloneJob{started: make(chan struct{}), release: make(chan struct{})}
-	pc, err := NewProcessingCoordinator(runner, nil, factoryJobBuilder(&fakeBatchJobFactory{job: job}), registry, TUIProcessorConfig{
+	pc, err := NewProcessingCoordinator(runner, nil, factoryJobBuilder(&fakeBatchJobFactory{job: job}), scraperutil.NewScraperRegistry(), TUIProcessorConfig{
 		BatchJobConfig: worker.BatchJobConfig{ScraperPriority: []string{"dmm", "r18dev"}, NFOEnabled: true},
 	}, "/dest", true)
 	require.NoError(t, err)
 	defer pc.Stop()
-
 	initOpts := pc.LoadOptions()
 	initOpts.CustomScraperPriority = []string{"orig"}
 	pc.SetOptions(initOpts)
 
 	ms := newManualSearchModal(manualSearchDeps{
-		SortSvc:         pc,
-		AddLog:          func(string, string) {},
-		OrganizeEnabled: func() bool { return true },
-		NFOEnabled:      func() bool { return true },
-		SetCurrentView:  func(viewMode) {},
-		Width:           func() int { return 80 },
-		Height:          func() int { return 24 },
+		SortSvc: pc, AddLog: func(string, string) {}, OrganizeEnabled: func() bool { return true },
+		NFOEnabled: func() bool { return true }, SetCurrentView: func(viewMode) {},
+		Width: func() int { return 80 }, Height: func() int { return 24 },
 	})
-	ms.showing = true
-	ms.scraperList = []string{"r18dev", "dmm"}
+	ms.showing, ms.scraperList = true, []string{"r18dev", "dmm"}
 	ms.scraperCheckboxes = map[string]bool{"r18dev": true, "dmm": false, "javdb": true}
 	ms.input.SetValue("IPX-535")
 	ms.executeManualSearch()
 
 	restored := pc.LoadOptions()
-	assert.True(t, restored.OrganizeEnabled)
-	assert.True(t, restored.NFOEnabled)
+	assert.True(t, restored.OrganizeEnabled && restored.NFOEnabled)
 	assert.Equal(t, []string{"orig"}, restored.CustomScraperPriority)
-
 	<-job.started
 	close(job.release)
 	require.NoError(t, pc.Wait())
-
 	job.mu.Lock()
 	defer job.mu.Unlock()
 	assert.Equal(t, []string{"r18dev", "javdb"}, job.scrapeCfg.SelectedScrapers)
-	assert.True(t, job.applyCfg.OrganizeOptions.Skip)
-	assert.False(t, job.applyCfg.GenerateNFO)
+	assert.True(t, job.applyCfg.OrganizeOptions.Skip && !job.applyCfg.GenerateNFO)
 	require.Equal(t, "IPX-535", job.scrapeCfg.FileMatchInfo["manual-search"].MovieID)
 }
 
@@ -335,26 +287,19 @@ func TestTaskTrackerLocalizerAndViews(t *testing.T) {
 		m.viewMgr.switchTo(mode)
 		assert.NotEmpty(t, m.View())
 	}
-	m.manualSearch.showing = true
-	assert.NotEmpty(t, m.View())
-	m.manualSearch.showing = false
-	m.actressMerge.showing = true
-	assert.NotEmpty(t, m.View())
-	m.actressMerge.showing = false
-	m.folderPicker.showing = true
-	assert.NotEmpty(t, m.View())
-	m.folderPicker.showing = false
-
+	for _, flag := range []*bool{&m.manualSearch.showing, &m.actressMerge.showing, &m.folderPicker.showing} {
+		*flag = true
+		assert.NotEmpty(t, m.View())
+		*flag = false
+	}
 	m.localizer.Store(nil)
 	m.eventSub.UpdateStats(jobStats{success: 1, Failed: 1})
 	assert.NotPanics(t, func() {
-		banner := m.renderCompletionBanner()
-		assert.Contains(t, banner, "TUIFilesProcessed")
-		assert.Contains(t, banner, "TUISucceeded")
-		assert.Contains(t, banner, "TUIFailed")
+		b := m.renderCompletionBanner()
+		for _, k := range []string{"TUIFilesProcessed", "TUISucceeded", "TUIFailed"} {
+			assert.Contains(t, b, k)
+		}
 	})
-
 	var nilModel *Model
-	assert.Equal(t, "KEY", nilModel.loc("KEY"))
-	assert.Equal(t, "KEY", nilModel.plural("KEY", 1))
+	assert.Equal(t, [2]string{"KEY", "KEY"}, [2]string{nilModel.loc("KEY"), nilModel.plural("KEY", 1)})
 }

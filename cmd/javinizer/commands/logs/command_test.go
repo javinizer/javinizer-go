@@ -23,10 +23,7 @@ import (
 func logFixture(t *testing.T, events []models.Event) string {
 	t.Helper()
 	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN, cfg.Database.LogLevel = filepath.Join(t.TempDir(), "events.db"), "silent"
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, config.Save(cfg, path))
+	path, cfg := testutil.CreateTestConfig(t, func(c *config.Config) { c.Database.LogLevel = "silent" })
 	deps, err := commandutil.NewDependencies(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, deps.Close()) })
@@ -49,8 +46,7 @@ func executeLogs(t *testing.T, ctx context.Context, path string, args ...string)
 }
 
 func TestLogsListFormattingAndContext(t *testing.T) {
-	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	longMsg, longErr := strings.Repeat("m", 61), strings.Repeat("e", 81)
+	at, longMsg, longErr := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), strings.Repeat("m", 61), strings.Repeat("e", 81)
 	path := logFixture(t, []models.Event{
 		{ID: 1, EventType: models.EventCategorySystem, Severity: models.SeverityInfo, Source: "old", Message: "oldest", CreatedAt: at},
 		{ID: 2, EventType: models.EventCategoryScraper, Severity: models.SeverityError, Source: "r18dev", Message: longMsg, Context: fmt.Sprintf(`{"job_id":"job-7","movie_id":"ABC-123","error":%q}`, longErr), CreatedAt: at.Add(time.Second)},
@@ -67,9 +63,7 @@ func TestLogsListFormattingAndContext(t *testing.T) {
 	for _, s := range []string{longMsg, longErr, "<nil>", "{broken"} {
 		assert.NotContains(t, out, s)
 	}
-	assert.Equal(t, 2, strings.Count(out, "       Job:"))
-	assert.Equal(t, 2, strings.Count(out, "       Movie:"))
-	assert.Equal(t, 2, strings.Count(out, "Error:"))
+	assert.True(t, strings.Count(out, "       Job:") == 2 && strings.Count(out, "       Movie:") == 2 && strings.Count(out, "Error:") == 2)
 	last := -1
 	for _, msg := range []string{"missing fields", "short context", "malformed context", strings.Repeat("b", 60), strings.Repeat("m", 57), "oldest"} {
 		idx := strings.Index(out, msg)
@@ -115,8 +109,7 @@ func TestLogsListFiltersAndLimit(t *testing.T) {
 	} {
 		t.Run(tt.flag, func(t *testing.T) {
 			out, err := executeLogs(t, context.Background(), path, "list", tt.flag, tt.value)
-			require.EqualError(t, err, tt.want)
-			assert.Empty(t, out)
+			require.True(t, err != nil && err.Error() == tt.want && out == "")
 		})
 	}
 }
@@ -157,26 +150,20 @@ func TestLogsStats(t *testing.T) {
 				}
 				return
 			}
-			assert.Contains(t, out, "Total Events: 0")
-			assert.NotContains(t, out, "By Source:")
+			assert.True(t, strings.Contains(out, "Total Events: 0") && !strings.Contains(out, "By Source:"))
 			var directErr error
 			direct, _ := testutil.CaptureOutput(t, func() { directErr = runLogsStats(&cobra.Command{}, nil, path) })
-			assert.NoError(t, directErr)
-			assert.Equal(t, out, direct)
+			assert.True(t, directErr == nil && out == direct)
 		})
 	}
 }
 
 func TestLogsErrors(t *testing.T) {
 	path := logFixture(t, nil)
-	malformed := filepath.Join(t.TempDir(), "malformed.yaml")
-	require.NoError(t, os.WriteFile(malformed, []byte("database: ["), 0o600))
+	malformed := testutil.InvalidConfigPath(t)
 	blocker := filepath.Join(t.TempDir(), "not-a-directory")
 	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN = filepath.Join(blocker, "events.db")
-	badDB := filepath.Join(t.TempDir(), "bad-db.yaml")
-	require.NoError(t, config.Save(cfg, badDB))
+	badDB, _ := testutil.CreateTestConfig(t, func(c *config.Config) { c.Database.DSN = filepath.Join(blocker, "events.db") })
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, cmd := range []string{"list", "stats"} {
@@ -192,12 +179,10 @@ func TestLogsErrors(t *testing.T) {
 		} {
 			t.Run(cmd+"/"+tt.name, func(t *testing.T) {
 				out, err := executeLogs(t, tt.ctx, tt.path, cmd)
-				require.Error(t, err)
-				assert.True(t, strings.HasPrefix(err.Error(), tt.prefix), "err=%v", err)
+				require.True(t, err != nil && strings.HasPrefix(err.Error(), tt.prefix) && out == "", "err=%v", err)
 				if tt.cause != nil {
 					assert.True(t, errors.Is(err, tt.cause))
 				}
-				assert.Empty(t, out)
 			})
 		}
 	}

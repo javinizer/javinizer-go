@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/fsutil"
-	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/spf13/afero"
@@ -34,11 +33,7 @@ const (
 func dupPlanFor(src, target string) *OrganizePlan {
 	return &OrganizePlan{SourcePath: src, TargetPath: target, WillMove: true}
 }
-
-func residentPlan(src string) *OrganizePlan {
-	return &OrganizePlan{SourcePath: src, TargetPath: src}
-}
-
+func residentPlan(src string) *OrganizePlan { return &OrganizePlan{SourcePath: src, TargetPath: src} }
 func settleClaim(tracker *DuplicateTracker, src, target string) {
 	tracker.settle(dupPlanFor(src, target))
 }
@@ -55,24 +50,6 @@ func newPrimedTracker(t *testing.T, sensitive bool, target string, srcs ...strin
 	return tracker
 }
 
-func waitForWaiter(t *testing.T, tracker *DuplicateTracker, target, src string) {
-	t.Helper()
-	waitUntil(t, fmt.Sprintf("waiter %s on %s", src, target), func() bool {
-		tracker.mu.Lock()
-		defer tracker.mu.Unlock()
-		e, ok := tracker.claims[tracker.keyLocked(target)]
-		if !ok || e.settled {
-			return false
-		}
-		for _, w := range e.waiters {
-			if w == src {
-				return true
-			}
-		}
-		return false
-	})
-}
-
 func claimQueueState(t *testing.T, tracker *DuplicateTracker, target string) (owner string, standby, waiters []string, present bool) {
 	t.Helper()
 	tracker.mu.Lock()
@@ -82,6 +59,30 @@ func claimQueueState(t *testing.T, tracker *DuplicateTracker, target string) (ow
 		return "", nil, nil, false
 	}
 	return e.claim.source, append([]string(nil), e.standby...), append([]string(nil), e.waiters...), true
+}
+
+func waitForWaiter(t *testing.T, tracker *DuplicateTracker, target, src string) {
+	t.Helper()
+	waitUntil(t, fmt.Sprintf("waiter %s on %s", src, target), func() bool {
+		_, _, waiters, ok := claimQueueState(t, tracker, target)
+		if !ok {
+			return false
+		}
+		for _, w := range waiters {
+			if w == src {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func waitForClaimOwner(t *testing.T, tracker *DuplicateTracker, target, src string) {
+	t.Helper()
+	waitUntil(t, fmt.Sprintf("owner %s on %s", src, target), func() bool {
+		owner, _, _, ok := claimQueueState(t, tracker, target)
+		return ok && filepath.Clean(owner) == filepath.Clean(src)
+	})
 }
 
 func assertQueue(t *testing.T, tracker *DuplicateTracker, target, wantOwner string, wantStandby, wantWaiters []string) {
@@ -101,12 +102,10 @@ func assertQueue(t *testing.T, tracker *DuplicateTracker, target, wantOwner stri
 	}
 }
 
-func waitForClaimOwner(t *testing.T, tracker *DuplicateTracker, target, src string) {
+func assertQueueAbsent(t *testing.T, tracker *DuplicateTracker, target string) {
 	t.Helper()
-	waitUntil(t, fmt.Sprintf("owner %s on %s", src, target), func() bool {
-		owner, _, _, ok := claimQueueState(t, tracker, target)
-		return ok && filepath.Clean(owner) == filepath.Clean(src)
-	})
+	_, _, _, present := claimQueueState(t, tracker, target)
+	assert.False(t, present)
 }
 
 func parkedEntry(t *testing.T, tracker *DuplicateTracker, target string) *claimEntry {
@@ -135,10 +134,7 @@ func dupBatchFixture(t *testing.T, extra ...string) (*Organizer, afero.Fs) {
 }
 
 func dupBatchCmd(match models.FileMatchInfo, tracker *DuplicateTracker, force, dryRun bool) OrganizeCmd {
-	return OrganizeCmd{
-		Match: match, Movie: &models.Movie{ID: "ABC-123"}, DestDir: "/dest",
-		MoveFiles: true, ForceUpdate: force, DryRun: dryRun, DuplicateTracker: tracker,
-	}
+	return OrganizeCmd{Match: match, Movie: &models.Movie{ID: "ABC-123"}, DestDir: "/dest", MoveFiles: true, ForceUpdate: force, DryRun: dryRun, DuplicateTracker: tracker}
 }
 
 func dupSrcCmd(src string, tracker *DuplicateTracker, force bool) OrganizeCmd {
@@ -179,45 +175,61 @@ func assertDupSkip(t *testing.T, out applyOutcome, substr string) {
 	}
 }
 
-func ipfMatcher(t *testing.T) matcher.MatcherInterface {
+func assertObserveDup(t *testing.T, out observeOutcome, wantPrior string) {
 	t.Helper()
-	m, err := matcher.NewMatcher(&matcher.Config{RegexEnabled: false})
-	require.NoError(t, err)
-	return m
+	assert.True(t, out.dup && out.prior.source == wantPrior, "got dup=%v prior=%q want %q", out.dup, out.prior.source, wantPrior)
+}
+
+func assertFreeClaim(t *testing.T, tracker *DuplicateTracker, src, target string) {
+	t.Helper()
+	_, dup := tracker.observe(context.Background(), dupPlanFor(src, target))
+	assert.False(t, dup)
+	settleClaim(tracker, src, target)
+}
+
+func runConcurrentTrackerClaims(t *testing.T, primed bool) map[string][]string {
+	t.Helper()
+	forceCasePosture(t, true)
+	tracker := NewDuplicateTracker(false)
+	if primed {
+		primings := make([]DuplicatePriming, 64)
+		for i := range primings {
+			primings[i] = DuplicatePriming{SourcePath: fmt.Sprintf("/in/src-%02d.mkv", i), TargetPath: fmt.Sprintf("/dest/lib/movie-%d.mkv", i%8), WillMove: true}
+		}
+		tracker.PrimeBatch(primings)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	winners := map[string][]string{}
+	for i := range 64 {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			src, key := fmt.Sprintf("/in/src-%02d.mkv", i), fmt.Sprintf("/dest/lib/movie-%d.mkv", i%8)
+			plan := dupPlanFor(src, key)
+			if _, dup := tracker.observe(context.Background(), plan); !dup {
+				mu.Lock()
+				winners[key] = append(winners[key], src)
+				mu.Unlock()
+				tracker.settle(plan)
+			}
+		}(i)
+	}
+	wg.Wait()
+	return winners
 }
 
 func TestDuplicateTracker_GroupingAndPreflight(t *testing.T) {
 	t.Run("concurrent observations are race-free and total", func(t *testing.T) {
-		forceCasePosture(t, true)
-		tracker := NewDuplicateTracker(false)
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		claims := map[string]int{}
-		for i := 0; i < 64; i++ {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				key := fmt.Sprintf("/dest/lib/movie-%d.mkv", i%8)
-				plan := dupPlanFor(fmt.Sprintf("/in/src-%d.mkv", i), key)
-				if _, dup := tracker.observe(context.Background(), plan); !dup {
-					mu.Lock()
-					claims[key]++
-					mu.Unlock()
-					tracker.settle(plan)
-				}
-			}(i)
-		}
-		wg.Wait()
-		for k, n := range claims {
-			assert.Equal(t, 1, n, k)
+		for k, srcs := range runConcurrentTrackerClaims(t, false) {
+			assert.Len(t, srcs, 1, k)
 		}
 	})
 
 	t.Run("unauthorized duplicate joins plan conflicts", func(t *testing.T) {
 		forceCasePosture(t, true)
 		tracker := NewDuplicateTracker(false)
-		tracker.observe(context.Background(), dupPlanFor("/in/A.mkv", dupKey))
-		settleClaim(tracker, "/in/A.mkv", dupKey)
+		assertFreeClaim(t, tracker, "/in/A.mkv", dupKey)
 		plan := dupPlanFor("/in/B.mkv", dupKey)
 		warnings, skip := applyDuplicatePreflight(context.Background(), plan, tracker, false)
 		assert.True(t, warnings == nil && !skip)
@@ -225,10 +237,8 @@ func TestDuplicateTracker_GroupingAndPreflight(t *testing.T) {
 		assert.Equal(t, "duplicate", plan.Conflicts[0].kindName())
 	})
 
-	t.Run("PlanSourceExists", func(t *testing.T) {
-		org, _ := dupBatchFixture(t)
-		assert.True(t, org.PlanSourceExists(dupPlanFor("/in/A.mkv", dupKey)))
-	})
+	org, _ := dupBatchFixture(t)
+	assert.True(t, org.PlanSourceExists(dupPlanFor("/in/A.mkv", dupKey)))
 }
 
 func TestOrganize_DryRunAuthorizedDuplicate_WarnsPersistably(t *testing.T) {
@@ -244,112 +254,71 @@ func TestOrganize_DryRunAuthorizedDuplicate_WarnsPersistably(t *testing.T) {
 	assert.True(t, resB.ShouldGenerateMetadata)
 }
 
+func runPrimedObserveRace(t *testing.T, order []string, gated bool) {
+	t.Helper()
+	tracker := newPrimedTracker(t, true, dupKey, "/in/A.mkv", "/in/B.mkv", "/in/C.mkv")
+	outcomes := make(chan observeOutcome, 3)
+	gates := map[string]chan struct{}{}
+	if gated {
+		for _, src := range order {
+			gates[src] = make(chan struct{})
+		}
+	}
+	for _, src := range order {
+		g := gates[src]
+		go func(src string, g chan struct{}) {
+			if g != nil {
+				<-g
+			}
+			prior, dup := tracker.observe(context.Background(), dupPlanFor(src, dupKey))
+			outcomes <- observeOutcome{src, prior, dup}
+		}(src, g)
+	}
+	if gated {
+		for _, src := range []string{"/in/C.mkv", "/in/B.mkv", "/in/A.mkv"} {
+			close(gates[src])
+		}
+	}
+	got := map[string]observeOutcome{}
+	for len(got) < 3 {
+		o := <-outcomes
+		got[o.src] = o
+		if o.src == "/in/A.mkv" {
+			settleClaim(tracker, "/in/A.mkv", dupKey)
+		}
+	}
+	assert.False(t, got["/in/A.mkv"].dup)
+	for _, src := range []string{"/in/B.mkv", "/in/C.mkv"} {
+		assertObserveDup(t, got[src], "/in/A.mkv")
+	}
+	prior, dup := tracker.observe(context.Background(), dupPlanFor("/in/B.mkv#retry", dupKey))
+	assertObserveDup(t, observeOutcome{"/in/B.mkv#retry", prior, dup}, "/in/A.mkv")
+}
+
 func TestDuplicateTracker_PrimingDeterministicOwnership(t *testing.T) {
 	for _, order := range [][]string{
 		{"/in/A.mkv", "/in/B.mkv", "/in/C.mkv"},
 		{"/in/C.mkv", "/in/B.mkv", "/in/A.mkv"},
 		{"/in/B.mkv", "/in/C.mkv", "/in/A.mkv"},
 	} {
-		tracker := newPrimedTracker(t, true, dupKey, "/in/A.mkv", "/in/B.mkv", "/in/C.mkv")
-		outcomes := make(chan observeOutcome, 3)
-		var wg sync.WaitGroup
-		for _, src := range order {
-			wg.Add(1)
-			go func(src string) {
-				defer wg.Done()
-				prior, dup := tracker.observe(context.Background(), dupPlanFor(src, dupKey))
-				outcomes <- observeOutcome{src, prior, dup}
-			}(src)
-		}
-		got := map[string]observeOutcome{}
-		for len(got) < 3 {
-			o := <-outcomes
-			got[o.src] = o
-			if o.src == "/in/A.mkv" {
-				settleClaim(tracker, "/in/A.mkv", dupKey)
-			}
-		}
-		wg.Wait()
-		for src, o := range got {
-			assert.Equal(t, src != "/in/A.mkv", o.dup)
-			if src != "/in/A.mkv" {
-				assert.Equal(t, "/in/A.mkv", o.prior.source)
-			}
-		}
-		prior, dup := tracker.observe(context.Background(), dupPlanFor("/in/B.mkv#retry", dupKey))
-		require.True(t, dup)
-		assert.Equal(t, "/in/A.mkv", prior.source)
+		runPrimedObserveRace(t, order, false)
 	}
-
 	t.Run("forced out-of-order concurrent observes", func(t *testing.T) {
-		tracker := newPrimedTracker(t, true, dupKey, "/in/A.mkv", "/in/B.mkv", "/in/C.mkv")
-		gates := map[string]chan struct{}{"/in/A.mkv": make(chan struct{}), "/in/B.mkv": make(chan struct{}), "/in/C.mkv": make(chan struct{})}
-		results := make(chan observeOutcome, 3)
-		for src, g := range gates {
-			go func(src string, g chan struct{}) {
-				<-g
-				prior, dup := tracker.observe(context.Background(), dupPlanFor(src, dupKey))
-				results <- observeOutcome{src, prior, dup}
-			}(src, g)
-		}
-		for _, src := range []string{"/in/C.mkv", "/in/B.mkv", "/in/A.mkv"} {
-			close(gates[src])
-		}
-		bySrc := map[string]observeOutcome{}
-		for len(bySrc) < 3 {
-			o := <-results
-			bySrc[o.src] = o
-			if o.src == "/in/A.mkv" {
-				settleClaim(tracker, "/in/A.mkv", dupKey)
-			}
-		}
-		assert.False(t, bySrc["/in/A.mkv"].dup)
-		for _, src := range []string{"/in/B.mkv", "/in/C.mkv"} {
-			assert.True(t, bySrc[src].dup && bySrc[src].prior.source == "/in/A.mkv")
-		}
+		runPrimedObserveRace(t, []string{"/in/A.mkv", "/in/B.mkv", "/in/C.mkv"}, true)
 	})
-
 	t.Run("primed run observes one winner per key", func(t *testing.T) {
-		forceCasePosture(t, true)
-		tracker := NewDuplicateTracker(false)
-		primings := make([]DuplicatePriming, 64)
-		for i := range primings {
-			primings[i] = DuplicatePriming{SourcePath: fmt.Sprintf("/in/src-%02d.mkv", i), TargetPath: fmt.Sprintf("/dest/lib/movie-%d.mkv", i%8), WillMove: true}
-		}
-		tracker.PrimeBatch(primings)
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		winners := map[string][]string{}
-		for i := 0; i < 64; i++ {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				src, key := fmt.Sprintf("/in/src-%02d.mkv", i), fmt.Sprintf("/dest/lib/movie-%d.mkv", i%8)
-				plan := dupPlanFor(src, key)
-				if _, dup := tracker.observe(context.Background(), plan); !dup {
-					mu.Lock()
-					winners[key] = append(winners[key], src)
-					mu.Unlock()
-					tracker.settle(plan)
-				}
-			}(i)
-		}
-		wg.Wait()
+		winners := runConcurrentTrackerClaims(t, true)
 		require.Len(t, winners, 8)
 		for key, srcs := range winners {
 			require.Equal(t, []string{fmt.Sprintf("/in/src-%02d.mkv", int(key[len("/dest/lib/movie-")]-'0'))}, srcs)
 		}
 	})
-
 	t.Run("second prime batch ignored and nil tracker safe", func(t *testing.T) {
 		tracker := newPrimedTracker(t, true, dupKey, "/in/A.mkv")
-		tracker.PrimeBatch([]DuplicatePriming{
-			{SourcePath: "/in/B.mkv", TargetPath: dupKey, WillMove: true},
-			{SourcePath: "/in/C.mkv", TargetPath: "/dest/lib/y.mkv", WillMove: true},
-		})
+		tracker.PrimeBatch([]DuplicatePriming{{SourcePath: "/in/B.mkv", TargetPath: dupKey, WillMove: true}, {SourcePath: "/in/C.mkv", TargetPath: "/dest/lib/y.mkv", WillMove: true}})
 		settleClaim(tracker, "/in/A.mkv", dupKey)
 		prior, dup := tracker.observe(context.Background(), dupPlanFor("/in/B.mkv", dupKey))
-		assert.True(t, dup && prior.source == "/in/A.mkv")
+		assertObserveDup(t, observeOutcome{"/in/B.mkv", prior, dup}, "/in/A.mkv")
 		_, dup = tracker.observe(context.Background(), dupPlanFor("/in/D.mkv", "/dest/lib/y.mkv"))
 		assert.False(t, dup)
 		var nilTracker *DuplicateTracker
@@ -358,21 +327,6 @@ func TestDuplicateTracker_PrimingDeterministicOwnership(t *testing.T) {
 }
 
 func TestDuplicateTracker_ReleaseAndGhostResident(t *testing.T) {
-	t.Run("unsettled owner release promotes sorted-first waiter", func(t *testing.T) {
-		tracker := newPrimedTracker(t, true, dupKey, "/in/A.mkv", "/in/B.mkv", "/in/C.mkv")
-		_, dup := tracker.observe(context.Background(), dupPlanFor("/in/A.mkv", dupKey))
-		assert.False(t, dup)
-		chB := observeAsync(context.Background(), tracker, dupPlanFor("/in/B.mkv", dupKey))
-		chC := observeAsync(context.Background(), tracker, dupPlanFor("/in/C.mkv", dupKey))
-		waitForWaiter(t, tracker, dupKey, "/in/B.mkv")
-		waitForWaiter(t, tracker, dupKey, "/in/C.mkv")
-		tracker.release(dupPlanFor("/in/A.mkv", dupKey))
-		assert.False(t, (<-chB).dup)
-		settleClaim(tracker, "/in/B.mkv", dupKey)
-		last := <-chC
-		assert.True(t, last.dup && last.prior.source == "/in/B.mkv")
-	})
-
 	t.Run("failed resident promotes standby mover", func(t *testing.T) {
 		forceCasePosture(t, true)
 		tracker := NewDuplicateTracker(false)
@@ -384,24 +338,17 @@ func TestDuplicateTracker_ReleaseAndGhostResident(t *testing.T) {
 		waitForWaiter(t, tracker, dupKey, "/in/D.mkv")
 		tracker.release(residentPlan(dupKey))
 		assertQueue(t, tracker, dupKey, "/in/B.mkv", nil, []string{"/in/D.mkv"})
-		_, dup := tracker.observe(context.Background(), dupPlanFor("/in/B.mkv", dupKey))
-		assert.False(t, dup)
-		settleClaim(tracker, "/in/B.mkv", dupKey)
-		resD := <-chD
-		assert.True(t, resD.dup && resD.prior.source == "/in/B.mkv")
+		assertFreeClaim(t, tracker, "/in/B.mkv", dupKey)
+		assertObserveDup(t, <-chD, "/in/B.mkv")
 		prior, dup := tracker.observe(context.Background(), dupPlanFor("/in/E.mkv", dupKey))
-		assert.True(t, dup && prior.source == "/in/B.mkv")
+		assertObserveDup(t, observeOutcome{"/in/E.mkv", prior, dup}, "/in/B.mkv")
 	})
 
 	t.Run("folded second resident promotes then settles or releases", func(t *testing.T) {
 		for _, releaseSecond := range []bool{false, true} {
 			forceCasePosture(t, false)
 			tracker := NewDuplicateTracker(false)
-			tracker.PrimeBatch([]DuplicatePriming{
-				{SourcePath: dupKey, TargetPath: dupKey},
-				{SourcePath: "/dest/lib/X.mkv", TargetPath: "/dest/lib/X.mkv"},
-				{SourcePath: "/in/B.mkv", TargetPath: dupKey, WillMove: true},
-			})
+			tracker.PrimeBatch([]DuplicatePriming{{SourcePath: dupKey, TargetPath: dupKey}, {SourcePath: "/dest/lib/X.mkv", TargetPath: "/dest/lib/X.mkv"}, {SourcePath: "/in/B.mkv", TargetPath: dupKey, WillMove: true}})
 			tracker.release(residentPlan(dupKey))
 			_, dup := tracker.observe(context.Background(), residentPlan("/dest/lib/X.mkv"))
 			assert.False(t, dup)
@@ -413,8 +360,7 @@ func TestDuplicateTracker_ReleaseAndGhostResident(t *testing.T) {
 				assertQueue(t, tracker, dupKey, "/in/B.mkv", nil, nil)
 			} else {
 				tracker.settle(residentPlan("/dest/lib/X.mkv"))
-				out := <-chB
-				assert.True(t, out.dup && out.prior.source == "/dest/lib/X.mkv")
+				assertObserveDup(t, <-chB, "/dest/lib/X.mkv")
 			}
 		}
 	})
@@ -475,15 +421,13 @@ func TestOrganize_InPlaceRenameSurvivesRollbackRefusal_Settles(t *testing.T) {
 			base := afero.NewMemMapFs()
 			poison, fired := newRollbackRefusedFS(base, "/pool/shared", "/pool/oldA")
 			seedMem(t, base, map[string]string{ipfOwnerSrc: "a-bytes", ipfStandbySrc: "b-bytes", ipfPlant: "plant-bytes"})
-			cfg := &Config{FolderFormat: "shared", FileFormat: "<ID> vidfile", RenameFile: true, OperationMode: operationmode.OperationModeInPlace}
-			org := NewOrganizer(poison, cfg, nil, ipfMatcher(t))
+			org := NewOrganizer(poison, &Config{FolderFormat: "shared", FileFormat: "<ID> vidfile", RenameFile: true, OperationMode: operationmode.OperationModeInPlace}, nil, ipfMatcher(t))
 			tracker := newPrimedTracker(t, true, ipfTarget, ipfOwnerSrc, ipfStandbySrc)
 			cmd := func(src string, f bool) OrganizeCmd {
 				c := newCmd("ABC-100", src, "/dest", true)
 				c.ForceUpdate, c.DuplicateTracker = f, tracker
 				return c
 			}
-
 			resA, errA := org.Organize(context.Background(), cmd(ipfOwnerSrc, false))
 			require.Error(t, errA)
 			assert.False(t, fsutil.PublishCompleted(errA))
@@ -598,10 +542,8 @@ func TestDuplicateTracker_ResidentParking(t *testing.T) {
 			default:
 			}
 			tracker.settle(residentPlan(dupKey))
-			for _, ch := range []<-chan observeOutcome{ch1, ch2} {
-				o := <-ch
-				assert.True(t, o.dup && o.prior.source == dupKey)
-			}
+			assertObserveDup(t, <-ch1, dupKey)
+			assertObserveDup(t, <-ch2, dupKey)
 		}
 	})
 
@@ -616,8 +558,7 @@ func TestDuplicateTracker_ResidentParking(t *testing.T) {
 		ch := observeAsync(context.Background(), tracker, dupPlanFor("/in/B.mkv", dupKey))
 		waitForWaiter(t, tracker, dupKey, "/in/B.mkv")
 		tracker.settle(residentPlan(dupKey))
-		out := <-ch
-		assert.True(t, out.dup && out.prior.source == dupKey)
+		assertObserveDup(t, <-ch, dupKey)
 	})
 
 	t.Run("concurrent movers resolve duplicate after resident settles", func(t *testing.T) {
@@ -627,7 +568,7 @@ func TestDuplicateTracker_ResidentParking(t *testing.T) {
 		parkedEntry(t, tracker, dupKey)
 		var wg sync.WaitGroup
 		dups := make(chan bool, 16)
-		for i := 0; i < 16; i++ {
+		for i := range 16 {
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
@@ -689,10 +630,9 @@ func TestDuplicateTracker_StandbyPromotion(t *testing.T) {
 		chC := observeAsync(bg, tracker, dupPlanFor("/in/C.mkv", dupKey))
 		waitForWaiter(t, tracker, dupKey, "/in/C.mkv")
 		settleClaim(tracker, "/in/B.mkv", dupKey)
-		out := <-chC
-		assert.True(t, out.dup && out.prior.source == "/in/B.mkv")
+		assertObserveDup(t, <-chC, "/in/B.mkv")
 		prior, dup := tracker.observe(bg, dupPlanFor("/in/D.mkv", dupKey))
-		assert.True(t, dup && prior.source == "/in/B.mkv")
+		assertObserveDup(t, observeOutcome{"/in/D.mkv", prior, dup}, "/in/B.mkv")
 	})
 
 	t.Run("evicts promoted claimant waiter slot across spellings", func(t *testing.T) {
@@ -705,11 +645,8 @@ func TestDuplicateTracker_StandbyPromotion(t *testing.T) {
 		require.False(t, (<-chB).dup)
 		assertQueue(t, tracker, dupKey, "/in//B.mkv", nil, nil)
 		tracker.release(dupPlanFor("/in/B.mkv", dupKey))
-		_, _, _, present := claimQueueState(t, tracker, dupKey)
-		assert.False(t, present)
-		_, dup = tracker.observe(bg, dupPlanFor("/in/C.mkv", dupKey))
-		assert.False(t, dup)
-		settleClaim(tracker, "/in/C.mkv", dupKey)
+		assertQueueAbsent(t, tracker, dupKey)
+		assertFreeClaim(t, tracker, "/in/C.mkv", dupKey)
 	})
 
 	t.Run("ad-hoc waiter never outraces primed standby", func(t *testing.T) {
@@ -720,11 +657,8 @@ func TestDuplicateTracker_StandbyPromotion(t *testing.T) {
 		waitForWaiter(t, tracker, dupKey, "/in/C.mkv")
 		tracker.release(dupPlanFor("/in/A.mkv", dupKey))
 		assertQueue(t, tracker, dupKey, "/in/B.mkv", nil, []string{"/in/C.mkv"})
-		_, dup = tracker.observe(bg, dupPlanFor("/in/B.mkv", dupKey))
-		require.False(t, dup)
-		settleClaim(tracker, "/in/B.mkv", dupKey)
-		out := <-chC
-		assert.True(t, out.dup && out.prior.source == "/in/B.mkv")
+		assertFreeClaim(t, tracker, "/in/B.mkv", dupKey)
+		assertObserveDup(t, <-chC, "/in/B.mkv")
 	})
 
 	t.Run("re-primings dedup and drained chain frees key", func(t *testing.T) {
@@ -733,36 +667,38 @@ func TestDuplicateTracker_StandbyPromotion(t *testing.T) {
 		tracker.release(dupPlanFor("/in/A.mkv", dupKey))
 		waitForClaimOwner(t, tracker, dupKey, "/in/B.mkv")
 		tracker.release(dupPlanFor("/in/B.mkv", dupKey))
-		_, _, _, present := claimQueueState(t, tracker, dupKey)
-		assert.False(t, present)
-		_, dup := tracker.observe(bg, dupPlanFor("/in/C.mkv", dupKey))
-		assert.False(t, dup)
-		settleClaim(tracker, "/in/C.mkv", dupKey)
+		assertQueueAbsent(t, tracker, dupKey)
+		assertFreeClaim(t, tracker, "/in/C.mkv", dupKey)
 	})
 
-	t.Run("drained standby falls back to sorted waiters", func(t *testing.T) {
-		forceCasePosture(t, true)
-		tracker := NewDuplicateTracker(false)
-		_, dup := tracker.observe(bg, dupPlanFor("/in/A.mkv", dupKey))
-		require.False(t, dup)
-		chB := observeAsync(bg, tracker, dupPlanFor("/in/B.mkv", dupKey))
-		chC := observeAsync(bg, tracker, dupPlanFor("/in/C.mkv", dupKey))
-		waitForWaiter(t, tracker, dupKey, "/in/B.mkv")
-		waitForWaiter(t, tracker, dupKey, "/in/C.mkv")
-		tracker.release(dupPlanFor("/in/A.mkv", dupKey))
-		assert.False(t, (<-chB).dup)
-		settleClaim(tracker, "/in/B.mkv", dupKey)
-		last := <-chC
-		assert.True(t, last.dup && last.prior.source == "/in/B.mkv")
-	})
+	for _, primed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("release promotes sorted waiters primed=%v", primed), func(t *testing.T) {
+			forceCasePosture(t, true)
+			tracker := NewDuplicateTracker(false)
+			if primed {
+				tracker.PrimeBatch([]DuplicatePriming{{SourcePath: "/in/A.mkv", TargetPath: dupKey, WillMove: true}, {SourcePath: "/in/B.mkv", TargetPath: dupKey, WillMove: true}, {SourcePath: "/in/C.mkv", TargetPath: dupKey, WillMove: true}})
+			}
+			_, dup := tracker.observe(bg, dupPlanFor("/in/A.mkv", dupKey))
+			require.False(t, dup)
+			chB := observeAsync(bg, tracker, dupPlanFor("/in/B.mkv", dupKey))
+			chC := observeAsync(bg, tracker, dupPlanFor("/in/C.mkv", dupKey))
+			waitForWaiter(t, tracker, dupKey, "/in/B.mkv")
+			waitForWaiter(t, tracker, dupKey, "/in/C.mkv")
+			tracker.release(dupPlanFor("/in/A.mkv", dupKey))
+			assert.False(t, (<-chB).dup)
+			settleClaim(tracker, "/in/B.mkv", dupKey)
+			assertObserveDup(t, <-chC, "/in/B.mkv")
+		})
+	}
 }
 
 func TestDuplicateTracker_WaitHonorsCancellation(t *testing.T) {
+	bg := context.Background()
 	t.Run("cancelled mid-wait leaves queue", func(t *testing.T) {
 		tracker := newPrimedTracker(t, true, dupKey, "/in/A.mkv", "/in/B.mkv", "/in/C.mkv")
-		_, dup := tracker.observe(context.Background(), dupPlanFor("/in/A.mkv", dupKey))
+		_, dup := tracker.observe(bg, dupPlanFor("/in/A.mkv", dupKey))
 		require.False(t, dup)
-		ctxB, cancelB := context.WithCancel(context.Background())
+		ctxB, cancelB := context.WithCancel(bg)
 		chB := observeAsync(ctxB, tracker, dupPlanFor("/in/B.mkv", dupKey))
 		waitForWaiter(t, tracker, dupKey, "/in/B.mkv")
 		cancelB()
@@ -771,18 +707,16 @@ func TestDuplicateTracker_WaitHonorsCancellation(t *testing.T) {
 		assertQueue(t, tracker, dupKey, "/in/A.mkv", []string{"/in/C.mkv"}, nil)
 		tracker.release(dupPlanFor("/in/A.mkv", dupKey))
 		assertQueue(t, tracker, dupKey, "/in/C.mkv", nil, nil)
-		_, dup = tracker.observe(context.Background(), dupPlanFor("/in/C.mkv", dupKey))
-		assert.False(t, dup)
-		settleClaim(tracker, "/in/C.mkv", dupKey)
-		prior, dup := tracker.observe(context.Background(), dupPlanFor("/in/D.mkv", dupKey))
-		assert.True(t, dup && prior.source == "/in/C.mkv")
+		assertFreeClaim(t, tracker, "/in/C.mkv", dupKey)
+		prior, dup := tracker.observe(bg, dupPlanFor("/in/D.mkv", dupKey))
+		assertObserveDup(t, observeOutcome{"/in/D.mkv", prior, dup}, "/in/C.mkv")
 	})
 
 	t.Run("cancellation racing landed promotion", func(t *testing.T) {
 		tracker := newPrimedTracker(t, true, dupKey, "/in/A.mkv", "/in/B.mkv")
-		_, dup := tracker.observe(context.Background(), dupPlanFor("/in/A.mkv", dupKey))
+		_, dup := tracker.observe(bg, dupPlanFor("/in/A.mkv", dupKey))
 		require.False(t, dup)
-		ctxB, cancelB := context.WithCancel(context.Background())
+		ctxB, cancelB := context.WithCancel(bg)
 		chB := observeAsync(ctxB, tracker, dupPlanFor("/in/B.mkv", dupKey))
 		waitForWaiter(t, tracker, dupKey, "/in/B.mkv")
 		tracker.release(dupPlanFor("/in/A.mkv", dupKey))
@@ -791,18 +725,15 @@ func TestDuplicateTracker_WaitHonorsCancellation(t *testing.T) {
 		assert.False(t, (<-chB).dup)
 		assertQueue(t, tracker, dupKey, "/in/B.mkv", nil, nil)
 		tracker.release(dupPlanFor("/in/B.mkv", dupKey))
-		_, _, _, present := claimQueueState(t, tracker, dupKey)
-		assert.False(t, present)
-		_, dup = tracker.observe(context.Background(), dupPlanFor("/in/C.mkv", dupKey))
-		assert.False(t, dup)
-		settleClaim(tracker, "/in/C.mkv", dupKey)
+		assertQueueAbsent(t, tracker, dupKey)
+		assertFreeClaim(t, tracker, "/in/C.mkv", dupKey)
 	})
 
 	t.Run("cancelWaiterLocked tolerates unknown keys", func(t *testing.T) {
 		forceCasePosture(t, true)
 		tracker := NewDuplicateTracker(false)
 		tracker.cancelWaiterLocked("/dest/lib/absent.mkv", "/in/x.mkv")
-		_, dup := tracker.observe(context.Background(), dupPlanFor("/in/A.mkv", dupKey))
+		_, dup := tracker.observe(bg, dupPlanFor("/in/A.mkv", dupKey))
 		require.False(t, dup)
 		tracker.cancelWaiterLocked(tracker.keyLocked(dupKey), "/in/nobody.mkv")
 		assertQueue(t, tracker, dupKey, "/in/A.mkv", nil, nil)
@@ -868,8 +799,7 @@ func TestDuplicateTracker_TerminalWaiting(t *testing.T) {
 		default:
 		}
 		settleClaim(tracker, "/in/A.mkv", dupKey)
-		out := <-chB
-		assert.True(t, out.dup && out.prior.source == "/in/A.mkv")
+		assertObserveDup(t, <-chB, "/in/A.mkv")
 	})
 
 	t.Run("ReleaseAbandonedBy frees only open claims", func(t *testing.T) {
@@ -892,7 +822,7 @@ func TestDuplicateTracker_TerminalWaiting(t *testing.T) {
 		settleClaim(tracker, "/in/B.mkv", dupKey)
 		tracker.ReleaseAbandonedBy("/in/B.mkv")
 		prior, dup := tracker.observe(context.Background(), dupPlanFor("/in/C.mkv", dupKey))
-		assert.True(t, dup && prior.source == "/in/B.mkv")
+		assertObserveDup(t, observeOutcome{"/in/C.mkv", prior, dup}, "/in/B.mkv")
 	})
 }
 

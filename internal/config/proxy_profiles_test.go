@@ -6,18 +6,15 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestProxyProfilesReload(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		name     string
-		yaml     string
-		wantKeys []string
-		notKeys  []string
+	for _, tc := range []struct {
+		name, yaml        string
+		wantKeys, notKeys []string
 	}{
 		{"backup deleted", "config_version: 3\nscrapers:\n  proxy:\n    profiles:\n      main: {url: http://main}\n      custom: {url: http://custom}\n", []string{"main", "custom"}, []string{"backup"}},
 		{"main deleted", "config_version: 3\nscrapers:\n  proxy:\n    profiles:\n      backup: {url: http://backup}\n", []string{"backup"}, []string{"main", "custom"}},
@@ -28,8 +25,7 @@ func TestProxyProfilesReload(t *testing.T) {
 		{"empty config retains defaults", "config_version: 3\n", []string{"main", "backup"}, nil},
 		{"null clears all", "config_version: 3\nscrapers:\n  proxy:\n    profiles: null\n", nil, []string{"main", "backup"}},
 		{"null tombstone stripped", "config_version: 3\nscrapers:\n  proxy:\n    default_profile: main\n    profiles:\n      main: {url: http://main}\n      backup: null\n      custom: {url: http://custom}\n", []string{"main", "custom"}, []string{"backup"}},
-	}
-	for _, tc := range cases {
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cs := newMemStorage()
@@ -57,19 +53,10 @@ func TestProxyProfilesReload(t *testing.T) {
 
 	t.Run("save delete reload roundtrip and fresh JSON", func(t *testing.T) {
 		t.Parallel()
-		cs := newMemStorage()
-		path := "/cfg/config.yaml"
-		writeConfigYAML(t, cs, path, "config_version: 3\nscrapers:\n  proxy:\n    profiles:\n      main: {url: http://main}\n      backup: {url: http://backup}\n      custom: {url: http://custom}\n")
-		cfg := DefaultConfig(nil, nil)
-		cfg.Scrapers.Proxy.Profiles = map[string]models.ProxyProfile{"main": {URL: "http://main"}, "custom": {URL: "http://custom"}}
-		ctx, err := BuildSparseSaveContextWithScrapers(nil, nil)
-		require.NoError(t, err)
-		require.NoError(t, cs.SaveSparse(cfg, path, ctx))
-		raw, err := afero.ReadFile(cs.fs, path)
-		require.NoError(t, err)
-		assert.NotContains(t, string(raw), "backup:")
-		loaded, err := cs.Load(path)
-		require.NoError(t, err)
+		raw, loaded := sparseSaveTest(t, "config_version: 3\nscrapers:\n  proxy:\n    profiles:\n      main: {url: http://main}\n      backup: {url: http://backup}\n      custom: {url: http://custom}\n", nil, nil, func(c *Config) {
+			c.Scrapers.Proxy.Profiles = map[string]models.ProxyProfile{"main": {URL: "http://main"}, "custom": {URL: "http://custom"}}
+		})
+		assert.NotContains(t, raw, "backup:")
 		assertProfileKeys(t, loaded.Scrapers.Proxy.Profiles, []string{"main", "custom"}, []string{"backup"})
 
 		var fresh Config
@@ -81,12 +68,10 @@ func TestProxyProfilesReload(t *testing.T) {
 func TestProxyProfilesRoundTrip_DownloadAndPerScraper(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		initial string
-		keep    map[string]models.ProxyProfile
-		want    []string
-		absent  []string
-		alias   bool
+		name, initial string
+		keep          map[string]models.ProxyProfile
+		want, absent  []string
+		alias         bool
 	}{
 		{"mapping replaces built-ins", "config_version: 3\noutput:\n  download_proxy:\n    profiles:\n      main: {url: http://dl-main}\n      backup: {url: http://dl-backup}\n", map[string]models.ProxyProfile{"main": {URL: "http://dl-main"}, "custom": {URL: "http://dl-custom"}}, []string{"main", "custom"}, []string{"backup"}, false},
 		{"tombstone stripped", "config_version: 3\noutput:\n  download_proxy:\n    profiles:\n      main: {url: http://dl-main}\n      backup: null\n      custom: {url: http://dl-custom}\n", map[string]models.ProxyProfile{"main": {URL: "http://dl-main"}, "custom": {URL: "http://dl-custom"}}, []string{"main", "custom"}, []string{"backup"}, false},
@@ -94,101 +79,68 @@ func TestProxyProfilesRoundTrip_DownloadAndPerScraper(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cs := newMemStorage()
-			path := "/cfg/config.yaml"
-			writeConfigYAML(t, cs, path, tc.initial)
-			cfg := DefaultConfig(nil, nil)
-			cfg.Output.Download.DownloadProxy.Profiles = tc.keep
-			ctx, err := BuildSparseSaveContextWithScrapers(nil, nil)
-			require.NoError(t, err)
-			require.NoError(t, cs.SaveSparse(cfg, path, ctx))
-			raw, err := afero.ReadFile(cs.fs, path)
-			require.NoError(t, err)
-			assert.NotContains(t, string(raw), "backup:")
+			raw, loaded := sparseSaveTest(t, tc.initial, nil, nil, func(c *Config) { c.Output.Download.DownloadProxy.Profiles = tc.keep })
+			assert.NotContains(t, raw, "backup:")
 			if tc.alias {
-				assert.Equal(t, 1, strings.Count(string(raw), "main:"))
+				assert.Equal(t, 1, strings.Count(raw, "main:"))
 			}
-			loaded, err := cs.Load(path)
-			require.NoError(t, err)
 			assertProfileKeys(t, loaded.Output.Download.DownloadProxy.Profiles, tc.want, tc.absent)
 		})
 	}
 
 	t.Run("per-scraper download_proxy partial", func(t *testing.T) {
 		t.Parallel()
-		cs := newMemStorage()
-		path := "/cfg/config.yaml"
-		writeConfigYAML(t, cs, path, "config_version: 3\nscrapers:\n  r18dev:\n    download_proxy:\n      profiles:\n        seed: {url: http://dl-seed}\n        extra: {url: http://dl-extra}\n")
-		defaults := map[string]models.ScraperSettings{"r18dev": {DownloadProxy: &models.ProxyConfig{Profiles: map[string]models.ProxyProfile{"seed": {}, "extra": {}}}}}
-		cfg := DefaultConfig(nil, nil)
-		cfg.Scrapers.Overrides = map[string]*models.ScraperSettings{"r18dev": {DownloadProxy: &models.ProxyConfig{Profiles: map[string]models.ProxyProfile{"seed": {URL: "http://dl-seed"}}}}}
-		ctx, err := BuildSparseSaveContextWithScrapers([]string{"r18dev"}, defaults)
-		require.NoError(t, err)
-		require.NoError(t, cs.SaveSparse(cfg, path, ctx))
-		raw, err := afero.ReadFile(cs.fs, path)
-		require.NoError(t, err)
-		assert.NotContains(t, string(raw), "extra:")
-		loaded, err := cs.Load(path)
-		require.NoError(t, err)
+		defs := map[string]models.ScraperSettings{"r18dev": {DownloadProxy: &models.ProxyConfig{Profiles: map[string]models.ProxyProfile{"seed": {}, "extra": {}}}}}
+		raw, loaded := sparseSaveTest(t, "config_version: 3\nscrapers:\n  r18dev:\n    download_proxy:\n      profiles:\n        seed: {url: http://dl-seed}\n        extra: {url: http://dl-extra}\n", []string{"r18dev"}, defs, func(c *Config) {
+			c.Scrapers.Overrides = map[string]*models.ScraperSettings{"r18dev": {DownloadProxy: &models.ProxyConfig{Profiles: map[string]models.ProxyProfile{"seed": {URL: "http://dl-seed"}}}}}
+		})
+		assert.NotContains(t, raw, "extra:")
 		assertProfileKeys(t, loaded.Scrapers.Overrides["r18dev"].DownloadProxy.Profiles, []string{"seed"}, []string{"extra"})
 	})
 
 	t.Run("JSON reused struct matrix", func(t *testing.T) {
 		t.Parallel()
-		cases := []struct {
-			name     string
-			body     string
-			wantKeys []string
-			notKeys  []string
+		for _, tc := range []struct {
+			name, body        string
+			wantKeys, notKeys []string
 		}{
 			{"omitted", `{"enabled":true}`, []string{"main", "backup"}, nil},
 			{"mapping", `{"profiles":{"main":{"url":"http://x"},"custom":{"url":"http://c"}}}`, []string{"main", "custom"}, []string{"backup"}},
 			{"null", `{"profiles":null}`, nil, []string{"main", "backup"}},
 			{"tombstone", `{"profiles":{"main":{"url":"http://x"},"backup":null}}`, []string{"main"}, []string{"backup"}},
-		}
-		for _, tc := range cases {
-			t.Run("global/"+tc.name, func(t *testing.T) {
-				cfg := DefaultConfig(nil, nil)
-				require.NoError(t, json.Unmarshal([]byte(`{"scrapers":{"proxy":`+tc.body+`}}`), cfg))
-				assertProfileKeys(t, cfg.Scrapers.Proxy.Profiles, tc.wantKeys, tc.notKeys)
-			})
-			t.Run("output/"+tc.name, func(t *testing.T) {
-				cfg := DefaultConfig(nil, nil)
-				cfg.Output.Download.DownloadProxy.Profiles = map[string]models.ProxyProfile{"main": {}, "backup": {}}
-				require.NoError(t, json.Unmarshal([]byte(`{"output":{"download_proxy":`+tc.body+`}}`), cfg))
-				assertProfileKeys(t, cfg.Output.Download.DownloadProxy.Profiles, tc.wantKeys, tc.notKeys)
-			})
+		} {
+			cfg := DefaultConfig(nil, nil)
+			require.NoError(t, json.Unmarshal([]byte(`{"scrapers":{"proxy":`+tc.body+`}}`), cfg))
+			assertProfileKeys(t, cfg.Scrapers.Proxy.Profiles, tc.wantKeys, tc.notKeys)
+
+			cfg2 := DefaultConfig(nil, nil)
+			cfg2.Output.Download.DownloadProxy.Profiles = map[string]models.ProxyProfile{"main": {}, "backup": {}}
+			require.NoError(t, json.Unmarshal([]byte(`{"output":{"download_proxy":`+tc.body+`}}`), cfg2))
+			assertProfileKeys(t, cfg2.Output.Download.DownloadProxy.Profiles, tc.wantKeys, tc.notKeys)
+
 			for _, key := range []string{"proxy", "download_proxy"} {
-				t.Run(key+"/"+tc.name, func(t *testing.T) {
-					seed := map[string]models.ProxyProfile{"main": {URL: "s1"}, "backup": {URL: "s2"}}
-					var ss models.ScraperSettings
-					if key == "proxy" {
-						ss.Proxy = &models.ProxyConfig{Profiles: seed}
-					} else {
-						ss.DownloadProxy = &models.ProxyConfig{Profiles: seed}
-					}
-					require.NoError(t, json.Unmarshal([]byte(`{"`+key+`":`+tc.body+`}`), &ss))
-					got := ss.Proxy
-					if key == "download_proxy" {
-						got = ss.DownloadProxy
-					}
-					assertProfileKeys(t, got.Profiles, tc.wantKeys, tc.notKeys)
-				})
+				seed := map[string]models.ProxyProfile{"main": {URL: "s1"}, "backup": {URL: "s2"}}
+				var ss models.ScraperSettings
+				if key == "proxy" {
+					ss.Proxy = &models.ProxyConfig{Profiles: seed}
+				} else {
+					ss.DownloadProxy = &models.ProxyConfig{Profiles: seed}
+				}
+				require.NoError(t, json.Unmarshal([]byte(`{"`+key+`":`+tc.body+`}`), &ss))
+				got := ss.Proxy
+				if key == "download_proxy" {
+					got = ss.DownloadProxy
+				}
+				assertProfileKeys(t, got.Profiles, tc.wantKeys, tc.notKeys)
 			}
 		}
 	})
 }
 
 func TestProxyResolutionRegressions(t *testing.T) {
-	global := models.ProxyConfig{
-		Enabled:        true,
-		DefaultProfile: "main",
-		Profiles: map[string]models.ProxyProfile{
-			"main":     {URL: "http://main:8080", Username: "u", Password: "p"},
-			"specific": {URL: "http://spec:9090"},
-			"backup":   {URL: "http://back:8080"},
-		},
-	}
+	global := models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{
+		"main": {URL: "http://main:8080", Username: "u", Password: "p"}, "specific": {URL: "http://spec:9090"}, "backup": {URL: "http://back:8080"},
+	}}
 	assert.Equal(t, models.ScraperProxyModeDirect, models.ResolveScraperProxyMode(global, &models.ProxyConfig{Enabled: false}))
 	assert.Equal(t, models.ScraperProxyModeDirect, models.ResolveScraperProxyMode(models.ProxyConfig{Enabled: false}, &models.ProxyConfig{Enabled: true, Profile: "main"}))
 	assert.Equal(t, models.ScraperProxyModeInherit, models.ResolveScraperProxyMode(global, nil))
@@ -197,10 +149,7 @@ func TestProxyResolutionRegressions(t *testing.T) {
 	assert.Equal(t, models.ScraperProxyModeSpecific, models.ResolveScraperProxyMode(global, &models.ProxyConfig{Enabled: true, Profile: "backup"}))
 
 	resolved := models.ResolveScraperProxy(global, &models.ProxyConfig{Enabled: true, Profile: "specific"})
-	assert.Equal(t, "http://spec:9090", resolved.URL)
-	assert.Equal(t, "u", resolved.Username)
-	assert.Equal(t, "p", resolved.Password)
-
+	assert.True(t, resolved.URL == "http://spec:9090" && resolved.Username == "u" && resolved.Password == "p")
 	assert.NoError(t, validateProxyProfileRef("scrapers.javlibrary.proxy", &models.ProxyConfig{Enabled: true}, global.Profiles))
 	assert.NoError(t, validateProxyProfileRef("scrapers.javlibrary.proxy", &models.ProxyConfig{Enabled: true, Profile: "main"}, global.Profiles))
 	assert.Error(t, validateProxyProfileRef("scrapers.javlibrary.proxy", &models.ProxyConfig{Enabled: true, Profile: "nonexistent"}, global.Profiles))

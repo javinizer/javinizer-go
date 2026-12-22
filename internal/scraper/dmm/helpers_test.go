@@ -69,8 +69,8 @@ func searchURLFor(query string) string {
 	return "https://www.dmm.co.jp/search/=/searchstr=" + query + "/"
 }
 
-func digitalURLFor(contentID string) string {
-	return "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=" + contentID + "/"
+func digitalURLFor(cid string) string {
+	return "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=" + cid + "/"
 }
 
 func (s *scraper) tryDirectURLs(ctx context.Context, contentID string) []urlCandidate {
@@ -96,10 +96,10 @@ func stubDMMMetadataRequests(t *testing.T, s *scraper) {
 	t.Helper()
 	actressPage := regexp.MustCompile(`^/mono/dvd/-/list/=/article=actress/id=\d+/$`)
 	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		allowed := r.Method == http.MethodGet && r.URL.Host == "www.dmm.co.jp" && actressPage.MatchString(r.URL.Path)
-		allowed = allowed || r.Method == http.MethodHead && r.URL.Host == "pics.dmm.co.jp" && strings.HasSuffix(r.URL.Path, ".jpg")
-		allowed = allowed || r.Method == http.MethodGet && (r.URL.Host == "awsimgsrc.dmm.com" || r.URL.Host == "awsimgsrc.dmm.co.jp") && strings.HasSuffix(r.URL.Path, "ps.jpg")
-		if !allowed {
+		ok := (r.Method == http.MethodGet && r.URL.Host == "www.dmm.co.jp" && actressPage.MatchString(r.URL.Path)) ||
+			(r.Method == http.MethodHead && r.URL.Host == "pics.dmm.co.jp" && strings.HasSuffix(r.URL.Path, ".jpg")) ||
+			(r.Method == http.MethodGet && (r.URL.Host == "awsimgsrc.dmm.com" || r.URL.Host == "awsimgsrc.dmm.co.jp") && strings.HasSuffix(r.URL.Path, "ps.jpg"))
+		if !ok {
 			t.Errorf("unexpected metadata request: %s %s", r.Method, r.URL)
 			return nil, fmt.Errorf("unexpected metadata request: %s %s", r.Method, r.URL)
 		}
@@ -147,12 +147,7 @@ func stubDMMCanceledRequest(t *testing.T, s *scraper, wantURL string) {
 }
 
 func newVideoSearchScraper(rt http.RoundTripper) *scraper {
-	return &scraper{
-		client:             resty.New().SetTransport(rt),
-		rateLimiter:        ratelimit.NewLimiter(0),
-		videoSearchLimiter: ratelimit.NewLimiter(0),
-		settings:           models.ScraperSettings{Enabled: true},
-	}
+	return &scraper{client: resty.New().SetTransport(rt), rateLimiter: ratelimit.NewLimiter(0), videoSearchLimiter: ratelimit.NewLimiter(0), settings: models.ScraperSettings{Enabled: true}}
 }
 
 func searchBody(contents ...string) string {
@@ -163,8 +158,14 @@ func newRemasterTestScraper(t *testing.T) (*scraper, *database.ContentIDMappingR
 	t.Helper()
 	repo := newDMMTestRepo(t).(*database.ContentIDMappingRepository)
 	settings := createTestSettings(true, nil)
-	s := newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, dmmOptions{Browser: models.BrowserConfig{Timeout: 30}, ContentIDRepo: repo})
-	return s, repo
+	return newScraper(&settings, testGlobalProxy, testGlobalFlareSolverr, dmmOptions{Browser: models.BrowserConfig{Timeout: 30}, ContentIDRepo: repo}), repo
+}
+
+func newMappedDMM(t *testing.T, searchID, cid string) (*scraper, database.ContentIDMappingRepositoryInterface) {
+	t.Helper()
+	repo := newDMMTestRepo(t)
+	require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: searchID, ContentID: cid, Source: "dmm"}))
+	return newScraper(&models.ScraperSettings{Enabled: true}, &models.ProxyConfig{}, models.FlareSolverrConfig{}, dmmOptions{ContentIDRepo: repo}), repo
 }
 
 type remasterRoundTripper struct {
@@ -189,6 +190,14 @@ func (rt *remasterRoundTripper) RoundTrip(req *http.Request) (*http.Response, er
 	return resp, nil
 }
 
+func newRemasterRT(t *testing.T, serve func(u string) (int, string)) (*scraper, *remasterRoundTripper) {
+	t.Helper()
+	s, _ := newRemasterTestScraper(t)
+	rt := &remasterRoundTripper{serve: serve}
+	s.client.SetTransport(rt)
+	return s, rt
+}
+
 type dmmMockResp struct {
 	status int
 	body   string
@@ -205,24 +214,22 @@ func newDMMSearchRT(responses map[string]dmmMockResp) *dmmSearchSuccessRoundTrip
 }
 
 func (rt *dmmSearchSuccessRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	url := req.URL.String()
+	u := req.URL.String()
 	rt.mu.Lock()
-	rt.requested = append(rt.requested, url)
+	rt.requested = append(rt.requested, u)
 	rt.mu.Unlock()
-	resp, ok := rt.responses[url]
-	if !ok {
-		return dmmFixtureResponse(req, http.StatusNotFound, "<html><body>not found</body></html>"), nil
+	if resp, ok := rt.responses[u]; ok {
+		return dmmFixtureResponse(req, resp.status, resp.body), nil
 	}
-	return dmmFixtureResponse(req, resp.status, resp.body), nil
+	return dmmFixtureResponse(req, http.StatusNotFound, "<html><body>not found</body></html>"), nil
 }
 
 type dmmTestTransport struct{ server *httptest.Server }
 
 func (rt *dmmTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	proxyReq := req.Clone(req.Context())
-	proxyReq.URL.Scheme = "http"
-	proxyReq.URL.Host = rt.server.Listener.Addr().String()
-	resp, err := http.DefaultTransport.RoundTrip(proxyReq)
+	p := req.Clone(req.Context())
+	p.URL.Scheme, p.URL.Host = "http", rt.server.Listener.Addr().String()
+	resp, err := http.DefaultTransport.RoundTrip(p)
 	if resp != nil {
 		resp.Request = req
 	}
@@ -230,10 +237,12 @@ func (rt *dmmTestTransport) RoundTrip(req *http.Request) (*http.Response, error)
 }
 
 func TestExtractMP4AndRatingEdgeCases(t *testing.T) {
-	assert.Equal(t, "", extractMP4FromSnippet("no url here", `"'`))
-	assert.Equal(t, "", extractMP4FromSnippet("https://example.com/no-stop-char.mp4", `"'`))
-	assert.Equal(t, "", extractMP4FromSnippet(`"https://example.com/not-video.jpg"`, `"`))
-	assert.Equal(t, "https://example.com/sample.mp4", extractMP4FromSnippet(`"https:\/\/example.com\/sample.mp4"`, `"`))
+	for _, tc := range []struct{ in, sep, want string }{
+		{"no url here", `"'`, ""}, {"https://example.com/no-stop-char.mp4", `"'`, ""},
+		{`"https://example.com/not-video.jpg"`, `"`, ""}, {`"https:\/\/example.com\/sample.mp4"`, `"`, "https://example.com/sample.mp4"},
+	} {
+		assert.Equal(t, tc.want, extractMP4FromSnippet(tc.in, tc.sep))
+	}
 	doc := boundaryDocument(t, `<html><head><script type="application/ld+json">{"aggregateRating":{"ratingValue":"4.5","ratingCount":200}}</script></head></html>`)
 	rating, votes := (&scraper{}).extractRatingNewSite(doc)
 	assert.Equal(t, 0.0, rating)

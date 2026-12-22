@@ -29,82 +29,65 @@ import (
 	"golang.org/x/net/html"
 )
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
+type rtFunc func(*http.Request) (*http.Response, error)
 
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func newURLRewriteTransport(base http.RoundTripper, rewrite string) http.RoundTripper {
-	return roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		target, _ := url.Parse(rewrite)
-		cloned := req.Clone(req.Context())
-		cloned.URL.Scheme = target.Scheme
-		cloned.URL.Host = target.Host
-		cloned.Host = target.Host
-		return base.RoundTrip(cloned)
+func rewriteRT(base http.RoundTripper, rewrite string) http.RoundTripper {
+	target, _ := url.Parse(rewrite)
+	return rtFunc(func(req *http.Request) (*http.Response, error) {
+		c := req.Clone(req.Context())
+		c.URL.Scheme, c.URL.Host, c.Host = target.Scheme, target.Host, target.Host
+		return base.RoundTrip(c)
 	})
 }
 
-func newJLHTTPTScraper(server *httptest.Server, enabled bool) *scraper {
-	client := resty.New()
-	client.SetTransport(newURLRewriteTransport(http.DefaultTransport, "http://"+server.Listener.Addr().String()))
-	client.SetTimeout(5 * time.Second)
-	return &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client: client, Enabled: enabled, BaseURL: "http://www.javlibrary.com",
-			RateLimiter: ratelimit.NewLimiter(0),
-			Settings:    models.ScraperSettings{Enabled: enabled, Language: "en", BaseURL: "http://www.javlibrary.com"},
-		},
-		language: "en",
+func newJL(baseURL string, rt http.RoundTripper) *scraper {
+	c := resty.New().SetTimeout(5 * time.Second)
+	if rt != nil {
+		c.SetTransport(rt)
 	}
+	return &scraper{BaseScraper: scraperutil.BaseScraper{Client: c, Enabled: true, BaseURL: baseURL, RateLimiter: ratelimit.NewLimiter(0), Settings: models.ScraperSettings{Enabled: true, Language: "en", BaseURL: baseURL}}, language: "en"}
 }
 
-func newJLDirect(baseURL string, rt http.RoundTripper) *scraper {
-	client := resty.New()
-	if rt != nil {
-		client.SetTransport(rt)
-	}
-	return &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client: client, Enabled: true, BaseURL: baseURL, RateLimiter: ratelimit.NewLimiter(0),
-		},
-		language: "en",
-	}
+func newJLSrv(srv *httptest.Server) *scraper {
+	return newJL("http://www.javlibrary.com", rewriteRT(http.DefaultTransport, srv.URL))
+}
+
+func serveJL(t *testing.T, fn http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(fn)
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 func htmlResp(req *http.Request, status int, body string) *http.Response {
-	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"text/html"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}
 }
 
-func mustParseDoc(t testing.TB, raw string) *goquery.Document {
+func mustDoc(t testing.TB, raw string) *goquery.Document {
 	t.Helper()
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(raw))
 	require.NoError(t, err)
 	return doc
 }
 
-func posterFixture(t *testing.T, width, height int) []byte {
+func pngBytes(t *testing.T, w, h int) []byte {
 	t.Helper()
 	var buf bytes.Buffer
-	require.NoError(t, png.Encode(&buf, image.NewGray(image.Rect(0, 0, width, height))))
+	require.NoError(t, png.Encode(&buf, image.NewGray(image.Rect(0, 0, w, h))))
 	return buf.Bytes()
 }
 
-func nameOverrideSettings() models.ScraperSettings {
-	return models.ScraperSettings{Enabled: true, Language: "en", ActressNameOverrides: scraperconfig.ActressNameOverrides{
-		"aa6sc": {SourceName: "Yorimoto Shiori", FirstName: "Shiori", LastName: "Yorimoto"},
-	}}
-}
-
-func (s *scraper) extractActresses(h string) []models.ActressInfo {
-	actresses, _ := s.extractActressesWithEvidence(h)
-	return actresses
+func overrideSettings() models.ScraperSettings {
+	return models.ScraperSettings{Enabled: true, Language: "en", ActressNameOverrides: scraperconfig.ActressNameOverrides{"aa6sc": {SourceName: "Yorimoto Shiori", FirstName: "Shiori", LastName: "Yorimoto"}}}
 }
 
 func TestSearch_Flows(t *testing.T) {
 	t.Run("videothumblist with poster probe", func(t *testing.T) {
-		poster := posterFixture(t, 600, 800)
+		poster := pngBytes(t, 600, 800)
 		var posterReqs atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := serveJL(t, func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.URL.Path == "/en/vl_searchbyid.php":
 				_, _ = fmt.Fprint(w, `<html><body><div class="videothumblist"><div class="videos"><div class="video" id="vid_javliat76u"><a href="./javliat76u.html" title="ONED-025 Play Erotic Woman"><div class="id">ONED-025</div><div class="title">Play Erotic Woman</div></a></div><div class="video" id="vid_javliaze24"><a href="./javliaze24.html" title="ONED-250 Other"><div class="id">ONED-250</div><div class="title">Other</div></a></div></div></div></body></html>`)
@@ -119,10 +102,9 @@ func TestSearch_Flows(t *testing.T) {
 				t.Errorf("unexpected fixture request: %s %s", r.Method, r.URL)
 				http.NotFound(w, r)
 			}
-		}))
-		defer srv.Close()
+		})
 		s := newScraper(&models.ScraperSettings{Enabled: true, Language: "en", BaseURL: srv.URL}, &models.ProxyConfig{}, models.FlareSolverrConfig{})
-		s.Client.SetTransport(newURLRewriteTransport(srv.Client().Transport, srv.URL))
+		s.Client.SetTransport(rewriteRT(srv.Client().Transport, srv.URL))
 		res, err := s.Search(context.Background(), "ONED-025")
 		require.NoError(t, err)
 		assert.Equal(t, srv.URL+"/en/?v=javliat76u", res.SourceURL)
@@ -133,24 +115,20 @@ func TestSearch_Flows(t *testing.T) {
 		assert.False(t, res.ShouldCropPoster)
 		assert.Equal(t, int32(1), posterReqs.Load())
 	})
-	for _, tc := range []struct {
-		name, href, detail, wantTitle, wantCover string
-	}{
+	for _, tc := range []struct{ name, href, detail, wantTitle, wantCover string }{
 		{"legacy href with language prefix", "/en/?v=javli43uqe", `<html><head><title>IPX-123 Legacy Title - JAVLibrary</title></head><body><div id="video_info"></div><div id="video_maker"><a href="/maker/test">Maker Test</a></div></body></html>`, "Legacy Title", ""},
 		{"relative query href", "?v=javli43uqe", `<html><head><title>IPX-123 Search Flow Title - JAVLibrary</title></head><body><div id="video_info"></div><a id="video_jacket" href="//images.example.com/ipx123pl.jpg"></a><div id="video_date"><span class="text">2026-02-17</span></div><div id="video_length"><span class="text">90</span></div><div id="video_maker"><a href="/maker/test">Maker Test</a></div><span class="genre"><a href="/genres/drama">Drama</a></span><span class="star"><a href="/star/jane">Jane Doe</a></span></body></html>`, "Search Flow Title", "https://images.example.com/ipx123pl.jpg"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch {
-				case r.URL.Path == "/en/vl_searchbyid.php":
+			srv := serveJL(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/en/vl_searchbyid.php" {
 					_, _ = fmt.Fprintf(w, `<html><body><a href="%s">result</a></body></html>`, tc.href)
-				case r.URL.Path == "/en/" && r.URL.Query().Get("v") == "javli43uqe":
+				} else if r.URL.Path == "/en/" && r.URL.Query().Get("v") == "javli43uqe" {
 					_, _ = fmt.Fprint(w, tc.detail)
-				default:
+				} else {
 					http.NotFound(w, r)
 				}
-			}))
-			defer srv.Close()
+			})
 			res, err := newScraper(&models.ScraperSettings{Enabled: true, Language: "en", BaseURL: srv.URL}, &models.ProxyConfig{}, models.FlareSolverrConfig{}).Search(context.Background(), "IPX-123")
 			require.NoError(t, err)
 			assert.Equal(t, srv.URL+"/en/?v=javli43uqe", res.SourceURL)
@@ -187,7 +165,7 @@ func TestExtractRating_VideoReviewScore(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var doc *goquery.Document
 			if !tc.nilDoc {
-				doc = mustParseDoc(t, tc.html)
+				doc = mustDoc(t, tc.html)
 			}
 			assert.Equal(t, tc.want, s.extractRating(tc.html, doc))
 		})
@@ -196,22 +174,19 @@ func TestExtractRating_VideoReviewScore(t *testing.T) {
 
 func TestSearch_DirectPageURL_Errors(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		status   int
-		body     string
-		notFound bool
+		name, body string
+		status     int
+		notFound   bool
 	}{
-		{"fetch error", http.StatusInternalServerError, "internal server error", false},
-		{"no video info", http.StatusOK, `<html><body>no video info here</body></html>`, true},
+		{"fetch error", "internal server error", http.StatusInternalServerError, false},
+		{"no video info", `<html><body>no video info here</body></html>`, http.StatusOK, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := serveJL(t, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tc.status)
 				_, _ = fmt.Fprint(w, tc.body)
-			}))
-			defer srv.Close()
-			s := newJLDirect(srv.URL, newURLRewriteTransport(http.DefaultTransport, srv.URL))
-			_, err := s.Search(context.Background(), "https://www.javlibrary.com/en/javliay67q.html")
+			})
+			_, err := newJL(srv.URL, rewriteRT(http.DefaultTransport, srv.URL)).Search(context.Background(), "https://www.javlibrary.com/en/javliay67q.html")
 			require.Error(t, err)
 			if tc.notFound {
 				se, ok := models.AsScraperError(err)
@@ -250,32 +225,37 @@ func TestURLAndFieldHelpers(t *testing.T) {
 			assert.Equal(t, tc.want, got, tc.url)
 		}
 	}
-	for _, tc := range []struct{ lang, want string }{
-		{"ko", "en"}, {"fr", "en"}, {"xx", "en"}, {"cn", "cn"}, {"tw", "tw"},
-	} {
+	for _, tc := range []struct{ lang, want string }{{"ko", "en"}, {"fr", "en"}, {"xx", "en"}, {"cn", "cn"}, {"tw", "tw"}} {
 		assert.Equal(t, tc.want, newScraper(&models.ScraperSettings{Language: tc.lang, BaseURL: "http://www.javlibrary.com"}, &models.ProxyConfig{}, models.FlareSolverrConfig{}).language)
 	}
 	_, err := s.Search(context.Background(), "IPX-123")
 	assert.ErrorContains(t, err, "disabled")
 	assert.Equal(t, "ONED-120", s.extractVideoID(`<div id="video_id" class="item"><table><tbody><tr><td class="header">ID:</td><td class="text">ONED-120</td></tr></tbody></table></div>`))
-	assert.Equal(t, "", s.extractVideoID(`<div id="video_info">no video id</div>`))
-	assert.Equal(t, "", s.extractVideoID(`<div id="video_title"></div><div id="video_release_date"><table><td class="text">2024-01-01</td></table></div>`))
-	assert.Equal(t, "", s.extractVideoID(`<div id="video_id"><table><tr><td class="header">ID:</td></tr></table></div>`))
+	for _, raw := range []string{`<div id="video_info">no video id</div>`, `<div id="video_title"></div><div id="video_release_date"><table><td class="text">2024-01-01</td></table></div>`, `<div id="video_id"><table><tr><td class="header">ID:</td></tr></table></div>`} {
+		assert.Empty(t, s.extractVideoID(raw))
+	}
 	redacted := redactPageURL("https://user:pass@www.javlibrary.com/en/?v=javmeABCDE&token=secret")
 	assert.NotContains(t, redacted, "user:pass")
 	assert.NotContains(t, redacted, "token=secret")
 	assert.Contains(t, redacted, "v=javmeABCDE")
 	assert.Equal(t, "://invalid", redactPageURL("://invalid"))
-	assert.Equal(t, "en", languageFromURL("https://www.javlibrary.com/en/javliay67q.html", "ja"))
-	assert.Equal(t, "ja", languageFromURL("https://www.javlibrary.com/ja/?v=javmeABCDE", "en"))
-	assert.Equal(t, "en", languageFromURL("https://www.javlibrary.com/en/?v=javmeABCDE", "ja"))
-	assert.Equal(t, "ja", languageFromURL("https://www.javlibrary.com/?v=javmeABCDE", "ja"))
-	assert.Equal(t, "en", languageFromURL("://invalid", "en"))
-	assert.Equal(t, "javmeABCDE", pageIDFromURL("https://www.javlibrary.com/en/?v=javmeABCDE"))
-	assert.Equal(t, "javliay67q", pageIDFromURL("https://www.javlibrary.com/en/javliay67q.html"))
-	assert.Equal(t, "test123", pageIDFromURL("https://www.javlibrary.com/en/test123.html"))
-	assert.Equal(t, "", pageIDFromURL("://invalid"))
-	assert.Equal(t, "", pageIDFromURL("https://www.javlibrary.com/"))
+	for _, tc := range []struct{ u, fb, want string }{
+		{"https://www.javlibrary.com/en/javliay67q.html", "ja", "en"},
+		{"https://www.javlibrary.com/ja/?v=javmeABCDE", "en", "ja"},
+		{"https://www.javlibrary.com/en/?v=javmeABCDE", "ja", "en"},
+		{"https://www.javlibrary.com/?v=javmeABCDE", "ja", "ja"},
+		{"://invalid", "en", "en"},
+	} {
+		assert.Equal(t, tc.want, languageFromURL(tc.u, tc.fb))
+	}
+	for _, tc := range []struct{ u, want string }{
+		{"https://www.javlibrary.com/en/?v=javmeABCDE", "javmeABCDE"},
+		{"https://www.javlibrary.com/en/javliay67q.html", "javliay67q"},
+		{"https://www.javlibrary.com/en/test123.html", "test123"},
+		{"://invalid", ""}, {"https://www.javlibrary.com/", ""},
+	} {
+		assert.Equal(t, tc.want, pageIDFromURL(tc.u))
+	}
 	assert.False(t, isDirectPageURL("://invalid-url"))
 	assert.False(t, isDirectPageURL(""))
 	assert.Equal(t, "https://example.com/sample_movie.mp4", s.extractTrailerURL(`<a href="https://example.com/sample_movie.mp4">sample</a>`))
@@ -289,9 +269,7 @@ func TestURLAndFieldHelpers(t *testing.T) {
 	for _, tc := range []struct {
 		host string
 		want bool
-	}{
-		{"javlibrary.com", true}, {"c.impact.jp", true}, {"example.com", false}, {"", false},
-	} {
+	}{{"javlibrary.com", true}, {"c.impact.jp", true}, {"example.com", false}, {"", false}} {
 		_, _, ok := s.ResolveDownloadProxyForHost(tc.host)
 		assert.Equal(t, tc.want, ok, tc.host)
 	}
@@ -300,13 +278,12 @@ func TestURLAndFieldHelpers(t *testing.T) {
 func TestBatch6_CookieStoreDedupAndConcurrentSnapshot(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := serveJL(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		seen = append(seen, r.Header.Get("Cookie"))
 		mu.Unlock()
 		_, _ = w.Write([]byte("<html><title>OK</title></html>"))
-	}))
-	defer srv.Close()
+	})
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), RateLimiter: ratelimit.NewLimiter(0)}}
 	s.cookies.Store(nil)
 	assert.Nil(t, s.cookies.Snapshot())
@@ -314,14 +291,14 @@ func TestBatch6_CookieStoreDedupAndConcurrentSnapshot(t *testing.T) {
 	s.cookies.Store([]http.Cookie{{Name: "cf_clearance", Value: "v2"}, {Name: "over18", Value: "18"}})
 	require.Len(t, s.cookies.Snapshot(), 2)
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		wg.Add(2)
 		go func() { defer wg.Done(); s.cookies.Store([]http.Cookie{{Name: "cf_clearance", Value: "v3"}}) }()
 		go func() {
 			defer wg.Done()
-			html, err := s.fetchPageCtx(context.Background(), srv.URL+"/page")
+			body, err := s.fetchPageCtx(context.Background(), srv.URL+"/page")
 			assert.NoError(t, err)
-			assert.Contains(t, html, "OK")
+			assert.Contains(t, body, "OK")
 		}()
 	}
 	wg.Wait()
@@ -373,7 +350,7 @@ func TestCastNameOverrideAndEvidence(t *testing.T) {
 		{"wrong query key", ` href="vl_star.php?other=aa6sc"`, "Yorimoto Shiori", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: nameOverrideSettings()}}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: overrideSettings()}}
 			res, applied := s.castNameOverride(tc.attrs, tc.display)
 			require.Equal(t, tc.applied, applied)
 			if applied {
@@ -381,7 +358,7 @@ func TestCastNameOverrideAndEvidence(t *testing.T) {
 			}
 		})
 	}
-	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: nameOverrideSettings()}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: overrideSettings()}}
 	res, err := s.parseDetailPage(`<span class="star"><a href="vl_star.php?s=aa6sc">Yorimoto New</a></span>`, "TEST", "https://example.invalid/", "en")
 	require.NoError(t, err)
 	require.Equal(t, models.CastNameUnknownOrder, res.CastNameProvenance[0].State)
@@ -393,11 +370,11 @@ func TestCastNameOverrideAndEvidence(t *testing.T) {
 	raw, err := os.ReadFile("testdata/cast_name_overrides.html")
 	require.NoError(t, err)
 	for _, overridden := range []bool{false, true} {
-		s := &scraper{}
+		sc := &scraper{}
 		if overridden {
-			s.Settings = nameOverrideSettings()
+			sc.Settings = overrideSettings()
 		}
-		res, err := s.parseDetailPage(string(raw), "HJMO-732", "https://www.javlibrary.com/en/javme3q25q.html", "en")
+		res, err := sc.parseDetailPage(string(raw), "HJMO-732", "https://www.javlibrary.com/en/javme3q25q.html", "en")
 		require.NoError(t, err)
 		require.Len(t, res.CastNameEvidence, len(res.Actresses))
 		require.Equal(t, models.CastNameEvidence{SourceID: "aa6sc", DisplayName: "Yorimoto Shiori", ManualOverride: overridden}, res.CastNameEvidence[0])
@@ -415,22 +392,21 @@ func TestCastNameOverrideAndEvidence(t *testing.T) {
 }
 
 func TestFetchPageCtxPropagatesContextErrorDuringSolve(t *testing.T) {
-	challengeHTML := `<html><head><title>Just a moment...</title></head><body>Checking your browser before accessing</body></html>`
+	const challengeHTML = `<html><head><title>Just a moment...</title></head><body>Checking your browser before accessing</body></html>`
 	for _, tc := range []struct {
-		name           string
-		directStatus   int
-		directBody     string
-		cancelOnSolve  bool
-		timeout        time.Duration
-		wantContextErr error
+		name, directBody string
+		directStatus     int
+		cancelOnSolve    bool
+		timeout          time.Duration
+		wantErr          error
 	}{
-		{"direct 403 canceled during solve", http.StatusForbidden, "forbidden", true, 0, context.Canceled},
-		{"direct challenge deadline exceeded during solve", http.StatusOK, challengeHTML, false, 150 * time.Millisecond, context.DeadlineExceeded},
+		{"direct 403 canceled during solve", "forbidden", http.StatusForbidden, true, 0, context.Canceled},
+		{"direct challenge deadline exceeded during solve", challengeHTML, http.StatusOK, false, 150 * time.Millisecond, context.DeadlineExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var solves atomic.Int32
 			started := make(chan struct{}, 1)
-			solver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			solver := serveJL(t, func(w http.ResponseWriter, r *http.Request) {
 				var req struct{ Cmd string }
 				require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
 				w.Header().Set("Content-Type", "application/json")
@@ -447,18 +423,15 @@ func TestFetchPageCtxPropagatesContextErrorDuringSolve(t *testing.T) {
 				default:
 					_, _ = io.WriteString(w, `{"status":"ok"}`)
 				}
-			}))
-			t.Cleanup(solver.Close)
+			})
 			s := newScraper(&models.ScraperSettings{Enabled: true, UseFlareSolverr: true}, nil, models.FlareSolverrConfig{Enabled: true, URL: solver.URL, Timeout: 5})
 			require.NotNil(t, s.flaresolverr)
 			t.Cleanup(func() { require.NoError(t, s.Close()) })
-			s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(rtFunc(func(req *http.Request) (*http.Response, error) {
 				return htmlResp(req, tc.directStatus, tc.directBody), nil
 			}))
-			var ctx context.Context
-			var cancel context.CancelFunc
+			ctx, cancel := context.WithCancel(context.Background())
 			if tc.cancelOnSolve {
-				ctx, cancel = context.WithCancel(context.Background())
 				done := make(chan struct{})
 				defer close(done)
 				go func() {
@@ -472,11 +445,11 @@ func TestFetchPageCtxPropagatesContextErrorDuringSolve(t *testing.T) {
 				ctx, cancel = context.WithTimeout(context.Background(), tc.timeout)
 			}
 			defer cancel()
-			html, err := s.fetchPageCtx(ctx, "https://www.javlibrary.com/en/?v=fixture")
-			require.ErrorIs(t, err, tc.wantContextErr)
-			_, isScraperErr := models.AsScraperError(err)
-			assert.False(t, isScraperErr)
-			assert.Empty(t, html)
+			body, err := s.fetchPageCtx(ctx, "https://www.javlibrary.com/en/?v=fixture")
+			require.ErrorIs(t, err, tc.wantErr)
+			_, isSE := models.AsScraperError(err)
+			assert.False(t, isSE)
+			assert.Empty(t, body)
 			assert.Equal(t, int32(1), solves.Load())
 		})
 	}
@@ -503,20 +476,18 @@ func TestSearchNeverReturnsAnotherTitle(t *testing.T) {
 		{"legacy link to another title", "ABC-12", `<html><body><a href="?v=abc120">ABC-120</a></body></html>`, "", map[string]string{"abc120": detail("ABC-120")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ts := serveJL(t, func(w http.ResponseWriter, r *http.Request) {
 				if strings.Contains(r.URL.Path, "vl_searchbyid") {
 					_, _ = fmt.Fprint(w, tc.search)
 					return
 				}
-				page, ok := tc.pages[r.URL.Query().Get("v")]
-				if !ok {
+				if page, ok := tc.pages[r.URL.Query().Get("v")]; ok {
+					_, _ = fmt.Fprint(w, page)
+				} else {
 					http.NotFound(w, r)
-					return
 				}
-				_, _ = fmt.Fprint(w, page)
-			}))
-			defer ts.Close()
-			res, err := newJLHTTPTScraper(ts, true).Search(t.Context(), tc.query)
+			})
+			res, err := newJLSrv(ts).Search(t.Context(), tc.query)
 			if tc.wantID != "" {
 				require.NoError(t, err)
 				require.Equal(t, tc.wantID, res.ID)
@@ -531,15 +502,13 @@ func TestSearchNeverReturnsAnotherTitle(t *testing.T) {
 
 func TestKeywordSearchKeepsURLBytesAndResult(t *testing.T) {
 	const fixture = `<title>Fixture entry - JAVLibrary</title><div id="video_info"></div>`
-	for _, tc := range []struct {
-		name, base, lang, input, wantURL, html string
-	}{
+	for _, tc := range []struct{ name, base, lang, input, wantURL, html string }{
 		{"unicode and reserved", "https://www.javlibrary.com:8443/catalog%2Farchive", "ja", "日本 + 100% & title", "https://www.javlibrary.com:8443/catalog%2Farchive/ja/vl_searchbyid.php?keyword=%E6%97%A5%E6%9C%AC+%2B+100%25+%26+title", fixture},
 		{"no matches", "https://www.javlibrary.org", "en", "FIX-000", "https://www.javlibrary.org/en/vl_searchbyid.php?keyword=FIX-000", `<title>No results</title>`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			s := newJLDirect(tc.base, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			s := newJL(tc.base, rtFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				require.Equal(t, http.MethodGet, req.Method)
 				require.Equal(t, tc.wantURL, req.URL.String())
@@ -561,20 +530,19 @@ func TestKeywordSearchKeepsURLBytesAndResult(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, tc.wantURL, res.SourceURL)
-			require.Equal(t, tc.input, res.ID)
-			require.Equal(t, "Fixture entry", res.Title)
-			require.Equal(t, tc.lang, res.Language)
+			assert.Equal(t, tc.wantURL, res.SourceURL)
+			assert.Equal(t, tc.input, res.ID)
+			assert.Equal(t, "Fixture entry", res.Title)
+			assert.Equal(t, tc.lang, res.Language)
 		})
 	}
 }
 
 func TestOfflineEdgesAndErrors(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := serveJL(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`<html><body><p>No video here</p></body></html>`))
-	}))
-	defer srv.Close()
-	s := newJLHTTPTScraper(srv, true)
+	})
+	s := newJLSrv(srv)
 	_, err := s.ScrapeURL(context.Background(), "https://example.com/test")
 	require.ErrorContains(t, err, "not handled")
 	_, err = s.ScrapeURL(context.Background(), "http://www.javlibrary.com/en/?v=12345")
@@ -585,20 +553,15 @@ func TestOfflineEdgesAndErrors(t *testing.T) {
 	cancel()
 	_, err = s.Search(ctx, "ABC-123")
 	require.Error(t, err)
-
 	for _, lang := range []string{"", "en", "ja", "cn", "tw"} {
 		require.NoError(t, validateScraperSettings(&models.ScraperSettings{Language: lang, BaseURL: "https://www.javlibrary.com"}))
 	}
 	require.ErrorContains(t, validateScraperSettings(&models.ScraperSettings{Language: "fr"}), "language")
 	require.Error(t, validateScraperSettings(&models.ScraperSettings{BaseURL: "https://unrelated.invalid"}))
-
-	sCancel := &scraper{BaseScraper: scraperutil.BaseScraper{
-		RateLimiter: ratelimit.NewLimiter(time.Hour),
-		Client: resty.New().SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
-			t.Error("cancelled fetch dispatched")
-			return nil, io.ErrUnexpectedEOF
-		})),
-	}}
+	sCancel := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(time.Hour), Client: resty.New().SetTransport(rtFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("cancelled fetch dispatched")
+		return nil, io.ErrUnexpectedEOF
+	}))}}
 	body, err := sCancel.fetchPageCtx(ctx, "https://www.javlibrary.com/en/?v=fixture")
 	require.Empty(t, body)
 	require.ErrorIs(t, err, context.Canceled)
@@ -607,7 +570,7 @@ func TestOfflineEdgesAndErrors(t *testing.T) {
 	sFail := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	sFail.RateLimiter = ratelimit.NewLimiter(0)
 	calls := 0
-	sFail.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	sFail.Client = resty.New().SetTransport(rtFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		if calls == 1 {
 			return htmlResp(req, 200, `<div class="video" id="vid_fixture"><div class="id">ABC-123</div></div>`), nil
@@ -627,7 +590,7 @@ func TestOfflineEdgesAndErrors(t *testing.T) {
 	require.ErrorContains(t, err, "javlibrary: failed to render document to HTML")
 
 	reqs := 0
-	s403 := newJLDirect("http://www.javlibrary.com", roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	s403 := newJL("http://www.javlibrary.com", rtFunc(func(req *http.Request) (*http.Response, error) {
 		reqs++
 		return htmlResp(req, http.StatusForbidden, "forbidden"), nil
 	}))
@@ -644,15 +607,17 @@ type galleryBody struct {
 func (b *galleryBody) Close() error { b.closes++; return nil }
 
 func TestSearchGalleryNormalizationExcludesPoster(t *testing.T) {
-	const page = "https://www.javlibrary.com/en/javfixture001.html"
-	const media = "https://awsimgsrc.dmm.com/dig/digital/amateur/fixture001/fixture001"
-	const other = "https://images.example.test/sample-2.jpg"
+	const (
+		page  = "https://www.javlibrary.com/en/javfixture001.html"
+		media = "https://awsimgsrc.dmm.com/dig/digital/amateur/fixture001/fixture001"
+		other = "https://images.example.test/sample-2.jpg"
+	)
 	doc := `<title>Fixture gallery - JAVLibrary</title><div id="video_info"></div><div id="video_id"><td class="text">FIX-001</td></div><img id="video_jacket_img" src="` + media + `pl.jpg"><img data-src="` + media + `PS.jpg"><img data-src="` + media + `PL.jpg"><img data-src="` + media + `jp-1.jpg"><img data-src="` + media + `ps.jpg"><img data-src="` + other + `">`
 	s := newScraper(&models.ScraperSettings{Enabled: true, Language: "en"}, nil, models.FlareSolverrConfig{})
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	var requests []string
 	var bodies []*galleryBody
-	s.Client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
 		requests = append(requests, r.Method+" "+r.URL.String())
 		status, content := http.StatusOK, doc
 		switch {
@@ -664,19 +629,19 @@ func TestSearchGalleryNormalizationExcludesPoster(t *testing.T) {
 		}
 		b := &galleryBody{Reader: strings.NewReader(content)}
 		bodies = append(bodies, b)
-		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"text/html"}}, Body: b, Request: r}, nil
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"text/html"}}, Body: b, Request: r}, nil
 	}))
 	res, err := s.Search(context.Background(), page)
 	require.NoError(t, err)
-	require.Equal(t, []string{media + "jp-1.jpg", other}, res.ScreenshotURL)
-	require.Equal(t, "FIX-001", res.ID)
-	require.Equal(t, "FIX-001", res.ContentID)
-	require.Equal(t, "Fixture gallery", res.Title)
-	require.Equal(t, "en", res.Language)
-	require.Equal(t, page, res.SourceURL)
-	require.Equal(t, media+"pl.jpg", res.CoverURL)
-	require.Equal(t, res.CoverURL, res.PosterURL)
-	require.True(t, res.ShouldCropPoster)
+	assert.Equal(t, []string{media + "jp-1.jpg", other}, res.ScreenshotURL)
+	assert.Equal(t, "FIX-001", res.ID)
+	assert.Equal(t, "FIX-001", res.ContentID)
+	assert.Equal(t, "Fixture gallery", res.Title)
+	assert.Equal(t, "en", res.Language)
+	assert.Equal(t, page, res.SourceURL)
+	assert.Equal(t, media+"pl.jpg", res.CoverURL)
+	assert.Equal(t, res.CoverURL, res.PosterURL)
+	assert.True(t, res.ShouldCropPoster)
 	require.Equal(t, []string{"GET " + page, "GET " + media + "ps.jpg"}, requests)
 	for _, b := range bodies {
 		require.Equal(t, 1, b.closes)
@@ -698,15 +663,15 @@ func TestParseHTMLAdapterIdentityContract(t *testing.T) {
 			if tc.pageID != "" {
 				body += `<div id="video_id"><table><tr><td class="text">` + tc.pageID + `</td></tr></table></div>`
 			}
-			res, err := (&scraper{language: "ja"}).ParseHTML(mustParseDoc(t, body+`</body></html>`), tc.url)
+			res, err := (&scraper{language: "ja"}).ParseHTML(mustDoc(t, body+`</body></html>`), tc.url)
 			require.NoError(t, err)
-			require.Equal(t, tc.wantID, res.ID)
-			require.Equal(t, tc.wantID, res.ContentID)
-			require.Equal(t, tc.url, res.SourceURL)
-			require.Equal(t, "ja", res.Language)
-			require.Equal(t, "javlibrary", res.Source)
-			require.Equal(t, "Adapter title", res.Title)
-			require.Empty(t, res.CoverURL)
+			assert.Equal(t, tc.wantID, res.ID)
+			assert.Equal(t, tc.wantID, res.ContentID)
+			assert.Equal(t, tc.url, res.SourceURL)
+			assert.Equal(t, "ja", res.Language)
+			assert.Equal(t, "javlibrary", res.Source)
+			assert.Equal(t, "Adapter title", res.Title)
+			assert.Empty(t, res.CoverURL)
 		})
 	}
 }
@@ -728,7 +693,7 @@ func TestRejectedDocumentRetainsSafeMetadataFallback(t *testing.T) {
 			t.Run(tc.name+"/"+map[bool]string{false: "direct detail", true: "search detail"}[search], func(t *testing.T) {
 				s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 				calls := 0
-				s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				s.Client = resty.New().SetTransport(rtFunc(func(req *http.Request) (*http.Response, error) {
 					calls++
 					return htmlResp(req, 200, `<title>Known title - JAVLibrary</title><div id="video_info"></div>`+tc.snippet+strings.Repeat("<dl>", 511)), nil
 				}))
@@ -739,10 +704,10 @@ func TestRejectedDocumentRetainsSafeMetadataFallback(t *testing.T) {
 					res, err = s.ScrapeURL(context.Background(), "https://www.javlibrary.com/en/?v=javliay67q")
 				}
 				require.NoError(t, err)
-				require.Equal(t, "Known title", res.Title)
-				require.Equal(t, "javliay67q", res.ID)
-				require.Empty(t, res.Actresses)
-				require.Equal(t, tc.rating, res.Rating)
+				assert.Equal(t, "Known title", res.Title)
+				assert.Equal(t, "javliay67q", res.ID)
+				assert.Empty(t, res.Actresses)
+				assert.Equal(t, tc.rating, res.Rating)
 				require.Equal(t, 1, calls)
 			})
 		}
@@ -751,8 +716,7 @@ func TestRejectedDocumentRetainsSafeMetadataFallback(t *testing.T) {
 
 func TestGalleryFallbacksFilterInvalidMediaAndDeduplicate(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
-	h := `<img data-src="https://example.com/redirect.php?image=01.jpg"><img data-src="https://example.com/loading.jpg"><img data-src="https://example.com/moviepl.jpg"><img data-src="https://example.com/movieps.jpg"><div id="video_gallery"><a href="https://example.com/gallery.jpg">full image</a></div><a href="https://example.com/sample.jpg">sample</a><a href="https://example.com/sample.jpg">duplicate</a>`
-	require.Equal(t, []string{"https://example.com/gallery.jpg", "https://example.com/sample.jpg"}, s.extractScreenshotURLs(h))
+	require.Equal(t, []string{"https://example.com/gallery.jpg", "https://example.com/sample.jpg"}, s.extractScreenshotURLs(`<img data-src="https://example.com/redirect.php?image=01.jpg"><img data-src="https://example.com/loading.jpg"><img data-src="https://example.com/moviepl.jpg"><img data-src="https://example.com/movieps.jpg"><div id="video_gallery"><a href="https://example.com/gallery.jpg">full image</a></div><a href="https://example.com/sample.jpg">sample</a><a href="https://example.com/sample.jpg">duplicate</a>`))
 	require.Equal(t, "https://example.com/clip.mp4", s.extractTrailerURL(`<video src="https://example.com/clip.mp4">sample</video>`))
 	require.Equal(t, "?v=valid123", s.extractMovieURLFromHTML(`<div class="video"><div class="id">ABC-123</div></div><div class="video" id="vid_valid123"><div class="id">ABC-123</div></div>`, "ABC-123"))
 	actresses, _ := s.extractActressesWithEvidence(`<span class="star"><a href="vl_star.php?s=aa"> </a></span><span class="star"><a href="vl_star.php?s=bb">Alice</a></span><span class="star"><a href="vl_star.php?s=cc">Alice</a></span>`)

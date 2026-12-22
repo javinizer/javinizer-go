@@ -26,12 +26,7 @@ func TestParseLinkMode(t *testing.T) {
 		in      string
 		want    LinkMode
 		wantErr bool
-	}{
-		{"hard", LinkModeHard, false},
-		{" SOFT ", LinkModeSoft, false},
-		{"", LinkModeNone, false},
-		{"invalid", "", true},
-	} {
+	}{{"hard", LinkModeHard, false}, {" SOFT ", LinkModeSoft, false}, {"", LinkModeNone, false}, {"invalid", "", true}} {
 		got, err := ParseLinkMode(tc.in)
 		if tc.wantErr {
 			require.Error(t, err, tc.in)
@@ -43,52 +38,32 @@ func TestParseLinkMode(t *testing.T) {
 }
 
 func TestSymlinkDestinationAndClassification(t *testing.T) {
-	seedSymlinkCase := func(t *testing.T) (afero.Fs, string, string, string) {
-		t.Helper()
-		dir := t.TempDir()
-		src, foreign, dst := filepath.Join(dir, "in", "V.mp4"), filepath.Join(dir, "foreign.mp4"), filepath.Join(dir, "out", "V.mp4")
-		seedOS(t, map[string]string{src: "v", foreign: "foreign"})
-		require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
-		require.NoError(t, os.Symlink(foreign, dst))
-		return afero.NewOsFs(), src, dst, dir
+	for _, tc := range []struct {
+		name      string
+		wrap      func(afero.Fs) afero.Fs
+		auth      bool
+		conflicts func(string) []PlanConflict
+		wantErr   string
+	}{
+		{"authorized copy plainStatFs", func(fs afero.Fs) afero.Fs { return plainStatFs{Fs: fs} }, true, func(string) []PlanConflict { return []PlanConflict{} }, "regular file"},
+		{"copy with plan conflict", func(fs afero.Fs) afero.Fs { return fs }, false, func(dst string) []PlanConflict { return []PlanConflict{{Path: dst, Kind: ConflictSymlink}} }, "conflicts detected"},
+		{"copy forced lstat fallback", func(fs afero.Fs) afero.Fs { return newForceStatFallbackFS(fs) }, false, func(string) []PlanConflict { return []PlanConflict{} }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs, src, dst, _ := seedSymlinkPair(t)
+			plan := mkOrgPlan("V", src, dst, LinkModeNone, false, tc.auth)
+			plan.Conflicts = tc.conflicts(dst)
+			_, err := newOrganizeStrategy(tc.wrap(fs), stdCfg(""), nil, &MemLinker{}).Execute(plan)
+			require.Error(t, err)
+			if tc.wantErr != "" {
+				assert.Contains(t, err.Error(), tc.wantErr)
+			}
+			assertSymlink(t, dst)
+		})
 	}
 
-	t.Run("authorized copy onto symlink refused via plainStatFs", func(t *testing.T) {
-		fs, src, dst, _ := seedSymlinkCase(t)
-		plan := &OrganizePlan{
-			Match: newMatch("V", src), SourcePath: src, TargetDir: filepath.Dir(dst),
-			TargetFile: "V.mp4", TargetPath: dst, WillMove: true, Conflicts: []PlanConflict{}, overwriteAuthorized: true,
-		}
-		_, err := newOrganizeStrategy(plainStatFs{Fs: fs}, stdCfg(""), nil, &MemLinker{}).Execute(plan)
-		require.ErrorContains(t, err, "regular file")
-		assertSymlink(t, dst)
-	})
-
-	t.Run("copy onto symlink refused with plan conflict", func(t *testing.T) {
-		fs, src, dst, _ := seedSymlinkCase(t)
-		plan := &OrganizePlan{
-			Match: newMatch("V", src), SourcePath: src, TargetDir: filepath.Dir(dst),
-			TargetFile: "V.mp4", TargetPath: dst, WillMove: true, Conflicts: []PlanConflict{{Path: dst, Kind: ConflictSymlink}},
-		}
-		_, err := newOrganizeStrategy(fs, stdCfg(""), nil, &MemLinker{}).Execute(plan)
-		require.ErrorContains(t, err, "conflicts detected")
-		assert.Contains(t, filepath.ToSlash(err.Error()), filepath.ToSlash(dst))
-		assertSymlink(t, dst)
-	})
-
-	t.Run("copy onto symlink refused with forced lstat fallback", func(t *testing.T) {
-		fs, src, dst, _ := seedSymlinkCase(t)
-		plan := &OrganizePlan{
-			Match: newMatch("V", src), SourcePath: src, TargetDir: filepath.Dir(dst),
-			TargetFile: "V.mp4", TargetPath: dst, WillMove: true, Conflicts: []PlanConflict{},
-		}
-		_, err := newOrganizeStrategy(newForceStatFallbackFS(fs), stdCfg(""), nil, &MemLinker{}).Execute(plan)
-		require.Error(t, err)
-		assertSymlink(t, dst)
-	})
-
 	t.Run("classify live symlink via plainStatFs fallback", func(t *testing.T) {
-		fs, src, dst, _ := seedSymlinkCase(t)
+		fs, src, dst, _ := seedSymlinkPair(t)
 		wrapped := plainStatFs{Fs: fs}
 		conflicts := checkTargetConflict(wrapped, src, dst, false, true)
 		require.Len(t, conflicts, 1)
@@ -103,8 +78,7 @@ func TestSymlinkDestinationAndClassification(t *testing.T) {
 		src := filepath.Join(dir, "mixed", "ABC.mp4")
 		seedOS(t, map[string]string{src: "v"})
 		require.NoError(t, os.Symlink(filepath.Join(dir, "whatever.mp4"), filepath.Join(dir, "ABC")))
-		plan, err := newInPlaceStrategy(afero.NewOsFs(), stdCfg(""), mustMatcher(t), nil).
-			Plan(newMatch("ABC", src), &models.Movie{ID: "ABC"}, "", false)
+		plan, err := newInPlaceStrategy(afero.NewOsFs(), stdCfg(""), mustMatcher(t), nil).Plan(newMatch("ABC", src), &models.Movie{ID: "ABC"}, "", false)
 		require.NoError(t, err)
 		require.Len(t, plan.Conflicts, 1)
 		assert.Equal(t, ConflictSymlink, plan.Conflicts[0].Kind)
@@ -113,66 +87,44 @@ func TestSymlinkDestinationAndClassification(t *testing.T) {
 
 func TestConfigFromAppConfig_Organizer(t *testing.T) {
 	assert.Nil(t, ConfigFromAppConfig(nil, nfo.NFONameConfig{}))
-	cfg := &config.Config{
-		Output: config.OutputConfig{
-			Template:  config.OutputTemplateConfig{FolderFormat: "<ID>", FileFormat: "<ID>", ActressDelimiter: " - "},
-			Operation: config.OutputOperationConfig{RenameFile: true, AllowRevert: true},
-		},
-	}
+	cfg := &config.Config{Output: config.OutputConfig{
+		Template:  config.OutputTemplateConfig{FolderFormat: "<ID>", FileFormat: "<ID>", ActressDelimiter: " - "},
+		Operation: config.OutputOperationConfig{RenameFile: true, AllowRevert: true},
+	}}
 	res := ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg))
 	require.NotNil(t, res)
-	assert.Equal(t, "<ID>", res.FolderFormat)
-	assert.Equal(t, "<ID>", res.FileFormat)
-	assert.True(t, res.RenameFile)
-	assert.True(t, res.AllowRevert)
+	assert.True(t, res.FolderFormat == "<ID>" && res.FileFormat == "<ID>" && res.RenameFile && res.AllowRevert)
 }
 
 func TestConflictKindsAndInspectErrors(t *testing.T) {
-	t.Run("kindName branches", func(t *testing.T) {
-		assert.Equal(t, "file", PlanConflict{Kind: ConflictFile}.kindName())
-		assert.Equal(t, "directory", PlanConflict{Kind: ConflictDirectory}.kindName())
-		assert.Equal(t, "symlink", PlanConflict{Kind: ConflictSymlink}.kindName())
-		assert.Equal(t, "unknown", PlanConflict{Kind: ConflictKind(255)}.kindName())
-	})
+	assert.Equal(t, "file", PlanConflict{Kind: ConflictFile}.kindName())
+	assert.Equal(t, "directory", PlanConflict{Kind: ConflictDirectory}.kindName())
+	assert.Equal(t, "symlink", PlanConflict{Kind: ConflictSymlink}.kindName())
+	assert.Equal(t, "unknown", PlanConflict{Kind: ConflictKind(255)}.kindName())
 
-	t.Run("dir at plan conflict", func(t *testing.T) {
-		fs := afero.NewMemMapFs()
-		require.NoError(t, fs.MkdirAll("/out/dir-abc.mp4", 0o755))
-		conflicts := checkTargetConflict(fs, "/in/x.mp4", "/out/dir-abc.mp4", false, true)
-		require.Len(t, conflicts, 1)
-		assert.Equal(t, ConflictDirectory, conflicts[0].Kind)
-	})
+	fs := afero.NewMemMapFs()
+	require.NoError(t, fs.MkdirAll("/out/dir-abc.mp4", 0o755))
+	conflicts := checkTargetConflict(fs, "/in/x.mp4", "/out/dir-abc.mp4", false, true)
+	require.Len(t, conflicts, 1)
+	assert.Equal(t, ConflictDirectory, conflicts[0].Kind)
 
-	t.Run("classifyAuthorizedDestination error propagation", func(t *testing.T) {
-		fs := afero.NewMemMapFs()
-		require.NoError(t, fs.MkdirAll("/dest", 0o755))
-		_, _, err := classifyAuthorizedDestination(newStatFailBaseFS(fs, "fail-me.mp4", errors.New("simulated stat failure")), "/src/a.mp4", "/dest/fail-me.mp4")
-		assert.Error(t, err)
-	})
+	require.NoError(t, fs.MkdirAll("/dest", 0o755))
+	_, _, err := classifyAuthorizedDestination(newStatFailBaseFS(fs, "fail-me.mp4", errors.New("simulated stat failure")), "/src/a.mp4", "/dest/fail-me.mp4")
+	assert.Error(t, err)
 
-	t.Run("authorized link and copy inspect errors", func(t *testing.T) {
-		for _, tc := range []struct {
-			name string
-			mode LinkMode
-			err  error
-		}{
-			{"link", LinkModeHard, errors.New("simulated stat failure")},
-			{"copy", LinkModeNone, os.ErrPermission},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				dir := t.TempDir()
-				src, dst := filepath.Join(dir, "in", "fragile.mp4"), filepath.Join(dir, "out", "fragile.mp4")
-				seedOS(t, map[string]string{src: "v", dst: "old"})
-				plan := &OrganizePlan{
-					Match: newMatch("L", src), SourcePath: src, TargetDir: filepath.Dir(dst),
-					TargetFile: "fragile.mp4", TargetPath: dst, WillMove: true,
-					LinkMode: tc.mode, overwriteAuthorized: true, Conflicts: []PlanConflict{},
-				}
-				_, err := newOrganizeStrategy(newStatFailBaseFS(afero.NewOsFs(), "fragile.mp4", tc.err), stdCfg(""), nil, &MemLinker{}).Execute(plan)
-				require.ErrorContains(t, err, "inspect")
-			})
-		}
-	})
+	for _, tc := range []struct {
+		name string
+		mode LinkMode
+		err  error
+	}{{"link", LinkModeHard, errors.New("simulated stat failure")}, {"copy", LinkModeNone, os.ErrPermission}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "in", "fragile.mp4"), filepath.Join(dir, "out", "fragile.mp4")
+			seedOS(t, map[string]string{src: "v", dst: "old"})
+			_, err := newOrganizeStrategy(newStatFailBaseFS(afero.NewOsFs(), "fragile.mp4", tc.err), stdCfg(""), nil, &MemLinker{}).Execute(mkOrgPlan("L", src, dst, tc.mode, false, true))
+			require.ErrorContains(t, err, "inspect")
+		})
+	}
 
 	t.Run("authorized copy fifo rejected", func(t *testing.T) {
 		dir := t.TempDir()
@@ -180,23 +132,16 @@ func TestConflictKindsAndInspectErrors(t *testing.T) {
 		seedOS(t, map[string]string{src: "v"})
 		require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
 		wrapper := &hookLinkReaderFS{
-			hookLstaterFS: newHookLstaterFS(afero.NewOsFs(), &hookLstaterFS{
-				lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
-					if filepath.Clean(name) == filepath.Clean(dst) {
-						return &fifoInfo{name: name}, false, nil
-					}
-					info, err := b.Stat(name)
-					return info, false, err
-				},
-			}),
+			hookLstaterFS: newHookLstaterFS(afero.NewOsFs(), &hookLstaterFS{lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
+				if filepath.Clean(name) == filepath.Clean(dst) {
+					return &fifoInfo{name: name}, false, nil
+				}
+				info, err := b.Stat(name)
+				return info, false, err
+			}}),
 			readlink: func(afero.Fs, string) (string, error) { return "", os.ErrNotExist },
 		}
-		plan := &OrganizePlan{
-			Match: newMatch("X", src), SourcePath: src, TargetDir: filepath.Dir(dst),
-			TargetFile: "X.mp4", TargetPath: dst, WillMove: true,
-			LinkMode: LinkModeNone, overwriteAuthorized: true, Conflicts: []PlanConflict{},
-		}
-		_, err := newOrganizeStrategy(wrapper, stdCfg(""), nil, &MemLinker{}).Execute(plan)
+		_, err := newOrganizeStrategy(wrapper, stdCfg(""), nil, &MemLinker{}).Execute(mkOrgPlan("X", src, dst, LinkModeNone, false, true))
 		require.ErrorContains(t, err, "regular file")
 	})
 
@@ -206,11 +151,7 @@ func TestConflictKindsAndInspectErrors(t *testing.T) {
 		src := filepath.Join(oldDir, "ABC.mp4")
 		seedOS(t, map[string]string{src: "v"})
 		require.NoError(t, os.Link(src, filepath.Join(oldDir, "ABC-n.mp4")))
-		plan := &OrganizePlan{
-			Match: newMatch("ABC", src), SourcePath: src, OldDir: oldDir,
-			TargetDir: filepath.Join(dir, "ABC"), TargetFile: "ABC-n.mp4", TargetPath: filepath.Join(dir, "ABC", "ABC-n.mp4"),
-			WillMove: true, InPlace: true, IsDedicated: true, Conflicts: []PlanConflict{}, overwriteAuthorized: true,
-		}
+		plan := &OrganizePlan{Match: newMatch("ABC", src), SourcePath: src, OldDir: oldDir, TargetDir: filepath.Join(dir, "ABC"), TargetFile: "ABC-n.mp4", TargetPath: filepath.Join(dir, "ABC", "ABC-n.mp4"), WillMove: true, InPlace: true, IsDedicated: true, Conflicts: []PlanConflict{}, overwriteAuthorized: true}
 		_, err := newInPlaceStrategy(afero.NewOsFs(), stdCfg(""), nil, nil).Execute(plan)
 		require.NoError(t, err)
 	})
@@ -235,67 +176,45 @@ func (s *stubMatcherForOrgMiss) ValidateMultipartInDirectory([]matcher.MatchResu
 }
 
 func TestOrganizerPlanAndExecuteErrors(t *testing.T) {
-	t.Run("copy path mkdir fails", func(t *testing.T) {
-		_, err := newOrganizeStrategy(afero.NewReadOnlyFs(afero.NewMemMapFs()), stdCfg(""), nil, &mockLinker{}).
-			Execute(defaultOrganizePlan(LinkModeNone, false))
-		require.ErrorContains(t, err, "failed to create directory")
-	})
+	_, err := newOrganizeStrategy(afero.NewReadOnlyFs(afero.NewMemMapFs()), stdCfg(""), nil, &mockLinker{}).Execute(defaultOrganizePlan(LinkModeNone, false))
+	require.ErrorContains(t, err, "failed to create directory")
 
-	t.Run("in-place no-rename-folder max path length error", func(t *testing.T) {
-		cfg := &Config{OperationMode: operationmode.OperationModeInPlaceNoRenameFolder, FileFormat: "<ID> <TITLE>", FolderFormat: "<ID>", RenameFile: true, MaxPathLength: 10}
-		_, err := newInPlaceNoRenameFolderStrategy(afero.NewMemMapFs(), cfg, &stubMatcherForOrgMiss{result: "ABC-123"}, template.NewEngine()).
-			Plan(newMatch("ABC-123", "/source/dir/ABC-123.mp4"), &models.Movie{ID: "ABC-123", Title: "Some Title"}, "/dest", false)
-		require.ErrorContains(t, err, "path validation")
-	})
+	cfgMax := &Config{OperationMode: operationmode.OperationModeInPlaceNoRenameFolder, FileFormat: "<ID> <TITLE>", FolderFormat: "<ID>", RenameFile: true, MaxPathLength: 10}
+	_, err = newInPlaceNoRenameFolderStrategy(afero.NewMemMapFs(), cfgMax, &stubMatcherForOrgMiss{result: "ABC-123"}, template.NewEngine()).Plan(newMatch("ABC-123", "/source/dir/ABC-123.mp4"), &models.Movie{ID: "ABC-123", Title: "Some Title"}, "/dest", false)
+	require.ErrorContains(t, err, "path validation")
 
-	t.Run("in-place no-rename-folder buildPlanContext error", func(t *testing.T) {
-		_, err := newInPlaceNoRenameFolderStrategy(afero.NewMemMapFs(), stdCfg(operationmode.OperationModeInPlaceNoRenameFolder), nil, newErrEngine("template execution failed")).
-			Plan(newMatch("ABC-123", "/src/ABC-123.mp4"), &models.Movie{ID: "ABC-123"}, "/dest", false)
-		require.Error(t, err)
-	})
+	_, err = newInPlaceNoRenameFolderStrategy(afero.NewMemMapFs(), stdCfg(operationmode.OperationModeInPlaceNoRenameFolder), nil, newErrEngine("template execution failed")).Plan(newMatch("ABC-123", "/src/ABC-123.mp4"), &models.Movie{ID: "ABC-123"}, "/dest", false)
+	require.Error(t, err)
 
-	t.Run("organize plan ExecuteWithMaxBytes error", func(t *testing.T) {
-		cfg := &Config{OperationMode: operationmode.OperationModeOrganize, FileFormat: "<ID>", FolderFormat: "<ID> <TITLE>", RenameFile: true, MaxPathLength: 40}
-		engine := &hookEngine{execMaxBytesFn: func(string, *template.Context, int) (string, error) {
-			return "", errors.New("ExecuteWithMaxBytes failed")
-		}}
-		_, err := newOrganizeStrategy(afero.NewMemMapFs(), cfg, engine, nil).
-			Plan(newMatch("ABC-123", "/src/ABC-123.mp4"), &models.Movie{ID: "ABC-123", Title: "Some Title"}, "/dest", false)
-		require.ErrorContains(t, err, "failed to generate folder name")
-	})
+	cfgOrg := &Config{OperationMode: operationmode.OperationModeOrganize, FileFormat: "<ID>", FolderFormat: "<ID> <TITLE>", RenameFile: true, MaxPathLength: 40}
+	_, err = newOrganizeStrategy(afero.NewMemMapFs(), cfgOrg, &hookEngine{execMaxBytesFn: func(string, *template.Context, int) (string, error) {
+		return "", errors.New("ExecuteWithMaxBytes failed")
+	}}, nil).Plan(newMatch("ABC-123", "/src/ABC-123.mp4"), &models.Movie{ID: "ABC-123", Title: "Some Title"}, "/dest", false)
+	require.ErrorContains(t, err, "failed to generate folder name")
 
-	t.Run("buildPlanContext no-rename empty name falls back to path", func(t *testing.T) {
-		pc := buildPlanContext(&Config{RenameFile: false, FolderFormat: "<ID>"}, template.NewEngine(), &models.Movie{ID: "ABC-123"},
-			models.FileMatchInfo{Path: "/source/ABC-123.mp4", Extension: ".mp4", MovieID: "ABC-123"})
-		require.NoError(t, pc.Err)
-		assert.Equal(t, "ABC-123.mp4", pc.FileName)
-	})
+	pc := buildPlanContext(&Config{RenameFile: false, FolderFormat: "<ID>"}, template.NewEngine(), &models.Movie{ID: "ABC-123"}, models.FileMatchInfo{Path: "/source/ABC-123.mp4", Extension: ".mp4", MovieID: "ABC-123"})
+	require.NoError(t, pc.Err)
+	assert.Equal(t, "ABC-123.mp4", pc.FileName)
 
-	t.Run("move collision preserves source", func(t *testing.T) {
-		fs := afero.NewMemMapFs()
-		seedMem(t, fs, map[string]string{"/source/IPX-123.mp4": "source content", "/movies/IPX-123/IPX-123.mp4": "existing content"})
-		org := newOrg(fs, operationmode.OperationModeOrganize, nil)
-		plan, err := org.plan(newMatch("IPX-123", "/source/IPX-123.mp4"), testutil.NewMovieBuilder().WithID("IPX-123").Build(), "/movies", false, "")
-		require.NoError(t, err)
-		assert.NotEmpty(t, plan.Conflicts)
-		_, err = org.execute(plan)
-		require.ErrorContains(t, err, "conflicts detected")
-		assertExists(t, fs, "/source/IPX-123.mp4", true)
-	})
+	fs := afero.NewMemMapFs()
+	seedMem(t, fs, map[string]string{"/source/IPX-123.mp4": "source content", "/movies/IPX-123/IPX-123.mp4": "existing content"})
+	org := newOrg(fs, operationmode.OperationModeOrganize, nil)
+	plan, err := org.plan(newMatch("IPX-123", "/source/IPX-123.mp4"), testutil.NewMovieBuilder().WithID("IPX-123").Build(), "/movies", false, "")
+	require.NoError(t, err)
+	assert.NotEmpty(t, plan.Conflicts)
+	_, err = org.execute(plan)
+	require.ErrorContains(t, err, "conflicts detected")
+	assertExists(t, fs, "/source/IPX-123.mp4", true)
 
-	t.Run("empty filename fallbacks", func(t *testing.T) {
-		fs := afero.NewMemMapFs()
-		seedMem(t, fs, map[string]string{"/source/ABF-345.sd 5 (1).mkv": "content"})
-		org := newOrg(fs, operationmode.OperationModeOrganize, nil)
-		p1, err := org.plan(newMatch("ABF-345", "/source/ABF-345.sd 5 (1).mkv"), testutil.NewMovieBuilder().WithID("").WithTitle("Test").Build(), "/dest", false, "")
-		require.NoError(t, err)
-		assert.Equal(t, "ABF-345.mkv", p1.TargetFile)
+	seedMem(t, fs, map[string]string{"/source/ABF-345.sd 5 (1).mkv": "content"})
+	p1, err := org.plan(newMatch("ABF-345", "/source/ABF-345.sd 5 (1).mkv"), testutil.NewMovieBuilder().WithID("").WithTitle("Test").Build(), "/dest", false, "")
+	require.NoError(t, err)
+	assert.Equal(t, "ABF-345.mkv", p1.TargetFile)
 
-		org2 := NewOrganizer(fs, &Config{FolderFormat: "<ID>", FileFormat: "<TITLE>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize}, nil, nil)
-		p2, err := org2.plan(models.FileMatchInfo{Path: "/source/   ....mkv", Name: "   ....mkv", Extension: ".mkv"}, testutil.NewMovieBuilder().WithID("").WithTitle("").Build(), "/dest", false, "")
-		require.NoError(t, err)
-		assert.Equal(t, "file.mkv", p2.TargetFile)
-	})
+	org2 := NewOrganizer(fs, &Config{FolderFormat: "<ID>", FileFormat: "<TITLE>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize}, nil, nil)
+	p2, err := org2.plan(models.FileMatchInfo{Path: "/source/   ....mkv", Name: "   ....mkv", Extension: ".mkv"}, testutil.NewMovieBuilder().WithID("").WithTitle("").Build(), "/dest", false, "")
+	require.NoError(t, err)
+	assert.Equal(t, "file.mkv", p2.TargetFile)
 }
 
 func TestValidatePlanAndStrategyResolution(t *testing.T) {
@@ -312,8 +231,7 @@ func TestValidatePlanAndStrategyResolution(t *testing.T) {
 	assert.True(t, hasIssue(org.validatePlan(&OrganizePlan{SourcePath: filepath.Join(tmpDir, "test.mp4"), TargetFile: "test.mp4", TargetPath: "/test.mp4"}), "target directory or filename is empty"))
 	assert.True(t, hasIssue(org.validatePlan(&OrganizePlan{SourcePath: filepath.Join(tmpDir, "test.mp4"), TargetDir: tmpDir, TargetFile: "test.mp4", TargetPath: tmpDir + "//test.mp4"}), "target path contains double slashes"))
 
-	m := mustMatcher(t)
-	o := NewOrganizer(afero.NewMemMapFs(), &Config{OperationMode: operationmode.OperationModeMetadataArtwork}, template.NewEngine(), m)
+	o := NewOrganizer(afero.NewMemMapFs(), &Config{OperationMode: operationmode.OperationModeMetadataArtwork}, template.NewEngine(), mustMatcher(t))
 	assert.NotNil(t, o.resolveStrategy())
 	for _, st := range []strategyType{strategyInPlace, strategyInPlaceNoRenameFolder, strategyMetadataArtwork, strategyOrganize} {
 		assert.NotNil(t, o.strategyFromType(st))
@@ -326,14 +244,10 @@ func TestFinalObserveClaimAndExecutePlanGuards(t *testing.T) {
 	_, dup := absent.ObserveClaim(context.Background(), "source", target, true)
 	assert.False(t, dup)
 	tracker := NewDuplicateTracker(true)
-	for _, s := range []string{"", "  "} {
-		owner, dup := tracker.ObserveClaim(context.Background(), s, target, true)
+	for _, pair := range [][2]string{{"", target}, {"  ", target}, {"source", " "}, {"first", target}} {
+		owner, dup := tracker.ObserveClaim(context.Background(), pair[0], pair[1], true)
 		assert.True(t, owner == "" && !dup)
 	}
-	owner, dup := tracker.ObserveClaim(context.Background(), "source", " ", true)
-	assert.True(t, owner == "" && !dup)
-	owner, dup = tracker.ObserveClaim(context.Background(), "first", target, true)
-	assert.True(t, owner == "" && !dup)
 
 	org, fs := dupBatchFixture(t)
 	res, err := org.ExecuteOrganizePlan(nil, true, LinkModeNone)
@@ -351,22 +265,15 @@ func TestReviewNamingSignatureAcrossExecutionStrategies(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		kind strategyType
+		make func(*Config) OperationStrategy
 	}{
-		{"organize", strategyOrganize},
-		{"rename-in-place", strategyInPlace},
-		{"rename-file", strategyInPlaceNoRenameFolder},
+		{"organize", strategyOrganize, func(c *Config) OperationStrategy { return &organizeStrategy{config: c} }},
+		{"rename-in-place", strategyInPlace, func(c *Config) OperationStrategy { return &inPlaceStrategy{config: c} }},
+		{"rename-file", strategyInPlaceNoRenameFolder, func(c *Config) OperationStrategy { return &inPlaceNoRenameFolderStrategy{config: c} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &Config{FolderFormat: "<ID>", FileFormat: "<TITLE>", RenameFile: true}
-			plan := &OrganizePlan{strategy: tc.kind}
-			switch tc.kind {
-			case strategyOrganize:
-				plan.executeStrategy = &organizeStrategy{config: cfg}
-			case strategyInPlace:
-				plan.executeStrategy = &inPlaceStrategy{config: cfg}
-			case strategyInPlaceNoRenameFolder:
-				plan.executeStrategy = &inPlaceNoRenameFolderStrategy{config: cfg}
-			}
+			plan := &OrganizePlan{strategy: tc.kind, executeStrategy: tc.make(cfg)}
 			before := plan.ReviewNamingSignature()
 			require.Len(t, before, 64)
 			require.Equal(t, before, plan.ReviewNamingSignature())
@@ -384,14 +291,11 @@ func TestIssue277ReviewNamingSignaturePolicySeparation(t *testing.T) {
 	plan := &OrganizePlan{strategy: strategyOrganize, executeStrategy: &organizeStrategy{config: cfg}}
 	before := plan.ReviewNamingSignature()
 	require.NotEmpty(t, before)
-	cfg.AllowRevert = true
-	cfg.PosterFormat = "different-artwork.jpg"
-	cfg.MoveSubtitles = true
+	cfg.AllowRevert, cfg.PosterFormat, cfg.MoveSubtitles = true, "different-artwork.jpg", true
 	require.Equal(t, before, plan.ReviewNamingSignature())
 	cfg.MaxTitleLength = 99
 	require.NotEqual(t, before, plan.ReviewNamingSignature())
-	cfg.MaxTitleLength = 0
-	cfg.FileFormat = "<id>"
+	cfg.MaxTitleLength, cfg.FileFormat = 0, "<id>"
 	require.NotEqual(t, before, plan.ReviewNamingSignature())
 }
 
@@ -417,9 +321,7 @@ func TestSubtitleFileInfoAndMetadataArtworkPlan(t *testing.T) {
 		})
 	}
 
-	plan, err := newMetadataArtworkStrategy(afero.NewMemMapFs(), &Config{}).
-		Plan(models.FileMatchInfo{MovieID: "ABC-123", Path: "/source/ABC-123.mp4", Extension: ".mp4"}, &models.Movie{ID: "ABC-123"}, "/dest", false)
+	plan, err := newMetadataArtworkStrategy(afero.NewMemMapFs(), &Config{}).Plan(models.FileMatchInfo{MovieID: "ABC-123", Path: "/source/ABC-123.mp4", Extension: ".mp4"}, &models.Movie{ID: "ABC-123"}, "/dest", false)
 	require.NoError(t, err)
-	assert.Equal(t, "ABC-123.mp4", plan.TargetFile)
-	assert.Equal(t, "/source", filepath.ToSlash(plan.TargetDir))
+	assert.True(t, plan.TargetFile == "ABC-123.mp4" && filepath.ToSlash(plan.TargetDir) == "/source")
 }

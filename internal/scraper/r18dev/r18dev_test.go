@@ -44,7 +44,7 @@ var (
 func loadTestData(t *testing.T, filename string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", filename))
-	require.NoError(t, err, "Failed to read test data file: %s", filename)
+	require.NoError(t, err)
 	return data
 }
 
@@ -53,12 +53,7 @@ func createTestSettings(enabled bool) models.ScraperSettings {
 }
 
 func jsonResp(req *http.Request, status int, body string) *http.Response {
-	return &http.Response{
-		StatusCode: status,
-		Header:     http.Header{"Content-Type": {"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(body)),
-		Request:    req,
-	}
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}
 }
 
 type recordingTransport struct {
@@ -79,23 +74,15 @@ func (r *recordingTransport) count() int { return int(atomic.LoadInt32(&r.hits))
 type missRoundTripper struct{ server *httptest.Server }
 
 func (rt *missRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	proxyReq := req.Clone(req.Context())
-	proxyReq.URL.Scheme = "http"
-	proxyReq.URL.Host = rt.server.Listener.Addr().String()
-	proxyReq.Host = rt.server.Listener.Addr().String()
-	return http.DefaultTransport.RoundTrip(proxyReq)
+	p := req.Clone(req.Context())
+	p.URL.Scheme, p.URL.Host, p.Host = "http", rt.server.Listener.Addr().String(), rt.server.Listener.Addr().String()
+	return http.DefaultTransport.RoundTrip(p)
 }
 
 func newR18TestScraper(server *httptest.Server, enabled bool, language string) *scraper {
-	client := resty.New()
-	client.SetTransport(&missRoundTripper{server: server})
-	client.SetTimeout(5 * time.Second)
 	return &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client: client, Enabled: enabled, RateLimiter: ratelimit.NewLimiter(0),
-			Settings: models.ScraperSettings{Enabled: enabled, Language: language},
-		},
-		language: language,
+		BaseScraper: scraperutil.BaseScraper{Client: resty.New().SetTransport(&missRoundTripper{server: server}).SetTimeout(5 * time.Second), Enabled: enabled, RateLimiter: ratelimit.NewLimiter(0), Settings: models.ScraperSettings{Enabled: enabled, Language: language}},
+		language:    language,
 	}
 }
 
@@ -113,8 +100,8 @@ func newScraperWithBlockedHTTP(t *testing.T, dump models.R18DevDumpLookup) (*scr
 func stubR18MetadataRequests(t *testing.T, s *scraper) {
 	t.Helper()
 	s.Client.SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
-		allowedHost := r.URL.Host == "pics.dmm.co.jp" || r.URL.Host == "awsimgsrc.dmm.com" || r.URL.Host == "awsimgsrc.dmm.co.jp" || r.URL.Host == "example.com"
-		if !allowedHost || (r.Method != http.MethodGet && r.Method != http.MethodHead) || !strings.HasSuffix(r.URL.Path, ".jpg") {
+		okHost := r.URL.Host == "pics.dmm.co.jp" || r.URL.Host == "awsimgsrc.dmm.com" || r.URL.Host == "awsimgsrc.dmm.co.jp" || r.URL.Host == "example.com"
+		if !okHost || (r.Method != http.MethodGet && r.Method != http.MethodHead) || !strings.HasSuffix(r.URL.Path, ".jpg") {
 			t.Errorf("unexpected metadata request: %s %s", r.Method, r.URL)
 			return nil, fmt.Errorf("unexpected metadata request: %s %s", r.Method, r.URL)
 		}
@@ -128,42 +115,40 @@ func writeJSON(w http.ResponseWriter, status int, body string) {
 	_, _ = w.Write([]byte(body))
 }
 
-func newRouteServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Request)) *httptest.Server {
+func newRouteServer(t *testing.T, handle http.HandlerFunc) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(handle))
+	srv := httptest.NewServer(handle)
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+func makeR18Resp(fn func(*r18Response)) *r18Response {
+	r := &r18Response{DVDID: "TEST-001", ContentID: "test00001", TitleJA: "Test"}
+	fn(r)
+	return r
 }
 
 func TestScraper_ParseFormatsAndFallbacks(t *testing.T) {
 	cfg := createTestSettings(true)
 	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
-
 	t.Run("legacy format", func(t *testing.T) {
 		var data r18Response
 		require.NoError(t, json.Unmarshal(loadTestData(t, "legacy_format_response.json"), &data))
 		stubR18MetadataRequests(t, s)
 		res, err := s.parseResponse(context.Background(), &data, "https://r18.dev/test")
 		require.NoError(t, err)
-		assert.Equal(t, "ABW-001", res.ID)
-		assert.Equal(t, "118abw00001", res.ContentID)
-		assert.Equal(t, "Prestige", res.Maker)
-		assert.Equal(t, "Absolutely Beautiful Women", res.Label)
-		assert.Equal(t, "Legacy Series", res.Series)
+		assert.Equal(t, []string{"ABW-001", "118abw00001", "Prestige", "Absolutely Beautiful Women", "Legacy Series"}, []string{res.ID, res.ContentID, res.Maker, res.Label, res.Series})
 		assert.Contains(t, res.CoverURL, "118abw00001pl2.jpg")
 		assert.Contains(t, res.TrailerURL, "118abw00001_mhb_w.mp4")
 		require.Len(t, res.Actresses, 1)
-		assert.Equal(t, "Hanako", res.Actresses[0].FirstName)
-		assert.Equal(t, "Tanaka", res.Actresses[0].LastName)
+		assert.Equal(t, []string{"Hanako", "Tanaka"}, []string{res.Actresses[0].FirstName, res.Actresses[0].LastName})
 	})
-
 	t.Run("invalid date", func(t *testing.T) {
 		stubR18MetadataRequests(t, s)
-		res, err := s.parseResponse(context.Background(), &r18Response{DVDID: "TEST-001", ContentID: "test00001", TitleJA: "Test", ReleaseDate: "invalid-date-format"}, "https://r18.dev/test")
+		res, err := s.parseResponse(context.Background(), makeR18Resp(func(r *r18Response) { r.ReleaseDate = "invalid-date-format" }), "https://r18.dev/test")
 		require.NoError(t, err)
 		assert.Nil(t, res.ReleaseDate)
 	})
-
 	t.Run("japanese royd191", func(t *testing.T) {
 		jaCfg := models.ScraperSettings{Enabled: true, Language: "ja"}
 		js := newScraper(&jaCfg, testGlobalProxy, testGlobalFlareSolverr, nil)
@@ -172,64 +157,42 @@ func TestScraper_ParseFormatsAndFallbacks(t *testing.T) {
 		stubR18MetadataRequests(t, js)
 		res, err := js.parseResponse(context.Background(), &data, "https://r18.dev/test")
 		require.NoError(t, err)
-		assert.Equal(t, "ja", res.Language)
-		assert.Contains(t, res.Title, "兄嫁")
-		assert.Equal(t, "ROYAL", res.Maker)
-		assert.Contains(t, res.Label, "HHHグループ")
-		assert.Contains(t, res.Series, "兄嫁")
-		assert.Contains(t, res.Genres[0], "若妻")
-		assert.Equal(t, "川尻", res.Director)
+		assert.Equal(t, []string{"ja", "ROYAL", "川尻"}, []string{res.Language, res.Maker, res.Director})
+		for _, pair := range [][2]string{{res.Title, "兄嫁"}, {res.Label, "HHHグループ"}, {res.Series, "兄嫁"}, {res.Genres[0], "若妻"}} {
+			assert.Contains(t, pair[0], pair[1])
+		}
 	})
-
 	for _, tc := range []struct {
 		name        string
 		data        *r18Response
 		expectCover bool
 	}{
-		{"top-level jacket", &r18Response{DVDID: "TEST-001", ContentID: "test00001", TitleJA: "Test", JacketFullURL: "https://example.com/jacket_full.jpg", JacketThumbURL: "https://example.com/jacket_thumb.jpg"}, true},
-		{"nested large2", func() *r18Response {
-			r := &r18Response{DVDID: "TEST-001", ContentID: "test00001", TitleJA: "Test"}
-			r.Images.JacketImage.Large2 = "https://example.com/large2.jpg"
-			return r
-		}(), true},
-		{"nested large", func() *r18Response {
-			r := &r18Response{DVDID: "TEST-001", ContentID: "test00001", TitleJA: "Test"}
-			r.Images.JacketImage.Large = "https://example.com/large.jpg"
-			return r
-		}(), true},
-		{"no images", &r18Response{DVDID: "TEST-001", ContentID: "test00001", TitleJA: "Test"}, false},
+		{"top-level jacket", makeR18Resp(func(r *r18Response) {
+			r.JacketFullURL, r.JacketThumbURL = "https://example.com/jacket_full.jpg", "https://example.com/jacket_thumb.jpg"
+		}), true},
+		{"nested large2", makeR18Resp(func(r *r18Response) { r.Images.JacketImage.Large2 = "https://example.com/large2.jpg" }), true},
+		{"nested large", makeR18Resp(func(r *r18Response) { r.Images.JacketImage.Large = "https://example.com/large.jpg" }), true},
+		{"no images", makeR18Resp(func(*r18Response) {}), false},
 	} {
 		t.Run("image/"+tc.name, func(t *testing.T) {
 			stubR18MetadataRequests(t, s)
 			res, err := s.parseResponse(context.Background(), tc.data, "https://r18.dev/test")
 			require.NoError(t, err)
-			if tc.expectCover {
-				assert.NotEmpty(t, res.CoverURL)
-				assert.Equal(t, res.CoverURL, res.PosterURL)
-			} else {
-				assert.Empty(t, res.CoverURL)
-				assert.Empty(t, res.PosterURL)
-			}
+			assert.Equal(t, tc.expectCover, res.CoverURL != "")
+			assert.Equal(t, res.CoverURL, res.PosterURL)
 		})
 	}
-
 	for _, tc := range []struct {
 		name      string
 		data      *r18Response
 		expectURL bool
 	}{
-		{"top-level sample", &r18Response{DVDID: "TEST-001", ContentID: "test00001", TitleJA: "Test", SampleURL: "https://example.com/sample.mp4"}, true},
-		{"nested high", func() *r18Response {
-			r := &r18Response{DVDID: "TEST-001", ContentID: "test00001", TitleJA: "Test"}
+		{"top-level sample", makeR18Resp(func(r *r18Response) { r.SampleURL = "https://example.com/sample.mp4" }), true},
+		{"nested high", makeR18Resp(func(r *r18Response) {
 			r.Sample.High, r.Sample.Low = "https://example.com/high.mp4", "https://example.com/low.mp4"
-			return r
-		}(), true},
-		{"nested low", func() *r18Response {
-			r := &r18Response{DVDID: "TEST-001", ContentID: "test00001", TitleJA: "Test"}
-			r.Sample.Low = "https://example.com/low.mp4"
-			return r
-		}(), true},
-		{"no trailer", &r18Response{DVDID: "TEST-001", ContentID: "test00001", TitleJA: "Test"}, false},
+		}), true},
+		{"nested low", makeR18Resp(func(r *r18Response) { r.Sample.Low = "https://example.com/low.mp4" }), true},
+		{"no trailer", makeR18Resp(func(*r18Response) {}), false},
 	} {
 		t.Run("trailer/"+tc.name, func(t *testing.T) {
 			stubR18MetadataRequests(t, s)
@@ -244,16 +207,18 @@ func TestSearch_Success(t *testing.T) {
 	data := loadTestData(t, "ipx535_full_response.json")
 	var poster bytes.Buffer
 	require.NoError(t, png.Encode(&poster, image.NewRGBA(image.Rect(0, 0, 600, 800))))
-	dvdURL := "https://r18.dev/videos/vod/movies/detail/-/dvd_id=ipx535/json"
-	combinedURL := "https://r18.dev/videos/vod/movies/detail/-/combined=1ipx00535/json"
-	posterURL := "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535ps.jpg"
+	const (
+		dvdURL      = "https://r18.dev/videos/vod/movies/detail/-/dvd_id=ipx535/json"
+		combinedURL = "https://r18.dev/videos/vod/movies/detail/-/combined=1ipx00535/json"
+		posterURL   = "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535ps.jpg"
+	)
 	responses := map[string][]byte{
 		dvdURL: data, combinedURL: data, posterURL: poster.Bytes(),
 		"https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-1.jpg": poster.Bytes(),
 		"https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-2.jpg": poster.Bytes(),
 	}
 	var mu sync.Mutex
-	calls := make(map[string]int)
+	calls := map[string]int{}
 	cfg := createTestSettings(true)
 	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
 	s.Client.SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
@@ -273,22 +238,16 @@ func TestSearch_Success(t *testing.T) {
 	s.Client.SetRetryCount(0)
 	res, err := s.Search(context.Background(), "ipx-535")
 	require.NoError(t, err)
-	assert.Equal(t, "IPX-535", res.ID)
-	assert.Equal(t, "1ipx00535", res.ContentID)
-	assert.Equal(t, "Ultimate Soapland Story Vol.95", res.Title)
-	assert.Equal(t, combinedURL, res.SourceURL)
-	assert.Equal(t, posterURL, res.PosterURL)
-	assert.False(t, res.ShouldCropPoster)
+	assert.Equal(t, []any{"IPX-535", "1ipx00535", "Ultimate Soapland Story Vol.95", combinedURL, posterURL, false},
+		[]any{res.ID, res.ContentID, res.Title, res.SourceURL, res.PosterURL, res.ShouldCropPoster})
 	assert.Len(t, res.Actresses, 1)
 	assert.Len(t, res.ScreenshotURL, 2)
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, map[string]int{
 		"GET " + dvdURL: 1, "GET " + combinedURL: 1, "GET " + posterURL: 1,
-		"HEAD https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-1.jpg": 1,
-		"GET https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-1.jpg":  1,
-		"HEAD https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-2.jpg": 1,
-		"GET https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-2.jpg":  1,
+		"HEAD https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-1.jpg": 1, "GET https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-1.jpg": 1,
+		"HEAD https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-2.jpg": 1, "GET https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-2.jpg": 1,
 	}, calls)
 }
 
@@ -299,7 +258,6 @@ func TestWaitForRateLimitAndHelpers(t *testing.T) {
 	start := time.Now()
 	_ = s.RateLimiter.Wait(context.Background())
 	assert.GreaterOrEqual(t, time.Since(start).Milliseconds(), int64(90))
-
 	assert.Contains(t, r18devdump.ContentIDPrefixLookup["san"], "h_796")
 	assert.Equal(t, "SAN-457", contentIDToID("h_796san00457"))
 	assert.ErrorContains(t, validateScraperSettings(&models.ScraperSettings{Enabled: true, Language: "fr"}), "language")
@@ -307,19 +265,15 @@ func TestWaitForRateLimitAndHelpers(t *testing.T) {
 	digits := strings.Repeat("9", 30)
 	assert.True(t, contentIDCoreMatch("abc"+digits, "abc"+digits))
 	assert.False(t, contentIDCoreMatch("abc"+digits, "abc"+strings.Repeat("8", 30)))
-
 	srv := newRouteServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
 	_, _, ok := newR18TestScraper(srv, true, "en").ResolveDownloadProxyForHost("example.com")
 	assert.False(t, ok)
-
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := newR18TestScraper(srv, true, "en").Search(ctx, "CANCEL-001")
 	require.Error(t, err)
-
 	_, err = (&scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), RateLimiter: ratelimit.NewLimiter(0)}}).Search(context.Background(), "IPX-123")
 	require.Error(t, err)
-
 	rs := newR18TestScraper(newRouteServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "dvd_id=") {
 			w.WriteHeader(http.StatusNotFound)
@@ -333,7 +287,7 @@ func TestWaitForRateLimitAndHelpers(t *testing.T) {
 }
 
 func TestScrapeURLGuards(t *testing.T) {
-	srv := newRouteServer(t, func(w http.ResponseWriter, _ *http.Request) { t.Fatal("unexpected request") })
+	srv := newRouteServer(t, func(http.ResponseWriter, *http.Request) { t.Fatal("unexpected request") })
 	for _, tc := range []struct {
 		name    string
 		enabled bool
@@ -359,66 +313,51 @@ func TestScrapeURLGuards(t *testing.T) {
 }
 
 func TestBatch6_ResolutionLoopsAbort(t *testing.T) {
-	t.Run("dvd_id 403", func(t *testing.T) {
-		var hits atomic.Int32
-		s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, RateLimiter: ratelimit.NewLimiter(0), Client: resty.New().SetRetryCount(0).SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
-			hits.Add(1)
-			return jsonResp(r, http.StatusForbidden, "forbidden"), nil
-		}))}}
-		_, ok, err := (&r18ContentIDResolver{scraper: s}).resolveURLWithErr(context.Background(), "IPX-535")
-		assert.False(t, ok)
-		se, isSE := models.AsScraperError(err)
-		require.True(t, isSE && se.StatusCode == http.StatusForbidden)
-		assert.Equal(t, int32(1), hits.Load())
-	})
-	t.Run("dvd_id transport", func(t *testing.T) {
-		var hits atomic.Int32
-		s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, RateLimiter: ratelimit.NewLimiter(0), Client: resty.New().SetRetryCount(0).SetTransport(roundTripperFunc(func(*http.Request) (*http.Response, error) {
-			hits.Add(1)
-			return nil, errors.New("connection refused")
-		}))}}
-		_, ok, err := (&r18ContentIDResolver{scraper: s}).resolveURLWithErr(context.Background(), "IPX-535")
-		assert.False(t, ok)
-		require.ErrorContains(t, err, "connection refused")
-		assert.Equal(t, int32(1), hits.Load())
-	})
-	t.Run("dvd_id cancel", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, Client: resty.New(), RateLimiter: ratelimit.NewLimiter(0)}}
-		_, ok, err := (&r18ContentIDResolver{scraper: s}).resolveURLWithErr(ctx, "IPX-535")
-		assert.False(t, ok)
-		require.ErrorIs(t, err, context.Canceled)
-	})
-	for _, mode := range []string{"500", "transport", "cancel"} {
-		t.Run("variation/"+mode, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, errMsg string
+		variation          bool
+		status, wantHits   int
+	}{
+		{"dvd_id 403", "status", "", false, http.StatusForbidden, 1},
+		{"dvd_id transport", "transport", "connection refused", false, 0, 1},
+		{"dvd_id cancel", "cancel", "", false, 0, 0},
+		{"variation/500", "status", "", true, http.StatusInternalServerError, 1},
+		{"variation/transport", "transport", "dial failed", true, 0, 1},
+		{"variation/cancel", "cancel", "", true, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			if mode == "cancel" {
+			if tc.mode == "cancel" {
 				cancel()
 			}
 			var hits atomic.Int32
 			s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, RateLimiter: ratelimit.NewLimiter(0), Client: resty.New().SetRetryCount(0).SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 				hits.Add(1)
-				if mode == "transport" {
-					return nil, errors.New("dial failed")
+				if tc.mode == "transport" {
+					return nil, errors.New(tc.errMsg)
 				}
-				return jsonResp(r, http.StatusInternalServerError, "err"), nil
+				return jsonResp(r, tc.status, "err"), nil
 			}))}}
-			_, err := s.resolveByContentIDVariations(ctx, "ABF-030")
-			require.Error(t, err)
-			switch mode {
-			case "500":
-				se, ok := models.AsScraperError(err)
-				require.True(t, ok && se.StatusCode == http.StatusInternalServerError)
-				assert.Equal(t, int32(1), hits.Load())
-			case "transport":
-				assert.Contains(t, err.Error(), "dial failed")
-				assert.Equal(t, int32(1), hits.Load())
-			case "cancel":
-				assert.ErrorIs(t, err, context.Canceled)
-				assert.Equal(t, int32(0), hits.Load())
+			var err error
+			if tc.variation {
+				_, err = s.resolveByContentIDVariations(ctx, "ABF-030")
+			} else {
+				var ok bool
+				_, ok, err = (&r18ContentIDResolver{scraper: s}).resolveURLWithErr(ctx, "IPX-535")
+				assert.False(t, ok)
 			}
+			require.Error(t, err)
+			switch tc.mode {
+			case "status":
+				se, ok := models.AsScraperError(err)
+				require.True(t, ok && se.StatusCode == tc.status)
+			case "transport":
+				require.ErrorContains(t, err, tc.errMsg)
+			case "cancel":
+				require.ErrorIs(t, err, context.Canceled)
+			}
+			assert.Equal(t, int32(tc.wantHits), hits.Load())
 		})
 	}
 }
@@ -431,28 +370,28 @@ func (batch6NetErr) Temporary() bool { return true }
 
 func TestBatch6_IsAbortableCandidateErrAndMediaProxy(t *testing.T) {
 	ctx := context.Background()
-	assert.True(t, isAbortableCandidateErr(ctx, context.Canceled))
-	assert.True(t, isAbortableCandidateErr(ctx, models.NewScraperStatusError("R18", http.StatusTooManyRequests, "429")))
-	assert.True(t, isAbortableCandidateErr(ctx, models.NewScraperStatusError("R18.dev", http.StatusForbidden, "403")))
-	assert.False(t, isAbortableCandidateErr(ctx, models.NewScraperNotFoundError("R18.dev", "not found")))
-	assert.True(t, isAbortableCandidateErr(ctx, &url.Error{Op: "Get", URL: "https://r18.dev", Err: errors.New("boom")}))
-	assert.True(t, isAbortableCandidateErr(ctx, &batch6NetErr{}))
-	assert.False(t, isAbortableCandidateErr(ctx, errors.New("candidate mismatch")))
-
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{context.Canceled, true},
+		{models.NewScraperStatusError("R18", http.StatusTooManyRequests, "429"), true},
+		{models.NewScraperStatusError("R18.dev", http.StatusForbidden, "403"), true},
+		{models.NewScraperNotFoundError("R18.dev", "not found"), false},
+		{&url.Error{Op: "Get", URL: "https://r18.dev", Err: errors.New("boom")}, true},
+		{&batch6NetErr{}, true},
+		{errors.New("candidate mismatch"), false},
+	} {
+		assert.Equal(t, tc.want, isAbortableCandidateErr(ctx, tc.err), tc.err)
+	}
 	reg := scraperutil.NewScraperRegistry()
 	Register(reg)
 	ctor, ok := reg.GetScraperConstructor("r18dev")
 	require.True(t, ok)
 	var dlHits atomic.Int32
-	dlProxySrv := newRouteServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		dlHits.Add(1)
-		w.WriteHeader(http.StatusNotFound)
-	})
+	dlProxySrv := newRouteServer(t, func(w http.ResponseWriter, _ *http.Request) { dlHits.Add(1); w.WriteHeader(http.StatusNotFound) })
 	globalProxy := &models.ProxyConfig{Enabled: true, DefaultProfile: "dl", Profiles: map[string]models.ProxyProfile{"dl": {URL: dlProxySrv.URL}}}
-	sc, err := ctor(scraperutil.ScraperDeps{
-		Settings:    models.ScraperSettings{Enabled: true, Proxy: &models.ProxyConfig{Enabled: false}},
-		GlobalProxy: globalProxy, DownloadProxy: &models.ProxyConfig{Enabled: true, Profile: "dl"},
-	})
+	sc, err := ctor(scraperutil.ScraperDeps{Settings: models.ScraperSettings{Enabled: true, Proxy: &models.ProxyConfig{Enabled: false}}, GlobalProxy: globalProxy, DownloadProxy: &models.ProxyConfig{Enabled: true, Profile: "dl"}})
 	require.NoError(t, err)
 	rs := sc.(*scraper)
 	require.NotNil(t, rs.mediaClient)
@@ -479,7 +418,6 @@ func TestRateLimitAndRetryHardening(t *testing.T) {
 		require.NoError(t, s.RateLimiter.Wait(context.Background()))
 		assert.Less(t, time.Since(start), 50*time.Millisecond)
 	})
-
 	for _, tc := range []struct {
 		name string
 		dump models.R18DevDumpLookup
@@ -499,16 +437,12 @@ func TestRateLimitAndRetryHardening(t *testing.T) {
 				hits.Add(1)
 				w.WriteHeader(http.StatusTooManyRequests)
 			})
-			s := &scraper{
-				BaseScraper: scraperutil.BaseScraper{Enabled: true, Client: resty.New().SetTransport(&missRoundTripper{server: srv}), RateLimiter: ratelimit.NewLimiter(0)},
-				maxRetries:  1, retryBackoffBase: time.Millisecond, dumpLookup: tc.dump,
-			}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, Client: resty.New().SetTransport(&missRoundTripper{server: srv}), RateLimiter: ratelimit.NewLimiter(0)}, maxRetries: 1, retryBackoffBase: time.Millisecond, dumpLookup: tc.dump}
 			_, err := s.Search(context.Background(), "DASD-026")
 			require.Error(t, err)
 			assert.Equal(t, int32(2), hits.Load())
 		})
 	}
-
 	t.Run("shared cooldown blocks concurrent workers", func(t *testing.T) {
 		var hits atomic.Int32
 		first429 := make(chan struct{})
@@ -523,13 +457,11 @@ func TestRateLimitAndRetryHardening(t *testing.T) {
 		})
 		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New().SetTransport(&missRoundTripper{server: srv}), RateLimiter: ratelimit.NewLimiter(0)}, maxRetries: 2, retryBackoffBase: 60 * time.Millisecond}
 		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			resp, err := s.doRequestWithRetryCtx(context.Background(), "https://r18.dev/worker1")
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, resp.StatusCode())
-		}()
+		})
 		<-first429
 		time.Sleep(10 * time.Millisecond)
 		t2Start := time.Now()
@@ -541,7 +473,6 @@ func TestRateLimitAndRetryHardening(t *testing.T) {
 		assert.GreaterOrEqual(t, elapsed, 35*time.Millisecond)
 		assert.Equal(t, int32(3), hits.Load())
 	})
-
 	t.Run("resolve poster stops on cancelled context and rejects unsplitable", func(t *testing.T) {
 		var hits atomic.Int32
 		srv := newRouteServer(t, func(w http.ResponseWriter, _ *http.Request) { hits.Add(1); w.WriteHeader(http.StatusNotFound) })
@@ -551,9 +482,9 @@ func TestRateLimitAndRetryHardening(t *testing.T) {
 		cancel()
 		assert.Empty(t, s.resolveAwsimgsrcPoster(ctx, "aajb00001", client.GetClient()))
 		assert.Equal(t, int32(0), hits.Load())
-		assert.Empty(t, s.resolveAwsimgsrcPoster(context.Background(), "no-digits-here", &http.Client{}))
-		assert.Empty(t, s.resolveAwsimgsrcPoster(context.Background(), "abc99999999999999999999", &http.Client{}))
-		assert.Empty(t, s.resolveAwsimgsrcPoster(context.Background(), "lulu99999999999999999999", &http.Client{}))
+		for _, cid := range []string{"no-digits-here", "abc99999999999999999999", "lulu99999999999999999999"} {
+			assert.Empty(t, s.resolveAwsimgsrcPoster(context.Background(), cid, &http.Client{}))
+		}
 		assert.Empty(t, s.resolveAwsimgsrcPoster(context.Background(), "zzqq00999", &http.Client{Transport: &recordingTransport{err: errHTTPBlocked}}))
 	})
 }
@@ -573,13 +504,10 @@ func TestOfflineRetryBackoffAndMediaBoundaries(t *testing.T) {
 		consumed := make(chan struct{})
 		calls := 0
 		s := &scraper{
-			BaseScraper: scraperutil.BaseScraper{
-				RateLimiter: ratelimit.NewLimiter(0),
-				Client: resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-					calls++
-					return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"3600"}}, Request: req, Body: &retryResponseBody{Reader: strings.NewReader("busy"), consumed: consumed}}, nil
-				})),
-			},
+			BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(0), Client: resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"3600"}}, Request: req, Body: &retryResponseBody{Reader: strings.NewReader("busy"), consumed: consumed}}, nil
+			}))},
 			maxRetries: 1, respectRetryAfter: true,
 		}
 		type outcome struct {
@@ -625,16 +553,12 @@ func TestOfflineRetryBackoffAndMediaBoundaries(t *testing.T) {
 		require.Equal(t, context.Canceled, got.err)
 		require.Equal(t, 1, calls)
 	})
-
 	for _, direct := range []bool{true, false} {
 		t.Run(fmt.Sprintf("preview/%v", direct), func(t *testing.T) {
 			body := strings.Repeat("x", 200) + "private-tail-not-in-preview"
-			s := &scraper{BaseScraper: scraperutil.BaseScraper{
-				Enabled: true, RateLimiter: ratelimit.NewLimiter(0),
-				Client: resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-					return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
-				})),
-			}}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, RateLimiter: ratelimit.NewLimiter(0), Client: resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
+			}))}}
 			var res *models.ScraperResult
 			var err error
 			if direct {
@@ -647,13 +571,11 @@ func TestOfflineRetryBackoffAndMediaBoundaries(t *testing.T) {
 			require.NotContains(t, err.Error(), "private-tail-not-in-preview")
 		})
 	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	resp, err := (&scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(time.Hour)}}).doRequestWithRetryCtx(ctx, "https://r18.dev/")
 	require.Nil(t, resp)
 	require.ErrorIs(t, err, context.Canceled)
-
 	t.Run("poster fallback and screenshot discovery", func(t *testing.T) {
 		var img bytes.Buffer
 		require.NoError(t, png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 600, 800))))
@@ -688,21 +610,16 @@ func TestOfflineRetryBackoffAndMediaBoundaries(t *testing.T) {
 		require.False(t, res.ShouldCropPoster)
 		require.Equal(t, []string{"https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-1.jpg"}, res.ScreenshotURL)
 		require.Equal(t, map[string]int{
-			"GET https://awsimgsrc.dmm.com/dig/digital/video/zzqq001/zzqq001ps.jpg": 1,
-			"GET https://awsimgsrc.dmm.com/dig/mono/movie/zzqq001/zzqq001ps.jpg":    1,
-			"GET https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-99.jpg":     1,
-			"HEAD https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-99.jpg":    1,
-			"HEAD https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-1.jpg":     1,
-			"HEAD https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-2.jpg":     1,
+			"GET https://awsimgsrc.dmm.com/dig/digital/video/zzqq001/zzqq001ps.jpg": 1, "GET https://awsimgsrc.dmm.com/dig/mono/movie/zzqq001/zzqq001ps.jpg": 1,
+			"GET https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-99.jpg": 1, "HEAD https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-99.jpg": 1,
+			"HEAD https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-1.jpg": 1, "HEAD https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-2.jpg": 1,
 		}, calls)
 	})
-
 	t.Run("config clone and retry recovery", func(t *testing.T) {
 		settings := models.ScraperSettings{Enabled: true, ExtraPlaceholderHashes: []string{"original"}, Proxy: &models.ProxyConfig{Enabled: true, Profile: "fixture", Profiles: map[string]models.ProxyProfile{"fixture": {URL: "http://127.0.0.1:1"}}}}
 		s := newScraper(&settings, nil, models.FlareSolverrConfig{}, nil)
 		clone := s.Config()
-		clone.ExtraPlaceholderHashes[0] = "changed"
-		clone.Proxy.Profiles["fixture"] = models.ProxyProfile{URL: "http://127.0.0.1:2"}
+		clone.ExtraPlaceholderHashes[0], clone.Proxy.Profiles["fixture"] = "changed", models.ProxyProfile{URL: "http://127.0.0.1:2"}
 		require.Equal(t, "original", s.Config().ExtraPlaceholderHashes[0])
 		require.Equal(t, "http://127.0.0.1:1", s.Config().Proxy.Profiles["fixture"].URL)
 		attempts := 0
@@ -726,7 +643,6 @@ func TestABF030AndPrefixResolution(t *testing.T) {
 	require.Equal(t, []string{"118", "436"}, r18devdump.ContentIDPrefixLookup["abf"][:2])
 	_, hasZZQQ := r18devdump.ContentIDPrefixLookup["zzqq"]
 	require.False(t, hasZZQQ)
-
 	t.Run("prefers canonical prefix over mislabeled dvd_id", func(t *testing.T) {
 		var hits []string
 		srv := newRouteServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -749,30 +665,23 @@ func TestABF030AndPrefixResolution(t *testing.T) {
 		})
 		res, err := newR18TestScraper(srv, true, "en").Search(context.Background(), "ABF-030")
 		require.NoError(t, err)
-		assert.Equal(t, "ABF-030", res.ID)
-		assert.Equal(t, "118abf030", res.ContentID)
-		assert.Equal(t, "Naked Housekeeper Staff07", res.Title)
-		assert.Equal(t, "Prestige", res.Maker)
+		assert.Equal(t, []string{"ABF-030", "118abf030", "Naked Housekeeper Staff07", "Prestige"}, []string{res.ID, res.ContentID, res.Title, res.Maker})
 		assert.NotContains(t, hits, "436abf00030")
 	})
-
 	t.Run("fuzzy dvd fallback when variations fail", func(t *testing.T) {
 		srv := newRouteServer(t, func(w http.ResponseWriter, r *http.Request) {
-			switch {
-			case strings.Contains(r.URL.Path, "dvd_id=zzqq042"):
+			if strings.Contains(r.URL.Path, "dvd_id=zzqq042") {
 				writeJSON(w, 200, `{"content_id":"7zzqq00042","dvd_id":null}`)
-			case strings.Contains(r.URL.Path, "combined=7zzqq00042"):
+			} else if strings.Contains(r.URL.Path, "combined=7zzqq00042") {
 				writeJSON(w, 200, `{"dvd_id":"ZZQQ-042","content_id":"7zzqq00042","title_en":"Fuzzy Fallback Movie","release_date":"2020-03-15","runtime_mins":90,"actresses":[],"categories":[]}`)
-			default:
+			} else {
 				w.WriteHeader(404)
 			}
 		})
 		res, err := newR18TestScraper(srv, true, "en").Search(context.Background(), "ZZQQ-042")
 		require.NoError(t, err)
-		assert.Equal(t, "ZZQQ-042", res.ID)
-		assert.Equal(t, "7zzqq00042", res.ContentID)
+		assert.Equal(t, []string{"ZZQQ-042", "7zzqq00042"}, []string{res.ID, res.ContentID})
 	})
-
 	for _, tc := range []struct {
 		name, body030, wantCID, ct00030 string
 		wantHit                         bool
@@ -811,26 +720,23 @@ func TestABF030AndPrefixResolution(t *testing.T) {
 			})
 			res, err := newR18TestScraper(srv, true, "en").Search(context.Background(), "ABF-030")
 			require.NoError(t, err)
-			assert.Equal(t, "ABF-030", res.ID)
-			assert.Equal(t, tc.wantCID, res.ContentID)
+			assert.Equal(t, []string{"ABF-030", tc.wantCID}, []string{res.ID, res.ContentID})
 			if tc.wantHit {
 				assert.True(t, hit)
 			}
 		})
 	}
-
 	t.Run("exact dvd_id skips variation probes", func(t *testing.T) {
 		var combined []string
 		srv := newRouteServer(t, func(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(r.URL.Path, "combined=") {
 				combined = append(combined, r.URL.Path)
 			}
-			switch {
-			case strings.Contains(r.URL.Path, "dvd_id=ipx535"):
+			if strings.Contains(r.URL.Path, "dvd_id=ipx535") {
 				writeJSON(w, 200, `{"content_id":"1ipx00535","dvd_id":"IPX-535"}`)
-			case strings.Contains(r.URL.Path, "combined=1ipx00535"):
+			} else if strings.Contains(r.URL.Path, "combined=1ipx00535") {
 				writeJSON(w, 200, `{"dvd_id":"IPX-535","content_id":"1ipx00535","title_en":"Exact Match Movie","release_date":"2020-08-13","runtime_mins":120,"maker_name_en":"Test Maker","actresses":[],"categories":[]}`)
-			default:
+			} else {
 				w.WriteHeader(404)
 			}
 		})
@@ -840,7 +746,6 @@ func TestABF030AndPrefixResolution(t *testing.T) {
 		require.Len(t, combined, 1)
 		assert.Contains(t, combined[0], "combined=1ipx00535")
 	})
-
 	t.Run("cancelled context stops probes and fallback", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -859,7 +764,6 @@ func TestABF030AndPrefixResolution(t *testing.T) {
 		_, err := newR18TestScraper(srv, true, "en").Search(ctx, "ABF-030")
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Empty(t, combined)
-
 		ctx2, cancel2 := context.WithCancel(context.Background())
 		defer cancel2()
 		srv2 := newRouteServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -873,31 +777,24 @@ func TestABF030AndPrefixResolution(t *testing.T) {
 		u, ok := (&r18ContentIDResolver{scraper: newR18TestScraper(srv2, true, "en")}).ResolveURL(ctx2, "ABF-030")
 		assert.False(t, ok)
 		assert.Empty(t, u)
-
 		pre, preCancel := context.WithCancel(context.Background())
 		preCancel()
 		u, ok = (&r18ContentIDResolver{scraper: newR18TestScraper(newRouteServer(t, func(http.ResponseWriter, *http.Request) { t.Fatal("unexpected request") }), true, "en")}).ResolveURL(pre, "ABF-030")
 		assert.False(t, ok)
 		assert.Empty(t, u)
 	})
-
 	t.Run("variationCoreMatches", func(t *testing.T) {
 		for _, tc := range []struct {
 			body, query string
 			want        bool
 		}{
-			{`{"dvd_id":"ABF-030","content_id":"118abf030"}`, "abf030", true},
-			{`{"dvd_id":null,"content_id":"436abf00030"}`, "abf030", true},
-			{`{"dvd_id":"XYZ-030","content_id":"118xyz00030"}`, "abf030", false},
-			{`{"dvd_id":"ABF-999","content_id":"118abf00999"}`, "abf030", false},
-			{`{not json`, "abf030", false},
-			{`{"dvd_id":"","content_id":""}`, "abf030", false},
-			{`{"dvd_id":"XYZ-030","content_id":"436abf00030"}`, "abf030", true},
+			{`{"dvd_id":"ABF-030","content_id":"118abf030"}`, "abf030", true}, {`{"dvd_id":null,"content_id":"436abf00030"}`, "abf030", true},
+			{`{"dvd_id":"XYZ-030","content_id":"118xyz00030"}`, "abf030", false}, {`{"dvd_id":"ABF-999","content_id":"118abf00999"}`, "abf030", false},
+			{`{not json`, "abf030", false}, {`{"dvd_id":"","content_id":""}`, "abf030", false}, {`{"dvd_id":"XYZ-030","content_id":"436abf00030"}`, "abf030", true},
 		} {
 			assert.Equal(t, tc.want, variationCoreMatches([]byte(tc.body), tc.query), tc.body)
 		}
 	})
-
 	t.Run("t28123hd skips conflicting early variation", func(t *testing.T) {
 		srv := newRouteServer(t, func(w http.ResponseWriter, r *http.Request) {
 			switch {
@@ -921,32 +818,34 @@ func TestRemasterHelpersAndGuards(t *testing.T) {
 	assert.False(t, cidCarriesMarker("dv00899ai", ""))
 	assert.False(t, cidCarriesMarker("", "h"))
 	assert.Nil(t, remasterDisplaySpellings("RCT-156"))
-	assert.False(t, markerVariationAccept([]byte("not json"), "RCT-156H", "h", "rct"))
 	assert.False(t, responseContentIDMatchesVariation([]byte("not json"), "1rct00156h"))
 	assert.True(t, responseContentIDMatchesVariation([]byte(`{"content_id":"1rct00156h"}`), "1rct00156h"))
 	assert.False(t, responseContentIDMatchesVariation([]byte(`{"content_id":"1rct00157h"}`), "1rct00156h"))
-	assert.False(t, markerVariationAccept([]byte(`{"content_id":"1rct00156","dvd_id":"RCT-156-HD"}`), "RCT-156H", "h", "rct"))
-	assert.False(t, markerVariationAccept([]byte(`{"content_id":"dv00899ai","dvd_id":null}`), "DV-818AI", "ai", "dv"))
-	assert.False(t, markerVariationAccept([]byte(`{"content_id":"1rct00156","dvd_id":"RCT-156"}`), "RCT-156H", "h", "rct"))
-	assert.False(t, markerVariationAccept([]byte(`{"content_id":"dv00899h","dvd_id":null}`), "RCT-156H", "h", "rct"))
-	assert.False(t, markerVariationAccept([]byte(`{"content_id":"1ipx00535h","dvd_id":null}`), "IPX-535Z-HD", "h", "ipx"))
-	assert.False(t, markerVariationAccept([]byte(`{"content_id":"1ipx00535zh","dvd_id":null}`), "IPX-535-HD", "h", "ipx"))
-	assert.True(t, markerVariationAccept([]byte(`{"content_id":"1ipx00535zh","dvd_id":null}`), "IPX-535Z-HD", "h", "ipx"))
 	assert.True(t, cidMatchesMarker("1rct00156h", "h", "rct"))
 	assert.False(t, cidMatchesMarker("1dv00899h", "h", "rct"))
-
+	for _, tc := range []struct {
+		body, query, marker, series string
+		want                        bool
+	}{
+		{"not json", "RCT-156H", "h", "rct", false},
+		{`{"content_id":"1rct00156","dvd_id":"RCT-156-HD"}`, "RCT-156H", "h", "rct", false},
+		{`{"content_id":"dv00899ai","dvd_id":null}`, "DV-818AI", "ai", "dv", false},
+		{`{"content_id":"1rct00156","dvd_id":"RCT-156"}`, "RCT-156H", "h", "rct", false},
+		{`{"content_id":"dv00899h","dvd_id":null}`, "RCT-156H", "h", "rct", false},
+		{`{"content_id":"1ipx00535h","dvd_id":null}`, "IPX-535Z-HD", "h", "ipx", false},
+		{`{"content_id":"1ipx00535zh","dvd_id":null}`, "IPX-535-HD", "h", "ipx", false},
+		{`{"content_id":"1ipx00535zh","dvd_id":null}`, "IPX-535Z-HD", "h", "ipx", true},
+	} {
+		assert.Equal(t, tc.want, markerVariationAccept([]byte(tc.body), tc.query, tc.marker, tc.series), tc.body)
+	}
 	for _, tc := range []struct {
 		query, cid, id, wantID string
 		wantErr                bool
 	}{
-		{"RCT-156H", "dv00899h", "DV-899H", "", true},
-		{"ABC-123H", "118abc00123h", "ABC-123H", "ABC-123H", false},
-		{"dv00899ai", "dv00899ai", "DV-899AI", "DV-899AI", false},
-		{"dv00899ai", "dv00899ai", "DV-818-AI", "DV-818AI", false},
-		{"RCT-00156-HD", "1rct00156h", "RCT-156-HD", "RCT-156H", false},
-		{"1ipx00535zh", "1ipx00535zh", "IPX-535-HD", "", false},
-		{"dv00899ai", "dv00899ai", "DV-899H", "", false},
-		{"dv00899ai", "dv00899ai", "unparseable", "", false},
+		{"RCT-156H", "dv00899h", "DV-899H", "", true}, {"ABC-123H", "118abc00123h", "ABC-123H", "ABC-123H", false},
+		{"dv00899ai", "dv00899ai", "DV-899AI", "DV-899AI", false}, {"dv00899ai", "dv00899ai", "DV-818-AI", "DV-818AI", false},
+		{"RCT-00156-HD", "1rct00156h", "RCT-156-HD", "RCT-156H", false}, {"1ipx00535zh", "1ipx00535zh", "IPX-535-HD", "", false},
+		{"dv00899ai", "dv00899ai", "DV-899H", "", false}, {"dv00899ai", "dv00899ai", "unparseable", "", false},
 		{"ABC-123H", "118abc00123", "ABC-123", "", true},
 	} {
 		got, err := guardRemasterResult(tc.query, &models.ScraperResult{ContentID: tc.cid, ID: tc.id})
@@ -958,46 +857,29 @@ func TestRemasterHelpersAndGuards(t *testing.T) {
 			assert.Equal(t, tc.wantID, got.ID, tc.query)
 		}
 	}
-
 	const hugeNumber = "99999999999999999999999"
-	for _, tc := range []struct {
-		cid, dvd, want string
-	}{
-		{"dv00899ai", "", ""},
-		{"1abc00123h", "", "ABC-123H"},
-		{"h_003abc00123hd", "", "ABC-123H"},
-		{"1ipx00535zh", "", "IPX-535ZH"},
-		{"9t2800123h", "", "T28-123H"},
-		{"1abc" + hugeNumber + "h", "", "ABC-" + hugeNumber + "H"},
-		{"118abw00013", "", "ABW-013"},
-		{"dv00899ai", "DV-818AI", "DV-818AI"},
+	for _, tc := range []struct{ cid, dvd, want string }{
+		{"dv00899ai", "", ""}, {"1abc00123h", "", "ABC-123H"}, {"h_003abc00123hd", "", "ABC-123H"},
+		{"1ipx00535zh", "", "IPX-535ZH"}, {"9t2800123h", "", "T28-123H"}, {"1abc" + hugeNumber + "h", "", "ABC-" + hugeNumber + "H"},
+		{"118abw00013", "", "ABW-013"}, {"dv00899ai", "DV-818AI", "DV-818AI"},
 	} {
 		assert.Equal(t, tc.want, resolveIDs(&r18Response{ContentID: tc.cid, DVDID: tc.dvd}), tc.cid)
 	}
-
 	for _, tc := range []struct {
 		cid, query, marker, series string
 		want                       bool
 	}{
-		{"1rct00156h", "RCT-156H", "h", "rct", true},
-		{"1rct156h", "RCT-156H", "h", "rct", true},
-		{"1rct00156h", "RCT-00156-HD", "h", "rct", true},
-		{"1rct00156h", "1rct00156h", "h", "rct", true},
-		{"t28123h", "T-28123-HD", "h", "t", true},
-		{"9t2800123h", "T28-123-HD", "h", "t28", true},
-		{"1rct00157h", "RCT-156H", "h", "rct", false},
-		{"1rct00156", "RCT-156H", "h", "rct", false},
-		{"dv00899h", "RCT-156H", "h", "rct", false},
-		{"1abc0012xh", "ABC-012H", "h", "abc", false},
-		{"1rct00156h", "nonsense", "h", "rct", false},
-		{"dv00999ai", "DV-818AI", "ai", "dv", false},
-		{"dv00899ai", "DV-818AI", "ai", "dv", false},
-		{"dv00899ai", "dv00899ai", "ai", "dv", true},
+		{"1rct00156h", "RCT-156H", "h", "rct", true}, {"1rct156h", "RCT-156H", "h", "rct", true},
+		{"1rct00156h", "RCT-00156-HD", "h", "rct", true}, {"1rct00156h", "1rct00156h", "h", "rct", true},
+		{"t28123h", "T-28123-HD", "h", "t", true}, {"9t2800123h", "T28-123-HD", "h", "t28", true},
+		{"1rct00157h", "RCT-156H", "h", "rct", false}, {"1rct00156", "RCT-156H", "h", "rct", false},
+		{"dv00899h", "RCT-156H", "h", "rct", false}, {"1abc0012xh", "ABC-012H", "h", "abc", false},
+		{"1rct00156h", "nonsense", "h", "rct", false}, {"dv00999ai", "DV-818AI", "ai", "dv", false},
+		{"dv00899ai", "DV-818AI", "ai", "dv", false}, {"dv00899ai", "dv00899ai", "ai", "dv", true},
 		{"dv00899h", "DV-818AI", "ai", "dv", false},
 	} {
 		assert.Equal(t, tc.want, cidMatchesRemasterFuzzyQuery(tc.cid, tc.query, tc.marker, tc.series), tc.cid+"/"+tc.query)
 	}
-
 	for _, tc := range []struct{ cid, dvd string }{
 		{"1abc123457h", "ABC-123457-HD"}, {"1abc123456h", "ABC-123457-HD"}, {"1abc123456ai", "ABC-123456-AI"}, {"1abc123456zh", "ABC-123456-Z-HD"},
 	} {
@@ -1005,7 +887,7 @@ func TestRemasterHelpersAndGuards(t *testing.T) {
 		cfg.RetryCount = 0
 		s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
 		s.Client.SetRetryCount(0)
-		s.Client.SetTransport(&byURLTransport{responder: func(_ int, path string) (int, string) {
+		s.Client.SetTransport(&detailRT{fn: func(_ int, path string) (int, string) {
 			if strings.Contains(path, "combined=1abc123456h/json") {
 				return 200, fmt.Sprintf(`{"content_id":%q,"dvd_id":%q,"title_en":"Wrong identity"}`, tc.cid, tc.dvd)
 			}
@@ -1015,7 +897,6 @@ func TestRemasterHelpersAndGuards(t *testing.T) {
 		require.Error(t, err)
 		assert.Nil(t, res)
 	}
-
 	for _, finalOnly := range []bool{false, true} {
 		srv := newRouteServer(t, func(w http.ResponseWriter, r *http.Request) {
 			cid := "1rct00999h"
@@ -1028,7 +909,6 @@ func TestRemasterHelpersAndGuards(t *testing.T) {
 		require.Error(t, err)
 		assert.Nil(t, res)
 	}
-
 	const id = "dv100000ai"
 	require.False(t, remasterid.IsRawCIDShape(id))
 	res, err := guardRemasterResultWithIdentity(id, &models.ScraperResult{ContentID: id, ID: "DV-818-AI"}, true)

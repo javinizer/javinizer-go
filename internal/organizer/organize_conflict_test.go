@@ -23,7 +23,7 @@ import (
 )
 
 func TestAuthScope_AuthorizedRefusals(t *testing.T) {
-	cases := []struct {
+	for _, tc := range []struct {
 		name    string
 		run     func(t *testing.T, dir string) (error, string)
 		wantErr string
@@ -33,8 +33,7 @@ func TestAuthScope_AuthorizedRefusals(t *testing.T) {
 			seedOS(t, map[string]string{src: "new", foreign: "foreign"})
 			require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
 			require.NoError(t, os.Symlink(foreign, dst))
-			plan := &OrganizePlan{Match: newMatch("m", src), SourcePath: src, TargetDir: filepath.Dir(dst), TargetPath: dst, TargetFile: "m.mp4", WillMove: true, moveFiles: true, overwriteAuthorized: true}
-			res, err := newOrganizeStrategy(afero.NewOsFs(), stdCfg(""), nil, &MemLinker{}).Execute(plan)
+			res, err := newOrganizeStrategy(afero.NewOsFs(), stdCfg(""), nil, &MemLinker{}).Execute(mkOrgPlan("m", src, dst, LinkModeNone, true, true))
 			assert.True(t, res != nil && res.Error != nil && !res.Moved)
 			assertFileContent(t, afero.NewOsFs(), foreign, "foreign")
 			return err, dst
@@ -43,16 +42,14 @@ func TestAuthScope_AuthorizedRefusals(t *testing.T) {
 			src, dst, foreign := filepath.Join(dir, "in", "ABC-123.mp4"), filepath.Join(dir, "in", "ABC-123-renamed.mp4"), filepath.Join(dir, "foreign.mp4")
 			seedOS(t, map[string]string{src: "mine", foreign: "foreign"})
 			require.NoError(t, os.Symlink(foreign, dst))
-			plan := &OrganizePlan{SourcePath: src, TargetDir: filepath.Dir(src), TargetPath: dst, TargetFile: "ABC-123-renamed.mp4", WillMove: true, overwriteAuthorized: true}
-			_, err := newInPlaceNoRenameFolderStrategy(afero.NewOsFs(), stdCfg(""), nil, nil).Execute(plan)
+			_, err := newInPlaceNoRenameFolderStrategy(afero.NewOsFs(), stdCfg(""), nil, nil).Execute(&OrganizePlan{SourcePath: src, TargetDir: filepath.Dir(src), TargetPath: dst, TargetFile: "ABC-123-renamed.mp4", WillMove: true, overwriteAuthorized: true})
 			return err, dst
 		}, ""},
 		{"link onto empty dir", func(t *testing.T, dir string) (error, string) {
 			src, dst := filepath.Join(dir, "in", "ABC-123.mp4"), filepath.Join(dir, "out", "ABC-123", "ABC-123.mp4")
 			seedOS(t, map[string]string{src: "video"})
 			require.NoError(t, os.MkdirAll(dst, 0o755))
-			plan := &OrganizePlan{Match: newMatch("ABC-123", src), SourcePath: src, TargetDir: filepath.Dir(dst), TargetPath: dst, TargetFile: "ABC-123.mp4", WillMove: true, LinkMode: LinkModeHard, overwriteAuthorized: true}
-			_, err := newOrganizeStrategy(afero.NewOsFs(), stdCfg(""), nil, &MemLinker{}).Execute(plan)
+			_, err := newOrganizeStrategy(afero.NewOsFs(), stdCfg(""), nil, &MemLinker{}).Execute(mkOrgPlan("ABC-123", src, dst, LinkModeHard, false, true))
 			info, statErr := os.Stat(dst)
 			require.NoError(t, statErr)
 			assert.True(t, info.IsDir())
@@ -63,8 +60,7 @@ func TestAuthScope_AuthorizedRefusals(t *testing.T) {
 			seedOS(t, map[string]string{src: "mine", foreign: "foreign"})
 			require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
 			require.NoError(t, os.Symlink(foreign, dst))
-			plan := &OrganizePlan{Match: newMatch("ABC-123", src), SourcePath: src, TargetDir: filepath.Dir(dst), TargetPath: dst, TargetFile: "ABC-123.mp4", WillMove: true, LinkMode: LinkModeHard, overwriteAuthorized: true}
-			_, err := newOrganizeStrategy(afero.NewOsFs(), stdCfg(""), nil, &MemLinker{}).Execute(plan)
+			_, err := newOrganizeStrategy(afero.NewOsFs(), stdCfg(""), nil, &MemLinker{}).Execute(mkOrgPlan("ABC-123", src, dst, LinkModeHard, false, true))
 			return err, dst
 		}, "regular file"},
 		{"inner rollback on symlink", func(t *testing.T, dir string) (error, string) {
@@ -78,8 +74,7 @@ func TestAuthScope_AuthorizedRefusals(t *testing.T) {
 			assertFileContent(t, afero.NewOsFs(), filepath.Join(oldDir, "ABC-123.mp4"), "mine")
 			return err, link
 		}, "symlink"},
-	}
-	for _, tc := range cases {
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err, symlinkPath := tc.run(t, t.TempDir())
 			require.Error(t, err)
@@ -129,9 +124,7 @@ func TestAuthScope_PlanKindMatrix(t *testing.T) {
 			assert.Equal(t, tc.kinds, kinds)
 		})
 	}
-}
 
-func TestPlanCheckTargetConflict_DanglingViaStatFallback(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "src", "m.mp4"), filepath.Join(dir, "dest", "m", "m.mp4")
 	seedOS(t, map[string]string{src: "mine"})
@@ -142,7 +135,7 @@ func TestPlanCheckTargetConflict_DanglingViaStatFallback(t *testing.T) {
 	assert.Equal(t, ConflictSymlink, conflicts[0].Kind)
 }
 
-func TestMapNoReplaceRefusal(t *testing.T) {
+func TestMapNoReplaceRefusalAndSubtitleRefusals(t *testing.T) {
 	collision := mapNoReplaceRefusal(fmt.Errorf("wrapped: %w", fsutil.ErrPublishCollision), "/dst/x.mp4")
 	require.ErrorContains(t, collision, "refusing to overwrite")
 	assert.Contains(t, collision.Error(), "/dst/x.mp4")
@@ -156,9 +149,7 @@ func TestMapNoReplaceRefusal(t *testing.T) {
 	require.Error(t, done)
 	assert.True(t, strings.HasPrefix(done.Error(), "published to destination but source cleanup refused"))
 	assert.NotContains(t, done.Error(), "refusing to overwrite")
-}
 
-func TestHandleSubtitles_PublishRefusalMapsToSkip(t *testing.T) {
 	for name, ferr := range map[string]error{
 		"collision":   fmt.Errorf("publish: %w", fsutil.ErrPublishCollision),
 		"unsupported": fmt.Errorf("publish: %w", fsutil.ErrPublishNoReplaceUnsupported),
@@ -168,10 +159,7 @@ func TestHandleSubtitles_PublishRefusalMapsToSkip(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fs := afero.NewMemMapFs()
 			seedMem(t, fs, map[string]string{"/in/ABC-123.mp4": "v", "/in/ABC-123.srt": "srt"})
-			o := NewOrganizer(fs, &Config{MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, nil, nil)
-			plan := &OrganizePlan{Match: newMatch("ABC-123", "/in/ABC-123.mp4"), SourcePath: "/in/ABC-123.mp4", TargetDir: "/out", TargetFile: "ABC-123.mp4", TargetPath: "/out/ABC-123.mp4", WillMove: true}
-			res := &OrganizeResult{}
-			o.handleSubtitles(plan, res, subtitleInstall{op: func(afero.Fs, string, string) error { return ferr }})
+			res := runSubtitles(fs, &OrganizePlan{Match: newMatch("ABC-123", "/in/ABC-123.mp4"), SourcePath: "/in/ABC-123.mp4", TargetDir: "/out", TargetFile: "ABC-123.mp4", TargetPath: "/out/ABC-123.mp4", WillMove: true}, subtitleInstall{op: func(afero.Fs, string, string) error { return ferr }})
 			require.Len(t, res.Subtitles, 1)
 			sub := res.Subtitles[0]
 			switch name {
@@ -187,33 +175,35 @@ func TestHandleSubtitles_PublishRefusalMapsToSkip(t *testing.T) {
 	}
 }
 
+func runBarrier(n int, fn func(int)) {
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func(i int) { defer wg.Done(); <-start; fn(i) }(i)
+	}
+	close(start)
+	wg.Wait()
+}
+
 func TestConcurrentSameDestinationCollisions(t *testing.T) {
 	t.Run("organize 10 workers exactly one wins", func(t *testing.T) {
 		fs := afero.NewMemMapFs()
 		org := newOrg(fs, operationmode.OperationModeOrganize, nil)
 		const workers = 10
 		var okCount, failCount atomic.Int64
-		var wg sync.WaitGroup
-		start := make(chan struct{})
-		for i := 0; i < workers; i++ {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				<-start
-				src := fmt.Sprintf("/incoming/IPX-123-%02d.mp4", i)
-				if err := afero.WriteFile(fs, src, []byte(fmt.Sprintf("part-%d", i)), 0o644); err != nil {
-					t.Errorf("write: %v", err)
-					return
-				}
-				if _, err := org.Organize(context.Background(), newCmd("IPX-123", src, "/sorted", true)); err != nil {
-					failCount.Add(1)
-				} else {
-					okCount.Add(1)
-				}
-			}(i)
-		}
-		close(start)
-		wg.Wait()
+		runBarrier(workers, func(i int) {
+			src := fmt.Sprintf("/incoming/IPX-123-%02d.mp4", i)
+			if err := afero.WriteFile(fs, src, []byte(fmt.Sprintf("part-%d", i)), 0o644); err != nil {
+				t.Errorf("write: %v", err)
+				return
+			}
+			if _, err := org.Organize(context.Background(), newCmd("IPX-123", src, "/sorted", true)); err != nil {
+				failCount.Add(1)
+			} else {
+				okCount.Add(1)
+			}
+		})
 		assert.Equal(t, int64(1), okCount.Load())
 		assert.Equal(t, int64(workers-1), failCount.Load())
 		entries, err := afero.ReadDir(fs, "/sorted/IPX-123")
@@ -228,22 +218,12 @@ func TestConcurrentSameDestinationCollisions(t *testing.T) {
 		fs := afero.NewMemMapFs()
 		strategy := newInPlaceStrategy(fs, stdCfg(operationmode.OperationModeInPlace), nil, nil)
 		seedMem(t, fs, map[string]string{"/a/old/ABC-555.mp4": "a-content", "/b/old/ABC-555.mp4": "b-content"})
-		mk := func(old string) *OrganizePlan {
-			return &OrganizePlan{SourcePath: old + "/ABC-555.mp4", TargetDir: "/a/new", TargetFile: "ABC-555.mp4", TargetPath: "/a/new/ABC-555.mp4", WillMove: true, InPlace: true, OldDir: old, Match: newMatch("", old+"/ABC-555.mp4")}
-		}
-		var wg sync.WaitGroup
-		start, outs := make(chan struct{}), make([]applyOutcome, 2)
-		for i, old := range []string{"/a/old", "/b/old"} {
-			wg.Add(1)
-			go func(i int, old string) {
-				defer wg.Done()
-				<-start
-				r, err := strategy.Execute(mk(old))
-				outs[i] = applyOutcome{r, err}
-			}(i, old)
-		}
-		close(start)
-		wg.Wait()
+		outs, olds := make([]applyOutcome, 2), []string{"/a/old", "/b/old"}
+		runBarrier(2, func(i int) {
+			old := olds[i]
+			r, err := strategy.Execute(&OrganizePlan{SourcePath: old + "/ABC-555.mp4", TargetDir: "/a/new", TargetFile: "ABC-555.mp4", TargetPath: "/a/new/ABC-555.mp4", WillMove: true, InPlace: true, OldDir: old, Match: newMatch("", old+"/ABC-555.mp4")})
+			outs[i] = applyOutcome{r, err}
+		})
 		ok := func(o applyOutcome) bool { return o.err == nil && o.res != nil && o.res.Moved }
 		require.NotEqual(t, ok(outs[0]), ok(outs[1]))
 		data, err := afero.ReadFile(fs, "/a/new/ABC-555.mp4")
@@ -263,26 +243,15 @@ func TestConcurrentSameDestinationCollisions(t *testing.T) {
 		movie := testutil.NewMovieBuilder().WithID("IPX-535").Build()
 		const parts = 7
 		plans := make([]*OrganizePlan, parts)
-		for i := 1; i <= parts; i++ {
-			src := fmt.Sprintf("/incoming/IPX-535-x%d.mp4", i)
-			seedMem(t, fs, map[string]string{src: fmt.Sprintf("part-%d", i)})
+		for i := range parts {
+			src := fmt.Sprintf("/incoming/IPX-535-x%d.mp4", i+1)
+			seedMem(t, fs, map[string]string{src: fmt.Sprintf("part-%d", i+1)})
 			p, err := strategy.Plan(newMatch("IPX-535", src), movie, "/sorted", false)
 			require.NoError(t, err)
-			plans[i-1] = p
+			plans[i] = p
 		}
-		var wg sync.WaitGroup
-		start, outs := make(chan struct{}), make([]applyOutcome, parts)
-		for i := 0; i < parts; i++ {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				<-start
-				r, err := strategy.Execute(plans[i])
-				outs[i] = applyOutcome{r, err}
-			}(i)
-		}
-		close(start)
-		wg.Wait()
+		outs := make([]applyOutcome, parts)
+		runBarrier(parts, func(i int) { r, err := strategy.Execute(plans[i]); outs[i] = applyOutcome{r, err} })
 		moved := 0
 		for _, o := range outs {
 			if o.err == nil && o.res != nil && o.res.Moved {
@@ -313,8 +282,7 @@ func TestConcurrentSameDestinationCollisions(t *testing.T) {
 
 func assertBlocksUntil(t *testing.T, fn, release func(), msg string) {
 	t.Helper()
-	done := make(chan struct{})
-	go func() { fn(); close(done) }()
+	done := runAsync(fn)
 	select {
 	case <-done:
 		t.Fatal(msg)
@@ -371,10 +339,6 @@ func TestDestAndDirLocks(t *testing.T) {
 	}
 }
 
-func mkInPlacePlan(oldDir, targetDir string) *OrganizePlan {
-	return &OrganizePlan{SourcePath: oldDir + "/v.mp4", TargetDir: targetDir, TargetFile: "v.mp4", TargetPath: targetDir + "/v.mp4", WillMove: true, InPlace: true, OldDir: oldDir, Match: newMatch("", oldDir+"/v.mp4")}
-}
-
 func TestStatFallbackAndInPlaceConflicts(t *testing.T) {
 	t.Run("refuseExistingDestination dangling symlink fallback", func(t *testing.T) {
 		dir := t.TempDir()
@@ -405,10 +369,9 @@ func TestStatFallbackAndInPlaceConflicts(t *testing.T) {
 			t.Skip("symlink creation needs privileges on windows CI")
 		}
 		dir := t.TempDir()
-		realDir, oldDir := filepath.Join(dir, "real"), filepath.Join(dir, "old")
+		realDir, oldDir, symlinkDir, danglingDir := filepath.Join(dir, "real"), filepath.Join(dir, "old"), filepath.Join(dir, "link"), filepath.Join(dir, "dangling")
 		require.NoError(t, os.MkdirAll(realDir, 0o755))
 		seedOS(t, map[string]string{filepath.Join(oldDir, "v.mp4"): "v"})
-		symlinkDir, danglingDir := filepath.Join(dir, "link"), filepath.Join(dir, "dangling")
 		require.NoError(t, os.Symlink(realDir, symlinkDir))
 		require.NoError(t, os.Symlink(filepath.Join(dir, "gone"), danglingDir))
 		cfg := stdCfg(operationmode.OperationModeInPlace)
@@ -468,8 +431,7 @@ func TestStatFallbackAndInPlaceConflicts(t *testing.T) {
 		require.NoError(t, os.Link(src, dst))
 		for _, mode := range []LinkMode{LinkModeHard, LinkModeNone} {
 			ml := &MemLinker{}
-			plan := &OrganizePlan{SourcePath: src, TargetDir: dir, TargetFile: "alias.mp4", TargetPath: dst, WillMove: true, LinkMode: mode, Match: newMatch("", src)}
-			res, err := newOrganizeStrategy(afero.NewOsFs(), stdCfg(operationmode.OperationModeOrganize), nil, ml).Execute(plan)
+			res, err := newOrganizeStrategy(afero.NewOsFs(), stdCfg(operationmode.OperationModeOrganize), nil, ml).Execute(mkOrgPlan("", src, dst, mode, false, false))
 			require.NoError(t, err)
 			assert.True(t, res != nil && len(ml.Links) == 0)
 			assertFileContent(t, afero.NewOsFs(), src, "video")

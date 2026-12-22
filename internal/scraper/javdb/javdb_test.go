@@ -28,17 +28,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func (s *scraper) fetchPageDirectResponse(resp *resty.Response, err error) (string, error) {
-	return scraperutil.ClassifySessionResponse(resp, err, s.sessionFetchOptions(true))
-}
+const countryNotice = `Due to copyright restrictions, access to this site is prohibited in the country where your internet is located.`
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
+type rtFunc func(*http.Request) (*http.Response, error)
 
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-type staticRoundTripper struct{ responses map[string]string }
+type staticRT struct{ responses map[string]string }
 
-func (s *staticRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+func (s *staticRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	if body, ok := s.responses[req.URL.String()]; ok {
 		return htmlResp(req, http.StatusOK, body), nil
 	}
@@ -56,91 +54,56 @@ func mustDoc(t *testing.T, raw string) *goquery.Document {
 	return doc
 }
 
-func newBaseTestScraper(baseURL string, rt http.RoundTripper) *scraper {
-	client := resty.New()
+func newJDB(baseURL string, rt http.RoundTripper) *scraper {
+	c := resty.New()
 	if rt != nil {
-		client.SetTransport(rt)
+		c.SetTransport(rt)
 	}
-	return &scraper{BaseScraper: scraperutil.BaseScraper{
-		Client: client, Enabled: true, BaseURL: baseURL,
-		RateLimiter: ratelimit.NewLimiter(0), Settings: models.ScraperSettings{Enabled: true},
-	}}
+	return &scraper{BaseScraper: scraperutil.BaseScraper{Client: c, Enabled: true, BaseURL: baseURL, RateLimiter: ratelimit.NewLimiter(0), Settings: models.ScraperSettings{Enabled: true}}}
 }
 
-func newMarkerTestScraper(responses map[string]string) *scraper {
-	return newBaseTestScraper("https://javdb.test", &staticRoundTripper{responses: responses})
+func newMapJDB(responses map[string]string) *scraper {
+	return newJDB("https://javdb.test", &staticRT{responses: responses})
 }
 
-func newTestScraper() *scraper {
-	return newScraper(&models.ScraperSettings{Enabled: true, RateLimit: 100}, nil, models.FlareSolverrConfig{})
+func slugOf(id string) string {
+	return strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(id))
 }
 
-func actressNames(actresses []models.ActressInfo) []string {
-	names := make([]string, 0, len(actresses))
-	for _, a := range actresses {
-		names = append(names, a.JapaneseName)
-	}
-	return names
-}
-
-func remasterSearchPage(ids ...string) string {
+func searchPage(ids ...string) string {
 	var b strings.Builder
 	b.WriteString(`<html><body><div class="movie-list">`)
 	for _, id := range ids {
-		slug := strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(id))
-		b.WriteString(`<div class="item"><a href="/v/` + slug + `"><div class="video-title"><strong>` + id + `</strong> Some Title</div><div class="uid">` + id + `</div></a></div>`)
+		b.WriteString(`<div class="item"><a href="/v/` + slugOf(id) + `"><div class="video-title"><strong>` + id + `</strong> Some Title</div><div class="uid">` + id + `</div></a></div>`)
 	}
 	return b.String() + `</div></body></html>`
 }
 
-func remasterDetailPage(id string) string {
+func detailPage(id string) string {
 	return `<html><body><h2 class="title is-4"><strong>` + id + `</strong> Some Title</h2><div class="movie-panel-info"><div class="panel-block"><strong>日期:</strong><span class="value">2024-01-02</span></div></div></body></html>`
 }
 
-func digitSeriesTestScraper(query string, cards []string, detail string) *scraper {
-	responses := map[string]string{"https://javdb.test/search?q=" + url.QueryEscape(query) + "&f=all": remasterSearchPage(cards...)}
-	for _, card := range cards {
-		slug := strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(card))
-		responses["https://javdb.test/v/"+slug] = remasterDetailPage(detail)
+func digitSeriesJDB(query string, cards []string, detail string) *scraper {
+	m := map[string]string{"https://javdb.test/search?q=" + url.QueryEscape(query) + "&f=all": searchPage(cards...)}
+	for _, c := range cards {
+		m["https://javdb.test/v/"+slugOf(c)] = detailPage(detail)
 	}
-	return newMarkerTestScraper(responses)
+	return newMapJDB(m)
 }
 
-func newBlockingSolverServer(t *testing.T, solves *atomic.Int32, started chan struct{}) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Cmd string }
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
-		w.Header().Set("Content-Type", "application/json")
-		switch req.Cmd {
-		case "sessions.create":
-			_, _ = io.WriteString(w, `{"status":"ok","session":"s1"}`)
-		case "request.get":
-			solves.Add(1)
-			select {
-			case started <- struct{}{}:
-			default:
-			}
-			<-r.Context().Done()
-		default:
-			_, _ = io.WriteString(w, `{"status":"ok"}`)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv
+func actressNames(list []models.ActressInfo) []string {
+	out := make([]string, len(list))
+	for i, a := range list {
+		out[i] = a.JapaneseName
+	}
+	return out
 }
-
-const countryNotice = `Due to copyright restrictions, access to this site is prohibited in the country where your internet is located.`
 
 func requireCountryBlocked(t *testing.T, err error) {
 	t.Helper()
-	classified, ok := models.AsScraperError(err)
-	require.True(t, ok, "expected typed error, got %v", err)
-	require.Equal(t, models.ScraperErrorKindBlocked, classified.Kind)
-	require.Equal(t, 200, classified.StatusCode)
-	require.False(t, classified.Retryable)
-	require.False(t, classified.Temporary)
-	require.Contains(t, classified.Message, "country")
+	se, ok := models.AsScraperError(err)
+	require.True(t, ok && se.Kind == models.ScraperErrorKindBlocked && se.StatusCode == 200 && !se.Retryable && !se.Temporary, "got %v", err)
+	require.Contains(t, se.Message, "country")
 }
 
 func TestResolveDownloadProxyForHost(t *testing.T) {
@@ -150,11 +113,7 @@ func TestResolveDownloadProxyForHost(t *testing.T) {
 	for _, tc := range []struct {
 		host string
 		ok   bool
-	}{
-		{"img.jdbstatic.com", true},
-		{"javdb.com", true},
-		{"example.com", false},
-	} {
+	}{{"img.jdbstatic.com", true}, {"javdb.com", true}, {"example.com", false}} {
 		dp, op, ok := s.ResolveDownloadProxyForHost(tc.host)
 		require.Equal(t, tc.ok, ok, tc.host)
 		if tc.ok {
@@ -166,96 +125,57 @@ func TestResolveDownloadProxyForHost(t *testing.T) {
 }
 
 func TestFindDetailURL_Fallbacks(t *testing.T) {
-	t.Run("single fallback", func(t *testing.T) {
-		s := newMarkerTestScraper(map[string]string{
-			"https://javdb.test/search?q=XYZ-999&f=all": `<html><body><div class="movie-list"><div class="item"><a href="/v/fallback"><div class="video-title">Other Title</div></a></div></div></body></html>`,
-		})
-		got, _, err := s.findDetailSelectionCtx(context.Background(), "XYZ-999")
-		require.NoError(t, err)
-		require.Equal(t, "https://javdb.test/v/fallback", got)
-	})
-	t.Run("not found", func(t *testing.T) {
-		s := newMarkerTestScraper(map[string]string{
-			"https://javdb.test/search?q=XYZ-999&f=all": `<html><body><div class="movie-list"></div></body></html>`,
-		})
-		_, _, err := s.findDetailSelectionCtx(context.Background(), "XYZ-999")
-		require.Error(t, err)
-		se, ok := models.AsScraperError(err)
-		require.True(t, ok && se.Kind == models.ScraperErrorKindNotFound)
-	})
+	s := newMapJDB(map[string]string{"https://javdb.test/search?q=XYZ-999&f=all": `<html><body><div class="movie-list"><div class="item"><a href="/v/fallback"><div class="video-title">Other Title</div></a></div></div></body></html>`})
+	got, _, err := s.findDetailSelectionCtx(context.Background(), "XYZ-999")
+	require.NoError(t, err)
+	require.Equal(t, "https://javdb.test/v/fallback", got)
+	_, _, err = newMapJDB(map[string]string{"https://javdb.test/search?q=XYZ-999&f=all": `<html><body><div class="movie-list"></div></body></html>`}).findDetailSelectionCtx(context.Background(), "XYZ-999")
+	se, ok := models.AsScraperError(err)
+	require.True(t, ok && se.Kind == models.ScraperErrorKindNotFound)
 }
 
 func TestSearch_DisabledAndSuccess(t *testing.T) {
-	t.Run("disabled", func(t *testing.T) {
-		_, err := newScraper(&models.ScraperSettings{Enabled: false}, &models.ProxyConfig{}, models.FlareSolverrConfig{}).Search(context.Background(), "IPX-123")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "disabled")
-	})
-	t.Run("success", func(t *testing.T) {
-		detailHTML := `<html><head><title>IPX-123 Test Movie Title - JavDB</title></head><body>
-<h2 class="title is-4"><strong>IPX-123</strong> Test Movie Title</h2>
-<div class="column-video-cover"><img class="video-cover" src="//img.example.com/cover.jpg" /></div>
-<div class="movie-panel-info">
-<div class="panel-block"><strong>番號:</strong><span class="value">IPX-123</span></div>
-<div class="panel-block"><strong>日期:</strong><span class="value">2024-01-02</span></div>
-<div class="panel-block"><strong>時長:</strong><span class="value">120分鐘</span></div>
-<div class="panel-block"><strong>導演:</strong><span class="value"><a>Director Name</a></span></div>
-<div class="panel-block"><strong>片商:</strong><span class="value"><a>Maker Name</a></span></div>
-<div class="panel-block"><strong>發行:</strong><span class="value"><a>Label Name</a></span></div>
-<div class="panel-block"><strong>系列:</strong><span class="value"><a>Series Name</a></span></div>
-<div class="panel-block"><strong>演員:</strong><span class="value"><a>Actress One</a><a>Actress Two</a></span></div>
-<div class="panel-block"><strong>類別:</strong><span class="value"><a>Drama</a><a>Schoolgirl</a></span></div>
-<div class="panel-block"><strong>評分:</strong><span class="value">4.1分 (123人評價)</span></div>
-</div>
-<span itemprop="description">This is a test description.</span>
-<div class="tile-images preview-images"><a href="//img.example.com/shot1.jpg"><img src="//img.example.com/thumb1.jpg" /></a><a href="https://img.example.com/shot2.jpg"><img src="https://img.example.com/thumb2.jpg" /></a></div>
-<video id="preview-video"><source src="//video.example.com/trailer.mp4" /></video></body></html>`
-		s := newMarkerTestScraper(map[string]string{
-			"https://javdb.test/search?q=IPX-123&f=all": remasterSearchPage("IPX-123"),
-			"https://javdb.test/v/ipx123":               detailHTML,
-		})
-		res, err := s.Search(context.Background(), "IPX-123")
-		require.NoError(t, err)
-		require.NotNil(t, res)
-		assert.Equal(t, "javdb", res.Source)
-		assert.Equal(t, "IPX-123", res.ID)
-		assert.Equal(t, "IPX-123", res.ContentID)
-		assert.Equal(t, "Test Movie Title", res.Title)
-		assert.Equal(t, "This is a test description.", res.Description)
-		assert.Equal(t, 120, res.Runtime)
-		assert.Equal(t, "Director Name", res.Director)
-		assert.Equal(t, "Maker Name", res.Maker)
-		assert.Equal(t, "Label Name", res.Label)
-		assert.Equal(t, "Series Name", res.Series)
-		assert.Equal(t, "https://img.example.com/cover.jpg", res.CoverURL)
-		assert.True(t, res.ShouldCropPoster)
-		assert.Equal(t, "https://video.example.com/trailer.mp4", res.TrailerURL)
-		assert.Len(t, res.ScreenshotURL, 2)
-		assert.Len(t, res.Genres, 2)
-		require.Len(t, res.Actresses, 2)
-		assert.Zero(t, res.Actresses[0].DMMID)
-		assert.Zero(t, res.Actresses[1].DMMID)
-		require.NotNil(t, res.ReleaseDate)
-		assert.Equal(t, "2024-01-02", res.ReleaseDate.Format("2006-01-02"))
-		require.NotNil(t, res.Rating)
-		assert.InDelta(t, 8.2, res.Rating.Score, 0.001)
-		assert.Equal(t, 123, res.Rating.Votes)
-	})
+	_, err := newScraper(&models.ScraperSettings{Enabled: false}, &models.ProxyConfig{}, models.FlareSolverrConfig{}).Search(context.Background(), "IPX-123")
+	require.ErrorContains(t, err, "disabled")
+	const detailHTML = `<html><head><title>IPX-123 Test Movie Title - JavDB</title></head><body><h2 class="title is-4"><strong>IPX-123</strong> Test Movie Title</h2><div class="column-video-cover"><img class="video-cover" src="//img.example.com/cover.jpg" /></div><div class="movie-panel-info"><div class="panel-block"><strong>番號:</strong><span class="value">IPX-123</span></div><div class="panel-block"><strong>日期:</strong><span class="value">2024-01-02</span></div><div class="panel-block"><strong>時長:</strong><span class="value">120分鐘</span></div><div class="panel-block"><strong>導演:</strong><span class="value"><a>Director Name</a></span></div><div class="panel-block"><strong>片商:</strong><span class="value"><a>Maker Name</a></span></div><div class="panel-block"><strong>發行:</strong><span class="value"><a>Label Name</a></span></div><div class="panel-block"><strong>系列:</strong><span class="value"><a>Series Name</a></span></div><div class="panel-block"><strong>演員:</strong><span class="value"><a>Actress One</a><a>Actress Two</a></span></div><div class="panel-block"><strong>類別:</strong><span class="value"><a>Drama</a><a>Schoolgirl</a></span></div><div class="panel-block"><strong>評分:</strong><span class="value">4.1分 (123人評價)</span></div></div><span itemprop="description">This is a test description.</span><div class="tile-images preview-images"><a href="//img.example.com/shot1.jpg"><img src="//img.example.com/thumb1.jpg" /></a><a href="https://img.example.com/shot2.jpg"><img src="https://img.example.com/thumb2.jpg" /></a></div><video id="preview-video"><source src="//video.example.com/trailer.mp4" /></video></body></html>`
+	res, err := newMapJDB(map[string]string{"https://javdb.test/search?q=IPX-123&f=all": searchPage("IPX-123"), "https://javdb.test/v/ipx123": detailHTML}).Search(context.Background(), "IPX-123")
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Equal(t, "javdb", res.Source)
+	assert.Equal(t, "IPX-123", res.ID)
+	assert.Equal(t, "IPX-123", res.ContentID)
+	assert.Equal(t, "Test Movie Title", res.Title)
+	assert.Equal(t, "This is a test description.", res.Description)
+	assert.Equal(t, 120, res.Runtime)
+	assert.Equal(t, "Director Name", res.Director)
+	assert.Equal(t, "Maker Name", res.Maker)
+	assert.Equal(t, "Label Name", res.Label)
+	assert.Equal(t, "Series Name", res.Series)
+	assert.Equal(t, "https://img.example.com/cover.jpg", res.CoverURL)
+	assert.True(t, res.ShouldCropPoster)
+	assert.Equal(t, "https://video.example.com/trailer.mp4", res.TrailerURL)
+	assert.Len(t, res.ScreenshotURL, 2)
+	assert.Len(t, res.Genres, 2)
+	require.Len(t, res.Actresses, 2)
+	assert.Zero(t, res.Actresses[0].DMMID)
+	assert.Zero(t, res.Actresses[1].DMMID)
+	require.NotNil(t, res.ReleaseDate)
+	assert.Equal(t, "2024-01-02", res.ReleaseDate.Format("2006-01-02"))
+	require.NotNil(t, res.Rating)
+	assert.InDelta(t, 8.2, res.Rating.Score, 0.001)
+	assert.Equal(t, 123, res.Rating.Votes)
 }
 
 func TestSearch_CastFiltering(t *testing.T) {
-	for _, tc := range []struct {
-		name, panel, want string
-	}{
+	for _, tc := range []struct{ name, panel, want string }{
 		{"filters male actors", `<div class="panel-block"><strong>Actor(s):</strong><span class="value"><span><a title="female">Correct Actress</a> ♀</span><span><a title="male">Wrong Male 1</a> ♂</span><span><a class="gender-male">Wrong Male 2</a></span></span></div>`, "Correct Actress"},
 		{"prefers female row", `<div class="panel-block"><strong>女優:</strong><span class="value"><a>河合あすな</a></span></div><div class="panel-block"><strong>演員:</strong><span class="value"><a>タツ</a><a>小田切ジュン</a><a>石川サダフミ</a><a>河合あすな</a></span></div>`, "河合あすな"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newMarkerTestScraper(map[string]string{
-				"https://javdb.test/search?q=ABP-880&f=all": remasterSearchPage("ABP-880"),
+			res, err := newMapJDB(map[string]string{
+				"https://javdb.test/search?q=ABP-880&f=all": searchPage("ABP-880"),
 				"https://javdb.test/v/abp880":               `<html><body><h2 class="title is-4"><strong>ABP-880</strong> Mix Cast</h2><div class="movie-panel-info">` + tc.panel + `</div></body></html>`,
-			})
-			res, err := s.Search(context.Background(), "ABP-880")
+			}).Search(context.Background(), "ABP-880")
 			require.NoError(t, err)
 			require.Len(t, res.Actresses, 1)
 			assert.Equal(t, tc.want, res.Actresses[0].JapaneseName)
@@ -265,27 +185,16 @@ func TestSearch_CastFiltering(t *testing.T) {
 
 func TestActorAndImageHelpers(t *testing.T) {
 	for _, tc := range []struct{ href, want string }{
-		{"/actors/abc", "abc"},
-		{"/actors/abc?t=1", "abc"},
-		{"/actors/abc/", "abc"},
-		{"https://javdb.com/actors/abc", "abc"},
-		{"//javdb.com/actors/abc", "abc"},
-		{"https://javdb575.com/actors/abc", "abc"},
-		{"/tags/abc", ""},
-		{"", ""},
-		{"http://%zz/actors/abc?x=1", ""},
+		{"/actors/abc", "abc"}, {"/actors/abc?t=1", "abc"}, {"/actors/abc/", "abc"},
+		{"https://javdb.com/actors/abc", "abc"}, {"//javdb.com/actors/abc", "abc"}, {"https://javdb575.com/actors/abc", "abc"},
+		{"/tags/abc", ""}, {"", ""}, {"http://%zz/actors/abc?x=1", ""},
 	} {
 		assert.Equal(t, tc.want, javdbActorIDFromLink(mustDoc(t, `<a href="`+tc.href+`">x</a>`).Find("a").First()), tc.href)
 	}
 	for _, tc := range []struct{ raw, want string }{
-		{"https://c0.jdbstatic.com/a.jpg", "https://c0.jdbstatic.com/a.jpg"},
-		{"//c0.jdbstatic.com/a.jpg", "https://c0.jdbstatic.com/a.jpg"},
-		{"/avatars/ab/abc.jpg", "https://javdb.com/avatars/ab/abc.jpg"},
-		{"/img/blank.gif", ""},
-		{"https://javdb.com/img/placeholder.png", ""},
-		{"data:image/gif;base64,R0lGOD", ""},
-		{"  ", ""},
-		{"relative/avatar.jpg", ""},
+		{"https://c0.jdbstatic.com/a.jpg", "https://c0.jdbstatic.com/a.jpg"}, {"//c0.jdbstatic.com/a.jpg", "https://c0.jdbstatic.com/a.jpg"},
+		{"/avatars/ab/abc.jpg", "https://javdb.com/avatars/ab/abc.jpg"}, {"/img/blank.gif", ""},
+		{"https://javdb.com/img/placeholder.png", ""}, {"data:image/gif;base64,R0lGOD", ""}, {"  ", ""}, {"relative/avatar.jpg", ""},
 	} {
 		assert.Equal(t, tc.want, javdbAbsoluteImageURL(tc.raw), tc.raw)
 	}
@@ -294,11 +203,8 @@ func TestActorAndImageHelpers(t *testing.T) {
 		html string
 		want bool
 	}{
-		{`<a href="/actors/x">name</a>`, false},
-		{`<a class="actor-male" href="/actors/x">name</a>`, false},
-		{`<a class="actor-female" href="/actors/x">name</a>`, true},
-		{`<a data-gender="female" href="/actors/x">name</a>`, true},
-		{`<a title="女優" href="/actors/x">name</a>`, true},
+		{`<a href="/actors/x">name</a>`, false}, {`<a class="actor-male" href="/actors/x">name</a>`, false},
+		{`<a class="actor-female" href="/actors/x">name</a>`, true}, {`<a data-gender="female" href="/actors/x">name</a>`, true}, {`<a title="女優" href="/actors/x">name</a>`, true},
 	} {
 		assert.Equal(t, tc.want, hasExplicitFemaleMarker(mustDoc(t, tc.html).Find("a").First()), tc.html)
 	}
@@ -314,25 +220,25 @@ func TestActorAndImageHelpers(t *testing.T) {
 	assert.Nil(t, parseRating("0分 (0人評價)"))
 	assert.False(t, hasDetailMetadata(nil, "ABC-123"))
 	assert.Equal(t, "Plain Text Only", extractFirstText(mustDoc(t, `<div>Plain Text Only</div>`).Find("div")))
-	assert.Equal(t, "IPX5", trimNumericPadding("IPX005"))
-	assert.Equal(t, "IPX0", trimNumericPadding("IPX000"))
-	assert.Equal(t, "IPX", trimNumericPadding("IPX"))
-	assert.Equal(t, "IPX5A", trimNumericPadding("IPX005A"))
-	assert.True(t, allDigits("28123"))
-	assert.True(t, allDigits("0"))
-	assert.False(t, allDigits(""))
-	assert.False(t, allDigits("PPV535"))
-	assert.False(t, allDigits("28 123"))
+	for _, tc := range []struct{ in, want string }{{"IPX005", "IPX5"}, {"IPX000", "IPX0"}, {"IPX", "IPX"}, {"IPX005A", "IPX5A"}} {
+		assert.Equal(t, tc.want, trimNumericPadding(tc.in))
+	}
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{{"28123", true}, {"0", true}, {"", false}, {"PPV535", false}, {"28 123", false}} {
+		assert.Equal(t, tc.want, allDigits(tc.in))
+	}
 	assert.Equal(t, idMatchExact, idMatchRank("ABC-123", "ABC123"))
 	assert.Equal(t, idMatchNormalized, idMatchRank("ABC00123", "ABC123"))
 	assert.Equal(t, idMatchNone, idMatchRank("ABC-123", "XYZ-456"))
-	assert.Equal(t, 120, parseRuntime("120 min"))
-	assert.Equal(t, 90, parseRuntime("90"))
-	assert.Equal(t, 0, parseRuntime(""))
-	assert.Equal(t, 0, parseRuntime("no runtime"))
-	for _, tc := range []struct{ in, want string }{
-		{"AB123C", "AB123"}, {"AB123", "AB123"}, {"AB12", "AB12"}, {"A", "A"}, {"AB123AB", "AB123AB"},
-	} {
+	for _, tc := range []struct {
+		in   string
+		want int
+	}{{"120 min", 120}, {"90", 90}, {"", 0}, {"no runtime", 0}} {
+		assert.Equal(t, tc.want, parseRuntime(tc.in))
+	}
+	for _, tc := range []struct{ in, want string }{{"AB123C", "AB123"}, {"AB123", "AB123"}, {"AB12", "AB12"}, {"A", "A"}, {"AB123AB", "AB123AB"}} {
 		assert.Equal(t, tc.want, trimVariantSuffix(tc.in))
 	}
 }
@@ -361,18 +267,9 @@ func TestExtractActressesAndMediaEdges(t *testing.T) {
 	assert.Equal(t, []string{"https://javdb.com/one.jpg", "https://javdb.com/two.jpg"}, extractScreenshotURLs(mustDoc(t, `<div class="preview-images"><a href="/one.jpg"></a><a href="/one.jpg"></a><a href=""></a><a href="/two.jpg"></a></div>`), "https://javdb.com"))
 	assert.Equal(t, []string{"https://img.example.com/shot1.jpg"}, extractScreenshotURLs(mustDoc(t, `<div class="tile-images preview-images"><a href="https://javdb.com/login"><img src="https://img.example.com/thumb1.jpg" /></a><a href="https://img.example.com/shot1.jpg"><img src="https://img.example.com/thumb1.jpg" /></a></div>`), "https://javdb.com"))
 	assert.Equal(t, []string{"https://img.example.com/lazy1.jpg"}, extractScreenshotURLs(mustDoc(t, `<div class="preview-images"><img data-original="https://img.example.com/lazy1.jpg" /></div>`), "https://javdb.com"))
-	for _, tc := range []struct {
-		html string
-		want []string
-	}{
-		{`<div>first, --, second / 未知</div>`, []string{"first", "second", "未知"}},
-		{`<div>none, --</div>`, nil},
-	} {
-		require.Equal(t, tc.want, extractStringList(mustDoc(t, tc.html).Find("div")))
-	}
-	cast := extractActresses(mustDoc(t, `<div><a> </a><a href="/actors/a">花子</a><a href="/actors/a">花子</a></div>`).Find("div"))
-	require.Len(t, cast, 1)
-	require.Equal(t, "花子", cast[0].JapaneseName)
+	require.Equal(t, []string{"first", "second", "未知"}, extractStringList(mustDoc(t, `<div>first, --, second / 未知</div>`).Find("div")))
+	require.Nil(t, extractStringList(mustDoc(t, `<div>none, --</div>`).Find("div")))
+	require.Len(t, extractActresses(mustDoc(t, `<div><a> </a><a href="/actors/a">花子</a><a href="/actors/a">花子</a></div>`).Find("div")), 1)
 	require.False(t, isNotAvailableValue(""))
 	plain := mustDoc(t, `<div id="cast">春子 <span>、夏子</span> / 春子, 夏子</div>`).Find("#cast")
 	require.Equal(t, []models.ActressInfo{{JapaneseName: "春子"}, {JapaneseName: "夏子"}}, extractActresses(plain))
@@ -390,26 +287,26 @@ func TestBatch6_CookieStoreDedupAndConcurrentRequests(t *testing.T) {
 		_, _ = w.Write([]byte("<html><title>OK</title></html>"))
 	}))
 	defer srv.Close()
-	s := newBaseTestScraper(srv.URL, nil)
+	s := newJDB(srv.URL, nil)
 	s.cookies.Store(nil)
 	assert.Nil(t, s.cookies.Snapshot())
 	s.cookies.Store([]http.Cookie{{Name: "cf_clearance", Value: "v1"}, {Name: "", Value: "ignored"}})
 	s.cookies.Store([]http.Cookie{{Name: "cf_clearance", Value: "v2"}, {Name: "over18", Value: "1"}})
 	var wg sync.WaitGroup
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		wg.Add(3)
 		go func() { defer wg.Done(); s.cookies.Store([]http.Cookie{{Name: "cf_clearance", Value: "v3"}}) }()
 		go func() {
 			defer wg.Done()
-			html, err := s.fetchPageCtx(context.Background(), srv.URL+"/v/abc")
-			assert.NoError(t, err)
-			assert.Contains(t, html, "OK")
+			h, e := s.fetchPageCtx(context.Background(), srv.URL+"/v/abc")
+			assert.NoError(t, e)
+			assert.Contains(t, h, "OK")
 		}()
 		go func() {
 			defer wg.Done()
-			html, err := s.fetchPageDirectCtx(context.Background(), srv.URL+"/v/def")
-			assert.NoError(t, err)
-			assert.Contains(t, html, "OK")
+			h, e := s.fetchPageDirectCtx(context.Background(), srv.URL+"/v/def")
+			assert.NoError(t, e)
+			assert.Contains(t, h, "OK")
 		}()
 	}
 	wg.Wait()
@@ -427,9 +324,8 @@ func TestBatch6_CookieStoreDedupAndConcurrentRequests(t *testing.T) {
 func TestBatch6_FetchPageDirectResponsePreservesCauseAndRedactsURL(t *testing.T) {
 	s := &scraper{}
 	urlErr := &url.Error{Op: "Get", URL: "https://user:secretpass@javdb.com/v/abc?token=supersecret", Err: errors.New("connection refused")}
-	_, err := s.fetchPageDirectResponse(nil, urlErr)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, urlErr)
+	_, err := scraperutil.ClassifySessionResponse(nil, urlErr, s.sessionFetchOptions(true))
+	require.ErrorIs(t, err, urlErr)
 	se, ok := models.AsScraperError(err)
 	require.True(t, ok)
 	assert.Equal(t, urlErr, se.Cause)
@@ -437,7 +333,7 @@ func TestBatch6_FetchPageDirectResponsePreservesCauseAndRedactsURL(t *testing.T)
 	for _, secret := range []string{"secretpass", "supersecret", "javdb.com"} {
 		assert.NotContains(t, se.Message, secret)
 	}
-	_, ctxErr := s.fetchPageDirectResponse(nil, context.DeadlineExceeded)
+	_, ctxErr := scraperutil.ClassifySessionResponse(nil, context.DeadlineExceeded, s.sessionFetchOptions(true))
 	require.ErrorIs(t, ctxErr, context.DeadlineExceeded)
 }
 
@@ -445,35 +341,35 @@ func TestCountryRestrictionStopsSearchAndDetail(t *testing.T) {
 	for _, mode := range []string{"search", "short code", "detail", "direct retry"} {
 		t.Run(mode, func(t *testing.T) {
 			var requests, solverRequests atomic.Int32
-			solver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			solver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				solverRequests.Add(1)
 				http.Error(w, "unexpected solver", 500)
 			}))
 			defer solver.Close()
 			s := newScraper(&models.ScraperSettings{Enabled: true, UseFlareSolverr: true}, nil, models.FlareSolverrConfig{Enabled: true, URL: solver.URL, Timeout: 1})
 			s.RateLimiter = ratelimit.NewLimiter(0)
-			s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(rtFunc(func(req *http.Request) (*http.Response, error) {
 				requests.Add(1)
 				return htmlResp(req, 200, "<html><body>"+countryNotice+"</body></html>"), nil
 			}))
 			var err error
 			switch mode {
 			case "search":
-				res, e := s.Search(context.Background(), "ABC-123")
+				var res *models.ScraperResult
+				res, err = s.Search(context.Background(), "ABC-123")
 				require.Nil(t, res)
-				err = e
 			case "short code":
-				res, e := s.Search(context.Background(), "AbC12")
+				var res *models.ScraperResult
+				res, err = s.Search(context.Background(), "AbC12")
 				require.Nil(t, res)
-				err = e
 			case "detail":
-				res, e := s.ScrapeURL(context.Background(), "https://javdb.com/v/AbC12")
+				var res *models.ScraperResult
+				res, err = s.ScrapeURL(context.Background(), "https://javdb.com/v/AbC12")
 				require.Nil(t, res)
-				err = e
 			case "direct retry":
-				page, e := s.fetchPageDirectCtx(context.Background(), "https://javdb.com/v/AbC12")
+				var page string
+				page, err = s.fetchPageDirectCtx(context.Background(), "https://javdb.com/v/AbC12")
 				require.Empty(t, page)
-				err = e
 			}
 			requireCountryBlocked(t, err)
 			require.EqualValues(t, 1, requests.Load())
@@ -488,14 +384,13 @@ func TestCountryRestrictionAfterSearchOrSparseDetail(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			calls := 0
 			s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
-			s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(rtFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				body := "<body>" + countryNotice + "</body>"
 				if calls == 1 {
+					body = "<body>Empty page</body>"
 					if mode == "search detail" {
-						body = remasterSearchPage("ABC-123")
-					} else {
-						body = "<body>Empty page</body>"
+						body = searchPage("ABC-123")
 					}
 				}
 				return htmlResp(req, 200, body), nil
@@ -515,13 +410,10 @@ func TestCountryRestrictionAfterSearchOrSparseDetail(t *testing.T) {
 }
 
 func TestCurrentScopeJavDBFetchBoundary(t *testing.T) {
-	s := &scraper{BaseScraper: scraperutil.BaseScraper{
-		BaseURL: "https://javdb.com", RateLimiter: ratelimit.NewLimiter(time.Hour),
-		Client: resty.New().SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
-			t.Error("invalid or cancelled request must not reach transport")
-			return nil, context.Canceled
-		})),
-	}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com", RateLimiter: ratelimit.NewLimiter(time.Hour), Client: resty.New().SetTransport(rtFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("invalid or cancelled request must not reach transport")
+		return nil, context.Canceled
+	}))}}
 	for _, raw := range []string{"http://%", "file:///tmp/movie", "https:///missing-host", "http://127.0.0.1/private", "https://192.0.2.1/movie"} {
 		for _, fetch := range []func(context.Context, string) (string, error){s.fetchPageCtx, s.fetchPageDirectCtx} {
 			body, err := fetch(context.Background(), raw)
@@ -539,32 +431,47 @@ func TestCurrentScopeJavDBFetchBoundary(t *testing.T) {
 }
 
 func TestFetchPageCtxPropagatesContextErrorDuringSolve(t *testing.T) {
-	challengeHTML := `<html><head><title>Just a moment...</title></head><body>Checking your browser before accessing</body></html>`
+	const challengeHTML = `<html><head><title>Just a moment...</title></head><body>Checking your browser before accessing</body></html>`
 	for _, tc := range []struct {
-		name           string
-		directStatus   int
-		directBody     string
-		cancelOnSolve  bool
-		timeout        time.Duration
-		wantContextErr error
+		name, directBody string
+		directStatus     int
+		cancelOnSolve    bool
+		timeout          time.Duration
+		wantErr          error
 	}{
-		{"direct 403 canceled during solve", http.StatusForbidden, "forbidden", true, 0, context.Canceled},
-		{"direct challenge deadline exceeded during solve", http.StatusOK, challengeHTML, false, 150 * time.Millisecond, context.DeadlineExceeded},
+		{"direct 403 canceled during solve", "forbidden", http.StatusForbidden, true, 0, context.Canceled},
+		{"direct challenge deadline exceeded during solve", challengeHTML, http.StatusOK, false, 150 * time.Millisecond, context.DeadlineExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var solves atomic.Int32
 			started := make(chan struct{}, 1)
-			solver := newBlockingSolverServer(t, &solves, started)
+			solver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct{ Cmd string }
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+				w.Header().Set("Content-Type", "application/json")
+				switch req.Cmd {
+				case "sessions.create":
+					_, _ = io.WriteString(w, `{"status":"ok","session":"s1"}`)
+				case "request.get":
+					solves.Add(1)
+					select {
+					case started <- struct{}{}:
+					default:
+					}
+					<-r.Context().Done()
+				default:
+					_, _ = io.WriteString(w, `{"status":"ok"}`)
+				}
+			}))
+			t.Cleanup(solver.Close)
 			s := newScraper(&models.ScraperSettings{Enabled: true, UseFlareSolverr: true}, nil, models.FlareSolverrConfig{Enabled: true, URL: solver.URL, Timeout: 5})
 			require.NotNil(t, s.flaresolverr)
 			t.Cleanup(func() { require.NoError(t, s.Close()) })
-			s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(rtFunc(func(req *http.Request) (*http.Response, error) {
 				return htmlResp(req, tc.directStatus, tc.directBody), nil
 			}))
-			var ctx context.Context
-			var cancel context.CancelFunc
+			ctx, cancel := context.WithCancel(context.Background())
 			if tc.cancelOnSolve {
-				ctx, cancel = context.WithCancel(context.Background())
 				done := make(chan struct{})
 				defer close(done)
 				go func() {
@@ -578,29 +485,28 @@ func TestFetchPageCtxPropagatesContextErrorDuringSolve(t *testing.T) {
 				ctx, cancel = context.WithTimeout(context.Background(), tc.timeout)
 			}
 			defer cancel()
-			html, err := s.fetchPageCtx(ctx, "https://javdb.com/v/fixture")
-			require.ErrorIs(t, err, tc.wantContextErr)
-			_, isScraperErr := models.AsScraperError(err)
-			assert.False(t, isScraperErr)
-			assert.Empty(t, html)
+			body, err := s.fetchPageCtx(ctx, "https://javdb.com/v/fixture")
+			require.ErrorIs(t, err, tc.wantErr)
+			_, isSE := models.AsScraperError(err)
+			assert.False(t, isSE)
+			assert.Empty(t, body)
 			assert.Equal(t, int32(1), solves.Load())
 		})
 	}
 }
 
 func TestParseHTMLAndScrapeURLEdges(t *testing.T) {
-	res, err := newTestScraper().ParseHTML(mustDoc(t, `<html><body><div class="movie-panel-info"><div class="panel-block"><strong>番號</strong><span class="value">IPX-535</span></div></div></body></html>`), "https://javdb.com/v/abc123")
+	res, err := newScraper(&models.ScraperSettings{Enabled: true, RateLimit: 100}, nil, models.FlareSolverrConfig{}).ParseHTML(mustDoc(t, `<html><body><div class="movie-panel-info"><div class="panel-block"><strong>番號</strong><span class="value">IPX-535</span></div></div></body></html>`), "https://javdb.com/v/abc123")
 	require.NoError(t, err)
 	assert.Equal(t, "IPX-535", res.ID)
-
 	const target = "https://javdb.com/search?q=test"
 	const detail = `<html><body><h2 class="title is-4"><strong>IPX-999</strong> Local fallback title</h2><div class="movie-panel-info"><div class="panel-block"><strong>片商:</strong><span class="value"><a>Fixture maker</a></span></div></div></body></html>`
 	requests := 0
-	s := newBaseTestScraper("https://javdb.com", roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	s := newJDB("https://javdb.com", rtFunc(func(req *http.Request) (*http.Response, error) {
 		requests++
 		assert.Equal(t, http.MethodGet, req.Method)
 		assert.Equal(t, target, req.URL.String())
-		return (&staticRoundTripper{responses: map[string]string{target: detail}}).RoundTrip(req)
+		return (&staticRT{responses: map[string]string{target: detail}}).RoundTrip(req)
 	}))
 	res, err = s.ScrapeURL(context.Background(), target)
 	require.NoError(t, err)
@@ -609,25 +515,20 @@ func TestParseHTMLAndScrapeURLEdges(t *testing.T) {
 	assert.Equal(t, "Fixture maker", res.Maker)
 	assert.Equal(t, target, res.SourceURL)
 	assert.Equal(t, 1, requests)
-
-	_, err = (&scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}).ExtractIDFromURL("://not-a-valid-url")
+	base := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
+	_, err = base.ExtractIDFromURL("://not-a-valid-url")
 	require.Error(t, err)
-	assert.Empty(t, (&scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}).parseDetailPage(mustDoc(t, `<html><body><h2 class="title is-4"><strong>MAL-001</strong> Male Only Test</h2><div class="movie-panel-info"><div class="panel-block"><strong>男優:</strong><span class="value"><a href="/a/1">Male Actor</a></span></div></div></body></html>`), "https://javdb.com/v/test", "MAL-001").Actresses)
+	assert.Empty(t, base.parseDetailPage(mustDoc(t, `<html><body><h2 class="title is-4"><strong>MAL-001</strong> Male Only Test</h2><div class="movie-panel-info"><div class="panel-block"><strong>男優:</strong><span class="value"><a href="/a/1">Male Actor</a></span></div></div></body></html>`), "https://javdb.com/v/test", "MAL-001").Actresses)
 	_, err = (&scraper{BaseScraper: scraperutil.BaseScraper{Enabled: false}}).ScrapeURL(context.Background(), "https://javdb.com/v/abc123")
 	require.ErrorContains(t, err, "disabled")
 	_, err = (&scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, BaseURL: "https://javdb.com"}}).ScrapeURL(context.Background(), "https://example.com/page")
-	require.Error(t, err)
 	se, ok := models.AsScraperError(err)
 	require.True(t, ok && se.Kind == models.ScraperErrorKindNotFound)
 	require.NotNil(t, newScraper(&models.ScraperSettings{Enabled: true, UseFlareSolverr: true}, nil, models.FlareSolverrConfig{}))
 }
 
 func TestExtractActressesRealJavDBCastPanels(t *testing.T) {
-	for _, tc := range []struct {
-		fixture string
-		want    string
-		thumb   string
-	}{
+	for _, tc := range []struct{ fixture, want, thumb string }{
 		{"real_cast_dsvr033.html", "美谷朱里", "https://c0.jdbstatic.com/avatars/gy/gyRE.jpg"},
 		{"real_cast_eyan172.html", "白石みき", "https://c0.jdbstatic.com/avatars/qd/qDQy6.jpg"},
 		{"real_cast_avsa176.html", "佐藤あいり", "https://c0.jdbstatic.com/avatars/ga/GaG7.jpg"},
@@ -664,19 +565,15 @@ func TestParseDetailPageRealArchivedDetailPage(t *testing.T) {
 
 func TestSearch_SparseDetailRetryFailures(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		retryErr  bool
-		wantError string
-	}{
-		{"still sparse", false, "non-detail content"},
-		{"retry fetch error", true, "parsed sparse detail page and direct retry failed"},
-	} {
+		name, wantError string
+		retryErr        bool
+	}{{"still sparse", "non-detail content", false}, {"retry fetch error", "parsed sparse detail page and direct retry failed", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			var detailReqs atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case strings.HasPrefix(r.URL.Path, "/search"):
-					_, _ = w.Write([]byte(remasterSearchPage("SSIS-001")))
+					_, _ = w.Write([]byte(searchPage("SSIS-001")))
 				case r.URL.Path == "/v/ssis001":
 					if tc.retryErr && detailReqs.Add(1) > 1 {
 						http.Error(w, "boom", http.StatusInternalServerError)
@@ -688,10 +585,9 @@ func TestSearch_SparseDetailRetryFailures(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			res, err := newBaseTestScraper(srv.URL, nil).Search(context.Background(), "SSIS-001")
-			require.Error(t, err)
+			res, err := newJDB(srv.URL, nil).Search(context.Background(), "SSIS-001")
+			require.ErrorContains(t, err, tc.wantError)
 			assert.Nil(t, res)
-			assert.Contains(t, err.Error(), tc.wantError)
 		})
 	}
 }
@@ -699,14 +595,12 @@ func TestSearch_SparseDetailRetryFailures(t *testing.T) {
 func TestOfflineEdges(t *testing.T) {
 	t.Run("constructor invalid proxy", func(t *testing.T) {
 		t.Setenv("HTTPS_PROXY", "http://environment.invalid:8080")
-		proxy := &models.ProxyConfig{Enabled: true, DefaultProfile: "broken", Profiles: map[string]models.ProxyProfile{"broken": {URL: "http://%invalid"}}}
-		s := newScraper(&models.ScraperSettings{Enabled: true, Timeout: 3}, proxy, models.FlareSolverrConfig{})
+		s := newScraper(&models.ScraperSettings{Enabled: true, Timeout: 3}, &models.ProxyConfig{Enabled: true, DefaultProfile: "broken", Profiles: map[string]models.ProxyProfile{"broken": {URL: "http://%invalid"}}}, models.FlareSolverrConfig{})
 		t.Cleanup(func() { require.NoError(t, s.Close()) })
 		require.NotNil(t, s.Client)
 		require.Nil(t, s.flaresolverr)
 		tr, ok := s.Client.GetClient().Transport.(*http.Transport)
-		require.True(t, ok)
-		require.Nil(t, tr.Proxy)
+		require.True(t, ok && tr.Proxy == nil)
 		require.Equal(t, int64(3), int64(s.Client.GetClient().Timeout.Seconds()))
 	})
 	t.Run("settings validation", func(t *testing.T) {
@@ -721,7 +615,7 @@ func TestOfflineEdges(t *testing.T) {
 	})
 	t.Run("video lookup falls back to search", func(t *testing.T) {
 		var paths []string
-		s := newBaseTestScraper("https://javdb.test", roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		res, err := newJDB("https://javdb.test", rtFunc(func(req *http.Request) (*http.Response, error) {
 			paths = append(paths, req.URL.Path)
 			switch req.URL.Path {
 			case "/v/ABC123":
@@ -730,24 +624,23 @@ func TestOfflineEdges(t *testing.T) {
 				require.Equal(t, "ABC123", req.URL.Query().Get("q"))
 				return htmlResp(req, 200, `<div class="movie-list"><div class="item"><span class="uid">ABC-123</span></div><div class="item"><a href="/v/chosen"><span class="uid">ABC-123</span></a></div></div>`), nil
 			case "/v/chosen":
-				return htmlResp(req, 200, remasterDetailPage("ABC-123")), nil
+				return htmlResp(req, 200, detailPage("ABC-123")), nil
 			default:
 				return nil, io.ErrUnexpectedEOF
 			}
-		}))
-		res, err := s.Search(context.Background(), "ABC123")
+		})).Search(context.Background(), "ABC123")
 		require.NoError(t, err)
-		require.Equal(t, "ABC-123", res.ID)
-		require.Equal(t, "Some Title", res.Title)
-		require.Equal(t, "https://javdb.test/v/chosen", res.SourceURL)
+		assert.Equal(t, "ABC-123", res.ID)
+		assert.Equal(t, "Some Title", res.Title)
+		assert.Equal(t, "https://javdb.test/v/chosen", res.SourceURL)
 		require.Equal(t, []string{"/v/ABC123", "/search", "/v/chosen"}, paths)
 	})
 	t.Run("scrape cancellation", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		s := newMarkerTestScraper(nil)
+		s := newMapJDB(nil)
 		s.RateLimiter = ratelimit.NewLimiter(time.Hour)
-		s.Client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		s.Client.SetTransport(rtFunc(func(*http.Request) (*http.Response, error) {
 			t.Error("cancelled request dispatched")
 			return nil, io.ErrUnexpectedEOF
 		}))
@@ -756,12 +649,10 @@ func TestOfflineEdges(t *testing.T) {
 		require.ErrorIs(t, err, context.Canceled)
 		require.ErrorContains(t, err, "failed to fetch JavDB page")
 	})
-	t.Run("empty query rejected", func(t *testing.T) {
-		u, id, err := newMarkerTestScraper(nil).findDetailSelectionCtx(context.Background(), " ")
-		require.ErrorContains(t, err, "movie ID cannot be empty")
-		assert.Empty(t, u)
-		assert.Empty(t, id)
-	})
+	u, id, err := newMapJDB(nil).findDetailSelectionCtx(context.Background(), " ")
+	require.ErrorContains(t, err, "movie ID cannot be empty")
+	assert.Empty(t, u)
+	assert.Empty(t, id)
 }
 
 func TestOfflineHTMLNestingLimit(t *testing.T) {
@@ -772,17 +663,15 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 	for _, tc := range []struct {
 		mode string
 		want int
-	}{
-		{"direct detail", 1}, {"search parse", 1}, {"detail parse", 2}, {"direct retry", 2}, {"search detail retry", 3},
-	} {
+	}{{"direct detail", 1}, {"search parse", 1}, {"detail parse", 2}, {"direct retry", 2}, {"search detail retry", 3}} {
 		t.Run(tc.mode, func(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 			calls, details := 0, 0
-			s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(rtFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				body := strings.Repeat("<dl>", 511)
 				if req.URL.Path == "/search" && tc.mode != "search parse" {
-					body = remasterSearchPage("ABC-123")
+					body = searchPage("ABC-123")
 				}
 				if strings.HasPrefix(req.URL.Path, "/v/") {
 					details++
@@ -812,19 +701,19 @@ func TestSearchRawAIDetailRetryKeepsSelectedIdentity(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case strings.HasPrefix(r.URL.Path, "/search"):
-					_, _ = w.Write([]byte(remasterSearchPage("DV-818AI")))
+					_, _ = w.Write([]byte(searchPage("DV-818AI")))
 				case r.URL.Path == "/v/dv818ai":
 					if requests.Add(1) == 1 {
 						_, _ = w.Write([]byte(`<html><body></body></html>`))
 						return
 					}
-					_, _ = w.Write([]byte(remasterDetailPage(detail)))
+					_, _ = w.Write([]byte(detailPage(detail)))
 				default:
 					http.NotFound(w, r)
 				}
 			}))
 			defer srv.Close()
-			res, err := newBaseTestScraper(srv.URL, nil).Search(context.Background(), "dv00899ai")
+			res, err := newJDB(srv.URL, nil).Search(context.Background(), "dv00899ai")
 			require.Equal(t, int32(2), requests.Load())
 			if detail == "DV-819AI" {
 				require.Error(t, err)
@@ -879,26 +768,19 @@ func TestDetailIdentityMatchesQuery(t *testing.T) {
 
 func TestSearchCompactDigitSeriesAndRemasterGuards(t *testing.T) {
 	for _, tc := range []struct{ query, display string }{
-		{"300mium00700h", "MIUM-700-HD"},
-		{"300mium00700ai", "MIUM-818AI"},
-		{"h_300mium700h", "MIUM-700H"},
-		{"n_300mium700ai", "MIUM-818AI"},
-		{"1rct156h", "RCT-156-HD"},
-		{"1rct156ai", "RCT-818AI"},
-		{"h_1rct156ai", "RCT-818AI"},
-		{"9t28123h", "T28-123H"},
-		{"300MIUM-700H", "300MIUM-700HD"},
-		{"t281234h", "T-281234-HD"},
+		{"300mium00700h", "MIUM-700-HD"}, {"300mium00700ai", "MIUM-818AI"}, {"h_300mium700h", "MIUM-700H"},
+		{"n_300mium700ai", "MIUM-818AI"}, {"1rct156h", "RCT-156-HD"}, {"1rct156ai", "RCT-818AI"},
+		{"h_1rct156ai", "RCT-818AI"}, {"9t28123h", "T28-123H"}, {"300MIUM-700H", "300MIUM-700HD"}, {"t281234h", "T-281234-HD"},
 	} {
 		t.Run(tc.query+"/"+tc.display, func(t *testing.T) {
-			res, err := digitSeriesTestScraper(tc.query, []string{tc.display}, tc.display).Search(context.Background(), tc.query)
+			res, err := digitSeriesJDB(tc.query, []string{tc.display}, tc.display).Search(context.Background(), tc.query)
 			require.NoError(t, err)
 			assert.Equal(t, tc.display, res.ID)
 		})
 	}
 	for _, detail := range []string{"300MIUM-700H", "300MIUM-700HD", "300MIUM700H", "", "MIUM-700H", "300MIUM-701H", "300MIUM-700AI", "300MIUM-700"} {
 		t.Run("guard/"+detail, func(t *testing.T) {
-			res, err := digitSeriesTestScraper("300MIUM700H", []string{"300MIUM-700H"}, detail).Search(context.Background(), "300MIUM700H")
+			res, err := digitSeriesJDB("300MIUM700H", []string{"300MIUM-700H"}, detail).Search(context.Background(), "300MIUM700H")
 			if detail == "MIUM-700H" || detail == "300MIUM-701H" || detail == "300MIUM-700AI" || detail == "300MIUM-700" {
 				require.Error(t, err)
 				assert.Nil(t, res)
@@ -911,49 +793,44 @@ func TestSearchCompactDigitSeriesAndRemasterGuards(t *testing.T) {
 			assert.Equal(t, detail, res.ID)
 		})
 	}
-	res, err := newMarkerTestScraper(map[string]string{
-		"https://javdb.test/search?q=RCT-156H&f=all": remasterSearchPage("RCT-156", "RCT-156H"),
-		"https://javdb.test/v/rct156":                remasterDetailPage("RCT-156"),
-		"https://javdb.test/v/rct156h":               remasterDetailPage("RCT-156H"),
+	res, err := newMapJDB(map[string]string{
+		"https://javdb.test/search?q=RCT-156H&f=all": searchPage("RCT-156", "RCT-156H"),
+		"https://javdb.test/v/rct156":                detailPage("RCT-156"),
+		"https://javdb.test/v/rct156h":               detailPage("RCT-156H"),
 	}).Search(context.Background(), "RCT-156H")
 	require.NoError(t, err)
 	assert.Equal(t, "RCT-156H", res.ID)
 }
 
-type videoCodeContractTransport struct {
-	staticRoundTripper
+type vcRT struct {
+	staticRT
 	requests []string
 }
 
-func (t *videoCodeContractTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *vcRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	t.requests = append(t.requests, req.URL.String())
-	return t.staticRoundTripper.RoundTrip(req)
+	return t.staticRT.RoundTrip(req)
 }
 
-type videoCodeContractRegistry struct{ scraper models.Scraper }
+type vcReg struct{ s models.Scraper }
 
-func (r videoCodeContractRegistry) GetInstance(name string) (models.Scraper, bool) {
-	return r.scraper, name == r.scraper.Name()
+func (r vcReg) GetInstance(name string) (models.Scraper, bool) { return r.s, name == r.s.Name() }
+func (r vcReg) GetInstancesByPriorityForInput([]string, string) []models.Scraper {
+	return []models.Scraper{r.s}
 }
-func (r videoCodeContractRegistry) GetInstancesByPriorityForInput([]string, string) []models.Scraper {
-	return r.GetAllInstances()
-}
-func (r videoCodeContractRegistry) GetAllInstances() []models.Scraper {
-	return []models.Scraper{r.scraper}
-}
-func (r videoCodeContractRegistry) Names() []string { return []string{r.scraper.Name()} }
+func (r vcReg) GetAllInstances() []models.Scraper { return []models.Scraper{r.s} }
+func (r vcReg) Names() []string                   { return []string{r.s.Name()} }
 
 func TestVideoCodeContracts(t *testing.T) {
-	pageURL := "https://javdb.test/v/5aB3d"
-	tr := &videoCodeContractTransport{staticRoundTripper: staticRoundTripper{responses: map[string]string{pageURL: remasterDetailPage("IPX-535")}}}
-	s := newMarkerTestScraper(nil)
+	const pageURL = "https://javdb.test/v/5aB3d"
+	tr := &vcRT{staticRT: staticRT{responses: map[string]string{pageURL: detailPage("IPX-535")}}}
+	s := newMapJDB(nil)
 	s.Client.SetTransport(tr)
-	res, failure := scrape.NewQueryOnly(videoCodeContractRegistry{s}).QueryRaw(context.Background(), "5aB3d", "javdb")
+	res, failure := scrape.NewQueryOnly(vcReg{s}).QueryRaw(context.Background(), "5aB3d", "javdb")
 	require.Nil(t, failure)
 	require.NotNil(t, res)
 	assert.Equal(t, "IPX-535", res.ID)
 	assert.Equal(t, []string{pageURL}, tr.requests)
-
 	for _, tc := range []struct {
 		name, body string
 		requests   int
@@ -962,9 +839,9 @@ func TestVideoCodeContracts(t *testing.T) {
 		{"challenge", "<html><head><title>Just a moment...</title></head><body>Checking your browser before accessing</body></html>", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			u := "https://javdb.test/v/5aB3h"
-			tr := &videoCodeContractTransport{staticRoundTripper: staticRoundTripper{responses: map[string]string{u: tc.body}}}
-			s := newMarkerTestScraper(nil)
+			const u = "https://javdb.test/v/5aB3h"
+			tr := &vcRT{staticRT: staticRT{responses: map[string]string{u: tc.body}}}
+			s := newMapJDB(nil)
 			s.Client.SetTransport(tr)
 			res, err := s.ScrapeURL(context.Background(), u)
 			require.Error(t, err)

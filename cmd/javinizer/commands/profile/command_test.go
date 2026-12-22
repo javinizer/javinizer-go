@@ -70,16 +70,20 @@ func openTestProfileDB(t *testing.T, dsn string) *database.DB {
 	return db
 }
 
+func assertProfileOut(t *testing.T, configPath, stdin string, args []string, wants ...string) string {
+	t.Helper()
+	out, err := execProfileCmd(t, configPath, stdin, args...)
+	require.NoError(t, err, "args=%v out=%s", args, out)
+	for _, w := range wants {
+		assert.Contains(t, out, w)
+	}
+	return out
+}
+
 func TestProfileCommand_CreateListShowExportImportDelete(t *testing.T) {
 	configPath, cfg := setupProfileCmdEnv(t)
-	out, err := execProfileCmd(t, configPath, "", "list")
-	require.NoError(t, err)
-	assert.Contains(t, out, "No profiles configured.")
-
-	out, err = execProfileCmd(t, configPath, "", "create", "VR 4K", "--description", "High bitrate VR", "--source-dir", "/in/vr", "--dest-dir", "/out/vr")
-	require.NoError(t, err)
-	assert.Contains(t, out, `Created profile "VR 4K"`)
-	assert.Contains(t, out, "slug: vr-4k")
+	assertProfileOut(t, configPath, "", []string{"list"}, "No profiles configured.")
+	assertProfileOut(t, configPath, "", []string{"create", "VR 4K", "--description", "High bitrate VR", "--source-dir", "/in/vr", "--dest-dir", "/out/vr"}, `Created profile "VR 4K"`, "slug: vr-4k")
 
 	for _, tc := range []struct {
 		args []string
@@ -88,71 +92,39 @@ func TestProfileCommand_CreateListShowExportImportDelete(t *testing.T) {
 		{[]string{"create", "VR 4K Duplicate", "--slug", "vr-4k"}, "already exists"}, {[]string{"create", "default"}, ""},
 		{[]string{"create", "Default Profile", "--slug", "default"}, "reserved"}, {[]string{"create", "Bad Clone", "--clone-from", "missing-src"}, "source profile lookup failed"},
 	} {
-		_, err = execProfileCmd(t, configPath, "", tc.args...)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), tc.want)
+		_, err := execProfileCmd(t, configPath, "", tc.args...)
+		require.ErrorContains(t, err, tc.want)
 	}
 
-	out, err = execProfileCmd(t, configPath, "", "create", "VR Cloned", "--clone-from", "vr-4k", "--dest-dir", "/out/vr2")
-	require.NoError(t, err)
-	assert.Contains(t, out, "slug: vr-cloned")
-	out, err = execProfileCmd(t, configPath, "", "list")
-	require.NoError(t, err)
-	for _, s := range []string{"SLUG", "vr-4k", "vr-cloned", "/in/vr", "/out/vr2", "Total: 2 profile(s)"} {
-		assert.Contains(t, out, s)
-	}
-	out, err = execProfileCmd(t, configPath, "", "show", "vr-4k")
-	require.NoError(t, err)
-	for _, s := range []string{"Slug:", "vr-4k", "High bitrate VR"} {
-		assert.Contains(t, out, s)
-	}
-	out, err = execProfileCmd(t, configPath, "", "show", "VR 4K", "--effective")
-	require.NoError(t, err)
-	assert.NotContains(t, out, "super-secret-openai-key")
-	assert.NotContains(t, out, "secretpass")
+	assertProfileOut(t, configPath, "", []string{"create", "VR Cloned", "--clone-from", "vr-4k", "--dest-dir", "/out/vr2"}, "slug: vr-cloned")
+	assertProfileOut(t, configPath, "", []string{"list"}, "SLUG", "vr-4k", "vr-cloned", "/in/vr", "/out/vr2", "Total: 2 profile(s)")
+	assertProfileOut(t, configPath, "", []string{"show", "vr-4k"}, "Slug:", "vr-4k", "High bitrate VR")
+	out := assertProfileOut(t, configPath, "", []string{"show", "VR 4K", "--effective"})
+	assert.True(t, !strings.Contains(out, "super-secret-openai-key") && !strings.Contains(out, "secretpass"))
 	var parsedCfg config.Config
 	require.NoError(t, yaml.Unmarshal([]byte(out), &parsedCfg))
 	assert.Equal(t, cfg.Scrapers.Priority, parsedCfg.Scrapers.Priority)
 
 	exportPath := filepath.Join(t.TempDir(), "vr-4k.yaml")
-	out, err = execProfileCmd(t, configPath, "", "export", "vr-4k", "--output", exportPath)
-	require.NoError(t, err)
-	assert.Contains(t, out, exportPath)
+	assertProfileOut(t, configPath, "", []string{"export", "vr-4k", "--output", exportPath}, exportPath)
 	exportedBytes, err := os.ReadFile(exportPath)
-	require.NoError(t, err)
-	assert.Contains(t, string(exportedBytes), "slug: vr-4k")
+	require.True(t, err == nil && strings.Contains(string(exportedBytes), "slug: vr-4k"))
 	stdoutYAML, err := execProfileCmd(t, configPath, "", "export", "vr-4k")
-	require.NoError(t, err)
-	assert.Equal(t, string(exportedBytes), stdoutYAML)
+	require.True(t, err == nil && string(exportedBytes) == stdoutYAML)
 	_, err = execProfileCmd(t, configPath, "", "import", exportPath)
 	require.ErrorContains(t, err, "already exists")
 
 	importFile := filepath.Join(t.TempDir(), "anime.yaml")
 	require.NoError(t, os.WriteFile(importFile, []byte("slug: imported-anime\nname: Imported Anime\ndescription: Anime workflow\nsource_dir: /in/anime\ndestination_dir: /out/anime\nselected_scrapers:\n  - r18dev\noverrides:\n  output:\n    folder_format: \"<ID> [ANIME]\"\n"), 0o644))
-	out, err = execProfileCmd(t, configPath, "", "import", importFile)
-	require.NoError(t, err)
-	assert.Contains(t, out, `Imported profile "Imported Anime"`)
-	assert.Contains(t, out, "slug: imported-anime")
-	out, err = execProfileCmd(t, configPath, "", "show", "imported-anime")
-	require.NoError(t, err)
-	assert.Contains(t, out, "Overridden Sections:  output")
-	assert.Contains(t, out, "folder_format: <ID> [ANIME]")
-	out, err = execProfileCmd(t, configPath, "", "show", "imported-anime", "--effective")
-	require.NoError(t, err)
+	assertProfileOut(t, configPath, "", []string{"import", importFile}, `Imported profile "Imported Anime"`, "slug: imported-anime")
+	assertProfileOut(t, configPath, "", []string{"show", "imported-anime"}, "Overridden Sections:  output", "folder_format: <ID> [ANIME]")
+	out = assertProfileOut(t, configPath, "", []string{"show", "imported-anime", "--effective"})
 	var effectiveAnime config.Config
 	require.NoError(t, yaml.Unmarshal([]byte(out), &effectiveAnime))
 	assert.Equal(t, "<ID> [ANIME]", effectiveAnime.Output.Template.FolderFormat)
-	out, err = execProfileCmd(t, configPath, "", "list")
-	require.NoError(t, err)
-	assert.Contains(t, out, "imported-anime")
-	assert.Contains(t, out, "output")
-
-	out, err = execProfileCmd(t, configPath, "name: Stdin Profile\noverrides:\n  metadata:\n    nfo:\n      enabled: false\n", "import", "-")
-	require.NoError(t, err)
-	assert.Contains(t, out, "slug: stdin-profile")
-	out, err = execProfileCmd(t, configPath, "", "delete", "stdin-profile")
-	require.NoError(t, err)
-	assert.Contains(t, out, `Deleted profile "Stdin Profile"`)
+	assertProfileOut(t, configPath, "", []string{"list"}, "imported-anime", "output")
+	assertProfileOut(t, configPath, "name: Stdin Profile\noverrides:\n  metadata:\n    nfo:\n      enabled: false\n", []string{"import", "-"}, "slug: stdin-profile")
+	assertProfileOut(t, configPath, "", []string{"delete", "stdin-profile"}, `Deleted profile "Stdin Profile"`)
 	for _, args := range [][]string{{"show", "stdin-profile"}, {"delete", "stdin-profile"}} {
 		_, err = execProfileCmd(t, configPath, "", args...)
 		require.ErrorContains(t, err, "profile not found")
@@ -172,24 +144,18 @@ func TestProfileCommand_ValidationAndErrorPaths(t *testing.T) {
 		{"", "profile not found", []string{"export", "nonexistent"}},
 	} {
 		_, err := execProfileCmd(t, configPath, tc.stdin, tc.args...)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), tc.want)
+		require.ErrorContains(t, err, tc.want)
 	}
-	_, err := execProfileCmd(t, configPath, "", "create", "Export Target", "--slug", "export-target")
-	require.NoError(t, err)
-	_, err = execProfileCmd(t, configPath, "", "export", "export-target", "--output", filepath.Join(t.TempDir(), "nonexistent-dir", "out.yaml"))
+	assertProfileOut(t, configPath, "", []string{"create", "Export Target", "--slug", "export-target"})
+	_, err := execProfileCmd(t, configPath, "", "export", "export-target", "--output", filepath.Join(t.TempDir(), "nonexistent-dir", "out.yaml"))
 	require.Error(t, err)
 	db := openTestProfileDB(t, cfg.Database.DSN)
 	prof, err := database.NewProfileRepository(db).FindBySlug(context.Background(), "export-target")
 	require.NoError(t, err)
 	decoded, err := profile.DecodeModel(prof)
-	require.NoError(t, err)
-	assert.Equal(t, "Export Target", decoded.Name)
-
+	require.True(t, err == nil && decoded.Name == "Export Target")
 	t.Setenv("JAVINIZER_CONFIG", configPath)
-	out, err := execProfileCmd(t, "configs/config.yaml", "", "list")
-	require.NoError(t, err)
-	assert.Contains(t, out, "export-target")
+	assertProfileOut(t, "configs/config.yaml", "", []string{"list"}, "export-target")
 
 	encodedPlanProf, err := profile.EncodeModel(&profile.Profile{
 		ID: "plan-prof-id", Slug: "plan-prof", Name: "Plan Prof", Version: 1,
@@ -197,13 +163,8 @@ func TestProfileCommand_ValidationAndErrorPaths(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, database.NewProfileRepository(db).Create(context.Background(), encodedPlanProf))
-	showOut, err := execProfileCmd(t, configPath, "", "show", "plan-prof")
-	require.NoError(t, err)
-	assert.Contains(t, showOut, "Selected Scrapers:    libredmm")
-	assert.Contains(t, showOut, "default_apply_plan:")
-	_, err = execProfileCmd(t, configPath, "", "create", "Plan Clone", "--clone-from", "plan-prof")
-	require.NoError(t, err)
-
+	assertProfileOut(t, configPath, "", []string{"show", "plan-prof"}, "Selected Scrapers:    libredmm", "default_apply_plan:")
+	assertProfileOut(t, configPath, "", []string{"create", "Plan Clone", "--clone-from", "plan-prof"})
 	require.NoError(t, db.DB.Exec("INSERT INTO profiles (id, slug, name, version, overrides) VALUES (?, ?, ?, ?, ?)", "corrupt-id", "corrupt-slug", "Corrupt", 1, "{bad-json").Error)
 	_, err = execProfileCmd(t, configPath, "", "list")
 	require.ErrorContains(t, err, "failed to decode profile")
@@ -240,7 +201,6 @@ func TestProfileCommand_DBAndOutputErrors(t *testing.T) {
 		_, err := execProfileCmd(t, badDBCfgPath, "", "list")
 		require.ErrorContains(t, err, "failed to create database directory")
 	})
-
 	configPath, cfg := setupProfileCmdEnv(t)
 	db := openTestProfileDB(t, cfg.Database.DSN)
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
@@ -251,11 +211,9 @@ func TestProfileCommand_DBAndOutputErrors(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, database.NewProfileRepository(db).Create(context.Background(), badApplyProf))
-	_, err = execProfileCmd(t, configPath, "slug: show-prof\nname: Show Prof\noverrides:\n  output:\n    folder_format: \"<ID>\"\n", "import", "-")
-	require.NoError(t, err)
+	assertProfileOut(t, configPath, "slug: show-prof\nname: Show Prof\noverrides:\n  output:\n    folder_format: \"<ID>\"\n", []string{"import", "-"})
 	_, err = execProfileCmd(t, configPath, "", "show", "bad-effective", "--effective")
 	require.ErrorContains(t, err, "invalid merged config")
-
 	writeErr := errors.New("write failed")
 	for _, tc := range []struct {
 		failAt int

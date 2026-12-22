@@ -47,78 +47,66 @@ func writeLE[T any](t *testing.T, f *os.File, v T) {
 	require.NoError(t, binary.Write(f, binary.LittleEndian, v))
 }
 
-func writeAVIRIFFHeader(t *testing.T, f *os.File, fileSize uint32) {
+func writeAVIRIFFHeader(t *testing.T, f *os.File, size uint32) {
 	writeBytes(t, f, []byte("RIFF"))
-	writeLE(t, f, fileSize)
+	writeLE(t, f, size)
 	writeBytes(t, f, []byte("AVI "))
 }
 
-func writeAVILISTHeader(t *testing.T, f *os.File, listType string, listSize uint32) {
+func writeAVILISTHeader(t *testing.T, f *os.File, kind string, size uint32) {
 	writeBytes(t, f, []byte("LIST"))
-	writeLE(t, f, listSize)
-	writeBytes(t, f, []byte(listType))
+	writeLE(t, f, size)
+	writeBytes(t, f, []byte(kind))
 }
 
-func writeAVIHdrChunk(t *testing.T, f *os.File, microSecPerFrame, maxBytesPerSec, totalFrames, streams, width, height uint32) {
+func writeAVIHdrChunk(t *testing.T, f *os.File, usPerFrame, maxBPS, frames, streams, w, h uint32) {
 	writeBytes(t, f, []byte("avih"))
 	writeLE(t, f, uint32(56))
-	for _, v := range []uint32{microSecPerFrame, maxBytesPerSec, 0, 0, totalFrames, 0, streams, 0, width, height, 0, 0, 0, 0} {
-		writeLE(t, f, v)
-	}
+	writeLE(t, f, [14]uint32{usPerFrame, maxBPS, 0, 0, frames, 0, streams, 0, w, h})
 }
 
-func writeAVIStrhChunk(t *testing.T, f *os.File, streamType string, handler []byte, scale, rate, length uint32, width, height uint16) {
+func writeAVIStrhChunk(t *testing.T, f *os.File, kind string, handler []byte, scale, rate, length uint32, w, h uint16) {
 	writeBytes(t, f, []byte("strh"))
 	writeLE(t, f, uint32(48))
-	writeBytes(t, f, []byte(streamType))
+	writeBytes(t, f, []byte(kind))
 	writeBytes(t, f, handler)
-	writeLE(t, f, uint32(0))
-	writeLE(t, f, uint16(0))
-	writeLE(t, f, uint16(0))
-	writeLE(t, f, uint32(0))
-	writeLE(t, f, scale)
-	writeLE(t, f, rate)
-	writeLE(t, f, uint32(0))
-	writeLE(t, f, length)
-	writeLE(t, f, uint32(0))
-	writeLE(t, f, uint32(0))
-	writeLE(t, f, uint32(0))
-	writeLE(t, f, uint16(0))
-	writeLE(t, f, uint16(0))
-	writeLE(t, f, width)
-	writeLE(t, f, height)
+	writeLE(t, f, struct {
+		Flags              uint32
+		Priority, Language uint16
+		InitFrames         uint32
+		Scale, Rate, Start uint32
+		Length, SugBuf     uint32
+		Quality, SampleSz  uint32
+		L, T, R, B         uint16
+	}{Scale: scale, Rate: rate, Length: length, R: w, B: h})
 }
 
-func writeAVIVideoStream(t *testing.T, f *os.File, handler, compression string, scale, rate, length uint32, width, height int32) {
-	absH := height
+func writeAVIVideoStream(t *testing.T, f *os.File, handler, comp string, scale, rate, length uint32, w, h int32) {
+	absH := h
 	if absH < 0 {
 		absH = -absH
 	}
-	writeAVIStrhChunk(t, f, "vids", []byte(handler), scale, rate, length, uint16(width), uint16(absH))
+	writeAVIStrhChunk(t, f, "vids", []byte(handler), scale, rate, length, uint16(w), uint16(absH))
 	writeBytes(t, f, []byte("strf"))
-	writeLE(t, f, uint32(40))
-	writeLE(t, f, uint32(40))
-	writeLE(t, f, width)
-	writeLE(t, f, height)
-	writeLE(t, f, uint16(1))
-	writeLE(t, f, uint16(24))
-	writeBytes(t, f, []byte(compression))
-	for range 5 {
-		writeLE(t, f, uint32(0))
-	}
+	writeLE(t, f, struct {
+		Chunk, Size uint32
+		W, H        int32
+		Planes, Bit uint16
+	}{40, 40, w, h, 1, 24})
+	writeBytes(t, f, []byte(comp))
+	writeLE(t, f, [5]uint32{})
 }
 
-func writeAVIAudioStream(t *testing.T, f *os.File, scale, rate, length uint32, formatTag, channels uint16, sampleRate, avgBytesPerSec uint32, blockAlign, bitsPerSample uint16) {
+func writeAVIAudioStream(t *testing.T, f *os.File, scale, rate, length uint32, tag, ch uint16, sr, bps uint32, align, bits uint16) {
 	writeAVIStrhChunk(t, f, "auds", []byte{0, 0, 0, 0}, scale, rate, length, 0, 0)
 	writeBytes(t, f, []byte("strf"))
-	writeLE(t, f, uint32(18))
-	writeLE(t, f, formatTag)
-	writeLE(t, f, channels)
-	writeLE(t, f, sampleRate)
-	writeLE(t, f, avgBytesPerSec)
-	writeLE(t, f, blockAlign)
-	writeLE(t, f, bitsPerSample)
-	writeLE(t, f, uint16(0))
+	writeLE(t, f, struct {
+		Chunk       uint32
+		Tag, Ch     uint16
+		SR, BPS     uint32
+		Align, Bits uint16
+		Extra       uint16
+	}{18, tag, ch, sr, bps, align, bits, 0})
 }
 
 func makeRIFFChunk(fourCC string, size uint32, data []byte) []byte {
@@ -136,8 +124,8 @@ func riffDataChunk(fourCC string, data []byte) []byte {
 	return out
 }
 
-func riffListChunk(listType string, content []byte) []byte {
-	return makeRIFFChunk("LIST", uint32(len(content)+4), append([]byte(listType), content...))
+func riffListChunk(kind string, content []byte) []byte {
+	return makeRIFFChunk("LIST", uint32(len(content)+4), append([]byte(kind), content...))
 }
 
 func encodeEBMLUintMin(val uint64) []byte {
@@ -189,43 +177,37 @@ func encodeEBMLSize(size uint64) []byte {
 }
 
 func ebmlElem(id uint32, data []byte) []byte {
-	var buf bytes.Buffer
-	buf.Write(encodeEBMLID(id))
-	buf.Write(encodeEBMLSize(uint64(len(data))))
-	buf.Write(data)
-	return buf.Bytes()
+	return append(append(encodeEBMLID(id), encodeEBMLSize(uint64(len(data)))...), data...)
 }
-
 func ebmlUint(id uint32, v uint64) []byte   { return ebmlElem(id, encodeEBMLUintMin(v)) }
 func ebmlFloat(id uint32, v float64) []byte { return ebmlElem(id, encodeEBMLFloat64(v)) }
 func ebmlStr(id uint32, s string) []byte    { return ebmlElem(id, []byte(s)) }
 
-func buildBox(boxType string, data []byte) []byte {
+func buildBox(typ string, data []byte) []byte {
 	out := make([]byte, 8, 8+len(data))
 	binary.BigEndian.PutUint32(out[0:4], uint32(8+len(data)))
-	copy(out[4:8], boxType)
+	copy(out[4:8], typ)
 	return append(out, data...)
 }
 
 func ftypBox() []byte {
 	b := make([]byte, 20)
 	binary.BigEndian.PutUint32(b[0:4], 20)
-	copy(b[4:8], "ftyp")
-	copy(b[8:12], "isom")
+	copy(b[4:12], "ftypisom")
 	return b
 }
 
-func mvhdBox(timescale, duration uint32) []byte {
+func mvhdBox(ts, dur uint32) []byte {
 	d := make([]byte, 100)
-	binary.BigEndian.PutUint32(d[12:16], timescale)
-	binary.BigEndian.PutUint32(d[16:20], duration)
+	binary.BigEndian.PutUint32(d[12:16], ts)
+	binary.BigEndian.PutUint32(d[16:20], dur)
 	return buildBox("mvhd", d)
 }
 
-func mdhdBox(timescale, duration uint32) []byte {
+func mdhdBox(ts, dur uint32) []byte {
 	d := make([]byte, 24)
-	binary.BigEndian.PutUint32(d[12:16], timescale)
-	binary.BigEndian.PutUint32(d[16:20], duration)
+	binary.BigEndian.PutUint32(d[12:16], ts)
+	binary.BigEndian.PutUint32(d[16:20], dur)
 	return buildBox("mdhd", d)
 }
 
@@ -237,14 +219,11 @@ func hdlrBox(handler string) []byte {
 
 func createMinimalTrak(t *testing.T, handlerType string, withStsd, withEntry bool) *mp4.TrakBox {
 	t.Helper()
-	trak := mp4.NewTrakBox()
-	mdia := mp4.NewMdiaBox()
+	trak, mdia, minf, stbl := mp4.NewTrakBox(), mp4.NewMdiaBox(), mp4.NewMinfBox(), mp4.NewStblBox()
 	hdlr, err := mp4.CreateHdlr(handlerType)
 	require.NoError(t, err)
 	mdia.Hdlr = hdlr
 	mdia.AddChild(hdlr)
-	minf := mp4.NewMinfBox()
-	stbl := mp4.NewStblBox()
 	if withStsd {
 		stsd := mp4.NewStsdBox()
 		if withEntry && handlerType == "vide" {
@@ -270,25 +249,23 @@ type parserSeekFailure struct {
 	fail func(int64, int) bool
 }
 
-func (r *parserSeekFailure) Seek(offset int64, whence int) (int64, error) {
-	if r.fail(offset, whence) {
+func (r *parserSeekFailure) Seek(o int64, w int) (int64, error) {
+	if r.fail(o, w) {
 		return 0, errParserSeek
 	}
-	return r.Reader.Seek(offset, whence)
+	return r.Reader.Seek(o, w)
 }
 
 type seekFailFileReader struct {
 	*bytes.Reader
-	failSeekAfter int
-	seekCount     int
+	failSeekAfter, seekCount int
 }
 
-func (s *seekFailFileReader) Seek(offset int64, whence int) (int64, error) {
-	s.seekCount++
-	if s.seekCount > s.failSeekAfter {
+func (s *seekFailFileReader) Seek(o int64, w int) (int64, error) {
+	if s.seekCount++; s.seekCount > s.failSeekAfter {
 		return 0, errors.New("seek error")
 	}
-	return s.Reader.Seek(offset, whence)
+	return s.Reader.Seek(o, w)
 }
 
 type seekErrorReader struct{}

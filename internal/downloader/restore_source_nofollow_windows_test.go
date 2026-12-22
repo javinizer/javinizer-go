@@ -3,9 +3,7 @@
 package downloader
 
 import (
-	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -14,31 +12,21 @@ import (
 )
 
 func TestOpenRestoreSourceWindows_RegularFileReadsThroughReparseOpenedHandle(t *testing.T) {
-	dir := t.TempDir()
-	backup := filepath.Join(dir, "poster.jpg.dlbak")
-	want := []byte("original bytes")
-	require.NoError(t, os.WriteFile(backup, want, 0o600))
-
+	backup, want := filepath.Join(t.TempDir(), "poster.jpg.dlbak"), "original bytes"
+	mustWriteOS(t, backup, want)
 	f, err := openRestoreSourceNoFollow(afero.NewOsFs(), backup)
 	require.NoError(t, err)
 	defer func() { _ = f.Close() }()
-
 	got, err := io.ReadAll(f)
-	require.NoError(t, err)
-	require.Equal(t, want, got)
+	require.True(t, err == nil && string(got) == want)
 }
 
 func TestOpenRestoreSourceWindows_SymlinkSwapRefusedOnHandle(t *testing.T) {
 	dir := t.TempDir()
-	target := filepath.Join(dir, "decoy.bin")
-	require.NoError(t, os.WriteFile(target, []byte("decoy"), 0o600))
-	link := filepath.Join(dir, "poster.jpg.dlbak")
-	if err := os.Symlink(target, link); err != nil {
-		t.Skipf("symlink creation requires privilege/developer mode: %v", err)
-	}
-
+	target, link := filepath.Join(dir, "decoy.bin"), filepath.Join(dir, "poster.jpg.dlbak")
+	mustWriteOS(t, target, "decoy")
+	mustSymlink(t, target, link)
 	f, err := openRestoreSourceNoFollow(afero.NewOsFs(), link)
-	require.Nil(t, f)
-	require.Error(t, err)
-	require.True(t, errors.Is(err, ErrRestoreSourceRefused), "reparse point must surface the restore-refusal class, got %v", err)
+	require.True(t, f == nil && err != nil)
+	require.ErrorIs(t, err, ErrRestoreSourceRefused)
 }

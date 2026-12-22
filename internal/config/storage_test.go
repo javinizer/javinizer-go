@@ -21,13 +21,11 @@ import (
 )
 
 func TestAtomicReplaceFile_ConcurrentWrites(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "concurrent.yaml")
+	path := filepath.Join(t.TempDir(), "concurrent.yaml")
 	const writers = 5
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	errs := make([]error, 0, writers)
-	succeeded := make(map[string]bool, writers)
+	errs, succeeded := make([]error, 0, writers), make(map[string]bool, writers)
 	for i := range writers {
 		wg.Add(1)
 		go func(idx int) {
@@ -52,8 +50,7 @@ func TestAtomicReplaceFile_ConcurrentWrites(t *testing.T) {
 	}
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.NotEmpty(t, data)
-	assert.True(t, succeeded[string(data)], "final config must belong to a successful writer, got %q", data)
+	assert.True(t, len(data) > 0 && succeeded[string(data)], "unexpected final config %q", data)
 }
 
 func TestShouldReapConfigLock_WindowsOwnPID_Partial(t *testing.T) {
@@ -61,9 +58,8 @@ func TestShouldReapConfigLock_WindowsOwnPID_Partial(t *testing.T) {
 		t.Skip("Windows-specific path")
 	}
 	now := time.Now()
-	staleTime := now.Add(-3 * time.Minute).UnixNano()
-	content := []byte("pid=" + strconvI(os.Getpid()) + ",time=" + strconvI64(staleTime))
-	assert.False(t, shouldReapConfigLock(content, now.Add(-3*time.Minute), now))
+	stale := now.Add(-3 * time.Minute)
+	assert.False(t, shouldReapConfigLock([]byte("pid="+strconvI(os.Getpid())+",time="+strconvI64(stale.UnixNano())), stale, now))
 }
 
 func TestShouldReapConfigLock_WindowsOtherPID_Partial(t *testing.T) {
@@ -71,40 +67,29 @@ func TestShouldReapConfigLock_WindowsOtherPID_Partial(t *testing.T) {
 		t.Skip("Windows-specific path")
 	}
 	now := time.Now()
-	staleTime := now.Add(-3 * time.Minute).UnixNano()
-	content := []byte("pid=999999999,time=" + strconvI64(staleTime))
-	assert.True(t, shouldReapConfigLock(content, now.Add(-3*time.Minute), now))
+	stale := now.Add(-3 * time.Minute)
+	assert.True(t, shouldReapConfigLock([]byte("pid=999999999,time="+strconvI64(stale.UnixNano())), stale, now))
 }
 
 func TestLoadOrCreate_CoreFlows(t *testing.T) {
-	t.Run("creates from embedded and is idempotent", func(t *testing.T) {
+	t.Run("creates, preserves, and saves", func(t *testing.T) {
 		p := filepath.Join(t.TempDir(), "config.yaml")
 		cfg1, err := LoadOrCreate(p)
 		require.NoError(t, err)
 		raw, err := os.ReadFile(p)
 		require.NoError(t, err)
-		assert.Contains(t, string(raw), "#")
-		assert.Equal(t, CurrentConfigVersion, cfg1.ConfigVersion)
-		assert.NotEmpty(t, cfg1.Server.Host)
-		assert.Greater(t, cfg1.Server.Port, 0)
 		cfg2, err := LoadOrCreate(p)
 		require.NoError(t, err)
-		assert.Equal(t, cfg1.Server.Port, cfg2.Server.Port)
-		assert.Equal(t, cfg1.Scrapers.UserAgent, cfg2.Scrapers.UserAgent)
-	})
+		assert.True(t, strings.Contains(string(raw), "#") && cfg1.ConfigVersion == CurrentConfigVersion && cfg1.Server.Host != "" && cfg1.Server.Port > 0 && cfg1.Server.Port == cfg2.Server.Port && cfg1.Scrapers.UserAgent == cfg2.Scrapers.UserAgent)
 
-	t.Run("preserves existing and saves changes", func(t *testing.T) {
-		p := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(p, []byte("config_version: 3\nserver:\n    host: custom-host\n    port: 9999\nscrapers:\n    user_agent: CustomAgent\nmetadata:\n    nfo:\n        enabled: false\n"), 0o644))
-		cfg, err := LoadOrCreate(p)
+		p2 := filepath.Join(t.TempDir(), "existing.yaml")
+		require.NoError(t, os.WriteFile(p2, []byte("config_version: 3\nserver:\n    host: custom-host\n    port: 9999\nscrapers:\n    user_agent: CustomAgent\nmetadata:\n    nfo:\n        enabled: false\n"), 0o644))
+		cfg, err := LoadOrCreate(p2)
 		require.NoError(t, err)
-		assert.Equal(t, "custom-host", cfg.Server.Host)
-		assert.Equal(t, 9999, cfg.Server.Port)
-		assert.Equal(t, "CustomAgent", cfg.Scrapers.UserAgent)
-		assert.False(t, cfg.Metadata.NFO.Feature.Enabled)
+		assert.True(t, cfg.Server.Host == "custom-host" && cfg.Server.Port == 9999 && cfg.Scrapers.UserAgent == "CustomAgent" && !cfg.Metadata.NFO.Feature.Enabled)
 		cfg.Server.Port = 5555
-		require.NoError(t, Save(cfg, p))
-		loaded, err := Load(p)
+		require.NoError(t, Save(cfg, p2))
+		loaded, err := Load(p2)
 		require.NoError(t, err)
 		assert.Equal(t, 5555, loaded.Server.Port)
 	})
@@ -161,8 +146,7 @@ func TestLoadOrCreate_CoreFlows(t *testing.T) {
 		_, err = Load(badYAML)
 		require.Error(t, err)
 
-		cs := NewConfigStorage(newStatErrFS(afero.NewMemMapFs(), errors.New("stat boom")), noopLockFactory)
-		_, err = cs.LoadOrCreate("/cfg/c.yaml")
+		_, err = NewConfigStorage(newStatErrFS(afero.NewMemMapFs(), errors.New("stat boom")), noopLockFactory).LoadOrCreate("/cfg/c.yaml")
 		require.ErrorContains(t, err, "failed to stat config file")
 
 		base := afero.NewMemMapFs()
@@ -172,8 +156,7 @@ func TestLoadOrCreate_CoreFlows(t *testing.T) {
 		_, err = NewConfigStorage(newCountingOpenRenameFS(base, 3, -1), noopLockFactory).LoadOrCreate("/cfg/c.yaml")
 		require.ErrorContains(t, err, "failed to re-load migrated config")
 
-		base2 := afero.NewMemMapFs()
-		seedCfg := DefaultConfig(nil, nil)
+		base2, seedCfg := afero.NewMemMapFs(), DefaultConfig(nil, nil)
 		seedCfg.Logging.Output = ""
 		doc, err := configToYAMLDocument(seedCfg)
 		require.NoError(t, err)
@@ -185,31 +168,28 @@ func TestLoadOrCreate_CoreFlows(t *testing.T) {
 		require.ErrorContains(t, err, "lock boom")
 
 		if runtime.GOOS != "windows" {
-			ro := filepath.Join(t.TempDir(), "ro")
-			require.NoError(t, os.MkdirAll(ro, 0o755))
+			ro, ro2, noperm := filepath.Join(t.TempDir(), "ro"), filepath.Join(t.TempDir(), "ro2"), filepath.Join(t.TempDir(), "np")
+			for _, d := range []string{ro, ro2, noperm} {
+				require.NoError(t, os.MkdirAll(d, 0o755))
+			}
+			lp, unrd := filepath.Join(ro2, "c.yaml"), filepath.Join(t.TempDir(), "unrd.yaml")
+			require.NoError(t, os.WriteFile(lp, []byte("server:\n  port: 8088\n"), 0o644))
+			require.NoError(t, os.WriteFile(unrd, []byte("x"), 0o000))
 			require.NoError(t, os.Chmod(ro, 0o500))
-			t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
+			require.NoError(t, os.Chmod(ro2, 0o500))
+			require.NoError(t, os.Chmod(noperm, 0o000))
+			t.Cleanup(func() {
+				_ = os.Chmod(ro, 0o755)
+				_ = os.Chmod(ro2, 0o755)
+				_ = os.Chmod(noperm, 0o755)
+				_ = os.Chmod(unrd, 0o644)
+			})
 			_, err = LoadOrCreate(filepath.Join(ro, "c.yaml"))
 			require.ErrorContains(t, err, "failed to save default config")
-
-			ro2 := filepath.Join(t.TempDir(), "ro2")
-			require.NoError(t, os.MkdirAll(ro2, 0o755))
-			lp := filepath.Join(ro2, "c.yaml")
-			require.NoError(t, os.WriteFile(lp, []byte("server:\n  port: 8088\n"), 0o644))
-			require.NoError(t, os.Chmod(ro2, 0o500))
-			t.Cleanup(func() { _ = os.Chmod(ro2, 0o755) })
 			_, err = LoadOrCreate(lp)
 			require.ErrorContains(t, err, "migration failed")
 			require.Error(t, Update(filepath.Join(ro, "u.yaml"), func(c *Config) { c.Server.Port = 1 }))
-
-			unrd := filepath.Join(t.TempDir(), "unrd.yaml")
-			require.NoError(t, os.WriteFile(unrd, []byte("x"), 0o000))
-			t.Cleanup(func() { _ = os.Chmod(unrd, 0o644) })
 			require.ErrorContains(t, Update(unrd, func(c *Config) { c.Server.Port = 1 }), "failed to read config file")
-
-			noperm := filepath.Join(t.TempDir(), "np")
-			require.NoError(t, os.MkdirAll(noperm, 0o000))
-			t.Cleanup(func() { _ = os.Chmod(noperm, 0o755) })
 			_, err = LoadOrCreate(filepath.Join(noperm, "c.yaml"))
 			require.ErrorContains(t, err, "failed to stat config file")
 			_, err = LoadOrCreate(unreachableConfigPath(t))
@@ -222,8 +202,7 @@ func TestLoadOrCreate_CoreFlows(t *testing.T) {
 
 func runConcurrentConfigUpdates(t *testing.T, writers, updatesPerWriter int) (successful, timeoutErrors, otherErrors, persisted int) {
 	t.Helper()
-	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	cfg := DefaultConfig(nil, nil)
+	configPath, cfg := filepath.Join(t.TempDir(), "config.yaml"), DefaultConfig(nil, nil)
 	cfg.Output.MediaFormat.MaxPosterHeight = 0
 	require.NoError(t, Save(cfg, configPath))
 	results := make(chan error, writers*updatesPerWriter)
@@ -240,11 +219,12 @@ func runConcurrentConfigUpdates(t *testing.T, writers, updatesPerWriter int) (su
 	wg.Wait()
 	close(results)
 	for updateErr := range results {
-		if updateErr == nil {
+		switch {
+		case updateErr == nil:
 			successful++
-		} else if strings.HasPrefix(updateErr.Error(), "timed out waiting for config lock:") {
+		case strings.HasPrefix(updateErr.Error(), "timed out waiting for config lock:"):
 			timeoutErrors++
-		} else {
+		default:
 			otherErrors++
 		}
 	}
@@ -256,13 +236,12 @@ func runConcurrentConfigUpdates(t *testing.T, writers, updatesPerWriter int) (su
 func TestUpdateAndSave_ConcurrencyAndErrors(t *testing.T) {
 	if !testing.Short() {
 		s, to, other, p := runConcurrentConfigUpdates(t, 4, 25)
-		assert.Zero(t, to+other)
+		assert.Zero(t, to+other, "s=%d to=%d other=%d p=%d", s, to, other, p)
 		assert.Equal(t, 100, s)
 		assert.Equal(t, 100, p)
-
 		s2, to2, other2, p2 := runConcurrentConfigUpdates(t, 100, 1)
-		assert.Greater(t, s2, 0)
-		assert.Zero(t, other2)
+		assert.Greater(t, s2, 0, "s2=%d to2=%d other2=%d p2=%d", s2, to2, other2, p2)
+		assert.Zero(t, other2, "s2=%d to2=%d other2=%d p2=%d", s2, to2, other2, p2)
 		assert.Equal(t, 100, s2+to2)
 		assert.Equal(t, s2, p2)
 	}
@@ -278,8 +257,7 @@ func TestUpdateAndSave_ConcurrencyAndErrors(t *testing.T) {
 	require.NoError(t, os.WriteFile(blocker, []byte("preserved"), 0o600))
 	called := false
 	err = Update(filepath.Join(blocker, "config.yaml"), func(*Config) { called = true })
-	require.False(t, called)
-	require.ErrorContains(t, err, "failed to create config directory")
+	require.True(t, !called && err != nil && strings.Contains(err.Error(), "failed to create config directory"))
 	require.ErrorContains(t, Save(DefaultConfig(nil, nil), filepath.Join(blocker, "config.yaml")), "failed to create config directory")
 
 	base := afero.NewMemMapFs()
@@ -292,14 +270,9 @@ func TestUpdateAndSave_ConcurrencyAndErrors(t *testing.T) {
 	assert.ErrorContains(t, NewConfigStorage(newCountingOpenRenameFS(base, -1, 0), noopLockFactory).atomicReplace("/cfg/c.yaml", []byte("x")), "failed to atomically replace config file")
 	assert.ErrorContains(t, writeLocked(filepath.Join(t.TempDir(), "nodir", "c.yaml"), DefaultConfig(nil, nil)), "failed to write config file")
 
-	errCh := make(chan error, 3)
-	sp := filepath.Join(t.TempDir(), "conc.yaml")
+	errCh, sp := make(chan error, 3), filepath.Join(t.TempDir(), "conc.yaml")
 	for i := range 3 {
-		go func(port int) {
-			cfg := DefaultConfig(nil, nil)
-			cfg.Server.Port = port
-			errCh <- Save(cfg, sp)
-		}(8080 + i)
+		go func(port int) { cfg := DefaultConfig(nil, nil); cfg.Server.Port = port; errCh <- Save(cfg, sp) }(8080 + i)
 	}
 	for range 3 {
 		require.NoError(t, <-errCh)
@@ -316,11 +289,13 @@ func TestAtomicReplaceAndYAMLHelpers(t *testing.T) {
 	got, _ := os.ReadFile(path)
 	assert.Equal(t, "new", string(got))
 
-	large := bytesRepeat(64 * 1024)
+	large := make([]byte, 64*1024)
+	for i := range large {
+		large[i] = 'A' + byte(i%26)
+	}
 	require.NoError(t, defaultStorage().atomicReplace(filepath.Join(dir, "large.yaml"), large))
 	lg, _ := os.ReadFile(filepath.Join(dir, "large.yaml"))
 	assert.Len(t, lg, len(large))
-
 	require.NoError(t, defaultStorage().atomicReplace(filepath.Join(dir, "empty.yaml"), nil))
 	em, _ := os.ReadFile(filepath.Join(dir, "empty.yaml"))
 	assert.Empty(t, em)
@@ -340,13 +315,11 @@ func TestAtomicReplaceAndYAMLHelpers(t *testing.T) {
 		}
 	}
 
-	orig := defaultScraperPriority
-	defaultScraperPriority = nil
+	orig := swapVar(t, &defaultScraperPriority, nil)
 	assert.Equal(t, "", getFirstScraperPriorityStatic())
 	defaultScraperPriority = orig
 
-	assert.Equal(t, -1, findMappingValueIndex(nil, "k"))
-	assert.Nil(t, cloneYAMLNode(nil))
+	assert.True(t, findMappingValueIndex(nil, "k") == -1 && cloneYAMLNode(nil) == nil)
 	mergeYAMLNode(nil, nil)
 	dst := &yaml.Node{Kind: yaml.DocumentNode}
 	mergeYAMLNode(dst, &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Value: "k"}, {Kind: yaml.ScalarNode, Value: "v"}}}}})
@@ -360,30 +333,17 @@ func TestAtomicReplaceAndYAMLHelpers(t *testing.T) {
 	assert.ErrorContains(t, err, "invalid YAML document")
 }
 
-func bytesRepeat(n int) []byte {
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = 'A' + byte(i%26)
-	}
-	return b
-}
-
 func TestConfigLocksAndRetries(t *testing.T) {
 	now := time.Now()
 	pid, ts, ok := parseConfigLockMetadata("pid=123,time=456")
-	require.True(t, ok)
-	assert.Equal(t, 123, pid)
-	assert.Equal(t, int64(456), ts)
+	require.True(t, ok && pid == 123 && ts == 456)
 	for _, bad := range []string{"pid=oops,time=456", "pid=123,time=oops", "pid=123"} {
 		_, _, ok = parseConfigLockMetadata(bad)
 		assert.False(t, ok)
 	}
-	assert.False(t, isProcessAlive(0))
-	assert.False(t, isProcessAlive(-10))
-	staleMod := now.Add(-configLockStaleAge - time.Second)
-	freshMod := now.Add(-configLockStaleAge / 2)
-	assert.True(t, shouldReapConfigLock([]byte("bad"), staleMod, now))
-	assert.False(t, shouldReapConfigLock([]byte("bad"), freshMod, now))
+	assert.False(t, isProcessAlive(0) || isProcessAlive(-10))
+	staleMod, freshMod := now.Add(-configLockStaleAge-time.Second), now.Add(-configLockStaleAge/2)
+	assert.True(t, shouldReapConfigLock([]byte("bad"), staleMod, now) && !shouldReapConfigLock([]byte("bad"), freshMod, now))
 	assert.False(t, shouldReapConfigLock([]byte("pid=1,time="+strconvI64(now.UnixNano())), staleMod, now))
 	assert.False(t, shouldReapConfigLock([]byte("pid="+strconvI(os.Getpid())+",time="+strconvI64(staleMod.UnixNano())), staleMod, now))
 	assert.True(t, shouldReapConfigLock([]byte("pid=999999,time="+strconvI64(staleMod.UnixNano())), staleMod, now))
@@ -418,23 +378,21 @@ func TestConfigLocksAndRetries(t *testing.T) {
 		require.NoError(t, err)
 		u()
 		require.NoError(t, os.WriteFile(lp+".lock", []byte("pid=1,time="+strconvI64(time.Now().UnixNano())), 0o600))
-		prevOpenRace := osOpenFileFunc
 		var removedOnce atomic.Bool
-		osOpenFileFunc = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+		var prevOpenRace func(string, int, os.FileMode) (*os.File, error)
+		prevOpenRace = swapVar(t, &osOpenFileFunc, func(name string, flag int, perm os.FileMode) (*os.File, error) {
 			f, e := prevOpenRace(name, flag, perm)
 			if os.IsExist(e) && removedOnce.CompareAndSwap(false, true) {
 				_ = os.Remove(name)
 			}
 			return f, e
-		}
+		})
 		uRace, err := acquireConfigFileLock(lp)
 		osOpenFileFunc = prevOpenRace
 		require.NoError(t, err)
 		uRace()
 
-		origTO := configLockTimeout
-		configLockTimeout = 150 * time.Millisecond
-		t.Cleanup(func() { configLockTimeout = origTO })
+		swapVar(t, &configLockTimeout, 150*time.Millisecond)
 		tp := filepath.Join(t.TempDir(), "to.yaml")
 		require.NoError(t, os.WriteFile(tp+".lock", []byte(makeConfigLockToken()), 0o600))
 		_, err = acquireConfigFileLock(tp)
@@ -451,22 +409,19 @@ func TestConfigLocksAndRetries(t *testing.T) {
 
 	t.Run("lock write failure cleans up", func(t *testing.T) {
 		p := filepath.Join(t.TempDir(), "config.yaml")
-		orig := []byte("config_version: 3\n")
-		require.NoError(t, os.WriteFile(p, orig, 0o600))
-		prevOpen := osOpenFileFunc
-		t.Cleanup(func() { osOpenFileFunc = prevOpen })
-		osOpenFileFunc = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+		require.NoError(t, os.WriteFile(p, []byte("config_version: 3\n"), 0o600))
+		var prevOpen func(string, int, os.FileMode) (*os.File, error)
+		prevOpen = swapVar(t, &osOpenFileFunc, func(name string, flag int, perm os.FileMode) (*os.File, error) {
 			f, err := prevOpen(name, flag, perm)
 			if err != nil {
 				return nil, err
 			}
 			_ = f.Close()
 			return f, nil
-		}
+		})
 		unlock, err := acquireConfigFileLock(p)
 		osOpenFileFunc = prevOpen
-		require.Nil(t, unlock)
-		require.ErrorIs(t, err, os.ErrClosed)
+		require.True(t, unlock == nil && errors.Is(err, os.ErrClosed))
 		require.NoFileExists(t, p+".lock")
 		u2, err := acquireConfigFileLock(p)
 		require.NoError(t, err)
@@ -475,32 +430,38 @@ func TestConfigLocksAndRetries(t *testing.T) {
 
 	t.Run("retry seams", func(t *testing.T) {
 		withRetryEnabled(t)
-		dir := t.TempDir()
+		dir, perm := t.TempDir(), errors.New("permission denied")
 		f := filepath.Join(dir, "r")
 		require.NoError(t, os.WriteFile(f, []byte("pid=1,time=2"), 0o600))
 
 		var calls int32
-		prevRm := osRemoveFunc
-		t.Cleanup(func() { osRemoveFunc = prevRm })
-		osRemoveFunc = func(p string) error {
-			if atomic.AddInt32(&calls, 1) < int32(lockRetryAttempts) {
-				return errors.New("sharing violation")
+		prevRm, prevRead, prevOpen, prevRen := osRemoveFunc, osReadFileFunc, osOpenFileFunc, osRenameFunc
+		t.Cleanup(func() {
+			osRemoveFunc, osReadFileFunc, osOpenFileFunc, osRenameFunc = prevRm, prevRead, prevOpen, prevRen
+		})
+		retryN := func(failErr error, fallback func(string) error) func(string) error {
+			calls = 0
+			return func(p string) error {
+				if atomic.AddInt32(&calls, 1) < int32(lockRetryAttempts) {
+					return failErr
+				}
+				return fallback(p)
 			}
-			return prevRm(p)
 		}
+		openErr := func(name string, e error) (*os.File, error) {
+			return nil, &os.PathError{Op: "open", Path: name, Err: e}
+		}
+
+		osRemoveFunc = retryN(errors.New("sharing violation"), prevRm)
 		require.NoError(t, removeWithRetry(f))
 		assert.Equal(t, int32(lockRetryAttempts), calls)
-		calls = 0
-		perm := errors.New("permission denied")
-		osRemoveFunc = func(string) error { atomic.AddInt32(&calls, 1); return perm }
+		osRemoveFunc = retryN(perm, func(string) error { return perm })
 		assert.ErrorIs(t, removeWithRetry(f), perm)
 		assert.Equal(t, int32(lockRetryAttempts), calls)
 		osRemoveFunc = prevRm
 
 		require.NoError(t, os.WriteFile(f, []byte("pid=1,time=2"), 0o600))
 		calls = 0
-		prevRead := osReadFileFunc
-		t.Cleanup(func() { osReadFileFunc = prevRead })
 		osReadFileFunc = func(p string) ([]byte, error) {
 			if atomic.AddInt32(&calls, 1) < int32(lockRetryAttempts) {
 				return nil, errors.New("locked")
@@ -508,14 +469,10 @@ func TestConfigLocksAndRetries(t *testing.T) {
 			return prevRead(p)
 		}
 		data, err := readFileWithRetry(f)
-		require.NoError(t, err)
-		assert.Equal(t, "pid=1,time=2", string(data))
-		calls = 0
-		osReadFileFunc = prevRead
+		require.True(t, err == nil && string(data) == "pid=1,time=2")
+		calls, osReadFileFunc = 0, prevRead
 		_, err = readFileWithRetry(filepath.Join(dir, "absent"))
-		assert.True(t, os.IsNotExist(err))
-		assert.Zero(t, calls)
-		calls = 0
+		assert.True(t, os.IsNotExist(err) && calls == 0)
 		osReadFileFunc = func(string) ([]byte, error) { atomic.AddInt32(&calls, 1); return nil, perm }
 		_, err = readFileWithRetry(f)
 		assert.ErrorIs(t, err, perm)
@@ -523,13 +480,7 @@ func TestConfigLocksAndRetries(t *testing.T) {
 
 		lp := filepath.Join(dir, "rel.lock")
 		require.NoError(t, os.WriteFile(lp, []byte("pid=42,time=99"), 0o600))
-		calls = 0
-		osRemoveFunc = func(p string) error {
-			if atomic.AddInt32(&calls, 1) < int32(lockRetryAttempts) {
-				return errors.New("sharing violation")
-			}
-			return prevRm(p)
-		}
+		osRemoveFunc = retryN(errors.New("sharing violation"), prevRm)
 		releaseConfigFileLock(lp, "pid=42,time=99")
 		assert.NoFileExists(t, lp)
 		require.NoError(t, os.WriteFile(lp, []byte("other"), 0o600))
@@ -542,17 +493,15 @@ func TestConfigLocksAndRetries(t *testing.T) {
 		u, err := acquireConfigFileLock(cp)
 		require.NoError(t, err)
 		calls = 0
-		prevOpen := osOpenFileFunc
-		t.Cleanup(func() { osOpenFileFunc = prevOpen })
-		osOpenFileFunc = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+		osOpenFileFunc = func(name string, flag int, mode os.FileMode) (*os.File, error) {
 			switch atomic.AddInt32(&calls, 1) {
 			case 1:
 				u()
-				return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrExist}
+				return openErr(name, os.ErrExist)
 			case 2:
-				return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrPermission}
+				return openErr(name, os.ErrPermission)
 			default:
-				return prevOpen(name, flag, perm)
+				return prevOpen(name, flag, mode)
 			}
 		}
 		u2, err := acquireConfigFileLock(cp)
@@ -563,42 +512,39 @@ func TestConfigLocksAndRetries(t *testing.T) {
 		calls = 0
 		osOpenFileFunc = func(name string, _ int, _ os.FileMode) (*os.File, error) {
 			atomic.AddInt32(&calls, 1)
-			return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrPermission}
+			return openErr(name, os.ErrPermission)
 		}
 		_, err = acquireConfigFileLock(filepath.Join(dir, "init.yaml"))
-		require.ErrorIs(t, err, os.ErrPermission)
-		assert.Equal(t, int32(1), calls)
-		osOpenFileFunc = prevOpen
+		require.True(t, errors.Is(err, os.ErrPermission) && calls == 1)
 
+		osOpenFileFunc = prevOpen
 		u, err = acquireConfigFileLock(cp)
 		require.NoError(t, err)
 		calls = 0
-		osOpenFileFunc = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+		osOpenFileFunc = func(name string, flag int, mode os.FileMode) (*os.File, error) {
 			if atomic.AddInt32(&calls, 1) == 1 {
-				return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrPermission}
+				return openErr(name, os.ErrPermission)
 			}
 			u()
-			return prevOpen(name, flag, perm)
+			return prevOpen(name, flag, mode)
 		}
 		u2, err = acquireConfigFileLock(cp)
 		require.NoError(t, err)
 		u2()
-		osOpenFileFunc = prevOpen
 
+		osOpenFileFunc = prevOpen
 		u, err = acquireConfigFileLock(cp)
 		require.NoError(t, err)
 		defer u()
 		calls = 0
 		osOpenFileFunc = func(name string, _ int, _ os.FileMode) (*os.File, error) {
 			if atomic.AddInt32(&calls, 1) == 1 {
-				return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrExist}
+				return openErr(name, os.ErrExist)
 			}
-			return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrPermission}
+			return openErr(name, os.ErrPermission)
 		}
 		_, err = acquireConfigFileLock(cp)
-		require.ErrorIs(t, err, os.ErrPermission)
-		assert.Equal(t, int32(1+lockOpenRetryAttempts), calls)
-		osOpenFileFunc = prevOpen
+		require.True(t, errors.Is(err, os.ErrPermission) && calls == int32(1+lockOpenRetryAttempts))
 
 		rf := filepath.Join(dir, "rm.lock")
 		require.NoError(t, os.WriteFile(rf, []byte("pid=1,time=1"), 0o600))
@@ -610,8 +556,6 @@ func TestConfigLocksAndRetries(t *testing.T) {
 		osRemoveFunc = prevRm
 
 		require.NoError(t, os.WriteFile(rf, []byte("pid=1,time=1"), 0o600))
-		prevRen := osRenameFunc
-		t.Cleanup(func() { osRenameFunc = prevRen })
 		osRenameFunc = func(string, string) error { return errors.New("rename failed") }
 		require.NoError(t, removeLockFile(rf))
 	})
@@ -634,30 +578,11 @@ func newWriteCoreTraceFS(base afero.Fs) (*hookFS, *[]string) {
 	}, &mutations
 }
 
-type writeCoreEncoder struct {
-	writer              io.Writer
-	encodeErr, closeErr error
-	calls               []string
-	doc                 *yaml.Node
-}
-
-func (e *writeCoreEncoder) Encode(value any) error {
-	e.calls = append(e.calls, "encode")
-	e.doc = value.(*yaml.Node)
-	if _, err := io.WriteString(e.writer, "partial YAML"); err != nil {
-		return err
-	}
-	return e.encodeErr
-}
-func (e *writeCoreEncoder) Close() error { e.calls = append(e.calls, "close"); return e.closeErr }
-
 func TestSaveProtocolAndWriteCoreContracts(t *testing.T) {
 	for _, phase := range []string{"write", "sync", "close"} {
 		t.Run("handle_"+phase, func(t *testing.T) {
-			dir := t.TempDir()
-			path := filepath.Join(dir, "config.yaml")
-			healthy := NewConfigStorage(afero.NewOsFs(), nil)
-			cfg := DefaultConfig(nil, nil)
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			healthy, cfg := NewConfigStorage(afero.NewOsFs(), nil), DefaultConfig(nil, nil)
 			require.NoError(t, healthy.Save(cfg, path))
 			orig, _ := os.ReadFile(path)
 			before := saveProtocolIdentitySnapshot(t, path)
@@ -670,41 +595,38 @@ func TestSaveProtocolAndWriteCoreContracts(t *testing.T) {
 				Fs: base,
 				onOpenFile: func(name string, flags int, mode os.FileMode) (afero.File, error) {
 					f, err := base.OpenFile(name, flags, mode)
-					if err != nil {
-						return nil, err
+					if err != nil || filepath.Dir(name) != filepath.Dir(path) || !strings.HasPrefix(filepath.Base(name), "."+filepath.Base(path)+".tmp-") || flags&(os.O_CREATE|os.O_EXCL) != os.O_CREATE|os.O_EXCL {
+						return f, err
 					}
-					if filepath.Dir(name) == filepath.Dir(path) && strings.HasPrefix(filepath.Base(name), "."+filepath.Base(path)+".tmp-") && flags&(os.O_CREATE|os.O_EXCL) == os.O_CREATE|os.O_EXCL {
-						stages = append(stages, name)
-						return &hookFile{
-							File: f,
-							onWrite: func(p []byte) (int, error) {
-								if phase == "write" {
-									n, err := f.Write(p[:len(p)/2])
-									if err != nil {
-										return n, err
-									}
-									return n, cause
+					stages = append(stages, name)
+					return &hookFile{
+						File: f,
+						onWrite: func(p []byte) (int, error) {
+							if phase == "write" {
+								n, err := f.Write(p[:len(p)/2])
+								if err != nil {
+									return n, err
 								}
-								return f.Write(p)
-							},
-							onSync: func() error {
-								if phase == "sync" {
-									return cause
-								}
-								return f.Sync()
-							},
-							onClose: func() error {
-								if err := f.Close(); err != nil {
-									return err
-								}
-								if phase == "close" {
-									return cause
-								}
-								return nil
-							},
-						}, nil
-					}
-					return f, nil
+								return n, cause
+							}
+							return f.Write(p)
+						},
+						onSync: func() error {
+							if phase == "sync" {
+								return cause
+							}
+							return f.Sync()
+						},
+						onClose: func() error {
+							if err := f.Close(); err != nil {
+								return err
+							}
+							if phase == "close" {
+								return cause
+							}
+							return nil
+						},
+					}, nil
 				},
 				onRemove: func(n string) error { removed = append(removed, n); return base.Remove(n) },
 				onRename: func(o, n string) error { renames = append(renames, [2]string{o, n}); return base.Rename(o, n) },
@@ -712,11 +634,9 @@ func TestSaveProtocolAndWriteCoreContracts(t *testing.T) {
 			err := NewConfigStorage(fs, nil).Save(cfg, path)
 			require.ErrorIs(t, err, cause)
 			require.EqualError(t, err, "failed to write config file: failed to "+phase+" temp config file: "+cause.Error())
-			assert.Equal(t, stages, removed)
-			assert.Empty(t, renames)
+			assert.True(t, len(stages) == 1 && len(removed) == 1 && stages[0] == removed[0] && len(renames) == 0)
 			got, _ := os.ReadFile(path)
-			assert.Equal(t, orig, got)
-			assert.True(t, os.SameFile(before, saveProtocolIdentitySnapshot(t, path)))
+			assert.True(t, string(got) == string(orig) && os.SameFile(before, saveProtocolIdentitySnapshot(t, path)))
 			require.NoError(t, healthy.Save(cfg, path))
 		})
 	}
@@ -724,25 +644,20 @@ func TestSaveProtocolAndWriteCoreContracts(t *testing.T) {
 	for _, target := range []string{"mapping", "malformed", "missing", "directory"} {
 		for _, phase := range []string{"encode", "close", "both"} {
 			t.Run(target+"/"+phase, func(t *testing.T) {
-				dir := t.TempDir()
-				path := filepath.Join(dir, "config.yaml")
-				var orig []byte
+				path := filepath.Join(t.TempDir(), "config.yaml")
 				switch target {
 				case "mapping":
-					orig = []byte("# retained comment\nunknown: retained\nserver:\n    port: 1\n")
+					require.NoError(t, os.WriteFile(path, []byte("# retained comment\nunknown: retained\nserver:\n    port: 1\n"), 0o600))
 				case "malformed":
-					orig = []byte("server: [")
+					require.NoError(t, os.WriteFile(path, []byte("server: ["), 0o600))
 				case "directory":
 					require.NoError(t, os.Mkdir(path, 0o700))
-				}
-				if orig != nil {
-					require.NoError(t, os.WriteFile(path, orig, 0o600))
 				}
 				cfg := DefaultConfig(nil, nil)
 				cfg.Server.Port = 19234
 				cfg.Scrapers.Overrides = map[string]*models.ScraperSettings{"r18dev": {Enabled: false, Cookies: map[string]string{"session": "preserved"}}}
 				encodeCause, closeCause := errors.New("encode unavailable"), errors.New("close unavailable")
-				enc := &writeCoreEncoder{}
+				enc := &testYAMLEncoder{payload: "partial YAML"}
 				if phase != "close" {
 					enc.encodeErr = encodeCause
 				}
@@ -760,8 +675,7 @@ func TestSaveProtocolAndWriteCoreContracts(t *testing.T) {
 				if phase == "close" {
 					require.ErrorIs(t, err, closeCause)
 				} else {
-					require.ErrorIs(t, err, encodeCause)
-					require.NotErrorIs(t, err, closeCause)
+					require.True(t, errors.Is(err, encodeCause) && !errors.Is(err, closeCause))
 				}
 				require.Empty(t, *mutations)
 				assert.Equal(t, []string{"encode", "close"}, enc.calls)
@@ -774,14 +688,11 @@ func TestSaveProtocolAndWriteCoreContracts(t *testing.T) {
 
 	p := filepath.Join(t.TempDir(), "id.yaml")
 	fs, mutations := newWriteCoreTraceFS(afero.NewOsFs())
-	cs := NewConfigStorage(fs, nil)
-	cfg := DefaultConfig(nil, nil)
+	cs, cfg := NewConfigStorage(fs, nil), DefaultConfig(nil, nil)
 	require.NoError(t, cs.Save(cfg, p))
 	before := saveProtocolIdentitySnapshot(t, p)
 	*mutations = nil
 	require.NoError(t, cs.Save(cfg, p))
-	assert.Equal(t, []string{"mkdir-all"}, *mutations)
-	assert.True(t, os.SameFile(before, saveProtocolIdentitySnapshot(t, p)))
-	err := cs.writeConfigLocked(cfg, p, func(string) ([]byte, error) { t.Fatal("unexpected read"); return nil, nil }, func(*Config) (*yaml.Node, error) { return nil, errors.New("marshal err") }, defaultYAMLEncoderFactory)
-	assert.ErrorContains(t, err, "marshal err")
+	assert.True(t, len(*mutations) == 1 && (*mutations)[0] == "mkdir-all" && os.SameFile(before, saveProtocolIdentitySnapshot(t, p)))
+	assert.ErrorContains(t, cs.writeConfigLocked(cfg, p, func(string) ([]byte, error) { t.Fatal("unexpected read"); return nil, nil }, func(*Config) (*yaml.Node, error) { return nil, errors.New("marshal err") }, defaultYAMLEncoderFactory), "marshal err")
 }

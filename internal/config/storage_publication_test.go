@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -16,56 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newPublicationFaultFS(base afero.Fs, stage string, failure error) (*hookFS, *[][2]string, *[]string) {
-	var renamed [][2]string
-	var removed []string
-	return &hookFS{
-		Fs: base,
-		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
-			if stage == "create" {
-				return nil, failure
-			}
-			f, err := base.OpenFile(name, flag, perm)
-			if err != nil {
-				return nil, err
-			}
-			return &hookFile{
-				File: f,
-				onWrite: func(p []byte) (int, error) {
-					if stage == "write" {
-						return 0, failure
-					}
-					return f.Write(p)
-				},
-				onSync: func() error {
-					if stage == "sync" {
-						return failure
-					}
-					return f.Sync()
-				},
-				onClose: func() error {
-					err := f.Close()
-					if stage == "close" {
-						return failure
-					}
-					return err
-				},
-			}, nil
-		},
-		onRename: func(old, new string) error {
-			renamed = append(renamed, [2]string{old, new})
-			if stage == "rename" {
-				return &os.LinkError{Op: "rename", Old: old, New: new, Err: failure}
-			}
-			return base.Rename(old, new)
-		},
-		onRemove: func(name string) error {
-			removed = append(removed, name)
-			return base.Remove(name)
-		},
-	}, &renamed, &removed
-}
-
 func TestAtomicReplace_FailuresPreserveCommittedConfig(t *testing.T) {
 	for _, stage := range []string{"create", "write", "sync", "close", "rename"} {
 		t.Run(stage, func(t *testing.T) {
@@ -73,49 +22,40 @@ func TestAtomicReplace_FailuresPreserveCommittedConfig(t *testing.T) {
 			path := filepath.Join(dir, "config.yaml")
 			previous := []byte(fmt.Sprintf("config_version: %d\n# committed bytes\n", CurrentConfigVersion))
 			require.NoError(t, defaultStorage().atomicReplace(path, previous))
-			before, err := publicationFileInfo(path)
-			require.NoError(t, err)
+			before := saveProtocolIdentitySnapshot(t, path)
 			failure := errors.New("injected " + stage + " failure")
-			fs, renamed, removed := newPublicationFaultFS(afero.NewOsFs(), stage, failure)
-			err = NewConfigStorage(fs, nil).atomicReplace(path, []byte("uncommitted"))
-			require.ErrorIs(t, err, failure)
+			fs, renamed, removed := newStageFaultFS(afero.NewOsFs(), stage, failure)
+			require.ErrorIs(t, NewConfigStorage(fs, nil).atomicReplace(path, []byte("uncommitted")), failure)
 			got, readErr := os.ReadFile(path)
 			require.NoError(t, readErr)
 			assert.Equal(t, previous, got)
-			after, statErr := publicationFileInfo(path)
-			require.NoError(t, statErr)
-			assert.True(t, os.SameFile(before, after))
+			assert.True(t, os.SameFile(before, saveProtocolIdentitySnapshot(t, path)))
 			for _, r := range *renamed {
-				assert.NotEqual(t, path, r[0])
-				assert.Equal(t, path, r[1])
+				assert.True(t, r[0] != path && r[1] == path)
 			}
 			for _, rm := range *removed {
 				assert.NotEqual(t, path, rm)
 			}
 			entries, readDirErr := os.ReadDir(dir)
 			require.NoError(t, readDirErr)
-			require.Len(t, entries, 1)
-			assert.Equal(t, "config.yaml", entries[0].Name())
+			require.True(t, len(entries) == 1 && entries[0].Name() == "config.yaml")
 		})
 	}
 }
 
 type pausedPublicationFs struct {
 	afero.Fs
-	target  string
-	pauseAt int
-	calls   int
-	ready   chan struct{}
-	resume  chan struct{}
-	moved   bool
+	target         string
+	pauseAt, calls int
+	ready, resume  chan struct{}
+	moved          bool
 }
 
 func (fs *pausedPublicationFs) Rename(old, new string) error {
 	if old == fs.target {
 		fs.moved = true
 	}
-	fs.calls++
-	if fs.calls == fs.pauseAt {
+	if fs.calls++; fs.calls == fs.pauseAt {
 		close(fs.ready)
 		<-fs.resume
 	}
@@ -133,9 +73,7 @@ func TestAtomicReplace_LeavesDestinationVisibleUntilPublication(t *testing.T) {
 	close(fs.resume)
 	require.NoError(t, waitPublicationResult(t, done))
 	require.NoError(t, readErr)
-	assert.Equal(t, "old", string(old))
-	assert.False(t, fs.moved)
-	assert.Equal(t, 1, fs.calls)
+	assert.True(t, string(old) == "old" && !fs.moved && fs.calls == 1)
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "new", string(got))
@@ -143,10 +81,9 @@ func TestAtomicReplace_LeavesDestinationVisibleUntilPublication(t *testing.T) {
 
 type pausedMissingStatFs struct {
 	afero.Fs
-	target  string
-	paused  atomic.Bool
-	missing chan struct{}
-	resume  chan struct{}
+	target          string
+	paused          atomic.Bool
+	missing, resume chan struct{}
 }
 
 func (fs *pausedMissingStatFs) Stat(name string) (os.FileInfo, error) {
@@ -164,11 +101,7 @@ func TestLoadOrCreate_PreservesSaveAfterMissingStat(t *testing.T) {
 	fs := &pausedMissingStatFs{Fs: afero.NewOsFs(), target: path, missing: make(chan struct{}), resume: make(chan struct{})}
 	done := make(chan error, 1)
 	var loaded *Config
-	go func() {
-		var err error
-		loaded, err = NewConfigStorage(fs, nil).LoadOrCreate(path)
-		done <- err
-	}()
+	go func() { var err error; loaded, err = NewConfigStorage(fs, nil).LoadOrCreate(path); done <- err }()
 	waitPublicationSignal(t, fs.missing)
 	cfg := DefaultConfig(nil, nil)
 	cfg.Logging.Level, cfg.Server.Host = "warn", "127.0.0.1"
@@ -181,8 +114,7 @@ func TestLoadOrCreate_PreservesSaveAfterMissingStat(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, readErr)
 	require.NotNil(t, loaded)
-	assert.Equal(t, "warn", loaded.Logging.Level)
-	assert.Equal(t, "127.0.0.1", loaded.Server.Host)
+	assert.True(t, loaded.Logging.Level == "warn" && loaded.Server.Host == "127.0.0.1")
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, saved, got)
@@ -192,16 +124,7 @@ func TestLoadOrCreate_HoldsLockThroughInitDefaults(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "0.0.0.0")
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	fs := &pausedPublicationFs{Fs: afero.NewOsFs(), target: path, pauseAt: 2, ready: make(chan struct{}), resume: make(chan struct{})}
-	var mu sync.Mutex
-	var locks atomic.Int32
-	contended := make(chan struct{})
-	factory := func(string) (func(), error) {
-		if locks.Add(1) == 2 {
-			close(contended)
-		}
-		mu.Lock()
-		return mu.Unlock, nil
-	}
+	factory, contended, locks := newContendedLockFactory()
 	created := make(chan error, 1)
 	go func() { _, err := NewConfigStorage(fs, factory).LoadOrCreate(path); created <- err }()
 	waitPublicationSignal(t, fs.ready)
@@ -223,8 +146,7 @@ func TestLoadOrCreate_HoldsLockThroughInitDefaults(t *testing.T) {
 	assert.EqualValues(t, 2, locks.Load())
 	got, err := Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, "warn", got.Logging.Level)
-	assert.Equal(t, "127.0.0.1", got.Server.Host)
+	assert.True(t, got.Logging.Level == "warn" && got.Server.Host == "127.0.0.1")
 }
 
 func TestLoadOrCreate_ConcurrentInitializersPreserveWinner(t *testing.T) {
@@ -245,39 +167,24 @@ func TestLoadOrCreate_ConcurrentInitializersPreserveWinner(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "127.0.0.2")
 	committed, err := os.ReadFile(path)
 	require.NoError(t, err)
-	before, err := publicationFileInfo(path)
-	require.NoError(t, err)
+	before := saveProtocolIdentitySnapshot(t, path)
 	close(secondFs.resume)
 	require.NoError(t, waitPublicationResult(t, second))
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, committed, got)
-	after, err := publicationFileInfo(path)
-	require.NoError(t, err)
-	assert.True(t, os.SameFile(before, after))
-	assert.Equal(t, before.ModTime(), after.ModTime())
-	assert.Equal(t, 3, fs.calls)
+	after := saveProtocolIdentitySnapshot(t, path)
+	assert.True(t, string(got) == string(committed) && os.SameFile(before, after) && before.ModTime().Equal(after.ModTime()) && fs.calls == 3)
 }
 
 func TestLoadOrCreate_InitialConfigIsPublishedOnlyWhenComplete(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "0.0.0.0")
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	fs := &pausedPublicationFs{Fs: afero.NewOsFs(), target: path, pauseAt: 2, ready: make(chan struct{}), resume: make(chan struct{})}
-	var mu sync.Mutex
-	var locks atomic.Int32
-	contended := make(chan struct{})
-	factory := func(string) (func(), error) {
-		if locks.Add(1) == 2 {
-			close(contended)
-		}
-		mu.Lock()
-		return mu.Unlock, nil
-	}
-	first := make(chan error, 1)
+	factory, contended, _ := newContendedLockFactory()
+	first, second := make(chan error, 1), make(chan error, 1)
 	go func() { _, err := NewConfigStorage(fs, factory).LoadOrCreate(path); first <- err }()
 	waitPublicationSignal(t, fs.ready)
 	_, partialReadErr := os.ReadFile(path)
-	second := make(chan error, 1)
 	go func() { _, err := NewConfigStorage(afero.NewOsFs(), factory).LoadOrCreate(path); second <- err }()
 	waitPublicationSignal(t, contended)
 	close(fs.resume)
@@ -289,16 +196,14 @@ func TestLoadOrCreate_InitialConfigIsPublishedOnlyWhenComplete(t *testing.T) {
 	assert.Equal(t, "0.0.0.0", got.Server.Host)
 	entries, err := os.ReadDir(filepath.Dir(path))
 	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	assert.Equal(t, "config.yaml", entries[0].Name())
+	require.True(t, len(entries) == 1 && entries[0].Name() == "config.yaml")
 }
 
 func TestCreateFromEmbedded_EdgeCases(t *testing.T) {
 	for _, stage := range []string{"create", "close"} {
 		t.Run("stage_"+stage, func(t *testing.T) {
-			base := afero.NewMemMapFs()
-			failure := errors.New("injected staging " + stage + " failure")
-			fs, _, _ := newPublicationFaultFS(base, stage, failure)
+			base, failure := afero.NewMemMapFs(), errors.New("injected staging "+stage+" failure")
+			fs, _, _ := newStageFaultFS(base, stage, failure)
 			_, err := NewConfigStorage(fs, noopLockFactory).LoadOrCreate("/config.yaml")
 			require.ErrorIs(t, err, failure)
 			assert.Contains(t, err.Error(), "failed to save default config")
@@ -317,8 +222,7 @@ func TestCreateFromEmbedded_EdgeCases(t *testing.T) {
 		}
 	})
 	t.Run("lock_recheck_existing_and_reuse", func(t *testing.T) {
-		base := afero.NewMemMapFs()
-		failure := errors.New("injected failure")
+		base, failure := afero.NewMemMapFs(), errors.New("injected failure")
 		_, err := NewConfigStorage(base, func(string) (func(), error) { return nil, failure }).LoadOrCreate("/config.yaml")
 		require.ErrorIs(t, err, failure)
 		_, statErr := base.Stat("/config.yaml")
@@ -341,8 +245,7 @@ func TestCreateFromEmbedded_EdgeCases(t *testing.T) {
 			return func() { locked = false }, nil
 		}).createFromEmbedded("/config.yaml")
 		require.NoError(t, err)
-		assert.Equal(t, "sqlite", cfg.Database.Type)
-		assert.False(t, locked)
+		assert.True(t, cfg.Database.Type == "sqlite" && !locked)
 
 		base2 := afero.NewMemMapFs()
 		var reused string
@@ -381,14 +284,11 @@ func TestCreateFromEmbedded_EdgeCases(t *testing.T) {
 			cs := NewConfigStorage(afero.NewBasePathFs(afero.NewOsFs(), dir), noopLockFactory)
 			cfg, err := cs.LoadOrCreate(name)
 			require.NoError(t, err)
-			assert.Equal(t, "0.0.0.0", cfg.Server.Host)
 			loaded, err := cs.Load(name)
 			require.NoError(t, err)
-			assert.Equal(t, "0.0.0.0", loaded.Server.Host)
 			entries, err := os.ReadDir(dir)
 			require.NoError(t, err)
-			require.Len(t, entries, 1)
-			assert.Equal(t, name, entries[0].Name())
+			assert.True(t, cfg.Server.Host == "0.0.0.0" && loaded.Server.Host == "0.0.0.0" && len(entries) == 1 && entries[0].Name() == name)
 		}
 	})
 }

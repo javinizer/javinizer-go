@@ -66,48 +66,48 @@ func importFullDump(t *testing.T) string {
 	return path
 }
 
+func assertAllMiss(t *testing.T, ctx context.Context, store *Store, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		for _, fn := range []func() error{
+			func() error { _, e := store.LookupByDVDID(ctx, id); return e },
+			func() error { _, e := store.LookupMovie(ctx, id); return e },
+			func() error { _, e := store.MatchByDisplayID(ctx, id); return e },
+		} {
+			require.ErrorIs(t, fn(), models.ErrDumpMiss, id)
+		}
+	}
+}
+
 func TestExpandGalleryNormalizeURLAndDumpRowIsNull(t *testing.T) {
 	for _, tt := range []struct {
-		first, last         string
-		wantCount           int
-		wantFirst, wantLast string
+		first, last, wantFirst, wantLast string
+		wantCount                        int
 	}{
-		{".../118abw00013jp-1", ".../118abw00013jp-12", 12, ".../118abw00013jp-1", ".../118abw00013jp-12"},
-		{"path/jp-5", "path/jp-5", 1, "path/jp-5", "path/jp-5"},
-		{"p/jp-1", "p/jp-10", 10, "p/jp-1", "p/jp-10"},
-		{"", "p/jp-5", 0, "", ""},
-		{"p/jp-1", "", 0, "", ""},
-		{"nohyphen", "nohyphen2", 0, "", ""},
-		{"p/jp-1", "p/ps-12", 0, "", ""},
-		{"p/jp-a", "p/jp-c", 0, "", ""},
-		{"p/jp-5", "p/jp-1", 0, "", ""},
-		{"p/jp-1", "p/jp-1001", 0, "", ""},
-		{"p/jp-1", "p/jp-1000", 1000, "p/jp-1", "p/jp-1000"},
+		{".../118abw00013jp-1", ".../118abw00013jp-12", ".../118abw00013jp-1", ".../118abw00013jp-12", 12},
+		{"path/jp-5", "path/jp-5", "path/jp-5", "path/jp-5", 1}, {"p/jp-1", "p/jp-10", "p/jp-1", "p/jp-10", 10},
+		{"", "p/jp-5", "", "", 0}, {"p/jp-1", "", "", "", 0}, {"nohyphen", "nohyphen2", "", "", 0},
+		{"p/jp-1", "p/ps-12", "", "", 0}, {"p/jp-a", "p/jp-c", "", "", 0}, {"p/jp-5", "p/jp-1", "", "", 0},
+		{"p/jp-1", "p/jp-1001", "", "", 0}, {"p/jp-1", "p/jp-1000", "p/jp-1", "p/jp-1000", 1000},
 	} {
 		got := ExpandGallery(tt.first, tt.last)
 		require.Len(t, got, tt.wantCount)
 		if tt.wantCount > 0 {
-			assert.Equal(t, tt.wantFirst, got[0])
-			assert.Equal(t, tt.wantLast, got[len(got)-1])
+			assert.Equal(t, [2]string{tt.wantFirst, tt.wantLast}, [2]string{got[0], got[len(got)-1]})
 		}
 	}
-
-	for _, tt := range []struct{ in, want string }{
+	for _, tt := range [][2]string{
 		{"digital/video/118abw00013/118abw00013pl", "https://pics.dmm.co.jp/digital/video/118abw00013/118abw00013pl.jpg"},
 		{"https://pics.dmm.co.jp/digital/video/x/xpl.jpg", "https://pics.dmm.co.jp/digital/video/x/xpl.jpg"},
-		{"http://example.com/img.jpg", "http://example.com/img.jpg"},
-		{"", ""},
+		{"http://example.com/img.jpg", "http://example.com/img.jpg"}, {"", ""},
 		{"  digital/video/x/xps  ", "https://pics.dmm.co.jp/digital/video/x/xps.jpg"},
 		{"digital/video/x/xpl.jpg", "https://pics.dmm.co.jp/digital/video/x/xpl.jpg"},
 		{"digital/video/x/xpl.jpeg", "https://pics.dmm.co.jp/digital/video/x/xpl.jpeg"},
 	} {
-		assert.Equal(t, tt.want, NormalizeDumpURL(tt.in))
+		assert.Equal(t, tt[1], NormalizeDumpURL(tt[0]))
 	}
-
-	require.NoError(t, ParseDump(strings.NewReader("COPY public.test (a,b) FROM stdin;\n\\N\t\\\\N\n\\.\n"), func(row DumpRow) error {
-		assert.True(t, row.IsNull(0))
-		assert.False(t, row.IsNull(1) || row.IsNull(-1) || row.IsNull(2))
-		assert.Equal(t, `\N`, row.Values[1])
+	require.NoError(t, ParseDump(strings.NewReader(copyBlock("test", "a,b", "\\N\t\\\\N")), func(row DumpRow) error {
+		assert.True(t, row.IsNull(0) && !row.IsNull(1) && !row.IsNull(-1) && !row.IsNull(2) && row.Values[1] == `\N`)
 		return nil
 	}))
 }
@@ -118,11 +118,7 @@ func TestLookupMovieActressIterationFailureDegradesAndRecovers(t *testing.T) {
 	healthy, err := store.LookupMovie(t.Context(), "ABW-013")
 	require.NoError(t, err)
 	require.NotEmpty(t, healthy.Actresses)
-
-	alterFixture(t, path,
-		`ALTER TABLE actresses RENAME TO iteration_fixture_actresses`,
-		`CREATE VIEW actresses AS SELECT id, abs(-9223372036854775808) AS name_romaji, image_url, name_kanji, name_kana FROM iteration_fixture_actresses`)
-
+	alterFixture(t, path, `ALTER TABLE actresses RENAME TO iteration_fixture_actresses`, `CREATE VIEW actresses AS SELECT id, abs(-9223372036854775808) AS name_romaji, image_url, name_kanji, name_kana FROM iteration_fixture_actresses`)
 	var logs bytes.Buffer
 	t.Cleanup(logging.SetOutput(&logs))
 	degraded, err := store.LookupMovie(t.Context(), "ABW-013")
@@ -134,53 +130,40 @@ func TestLookupMovieActressIterationFailureDegradesAndRecovers(t *testing.T) {
 		require.Contains(t, logs.String(), s)
 	}
 	require.NotContains(t, logs.String(), "lookup cancelled")
-
 	alterFixture(t, path, `DROP VIEW actresses`, `ALTER TABLE iteration_fixture_actresses RENAME TO actresses`)
 	logs.Reset()
 	recovered, err := store.LookupMovie(t.Context(), "ABW-013")
 	require.NoError(t, err)
-	require.Equal(t, healthy, recovered)
-	require.Empty(t, logs.String())
+	require.True(t, assert.ObjectsAreEqual(healthy, recovered) && logs.Len() == 0)
 }
 
-const scanCancellationDump = "COPY public.derived_video (content_id, dvd_id) FROM stdin;\nscan00001\tSCAN-001\n\\.\n" +
-	"COPY public.derived_actress (id, name_romaji, image_url, name_kanji, name_kana) FROM stdin;\n300\tThird\tthird.jpg\t三\tさん\n100\t\\N\t\\N\t\\N\t\\N\n200\tFirst\tfirst.jpg\t一\tいち\n\\.\n" +
-	"COPY public.derived_video_actress (content_id, actress_id, ordinality) FROM stdin;\nscan00001\t300\t\\N\nscan00001\t100\t2\nscan00001\t200\t1\n\\.\n" +
-	"COPY public.derived_category (id, name_en, name_ja) FROM stdin;\n30\tThird category\t三\n10\tFirst category\t一\n20\t\\N\t\\N\n\\.\n" +
-	"COPY public.derived_video_category (content_id, category_id) FROM stdin;\nscan00001\t30\nscan00001\t10\nscan00001\t20\n\\.\n"
-
 func TestLookupJoinScanCancellationDiscardsPartialsAndRecovers(t *testing.T) {
+	dump := copyBlock("derived_video", "content_id, dvd_id", "scan00001\tSCAN-001") +
+		copyBlock("derived_actress", "id, name_romaji, image_url, name_kanji, name_kana", "300\tThird\tthird.jpg\t三\tさん\n100\t\\N\t\\N\t\\N\t\\N\n200\tFirst\tfirst.jpg\t一\tいち") +
+		copyBlock("derived_video_actress", "content_id, actress_id, ordinality", "scan00001\t300\t\\N\nscan00001\t100\t2\nscan00001\t200\t1") +
+		copyBlock("derived_category", "id, name_en, name_ja", "30\tThird category\t三\n10\tFirst category\t一\n20\t\\N\t\\N") +
+		copyBlock("derived_video_category", "content_id, category_id", "scan00001\t30\nscan00001\t10\nscan00001\t20")
 	path := filepath.Join(t.TempDir(), "dump.db")
-	_, err := Import(t.Context(), strings.NewReader(scanCancellationDump), path, ImportOptions{})
+	_, err := Import(t.Context(), strings.NewReader(dump), path, ImportOptions{})
 	require.NoError(t, err)
-
+	wantActress := []models.DumpActress{{ID: "200", NameRomaji: "First", ImageURL: "first.jpg", NameKanji: "一", NameKana: "いち"}, {ID: "100"}, {ID: "300", NameRomaji: "Third", ImageURL: "third.jpg", NameKanji: "三", NameKana: "さん"}}
+	wantCategory := []models.DumpNamedEntity{{NameEn: "First category", NameJa: "一"}, {}, {NameEn: "Third category", NameJa: "三"}}
+	run := func(s *Store, ctx context.Context, name, id string, sc func(*sql.Rows, ...any) error) (any, error) {
+		if name == "actress" {
+			if sc == nil {
+				return s.lookupActresses(ctx, id)
+			}
+			return s.lookupActressesWithScan(ctx, id, sc)
+		}
+		if sc == nil {
+			return s.lookupCategories(ctx, id)
+		}
+		return s.lookupCategoriesWithScan(ctx, id, sc)
+	}
 	for _, tt := range []struct {
-		name     string
-		lookup   func(*Store, context.Context, string) (any, error)
-		withScan func(*Store, context.Context, string, func(*sql.Rows, ...any) error) (any, error)
-		want     any
-	}{
-		{
-			"actress",
-			func(s *Store, ctx context.Context, id string) (any, error) { return s.lookupActresses(ctx, id) },
-			func(s *Store, ctx context.Context, id string, scan func(*sql.Rows, ...any) error) (any, error) {
-				return s.lookupActressesWithScan(ctx, id, scan)
-			},
-			[]models.DumpActress{
-				{ID: "200", NameRomaji: "First", ImageURL: "first.jpg", NameKanji: "一", NameKana: "いち"},
-				{ID: "100"},
-				{ID: "300", NameRomaji: "Third", ImageURL: "third.jpg", NameKanji: "三", NameKana: "さん"},
-			},
-		},
-		{
-			"category",
-			func(s *Store, ctx context.Context, id string) (any, error) { return s.lookupCategories(ctx, id) },
-			func(s *Store, ctx context.Context, id string, scan func(*sql.Rows, ...any) error) (any, error) {
-				return s.lookupCategoriesWithScan(ctx, id, scan)
-			},
-			[]models.DumpNamedEntity{{NameEn: "First category", NameJa: "一"}, {}, {NameEn: "Third category", NameJa: "三"}},
-		},
-	} {
+		name string
+		want any
+	}{{"actress", wantActress}, {"category", wantCategory}} {
 		for _, cancelAt := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/row_%d", tt.name, cancelAt), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
@@ -188,17 +171,14 @@ func TestLookupJoinScanCancellationDiscardsPartialsAndRecovers(t *testing.T) {
 					require.NoError(t, err)
 					t.Cleanup(func() { require.NoError(t, store.Close()) })
 					store.db.SetMaxOpenConns(1)
-
-					healthy, err := tt.lookup(store, t.Context(), "scan00001")
+					healthy, err := run(store, t.Context(), tt.name, "scan00001", nil)
 					require.NoError(t, err)
 					require.Equal(t, tt.want, healthy)
-
 					ctx, cancel := context.WithCancel(t.Context())
 					defer cancel()
 					calls := 0
-					got, err := tt.withScan(store, ctx, "scan00001", func(rows *sql.Rows, dest ...any) error {
-						calls++
-						if calls == cancelAt {
+					got, err := run(store, ctx, tt.name, "scan00001", func(rows *sql.Rows, dest ...any) error {
+						if calls++; calls == cancelAt {
 							cancel()
 							synctest.Wait()
 							require.Zero(t, store.db.Stats().InUse)
@@ -209,11 +189,10 @@ func TestLookupJoinScanCancellationDiscardsPartialsAndRecovers(t *testing.T) {
 					require.Equal(t, cancelAt, calls)
 					require.Nil(t, got)
 					require.EqualError(t, err, fmt.Sprintf("scan %s for %q: context canceled", tt.name, "scan00001"))
-
-					recovered, err := tt.lookup(store, t.Context(), "scan00001")
+					recovered, err := run(store, t.Context(), tt.name, "scan00001", nil)
 					require.NoError(t, err)
 					require.Equal(t, tt.want, recovered)
-					missing, err := tt.lookup(store, t.Context(), "missing00001")
+					missing, err := run(store, t.Context(), tt.name, "missing00001", nil)
 					require.NoError(t, err)
 					require.Nil(t, missing)
 				})
@@ -238,32 +217,31 @@ func TestMarkerCandidatesValidationAndTSeriesBoundary(t *testing.T) {
 			require.NotEmpty(t, ContentIDCandidatesWithMarker(series+sep+"123-HD"))
 		}
 	}
-	for _, marker := range []string{"h", "hd", "ai", "zhd", "eh"} {
-		for _, number := range []string{"123", "00123", "123456", "000123"} {
-			for _, prefix := range []string{"9", "1"} {
-				in := prefix + "t28" + number + marker
+	for _, m := range []string{"h", "hd", "ai", "zhd", "eh"} {
+		for _, num := range []string{"123", "00123", "123456", "000123"} {
+			for _, pfx := range []string{"9", "1"} {
+				in := pfx + "t28" + num + m
 				got := ContentIDCandidatesWithMarker(in)
-				require.NotEmpty(t, got, in)
-				assert.Equal(t, in, got[0])
-				if number == "123456" {
-					assert.Contains(t, got, "1t28123456"+marker)
-					assert.NotContains(t, got, "55t28123456"+marker)
+				require.True(t, len(got) > 0 && got[0] == in, in)
+				if num == "123456" {
+					assert.Contains(t, got, "1t28123456"+m)
+					assert.NotContains(t, got, "55t28123456"+m)
 					continue
 				}
-				assert.Contains(t, got, "9t2800123"+marker)
-				assert.Contains(t, got, "1t2800123"+marker)
-				assert.Contains(t, got, "t2800123"+marker)
+				for _, want := range []string{"9t2800123" + m, "1t2800123" + m, "t2800123" + m} {
+					assert.Contains(t, got, want)
+				}
 				for _, c := range got {
 					assert.False(t, strings.HasPrefix(c, "55t") || strings.HasPrefix(c, "874t") || strings.HasPrefix(c, "1038t"))
 				}
 			}
 		}
-		for _, prefix := range []string{"55", "874", "1038"} {
-			got := ContentIDCandidatesWithMarker(prefix + "t28123" + marker)
-			assert.Contains(t, got, "55t28123"+marker)
-			assert.NotContains(t, got, "9t2800123"+marker)
+		for _, pfx := range []string{"55", "874", "1038"} {
+			got := ContentIDCandidatesWithMarker(pfx + "t28123" + m)
+			assert.Contains(t, got, "55t28123"+m)
+			assert.NotContains(t, got, "9t2800123"+m)
 		}
-		for _, in := range []string{"2t2800123" + marker, "118t2800123" + marker, "9t28" + strings.Repeat("9", 40) + marker, "n_1137t28123" + marker} {
+		for _, in := range []string{"2t2800123" + m, "118t2800123" + m, "9t28" + strings.Repeat("9", 40) + m, "n_1137t28123" + m} {
 			assert.Equal(t, []string{in}, ContentIDCandidatesWithMarker(in))
 		}
 	}
@@ -284,8 +262,7 @@ func casingStore(t *testing.T, rows []string, reverse bool) *Store {
 		}
 	}
 	path := filepath.Join(t.TempDir(), "dump.db")
-	fixture := "COPY public.derived_video (content_id, dvd_id, release_date, service_code) FROM stdin;\n" + strings.Join(rows, "\n") + "\n\\.\n"
-	res, err := Import(context.Background(), strings.NewReader(fixture), path, ImportOptions{SourceURL: "https://example.invalid/dump.sql", RequireAllRows: true})
+	res, err := Import(context.Background(), strings.NewReader(copyBlock("derived_video", "content_id, dvd_id, release_date, service_code", strings.Join(rows, "\n"))), path, ImportOptions{SourceURL: "https://example.invalid/dump.sql", RequireAllRows: true})
 	require.NoError(t, err)
 	require.EqualValues(t, len(rows), res.Rows)
 	store, err := ValidateSidecar(context.Background(), path)
@@ -298,24 +275,15 @@ func TestContentIDCasing_IdentityAndGeneratedAlias(t *testing.T) {
 	ctx := context.Background()
 	for _, reverse := range []bool{false, true} {
 		store := casingStore(t, []string{"abc001\tABC-001\t2026-01-01\tdigital", "AbC001\tABC-001\t2026-02-02\tmono"}, reverse)
-		for _, in := range []string{"ABC-001", "ABC001", "ABC-00001"} {
-			_, err := store.LookupByDVDID(ctx, in)
-			require.ErrorIs(t, err, models.ErrDumpMiss)
-			_, err = store.LookupMovie(ctx, in)
-			require.ErrorIs(t, err, models.ErrDumpMiss)
-			_, err = store.MatchByDisplayID(ctx, in)
-			require.ErrorIs(t, err, models.ErrDumpMiss)
-		}
+		assertAllMiss(t, ctx, store, "ABC-001", "ABC001", "ABC-00001")
 		for _, raw := range []string{"abc001", "AbC001"} {
 			id, err := store.LookupByDVDID(ctx, raw)
 			require.NoError(t, err)
-			assert.Equal(t, raw, id)
-			m, err := store.LookupMovie(ctx, raw)
-			require.NoError(t, err)
-			assert.Equal(t, raw, m.ContentID)
+			m, err2 := store.LookupMovie(ctx, raw)
+			require.NoError(t, err2)
+			assert.Equal(t, [2]string{raw, raw}, [2]string{id, m.ContentID})
 		}
 	}
-
 	store := casingStore(t, []string{"LuLu00441\t\\N\t2026-01-01\tdigital"}, false)
 	matches, err := store.MatchByDisplayID(ctx, "LULU-441")
 	require.NoError(t, err)
@@ -327,44 +295,38 @@ func TestContentIDCasing_IdentityAndGeneratedAlias(t *testing.T) {
 }
 
 func TestContentIDLookupFaultsAndHelpers(t *testing.T) {
-	casingFaultStore := func(t *testing.T, failAt int) *Store {
+	faultStore := func(t *testing.T, failAt int) *Store {
 		t.Helper()
-		queries := 0
+		q := 0
 		return &Store{db: openStubDB(t, func(context.Context, string) (driver.Rows, error) {
-			queries++
-			if queries == failAt {
+			if q++; q == failAt {
 				return nil, errors.New("synthetic casing query failure")
 			}
 			return &stubSQLRows{cols: []string{"content_id", "dvd_id", "release_date", "service_code"}}, nil
 		})}
 	}
 	for _, failAt := range []int{1, 2} {
-		_, err := casingFaultStore(t, failAt).LookupByContentID(context.Background(), "MiXeD")
+		_, err := faultStore(t, failAt).LookupByContentID(context.Background(), "MiXeD")
 		require.ErrorContains(t, err, "synthetic casing query failure")
-		_, err = casingFaultStore(t, failAt).LookupMovie(context.Background(), "IPX-535")
+		_, err = faultStore(t, failAt).LookupMovie(context.Background(), "IPX-535")
 		require.ErrorContains(t, err, "synthetic casing query failure")
 	}
 	for _, tc := range []struct {
 		id     string
 		failAt int
 	}{{"-", 1}, {"-", 2}, {"-", 3}, {"IPX-535", 3}} {
-		_, err := casingFaultStore(t, tc.failAt).MatchByDisplayID(context.Background(), tc.id)
+		_, err := faultStore(t, tc.failAt).MatchByDisplayID(context.Background(), tc.id)
 		require.ErrorContains(t, err, "synthetic casing query failure")
 	}
 	for _, mode := range []string{"badcols", "failingErr"} {
 		_, err := newFaultyStore(t, mode).queryContentIDsSQL(context.Background(), []string{"Mixed"}, true)
 		require.Error(t, err)
 	}
-
-	assert.Equal(t, "abc-ß-İ-K-01", foldContentID("AbC-ß-İ-K-01"))
-	assert.True(t, ContentIDsEqualFold("AbC001", "abc001"))
-	assert.False(t, ContentIDsEqualFold("K001", "k001"))
+	assert.True(t, foldContentID("AbC-ß-İ-K-01") == "abc-ß-İ-K-01" && ContentIDsEqualFold("AbC001", "abc001") && !ContentIDsEqualFold("K001", "k001"))
 	rows, err := (*Store)(nil).queryContentIDs(context.Background(), nil, true)
-	require.NoError(t, err)
-	assert.Nil(t, rows)
+	require.True(t, err == nil && rows == nil)
 	row, ok := selectContentID([]dumpDVDRow{{contentID: "AbC"}, {contentID: "abc"}}, "AbC", true)
-	assert.True(t, ok)
-	assert.Equal(t, "AbC", row.contentID)
+	assert.True(t, ok && row.contentID == "AbC")
 	_, ok = selectContentID([]dumpDVDRow{{contentID: "AbC"}, {contentID: "abc"}}, "ABC", true)
 	assert.False(t, ok)
 }
@@ -377,23 +339,14 @@ func TestServiceVariants_PreservationAndStrictDuplicates(t *testing.T) {
 			if reverse {
 				rows[0], rows[1] = rows[1], rows[0]
 			}
-			dump := "COPY public.derived_video (content_id, dvd_id, service_code, title_en) FROM stdin;\n" + strings.Join(rows, "\n") + "\n\\.\n" +
-				"COPY public.derived_actress (id, name_romaji) FROM stdin;\n1\tShared\n\\.\n" +
-				"COPY public.derived_video_actress (content_id, actress_id) FROM stdin;\nvariant00001\t1\n\\.\n"
+			dump := copyBlock("derived_video", "content_id, dvd_id, service_code, title_en", strings.Join(rows, "\n")) + copyBlock("derived_actress", "id, name_romaji", "1\tShared") + copyBlock("derived_video_actress", "content_id, actress_id", "variant00001\t1")
 			path := filepath.Join(t.TempDir(), "variants.db")
 			res, err := Import(ctx, strings.NewReader(dump), path, ImportOptions{SourceURL: "https://example.invalid/dump", RequireAllRows: strict})
 			require.NoError(t, err)
 			require.EqualValues(t, 3, res.Rows)
 			store, err := ValidateSidecar(ctx, path)
 			require.NoError(t, err)
-			for _, id := range []string{"variant00001", "VARIANT00001", "FIRST-001", "SECOND-001"} {
-				_, err = store.LookupMovie(ctx, id)
-				require.ErrorIs(t, err, models.ErrDumpMiss)
-				_, err = store.MatchByDisplayID(ctx, id)
-				require.ErrorIs(t, err, models.ErrDumpMiss)
-				_, err = store.LookupByDVDID(ctx, id)
-				require.ErrorIs(t, err, models.ErrDumpMiss)
-			}
+			assertAllMiss(t, ctx, store, "variant00001", "VARIANT00001", "FIRST-001", "SECOND-001")
 			_, err = store.LookupByContentID(ctx, "variant00001")
 			require.ErrorIs(t, err, models.ErrDumpMiss)
 			movie, err := store.LookupMovie(ctx, "SAFE-002")
@@ -402,10 +355,9 @@ func TestServiceVariants_PreservationAndStrictDuplicates(t *testing.T) {
 			require.NoError(t, store.Close())
 		}
 	}
-
 	for _, service := range []string{"digital", `\N`, ""} {
 		for _, tail := range []string{"FIRST-001", "SECOND-002"} {
-			assertConstraintImportPreservesDump(t, "COPY public.derived_video (content_id, dvd_id, service_code) FROM stdin;\nrepeat00001\tFIRST-001\t"+service+"\nrepeat00001\t"+tail+"\t"+service+"\n\\.\n", derivedVideoTable)
+			assertConstraintImportPreservesDump(t, copyBlock("derived_video", "content_id, dvd_id, service_code", "repeat00001\tFIRST-001\t"+service+"\nrepeat00001\t"+tail+"\t"+service), derivedVideoTable)
 		}
 	}
 }
@@ -413,19 +365,14 @@ func TestServiceVariants_PreservationAndStrictDuplicates(t *testing.T) {
 func TestLookupMovie_PropagatesContextErrorsOnJoinQueries(t *testing.T) {
 	path := importFullDump(t)
 	for _, targetErr := range []error{context.Canceled, context.DeadlineExceeded} {
-		name := fmt.Sprintf("join-cancel-%d", stubDriverSeq.Add(1))
-		sql.Register(name, &legacyRecordingDriver{onQuery: func(q string) error {
+		s := openRecordedStore(t, path, &legacyRecordingDriver{onQuery: func(q string) error {
 			if strings.Contains(q, "FROM makers") {
 				return targetErr
 			}
 			return nil
 		}})
-		db, err := sql.Open(name, "file:"+path+"?mode=ro")
-		require.NoError(t, err)
-		s := &Store{db: db, path: path}
 		m, err := s.LookupMovie(context.Background(), "ABW-013")
 		assert.Nil(t, m)
 		assert.ErrorIs(t, err, targetErr)
-		require.NoError(t, s.Close())
 	}
 }

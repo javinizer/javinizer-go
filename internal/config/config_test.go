@@ -26,22 +26,8 @@ import (
 
 func init() { RegisterMigration(NewLegacyMigration()) }
 
-type failingYAMLEncoder struct{ encodeErr error }
-
-func (f *failingYAMLEncoder) Encode(any) error { return f.encodeErr }
-func (f *failingYAMLEncoder) Close() error     { return nil }
-
-type stubResolver struct {
-	defaults map[string]models.ScraperSettings
-}
-
-func (s stubResolver) GetAllDefaults() map[string]models.ScraperSettings        { return s.defaults }
-func (s stubResolver) GetValidateFn(string) func(*models.ScraperSettings) error { return nil }
-func (s stubResolver) IsRegistered(name string) bool                            { _, ok := s.defaults[name]; return ok }
-
 func TestBasicConfigHelpersAndLegacyShims(t *testing.T) {
-	assert.Equal(t, "Custom-UA", ResolveScraperUserAgent("Custom-UA"))
-	assert.Equal(t, DefaultScraperUserAgent, ResolveScraperUserAgent(""))
+	assert.True(t, ResolveScraperUserAgent("Custom-UA") == "Custom-UA" && ResolveScraperUserAgent("") == DefaultScraperUserAgent)
 
 	p := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(p, []byte("config_version: 3\noutput:\n  delimiter: ' | '\n"), 0o644))
@@ -120,10 +106,7 @@ func TestBasicConfigHelpersAndLegacyShims(t *testing.T) {
 func TestOutputNFOAndPriorityJSONYAML(t *testing.T) {
 	var o OutputConfig
 	require.NoError(t, json.Unmarshal([]byte(`{"Template":{"folder_format":"X","actress_delimiter":"; "},"Operation":{"rename_file":false},"MediaFormat":{"poster_format":"p.jpg"},"Download":{"download_cover":false,"download_poster":true,"download_extrafanart":true,"download_trailer":true,"download_actress":true,"download_timeout":30}}`), &o))
-	assert.Equal(t, "X", o.Template.FolderFormat)
-	assert.Equal(t, "; ", o.Template.ActressDelimiter)
-	assert.False(t, o.Operation.RenameFile)
-	assert.Equal(t, 30, o.Download.DownloadTimeout)
+	assert.True(t, o.Template.FolderFormat == "X" && o.Template.ActressDelimiter == "; " && !o.Operation.RenameFile && o.Download.DownloadTimeout == 30)
 
 	for _, tc := range []struct{ raw, want string }{
 		{`{"delimiter": "; "}`, "; "}, {`{"delimiter": "; ", "actress_delimiter": ", "}`, ", "}, {`{"actress_delimiter": " / "}`, " / "}, {`{}`, ""},
@@ -152,29 +135,24 @@ func TestOutputNFOAndPriorityJSONYAML(t *testing.T) {
 		assert.Error(t, json.Unmarshal([]byte(bad), &nn), bad)
 	}
 
-	var nDef NFOConfig
+	var nDef, nExp, nOmit NFOConfig
 	require.NoError(t, json.Unmarshal([]byte(`{"enabled":true}`), &nDef))
-	assert.True(t, nDef.Feature.IncludeFanart && nDef.Feature.IncludeTrailer && nDef.Feature.IncludeActressImages)
-	assert.False(t, nDef.Feature.IncludeStreamDetails)
-	var nExp, nOmit NFOConfig
+	assert.True(t, nDef.Feature.IncludeFanart && nDef.Feature.IncludeTrailer && nDef.Feature.IncludeActressImages && !nDef.Feature.IncludeStreamDetails)
 	require.NoError(t, json.Unmarshal([]byte(`{"Feature":{"enabled":false,"include_actress_images":false}}`), &nExp))
 	assert.False(t, nExp.Feature.IncludeActressImages)
 	require.NoError(t, json.Unmarshal([]byte(`{"Feature":{"enabled":false}}`), &nOmit))
 	assert.True(t, nOmit.Feature.IncludeActressImages && nOmit.Feature.IncludeFanart && nOmit.Feature.IncludeTrailer)
 	assert.True(t, (&NFOConfig{Format: NFOFormatConfig{UnknownActressMode: models.UnknownActressModeFallback}}).IsUnknownActressFallback())
-	assert.False(t, (&NFOConfig{Format: NFOFormatConfig{UnknownActressMode: models.UnknownActressModeSkip}}).IsUnknownActressFallback())
-	assert.False(t, (&NFOConfig{}).IsUnknownActressFallback())
+	assert.False(t, (&NFOConfig{Format: NFOFormatConfig{UnknownActressMode: models.UnknownActressModeSkip}}).IsUnknownActressFallback() || (&NFOConfig{}).IsUnknownActressFallback())
 
 	var pc PriorityConfig
 	assert.Error(t, json.Unmarshal([]byte(`"not an object"`), &pc))
 	require.NoError(t, json.Unmarshal([]byte(`{"priority":null,"title":null}`), &pc))
-	assert.Nil(t, pc.Priority)
 	_, ok := pc.Fields["title"]
-	assert.False(t, ok)
+	assert.True(t, pc.Priority == nil && !ok)
 	pc = PriorityConfig{}
 	require.NoError(t, json.Unmarshal([]byte(`{"priority":[123],"title":"not-array","series":[123,"r18dev"]}`), &pc))
-	assert.Empty(t, pc.Priority)
-	assert.Equal(t, []string{"r18dev"}, pc.Fields["series"])
+	assert.True(t, len(pc.Priority) == 0 && len(pc.Fields["series"]) == 1 && pc.Fields["series"][0] == "r18dev")
 	pc = PriorityConfig{}
 	require.NoError(t, json.Unmarshal([]byte(`{"priority":"notanarray"}`), &pc))
 	assert.Nil(t, pc.Priority)
@@ -185,10 +163,7 @@ func TestOutputNFOAndPriorityJSONYAML(t *testing.T) {
 	pf := &PriorityConfig{Priority: []string{"r18dev", "dmm"}, Fields: map[string][]string{"series": {}, "title": {"dmm"}, "genre": nil}}
 	require.NotNil(t, pf.PerFieldOverride("series"))
 	assert.Equal(t, []string{"dmm"}, pf.PerFieldOverride("title"))
-	assert.Nil(t, pf.PerFieldOverride("genre"))
-	assert.Nil(t, pf.PerFieldOverride("maker"))
-	var nilP *PriorityConfig
-	assert.Nil(t, nilP.PerFieldOverride("series"))
+	assert.True(t, pf.PerFieldOverride("genre") == nil && pf.PerFieldOverride("maker") == nil && (*PriorityConfig)(nil).PerFieldOverride("series") == nil)
 
 	jp, err := json.Marshal(PriorityConfig{Priority: []string{"r18dev"}, Fields: map[string][]string{"series": {}, "title": {"dmm"}}})
 	require.NoError(t, err)
@@ -205,24 +180,20 @@ func TestScrapersConfigJSONYAMLAndHelpers(t *testing.T) {
 		sc.resolver = newEnabledResolver()
 		require.NoError(t, json.Unmarshal([]byte(`{"dmm":{"rate_limit":250}}`), &sc))
 		require.NoError(t, sc.Finalize(newEnabledResolver()))
-		assert.False(t, sc.ResolvedSettings("dmm").Enabled)
-		assert.Equal(t, 250, sc.ResolvedSettings("dmm").RateLimit)
+		assert.True(t, !sc.ResolvedSettings("dmm").Enabled && sc.ResolvedSettings("dmm").RateLimit == 250)
 
 		for _, bad := range []string{
 			`[]`, `{"user_agent":123}`, `{"referer":123}`, `{"timeout_seconds":"nope"}`,
 			`{"request_timeout_seconds":"nope"}`, `{"priority":"not-array"}`, `{"proxy":"x"}`,
 			`{"flaresolverr":"x"}`, `{"scrape_actress":"x"}`, `{"browser":"x"}`,
 			`{"r18dev":"request_delay"}`, `{"r18dev":{"unknown":0}}`,
-			`{"r18dev":{"request_delay":0,"unknown":0}}`, `{"r18dev":{"request_delay":"bad"}}`,
-			`{"r18dev":{"max_retries":[]}}`,
+			`{"r18dev":{"request_delay":0,"unknown":0}}`, `{"r18dev":{"request_delay":"bad"}}`, `{"r18dev":{"max_retries":[]}}`,
 		} {
 			var s ScrapersConfig
 			assert.Error(t, json.Unmarshal([]byte(bad), &s), bad)
 		}
-		var su ScrapersConfig
-		su.resolver = &staticTestConfigResolver{registered: map[string]bool{"r18dev": true}}
+		su := ScrapersConfig{resolver: &staticTestConfigResolver{registered: map[string]bool{"r18dev": true}}}
 		assert.ErrorContains(t, json.Unmarshal([]byte(`{"mystery_scraper":{"enabled":true}}`), &su), "unknown scraper")
-
 		var sn ScrapersConfig
 		require.NoError(t, json.Unmarshal([]byte(`{"r18dev":null,"dmm":{}}`), &sn))
 		assert.Empty(t, sn.Overrides)
@@ -240,15 +211,14 @@ func TestScrapersConfigJSONYAMLAndHelpers(t *testing.T) {
 		var sy ScrapersConfig
 		require.NoError(t, sy.UnmarshalYAML(nil))
 		require.NoError(t, yaml.Unmarshal([]byte("priority: \"\"\n"), &sy))
-		assert.Nil(t, sy.Priority)
 		require.NoError(t, yaml.Unmarshal([]byte("r18dev: {}\n"), &sy))
 		require.NoError(t, yaml.Unmarshal([]byte("r18dev: null\n"), &sy))
+		assert.Nil(t, sy.Priority)
 		assert.Error(t, sy.UnmarshalYAML(&yaml.Node{Kind: yaml.ScalarNode, Value: "x"}))
 		su := ScrapersConfig{resolver: &staticTestConfigResolver{registered: map[string]bool{"r18dev": true}}}
 		assert.ErrorContains(t, yaml.Unmarshal([]byte("mystery_scraper:\n  enabled: true\n"), &su), "unknown scraper")
 		assert.NoError(t, sy.validateYAMLScraperKeys("r18dev", &yaml.Node{Kind: yaml.ScalarNode, Value: "x"}))
-		assert.False(t, scraperYAMLHasEnabledKey(nil))
-		assert.False(t, scraperYAMLHasEnabledKey(&yaml.Node{Kind: yaml.ScalarNode, Value: "x"}))
+		assert.False(t, scraperYAMLHasEnabledKey(nil) || scraperYAMLHasEnabledKey(&yaml.Node{Kind: yaml.ScalarNode, Value: "x"}))
 		assert.True(t, scraperYAMLHasEnabledKey(&yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{{Value: "enabled"}, {Value: "true"}}}))
 		assert.False(t, scraperYAMLHasEnabledKey(&yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{{Value: "rate_limit"}, {Value: "500"}}}))
 	})
@@ -256,19 +226,15 @@ func TestScrapersConfigJSONYAMLAndHelpers(t *testing.T) {
 	t.Run("overrides, finalize, marshal, and WithScraperDefaults", func(t *testing.T) {
 		assert.ErrorContains(t, (&ScrapersConfig{}).Finalize(nil), "nil resolver")
 		sc := &ScrapersConfig{resolver: newEnabledResolver()}
-		assert.True(t, sc.defaultEnabled("r18dev"))
-		assert.False(t, sc.defaultEnabled("dmm"))
-		assert.False(t, sc.defaultEnabled("ghost"))
+		assert.True(t, sc.defaultEnabled("r18dev") && !sc.defaultEnabled("dmm") && !sc.defaultEnabled("ghost"))
 		sc.ApplyOverride("dmm")
 		assert.Nil(t, sc.Overrides)
 		sc.ApplyOverride("dmm", func(s *models.ScraperSettings) { s.Enabled, s.Language = true, "ja" })
 		assert.True(t, sc.Overrides["dmm"].Enabled)
 		g, ok := (&ScrapersConfig{}).UserOverride("dmm")
-		assert.False(t, ok)
-		assert.Nil(t, g)
+		assert.True(t, !ok && g == nil)
 		g, ok = (&ScrapersConfig{Overrides: map[string]*models.ScraperSettings{}}).UserOverride("dmm")
-		assert.False(t, ok)
-		assert.Nil(t, g)
+		assert.True(t, !ok && g == nil)
 		assert.Equal(t, models.ScraperSettings{}, (&ScrapersConfig{Overrides: map[string]*models.ScraperSettings{}}).ResolvedSettings("dmm"))
 		sc2 := &ScrapersConfig{Overrides: map[string]*models.ScraperSettings{"custom": {Enabled: true}}}
 		require.NoError(t, sc2.Finalize(&staticTestConfigResolver{registered: map[string]bool{}, defaults: map[string]models.ScraperSettings{}}))
@@ -277,26 +243,20 @@ func TestScrapersConfigJSONYAMLAndHelpers(t *testing.T) {
 
 		jm, err := json.Marshal(&ScrapersConfig{UserAgent: "ua", Priority: []string{"dmm"}, Overrides: map[string]*models.ScraperSettings{"dmm": {Enabled: true, RateLimit: 2000}}})
 		require.NoError(t, err)
-		assert.Contains(t, string(jm), `"dmm"`)
-		assert.Contains(t, string(jm), `"enabled":true`)
+		assert.Contains(t, string(jm), `"dmm":{"enabled":true`)
 
-		var nilCfg *Config
-		assert.Nil(t, nilCfg.WithScraperDefaults())
+		assert.Nil(t, (*Config)(nil).WithScraperDefaults())
 		plain := DefaultConfig(nil, nil)
 		assert.NotSame(t, plain, plain.WithScraperDefaults())
 		c1 := DefaultConfig(nil, nil)
 		c1.Scrapers.Overrides = nil
-		require.NoError(t, c1.Scrapers.Finalize(stubResolver{defaults: map[string]models.ScraperSettings{"alpha": {Enabled: true, Language: "en"}}}))
-		assert.Equal(t, "en", c1.WithScraperDefaults().Scrapers.Overrides["alpha"].Language)
-		assert.Empty(t, c1.Scrapers.Overrides)
+		require.NoError(t, c1.Scrapers.Finalize(&staticTestConfigResolver{defaults: map[string]models.ScraperSettings{"alpha": {Enabled: true, Language: "en"}}}))
+		assert.True(t, c1.WithScraperDefaults().Scrapers.Overrides["alpha"].Language == "en" && len(c1.Scrapers.Overrides) == 0)
 		c2 := DefaultConfig(nil, nil)
 		c2.Scrapers.Overrides = map[string]*models.ScraperSettings{"alpha": {Language: "ja"}}
-		require.NoError(t, c2.Scrapers.Finalize(stubResolver{defaults: map[string]models.ScraperSettings{"alpha": {Enabled: true, Language: "en", RateLimit: 5}, "beta": {Enabled: true, Language: "en"}}}))
+		require.NoError(t, c2.Scrapers.Finalize(&staticTestConfigResolver{defaults: map[string]models.ScraperSettings{"alpha": {Enabled: true, Language: "en", RateLimit: 5}, "beta": {Enabled: true, Language: "en"}}}))
 		got2 := c2.WithScraperDefaults()
-		assert.Equal(t, "ja", got2.Scrapers.Overrides["alpha"].Language)
-		assert.Equal(t, 5, got2.Scrapers.Overrides["alpha"].RateLimit)
-		assert.Equal(t, "en", got2.Scrapers.Overrides["beta"].Language)
-		assert.Len(t, c2.Scrapers.Overrides, 1)
+		assert.True(t, got2.Scrapers.Overrides["alpha"].Language == "ja" && got2.Scrapers.Overrides["alpha"].RateLimit == 5 && got2.Scrapers.Overrides["beta"].Language == "en" && len(c2.Scrapers.Overrides) == 1)
 	})
 }
 
@@ -306,12 +266,10 @@ func TestMigrationsSaveFreshAndLoadForMigration(t *testing.T) {
 		dir := t.TempDir()
 
 		lp := filepath.Join(dir, "legacy.yaml")
-		legacyYAML := "config_version: 2\nserver:\n  port: 9999\nscrapers:\n  dmm:\n    enabled: false\n    removed_legacy_key: true\n    proxy:\n      url: \"http://legacy-proxy:8080\"\n  r18dev:\n    enabled: false\n"
-		require.NoError(t, os.WriteFile(lp, []byte(legacyYAML), 0o644))
+		require.NoError(t, os.WriteFile(lp, []byte("config_version: 2\nserver:\n  port: 9999\nscrapers:\n  dmm:\n    enabled: false\n    removed_legacy_key: true\n    proxy:\n      url: \"http://legacy-proxy:8080\"\n  r18dev:\n    enabled: false\n"), 0o644))
 		cfg, err := LoadOrCreate(lp)
 		require.NoError(t, err)
-		assert.Equal(t, CurrentConfigVersion, cfg.ConfigVersion)
-		assert.Equal(t, DefaultConfig(nil, nil).Server.Port, cfg.Server.Port)
+		assert.True(t, cfg.ConfigVersion == CurrentConfigVersion && cfg.Server.Port == DefaultConfig(nil, nil).Server.Port)
 		saved, _ := os.ReadFile(lp)
 		assert.NotContains(t, string(saved), "removed_legacy_key")
 		baks, _ := filepath.Glob(lp + ".bak-*")
@@ -321,8 +279,7 @@ func TestMigrationsSaveFreshAndLoadForMigration(t *testing.T) {
 		require.NoError(t, os.WriteFile(cp, []byte("config_version: 3\nserver:\n  port: 9090\nscrapers:\n  priority:\n    - dmm\n"), 0o644))
 		cc, err := LoadOrCreate(cp)
 		require.NoError(t, err)
-		assert.Equal(t, 9090, cc.Server.Port)
-		assert.Equal(t, []string{"dmm"}, cc.Scrapers.Priority)
+		assert.True(t, cc.Server.Port == 9090 && len(cc.Scrapers.Priority) == 1 && cc.Scrapers.Priority[0] == "dmm")
 
 		np := filepath.Join(dir, "newer.yaml")
 		require.NoError(t, os.WriteFile(np, []byte("config_version: 999\nserver:\n  port: 8080\n"), 0o644))
@@ -350,8 +307,7 @@ func TestMigrationsSaveFreshAndLoadForMigration(t *testing.T) {
 		RegisterMigration(&mockMigration{fromVersions: []int{2}, toVersion: 3, migrateFn: func(*Config) error { seen = GetMigrationContext().ConfigPath; return nil }})
 		c := DefaultConfig(nil, nil)
 		c.ConfigVersion = 2
-		ctx := MigrationContext{ConfigPath: "/custom/path.yaml"}
-		require.NoError(t, migrateToCurrentWithContext(c, &ctx))
+		require.NoError(t, migrateToCurrentWithContext(c, &MigrationContext{ConfigPath: "/custom/path.yaml"}))
 		assert.Equal(t, "/custom/path.yaml", seen)
 
 		resetMigrations()
@@ -371,10 +327,9 @@ func TestMigrationsSaveFreshAndLoadForMigration(t *testing.T) {
 
 		base := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(base, "/cfg/c.yaml", []byte("config_version: 2\n"), 0o644))
-		mctx := MigrationContext{ConfigPath: "/cfg/c.yaml", fs: newFailFileFS(base, errors.New("disk full"), nil, nil)}
 		mc := DefaultConfig(nil, nil)
 		mc.ConfigVersion = 2
-		require.ErrorContains(t, NewLegacyMigration().migrateWithContext(mc, &mctx), "failed to create backup")
+		require.ErrorContains(t, NewLegacyMigration().migrateWithContext(mc, &MigrationContext{ConfigPath: "/cfg/c.yaml", fs: newFailFileFS(base, errors.New("disk full"), nil, nil)}), "failed to create backup")
 	})
 
 	t.Run("LoadForMigration and SaveFresh", func(t *testing.T) {
@@ -382,8 +337,7 @@ func TestMigrationsSaveFreshAndLoadForMigration(t *testing.T) {
 		cfg, err := cs.LoadForMigration("/missing/config.yaml")
 		require.NoError(t, err)
 		assert.Equal(t, CurrentConfigVersion, cfg.ConfigVersion)
-		csErr := NewConfigStorage(&hookFS{Fs: afero.NewMemMapFs(), onOpen: func(string) (afero.File, error) { return nil, errors.New("read boom") }}, noopLockFactory)
-		_, err = csErr.LoadForMigration("/cfg/config.yaml")
+		_, err = NewConfigStorage(&hookFS{Fs: afero.NewMemMapFs(), onOpen: func(string) (afero.File, error) { return nil, errors.New("read boom") }}, noopLockFactory).LoadForMigration("/cfg/config.yaml")
 		require.ErrorContains(t, err, "failed to read config file")
 
 		dir := t.TempDir()
@@ -410,7 +364,7 @@ func TestMigrationsSaveFreshAndLoadForMigration(t *testing.T) {
 		require.ErrorContains(t, SaveFresh(DefaultConfig(nil, nil), unreachableConfigPath(t)), "failed to create config directory")
 		require.ErrorContains(t, NewConfigStorage(afero.NewMemMapFs(), errLockFactory).SaveFresh(DefaultConfig(nil, nil), "/c.yaml"), "lock boom")
 		require.ErrorContains(t, cs.writeConfigFreshLocked(DefaultConfig(nil, nil), "/c.yaml", func(*Config) (*yaml.Node, error) { return nil, errors.New("doc boom") }, defaultYAMLEncoderFactory), "doc boom")
-		require.ErrorContains(t, cs.writeConfigFreshLocked(DefaultConfig(nil, nil), "/c.yaml", configToYAMLDocument, func(io.Writer) yamlEncoder { return &failingYAMLEncoder{encodeErr: errors.New("enc boom")} }), "enc boom")
+		require.ErrorContains(t, cs.writeConfigFreshLocked(DefaultConfig(nil, nil), "/c.yaml", configToYAMLDocument, func(io.Writer) yamlEncoder { return &testYAMLEncoder{encodeErr: errors.New("enc boom")} }), "enc boom")
 	})
 
 	t.Run("migrateExistingConfig and CreateFromEmbedded edges", func(t *testing.T) {
@@ -440,11 +394,9 @@ func TestMigrationsSaveFreshAndLoadForMigration(t *testing.T) {
 
 		invalid := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(invalid, "/cfg/config.yaml", []byte("config_version: "+strconv.Itoa(CurrentConfigVersion)+"\ndatabase:\n    type: postgres\n"), 0o644))
-		b2 := afero.NewMemMapFs()
-		cnt := 0
+		b2, cnt := afero.NewMemMapFs(), 0
 		_, err = NewConfigStorage(&hookFS{Fs: b2, onOpen: func(n string) (afero.File, error) {
-			cnt++
-			if cnt == 3 {
+			if cnt++; cnt == 3 {
 				return invalid.Open("/cfg/config.yaml")
 			}
 			return b2.Open(n)
@@ -467,11 +419,7 @@ func TestMigrationsSaveFreshAndLoadForMigration(t *testing.T) {
 				_ = GetMigrationContext()
 				_, _ = lookupMigration(2)
 			}(i)
-			go func() {
-				defer wg.Done()
-				_, err := LoadOrCreate(p2)
-				errs <- err
-			}()
+			go func() { defer wg.Done(); _, err := LoadOrCreate(p2); errs <- err }()
 		}
 		wg.Wait()
 		close(errs)
@@ -480,8 +428,7 @@ func TestMigrationsSaveFreshAndLoadForMigration(t *testing.T) {
 		}
 
 		if runtime.GOOS != "windows" {
-			wp := filepath.Join(t.TempDir(), "conc.yaml")
-			werr := make(chan error, 8)
+			wp, werr := filepath.Join(t.TempDir(), "conc.yaml"), make(chan error, 8)
 			for i := range 8 {
 				wg.Add(1)
 				go func(idx int) {
@@ -562,13 +509,9 @@ func TestEnvOverridesNormalizeAndSettingsHash(t *testing.T) {
 		mc := DefaultConfig(nil, nil)
 		mc.Logging.Output = "data/logs/app.log"
 		ApplyEnvironmentOverrides(mc)
-		assert.Equal(t, "debug", mc.Logging.Level)
-		assert.Equal(t, "0077", mc.System.Umask)
-		assert.Equal(t, "/custom/db.sqlite", mc.Database.DSN)
-		assert.Equal(t, "/var/log/javinizer/app.log", mc.Logging.Output)
+		assert.True(t, mc.Logging.Level == "debug" && mc.System.Umask == "0077" && mc.Database.DSN == "/custom/db.sqlite" && mc.Logging.Output == "/var/log/javinizer/app.log")
 
-		dc := DefaultConfig(nil, nil)
-		dp := filepath.Join(t.TempDir(), "offline-dump.json")
+		dc, dp := DefaultConfig(nil, nil), filepath.Join(t.TempDir(), "offline-dump.json")
 		ApplyEnvironmentOverrides(dc, func(k string) string {
 			if k == "JAVINIZER_R18DEV_DUMP_PATH" {
 				return dp
@@ -582,49 +525,33 @@ func TestEnvOverridesNormalizeAndSettingsHash(t *testing.T) {
 		require.NoError(t, os.WriteFile(ap, []byte("api:\n  security:\n    allowed_directories: [/home/user/videos, /media/storage]\n    denied_directories: [/tmp, /var]\n    max_files_per_scan: 5000\n    scan_timeout_seconds: 60\n    allowed_origins: [\"http://localhost:3000\"]\n"), 0o644))
 		ac, err := Load(ap)
 		require.NoError(t, err)
-		assert.Equal(t, 5000, ac.API.Security.MaxFilesPerScan)
-		assert.Equal(t, 60, ac.API.Security.ScanTimeoutSeconds)
+		assert.True(t, ac.API.Security.MaxFilesPerScan == 5000 && ac.API.Security.ScanTimeoutSeconds == 60)
 	})
 
 	t.Run("normalize and prepare", func(t *testing.T) {
-		assert.False(t, normalize(nil))
-		assert.False(t, normalizeTranslationConfig(nil))
-		assert.False(t, normalizeField(nil, "d", true))
+		assert.False(t, normalize(nil) || normalizeTranslationConfig(nil) || normalizeField(nil, "d", true))
 		emptyField := "  "
-		assert.True(t, normalizeField(&emptyField, "d", false))
-		assert.Equal(t, "d", emptyField)
-		ch, err := Prepare(nil)
-		assert.NoError(t, err)
-		assert.False(t, ch)
-		ch, err = PrepareForPersistence(nil)
-		assert.NoError(t, err)
-		assert.False(t, ch)
-		ch, err = PrepareRuntime(nil)
-		assert.NoError(t, err)
-		assert.False(t, ch)
+		assert.True(t, normalizeField(&emptyField, "d", false) && emptyField == "d")
+		for _, fn := range []func(*Config) (bool, error){Prepare, PrepareForPersistence, PrepareRuntime} {
+			ch, err := fn(nil)
+			assert.True(t, !ch && err == nil)
+		}
 
-		var nilMode *models.DeepLMode
-		assert.False(t, normalizeTranslationMode(nilMode, models.DeepLModeFree))
-		m := models.DeepLMode("PRO")
-		assert.True(t, normalizeTranslationMode(&m, models.DeepLModeFree))
-		assert.Equal(t, models.DeepLModePro, m)
-		assert.False(t, normalizeTranslationMode(&m, models.DeepLModeFree))
-		m2 := models.DeepLMode("  ")
-		assert.True(t, normalizeTranslationMode(&m2, models.DeepLModeFree))
-		assert.Equal(t, models.DeepLModeFree, m2)
+		assert.False(t, normalizeTranslationMode((*models.DeepLMode)(nil), models.DeepLModeFree))
+		m, m2 := models.DeepLMode("PRO"), models.DeepLMode("  ")
+		assert.True(t, normalizeTranslationMode(&m, models.DeepLModeFree) && m == models.DeepLModePro && !normalizeTranslationMode(&m, models.DeepLModeFree))
+		assert.True(t, normalizeTranslationMode(&m2, models.DeepLModeFree) && m2 == models.DeepLModeFree)
 
 		cfg := DefaultConfig(nil, nil)
 		require.NoError(t, cfg.Scrapers.Finalize(NewTestScraperConfigResolverInterface()))
 		cfg.Database.Type, cfg.Scrapers.Referer = " SQLITE ", ""
-		cfg.Scrapers.Overrides["r18dev"] = &models.ScraperSettings{}
-		cfg.Scrapers.Overrides["javlibrary"] = &models.ScraperSettings{Language: " JA "}
+		cfg.Scrapers.Overrides["r18dev"], cfg.Scrapers.Overrides["javlibrary"] = &models.ScraperSettings{}, &models.ScraperSettings{Language: " JA "}
 		cfg.Metadata.Translation.Provider, cfg.Metadata.Translation.TimeoutSeconds = " OpenAI ", 0
-		assert.True(t, normalize(cfg))
-		assert.False(t, normalize(cfg))
+		assert.True(t, normalize(cfg) && !normalize(cfg))
 
 		pe := DefaultConfig(nil, nil)
 		pe.Scrapers.Priority = []string{}
-		_, err = Prepare(pe)
+		_, err := Prepare(pe)
 		assert.ErrorContains(t, err, "scrapers.priority")
 		pe.Scrapers.Priority = nil
 		_, err = Prepare(pe)
@@ -681,9 +608,8 @@ func TestEnvOverridesNormalizeAndSettingsHash(t *testing.T) {
 		}{{"", models.GoogleModeFree}, {"  ", models.GoogleModeFree}, {" FREE ", models.GoogleModeFree}, {" PaId ", models.GoogleModePaid}} {
 			assert.Equal(t, tc.want, (TranslationConfig{Google: GoogleTranslationConfig{Mode: tc.in}}).EffectiveGoogleMode())
 		}
-		assert.False(t, (OpenAICompatibleTranslationConfig{}).EffectiveEnableThinking())
 		tr, fa := true, false
+		assert.False(t, (OpenAICompatibleTranslationConfig{}).EffectiveEnableThinking() || (OpenAICompatibleTranslationConfig{EnableThinking: &fa}).EffectiveEnableThinking())
 		assert.True(t, (OpenAICompatibleTranslationConfig{EnableThinking: &tr}).EffectiveEnableThinking())
-		assert.False(t, (OpenAICompatibleTranslationConfig{EnableThinking: &fa}).EffectiveEnableThinking())
 	})
 }

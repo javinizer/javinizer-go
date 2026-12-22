@@ -36,28 +36,24 @@ func (b *bufferedGoogleBody) Read(p []byte) (int, error) {
 	}
 	return b.Reader.Read(p)
 }
+func (b *bufferedGoogleBody) Close() error { b.closed.Add(1); return nil }
 
-func (b *bufferedGoogleBody) Close() error {
-	b.closed.Add(1)
-	return nil
-}
-
-type bufferedGoogleClient struct {
-	release chan struct{}
-	calls   atomic.Int32
-	closed  atomic.Int32
-}
-
-func (c *bufferedGoogleClient) Do(req *http.Request) (*http.Response, error) {
-	c.calls.Add(1)
+func googleTranslatedResp(req *http.Request, release <-chan struct{}, closed *atomic.Int32) (*http.Response, error) {
 	data, err := json.Marshal([][][]string{{{"translated: " + req.URL.Query().Get("q")}}})
 	if err != nil {
 		return nil, err
 	}
-	return &http.Response{
-		StatusCode: http.StatusOK, Header: make(http.Header), Request: req,
-		Body: &bufferedGoogleBody{Reader: strings.NewReader(string(data)), release: c.release, closed: &c.closed},
-	}, nil
+	return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: &bufferedGoogleBody{strings.NewReader(string(data)), release, closed}}, nil
+}
+
+type bufferedGoogleClient struct {
+	release       chan struct{}
+	calls, closed atomic.Int32
+}
+
+func (c *bufferedGoogleClient) Do(req *http.Request) (*http.Response, error) {
+	c.calls.Add(1)
+	return googleTranslatedResp(req, c.release, &c.closed)
 }
 
 func closeIfOpen(ch chan struct{}) {
@@ -70,108 +66,81 @@ func closeIfOpen(ch chan struct{}) {
 
 func TestGoogleFreeCanceledAdmissionWithBufferedResponses(t *testing.T) {
 	for _, deadline := range []bool{false, true} {
-		name := "cancel"
-		if deadline {
-			name = "deadline"
-		}
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
-				wantErr := context.Canceled
-				if deadline {
-					cancel()
-					ctx, cancel = context.WithTimeout(t.Context(), time.Second)
-					wantErr = context.DeadlineExceeded
-				}
-				defer cancel()
-				client := &bufferedGoogleClient{release: make(chan struct{})}
-				defer closeIfOpen(client.release)
-				provider := NewGoogleProvider(Config{}, client)
-				texts := []string{"一", "二", "三", "四", "五", "queued sixth"}
-				before := append([]string(nil), texts...)
-				done := make(chan translateOutcome, 1)
-				go func() {
-					res, err := provider.Translate(ctx, "ja", "en", texts)
-					done <- translateOutcome{res, err}
-				}()
-				synctest.Wait()
-				require.Equal(t, int32(5), client.calls.Load())
-				require.Zero(t, client.closed.Load())
-				if deadline {
-					time.Sleep(time.Second)
-				} else {
-					cancel()
-				}
-				synctest.Wait()
-				require.ErrorIs(t, ctx.Err(), wantErr)
-				select {
-				case <-done:
-					t.Fatal("returned before joining buffered response workers")
-				default:
-				}
-				close(client.release)
-				synctest.Wait()
-				got := <-done
-				require.Nil(t, got.result)
-				require.ErrorIs(t, got.err, wantErr)
-				require.Equal(t, int32(5), client.calls.Load())
-				require.Equal(t, int32(5), client.closed.Load())
-				require.Equal(t, before, texts)
-				retried, err := provider.Translate(t.Context(), "ja", "en", texts)
-				require.NoError(t, err)
-				want := make([]string, len(texts))
-				for i, text := range texts {
-					want[i] = "translated: " + text
-				}
-				require.Equal(t, want, retried.Texts)
-				require.Equal(t, int32(11), client.calls.Load())
-				require.Equal(t, int32(11), client.closed.Load())
-			})
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			wantErr := context.Canceled
+			if deadline {
+				cancel()
+				ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+				wantErr = context.DeadlineExceeded
+			}
+			defer cancel()
+			client := &bufferedGoogleClient{release: make(chan struct{})}
+			defer closeIfOpen(client.release)
+			provider := NewGoogleProvider(Config{}, client)
+			texts := []string{"一", "二", "三", "四", "五", "queued sixth"}
+			before := append([]string(nil), texts...)
+			done := make(chan translateOutcome, 1)
+			go func() { res, err := provider.Translate(ctx, "ja", "en", texts); done <- translateOutcome{res, err} }()
+			synctest.Wait()
+			require.True(t, client.calls.Load() == 5 && client.closed.Load() == 0)
+			if deadline {
+				time.Sleep(time.Second)
+			} else {
+				cancel()
+			}
+			synctest.Wait()
+			require.ErrorIs(t, ctx.Err(), wantErr)
+			select {
+			case <-done:
+				t.Fatal("returned before joining buffered response workers")
+			default:
+			}
+			close(client.release)
+			synctest.Wait()
+			got := <-done
+			require.True(t, got.result == nil && errors.Is(got.err, wantErr) && client.calls.Load() == 5 && client.closed.Load() == 5)
+			require.Equal(t, before, texts)
+			retried, err := provider.Translate(t.Context(), "ja", "en", texts)
+			require.NoError(t, err)
+			want := make([]string, len(texts))
+			for i, s := range texts {
+				want[i] = "translated: " + s
+			}
+			require.Equal(t, want, retried.Texts)
+			require.True(t, client.calls.Load() == 11 && client.closed.Load() == 11)
 		})
 	}
 }
 
 func TestGooglePaidMalformedBaseDoesNotExposeAPIKey(t *testing.T) {
 	calls := 0
-	client := &http.Client{Transport: failurePathTransport(func(*http.Request) (*http.Response, error) {
-		calls++
-		return nil, fmt.Errorf("unexpected request")
-	})}
-	cfg := Config{Google: googleConfig{Mode: models.GoogleModePaid, APIKey: "sensitive-fixture-key", BaseURL: "://invalid"}}
-	result, err := NewGoogleProvider(cfg, client).Translate(context.Background(), "ja", "en", []string{"private-text"})
-	require.Nil(t, result)
-	require.Error(t, err)
-	require.Zero(t, calls)
+	client := &http.Client{Transport: failurePathTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, fmt.Errorf("unexpected request") })}
+	res, err := NewGoogleProvider(Config{Google: googleConfig{Mode: models.GoogleModePaid, APIKey: "sensitive-fixture-key", BaseURL: "://invalid"}}, client).Translate(context.Background(), "ja", "en", []string{"private-text"})
+	require.True(t, res == nil && err != nil && calls == 0)
 	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
-		for _, secret := range []string{"sensitive-fixture-key", "private-text", "://invalid"} {
-			require.NotContains(t, cause.Error(), secret)
+		for _, s := range []string{"sensitive-fixture-key", "private-text", "://invalid"} {
+			require.NotContains(t, cause.Error(), s)
 		}
 	}
 	var typed *translationError
 	require.ErrorAs(t, err, &typed)
-	require.Equal(t, TranslationErrorProvider, typed.Kind)
-	require.EqualError(t, err, "google paid translation request construction failed")
-	require.Nil(t, errors.Unwrap(err))
-}
-
-type orderedGoogleResponse struct {
-	release chan struct{}
-	status  int
+	require.True(t, typed.Kind == TranslationErrorProvider && err.Error() == "google paid translation request construction failed" && errors.Unwrap(err) == nil)
 }
 
 type orderedGoogleClient struct {
-	responses map[string]orderedGoogleResponse
-	requests  chan *http.Request
-	closed    atomic.Int32
+	responses map[string]struct {
+		release chan struct{}
+		status  int
+	}
+	requests chan *http.Request
+	closed   atomic.Int32
 }
 
 func (c *orderedGoogleClient) Do(req *http.Request) (*http.Response, error) {
-	response := c.responses[req.URL.Query().Get("q")]
+	r := c.responses[req.URL.Query().Get("q")]
 	c.requests <- req
-	return &http.Response{
-		StatusCode: response.status, Header: make(http.Header), Request: req,
-		Body: &bufferedGoogleBody{Reader: strings.NewReader(`[[["translated"]]]`), release: response.release, closed: &c.closed},
-	}, nil
+	return &http.Response{StatusCode: r.status, Header: make(http.Header), Request: req, Body: &bufferedGoogleBody{strings.NewReader(`[[["translated"]]]`), r.release, &c.closed}}, nil
 }
 
 func TestGoogleFreeJoinsAllWorkersAfterProviderFailure(t *testing.T) {
@@ -179,36 +148,36 @@ func TestGoogleFreeJoinsAllWorkersAfterProviderFailure(t *testing.T) {
 		first, second, last := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		defer func() { closeIfOpen(first); closeIfOpen(second); closeIfOpen(last) }()
 		client := &orderedGoogleClient{
-			responses: map[string]orderedGoogleResponse{
-				"first":  {first, http.StatusServiceUnavailable},
-				"second": {second, http.StatusUnprocessableEntity},
-				"last":   {last, http.StatusOK},
+			responses: map[string]struct {
+				release chan struct{}
+				status  int
+			}{
+				"first": {first, 503}, "second": {second, 422}, "last": {last, 200},
 			},
 			requests: make(chan *http.Request, 3),
 		}
 		provider := NewGoogleProvider(Config{}, client)
 		done := make(chan error, 1)
 		go func() {
-			result, err := provider.Translate(t.Context(), "ja", "en", []string{"last", "second", "first"})
-			if result != nil {
+			if res, err := provider.Translate(t.Context(), "ja", "en", []string{"last", "second", "first"}); res != nil {
 				done <- nil
-				return
+			} else {
+				done <- err
 			}
-			done <- err
 		}()
 		synctest.Wait()
 		require.Len(t, client.requests, 3)
-		requests := []*http.Request{<-client.requests, <-client.requests, <-client.requests}
+		reqs := []*http.Request{<-client.requests, <-client.requests, <-client.requests}
 		close(first)
 		synctest.Wait()
 		require.Equal(t, int32(1), client.closed.Load())
+		for _, req := range reqs {
+			require.ErrorIs(t, req.Context().Err(), context.Canceled)
+		}
 		select {
 		case <-done:
 			t.Fatal("returned before joining remaining responses")
 		default:
-		}
-		for _, req := range requests {
-			require.ErrorIs(t, req.Context().Err(), context.Canceled)
 		}
 		close(second)
 		synctest.Wait()
@@ -220,12 +189,9 @@ func TestGoogleFreeJoinsAllWorkersAfterProviderFailure(t *testing.T) {
 		}
 		close(last)
 		synctest.Wait()
-		err := <-done
-		var providerErr *translationError
-		require.ErrorAs(t, err, &providerErr)
-		require.Equal(t, TranslationErrorHTTPStatus, providerErr.Kind)
-		require.Equal(t, http.StatusServiceUnavailable, providerErr.StatusCode)
-		require.Equal(t, int32(3), client.closed.Load())
+		var pe *translationError
+		require.ErrorAs(t, <-done, &pe)
+		require.True(t, pe.Kind == TranslationErrorHTTPStatus && pe.StatusCode == 503 && client.closed.Load() == 3)
 	})
 }
 
@@ -235,10 +201,9 @@ func TestGoogleFreeAllAdmittedBufferedResultsSurviveCancellation(t *testing.T) {
 		defer cancel()
 		client := &bufferedGoogleClient{release: make(chan struct{})}
 		defer closeIfOpen(client.release)
-		provider := NewGoogleProvider(Config{}, client)
 		done := make(chan translateOutcome, 1)
 		go func() {
-			res, err := provider.Translate(ctx, "ja", "en", []string{"one", "two"})
+			res, err := NewGoogleProvider(Config{}, client).Translate(ctx, "ja", "en", []string{"one", "two"})
 			done <- translateOutcome{res, err}
 		}()
 		synctest.Wait()
@@ -253,17 +218,14 @@ func TestGoogleFreeAllAdmittedBufferedResultsSurviveCancellation(t *testing.T) {
 		close(client.release)
 		synctest.Wait()
 		got := <-done
-		require.NoError(t, got.err)
+		require.True(t, got.err == nil && client.closed.Load() == 2)
 		require.Equal(t, []string{"translated: one", "translated: two"}, got.result.Texts)
-		require.Equal(t, int32(2), client.closed.Load())
 	})
 }
 
 type saturatedGoogleClient struct {
-	retry  atomic.Bool
-	calls  atomic.Int32
-	active atomic.Int32
-	closed atomic.Int32
+	retry                 atomic.Bool
+	calls, active, closed atomic.Int32
 }
 
 func (c *saturatedGoogleClient) Do(req *http.Request) (*http.Response, error) {
@@ -274,14 +236,7 @@ func (c *saturatedGoogleClient) Do(req *http.Request) (*http.Response, error) {
 		<-req.Context().Done()
 		return nil, req.Context().Err()
 	}
-	data, err := json.Marshal([][][]string{{{"translated: " + req.URL.Query().Get("q")}}})
-	if err != nil {
-		return nil, err
-	}
-	return &http.Response{
-		StatusCode: http.StatusOK, Header: make(http.Header), Request: req,
-		Body: &bufferedGoogleBody{Reader: strings.NewReader(string(data)), closed: &c.closed},
-	}, nil
+	return googleTranslatedResp(req, nil, &c.closed)
 }
 
 func TestGoogleFreeCancellationWhileAdmissionSaturatedJoinsWorkers(t *testing.T) {
@@ -293,36 +248,26 @@ func TestGoogleFreeCancellationWhileAdmissionSaturatedJoinsWorkers(t *testing.T)
 		texts := []string{"一", "二", "三", "四", "五", "queued sixth"}
 		before := append([]string(nil), texts...)
 		done := make(chan translateOutcome, 1)
-		go func() {
-			res, err := provider.Translate(ctx, "ja", "en", texts)
-			done <- translateOutcome{res, err}
-		}()
+		go func() { res, err := provider.Translate(ctx, "ja", "en", texts); done <- translateOutcome{res, err} }()
 		synctest.Wait()
-		require.Equal(t, int32(5), client.calls.Load())
-		require.Equal(t, int32(5), client.active.Load())
+		require.True(t, client.calls.Load() == 5 && client.active.Load() == 5)
 		cancel()
 		synctest.Wait()
 		got := <-done
-		require.Nil(t, got.result)
-		require.EqualError(t, got.err, "google free translation request failed")
-		var providerErr *translationError
-		require.ErrorAs(t, got.err, &providerErr)
-		require.Equal(t, TranslationErrorProvider, providerErr.Kind)
-		require.Equal(t, int32(5), client.calls.Load())
-		require.Zero(t, client.active.Load())
+		var pe *translationError
+		require.True(t, got.result == nil && errors.As(got.err, &pe) && pe.Kind == TranslationErrorProvider && got.err.Error() == "google free translation request failed")
+		require.True(t, client.calls.Load() == 5 && client.active.Load() == 0)
 		require.Equal(t, before, texts)
 
 		client.retry.Store(true)
 		retried, err := provider.Translate(t.Context(), "ja", "en", texts)
 		require.NoError(t, err)
 		want := make([]string, len(before))
-		for i, text := range before {
-			want[i] = "translated: " + text
+		for i, s := range before {
+			want[i] = "translated: " + s
 		}
 		require.Equal(t, want, retried.Texts)
-		require.Equal(t, int32(11), client.calls.Load())
-		require.Zero(t, client.active.Load())
-		require.Equal(t, int32(6), client.closed.Load())
+		require.True(t, client.calls.Load() == 11 && client.active.Load() == 0 && client.closed.Load() == 6)
 	})
 }
 
@@ -334,22 +279,15 @@ func TestGoogleFreeScopedEndpointConstructionFailure(t *testing.T) {
 		t.Skip("net/http accepts scoped endpoint")
 	}
 	app := config.DefaultConfig(nil, nil)
-	app.Metadata.Translation.Enabled = true
-	app.Metadata.Translation.Provider = "google"
-	app.Metadata.Translation.Google.Mode = models.GoogleModeFree
-	app.Metadata.Translation.Google.BaseURL = endpoint
+	app.Metadata.Translation.Enabled, app.Metadata.Translation.Provider = true, "google"
+	app.Metadata.Translation.Google.Mode, app.Metadata.Translation.Google.BaseURL = models.GoogleModeFree, endpoint
 	require.NoError(t, config.ValidateTranslationProvider(app))
-
 	var calls atomic.Int32
 	client := &http.Client{Transport: failurePathTransport(func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
 		return nil, errors.New("unexpected transport call")
 	})}
-	result, err := NewGoogleProvider(ConfigFromApp(app.Metadata.Translation), client).Translate(t.Context(), "ja", "en", []string{"翻訳の例"})
-	require.Nil(t, result)
-	var providerErr *translationError
-	require.ErrorAs(t, err, &providerErr)
-	require.Equal(t, TranslationErrorProvider, providerErr.Kind)
-	require.EqualError(t, err, "google free translation: failed to build request")
-	require.Zero(t, calls.Load())
+	res, err := NewGoogleProvider(ConfigFromApp(app.Metadata.Translation), client).Translate(t.Context(), "ja", "en", []string{"翻訳の例"})
+	var pe *translationError
+	require.True(t, res == nil && errors.As(err, &pe) && pe.Kind == TranslationErrorProvider && err.Error() == "google free translation: failed to build request" && calls.Load() == 0)
 }

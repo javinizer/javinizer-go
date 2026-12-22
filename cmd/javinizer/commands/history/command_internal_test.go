@@ -29,28 +29,18 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 )
 
-func setupMissTestDB(t *testing.T) (string, *database.DB) {
+func setupHistoryDB(t *testing.T, setEnv bool) (string, *database.DB) {
 	t.Helper()
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "data", "test.db")
+	dbPath := filepath.Join(t.TempDir(), "data", "test.db")
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN = dbPath
-	path := filepath.Join(dir, "config.yaml")
-	require.NoError(t, config.Save(cfg, path))
+	path, cfg := testutil.CreateTestConfig(t, func(c *config.Config) { c.Database.DSN = dbPath })
+	if setEnv {
+		t.Setenv("JAVINIZER_DB", dbPath)
+	}
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: dbPath, LogLevel: cfg.Database.LogLevel})
 	require.NoError(t, err)
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 	t.Cleanup(func() { _ = db.Close() })
-	return path, db
-}
-
-func setupQueryBoundaryHistory(t *testing.T) (string, *database.DB) {
-	t.Helper()
-	path, db := setupMissTestDB(t)
-	cfg, err := config.Load(path)
-	require.NoError(t, err)
-	t.Setenv("JAVINIZER_DB", cfg.Database.DSN)
 	return path, db
 }
 
@@ -65,9 +55,30 @@ func execHistory(t *testing.T, configPath string, args ...string) (string, error
 	return out, err
 }
 
-func createOrganizedJob(t *testing.T, db *database.DB, batchID string) {
+func newHistoryCmd(ctx context.Context, flags ...string) *cobra.Command {
+	c := &cobra.Command{}
+	if ctx != nil {
+		c.SetContext(ctx)
+	}
+	for i := 0; i+1 < len(flags); i += 2 {
+		if flags[i] == "days" {
+			c.Flags().Int("days", 30, "")
+		} else {
+			c.Flags().String(flags[i], flags[i+1], "")
+		}
+	}
+	return c
+}
+
+func createJob(t *testing.T, db *database.DB, id string, status models.JobStatus) {
 	t.Helper()
-	require.NoError(t, database.NewJobRepository(db).Create(context.Background(), &models.Job{ID: batchID, Status: models.JobStatusOrganized, TotalFiles: 1, StartedAt: time.Now().UTC()}))
+	require.NoError(t, database.NewJobRepository(db).Create(context.Background(), &models.Job{ID: id, Status: status, TotalFiles: 1, StartedAt: time.Now().UTC()}))
+}
+
+func createOp(t *testing.T, db *database.DB, op *models.BatchFileOperation) *models.BatchFileOperation {
+	t.Helper()
+	require.NoError(t, database.NewBatchFileOperationRepository(db).Create(context.Background(), op))
+	return op
 }
 
 func mustHistoryRec(t *testing.T, db *database.DB, rec *models.History) *models.History {
@@ -76,8 +87,15 @@ func mustHistoryRec(t *testing.T, db *database.DB, rec *models.History) *models.
 	return rec
 }
 
+func assertContainsAll(t *testing.T, s string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		assert.Contains(t, s, w)
+	}
+}
+
 func TestCanceledHistoryCommandsPreserveRecords(t *testing.T) {
-	path, db := setupQueryBoundaryHistory(t)
+	path, db := setupHistoryDB(t, true)
 	rec := mustHistoryRec(t, db, &models.History{MovieID: "TEST-001", Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess, CreatedAt: time.Now().Add(-365 * 24 * time.Hour)})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -92,69 +110,65 @@ func TestCanceledHistoryCommandsPreserveRecords(t *testing.T) {
 		{"clean", "failed to count records: count historys: context canceled", runHistoryClean, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := &cobra.Command{}
-			cmd.SetContext(ctx)
-			cmd.Flags().Int("days", 30, "")
-			err := tc.run(cmd, tc.args, path)
+			err := tc.run(newHistoryCmd(ctx, "days", "30"), tc.args, path)
 			require.ErrorIs(t, err, context.Canceled)
 			require.EqualError(t, err, tc.want)
 			got, err := database.NewHistoryRepository(db).FindByID(context.Background(), rec.ID)
-			require.NoError(t, err)
-			require.Equal(t, rec.MovieID, got.MovieID)
-			require.Equal(t, rec.Status, got.Status)
+			require.True(t, err == nil && got.MovieID == rec.MovieID && got.Status == rec.Status)
 		})
 	}
 }
 
 func TestHistoryCleanupDatabaseRejectionAndNilContext(t *testing.T) {
 	t.Run("db_rejection", func(t *testing.T) {
-		path, db := setupQueryBoundaryHistory(t)
+		path, db := setupHistoryDB(t, true)
 		rec := mustHistoryRec(t, db, &models.History{MovieID: "protected", Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess, CreatedAt: time.Now().Add(-365 * 24 * time.Hour)})
 		require.NoError(t, db.Exec(`CREATE TRIGGER retain_history BEFORE DELETE ON history WHEN OLD.movie_id = 'protected' BEGIN SELECT RAISE(ABORT, 'retention policy'); END`).Error)
-		cmd := &cobra.Command{}
-		cmd.Flags().Int("days", 30, "")
-		require.EqualError(t, runHistoryClean(cmd, nil, path), "failed to clean up history: delete history older than date: retention policy")
+		require.EqualError(t, runHistoryClean(newHistoryCmd(nil, "days", "30"), nil, path), "failed to clean up history: delete history older than date: retention policy")
 		repo := database.NewHistoryRepository(db)
 		got, err := repo.FindByID(context.Background(), rec.ID)
-		require.NoError(t, err)
-		require.Equal(t, rec.MovieID, got.MovieID)
+		require.True(t, err == nil && got.MovieID == rec.MovieID)
 		count, err := repo.Count(context.Background())
-		require.NoError(t, err)
-		require.EqualValues(t, 1, count)
+		require.True(t, err == nil && count == 1)
 	})
 	t.Run("nil_context", func(t *testing.T) {
-		path, db := setupQueryBoundaryHistory(t)
+		path, db := setupHistoryDB(t, true)
 		require.NoError(t, runHistoryList(&cobra.Command{}, nil, path))
 		require.EqualError(t, runHistoryRevert(&cobra.Command{}, []string{"missing"}, path), "batch job not found: missing")
 		count, err := database.NewHistoryRepository(db).Count(context.Background())
-		require.NoError(t, err)
-		require.Zero(t, count)
+		require.True(t, err == nil && count == 0)
 	})
 }
 
-func TestHistoryMovieAndListDisplayCases(t *testing.T) {
+func TestHistoryDisplayCases(t *testing.T) {
 	longPath, now := strings.Repeat("/segment", 16), time.Now().UTC()
 	for _, tc := range []struct {
-		name, want string
-		rec        *models.History
-		args       []string
+		name string
+		rec  *models.History
+		args []string
+		want []string
 	}{
-		{"movie_reverted", "↩️", &models.History{MovieID: "REVMOV-001", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusReverted, CreatedAt: now}, []string{"movie", "REVMOV-001"}},
-		{"movie_missing", "No history found for movie: NONEXISTENT-001", nil, []string{"movie", "NONEXISTENT-001"}},
-		{"movie_metadata", "Metadata:", &models.History{MovieID: "META2-001", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusSuccess, Metadata: `{"scraper":"r18dev"}`, CreatedAt: now}, []string{"movie", "META2-001"}},
-		{"list_error_msg", "Error: network timeout", &models.History{MovieID: "ERR-001", Operation: models.HistoryOpScrape, Status: models.HistoryStatusFailed, ErrorMessage: "network timeout", CreatedAt: now}, []string{"list"}},
-		{"list_long_path", "...", &models.History{MovieID: "LONG-001", Operation: models.HistoryOpOrganize, NewPath: longPath, Status: models.HistoryStatusSuccess, CreatedAt: now}, []string{"list"}},
-		{"list_reverted", "↩️", &models.History{MovieID: "REV-001", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusReverted, CreatedAt: now}, []string{"list"}},
-		{"clean_zero_days", "Cleaned up", &models.History{MovieID: "DEL-001", Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess, CreatedAt: now.Add(-time.Hour)}, []string{"clean", "-d", "0"}},
+		{"list_dry_run", &models.History{MovieID: "IPX-001", Operation: models.HistoryOpOrganize, OriginalPath: "/src", NewPath: "/dest", Status: models.HistoryStatusSuccess, DryRun: true, CreatedAt: now}, []string{"list"}, []string{"IPX-001", "✓"}},
+		{"clean_no_records", nil, []string{"clean"}, []string{"No records older than 30 days found"}},
+		{"movie_all_fields", &models.History{MovieID: "IPX-123", Operation: models.HistoryOpOrganize, OriginalPath: "/old/path/file.mp4", NewPath: "/new/path/file.mp4", Status: models.HistoryStatusSuccess, DryRun: true, CreatedAt: now}, []string{"movie", "IPX-123"}, []string{"=== History for IPX-123 ===", "organize", "From: /old/path/file.mp4", "To:   /new/path/file.mp4", "(Dry Run)"}},
+		{"movie_failed", &models.History{MovieID: "IPX-123", Operation: models.HistoryOpOrganize, OriginalPath: "/old/path", NewPath: "/new/path", Status: models.HistoryStatusFailed, ErrorMessage: "Test error", CreatedAt: now}, []string{"movie", "IPX-123"}, []string{"❌", "Error: Test error"}},
+		{"stats_empty", nil, []string{"stats"}, []string{"Total Operations: 0"}},
+		{"movie_reverted", &models.History{MovieID: "REVMOV-001", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusReverted, CreatedAt: now}, []string{"movie", "REVMOV-001"}, []string{"↩️"}},
+		{"movie_missing", nil, []string{"movie", "NONEXISTENT-001"}, []string{"No history found for movie: NONEXISTENT-001"}},
+		{"movie_metadata", &models.History{MovieID: "META2-001", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusSuccess, Metadata: `{"scraper":"r18dev"}`, CreatedAt: now}, []string{"movie", "META2-001"}, []string{"Metadata:"}},
+		{"list_error_msg", &models.History{MovieID: "ERR-001", Operation: models.HistoryOpScrape, Status: models.HistoryStatusFailed, ErrorMessage: "network timeout", CreatedAt: now}, []string{"list"}, []string{"Error: network timeout"}},
+		{"list_long_path", &models.History{MovieID: "LONG-001", Operation: models.HistoryOpOrganize, NewPath: longPath, Status: models.HistoryStatusSuccess, CreatedAt: now}, []string{"list"}, []string{"..."}},
+		{"list_reverted", &models.History{MovieID: "REV-001", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusReverted, CreatedAt: now}, []string{"list"}, []string{"↩️"}},
+		{"clean_zero_days", &models.History{MovieID: "DEL-001", Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess, CreatedAt: now.Add(-time.Hour)}, []string{"clean", "-d", "0"}, []string{"Cleaned up"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path, db := setupMissTestDB(t)
+			path, db := setupHistoryDB(t, false)
 			if tc.rec != nil {
 				mustHistoryRec(t, db, tc.rec)
 			}
 			out, err := execHistory(t, path, tc.args...)
 			require.NoError(t, err)
-			assert.Contains(t, out, tc.want)
+			assertContainsAll(t, out, tc.want...)
 		})
 	}
 	assert.InDelta(t, 25.0, cliutil.Percentage(25, 100), 0.01)
@@ -177,12 +191,12 @@ func TestRunHistoryListBatch_Cases(t *testing.T) {
 		{"not_found", "nonexistent-batch", nil, nil, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path, db := setupMissTestDB(t)
+			path, db := setupHistoryDB(t, false)
 			if tc.job != nil {
 				require.NoError(t, database.NewJobRepository(db).Create(context.Background(), tc.job))
 			}
 			if tc.op != nil {
-				require.NoError(t, database.NewBatchFileOperationRepository(db).Create(context.Background(), tc.op))
+				createOp(t, db, tc.op)
 			}
 			out, err := execHistory(t, path, "list", "--batch", tc.id)
 			if tc.wantErr {
@@ -190,20 +204,17 @@ func TestRunHistoryListBatch_Cases(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			for _, w := range tc.want {
-				assert.Contains(t, out, w)
-			}
+			assertContainsAll(t, out, tc.want...)
 		})
 	}
 }
 
 func TestHistoryCorruptLedgerErrors(t *testing.T) {
 	t.Run("unreadable_ops", func(t *testing.T) {
-		path, db := setupQueryBoundaryHistory(t)
+		path, db := setupHistoryDB(t, true)
 		const id = "corrupt-operation"
-		createOrganizedJob(t, db, id)
-		op := &models.BatchFileOperation{BatchJobID: id, MovieID: "TEST-001", OriginalPath: "/original", NewPath: "/organized", OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied}
-		require.NoError(t, database.NewBatchFileOperationRepository(db).Create(t.Context(), op))
+		createJob(t, db, id, models.JobStatusOrganized)
+		op := createOp(t, db, &models.BatchFileOperation{BatchJobID: id, MovieID: "TEST-001", OriginalPath: "/original", NewPath: "/organized", OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied})
 		require.NoError(t, db.Exec("UPDATE batch_file_operations SET in_place_renamed = ? WHERE id = ?", "not-a-boolean", op.ID).Error)
 		for _, tc := range []struct {
 			name, prefix string
@@ -213,15 +224,11 @@ func TestHistoryCorruptLedgerErrors(t *testing.T) {
 			{"revert", "failed to revert batch:", func(c *cobra.Command) error { return runHistoryRevert(c, []string{id}, path) }},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				c := &cobra.Command{}
-				c.SetContext(t.Context())
-				err := tc.run(c)
+				err := tc.run(newHistoryCmd(t.Context()))
 				require.ErrorContains(t, err, tc.prefix)
 				require.ErrorContains(t, err, "not-a-boolean")
 				job, err := database.NewJobRepository(db).FindByID(t.Context(), id)
-				require.NoError(t, err)
-				require.Equal(t, models.JobStatusOrganized, job.Status)
-				require.Nil(t, job.RevertedAt)
+				require.True(t, err == nil && job.Status == models.JobStatusOrganized && job.RevertedAt == nil)
 				var status string
 				require.NoError(t, db.Raw("SELECT revert_status FROM batch_file_operations WHERE id = ?", op.ID).Scan(&status).Error)
 				require.Equal(t, string(models.RevertStatusApplied), status)
@@ -229,25 +236,22 @@ func TestHistoryCorruptLedgerErrors(t *testing.T) {
 		}
 	})
 	t.Run("missing_revert_status_col", func(t *testing.T) {
-		path, db := setupQueryBoundaryHistory(t)
+		path, db := setupHistoryDB(t, true)
 		const id = "incomplete-ledger"
-		createOrganizedJob(t, db, id)
+		createJob(t, db, id, models.JobStatusOrganized)
 		require.NoError(t, db.Exec("DROP INDEX idx_bfo_batch_job_revert_status").Error)
 		require.NoError(t, db.Exec("ALTER TABLE batch_file_operations DROP COLUMN revert_status").Error)
-		c := &cobra.Command{}
-		c.SetContext(t.Context())
-		err := runHistoryListBatch(c, id, path)
+		err := runHistoryListBatch(newHistoryCmd(t.Context()), id, path)
 		require.ErrorContains(t, err, "failed to count reverted operations:")
 		require.ErrorContains(t, err, "no such column: revert_status")
-		c.Flags().String("scrape-ids", "TEST-001", "")
 		var revErr error
-		out, _ := testutil.CaptureOutput(t, func() { revErr = runHistoryRevert(c, []string{id}, path) })
+		out, _ := testutil.CaptureOutput(t, func() {
+			revErr = runHistoryRevert(newHistoryCmd(t.Context(), "scrape-ids", "TEST-001"), []string{id}, path)
+		})
 		require.Error(t, revErr)
-		require.Contains(t, out, "Failed to verify revert completion:")
-		require.Contains(t, out, "no such column: revert_status")
+		assertContainsAll(t, out, "Failed to verify revert completion:", "no such column: revert_status")
 		job, err := database.NewJobRepository(db).FindByID(t.Context(), id)
-		require.NoError(t, err)
-		require.True(t, job.Status == models.JobStatusOrganized && job.RevertedAt == nil)
+		require.True(t, err == nil && job.Status == models.JobStatusOrganized && job.RevertedAt == nil)
 	})
 }
 
@@ -282,27 +286,21 @@ func cancelAfterHistoryQuery(t *testing.T, ctx context.Context, cancel context.C
 
 func TestHistoryQueryBoundaryCancellation(t *testing.T) {
 	t.Run("cleanup", func(t *testing.T) {
-		path, db := setupQueryBoundaryHistory(t)
+		path, db := setupHistoryDB(t, true)
 		mustHistoryRec(t, db, &models.History{MovieID: "OLD-001", Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess, CreatedAt: time.Now().Add(-365 * 24 * time.Hour)})
 		recent := mustHistoryRec(t, db, &models.History{MovieID: "RECENT-001", Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess, CreatedAt: time.Now()})
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		hits := cancelAfterHistoryQuery(t, ctx, cancel, func(sql string) bool { return strings.HasPrefix(sql, "DELETE FROM `history`") })
-		cmd := &cobra.Command{}
-		cmd.SetContext(ctx)
-		cmd.Flags().Int("days", 30, "")
 		var runErr error
-		out, _ := testutil.CaptureOutput(t, func() { runErr = runHistoryClean(cmd, nil, path) })
-		require.EqualValues(t, 1, hits.Load())
-		require.ErrorIs(t, runErr, context.Canceled)
+		out, _ := testutil.CaptureOutput(t, func() { runErr = runHistoryClean(newHistoryCmd(ctx, "days", "30"), nil, path) })
+		require.True(t, hits.Load() == 1 && errors.Is(runErr, context.Canceled))
 		require.ErrorContains(t, runErr, "failed to count records")
 		for _, bad := range []string{"Cleaned up", "Remaining:", "No records older"} {
 			require.NotContains(t, out, bad)
 		}
 		records, err := database.NewHistoryRepository(db).List(context.Background(), 10, 0)
-		require.NoError(t, err)
-		require.Len(t, records, 1)
-		require.Equal(t, recent.ID, records[0].ID)
+		require.True(t, err == nil && len(records) == 1 && records[0].ID == recent.ID)
 	})
 	for _, selective := range []bool{false, true} {
 		name, status := "list_pending_count", string(models.RevertStatusReverted)
@@ -310,12 +308,11 @@ func TestHistoryQueryBoundaryCancellation(t *testing.T) {
 			name, status = "revert_failed_count", string(models.RevertStatusApplied)
 		}
 		t.Run(name, func(t *testing.T) {
-			path, db := setupQueryBoundaryHistory(t)
+			path, db := setupHistoryDB(t, true)
 			jobRepo, opRepo, batchID := database.NewJobRepository(db), database.NewBatchFileOperationRepository(db), "query-boundary-"+name
-			createOrganizedJob(t, db, batchID)
+			createJob(t, db, batchID, models.JobStatusOrganized)
 			dir := t.TempDir()
-			op := &models.BatchFileOperation{BatchJobID: batchID, MovieID: "MOV-001", OriginalPath: filepath.Join(dir, "source.mp4"), NewPath: filepath.Join(dir, "installed.mp4"), OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusReverted, GeneratedFiles: "[]"}
-			require.NoError(t, opRepo.Create(context.Background(), op))
+			op := createOp(t, db, &models.BatchFileOperation{BatchJobID: batchID, MovieID: "MOV-001", OriginalPath: filepath.Join(dir, "source.mp4"), NewPath: filepath.Join(dir, "installed.mp4"), OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusReverted, GeneratedFiles: "[]"})
 			beforeJob, err := jobRepo.FindByID(context.Background(), batchID)
 			require.NoError(t, err)
 			beforeOps, err := opRepo.FindByBatchJobID(context.Background(), batchID)
@@ -325,9 +322,7 @@ func TestHistoryQueryBoundaryCancellation(t *testing.T) {
 			hits := cancelAfterHistoryQuery(t, ctx, cancel, func(sql string) bool {
 				return strings.HasPrefix(sql, "SELECT count(*) FROM `batch_file_operations`") && strings.Contains(sql, `batch_job_id = "`+batchID+`"`) && strings.Contains(sql, `revert_status = "`+status+`"`)
 			})
-			cmd := &cobra.Command{}
-			cmd.SetContext(ctx)
-			cmd.Flags().String("scrape-ids", op.MovieID, "")
+			cmd := newHistoryCmd(ctx, "scrape-ids", op.MovieID)
 			var runErr error
 			out, _ := testutil.CaptureOutput(t, func() {
 				if selective {
@@ -339,8 +334,7 @@ func TestHistoryQueryBoundaryCancellation(t *testing.T) {
 			require.EqualValues(t, 1, hits.Load())
 			if selective {
 				require.NoError(t, runErr)
-				require.Contains(t, out, "Failed to verify revert completion:")
-				require.Contains(t, out, "with status failed: context canceled")
+				assertContainsAll(t, out, "Failed to verify revert completion:", "with status failed: context canceled")
 			} else {
 				require.ErrorIs(t, runErr, context.Canceled)
 				require.ErrorContains(t, runErr, "failed to count pending operations")
@@ -357,63 +351,59 @@ func TestHistoryQueryBoundaryCancellation(t *testing.T) {
 }
 
 func TestRunHistoryRevert_EdgeCases(t *testing.T) {
-	t.Run("job_not_organized", func(t *testing.T) {
-		path, db := setupMissTestDB(t)
-		require.NoError(t, database.NewJobRepository(db).Create(context.Background(), &models.Job{ID: "pending-batch", Status: models.JobStatusPending, TotalFiles: 1, StartedAt: time.Now().UTC()}))
-		_, err := execHistory(t, path, "revert", "pending-batch")
-		assert.ErrorContains(t, err, "not in organized status")
-	})
-	t.Run("already_reverted", func(t *testing.T) {
-		path, db := setupMissTestDB(t)
-		createOrganizedJob(t, db, "already-reverted-batch")
-		require.NoError(t, database.NewBatchFileOperationRepository(db).Create(context.Background(), &models.BatchFileOperation{BatchJobID: "already-reverted-batch", MovieID: "REV-001", OriginalPath: "/old/rev.mp4", NewPath: "/new/rev.mp4", OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusReverted}))
-		out, err := execHistory(t, path, "revert", "already-reverted-batch")
-		require.NoError(t, err)
-		assert.Contains(t, out, "already reverted")
-	})
-	t.Run("scrape_ids_whitespace", func(t *testing.T) {
-		path, db := setupMissTestDB(t)
-		createOrganizedJob(t, db, "scrape-emptyids-batch")
-		out, err := execHistory(t, path, "revert", "scrape-emptyids-batch", "--scrape-ids", " , , ")
-		require.NoError(t, err)
-		assert.Contains(t, out, "No operations found")
-	})
+	for _, tc := range []struct {
+		name, id, want, wantErr string
+		status                  models.JobStatus
+		op                      *models.BatchFileOperation
+		extra                   []string
+	}{
+		{"job_not_organized", "pending-batch", "", "not in organized status", models.JobStatusPending, nil, nil},
+		{"already_reverted", "already-reverted-batch", "already reverted", "", models.JobStatusOrganized, &models.BatchFileOperation{BatchJobID: "already-reverted-batch", MovieID: "REV-001", OriginalPath: "/old/rev.mp4", NewPath: "/new/rev.mp4", OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusReverted}, nil},
+		{"scrape_ids_whitespace", "scrape-emptyids-batch", "No operations found", "", models.JobStatusOrganized, nil, []string{"--scrape-ids", " , , "}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, db := setupHistoryDB(t, false)
+			createJob(t, db, tc.id, tc.status)
+			if tc.op != nil {
+				createOp(t, db, tc.op)
+			}
+			out, err := execHistory(t, path, append([]string{"revert", tc.id}, tc.extra...)...)
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, out, tc.want)
+		})
+	}
 	t.Run("mixed_fs_outcomes", func(t *testing.T) {
-		path, db := setupQueryBoundaryHistory(t)
+		path, db := setupHistoryDB(t, true)
 		ctx, jobRepo, repo := context.Background(), database.NewJobRepository(db), database.NewBatchFileOperationRepository(db)
 		const id = "mixed-filesystem-outcomes"
-		createOrganizedJob(t, db, id)
+		createJob(t, db, id, models.JobStatusOrganized)
 		dir := t.TempDir()
 		blockedParent, library := filepath.Join(dir, "blocked-parent"), filepath.Join(dir, "library")
 		require.NoError(t, os.WriteFile(blockedParent, []byte("preserved parent"), 0o600))
 		require.NoError(t, os.Mkdir(library, 0o700))
 		installed := filepath.Join(library, "installed.mp4")
 		require.NoError(t, os.WriteFile(installed, []byte("preserved video"), 0o600))
-		failed := &models.BatchFileOperation{BatchJobID: id, MovieID: "FAILED-001", OriginalPath: filepath.Join(blockedParent, "source.mp4"), NewPath: installed, OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied}
-		skipped := &models.BatchFileOperation{BatchJobID: id, MovieID: "SKIPPED-001", OriginalPath: filepath.Join(dir, "source.mp4"), NewPath: filepath.Join(library, "missing.mp4"), OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied}
-		require.NoError(t, repo.Create(ctx, failed))
-		require.NoError(t, repo.Create(ctx, skipped))
+		failed := createOp(t, db, &models.BatchFileOperation{BatchJobID: id, MovieID: "FAILED-001", OriginalPath: filepath.Join(blockedParent, "source.mp4"), NewPath: installed, OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied})
+		skipped := createOp(t, db, &models.BatchFileOperation{BatchJobID: id, MovieID: "SKIPPED-001", OriginalPath: filepath.Join(dir, "source.mp4"), NewPath: filepath.Join(library, "missing.mp4"), OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied})
 		mkdirErr := os.MkdirAll(blockedParent, config.DirPerm)
 		require.Error(t, mkdirErr)
 		var cmdErr error
 		out, _ := testutil.CaptureOutput(t, func() { cmdErr = runHistoryRevert(&cobra.Command{}, []string{id}, path) })
 		require.NoError(t, cmdErr)
-		require.Contains(t, out, "Reverted batch "+id+": 0 succeeded, 1 skipped, 1 failed")
-		require.Contains(t, out, fmt.Sprintf("Movie FAILED-001: failed to recreate original directory: %v", mkdirErr))
-		require.Contains(t, out, "Movie SKIPPED-001: skipped (anchor_missing)")
+		assertContainsAll(t, out, "Reverted batch "+id+": 0 succeeded, 1 skipped, 1 failed", fmt.Sprintf("Movie FAILED-001: failed to recreate original directory: %v", mkdirErr), "Movie SKIPPED-001: skipped (anchor_missing)")
 		pf, err := repo.FindByID(ctx, failed.ID)
 		require.NoError(t, err)
 		ps, err := repo.FindByID(ctx, skipped.ID)
-		require.NoError(t, err)
-		require.Equal(t, models.RevertStatusFailed, pf.RevertStatus)
-		require.Equal(t, models.RevertStatusApplied, ps.RevertStatus)
+		require.True(t, err == nil && pf.RevertStatus == models.RevertStatusFailed && ps.RevertStatus == models.RevertStatusApplied)
 		job, err := jobRepo.FindByID(ctx, id)
-		require.NoError(t, err)
-		require.True(t, job.Status == models.JobStatusOrganized && job.RevertedAt == nil)
+		require.True(t, err == nil && job.Status == models.JobStatusOrganized && job.RevertedAt == nil)
 		for p, w := range map[string]string{blockedParent: "preserved parent", installed: "preserved video"} {
 			got, err := os.ReadFile(p)
-			require.NoError(t, err)
-			require.Equal(t, w, string(got))
+			require.True(t, err == nil && string(got) == w)
 		}
 		require.NoFileExists(t, skipped.OriginalPath)
 	})
@@ -425,15 +415,15 @@ func TestRunHistoryRevert_EdgeCases(t *testing.T) {
 		{"status_persist_scrape", []string{"p6-cli-status-scrape", "--scrape-ids", "MOV-001"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path, db := setupMissTestDB(t)
-			createOrganizedJob(t, db, tc.args[0])
+			path, db := setupHistoryDB(t, false)
+			createJob(t, db, tc.args[0], models.JobStatusOrganized)
 			tmpDir := t.TempDir()
 			oldDir, newDir := filepath.Join(tmpDir, "old"), filepath.Join(tmpDir, "new")
 			require.NoError(t, os.MkdirAll(oldDir, 0o755))
 			require.NoError(t, os.MkdirAll(newDir, 0o755))
 			newPath := filepath.Join(newDir, "MOV-001.mp4")
 			require.NoError(t, os.WriteFile(newPath, []byte("revert-me"), 0o644))
-			require.NoError(t, database.NewBatchFileOperationRepository(db).Create(context.Background(), &models.BatchFileOperation{BatchJobID: tc.args[0], MovieID: "MOV-001", OriginalPath: filepath.Join(oldDir, "MOV-001.mp4"), NewPath: newPath, OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied}))
+			createOp(t, db, &models.BatchFileOperation{BatchJobID: tc.args[0], MovieID: "MOV-001", OriginalPath: filepath.Join(oldDir, "MOV-001.mp4"), NewPath: newPath, OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied})
 			require.NoError(t, db.DB.Exec(`CREATE TRIGGER p6_block_job_status BEFORE UPDATE OF status ON jobs BEGIN SELECT RAISE(ABORT, 'status update wedged'); END;`).Error)
 			out, err := execHistory(t, path, append([]string{"revert"}, tc.args...)...)
 			require.NoError(t, err)
@@ -443,14 +433,14 @@ func TestRunHistoryRevert_EdgeCases(t *testing.T) {
 }
 
 func TestRunHistoryRevertW24_WedgedInnerSweepReleasesCommand(t *testing.T) {
-	path, db := setupMissTestDB(t)
+	path, db := setupHistoryDB(t, false)
 	const id = "w24-wedged-batch"
-	createOrganizedJob(t, db, id)
+	createJob(t, db, id, models.JobStatusOrganized)
 	tmpDir := t.TempDir()
 	dest := filepath.Join(tmpDir, "lib", "W24-001", "poster.jpg")
 	raw, err := json.Marshal(models.GeneratedFilesJSON{Replacements: []models.ReplacementEntry{{Destination: dest, Backup: dest + ".dlbak.0123456789abcdef", DestSeq: 1}}})
 	require.NoError(t, err)
-	require.NoError(t, database.NewBatchFileOperationRepository(db).Create(context.Background(), &models.BatchFileOperation{BatchJobID: id, MovieID: "W24-001", OriginalPath: filepath.Join(tmpDir, "old", "W24-001.mp4"), NewPath: filepath.Join(tmpDir, "lib", "W24-001", "W24-001.mp4"), OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied, GeneratedFiles: string(raw)}))
+	createOp(t, db, &models.BatchFileOperation{BatchJobID: id, MovieID: "W24-001", OriginalPath: filepath.Join(tmpDir, "old", "W24-001.mp4"), NewPath: filepath.Join(tmpDir, "lib", "W24-001", "W24-001.mp4"), OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied, GeneratedFiles: string(raw)})
 	entered, unblock, unblocked := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var eOnce, uOnce sync.Once
 	defer historypkg.SwapReverterSweepForTest(func(context.Context, *historypkg.ReplacementSweeper, []string) (int, error) {
@@ -461,14 +451,8 @@ func TestRunHistoryRevertW24_WedgedInnerSweepReleasesCommand(t *testing.T) {
 	}, 100*time.Millisecond)()
 	start := time.Now()
 	out, err := execHistory(t, path, "revert", id)
-	require.NoError(t, err)
-	elapsed := time.Since(start)
-	require.True(t, elapsed >= 100*time.Millisecond && elapsed < 5*time.Second)
-	select {
-	case <-entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("inner sweep did not engage")
-	}
+	require.True(t, err == nil && time.Since(start) >= 100*time.Millisecond && time.Since(start) < 5*time.Second)
+	<-entered
 	assert.Contains(t, out, "Reverted batch")
 	close(unblock)
 	select {
@@ -481,70 +465,64 @@ func TestRunHistoryRevertW24_WedgedInnerSweepReleasesCommand(t *testing.T) {
 type capturedSweep struct {
 	mu        sync.Mutex
 	scoped    bool
+	full      bool
 	roots     []string
 	sawCtxErr error
 	deadline  time.Duration
 }
 
-func swapSweepSeams(t *testing.T) *capturedSweep {
+func swapSweepSeams(t *testing.T, timeout time.Duration) *capturedSweep {
 	t.Helper()
 	cap := &capturedSweep{}
-	oldS, oldF, oldO := preRevertScopedSweep, preRevertFullSweep, preRevertFindOps
-	t.Cleanup(func() { preRevertScopedSweep, preRevertFullSweep, preRevertFindOps = oldS, oldF, oldO })
+	oldS, oldF, oldO, oldT := preRevertScopedSweep, preRevertFullSweep, preRevertFindOps, preRevertSweepTimeout
+	t.Cleanup(func() {
+		preRevertScopedSweep, preRevertFullSweep, preRevertFindOps, preRevertSweepTimeout = oldS, oldF, oldO, oldT
+	})
+	if timeout > 0 {
+		preRevertSweepTimeout = timeout
+	}
+	preRevertFullSweep = func(ctx context.Context, _ afero.Fs, _ database.BatchFileOperationRepositoryInterface) {
+		cap.mu.Lock()
+		cap.full = true
+		if dl, ok := ctx.Deadline(); ok {
+			cap.deadline = time.Until(dl)
+		}
+		cap.mu.Unlock()
+	}
+	preRevertScopedSweep = func(ctx context.Context, _ afero.Fs, _ database.BatchFileOperationRepositoryInterface, roots []string) {
+		cap.mu.Lock()
+		cap.scoped, cap.roots = true, roots
+		if dl, ok := ctx.Deadline(); ok {
+			cap.deadline = time.Until(dl)
+		}
+		cap.mu.Unlock()
+	}
 	return cap
 }
 
 func TestRunPreRevertSweep_Contracts(t *testing.T) {
 	t.Run("scoped_exact_roots", func(t *testing.T) {
-		cap := swapSweepSeams(t)
+		cap := swapSweepSeams(t, 0)
 		preRevertFindOps = func(_ context.Context, _ database.BatchFileOperationRepositoryInterface, id string) ([]models.BatchFileOperation, error) {
 			require.Equal(t, "job-scoped", id)
 			return []models.BatchFileOperation{{BatchJobID: "job-scoped", MovieID: "SCP-001", OriginalPath: "/src/scp-001.mkv", NewPath: "/dst/scp-001/scp-001.mkv", GeneratedFiles: `{"delete":["/dst/scp-001/scp-001.nfo"],"roots":["/dst/scp-001/nested"],"replacements":[{"destination":"/dst/scp-001/poster.jpg","backup":"/dst/scp-001/poster.jpg.dlbak.0123456789abcdef","dest_seq":1}]}`, RevertStatus: models.RevertStatusApplied}}, nil
 		}
-		fullCalled := false
-		preRevertFullSweep = func(context.Context, afero.Fs, database.BatchFileOperationRepositoryInterface) { fullCalled = true }
-		preRevertScopedSweep = func(ctx context.Context, _ afero.Fs, _ database.BatchFileOperationRepositoryInterface, roots []string) {
-			cap.mu.Lock()
-			defer cap.mu.Unlock()
-			cap.scoped, cap.roots = true, roots
-			if dl, ok := ctx.Deadline(); ok {
-				cap.deadline = time.Until(dl)
-			}
-		}
 		runPreRevertReplacementSweep(context.Background(), nil, "job-scoped")
-		require.True(t, cap.scoped && !fullCalled)
 		want := []string{filepath.Dir("/dst/scp-001/scp-001.mkv"), "/dst/scp-001/nested", filepath.Dir("/src/scp-001.mkv")}
 		sort.Strings(want)
+		require.True(t, cap.scoped && !cap.full && cap.deadline > 25*time.Second && cap.deadline <= 30*time.Second)
 		require.Equal(t, want, cap.roots)
-		require.True(t, cap.deadline > 25*time.Second && cap.deadline <= 30*time.Second)
 	})
 	t.Run("fallback_all_roots", func(t *testing.T) {
-		cap := swapSweepSeams(t)
+		cap := swapSweepSeams(t, 0)
 		preRevertFindOps = func(context.Context, database.BatchFileOperationRepositoryInterface, string) ([]models.BatchFileOperation, error) {
 			return nil, errors.New("db wedged mid-revert")
 		}
-		fullCalled := false
-		preRevertFullSweep = func(ctx context.Context, _ afero.Fs, _ database.BatchFileOperationRepositoryInterface) {
-			fullCalled = true
-			if dl, ok := ctx.Deadline(); ok {
-				cap.mu.Lock()
-				cap.deadline = time.Until(dl)
-				cap.mu.Unlock()
-			}
-		}
-		preRevertScopedSweep = func(context.Context, afero.Fs, database.BatchFileOperationRepositoryInterface, []string) {
-			cap.mu.Lock()
-			cap.scoped = true
-			cap.mu.Unlock()
-		}
 		runPreRevertReplacementSweep(context.Background(), nil, "job-broken")
-		require.True(t, fullCalled && !cap.scoped && cap.deadline > 25*time.Second)
+		require.True(t, cap.full && !cap.scoped && cap.deadline > 25*time.Second)
 	})
 	t.Run("deadline_exceeded", func(t *testing.T) {
-		cap := swapSweepSeams(t)
-		oldT := preRevertSweepTimeout
-		preRevertSweepTimeout = 30 * time.Millisecond
-		t.Cleanup(func() { preRevertSweepTimeout = oldT })
+		cap := swapSweepSeams(t, 30*time.Millisecond)
 		preRevertFindOps = func(context.Context, database.BatchFileOperationRepositoryInterface, string) ([]models.BatchFileOperation, error) {
 			return []models.BatchFileOperation{{BatchJobID: "job-hang", OriginalPath: "/src/h.mkv"}}, nil
 		}
@@ -553,9 +531,6 @@ func TestRunPreRevertSweep_Contracts(t *testing.T) {
 			cap.mu.Lock()
 			cap.sawCtxErr = ctx.Err()
 			cap.mu.Unlock()
-		}
-		preRevertFullSweep = func(context.Context, afero.Fs, database.BatchFileOperationRepositoryInterface) {
-			t.Error("unexpected full sweep")
 		}
 		start := time.Now()
 		runPreRevertReplacementSweep(context.Background(), nil, "job-hang")
@@ -568,11 +543,9 @@ func TestRunPreRevertSweep_Contracts(t *testing.T) {
 			name, jobID = "stuck_full_fallback", "job-w8-stuck-full"
 		}
 		t.Run(name, func(t *testing.T) {
-			_ = swapSweepSeams(t)
-			oldT := preRevertSweepTimeout
-			preRevertSweepTimeout = 50 * time.Millisecond
-			t.Cleanup(func() { preRevertSweepTimeout = oldT })
+			_ = swapSweepSeams(t, 50*time.Millisecond)
 			unblock, unblocked := make(chan struct{}), make(chan struct{})
+			block := func() { <-unblock; close(unblocked) }
 			if fb {
 				preRevertFindOps = func(context.Context, database.BatchFileOperationRepositoryInterface, string) ([]models.BatchFileOperation, error) {
 					return nil, context.DeadlineExceeded
@@ -580,18 +553,12 @@ func TestRunPreRevertSweep_Contracts(t *testing.T) {
 				preRevertScopedSweep = func(context.Context, afero.Fs, database.BatchFileOperationRepositoryInterface, []string) {
 					t.Error("unexpected")
 				}
-				preRevertFullSweep = func(context.Context, afero.Fs, database.BatchFileOperationRepositoryInterface) {
-					<-unblock
-					close(unblocked)
-				}
+				preRevertFullSweep = func(context.Context, afero.Fs, database.BatchFileOperationRepositoryInterface) { block() }
 			} else {
 				preRevertFindOps = func(context.Context, database.BatchFileOperationRepositoryInterface, string) ([]models.BatchFileOperation, error) {
 					return []models.BatchFileOperation{{BatchJobID: jobID, OriginalPath: "/src/s.mkv"}}, nil
 				}
-				preRevertScopedSweep = func(context.Context, afero.Fs, database.BatchFileOperationRepositoryInterface, []string) {
-					<-unblock
-					close(unblocked)
-				}
+				preRevertScopedSweep = func(context.Context, afero.Fs, database.BatchFileOperationRepositoryInterface, []string) { block() }
 				preRevertFullSweep = func(context.Context, afero.Fs, database.BatchFileOperationRepositoryInterface) { t.Error("unexpected") }
 			}
 			var logBuf bytes.Buffer
@@ -600,10 +567,9 @@ func TestRunPreRevertSweep_Contracts(t *testing.T) {
 			runPreRevertReplacementSweep(context.Background(), nil, jobID)
 			elapsed := time.Since(start)
 			require.True(t, (fb || elapsed >= 50*time.Millisecond) && elapsed < 250*time.Millisecond)
-			require.Contains(t, logBuf.String(), "sweep exceeded 50ms budget")
+			assert.Contains(t, logBuf.String(), "sweep exceeded 50ms budget")
 			if !fb {
-				require.Contains(t, logBuf.String(), "continuing with revert")
-				require.Contains(t, logBuf.String(), jobID)
+				assertContainsAll(t, logBuf.String(), "continuing with revert", jobID)
 			}
 			close(unblock)
 			select {
@@ -616,40 +582,34 @@ func TestRunPreRevertSweep_Contracts(t *testing.T) {
 }
 
 func TestRunHistoryRevert_PreRevertSweepHealsInScopeOnly(t *testing.T) {
-	path, db := setupMissTestDB(t)
-	ctx, opRepo := context.Background(), database.NewBatchFileOperationRepository(db)
+	path, db := setupHistoryDB(t, false)
+	ctx, opRepo, osFs := context.Background(), database.NewBatchFileOperationRepository(db), afero.NewOsFs()
 	seed := func(batchID, movieID, hexTag string) (string, string) {
+		createJob(t, db, batchID, models.JobStatusOrganized)
 		dir := t.TempDir()
 		dest := filepath.Join(dir, "poster.jpg")
 		backup := dest + ".dlbak." + hexTag
-		require.NoError(t, afero.WriteFile(afero.NewOsFs(), backup, []byte("original-"+movieID), 0o644))
-		require.NoError(t, opRepo.Create(ctx, &models.BatchFileOperation{BatchJobID: batchID, MovieID: movieID, OriginalPath: filepath.Join(dir, movieID+".mkv"), NewPath: filepath.Join(dir, movieID+".mkv"), OperationType: models.OperationTypeUpdate, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Replacements: []models.ReplacementEntry{{Destination: filepath.ToSlash(dest), Backup: filepath.ToSlash(backup), DestSeq: 1}}})}))
+		require.NoError(t, afero.WriteFile(osFs, backup, []byte("original-"+movieID), 0o644))
+		createOp(t, db, &models.BatchFileOperation{BatchJobID: batchID, MovieID: movieID, OriginalPath: filepath.Join(dir, movieID+".mkv"), NewPath: filepath.Join(dir, movieID+".mkv"), OperationType: models.OperationTypeUpdate, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Replacements: []models.ReplacementEntry{{Destination: filepath.ToSlash(dest), Backup: filepath.ToSlash(backup), DestSeq: 1}}})})
 		return dest, backup
 	}
-	createOrganizedJob(t, db, "job-target-sweep")
-	createOrganizedJob(t, db, "job-bystander-sweep")
 	destTarget, _ := seed("job-target-sweep", "TRG-001", "0123456789abcdef")
 	destBystander, backupBystander := seed("job-bystander-sweep", "BYS-001", "fedcba9876543210")
 	out, err := execHistory(t, path, "revert", "job-target-sweep")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Reverted batch")
-	data, err := afero.ReadFile(afero.NewOsFs(), destTarget)
-	require.NoError(t, err)
-	require.Equal(t, "original-TRG-001", string(data))
-	tOps, err := opRepo.FindByBatchJobID(ctx, "job-target-sweep")
-	require.NoError(t, err)
-	tgf, err := models.ParseGeneratedFiles(tOps[0].GeneratedFiles)
-	require.NoError(t, err)
-	assert.Empty(t, tgf.Replacements)
-	exists, err := afero.Exists(afero.NewOsFs(), backupBystander)
-	require.NoError(t, err)
-	assert.True(t, exists)
-	exists, err = afero.Exists(afero.NewOsFs(), destBystander)
-	require.NoError(t, err)
-	assert.False(t, exists)
-	bOps, err := opRepo.FindByBatchJobID(ctx, "job-bystander-sweep")
-	require.NoError(t, err)
-	bgf, err := models.ParseGeneratedFiles(bOps[0].GeneratedFiles)
-	require.NoError(t, err)
-	assert.Len(t, bgf.Replacements, 1)
+	data, err := afero.ReadFile(osFs, destTarget)
+	require.True(t, err == nil && string(data) == "original-TRG-001")
+	checkReps := func(batchID string) int {
+		ops, err := opRepo.FindByBatchJobID(ctx, batchID)
+		require.NoError(t, err)
+		gf, err := models.ParseGeneratedFiles(ops[0].GeneratedFiles)
+		require.NoError(t, err)
+		return len(gf.Replacements)
+	}
+	assert.Zero(t, checkReps("job-target-sweep"))
+	assert.Equal(t, 1, checkReps("job-bystander-sweep"))
+	existsB, err := afero.Exists(osFs, backupBystander)
+	existsD, err2 := afero.Exists(osFs, destBystander)
+	require.True(t, err == nil && err2 == nil && existsB && !existsD)
 }

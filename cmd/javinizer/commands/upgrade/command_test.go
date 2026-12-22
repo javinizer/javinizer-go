@@ -14,15 +14,14 @@ import (
 
 func TestUpgradeCommand(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		result  *update.UpgradeResult
-		runErr  error
-		wantErr bool
-		wantLog string
+		name, wantLog string
+		result        *update.UpgradeResult
+		runErr        error
+		wantErr       bool
 	}{
-		{"success", &update.UpgradeResult{Upgraded: true, LatestVersion: "v1.0.0"}, nil, false, ""},
-		{"error prints to stderr", &update.UpgradeResult{}, errors.New("network down"), true, "Upgrade failed: network down"},
-		{"handoff is not an error", &update.UpgradeResult{Handoff: true}, errors.New("would clobber brew"), false, "Upgrade failed"},
+		{"success", "", &update.UpgradeResult{Upgraded: true, LatestVersion: "v1.0.0"}, nil, false},
+		{"error prints to stderr", "Upgrade failed: network down", &update.UpgradeResult{}, errors.New("network down"), true},
+		{"handoff is not an error", "Upgrade failed", &update.UpgradeResult{Handoff: true}, errors.New("would clobber brew"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
@@ -31,23 +30,17 @@ func TestUpgradeCommand(t *testing.T) {
 				return tc.result, tc.runErr
 			})
 			defer upgradecmd.SetRunUpgrade(restore)
-
 			var stdout, stderr bytes.Buffer
 			cmd := upgradecmd.NewCommand()
 			cmd.SetOut(&stdout)
 			cmd.SetErr(&stderr)
 			cmd.SetArgs(nil)
-
 			err := cmd.Execute()
-			assert.True(t, called)
-			if tc.wantErr {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
+			assert.True(t, called && (err != nil) == tc.wantErr)
 			if tc.wantLog != "" {
 				assert.Contains(t, stderr.String(), tc.wantLog)
 			}
+			require.Equal(t, tc.wantErr, err != nil)
 		})
 	}
 }

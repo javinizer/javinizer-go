@@ -26,8 +26,7 @@ const provisionFixture = "COPY public.derived_actress (id,name_romaji) FROM stdi
 func provisionFixtureOptions(t *testing.T) provisionOptions {
 	t.Helper()
 	opts := validProvisionOptions()
-	opts.artifactDir = t.TempDir()
-	opts.dumpPath = filepath.Join(t.TempDir(), "synthetic.sql")
+	opts.artifactDir, opts.dumpPath = t.TempDir(), filepath.Join(t.TempDir(), "synthetic.sql")
 	require.NoError(t, os.WriteFile(opts.dumpPath, []byte(provisionFixture), 0o600))
 	return opts
 }
@@ -48,21 +47,15 @@ func TestProvisionCommandConvertsAndPublishesWithoutBootstrap(t *testing.T) {
 	require.NoError(t, err)
 	recs := view.Snapshot.Records()
 	require.Len(t, recs, 1)
-	require.Equal(t, "r18dev", recs[0].Source)
-	require.Equal(t, "synthetic-001", recs[0].SourceID)
-	require.Equal(t, "Synthetic Name", recs[0].Metadata.Aliases[0])
-	require.Equal(t, "2024-02-02T19:05:06Z", recs[0].Provenance.ObservedAt.Format("2006-01-02T15:04:05Z07:00"))
+	require.Equal(t, []string{"r18dev", "synthetic-001", "Synthetic Name", "2024-02-02T19:05:06Z"}, []string{recs[0].Source, recs[0].SourceID, recs[0].Metadata.Aliases[0], recs[0].Provenance.ObservedAt.Format("2006-01-02T15:04:05Z07:00")})
 	require.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte(provisionFixture))), view.Manifest.Source.SHA256)
 	require.Equal(t, int64(len(provisionFixture)), view.Manifest.Source.Bytes)
 	var report map[string]any
 	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
-	require.Equal(t, true, report["published"])
-	require.Equal(t, true, report["directory_synced"])
-	require.Equal(t, view.Snapshot.Digest(), report["artifact_sha256"])
+	require.Equal(t, []any{true, true, view.Snapshot.Digest()}, []any{report["published"], report["directory_synced"], report["artifact_sha256"]})
 	entries, err := os.ReadDir(filepath.Dir(opts.dumpPath))
 	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	require.Equal(t, "synthetic.sql", entries[0].Name())
+	require.True(t, len(entries) == 1 && entries[0].Name() == "synthetic.sql")
 }
 
 func TestProvisionRejectsInvalidInputWithoutPublishing(t *testing.T) {
@@ -102,10 +95,10 @@ func TestProvisionRejectsInvalidInputWithoutPublishing(t *testing.T) {
 			var out bytes.Buffer
 			require.Error(t, runProvisionCache(t.Context(), &out, opts))
 			require.Zero(t, out.Len())
-			_, err := os.Stat(filepath.Join(opts.artifactDir, "current.json"))
-			require.True(t, os.IsNotExist(err))
-			_, err = os.Stat(filepath.Join(opts.artifactDir, ".writer.lock"))
-			require.True(t, os.IsNotExist(err))
+			for _, name := range []string{"current.json", ".writer.lock"} {
+				_, err := os.Stat(filepath.Join(opts.artifactDir, name))
+				require.True(t, os.IsNotExist(err))
+			}
 			if kind == "missing-dir" {
 				_, err := os.Stat(opts.artifactDir)
 				require.True(t, os.IsNotExist(err))
@@ -121,29 +114,27 @@ func TestProvisionRejectsInvalidInputWithoutPublishing(t *testing.T) {
 
 func TestProvisionRefusesForeignStoreEntryWithoutRetry(t *testing.T) {
 	opts := provisionFixtureOptions(t)
-	require.NoError(t, os.WriteFile(filepath.Join(opts.artifactDir, "foreign.txt"), []byte("retained"), 0o600))
+	foreign := filepath.Join(opts.artifactDir, "foreign.txt")
+	require.NoError(t, os.WriteFile(foreign, []byte("retained"), 0o600))
 	var out bytes.Buffer
 	require.ErrorContains(t, runProvisionCache(t.Context(), &out, opts), "did not replace current")
 	var report map[string]any
 	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
-	require.Equal(t, false, report["published"])
-	require.Equal(t, false, report["commit_attempted"])
-	data, err := os.ReadFile(filepath.Join(opts.artifactDir, "foreign.txt"))
+	require.Equal(t, []any{false, false}, []any{report["published"], report["commit_attempted"]})
+	data, err := os.ReadFile(foreign)
 	require.NoError(t, err)
 	require.Equal(t, "retained", string(data))
 }
 
 func TestOpenProvisionInputFilesystemInterleavings(t *testing.T) {
-	const source, changed = "source", "target"
-	const identityError = "dump identity, type or size changed while opening"
+	const source, changed, identityError = "source", "target", "dump identity, type or size changed while opening"
 	remove := func(t *testing.T, p string) { require.NoError(t, os.Remove(p)) }
 	grow := func(t *testing.T, p string) {
 		f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = f.Close() })
 		n, err := f.WriteString("!")
-		require.NoError(t, err)
-		require.Equal(t, 1, n)
+		require.True(t, err == nil && n == 1)
 		require.NoError(t, f.Close())
 	}
 	replace := func(kind string) func(*testing.T, string) {
@@ -164,10 +155,9 @@ func TestOpenProvisionInputFilesystemInterleavings(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name                  string
+		name, wantOp          string
 		beforeOpen, afterOpen func(*testing.T, string)
 		wantErr               error
-		wantOp                string
 		wantChange            bool
 	}{
 		{name: "unchanged"},
@@ -197,10 +187,7 @@ func TestOpenProvisionInputFilesystemInterleavings(t *testing.T) {
 			calls := 0
 			input, err := openProvisionInputWithOpenFile(path, int64(len(source)), func(name string, flag int, perm os.FileMode) (*os.File, error) {
 				calls++
-				require.Equal(t, 1, calls)
-				require.Equal(t, path, name)
-				require.Equal(t, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, flag)
-				require.Zero(t, perm)
+				require.True(t, calls == 1 && name == path && flag == os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK && perm == 0)
 				if tc.beforeOpen != nil {
 					tc.beforeOpen(t, path)
 				}
@@ -223,8 +210,7 @@ func TestOpenProvisionInputFilesystemInterleavings(t *testing.T) {
 					require.ErrorIs(t, err, tc.wantErr)
 					var pathErr *os.PathError
 					require.ErrorAs(t, err, &pathErr)
-					require.Equal(t, path, pathErr.Path)
-					require.Equal(t, tc.wantOp, pathErr.Op)
+					require.True(t, pathErr.Path == path && pathErr.Op == tc.wantOp)
 				} else {
 					require.EqualError(t, err, identityError)
 				}
@@ -241,13 +227,11 @@ func TestOpenProvisionInputFilesystemInterleavings(t *testing.T) {
 				require.NoError(t, err)
 				require.True(t, os.SameFile(initial, info))
 				data, err := io.ReadAll(input)
-				require.NoError(t, err)
-				require.Equal(t, source, string(data))
+				require.True(t, err == nil && string(data) == source)
 				require.NoError(t, input.Close())
 			}
 			data, err := os.ReadFile(path + ".target")
-			require.NoError(t, err)
-			require.Equal(t, changed, string(data))
+			require.True(t, err == nil && string(data) == changed)
 		})
 	}
 }

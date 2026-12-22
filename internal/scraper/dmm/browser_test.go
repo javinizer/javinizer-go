@@ -33,11 +33,7 @@ func missingChromeEnv(t *testing.T, key string) func(string) string {
 }
 
 func TestBrowserContainerAndURLValidation(t *testing.T) {
-	for _, tc := range []struct{ key, val string }{
-		{"CHROME_BIN", "/usr/bin/chromium"},
-		{"CHROME_PATH", "/usr/bin/google-chrome"},
-		{"CHROME_BIN", ""},
-	} {
+	for _, tc := range []struct{ key, val string }{{"CHROME_BIN", "/usr/bin/chromium"}, {"CHROME_PATH", "/usr/bin/google-chrome"}, {"CHROME_BIN", ""}} {
 		t.Run("container/"+tc.key+"="+tc.val, func(t *testing.T) {
 			t.Setenv("CHROME_BIN", "")
 			t.Setenv("CHROME_PATH", "")
@@ -47,21 +43,13 @@ func TestBrowserContainerAndURLValidation(t *testing.T) {
 			assert.False(t, system.IsRunningInContainer(afero.NewMemMapFs()))
 		})
 	}
-
 	for _, tc := range []struct{ rawURL, wantErr string }{
-		{"", "browser URL is required"},
-		{"ht!tp://invalid-url", "invalid browser URL"},
-		{"file:///tmp/test.html", "invalid browser URL scheme"},
-		{"ftp://example.com/file", "scheme"},
-		{"https:///path-only", "invalid browser URL: missing host"},
-		{"http://localhost:99999/invalid", "invalid browser URL port: 99999"},
-		{"http://localhost:0/path", "port"},
-		{"http://localhost:abc/path", "port"},
-		{"http://localhost:8080/path", ""},
-		{"http://localhost:1/path", ""},
-		{"http://localhost:65535/path", ""},
-		{"http://192.168.1.1:8080/page", ""},
-		{"https://video.dmm.co.jp/av/content/?id=test123", ""},
+		{"", "browser URL is required"}, {"ht!tp://invalid-url", "invalid browser URL"},
+		{"file:///tmp/test.html", "invalid browser URL scheme"}, {"ftp://example.com/file", "scheme"},
+		{"https:///path-only", "invalid browser URL: missing host"}, {"http://localhost:99999/invalid", "invalid browser URL port: 99999"},
+		{"http://localhost:0/path", "port"}, {"http://localhost:abc/path", "port"},
+		{"http://localhost:8080/path", ""}, {"http://localhost:1/path", ""}, {"http://localhost:65535/path", ""},
+		{"http://192.168.1.1:8080/page", ""}, {"https://video.dmm.co.jp/av/content/?id=test123", ""},
 	} {
 		err := validateBrowserURL(tc.rawURL)
 		if tc.wantErr == "" {
@@ -76,29 +64,21 @@ func TestFetchWithBrowserValidationAndConfig(t *testing.T) {
 	for _, tc := range []struct {
 		url, wantErr string
 		timeout      int
-	}{
-		{"ht!tp://invalid-url", "invalid browser URL", 5},
-		{"", "browser URL is required", 5},
-		{"http://localhost:99999", "invalid browser URL port: 99999", 0},
-		{"", "required", 0},
-	} {
+	}{{"ht!tp://invalid-url", "invalid browser URL", 5}, {"", "browser URL is required", 5}, {"http://localhost:99999", "invalid browser URL port: 99999", 0}, {"", "required", 0}} {
 		_, err := fetchWithBrowser(context.Background(), tc.url, tc.timeout, nil, missingChromeEnv(t, "CHROME_BIN"), afero.NewMemMapFs())
 		assert.ErrorContains(t, err, tc.wantErr)
 	}
-
 	for _, tc := range []struct {
-		name    string
-		proxy   *models.ProxyProfile
-		envKey  string
-		docker  bool
-		wantErr string
+		name, envKey, wantErr string
+		proxy                 *models.ProxyProfile
+		docker                bool
 	}{
-		{"proxy with creds", &models.ProxyProfile{URL: "http://proxy.example.com:8080", Username: "user", Password: "pass"}, "CHROME_BIN", false, "offline-chrome-does-not-exist"},
-		{"proxy no creds", &models.ProxyProfile{URL: "http://proxy.example.com:8080"}, "CHROME_BIN", false, "offline-chrome-does-not-exist"},
-		{"proxy missing scheme", &models.ProxyProfile{URL: "proxy-no-scheme:8080", Username: "user", Password: "pass"}, "CHROME_BIN", false, "offline-chrome-does-not-exist"},
-		{"nil proxy", nil, "CHROME_BIN", false, "offline-chrome-does-not-exist"},
-		{"explicit CHROME_PATH", nil, "CHROME_PATH", false, "offline-chrome-does-not-exist"},
-		{"container detected", nil, "CHROME_BIN", true, "offline-chrome-does-not-exist"},
+		{"proxy with creds", "CHROME_BIN", "offline-chrome-does-not-exist", &models.ProxyProfile{URL: "http://proxy.example.com:8080", Username: "user", Password: "pass"}, false},
+		{"proxy no creds", "CHROME_BIN", "offline-chrome-does-not-exist", &models.ProxyProfile{URL: "http://proxy.example.com:8080"}, false},
+		{"proxy missing scheme", "CHROME_BIN", "offline-chrome-does-not-exist", &models.ProxyProfile{URL: "proxy-no-scheme:8080", Username: "user", Password: "pass"}, false},
+		{"nil proxy", "CHROME_BIN", "offline-chrome-does-not-exist", nil, false},
+		{"explicit CHROME_PATH", "CHROME_PATH", "offline-chrome-does-not-exist", nil, false},
+		{"container detected", "CHROME_BIN", "offline-chrome-does-not-exist", nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := afero.NewMemMapFs()
@@ -110,15 +90,12 @@ func TestFetchWithBrowserValidationAndConfig(t *testing.T) {
 			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := fetchWithBrowser(ctx, "https://www.dmm.co.jp/", 5, nil, missingChromeEnv(t, "CHROME_BIN"), afero.NewMemMapFs())
 	require.Error(t, err)
-
 	_, err = (&scraper{}).fetchBrowserPage(context.Background(), "")
 	assert.ErrorContains(t, err, "browser URL is required")
-
 	env := func(k string) string {
 		if k == "CHROME_BIN" {
 			return "/env/chrome-bin"
@@ -133,7 +110,6 @@ func TestFetchWithBrowserValidationAndConfig(t *testing.T) {
 		}
 		return ""
 	}))
-
 	emptyURL, err := buildBrowserProxyURL(nil)
 	require.NoError(t, err)
 	assert.Empty(t, emptyURL)
@@ -171,18 +147,15 @@ func (e *cookieProtocolExecutor) Execute(_ context.Context, method string, param
 }
 
 func TestAgeVerificationCookieProtocolContract(t *testing.T) {
-	firstFailure := errors.New("age-cookie transport disconnected")
-	secondFailure := errors.New("locale-cookie transport disconnected")
+	firstErr, secondErr := errors.New("age-cookie transport disconnected"), errors.New("locale-cookie transport disconnected")
 	for _, tc := range []struct {
-		name      string
-		failAt    int
-		failure   error
-		wantError string
-		wantCount int
+		name, wantErr     string
+		failAt, wantCount int
+		failure           error
 	}{
-		{"success", 0, nil, "", 2},
-		{"first command fails", 1, firstFailure, "failed to set age_check_done cookie: age-cookie transport disconnected", 1},
-		{"second command fails", 2, secondFailure, "failed to set cklg cookie: locale-cookie transport disconnected", 2},
+		{"success", "", 0, 2, nil},
+		{"first command fails", "failed to set age_check_done cookie: age-cookie transport disconnected", 1, 1, firstErr},
+		{"second command fails", "failed to set cklg cookie: locale-cookie transport disconnected", 2, 2, secondErr},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exec := &cookieProtocolExecutor{failAt: tc.failAt, failure: tc.failure}
@@ -191,7 +164,7 @@ func TestAgeVerificationCookieProtocolContract(t *testing.T) {
 				require.NoError(t, err)
 			} else {
 				require.ErrorIs(t, err, tc.failure)
-				require.EqualError(t, err, tc.wantError)
+				require.EqualError(t, err, tc.wantErr)
 			}
 			require.Len(t, exec.commands, tc.wantCount)
 			require.Equal(t, network.SetCookieParams{Name: "age_check_done", Value: "1", Domain: ".dmm.co.jp"}, exec.commands[0])
@@ -203,18 +176,17 @@ func TestAgeVerificationCookieProtocolContract(t *testing.T) {
 }
 
 func TestBrowserTitleFallbackLocation(t *testing.T) {
-	const source = "https://video.dmm.co.jp/av/content/?id=1fsvss00004"
-	const hit = `{"id":"1fsvss00004","title":"VR product"}`
+	const (
+		source = "https://video.dmm.co.jp/av/content/?id=1fsvss00004"
+		hit    = `{"id":"1fsvss00004","title":"VR product"}`
+	)
 	for _, method := range []string{"Search", "ScrapeURL"} {
 		for _, tc := range []struct {
 			name, location string
 			match          bool
 		}{
-			{"same product", source + "&ref=search", true},
-			{"different product", "https://video.dmm.co.jp/av/content/?id=1fsvss00005", false},
-			{"list", "https://video.dmm.co.jp/av/list/?id=1fsvss00004", false},
-			{"missing", "", false},
-			{"invalid", "://", false},
+			{"same product", source + "&ref=search", true}, {"different product", "https://video.dmm.co.jp/av/content/?id=1fsvss00005", false},
+			{"list", "https://video.dmm.co.jp/av/list/?id=1fsvss00004", false}, {"missing", "", false}, {"invalid", "://", false},
 		} {
 			t.Run(method+"/"+tc.name, func(t *testing.T) {
 				s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -227,8 +199,7 @@ func TestBrowserTitleFallbackLocation(t *testing.T) {
 						return dmmFixtureResponse(r, 404, ""), nil
 					}
 				}))
-				s.useBrowser = true
-				s.contentIDRepo = newDMMTestRepo(t)
+				s.useBrowser, s.contentIDRepo = true, newDMMTestRepo(t)
 				s.browserFetch = func(_ context.Context, target string) (pageSnapshot, error) {
 					require.Equal(t, source, target)
 					return pageSnapshot{HTML: redirectedShellHTML, URL: tc.location}, nil
@@ -242,9 +213,7 @@ func TestBrowserTitleFallbackLocation(t *testing.T) {
 				}
 				if tc.match {
 					require.NoError(t, err)
-					require.Equal(t, "VR product", got.Title)
-					require.Equal(t, "1fsvss00004", got.ContentID)
-					require.Equal(t, source, got.SourceURL)
+					require.Equal(t, []string{"VR product", "1fsvss00004", source}, []string{got.Title, got.ContentID, got.SourceURL})
 					return
 				}
 				require.Nil(t, got)
@@ -273,8 +242,7 @@ func TestRedirectedDMMShell(t *testing.T) {
 			{name: "browser failure", browser: true, httpBody: redirectedShellHTML, browserErr: errors.New("render failed"), wantCalls: 1},
 		} {
 			t.Run(method+"/"+tc.name, func(t *testing.T) {
-				original := fmt.Sprintf(digitalURL, "vrxs00084")
-				finalURL := fmt.Sprintf(newDigitalURL, "vrxs00084")
+				original, finalURL := fmt.Sprintf(digitalURL, "vrxs00084"), fmt.Sprintf(newDigitalURL, "vrxs00084")
 				repo := newDMMTestRepo(t)
 				require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: "VRXS-084", ContentID: "vrxs00084", Source: "dmm"}))
 				var requests []string
@@ -294,11 +262,10 @@ func TestRedirectedDMMShell(t *testing.T) {
 					case req.URL.String() == finalURL:
 						body = tc.httpBody
 					default:
-						if tc.direct {
-							status = http.StatusNotFound
-						} else {
+						if !tc.direct {
 							t.Fatalf("unexpected request: %s", req.URL)
 						}
+						status = http.StatusNotFound
 					}
 					return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 				}))
@@ -332,11 +299,7 @@ func TestRedirectedDMMShell(t *testing.T) {
 					return
 				}
 				require.NoError(t, err)
-				require.Equal(t, tc.wantTitle, result.Title)
-				require.Len(t, result.Actresses, 1)
-				require.Equal(t, 123, result.Actresses[0].DMMID)
-				require.Equal(t, "https://media.example/fixture.mp4", result.TrailerURL)
-				require.Equal(t, original, result.SourceURL)
+				require.Equal(t, []any{tc.wantTitle, 1, 123, "https://media.example/fixture.mp4", original}, []any{result.Title, len(result.Actresses), result.Actresses[0].DMMID, result.TrailerURL, result.SourceURL})
 			})
 		}
 	}
@@ -346,16 +309,12 @@ func TestDMMRedirectDomainAndPolicyGuards(t *testing.T) {
 	for _, tc := range []struct {
 		name, target string
 		reject       bool
-	}{
-		{"foreign host", "https://video.dmm.co.jp.evil.example/av/content/?id=test", false},
-		{"rejected redirect", "https://video.dmm.co.jp/av/content/?id=test", true},
-	} {
+	}{{"foreign host", "https://video.dmm.co.jp.evil.example/av/content/?id=test", false}, {"rejected redirect", "https://video.dmm.co.jp/av/content/?id=test", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			original := fmt.Sprintf(digitalURL, "test00001")
 			s := &scraper{useBrowser: true, rateLimiter: ratelimit.NewLimiter(0)}
 			s.client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				header := make(http.Header)
-				status, body := http.StatusOK, redirectedProductHTML
+				header, status, body := make(http.Header), http.StatusOK, redirectedProductHTML
 				if req.URL.String() == original {
 					status = http.StatusFound
 					header.Set("Location", tc.target)
