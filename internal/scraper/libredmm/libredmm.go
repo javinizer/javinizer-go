@@ -213,10 +213,10 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 	return normalizeMovieURL(strings.TrimSpace(input), s.BaseURL)
 }
 
-func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return "", fmt.Errorf("movie ID cannot be empty")
+func (s *scraper) GetURL(_ context.Context, id string) (string, error) {
+	id, err := scraperutil.TrimMovieID(id)
+	if err != nil {
+		return "", err
 	}
 	if normalized, ok := normalizeMovieURL(id, s.BaseURL); ok {
 		return normalized, nil

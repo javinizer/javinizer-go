@@ -245,6 +245,19 @@ func CleanupStagedPair(fs afero.Fs, tempDir, jobID, stageID string) {
 	}
 }
 
+func witnessConflictReason(kind WitnessConflictKind, detail string) string {
+	switch kind {
+	case ConflictPromote:
+		return "promote witness"
+	case ConflictRekey:
+		return "rekey witness"
+	case ConflictCrop:
+		return "crop witness " + detail
+	default:
+		return "eviction witness"
+	}
+}
+
 // WritePromoteWitnessGuarded checks all conflict fences and atomically writes a promote witness.
 func WritePromoteWitnessGuarded(fs afero.Fs, tempDir, jobID, posterID, srcURL, resultID string, prevRevision uint64, backup *PairBackup) (string, error) {
 	fs = defaultFS(fs)
@@ -260,14 +273,10 @@ func WritePromoteWitnessGuarded(fs afero.Fs, tempDir, jobID, posterID, srcURL, r
 		switch conflict.Kind {
 		case ConflictPromote:
 			return "", fmt.Errorf("%w for %s — restart to reconcile before retrying", ErrPromoteWitnessPending, posterID)
-		case ConflictRekey:
-			return "", fmt.Errorf("%w for %s (rekey witness) — restart to reconcile before retrying", ErrPromoteWitnessPending, posterID)
-		case ConflictCrop:
-			return "", fmt.Errorf("%w for %s (crop witness %s) — restart to reconcile before retrying", ErrPromoteWitnessPending, posterID, conflict.Detail)
-		case ConflictEvict:
-			return "", fmt.Errorf("%w for %s (eviction witness) — restart to reconcile before retrying", ErrPromoteWitnessPending, posterID)
 		case ConflictParkedRescrape:
 			return "", fmt.Errorf("%w for %s (in-flight rescrape) — retry after it completes", ErrPromoteWitnessPending, posterID)
+		default:
+			return "", fmt.Errorf("%w for %s (%s) — restart to reconcile before retrying", ErrPromoteWitnessPending, posterID, witnessConflictReason(conflict.Kind, conflict.Detail))
 		}
 	}
 	return WritePromoteWitness(fs, tempDir, jobID, posterID, srcURL, resultID, prevRevision, backup)
@@ -307,16 +316,12 @@ func WriteCropWitnessGuarded(fs afero.Fs, tempDir, jobID string, w CropWitness) 
 	}
 	if conflict != nil {
 		switch conflict.Kind {
-		case ConflictPromote:
-			return "", fmt.Errorf("%w for %s (fence: promote witness) — restart to reconcile before retrying", ErrCropWitnessPending, w.PosterID)
-		case ConflictRekey:
-			return "", fmt.Errorf("%w for %s (fence: rekey witness) — restart to reconcile before retrying", ErrCropWitnessPending, w.PosterID)
-		case ConflictEvict:
-			return "", fmt.Errorf("%w for %s (fence: eviction witness) — restart to reconcile before retrying", ErrCropWitnessPending, w.PosterID)
-		case ConflictParkedRescrape:
-			return "", fmt.Errorf("%w for %s (fence: in-flight rescrape) — retry after it completes", ErrCropWitnessPending, w.PosterID)
 		case ConflictCrop:
 			return "", fmt.Errorf("%w for %s — restart to reconcile before retrying", ErrCropWitnessPending, w.PosterID)
+		case ConflictParkedRescrape:
+			return "", fmt.Errorf("%w for %s (fence: in-flight rescrape) — retry after it completes", ErrCropWitnessPending, w.PosterID)
+		default:
+			return "", fmt.Errorf("%w for %s (fence: %s) — restart to reconcile before retrying", ErrCropWitnessPending, w.PosterID, witnessConflictReason(conflict.Kind, conflict.Detail))
 		}
 	}
 	return WriteCropWitness(fs, tempDir, jobID, w)

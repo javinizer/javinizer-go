@@ -61,6 +61,19 @@ func LanguageOption(defaultLang string, choices ...models.ScraperChoice) models.
 	}
 }
 
+// FlareSolverrOption returns the standard use_flaresolverr option definition.
+func FlareSolverrOption() models.ScraperOption {
+	return models.ScraperOption{Key: "use_flaresolverr", Label: "Use FlareSolverr", Description: "Route requests through FlareSolverr to bypass Cloudflare protection", Type: "boolean"}
+}
+
+// PlaceholderOptions returns the placeholder_threshold and extra_placeholder_hashes options with the given threshold description.
+func PlaceholderOptions(thresholdDesc string) []models.ScraperOption {
+	return []models.ScraperOption{
+		{Key: "placeholder_threshold", Label: "Placeholder Threshold", Description: thresholdDesc, Type: "number", Default: 10, Min: IntPtr(1), Max: IntPtr(1000), Unit: "KB"},
+		{Key: "extra_placeholder_hashes", Label: "Extra Placeholder Hashes", Description: "Additional SHA256 hashes of known placeholder images. Each hash is a 64-character hex string.", Type: "string"},
+	}
+}
+
 // ValidateLanguage verifies that lang is empty or one of the allowed language codes.
 func ValidateLanguage(name, lang string, allowed ...string) error {
 	if lang == "" || slices.Contains(allowed, lang) {

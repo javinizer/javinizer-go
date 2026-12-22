@@ -104,9 +104,9 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return "", fmt.Errorf("movie ID cannot be empty")
+	id, err := scraperutil.TrimMovieID(id)
+	if err != nil {
+		return "", err
 	}
 	if scraperutil.IsHTTPURL(id) {
 		return s.applyLanguage(id), nil
@@ -230,11 +230,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID, language stri
 	result.PosterURL = result.CoverURL
 	result.ScreenshotURL = extractScreenshotURLs(doc, sourceURL)
 	result.TrailerURL = extractTrailerURL(doc, sourceURL)
-
-	if result.Title == "" {
-		result.Title = result.ID
-		result.OriginalTitle = result.ID
-	}
+	scraperutil.EnsureTitle(result)
 
 	return result
 }

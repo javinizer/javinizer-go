@@ -14,12 +14,7 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Options: []models.ScraperOption{
 			scraperutil.RateLimitOption(),
 			scraperutil.BaseURLOption("Jav321 base URL", ""),
-			{
-				Key:         "use_flaresolverr",
-				Label:       "Use FlareSolverr",
-				Description: "Route requests through FlareSolverr to bypass Cloudflare protection",
-				Type:        "boolean",
-			},
+			scraperutil.FlareSolverrOption(),
 		},
 		Defaults: models.ScraperSettings{
 			Enabled:   false,

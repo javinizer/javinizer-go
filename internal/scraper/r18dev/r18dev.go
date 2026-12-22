@@ -835,15 +835,11 @@ func contentIDToID(contentID string) string {
 	return strings.ToUpper(contentID)
 }
 
-func getPreferredString(preferred, fallback string) string {
-	return cmp.Or(preferred, fallback)
-}
-
 func selectLocalizedString(language, englishValue, japaneseValue string) string {
 	if language == "ja" {
-		return getPreferredString(japaneseValue, englishValue)
+		return cmp.Or(japaneseValue, englishValue)
 	}
-	return getPreferredString(englishValue, japaneseValue)
+	return cmp.Or(englishValue, japaneseValue)
 }
 
 type r18Response struct {

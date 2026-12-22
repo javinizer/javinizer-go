@@ -242,6 +242,19 @@ func (fs *FlareSolverr) resetPersistentSession(sessionID string) {
 	}
 }
 
+func (fs *FlareSolverr) postCommand(ctx context.Context, req flareSolverrRequest) (flareSolverrResponse, error) {
+	var resp flareSolverrResponse
+	result, err := fs.client.R().
+		SetContext(ctx).
+		SetBody(req).
+		SetResult(&resp).
+		Post(fs.baseURL)
+	if result != nil && result.StatusCode() != 0 && result.StatusCode() != http.StatusOK {
+		return resp, &flareSolverrHTTPError{StatusCode: result.StatusCode()}
+	}
+	return resp, err
+}
+
 func (fs *FlareSolverr) resolveURLRequest(ctx context.Context, targetURL, sessionID string) (string, []http.Cookie, error) {
 	req := flareSolverrRequest{
 		Cmd:        "request.get",
@@ -258,26 +271,19 @@ func (fs *FlareSolverr) resolveURLRequest(ctx context.Context, targetURL, sessio
 		req.Proxy = fs.requestProxy
 	}
 
-	var resp flareSolverrResponse
-	result, err := fs.client.R().
-		SetContext(ctx).
-		SetBody(req).
-		SetResult(&resp).
-		Post(fs.baseURL)
-
-	if result != nil && result.StatusCode() != 0 && result.StatusCode() != http.StatusOK {
-		return "", nil, &flareSolverrHTTPError{StatusCode: result.StatusCode()}
-	}
+	resp, err := fs.postCommand(ctx, req)
 	if err != nil {
+		var httpErr *flareSolverrHTTPError
+		if errors.As(err, &httpErr) {
+			return "", nil, err
+		}
 		return "", nil, fmt.Errorf("FlareSolverr request failed: %w", err)
 	}
-
 	if resp.Status != "ok" {
 		return "", nil, fmt.Errorf("FlareSolverr error: %s", resp.Message)
 	}
 
 	cookies := convertFlareSolverrCookies(resp)
-
 	if sessionID != "" && len(cookies) > 0 {
 		if s, ok := fs.sessions.Load(sessionID); ok {
 			if session, ok := s.(*flareSolverrSession); ok {
@@ -285,32 +291,15 @@ func (fs *FlareSolverr) resolveURLRequest(ctx context.Context, targetURL, sessio
 			}
 		}
 	}
-
 	return resp.Solution.Response, cookies, nil
 }
 
 func (fs *FlareSolverr) createSession(ctx context.Context) (string, error) {
-	req := flareSolverrRequest{
-		Cmd: "sessions.create",
-	}
-	if fs.requestProxy != nil {
-		req.Proxy = fs.requestProxy
-	}
-
-	var resp flareSolverrResponse
-	result, err := fs.client.R().
-		SetContext(ctx).
-		SetBody(req).
-		SetResult(&resp).
-		Post(fs.baseURL)
-
-	if result != nil && result.StatusCode() != 0 && result.StatusCode() != http.StatusOK {
-		return "", fmt.Errorf("failed to create FlareSolverr session: %w", &flareSolverrHTTPError{StatusCode: result.StatusCode()})
-	}
+	req := flareSolverrRequest{Cmd: "sessions.create", Proxy: fs.requestProxy}
+	resp, err := fs.postCommand(ctx, req)
 	if err != nil {
 		return "", fmt.Errorf("failed to create FlareSolverr session: %w", err)
 	}
-
 	if resp.Status != "ok" {
 		if resp.Message == "" {
 			return "", fmt.Errorf("failed to create FlareSolverr session: response did not confirm success")
@@ -321,33 +310,18 @@ func (fs *FlareSolverr) createSession(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("failed to create FlareSolverr session: successful response is missing a session ID")
 	}
 
-	session := &flareSolverrSession{
-		Token:   resp.Session,
-		Created: time.Now(),
-	}
-	fs.sessions.Store(resp.Session, session)
+	fs.sessions.Store(resp.Session, &flareSolverrSession{Token: resp.Session, Created: time.Now()})
 	fs.persistentSessionMu.Lock()
 	if fs.ownedSessions == nil {
 		fs.ownedSessions = make(map[string]struct{})
 	}
 	fs.ownedSessions[resp.Session] = struct{}{}
 	fs.persistentSessionMu.Unlock()
-
 	return resp.Session, nil
 }
 
 func (fs *FlareSolverr) destroySession(ctx context.Context, sessionID string) error {
-	req := flareSolverrRequest{
-		Cmd:     "sessions.destroy",
-		Session: sessionID,
-	}
-
-	var resp flareSolverrResponse
-	result, err := fs.client.R().
-		SetContext(ctx).
-		SetBody(req).
-		SetResult(&resp).
-		Post(fs.baseURL)
+	resp, err := fs.postCommand(ctx, flareSolverrRequest{Cmd: "sessions.destroy", Session: sessionID})
 
 	fs.sessions.Delete(sessionID)
 	fs.persistentSessionMu.Lock()
@@ -356,9 +330,6 @@ func (fs *FlareSolverr) destroySession(ctx context.Context, sessionID string) er
 	}
 	fs.persistentSessionMu.Unlock()
 
-	if result != nil && result.StatusCode() != 0 && result.StatusCode() != http.StatusOK {
-		return fmt.Errorf("failed to destroy FlareSolverr session: %w", &flareSolverrHTTPError{StatusCode: result.StatusCode()})
-	}
 	if err != nil {
 		return fmt.Errorf("failed to destroy FlareSolverr session: %w", err)
 	}

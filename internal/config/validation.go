@@ -305,11 +305,11 @@ func validateConfigStructure(cfg *Config) error {
 		return fmt.Errorf("database.dsn is required")
 	}
 
-	if cfg.Scrapers.TimeoutSeconds < 1 || cfg.Scrapers.TimeoutSeconds > 300 {
-		return fmt.Errorf("scrapers.timeout_seconds must be between 1 and 300")
+	if err := validateIntRange("scrapers.timeout_seconds", cfg.Scrapers.TimeoutSeconds, 1, 300); err != nil {
+		return err
 	}
-	if cfg.Scrapers.RequestTimeoutSeconds < 1 || cfg.Scrapers.RequestTimeoutSeconds > 600 {
-		return fmt.Errorf("scrapers.request_timeout_seconds must be between 1 and 600")
+	if err := validateIntRange("scrapers.request_timeout_seconds", cfg.Scrapers.RequestTimeoutSeconds, 1, 600); err != nil {
+		return err
 	}
 
 	if err := cfg.Scrapers.FlareSolverr.Validate("scrapers.flaresolverr"); err != nil {
@@ -338,9 +338,10 @@ func validateConfigStructure(cfg *Config) error {
 		{"performance.max_workers", cfg.Performance.MaxWorkers, 1, 100},
 		{"performance.worker_timeout", cfg.Performance.WorkerTimeout, 10, 3600},
 		{"performance.update_interval", cfg.Performance.UpdateInterval, 10, 5000},
+		{"server.port", cfg.Server.Port, 0, 65535},
 	} {
-		if rc.val < rc.min || rc.val > rc.max {
-			return fmt.Errorf("%s must be between %d and %d", rc.path, rc.min, rc.max)
+		if err := validateIntRange(rc.path, rc.val, rc.min, rc.max); err != nil {
+			return err
 		}
 	}
 
@@ -355,9 +356,6 @@ func validateConfigStructure(cfg *Config) error {
 	}
 	if cfg.System.ImageCacheMaxSizeMB < 0 {
 		return fmt.Errorf("system.image_cache_max_size_mb must be >= 0 (0 disables the quota)")
-	}
-	if cfg.Server.Port < 0 || cfg.Server.Port > 65535 {
-		return fmt.Errorf("server.port must be between 0 and 65535")
 	}
 
 	if cfg.Matching.RegexEnabled && cfg.Matching.RegexPattern != "" {
@@ -506,6 +504,13 @@ func validateTranslationCredentials(c *Config) error {
 		}
 	}
 
+	return nil
+}
+
+func validateIntRange(path string, val, lo, hi int) error {
+	if val < lo || val > hi {
+		return fmt.Errorf("%s must be between %d and %d", path, lo, hi)
+	}
 	return nil
 }
 

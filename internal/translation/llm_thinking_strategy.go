@@ -19,59 +19,20 @@ const (
 
 func buildOpenAICompatibleThinkingStrategies(baseURL, model string, cfg config.OpenAICompatibleTranslationConfig) []openAICompatibleThinkingStrategy {
 	switch cfg.NormalizedBackendType() {
-	case "vllm":
-		return []openAICompatibleThinkingStrategy{
-			openAICompatibleThinkingStrategyChatTemplateKwargs,
-			openAICompatibleThinkingStrategyReasoningEffort,
-			openAICompatibleThinkingStrategyEnableThinking,
-			openAICompatibleThinkingStrategyNone,
-		}
 	case "ollama":
-		return []openAICompatibleThinkingStrategy{
-			openAICompatibleThinkingStrategyReasoningEffort,
-			openAICompatibleThinkingStrategyChatTemplateKwargs,
-			openAICompatibleThinkingStrategyEnableThinking,
-			openAICompatibleThinkingStrategyNone,
-		}
+		return []openAICompatibleThinkingStrategy{openAICompatibleThinkingStrategyReasoningEffort, openAICompatibleThinkingStrategyChatTemplateKwargs, openAICompatibleThinkingStrategyEnableThinking, openAICompatibleThinkingStrategyNone}
 	case "llama.cpp":
-		return []openAICompatibleThinkingStrategy{
-			openAICompatibleThinkingStrategyEnableThinking,
-			openAICompatibleThinkingStrategyChatTemplateKwargs,
-			openAICompatibleThinkingStrategyReasoningEffort,
-			openAICompatibleThinkingStrategyNone,
-		}
-	case "other":
-		return []openAICompatibleThinkingStrategy{
-			openAICompatibleThinkingStrategyChatTemplateKwargs,
-			openAICompatibleThinkingStrategyReasoningEffort,
-			openAICompatibleThinkingStrategyEnableThinking,
-			openAICompatibleThinkingStrategyNone,
-		}
+		return []openAICompatibleThinkingStrategy{openAICompatibleThinkingStrategyEnableThinking, openAICompatibleThinkingStrategyChatTemplateKwargs, openAICompatibleThinkingStrategyReasoningEffort, openAICompatibleThinkingStrategyNone}
+	case "vllm", "other":
+		return []openAICompatibleThinkingStrategy{openAICompatibleThinkingStrategyChatTemplateKwargs, openAICompatibleThinkingStrategyReasoningEffort, openAICompatibleThinkingStrategyEnableThinking, openAICompatibleThinkingStrategyNone}
 	}
-
-	switch {
-	case looksLikeOllamaBaseURL(baseURL):
-		return []openAICompatibleThinkingStrategy{
-			openAICompatibleThinkingStrategyReasoningEffort,
-			openAICompatibleThinkingStrategyChatTemplateKwargs,
-			openAICompatibleThinkingStrategyEnableThinking,
-			openAICompatibleThinkingStrategyNone,
-		}
-	case looksLikeLlamaCppBackend(baseURL, model):
-		return []openAICompatibleThinkingStrategy{
-			openAICompatibleThinkingStrategyEnableThinking,
-			openAICompatibleThinkingStrategyChatTemplateKwargs,
-			openAICompatibleThinkingStrategyReasoningEffort,
-			openAICompatibleThinkingStrategyNone,
-		}
-	default:
-		return []openAICompatibleThinkingStrategy{
-			openAICompatibleThinkingStrategyChatTemplateKwargs,
-			openAICompatibleThinkingStrategyReasoningEffort,
-			openAICompatibleThinkingStrategyEnableThinking,
-			openAICompatibleThinkingStrategyNone,
-		}
+	if looksLikeOllamaBaseURL(baseURL) {
+		return []openAICompatibleThinkingStrategy{openAICompatibleThinkingStrategyReasoningEffort, openAICompatibleThinkingStrategyChatTemplateKwargs, openAICompatibleThinkingStrategyEnableThinking, openAICompatibleThinkingStrategyNone}
 	}
+	if looksLikeLlamaCppBackend(baseURL, model) {
+		return []openAICompatibleThinkingStrategy{openAICompatibleThinkingStrategyEnableThinking, openAICompatibleThinkingStrategyChatTemplateKwargs, openAICompatibleThinkingStrategyReasoningEffort, openAICompatibleThinkingStrategyNone}
+	}
+	return []openAICompatibleThinkingStrategy{openAICompatibleThinkingStrategyChatTemplateKwargs, openAICompatibleThinkingStrategyReasoningEffort, openAICompatibleThinkingStrategyEnableThinking, openAICompatibleThinkingStrategyNone}
 }
 
 func applyOpenAICompatibleThinkingStrategy(base openAIChatRequest, strategy openAICompatibleThinkingStrategy, enabled bool) openAIChatRequest {

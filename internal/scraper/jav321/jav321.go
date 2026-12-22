@@ -44,9 +44,9 @@ func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig,
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return "", fmt.Errorf("movie ID cannot be empty")
+	id, err := scraperutil.TrimMovieID(id)
+	if err != nil {
+		return "", err
 	}
 	if scraperutil.IsHTTPURL(id) {
 		return id, nil
@@ -85,7 +85,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		}
 		cand := extractID(scraperutil.CleanString(a.Parent().Text()))
 		if cand == "" {
-			cand = extractID(a.Text())
+			cand = scraperutil.ExtractHyphenOrCompactID(a.Text())
 		}
 		pathID := ""
 		if u, err := url.Parse(href); err == nil {
@@ -213,7 +213,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 	rawHeading := scraperutil.CleanString(doc.Find(".panel-heading h3").First().Text())
 
 	if id := extractLabeledValue(htmlText, idLabels); id != "" {
-		result.ID = strings.ToUpper(extractID(id))
+		result.ID = strings.ToUpper(scraperutil.ExtractHyphenOrCompactID(id))
 	}
 	if result.ID == "" {
 		result.ID = extractHyphenID(rawHeading)
@@ -266,11 +266,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 	result.CoverURL = extractCoverURL(doc, sourceURL)
 	result.PosterURL = result.CoverURL
 	result.ScreenshotURL = extractScreenshotURLs(doc, sourceURL)
-
-	if result.Title == "" {
-		result.Title = result.ID
-		result.OriginalTitle = result.ID
-	}
+	scraperutil.EnsureTitle(result)
 
 	return result
 }
@@ -286,7 +282,7 @@ func extractLabeledSection(htmlText, label, endPattern string) string {
 func extractLabeledValue(htmlText string, labels []string) string {
 	for _, label := range labels {
 		if section := extractLabeledSection(htmlText, label, `<br`); section != "" {
-			return scraperutil.CleanString(stripTags(section))
+			return scraperutil.CleanString(scraperutil.StripTags(section))
 		}
 	}
 	return ""
@@ -296,7 +292,7 @@ func extractLabeledAnchorValue(htmlText string, labels []string) string {
 	for _, label := range labels {
 		if section := extractLabeledSection(htmlText, label, `(?:<br|</div>|</p>|$)`); section != "" {
 			if a := linkRegex.FindStringSubmatch(section); len(a) > 1 {
-				return scraperutil.CleanString(stripTags(a[1]))
+				return scraperutil.CleanString(scraperutil.StripTags(a[1]))
 			}
 		}
 	}
@@ -374,10 +370,10 @@ func extractLabeledAnchorValues(htmlText string, labels []string) []string {
 			continue
 		}
 		for _, match := range linkRegex.FindAllStringSubmatch(section, -1) {
-			add(html.UnescapeString(stripTags(match[1])))
+			add(html.UnescapeString(scraperutil.StripTags(match[1])))
 		}
 		if len(values) == 0 {
-			for _, v := range splitValues(html.UnescapeString(stripTags(section))) {
+			for _, v := range splitValues(html.UnescapeString(scraperutil.StripTags(section))) {
 				add(v)
 			}
 		}
@@ -435,5 +431,3 @@ func stripTitleID(title, movieID string) string {
 func stripTrailingSiteName(v string) string {
 	return scraperutil.StripSiteSuffixes(v, " - JAV321", " | JAV321", " - Jav321")
 }
-
-func stripTags(v string) string { return scraperutil.StripTags(v) }

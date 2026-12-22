@@ -41,7 +41,6 @@ var (
 	mgstageRuntimeRe     = regexp.MustCompile(`(\d+)\s*(?:min|分)`)
 	mgstagePathIDRe      = regexp.MustCompile(`/product/product_detail/([^/]+)/`)
 	mgstageTitleQuoteRe  = regexp.MustCompile(`「([^」]+)」`)
-	mgstageTrailerIDRe   = regexp.MustCompile(`(?:video|sample)[=/]([a-zA-Z0-9_-]+)`)
 )
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
@@ -504,19 +503,7 @@ func extractScreenshots(doc *goquery.Document) []string {
 	return screenshots
 }
 
-func extractTrailerURL(doc *goquery.Document, _ *resty.Client) string {
-	doc.Find("iframe, a[href*='sample'], a[href*='trailer']").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
-		src, exists := sel.Attr("src")
-		if !exists {
-			src, exists = sel.Attr("href")
-		}
-		if exists && scraperutil.FirstRegexGroup(src, mgstageTrailerIDRe) != "" {
-			return false
-		}
-		return true
-	})
-	return ""
-}
+func extractTrailerURL(_ *goquery.Document, _ *resty.Client) string { return "" }
 
 func extractDescription(doc *goquery.Document) string {
 	if doc == nil {
