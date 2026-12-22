@@ -56,6 +56,25 @@ func FirstText(doc *goquery.Document, selectors ...string) string {
 	return ""
 }
 
+// EnsureTitle populates empty Title and OriginalTitle from ID.
+func EnsureTitle(r *models.ScraperResult) {
+	if r.Title == "" {
+		r.Title, r.OriginalTitle = r.ID, r.ID
+	}
+}
+
+// FirstAttrResolvedURL resolves the first non-empty attribute URL across selectors and attrs.
+func FirstAttrResolvedURL(doc *goquery.Document, baseURL string, selectors []string, attrs ...string) string {
+	for _, selector := range selectors {
+		if node := doc.Find(selector).First(); node.Length() > 0 {
+			if val := FirstAttr(node, attrs...); val != "" {
+				return ResolveURL(baseURL, val)
+			}
+		}
+	}
+	return ""
+}
+
 // FirstResolvedURL resolves the first non-empty URL matched by specs against baseURL.
 func FirstResolvedURL(doc *goquery.Document, baseURL string, specs ...AttrSelector) string {
 	if raw := FirstValue(doc, specs...); raw != "" {

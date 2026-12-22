@@ -29,8 +29,7 @@ type localizedMovieFields struct {
 }
 
 func resolveDirectorPair(romaji, kanji string) (string, string) {
-	return scraperutil.CleanString(getPreferredString(romaji, kanji)),
-		scraperutil.CleanString(getPreferredString(kanji, romaji))
+	return scraperutil.CleanString(cmp.Or(romaji, kanji)), scraperutil.CleanString(cmp.Or(kanji, romaji))
 }
 
 func buildLocalizedTranslations(sourceName string, f localizedMovieFields) []models.MovieTranslation {

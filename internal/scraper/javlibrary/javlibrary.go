@@ -354,7 +354,7 @@ func (s *scraper) parseDetailPage(html, id, sourceURL, language string) (*models
 	result.Director = s.extractField(doc, "video_director")
 	result.Maker = s.extractField(doc, "video_maker")
 	result.Label = s.extractField(doc, "video_label")
-	result.Series = s.extractSeries(doc)
+	result.Series = s.extractField(doc, "video_series")
 	result.Genres = s.extractGenres(html)
 	result.Actresses, result.CastNameEvidence = s.extractActressesWithEvidence(html)
 	result.CastNameProvenance = castNameProvenance(result.Actresses, result.CastNameEvidence)
@@ -498,10 +498,6 @@ func (s *scraper) extractDescription(html string) string {
 		}
 	}
 	return ""
-}
-
-func (s *scraper) extractSeries(doc *goquery.Document) string {
-	return s.extractField(doc, "video_series")
 }
 
 func (s *scraper) extractRating(html string, doc *goquery.Document) *models.Rating {

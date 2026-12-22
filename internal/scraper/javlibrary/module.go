@@ -19,12 +19,7 @@ func Register(reg scraperutil.ScraperRegistrar) {
 			),
 			scraperutil.RateLimitOption(),
 			scraperutil.BaseURLOption("JavLibrary base URL (leave default unless you need a mirror)", ""),
-			{
-				Key:         "use_flaresolverr",
-				Label:       "Use FlareSolverr",
-				Description: "Route requests through FlareSolverr to bypass Cloudflare protection",
-				Type:        "boolean",
-			},
+			scraperutil.FlareSolverrOption(),
 		},
 		Defaults: models.ScraperSettings{
 			Enabled:   false,

@@ -83,9 +83,9 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return "", fmt.Errorf("movie ID cannot be empty")
+	id, err := scraperutil.TrimMovieID(id)
+	if err != nil {
+		return "", err
 	}
 	if scraperutil.IsHTTPURL(id) {
 		return id, nil
@@ -189,21 +189,20 @@ func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID string) 
 	}
 
 	if m := runtimeRegex.FindStringSubmatch(html); len(m) > 1 {
-		raw := normalizeFullWidthDigits(m[1])
-		if v, err := strconv.Atoi(strings.TrimSpace(strings.ReplaceAll(raw, " ", ""))); err == nil {
+		if v, err := strconv.Atoi(strings.TrimSpace(strings.ReplaceAll(fullWidthDigitsReplacer.Replace(m[1]), " ", ""))); err == nil {
 			result.Runtime = v
 		}
 	}
 
 	if m := descriptionRegex.FindStringSubmatch(html); len(m) > 1 {
-		result.Description = scraperutil.CleanString(stripTags(m[1]))
+		result.Description = scraperutil.CleanString(scraperutil.StripTags(m[1]))
 	}
 	if result.Description == "" {
 		result.Description = scraperutil.CleanString(doc.Find("meta[name='description']").AttrOr("content", ""))
 	}
 
 	if m := makerRegex.FindStringSubmatch(html); len(m) > 1 {
-		result.Maker = scraperutil.CleanString(stripTags(m[1]))
+		result.Maker = scraperutil.CleanString(scraperutil.StripTags(m[1]))
 	}
 
 	result.Genres = extractGenres(html)
@@ -212,18 +211,14 @@ func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID string) 
 	}
 	result.PosterURL = result.CoverURL
 	result.ScreenshotURL = extractScreenshots(html, sourceURL)
-
-	if result.Title == "" {
-		result.Title = result.ID
-		result.OriginalTitle = result.ID
-	}
+	scraperutil.EnsureTitle(result)
 
 	return result
 }
 
 func extractGenres(html string) []string {
 	return scraperutil.CollectRegexGroups(genreRegex, html, func(s string) string {
-		return scraperutil.CleanString(stripTags(s))
+		return scraperutil.CleanString(scraperutil.StripTags(s))
 	})
 }
 
@@ -253,12 +248,4 @@ func extractNumericID(v string) string {
 		return strings.TrimSpace(m[2])
 	}
 	return ""
-}
-
-func normalizeFullWidthDigits(v string) string {
-	return fullWidthDigitsReplacer.Replace(v)
-}
-
-func stripTags(v string) string {
-	return scraperutil.StripTags(v)
 }

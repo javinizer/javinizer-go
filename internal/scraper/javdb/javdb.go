@@ -152,12 +152,12 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 	return result, nil
 }
 
-func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	_ = ctx
-	if strings.TrimSpace(id) == "" {
-		return "", fmt.Errorf("movie ID cannot be empty")
+func (s *scraper) GetURL(_ context.Context, id string) (string, error) {
+	id, err := scraperutil.TrimMovieID(id)
+	if err != nil {
+		return "", err
 	}
-	return fmt.Sprintf(s.BaseURL+searchPath, url.QueryEscape(strings.TrimSpace(id))), nil
+	return fmt.Sprintf(s.BaseURL+searchPath, url.QueryEscape(id)), nil
 }
 
 func isJavDBVideoCode(id string) bool {
@@ -462,44 +462,32 @@ func newLabelRouter(result *models.ScraperResult) *labelRouter {
 		result:  result,
 		castCtx: &castRouterContext{},
 		routes: []labelRoute{
-			{keys: []string{"番號", "番号", "識別碼", "识别码", "ID"}, handle: func(_ string, _ *goquery.Selection, valueText string) {
-				if result.ID == "" && valueText != "" {
-					result.ID = valueText
+			{[]string{"番號", "番号", "識別碼", "识别码", "ID"}, func(_ string, _ *goquery.Selection, v string) {
+				if result.ID == "" && v != "" {
+					result.ID = v
 				}
 			}},
-			{keys: []string{"日期", "發行日期", "发行日期", "release"}, handle: func(_ string, _ *goquery.Selection, valueText string) {
-				if t := scraperutil.ParseDate(valueText); t != nil {
+			{[]string{"日期", "發行日期", "发行日期", "release"}, func(_ string, _ *goquery.Selection, v string) {
+				if t := scraperutil.ParseDate(v); t != nil {
 					result.ReleaseDate = t
 				}
 			}},
-			{keys: []string{"時長", "长度", "長度", "runtime", "length", "duration"}, handle: func(_ string, _ *goquery.Selection, valueText string) {
-				result.Runtime = parseRuntime(valueText)
+			{[]string{"時長", "长度", "長度", "runtime", "length", "duration"}, func(_ string, _ *goquery.Selection, v string) {
+				result.Runtime = parseRuntime(v)
 			}},
-			{keys: []string{"導演", "导演", "director"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
-				result.Director = extractFirstText(valueNode)
-			}},
-			{keys: []string{"片商", "maker", "studio"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
-				result.Maker = extractFirstText(valueNode)
-			}},
-			{keys: []string{"發行", "发行", "label", "publisher"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
-				result.Label = extractFirstText(valueNode)
-			}},
-			{keys: []string{"系列", "series"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
-				result.Series = extractFirstText(valueNode)
-			}},
-			{keys: []string{"評分", "评分", "rating", "score"}, handle: func(_ string, _ *goquery.Selection, valueText string) {
-				result.Rating = parseRating(valueText)
-			}},
-			{keys: []string{"類別", "类别", "genre", "tag", "tags"}, handle: func(_ string, valueNode *goquery.Selection, _ string) {
-				result.Genres = extractStringList(valueNode)
-			}},
+			{[]string{"導演", "导演", "director"}, func(_ string, n *goquery.Selection, _ string) { result.Director = extractFirstText(n) }},
+			{[]string{"片商", "maker", "studio"}, func(_ string, n *goquery.Selection, _ string) { result.Maker = extractFirstText(n) }},
+			{[]string{"發行", "发行", "label", "publisher"}, func(_ string, n *goquery.Selection, _ string) { result.Label = extractFirstText(n) }},
+			{[]string{"系列", "series"}, func(_ string, n *goquery.Selection, _ string) { result.Series = extractFirstText(n) }},
+			{[]string{"評分", "评分", "rating", "score"}, func(_ string, _ *goquery.Selection, v string) { result.Rating = parseRating(v) }},
+			{[]string{"類別", "类别", "genre", "tag", "tags"}, func(_ string, n *goquery.Selection, _ string) { result.Genres = extractStringList(n) }},
 		},
 	}
 }
 
 func (lr *labelRouter) dispatch(label string, valueNode *goquery.Selection, valueText string) bool {
 	for _, route := range lr.routes {
-		if labelContains(label, route.keys...) {
+		if scraperutil.LabelContainsAny(label, route.keys...) {
 			route.handle(label, valueNode, valueText)
 			return true
 		}
@@ -572,11 +560,7 @@ func (s *scraper) parseDetailPage(doc *goquery.Document, sourceURL, fallbackID s
 	}
 	result.ID = scraperutil.CleanString(result.ID)
 	result.ContentID = result.ID
-
-	if result.Title == "" {
-		result.Title = result.ID
-		result.OriginalTitle = result.ID
-	}
+	scraperutil.EnsureTitle(result)
 
 	return result
 }
@@ -762,10 +746,6 @@ func normalizeLabel(s string) string {
 	return strings.ToLower(strings.TrimRight(scraperutil.CleanString(s), ":："))
 }
 
-func labelContains(label string, keys ...string) bool {
-	return scraperutil.LabelContainsAny(label, keys...)
-}
-
 type castLabelKind int
 
 const (
@@ -777,11 +757,11 @@ const (
 
 func classifyCastLabel(label string) castLabelKind {
 	switch {
-	case labelContains(label, "male actor", "male actors", "男優", "男演员", "男演員"):
+	case scraperutil.LabelContainsAny(label, "male actor", "male actors", "男優", "男演员", "男演員"):
 		return castLabelMale
-	case labelContains(label, "女優", "女优", "actress", "actress(es)"):
+	case scraperutil.LabelContainsAny(label, "女優", "女优", "actress", "actress(es)"):
 		return castLabelFemale
-	case labelContains(label, "演員", "演员", "actor", "actor(s)", "出演者", "cast"):
+	case scraperutil.LabelContainsAny(label, "演員", "演员", "actor", "actor(s)", "出演者", "cast"):
 		return castLabelGeneric
 	default:
 		return castLabelUnknown
@@ -1088,15 +1068,11 @@ func extractStringList(sel *goquery.Selection) []string {
 	if raw == "" || isNotAvailableValue(raw) {
 		return nil
 	}
-	parts := scraperutil.SplitDelimited(raw, func(r rune) bool { return r == ',' || r == '/' || r == '、' })
-	values := make([]string, 0, len(parts))
-	seen := make(map[string]bool, len(parts))
-	for _, v := range parts {
-		if isNotAvailableValue(v) || seen[v] {
-			continue
+	values := make([]string, 0)
+	for _, v := range scraperutil.DedupeCleanStrings(scraperutil.SplitDelimited(raw, func(r rune) bool { return r == ',' || r == '/' || r == '、' })) {
+		if !isNotAvailableValue(v) {
+			values = append(values, v)
 		}
-		seen[v] = true
-		values = append(values, v)
 	}
 	if len(values) == 0 {
 		return nil
@@ -1105,24 +1081,15 @@ func extractStringList(sel *goquery.Selection) []string {
 }
 
 func isNotAvailableValue(value string) bool {
-	normalized := strings.NewReplacer(" ", "", "／", "/").Replace(strings.ToLower(strings.TrimSpace(value)))
-	switch normalized {
+	switch strings.NewReplacer(" ", "", "／", "/").Replace(strings.ToLower(strings.TrimSpace(value))) {
 	case "n/a", "n.a.", "na", "none", "null", "nil", "notavailable", "notapplicable", "無し", "なし", "-", "--":
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 func extractFirstURL(doc *goquery.Document, selectors []string, baseURL string) string {
-	for _, selector := range selectors {
-		if node := doc.Find(selector).First(); node.Length() > 0 {
-			if val := scraperutil.FirstAttr(node, "data-original", "data-src", "src"); val != "" {
-				return scraperutil.ResolveURL(baseURL, val)
-			}
-		}
-	}
-	return ""
+	return scraperutil.FirstAttrResolvedURL(doc, baseURL, selectors, "data-original", "data-src", "src")
 }
 
 func extractScreenshotURLs(doc *goquery.Document, baseURL string) []string {

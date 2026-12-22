@@ -330,67 +330,33 @@ func parseAudioElement(er *ebmlReader, size int64, samplingFreq *float64, channe
 	})
 }
 
-func mapMKVVideoCodec(codecID string) string {
-	codecID = strings.ToUpper(codecID)
-
-	if strings.Contains(codecID, "AVC") || strings.Contains(codecID, "H264") {
-		return codecH264
+func matchCodecBySubstring(codecID, trimPrefix string, table []struct{ needle, codec string }) string {
+	upper := strings.ToUpper(codecID)
+	for _, entry := range table {
+		if strings.Contains(upper, entry.needle) {
+			return entry.codec
+		}
 	}
-	if strings.Contains(codecID, "HEVC") || strings.Contains(codecID, "H265") {
-		return codecHEVC
-	}
-	if strings.Contains(codecID, "VP9") {
-		return codecVP9
-	}
-	if strings.Contains(codecID, "VP8") {
-		return codecVP8
-	}
-	if strings.Contains(codecID, "AV1") {
-		return "av1"
-	}
-	if strings.Contains(codecID, "MPEG4") {
-		return codecMPEG4
-	}
-	if strings.Contains(codecID, "THEORA") {
-		return "theora"
-	}
-
-	return strings.TrimPrefix(codecID, "V_")
+	return strings.TrimPrefix(upper, trimPrefix)
 }
 
+var mkvVideoCodecs = []struct{ needle, codec string }{
+	{"AVC", codecH264}, {"H264", codecH264},
+	{"HEVC", codecHEVC}, {"H265", codecHEVC},
+	{"VP9", codecVP9}, {"VP8", codecVP8},
+	{"AV1", "av1"}, {"MPEG4", codecMPEG4}, {"THEORA", "theora"},
+}
+
+var mkvAudioCodecs = []struct{ needle, codec string }{
+	{"AAC", codecAAC}, {"MP3", codecMP3}, {"MPEG/L3", codecMP3},
+	{"EAC3", "eac3"}, {"E-AC-3", "eac3"}, {"AC3", "ac3"},
+	{"DTS", "dts"}, {"OPUS", codecOPUS}, {"VORBIS", "vorbis"},
+	{"FLAC", "flac"}, {"PCM", "pcm"}, {"MS/ACM", "wma"}, {"WMA", "wma"},
+}
+
+func mapMKVVideoCodec(codecID string) string {
+	return matchCodecBySubstring(codecID, "V_", mkvVideoCodecs)
+}
 func mapMKVAudioCodec(codecID string) string {
-	codecID = strings.ToUpper(codecID)
-
-	if strings.Contains(codecID, "AAC") {
-		return codecAAC
-	}
-	if strings.Contains(codecID, "MP3") || strings.Contains(codecID, "MPEG/L3") {
-		return codecMP3
-	}
-	if strings.Contains(codecID, "AC3") && !strings.Contains(codecID, "EAC3") {
-		return "ac3"
-	}
-	if strings.Contains(codecID, "EAC3") || strings.Contains(codecID, "E-AC-3") {
-		return "eac3"
-	}
-	if strings.Contains(codecID, "DTS") {
-		return "dts"
-	}
-	if strings.Contains(codecID, "OPUS") {
-		return codecOPUS
-	}
-	if strings.Contains(codecID, "VORBIS") {
-		return "vorbis"
-	}
-	if strings.Contains(codecID, "FLAC") {
-		return "flac"
-	}
-	if strings.Contains(codecID, "PCM") {
-		return "pcm"
-	}
-	if strings.Contains(codecID, "MS/ACM") || strings.Contains(codecID, "WMA") {
-		return "wma"
-	}
-
-	return strings.TrimPrefix(codecID, "A_")
+	return matchCodecBySubstring(codecID, "A_", mkvAudioCodecs)
 }

@@ -174,9 +174,9 @@ func (s *scraper) probeHTML(ctx context.Context, targetURL string) (string, bool
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return "", fmt.Errorf("movie ID cannot be empty")
+	id, err := scraperutil.TrimMovieID(id)
+	if err != nil {
+		return "", err
 	}
 	if scraperutil.IsHTTPURL(id) {
 		return s.applyLanguage(id), nil
@@ -364,11 +364,7 @@ func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID, languag
 	result.PosterURL = posterURL
 	result.CoverURL = posterURL
 	result.ScreenshotURL = extractScreenshotURLs(doc, html, sourceURL, scrapeBonus)
-
-	if result.Title == "" {
-		result.Title = result.ID
-		result.OriginalTitle = result.ID
-	}
+	scraperutil.EnsureTitle(result)
 
 	return result
 }
@@ -471,7 +467,7 @@ func extractDetailInfo(doc *goquery.Document) detailInfo {
 		value := scraperutil.CleanString(row.Find(".value").First().Text())
 
 		switch {
-		case isProductIDLabel(label):
+		case label == "item" || scraperutil.ContainsAny(label, "商品番号", "品番", "productid", "itemno", "item#"):
 			if info.ProductID == "" {
 				if tagID := scraperutil.CleanString(row.Find(".tag-title").First().Text()); tagID != "" {
 					info.ProductID = tagID
@@ -479,23 +475,23 @@ func extractDetailInfo(doc *goquery.Document) detailInfo {
 					info.ProductID = value
 				}
 			}
-		case isActressLabel(label):
+		case scraperutil.ContainsAny(label, "主演女優", "女優", "actress", "starring"):
 			if len(info.Actresses) == 0 {
 				info.Actresses = extractActresses(row)
 			}
-		case isStudioLabel(label):
+		case scraperutil.ContainsAny(label, "スタジオ", "studio"):
 			if info.Studio == "" {
 				info.Studio = scraperutil.CleanString(row.Find(".value a, .value").First().Text())
 			}
-		case isCategoryLabel(label):
+		case scraperutil.ContainsAny(label, "カテゴリ", "category", "categories"):
 			if len(info.Categories) == 0 {
 				info.Categories = extractGenres(row)
 			}
-		case isReleaseDateLabel(label):
+		case label == "date" || scraperutil.ContainsAny(label, "発売日", "配信日", "releasedate", "release"):
 			if info.ReleaseDateRaw == "" {
 				info.ReleaseDateRaw = value
 			}
-		case isRuntimeLabel(label):
+		case scraperutil.ContainsAny(label, "収録時間", "再生時間", "runtime", "runningtime", "playtime", "length"):
 			if info.RuntimeRaw == "" {
 				info.RuntimeRaw = value
 			}
@@ -507,30 +503,6 @@ func extractDetailInfo(doc *goquery.Document) detailInfo {
 
 func normalizeInfoLabel(v string) string {
 	return infoLabelReplacer.Replace(strings.ToLower(scraperutil.CleanString(v)))
-}
-
-func isProductIDLabel(label string) bool {
-	return label == "item" || scraperutil.ContainsAny(label, "商品番号", "品番", "productid", "itemno", "item#")
-}
-
-func isActressLabel(label string) bool {
-	return scraperutil.ContainsAny(label, "主演女優", "女優", "actress", "starring")
-}
-
-func isStudioLabel(label string) bool {
-	return scraperutil.ContainsAny(label, "スタジオ", "studio")
-}
-
-func isCategoryLabel(label string) bool {
-	return scraperutil.ContainsAny(label, "カテゴリ", "category", "categories")
-}
-
-func isReleaseDateLabel(label string) bool {
-	return label == "date" || scraperutil.ContainsAny(label, "発売日", "配信日", "releasedate", "release")
-}
-
-func isRuntimeLabel(label string) bool {
-	return scraperutil.ContainsAny(label, "収録時間", "再生時間", "runtime", "runningtime", "playtime", "length")
 }
 
 func extractActresses(scope *goquery.Selection) []models.ActressInfo {

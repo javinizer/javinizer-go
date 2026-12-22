@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"strings"
 )
 
 type aviProber struct{}
@@ -384,16 +385,13 @@ func parseStrlList(f io.ReadSeeker, startPos int64, size uint32) (*streamInfo, e
 }
 
 var aviVideoCodecs = map[string]string{
-	"H264": codecH264, "h264": codecH264, "X264": codecH264, "x264": codecH264, "AVC1": codecH264, "avc1": codecH264,
-	"H265": codecH265, "h265": codecH265, "HEVC": codecH265, "hevc": codecH265, "HVC1": codecH265, "hvc1": codecH265,
-	"XVID": "xvid", "xvid": "xvid", "DIVX": "divx", "divx": "divx", "DX50": "divx",
-	"MP42": codecMPEG4, "mp42": codecMPEG4, "MPG4": codecMPEG4, "mpg4": codecMPEG4,
-	"MP43": "mpeg4_v3", "mp43": "mpeg4_v3",
-	"WMV1": "wmv1", "wmv1": "wmv1", "WMV2": "wmv2", "wmv2": "wmv2", "WMV3": "wmv3", "wmv3": "wmv3",
-	"VP80": codecVP8, "vp80": codecVP8, "VP8 ": codecVP8, "vp8 ": codecVP8,
-	"VP90": codecVP9, "vp90": codecVP9, "VP9 ": codecVP9, "vp9 ": codecVP9,
-	"MJPG": codecMJPEG, "mjpg": codecMJPEG, "JPEG": codecMJPEG, "jpeg": codecMJPEG,
-	"dvsd": "dv", "DVSD": "dv", "FFV1": "ffv1", "ffv1": "ffv1",
+	"H264": codecH264, "X264": codecH264, "AVC1": codecH264,
+	"H265": codecH265, "HEVC": codecH265, "HVC1": codecH265,
+	"XVID": "xvid", "DIVX": "divx", "DX50": "divx",
+	"MP42": codecMPEG4, "MPG4": codecMPEG4, "MP43": "mpeg4_v3",
+	"WMV1": "wmv1", "WMV2": "wmv2", "WMV3": "wmv3",
+	"VP80": codecVP8, "VP8 ": codecVP8, "VP90": codecVP9, "VP9 ": codecVP9,
+	"MJPG": codecMJPEG, "JPEG": codecMJPEG, "DVSD": "dv", "FFV1": "ffv1",
 }
 
 var aviAudioCodecs = map[uint16]string{
@@ -409,7 +407,7 @@ func mapAVIVideoCodec(fourCC string) string {
 	for i := 0; i < len(fourCC) && fourCC[i] != 0; i++ {
 		codec += string(fourCC[i])
 	}
-	if mapped, ok := aviVideoCodecs[codec]; ok {
+	if mapped, ok := aviVideoCodecs[strings.ToUpper(codec)]; ok {
 		return mapped
 	}
 	if codec == "" {

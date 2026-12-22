@@ -180,25 +180,7 @@ func ParseCIDRs(raw string) ([]*net.IPNet, []string) {
 }
 
 func isPrivateIP(ip net.IP) bool {
-	if ip == nil {
-		return false
-	}
-	if ip.IsLoopback() {
-		return true
-	}
-	if ip.IsPrivate() {
-		return true
-	}
-	if ip.IsLinkLocalUnicast() {
-		return true
-	}
-	if ip.IsLinkLocalMulticast() {
-		return true
-	}
-	if ip.IsUnspecified() {
-		return true
-	}
-	return false
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified())
 }
 
 // CheckURL validates that rawURL uses an http(s) scheme and does not resolve to a private or internal IP address.
@@ -517,9 +499,7 @@ func roundTripHTTPViaProxy(req *http.Request, base *http.Transport, proxyURL *ur
 	proxyReq.URL.ForceQuery = false
 	proxyReq.Close = true
 	if proxyURL.User != nil {
-		pw, _ := proxyURL.User.Password()
-		creds := base64.StdEncoding.EncodeToString([]byte(proxyURL.User.Username() + ":" + pw))
-		proxyReq.Header.Set("Proxy-Authorization", "Basic "+creds)
+		setBasicProxyAuth(proxyReq.Header, proxyURL.User)
 	}
 	if err := proxyReq.WriteProxy(conn); err != nil {
 		stopClose()
@@ -560,6 +540,11 @@ func roundTripHTTPViaProxy(req *http.Request, base *http.Transport, proxyURL *ur
 	return resp, nil
 }
 
+func setBasicProxyAuth(hdr http.Header, user *url.Userinfo) {
+	pw, _ := user.Password()
+	hdr.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user.Username()+":"+pw)))
+}
+
 func dialHTTPSViaProxy(ctx context.Context, base *http.Transport, proxyURL *url.URL, pinnedTargetAddr, targetHost string) (net.Conn, error) {
 	conn, rawConn, err := dialProxyConn(ctx, base, proxyURL)
 	if err != nil {
@@ -584,9 +569,7 @@ func dialHTTPSViaProxy(ctx context.Context, base *http.Transport, proxyURL *url.
 		Header: make(http.Header),
 	}
 	if proxyURL.User != nil {
-		pw, _ := proxyURL.User.Password()
-		creds := base64.StdEncoding.EncodeToString([]byte(proxyURL.User.Username() + ":" + pw))
-		connectReq.Header.Set("Proxy-Authorization", "Basic "+creds)
+		setBasicProxyAuth(connectReq.Header, proxyURL.User)
 	}
 	if err := connectReq.Write(conn); err != nil {
 		_ = conn.Close()

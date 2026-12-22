@@ -51,6 +51,14 @@ func ResolveDownloadProxyForHost(host string, settings *models.ScraperSettings, 
 	return settings.DownloadProxy, settings.Proxy, true
 }
 
+// TrimMovieID trims id and returns an error when empty.
+func TrimMovieID(id string) (string, error) {
+	if id = strings.TrimSpace(id); id == "" {
+		return "", fmt.Errorf("movie ID cannot be empty")
+	}
+	return id, nil
+}
+
 // ResolveBaseURL returns rawURL trimmed of whitespace and trailing slashes, falling back to defaultURL when rawURL is blank.
 func ResolveBaseURL(rawURL, defaultURL string) string {
 	base := strings.TrimSpace(rawURL)

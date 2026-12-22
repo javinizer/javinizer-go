@@ -37,7 +37,7 @@ func (p *ProxyConfig) UnmarshalYAML(node *yaml.Node) error {
 	if err != nil {
 		return err
 	}
-	if err := rejectLegacyProxyFieldsYAML(keys, "proxy"); err != nil {
+	if err := rejectLegacyProxyFields(keys, "proxy"); err != nil {
 		return err
 	}
 	profilesVal, profilesPresent := keys["profiles"]
@@ -73,7 +73,7 @@ func (p *ProxyConfig) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return err
 	}
-	if err := rejectLegacyProxyFieldsJSON(probe, "proxy"); err != nil {
+	if err := rejectLegacyProxyFields(probe, "proxy"); err != nil {
 		return err
 	}
 	resolved, present, err := resolveProfilesJSON(data)
@@ -225,21 +225,8 @@ var proxyConfigLegacyFields = map[string]bool{
 	"use_main_proxy": true,
 }
 
-func rejectLegacyProxyFieldsYAML(keys map[string]*yaml.Node, context string) error {
-	for field := range keys {
-		if proxyConfigLegacyFields[strings.ToLower(field)] {
-			return fmt.Errorf(
-				"%s: field '%s' is no longer supported. "+
-					"Use 'profile: <name>' to reference a proxy profile from scrapers.proxy.profiles instead",
-				context, field,
-			)
-		}
-	}
-	return nil
-}
-
-func rejectLegacyProxyFieldsJSON(probe map[string]json.RawMessage, context string) error {
-	for field := range probe {
+func rejectLegacyProxyFields[V any](m map[string]V, context string) error {
+	for field := range m {
 		if proxyConfigLegacyFields[strings.ToLower(field)] {
 			return fmt.Errorf(
 				"%s: field '%s' is no longer supported. "+
@@ -638,6 +625,22 @@ type FlareSolverrConfig struct {
 	SessionTTL int    `yaml:"session_ttl" json:"session_ttl"`
 }
 
+type intRangeCheck struct {
+	field  string
+	val    int
+	lo, hi int
+	suffix string
+}
+
+func validateIntRanges(path string, checks ...intRangeCheck) error {
+	for _, rc := range checks {
+		if rc.val < rc.lo || rc.val > rc.hi {
+			return fmt.Errorf("%s.%s must be between %d and %d%s", path, rc.field, rc.lo, rc.hi, rc.suffix)
+		}
+	}
+	return nil
+}
+
 // Validate validates FlareSolverr configuration fields.
 func (c *FlareSolverrConfig) Validate(path string) error {
 	if !c.Enabled {
@@ -646,16 +649,11 @@ func (c *FlareSolverrConfig) Validate(path string) error {
 	if c.URL == "" {
 		return fmt.Errorf("%s.url is required when flaresolverr is enabled", path)
 	}
-	if c.Timeout < 1 || c.Timeout > 300 {
-		return fmt.Errorf("%s.timeout must be between 1 and 300", path)
-	}
-	if c.MaxRetries < 0 || c.MaxRetries > 10 {
-		return fmt.Errorf("%s.max_retries must be between 0 and 10", path)
-	}
-	if c.SessionTTL < 60 || c.SessionTTL > 3600 {
-		return fmt.Errorf("%s.session_ttl must be between 60 and 3600", path)
-	}
-	return nil
+	return validateIntRanges(path,
+		intRangeCheck{"timeout", c.Timeout, 1, 300, ""},
+		intRangeCheck{"max_retries", c.MaxRetries, 0, 10, ""},
+		intRangeCheck{"session_ttl", c.SessionTTL, 60, 3600, ""},
+	)
 }
 
 // BrowserConfig holds browser automation configuration.
@@ -680,33 +678,20 @@ func (c *BrowserConfig) Validate(path string) error {
 	if !c.Enabled {
 		return nil
 	}
-
-	if c.Timeout < 1 || c.Timeout > 300 {
-		return fmt.Errorf("%s.timeout must be between 1 and 300 seconds", path)
+	if err := validateIntRanges(path,
+		intRangeCheck{"timeout", c.Timeout, 1, 300, " seconds"},
+		intRangeCheck{"max_retries", c.MaxRetries, 0, 10, ""},
+		intRangeCheck{"window_width", c.WindowWidth, 640, 3840, ""},
+		intRangeCheck{"window_height", c.WindowHeight, 480, 2160, ""},
+		intRangeCheck{"slow_mo", c.SlowMo, 0, 5000, ""},
+	); err != nil {
+		return err
 	}
-
-	if c.MaxRetries < 0 || c.MaxRetries > 10 {
-		return fmt.Errorf("%s.max_retries must be between 0 and 10", path)
-	}
-
-	if c.WindowWidth < 640 || c.WindowWidth > 3840 {
-		return fmt.Errorf("%s.window_width must be between 640 and 3840", path)
-	}
-
-	if c.WindowHeight < 480 || c.WindowHeight > 2160 {
-		return fmt.Errorf("%s.window_height must be between 480 and 2160", path)
-	}
-
-	if c.SlowMo < 0 || c.SlowMo > 5000 {
-		return fmt.Errorf("%s.slow_mo must be between 0 and 5000", path)
-	}
-
 	if c.BinaryPath != "" {
 		if _, err := os.Stat(c.BinaryPath); err != nil {
 			return fmt.Errorf("%s.binary_path does not exist: %s", path, c.BinaryPath)
 		}
 	}
-
 	return nil
 }
 
