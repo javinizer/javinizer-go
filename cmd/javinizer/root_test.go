@@ -212,8 +212,8 @@ func TestInitConfig_FlagPrecedenceAndMigrateGuard(t *testing.T) {
 		assert.Equal(t, flagPath, cfgFile)
 	})
 	t.Run("config_migrate_guard", func(t *testing.T) {
-		saveRootState(t)
 		dir := t.TempDir()
+		saveRootState(t)
 		legacyPath, legacy := filepath.Join(dir, "legacy.yaml"), "config_version: 2\nserver:\n  port: 8765\nscrapers:\n  r18:\n    enabled: true\n"
 		require.NoError(t, os.WriteFile(legacyPath, []byte(legacy), 0o600))
 		parent, migrate := &cobra.Command{Use: "config"}, &cobra.Command{Use: "migrate"}
@@ -275,8 +275,8 @@ func TestInitConfig_TUIOutputIsolation(t *testing.T) {
 		{"non_tui_keeps_stdout", "scrape [pattern]", "stdout,%s", "", false, false, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			saveRootState(t)
 			dir := t.TempDir()
+			saveRootState(t)
 			logFile, logDir := filepath.Join(dir, tc.name+".log"), filepath.Join(dir, "envlogs")
 			out := tc.outSpec
 			if strings.Contains(out, "%s") {
