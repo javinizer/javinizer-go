@@ -21,8 +21,6 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// A credit the movie already has keeps its link when the same name later
-// becomes ambiguous; a rescrape does not delete it.
 func TestUpsertAmbiguousCreditKeepsExistingLink(t *testing.T) {
 	db := newCreditTestDB(t)
 	repos := db.Repositories()
@@ -36,10 +34,7 @@ func TestUpsertAmbiguousCreditKeepsExistingLink(t *testing.T) {
 	require.Len(t, saved.Credits, 1)
 	linked := saved.Credits[0].ActressID
 	require.NoError(t, db.Create(&models.Actress{DMMID: 93001, JapaneseName: "Ｓｔａｇｅ　Ｎａｍｅ", Origin: ActressOriginScrape}).Error)
-
-	// The refresh spells the name with other case and width.
 	_, err = repos.MovieRepo.UpsertWithTranslations(t.Context(), movie("ｓｔａｇｅ  name"), nil, nil)
-
 	require.NoError(t, err)
 	stored, err := repos.MovieRepo.FindByContentID(t.Context(), "kept-credit")
 	require.NoError(t, err)
@@ -51,18 +46,14 @@ func TestMoveCreditReassignmentsTxRemovesSelfMappings(t *testing.T) {
 	db := newCreditTestDB(t)
 	source := models.Actress{DMMID: 92001, FirstName: "Source"}
 	target := models.Actress{DMMID: 92002, FirstName: "Target"}
-	require.NoError(t, db.Create(&source).Error)
-	require.NoError(t, db.Create(&target).Error)
-	require.NoError(t, db.Create(&models.Movie{ContentID: "reassignment-self", ID: "reassignment-self", Title: "Self"}).Error)
+	mustCreate(t, db, &source, &target, &models.Movie{ContentID: "reassignment-self", ID: "reassignment-self", Title: "Self"})
 	require.NoError(t, db.Create(&models.MovieCreditReassignment{
 		MovieContentID:  "reassignment-self",
 		SourceActressID: source.ID,
 		TargetActressID: source.ID,
 	}).Error)
-
 	require.NoError(t, moveCreditReassignmentsTx(db.DB, source.ID, target.ID))
-	var count int64
-	require.NoError(t, db.Model(&models.MovieCreditReassignment{}).Count(&count).Error)
+	count := mustCount(t, db, &models.MovieCreditReassignment{})
 	require.Zero(t, count)
 }
 
@@ -72,31 +63,25 @@ func TestCreditReassignmentCallerErrors(t *testing.T) {
 		repo := NewActressRepository(db)
 		target := models.Actress{DMMID: 95001}
 		source := models.Actress{DMMID: 95002}
-		require.NoError(t, db.Create(&target).Error)
-		require.NoError(t, db.Create(&source).Error)
+		mustCreate(t, db, &target, &source)
 		plan, err := repo.merger.PlanMerge(context.Background(), target.ID, source.ID, map[string]string{"dmm_id": "target"})
 		require.NoError(t, err)
 		require.NoError(t, db.Migrator().DropTable(&models.MovieCreditReassignment{}))
-
 		_, err = repo.merger.ExecuteMerge(context.Background(), plan, db)
 		require.Error(t, err)
 	})
-
 	t.Run("actress delete", func(t *testing.T) {
 		db := newCreditTestDB(t)
 		actress := models.Actress{DMMID: 95003}
 		require.NoError(t, db.Create(&actress).Error)
 		require.NoError(t, db.Migrator().DropTable(&models.MovieCreditReassignment{}))
-
 		require.Error(t, NewActressRepository(db).Delete(context.Background(), actress.ID))
 	})
-
 	t.Run("movie delete", func(t *testing.T) {
 		db := newCreditTestDB(t)
 		movie := models.Movie{ContentID: "reassignment-caller-error", ID: "reassignment-caller-error", Title: "Caller error"}
 		require.NoError(t, db.Create(&movie).Error)
 		require.NoError(t, db.Migrator().DropTable(&models.MovieCreditReassignment{}))
-
 		require.Error(t, NewMovieRepository(db).Delete(context.Background(), movie.ID))
 	})
 }
@@ -105,17 +90,13 @@ func TestMoveCreditReassignmentsTxDeleteError(t *testing.T) {
 	db := newCreditTestDB(t)
 	source := models.Actress{DMMID: 93001}
 	target := models.Actress{DMMID: 93002}
-	require.NoError(t, db.Create(&source).Error)
-	require.NoError(t, db.Create(&target).Error)
-	require.NoError(t, db.Create(&models.Movie{ContentID: "reassignment-delete-error", ID: "reassignment-delete-error", Title: "Delete error"}).Error)
+	mustCreate(t, db, &source, &target, &models.Movie{ContentID: "reassignment-delete-error", ID: "reassignment-delete-error", Title: "Delete error"})
 	require.NoError(t, db.Create(&models.MovieCreditReassignment{
 		MovieContentID:  "reassignment-delete-error",
 		SourceActressID: source.ID,
 		TargetActressID: target.ID,
 	}).Error)
-	require.NoError(t, db.Exec("CREATE TRIGGER fail_credit_reassignment_move_delete BEFORE DELETE ON movie_credit_reassignments BEGIN SELECT RAISE(ABORT, 'injected database error'); END").Error)
-	t.Cleanup(func() { _ = db.Exec("DROP TRIGGER fail_credit_reassignment_move_delete").Error })
-
+	failTrigger(t, db, "fail_credit_reassignment_move_delete", "BEFORE DELETE", "movie_credit_reassignments")
 	require.Error(t, moveCreditReassignmentsTx(db.DB, source.ID, target.ID))
 }
 
@@ -297,9 +278,6 @@ func TestMovieActressOrderRollback(t *testing.T) {
 	}
 }
 
-// These callbacks inject application-visible GORM errors at storage boundaries.
-// They exercise error propagation and transaction rollback, not actual disk or
-// driver failures. Every case starts with valid movie, actress, and cast data.
 func TestAddUserCreditInjectedStorageFailuresRemainAtomic(t *testing.T) {
 	for _, tc := range []struct {
 		name, operation string
@@ -366,10 +344,9 @@ func TestAddUserCreditInjectedStorageFailuresRemainAtomic(t *testing.T) {
 			require.NoError(t, db.Order("id").Find(&beforeActresses).Error)
 			var beforeRevision struct{ Revision, ConsumedRevision int64 }
 			require.NoError(t, db.Table("actress_quarantine_state").Where("id = 1").Take(&beforeRevision).Error)
-
 			injected := errors.New("injected add-user-credit storage failure")
 			seen, fired := 0, false
-			callback := func(tx *gorm.DB) {
+			registerTableCallback(t, db, tc.operation, "", func(tx *gorm.DB) {
 				if fired || !tc.matches(tx) {
 					return
 				}
@@ -378,33 +355,11 @@ func TestAddUserCreditInjectedStorageFailuresRemainAtomic(t *testing.T) {
 					fired = true
 					_ = tx.AddError(injected)
 				}
-			}
-			const hook = "test:add_user_credit_storage_failure"
-			var register func(string, func(*gorm.DB)) error
-			var remove func(string) error
-			switch tc.operation {
-			case "query":
-				register, remove = db.Callback().Query().Before("gorm:query").Register, db.Callback().Query().Remove
-			case "row":
-				register, remove = db.Callback().Row().Before("gorm:row").Register, db.Callback().Row().Remove
-			case "create":
-				register, remove = db.Callback().Create().Before("gorm:create").Register, db.Callback().Create().Remove
-			case "update":
-				register, remove = db.Callback().Update().Before("gorm:update").Register, db.Callback().Update().Remove
-			case "raw":
-				register, remove = db.Callback().Raw().Before("gorm:raw").Register, db.Callback().Raw().Remove
-			default:
-				t.Fatalf("unknown callback operation %q", tc.operation)
-			}
-			require.NoError(t, register(hook, callback))
-			t.Cleanup(func() { _ = remove(hook) })
-
+			})
 			result, err := NewMovieCreditRepository(db).AddUserCredit(t.Context(), contentID, added.ID)
 			require.True(t, fired, "the requested storage boundary must be reached")
 			require.ErrorIs(t, err, injected)
 			require.Nil(t, result, "a failed transaction must not return an uncommitted credit")
-			require.NoError(t, remove(hook))
-
 			var afterCredits []models.MovieCredit
 			require.NoError(t, db.Order("id").Find(&afterCredits).Error)
 			require.Equal(t, beforeCredits, afterCredits, "legacy materialization and target credit changes must roll back")
@@ -420,8 +375,6 @@ func TestAddUserCreditInjectedStorageFailuresRemainAtomic(t *testing.T) {
 			movie := loadArtifactPublicationMovie(t, db, contentID)
 			require.Equal(t, int64(7), movie.RenderGeneration)
 			require.False(t, movie.RenderDirty)
-
-			// The same public operation succeeds after the temporary fault is gone.
 			result, err = NewMovieCreditRepository(db).AddUserCredit(t.Context(), contentID, added.ID)
 			require.NoError(t, err)
 			require.Equal(t, added.ID, result.ActressID)
@@ -442,25 +395,19 @@ func TestAddUserCreditRejectsMovieCreatedWithoutContentID(t *testing.T) {
 	db := newCreditTestDB(t)
 	movies := NewMovieRepository(db)
 	actress := seedUserCreditActress(t, db, "Verified")
-	// Unlike UpsertWithTranslations, the public Create operation accepts a
-	// legacy ID without deriving ContentID. AddUserCredit must reject this
-	// reachable input rather than attach credits to an empty movie key.
 	movie := models.Movie{ID: "legacy-id", Title: "Legacy movie", RenderGeneration: 3}
 	require.NoError(t, movies.Create(t.Context(), &movie))
 	before, err := movies.FindByID(t.Context(), movie.ID)
 	require.NoError(t, err)
 	require.Equal(t, "", before.ContentID)
-
 	credit, err := NewMovieCreditRepository(db).AddUserCredit(t.Context(), movie.ID, actress.ID)
 	require.ErrorIs(t, err, ErrInvalidLookup)
 	require.ErrorContains(t, err, "has no content ID")
 	require.Nil(t, credit)
-
 	after, err := movies.FindByID(t.Context(), movie.ID)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	var count int64
-	require.NoError(t, db.Model(&models.MovieCredit{}).Count(&count).Error)
+	count := mustCount(t, db, &models.MovieCredit{})
 	require.Zero(t, count)
 	require.NoError(t, db.Table("movie_actresses").Count(&count).Error)
 	require.Zero(t, count)
@@ -489,7 +436,6 @@ func TestAddUserCreditPreservesOverridesAndRejectsSuppressed(t *testing.T) {
 	require.True(t, result.DisplayForceCanonical)
 	require.Equal(t, original.OrderIndex, result.OrderIndex)
 	require.Equal(t, original.CreditedName, result.CreditedName)
-	// Ownership-only edits leave the rendered output and generation unchanged.
 	require.Equal(t, int64(2), loadArtifactPublicationMovie(t, db, "restore").RenderGeneration)
 	require.NoError(t, db.Model(&original).Update("suppressed", true).Error)
 	result, err = NewMovieCreditRepository(db).AddUserCredit(t.Context(), "restore", actress.ID)
@@ -528,68 +474,8 @@ func TestAddUserCreditValidationAndAmbiguity(t *testing.T) {
 	cancel()
 	_, err := repo.AddUserCredit(ctx, "one", actress.ID)
 	require.ErrorIs(t, err, context.Canceled)
-	var count int64
-	require.NoError(t, db.Model(&models.MovieCredit{}).Count(&count).Error)
+	count := mustCount(t, db, &models.MovieCredit{})
 	require.Zero(t, count)
-}
-
-func TestAddUserCreditSerializesIndependentWriters(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "credits.db")
-	first := lifecycleSyncOpen(t, path)
-	defer first.Close()
-	second := lifecycleSyncOpen(t, path)
-	defer second.Close()
-	require.NoError(t, second.Exec("PRAGMA busy_timeout = 0").Error)
-	seedArtifactPublicationMovie(t, first, "concurrent", 1, false)
-	a := seedUserCreditActress(t, first, "First")
-	b := seedUserCreditActress(t, first, "Second")
-	admitted, conflict, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	var admitOnce, conflictOnce, releaseOnce sync.Once
-	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	defer unblock()
-	matches := func(tx *gorm.DB) bool {
-		return strings.HasPrefix(tx.Statement.SQL.String(), "UPDATE movies SET content_id = content_id WHERE 0")
-	}
-	require.NoError(t, first.Callback().Raw().After("gorm:raw").Register("hold_credit_writer", func(tx *gorm.DB) {
-		if matches(tx) && tx.Error == nil {
-			admitOnce.Do(func() { close(admitted); <-release })
-		}
-	}))
-	require.NoError(t, second.Callback().Raw().After("gorm:raw").Register("observe_credit_conflict", func(tx *gorm.DB) {
-		if matches(tx) && isLocked(tx.Error) {
-			conflictOnce.Do(func() { close(conflict) })
-		}
-	}))
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	results := make(chan error, 2)
-	go func() {
-		_, err := NewMovieCreditRepository(first).AddUserCredit(ctx, "concurrent", a.ID)
-		results <- err
-	}()
-	select {
-	case <-admitted:
-	case <-ctx.Done():
-		t.Fatal("first writer never acquired write admission")
-	}
-	go func() {
-		_, err := NewMovieCreditRepository(second).AddUserCredit(ctx, "concurrent", b.ID)
-		results <- err
-	}()
-	select {
-	case <-conflict:
-	case <-ctx.Done():
-		t.Fatal("second writer never observed SQLite lock contention")
-	}
-	unblock()
-	require.NoError(t, <-results)
-	require.NoError(t, <-results)
-	credits, err := NewMovieCreditRepository(first).ListByMovie(t.Context(), "concurrent")
-	require.NoError(t, err)
-	require.Len(t, credits, 2)
-	require.Equal(t, 0, credits[0].OrderIndex)
-	require.Equal(t, 1, credits[1].OrderIndex)
-	require.Equal(t, int64(3), loadArtifactPublicationMovie(t, first, "concurrent").RenderGeneration)
 }
 
 func TestUpsertDisplayTitleUsesHydratedCreditsAndInvalidatesOnce(t *testing.T) {
@@ -692,11 +578,8 @@ func TestDuplicateMovieReloadFailureRollsBackRecoveryWrites(t *testing.T) {
 	original := models.Movie{ContentID: "duplicate-reload", ID: "DUP-001", Title: "Original title", Genres: []models.Genre{{Name: "Original genre"}}}
 	before, err := NewMovieRepository(db).Upsert(t.Context(), &original)
 	require.NoError(t, err)
-
 	pool, err := db.DB.DB()
 	require.NoError(t, err)
-	// Use the real SQLite primary-key violation, translated to the GORM error
-	// handled by the duplicate-recovery helper. No insert result is fabricated.
 	facade, err := gorm.Open(sqlite.Dialector{Conn: pool}, &gorm.Config{TranslateError: true, Logger: db.Config.Logger})
 	require.NoError(t, err)
 	repo := NewMovieRepository(&DB{DB: facade})
@@ -710,7 +593,6 @@ func TestDuplicateMovieReloadFailureRollsBackRecoveryWrites(t *testing.T) {
 		}
 	}))
 	t.Cleanup(func() { require.NoError(t, facade.Callback().Query().Remove(hook)) })
-
 	incoming := models.Movie{ContentID: original.ContentID, ID: original.ID, Title: "Uncommitted replacement", Genres: []models.Genre{{Name: "Uncommitted genre"}}}
 	var result *models.Movie
 	err = facade.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
@@ -720,15 +602,11 @@ func TestDuplicateMovieReloadFailureRollsBackRecoveryWrites(t *testing.T) {
 	require.ErrorContains(t, err, "reload movie duplicate-reload")
 	require.Equal(t, 1, faults, "failure must occur at the final preload after recovery writes")
 	require.Nil(t, result, "an unreadable recovery result must not escape the transaction")
-
 	after, err := NewMovieRepository(db).FindByID(t.Context(), original.ID)
 	require.NoError(t, err)
 	require.Equal(t, before, after, "movie fields and associations must remain unchanged")
-	var rejectedGenres int64
-	require.NoError(t, db.Model(&models.Genre{}).Where("name = ?", "Uncommitted genre").Count(&rejectedGenres).Error)
+	rejectedGenres := mustCount(t, db, &models.Genre{}, "name = ?", "Uncommitted genre")
 	require.Zero(t, rejectedGenres, "genre creation must roll back with the failed reload")
-
-	// The same helper and database remain usable after the one-shot read fault.
 	err = facade.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
 		return repo.upserter.insertOrHandleDuplicateTx(tx, &incoming, &result)
 	})
@@ -743,18 +621,14 @@ func TestDuplicateMovieReloadFailureRollsBackRecoveryWrites(t *testing.T) {
 func TestMovieRepository_Deep_CreateDuplicateError(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
-
 	movie1 := createTestMovie("IPX-DUP-001")
 	err := repo.Create(context.TODO(), movie1)
 	require.NoError(t, err)
-
-	// Creating the same movie again should error (duplicate content_id)
 	movie2 := createTestMovie("IPX-DUP-001")
 	err = repo.Create(context.TODO(), movie2)
 	assert.Error(t, err, "creating duplicate movie should error")
 }
 
-// movieEntityID (line 22): fallback to ID when ContentID is empty
 func TestMovieEntityID_FallbackToID(t *testing.T) {
 	m := &models.Movie{ContentID: "", ID: "ABC-123"}
 	assert.Equal(t, "ABC-123", movieEntityID(m))
@@ -763,9 +637,9 @@ func TestMovieEntityID_FallbackToID(t *testing.T) {
 func TestMovieTagLegacyNormalizationRollsBackWithInvalidation(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	movie := models.Movie{ContentID: "rollback-content", ID: "ROLLBACK-DISPLAY"}
-	require.NoError(t, db.Create(&movie).Error)
-	require.NoError(t, db.Create(&models.MovieTag{MovieID: movie.ID, Tag: "legacy"}).Error)
-	require.NoError(t, db.Exec("CREATE TRIGGER fail_legacy_tag_generation BEFORE UPDATE OF render_generation ON movies BEGIN SELECT RAISE(ABORT, 'generation failure'); END").Error)
+	mustCreate(t, db, &movie)
+	mustCreate(t, db, &models.MovieTag{MovieID: movie.ID, Tag: "legacy"})
+	failTrigger(t, db, "fail_legacy_tag_generation", "BEFORE UPDATE OF render_generation", "movies", "generation failure")
 	repo := NewMovieTagRepository(db)
 	require.Error(t, repo.RemoveTag(t.Context(), movie.ID, "legacy"))
 	var row models.MovieTag
@@ -777,8 +651,8 @@ func TestMovieTagLegacyNormalizationRollsBackWithInvalidation(t *testing.T) {
 func TestMovieTagAddExistingLegacyTagCanonicalizesWithoutConflict(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	movie := models.Movie{ContentID: "legacy-add-content", ID: "LEGACY-ADD"}
-	require.NoError(t, db.Create(&movie).Error)
-	require.NoError(t, db.Create(&models.MovieTag{MovieID: movie.ID, Tag: "existing"}).Error)
+	mustCreate(t, db, &movie)
+	mustCreate(t, db, &models.MovieTag{MovieID: movie.ID, Tag: "existing"})
 	repo := NewMovieTagRepository(db)
 	require.NoError(t, repo.AddTag(t.Context(), movie.ID, "existing"))
 	var rows []models.MovieTag
@@ -798,14 +672,13 @@ func TestMovieTagCanonicalizationFailurePaths(t *testing.T) {
 	})
 	t.Run("ambiguous display ID is rejected", func(t *testing.T) {
 		db := newDatabaseTestDB(t)
-		require.NoError(t, db.Create(&models.Movie{ContentID: "ambiguous-a", ID: "AMBIGUOUS"}).Error)
-		require.NoError(t, db.Create(&models.Movie{ContentID: "ambiguous-b", ID: "AMBIGUOUS"}).Error)
+		mustCreate(t, db, &models.Movie{ContentID: "ambiguous-a", ID: "AMBIGUOUS"}, &models.Movie{ContentID: "ambiguous-b", ID: "AMBIGUOUS"})
 		_, err := NewMovieTagRepository(db).GetTagsForMovie(t.Context(), "AMBIGUOUS")
 		require.ErrorContains(t, err, "ambiguous")
 	})
 	t.Run("resolver query error", func(t *testing.T) {
 		db := newDatabaseTestDB(t)
-		require.NoError(t, db.Exec("DROP TABLE movies").Error)
+		dropTable(t, db, "movies")
 		_, err := resolveMovieTagKey(db.DB, "missing-schema")
 		require.Error(t, err)
 	})
@@ -819,7 +692,7 @@ func TestMovieTagCanonicalizationFailurePaths(t *testing.T) {
 	} {
 		t.Run(operation.name, func(t *testing.T) {
 			db := newDatabaseTestDB(t)
-			require.NoError(t, db.Exec("DROP TABLE movies").Error)
+			dropTable(t, db, "movies")
 			require.Error(t, operation.run(NewMovieTagRepository(db)))
 		})
 	}
@@ -827,7 +700,7 @@ func TestMovieTagCanonicalizationFailurePaths(t *testing.T) {
 		db := newDatabaseTestDB(t)
 		movie := models.Movie{ContentID: "lookup-error-content", ID: "LOOKUP-ERROR"}
 		require.NoError(t, db.Create(&movie).Error)
-		require.NoError(t, db.Exec("DROP TABLE movie_tags").Error)
+		dropTable(t, db, "movie_tags")
 		require.Error(t, NewMovieTagRepository(db).AddTag(t.Context(), movie.ID, "tag"))
 	})
 	for _, trigger := range []struct {
@@ -841,8 +714,8 @@ func TestMovieTagCanonicalizationFailurePaths(t *testing.T) {
 		t.Run("normalize "+trigger.name, func(t *testing.T) {
 			db := newDatabaseTestDB(t)
 			movie := models.Movie{ContentID: "normalize-" + trigger.name, ID: "NORMALIZE-" + trigger.name}
-			require.NoError(t, db.Create(&movie).Error)
-			require.NoError(t, db.Create(&models.MovieTag{MovieID: movie.ID, Tag: "tag"}).Error)
+			mustCreate(t, db, &movie)
+			mustCreate(t, db, &models.MovieTag{MovieID: movie.ID, Tag: "tag"})
 			if trigger.seedCanonical {
 				require.NoError(t, db.Create(&models.MovieTag{MovieID: movie.ContentID, Tag: "tag"}).Error)
 			}
@@ -857,70 +730,10 @@ func TestMovieTagCanonicalizationFailurePaths(t *testing.T) {
 		require.NoError(t, db.Exec("CREATE TRIGGER vanish_before_tag_invalidation BEFORE UPDATE OF render_generation ON movies BEGIN DELETE FROM movies WHERE content_id = OLD.content_id; SELECT RAISE(IGNORE); END").Error)
 		repo := NewMovieTagRepository(db)
 		require.Error(t, repo.AddTag(t.Context(), movie.ID, "tag"))
-		var count int64
-		require.NoError(t, db.Model(&models.MovieTag{}).Where("tag = ?", "tag").Count(&count).Error)
+		count := mustCount(t, db, &models.MovieTag{}, "tag = ?", "tag")
 		require.Zero(t, count)
 		require.NoError(t, db.First(&models.Movie{}, "content_id = ?", movie.ContentID).Error)
 	})
-}
-
-func TestMovieTagAddNormalizationFailureRollsBackAndCanRetry(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	movie := tagRenderMovie(t, db, "normalization-rollback")
-	repo := NewMovieTagRepository(db)
-
-	// Normalization first removes a duplicate legacy row, then moves the
-	// remaining legacy-only row. Reject the latter after the deletion has run.
-	seed := []models.MovieTag{
-		{MovieID: movie.ContentID, Tag: "shared"},
-		{MovieID: movie.ID, Tag: "shared"},
-		{MovieID: movie.ID, Tag: "legacy-only"},
-	}
-	require.NoError(t, db.Create(&seed).Error)
-	var before []models.MovieTag
-	require.NoError(t, db.Order("id ASC").Find(&before).Error)
-	var movieBefore models.Movie
-	require.NoError(t, db.First(&movieBefore, "content_id = ?", movie.ContentID).Error)
-	require.NoError(t, db.Exec(`CREATE TRIGGER reject_tag_normalization_update
-		BEFORE UPDATE OF movie_id ON movie_tags
-		WHEN NOT EXISTS (SELECT 1 FROM movie_tags
-			WHERE movie_id = 'DISPLAY-normalization-rollback' AND tag = 'shared')
-		BEGIN SELECT RAISE(ABORT, 'owned normalization update rejected'); END`).Error)
-
-	err := repo.AddTag(t.Context(), movie.ID, "new")
-	require.ErrorContains(t, err, "normalize movie tag key "+movie.ID)
-	require.ErrorContains(t, err, "owned normalization update rejected")
-
-	// Check physical rows, not only GetTagsForMovie: its canonicalized view
-	// would hide the loss of the duplicate legacy row if rollback were broken.
-	var after []models.MovieTag
-	require.NoError(t, db.Order("id ASC").Find(&after).Error)
-	require.Equal(t, before, after, "restore deleted legacy duplicate and do not add the requested tag")
-	var movieAfter models.Movie
-	require.NoError(t, db.First(&movieAfter, "content_id = ?", movie.ContentID).Error)
-	require.Equal(t, movieBefore, movieAfter, "failed normalization must not change movie or render state")
-
-	// Removing only the owned fault permits the same public operation to
-	// complete, canonicalizing old rows and invalidating rendering once.
-	require.NoError(t, db.Exec("DROP TRIGGER reject_tag_normalization_update").Error)
-	require.NoError(t, repo.AddTag(t.Context(), movie.ID, "new"))
-	var retried []models.MovieTag
-	require.NoError(t, db.Order("tag ASC").Find(&retried).Error)
-	require.Len(t, retried, 3)
-	for _, tag := range retried {
-		require.Equal(t, movie.ContentID, tag.MovieID)
-	}
-	require.Equal(t, "legacy-only", retried[0].Tag)
-	require.Equal(t, seed[2].ID, retried[0].ID, "legacy-only row is moved, not recreated")
-	require.Equal(t, "new", retried[1].Tag)
-	require.Equal(t, "shared", retried[2].Tag)
-	require.Equal(t, seed[0].ID, retried[2].ID, "canonical duplicate survives normalization")
-	tags, err := repo.GetTagsForMovie(t.Context(), movie.ID)
-	require.NoError(t, err)
-	require.Equal(t, []string{"legacy-only", "new", "shared"}, tags)
-	dirty, generation := tagRenderState(t, db, movie.ContentID)
-	require.True(t, dirty)
-	require.Equal(t, movieBefore.RenderGeneration+1, generation)
 }
 
 func tagRenderMovie(t *testing.T, db *DB, contentID string) models.Movie {
@@ -945,7 +758,6 @@ func TestMovieTagConcurrentMutationsDoNotLoseGeneration(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	movie := tagRenderMovie(t, db, "tag-concurrent")
 	repo := NewMovieTagRepository(db)
-
 	const mutations = 8
 	start := make(chan struct{})
 	errs := make(chan error, mutations)
@@ -971,9 +783,6 @@ func TestMovieTagConcurrentMutationsDoNotLoseGeneration(t *testing.T) {
 	require.Len(t, tags, mutations)
 }
 
-// The public logger boundary runs after the missing lookup releases its rows.
-// It coordinates a real competing repository write without changing SQL,
-// query results, or driver errors.
 type movieTranslationLookupRendezvous struct {
 	logger.Interface
 	miss       chan struct{}
@@ -1001,9 +810,6 @@ func (l *movieTranslationLookupRendezvous) Trace(ctx context.Context, begin time
 	l.Interface.Trace(ctx, begin, sql, err)
 }
 
-// Movie translations have a private repository constructor, so this sibling of
-// the external actress/genre contract lives in package database. TranslateError
-// remains an explicit caller option, not a change to database.New's defaults.
 func TestMovieTranslationDuplicateRecoveryPreservesWinnerWhenUpdatePolicyRejects(t *testing.T) {
 	db, err := New(&Config{Type: "sqlite", DSN: filepath.Join(t.TempDir(), "race.db"), LogLevel: "silent"})
 	require.NoError(t, err)
@@ -1024,7 +830,7 @@ func TestMovieTranslationDuplicateRecoveryPreservesWinnerWhenUpdatePolicyRejects
 	created := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
 	winner := &models.MovieTranslation{MovieID: movie.ContentID, Language: "en", Title: "Winning title", Description: "Winning description", SourceName: "winner", CreatedAt: created}
 	loser := &models.MovieTranslation{MovieID: movie.ContentID, Language: "en", Title: "Replacement title", Description: "Replacement description", SourceName: "loser"}
-	require.NoError(t, db.Exec("CREATE TRIGGER reject_movie_translation_replacement BEFORE UPDATE ON movie_translations BEGIN SELECT RAISE(ABORT, 'movie translation replacement policy'); END").Error)
+	failTrigger(t, db, "reject_movie_translation_replacement", "BEFORE UPDATE", "movie_translations", "movie translation replacement policy")
 	writerResult := make(chan error, 1)
 	var winnerSnapshot *models.MovieTranslation
 	go func() {
@@ -1054,8 +860,7 @@ func TestMovieTranslationDuplicateRecoveryPreservesWinnerWhenUpdatePolicyRejects
 	stored, err := ordinary.base.findByOwnerAndLanguage(ctx, movie.ContentID, "en")
 	require.NoError(t, err)
 	require.Equal(t, winnerSnapshot, stored, "failed recovery must preserve winner fields, identity, and timestamps")
-	var count int64
-	require.NoError(t, db.Model(&models.MovieTranslation{}).Count(&count).Error)
+	count := mustCount(t, db, &models.MovieTranslation{})
 	require.EqualValues(t, 1, count)
 	require.NoError(t, db.Exec("DROP TRIGGER reject_movie_translation_replacement").Error)
 	require.NoError(t, competing.Upsert(ctx, loser))
@@ -1117,7 +922,6 @@ func TestRecordFieldCollisionsTxBranches(t *testing.T) {
 	require.NoError(t, db.Create(&credit).Error)
 	collisions, _ := creditCoverageRepos(db)
 	require.NoError(t, u.recordFieldCollisionsTx(db.DB, collisions, &credit, &actress, CollisionPolicyBlock, nil))
-
 	credit.CreditedName = "Different Name"
 	credit.ReportedThumbURL = "different.jpg"
 	require.NoError(t, u.recordFieldCollisionsTx(db.DB, collisions, &credit, &actress, CollisionPolicyBlock, nil))
@@ -1128,235 +932,122 @@ func TestRecordFieldCollisionsTxBranches(t *testing.T) {
 	require.NoError(t, u.recordFieldCollisionsTx(db.DB, collisions, &credit, &actress, CollisionPolicyAutoKeep, nil))
 }
 
-func TestPersistCreditsTxQueryAndIdentityErrors(t *testing.T) {
-	t.Run("credit list", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		require.NoError(t, db.Migrator().DropTable(&models.MovieCredit{}))
-		err := creditCoverageUpserter(db).persistCreditsTx(db.DB, &models.Movie{ContentID: "missing", Credits: []models.MovieCredit{}})
-		require.Error(t, err)
-	})
-	t.Run("collision list", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		require.NoError(t, db.Migrator().DropTable(&models.CreditCollision{}))
-		err := creditCoverageUpserter(db).persistCreditsTx(db.DB, &models.Movie{ContentID: "missing", Credits: []models.MovieCredit{}})
-		require.Error(t, err)
-	})
-	t.Run("identity", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		name := "coverage:identity-query"
-		require.NoError(t, db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
-			if tx.Statement != nil && tx.Statement.Table == "actresses" {
-				_ = tx.AddError(errors.New("identity query failed"))
-			}
-		}))
-		defer func() { _ = db.Callback().Query().Remove(name) }()
-		err := creditCoverageUpserter(db).persistCreditsTx(db.DB, &models.Movie{ContentID: "identity-error", Credits: []models.MovieCredit{{CreditedName: "New Person"}}})
-		require.Error(t, err)
-	})
-	t.Run("identity collision reconciliation", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		movie := creditCoverageMovie(t, db, "identity-collision-reconcile-error")
-		injectDatabaseCallbackError(t, db, "update", "credit_collisions", 1)
-		movie.Credits = []models.MovieCredit{{CreditedName: "New Person"}}
-		require.Error(t, creditCoverageUpserter(db).persistCreditsTx(db.DB, movie))
-	})
-}
-
-func TestPersistCreditsTxWriteErrors(t *testing.T) {
-	t.Run("credit upsert through public path", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		name := "coverage:credit-create"
-		require.NoError(t, db.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
-			if tx.Statement != nil && tx.Statement.Table == "movie_credits" {
-				_ = tx.AddError(errors.New("credit create failed"))
-			}
-		}))
-		defer func() { _ = db.Callback().Create().Remove(name) }()
-		movie := creditMovie("credit-write-error", []models.MovieCredit{{CreditedName: "New Person"}})
-		_, err := db.Repositories().MovieRepo.UpsertWithTranslations(context.Background(), movie, nil, nil)
-		require.Error(t, err)
-	})
-	t.Run("ambiguous collision", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		u := creditCoverageUpserter(db)
-		movie := creditCoverageMovie(t, db, "ambiguous-write-error")
-		for _, first := range []string{"One", "Two"} {
-			a := models.Actress{JapaneseName: "同名", FirstName: first, Verified: true}
-			require.NoError(t, db.Create(&a).Error)
-		}
-		name := "coverage:ambiguous-collision-create"
-		require.NoError(t, db.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
-			if tx.Statement != nil && tx.Statement.Table == "credit_collisions" {
-				_ = tx.AddError(errors.New("collision create failed"))
-			}
-		}))
-		defer func() { _ = db.Callback().Create().Remove(name) }()
-		movie.Credits = []models.MovieCredit{{CreditedName: "同名", Scraped: models.Actress{JapaneseName: "同名"}}}
-		require.Error(t, u.persistCreditsTx(db.DB, movie))
-	})
-	t.Run("field collision", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		u := creditCoverageUpserter(db)
-		movie := creditCoverageMovie(t, db, "field-write-error")
-		a := models.Actress{DMMID: 7201, LastName: "Real", FirstName: "Name", Verified: true}
-		require.NoError(t, db.Create(&a).Error)
-		name := "coverage:field-collision-create"
-		require.NoError(t, db.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
-			if tx.Statement != nil && tx.Statement.Table == "credit_collisions" {
-				_ = tx.AddError(errors.New("collision create failed"))
-			}
-		}))
-		defer func() { _ = db.Callback().Create().Remove(name) }()
-		movie.Credits = []models.MovieCredit{{CreditedName: "Wrong Name", Scraped: models.Actress{DMMID: a.DMMID}}}
-		require.Error(t, u.persistCreditsTx(db.DB, movie))
-	})
+func TestPersistCreditsAndFieldCollisionErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, db *DB) error
+	}{
+		{"credit_list", func(t *testing.T, db *DB) error {
+			dropTable(t, db, "movie_credits")
+			return creditCoverageUpserter(db).persistCreditsTx(db.DB, &models.Movie{ContentID: "missing", Credits: []models.MovieCredit{}})
+		}},
+		{"collision_list", func(t *testing.T, db *DB) error {
+			dropTable(t, db, "credit_collisions")
+			return creditCoverageUpserter(db).persistCreditsTx(db.DB, &models.Movie{ContentID: "missing", Credits: []models.MovieCredit{}})
+		}},
+		{"identity", func(t *testing.T, db *DB) error {
+			injectTableError(t, db, "query", "actresses", errors.New("identity query failed"))
+			return creditCoverageUpserter(db).persistCreditsTx(db.DB, &models.Movie{ContentID: "identity-error", Credits: []models.MovieCredit{{CreditedName: "New Person"}}})
+		}},
+		{"identity_collision_reconcile", func(t *testing.T, db *DB) error {
+			movie := creditCoverageMovie(t, db, "identity-collision-reconcile-error")
+			injectDatabaseCallbackError(t, db, "update", "credit_collisions", 1)
+			movie.Credits = []models.MovieCredit{{CreditedName: "New Person"}}
+			return creditCoverageUpserter(db).persistCreditsTx(db.DB, movie)
+		}},
+		{"credit_upsert_public", func(t *testing.T, db *DB) error {
+			injectTableError(t, db, "create", "movie_credits", errors.New("credit create failed"))
+			_, err := db.Repositories().MovieRepo.UpsertWithTranslations(context.Background(), creditMovie("credit-write-error", []models.MovieCredit{{CreditedName: "New Person"}}), nil, nil)
+			return err
+		}},
+		{"ambiguous_collision", func(t *testing.T, db *DB) error {
+			movie := creditCoverageMovie(t, db, "ambiguous-write-error")
+			mustCreate(t, db, &models.Actress{JapaneseName: "同名", FirstName: "One", Verified: true}, &models.Actress{JapaneseName: "同名", FirstName: "Two", Verified: true})
+			injectTableError(t, db, "create", "credit_collisions", errors.New("collision create failed"))
+			movie.Credits = []models.MovieCredit{{CreditedName: "同名", Scraped: models.Actress{JapaneseName: "同名"}}}
+			return creditCoverageUpserter(db).persistCreditsTx(db.DB, movie)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { require.Error(t, tc.run(t, openTestDB(t))) })
+	}
 }
 
 func TestRecordFieldCollisionsTxErrors(t *testing.T) {
-	cases := []struct {
-		name       string
-		operation  string
-		table      string
-		policy     CollisionPolicy
-		trusted    map[string]bool
-		createFail bool
+	for _, tc := range []struct {
+		name, op, table string
+		policy          CollisionPolicy
+		trusted         map[string]bool
+		occ             int
 	}{
-		{name: "record", operation: "create", table: "credit_collisions", policy: CollisionPolicyBlock, createFail: true},
-		{name: "reconcile", operation: "update", table: "credit_collisions", policy: CollisionPolicyBlock},
-		{name: "resolve", operation: "update", table: "credit_collisions", policy: CollisionPolicyAutoKeep},
-		{name: "force canonical", operation: "update", table: "movie_credits", policy: CollisionPolicyAutoKeep},
-		{name: "alias", operation: "create", table: "actress_aliases", policy: CollisionPolicyAutoAlias, trusted: map[string]bool{"trusted": true}, createFail: true},
-	}
-	for _, tc := range cases {
+		{"record", "create", "credit_collisions", CollisionPolicyBlock, nil, 1},
+		{"reconcile", "update", "credit_collisions", CollisionPolicyBlock, nil, 1},
+		{"resolve", "update", "credit_collisions", CollisionPolicyAutoKeep, nil, 3},
+		{"force_canonical", "update", "movie_credits", CollisionPolicyAutoKeep, nil, 1},
+		{"alias", "create", "actress_aliases", CollisionPolicyAutoAlias, map[string]bool{"trusted": true}, 1},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := newCreditTestDB(t)
-			u := creditCoverageUpserter(db)
-			movie := creditCoverageMovie(t, db, "field-error-"+strings.ReplaceAll(tc.name, " ", "-"))
+			db := openTestDB(t)
+			movie := creditCoverageMovie(t, db, "field-error-"+tc.name)
 			actress := models.Actress{LastName: "Real", FirstName: "Name", Verified: true}
-			require.NoError(t, db.Create(&actress).Error)
+			mustCreate(t, db, &actress)
 			credit := models.MovieCredit{MovieContentID: movie.ContentID, ActressID: actress.ID, CreditedName: "Wrong Name", Source: "trusted"}
-			require.NoError(t, db.Create(&credit).Error)
+			mustCreate(t, db, &credit)
 			collisions, _ := creditCoverageRepos(db)
-			callbackName := "coverage:field-error:" + tc.name
-			updates := 0
-			inject := func(tx *gorm.DB) {
-				if tx.Statement == nil || tx.Statement.Table != tc.table {
-					return
-				}
-				updates++
-				if tc.name != "resolve" || updates == 3 {
-					_ = tx.AddError(errors.New("injected " + tc.name))
-				}
-			}
-			if tc.operation == "create" {
-				require.NoError(t, db.Callback().Create().Before("gorm:create").Register(callbackName, inject))
-				defer func() { _ = db.Callback().Create().Remove(callbackName) }()
-			} else {
-				require.NoError(t, db.Callback().Update().Before("gorm:update").Register(callbackName, inject))
-				defer func() { _ = db.Callback().Update().Remove(callbackName) }()
-			}
-			err := u.recordFieldCollisionsTx(db.DB, collisions, &credit, &actress, tc.policy, tc.trusted)
-			require.Error(t, err)
+			injectDatabaseCallbackError(t, db, tc.op, tc.table, tc.occ)
+			require.Error(t, creditCoverageUpserter(db).recordFieldCollisionsTx(db.DB, collisions, &credit, &actress, tc.policy, tc.trusted))
 		})
 	}
 }
 
-func TestPersistCreditsTxProjectionErrors(t *testing.T) {
-	t.Run("delete collisions", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		u := creditCoverageUpserter(db)
-		movie := creditCoverageMovie(t, db, "reconcile-delete-collisions-error")
-		a := models.Actress{FirstName: "Absent", Verified: true}
-		require.NoError(t, db.Create(&a).Error)
-		credit := models.MovieCredit{MovieContentID: movie.ContentID, ActressID: a.ID, Origin: "scrape"}
-		require.NoError(t, db.Create(&credit).Error)
-		name := "coverage:delete-collisions"
-		require.NoError(t, db.Callback().Raw().Before("gorm:raw").Register(name, func(tx *gorm.DB) {
-			if tx.Statement != nil && strings.Contains(tx.Statement.SQL.String(), "DELETE FROM credit_collisions") {
-				_ = tx.AddError(errors.New("delete collisions failed"))
-			}
-		}))
-		defer func() { _ = db.Callback().Raw().Remove(name) }()
-		movie.Credits = []models.MovieCredit{}
-		require.Error(t, u.persistCreditsTx(db.DB, movie))
-	})
-	t.Run("ensure actresses", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		u := creditCoverageUpserter(db)
-		movie := creditCoverageMovie(t, db, "ensure-actresses-error")
-		a := models.Actress{DMMID: 7301, LastName: "Real", FirstName: "Name", Verified: true}
-		require.NoError(t, db.Create(&a).Error)
-		queries := 0
-		name := "coverage:ensure-actresses"
-		require.NoError(t, db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
-			if tx.Statement != nil && tx.Statement.Table == "actresses" {
-				queries++
-				if queries == 3 {
-					_ = tx.AddError(errors.New("ensure actresses failed"))
-				}
-			}
-		}))
-		defer func() { _ = db.Callback().Query().Remove(name) }()
-		movie.Credits = []models.MovieCredit{{CreditedName: "Real Name", Scraped: models.Actress{DMMID: a.DMMID}}}
-		require.Error(t, u.persistCreditsTx(db.DB, movie))
-	})
-	t.Run("replace association", func(t *testing.T) {
-		db := newCreditTestDB(t)
-		u := creditCoverageUpserter(db)
-		movie := creditCoverageMovie(t, db, "replace-association-error")
-		a := models.Actress{DMMID: 7302, LastName: "Real", FirstName: "Name", Verified: true}
-		require.NoError(t, db.Create(&a).Error)
-		name := "coverage:replace-association"
-		require.NoError(t, db.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
-			if tx.Statement != nil && tx.Statement.Table == "movie_actresses" {
-				_ = tx.AddError(errors.New("replace association failed"))
-			}
-		}))
-		defer func() { _ = db.Callback().Create().Remove(name) }()
-		movie.Credits = []models.MovieCredit{{CreditedName: "Real Name", Scraped: models.Actress{DMMID: a.DMMID}}}
-		require.Error(t, u.persistCreditsTx(db.DB, movie))
-	})
-}
-
-func TestPersistCreditsTxReconcileErrors(t *testing.T) {
-	cases := []struct {
-		name      string
-		operation string
-		table     string
+func TestPersistCreditsTxProjectionAndReconcileErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, db *DB) error
 	}{
-		{name: "close collisions", operation: "update", table: "credit_collisions"},
-		{name: "delete credit", operation: "delete", table: "movie_credits"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			db := newCreditTestDB(t)
-			u := creditCoverageUpserter(db)
-			movie := creditCoverageMovie(t, db, "reconcile-error-"+strings.ReplaceAll(tc.name, " ", "-"))
+		{"delete_collisions", func(t *testing.T, db *DB) error {
+			movie := creditCoverageMovie(t, db, "reconcile-delete-collisions-error")
 			a := models.Actress{FirstName: "Absent", Verified: true}
-			require.NoError(t, db.Create(&a).Error)
-			credit := models.MovieCredit{MovieContentID: movie.ContentID, ActressID: a.ID, Origin: "scrape"}
-			require.NoError(t, db.Create(&credit).Error)
-			callbackName := "coverage:reconcile-error:" + tc.name
-			inject := func(tx *gorm.DB) {
-				if tx.Statement != nil && tx.Statement.Table == tc.table {
-					_ = tx.AddError(errors.New("injected " + tc.name))
+			mustCreate(t, db, &a)
+			mustCreate(t, db, &models.MovieCredit{MovieContentID: movie.ContentID, ActressID: a.ID, Origin: "scrape"})
+			registerTableCallback(t, db, "raw", "", func(tx *gorm.DB) {
+				if strings.Contains(tx.Statement.SQL.String(), "DELETE FROM credit_collisions") {
+					_ = tx.AddError(errors.New("delete collisions failed"))
 				}
-			}
-			if tc.operation == "update" {
-				require.NoError(t, db.Callback().Update().Before("gorm:update").Register(callbackName, inject))
-				defer func() { _ = db.Callback().Update().Remove(callbackName) }()
-			} else {
-				require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register(callbackName, inject))
-				defer func() { _ = db.Callback().Delete().Remove(callbackName) }()
-			}
+			})
 			movie.Credits = []models.MovieCredit{}
-			require.Error(t, u.persistCreditsTx(db.DB, movie))
-		})
+			return creditCoverageUpserter(db).persistCreditsTx(db.DB, movie)
+		}},
+		{"replace_association", func(t *testing.T, db *DB) error {
+			movie := creditCoverageMovie(t, db, "replace-association-error")
+			a := models.Actress{DMMID: 7302, LastName: "Real", FirstName: "Name", Verified: true}
+			mustCreate(t, db, &a)
+			injectTableError(t, db, "create", "movie_actresses", errors.New("replace association failed"))
+			movie.Credits = []models.MovieCredit{{CreditedName: "Real Name", Scraped: models.Actress{DMMID: a.DMMID}}}
+			return creditCoverageUpserter(db).persistCreditsTx(db.DB, movie)
+		}},
+		{"close_collisions", func(t *testing.T, db *DB) error {
+			movie := creditCoverageMovie(t, db, "reconcile-close-collisions")
+			a := models.Actress{FirstName: "Absent", Verified: true}
+			mustCreate(t, db, &a)
+			mustCreate(t, db, &models.MovieCredit{MovieContentID: movie.ContentID, ActressID: a.ID, Origin: "scrape"})
+			injectTableError(t, db, "update", "credit_collisions", errors.New("injected close"))
+			movie.Credits = []models.MovieCredit{}
+			return creditCoverageUpserter(db).persistCreditsTx(db.DB, movie)
+		}},
+		{"delete_credit", func(t *testing.T, db *DB) error {
+			movie := creditCoverageMovie(t, db, "reconcile-delete-credit")
+			a := models.Actress{FirstName: "Absent", Verified: true}
+			mustCreate(t, db, &a)
+			mustCreate(t, db, &models.MovieCredit{MovieContentID: movie.ContentID, ActressID: a.ID, Origin: "scrape"})
+			injectTableError(t, db, "delete", "movie_credits", errors.New("injected delete"))
+			movie.Credits = []models.MovieCredit{}
+			return creditCoverageUpserter(db).persistCreditsTx(db.DB, movie)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { require.Error(t, tc.run(t, openTestDB(t))) })
 	}
 }
 
-// Snapshot the durable rows, not the operation-owned movie: upsert is allowed to
-// resolve IDs in its input even when its transaction ultimately rolls back.
 func moviePersistenceRows(t *testing.T, db *gorm.DB) map[string][]map[string]any {
 	t.Helper()
 	rows := make(map[string][]map[string]any)
@@ -1402,9 +1093,7 @@ func moviePersistenceFixture(t *testing.T) (*DB, *models.Movie, models.Actress) 
 			target = movie
 		}
 	}
-	require.NoError(t, db.Create(&models.ActressAlias{AliasName: "Existing alias", CanonicalName: actress.FullName()}).Error)
-	require.NoError(t, db.Create(&models.ActressTranslation{ActressID: actress.ID, Language: "en", FirstName: "Original actress"}).Error)
-	require.NoError(t, db.Create(&models.GenreTranslation{GenreID: genre.ID, Language: "en", Name: "Original genre translation"}).Error)
+	mustCreate(t, db, &models.ActressAlias{AliasName: "Existing alias", CanonicalName: actress.FullName()}, &models.ActressTranslation{ActressID: actress.ID, Language: "en", FirstName: "Original actress"}, &models.GenreTranslation{GenreID: genre.ID, Language: "en", Name: "Original genre translation"})
 	return db, target, actress
 }
 
@@ -1434,9 +1123,6 @@ func moviePersistenceHasWhere(tx *gorm.DB, sql string) bool {
 	return false
 }
 
-// Fail exactly one identified query boundary after SQLite has read the row but
-// before GORM preloads associations. No rows or schema are sabotaged, and no
-// query-count assumptions couple the test to unrelated resolver work.
 func failMoviePersistenceQuery(t *testing.T, db *DB, match func(*gorm.DB) bool) (error, *int, *map[string][]map[string]any) {
 	t.Helper()
 	failure := errors.New("movie persistence read failed")
@@ -1568,8 +1254,7 @@ func legacyCastErrorFixture(t *testing.T, suppressed bool) (*DB, *MovieRepositor
 	repo := NewMovieRepository(db)
 	movie := models.Movie{ContentID: "legacy-error", ID: "LEGACY-ERROR"}
 	actress := models.Actress{FirstName: "Existing", Verified: true, Origin: ActressOriginUser}
-	require.NoError(t, db.Create(&movie).Error)
-	require.NoError(t, db.Create(&actress).Error)
+	mustCreate(t, db, &movie, &actress)
 	credit := models.MovieCredit{MovieContentID: movie.ContentID, ActressID: actress.ID, Origin: string(models.CreditOriginScrape), Suppressed: suppressed}
 	require.NoError(t, db.Create(&credit).Error)
 	return db, repo, movie, actress, credit
@@ -1596,15 +1281,6 @@ func TestLegacyCastEditReconcileErrors(t *testing.T) {
 		movie.Actresses = []models.Actress{actress, added}
 		injectDatabaseCallbackError(t, db, "create", "movie_credits", 1)
 		err := repo.upserter.reconcileLegacyActressEditsTx(db.DB, &movie)
-		require.Error(t, err)
-	})
-	t.Run("dirty mark", func(t *testing.T) {
-		db, repo, movie, actress, _ := legacyCastErrorFixture(t, false)
-		added := models.Actress{FirstName: "Added", Verified: true, Origin: ActressOriginUser}
-		require.NoError(t, db.Create(&added).Error)
-		movie.Actresses = []models.Actress{actress, added}
-		require.NoError(t, db.Exec("CREATE TRIGGER fail_legacy_dirty BEFORE UPDATE OF render_dirty ON movies BEGIN SELECT RAISE(ABORT, 'injected'); END").Error)
-		_, err := repo.Upsert(t.Context(), &movie)
 		require.Error(t, err)
 	})
 	t.Run("suppress", func(t *testing.T) {

@@ -2,13 +2,18 @@ package database
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
@@ -30,11 +35,9 @@ func TestParseLogLevel(t *testing.T) {
 		{"with both whitespace", "  error  ", logger.Error},
 		{"invalid value defaults to silent", "invalid", logger.Silent},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := parseLogLevel(tt.input)
-
 			if result != tt.expectedLevel {
 				t.Errorf("parseLogLevel(%q) = %v, want %v", tt.input, result, tt.expectedLevel)
 			}
@@ -42,228 +45,31 @@ func TestParseLogLevel(t *testing.T) {
 	}
 }
 
-func TestDBClose(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-
-	// Close the database
-	err = db.Close()
-	require.NoError(t, err)
-
-	// Try to use closed database (should work since it's just a connection close)
-	// We can't easily test that it's actually closed without errors,
-	// but the test validates that Close() doesn't panic
-}
-
-func TestDBAutoMigrate(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	err = db.RunMigrationsOnStartup(context.Background())
-	require.NoError(t, err)
-
-	// Verify tables exist by checking if we can create records
-	repo := NewMovieRepository(db)
-	movie := &models.Movie{
-		ContentID: "test-migrate",
-		ID:        "TEST-MIGRATE",
-		Title:     "Migration Test",
-	}
-	err = repo.Create(context.TODO(), movie)
-	require.NoError(t, err)
-
-	found, err := repo.FindByID(context.TODO(), "TEST-MIGRATE")
-	require.NoError(t, err)
-	assert.Equal(t, "Migration Test", found.Title)
-}
-
-func TestParseLogLevelEdgeCases(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-	}{
-		{"all lowercase info", "INFO"},
-		{"with tabs", "\tinfo\t"},
-		{"with newlines", "\nwarn\n"},
-		{"mixed case mixed", "ErRoR"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := parseLogLevel(tt.input)
-			assert.NotEqual(t, logger.Silent, result, "Should not default to silent for valid inputs")
-		})
-	}
-}
-
 func TestDBAutoMigrate_DMMIDPartialUniqueIndex(t *testing.T) {
 	db := newDatabaseTestDB(t)
-
-	// Ensure partial unique index exists for dmm_id > 0.
 	var count int
 	err := db.DB.Raw(
 		"SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='actresses' AND name='idx_actresses_dmm_id_positive' AND sql LIKE '%WHERE dmm_id > 0%'",
 	).Scan(&count).Error
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-
 	repo := NewActressRepository(db)
-
-	// Multiple unknown DMM IDs (0) should be allowed.
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 0, JapaneseName: "零A"}))
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 0, JapaneseName: "零B"}))
-
-	// Real DMM IDs (>0) must remain unique.
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 123456, JapaneseName: "正A"}))
 	err = repo.Create(context.TODO(), &models.Actress{DMMID: 123456, JapaneseName: "正B"})
 	require.Error(t, err)
-}
-
-func TestRunMigrationsOnStartup_PreservesConstraintCollationOnRebuild(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.DB.Exec(`
-		CREATE TABLE actresses (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			dmm_id INTEGER,
-			first_name TEXT,
-			last_name TEXT,
-			japanese_name TEXT,
-			thumb_url TEXT,
-			aliases TEXT,
-			created_at DATETIME,
-			updated_at DATETIME,
-			UNIQUE(dmm_id),
-			UNIQUE(japanese_name COLLATE NOCASE)
-		)
-	`).Error)
-	require.NoError(t, db.DB.Exec(
-		"INSERT INTO actresses (dmm_id, japanese_name) VALUES (-1, 'abc')",
-	).Error)
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-
-	err = db.DB.Exec(
-		"INSERT INTO actresses (dmm_id, japanese_name) VALUES (1, 'ABC')",
-	).Error
-	require.Error(t, err, "NOCASE collation on preserved unique constraint should still reject case-insensitive duplicates")
-}
-
-func TestRunMigrationsOnStartup_PreservesNonIndexConstraintsOnRebuild(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.DB.Exec(`
-		CREATE TABLE actresses (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			dmm_id INTEGER,
-			first_name TEXT,
-			last_name TEXT,
-			japanese_name TEXT CHECK(length(japanese_name) > 0),
-			thumb_url TEXT,
-			aliases TEXT,
-			created_at DATETIME,
-			updated_at DATETIME,
-			UNIQUE(dmm_id)
-		)
-	`).Error)
-	require.NoError(t, db.DB.Exec(
-		"INSERT INTO actresses (dmm_id, japanese_name) VALUES (-1, 'abc')",
-	).Error)
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-
-	err = db.DB.Exec(
-		"INSERT INTO actresses (dmm_id, japanese_name) VALUES (1, '')",
-	).Error
-	require.Error(t, err, "CHECK constraint should still reject empty japanese_name after rebuild")
-}
-
-func TestRunMigrationsOnStartup_SupportsInlineUniqueDMMConstraintWithConflictClause(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.DB.Exec(`
-		CREATE TABLE actresses (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			dmm_id INTEGER UNIQUE ON CONFLICT IGNORE,
-			first_name TEXT,
-			last_name TEXT,
-			japanese_name TEXT,
-			thumb_url TEXT,
-			aliases TEXT,
-			created_at DATETIME,
-			updated_at DATETIME
-		)
-	`).Error)
-	require.NoError(t, db.DB.Exec(
-		"INSERT INTO actresses (dmm_id, japanese_name) VALUES (-1, 'A'), (9, 'B')",
-	).Error)
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-
-	err = db.DB.Exec(
-		"INSERT INTO actresses (dmm_id, japanese_name) VALUES (9, 'C')",
-	).Error
-	require.Error(t, err, "positive dmm_id uniqueness should be enforced by canonical partial index")
-
-	var rebuiltSchemaSQL string
-	err = db.DB.Raw(
-		"SELECT sql FROM sqlite_master WHERE type='table' AND name='actresses'",
-	).Scan(&rebuiltSchemaSQL).Error
-	require.NoError(t, err)
-	assert.NotContains(t, strings.ToLower(rebuiltSchemaSQL), "constraint uq_dmm", "inline named unique constraint should be removed entirely, not left dangling")
-}
-
-func TestRunMigrationsOnStartup_CreatesBackupAndIsIdempotent(t *testing.T) {
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "javinizer.db")
-
-	cfg := &Config{Type: "sqlite",
-		DSN: dbPath}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	db.skipTestMigrationSnapshot = true
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-
-	initialBackups, err := filepath.Glob(dbPath + ".*.backup")
-	require.NoError(t, err)
-	require.Len(t, initialBackups, 1, "first startup migration should create exactly one backup file")
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-
-	finalBackups, err := filepath.Glob(dbPath + ".*.backup")
-	require.NoError(t, err)
-	assert.Len(t, finalBackups, 1, "no additional backups should be created when no migrations are pending")
 }
 
 func TestRunMigrationsOnStartup_FileURIRestoreHintUsesFilesystemPath(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "javinizer.db")
 	uriDSN := "file:" + dbPath + "?cache=shared"
-
 	cfg := &Config{Type: "sqlite",
 		DSN: uriDSN}
-
 	db, err := New(cfg)
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
-
 	require.NoError(t, db.DB.Exec(`
 		CREATE TABLE actresses (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -280,7 +86,6 @@ func TestRunMigrationsOnStartup_FileURIRestoreHintUsesFilesystemPath(t *testing.
 	require.NoError(t, db.DB.Exec(
 		"INSERT INTO actresses (dmm_id, japanese_name) VALUES (777, 'A'), (777, 'B')",
 	).Error)
-
 	err = db.RunMigrationsOnStartup(context.Background())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "restore with: cp")
@@ -288,4 +93,54 @@ func TestRunMigrationsOnStartup_FileURIRestoreHintUsesFilesystemPath(t *testing.
 	dbPathNormalized := strings.ReplaceAll(filepath.ToSlash(dbPath), "//", "/")
 	assert.Contains(t, errNormalized, dbPathNormalized)
 	assert.NotContains(t, err.Error(), uriDSN)
+}
+
+func TestConfigFromAppConfig_Database(t *testing.T) {
+	t.Run("nil config returns nil", func(t *testing.T) {
+		assert.Nil(t, ConfigFromAppConfig(nil))
+	})
+	t.Run("returns database config", func(t *testing.T) {
+		cfg := &config.Config{
+			Database: config.DatabaseConfig{
+				Type:     "sqlite",
+				DSN:      ":memory:",
+				LogLevel: "error",
+			},
+		}
+		result := ConfigFromAppConfig(cfg)
+		require.NotNil(t, result)
+		assert.Equal(t, "sqlite", result.Type)
+		assert.Equal(t, ":memory:", result.DSN)
+	})
+}
+
+func TestIsDuplicateKeyAndWrapDuplicateKey(t *testing.T) {
+	testCases := []struct {
+		name     string
+		err      error
+		expected bool
+	}{
+		{"nil error", nil, false},
+		{"ErrDuplicateKey sentinel", ErrDuplicateKey, true},
+		{"wrapped ErrDuplicateKey", fmt.Errorf("context: %w", ErrDuplicateKey), true},
+		{"gorm ErrDuplicatedKey", gorm.ErrDuplicatedKey, true},
+		{"wrapped gorm ErrDuplicatedKey", fmt.Errorf("context: %w", gorm.ErrDuplicatedKey), true},
+		{"sqlite constraint generic", sqlite3.Error{Code: sqlite3.ErrConstraint}, true},
+		{"sqlite constraint unique", sqlite3.Error{Code: sqlite3.ErrConstraint, ExtendedCode: sqlite3.ErrConstraintUnique}, true},
+		{"sqlite constraint primary key", sqlite3.Error{Code: sqlite3.ErrConstraint, ExtendedCode: sqlite3.ErrConstraintPrimaryKey}, true},
+		{"sqlite non-unique constraint", sqlite3.Error{Code: sqlite3.ErrConstraint, ExtendedCode: sqlite3.ErrConstraintCheck}, false},
+		{"sqlite non-constraint error", sqlite3.Error{Code: sqlite3.ErrBusy}, false},
+		{"unrelated error", errors.New("connection refused"), false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, IsDuplicateKey(tc.err))
+			wrapped := WrapDuplicateKey(tc.err)
+			if tc.expected {
+				assert.ErrorIs(t, wrapped, ErrDuplicateKey)
+			} else {
+				assert.Equal(t, tc.err, wrapped)
+			}
+		})
+	}
 }

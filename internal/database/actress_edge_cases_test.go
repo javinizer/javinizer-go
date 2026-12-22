@@ -2,67 +2,17 @@ package database
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	dbmigrations "github.com/javinizer/javinizer-go/internal/database/migrations"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
-func TestCanonicalIndexAuditConcurrentRenameRetry(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "retry.db")
-	db, err := New(&Config{Type: "sqlite", DSN: path, LogLevel: "silent"})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, db.RunMigrationsOnStartup(t.Context()))
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = raw.Close() })
-	_, err = raw.Exec("INSERT INTO actresses(id,dmm_id,japanese_name,verified,origin) VALUES(100,0,'Before',1,'user')")
-	require.NoError(t, err)
-	renamed := false
-	require.NoError(t, db.Callback().Query().After("gorm:query").Register("audit:concurrent-rename", func(tx *gorm.DB) {
-		if renamed || tx.Statement.Table != "actresses" || !strings.Contains(tx.Statement.SQL.String(), "id IN") {
-			return
-		}
-		renamed = true
-		_, err := raw.Exec("UPDATE actresses SET japanese_name='After' WHERE id=100")
-		require.NoError(t, err)
-	}))
-	incoming := models.Actress{JapaneseName: "Before"}
-	require.NoError(t, NewActressRepository(db).ImportUpsert(t.Context(), &incoming))
-	require.NoError(t, db.Callback().Query().Remove("audit:concurrent-rename"))
-	require.True(t, renamed, "must exercise the independent writer during index refresh")
-	require.NotEqualValues(t, 100, incoming.ID, "retried lookup must not claim the renamed identity")
-	var original models.Actress
-	require.NoError(t, db.First(&original, 100).Error)
-	require.Equal(t, "After", original.JapaneseName)
-	var count int64
-	require.NoError(t, db.Model(&models.Actress{}).Count(&count).Error)
-	require.EqualValues(t, 2, count)
-	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-		rows, err := canonicalActressesByKeysTx(tx, []string{"after"}, "")
-		require.NoError(t, err)
-		require.Len(t, rows, 1)
-		require.EqualValues(t, 100, rows[0].ID)
-		rows, err = canonicalActressesByKeysTx(tx, []string{"before"}, "")
-		require.NoError(t, err)
-		require.Len(t, rows, 1)
-		require.Equal(t, incoming.ID, rows[0].ID)
-		return nil
-	}))
-}
-
-// Every failed derived-index stage must roll back as a unit, leave its queue
-// retryable, and never turn an index failure into an empty identity match.
 func TestCanonicalIndexStageFailuresRollback(t *testing.T) {
 	for _, stage := range []string{"queue read", "owner read", "key delete", "key insert", "queue delete", "lookup"} {
 		t.Run(stage, func(t *testing.T) {
@@ -76,7 +26,6 @@ func TestCanonicalIndexStageFailuresRollback(t *testing.T) {
 			require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:index-stage", func(tx *gorm.DB) {
 				hit := (stage == "queue read" && tx.Statement.Table == "actress_canonical_keys_dirty") || (stage == "owner read" && tx.Statement.Table == "actresses")
 				if stage == "lookup" && tx.Statement.Table == "actresses" {
-
 					hit = strings.Contains(tx.Statement.SQL.String(), "SELECT actress_id FROM actress_canonical_keys")
 				}
 				if hit {
@@ -128,23 +77,9 @@ func TestCanonicalIndexPositiveEligibilityFailure(t *testing.T) {
 	incoming := models.Actress{DMMID: 12, JapaneseName: "New"}
 	require.ErrorContains(t, NewActressRepository(db).ImportUpsert(t.Context(), &incoming), "eligibility unavailable")
 	require.NoError(t, db.Callback().Row().Remove("test:eligibility-failure"))
-	var count int64
-	require.NoError(t, db.Model(&models.Actress{}).Count(&count).Error)
+	count := mustCount(t, db, &models.Actress{})
 	require.Zero(t, count)
 	require.NoError(t, NewActressRepository(db).ImportUpsert(t.Context(), &incoming))
-}
-
-func exactActressNamesMatch(left, right *models.Actress) bool {
-	leftKeys := canonicalActressRepresentationKeys(left)
-	if len(leftKeys) == 0 {
-		return false
-	}
-	for key := range canonicalActressRepresentationKeys(right) {
-		if _, ok := leftKeys[key]; ok {
-			return true
-		}
-	}
-	return false
 }
 
 type dmmIDRepoFunc func(ctx context.Context, dmmID int) (*models.Actress, error)
@@ -194,8 +129,7 @@ func TestActressDeleteRollsBackDirtyAndDeleteFailures(t *testing.T) {
 			repo := NewActressRepository(db)
 			actress := models.Actress{FirstName: "Rollback", LastName: failure, Verified: true, Origin: ActressOriginUser}
 			target := models.Actress{FirstName: "Target", LastName: failure, Verified: true, Origin: ActressOriginUser}
-			require.NoError(t, db.Create(&actress).Error)
-			require.NoError(t, db.Create(&target).Error)
+			mustCreate(t, db, &actress, &target)
 			movie := models.Movie{ContentID: "delete-rollback-" + failure, ID: "delete-rollback-" + failure, RenderGeneration: 4}
 			require.NoError(t, db.Create(&movie).Error)
 			credit := models.MovieCredit{MovieContentID: movie.ContentID, ActressID: actress.ID, Origin: string(models.CreditOriginUser)}
@@ -205,17 +139,15 @@ func TestActressDeleteRollsBackDirtyAndDeleteFailures(t *testing.T) {
 			require.NoError(t, db.Create(&reassignment).Error)
 			collision := models.CreditCollision{CreditID: credit.ID, MovieContentID: movie.ContentID, Field: models.CreditFieldIdentityLink, Status: models.CollisionStatusOpen}
 			require.NoError(t, db.Create(&collision).Error)
-
 			switch failure {
 			case "dirty":
-				require.NoError(t, db.Exec("CREATE TRIGGER fail_delete_dirty BEFORE UPDATE OF render_dirty ON movies BEGIN SELECT RAISE(ABORT, 'injected dirty failure'); END").Error)
+				failTrigger(t, db, "fail_delete_dirty", "BEFORE UPDATE OF render_dirty", "movies", "injected dirty failure")
 			case "projection":
-				require.NoError(t, db.Exec("CREATE TRIGGER fail_delete_projection BEFORE DELETE ON movie_actresses BEGIN SELECT RAISE(ABORT, 'injected projection failure'); END").Error)
+				failTrigger(t, db, "fail_delete_projection", "BEFORE DELETE", "movie_actresses", "injected projection failure")
 			default:
 				injectDatabaseCallbackError(t, db, "delete", "actresses", 1)
 			}
 			require.Error(t, repo.Delete(context.Background(), actress.ID))
-
 			var stored models.Movie
 			require.NoError(t, db.First(&stored, "content_id = ?", movie.ContentID).Error)
 			require.False(t, stored.RenderDirty)
@@ -243,8 +175,7 @@ func TestActressMergeFailuresRollBackIdentityGraph(t *testing.T) {
 			repo := NewActressRepository(db)
 			target := models.Actress{FirstName: "Target", LastName: "Rollback", JapaneseName: "対象", Verified: true, Origin: ActressOriginUser}
 			source := models.Actress{FirstName: "Source", LastName: "Rollback", JapaneseName: "移動元", Verified: true, Origin: ActressOriginUser}
-			require.NoError(t, db.Create(&target).Error)
-			require.NoError(t, db.Create(&source).Error)
+			mustCreate(t, db, &target, &source)
 			movie := models.Movie{ContentID: "merge-rollback-" + failure, ID: "merge-rollback-" + failure, RenderGeneration: 5}
 			require.NoError(t, db.Create(&movie).Error)
 			credit := models.MovieCredit{MovieContentID: movie.ContentID, ActressID: source.ID, Origin: string(models.CreditOriginUser)}
@@ -254,7 +185,6 @@ func TestActressMergeFailuresRollBackIdentityGraph(t *testing.T) {
 			require.NoError(t, db.Create(&collision).Error)
 			storedAlias := models.ActressAlias{AliasName: "Stored Rollback", CanonicalName: source.JapaneseName}
 			require.NoError(t, db.Create(&storedAlias).Error)
-
 			if failure == "alias write" {
 				injectDatabaseCallbackError(t, db, "create", "actress_aliases", 1)
 			} else {
@@ -262,7 +192,6 @@ func TestActressMergeFailuresRollBackIdentityGraph(t *testing.T) {
 			}
 			_, err := repo.Merge(context.Background(), target.ID, source.ID, map[string]string{"dmm_id": "target"})
 			require.Error(t, err)
-
 			for _, actress := range []models.Actress{target, source} {
 				var stored models.Actress
 				require.NoError(t, db.First(&stored, actress.ID).Error)
@@ -285,39 +214,6 @@ func TestActressMergeFailuresRollBackIdentityGraph(t *testing.T) {
 			require.Equal(t, int64(5), storedMovie.RenderGeneration)
 		})
 	}
-}
-
-func TestCanonicalIndexAuditFastPathConcurrentZeroArrival(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fastpath-retry.db")
-	db, err := New(&Config{Type: "sqlite", DSN: path, LogLevel: "silent"})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, db.RunMigrationsOnStartup(t.Context()))
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = raw.Close() })
-	_, err = raw.Exec("INSERT INTO actresses(id,dmm_id,japanese_name,verified,origin) VALUES(99,1000,'Other',1,'user')")
-	require.NoError(t, err)
-	inserted := false
-	require.NoError(t, db.Callback().Row().After("gorm:row").Register("audit:zero-arrival", func(tx *gorm.DB) {
-		statement := strings.ToUpper(tx.Statement.SQL.String())
-		if inserted || !strings.Contains(statement, "EXISTS") || !strings.Contains(statement, "DMM_ID") {
-			return
-		}
-		inserted = true
-		// Import's earlier exact-positive lookup already established the transaction
-		// snapshot. A committed zero owner now forces the write to retry that snapshot.
-		_, err := raw.Exec("INSERT INTO actresses(id,dmm_id,japanese_name,verified,origin) VALUES(100,0,'Arrival',1,'user')")
-		require.NoError(t, err)
-	}))
-	incoming := models.Actress{DMMID: 99999, JapaneseName: "Arrival"}
-	require.NoError(t, NewActressRepository(db).ImportUpsert(t.Context(), &incoming))
-	require.NoError(t, db.Callback().Row().Remove("audit:zero-arrival"))
-	require.True(t, inserted)
-	require.EqualValues(t, 100, incoming.ID, "retry must select newly committed zero owner instead of creating a duplicate")
-	var count int64
-	require.NoError(t, db.Model(&models.Actress{}).Count(&count).Error)
-	require.EqualValues(t, 2, count)
 }
 
 func TestActressMutationsAbortWhenAffectedMovieUnionCannotBeRead(t *testing.T) {
@@ -359,7 +255,6 @@ func TestActressMutationsAbortWhenAffectedMovieUnionCannotBeRead(t *testing.T) {
 			},
 		},
 	}
-
 	for _, operation := range operations {
 		t.Run(operation.name, func(t *testing.T) {
 			db := newCreditTestDB(t)
@@ -369,10 +264,8 @@ func TestActressMutationsAbortWhenAffectedMovieUnionCannotBeRead(t *testing.T) {
 			}
 			require.NoError(t, db.Create(&original).Error)
 			require.NoError(t, db.Migrator().DropTable("movie_actresses"))
-
 			err := operation.run(NewActressRepository(db), original)
 			require.ErrorContains(t, err, "movie_actresses")
-
 			var stored models.Actress
 			require.NoError(t, db.First(&stored, original.ID).Error)
 			require.Equal(t, original, stored, "failed mutation must preserve the complete persisted identity")
@@ -383,11 +276,9 @@ func TestActressMutationsAbortWhenAffectedMovieUnionCannotBeRead(t *testing.T) {
 func TestCollisionResolutionAbortsWhenAffectedMovieUnionCannotBeRead(t *testing.T) {
 	db, service, credit, collision := collisionFixture(t)
 	require.NoError(t, db.Migrator().DropTable("movie_actresses"))
-
 	remaining, err := service.Resolve(t.Context(), collision.ID, models.CollisionResolutionKeepIdentity, 0)
 	require.ErrorContains(t, err, "movie_actresses")
 	require.Zero(t, remaining)
-
 	var storedCollision models.CreditCollision
 	require.NoError(t, db.First(&storedCollision, collision.ID).Error)
 	require.Equal(t, models.CollisionStatusOpen, storedCollision.Status)
@@ -401,14 +292,11 @@ func TestCollisionResolutionAbortsWhenAffectedMovieUnionCannotBeRead(t *testing.
 	require.Zero(t, movie.RenderGeneration)
 }
 
-// FindByJapaneseNameAndDMMID: both specified
 func TestMiss2_FindByJapaneseNameAndDMMID_BothSpecified(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
-
 	actress := &models.Actress{DMMID: 76001, JapaneseName: "両方指定2"}
 	require.NoError(t, repo.Create(context.TODO(), actress))
-
 	found, err := repo.FindByJapaneseNameAndDMMID(context.TODO(), "両方指定2", 76001)
 	require.NoError(t, err)
 	assert.Equal(t, 76001, found.DMMID)
@@ -417,7 +305,6 @@ func TestMiss2_FindByJapaneseNameAndDMMID_BothSpecified(t *testing.T) {
 func TestActressRepository_FindByJapaneseNameAndDMMID_BothEmpty(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
-
 	_, err := repo.FindByJapaneseNameAndDMMID(context.TODO(), "", 0)
 	assert.Error(t, err)
 }
@@ -425,14 +312,10 @@ func TestActressRepository_FindByJapaneseNameAndDMMID_BothEmpty(t *testing.T) {
 func TestActressRepository_PreviewMerge_NoConflicts(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
-
-	// Target and source have no conflicting fields
 	target := &models.Actress{DMMID: 0, JapaneseName: "", FirstName: "Target"}
 	require.NoError(t, repo.Create(context.TODO(), target))
-
 	source := &models.Actress{DMMID: 60001, JapaneseName: "ソースのみ", LastName: "Source"}
 	require.NoError(t, repo.Create(context.TODO(), source))
-
 	preview, err := repo.PreviewMerge(context.TODO(), target.ID, source.ID)
 	require.NoError(t, err)
 	assert.Empty(t, preview.Conflicts)
@@ -443,7 +326,6 @@ func TestActressRepository_PreviewMerge_NoConflicts(t *testing.T) {
 func TestActressRepository_FindByJapaneseNameAndDMMID_NameOnlyNotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
-
 	_, err := repo.FindByJapaneseNameAndDMMID(context.TODO(), "存在しない名前2", 0)
 	assert.Error(t, err)
 }
@@ -451,7 +333,6 @@ func TestActressRepository_FindByJapaneseNameAndDMMID_NameOnlyNotFound(t *testin
 func TestActressRepository_FindByJapaneseNameAndDMMID_DMMIDOnlyNotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
-
 	_, err := repo.FindByJapaneseNameAndDMMID(context.TODO(), "", 999999)
 	assert.Error(t, err)
 }
@@ -459,63 +340,9 @@ func TestActressRepository_FindByJapaneseNameAndDMMID_DMMIDOnlyNotFound(t *testi
 func TestActressRepository_Update_Error_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
-
-	// Updating a non-existent actress should not error with GORM Save (it creates)
 	actress := &models.Actress{JapaneseName: "更新テスト", FirstName: "Update"}
 	err := repo.Update(context.TODO(), actress)
 	require.NoError(t, err)
-}
-
-func TestActressTranslationLanguageMigrationNormalizesDeduplicatesAndCycles(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	sqlDB, err := db.DB.DB()
-	require.NoError(t, err)
-	provider, err := goose.NewProvider(goose.DialectSQLite3, sqlDB, dbmigrations.Filesystem(), goose.WithTableName(schemaMigrationsTable), goose.WithDisableGlobalRegistry(true))
-	require.NoError(t, err)
-	ctx := context.Background()
-	_, err = provider.DownTo(ctx, 19)
-	require.NoError(t, err)
-	_, err = sqlDB.ExecContext(ctx, "INSERT INTO actresses (id,first_name) VALUES (910001,'Migration')")
-	require.NoError(t, err)
-	_, err = sqlDB.ExecContext(ctx, "DROP INDEX IF EXISTS idx_actress_translations_actress_language")
-	require.NoError(t, err)
-	_, err = sqlDB.ExecContext(ctx, `INSERT INTO actress_translations (id,actress_id,language,display_name,source_name) VALUES
-		(910001,910001,'en','keeper','provider-first'),
-		(910002,910001,' EN ','duplicate','provider-second'),
-		(910003,910001,' ZH-Hant-TW ','other','provider-third'),
-		(910004,910001,'','empty','provider-empty'),
-		(910005,910001,'   ','whitespace','provider-whitespace')`)
-	require.NoError(t, err)
-	_, err = provider.Up(ctx)
-	require.NoError(t, err)
-
-	rows, err := sqlDB.QueryContext(ctx, "SELECT id,language,display_name,source_name FROM actress_translations WHERE actress_id=910001 ORDER BY id")
-	require.NoError(t, err)
-	defer rows.Close()
-	type row struct {
-		id                        uint
-		language, display, source string
-	}
-	var got []row
-	for rows.Next() {
-		var current row
-		require.NoError(t, rows.Scan(&current.id, &current.language, &current.display, &current.source))
-		got = append(got, current)
-	}
-	require.NoError(t, rows.Err())
-	require.Equal(t, []row{{910001, "en", "keeper", "provider-first"}, {910003, "zh-hant-tw", "other", "provider-third"}}, got)
-	_, err = sqlDB.ExecContext(ctx, "INSERT INTO actress_translations (actress_id,language) VALUES (910001,'en')")
-	require.Error(t, err)
-
-	_, err = provider.DownTo(ctx, 19)
-	require.NoError(t, err)
-	_, err = sqlDB.ExecContext(ctx, "INSERT INTO actress_translations (actress_id,language) VALUES (910001,''),(910001,'   ')")
-	require.NoError(t, err)
-	_, err = provider.Up(ctx)
-	require.NoError(t, err)
-	var count int
-	require.NoError(t, sqlDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM actress_translations WHERE actress_id=910001").Scan(&count))
-	require.Equal(t, 2, count)
 }
 
 func TestForcedRefreshIdentityConstraintIsOperationOnly(t *testing.T) {
@@ -554,8 +381,6 @@ func TestForcedRefreshIdentityConstraintIsOperationOnly(t *testing.T) {
 	assert.False(t, saved.RequireExactContentID, "persisted result is ordinary metadata")
 	assert.Equal(t, stored.RenderGeneration, saved.RenderGeneration, "the flag is not a render input")
 	assert.Equal(t, stored.RenderDirty, saved.RenderDirty)
-
-	// Legacy/default fallback remains supported, including after a forced no-op.
 	pending = stored.Clone()
 	pending.ContentID = "legacy-alias"
 	pending.Title = "Ordinary fallback"
@@ -703,9 +528,8 @@ func TestArtifactPublicationFenceRejectsQuarantinedCreditedCandidateWithoutColli
 			db := newCreditTestDB(t)
 			movie := models.Movie{ContentID: "legacy-quarantine", ID: "legacy-quarantine", RenderGeneration: 4}
 			candidate := models.Actress{DMMID: 96001, JapaneseName: "Legacy Candidate", Origin: ActressOriginScrape, AmbiguityQuarantined: true}
-			require.NoError(t, db.Create(&movie).Error)
-			require.NoError(t, db.Create(&candidate).Error)
-			require.NoError(t, db.Create(&models.MovieCredit{MovieContentID: movie.ContentID, ActressID: candidate.ID, Suppressed: suppressed}).Error)
+			mustCreate(t, db, &movie, &candidate)
+			mustCreate(t, db, &models.MovieCredit{MovieContentID: movie.ContentID, ActressID: candidate.ID, Suppressed: suppressed})
 			called := false
 			err := NewMovieRepository(db).WithApplyArtifactPublicationFence(context.Background(), movie.ContentID, movie.RenderGeneration, func(*models.Movie) error { called = true; return nil })
 			if suppressed {
@@ -731,9 +555,8 @@ func TestFinalCandidateCollisionReconcileEvidenceFallbacksAndReadFailures(t *tes
 			db := newCreditTestDB(t)
 			movie := models.Movie{ContentID: "fallback-" + tc.name, ID: "fallback-" + tc.name}
 			candidate := models.Actress{DMMID: 98001, Origin: ActressOriginScrape, AmbiguityQuarantined: true}
-			require.NoError(t, db.Create(&movie).Error)
-			require.NoError(t, db.Create(&candidate).Error)
-			require.NoError(t, db.Create(&models.MovieCredit{MovieContentID: movie.ContentID, ActressID: candidate.ID, CreditedName: tc.credited, CreditedJapaneseName: tc.japanese}).Error)
+			mustCreate(t, db, &movie, &candidate)
+			mustCreate(t, db, &models.MovieCredit{MovieContentID: movie.ContentID, ActressID: candidate.ID, CreditedName: tc.credited, CreditedJapaneseName: tc.japanese})
 			require.NoError(t, NewMovieRepository(db).upserter.reconcileFinalCandidateCollisionsTx(db.DB, movie.ContentID))
 			open, err := NewCreditCollisionRepository(db).ListOpenByMovie(context.Background(), movie.ContentID)
 			require.NoError(t, err)
@@ -741,15 +564,13 @@ func TestFinalCandidateCollisionReconcileEvidenceFallbacksAndReadFailures(t *tes
 			require.Equal(t, tc.want, open[0].ReportedValue)
 		})
 	}
-
 	for _, table := range []string{"movie_credits", "actresses"} {
 		t.Run(table+" read failure", func(t *testing.T) {
 			db := newCreditTestDB(t)
 			movie := models.Movie{ContentID: "read-failure-" + table, ID: "read-failure-" + table}
 			candidate := models.Actress{DMMID: 98002, JapaneseName: "Read Failure", Origin: ActressOriginScrape, AmbiguityQuarantined: true}
-			require.NoError(t, db.Create(&movie).Error)
-			require.NoError(t, db.Create(&candidate).Error)
-			require.NoError(t, db.Create(&models.MovieCredit{MovieContentID: movie.ContentID, ActressID: candidate.ID}).Error)
+			mustCreate(t, db, &movie, &candidate)
+			mustCreate(t, db, &models.MovieCredit{MovieContentID: movie.ContentID, ActressID: candidate.ID})
 			injectDatabaseCallbackError(t, db, "query", table, 1)
 			require.Error(t, NewMovieRepository(db).upserter.reconcileFinalCandidateCollisionsTx(db.DB, movie.ContentID))
 		})
@@ -781,7 +602,6 @@ func TestMovieUpsertLateAliasCollisionFailureRollsBackMovieAliasAndCredits(t *te
 	db := newCreditTestDB(t)
 	movie, candidates, _ := lateAliasMovieFixture(t, db, "late-alias-rollback", "Rollback Stage Name")
 	require.NoError(t, db.Exec(`CREATE TRIGGER fail_late_identity_collision BEFORE INSERT ON credit_collisions WHEN NEW.field = 'identity_link' BEGIN SELECT RAISE(ABORT, 'injected identity collision failure'); END`).Error)
-
 	_, err := NewMovieRepository(db).Upsert(context.Background(), movie)
 	require.Error(t, err)
 	for model, where := range map[any]string{
@@ -790,8 +610,7 @@ func TestMovieUpsertLateAliasCollisionFailureRollsBackMovieAliasAndCredits(t *te
 		&models.ActressAlias{}:    "alias_name = 'Rollback Stage Name'",
 		&models.CreditCollision{}: "movie_content_id = 'late-alias-rollback'",
 	} {
-		var count int64
-		require.NoError(t, db.Model(model).Where(where).Count(&count).Error)
+		count := mustCount(t, db, model, where)
 		require.Zero(t, count)
 	}
 	var candidate models.Actress

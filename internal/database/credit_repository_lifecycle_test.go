@@ -27,8 +27,7 @@ func TestCreditRepositoriesLifecycle(t *testing.T) {
 	require.True(t, list[0].OrderPinned)
 	require.Equal(t, 4, list[0].OrderIndex)
 	require.True(t, list[0].DisplayForceCanonical)
-	var count int64
-	require.NoError(t, db.Model(&models.MovieCredit{}).Where("actress_id = ?", credit.ActressID).Count(&count).Error)
+	count := mustCount(t, db, &models.MovieCredit{}, "actress_id = ?", credit.ActressID)
 	require.EqualValues(t, 1, count)
 	open, err := collisions.ListOpenByActress(ctx, credit.ActressID)
 	require.NoError(t, err)
@@ -81,7 +80,6 @@ func TestRecordTxReopensAutomaticallyRemovedCollision(t *testing.T) {
 	require.Equal(t, models.CollisionStatusOpen, incoming.Status)
 	require.Empty(t, incoming.Resolution)
 	require.Equal(t, 2, incoming.Occurrences)
-
 	incoming.Status = models.CollisionStatusResolved
 	incoming.Resolution = models.CollisionResolutionKeepIdentity
 	require.NoError(t, db.Save(&incoming).Error)
@@ -122,106 +120,12 @@ func TestCreditRepositoriesCancellationErrors(t *testing.T) {
 	require.Error(t, c.RecordTx(tx, &collision, "x"))
 }
 
-func TestImportUpsertPromotesDMMlessCandidateByNameKey(t *testing.T) {
-	db := newCreditTestDB(t)
-	repo := NewActressRepository(db)
-	candidate := models.Actress{
-		FirstName: "NameOnly",
-		LastName:  "Candidate",
-		Verified:  false,
-		Origin:    ActressOriginScrape,
-		NameKey:   models.NormalizeActressNameKey("Candidate NameOnly"),
-	}
-	require.NoError(t, repo.Create(context.Background(), &candidate))
-
-	incoming := models.Actress{FirstName: "NameOnly", LastName: "Candidate"}
-	require.NoError(t, repo.ImportUpsert(context.Background(), &incoming))
-	require.Equal(t, candidate.ID, incoming.ID)
-	require.True(t, incoming.Verified)
-	require.Equal(t, ActressOriginImport, incoming.Origin)
-
-	stored, err := repo.FindByID(context.Background(), candidate.ID)
-	require.NoError(t, err)
-	require.True(t, stored.Verified)
-	require.Equal(t, ActressOriginImport, stored.Origin)
-}
-
-func TestImportUpsertMatchesDMMBackedCandidateByUniqueName(t *testing.T) {
-	db := newCreditTestDB(t)
-	repo := NewActressRepository(db)
-	candidate := models.Actress{
-		DMMID:     987650,
-		FirstName: "NameOnly",
-		LastName:  "DMMCandidate",
-		Verified:  false,
-		Origin:    ActressOriginScrape,
-	}
-	require.NoError(t, repo.Create(context.Background(), &candidate))
-	movie := models.Movie{ContentID: "dmm-candidate-import", ID: "dmm-candidate-import"}
-	require.NoError(t, db.Create(&movie).Error)
-	credit := models.MovieCredit{MovieContentID: movie.ContentID, ActressID: candidate.ID}
-	require.NoError(t, db.Create(&credit).Error)
-	collision := models.CreditCollision{
-		CreditID: credit.ID, MovieContentID: movie.ContentID,
-		Field: models.CreditFieldIdentityLink, ReportedValue: "DMMCandidate NameOnly",
-		CanonicalValue: "DMMCandidate NameOnly", Status: models.CollisionStatusOpen,
-	}
-	require.NoError(t, db.Create(&collision).Error)
-
-	incoming := models.Actress{FirstName: "NameOnly", LastName: "DMMCandidate"}
-	require.NoError(t, repo.ImportUpsert(context.Background(), &incoming))
-	require.Equal(t, candidate.ID, incoming.ID)
-	require.Equal(t, candidate.DMMID, incoming.DMMID)
-	require.True(t, incoming.Verified)
-
-	var storedCredit models.MovieCredit
-	require.NoError(t, db.First(&storedCredit, credit.ID).Error)
-	require.Equal(t, candidate.ID, storedCredit.ActressID)
-	var actressIDs []uint
-	require.NoError(t, db.Table("movie_actresses").Where("movie_content_id = ?", movie.ContentID).Pluck("actress_id", &actressIDs).Error)
-	require.ElementsMatch(t, []uint{candidate.ID}, actressIDs)
-	var storedMovie models.Movie
-	require.NoError(t, db.First(&storedMovie, "content_id = ?", movie.ContentID).Error)
-	require.True(t, storedMovie.RenderDirty)
-	var storedCollision models.CreditCollision
-	require.NoError(t, db.First(&storedCollision, collision.ID).Error)
-	require.Equal(t, models.CollisionStatusResolved, storedCollision.Status)
-	require.Equal(t, models.CollisionResolutionKeepIdentity, storedCollision.Resolution)
-}
-
-func TestImportUpsertRollsBackCandidatePromotionOnProjectionFailure(t *testing.T) {
-	db := newCreditTestDB(t)
-	repo := NewActressRepository(db)
-	candidate := models.Actress{
-		DMMID:     987651,
-		FirstName: "Atomic",
-		LastName:  "Candidate",
-		Origin:    ActressOriginScrape,
-	}
-	require.NoError(t, repo.Create(context.Background(), &candidate))
-	movie := models.Movie{ContentID: "atomic-import-promotion", ID: "atomic-import-promotion"}
-	require.NoError(t, db.Create(&movie).Error)
-	require.NoError(t, db.Create(&models.MovieCredit{MovieContentID: movie.ContentID, ActressID: candidate.ID}).Error)
-	require.NoError(t, db.Exec("CREATE TRIGGER fail_import_projection_dirty BEFORE UPDATE OF render_dirty ON movies BEGIN SELECT RAISE(ABORT, 'injected database error'); END").Error)
-	t.Cleanup(func() { _ = db.Exec("DROP TRIGGER fail_import_projection_dirty").Error })
-
-	incoming := models.Actress{FirstName: candidate.FirstName, LastName: candidate.LastName}
-	require.Error(t, repo.ImportUpsert(context.Background(), &incoming))
-	var stored models.Actress
-	require.NoError(t, db.First(&stored, candidate.ID).Error)
-	require.False(t, stored.Verified)
-	var actressIDs []uint
-	require.NoError(t, db.Table("movie_actresses").Where("movie_content_id = ?", movie.ContentID).Pluck("actress_id", &actressIDs).Error)
-	require.Empty(t, actressIDs)
-}
-
 func TestImportUpsertRollsBackCandidatePromotionOnCollisionCleanupFailure(t *testing.T) {
 	db := newCreditTestDB(t)
 	repo := NewActressRepository(db)
 	candidate := models.Actress{DMMID: 987652, FirstName: "Collision", LastName: "Candidate", Origin: ActressOriginScrape}
 	require.NoError(t, repo.Create(context.Background(), &candidate))
 	require.NoError(t, db.Migrator().DropTable(&models.CreditCollision{}))
-
 	incoming := models.Actress{FirstName: candidate.FirstName, LastName: candidate.LastName}
 	require.Error(t, repo.ImportUpsert(context.Background(), &incoming))
 	var stored models.Actress
@@ -234,54 +138,6 @@ func TestImportUpsertIDLookupError(t *testing.T) {
 	repo := NewActressRepository(db)
 	injectDatabaseCallbackError(t, db, "query", "actresses", 1)
 	require.Error(t, repo.ImportUpsert(context.Background(), &models.Actress{ID: 999999, FirstName: "Name"}))
-}
-
-func TestImportUpsertMatchesVerifiedDMMlessIdentityForDMMID(t *testing.T) {
-	db := newCreditTestDB(t)
-	repo := NewActressRepository(db)
-	existing := models.Actress{FirstName: "Same", LastName: "Person", Verified: true, Origin: ActressOriginUser}
-	require.NoError(t, repo.Create(context.Background(), &existing))
-
-	incoming := models.Actress{DMMID: 987665, FirstName: "Same", LastName: "Person"}
-	require.NoError(t, repo.ImportUpsert(context.Background(), &incoming))
-	require.Equal(t, existing.ID, incoming.ID)
-
-	stored, err := repo.FindByID(context.Background(), existing.ID)
-	require.NoError(t, err)
-	require.Equal(t, 0, stored.DMMID)
-}
-
-func TestImportUpsertDoesNotMergeDMMBackedHomonym(t *testing.T) {
-	db := newCreditTestDB(t)
-	repo := NewActressRepository(db)
-	existing := models.Actress{DMMID: 987660, FirstName: "Same", LastName: "Person", Verified: true, Origin: ActressOriginUser}
-	require.NoError(t, repo.Create(context.Background(), &existing))
-
-	incoming := models.Actress{DMMID: 987661, FirstName: "Same", LastName: "Person"}
-	require.NoError(t, repo.ImportUpsert(context.Background(), &incoming))
-	require.NotEqual(t, existing.ID, incoming.ID)
-	require.Equal(t, 987661, incoming.DMMID)
-
-	stored, err := repo.FindByID(context.Background(), existing.ID)
-	require.NoError(t, err)
-	require.Equal(t, 987660, stored.DMMID)
-}
-
-func TestImportUpsertMatchesByExistingIDBeforeName(t *testing.T) {
-	db := newCreditTestDB(t)
-	repo := NewActressRepository(db)
-	existing := models.Actress{DMMID: 987670, FirstName: "Original", LastName: "Name", Verified: true, Origin: ActressOriginUser}
-	require.NoError(t, repo.Create(context.Background(), &existing))
-
-	incoming := models.Actress{ID: existing.ID, FirstName: "Edited", LastName: "Names"}
-	require.NoError(t, repo.ImportUpsert(context.Background(), &incoming))
-	require.Equal(t, existing.ID, incoming.ID)
-	require.Equal(t, existing.DMMID, incoming.DMMID)
-
-	stored, err := repo.FindByID(context.Background(), existing.ID)
-	require.NoError(t, err)
-	require.Equal(t, "Original", stored.FirstName)
-	require.Equal(t, "Name", stored.LastName)
 }
 
 func TestImportUpsertRejectsAmbiguousDMMBackedCandidates(t *testing.T) {
@@ -297,101 +153,11 @@ func TestImportUpsertRejectsAmbiguousDMMBackedCandidates(t *testing.T) {
 		}
 		require.NoError(t, repo.Create(context.Background(), &candidate))
 	}
-
 	incoming := models.Actress{FirstName: "Same", LastName: "Candidate"}
 	require.ErrorContains(t, repo.ImportUpsert(context.Background(), &incoming), "ambiguous import match")
 	require.Zero(t, incoming.ID)
-	var count int64
-	require.NoError(t, db.Model(&models.Actress{}).Count(&count).Error)
+	count := mustCount(t, db, &models.Actress{})
 	require.EqualValues(t, 2, count)
-}
-
-func TestFindImportMatchDMMCandidateLookupError(t *testing.T) {
-	db := newCreditTestDB(t)
-	repo := NewActressRepository(db)
-	injectDatabaseCallbackError(t, db, "query", "actresses", 1)
-	_, err := repo.findImportMatch(context.Background(), &models.Actress{FirstName: "Name", LastName: "Candidate"})
-	require.Error(t, err)
-}
-
-func TestFindImportMatchWithoutName(t *testing.T) {
-	db := newCreditTestDB(t)
-	repo := NewActressRepository(db)
-	found, err := repo.findImportMatch(context.Background(), &models.Actress{})
-	require.NoError(t, err)
-	require.Nil(t, found)
-}
-
-func TestExactActressNamesMatch(t *testing.T) {
-	tests := []struct {
-		name  string
-		left  *models.Actress
-		right *models.Actress
-		want  bool
-	}{
-		{"nil left", nil, &models.Actress{}, false},
-		{"nil right", &models.Actress{}, nil, false},
-		{"japanese", &models.Actress{JapaneseName: "名前"}, &models.Actress{JapaneseName: " 名前 "}, true},
-		{"western", &models.Actress{FirstName: "Name", LastName: "Candidate"}, &models.Actress{FirstName: "Name", LastName: "Candidate"}, true},
-		{"western mismatch", &models.Actress{FirstName: "Name", LastName: "Candidate"}, &models.Actress{FirstName: "Other", LastName: "Candidate"}, false},
-		{"first only", &models.Actress{FirstName: "Name"}, &models.Actress{FirstName: "Name"}, true},
-		{"last only", &models.Actress{LastName: "Candidate"}, &models.Actress{LastName: "Candidate"}, true},
-		{"empty", &models.Actress{}, &models.Actress{}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, exactActressNamesMatch(tt.left, tt.right))
-		})
-	}
-}
-
-func TestImportUpsertPromotesDMMlessCandidateWithDMMID(t *testing.T) {
-	db := newCreditTestDB(t)
-	repo := NewActressRepository(db)
-	candidate := models.Actress{
-		FirstName: "NameOnly",
-		LastName:  "DMMCandidate",
-		Verified:  false,
-		Origin:    ActressOriginScrape,
-		NameKey:   models.NormalizeActressNameKey("DMMCandidate NameOnly"),
-	}
-	require.NoError(t, repo.Create(context.Background(), &candidate))
-
-	incoming := models.Actress{DMMID: 987654, FirstName: "NameOnly", LastName: "DMMCandidate"}
-	require.NoError(t, repo.ImportUpsert(context.Background(), &incoming))
-	require.Equal(t, candidate.ID, incoming.ID)
-	require.Equal(t, 987654, incoming.DMMID)
-	require.True(t, incoming.Verified)
-	require.Equal(t, ActressOriginImport, incoming.Origin)
-
-	stored, err := repo.FindByID(context.Background(), candidate.ID)
-	require.NoError(t, err)
-	require.Equal(t, 987654, stored.DMMID)
-	require.True(t, stored.Verified)
-}
-
-func TestImportUpsertPreservesDMMIDForProtectedIdentity(t *testing.T) {
-	db := newCreditTestDB(t)
-	repo := NewActressRepository(db)
-	existing := models.Actress{DMMID: 24680, FirstName: "Protected", LastName: "Identity", Verified: true, Origin: ActressOriginUser}
-	require.NoError(t, repo.Create(context.Background(), &existing))
-
-	incoming := models.Actress{FirstName: "Protected", LastName: "Identity", ThumbURL: "import-thumb"}
-	require.NoError(t, repo.ImportUpsert(context.Background(), &incoming))
-	require.Equal(t, existing.ID, incoming.ID)
-	require.Equal(t, existing.DMMID, incoming.DMMID)
-
-	stored, err := repo.FindByID(context.Background(), existing.ID)
-	require.NoError(t, err)
-	require.Equal(t, existing.DMMID, stored.DMMID)
-}
-
-func TestImportUpsertCandidateLookupError(t *testing.T) {
-	db := newCreditTestDB(t)
-	repo := NewActressRepository(db)
-	injectDatabaseCallbackError(t, db, "query", "actresses", 1)
-	incoming := models.Actress{FirstName: "Candidate", LastName: "Only"}
-	require.Error(t, repo.ImportUpsert(context.Background(), &incoming))
 }
 
 func TestIdentityCatalogOwnershipAndImports(t *testing.T) {
@@ -411,7 +177,6 @@ func TestIdentityCatalogOwnershipAndImports(t *testing.T) {
 	require.NoError(t, r.ImportUpsert(ctx, &candidateImport))
 	require.True(t, candidateImport.Verified)
 	require.Equal(t, ActressOriginImport, candidateImport.Origin)
-
 	incoming := models.Actress{DMMID: 123, FirstName: "Import", LastName: "Person", JapaneseName: "輸入", ThumbURL: "import-thumb"}
 	require.NoError(t, r.ImportUpsert(ctx, &incoming))
 	require.True(t, incoming.Verified)

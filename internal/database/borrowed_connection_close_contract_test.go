@@ -9,8 +9,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// GORM's Connection callback lends one *sql.Conn, not ownership of its pool.
-// Wrapping that public scoped handle must not turn Close into pool disposal.
 func TestDBCloseRejectsBorrowedConnectionWithoutDisposingOwner(t *testing.T) {
 	db, err := database.New(&database.Config{Type: "sqlite", DSN: filepath.Join(t.TempDir(), "owner.db"), LogLevel: "silent"})
 	require.NoError(t, err)

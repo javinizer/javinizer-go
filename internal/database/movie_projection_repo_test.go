@@ -63,8 +63,7 @@ func TestFindAuthoritativeProjectionsBoundedQueriesAndSourceOfTruth(t *testing.T
 	db := newCreditTestDB(t)
 	verified := models.Actress{JapaneseName: "Verified", Verified: true, Origin: ActressOriginUser, Aliases: "Alias A|Alias B"}
 	candidate := models.Actress{JapaneseName: "Candidate", Origin: ActressOriginScrape}
-	require.NoError(t, db.Create(&verified).Error)
-	require.NoError(t, db.Create(&candidate).Error)
+	mustCreate(t, db, &verified, &candidate)
 	movies := make([]models.Movie, 500)
 	credits := make([]models.MovieCredit, 0, 502)
 	for i := range movies {
@@ -77,7 +76,6 @@ func TestFindAuthoritativeProjectionsBoundedQueriesAndSourceOfTruth(t *testing.T
 	)
 	require.NoError(t, db.CreateInBatches(&movies, 100).Error)
 	require.NoError(t, db.CreateInBatches(&credits, 100).Error)
-
 	repo := NewMovieRepository(db)
 	countQueries := func(run func()) int64 {
 		var queries atomic.Int64
@@ -111,7 +109,6 @@ func TestFindAuthoritativeProjectionsBoundedQueriesAndSourceOfTruth(t *testing.T
 	})
 	require.EqualValues(t, 3, oneQueries)
 	require.Equal(t, oneQueries, allQueries)
-
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := repo.FindAuthoritativeProjections(ctx, []string{movies[0].ContentID}, nil)
@@ -130,10 +127,6 @@ func TestFindAuthoritativeProjectionsAliasDuplicationStaysBounded(t *testing.T) 
 	}
 	require.NoError(t, db.CreateInBatches(&movies, 100).Error)
 	require.NoError(t, db.CreateInBatches(&credits, 100).Error)
-
-	// Mirror movieProjectionLookupIDs: every result contributes its matcher alias
-	// to BOTH the content and canonical lookup dimensions. The alias is duplicated
-	// 2*len(movies) times per list and also overlaps a canonical movie ID.
 	alias := movies[0].ID
 	contentIDs := make([]string, 0, len(movies)*2)
 	canonicalIDs := make([]string, 0, len(movies)*2)
@@ -141,7 +134,6 @@ func TestFindAuthoritativeProjectionsAliasDuplicationStaysBounded(t *testing.T) 
 		contentIDs = append(contentIDs, movies[i].ContentID, alias)
 		canonicalIDs = append(canonicalIDs, movies[i].ID, alias)
 	}
-
 	repo := NewMovieRepository(db)
 	var queries atomic.Int64
 	name := "projection_alias_duplication_query_count"
@@ -154,7 +146,6 @@ func TestFindAuthoritativeProjectionsAliasDuplicationStaysBounded(t *testing.T) 
 	require.Len(t, projection.ByCanonicalID, 500)
 	require.Empty(t, projection.AmbiguousCanonicalIDs)
 	require.Equal(t, movies[0].ContentID, projection.ByCanonicalID[alias].ContentID)
-
 	empty, err := repo.FindAuthoritativeProjections(context.Background(), nil, nil)
 	require.NoError(t, err)
 	require.Empty(t, empty.ByContentID)
@@ -186,7 +177,6 @@ func TestFindAuthoritativeProjectionsAmbiguousCanonicalIDsFailClosed(t *testing.
 				{MovieContentID: "duplicate-b", ActressID: actresses[1].ID},
 				{MovieContentID: "unique", ActressID: actresses[2].ID},
 			}).Error)
-
 			projection, err := NewMovieRepository(db).FindAuthoritativeProjections(t.Context(),
 				[]string{"duplicate-a", "duplicate-b", "empty"},
 				[]string{"DUPLICATE", "Unique", "unique", "", "   "},
@@ -199,7 +189,6 @@ func TestFindAuthoritativeProjectionsAmbiguousCanonicalIDsFailClosed(t *testing.
 			require.NotContains(t, projection.ByCanonicalID, "")
 			require.Equal(t, "unique", projection.ByCanonicalID["Unique"].ContentID)
 			require.Equal(t, "case", projection.ByCanonicalID["unique"].ContentID)
-
 			canonicalOnly, err := NewMovieRepository(db).FindAuthoritativeProjections(t.Context(), nil, []string{"Unique"})
 			require.NoError(t, err)
 			require.Equal(t, "unique", canonicalOnly.ByCanonicalID["Unique"].ContentID)
@@ -212,9 +201,8 @@ func projectionPhaseFixture(t *testing.T) (*DB, *MovieRepository, models.Movie) 
 	db := newCreditTestDB(t)
 	actress := models.Actress{JapaneseName: "Projection Phase", Verified: true, Origin: ActressOriginUser}
 	movie := models.Movie{ContentID: "projection-phase", ID: "PROJECTION-PHASE"}
-	require.NoError(t, db.Create(&actress).Error)
-	require.NoError(t, db.Create(&movie).Error)
-	require.NoError(t, db.Create(&models.MovieCredit{MovieContentID: movie.ContentID, ActressID: actress.ID}).Error)
+	mustCreate(t, db, &actress, &movie)
+	mustCreate(t, db, &models.MovieCredit{MovieContentID: movie.ContentID, ActressID: actress.ID})
 	return db, NewMovieRepository(db), movie
 }
 

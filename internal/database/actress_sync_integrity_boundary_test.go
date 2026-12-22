@@ -15,23 +15,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// Seed dependent data so fail-closed assertions protect actual overrides,
-// suppression, translations and render state, not just empty tables.
 func syncIntegrityDependents(t *testing.T, db *DB, actorID uint) {
 	t.Helper()
-	require.NoError(t, db.Create(&models.Movie{ContentID: "integrity-film", ID: "integrity-film", RenderGeneration: 17}).Error)
-	require.NoError(t, db.Create(&models.MovieCredit{MovieContentID: "integrity-film", ActressID: actorID, CreditedName: "Preserved credit", Origin: string(models.CreditOriginUser), UserOverride: true, OverrideName: "Manual override", Suppressed: true}).Error)
-	require.NoError(t, db.Create(&models.ActressTranslation{ActressID: actorID, Language: "en", DisplayName: "Preserved translation"}).Error)
+	mustCreate(t, db, &models.Movie{ContentID: "integrity-film", ID: "integrity-film", RenderGeneration: 17}, &models.MovieCredit{MovieContentID: "integrity-film", ActressID: actorID, CreditedName: "Preserved credit", Origin: string(models.CreditOriginUser), UserOverride: true, OverrideName: "Manual override", Suppressed: true}, &models.ActressTranslation{ActressID: actorID, Language: "en", DisplayName: "Preserved translation"})
 	var actor models.Actress
 	require.NoError(t, db.First(&actor, actorID).Error)
 	require.NoError(t, db.Create(&models.ActressAlias{AliasName: "Curated integrity alias", CanonicalName: canonicalActressName(&actor)}).Error)
-	// A separate live grant must survive every selected-actor failure unchanged.
 	other := lifecycleSyncManaged(t, db, 909, "別の旧名")
 	otherSnapshot, options, key := lifecycleSyncEvidence(t)
 	_, _, _ = lifecycleSyncConfirm(t, NewActressRepository(db), other.ID, key, "unrelated-integrity-job", otherSnapshot, options)
-	require.NoError(t, db.Create(&models.Movie{ContentID: "unrelated-film", ID: "unrelated-film", RenderGeneration: 23}).Error)
-	require.NoError(t, db.Create(&models.MovieCredit{MovieContentID: "unrelated-film", ActressID: other.ID, CreditedName: "Unrelated credit", Origin: string(models.CreditOriginUser), UserOverride: true, OverrideName: "Unrelated override", Suppressed: true}).Error)
-
+	mustCreate(t, db, &models.Movie{ContentID: "unrelated-film", ID: "unrelated-film", RenderGeneration: 23}, &models.MovieCredit{MovieContentID: "unrelated-film", ActressID: other.ID, CreditedName: "Unrelated credit", Origin: string(models.CreditOriginUser), UserOverride: true, OverrideName: "Unrelated override", Suppressed: true})
 }
 
 func TestOfflineNameSyncIntegrityGenerationExhaustion(t *testing.T) {
@@ -61,8 +54,6 @@ func TestOfflineNameSyncIntegrityGenerationExhaustion(t *testing.T) {
 	}
 }
 
-// Durable records may be damaged or independently maintained. Revalidation
-// must reject them even when the public writer would never create this state.
 func TestOfflineNameSyncIntegrityBindingRevalidation(t *testing.T) {
 	cases := []struct {
 		name, column string
@@ -127,8 +118,6 @@ func TestOfflineNameSyncIntegrityEvidenceNameMismatchRollsBack(t *testing.T) {
 	require.NoError(t, err)
 	lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "worker", now, time.Minute)
 	require.NoError(t, err)
-	// Matching task/binding text is not sufficient authority: the immutable
-	// snapshot must independently agree with the proposed canonical value.
 	require.NoError(t, db.Model(&ActressSyncTask{}).Where("id = ?", lease.TaskID).Update("after_name", "Not in evidence").Error)
 	require.NoError(t, db.Model(&actressSyncBinding{}).Where("id = ?", job.Tasks[0].BindingID).Update("japanese_name", "Not in evidence").Error)
 	before := previewDatabaseState(t, db)
@@ -162,8 +151,6 @@ func TestOfflineNameSyncIntegrityOversizedDurableTaskList(t *testing.T) {
 	db, repo, snapshot, review, now, _ := durableNameFixture(t)
 	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "oversized-history", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
-	// Historical/corrupt storage is independently bounded even if current public
-	// submission always limits its writes. Keep all real SQLite constraints active.
 	tasks := make([]ActressSyncTask, actresssync.MaxSelection)
 	for i := range tasks {
 		tasks[i] = job.Tasks[0]
@@ -183,8 +170,6 @@ func TestOfflineNameSyncIntegrityClaimCASRejectsIgnoredWrite(t *testing.T) {
 	db, repo, snapshot, review, now, _ := durableNameFixture(t)
 	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "claim-cas", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
-	// A real SQLite trigger can reject a write without returning a SQL error.
-	// Never fabricate RowsAffected: the CAS must observe SQLite's actual zero.
 	require.NoError(t, db.Exec(`CREATE TRIGGER test_ignore_lease BEFORE UPDATE OF lease_generation ON actress_sync_tasks BEGIN SELECT RAISE(IGNORE); END`).Error)
 	before := previewDatabaseState(t, db)
 	lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "worker", now, time.Minute)
@@ -204,8 +189,6 @@ func TestOfflineNameSyncIntegrityFinishCASRollsBackBinding(t *testing.T) {
 	lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "worker", now, time.Minute)
 	require.NoError(t, err)
 	before := previewDatabaseState(t, db)
-	// Completion cannot use a leased task without admission to applying, even
-	// with an otherwise correct token; binding retirement must roll back too.
 	err = db.Transaction(func(tx *gorm.DB) error {
 		return finishOfflineNameTaskTx(tx, job.Tasks[0], *lease, "applied", "", "consumed", now)
 	})
@@ -227,8 +210,6 @@ func TestOfflineNameSyncIntegrityUnavailableIdentity(t *testing.T) {
 			lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "worker", now, time.Minute)
 			require.NoError(t, err)
 			if missing {
-				// A dangling historical reference must not authorize mutation of another
-				// live identity; retain the original actor and its dependent state.
 				require.NoError(t, db.Model(&ActressSyncTask{}).Where("id = ?", lease.TaskID).Update("actress_id", 999999).Error)
 				require.NoError(t, db.Model(&actressSyncBinding{}).Where("id = ?", job.Tasks[0].BindingID).Update("actress_id", 999999).Error)
 			} else {
@@ -321,7 +302,7 @@ func TestOfflineNameSyncIntegrityCanonicalPostconditionsRollback(t *testing.T) {
 			case "changed identity":
 				actor, err := repo.FindByID(t.Context(), actorID)
 				require.NoError(t, err)
-				actor.DMMID++ // The mutation boundary must independently verify identity.
+				actor.DMMID++
 				err = db.Transaction(func(tx *gorm.DB) error { return applyConfirmedJapaneseNameTx(tx, actor, "新名") })
 				require.ErrorIs(t, err, ErrActressSyncProtected)
 			case "missing protection write":
@@ -331,8 +312,6 @@ func TestOfflineNameSyncIntegrityCanonicalPostconditionsRollback(t *testing.T) {
 				require.Nil(t, receipt)
 				require.NoError(t, db.Exec("DROP TRIGGER test_ignore_protection").Error)
 			case "final identity read":
-				// Mark the real completed quarantine reconciliation, then fail the next
-				// actor read rather than depending on incidental preceding query counts.
 				reconciled, reached := false, false
 				callback := "test:sync_final_identity_read"
 				require.NoError(t, db.Callback().Raw().After("gorm:raw").Register(callback, func(tx *gorm.DB) {
@@ -372,8 +351,6 @@ func TestOfflineNameSyncIntegritySubmissionSnapshotMismatch(t *testing.T) {
 	}
 }
 
-// Exclude only the authorized receipt/grant row, retaining all other records
-// in the same tables so broad accidental UPDATEs cannot hide in the assertion.
 func syncIntegrityOmitRow(state map[string][]map[string]interface{}, table string, id uint) {
 	rows := state[table]
 	filtered := make([]map[string]interface{}, 0, len(rows))
