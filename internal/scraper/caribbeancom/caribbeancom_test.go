@@ -382,4 +382,5 @@ func TestSearchFullE2E(t *testing.T) {
 	require.NotNil(t, result)
 	assert.Equal(t, "060924-001", result.ID)
 	assert.NotEmpty(t, result.Title)
+	assert.NotNil(t, parseReleaseDate("2024-1-5"))
 }

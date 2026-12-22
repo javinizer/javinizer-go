@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,4 +23,7 @@ func TestExtractRatingNewSiteIndependentFields(t *testing.T) {
 	rating, votes := (&scraper{}).extractRatingNewSite(doc)
 	assert.Equal(t, 0.0, rating)
 	assert.Equal(t, 200, votes)
+	res := &models.ScraperResult{}
+	(&scraper{}).extractIdentifiers(res, doc, "https://www.dmm.co.jp/no-cid/", false)
+	assert.Empty(t, res.ContentID)
 }

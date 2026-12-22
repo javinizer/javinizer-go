@@ -252,6 +252,16 @@ func TestDeleteHistoryBulk(t *testing.T) {
 				return dbErr
 			}
 		}},
+		{"delete by movie_id success", "?movie_id=ABC-001", "", 200, 3, func(t *testing.T, r *stubHistoryRepo) {
+			r.countFiltered = func(_ context.Context, f database.HistoryFilter) (int64, error) {
+				assert.Equal(t, database.HistoryFilter{MovieID: "ABC-001"}, f)
+				return 3, nil
+			}
+			r.deleteByMovieID = func(_ context.Context, id string) error {
+				assert.Equal(t, "ABC-001", id)
+				return nil
+			}
+		}},
 		{"count before error", "?older_than_days=30", "Failed to count history", 500, 0, func(_ *testing.T, r *stubHistoryRepo) {
 			r.countFn = func(context.Context) (int64, error) { return 0, dbErr }
 		}},
