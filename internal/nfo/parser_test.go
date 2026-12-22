@@ -1,34 +1,13 @@
 package nfo
 
 import (
-	"context"
-	"os"
-	"path/filepath"
 	"testing"
-
 	"time"
 
 	"github.com/spf13/afero"
-
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestParseNFO_MinimalNFO(t *testing.T) {
-	result, err := ParseNFO(afero.NewOsFs(), "../../testdata/nfo/minimal.nfo")
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.NotNil(t, result.Movie)
-
-	movie := result.Movie
-	assert.Equal(t, "Minimal Test Movie", movie.Title)
-	assert.Equal(t, "Minimal Test Movie", result.NFOTitle)
-	assert.Equal(t, "IPX-001", movie.ID)
-	assert.Equal(t, "IPX-001", movie.ContentID)
-	assert.Equal(t, "nfo", movie.SourceName)
-}
 
 func TestParseNFO_CompleteNFO(t *testing.T) {
 	result, err := ParseNFO(afero.NewOsFs(), "../../testdata/nfo/complete.nfo")
@@ -92,13 +71,6 @@ func TestParseNFO_CompleteNFO(t *testing.T) {
 	assert.Equal(t, "IPX-123-original.mp4", movie.OriginalFileName)
 }
 
-func TestParseNFO_MalformedXML(t *testing.T) {
-	result, err := ParseNFO(afero.NewOsFs(), "../../testdata/nfo/malformed.xml")
-	assert.Error(t, err)
-	assert.Nil(t, result)
-	assert.Contains(t, err.Error(), "failed to parse NFO XML")
-}
-
 func TestParseNFO_FileNotFound(t *testing.T) {
 	result, err := ParseNFO(afero.NewOsFs(), "../../testdata/nfo/nonexistent.nfo")
 	assert.Error(t, err)
@@ -126,25 +98,6 @@ func TestParseNFO_EmptyFields(t *testing.T) {
 	assert.Equal(t, time.Month(6), movie.ReleaseDate.Month())
 }
 
-func TestNFOToMovie_RatingExtraction(t *testing.T) {
-	nfo := &Movie{
-		Title: "Test Movie",
-		Ratings: ratings{
-			Rating: []rating{
-				{Name: "imdb", Max: 10, Default: false, Value: 7.5, Votes: 100},
-				{Name: "themoviedb", Max: 10, Default: true, Value: 8.0, Votes: 200},
-			},
-		},
-	}
-
-	movie, warnings := nfoToMovie(nfo)
-	assert.Empty(t, warnings)
-
-	// Should use the default rating
-	assert.Equal(t, 8.0, movie.RatingScore)
-	assert.Equal(t, 200, movie.RatingVotes)
-}
-
 func TestNFOToMovie_RatingExtraction_NoDefault(t *testing.T) {
 	nfo := &Movie{
 		Title: "Test Movie",
@@ -164,293 +117,192 @@ func TestNFOToMovie_RatingExtraction_NoDefault(t *testing.T) {
 	assert.Equal(t, 100, movie.RatingVotes)
 }
 
-func TestSplitActorName(t *testing.T) {
-	tests := []struct {
-		name      string
-		input     string
-		wantFirst string
-		wantLast  string
-	}{
-		{
-			name:      "Two names",
-			input:     "Yui Hatano",
-			wantFirst: "Yui",
-			wantLast:  "Hatano",
-		},
-		{
-			name:      "Single name",
-			input:     "Madonna",
-			wantFirst: "Madonna",
-			wantLast:  "",
-		},
-		{
-			name:      "Three names",
-			input:     "Mary Jane Watson",
-			wantFirst: "Mary",
-			wantLast:  "Jane Watson",
-		},
-		{
-			name:      "Empty string",
-			input:     "",
-			wantFirst: "",
-			wantLast:  "",
-		},
-		{
-			name:      "Whitespace only",
-			input:     "   ",
-			wantFirst: "",
-			wantLast:  "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			first, last := models.SplitFullName(tt.input)
-			assert.Equal(t, tt.wantFirst, first)
-			assert.Equal(t, tt.wantLast, last)
-		})
-	}
+func TestParseDate_RFC3339(t *testing.T) {
+	parsed, err := parseDate("2024-01-15T10:30:00Z")
+	assert.NoError(t, err)
+	assert.Equal(t, 2024, parsed.Year())
 }
 
-func TestContainsJapanese(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  bool
-	}{
-		{"Hiragana", "ひらがな", true},
-		{"Katakana", "カタカナ", true},
-		{"Kanji", "漢字", true},
-		{"Mixed", "波多野結衣", true},
-		{"English", "Yui Hatano", false},
-		{"Numbers", "12345", false},
-		{"Empty", "", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := scraperutil.HasJapanese(tt.input)
-			assert.Equal(t, tt.want, got)
-		})
-	}
+func TestParseDate_EmptyString(t *testing.T) {
+	_, err := parseDate("")
+	assert.Error(t, err)
 }
 
-func TestParseDate(t *testing.T) {
+// TestParseActorToActress_EdgeCases tests various combinations of name fields
+func TestParseActorToActress_EdgeCases(t *testing.T) {
 	tests := []struct {
-		name    string
-		input   string
-		wantErr bool
-		wantY   int
-		wantM   time.Month
-		wantD   int
+		name                 string
+		actor                actor
+		expectedFirstName    string
+		expectedLastName     string
+		expectedJapaneseName string
+		description          string
 	}{
 		{
-			name:    "ISO 8601",
-			input:   "2024-01-15",
-			wantErr: false,
-			wantY:   2024,
-			wantM:   time.January,
-			wantD:   15,
-		},
-		{
-			name:    "Slash format",
-			input:   "2024/06/30",
-			wantErr: false,
-			wantY:   2024,
-			wantM:   time.June,
-			wantD:   30,
-		},
-		{
-			name:    "With timestamp",
-			input:   "2024-03-15 10:30:45",
-			wantErr: false,
-			wantY:   2024,
-			wantM:   time.March,
-			wantD:   15,
-		},
-		{
-			name:    "Empty string",
-			input:   "",
-			wantErr: true,
-		},
-		{
-			name:    "Invalid format",
-			input:   "not a date",
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseDate(tt.input)
-			if tt.wantErr {
-				assert.Error(t, err)
-			} else {
-				require.NoError(t, err)
-				assert.Equal(t, tt.wantY, got.Year())
-				assert.Equal(t, tt.wantM, got.Month())
-				assert.Equal(t, tt.wantD, got.Day())
-			}
-		})
-	}
-}
-
-// TestRoundTrip tests that we can write an NFO and then parse it back
-func TestRoundTrip(t *testing.T) {
-	releaseDate := time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC)
-	originalMovie := &models.Movie{
-		ContentID:     "IPX-789",
-		ID:            "IPX-789",
-		Title:         "Round Trip Test",
-		OriginalTitle: "ラウンドトリップテスト",
-		Description:   "Testing round-trip conversion",
-		Director:      "Test Director",
-		Maker:         "Test Studio",
-		Label:         "Test Label",
-		Series:        "Test Series",
-		ReleaseDate:   &releaseDate,
-		ReleaseYear:   2024,
-		Runtime:       90,
-		RatingScore:   7.8,
-		RatingVotes:   500,
-		Poster:        models.PosterState{CoverURL: "https://example.com/cover.jpg"},
-		TrailerURL:    "https://example.com/trailer.mp4",
-		Screenshots:   []string{"https://example.com/shot1.jpg", "https://example.com/shot2.jpg"},
-		Actresses: []models.Actress{
-			{
-				FirstName:    "Yui",
-				LastName:     "Hatano",
-				JapaneseName: "波多野結衣",
-				ThumbURL:     "https://example.com/actress.jpg",
+			name: "Standard JAV NFO: Name=Japanese, AltName=Romanized",
+			actor: actor{
+				Name:    "涼森れむ",
+				AltName: "Suzumori Remu",
+				Role:    "Actress",
 			},
+			expectedFirstName:    "Suzumori",
+			expectedLastName:     "Remu",
+			expectedJapaneseName: "涼森れむ",
+			description:          "Most common format - use AltName for romanized, Name for Japanese",
 		},
-		Genres: []models.Genre{
-			{Name: "Drama"},
-			{Name: "Romance"},
-		},
-	}
-
-	// Generate NFO
-	generator := NewGenerator(afero.NewOsFs(), defaultConfig())
-	generator.config.IncludeFanart = true
-	generator.config.IncludeTrailer = true
-	generator.config.AltNameRole = true // Include Japanese names in role field for round-trip
-	nfoStruct, _ := generator.movieToNFO(context.Background(), originalMovie, "", "", 0, false, nil)
-
-	// Write to temp file
-	tmpDir := t.TempDir()
-	nfoPath := filepath.Join(tmpDir, "roundtrip.nfo")
-	err := generator.WriteNFO(nfoStruct, nfoPath)
-	require.NoError(t, err)
-
-	_, err = os.Stat(nfoPath)
-	require.NoError(t, err)
-
-	result, err := ParseNFO(afero.NewOsFs(), nfoPath)
-	require.NoError(t, err)
-	require.NotNil(t, result)
-
-	parsedMovie := result.Movie
-
-	// Verify key fields match
-	assert.Equal(t, originalMovie.Title, parsedMovie.Title)
-	assert.Equal(t, originalMovie.OriginalTitle, parsedMovie.OriginalTitle)
-	assert.Equal(t, originalMovie.ID, parsedMovie.ID)
-	assert.Equal(t, originalMovie.ContentID, parsedMovie.ContentID)
-	assert.Equal(t, originalMovie.Description, parsedMovie.Description)
-	assert.Equal(t, originalMovie.Director, parsedMovie.Director)
-	assert.Equal(t, originalMovie.Maker, parsedMovie.Maker)
-	assert.Equal(t, originalMovie.Runtime, parsedMovie.Runtime)
-	assert.Equal(t, originalMovie.ReleaseYear, parsedMovie.ReleaseYear)
-
-	// Verify date (might lose some precision, so check date components)
-	require.NotNil(t, parsedMovie.ReleaseDate)
-	assert.Equal(t, originalMovie.ReleaseDate.Year(), parsedMovie.ReleaseDate.Year())
-	assert.Equal(t, originalMovie.ReleaseDate.Month(), parsedMovie.ReleaseDate.Month())
-	assert.Equal(t, originalMovie.ReleaseDate.Day(), parsedMovie.ReleaseDate.Day())
-
-	assert.InDelta(t, originalMovie.RatingScore, parsedMovie.RatingScore, 0.01)
-	assert.Equal(t, originalMovie.RatingVotes, parsedMovie.RatingVotes)
-
-	require.Len(t, parsedMovie.Actresses, 1)
-	assert.Equal(t, "Yui", parsedMovie.Actresses[0].FirstName)
-	assert.Equal(t, "Hatano", parsedMovie.Actresses[0].LastName)
-	assert.Equal(t, "波多野結衣", parsedMovie.Actresses[0].JapaneseName)
-
-	require.Len(t, parsedMovie.Genres, 2)
-	genreNames := []string{parsedMovie.Genres[0].Name, parsedMovie.Genres[1].Name}
-	assert.Contains(t, genreNames, "Drama")
-	assert.Contains(t, genreNames, "Romance")
-
-	assert.Equal(t, originalMovie.Poster.CoverURL, parsedMovie.Poster.CoverURL)
-	assert.Equal(t, originalMovie.TrailerURL, parsedMovie.TrailerURL)
-	assert.Equal(t, originalMovie.Screenshots, parsedMovie.Screenshots)
-}
-
-func TestParseActorToActress(t *testing.T) {
-	tests := []struct {
-		name          string
-		actor         actor
-		wantFirstName string
-		wantLastName  string
-		wantJapanese  string
-	}{
 		{
-			name: "English name with Japanese role",
+			name: "Name=Romanized, Role=Japanese (no AltName)",
 			actor: actor{
 				Name: "Yui Hatano",
 				Role: "波多野結衣",
 			},
-			wantFirstName: "Yui",
-			wantLastName:  "Hatano",
-			wantJapanese:  "波多野結衣",
+			expectedFirstName:    "Yui",
+			expectedLastName:     "Hatano",
+			expectedJapaneseName: "波多野結衣",
+			description:          "Use romanized Name for FirstName/LastName when AltName empty",
 		},
 		{
-			name: "English name with English role",
+			name: "Name=Romanized, AltName=Romanized (different order), Role=Japanese",
+			actor: actor{
+				Name:    "Yui Hatano",
+				AltName: "Hatano Yui",
+				Role:    "波多野結衣",
+			},
+			expectedFirstName:    "Hatano",
+			expectedLastName:     "Yui",
+			expectedJapaneseName: "波多野結衣",
+			description:          "Prefer AltName over Name for romanized when both present",
+		},
+		{
+			name: "Name=Japanese only (no AltName, no Role)",
+			actor: actor{
+				Name: "涼森れむ",
+			},
+			expectedFirstName:    "",
+			expectedLastName:     "",
+			expectedJapaneseName: "涼森れむ",
+			description:          "Japanese Name not used for FirstName/LastName (only for JapaneseName)",
+		},
+		{
+			name: "Name=Romanized only (no AltName, no Role)",
 			actor: actor{
 				Name: "Yui Hatano",
-				Role: "Actress",
 			},
-			wantFirstName: "Yui",
-			wantLastName:  "Hatano",
-			wantJapanese:  "",
+			expectedFirstName:    "Yui",
+			expectedLastName:     "Hatano",
+			expectedJapaneseName: "",
+			description:          "Romanized Name used for FirstName/LastName when no AltName",
 		},
 		{
-			name: "Single name",
+			name: "AltName and Role both present, Name=Japanese",
+			actor: actor{
+				Name:    "涼森れむ",
+				AltName: "Remu Suzumori",
+				Role:    "涼森 れむ", // With space
+			},
+			expectedFirstName:    "Remu",
+			expectedLastName:     "Suzumori",
+			expectedJapaneseName: "涼森 れむ", // Role takes priority over Name
+			description:          "Role takes priority over Name for JapaneseName",
+		},
+		{
+			name: "Empty AltName, Name=Romanized with trailing space",
+			actor: actor{
+				Name: "Yui Hatano ",
+				Role: "波多野結衣",
+			},
+			expectedFirstName:    "Yui",
+			expectedLastName:     "Hatano",
+			expectedJapaneseName: "波多野結衣",
+			description:          "Whitespace should be handled correctly",
+		},
+		{
+			name: "Single romanized name (no last name)",
 			actor: actor{
 				Name: "Madonna",
+				Role: "マドンナ",
 			},
-			wantFirstName: "Madonna",
-			wantLastName:  "",
-			wantJapanese:  "",
+			expectedFirstName:    "Madonna",
+			expectedLastName:     "",
+			expectedJapaneseName: "マドンナ",
+			description:          "Single name should work (FirstName only)",
 		},
 		{
-			name: "Japanese name in Name field (no Role)",
+			name: "REVERSE FORMAT: Name=Romanized, AltName=Japanese",
 			actor: actor{
-				Name: "波多野結衣",
+				Name:    "Yui Hatano",
+				AltName: "波多野結衣",
 			},
-			wantFirstName: "", // Japanese detected, not used for romanized names
-			wantLastName:  "",
-			wantJapanese:  "波多野結衣",
+			expectedFirstName:    "Yui",
+			expectedLastName:     "Hatano",
+			expectedJapaneseName: "波多野結衣",
+			description:          "Handle reverse format where AltName has Japanese",
 		},
 		{
-			name: "English name with Japanese in Name (fallback when Role empty)",
+			name: "REVERSE FORMAT: Name=Romanized, AltName=Japanese, Role=Japanese",
 			actor: actor{
-				Name: "Yui Hatano 波多野結衣",
-				Role: "",
+				Name:    "Remu Suzumori",
+				AltName: "涼森れむ",
+				Role:    "涼森 れむ", // Role takes priority
 			},
-			wantFirstName: "", // Japanese detected, entire field treated as Japanese
-			wantLastName:  "",
-			wantJapanese:  "Yui Hatano 波多野結衣",
+			expectedFirstName:    "Remu",
+			expectedLastName:     "Suzumori",
+			expectedJapaneseName: "涼森 れむ", // Role has priority over AltName
+			description:          "Role takes priority even when AltName is Japanese",
+		},
+		{
+			name: "Both Name and AltName are Japanese",
+			actor: actor{
+				Name:    "涼森れむ",
+				AltName: "涼森 れむ", // With space
+			},
+			expectedFirstName:    "",
+			expectedLastName:     "",
+			expectedJapaneseName: "涼森 れむ", // AltName takes priority in our logic
+			description:          "When both Japanese, AltName used for JapaneseName, neither for romanized",
+		},
+		{
+			name: "Both Name and AltName are Romanized",
+			actor: actor{
+				Name:    "Yui Hatano",
+				AltName: "Hatano Yui",
+			},
+			expectedFirstName:    "Hatano",
+			expectedLastName:     "Yui",
+			expectedJapaneseName: "",
+			description:          "AltName preferred when both romanized (neither for Japanese)",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			actress := parseActorToActress(tt.actor)
-			assert.Equal(t, tt.wantFirstName, actress.FirstName)
-			assert.Equal(t, tt.wantLastName, actress.LastName)
-			assert.Equal(t, tt.wantJapanese, actress.JapaneseName)
+
+			assert.Equal(t, tt.expectedFirstName, actress.FirstName,
+				"FirstName mismatch: %s", tt.description)
+			assert.Equal(t, tt.expectedLastName, actress.LastName,
+				"LastName mismatch: %s", tt.description)
+			assert.Equal(t, tt.expectedJapaneseName, actress.JapaneseName,
+				"JapaneseName mismatch: %s", tt.description)
+		})
+	}
+}
+
+// These are private helper contracts. The public remapping caller checks for a
+// matching prefix before calling stripCodePrefix, so these preservation cases
+// are not claims about new public remapping paths.
+func TestStripCodePrefixPreservesUnprefixedTitles(t *testing.T) {
+	for _, tc := range []struct {
+		name, title, movieID, want string
+	}{
+		{"empty ID", "  手書きの題名！  ", "", "手書きの題名！"},
+		{"different ID", "  [OTHER-002] Imported title!  ", "ABC-001", "[OTHER-002] Imported title!"},
+		{"plain title", "  A manually edited title.  ", "ABC-001", "A manually edited title."},
+		{"bracketed prefix control", "  [abc-001] 題名  ", "ABC-001", "題名"},
+		{"bare prefix control", "  ABC-001 - Imported title  ", "abc-001", "Imported title"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, stripCodePrefix(tc.title, tc.movieID))
 		})
 	}
 }

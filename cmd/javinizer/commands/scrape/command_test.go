@@ -7,21 +7,26 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/scrape"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/profile"
 	"github.com/javinizer/javinizer-go/internal/scraper"
+	_ "github.com/javinizer/javinizer-go/internal/scraper/dmm"
+	"github.com/javinizer/javinizer-go/internal/scraper/e2emock"
+	_ "github.com/javinizer/javinizer-go/internal/scraper/r18dev"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
+	"github.com/javinizer/javinizer-go/internal/testutil"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	// Register scraper defaults for Finalize
-	_ "github.com/javinizer/javinizer-go/internal/scraper/dmm"
-	_ "github.com/javinizer/javinizer-go/internal/scraper/r18dev"
 )
 
 func init() {
@@ -31,247 +36,238 @@ func init() {
 
 // Tests
 
-func TestScrapeCommand_Structure(t *testing.T) {
-	cmd := scrape.NewCommand()
+func boolPtrScrape(v bool) *bool    { return &v }
+func strPtrScrape(v string) *string { return &v }
 
-	assert.Equal(t, "scrape [id|file]...", cmd.Use)
-	assert.Contains(t, cmd.Short, "Scrape metadata")
-	assert.NotNil(t, cmd.RunE, "RunE should be set")
+func setupScrapeProfileConfig(t *testing.T, serverURL string) (string, *config.Config, *database.DB) {
+	t.Helper()
+	t.Setenv("JAVINIZER_E2E_SCRAPERS", "false")
+	t.Setenv("JAVINIZER_DB", "")
+	t.Setenv("JAVINIZER_TEMP_DIR", "")
+	t.Setenv("JAVINIZER_R18DEV_DUMP_PATH", "")
+	t.Setenv("JAVINIZER_HOME", t.TempDir())
 
-	// Verify command has Args validation set (can't compare functions directly)
-	assert.NotNil(t, cmd.Args, "Args validation should be set")
-}
-
-func TestScrapeCommand_Flags(t *testing.T) {
-	cmd := scrape.NewCommand()
-
-	tests := []struct {
-		name         string
-		flag         string
-		shorthand    string
-		expectedType string
-		hasDefault   bool
-	}{
-		{"force", "force", "f", "bool", true},
-		{"scrapers", "scrapers", "s", "stringSlice", false},
-		{"scrape-actress", "scrape-actress", "", "bool", false},
-		{"no-scrape-actress", "no-scrape-actress", "", "bool", false},
-		{"browser", "browser", "", "bool", false},
-		{"no-browser", "no-browser", "", "bool", false},
-		{"browser-timeout", "browser-timeout", "", "int", false},
-		{"actress-db", "actress-db", "", "bool", false},
-		{"no-actress-db", "no-actress-db", "", "bool", false},
-		{"genre-replacement", "genre-replacement", "", "bool", false},
-		{"no-genre-replacement", "no-genre-replacement", "", "bool", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			flag := cmd.Flags().Lookup(tt.flag)
-			assert.NotNil(t, flag, "Flag %s should exist", tt.flag)
-
-			if tt.shorthand != "" {
-				assert.Equal(t, tt.shorthand, flag.Shorthand, "Flag %s shorthand mismatch", tt.flag)
-			}
-		})
-	}
-}
-
-func TestScrapeCommand_FlagDefaults(t *testing.T) {
-	cmd := scrape.NewCommand()
-
-	// Test default values
-	forceFlag := cmd.Flags().Lookup("force")
-	assert.Equal(t, "false", forceFlag.DefValue, "force should default to false")
-
-	browserTimeoutFlag := cmd.Flags().Lookup("browser-timeout")
-	assert.Equal(t, "0", browserTimeoutFlag.DefValue, "browser-timeout should default to 0")
-}
-
-func TestScrapeCommand_HelpText(t *testing.T) {
-	cmd := scrape.NewCommand()
-
-	// Capture help output
-	buf := new(bytes.Buffer)
-	cmd.SetOut(buf)
-	cmd.SetErr(buf)
-	cmd.SetArgs([]string{"--help"})
-
-	_ = cmd.Execute()
-
-	output := buf.String()
-
-	// Verify help text contains key information
-	assert.Contains(t, output, "scrape", "Help should mention command name")
-	assert.Contains(t, output, "Flags:", "Help should show flags section")
-	assert.Contains(t, output, "--force", "Help should document --force flag")
-	assert.Contains(t, output, "--scrapers", "Help should document --scrapers flag")
-}
-
-func TestScrapeCommand_FlagParsing(t *testing.T) {
-	tests := []struct {
-		name        string
-		args        []string
-		checkFlag   string
-		expectedVal string
-	}{
-		{
-			name:        "force flag short form",
-			args:        []string{"-f", "TEST-001"},
-			checkFlag:   "force",
-			expectedVal: "true",
-		},
-		{
-			name:        "force flag long form",
-			args:        []string{"--force", "TEST-001"},
-			checkFlag:   "force",
-			expectedVal: "true",
-		},
-		{
-			name:        "scrapers flag",
-			args:        []string{"--scrapers", "dmm,r18dev", "TEST-001"},
-			checkFlag:   "scrapers",
-			expectedVal: "[dmm,r18dev]",
-		},
-		{
-			name:        "scrapers flag short form",
-			args:        []string{"-s", "dmm", "TEST-001"},
-			checkFlag:   "scrapers",
-			expectedVal: "[dmm]",
-		},
-		{
-			name:        "browser timeout",
-			args:        []string{"--browser-timeout", "30", "TEST-001"},
-			checkFlag:   "browser-timeout",
-			expectedVal: "30",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cmd := scrape.NewCommand()
-			cmd.SetArgs(tt.args)
-
-			// Don't actually execute, just parse flags
-			err := cmd.ParseFlags(tt.args)
-			assert.NoError(t, err, "Flag parsing should succeed")
-
-			flag := cmd.Flags().Lookup(tt.checkFlag)
-			assert.NotNil(t, flag, "Flag %s should exist", tt.checkFlag)
-			assert.Equal(t, tt.expectedVal, flag.Value.String(), "Flag value mismatch")
-		})
-	}
-}
-
-func TestScrapeCommand_MutuallyExclusiveFlags(t *testing.T) {
-	// Test that mutually exclusive flags can both be defined
-	// (the actual mutual exclusion is enforced in the command logic, not by cobra)
-	cmd := scrape.NewCommand()
-
-	tests := []struct {
-		name  string
-		flag1 string
-		flag2 string
-	}{
-		{"scrape-actress flags", "scrape-actress", "no-scrape-actress"},
-		{"browser flags", "browser", "no-browser"},
-		{"actress-db flags", "actress-db", "no-actress-db"},
-		{"genre-replacement flags", "genre-replacement", "no-genre-replacement"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			flag1 := cmd.Flags().Lookup(tt.flag1)
-			flag2 := cmd.Flags().Lookup(tt.flag2)
-
-			assert.NotNil(t, flag1, "Flag %s should exist", tt.flag1)
-			assert.NotNil(t, flag2, "Flag %s should exist", tt.flag2)
-		})
-	}
-}
-
-func TestScrapeCommand_RequiresArgument(t *testing.T) {
-	cmd := scrape.NewCommand()
-
-	// Command should have Args validation set
-	assert.NotNil(t, cmd.Args, "Args validation should be set")
-
-	cmd.SetArgs([]string{})
-	err := cmd.Execute()
-	assert.Error(t, err, "Command should fail without ID argument")
-	assert.Contains(t, err.Error(), "requires at least 1 arg(s), only received 0")
-}
-
-func TestScrapeCommand_Integration_CachedMovie(t *testing.T) {
-	t.Skip("Skipping integration test - requires full command context with root command")
-
-	// Note: This test is skipped because the scrape command needs to be run
-	// within the context of the root command to have access to the --config flag.
-	// The business logic for caching is tested in internal/commandutil/scraping_test.go
-	// and this command-level test would require significant test infrastructure.
-}
-
-func TestScrapeCommand_Integration_ForceRefresh(t *testing.T) {
-	t.Skip("Skipping integration test - requires full command context with root command")
-
-	// Note: This test is skipped because the scrape command needs to be run
-	// within the context of the root command to have access to the --config flag.
-	// The business logic for force refresh is tested in internal/commandutil/scraping_test.go
-}
-
-func TestScrapeCommand_CanBeInstantiated(t *testing.T) {
-	cmd := scrape.NewCommand()
-
-	assert.NotNil(t, cmd)
-	assert.Equal(t, "scrape [id|file]...", cmd.Use)
-	assert.NotNil(t, cmd.RunE, "RunE should be set")
-}
-
-func TestRun_CacheHit_HashMismatch(t *testing.T) {
-	if testing.Short() {
-		t.Skip("integration test")
-	}
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// OpenAI expects content to be a JSON array string
-		response := map[string]interface{}{
-			"choices": []map[string]interface{}{
-				{
-					"message": map[string]interface{}{
-						"content": json.RawMessage(`["New Translation Title"]`),
-					},
-				},
-			},
+	root := t.TempDir()
+	configPath, cfg := testutil.CreateTestConfig(t, func(c *config.Config) {
+		c.Database.DSN = filepath.Join(root, "scrape.db")
+		c.Database.LogLevel = "silent"
+		c.System.TempDir = filepath.Join(root, "temp")
+		c.Metadata.R18DevDump.Enabled = false
+		c.Metadata.Translation.Enabled = false
+		c.Metadata.GenreReplacement.Enabled = false
+		reg := scraperutil.NewScraperRegistry()
+		scraper.RegisterAll(reg)
+		for name := range reg.GetAllDefaults() {
+			s := c.Scrapers.Override(name)
+			s.Enabled = name == "libredmm"
+			s.SetEnabledPresence(true)
 		}
+		c.Scrapers.Priority = []string{"libredmm"}
+		c.Scrapers.Override("libredmm").BaseURL = serverURL
+	})
+
+	db, err := commandutil.OpenProfileDB(context.Background(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	return configPath, cfg, db
+}
+
+func TestScrapeCommand_ProfileTextAndJSONMode(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/v1/movies/") {
+			http.NotFound(w, r)
+			return
+		}
+		id := strings.TrimPrefix(r.URL.Path, "/api/v1/movies/")
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(response)
+		_, _ = w.Write([]byte(`{"movie":{"code":"` + id + `","base_code":"` + id + `","title":"Original Title","genres":[{"id":1,"name":"RawGenre"}]}}`))
 	}))
 	defer server.Close()
 
-	// Create temp config file with NEW translation settings (gpt-4)
+	configPath, _, db := setupScrapeProfileConfig(t, server.URL)
+	require.NoError(t, database.NewGenreReplacementRepository(db).Create(context.Background(), &models.GenreReplacement{
+		Original:    "RawGenre",
+		Replacement: "MappedGenre",
+	}))
+	m, err := profile.EncodeModel(&profile.Profile{
+		ID:               "scrape-prof-1",
+		Slug:             "mapped-scrape",
+		Name:             "Mapped Scrape",
+		SelectedScrapers: []string{"libredmm"},
+		Overrides: profile.ProfileOverrides{
+			Metadata: &profile.MetadataOverride{
+				GenreReplacement: &profile.GenreReplacementOverride{
+					Enabled: boolPtrScrape(true),
+				},
+				NFO: &profile.NFOOverride{
+					DisplayTitle: strPtrScrape("[PROF] <TITLE>"),
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, database.NewProfileRepository(db).Create(context.Background(), m))
+
+	cmd := scrape.NewCommand()
+	require.NoError(t, cmd.Flags().Set("profile", "mapped-scrape"))
+	movie, _, err := scrape.Run(context.Background(), cmd, []string{"GOOD-901"}, configPath, nil)
+	require.NoError(t, err)
+	require.NotNil(t, movie)
+	require.Len(t, movie.Genres, 1)
+	assert.Equal(t, "MappedGenre", movie.Genres[0].Name)
+	assert.Equal(t, "[PROF] Original Title", movie.DisplayTitle)
+
+	cmdOverride := scrape.NewCommand()
+	require.NoError(t, cmdOverride.Flags().Set("profile", "mapped-scrape"))
+	require.NoError(t, cmdOverride.Flags().Set("no-genre-replacement", "true"))
+	require.NoError(t, cmdOverride.Flags().Set("force", "true"))
+	movieNoMap, _, err := scrape.Run(context.Background(), cmdOverride, []string{"GOOD-901"}, configPath, nil)
+	require.NoError(t, err)
+	require.Len(t, movieNoMap.Genres, 1)
+	assert.Equal(t, "RawGenre", movieNoMap.Genres[0].Name)
+
+	cfgBase, err := config.Load(configPath)
+	require.NoError(t, err)
+	injectedDeps, err := commandutil.NewDependenciesWithOptions(cfgBase, &commandutil.DependenciesOptions{
+		DB: db,
+	})
+	require.NoError(t, err)
+	cmdBatch := scrape.NewCommand()
+	require.NoError(t, cmdBatch.Flags().Set("profile", "mapped-scrape"))
+	require.NoError(t, cmdBatch.Flags().Set("force", "true"))
+	batchRes, err := scrape.RunBatch(context.Background(), cmdBatch, []string{"GOOD-903"}, configPath, injectedDeps)
+	require.NoError(t, err)
+	require.Len(t, batchRes, 1)
+	require.NoError(t, batchRes[0].Err)
+	require.NotNil(t, batchRes[0].Movie)
+	assert.Equal(t, "[PROF] Original Title", batchRes[0].Movie.DisplayTitle)
+
+	cmdInjectedMissing := scrape.NewCommand()
+	require.NoError(t, cmdInjectedMissing.Flags().Set("profile", "does-not-exist"))
+	_, _, err = scrape.Run(context.Background(), cmdInjectedMissing, []string{"GOOD-903"}, configPath, injectedDeps)
+	require.ErrorIs(t, err, commandutil.ErrProfileNotFound)
+
+	cmdInjectedBadCfg := scrape.NewCommand()
+	require.NoError(t, cmdInjectedBadCfg.Flags().Set("profile", "mapped-scrape"))
+	_, _, err = scrape.Run(context.Background(), cmdInjectedBadCfg, []string{"GOOD-903"}, testutil.UnreachableConfigPath(t), injectedDeps)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to load config")
+	_ = injectedDeps.ScraperRegistry.Close()
+
+	t.Run("JAVINIZER_CONFIG env fallback", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", configPath)
+		rootEnv := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+		rootEnv.PersistentFlags().String("config", "configs/config.yaml", "config file")
+		rootEnv.AddCommand(scrape.NewCommand())
+		var envOut bytes.Buffer
+		rootEnv.SetOut(&envOut)
+		rootEnv.SetErr(&bytes.Buffer{})
+		rootEnv.SetArgs([]string{"scrape", "GOOD-904"})
+		require.NoError(t, rootEnv.ExecuteContext(context.Background()))
+		assert.Contains(t, envOut.String(), "GOOD-904")
+		assert.Contains(t, envOut.String(), "Original Title")
+	})
+
+	root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+	root.PersistentFlags().String("config", configPath, "config file")
+	root.AddCommand(scrape.NewCommand())
+	var jsonOut bytes.Buffer
+	root.SetOut(&jsonOut)
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs([]string{"scrape", "GOOD-902", "--output", "json", "--scrapers", "libredmm", "--profile", "mapped-scrape"})
+	require.NoError(t, root.ExecuteContext(context.Background()))
+	var sr models.ScraperResult
+	require.NoError(t, json.Unmarshal(bytes.TrimSpace(jsonOut.Bytes()), &sr))
+	assert.Equal(t, "GOOD-902", sr.ID)
+	assert.Equal(t, "Original Title", sr.Title)
+
+	rootMissing := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+	rootMissing.PersistentFlags().String("config", configPath, "config file")
+	rootMissing.AddCommand(scrape.NewCommand())
+	var errOut bytes.Buffer
+	rootMissing.SetOut(&errOut)
+	rootMissing.SetErr(&bytes.Buffer{})
+	rootMissing.SetArgs([]string{"scrape", "GOOD-902", "--output", "json", "--scrapers", "libredmm", "--profile", "does-not-exist"})
+	err = rootMissing.ExecuteContext(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, errOut.String(), "profile not found")
+
+	cmdMissing := scrape.NewCommand()
+	require.NoError(t, cmdMissing.Flags().Set("profile", "does-not-exist"))
+	_, _, err = scrape.Run(context.Background(), cmdMissing, []string{"GOOD-902"}, configPath, nil)
+	require.ErrorIs(t, err, commandutil.ErrProfileNotFound)
+}
+
+// MockScraper is a mock scraper for testing
+type MockScraper struct {
+	name string
+	fail bool
+}
+
+func NewMockScraper(name string) *MockScraper {
+	return &MockScraper{name: name, fail: false}
+}
+
+func (m *MockScraper) Name() string {
+	return m.name
+}
+
+func (m *MockScraper) Search(_ context.Context, id string) (*models.ScraperResult, error) {
+	if m.fail {
+		return nil, assert.AnError
+	}
+
+	releaseDate := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	return &models.ScraperResult{
+		ID:          id,
+		ContentID:   id,
+		Title:       "Test Movie " + id,
+		ReleaseDate: &releaseDate,
+		Runtime:     120,
+		Director:    "Test Director",
+		Maker:       "Test Maker",
+		Label:       "Test Label",
+		Series:      "Test Series",
+		Description: "Test description for " + id,
+		CoverURL:    "http://test.com/cover.jpg",
+		Source:      m.name,
+		SourceURL:   "http://test.com/" + id,
+	}, nil
+}
+
+func (m *MockScraper) GetURL(_ context.Context, id string) (string, error) {
+	return "http://test.com/" + id, nil
+}
+
+func (m *MockScraper) IsEnabled() bool {
+	return true
+}
+
+func (m *MockScraper) Close() error {
+	return nil
+}
+
+func (m *MockScraper) Config() *models.ScraperSettings {
+	return &models.ScraperSettings{Enabled: true}
+}
+
+// setupTestDB creates a temporary database and config for testing
+func setupTestDB(t *testing.T) (string, *database.DB) {
+	t.Helper()
+
+	// Create temp config file with in-memory database
 	configContent := `
 config_version: 3
 database:
   dsn: ":memory:"
 scrapers:
-  priority: ["mock"]
+  priority: ["mock1", "mock2"]
 metadata:
-  translation:
-    enabled: true
-    provider: openai
-    source_language: ja
-    target_language: en
-    fields:
-      title: true
-    openai:
-      model: gpt-4
-      api_key: test-key
-      base_url: ` + server.URL + `
   priority:
-    id: ["mock"]
-    content_id: ["mock"]
-    title: ["mock"]
-    description: ["mock"]
+    id: ["mock1", "mock2"]
+    content_id: ["mock1", "mock2"]
+    title: ["mock1", "mock2"]
+    description: ["mock1", "mock2"]
 matching:
   extensions: [".mp4"]
   regex_enabled: false
@@ -281,125 +277,49 @@ matching:
 
 	cfg, err := config.Load(tmpFile)
 	require.NoError(t, err)
+
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
 	require.NoError(t, err)
-	defer db.Close()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-
-	// Create cached movie with OLD translation (different hash - gpt-3.5-turbo)
-	oldConfig := config.TranslationConfig{
-		Provider:       "openai",
-		TargetLanguage: "en",
-		OpenAI:         config.OpenAITranslationConfig{Model: "gpt-3.5-turbo"},
-	}
-	oldHash := oldConfig.SettingsHash()
-
-	cachedMovie := &models.Movie{
-		ContentID: "test001",
-		ID:        "TEST-001",
-		Title:     "Cached Title",
-		Translations: []models.MovieTranslation{
-			{
-				Language:     "en",
-				Title:        "Old Translation",
-				SettingsHash: oldHash,
-				SourceName:   "translation-service",
-			},
-		},
-	}
-	movieRepo := database.NewMovieRepository(db)
-	require.NoError(t, movieRepo.Create(context.TODO(), cachedMovie))
-
-	cmd := scrape.NewCommand()
-	registry := scraperutil.NewScraperRegistry()
-	deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{
-		DB:              db,
-		ScraperRegistry: registry,
-	})
+	err = db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
-	defer func() { _ = deps.Close() }()
 
-	// Run scrape - should hit cache, detect hash mismatch, re-translate
-	movie, results, err := scrape.Run(context.Background(), cmd, []string{"TEST-001"}, tmpFile, deps)
-
-	require.NoError(t, err)
-	assert.NotNil(t, movie)
-	assert.Len(t, results, 1, "Cache hit returns one synthesized scraper result")
-	assert.NotEmpty(t, results[0].Source)
-
-	// Verify: should have updated the translation (replaced old with new)
-	assert.Len(t, movie.Translations, 1, "should replace old translation with new one")
-
-	// Verify translation has NEW hash
-	newHash := cfg.Metadata.Translation.SettingsHash()
-	assert.Equal(t, newHash, movie.Translations[0].SettingsHash, "should have new hash")
-	assert.Equal(t, "en", movie.Translations[0].Language)
-	assert.Equal(t, "New Translation Title", movie.Translations[0].Title)
+	return tmpFile, db
 }
 
-func TestRun_CacheHit_HashMatch(t *testing.T) {
+// createTestMovie creates a test movie for database operations
+func createTestMovie(id, title string) *models.Movie {
+	releaseDate := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	return &models.Movie{
+		ID:          id,
+		Title:       title,
+		ReleaseDate: &releaseDate,
+		Runtime:     120,
+	}
+}
+
+// TestRun_CacheHit tests that Run() returns cached movie without scraping
+func TestRun_CacheHit(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
 
-	// Create temp config file
-	configContent := `
-config_version: 3
-database:
-  dsn: ":memory:"
-scrapers:
-  priority: ["mock"]
-metadata:
-  translation:
-    enabled: true
-    provider: openai
-    source_language: ja
-    target_language: en
-    fields:
-      title: true
-    openai:
-      model: gpt-4
-      api_key: test-key
-  priority:
-    id: ["mock"]
-    content_id: ["mock"]
-    title: ["mock"]
-    description: ["mock"]
-matching:
-  extensions: [".mp4"]
-  regex_enabled: false
-`
-	tmpFile := t.TempDir() + "/config.yaml"
-	require.NoError(t, os.WriteFile(tmpFile, []byte(configContent), 0644))
+	configPath, db := setupTestDB(t)
+	defer func() { _ = db.Close() }()
 
-	cfg, err := config.Load(tmpFile)
-	require.NoError(t, err)
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	defer db.Close()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-
-	// Create cached movie with MATCHING hash
-	matchingHash := cfg.Metadata.Translation.SettingsHash()
-
-	cachedMovie := &models.Movie{
-		ContentID: "test002",
-		ID:        "TEST-002",
-		Title:     "Cached Title",
-		Translations: []models.MovieTranslation{
-			{
-				Language:     "en",
-				Title:        "Cached Translation",
-				SettingsHash: matchingHash,
-				SourceName:   "translation-service",
-			},
-		},
-	}
+	// Pre-populate database with test movie
 	movieRepo := database.NewMovieRepository(db)
-	require.NoError(t, movieRepo.Create(context.TODO(), cachedMovie))
+	cachedMovie := createTestMovie("IPX-123", "Cached Movie")
+	_, err := movieRepo.Upsert(context.TODO(), cachedMovie)
+	require.NoError(t, err)
 
 	cmd := scrape.NewCommand()
-	registry := scraperutil.NewScraperRegistry()
+
+	cfg, err := config.Load(configPath)
+	require.NoError(t, err)
+
+	// Create dependencies using Epic 6/8 dependency injection pattern
+	// Use NewDependenciesWithOptions() to inject test database and empty registry
+	registry := scraperutil.NewScraperRegistry() // Empty registry - no scrapers should be called
 	deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{
 		DB:              db,
 		ScraperRegistry: registry,
@@ -407,15 +327,50 @@ matching:
 	require.NoError(t, err)
 	defer func() { _ = deps.Close() }()
 
-	// Run scrape - should hit cache, hash matches, NO re-translation
-	movie, results, err := scrape.Run(context.Background(), cmd, []string{"TEST-002"}, tmpFile, deps)
+	// Run without force refresh - should hit cache
+	movie, results, err := scrape.Run(context.Background(), cmd, []string{"IPX-123"}, configPath, deps)
 
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	assert.NotNil(t, movie)
-	assert.Len(t, results, 1, "Cache hit returns one synthesized scraper result")
-	assert.NotEmpty(t, results[0].Source)
+	assert.Equal(t, "IPX-123", movie.ID)
+	assert.Equal(t, "Cached Movie", movie.Title)
+	assert.Len(t, results, 1, "Cache hit should return one synthesized scraper result for the source-merge modal")
+	assert.NotEmpty(t, results[0].Source, "synthesized result must carry a source label")
+}
 
-	// Verify: should have only 1 translation (no new one added)
-	assert.Len(t, movie.Translations, 1, "should NOT add duplicate translation")
-	assert.Equal(t, matchingHash, movie.Translations[0].SettingsHash)
+func textLifecycleConfig(t *testing.T) (string, *config.Config) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
+	t.Setenv("JAVINIZER_DB", "")
+	t.Setenv("JAVINIZER_DATA_DIR", dir)
+	cfg := config.DefaultConfig(nil, nil)
+	cfg.Database.DSN = filepath.Join(dir, "movies.db")
+	cfg.Scrapers.Priority = []string{e2emock.Name}
+	cfg.Metadata.Priority.Priority = []string{e2emock.Name}
+	cfg.Metadata.R18DevDump.Enabled = false
+	cfg.Metadata.Translation.Enabled = false
+	cfg.System.VersionCheckEnabled = false
+	path := filepath.Join(dir, "config.yaml")
+	require.NoError(t, config.Save(cfg, path))
+	return path, cfg
+}
+
+func TestTextScrapeEmptyIDReturnsValidationErrorAndCloses(t *testing.T) {
+	configPath, cfg := textLifecycleConfig(t)
+	var out bytes.Buffer
+	cmd := scrape.NewCommand()
+	cmd.Flags().String("config", configPath, "config file")
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	// Cobra accepts one empty positional argument; the real workflow must
+	// reject it as an empty MovieID instead of returning a formatted success.
+	cmd.SetArgs([]string{""})
+	err := cmd.ExecuteContext(t.Context())
+	require.EqualError(t, err, "scrape called with empty MovieID")
+	assert.Empty(t, out.String())
+	require.FileExists(t, cfg.Database.DSN, "validation runs after real dependency bootstrap")
+	_, statErr := os.Stat(cfg.Database.DSN + "-wal")
+	assert.True(t, os.IsNotExist(statErr), "owned database must close on validation failure")
 }

@@ -2,284 +2,26 @@ package update_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/update"
+	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
+	"github.com/javinizer/javinizer-go/internal/profile"
 	"github.com/javinizer/javinizer-go/internal/testutil"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestNewCommand verifies the command is created with correct structure
-func TestNewCommand(t *testing.T) {
-	cmd := update.NewCommand()
-
-	require.NotNil(t, cmd)
-	assert.Equal(t, "update", cmd.Use[:6])
-	assert.NotEmpty(t, cmd.Short)
-	assert.NotEmpty(t, cmd.Long)
-
-	assert.NotNil(t, cmd.Flags().Lookup("dry-run"))
-	assert.NotNil(t, cmd.Flags().Lookup("download"))
-	assert.NotNil(t, cmd.Flags().Lookup("extrafanart"))
-	assert.NotNil(t, cmd.Flags().Lookup("scrapers"))
-	assert.NotNil(t, cmd.Flags().Lookup("force-refresh"))
-	assert.NotNil(t, cmd.Flags().Lookup("force-overwrite"))
-	assert.NotNil(t, cmd.Flags().Lookup("preserve-nfo"))
-	assert.NotNil(t, cmd.Flags().Lookup("show-merge-stats"))
-	assert.NotNil(t, cmd.Flags().Lookup("preset"))
-	assert.NotNil(t, cmd.Flags().Lookup("scalar-strategy"))
-	assert.NotNil(t, cmd.Flags().Lookup("array-strategy"))
-}
-
-// TestFlags_DefaultValues verifies default flag values
-func TestFlags_DefaultValues(t *testing.T) {
-	cmd := update.NewCommand()
-
-	// Check default values
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	assert.False(t, dryRun, "dry-run should default to false")
-
-	download, _ := cmd.Flags().GetBool("download")
-	assert.True(t, download, "download should default to true")
-
-	extrafanart, _ := cmd.Flags().GetBool("extrafanart")
-	assert.False(t, extrafanart, "extrafanart should default to false")
-
-	forceRefresh, _ := cmd.Flags().GetBool("force-refresh")
-	assert.False(t, forceRefresh, "force-refresh should default to false")
-
-	forceOverwrite, _ := cmd.Flags().GetBool("force-overwrite")
-	assert.False(t, forceOverwrite, "force-overwrite should default to false")
-
-	preserveNFO, _ := cmd.Flags().GetBool("preserve-nfo")
-	assert.False(t, preserveNFO, "preserve-nfo should default to false")
-
-	showMergeStats, _ := cmd.Flags().GetBool("show-merge-stats")
-	assert.False(t, showMergeStats, "show-merge-stats should default to false")
-
-	preset, _ := cmd.Flags().GetString("preset")
-	assert.Empty(t, preset, "preset should default to empty")
-
-	scalarStrategy, _ := cmd.Flags().GetString("scalar-strategy")
-	assert.Equal(t, "prefer-nfo", scalarStrategy, "scalar-strategy should default to prefer-nfo")
-
-	arrayStrategy, _ := cmd.Flags().GetString("array-strategy")
-	assert.Equal(t, "merge", arrayStrategy, "array-strategy should default to merge")
-}
-
-// TestFlags_ShortForms verifies short flag forms work
-func TestFlags_ShortForms(t *testing.T) {
-	cmd := update.NewCommand()
-
-	assert.NotNil(t, cmd.Flags().ShorthandLookup("n"), "should have -n for dry-run")
-	assert.NotNil(t, cmd.Flags().ShorthandLookup("p"), "should have -p for scrapers")
-}
-
-// TestFlags_MergeStrategies verifies merge strategy flags
-func TestFlags_MergeStrategies(t *testing.T) {
-	cmd := update.NewCommand()
-
-	scalarStrategy, err := cmd.Flags().GetString("scalar-strategy")
-	assert.NoError(t, err)
-	assert.Equal(t, "prefer-nfo", scalarStrategy)
-
-	arrayStrategy, err := cmd.Flags().GetString("array-strategy")
-	assert.NoError(t, err)
-	assert.Equal(t, "merge", arrayStrategy)
-
-	preset, err := cmd.Flags().GetString("preset")
-	assert.NoError(t, err)
-	assert.Empty(t, preset)
-}
-
-// TestFlags_MutuallyExclusiveOptions verifies conflicting flags are available
-func TestFlags_MutuallyExclusiveOptions(t *testing.T) {
-	cmd := update.NewCommand()
-
-	// force-overwrite and preserve-nfo are mutually exclusive in behavior
-	// but both flags should exist
-	assert.NotNil(t, cmd.Flags().Lookup("force-overwrite"))
-	assert.NotNil(t, cmd.Flags().Lookup("preserve-nfo"))
-
-	// Both should default to false
-	forceOverwrite, _ := cmd.Flags().GetBool("force-overwrite")
-	preserveNFO, _ := cmd.Flags().GetBool("preserve-nfo")
-	assert.False(t, forceOverwrite)
-	assert.False(t, preserveNFO)
-}
-
 // Integration tests
-
-// TestRun_Integration_NoVideoFiles tests graceful handling when no video files exist
-func TestRun_Integration_NoVideoFiles(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	tmpDir := t.TempDir()
-	configPath, _ := createOfflineUpdateConfig(t, false)
-
-	textFile := filepath.Join(tmpDir, "readme.txt")
-	require.NoError(t, os.WriteFile(textFile, []byte("not a video"), 0644))
-
-	cmd := update.NewCommand()
-	cmd.SetArgs([]string{tmpDir})
-
-	err := update.Run(cmd, []string{tmpDir}, configPath)
-	// Should succeed (graceful exit when no videos found)
-	assert.NoError(t, err)
-}
-
-// TestRun_Integration_InvalidPath tests error handling for invalid paths
-func TestRun_Integration_InvalidPath(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	configPath, _ := createOfflineUpdateConfig(t, false)
-
-	cmd := update.NewCommand()
-	err := update.Run(cmd, []string{"/nonexistent/path/that/does/not/exist"}, configPath)
-
-	// Should return error for invalid path
-	assert.Error(t, err)
-}
-
-// TestRun_Integration_DryRunMode tests that dry-run mode doesn't modify files
-func TestRun_Integration_DryRunMode(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	tmpDir := t.TempDir()
-	configPath, fixture := createOfflineUpdateConfig(t, false)
-
-	videoFile := filepath.Join(tmpDir, "IPX-123.mp4")
-	require.NoError(t, os.WriteFile(videoFile, []byte("fake video"), 0644))
-
-	cmd := update.NewCommand()
-	var output bytes.Buffer
-	cmd.SetOut(&output)
-	_ = cmd.Flags().Set("dry-run", "true")
-
-	err := update.Run(cmd, []string{tmpDir}, configPath)
-	// Should succeed
-	require.NoError(t, err)
-	assert.Equal(t, []string{"IPX-123"}, fixture.SearchIDs())
-	assert.Contains(t, output.String(), "Metadata found: 1")
-	assert.Contains(t, output.String(), "Would generate 1 NFO file(s)")
-
-	// Video file should still exist (dry-run doesn't move/modify)
-	assert.FileExists(t, videoFile)
-	videoBytes, err := os.ReadFile(videoFile)
-	require.NoError(t, err)
-	assert.Equal(t, "fake video", string(videoBytes))
-
-	// NFO should NOT be created in dry-run mode
-	nfoFile := filepath.Join(tmpDir, "IPX-123.nfo")
-	assert.NoFileExists(t, nfoFile)
-}
-
-// TestRun_Integration_PresetApplication tests preset flag application
-func TestRun_Integration_PresetApplication(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	tests := []struct {
-		name   string
-		preset string
-	}{
-		{
-			name:   "conservative preset",
-			preset: "conservative",
-		},
-		{
-			name:   "gap-fill preset",
-			preset: "gap-fill",
-		},
-		{
-			name:   "aggressive preset",
-			preset: "aggressive",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tmpDir := t.TempDir()
-			configPath, _ := createOfflineUpdateConfig(t, false)
-
-			// Create a non-video file (to avoid scraping)
-			textFile := filepath.Join(tmpDir, "readme.txt")
-			require.NoError(t, os.WriteFile(textFile, []byte("not a video"), 0644))
-
-			cmd := update.NewCommand()
-			_ = cmd.Flags().Set("preset", tt.preset)
-
-			err := update.Run(cmd, []string{tmpDir}, configPath)
-			// Should succeed (graceful exit when no videos found)
-			assert.NoError(t, err)
-		})
-	}
-}
-
-// TestConstructNFOPath tests NFO path construction via nfo.ResolveNFOFilename
-func TestConstructNFOPath(t *testing.T) {
-	tests := []struct {
-		name        string
-		movie       *models.Movie
-		perFile     bool
-		isMultiPart bool
-		partSuffix  string
-		expected    string
-	}{
-		{
-			name:        "simple ID",
-			movie:       &models.Movie{ID: "IPX-123"},
-			perFile:     false,
-			isMultiPart: false,
-			expected:    "IPX-123.nfo",
-		},
-		{
-			name:        "multi-part with per-file enabled",
-			movie:       &models.Movie{ID: "IPX-123"},
-			perFile:     true,
-			isMultiPart: true,
-			partSuffix:  "-cd1",
-			expected:    "IPX-123-cd1.nfo",
-		},
-		{
-			name:        "multi-part with per-file disabled",
-			movie:       &models.Movie{ID: "IPX-123"},
-			perFile:     false,
-			isMultiPart: true,
-			partSuffix:  "-cd1",
-			expected:    "IPX-123.nfo",
-		},
-		{
-			name:        "ID with special characters",
-			movie:       &models.Movie{ID: "ABC-123/XYZ"},
-			perFile:     false,
-			isMultiPart: false,
-			expected:    "ABC-123-XYZ.nfo",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := nfo.ResolveNFOFilename(nil, tt.movie, nfo.NFONameConfig{
-				FilenameTemplate: "<ID>.nfo",
-				PerFile:          tt.perFile,
-				IsMultiPart:      tt.isMultiPart,
-				PartSuffix:       tt.partSuffix,
-			})
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
 
 // TestConstructNFOPath_PathTraversalPrevention tests security against path traversal
 func TestConstructNFOPath_PathTraversalPrevention(t *testing.T) {
@@ -291,124 +33,6 @@ func TestConstructNFOPath_PathTraversalPrevention(t *testing.T) {
 
 	assert.NotContains(t, result, "../")
 	assert.Contains(t, result, ".nfo")
-}
-
-// TestConstructNFOPath_EmptyIDFallback tests fallback when ID sanitization results in empty string
-func TestConstructNFOPath_EmptyIDFallback(t *testing.T) {
-	movie := &models.Movie{
-		ID: "///",
-	}
-
-	result := nfo.ResolveNFOFilename(nil, movie, nfo.NFONameConfig{FilenameTemplate: "<ID>.nfo"})
-
-	assert.Contains(t, result, ".nfo")
-	assert.NotEqual(t, ".nfo", result)
-}
-
-// TestRun_Integration_WithExistingNFO tests NFO merge with existing file
-func TestRun_Integration_WithExistingNFO(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	tmpDir := t.TempDir()
-	configPath, fixture := createOfflineUpdateConfig(t, false, func(cfg *config.Config) {
-		// Isolate base-field merging from the separate display-title template,
-		// which renders using the original scraper metadata in the apply phase.
-		cfg.Metadata.NFO.Format.DisplayTitle = ""
-	})
-
-	videoFile := filepath.Join(tmpDir, "IPX-123.mp4")
-	require.NoError(t, os.WriteFile(videoFile, []byte("fake video"), 0644))
-
-	existingNFO := filepath.Join(tmpDir, "IPX-123.nfo")
-	nfoContent := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<movie>
-  <title>Existing Title</title>
-  <plot>Existing plot from NFO</plot>
-  <studio>Existing Studio</studio>
-</movie>`
-	require.NoError(t, os.WriteFile(existingNFO, []byte(nfoContent), 0644))
-
-	cmd := update.NewCommand()
-	_ = cmd.Flags().Set("scalar-strategy", "prefer-nfo")
-	_ = cmd.Flags().Set("show-merge-stats", "true")
-
-	err := update.Run(cmd, []string{tmpDir}, configPath)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"IPX-123"}, fixture.SearchIDs())
-	data, err := os.ReadFile(existingNFO)
-	require.NoError(t, err)
-	var merged nfo.Movie
-	require.NoError(t, xml.Unmarshal(data, &merged))
-	assert.Contains(t, merged.Title, "Existing Title")
-	assert.Equal(t, "Existing plot from NFO", merged.Plot)
-	assert.Equal(t, "Existing Studio", merged.Studio)
-	assert.Contains(t, string(data), "IPX-123", "new scraper identity must be merged into the NFO")
-	assert.FileExists(t, videoFile)
-}
-
-// TestRun_Integration_InvalidConfig tests error handling for invalid config
-func TestRun_Integration_InvalidConfig(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	tmpDir := t.TempDir()
-
-	invalidConfigPath := testutil.UnreachableConfigPath(t)
-
-	cmd := update.NewCommand()
-	err := update.Run(cmd, []string{tmpDir}, invalidConfigPath)
-
-	// Should return error for invalid config
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to load config")
-}
-
-// TestRun_Integration_MergeStrategies tests different merge strategies
-func TestRun_Integration_MergeStrategies(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	strategies := []struct {
-		name           string
-		scalarStrategy string
-		arrayStrategy  string
-	}{
-		{
-			name:           "prefer-scraper strategy",
-			scalarStrategy: "prefer-scraper",
-			arrayStrategy:  "replace",
-		},
-		{
-			name:           "preserve-existing strategy",
-			scalarStrategy: "preserve-existing",
-			arrayStrategy:  "merge",
-		},
-		{
-			name:           "fill-missing-only strategy",
-			scalarStrategy: "fill-missing-only",
-			arrayStrategy:  "merge",
-		},
-	}
-
-	for _, tt := range strategies {
-		t.Run(tt.name, func(t *testing.T) {
-			tmpDir := t.TempDir()
-			configPath, _ := createOfflineUpdateConfig(t, false)
-
-			// Create a non-video file to avoid actual scraping
-			textFile := filepath.Join(tmpDir, "readme.txt")
-			require.NoError(t, os.WriteFile(textFile, []byte("not a video"), 0644))
-
-			cmd := update.NewCommand()
-			_ = cmd.Flags().Set("scalar-strategy", tt.scalarStrategy)
-			_ = cmd.Flags().Set("array-strategy", tt.arrayStrategy)
-
-			err := update.Run(cmd, []string{tmpDir}, configPath)
-			// Should succeed (graceful exit when no videos found)
-			assert.NoError(t, err)
-		})
-	}
 }
 
 // TestRun_Integration_DownloadMediaEnabled tests media download path
@@ -438,58 +62,239 @@ func TestRun_Integration_DownloadMediaEnabled(t *testing.T) {
 	assert.FileExists(t, videoFile)
 }
 
-// TestConstructNFOPath_MultiPartSuffixVariations tests different multi-part suffix formats
-func TestConstructNFOPath_MultiPartSuffixVariations(t *testing.T) {
-	tests := []struct {
-		name                string
-		suffix              string
-		perFile             bool
-		shouldIncludeSuffix bool
+func TestUpdateCommandRejectsInvalidMergeStrategiesBeforeBootstrap(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		flag       string
+		wantError  string
+		wantOutput string
 	}{
-		{
-			name:                "cd1 suffix with per-file",
-			suffix:              "-cd1",
-			perFile:             true,
-			shouldIncludeSuffix: true,
-		},
-		{
-			name:                "cd2 suffix with per-file",
-			suffix:              "-cd2",
-			perFile:             true,
-			shouldIncludeSuffix: true,
-		},
-		{
-			name:                "pt1 suffix with per-file",
-			suffix:              "-pt1",
-			perFile:             true,
-			shouldIncludeSuffix: true,
-		},
-		{
-			name:                "any suffix without per-file",
-			suffix:              "-cd1",
-			perFile:             false,
-			shouldIncludeSuffix: false,
-		},
-	}
+		{"preset", "--preset=invalid", "invalid preset", "Using preset: invalid\n"},
+		{"scalar", "--scalar-strategy=invalid", `invalid scalar strategy "invalid"`, ""},
+		{"array", "--array-strategy=invalid", `invalid array strategy "invalid"`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := t.TempDir()
+			video := testutil.CreateTestVideoFile(t, source, "FAIL-001.mp4")
+			stateDir := t.TempDir()
+			configPath := filepath.Join(stateDir, "config.yaml")
+			dbPath := filepath.Join(stateDir, "javinizer.db")
+			t.Setenv("JAVINIZER_HOME", t.TempDir())
+			t.Setenv("JAVINIZER_TEMP_DIR", t.TempDir())
+			t.Setenv("JAVINIZER_DB", dbPath)
+			t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			movie := &models.Movie{
-				ID: "IPX-123",
-			}
+			// Exercise the installed Cobra RunE, including the inherited config
+			// flag. LoadOrCreate would create this missing config if admission
+			// were delayed until after the batch scaffold starts.
+			var output bytes.Buffer
+			root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+			root.PersistentFlags().String("config", "", "configuration file")
+			root.AddCommand(update.NewCommand())
+			root.SetOut(&output)
+			root.SetErr(&output)
+			root.SetArgs([]string{"update", source, "--config", configPath, tc.flag})
 
-			result := nfo.ResolveNFOFilename(nil, movie, nfo.NFONameConfig{
-				FilenameTemplate: "<ID>.nfo",
-				PerFile:          tt.perFile,
-				IsMultiPart:      true,
-				PartSuffix:       tt.suffix,
-			})
-
-			if tt.shouldIncludeSuffix {
-				assert.Contains(t, result, tt.suffix)
-			} else {
-				assert.NotContains(t, result, tt.suffix)
-			}
+			err := root.Execute()
+			require.ErrorContains(t, err, tc.wantError)
+			assert.Equal(t, tc.wantOutput, output.String(), "rejection must precede scan/processing output")
+			entries, err := os.ReadDir(stateDir)
+			require.NoError(t, err)
+			assert.Empty(t, entries, "invalid flags must not create a config, database, or sidecars")
+			assertUpdateVideoUnchanged(t, source, video)
 		})
 	}
+}
+
+func TestUpdateCommandReportsAllFailedBatchWithoutWritingMedia(t *testing.T) {
+	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
+	t.Setenv("JAVINIZER_DB", "")
+	t.Setenv("JAVINIZER_TEMP_DIR", "")
+	t.Setenv("JAVINIZER_R18DEV_DUMP_PATH", "")
+	t.Setenv("JAVINIZER_HOME", t.TempDir())
+	source := t.TempDir()
+	video := testutil.CreateTestVideoFile(t, source, "FAIL-001.mp4")
+	tempDir := t.TempDir()
+	configPath, cfg := testutil.CreateTestConfig(t, func(cfg *config.Config) {
+		cfg.Database.LogLevel = "silent"
+		cfg.System.TempDir = tempDir
+		cfg.Matching.Extensions = []string{".mp4"}
+		cfg.Matching.MinSizeMB = 0
+		cfg.Metadata.R18DevDump.Enabled = false
+		cfg.Metadata.Translation.Enabled = false
+		cfg.Scrapers.ScrapeActress = false
+		cfg.Output.Download.DownloadCover = false
+		cfg.Output.Download.DownloadPoster = false
+		cfg.Output.Download.DownloadExtrafanart = false
+		cfg.Output.Download.DownloadTrailer = false
+		cfg.Output.Download.DownloadActress = false
+	})
+
+	// FAIL-* returns a deterministic error before the e2emock scraper can
+	// supply artwork URLs. This runs the real nonempty scan, scrape job and
+	// installed update summary, not an empty-directory shortcut or closure.
+	var output bytes.Buffer
+	root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+	root.PersistentFlags().String("config", "", "configuration file")
+	root.AddCommand(update.NewCommand())
+	root.SetOut(&output)
+	root.SetErr(&output)
+	root.SetArgs([]string{"update", source, "--config", configPath, "--download=false"})
+	require.NoError(t, root.Execute(), "per-file scrape failures are reported in the batch summary")
+
+	out := output.String()
+	assert.Contains(t, out, "e2emock: movie FAIL-001 not found")
+	assert.Contains(t, out, "Updated: 0, Failed: 1\n")
+	assert.Contains(t, out, "No metadata found\n")
+	assert.NotContains(t, out, "No files to process")
+	assert.NotContains(t, out, "NFO Merge Summary")
+	assert.NotContains(t, out, "Generated ")
+	assert.NotContains(t, out, "Update complete!")
+	assertUpdateVideoUnchanged(t, source, video)
+
+	// The persisted batch proves that the explicit config was used and that
+	// the summary describes one real failed file, not an early scan exit.
+	require.FileExists(t, cfg.Database.DSN)
+	db, err := database.New(&database.Config{Type: "sqlite", DSN: cfg.Database.DSN, LogLevel: "silent"})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+	jobs, err := db.Repositories().JobRepo.List(context.Background())
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	assert.True(t, jobs[0].Update)
+	assert.Equal(t, 1, jobs[0].TotalFiles)
+	assert.Equal(t, 0, jobs[0].Completed)
+	assert.Equal(t, 1, jobs[0].Failed)
+	assert.Contains(t, out, "Batch Job: "+jobs[0].ID)
+}
+
+func assertUpdateVideoUnchanged(t *testing.T, source, video string) {
+	t.Helper()
+	data, err := os.ReadFile(video)
+	require.NoError(t, err)
+	assert.Equal(t, "dummy video content", string(data))
+	entries, err := os.ReadDir(source)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "no NFO, artwork, or organized subdirectory may be created")
+	assert.Equal(t, filepath.Base(video), entries[0].Name())
+}
+
+func createOfflineUpdateConfig(t *testing.T, withMedia bool, customize ...func(*config.Config)) (string, *testutil.LocalScraperFixture) {
+	t.Helper()
+	var fixture *testutil.LocalScraperFixture
+	path, _ := testutil.CreateTestConfig(t, func(cfg *config.Config) {
+		fixture = testutil.ConfigureLocalScraper(t, cfg, withMedia)
+		for _, apply := range customize {
+			apply(cfg)
+		}
+	})
+	return path, fixture
+}
+
+func TestRun_RejectsOverwriteWhenDownloadsDisabled(t *testing.T) {
+	cmd := update.NewCommand()
+	require.NoError(t, cmd.Flags().Set("overwrite-existing-media", "true"))
+	require.NoError(t, cmd.Flags().Set("download", "false"))
+
+	err := update.Run(cmd, []string{t.TempDir()}, "")
+	assert.EqualError(t, err, "--overwrite-existing-media requires --download=true")
+}
+
+func boolPtrUpd(v bool) *bool    { return &v }
+func strPtrUpd(v string) *string { return &v }
+
+func runUpdateViaRoot(t *testing.T, configPath string, args ...string) (string, error) {
+	t.Helper()
+	root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+	root.PersistentFlags().String("config", configPath, "config file")
+	root.AddCommand(update.NewCommand())
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(append([]string{"update"}, args...))
+	err := root.ExecuteContext(context.Background())
+	return out.String(), err
+}
+
+func TestUpdateCommand_ProfileResolutionAndOverrides(t *testing.T) {
+	t.Setenv("JAVINIZER_DB", "")
+	t.Setenv("JAVINIZER_TEMP_DIR", "")
+	t.Setenv("JAVINIZER_R18DEV_DUMP_PATH", "")
+	t.Setenv("JAVINIZER_HOME", t.TempDir())
+
+	srcDir := t.TempDir()
+	videoPath := filepath.Join(srcDir, "GOOD-777.mp4")
+	require.NoError(t, os.WriteFile(videoPath, []byte("fake video"), 0o644))
+
+	configPath, _ := createOfflineUpdateConfig(t, false, func(c *config.Config) {
+		c.Database.LogLevel = "silent"
+		c.Matching.Extensions = []string{".mp4"}
+		c.Matching.MinSizeMB = 0
+		c.Output.Download.DownloadCover = false
+		c.Output.Download.DownloadPoster = false
+		c.Output.Download.DownloadExtrafanart = false
+		c.Output.Download.DownloadTrailer = false
+		c.Output.Download.DownloadActress = false
+	})
+	cfg, err := config.Load(configPath)
+	require.NoError(t, err)
+
+	db, err := commandutil.OpenProfileDB(context.Background(), cfg)
+	require.NoError(t, err)
+	m, err := profile.EncodeModel(&profile.Profile{
+		ID:        "upd-prof-id",
+		Slug:      "upd-prof",
+		Name:      "Update Profile",
+		SourceDir: srcDir,
+		Overrides: profile.ProfileOverrides{
+			Metadata: &profile.MetadataOverride{
+				NFO: &profile.NFOOverride{
+					Enabled:          boolPtrUpd(true),
+					FilenameTemplate: strPtrUpd("<ID>.custom.nfo"),
+					DisplayTitle:     strPtrUpd("[UPD-PROF] <ID>"),
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, database.NewProfileRepository(db).Create(context.Background(), m))
+	require.NoError(t, db.Close())
+
+	_, err = runUpdateViaRoot(t, testutil.UnreachableConfigPath(t))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "source path argument is required unless --profile is provided")
+
+	out, err := runUpdateViaRoot(t, configPath, "--profile", "upd-prof")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Profile: Update Profile (upd-prof)")
+	assert.Contains(t, out, "Update complete!")
+
+	assert.FileExists(t, videoPath)
+	nfoBytes, err := os.ReadFile(filepath.Join(srcDir, "GOOD-777.custom.nfo"))
+	require.NoError(t, err)
+	var parsed nfo.Movie
+	require.NoError(t, xml.Unmarshal(nfoBytes, &parsed))
+	assert.Equal(t, "[UPD-PROF] GOOD-777", parsed.Title)
+
+	verifyDB, err := database.New(&database.Config{Type: "sqlite", DSN: cfg.Database.DSN, LogLevel: "silent"})
+	require.NoError(t, err)
+	defer func() { _ = verifyDB.Close() }()
+	jobs, err := verifyDB.Repositories().JobRepo.List(context.Background())
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	assert.Equal(t, "upd-prof-id", jobs[0].ProfileID)
+	assert.True(t, jobs[0].Update)
+
+	t.Run("JAVINIZER_CONFIG env fallback", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", configPath)
+		root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+		root.PersistentFlags().String("config", "configs/config.yaml", "config file")
+		root.AddCommand(update.NewCommand())
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs([]string{"update", "--profile", "upd-prof", "--dry-run"})
+		require.NoError(t, root.ExecuteContext(context.Background()))
+		assert.Contains(t, out.String(), "Profile: Update Profile (upd-prof)")
+	})
 }

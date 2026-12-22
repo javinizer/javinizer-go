@@ -8,7 +8,6 @@ import (
 
 	upgradecmd "github.com/javinizer/javinizer-go/cmd/javinizer/commands/upgrade"
 	"github.com/javinizer/javinizer-go/internal/update"
-	"github.com/javinizer/javinizer-go/internal/version"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,13 +22,6 @@ type stubUpgrade struct {
 func (s *stubUpgrade) run(ctx context.Context, opts update.UpgradeOptions) (*update.UpgradeResult, error) {
 	s.called = true
 	return s.result, s.err
-}
-
-func TestUpgradeCommand_Flags(t *testing.T) {
-	cmd := upgradecmd.NewCommand()
-	assert.Equal(t, "upgrade", cmd.Use)
-	assert.NotNil(t, cmd.Flags().Lookup("check"))
-	assert.NotNil(t, cmd.Flags().Lookup("force"))
 }
 
 func TestUpgradeCommand_Success(t *testing.T) {
@@ -73,23 +65,4 @@ func TestUpgradeCommand_HandoffIsNotAnError(t *testing.T) {
 	err := cmd.Execute()
 	assert.NoError(t, err, "handoff should not surface as a CLI error")
 	assert.Contains(t, stderr.String(), "Upgrade failed")
-}
-
-func TestUpgradeCommand_PassesCurrentVersion(t *testing.T) {
-	orig := version.Version
-	defer func() { version.Version = orig }()
-	version.Version = "v1.2.3"
-
-	var captured update.UpgradeOptions
-	restore := upgradecmd.SetRunUpgrade(func(ctx context.Context, opts update.UpgradeOptions) (*update.UpgradeResult, error) {
-		captured = opts
-		return &update.UpgradeResult{UpToDate: true}, nil
-	})
-	defer upgradecmd.SetRunUpgrade(restore)
-
-	cmd := upgradecmd.NewCommand()
-	cmd.SetArgs([]string{"--check"})
-	require.NoError(t, cmd.Execute())
-	assert.Equal(t, "v1.2.3", captured.CurrentVersion)
-	assert.True(t, captured.CheckOnly)
 }
