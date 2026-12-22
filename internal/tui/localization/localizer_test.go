@@ -1,155 +1,115 @@
 package localization
 
 import (
-	"strings"
+	"runtime"
 	"testing"
 	"testing/fstest"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/text/language"
 )
 
-// testCatalogFS builds an in-memory fs.FS with a locales/ directory containing
-// the provided locale catalog files (name -> JSON content). It lets tests
-// construct arbitrary catalogs without touching the embed.FS.
-func testCatalogFS(t *testing.T, files map[string]string) fstest.MapFS {
-	t.Helper()
-	m := fstest.MapFS{}
-	for name, content := range files {
-		m["locales/"+name] = &fstest.MapFile{Data: []byte(content)}
-	}
-	return m
-}
-
-func TestLocalizer_ExactLocaleAndFallback(t *testing.T) {
-	fs := testCatalogFS(t, map[string]string{
-		"active.en.json": `{"TUISettingsTitle":{"other":"Settings"},"TUIFilesFound":{"one":"Found {{.Count}} file","other":"Found {{.Count}} files"}}`,
-	})
-
-	l, err := NewFromFS(fs, "en")
-	if err != nil {
-		t.Fatalf("NewFromFS failed: %v", err)
-	}
-	if got := l.Localize("TUISettingsTitle"); got != "Settings" {
-		t.Errorf("TUISettingsTitle = %q, want %q", got, "Settings")
-	}
-}
-
-func TestLocalizer_EnglishFallbackForUnsupportedLocale(t *testing.T) {
-	fs := testCatalogFS(t, map[string]string{
-		"active.en.json": `{"TUISettingsTitle":{"other":"Settings"}}`,
-	})
-	// ja requested but no ja catalog exists -> English fallback.
-	l, err := NewFromFS(fs, "ja")
-	if err != nil {
-		t.Fatalf("NewFromFS failed: %v", err)
-	}
-	if got := l.Localize("TUISettingsTitle"); got != "Settings" {
-		t.Errorf("unsupported locale TUISettingsTitle = %q, want English %q", got, "Settings")
-	}
-}
-
-func TestLocalizer_NamedParameterSubstitution(t *testing.T) {
-	fs := testCatalogFS(t, map[string]string{
-		"active.en.json": `{"TUIFilesFound":{"one":"Found {{.Count}} file","other":"Found {{.Count}} files"}}`,
-	})
-	l, err := NewFromFS(fs, "en")
-	if err != nil {
-		t.Fatalf("NewFromFS failed: %v", err)
-	}
-	got := l.Localize("TUIFilesFound", map[string]any{"Count": 5})
-	if !strings.Contains(got, "5") || !strings.Contains(got, "files") {
-		t.Errorf("substitution = %q, want to contain 5 and 'files'", got)
-	}
-}
-
-func TestLocalizer_PluralForms(t *testing.T) {
-	fs := testCatalogFS(t, map[string]string{
-		"active.en.json": `{"TUIFilesProcessed":{"one":"Processed {{.Count}} file in {{.Elapsed}}","other":"Processed {{.Count}} files in {{.Elapsed}}"}}`,
-	})
-	l, err := NewFromFS(fs, "en")
-	if err != nil {
-		t.Fatalf("NewFromFS failed: %v", err)
+func TestLocaleDetection(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"ja", "ja"}, {"ja_JP", "ja-JP"}, {"ja_JP.UTF-8", "ja-JP"}, {"en_us.utf-8", "en-us"},
+		{"de_DE@euro", "de-DE"}, {"de_DE.UTF-8@euro", "de-DE"}, {"pt-BR", "pt-BR"}, {"", ""},
+	} {
+		assert.Equal(t, tc.want, normalizeOne(tc.raw))
 	}
 
-	singular := l.Plural("TUIFilesProcessed", 1, map[string]any{"Elapsed": "2s"})
-	if !strings.Contains(singular, "1 file") {
-		t.Errorf("plural one = %q, want singular form", singular)
+	for _, tc := range []struct {
+		val  string
+		want []string
+	}{
+		{"", nil}, {"   ", nil}, {"ja_JP", []string{"ja_JP"}},
+		{"ja:en_US:en", []string{"ja", "en_US", "en"}}, {"ja:en:", []string{"ja", "en"}}, {"ja::en", []string{"ja", "en"}},
+	} {
+		assert.Equal(t, tc.want, parseLanguageEnv(tc.val))
 	}
-	plural := l.Plural("TUIFilesProcessed", 3, map[string]any{"Elapsed": "2s"})
-	if !strings.Contains(plural, "3 files") {
-		t.Errorf("plural other = %q, want plural form", plural)
-	}
-}
 
-func TestLocalizer_NeverPanicsOnMissingMessage(t *testing.T) {
-	fs := testCatalogFS(t, map[string]string{
-		"active.en.json": `{"TUISettingsTitle":{"other":"Settings"}}`,
-	})
-	l, err := NewFromFS(fs, "en")
-	if err != nil {
-		t.Fatalf("NewFromFS failed: %v", err)
+	for _, tc := range []struct{ raw, want []string }{
+		{[]string{"ja_JP.UTF-8"}, []string{"ja-JP"}},
+		{[]string{"C", "en_US.UTF-8"}, []string{"en-US"}},
+		{[]string{"POSIX", "de_DE"}, []string{"de-DE"}},
+		{[]string{"C", "POSIX", "C.UTF-8"}, []string{}},
+		{[]string{"ja_JP.UTF-8", "!!bad!!"}, []string{"ja-JP"}},
+		{[]string{"ja_JP.UTF-8", "ja_JP", "en_US.UTF-8"}, []string{"ja-JP", "en-US"}},
+		{[]string{"zh_Hans"}, []string{"zh-Hans"}},
+		{[]string{"de_DE.UTF-8@euro"}, []string{"de-DE"}},
+		{[]string{}, []string{}},
+	} {
+		assert.Equal(t, tc.want, normalizeAndValidate(tc.raw))
 	}
-	// Should not panic; returns the ID or a best-effort render.
-	got := l.Localize("NonexistentMessageID")
-	if got == "" {
-		t.Error("missing message returned empty string; expected the ID as fallback")
+
+	for _, tc := range []struct {
+		env  map[string]string
+		want []string
+	}{
+		{map[string]string{"LANG": "ja_JP.UTF-8"}, []string{"ja_JP.UTF-8"}},
+		{map[string]string{"LC_ALL": "de_DE.UTF-8", "LANG": "ja_JP.UTF-8"}, []string{"de_DE.UTF-8", "ja_JP.UTF-8"}},
+		{map[string]string{"LC_MESSAGES": "fr_FR.UTF-8", "LANG": "en_US.UTF-8"}, []string{"fr_FR.UTF-8", "en_US.UTF-8"}},
+		{map[string]string{"LANGUAGE": "ja:en_US:en", "LC_ALL": "de_DE.UTF-8", "LANG": "en_US.UTF-8"}, []string{"ja", "en_US", "en", "de_DE.UTF-8", "en_US.UTF-8"}},
+		{map[string]string{"LANG": ""}, nil},
+		{map[string]string{}, nil},
+		{map[string]string{"LC_ALL": "   ", "LANG": "  "}, nil},
+		{map[string]string{"LC_ALL": "C", "LANG": "POSIX"}, []string{"C", "POSIX"}},
+	} {
+		assert.Equal(t, tc.want, detectFromEnv(func(k string) string { return tc.env[k] }))
 	}
-	if got != "NonexistentMessageID" {
-		t.Logf("missing message returned %q (acceptable non-empty fallback)", got)
+
+	for _, tc := range []struct {
+		env     map[string]string
+		want    []string
+		wantAny bool
+	}{
+		{map[string]string{"LANG": "ja_JP.UTF-8"}, []string{"ja-JP"}, false},
+		{map[string]string{"LC_ALL": "de_DE.UTF-8", "LANG": "ja_JP.UTF-8"}, []string{"de-DE", "ja-JP"}, false},
+		{map[string]string{"LANGUAGE": "ja:en_US", "LANG": "en_US.UTF-8"}, []string{"ja", "en-US"}, false},
+		{map[string]string{"LC_ALL": "C", "LANG": "POSIX"}, []string{"en"}, true},
+		{map[string]string{}, []string{"en"}, true},
+		{map[string]string{"LANG": "!!invalid!!"}, []string{"en"}, true},
+		{map[string]string{"LANG": "zh_Hans"}, []string{"zh-Hans"}, false},
+	} {
+		for _, k := range []string{"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"} {
+			t.Setenv(k, tc.env[k])
+		}
+		got := DetectOSLocale()
+		if tc.wantAny && runtime.GOOS == "windows" {
+			require.NotEmpty(t, got)
+			_, err := language.Parse(got[0])
+			require.NoError(t, err)
+			continue
+		}
+		assert.Equal(t, tc.want, got)
 	}
 }
 
-func TestLocalizer_PluralMissingNeverPanics(t *testing.T) {
-	fs := testCatalogFS(t, map[string]string{
-		"active.en.json": `{}`,
-	})
-	l, err := NewFromFS(fs, "en")
-	if err != nil {
-		t.Fatalf("NewFromFS failed: %v", err)
+func TestLocalizer(t *testing.T) {
+	fs := fstest.MapFS{
+		"locales/active.en.json": &fstest.MapFile{Data: []byte(`{"TUISettingsTitle":{"other":"Settings"},"TUIFilesFound":{"one":"Found {{.Count}} file","other":"Found {{.Count}} files"},"TUIFilesProcessed":{"one":"Processed {{.Count}} file in {{.Elapsed}}","other":"Processed {{.Count}} files in {{.Elapsed}}"}}`)},
+		"locales/active.ja.json": &fstest.MapFile{Data: []byte(`{"TUISettingsTitle":{"other":"設定"}}`)},
 	}
-	got := l.Plural("Missing", 2)
-	if got == "" {
-		t.Error("missing plural returned empty string")
-	}
-}
+	lEn, err := NewFromFS(fs, "en")
+	require.NoError(t, err)
+	assert.Equal(t, "Settings", lEn.Localize("TUISettingsTitle"))
+	assert.Contains(t, lEn.Localize("TUIFilesFound", map[string]any{"Count": 5}), "5 files")
+	assert.Contains(t, lEn.Plural("TUIFilesProcessed", 1, map[string]any{"Elapsed": "2s"}), "1 file")
+	assert.Contains(t, lEn.Plural("TUIFilesProcessed", 3, map[string]any{"Elapsed": "2s"}), "3 files")
+	assert.NotEmpty(t, lEn.Localize("NonexistentMessageID"))
+	assert.NotEmpty(t, lEn.Plural("Missing", 2))
 
-// TestLocalizer_EmbeddedCatalogsLoad verifies the real embedded English catalog
-// loads via the default New() constructor.
-func TestLocalizer_EmbeddedCatalogsLoad(t *testing.T) {
-	l, err := New("en")
-	if err != nil {
-		t.Fatalf("New failed: %v", err)
-	}
-	if got := l.Localize("TUISettingsTitle"); got != "Settings" {
-		t.Errorf("embedded TUISettingsTitle = %q, want %q", got, "Settings")
-	}
-	// Plural entry present in embedded catalog.
-	if got := l.Plural("TUIFilesFound", 2, map[string]any{"Count": 2}); !strings.Contains(got, "files") {
-		t.Errorf("embedded plural TUIFilesFound = %q, want plural form", got)
-	}
-}
+	lJa, err := NewFromFS(fs, "ja")
+	require.NoError(t, err)
+	assert.Equal(t, "設定", lJa.Localize("TUISettingsTitle"))
 
-func TestCatalogPath(t *testing.T) {
-	if got := CatalogPath("en"); got != "locales/active.en.json" {
-		t.Errorf("CatalogPath(en) = %q, want %q", got, "locales/active.en.json")
-	}
-}
+	lFallback, err := NewFromFS(fstest.MapFS{"locales/active.en.json": fs["locales/active.en.json"]}, "ja")
+	require.NoError(t, err)
+	assert.Equal(t, "Settings", lFallback.Localize("TUISettingsTitle"))
 
-func TestLocalizer_IndependentInstances(t *testing.T) {
-	enFS := testCatalogFS(t, map[string]string{
-		"active.en.json": `{"TUISettingsTitle":{"other":"Settings"}}`,
-		"active.ja.json": `{"TUISettingsTitle":{"other":"設定"}}`,
-	})
-	lEn, err := NewFromFS(enFS, "en")
-	if err != nil {
-		t.Fatalf("NewFromFS en failed: %v", err)
-	}
-	lJa, err := NewFromFS(enFS, "ja")
-	if err != nil {
-		t.Fatalf("NewFromFS ja failed: %v", err)
-	}
-	if got := lEn.Localize("TUISettingsTitle"); got != "Settings" {
-		t.Errorf("en instance = %q, want Settings", got)
-	}
-	if got := lJa.Localize("TUISettingsTitle"); got != "設定" {
-		t.Errorf("ja instance = %q, want 設定", got)
-	}
+	assert.Equal(t, "locales/active.en.json", CatalogPath("en"))
+	emb, err := New("en")
+	require.NoError(t, err)
+	assert.Equal(t, "Settings", emb.Localize("TUISettingsTitle"))
+	assert.Contains(t, emb.Plural("TUIFilesFound", 2, map[string]any{"Count": 2}), "files")
 }

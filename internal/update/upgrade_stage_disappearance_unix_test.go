@@ -24,7 +24,7 @@ type upgradeVerificationWriter func([]byte) (int, error)
 func (write upgradeVerificationWriter) Write(p []byte) (int, error) { return write(p) }
 
 func TestUpgradeVerifiedStageDisappearancePreservesInstalledBinary(t *testing.T) {
-	// The global logger is restored below; this test must not run in parallel.
+
 	dir := t.TempDir()
 	target := filepath.Join(dir, "javinizer")
 	original := []byte("previous executable")
@@ -55,9 +55,7 @@ func TestUpgradeVerifiedStageDisappearancePreservesInstalledBinary(t *testing.T)
 		if !bytes.Contains(p, []byte("Checksum verified for ")) {
 			return len(p), nil
 		}
-		// The synchronous verification diagnostic is an existing boundary after
-		// hashing and before chmod. Remove the real, regular staged file here
-		// to model concurrent filesystem cleanup without sleeps or fake files.
+
 		require.Empty(t, removedStage, "only one asset should be verified")
 		stages, err := filepath.Glob(filepath.Join(dir, ".javinizer-upgrade-*.tmp"))
 		require.NoError(t, err)

@@ -20,9 +20,6 @@ func TestDependenciesCanceledStartupClosesOwnedDatabase(t *testing.T) {
 	cfg.Database.DSN = filepath.Join(t.TempDir(), "movies.db")
 	cfg.Metadata.R18DevDump.Enabled = false
 
-	// A brand-new, empty SQLite file does not create WAL sidecars merely by
-	// opening it. Seed a real schema so the constructor's initial schema read
-	// creates observable sidecars even if migration locking is canceled first.
 	seedDB, err := database.New(&database.Config{Type: "sqlite", DSN: cfg.Database.DSN})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, seedDB.Close()) })
@@ -30,8 +27,6 @@ func TestDependenciesCanceledStartupClosesOwnedDatabase(t *testing.T) {
 	require.NoError(t, seedDB.Exec("INSERT INTO startup_probe (value) VALUES ('preserved')").Error)
 	require.NoError(t, seedDB.Close())
 
-	// Establish that this exact public constructor leaves sidecars while a
-	// handle is live; their later absence is not a vacuous cleanup assertion.
 	controlDB, err := database.New(&database.Config{Type: "sqlite", DSN: cfg.Database.DSN})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, controlDB.Close()) })
@@ -45,8 +40,6 @@ func TestDependenciesCanceledStartupClosesOwnedDatabase(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	// Only the supported startup context is injected. Opening SQLite,
-	// migrations, and ownership cleanup use the real constructor path.
 	deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{Ctx: ctx})
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorContains(t, err, "failed to run migrations:")
@@ -57,8 +50,6 @@ func TestDependenciesCanceledStartupClosesOwnedDatabase(t *testing.T) {
 		require.True(t, os.IsNotExist(statErr), "owned database sidecar remains: %s (%v)", suffix, statErr)
 	}
 
-	// Cancellation must leave the same database recoverable: a fresh startup
-	// context can migrate it and use the normal application schema.
 	deps, err = commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{Ctx: t.Context()})
 	require.NoError(t, err)
 	require.NotNil(t, deps)
