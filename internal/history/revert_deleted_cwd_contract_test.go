@@ -13,9 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// t.Chdir forbids a parallel test/ancestor and restores the original cwd on
-// every exit path. Only an empty directory created by this fixture is removed;
-// all database and anchor I/O stays on absolute paths while cwd is unavailable.
 func TestRevertRelativeLegacyPathsWithDeletedWorkingDirectoryCanRetry(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux removed-working-directory contract: other platforms either refuse the removal or still resolve the removed directory")
@@ -91,7 +88,6 @@ func TestRevertRelativeLegacyPathsWithDeletedWorkingDirectoryCanRetry(t *testing
 		require.True(t, ledger.UndoStarted, "failed Undo remains admitted and cannot reopen publication")
 	}
 	require.NoDirExists(t, cwd)
-	// Re-establish the same intended base, then retry through the public API.
 	require.NoError(t, os.Mkdir(cwd, 0700))
 	require.NoError(t, os.Chdir(cwd))
 	retry, err := history.NewReverter(afero.NewOsFs(), repo).RevertBatch(ctx, "deleted-cwd")

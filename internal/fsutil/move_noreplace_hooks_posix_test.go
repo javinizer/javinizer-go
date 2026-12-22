@@ -10,81 +10,76 @@ import (
 	"testing"
 )
 
-// On non-Linux POSIX, PublishNoReplace's only seam is the hard-link fallback,
-// which serves both the initial same-volume publish and the staged publish.
-func hookNoReplacePlantSeams(t *testing.T, plant func()) bool {
+func wrapPosixLinkSeam(t *testing.T, fn func(prev func(string, string) error) func(string, string) error) bool {
 	t.Helper()
 	prev := publishNoReplaceLink
-	publishNoReplaceLink = func(s, d string) error { plant(); return prev(s, d) }
+	publishNoReplaceLink = fn(prev)
 	t.Cleanup(func() { publishNoReplaceLink = prev })
 	return true
 }
 
+func hookNoReplacePlantSeams(t *testing.T, plant func()) bool {
+	t.Helper()
+	return wrapPosixLinkSeam(t, func(prev func(string, string) error) func(string, string) error {
+		return func(s, d string) error { plant(); return prev(s, d) }
+	})
+}
+
 func forceNoReplaceEXDEV(t *testing.T, nCalls int) bool {
 	t.Helper()
-	remaining := nCalls
-	prev := publishNoReplaceLink
-	publishNoReplaceLink = func(s, d string) (err error) {
-		if remaining > 0 {
-			remaining--
-			return &os.LinkError{Op: "link", Old: s, New: d, Err: syscall.EXDEV}
+	rem := nCalls
+	return wrapPosixLinkSeam(t, func(prev func(string, string) error) func(string, string) error {
+		return func(s, d string) error {
+			if rem > 0 {
+				rem--
+				return &os.LinkError{Op: "link", Old: s, New: d, Err: syscall.EXDEV}
+			}
+			return prev(s, d)
 		}
-		return prev(s, d)
-	}
-	t.Cleanup(func() { publishNoReplaceLink = prev })
-	return true
+	})
 }
 
 func swapFileAfterNPublishCalls(t *testing.T, n int, path string, content []byte) bool {
 	t.Helper()
 	calls := 0
-	prev := publishNoReplaceLink
-	publishNoReplaceLink = func(s, d string) (err error) {
-		if strings.HasPrefix(filepath.Base(s), ".nrprobe.") {
+	return wrapPosixLinkSeam(t, func(prev func(string, string) error) func(string, string) error {
+		return func(s, d string) error {
+			if strings.HasPrefix(filepath.Base(s), ".nrprobe.") {
+				return prev(s, d)
+			}
+			if calls++; calls == n {
+				if err := os.WriteFile(path, content, 0o644); err != nil {
+					return err
+				}
+			}
 			return prev(s, d)
 		}
-		calls++
-		if calls == n {
-			if werr := os.WriteFile(path, content, 0o644); werr != nil {
-				return werr
-			}
-		}
-		return prev(s, d)
-	}
-	t.Cleanup(func() { publishNoReplaceLink = prev })
-	return true
+	})
 }
 
-// hookNoReplacePlantSeamsLater invokes plant() immediately BEFORE the n-th
-// publish-link seam call.
 func hookNoReplacePlantSeamsLater(t *testing.T, n int, plant func()) bool {
 	t.Helper()
 	calls := 0
-	prev := publishNoReplaceLink
-	publishNoReplaceLink = func(s, d string) (err error) {
-		calls++
-		if calls == n {
-			plant()
+	return wrapPosixLinkSeam(t, func(prev func(string, string) error) func(string, string) error {
+		return func(s, d string) error {
+			if calls++; calls == n {
+				plant()
+			}
+			return prev(s, d)
 		}
-		return prev(s, d)
-	}
-	t.Cleanup(func() { publishNoReplaceLink = prev })
-	return true
+	})
 }
 
-// hookNoReplacePlantSeamsFirstCall runs action() during the FIRST
-// publish-link seam call, then restores.
 func hookNoReplacePlantSeamsFirstCall(t *testing.T, action func()) bool {
 	t.Helper()
-	calls := 0
-	prev := publishNoReplaceLink
-	publishNoReplaceLink = func(s, d string) (err error) {
-		if calls == 0 {
-			calls++
-			action()
+	called := false
+	return wrapPosixLinkSeam(t, func(prev func(string, string) error) func(string, string) error {
+		return func(s, d string) error {
+			if !called {
+				called = true
+				action()
+			}
+			return prev(s, d)
 		}
-		return prev(s, d)
-	}
-	t.Cleanup(func() { publishNoReplaceLink = prev })
-	return true
+	})
 }

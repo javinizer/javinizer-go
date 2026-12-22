@@ -14,9 +14,6 @@ import (
 	"testing"
 )
 
-// Map synthetic Windows volumes into temporary storage. Rooted volume-less
-// paths select D:, so stripping C: cannot accidentally pass on a C: worker.
-// No test reaches a physical C:, D:, or UNC location outside t.TempDir().
 type nfoWindowsVolumeFS struct {
 	afero.Fs
 	root           string

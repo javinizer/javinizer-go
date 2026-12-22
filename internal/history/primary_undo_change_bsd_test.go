@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// This fixture must run natively: a synthetic Stat_t cannot prove that the
-// platform's real file.Stat supplies the Ctimespec mutation witness.
 func TestPrimaryUndoBSDNativeMutationWitness(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "native-witness")
 	require.NoError(t, os.WriteFile(path, []byte("synthetic fixture"), 0600))

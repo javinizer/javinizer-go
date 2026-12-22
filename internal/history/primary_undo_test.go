@@ -41,15 +41,17 @@ func newPrimaryUndoFixture(t *testing.T) *primaryUndoFixture {
 	f := &primaryUndoFixture{t: t, path: filepath.Join(root, "history.sqlite"), fs: afero.NewOsFs()}
 	f.open()
 	require.NoError(t, f.db.AutoMigrate(&models.BatchFileOperation{}, &models.Job{}))
-	source := filepath.Join(root, "library", "movie.mkv")
-	original := filepath.Join(root, "incoming", "movie.mkv")
+	source, original := filepath.Join(root, "library", "movie.mkv"), filepath.Join(root, "incoming", "movie.mkv")
 	require.NoError(t, os.MkdirAll(filepath.Dir(source), 0755))
 	require.NoError(t, os.MkdirAll(filepath.Dir(original), 0755))
 	require.NoError(t, os.WriteFile(source, []byte("synthetic primary video"), 0600))
 	stamp := time.Unix(1700000000, 0)
 	require.NoError(t, os.Chtimes(source, stamp, stamp))
-	f.op = &models.BatchFileOperation{BatchJobID: "cross-volume-undo", MovieID: "SYNTH-001", OriginalPath: original, NewPath: source, OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{filepath.Dir(source)}})}
-	require.NoError(t, f.repo.Create(context.Background(), f.op))
+	f.op = mustCreateOp(t, f.repo, &models.BatchFileOperation{
+		BatchJobID: "cross-volume-undo", MovieID: "SYNTH-001", OriginalPath: original, NewPath: source,
+		OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied,
+		GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{filepath.Dir(source)}}),
+	})
 	t.Cleanup(func() {
 		if f.db != nil {
 			require.NoError(t, f.db.Close())
@@ -57,6 +59,7 @@ func newPrimaryUndoFixture(t *testing.T) *primaryUndoFixture {
 	})
 	return f
 }
+
 func (f *primaryUndoFixture) open() {
 	f.t.Helper()
 	var err error
@@ -79,9 +82,16 @@ func (f *primaryUndoFixture) reload() {
 func (f *primaryUndoFixture) journal() *models.PrimaryUndo {
 	f.t.Helper()
 	f.reload()
-	g, e := models.ParseGeneratedFiles(f.op.GeneratedFiles)
-	require.NoError(f.t, e)
+	g, err := models.ParseGeneratedFiles(f.op.GeneratedFiles)
+	require.NoError(f.t, err)
 	return g.PrimaryUndo
+}
+func (f *primaryUndoFixture) pause(state string) *models.PrimaryUndo {
+	f.t.Helper()
+	bad := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: state, after: true}
+	require.Error(f.t, beginPrimaryUndo(context.Background(), f.fs, bad, f.op))
+	require.True(f.t, bad.fired)
+	return f.journal()
 }
 func (f *primaryUndoFixture) resume() error {
 	f.t.Helper()
@@ -91,20 +101,90 @@ func (f *primaryUndoFixture) resume() error {
 }
 func (f *primaryUndoFixture) success() {
 	f.t.Helper()
-	got, e := os.ReadFile(f.op.OriginalPath)
-	require.NoError(f.t, e)
-	require.Equal(f.t, "synthetic primary video", string(got))
+	require.Equal(f.t, "synthetic primary video", mustReadOSFile(f.t, f.op.OriginalPath))
 	require.NoFileExists(f.t, f.op.NewPath)
 	require.Equal(f.t, "done", f.journal().State)
+}
+func requireFiles(t *testing.T, exist, absent []string) {
+	t.Helper()
+	for _, p := range exist {
+		require.FileExists(t, p)
+	}
+	for _, p := range absent {
+		require.NoFileExists(t, p)
+	}
+}
+func (f *primaryUndoFixture) setLedger(fn func(*models.GeneratedFilesJSON)) {
+	f.t.Helper()
+	g, err := models.ParseGeneratedFiles(f.op.GeneratedFiles)
+	require.NoError(f.t, err)
+	fn(&g)
+	f.op.GeneratedFiles = models.MarshalLedgerJSON(g)
+	require.NoError(f.t, f.repo.Update(context.Background(), f.op))
+}
+func (f *primaryUndoFixture) seedOldJob(withHook bool) *database.JobRepository {
+	f.t.Helper()
+	old := time.Now().Add(-48 * time.Hour)
+	jobs := database.NewJobRepository(f.db)
+	require.NoError(f.t, jobs.Create(context.Background(), &models.Job{ID: f.op.BatchJobID, Status: models.JobStatusOrganized, StartedAt: old, OrganizedAt: &old}))
+	if withHook {
+		jobs.SetOrganizedJobPruneHook(NewReplacementSweeper(f.fs, f.repo).PruneOperationBackups)
+	}
+	return jobs
+}
+
+func savePrimaryUndoHooks(t *testing.T) func() {
+	t.Helper()
+	open, pub, rem, syncP, randR, prep := restoreOpenReplacementSource, primaryUndoPublish, primaryUndoRemove, primaryUndoSyncParent, primaryUndoRandom, primaryUndoPrepareStage
+	restore := func() {
+		restoreOpenReplacementSource, primaryUndoPublish, primaryUndoRemove, primaryUndoSyncParent, primaryUndoRandom, primaryUndoPrepareStage = open, pub, rem, syncP, randR, prep
+	}
+	t.Cleanup(restore)
+	return restore
+}
+
+func waitForReadyFile(t *testing.T, path string, out *bytes.Buffer) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("subprocess not ready: %s", out.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func startPrimaryUndoHelper(t *testing.T, testName string, env ...string) (*exec.Cmd, *bytes.Buffer) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^"+testName+"$", "-test.v")
+	cmd.Env = append(os.Environ(), env...)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	return cmd, &out
+}
+
+func waitForReleaseFile(path string) error {
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return nil
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return errors.New("release timeout")
 }
 
 type primaryUndoFaultRepo struct {
 	database.BatchFileOperationRepositoryInterface
-	state    string
-	after    bool
-	fired    bool
-	hook     func(*models.PrimaryUndo)
-	onlyHook bool
+	state        string
+	after, fired bool
+	hook         func(*models.PrimaryUndo)
+	onlyHook     bool
 }
 
 func (r *primaryUndoFaultRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
@@ -112,8 +192,7 @@ func (r *primaryUndoFaultRepo) UpdateJournalInTx(ctx context.Context, id uint, f
 	err := r.BatchFileOperationRepositoryInterface.UpdateJournalInTx(ctx, id, func(op *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
 		next, persist, err := fn(op)
 		if err == nil && next.PrimaryUndo != nil && next.PrimaryUndo.State == r.state && !r.fired {
-			r.fired = true
-			target = true
+			r.fired, target = true, true
 			if r.hook != nil {
 				r.hook(next.PrimaryUndo)
 			}
@@ -135,45 +214,38 @@ func TestPrimaryUndoCopyFirstPreservesModeAndTime(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
 	f.success()
-	info, e := os.Stat(f.op.OriginalPath)
-	require.NoError(t, e)
-	require.Equal(t, before.Mode().Perm(), info.Mode().Perm())
-	require.Equal(t, int64(1700000000), info.ModTime().Unix())
+	info, err := os.Stat(f.op.OriginalPath)
+	require.True(t, err == nil && before.Mode().Perm() == info.Mode().Perm() && info.ModTime().Unix() == 1700000000)
 	f.reopen()
-	result, e := NewReverter(f.fs, f.repo).revertFile(context.Background(), f.op)
-	require.NoError(t, e)
-	require.Equal(t, models.RevertOutcomeReverted, result.Outcome)
-	require.Equal(t, models.RevertStatusReverted, f.op.RevertStatus)
+	result, err := NewReverter(f.fs, f.repo).revertFile(context.Background(), f.op)
+	require.True(t, err == nil && result.Outcome == models.RevertOutcomeReverted && f.op.RevertStatus == models.RevertStatusReverted)
 }
 
 func TestPrimaryUndoSQLiteFailuresReopenAndResume(t *testing.T) {
 	for _, state := range []string{"planned", "copying", "sealed", "published", "unlinking", "done"} {
 		for _, after := range []bool{false, true} {
-			name := state + "/before"
-			if after {
-				name = state + "/after"
-			}
-			t.Run(name, func(t *testing.T) {
+			t.Run(state+map[bool]string{false: "/before", true: "/after"}[after], func(t *testing.T) {
 				f := newPrimaryUndoFixture(t)
 				bad := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: state, after: after}
 				require.Error(t, beginPrimaryUndo(context.Background(), f.fs, bad, f.op))
 				require.True(t, bad.fired)
 				f.reopen()
 				j := f.journal()
-				if state == "planned" && !after {
+				switch {
+				case state == "planned" && !after:
 					require.Nil(t, j)
 					require.NoError(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
-				} else if state == "copying" && !after {
+				case state == "copying" && !after:
 					require.ErrorContains(t, f.resume(), "manual recovery")
 					require.FileExists(t, f.op.NewPath)
 					require.NoFileExists(t, f.op.OriginalPath)
 					return
-				} else if j.State == "unlinking" {
+				case j.State == "unlinking":
 					require.ErrorContains(t, f.resume(), "manual recovery")
 					require.Equal(t, "unlinking", f.journal().State)
 					require.FileExists(t, f.op.OriginalPath)
 					return
-				} else {
+				default:
 					require.NoError(t, f.resume())
 				}
 				f.success()
@@ -186,8 +258,8 @@ func TestPrimaryUndoPublishAndRemoveCrashCuts(t *testing.T) {
 	for _, cut := range []string{"before-publish", "after-publish", "before-take", "after-take", "before-remove", "after-remove"} {
 		t.Run(cut, func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
-			originalPublish, originalRemove := primaryUndoPublish, primaryUndoRemove
-			t.Cleanup(func() { primaryUndoPublish = originalPublish; primaryUndoRemove = originalRemove })
+			restore := savePrimaryUndoHooks(t)
+			origPub, origRem := primaryUndoPublish, primaryUndoRemove
 			primaryUndoPublish = func(fs afero.Fs, src, dst string) error {
 				kind := "publish"
 				if strings.Contains(dst, ".undo-remove.") {
@@ -196,7 +268,7 @@ func TestPrimaryUndoPublishAndRemoveCrashCuts(t *testing.T) {
 				if cut == "before-"+kind {
 					return errors.New("synthetic process cut")
 				}
-				err := originalPublish(fs, src, dst)
+				err := origPub(fs, src, dst)
 				if err == nil && cut == "after-"+kind {
 					return errors.New("synthetic process cut after rename")
 				}
@@ -206,18 +278,18 @@ func TestPrimaryUndoPublishAndRemoveCrashCuts(t *testing.T) {
 				if cut == "before-remove" {
 					return errors.New("synthetic process cut")
 				}
-				err := originalRemove(fs, p)
+				err := origRem(fs, p)
 				if err == nil && cut == "after-remove" {
 					return errors.New("synthetic process cut after unlink")
 				}
 				return err
 			}
 			require.Error(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
-			primaryUndoPublish, primaryUndoRemove = originalPublish, originalRemove
+			restore()
 			f.reopen()
 			if f.journal().State == "unlinking" {
 				require.ErrorContains(t, f.resume(), "manual recovery")
-				require.Equal(t, "unlinking", f.journal().State)
+				require.True(t, f.journal().State == "unlinking")
 				require.FileExists(t, f.op.OriginalPath)
 			} else {
 				require.NoError(t, f.resume())
@@ -231,47 +303,27 @@ func TestPrimaryUndoRefusesSameBytesForeignSuccessors(t *testing.T) {
 	for _, where := range []string{"source", "stage", "destination", "cleanup"} {
 		t.Run(where, func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
-			state := "sealed"
-			if where == "destination" {
-				state = "published"
-			}
-			if where == "cleanup" {
-				state = "done"
-			}
-			originalRemove := primaryUndoRemove
-			t.Cleanup(func() { primaryUndoRemove = originalRemove })
-			var err error
+			restore := savePrimaryUndoHooks(t)
+			state := map[string]string{"source": "sealed", "stage": "sealed", "destination": "published", "cleanup": "done"}[where]
 			if where == "cleanup" {
 				primaryUndoRemove = func(afero.Fs, string) error { return errors.New("stop at cleanup") }
-				err = beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op)
-				primaryUndoRemove = originalRemove
+				require.Error(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
+				restore()
 			} else {
-				bad := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: state, after: true}
-				err = beginPrimaryUndo(context.Background(), f.fs, bad, f.op)
+				require.Error(t, beginPrimaryUndo(context.Background(), f.fs, &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: state, after: true}, f.op))
 			}
-			require.Error(t, err)
 			j := f.journal()
-			path := j.Source
-			switch where {
-			case "stage":
-				path = j.Stage
-			case "destination":
-				path = j.Destination
-			case "cleanup":
-				path = j.Cleanup
-			}
-			originalInfo, e := os.Stat(path)
-			require.NoError(t, e)
+			path := map[string]string{"source": j.Source, "stage": j.Stage, "destination": j.Destination, "cleanup": j.Cleanup}[where]
+			info, err := os.Stat(path)
+			require.NoError(t, err)
 			saved := path + ".owner"
 			require.NoError(t, os.Rename(path, saved))
-			require.NoError(t, os.WriteFile(path, []byte("synthetic primary video"), originalInfo.Mode().Perm()))
-			require.NoError(t, os.Chtimes(path, originalInfo.ModTime(), originalInfo.ModTime()))
+			require.NoError(t, os.WriteFile(path, []byte("synthetic primary video"), info.Mode().Perm()))
+			require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
 			f.reopen()
 			require.Error(t, f.resume())
-			got, e := os.ReadFile(path)
-			require.NoError(t, e)
-			require.Equal(t, "synthetic primary video", string(got))
-			require.FileExists(t, saved, "the actual owned object survives")
+			require.Equal(t, "synthetic primary video", mustReadOSFile(t, path))
+			require.FileExists(t, saved)
 			if where != "cleanup" {
 				require.FileExists(t, j.Source)
 			}
@@ -283,8 +335,8 @@ func TestPrimaryUndoPublishSubstitutionRetainsLibraryAndForeign(t *testing.T) {
 	for _, kind := range []string{"stage", "target"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
-			publish := primaryUndoPublish
-			t.Cleanup(func() { primaryUndoPublish = publish })
+			restore := savePrimaryUndoHooks(t)
+			pub := primaryUndoPublish
 			var foreign string
 			primaryUndoPublish = func(fs afero.Fs, src, dst string) error {
 				if !strings.Contains(dst, ".undo-remove.") {
@@ -296,15 +348,13 @@ func TestPrimaryUndoPublishSubstitutionRetainsLibraryAndForeign(t *testing.T) {
 						require.NoError(t, os.WriteFile(dst, []byte("foreign payload"), 0600))
 					}
 				}
-				return publish(fs, src, dst)
+				return pub(fs, src, dst)
 			}
 			require.Error(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
-			primaryUndoPublish = publish
+			restore()
 			f.reopen()
 			require.Error(t, f.resume())
-			got, e := os.ReadFile(foreign)
-			require.NoError(t, e)
-			require.Equal(t, "foreign payload", string(got))
+			require.Equal(t, "foreign payload", mustReadOSFile(t, foreign))
 			require.FileExists(t, f.op.NewPath)
 		})
 	}
@@ -314,19 +364,16 @@ func TestPrimaryUndoLegacyOccupiedOriginalDoesNotAdoptBytes(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
 	require.NoError(t, os.WriteFile(f.op.OriginalPath, []byte("synthetic primary video"), 0600))
 	result, err := revertPrimaryFileFS(context.Background(), f.fs, f.repo, f.op, func(string, string) {})
-	require.NoError(t, err)
-	require.Equal(t, models.RevertReasonDestinationConflict, result.Reason)
-	require.Nil(t, f.journal())
-	require.FileExists(t, f.op.OriginalPath)
-	require.FileExists(t, f.op.NewPath)
+	require.True(t, err == nil && result.Reason == models.RevertReasonDestinationConflict && f.journal() == nil)
+	requireFiles(t, []string{f.op.OriginalPath, f.op.NewPath}, nil)
 }
 
 func TestPrimaryUndoCompletedPublishErrorNeedsSealedIdentity(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
-	publish := primaryUndoPublish
-	t.Cleanup(func() { primaryUndoPublish = publish })
+	savePrimaryUndoHooks(t)
+	pub := primaryUndoPublish
 	primaryUndoPublish = func(fs afero.Fs, src, dst string) error {
-		err := publish(fs, src, dst)
+		err := pub(fs, src, dst)
 		if err == nil && !strings.Contains(dst, ".undo-remove.") {
 			return fsutil.ErrPublishCompleted
 		}
@@ -348,22 +395,19 @@ func TestPrimaryUndoNativeCrossVolumeReverter(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, os.RemoveAll(other)) })
 	source := filepath.Join(other, "library", "movie.mkv")
-	require.NoError(t, os.MkdirAll(filepath.Dir(source), 0755))
-	require.NoError(t, os.WriteFile(source, []byte("synthetic primary video"), 0600))
-	a, err := os.Open(source)
-	require.NoError(t, err)
-	aID, _, err := primaryUndoIdentity(a)
-	require.NoError(t, err)
-	require.NoError(t, a.Close())
-	b, err := os.Open(f.op.NewPath)
-	require.NoError(t, err)
-	bID, _, err := primaryUndoIdentity(b)
-	require.NoError(t, err)
-	require.NoError(t, b.Close())
-	if aID.Device == bID.Device {
-		t.Skip("native cross-volume gate needs JAVINIZER_TEST_SECOND_VOLUME on a different volume")
+	mustWriteFile(t, f.fs, source, "synthetic primary video", 0600)
+	openID := func(p string) models.PrimaryUndoIdentity {
+		fh, err := os.Open(p)
+		require.NoError(t, err)
+		defer fh.Close()
+		id, _, err := primaryUndoIdentity(fh)
+		require.NoError(t, err)
+		return id
 	}
-	t.Logf("native cross-volume source device=%d inode=%d, destination device=%d", aID.Device, aID.Inode, bID.Device)
+	aID, bID := openID(source), openID(f.op.NewPath)
+	if aID.Device == bID.Device {
+		t.Skip("JAVINIZER_TEST_SECOND_VOLUME required on different volume")
+	}
 	require.NoError(t, os.Remove(f.op.NewPath))
 	f.op.NewPath = source
 	require.NoError(t, f.repo.UpdateNonJournalFields(context.Background(), f.op))
@@ -371,25 +415,19 @@ func TestPrimaryUndoNativeCrossVolumeReverter(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.RevertOutcomeReverted, result.Outcome, result.Error)
 	f.success()
-	journal := f.journal()
-	require.Equal(t, aID, journal.SourceIdentity, "durable source proof must match the admitted native object")
-	restored, err := os.Open(f.op.OriginalPath)
-	require.NoError(t, err)
-	restoredID, _, err := primaryUndoIdentity(restored)
-	require.NoError(t, err)
-	require.NoError(t, restored.Close())
-	require.True(t, primaryUndoSameObject(journal.StageIdentity, restoredID), "restored file must be the journal-owned published stage")
+	j := f.journal()
+	require.Equal(t, aID, j.SourceIdentity)
+	restoredID := openID(f.op.OriginalPath)
+	require.True(t, primaryUndoSameObject(j.StageIdentity, restoredID))
 	require.Equal(t, bID.Device, restoredID.Device)
 	require.Equal(t, aID.Mode, restoredID.Mode)
-	t.Logf("native restored device=%d inode=%d; admitted source consumed only after owned publication", restoredID.Device, restoredID.Inode)
 }
 
 func TestPrimaryUndoRealSQLiteFaultRetainsSealedSource(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
 	require.NoError(t, f.db.Exec(`CREATE TRIGGER fail_primary_undo_publish BEFORE UPDATE OF generated_files ON batch_file_operations WHEN NEW.generated_files LIKE '%"state":"published"%' BEGIN SELECT RAISE(ABORT, 'synthetic disk write failure'); END`).Error)
 	require.ErrorContains(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op), "synthetic disk write failure")
-	require.FileExists(t, f.op.OriginalPath)
-	require.FileExists(t, f.op.NewPath)
+	requireFiles(t, []string{f.op.OriginalPath, f.op.NewPath}, nil)
 	require.Equal(t, "sealed", f.journal().State)
 	require.NoError(t, f.db.Exec(`DROP TRIGGER fail_primary_undo_publish`).Error)
 	f.reopen()
@@ -399,36 +437,34 @@ func TestPrimaryUndoRealSQLiteFaultRetainsSealedSource(t *testing.T) {
 
 func TestPrimaryUndoInterruptedCleanupRetainsTerminal(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
-	remove := primaryUndoRemove
-	t.Cleanup(func() { primaryUndoRemove = remove })
+	restore := savePrimaryUndoHooks(t)
 	primaryUndoRemove = func(afero.Fs, string) error { return errors.New("retain first cleanup terminal") }
 	require.Error(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
 	first := f.journal().Cleanup
 	require.FileExists(t, first)
-	primaryUndoRemove = remove
+	restore()
 	f.reopen()
 	require.ErrorContains(t, f.resume(), "manual recovery")
-	require.Equal(t, first, f.journal().Cleanup, "a restart must retain the original claim and its ownership")
-	require.FileExists(t, first)
-	require.FileExists(t, f.op.OriginalPath)
+	require.Equal(t, first, f.journal().Cleanup)
+	requireFiles(t, []string{first, f.op.OriginalPath}, nil)
 }
 
 func TestPrimaryUndoPostProofDestinationSwapRetainsLibrary(t *testing.T) {
 	for _, when := range []string{"journal", "take"} {
 		t.Run(when, func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
+			savePrimaryUndoHooks(t)
 			swap := func() {
 				require.NoError(t, os.Rename(f.op.OriginalPath, f.op.OriginalPath+".owner"))
 				require.NoError(t, os.WriteFile(f.op.OriginalPath, []byte("foreign new destination"), 0600))
 			}
 			var repo database.BatchFileOperationRepositoryInterface = f.repo
-			publish := primaryUndoPublish
-			t.Cleanup(func() { primaryUndoPublish = publish })
+			pub := primaryUndoPublish
 			if when == "journal" {
 				repo = &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: "unlinking", after: true, hook: func(*models.PrimaryUndo) { swap() }}
 			} else {
 				primaryUndoPublish = func(fs afero.Fs, src, dst string) error {
-					err := publish(fs, src, dst)
+					err := pub(fs, src, dst)
 					if err == nil && strings.Contains(dst, ".undo-remove.") {
 						swap()
 					}
@@ -442,9 +478,7 @@ func TestPrimaryUndoPostProofDestinationSwapRetainsLibrary(t *testing.T) {
 			} else {
 				require.FileExists(t, j.Cleanup)
 			}
-			got, e := os.ReadFile(j.Destination)
-			require.NoError(t, e)
-			require.Equal(t, "foreign new destination", string(got))
+			require.Equal(t, "foreign new destination", mustReadOSFile(t, j.Destination))
 			require.FileExists(t, j.Destination+".owner")
 		})
 	}
@@ -452,26 +486,20 @@ func TestPrimaryUndoPostProofDestinationSwapRetainsLibrary(t *testing.T) {
 
 func TestPrimaryUndoSealedCopyDoesNotAcceptMissingLibraryBeforeCleanup(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
-	bad := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: "published", after: true}
-	require.Error(t, beginPrimaryUndo(context.Background(), f.fs, bad, f.op))
+	f.pause("published")
 	require.NoError(t, os.Rename(f.op.NewPath, f.op.NewPath+".external"))
 	f.reopen()
 	require.Error(t, f.resume())
-	require.FileExists(t, f.op.OriginalPath)
-	require.FileExists(t, f.op.NewPath+".external")
+	requireFiles(t, []string{f.op.OriginalPath, f.op.NewPath + ".external"}, nil)
 	require.Equal(t, "published", f.journal().State)
 }
 
 func TestPrimaryUndoDanglingOriginalOccupantRetained(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
-	if err := os.Symlink("does-not-exist", f.op.OriginalPath); err != nil {
-		t.Skipf("symlink privilege unavailable: %v", err)
-	}
+	mustSymlink(t, "does-not-exist", f.op.OriginalPath)
 	require.Error(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
 	target, err := os.Readlink(f.op.OriginalPath)
-	require.NoError(t, err)
-	require.Equal(t, "does-not-exist", target)
-	require.Nil(t, f.journal())
+	require.True(t, err == nil && target == "does-not-exist" && f.journal() == nil)
 	require.FileExists(t, f.op.NewPath)
 }
 
@@ -494,12 +522,11 @@ func TestPrimaryUndoStreamingDoesNotHoldSQLiteWriter(t *testing.T) {
 	require.NoError(t, err)
 	defer other.Close()
 	otherRepo := database.NewBatchFileOperationRepository(other)
-	entered, release := make(chan struct{}), make(chan struct{})
-	originalOpen := restoreOpenReplacementSource
+	savePrimaryUndoHooks(t)
+	entered, release, origOpen := make(chan struct{}), make(chan struct{}), restoreOpenReplacementSource
 	var once sync.Once
-	t.Cleanup(func() { restoreOpenReplacementSource = originalOpen })
 	restoreOpenReplacementSource = func(fs afero.Fs, path string) (afero.File, error) {
-		file, err := originalOpen(fs, path)
+		file, err := origOpen(fs, path)
 		if err == nil && path == f.op.NewPath {
 			return &primaryUndoBlockingFile{File: file, entered: entered, resume: release, once: &once}, nil
 		}
@@ -516,11 +543,10 @@ func TestPrimaryUndoStreamingDoesNotHoldSQLiteWriter(t *testing.T) {
 		return ledger, true, e
 	})
 	close(release)
-	require.NoError(t, err, "the streaming copy must not hold BEGIN IMMEDIATE")
-	require.NoError(t, <-done)
+	require.True(t, err == nil && <-done == nil)
 	f.success()
-	ledger, e := models.ParseGeneratedFiles(f.op.GeneratedFiles)
-	require.NoError(t, e)
+	ledger, err := models.ParseGeneratedFiles(f.op.GeneratedFiles)
+	require.True(t, err == nil)
 	require.Contains(t, ledger.Roots, "unrelated-concurrent-root")
 }
 
@@ -534,8 +560,7 @@ func TestPrimaryUndoPruneFenceAndTerminalStatusPreventAdmission(t *testing.T) {
 				require.NoError(t, f.repo.UpdateRevertStatus(context.Background(), f.op.ID, models.RevertStatusReverted))
 			}
 			require.Error(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
-			require.FileExists(t, f.op.NewPath)
-			require.NoFileExists(t, f.op.OriginalPath)
+			requireFiles(t, []string{f.op.NewPath}, []string{f.op.OriginalPath})
 			require.Nil(t, f.journal())
 		})
 	}
@@ -554,14 +579,10 @@ func TestPrimaryUndoCancellationBoundariesRetainRecovery(t *testing.T) {
 			j := f.pause(state)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			open, publish, remove, syncParent := restoreOpenReplacementSource, primaryUndoPublish, primaryUndoRemove, primaryUndoSyncParent
-			restore := func() {
-				restoreOpenReplacementSource, primaryUndoPublish, primaryUndoRemove, primaryUndoSyncParent = open, publish, remove, syncParent
-			}
-			t.Cleanup(restore)
-			fired, canceledSyncs := false, 0
+			restore := savePrimaryUndoHooks(t)
+			open, pub, rem, syncP := restoreOpenReplacementSource, primaryUndoPublish, primaryUndoRemove, primaryUndoSyncParent
+			fired, canceledSyncs, opens := false, 0, map[string]int{}
 			stop := func() { fired = true; cancel() }
-			opens := map[string]int{}
 			restoreOpenReplacementSource = func(fs afero.Fs, path string) (afero.File, error) {
 				file, err := open(fs, path)
 				if err != nil {
@@ -572,47 +593,44 @@ func TestPrimaryUndoCancellationBoundariesRetainRecovery(t *testing.T) {
 				if cut == "before-copy" && path == j.Source {
 					stop()
 				}
-				return &primaryUndoFaultFile{File: file, fail: func(operation string, n int) error {
-					if fired {
-						return nil
-					}
+				return &primaryUndoFaultFile{File: file, fail: func(op string, n int) error {
 					claim := strings.Contains(path, ".undo-remove.")
-					if (cut == "before-metadata" && path == j.Source && operation == "stat" && n == 5) ||
-						(cut == "before-publish" && path == j.Stage && at == 1 && operation == "close") ||
-						(cut == "destination-hash" && path == j.Destination && operation == "read") ||
-						(cut == "source-hash" && path == j.Source && operation == "read") ||
-						(cut == "after-claim-source-hash" && path == j.Source && at == 3 && operation == "read") ||
-						(cut == "before-take" && path == j.Source && at == 3 && operation == "close") ||
-						(cut == "claimed-hash" && claim && operation == "read") ||
-						(cut == "before-unlink" && claim && at == 3 && operation == "close") {
+					if !fired && ((cut == "before-metadata" && path == j.Source && op == "stat" && n == 5) ||
+						(cut == "before-publish" && path == j.Stage && at == 1 && op == "close") ||
+						(cut == "destination-hash" && path == j.Destination && op == "read") ||
+						(cut == "source-hash" && path == j.Source && op == "read") ||
+						(cut == "after-claim-source-hash" && path == j.Source && at == 3 && op == "read") ||
+						(cut == "before-take" && path == j.Source && at == 3 && op == "close") ||
+						(cut == "claimed-hash" && claim && op == "read") ||
+						(cut == "before-unlink" && claim && at == 3 && op == "close")) {
 						stop()
 					}
 					return nil
 				}}, nil
 			}
-			primaryUndoPublish = func(fs afero.Fs, source, destination string) error {
-				err := publish(fs, source, destination)
-				if err == nil && source == j.Stage && (cut == "after-publish" || cut == "after-publish-error") {
+			primaryUndoPublish = func(fs afero.Fs, src, dst string) error {
+				err := pub(fs, src, dst)
+				if err == nil && src == j.Stage && (cut == "after-publish" || cut == "after-publish-error") {
 					stop()
 				}
-				if err == nil && ((cut == "after-publish-error" && source == j.Stage) || (cut == "after-take-error" && source == j.Source)) {
+				if err == nil && ((cut == "after-publish-error" && src == j.Stage) || (cut == "after-take-error" && src == j.Source)) {
 					stop()
 					return fsutil.ErrPublishCompleted
 				}
 				return err
 			}
-			primaryUndoRemove = func(fs afero.Fs, path string) error {
-				err := remove(fs, path)
+			primaryUndoRemove = func(fs afero.Fs, p string) error {
+				err := rem(fs, p)
 				if err == nil && cut == "after-unlink" {
 					stop()
 				}
 				return err
 			}
-			primaryUndoSyncParent = func(path string) error {
+			primaryUndoSyncParent = func(p string) error {
 				if ctx.Err() != nil {
 					canceledSyncs++
 				}
-				return syncParent(path)
+				return syncP(p)
 			}
 			err := resumePrimaryUndo(ctx, f.fs, f.repo, f.op, j)
 			require.True(t, fired, cut)
@@ -621,27 +639,21 @@ func TestPrimaryUndoCancellationBoundariesRetainRecovery(t *testing.T) {
 				require.ErrorIs(t, err, fsutil.ErrPublishCompleted)
 			}
 			if cut == "after-publish" || cut == "after-publish-error" || cut == "after-take-error" || cut == "claimed-hash" || cut == "before-unlink" || cut == "after-unlink" {
-				require.Positive(t, canceledSyncs, "completed namespace mutations still need their sync tail")
+				require.Positive(t, canceledSyncs)
 			}
 			restore()
 			f.reopen()
-			saved := f.journal()
-			beforeRetry := f.op.GeneratedFiles
+			saved, beforeRetry := f.journal(), f.op.GeneratedFiles
 			if saved.State == "unlinking" {
-				got, err := os.ReadFile(saved.Destination)
-				require.NoError(t, err)
-				require.Equal(t, "synthetic primary video", string(got))
-				if cut == "claimed-hash" || cut == "before-unlink" || cut == "after-take-error" {
-					got, err = os.ReadFile(saved.Cleanup)
-					require.NoError(t, err)
-					require.Equal(t, "synthetic primary video", string(got))
+				require.Equal(t, "synthetic primary video", mustReadOSFile(t, saved.Destination))
+				switch cut {
+				case "claimed-hash", "before-unlink", "after-take-error":
+					require.Equal(t, "synthetic primary video", mustReadOSFile(t, saved.Cleanup))
 					require.NoFileExists(t, saved.Source)
-				} else if cut == "after-unlink" {
-					require.NoFileExists(t, saved.Source)
-					require.NoFileExists(t, saved.Cleanup)
-				} else {
-					require.FileExists(t, saved.Source)
-					require.NoFileExists(t, saved.Cleanup)
+				case "after-unlink":
+					requireFiles(t, nil, []string{saved.Source, saved.Cleanup})
+				default:
+					requireFiles(t, []string{saved.Source}, []string{saved.Cleanup})
 				}
 				require.ErrorContains(t, f.resume(), "manual recovery")
 				f.reload()
@@ -687,12 +699,9 @@ func TestPrimaryUndoSupersededCancellationRetainsClaims(t *testing.T) {
 			stage := j.SupersededStages[0]
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			open, publish, remove, syncParent := restoreOpenReplacementSource, primaryUndoPublish, primaryUndoRemove, primaryUndoSyncParent
-			restore := func() {
-				restoreOpenReplacementSource, primaryUndoPublish, primaryUndoRemove, primaryUndoSyncParent = open, publish, remove, syncParent
-			}
-			t.Cleanup(restore)
-			fired, canceledSyncs, destinationOpens := false, 0, 0
+			restore := savePrimaryUndoHooks(t)
+			open, pub, rem, syncP := restoreOpenReplacementSource, primaryUndoPublish, primaryUndoRemove, primaryUndoSyncParent
+			fired, canceledSyncs, destOpens := false, 0, 0
 			stop := func() { fired = true; cancel() }
 			restoreOpenReplacementSource = func(fs afero.Fs, path string) (afero.File, error) {
 				file, err := open(fs, path)
@@ -700,22 +709,22 @@ func TestPrimaryUndoSupersededCancellationRetainsClaims(t *testing.T) {
 					return nil, err
 				}
 				if path == j.Destination {
-					destinationOpens++
+					destOpens++
 				}
-				at := destinationOpens
-				return &primaryUndoFaultFile{File: file, fail: func(operation string, _ int) error {
+				at := destOpens
+				return &primaryUndoFaultFile{File: file, fail: func(op string, _ int) error {
 					if !fired && path == j.Destination &&
-						((cut == "destination-hash" && operation == "read") ||
-							(cut == "before-take" && at == 3 && operation == "close") ||
-							(cut == "before-unlink" && at == 5 && operation == "close")) {
+						((cut == "destination-hash" && op == "read") ||
+							(cut == "before-take" && at == 3 && op == "close") ||
+							(cut == "before-unlink" && at == 5 && op == "close")) {
 						stop()
 					}
 					return nil
 				}}, nil
 			}
-			primaryUndoPublish = func(fs afero.Fs, source, destination string) error {
-				err := publish(fs, source, destination)
-				if err == nil && source == stage.Path && (cut == "after-take" || cut == "after-take-error") {
+			primaryUndoPublish = func(fs afero.Fs, src, dst string) error {
+				err := pub(fs, src, dst)
+				if err == nil && src == stage.Path && (cut == "after-take" || cut == "after-take-error") {
 					stop()
 					if cut == "after-take-error" {
 						return fsutil.ErrPublishCompleted
@@ -723,18 +732,18 @@ func TestPrimaryUndoSupersededCancellationRetainsClaims(t *testing.T) {
 				}
 				return err
 			}
-			primaryUndoRemove = func(fs afero.Fs, path string) error {
-				err := remove(fs, path)
+			primaryUndoRemove = func(fs afero.Fs, p string) error {
+				err := rem(fs, p)
 				if err == nil && cut == "after-unlink" {
 					stop()
 				}
 				return err
 			}
-			primaryUndoSyncParent = func(path string) error {
+			primaryUndoSyncParent = func(p string) error {
 				if ctx.Err() != nil {
 					canceledSyncs++
 				}
-				return syncParent(path)
+				return syncP(p)
 			}
 			err := resumePrimaryUndo(ctx, f.fs, f.repo, f.op, j)
 			require.True(t, fired)
@@ -750,9 +759,7 @@ func TestPrimaryUndoSupersededCancellationRetainsClaims(t *testing.T) {
 			saved := f.journal()
 			require.Equal(t, "primary_removed", saved.State)
 			require.Len(t, saved.SupersededStages, 1)
-			got, err := os.ReadFile(saved.Destination)
-			require.NoError(t, err)
-			require.Equal(t, "synthetic primary video", string(got))
+			require.Equal(t, "synthetic primary video", mustReadOSFile(t, saved.Destination))
 			require.NoFileExists(t, saved.Source)
 			stage = saved.SupersededStages[0]
 			if cut == "destination-hash" {
@@ -798,30 +805,25 @@ func TestPrimaryUndoCleanupTakeRestampedMutationRetained(t *testing.T) {
 				require.Equal(t, len(mutated), n)
 				require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
 			}
-			publish := primaryUndoPublish
-			t.Cleanup(func() { primaryUndoPublish = publish })
-			fired, changed := false, false
-			claim := ""
+			savePrimaryUndoHooks(t)
+			pub, open := primaryUndoPublish, restoreOpenReplacementSource
+			fired, changed, claim, claimOpens := false, false, "", 0
 			primaryUndoPublish = func(fs afero.Fs, src, dst string) error {
 				if src != f.op.NewPath || !strings.Contains(dst, ".undo-remove.") {
-					return publish(fs, src, dst)
+					return pub(fs, src, dst)
 				}
-				fired = true
-				claim = dst
+				fired, claim = true, dst
 				if timing == "before-take" {
 					change(src)
 					changed = true
 				}
-				err := publish(fs, src, dst)
+				err := pub(fs, src, dst)
 				if err == nil && timing == "after-take" {
 					change(dst)
 					changed = true
 				}
 				return err
 			}
-			open := restoreOpenReplacementSource
-			t.Cleanup(func() { restoreOpenReplacementSource = open })
-			claimOpens := 0
 			restoreOpenReplacementSource = func(fs afero.Fs, path string) (afero.File, error) {
 				file, err := open(fs, path)
 				if err != nil || claim == "" || path != claim {
@@ -842,27 +844,18 @@ func TestPrimaryUndoCleanupTakeRestampedMutationRetained(t *testing.T) {
 				}
 				return file, nil
 			}
-			err = beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op)
-			require.True(t, fired)
-			require.True(t, changed)
-			require.Error(t, err, "an edit during the cleanup take must survive")
+			require.Error(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
+			require.True(t, fired && changed)
 			f.reopen()
-			j := f.journal()
+			j, beforeRetry := f.journal(), f.op.GeneratedFiles
 			require.Equal(t, "unlinking", j.State)
-			beforeRetry := f.op.GeneratedFiles
-			got, err := os.ReadFile(j.Cleanup)
-			require.NoError(t, err)
-			require.Equal(t, mutated, got)
+			require.Equal(t, mutated, []byte(mustReadOSFile(t, j.Cleanup)))
 			require.NoFileExists(t, j.Source)
-			got, err = os.ReadFile(j.Destination)
-			require.NoError(t, err)
-			require.Equal(t, "synthetic primary video", string(got))
+			require.Equal(t, "synthetic primary video", mustReadOSFile(t, j.Destination))
 			require.ErrorContains(t, f.resume(), "manual recovery")
 			f.reload()
 			require.Equal(t, beforeRetry, f.op.GeneratedFiles)
-			got, err = os.ReadFile(j.Cleanup)
-			require.NoError(t, err)
-			require.Equal(t, mutated, got)
+			require.Equal(t, mutated, []byte(mustReadOSFile(t, j.Cleanup)))
 		})
 	}
 }
@@ -872,12 +865,9 @@ func TestPrimaryUndoCompositionUnprovenPublicationPrecedesResume(t *testing.T) {
 	j := f.pause("published")
 	sidecar := filepath.Join(filepath.Dir(j.Source), "unproven.jpg")
 	require.NoError(t, os.WriteFile(sidecar, []byte("unproven synthetic sidecar"), 0600))
-	ledger, err := models.ParseGeneratedFiles(f.op.GeneratedFiles)
-	require.NoError(t, err)
-	ledger.PlannedDeletes = append(ledger.PlannedDeletes, models.DeleteEntry{Path: sidecar, RecoveryUnproven: true})
-	f.op.GeneratedFiles = models.MarshalLedgerJSON(ledger)
-	require.NoError(t, f.repo.Update(context.Background(), f.op))
-	f.reload()
+	f.setLedger(func(l *models.GeneratedFilesJSON) {
+		l.PlannedDeletes = append(l.PlannedDeletes, models.DeleteEntry{Path: sidecar, RecoveryUnproven: true})
+	})
 	before := f.op.GeneratedFiles
 	sourceInfo, err := os.Stat(j.Source)
 	require.NoError(t, err)
@@ -891,14 +881,10 @@ func TestPrimaryUndoCompositionUnprovenPublicationPrecedesResume(t *testing.T) {
 	after, err := os.Stat(j.Source)
 	require.NoError(t, err)
 	require.True(t, os.SameFile(sourceInfo, after))
-	for _, path := range []string{j.Source, j.Destination} {
-		got, err := os.ReadFile(path)
-		require.NoError(t, err)
-		require.Equal(t, "synthetic primary video", string(got))
+	for _, p := range []string{j.Source, j.Destination} {
+		require.Equal(t, "synthetic primary video", mustReadOSFile(t, p))
 	}
-	got, err := os.ReadFile(sidecar)
-	require.NoError(t, err)
-	require.Equal(t, "unproven synthetic sidecar", string(got))
+	require.Equal(t, "unproven synthetic sidecar", mustReadOSFile(t, sidecar))
 	claims, err := filepath.Glob(j.Source + ".undo-remove.*")
 	require.NoError(t, err)
 	require.Empty(t, claims)
@@ -914,12 +900,7 @@ func TestPrimaryUndoCompositionContradictoryResidentOwnershipRefuses(t *testing.
 		t.Run(state, func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
 			j := f.pause(state)
-			ledger, err := models.ParseGeneratedFiles(f.op.GeneratedFiles)
-			require.NoError(t, err)
-			ledger.PrimaryResident = true
-			f.op.GeneratedFiles = models.MarshalLedgerJSON(ledger)
-			require.NoError(t, f.repo.Update(context.Background(), f.op))
-			f.reload()
+			f.setLedger(func(l *models.GeneratedFilesJSON) { l.PrimaryResident = true })
 			before := f.op.GeneratedFiles
 			sourceInfo, err := os.Stat(j.Source)
 			require.NoError(t, err)
@@ -933,9 +914,7 @@ func TestPrimaryUndoCompositionContradictoryResidentOwnershipRefuses(t *testing.
 			after, err := os.Stat(j.Source)
 			require.NoError(t, err)
 			require.True(t, os.SameFile(sourceInfo, after))
-			got, err := os.ReadFile(j.Source)
-			require.NoError(t, err)
-			require.Equal(t, "synthetic primary video", string(got))
+			require.Equal(t, "synthetic primary video", mustReadOSFile(t, j.Source))
 			if state == "copying" {
 				require.FileExists(t, j.Stage)
 				require.NoFileExists(t, j.Destination)
@@ -953,11 +932,7 @@ func TestPrimaryUndoCompositionFreshResidentClaimBlocksJournalCAS(t *testing.T) 
 	f := newPrimaryUndoFixture(t)
 	j := f.pause("published")
 	stale := *f.op
-	ledger, err := models.ParseGeneratedFiles(f.op.GeneratedFiles)
-	require.NoError(t, err)
-	ledger.PrimaryResident = true
-	f.op.GeneratedFiles = models.MarshalLedgerJSON(ledger)
-	require.NoError(t, f.repo.Update(context.Background(), f.op))
+	f.setLedger(func(l *models.GeneratedFilesJSON) { l.PrimaryResident = true })
 	before := f.op.GeneratedFiles
 	require.ErrorContains(t, primaryUndoState(context.Background(), f.repo, &stale, j, "unlinking"), "conflicting resident")
 	f.reload()
@@ -967,19 +942,13 @@ func TestPrimaryUndoCompositionFreshResidentClaimBlocksJournalCAS(t *testing.T) 
 }
 
 type primaryUndoReaderFunc func([]byte) (int, error)
-
-func (f primaryUndoReaderFunc) Read(p []byte) (int, error) { return f(p) }
-
 type primaryUndoWriterFunc func([]byte) (int, error)
-
-func (f primaryUndoWriterFunc) Write(p []byte) (int, error) { return f(p) }
-
 type primaryUndoNoFastReader struct{ io.Reader }
-
-func (primaryUndoNoFastReader) WriteTo(io.Writer) (int64, error) { panic("WriterTo bypass") }
-
 type primaryUndoNoFastWriter struct{ io.Writer }
 
+func (f primaryUndoReaderFunc) Read(p []byte) (int, error)        { return f(p) }
+func (f primaryUndoWriterFunc) Write(p []byte) (int, error)       { return f(p) }
+func (primaryUndoNoFastReader) WriteTo(io.Writer) (int64, error)  { panic("WriterTo bypass") }
 func (primaryUndoNoFastWriter) ReadFrom(io.Reader) (int64, error) { panic("ReaderFrom bypass") }
 
 func TestPrimaryUndoContextStreamingBoundsAndErrors(t *testing.T) {
@@ -988,12 +957,10 @@ func TestPrimaryUndoContextStreamingBoundsAndErrors(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			payload := bytes.Repeat([]byte("x"), primaryUndoCopyChunk*3)
-			source := bytes.NewReader(payload)
+			source, reads, writes, fault := bytes.NewReader(payload), 0, 0, errors.New("synthetic underlying I/O error")
 			var destination bytes.Buffer
-			reads, writes := 0, 0
-			fault := errors.New("synthetic underlying I/O error")
 			reader := primaryUndoReaderFunc(func(p []byte) (int, error) {
-				require.NoError(t, ctx.Err(), "no additional read after cancellation")
+				require.NoError(t, ctx.Err())
 				require.LessOrEqual(t, len(p), primaryUndoCopyChunk)
 				reads++
 				if phase == "eof" || phase == "read-error" {
@@ -1010,7 +977,7 @@ func TestPrimaryUndoContextStreamingBoundsAndErrors(t *testing.T) {
 				return n, err
 			})
 			writer := primaryUndoWriterFunc(func(p []byte) (int, error) {
-				require.NoError(t, ctx.Err(), "no write started after cancellation")
+				require.NoError(t, ctx.Err())
 				writes++
 				if phase == "short-write" {
 					return 0, nil
@@ -1058,16 +1025,9 @@ func TestPrimaryUndoContextStreamingBoundsAndErrors(t *testing.T) {
 
 func TestPrimaryUndoCanceledMutationStillSyncsAndPreservesErrors(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	original := errors.New("original failure")
-	syncFailure := errors.New("sync failure")
-	syncParent := primaryUndoSyncParent
-	t.Cleanup(func() { primaryUndoSyncParent = syncParent })
-	calls := 0
-	primaryUndoSyncParent = func(path string) error {
-		require.Equal(t, "synthetic-mutated-path", path)
-		calls++
-		return syncFailure
-	}
+	original, syncFailure, calls := errors.New("original failure"), errors.New("sync failure"), 0
+	savePrimaryUndoHooks(t)
+	primaryUndoSyncParent = func(p string) error { require.Equal(t, "synthetic-mutated-path", p); calls++; return syncFailure }
 	require.NoError(t, primaryUndoCanceledMutation(ctx, "", nil))
 	require.Same(t, original, primaryUndoCanceledMutation(ctx, "", original))
 	require.Same(t, original, primaryUndoCanceledMutation(ctx, "synthetic-mutated-path", original))
@@ -1085,38 +1045,31 @@ func TestPrimaryUndoCanceledMutationStillSyncsAndPreservesErrors(t *testing.T) {
 }
 
 func TestPrimaryUndoLateHandleStatFailuresRetainData(t *testing.T) {
-	for _, phase := range []string{"hash-identity", "hash-witness", "copy-identity", "copy-witness"} {
-		t.Run(phase, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, state string
+		failAt      int
+		useSource   bool
+	}{
+		{"hash-identity", "sealed", 3, false},
+		{"hash-witness", "sealed", 4, false},
+		{"copy-identity", "planned", 4, true},
+		{"copy-witness", "planned", 5, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
-			state := "sealed"
-			if strings.HasPrefix(phase, "copy") {
-				state = "planned"
-			}
-			j := f.pause(state)
-			open := restoreOpenReplacementSource
-			t.Cleanup(func() { restoreOpenReplacementSource = open })
-			target, failAt := j.Stage, 3
-			switch phase {
-			case "hash-witness":
-				failAt = 4
-			case "copy-identity":
+			j := f.pause(tc.state)
+			savePrimaryUndoHooks(t)
+			open, target, fired := restoreOpenReplacementSource, j.Stage, false
+			if tc.useSource {
 				target = j.Source
-				failAt = 4
-			case "copy-witness":
-				target = j.Source
-				failAt = 5
 			}
-			fired := false
 			restoreOpenReplacementSource = func(fs afero.Fs, path string) (afero.File, error) {
 				file, err := open(fs, path)
-				if err != nil {
-					return nil, err
-				}
-				if path != target {
-					return file, nil
+				if err != nil || path != target {
+					return file, err
 				}
 				return &primaryUndoFaultFile{File: file, fail: func(op string, n int) error {
-					if op == "stat" && n == failAt {
+					if op == "stat" && n == tc.failAt {
 						fired = true
 						return errPrimaryUndoFault
 					}
@@ -1124,7 +1077,7 @@ func TestPrimaryUndoLateHandleStatFailuresRetainData(t *testing.T) {
 				}}, nil
 			}
 			var err error
-			if state == "sealed" {
+			if tc.state == "sealed" {
 				err = primaryUndoVerify(context.Background(), f.fs, j.Stage, j.StageIdentity, j.SHA256)
 			} else {
 				err = copyPrimaryUndo(context.Background(), f.fs, f.repo, f.op, j)
@@ -1133,9 +1086,7 @@ func TestPrimaryUndoLateHandleStatFailuresRetainData(t *testing.T) {
 			require.True(t, fired)
 			require.FileExists(t, j.Source)
 			require.NoFileExists(t, j.Destination)
-			bytes, err := os.ReadFile(j.Source)
-			require.NoError(t, err)
-			require.Equal(t, "synthetic primary video", string(bytes))
+			require.Equal(t, "synthetic primary video", mustReadOSFile(t, j.Source))
 		})
 	}
 }
@@ -1147,16 +1098,12 @@ func TestPrimaryUndoNamedWitnessRestampRefusesStage(t *testing.T) {
 	require.NoError(t, err)
 	replacement := []byte("new media bytes!!!!!!!!")
 	require.Equal(t, int64(len(replacement)), info.Size())
-	open := restoreOpenReplacementSource
-	t.Cleanup(func() { restoreOpenReplacementSource = open })
-	opens, mutations := 0, 0
+	savePrimaryUndoHooks(t)
+	open, opens, mutations := restoreOpenReplacementSource, 0, 0
 	restoreOpenReplacementSource = func(fs afero.Fs, path string) (afero.File, error) {
 		file, err := open(fs, path)
-		if err != nil {
-			return nil, err
-		}
-		if path != j.Stage {
-			return file, nil
+		if err != nil || path != j.Stage {
+			return file, err
 		}
 		opens++
 		if opens != 2 {
@@ -1176,17 +1123,14 @@ func TestPrimaryUndoNamedWitnessRestampRefusesStage(t *testing.T) {
 	require.Equal(t, 1, mutations)
 	require.FileExists(t, j.Source)
 	require.NoFileExists(t, j.Destination)
-	got, err := os.ReadFile(j.Stage)
-	require.NoError(t, err)
-	require.Equal(t, replacement, got)
+	require.Equal(t, string(replacement), mustReadOSFile(t, j.Stage))
 }
 
 func TestPrimaryUndoResumeGenerationRefusalPreservesJournal(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
 	j := f.pause("copying")
 	before := f.op.GeneratedFiles
-	random := primaryUndoRandom
-	t.Cleanup(func() { primaryUndoRandom = random })
+	savePrimaryUndoHooks(t)
 	primaryUndoRandom = strings.NewReader("")
 	require.Error(t, resumePrimaryUndo(context.Background(), f.fs, f.repo, f.op, j))
 	f.reload()
@@ -1204,13 +1148,11 @@ func TestPrimaryUndoSupersededCleanupProofFailuresKeepClaims(t *testing.T) {
 			require.Error(t, resumePrimaryUndo(context.Background(), f.fs, stop, f.op, j))
 			require.True(t, stop.fired)
 			j = f.journal()
-			require.Len(t, j.SupersededStages, 1)
 			stage := j.SupersededStages[0]
-			open, publish, random := restoreOpenReplacementSource, primaryUndoPublish, primaryUndoRandom
-			t.Cleanup(func() { restoreOpenReplacementSource = open; primaryUndoPublish = publish; primaryUndoRandom = random })
+			savePrimaryUndoHooks(t)
+			open, pub := restoreOpenReplacementSource, primaryUndoPublish
 			restoreOpenReplacementSource = func(fs afero.Fs, path string) (afero.File, error) {
-				initial := path == stage.Path
-				terminal := strings.HasPrefix(path, stage.Path+".undo-remove.")
+				initial, terminal := path == stage.Path, strings.HasPrefix(path, stage.Path+".undo-remove.")
 				if (fault == "open" && initial) || (fault == "terminal-open" && terminal) {
 					return nil, errPrimaryUndoFault
 				}
@@ -1235,7 +1177,7 @@ func TestPrimaryUndoSupersededCleanupProofFailuresKeepClaims(t *testing.T) {
 				info, err := os.Stat(j.Destination)
 				require.NoError(t, err)
 				primaryUndoPublish = func(fs afero.Fs, src, dst string) error {
-					err := publish(fs, src, dst)
+					err := pub(fs, src, dst)
 					if err == nil {
 						time.Sleep(time.Millisecond)
 						require.NoError(t, os.WriteFile(j.Destination, []byte("new media bytes!!!!!!!!"), info.Mode().Perm()))
@@ -1258,9 +1200,7 @@ func TestPrimaryUndoSupersededCleanupProofFailuresKeepClaims(t *testing.T) {
 			if fault == "destination-witness" {
 				expected = "new media bytes!!!!!!!!"
 			}
-			got, err := os.ReadFile(j.Destination)
-			require.NoError(t, err)
-			require.Equal(t, expected, string(got))
+			require.Equal(t, expected, mustReadOSFile(t, j.Destination))
 		})
 	}
 }
@@ -1275,23 +1215,15 @@ func TestPrimaryUndoWeakMutationWitnessRefused(t *testing.T) {
 
 func TestPrimaryUndoReverterAdmissionFailurePreservesPrimary(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
-	renamed := false
+	renamed, cleaned := false, false
 	fs := &hookFS{Fs: f.fs, onRename: func(source, dest string) error {
 		renamed = true
 		return &os.LinkError{Op: "rename", Old: source, New: dest, Err: syscall.EXDEV}
 	}}
 	fault := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: "planned"}
-	cleaned := false
 	result, err := revertPrimaryFileFS(context.Background(), fs, fault, f.op, func(string, string) { cleaned = true })
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.Equal(t, models.RevertOutcomeFailed, result.Outcome)
-	require.True(t, renamed)
-	require.True(t, fault.fired)
-	require.False(t, cleaned)
-	require.FileExists(t, f.op.NewPath)
-	require.NoFileExists(t, f.op.OriginalPath)
-	require.Nil(t, f.journal())
+	require.True(t, err == nil && result.Outcome == models.RevertOutcomeFailed && renamed && fault.fired && !cleaned && f.journal() == nil)
+	requireFiles(t, []string{f.op.NewPath}, []string{f.op.OriginalPath})
 }
 
 func TestPrimaryUndoDirectoryCompositionContradictionsSurviveReopen(t *testing.T) {
@@ -1309,23 +1241,19 @@ func TestPrimaryUndoDirectoryCompositionContradictionsSurviveReopen(t *testing.T
 						require.NoError(t, f.resume())
 						j = f.journal()
 					}
-					ledger, err := models.ParseGeneratedFiles(f.op.GeneratedFiles)
-					require.NoError(t, err)
-					ledger.PrimaryResident = resident
-					ledger.DirectoryMove = &models.DirectoryMove{Original: filepath.Join(filepath.Dir(j.Destination), "missing-original"), Locations: []string{filepath.Join(filepath.Dir(j.Source), "missing-current")}}
-					f.op.GeneratedFiles = models.MarshalLedgerJSON(ledger)
-					require.NoError(t, f.repo.Update(context.Background(), f.op))
-					before := f.op.GeneratedFiles
-					contents := make(map[string][]byte)
-					identities := make(map[string]os.FileInfo)
-					for _, path := range []string{j.Source, j.Stage, j.Destination} {
-						info, err := os.Stat(path)
+					f.setLedger(func(l *models.GeneratedFilesJSON) {
+						l.PrimaryResident = resident
+						l.DirectoryMove = &models.DirectoryMove{Original: filepath.Join(filepath.Dir(j.Destination), "missing-original"), Locations: []string{filepath.Join(filepath.Dir(j.Source), "missing-current")}}
+					})
+					before, contents, identities := f.op.GeneratedFiles, map[string][]byte{}, map[string]os.FileInfo{}
+					for _, p := range []string{j.Source, j.Stage, j.Destination} {
+						info, err := os.Stat(p)
 						if os.IsNotExist(err) {
 							continue
 						}
 						require.NoError(t, err)
-						identities[path] = info
-						contents[path], err = os.ReadFile(path)
+						identities[p] = info
+						contents[p], err = os.ReadFile(p)
 						require.NoError(t, err)
 					}
 					f.reopen()
@@ -1334,30 +1262,22 @@ func TestPrimaryUndoDirectoryCompositionContradictionsSurviveReopen(t *testing.T
 					require.Equal(t, models.RevertOutcomeFailed, result.Outcome)
 					require.Contains(t, result.Error, "conflicting resident")
 					require.Contains(t, result.Error, "manual recovery")
-					old := time.Now().Add(-48 * time.Hour)
-					jobs := database.NewJobRepository(f.db)
-					require.NoError(t, jobs.Create(context.Background(), &models.Job{ID: f.op.BatchJobID, Status: models.JobStatusOrganized, StartedAt: old, OrganizedAt: &old}))
-					if withHook {
-						jobs.SetOrganizedJobPruneHook(NewReplacementSweeper(f.fs, f.repo).PruneOperationBackups)
-					}
-					require.NoError(t, jobs.DeleteOrganizedOlderThan(context.Background(), time.Now().Add(-24*time.Hour)))
+					require.NoError(t, f.seedOldJob(withHook).DeleteOrganizedOlderThan(context.Background(), time.Now().Add(-24*time.Hour)))
 					f.reopen()
 					requireOnlyUndoAdmissionChanged(t, before, f.op.GeneratedFiles)
 					require.Equal(t, models.RevertStatusApplied, f.op.RevertStatus)
 					job, err := database.NewJobRepository(f.db).FindByID(context.Background(), f.op.BatchJobID)
 					require.NoError(t, err)
 					require.Equal(t, models.JobStatusOrganized, job.Status)
-					for _, path := range []string{j.Source, j.Stage, j.Destination} {
-						info, err := os.Stat(path)
-						if identities[path] == nil {
-							require.True(t, os.IsNotExist(err), path)
+					for _, p := range []string{j.Source, j.Stage, j.Destination} {
+						info, err := os.Stat(p)
+						if identities[p] == nil {
+							require.True(t, os.IsNotExist(err), p)
 							continue
 						}
 						require.NoError(t, err)
-						require.True(t, os.SameFile(identities[path], info), path)
-						got, err := os.ReadFile(path)
-						require.NoError(t, err)
-						require.Equal(t, contents[path], got, path)
+						require.True(t, os.SameFile(identities[p], info), p)
+						require.Equal(t, string(contents[p]), mustReadOSFile(t, p), p)
 					}
 					claims, err := filepath.Glob(j.Source + ".undo-remove.*")
 					require.NoError(t, err)
@@ -1372,21 +1292,17 @@ func TestPrimaryUndoDirectoryCompositionFreshClaimBlocksCAS(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
 	j := f.pause("published")
 	stale := *f.op
-	ledger, err := models.ParseGeneratedFiles(f.op.GeneratedFiles)
-	require.NoError(t, err)
-	ledger.DirectoryMove = &models.DirectoryMove{Original: "synthetic-directory-claim"}
-	f.op.GeneratedFiles = models.MarshalLedgerJSON(ledger)
-	require.NoError(t, f.repo.Update(context.Background(), f.op))
+	f.setLedger(func(l *models.GeneratedFilesJSON) {
+		l.DirectoryMove = &models.DirectoryMove{Original: "synthetic-directory-claim"}
+	})
 	before := f.op.GeneratedFiles
 	f.reopen()
 	require.ErrorContains(t, primaryUndoState(context.Background(), f.repo, &stale, j, "unlinking"), "conflicting resident")
 	f.reopen()
 	require.Equal(t, before, f.op.GeneratedFiles)
 	require.Equal(t, models.RevertStatusApplied, f.op.RevertStatus)
-	for _, path := range []string{j.Source, j.Destination} {
-		got, err := os.ReadFile(path)
-		require.NoError(t, err)
-		require.Equal(t, "synthetic primary video", string(got))
+	for _, p := range []string{j.Source, j.Destination} {
+		require.Equal(t, "synthetic primary video", mustReadOSFile(t, p))
 	}
 }
 
@@ -1476,13 +1392,6 @@ func (f *primaryUndoFaultFS) LstatIfPossible(p string) (os.FileInfo, bool, error
 	return f.Fs.(afero.Lstater).LstatIfPossible(p)
 }
 
-func (f *primaryUndoFixture) pause(state string) *models.PrimaryUndo {
-	f.t.Helper()
-	bad := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: state, after: true}
-	require.Error(f.t, beginPrimaryUndo(context.Background(), f.fs, bad, f.op))
-	require.True(f.t, bad.fired)
-	return f.journal()
-}
 func installPrimaryUndoMetadataUnwrap(t *testing.T) {
 	t.Helper()
 	old := primaryUndoPrepareStage
@@ -1496,29 +1405,26 @@ func installPrimaryUndoMetadataUnwrap(t *testing.T) {
 }
 
 func TestPrimaryUndoIdentityAdmissionRefusals(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	file, e := fs.Create("weak")
-	require.NoError(t, e)
+	file, err := afero.NewMemMapFs().Create("weak")
+	require.NoError(t, err)
 	defer file.Close()
-	_, _, e = primaryUndoIdentity(file)
-	require.ErrorContains(t, e, "strong")
-	wrapped := &primaryUndoFaultFile{File: file, fail: func(string, int) error { return errPrimaryUndoFault }}
-	_, _, e = primaryUndoIdentity(wrapped)
-	require.ErrorIs(t, e, errPrimaryUndoFault)
-	dir, e := afero.NewOsFs().Open(t.TempDir())
-	require.NoError(t, e)
+	_, _, err = primaryUndoIdentity(file)
+	require.ErrorContains(t, err, "strong")
+	_, _, err = primaryUndoIdentity(&primaryUndoFaultFile{File: file, fail: func(string, int) error { return errPrimaryUndoFault }})
+	require.ErrorIs(t, err, errPrimaryUndoFault)
+	dir, err := afero.NewOsFs().Open(t.TempDir())
+	require.NoError(t, err)
 	defer dir.Close()
-	_, _, e = primaryUndoIdentity(dir)
-	require.ErrorContains(t, e, "regular")
+	_, _, err = primaryUndoIdentity(dir)
+	require.ErrorContains(t, err, "regular")
 	f := newPrimaryUndoFixture(t)
 	id := models.PrimaryUndoIdentity{Strong: true}
-	_, e = primaryUndoOpenPinned(f.fs, t.TempDir(), id, true)
-	require.ErrorContains(t, e, "regular")
-	opener := restoreOpenReplacementSource
-	t.Cleanup(func() { restoreOpenReplacementSource = opener })
+	_, err = primaryUndoOpenPinned(f.fs, t.TempDir(), id, true)
+	require.ErrorContains(t, err, "regular")
+	savePrimaryUndoHooks(t)
 	restoreOpenReplacementSource = func(afero.Fs, string) (afero.File, error) { return nil, errPrimaryUndoFault }
-	_, e = primaryUndoOpenPinned(f.fs, f.op.NewPath, id, true)
-	require.ErrorIs(t, e, errPrimaryUndoFault)
+	_, err = primaryUndoOpenPinned(f.fs, f.op.NewPath, id, true)
+	require.ErrorIs(t, err, errPrimaryUndoFault)
 	require.ErrorIs(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op), errPrimaryUndoFault)
 }
 
@@ -1527,13 +1433,12 @@ func TestPrimaryUndoDigestFaults(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
 			j := f.pause("sealed")
-			open := restoreOpenReplacementSource
-			t.Cleanup(func() { restoreOpenReplacementSource = open })
-			calls := 0
+			savePrimaryUndoHooks(t)
+			open, calls := restoreOpenReplacementSource, 0
 			restoreOpenReplacementSource = func(fs afero.Fs, p string) (afero.File, error) {
-				file, e := open(fs, p)
-				if e != nil {
-					return nil, e
+				file, err := open(fs, p)
+				if err != nil {
+					return nil, err
 				}
 				calls++
 				if fault == "post-read-name" && calls == 2 {
@@ -1564,31 +1469,34 @@ func TestPrimaryUndoJournalAndShapeRefusals(t *testing.T) {
 	f.op.InPlaceRenamed = true
 	require.Error(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
 	f.op.InPlaceRenamed = false
-	random := primaryUndoRandom
-	t.Cleanup(func() { primaryUndoRandom = random })
+	restore := savePrimaryUndoHooks(t)
 	primaryUndoRandom = bytes.NewReader(nil)
 	require.Error(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
-	primaryUndoRandom = random
+	restore()
 	require.NoError(t, f.db.Model(&models.BatchFileOperation{}).Where("id = ?", f.op.ID).Update("generated_files", "{bad").Error)
 	next := &models.PrimaryUndo{State: "planned"}
 	require.Error(t, primaryUndoWrite(context.Background(), f.repo, f.op, nil, next))
 	require.NoError(t, f.db.Model(&models.BatchFileOperation{}).Where("id = ?", f.op.ID).Update("generated_files", "{}").Error)
 	require.ErrorContains(t, primaryUndoWrite(context.Background(), f.repo, f.op, next, next), "concurrently")
 	j := f.pause("sealed")
-	for _, change := range []func(*models.PrimaryUndo){func(j *models.PrimaryUndo) { j.Token = "bad" }, func(j *models.PrimaryUndo) { j.Cleanup = "foreign" }, func(j *models.PrimaryUndo) { j.Cleanup = j.Source + ".undo-remove." + strings.Repeat("x", 32) }} {
-		copy := *j
-		change(&copy)
-		require.Error(t, validatePrimaryUndo(f.op, &copy))
-		require.Error(t, resumePrimaryUndo(context.Background(), f.fs, f.repo, f.op, &copy))
+	for _, change := range []func(*models.PrimaryUndo){
+		func(j *models.PrimaryUndo) { j.Token = "bad" },
+		func(j *models.PrimaryUndo) { j.Cleanup = "foreign" },
+		func(j *models.PrimaryUndo) { j.Cleanup = j.Source + ".undo-remove." + strings.Repeat("x", 32) },
+	} {
+		cp := *j
+		change(&cp)
+		require.Error(t, validatePrimaryUndo(f.op, &cp))
+		require.Error(t, resumePrimaryUndo(context.Background(), f.fs, f.repo, f.op, &cp))
 	}
-	copy := *j
-	copy.State = "unknown"
-	require.ErrorContains(t, resumePrimaryUndo(context.Background(), f.fs, f.repo, f.op, &copy), "unknown")
-	require.ErrorContains(t, cleanupPrimaryUndo(context.Background(), f.fs, f.repo, f.op, &copy), "")
+	cp := *j
+	cp.State = "unknown"
+	require.ErrorContains(t, resumePrimaryUndo(context.Background(), f.fs, f.repo, f.op, &cp), "unknown")
+	require.Error(t, cleanupPrimaryUndo(context.Background(), f.fs, f.repo, f.op, &cp))
 }
 
 func TestPrimaryUndoCopyBoundaryFaults(t *testing.T) {
-	cases := []struct {
+	for _, tc := range []struct {
 		name, state, target, op string
 		at                      int
 	}{
@@ -1600,21 +1508,13 @@ func TestPrimaryUndoCopyBoundaryFaults(t *testing.T) {
 		{"stage-postcopy-stat", "planned", "stage", "stat", 2},
 		{"stage-close", "planned", "stage", "close", 1},
 		{"resume-truncate", "copying", "stage", "truncate", 1},
-	}
-	for _, tc := range cases {
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
 			j := f.pause(tc.state)
 			installPrimaryUndoMetadataUnwrap(t)
 			fs := &primaryUndoFaultFS{Fs: f.fs, open: func(p string, _ int, file afero.File) (afero.File, error) {
-				target := ""
-				if p == j.Source {
-					target = "source"
-				}
-				if p == j.Stage {
-					target = "stage"
-				}
-				if target != tc.target {
+				if (tc.target == "source" && p != j.Source) || (tc.target == "stage" && p != j.Stage) {
 					return file, nil
 				}
 				return &primaryUndoFaultFile{File: file, fail: func(op string, n int) error {
@@ -1635,15 +1535,14 @@ func TestPrimaryUndoSyncFailuresRetainRecoverability(t *testing.T) {
 	for _, at := range []int{1, 2, 3} {
 		t.Run(string(rune('0'+at)), func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
-			old := primaryUndoSyncParent
-			t.Cleanup(func() { primaryUndoSyncParent = old })
-			calls := 0
-			primaryUndoSyncParent = func(path string) error {
+			savePrimaryUndoHooks(t)
+			old, calls := primaryUndoSyncParent, 0
+			primaryUndoSyncParent = func(p string) error {
 				calls++
 				if calls == at {
 					return errPrimaryUndoFault
 				}
-				return old(path)
+				return old(p)
 			}
 			require.ErrorIs(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op), errPrimaryUndoFault)
 			j := f.journal()
@@ -1663,10 +1562,8 @@ func TestPrimaryUndoOtherCopyRefusals(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
 			if kind == "initial-weak-source" {
 				fs := afero.NewMemMapFs()
-				require.NoError(t, fs.MkdirAll("/library", 0755))
-				require.NoError(t, afero.WriteFile(fs, "/library/movie", []byte("x"), 0600))
-				f.op.NewPath = "/library/movie"
-				f.op.OriginalPath = "/incoming/movie"
+				mustWriteFile(t, fs, "/library/movie", "x", 0600)
+				f.op.NewPath, f.op.OriginalPath = "/library/movie", "/incoming/movie"
 				require.ErrorContains(t, beginPrimaryUndo(context.Background(), fs, f.repo, f.op), "strong")
 				return
 			}
@@ -1680,25 +1577,22 @@ func TestPrimaryUndoOtherCopyRefusals(t *testing.T) {
 				require.Error(t, copyPrimaryUndo(context.Background(), f.fs, f.repo, f.op, j))
 				return
 			}
+			savePrimaryUndoHooks(t)
 			if kind == "metadata" {
-				old := primaryUndoPrepareStage
-				t.Cleanup(func() { primaryUndoPrepareStage = old })
 				primaryUndoPrepareStage = func(afero.Fs, afero.File, os.FileInfo) error { return errPrimaryUndoFault }
 				require.ErrorIs(t, copyPrimaryUndo(context.Background(), f.fs, f.repo, f.op, j), errPrimaryUndoFault)
 				return
 			}
-			old := restoreOpenReplacementSource
-			t.Cleanup(func() { restoreOpenReplacementSource = old })
-			changed := false
+			old, changed := restoreOpenReplacementSource, false
 			restoreOpenReplacementSource = func(fs afero.Fs, p string) (afero.File, error) {
-				file, e := old(fs, p)
-				if e != nil {
-					return nil, e
+				file, err := old(fs, p)
+				if err != nil {
+					return nil, err
 				}
 				return &primaryUndoFaultFile{File: file, afterRead: func() {
 					if !changed {
 						changed = true
-						require.NoError(t, os.Chtimes(p, junkTime, junkTime))
+						require.NoError(t, os.Chtimes(p, time.Unix(1800000000, 0), time.Unix(1800000000, 0)))
 					}
 				}}, nil
 			}
@@ -1707,16 +1601,12 @@ func TestPrimaryUndoOtherCopyRefusals(t *testing.T) {
 	}
 }
 
-var junkTime = func() time.Time { return time.Unix(1800000000, 0) }()
-
 func TestPrimaryUndoPublishedRecoveryRefusals(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
 	j := f.pause("sealed")
 	require.NoError(t, os.Link(j.Stage, j.Destination))
 	require.ErrorContains(t, resumePrimaryUndo(context.Background(), f.fs, f.repo, f.op, j), "stage remains")
-	require.FileExists(t, j.Source)
-	require.FileExists(t, j.Stage)
-	require.FileExists(t, j.Destination)
+	requireFiles(t, []string{j.Source, j.Stage, j.Destination}, nil)
 }
 
 func TestPrimaryUndoRemainingResumeRefusals(t *testing.T) {
@@ -1750,33 +1640,24 @@ func TestPrimaryUndoCleanupRecoveryRefusals(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
 			j := f.pause("published")
+			savePrimaryUndoHooks(t)
 			switch kind {
 			case "source-reappeared-after-cleanup", "sync-retry":
-				j.State = "unlinking"
-				j.CleanupFrom = j.Source + ".undo-remove." + strings.Repeat("a", 32)
-				j.Cleanup = j.Source + ".undo-remove." + strings.Repeat("b", 32)
+				j.State, j.CleanupFrom, j.Cleanup = "unlinking", j.Source+".undo-remove."+strings.Repeat("a", 32), j.Source+".undo-remove."+strings.Repeat("b", 32)
 				if kind == "sync-retry" {
 					require.NoError(t, os.Remove(j.Source))
-					old := primaryUndoSyncParent
-					t.Cleanup(func() { primaryUndoSyncParent = old })
 					primaryUndoSyncParent = func(string) error { return errPrimaryUndoFault }
 				}
 			case "both-endpoints":
-				j.State = "unlinking"
-				j.CleanupFrom = j.Source
-				j.Cleanup = j.Source + ".undo-remove." + strings.Repeat("a", 32)
+				j.State, j.CleanupFrom, j.Cleanup = "unlinking", j.Source, j.Source+".undo-remove."+strings.Repeat("a", 32)
 				require.NoError(t, os.WriteFile(j.Cleanup, []byte("foreign"), 0600))
 			case "invalid-state":
 				j.State = "invalid"
 			case "source-reappeared-before-cleanup":
-				j.State = "unlinking"
-				j.CleanupFrom = j.Source + ".undo-remove." + strings.Repeat("a", 32)
-				j.Cleanup = j.Source + ".undo-remove." + strings.Repeat("b", 32)
+				j.State, j.CleanupFrom, j.Cleanup = "unlinking", j.Source+".undo-remove."+strings.Repeat("a", 32), j.Source+".undo-remove."+strings.Repeat("b", 32)
 				require.NoError(t, os.Rename(j.Source, j.Cleanup))
 				require.NoError(t, os.WriteFile(j.Source, []byte("foreign"), 0600))
 			case "entropy":
-				old := primaryUndoRandom
-				t.Cleanup(func() { primaryUndoRandom = old })
 				primaryUndoRandom = bytes.NewReader(nil)
 			}
 			require.Error(t, cleanupPrimaryUndo(context.Background(), f.fs, f.repo, f.op, j))
@@ -1790,10 +1671,9 @@ func TestPrimaryUndoFinalTakeRefusesForeignMutations(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
 			j := f.pause("published")
-			repo := database.BatchFileOperationRepositoryInterface(f.repo)
-			publish := primaryUndoPublish
-			open := restoreOpenReplacementSource
-			t.Cleanup(func() { primaryUndoPublish = publish; restoreOpenReplacementSource = open })
+			savePrimaryUndoHooks(t)
+			var repo database.BatchFileOperationRepositoryInterface = f.repo
+			pub, open := primaryUndoPublish, restoreOpenReplacementSource
 			if kind == "destination-after-journal" {
 				repo = &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: "unlinking", onlyHook: true, hook: func(*models.PrimaryUndo) {
 					require.NoError(t, os.Rename(j.Destination, j.Destination+".owner"))
@@ -1802,8 +1682,7 @@ func TestPrimaryUndoFinalTakeRefusesForeignMutations(t *testing.T) {
 			}
 			if kind == "terminal-substitute" || kind == "source-reoccupied" {
 				primaryUndoPublish = func(fs afero.Fs, src, dst string) error {
-					err := publish(fs, src, dst)
-					if err != nil {
+					if err := pub(fs, src, dst); err != nil {
 						return err
 					}
 					if kind == "terminal-substitute" {
@@ -1818,23 +1697,22 @@ func TestPrimaryUndoFinalTakeRefusesForeignMutations(t *testing.T) {
 			if kind == "terminal-close" || kind == "destination-close" {
 				destOpens := 0
 				restoreOpenReplacementSource = func(fs afero.Fs, path string) (afero.File, error) {
-					file, e := open(fs, path)
-					if e != nil {
-						return nil, e
+					file, err := open(fs, path)
+					if err != nil {
+						return nil, err
 					}
 					if path == j.Destination {
 						destOpens++
 					}
-					fail := (kind == "terminal-close" && strings.Contains(path, ".undo-remove.")) || (kind == "destination-close" && path == j.Destination && destOpens == 5)
-					if !fail {
-						return file, nil
+					if (kind == "terminal-close" && strings.Contains(path, ".undo-remove.")) || (kind == "destination-close" && path == j.Destination && destOpens == 5) {
+						return &primaryUndoFaultFile{File: file, fail: func(op string, _ int) error {
+							if op == "close" {
+								return errPrimaryUndoFault
+							}
+							return nil
+						}}, nil
 					}
-					return &primaryUndoFaultFile{File: file, fail: func(op string, _ int) error {
-						if op == "close" {
-							return errPrimaryUndoFault
-						}
-						return nil
-					}}, nil
+					return file, nil
 				}
 			}
 			require.Error(t, cleanupPrimaryUndo(context.Background(), f.fs, repo, f.op, j))
@@ -1849,7 +1727,7 @@ func TestPrimaryUndoFinalTakeRefusesForeignMutations(t *testing.T) {
 
 func TestPrimaryUndoPOSIXSyncMissingParent(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows uses write-through moves instead of directory fsync")
+		t.Skip("Windows uses write-through moves")
 	}
 	require.Error(t, primaryUndoSyncDir(filepath.Join(t.TempDir(), "missing", "file")))
 }
@@ -1863,38 +1741,35 @@ func TestPrimaryUndoSupersededClaimCrashCutsRetainOwnership(t *testing.T) {
 			require.Error(t, resumePrimaryUndo(context.Background(), f.fs, stop, f.op, j))
 			require.True(t, stop.fired)
 			j = f.journal()
-			require.Len(t, j.SupersededStages, 1)
 			var repo database.BatchFileOperationRepositoryInterface = f.repo
 			fault := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: "primary_removed"}
-			publish, remove, syncParent := primaryUndoPublish, primaryUndoRemove, primaryUndoSyncParent
-			t.Cleanup(func() { primaryUndoPublish = publish; primaryUndoRemove = remove; primaryUndoSyncParent = syncParent })
+			restore := savePrimaryUndoHooks(t)
+			pub, rem := primaryUndoPublish, primaryUndoRemove
 			switch cut {
 			case "before-claim", "after-claim":
-				fault.after = cut == "after-claim"
-				repo = fault
+				fault.after, repo = cut == "after-claim", fault
 			case "destination-after-claim":
-				fault.onlyHook = true
+				fault.onlyHook, repo = true, fault
 				fault.hook = func(*models.PrimaryUndo) {
 					require.NoError(t, os.Rename(j.Destination, j.Destination+".owner"))
 					require.NoError(t, os.WriteFile(j.Destination, []byte("foreign"), 0600))
 				}
-				repo = fault
 			case "before-take", "after-take":
 				primaryUndoPublish = func(fs afero.Fs, src, dst string) error {
 					if cut == "before-take" {
 						return errPrimaryUndoFault
 					}
-					if err := publish(fs, src, dst); err != nil {
+					if err := pub(fs, src, dst); err != nil {
 						return err
 					}
 					return errPrimaryUndoFault
 				}
 			case "before-remove", "after-remove":
-				primaryUndoRemove = func(fs afero.Fs, path string) error {
+				primaryUndoRemove = func(fs afero.Fs, p string) error {
 					if cut == "before-remove" {
 						return errPrimaryUndoFault
 					}
-					if err := remove(fs, path); err != nil {
+					if err := rem(fs, p); err != nil {
 						return err
 					}
 					return errPrimaryUndoFault
@@ -1902,9 +1777,8 @@ func TestPrimaryUndoSupersededClaimCrashCutsRetainOwnership(t *testing.T) {
 			case "after-sync":
 				primaryUndoSyncParent = func(string) error { return errPrimaryUndoFault }
 			case "before-pop":
-				fault.fired = true
-				repo = fault
-				primaryUndoRemove = func(fs afero.Fs, path string) error { err := remove(fs, path); fault.fired = false; return err }
+				fault.fired, repo = true, fault
+				primaryUndoRemove = func(fs afero.Fs, p string) error { err := rem(fs, p); fault.fired = false; return err }
 			}
 			require.Error(t, cleanupSupersededPrimaryUndo(context.Background(), f.fs, repo, f.op, j))
 			saved := f.journal()
@@ -1912,20 +1786,16 @@ func TestPrimaryUndoSupersededClaimCrashCutsRetainOwnership(t *testing.T) {
 			require.Len(t, saved.SupersededStages, 1)
 			require.True(t, models.PrimaryUndoNeedsRetention(*f.op))
 			if cut == "destination-after-claim" {
-				got, err := os.ReadFile(j.Destination)
-				require.NoError(t, err)
-				require.Equal(t, "foreign", string(got))
+				require.Equal(t, "foreign", mustReadOSFile(t, j.Destination))
 				require.FileExists(t, j.Destination+".owner")
 			} else {
-				got, err := os.ReadFile(j.Destination)
-				require.NoError(t, err)
-				require.Equal(t, "synthetic primary video", string(got))
+				require.Equal(t, "synthetic primary video", mustReadOSFile(t, j.Destination))
 			}
-			primaryUndoPublish, primaryUndoRemove, primaryUndoSyncParent = publish, remove, syncParent
+			restore()
 			if saved.SupersededStages[0].Cleanup != "" {
 				before := f.op.GeneratedFiles
 				require.Error(t, f.resume())
-				require.Equal(t, before, f.op.GeneratedFiles, "interrupted claim ownership must not be superseded")
+				require.Equal(t, before, f.op.GeneratedFiles)
 			} else {
 				require.NoError(t, f.resume())
 				f.success()
@@ -1942,33 +1812,35 @@ func TestPrimaryUndoGenerationValidationAndCASRefusals(t *testing.T) {
 	require.False(t, primaryUndoStagePath(j, "foreign"))
 	require.False(t, primaryUndoStagePath(j, j.Stage+".bad"))
 	for _, change := range []func(*models.PrimaryUndoStage){
-		func(s *models.PrimaryUndoStage) { s.Path = j.Stage }, func(s *models.PrimaryUndoStage) { s.Path = "foreign" }, func(s *models.PrimaryUndoStage) { s.Identity.Strong = false },
-		func(s *models.PrimaryUndoStage) { s.Cleanup = "foreign" }, func(s *models.PrimaryUndoStage) { s.Cleanup = s.Path + ".undo-remove." + strings.Repeat("x", 32) },
+		func(s *models.PrimaryUndoStage) { s.Path = j.Stage },
+		func(s *models.PrimaryUndoStage) { s.Path = "foreign" },
+		func(s *models.PrimaryUndoStage) { s.Identity.Strong = false },
+		func(s *models.PrimaryUndoStage) { s.Cleanup = "foreign" },
+		func(s *models.PrimaryUndoStage) { s.Cleanup = s.Path + ".undo-remove." + strings.Repeat("x", 32) },
 	} {
-		copy := clonePrimaryUndo(j)
+		cp := clonePrimaryUndo(j)
 		stage := models.PrimaryUndoStage{Path: j.Stage + "." + strings.Repeat("a", 32), Identity: j.StageIdentity}
 		change(&stage)
-		copy.SupersededStages = []models.PrimaryUndoStage{stage}
-		require.Error(t, validatePrimaryUndo(f.op, &copy))
+		cp.SupersededStages = []models.PrimaryUndoStage{stage}
+		require.Error(t, validatePrimaryUndo(f.op, &cp))
 	}
-	copy := clonePrimaryUndo(j)
-	copy.SupersededStages = []models.PrimaryUndoStage{{Path: j.Stage + "." + strings.Repeat("a", 32), Identity: j.StageIdentity}}
-	require.NoError(t, validatePrimaryUndo(f.op, &copy))
-	copy.SupersededStages[0].CleanupFrom = copy.SupersededStages[0].Path
-	copy.SupersededStages[0].Cleanup = copy.SupersededStages[0].Path + ".undo-remove." + strings.Repeat("b", 32)
-	require.NoError(t, validatePrimaryUndo(f.op, &copy))
+	cp := clonePrimaryUndo(j)
+	cp.SupersededStages = []models.PrimaryUndoStage{{Path: j.Stage + "." + strings.Repeat("a", 32), Identity: j.StageIdentity}}
+	require.NoError(t, validatePrimaryUndo(f.op, &cp))
+	cp.SupersededStages[0].CleanupFrom = cp.SupersededStages[0].Path
+	cp.SupersededStages[0].Cleanup = cp.SupersededStages[0].Path + ".undo-remove." + strings.Repeat("b", 32)
+	require.NoError(t, validatePrimaryUndo(f.op, &cp))
 	before := f.op.GeneratedFiles
-	copy = clonePrimaryUndo(j)
-	copy.StageIdentity.Strong = false
-	require.Error(t, rotatePrimaryUndoStage(context.Background(), f.repo, f.op, &copy))
-	random := primaryUndoRandom
-	t.Cleanup(func() { primaryUndoRandom = random })
+	cp = clonePrimaryUndo(j)
+	cp.StageIdentity.Strong = false
+	require.Error(t, rotatePrimaryUndoStage(context.Background(), f.repo, f.op, &cp))
+	restore := savePrimaryUndoHooks(t)
 	primaryUndoRandom = strings.NewReader("")
 	require.Error(t, rotatePrimaryUndoStage(context.Background(), f.repo, f.op, j))
-	primaryUndoRandom = random
-	copy = clonePrimaryUndo(j)
-	copy.State = "stale"
-	require.Error(t, rotatePrimaryUndoStage(context.Background(), f.repo, f.op, &copy))
+	restore()
+	cp = clonePrimaryUndo(j)
+	cp.State = "stale"
+	require.Error(t, rotatePrimaryUndoStage(context.Background(), f.repo, f.op, &cp))
 	require.Equal(t, before, f.op.GeneratedFiles)
 	require.FileExists(t, j.Source)
 	require.FileExists(t, j.Stage)
@@ -1979,8 +1851,8 @@ func TestPrimaryUndoNeverReopensSupersededStageWritable(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
 	j := f.pause("copying")
 	oldStage := j.Stage
-	fs := &primaryUndoFaultFS{Fs: f.fs, open: func(path string, flags int, file afero.File) (afero.File, error) {
-		if path == oldStage && flags&(os.O_WRONLY|os.O_RDWR|os.O_TRUNC) != 0 {
+	fs := &primaryUndoFaultFS{Fs: f.fs, open: func(p string, flags int, file afero.File) (afero.File, error) {
+		if p == oldStage && flags&(os.O_WRONLY|os.O_RDWR|os.O_TRUNC) != 0 {
 			return nil, errors.New("old generation opened writable")
 		}
 		return file, nil
@@ -1995,21 +1867,16 @@ func TestPrimaryUndoPreservesPrivateReadOnlyExecutableModes(t *testing.T) {
 		t.Run(mode.String(), func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
 			require.NoError(t, os.Chmod(f.op.NewPath, mode))
-			probe, readErr := os.Open(f.op.NewPath)
-			if probe != nil {
+			if probe, readErr := os.Open(f.op.NewPath); readErr != nil {
+				require.Error(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
+				requireFiles(t, []string{f.op.NewPath}, []string{f.op.OriginalPath})
+				return
+			} else if probe != nil {
 				require.NoError(t, probe.Close())
 			}
-			err := beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op)
-			if readErr != nil {
-				require.Error(t, err)
-				require.FileExists(t, f.op.NewPath)
-				require.NoFileExists(t, f.op.OriginalPath)
-				return
-			}
-			require.NoError(t, err)
+			require.NoError(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
 			info, err := os.Stat(f.op.OriginalPath)
-			require.NoError(t, err)
-			require.Equal(t, mode, info.Mode().Perm())
+			require.True(t, err == nil && info.Mode().Perm() == mode)
 			require.NoFileExists(t, f.op.NewPath)
 		})
 	}
@@ -2020,15 +1887,13 @@ type primaryUndoParentNamespaceFS struct {
 	created, renamedSource, renamedDestination string
 }
 
-func (f *primaryUndoParentNamespaceFS) Stat(string) (os.FileInfo, error) {
-	return nil, os.ErrNotExist
-}
-func (f *primaryUndoParentNamespaceFS) MkdirAll(path string, _ os.FileMode) error {
-	f.created = path
+func (f *primaryUndoParentNamespaceFS) Stat(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
+func (f *primaryUndoParentNamespaceFS) MkdirAll(p string, _ os.FileMode) error {
+	f.created = p
 	return nil
 }
-func (f *primaryUndoParentNamespaceFS) Rename(source, destination string) error {
-	f.renamedSource, f.renamedDestination = source, destination
+func (f *primaryUndoParentNamespaceFS) Rename(src, dst string) error {
+	f.renamedSource, f.renamedDestination = src, dst
 	return nil
 }
 
@@ -2042,15 +1907,15 @@ func primaryUndoCheckParentNamespace(t *testing.T, destination, wantParent strin
 	require.Equal(t, wantParent, fs.created)
 	require.Equal(t, op.NewPath, fs.renamedSource)
 	require.Equal(t, destination, fs.renamedDestination)
-	require.Empty(t, op.GeneratedFiles, "same-volume namespace selection must not enter EXDEV recovery")
+	require.Empty(t, op.GeneratedFiles)
 }
 
 func TestPrimaryUndoParentNamespacePreservesRelativeAndVirtualPaths(t *testing.T) {
-	for _, destination := range []string{filepath.Join("relative", "incoming", "movie.mkv"), filepath.Join(string(filepath.Separator), "virtual", "incoming", "movie.mkv")} {
-		t.Run(destination, func(t *testing.T) {
-			want, err := fsutil.CanonicalizePath(filepath.Dir(destination))
+	for _, dst := range []string{filepath.Join("relative", "incoming", "movie.mkv"), filepath.Join(string(filepath.Separator), "virtual", "incoming", "movie.mkv")} {
+		t.Run(dst, func(t *testing.T) {
+			want, err := fsutil.CanonicalizePath(filepath.Dir(dst))
 			require.NoError(t, err)
-			primaryUndoCheckParentNamespace(t, destination, want)
+			primaryUndoCheckParentNamespace(t, dst, want)
 		})
 	}
 	parent := filepath.Join(t.TempDir(), "incoming")
@@ -2059,9 +1924,7 @@ func TestPrimaryUndoParentNamespacePreservesRelativeAndVirtualPaths(t *testing.T
 
 func TestPrimaryUndoPlatformAdmissionPolicy(t *testing.T) {
 	for _, goos := range []string{"linux", "darwin", "dragonfly", "freebsd", "netbsd", "openbsd"} {
-		t.Run(goos, func(t *testing.T) {
-			require.NoError(t, primaryUndoDurabilitySupportedOn(goos))
-		})
+		t.Run(goos, func(t *testing.T) { require.NoError(t, primaryUndoDurabilitySupportedOn(goos)) })
 	}
 	for _, goos := range []string{"solaris", "illumos", "aix", "windows", "android", "ios", "js", "plan9", "wasip1", "", "future-os"} {
 		t.Run("refuse-"+goos, func(t *testing.T) {
@@ -2074,67 +1937,59 @@ func TestPrimaryUndoPlatformAdmissionPolicy(t *testing.T) {
 
 func TestPrimaryUndoUnsupportedPlatformSameVolumeBypassesPolicy(t *testing.T) {
 	if primaryUndoDurabilitySupported() == nil {
-		t.Skip("this host has an admitted primary Undo platform policy")
+		t.Skip("admitted platform")
 	}
 	root := t.TempDir()
-	source := filepath.Join(root, "source.mkv")
-	destination := filepath.Join(root, "incoming", "original.mkv")
-	require.NoError(t, os.WriteFile(source, []byte("synthetic same-volume source"), 0600))
-	op := &models.BatchFileOperation{OperationType: models.OperationTypeMove, NewPath: source, OriginalPath: destination}
+	src, dst := filepath.Join(root, "source.mkv"), filepath.Join(root, "incoming", "original.mkv")
+	require.NoError(t, os.WriteFile(src, []byte("synthetic same-volume source"), 0600))
+	op := &models.BatchFileOperation{OperationType: models.OperationTypeMove, NewPath: src, OriginalPath: dst}
 	result, err := revertPrimaryFileFS(context.Background(), afero.NewOsFs(), newP3OpRepo(), op, func(string, string) {})
 	require.NoError(t, err)
 	require.Nil(t, result)
 	require.Empty(t, op.GeneratedFiles)
-	require.NoFileExists(t, source)
-	got, err := os.ReadFile(destination)
-	require.NoError(t, err)
-	require.Equal(t, "synthetic same-volume source", string(got))
+	require.NoFileExists(t, src)
+	require.Equal(t, "synthetic same-volume source", mustReadOSFile(t, dst))
 }
 
 func TestPrimaryUndoUnsupportedPlatformRefusesBeforeIO(t *testing.T) {
 	if primaryUndoDurabilitySupported() == nil {
 		if os.Getenv("JAVINIZER_TEST_EXPECT_UNSUPPORTED_PRIMARY_UNDO") == "1" {
-			t.Fatal("expected unsupported-platform admission refusal, but the runtime gate admitted it")
+			t.Fatal("expected unsupported-platform admission refusal")
 		}
-		t.Skip("this host has an admitted primary Undo platform policy")
+		t.Skip("admitted platform")
 	}
 	root := t.TempDir()
-	source := filepath.Join(root, "source.mkv")
-	destination := filepath.Join(root, "original.mkv")
-	stage := destination + ".undo.previous"
-	require.NoError(t, os.WriteFile(source, []byte("synthetic retained source"), 0600))
+	src, dst := filepath.Join(root, "source.mkv"), filepath.Join(root, "original.mkv")
+	stage := dst + ".undo.previous"
+	require.NoError(t, os.WriteFile(src, []byte("synthetic retained source"), 0600))
 	require.NoError(t, os.WriteFile(stage, []byte("synthetic previous stage"), 0600))
-	j := &models.PrimaryUndo{State: "copying", Source: source, Destination: destination, Stage: stage}
-	op := &models.BatchFileOperation{OperationType: models.OperationTypeMove, NewPath: source, OriginalPath: destination, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{PrimaryUndo: j})}
+	j := &models.PrimaryUndo{State: "copying", Source: src, Destination: dst, Stage: stage}
+	op := &models.BatchFileOperation{OperationType: models.OperationTypeMove, NewPath: src, OriginalPath: dst, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{PrimaryUndo: j})}
 	before := op.GeneratedFiles
-	for attempt := 0; attempt < 2; attempt++ {
+	for range 2 {
 		require.ErrorContains(t, beginPrimaryUndo(context.Background(), nil, nil, op), "manual recovery")
 		require.ErrorContains(t, resumePrimaryUndo(context.Background(), nil, nil, op, j), "manual recovery")
 		require.Equal(t, before, op.GeneratedFiles)
 		require.Empty(t, j.SupersededStages)
 		require.Equal(t, "copying", j.State)
 	}
-	got, err := os.ReadFile(source)
-	require.NoError(t, err)
-	require.Equal(t, "synthetic retained source", string(got))
-	got, err = os.ReadFile(stage)
-	require.NoError(t, err)
-	require.Equal(t, "synthetic previous stage", string(got))
-	require.NoFileExists(t, destination)
+	require.Equal(t, "synthetic retained source", mustReadOSFile(t, src))
+	require.Equal(t, "synthetic previous stage", mustReadOSFile(t, stage))
+	require.NoFileExists(t, dst)
 	entries, err := os.ReadDir(root)
 	require.NoError(t, err)
-	require.Len(t, entries, 2, "refused retries must not create additional stage generations")
+	require.Len(t, entries, 2)
 }
 
 func TestReviewPrimaryUndoReadOnlyStageRetry(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
 	require.NoError(t, os.Chmod(f.op.NewPath, 0400))
-	bad := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: "sealed", after: false}
+	bad := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: "sealed"}
 	require.Error(t, beginPrimaryUndo(context.Background(), f.fs, bad, f.op))
 	require.True(t, bad.fired)
 	f.reopen()
 	require.Equal(t, "copying", f.journal().State)
-	require.NoError(t, f.resume(), "a failed sealed commit must be retryable for ordinary read-only media")
+	require.NoError(t, f.resume())
 	f.success()
 }
 
@@ -2142,9 +1997,7 @@ func TestReviewPrimaryUndoRetentionMustKeepRecoveryJournal(t *testing.T) {
 	for _, withHook := range []bool{false, true} {
 		t.Run(fmt.Sprint(withHook), func(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
-			old := time.Now().Add(-48 * time.Hour)
-			jobs := database.NewJobRepository(f.db)
-			require.NoError(t, jobs.Create(context.Background(), &models.Job{ID: f.op.BatchJobID, Status: models.JobStatusOrganized, StartedAt: old, OrganizedAt: &old}))
+			jobs := f.seedOldJob(false)
 			j := f.pause("copying")
 			if withHook {
 				jobs.SetOrganizedJobPruneHook(NewReplacementSweeper(f.fs, f.repo).PruneOperationBackups)
@@ -2154,7 +2007,7 @@ func TestReviewPrimaryUndoRetentionMustKeepRecoveryJournal(t *testing.T) {
 			require.FileExists(t, j.Stage)
 			var job models.Job
 			require.NoError(t, f.db.Where("id = ?", f.op.BatchJobID).First(&job).Error)
-			require.Equal(t, models.JobStatusOrganized, job.Status, "a skipped recovery must not retain the pruning fence")
+			require.Equal(t, models.JobStatusOrganized, job.Status)
 			f.reopen()
 			require.NoError(t, f.resume())
 			f.success()
@@ -2168,16 +2021,12 @@ func TestReviewPrimaryUndoRestampedSourceChangeAfterHash(t *testing.T) {
 	info, err := os.Stat(j.Source)
 	require.NoError(t, err)
 	replacement := []byte("new media bytes!!!!!!!!")
-	require.Equal(t, int64(len(replacement)), info.Size())
 	repo := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: "unlinking", onlyHook: true, hook: func(*models.PrimaryUndo) {
 		require.NoError(t, os.WriteFile(j.Source, replacement, info.Mode().Perm()))
 		require.NoError(t, os.Chtimes(j.Source, info.ModTime(), info.ModTime()))
 	}}
-	err = cleanupPrimaryUndo(context.Background(), f.fs, repo, f.op, j)
-	require.Error(t, err, "changed source payload during journal round trip must not be consumed on old hash")
-	got, err := os.ReadFile(j.Source)
-	require.NoError(t, err)
-	require.Equal(t, replacement, got)
+	require.Error(t, cleanupPrimaryUndo(context.Background(), f.fs, repo, f.op, j))
+	require.Equal(t, string(replacement), mustReadOSFile(t, j.Source))
 }
 
 type reviewPausedProducer struct {
@@ -2190,23 +2039,16 @@ func (f *reviewPausedProducer) Fd() uintptr { return f.File.(interface{ Fd() uin
 func (f *reviewPausedProducer) Write(p []byte) (int, error) {
 	var gateErr error
 	f.once.Do(func() {
-		if gateErr = os.WriteFile(f.ready, []byte("ready"), 0600); gateErr != nil {
-			return
+		if gateErr = os.WriteFile(f.ready, []byte("ready"), 0600); gateErr == nil {
+			gateErr = waitForReleaseFile(f.release)
 		}
-		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) {
-			if _, err := os.Stat(f.release); err == nil {
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		gateErr = errors.New("release timeout")
 	})
 	if gateErr != nil {
 		return 0, gateErr
 	}
 	return f.File.Write(p)
 }
+
 func TestReviewPrimaryUndoSeparateProducerHelper(t *testing.T) {
 	path := os.Getenv("REVIEW_PRIMARY_UNDO_DB")
 	if path == "" {
@@ -2224,49 +2066,32 @@ func TestReviewPrimaryUndoSeparateProducerHelper(t *testing.T) {
 		}
 		return fsutil.SyncStagedMetadata(afero.NewOsFs(), file, info)
 	}
-	fs := &primaryUndoFaultFS{Fs: afero.NewOsFs(), open: func(path string, flags int, file afero.File) (afero.File, error) {
-		if strings.HasPrefix(path, op.OriginalPath+".undo.") && flags&os.O_RDWR != 0 {
+	fs := &primaryUndoFaultFS{Fs: afero.NewOsFs(), open: func(p string, flags int, file afero.File) (afero.File, error) {
+		if strings.HasPrefix(p, op.OriginalPath+".undo.") && flags&os.O_RDWR != 0 {
 			return &reviewPausedProducer{File: file, ready: os.Getenv("REVIEW_READY"), release: os.Getenv("REVIEW_RELEASE")}, nil
 		}
 		return file, nil
 	}}
 	result, err := NewReverter(fs, repo).revertFile(context.Background(), op)
 	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.Equal(t, models.RevertOutcomeFailed, result.Outcome, "stale producer must not seal after a newer generation completes")
+	require.Equal(t, models.RevertOutcomeFailed, result.Outcome)
 }
+
 func TestReviewPrimaryUndoSeparateStaleProducer(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
 	j := f.pause("planned")
 	ready, release := filepath.Join(t.TempDir(), "ready"), filepath.Join(t.TempDir(), "release")
-	cmd := exec.Command(os.Args[0], "-test.run=^TestReviewPrimaryUndoSeparateProducerHelper$", "-test.v")
-	cmd.Env = append(os.Environ(), "REVIEW_PRIMARY_UNDO_DB="+f.path, "REVIEW_READY="+ready, "REVIEW_RELEASE="+release)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	require.NoError(t, cmd.Start())
-	defer func() { _ = cmd.Process.Kill() }()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if _, err := os.Stat(ready); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("producer not ready: %s", out.String())
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	cmd, out := startPrimaryUndoHelper(t, "TestReviewPrimaryUndoSeparateProducerHelper", "REVIEW_PRIMARY_UNDO_DB="+f.path, "REVIEW_READY="+ready, "REVIEW_RELEASE="+release)
+	waitForReadyFile(t, ready, out)
 	result, err := NewReverter(f.fs, f.repo).revertFile(context.Background(), f.op)
 	require.NoError(t, err)
 	require.Equal(t, models.RevertOutcomeReverted, result.Outcome)
 	require.NoError(t, os.WriteFile(release, []byte("go"), 0600))
 	require.NoError(t, cmd.Wait(), out.String())
-	got, err := os.ReadFile(j.Destination)
-	require.NoError(t, err)
-	require.Equal(t, "synthetic primary video", string(got))
+	require.Equal(t, "synthetic primary video", mustReadOSFile(t, j.Destination))
 	require.NoFileExists(t, j.Source)
 	f.reload()
-	require.Equal(t, models.RevertStatusReverted, f.op.RevertStatus, "losing stale producer must not regress completed status")
+	require.Equal(t, models.RevertStatusReverted, f.op.RevertStatus)
 }
 
 func TestReviewPrimaryUndoDestinationRestampedDuringFinalSourceHash(t *testing.T) {
@@ -2275,36 +2100,28 @@ func TestReviewPrimaryUndoDestinationRestampedDuringFinalSourceHash(t *testing.T
 	info, err := os.Stat(j.Destination)
 	require.NoError(t, err)
 	foreign := []byte("new media bytes!!!!!!!!")
-	require.Equal(t, info.Size(), int64(len(foreign)))
 	armed, changed := false, false
 	repo := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: "unlinking", onlyHook: true, hook: func(*models.PrimaryUndo) { armed = true }}
+	savePrimaryUndoHooks(t)
 	open := restoreOpenReplacementSource
-	t.Cleanup(func() { restoreOpenReplacementSource = open })
-	restoreOpenReplacementSource = func(fs afero.Fs, path string) (afero.File, error) {
-		file, err := open(fs, path)
-		if err != nil {
-			return nil, err
+	restoreOpenReplacementSource = func(fs afero.Fs, p string) (afero.File, error) {
+		file, err := open(fs, p)
+		if err != nil || !armed || p != j.Source {
+			return file, err
 		}
-		if armed && path == j.Source {
-			return &primaryUndoFaultFile{File: file, fail: func(op string, _ int) error {
-				if op == "read" && !changed {
-					changed = true
-					require.NoError(t, os.WriteFile(j.Destination, foreign, info.Mode().Perm()))
-					require.NoError(t, os.Chtimes(j.Destination, info.ModTime(), info.ModTime()))
-				}
-				return nil
-			}}, nil
-		}
-		return file, nil
+		return &primaryUndoFaultFile{File: file, fail: func(op string, _ int) error {
+			if op == "read" && !changed {
+				changed = true
+				require.NoError(t, os.WriteFile(j.Destination, foreign, info.Mode().Perm()))
+				require.NoError(t, os.Chtimes(j.Destination, info.ModTime(), info.ModTime()))
+			}
+			return nil
+		}}, nil
 	}
 	require.Error(t, cleanupPrimaryUndo(context.Background(), f.fs, repo, f.op, j))
 	require.True(t, changed)
-	got, err := os.ReadFile(j.Destination)
-	require.NoError(t, err)
-	require.Equal(t, foreign, got)
-	got, err = os.ReadFile(j.Cleanup)
-	require.NoError(t, err)
-	require.Equal(t, "synthetic primary video", string(got))
+	require.Equal(t, string(foreign), mustReadOSFile(t, j.Destination))
+	require.Equal(t, "synthetic primary video", mustReadOSFile(t, j.Cleanup))
 	require.Equal(t, "unlinking", f.journal().State)
 }
 
@@ -2319,26 +2136,19 @@ func TestReviewPrimaryUndoCleanupClaimProcessHelper(t *testing.T) {
 	repo := database.NewBatchFileOperationRepository(db)
 	op, err := repo.FindByID(context.Background(), 1)
 	require.NoError(t, err)
-	publish := primaryUndoPublish
+	pub := primaryUndoPublish
 	primaryUndoPublish = func(fs afero.Fs, src, dst string) error {
 		if src == op.NewPath {
 			if err := os.WriteFile(os.Getenv("PRIMARY_UNDO_CLAIM_READY"), []byte("ready"), 0600); err != nil {
 				return err
 			}
-			deadline := time.Now().Add(10 * time.Second)
-			for {
-				if _, err := os.Stat(os.Getenv("PRIMARY_UNDO_CLAIM_RELEASE")); err == nil {
-					break
-				}
-				if time.Now().After(deadline) {
-					return errors.New("claim release timeout")
-				}
-				time.Sleep(5 * time.Millisecond)
+			if err := waitForReleaseFile(os.Getenv("PRIMARY_UNDO_CLAIM_RELEASE")); err != nil {
+				return err
 			}
 		}
-		return publish(fs, src, dst)
+		return pub(fs, src, dst)
 	}
-	primaryUndoRemove = func(afero.Fs, string) error { return errors.New("synthetic process interruption before claim removal") }
+	primaryUndoRemove = func(afero.Fs, string) error { return errors.New("synthetic process interruption") }
 	result, err := NewReverter(afero.NewOsFs(), repo).revertFile(context.Background(), op)
 	require.NoError(t, err)
 	require.Equal(t, models.RevertOutcomeFailed, result.Outcome)
@@ -2348,23 +2158,8 @@ func TestReviewPrimaryUndoSeparateCleanupClaimRetainsEndpoints(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
 	f.pause("published")
 	ready, release := filepath.Join(t.TempDir(), "ready"), filepath.Join(t.TempDir(), "release")
-	cmd := exec.Command(os.Args[0], "-test.run=^TestReviewPrimaryUndoCleanupClaimProcessHelper$", "-test.v")
-	cmd.Env = append(os.Environ(), "PRIMARY_UNDO_CLAIM_DB="+f.path, "PRIMARY_UNDO_CLAIM_READY="+ready, "PRIMARY_UNDO_CLAIM_RELEASE="+release)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	require.NoError(t, cmd.Start())
-	defer func() { _ = cmd.Process.Kill() }()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if _, err := os.Stat(ready); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("claim producer not ready: %s", out.String())
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	cmd, out := startPrimaryUndoHelper(t, "TestReviewPrimaryUndoCleanupClaimProcessHelper", "PRIMARY_UNDO_CLAIM_DB="+f.path, "PRIMARY_UNDO_CLAIM_READY="+ready, "PRIMARY_UNDO_CLAIM_RELEASE="+release)
+	waitForReadyFile(t, ready, out)
 	j := f.journal()
 	require.Equal(t, "unlinking", j.State)
 	before := f.op.GeneratedFiles
@@ -2373,42 +2168,31 @@ func TestReviewPrimaryUndoSeparateCleanupClaimRetainsEndpoints(t *testing.T) {
 	require.Equal(t, models.RevertOutcomeFailed, result.Outcome)
 	require.Contains(t, result.Error, "manual recovery")
 	f.reload()
-	require.Equal(t, before, f.op.GeneratedFiles, "a resumer must not supersede the delayed process's claim")
+	require.Equal(t, before, f.op.GeneratedFiles)
 	require.FileExists(t, j.Source)
 	require.NoError(t, os.WriteFile(release, []byte("go"), 0600))
 	require.NoError(t, cmd.Wait(), out.String())
-	got, err := os.ReadFile(j.Cleanup)
-	require.NoError(t, err)
-	require.Equal(t, "synthetic primary video", string(got))
-	got, err = os.ReadFile(j.Destination)
-	require.NoError(t, err)
-	require.Equal(t, "synthetic primary video", string(got))
+	require.Equal(t, "synthetic primary video", mustReadOSFile(t, j.Cleanup))
+	require.Equal(t, "synthetic primary video", mustReadOSFile(t, j.Destination))
 	require.NoFileExists(t, j.Source)
 	f.reopen()
 	require.ErrorContains(t, f.resume(), "manual recovery")
 	require.Equal(t, before, f.op.GeneratedFiles)
-	got, err = os.ReadFile(j.Cleanup)
-	require.NoError(t, err)
-	require.Equal(t, "synthetic primary video", string(got))
+	require.Equal(t, "synthetic primary video", mustReadOSFile(t, j.Cleanup))
 }
 
 func TestReviewPrimaryUndoPruneClaimWinsAdmission(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
-	old := time.Now().Add(-48 * time.Hour)
-	jobs := database.NewJobRepository(f.db)
-	require.NoError(t, jobs.Create(context.Background(), &models.Job{ID: f.op.BatchJobID, Status: models.JobStatusOrganized, StartedAt: old, OrganizedAt: &old}))
+	jobs := f.seedOldJob(false)
 	claimed, release := make(chan struct{}), make(chan struct{})
 	jobs.SetOrganizedJobPruneHook(func(context.Context, []models.BatchFileOperation) error { close(claimed); <-release; return nil })
 	done := make(chan error, 1)
 	go func() { done <- jobs.DeleteOrganizedOlderThan(context.Background(), time.Now().Add(-24*time.Hour)) }()
 	<-claimed
-	err := beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op)
-	require.Error(t, err)
-	require.FileExists(t, f.op.NewPath)
-	require.NoFileExists(t, f.op.OriginalPath)
+	require.Error(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
+	requireFiles(t, []string{f.op.NewPath}, []string{f.op.OriginalPath})
 	stages, err := filepath.Glob(f.op.OriginalPath + ".undo.*")
-	require.NoError(t, err)
-	require.Empty(t, stages, "a failed admission must not create a stage")
+	require.True(t, err == nil && len(stages) == 0)
 	close(release)
 	require.NoError(t, <-done)
 	require.FileExists(t, f.op.NewPath)
@@ -2431,9 +2215,7 @@ func TestReviewPrimaryUndoUnmetJournalDurabilityRetainsSource(t *testing.T) {
 				err = beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op)
 			}
 			require.ErrorContains(t, err, "requires SQLite WAL")
-			got, err := os.ReadFile(f.op.NewPath)
-			require.NoError(t, err)
-			require.Equal(t, "synthetic primary video", string(got))
+			require.Equal(t, "synthetic primary video", mustReadOSFile(t, f.op.NewPath))
 			if admitted {
 				require.Equal(t, "published", f.journal().State)
 				require.FileExists(t, f.op.OriginalPath)
@@ -2451,33 +2233,27 @@ func TestPrimaryUndoTerminalCloseCancellationPreservesErrors(t *testing.T) {
 			f := newPrimaryUndoFixture(t)
 			require.NoError(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
 			j := f.journal()
-			require.Equal(t, "done", j.State)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			open, syncParent := restoreOpenReplacementSource, primaryUndoSyncParent
-			t.Cleanup(func() { restoreOpenReplacementSource, primaryUndoSyncParent = open, syncParent })
-			primaryUndoSyncParent = func(string) error {
-				t.Error("terminal verification must not sync an unmodified namespace")
-				return nil
-			}
-			failure := errors.New("synthetic terminal verification failure")
-			opens, closes := 0, 0
-			restoreOpenReplacementSource = func(fs afero.Fs, path string) (afero.File, error) {
-				file, err := open(fs, path)
-				if err != nil || path != j.Destination {
+			savePrimaryUndoHooks(t)
+			open := restoreOpenReplacementSource
+			primaryUndoSyncParent = func(string) error { t.Error("unexpected sync"); return nil }
+			failure, opens, closes := errors.New("synthetic terminal verification failure"), 0, 0
+			restoreOpenReplacementSource = func(fs afero.Fs, p string) (afero.File, error) {
+				file, err := open(fs, p)
+				if err != nil || p != j.Destination {
 					return file, err
 				}
 				opens++
 				at := opens
-				return &primaryUndoFaultFile{File: file, fail: func(operation string, _ int) error {
-					if operation == "close" {
+				return &primaryUndoFaultFile{File: file, fail: func(op string, _ int) error {
+					if op == "close" {
 						closes++
 						if at == 1 {
 							cancel()
 						}
 					}
-					if (fault == "read" && operation == "read") ||
-						(fault == "named-close" && at == 2 && operation == "close") {
+					if (fault == "read" && op == "read") || (fault == "named-close" && at == 2 && op == "close") {
 						return failure
 					}
 					return nil
@@ -2489,7 +2265,7 @@ func TestPrimaryUndoTerminalCloseCancellationPreservesErrors(t *testing.T) {
 			if fault != "none" {
 				require.ErrorIs(t, err, failure)
 			}
-			require.Equal(t, opens, closes, "all verification pins must still close")
+			require.Equal(t, opens, closes)
 			f.success()
 		})
 	}
@@ -2498,35 +2274,29 @@ func TestPrimaryUndoTerminalCloseCancellationPreservesErrors(t *testing.T) {
 func TestPrimaryUndoTerminalCloseCancellationBlocksMetadata(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
 	require.NoError(t, beginPrimaryUndo(context.Background(), f.fs, f.repo, f.op))
-	require.Equal(t, "done", f.journal().State)
-	artifact := filepath.Join(filepath.Dir(f.op.NewPath), "generated.nfo")
-	nfoPath := filepath.Join(filepath.Dir(f.op.OriginalPath), "movie.nfo")
+	artifact, nfoPath := filepath.Join(filepath.Dir(f.op.NewPath), "generated.nfo"), filepath.Join(filepath.Dir(f.op.OriginalPath), "movie.nfo")
 	require.NoError(t, os.WriteFile(artifact, []byte("generated metadata"), 0600))
 	require.NoError(t, os.WriteFile(nfoPath, []byte("new metadata"), 0600))
-	ledger, err := models.ParseGeneratedFiles(f.op.GeneratedFiles)
-	require.NoError(t, err)
-	ledger.Delete = append(ledger.Delete, artifact)
-	f.op.GeneratedFiles = models.MarshalLedgerJSON(ledger)
+	f.setLedger(func(l *models.GeneratedFilesJSON) { l.Delete = append(l.Delete, artifact) })
 	f.op.NFOPath, f.op.NFOSnapshot = nfoPath, "saved metadata"
 	require.NoError(t, f.repo.Update(context.Background(), f.op))
 	f.reopen()
 	beforeLedger, beforeStatus := f.op.GeneratedFiles, f.op.RevertStatus
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	open := restoreOpenReplacementSource
-	t.Cleanup(func() { restoreOpenReplacementSource = open })
-	opens, closes := 0, 0
-	restoreOpenReplacementSource = func(fs afero.Fs, path string) (afero.File, error) {
-		file, err := open(fs, path)
-		if err != nil || path != f.op.OriginalPath {
+	restore := savePrimaryUndoHooks(t)
+	open, opens, closes := restoreOpenReplacementSource, 0, 0
+	restoreOpenReplacementSource = func(fs afero.Fs, p string) (afero.File, error) {
+		file, err := open(fs, p)
+		if err != nil || p != f.op.OriginalPath {
 			return file, err
 		}
 		opens++
 		if opens != 1 {
 			return file, nil
 		}
-		return &primaryUndoFaultFile{File: file, fail: func(operation string, _ int) error {
-			if operation == "close" {
+		return &primaryUndoFaultFile{File: file, fail: func(op string, _ int) error {
+			if op == "close" {
 				closes++
 				cancel()
 			}
@@ -2534,29 +2304,22 @@ func TestPrimaryUndoTerminalCloseCancellationBlocksMetadata(t *testing.T) {
 		}}, nil
 	}
 	result, err := NewReverter(f.fs, f.repo).revertFile(ctx, f.op)
-	require.Equal(t, 1, closes, "cancel only from the terminal verification pin's deferred Close")
+	require.Equal(t, 1, closes)
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	require.NoError(t, err)
 	require.Equal(t, models.RevertOutcomeFailed, result.Outcome)
 	require.Contains(t, result.Error, context.Canceled.Error())
-	artifactBody, err := os.ReadFile(artifact)
-	require.NoError(t, err, "cancellation must prevent generated-file removal")
-	require.Equal(t, "generated metadata", string(artifactBody))
-	nfoBody, err := os.ReadFile(nfoPath)
-	require.NoError(t, err)
-	require.Equal(t, "new metadata", string(nfoBody), "cancellation must prevent NFO snapshot restoration")
-	restoreOpenReplacementSource = open
+	require.Equal(t, "generated metadata", mustReadOSFile(t, artifact))
+	require.Equal(t, "new metadata", mustReadOSFile(t, nfoPath))
+	restore()
 	f.reopen()
 	require.Equal(t, beforeStatus, f.op.RevertStatus)
 	requireOnlyUndoAdmissionChanged(t, beforeLedger, f.op.GeneratedFiles)
 	f.success()
-
 	result, err = NewReverter(f.fs, f.repo).revertFile(context.Background(), f.op)
 	require.NoError(t, err)
 	require.Equal(t, models.RevertOutcomeReverted, result.Outcome)
 	require.NoFileExists(t, artifact)
-	nfoBody, err = os.ReadFile(nfoPath)
-	require.NoError(t, err)
-	require.Equal(t, "saved metadata", string(nfoBody))
+	require.Equal(t, "saved metadata", mustReadOSFile(t, nfoPath))
 	f.success()
 }

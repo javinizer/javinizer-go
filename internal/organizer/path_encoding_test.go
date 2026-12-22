@@ -8,7 +8,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/template"
@@ -17,210 +16,109 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDetectPathEncodingInfo_EmptySource(t *testing.T) {
-	info := DetectPathEncodingInfo("", "")
-	assert.Equal(t, PathEncodingPOSIX, info.Encoding)
-}
+func TestPathEncodingHelpers(t *testing.T) {
+	t.Run("DetectPathEncodingInfo", func(t *testing.T) {
+		for _, tc := range []struct {
+			src, dst string
+			want     PathEncoding
+		}{
+			{"", "", PathEncodingPOSIX},
+			{`\\server\share\file.mp4`, `\\dest\share`, PathEncodingUNC},
+			{`C:\Users\test\file.mp4`, "", PathEncodingWindows},
+			{"/home/user/file.mp4", "", PathEncodingPOSIX},
+		} {
+			info := DetectPathEncodingInfo(tc.src, tc.dst)
+			assert.Equal(t, tc.want, info.Encoding)
+			if tc.want == PathEncodingUNC {
+				assert.Equal(t, tc.src, info.OriginalSource)
+				assert.Equal(t, tc.dst, info.Destination)
+			}
+		}
+	})
 
-func TestDetectPathEncodingInfo_UNCPath(t *testing.T) {
-	info := DetectPathEncodingInfo(`\\server\share\file.mp4`, `\\dest\share`)
-	assert.Equal(t, PathEncodingUNC, info.Encoding)
-	assert.Equal(t, `\\server\share\file.mp4`, info.OriginalSource)
-	assert.Equal(t, `\\dest\share`, info.Destination)
-}
+	t.Run("PrepareAndMisc", func(t *testing.T) {
+		assert.Equal(t, "//server/share/file.mp4", PathEncodingInfo{Encoding: PathEncodingUNC}.PrepareMatchPath(`\\server\share\file.mp4`))
+		assert.Equal(t, "/home/user/file.mp4", PathEncodingInfo{Encoding: PathEncodingPOSIX}.PrepareMatchPath("/home/user/file.mp4"))
+		assert.Equal(t, "//server/share/dest", PathEncodingInfo{Encoding: PathEncodingUNC}.PrepareDestination(`\\server\share\dest`))
+		assert.Equal(t, "/home/user/dest", PathEncodingInfo{Encoding: PathEncodingPOSIX}.PrepareDestination("/home/user/dest"))
+		assert.Equal(t, "/home/user/file.mp4", toPosixPath("/home/user/file.mp4"))
+		assert.Equal(t, filepath.Join("/base", "sub", "file.mp4"), JoinPath("/base", "sub", "file.mp4"))
+		assert.Equal(t, filepath.Join("sub", "file.mp4"), JoinPath("", "sub", "file.mp4"))
+		assert.Equal(t, `C:\base\sub`, joinPathUNC(`C:\base`, "", "sub"))
+		assert.Equal(t, `\\server`, uncShareRoot(`\\server`))
+		assert.Equal(t, "", uncShareRoot("/home/user"))
+	})
 
-func TestDetectPathEncodingInfo_WindowsLocalPath(t *testing.T) {
-	info := DetectPathEncodingInfo(`C:\Users\test\file.mp4`, "")
-	assert.Equal(t, PathEncodingWindows, info.Encoding)
-}
+	t.Run("pathDir", func(t *testing.T) {
+		for _, tc := range []struct{ in, want string }{
+			{"file.mp4", "."},
+			{"", "."},
+			{"/file.mp4", "/"},
+			{`C:\file.mp4`, `C:\`},
+			{`\\server\share`, `\\server\share`},
+		} {
+			assert.Equal(t, tc.want, pathDir(tc.in), tc.in)
+		}
+	})
 
-func TestDetectPathEncodingInfo_POSIXPath(t *testing.T) {
-	info := DetectPathEncodingInfo("/home/user/file.mp4", "")
-	assert.Equal(t, PathEncodingPOSIX, info.Encoding)
-}
+	t.Run("rebuildUNCTargetDir", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			plan   *OrganizePlan
+			src    string
+			dst    string
+			want   string
+			substr []string
+		}{
+			{"rename in-place", &OrganizePlan{RenameFolder: true, InPlace: true, FolderName: "NewFolder"}, `\\server\share\OldFolder\file.mp4`, `\\server\output`, `\\server\share\NewFolder`, nil},
+			{"rename in-place empty", &OrganizePlan{RenameFolder: true, InPlace: true}, `\\server\share\OldFolder\file.mp4`, `\\server\output`, `\\server\share\OldFolder`, nil},
+			{"empty dest", &OrganizePlan{FolderName: "ABC-123"}, `\\server\share\original.mp4`, "", "", []string{`\\server\share`, "ABC-123"}},
+			{"no folder name", &OrganizePlan{}, `\\server\share\original.mp4`, `\\server\output`, `\\server\output`, nil},
+		} {
+			got := rebuildUNCTargetDir(tc.plan, tc.src, tc.dst)
+			if tc.want != "" {
+				assert.Equal(t, tc.want, got, tc.name)
+			}
+			for _, s := range tc.substr {
+				assert.Contains(t, got, s, tc.name)
+			}
+		}
+	})
 
-func TestPrepareMatchPath_UNC(t *testing.T) {
-	info := PathEncodingInfo{Encoding: PathEncodingUNC}
-	result := info.PrepareMatchPath(`\\server\share\file.mp4`)
-	assert.Equal(t, "//server/share/file.mp4", result)
-}
+	t.Run("EncodePaths", func(t *testing.T) {
+		posix := (&OrganizePlan{TargetPath: "/dest/ABC-123/ABC-123.mp4", TargetDir: "/dest/ABC-123", SourcePath: "/source/ABC-123.mp4", SubfolderPath: "subfolder"}).
+			EncodePaths(PathEncodingInfo{Encoding: PathEncodingPOSIX})
+		assert.Equal(t, "/dest/ABC-123/ABC-123.mp4", posix.TargetPath)
+		assert.Equal(t, "/dest/ABC-123", posix.TargetDir)
+		assert.Equal(t, "/source/ABC-123.mp4", posix.SourcePath)
+		assert.Equal(t, "subfolder", posix.SubfolderPath)
 
-func TestPrepareMatchPath_POSIX(t *testing.T) {
-	info := PathEncodingInfo{Encoding: PathEncodingPOSIX}
-	result := info.PrepareMatchPath("/home/user/file.mp4")
-	assert.Equal(t, "/home/user/file.mp4", result)
-}
+		win := (&OrganizePlan{TargetPath: "/dest/ABC-123/ABC-123.mp4", TargetDir: "/dest/ABC-123", SourcePath: "/source/ABC-123.mp4", SubfolderPath: "sub/folder"}).
+			EncodePaths(PathEncodingInfo{Encoding: PathEncodingWindows})
+		assert.Equal(t, `\dest\ABC-123\ABC-123.mp4`, win.TargetPath)
+		assert.Equal(t, `\dest\ABC-123`, win.TargetDir)
+		assert.Equal(t, `\source\ABC-123.mp4`, win.SourcePath)
+		assert.Equal(t, `sub\folder`, win.SubfolderPath)
 
-func TestPrepareDestination_UNC(t *testing.T) {
-	info := PathEncodingInfo{Encoding: PathEncodingUNC}
-	result := info.PrepareDestination(`\\server\share\dest`)
-	assert.Equal(t, "//server/share/dest", result)
-}
+		unc := (&OrganizePlan{TargetPath: "/share/ABC-123/ABC-123.mp4", TargetDir: "/share/ABC-123", TargetFile: "ABC-123.mp4", SourcePath: "/share/original.mp4", SubfolderPath: "sub/folder", FolderName: "ABC-123"}).
+			EncodePaths(PathEncodingInfo{Encoding: PathEncodingUNC, OriginalSource: `\\server\share\original.mp4`, Destination: `\\server\output`})
+		assert.Equal(t, `\\server\share\original.mp4`, unc.SourcePath)
+		assert.Equal(t, `sub\folder`, unc.SubfolderPath)
+		assert.Contains(t, unc.TargetPath, `\\server`)
 
-func TestPrepareDestination_POSIX(t *testing.T) {
-	info := PathEncodingInfo{Encoding: PathEncodingPOSIX}
-	result := info.PrepareDestination("/home/user/dest")
-	assert.Equal(t, "/home/user/dest", result)
-}
-
-func TestEncodePaths_POSIX(t *testing.T) {
-	plan := &OrganizePlan{
-		TargetPath:    "/dest/ABC-123/ABC-123.mp4",
-		TargetDir:     "/dest/ABC-123",
-		SourcePath:    "/source/ABC-123.mp4",
-		SubfolderPath: "subfolder",
-	}
-	info := PathEncodingInfo{Encoding: PathEncodingPOSIX}
-	encoded := plan.EncodePaths(info)
-	assert.Equal(t, "/dest/ABC-123/ABC-123.mp4", encoded.TargetPath)
-	assert.Equal(t, "/dest/ABC-123", encoded.TargetDir)
-	assert.Equal(t, "/source/ABC-123.mp4", encoded.SourcePath)
-	assert.Equal(t, "subfolder", encoded.SubfolderPath)
-}
-
-func TestEncodePaths_Windows(t *testing.T) {
-	plan := &OrganizePlan{
-		TargetPath:    "/dest/ABC-123/ABC-123.mp4",
-		TargetDir:     "/dest/ABC-123",
-		SourcePath:    "/source/ABC-123.mp4",
-		SubfolderPath: "sub/folder",
-	}
-	info := PathEncodingInfo{Encoding: PathEncodingWindows}
-	encoded := plan.EncodePaths(info)
-	assert.Equal(t, `\dest\ABC-123\ABC-123.mp4`, encoded.TargetPath)
-	assert.Equal(t, `\dest\ABC-123`, encoded.TargetDir)
-	assert.Equal(t, `\source\ABC-123.mp4`, encoded.SourcePath)
-	assert.Equal(t, `sub\folder`, encoded.SubfolderPath)
-}
-
-func TestEncodePaths_UNC(t *testing.T) {
-	plan := &OrganizePlan{
-		TargetPath:    "/share/ABC-123/ABC-123.mp4",
-		TargetDir:     "/share/ABC-123",
-		TargetFile:    "ABC-123.mp4",
-		SourcePath:    "/share/original.mp4",
-		SubfolderPath: "sub/folder",
-		FolderName:    "ABC-123",
-	}
-	info := PathEncodingInfo{
-		Encoding:       PathEncodingUNC,
-		OriginalSource: `\\server\share\original.mp4`,
-		Destination:    `\\server\output`,
-	}
-	encoded := plan.EncodePaths(info)
-	assert.Equal(t, `\\server\share\original.mp4`, encoded.SourcePath)
-	assert.Equal(t, `sub\folder`, encoded.SubfolderPath)
-	assert.Contains(t, encoded.TargetPath, `\\server`)
-}
-
-func TestToPosixPath_POSIXPath(t *testing.T) {
-	result := toPosixPath("/home/user/file.mp4")
-	assert.Equal(t, "/home/user/file.mp4", result)
-}
-
-func TestJoinPath_POSIXBase(t *testing.T) {
-	result := JoinPath("/base", "sub", "file.mp4")
-	assert.Equal(t, filepath.Join("/base", "sub", "file.mp4"), result)
-}
-
-func TestJoinPath_EmptyBase(t *testing.T) {
-	result := JoinPath("", "sub", "file.mp4")
-	assert.Equal(t, filepath.Join("sub", "file.mp4"), result)
-}
-
-func TestPathDir_SingleComponent(t *testing.T) {
-	assert.Equal(t, ".", pathDir("file.mp4"))
-}
-
-func TestPathDir_Empty(t *testing.T) {
-	assert.Equal(t, ".", pathDir(""))
-}
-
-func TestPathDir_RootSlash(t *testing.T) {
-	assert.Equal(t, "/", pathDir("/file.mp4"))
-}
-
-func TestPathDir_WindowsDriveRoot(t *testing.T) {
-	assert.Equal(t, `C:\`, pathDir(`C:\file.mp4`))
-}
-
-func TestUncShareRoot_UNCPathServerOnly(t *testing.T) {
-	result := uncShareRoot(`\\server`)
-	assert.Equal(t, `\\server`, result)
-}
-
-func TestUncShareRoot_NonUNC(t *testing.T) {
-	result := uncShareRoot(`/home/user`)
-	assert.Equal(t, "", result)
-}
-
-func TestRebuildUNCTargetDir_RenameFolderInPlace(t *testing.T) {
-	plan := &OrganizePlan{
-		PreserveSourcePath: false,
-		RenameFolder:       true,
-		InPlace:            true,
-		FolderName:         "NewFolder",
-	}
-	result := rebuildUNCTargetDir(plan, `\\server\share\OldFolder\file.mp4`, `\\server\output`)
-	assert.Equal(t, `\\server\share\NewFolder`, result)
-}
-
-func TestRebuildUNCTargetDir_RenameFolderInPlaceEmptyFolderName(t *testing.T) {
-	plan := &OrganizePlan{
-		PreserveSourcePath: false,
-		RenameFolder:       true,
-		InPlace:            true,
-		FolderName:         "",
-	}
-	result := rebuildUNCTargetDir(plan, `\\server\share\OldFolder\file.mp4`, `\\server\output`)
-	assert.Equal(t, `\\server\share\OldFolder`, result)
-}
-
-func TestRebuildUNCTargetDir_EmptyDestination(t *testing.T) {
-	plan := &OrganizePlan{
-		PreserveSourcePath: false,
-		RenameFolder:       false,
-		FolderName:         "ABC-123",
-	}
-	result := rebuildUNCTargetDir(plan, `\\server\share\original.mp4`, "")
-	assert.Contains(t, result, `\\server\share`)
-	assert.Contains(t, result, "ABC-123")
-}
-
-func TestRebuildUNCTargetDir_NoFolderName(t *testing.T) {
-	plan := &OrganizePlan{
-		PreserveSourcePath: false,
-		RenameFolder:       false,
-		FolderName:         "",
-	}
-	result := rebuildUNCTargetDir(plan, `\\server\share\original.mp4`, `\\server\output`)
-	assert.Equal(t, `\\server\output`, result)
-}
-
-func TestEncodePaths_UNCPrefersPlanSourcePathOverSharedOriginalSource(t *testing.T) {
-	sharedInfo := PathEncodingInfo{
-		Encoding:       PathEncodingUNC,
-		OriginalSource: `\\server\share\dir1\IPX-123-pt1.mp4`,
-		Destination:    "",
-	}
-	plan2 := &OrganizePlan{
-		SourcePath:         `//server/share/dir2/IPX-123-pt2.mp4`,
-		TargetFile:         "IPX-123-pt2.mp4",
-		PreserveSourcePath: true,
-	}
-
-	encoded := plan2.EncodePaths(sharedInfo)
-	assert.Equal(t, `\\server\share\dir2\IPX-123-pt2.mp4`, encoded.SourcePath)
-	assert.Equal(t, `\\server\share\dir2`, encoded.TargetDir)
-	assert.Equal(t, `\\server\share\dir2\IPX-123-pt2.mp4`, encoded.TargetPath)
+		uncPref := (&OrganizePlan{SourcePath: `//server/share/dir2/IPX-123-pt2.mp4`, TargetFile: "IPX-123-pt2.mp4", PreserveSourcePath: true}).
+			EncodePaths(PathEncodingInfo{Encoding: PathEncodingUNC, OriginalSource: `\\server\share\dir1\IPX-123-pt1.mp4`})
+		assert.Equal(t, `\\server\share\dir2\IPX-123-pt2.mp4`, uncPref.SourcePath)
+		assert.Equal(t, `\\server\share\dir2`, uncPref.TargetDir)
+		assert.Equal(t, `\\server\share\dir2\IPX-123-pt2.mp4`, uncPref.TargetPath)
+	})
 }
 
 type folderBudgetRecordingEngine struct {
 	template.EngineInterface
-	calls                 []string
-	budgets               []int
-	initialErr, budgetErr error
-	budgetResult          *string
+	calls      []string
+	budgets    []int
+	initialErr error
 }
 
 func (e *folderBudgetRecordingEngine) Execute(format string, ctx *template.Context) (string, error) {
@@ -230,15 +128,10 @@ func (e *folderBudgetRecordingEngine) Execute(format string, ctx *template.Conte
 	}
 	return e.EngineInterface.Execute(format, ctx)
 }
+
 func (e *folderBudgetRecordingEngine) ExecuteWithMaxBytes(format string, ctx *template.Context, budget int) (string, error) {
 	e.calls = append(e.calls, "budget:"+format)
 	e.budgets = append(e.budgets, budget)
-	if e.budgetErr != nil {
-		return "", e.budgetErr
-	}
-	if e.budgetResult != nil {
-		return *e.budgetResult, nil
-	}
 	return e.EngineInterface.ExecuteWithMaxBytes(format, ctx, budget)
 }
 
@@ -248,23 +141,20 @@ func TestPathLengthRegression_SharedFolderBudgetStrategyBoundaries(t *testing.T)
 		inplace, dedicated, organizeMode bool
 		limit                            int
 	}{
-		{name: "organize nested UTF8", limit: 90},
-		{name: "organize unlimited", limit: 0},
-		{name: "organize negative", limit: -1},
-		{name: "dedicated source parent", inplace: true, dedicated: true, limit: 90},
-		{name: "mixed untouched", inplace: true, limit: 90},
-		{name: "mixed organize destination", inplace: true, organizeMode: true, limit: 90},
+		{"organize nested UTF8", false, false, false, 90},
+		{"organize unlimited", false, false, false, 0},
+		{"organize negative", false, false, false, -1},
+		{"dedicated source parent", true, true, false, 90},
+		{"mixed untouched", true, false, false, 90},
+		{"mixed organize destination", true, false, true, 90},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := afero.NewMemMapFs()
 			source := "/source/old/ABC-001.mp4"
-			require.NoError(t, fs.MkdirAll(filepath.Dir(source), 0755))
-			require.NoError(t, afero.WriteFile(fs, source, []byte("video"), 0644))
+			seedMem(t, fs, map[string]string{source: "video"})
 			if !tc.dedicated {
-				require.NoError(t, afero.WriteFile(fs, "/source/old/XYZ-002.mp4", []byte("video"), 0644))
+				seedMem(t, fs, map[string]string{"/source/old/XYZ-002.mp4": "video"})
 			}
-			m, err := matcher.NewMatcher(&matcher.Config{})
-			require.NoError(t, err)
 			cfg := &Config{FolderFormat: "<TITLE>", MaxPathLength: tc.limit, OperationMode: operationmode.OperationModeOrganize, SubfolderFormat: []string{"映", "画", "***"}}
 			engine := &folderBudgetRecordingEngine{EngineInterface: template.NewEngine()}
 			var strategy OperationStrategy = newOrganizeStrategy(fs, cfg, engine, nil)
@@ -274,7 +164,7 @@ func TestPathLengthRegression_SharedFolderBudgetStrategyBoundaries(t *testing.T)
 				if tc.organizeMode {
 					cfg.OperationMode = operationmode.OperationModeOrganize
 				}
-				strategy = newInPlaceStrategy(fs, cfg, m, engine)
+				strategy = newInPlaceStrategy(fs, cfg, mustMatcher(t), engine)
 				base = "/source"
 				if tc.organizeMode && !tc.dedicated {
 					base = "/dest"
@@ -298,9 +188,9 @@ func TestPathLengthRegression_SharedFolderBudgetStrategyBoundaries(t *testing.T)
 	}
 }
 
-func TestPathLengthRegression_SharedBudgetErrorsKeepStrategyWording(t *testing.T) {
+func TestPathLengthRegression_ErrorsAndLongPaths(t *testing.T) {
 	for _, inplace := range []bool{false, true} {
-		t.Run(fmt.Sprint(inplace), func(t *testing.T) {
+		t.Run("shared/"+fmt.Sprint(inplace), func(t *testing.T) {
 			fs := afero.NewMemMapFs()
 			cfg := &Config{FolderFormat: "<TITLE>", MaxPathLength: 12, OperationMode: operationmode.OperationModeOrganize}
 			engine := &folderBudgetRecordingEngine{EngineInterface: template.NewEngine()}
@@ -322,63 +212,29 @@ func TestPathLengthRegression_SharedBudgetErrorsKeepStrategyWording(t *testing.T
 			require.Empty(t, engine.budgets)
 		})
 	}
-}
 
-func TestPathLengthRegression_InplaceStrategy_LongDir(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	engine := template.NewEngine()
-	cfg := &Config{
-		FolderFormat:      "<ID> - <TITLE>",
-		FileFormat:        "<ID>.mp4",
-		MaxTitleLength:    100,
-		MaxPathLength:     240,
-		OperationMode:     operationmode.OperationModeInPlace,
-		RenameFile:        true,
-		MediaFormatConfig: MediaFormatConfig{},
-	}
+	t.Run("inplace long dir", func(t *testing.T) {
+		fs := afero.NewMemMapFs()
+		src := "/very/long/source/directory/path/that/exceeds/the/max/path/length/limit/by/itself/when/combined/with/overhead/and/makes/the/total/exceed/two/hundred/and/forty/bytes/easily/so/that/folderMaxBytes/is/zero/and/then/some/more/path/components/just/to/be/sure/ABC-001.mp4"
+		seedMem(t, fs, map[string]string{src: "test"})
+		cfg := &Config{FolderFormat: "<ID> - <TITLE>", FileFormat: "<ID>.mp4", MaxTitleLength: 100, MaxPathLength: 240, OperationMode: operationmode.OperationModeInPlace, RenameFile: true}
+		_, err := newInPlaceStrategy(fs, cfg, nil, template.NewEngine()).Plan(newMatch("ABC-001", src), &models.Movie{ID: "ABC-001", Title: "Test Movie Title"}, "/dest", false)
+		require.ErrorContains(t, err, "path validation failed")
+	})
 
-	longSourceDir := "/very/long/source/directory/path/that/exceeds/the/max/path/length/limit/by/itself/when/combined/with/overhead/and/makes/the/total/exceed/two/hundred/and/forty/bytes/easily/so/that/folderMaxBytes/is/zero/and/then/some/more/path/components/just/to/be/sure"
-	sourceFile := longSourceDir + "/ABC-001.mp4"
-	_ = fs.MkdirAll(longSourceDir, 0755)
-	_ = afero.WriteFile(fs, sourceFile, []byte("test"), 0644)
-
-	match := models.FileMatchInfo{Path: sourceFile, MovieID: "ABC-001", Name: "ABC-001.mp4"}
-	movie := &models.Movie{ID: "ABC-001", Title: "Test Movie Title"}
-
-	strategy := newInPlaceStrategy(fs, cfg, nil, engine)
-	_, err := strategy.Plan(match, movie, "/dest", false)
-
-	require.Error(t, err, "should error when path exceeds max_path_length")
-	assert.Contains(t, err.Error(), "path validation failed", "error should mention path validation")
-}
-
-func TestPathLengthRegression_InplaceNoRenameFolder_LongPath(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	engine := template.NewEngine()
-	cfg := &Config{
-		FolderFormat:      "<ID> - <TITLE>",
-		FileFormat:        "<ID>.mp4",
-		MaxTitleLength:    100,
-		MaxPathLength:     10,
-		OperationMode:     operationmode.OperationModeInPlaceNoRenameFolder,
-		RenameFile:        true,
-		MediaFormatConfig: MediaFormatConfig{},
-	}
-
-	sourceFile := "/source/ABC-001-very-long-filename-that-exceeds-the-limit.mp4"
-	_ = fs.MkdirAll("/source", 0755)
-	_ = afero.WriteFile(fs, sourceFile, []byte("test"), 0644)
-
-	match := models.FileMatchInfo{Path: sourceFile, MovieID: "ABC-001", Name: "ABC-001-very-long-filename-that-exceeds-the-limit.mp4"}
-	movie := &models.Movie{ID: "ABC-001", Title: "Test Movie Title"}
-
-	strategy := newInPlaceNoRenameFolderStrategy(fs, cfg, nil, engine)
-	plan, err := strategy.Plan(match, movie, "/dest", false)
-	if err != nil {
-		assert.Contains(t, err.Error(), "path validation failed", "error should mention path validation")
-	} else {
-		assert.LessOrEqual(t, len(plan.TargetPath), 10, "path should be truncated to fit within max_path_length")
-	}
+	t.Run("inplace no-rename-folder long path", func(t *testing.T) {
+		fs := afero.NewMemMapFs()
+		src := "/source/ABC-001-very-long-filename-that-exceeds-the-limit.mp4"
+		seedMem(t, fs, map[string]string{src: "test"})
+		cfg := &Config{FolderFormat: "<ID> - <TITLE>", FileFormat: "<ID>.mp4", MaxTitleLength: 100, MaxPathLength: 10, OperationMode: operationmode.OperationModeInPlaceNoRenameFolder, RenameFile: true}
+		match := models.FileMatchInfo{Path: src, MovieID: "ABC-001", Name: filepath.Base(src)}
+		plan, err := newInPlaceNoRenameFolderStrategy(fs, cfg, nil, template.NewEngine()).Plan(match, &models.Movie{ID: "ABC-001", Title: "Test Movie Title"}, "/dest", false)
+		if err != nil {
+			assert.Contains(t, err.Error(), "path validation failed")
+		} else {
+			assert.LessOrEqual(t, len(plan.TargetPath), 10)
+		}
+	})
 }
 
 func TestStagingPathBudgetIsLocalAndSigned(t *testing.T) {
@@ -388,13 +244,13 @@ func TestStagingPathBudgetIsLocalAndSigned(t *testing.T) {
 		mode                operationmode.OperationMode
 		nilConfig           bool
 	}{
-		{name: "longer stage", staged: "long-private-stage", final: "out", max: 100, want: 115, mode: operationmode.OperationModeInPlaceNoRenameFolder},
-		{name: "shorter stage", staged: "tmp", final: "long-final-folder", max: 100, want: 86, mode: operationmode.OperationModeInPlaceNoRenameFolder},
-		{name: "nonpositive guard", staged: "a", final: "very-long-final-folder", max: 1, want: 1, mode: operationmode.OperationModeInPlaceNoRenameFolder},
-		{name: "ordinary command", staged: "stage", max: 100, want: 100, mode: operationmode.OperationModeInPlaceNoRenameFolder},
-		{name: "disabled limit", staged: "stage", final: "out", max: 0, want: 0, mode: operationmode.OperationModeInPlaceNoRenameFolder},
-		{name: "other strategy", staged: "stage", final: "out", max: 100, want: 100, mode: operationmode.OperationModeOrganize},
-		{name: "nil config", staged: "stage", final: "out", nilConfig: true, mode: operationmode.OperationModeInPlaceNoRenameFolder},
+		{"longer stage", "long-private-stage", "out", 100, 115, operationmode.OperationModeInPlaceNoRenameFolder, false},
+		{"shorter stage", "tmp", "long-final-folder", 100, 86, operationmode.OperationModeInPlaceNoRenameFolder, false},
+		{"nonpositive guard", "a", "very-long-final-folder", 1, 1, operationmode.OperationModeInPlaceNoRenameFolder, false},
+		{"ordinary command", "stage", "", 100, 100, operationmode.OperationModeInPlaceNoRenameFolder, false},
+		{"disabled limit", "stage", "out", 0, 0, operationmode.OperationModeInPlaceNoRenameFolder, false},
+		{"other strategy", "stage", "out", 100, 100, operationmode.OperationModeOrganize, false},
+		{"nil config", "stage", "out", 0, 0, operationmode.OperationModeInPlaceNoRenameFolder, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &Config{MaxPathLength: tc.max}
@@ -408,7 +264,7 @@ func TestStagingPathBudgetIsLocalAndSigned(t *testing.T) {
 				return
 			}
 			require.Equal(t, tc.want, actual.config.MaxPathLength)
-			require.Equal(t, tc.max, cfg.MaxPathLength, "shared configuration must remain immutable")
+			require.Equal(t, tc.max, cfg.MaxPathLength)
 		})
 	}
 }
@@ -452,6 +308,6 @@ func TestOrganizerTemplateRenderPolicyKeepsTruncationAndMultipartLocal(t *testin
 	require.Empty(t, baseCtx.PartSuffix)
 	require.False(t, baseCtx.IsMultiPart)
 	require.Equal(t, "ABCDE...-pt2.mkv", pc.FileName)
-	require.Equal(t, "ABCDE", base, "base name omits multipart suffix and retains filename sanitization")
+	require.Equal(t, "ABCDE", base)
 	require.Equal(t, before, movie)
 }

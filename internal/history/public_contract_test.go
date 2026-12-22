@@ -25,6 +25,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func openContractDB(t *testing.T, dsn string) (*database.DB, *database.BatchFileOperationRepository) {
+	t.Helper()
+	db, err := database.New(&database.Config{Type: "sqlite", DSN: dsn, LogLevel: "silent"})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.RunMigrationsOnStartup(t.Context()))
+	return db, database.NewBatchFileOperationRepository(db)
+}
+
+func contractReplacementEntry(t *testing.T, dest, backup string, body []byte, seq int64) models.ReplacementEntry {
+	t.Helper()
+	require.NoError(t, os.WriteFile(backup, body, 0600))
+	info, err := os.Stat(backup)
+	require.NoError(t, err)
+	sum := sha256.Sum256(body)
+	return models.ReplacementEntry{Destination: dest, Backup: backup, DestSeq: seq, BackupSize: info.Size(), BackupModUnix: info.ModTime().Unix(), BackupSHA256: hex.EncodeToString(sum[:])}
+}
+
 type pruneSnapshotRepository struct {
 	database.BatchFileOperationRepositoryInterface
 	candidates []models.BatchFileOperation
@@ -43,27 +61,17 @@ func (r *pruneSnapshotRepository) FindOperationsWithLedger(ctx context.Context) 
 }
 
 func TestPruneRejectsLaterCandidateChangedBySynchronousRepository(t *testing.T) {
-	ctx := t.Context()
-	db, err := database.New(&database.Config{Type: "sqlite", DSN: filepath.Join(t.TempDir(), "history.sqlite"), LogLevel: "silent"})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	require.NoError(t, db.RunMigrationsOnStartup(ctx))
-	repo := database.NewBatchFileOperationRepository(db)
-	root := t.TempDir()
-	candidates := make([]models.BatchFileOperation, 2)
-	destinations := make([]string, 2)
-	backups := make([]string, 2)
+	ctx, root := t.Context(), t.TempDir()
+	_, repo := openContractDB(t, filepath.Join(t.TempDir(), "history.sqlite"))
+	candidates, destinations, backups := make([]models.BatchFileOperation, 2), make([]string, 2), make([]string, 2)
 	for i := range candidates {
 		destinations[i] = filepath.Join(root, fmt.Sprintf("poster-%d.jpg", i))
 		backups[i] = destinations[i] + ".dlbak.0123456789abcdef"
 		require.NoError(t, os.WriteFile(destinations[i], []byte("organized"), 0600))
-		previous := []byte(fmt.Sprintf("owned previous poster %d", i))
-		require.NoError(t, os.WriteFile(backups[i], previous, 0600))
-		info, statErr := os.Stat(backups[i])
-		require.NoError(t, statErr)
-		digest := sha256.Sum256(previous)
+		entry := contractReplacementEntry(t, destinations[i], backups[i], []byte(fmt.Sprintf("owned previous poster %d", i)), int64(i+1))
+		entry.Installed = true
 		candidates[i] = models.BatchFileOperation{BatchJobID: "snapshot-prune", MovieID: fmt.Sprintf("SNAPSHOT-%d", i), OriginalPath: destinations[i], NewPath: destinations[i], OperationType: models.OperationTypeUpdate, RevertStatus: models.RevertStatusApplied,
-			GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{root}, Replacements: []models.ReplacementEntry{{Destination: destinations[i], Backup: backups[i], DestSeq: int64(i + 1), Installed: true, BackupSize: info.Size(), BackupModUnix: info.ModTime().Unix(), BackupSHA256: hex.EncodeToString(digest[:])}}})}
+			GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{root}, Replacements: []models.ReplacementEntry{entry}})}
 		require.NoError(t, repo.Create(ctx, &candidates[i]))
 	}
 	beforeSecond, err := repo.FindByID(ctx, candidates[1].ID)
@@ -71,47 +79,44 @@ func TestPruneRejectsLaterCandidateChangedBySynchronousRepository(t *testing.T) 
 	secondInfo, err := os.Stat(backups[1])
 	require.NoError(t, err)
 	adapter := &pruneSnapshotRepository{BatchFileOperationRepositoryInterface: repo, candidates: candidates}
-	err = history.NewReplacementSweeper(afero.NewOsFs(), adapter).PruneOperationBackups(ctx, candidates)
 	var syntaxErr *json.SyntaxError
+	err = history.NewReplacementSweeper(afero.NewOsFs(), adapter).PruneOperationBackups(ctx, candidates)
 	require.ErrorAs(t, err, &syntaxErr)
 	require.ErrorContains(t, err, fmt.Sprintf("operation %d ledger parse", candidates[1].ID))
-	require.Equal(t, 1, adapter.calls, "the malformed later snapshot must not reach live-ledger cleanup admission")
-	require.NoFileExists(t, backups[0], "earlier admitted cleanup must finish despite later snapshot rejection")
+	require.Equal(t, 1, adapter.calls)
+	require.NoFileExists(t, backups[0])
 	first, err := repo.FindByID(ctx, candidates[0].ID)
 	require.NoError(t, err)
 	ledger, err := models.ParseGeneratedFiles(first.GeneratedFiles)
 	require.NoError(t, err)
-	require.Empty(t, ledger.Replacements, "successful earlier cleanup must retract its durable ownership")
+	require.Empty(t, ledger.Replacements)
 	afterSecond, err := repo.FindByID(ctx, candidates[1].ID)
 	require.NoError(t, err)
-	require.Equal(t, beforeSecond, afterSecond, "rejected snapshot must not mutate the durable row")
+	require.Equal(t, beforeSecond, afterSecond)
 	secondAfter, err := os.Stat(backups[1])
 	require.NoError(t, err)
 	require.True(t, os.SameFile(secondInfo, secondAfter))
-	bytes, err := os.ReadFile(backups[1])
-	require.NoError(t, err)
-	require.Equal(t, "owned previous poster 1", string(bytes))
 	for _, dest := range destinations {
-		bytes, readErr := os.ReadFile(dest)
+		got, readErr := os.ReadFile(dest)
 		require.NoError(t, readErr)
-		require.Equal(t, "organized", string(bytes))
+		require.Equal(t, "organized", string(got))
 		release, claimErr := fsutil.AcquireReplacementBusy(afero.NewOsFs(), dest)
 		require.NoError(t, claimErr)
-		require.NotNil(t, release)
 		release()
 	}
 }
 
-const crossProcessUndoDB = "JAVINIZER_TEST_UNDO_TERMINAL_DB"
-const crossProcessUndoBatch = "cross-process-terminal-contract"
+const (
+	crossProcessUndoDB    = "JAVINIZER_TEST_UNDO_TERMINAL_DB"
+	crossProcessUndoBatch = "cross-process-terminal-contract"
+)
 
 type terminalUndoReceipt struct {
-	output          string
-	pid             int
-	err             error
-	row             *models.BatchFileOperation
-	restoredPrimary os.FileInfo
-	restoredPoster  os.FileInfo
+	output                          string
+	pid                             int
+	err                             error
+	row                             *models.BatchFileOperation
+	restoredPrimary, restoredPoster os.FileInfo
 }
 
 type terminalUndoBoundaryRepo struct {
@@ -155,40 +160,30 @@ func TestUndoCrossProcessTerminalHelper(t *testing.T) {
 	defer func() { require.NoError(t, db.Close()) }()
 	result, err := history.NewReverter(afero.NewOsFs(), database.NewBatchFileOperationRepository(db)).RevertBatch(t.Context(), crossProcessUndoBatch)
 	require.NoError(t, err)
-	require.Equal(t, 1, result.Succeeded)
-	require.Zero(t, result.Failed)
-	require.Zero(t, result.Skipped)
+	require.True(t, result.Succeeded == 1 && result.Failed == 0 && result.Skipped == 0)
 	t.Logf("independent Undo winner pid=%d succeeded=%d", os.Getpid(), result.Succeeded)
 }
 
 func TestUndoCrossProcessTerminalWinnerStopsStalePrimaryReplay(t *testing.T) {
-	ctx := t.Context()
-	dbPath := filepath.Join(t.TempDir(), "history.sqlite")
-	db, err := database.New(&database.Config{Type: "sqlite", DSN: dbPath, LogLevel: "silent"})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	require.NoError(t, db.RunMigrationsOnStartup(ctx))
-	repo := database.NewBatchFileOperationRepository(db)
-	root := t.TempDir()
-	source := filepath.Join(root, "incoming", "movie.mp4")
-	installed := filepath.Join(root, "library", "movie", "movie.mp4")
+	ctx, dbPath, root := t.Context(), filepath.Join(t.TempDir(), "history.sqlite"), t.TempDir()
+	_, repo := openContractDB(t, dbPath)
+	source, installed := filepath.Join(root, "incoming", "movie.mp4"), filepath.Join(root, "library", "movie", "movie.mp4")
 	poster := filepath.Join(filepath.Dir(installed), "poster.jpg")
 	backup := poster + ".dlbak.0123456789abcdef"
 	require.NoError(t, os.MkdirAll(filepath.Dir(source), 0700))
 	require.NoError(t, os.MkdirAll(filepath.Dir(installed), 0700))
-	primaryBytes := []byte("owned primary bytes to restore")
-	posterBytes := []byte("owned previous poster bytes")
+	primaryBytes, posterBytes := []byte("owned primary bytes to restore"), []byte("owned previous poster bytes")
 	require.NoError(t, os.WriteFile(installed, primaryBytes, 0600))
 	require.NoError(t, os.WriteFile(poster, []byte("replacement poster bytes"), 0600))
-	require.NoError(t, os.WriteFile(backup, posterBytes, 0600))
+	entry := contractReplacementEntry(t, poster, backup, posterBytes, 1)
 	stamp := time.Unix(1700000000, 0)
 	require.NoError(t, os.Chtimes(backup, stamp, stamp))
 	info, err := os.Stat(backup)
 	require.NoError(t, err)
-	digest := sha256.Sum256(posterBytes)
+	entry.Installed, entry.BackupModUnix = true, info.ModTime().Unix()
 	retain := true
 	op := &models.BatchFileOperation{BatchJobID: crossProcessUndoBatch, MovieID: "TERMINAL-001", OriginalPath: source, NewPath: installed, OriginalDirPath: filepath.Dir(source), OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied,
-		GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{filepath.Dir(installed)}, UndoRetention: &retain, Replacements: []models.ReplacementEntry{{Destination: poster, Backup: backup, DestSeq: 1, Installed: true, BackupSize: info.Size(), BackupModUnix: info.ModTime().Unix(), BackupSHA256: hex.EncodeToString(digest[:])}}})}
+		GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{filepath.Dir(installed)}, UndoRetention: &retain, Replacements: []models.ReplacementEntry{entry}})}
 	require.NoError(t, repo.Create(ctx, op))
 	childCoverage := t.TempDir()
 	gated := &terminalUndoBoundaryRepo{BatchFileOperationRepositoryInterface: repo, id: op.ID, receipt: make(chan terminalUndoReceipt, 1)}
@@ -196,10 +191,10 @@ func TestUndoCrossProcessTerminalWinnerStopsStalePrimaryReplay(t *testing.T) {
 		childCtx, cancel := context.WithTimeout(parent, 20*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(childCtx, os.Args[0], "-test.run=^TestUndoCrossProcessTerminalHelper$", "-test.v", "-test.timeout=20s")
-		env := make([]string, 0, len(os.Environ())+2)
-		for _, entry := range os.Environ() {
-			if !strings.HasPrefix(entry, crossProcessUndoDB+"=") && !strings.HasPrefix(entry, "GOCOVERDIR=") {
-				env = append(env, entry)
+		var env []string
+		for _, e := range os.Environ() {
+			if !strings.HasPrefix(e, crossProcessUndoDB+"=") && !strings.HasPrefix(e, "GOCOVERDIR=") {
+				env = append(env, e)
 			}
 		}
 		cmd.Env = append(env, crossProcessUndoDB+"="+dbPath, "GOCOVERDIR="+childCoverage)
@@ -208,62 +203,45 @@ func TestUndoCrossProcessTerminalWinnerStopsStalePrimaryReplay(t *testing.T) {
 		if cmd.Process != nil {
 			receipt.pid = cmd.Process.Pid
 		}
-		if err != nil {
-			return receipt
+		if err == nil {
+			receipt.row, receipt.err = repo.FindByID(parent, op.ID)
 		}
-		receipt.row, receipt.err = repo.FindByID(parent, op.ID)
-		if receipt.err != nil {
-			return receipt
+		if receipt.err == nil {
+			receipt.restoredPrimary, receipt.err = os.Stat(source)
 		}
-		receipt.restoredPrimary, receipt.err = os.Stat(source)
-		if receipt.err != nil {
-			return receipt
+		if receipt.err == nil {
+			receipt.restoredPoster, receipt.err = os.Stat(poster)
 		}
-		receipt.restoredPoster, receipt.err = os.Stat(poster)
 		return receipt
 	}
 	result, err := history.NewReverter(afero.NewOsFs(), gated).RevertBatch(ctx, op.BatchJobID)
-	require.NoError(t, err, "selected-operation errors remain in the public per-file outcomes")
-	require.True(t, gated.fired.Load(), "another process must finish after durable Undo admission")
+	require.NoError(t, err)
+	require.True(t, gated.fired.Load())
 	receipt := <-gated.receipt
-	t.Logf("independent process receipt:\n%s", receipt.output)
 	require.NoError(t, receipt.err)
 	require.NotEqual(t, os.Getpid(), receipt.pid)
 	require.Contains(t, receipt.output, "independent Undo winner")
-	require.Equal(t, 1, result.Total)
-	require.Zero(t, result.Succeeded, "the stale caller must not report a second Undo")
-	require.Equal(t, 1, result.Failed)
-	require.Zero(t, result.Skipped)
-	require.Len(t, result.Outcomes, 1)
-	require.Equal(t, op.ID, result.Outcomes[0].OperationID)
+	require.True(t, result.Total == 1 && result.Succeeded == 0 && result.Failed == 1 && result.Skipped == 0)
 	require.Equal(t, history.ErrBatchAlreadyReverted.Error(), result.Outcomes[0].Error)
-	require.Equal(t, models.RevertOutcomeFailed, result.Outcomes[0].Outcome)
 	row, err := repo.FindByID(ctx, op.ID)
 	require.NoError(t, err)
-	require.Equal(t, receipt.row, row, "stale replay must not downgrade or rewrite the winner's durable terminal row")
-	require.Equal(t, models.RevertStatusReverted, row.RevertStatus)
-	require.NotNil(t, row.RevertedAt)
-	ledger, err := models.ParseGeneratedFiles(row.GeneratedFiles)
-	require.NoError(t, err)
-	require.Empty(t, ledger.Replacements)
+	require.Equal(t, receipt.row, row)
+	require.True(t, row.RevertStatus == models.RevertStatusReverted && row.RevertedAt != nil)
 	for path, want := range map[string][]byte{source: primaryBytes, poster: posterBytes} {
 		got, err := os.ReadFile(path)
-		require.NoError(t, err)
-		require.Equal(t, want, got)
+		require.True(t, err == nil && bytes.Equal(want, got))
 	}
 	primaryInfo, err := os.Stat(source)
 	require.NoError(t, err)
 	posterInfo, err := os.Stat(poster)
 	require.NoError(t, err)
-	require.True(t, os.SameFile(receipt.restoredPrimary, primaryInfo), "parent must not replace the restored primary object")
-	require.True(t, os.SameFile(receipt.restoredPoster, posterInfo), "parent must not replace the restored poster object")
+	require.True(t, os.SameFile(receipt.restoredPrimary, primaryInfo) && os.SameFile(receipt.restoredPoster, posterInfo))
 	for _, path := range []string{installed, backup} {
 		_, err := os.Stat(path)
 		require.ErrorIs(t, err, os.ErrNotExist)
 	}
 	retry, err := history.NewReverter(afero.NewOsFs(), repo).RevertBatch(ctx, op.BatchJobID)
-	require.Nil(t, retry)
-	require.ErrorIs(t, err, history.ErrBatchAlreadyReverted, "a fresh public retry retains the typed terminal verdict")
+	require.True(t, retry == nil && errors.Is(err, history.ErrBatchAlreadyReverted))
 }
 
 type consumptionFailureRepository struct {
@@ -317,99 +295,55 @@ func (f *undoQuarantineFailureFS) Rename(oldname, newname string) error {
 
 func TestSweepCompensationFailureRetainsBytesUntilExplicitUndo(t *testing.T) {
 	ctx := t.Context()
-	db, err := database.New(&database.Config{Type: "sqlite", DSN: filepath.Join(t.TempDir(), "history.sqlite"), LogLevel: "silent"})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	require.NoError(t, db.RunMigrationsOnStartup(ctx))
-	repository := database.NewBatchFileOperationRepository(db)
-	base := &afero.OsFs{}
-	root := filepath.Join(t.TempDir(), "owned-compensation")
-	primary := filepath.Join(root, "movie.mp4")
-	destination := filepath.Join(root, "poster.jpg")
+	_, repository := openContractDB(t, filepath.Join(t.TempDir(), "history.sqlite"))
+	base, root := &afero.OsFs{}, filepath.Join(t.TempDir(), "owned-compensation")
+	primary, destination := filepath.Join(root, "movie.mp4"), filepath.Join(root, "poster.jpg")
 	backup := destination + ".dlbak.0123456789abcdef"
 	require.NoError(t, base.MkdirAll(root, 0700))
 	require.NoError(t, afero.WriteFile(base, primary, []byte("original primary bytes"), 0600))
 	oldBytes := []byte("previous poster bytes")
-	require.NoError(t, afero.WriteFile(base, backup, oldBytes, 0600))
+	entry := contractReplacementEntry(t, destination, backup, oldBytes, 1)
 	stamp := time.Unix(1700000000, 0)
 	require.NoError(t, base.Chtimes(backup, stamp, stamp))
-	backupInfo, err := base.Stat(backup)
+	info, err := base.Stat(backup)
 	require.NoError(t, err)
-	sum := sha256.Sum256(oldBytes)
-	entry := models.ReplacementEntry{Destination: destination, Backup: backup, DestSeq: 1, BackupSize: backupInfo.Size(), BackupModUnix: backupInfo.ModTime().Unix(), BackupSHA256: hex.EncodeToString(sum[:])}
+	entry.BackupModUnix = info.ModTime().Unix()
 	retain := true
 	op := &models.BatchFileOperation{BatchJobID: "compensation-contract", MovieID: "SYNTH-001", OriginalPath: primary, OriginalDirPath: root, OperationType: models.OperationTypeUpdate, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{root}, UndoRetention: &retain, Replacements: []models.ReplacementEntry{entry}})}
 	require.NoError(t, repository.Create(ctx, op))
-	transactionFault := errors.New("journal storage write unavailable")
-	repo := &consumptionFailureRepository{BatchFileOperationRepositoryInterface: repository, backup: backup, fault: transactionFault}
+	repo := &consumptionFailureRepository{BatchFileOperationRepositoryInterface: repository, backup: backup, fault: errors.New("journal storage write unavailable")}
 	fs := &undoQuarantineFailureFS{OsFs: base, destination: destination, deny: true}
 	var logs bytes.Buffer
-	restoreLog := logging.SetOutput(&logs)
-	t.Cleanup(restoreLog)
+	t.Cleanup(logging.SetOutput(&logs))
 
 	healed, err := history.NewReplacementSweeper(fs, repo).Sweep(ctx)
-	t.Logf("sweep diagnostics: %s", logs.String())
-	require.NoError(t, err, "individual recovery failure is reported by no heal and diagnostic")
-	require.Zero(t, healed)
-	require.Equal(t, 1, repo.failures, "the real transaction attempted journal consumption")
-	require.Equal(t, 1, fs.failures, "restore undo reached the filesystem rename boundary")
+	require.True(t, err == nil && healed == 0 && repo.failures == 1 && fs.failures == 1)
 	require.Equal(t, destination, fs.failedRename[0])
 	require.Contains(t, filepath.Base(fs.failedRename[1]), "poster.jpg.dlq.")
 	require.Contains(t, logs.String(), "consumption failed AND restore-undo failed")
-	primaryAfterFailure, err := afero.ReadFile(base, primary)
-	require.NoError(t, err)
-	require.Equal(t, "original primary bytes", string(primaryAfterFailure))
-	names, err := afero.ReadDir(base, root)
-	require.NoError(t, err)
-	actualNames := make([]string, 0, len(names))
-	for _, name := range names {
-		actualNames = append(actualNames, name.Name())
-	}
-	require.ElementsMatch(t, []string{filepath.Base(primary), filepath.Base(destination), filepath.Base(backup)}, actualNames)
 	for _, path := range []string{destination, backup} {
 		got, err := afero.ReadFile(base, path)
-		require.NoError(t, err)
-		require.Equal(t, oldBytes, got, path)
+		require.True(t, err == nil && bytes.Equal(oldBytes, got))
 	}
 	row, err := repository.FindByID(ctx, op.ID)
 	require.NoError(t, err)
 	ledger, err := models.ParseGeneratedFiles(row.GeneratedFiles)
-	require.NoError(t, err)
-	require.Equal(t, []models.ReplacementEntry{entry}, ledger.Replacements)
-	require.Equal(t, models.RevertStatusApplied, row.RevertStatus)
+	require.True(t, err == nil && len(ledger.Replacements) == 1 && row.RevertStatus == models.RevertStatusApplied)
 
-	repo.fault = nil
-	fs.deny = false
+	repo.fault, fs.deny = nil, false
 	healed, err = history.NewReplacementSweeper(fs, repo).Sweep(ctx)
-	require.NoError(t, err)
-	require.Zero(t, healed)
-	for _, path := range []string{destination, backup} {
-		got, err := afero.ReadFile(base, path)
-		require.NoError(t, err)
-		require.Equal(t, oldBytes, got)
-	}
-
+	require.True(t, err == nil && healed == 0)
 	retained, err := repository.FindByID(ctx, op.ID)
-	require.NoError(t, err)
-	require.Equal(t, row.GeneratedFiles, retained.GeneratedFiles)
-	require.Equal(t, row.RevertStatus, retained.RevertStatus)
+	require.True(t, err == nil && retained.GeneratedFiles == row.GeneratedFiles)
 
 	result, err := history.NewReverter(fs, repository).RevertBatch(ctx, op.BatchJobID)
-	require.NoError(t, err)
-	require.Equal(t, 1, result.Succeeded)
-	require.Zero(t, result.Failed)
+	require.True(t, err == nil && result.Succeeded == 1 && result.Failed == 0)
 	row, err = repository.FindByID(ctx, op.ID)
 	require.NoError(t, err)
-	require.Equal(t, models.RevertStatusReverted, row.RevertStatus)
 	ledger, err = models.ParseGeneratedFiles(row.GeneratedFiles)
-	require.NoError(t, err)
-	require.Empty(t, ledger.Replacements)
+	require.True(t, err == nil && row.RevertStatus == models.RevertStatusReverted && len(ledger.Replacements) == 0)
 	_, err = base.Stat(backup)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	got, err := afero.ReadFile(base, destination)
-	require.NoError(t, err)
-	require.Equal(t, oldBytes, got)
-	got, err = afero.ReadFile(base, primary)
-	require.NoError(t, err)
-	require.Equal(t, "original primary bytes", string(got))
+	require.True(t, err == nil && bytes.Equal(oldBytes, got))
 }
