@@ -146,6 +146,15 @@ func markCollisionGateFailure(inputs applyPhaseInputs, cfg ApplyPhaseConfig, fil
 	}
 }
 
+func isTerminalLegacyCreditGateFailure(result *resultstore.MovieResult) bool {
+	if result == nil || result.Status != models.JobStatusFailed || result.ErrorCode != "blocked" || result.Movie == nil ||
+		result.Movie.ID == "" || result.Movie.ContentID == "" || result.FileMatchInfo.Path == "" ||
+		result.EndedAt == nil || result.EndedAt.IsZero() {
+		return false
+	}
+	return result.Error == "apply blocked by an open credit collision" || result.Error == "apply blocked because credit collision status is unavailable"
+}
+
 func clearPriorCreditGateError(current, baseline *resultstore.MovieResult) {
 	if baseline == nil || current.ErrorCode != baseline.ErrorCode {
 		return
@@ -371,13 +380,10 @@ func (p *applyPhase) Run(ctx context.Context, inputs applyPhaseInputs, cfg Apply
 }
 
 func retryWritebackClearedFailure(inputs applyPhaseInputs, outcome applyFileOutcome) bool {
-	reader, ok := inputs.Updater.(interface {
-		GetMovieResult(string) (*resultstore.MovieResult, error)
-	})
-	if !ok {
+	if inputs.Updater == nil {
 		return false
 	}
-	current, err := reader.GetMovieResult(outcome.FilePath)
+	current, err := inputs.Updater.GetMovieResult(outcome.FilePath)
 	return err == nil && current != nil && current.Status == models.JobStatusCompleted &&
 		(inputs.ApplyRetryFailurePending == nil || !inputs.ApplyRetryFailurePending(outcome.FilePath, current))
 }

@@ -1,7 +1,9 @@
 package core
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -11,6 +13,7 @@ import (
 
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
 // WriteError writes a JSON ErrorResponse with the given HTTP status and message.
@@ -26,6 +29,34 @@ func WriteCodedError(c *gin.Context, status int, code, msg string) {
 // WriteOKMessage writes an HTTP 200 JSON response with a message field.
 func WriteOKMessage(c *gin.Context, msg string) {
 	c.JSON(http.StatusOK, gin.H{"message": msg})
+}
+
+// WriteJobNotFound writes a 404 JOB_NOT_FOUND response for the given job ID.
+func WriteJobNotFound(c *gin.Context, jobID string) {
+	c.JSON(http.StatusNotFound, contracts.ErrorResponse{
+		Error: "Job not found", Code: "JOB_NOT_FOUND", Params: map[string]any{"job_id": jobID},
+	})
+}
+
+// LoadBatchJobCounts loads total, reverted, and no-op operation counts keyed by batch job ID.
+func LoadBatchJobCounts(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, jobIDs []string) (opCounts, revertedCounts, noopCounts map[string]int64, err error) {
+	opCounts, revertedCounts, noopCounts = map[string]int64{}, map[string]int64{}, map[string]int64{}
+	if len(jobIDs) == 0 {
+		return opCounts, revertedCounts, noopCounts, nil
+	}
+	if opCounts, err = repo.CountByBatchJobIDs(ctx, jobIDs); err != nil {
+		logging.Errorf("Failed to count operations: %v", err)
+		return nil, nil, nil, fmt.Errorf("failed to retrieve operation counts: %w", err)
+	}
+	if revertedCounts, err = repo.CountRevertedByBatchJobIDs(ctx, jobIDs); err != nil {
+		logging.Errorf("Failed to count reverted operations: %v", err)
+		return nil, nil, nil, fmt.Errorf("failed to retrieve revert counts: %w", err)
+	}
+	if noopCounts, err = repo.CountNoOpByBatchJobIDs(ctx, jobIDs); err != nil {
+		logging.Errorf("Failed to count noop operations: %v", err)
+		return nil, nil, nil, fmt.Errorf("failed to retrieve noop counts: %w", err)
+	}
+	return opCounts, revertedCounts, noopCounts, nil
 }
 
 // WriteErrorIf writes err.Error() with status and returns true when err is non-nil.

@@ -12,6 +12,11 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
+const (
+	countHistoryErrorMessage    = "Failed to count history"
+	retrieveHistoryErrorMessage = "Failed to retrieve history"
+)
+
 func toHistoryRecord(h models.History) HistoryRecord {
 	return HistoryRecord{
 		ID: h.ID, MovieID: h.MovieID, Operation: h.Operation,

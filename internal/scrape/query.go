@@ -71,6 +71,14 @@ func (s *Scraper) resolveContentID(ctx context.Context, movieID string, scraperN
 	if s.breaker != nil && s.breaker.isTripped(resolverName) {
 		return movieID
 	}
+	logResolved := func(contentID string, err error) string {
+		if err != nil {
+			logging.Debugf("[scrape] %s content-ID resolution failed: %v, using original ID", resolverName, err)
+			return movieID
+		}
+		logging.Debugf("[scrape] Resolved content-ID: %s → %s", movieID, contentID)
+		return contentID
+	}
 	if r, ok := resolver.(models.ContentIDResolverCtx); ok && r != nil {
 		contentID, err := r.ResolveContentIDCtx(ctx, movieID)
 		if err != nil {
@@ -78,20 +86,12 @@ func (s *Scraper) resolveContentID(ctx context.Context, movieID string, scraperN
 			if s.breaker != nil && ctx.Err() == nil && failure.Kind == models.ScraperErrorKindUnavailable {
 				s.breaker.recordOutcome(resolverName, failure)
 			}
-			logging.Debugf("[scrape] %s content-ID resolution failed: %v, using original ID", resolverName, err)
-			return movieID
 		}
-		logging.Debugf("[scrape] Resolved content-ID: %s → %s", movieID, contentID)
-		return contentID
+		return logResolved(contentID, err)
 	}
 	if r, ok := resolver.(models.ContentIDResolver); ok && r != nil {
 		contentID, err := r.ResolveContentID(movieID)
-		if err != nil {
-			logging.Debugf("[scrape] %s content-ID resolution failed: %v, using original ID", resolverName, err)
-			return movieID
-		}
-		logging.Debugf("[scrape] Resolved content-ID: %s → %s", movieID, contentID)
-		return contentID
+		return logResolved(contentID, err)
 	}
 	return movieID
 }
@@ -135,20 +135,8 @@ func (s *Scraper) queryAll(ctx context.Context, movieID, resolvedMovieID, rawInp
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if len(scrapers) <= 1 {
-		if len(scrapers) == 0 {
-			return nil, nil
-		}
-		outcome := s.queryWithBreaker(ctx, resolvedMovieID, rawInput, scrapers[0])
-		var results []*models.ScraperResult
-		var failures []models.ScraperError
-		if outcome.result != nil {
-			results = append(results, outcome.result)
-		}
-		if outcome.failure != nil {
-			failures = append(failures, *outcome.failure)
-		}
-		return results, failures
+	if len(scrapers) == 0 {
+		return nil, nil
 	}
 
 	outcomes := make([]queryOutcome, len(scrapers))
@@ -206,17 +194,9 @@ func querySingle(ctx context.Context, movieID, rawInput string, scraper models.S
 			if err == nil && result == nil {
 				err = models.NewScraperNotFoundError(scraper.Name(), "URL handler returned no result")
 			}
-			if isContextError(ctx, err) {
-				outcome = queryOutcome{failure: classifyContextError(scraper.Name(), err)}
-				return
-			}
-			if se, ok := models.AsScraperError(err); ok {
-				if se.Kind != models.ScraperErrorKindNotFound {
-					outcome = queryOutcome{failure: classifyScraperError(scraper.Name(), err, "")}
-					return
-				}
-			} else {
-				outcome = queryOutcome{failure: classifyScraperError(scraper.Name(), err, "")}
+			se, isScraperErr := models.AsScraperError(err)
+			if isContextError(ctx, err) || !isScraperErr || se.Kind != models.ScraperErrorKindNotFound {
+				outcome = queryOutcome{failure: classifyQueryFailure(ctx, scraper.Name(), err, "")}
 				return
 			}
 		}
@@ -241,11 +221,7 @@ func querySingle(ctx context.Context, movieID, rawInput string, scraper models.S
 					outcome = queryOutcome{result: retryResult}
 					return
 				}
-				if isContextError(ctx, retryErr) {
-					outcome = queryOutcome{failure: classifyContextError(scraper.Name(), retryErr)}
-					return
-				}
-				outcome = queryOutcome{failure: classifyScraperError(scraper.Name(), retryErr, fmt.Sprintf("%v (mapped query: %v)", retryErr, err))}
+				outcome = queryOutcome{failure: classifyQueryFailure(ctx, scraper.Name(), retryErr, fmt.Sprintf("%v (mapped query: %v)", retryErr, err))}
 				return
 			}
 		}
@@ -256,6 +232,13 @@ func querySingle(ctx context.Context, movieID, rawInput string, scraper models.S
 
 	outcome = queryOutcome{result: scraperResult}
 	return
+}
+
+func classifyQueryFailure(ctx context.Context, scraperName string, err error, fallbackMsg string) *models.ScraperError {
+	if isContextError(ctx, err) {
+		return classifyContextError(scraperName, err)
+	}
+	return classifyScraperError(scraperName, err, fallbackMsg)
 }
 
 func isTransportError(err error) bool {
@@ -271,16 +254,20 @@ func isTransportError(err error) bool {
 }
 
 func isContextError(ctx context.Context, err error) bool {
-	if errors.Is(err, ctx.Err()) {
-		return true
+	return errors.Is(err, ctx.Err()) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, context.Canceled)
+}
+
+func newUnavailableScraperError(scraperName, msg string, cause error) *models.ScraperError {
+	return &models.ScraperError{
+		Scraper:   scraperName,
+		Kind:      models.ScraperErrorKindUnavailable,
+		Message:   msg,
+		Retryable: true,
+		Temporary: true,
+		Cause:     cause,
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	if errors.Is(err, context.Canceled) {
-		return true
-	}
-	return false
 }
 
 func classifyContextError(scraperName string, err error) *models.ScraperError {
@@ -290,14 +277,7 @@ func classifyContextError(scraperName string, err error) *models.ScraperError {
 	} else if errors.Is(err, context.Canceled) {
 		msg = "scrape canceled"
 	}
-	return &models.ScraperError{
-		Scraper:   scraperName,
-		Kind:      models.ScraperErrorKindUnavailable,
-		Message:   msg,
-		Retryable: true,
-		Temporary: true,
-		Cause:     err,
-	}
+	return newUnavailableScraperError(scraperName, msg, err)
 }
 
 func classifyScraperError(scraperName string, err error, fallbackMsg string) *models.ScraperError {
@@ -319,14 +299,7 @@ func classifyScraperError(scraperName string, err error, fallbackMsg string) *mo
 		msg = err.Error()
 	}
 	if isTransportError(err) {
-		return &models.ScraperError{
-			Scraper:   scraperName,
-			Kind:      models.ScraperErrorKindUnavailable,
-			Message:   msg,
-			Retryable: true,
-			Temporary: true,
-			Cause:     err,
-		}
+		return newUnavailableScraperError(scraperName, msg, err)
 	}
 	return &models.ScraperError{
 		Scraper: scraperName,

@@ -625,16 +625,24 @@ func resolveNFOTargetPath(nfoDir, nfoPath string, canonicalize func(string) (str
 	return canonicalDir, target, nil
 }
 
+func writeNFOSnapshot(fs afero.Fs, dir, path, content string, ignoreMkdirErr bool) (mkdirErr, writeErr error) {
+	if err := fs.MkdirAll(dir, config.DirPerm); err != nil && !ignoreMkdirErr {
+		return err, nil
+	}
+	return nil, afero.WriteFile(fs, path, []byte(content), config.FilePerm)
+}
+
 func restoreNFOHardFailure(ctx context.Context, fs afero.Fs, batchFileOpRepo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, nfoPath string) (string, *RevertFileResult) {
 	canonicalNfoDir, canonicalNfoPath, err := resolveNFOTargetPath(filepath.Dir(nfoPath), nfoPath, canonicalizeNFOPathFunc)
 	if err != nil {
 		return "", failRevert(ctx, batchFileOpRepo, op, models.RevertReasonNFORestoreFailed, fmt.Sprintf("failed to canonicalize NFO path: %v", err))
 	}
-	if err := fs.MkdirAll(canonicalNfoDir, config.DirPerm); err != nil {
-		return "", failRevert(ctx, batchFileOpRepo, op, models.RevertReasonNFORestoreFailed, fmt.Sprintf("failed to create NFO directory: %v", err))
+	mkdirErr, writeErr := writeNFOSnapshot(fs, canonicalNfoDir, canonicalNfoPath, op.NFOSnapshot, false)
+	if mkdirErr != nil {
+		return "", failRevert(ctx, batchFileOpRepo, op, models.RevertReasonNFORestoreFailed, fmt.Sprintf("failed to create NFO directory: %v", mkdirErr))
 	}
-	if err := afero.WriteFile(fs, canonicalNfoPath, []byte(op.NFOSnapshot), config.FilePerm); err != nil {
-		return "", failRevert(ctx, batchFileOpRepo, op, models.RevertReasonNFORestoreFailed, fmt.Sprintf("failed to restore NFO: %v", err))
+	if writeErr != nil {
+		return "", failRevert(ctx, batchFileOpRepo, op, models.RevertReasonNFORestoreFailed, fmt.Sprintf("failed to restore NFO: %v", writeErr))
 	}
 	return "", nil
 }
@@ -650,10 +658,9 @@ func restoreNFOSoftFailure(fs afero.Fs, op *models.BatchFileOperation, nfoPath s
 			restorePath = fsutil.NormalizePath(restorePath)
 		}
 	}
-	_ = fs.MkdirAll(canonicalNfoDir, config.DirPerm)
-	if err := afero.WriteFile(fs, restorePath, []byte(op.NFOSnapshot), config.FilePerm); err != nil {
-		logging.Warnf("Failed to restore NFO for op %d: %v (move-mode: treating as warning)", op.ID, err)
-		return fmt.Sprintf("NFO restore failed: %v", err), nil
+	if _, writeErr := writeNFOSnapshot(fs, canonicalNfoDir, restorePath, op.NFOSnapshot, true); writeErr != nil {
+		logging.Warnf("Failed to restore NFO for op %d: %v (move-mode: treating as warning)", op.ID, writeErr)
+		return fmt.Sprintf("NFO restore failed: %v", writeErr), nil
 	}
 	return "", nil
 }

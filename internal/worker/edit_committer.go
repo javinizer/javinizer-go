@@ -43,6 +43,14 @@ type EditCommitPlan struct {
 	Publish func() error
 }
 
+func commitOrUpsertEnvelope(ctx context.Context, repo database.JobRepositoryInterface, row *models.Job) (uint64, bool, error) {
+	if committer, ok := repo.(database.EnvelopeCommitter); ok {
+		accepted, err := committer.CommitEnvelope(ctx, row, row.EnvelopeGeneration)
+		return accepted, err == nil, err
+	}
+	return row.EnvelopeGeneration, false, repo.Upsert(ctx, row)
+}
+
 func upsertPlanMovie(ctx context.Context, repo database.MovieRepositoryInterface, plan *EditCommitPlan) (*models.Movie, error) {
 	var saved *models.Movie
 	var err error
@@ -142,16 +150,14 @@ func (c *EditCommitter) Commit(ctx context.Context, plan *EditCommitPlan) error 
 				return fmt.Errorf("encode envelope: %w", err)
 			}
 			if row != nil {
-				if committer, ok := u.Jobs.(database.EnvelopeCommitter); ok {
-					accepted, err := committer.CommitEnvelope(ctx, row, row.EnvelopeGeneration)
-					if err != nil {
-						return fmt.Errorf("persist job envelope: %w", err)
-					}
+				accepted, committed, err := commitOrUpsertEnvelope(ctx, u.Jobs, row)
+				if err != nil {
+					return fmt.Errorf("persist job envelope: %w", err)
+				}
+				if committed {
 					acceptedGeneration = accepted
 					generationCommitted = true
 					row.EnvelopeGeneration = accepted
-				} else if err := u.Jobs.Upsert(ctx, row); err != nil {
-					return fmt.Errorf("persist job envelope: %w", err)
 				}
 			}
 		}

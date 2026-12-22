@@ -106,8 +106,8 @@ func compactActressComponents(actresses []models.Actress) [][]int {
 	return out
 }
 
-func mergeCompatibleActressComponents(actresses []models.Actress, components []actressComponent) []actressComponent {
-	parent := make([]int, len(components))
+func newComponentParent(n int) ([]int, func(int) int) {
+	parent := make([]int, n)
 	for i := range parent {
 		parent[i] = i
 	}
@@ -118,6 +118,11 @@ func mergeCompatibleActressComponents(actresses []models.Actress, components []a
 		}
 		return parent[i]
 	}
+	return parent, find
+}
+
+func mergeCompatibleActressComponents(actresses []models.Actress, components []actressComponent) []actressComponent {
+	parent, find := newComponentParent(len(components))
 	union := func(a, b int) {
 		a, b = find(a), find(b)
 		if a != b {
@@ -138,17 +143,7 @@ func mergeCompatibleActressComponents(actresses []models.Actress, components []a
 }
 
 func attachUnambiguousActressComponents(actresses []models.Actress, components []actressComponent) []actressComponent {
-	parent := make([]int, len(components))
-	for i := range parent {
-		parent[i] = i
-	}
-	var find func(int) int
-	find = func(i int) int {
-		if parent[i] != i {
-			parent[i] = find(parent[i])
-		}
-		return parent[i]
-	}
+	parent, find := newComponentParent(len(components))
 	for i := range components {
 		if components[i].dmmID != 0 {
 			continue
@@ -243,6 +238,14 @@ func newActressComponent(actresses []models.Actress, indexes []int) actressCompo
 	return component
 }
 
+func fillIfBlank(dst *string, src string) bool {
+	if strings.TrimSpace(*dst) != "" || src == "" {
+		return false
+	}
+	*dst = src
+	return true
+}
+
 func mergeActressComponent(actresses []models.Actress, component []int) models.Actress {
 	merged := actresses[component[0]]
 	for _, index := range component[1:] {
@@ -257,27 +260,13 @@ func mergeActressComponent(actresses []models.Actress, component []int) models.A
 		if merged.DMMID == 0 {
 			merged.DMMID = candidate.DMMID
 		}
-		if strings.TrimSpace(merged.FirstName) == "" {
-			merged.FirstName = candidate.FirstName
-		}
-		if strings.TrimSpace(merged.LastName) == "" {
-			merged.LastName = candidate.LastName
-		}
-		if strings.TrimSpace(merged.JapaneseName) == "" {
-			merged.JapaneseName = candidate.JapaneseName
-		}
-		if strings.TrimSpace(merged.ThumbURL) == "" {
-			merged.ThumbURL = candidate.ThumbURL
-		}
-		if strings.TrimSpace(merged.Aliases) == "" {
-			merged.Aliases = candidate.Aliases
-		}
-		if strings.TrimSpace(merged.Origin) == "" {
-			merged.Origin = candidate.Origin
-		}
-		if strings.TrimSpace(merged.NameKey) == "" {
-			merged.NameKey = candidate.NameKey
-		}
+		fillIfBlank(&merged.FirstName, candidate.FirstName)
+		fillIfBlank(&merged.LastName, candidate.LastName)
+		fillIfBlank(&merged.JapaneseName, candidate.JapaneseName)
+		fillIfBlank(&merged.ThumbURL, candidate.ThumbURL)
+		fillIfBlank(&merged.Aliases, candidate.Aliases)
+		fillIfBlank(&merged.Origin, candidate.Origin)
+		fillIfBlank(&merged.NameKey, candidate.NameKey)
 	}
 	return merged
 }

@@ -17,6 +17,11 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
 )
 
+const (
+	retrieveJobErrorMessage = "Failed to retrieve job"
+	jobIDKey                = "job_id"
+)
+
 // JobDeps holds the dependencies that job API handlers need.
 type JobDeps struct {
 	JobRepo         database.JobRepositoryInterface
@@ -60,9 +65,7 @@ type JobWithStats struct {
 
 func writeJobLookupError(c *gin.Context, jobID string, err error) {
 	if database.IsNotFound(err) {
-		c.JSON(http.StatusNotFound, contracts.ErrorResponse{
-			Error: jobNotFoundMessage, Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID},
-		})
+		core.WriteJobNotFound(c, jobID)
 		return
 	}
 	core.WriteError(c, http.StatusInternalServerError, retrieveJobErrorMessage)
@@ -199,18 +202,9 @@ func (d JobDeps) ListJobsWithStatsByStatusAndPhase(ctx context.Context, status, 
 
 func (d JobDeps) attachJobCounts(ctx context.Context, jobs []models.Job) ([]JobWithStats, error) {
 	jobIDs := core.MapSlice(jobs, func(j models.Job) string { return j.ID })
-	opCounts, revertedCounts, noopCounts := map[string]int64{}, map[string]int64{}, map[string]int64{}
-	if len(jobIDs) > 0 {
-		var err error
-		if opCounts, err = d.BatchFileOpRepo.CountByBatchJobIDs(ctx, jobIDs); err != nil {
-			return nil, err
-		}
-		if revertedCounts, err = d.BatchFileOpRepo.CountRevertedByBatchJobIDs(ctx, jobIDs); err != nil {
-			return nil, err
-		}
-		if noopCounts, err = d.BatchFileOpRepo.CountNoOpByBatchJobIDs(ctx, jobIDs); err != nil {
-			return nil, err
-		}
+	opCounts, revertedCounts, noopCounts, err := core.LoadBatchJobCounts(ctx, d.BatchFileOpRepo, jobIDs)
+	if err != nil {
+		return nil, err
 	}
 	return core.MapSlice(jobs, func(job models.Job) JobWithStats {
 		return JobWithStats{

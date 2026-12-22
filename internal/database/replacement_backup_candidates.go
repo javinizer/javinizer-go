@@ -21,15 +21,8 @@ func replacementBackupNonce(backup string) string {
 	if _, err := hex.DecodeString(suffix[0]); err != nil {
 		return ""
 	}
-	if len(suffix) == 2 {
-		if suffix[1] == "" {
-			return ""
-		}
-		for _, c := range suffix[1] {
-			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-				return ""
-			}
-		}
+	if len(suffix) == 2 && (suffix[1] == "" || !isLowerHex(suffix[1])) {
+		return ""
 	}
 	return suffix[0]
 }

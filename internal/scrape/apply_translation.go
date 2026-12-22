@@ -144,34 +144,23 @@ func mergeOrAppendTranslation(
 func mergeTranslationFields(current, incoming models.MovieTranslation) models.MovieTranslation {
 	merged := current
 	merged.Language = incoming.Language
-
-	if incoming.Title != "" {
-		merged.Title = incoming.Title
+	for _, field := range []struct {
+		dst *string
+		src string
+	}{
+		{&merged.Title, incoming.Title},
+		{&merged.OriginalTitle, incoming.OriginalTitle},
+		{&merged.Description, incoming.Description},
+		{&merged.Director, incoming.Director},
+		{&merged.Maker, incoming.Maker},
+		{&merged.Label, incoming.Label},
+		{&merged.Series, incoming.Series},
+		{&merged.SourceName, incoming.SourceName},
+		{&merged.SettingsHash, incoming.SettingsHash},
+	} {
+		if field.src != "" {
+			*field.dst = field.src
+		}
 	}
-	if incoming.OriginalTitle != "" {
-		merged.OriginalTitle = incoming.OriginalTitle
-	}
-	if incoming.Description != "" {
-		merged.Description = incoming.Description
-	}
-	if incoming.Director != "" {
-		merged.Director = incoming.Director
-	}
-	if incoming.Maker != "" {
-		merged.Maker = incoming.Maker
-	}
-	if incoming.Label != "" {
-		merged.Label = incoming.Label
-	}
-	if incoming.Series != "" {
-		merged.Series = incoming.Series
-	}
-	if incoming.SourceName != "" {
-		merged.SourceName = incoming.SourceName
-	}
-	if incoming.SettingsHash != "" {
-		merged.SettingsHash = incoming.SettingsHash
-	}
-
 	return merged
 }

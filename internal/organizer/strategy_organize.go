@@ -40,8 +40,14 @@ func SymlinkLinkTarget(sourcePath string) (string, error) {
 	return linkTarget, nil
 }
 
-func foldMovePublishCrumb(crumb *bool, replaced bool) {
-	*crumb = *crumb || replaced
+func classifyTargetKind(fs afero.Fs, dst string, info os.FileInfo, followed bool) (ConflictKind, bool) {
+	if info.Mode()&os.ModeSymlink != 0 || (followed && symlinkObjectExists(fs, dst)) {
+		return ConflictSymlink, true
+	}
+	if info.IsDir() {
+		return ConflictDirectory, true
+	}
+	return 0, false
 }
 
 func linkInstallOccupantIsSnapshotAlias(srcInfo, occupant os.FileInfo) bool {
@@ -99,11 +105,8 @@ func classifyExistingDestination(fs afero.Fs, src, dst string) destinationClassi
 		return destinationClassification{Conflict: &PlanConflict{Path: dst, Kind: ConflictSymlink}}
 	}
 	if dstErr == nil {
-		if lstatDst.Mode()&os.ModeSymlink != 0 || (!dstLstat && symlinkObjectExists(fs, dst)) {
-			return destinationClassification{Conflict: &PlanConflict{Path: dst, Kind: ConflictSymlink}}
-		}
-		if lstatDst.IsDir() {
-			return destinationClassification{Conflict: &PlanConflict{Path: dst, Kind: ConflictDirectory}}
+		if kind, ok := classifyTargetKind(fs, dst, lstatDst, !dstLstat); ok {
+			return destinationClassification{Conflict: &PlanConflict{Path: dst, Kind: kind}}
 		}
 		if srcErr != nil || (srcLstat && lstatSrc.Mode()&os.ModeSymlink != 0) || !os.SameFile(lstatSrc, lstatDst) {
 			return destinationClassification{Conflict: &PlanConflict{Path: dst, Kind: ConflictFile}}
@@ -323,7 +326,7 @@ func classifyAndPublishMove(fs afero.Fs, plan *OrganizePlan, ensureDir bool) (bo
 		}
 
 		replaced, mErr := moveFileDestReplaced(fs, plan.SourcePath, plan.TargetPath)
-		foldMovePublishCrumb(&overwroteOccupiedDest, replaced)
+		overwroteOccupiedDest = overwroteOccupiedDest || replaced
 		return mErr
 	}
 

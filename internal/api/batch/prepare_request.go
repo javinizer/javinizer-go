@@ -40,11 +40,11 @@ func prepareBatchRequest(snap *core.RuntimeSnapshot, c *gin.Context, opts ...pre
 	jobID := c.Param("id")
 	job, ok := snap.RT().Deps().GetJobStore().GetBatchJob(jobID)
 	if !ok {
-		writeJobNotFound(c, jobID)
+		core.WriteJobNotFound(c, jobID)
 		return nil, fmt.Errorf("job not found: %s", jobID)
 	}
 	if !cfg.skipRunningCheck && job.GetJobStatus() == models.JobStatusRunning {
-		c.JSON(http.StatusConflict, gin.H{errorResponseKey: "job is already running"})
+		core.WriteError(c, http.StatusConflict, "job is already running")
 		return nil, fmt.Errorf("job %s is already running", jobID)
 	}
 	if cfg.requireCompleted && job.GetStatus().Status != models.JobStatusCompleted {

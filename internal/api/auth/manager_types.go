@@ -42,6 +42,13 @@ const (
 	loginLockoutDuration   = 5 * time.Minute
 )
 
+const (
+	authUnavailableMessage   = "authentication is unavailable"
+	authUninitializedMessage = "authentication is not initialized"
+	authRequiredMessage      = "authentication required"
+	authUnauthorizedCode     = "AUTH_UNAUTHORIZED"
+)
+
 // DefaultSessionTTL is the default authenticated session lifetime for an ephemeral (non-remembered) session — one that lives only for the current browser session and is not persisted across server restarts.
 const DefaultSessionTTL = 24 * time.Hour
 

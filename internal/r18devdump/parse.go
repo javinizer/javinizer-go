@@ -49,10 +49,8 @@ func parseDump(r io.Reader, onBlock func(table string), emit func(DumpRow) error
 	var columns []string
 	inCopy := false
 	table := ""
-	lineNum := 0
 
 	for scanner.Scan() {
-		lineNum++
 		line := scanner.Text()
 
 		if !inCopy {
@@ -101,12 +99,12 @@ type copyHeader struct {
 }
 
 func parseCopyHeader(line string) (copyHeader, bool) {
-	if !strings.HasPrefix(line, "COPY ") {
+	rest, ok := strings.CutPrefix(line, "COPY ")
+	if !ok {
 		return copyHeader{}, false
 	}
-	rest := strings.TrimPrefix(line, "COPY ")
 
-	table := ""
+	var table string
 	switch {
 	case strings.HasPrefix(rest, "public."):
 		table = strings.TrimPrefix(rest, "public.")
@@ -121,23 +119,18 @@ func parseCopyHeader(line string) (copyHeader, bool) {
 		} else if end := strings.Index(table, `" `); end >= 0 {
 			table = table[1:end]
 		}
-	} else {
-		if sp := strings.IndexAny(table, " ("); sp >= 0 {
-			table = table[:sp]
-		}
+	} else if sp := strings.IndexAny(table, " ("); sp >= 0 {
+		table = table[:sp]
 	}
 
 	open := strings.IndexByte(line, '(')
 	closeIdx := strings.LastIndexByte(line, ')')
-	if open < 0 || closeIdx < 0 || closeIdx < open {
-		return copyHeader{table: table, columns: nil}, true
+	if open < 0 || closeIdx < open {
+		return copyHeader{table: table}, true
 	}
-	body := line[open+1 : closeIdx]
-	cols := strings.Split(body, ",")
+	cols := strings.Split(line[open+1:closeIdx], ",")
 	for i, c := range cols {
-		c = strings.TrimSpace(c)
-		c = strings.Trim(c, `"`)
-		cols[i] = c
+		cols[i] = strings.Trim(strings.TrimSpace(c), `"`)
 	}
 	return copyHeader{table: table, columns: cols}, true
 }
@@ -152,6 +145,16 @@ const (
 	derivedVideoDirectorTable = "derived_video_director"
 )
 
+var copyEscapeBytes = map[byte]byte{
+	'n':  '\n',
+	't':  '\t',
+	'r':  '\r',
+	'b':  '\b',
+	'f':  '\f',
+	'v':  '\v',
+	'\\': '\\',
+}
+
 func decodeCopyField(s string) string {
 	if !strings.ContainsRune(s, '\\') {
 		return s
@@ -159,30 +162,13 @@ func decodeCopyField(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); i++ {
-		if s[i] != '\\' {
+		if s[i] != '\\' || i+1 >= len(s) {
 			b.WriteByte(s[i])
 			continue
 		}
-		if i+1 >= len(s) {
-			b.WriteByte('\\')
-			continue
-		}
-		switch s[i+1] {
-		case 'n':
-			b.WriteByte('\n')
-		case 't':
-			b.WriteByte('\t')
-		case 'r':
-			b.WriteByte('\r')
-		case 'b':
-			b.WriteByte('\b')
-		case 'f':
-			b.WriteByte('\f')
-		case 'v':
-			b.WriteByte('\v')
-		case '\\':
-			b.WriteByte('\\')
-		default:
+		if mapped, ok := copyEscapeBytes[s[i+1]]; ok {
+			b.WriteByte(mapped)
+		} else {
 			b.WriteByte('\\')
 			b.WriteByte(s[i+1])
 		}

@@ -106,15 +106,6 @@ func finishMoveResult(result *OrganizeResult, targetPath string, overwrote bool,
 	return result, nil
 }
 
-func lstatOrStat(fs afero.Fs, path string) (os.FileInfo, error) {
-	if lst, ok := fs.(afero.Lstater); ok {
-		if info, did, e := lst.LstatIfPossible(path); e == nil && did {
-			return info, nil
-		}
-	}
-	return fs.Stat(path)
-}
-
 func applyTitleTruncation(engine template.EngineInterface, ctx *template.Context, maxLen int) {
 	if maxLen <= 0 {
 		return
@@ -133,19 +124,17 @@ func checkTargetConflict(fs afero.Fs, sourcePath, targetPath string, forceUpdate
 	if !willMove {
 		return conflicts
 	}
-	target, targetErr := lstatOrStat(fs, targetPath)
-	if targetErr != nil {
-		if symlinkObjectExists(fs, targetPath) {
+	target, followed, targetErr := destMaybeLstat(fs, targetPath)
+	if targetErr != nil && followed {
+		if target, targetErr = fs.Stat(targetPath); targetErr != nil && symlinkObjectExists(fs, targetPath) {
 			conflicts = append(conflicts, PlanConflict{Path: targetPath, Kind: ConflictSymlink})
 		}
+	}
+	if targetErr != nil {
 		return conflicts
 	}
-	if target.Mode()&os.ModeSymlink != 0 || symlinkObjectExists(fs, targetPath) {
-		conflicts = append(conflicts, PlanConflict{Path: targetPath, Kind: ConflictSymlink})
-		return conflicts
-	}
-	if target.IsDir() {
-		conflicts = append(conflicts, PlanConflict{Path: targetPath, Kind: ConflictDirectory})
+	if kind, ok := classifyTargetKind(fs, targetPath, target, followed); ok {
+		conflicts = append(conflicts, PlanConflict{Path: targetPath, Kind: kind})
 		return conflicts
 	}
 	sourceStat, sourceErr := fs.Stat(sourcePath)
@@ -592,7 +581,10 @@ func (o *Organizer) PlanSubtitleMoves(plan *OrganizePlan) []models.SubtitleMove 
 }
 
 func probeSubtitleSourceRegular(fs afero.Fs, path string) bool {
-	info, err := lstatOrStat(fs, path)
+	info, followed, err := destMaybeLstat(fs, path)
+	if err != nil && followed {
+		info, err = fs.Stat(path)
+	}
 	if err != nil {
 		return true
 	}

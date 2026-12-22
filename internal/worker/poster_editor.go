@@ -111,9 +111,7 @@ func (pe *PosterEditor) family() *movieFamily {
 
 // WithMovieEditLock acquires the family's canonical lock keys and runs fn.
 func (pe *PosterEditor) WithMovieEditLock(movieID string, fn func(m *LockedMovieOps) error) error {
-	return pe.family().WithFamily(movieID, nil, func() error {
-		return fn(&LockedMovieOps{pe: pe, movieID: movieID})
-	})
+	return pe.withKeyedSection(movieID, nil, fn)
 }
 
 // LockedMovieOps exposes lock-free mutation cores for a locked movie family.
@@ -187,10 +185,7 @@ func (m *LockedMovieOps) commitCandidate(ctx context.Context, candidates map[str
 		if legs != nil {
 			legs(plan)
 		}
-		if err := env.committer.Commit(ctx, plan); err != nil {
-			return err
-		}
-		return nil
+		return env.committer.Commit(ctx, plan)
 	}
 
 	plan := &EditCommitPlan{}
@@ -265,10 +260,6 @@ func (m *LockedMovieOps) legacyRenames(ctx context.Context, plan *EditCommitPlan
 	return applyActressRenames(ctx, actressRepo, plan.Renames, false)
 }
 
-func actressThumbEdited(a models.Actress) bool {
-	return a.ThumbEdited
-}
-
 func fileFirstMovieResult(m *LockedMovieOps, filePaths []string) *resultstore.MovieResult {
 	for _, fp := range filePaths {
 		if r, err := m.pe.store.GetMovieResult(fp); err == nil && r != nil && r.Movie != nil {
@@ -283,22 +274,19 @@ func (m *LockedMovieOps) evictStalePosterPair(posterID, wpath string) {
 		logging.Warnf("stale poster evict skipped: unsafe poster ID %q", posterID)
 		return
 	}
-	env := m.pe.currentEnv()
-	if env == nil || env.tempDir == "" || env.jobID == "" || env.fs == nil {
+	fs, dir, ok := envPosterDir(m.pe.currentEnv())
+	if !ok {
 		return
 	}
-	dir := poster.TempPosterDir(env.tempDir, env.jobID)
 	failed := false
 	for _, name := range posterPairNames(posterID) {
-		if err := env.fs.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
+		if err := fs.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
 			failed = true
 			logging.Warnf("stale poster evict %s: %v (witness kept for startup)", name, err)
 		}
 	}
 	if !failed && wpath != "" {
-		if err := poster.RemoveWitnessWithRetry(env.fs, wpath); err != nil {
-			logging.Warnf("stale poster evict witness sweep %s: %v", wpath, err)
-		}
+		sweepEvictionWitness(fs, wpath)
 	}
 }
 

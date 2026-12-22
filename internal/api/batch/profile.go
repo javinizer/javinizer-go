@@ -96,7 +96,7 @@ func updateBatchJobProfile(rt *core.APIRuntime) gin.HandlerFunc {
 		jobID := c.Param("id")
 		job, ok := rt.Deps().GetJobStore().GetBatchJob(jobID)
 		if !ok {
-			writeJobNotFound(c, jobID)
+			core.WriteJobNotFound(c, jobID)
 			return
 		}
 		if status := job.GetJobStatus(); status == models.JobStatusRunning || status == models.JobStatusOrganized || status == models.JobStatusReverted {

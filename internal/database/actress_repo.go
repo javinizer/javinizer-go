@@ -777,11 +777,12 @@ func overwriteNonEmpty(dst *string, val string) {
 	}
 }
 
-func fillEmptyActressFields(existing, incoming *models.Actress) {
-	fillIfEmpty(&existing.FirstName, incoming.FirstName)
-	fillIfEmpty(&existing.LastName, incoming.LastName)
-	fillIfEmpty(&existing.JapaneseName, incoming.JapaneseName)
-	fillIfEmpty(&existing.ThumbURL, incoming.ThumbURL)
+func fillEmptyActressFields(dst, src *models.Actress) bool {
+	u1 := fillIfEmpty(&dst.ThumbURL, src.ThumbURL)
+	u2 := fillIfEmpty(&dst.FirstName, src.FirstName)
+	u3 := fillIfEmpty(&dst.LastName, src.LastName)
+	u4 := fillIfEmpty(&dst.JapaneseName, src.JapaneseName)
+	return u1 || u2 || u3 || u4
 }
 
 // DeleteStaleCandidates prunes unverified candidates older than the given time that hold no credits and no aliases.

@@ -17,7 +17,10 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-const maxConfigBodySize = 10 << 20
+const (
+	maxConfigBodySize = 10 << 20
+	configInvalidCode = "CONFIG_INVALID"
+)
 
 // UpdateConfigRequest represents a configuration update request with proxy verification.
 type UpdateConfigRequest struct {

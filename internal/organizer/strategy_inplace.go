@@ -184,20 +184,14 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 					return fmt.Errorf("old path is not a directory: %s", plan.OldDir)
 				}
 
-				dirExists := false
 				targetInfo, followed, statErr := destMaybeLstat(s.fs, plan.TargetDir)
-				switch {
-				case statErr == nil:
-					dirExists = true
-					if targetInfo.Mode()&os.ModeSymlink != 0 || (followed && symlinkObjectExists(s.fs, plan.TargetDir)) {
+				if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+					return fmt.Errorf("failed to check target directory: %w", statErr)
+				}
+				if statErr == nil {
+					if kind, ok := classifyTargetKind(s.fs, plan.TargetDir, targetInfo, followed); ok && kind == ConflictSymlink {
 						return fmt.Errorf("target directory is a symlink: %s", plan.TargetDir)
 					}
-				case !errors.Is(statErr, os.ErrNotExist):
-					return fmt.Errorf("failed to check target directory: %w", statErr)
-				case followed && symlinkObjectExists(s.fs, plan.TargetDir):
-					return fmt.Errorf("target directory is a symlink: %s", plan.TargetDir)
-				}
-				if dirExists {
 					oldInfo, oldErr := s.fs.Stat(plan.OldDir)
 					sameDir := false
 					if oldErr == nil {
@@ -207,6 +201,8 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 					if !sameDir {
 						return fmt.Errorf("target directory already exists: %s", plan.TargetDir)
 					}
+				} else if followed && symlinkObjectExists(s.fs, plan.TargetDir) {
+					return fmt.Errorf("target directory is a symlink: %s", plan.TargetDir)
 				}
 
 				if err := s.fs.Rename(plan.OldDir, plan.TargetDir); err != nil {

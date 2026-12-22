@@ -28,17 +28,6 @@ func ValidActressFilter(filter string) (string, bool) {
 	return clause, ok
 }
 
-func resolveActressFilter(filter string) (string, error) {
-	if strings.TrimSpace(filter) == "" {
-		return "", nil
-	}
-	clause, ok := ValidActressFilter(filter)
-	if !ok {
-		return "", wrapDBErr("filter", "actresses", ErrInvalidLookup)
-	}
-	return clause, nil
-}
-
 // ActressCatalogQuery combines optional search, filter, sort, and pagination parameters for querying the verified actress catalog.
 type ActressCatalogQuery struct {
 	Query     string
@@ -50,9 +39,13 @@ type ActressCatalogQuery struct {
 }
 
 func (r *ActressRepository) catalogFilteredQuery(ctx context.Context, q ActressCatalogQuery) (*gorm.DB, error) {
-	clause, err := resolveActressFilter(q.Filter)
-	if err != nil {
-		return nil, err
+	var clause string
+	if strings.TrimSpace(q.Filter) != "" {
+		var ok bool
+		clause, ok = ValidActressFilter(q.Filter)
+		if !ok {
+			return nil, wrapDBErr("filter", "actresses", ErrInvalidLookup)
+		}
 	}
 	dbq := r.catalogQuery(ctx)
 	if q.Query != "" {

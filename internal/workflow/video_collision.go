@@ -201,6 +201,15 @@ func inspectVideoCollision(ctx context.Context, fs afero.Fs, source, destination
 	return inspectVideoCollisionWithToken(ctx, fs, source, destination, scope, true)
 }
 
+func strongVideoIdentity(fs afero.Fs, path string) (bool, error) {
+	info, err := lstatReviewedVideo(fs, path)
+	if err != nil {
+		return false, err
+	}
+	_, _, strong := fsutil.BoundObjectIdentity(fs, path, info)
+	return strong, nil
+}
+
 func inspectVideoCollisionWithToken(ctx context.Context, fs afero.Fs, source, destination, scope string, signToken bool) (*videocollision.Collision, error) {
 	info, err := lstatArtifactSource(fs, destination)
 	if os.IsNotExist(err) {
@@ -234,14 +243,12 @@ func inspectVideoCollisionWithToken(ctx context.Context, fs afero.Fs, source, de
 			}
 			return collision, nil
 		}
-		sourceInfo, sourceErr := lstatReviewedVideo(fs, source)
-		destinationInfo, destinationErr := lstatReviewedVideo(fs, destination)
+		sourceStrong, sourceErr := strongVideoIdentity(fs, source)
+		destinationStrong, destinationErr := strongVideoIdentity(fs, destination)
 		if sourceErr != nil || destinationErr != nil {
 			collision.Kind = "unknown"
 			break
 		}
-		_, _, sourceStrong := fsutil.BoundObjectIdentity(fs, source, sourceInfo)
-		_, _, destinationStrong := fsutil.BoundObjectIdentity(fs, destination, destinationInfo)
 		if !sourceStrong || !destinationStrong {
 			return collision, nil
 		}
@@ -264,13 +271,21 @@ func inspectVideoCollisionWithToken(ctx context.Context, fs afero.Fs, source, de
 	return collision, nil
 }
 
+func decodeVerifiedVideoReceipt(decision videocollision.Decision, source, scope string) (videoReviewReceipt, bool) {
+	receipt, err := decodeVideoReview(decision.ReviewToken)
+	if err != nil || receipt.Scope != scope || receipt.Source != filepath.Clean(source) {
+		return videoReviewReceipt{}, false
+	}
+	return receipt, true
+}
+
 func verifyVideoReview(ctx context.Context, fs afero.Fs, decision videocollision.Decision, source, destination, scope, currentDestination string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	stale := &videocollision.ConflictError{Code: videoCollisionStaleCode, Collision: videocollision.Collision{Source: source, Destination: destination, Kind: videoCollisionKindFile}}
-	receipt, err := decodeVideoReview(decision.ReviewToken)
-	if err != nil || receipt.Scope != scope || receipt.Source != filepath.Clean(source) || receipt.Destination != filepath.Clean(destination) || filepath.Clean(decision.Source) != receipt.Source || filepath.Clean(decision.Destination) != receipt.Destination {
+	receipt, ok := decodeVerifiedVideoReceipt(decision, source, scope)
+	if !ok || receipt.Destination != filepath.Clean(destination) || filepath.Clean(decision.Source) != receipt.Source || filepath.Clean(decision.Destination) != receipt.Destination {
 		return stale
 	}
 	for _, check := range []struct {
@@ -326,20 +341,15 @@ func (o *applyOrchImpl) preflightVideoCollision(ctx context.Context, cmd *ApplyC
 		if err != nil {
 			return false, err
 		}
-		if policy == videocollision.Skip && decision.ReviewToken != "" {
+		if policy == videocollision.Replace || (policy == videocollision.Skip && decision.ReviewToken != "") {
 			if err := verifyVideoReview(ctx, o.fs, decision, plan.SourcePath, plan.TargetPath, scope, plan.TargetPath); err != nil {
 				return false, err
 			}
+			verifiedReplacement = policy == videocollision.Replace
 		}
-		if policy == videocollision.Skip && filepath.Clean(decision.Source) == filepath.Clean(plan.SourcePath) && filepath.Clean(decision.Destination) == filepath.Clean(plan.TargetPath) {
+		if policy == videocollision.Skip {
 			cmd.Organize.DuplicateTracker.ReleaseClaim(plan.SourcePath, plan.TargetPath)
 			return true, nil
-		}
-		if policy == videocollision.Replace {
-			if err := verifyVideoReview(ctx, o.fs, decision, plan.SourcePath, plan.TargetPath, scope, plan.TargetPath); err != nil {
-				return false, err
-			}
-			verifiedReplacement = true
 		}
 	}
 	if collision := videoContainerCollision(o.fs, plan, plan.SourcePath, plan.TargetPath); collision != nil {
@@ -485,8 +495,8 @@ func (s *artifactStage) verifyReviewedPayload(path string, info os.FileInfo) err
 		return nil
 	}
 	stale := &videocollision.ConflictError{Code: videoCollisionStaleCode, Collision: videocollision.Collision{Source: s.sourcePath, Destination: decision.Destination, Kind: "source-changed"}}
-	receipt, err := decodeVideoReview(decision.ReviewToken)
-	if err != nil || receipt.Source != filepath.Clean(s.sourcePath) || receipt.Scope != s.original.Organize.videoReviewScope {
+	receipt, ok := decodeVerifiedVideoReceipt(decision, s.sourcePath, s.original.Organize.videoReviewScope)
+	if !ok {
 		return stale
 	}
 	ctx := s.publishCtx

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
@@ -12,8 +11,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
-
-var applyAuditTimeout = 5 * time.Second
 
 type applyAuditLane struct {
 	source         string
@@ -28,15 +25,11 @@ var (
 	updateAuditLane   = applyAuditLane{source: "nfo_gen", success: "Updated", failure: "Update failed", warning: "Update warning"}
 )
 
-func applyAuditCtx() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), applyAuditTimeout)
-}
-
 func auditApply(inputs applyPhaseInputs, cfg ApplyPhaseConfig, movie *models.Movie, filePath string, result *workflow.ApplyResult, applyErr error) {
 	a := applyAudit{inputs: inputs, cfg: cfg, movie: movie, filePath: filePath, result: result, err: applyErr}
 	a.writeHistory()
 
-	ctx, cancel := applyAuditCtx()
+	ctx, cancel := historyAuditContext()
 	defer cancel()
 	a.ctx = ctx
 	a.writeEvents()
@@ -61,7 +54,7 @@ func (a applyAudit) writeHistory() {
 			a.history(models.HistoryStatusFailed, a.err.Error())
 		}
 	case a.collisionSkipped():
-		a.skippedHistory()
+		a.history(models.HistoryStatusSkipped, "")
 	case a.organized():
 		a.history(models.HistoryStatusSuccess, "")
 	}
@@ -117,30 +110,25 @@ func (a applyAudit) warnings() []string {
 }
 
 func recordFileHistory(h models.History, repo database.HistoryRepositoryInterface) {
-	recordHistoryWithCtx(repo, applyAuditCtx, h)
+	recordHistoryWithCtx(repo, historyAuditContext, h)
 }
 
 func (a applyAudit) history(status models.HistoryStatus, errMsg string) {
+	var newPath string
+	var dryRun bool
+	if status != models.HistoryStatusSkipped {
+		newPath = a.newPath()
+		dryRun = a.cfg.DryRun
+	}
 	recordFileHistory(models.History{
 		MovieID:      a.movie.ID,
 		BatchJobID:   jobIDPtr(a.inputs.JobID),
 		Operation:    models.HistoryOpOrganize,
 		OriginalPath: a.filePath,
-		NewPath:      a.newPath(),
+		NewPath:      newPath,
 		Status:       status,
 		ErrorMessage: errMsg,
-		DryRun:       a.cfg.DryRun,
-		Metadata:     organizeMetadata(a.inputs.OperationMode, a.result),
-	}, a.inputs.HistoryRepo)
-}
-
-func (a applyAudit) skippedHistory() {
-	recordFileHistory(models.History{
-		MovieID:      a.movie.ID,
-		BatchJobID:   jobIDPtr(a.inputs.JobID),
-		Operation:    models.HistoryOpOrganize,
-		OriginalPath: a.filePath,
-		Status:       models.HistoryStatusSkipped,
+		DryRun:       dryRun,
 		Metadata:     organizeMetadata(a.inputs.OperationMode, a.result),
 	}, a.inputs.HistoryRepo)
 }

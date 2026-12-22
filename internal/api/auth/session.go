@@ -22,12 +22,33 @@ const (
 	setupLockoutDuration   = 5 * time.Minute
 )
 
-type setupAttemptTracker struct {
-	mu           sync.Mutex
+type attemptWindow struct {
 	failedCount  int
 	windowStart  time.Time
 	blockedUntil time.Time
-	nowFn        func() time.Time
+}
+
+func (w *attemptWindow) recordFailure(now time.Time, window time.Duration, maxAttempts int, lockout time.Duration) {
+	if w.windowStart.IsZero() || now.Sub(w.windowStart) > window {
+		w.windowStart = now
+		w.failedCount = 0
+	}
+	w.failedCount++
+	if w.failedCount >= maxAttempts {
+		w.blockedUntil = now.Add(lockout)
+		w.failedCount = 0
+		w.windowStart = time.Time{}
+	}
+}
+
+func (w *attemptWindow) reset() {
+	*w = attemptWindow{}
+}
+
+type setupAttemptTracker struct {
+	mu    sync.Mutex
+	w     attemptWindow
+	nowFn func() time.Time
 }
 
 func newSetupAttemptTracker() *setupAttemptTracker { return &setupAttemptTracker{nowFn: time.Now} }
@@ -35,31 +56,19 @@ func newSetupAttemptTracker() *setupAttemptTracker { return &setupAttemptTracker
 func (t *setupAttemptTracker) isBlocked() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.nowFn().Before(t.blockedUntil)
+	return t.nowFn().Before(t.w.blockedUntil)
 }
 
 func (t *setupAttemptTracker) recordFailure() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	now := t.nowFn()
-	if t.windowStart.IsZero() || now.Sub(t.windowStart) > failedSetupWindow {
-		t.windowStart = now
-		t.failedCount = 0
-	}
-	t.failedCount++
-	if t.failedCount >= maxFailedSetupAttempts {
-		t.blockedUntil = now.Add(setupLockoutDuration)
-		t.failedCount = 0
-		t.windowStart = time.Time{}
-	}
+	t.w.recordFailure(t.nowFn(), failedSetupWindow, maxFailedSetupAttempts, setupLockoutDuration)
 }
 
 func (t *setupAttemptTracker) reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.failedCount = 0
-	t.windowStart = time.Time{}
-	t.blockedUntil = time.Time{}
+	t.w.reset()
 }
 
 func requireAuthDeps(c *gin.Context, rt *core.APIRuntime) (*core.APIDeps, bool) {

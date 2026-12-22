@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -16,10 +15,6 @@ import (
 
 const maxBodyBytes = 512 << 10
 const maxQueryBytes = 4096
-
-func decodeJSON(c *gin.Context, destination any) bool {
-	return decodeJSONBody(c, destination, false)
-}
 
 func decodeJSONBody(c *gin.Context, destination any, allowEmpty bool) bool {
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)
@@ -163,8 +158,4 @@ func validHexID(id string) bool {
 		}
 	}
 	return true
-}
-
-func validJobID(id string) bool {
-	return strings.HasPrefix(id, "name-") && validHexID(strings.TrimPrefix(id, "name-"))
 }

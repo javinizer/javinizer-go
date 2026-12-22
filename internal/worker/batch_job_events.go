@@ -16,11 +16,15 @@ func newBatchJobEventSource() batchJobEventSource {
 	}
 }
 
-func (es *batchJobEventSource) Subscribe() JobEventSubscriber {
+func (es *batchJobEventSource) getBroadcaster() *jobEventBroadcaster {
 	es.mu.RLock()
 	broadcaster := es.eventBroadcaster
 	es.mu.RUnlock()
+	return broadcaster
+}
 
+func (es *batchJobEventSource) Subscribe() JobEventSubscriber {
+	broadcaster := es.getBroadcaster()
 	if broadcaster == nil {
 		ch := make(chan JobEvent)
 		close(ch)
@@ -30,21 +34,13 @@ func (es *batchJobEventSource) Subscribe() JobEventSubscriber {
 }
 
 func (es *batchJobEventSource) SendJobEvent(event JobEvent) {
-	es.mu.RLock()
-	broadcaster := es.eventBroadcaster
-	es.mu.RUnlock()
-
-	if broadcaster != nil {
+	if broadcaster := es.getBroadcaster(); broadcaster != nil {
 		broadcaster.Send(event)
 	}
 }
 
 func (es *batchJobEventSource) CloseEventBroadcaster() {
-	es.mu.RLock()
-	broadcaster := es.eventBroadcaster
-	es.mu.RUnlock()
-
-	if broadcaster != nil {
+	if broadcaster := es.getBroadcaster(); broadcaster != nil {
 		broadcaster.Close()
 	}
 }

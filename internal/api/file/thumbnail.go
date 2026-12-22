@@ -135,10 +135,6 @@ func serveThumbnail(rt *core.APIRuntime) gin.HandlerFunc {
 	return newThumbnailer().handler(rt)
 }
 
-func writeThumbUnavailable(c *gin.Context) {
-	core.WriteError(c, http.StatusNotFound, errThumbnailUnavailable.Error())
-}
-
 func (t *thumbnailer) handler(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		rawPath, ok := core.RequireQuery(c, "path", "path query parameter is required")
@@ -154,7 +150,7 @@ func (t *thumbnailer) handler(rt *core.APIRuntime) gin.HandlerFunc {
 		ext := strings.ToLower(filepath.Ext(name))
 		isImage, isVideo := thumbnailImageExts[ext], thumbnailVideoDemuxers[ext] != ""
 		if !isImage && !isVideo {
-			writeThumbUnavailable(c)
+			core.WriteError(c, http.StatusNotFound, errThumbnailUnavailable.Error())
 			return
 		}
 
@@ -167,19 +163,19 @@ func (t *thumbnailer) handler(rt *core.APIRuntime) gin.HandlerFunc {
 
 		root, err := os.OpenRoot(validDir)
 		if err != nil {
-			writeThumbUnavailable(c)
+			core.WriteError(c, http.StatusNotFound, errThumbnailUnavailable.Error())
 			return
 		}
 		defer func() { _ = root.Close() }()
 		src, err := root.Open(name)
 		if err != nil {
-			writeThumbUnavailable(c)
+			core.WriteError(c, http.StatusNotFound, errThumbnailUnavailable.Error())
 			return
 		}
 		defer func() { _ = src.Close() }()
 		info, err := src.Stat()
 		if err != nil || !info.Mode().IsRegular() {
-			writeThumbUnavailable(c)
+			core.WriteError(c, http.StatusNotFound, errThumbnailUnavailable.Error())
 			return
 		}
 
@@ -205,7 +201,7 @@ func (t *thumbnailer) handler(rt *core.APIRuntime) gin.HandlerFunc {
 				if !errors.Is(err, errFFmpegNotFound) && !errors.Is(err, context.Canceled) {
 					logging.Debugf("thumbnail: %s: %v", fullPath, err)
 				}
-				writeThumbUnavailable(c)
+				core.WriteError(c, http.StatusNotFound, errThumbnailUnavailable.Error())
 				return
 			}
 			t.writeCache(fs, tempCfg, cachePath, data)

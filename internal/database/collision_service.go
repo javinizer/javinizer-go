@@ -346,7 +346,13 @@ func setCreditSuppressedDeferredTx(tx *gorm.DB, creditID uint, suppressed bool) 
 			return err
 		}
 	}
-	return updateActressProjectionTx(tx, credit.MovieContentID, credit.ActressID)
+	return tx.Exec(`
+		INSERT OR IGNORE INTO movie_actresses (movie_content_id, actress_id)
+		SELECT ?, ?
+		WHERE EXISTS (
+			SELECT 1 FROM actresses WHERE id = ? AND (verified = ? OR ambiguity_quarantined = ?)
+		)
+	`, credit.MovieContentID, credit.ActressID, credit.ActressID, true, false).Error
 }
 
 func creditReportedName(credit *models.MovieCredit) string {

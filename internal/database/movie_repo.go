@@ -114,7 +114,7 @@ func (r *MovieRepository) lockAndLoadMovieForPublication(ctx context.Context, tx
 	if locked.RowsAffected != 1 {
 		return nil, fmt.Errorf("%s: movie %s: %w", notFoundPrefix, contentID, ErrNotFound)
 	}
-	movie, err := loadMovieWithCreditsTx(tx.WithContext(ctx), r.GetDB(), contentID)
+	movie, err := loadMovieWithCreditsTx(tx.WithContext(ctx), contentID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) || !strings.Contains(err.Error(), "list credits") {
 			return nil, wrapDBErr("find", fmt.Sprintf("movie %s for %s", contentID, label), err)
@@ -197,7 +197,7 @@ func (r *MovieRepository) WithApplyArtifactPublicationFence(ctx context.Context,
 }
 
 func (r *MovieRepository) checkArtifactPublicationMovieTx(ctx context.Context, tx *gorm.DB, contentID string, expectedGeneration int64) (*models.Movie, error) {
-	movie, err := r.lockAndLoadArtifactPublicationMovie(ctx, tx, contentID)
+	movie, err := r.lockAndLoadMovieForPublication(ctx, tx, contentID, "artifact publication", "apply artifact publication fence")
 	if err != nil {
 		return nil, err
 	}
@@ -221,40 +221,53 @@ func (r *MovieRepository) verifyArtifactPublicationFenceTx(ctx context.Context, 
 	return movie, nil
 }
 
-func rejectBlockedArtifactPublicationTx(ctx context.Context, tx *gorm.DB, contentID string) error {
-	var collisionRow models.CreditCollision
-	collisionQuery := tx.WithContext(ctx).Model(&models.CreditCollision{}).
-		Select("credit_collisions.id").
-		Joins("JOIN movie_credits mc ON mc.id = credit_collisions.credit_id").
-		Where("mc.movie_content_id = ? AND mc.suppressed = ? AND credit_collisions.status = ?", contentID, false, models.CollisionStatusOpen).
-		Limit(1).
-		Take(&collisionRow)
+func hasAnyRowTx(ctx context.Context, query *gorm.DB, useScan bool, label string) (bool, error) {
+	var row struct{ One int }
+	q := query.Select("1 AS one").Limit(1)
+	if useScan {
+		q = q.Scan(&row)
+	} else {
+		q = q.Take(&row)
+	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
-	if collisionQuery.Error != nil && !errors.Is(collisionQuery.Error, gorm.ErrRecordNotFound) {
-		return wrapDBErr("check", fmt.Sprintf("open collisions for movie %s", contentID), collisionQuery.Error)
+	if q.Error != nil && !errors.Is(q.Error, gorm.ErrRecordNotFound) {
+		return false, wrapDBErr("check", label, q.Error)
 	}
-	if collisionQuery.Error == nil {
-		return fmt.Errorf("%w: movie %s: open collision", ErrApplyArtifactPublicationBlocked, contentID)
-	}
+	return q.RowsAffected != 0, nil
+}
 
-	type existence struct{ One int }
-	var row existence
-	query := tx.WithContext(ctx).Model(&models.MovieCredit{}).
-		Select("1 AS one").
-		Joins("JOIN actresses ON actresses.id = movie_credits.actress_id").
-		Where("movie_credits.movie_content_id = ? AND movie_credits.suppressed = ? AND actresses.verified = ? AND actresses.ambiguity_quarantined = ?", contentID, false, false, true).
-		Limit(1).
-		Scan(&row)
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if query.Error != nil {
-		return wrapDBErr("check", fmt.Sprintf("quarantined candidate credits for movie %s", contentID), query.Error)
-	}
-	if query.RowsAffected != 0 {
-		return fmt.Errorf("%w: movie %s: quarantined candidate credit", ErrApplyArtifactPublicationBlocked, contentID)
+func rejectBlockedArtifactPublicationTx(ctx context.Context, tx *gorm.DB, contentID string) error {
+	for _, check := range []struct {
+		query   *gorm.DB
+		useScan bool
+		label   string
+		reason  string
+	}{
+		{
+			query: tx.WithContext(ctx).Model(&models.CreditCollision{}).
+				Joins("JOIN movie_credits mc ON mc.id = credit_collisions.credit_id").
+				Where("mc.movie_content_id = ? AND mc.suppressed = ? AND credit_collisions.status = ?", contentID, false, models.CollisionStatusOpen),
+			label:  fmt.Sprintf("open collisions for movie %s", contentID),
+			reason: "open collision",
+		},
+		{
+			query: tx.WithContext(ctx).Model(&models.MovieCredit{}).
+				Joins("JOIN actresses ON actresses.id = movie_credits.actress_id").
+				Where("movie_credits.movie_content_id = ? AND movie_credits.suppressed = ? AND actresses.verified = ? AND actresses.ambiguity_quarantined = ?", contentID, false, false, true),
+			useScan: true,
+			label:   fmt.Sprintf("quarantined candidate credits for movie %s", contentID),
+			reason:  "quarantined candidate credit",
+		},
+	} {
+		found, err := hasAnyRowTx(ctx, check.query, check.useScan, check.label)
+		if err != nil {
+			return err
+		}
+		if found {
+			return fmt.Errorf("%w: movie %s: %s", ErrApplyArtifactPublicationBlocked, contentID, check.reason)
+		}
 	}
 	return nil
 }
@@ -273,10 +286,6 @@ func (r *MovieRepository) admitArtifactPublication(ctx context.Context, contentI
 		}
 		return ctx.Err()
 	})
-}
-
-func (r *MovieRepository) lockAndLoadArtifactPublicationMovie(ctx context.Context, tx *gorm.DB, contentID string) (*models.Movie, error) {
-	return r.lockAndLoadMovieForPublication(ctx, tx, contentID, "artifact publication", "apply artifact publication fence")
 }
 
 // FindByContentID loads a movie by its content_id, preloading actresses, genres, and translations.

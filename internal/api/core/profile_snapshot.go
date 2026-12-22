@@ -47,7 +47,7 @@ func (s *RuntimeSnapshot) PosterManager() poster.PosterManagerInterface {
 	}
 	r := s.rt
 	buildFromSnap := func() poster.PosterManagerInterface {
-		return newPosterManagerFromConfig(r.deps.GetFs(), s.cfg, s.registry)
+		return newPosterManagerFromConfigWithTempDir(r.deps.GetFs(), s.cfg, s.registry, s.cfg.System.TempDir)
 	}
 	if s.ProfileID() != "" {
 		return buildFromSnap()
@@ -74,10 +74,6 @@ func (s *RuntimeSnapshot) PosterManagerForTempDir(tempDir string) poster.PosterM
 		return s.PosterManager()
 	}
 	return newPosterManagerFromConfigWithTempDir(s.rt.deps.GetFs(), s.cfg, s.registry, tempDir)
-}
-
-func newPosterManagerFromConfig(fs afero.Fs, cfg *config.Config, registry *scraperutil.ScraperRegistry) poster.PosterManagerInterface {
-	return newPosterManagerFromConfigWithTempDir(fs, cfg, registry, cfg.System.TempDir)
 }
 
 func newPosterManagerFromConfigWithTempDir(fs afero.Fs, cfg *config.Config, registry *scraperutil.ScraperRegistry, tempDir string) poster.PosterManagerInterface {
@@ -152,12 +148,8 @@ func (r *APIRuntime) EffectiveProfileConfig(p *profile.Profile) (*config.Config,
 	baseCfg := r.deps.CoreDeps.GetConfig()
 	r.reloadMu.RUnlock()
 
-	mergedCfg, _, err := commandutil.ResolveEffectiveConfig(baseCfg, p, nil, profileMergeContext(p))
+	mergedCfg, _, err := commandutil.ResolveEffectiveConfig(baseCfg, p, nil, fmt.Sprintf("invalid merged config for profile %q", p.Slug))
 	return mergedCfg, err
-}
-
-func profileMergeContext(p *profile.Profile) string {
-	return fmt.Sprintf("invalid merged config for profile %q", p.Slug)
 }
 
 // InvalidateProfileCache clears cached runtime snapshots for a profile or all profiles.
@@ -231,7 +223,7 @@ func (r *APIRuntime) SnapshotForProfile(ctx context.Context, profileID string) (
 	r.profileCacheMu.RUnlock()
 	r.reloadMu.RUnlock()
 
-	mergedCfg, reg, err := commandutil.ResolveEffectiveConfig(baseCfg, p, nil, profileMergeContext(p))
+	mergedCfg, reg, err := commandutil.ResolveEffectiveConfig(baseCfg, p, nil, fmt.Sprintf("invalid merged config for profile %q", p.Slug))
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +243,7 @@ func (r *APIRuntime) SnapshotForProfile(ctx context.Context, profileID string) (
 	if wfFactory != nil && wfFactory.PosterGen() != nil {
 		batchJobFactory = r.newBatchJobFactory(apiCfg, wfFactory.PosterGen(), false)
 	}
-	posterMgr := newPosterManagerFromConfig(r.deps.GetFs(), mergedCfg, newReg)
+	posterMgr := newPosterManagerFromConfigWithTempDir(r.deps.GetFs(), mergedCfg, newReg, mergedCfg.System.TempDir)
 
 	entry := &profileSnapshotEntry{
 		reloadGen:       baseGen,

@@ -53,7 +53,7 @@ func (tx *posterTx) ApplyLocked(ctx context.Context, movieResult *resultstore.Mo
 	}
 	heldErr := tx.inputs.family().WithIDs(lockIDs, movieResult.Movie, movieResult.Movie != nil, func() error {
 		if movieResult.Movie != nil && tx.inputs.Fs != nil && tx.inputs.TempDir != "" {
-			pdir := filepath.Join(tx.inputs.TempDir, "posters", tx.inputs.JobID.String())
+			pdir := poster.TempPosterDir(tx.inputs.TempDir, tx.inputs.JobID.String())
 			for _, name := range posterPairNames(movieResult.Movie.ID) {
 				if _, err := tx.inputs.Fs.Stat(filepath.Join(pdir, name)); err == nil || !os.IsNotExist(err) {
 					tx.preExistedPair = true
@@ -97,7 +97,7 @@ func (tx *posterTx) ApplyLocked(ctx context.Context, movieResult *resultstore.Mo
 		}
 
 		if movieResult.PosterGenerated && movieResult.Movie != nil && tx.inputs.Fs != nil && tx.inputs.TempDir != "" {
-			pdir := filepath.Join(tx.inputs.TempDir, "posters", tx.inputs.JobID.String())
+			pdir := poster.TempPosterDir(tx.inputs.TempDir, tx.inputs.JobID.String())
 			tx.genSHA = map[string]string{}
 			for _, name := range posterPairNames(movieResult.Movie.ID) {
 				lp := filepath.Join(pdir, name)
@@ -112,15 +112,12 @@ func (tx *posterTx) ApplyLocked(ctx context.Context, movieResult *resultstore.Mo
 		}
 		return nil
 	})
-	if heldErr != nil {
-		if tx.staged != nil {
-			if sgen, ok := tx.inputs.PosterGen.(poster.StagingPosterGenerator); ok {
-				sgen.DiscardStaged(tx.staged)
-			}
+	if heldErr != nil && tx.staged != nil {
+		if sgen, ok := tx.inputs.PosterGen.(poster.StagingPosterGenerator); ok {
+			sgen.DiscardStaged(tx.staged)
 		}
-		return heldErr
 	}
-	return nil
+	return heldErr
 }
 
 func (tx *posterTx) ownsPosterLegs(mr *resultstore.MovieResult, movieID string) bool {
@@ -156,7 +153,7 @@ func (tx *posterTx) Closeout(mr *resultstore.MovieResult, mv *models.Movie) {
 		tx.parked.restore(verify)
 		if tx.ownsPosterLegs(mr, mv.ID) {
 			if len(tx.genSHA) > 0 {
-				pdir := filepath.Join(tx.inputs.TempDir, "posters", tx.inputs.JobID.String())
+				pdir := poster.TempPosterDir(tx.inputs.TempDir, tx.inputs.JobID.String())
 				for _, base := range posterPairNames(mv.ID) {
 					want, ok := tx.genSHA[base]
 					if !ok {
@@ -167,9 +164,7 @@ func (tx *posterTx) Closeout(mr *resultstore.MovieResult, mv *models.Movie) {
 					if rdErr != nil || poster.SHA256Hex(data) != want {
 						continue
 					}
-					if rmErr := tx.inputs.Fs.Remove(lp); rmErr != nil && !os.IsNotExist(rmErr) {
-						logging.Warnf("rescrape own-leg delete %s: %v", lp, rmErr)
-					}
+					removeIgnoreMissing(tx.inputs.Fs, lp, "rescrape own-leg delete")
 				}
 			} else {
 				CleanupMoviePosters(tx.inputs.Fs, tx.inputs.TempDir, tx.inputs.JobID, mv)
@@ -199,7 +194,12 @@ func (tx *posterTx) FinalizeSuccess(mr *resultstore.MovieResult, mv *models.Movi
 	}
 	if tx.parked != nil && tx.parked.fs != nil && tx.parked.commitPath != "" &&
 		mr != nil && mr.Movie != nil && mr.Movie.ID != "" && tx.inputs.TempDir != "" {
-		if wErr := writeCommitToken(tx.parked.fs, tx.parked.commitPath, mr.Movie.ID, tx.genSHA); wErr != nil {
+		id := mr.Movie.ID
+		if wErr := poster.WriteWitnessAtomic(tx.parked.fs, tx.parked.commitPath, "commit token", commitMeta{
+			PosterID: id,
+			FullSHA:  tx.genSHA[id+fullImageSuffix],
+			CropSHA:  tx.genSHA[id+jpgExtension],
+		}); wErr != nil {
 			logging.Warnf("rescrape commit token write failed (backup retained for startup arbitration): %v", wErr)
 		}
 	}
@@ -210,9 +210,6 @@ func (tx *posterTx) FinalizeSuccess(mr *resultstore.MovieResult, mv *models.Movi
 	}
 	if tx.parked != nil && tx.parked.fs != nil {
 		return tx.parked.discard
-	}
-	if tx.parked != nil {
-		tx.parked.discard()
 	}
 	return nil
 }
@@ -259,14 +256,6 @@ type commitMeta struct {
 	PosterID string `json:"poster_id"`
 	FullSHA  string `json:"full_sha,omitempty"`
 	CropSHA  string `json:"crop_sha,omitempty"`
-}
-
-func writeCommitToken(fs afero.Fs, commitPath, id string, genSHA map[string]string) error {
-	return poster.WriteWitnessAtomic(fs, commitPath, "commit token", commitMeta{
-		PosterID: id,
-		FullSHA:  genSHA[id+fullImageSuffix],
-		CropSHA:  genSHA[id+jpgExtension],
-	})
 }
 
 func parkCanonicalPosterPair(fs afero.Fs, dir, id string, prevRev uint64) *rescrapePosterBackup {
@@ -375,9 +364,8 @@ func (b *rescrapePosterBackup) discard() {
 		if p == "" {
 			continue
 		}
-		if rErr := b.fs.Remove(p); rErr != nil && !os.IsNotExist(rErr) {
+		if !removeIgnoreMissing(b.fs, p, "rescrape backup discard") {
 			ownedClean = false
-			logging.Warnf("rescrape backup discard %s: %v", p, rErr)
 		}
 	}
 	if !ownedClean {
@@ -397,12 +385,11 @@ func (b *rescrapePosterBackup) discard() {
 		keep = true
 	} else {
 		for _, e := range entries {
-			name := e.Name()
-			if !isParkedBackupName(name) {
+			cb, nonce, ok := splitBackupName(e.Name())
+			if !ok || !isParkedBackupPre(cb) {
 				continue
 			}
-			cb := name[:strings.LastIndex(name, ".rsbak.")]
-			if strings.EqualFold(stripPosterSuffix(cb), baseID) && !strings.HasSuffix(name, "."+b.nonce) {
+			if strings.EqualFold(stripPosterSuffix(cb), baseID) && nonce != b.nonce {
 				keep = true
 				break
 			}

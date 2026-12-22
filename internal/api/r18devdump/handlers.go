@@ -68,10 +68,28 @@ func (h *dumpHandler) resetOpStateLocked() chan struct{} {
 
 func (h *dumpHandler) restoreDumpIfExists(path, msg string) {
 	if _, statErr := os.Stat(path); statErr == nil {
-		if reloadErr := h.reloadDump(path); reloadErr != nil {
+		if reloadErr := h.reloadDumpWith(path, false); reloadErr != nil {
 			logging.Warnf("%s: %v", msg, reloadErr)
 		}
 	}
+}
+
+func (h *dumpHandler) importWithSwapLock(ctx context.Context, r io.Reader, path string, opts r18devdump.ImportOptions) (swapStarted bool, reloadErr, importErr error) {
+	var releaseSwap func()
+	opts.BeforeSwap = func() error {
+		release, err := h.acquireDumpSwapLock(ctx)
+		if err != nil {
+			return err
+		}
+		releaseSwap, swapStarted = release, true
+		return nil
+	}
+	opts.AfterSwap = func() {
+		defer releaseSwap()
+		reloadErr = h.reloadDumpWith(path, true)
+	}
+	_, importErr = r18devdump.Import(ctx, r, path, opts)
+	return swapStarted, reloadErr, importErr
 }
 
 type dumpStatusResponse struct {
@@ -214,26 +232,12 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 				watchdog.Stop()
 				close(streamConsumed)
 			})}
-			var releaseSwap func()
-			swapStarted := false
-			_, importErr := r18devdump.Import(ctx, r, path, r18devdump.ImportOptions{
+			swapStarted, reloadErr, importErr := h.importWithSwapLock(ctx, r, path, r18devdump.ImportOptions{
 				SourceURL: d.FinalURL, SourceDate: d.SourceDate,
-				BeforeSwap: func() error {
-					release, err := h.acquireDumpSwapLock(ctx)
-					if err != nil {
-						return err
-					}
-					releaseSwap, swapStarted = release, true
-					return nil
-				},
-				AfterSwap: func() {
-					defer releaseSwap()
-					releaseSwap = nil
-					if reloadErr := h.reloadDumpLocked(path); reloadErr != nil {
-						logging.Warnf("r18dev dump downloaded but hot-swap failed: %v", reloadErr)
-					}
-				},
 			})
+			if reloadErr != nil {
+				logging.Warnf("r18dev dump downloaded but hot-swap failed: %v", reloadErr)
+			}
 			if importErr != nil {
 				if swapStarted || ctx.Err() == nil {
 					h.restoreDumpIfExists(path, "r18dev dump: failed to restore handle after import error")
@@ -257,12 +261,12 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 				_ = os.Remove(p)
 			}
 			h.restoreDumpIfExists(path, "r18dev dump: failed to restore handle after failed download")
-			h.broadcastProgress(errorResponseKey, 0, 0, err.Error())
+			h.broadcastProgress("error", 0, 0, err.Error())
 			return
 		}
 		if res.Unchanged {
 			logging.Infof("r18dev dump unchanged (%s), no update needed", res.SourceDate)
-			if reloadErr := h.reloadDump(path); reloadErr != nil {
+			if reloadErr := h.reloadDumpWith(path, false); reloadErr != nil {
 				logging.Warnf("r18dev dump unchanged but hot-swap failed: %v", reloadErr)
 			}
 		}
@@ -288,9 +292,6 @@ func (h *dumpHandler) finishDownload(succeeded bool, failErr error) {
 		h.broadcastProgress("done", 0, 0, "")
 	}
 }
-
-func (h *dumpHandler) reloadDump(path string) error       { return h.reloadDumpWith(path, false) }
-func (h *dumpHandler) reloadDumpLocked(path string) error { return h.reloadDumpWith(path, true) }
 
 func (h *dumpHandler) reloadDumpWith(path string, lockHeld bool) error {
 	cfg := h.rt.Deps().CoreDeps.GetConfig().Clone()
@@ -328,7 +329,7 @@ type dumpMatchView struct {
 func (h *dumpHandler) search(c *gin.Context) {
 	query := c.Query("q")
 	if query == "" {
-		c.JSON(http.StatusBadRequest, gin.H{errorResponseKey: "query parameter 'q' is required"})
+		core.WriteError(c, http.StatusBadRequest, "query parameter 'q' is required")
 		return
 	}
 	path := resolveDumpPath(h.rt.Deps().CoreDeps.GetConfig())
@@ -337,7 +338,7 @@ func (h *dumpHandler) search(c *gin.Context) {
 	running := h.running
 	h.mu.Unlock()
 	if running {
-		c.JSON(http.StatusServiceUnavailable, gin.H{errorResponseKey: "dump import in progress"})
+		core.WriteError(c, http.StatusServiceUnavailable, "dump import in progress")
 		return
 	}
 
@@ -345,7 +346,7 @@ func (h *dumpHandler) search(c *gin.Context) {
 	defer h.dumpMu.RUnlock()
 	store, err := r18devdump.Open(path)
 	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{errorResponseKey: "dump not downloaded"})
+		core.WriteError(c, http.StatusServiceUnavailable, "dump not downloaded")
 		return
 	}
 	defer func() { _ = store.Close() }()
@@ -355,7 +356,7 @@ func (h *dumpHandler) search(c *gin.Context) {
 		if !errors.Is(err, models.ErrDumpMiss) {
 			logging.Warnf("r18dev dump search: lookup failed for %s: %v", query, err)
 		}
-		c.JSON(http.StatusNotFound, gin.H{errorResponseKey: "not found in dump"})
+		core.WriteError(c, http.StatusNotFound, "not found in dump")
 		return
 	}
 
@@ -387,7 +388,7 @@ func (h *dumpHandler) search(c *gin.Context) {
 // @Router /api/v1/r18dev/dump [delete]
 func (h *dumpHandler) clearDump(c *gin.Context) {
 	if !h.tryAcquireDumpOp() {
-		c.JSON(http.StatusConflict, gin.H{errorResponseKey: "another dump operation is already in progress"})
+		core.WriteError(c, http.StatusConflict, "another dump operation is already in progress")
 		return
 	}
 	defer h.releaseDumpOp()
@@ -396,7 +397,7 @@ func (h *dumpHandler) clearDump(c *gin.Context) {
 
 	path := resolveDumpPath(h.rt.Deps().CoreDeps.GetConfig())
 	if _, err := os.Stat(path); err != nil {
-		c.JSON(http.StatusNotFound, gin.H{errorResponseKey: "dump not present"})
+		core.WriteError(c, http.StatusNotFound, "dump not present")
 		return
 	}
 
@@ -407,7 +408,7 @@ func (h *dumpHandler) clearDump(c *gin.Context) {
 	}
 	if err != nil {
 		logging.Warnf("r18dev dump clear: refusing to delete invalid dump database %s: %v", path, err)
-		c.JSON(http.StatusBadRequest, gin.H{errorResponseKey: "file is not a valid r18.dev dump database"})
+		core.WriteError(c, http.StatusBadRequest, "file is not a valid r18.dev dump database")
 		return
 	}
 
@@ -422,13 +423,13 @@ func (h *dumpHandler) clearDump(c *gin.Context) {
 	}
 	if removeErr != nil {
 		logging.Warnf("r18dev dump clear: failed to delete %s: %v", path, removeErr)
-		if reloadErr := h.reloadDumpLocked(path); reloadErr != nil {
+		if reloadErr := h.reloadDumpWith(path, true); reloadErr != nil {
 			logging.Warnf("r18dev dump clear: failed to restore handle after delete error: %v", reloadErr)
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{errorResponseKey: fmt.Sprintf("failed to delete dump file: %v", removeErr)})
+		core.WriteError(c, http.StatusInternalServerError, fmt.Sprintf("failed to delete dump file: %v", removeErr))
 		return
 	}
-	if reloadErr := h.reloadDumpLocked(path); reloadErr != nil {
+	if reloadErr := h.reloadDumpWith(path, true); reloadErr != nil {
 		logging.Warnf("r18dev dump cleared but hot-swap failed: %v", reloadErr)
 	}
 
@@ -458,7 +459,7 @@ func (h *dumpHandler) broadcastProgress(phase string, bytes, total int64, errTex
 	switch phase {
 	case "done":
 		msg.Status, msg.Progress = ws.ProgressStatusSuccess, 100
-	case errorResponseKey:
+	case "error":
 		msg.Status = ws.ProgressStatusError
 		if errText == "" {
 			errText = "dump operation failed"

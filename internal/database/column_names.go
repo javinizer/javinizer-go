@@ -19,4 +19,5 @@ const (
 	colForceCanonical       = "display_force_canonical"
 	colCanonicalName        = "canonical_name"
 	colAmbiguityQuarantined = "ambiguity_quarantined"
+	colDMMID                = "dmm_id"
 )

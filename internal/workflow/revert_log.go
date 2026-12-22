@@ -211,6 +211,23 @@ func appendLedgerRoot(raw, root string) string {
 	return data
 }
 
+func collectMoveBackTargets(moves []models.FileMove) map[string]bool {
+	targets := make(map[string]bool, len(moves))
+	for _, fm := range moves {
+		targets[fm.NewPath] = true
+	}
+	return targets
+}
+
+func forEachDeleteKey(keys *fsutil.DestKeyResolver, deletes []string, planned []models.DeleteEntry, fn func(string)) {
+	for _, path := range deletes {
+		fn(keys.Key(path))
+	}
+	for _, entry := range planned {
+		fn(keys.Key(entry.Path))
+	}
+}
+
 func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes bool) string {
 	if priorRaw == "" {
 		return newRaw
@@ -222,10 +239,7 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 	if newRaw == "" {
 		retained := prior.PlannedDeletes
 		if promotePinnedDeletes && len(prior.MoveBack) > 0 {
-			armed := make(map[string]bool, len(prior.MoveBack))
-			for _, fm := range prior.MoveBack {
-				armed[fm.NewPath] = true
-			}
+			armed := collectMoveBackTargets(prior.MoveBack)
 			kept := make([]models.DeleteEntry, 0, len(prior.PlannedDeletes))
 			for _, pd := range prior.PlannedDeletes {
 				if !armed[pd.Path] {
@@ -250,12 +264,7 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 	for _, replacement := range prior.Replacements {
 		preexisting[keys.Key(replacement.Destination)] = true
 	}
-	for _, path := range prior.Delete {
-		delete(preexisting, keys.Key(path))
-	}
-	for _, entry := range prior.PlannedDeletes {
-		delete(preexisting, keys.Key(entry.Path))
-	}
+	forEachDeleteKey(keys, prior.Delete, prior.PlannedDeletes, func(k string) { delete(preexisting, k) })
 	deletes := fresh.Delete[:0]
 	for _, path := range fresh.Delete {
 		if !preexisting[keys.Key(path)] {
@@ -289,10 +298,7 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 			fresh.Delete = append(fresh.Delete, priorDel)
 		}
 	}
-	moveBackTargets := make(map[string]bool, len(fresh.MoveBack))
-	for _, freshMB := range fresh.MoveBack {
-		moveBackTargets[freshMB.NewPath] = true
-	}
+	moveBackTargets := collectMoveBackTargets(fresh.MoveBack)
 	if len(moveBackTargets) > 0 {
 		fresh.PlannedDeletes = slices.DeleteFunc(fresh.PlannedDeletes, func(pd models.DeleteEntry) bool {
 			return moveBackTargets[pd.Path]
@@ -308,12 +314,7 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 	}
 	if fresh.DirectoryMove != nil {
 		owned := make(map[string]bool, len(prior.Delete)+len(prior.PlannedDeletes))
-		for _, path := range prior.Delete {
-			owned[keys.Key(path)] = true
-		}
-		for _, entry := range prior.PlannedDeletes {
-			owned[keys.Key(entry.Path)] = true
-		}
+		forEachDeleteKey(keys, prior.Delete, prior.PlannedDeletes, func(k string) { owned[k] = true })
 		replaced := make(map[string]bool, len(fresh.Replacements))
 		for _, entry := range fresh.Replacements {
 			path := keys.Key(entry.Destination)
@@ -489,10 +490,7 @@ func (l *dbRevertLog) ReconcileMoveIntents(ctx context.Context, opID OperationID
 	return l.mutateJournalLocked(ctx, "ReconcileMoveIntents", opID, false, false, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		gf.MoveBack = append([]models.FileMove(nil), keep...)
 		if len(gf.PlannedDeletes) > 0 {
-			keepTargets := make(map[string]bool, len(keep))
-			for _, fm := range keep {
-				keepTargets[fm.NewPath] = true
-			}
+			keepTargets := collectMoveBackTargets(keep)
 			gf.PlannedDeletes = slices.DeleteFunc(gf.PlannedDeletes, func(pd models.DeleteEntry) bool {
 				return keepTargets[pd.Path]
 			})
@@ -523,12 +521,19 @@ func (l *dbRevertLog) ReconcileDeleteIntents(ctx context.Context, opID Operation
 	})
 }
 
+func validateIntentEndpoint(caller, opID, a, b, endpointLabel string) error {
+	if opID == "" || (a != "" && b != "") {
+		return nil
+	}
+	if _, _, err := parseRevertRecordID(caller, opID, false); err != nil {
+		return err
+	}
+	return fmt.Errorf("revert log %s: empty %s endpoint", caller, endpointLabel)
+}
+
 func (l *dbRevertLog) FinalizeDeleteIntentCopyDigest(ctx context.Context, opID OperationID, path, sha256 string) error {
-	if opID != "" && (path == "" || sha256 == "") {
-		if _, _, err := parseRevertRecordID("FinalizeDeleteIntentCopyDigest", opID, false); err != nil {
-			return err
-		}
-		return fmt.Errorf("revert log FinalizeDeleteIntentCopyDigest: empty seal endpoint")
+	if err := validateIntentEndpoint("FinalizeDeleteIntentCopyDigest", opID, path, sha256, "seal"); err != nil {
+		return err
 	}
 	return l.mutateJournalLocked(ctx, "FinalizeDeleteIntentCopyDigest", opID, false, false, func(_ *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		sealed := false
@@ -558,11 +563,8 @@ func (l *dbRevertLog) mergeIntentLocked(ctx context.Context, caller string, opID
 }
 
 func (l *dbRevertLog) RecordMoveIntent(ctx context.Context, opID OperationID, originalPath, newPath string) error {
-	if opID != "" && (originalPath == "" || newPath == "") {
-		if _, _, err := parseRevertRecordID("RecordMoveIntent", opID, false); err != nil {
-			return err
-		}
-		return fmt.Errorf("revert log RecordMoveIntent: empty move endpoint")
+	if err := validateIntentEndpoint("RecordMoveIntent", opID, originalPath, newPath, "move"); err != nil {
+		return err
 	}
 	return l.mergeIntentLocked(ctx, "RecordMoveIntent", opID, models.GeneratedFilesJSON{MoveBack: []models.FileMove{{OriginalPath: originalPath, NewPath: newPath}}}, false)
 }
@@ -741,9 +743,10 @@ func (l *dbRevertLog) completeOperation(ctx context.Context, opID OperationID, r
 	var pending, finalized bool
 	var recovery []*models.PublicationRecovery
 
+	cols := &database.JournalCompletionColumns{NewPath: newPath, InPlaceRenamed: inPlaceRenamed, OriginalDirPath: sourceDir, FoundNFOPath: foundNFOPath, NFOPath: nfoPath}
 	if failed {
+		cols.RevertStatus = models.RevertStatusFailed
 		request = terminalJournalRequest("failure", raw, []string{newPath, sourceDir, nfoPath, foundNFOPath, strconv.FormatBool(inPlaceRenamed), strconv.FormatBool(noop)}, result.PublicationRecovery)
-		request.columns = &database.JournalCompletionColumns{NewPath: newPath, InPlaceRenamed: inPlaceRenamed, OriginalDirPath: sourceDir, FoundNFOPath: foundNFOPath, NFOPath: nfoPath, RevertStatus: models.RevertStatusFailed}
 		finalized = result.PublicationRecovery != nil
 		recovery = []*models.PublicationRecovery{result.PublicationRecovery}
 	} else {
@@ -754,14 +757,14 @@ func (l *dbRevertLog) completeOperation(ctx context.Context, opID OperationID, r
 			}
 			request = terminalJournalRequest(outcome, raw, []string{newPath, sourceDir, folderRoot, nfoPath, foundNFOPath, strconv.FormatBool(inPlaceRenamed), strconv.FormatBool(noop)}, nil)
 		}
-		request.columns = &database.JournalCompletionColumns{NewPath: newPath, InPlaceRenamed: inPlaceRenamed, OriginalDirPath: sourceDir, FoundNFOPath: foundNFOPath, NFOPath: nfoPath}
 		mergeFolderRoot = folderRoot
 		pending = result.PublicationPending
 		finalized = result.PublicationFinalized
 	}
 	if noop {
-		request.columns.RevertStatus = models.RevertStatusNoOp
+		cols.RevertStatus = models.RevertStatusNoOp
 	}
+	request.columns = cols
 
 	_, err = l.mergePublicationJournalInTx(ctx, recordID, opID, caller, raw, mergeFolderRoot, true, pending, finalized, request, recovery...)
 	if err != nil {

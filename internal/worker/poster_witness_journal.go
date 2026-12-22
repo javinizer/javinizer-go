@@ -195,6 +195,15 @@ func (c *TempDirCleaner) reconcileRekeyWitness(ctx context.Context, dir, jobID, 
 	return reversed
 }
 
+func readWitnessJSON[W any](fs afero.Fs, dir, name string) (W, bool) {
+	var w W
+	data, err := afero.ReadFile(fs, filepath.Join(dir, name))
+	if err != nil || json.Unmarshal(data, &w) != nil {
+		return w, false
+	}
+	return w, true
+}
+
 func collectWitnessedPosterIDs(fs afero.Fs, dir string, entries []os.FileInfo) map[string]struct{} {
 	witnessed := map[string]struct{}{}
 	addWitnessed := func(id string) {
@@ -202,47 +211,34 @@ func collectWitnessedPosterIDs(fs afero.Fs, dir string, entries []os.FileInfo) m
 			witnessed[k] = struct{}{}
 		}
 	}
+	addEscaped := func(name, prefix string) {
+		base := strings.TrimSuffix(strings.TrimPrefix(name, prefix), witnessJSONExt)
+		if id, uerr := url.PathUnescape(base); uerr == nil {
+			addWitnessed(id)
+		} else {
+			addWitnessed(base)
+		}
+	}
 	for _, e := range entries {
 		name := e.Name()
 		switch classifyWitnessFile(name) {
 		case witnessKindPromote:
-			base := strings.TrimSuffix(strings.TrimPrefix(name, poster.PromoteWitnessPrefix), witnessJSONExt)
-			if id, uerr := url.PathUnescape(base); uerr == nil {
-				addWitnessed(id)
-			} else {
-				addWitnessed(base)
-			}
+			addEscaped(name, poster.PromoteWitnessPrefix)
 		case witnessKindRekey:
 			rawBase := strings.TrimSuffix(strings.TrimPrefix(name, poster.RekeyWitnessPrefix), witnessJSONExt)
 			addWitnessed(rawBase)
-			if data, rerr := afero.ReadFile(fs, filepath.Join(dir, name)); rerr == nil {
-				var w poster.RekeyWitness
-				if json.Unmarshal(data, &w) == nil {
-					addWitnessed(w.OldID)
-					addWitnessed(w.NewID)
-				}
+			if w, ok := readWitnessJSON[poster.RekeyWitness](fs, dir, name); ok {
+				addWitnessed(w.OldID)
+				addWitnessed(w.NewID)
 			}
 		case witnessKindCrop:
-			data, rerr := afero.ReadFile(fs, filepath.Join(dir, name))
-			if rerr != nil {
-				continue
-			}
-			var cw poster.CropWitness
-			if json.Unmarshal(data, &cw) == nil {
+			if cw, ok := readWitnessJSON[poster.CropWitness](fs, dir, name); ok {
 				addWitnessed(cw.PosterID)
 			}
 		case witnessKindEvict:
-			base := strings.TrimSuffix(strings.TrimPrefix(name, poster.EvictWitnessPrefix), witnessJSONExt)
-			if id, uerr := url.PathUnescape(base); uerr == nil {
-				addWitnessed(id)
-			} else {
-				addWitnessed(base)
-			}
-			if data, rerr := afero.ReadFile(fs, filepath.Join(dir, name)); rerr == nil {
-				var ew poster.EvictWitness
-				if json.Unmarshal(data, &ew) == nil {
-					addWitnessed(ew.OldID)
-				}
+			addEscaped(name, poster.EvictWitnessPrefix)
+			if ew, ok := readWitnessJSON[poster.EvictWitness](fs, dir, name); ok {
+				addWitnessed(ew.OldID)
 			}
 		}
 	}

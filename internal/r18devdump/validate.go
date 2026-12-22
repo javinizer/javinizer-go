@@ -77,10 +77,11 @@ func validateProvenance(ctx context.Context, db *sql.DB) error {
 
 func validateNoNullMetaKeys(ctx context.Context, db *sql.DB) error {
 	requiredKeys := []string{"source_url", "source_date", "imported_at"}
-	parts := []string{
+	parts := make([]string, 0, len(requiredKeys)+4)
+	parts = append(parts,
 		"(SELECT COUNT(*) FROM dump_meta WHERE key IS NULL OR value IS NULL)",
 		"(SELECT COUNT(*) - COUNT(DISTINCT key) FROM dump_meta)",
-	}
+	)
 	for _, k := range requiredKeys {
 		parts = append(parts, "(SELECT COUNT(*) FROM dump_meta WHERE key COLLATE BINARY = '"+k+"')")
 	}
@@ -90,23 +91,24 @@ func validateNoNullMetaKeys(ctx context.Context, db *sql.DB) error {
 	)
 	var nulls, dups, haveURL, haveDate, haveImportedAt int64
 	var sourceURL, importedAt sql.NullString
-	err := db.QueryRowContext(ctx,
-		"SELECT "+strings.Join(parts, ", ")).Scan(&nulls, &dups, &haveURL, &haveDate, &haveImportedAt, &sourceURL, &importedAt)
-	if err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT "+strings.Join(parts, ", ")).Scan(
+		&nulls, &dups, &haveURL, &haveDate, &haveImportedAt, &sourceURL, &importedAt,
+	); err != nil {
 		return fmt.Errorf("%w: dump_meta key probe: %v", ErrDumpInvalid, err)
 	}
-	if nulls > 0 {
-		return fmt.Errorf("%w: dump_meta contains NULL keys or values", ErrDumpInvalid)
-	}
-	if dups > 0 {
-		return fmt.Errorf("%w: dump_meta contains duplicate keys", ErrDumpInvalid)
-	}
 	presentKeyCount := haveURL + haveDate + haveImportedAt
-	if presentKeyCount < int64(len(requiredKeys)) {
-		return fmt.Errorf("%w: dump_meta is missing required provenance keys (has %d of %d)", ErrDumpInvalid, presentKeyCount, len(requiredKeys))
-	}
-	if strings.TrimSpace(sourceURL.String) == "" || strings.TrimSpace(importedAt.String) == "" {
-		return fmt.Errorf("%w: dump_meta requires nonempty source_url and imported_at provenance values", ErrDumpInvalid)
+	for _, check := range []struct {
+		bad bool
+		msg string
+	}{
+		{nulls > 0, "dump_meta contains NULL keys or values"},
+		{dups > 0, "dump_meta contains duplicate keys"},
+		{presentKeyCount < int64(len(requiredKeys)), fmt.Sprintf("dump_meta is missing required provenance keys (has %d of %d)", presentKeyCount, len(requiredKeys))},
+		{strings.TrimSpace(sourceURL.String) == "" || strings.TrimSpace(importedAt.String) == "", "dump_meta requires nonempty source_url and imported_at provenance values"},
+	} {
+		if check.bad {
+			return fmt.Errorf("%w: %s", ErrDumpInvalid, check.msg)
+		}
 	}
 	return nil
 }
@@ -348,23 +350,20 @@ func checkLogicalKeyWithNullable(ctx context.Context, db *sql.DB, table string, 
 	if err := db.QueryRowContext(ctx, q).Scan(&nulls, &total, &distinct, &pkOrdered, &badTypes, &badCasing, &badPKCollations); err != nil {
 		return fmt.Errorf("%w: %s logical-key probe: %v", ErrDumpInvalid, table, err)
 	}
-	if nulls > 0 {
-		return fmt.Errorf("%w: dump contains %s rows with NULL %s", ErrDumpInvalid, table, strings.Join(requiredKeys, "+"))
-	}
-	if total > distinct {
-		return fmt.Errorf("%w: dump contains %s rows with duplicate %s", ErrDumpInvalid, table, keyList)
-	}
-	if badTypes > 0 {
-		return fmt.Errorf("%w: dump contains %s rows with non-TEXT %s", ErrDumpInvalid, table, keyList)
-	}
-	if pkOrdered < int64(len(keys)) {
-		return fmt.Errorf("%w: table %s' primary key does not start with %s in order — lookups on it would full-scan", ErrDumpInvalid, table, keyList)
-	}
-	if badPKCollations > 0 {
-		return fmt.Errorf("%w: table %s primary key has non-BINARY COLLATE (lookup needs BINARY)", ErrDumpInvalid, table)
-	}
-	if badCasing > 0 {
-		return fmt.Errorf("%w: dump contains %s rows with noncanonical %s", ErrDumpInvalid, table, keyList)
+	for _, check := range []struct {
+		bad bool
+		msg string
+	}{
+		{nulls > 0, fmt.Sprintf("dump contains %s rows with NULL %s", table, strings.Join(requiredKeys, "+"))},
+		{total > distinct, fmt.Sprintf("dump contains %s rows with duplicate %s", table, keyList)},
+		{badTypes > 0, fmt.Sprintf("dump contains %s rows with non-TEXT %s", table, keyList)},
+		{pkOrdered < int64(len(keys)), fmt.Sprintf("table %s' primary key does not start with %s in order — lookups on it would full-scan", table, keyList)},
+		{badPKCollations > 0, fmt.Sprintf("table %s primary key has non-BINARY COLLATE (lookup needs BINARY)", table)},
+		{badCasing > 0, fmt.Sprintf("dump contains %s rows with noncanonical %s", table, keyList)},
+	} {
+		if check.bad {
+			return fmt.Errorf("%w: %s", ErrDumpInvalid, check.msg)
+		}
 	}
 	return nil
 }

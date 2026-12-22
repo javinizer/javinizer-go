@@ -13,6 +13,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/organizer"
 	"github.com/javinizer/javinizer-go/internal/template"
+	"github.com/javinizer/javinizer-go/internal/videocollision"
 	"github.com/spf13/afero"
 )
 
@@ -110,57 +111,68 @@ func (o *previewOrchImpl) Execute(ctx context.Context, cmd PreviewCmd) (*Preview
 	}
 	if operationMode.RequiresOrganize() {
 		for _, match := range cmd.FileResults {
-			if previewCanceled(ctx) {
+			collisions, canceled, colErr := o.collectFileVideoCollisions(ctx, cmd, strategy, match)
+			if canceled {
 				return &PreviewResult{OperationMode: operationMode}, nil
 			}
-			_, sourceErr := lstatArtifactSource(o.fs, match.Path)
-			if previewCanceled(ctx) {
-				return &PreviewResult{OperationMode: operationMode}, nil
+			if colErr != nil {
+				return nil, colErr
 			}
-			if os.IsNotExist(sourceErr) {
-				continue
-			}
-			fileEncoding := organizer.DetectPathEncodingInfo(match.Path, cmd.Destination)
-			planMatch := match
-			planMatch.Path = fileEncoding.PrepareMatchPath(match.Path)
-			plan, err := strategy.Plan(planMatch, cmd.Movie, fileEncoding.PrepareDestination(cmd.Destination), false)
-			if previewCanceled(ctx) {
-				return &PreviewResult{OperationMode: operationMode}, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			encoded := plan.EncodePaths(fileEncoding)
-			containerCollision := videoContainerCollision(o.fs, plan, match.Path, encoded.TargetPath)
-			if previewCanceled(ctx) {
-				return &PreviewResult{OperationMode: operationMode}, nil
-			}
-			if containerCollision != nil {
-				preview.VideoCollisions = append(preview.VideoCollisions, *containerCollision)
-				continue
-			}
-			scope := videoReviewScope(cmd.VideoCollisionScope, cmd.Movie.RenderGeneration, cmd.VideoCollisionGeneration, plan)
-			collision, err := inspectVideoCollision(ctx, o.fs, match.Path, encoded.TargetPath, scope)
-			if previewCanceled(ctx) {
-				return &PreviewResult{OperationMode: operationMode}, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			if collision != nil {
-				preview.VideoCollisions = append(preview.VideoCollisions, *collision)
-			}
-			siblings, err := inspectMultipartVideoCollisions(ctx, o.fs, match.Path, encoded.TargetPath, scope, cmd.VideoCollisionSelectedSources)
-			if previewCanceled(ctx) {
-				return &PreviewResult{OperationMode: operationMode}, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			preview.VideoCollisions = append(preview.VideoCollisions, siblings...)
+			preview.VideoCollisions = append(preview.VideoCollisions, collisions...)
 		}
 	}
 	return preview, nil
+}
+
+func (o *previewOrchImpl) collectFileVideoCollisions(ctx context.Context, cmd PreviewCmd, strategy organizer.OperationStrategy, match models.FileMatchInfo) ([]videocollision.Collision, bool, error) {
+	if previewCanceled(ctx) {
+		return nil, true, nil
+	}
+	_, sourceErr := lstatArtifactSource(o.fs, match.Path)
+	if previewCanceled(ctx) {
+		return nil, true, nil
+	}
+	if os.IsNotExist(sourceErr) {
+		return nil, false, nil
+	}
+	fileEncoding := organizer.DetectPathEncodingInfo(match.Path, cmd.Destination)
+	planMatch := match
+	planMatch.Path = fileEncoding.PrepareMatchPath(match.Path)
+	plan, err := strategy.Plan(planMatch, cmd.Movie, fileEncoding.PrepareDestination(cmd.Destination), false)
+	if previewCanceled(ctx) {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	encoded := plan.EncodePaths(fileEncoding)
+	containerCollision := videoContainerCollision(o.fs, plan, match.Path, encoded.TargetPath)
+	if previewCanceled(ctx) {
+		return nil, true, nil
+	}
+	if containerCollision != nil {
+		return []videocollision.Collision{*containerCollision}, false, nil
+	}
+	scope := videoReviewScope(cmd.VideoCollisionScope, cmd.Movie.RenderGeneration, cmd.VideoCollisionGeneration, plan)
+	var out []videocollision.Collision
+	collision, err := inspectVideoCollision(ctx, o.fs, match.Path, encoded.TargetPath, scope)
+	if previewCanceled(ctx) {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if collision != nil {
+		out = append(out, *collision)
+	}
+	siblings, err := inspectMultipartVideoCollisions(ctx, o.fs, match.Path, encoded.TargetPath, scope, cmd.VideoCollisionSelectedSources)
+	if previewCanceled(ctx) {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return append(out, siblings...), false, nil
 }
 
 func previewCanceled(ctx context.Context) bool {

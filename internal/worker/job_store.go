@@ -223,11 +223,7 @@ func (s *JobStore) attachEditDeps(job *BatchJob) {
 			return s.candidateEnvelope(job, overrides, provOverrides, excluded)
 		},
 		generationCommitted: func(generation uint64) {
-			job.mu.Lock()
-			if generation > job.envelopeGeneration {
-				job.envelopeGeneration = generation
-			}
-			job.mu.Unlock()
+			advanceEnvelopeGeneration(job, generation)
 		},
 		persistFn: func() error { return s.PersistJobByID(job.ID.String()) },
 		lifecycle: job.lifecycle,
@@ -455,17 +451,6 @@ func (s *JobStore) GetBatchJob(id string) (BatchJobInterface, bool) {
 	return s.getJob(id)
 }
 
-func deleteJobFromDB(jobRepo database.JobRepositoryInterface, id string) error {
-	if jobRepo == nil {
-		return nil
-	}
-	if err := jobRepo.Delete(context.Background(), id); err != nil {
-		logging.Warnf("Failed to delete job %s from database: %v", id, err)
-		return fmt.Errorf("database deletion failed: %w", err)
-	}
-	return nil
-}
-
 // DeleteJob drains in-flight leases, deletes the DB row under the envelope lock before tombstoning, and then removes the job and cleans its temp dir.
 func (s *JobStore) DeleteJob(id string) error {
 	job, err := s.lookupJob(id)
@@ -558,6 +543,14 @@ func (s *JobStore) DeleteJob(id string) error {
 	s.getTempCleaner().CleanJobTempDir(id)
 
 	return nil
+}
+
+func advanceEnvelopeGeneration(job *BatchJob, generation uint64) {
+	job.mu.Lock()
+	if generation > job.envelopeGeneration {
+		job.envelopeGeneration = generation
+	}
+	job.mu.Unlock()
 }
 
 func (s *JobStore) persistFlightFor(id models.JobID) *jobPersistFlight {

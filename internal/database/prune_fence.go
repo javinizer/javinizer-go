@@ -29,7 +29,7 @@ func ensureJobWritable(db *gorm.DB, jobID string) error {
 }
 
 func ensureOperationWritableConn(ctx context.Context, conn *sql.Conn, opID uint, allowMaintenance bool) error {
-	if allowMaintenance && pruneMaintenance(ctx) {
+	if allowMaintenance && ctx != nil && ctx.Value(pruneMaintenanceContextKey{}) == true {
 		return nil
 	}
 	var status string

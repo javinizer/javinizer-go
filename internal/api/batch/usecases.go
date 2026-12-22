@@ -40,21 +40,9 @@ func ListJobsUseCase(ctx context.Context, deps *core.APIDeps, input ListJobsInpu
 	pagedJobs := jobs[start:end]
 
 	jobIDs := core.MapSlice(pagedJobs, func(job models.Job) string { return job.ID })
-	opCounts, revertedCounts, noopCounts := map[string]int64{}, map[string]int64{}, map[string]int64{}
-
-	if len(jobIDs) > 0 {
-		if opCounts, err = deps.GetBatchFileOpRepo().CountByBatchJobIDs(ctx, jobIDs); err != nil {
-			logging.Errorf("Failed to count operations: %v", err)
-			return nil, fmt.Errorf("failed to retrieve operation counts")
-		}
-		if revertedCounts, err = deps.GetBatchFileOpRepo().CountRevertedByBatchJobIDs(ctx, jobIDs); err != nil {
-			logging.Errorf("Failed to count reverted operations: %v", err)
-			return nil, fmt.Errorf("failed to retrieve revert counts")
-		}
-		if noopCounts, err = deps.GetBatchFileOpRepo().CountNoOpByBatchJobIDs(ctx, jobIDs); err != nil {
-			logging.Errorf("Failed to count noop operations: %v", err)
-			return nil, fmt.Errorf("failed to retrieve noop counts")
-		}
+	opCounts, revertedCounts, noopCounts, err := core.LoadBatchJobCounts(ctx, deps.GetBatchFileOpRepo(), jobIDs)
+	if err != nil {
+		return nil, err
 	}
 
 	profileNames := make(map[string]string)

@@ -2,11 +2,9 @@ package worker
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/poster"
 )
 
@@ -42,9 +40,8 @@ func (c *TempDirCleaner) reconcileEvictWitness(ctx context.Context, dir, jobID, 
 	if committed {
 		failed := false
 		for _, name := range posterPairNames(w.OldID) {
-			if rmErr := c.fs.Remove(filepath.Join(dir, name)); rmErr != nil && !os.IsNotExist(rmErr) {
+			if !removeIgnoreMissing(c.fs, filepath.Join(dir, name), "evict reconcile removal") {
 				failed = true
-				logging.Warnf("evict reconcile removal %s: %v", name, rmErr)
 			}
 		}
 		if failed {

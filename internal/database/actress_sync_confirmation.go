@@ -21,16 +21,16 @@ import (
 func syncClockValid(now time.Time) bool {
 	return !now.IsZero() && now.Year() >= 1 && now.Year() <= 9999
 }
-func validSyncHash(value string) bool {
-	if len(value) != 64 {
-		return false
-	}
-	for _, c := range value {
+func isLowerHex(s string) bool {
+	for _, c := range s {
 		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}
 	return true
+}
+func validSyncHash(value string) bool {
+	return len(value) == 64 && isLowerHex(value)
 }
 func syncOpaque(value string) bool {
 	if len(value) == 0 || len(value) > 128 {

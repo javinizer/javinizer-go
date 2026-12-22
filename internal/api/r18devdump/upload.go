@@ -87,10 +87,6 @@ func (w *receiveWrapper) onStall(setDeadline func()) {
 	}
 }
 
-func (w *receiveWrapper) terminalState() receiveState {
-	return receiveState(w.state.Load())
-}
-
 func (w *receiveWrapper) classify(parseErr error) receiveDisposition {
 	var mbe *http.MaxBytesError
 	if w.oversize.Load() || errors.As(parseErr, &mbe) {
@@ -106,7 +102,7 @@ func (w *receiveWrapper) classify(parseErr error) receiveDisposition {
 		}
 		return dispEnvelope
 	}
-	switch w.terminalState() {
+	switch receiveState(w.state.Load()) {
 	case recvWatchdogAborted:
 		return dispStalled
 	case recvServerTimedOut:

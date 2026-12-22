@@ -46,13 +46,7 @@ func (c *jobController) startPhase(ctx context.Context, wf workflow.WorkflowInte
 		return ErrJobGone
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	var claim startClaim
-	var err error
-	if spec.expectedProfileID == nil {
-		claim.phaseDone, claim.applyGeneration, err = c.markStarted(spec.expectedFrom, spec.phase, cancel, spec.expectedApplyGeneration)
-	} else {
-		claim, err = c.markStartedWithFences(spec.expectedFrom, spec.phase, cancel, spec.expectedApplyGeneration, spec.expectedProfileID)
-	}
+	claim, err := c.markStartedWithFences(spec.expectedFrom, spec.phase, cancel, spec.expectedApplyGeneration, spec.expectedProfileID)
 	if err != nil {
 		cancel()
 		if errors.Is(err, context.Canceled) {
@@ -332,6 +326,7 @@ type startClaim struct {
 	prevPhaseDone   chan struct{}
 }
 
+//nolint:unused // test-facing wrapper
 func (c *jobController) markStarted(expectedFrom models.JobStatus, phase JobPhase, cancelFunc context.CancelFunc, expectedApplyGeneration ...*uint64) (chan struct{}, uint64, error) {
 	var gen *uint64
 	if len(expectedApplyGeneration) > 0 {
@@ -465,10 +460,11 @@ func (c *jobController) buildScrapeInputs(wf workflow.WorkflowInterface, batchCf
 
 	fileMatchInfo := c.job.results.CloneFileMatchInfo()
 
-	inputs := scrapePhaseInputs{
+	return scrapePhaseInputs{
 		JobID:               c.job.ID,
 		Concurrency:         newConcurrencyConfig(batchCfg.MaxWorkers, batchCfg.WorkerTimeout, defaultMaxWorkers, defaultWorkerTimeout),
 		WF:                  wf,
+		Matcher:             m,
 		PosterGen:           pg,
 		KeepBroadcasterOpen: keepOpen,
 		Broadcaster:         broadcaster,
@@ -479,16 +475,10 @@ func (c *jobController) buildScrapeInputs(wf workflow.WorkflowInterface, batchCf
 		MovieRepo:           movieRepo,
 		HistoryRepo:         histRepo,
 	}
-	if m != nil {
-		inputs.Matcher = m
-	}
-	return inputs
 }
 
 func (c *jobController) buildApplyInputs(wf workflow.WorkflowInterface, batchCfg BatchJobConfig, cfg ApplyPhaseConfig, persistFn func() error) applyPhaseInputs {
-	c.job.batchJobEventSource.mu.RLock()
-	broadcaster := c.job.eventBroadcaster
-	c.job.batchJobEventSource.mu.RUnlock()
+	broadcaster := c.job.getBroadcaster()
 
 	snap := c.job.GetStatus()
 

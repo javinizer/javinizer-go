@@ -6,11 +6,26 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/websocket"
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
+
+func makeOrganizeFileRecoveryWarningBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef *uint64) func(string, string) {
+	return func(filePath, warning string) {
+		status := websocket.ProgressStatus("organized")
+		if isUpdate {
+			status = websocket.ProgressStatus("updated")
+		}
+		sink(stampJobCountsForApply(&websocket.ProgressMessage{
+			JobID: job.GetID(), FilePath: filePath, Status: status, Progress: 100,
+			RecoveryWarning: warning,
+		}, job, generationRef))
+	}
+}
 
 type progressSink func(m *websocket.ProgressMessage)
 
@@ -118,26 +133,21 @@ func makeOrganizeFileFailedBroadcaster(job worker.BatchJobInterface, _ bool, sin
 
 func makeScrapeFileScrapedBroadcaster(job worker.BatchJobInterface, sink progressSink) func(filePath, movieID, message string) {
 	return func(filePath, movieID, message string) {
-		args := map[string]any{}
-		if movieID != "" {
-			args[movieIDKey] = movieID
-		}
+		code, args := rescrapeProgressCode(&contracts.BulkRescrapeMovieResult{Status: models.RescrapeStatusSuccess}, movieID)
 		sink(stampJobCounts(&websocket.ProgressMessage{
 			JobID: job.GetID(), FilePath: filePath, Status: websocket.ProgressStatusSuccess, Progress: 100,
-			Message: message, MessageCode: "SCRAPE_SUCCEEDED", MessageArgs: args,
+			Message: message, MessageCode: code, MessageArgs: args,
 		}, job))
 	}
 }
 
 func makeScrapeFileFailedBroadcaster(job worker.BatchJobInterface, sink progressSink) func(filePath, movieID, errMsg string) {
 	return func(filePath, movieID, errMsg string) {
-		args := map[string]any{errorResponseKey: errMsg}
-		if movieID != "" {
-			args[movieIDKey] = movieID
-		}
+		code, args := rescrapeProgressCode(&contracts.BulkRescrapeMovieResult{Status: models.RescrapeStatusFailed, Error: errMsg}, movieID)
+		args[errorResponseKey] = errMsg
 		sink(stampJobCounts(&websocket.ProgressMessage{
 			JobID: job.GetID(), FilePath: filePath, Status: websocket.ProgressStatusError, Progress: 100,
-			Error: errMsg, MessageCode: "SCRAPE_FAILED", MessageArgs: args,
+			Error: errMsg, MessageCode: code, MessageArgs: args,
 		}, job))
 	}
 }

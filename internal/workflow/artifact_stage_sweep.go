@@ -285,6 +285,43 @@ func removeArtifactTreeWithRetry(fs afero.Fs, path string, identity artifactStag
 	return err
 }
 
+func removeQuarantinedStage(fs afero.Fs, quarantine string, identity artifactStageDirIdentity, label string) bool {
+	if !readArtifactStageProof(fs, quarantine) {
+		logging.Warnf("%s retention %s: ownership proof unavailable beside the quarantined root, retained for the next organize sweep", label, quarantine)
+		return false
+	}
+	if err := removeArtifactTreeWithRetry(fs, quarantine, identity); err != nil {
+		logging.Warnf("%s retained %s: %v", label, quarantine, err)
+		return false
+	}
+	removeArtifactStageProofAfterTree(fs, artifactStageProofPath(quarantine))
+	return true
+}
+
+func quarantineStageRoot(fs afero.Fs, root string, identity artifactStageDirIdentity, label string) (quarantine, proofSrc string, ok bool) {
+	proofSrc = artifactStageProofPath(root)
+	candidate := artifactStageQuarantineName(root)
+	proofDst := artifactStageProofPath(candidate)
+	if err := fs.Rename(root, candidate); err != nil {
+		logging.Warnf("%s retention %s: quarantine rename failed, retained for the next organize sweep: %v", label, root, err)
+		return root, proofSrc, false
+	}
+	quarantine = candidate
+	if !artifactStageDirMatches(fs, quarantine, identity) || artifactStageDirStillNamed(fs, root) {
+		logging.Warnf("%s retained %s: directory identity changed during the rename (path-derived inode; remount the filesystem with inodecalc=devino-hash to allow cleanup)", label, quarantine)
+		return quarantine, proofSrc, false
+	}
+	if _, statErr := fs.Stat(proofSrc); statErr == nil {
+		if err := fs.Rename(proofSrc, proofDst); err != nil {
+			logging.Warnf("%s proof carry %s denied; restating beside the quarantined root: %v", label, proofSrc, err)
+			writeArtifactStageProof(fs, quarantine)
+		}
+	} else {
+		writeArtifactStageProof(fs, quarantine)
+	}
+	return quarantine, proofSrc, removeQuarantinedStage(fs, quarantine, identity, label)
+}
+
 func sweepArtifactStaging(fs afero.Fs, parent string) {
 	if fs == nil || strings.TrimSpace(parent) == "" {
 		return

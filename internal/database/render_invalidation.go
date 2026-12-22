@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"gorm.io/gorm"
@@ -18,21 +19,28 @@ type capturedMovieRender struct {
 
 type movieRenderSnapshot map[string]capturedMovieRender
 
-func uniqueContentIDs(contentIDs []string) []string {
-	seen := make(map[string]struct{}, len(contentIDs))
-	out := make([]string, 0, len(contentIDs))
-	for _, contentID := range contentIDs {
-		if contentID == "" {
+func sortedUniqueStrings(values []string, trim bool) []string {
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if trim {
+			value = strings.TrimSpace(value)
+		}
+		if value == "" {
 			continue
 		}
-		if _, ok := seen[contentID]; ok {
+		if _, ok := seen[value]; ok {
 			continue
 		}
-		seen[contentID] = struct{}{}
-		out = append(out, contentID)
+		seen[value] = struct{}{}
+		out = append(out, value)
 	}
 	sort.Strings(out)
 	return out
+}
+
+func uniqueContentIDs(contentIDs []string) []string {
+	return sortedUniqueStrings(contentIDs, false)
 }
 
 func movieContentIDsForActressesTx(tx *gorm.DB, actressIDs ...uint) ([]string, error) {
@@ -66,13 +74,14 @@ func movieContentIDForCreditTx(tx *gorm.DB, creditID uint) (string, error) {
 }
 
 func loadMovieRenderStateTx(tx *gorm.DB, contentID, op string) (*models.Movie, int64, bool, error) {
-	movie, err := loadPersistedMovieForRenderComparison(tx, contentID)
+	movie, err := loadMovieWithCreditsTx(tx, contentID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, 0, false, nil
 	}
 	if err != nil {
 		return nil, 0, false, wrapDBErr(op, fmt.Sprintf("movie %s", contentID), err)
 	}
+	movie = movie.Clone()
 	var openCollisionCount int64
 	if err := tx.Model(&models.CreditCollision{}).Where("movie_content_id = ? AND status = ?", contentID, models.CollisionStatusOpen).Count(&openCollisionCount).Error; err != nil {
 		return nil, 0, false, wrapDBErr(op+" eligibility", fmt.Sprintf("movie %s", contentID), err)
