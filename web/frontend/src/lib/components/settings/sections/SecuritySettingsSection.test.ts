@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createTestQueryClient } from '$lib/test-setup';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import SecuritySettingsSection from './SecuritySettingsSection.svelte';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
@@ -15,27 +16,6 @@ vi.mock('$lib/api/client', () => ({
 const mod = await import('$lib/api/client');
 const mockUpdateSecurityConfig = vi.mocked(mod.apiClient.updateSecurityConfig);
 const mockGetConfig = vi.mocked(mod.apiClient.getConfig);
-
-if (!Element.prototype.animate) {
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	(Element.prototype as any).animate = function () {
-		const anim = {
-			onfinish: null as (() => void) | null,
-			oncancel: null as (() => void) | null,
-			effect: null as unknown,
-			playState: 'finished' as const,
-			currentTime: 0,
-			cancel() {},
-			finish() {
-				anim.onfinish?.();
-			},
-			addEventListener() {},
-			removeEventListener() {},
-		};
-		queueMicrotask(() => anim.onfinish?.());
-		return anim;
-	};
-}
 
 function makeConfig(overrides: Partial<SettingsConfig['api']['security']> = {}): SettingsConfig {
 	return {
@@ -72,14 +52,13 @@ function makeConfig(overrides: Partial<SettingsConfig['api']['security']> = {}):
 	} as unknown as SettingsConfig;
 }
 
-import { QueryClient } from '@tanstack/svelte-query';
 function renderSection(config: SettingsConfig) {
 	return render(
 		SecuritySettingsSection,
 		{ config, inputClass: 'w-full', selectClass: 'w-full' },
 		{
 			wrapper: QueryClientWrapper,
-			wrapperProps: { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
+			wrapperProps: { client: createTestQueryClient() },
 		},
 	);
 }

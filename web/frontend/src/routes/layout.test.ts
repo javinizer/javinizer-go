@@ -59,23 +59,6 @@ const mod = await import('$lib/api/client');
 const apiClient = vi.mocked(mod.apiClient);
 const websocket = await import('$lib/stores/websocket');
 
-if (!Element.prototype.animate) {
-	Element.prototype.animate = function () {
-		const anim = {
-			onfinish: null as (() => void) | null,
-			oncancel: null as (() => void) | null,
-			cancel() {},
-			finish() {
-				anim.onfinish?.();
-			},
-			addEventListener() {},
-			removeEventListener() {},
-		};
-		queueMicrotask(() => anim.onfinish?.());
-		return anim as unknown as Animation;
-	};
-}
-
 // jsdom has no ResizeObserver; the wizard's stage-height measurement effect
 // uses one, so polyfill it to avoid uncaught exceptions during render.
 if (typeof globalThis.ResizeObserver === 'undefined') {

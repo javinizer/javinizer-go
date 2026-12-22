@@ -1,5 +1,6 @@
 import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import { createTestQueryClient } from '$lib/test-setup';
+import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiClient } from '$lib/api/client';
 import type { BatchJobResponse, VideoCollision, VideoCollisionReport } from '$lib/api/types';
@@ -88,7 +89,7 @@ function deferred<T>() {
 }
 
 async function mount() {
-	const client = new QueryClient({
+	const client = createTestQueryClient({
 		defaultOptions: {
 			queries: { retry: false, gcTime: 0 },
 			mutations: { retry: false, gcTime: 0 },
@@ -252,7 +253,12 @@ const reviewedVideo: VideoCollision = {
 	review_token: 'reviewed-video',
 };
 const videoReport: VideoCollisionReport = {
-	items: [reviewedVideo], new: 0, replaced: 0, skipped: 0, unresolved: 1, same_file: 0,
+	items: [reviewedVideo],
+	new: 0,
+	replaced: 0,
+	skipped: 0,
+	unresolved: 1,
+	same_file: 0,
 };
 
 it('ignores stale destination review controls while organizing and preserves decisions for retry', async () => {

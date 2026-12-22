@@ -1,85 +1,23 @@
-import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import { waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiClient } from '$lib/api/client';
 import type { BatchJobResponse } from '$lib/api/types';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
-import type { createReviewState } from './review-state.svelte';
-import Harness from '../../../../../test/harness/ReviewStateHarness.svelte';
+import {
+	createReviewRetryHarness,
+	defaultRetryFilePath as filePath,
+	retryRecoveryKey as key,
+} from './review-retry-test-harness';
+
 vi.mock('$app/environment', () => ({ browser: true }));
 vi.mock('$lib/query/queries', () => ({ createConfigQuery: () => ({ data: null }) }));
 vi.mock('$lib/stores/websocket', () => ({
 	websocketStore: { subscribe: () => () => {}, clearMessages: vi.fn() },
 }));
-const clients: QueryClient[] = [];
-const filePath = '/synthetic/source.mp4';
-const key = 'javinizer.review.applyRecovery.retry-job';
-function fixture(): BatchJobResponse {
-	return {
-		id: 'retry-job',
-		update: false,
-		status: 'completed',
-		destination: '/synthetic/output',
-		apply_generation: 0,
-		results: {
-			[filePath]: {
-				file_path: filePath,
-				result_id: 'result',
-				movie_id: 'movie',
-				status: 'completed',
-				movie: { id: 'movie', code: 'movie', title: 'Synthetic movie', actresses: [], credits: [] },
-				revision: 1,
-			},
-		},
-		total_files: 1,
-		completed: 1,
-		failed: 0,
-		progress: 100,
-		excluded: {},
-		apply_plan: {
-			destination: '/synthetic/output',
-			operation_mode: 'organize',
-			nfo_output: 'write',
-			media_policy: 'skip',
-		},
-	} as unknown as BatchJobResponse;
-}
-async function mount() {
-	const client = new QueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	clients.push(client);
-	let state!: ReturnType<typeof createReviewState>;
-	const view = render(
-		Harness,
-		{
-			jobId: 'retry-job',
-			capture: (value) => {
-				state = value;
-			},
-		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-	);
-	await waitFor(() => expect(state.job?.id).toBe('retry-job'));
-	state.destinationPath = '/synthetic/output';
-	return { state, view, client };
-}
-beforeEach(() => {
-	localStorage.clear();
-	sessionStorage.clear();
-	vi.spyOn(apiClient, 'previewOrganize').mockResolvedValue({} as never);
-	vi.spyOn(apiClient, 'getExistingNFO').mockResolvedValue({} as never);
-});
-afterEach(() => {
-	cleanup();
-	clients.splice(0).forEach((c) => c.clear());
-	vi.restoreAllMocks();
-	localStorage.clear();
-	sessionStorage.clear();
-});
+
+const { fixture, mount, setup, teardown } = createReviewRetryHarness();
+
+beforeEach(setup);
+afterEach(() => teardown());
 
 function failed(update = false): BatchJobResponse {
 	const j = fixture();

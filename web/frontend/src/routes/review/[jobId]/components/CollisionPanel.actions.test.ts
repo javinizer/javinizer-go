@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import { createTestQueryClient } from '$lib/test-setup';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import type { CreditCollision } from '$lib/api/types';
@@ -41,7 +41,7 @@ function renderPanel(rows: CreditCollision[]) {
 		{ movieContentId: 'movie-1' },
 		{
 			wrapper: QueryClientWrapper,
-			wrapperProps: { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
+			wrapperProps: { client: createTestQueryClient() },
 		},
 	);
 }
@@ -52,7 +52,9 @@ beforeEach(() => vi.resetAllMocks());
 describe('CollisionPanel server-derived actions', () => {
 	it('does not render backend-invalid actions for an unverified identity link', async () => {
 		const view = renderPanel([collision({})]);
-		await waitFor(() => expect(view.getByRole('button', { name: /Verify this identity/ })).toBeTruthy());
+		await waitFor(() =>
+			expect(view.getByRole('button', { name: /Verify this identity/ })).toBeTruthy(),
+		);
 		expect(view.getByRole('button', { name: 'Relink' })).toBeTruthy();
 		expect(view.queryByRole('button', { name: /Keep catalog/ })).toBeNull();
 		expect(view.queryByRole('button', { name: 'Alias' })).toBeNull();
@@ -110,7 +112,7 @@ describe('CollisionPanel server-derived actions', () => {
 			{
 				wrapper: QueryClientWrapper,
 				wrapperProps: {
-					client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+					client: createTestQueryClient(),
 				},
 			},
 		);
@@ -140,7 +142,7 @@ describe('CollisionPanel server-derived actions', () => {
 			{
 				wrapper: QueryClientWrapper,
 				wrapperProps: {
-					client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+					client: createTestQueryClient(),
 				},
 			},
 		);
@@ -170,40 +172,67 @@ describe('CollisionPanel server-derived actions', () => {
 });
 
 it.each(['success', 'stale', 'failure'])(
-	'settles the originating mutation after a %s resolution', async (outcome) => {
+	'settles the originating mutation after a %s resolution',
+	async (outcome) => {
 		const { ApiError } = await import('$lib/api/clients/common');
-		const error = new ApiError('Resolution failed', undefined, null, outcome === 'stale' ? 409 : 500);
-		if (outcome === 'success') resolveCollision.mockResolvedValue({ resolved: true, remaining_open: 0 });
+		const error = new ApiError(
+			'Resolution failed',
+			undefined,
+			null,
+			outcome === 'stale' ? 409 : 500,
+		);
+		if (outcome === 'success')
+			resolveCollision.mockResolvedValue({ resolved: true, remaining_open: 0 });
 		else resolveCollision.mockRejectedValue(error);
 		listCollisions.mockResolvedValue({ collisions: [collision({})] });
 		const finish = vi.fn().mockResolvedValue(undefined);
 		const onMutationStart = vi.fn(() => ({ isCurrent: () => true, finish }));
 		const onResolved = vi.fn();
-		const view = render(CollisionPanel, { movieContentId: 'movie-1', onMutationStart, onResolved }, {
-			wrapper: QueryClientWrapper, wrapperProps: { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-		});
+		const view = render(
+			CollisionPanel,
+			{ movieContentId: 'movie-1', onMutationStart, onResolved },
+			{
+				wrapper: QueryClientWrapper,
+				wrapperProps: { client: createTestQueryClient() },
+			},
+		);
 		await fireEvent.click(await view.findByRole('button', { name: /Verify this identity/ }));
 		await waitFor(() => expect(finish).toHaveBeenCalledOnce());
 		expect(onMutationStart).toHaveBeenCalledWith('collision:1', 'movie-1');
-		expect(finish).toHaveBeenCalledWith(outcome === 'failure' ? error : outcome === 'stale' ? undefined : null);
+		expect(finish).toHaveBeenCalledWith(
+			outcome === 'failure' ? error : outcome === 'stale' ? undefined : null,
+		);
 		expect(onResolved).not.toHaveBeenCalled();
 	},
 );
 it.each(['success', 'failure'])(
-	'ignores a late %s from a disposed collision panel before any refetch', async (outcome) => {
+	'ignores a late %s from a disposed collision panel before any refetch',
+	async (outcome) => {
 		let complete!: (value: any) => void;
-		resolveCollision.mockImplementation(() => new Promise((resolve, reject) => { complete = outcome === 'success' ? resolve : reject; }));
+		resolveCollision.mockImplementation(
+			() =>
+				new Promise((resolve, reject) => {
+					complete = outcome === 'success' ? resolve : reject;
+				}),
+		);
 		listCollisions.mockResolvedValue({ collisions: [collision({})] });
 		const finish = vi.fn().mockResolvedValue(undefined);
 		const onMutationStart = () => ({ isCurrent: () => false, finish });
 		const onResolved = vi.fn();
-		const view = render(CollisionPanel, { movieContentId: 'movie-1', onMutationStart, onResolved }, {
-			wrapper: QueryClientWrapper, wrapperProps: { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-		});
+		const view = render(
+			CollisionPanel,
+			{ movieContentId: 'movie-1', onMutationStart, onResolved },
+			{
+				wrapper: QueryClientWrapper,
+				wrapperProps: { client: createTestQueryClient() },
+			},
+		);
 		await fireEvent.click(await view.findByRole('button', { name: /Verify this identity/ }));
 		await waitFor(() => expect(resolveCollision).toHaveBeenCalledOnce());
 		view.unmount();
-		complete(outcome === 'success' ? { resolved: true, remaining_open: 0 } : new Error('Old failure'));
+		complete(
+			outcome === 'success' ? { resolved: true, remaining_open: 0 } : new Error('Old failure'),
+		);
 		await waitFor(() => expect(finish).toHaveBeenCalledOnce());
 		expect(listCollisions).toHaveBeenCalledOnce();
 		expect(onResolved).not.toHaveBeenCalled();
@@ -211,11 +240,18 @@ it.each(['success', 'failure'])(
 );
 it('honors a denied mutation start for direct and relink actions', async () => {
 	listCollisions.mockResolvedValue({ collisions: [collision({})] });
-	searchActresses.mockResolvedValue([{ id: 8, first_name: 'Verified', last_name: 'Target', verified: true }]);
+	searchActresses.mockResolvedValue([
+		{ id: 8, first_name: 'Verified', last_name: 'Target', verified: true },
+	]);
 	const onMutationStart = vi.fn(() => null);
-	const view = render(CollisionPanel, { movieContentId: 'movie-1', onMutationStart }, {
-		wrapper: QueryClientWrapper, wrapperProps: { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-	});
+	const view = render(
+		CollisionPanel,
+		{ movieContentId: 'movie-1', onMutationStart },
+		{
+			wrapper: QueryClientWrapper,
+			wrapperProps: { client: createTestQueryClient() },
+		},
+	);
 	await fireEvent.click(await view.findByRole('button', { name: /Verify this identity/ }));
 	await fireEvent.click(view.getByRole('button', { name: 'Relink' }));
 	await fireEvent.click(await view.findByRole('button', { name: /Target Verified.*#8/ }));
@@ -223,17 +259,25 @@ it('honors a denied mutation start for direct and relink actions', async () => {
 	expect(onMutationStart).toHaveBeenCalledTimes(2);
 	expect(resolveCollision).not.toHaveBeenCalled();
 	await view.rerender({ disabled: true });
-	expect((view.getByRole('button', { name: 'Confirm relink' }) as HTMLButtonElement).disabled).toBe(true);
+	expect((view.getByRole('button', { name: 'Confirm relink' }) as HTMLButtonElement).disabled).toBe(
+		true,
+	);
 });
-
 
 it('guards queued direct and relink clicks even before disabled DOM state catches up', async () => {
 	listCollisions.mockResolvedValue({ collisions: [collision({})] });
-	searchActresses.mockResolvedValue([{ id: 8, first_name: 'Verified', last_name: 'Target', verified: true }]);
+	searchActresses.mockResolvedValue([
+		{ id: 8, first_name: 'Verified', last_name: 'Target', verified: true },
+	]);
 	const onMutationStart = vi.fn(() => null);
-	const view = render(CollisionPanel, { movieContentId: 'movie-1', onMutationStart }, {
-		wrapper: QueryClientWrapper, wrapperProps: { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-	});
+	const view = render(
+		CollisionPanel,
+		{ movieContentId: 'movie-1', onMutationStart },
+		{
+			wrapper: QueryClientWrapper,
+			wrapperProps: { client: createTestQueryClient() },
+		},
+	);
 	await fireEvent.click(await view.findByRole('button', { name: 'Relink' }));
 	await fireEvent.click(await view.findByRole('button', { name: /Target Verified.*#8/ }));
 	await view.rerender({ disabled: true });

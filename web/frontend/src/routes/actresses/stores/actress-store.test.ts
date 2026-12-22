@@ -1,5 +1,6 @@
 import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import { createTestQueryClient } from '$lib/test-setup';
+import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
@@ -26,7 +27,9 @@ afterEach(() => {
 	localStorage.clear();
 });
 async function mount() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+	const client = createTestQueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
 	clients.push(client);
 	let store!: ReturnType<typeof createActressStore>;
 	render(

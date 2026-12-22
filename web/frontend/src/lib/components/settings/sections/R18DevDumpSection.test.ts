@@ -31,27 +31,6 @@ vi.mock('$lib/stores/websocket', () => ({
 	},
 }));
 
-if (!Element.prototype.animate) {
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	(Element.prototype as any).animate = function () {
-		const anim = {
-			onfinish: null as (() => void) | null,
-			oncancel: null as (() => void) | null,
-			effect: null as unknown,
-			playState: 'finished' as const,
-			currentTime: 0,
-			cancel() {},
-			finish() {
-				anim.onfinish?.();
-			},
-			addEventListener() {},
-			removeEventListener() {},
-		};
-		queueMicrotask(() => anim.onfinish?.());
-		return anim;
-	};
-}
-
 const mod = await import('$lib/api/client');
 const mockGetDumpStatus = vi.mocked(mod.apiClient.r18dev.getDumpStatus);
 

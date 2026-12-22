@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createTestQueryClient } from '$lib/test-setup';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import type { QueryClient } from '@tanstack/svelte-query';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
@@ -22,7 +23,7 @@ beforeEach(() => {
 		configurable: true,
 		value: () => ({ cancel: vi.fn(), finished: Promise.resolve(), onfinish: null }),
 	});
-	client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	client = createTestQueryClient();
 	vi.mocked(apiClient.listWordReplacements).mockResolvedValue({
 		replacements: [],
 		total: 0,

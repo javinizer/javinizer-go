@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTestQueryClient } from '$lib/test-setup';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import type { QueryClient } from '@tanstack/svelte-query';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
@@ -375,7 +376,7 @@ beforeEach(() => {
 		value: () => ({ cancel: vi.fn(), finished: Promise.resolve(), onfinish: null }),
 	});
 	pageStore.set({ url: { pathname: '/settings' } });
-	client = new QueryClient({
+	client = createTestQueryClient({
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
 	vi.mocked(apiClient.getConfig).mockResolvedValue(makeBaseConfig());
@@ -530,7 +531,7 @@ describe('Settings Profile Editor', () => {
 
 		cleanup();
 		client.clear();
-		client = new QueryClient({
+		client = createTestQueryClient({
 			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 		});
 		vi.mocked(toastStore.error).mockClear();

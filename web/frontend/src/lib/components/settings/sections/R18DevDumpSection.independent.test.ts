@@ -34,35 +34,6 @@ vi.mock('$lib/stores/websocket', () => ({
 	},
 }));
 
-if (!window.matchMedia)
-	window.matchMedia = (query: string) => ({
-		matches: false,
-		media: query,
-		onchange: null,
-		addEventListener() {},
-		removeEventListener() {},
-		addListener() {},
-		removeListener() {},
-		dispatchEvent: () => false,
-	});
-if (!Element.prototype.animate)
-	Element.prototype.animate = function () {
-		const animation = {
-			onfinish: null as (() => void) | null,
-			oncancel: null,
-			effect: null,
-			playState: 'finished',
-			currentTime: 0,
-			cancel() {},
-			finish() {
-				animation.onfinish?.();
-			},
-			addEventListener() {},
-			removeEventListener() {},
-		};
-		queueMicrotask(() => animation.onfinish?.());
-		return animation as unknown as Animation;
-	};
 const status = (values: Partial<DumpStatus> = {}): DumpStatus => ({
 	present: true,
 	enabled: true,

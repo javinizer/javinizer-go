@@ -1,9 +1,10 @@
 import { render, waitFor, cleanup } from '@testing-library/svelte';
-import { onlineManager, QueryClient } from '@tanstack/svelte-query';
+import { onlineManager } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
+import { createTestQueryClient } from '$lib/test-setup';
 import type { BatchJobResponse } from '$lib/api/types';
 import type { createReviewState } from './review-state.svelte';
 import Harness from '../../../../../test/harness/ReviewStateHarness.svelte';
@@ -11,6 +12,28 @@ vi.mock('$lib/query/queries', () => ({ createConfigQuery: () => ({ data: null })
 vi.mock('$lib/stores/websocket', () => ({
 	websocketStore: { subscribe: () => () => {}, clearMessages: vi.fn() },
 }));
+async function mount(jobId = 'job-a', setDestination = false) {
+	const client = createTestQueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0 },
+			mutations: { retry: false, gcTime: 0 },
+		},
+	});
+	let state!: ReturnType<typeof createReviewState>;
+	const view = render(
+		Harness,
+		{
+			jobId,
+			capture: (s) => {
+				state = s;
+			},
+		},
+		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
+	);
+	await waitFor(() => expect(state.job?.id).toBe(jobId));
+	if (setDestination) state.destinationPath = '/synthetic/destination';
+	return { client, state, view };
+}
 const job = (id: string): BatchJobResponse =>
 	({
 		id,
@@ -45,24 +68,7 @@ beforeEach(() => {
 it('does not carry job A collision refresh error into a healthy job B route', async () => {
 	const read = vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async (id) => job(id));
 	const save = vi.spyOn(apiClient, 'updateBatchMovie').mockResolvedValue({} as never);
-	const client = new QueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	let state!: ReturnType<typeof createReviewState>;
-	const view = render(
-		Harness,
-		{
-			jobId: 'job-a',
-			capture: (s) => {
-				state = s;
-			},
-		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-	);
-	await waitFor(() => expect(state.job?.id).toBe('job-a'));
+	const { state, view } = await mount('job-a');
 	read.mockRejectedValueOnce(new Error('old job refresh failed'));
 	await state.refreshAfterCollision('job-a');
 	expect(state.refreshError).toBe('old job refresh failed');
@@ -82,24 +88,7 @@ it('retains latest local title but rebases authoritative credits if user types d
 	];
 	baseline.results['/job-a.mp4'].movie!.actresses = [{ id: 7, first_name: 'Canonical' }];
 	const read = vi.spyOn(apiClient, 'getBatchJob').mockResolvedValue(baseline);
-	const client = new QueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	let state!: ReturnType<typeof createReviewState>;
-	render(
-		Harness,
-		{
-			jobId: 'job-a',
-			capture: (s) => {
-				state = s;
-			},
-		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-	);
-	await waitFor(() => expect(state.job?.id).toBe('job-a'));
+	const { state } = await mount('job-a');
 	state.updateCurrentMovie({ ...state.currentMovie!, title: 'First unsaved title' });
 	let resolve!: (value: BatchJobResponse) => void;
 	read.mockImplementationOnce(
@@ -126,25 +115,7 @@ it.each(['organize', 'update'] as const)(
 		const apply = vi
 			.spyOn(apiClient, operation === 'organize' ? 'organizeBatchJob' : 'updateBatchJob')
 			.mockResolvedValue({} as never);
-		const client = new QueryClient({
-			defaultOptions: {
-				queries: { retry: false, gcTime: 0 },
-				mutations: { retry: false, gcTime: 0 },
-			},
-		});
-		let state!: ReturnType<typeof createReviewState>;
-		render(
-			Harness,
-			{
-				jobId: 'job-a',
-				capture: (s) => {
-					state = s;
-				},
-			},
-			{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-		);
-		await waitFor(() => expect(state.job?.id).toBe('job-a'));
-		state.destinationPath = '/synthetic/destination';
+		const { client, state } = await mount('job-a', true);
 		state.updateCurrentMovie({ ...state.currentMovie!, title: 'Unsaved title' });
 		read.mockRejectedValueOnce(new Error('refresh failed'));
 		await state.refreshAfterCollision('job-a');
@@ -166,24 +137,7 @@ it.each(['success', 'failure'] as const)(
 	async (outcome) => {
 		const read = vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async (id) => job(id));
 		const save = vi.spyOn(apiClient, 'updateBatchMovie').mockResolvedValue({} as never);
-		const client = new QueryClient({
-			defaultOptions: {
-				queries: { retry: false, gcTime: 0 },
-				mutations: { retry: false, gcTime: 0 },
-			},
-		});
-		let state!: ReturnType<typeof createReviewState>;
-		const view = render(
-			Harness,
-			{
-				jobId: 'job-a',
-				capture: (s) => {
-					state = s;
-				},
-			},
-			{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-		);
-		await waitFor(() => expect(state.job?.id).toBe('job-a'));
+		const { client, state, view } = await mount('job-a');
 		const oldRequest = deferred<BatchJobResponse>();
 		read.mockImplementationOnce(() => oldRequest.promise);
 		const refreshA = state.refreshAfterCollision('job-a');
@@ -213,24 +167,7 @@ it.each(['success', 'failure'] as const)(
 it('keeps saves blocked during a failed refresh retry and permits them after authoritative recovery', async () => {
 	const read = vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async (id) => job(id));
 	const save = vi.spyOn(apiClient, 'updateBatchMovie').mockResolvedValue({} as never);
-	const client = new QueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	let state!: ReturnType<typeof createReviewState>;
-	render(
-		Harness,
-		{
-			jobId: 'job-a',
-			capture: (s) => {
-				state = s;
-			},
-		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-	);
-	await waitFor(() => expect(state.job?.id).toBe('job-a'));
+	const { state } = await mount('job-a');
 	state.updateCurrentMovie({ ...state.currentMovie!, title: 'Retained title' });
 	read.mockRejectedValueOnce(new Error('refresh failed'));
 	await state.refreshAfterCollision('job-a');
@@ -260,24 +197,7 @@ it.each(['success', 'failure'] as const)(
 		vi.spyOn(apiClient, 'updateBatchMovie').mockImplementationOnce(
 			() => saveRequest.promise as never,
 		);
-		const client = new QueryClient({
-			defaultOptions: {
-				queries: { retry: false, gcTime: 0 },
-				mutations: { retry: false, gcTime: 0 },
-			},
-		});
-		let state!: ReturnType<typeof createReviewState>;
-		const view = render(
-			Harness,
-			{
-				jobId: 'job-a',
-				capture: (s) => {
-					state = s;
-				},
-			},
-			{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-		);
-		await waitFor(() => expect(state.job?.id).toBe('job-a'));
+		const { client, state, view } = await mount('job-a');
 		state.updateCurrentMovie({ ...state.currentMovie!, title: 'A saved title' });
 		const saving = state.saveAllEdits();
 		await view.rerender({ jobId: 'job-b' });
@@ -305,24 +225,7 @@ it('does not treat a fulfilled query invalidation as recovery when the actual re
 	const save = vi
 		.spyOn(apiClient, 'updateBatchMovie')
 		.mockImplementationOnce(() => saveRequest.promise as never);
-	const client = new QueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	let state!: ReturnType<typeof createReviewState>;
-	render(
-		Harness,
-		{
-			jobId: 'job-a',
-			capture: (s) => {
-				state = s;
-			},
-		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-	);
-	await waitFor(() => expect(state.job?.id).toBe('job-a'));
+	const { state } = await mount('job-a');
 	state.updateCurrentMovie({ ...state.currentMovie!, title: 'First title' });
 	const saving = state.saveAllEdits();
 	read.mockRejectedValue(new Error('authoritative refetch failed'));
@@ -345,25 +248,7 @@ it.each(['organize', 'update'] as const)(
 		const apply = vi
 			.spyOn(apiClient, operation === 'organize' ? 'organizeBatchJob' : 'updateBatchJob')
 			.mockResolvedValue({} as never);
-		const client = new QueryClient({
-			defaultOptions: {
-				queries: { retry: false, gcTime: 0 },
-				mutations: { retry: false, gcTime: 0 },
-			},
-		});
-		let state!: ReturnType<typeof createReviewState>;
-		render(
-			Harness,
-			{
-				jobId: 'job-a',
-				capture: (s) => {
-					state = s;
-				},
-			},
-			{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-		);
-		await waitFor(() => expect(state.job?.id).toBe('job-a'));
-		state.destinationPath = '/synthetic/destination';
+		const { client, state } = await mount('job-a', true);
 		state.updateCurrentMovie({ ...state.currentMovie!, title: 'Unsaved title' });
 		const applying = operation === 'organize' ? state.organizeAll() : state.updateAll();
 		read.mockRejectedValue(new Error('authoritative refetch failed'));
@@ -391,25 +276,7 @@ it.each(['organize', 'update'] as const)(
 		const apply = vi
 			.spyOn(apiClient, operation === 'organize' ? 'organizeBatchJob' : 'updateBatchJob')
 			.mockResolvedValue({} as never);
-		const client = new QueryClient({
-			defaultOptions: {
-				queries: { retry: false, gcTime: 0 },
-				mutations: { retry: false, gcTime: 0 },
-			},
-		});
-		let state!: ReturnType<typeof createReviewState>;
-		render(
-			Harness,
-			{
-				jobId: 'job-a',
-				capture: (s) => {
-					state = s;
-				},
-			},
-			{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-		);
-		await waitFor(() => expect(state.job?.id).toBe('job-a'));
-		state.destinationPath = '/synthetic/destination';
+		const { client, state } = await mount('job-a', true);
 		state.updateCurrentMovie({ ...state.currentMovie!, title: 'Unsaved title' });
 		read.mockResolvedValue(fresh);
 		await (operation === 'organize' ? state.organizeAll() : state.updateAll());
@@ -448,25 +315,7 @@ it.each(['organize', 'update'] as const)(
 		const apply = vi
 			.spyOn(apiClient, operation === 'organize' ? 'organizeBatchJob' : 'updateBatchJob')
 			.mockResolvedValue({} as never);
-		const client = new QueryClient({
-			defaultOptions: {
-				queries: { retry: false, gcTime: 0 },
-				mutations: { retry: false, gcTime: 0 },
-			},
-		});
-		let state!: ReturnType<typeof createReviewState>;
-		render(
-			Harness,
-			{
-				jobId: 'job-a',
-				capture: (s) => {
-					state = s;
-				},
-			},
-			{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-		);
-		await waitFor(() => expect(state.job?.id).toBe('job-a'));
-		state.destinationPath = '/synthetic/destination';
+		const { client, state } = await mount('job-a', true);
 		state.editedMovies.set('/job-a.mp4', {
 			...baseline.results['/job-a.mp4'].movie!,
 			title: 'Saved A',
@@ -487,24 +336,7 @@ it.each(['organize', 'update'] as const)(
 it('reports a rejected Save All outcome after reconciling the refreshed job', async () => {
 	vi.spyOn(apiClient, 'getBatchJob').mockImplementation(async (id) => job(id));
 	vi.spyOn(apiClient, 'updateBatchMovie').mockRejectedValue(new Error('CAS conflict'));
-	const client = new QueryClient({
-		defaultOptions: {
-			queries: { retry: false, gcTime: 0 },
-			mutations: { retry: false, gcTime: 0 },
-		},
-	});
-	let state!: ReturnType<typeof createReviewState>;
-	render(
-		Harness,
-		{
-			jobId: 'job-a',
-			capture: (s) => {
-				state = s;
-			},
-		},
-		{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-	);
-	await waitFor(() => expect(state.job?.id).toBe('job-a'));
+	const { state } = await mount('job-a');
 	state.updateCurrentMovie({ ...state.currentMovie!, title: 'Unsaved title' });
 	await expect(state.saveAllEdits()).rejects.toMatchObject({ code: 'APPLY_NOT_STARTED' });
 	expect(state.refreshError).toBeNull();
@@ -521,25 +353,7 @@ it.each(['organize', 'update'] as const)(
 		const apply = vi
 			.spyOn(apiClient, operation === 'organize' ? 'organizeBatchJob' : 'updateBatchJob')
 			.mockResolvedValue({} as never);
-		const client = new QueryClient({
-			defaultOptions: {
-				queries: { retry: false, gcTime: 0 },
-				mutations: { retry: false, gcTime: 0 },
-			},
-		});
-		let state!: ReturnType<typeof createReviewState>;
-		render(
-			Harness,
-			{
-				jobId: 'job-a',
-				capture: (s) => {
-					state = s;
-				},
-			},
-			{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-		);
-		await waitFor(() => expect(state.job?.id).toBe('job-a'));
-		state.destinationPath = '/synthetic/destination';
+		const { client, state } = await mount('job-a', true);
 		state.updateCurrentMovie({ ...state.currentMovie!, title: 'Saved title' });
 		const applying = operation === 'organize' ? state.organizeAll() : state.updateAll();
 		await waitFor(() => expect(save).toHaveBeenCalledOnce());
@@ -568,15 +382,30 @@ it.each(['organize', 'update'] as const)(
 	},
 );
 
-it.each([false,true])('same-route query ingress cannot downgrade newer evidence presence=%s', async (present) => {
-	const initial=job('job-a'); const path='/job-a.mp4'; vi.spyOn(apiClient,'getBatchJob').mockResolvedValue(initial);
-	const client=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0},mutations:{retry:false,gcTime:0}}}); let state!:ReturnType<typeof createReviewState>;
-	render(Harness,{jobId:'job-a',capture:(value)=>{state=value;}},{wrapper:QueryClientWrapper,wrapperProps:{client}});
-	await waitFor(()=>expect(state.job?.id).toBe('job-a'));
-	const report={outcome:'evidence_available',admitted_at:'stored',snapshot_digest:'A'}; const latest=structuredClone(initial);
-	latest.results[path].revision=3; latest.results[path].offline_evidence=present?report:undefined; client.setQueryData(['batch-job','job-a'],latest);
-	await waitFor(()=>expect(state.job?.results[path].revision).toBe(3));
-	const stale=structuredClone(initial); stale.results[path].revision=2; stale.results[path].offline_evidence=present?undefined:report;
-	client.setQueryData(['batch-job','job-a'],stale); await waitFor(()=>expect(client.getQueryData<BatchJobResponse>(['batch-job','job-a'])?.results[path].revision).toBe(2));
-	await new Promise(resolve=>setTimeout(resolve,0)); expect(state.job?.results[path]).toEqual(latest.results[path]); client.clear();
-});
+it.each([false, true])(
+	'same-route query ingress cannot downgrade newer evidence presence=%s',
+	async (present) => {
+		const initial = job('job-a');
+		const path = '/job-a.mp4';
+		vi.spyOn(apiClient, 'getBatchJob').mockResolvedValue(initial);
+		const { client, state } = await mount('job-a');
+		const report = { outcome: 'evidence_available', admitted_at: 'stored', snapshot_digest: 'A' };
+		const latest = structuredClone(initial);
+		latest.results[path].revision = 3;
+		latest.results[path].offline_evidence = present ? report : undefined;
+		client.setQueryData(['batch-job', 'job-a'], latest);
+		await waitFor(() => expect(state.job?.results[path].revision).toBe(3));
+		const stale = structuredClone(initial);
+		stale.results[path].revision = 2;
+		stale.results[path].offline_evidence = present ? undefined : report;
+		client.setQueryData(['batch-job', 'job-a'], stale);
+		await waitFor(() =>
+			expect(
+				client.getQueryData<BatchJobResponse>(['batch-job', 'job-a'])?.results[path].revision,
+			).toBe(2),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(state.job?.results[path]).toEqual(latest.results[path]);
+		client.clear();
+	},
+);

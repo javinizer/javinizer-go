@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll, beforeAll } from 'vitest';
 import { cleanup, render, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { QueryClient, notifyManager } from '@tanstack/svelte-query';
+import { notifyManager } from '@tanstack/svelte-query';
+import { createMemoryStorage, createTestQueryClient } from '$lib/test-setup';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import BrowsePage from './+page.svelte';
 import { goto as mockGoto, replaceState as mockReplaceState } from '$app/navigation';
@@ -44,73 +45,15 @@ vi.mock('$app/stores', async () => {
 // preserves /browse selection because this snapshot is re-read on mount.
 const STORAGE_KEY_SCRAPE_STATE = 'javinizer_browse_scrape_state';
 
-// This project's jsdom env does not expose localStorage/sessionStorage on the
-// global scope, but +page.svelte reads bare `localStorage`/`sessionStorage`
-// without a typeof guard. Install a minimal Map-backed Storage shim so the
-// component's $effects and the test's seed/read both work.
-function createStorage(): Storage {
-	let store = new Map<string, string>();
-	return {
-		get length() {
-			return store.size;
-		},
-		clear: () => {
-			store.clear();
-		},
-		getItem: (k: string) => (store.has(k) ? (store.get(k) as string) : null),
-		key: (i: number) => Array.from(store.keys())[i] ?? null,
-		removeItem: (k: string) => {
-			store.delete(k);
-		},
-		setItem: (k: string, v: string) => {
-			store.set(k, String(v));
-		},
-	};
-}
-
 const savedSession = (globalThis as { sessionStorage?: Storage }).sessionStorage;
 const savedLocal = (globalThis as { localStorage?: Storage }).localStorage;
 
 beforeAll(() => {
-	(globalThis as { sessionStorage?: Storage }).sessionStorage = createStorage();
-	(globalThis as { localStorage?: Storage }).localStorage = createStorage();
+	(globalThis as { sessionStorage?: Storage }).sessionStorage = createMemoryStorage();
+	(globalThis as { localStorage?: Storage }).localStorage = createMemoryStorage();
 });
 
-// jsdom lacks the Web Animations API; +page.svelte uses animate:flip and
-// transition:fade/slide on mount-rendered blocks, so polyfill animate().
-// jsdom lacks matchMedia — Svelte's MediaQuery (used for prefers-reduced-motion) needs it.
-if (!window.matchMedia) {
-	window.matchMedia = (q: string) => ({
-		matches: false,
-		media: q,
-		onchange: null,
-		addEventListener: () => {},
-		removeEventListener: () => {},
-		addListener: () => {},
-		removeListener: () => {},
-		dispatchEvent: () => false,
-	});
-}
-const savedAnimate = window.Element.prototype.animate;
-const savedGetAnimations = window.Element.prototype.getAnimations;
-window.Element.prototype.getAnimations = function () {
-	return [];
-};
-window.Element.prototype.animate = function () {
-	return {
-		onfinish: null as ((this: unknown, ev: AnimationPlaybackEvent) => unknown) | null,
-		oncancel: null as ((this: unknown, ev: AnimationPlaybackEvent) => unknown) | null,
-		cancel() {},
-		finish() {},
-		play() {},
-		pause() {},
-		currentTime: 0,
-	} as unknown as Animation;
-};
-
 afterAll(() => {
-	window.Element.prototype.animate = savedAnimate;
-	window.Element.prototype.getAnimations = savedGetAnimations;
 	(globalThis as { sessionStorage?: Storage }).sessionStorage = savedSession;
 	(globalThis as { localStorage?: Storage }).localStorage = savedLocal;
 });
@@ -143,7 +86,7 @@ vi.mock('$lib/stores/pending-scrape.svelte', () => ({
 	})),
 }));
 
-const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const client = createTestQueryClient();
 const mod = await import('$lib/api/client');
 const apiClient = vi.mocked(mod.apiClient);
 const pending = await import('$lib/stores/pending-scrape.svelte');

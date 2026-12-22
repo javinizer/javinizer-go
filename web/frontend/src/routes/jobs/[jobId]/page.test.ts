@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTestQueryClient } from '$lib/test-setup';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import type { QueryClient } from '@tanstack/svelte-query';
 import { get } from 'svelte/store';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
@@ -76,7 +77,7 @@ beforeEach(() => {
 	toastStore.clear();
 	pageStore.set({ params: { jobId: 'undo-job' }, url: { pathname: '/jobs/undo-job' } });
 	currentStatus = 'applied';
-	client = new QueryClient({
+	client = createTestQueryClient({
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
 	vi.mocked(apiClient.getJob).mockResolvedValue({

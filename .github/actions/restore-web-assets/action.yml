@@ -1,0 +1,70 @@
+name: Restore web assets
+description: Download, restore, and verify the built web-dist bundle before Go release builds.
+
+inputs:
+  artifact-name:
+    description: Artifact name containing the built web assets.
+    required: false
+    default: web-dist
+  artifact-path:
+    description: Temporary download path for the web assets artifact.
+    required: false
+    default: .artifacts/web-dist
+
+runs:
+  using: composite
+  steps:
+    - name: Download web assets
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.artifact-path }}
+
+    - name: Restore web assets
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        ARTIFACT_PATH: ${{ inputs.artifact-path }}
+      run: |
+        set -euo pipefail
+        rm -rf web/dist
+        mkdir -p web/dist
+        cp -R "${ARTIFACT_PATH}/." web/dist/
+
+    - name: Verify embedded web bundle
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        set -euo pipefail
+        test -f web/dist/index.html
+        test -d web/dist/_app
+        if grep -q "Javinizer Web UI Placeholder" web/dist/index.html; then
+          echo "Placeholder web bundle detected in release build input"
+          exit 1
+        fi
+
+    - name: Restore web assets
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        ARTIFACT_PATH: ${{ inputs.artifact-path }}
+      run: |
+        if (Test-Path web/dist) {
+          Remove-Item web/dist -Recurse -Force
+        }
+        New-Item -ItemType Directory -Force -Path web/dist | Out-Null
+        Copy-Item "${env:ARTIFACT_PATH}/*" web/dist -Recurse -Force
+
+    - name: Verify embedded web bundle
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        if (-not (Test-Path web/dist/index.html)) {
+          throw "web/dist/index.html is missing"
+        }
+        if (-not (Test-Path web/dist/_app)) {
+          throw "web/dist/_app is missing"
+        }
+        if (Select-String -Path web/dist/index.html -Pattern 'Javinizer Web UI Placeholder' -Quiet) {
+          throw "Placeholder web bundle detected in release build input"
+        }

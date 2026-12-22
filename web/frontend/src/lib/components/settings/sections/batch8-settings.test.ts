@@ -29,15 +29,6 @@ vi.mock('svelte/transition', () => ({
 	slide: () => ({ duration: 0 }),
 }));
 
-if (typeof Element !== 'undefined' && !Element.prototype.animate) {
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	(Element.prototype as any).animate = () => ({
-		cancel() {},
-		finish() {},
-		onfinish: null,
-	});
-}
-
 afterEach(cleanup);
 
 function makeConfig(): SettingsConfig {

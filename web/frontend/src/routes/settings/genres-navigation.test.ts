@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createTestQueryClient } from '$lib/test-setup';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import type { QueryClient } from '@tanstack/svelte-query';
 import { apiClient } from '$lib/api/client';
 import type { Config } from '$lib/api/types';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
@@ -31,7 +32,7 @@ vi.mock('svelte/transition', () => ({
 let client: QueryClient;
 beforeEach(() => {
 	vi.resetAllMocks();
-	client = new QueryClient({
+	client = createTestQueryClient({
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
 	vi.mocked(apiClient.getConfig).mockResolvedValue({

@@ -3,32 +3,6 @@ import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import MetadataPriority from './MetadataPriority.svelte';
 import type { SettingsConfig } from '$lib/api/types';
 
-// jsdom lacks the Web Animations API, but Svelte's `transition:fade` (used by
-// the popover) calls element.animate() during intro. Stub it for the test
-// environment only so the click-open path runs under vitest. Scoped to this
-// file (vitest isolates each test file in its own jsdom realm).
-if (!Element.prototype.animate) {
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	(Element.prototype as any).animate = function () {
-		const anim = {
-			onfinish: null as (() => void) | null,
-			oncancel: null as (() => void) | null,
-			effect: null as unknown,
-			playState: 'finished' as const,
-			currentTime: 0,
-			cancel() {},
-			finish() {
-				anim.onfinish?.();
-			},
-			addEventListener() {},
-			removeEventListener() {},
-		};
-		// Defer so Svelte can assign onfinish after animate() returns.
-		queueMicrotask(() => anim.onfinish?.());
-		return anim;
-	};
-}
-
 // Minimal config — MetadataPriority only reads `scrapers.priority`, the
 // per-scraper `enabled` flag, and `metadata.priority` during render. Cast to
 // satisfy the fully-required SettingsConfig type, mirroring the factory in

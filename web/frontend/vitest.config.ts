@@ -23,5 +23,6 @@ export default defineConfig({
 		environment: 'jsdom',
 		pool: 'threads',
 		globals: true,
+		setupFiles: ['./src/lib/test-setup.ts'],
 	},
 });

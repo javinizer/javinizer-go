@@ -48,18 +48,13 @@ jobs:
         with:
           go-version: '1.27.2'
           cache: true
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+      - name: Download Go dependencies before offline runtime
+        run: go mod download
+      - name: Setup Playwright and Paraglide before offline runtime
+        uses: ./.github/actions/setup-playwright
         with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: web/frontend/package-lock.json
-      - name: Install locked dependencies and hosted Chromium before offline runtime
-        run: |
-          go mod download
-          npm ci --prefix web/frontend
-          cd web/frontend
-          node node_modules/@inlang/paraglide-js/bin/run.js compile --project ./project.inlang --outdir ./src/lib/paraglide
-          node node_modules/@playwright/test/cli.js install --with-deps chromium
+          cache-browsers: 'false'
+          compile-paraglide: 'true'
       - name: Build fixture with reviewed pre-DNS network guard
         run: python scripts/build_offline_test_overlay.py --output offline-sync-browser/_overlay
       - name: Run real fixture browser suite offline and verify every collected case

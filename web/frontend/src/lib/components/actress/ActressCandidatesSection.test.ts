@@ -1,5 +1,5 @@
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import { createTestQueryClient } from '$lib/test-setup';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import type { Actress } from '$lib/api/types';
@@ -26,7 +26,7 @@ function candidate(id: number, values: Partial<Actress> = {}): Actress {
 
 function renderSection(candidates: Actress[], total = candidates.length) {
 	listCandidates.mockResolvedValue({ candidates, total });
-	const client = new QueryClient({
+	const client = createTestQueryClient({
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
 	const view = render(
@@ -413,7 +413,7 @@ describe('ActressCandidatesSection', () => {
 			total: 1,
 		});
 		const onPromoted = vi.fn();
-		const client = new QueryClient({
+		const client = createTestQueryClient({
 			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 		});
 		const view = render(
@@ -453,17 +453,26 @@ describe('ActressCandidatesSection', () => {
 			candidates: Boolean(filter) === dismissed ? [actor] : [],
 			total: Boolean(filter) === dismissed ? 1 : 0,
 		}));
-		dismissCandidate.mockImplementation(async () => { dismissed = true; });
-		restoreCandidate.mockImplementation(async () => { dismissed = false; });
+		dismissCandidate.mockImplementation(async () => {
+			dismissed = true;
+		});
+		restoreCandidate.mockImplementation(async () => {
+			dismissed = false;
+		});
 		await openCandidates(view);
-		await fireEvent.input(within(view.getByRole('group', { name: /candidate #1/i })).getByLabelText('Thumbnail URL'), { target: { value: 'invalid unsaved edit' } });
+		await fireEvent.input(
+			within(view.getByRole('group', { name: /candidate #1/i })).getByLabelText('Thumbnail URL'),
+			{ target: { value: 'invalid unsaved edit' } },
+		);
 		await fireEvent.click(view.getByRole('button', { name: 'Dismiss #1' }));
 		await waitFor(() => expect(dismissCandidate).toHaveBeenCalledWith(1));
 		await view.findByText('No pending candidates.');
 		expect(promoteCandidate).not.toHaveBeenCalled();
 		await fireEvent.click(view.getByRole('button', { name: 'Dismissed' }));
 		const fields = await view.findByRole('group', { name: /candidate #1/i });
-		expect((within(fields).getByLabelText('Thumbnail URL') as HTMLInputElement).matches(':disabled')).toBe(true);
+		expect(
+			(within(fields).getByLabelText('Thumbnail URL') as HTMLInputElement).matches(':disabled'),
+		).toBe(true);
 		expect(view.queryByRole('button', { name: /Promote/i })).toBeNull();
 		expect(listCandidates).toHaveBeenCalledWith(100, 0, true);
 		await fireEvent.click(view.getByRole('button', { name: 'Restore #1' }));
@@ -477,7 +486,11 @@ describe('ActressCandidatesSection', () => {
 
 	it('locks actions and filter navigation during dismissal and preserves failures for retry', async () => {
 		let rejectDismiss!: (reason: Error) => void;
-		dismissCandidate.mockReturnValue(new Promise((_resolve, reject) => { rejectDismiss = reject; }));
+		dismissCandidate.mockReturnValue(
+			new Promise((_resolve, reject) => {
+				rejectDismiss = reject;
+			}),
+		);
 		const view = renderSection([candidate(1, { first_name: 'One' })], 101);
 		await openCandidates(view);
 		await fireEvent.click(view.getByRole('button', { name: 'Dismiss One' }));
@@ -485,18 +498,26 @@ describe('ActressCandidatesSection', () => {
 		for (const name of ['Dismiss One', 'Promote One', 'Dismissed', 'Next']) {
 			expect(view.getByRole('button', { name }).hasAttribute('disabled')).toBe(true);
 		}
-		expect(view.getByRole('button', { name: /Candidate identities/i }).hasAttribute('disabled')).toBe(true);
+		expect(
+			view.getByRole('button', { name: /Candidate identities/i }).hasAttribute('disabled'),
+		).toBe(true);
 		rejectDismiss(new Error('already promoted'));
 		expect((await view.findByRole('alert')).textContent).toContain('already promoted');
 		expect(view.getByRole('group', { name: /candidate #1/i })).toBeTruthy();
 		// onError renders feedback before TanStack dispatches its final error state.
-		await waitFor(() => expect(view.getByRole('button', { name: 'Dismiss One' }).hasAttribute('disabled')).toBe(false));
+		await waitFor(() =>
+			expect(view.getByRole('button', { name: 'Dismiss One' }).hasAttribute('disabled')).toBe(
+				false,
+			),
+		);
 		dismissCandidate.mockResolvedValue(undefined);
 		listCandidates.mockResolvedValue({ candidates: [], total: 0 });
 		await fireEvent.click(view.getByRole('button', { name: 'Dismiss One' }));
 		await waitFor(() => expect(dismissCandidate).toHaveBeenCalledTimes(2));
 		await view.findByText('No pending candidates.');
-		await waitFor(() => expect(view.getByRole('button', { name: 'Pending' }).hasAttribute('disabled')).toBe(false));
+		await waitFor(() =>
+			expect(view.getByRole('button', { name: 'Pending' }).hasAttribute('disabled')).toBe(false),
+		);
 	});
 
 	it('moves back from an emptied last page and resets pagination when changing filters', async () => {
@@ -504,9 +525,14 @@ describe('ActressCandidatesSection', () => {
 		let dismissed = false;
 		listCandidates.mockImplementation(async (_limit, offset, filter) => {
 			if (filter) return { candidates: [candidate(2, { first_name: 'Two' })], total: 1 };
-			return { candidates: [candidate(offset ? 2 : 1, { first_name: offset ? 'Two' : 'One' })], total: dismissed ? 100 : 101 };
+			return {
+				candidates: [candidate(offset ? 2 : 1, { first_name: offset ? 'Two' : 'One' })],
+				total: dismissed ? 100 : 101,
+			};
 		});
-		dismissCandidate.mockImplementation(async () => { dismissed = true; });
+		dismissCandidate.mockImplementation(async () => {
+			dismissed = true;
+		});
 		await openCandidates(view);
 		await fireEvent.click(view.getByRole('button', { name: 'Next' }));
 		await view.findByRole('button', { name: 'Dismiss Two' });
@@ -522,15 +548,24 @@ describe('ActressCandidatesSection', () => {
 		const view = renderSection([candidate(1, { first_name: 'One' })]);
 		await openCandidates(view);
 		let resolveDismissed!: (value: { candidates: Actress[]; total: number }) => void;
-		listCandidates.mockImplementation(async (_limit, _offset, filter) => filter
-			? new Promise((resolve) => { resolveDismissed = resolve; })
-			: { candidates: [candidate(1, { first_name: 'One' })], total: 1 });
+		listCandidates.mockImplementation(async (_limit, _offset, filter) =>
+			filter
+				? new Promise((resolve) => {
+						resolveDismissed = resolve;
+					})
+				: { candidates: [candidate(1, { first_name: 'One' })], total: 1 },
+		);
 		await fireEvent.click(view.getByRole('button', { name: 'Dismissed' }));
 		await waitFor(() => expect(listCandidates).toHaveBeenCalledWith(100, 0, true));
 		await fireEvent.click(view.getByRole('button', { name: 'Pending' }));
 		await view.findByRole('button', { name: 'Dismiss One' });
 		resolveDismissed({ candidates: [candidate(2, { first_name: 'Two' })], total: 1 });
-		await waitFor(() => expect(view.client.getQueryData(['actress-candidates', true, 0])).toEqual({ candidates: [candidate(2, { first_name: 'Two' })], total: 1 }));
+		await waitFor(() =>
+			expect(view.client.getQueryData(['actress-candidates', true, 0])).toEqual({
+				candidates: [candidate(2, { first_name: 'Two' })],
+				total: 1,
+			}),
+		);
 		expect(view.queryByRole('button', { name: 'Restore Two' })).toBeNull();
 		expect(view.getByRole('button', { name: 'Dismiss One' })).toBeTruthy();
 	});
@@ -551,5 +586,4 @@ describe('ActressCandidatesSection', () => {
 		expect(restoreCandidate).toHaveBeenCalledTimes(2);
 		expect(promoteCandidate).not.toHaveBeenCalled();
 	});
-
 });

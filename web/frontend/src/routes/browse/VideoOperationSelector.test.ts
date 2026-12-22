@@ -1,25 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import '$lib/test-setup';
 import { fireEvent, render } from '@testing-library/svelte';
 import VideoOperationSelector from './VideoOperationSelector.svelte';
-
-// jsdom has no Web Animations; svelte transitions need a minimal stand-in.
-if (!Element.prototype.animate) {
-	Element.prototype.animate = function () {
-		const anim = {
-			onfinish: null as (() => void) | null,
-			oncancel: null as (() => void) | null,
-			cancel() {},
-			finish() {
-				anim.onfinish?.();
-			},
-			addEventListener() {},
-			removeEventListener() {},
-		};
-		queueMicrotask(() => anim.onfinish?.());
-		return anim as unknown as Animation;
-	};
-}
 import componentSource from './VideoOperationSelector.svelte?raw';
 import browsePageSource from './+page.svelte?raw';
 

@@ -1,0 +1,67 @@
+name: Setup Playwright
+description: Set up Node.js, install locked frontend dependencies, optionally compile Paraglide messages, and install Playwright Chromium.
+
+inputs:
+  node-version:
+    description: Node.js version to configure.
+    required: false
+    default: '22'
+  cache-browsers:
+    description: Cache ~/.cache/ms-playwright across runs.
+    required: false
+    default: 'true'
+  compile-paraglide:
+    description: Compile Paraglide messages before installing Playwright Chromium.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+        cache-dependency-path: web/frontend/package-lock.json
+
+    - name: Install frontend dependencies
+      shell: bash
+      run: npm ci --prefix web/frontend
+
+    - name: Compile Paraglide messages
+      if: inputs.compile-paraglide == 'true'
+      working-directory: web/frontend
+      shell: bash
+      run: node node_modules/@inlang/paraglide-js/bin/run.js compile --project ./project.inlang --outdir ./src/lib/paraglide
+
+    - name: Cache Playwright browsers
+      id: playwright-cache
+      if: inputs.cache-browsers == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
+
+    - name: Install Playwright browsers
+      if: inputs.cache-browsers == 'true'
+      working-directory: web/frontend
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
+          apt_config=$(sudo mktemp /etc/apt/apt.conf.d/99playwrightXXXXXXXX)
+          trap 'sudo rm -f -- "$apt_config"' EXIT
+          printf '%s\n' 'Dir::Etc::sourcelist "sources.list.d/ubuntu.sources";' 'Dir::Etc::sourceparts "-";' | sudo tee "$apt_config" >/dev/null
+        fi
+        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+          npx playwright install --with-deps chromium
+        else
+          npx playwright install-deps chromium
+        fi
+
+    - name: Install Playwright browsers
+      if: inputs.cache-browsers != 'true'
+      working-directory: web/frontend
+      shell: bash
+      run: node node_modules/@playwright/test/cli.js install --with-deps chromium

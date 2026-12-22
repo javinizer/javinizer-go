@@ -1,25 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import '$lib/test-setup';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import SelectionPanel from './SelectionPanel.svelte';
-
-// jsdom has no Web Animations; svelte transitions need a minimal stand-in.
-if (!Element.prototype.animate) {
-	Element.prototype.animate = function () {
-		const anim = {
-			onfinish: null as (() => void) | null,
-			oncancel: null as (() => void) | null,
-			cancel() {},
-			finish() {
-				anim.onfinish?.();
-			},
-			addEventListener() {},
-			removeEventListener() {},
-		};
-		queueMicrotask(() => anim.onfinish?.());
-		return anim as unknown as Animation;
-	};
-}
 
 const props = (files: string[], extra = {}) => ({
 	files,

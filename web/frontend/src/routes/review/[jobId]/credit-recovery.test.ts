@@ -1,5 +1,6 @@
 import { cleanup, configure, fireEvent, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import { createTestQueryClient } from '$lib/test-setup';
+import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
@@ -150,7 +151,7 @@ it('keeps unsaved metadata drafts out of automatic destination review', async ()
 });
 
 function mount() {
-	const client = new QueryClient({
+	const client = createTestQueryClient({
 		defaultOptions: {
 			queries: { retry: false, gcTime: 0 },
 			mutations: { retry: false, gcTime: 0 },
