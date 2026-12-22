@@ -5,11 +5,20 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type dedupNoopBatchOpRepo struct {
+	database.BatchFileOperationRepositoryInterface
+}
+
+func (dedupNoopBatchOpRepo) UpdateRevertStatus(context.Context, uint, models.RevertStatusEnum) error {
+	return nil
+}
 
 func TestDedupHelpers_RestoreNFOCanonicalizeFallback(t *testing.T) {
 	orig := canonicalizeNFOPathFunc
@@ -33,8 +42,7 @@ func TestDedupHelpers_RestoreNFOCanonicalizeFallback(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "<movie/>", string(data))
 
-	repo := &mockBatchFileOpRepo{}
-	warnHard, resHard := restoreNFOHardFailure(context.Background(), fs, repo, op, "rel/dir/ABC-123.nfo")
+	warnHard, resHard := restoreNFOHardFailure(context.Background(), fs, dedupNoopBatchOpRepo{}, op, "rel/dir/ABC-123.nfo")
 	assert.Empty(t, warnHard)
 	require.NotNil(t, resHard)
 	assert.Equal(t, models.RevertReasonNFORestoreFailed, resHard.Reason)
