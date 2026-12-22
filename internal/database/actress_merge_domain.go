@@ -62,20 +62,15 @@ func nonEmptyString(v string) bool {
 	return strings.TrimSpace(v) != ""
 }
 
-func appendConflict(conflicts []ActressMergeConflict, field string, targetValue, sourceValue any) []ActressMergeConflict {
-	conflicts = append(conflicts, ActressMergeConflict{
-		Field:             field,
-		TargetValue:       targetValue,
-		SourceValue:       sourceValue,
-		DefaultResolution: "target",
-	})
-	return conflicts
-}
-
 func buildActressMergeConflicts(target, source *models.Actress) []ActressMergeConflict {
 	conflicts := make([]ActressMergeConflict, 0)
 	if target.DMMID > 0 && source.DMMID > 0 && target.DMMID != source.DMMID {
-		conflicts = appendConflict(conflicts, colDMMID, target.DMMID, source.DMMID)
+		conflicts = append(conflicts, ActressMergeConflict{
+			Field:             colDMMID,
+			TargetValue:       target.DMMID,
+			SourceValue:       source.DMMID,
+			DefaultResolution: "target",
+		})
 	}
 	for _, pair := range []struct{ field, tv, sv string }{
 		{colFirstName, target.FirstName, source.FirstName},
@@ -84,7 +79,12 @@ func buildActressMergeConflicts(target, source *models.Actress) []ActressMergeCo
 		{colThumbURL, target.ThumbURL, source.ThumbURL},
 	} {
 		if nonEmptyString(pair.tv) && nonEmptyString(pair.sv) && pair.tv != pair.sv {
-			conflicts = appendConflict(conflicts, pair.field, pair.tv, pair.sv)
+			conflicts = append(conflicts, ActressMergeConflict{
+				Field:             pair.field,
+				TargetValue:       pair.tv,
+				SourceValue:       pair.sv,
+				DefaultResolution: "target",
+			})
 		}
 	}
 	return conflicts
@@ -140,52 +140,32 @@ func collectActressAliasCandidates(actress *models.Actress) []string {
 	return candidates
 }
 
-func mergeAliasValues(targetAliases string, sourceCandidates []string, canonicalName string) (string, int, []string) {
-	seen := make(map[string]bool)
-	merged := make([]string, 0)
-	addedFromSource := make([]string, 0)
-
-	for _, alias := range splitAliasList(targetAliases) {
-		key := strings.ToLower(strings.TrimSpace(alias))
-		if key == "" || seen[key] {
-			continue
-		}
-		seen[key] = true
-		merged = append(merged, strings.TrimSpace(alias))
-	}
-
-	addedCount := 0
-	canonicalKey := strings.ToLower(strings.TrimSpace(canonicalName))
-	for _, alias := range sourceCandidates {
+func appendUniqueAliases(dst, candidates []string, seen map[string]bool, canonicalKey string) ([]string, []string) {
+	added := make([]string, 0)
+	for _, alias := range candidates {
 		alias = strings.TrimSpace(alias)
 		key := strings.ToLower(alias)
 		if key == "" || key == canonicalKey || seen[key] {
 			continue
 		}
 		seen[key] = true
-		merged = append(merged, alias)
-		addedFromSource = append(addedFromSource, alias)
-		addedCount++
+		dst = append(dst, alias)
+		added = append(added, alias)
 	}
+	return dst, added
+}
 
-	return strings.Join(merged, "|"), addedCount, addedFromSource
+func mergeAliasValues(targetAliases string, sourceCandidates []string, canonicalName string) (string, int, []string) {
+	seen := make(map[string]bool)
+	merged, _ := appendUniqueAliases(make([]string, 0), splitAliasList(targetAliases), seen, "")
+	canonicalKey := strings.ToLower(strings.TrimSpace(canonicalName))
+	merged, addedFromSource := appendUniqueAliases(merged, sourceCandidates, seen, canonicalKey)
+	return strings.Join(merged, "|"), len(addedFromSource), addedFromSource
 }
 
 func sourceAliasesForUpsert(sourceCandidates []string, canonicalName string) []string {
 	canonicalKey := strings.ToLower(strings.TrimSpace(canonicalName))
-	seen := make(map[string]bool)
-	upserts := make([]string, 0, len(sourceCandidates))
-
-	for _, alias := range sourceCandidates {
-		alias = strings.TrimSpace(alias)
-		key := strings.ToLower(alias)
-		if key == "" || key == canonicalKey || seen[key] {
-			continue
-		}
-		seen[key] = true
-		upserts = append(upserts, alias)
-	}
-
+	upserts, _ := appendUniqueAliases(make([]string, 0, len(sourceCandidates)), sourceCandidates, make(map[string]bool), canonicalKey)
 	return upserts
 }
 

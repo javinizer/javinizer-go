@@ -92,6 +92,19 @@ func primaryUndoVerify(ctx context.Context, fs afero.Fs, path string, expected m
 	return err
 }
 
+func openAndObserveChange(fs afero.Fs, path string, expected models.PrimaryUndoIdentity) (primaryUndoChangeWitness, error) {
+	file, err := primaryUndoOpenPinned(fs, path, expected, true)
+	if err != nil {
+		return primaryUndoChangeWitness{}, err
+	}
+	witness, witnessErr := primaryUndoObserveChange(file)
+	closeErr := file.Close()
+	if witnessErr != nil || closeErr != nil {
+		return primaryUndoChangeWitness{}, errors.Join(witnessErr, closeErr)
+	}
+	return witness, nil
+}
+
 func primaryUndoVerifyWitness(ctx context.Context, fs afero.Fs, path string, expected models.PrimaryUndoIdentity, digest string) (primaryUndoChangeWitness, error) {
 	empty := primaryUndoChangeWitness{}
 	if err := ctx.Err(); err != nil {
@@ -121,14 +134,9 @@ func primaryUndoVerifyWitness(ctx context.Context, fs afero.Fs, path string, exp
 	if after != expected || afterWitness != witness || digest == "" || hex.EncodeToString(sum.Sum(nil)) != digest {
 		return empty, fmt.Errorf("primary Undo content changed at %s", path)
 	}
-	named, err := primaryUndoOpenPinned(fs, path, expected, true)
+	namedWitness, err := openAndObserveChange(fs, path, expected)
 	if err != nil {
 		return empty, err
-	}
-	namedWitness, witnessErr := primaryUndoObserveChange(named)
-	closeErr := named.Close()
-	if witnessErr != nil || closeErr != nil {
-		return empty, errors.Join(witnessErr, closeErr)
 	}
 	if namedWitness != witness {
 		return empty, fmt.Errorf("primary Undo content changed after hashing %s", path)
@@ -137,14 +145,9 @@ func primaryUndoVerifyWitness(ctx context.Context, fs afero.Fs, path string, exp
 }
 
 func primaryUndoRecheckWitness(fs afero.Fs, path string, expected models.PrimaryUndoIdentity, witness primaryUndoChangeWitness) error {
-	file, err := primaryUndoOpenPinned(fs, path, expected, true)
+	current, err := openAndObserveChange(fs, path, expected)
 	if err != nil {
 		return err
-	}
-	current, witnessErr := primaryUndoObserveChange(file)
-	closeErr := file.Close()
-	if witnessErr != nil || closeErr != nil {
-		return errors.Join(witnessErr, closeErr)
 	}
 	if current != witness {
 		return fmt.Errorf("primary Undo restored destination changed after hashing")

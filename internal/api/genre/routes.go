@@ -35,6 +35,6 @@ func RegisterRoutes(protected *gin.RouterGroup, deps GenreDeps, invalidate inval
 	wordReplacements.POST("", createWordReplacement(deps, invalidate))
 	wordReplacements.PUT("", updateWordReplacement(deps, invalidate))
 	wordReplacements.DELETE("", deleteWordReplacement(deps, invalidate))
-	wordReplacements.GET("/export", exportWordReplacements(deps))
+	wordReplacements.GET("/export", exportReplacements(deps.WordReplacementRepo))
 	wordReplacements.POST("/import", importWordReplacements(deps, invalidate))
 }

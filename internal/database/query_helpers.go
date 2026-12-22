@@ -124,12 +124,15 @@ func preloadMovie(db *gorm.DB) *gorm.DB {
 	})
 }
 
-func loadMovieWithCreditsTx(tx *gorm.DB, db *DB, contentID string) (*models.Movie, error) {
+func loadMovieWithCreditsTx(tx *gorm.DB, contentID string) (*models.Movie, error) {
 	var movie models.Movie
 	if err := preloadMovie(tx).First(&movie, "content_id = ?", contentID).Error; err != nil {
 		return nil, err
 	}
-	credits, err := NewMovieCreditRepository(db).ListByMovieTx(tx, movie.ContentID)
+	credits, err := findAll[models.MovieCredit](
+		tx.Preload("Actress").Where("movie_content_id = ?", movie.ContentID).Order("order_index ASC, id ASC"),
+		"list", fmt.Sprintf("credits for movie %s", movie.ContentID),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -201,14 +204,4 @@ func collisionResolutionUpdates(status, resolution string) map[string]any {
 		colResolution: resolution,
 		colUpdatedAt:  time.Now().UTC(),
 	}
-}
-
-func updateActressProjectionTx(tx *gorm.DB, movieContentID string, actressID uint) error {
-	return tx.Exec(`
-		INSERT OR IGNORE INTO movie_actresses (movie_content_id, actress_id)
-		SELECT ?, ?
-		WHERE EXISTS (
-			SELECT 1 FROM actresses WHERE id = ? AND (verified = ? OR ambiguity_quarantined = ?)
-		)
-	`, movieContentID, actressID, actressID, true, false).Error
 }

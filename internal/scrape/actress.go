@@ -33,32 +33,37 @@ func enrichActressesFromDB(ctx context.Context, scraped *models.Movie, actressRe
 	return enriched
 }
 
+func tryLookup(find func() (*models.Actress, error), format string, args ...any) (*models.Actress, bool) {
+	found, err := find()
+	if err == nil {
+		return found, true
+	}
+	if !database.IsNotFound(err) {
+		logging.Debugf(format, append(args, err)...)
+	}
+	return nil, false
+}
+
 func lookupActress(ctx context.Context, actressRepo database.ActressRepositoryInterface, actress *models.Actress) (*models.Actress, error) {
 	if actress.DMMID > 0 {
-		found, err := actressRepo.FindByDMMID(ctx, actress.DMMID)
-		if err == nil {
+		if found, ok := tryLookup(func() (*models.Actress, error) {
+			return actressRepo.FindByDMMID(ctx, actress.DMMID)
+		}, "Actress DB lookup by DMMID %d failed: %v", actress.DMMID); ok {
 			return found, nil
-		}
-		if !database.IsNotFound(err) {
-			logging.Debugf("Actress DB lookup by DMMID %d failed: %v", actress.DMMID, err)
 		}
 	}
 	if actress.JapaneseName != "" {
-		found, err := actressRepo.FindByJapaneseName(ctx, actress.JapaneseName)
-		if err == nil {
+		if found, ok := tryLookup(func() (*models.Actress, error) {
+			return actressRepo.FindByJapaneseName(ctx, actress.JapaneseName)
+		}, "Actress DB lookup by JapaneseName %s failed: %v", actress.JapaneseName); ok {
 			return found, nil
-		}
-		if !database.IsNotFound(err) {
-			logging.Debugf("Actress DB lookup by JapaneseName %s failed: %v", actress.JapaneseName, err)
 		}
 	}
 	if actress.FirstName != "" && actress.LastName != "" {
-		found, err := actressRepo.FindByFirstNameLastName(ctx, actress.FirstName, actress.LastName)
-		if err == nil {
+		if found, ok := tryLookup(func() (*models.Actress, error) {
+			return actressRepo.FindByFirstNameLastName(ctx, actress.FirstName, actress.LastName)
+		}, "Actress DB lookup by name %s %s failed: %v", actress.LastName, actress.FirstName); ok {
 			return found, nil
-		}
-		if !database.IsNotFound(err) {
-			logging.Debugf("Actress DB lookup by name %s %s failed: %v", actress.LastName, actress.FirstName, err)
 		}
 	}
 	return nil, database.ErrNotFound
@@ -66,21 +71,18 @@ func lookupActress(ctx context.Context, actressRepo database.ActressRepositoryIn
 
 func enrichActressFields(actress *models.Actress, dbActress *models.Actress) bool {
 	changed := false
-	if actress.ThumbURL == "" && dbActress.ThumbURL != "" {
-		actress.ThumbURL = dbActress.ThumbURL
-		changed = true
-	}
-	if actress.FirstName == "" && dbActress.FirstName != "" {
-		actress.FirstName = dbActress.FirstName
-		changed = true
-	}
-	if actress.LastName == "" && dbActress.LastName != "" {
-		actress.LastName = dbActress.LastName
-		changed = true
-	}
-	if actress.JapaneseName == "" && dbActress.JapaneseName != "" {
-		actress.JapaneseName = dbActress.JapaneseName
-		changed = true
+	for _, pair := range []struct {
+		dst *string
+		src string
+	}{
+		{&actress.ThumbURL, dbActress.ThumbURL},
+		{&actress.FirstName, dbActress.FirstName},
+		{&actress.LastName, dbActress.LastName},
+		{&actress.JapaneseName, dbActress.JapaneseName},
+	} {
+		if fillIfBlank(pair.dst, pair.src) {
+			changed = true
+		}
 	}
 	if changed {
 		logging.Debugf("Enriched actress %s from database (ThumbURL=%s)", actress.FullName(), actress.ThumbURL)

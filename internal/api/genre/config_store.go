@@ -9,6 +9,13 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 )
 
+const (
+	originalKey                  = "original"
+	originalRequiredMessage      = "original is required"
+	messageResponseKey           = "message"
+	genreStoreUnavailableMessage = "genre config store is not configured"
+)
+
 // ErrGenreConfigStoreNotConfigured is returned when no runtime/config backs the store (noop store writes, or RuntimeGenreConfigStore before runtime init).
 var ErrGenreConfigStoreNotConfigured = errors.New(genreStoreUnavailableMessage)
 
@@ -63,8 +70,6 @@ func NewRuntimeGenreConfigStore(rt *core.APIRuntime, configFile string) *Runtime
 	return &RuntimeGenreConfigStore{rt: rt, configFile: configFile}
 }
 
-func (s *RuntimeGenreConfigStore) current() *config.Config { return s.rt.Deps().CoreDeps.GetConfig() }
-
 func (s *RuntimeGenreConfigStore) requireRuntime() error {
 	if s.rt == nil {
 		return fmt.Errorf("%w: runtime is not initialized", ErrGenreConfigStoreNotConfigured)
@@ -79,11 +84,7 @@ func (s *RuntimeGenreConfigStore) getList(selectList func(*config.Config) *[]str
 	if err := s.requireRuntime(); err != nil {
 		return nil, err
 	}
-	return cloneStrings(*selectList(s.current())), nil
-}
-
-func (s *RuntimeGenreConfigStore) setList(selectList func(*config.Config) *[]string, genres []string) error {
-	return s.persist(func(cfg *config.Config) { *selectList(cfg) = genres })
+	return cloneStrings(*selectList(s.rt.Deps().CoreDeps.GetConfig())), nil
 }
 
 func (s *RuntimeGenreConfigStore) mutateListItem(selectList func(*config.Config) *[]string, genre string, add bool) ([]string, bool, error) {
@@ -107,47 +108,44 @@ func (s *RuntimeGenreConfigStore) mutateListItem(selectList func(*config.Config)
 	return result, changed, err
 }
 
-func ignoreGenreList(cfg *config.Config) *[]string   { return &cfg.Metadata.IgnoreGenres }
-func favoriteGenreList(cfg *config.Config) *[]string { return &cfg.WebUI.Favorites.Genre }
-
 // GetIgnoreGenres returns the current ignore_genres list from the live config.
 func (s *RuntimeGenreConfigStore) GetIgnoreGenres(_ context.Context) ([]string, error) {
-	return s.getList(ignoreGenreList)
+	return s.getList(func(cfg *config.Config) *[]string { return &cfg.Metadata.IgnoreGenres })
 }
 
 // SetIgnoreGenres persists a new ignore_genres list and publishes it to the live config.
 func (s *RuntimeGenreConfigStore) SetIgnoreGenres(_ context.Context, genres []string) error {
-	return s.setList(ignoreGenreList, genres)
+	return s.persist(func(cfg *config.Config) { cfg.Metadata.IgnoreGenres = genres })
 }
 
 // GetFavoriteGenres returns the current favorite genres list from the live config.
 func (s *RuntimeGenreConfigStore) GetFavoriteGenres(_ context.Context) ([]string, error) {
-	return s.getList(favoriteGenreList)
+	return s.getList(func(cfg *config.Config) *[]string { return &cfg.WebUI.Favorites.Genre })
 }
 
 // SetFavoriteGenres persists a new favorites list and publishes it to the live config.
 func (s *RuntimeGenreConfigStore) SetFavoriteGenres(_ context.Context, genres []string) error {
-	return s.setList(favoriteGenreList, genres)
+	return s.persist(func(cfg *config.Config) { cfg.WebUI.Favorites.Genre = genres })
 }
 
 // AddIgnoreGenre atomically appends genre to ignore_genres.
 func (s *RuntimeGenreConfigStore) AddIgnoreGenre(_ context.Context, genre string) ([]string, bool, error) {
-	return s.mutateListItem(ignoreGenreList, genre, true)
+	return s.mutateListItem(func(cfg *config.Config) *[]string { return &cfg.Metadata.IgnoreGenres }, genre, true)
 }
 
 // RemoveIgnoreGenre atomically removes genre from ignore_genres.
 func (s *RuntimeGenreConfigStore) RemoveIgnoreGenre(_ context.Context, genre string) ([]string, bool, error) {
-	return s.mutateListItem(ignoreGenreList, genre, false)
+	return s.mutateListItem(func(cfg *config.Config) *[]string { return &cfg.Metadata.IgnoreGenres }, genre, false)
 }
 
 // AddFavoriteGenre atomically appends genre to the favorites list.
 func (s *RuntimeGenreConfigStore) AddFavoriteGenre(_ context.Context, genre string) ([]string, bool, error) {
-	return s.mutateListItem(favoriteGenreList, genre, true)
+	return s.mutateListItem(func(cfg *config.Config) *[]string { return &cfg.WebUI.Favorites.Genre }, genre, true)
 }
 
 // RemoveFavoriteGenre atomically removes genre from the favorites list.
 func (s *RuntimeGenreConfigStore) RemoveFavoriteGenre(_ context.Context, genre string) ([]string, bool, error) {
-	return s.mutateListItem(favoriteGenreList, genre, false)
+	return s.mutateListItem(func(cfg *config.Config) *[]string { return &cfg.WebUI.Favorites.Genre }, genre, false)
 }
 
 func (s *RuntimeGenreConfigStore) persist(mutate func(*config.Config)) error {
@@ -158,7 +156,7 @@ func (s *RuntimeGenreConfigStore) persist(mutate func(*config.Config)) error {
 	s.rt.GetRuntime().WithConfigUpdateLock(func() {
 		base := s.rt.DiskConfigSnapshot()
 		if base == nil {
-			base = s.current()
+			base = s.rt.Deps().CoreDeps.GetConfig()
 		}
 		persistedCfg := base.Clone()
 		mutate(persistedCfg)

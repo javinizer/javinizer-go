@@ -153,7 +153,7 @@ func ClearMissingTempPosters(fs afero.Fs, tempDir, jobID string, results map[str
 	if fs == nil {
 		fs = afero.NewOsFs()
 	}
-	posterDir := filepath.Join(tempDir, "posters", jobID)
+	posterDir := poster.TempPosterDir(tempDir, jobID)
 
 	entries, err := afero.ReadDir(fs, posterDir)
 	if err != nil {

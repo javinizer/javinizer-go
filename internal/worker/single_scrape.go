@@ -25,7 +25,8 @@ func resolveManualInput(raw string) (movieID, rawInput string, isURL bool) {
 	if trimmed == "" {
 		return "", "", false
 	}
-	return scrape.RedactURLQuery(trimmed), trimmed, isManualURLInput(trimmed)
+	lower := strings.ToLower(trimmed)
+	return scrape.RedactURLQuery(trimmed), trimmed, strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
 func resolveScraperSelection(selected, priorityOverride []string, manualURL bool) []string {

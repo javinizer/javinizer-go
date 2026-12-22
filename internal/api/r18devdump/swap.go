@@ -7,17 +7,35 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/javinizer/javinizer-go/internal/api/core"
 )
+
+func (h *dumpHandler) tryAcquireDumpOp() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.running {
+		return false
+	}
+	h.running = true
+	return true
+}
+
+func (h *dumpHandler) releaseDumpOp() {
+	h.mu.Lock()
+	h.running = false
+	h.mu.Unlock()
+}
 
 func (h *dumpHandler) beginDumpOp(c *gin.Context) (func(), bool) {
 	if !h.tryAcquireDumpOp() {
-		c.JSON(http.StatusConflict, gin.H{errorResponseKey: "another dump operation is already in progress"})
+		core.WriteError(c, http.StatusConflict, "another dump operation is already in progress")
 		return nil, false
 	}
 	taskDone := h.rt.TrackServerTask()
 	if taskDone == nil {
 		h.releaseDumpOp()
-		c.JSON(http.StatusServiceUnavailable, gin.H{errorResponseKey: "server is shutting down"})
+		core.WriteError(c, http.StatusServiceUnavailable, "server is shutting down")
 		return nil, false
 	}
 	return taskDone, true

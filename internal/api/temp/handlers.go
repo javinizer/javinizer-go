@@ -24,15 +24,17 @@ import (
 
 var newTempImageHTTPClient = httpclient.NewAdaptiveMediaProxyHTTPClient
 
+const notFoundMessage = "Not Found"
+
 func resolveJPGPosterPath(c *gin.Context, dir string, segments ...string) (string, bool) {
 	filename := segments[len(segments)-1]
 	if !strings.HasSuffix(strings.ToLower(filename), ".jpg") {
-		c.JSON(http.StatusNotFound, gin.H{errorResponseKey: notFoundMessage})
+		core.WriteError(c, http.StatusNotFound, notFoundMessage)
 		return "", false
 	}
 	posterPath, ok := resolvePosterPath(dir, segments...)
 	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{errorResponseKey: notFoundMessage})
+		core.WriteError(c, http.StatusNotFound, notFoundMessage)
 		return "", false
 	}
 	return posterPath, true
@@ -65,7 +67,7 @@ func serveTempPoster(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 		body, err := os.ReadFile(posterPath)
 		if err != nil {
-			c.JSON(http.StatusNotFound, gin.H{errorResponseKey: notFoundMessage})
+			core.WriteError(c, http.StatusNotFound, notFoundMessage)
 			return
 		}
 		c.Header("Content-Type", "image/jpeg")
@@ -87,7 +89,7 @@ func serveCroppedPoster() gin.HandlerFunc {
 			return
 		}
 		if _, err := os.Stat(posterPath); err != nil {
-			c.JSON(http.StatusNotFound, gin.H{errorResponseKey: notFoundMessage})
+			core.WriteError(c, http.StatusNotFound, notFoundMessage)
 			return
 		}
 		c.Header("Cache-Control", "public, max-age=86400")
@@ -100,7 +102,7 @@ func resolveTempImageClientParams(tempCfg *core.TempNarrowConfig, fetchURL strin
 	if userAgent == "" {
 		userAgent = config.DefaultUserAgent
 	}
-	return userAgent, resolveTempImageReferer(fetchURL, tempCfg.ScraperReferer)
+	return userAgent, httpclient.ResolveMediaReferer(fetchURL, tempCfg.ScraperReferer)
 }
 
 // @Router /api/v1/temp/image [get]
@@ -124,7 +126,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 		parsedURL, err := url.Parse(rawURL)
 		if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
-			c.JSON(http.StatusBadRequest, gin.H{errorResponseKey: "invalid image url"})
+			core.WriteError(c, http.StatusBadRequest, "invalid image url")
 			return
 		}
 		if !tempCfg.ImageCacheEnabled || tempCfg.ImageCacheTTLHours <= 0 {
@@ -148,7 +150,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 				c.AbortWithStatus(http.StatusBadGateway)
 				return
 			}
-			writeImageResponse(c, body, contentType, cacheControlForTTL(remaining))
+			writeImageResponse(c, body, contentType, fmt.Sprintf("private, max-age=%d", min(int64(remaining.Seconds()), 86400)))
 			return
 		}
 
@@ -164,7 +166,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 				return
 			}
 			logging.Warnf("image cache: blocked %s: %v", redactImageURL(normalizedURL), err)
-			c.JSON(http.StatusForbidden, gin.H{errorResponseKey: err.Error()})
+			core.WriteError(c, http.StatusForbidden, err.Error())
 			return
 		}
 
@@ -196,14 +198,14 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 				kind = "persist"
 			}
 			logging.Warnf("image cache: %s failed for %s: %v", kind, redactImageURL(normalizedURL), result.err)
-			c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "failed to fetch image"})
+			core.WriteError(c, http.StatusBadGateway, "failed to fetch image")
 			return
 		}
 
 		if result.cachedPath != "" {
 			cachedFile, openErr := fs.Open(result.cachedPath)
 			if openErr != nil {
-				c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "failed to open cached image"})
+				core.WriteError(c, http.StatusBadGateway, "failed to open cached image")
 				return
 			}
 			body, rerr := io.ReadAll(cachedFile)
@@ -212,7 +214,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 				c.AbortWithStatus(http.StatusBadGateway)
 				return
 			}
-			writeImageResponse(c, body, result.contentType, cacheControlForTTL(ttl))
+			writeImageResponse(c, body, result.contentType, fmt.Sprintf("private, max-age=%d", min(int64(ttl.Seconds()), 86400)))
 			return
 		}
 		if len(result.body) > 0 {
@@ -255,7 +257,7 @@ func writeImageBody(c *gin.Context, body []byte) {
 func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, downloadURL, rawURL string, resolvers ...models.DownloadProxyResolver) {
 	if err := httpclient.CheckMediaURL(rawURL, tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, tempCfg.TrustedMediaCIDRs...); err != nil {
 		logging.Warnf("image proxy: blocked %s: %v", redactImageURL(downloadURL), err)
-		c.JSON(http.StatusForbidden, gin.H{errorResponseKey: err.Error()})
+		core.WriteError(c, http.StatusForbidden, err.Error())
 		return
 	}
 
@@ -265,31 +267,31 @@ func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, down
 	userAgent, referer := resolveTempImageClientParams(tempCfg, downloadURL)
 	req, err := newTempImageRequest(c.Request.Context(), downloadURL, userAgent, referer)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{errorResponseKey: "failed to create request"})
+		core.WriteError(c, http.StatusBadRequest, "failed to create request")
 		return
 	}
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		logging.Warnf("image proxy: fetch failed for %s: %v", redactImageURL(downloadURL), err)
-		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "failed to fetch image"})
+		core.WriteError(c, http.StatusBadGateway, "failed to fetch image")
 		return
 	}
 	defer func() { _ = httpclient.DrainAndClose(resp.Body) }()
 
 	if resp.StatusCode != http.StatusOK {
 		logging.Warnf("image proxy: upstream status %d for %s", resp.StatusCode, redactImageURL(downloadURL))
-		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "image source returned non-200 status"})
+		core.WriteError(c, http.StatusBadGateway, "image source returned non-200 status")
 		return
 	}
 	if _, err := validateImageMediaType(resp.Header.Get("Content-Type")); err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "image source returned unsupported content type"})
+		core.WriteError(c, http.StatusBadGateway, "image source returned unsupported content type")
 		return
 	}
 
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxImageProxyResponseSize+1))
 	if len(body) > maxImageProxyResponseSize {
-		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "image source response too large"})
+		core.WriteError(c, http.StatusBadGateway, "image source response too large")
 		return
 	}
 	if len(body) == 0 {
@@ -297,19 +299,15 @@ func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, down
 			c.AbortWithStatus(http.StatusBadGateway)
 			return
 		}
-		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "image source returned empty body"})
+		core.WriteError(c, http.StatusBadGateway, "image source returned empty body")
 		return
 	}
 	sniffed := sniffImageType(body)
 	if !isCacheableMediaType(sniffed) {
-		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "image source returned non-image content"})
+		core.WriteError(c, http.StatusBadGateway, "image source returned non-image content")
 		return
 	}
 	writeImageResponse(c, body, contentTypeForExt(extForContentType(sniffed)), "private, max-age=300")
-}
-
-func resolveTempImageReferer(downloadURL, configuredReferer string) string {
-	return httpclient.ResolveMediaReferer(downloadURL, configuredReferer)
 }
 
 func resolvePosterPath(dir string, segments ...string) (string, bool) {
@@ -328,10 +326,6 @@ func pathWithinDir(dir, path string) bool {
 
 func isSafePathSegment(s string) bool {
 	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, "/"+string(os.PathSeparator)+"\\") && s == filepath.Base(s)
-}
-
-func cacheControlForTTL(remaining time.Duration) string {
-	return fmt.Sprintf("private, max-age=%d", min(int64(remaining.Seconds()), 86400))
 }
 
 func redactImageURL(raw string) string {

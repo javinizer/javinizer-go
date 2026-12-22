@@ -97,7 +97,9 @@ type APIRuntime struct {
 // NewAPIRuntime creates an APIRuntime owning the built-in TokenStore cleanup worker.
 func NewAPIRuntime(deps *APIDeps) *APIRuntime {
 	r := &APIRuntime{deps: deps}
-	r.workflowFactory = newLazyValue(r.buildWorkflowFactoryLocked, func(v any) bool { return v == nil })
+	r.workflowFactory = newLazyValue(func() any {
+		return buildWorkflowFactoryFrom(r.deps.CoreDeps.GetConfig(), r.deps.CoreDeps.GetRegistry(), r.deps.Repos)
+	}, func(v any) bool { return v == nil })
 	r.batchJobFactory = newLazyValue(r.buildBatchJobFactoryLocked, func(v any) bool { return v == nil })
 	return r
 }
@@ -312,10 +314,6 @@ func (r *APIRuntime) newBatchJobFactory(apiCfg APIConfig, posterGen poster.Poste
 	return worker.NewBatchJobFactory(r.deps.JobStore, nil, mat, posterGen, workerBatchCfg, r.deps.EventEmitter)
 }
 
-func (r *APIRuntime) buildWorkflowFactoryLocked() any {
-	return buildWorkflowFactoryFrom(r.deps.CoreDeps.GetConfig(), r.deps.CoreDeps.GetRegistry(), r.deps.Repos)
-}
-
 func buildWorkflowFactoryFrom(cfg *config.Config, registry *scraperutil.ScraperRegistry, repos database.Repositories) any {
 	factory, err := workflow.NewWorkflowFactoryFromRepos(cfg, registry, repos)
 	if err != nil {
@@ -400,11 +398,11 @@ func (r *APIRuntime) GetPosterManager() poster.PosterManagerInterface {
 	registry := r.deps.CoreDeps.GetRegistryOptional()
 
 	if rs == nil {
-		return newPosterManagerFromConfig(r.deps.GetFs(), cfg, registry)
+		return newPosterManagerFromConfigWithTempDir(r.deps.GetFs(), cfg, registry, cfg.System.TempDir)
 	}
 
 	return rs.GetPosterManager(func() poster.PosterManagerInterface {
-		return newPosterManagerFromConfig(r.deps.GetFs(), cfg, registry)
+		return newPosterManagerFromConfigWithTempDir(r.deps.GetFs(), cfg, registry, cfg.System.TempDir)
 	})
 }
 

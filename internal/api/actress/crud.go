@@ -16,6 +16,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
+const actressNotFoundMessage = "actress not found"
+
 type actressRequest struct {
 	DMMID        int    `json:"dmm_id"`
 	FirstName    string `json:"first_name"`
@@ -75,12 +77,8 @@ func parseSort(c *gin.Context) (string, string, error) {
 	return sortBy, sortOrder, nil
 }
 
-func parseActressID(c *gin.Context) (uint, bool) {
-	return core.ParsePositiveUintParam(c, "id", "invalid actress id")
-}
-
 func findActressByIDParam(c *gin.Context, deps ActressDeps) (*models.Actress, bool) {
-	id, ok := parseActressID(c)
+	id, ok := core.ParsePositiveUintParam(c, "id", "invalid actress id")
 	if !ok {
 		return nil, false
 	}

@@ -7,6 +7,13 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
+func normalizeErrorKind(kind models.ScraperErrorKind) models.ScraperErrorKind {
+	if kind == "" {
+		return models.ScraperErrorKindUnknown
+	}
+	return kind
+}
+
 func classifyFailures(failures []models.ScraperError) models.ScraperErrorKind {
 	if len(failures) == 0 {
 		return models.ScraperErrorKindUnknown
@@ -20,11 +27,7 @@ func classifyFailures(failures []models.ScraperError) models.ScraperErrorKind {
 	}
 	present := make(map[models.ScraperErrorKind]bool, len(failures))
 	for _, f := range failures {
-		k := f.Kind
-		if k == "" {
-			k = models.ScraperErrorKindUnknown
-		}
-		present[k] = true
+		present[normalizeErrorKind(f.Kind)] = true
 	}
 	for _, k := range precedence {
 		if present[k] {
@@ -41,11 +44,7 @@ func failingScrapersForKind(failures []models.ScraperError, kind models.ScraperE
 	seen := make(map[string]struct{}, len(failures))
 	scrapers := make([]string, 0, len(failures))
 	for _, f := range failures {
-		fk := f.Kind
-		if fk == "" {
-			fk = models.ScraperErrorKindUnknown
-		}
-		if fk != kind {
+		if normalizeErrorKind(f.Kind) != kind {
 			continue
 		}
 		name := strings.TrimSpace(f.Scraper)

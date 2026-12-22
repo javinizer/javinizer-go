@@ -356,36 +356,12 @@ func (s *artifactStage) cleanup() {
 		logging.Warnf("artifact staging cleanup retained %s: directory identity changed while writing ownership proof", s.root)
 		return
 	}
-	originalRoot := s.root
-	quarantine := artifactStageQuarantineName(s.root)
-	proofDst := artifactStageProofPath(quarantine)
-	if err := s.fs.Rename(s.root, quarantine); err != nil {
-		logging.Warnf("artifact staging cleanup retention %s: quarantine rename failed, retained for the next organize sweep: %v", s.root, err)
-		return
-	}
+	quarantine, proofSrc, ok := quarantineStageRoot(s.fs, s.root, stagedIdentity, "artifact staging cleanup")
 	s.root = quarantine
-	if !artifactStageDirMatches(s.fs, s.root, stagedIdentity) || artifactStageDirStillNamed(s.fs, originalRoot) {
-		logging.Warnf("artifact staging cleanup retained %s: directory identity changed during the rename (path-derived inode; remount the filesystem with inodecalc=devino-hash to allow cleanup)", s.root)
-		return
-	}
-	if _, statErr := s.fs.Stat(proofSrc); statErr == nil {
-		if err := s.fs.Rename(proofSrc, proofDst); err != nil {
-			logging.Warnf("artifact staging cleanup proof carry %s denied; restating beside the quarantined root: %v", proofSrc, err)
-			writeArtifactStageProof(s.fs, s.root)
-		}
-	} else {
-		writeArtifactStageProof(s.fs, s.root)
-	}
-	if !readArtifactStageProof(s.fs, s.root) {
-		logging.Warnf("artifact staging cleanup retention %s: ownership proof unavailable beside the quarantined root, retained for the next organize sweep", s.root)
-		return
-	}
-	if err := removeArtifactTreeWithRetry(s.fs, s.root, stagedIdentity); err != nil {
-		logging.Warnf("artifact staging cleanup retained %s: %v", s.root, err)
+	if !ok {
 		return
 	}
 	removeArtifactStageProofAfterTree(s.fs, proofSrc)
-	removeArtifactStageProofAfterTree(s.fs, proofDst)
 }
 
 func (s *artifactStage) finalPath(path string) (string, error) {
@@ -540,6 +516,41 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		}
 	}()
 	durable := o.revertLog != nil && opID != ""
+	journalMoveIntent := func(orig, dst, errPrefix string) error {
+		if !durable {
+			return nil
+		}
+		if err := o.revertLog.RecordMoveIntent(ctx, opID, s.directoryOriginalPath(orig), dst); err != nil {
+			return fmt.Errorf("%s: %w", errPrefix, err)
+		}
+		return nil
+	}
+	armMoveRollback := func(target, origin string, id *fsutil.BoundInstallIdentity, mode os.FileMode, fallbackTarget string, missingErr error, label string) error {
+		if id == nil {
+			if missingErr != nil {
+				_ = batch.SetRollbackOriginBound(target, origin, nil)
+				return missingErr
+			}
+			return fmt.Errorf("arm %s rollback %s: missing bound installed identity", label, target)
+		}
+		armErr := batch.SetRollbackOriginBound(target, origin, id)
+		if armErr == nil {
+			return nil
+		}
+		if fallbackTarget != "" {
+			if altErr := batch.SetRollbackOriginBound(fallbackTarget, origin, id); altErr != nil {
+				return errors.Join(armErr, altErr)
+			}
+			return armErr
+		}
+		if _, statErr := s.fs.Stat(origin); os.IsNotExist(statErr) {
+			if rerr := s.restoreMoveAfterRollbackArmRefusal(target, origin, id, mode); rerr != nil {
+				logging.Warnf("%s direct rollback failed for %s: %v (arm error: %v)", label, target, rerr, armErr)
+				return errors.Join(armErr, fmt.Errorf("restore %s after rollback arm refusal: %w", label, rerr))
+			}
+		}
+		return armErr
+	}
 	var finalResult *organizer.OrganizeResult
 	var finalReplaced, videoInstalledByTree, primaryResident, primaryPinRecorded, primaryPinCopyPartial, primarySuccessorRefused bool
 	stagedVideo := ""
@@ -664,13 +675,13 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		}
 		if s.videoDeferred && publishMove && filepath.Clean(plan.SourcePath) != filepath.Clean(plan.TargetPath) && durable {
 			if !primaryResident {
-				if err := o.revertLog.RecordMoveIntent(ctx, opID, s.directoryOriginalPath(plan.SourcePath), plan.TargetPath); err != nil {
-					return fmt.Errorf("persist inverse before direct video publication: %w", err)
+				if err := journalMoveIntent(plan.SourcePath, plan.TargetPath, "persist inverse before direct video publication"); err != nil {
+					return err
 				}
 			}
 			for _, mv := range uniqueSubtitleMoves(o.organizer.PlanSubtitleMoves(plan)) {
-				if err := o.revertLog.RecordMoveIntent(ctx, opID, s.directoryOriginalPath(mv.OriginalPath), mv.NewPath); err != nil {
-					return fmt.Errorf("persist inverse before subtitle publication: %w", err)
+				if err := journalMoveIntent(mv.OriginalPath, mv.NewPath, "persist inverse before subtitle publication"); err != nil {
+					return err
 				}
 			}
 		}
@@ -782,17 +793,11 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			if !primaryResident && s.videoDeferred && publishMove && !primarySuccessorRefused && finalResult != nil {
 				s.sourceCleanupArmed = true
 				s.directOriginArmed = true
-				if finalResult.InstalledIdentity == nil {
-					return fmt.Errorf("arm deferred primary rollback %s: missing bound installed identity", plan.TargetPath)
-				}
 				target := s.sourcePath
 				if finalResult.NewPath != "" {
 					target = finalResult.NewPath
 				}
-				if armErr := batch.SetRollbackOriginBound(target, s.sourcePath, finalResult.InstalledIdentity); armErr != nil {
-					if altErr := batch.SetRollbackOriginBound(plan.TargetPath, s.sourcePath, finalResult.InstalledIdentity); altErr != nil {
-						return errors.Join(armErr, altErr)
-					}
+				if armErr := armMoveRollback(target, s.sourcePath, finalResult.InstalledIdentity, 0, plan.TargetPath, nil, "deferred primary"); armErr != nil {
 					return armErr
 				}
 			}
@@ -811,12 +816,12 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 					return err
 				}
 			}
-			if primaryPinCopyPartial && finalResult != nil && finalResult.PrimaryCopySHA256 != "" && o.revertLog != nil && opID != "" {
+			if primaryPinCopyPartial && finalResult != nil && finalResult.PrimaryCopySHA256 != "" && durable {
 				if sealErr := o.revertLog.FinalizeDeleteIntentCopyDigest(ctx, opID, plan.TargetPath, finalResult.PrimaryCopySHA256); sealErr != nil {
 					return fmt.Errorf("seal deferred primary copy pin %s: %w", plan.TargetPath, sealErr)
 				}
 			}
-			if s.videoDeferred && !publishMove && o.revertLog != nil && opID != "" && (primaryPinRecorded || len(sidecarIntentTargets) > 0) {
+			if s.videoDeferred && !publishMove && durable && (primaryPinRecorded || len(sidecarIntentTargets) > 0) {
 				keep := make([]string, 0, len(sidecarIntentTargets))
 				for _, target := range sidecarIntentTargets {
 					if copiedSidecarTargets[filepath.Clean(target)] {
@@ -840,20 +845,12 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			if !installed || sr.OriginalPath == "" || sr.NewPath == "" {
 				continue
 			}
-			if sr.InstalledIdentity == nil {
-				_ = batch.SetRollbackOriginBound(sr.NewPath, sr.OriginalPath, nil)
-				return fmt.Errorf("arm subtitle rollback %s: missing bound installed identity", sr.NewPath)
-			}
-			if err := batch.SetRollbackOriginBound(sr.NewPath, sr.OriginalPath, sr.InstalledIdentity); err != nil {
-				if _, statErr := s.fs.Stat(sr.OriginalPath); os.IsNotExist(statErr) {
-					if rerr := s.restoreMoveAfterRollbackArmRefusal(sr.NewPath, sr.OriginalPath, sr.InstalledIdentity, fsutil.StagingFileMode()); rerr != nil {
-						logging.Warnf("subtitle direct rollback failed for %s: %v (arm error: %v)", sr.NewPath, rerr, err)
-					}
-				}
+			missingErr := fmt.Errorf("arm subtitle rollback %s: missing bound installed identity", sr.NewPath)
+			if err := armMoveRollback(sr.NewPath, sr.OriginalPath, sr.InstalledIdentity, fsutil.StagingFileMode(), "", missingErr, "subtitle"); err != nil {
 				return fmt.Errorf("arm subtitle rollback %s: %w", sr.NewPath, err)
 			}
 		}
-		if o.revertLog != nil && opID != "" {
+		if durable {
 			keep := make([]models.FileMove, 0, len(finalResult.Subtitles)+1)
 			if !primaryResident && !primarySuccessorRefused {
 				keep = append(keep, models.FileMove{OriginalPath: s.directoryOriginalPath(s.sourcePath), NewPath: finalResult.NewPath})
@@ -866,8 +863,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			if err := o.revertLog.ReconcileMoveIntents(ctx, opID, keep); err != nil {
 				return fmt.Errorf("reconcile move intents: %w", err)
 			}
-		}
-		if o.revertLog != nil && opID != "" {
 			partial := &ApplyResult{OrganizeResult: finalResult, Movie: state.movie, OperationID: opID}
 			if primarySuccessorRefused {
 				settled := *finalResult
@@ -910,7 +905,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		installSkipVideo = ""
 	}
 	journalDeleteIntent := func(entries []models.DeleteEntry) error {
-		if len(entries) == 0 || o.revertLog == nil || opID == "" {
+		if len(entries) == 0 || !durable {
 			return nil
 		}
 		if err := o.revertLog.RecordDeleteIntent(ctx, opID, entries); err != nil {
@@ -1004,10 +999,8 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			if _, armErr := batch.BeforePublish(ctx, target, false); armErr != nil {
 				return armErr
 			}
-			if o.revertLog != nil && opID != "" {
-				if err := o.revertLog.RecordMoveIntent(ctx, opID, s.directoryOriginalPath(sibling.sourcePath), target); err != nil {
-					return fmt.Errorf("journal deferred sibling move intent: %w", err)
-				}
+			if err := journalMoveIntent(sibling.sourcePath, target, "journal deferred sibling move intent"); err != nil {
+				return err
 			}
 			if err := s.revalidateAdmittedSource(sibling.sourcePath, sibling.identity); err != nil {
 				return err
@@ -1021,10 +1014,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 				s.residentSidecarMutation = true
 			}
 			if moveErr == nil || (fsutil.PublishCompleted(moveErr) && !fsutil.PublishSuccessorUnproven(moveErr)) {
-				if armErr := batch.SetRollbackOriginBound(target, sibling.sourcePath, movedID); armErr != nil {
-					if rollbackErr := s.restoreMoveAfterRollbackArmRefusal(target, sibling.sourcePath, movedID, sibling.identity.perm); rollbackErr != nil {
-						return errors.Join(moveErr, armErr, fmt.Errorf("restore deferred sibling after rollback arm refusal: %w", rollbackErr))
-					}
+				if armErr := armMoveRollback(target, sibling.sourcePath, movedID, sibling.identity.perm, "", nil, "deferred sibling"); armErr != nil {
 					return errors.Join(moveErr, armErr)
 				}
 			}
@@ -1037,7 +1027,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		}
 
 		if !s.videoDeferred {
-			if o.revertLog != nil && opID != "" {
+			if durable {
 				partial := &ApplyResult{OrganizeResult: finalResult, Movie: state.movie, DownloadPaths: state.downloadPaths, NFOPath: state.nfoPath, FoundNFOPath: state.foundNFOPath, Merged: state.merged, OperationID: opID}
 				if err := o.revertLog.Complete(ctx, opID, partial); err != nil {
 					return fmt.Errorf("persist inverse before source cleanup: %w", err)

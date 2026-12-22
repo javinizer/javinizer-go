@@ -18,19 +18,15 @@ import (
 // @Failure 500 {object} map[string]string
 func handleWebSocket(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if rt == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "websocket hub unavailable"})
-			return
+		var runtime *core.RuntimeState
+		var wsHub *ws.Hub
+		if rt != nil {
+			if runtime = rt.GetRuntime(); runtime != nil {
+				wsHub = runtime.WebSocketHub()
+			}
 		}
-
-		runtime := rt.GetRuntime()
-		if runtime == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "websocket hub unavailable"})
-			return
-		}
-		wsHub := runtime.WebSocketHub()
 		if wsHub == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "websocket hub unavailable"})
+			core.WriteError(c, http.StatusServiceUnavailable, "websocket hub unavailable")
 			return
 		}
 

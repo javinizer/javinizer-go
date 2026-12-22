@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -186,7 +185,7 @@ func withRescrapeStatus(lc rescrapeLifecycle, fn func(tx *posterTx) (*RescrapeRe
 			stillOrphaned := make([]string, 0, len(outcome.OrphanedMovieIDs))
 			var pdir string
 			if lc.inputs.Fs != nil && lc.inputs.TempDir != "" {
-				pdir = filepath.Join(lc.inputs.TempDir, "posters", lc.inputs.JobID.String())
+				pdir = poster.TempPosterDir(lc.inputs.TempDir, lc.inputs.JobID.String())
 			}
 			for _, id := range outcome.OrphanedMovieIDs {
 				if anyResultUsesMovieID(lc.inputs.ResultMap, id) {

@@ -53,6 +53,26 @@ func lookupResultOrNotFound(c *gin.Context, job worker.BatchJobInterface, result
 // @Failure 410 {object} contracts.ErrorResponse "job deleted"
 // @Failure 500 {object} contracts.ErrorResponse "transactional save failed; all writes rolled back"
 // @Router /api/v1/batch/{id}/results/{resultId} [patch]
+func shouldPreserveReviewCast(view *contracts.MovieView, baseline *models.Movie) bool {
+	payload := contracts.MovieViewToModel(view)
+	preserve := shouldPreserveCachedActresses(payload, baseline)
+	if preserve && payload.Actresses != nil && baseline != nil &&
+		strings.TrimSpace(view.CastVersion) != "" && view.CastVersion != models.ActressCastVersion(baseline.Actresses) && !castVersionMatchesEcho(view) {
+		return false
+	}
+	return preserve
+}
+
+func castVersionMatchesEcho(view *contracts.MovieView) bool {
+	cast := contracts.ActressViewSliceToModels(view.Actresses)
+	for i, actress := range view.Actresses {
+		cast[i].NameKey = actress.NameKey
+		cast[i].Verified = actress.Verified
+		cast[i].Origin = actress.Origin
+	}
+	return view.CastVersion == models.ActressCastVersion(cast)
+}
+
 func shouldPreserveCachedActresses(payload, baseline *models.Movie) bool {
 	if payload != nil && payload.ActressOrder != "" {
 		return false
@@ -209,7 +229,7 @@ func excludeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 		logging.Infof("Movie %s (%d file(s)) excluded from batch job %s", movieID, len(filePaths), jobID)
-		c.JSON(http.StatusOK, gin.H{messageResponseKey: "Movie excluded from organization"})
+		core.WriteOKMessage(c, "Movie excluded from organization")
 	}
 }
 

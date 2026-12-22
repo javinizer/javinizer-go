@@ -71,21 +71,24 @@ func (r *translationRepo[T, K]) upsertTx(tx *gorm.DB, record *T) error {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return wrapDBErr("find", r.entityID(ownerID, lang), err)
 		}
-		if err := tx.Create(record).Error; err != nil {
-			if IsDuplicateKey(err) {
-				loadErr := tx.First(&existing, clause, ownerID, lang).Error
-				if loadErr == nil {
-					r.spec.copyIdentity(record, &existing)
-					if saveErr := tx.Save(record).Error; saveErr != nil {
-						return wrapDBErr("update", r.entityID(ownerID, lang), saveErr)
-					}
-					return nil
-				}
-				return fmt.Errorf("create duplicate key, then reload also failed: create=%w, reload=%w", err, loadErr)
+		reloaded := false
+		reloadFailed := false
+		if err := raceRetryCreate(tx, record, func(tx *gorm.DB) error {
+			if loadErr := tx.First(&existing, clause, ownerID, lang).Error; loadErr != nil {
+				reloadFailed = true
+				return loadErr
+			}
+			reloaded = true
+			return nil
+		}); err != nil {
+			if reloadFailed {
+				return err
 			}
 			return wrapDBErr("create", r.entityID(ownerID, lang), err)
 		}
-		return nil
+		if !reloaded {
+			return nil
+		}
 	}
 
 	r.spec.copyIdentity(record, &existing)

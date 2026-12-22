@@ -71,14 +71,8 @@ func buildActressSourcesFromScrapeResults(
 
 			matched := false
 			for _, info := range result.Actresses {
-				infoKeys := actressSourceKeysFromInfo(info)
-				for _, infoKey := range infoKeys {
-					if infoKey == targetKey {
-						matched = true
-						break
-					}
-				}
-				if matched {
+				if actressInfoMatchesKey(info, targetKey) {
+					matched = true
 					break
 				}
 			}
@@ -111,28 +105,26 @@ func ActressSourceKey(actress models.Actress) string {
 }
 
 func actressSourceKeysFromInfo(info models.ActressInfo) []string {
-	keys := make([]string, 0, 4)
-	if info.DMMID > 0 {
-		keys = append(keys, "dmmid:"+strconv.Itoa(info.DMMID))
-	}
-	if normalized := models.NormalizeActressNameKey(info.JapaneseName); normalized != "" {
-		keys = append(keys, "name:"+normalized)
-	}
-	if normalized := models.NormalizeActressNameKey(strings.TrimSpace(info.FirstName + " " + info.LastName)); normalized != "" {
-		keys = append(keys, "name:"+normalized)
-	}
-	if normalized := models.NormalizeActressNameKey(strings.TrimSpace(info.LastName + " " + info.FirstName)); normalized != "" {
-		keys = append(keys, "name:"+normalized)
-	}
-
-	deduped := make([]string, 0, len(keys))
-	seen := make(map[string]struct{}, len(keys))
-	for _, key := range keys {
+	deduped := make([]string, 0, 4)
+	seen := make(map[string]struct{}, 4)
+	add := func(key string) {
 		if _, exists := seen[key]; exists {
-			continue
+			return
 		}
 		seen[key] = struct{}{}
 		deduped = append(deduped, key)
+	}
+	if info.DMMID > 0 {
+		add("dmmid:" + strconv.Itoa(info.DMMID))
+	}
+	for _, raw := range []string{
+		info.JapaneseName,
+		strings.TrimSpace(info.FirstName + " " + info.LastName),
+		strings.TrimSpace(info.LastName + " " + info.FirstName),
+	} {
+		if normalized := models.NormalizeActressNameKey(raw); normalized != "" {
+			add("name:" + normalized)
+		}
 	}
 	return deduped
 }
@@ -148,35 +140,45 @@ func buildFieldSourcesFromCachedMovie(movie *models.Movie) map[string]string {
 	}
 
 	fieldSources := make(map[string]string)
-	assign := func(fieldKey string, hasValue bool) {
-		if hasValue {
-			fieldSources[fieldKey] = source
+	for _, field := range []struct {
+		key string
+		val string
+	}{
+		{"id", movie.ID},
+		{"content_id", movie.ContentID},
+		{"title", movie.Title},
+		{"display_title", movie.DisplayTitle},
+		{"original_title", movie.OriginalTitle},
+		{"description", movie.Description},
+		{"director", movie.Director},
+		{"maker", movie.Maker},
+		{"label", movie.Label},
+		{"series", movie.Series},
+		{"poster_url", movie.Poster.PosterURL},
+		{"cover_url", movie.Poster.CoverURL},
+		{"trailer_url", movie.TrailerURL},
+	} {
+		if strings.TrimSpace(field.val) != "" {
+			fieldSources[field.key] = source
 		}
 	}
-
-	assign("id", strings.TrimSpace(movie.ID) != "")
-	assign("content_id", strings.TrimSpace(movie.ContentID) != "")
-	assign("title", strings.TrimSpace(movie.Title) != "")
-	assign("display_title", strings.TrimSpace(movie.DisplayTitle) != "")
-	assign("original_title", strings.TrimSpace(movie.OriginalTitle) != "")
-	assign("description", strings.TrimSpace(movie.Description) != "")
-	assign("director", strings.TrimSpace(movie.Director) != "")
-	assign("maker", strings.TrimSpace(movie.Maker) != "")
-	assign("label", strings.TrimSpace(movie.Label) != "")
-	assign("series", strings.TrimSpace(movie.Series) != "")
-	assign("poster_url", strings.TrimSpace(movie.Poster.PosterURL) != "")
-	assign("cover_url", strings.TrimSpace(movie.Poster.CoverURL) != "")
-	assign("trailer_url", strings.TrimSpace(movie.TrailerURL) != "")
-	assign("runtime", movie.Runtime > 0)
-	assign("release_date", movie.ReleaseDate != nil)
-	assign("rating_score", movie.RatingScore > 0 || movie.RatingVotes > 0)
-	assign("rating_votes", movie.RatingScore > 0 || movie.RatingVotes > 0)
-	assign("actresses", len(movie.Actresses) > 0)
-	assign("genres", len(movie.Genres) > 0)
-	assign("screenshot_urls", len(movie.Screenshots) > 0)
-
-	if movie.Poster.ShouldCropPoster {
-		fieldSources["should_crop_poster"] = source
+	hasRating := movie.RatingScore > 0 || movie.RatingVotes > 0
+	for _, field := range []struct {
+		key string
+		ok  bool
+	}{
+		{"runtime", movie.Runtime > 0},
+		{"release_date", movie.ReleaseDate != nil},
+		{"rating_score", hasRating},
+		{"rating_votes", hasRating},
+		{"actresses", len(movie.Actresses) > 0},
+		{"genres", len(movie.Genres) > 0},
+		{"screenshot_urls", len(movie.Screenshots) > 0},
+		{"should_crop_poster", movie.Poster.ShouldCropPoster},
+	} {
+		if field.ok {
+			fieldSources[field.key] = source
+		}
 	}
 
 	if len(fieldSources) == 0 {

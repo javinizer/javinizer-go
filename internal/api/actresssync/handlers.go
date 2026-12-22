@@ -82,7 +82,7 @@ func (h *handler) jobs(c *gin.Context) {
 		return
 	}
 	cursor := values.Get("cursor")
-	if cursor != "" && !validJobID(cursor) {
+	if cursor != "" && (!strings.HasPrefix(cursor, "name-") || !validHexID(strings.TrimPrefix(cursor, "name-"))) {
 		invalid(c)
 		return
 	}
@@ -94,7 +94,7 @@ func (h *handler) job(c *gin.Context) {
 		return
 	}
 	id := c.Param("id")
-	if !validJobID(id) {
+	if !strings.HasPrefix(id, "name-") || !validHexID(strings.TrimPrefix(id, "name-")) {
 		invalid(c)
 		return
 	}
@@ -111,7 +111,7 @@ func (h *handler) tasks(c *gin.Context) {
 		return
 	}
 	id := c.Param("id")
-	if !validJobID(id) {
+	if !strings.HasPrefix(id, "name-") || !validHexID(strings.TrimPrefix(id, "name-")) {
 		invalid(c)
 		return
 	}
@@ -133,7 +133,7 @@ func (h *handler) review(c *gin.Context) {
 		return
 	}
 	var request reviewRequest
-	if !decodeJSON(c, &request) {
+	if !decodeJSONBody(c, &request, false) {
 		return
 	}
 	if len(request.Choices) == 0 || len(request.Choices) > nameplan.MaxSelection || (request.ArtifactDigest != "" && !validHexID(request.ArtifactDigest)) {
@@ -165,7 +165,7 @@ func (h *handler) confirm(c *gin.Context) {
 		return
 	}
 	var request confirmRequest
-	if !decodeJSON(c, &request) {
+	if !decodeJSONBody(c, &request, false) {
 		return
 	}
 	if !request.Confirmed || !validHexID(request.ReviewID) {
@@ -184,11 +184,11 @@ func (h *handler) cancel(c *gin.Context) {
 	var request struct {
 		Confirmed bool `json:"confirmed"`
 	}
-	if !decodeJSON(c, &request) {
+	if !decodeJSONBody(c, &request, false) {
 		return
 	}
 	id := c.Param("id")
-	if !request.Confirmed || !validJobID(id) {
+	if !request.Confirmed || !strings.HasPrefix(id, "name-") || !validHexID(strings.TrimPrefix(id, "name-")) {
 		invalid(c)
 		return
 	}

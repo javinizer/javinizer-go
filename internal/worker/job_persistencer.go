@@ -44,7 +44,14 @@ func (p *dbJobPersistence) PersistJob(job *BatchJob) error {
 }
 
 func (p *dbJobPersistence) DeleteJobFromDB(id string) error {
-	return deleteJobFromDB(p.jobRepo, id)
+	if p.jobRepo == nil {
+		return nil
+	}
+	if err := p.jobRepo.Delete(context.Background(), id); err != nil {
+		logging.Warnf("Failed to delete job %s from database: %v", id, err)
+		return fmt.Errorf("database deletion failed: %w", err)
+	}
+	return nil
 }
 
 func (p *dbJobPersistence) LoadJobs(ctx context.Context) ([]models.Job, error) {
@@ -111,10 +118,8 @@ func persistToDatabase(jobRepo database.JobRepositoryInterface, job *BatchJob) e
 		acceptedGeneration = dbJob.EnvelopeGeneration
 	)
 	commit := func(candidate *models.Job) (uint64, error) {
-		if committer, ok := jobRepo.(database.EnvelopeCommitter); ok {
-			return committer.CommitEnvelope(context.Background(), candidate, candidate.EnvelopeGeneration)
-		}
-		return candidate.EnvelopeGeneration, jobRepo.Upsert(context.Background(), candidate)
+		accepted, _, err := commitOrUpsertEnvelope(context.Background(), jobRepo, candidate)
+		return accepted, err
 	}
 	if _, hasCommitter := jobRepo.(database.EnvelopeCommitter); hasCommitter && dbJob.EnvelopeGeneration == 0 {
 		_, findErr := jobRepo.FindByID(context.Background(), job.ID.String())
@@ -155,10 +160,8 @@ func persistToDatabase(jobRepo database.JobRepositoryInterface, job *BatchJob) e
 	if dbJob.PruneVersion > job.pruneVersion {
 		job.pruneVersion = dbJob.PruneVersion
 	}
-	if acceptedGeneration > job.envelopeGeneration {
-		job.envelopeGeneration = acceptedGeneration
-	}
 	job.mu.Unlock()
+	advanceEnvelopeGeneration(job, acceptedGeneration)
 	job.controller.SetPersistError("")
 	return nil
 }

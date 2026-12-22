@@ -84,9 +84,15 @@ func applyFieldOverride(movie *models.Movie, prov *resultstore.ProvenanceData, f
 			movie.ReleaseYear = 0
 		}
 	case "rating_score":
-		movie.RatingScore = scraperRatingScore(result)
+		movie.RatingScore = 0
+		if result.Rating != nil {
+			movie.RatingScore = result.Rating.Score
+		}
 	case "rating_votes":
-		movie.RatingVotes = scraperRatingVotes(result)
+		movie.RatingVotes = 0
+		if result.Rating != nil {
+			movie.RatingVotes = result.Rating.Votes
+		}
 	case "actresses":
 		movie.Actresses = actressesFromScraperInfo(result.Actresses)
 		setFieldSource("actresses")
@@ -94,7 +100,15 @@ func applyFieldOverride(movie *models.Movie, prov *resultstore.ProvenanceData, f
 		scrape.BuildCreditsFromScrape(movie, prov.ActressSources, prov.ScraperResults)
 		return nil
 	case "genres":
-		movie.Genres = genresFromScraperStrings(result.Genres)
+		if len(result.Genres) == 0 {
+			movie.Genres = nil
+		} else {
+			genres := make([]models.Genre, 0, len(result.Genres))
+			for _, name := range result.Genres {
+				genres = append(genres, models.Genre{Name: name})
+			}
+			movie.Genres = genres
+		}
 	case "screenshot_urls":
 		movie.Screenshots = append([]string(nil), result.ScreenshotURL...)
 	case "poster_url":
@@ -135,20 +149,6 @@ func findScraperResult(results []*models.ScraperResult, source string) *models.S
 	return nil
 }
 
-func scraperRatingScore(r *models.ScraperResult) float64 {
-	if r.Rating != nil {
-		return r.Rating.Score
-	}
-	return 0
-}
-
-func scraperRatingVotes(r *models.ScraperResult) int {
-	if r.Rating != nil {
-		return r.Rating.Votes
-	}
-	return 0
-}
-
 func actressesFromScraperInfo(infos []models.ActressInfo) []models.Actress {
 	if len(infos) == 0 {
 		return nil
@@ -162,17 +162,6 @@ func actressesFromScraperInfo(infos []models.ActressInfo) []models.Actress {
 			JapaneseName: info.JapaneseName,
 			ThumbURL:     info.ThumbURL,
 		})
-	}
-	return out
-}
-
-func genresFromScraperStrings(names []string) []models.Genre {
-	if len(names) == 0 {
-		return nil
-	}
-	out := make([]models.Genre, 0, len(names))
-	for _, name := range names {
-		out = append(out, models.Genre{Name: name})
 	}
 	return out
 }

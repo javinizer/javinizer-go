@@ -45,18 +45,14 @@ const (
 
 var entryExt = regexp.MustCompile(`^([0-9a-f]{64})\.(jpg|png|webp|gif|avif)$`)
 
-func cacheRoot(cacheDir string) string {
-	return filepath.Join(cacheDir, "image-cache")
-}
-
 func tempDir(cacheDir string) string {
-	return filepath.Join(cacheRoot(cacheDir), ".tmp")
+	return filepath.Join(cacheDir, "image-cache", ".tmp")
 }
 
 func pathFor(cacheDir, rawURL string) (shardDir, hashPrefix string) {
 	h := sha256.Sum256([]byte(rawURL))
 	hash := hex.EncodeToString(h[:])
-	return filepath.Join(cacheRoot(cacheDir), hash[:2]), hash
+	return filepath.Join(cacheDir, "image-cache", hash[:2]), hash
 }
 
 const (

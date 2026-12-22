@@ -425,9 +425,11 @@ func propagateQuarantineTransitionsTx(tx *gorm.DB, quarantined, unquarantined []
 	markers := make(map[string]struct{})
 	applyTransition := func(ids []uint, execChunk func([]uint) error) error {
 		return forEachChunk(ids, 300, func(chunk []uint) error {
-			contentIDs, err := creditingMovieContentIDsTx(tx, chunk)
-			if err != nil {
-				return err
+			var contentIDs []string
+			if err := tx.Model(&models.MovieCredit{}).
+				Where("actress_id IN ? AND suppressed = ?", chunk, false).
+				Distinct().Pluck("movie_content_id", &contentIDs).Error; err != nil {
+				return wrapDBErr("list", "crediting movies for quarantine transitions", err)
 			}
 			for _, id := range contentIDs {
 				markers[id] = struct{}{}
@@ -473,16 +475,6 @@ WHERE actress_id IN ? AND suppressed = ?`, chunk, false).Error)
 		}
 		return nil
 	})
-}
-
-func creditingMovieContentIDsTx(tx *gorm.DB, actressIDs []uint) ([]string, error) {
-	var contentIDs []string
-	if err := tx.Model(&models.MovieCredit{}).
-		Where("actress_id IN ? AND suppressed = ?", actressIDs, false).
-		Distinct().Pluck("movie_content_id", &contentIDs).Error; err != nil {
-		return nil, wrapDBErr("list", "crediting movies for quarantine transitions", err)
-	}
-	return contentIDs, nil
 }
 
 // NewActressAliasRepository constructs an ActressAliasRepository backed by the given DB.

@@ -92,15 +92,11 @@ func savedNameOverride(cfg *config.Config, sourceID string) *scraperconfig.Actre
 	return &rule
 }
 
-func nameOverrideError(c *gin.Context, status int, code, message string) {
-	core.WriteCodedError(c, status, code, message)
-}
-
 func validNameOverrideSourceID(c *gin.Context) bool {
 	if nameOverrideSourceID.MatchString(c.Param("sourceID")) {
 		return true
 	}
-	nameOverrideError(c, http.StatusBadRequest, nameOverrideInvalidCode, "Source ID must contain 1 to 64 letters or digits")
+	core.WriteCodedError(c, http.StatusBadRequest, nameOverrideInvalidCode, "Source ID must contain 1 to 64 letters or digits")
 	return false
 }
 
@@ -121,7 +117,7 @@ func (h *javLibraryNameOverrides) get(c *gin.Context) {
 	h.updates.rt.EnsureRuntime().WithConfigUpdateLock(func() {
 		cfg, err := h.diskConfig(c.Param("sourceID"), false)
 		if err != nil {
-			nameOverrideError(c, http.StatusInternalServerError, "NAME_OVERRIDE_CONFIG_UNAVAILABLE", "Could not verify saved name corrections. Check configuration before retrying")
+			core.WriteCodedError(c, http.StatusInternalServerError, "NAME_OVERRIDE_CONFIG_UNAVAILABLE", "Could not verify saved name corrections. Check configuration before retrying")
 			return
 		}
 		c.Header("Cache-Control", "no-store")
@@ -135,20 +131,20 @@ func decodeNameOverrideRequest(c *gin.Context) (*JavLibraryNameOverrideRequest, 
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			nameOverrideError(c, http.StatusRequestEntityTooLarge, nameOverrideInvalidCode, "Name correction request is too large")
+			core.WriteCodedError(c, http.StatusRequestEntityTooLarge, nameOverrideInvalidCode, "Name correction request is too large")
 		} else {
-			nameOverrideError(c, http.StatusBadRequest, nameOverrideInvalidCode, "Could not read name correction request")
+			core.WriteCodedError(c, http.StatusBadRequest, nameOverrideInvalidCode, "Could not read name correction request")
 		}
 		return nil, false
 	}
 	fields, valid := nameOverrideObjectFields(body, "source_name", "first_name", "last_name", "expected_rule")
 	if !valid {
-		nameOverrideError(c, http.StatusBadRequest, nameOverrideInvalidCode, "Provide source_name, first_name, last_name and explicit expected_rule only")
+		core.WriteCodedError(c, http.StatusBadRequest, nameOverrideInvalidCode, "Provide source_name, first_name, last_name and explicit expected_rule only")
 		return nil, false
 	}
 	if !bytes.Equal(bytes.TrimSpace(fields["expected_rule"]), []byte("null")) {
 		if _, valid := nameOverrideObjectFields(fields["expected_rule"], "source_name", "first_name", "last_name"); !valid {
-			nameOverrideError(c, http.StatusBadRequest, nameOverrideInvalidCode, "expected_rule must be null or the complete previously saved rule")
+			core.WriteCodedError(c, http.StatusBadRequest, nameOverrideInvalidCode, "expected_rule must be null or the complete previously saved rule")
 			return nil, false
 		}
 	}
@@ -156,7 +152,7 @@ func decodeNameOverrideRequest(c *gin.Context) (*JavLibraryNameOverrideRequest, 
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil {
-		nameOverrideError(c, http.StatusBadRequest, nameOverrideInvalidCode, "Invalid name correction format")
+		core.WriteCodedError(c, http.StatusBadRequest, nameOverrideInvalidCode, "Invalid name correction format")
 		return nil, false
 	}
 	return &req, true
@@ -232,7 +228,7 @@ func (h *javLibraryNameOverrides) put(c *gin.Context) {
 		SourceName: req.SourceName, FirstName: req.FirstName, LastName: req.LastName,
 	}
 	if !validNameOverrideFields(rule) {
-		nameOverrideError(c, http.StatusBadRequest, nameOverrideInvalidCode, "Provide matching first and last names for a non-native, multi-part source label; fields must use supported text and be at most 512 bytes each")
+		core.WriteCodedError(c, http.StatusBadRequest, nameOverrideInvalidCode, "Provide matching first and last names for a non-native, multi-part source label; fields must use supported text and be at most 512 bytes each")
 		return
 	}
 	rule.FirstName = normalize(rule.FirstName)
@@ -241,12 +237,12 @@ func (h *javLibraryNameOverrides) put(c *gin.Context) {
 	h.updates.rt.EnsureRuntime().WithConfigUpdateLock(func() {
 		cfg, err := h.diskConfig(c.Param("sourceID"), true)
 		if err != nil {
-			nameOverrideError(c, http.StatusInternalServerError, "NAME_OVERRIDE_CONFIG_UNAVAILABLE", "Could not verify saved name corrections. Check configuration before retrying")
+			core.WriteCodedError(c, http.StatusInternalServerError, "NAME_OVERRIDE_CONFIG_UNAVAILABLE", "Could not verify saved name corrections. Check configuration before retrying")
 			return
 		}
 		current := savedNameOverride(cfg, c.Param("sourceID"))
 		if !sameNameOverride(current, req.ExpectedRule) {
-			nameOverrideError(c, http.StatusConflict, "NAME_OVERRIDE_CONFLICT", "This saved correction changed. Reload it before saving again")
+			core.WriteCodedError(c, http.StatusConflict, "NAME_OVERRIDE_CONFLICT", "This saved correction changed. Reload it before saving again")
 			return
 		}
 		if cfg.Scrapers.Overrides == nil {
@@ -276,12 +272,12 @@ func (h *javLibraryNameOverrides) writeSaveError(c *gin.Context, err error) {
 	var rollback *rollbackError
 	switch {
 	case errors.As(err, &invalid):
-		nameOverrideError(c, http.StatusBadRequest, "NAME_OVERRIDE_CONFIG_INVALID", "The current configuration is invalid. Review Settings before saving this correction")
+		core.WriteCodedError(c, http.StatusBadRequest, "NAME_OVERRIDE_CONFIG_INVALID", "The current configuration is invalid. Review Settings before saving this correction")
 	case errors.As(err, &rollback):
-		nameOverrideError(c, http.StatusInternalServerError, "NAME_OVERRIDE_ROLLBACK_FAILED", "Could not reload or restore configuration. Check the saved configuration before retrying")
+		core.WriteCodedError(c, http.StatusInternalServerError, "NAME_OVERRIDE_ROLLBACK_FAILED", "Could not reload or restore configuration. Check the saved configuration before retrying")
 	case errors.As(err, &reloaded):
-		nameOverrideError(c, http.StatusInternalServerError, "NAME_OVERRIDE_RELOAD_FAILED", "Could not reload the correction; the previous configuration was restored")
+		core.WriteCodedError(c, http.StatusInternalServerError, "NAME_OVERRIDE_RELOAD_FAILED", "Could not reload the correction; the previous configuration was restored")
 	default:
-		nameOverrideError(c, http.StatusInternalServerError, "NAME_OVERRIDE_SAVE_FAILED", "Could not save the name correction")
+		core.WriteCodedError(c, http.StatusInternalServerError, "NAME_OVERRIDE_SAVE_FAILED", "Could not save the name correction")
 	}
 }

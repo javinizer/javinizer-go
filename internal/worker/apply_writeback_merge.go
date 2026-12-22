@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 
@@ -190,7 +191,7 @@ func (w fileWriteback) publish(update resultMutation, commit func(resultMutation
 			err = commit(guarded)
 		}
 		if err != nil && w.fallback != nil && !errors.Is(err, errApplyPublicationFence) && !errors.Is(err, errWritebackRekeyed) {
-			upsertWriteBackResultWithProvenance(store, w.path, w.fallback, w.provenance)
+			store.UpsertFileResultWithProvenance(w.path, w.fallback, mergeWriteBackProvenance(w.provenance, nil))
 			return nil
 		}
 		return err
@@ -218,22 +219,13 @@ func mergeWriteBackProvenance(frozen, live *resultstore.ProvenanceData) *results
 	return out
 }
 
-func upsertWriteBackResultWithProvenance(updater resultstore.Store, filePath string, result *resultstore.MovieResult, prov *resultstore.ProvenanceData) {
-	prov = mergeWriteBackProvenance(prov, nil)
-	updater.UpsertFileResultWithProvenance(filePath, result, prov)
-}
-
 func mergeSourceMap(frozen, live map[string]string) map[string]string {
 	if len(frozen) == 0 && len(live) == 0 {
 		return nil
 	}
 	merged := make(map[string]string, len(frozen)+len(live))
-	for k, v := range frozen {
-		merged[k] = v
-	}
-	for k, v := range live {
-		merged[k] = v
-	}
+	maps.Copy(merged, frozen)
+	maps.Copy(merged, live)
 	return merged
 }
 

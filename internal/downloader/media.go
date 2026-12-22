@@ -34,16 +34,19 @@ func readVerificationBound(r io.Reader) ([]byte, error) {
 	return data, nil
 }
 
-func (d *Downloader) downloadCover(ctx context.Context, movie *models.Movie, destDir string, multipart *MultipartInfo, options ...any) (*DownloadResult, error) {
+func (d *Downloader) downloadSingleAsset(ctx context.Context, enabled bool, rawURL string, mediaType MediaType, resolveDest func(*template.Context) string, movie *models.Movie, multipart *MultipartInfo, options []any) (*DownloadResult, error) {
 	overwriteExisting, dedup := resolveDownloadOptions(options)
-	if !d.config.DownloadCover || movie.Poster.CoverURL == "" {
-		return &DownloadResult{Type: MediaTypeCover, Downloaded: false}, nil
+	if !enabled || rawURL == "" {
+		return &DownloadResult{Type: mediaType, Downloaded: false}, nil
 	}
+	destPath := resolveDest(d.buildTemplateContext(movie, multipart))
+	return d.downloadWithRetry(ctx, rawURL, destPath, mediaType, overwriteExisting, dedup, resolveDownloadLedger(options))
+}
 
-	tmplCtx := d.buildTemplateContext(movie, multipart)
-	destPath := d.pathResolver.ResolveFanartPath(movie, nil, true, tmplCtx, destDir)
-
-	return d.downloadWithRetry(ctx, movie.Poster.CoverURL, destPath, MediaTypeCover, overwriteExisting, dedup, resolveDownloadLedger(options))
+func (d *Downloader) downloadCover(ctx context.Context, movie *models.Movie, destDir string, multipart *MultipartInfo, options ...any) (*DownloadResult, error) {
+	return d.downloadSingleAsset(ctx, d.config.DownloadCover, movie.Poster.CoverURL, MediaTypeCover, func(tmplCtx *template.Context) string {
+		return d.pathResolver.ResolveFanartPath(movie, nil, true, tmplCtx, destDir)
+	}, movie, multipart, options)
 }
 
 func shouldFallbackPosterToCover(ctx context.Context, err error, sourceWasCover bool, posterURL, coverURL string) bool {
@@ -403,12 +406,9 @@ func (d *Downloader) downloadExtrafanart(ctx context.Context, movie *models.Movi
 	results := make([]DownloadResult, 0, len(downloads))
 
 	for _, screenshot := range downloads {
-		select {
-		case <-ctx.Done():
-			return results, ctx.Err()
-		default:
+		if err := ctx.Err(); err != nil {
+			return results, err
 		}
-
 		destPath := filepath.Join(extrafanartDir, screenshot.filename)
 		result, err := d.downloadWithRetry(ctx, screenshot.url, destPath, MediaTypeExtrafanart, overwriteExisting, dedup, resolveDownloadLedger(options))
 		if err != nil {
@@ -421,15 +421,9 @@ func (d *Downloader) downloadExtrafanart(ctx context.Context, movie *models.Movi
 }
 
 func (d *Downloader) downloadTrailer(ctx context.Context, movie *models.Movie, destDir string, multipart *MultipartInfo, options ...any) (*DownloadResult, error) {
-	overwriteExisting, dedup := resolveDownloadOptions(options)
-	if !d.config.DownloadTrailer || movie.TrailerURL == "" {
-		return &DownloadResult{Type: MediaTypeTrailer, Downloaded: false}, nil
-	}
-
-	tmplCtx := d.buildTemplateContext(movie, multipart)
-	destPath := d.pathResolver.ResolveTrailerPath(movie, true, tmplCtx, destDir)
-
-	return d.downloadWithRetry(ctx, movie.TrailerURL, destPath, MediaTypeTrailer, overwriteExisting, dedup, resolveDownloadLedger(options))
+	return d.downloadSingleAsset(ctx, d.config.DownloadTrailer, movie.TrailerURL, MediaTypeTrailer, func(tmplCtx *template.Context) string {
+		return d.pathResolver.ResolveTrailerPath(movie, true, tmplCtx, destDir)
+	}, movie, multipart, options)
 }
 
 func (d *Downloader) downloadActressImages(ctx context.Context, movie *models.Movie, destDir string, options ...any) ([]DownloadResult, error) {
@@ -479,10 +473,8 @@ func (d *Downloader) downloadActressImages(ctx context.Context, movie *models.Mo
 	actressDir := filepath.Join(destDir, d.config.ActressFolder)
 	results := make([]DownloadResult, 0, len(credits))
 	for _, image := range credits {
-		select {
-		case <-ctx.Done():
-			return results, ctx.Err()
-		default:
+		if err := ctx.Err(); err != nil {
+			return results, err
 		}
 		if image.actress.ThumbURL == "" {
 			continue
@@ -500,6 +492,19 @@ func (d *Downloader) downloadActressImages(ctx context.Context, movie *models.Mo
 	}
 	return results, nil
 }
+func logDownloadErrors(results []DownloadResult, movieID, format string, withIndex bool) {
+	for i := range results {
+		if results[i].Error == nil {
+			continue
+		}
+		if withIndex {
+			logging.Warnf(format, i, movieID, results[i].Error)
+		} else {
+			logging.Warnf(format, movieID, results[i].Error)
+		}
+	}
+}
+
 func (d *Downloader) downloadAllWithExtrafanart(ctx context.Context, movie *models.Movie, destDir string, multipart *MultipartInfo, extrafanartEnabled bool, options ...any) ([]DownloadResult, error) {
 	overwriteExisting, dedup := resolveDownloadOptions(options)
 	baseOpts := []any{overwriteExisting, dedup, resolveDownloadLedger(options)}
@@ -526,11 +531,7 @@ func (d *Downloader) downloadAllWithExtrafanart(ctx context.Context, movie *mode
 	recordCritical(posterResult, "poster", MediaTypePoster, d.config.DownloadPoster, movie.Poster.PosterURL != "" || movie.Poster.CoverURL != "")
 
 	extrafanart, _ := d.downloadExtrafanart(ctx, movie, destDir, multipart, extrafanartEnabled, baseOpts...)
-	for i := range extrafanart {
-		if extrafanart[i].Error != nil {
-			logging.Warnf("downloadAll: extrafanart[%d] download failed for %s: %v", i, movie.ID, extrafanart[i].Error)
-		}
-	}
+	logDownloadErrors(extrafanart, movie.ID, "downloadAll: extrafanart[%d] download failed for %s: %v", true)
 	results = append(results, extrafanart...)
 
 	if trailerResult, _ := d.downloadTrailer(ctx, movie, destDir, multipart, baseOpts...); trailerResult != nil {
@@ -545,11 +546,7 @@ func (d *Downloader) downloadAllWithExtrafanart(ctx context.Context, movie *mode
 		if err != nil {
 			logging.Warnf("downloadAll: actress image download aborted for %s: %v", movie.ID, err)
 		}
-		for i := range actresses {
-			if actresses[i].Error != nil {
-				logging.Warnf("downloadAll: actress image download failed for %s: %v", movie.ID, actresses[i].Error)
-			}
-		}
+		logDownloadErrors(actresses, movie.ID, "downloadAll: actress image download failed for %s: %v", false)
 		results = append(results, actresses...)
 	}
 

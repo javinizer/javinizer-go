@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -47,11 +48,21 @@ var ErrDumpNoRows = errors.New("dump import yielded no recognized rows")
 
 const importBatchSize = 40
 
-var tableSchema = map[string]struct {
+type dumpTableSchema struct {
 	sqliteName string
 	create     string
 	columns    []string
-}{
+}
+
+func namedEntitySchema(sqliteName string) dumpTableSchema {
+	return dumpTableSchema{
+		sqliteName: sqliteName,
+		create:     fmt.Sprintf("CREATE TABLE %s (id TEXT NOT NULL PRIMARY KEY, name_en TEXT, name_ja TEXT)", sqliteName),
+		columns:    []string{"id", nameENColumn, nameJAColumn},
+	}
+}
+
+var tableSchema = map[string]dumpTableSchema{
 	derivedVideoTable: {
 		sqliteName: videosTable,
 		create: `CREATE TABLE videos (
@@ -91,31 +102,15 @@ var tableSchema = map[string]struct {
 		)`,
 		columns: []string{"id", "name_romaji", "image_url", "name_kanji", "name_kana"},
 	},
-	"derived_maker": {
-		sqliteName: "makers",
-		create:     `CREATE TABLE makers (id TEXT NOT NULL PRIMARY KEY, name_en TEXT, name_ja TEXT)`,
-		columns:    []string{"id", nameENColumn, nameJAColumn},
-	},
-	"derived_label": {
-		sqliteName: "labels",
-		create:     `CREATE TABLE labels (id TEXT NOT NULL PRIMARY KEY, name_en TEXT, name_ja TEXT)`,
-		columns:    []string{"id", nameENColumn, nameJAColumn},
-	},
-	"derived_series": {
-		sqliteName: seriesTable,
-		create:     `CREATE TABLE series (id TEXT NOT NULL PRIMARY KEY, name_en TEXT, name_ja TEXT)`,
-		columns:    []string{"id", nameENColumn, nameJAColumn},
-	},
+	"derived_maker":  namedEntitySchema("makers"),
+	"derived_label":  namedEntitySchema("labels"),
+	"derived_series": namedEntitySchema(seriesTable),
 	"derived_director": {
 		sqliteName: "directors",
 		create:     `CREATE TABLE directors (id TEXT NOT NULL PRIMARY KEY, name_kanji TEXT, name_kana TEXT, name_romaji TEXT)`,
 		columns:    []string{"id", "name_kanji", "name_kana", "name_romaji"},
 	},
-	"derived_category": {
-		sqliteName: "categories",
-		create:     `CREATE TABLE categories (id TEXT NOT NULL PRIMARY KEY, name_en TEXT, name_ja TEXT)`,
-		columns:    []string{"id", nameENColumn, nameJAColumn},
-	},
+	"derived_category": namedEntitySchema("categories"),
 	derivedVideoActressTable: {
 		sqliteName: videoActressesTable,
 		create:     `CREATE TABLE video_actresses (content_id TEXT NOT NULL, actress_id TEXT NOT NULL, ordinality INTEGER, release_date TEXT, PRIMARY KEY (content_id, actress_id))`,
@@ -160,6 +155,14 @@ func Import(ctx context.Context, r io.Reader, path string, opts ImportOptions) (
 	return importWithOpenDB(ctx, r, path, opts, sql.Open)
 }
 
+func removeTempDBFiles(tmpPath string, includeMain bool) {
+	if includeMain {
+		_ = os.Remove(tmpPath)
+	}
+	_ = os.Remove(tmpPath + "-wal")
+	_ = os.Remove(tmpPath + "-shm")
+}
+
 func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts ImportOptions, openDB func(string, string) (*sql.DB, error)) (ImportResult, error) {
 	if path == "" {
 		return ImportResult{}, fmt.Errorf("dump db path is empty")
@@ -168,9 +171,7 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		return ImportResult{}, fmt.Errorf("create dump dir: %w", err)
 	}
 	tmpPath := path + ".tmp"
-	_ = os.Remove(tmpPath)
-	_ = os.Remove(tmpPath + "-wal")
-	_ = os.Remove(tmpPath + "-shm")
+	removeTempDBFiles(tmpPath, true)
 
 	db, err := openDB("sqlite3", tmpPath+"?_journal_mode=WAL&_busy_timeout=5000")
 	if err != nil {
@@ -182,11 +183,7 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		if !closed {
 			_ = db.Close()
 		}
-		if !committed {
-			_ = os.Remove(tmpPath)
-		}
-		_ = os.Remove(tmpPath + "-wal")
-		_ = os.Remove(tmpPath + "-shm")
+		removeTempDBFiles(tmpPath, !committed)
 	}()
 
 	schema := "CREATE TABLE dump_meta (key TEXT PRIMARY KEY, value TEXT);"
@@ -247,7 +244,7 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		for table := range batches {
 			tables = append(tables, table)
 		}
-		sort.Strings(tables)
+		slices.Sort(tables)
 		for _, table := range tables {
 			if err := flush(table); err != nil {
 				return err
@@ -260,28 +257,23 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		idx  int
 		name string
 	}
-	typedCols := map[string][]colCheck{}
-	casingCols := map[string][]colCheck{}
-	for table, cols := range map[string][]string{
-		derivedVideoTable:        {"runtime_mins"},
-		derivedVideoActressTable: {"ordinality"},
-	} {
-		schema := tableSchema[table]
-		for _, col := range cols {
-			for i, c := range schema.columns {
-				if c == col {
-					typedCols[table] = append(typedCols[table], colCheck{i, col})
-				}
+	resolveCols := func(table string, names ...string) []colCheck {
+		cols := tableSchema[table].columns
+		var checks []colCheck
+		for _, name := range names {
+			if idx := slices.Index(cols, name); idx >= 0 {
+				checks = append(checks, colCheck{idx, name})
 			}
 		}
+		return checks
 	}
+	typedCols := map[string][]colCheck{
+		derivedVideoTable:        resolveCols(derivedVideoTable, "runtime_mins"),
+		derivedVideoActressTable: resolveCols(derivedVideoActressTable, "ordinality"),
+	}
+	casingCols := map[string][]colCheck{}
 	for _, table := range []string{derivedVideoTable, trailerTable, derivedVideoActressTable, derivedVideoCategoryTable, derivedVideoDirectorTable} {
-		schema := tableSchema[table]
-		for i, c := range schema.columns {
-			if c == contentIDColumn {
-				casingCols[table] = []colCheck{{i, c}}
-			}
-		}
+		casingCols[table] = resolveCols(table, contentIDColumn)
 	}
 
 	emit := func(row DumpRow) error {
@@ -296,21 +288,16 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 			return fmt.Errorf("%w: %s COPY row has %d values for %d columns", ErrDumpInvalid, row.Table, len(row.Values), len(row.Columns))
 		}
 		mapped := mapDumpRow(row, schema.columns)
+		tableName := sqliteTableName(row.Table)
 		for _, tc := range typedCols[row.Table] {
-			if tc.idx < len(mapped) {
-				v := mapped[tc.idx]
-				if v != nullSentinel && !integerText(v) {
-					return fmt.Errorf("%w: %s.%s = %q", ErrDumpTypedValue, sqliteTableName(row.Table), tc.name, v)
-				}
+			if v := mapped[tc.idx]; v != nullSentinel && !integerText(v) {
+				return fmt.Errorf("%w: %s.%s = %q", ErrDumpTypedValue, tableName, tc.name, v)
 			}
 		}
 		for _, cc := range casingCols[row.Table] {
-			if cc.idx < len(mapped) {
-				v := mapped[cc.idx]
-				trimmed := strings.TrimSpace(v)
-				if v == nullSentinel || trimmed == "" || trimmed != v || strings.ContainsAny(v, " \t\n\v\f\r") || strings.ContainsFunc(v, unicode.IsControl) {
-					return fmt.Errorf("%w: %s.%s = %q", ErrDumpNonCanonicalID, sqliteTableName(row.Table), cc.name, v)
-				}
+			v := mapped[cc.idx]
+			if trimmed := strings.TrimSpace(v); v == nullSentinel || trimmed == "" || trimmed != v || strings.ContainsAny(v, " \t\n\v\f\r") || strings.ContainsFunc(v, unicode.IsControl) {
+				return fmt.Errorf("%w: %s.%s = %q", ErrDumpNonCanonicalID, tableName, cc.name, v)
 			}
 		}
 		batches[row.Table] = append(batches[row.Table], DumpRow{Table: row.Table, Values: mapped})
@@ -385,32 +372,28 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 
 func mapDumpRow(row DumpRow, storedCols []string) []string {
 	colMap := make(map[string]string, len(row.Columns))
-	present := make(map[string]bool, len(row.Columns))
 	for i, col := range row.Columns {
 		if i < len(row.Values) {
 			colMap[col] = row.Values[i]
-			present[col] = true
 		}
 	}
 
 	mapped := make([]string, len(storedCols))
 	for i, col := range storedCols {
-		if present[col] {
-			mapped[i] = colMap[col]
+		if v, ok := colMap[col]; ok {
+			mapped[i] = v
 		} else {
 			mapped[i] = nullSentinel
 		}
 	}
 
 	if row.Table == derivedVideoTable {
-		for i, col := range storedCols {
-			if col == dvdIDNormColumn {
-				did := colMap["dvd_id"]
-				if did == nullSentinel || did == "" {
-					mapped[i] = ""
-				} else {
-					mapped[i] = normalizeDVDID(did)
-				}
+		if i := slices.Index(storedCols, dvdIDNormColumn); i >= 0 {
+			did := colMap["dvd_id"]
+			if did == nullSentinel || did == "" {
+				mapped[i] = ""
+			} else {
+				mapped[i] = normalizeDVDID(did)
 			}
 		}
 	}

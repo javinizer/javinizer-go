@@ -56,6 +56,11 @@ func Download(ctx context.Context, client *http.Client, currentSourceURL, curren
 	return DownloadWithOptions(ctx, client, currentSourceURL, progress, importFn, DownloadOptions{CurrentSourceDate: currentSourceDate})
 }
 
+func setDumpHeaders(req *http.Request) {
+	req.Header.Set("User-Agent", downloadUserAgent)
+	req.Header.Set("Accept", "*/*")
+}
+
 // DownloadWithOptions is Download with optional EOF-probe lifecycle callbacks.
 func DownloadWithOptions(ctx context.Context, client *http.Client, currentSourceURL string,
 	progress func(compressedBytes, totalBytes int64), importFn func(io.Reader, DownloadResult) error, opts DownloadOptions) (DownloadResult, error) {
@@ -63,8 +68,7 @@ func DownloadWithOptions(ctx context.Context, client *http.Client, currentSource
 	if err != nil {
 		return DownloadResult{}, fmt.Errorf("build request: %w", err)
 	}
-	req.Header.Set("User-Agent", downloadUserAgent)
-	req.Header.Set("Accept", "*/*")
+	setDumpHeaders(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return DownloadResult{}, fmt.Errorf("fetch dump: %w", err)
@@ -80,13 +84,10 @@ func DownloadWithOptions(ctx context.Context, client *http.Client, currentSource
 		SourceDate: extractSourceDate(finalURL),
 	}
 
-	if currentSourceURL != "" && finalURL == currentSourceURL {
-		_ = resp.Body.Close()
-		res.Unchanged = true
-		return res, nil
-	}
-	if opts.CurrentSourceDate != "" && strings.TrimSpace(currentSourceURL) != "" &&
-		!strings.Contains(currentSourceURL, "://") && opts.CurrentSourceDate == res.SourceDate {
+	sameURL := currentSourceURL != "" && finalURL == currentSourceURL
+	sameDate := opts.CurrentSourceDate != "" && strings.TrimSpace(currentSourceURL) != "" &&
+		!strings.Contains(currentSourceURL, "://") && opts.CurrentSourceDate == res.SourceDate
+	if sameURL || sameDate {
 		_ = resp.Body.Close()
 		res.Unchanged = true
 		return res, nil
@@ -211,8 +212,7 @@ func (r *resumeReader) newRangeRequest(ctx context.Context, validator string) (*
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", downloadUserAgent)
-	req.Header.Set("Accept", "*/*")
+	setDumpHeaders(req)
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-", r.offset))
 	req.Header.Set("If-Range", validator)
 	return req, nil
@@ -326,15 +326,12 @@ func (b *eofProbeBody) Close() error {
 }
 
 func parseRangeNotSatisfiableTotal(s string) (int64, bool) {
-	const prefix = "bytes */"
-	if !strings.HasPrefix(s, prefix) {
+	raw, ok := strings.CutPrefix(s, "bytes */")
+	if !ok {
 		return 0, false
 	}
-	n, err := strconv.ParseInt(strings.TrimPrefix(s, prefix), 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return n, true
+	n, err := strconv.ParseInt(raw, 10, 64)
+	return n, err == nil
 }
 
 func (r *resumeReader) Close() error {
@@ -375,25 +372,24 @@ func sleepContext(ctx context.Context, d time.Duration) bool {
 
 func parseContentRange(s string) (start, total int64, err error) {
 	total = -1
-	const prefix = "bytes "
-	if !strings.HasPrefix(s, prefix) {
+	body, ok := strings.CutPrefix(s, "bytes ")
+	if !ok {
 		return 0, 0, fmt.Errorf("malformed Content-Range %q", s)
 	}
-	body := strings.TrimPrefix(s, prefix)
-	slash := strings.LastIndexByte(body, '/')
-	if slash < 0 {
+	rangePart, totalPart, ok := strings.Cut(body, "/")
+	if !ok || strings.ContainsRune(totalPart, '/') {
 		return 0, 0, fmt.Errorf("malformed Content-Range %q", s)
 	}
-	if totalPart := body[slash+1:]; totalPart != "*" {
+	if totalPart != "*" {
 		if total, err = strconv.ParseInt(totalPart, 10, 64); err != nil {
 			return 0, 0, fmt.Errorf("malformed Content-Range %q: %v", s, err)
 		}
 	}
-	dash := strings.IndexByte(body[:slash], '-')
-	if dash < 0 {
+	startPart, _, ok := strings.Cut(rangePart, "-")
+	if !ok {
 		return 0, 0, fmt.Errorf("malformed Content-Range %q", s)
 	}
-	if start, err = strconv.ParseInt(body[:dash], 10, 64); err != nil {
+	if start, err = strconv.ParseInt(startPart, 10, 64); err != nil {
 		return 0, 0, fmt.Errorf("malformed Content-Range %q: %v", s, err)
 	}
 	return start, total, nil

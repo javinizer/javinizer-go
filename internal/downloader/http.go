@@ -123,7 +123,7 @@ func (d *Downloader) downloadAttempts(ctx context.Context, url, destPath string,
 	case MediaTypeCover, MediaTypePoster, MediaTypeExtrafanart, MediaTypeActress:
 		req.Header.Set("Accept", imageAcceptHeader)
 	}
-	if referer := resolveDownloadReferer(url); referer != "" {
+	if referer := httpclient.ResolveMediaReferer(url, ""); referer != "" {
 		req.Header.Set("Referer", referer)
 	}
 
@@ -603,12 +603,4 @@ func validateURLScheme(urlStr string) error {
 	}
 
 	return nil
-}
-
-func resolveMediaReferer(downloadURL, configuredReferer string) string {
-	return httpclient.ResolveMediaReferer(downloadURL, configuredReferer)
-}
-
-func resolveDownloadReferer(downloadURL string) string {
-	return resolveMediaReferer(downloadURL, "")
 }

@@ -27,21 +27,10 @@ type Config struct {
 }
 
 // Translator is the interface for applying metadata translation to a scraped Movie.
-// Replaces the former TranslationConfigView closure — callers provide an implementation
-// rather than constructing a closure. The production adapter wraps the translation service;
-// test adapters return canned results.
 type Translator interface {
-	// Translate applies metadata translation to the given movie in-place.
-	// Returns a warning string if translation partially failed, or empty string on success,
-	// plus the machine-readable warning code (empty on success or user-initiated cancellation).
-	// The translated bool indicates whether any translation was attempted.
-	// The *translation.TranslationOutput carries genre/actress translation data for
-	// persistence; nil when translation was not performed or produced no output.
 	Translate(ctx context.Context, movie *models.Movie) (warning string, code string, translated bool, output *translation.TranslationOutput)
 }
 
-// noOpTranslator is returned when translation is disabled. It satisfies the Translator
-// interface without doing any work, so the Scraper never needs a nil check.
 type noOpTranslator struct{}
 
 func (noOpTranslator) Translate(_ context.Context, _ *models.Movie) (string, string, bool, *translation.TranslationOutput) {
@@ -49,8 +38,6 @@ func (noOpTranslator) Translate(_ context.Context, _ *models.Movie) (string, str
 }
 
 // NewTranslatorFromApp constructs a Translator from *config.TranslationConfig.
-// This is the bridge — the only place the scrape package imports config for translation.
-// Returns a noOpTranslator when translation is disabled.
 //
 // Config-bridge reads: cfg.Metadata.Translation.Enabled, cfg.Metadata.Translation.Provider,
 // cfg.Metadata.Translation.SourceLanguage, cfg.Metadata.Translation.TargetLanguage,
@@ -85,8 +72,6 @@ func NewTranslatorFromApp(cfg *config.TranslationConfig) Translator {
 	}
 }
 
-// translationAdapter wraps a translationService to satisfy the Translator interface.
-// This is the production adapter — the only one that performs real translation.
 type translationAdapter struct {
 	svc      *translationService
 	enabled  bool

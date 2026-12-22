@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/system"
 	"github.com/javinizer/javinizer-go/internal/updater"
@@ -24,12 +25,12 @@ type upgradeResponse struct {
 
 func requireDesktopUpdater(c *gin.Context, deps commandutil.CoreDepsReader) (updater.BundleUpdater, bool) {
 	if deps.InstallEnvironment() != system.EnvironmentDesktop {
-		c.JSON(http.StatusNotFound, gin.H{errorResponseKey: "desktop self-upgrade is not available in this environment"})
+		core.WriteError(c, http.StatusNotFound, "desktop self-upgrade is not available in this environment")
 		return nil, false
 	}
 	u := deps.BundleUpdater()
 	if u == nil {
-		c.JSON(http.StatusNotFound, gin.H{errorResponseKey: "desktop self-upgrade is not available"})
+		core.WriteError(c, http.StatusNotFound, "desktop self-upgrade is not available")
 		return nil, false
 	}
 	return u, true
@@ -53,12 +54,12 @@ func upgrade(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 			return
 		}
 		if status := u.Status(); status.State != updater.StateIdle && status.State != updater.StateFailed {
-			c.JSON(http.StatusConflict, gin.H{errorResponseKey: "a bundle upgrade is already in progress", "state": status.State})
+			c.JSON(http.StatusConflict, gin.H{"error": "a bundle upgrade is already in progress", "state": status.State})
 			return
 		}
 		var req upgradeRequest
 		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-			c.JSON(http.StatusBadRequest, gin.H{errorResponseKey: "invalid request body: " + err.Error()})
+			core.WriteError(c, http.StatusBadRequest, "invalid request body: "+err.Error())
 			return
 		}
 		result, err := u.Upgrade(context.Background(), updater.UpgradeOptions{Force: req.Force})
@@ -69,7 +70,7 @@ func upgrade(deps commandutil.CoreDepsReader) gin.HandlerFunc {
 				status = http.StatusConflict
 				msg = "a bundle upgrade is already in progress"
 			}
-			c.JSON(status, gin.H{errorResponseKey: msg})
+			core.WriteError(c, status, msg)
 			return
 		}
 		if result != nil && result.UpToDate {

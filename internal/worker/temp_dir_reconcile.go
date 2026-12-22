@@ -90,12 +90,9 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 			continue
 		}
 		if commitAnchored(name) {
-			if data, rdErr := afero.ReadFile(c.fs, filepath.Join(dir, name)); rdErr == nil {
-				var cm commitMeta
-				if json.Unmarshal(data, &cm) == nil && cm.PosterID != "" {
-					if nonce := extractTailNonce(name); nonce != "" {
-						commitTokens = append(commitTokens, commitToken{name: name, base: strings.TrimSpace(cm.PosterID), nonce: nonce, meta: cm})
-					}
+			if cm, ok := readWitnessJSON[commitMeta](c.fs, dir, name); ok && cm.PosterID != "" {
+				if nonce := extractTailNonce(name); nonce != "" {
+					commitTokens = append(commitTokens, commitToken{name: name, base: strings.TrimSpace(cm.PosterID), nonce: nonce, meta: cm})
 				}
 			}
 			continue
@@ -110,12 +107,11 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 				continue
 			}
 		default:
-			if !isParkedBackupName(name) {
+			var ok bool
+			canon, rsbakNonce, ok = splitBackupName(name)
+			if !ok || !isParkedBackupPre(canon) {
 				continue
 			}
-			idx := strings.LastIndex(name, ".rsbak.")
-			canon = name[:idx]
-			rsbakNonce = name[idx+len(".rsbak."):]
 		}
 		if _, fenced := witnessed[strings.ToLower(strings.TrimSpace(stripPosterSuffix(canon)))]; fenced {
 			continue
@@ -152,13 +148,12 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 			return healed
 		}
 		for _, e2 := range entries2 {
-			n2 := e2.Name()
-			idx := strings.LastIndex(n2, ".rsbak.")
-			if idx < 0 || !poster.IsBackupNonce(n2[idx+len(".rsbak."):]) {
+			canon2, nonce2, ok := splitBackupName(e2.Name())
+			if !ok {
 				continue
 			}
-			remaining[n2[idx+len(".rsbak."):]] = true
-			pendingBases[strings.ToLower(strings.TrimSpace(stripPosterSuffix(n2[:idx])))] = true
+			remaining[nonce2] = true
+			pendingBases[strings.ToLower(strings.TrimSpace(stripPosterSuffix(canon2)))] = true
 		}
 		sweep := func(name, label string) {
 			if rmErr := c.fs.Remove(filepath.Join(dir, name)); rmErr != nil {
@@ -236,7 +231,13 @@ func (c *TempDirCleaner) arbitrateParkedRescrapeBackups(ctx context.Context, job
 				logging.Warnf("parked backup sweep %s: provenance id %q mismatches owner %q — kept both", parked, meta.PosterID, base)
 				continue
 			}
-			tok := tokenForNonce(tokens, p.nonce)
+			var tok *commitToken
+			for i := range tokens {
+				if tokens[i].nonce == p.nonce {
+					tok = &tokens[i]
+					break
+				}
+			}
 			if tok == nil {
 				if fToks := foreignTokensForBase(tokens, base, p.nonce); len(fToks) > 0 {
 					trusted := make([]commitToken, 0, len(fToks))
@@ -259,7 +260,10 @@ func (c *TempDirCleaner) arbitrateParkedRescrapeBackups(ctx context.Context, job
 					if bErr == nil && cErr == nil {
 						canonSHA, bakSHA := poster.SHA256Hex(canonData), poster.SHA256Hex(bakData)
 						for _, t := range trusted {
-							wantSHA := tokenLegSHA(t.meta, p.canon)
+							wantSHA := t.meta.CropSHA
+							if strings.HasSuffix(p.canon, fullImageSuffix) {
+								wantSHA = t.meta.FullSHA
+							}
 							if wantSHA == "" {
 								continue
 							}
@@ -305,13 +309,21 @@ func (c *TempDirCleaner) arbitrateParkedRescrapeBackups(ctx context.Context, job
 	return healed
 }
 
-func isParkedBackupName(name string) bool {
-	i := strings.LastIndex(name, ".rsbak.")
-	if i < 0 || !poster.IsBackupNonce(name[i+len(".rsbak."):]) {
-		return false
+func splitBackupName(name string) (canon, nonce string, ok bool) {
+	idx := strings.LastIndex(name, ".rsbak.")
+	if idx < 0 || !poster.IsBackupNonce(name[idx+len(".rsbak."):]) {
+		return "", "", false
 	}
-	pre := name[:i]
+	return name[:idx], name[idx+len(".rsbak."):], true
+}
+
+func isParkedBackupPre(pre string) bool {
 	return strings.HasSuffix(pre, fullImageSuffix) || strings.HasSuffix(pre, jpgExtension)
+}
+
+func isParkedBackupName(name string) bool {
+	pre, _, ok := splitBackupName(name)
+	return ok && isParkedBackupPre(pre)
 }
 
 func parseDLBakCanonical(name string) (string, bool) {
@@ -329,19 +341,11 @@ func parseDLBakCanonical(name string) (string, bool) {
 }
 
 func isStagedDLBakTag(tag string) bool {
-	dash := strings.IndexByte(tag, '-')
-	if dash <= 0 || dash >= len(tag)-1 {
+	before, after, ok := strings.Cut(tag, "-")
+	if !ok || before == "" || after == "" {
 		return false
 	}
-	for i := 0; i < len(tag); i++ {
-		if i == dash {
-			continue
-		}
-		if tag[i] < '0' || tag[i] > '9' {
-			return false
-		}
-	}
-	return true
+	return strings.Trim(before, "0123456789") == "" && strings.Trim(after, "0123456789") == ""
 }
 
 type commitToken struct {
@@ -357,15 +361,6 @@ func commitAnchored(name string) bool {
 	return strings.HasPrefix(name, commitWitnessPrefix) && poster.HexLowerHexTail(name)
 }
 
-func tokenForNonce(tokens []commitToken, nonce string) *commitToken {
-	for i := range tokens {
-		if tokens[i].nonce == nonce {
-			return &tokens[i]
-		}
-	}
-	return nil
-}
-
 func foreignTokensForBase(tokens []commitToken, base, nonce string) []commitToken {
 	out := []commitToken{}
 	for i := range tokens {
@@ -376,22 +371,8 @@ func foreignTokensForBase(tokens []commitToken, base, nonce string) []commitToke
 	return out
 }
 
-func tokenLegSHA(m commitMeta, canon string) string {
-	if strings.HasSuffix(canon, fullImageSuffix) {
-		return m.FullSHA
-	}
-	return m.CropSHA
-}
-
 func (c *TempDirCleaner) posterDurableRevision(ctx context.Context, jobID, posterID string) (uint64, bool) {
-	if c.jobRepo == nil {
-		return 0, false
-	}
-	job, jerr := c.jobRepo.FindByID(ctx, jobID)
-	if jerr != nil {
-		return 0, false
-	}
-	res, ok := arbitrateResults(job)
+	res, ok := c.loadJobResults(ctx, jobID, nil)
 	if !ok {
 		return 0, false
 	}
@@ -484,8 +465,7 @@ func (c *TempDirCleaner) reconcilePromoteWitness(ctx context.Context, dir, jobID
 	}
 	for _, sfx := range []string{fullImageSuffix, jpgExtension} {
 		bak := filepath.Join(dir, w.PosterID+sfx+".bak")
-		if rmErr := c.fs.Remove(bak); rmErr != nil && !os.IsNotExist(rmErr) {
-			logging.Warnf("promote reconcile: bak sweep %s: %v", bak, rmErr)
+		if !removeIgnoreMissing(c.fs, bak, "promote reconcile: bak sweep") {
 			return reversed
 		}
 	}
@@ -522,14 +502,11 @@ func (c *TempDirCleaner) reconcileCropWitness(ctx context.Context, dir, jobID, w
 			return 0
 		}
 	} else {
-		if rmErr := c.fs.Remove(staged); rmErr != nil && !os.IsNotExist(rmErr) {
-			logging.Warnf("crop reconcile: drop staged %s: %v", staged, rmErr)
+		if !removeIgnoreMissing(c.fs, staged, "crop reconcile: drop staged") {
 			return 0
 		}
 	}
-	if rmErr := c.fs.Remove(filepath.Join(dir, w.StageID+fullImageSuffix)); rmErr != nil && !os.IsNotExist(rmErr) {
-		logging.Warnf("crop reconcile: drop staged full %s: %v", w.StageID+fullImageSuffix, rmErr)
-	}
+	removeIgnoreMissing(c.fs, filepath.Join(dir, w.StageID+fullImageSuffix), "crop reconcile: drop staged full")
 	sweepWitnessFile(c.fs, wpath, "crop")
 	return promoted
 }

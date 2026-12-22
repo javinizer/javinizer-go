@@ -231,9 +231,7 @@ func postProcessScraped(ctx context.Context, scraped *models.Movie, results []*m
 		scraped.Credits = []models.MovieCredit{}
 		scraped.SkipCreditReconcile = true
 	}
-	if scraped.Credits != nil {
-		AttachCreditPolicy(scraped, cfg)
-	}
+	AttachCreditPolicy(scraped, cfg)
 
 	if actressRepo != nil {
 		if enriched := enrichActressesFromDB(ctx, scraped, actressRepo, cfg); enriched > 0 {

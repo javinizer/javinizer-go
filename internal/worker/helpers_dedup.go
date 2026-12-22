@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -22,7 +21,7 @@ func envPosterDir(env *posterEditEnv) (afero.Fs, string, bool) {
 	if env == nil || env.fs == nil || env.tempDir == "" || env.jobID == "" {
 		return nil, "", false
 	}
-	return env.fs, filepath.Join(env.tempDir, "posters", env.jobID), true
+	return env.fs, poster.TempPosterDir(env.tempDir, env.jobID), true
 }
 
 func sweepRekeyWitness(fs afero.Fs, witnessPath string) {
@@ -106,12 +105,38 @@ func restoreParkedFile(fs afero.Fs, parked, canonPath string) bool {
 	return true
 }
 
-func sweepWitnessFile(fs afero.Fs, wpath, kind string) bool {
-	if err := fs.Remove(wpath); err != nil && !os.IsNotExist(err) {
-		logging.Warnf("%s witness sweep %s: %v", kind, wpath, err)
+func removeIgnoreMissing(fs afero.Fs, path, label string) bool {
+	if err := fs.Remove(path); err != nil && !os.IsNotExist(err) {
+		logging.Warnf("%s %s: %v", label, path, err)
 		return false
 	}
 	return true
+}
+
+func sweepWitnessFile(fs afero.Fs, wpath, kind string) bool {
+	return removeIgnoreMissing(fs, wpath, kind+" witness sweep")
+}
+
+func (c *TempDirCleaner) loadJobResults(ctx context.Context, jobID string, onFindErr func(error)) (map[string]*resultstore.MovieResult, bool) {
+	if c.jobRepo == nil {
+		return nil, false
+	}
+	job, jerr := c.jobRepo.FindByID(ctx, jobID)
+	if jerr != nil {
+		if onFindErr != nil {
+			onFindErr(jerr)
+		}
+		return nil, false
+	}
+	var results map[string]*resultstore.MovieResult
+	if job != nil {
+		res, ok := arbitrateResults(job)
+		if !ok {
+			return nil, false
+		}
+		results = res
+	}
+	return results, true
 }
 
 func loadWitnessForReconcile[W any](
@@ -132,23 +157,13 @@ func loadWitnessForReconcile[W any](
 		logging.Warnf("%s witness %s carries unsafe id fields — left in place", kind, wpath)
 		return nil, nil, false
 	}
-	if c.jobRepo == nil {
-		return nil, nil, false
-	}
-	job, jerr := c.jobRepo.FindByID(ctx, jobID)
-	if jerr != nil {
+	results, ok := c.loadJobResults(ctx, jobID, func(jerr error) {
 		if missingJobWarn || !errors.Is(jerr, database.ErrNotFound) {
 			logging.Warnf("%s reconcile: job %s lookup failed: %v", kind, jobID, jerr)
 		}
+	})
+	if !ok {
 		return nil, nil, false
-	}
-	var results map[string]*resultstore.MovieResult
-	if job != nil {
-		res, ok := arbitrateResults(job)
-		if !ok {
-			return nil, nil, false
-		}
-		results = res
 	}
 	return &w, results, true
 }
@@ -161,7 +176,7 @@ func actressRenamePlans(actresses []models.Actress, preserveCurrent bool) []Actr
 		}
 		renames = append(renames, ActressRenamePlan{
 			ID: a.ID, FirstName: a.FirstName, LastName: a.LastName,
-			JapaneseName: a.JapaneseName, ThumbURL: a.ThumbURL, ThumbEdited: actressThumbEdited(a),
+			JapaneseName: a.JapaneseName, ThumbURL: a.ThumbURL, ThumbEdited: a.ThumbEdited,
 		})
 	}
 	return renames

@@ -18,15 +18,31 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-func writeJobNotFound(c *gin.Context, jobID string) {
-	c.JSON(http.StatusNotFound, contracts.ErrorResponse{
-		Error: jobNotFoundMessage, Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID},
-	})
+const (
+	errorResponseKey          = "error"
+	jobNotFoundMessage        = "Job not found"
+	factoryUnavailableMessage = "batch job factory unavailable — workflow factory not ready; retry the request"
+	jobIDKey                  = "job_id"
+	movieIDKey                = "movie_id"
+	jobNotFoundCode           = "JOB_NOT_FOUND"
+)
+
+func cleanupJobTempPosters(fs afero.Fs, jobID string, tempDir string) {
+	if err := poster.ValidateJobID(jobID); err != nil {
+		logging.Warnf("[Job] Refusing to clean temp poster dir with invalid job ID: %v", err)
+		return
+	}
+	if err := poster.CleanJobTempDir(fs, tempDir, jobID); err != nil {
+		logging.Warnf("[Job %s] Failed to clean temp poster dir: %v", jobID, err)
+	} else {
+		logging.Debugf("[Job %s] Cleaned up temporary poster directory: %s", jobID, poster.TempPosterDir(tempDir, jobID))
+	}
 }
 
 // @Summary Batch scrape movies
@@ -121,7 +137,7 @@ func getBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 func getBatchJobFull(rt *core.APIRuntime, deps *core.APIDeps, c *gin.Context, jobID string) {
 	job, ok := deps.GetJobStore().GetJob(jobID)
 	if !ok {
-		writeJobNotFound(c, jobID)
+		core.WriteJobNotFound(c, jobID)
 		return
 	}
 	logging.Debugf("[GET /batch/%s] Returning full job with %d results, completed=%d, failed=%d",
@@ -139,7 +155,7 @@ func getBatchJobFull(rt *core.APIRuntime, deps *core.APIDeps, c *gin.Context, jo
 func getBatchJobSlim(deps *core.APIDeps, c *gin.Context, jobID string) {
 	status, ok := deps.GetJobStore().GetJob(jobID)
 	if !ok {
-		writeJobNotFound(c, jobID)
+		core.WriteJobNotFound(c, jobID)
 		return
 	}
 	logging.Debugf("[GET /batch/%s] Returning slim job with %d results, completed=%d, failed=%d",
@@ -265,7 +281,7 @@ func cancelBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 			cleanupJobTempPosters(deps.GetFs(), job.GetID(), tempDir)
 		}()
 
-		c.JSON(http.StatusOK, gin.H{messageResponseKey: "Job cancelled successfully"})
+		core.WriteOKMessage(c, "Job cancelled successfully")
 	}
 }
 
@@ -296,7 +312,7 @@ func deleteBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{messageResponseKey: "Job deleted successfully"})
+		core.WriteOKMessage(c, "Job deleted successfully")
 	}
 }
 

@@ -12,65 +12,55 @@ import (
 // narrow struct. A change to config structure changes one ConfigFromAppConfig() function,
 // not 428 scattered access sites.
 type APIConfig struct {
-	// Security — path validation, scan limits, CORS, auth
-	AllowedDirectories []string // cfg.API.Security.AllowedDirectories
-	DeniedDirectories  []string // cfg.API.Security.DeniedDirectories
-	MaxFilesPerScan    int      // cfg.API.Security.MaxFilesPerScan
-	ScanTimeoutSeconds int      // cfg.API.Security.ScanTimeoutSeconds
-	AllowedOrigins     []string // cfg.API.Security.AllowedOrigins
-	AllowUNC           bool     // cfg.API.Security.AllowUNC
-	AllowedUNCServers  []string // cfg.API.Security.AllowedUNCServers
-	RateLimitRPM       int      // cfg.API.Security.RateLimit.RequestsPerMinute
-	TrustedProxies     []string // cfg.API.Security.TrustedProxies
-	ForceSecureCookies bool     // cfg.API.Security.ForceSecureCookies
+	AllowedDirectories []string
+	DeniedDirectories  []string
+	MaxFilesPerScan    int
+	ScanTimeoutSeconds int
+	AllowedOrigins     []string
+	AllowUNC           bool
+	AllowedUNCServers  []string
+	RateLimitRPM       int
+	TrustedProxies     []string
+	ForceSecureCookies bool
 
-	// Server
-	Host string // cfg.Server.Host
-	Port int    // cfg.Server.Port
+	Host string
+	Port int
 
-	// Scrapers
-	ScraperPriority     []string                  // cfg.Scrapers.Priority
-	ScraperUserAgent    string                    // cfg.Scrapers.UserAgent
-	ScraperReferer      string                    // cfg.Scrapers.Referer
-	ProxyConfig         models.ProxyConfig        // cfg.Scrapers.Proxy — whole struct for proxy test/validation
-	TrustedMediaCIDRs   []string                  // cfg.Scrapers.TrustedMediaCIDRs — opt-in CIDR allowlist for claimed scraper media hosts
-	FlareSolverrConfig  models.FlareSolverrConfig // cfg.Scrapers.FlareSolverr — whole struct for proxy test/validation
-	DownloadProxyConfig models.ProxyConfig        // cfg.Output.Download.DownloadProxy — download-proxy profiles surfaced as download_proxy.profile choices
-	DownloadPoster      bool                      // cfg.Output.Download.DownloadPoster — governs whether apply downloads posters
+	ScraperPriority     []string
+	ScraperUserAgent    string
+	ScraperReferer      string
+	ProxyConfig         models.ProxyConfig
+	TrustedMediaCIDRs   []string
+	FlareSolverrConfig  models.FlareSolverrConfig
+	DownloadProxyConfig models.ProxyConfig
+	DownloadPoster      bool
 
-	// Metadata
-	NFOEnabled          bool                     // cfg.Metadata.NFO.Feature.Enabled
-	NFOFilenameTemplate string                   // cfg.Metadata.NFO.Format.FilenameTemplate
-	NFOPerFile          bool                     // cfg.Metadata.NFO.Feature.PerFile
-	NFODisplayTitle     string                   // cfg.Metadata.NFO.Format.DisplayTitle
-	MaxPosterHeight     int                      // cfg.Output.MediaFormat.MaxPosterHeight (0 = no cap)
-	TranslationConfig   config.TranslationConfig // cfg.Metadata.Translation — whole struct for validation in config update handler
+	NFOEnabled          bool
+	NFOFilenameTemplate string
+	NFOPerFile          bool
+	NFODisplayTitle     string
+	MaxPosterHeight     int
+	TranslationConfig   config.TranslationConfig
 
-	// Output
-	OperationMode string // cfg.Output.GetOperationMode() — resolved method call, stored as string
-	AllowRevert   bool   // cfg.Output.Operation.AllowRevert
+	OperationMode string
+	AllowRevert   bool
 
-	// Performance
-	MaxWorkers    int           // cfg.Performance.MaxWorkers
-	WorkerTimeout time.Duration // cfg.Performance.WorkerTimeout converted to time.Duration
+	MaxWorkers    int
+	WorkerTimeout time.Duration
 
-	// Matching
-	RegexEnabled bool   // cfg.Matching.RegexEnabled
-	RegexPattern string // cfg.Matching.RegexPattern
+	RegexEnabled bool
+	RegexPattern string
 
-	// System
-	TempDir             string // cfg.System.TempDir
-	VersionCheckEnabled bool   // cfg.System.VersionCheckEnabled
-	ImageCacheEnabled   bool   // cfg.System.ImageCacheEnabled
-	ImageCacheTTLHours  int    // cfg.System.ImageCacheTTLHours
-	ImageCacheMaxSizeMB int    // cfg.System.ImageCacheMaxSizeMB
+	TempDir             string
+	VersionCheckEnabled bool
+	ImageCacheEnabled   bool
+	ImageCacheTTLHours  int
+	ImageCacheMaxSizeMB int
 
-	// Logging
-	LogLevel string // cfg.Logging.Level
+	LogLevel string
 
-	// Database (for test helpers that construct DB from config)
-	DatabaseDSN      string // cfg.Database.DSN
-	DatabaseLogLevel string // cfg.Database.LogLevel
+	DatabaseDSN      string
+	DatabaseLogLevel string
 }
 
 // SecurityNarrowConfig holds only the security fields consumed by API-layer handlers
@@ -88,40 +78,40 @@ type SecurityNarrowConfig struct {
 // Batch handlers read these fields (plus SecurityNarrowConfig for path validation)
 // instead of the full APIConfig, reducing coupling to ~10 fields from 42.
 type BatchNarrowConfig struct {
-	OperationMode      string        // resolved operation mode for batch execution
-	MaxWorkers         int           // worker pool concurrency
-	WorkerTimeout      time.Duration // worker execution timeout
-	ScraperPriority    []string      // scraper source ordering
-	NFOEnabled         bool          // whether NFO generation is active
-	DownloadPoster     bool          // whether poster media downloads are active
-	ScraperUserAgent   string        // user-agent for poster downloads
-	ScraperReferer     string        // referer for poster downloads
-	ScanTimeoutSeconds int           // timeout for file discovery
-	MaxFilesPerScan    int           // max files per scan operation
-	TempDir            string        // temp directory for batch artifacts
-	MaxPosterHeight    int           // cfg.Output.MediaFormat.MaxPosterHeight (0 = no cap)
+	OperationMode      string
+	MaxWorkers         int
+	WorkerTimeout      time.Duration
+	ScraperPriority    []string
+	NFOEnabled         bool
+	DownloadPoster     bool
+	ScraperUserAgent   string
+	ScraperReferer     string
+	ScanTimeoutSeconds int
+	MaxFilesPerScan    int
+	TempDir            string
+	MaxPosterHeight    int
 }
 
 // ScannerNarrowConfig holds the fields consumed by scanner/file handlers.
 // These handlers also use SecurityNarrowConfig for path validation.
 type ScannerNarrowConfig struct {
-	ScanTimeoutSeconds int      // timeout for scan operations
-	MaxFilesPerScan    int      // max files per scan
-	AllowedDirectories []string // allowed scan directories (first entry = default path)
+	ScanTimeoutSeconds int
+	MaxFilesPerScan    int
+	AllowedDirectories []string
 }
 
 // TempNarrowConfig holds the fields consumed by temp handlers that serve
 // ephemeral poster images and proxy remote images for the preview UI.
 type TempNarrowConfig struct {
-	TempDir             string             // temp directory for batch artifacts
-	ScraperUserAgent    string             // user-agent for proxied image requests
-	ScraperReferer      string             // referer for proxied image requests
-	ProxyConfig         models.ProxyConfig // scraper proxy config for proxied image fetches
-	TrustedMediaCIDRs   []string           // opt-in CIDR allowlist for claimed scraper media hosts
-	DownloadProxyConfig models.ProxyConfig // download proxy config for proxied image fetches
-	ImageCacheEnabled   bool               // server-side image cache on/off
-	ImageCacheTTLHours  int                // cache TTL in hours
-	ImageCacheMaxSizeMB int                // image cache disk quota in MB (0 disables)
+	TempDir             string
+	ScraperUserAgent    string
+	ScraperReferer      string
+	ProxyConfig         models.ProxyConfig
+	TrustedMediaCIDRs   []string
+	DownloadProxyConfig models.ProxyConfig
+	ImageCacheEnabled   bool
+	ImageCacheTTLHours  int
+	ImageCacheMaxSizeMB int
 }
 
 // MatcherNarrowConfig holds the fields consumed by the runtime manager

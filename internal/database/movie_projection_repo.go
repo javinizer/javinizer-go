@@ -3,30 +3,11 @@ package database
 import (
 	"context"
 	"sort"
-	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 const projectionQueryVariableLimit = 30000
-
-func projectionIDs(values []string) []string {
-	seen := make(map[string]struct{}, len(values))
-	result := make([]string, 0, len(values))
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		result = append(result, value)
-	}
-	sort.Strings(result)
-	return result
-}
 
 // FindAuthoritativeProjections loads movie cast projections in bounded query phases.
 func (r *MovieRepository) FindAuthoritativeProjections(ctx context.Context, contentIDs, canonicalIDs []string) (*AuthoritativeMovieProjection, error) {
@@ -35,8 +16,8 @@ func (r *MovieRepository) FindAuthoritativeProjections(ctx context.Context, cont
 		ByCanonicalID:         make(map[string]*models.Movie),
 		AmbiguousCanonicalIDs: make(map[string]struct{}),
 	}
-	contentIDs = projectionIDs(contentIDs)
-	canonicalIDs = projectionIDs(canonicalIDs)
+	contentIDs = sortedUniqueStrings(contentIDs, true)
+	canonicalIDs = sortedUniqueStrings(canonicalIDs, true)
 	if len(contentIDs) == 0 && len(canonicalIDs) == 0 {
 		return projection, ctx.Err()
 	}

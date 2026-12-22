@@ -109,11 +109,6 @@ const (
 
 var bareScrapeID = regexp.MustCompile(`^[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+)*$`)
 
-func isManualURLInput(raw string) bool {
-	lower := strings.ToLower(raw)
-	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
-}
-
 func buildScrapeCmd(
 	filePath string,
 	fmi models.FileMatchInfo,
@@ -357,13 +352,6 @@ func persistScrapeOutcomePool(ctx context.Context, outcomes []scrapeFileOutcome,
 	return recorded
 }
 
-func recordScrapeHistory(inputs scrapePhaseInputs, movieID, filePath string, status models.HistoryStatus, errMsg string) {
-	recordHistoryWithCtx(inputs.HistoryRepo, historyAuditContext, models.History{
-		MovieID: movieID, BatchJobID: jobIDPtr(inputs.JobID), Operation: models.HistoryOpScrape,
-		OriginalPath: filePath, Status: status, ErrorMessage: errMsg,
-	})
-}
-
 func failScrapePersist(o scrapeFileOutcome, inputs scrapePhaseInputs, errMsg string, broadcast bool, onFileFailed func(filePath, movieID, errMsg string)) {
 	_ = inputs.Updater.AtomicUpdateFileResult(o.FilePath, func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
 		current.RecoveryWarning = ""
@@ -377,7 +365,7 @@ func failScrapePersist(o scrapeFileOutcome, inputs scrapePhaseInputs, errMsg str
 	if onFileFailed != nil {
 		onFileFailed(o.FilePath, o.MovieID, errMsg)
 	}
-	recordScrapeHistory(inputs, o.MovieID, o.FilePath, models.HistoryStatusFailed, errMsg)
+	recordScrapeAudit(inputs.HistoryRepo, inputs.JobID, o.MovieID, o.FilePath, models.HistoryStatusFailed, errMsg, "")
 }
 
 func markScrapeResultPersisted(updater resultstore.Store, filePath string, saved *models.Movie) {
@@ -474,7 +462,7 @@ func persistScrapeOutcome(ctx context.Context, o scrapeFileOutcome, inputs scrap
 	if saved != nil {
 		movieID = saved.ID
 	}
-	recordScrapeHistory(inputs, movieID, o.FilePath, models.HistoryStatusSuccess, "")
+	recordScrapeAudit(inputs.HistoryRepo, inputs.JobID, movieID, o.FilePath, models.HistoryStatusSuccess, "", "")
 	return true
 }
 

@@ -576,11 +576,6 @@ func copyRestoreBytes(fs afero.Fs, backup, dest string) error {
 	return err
 }
 
-func copyRestoreBytesNoReplace(fs afero.Fs, backup, dest string) error {
-	_, err := copyRestoreBytesNoReplaceIdentityFacts(fs, backup, dest, nil)
-	return err
-}
-
 func copyRestoreBytesNoReplaceIdentityFacts(fs afero.Fs, backup, dest string, entry *models.ReplacementEntry) (restoredDestIdentity, error) {
 	return copyRestoreBytesPublish(fs, backup, dest, fsutil.PublishNoReplace, true, entry)
 }

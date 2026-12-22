@@ -20,10 +20,6 @@ func invalid(c *gin.Context) {
 	fail(c, http.StatusBadRequest, "SYNC_INVALID_REQUEST", "invalid offline name sync request")
 }
 
-func unavailable(c *gin.Context) {
-	fail(c, http.StatusServiceUnavailable, "SYNC_UNAVAILABLE", "offline name sync is unavailable")
-}
-
 func writeError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, actressnamesync.ErrInvalid):
@@ -38,7 +34,7 @@ func writeError(c *gin.Context, err error) {
 	case errors.Is(err, actressnamesync.ErrDisabled):
 		fail(c, http.StatusServiceUnavailable, "SYNC_DISABLED", "offline name sync is disabled")
 	case errors.Is(err, actressnamesync.ErrUnavailable):
-		unavailable(c)
+		fail(c, http.StatusServiceUnavailable, "SYNC_UNAVAILABLE", "offline name sync is unavailable")
 	case errors.Is(err, actressnamesync.ErrStopping), errors.Is(err, context.Canceled):
 		fail(c, http.StatusServiceUnavailable, "SYNC_STOPPING", "offline name sync request was cancelled")
 	case errors.Is(err, context.DeadlineExceeded):

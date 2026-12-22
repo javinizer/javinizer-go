@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,11 +78,8 @@ func (s *Store) selectDVDRow(ctx context.Context, key, id string) (dumpDVDRow, b
 		row.dvdID = dvdID.String
 		row.releaseDate = releaseDate.String
 		row.serviceCode = serviceCode.String
-		rawOwned := rawMarker && dumpRawMarkerEqual(row.contentID, id)
-		if !rawOwned && (rawMarker || queryIdentity != "") {
-			if queryIdentity == "" || dumpMarkerDisplayKey(row.dvdID) != queryIdentity {
-				continue
-			}
+		if !matchesMarkerIdentity(rawMarker, queryIdentity, row.contentID, id, row.dvdID) {
+			continue
 		}
 		matches = append(matches, row)
 	}
@@ -206,18 +204,12 @@ func (s *Store) MatchByDisplayID(ctx context.Context, id string) ([]models.DumpM
 		candidates = ContentIDCandidatesWithMarker(id)
 	}
 
-	probe := make([]string, 0, len(candidates)+1)
 	seen := make(map[string]bool, len(candidates)+1)
+	probe := make([]string, 0, len(candidates)+1)
 	if exactID != "" {
-		seen[foldContentID(exactID)] = true
-		probe = append(probe, exactID)
+		probe = appendUniqueBy(probe, seen, foldContentID, exactID)
 	}
-	for _, cand := range candidates {
-		if !seen[foldContentID(cand)] {
-			seen[foldContentID(cand)] = true
-			probe = append(probe, cand)
-		}
-	}
+	probe = appendUniqueBy(probe, seen, foldContentID, candidates...)
 	if len(probe) == 0 {
 		return nil, models.ErrDumpMiss
 	}
@@ -235,11 +227,8 @@ func (s *Store) MatchByDisplayID(ctx context.Context, id string) ([]models.DumpM
 		if !ok {
 			continue
 		}
-		rawOwned := rawMarker && dumpRawMarkerEqual(row.contentID, exactID)
-		if row.dvdID != "" && !rawOwned && (rawMarker || queryIdentity != "") {
-			if queryIdentity == "" || dumpMarkerDisplayKey(row.dvdID) != queryIdentity {
-				continue
-			}
+		if row.dvdID != "" && !matchesMarkerIdentity(rawMarker, queryIdentity, row.contentID, exactID, row.dvdID) {
+			continue
 		}
 		matches = append(matches, models.DumpMatch{
 			ContentID: row.contentID, DVDID: row.dvdID,
@@ -364,11 +353,9 @@ func (s *Store) scanMovie(ctx context.Context, key string, row *sql.Row) (*model
 
 	namedJoin := func(table string, id sql.NullString, dst **models.DumpNamedEntity) func() error {
 		return func() error {
-			e, err := s.lookupNamedEntity(ctx, table, id)
-			if err == nil {
-				*dst = e
-			}
-			return err
+			return runJoin(func() (*models.DumpNamedEntity, error) {
+				return s.lookupNamedEntity(ctx, table, id)
+			}, dst)
 		}
 	}
 	for _, j := range []struct {
@@ -379,32 +366,16 @@ func (s *Store) scanMovie(ctx context.Context, key string, row *sql.Row) (*model
 		{"label", namedJoin("labels", labelID, &m.Label)},
 		{seriesTable, namedJoin(seriesTable, seriesID, &m.Series)},
 		{"director", func() error {
-			d, err := s.lookupDirector(ctx, m.ContentID)
-			if err == nil {
-				m.Director = d
-			}
-			return err
+			return runJoin(func() (*models.DumpDirector, error) { return s.lookupDirector(ctx, m.ContentID) }, &m.Director)
 		}},
 		{"actresses", func() error {
-			a, err := s.lookupActresses(ctx, m.ContentID)
-			if err == nil {
-				m.Actresses = a
-			}
-			return err
+			return runJoin(func() ([]models.DumpActress, error) { return s.lookupActresses(ctx, m.ContentID) }, &m.Actresses)
 		}},
 		{"categories", func() error {
-			c, err := s.lookupCategories(ctx, m.ContentID)
-			if err == nil {
-				m.Categories = c
-			}
-			return err
+			return runJoin(func() ([]models.DumpNamedEntity, error) { return s.lookupCategories(ctx, m.ContentID) }, &m.Categories)
 		}},
 		{"trailer", func() error {
-			t, err := s.lookupTrailer(ctx, m.ContentID)
-			if err == nil {
-				m.TrailerURL = t
-			}
-			return err
+			return runJoin(func() (string, error) { return s.lookupTrailer(ctx, m.ContentID) }, &m.TrailerURL)
 		}},
 	} {
 		if err := j.fn(); err != nil {
@@ -477,37 +448,60 @@ func (s *Store) lookupDirector(ctx context.Context, contentID string) (*models.D
 	return &d, nil
 }
 
+func runJoin[T any](load func() (T, error), dst *T) error {
+	val, err := load()
+	if err == nil {
+		*dst = val
+	}
+	return err
+}
+
+func queryRows[T any](
+	ctx context.Context,
+	s *Store,
+	label, singular, contentID, query string,
+	scan func(*sql.Rows, ...any) error,
+	read func(func(...any) error) (T, error),
+) ([]T, error) {
+	rows, err := s.db.QueryContext(ctx, query, contentID)
+	if err != nil {
+		return nil, fmt.Errorf("lookup %s for %q: %w", label, contentID, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []T
+	for rows.Next() {
+		item, err := read(func(dest ...any) error { return scan(rows, dest...) })
+		if err != nil {
+			return nil, fmt.Errorf("scan %s for %q: %w", singular, contentID, err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate %s for %q: %w", label, contentID, err)
+	}
+	return out, nil
+}
+
 func (s *Store) lookupActresses(ctx context.Context, contentID string) ([]models.DumpActress, error) {
 	return s.lookupActressesWithScan(ctx, contentID, (*sql.Rows).Scan)
 }
 
 func (s *Store) lookupActressesWithScan(ctx context.Context, contentID string, scan func(*sql.Rows, ...any) error) ([]models.DumpActress, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryRows(ctx, s, "actresses", "actress", contentID,
 		`SELECT a.id, a.name_romaji, a.image_url, a.name_kanji, a.name_kana
 		FROM video_actresses va JOIN actresses a ON va.actress_id = a.id
-		WHERE va.content_id = ? ORDER BY COALESCE(va.ordinality, 999999999), a.id`, contentID,
+		WHERE va.content_id = ? ORDER BY COALESCE(va.ordinality, 999999999), a.id`,
+		scan,
+		func(scanRow func(...any) error) (models.DumpActress, error) {
+			var a models.DumpActress
+			var romaji, imageURL, kanji, kana sql.NullString
+			if err := scanRow(&a.ID, &romaji, &imageURL, &kanji, &kana); err != nil {
+				return models.DumpActress{}, err
+			}
+			a.NameRomaji, a.ImageURL, a.NameKanji, a.NameKana = romaji.String, imageURL.String, kanji.String, kana.String
+			return a, nil
+		},
 	)
-	if err != nil {
-		return nil, fmt.Errorf("lookup actresses for %q: %w", contentID, err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []models.DumpActress
-	for rows.Next() {
-		var a models.DumpActress
-		var romaji, imageURL, kanji, kana sql.NullString
-		if err := scan(rows, &a.ID, &romaji, &imageURL, &kanji, &kana); err != nil {
-			return nil, fmt.Errorf("scan actress for %q: %w", contentID, err)
-		}
-		a.NameRomaji = romaji.String
-		a.ImageURL = imageURL.String
-		a.NameKanji = kanji.String
-		a.NameKana = kana.String
-		out = append(out, a)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate actresses for %q: %w", contentID, err)
-	}
-	return out, nil
 }
 
 func (s *Store) lookupCategories(ctx context.Context, contentID string) ([]models.DumpNamedEntity, error) {
@@ -515,30 +509,21 @@ func (s *Store) lookupCategories(ctx context.Context, contentID string) ([]model
 }
 
 func (s *Store) lookupCategoriesWithScan(ctx context.Context, contentID string, scan func(*sql.Rows, ...any) error) ([]models.DumpNamedEntity, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryRows(ctx, s, "categories", "category", contentID,
 		`SELECT c.name_en, c.name_ja
 		FROM video_categories vc JOIN categories c ON vc.category_id = c.id
-		WHERE vc.content_id = ? ORDER BY c.id`, contentID,
+		WHERE vc.content_id = ? ORDER BY c.id`,
+		scan,
+		func(scanRow func(...any) error) (models.DumpNamedEntity, error) {
+			var c models.DumpNamedEntity
+			var nameEn, nameJa sql.NullString
+			if err := scanRow(&nameEn, &nameJa); err != nil {
+				return models.DumpNamedEntity{}, err
+			}
+			c.NameEn, c.NameJa = nameEn.String, nameJa.String
+			return c, nil
+		},
 	)
-	if err != nil {
-		return nil, fmt.Errorf("lookup categories for %q: %w", contentID, err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []models.DumpNamedEntity
-	for rows.Next() {
-		var c models.DumpNamedEntity
-		var nameEn, nameJa sql.NullString
-		if err := scan(rows, &nameEn, &nameJa); err != nil {
-			return nil, fmt.Errorf("scan category for %q: %w", contentID, err)
-		}
-		c.NameEn = nameEn.String
-		c.NameJa = nameJa.String
-		out = append(out, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate categories for %q: %w", contentID, err)
-	}
-	return out, nil
 }
 
 func (s *Store) lookupTrailer(ctx context.Context, contentID string) (string, error) {
@@ -732,10 +717,19 @@ func isRawDumpMarkerQuery(id string) bool {
 	return (looksLikeContentID(raw) && contentIDFullRegex.MatchString(raw)) || wideNumericCIDRegex.MatchString(raw)
 }
 
+func matchesMarkerIdentity(rawMarker bool, queryIdentity, rowContentID, queryID, rowDVDID string) bool {
+	if rawMarker && dumpRawMarkerEqual(rowContentID, queryID) {
+		return true
+	}
+	if !rawMarker && queryIdentity == "" {
+		return true
+	}
+	return queryIdentity != "" && dumpMarkerDisplayKey(rowDVDID) == queryIdentity
+}
+
 func dumpNormKeys(id string) []string {
 	n := normalizeDVDID(id)
-	compacted := strings.NewReplacer(".", "", "_", "").Replace(n)
-	if dumpPaddedMarkerRegex.MatchString(compacted) {
+	if compacted := strings.NewReplacer(".", "", "_", "").Replace(n); dumpPaddedMarkerRegex.MatchString(compacted) {
 		n = compacted
 	}
 	if n == "" {
@@ -748,17 +742,14 @@ func dumpNormKeys(id string) []string {
 			number = "0"
 		}
 		for _, digits := range []string{number, strings.Repeat("0", max(0, 3-len(number))) + number} {
-			key := m[1] + digits + m[3] + m[4]
-			if key != n && key != keys[len(keys)-1] {
+			if key := m[1] + digits + m[3] + m[4]; key != n && key != keys[len(keys)-1] {
 				keys = append(keys, key)
 			}
 		}
 	}
-	for _, key := range append([]string(nil), keys...) {
-		if m := dumpMarkerTailRegex.FindStringSubmatch(key); m != nil {
-			if m[2] == "H" {
-				keys = append(keys, m[1]+"HD")
-			}
+	for _, key := range slices.Clone(keys) {
+		if m := dumpMarkerTailRegex.FindStringSubmatch(key); m != nil && m[2] == "H" {
+			keys = append(keys, m[1]+"HD")
 		}
 	}
 	return keys

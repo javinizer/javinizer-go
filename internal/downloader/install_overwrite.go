@@ -58,11 +58,6 @@ func copyBackupToDestBound(fsys afero.Fs, backup, dest string) (rollbackCopyFact
 	return copyBackupToDestPublish(fsys, backup, dest, fsutil.ReplaceFile, false, nil)
 }
 
-func copyBackupToDestNoReplace(fsys afero.Fs, backup, dest string) error {
-	_, err := copyBackupToDestPublish(fsys, backup, dest, fsutil.PublishNoReplace, true, nil)
-	return err
-}
-
 func copyBackupToDestPublish(fsys afero.Fs, backup, dest string, publish func(afero.Fs, string, string) error, noReplace bool, armedFacts *models.ReplacementBackupFacts) (rollbackCopyFacts, error) {
 	spec := fsutil.VerifiedBackupCopySpec{
 		Open: fsutil.OpenVerifiedRegularFileSpec{
@@ -109,7 +104,8 @@ func rearmReplacementBackup(fsys afero.Fs, dest, backup string) error {
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("stat backup for re-arm: %w", err)
 	}
-	return copyBackupToDestNoReplace(fsys, dest, backup)
+	_, err := copyBackupToDestPublish(fsys, dest, backup, fsutil.PublishNoReplace, true, nil)
+	return err
 }
 
 func restoreAsideBackup(fsys afero.Fs, destPath, backupPath string) (bool, error) {
@@ -117,7 +113,7 @@ func restoreAsideBackup(fsys afero.Fs, destPath, backupPath string) (bool, error
 	case err == nil:
 		fsutil.ClearHiddenForDestination(fsys, destPath)
 		return true, nil
-	case rollbackRestoreRefused(err):
+	case fsutil.PublishRefusal(err):
 		logging.Warnf("downloader: rollback restore of %s refused — %v; backup %s retained in place (foreign/unsupported destination never clobbered, original bytes stay recoverable)", destPath, err, backupPath)
 		return false, nil
 	default:
@@ -125,39 +121,27 @@ func restoreAsideBackup(fsys afero.Fs, destPath, backupPath string) (bool, error
 	}
 }
 
-func rollbackRestoreRefused(err error) bool {
-	return fsutil.PublishRefusal(err)
-}
-
-func rollbackRearmPendingKind(rearmErr error) string {
-	if fsutil.PublishCompleted(rearmErr) {
-		return models.RestorePendingKindClean
-	}
-	return models.RestorePendingKindRearmRefused
-}
-
-func pendingKindLabel(kind string) string {
-	if kind == models.RestorePendingKindRearmRefused {
-		return "rearm-refused"
-	}
-	return kind
-}
-
-func markRollbackQuarantineRestoreFailed(ctx context.Context, ledger downloadLedger, destPath, backupPath, quarantine string, restoreErr error) {
-	if markErr := ledger.recorder.MarkReplacementRestorePendingKind(ctx, ledger.opID, destPath, backupPath, models.RestorePendingKindRearmRefused); markErr != nil {
-		logging.Warnf("downloader: rollback quarantine move-back of backup %s failed (%v) AND the rearm-refused restore-pending marking failed (%v) — journal entry stays armed against an unowned name; restored bytes recoverable at the quarantine name %s", backupPath, restoreErr, markErr, quarantine)
+func markRollbackPendingFailed(ctx context.Context, ledger downloadLedger, destPath, backupPath, kind, failFmt, okFmt string, args ...any) {
+	if markErr := ledger.recorder.MarkReplacementRestorePendingKind(ctx, ledger.opID, destPath, backupPath, kind); markErr != nil {
+		logging.Warnf("downloader: "+failFmt, append(args, markErr)...)
 		return
 	}
-	logging.Warnf("downloader: rollback quarantine move-back of backup %s failed (%v) — journal entry marked restore-pending (rearm-refused); restored bytes recoverable at the quarantine name %s", backupPath, restoreErr, quarantine)
+	logging.Warnf("downloader: "+okFmt, args...)
 }
 
 func markRollbackRearmFailed(ctx context.Context, ledger downloadLedger, destPath, backupPath string, rearmErr error) {
-	kind := rollbackRearmPendingKind(rearmErr)
-	if markErr := ledger.recorder.MarkReplacementRestorePendingKind(ctx, ledger.opID, destPath, backupPath, kind); markErr != nil {
-		logging.Warnf("downloader: re-arm of rolled-back backup %s failed (%v) and restore-pending marking failed (%v) — journal entry stays armed, backup name untouched (pending kind %s)", backupPath, rearmErr, markErr, pendingKindLabel(kind))
-		return
+	kind := models.RestorePendingKindRearmRefused
+	if fsutil.PublishCompleted(rearmErr) {
+		kind = models.RestorePendingKindClean
 	}
-	logging.Warnf("downloader: re-arm of rolled-back backup %s failed (%v) — journal entry marked restore-pending (%s)", backupPath, rearmErr, pendingKindLabel(kind))
+	label := kind
+	if kind == models.RestorePendingKindRearmRefused {
+		label = "rearm-refused"
+	}
+	markRollbackPendingFailed(ctx, ledger, destPath, backupPath, kind,
+		"re-arm of rolled-back backup %s failed (%v) and restore-pending marking failed (%[4]v) — journal entry stays armed, backup name untouched (pending kind %[3]s)",
+		"re-arm of rolled-back backup %s failed (%v) — journal entry marked restore-pending (%s)",
+		backupPath, rearmErr, label)
 }
 
 func refuseRollbackBackupRemoval(backup, phase, reason string) error {
@@ -322,17 +306,28 @@ func identityInfoMatchesRecord(info os.FileInfo, rec installedDestIdentity) bool
 	return info.Size() == rec.size && info.ModTime().Equal(rec.modTime)
 }
 
+func openAndVerifyHandle(fsys afero.Fs, path string) (afero.File, os.FileInfo, error, error) {
+	handle, oerr := restoreOpenReplacementSource(fsys, path)
+	if oerr != nil {
+		return nil, nil, oerr, nil
+	}
+	info, serr := handle.Stat()
+	if serr != nil {
+		_ = handle.Close()
+		return nil, nil, nil, serr
+	}
+	return handle, info, nil, nil
+}
+
 func bindStagedProvenanceHandle(fsys afero.Fs, stagedPath string, rec installedDestIdentity) (afero.File, error) {
-	handle, oerr := restoreOpenReplacementSource(fsys, stagedPath)
+	handle, info, oerr, serr := openAndVerifyHandle(fsys, stagedPath)
 	if oerr != nil {
 		if errors.Is(oerr, os.ErrNotExist) {
 			return nil, fmt.Errorf("staged install input %s vanished before the publish bind: %w", stagedPath, oerr)
 		}
 		return nil, fmt.Errorf("staged install input %s refused the no-follow publish bind open (%v) — the name is unproven (possible substitution); occupant preserved byte-intact: %w", stagedPath, oerr, errStagedInputSubstituted)
 	}
-	info, serr := handle.Stat()
 	if serr != nil {
-		_ = handle.Close()
 		return nil, fmt.Errorf("staged install input %s failed the publish bind fstat (%v) — the name is unproven; occupant preserved byte-intact: %w", stagedPath, serr, errStagedInputSubstituted)
 	}
 	if !identityInfoMatchesRecord(info, rec) {
@@ -367,10 +362,16 @@ func bindCandidateProvenance(fsys afero.Fs, candidate string, producer installed
 	if producer.known && provenance.identity.known && !installedIdentityRecordsEqual(provenance.identity, producer) {
 		return stagedInstallProvenance{}, fmt.Errorf("candidate %s no longer names the producer-written object at the install-time bind (Lstat ≠ producer record — foreign substitution between the producer write and the bind) — substitute preserved byte-intact, nothing installed: %w", candidate, errStagedInputSubstituted)
 	}
-	handle, oerr := restoreOpenReplacementSource(fsys, candidate)
+	handle, info, oerr, serr := openAndVerifyHandle(fsys, candidate)
 	if oerr != nil {
 		if !provenance.identity.known {
 			return stagedInstallProvenance{}, fmt.Errorf("candidate %s could not be proven for publish (path identity capture and no-follow re-open both failed): %w", candidate, errCandidateProvenanceUnprobeable)
+		}
+		return provenance, nil
+	}
+	if serr != nil {
+		if !provenance.identity.known {
+			return stagedInstallProvenance{}, fmt.Errorf("candidate %s could not be proven for publish (path Lstat failed AND no-follow handle fstat failed: %v) — refusing to publish by pathname alone: %w", candidate, serr, errCandidateProvenanceUnprobeable)
 		}
 		return provenance, nil
 	}
@@ -380,13 +381,6 @@ func bindCandidateProvenance(fsys afero.Fs, candidate string, producer installed
 			_ = handle.Close()
 		}
 	}()
-	info, serr := handle.Stat()
-	if serr != nil {
-		if !provenance.identity.known {
-			return stagedInstallProvenance{}, fmt.Errorf("candidate %s could not be proven for publish (path Lstat failed AND no-follow handle fstat failed: %v) — refusing to publish by pathname alone: %w", candidate, serr, errCandidateProvenanceUnprobeable)
-		}
-		return provenance, nil
-	}
 	if provenance.identity.known && !identityInfoMatchesRecord(info, provenance.identity) {
 		return stagedInstallProvenance{}, fmt.Errorf("candidate %s no longer names the Lstat-verified object at the no-follow open (fd fstat ≠ 1st snapshot; foreign substitution mid-window) — substitute preserved byte-intact, nothing installed: %w", candidate, errStagedInputSubstituted)
 	}
@@ -608,6 +602,12 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 	if replaceErr == nil && installedIdentity.known && !destStillHoldsInstalledObject(d.fs, destPath, installedIdentity) {
 		replaceErr = fmt.Errorf("post-publish identity break — destination %s does not name the staged install object: %w", destPath, fsutil.ErrPublishStagedIdentityBreak)
 	}
+	markQuarantineRestoreFailed := func(quarantine string, restoreErr error) {
+		markRollbackPendingFailed(ctx, ledger, destPath, backupPath, models.RestorePendingKindRearmRefused,
+			"rollback quarantine move-back of backup %s failed (%v) AND the rearm-refused restore-pending marking failed (%[4]v) — journal entry stays armed against an unowned name; restored bytes recoverable at the quarantine name %[3]s",
+			"rollback quarantine move-back of backup %s failed (%v) — journal entry marked restore-pending (rearm-refused); restored bytes recoverable at the quarantine name %s",
+			backupPath, restoreErr, quarantine)
+	}
 	if replaceErr != nil {
 		if err := formatRestoreAsideFailure(d.fs, destPath, backupPath, fmt.Sprintf("failed to replace %s", destPath), replaceErr, fmt.Sprintf("journal entry stays armed against the retained backup %s", backupPath)); err != nil {
 			return false, true, err
@@ -639,7 +639,7 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 		hold, rmErr := quarantineRollbackBackupForRemoval(d.fs, backupPath, copyFacts.copied, "install-confirm rollback")
 		if rmErr == nil && !rollbackRestoredDestStillOurs(d.fs, destPath, copyFacts.restored) {
 			if rerr := hold.Restore(); rerr != nil {
-				markRollbackQuarantineRestoreFailed(ctx, ledger, destPath, backupPath, hold.QuarantinePath(), rerr)
+				markQuarantineRestoreFailed(hold.QuarantinePath(), rerr)
 				return false, true, fmt.Errorf("install-confirm failed: %w (rollback restore of %s landed but the destination diverged after the backup was quarantined and the verified move-back failed: %v — the journaled backup name is unowned; entry marked restore-pending (rearm-refused), restored bytes recoverable at the quarantine name %s)", cErr, destPath, rerr, hold.QuarantinePath())
 			}
 			logging.Warnf("downloader: confirm-failure rollback of %s restored the pre-existing bytes but the destination diverged after the backup was quarantined — backup %s restored to its journaled name, journal entry stays armed, destination untouched", destPath, backupPath)
@@ -654,7 +654,7 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 				if hold != nil {
 					quarantine = hold.QuarantinePath()
 				}
-				markRollbackQuarantineRestoreFailed(ctx, ledger, destPath, backupPath, quarantine, rmErr)
+				markQuarantineRestoreFailed(quarantine, rmErr)
 				return false, true, fmt.Errorf("install-confirm failed, rolled back to pre-existing bytes, but backup cleanup failed and the verified move-back also failed: %w (confirmation error: %v; journaled backup name unowned; entry marked restore-pending (rearm-refused), restored bytes recoverable at the quarantine name)", rmErr, cErr)
 			}
 			return false, true, fmt.Errorf("install-confirm failed, rolled back to pre-existing bytes, but backup cleanup failed: %w (confirmation error: %v; entry stays armed)", rmErr, cErr)

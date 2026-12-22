@@ -298,17 +298,20 @@ func OpenVerifiedBackupForQuarantine(spec OpenVerifiedBackupSpec) (afero.File, o
 		noun = "restore read"
 	}
 	absoluteBackup, _ := filepath.Abs(spec.Backup)
+	warnFail := func(action string, err error) {
+		logging.Warnf("%s%s %s backup %s before removal: %v — %s", spec.LogPrefix, spec.Phase, action, absoluteBackup, err, retainedMsg)
+	}
 	info, lerr := asideLstat(spec.FS, spec.Backup)
 	if lerr != nil {
 		if isNotExistErr(lerr) {
 			return nil, nil, nil
 		}
-		logging.Warnf("%s%s failed to inspect backup %s before removal: %v — %s", spec.LogPrefix, spec.Phase, absoluteBackup, lerr, retainedMsg)
+		warnFail("failed to inspect", lerr)
 		return nil, nil, lerr
 	}
 	if info == nil {
 		err := fmt.Errorf("filesystem returned no file information for %s", spec.Backup)
-		logging.Warnf("%s%s failed to inspect backup %s before removal: %v — %s", spec.LogPrefix, spec.Phase, absoluteBackup, err, retainedMsg)
+		warnFail("failed to inspect", err)
 		return nil, nil, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
@@ -338,13 +341,13 @@ func OpenVerifiedBackupForQuarantine(spec OpenVerifiedBackupSpec) (afero.File, o
 		if isNotExistErr(oerr) {
 			return nil, nil, nil
 		}
-		logging.Warnf("%s%s failed to reopen backup %s before removal: %v — %s", spec.LogPrefix, spec.Phase, absoluteBackup, oerr, retainedMsg)
+		warnFail("failed to reopen", oerr)
 		return nil, nil, oerr
 	}
 	openedInfo, serr := handle.Stat()
 	if serr != nil {
 		_ = handle.Close()
-		logging.Warnf("%s%s failed to stat opened backup %s before removal: %v — %s", spec.LogPrefix, spec.Phase, absoluteBackup, serr, retainedMsg)
+		warnFail("failed to stat opened", serr)
 		return nil, nil, serr
 	}
 	if openedInfo == nil || openedInfo.Mode()&os.ModeSymlink != 0 || !openedInfo.Mode().IsRegular() {
@@ -420,17 +423,20 @@ func QuarantineVerifiedBackup(spec BackupQuarantineSpec) (*BackupQuarantineHold,
 		retainedMsg = "journal entry retained live"
 	}
 	absoluteBackup, _ := filepath.Abs(spec.Backup)
+	warnFail := func(msg string, err error) {
+		logging.Warnf("%s%s %s backup %s: %v — %s", spec.LogPrefix, spec.Phase, msg, absoluteBackup, err, retainedMsg)
+	}
 	quarantine, reservation, cerr := ClaimBackupQuarantineName(spec.FS, spec.Backup, spec.RandReader, spec.LogPrefix)
 	if cerr != nil {
-		logging.Warnf("%s%s could not reserve a quarantine name for backup %s: %v — %s", spec.LogPrefix, spec.Phase, absoluteBackup, cerr, retainedMsg)
+		warnFail("could not reserve a quarantine name for", cerr)
 		return nil, cerr
 	}
 	if rerr := BackupQuarantineReservationStillOurs(spec.FS, quarantine, reservation); rerr != nil {
-		logging.Warnf("%s%s refused the quarantine move for backup %s: %v — %s", spec.LogPrefix, spec.Phase, absoluteBackup, rerr, retainedMsg)
+		warnFail("refused the quarantine move for", rerr)
 		return nil, rerr
 	}
 	if renErr := MoveVerifiedBackupToQuarantine(spec.FS, spec.Backup, quarantine, reservation, spec.Handle, spec.RandReader, spec.LogPrefix); renErr != nil {
-		logging.Warnf("%s%s failed to quarantine backup %s before removal: %v — %s", spec.LogPrefix, spec.Phase, absoluteBackup, renErr, retainedMsg)
+		warnFail("failed to quarantine", renErr)
 		return nil, renErr
 	}
 	hold := &BackupQuarantineHold{

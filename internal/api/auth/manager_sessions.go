@@ -183,23 +183,13 @@ func (m *AuthManager) Logout(sessionID string) {
 }
 
 func (m *AuthManager) recordFailedLoginLocked(now time.Time) {
-	if m.failedLoginWindowStart.IsZero() || now.Sub(m.failedLoginWindowStart) > failedLoginWindow {
-		m.failedLoginWindowStart = now
-		m.failedLoginCount = 0
-	}
-
-	m.failedLoginCount++
-	if m.failedLoginCount >= maxFailedLoginAttempts {
-		m.loginBlockedUntil = now.Add(loginLockoutDuration)
-		m.failedLoginCount = 0
-		m.failedLoginWindowStart = time.Time{}
-	}
+	w := attemptWindow{m.failedLoginCount, m.failedLoginWindowStart, m.loginBlockedUntil}
+	w.recordFailure(now, failedLoginWindow, maxFailedLoginAttempts, loginLockoutDuration)
+	m.failedLoginCount, m.failedLoginWindowStart, m.loginBlockedUntil = w.failedCount, w.windowStart, w.blockedUntil
 }
 
 func (m *AuthManager) resetFailedLoginStateLocked() {
-	m.failedLoginCount = 0
-	m.failedLoginWindowStart = time.Time{}
-	m.loginBlockedUntil = time.Time{}
+	m.failedLoginCount, m.failedLoginWindowStart, m.loginBlockedUntil = 0, time.Time{}, time.Time{}
 }
 
 func verifyCredentials(creds *storedCredentials, username, password string) bool {

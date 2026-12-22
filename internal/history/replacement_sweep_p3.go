@@ -39,11 +39,6 @@ func findJournalEntry(row *models.BatchFileOperation, backupSlash string) (model
 	return models.ReplacementEntry{}, false
 }
 
-func journalEntryInstalled(row *models.BatchFileOperation, backupSlash string) bool {
-	rep, ok := findJournalEntry(row, backupSlash)
-	return ok && rep.Installed
-}
-
 func journalEntryRestorePending(row *models.BatchFileOperation, backupSlash string) bool {
 	rep, ok := findJournalEntry(row, backupSlash)
 	return ok && rep.RestorePending
@@ -97,23 +92,7 @@ func refuseReplacementBackupRemoval(backup, phase, reason string) error {
 	return &BackupRemovalRefusedError{Backup: backup, Reason: reason}
 }
 
-func journaledEntryFacts(row *models.BatchFileOperation, backupSlash string) *models.ReplacementEntry {
-	rep, ok := findJournalEntry(row, backupSlash)
-	if !ok {
-		return nil
-	}
-	return &rep
-}
-
 func quarantineReplacementBackupForRemoval(fs afero.Fs, backup, phase string, entry *models.ReplacementEntry, copiedFrom os.FileInfo) (*replacementBackupQuarantine, error) {
-	hold, err := quarantineReplacementBackupForPrune(fs, backup, phase, entry, copiedFrom)
-	if err != nil {
-		return nil, err
-	}
-	return hold, nil
-}
-
-func quarantineReplacementBackupForPrune(fs afero.Fs, backup, phase string, entry *models.ReplacementEntry, copiedFrom os.FileInfo) (*replacementBackupQuarantine, error) {
 	handle, verified, err := openVerifiedReplacementBackup(fs, backup, phase, entry, copiedFrom)
 	if err != nil {
 		return nil, err
@@ -471,7 +450,7 @@ func (s *ReplacementSweeper) pruneOperationBackup(ctx context.Context, opID uint
 	if discard, _ := ctx.Value(successCleanupContextKey{}).(bool); discard {
 		phase = "successful operation cleanup"
 	}
-	hold, err := quarantineReplacementBackupForPrune(s.fs, entry.Backup, phase, &entry, nil)
+	hold, err := quarantineReplacementBackupForRemoval(s.fs, entry.Backup, phase, &entry, nil)
 	if err != nil {
 		if hold != nil && hold.Moved() {
 			return false, errors.Join(err, s.persistPruneQuarantine(opID, entry, hold.QuarantinePath()))
@@ -589,11 +568,17 @@ func (s *ReplacementSweeper) forgetPendingRemoval(backupKey string) {
 
 func (s *ReplacementSweeper) persistPendingRemovalKind(ctx context.Context, rowID uint, backupSlash, kind string) error {
 	s.rememberPendingRemovalKind(backupSlash, kind)
-	return s.persistRestorePendingMarkerKind(ctx, rowID, backupSlash, kind)
+	return updateParsedJournal(ctx, s.repo, rowID, updateRestorePendingMarkerTx(backupSlash, kind))
 }
 
-func (s *ReplacementSweeper) persistRestorePendingMarkerKind(ctx context.Context, rowID uint, backupSlash, kind string) error {
-	return updateParsedJournal(ctx, s.repo, rowID, updateRestorePendingMarkerTx(backupSlash, kind))
+func (s *ReplacementSweeper) persistPendingOrWarn(ctx context.Context, rowID uint, backup, backupSlash, kind, failFmt, okFmt string, args ...any) {
+	if markErr := s.persistPendingRemovalKind(ctx, rowID, backupSlash, kind); markErr != nil {
+		logging.Warnf("replacement sweep %s: "+failFmt, append([]any{backup}, append(args, markErr)...)...)
+		return
+	}
+	if okFmt != "" {
+		logging.Warnf("replacement sweep %s: "+okFmt, append([]any{backup}, args...)...)
+	}
 }
 
 func (s *ReplacementSweeper) consumeJournalBackup(ctx context.Context, rowID uint, backupSlash string) error {
@@ -610,11 +595,10 @@ func (s *ReplacementSweeper) quarantineAndRemoveRestoredBackup(ctx context.Conte
 	if diverged() {
 		if rerr := hold.Restore(); rerr != nil {
 			if divergePersistPhase != "" && !claim.abandonIfRevoked(divergePersistPhase, backup, dest) {
-				if markErr := s.persistPendingRemovalKind(ctx, rowID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
-					logging.Warnf("replacement sweep %s: restored destination %s diverged after the backup was quarantined, the verified move-back failed (%v), AND the rearm-refused marker could not be persisted (%v) — entry left armed, foreign name untouched, verified bytes recoverable at %s", backup, dest, rerr, markErr, hold.QuarantinePath())
-				} else {
-					logging.Warnf("replacement sweep %s: restored destination %s diverged after the backup was quarantined and the verified move-back failed (%v) — entry marked restore-pending (rearm-refused), foreign name untouched, verified bytes recoverable at %s", backup, dest, rerr, hold.QuarantinePath())
-				}
+				s.persistPendingOrWarn(ctx, rowID, backup, backupSlash, models.RestorePendingKindRearmRefused,
+					"restored destination %s diverged after the backup was quarantined, the verified move-back failed (%v), AND the rearm-refused marker could not be persisted (%v) — entry left armed, foreign name untouched, verified bytes recoverable at %s",
+					"restored destination %s diverged after the backup was quarantined and the verified move-back failed (%v) — entry marked restore-pending (rearm-refused), foreign name untouched, verified bytes recoverable at %s",
+					dest, rerr, hold.QuarantinePath())
 			} else if divergePersistPhase == "" {
 				logging.Warnf("replacement sweep %s: restored destination %s diverged after the backup was quarantined AND the verified move-back failed (%v) — the unowned backup name keeps its occupant, verified bytes recoverable at the quarantine name %s; nothing consumed, nothing removed", backup, dest, rerr, hold.QuarantinePath())
 			}
@@ -956,8 +940,8 @@ func (s *ReplacementSweeper) sweepOne(ctx context.Context, idx *replacementLedge
 		if claim.abandonIfRevoked("orphan destination publish", backup, dest) {
 			return 0
 		}
-		if rnErr := copyRestoreBytesNoReplace(s.fs, backup, dest); rnErr != nil {
-			logging.Warnf("replacement sweep restore %s→%s: %v", backup, dest, rnErr)
+		if _, err := copyRestoreBytesNoReplaceIdentityFacts(s.fs, backup, dest, nil); err != nil {
+			logging.Warnf("replacement sweep restore %s→%s: %v", backup, dest, err)
 			return 0
 		}
 		warnRetainedUnjournaledBackup(backup)
@@ -1023,7 +1007,8 @@ func (s *ReplacementSweeper) restoreAndConsume(ctx context.Context, row *models.
 	if freshRow.RevertStatus == models.RevertStatusReverted || freshRow.RevertStatus == models.RevertStatusNoOp {
 		return false
 	}
-	if journalEntryInstalled(freshRow, backupSlash) {
+	freshRep, hasFreshRep := findJournalEntry(freshRow, backupSlash)
+	if hasFreshRep && freshRep.Installed {
 		logging.Infof("replacement sweep %s: destination missing but install was confirmed — backup retained, no auto-restore", backup)
 		return false
 	}
@@ -1031,11 +1016,15 @@ func (s *ReplacementSweeper) restoreAndConsume(ctx context.Context, row *models.
 		logging.Warnf("replacement sweep %s: destination missing but the journal entry is rearm-refused restore-pending — restored bytes are gone and the backup name is unowned; entry and name retained untouched", backup)
 		return false
 	}
+	var freshEntry *models.ReplacementEntry
+	if hasFreshRep {
+		freshEntry = &freshRep
+	}
 	backupInfoBeforeCopy, _ := lstatRestoreSource(s.fs, backup)
 	if claim.abandonIfRevoked("destination publish", backup, dest) {
 		return false
 	}
-	restoredID, rnErr := copyRestoreBytesNoReplaceIdentityFacts(s.fs, backup, dest, journaledEntryFacts(freshRow, backupSlash))
+	restoredID, rnErr := copyRestoreBytesNoReplaceIdentityFacts(s.fs, backup, dest, freshEntry)
 	if rnErr != nil {
 		logging.Warnf("replacement sweep restore %s→%s: %v", backup, dest, rnErr)
 		return false
@@ -1095,7 +1084,11 @@ func (s *ReplacementSweeper) restoreAndConsume(ctx context.Context, row *models.
 	if claim.abandonIfRevoked("armed-entry backup quarantine removal", backup, dest) {
 		return false
 	}
-	removed, rmErr := s.quarantineAndRemoveRestoredBackup(ctx, row.ID, backup, dest, backupSlash, journaledEntryFacts(row, backupSlash), backupInfoBeforeCopy, claim, func() bool {
+	var rowEntry *models.ReplacementEntry
+	if rep, ok := findJournalEntry(row, backupSlash); ok {
+		rowEntry = &rep
+	}
+	removed, rmErr := s.quarantineAndRemoveRestoredBackup(ctx, row.ID, backup, dest, backupSlash, rowEntry, backupInfoBeforeCopy, claim, func() bool {
 		return !restoredDestStillOurs(s.fs, dest, restoredID)
 	}, "divergence recovery restore-pending persist", nil)
 	if rmErr != nil {
@@ -1115,26 +1108,23 @@ func (s *ReplacementSweeper) restoreAndConsume(ctx context.Context, row *models.
 	}
 
 	if claim.abandonIfRevoked("journal consumption", backup, dest) {
-		if markErr := s.persistPendingRemovalKind(ctx, row.ID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
-			logging.Warnf("replacement sweep %s: claim reclaimed after the backup removal — the consumption was skipped AND the rearm-refused restore-pending restage could not be persisted (%v) — restored destination retained, absent backup name untouched", backup, markErr)
-		}
+		s.persistPendingOrWarn(ctx, row.ID, backup, backupSlash, models.RestorePendingKindRearmRefused,
+			"claim reclaimed after the backup removal — the consumption was skipped AND the rearm-refused restore-pending restage could not be persisted (%v) — restored destination retained, absent backup name untouched", "")
 		return false
 	}
 	uErr := s.consumeJournalBackup(ctx, row.ID, backupSlash)
 	if uErr != nil {
 		if claim.abandonIfRevoked("consumption failure compensation (re-arm)", backup, dest) {
-			if markErr := s.persistPendingRemovalKind(ctx, row.ID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
-				logging.Warnf("replacement sweep %s: consumption failed (%v) under a reclaimed claim AND the rearm-refused restore-pending restage could not be persisted (%v) — restored destination retained, no re-arm attempted, absent backup name untouched", backup, uErr, markErr)
-			}
+			s.persistPendingOrWarn(ctx, row.ID, backup, backupSlash, models.RestorePendingKindRearmRefused,
+				"consumption failed (%v) under a reclaimed claim AND the rearm-refused restore-pending restage could not be persisted (%v) — restored destination retained, no re-arm attempted, absent backup name untouched", "", uErr)
 			return false
 		}
 		if rearmErr := rearmReplacementBackup(s.fs, dest, backup, backupInfo); rearmErr != nil {
 			persistKind := rearmPendingKind(rearmErr)
-			if markErr := s.persistPendingRemovalKind(ctx, row.ID, backupSlash, persistKind); markErr != nil {
-				logging.Warnf("replacement sweep %s: consumption failed (%v), re-arm failed (%v), and restore-pending persistence failed (%v) — restored destination retained, backup path untouched (pending kind %s)", backup, uErr, rearmErr, markErr, persistKind)
-			} else {
-				logging.Warnf("replacement sweep %s: consumption failed (%v) and re-arm failed (%v) — restored destination retained, cleanup marked restore-pending (%s)", backup, uErr, rearmErr, persistKind)
-			}
+			s.persistPendingOrWarn(ctx, row.ID, backup, backupSlash, persistKind,
+				"consumption failed (%v), re-arm failed (%v), and restore-pending persistence failed (%v) — restored destination retained, backup path untouched (pending kind %[4]s)",
+				"consumption failed (%v) and re-arm failed (%v) — restored destination retained, cleanup marked restore-pending (%s)",
+				uErr, rearmErr, persistKind)
 			return false
 		}
 		if !restoredDestStillOurs(s.fs, dest, restoredID) {
@@ -1279,11 +1269,10 @@ func (s *ReplacementSweeper) retryPendingRemovalClaimed(ctx context.Context, row
 			if claim.abandonIfRevoked("rearm-refused pending re-persist", backup, dest) {
 				return false
 			}
-			if markErr := s.persistPendingRemovalKind(ctx, rowID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
-				logging.Warnf("replacement sweep %s: rearm-refused pending consumption failed (%v) and restore-pending persistence failed (%v) — restored destination retained, unowned backup name untouched", backup, uErr, markErr)
-			} else {
-				logging.Warnf("replacement sweep %s: rearm-refused pending consumption failed: %v — restored destination retained, unowned backup name untouched", backup, uErr)
-			}
+			s.persistPendingOrWarn(ctx, rowID, backup, backupSlash, models.RestorePendingKindRearmRefused,
+				"rearm-refused pending consumption failed (%v) and restore-pending persistence failed (%v) — restored destination retained, unowned backup name untouched",
+				"rearm-refused pending consumption failed: %v — restored destination retained, unowned backup name untouched",
+				uErr)
 			return false
 		}
 		s.forgetPendingRemoval(backupSlash)
@@ -1296,7 +1285,7 @@ func (s *ReplacementSweeper) retryPendingRemovalClaimed(ctx context.Context, row
 	}
 	var rmErr error
 	if effectiveKind == models.RestorePendingKindPrune {
-		hold, qErr := quarantineReplacementBackupForPrune(s.fs, backup, "replacement sweep", &durableEntry, backupInfo)
+		hold, qErr := quarantineReplacementBackupForRemoval(s.fs, backup, "replacement sweep", &durableEntry, backupInfo)
 		if qErr != nil && hold != nil && hold.Moved() {
 			_ = s.persistPruneQuarantineLocked(rowID, durableEntry, hold.QuarantinePath())
 		}
@@ -1319,9 +1308,8 @@ func (s *ReplacementSweeper) retryPendingRemovalClaimed(ctx context.Context, row
 			return false
 		}
 		if errors.Is(rmErr, errReplacementBackupQuarantineVanished) && effectiveKind != models.RestorePendingKindPrune {
-			if markErr := s.persistPendingRemovalKind(ctx, rowID, backupSlash, models.RestorePendingKindRearmRefused); markErr != nil {
-				logging.Warnf("replacement sweep %s: vanished-quarantine removal could not persist the rearm-refused upgrade (%v after %v) — entry stays clean-pending for later arbitration", backup, markErr, rmErr)
-			}
+			s.persistPendingOrWarn(ctx, rowID, backup, backupSlash, models.RestorePendingKindRearmRefused,
+				"vanished-quarantine removal could not persist the rearm-refused upgrade (%v after %v) — entry stays clean-pending for later arbitration", "", rmErr)
 			return false
 		}
 		s.rememberPendingRemovalKind(backupSlash, effectiveKind)
@@ -1340,9 +1328,8 @@ func (s *ReplacementSweeper) retryPendingRemovalClaimed(ctx context.Context, row
 			return false
 		}
 		if effectiveKind == models.RestorePendingKindPrune {
-			if markErr := s.persistPendingRemovalKind(database.WithPruneMaintenance(ctx), rowID, backupSlash, models.RestorePendingKindPrune); markErr != nil {
-				logging.Warnf("replacement sweep %s: prune-pending consumption failed (%v) and marker persistence failed (%v)", backup, uErr, markErr)
-			}
+			s.persistPendingOrWarn(database.WithPruneMaintenance(ctx), rowID, backup, backupSlash, models.RestorePendingKindPrune,
+				"prune-pending consumption failed (%v) and marker persistence failed (%v)", "", uErr)
 			logging.Warnf("replacement sweep %s: prune-pending consumption failed: %v — backup cleanup will retry without re-arming from organized bytes", backup, uErr)
 			return false
 		}
@@ -1350,7 +1337,7 @@ func (s *ReplacementSweeper) retryPendingRemovalClaimed(ctx context.Context, row
 		if rearmErr := rearmReplacementBackup(s.fs, dest, backup, backupInfo); rearmErr != nil {
 			persistKind := rearmPendingKind(rearmErr)
 			fallbackKind = persistKind
-			if markErr := s.persistRestorePendingMarkerKind(ctx, rowID, backupSlash, persistKind); markErr != nil {
+			if markErr := updateParsedJournal(ctx, s.repo, rowID, updateRestorePendingMarkerTx(backupSlash, persistKind)); markErr != nil {
 				absoluteBackup, _ := filepath.Abs(backup)
 				logging.Warnf("replacement sweep failed to re-arm backup %s after pending cleanup failure (%v), re-arm failed (%v), and restore-pending persistence failed (%v) — restored destination retained, backup path untouched", absoluteBackup, uErr, rearmErr, markErr)
 			} else {

@@ -128,10 +128,6 @@ func buildDownloadHTTPCfg(cfg *config.Config, downloadCfg *downloader.Config, sc
 	}
 }
 
-func buildScanner(fs afero.Fs, snCfg *scanner.Config) scanner.ScannerInterface {
-	return scanner.NewScanner(fs, snCfg)
-}
-
 func buildScraper(scrapeCfg *scrape.Config, aggCfg *aggregator.Config, translator scrape.Translator, registry ScraperResolver, content database.ContentRepos, replacement database.ReplacementRepos) (scrape.ScraperInterface, aggregator.AggregatorInterface, error) {
 	if content.MovieRepo == nil {
 		return nil, nil, fmt.Errorf("buildScraper: movieRepo must not be nil")
@@ -142,14 +138,6 @@ func buildScraper(scrapeCfg *scrape.Config, aggCfg *aggregator.Config, translato
 		aggregator.NewAliasResolver(aggCfg.Metadata, content.ActressAliasRepo),
 	)
 	return scrape.New(registry, agg, content.ActressRepo, content.MovieRepo, scrapeCfg, translator), agg, nil
-}
-
-func buildMatcher(matchCfg *matcher.Config) (matcher.MatcherInterface, error) {
-	m, err := matcher.NewMatcher(matchCfg)
-	if err != nil {
-		return nil, fmt.Errorf("buildMatcher: %w", err)
-	}
-	return m, nil
 }
 
 func makeStrategyResolver(fs afero.Fs, orgCfg *organizer.Config, m matcher.MatcherInterface, engine *template.Engine, forceRename bool) StrategyResolverFunc {
@@ -166,27 +154,8 @@ func makeStrategyResolver(fs afero.Fs, orgCfg *organizer.Config, m matcher.Match
 	}
 }
 
-func newForcedRenameStrategyResolver(fs afero.Fs, orgCfg *organizer.Config, m matcher.MatcherInterface, engine *template.Engine) StrategyResolverFunc {
-	return makeStrategyResolver(fs, orgCfg, m, engine, true)
-}
-
-func buildOrganizer(fs afero.Fs, orgCfg *organizer.Config, engine *template.Engine, m matcher.MatcherInterface) organizer.OrganizerInterface {
-	return organizer.NewOrganizer(fs, orgCfg, engine, m)
-}
-
 func newStrategyResolver(fs afero.Fs, orgCfg *organizer.Config, m matcher.MatcherInterface, engine *template.Engine) StrategyResolverFunc {
 	return makeStrategyResolver(fs, orgCfg, m, engine, false)
-}
-
-func buildNFO(fs afero.Fs, nfoCfg *nfo.Config, engine *template.Engine) nfo.GeneratorInterface {
-	nfoConfig := *nfoCfg
-	nfoConfig.TemplateEngine = engine
-	return nfo.NewGenerator(fs, &nfoConfig)
-}
-
-func buildDownloader(httpCfg downloader.HTTPClientConfig, fs afero.Fs, downloadCfg *downloader.Config, engine *template.Engine) (downloader.DownloaderInterface, httpclient.HTTPClient) {
-	httpClient := downloader.NewHTTPClient(httpCfg)
-	return downloader.NewDownloader(httpClient, fs, downloadCfg, engine), httpClient
 }
 
 func buildPosterGenerator(fs afero.Fs, scrapeCfg *scrape.Config, httpClient httpclient.HTTPClient, idleTimeout time.Duration, globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver, trustedMediaCIDRs ...string) poster.PosterGenerator {
@@ -215,7 +184,7 @@ func buildOrchestratorConfigs(cfg *config.Config, dcs domainConfigs, fs afero.Fs
 			MediaFormatConfig: dcs.orgCfg.MediaFormatConfig,
 		},
 		ResolveStrategy:             newStrategyResolver(fs, dcs.orgCfg, fileMatcher, sharedEngine),
-		ResolveForcedRenameStrategy: newForcedRenameStrategyResolver(fs, dcs.orgCfg, fileMatcher, sharedEngine),
+		ResolveForcedRenameStrategy: makeStrategyResolver(fs, dcs.orgCfg, fileMatcher, sharedEngine, true),
 		NFOEnabled:                  cfg.Metadata.NFO.Feature.Enabled,
 		NFOPerFile:                  dcs.nfoCfg.PerFile,
 		DisplayTitle:                cfg.Metadata.NFO.Format.DisplayTitle,
@@ -249,14 +218,17 @@ func NewFactoryConfigFromRepos(cfg *config.Config, registry ScraperResolver, rep
 	fs := afero.NewOsFs()
 	sharedEngine := template.NewEngine()
 
-	fileMatcher, err := buildMatcher(dcs.matchCfg)
+	fileMatcher, err := matcher.NewMatcher(dcs.matchCfg)
 	if err != nil {
-		return workflowFactoryConfig{}, err
+		return workflowFactoryConfig{}, fmt.Errorf("buildMatcher: %w", err)
 	}
-	fileScanner := buildScanner(fs, dcs.snCfg)
-	fileOrganizer := buildOrganizer(fs, dcs.orgCfg, sharedEngine, fileMatcher)
-	nfoGenerator := buildNFO(fs, dcs.nfoCfg, sharedEngine)
-	mediaDownloader, httpClient := buildDownloader(downloadHTTPCfg, fs, dcs.downloadCfg, sharedEngine)
+	fileScanner := scanner.NewScanner(fs, dcs.snCfg)
+	fileOrganizer := organizer.NewOrganizer(fs, dcs.orgCfg, sharedEngine, fileMatcher)
+	nfoConfig := *dcs.nfoCfg
+	nfoConfig.TemplateEngine = sharedEngine
+	nfoGenerator := nfo.NewGenerator(fs, &nfoConfig)
+	httpClient := downloader.NewHTTPClient(downloadHTTPCfg)
+	mediaDownloader := downloader.NewDownloader(httpClient, fs, dcs.downloadCfg, sharedEngine)
 	posterIdleTimeout := time.Duration(dcs.downloadCfg.DownloadTimeout) * time.Second
 	posterHTTPClient := httpclient.NewAdaptiveMediaProxyHTTPClient(cfg.Scrapers.Proxy, cfg.Output.Download.DownloadProxy, downloadHTTPCfg.ProxyResolvers, 0, posterIdleTimeout, cfg.Scrapers.TrustedMediaCIDRs...)
 	posterGen := buildPosterGenerator(fs, dcs.scrapeCfg, posterHTTPClient, posterIdleTimeout, cfg.Scrapers.Proxy, cfg.Output.Download.DownloadProxy, downloadHTTPCfg.ProxyResolvers, cfg.Scrapers.TrustedMediaCIDRs...)

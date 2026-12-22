@@ -17,7 +17,65 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/worker"
+	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
+
+type movieResultFinder interface {
+	FindMovieResultForMovieID(movieID string) (*resultstore.MovieResult, error)
+}
+
+func resolvePosterID(lookup movieResultFinder, movieID string) (string, error) {
+	posterID := movieID
+	movieResult, _ := lookup.FindMovieResultForMovieID(movieID)
+	if movieResult != nil && movieResult.Movie != nil && movieResult.Movie.ID != "" {
+		posterID = movieResult.Movie.ID
+	}
+	if !poster.IsSafePosterFileID(posterID) {
+		return "", fmt.Errorf("invalid movie ID for poster operation")
+	}
+	return posterID, nil
+}
+
+type posterEditContext struct {
+	jobID    string
+	resultID string
+	movieID  string
+	tmpDir   string
+	job      worker.BatchJobInterface
+	result   *resultstore.MovieResult
+	snap     *core.RuntimeSnapshot
+	release  func()
+}
+
+func admitPosterEdit(c *gin.Context, rt *core.APIRuntime) (*posterEditContext, bool) {
+	jobID, resultID := c.Param("id"), c.Param("resultId")
+	job, release, admitted := admitOrWriteError(c, rt.Deps().GetJobStore().AcquireEditAccess)
+	if !admitted {
+		return nil, false
+	}
+	result, _, ok := lookupResultOrNotFound(c, job, resultID)
+	if !ok {
+		release()
+		return nil, false
+	}
+	snap, snapErr := snapshotForJob(c.Request.Context(), rt, job)
+	if core.WriteInternalErrorIf(c, snapErr) {
+		release()
+		return nil, false
+	}
+	return &posterEditContext{
+		jobID: jobID, resultID: resultID, movieID: result.FileMatchInfo.MovieID,
+		tmpDir: resolveJobTempDir(job, snap), job: job, result: result, snap: snap, release: release,
+	}, true
+}
+
+func ensureSameMovieFamily(job worker.BatchJobInterface, resultID, movieID, op string) error {
+	if cur, _, found := job.GetFileResultByResultID(resultID); found && cur != nil && cur.FileMatchInfo.MovieID != "" &&
+		!strings.EqualFold(strings.TrimSpace(cur.FileMatchInfo.MovieID), strings.TrimSpace(movieID)) {
+		return &worker.EditAdmissionConflictError{Message: fmt.Sprintf("result %s moved to family %s during %s; retry", resultID, cur.FileMatchInfo.MovieID, op)}
+	}
+	return nil
+}
 
 func resolveJobTempDir(job worker.BatchJobInterface, snap *core.RuntimeSnapshot) string {
 	if job != nil {
@@ -45,27 +103,16 @@ func resolveJobTempDir(job worker.BatchJobInterface, snap *core.RuntimeSnapshot)
 // @Router /api/v1/batch/{id}/results/{resultId}/poster-crop [post]
 func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		jobID, resultID := c.Param("id"), c.Param("resultId")
 		req, ok := core.BindJSON[contracts.PosterCropRequest](c)
 		if !ok {
 			return
 		}
-		job, release, admitted := admitOrWriteError(c, rt.Deps().GetJobStore().AcquireEditAccess)
-		if !admitted {
-			return
-		}
-		defer release()
-
-		result, _, ok := lookupResultOrNotFound(c, job, resultID)
+		pe, ok := admitPosterEdit(c, rt)
 		if !ok {
 			return
 		}
-		movieID := result.FileMatchInfo.MovieID
-
-		snap, snapErr := snapshotForJob(c.Request.Context(), rt, job)
-		if core.WriteInternalErrorIf(c, snapErr) {
-			return
-		}
+		defer pe.release()
+		jobID, resultID, movieID, job, snap, tmpDir := pe.jobID, pe.resultID, pe.movieID, pe.job, pe.snap, pe.tmpDir
 		maxPosterHeight := overrideOr(snap.APIConfig().BatchConfig().MaxPosterHeight, req.MaxPosterHeight)
 
 		var bounds *models.CropBounds
@@ -77,9 +124,8 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 		var posterRevision *uint64
 		var posterFingerprint string
 		opErr := job.WithMovieEditLock(movieID, func(m *worker.LockedMovieOps) error {
-			if cur, _, rfound := job.GetFileResultByResultID(resultID); rfound && cur != nil && cur.FileMatchInfo.MovieID != "" &&
-				!strings.EqualFold(strings.TrimSpace(cur.FileMatchInfo.MovieID), strings.TrimSpace(movieID)) {
-				return &worker.EditAdmissionConflictError{Message: fmt.Sprintf("result %s moved to family %s during crop; retry", resultID, cur.FileMatchInfo.MovieID)}
+			if err := ensureSameMovieFamily(job, resultID, movieID, "crop"); err != nil {
+				return err
 			}
 			posterID, err := resolvePosterID(job, movieID)
 			if err != nil {
@@ -88,7 +134,6 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 
 			fs := rt.Deps().GetFs()
-			tmpDir := resolveJobTempDir(job, snap)
 			dir := poster.TempPosterDir(tmpDir, jobID)
 
 			expectedRevision := req.ExpectedPosterRevision
@@ -209,35 +254,24 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 // @Router /api/v1/batch/{id}/results/{resultId}/poster-from-url [post]
 func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		jobID, resultID := c.Param("id"), c.Param("resultId")
 		req, ok := core.BindJSON[contracts.PosterFromURLRequest](c)
 		if !ok {
 			return
 		}
-		job, release, admitted := admitOrWriteError(c, rt.Deps().GetJobStore().AcquireEditAccess)
-		if !admitted {
-			return
-		}
-		defer release()
-
-		result, _, ok := lookupResultOrNotFound(c, job, resultID)
+		pe, ok := admitPosterEdit(c, rt)
 		if !ok {
 			return
 		}
-		movieID := result.FileMatchInfo.MovieID
+		defer pe.release()
+		jobID, resultID, movieID, job, snap, tmpDir := pe.jobID, pe.resultID, pe.movieID, pe.job, pe.snap, pe.tmpDir
 
 		posterID, err := resolvePosterID(job, movieID)
 		if core.WriteErrorIf(c, http.StatusBadRequest, err) {
 			return
 		}
-		snap, snapErr := snapshotForJob(c.Request.Context(), rt, job)
-		if core.WriteInternalErrorIf(c, snapErr) {
-			return
-		}
 		batchCfg := snap.APIConfig().BatchConfig()
-		tmpDir := resolveJobTempDir(job, snap)
 
-		scalarRev := result.Revision
+		scalarRev := pe.result.Revision
 		stageID := poster.NextStageID(posterID, "stage")
 		var dlErr error
 		var croppedURL string
@@ -257,10 +291,9 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 		if dlErr == nil {
 			opErr = job.WithMovieEditLock(movieID, func(m *worker.LockedMovieOps) error {
 				backup := poster.BackupPair(rt.Deps().GetFs(), tmpDir, jobID, posterID)
-				if live, _, found := job.GetFileResultByResultID(resultID); found && live != nil && live.FileMatchInfo.MovieID != "" &&
-					!strings.EqualFold(strings.TrimSpace(live.FileMatchInfo.MovieID), strings.TrimSpace(movieID)) {
+				if err := ensureSameMovieFamily(job, resultID, movieID, "the URL download"); err != nil {
 					backup.Restore()
-					return &worker.EditAdmissionConflictError{Message: fmt.Sprintf("result %s moved to family %s during the URL download; retry", resultID, live.FileMatchInfo.MovieID)}
+					return err
 				}
 				if live, _, found := job.GetFileResultByResultID(resultID); found && live.Revision != scalarRev {
 					backup.Restore()

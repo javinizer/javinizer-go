@@ -40,6 +40,14 @@ SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = ? AND jobs.status = ?)
 RETURNING id`
 
+func operationBaseArgs(op *models.BatchFileOperation) []any {
+	return []any{
+		op.BatchJobID, op.MovieID, op.OriginalPath, op.NewPath, op.OperationType,
+		op.NFOSnapshot, op.NFOPath, op.GeneratedFiles, op.RevertStatus, op.RevertedAt,
+		op.InPlaceRenamed, op.OriginalDirPath, op.CreatedAt, op.UpdatedAt,
+	}
+}
+
 func createInsertArgs(op *models.BatchFileOperation, now time.Time) []any {
 	if op.OperationType == "" {
 		op.OperationType = models.OperationTypeMove
@@ -53,12 +61,7 @@ func createInsertArgs(op *models.BatchFileOperation, now time.Time) []any {
 	if op.UpdatedAt.IsZero() {
 		op.UpdatedAt = now
 	}
-	return []any{
-		op.BatchJobID, op.MovieID, op.OriginalPath, op.NewPath, op.OperationType,
-		op.NFOSnapshot, op.NFOPath, op.GeneratedFiles, op.RevertStatus, op.RevertedAt,
-		op.InPlaceRenamed, op.OriginalDirPath, op.CreatedAt, op.UpdatedAt,
-		op.BatchJobID, pruningJobStatus,
-	}
+	return append(operationBaseArgs(op), op.BatchJobID, pruningJobStatus)
 }
 
 func insertOperationTx(db *gorm.DB, op *models.BatchFileOperation) error {
@@ -236,12 +239,7 @@ WHERE id = ? AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = ? AND jobs.statu
 
 func updateArgs(op *models.BatchFileOperation, now time.Time) []any {
 	op.UpdatedAt = now
-	return []any{
-		op.BatchJobID, op.MovieID, op.OriginalPath, op.NewPath, op.OperationType,
-		op.NFOSnapshot, op.NFOPath, op.GeneratedFiles, op.RevertStatus, op.RevertedAt,
-		op.InPlaceRenamed, op.OriginalDirPath, op.CreatedAt, op.UpdatedAt,
-		op.ID, op.BatchJobID, pruningJobStatus,
-	}
+	return append(operationBaseArgs(op), op.ID, op.BatchJobID, pruningJobStatus)
 }
 
 // Update saves all fields of the given batch file operation record.
@@ -393,9 +391,22 @@ func (r *BatchFileOperationRepository) FindOperationsByDestination(ctx context.C
 	if err != nil {
 		return nil, err
 	}
-	return (fallbackSeam{}).finish(ctx, candidates, destination, fsutil.DestKey, func(ctx2 context.Context) ([]models.BatchFileOperation, error) {
-		return r.findDestinationCandidates(ctx2, destination)
-	})
+	matched := matchOpsByDestination(candidates, destination, fsutil.DestKey)
+	fallback, ferr := r.findDestinationCandidates(ctx, destination)
+	if ferr != nil {
+		return nil, wrapDBErr("find", "batch file operations by destination fallback", ferr)
+	}
+	seen := map[uint]bool{}
+	for i := range matched {
+		seen[matched[i].ID] = true
+	}
+	for _, op := range matchOpsByDestination(fallback, destination, fsutil.DestKey) {
+		if !seen[op.ID] {
+			matched = append(matched, op)
+			seen[op.ID] = true
+		}
+	}
+	return matched, nil
 }
 
 func hasCaseFoldingNonASCII(s string) bool {
@@ -453,43 +464,30 @@ func (r *BatchFileOperationRepository) findDestinationCandidates(ctx context.Con
 	)
 }
 
-type fallbackSeam struct{}
-
-func (fallbackSeam) finish(ctx context.Context, candidates []models.BatchFileOperation, destination string, norm func(string) string, ledgerScan func(context.Context) ([]models.BatchFileOperation, error)) ([]models.BatchFileOperation, error) {
-	matched := matchOpsByDestination(candidates, destination, norm)
-	fallback, ferr := ledgerScan(ctx)
-	if ferr != nil {
-		return nil, wrapDBErr("find", "batch file operations by destination fallback", ferr)
-	}
-	seen := map[uint]bool{}
-	for i := range matched {
-		seen[matched[i].ID] = true
-	}
-	for _, op := range matchOpsByDestination(fallback, destination, norm) {
-		if !seen[op.ID] {
-			matched = append(matched, op)
-			seen[op.ID] = true
-		}
-	}
-	return matched, nil
-}
-
-func matchOpsByDestination(ops []models.BatchFileOperation, destination string, norm func(string) string) []models.BatchFileOperation {
-	want := norm(destination)
+func filterOperationsByLedger(ops []models.BatchFileOperation, keep func(models.GeneratedFilesJSON) bool) []models.BatchFileOperation {
 	matched := make([]models.BatchFileOperation, 0, len(ops))
 	for _, op := range ops {
 		gf, perr := models.ParseGeneratedFiles(op.GeneratedFiles)
 		if perr != nil {
 			continue
 		}
-		for _, rep := range gf.Replacements {
-			if norm(rep.Destination) == want {
-				matched = append(matched, op)
-				break
-			}
+		if keep(gf) {
+			matched = append(matched, op)
 		}
 	}
 	return matched
+}
+
+func matchOpsByDestination(ops []models.BatchFileOperation, destination string, norm func(string) string) []models.BatchFileOperation {
+	want := norm(destination)
+	return filterOperationsByLedger(ops, func(gf models.GeneratedFilesJSON) bool {
+		for _, rep := range gf.Replacements {
+			if norm(rep.Destination) == want {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // FindOperationsWithReplacements returns operations whose ledger records at least one replacement entry, regardless of revert status.
@@ -501,17 +499,9 @@ func (r *BatchFileOperationRepository) FindOperationsWithReplacements(ctx contex
 	if err != nil {
 		return nil, err
 	}
-	matched := make([]models.BatchFileOperation, 0, len(candidates))
-	for _, op := range candidates {
-		gf, perr := models.ParseGeneratedFiles(op.GeneratedFiles)
-		if perr != nil {
-			continue
-		}
-		if len(gf.Replacements) > 0 {
-			matched = append(matched, op)
-		}
-	}
-	return matched, nil
+	return filterOperationsByLedger(candidates, func(gf models.GeneratedFilesJSON) bool {
+		return len(gf.Replacements) > 0
+	}), nil
 }
 
 // FindOperationsWithLedger returns every operation carrying a non-empty generated-files ledger of any shape.

@@ -1,11 +1,32 @@
 package batch
 
 import (
+	"path/filepath"
+	"strings"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/applyplan"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
+
+func batchBrowseSourcePath(files []string, totalFiles int) string {
+	if totalFiles <= 0 || len(files) != totalFiles {
+		return ""
+	}
+	parent := ""
+	for _, source := range files {
+		if !filepath.IsAbs(source) || filepath.Clean(source) != source || strings.ContainsRune(source, '\x00') {
+			return ""
+		}
+		dir := filepath.Dir(source)
+		if filepath.Dir(dir) == dir || (parent != "" && dir != parent) {
+			return ""
+		}
+		parent = dir
+	}
+	return parent
+}
 
 func cloneStringSlice(values []string) []string {
 	if len(values) == 0 {

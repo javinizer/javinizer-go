@@ -65,7 +65,9 @@ var PathBackslashesAreSeparators = runtime.GOOS == "windows"
 type caseSensitivityProbe func(root string) (bool, error)
 
 // CaseSensitiveProbe is the process-wide probe seam.
-var CaseSensitiveProbe caseSensitivityProbe = defaultCaseSensitiveProbe
+var CaseSensitiveProbe caseSensitivityProbe = func(root string) (bool, error) {
+	return probeCaseSensitive(osCaseProbeOps, root)
+}
 
 const caseProbeMaxAttempts = 8
 
@@ -130,13 +132,13 @@ func singleFlightProbe(mu *sync.Mutex, cache map[string]bool, inflight map[strin
 	return result
 }
 
-func cachedProbeResult(mu *sync.Mutex, cache map[string]bool, root string, missDefault bool) (bool, bool) {
+func cachedProbeResult(mu *sync.Mutex, cache map[string]bool, root string, missDefault bool) bool {
 	mu.Lock()
 	defer mu.Unlock()
 	if result, ok := cache[root]; ok {
-		return result, true
+		return result
 	}
-	return missDefault, false
+	return missDefault
 }
 
 // ResetCaseSensitivityCache clears the cached case-sensitivity probes and in-flight slots (primarily for tests).
@@ -209,23 +211,17 @@ func (r *DestKeyResolver) KeyNonProbing(p string) string {
 	if posture, ok := r.postures[root]; ok {
 		return posture.key(p)
 	}
-	caseSensitive, _ := cachedCaseSensitivity(root)
-	normInsensitive, _ := cachedNormalizationInsensitivity(root)
+	caseSensitive := cachedProbeResult(&caseSensitivityCacheMu, caseSensitivityCache, root, true)
+	normInsensitive := cachedProbeResult(&normalizationCacheMu, normalizationCache, root, false)
 	posture := destKeyPosture{caseSensitive: caseSensitive, normInsensitive: normInsensitive}
 	r.postures[root] = posture
 	return posture.key(p)
 }
 
-func cachedCaseSensitivity(root string) (sensitive, definitive bool) {
-	return cachedProbeResult(&caseSensitivityCacheMu, caseSensitivityCache, root, true)
-}
-
-func cachedNormalizationInsensitivity(root string) (insensitive, definitive bool) {
-	return cachedProbeResult(&normalizationCacheMu, normalizationCache, root, false)
-}
-
 // NormalizationProbe is the process-wide Unicode-normalization probe seam.
-var NormalizationProbe caseSensitivityProbe = defaultNormalizationInsensitiveProbe
+var NormalizationProbe caseSensitivityProbe = func(root string) (bool, error) {
+	return probeNormalizationInsensitive(osCaseProbeOps, root)
+}
 
 var (
 	normalizationCacheMu  sync.Mutex
@@ -245,10 +241,6 @@ func IsNormalizationInsensitiveRoot(root string) bool {
 
 func normProbeName() string {
 	return ".javinizer_norm_probe_" + caseProbeToken() + "_a\u0308"
-}
-
-func defaultNormalizationInsensitiveProbe(root string) (bool, error) {
-	return probeNormalizationInsensitive(osCaseProbeOps, root)
 }
 
 var probeSameFile = os.SameFile
@@ -449,21 +441,13 @@ func caseProbeName() string {
 	return ".javinizer_case_probe_" + caseProbeToken()
 }
 
-func defaultCaseSensitiveProbe(root string) (bool, error) {
-	return probeCaseSensitive(osCaseProbeOps, root)
-}
-
 func probeCaseSensitive(ops caseProbeOps, root string) (bool, error) {
 	return runAlternateNameProbe(ops, root, caseProbeName, strings.ToUpper, false)
 }
 
 // Acquire blocks until the mutex for key is held and returns a release function.
 func (r *KeyedLockRegistry) Acquire(key string) func() {
-	return r.acquireFolded(r.foldKey(key))
-}
-
-func (r *KeyedLockRegistry) acquireFolded(folded string) func() {
-	return r.acquireLock(folded, false)
+	return r.acquireLock(r.foldKey(key), false)
 }
 
 func (r *KeyedLockRegistry) acquireLock(folded string, shared bool) func() {
@@ -523,7 +507,7 @@ func (r *KeyedLockRegistry) AcquireMany(keys []string) func() {
 	}
 	releases := make([]func(), 0, len(folded))
 	for _, k := range folded {
-		releases = append(releases, r.acquireFolded(k))
+		releases = append(releases, r.acquireLock(k, false))
 	}
 	return func() {
 		for i := len(releases) - 1; i >= 0; i-- {

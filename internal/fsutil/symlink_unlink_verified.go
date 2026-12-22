@@ -35,7 +35,7 @@ func vacateLinkObjectNoReplace(fs afero.Fs, name, terminal string) error {
 
 // UnlinkSymlinkVerified removes the symlink object at name only when it provably still carries the pinned readlink payload.
 func UnlinkSymlinkVerified(fs afero.Fs, name, expectTarget string) error {
-	return unlinkVacatedVerified(fs, name, "bound symlink-unlink", vacateLinkObjectNoReplace, func(terminal string, term os.FileInfo) error {
+	return unlinkVacatedVerified(fs, name, "bound symlink-unlink", "occupant preserved byte-intact", vacateLinkObjectNoReplace, func(terminal string, term os.FileInfo) error {
 		if term.Mode()&os.ModeSymlink == 0 {
 			return fmt.Errorf("bound symlink-unlink terminal %s is not the pinned symlink object (mode %v) — occupant preserved (never unlinked): %w", terminal, term.Mode(), ErrTakeAsideForeign)
 		}

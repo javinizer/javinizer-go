@@ -27,10 +27,6 @@ func WithPruneMaintenance(ctx context.Context) context.Context {
 	return context.WithValue(ctx, pruneMaintenanceContextKey{}, true)
 }
 
-func pruneMaintenance(ctx context.Context) bool {
-	return ctx != nil && ctx.Value(pruneMaintenanceContextKey{}) == true
-}
-
 // JobRepository persists and queries Job records via GORM, composing BaseRepository for common operations.
 type JobRepository struct {
 	*BaseRepository[models.Job, string]
@@ -56,12 +52,6 @@ func (r *JobRepository) SetOrganizedJobPruneHook(hook func(context.Context, []mo
 	r.pruneMu.Lock()
 	r.pruneHook = hook
 	r.pruneMu.Unlock()
-}
-
-func (r *JobRepository) organizedJobPruneHook() func(context.Context, []models.BatchFileOperation) error {
-	r.pruneMu.RLock()
-	defer r.pruneMu.RUnlock()
-	return r.pruneHook
 }
 
 // Create inserts a new job record, delegating to the base repository.
@@ -153,19 +143,16 @@ func (r *JobRepository) saveVersioned(ctx context.Context, job *models.Job, oper
 
 func preserveDurableEnvelopeColumns(candidate, durable *models.Job) {
 	candidate.EnvelopeGeneration = durable.EnvelopeGeneration
-	candidate.ApplyPlan = cloneStringPtr(durable.ApplyPlan)
+	if durable.ApplyPlan == nil {
+		candidate.ApplyPlan = nil
+	} else {
+		copied := *durable.ApplyPlan
+		candidate.ApplyPlan = &copied
+	}
 	candidate.Files = durable.Files
 	candidate.Results = durable.Results
 	candidate.Excluded = durable.Excluded
 	candidate.FileMatchInfo = durable.FileMatchInfo
-}
-
-func cloneStringPtr(value *string) *string {
-	if value == nil {
-		return nil
-	}
-	copy := *value
-	return &copy
 }
 
 // CommitEnvelope compare-and-accepts a job envelope at the next durable generation.
@@ -262,7 +249,9 @@ func (r *JobRepository) DeleteOrganizedOlderThan(ctx context.Context, date time.
 	var prunedJobs []models.Job
 	var prunedOps []models.BatchFileOperation
 	cutoff := date.UTC().Format(sqliteTimeFormat)
-	hook := r.organizedJobPruneHook()
+	r.pruneMu.RLock()
+	hook := r.pruneHook
+	r.pruneMu.RUnlock()
 	err := r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&models.Job{}).
 			Where("status = ? AND datetime(organized_at) < datetime(?)", models.JobStatusOrganized, cutoff).

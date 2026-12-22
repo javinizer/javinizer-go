@@ -16,16 +16,12 @@ type CreditCollisionRepository struct {
 	*BaseRepository[models.CreditCollision, uint]
 }
 
-func creditCollisionLabel(c models.CreditCollision) string {
-	return fmt.Sprintf("%d/%s", c.CreditID, c.Field)
-}
-
 // NewCreditCollisionRepository constructs a CreditCollisionRepository backed by the given DB.
 func NewCreditCollisionRepository(db *DB) *CreditCollisionRepository {
 	return &CreditCollisionRepository{
 		BaseRepository: NewBaseRepository[models.CreditCollision, uint](
 			db, "credit collision",
-			creditCollisionLabel,
+			func(c models.CreditCollision) string { return fmt.Sprintf("%d/%s", c.CreditID, c.Field) },
 			WithNewEntity[models.CreditCollision, uint](func() models.CreditCollision { return models.CreditCollision{} }),
 		),
 	}
@@ -138,11 +134,7 @@ func (r *CreditCollisionRepository) Resolve(ctx context.Context, collisionID uin
 }
 
 func (r *CreditCollisionRepository) resolveWithResolutionDeferredTx(tx *gorm.DB, collisionID uint, resolution string) error {
-	return r.resolveDeferredTx(tx, collisionID, collisionResolutionUpdates(models.CollisionStatusResolved, resolution))
-}
-
-func (r *CreditCollisionRepository) resolveDeferredTx(tx *gorm.DB, collisionID uint, updates map[string]interface{}) error {
-	if err := tx.Model(&models.CreditCollision{}).Where("id = ?", collisionID).Updates(updates).Error; err != nil {
+	if err := tx.Model(&models.CreditCollision{}).Where("id = ?", collisionID).Updates(collisionResolutionUpdates(models.CollisionStatusResolved, resolution)).Error; err != nil {
 		return wrapDBErr("resolve", fmt.Sprintf("collision %d", collisionID), err)
 	}
 	return nil
@@ -160,20 +152,16 @@ func (r *CreditCollisionRepository) Reopen(ctx context.Context, collisionID uint
 	})
 }
 
-func (r *CreditCollisionRepository) transferDeferredTx(tx *gorm.DB, fromCreditID, toCreditID uint, toMovieContentID string) error {
-	return tx.Model(&models.CreditCollision{}).
-		Where("credit_id = ?", fromCreditID).
-		Updates(map[string]any{
-			"credit_id":        toCreditID,
-			"movie_content_id": toMovieContentID,
-			colUpdatedAt:       time.Now().UTC(),
-		}).Error
-}
-
 // TransferTx atomically moves collisions and finalizes quarantine.
 func (r *CreditCollisionRepository) TransferTx(tx *gorm.DB, fromCreditID, toCreditID uint, toMovieContentID string) error {
 	return runCandidateQuarantineMutationTx(tx, func(scoped *gorm.DB) error {
-		return r.transferDeferredTx(scoped, fromCreditID, toCreditID, toMovieContentID)
+		return scoped.Model(&models.CreditCollision{}).
+			Where("credit_id = ?", fromCreditID).
+			Updates(map[string]any{
+				"credit_id":        toCreditID,
+				"movie_content_id": toMovieContentID,
+				colUpdatedAt:       time.Now().UTC(),
+			}).Error
 	})
 }
 

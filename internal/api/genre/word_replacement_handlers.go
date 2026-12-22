@@ -20,12 +20,8 @@ type wordReplacementImportRequest struct {
 	IncludeDefaults bool                           `json:"includeDefaults"`
 }
 
-func validateMatchModeParam(mode string) bool {
-	return mode == "" || models.IsValidMatchMode(mode)
-}
-
 func validateWordMatchMode(mode string) string {
-	if !validateMatchModeParam(mode) {
+	if mode != "" && !models.IsValidMatchMode(mode) {
 		return "match_mode must be literal or wildcard"
 	}
 	return ""
@@ -38,7 +34,7 @@ func wordReplacementSpec(deps GenreDeps) replacementSpec[models.WordReplacement]
 		originalOf:   func(r *models.WordReplacement) string { return r.Original },
 		validateMode: validateWordMatchMode,
 		normalizeMode: func(mode string) (string, bool) {
-			if !validateMatchModeParam(mode) {
+			if mode != "" && !models.IsValidMatchMode(mode) {
 				return "", false
 			}
 			if mode == "" {
@@ -83,10 +79,6 @@ func updateWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.Hand
 
 func deleteWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
 	return deleteReplacementHandler(wordReplacementSpec(deps), invalidate)
-}
-
-func exportWordReplacements(deps GenreDeps) gin.HandlerFunc {
-	return exportReplacements(deps.WordReplacementRepo)
 }
 
 func importWordReplacements(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {

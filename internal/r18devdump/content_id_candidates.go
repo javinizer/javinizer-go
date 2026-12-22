@@ -3,6 +3,7 @@ package r18devdump
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -47,14 +48,7 @@ func contentIDCandidates(id string, markerAware bool) []string {
 			case "9", "1":
 				series, numStr = t28Series, m[2]
 			default:
-				knownT := false
-				for _, prefix := range ContentIDPrefixLookup["t"] {
-					if prefix == m[1] {
-						knownT = true
-						break
-					}
-				}
-				if !knownT {
+				if !slices.Contains(ContentIDPrefixLookup["t"], m[1]) {
 					return []string{direct}
 				}
 			}
@@ -82,19 +76,11 @@ func expandCandidates(direct, series, numStr string, markerAware bool) []string 
 		prefixes = []string{"", "1"}
 	}
 
-	var variations []string
-	seen := make(map[string]bool)
-
-	add := func(v string) {
-		if !seen[v] {
-			seen[v] = true
-			variations = append(variations, v)
-		}
-	}
+	variations := make([]string, 0, len(prefixes)*2+1)
+	seen := make(map[string]bool, len(prefixes)*2+1)
 
 	for _, prefix := range prefixes {
-		add(prefix + series + padded5)
-		add(prefix + series + padded3)
+		variations = appendUniqueBy(variations, seen, nil, prefix+series+padded5, prefix+series+padded3)
 	}
 
 	if direct != "" {
@@ -110,10 +96,24 @@ func expandCandidates(direct, series, numStr string, markerAware bool) []string 
 			}
 			return append([]string{direct}, variations...)
 		}
-		add(direct)
+		variations = appendUniqueBy(variations, seen, nil, direct)
 	}
 
 	return variations
+}
+
+func appendUniqueBy(dst []string, seen map[string]bool, keyFn func(string) string, items ...string) []string {
+	for _, item := range items {
+		key := item
+		if keyFn != nil {
+			key = keyFn(item)
+		}
+		if !seen[key] {
+			seen[key] = true
+			dst = append(dst, item)
+		}
+	}
+	return dst
 }
 
 func appendUniqueCandidates(base, extra []string) []string {
@@ -121,13 +121,7 @@ func appendUniqueCandidates(base, extra []string) []string {
 	for _, c := range base {
 		seen[c] = true
 	}
-	for _, c := range extra {
-		if !seen[c] {
-			seen[c] = true
-			base = append(base, c)
-		}
-	}
-	return base
+	return appendUniqueBy(base, seen, nil, extra...)
 }
 
 var prefixedT28RemasterBaseRegex = regexp.MustCompile(`^(\d+)t28(\d+)$`)
@@ -206,20 +200,19 @@ func SplitSeriesAndNumber(id string) (string, string) {
 	return "", ""
 }
 
-func isAlpha(s string) bool {
+func allMatchASCII(s string, ok func(rune) bool) bool {
 	for _, r := range s {
-		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+		if !ok(r) {
 			return false
 		}
 	}
 	return len(s) > 0
 }
 
+func isAlpha(s string) bool {
+	return allMatchASCII(s, func(r rune) bool { return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') })
+}
+
 func isDigit(s string) bool {
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return len(s) > 0
+	return allMatchASCII(s, func(r rune) bool { return r >= '0' && r <= '9' })
 }

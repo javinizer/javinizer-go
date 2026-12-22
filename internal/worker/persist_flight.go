@@ -129,7 +129,7 @@ func (f *jobPersistFlight) acquireExclusive(ctx context.Context) (func(), error)
 			return nil, ctx.Err()
 		}
 	}
-	return func() { f.releaseExclusive() }, nil
+	return f.releaseExclusive, nil
 }
 
 func (f *jobPersistFlight) releaseExclusive() {
