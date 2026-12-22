@@ -2,7 +2,6 @@
  import type { ActressNameSyncSource } from '$lib/api/types/actress-name-sync';
  import * as m from '$lib/paraglide/messages';
  let { source }: { source: ActressNameSyncSource } = $props();
- // Provenance is display-only; never render an executable source-provided scheme.
  let safeURL = $derived.by(() => {
   try { const u = new URL(source.source_url); return ['https:', 'http:'].includes(u.protocol) && !u.username && !u.password ? u.href : null; } catch { return null; }
  });

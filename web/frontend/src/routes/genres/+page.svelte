@@ -33,64 +33,54 @@
 	let newFavorite = $state('');
 	let bulkFavorites = $state('');
 
-	const addIgnoredMutation = createMutation(() => ({
-		mutationFn: (genre: string) => apiClient.addIgnoredGenre({ genre }),
-		onSuccess: () => {
-			newIgnored = '';
-			void queryClient.invalidateQueries({ queryKey: ['genre-ignored'] });
-			void queryClient.invalidateQueries({ queryKey: ['config'] });
-		},
-		onError: (err: Error) => {
-			toastStore.error(err.message || m.genres_ignore_failed(), 4000);
-		},
-	}));
+	function genreMutation<TArg, TRes>(
+		queryKey: string,
+		mutationFn: (arg: TArg) => Promise<TRes>,
+		fallbackError: () => string,
+		onDone?: (res: TRes) => void,
+	) {
+		return createMutation(() => ({
+			mutationFn,
+			onSuccess: (res) => {
+				onDone?.(res);
+				void queryClient.invalidateQueries({ queryKey: [queryKey] });
+				void queryClient.invalidateQueries({ queryKey: ['config'] });
+			},
+			onError: (err: Error) => toastStore.error(err.message || fallbackError(), 4000),
+		}));
+	}
 
-	const deleteIgnoredMutation = createMutation(() => ({
-		mutationFn: (genre: string) => apiClient.deleteIgnoredGenre(genre),
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: ['genre-ignored'] });
-			void queryClient.invalidateQueries({ queryKey: ['config'] });
-		},
-		onError: (err: Error) => {
-			toastStore.error(err.message || m.genres_remove_ignored_failed(), 4000);
-		},
-	}));
-
-	const addFavoriteMutation = createMutation(() => ({
-		mutationFn: (genre: string) => apiClient.addFavoriteGenre({ genre }),
-		onSuccess: () => {
-			newFavorite = '';
-			void queryClient.invalidateQueries({ queryKey: ['genre-favorites'] });
-			void queryClient.invalidateQueries({ queryKey: ['config'] });
-		},
-		onError: (err: Error) => {
-			toastStore.error(err.message || m.genres_add_favorite_failed(), 4000);
-		},
-	}));
-
-	const deleteFavoriteMutation = createMutation(() => ({
-		mutationFn: (genre: string) => apiClient.deleteFavoriteGenre(genre),
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: ['genre-favorites'] });
-			void queryClient.invalidateQueries({ queryKey: ['config'] });
-		},
-		onError: (err: Error) => {
-			toastStore.error(err.message || m.genres_remove_favorite_failed(), 4000);
-		},
-	}));
-
-	const replaceFavoritesMutation = createMutation(() => ({
-		mutationFn: (genres: string[]) => apiClient.replaceFavoriteGenres({ genres }),
-		onSuccess: (res) => {
+	const addIgnoredMutation = genreMutation(
+		'genre-ignored',
+		(genre: string) => apiClient.addIgnoredGenre({ genre }),
+		m.genres_ignore_failed,
+		() => { newIgnored = ''; },
+	);
+	const deleteIgnoredMutation = genreMutation(
+		'genre-ignored',
+		(genre: string) => apiClient.deleteIgnoredGenre(genre),
+		m.genres_remove_ignored_failed,
+	);
+	const addFavoriteMutation = genreMutation(
+		'genre-favorites',
+		(genre: string) => apiClient.addFavoriteGenre({ genre }),
+		m.genres_add_favorite_failed,
+		() => { newFavorite = ''; },
+	);
+	const deleteFavoriteMutation = genreMutation(
+		'genre-favorites',
+		(genre: string) => apiClient.deleteFavoriteGenre(genre),
+		m.genres_remove_favorite_failed,
+	);
+	const replaceFavoritesMutation = genreMutation(
+		'genre-favorites',
+		(genres: string[]) => apiClient.replaceFavoriteGenres({ genres }),
+		m.genres_save_favorites_failed,
+		(res) => {
 			bulkFavorites = '';
 			toastStore.success(m.genres_favorites_saved({ count: res.count }), 3000);
-			void queryClient.invalidateQueries({ queryKey: ['genre-favorites'] });
-			void queryClient.invalidateQueries({ queryKey: ['config'] });
 		},
-		onError: (err: Error) => {
-			toastStore.error(err.message || m.genres_save_favorites_failed(), 4000);
-		},
-	}));
+	);
 
 	function submitGenre(value: string, emptyMsg: string, mutate: (genre: string) => void) {
 		const genre = value.trim();

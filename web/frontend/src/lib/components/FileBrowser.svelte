@@ -170,7 +170,6 @@
 		}
 	});
 
-	// Sync path state when initialPath changes
 	$effect(() => {
 		if (initialPath && !currentPath) {
 			currentPath = initialPath;
@@ -180,7 +179,6 @@
 
 	let anchorFilePath: string | null = $state(null);
 
-	// Sort state
 	const SORT_STORAGE_KEY = 'javinizer_filebrowser_sort';
 	let sortField = $state<SortField>('name');
 	let sortDirection = $state<SortDirection>('asc');
@@ -211,7 +209,6 @@
 	let currentPage = $state(1);
 	const PAGE_SIZE = 100;
 
-	// Filter and sort items
 	const sortedAndFilteredItems = $derived.by(() => {
 		let result = items.filter((item) =>
 			!showEntryFilter || folderOnly || entryFilter === 'all' ||
@@ -274,7 +271,6 @@
 
 	untrack(() => { if (initialData) onItemsLoad?.(initialData.items); });
 
-	// Watch for changes to initialPath and browse when it's set
 	$effect(() => {
 		if (!initialPath) return;
 		if (skipInitialBrowse) {
@@ -397,8 +393,6 @@
 	function handleAddressFocusOut(event: FocusEvent) {
 		const next = event.relatedTarget as Node | null;
 		if (next && addressEl?.contains(next)) return;
-		// Browsers also fire focusout (relatedTarget = null) when the focused pencil button is
-		// removed while swapping in the input, so judge by where focus actually lands.
 		setTimeout(() => {
 			if (!editingPath) return;
 			const active = document.activeElement;
@@ -485,7 +479,6 @@
 		onFileSelect?.(externalSelectedFiles);
 	}
 
-	// Derived state for file counts (based on filtered items)
 	const fileCount = $derived(sortedAndFilteredItems.filter((item) => !item.is_dir).length);
 	const folderCount = $derived(sortedAndFilteredItems.filter((item) => item.is_dir).length);
 

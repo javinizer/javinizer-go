@@ -92,9 +92,6 @@
 						<span class="text-sm text-muted-foreground">—</span>
 					{/if}
 				</div>
-				<!-- Group the upgrade CTA with the secondary "Check for Updates" action
-				so the primary action occupies the terminal (rightmost) position and
-				isn't orphaned on its own row when an update is available. -->
 				<div class="flex items-center gap-2">
 					{#if versionStatus?.update_available}
 						<UpgradeAction status={versionStatus} size="md" />

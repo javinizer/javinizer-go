@@ -191,9 +191,6 @@ export function validateApplyPlan(plan: BatchApplyPlan | null): string[] {
 	return errors;
 }
 
-// Localized labels for merge strategy enums — the plan summary and the
-// Browse preset cards must never show raw identifiers ("prefer-nfo"…) to
-// non-English users. Unknown future values render as-is rather than hiding.
 export function scalarStrategyLabel(strategy: ScalarMergeStrategy): string {
 	switch (strategy) {
 		case 'prefer-nfo':
@@ -218,9 +215,6 @@ export function arrayStrategyLabel(strategy: ArrayMergeStrategy): string {
 	}
 }
 
-// Resolved lazily at call time: paraglide message functions read the
-// CURRENT locale, so a module-level Record would freeze the language of
-// whatever locale was active when the bundle was first imported.
 function operationText(op: VideoOperation): string {
 	switch (op) {
 		case 'organize':

@@ -12,8 +12,6 @@ export function sourceCastNames(result: ScraperResult, options?: FormatActressNa
 				evidence?.source === result.source && evidenceMatchesActress(evidence, actress)
 					? evidence
 					: undefined;
-			// Source labels have already been decoded by the scraper. Never HTML-decode
-			// here or reorder an uncertain label according to output preferences.
 			const displayName =
 				provenance?.display_name ||
 				(actress.first_name || actress.last_name || actress.japanese_name
@@ -37,8 +35,6 @@ export function canCorrectSourceName(
 }
 
 export function normalizeNamePart(value: string): string {
-	// Match Go strings.Fields (Unicode White_Space), not JavaScript \s: the
-	// latter omits U+0085 and incorrectly treats U+FEFF as whitespace.
 	return value
 		.split(/\p{White_Space}+/u)
 		.filter(Boolean)
@@ -56,8 +52,6 @@ export function splitReconstructsSource(
 	return !!first && !!last && (source === `${first} ${last}` || source === `${last} ${first}`);
 }
 
-// An equally sized but reordered sidecar must not authorize correcting another
-// performer's source ID. This verifies label alignment, not canonical identity.
 function evidenceMatchesActress(
 	evidence: CastNameProvenance | null | undefined,
 	actress: ActressInfo,

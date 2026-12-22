@@ -14,33 +14,24 @@
 	} = $props();
 </script>
 
-<div class="step-head">
-	<div class="step-badge"><FolderCheck class="h-5 w-5" /></div>
-	<h1 class="step-title">{m.setup_directories_title()}</h1>
-	<p class="step-sub">
-		{m.setup_directories_sub()}
-	</p>
+<div class="mb-6">
+	<div class="mb-[0.85rem] inline-flex h-11 w-11 items-center justify-center rounded-xl bg-primary/12 text-primary">
+		<FolderCheck class="h-5 w-5" />
+	</div>
+	<h1 class="text-[1.6rem] leading-[1.15] font-bold tracking-[-0.02em]">{m.setup_directories_title()}</h1>
+	<p class="mt-[0.4rem] text-[0.92rem] leading-normal text-muted-foreground">{m.setup_directories_sub()}</p>
 </div>
 
 {#if error}
-	<div class="alert" role="alert">{error}</div>
+	<div class="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-[0.55rem] text-[0.85rem] text-destructive" role="alert">
+		{error}
+	</div>
 {/if}
 
-<div class="editor-wrap" class:disabled={submitting}>
+<div class={submitting ? 'pointer-events-none opacity-60' : ''}>
 	<AllowedDirectoriesEditor
 		bind:directories={dirs}
 		whitelistPaths={dirs}
 		emptyHint={m.setup_directories_empty_hint()}
 	/>
 </div>
-
-<style>
-	.alert {
-		margin-bottom: 1rem;
-	}
-
-	.editor-wrap.disabled {
-		opacity: 0.6;
-		pointer-events: none;
-	}
-</style>

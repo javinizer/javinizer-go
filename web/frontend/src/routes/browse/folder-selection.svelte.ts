@@ -13,7 +13,6 @@ interface FolderEntry {
 }
 
 export interface FolderSelectionDeps {
-	/** Must read reactive state: folder checkbox states derive from it. */
 	getSelected: () => string[];
 	setSelected: (files: string[]) => void;
 	scan: (folder: string) => Promise<ScanResponse>;

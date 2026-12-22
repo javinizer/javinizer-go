@@ -130,7 +130,6 @@
 		if (savedOutput || cwd) outputPath = savedOutput || cwd;
 	});
 
-
 	const wsState = $derived($websocketStore);
 	const recentRunCount = $derived(recentRuns.length);
 	const releaseVersion = $derived(health?.version ?? m.home_version_unknown());
@@ -157,39 +156,16 @@
 		return wsState.messages[wsState.messages.length - 1];
 	});
 
-	// Overall (monotonic) progress for the latest activity's job, so the Home
-	// "Current Activity" bar advances 0→100 for BOTH scrape and organize/update
-	// instead of oscillating per file or pegging at 100%.
-	//
-	// This re-applies the reverted iter-5 fix (revert 30e6e53f) SAFELY: the
-	// MAJOR regression there was using msgs.length / Object.values(files).length
-	// as the total — for organize, messagesByFile holds only terminal per-file
-	// 'organized'/'updated' messages (Progress:100), so finished/total pegged at
-	// 100% after the first file. The backend now stamps AUTHORITATIVE
-	// total_files/completed/failed on every ProgressMessage (see
-	// batch.stampJobCounts), so we read totals from the newest WS message that
-	// carries them — never from message counts. With authoritative totals,
-	// completed+failed ≤ totalFiles always, so the bar is ≤100 and only reaches
-	// 100 at completion (NOT pegged after file 1).
 	const latestActivityProgress = $derived.by(() => {
 		const latest = latestActivity;
 		if (!latest) return 0;
 		const jobId = latest.job_id;
 
-		// Derive authoritative job-level totals from the newest WS message that
-		// carries them (scan backwards). Invariant #1: NEVER use
-		// Object.values(files).length / msgs.length as total — that is the
-		// iter-6 MAJOR. The only exception is the early-window fallback below.
 		const wsCounts = selectLatestJobCounts(wsState.messages, jobId);
 		let totalFiles = wsCounts?.totalFiles ?? 0;
 		let completed = wsCounts?.completed ?? 0;
 		let failed = wsCounts?.failed ?? 0;
 
-		// Early-scrape fallback ONLY: before any total-bearing message arrives,
-		// the only signal is how many per-file rows have appeared. Acceptable as a
-		// transient pre-total window; organize's first message is job-level and
-		// carries total, so this path is effectively scrape-only. Once totals
-		// arrive the authoritative snapshot above wins and this is bypassed.
 		const filesForJob = wsState.messagesByFile[jobId];
 		if (totalFiles === 0) {
 			totalFiles = filesForJob ? Object.keys(filesForJob).length : 0;
@@ -197,8 +173,6 @@
 			failed = 0;
 		}
 
-		// isRunning: the job has any non-terminal in-flight file, OR the latest
-		// status is pending/running (job-level message before per-file rows exist).
 		let isRunning = false;
 		if (filesForJob) {
 			isRunning = Object.values(filesForJob).some((m) => !isTerminalStatus(m.status));
@@ -210,26 +184,11 @@
 		return computeJobProgress(filesForJob, totalFiles, latest.progress, isRunning, completed + failed);
 	});
 
-	// Clamped view of latestActivityProgress so the bar width and the label
-	// can never disagree (an out-of-range frame must not render 125% while the
-	// bar is capped at 100%).
 	const latestActivityProgressPercent = $derived(
 		Math.max(0, Math.min(100, latestActivityProgress))
 	);
 
 	const activeJobCount = $derived.by(() => {
-		// Reuse the shared terminal-status set (includes per-file scrape
-		// 'success'/'error'), so a fully-failed scrape job (per-file 'error') is
-		// NOT perpetually counted as active. A hand-maintained local set that
-		// omitted 'success'/'error' left finished failed scrape jobs stuck in
-		// "Active jobs: N" until WS reconnect.
-		//
-		// Fold in the latest message per job across ALL messages (aggregate +
-		// per-file): a job that has emitted only aggregate 'pending'/'running'
-		// frames carries no file_path, so it is absent from messagesByFile and
-		// would otherwise be missed (it shows in Current Activity but is not
-		// counted). messages are in arrival order, so the last entry per job_id
-		// is the newest.
 		const latestByJob = new Map<string, ProgressMessage>();
 		for (const m of wsState.messages) {
 			latestByJob.set(m.job_id, m);
@@ -237,9 +196,6 @@
 
 		let active = 0;
 		for (const [jobId, latest] of latestByJob) {
-			// Active if the latest message is non-terminal, OR any per-file row is
-			// still in flight (defensive: a per-file 'pending' can coexist with a
-			// recent non-terminal aggregate before the terminal frame lands).
 			let hasActive = !isTerminalStatus(latest.status);
 			if (!hasActive) {
 				const files = wsState.messagesByFile[jobId];
@@ -324,9 +280,6 @@
 
 	async function openDocs() {
 		if (browser) {
-			// Same-origin docs: in dev the Vite proxy serves /docs, in prod the
-			// backend serves them. Deriving from location avoids hardcoding a port
-			// that breaks users on non-default server ports.
 			window.open(`${location.origin}/docs`, '_blank', 'noopener,noreferrer');
 			return;
 		}
@@ -340,7 +293,6 @@
 
 <div class="w-full px-4 py-8 lg:px-6">
 	<div class="space-y-6">
-		<!-- Top Row -->
 		<div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
 			<div class="lg:col-span-2" in:fly|local={{ y: -12, duration: 240, easing: cubicOut }}>
 				<Card class="relative overflow-hidden p-6 border-primary/30 bg-linear-to-br from-primary/10 via-card to-card">
@@ -436,35 +388,22 @@
 			</div>
 		{/if}
 
-		<!-- Metrics -->
 		<div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-			<div in:fly|local={{ y: 8, duration: 200, easing: quintOut }}>
-				<Card class="p-4">
-					<p class="text-sm text-muted-foreground">{m.home_total_operations()}</p>
-					<p class="text-3xl font-bold mt-1">{stats?.total ?? '-'}</p>
-				</Card>
-			</div>
-			<div in:fly|local={{ y: 8, duration: 220, easing: quintOut }}>
-				<Card class="p-4">
-					<p class="text-sm text-muted-foreground">{m.home_success_rate()}</p>
-					<p class="text-3xl font-bold mt-1 text-green-600">{sevenDayMetrics.successRate}%</p>
-				</Card>
-			</div>
-			<div in:fly|local={{ y: 8, duration: 240, easing: quintOut }}>
-				<Card class="p-4">
-					<p class="text-sm text-muted-foreground">{m.home_failures()}</p>
-					<p class="text-3xl font-bold mt-1 text-red-600">{sevenDayMetrics.failed}</p>
-				</Card>
-			</div>
-			<div in:fly|local={{ y: 8, duration: 260, easing: quintOut }}>
-				<Card class="p-4">
-					<p class="text-sm text-muted-foreground">{m.home_actresses_in_db()}</p>
-					<p class="text-3xl font-bold mt-1">{actressTotal ?? '-'}</p>
-				</Card>
-			</div>
+			{#each [
+				{ label: m.home_total_operations(), value: stats?.total ?? '-', cls: '', duration: 200 },
+				{ label: m.home_success_rate(), value: `${sevenDayMetrics.successRate}%`, cls: 'text-green-600', duration: 220 },
+				{ label: m.home_failures(), value: sevenDayMetrics.failed, cls: 'text-red-600', duration: 240 },
+				{ label: m.home_actresses_in_db(), value: actressTotal ?? '-', cls: '', duration: 260 },
+			] as metric}
+				<div in:fly|local={{ y: 8, duration: metric.duration, easing: quintOut }}>
+					<Card class="p-4">
+						<p class="text-sm text-muted-foreground">{metric.label}</p>
+						<p class="text-3xl font-bold mt-1 {metric.cls}">{metric.value}</p>
+					</Card>
+				</div>
+			{/each}
 		</div>
 
-		<!-- Main Grid -->
 		<div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
 			<div class="lg:col-span-2" in:scale|local={{ start: 0.98, duration: 200, easing: quintOut }}>
 				<Card class="p-5">
@@ -542,18 +481,16 @@
 				<Card class="p-5">
 					<h2 class="text-lg font-semibold mb-3">{m.home_path_shortcuts()}</h2>
 					<div class="space-y-2 text-sm">
-						<div class="rounded-md border p-2">
-							<p class="text-xs text-muted-foreground">{m.home_working_directory()}</p>
-							<p class="font-medium" title={currentWorkingDirectory}>{truncateMiddle(currentWorkingDirectory)}</p>
-						</div>
-						<div class="rounded-md border p-2">
-							<p class="text-xs text-muted-foreground">{m.home_input_path()}</p>
-							<p class="font-medium" title={inputPath}>{truncateMiddle(inputPath)}</p>
-						</div>
-						<div class="rounded-md border p-2">
-							<p class="text-xs text-muted-foreground">{m.home_output_path()}</p>
-							<p class="font-medium" title={outputPath}>{truncateMiddle(outputPath)}</p>
-						</div>
+						{#each [
+							{ label: m.home_working_directory(), value: currentWorkingDirectory },
+							{ label: m.home_input_path(), value: inputPath },
+							{ label: m.home_output_path(), value: outputPath },
+						] as item}
+							<div class="rounded-md border p-2">
+								<p class="text-xs text-muted-foreground">{item.label}</p>
+								<p class="font-medium" title={item.value}>{truncateMiddle(item.value)}</p>
+							</div>
+						{/each}
 					</div>
 					<div class="grid grid-cols-2 gap-2 mt-3">
 						<Button size="sm" variant="outline" onclick={() => goto('/browse')}>

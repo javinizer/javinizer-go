@@ -5,16 +5,7 @@ import { toastStore } from '$lib/stores/toast';
 import { BaseClient } from '$lib/api/clients/common';
 import { isDesktopApp } from '$lib/utils/desktop';
 
-// Build WebSocket URL dynamically from browser location.
-// In the browser (dev server / Docker), the SPA and API are same-origin, so
-// the WS URL is derived from location.origin. In the desktop app the Wails
-// AssetServer returns 501 for WS upgrades, so the frontend cannot use a
-// same-origin WS URL through the reverse proxy; instead it fetches the direct
-// WS URL (ws://localhost:PORT/ws/progress) from GET /desktop/runtime, which
-// the desktop reverse proxy serves without forwarding.
-
 function sameOriginWebSocketURL(): string {
-	// Replace http/https with ws/wss and append the WebSocket path.
 	return location.origin.replace(/^http/, 'ws') + '/ws/progress';
 }
 
@@ -52,9 +43,7 @@ function createWebSocketStore() {
 				desktopWSUrl = data.ws_url;
 				return desktopWSUrl;
 			}
-		} catch {
-			// fall through to caller's error handling
-		}
+		} catch {}
 		return null;
 	}
 

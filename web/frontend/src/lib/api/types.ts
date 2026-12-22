@@ -1,5 +1,3 @@
-// API Request/Response Types
-
 export interface FileInfo {
 	name: string;
 	path: string;
@@ -61,12 +59,6 @@ export interface ScrapeRequest {
 	selected_scrapers?: string[];
 }
 
-/**
- * Machine-readable classification of a metadata-translation failure or
- * degradation (translation-warning-display). Parallel to ScraperErrorKind:
- * `unavailable` means "no usable response" in both; `unknown` is the fallback.
- * The UI localizes known codes and falls back to the raw `translation_warning`.
- */
 export type TranslationWarningCode =
 	| 'rate_limited'
 	| 'unauthorized'
@@ -77,7 +69,6 @@ export type TranslationWarningCode =
 	| 'degraded'
 	| 'unknown';
 
-/** POST /api/v1/scrape response (backend contracts.ScrapeResponse). */
 export interface ScrapeResponse {
 	offline_evidence?: OfflineEvidenceReport;
 	cached?: boolean;
@@ -88,7 +79,6 @@ export interface ScrapeResponse {
 	translation_warning_code?: TranslationWarningCode;
 }
 
-/** Return shape of scrapeMovie/rescrapeMovie (warning fields populated on partial/degraded translation). */
 export interface ScrapeMovieResult {
 	offline_evidence?: OfflineEvidenceReport;
 	movie: Movie;
@@ -216,8 +206,6 @@ export interface PosterCropRequest {
 	expected_poster_fingerprint?: string;
 }
 
-// Normalized manual poster crop geometry (0–1 fractions of the
-// full-size source image), or null when no applyable crop is stored.
 export interface CropBounds {
 	x: number;
 	y: number;
@@ -235,9 +223,7 @@ export interface PosterCropResponse {
 	original_poster_url?: string;
 	original_cropped_poster_url?: string;
 	original_should_crop_poster?: boolean | null;
-	/** Fresh post-commit revision — clients advance their CAS baseline from it. */
 	revision?: number;
-	/** Per-part post-commit revisions keyed by result_id (multipart-safe). */
 	revisions?: Record<string, number>;
 	poster_revision?: number;
 	poster_fingerprint?: string;
@@ -250,9 +236,7 @@ export interface PosterFromURLRequest {
 export interface PosterFromURLResponse {
 	cropped_poster_url: string;
 	poster_url: string;
-	/** Fresh post-commit revision (CAS baseline). */
 	revision?: number;
-	/** Per-part post-commit revisions keyed by result_id (multipart-safe). */
 	revisions?: Record<string, number>;
 	poster_revision?: number;
 	poster_fingerprint?: string;
@@ -263,8 +247,6 @@ export interface ScraperRating {
 	votes?: number;
 }
 
-// ActressInfo is the scraper-side actress shape (raw, pre-aggregation). It is a
-// subset of the persisted Actress model — no DB id/aliases.
 export interface ActressInfo {
 	dmm_id?: number;
 	first_name?: string;
@@ -273,8 +255,6 @@ export interface ActressInfo {
 	thumb_url?: string;
 }
 
-// Source evidence stays separate from ActressInfo and canonical actress identities.
-// The array on ScraperResult is aligned with actresses; an absent entry is not verification.
 export interface CastNameProvenance {
 	source: string;
 	source_id: string;
@@ -293,12 +273,9 @@ export interface ActressNameOverrideResponse {
 }
 
 export interface SaveActressNameOverrideRequest extends ActressNameOverride {
-	// Explicit null means no existing correction. Omission is never a blind overwrite.
 	expected_rule: ActressNameOverride | null;
 }
 
-// ScraperResult is the raw per-source result retained in-memory for the review
-// source viewer. Mirrors backend models.ScraperResult JSON.
 export interface ScraperResult {
 	source?: string;
 	source_url?: string;
@@ -326,7 +303,6 @@ export interface ScraperResult {
 	translations?: MovieTranslation[];
 }
 
-/** Historical read-only source assertions, never Movie fields or verified DMM identity. */
 export interface OfflineEvidenceObservation {
 	source: string;
 	source_id?: string;
@@ -361,9 +337,7 @@ export interface FieldOverrideResponse {
 	movie?: Movie;
 	field_sources?: Record<string, string>;
 	actress_sources?: Record<string, string>;
-	/** Fresh post-commit revision (CAS baseline). */
 	revision?: number;
-	/** Per-part post-commit revisions keyed by result_id (multipart-safe). */
 	revisions?: Record<string, number>;
 }
 
@@ -387,14 +361,8 @@ export interface BatchRescrapeResponse {
 	movie: Movie;
 	field_sources?: Record<string, string>;
 	actress_sources?: Record<string, string>;
-	/**
-	 * Translation warning fields produced by THIS rescrape; omitted when the
-	 * rescrape was translation-clean (this endpoint emits no progress
-	 * broadcast, so absence means clear, not "unknown").
-	 */
 	translation_warning?: string;
 	translation_warning_code?: TranslationWarningCode;
-	/** Fresh post-commit result revision (CAS baseline). */
 	revision?: number;
 	revisions?: Record<string, number>;
 }
@@ -419,7 +387,6 @@ export interface BulkRescrapeMovieResult {
 	status: 'success' | 'failed';
 	error?: string;
 	movie?: Movie;
-	/** Machine-readable translation warning classification (omitted when clean). */
 	translation_warning_code?: TranslationWarningCode;
 }
 
@@ -469,15 +436,10 @@ export interface FileResult {
 	file_path: string;
 	movie_id: string;
 	status: string;
-	/** POSTER-WRITE-HARDENING D12: server CAS token for review saves. */
 	revision?: number;
 	error?: string;
 	error_code?: FileResultErrorCode;
 	error_scrapers?: string[];
-	/**
-	 * Translation warning fields (full results). Slim payloads carry the code
-	 * only, so mid-run badges must key off `translation_warning_code` alone.
-	 */
 	translation_warning?: string;
 	translation_warning_code?: TranslationWarningCode;
 	field_sources?: Record<string, string>;
@@ -491,7 +453,6 @@ export interface FileResult {
 }
 
 export interface BatchJobResponse {
-	/** Unambiguous original source directory; validate availability when returning. */
 	browse_source_path?: string;
 	id: string;
 	status: string;
@@ -500,8 +461,6 @@ export interface BatchJobResponse {
 	failed: number;
 	operation_count: number;
 	reverted_count: number;
-	// Terminal completed-noop rows (authorized duplicate skips; codex P2,
-	// PR #241 F2) — non-revertible; revertible = operation_count − reverted_count − noop_count.
 	noop_count: number;
 	excluded: Record<string, boolean>;
 	progress: number;
@@ -532,11 +491,6 @@ export interface ProgressMessage {
 	error?: string;
 	message_code?: string;
 	message_args?: Record<string, unknown>;
-	// Authoritative job-level counts stamped by the backend (see
-	// batch.stampJobCounts) on every emitted message, so frontend consumers can
-	// compute monotonic progress WITHOUT inferring totals from message counts
-	// (the iter-6 MAJOR regression, revert 30e6e53f). Optional/omitted on the
-	// wire before the job snapshot is available; consumers fall back to REST.
 	total_files?: number;
 	completed?: number;
 	failed?: number;
@@ -569,10 +523,7 @@ export interface GenreReplacementCreateRequest {
 	replacement: string;
 }
 
-export interface GenreReplacementUpdateRequest {
-	original: string;
-	replacement: string;
-}
+export type GenreReplacementUpdateRequest = GenreReplacementCreateRequest;
 
 export interface IgnoredGenresResponse {
 	ignored_genres: string[];
@@ -594,13 +545,8 @@ export interface GenreAddRequest {
 
 export type WordMatchMode = 'literal' | 'wildcard';
 
-export interface WordReplacement {
-	id: number;
-	original: string;
-	replacement: string;
+export interface WordReplacement extends GenreReplacement {
 	match_mode?: WordMatchMode;
-	created_at: string;
-	updated_at: string;
 }
 
 export interface WordReplacementListResponse {
@@ -617,11 +563,7 @@ export interface WordReplacementCreateRequest {
 	match_mode?: WordMatchMode;
 }
 
-export interface WordReplacementUpdateRequest {
-	original: string;
-	replacement: string;
-	match_mode?: WordMatchMode;
-}
+export type WordReplacementUpdateRequest = WordReplacementCreateRequest;
 
 export interface Movie {
 	id: string;
@@ -693,8 +635,6 @@ export interface Actress {
 	verified?: boolean;
 	origin?: string;
 	name_key?: string;
-	// ThumbEdited marks an explicit user edit of thumb_url for this save; it is
-	// never persisted and never returned authoritatively by the API.
 	thumb_edited?: boolean;
 }
 
@@ -736,7 +676,6 @@ export interface CreditCollision {
 	resolution?: string;
 	occurrences: number;
 	current_actress_id: number;
-	// Current catalog context, not the historical scrape or competing matches.
 	current_actress?: Pick<
 		Actress,
 		'id' | 'dmm_id' | 'first_name' | 'last_name' | 'japanese_name' | 'verified'
@@ -1015,10 +954,7 @@ export interface TranslationModelsResponse {
 	models: string[];
 }
 
-export interface OpenAICompatibleTranslationConfig {
-	base_url: string;
-	api_key: string;
-	model: string;
+export interface OpenAICompatibleTranslationConfig extends AnthropicTranslationConfig {
 	enable_thinking?: boolean | null;
 }
 
@@ -1090,12 +1026,10 @@ export interface SecurityConfig {
 	force_secure_cookies: boolean;
 }
 
-export interface SecurityUpdateRequest {
-	allowed_directories: string[];
-	denied_directories: string[];
-	allow_unc: boolean;
-	allowed_unc_servers: string[];
-}
+export type SecurityUpdateRequest = Pick<
+	SecurityConfig,
+	'allowed_directories' | 'denied_directories' | 'allow_unc' | 'allowed_unc_servers'
+>;
 
 export interface SecurityUpdateResponse {
 	security: SecurityConfig;
@@ -1177,7 +1111,7 @@ export interface NFOConfig {
 	credits?: string[];
 }
 
-export interface TranslationFieldsConfig {
+export interface TranslationFieldsOverride {
 	title?: boolean;
 	original_title?: boolean;
 	description?: boolean;
@@ -1187,6 +1121,9 @@ export interface TranslationFieldsConfig {
 	series?: boolean;
 	genres?: boolean;
 	actresses?: boolean;
+}
+
+export interface TranslationFieldsConfig extends TranslationFieldsOverride {
 	[key: string]: boolean | undefined;
 }
 
@@ -1202,11 +1139,7 @@ export interface DeepLTranslationConfig {
 	api_key?: string;
 }
 
-export interface GoogleTranslationConfig {
-	mode?: string;
-	base_url?: string;
-	api_key?: string;
-}
+export type GoogleTranslationConfig = DeepLTranslationConfig;
 
 export interface TranslationConfig {
 	enabled?: boolean;
@@ -1353,9 +1286,7 @@ export interface FavoritesConfig {
 	genre?: string[];
 }
 
-// Interface locale preference shared by the Web UI and TUI.
 export interface UIConfig {
-	// "auto" resolves per environment (browser/OS); otherwise a BCP 47 tag.
 	language: string;
 }
 
@@ -1388,7 +1319,6 @@ export interface ScrapersConfig {
 		| undefined;
 }
 
-// Config types
 export interface PerformanceConfig {
 	max_workers: number;
 	worker_timeout: number;
@@ -1430,25 +1360,9 @@ export interface Config {
 	warnings?: ConfigWarning[];
 }
 
-export interface SettingsConfig {
-	config_version?: number;
-	ui: UIConfig;
-	server: ServerConfig;
-	api: APIConfig;
-	system: SystemConfig;
-	scrapers: ScrapersConfig;
-	metadata: MetadataConfig;
-	file_matching: MatchingConfig;
-	output: OutputConfig;
-	database: DatabaseConfig;
-	logging: LoggingConfig;
-	performance: PerformanceConfig;
-	mediainfo: MediaInfoConfig;
-	webui: WebUIConfig;
-	warnings?: ConfigWarning[];
-}
+export type SettingsConfig = Required<Omit<Config, 'config_version' | 'warnings'>> &
+	Pick<Config, 'config_version' | 'warnings'>;
 
-// History types
 export interface HistoryRecord {
 	id: number;
 	movie_id: string;
@@ -1500,7 +1414,6 @@ export interface DeleteHistoryBulkResponse {
 	deleted: number;
 }
 
-// Batch job types (History & Revert — Phase 5)
 export interface JobListItem {
 	id: string;
 	status: string;
@@ -1509,8 +1422,6 @@ export interface JobListItem {
 	failed: number;
 	operation_count: number;
 	reverted_count: number;
-	// Omitted when zero (server-side omitempty). Terminal + non-revertible —
-	// see BatchJobResponse.noop_count.
 	noop_count?: number;
 	progress: number;
 	destination: string;
@@ -1518,10 +1429,6 @@ export interface JobListItem {
 	completed_at?: string;
 	organized_at?: string;
 	reverted_at?: string;
-	// Lifecycle phase marker from the persisted results envelope ("" for
-	// legacy/idle jobs). "scrape" | "apply" while running — lets consumers
-	// tell an in-flight scrape apart from an organize/apply job, which shares
-	// the "running" status (codex P2, PR #253).
 	current_phase?: string;
 }
 
@@ -1568,7 +1475,6 @@ export interface RevertFileError {
 	reason?: string;
 }
 
-// Event types (Logs page)
 export interface EventItem {
 	id: number;
 	event_type: string;
@@ -1610,8 +1516,6 @@ export interface DeleteEventsResponse {
 	message: string;
 }
 
-// One copy-pasteable upgrade command plus a stable semantic key the UI maps
-// to a localized label (mirrors internal/system.UpgradeCommand).
 export interface UpgradeCommand {
 	key: string;
 	command: string;
@@ -1630,10 +1534,6 @@ export interface VersionStatusResponse {
 	error?: string;
 }
 
-// Desktop self-upgrade (desktop builds only). POST /api/v1/desktop/upgrade
-// triggers a bundle download → verify → stage → relaunch cycle. On 200 the old
-// app window closes and a new one opens at a fresh server port (the redirector
-// self-heals the webview), so the client just holds its spinner — no polling.
 export interface DesktopUpgradeRequest {
 	force?: boolean;
 }
@@ -1643,7 +1543,6 @@ export interface DesktopUpgradeResponse {
 	version?: string;
 }
 
-// Import/Export types
 export interface ImportResponse {
 	imported: number;
 	skipped: number;
@@ -1719,72 +1618,24 @@ export interface ScrapersOverride {
 	overrides?: Record<string, ScraperSettingsOverride>;
 }
 
-export interface NFOOverride {
-	enabled?: boolean;
-	per_file?: boolean;
-	include_fanart?: boolean;
-	include_trailer?: boolean;
-	include_stream_details?: boolean;
-	include_originalpath?: boolean;
-	actress_as_tag?: boolean;
-	add_generic_role?: boolean;
-	alt_name_role?: boolean;
-	use_credited_name?: boolean;
-	include_actress_images?: boolean;
-	display_title?: string;
-	filename_template?: string;
-	first_name_order?: boolean;
-	actress_language_ja?: boolean;
-	rating_source?: string;
-	tagline?: string;
-	unknown_actress_mode?: string;
-	unknown_actress_text?: string;
-	tag?: string[];
-	credits?: string[];
-}
+export type NFOOverride = Partial<NFOConfig>;
 
-export interface TranslationFieldsOverride {
-	title?: boolean;
-	original_title?: boolean;
-	description?: boolean;
-	director?: boolean;
-	maker?: boolean;
-	label?: boolean;
-	series?: boolean;
-	genres?: boolean;
-	actresses?: boolean;
-}
-
-export interface TranslationOverride {
-	enabled?: boolean;
-	provider?: string;
-	source_language?: string;
-	target_language?: string;
-	apply_to_primary?: boolean;
-	overwrite_existing_target?: boolean;
+export type TranslationOverride = Pick<
+	TranslationConfig,
+	| 'enabled'
+	| 'provider'
+	| 'source_language'
+	| 'target_language'
+	| 'apply_to_primary'
+	| 'overwrite_existing_target'
+> & {
 	fields?: TranslationFieldsOverride;
-}
+};
 
-export interface ActressDatabaseOverride {
-	enabled?: boolean;
-	auto_add?: boolean;
-	convert_alias?: boolean;
-	collision_policy?: string;
-}
-
-export interface GenreReplacementOverride {
-	enabled?: boolean;
-	auto_add?: boolean;
-}
-
-export interface WordReplacementOverride {
-	enabled?: boolean;
-}
-
-export interface TagDatabaseOverride {
-	enabled?: boolean;
-}
-
+export type ActressDatabaseOverride = Partial<ActressDatabaseConfig>;
+export type GenreReplacementOverride = Partial<GenreReplacementConfig>;
+export type WordReplacementOverride = Partial<WordReplacementConfig>;
+export type TagDatabaseOverride = Partial<TagDatabaseConfig>;
 export type PriorityConfig = Record<string, string[]>;
 
 export interface MetadataOverride {
@@ -1799,51 +1650,21 @@ export interface MetadataOverride {
 	tag_database?: TagDatabaseOverride;
 }
 
-export interface MatchingOverride {
-	extensions?: string[];
-	min_size_mb?: number;
-	exclude_patterns?: string[];
-	regex_enabled?: boolean;
-	regex_pattern?: string;
-}
+export type MatchingOverride = Partial<MatchingConfig>;
 
-export interface OutputOverride {
-	folder_format?: string;
-	file_format?: string;
-	subfolder_format?: string[];
-	actress_delimiter?: string;
-	actress_sort_order?: 'original' | 'alphabetical_asc' | 'alphabetical_desc';
-	max_title_length?: number;
-	max_path_length?: number;
-	first_name_order?: boolean;
-	actress_language_ja?: boolean;
-	operation_mode?: OperationMode;
-	rename_file?: boolean;
-	allow_revert?: boolean;
-	group_actress?: boolean;
-	group_actress_min?: number;
-	group_actress_name?: string;
-	group_unknown_actress_name?: string;
-	move_subtitles?: boolean;
-	move_files?: boolean;
-	subtitle_extensions?: string[];
+export type OutputOverride = Partial<
+	Omit<
+		OutputConfig,
+		| 'poster_fallback_mode'
+		| 'max_image_width'
+		| 'max_image_height'
+		| 'max_image_size_kb'
+		| 'image_quality'
+		| 'download_proxy'
+	>
+> & {
 	poster_fallback_mode?: string;
-	poster_format?: string;
-	max_poster_height?: number;
-	fanart_format?: string;
-	trailer_format?: string;
-	screenshot_format?: string;
-	screenshot_folder?: string;
-	screenshot_padding?: number;
-	actress_folder?: string;
-	actress_format?: string;
-	download_cover?: boolean;
-	download_poster?: boolean;
-	download_extrafanart?: boolean;
-	download_trailer?: boolean;
-	download_actress?: boolean;
-	download_timeout?: number;
-}
+};
 
 export type ProfileSectionName = 'file_matching' | 'metadata' | 'output' | 'scrapers';
 
@@ -1876,17 +1697,9 @@ export interface ListProfilesResponse {
 	total: number;
 }
 
-export interface CreateProfileRequest {
-	name?: string;
-	slug?: string;
-	description?: string;
-	source_dir?: string;
-	destination_dir?: string;
-	default_apply_plan?: BatchApplyPlan | null;
-	selected_scrapers?: string[];
-	overrides?: ProfileOverrides;
+export type CreateProfileRequest = Partial<UpdateProfileRequest> & {
 	clone_from?: string;
-}
+};
 
 export interface UpdateProfileRequest {
 	name: string;

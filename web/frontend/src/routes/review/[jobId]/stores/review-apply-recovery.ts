@@ -121,9 +121,7 @@ export function createApplyRecoveryStore(deps: {
 		let previousRecord: string | null | undefined;
 		try {
 			previousRecord = sessionStorage.getItem(applyRecoveryKey(recovery.jobId));
-		} catch {
-			// Unreadable storage is not proof that no older authority exists.
-		}
+		} catch {}
 		try {
 			const raw = JSON.stringify(recovery);
 			sessionStorage.setItem(applyRecoveryKey(recovery.jobId), raw);
@@ -151,9 +149,7 @@ export function createApplyRecoveryStore(deps: {
 					recoveryWriteSnapshots.get(targetJobId)
 			)
 				return true;
-		} catch {
-			// A delayed callback cannot revoke or overwrite an unreadable owner.
-		}
+		} catch {}
 		failedRecoveryWrites.add(targetJobId);
 		recoveryWriteSnapshots.delete(targetJobId);
 		return false;

@@ -2,6 +2,7 @@ import { untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { BatchJobResponse, FileResult, Movie } from '$lib/api/types';
 import { toastStore } from '$lib/stores/toast';
+import { defineAccessors, defineGetters } from '$lib/stores/reactive';
 import { getErrorMessage } from '$lib/utils';
 import type { BeginCreditMutation } from '$lib/utils/credit-mutation';
 import { getCreditGuidance } from '../logic/credit-guidance';
@@ -266,46 +267,36 @@ export function createReviewCreditSync(deps: ReviewCreditSyncDeps) {
 		collisionRefreshError = null;
 	}
 
-	return {
-		get collisionRefreshError() {
-			return collisionRefreshError;
+	const base = defineGetters(
+		{
+			clearCreditMutationErrors() {
+				creditMutationErrors.clear();
+			},
+			clearCommittedWarnings() {
+				committedWarningViews.clear();
+			},
+			openCreditGuidance,
+			rememberCommittedWarnings,
+			currentCommittedWarning,
+			reviewRefreshBlocked,
+			beginCreditMutation,
+			refreshAfterCollision,
+			resetForJob,
 		},
-		set collisionRefreshError(v: string | null) {
-			collisionRefreshError = v;
+		{
+			collisionRefreshPending: () => collisionRefreshPending,
+			pendingCreditMutationCount: () => pendingCreditMutations.size,
+			creditMutationError: () => creditMutationError,
+			creditWritesBlocked: () => creditWritesBlocked,
+			creditGuidance: () => creditGuidance,
+			creditGuidanceFilePath: () => creditGuidanceFilePath,
+			creditGuidanceRequest: () => creditGuidanceRequest,
 		},
-		get collisionRefreshPending() {
-			return collisionRefreshPending;
-		},
-		get pendingCreditMutationCount() {
-			return pendingCreditMutations.size;
-		},
-		clearCreditMutationErrors() {
-			creditMutationErrors.clear();
-		},
-		clearCommittedWarnings() {
-			committedWarningViews.clear();
-		},
-		get creditMutationError() {
-			return creditMutationError;
-		},
-		get creditWritesBlocked() {
-			return creditWritesBlocked;
-		},
-		get creditGuidance() {
-			return creditGuidance;
-		},
-		get creditGuidanceFilePath() {
-			return creditGuidanceFilePath;
-		},
-		get creditGuidanceRequest() {
-			return creditGuidanceRequest;
-		},
-		openCreditGuidance,
-		rememberCommittedWarnings,
-		currentCommittedWarning,
-		reviewRefreshBlocked,
-		beginCreditMutation,
-		refreshAfterCollision,
-		resetForJob,
-	};
+	);
+	return defineAccessors(base, {
+		collisionRefreshError: [
+			() => collisionRefreshError,
+			(v: string | null) => (collisionRefreshError = v),
+		],
+	});
 }

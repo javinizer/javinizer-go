@@ -2,6 +2,7 @@ import * as m from '$lib/paraglide/messages';
 import { untrack } from 'svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
+import { defineGetters } from '$lib/stores/reactive';
 import {
 	ensureProxyProfilesInitialized,
 	getProxyProfileNames as getProxyProfileNamesFromConfig,
@@ -530,48 +531,36 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 		verificationTokens = {};
 	}
 
-	return {
-		get testingProxy() {
-			return testingProxy;
+	return defineGetters(
+		{
+			canSaveProfile,
+			updateProxyConfigBaseline,
+			checkProxyConfigDirty,
+			hasUnsavedProxyChanges,
+			canSafelySave,
+			buildVerificationTokenPayload,
+			isTestExpired,
+			invalidateGlobalProxyTest,
+			invalidateGlobalFlareSolverrTest,
+			getProxyProfileNames,
+			addProxyProfile,
+			removeProxyProfile,
+			renameProxyProfile,
+			setProxyProfileField,
+			saveProxyProfile,
+			runNamedProxyProfileTest,
+			runProxyTest,
+			clearTestResults,
 		},
-		get testingFlareSolverr() {
-			return testingFlareSolverr;
+		{
+			testingProxy: () => testingProxy,
+			testingFlareSolverr: () => testingFlareSolverr,
+			testingProfile: () => testingProfile,
+			savingProfile: () => savingProfile,
+			profileTestResults: () => profileTestResults,
+			globalProxyTestResult: () => globalProxyTestResult,
+			globalFlareSolverrTestResult: () => globalFlareSolverrTestResult,
+			verificationTokens: () => verificationTokens,
 		},
-		get testingProfile() {
-			return testingProfile;
-		},
-		get savingProfile() {
-			return savingProfile;
-		},
-		get profileTestResults() {
-			return profileTestResults;
-		},
-		get globalProxyTestResult() {
-			return globalProxyTestResult;
-		},
-		get globalFlareSolverrTestResult() {
-			return globalFlareSolverrTestResult;
-		},
-		get verificationTokens() {
-			return verificationTokens;
-		},
-		canSaveProfile,
-		updateProxyConfigBaseline,
-		checkProxyConfigDirty,
-		hasUnsavedProxyChanges,
-		canSafelySave,
-		buildVerificationTokenPayload,
-		isTestExpired,
-		invalidateGlobalProxyTest,
-		invalidateGlobalFlareSolverrTest,
-		getProxyProfileNames,
-		addProxyProfile,
-		removeProxyProfile,
-		renameProxyProfile,
-		setProxyProfileField,
-		saveProxyProfile,
-		runNamedProxyProfileTest,
-		runProxyTest,
-		clearTestResults,
-	};
+	);
 }

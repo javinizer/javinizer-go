@@ -19,9 +19,6 @@
 	const opState = $derived.by(() => {
 		const rs = operation.revert_status.toLowerCase();
 		if (rs === 'reverted') return 'reverted';
-		// codex P2 (PR #241 F2): completed-noop rows (authorized duplicate
-		// skips) are terminal and non-revertible — classifying them as
-		// 'success' leaked a revert action that no-ops server-side.
 		if (rs === 'noop') return 'noop';
 		if (rs === 'failed') return 'failed';
 		return 'success';

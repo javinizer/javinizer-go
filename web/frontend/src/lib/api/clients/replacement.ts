@@ -17,145 +17,74 @@ import type {
 } from '../types';
 import { BaseClient } from './common';
 
-// ReplacementClient handles genre and word replacement CRUD, import, and export.
 export class ReplacementClient extends BaseClient {
-	// --- Genre replacements ---
-
-	async listGenreReplacements(params?: {
+	listGenreReplacements(params?: {
 		limit?: number;
 		offset?: number;
 	}): Promise<GenreReplacementListResponse> {
-		const queryParams = new URLSearchParams();
-		if (params?.limit) queryParams.set('limit', params.limit.toString());
-		if (params?.offset) queryParams.set('offset', params.offset.toString());
-		const query = queryParams.toString() ? `?${queryParams}` : '';
-		return this.request<GenreReplacementListResponse>(`/api/v1/genres/replacements${query}`);
+		return this.request(this.withQuery('/api/v1/genres/replacements', params));
 	}
-
-	async createGenreReplacement(request: GenreReplacementCreateRequest): Promise<GenreReplacement> {
-		return this.request<GenreReplacement>('/api/v1/genres/replacements', {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
+	createGenreReplacement(request: GenreReplacementCreateRequest): Promise<GenreReplacement> {
+		return this.post('/api/v1/genres/replacements', request);
 	}
-
 	async deleteGenreReplacement(id: number): Promise<void> {
-		await this.request(`/api/v1/genres/replacements?id=${id}`, { method: 'DELETE' });
+		await this.del(`/api/v1/genres/replacements?id=${id}`);
+	}
+	updateGenreReplacement(request: GenreReplacementUpdateRequest): Promise<GenreReplacement> {
+		return this.put('/api/v1/genres/replacements', request);
+	}
+	exportGenreReplacements(): Promise<GenreReplacement[]> {
+		return this.request('/api/v1/genres/replacements/export', { method: 'GET' });
+	}
+	importGenreReplacements(request: GenreReplacementsImportRequest): Promise<ImportResponse> {
+		return this.post('/api/v1/genres/replacements/import', request);
 	}
 
-	async updateGenreReplacement(request: GenreReplacementUpdateRequest): Promise<GenreReplacement> {
-		return this.request<GenreReplacement>('/api/v1/genres/replacements', {
-			method: 'PUT',
-			body: JSON.stringify(request),
-		});
+	listIgnoredGenres(): Promise<IgnoredGenresResponse> {
+		return this.request('/api/v1/genres/ignored');
+	}
+	addIgnoredGenre(request: GenreAddRequest): Promise<IgnoredGenresResponse> {
+		return this.post('/api/v1/genres/ignored', request);
+	}
+	replaceIgnoredGenres(request: GenreListUpdateRequest): Promise<IgnoredGenresResponse> {
+		return this.put('/api/v1/genres/ignored', request);
+	}
+	deleteIgnoredGenre(genre: string): Promise<IgnoredGenresResponse> {
+		return this.del(`/api/v1/genres/ignored?genre=${encodeURIComponent(genre)}`);
 	}
 
-	async exportGenreReplacements(): Promise<GenreReplacement[]> {
-		return this.request<GenreReplacement[]>('/api/v1/genres/replacements/export', {
-			method: 'GET',
-		});
+	listFavoriteGenres(): Promise<FavoriteGenresResponse> {
+		return this.request('/api/v1/genres/favorites');
+	}
+	addFavoriteGenre(request: GenreAddRequest): Promise<FavoriteGenresResponse> {
+		return this.post('/api/v1/genres/favorites', request);
+	}
+	replaceFavoriteGenres(request: GenreListUpdateRequest): Promise<FavoriteGenresResponse> {
+		return this.put('/api/v1/genres/favorites', request);
+	}
+	deleteFavoriteGenre(genre: string): Promise<FavoriteGenresResponse> {
+		return this.del(`/api/v1/genres/favorites?genre=${encodeURIComponent(genre)}`);
 	}
 
-	async importGenreReplacements(request: GenreReplacementsImportRequest): Promise<ImportResponse> {
-		return this.request<ImportResponse>('/api/v1/genres/replacements/import', {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
-	}
-
-	// --- Ignore genres (config-backed) ---
-
-	async listIgnoredGenres(): Promise<IgnoredGenresResponse> {
-		return this.request<IgnoredGenresResponse>('/api/v1/genres/ignored');
-	}
-
-	async addIgnoredGenre(request: GenreAddRequest): Promise<IgnoredGenresResponse> {
-		return this.request<IgnoredGenresResponse>('/api/v1/genres/ignored', {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
-	}
-
-	async replaceIgnoredGenres(request: GenreListUpdateRequest): Promise<IgnoredGenresResponse> {
-		return this.request<IgnoredGenresResponse>('/api/v1/genres/ignored', {
-			method: 'PUT',
-			body: JSON.stringify(request),
-		});
-	}
-
-	async deleteIgnoredGenre(genre: string): Promise<IgnoredGenresResponse> {
-		return this.request<IgnoredGenresResponse>(
-			`/api/v1/genres/ignored?genre=${encodeURIComponent(genre)}`,
-			{ method: 'DELETE' }
-		);
-	}
-
-	// --- Favorite genres (config-backed) ---
-
-	async listFavoriteGenres(): Promise<FavoriteGenresResponse> {
-		return this.request<FavoriteGenresResponse>('/api/v1/genres/favorites');
-	}
-
-	async addFavoriteGenre(request: GenreAddRequest): Promise<FavoriteGenresResponse> {
-		return this.request<FavoriteGenresResponse>('/api/v1/genres/favorites', {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
-	}
-
-	async replaceFavoriteGenres(request: GenreListUpdateRequest): Promise<FavoriteGenresResponse> {
-		return this.request<FavoriteGenresResponse>('/api/v1/genres/favorites', {
-			method: 'PUT',
-			body: JSON.stringify(request),
-		});
-	}
-
-	async deleteFavoriteGenre(genre: string): Promise<FavoriteGenresResponse> {
-		return this.request<FavoriteGenresResponse>(
-			`/api/v1/genres/favorites?genre=${encodeURIComponent(genre)}`,
-			{ method: 'DELETE' }
-		);
-	}
-
-	// --- Word replacements ---
-
-	async listWordReplacements(params?: {
+	listWordReplacements(params?: {
 		limit?: number;
 		offset?: number;
 	}): Promise<WordReplacementListResponse> {
-		const queryParams = new URLSearchParams();
-		if (params?.limit) queryParams.set('limit', params.limit.toString());
-		if (params?.offset) queryParams.set('offset', params.offset.toString());
-		const query = queryParams.toString() ? `?${queryParams}` : '';
-		return this.request<WordReplacementListResponse>(`/api/v1/words/replacements${query}`);
+		return this.request(this.withQuery('/api/v1/words/replacements', params));
 	}
-
-	async createWordReplacement(request: WordReplacementCreateRequest): Promise<WordReplacement> {
-		return this.request<WordReplacement>('/api/v1/words/replacements', {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
+	createWordReplacement(request: WordReplacementCreateRequest): Promise<WordReplacement> {
+		return this.post('/api/v1/words/replacements', request);
 	}
-
-	async updateWordReplacement(request: WordReplacementUpdateRequest): Promise<WordReplacement> {
-		return this.request<WordReplacement>('/api/v1/words/replacements', {
-			method: 'PUT',
-			body: JSON.stringify(request),
-		});
+	updateWordReplacement(request: WordReplacementUpdateRequest): Promise<WordReplacement> {
+		return this.put('/api/v1/words/replacements', request);
 	}
-
 	async deleteWordReplacement(id: number): Promise<void> {
-		await this.request(`/api/v1/words/replacements?id=${id}`, { method: 'DELETE' });
+		await this.del(`/api/v1/words/replacements?id=${id}`);
 	}
-
-	async exportWordReplacements(): Promise<WordReplacement[]> {
-		return this.request<WordReplacement[]>('/api/v1/words/replacements/export', { method: 'GET' });
+	exportWordReplacements(): Promise<WordReplacement[]> {
+		return this.request('/api/v1/words/replacements/export', { method: 'GET' });
 	}
-
-	async importWordReplacements(request: WordReplacementsImportRequest): Promise<ImportResponse> {
-		return this.request<ImportResponse>('/api/v1/words/replacements/import', {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
+	importWordReplacements(request: WordReplacementsImportRequest): Promise<ImportResponse> {
+		return this.post('/api/v1/words/replacements/import', request);
 	}
 }

@@ -51,9 +51,6 @@
 	let isCleaningHistory = $state(false);
 	let isCleaningEvents = $state(false);
 
-	// Reactive per-job poster error state — reset when the job list changes
-	// so a refreshed (same-URL) poster re-fetches instead of staying hidden
-	// by a stale onerror display:none from a prior failed load.
 	let posterErrors = $state<Set<string | undefined>>(new Set());
 	$effect(() => { paginatedJobs; posterErrors = new Set(); });
 	let activeFilter = $state<string>('all');
@@ -212,8 +209,6 @@
 		revertModalOpen = true;
 	}
 
-	// codex P2 (PR #241 F2): terminal noop rows are non-revertible — the
-	// shared helper subtracts them alongside reverted rows.
 	function getRevertableCount(job: BatchJobResponse): number {
 		return getRevertibleOperationCount(job);
 	}
@@ -404,8 +399,6 @@
 								<div class="flex items-center p-3 gap-4">
 									{#if poster}
 										<div class="w-20 h-20 flex-shrink-0 bg-muted rounded-md overflow-hidden flex items-center justify-center">
-											<!-- [hidden] attr: a Tailwind 'block'/'flex' utility on this <img>
-											     would override [hidden]; keep display utilities off this element -->
 											<img
 												src={poster}
 												alt=""
@@ -558,7 +551,6 @@
 	</div>
 </div>
 
-<!-- Revert Confirmation Modal -->
 <RevertConfirmationModal
 	bind:open={revertModalOpen}
 	mode="batch"

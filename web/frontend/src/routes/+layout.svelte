@@ -99,28 +99,11 @@
 		}
 	}
 
-	// maybeRestoreRunningJob re-tracks an in-flight job after a full page load
-	// (in-memory background-job state is lost) so the bottom-right indicator
-	// reappears without reopening the modal. Guards: skip on refresh when a job
-	// is already tracked (a scrape may have started while the HTTP call was in
-	// flight) and never restore after logout (authAuthenticated flipped false).
 	async function maybeRestoreRunningJob(retry = true) {
 		let restored = false;
 		try {
-			// Phase predicate and row cap both live server-side: the
-			// repository filters running jobs by the durable current_phase
-			// marker in SQL before LIMIT 1 applies, so the probe returns the
-			// newest scrape job without fetching/decoding every running row
-			// even with many concurrent apply-phase jobs (codex P2, PR #255).
-			// The client-side phase check below stays as a legacy-backend
-			// guard — older servers ignore the param and return any running job.
 			const result = await apiClient.listOrganizedJobs({ status: 'running', phase: 'scrape', limit: 1 });
 			if (!authAuthenticated) return;
-			// Restore only scrape-phase jobs: an apply (organize) job also sits in
-			// 'running' but isn't the scrape progress the indicator/modal renders
-			// (codex P2, PR #253). current_phase is absent for legacy/idle rows —
-			// when the field is missing entirely the restore stays scrape-eligible
-			// so older backends keep the pre-fix behavior.
 			const running = result?.jobs?.find(
 				(j) => j.status === 'running' && (j.current_phase === undefined || j.current_phase === '' || j.current_phase === 'scrape'),
 			);
@@ -129,20 +112,8 @@
 				restored = true;
 			}
 		} catch {
-			// Restore failure is non-critical — never surface it to the user —
-			// but a transient lookup failure (temporary 500/network blip) takes
-			// the same one-shot reconcile below, otherwise an SSR-authenticated
-			// reload loses the indicator for the whole session (codex P2,
-			// PR #255 round 3).
 		}
 		if (!restored && retry && authAuthenticated) {
-			// A scrape job is persisted synchronously as 'pending' and flips to
-			// 'running' only when its background goroutine starts; a reload
-			// inside that window finds nothing and would lose the indicator for
-			// the entire scrape (issue #256). Reconcile exactly once instead of
-			// tracking dead-pending rows (a job whose runner never started must
-			// NOT be restored). The retry timer is component-scoped so unmount
-			// cancels it.
 			restoreRetryTimer = window.setTimeout(() => {
 				restoreRetryTimer = undefined;
 				void maybeRestoreRunningJob(false);
@@ -195,14 +166,9 @@
 			if (authLoading) showAuthLoading = true;
 		}, 500);
 		getThemeStore().initTheme();
-		// Bootstrap the interface locale before rendering the auth UI so the
-		// login/setup screens are localized. Reconciliation with the configured
-		// ui.language happens after the config loads (see configQuery effect).
 		void bootstrapLocale();
 		if (initialAuthStatus) {
 			syncWebSocketAuthState();
-			// SSR/injected auth state skips refreshAuthStatus, so the restore
-			// hook inside it would never fire — trigger it here as well.
 			if (initialAuthStatus.authenticated && !getBackgroundJobState().jobId) {
 				void maybeRestoreRunningJob();
 			}
@@ -210,11 +176,6 @@
 			void refreshAuthStatus();
 		}
 	});
-
-	// Reconcile the interface locale with the configured ui.language once the
-	// config is available (post-auth). The reconcile logic lives in
-	// LocaleReconciler.svelte, rendered inside <QueryClientProvider> so the
-	// createConfigQuery call has access to the QueryClient context.
 
 	onDestroy(() => {
 		unsubscribeLocaleChange?.();
@@ -225,8 +186,6 @@
 	});
 </script>
 
-<!-- Keep one reactive title owner: a persistent layout's static title is not
-     restored when a child page with its own title unmounts. -->
 <svelte:head>
 	<title>{(void localeVersion, !authLoading && !authUnavailable && authInitialized && authAuthenticated && !page.error && page.route.id === '/manual' ? m.manual_title() : 'Javinizer')}</title>
 </svelte:head>

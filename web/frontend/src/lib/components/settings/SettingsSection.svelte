@@ -25,7 +25,6 @@
 	let expanded = $state(false);
 	let initialized = $state(false);
 
-	// Initialize expanded state from prop only once
 	$effect(() => {
 		if (!initialized) {
 			expanded = defaultExpanded;

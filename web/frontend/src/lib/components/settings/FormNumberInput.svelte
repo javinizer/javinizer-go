@@ -29,8 +29,6 @@
 
 	function handleInput(event: Event) {
 		const target = event.target as HTMLInputElement;
-		// Expand exponent notation before truncating to the existing integer callback contract.
-		// Keep non-exponent parsing unchanged, including leading-dot decimal handling.
 		const numValue = /e/i.test(target.value)
 			? Math.trunc(target.valueAsNumber)
 			: parseInt(target.value, 10);
@@ -40,8 +38,8 @@
 	}
 </script>
 
-<div class="form-row py-4 border-b border-border last:border-0">
-	<div class="form-label flex-1">
+<div class="flex items-start gap-4 max-md:flex-col py-4 border-b border-border last:border-0">
+	<div class="flex-1">
 		<label for={id} class="text-sm font-medium text-foreground">
 			{label}
 		</label>
@@ -49,7 +47,7 @@
 			<p class="text-sm text-muted-foreground mt-1" id="{id}-desc">{description}</p>
 		{/if}
 	</div>
-	<div class="form-control flex items-center gap-2">
+	<div class="flex items-center gap-2">
 		<input
 			type="number"
 			{id}
@@ -67,17 +65,3 @@
 		{/if}
 	</div>
 </div>
-
-<style>
-	.form-row {
-		display: flex;
-		align-items: start;
-		gap: 1rem;
-	}
-
-	@media (max-width: 768px) {
-		.form-row {
-			flex-direction: column;
-		}
-	}
-</style>

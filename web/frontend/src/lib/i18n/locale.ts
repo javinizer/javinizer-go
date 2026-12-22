@@ -8,23 +8,10 @@ import {
 } from '$lib/paraglide/runtime';
 import type { UIConfig } from '$lib/api/types';
 
-// Mirror key for early bootstrap reads before the protected full-config
-// request finishes. Paraglide's own strategy also reads localStorage via the
-// configured localStorageKey; this mirror is a fast-path cache that survives
-// across reloads and clearClientStorage-tolerant flows.
 export const LOCALE_STORAGE_KEY = 'javinizer-locale';
 
-// Records the user's selector choice ('auto' or an explicit tag), kept separate
-// from LOCALE_STORAGE_KEY: that key is also Paraglide's rendering cache
-// (setLocale writes the resolved tag there for catalogs that preferredLanguage
-// can't derive, e.g. zh-CN -> zh-Hans), so it cannot on its own distinguish an
-// explicit pick from an auto-resolved one. Without this, choosing Automatic
-// would come back as a concrete tag after reload (#165 P2).
 export const LOCALE_CHOICE_KEY = 'javinizer-locale-choice';
 
-// currentLocaleChoice returns the selector value for the recorded choice:
-// 'auto' (browser preference) or an explicit supported tag. Pre-auth there is
-// no config, so this is the source of truth for the dropdown display.
 const memoryStorage = new Map<string, string>();
 const localeChangeListeners = new Set<() => void>();
 
@@ -96,9 +83,6 @@ export function currentLocaleChoice(): string {
 	return 'auto';
 }
 
-// Supported locales that ship a catalog. Currently English only; future
-// reviewed locales are added here. Use self-names so the selector stays usable
-// when the current locale is wrong.
 export interface SupportedLocale {
 	tag: string;
 	selfName: string;
@@ -129,11 +113,6 @@ function isSupported(tag: string): boolean {
 	return locales.includes(tag as (typeof locales)[number]);
 }
 
-// resolveLocaleTag canonicalizes/resolve a BCP 47 tag against the compiled
-// locale set. It reuses the browser locale mapping (region -> script) and the
-// script-subtag-stripping logic so a configured variant like `ja-JP` or
-// `zh-Hans-CN` resolves to the supported base/script tag. Returns null when no
-// supported locale can be derived.
 export function resolveLocaleTag(raw: string): string | null {
 	if (!raw) return null;
 	const tag = canonicalizeTag(raw.replace(/_/g, '-'));
@@ -149,10 +128,6 @@ export function resolveLocaleTag(raw: string): string | null {
 	return null;
 }
 
-// resolveBrowserLocale matches navigator.languages against compiled locales
-// and returns the first supported tag, falling back to the base locale.
-// Browsers send region-based tags (zh-CN, zh-TW); map to script-based tags
-// (zh-Hans, zh-Hant) which are what our catalogs use.
 function resolveBrowserLocale(): string {
 	if (!browser) return baseLocale;
 	const candidates = navigator.languages ?? [navigator.language];
@@ -172,8 +147,6 @@ function mapBrowserLocale(tag: string): string {
 	return canonical;
 }
 
-// readCachedLocale returns a valid cached locale mirror or null when
-// absent/invalid/stale.
 function readCachedLocale(): string | null {
 	if (!browser) return null;
 	const cached = readStorage(LOCALE_STORAGE_KEY);
@@ -192,15 +165,6 @@ if (typeof defineCustomClientStrategy === 'function') {
 	});
 }
 
-// bootstrapLocale resolves the effective locale before the protected full-config
-// request finishes. For an 'auto' choice it always re-resolves the browser
-// preference — the concrete tag pinned by setLocale (for catalogs
-// preferredLanguage can't derive, e.g. zh-CN -> zh-Hans) is just a rendering
-// cache and must not pin the language across browser-language changes. For an
-// explicit choice it is authoritative even if the rendering pin is absent
-// (e.g. localStorage was unavailable when setLocale tried to write it), so the
-// pre-auth selector stays consistent with the rendered locale. With no choice
-// recorded it trusts the cached pin and falls back to the browser.
 export async function bootstrapLocale(): Promise<string> {
 	if (!browser) return baseLocale;
 
@@ -218,12 +182,6 @@ export async function bootstrapLocale(): Promise<string> {
 	return effective;
 }
 
-// applyLocale sets the Paraglide locale and updates <html lang> and <html dir>.
-// setLocale reloads the page by default, so skip it when Paraglide already
-// renders the target: its own no-reload guard compares against getLocale(),
-// which cannot map region tags like zh-CN onto script locales (zh-Hans) and
-// reports baseLocale instead — callers that clear the cached tag before
-// applying (the 'auto' flows) would otherwise reload on every pass (#164).
 export async function applyLocale(tag: string, persisted?: boolean): Promise<void> {
 	if (!browser) return;
 	const resolved = isSupported(tag) ? tag : baseLocale;
@@ -237,40 +195,20 @@ export async function applyLocale(tag: string, persisted?: boolean): Promise<voi
 function localeDir(tag: string): 'ltr' | 'rtl' {
 	const entry = SUPPORTED_LOCALES.find((l) => l.tag === tag);
 	if (entry) return entry.dir;
-	// Heuristic for RTL base languages not yet in the supported list.
 	const base = tag.split('-')[0];
 	return base === 'ar' || base === 'he' || base === 'fa' || base === 'ur' ? 'rtl' : 'ltr';
 }
 
-// reconcileWithConfig applies the configured ui.language after the full config
-// loads. An explicit supported tag wins and updates the cache. 'auto' clears a
-// stale explicit cache so the current browser preference is used. A valid but
-// unsupported configured tag is retained for diagnostics but renders English.
 export async function reconcileWithConfig(ui?: UIConfig | null): Promise<string> {
 	if (!browser) return getLocale() ?? baseLocale;
 
 	const configured = ui?.language?.trim() ?? '';
 	if (configured === '' || canonicalizeTag(configured) === 'auto') {
 		const browserLocale = resolveBrowserLocale();
-		// Sync the choice to 'auto' so bootstrap (which honors an explicit
-		// LOCALE_CHOICE_KEY) and reconcile agree — otherwise a pre-auth
-		// explicit pick left in the choice key would make bootstrap re-apply
-		// it, then reconcile flip back to the browser locale, looping.
 		const persisted = writeStorage(LOCALE_CHOICE_KEY, 'auto');
-		// Steady state: Paraglide already renders the browser-preferred locale.
-		// Clearing the cached tag and reapplying on every reconcile (which runs
-		// on each page load post-auth) makes getLocale() fall back to baseLocale
-		// for script-based locales (zh-Hans/zh-Hant), so setLocale's reload
-		// guard misfires and the page reloads forever (#164).
 		if (getLocale() === browserLocale) {
 			return browserLocale;
 		}
-		// Stale pin differs from the browser locale. applyLocale's guard can't
-		// force the reload here: once the pin is cleared getLocale() resolves to
-		// the browser locale and it would skip setLocale, leaving the already-
-		// rendered page in the stale language. setLocale captures its snapshot
-		// while the stale pin is still present (so it differs from browserLocale),
-		// pins the browser locale, and reloads.
 		await applyParaglideLocale(browserLocale, persisted);
 		return browserLocale;
 	}
@@ -283,24 +221,11 @@ export async function reconcileWithConfig(ui?: UIConfig | null): Promise<string>
 		return resolved;
 	}
 
-	// Valid but unsupported configured tag: render English, do not cache the
-	// tag. Record the rendered fallback (baseLocale) as the choice — NOT 'auto'
-	// — so bootstrap honors it on the next load instead of re-resolving the
-	// browser locale and looping back here (browser -> en -> browser ...).
 	const persisted = writeStorage(LOCALE_CHOICE_KEY, baseLocale);
 	await applyLocale(baseLocale, persisted);
 	return baseLocale;
 }
 
-// selectLocale applies a locale picked from a selector. 'auto' resolves the
-// browser preference (mapped onto the shipped catalogs). The choice is recorded
-// under LOCALE_CHOICE_KEY separately from Paraglide's rendering cache
-// (LOCALE_STORAGE_KEY): when the effective locale differs from the rendered
-// one, setLocale pins the resolved tag for rendering and reloads so compiled
-// messages re-render. For an explicit pick that already matches the rendered
-// locale, the rendering cache is still pinned so a later browser-language
-// change doesn't override the explicit selection on the next bootstrap; 'auto'
-// never pins, so the browser preference stays authoritative.
 export async function selectLocale(tag: string): Promise<void> {
 	if (!browser) return;
 	const resolved = tag === 'auto' ? resolveBrowserLocale() : isSupported(tag) ? tag : baseLocale;
@@ -316,28 +241,13 @@ export async function selectLocale(tag: string): Promise<void> {
 	document.documentElement.dir = localeDir(resolved);
 }
 
-// applySavedLocale applies a just-persisted ui.language after a settings
-// save. Unlike reconcileWithConfig (which never reloads in steady state and
-// pins before applying, so it can leave the UI rendering the old locale),
-// this forces a reload when the saved locale differs from the rendered one —
-// otherwise a language change saved in settings would not re-render the page.
-// Config values go through resolveLocaleTag so variants like zh-Hans-CN map
-// onto shipped catalogs; 'auto' resolves the browser preference.
 export async function applySavedLocale(language?: string | null): Promise<void> {
 	if (!browser) return;
 	const configured = language?.trim() ?? '';
 	const isAuto = configured === '' || canonicalizeTag(configured) === 'auto';
 	const resolved = isAuto ? resolveBrowserLocale() : (resolveLocaleTag(configured) ?? baseLocale);
-	// Sync the selector choice to the just-saved config so bootstrapLocale
-	// honors it before the protected config loads on the next startup: 'auto'
-	// keeps the browser preference authoritative, an explicit tag is recorded
-	// as such. Without this a stale 'auto' choice would make bootstrap re-resolve
-	// the browser locale and briefly undo an explicit settings save.
 	const persisted = writeStorage(LOCALE_CHOICE_KEY, isAuto ? 'auto' : resolved);
 	if (getLocale() === resolved) {
-		// Already rendering the target. Don't pin a concrete tag for 'auto' —
-		// that would conflate the rendering cache with an explicit choice and
-		// mask later browser-preference changes.
 		if (!isAuto) writeStorage(LOCALE_STORAGE_KEY, resolved);
 		return;
 	}

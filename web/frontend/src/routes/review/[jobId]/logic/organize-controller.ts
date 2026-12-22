@@ -162,8 +162,6 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 				(activeApplyGeneration !== undefined && job.apply_generation === activeApplyGeneration
 					? deps.getFileStatuses().get(filePath)?.recovery_warning
 					: undefined);
-			// Warning certifies filesystem publication even when its failed receipt
-			// write leaves a prior attempt's Failed status in the result store.
 			if (recoveryWarning) {
 				updateFileStatus(filePath, { status: 'success', recovery_warning: recoveryWarning });
 				deps.recordApplySuccess?.(filePath);
@@ -308,8 +306,6 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 				}
 				deps.setJob(latestJob, operationJobId, operationGeneration);
 				lastPollError = null;
-				// Only this request's admission receipt owns a generation. A GET or
-				// WebSocket N+1 may belong to another tab, even while our POST waits.
 				const generationIsCurrent =
 					acceptedApplyGeneration !== undefined &&
 					latestJob.apply_generation === acceptedApplyGeneration;
@@ -320,8 +316,6 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 					latestJob.status === 'organized' ||
 					latestJob.status === 'reverted';
 				if (terminalSuccess && !generationIsCurrent) {
-					// A GET can race the POST and see the scrape-completed state. Do
-					// not report apply success without the exact admission receipt.
 				} else if (terminalSuccess) {
 					reconcileTerminalResults(latestJob);
 					const action = deps.getIsUpdateMode() ? 'Update' : 'Organization';
@@ -621,18 +615,6 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 			return;
 		}
 
-		// Drive the progress bar ONLY from aggregate pending messages, not from
-		// per-file or terminal messages. REST polling is authoritative for terminal
-		// state, so delayed events from an older attempt cannot complete a retry. The
-		// aggregate 'pending' stream (no file_path, emitted by
-		// makeOrganizeProgressBroadcaster with a high-water mutex) carries incremental
-		// monotonic progress (0->100 across files). Per-file messages —
-		// 'organized'/'updated'/'failed' (terminal, for fileStatuses) AND
-		// the in-flight 'Organizing <file>' start message ('pending', Progress:0,
-		// WITH file_path, emitted by makeOrganizeFileStartBroadcaster) — must NOT
-		// drive the bar: the start message's Progress:0 would flicker the bar back
-		// to 0% at each file start (the iter-9 F-1 regression). Gate on !file_path
-		// so only the aggregate (no FilePath) drives the bar.
 		if (
 			msg.progress !== undefined &&
 			msg.progress !== null &&
@@ -708,8 +690,6 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 		deps.clearWebSocketMessages();
 		deps.setOrganizeStatus('organizing');
 		deps.setOrganizing(true);
-		// Scrape progress is normally 100 by the time apply starts. Apply progress
-		// begins at zero and is driven by fresh aggregate WebSocket messages.
 		deps.setOrganizeProgress(0);
 		deps.getFileStatuses().clear();
 		const eligiblePaths = new Set(getOrganizeEligibleFilePaths(job));

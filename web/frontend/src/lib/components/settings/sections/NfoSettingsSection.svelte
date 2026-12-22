@@ -2,12 +2,12 @@
 	import * as m from '$lib/paraglide/messages';
 	import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
 	import SettingsSubsection from '$lib/components/settings/SettingsSubsection.svelte';
+	import FormCommaListInput from '$lib/components/settings/FormCommaListInput.svelte';
 	import FormTemplateInput from '$lib/components/settings/FormTemplateInput.svelte';
 	import FormTextInput from '$lib/components/settings/FormTextInput.svelte';
 	import FormToggle from '$lib/components/settings/FormToggle.svelte';
-	import { commaListEqual, formatCommaList, parseCommaList } from '$lib/utils/comma-list';
 	import type { Snippet } from 'svelte';
-	import type { SettingsConfig } from '$lib/api/types';
+	import type { NFOConfig, SettingsConfig } from '$lib/api/types';
 
 	interface Props {
 		config: SettingsConfig;
@@ -23,71 +23,32 @@
 		return config.metadata.nfo;
 	}
 
-	let lastConfigRef: SettingsConfig | null = null;
-	let tagDraft = $state('');
-	let creditsDraft = $state('');
-
-	$effect(() => {
-		const cfg = config;
-		const configChanged = cfg !== lastConfigRef;
-		const rawTag = cfg.metadata?.nfo?.tag;
-		const externalTag =
-			rawTag === undefined
-				? ['<SET>']
-				: Array.isArray(rawTag)
-					? rawTag
-					: parseCommaList(rawTag);
-		const externalCredits = cfg.metadata?.nfo?.credits;
-		if (configChanged || !commaListEqual(parseCommaList(tagDraft), externalTag)) {
-			tagDraft = formatCommaList(externalTag);
-		}
-		if (configChanged || !commaListEqual(parseCommaList(creditsDraft), externalCredits)) {
-			creditsDraft = formatCommaList(externalCredits);
-		}
-		lastConfigRef = cfg;
-	});
-
 	const NFO_TITLE_TEMPLATE_TAGS = [
-		'<ID>',
-		'<TITLE>',
-		'<ORIGINALTITLE>',
-		'<STUDIO>',
-		'<MAKER>',
-		'<LABEL>',
-		'<SERIES>',
-		'<SET>',
-		'<DIRECTOR>',
-		'<YEAR>',
-		'<RELEASEDATE>',
-		'<RUNTIME>',
-		'<RATING>',
-		'<ACTORS>',
-		'<ACTRESS>',
-		'<GENRES>'
+		'<ID>', '<TITLE>', '<ORIGINALTITLE>', '<STUDIO>', '<MAKER>', '<LABEL>',
+		'<SERIES>', '<SET>', '<DIRECTOR>', '<YEAR>', '<RELEASEDATE>', '<RUNTIME>',
+		'<RATING>', '<ACTORS>', '<ACTRESS>', '<GENRES>',
 	];
+
+	type NfoBoolKey = { [K in keyof NFOConfig]-?: NFOConfig[K] extends boolean | undefined ? K : never }[keyof NFOConfig];
 </script>
+
+{#snippet nfoToggle(key: NfoBoolKey, label: string, description: string, def = false)}
+	<FormToggle
+		{label}
+		{description}
+		checked={config.metadata.nfo?.[key] ?? def}
+		onchange={(val) => {
+			ensureNfo()[key] = val;
+		}}
+	/>
+{/snippet}
 
 <SettingsSection title={m.settings_nfo_title()} description={m.settings_nfo_desc()} defaultExpanded={false} {badgeText} {headerActions}>
 	<SettingsSubsection title={m.settings_nfo_basic_subsection()}>
-		<FormToggle
-			label={m.settings_nfo_enable_label()}
-			description={m.settings_nfo_enable_desc()}
-			checked={config.metadata.nfo?.enabled ?? true}
-			onchange={(val) => {
-				ensureNfo().enabled = val;
-			}}
-		/>
+		{@render nfoToggle('enabled', m.settings_nfo_enable_label(), m.settings_nfo_enable_desc(), true)}
 
 		<fieldset disabled={!nfoEnabled} class={`space-y-0 ${!nfoEnabled ? 'opacity-60' : ''}`}>
-			<FormToggle
-				label={m.settings_nfo_per_file_label()}
-				description={m.settings_nfo_per_file_desc()}
-				checked={config.metadata.nfo?.per_file ?? false}
-				onchange={(val) => {
-					ensureNfo().per_file = val;
-				}}
-			/>
-
+			{@render nfoToggle('per_file', m.settings_nfo_per_file_label(), m.settings_nfo_per_file_desc())}
 			<FormTemplateInput
 				label={m.settings_nfo_display_title_label()}
 				description={m.settings_nfo_display_title_desc()}
@@ -95,205 +56,92 @@
 				placeholder="[<ID>] <TITLE>"
 				showTagList={true}
 				tags={NFO_TITLE_TEMPLATE_TAGS}
-				onchange={(val) => {
-					ensureNfo().display_title = val;
-				}}
+				onchange={(val) => { ensureNfo().display_title = val; }}
 			/>
-
 			<FormTemplateInput
 				label={m.settings_nfo_filename_template_label()}
 				description={m.settings_nfo_filename_template_desc()}
 				value={config.metadata.nfo?.filename_template ?? '<ID>'}
 				placeholder="<ID>"
-				onchange={(val) => {
-					ensureNfo().filename_template = val;
-				}}
+				onchange={(val) => { ensureNfo().filename_template = val; }}
 			/>
 		</fieldset>
 	</SettingsSubsection>
 
 	<SettingsSubsection title={m.settings_nfo_actress_subsection()}>
 		<fieldset disabled={!nfoEnabled} class={`space-y-0 ${!nfoEnabled ? 'opacity-60' : ''}`}>
-			<FormToggle
-				label={m.settings_nfo_first_name_order_label()}
-				description={m.settings_nfo_first_name_order_desc()}
-				checked={config.metadata.nfo?.first_name_order ?? false}
-				onchange={(val) => {
-					ensureNfo().first_name_order = val;
-				}}
-			/>
-
-			<FormToggle
-				label={m.settings_nfo_japanese_actress_label()}
-				description={m.settings_nfo_japanese_actress_desc()}
-				checked={config.metadata.nfo?.actress_language_ja ?? false}
-				onchange={(val) => {
-					ensureNfo().actress_language_ja = val;
-				}}
-			/>
+			{@render nfoToggle('first_name_order', m.settings_nfo_first_name_order_label(), m.settings_nfo_first_name_order_desc())}
+			{@render nfoToggle('actress_language_ja', m.settings_nfo_japanese_actress_label(), m.settings_nfo_japanese_actress_desc())}
 
 			<FormToggle
 				label={m.settings_nfo_unknown_fallback_label()}
 				description={m.settings_nfo_unknown_fallback_desc()}
 				checked={config.metadata.nfo?.unknown_actress_mode === 'fallback'}
-				onchange={(val) => {
-					ensureNfo().unknown_actress_mode = val ? 'fallback' : 'skip';
-				}}
+				onchange={(val) => { ensureNfo().unknown_actress_mode = val ? 'fallback' : 'skip'; }}
 			/>
 
 			{#if config.metadata.nfo?.unknown_actress_mode === 'fallback'}
-			<FormTextInput
-				label={m.settings_nfo_unknown_text_label()}
-				description={m.settings_nfo_unknown_text_desc()}
-				value={config.metadata.nfo?.unknown_actress_text ?? 'Unknown'}
-				placeholder={m.settings_nfo_unknown_text_placeholder()}
-				onchange={(val) => {
-					ensureNfo().unknown_actress_text = val;
-				}}
-			/>
+				<FormTextInput
+					label={m.settings_nfo_unknown_text_label()}
+					description={m.settings_nfo_unknown_text_desc()}
+					value={config.metadata.nfo?.unknown_actress_text ?? 'Unknown'}
+					placeholder={m.settings_nfo_unknown_text_placeholder()}
+					onchange={(val) => { ensureNfo().unknown_actress_text = val; }}
+				/>
 			{/if}
 
-			<FormToggle
-				label={m.settings_nfo_actress_as_tag_label()}
-				description={m.settings_nfo_actress_as_tag_desc()}
-				checked={config.metadata.nfo?.actress_as_tag ?? false}
-				onchange={(val) => {
-					ensureNfo().actress_as_tag = val;
-				}}
-			/>
-
-			<FormToggle
-				label={m.settings_nfo_generic_role_label()}
-				description={m.settings_nfo_generic_role_desc()}
-				checked={config.metadata.nfo?.add_generic_role ?? false}
-				onchange={(val) => {
-					ensureNfo().add_generic_role = val;
-				}}
-			/>
-
-			<FormToggle
-				label={m.settings_nfo_alt_name_role_label()}
-				description={m.settings_nfo_alt_name_role_desc()}
-				checked={config.metadata.nfo?.alt_name_role ?? false}
-				onchange={(val) => {
-					ensureNfo().alt_name_role = val;
-				}}
-			/>
-
-			<FormToggle
-				label={m.settings_nfo_credited_name_label()}
-				description={m.settings_nfo_credited_name_desc()}
-				checked={config.metadata.nfo?.use_credited_name ?? false}
-				onchange={(val) => {
-					ensureNfo().use_credited_name = val;
-				}}
-			/>
+			{@render nfoToggle('actress_as_tag', m.settings_nfo_actress_as_tag_label(), m.settings_nfo_actress_as_tag_desc())}
+			{@render nfoToggle('add_generic_role', m.settings_nfo_generic_role_label(), m.settings_nfo_generic_role_desc())}
+			{@render nfoToggle('alt_name_role', m.settings_nfo_alt_name_role_label(), m.settings_nfo_alt_name_role_desc())}
+			{@render nfoToggle('use_credited_name', m.settings_nfo_credited_name_label(), m.settings_nfo_credited_name_desc())}
 		</fieldset>
 	</SettingsSubsection>
 
 	<SettingsSubsection title={m.settings_nfo_media_subsection()}>
 		<fieldset disabled={!nfoEnabled} class={`space-y-0 ${!nfoEnabled ? 'opacity-60' : ''}`}>
-			<FormToggle
-				label={m.settings_nfo_stream_details_label()}
-				description={m.settings_nfo_stream_details_desc()}
-				checked={config.metadata.nfo?.include_stream_details ?? false}
-				onchange={(val) => {
-					ensureNfo().include_stream_details = val;
-				}}
-			/>
-
-			<FormToggle
-				label={m.settings_nfo_fanart_label()}
-				description={m.settings_nfo_fanart_desc()}
-				checked={config.metadata.nfo?.include_fanart ?? true}
-				onchange={(val) => {
-					ensureNfo().include_fanart = val;
-				}}
-			/>
-
-			<FormToggle
-				label={m.settings_nfo_actress_images_label()}
-				description={m.settings_nfo_actress_images_desc()}
-				checked={config.metadata.nfo?.include_actress_images ?? true}
-				onchange={(val) => {
-					ensureNfo().include_actress_images = val;
-				}}
-			/>
-
-			<FormToggle
-				label={m.settings_nfo_trailer_label()}
-				description={m.settings_nfo_trailer_desc()}
-				checked={config.metadata.nfo?.include_trailer ?? true}
-				onchange={(val) => {
-					ensureNfo().include_trailer = val;
-				}}
-			/>
-
+			{@render nfoToggle('include_stream_details', m.settings_nfo_stream_details_label(), m.settings_nfo_stream_details_desc())}
+			{@render nfoToggle('include_fanart', m.settings_nfo_fanart_label(), m.settings_nfo_fanart_desc(), true)}
+			{@render nfoToggle('include_actress_images', m.settings_nfo_actress_images_label(), m.settings_nfo_actress_images_desc(), true)}
+			{@render nfoToggle('include_trailer', m.settings_nfo_trailer_label(), m.settings_nfo_trailer_desc(), true)}
 			<FormTextInput
 				label={m.settings_nfo_rating_source_label()}
 				description={m.settings_nfo_rating_source_desc()}
 				value={config.metadata.nfo?.rating_source ?? 'r18dev'}
 				placeholder="r18dev"
-				onchange={(val) => {
-					ensureNfo().rating_source = val;
-				}}
+				onchange={(val) => { ensureNfo().rating_source = val; }}
 			/>
 		</fieldset>
 	</SettingsSubsection>
 
 	<SettingsSubsection title={m.settings_nfo_advanced_subsection()}>
 		<fieldset disabled={!nfoEnabled} class={`space-y-0 ${!nfoEnabled ? 'opacity-60' : ''}`}>
-			<FormToggle
-				label={m.settings_nfo_original_path_label()}
-				description={m.settings_nfo_original_path_desc()}
-				checked={config.metadata.nfo?.include_originalpath ?? false}
-				onchange={(val) => {
-					ensureNfo().include_originalpath = val;
-				}}
-			/>
-
-			<FormTemplateInput
+			{@render nfoToggle('include_originalpath', m.settings_nfo_original_path_label(), m.settings_nfo_original_path_desc())}
+			<FormCommaListInput
+				resetKey={config}
+				as="template"
 				label={m.settings_nfo_tag_template_label()}
 				description={m.settings_nfo_tag_template_desc()}
-				value={tagDraft}
+				value={config.metadata?.nfo?.tag}
+				defaultValue={['<SET>']}
 				placeholder="<SET>"
 				showTagList={true}
 				clickableTags={false}
-				onchange={(val) => {
-					tagDraft = val;
-					ensureNfo().tag = parseCommaList(val);
-				}}
-				onblur={(val) => {
-					const parsed = parseCommaList(val);
-					ensureNfo().tag = parsed;
-					tagDraft = formatCommaList(parsed);
-				}}
+				onchange={(val) => { ensureNfo().tag = val; }}
 			/>
-
 			<FormTemplateInput
 				label={m.settings_nfo_tagline_template_label()}
 				description={m.settings_nfo_tagline_template_desc()}
 				value={config.metadata.nfo?.tagline ?? ''}
 				placeholder=""
-				onchange={(val) => {
-					ensureNfo().tagline = val;
-				}}
+				onchange={(val) => { ensureNfo().tagline = val; }}
 			/>
-
-			<FormTextInput
+			<FormCommaListInput
+				resetKey={config}
 				label={m.settings_nfo_credits_label()}
 				description={m.settings_nfo_credits_desc()}
-				value={creditsDraft}
+				value={config.metadata?.nfo?.credits}
 				placeholder={m.settings_nfo_credits_placeholder()}
-				onchange={(val) => {
-					creditsDraft = val;
-					ensureNfo().credits = parseCommaList(val);
-				}}
-				onblur={(val) => {
-					const parsed = parseCommaList(val);
-					ensureNfo().credits = parsed;
-					creditsDraft = formatCommaList(parsed);
-				}}
+				onchange={(val) => { ensureNfo().credits = val; }}
 			/>
 		</fieldset>
 	</SettingsSubsection>

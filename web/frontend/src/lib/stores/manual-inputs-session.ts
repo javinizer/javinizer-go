@@ -1,15 +1,5 @@
-// Shared sessionStorage helpers for per-row manual inputs (D4b). Persisted
-// entries are scoped to a batchKey derived from the file set, so a later
-// manual-scrape session can't silently reuse overrides from an abandoned
-// session when the same path reappears in a different batch. A back
-// round-trip to /browse preserves inputs for the SAME file set; /browse
-// "Clear All" and /manual successful submit both clear the batch's entry.
 export const MANUAL_INPUTS_KEY_PREFIX = 'javinizer_manual_inputs';
 
-// batchKeyFromFiles derives a stable key from a file set so two sessions for
-// the same files share overrides, while a different batch can't reuse them.
-// This is a sessionStorage namespace, not a security boundary — a simple
-// non-crypto hash suffices.
 export function batchKeyFromFiles(files: string[]): string {
 	const sorted = [...files].sort();
 	let h = 0;
@@ -40,9 +30,6 @@ export function persistManualInputs(batchKey: string, map: Record<string, string
 	else sessionStorage.removeItem(key);
 }
 
-// clearManualInputs drops a single batch's entry when given a batchKey, or all
-// manual-input entries when called without one (used by /browse "Clear All",
-// which discards the selection and any associated overrides).
 export function clearManualInputs(batchKey?: string): void {
 	if (typeof sessionStorage === 'undefined') return;
 	if (batchKey !== undefined) {

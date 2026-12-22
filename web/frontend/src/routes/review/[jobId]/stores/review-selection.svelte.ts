@@ -1,4 +1,5 @@
 import { SvelteSet } from 'svelte/reactivity';
+import { defineGetters } from '$lib/stores/reactive';
 import type { CompletenessConfig, Movie } from '$lib/api/types';
 import { calculateCompleteness, type CompletenessTier } from '$lib/utils/completeness';
 
@@ -13,7 +14,6 @@ interface ReviewSelectionDeps<Group extends ReviewSelectionGroup> {
 	getCompletenessConfig: () => CompletenessConfig | undefined;
 }
 
-/** Selection is independent of visibility: filtering never discards selected IDs. */
 export function createReviewSelectionModel<Group extends ReviewSelectionGroup>(
 	deps: ReviewSelectionDeps<Group>,
 ) {
@@ -56,7 +56,6 @@ export function createReviewSelectionModel<Group extends ReviewSelectionGroup>(
 		if (shiftKey && lastSelectedMovieId !== null) {
 			const fromIndex = filteredMovieGroups.findIndex((g) => g.movieId === lastSelectedMovieId);
 			const toIndex = filteredMovieGroups.findIndex((g) => g.movieId === movieId);
-			// A hidden or removed endpoint deliberately leaves selection and anchor unchanged.
 			if (fromIndex !== -1 && toIndex !== -1) {
 				selectMovieRange(fromIndex, toIndex);
 			}
@@ -127,34 +126,26 @@ export function createReviewSelectionModel<Group extends ReviewSelectionGroup>(
 			filteredMovieGroups.every((g) => selectedMovieIds.has(g.movieId)),
 	);
 
-	return {
-		selectedMovieIds,
-		completenessFilter,
-		get lastSelectedMovieId() {
-			return lastSelectedMovieId;
+	return defineGetters(
+		{
+			selectedMovieIds,
+			completenessFilter,
+			toggleMovieSelection,
+			selectMovieRange,
+			selectAllMovies,
+			deselectAllMovies,
+			deleteSelectedMovieId,
+			toggleCompletenessTier,
+			toggleSelectionMode,
+			reset,
 		},
-		get selectionMode() {
-			return selectionMode;
+		{
+			lastSelectedMovieId: () => lastSelectedMovieId,
+			selectionMode: () => selectionMode,
+			tierCounts: () => tierCounts,
+			filteredMovieGroups: () => filteredMovieGroups,
+			selectedCount: () => selectedCount,
+			allSelected: () => allSelected,
 		},
-		get tierCounts() {
-			return tierCounts;
-		},
-		get filteredMovieGroups() {
-			return filteredMovieGroups;
-		},
-		get selectedCount() {
-			return selectedCount;
-		},
-		get allSelected() {
-			return allSelected;
-		},
-		toggleMovieSelection,
-		selectMovieRange,
-		selectAllMovies,
-		deselectAllMovies,
-		deleteSelectedMovieId,
-		toggleCompletenessTier,
-		toggleSelectionMode,
-		reset,
-	};
+	);
 }

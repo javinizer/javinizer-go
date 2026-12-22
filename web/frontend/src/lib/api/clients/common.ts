@@ -25,23 +25,16 @@ function writeStoredSession(id: string): void {
 	if (!browser) return;
 	try {
 		localStorage.setItem(sessionStorageKey, id);
-	} catch {
-		// localStorage may be unavailable in private mode or sandboxed frames
-	}
+	} catch {}
 }
 
 function clearStoredSession(): void {
 	if (!browser) return;
 	try {
 		localStorage.removeItem(sessionStorageKey);
-	} catch {
-		// ignore
-	}
+	} catch {}
 }
 
-// ApiError carries the structured ErrorResponse fields (code/params) so callers
-// can translate known error codes via translateErrorCode before showing the
-// message. It extends Error so existing `instanceof Error` checks keep working.
 export class ApiError extends Error {
 	code?: string;
 	params?: Record<string, unknown> | null;
@@ -67,13 +60,9 @@ export interface RequestOptions extends RequestInit {
 	timeoutMs?: number;
 }
 
-interface RequestAbortControl {
-	signal?: AbortSignal;
-	timedOut: () => boolean;
-	cleanup: () => void;
-}
+type QueryParams = Record<string, string | number | boolean | undefined | null>;
 
-function createRequestAbortControl(options?: RequestOptions): RequestAbortControl {
+function createRequestAbortControl(options?: RequestOptions) {
 	const timeoutMs = options?.timeoutMs;
 	const callerSignal = options?.signal;
 	if (!timeoutMs || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
@@ -82,16 +71,11 @@ function createRequestAbortControl(options?: RequestOptions): RequestAbortContro
 
 	const controller = new AbortController();
 	let timedOut = false;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-
 	const abortFromCaller = () => controller.abort(callerSignal?.reason);
-	if (callerSignal?.aborted) {
-		abortFromCaller();
-	} else {
-		callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
-	}
+	if (callerSignal?.aborted) abortFromCaller();
+	else callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
 
-	timer = setTimeout(() => {
+	const timer = setTimeout(() => {
 		timedOut = true;
 		controller.abort();
 	}, timeoutMs);
@@ -100,7 +84,7 @@ function createRequestAbortControl(options?: RequestOptions): RequestAbortContro
 		signal: controller.signal,
 		timedOut: () => timedOut,
 		cleanup: () => {
-			if (timer !== undefined) clearTimeout(timer);
+			clearTimeout(timer);
 			callerSignal?.removeEventListener('abort', abortFromCaller);
 		},
 	};
@@ -115,14 +99,8 @@ function isRequestAbortError(error: unknown): boolean {
 	);
 }
 
-function timeoutError(): ApiError {
-	return new ApiError('Request timed out', REQUEST_TIMEOUT_CODE);
-}
-
-// Base client provides the shared request method that all sub-clients use.
 export class BaseClient {
 	protected baseURL: string;
-
 	private static sessionID: string | null = null;
 
 	static setSessionID(id: string | null) {
@@ -138,21 +116,29 @@ export class BaseClient {
 	static getSessionID(): string | null {
 		if (BaseClient.sessionID) return BaseClient.sessionID;
 		const stored = readStoredSession();
-		if (stored) {
-			BaseClient.sessionID = stored;
-			return stored;
-		}
-		return null;
+		if (stored) BaseClient.sessionID = stored;
+		return stored;
 	}
 
 	static appendSessionParam(url: string, sessionId = BaseClient.getSessionID()): string {
 		if (!sessionId) return url;
-		const sep = url.includes('?') ? '&' : '?';
-		return `${url}${sep}session=${encodeURIComponent(sessionId)}`;
+		return `${url}${url.includes('?') ? '&' : '?'}session=${encodeURIComponent(sessionId)}`;
 	}
 
 	constructor(baseURL: string) {
 		this.baseURL = baseURL;
+	}
+
+	protected withQuery(endpoint: string, params?: QueryParams): string {
+		if (!params) return endpoint;
+		const qp = new URLSearchParams();
+		for (const [k, v] of Object.entries(params)) {
+			if (v !== undefined && v !== null && v !== '' && v !== false && v !== 0) {
+				qp.set(k, String(v));
+			}
+		}
+		const qs = qp.toString();
+		return qs ? `${endpoint}?${qs}` : endpoint;
 	}
 
 	protected async requestText(endpoint: string, options?: RequestOptions): Promise<string> {
@@ -163,13 +149,14 @@ export class BaseClient {
 
 		try {
 			const isFormData = typeof FormData !== 'undefined' && fetchOptions.body instanceof FormData;
+			const sessionId = BaseClient.getSessionID();
 			const response = await fetch(url, {
 				credentials: 'same-origin',
 				...fetchOptions,
 				...(abortControl.signal ? { signal: abortControl.signal } : {}),
 				headers: {
 					...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-					...(BaseClient.getSessionID() ? { 'X-Session-ID': BaseClient.getSessionID()! } : {}),
+					...(sessionId ? { 'X-Session-ID': sessionId } : {}),
 					...fetchOptions.headers,
 				},
 			});
@@ -180,9 +167,7 @@ export class BaseClient {
 					error = await response.json();
 				} catch (cause) {
 					if (abortControl.timedOut() || isRequestAbortError(cause)) throw cause;
-					error = {
-						error: `HTTP ${response.status}: ${response.statusText}`,
-					};
+					error = { error: `HTTP ${response.status}: ${response.statusText}` };
 				}
 				throw new ApiError(
 					error.error || 'API request failed',
@@ -194,7 +179,7 @@ export class BaseClient {
 
 			return await response.text();
 		} catch (error) {
-			if (abortControl.timedOut()) throw timeoutError();
+			if (abortControl.timedOut()) throw new ApiError('Request timed out', REQUEST_TIMEOUT_CODE);
 			throw error;
 		} finally {
 			abortControl.cleanup();
@@ -203,103 +188,75 @@ export class BaseClient {
 
 	public async request<T>(endpoint: string, options?: RequestOptions): Promise<T> {
 		const text = await this.requestText(endpoint, options);
-		if (!text || !text.trim()) return undefined as T;
-		return JSON.parse(text) as T;
+		return !text || !text.trim() ? (undefined as T) : (JSON.parse(text) as T);
+	}
+
+	protected send<T = void>(
+		method: string,
+		endpoint: string,
+		body?: unknown,
+		options?: RequestOptions,
+	): Promise<T> {
+		const init: RequestOptions = { ...options, method };
+		if (body !== undefined) {
+			init.body =
+				typeof FormData !== 'undefined' && body instanceof FormData ? body : JSON.stringify(body);
+		}
+		return this.request<T>(endpoint, init);
+	}
+
+	protected post<T = void>(endpoint: string, body?: unknown, options?: RequestOptions): Promise<T> {
+		return this.send<T>('POST', endpoint, body, options);
+	}
+
+	protected put<T = void>(endpoint: string, body?: unknown, options?: RequestOptions): Promise<T> {
+		return this.send<T>('PUT', endpoint, body, options);
+	}
+
+	protected patch<T = void>(
+		endpoint: string,
+		body?: unknown,
+		options?: RequestOptions,
+	): Promise<T> {
+		return this.send<T>('PATCH', endpoint, body, options);
+	}
+
+	protected del<T = void>(endpoint: string, options?: RequestOptions): Promise<T> {
+		return this.send<T>('DELETE', endpoint, undefined, options);
 	}
 }
 
-// Build API base URL dynamically from browser location.
-// In production (Docker/deployed, CLI `web` subcommand) frontend and backend
-// are same-origin, so we use '' (relative URLs). In dev mode with the Vite
-// proxy, VITE_API_URL can point the browser at a different host/port.
-//
-// In the desktop app (Wails webview) the SPA loads from wails://wails.localhost
-// and must use same-origin relative URLs so requests route through the embedded
-// reverse proxy to the API server on its random localhost port. A dev .env may
-// bake VITE_API_URL=http://localhost:8765 into the bundle; that would make the
-// SPA fetch cross-origin (and to the wrong port — the desktop binary's config
-// binds a random high port, not 8765), which WKWebView blocks with
-// "Load failed". Force same-origin in the desktop context regardless of the
-// baked-in env value.
-//
-// VITE_API_URL is honored ONLY in dev (import.meta.env.DEV). A production build
-// with VITE_API_URL baked in would otherwise pin the API client to a fixed
-// host:port that won't match the server's actual bind address — e.g. running
-// the desktop binary's `web` subcommand (which reads the portable config's
-// random port) against a bundle baked with :8765 produces "Failed to fetch".
 export function getAPIBaseURL(): string {
 	if (isDesktopApp()) return '';
-	if (import.meta.env.DEV && import.meta.env.VITE_API_URL) {
-		return import.meta.env.VITE_API_URL;
-	}
+	if (import.meta.env.DEV && import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL;
 	return '';
 }
 
-// AuthClient handles authentication endpoints.
 export class AuthClient extends BaseClient {
-	async getAuthStatus(): Promise<AuthStatusResponse> {
-		return this.request<AuthStatusResponse>('/api/v1/auth/status');
-	}
-
-	async setupAuth(credentials: AuthCredentialsRequest): Promise<AuthStatusResponse> {
-		return this.request<AuthStatusResponse>('/api/v1/auth/setup', {
-			method: 'POST',
-			body: JSON.stringify(credentials),
-		});
-	}
-
-	async loginAuth(credentials: AuthCredentialsRequest): Promise<AuthStatusResponse> {
-		return this.request<AuthStatusResponse>('/api/v1/auth/login', {
-			method: 'POST',
-			body: JSON.stringify(credentials),
-		});
-	}
-
-	async logoutAuth(): Promise<{ message: string }> {
-		return this.request<{ message: string }>('/api/v1/auth/logout', {
-			method: 'POST',
-		});
-	}
+	getAuthStatus = () => this.request<AuthStatusResponse>('/api/v1/auth/status');
+	setupAuth = (credentials: AuthCredentialsRequest) =>
+		this.post<AuthStatusResponse>('/api/v1/auth/setup', credentials);
+	loginAuth = (credentials: AuthCredentialsRequest) =>
+		this.post<AuthStatusResponse>('/api/v1/auth/login', credentials);
+	logoutAuth = () => this.post<{ message: string }>('/api/v1/auth/logout');
 }
 
-// SystemClient handles health, version, and utility endpoints.
 export class SystemClient extends BaseClient {
-	async health(): Promise<HealthResponse> {
-		return this.request<HealthResponse>('/health');
-	}
-
-	async getVersionStatus(): Promise<VersionStatusResponse> {
-		return this.request<VersionStatusResponse>('/api/v1/version');
-	}
-
-	async checkVersion(): Promise<VersionStatusResponse> {
-		return this.request<VersionStatusResponse>('/api/v1/version/check', { method: 'POST' });
-	}
+	health = () => this.request<HealthResponse>('/health');
+	getVersionStatus = () => this.request<VersionStatusResponse>('/api/v1/version');
+	checkVersion = () => this.post<VersionStatusResponse>('/api/v1/version/check');
+	getCurrentWorkingDirectory = () => this.request<{ path: string }>('/api/v1/cwd');
+	upgradeDesktop = (request: DesktopUpgradeRequest) =>
+		this.post<DesktopUpgradeResponse>('/api/v1/desktop/upgrade', request);
 
 	getPreviewImageURL(imageURL: string): string {
-		const url = `${this.baseURL}/api/v1/temp/image?url=${encodeURIComponent(imageURL)}`;
-		return this.withSessionParam(url);
+		return this.withSessionParam(
+			`${this.baseURL}/api/v1/temp/image?url=${encodeURIComponent(imageURL)}`,
+		);
 	}
 
-	// withSessionParam appends ?session= to /api/v1/ URLs for the desktop app,
-	// where WKWebView does not persist the session cookie against the direct
-	// backend origin and <img>/WebSocket can't set the X-Session-ID header. In
-	// the browser (dev proxy or same-origin prod), the session cookie
-	// authenticates these requests natively, so this is a no-op there.
 	withSessionParam(url: string): string {
-		if (!isDesktopApp()) return url;
-		if (!url.includes('/api/v1/')) return url;
+		if (!isDesktopApp() || !url.includes('/api/v1/')) return url;
 		return BaseClient.appendSessionParam(url);
-	}
-
-	async getCurrentWorkingDirectory(): Promise<{ path: string }> {
-		return this.request<{ path: string }>('/api/v1/cwd');
-	}
-
-	async upgradeDesktop(request: DesktopUpgradeRequest): Promise<DesktopUpgradeResponse> {
-		return this.request<DesktopUpgradeResponse>('/api/v1/desktop/upgrade', {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
 	}
 }

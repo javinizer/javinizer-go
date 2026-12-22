@@ -10,6 +10,7 @@ import type {
 	Scraper,
 } from '$lib/api/types';
 import { acceptsResultSnapshot } from './reconcile-job-snapshot';
+import { defineAccessors, defineGetters } from '$lib/stores/reactive';
 
 export type ScalarStrategy =
 	| ''
@@ -427,86 +428,51 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 		bulkRescrapeMovieIds = [];
 	}
 
-	return {
-		get showRescrapeModal() {
-			return showRescrapeModal;
+	const base = defineGetters(
+		{
+			dismissBulkRescrapeProgress() {
+				bulkRescrapeProgress = [];
+			},
+			applyRescrapePreset,
+			openRescrapeModal,
+			openBulkRescrapeModal,
+			openRescrapeModalForFailed,
+			executeRescrape,
+			executeBulkRescrape,
+			resetForJob,
 		},
-		set showRescrapeModal(v: boolean) {
-			showRescrapeModal = v;
-			if (!v) rescrapeTargetResult = null;
+		{
+			rescrapingStates: () => rescrapingStates,
+			rescrapeTargetResult: () => rescrapeTargetResult,
+			bulkRescraping: () => bulkRescraping,
+			bulkRescrapeProgress: () => bulkRescrapeProgress,
+			bulkRescrapeMovieIds: () => bulkRescrapeMovieIds,
 		},
-		get rescrapeMovieId() {
-			return rescrapeMovieId;
-		},
-		set rescrapeMovieId(v: string) {
-			rescrapeMovieId = v;
-		},
-		get rescrapeResultId() {
-			return rescrapeResultId;
-		},
-		set rescrapeResultId(v: string) {
-			rescrapeResultId = v;
-		},
-		get rescrapeSelectedScrapers() {
-			return rescrapeSelectedScrapers;
-		},
-		set rescrapeSelectedScrapers(v: string[]) {
-			rescrapeSelectedScrapers = v;
-		},
-		get rescrapingStates() {
-			return rescrapingStates;
-		},
-		get manualSearchMode() {
-			return manualSearchMode;
-		},
-		set manualSearchMode(v: boolean) {
-			manualSearchMode = v;
-		},
-		get manualSearchInput() {
-			return manualSearchInput;
-		},
-		set manualSearchInput(v: string) {
-			manualSearchInput = v;
-		},
-		get rescrapeTargetResult() {
-			return rescrapeTargetResult;
-		},
-		get rescrapePreset() {
-			return rescrapePreset;
-		},
-		set rescrapePreset(v: string | undefined) {
-			rescrapePreset = v;
-		},
-		get rescrapeScalarStrategy() {
-			return rescrapeScalarStrategy;
-		},
-		set rescrapeScalarStrategy(v: ScalarStrategy) {
-			rescrapeScalarStrategy = v;
-		},
-		get rescrapeArrayStrategy() {
-			return rescrapeArrayStrategy;
-		},
-		set rescrapeArrayStrategy(v: ArrayStrategy) {
-			rescrapeArrayStrategy = v;
-		},
-		get bulkRescraping() {
-			return bulkRescraping;
-		},
-		get bulkRescrapeProgress() {
-			return bulkRescrapeProgress;
-		},
-		get bulkRescrapeMovieIds() {
-			return bulkRescrapeMovieIds;
-		},
-		dismissBulkRescrapeProgress() {
-			bulkRescrapeProgress = [];
-		},
-		applyRescrapePreset,
-		openRescrapeModal,
-		openBulkRescrapeModal,
-		openRescrapeModalForFailed,
-		executeRescrape,
-		executeBulkRescrape,
-		resetForJob,
-	};
+	);
+	return defineAccessors(base, {
+		showRescrapeModal: [
+			() => showRescrapeModal,
+			(v: boolean) => {
+				showRescrapeModal = v;
+				if (!v) rescrapeTargetResult = null;
+			},
+		],
+		rescrapeMovieId: [() => rescrapeMovieId, (v: string) => (rescrapeMovieId = v)],
+		rescrapeResultId: [() => rescrapeResultId, (v: string) => (rescrapeResultId = v)],
+		rescrapeSelectedScrapers: [
+			() => rescrapeSelectedScrapers,
+			(v: string[]) => (rescrapeSelectedScrapers = v),
+		],
+		manualSearchMode: [() => manualSearchMode, (v: boolean) => (manualSearchMode = v)],
+		manualSearchInput: [() => manualSearchInput, (v: string) => (manualSearchInput = v)],
+		rescrapePreset: [() => rescrapePreset, (v: string | undefined) => (rescrapePreset = v)],
+		rescrapeScalarStrategy: [
+			() => rescrapeScalarStrategy,
+			(v: ScalarStrategy) => (rescrapeScalarStrategy = v),
+		],
+		rescrapeArrayStrategy: [
+			() => rescrapeArrayStrategy,
+			(v: ArrayStrategy) => (rescrapeArrayStrategy = v),
+		],
+	});
 }

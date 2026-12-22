@@ -17,19 +17,16 @@
 	let draggedIndex = $state<number | null>(null);
 	let dragOverIndex = $state<number | null>(null);
 
-	// Get scraper by name
 	function getScraperByName(name: string): Scraper | undefined {
 		return scrapers.find((s) => s.name === name);
 	}
 
-	// Get selected scrapers in order
 	const selectedScrapers = $derived(
 		selected
 			.map((name) => getScraperByName(name))
 			.filter((s): s is Scraper => s !== undefined)
 	);
 
-	// Get unselected scrapers (includes disabled when showAll is true)
 	const unselectedScrapers = $derived(
 		scrapers.filter((s) => (showAll || s.enabled) && !selected.includes(s.name))
 	);
@@ -74,7 +71,6 @@
 		selected = [];
 	}
 
-	// Drag and drop handlers
 	function handleDragStart(index: number) {
 		if (!disabled) {
 			draggedIndex = index;
@@ -120,7 +116,6 @@
 	</div>
 
 	{#if selected.length > 0}
-		<!-- Selected scrapers with priority order -->
 		<div class="mb-4">
 			<div class="text-xs text-muted-foreground mb-2">
 				{m.scraper_priority_order_hint()}
@@ -144,22 +139,18 @@
 							? 'cursor-not-allowed opacity-50'
 							: 'cursor-move hover:border-primary/50'}"
 					>
-						<!-- Drag handle -->
 						<GripVertical
 							class="h-4 w-4 text-muted-foreground {disabled ? 'opacity-50' : ''}"
 						/>
 
-						<!-- Priority number -->
 						<div
 							class="flex items-center justify-center w-6 h-6 rounded-full bg-primary text-primary-foreground text-xs font-semibold"
 						>
 							{index + 1}
 						</div>
 
-						<!-- Scraper name -->
 						<span class="flex-1 text-sm font-medium">{scraper.display_title}</span>
 
-						<!-- Move buttons -->
 						<div class="flex gap-1">
 							<button
 								onclick={() => moveUp(index)}
@@ -200,7 +191,6 @@
 	{/if}
 
 	{#if unselectedScrapers.length > 0}
-		<!-- Available scrapers to add -->
 		<div>
 			<div class="text-xs text-muted-foreground mb-2">
 				{selected.length > 0 ? m.scraper_add_more() : m.scraper_available()}

@@ -9,12 +9,6 @@ interface SaveFileErrorBody {
 	error?: string;
 }
 
-// saveJsonFile persists a JSON export. In a normal browser this is the usual
-// Blob + anchor[download] click. The desktop webviews silently drop those
-// downloads (Wails macOS wires no WKDownloadDelegate), so there the payload is
-// streamed to POST /desktop/save-file?filename=<name>, which the desktop
-// reverse proxy answers with a native save dialog and streams to disk without
-// an in-memory copy (exports can reach hundreds of MB).
 export async function saveTextFile(
 	filename: string,
 	content: string,

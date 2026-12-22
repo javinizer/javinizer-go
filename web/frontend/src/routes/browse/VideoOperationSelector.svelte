@@ -10,8 +10,6 @@
 	let radios: HTMLInputElement[] = $state([]);
 	const reducedMotion = new MediaQuery('(prefers-reduced-motion: reduce)');
 	const ms = (duration: number) => (reducedMotion.current ? 0 : duration);
-	// #229: the rename-in-place description reflects the rename_file setting —
-	// with rename_file=false only the (dedicated) folder is renamed.
 	const options = $derived([
 		{ value: 'organize' as const, label: m.browse_plan_organize(), description: m.browse_plan_organize_desc(), icon: FolderOutput },
 		{ value: 'rename-in-place' as const, label: m.browse_plan_rename_in_place(), description: renameFile === false ? m.browse_plan_rename_in_place_desc_files_off() : m.browse_plan_rename_in_place_desc(), icon: FolderPen },

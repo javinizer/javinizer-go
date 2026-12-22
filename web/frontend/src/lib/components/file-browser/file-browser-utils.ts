@@ -135,7 +135,6 @@ export function isInsideFolder(path: string, folder: string): boolean {
 	return sep === '/' || sep === '\\';
 }
 
-/** Every folder `isInsideFolder` treats as containing `path`, with and without a trailing separator. */
 export function ancestorDirsOf(path: string): string[] {
 	const dirs: string[] = [];
 	if (path[0] === '/' || path[0] === '\\') dirs.push(path[0]);

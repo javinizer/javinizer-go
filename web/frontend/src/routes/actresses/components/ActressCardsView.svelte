@@ -20,9 +20,6 @@
 		deletePending
 	}: ActressViewProps & { selectedIds: number[] } = $props();
 
-	// Reactive per-image error state — reset when the list changes so a
-	// refreshed (same-URL) image re-fetches instead of staying hidden by a
-	// stale onerror display:none from a prior failed load.
 	let actressImgErrors = $state<Set<string | undefined>>(new Set());
 	$effect(() => { actresses; actressImgErrors = new Set(); });
 </script>
@@ -43,8 +40,6 @@
 						/>
 					</div>
 					{#if actress.thumb_url}
-						<!-- [hidden] attr: a Tailwind 'block'/'flex' utility on this <img>
-						     would override [hidden]; keep display utilities off this element -->
 						<img
 							src={actress.thumb_url}
 							alt={getDisplayName(actress)}

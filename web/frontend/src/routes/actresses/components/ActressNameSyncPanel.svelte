@@ -15,8 +15,6 @@
  let activeActor = $derived(c.actors.find(a => a.id === c.activeActorId));
  let expired = $derived(!!c.review && now >= Date.parse(c.review.expires_at));
  let canReview = $derived(available && !locked && c.actors.length > 0 && c.actors.length <= 500 && c.actors.every(a => !!c.choices[a.id]));
- // Native modal dialogs can tab into browser chrome; keep keyboard navigation
- // within the currently visible, enabled controls, including dynamic receipts.
  function containTab(event: KeyboardEvent) {
   if (event.key !== 'Tab' || !dialog?.open) return;
   const controls = Array.from(dialog.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex]'))

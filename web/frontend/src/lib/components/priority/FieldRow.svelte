@@ -18,11 +18,6 @@
 	let { fieldName, fieldLabel, priority, globalPriority, status, onEdit, onReset }: Props =
 		$props();
 
-	// Per-status visual language.
-	// inherited (green): no override, uses the global priority list.
-	// skipped   (red/slate): suppressed via ["__skip__"] — field left empty.
-	// custom   (orange): an exclusive override listing scrapers (possibly fewer
-	//             than the global list — the user removed some for this field).
 	const appearance: Record<
 		FieldStatus,
 		{ dot: string; badge: string; label: string; row: string }
@@ -52,28 +47,20 @@
 </script>
 
 <div class="flex items-center gap-3 p-3 rounded-lg border {a.row}">
-	<!-- Status Indicator -->
 	<div
 		class="w-2 h-2 rounded-full shrink-0 {a.dot}"
 		role="img"
 		aria-label={m.priority_aria_status({ label: a.label })}
 	></div>
 
-	<!-- Field Name -->
 	<div class="flex-1 min-w-0">
 		<div class="font-medium text-sm">
 			{fieldLabel}
 		</div>
 		<div class="text-xs text-muted-foreground truncate">
 			{#if status === 'skipped'}
-				<!-- Suppressed via ["__skip__"]: the field is deliberately left empty
-				     (no scrapers consulted). Distinguished from custom/orange so the
-				     user sees their suppression intent reflected. -->
 				<span class="italic">{m.priority_suppressed()}</span>
 			{:else if status === 'custom' && priority.length === 0}
-				<!-- All scrapers in this custom override are disabled/unqueryable.
-				     The field will be empty at runtime — don't show the global
-				     chain as that would be misleading. Show a warning instead. -->
 				<span class="italic text-destructive">{m.priority_all_disabled()}</span>
 			{:else}
 				{#each priority as scraper, index}
@@ -88,12 +75,10 @@
 		</div>
 	</div>
 
-	<!-- Status Badge -->
 	<div class="text-xs font-medium {a.badge}">
 		{a.label}
 	</div>
 
-	<!-- Actions -->
 	<div class="flex gap-1">
 		{#if isOverridden}
 			<Button

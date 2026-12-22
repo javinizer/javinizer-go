@@ -25,14 +25,26 @@
 		compact?: boolean;
 	}
 
-	let { movie, originalMovie, onUpdate, fieldSources, showFieldSources = false, jobId, resultId, profileId, nfoDifferences, favoriteGenres = [], favoritedGenreNames = new Set<string>(), onAddFavorite, onRemoveFavorite, favoriteMutationPending = false, compact = false }: Props = $props();
+	let {
+		movie,
+		originalMovie,
+		onUpdate,
+		fieldSources,
+		showFieldSources = false,
+		jobId,
+		resultId,
+		profileId,
+		nfoDifferences,
+		favoriteGenres = [],
+		favoritedGenreNames = new Set<string>(),
+		onAddFavorite,
+		onRemoveFavorite,
+		favoriteMutationPending = false,
+		compact = false,
+	}: Props = $props();
 
-	// Create a local editable copy - initialized by effect
 	let editedMovie = $state<Movie>({} as Movie);
-
-	// Genre input state
 	let newGenreInput = $state('');
-
 	let previewDisplayTitle = $state<string | null>(null);
 	let previewLoading = $state(false);
 	let previewError = $state(false);
@@ -41,7 +53,6 @@
 
 	const previewSignature = $derived(buildDisplayTitlePreviewSignature(editedMovie));
 	const previewRequestKey = $derived(JSON.stringify([jobId ?? '', resultId ?? '', profileId ?? '', previewSignature]));
-
 	let previewTargetKey = '';
 
 	$effect(() => {
@@ -63,8 +74,6 @@
 		}
 		previewLoading = true;
 		previewError = false;
-		// stale-while-revalidate: keep the last rendered title visible; a
-		// refire (including poll-driven rebases) must not blank the pane.
 		const snapshot = untrack(() => ({ ...editedMovie }));
 		previewTimer = setTimeout(async () => {
 			try {
@@ -76,37 +85,27 @@
 				if (gen !== previewGeneration) return;
 				previewError = true;
 			} finally {
-				if (gen === previewGeneration) {
-					previewLoading = false;
-				}
+				if (gen === previewGeneration) previewLoading = false;
 			}
 		}, 200);
 		return () => clearTimeout(previewTimer);
 	});
 
-	// Sync editedMovie when movie prop changes (including initial mount)
 	$effect(() => {
 		editedMovie = { ...movie };
 	});
 
-	// Track which fields have been modified
-	function isModified(field: keyof Movie): boolean {
-		return editedMovie[field] !== originalMovie[field];
-	}
+	const inputCls =
+		'w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all';
 
-	function diffFor(field: string): FieldDifference | undefined {
-		return nfoDifferences?.find((d) => d.field === field);
-	}
+	const isModified = (field: keyof Movie) => editedMovie[field] !== originalMovie[field];
+	const diffFor = (field: string) => nfoDifferences?.find((d) => d.field === field);
 
 	function sourceText(...fieldKeys: string[]): string | null {
 		if (!showFieldSources || !fieldSources) return null;
 		for (const fieldKey of fieldKeys) {
-			const rawSource = fieldSources[fieldKey];
-			if (!rawSource) continue;
-
-			const source = rawSource.trim();
+			const source = fieldSources[fieldKey]?.trim();
 			if (!source) continue;
-
 			const normalized = source.toLowerCase();
 			if (normalized === 'nfo') return m.movie_via_nfo();
 			if (normalized === 'merged') return m.movie_via_merged();
@@ -117,33 +116,22 @@
 	}
 
 	function handleDateChange(e: Event) {
-		const target = e.target as HTMLInputElement;
-		if (target.value) {
-			editedMovie.release_date = new Date(target.value + 'T00:00:00Z').toISOString();
-		} else {
-			editedMovie.release_date = undefined;
-		}
+		const val = (e.target as HTMLInputElement).value;
+		editedMovie.release_date = val ? new Date(val + 'T00:00:00Z').toISOString() : undefined;
 		onUpdate(editedMovie);
 	}
 
-	// Format date for input field (handle invalid dates safely)
 	const formattedDate = $derived.by(() => {
 		if (!editedMovie.release_date) return '';
 		const date = new Date(editedMovie.release_date);
-		if (isNaN(date.getTime())) return '';
-		return date.toISOString().split('T')[0];
+		return isNaN(date.getTime()) ? '' : date.toISOString().split('T')[0];
 	});
 
-	// Genre management functions
-	function normalizeGenreName(name: string): string {
-		return name.trim().toLowerCase();
-	}
-
-	function isGenrePresent(genres: Genre[] | undefined, name: string): boolean {
+	const normalizeGenreName = (name: string) => name.trim().toLowerCase();
+	const isGenrePresent = (genres: Genre[] | undefined, name: string) => {
 		const normalized = normalizeGenreName(name);
-		if (!normalized) return false;
-		return genres?.some(g => normalizeGenreName(g.name) === normalized) ?? false;
-	}
+		return !!normalized && (genres?.some((g) => normalizeGenreName(g.name) === normalized) ?? false);
+	};
 
 	function addGenre(name?: string) {
 		const value = (name ?? newGenreInput).trim();
@@ -152,10 +140,7 @@
 			if (!name) newGenreInput = '';
 			return;
 		}
-		if (!editedMovie.genres) {
-			editedMovie.genres = [];
-		}
-		editedMovie.genres = [...editedMovie.genres, { name: value }];
+		editedMovie.genres = [...(editedMovie.genres ?? []), { name: value }];
 		if (!name) newGenreInput = '';
 		onUpdate(editedMovie);
 	}
@@ -163,7 +148,7 @@
 	function removeGenre(genreName: string) {
 		if (!editedMovie.genres) return;
 		const normalized = normalizeGenreName(genreName);
-		editedMovie.genres = editedMovie.genres.filter(g => normalizeGenreName(g.name) !== normalized);
+		editedMovie.genres = editedMovie.genres.filter((g) => normalizeGenreName(g.name) !== normalized);
 		onUpdate(editedMovie);
 	}
 
@@ -179,89 +164,63 @@
 		const unique: string[] = [];
 		for (const g of favoriteGenres) {
 			const trimmed = g.trim();
-			if (!trimmed) continue;
 			const key = trimmed.toLocaleLowerCase();
-			if (seen.has(key)) continue;
+			if (!trimmed || seen.has(key)) continue;
 			seen.add(key);
 			unique.push(trimmed);
 		}
 		return unique.sort((a, b) => a.localeCompare(b));
 	});
+
 	const favoritedNameByKey = $derived.by(() => {
 		const map = new Map<string, string>();
 		for (const g of favoriteGenres) {
 			const trimmed = g.trim();
-			if (!trimmed) continue;
-			map.set(trimmed.toLowerCase(), trimmed);
+			if (trimmed) map.set(trimmed.toLowerCase(), trimmed);
 		}
 		return map;
 	});
+
 	const presentGenreNames = $derived.by(() => {
 		const set = new Set<string>();
-		editedMovie.genres?.forEach(g => set.add(normalizeGenreName(g.name)));
+		editedMovie.genres?.forEach((g) => set.add(normalizeGenreName(g.name)));
 		return set;
 	});
+
+	const metaTextFields: { field: 'director' | 'maker' | 'label' | 'series'; label: () => string }[] = [
+		{ field: 'director', label: m.movie_field_director },
+		{ field: 'maker', label: m.movie_field_maker },
+		{ field: 'label', label: m.movie_field_label },
+		{ field: 'series', label: m.movie_field_series },
+	];
 </script>
 
-<div class="{compact ? 'space-y-3' : 'space-y-4'}">
+{#snippet fieldLabel(label: string, field: keyof Movie, sourceKeys: string[] = [String(field)], diffKey?: string)}
+	{@const src = sourceText(...sourceKeys)}
+	{@const diff = diffKey ? diffFor(diffKey) : undefined}
+	<label class="flex items-center gap-2 text-sm font-medium mb-1">
+		{label}
+		{#if src}<span class="text-xs font-normal text-muted-foreground">{src}</span>{/if}
+		{#if isModified(field)}<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />{/if}
+		{#if diff}<NfoDiffBadge {diff} />{/if}
+	</label>
+{/snippet}
+
+<div class={compact ? 'space-y-3' : 'space-y-4'}>
 	<div class="grid grid-flow-dense grid-cols-1 md:grid-cols-2 {compact ? 'xl:grid-cols-3 2xl:grid-cols-4 gap-x-4 gap-y-3' : 'gap-4'}">
-		<!-- ID -->
 		<div>
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_movie_id()}
-				{#if sourceText('id')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('id')}</span>
-				{/if}
-				{#if isModified('id')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-			</label>
-			<input
-				type="text"
-				bind:value={editedMovie.id}
-				onchange={() => onUpdate(editedMovie)}
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			/>
+			{@render fieldLabel(m.movie_field_movie_id(), 'id')}
+			<input type="text" bind:value={editedMovie.id} onchange={() => onUpdate(editedMovie)} class={inputCls} />
 		</div>
 
-		<!-- Content ID -->
 		<div>
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_content_id()}
-				{#if sourceText('content_id', 'code')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('content_id', 'code')}</span>
-				{/if}
-				{#if isModified('code')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-				{#if diffFor('content_id')}<NfoDiffBadge diff={diffFor('content_id')!} />{/if}
-			</label>
-			<input
-				type="text"
-				bind:value={editedMovie.code}
-				onchange={() => onUpdate(editedMovie)}
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			/>
+			{@render fieldLabel(m.movie_field_content_id(), 'code', ['content_id', 'code'], 'content_id')}
+			<input type="text" bind:value={editedMovie.code} onchange={() => onUpdate(editedMovie)} class={inputCls} />
 		</div>
 
-		<!-- Title -->
 		<div class="md:col-span-2">
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_title()}
-				{#if sourceText('title')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('title')}</span>
-				{/if}
-				{#if isModified('title')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-				{#if diffFor('title')}<NfoDiffBadge diff={diffFor('title')!} />{/if}
-			</label>
-			<input
-				type="text"
-				bind:value={editedMovie.title}
-				onchange={() => onUpdate(editedMovie)}
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			/>
+			{@render fieldLabel(m.movie_field_title(), 'title', ['title'], 'title')}
+			<input type="text" bind:value={editedMovie.title} onchange={() => onUpdate(editedMovie)} class={inputCls} />
 			{#if jobId && resultId}
 				<div class="mt-1.5 min-h-4">
 					{#if previewDisplayTitle !== null}
@@ -286,236 +245,55 @@
 			{/if}
 		</div>
 
-		<!-- Original Title -->
 		<div class="md:col-span-2">
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_original_title()}
-				{#if sourceText('original_title')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('original_title')}</span>
-				{/if}
-				{#if isModified('original_title')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-			</label>
-			<input
-				type="text"
-				bind:value={editedMovie.original_title}
-				onchange={() => onUpdate(editedMovie)}
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			/>
+			{@render fieldLabel(m.movie_field_original_title(), 'original_title')}
+			<input type="text" bind:value={editedMovie.original_title} onchange={() => onUpdate(editedMovie)} class={inputCls} />
 		</div>
 
-		<!-- Description -->
 		<div class="md:col-span-2 {compact ? 'xl:col-span-3 2xl:col-span-4' : ''}">
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_description()}
-				{#if sourceText('description')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('description')}</span>
-				{/if}
-				{#if isModified('description')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-				{#if diffFor('description')}<NfoDiffBadge diff={diffFor('description')!} />{/if}
-			</label>
-			<textarea
-				bind:value={editedMovie.description}
-				onchange={() => onUpdate(editedMovie)}
-				rows="4"
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			></textarea>
+			{@render fieldLabel(m.movie_field_description(), 'description', ['description'], 'description')}
+			<textarea bind:value={editedMovie.description} onchange={() => onUpdate(editedMovie)} rows="4" class={inputCls}></textarea>
 		</div>
 
-		<!-- Release Date -->
 		<div>
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_release_date()}
-				{#if sourceText('release_date')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('release_date')}</span>
-				{/if}
-				{#if isModified('release_date')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-				{#if diffFor('release_date')}<NfoDiffBadge diff={diffFor('release_date')!} />{/if}
-			</label>
-			<input
-				type="date"
-				value={formattedDate}
-				onchange={handleDateChange}
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			/>
+			{@render fieldLabel(m.movie_field_release_date(), 'release_date', ['release_date'], 'release_date')}
+			<input type="date" value={formattedDate} onchange={handleDateChange} class={inputCls} />
 		</div>
 
-		<!-- Runtime -->
 		<div>
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_runtime()}
-				{#if sourceText('runtime')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('runtime')}</span>
-				{/if}
-				{#if isModified('runtime')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-				{#if diffFor('runtime')}<NfoDiffBadge diff={diffFor('runtime')!} />{/if}
-			</label>
-			<input
-				type="number"
-				bind:value={editedMovie.runtime}
-				onchange={() => onUpdate(editedMovie)}
-				min="0"
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			/>
+			{@render fieldLabel(m.movie_field_runtime(), 'runtime', ['runtime'], 'runtime')}
+			<input type="number" bind:value={editedMovie.runtime} onchange={() => onUpdate(editedMovie)} min="0" class={inputCls} />
 		</div>
 
-		<!-- Director -->
-		<div>
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_director()}
-				{#if sourceText('director')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('director')}</span>
-				{/if}
-				{#if isModified('director')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-				{#if diffFor('director')}<NfoDiffBadge diff={diffFor('director')!} />{/if}
-			</label>
-			<input
-				type="text"
-				bind:value={editedMovie.director}
-				onchange={() => onUpdate(editedMovie)}
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			/>
-		</div>
+		{#each metaTextFields as item (item.field)}
+			<div>
+				{@render fieldLabel(item.label(), item.field, [item.field], item.field)}
+				<input type="text" bind:value={editedMovie[item.field]} onchange={() => onUpdate(editedMovie)} class={inputCls} />
+			</div>
+		{/each}
 
-		<!-- Maker -->
-		<div>
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_maker()}
-				{#if sourceText('maker')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('maker')}</span>
-				{/if}
-				{#if isModified('maker')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-				{#if diffFor('maker')}<NfoDiffBadge diff={diffFor('maker')!} />{/if}
-			</label>
-			<input
-				type="text"
-				bind:value={editedMovie.maker}
-				onchange={() => onUpdate(editedMovie)}
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			/>
-		</div>
-
-		<!-- Label -->
-		<div>
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_label()}
-				{#if sourceText('label')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('label')}</span>
-				{/if}
-				{#if isModified('label')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-				{#if diffFor('label')}<NfoDiffBadge diff={diffFor('label')!} />{/if}
-			</label>
-			<input
-				type="text"
-				bind:value={editedMovie.label}
-				onchange={() => onUpdate(editedMovie)}
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			/>
-		</div>
-
-		<!-- Series -->
-		<div>
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_series()}
-				{#if sourceText('series')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('series')}</span>
-				{/if}
-				{#if isModified('series')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-				{#if diffFor('series')}<NfoDiffBadge diff={diffFor('series')!} />{/if}
-			</label>
-			<input
-				type="text"
-				bind:value={editedMovie.series}
-				onchange={() => onUpdate(editedMovie)}
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			/>
-		</div>
-
-		<!-- Rating Score + Votes share one grid cell so the dense flow has no holes -->
 		<div class="grid grid-cols-2 gap-x-4 {compact ? 'md:col-span-2 xl:col-span-1' : ''}">
-		<div>
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_rating_score()}
-				{#if sourceText('rating_score')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('rating_score')}</span>
+			<div>
+				{@render fieldLabel(m.movie_field_rating_score(), 'rating_score', ['rating_score'], 'rating')}
+				<input type="number" bind:value={editedMovie.rating_score} onchange={() => onUpdate(editedMovie)} min="0" max="10" step="0.1" placeholder="0.0" class={inputCls} />
+				{#if editedMovie.rating_score !== undefined && editedMovie.rating_score !== null}
+					<p class="text-xs text-muted-foreground mt-1">
+						{m.movie_rating_display({ score: editedMovie.rating_score.toFixed(1) })}
+						{#if editedMovie.rating_votes}
+							{editedMovie.rating_votes === 1 ? m.movie_rating_vote_one({ votes: editedMovie.rating_votes }) : m.movie_rating_votes({ votes: editedMovie.rating_votes })}
+						{/if}
+					</p>
 				{/if}
-				{#if isModified('rating_score')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-				{#if diffFor('rating')}<NfoDiffBadge diff={diffFor('rating')!} />{/if}
-			</label>
-			<input
-				type="number"
-				bind:value={editedMovie.rating_score}
-				onchange={() => onUpdate(editedMovie)}
-				min="0"
-				max="10"
-				step="0.1"
-				placeholder="0.0"
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			/>
-			{#if editedMovie.rating_score !== undefined && editedMovie.rating_score !== null}
-				<p class="text-xs text-muted-foreground mt-1">
-					{m.movie_rating_display({ score: editedMovie.rating_score.toFixed(1) })}
-					{#if editedMovie.rating_votes}
-						{editedMovie.rating_votes === 1 ? m.movie_rating_vote_one({ votes: editedMovie.rating_votes }) : m.movie_rating_votes({ votes: editedMovie.rating_votes })}
-					{/if}
-				</p>
-			{/if}
+			</div>
+
+			<div>
+				{@render fieldLabel(m.movie_field_rating_votes(), 'rating_votes')}
+				<input type="number" bind:value={editedMovie.rating_votes} onchange={() => onUpdate(editedMovie)} min="0" step="1" placeholder="0" class={inputCls} />
+			</div>
 		</div>
 
-		<!-- Rating Votes -->
-		<div>
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_rating_votes()}
-				{#if sourceText('rating_votes')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('rating_votes')}</span>
-				{/if}
-				{#if isModified('rating_votes')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-			</label>
-			<input
-				type="number"
-				bind:value={editedMovie.rating_votes}
-				onchange={() => onUpdate(editedMovie)}
-				min="0"
-				step="1"
-				placeholder="0"
-				class="w-full px-3 py-2 border rounded-md bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-			/>
-		</div>
-		</div>
-
-		<!-- Genres -->
 		<div class="md:col-span-2 {compact ? 'xl:col-span-3 2xl:col-span-4' : ''}">
-			<label class="flex items-center gap-2 text-sm font-medium mb-1">
-				{m.movie_field_genres()}
-				{#if sourceText('genres')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('genres')}</span>
-				{/if}
-				{#if isModified('genres')}
-					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />
-				{/if}
-				{#if diffFor('genres')}<NfoDiffBadge diff={diffFor('genres')!} />{/if}
-			</label>
-
-			<!-- Cloud tags display -->
+			{@render fieldLabel(m.movie_field_genres(), 'genres', ['genres'], 'genres')}
 			<div class="w-full px-3 py-2.5 border rounded-lg min-h-11.5 flex flex-wrap gap-2 items-center bg-background focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary transition-all">
 				{#if editedMovie.genres && editedMovie.genres.length > 0}
 					{#each editedMovie.genres as genre}
@@ -530,16 +308,12 @@
 								<button
 									type="button"
 									disabled={favoriteMutationPending}
-									onclick={() => isFavorited ? onRemoveFavorite?.(storedFavoriteName) : onAddFavorite?.(genre.name)}
+									onclick={() => (isFavorited ? onRemoveFavorite?.(storedFavoriteName) : onAddFavorite?.(genre.name))}
 									class="ml-0.5 p-0.5 rounded-full hover:bg-primary/20 transition-all opacity-70 hover:opacity-100 disabled:opacity-50 disabled:cursor-not-allowed"
 									aria-label={favoriteLabel}
 									title={favoriteLabel}
 								>
-									{#if isFavorited}
-										<Star class="h-3.5 w-3.5 fill-current" />
-									{:else}
-										<Star class="h-3.5 w-3.5" />
-									{/if}
+									<Star class="h-3.5 w-3.5 {isFavorited ? 'fill-current' : ''}" />
 								</button>
 							{/if}
 							<button
@@ -554,7 +328,6 @@
 					{/each}
 				{/if}
 
-				<!-- Input for adding new genre -->
 				<div class="flex-1 min-w-35 inline-flex items-center gap-2">
 					<input
 						type="text"
@@ -598,14 +371,11 @@
 								disabled={added}
 								onclick={() => addGenre(favorite)}
 								aria-label={label}
-								class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-all border disabled:cursor-not-allowed
-									{added
-										? 'bg-muted text-muted-foreground border-muted opacity-60'
-										: 'bg-primary/5 text-primary border-primary/10 hover:bg-primary/10 hover:border-primary/20'}"
+								class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-all border disabled:cursor-not-allowed {added
+									? 'bg-muted text-muted-foreground border-muted opacity-60'
+									: 'bg-primary/5 text-primary border-primary/10 hover:bg-primary/10 hover:border-primary/20'}"
 							>
-								{#if added}
-									<Check class="h-3 w-3" />
-								{/if}
+								{#if added}<Check class="h-3 w-3" />{/if}
 								<span class="leading-none">{favorite}</span>
 							</button>
 						</span>

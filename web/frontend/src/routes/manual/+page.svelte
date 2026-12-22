@@ -44,8 +44,6 @@
 
 	let snapshot: PendingScrape | null = $state(null);
 	let rows: ManualRow[] = $state([]);
-	// Fixed at mount from the initial file set so edits/removals don't rekey
-	// the persisted manual inputs mid-session.
 	let batchKey = '';
 	let submitting = $state(false);
 	let showOfflineEvidence = $state(false);
@@ -174,9 +172,6 @@
 	function removeRow(idx: number) {
 		rows = rows.filter((_, i) => i !== idx);
 		if (snapshot) {
-			// Keep snapshot.files in sync with the visible rows so refresh
-			// recovery (which rebuilds from snapshot.files) doesn't restore a
-			// removed file, and the persisted pending-scrape stays consistent.
 			snapshot = { ...snapshot, files: rows.map((row) => row.filePath) };
 			persistSnapshot();
 		}
@@ -226,7 +221,6 @@
 {#if snapshot}
 	<div class="w-full px-4 py-8 pb-32 lg:px-6">
 		<div class="space-y-8">
-			<!-- Header -->
 			<div class="flex items-start justify-between gap-4">
 				<div>
 					<h1 class="text-3xl font-bold tracking-tight">{m.manual_title()}</h1>
@@ -242,7 +236,6 @@
 				</Button>
 			</div>
 
-			<!-- Inherited settings (read-only) -->
 			<Card class="p-5">
 				<div class="flex flex-wrap items-center justify-between gap-2 mb-4">
 					<div class="flex items-center gap-2">
@@ -294,7 +287,6 @@
 				</Card>
 			{/if}
 
-			<!-- File rows -->
 			<section class="space-y-3">
 				<div class="flex items-center justify-between">
 					<h2 class="flex items-center gap-2 font-semibold">
@@ -386,7 +378,6 @@
 
 			<OfflineEvidenceOption bind:checked={showOfflineEvidence} disabled={submitting} />
 
-			<!-- Sticky commit bar -->
 			<div class="sticky bottom-0 z-20">
 				<Card class="flex items-center justify-between gap-4 p-3 shadow-lg">
 					<p class="text-sm text-muted-foreground">
@@ -411,7 +402,6 @@
 		</div>
 	</div>
 
-	<!-- Scraper selection + order modal -->
 	<Modal
 		show={showScraperModal}
 		onClose={() => (showScraperModal = false)}

@@ -35,28 +35,16 @@
 	let editingField = $state<string | null>(null);
 	let editingPriority = $state<string[]>([]);
 
-	// Track which fields have been explicitly modified by the user
 	let touchedFields = $state<Set<string>>(new Set());
 
-	// --- Priority mode help popover (the "(i)" icon in the header) ---
-	// Follows the CompletenessBreakdownTooltip pattern (ReviewGridCard): hover
-	// shows after a short delay, click toggles, Escape + click-outside close.
-	// The popover stays in the DOM so `aria-describedby` always resolves, but
-	// is invisible + pointer-events-none while hidden.
 	const priorityModeHelpTooltipId = 'priority-mode-help-tooltip';
 	let showInfo = $state(false);
-	// Whether the popover is pinned open by a click. A pinned popover stays open
-	// when the pointer leaves the trigger (so the user can move into it to read
-	// the help text) — only Esc or click-outside closes it. Without this, the
-	// `mt-2` gap between icon and popover means leaving the icon fires mouseleave
-	// and snaps a click-opened popover shut, defeating click-to-pin.
 	let pinned = $state(false);
 	let hoverTimeout: ReturnType<typeof setTimeout> | null = null;
 	let infoButtonEl: HTMLButtonElement | null = $state(null);
 	let infoPopoverEl: HTMLDivElement | null = $state(null);
 
 	function onInfoEnter() {
-		// Don't re-trigger hover-show once the user has pinned it open.
 		if (pinned) return;
 		hoverTimeout = setTimeout(() => {
 			showInfo = true;
@@ -68,13 +56,10 @@
 			clearTimeout(hoverTimeout);
 			hoverTimeout = null;
 		}
-		// A pinned popover survives the pointer leaving the trigger.
 		if (!pinned) showInfo = false;
 	}
 
 	function toggleInfo() {
-		// Cancel any pending hover-show so a delayed timeout can't reopen the
-		// popover right after the user clicked it closed.
 		if (hoverTimeout) {
 			clearTimeout(hoverTimeout);
 			hoverTimeout = null;
@@ -83,8 +68,6 @@
 		showInfo = pinned;
 	}
 
-	// Close on Escape (returning focus to the trigger) and on click-outside.
-	// Attached only while open.
 	$effect(() => {
 		if (!showInfo) return;
 		function onDocClick(event: MouseEvent) {
@@ -111,14 +94,12 @@
 		};
 	});
 
-	// Clear any pending hover timer on teardown.
 	$effect(() => {
 		return () => {
 			if (hoverTimeout) clearTimeout(hoverTimeout);
 		};
 	});
 
-	// Metadata field definitions with descriptions (using snake_case keys to match API)
 	const metadataFields = [
 		{ key: 'id', label: m.priority_field_id_label(), category: m.priority_category_primary(), description: m.priority_field_id_desc() },
 		{ key: 'title', label: m.priority_field_title_label(), category: m.priority_category_primary(), description: m.priority_field_title_desc() },
@@ -140,13 +121,6 @@
 		{ key: 'trailer_url', label: m.priority_field_trailer_url_label(), category: m.priority_category_media(), description: m.priority_field_trailer_url_desc() }
 	];
 
-	// Field priority / override helpers live in ./priority.ts (pure, unit-tested).
-	// They take `config` as their first argument and encode the two field
-	// states: "inherited" (green) and "custom" (orange).
-	// formatScraperName lives in ./scraperNames.ts (shared with FieldRow).
-
-	// Get list of enabled scrapers
-	// Filter priority list to only include enabled scrapers
 	function filterEnabledScrapers(priority: string[]): string[] {
 		return priority.filter((scraperName) => {
 			const scraperCfg = config?.scrapers?.[scraperName];
@@ -154,7 +128,6 @@
 		});
 	}
 
-	// Update global priority
 	function updateGlobalPriority(newPriority: string[]) {
 		if (!config.scrapers) config.scrapers = {};
 		config.scrapers.priority = applyEnabledReorderToFull(
@@ -164,12 +137,8 @@
 		onUpdate(JSON.parse(JSON.stringify(config)));
 	}
 
-	// Open field editor
 	function openFieldEditor(fieldKey: string) {
 		editingField = fieldKey;
-		// When opening a 'skipped' field (stored ["__skip__"]), start with an
-		// empty list so the user sees an empty editor and can add scrapers back.
-		// Saving an empty list re-emits ["__skip__"] via buildFieldPriorityOverride.
 		const stored = config?.metadata?.priority?.[fieldKey];
 		if (stored && stored.length === 1 && stored[0] === SKIP_SENTINEL) {
 			editingPriority = [];
@@ -178,101 +147,69 @@
 		}
 	}
 
-	// Save field priority
 	function saveFieldPriority() {
 		if (!editingField) return;
 
 		if (!config.metadata) config.metadata = {};
 
-		// Mark this field as touched
 		touchedFields.add(editingField);
 
-		// Delegate to the canonical, unit-tested helper: when the resolved
-		// priority equals the global list it DELETES the key (restoring
-		// "inherited" = key absent); when the priority is EMPTY (Remove all + Save)
-		// it stores ["__skip__"] (the skip sentinel — deliberate suppression,
-		// since [] now means inherit under World A); otherwise it stores the full
-		// list verbatim (including disabled scrapers preserved through onReorder).
 		config.metadata.priority = buildFieldPriorityOverride(
 			config,
 			editingField,
 			editingPriority
 		);
 
-		// Create a deep clone to trigger reactivity
 		onUpdate(JSON.parse(JSON.stringify(config)));
 		editingField = null;
 	}
 
-	// Reset field to global (clears any override). Inherit = key ABSENT, so we
-	// DELETE the key rather than storing []. A present [] is LEGACY and folds to
-	// inherit on read under World A; a stored ["__skip__"] means suppression —
-	// distinct from inherit — so either way we delete the key to restore
-	// inheritance.
 	function resetFieldToGlobal(fieldKey: string) {
 		if (!config.metadata?.priority) return;
 
-		// Mark as touched (user explicitly reset it)
 		touchedFields.add(fieldKey);
 
 		if (fieldKey in config.metadata.priority) {
 			delete config.metadata.priority[fieldKey];
 
-			// Create a deep clone to trigger reactivity
 			onUpdate(JSON.parse(JSON.stringify(config)));
 		}
 	}
 
-	// Remove a scraper from the field being edited (the per-item X button).
-	// The list stays in order; the removed scraper can be added back from the
-	// "available scrapers" chip row below the list.
 	function removeScraperFromField(name: string) {
 		editingPriority = editingPriority.filter((s) => s !== name);
 	}
 
-	// Add a single scraper back into the field being edited (appended at the
-	// end — the user can reorder afterward).
 	function addScraperToField(name: string) {
 		if (!editingPriority.includes(name)) {
 			editingPriority = [...editingPriority, name];
 		}
 	}
 
-	// Shortcut: add every global scraper not already in the field's list.
 	function addAllScrapers() {
 		const global = getGlobalPriority(config);
 		const present = new Set(editingPriority);
 		editingPriority = [...editingPriority, ...global.filter((s) => !present.has(s))];
 	}
 
-	// Shortcut: remove every scraper from the field's list. Saving the emptied
-	// list stores ["__skip__"] (the skip sentinel) via buildFieldPriorityOverride —
-	// under World A [] means inherit, so the skip sentinel is the only encoding
-	// for deliberate suppression. To inherit the global list instead, use Reset to
-	// global (which deletes the key).
 	function removeAllScrapers() {
 		editingPriority = [];
 	}
 
-	// Scrapers available to add back: global scrapers not currently in the
-	// editing list, filtered to only enabled scrapers.
 	const availableScrapersToAdd = $derived(
 		editingField
 			? filterEnabledScrapers(getGlobalPriority(config)).filter((s) => !editingPriority.includes(s))
 			: []
 	);
 
-	// Count override count
 	function getOverrideCount(): number {
 		if (!config?.metadata?.priority) return 0;
 		return metadataFields.filter((field) => isFieldOverridden(config, field.key)).length;
 	}
 
-	// Get scraper usage count (how many fields use this scraper in their priority)
 	function getScraperUsageCount(scraperName: string): number {
 		let count = 0;
 
-		// Count fields using this scraper (either in global or field-specific priority)
 		metadataFields.forEach((field) => {
 			const fieldPriority = getFieldPriority(config, field.key);
 			if (fieldPriority.includes(scraperName)) {
@@ -283,19 +220,16 @@
 		return count;
 	}
 
-	// Get list of fields using a specific scraper
 	function getFieldsUsingScaper(scraperName: string): string[] {
 		return metadataFields
 			.filter((field) => getFieldPriority(config, field.key).includes(scraperName))
 			.map((field) => field.label);
 	}
 
-	// Switch to Advanced mode warning
 	function switchToAdvanced() {
 		mode = 'advanced';
 	}
 
-	// Switch to Simple mode warning
 	async function switchToSimple() {
 		const overrideCount = getOverrideCount();
 		if (overrideCount > 0) {
@@ -307,13 +241,11 @@
 		mode = 'simple';
 	}
 
-	// Filtered fields based on showOnlyOverrides
 	const filteredFields = $derived.by(() => {
 		if (!showOnlyOverrides) return metadataFields;
 		return metadataFields.filter((field) => isFieldOverridden(config, field.key));
 	});
 
-	// Group fields by category
 	const groupedFields = $derived.by(() => {
 		const fields = filteredFields;
 		const groups: Record<string, typeof metadataFields> = {};
@@ -326,7 +258,6 @@
 </script>
 
 <div class="space-y-6">
-		<!-- Mode Toggle -->
 		<div class="flex items-start gap-4 p-4 bg-accent/30 rounded-lg">
 			<div class="flex-1">
 				<div class="flex items-center gap-2 mb-2">
@@ -407,7 +338,6 @@
 		</div>
 		</div>
 
-		<!-- Global Priority -->
 		<div>
 			<span class="block text-sm font-medium mb-3">
 				{m.priority_global_heading()}
@@ -429,7 +359,6 @@
 			</DraggableList>
 		</div>
 
-		<!-- Advanced Mode: Per-Field Overrides -->
 		{#if mode === 'advanced'}
 			<div class="space-y-4" transition:slide|local={{ duration: 220, easing: cubicOut }}>
 				<div class="flex items-center justify-between">
@@ -473,7 +402,6 @@
 		{/if}
 </div>
 
-<!-- Field Editor Modal -->
 <Modal
 	show={!!editingField}
 	onClose={() => (editingField = null)}
@@ -483,7 +411,6 @@
 	{#if editingField}
 		<Card class="w-full">
 			<div class="p-6 space-y-4">
-				<!-- Header -->
 				<div class="flex items-start justify-between">
 					<div>
 						<h3 id="priority-field-editor-title" class="text-lg font-semibold">
@@ -500,7 +427,6 @@
 					</Button>
 				</div>
 
-				<!-- Draggable list: each scraper has an X to remove it from this field -->
 				<div class="max-h-[40vh] overflow-y-scroll pr-1">
 					{#if filterEnabledScrapers(editingPriority).length > 0}
 						<DraggableList
@@ -529,7 +455,6 @@
 					{/if}
 				</div>
 
-				<!-- Shortcuts: add all / remove all -->
 				<div class="flex items-center gap-2 flex-wrap">
 					<Button variant="outline" size="sm" onclick={addAllScrapers} aria-label={m.priority_add_all_aria()}>
 						{#snippet children()}
@@ -543,7 +468,6 @@
 					</Button>
 				</div>
 
-				<!-- Available scrapers to add back (those not currently in the list) -->
 				{#if availableScrapersToAdd.length > 0}
 					<div class="space-y-1.5">
 						<p class="text-xs font-medium text-muted-foreground">{m.priority_available_scrapers()}</p>
@@ -563,7 +487,6 @@
 					</div>
 				{/if}
 
-				<!-- Info -->
 				<div class="bg-accent/50 rounded-lg p-3 text-xs text-muted-foreground space-y-1">
 					<p>
 						{m.priority_info_scrapers_top_to_bottom({ icon: '✕' })}
@@ -573,7 +496,6 @@
 					</p>
 				</div>
 
-				<!-- Actions -->
 				<div class="flex items-center gap-3 justify-end">
 					<Button variant="outline" onclick={() => (editingField = null)}>
 						{#snippet children()}

@@ -8,6 +8,7 @@ import { apiClient } from '$lib/api/client';
 import { getErrorMessage } from '$lib/utils';
 import { createProfilesQuery } from '$lib/query/queries';
 import { toastStore } from '$lib/stores/toast';
+import { defineAccessors, defineGetters } from '$lib/stores/reactive';
 import { confirmDialog } from '$lib/stores/dialog.svelte';
 import { saveYamlFile } from '$lib/utils/download';
 import {
@@ -547,96 +548,41 @@ export function createProfileEditorStore(deps: ProfileEditorStoreDeps): ProfileE
 		}
 	}
 
-	return {
-		get profiles() {
-			return profiles;
+	const base = defineGetters(
+		{
+			isSectionOverridden,
+			resetSection,
+			selectProfile,
+			reloadActiveProfile,
+			handleSaveProfile,
+			createProfile,
+			importYamlProfile,
+			exportActiveProfile,
+			deleteActiveProfile,
 		},
-		get profilesLoading() {
-			return profilesLoading;
+		{
+			profiles: () => profiles,
+			profilesLoading: () => profilesLoading,
+			selectedProfileId: () => selectedProfileId,
+			isCustomProfile: () => isCustomProfile,
+			activeProfile: () => activeProfile,
+			loading: () => loading,
+			reloading: () => reloading,
+			saving: () => saving,
+			editedSettingsConfig: () => editedSettingsConfig,
+			baseConfig: () => baseConfig,
+			overrides: () => overrides,
+			overriddenSections: () => overriddenSections,
+			profileScraperStore: () => profileScraperStore,
 		},
-		get selectedProfileId() {
-			return selectedProfileId;
-		},
-		get isCustomProfile() {
-			return isCustomProfile;
-		},
-		get activeProfile() {
-			return activeProfile;
-		},
-		get loading() {
-			return loading;
-		},
-		get reloading() {
-			return reloading;
-		},
-		get saving() {
-			return saving;
-		},
-		get error() {
-			return error;
-		},
-		set error(v) {
-			error = v;
-		},
-		get name() {
-			return name;
-		},
-		set name(v) {
-			name = v;
-		},
-		get slug() {
-			return slug;
-		},
-		set slug(v) {
-			slug = v;
-		},
-		get description() {
-			return description;
-		},
-		set description(v) {
-			description = v;
-		},
-		get sourceDir() {
-			return sourceDir;
-		},
-		set sourceDir(v) {
-			sourceDir = v;
-		},
-		get destinationDir() {
-			return destinationDir;
-		},
-		set destinationDir(v) {
-			destinationDir = v;
-		},
-		get editedConfig() {
-			return editedConfig;
-		},
-		set editedConfig(v) {
-			editedConfig = v;
-		},
-		get editedSettingsConfig() {
-			return editedSettingsConfig;
-		},
-		get baseConfig() {
-			return baseConfig;
-		},
-		get overrides() {
-			return overrides;
-		},
-		get overriddenSections() {
-			return overriddenSections;
-		},
-		get profileScraperStore() {
-			return profileScraperStore;
-		},
-		isSectionOverridden,
-		resetSection,
-		selectProfile,
-		reloadActiveProfile,
-		handleSaveProfile,
-		createProfile,
-		importYamlProfile,
-		exportActiveProfile,
-		deleteActiveProfile,
-	};
+	);
+	return defineAccessors(base, {
+		error: [() => error, (v: string | null) => (error = v)],
+		name: [() => name, (v: string) => (name = v)],
+		slug: [() => slug, (v: string) => (slug = v)],
+		description: [() => description, (v: string) => (description = v)],
+		sourceDir: [() => sourceDir, (v: string) => (sourceDir = v)],
+		destinationDir: [() => destinationDir, (v: string) => (destinationDir = v)],
+		editedConfig: [() => editedConfig, (v: Config | null) => (editedConfig = v)],
+	});
 }
