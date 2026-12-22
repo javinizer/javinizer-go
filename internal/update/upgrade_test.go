@@ -964,3 +964,35 @@ func TestUpgradeStagingFailuresPreserveInstalledBinary(t *testing.T) {
 		})
 	}
 }
+
+func TestUpgrade_FullReplace(t *testing.T) {
+	asset, err := AssetName(runtime.GOOS, runtime.GOARCH)
+	require.NoError(t, err)
+
+	assetBytes := []byte("new-binary-content")
+	sum := sha256.Sum256(assetBytes)
+	checksums := fmt.Sprintf("%x  %s\n", sum, asset)
+	server := newAssetServer(t, assetBytes, checksums)
+	defer server.Close()
+
+	exePath := filepath.Join(t.TempDir(), "javinizer")
+	require.NoError(t, os.WriteFile(exePath, []byte("old"), 0o755))
+
+	var out bytes.Buffer
+	res, err := Upgrade(context.Background(), UpgradeOptions{
+		CurrentVersion:  "v0.0.1",
+		DownloadBaseURL: server.URL,
+		HTTPClient:      server.Client(),
+		Checker:         &stubChecker{version: "v9.9.9"},
+		ExePath:         exePath,
+		Out:             &out,
+	})
+	require.NoError(t, err)
+	assert.True(t, res.Upgraded)
+	assert.Equal(t, "v9.9.9", res.LatestVersion)
+	assert.Equal(t, asset, res.AssetName)
+
+	got, err := os.ReadFile(exePath)
+	require.NoError(t, err)
+	assert.Equal(t, "new-binary-content", string(got))
+}
