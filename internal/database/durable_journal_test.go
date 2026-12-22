@@ -4,10 +4,11 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/stretchr/testify/require"
 	"path/filepath"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/stretchr/testify/require"
 )
 
 var errDurableJournalTest = errors.New("synthetic pragma failure")
